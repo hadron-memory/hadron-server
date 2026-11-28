@@ -366,16 +366,45 @@ import { serverInfoFieldPresence } from '../lib/signing/surface.js';
 // with the one `CHAT_HOME_INVALID` and writes nothing; only the person themselves creates a missing personal or private default home
 // (an App key, a run or a worker session is refused). A start with neither memoryRef nor a default behaves as before.
 // (0.54.0 is #5407 and 0.55.0 is #5411, both merged first.)
-// 0.59.0 — ADDITIVE (#5452, cor:api:090:02, cor:api:090:05): an explicit way to read `system` nodes. New optional
+// 0.57.0 — BREAKING (output nullability) + ADDITIVE (#5077 F3a-2, cor:dmo:050:12): `AppRun.organizationId` is now `ID` (null for a
+// run of an App a person owns) and `AppRun.ownerUserId: ID` is new (exactly one of the two is set). A client that reads
+// organizationId as non-null must key on this version. With PERSONAL_APP_RUNS_ENABLED=true the manual door (triggerAppRun,
+// runTask(appRef:), importNode(taskRef:)) launches on a person's App for its key or its owner / owner-role member, FORBIDDEN for
+// anyone else; the owner and an owner-role member read (appRun, latestAppRun, resolveUrn, hadron_get_run) and cancel that App's
+// runs; a platform admin cancels one with its content withheld. MCP `hadron_get_run` and `hadron_run_task` now pass the session's
+// impersonation to those gates, as GraphQL always did: an impersonated MCP session is bounded on an organization's run too (its
+// one organization, no own-run arm), where MCP used to judge it as the target user. (0.55.0 is #5411 and 0.56.0 is #5391,
+// both merged first.)
+// 0.58.0 — BREAKING (behaviour; SDL deprecations, no removal) (#5404, cor:acl:140:02, cor:agt:010:01): the two UNSIGNED App grants end.
+// (1) Ruling 0083's App write grant (#2484) and #2883's per-automation read grant authorize nothing, and the migration deletes their rows and
+// event rows at deploy (no carry, no re-sign): a userless run that wrote or read through one is refused until the memory's owner signs the
+// replacement. (2) New grant action `memory.write` (ADDITIVE, through `createGrant` and the signing ceremony): an App's userless runs create
+// and edit nodes in the memories it names (`memory`: an id or a list, no wildcard, no organization) under `prefix` (`*`, the whole of
+// every named memory, or one loc when `memory` names exactly one); signed by whoever manages every named memory, its targets judged by
+// 0083's rule at grant and at every write. (3) The six doors (`setAppMemoryWriteGrant`, `revokeAppMemoryWriteGrant`,
+// `appMemoryWriteGrants`, `setAutomationReadGrant`, `revokeAutomationReadGrant`, `automationReadGrants`) and the three MCP
+// `hadron_*_automation_read_grant` tools refuse every call with `DOOR_RETIRED` (`extensions.replacement` names `memory.read` or
+// `memory.write`); they are deprecated in the SDL and removed once a CLI release carrying hadron-cli#3319 ships.
+// `AutomationApproval.readGrants` is always empty (deprecated). (4) A run carrying a user id no longer reads through #2883's grant: a
+// user-backed run reads only what its user reads. (0.56.0 is #5391 and 0.57.0 is #5441, both merged first.)
+// 0.59.0 — BREAKING (behaviour, no SDL change) (#5486, #415 slice 2, cor:api:090:01): `findNodes(mode: regex)` and `hadron_find_nodes`
+// with mode:regex refuse, before any database work and with `BAD_USER_INPUT` and a fixed sentence that never echoes the pattern, (1) a
+// pattern over 200 characters (inside the 512 entry bound), (2) a pattern that uses a backreference (`\1`-`\9`, outside a bracket
+// expression) or a construct that can hide one from the check: a leading `(?b)`, `(?e)` or `(?x)` option, an inline `(?#...)` comment.
+// A search that ran before can now be refused, so a client keys on this version before sending such a pattern. ADDITIVE: a regex search is
+// throttled per caller (the principal): one statement in flight per server process and 10 per 60 s across the fleet; the refusal is
+// `RATE_LIMITED` with a positive `retryAfterSeconds` (GraphQL `extensions`, MCP `structuredContent.error`), a different code from the
+// pattern refusals, so a client may retry it. (0.58.0 is #5404, merged first.)
+// 0.60.0 — ADDITIVE (#5452, cor:api:090:02, cor:api:090:05): an explicit way to read `system` nodes. New optional
 // `NodeFilter.includeSystemNodes: Boolean` on `findNodes`, the same argument on `Query.memoryLocSegments`, and the same parameter on
 // MCP `hadron_find_nodes` (and on `hadron_list_nodes`, where it is accepted and changes nothing: that tree never hid system nodes).
 // `true` lifts `system`, and only `system`, from the default node-type exclusion; `chat-message`, comments, the memory-class SYSTEM
 // default, access, soft-deleted rows and inheritance are untouched, and an explicit `nodeType` / `nodeTypes` decides alone. No default
 // changes: `false`, `null` and omitted are the answers of 0.56.0. `appNodes` / `appNodesPage` refuse either boolean with BAD_USER_INPUT
 // (a new refusal on a new field only). A client keys on this version before sending the field: an older server refuses an unknown
-// input field over GraphQL and silently drops an unknown MCP argument (hadron-portal#2695, hadron-cli#3328). (0.56.0 is #5027,
-// merged first; the open #5441 and #5447 both claim 0.57.0, so one of them takes 0.58.0.)
-export const HADRON_SERVER_VERSION = '0.59.0';
+// input field over GraphQL and silently drops an unknown MCP argument (hadron-portal#2695, hadron-cli#3328). (0.59.0 is #5486,
+// merged first.)
+export const HADRON_SERVER_VERSION = '0.60.0';
 
 /**
  * #1006 — the MCP surface's CAPABILITY tokens: what this build can actually do,

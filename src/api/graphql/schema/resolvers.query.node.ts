@@ -1,5 +1,5 @@
 import { openThreadsWhere } from '../../../lib/comments/openThreads.js';
-import { admitOperationRate } from '../../../lib/rateLimit/index.js';
+import { admitOperationRate, withRegexSearchSlot } from '../../../lib/rateLimit/index.js';
 import { transportRateIdentity } from '../../../lib/rateLimit/identity.js';
 import { normalizeFindNodesPaging } from '../../../lib/findNodesPaging.js';
 import { readCompiledRevision } from '../../../lib/bootCompile/provenance.js';
@@ -37,6 +37,8 @@ import { emitNodeUrnV2, bestEffortFlatNodeUrn } from '../../../lib/urnEmit.js';
 import { getRetrievalProvider } from '../../../lib/retrieval/postgres.js';
 import { defaultExcludedNodeTypes } from '../../../lib/retrieval/defaultNodeTypes.js';
 import { checkNodeTypesFilter, NodeTypesFilterError } from '../../../lib/retrieval/nodeTypeList.js';
+import { assertRegexPatternAllowed } from '../../../lib/retrieval/regexGuard.js';
+import { regexSearchTimeoutMs } from '../../../lib/retrieval/regexTimeout.js';
 import { BooleanQueryError, assertQueryLength, literalQuery, relaxConjunctionToOr } from '../../../lib/retrieval/tsquery.js';
 import {
   compileNodeWhere,
@@ -126,6 +128,7 @@ import { LIVE_ORG_MEMBERSHIP } from '../../../lib/auth/liveOrgMembership.js';
 import { INDEXED_MEMORY_WHERE } from '../../../lib/embedding/indexing.js';
 import { edgeDisplayOrder, edgeRunOrder } from '../../../lib/edgeOrder.js';
 import { publicKnowledgeAmong, readsPublicKnowledgeWithoutUser } from '../../../lib/auth/publicKnowledgeRead.js';
+import { canReadAppRun } from './resolvers.appRun.js';
 
 /**
  * #3113 — the validated `filter.nodeTypes` list (or null), refused as
@@ -1073,11 +1076,15 @@ export const nodeQueries = {
           }
           const run = await ctx.db.appRun.findUnique({
             where: { id },
-            select: { organizationId: true },
+            select: { appId: true, organizationId: true, userId: true, createdBy: true, triggerKind: true },
           });
           if (!run) return null;
-          // #5077 (F3a-1): a run of an App a person owns resolves to nothing until F3a-2 gives it the run read gate.
-          if (run.organizationId === null) return null;
+          // #5077 (F3a-2; cor:dmo:050:12): a run of an App a person owns resolves behind the run read gate `appRun(ref:)`
+          // answers by (its manager, the App's own key, a user for their own run), with no organization to name.
+          if (run.organizationId === null) {
+            if (!(await canReadAppRun(ctx, run))) return null;
+            return { kind: 'apprun', id, organizationId: null, ...(fragment ? { fragment } : {}) };
+          }
           // Same READER-of-the-org gate the appRun(ref:) query enforces.
           if (!(await isOrgMember(run.organizationId))) return null;
           return {
@@ -1875,6 +1882,8 @@ export const nodeQueries = {
       // #435: the raw bound runs before ANY mode work (embed, regex, keyword, hybrid, and the literal fallback, which only sees a q that passed).
       assertQueryLength(q);
       const effectiveMode = mode ?? 'hybrid';
+      // #5486: a regex pattern is bounded and may not backreference, judged before the regex statement runs.
+      if (effectiveMode === 'regex') assertRegexPatternAllowed(q);
       const lexFields = (fields ?? undefined) as LexicalField[] | undefined;
       const model = isEmbeddingConfigured() ? getEmbeddingClient().model : null;
       // The keyword leg of a hybrid search over-fetches when structured filters are present. #2772 (ruling 0150,
@@ -2104,7 +2113,10 @@ export const nodeQueries = {
         };
         try {
           if (effectiveMode === 'regex') {
-            return await hydrateInOrder(await provider.regexSearch({ ...common, pattern: q }), null, null, null);
+            // #5486: one in flight and 10 a minute per caller, counted on the principal; the refusal is RATE_LIMITED.
+            const regexHits = await withRegexSearchSlot(ctx.db, ctx.limiterIdentity ?? transportRateIdentity(ctx), regexSearchTimeoutMs(),
+              () => provider.regexSearch({ ...common, pattern: q }));
+            return await hydrateInOrder(regexHits, null, null, null);
           }
           const ranked = await provider.lexicalSearch({ ...common, query: q });
           // #496 — a natural-language query implicitly ANDs its terms, so one
