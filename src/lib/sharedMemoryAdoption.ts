@@ -31,6 +31,7 @@ import { listAppInstallations } from './appInstallations.js';
  * keyed row still waiting for it so the operator knows to run it.
  */
 
+import { isAppTenantRow } from './auth/teamSpace.js';
 import type { PrismaClient } from '../generated/prisma/index.js';
 import {
   agentSlugCandidates,
@@ -91,7 +92,7 @@ export async function adoptSharedMemories(
   // sharedMemoryLegacyKey.ts).
   const rows = await db.memory.findMany({
     where: { class: 'app', appId: { not: null }, sharedMemoryOfAgentId: null },
-    select: { id: true, urn: true, legacyUrn: true, appId: true },
+    select: { id: true, urn: true, legacyUrn: true, appId: true, organizationId: true },
     orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
   });
 
@@ -110,10 +111,29 @@ export async function adoptSharedMemories(
   /** Rows this run plans to adopt whose urn is compound (dry-run accounting). */
   const plannedCompound = new Set<string>();
 
+  /** Each App's organization, fetched once per App (null: no such App). */
+  const appOrgs = new Map<string, { organizationId: string | null } | null>();
+
   for (const row of rows) {
     const slug = sharedUrnAgentSlug(row.urn) ?? sharedUrnAgentSlug(row.legacyUrn);
     if (!slug) continue; // e.g. a flat `<root>:shared` — not a string-keyed row.
 
+    // hadron-internal#93: a row under another organization is not this App's, so it is never keyed as its home.
+    let rowApp = appOrgs.get(row.appId!);
+    if (rowApp === undefined) {
+      rowApp = await db.app.findUnique({ where: { id: row.appId! }, select: { organizationId: true } });
+      appOrgs.set(row.appId!, rowApp);
+    }
+    if (!rowApp) {
+      stats.skipped += 1;
+      log(`  ✗ ${row.id} (${row.urn}): its App no longer exists`);
+      continue;
+    }
+    if (!isAppTenantRow(row, rowApp)) {
+      stats.skipped += 1;
+      log(`  ✗ ${row.id} (${row.urn}): its organization is not the App's`);
+      continue;
+    }
     const installed = (await listAppInstallations(db,row.appId!));
     const matches = installed
       .map((r) => r.agent)

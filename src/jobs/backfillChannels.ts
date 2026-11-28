@@ -1,4 +1,5 @@
 import { legacyMessageCount } from '../lib/chatRootCounters.js';
+import { appTenantRowFilter } from '../lib/auth/teamSpace.js';
 import { listAppInstallations } from '../lib/appInstallations.js';
 /**
  * Spec 049 Phase 4 — the one-shot Channel backfill (plan §8.7, closes the
@@ -221,12 +222,12 @@ export async function backfillChannels(db: PrismaClient, opts: { apply: boolean 
   //    an App that never posted gets one provisioned in its team space.
   const apps = await db.app.findMany({
     where: { deletedAt: null, defaultChannelId: null },
-    select: { id: true, name: true, createdBy: true },
+    select: { id: true, name: true, createdBy: true, organizationId: true },
   });
   for (const app of apps) {
     const liveRoot = await db.node.findFirst({
       // loc-scope-ok: the App's own app-class memories are the tenant scope.
-      where: { loc: TEAM_CHAT_LOC, deletedAt: null, memory: { appId: app.id, class: 'app', deletedAt: null } },
+      where: { loc: TEAM_CHAT_LOC, deletedAt: null, memory: { ...appTenantRowFilter(app), class: 'app', deletedAt: null } },
       orderBy: { createdAt: 'asc' },
       select: { id: true },
     });
@@ -238,7 +239,12 @@ export async function backfillChannels(db: PrismaClient, opts: { apply: boolean 
       }
       continue;
     }
-    const candidates = await resolveAppTeamSpaceMemoryIds(db, app.id);
+    // hadron-internal#93: the locator selects by App id; a candidate under another organization is not the App's team space.
+    const located = await resolveAppTeamSpaceMemoryIds(db, app.id);
+    const inTenant = new Set(
+      (await db.memory.findMany({ where: { id: { in: located }, ...appTenantRowFilter(app) }, select: { id: true } })).map((m) => m.id),
+    );
+    const candidates = located.filter((id) => inTenant.has(id));
     if (candidates.length === 0) {
       report.noMemoryApps += 1;
       continue;

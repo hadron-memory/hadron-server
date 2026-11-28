@@ -8,6 +8,7 @@ import { endGrantsOfAgentsNoLongerInstalled, importedPairsOfParent } from '../..
 import { lockAppInstallation, readInstallBootPrompt, lockAppAgentCustomization, resolveAppInstallation } from '../../../lib/appInstallations.js';
 import type { AuthoredWith, TaskReadGate } from '../../../lib/authoringAttestation.js';
 import { cachedManagerOrgRole } from '../../../lib/auth/managerOrgRoles.js';
+import { isAppTenantRow } from '../../../lib/auth/teamSpace.js';
 import { publicKnowledgeAmong, readsPublicKnowledgeWithoutUser } from '../../../lib/auth/publicKnowledgeRead.js';
 import { PAGE_ARGS_DEFAULT, PAGE_ARGS_MAX, pageTake } from '../pageBounds.js';
 import { LINK_CAP_MEMORY_SELECT, linkWriteTargetAdmits } from '../../../lib/auth/agentMemoryLinkCap.js';
@@ -3035,6 +3036,15 @@ export function safeCanonicalUrn(type: CanonicalUrnType, raw: string): string {
 // across memories) would surface there.
 
 /**
+ * hadron-internal#94: an app-class row that carries an organization App's id under another organization (the read fold's
+ * comparison, `isAppTenantRow`). The platform-role shortcuts of {@link requireMemoryWriteAccess} skip it, so it reaches the
+ * shared gate, which refuses it; a user-owned App matches by id (ruling B on #92), so its rows are never foreign here.
+ */
+function isForeignTenantAppRow(memory: { class: string; organizationId: string | null; app: { organizationId: string | null } | null }): boolean {
+  return memory.class === 'app' && memory.app !== null && !isAppTenantRow(memory, memory.app);
+}
+
+/**
  * Verify the caller has write access to a specific memory.
  *
  * Checks (most restrictive wins):
@@ -3056,7 +3066,7 @@ export async function requireMemoryWriteAccess(ctx: Context, memoryId: string, d
   if (ctx.appId) {
     const memory = await ctx.db.memory.findUnique({
       where: { id: memoryId },
-      select: { id: true, ownerUserId: true, userId: true, class: true, appId: true, organizationId: true, installOfAgentId: true, isInstallMemory: true, userMemoryOfAgentId: true, createdBy: true },
+      select: { id: true, ownerUserId: true, userId: true, class: true, appId: true, organizationId: true, installOfAgentId: true, isInstallMemory: true, userMemoryOfAgentId: true, createdBy: true, app: { select: { organizationId: true } } },
     });
     if (!memory) throw memoryWriteForbidden();
     // #2044: an install memory has its own write audience; no platform-role
@@ -3072,7 +3082,9 @@ export async function requireMemoryWriteAccess(ctx: Context, memoryId: string, d
     // with isolation and the subscription check. An inline identity shortcut
     // here (#1500) let GraphQL drift from MCP, so there is no second copy.
     // hadron-internal#88: the platform role does not reach another user's chat holding (it would read it back).
+    // hadron-internal#94: nor an app-class row outside its App's tenant; the shared gate below refuses it.
     if (!strictOwner && memory.ownerUserId === null && !isForeignUserHolding(memory, ctx.userId) &&
+        !isForeignTenantAppRow(memory) &&
         !(ctx.appId && ctx.sessionId && !ctx.userId) &&
         (ctx.roles?.includes('ADMIN') || ctx.roles?.includes('OWNER'))) return;
     // A write always names its target: an explicit reference (#1503).
@@ -3098,6 +3110,7 @@ export async function requireMemoryWriteAccess(ctx: Context, memoryId: string, d
       createdBy: true,
       installOfAgentId: true,
       isInstallMemory: true,
+      app: { select: { organizationId: true } },
     },
   });
 
@@ -3132,7 +3145,9 @@ export async function requireMemoryWriteAccess(ctx: Context, memoryId: string, d
 
   // Non-personal/private, org-owned: global ADMIN/OWNER bypass, except another user's chat holding (hadron-internal#88:
   // it falls through to the creator-only holding rule below, which refuses it).
-  if (!isForeignUserHolding(memory, ctx.userId) && (ctx.roles?.includes('ADMIN') || ctx.roles?.includes('OWNER'))) return;
+  // hadron-internal#94: nor an app-class row outside its App's tenant (it falls to the shared gate below, which refuses it).
+  if (!isForeignUserHolding(memory, ctx.userId) && !isForeignTenantAppRow(memory) &&
+      (ctx.roles?.includes('ADMIN') || ctx.roles?.includes('OWNER'))) return;
 
   // The app class contains team, Worker, and session rows with distinct
   // audiences. Use the same shape-aware gate as MCP rather than allowing a
