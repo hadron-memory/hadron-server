@@ -166,6 +166,67 @@ describe('adoptSharedMemories', () => {
     expect(b.sharedMemoryOfAgentId).toBeNull();
   });
 
+  // hadron-internal#93: a row carrying the App's id under another organization is not the App's, so it never takes the key.
+  describe('a row under another organization (hadron-internal#93)', () => {
+    async function foreignShared(createdAt: Date) {
+      const other = await db.organization.create({
+        data: { id: generateId(), name: 'other-org', urn: `other-${Date.now()}-${Math.floor(Math.random() * 1e6)}.com` },
+      });
+      return db.memory.create({
+        data: {
+          id: generateId(),
+          organizationId: other.id,
+          name: 'stray shared',
+          class: 'app',
+          appId,
+          urn: `${other.urn}:eng-team:iris:shared`,
+          createdAt,
+        },
+      });
+    }
+
+    it('is skipped and never keyed, and the same-organization row is adopted (older foreign row; control)', async () => {
+      const stray = await foreignShared(new Date('2020-01-01T00:00:00Z'));
+      const own = await legacyShared({ urn: `${appUrn}:iris:shared` });
+      const stats = await adoptSharedMemories(db, silent);
+      expect(stats.adopted).toBe(1);
+      expect(stats.skipped).toBe(1);
+      expect((await db.memory.findUniqueOrThrow({ where: { id: stray.id } })).sharedMemoryOfAgentId).toBeNull();
+      expect((await db.memory.findUniqueOrThrow({ where: { id: own.id } })).sharedMemoryOfAgentId).toBe(agentId);
+    });
+
+    it('a dry run reports the same counts as the apply run', async () => {
+      await foreignShared(new Date('2020-01-01T00:00:00Z'));
+      await legacyShared({ urn: `${appUrn}:iris:shared` });
+      const preview = await adoptSharedMemories(db, { ...silent, dryRun: true });
+      const applied = await adoptSharedMemories(db, silent);
+      expect(preview.adopted).toBe(1);
+      expect(preview.skipped).toBe(1);
+      expect(applied.adopted).toBe(preview.adopted);
+      expect(applied.skipped).toBe(preview.skipped);
+    });
+
+    it('a user-owned App has no organization to compare: a row under any organization is still adopted (the #2441 contract)', async () => {
+      const user = await db.user.create({ data: { id: generateId(), githubId: 93001 + Math.floor(Math.random() * 1e6), githubUsername: `adopt-u-${Date.now()}-${Math.floor(Math.random() * 1e6)}` } });
+      const userApp = await db.app.create({
+        data: { id: generateId(), ownerUserId: user.id, urn: `${user.githubUsername}:eng-team`, name: 'User Team', appType: 'CHATBOT', appAgents: { create: { agentId } } },
+      });
+      const row = await db.memory.create({
+        data: { id: generateId(), organizationId: orgId, name: 'pre-transfer', class: 'app', appId: userApp.id, urn: `${userApp.urn}:iris:shared` },
+      });
+      const stats = await adoptSharedMemories(db, silent);
+      expect(stats.adopted).toBe(1);
+      expect((await db.memory.findUniqueOrThrow({ where: { id: row.id } })).sharedMemoryOfAgentId).toBe(agentId);
+    });
+
+    it('alone, it is not adopted', async () => {
+      const stray = await foreignShared(new Date('2020-01-01T00:00:00Z'));
+      const stats = await adoptSharedMemories(db, silent);
+      expect(stats.adopted).toBe(0);
+      expect((await db.memory.findUniqueOrThrow({ where: { id: stray.id } })).sharedMemoryOfAgentId).toBeNull();
+    });
+  });
+
   it('writes nothing in a dry run', async () => {
     const row = await legacyShared({ urn: `${appUrn}:iris:shared` });
     const stats = await adoptSharedMemories(db, { ...silent, dryRun: true });

@@ -25,6 +25,7 @@
 import { Prisma, type PrismaClient } from '../../generated/prisma/index.js';
 import type { AuthContext } from '../../middleware/auth.js';
 import { isRunPrincipal } from '../auth/runPrincipal.js';
+import { isAppTenantRow } from '../auth/teamSpace.js';
 import { isUserHolding } from '../auth/userHolding.js';
 import { grantLiveSql } from './live.js';
 
@@ -102,7 +103,9 @@ export function memoryWriteTargetRefusal(app: WriteGrantApp, memory: WriteGrantT
   if (memory.class === 'app') {
     if (memory.workerOf.length > 0) return 'worker-memory';
     if (memory.userMemoryOfAgentId !== null) return 'session-memory';
-    return memory.appId === app.id ? null : 'tenancy';
+    // hadron-internal#94: the App's own row means its id AND its tenant (the read fold's comparison, #92); a row carrying an
+    // organization App's id under another organization is no target, at the grant's signing nor at its use.
+    return memory.appId === app.id && isAppTenantRow(memory, app) ? null : 'tenancy';
   }
   if (isUserHolding(memory)) return 'user-holding';
   if (memory.ownerUserId !== null) return 'user-owned';
