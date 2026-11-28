@@ -387,7 +387,15 @@ import { serverInfoFieldPresence } from '../lib/signing/surface.js';
 // `memory.write`); they are deprecated in the SDL and removed once a CLI release carrying hadron-cli#3319 ships.
 // `AutomationApproval.readGrants` is always empty (deprecated). (4) A run carrying a user id no longer reads through #2883's grant: a
 // user-backed run reads only what its user reads. (0.56.0 is #5391 and 0.57.0 is #5441, both merged first.)
-// 0.60.0 — BREAKING (stored values and behaviour, no SDL change) (#5453 PR A, Holger 2026-11-27 and the renames of 2026-11-28, decision record sections 16 and 17; the Proposed lines of cor:dmo:020:04,
+// 0.59.0 — BREAKING (behaviour, no SDL change) (#5486, #415 slice 2, cor:api:090:01): `findNodes(mode: regex)` and `hadron_find_nodes`
+// with mode:regex refuse, before any database work and with `BAD_USER_INPUT` and a fixed sentence that never echoes the pattern, (1) a
+// pattern over 200 characters (inside the 512 entry bound), (2) a pattern that uses a backreference (`\1`-`\9`, outside a bracket
+// expression) or a construct that can hide one from the check: a leading `(?b)`, `(?e)` or `(?x)` option, an inline `(?#...)` comment.
+// A search that ran before can now be refused, so a client keys on this version before sending such a pattern. ADDITIVE: a regex search is
+// throttled per caller (the principal): one statement in flight per server process and 10 per 60 s across the fleet; the refusal is
+// `RATE_LIMITED` with a positive `retryAfterSeconds` (GraphQL `extensions`, MCP `structuredContent.error`), a different code from the
+// pattern refusals, so a client may retry it. (0.58.0 is #5404, merged first.)
+// 0.61.0 — BREAKING (stored values and behaviour, no SDL change) (#5453 PR A, Holger 2026-11-27 and the renames of 2026-11-28, decision record sections 16 and 17; the Proposed lines of cor:dmo:020:04,
 // cor:agt:040:05, :06, :12, :18): every node that defines an Agent is node type `system`, and its ROLE names the kind. A compiled boot
 // prompt is `system` / `prompt.boot.compiled` (the node type `compiled-boot-prompt` is retired: no row holds it and the database refuses
 // it), a source `prompt.boot.source`, an included rule `prompt.boot.rule` (was `boot-prompt-rule`), and a chatbot's conversation, stage
@@ -397,8 +405,8 @@ import { serverInfoFieldPresence } from '../lib/signing/surface.js';
 // them; ask for them with #5452's `includeSystemNodes` (0.59.0). A rule is in the boot-prompt family: only whoever manages its Agent or
 // App approves it, link lint applies to it, and a direct read shows its platform variables as written. Who may WRITE is unchanged: a
 // worker session still writes a rule and is still refused a source (worker sessions writing sources and compiling is PR B). The MCP
-// `nodeType` descriptions no longer list `task` or `compiled-boot-prompt`. (0.58.0 is #5404, merged first; 0.59.0 is left for #5452, the opt-in read, built in parallel.)
-// 0.61.0 — WIDENING (behaviour; the SDL changes in descriptions only) (#5453 PR B, Ask 5; Holger 2026-11-27, decision record
+// `nodeType` descriptions no longer list `task` or `compiled-boot-prompt`. (0.58.0 is #5404 and 0.59.0 is #5486, both merged first; 0.60.0 is #5452, the opt-in read, built in parallel.)
+// 0.62.0 — WIDENING (behaviour; the SDL changes in descriptions only) (#5453 PR B, Ask 5; Holger 2026-11-27, decision record
 // hrn:node:hadronmemory.com:hadron-dev-team-shared:decisions:2026-11-27-holger-rulings-to-bo-system-nodes-and-roles, section 4b; this
 // reverses cor:agt:040:11 and cor:agt:040:12 in part): a request bound to a WORKER SESSION now writes a boot prompt source
 // (`prompt.boot.source`, the bare `boot-prompt`) and a rule (`prompt.boot.rule`) wherever its holder may write the memory, on every door
@@ -412,8 +420,8 @@ import { serverInfoFieldPresence } from '../lib/signing/surface.js';
 // a worker session approves a source, a rule or a compiled node only under a batch grant (`bootprompt.compile.approve`, where
 // `BOOT_PROMPT_WORKER_SESSION_REFUSED` is still the answer); what is served is the last approved revision. A client that treated the
 // write refusal as "ask a person to edit" can now let the session edit and compile, and ask the person to approve.
-// (0.60.0 is #5453 PR A, which this is stacked on.)
-export const HADRON_SERVER_VERSION = '0.61.0';
+// (0.61.0 is #5453 PR A, which this is stacked on.)
+export const HADRON_SERVER_VERSION = '0.62.0';
 
 /**
  * #1006 — the MCP surface's CAPABILITY tokens: what this build can actually do,
