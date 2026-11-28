@@ -1088,6 +1088,8 @@ export async function canWriteToMemory(
       ownerUserId: true, organizationId: true, installOfAgentId: true, isInstallMemory: true,
       createdBy: true,
       workerOf: { select: { id: true } },
+      // hadron-internal#94: the App's organization rides on the same read, for the tenant bound on the app-class arms.
+      app: { select: { organizationId: true } },
     },
   });
 
@@ -1187,6 +1189,10 @@ export async function canWriteToMemory(
   }
 
   if (memory.class === 'app') {
+    // hadron-internal#94: a row carrying an organization App's id under another organization is not that App's row (the
+    // read fold's comparison, #92), so no arm below admits a write into it: not the session key, the Worker or per-user
+    // shapes, the platform ADMIN/OWNER role, nor App participation. The write gate is never wider than the read gate.
+    if (memory.app && !isAppTenantRow(memory, memory.app)) return false;
     // A session-bound App key may write only its own bound memory. The scope
     // helper rechecks the live App, install and memory provenance; its other
     // admissible row (the agent's system memory) is deliberately not writable.
@@ -1583,7 +1589,7 @@ export async function explainWriteRefusal(
   if (!(await canReadMemory(db, auth, memoryId, EXPLICIT_REF))) return '';
   const memory = await db.memory.findUnique({
     where: { id: memoryId },
-    select: { class: true, appId: true, organizationId: true, ownerUserId: true },
+    select: { class: true, appId: true, organizationId: true, ownerUserId: true, app: { select: { organizationId: true } } },
   });
   if (!memory) return '';
   // The refusal that brought us here may have been STATE, not capability (a
@@ -1603,6 +1609,9 @@ export async function explainWriteRefusal(
   // something to describe to a reader.
   if (memory.class === 'personal' || memory.class === 'private' || memory.ownerUserId !== null) return '';
   if (memory.appId !== null) {
+    // hadron-internal#94: an app-class row outside its App's tenant is no App's row to write (the write gate's comparison), so
+    // neither participation nor joining the App would help: no hint.
+    if (memory.class === 'app' && memory.app && !isAppTenantRow(memory, memory.app)) return '';
     // A participant who is refused holds the read grant only; saying "join the
     // App" would send them to something they already have.
     if (auth.userId && (await participantAppIds(db, auth, { includeMemberships: true })).includes(memory.appId)) {
