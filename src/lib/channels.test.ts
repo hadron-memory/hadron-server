@@ -1007,6 +1007,100 @@ describe('backfill', () => {
     expect(again).toMatchObject({ rootsSeen: 2, rowsCreated: 0, rowsRaised: 0, defaultsSet: 0, defaultsProvisioned: 0 });
   });
 
+  describe('the default step bounds roots by the App\'s organization (hadron-internal#93)', () => {
+    async function foreignRoot(createdAt: Date) {
+      const other = await db.organization.create({ data: { id: generateId(), name: 'other-org', urn: `other-${Date.now()}-${Math.floor(Math.random() * 1e6)}.com` } });
+      const mem = await db.memory.create({ data: { id: generateId(), organizationId: other.id, urn: `${other.urn}:stray`, name: 'stray', class: 'app', appId: app.id } });
+      return db.node.create({ data: { id: generateId(), memoryId: mem.id, loc: 'chats:team', name: 'Team chat', nodeType: 'chat', data: { messageCount: 0 }, createdAt } });
+    }
+
+    it('a foreign-organization root older than the App\'s own is not the default, in a dry run or an apply (same-organization control)', async () => {
+      const stray = await foreignRoot(new Date('2020-01-01T00:00:00Z'));
+      const own = await db.node.create({ data: { id: generateId(), memoryId: appMem.id, loc: 'chats:team', name: 'Team chat', nodeType: 'chat', data: { messageCount: 0 }, createdAt: new Date('2021-01-01T00:00:00Z') } });
+      const dry = await backfillChannels(db, { apply: false });
+      const run = await backfillChannels(db, { apply: true });
+      expect(run.defaultsSet).toBe(dry.defaultsSet);
+      expect(run.defaultsSet).toBe(1);
+      const ownRow = await db.channel.findUniqueOrThrow({ where: { chatRootNodeId: own.id } });
+      const strayRow = await db.channel.findUniqueOrThrow({ where: { chatRootNodeId: stray.id } });
+      const after = await db.app.findUniqueOrThrow({ where: { id: app.id } });
+      expect(after.defaultChannelId).toBe(ownRow.id);
+      expect(after.defaultChannelId).not.toBe(strayRow.id);
+    });
+
+    it('with only a foreign-organization root, the App gets its own provisioned default, never the stray (dry run and apply agree)', async () => {
+      const stray = await foreignRoot(new Date('2020-01-01T00:00:00Z'));
+      const dry = await backfillChannels(db, { apply: false });
+      expect(dry.defaultsSet).toBe(0);
+      expect((await db.app.findUniqueOrThrow({ where: { id: app.id } })).defaultChannelId).toBeNull();
+      const run = await backfillChannels(db, { apply: true });
+      expect(run.defaultsSet).toBe(dry.defaultsSet);
+      expect(run.defaultsProvisioned).toBe(1);
+      expect(run.defaultsProvisioned).toBe(dry.defaultsProvisioned);
+      const strayRow = await db.channel.findUniqueOrThrow({ where: { chatRootNodeId: stray.id } });
+      const after = await db.app.findUniqueOrThrow({ where: { id: app.id } });
+      expect(after.defaultChannelId).not.toBeNull();
+      expect(after.defaultChannelId).not.toBe(strayRow.id);
+      const channel = await db.channel.findUniqueOrThrow({ where: { id: after.defaultChannelId! } });
+      const root = await db.node.findUniqueOrThrow({ where: { id: channel.chatRootNodeId }, select: { memory: { select: { id: true, organizationId: true } } } });
+      expect(root.memory.id).toBe(appMem.id);
+      expect(root.memory.organizationId).toBe(org.id);
+    });
+
+    it('a user-owned App has no organization to compare: its root under any organization is still its default (the #2441 contract)', async () => {
+      const user = await db.user.create({ data: { id: generateId(), githubId: 93501 + Math.floor(Math.random() * 1e6), githubUsername: `bf-u-${Date.now()}-${Math.floor(Math.random() * 1e6)}` } });
+      const userApp = await db.app.create({ data: { id: generateId(), ownerUserId: user.id, name: 'UserTeam', urn: `${user.githubUsername}:team` } });
+      const mem = await db.memory.create({ data: { id: generateId(), organizationId: org.id, urn: `${org.urn}:pretransfer`, name: 'pt', class: 'app', appId: userApp.id } });
+      const root = await db.node.create({ data: { id: generateId(), memoryId: mem.id, loc: 'chats:team', name: 'Team chat', nodeType: 'chat', data: { messageCount: 0 } } });
+      await backfillChannels(db, { apply: true });
+      const row = await db.channel.findUniqueOrThrow({ where: { chatRootNodeId: root.id } });
+      expect((await db.app.findUniqueOrThrow({ where: { id: userApp.id } })).defaultChannelId).toBe(row.id);
+    });
+
+    it('a same-organization root of a DIFFERENT App is not this App\'s default', async () => {
+      const other = await db.app.create({ data: { id: generateId(), organizationId: org.id, name: 'Other', urn: `${org.urn}:other` } });
+      const otherMem = await db.memory.create({ data: { id: generateId(), organizationId: org.id, urn: `${org.urn}:other-mem`, name: 'om', class: 'app', appId: other.id } });
+      const otherRoot = await db.node.create({ data: { id: generateId(), memoryId: otherMem.id, loc: 'chats:team', name: 'Team chat', nodeType: 'chat', data: { messageCount: 0 }, createdAt: new Date('2020-01-01T00:00:00Z') } });
+      await backfillChannels(db, { apply: true });
+      const otherRow = await db.channel.findUniqueOrThrow({ where: { chatRootNodeId: otherRoot.id } });
+      expect((await db.app.findUniqueOrThrow({ where: { id: app.id } })).defaultChannelId).not.toBe(otherRow.id);
+    });
+
+    describe('the provisioning arm bounds team-space candidates by organization', () => {
+      async function strayTeamSpace() {
+        const otherOrg = await db.organization.create({ data: { id: generateId(), name: 'other-org', urn: `other-${Date.now()}-${Math.floor(Math.random() * 1e6)}.com` } });
+        const agent2 = await db.agent.create({ data: { id: generateId(), organizationId: org.id, name: 'agent2', urn: `${org.urn}:agent2-${Date.now()}`, visibility: 'ORGANIZATION' } });
+        await db.appAgent.create({ data: { appId: app.id, agentId: agent2.id } });
+        return db.memory.create({ data: { id: generateId(), organizationId: otherOrg.id, urn: `${otherOrg.urn}:stray-shared`, name: 'stray', class: 'app', appId: app.id, sharedMemoryOfAgentId: agent2.id } });
+      }
+      const rootsIn = (memoryId: string) => db.node.count({ where: { memoryId, loc: 'chats:team' } });
+
+      it('with the App\'s own team space and a foreign one, the default goes in its own (dry run and apply agree)', async () => {
+        const stray = await strayTeamSpace();
+        const dry = await backfillChannels(db, { apply: false });
+        const run = await backfillChannels(db, { apply: true });
+        expect(dry.ambiguousApps).toEqual([]);
+        expect(run.ambiguousApps).toEqual([]);
+        expect(run.defaultsProvisioned).toBe(1);
+        expect(run.defaultsProvisioned).toBe(dry.defaultsProvisioned);
+        expect(await rootsIn(stray.id)).toBe(0);
+        expect(await rootsIn(appMem.id)).toBe(1);
+      });
+
+      it('with only a foreign team space, nothing is provisioned into it (dry run and apply agree)', async () => {
+        await db.memory.update({ where: { id: appMem.id }, data: { deletedAt: new Date() } });
+        const stray = await strayTeamSpace();
+        const dry = await backfillChannels(db, { apply: false });
+        const run = await backfillChannels(db, { apply: true });
+        expect(run.noMemoryApps).toBe(dry.noMemoryApps);
+        expect(run.defaultsProvisioned).toBe(0);
+        expect(dry.defaultsProvisioned).toBe(0);
+        expect(await rootsIn(stray.id)).toBe(0);
+        expect((await db.app.findUniqueOrThrow({ where: { id: app.id } })).defaultChannelId).toBeNull();
+      });
+    });
+  });
+
   it('re-reads under the memory lock so a stale tombstone snapshot cannot overwrite a reused Channel (#1226)', async () => {
     const deletedAt = new Date(Date.now() - 60_000);
     const root = await db.node.create({
