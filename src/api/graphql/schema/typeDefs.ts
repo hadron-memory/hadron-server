@@ -9789,8 +9789,6 @@ export const typeDefs = `#graphql
     hash: String!
     summary: AutomationSummary!
     depth: JSON!
-    "#5404: always empty. Per-automation read grants are retired; what the App's runs read is its signed memory.read grants."
-    readGrants: [AutomationReadGrant!]! @deprecated(reason: "Retired by #5404; always empty.")
   }
 
   type AutomationApprovalRow {
@@ -9810,45 +9808,6 @@ export const typeDefs = `#graphql
     rows: [AutomationApprovalRow!]!
     nextCursor: String
     omitted: [AutomationApprovalOmission!]!
-  }
-
-  "#2484: an App's write grant on one memory under one loc prefix, for the App's userless runs only. It permits node create and update at the prefix and its colon-boundary descendants, checked live at each write; never delete, edges, memory settings or stored files, and nothing for another App's run, a user-backed run, an App key or a worker. A revoked grant stays as a terminal row. hrn:node:hadronmemory.com:specs:cor:agt:010:01"
-  type AppMemoryWriteGrant {
-    id: ID!
-    appId: ID!
-    "The granted memory. Null when the grant is on someone's personal or private memory and the caller is not its owner."
-    memoryUrn: String
-    "The loc prefix: the loc itself and its colon-boundary descendants (reports:team-progress does not cover reports:team-progressX). #4734: null whenever memoryUrn is null, because a prefix names content inside a memory the caller may not know exists; never shown without its memory URN."
-    prefix: String
-    "The register line this grant cites. A citation only, never evidence that the line exists. #4734: null whenever memoryUrn is null, as prefix is."
-    registerNodeUrn: String
-    "The person who set it."
-    grantedBy: String!
-    createdAt: DateTime!
-    revokedAt: DateTime
-    revokedBy: String
-    "True when this live grant can no longer take effect because its target memory is no longer one a write grant may target (for example an Agent system memory, or one later encrypted): the row is accurate but authorizes nothing, and only a revoke clears it. Derived at read by the same function the write doors call, never stored, and gone when the memory qualifies again. False on a revoked row and on an effective one. Null when memoryUrn is null (the memory is concealed from the caller). hrn:node:hadronmemory.com:specs:cor:agt:010:01"
-    notEffective: Boolean
-    "Why notEffective is true: system, encrypted, install-memory, no-owner or tenancy; null otherwise, and null whenever memoryUrn is null. Display only: a client must not branch on a value it does not know."
-    notEffectiveReason: String
-  }
-
-  "#2883: an automation's READ grant on one memory (the whole memory, or one loc prefix), held on the trigger row (a schedule or webhook) a run executes. Read-only: consulted only by the run's own node read, live at each read, never for writes, listing or search, and only for the memory's own run. It carries over an edit and a re-adoption and ends on revoke or when the trigger is deleted. Runs the trigger starts carry it; a manual run does not. hrn:node:hadronmemory.com:specs:cor:agt:010:01"
-  type AutomationReadGrant {
-    id: ID!
-    appId: ID!
-    "SCHEDULE or WEBHOOK."
-    triggerKind: String!
-    "The AgentSchedule or AgentWebhook id."
-    triggerId: ID!
-    memoryUrn: String
-    "The loc prefix (the loc itself and its colon-boundary descendants), or null for the whole memory."
-    prefix: String
-    "The person who gave it."
-    grantedBy: String!
-    createdAt: DateTime!
-    revokedAt: DateTime
-    revokedBy: String
   }
 
   "Effective include selection settings recorded by the compiler (hrn:node:hadronmemory.com:specs:cor:agt:040:12)."
@@ -10105,14 +10064,10 @@ export const typeDefs = `#graphql
     automationApprovals(appRef: String!, limit: Int = 20, after: String): AutomationApprovalPage!
     "#2441: state, hash, plain summary and graph depth for one trigger. MANUAL takes the origin run id. Same gate as approveAutomation."
     automationApproval(triggerKind: AutomationTriggerKind!, triggerRef: String!): AutomationApproval!
-    "#5404: retired; answers DOOR_RETIRED (extensions.replacement names the signed grant action). Read the App's memory.write grants from the grant listing instead."
-    appMemoryWriteGrants(appRef: String!, includeRevoked: Boolean = false, instruction: ActInstructionInput): [AppMemoryWriteGrant!]! @deprecated(reason: "Retired by #5404: sign a memory.write grant (createGrant).")
     "#3350: only this App's managers list its team snapshot grants; includeRevoked defaults false. Optional triggerKind (SCHEDULE or WEBHOOK) and triggerId narrow rows and total; triggerId requires triggerKind. Unknown or foreign triggers give an empty page. Authority is checked before filter validation. A held worker on a validated instruction may list within its own App; one ids-only team event per admitted instructed call, including an empty page."
     automationTeamSnapshotGrants(appRef: ID!, triggerKind: String, triggerId: ID, includeRevoked: Boolean, limit: Int, offset: Int, instruction: ActInstructionInput): AutomationTeamSnapshotGrantPage!
     "#3381: read one grant's eight metadata fields by id, including revoked rows. Only a person managing the grant's own App; no worker instruction arm. Unknown and unauthorized ids both refuse NOT_FOUND with the same message. hrn:node:hadronmemory.com:specs:cor:agt:050:23"
     automationTeamSnapshotGrant(id: ID!): AutomationTeamSnapshotGrant!
-    "#5404: retired; answers DOOR_RETIRED (extensions.replacement names the signed grant action). Read the App's memory.read grants from the grant listing instead."
-    automationReadGrants(appRef: String, memoryRef: String, includeRevoked: Boolean = false, instruction: ActInstructionInput): [AutomationReadGrant!]! @deprecated(reason: "Retired by #5404: sign a memory.read grant (createGrant).")
 
     """
     #1705 — one agent task, or null when it does not exist or the caller may
@@ -12977,18 +12932,10 @@ export const typeDefs = `#graphql
     approveAutomation(triggerKind: AutomationTriggerKind!, triggerRef: String!, expectedHash: String!): Boolean!
     "#2441: decline. An adopted trigger is revoked, so its next run fails AUTOMATION_UNADOPTED (REVOKE event); with nothing adopted it changes no state (DECLINE event). A MANUAL origin deletes its consent row. Runs already started keep their snapshot."
     declineAutomation(triggerKind: AutomationTriggerKind!, triggerRef: String!): Boolean!
-    "#5404: retired; answers DOOR_RETIRED (extensions.replacement names the signed grant action). Sign a memory.write grant instead."
-    setAppMemoryWriteGrant(appRef: String!, memoryRef: String!, prefix: String!, registerNodeUrn: String): AppMemoryWriteGrant! @deprecated(reason: "Retired by #5404: sign a memory.write grant (createGrant).")
-    "#5404: retired; answers DOOR_RETIRED (extensions.replacement names the signed grant action). Revoke the memory.write grant instead."
-    revokeAppMemoryWriteGrant(id: ID!, instruction: ActInstructionInput): AppMemoryWriteGrant! @deprecated(reason: "Retired by #5404: sign a memory.write grant (createGrant).")
     "#3350: App managers, as people acting as themselves, give this live schedule/webhook a read-only own-App team snapshot grant, off until given; identical repeat returns the live row. hrn:node:hadronmemory.com:specs:cor:agt:050:23"
     setAutomationTeamSnapshotGrant(appRef: ID!, triggerKind: String!, triggerId: ID!): AutomationTeamSnapshotGrant!
     "#3350: terminal revoke, App managers only. A held worker on a validated instruction may revoke within its own App; changing revokes record the worker and holder."
     revokeAutomationTeamSnapshotGrant(id: ID!, instruction: ActInstructionInput): AutomationTeamSnapshotGrant!
-    "#5404: retired; answers DOOR_RETIRED (extensions.replacement names the signed grant action). Sign a memory.read grant held by the App instead."
-    setAutomationReadGrant(appRef: String!, triggerKind: String!, triggerId: ID!, memoryRef: String!, prefix: String): AutomationReadGrant! @deprecated(reason: "Retired by #5404: sign a memory.read grant (createGrant).")
-    "#5404: retired; answers DOOR_RETIRED (extensions.replacement names the signed grant action). Revoke the memory.read grant instead."
-    revokeAutomationReadGrant(id: ID!, instruction: ActInstructionInput): AutomationReadGrant! @deprecated(reason: "Retired by #5404: sign a memory.read grant (createGrant).")
 
     """
     #1705 — create an agent task (hrn:node:hadronmemory.com:specs:cor:agt:050:06 root, :07 child). Writes

@@ -411,7 +411,16 @@ import { serverInfoFieldPresence } from '../lib/signing/surface.js';
 // series (the INSUFFICIENT_DATA thresholds then judge what is left; the week's shape drops that cycle's pre-fall pairs). A lookback's burn counts only after a rise of 2 points over it; the
 // longest lookback with a burn always counts, and the confidence follows the lookbacks that count. A client may therefore see a run-out
 // time disappear after a batch update, and a slow account (under 2 points an hour) read MEDIUM where it read HIGH. (0.60.0 is #5412.)
-export const HADRON_SERVER_VERSION = '0.61.0';
+// 0.66.0 — BREAKING (SDL removal + migration) (#5446, the contract step of #5404 (0.58.0); cor:acl:140:02, cor:agt:010:01): the retired
+// unsigned-grant doors are REMOVED, now that hadron-cli v0.63.0 (carrying hadron-cli#3319) no longer calls them. GraphQL: the queries
+// `appMemoryWriteGrants` and `automationReadGrants`, the mutations `setAppMemoryWriteGrant`, `revokeAppMemoryWriteGrant`,
+// `setAutomationReadGrant` and `revokeAutomationReadGrant`, the types `AppMemoryWriteGrant` and `AutomationReadGrant`, and the field
+// `AutomationApproval.readGrants` (always empty since 0.58.0) are gone: a query naming one fails validation like any unknown field. MCP:
+// `hadron_set_automation_read_grant`, `hadron_revoke_automation_read_grant` and `hadron_list_automation_read_grants` are no longer listed
+// and answer as an unknown tool. The `DOOR_RETIRED` code is gone with them. The migration drops the four tables (empty since 0.58.0) and
+// their trigger functions, waiting at most 5 s for a lock and refusing with HDPRF (boot retries) when it is not granted. The signed
+// `memory.read` and `memory.write` grants (`createGrant`) are unchanged. (0.62.0 to 0.65.0 are claimed by open PRs.)
+export const HADRON_SERVER_VERSION = '0.66.0';
 
 /**
  * #1006 — the MCP surface's CAPABILITY tokens: what this build can actually do,

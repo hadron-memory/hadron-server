@@ -125,7 +125,8 @@ describe('#5446 3. the four tables, their functions and their Prisma delegates a
       .filter((p) => p.endsWith('.ts') && !p.endsWith('.test.ts') && !p.startsWith('src/test/'));
     expect(production.length).toBeGreaterThan(500); // CONTROL
     for (const p of production) {
-      const src = readFileSync(p, 'utf8');
+      // Code only: the version notes in deploymentInfo.ts keep their history in comments.
+      const src = readFileSync(p, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"`])\/\/.*$/gm, '$1');
       expect(src, p).not.toMatch(/\bDOOR_RETIRED\b|resolvers\.retiredGrantDoors|automationReadGrantTools/);
     }
   });

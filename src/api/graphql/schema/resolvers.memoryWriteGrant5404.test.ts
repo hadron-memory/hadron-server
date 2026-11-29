@@ -5,17 +5,15 @@
  * Victor #155845): an App's userless runs reach a memory outside their own only through a SIGNED grant their App holds.
  *
  * Pinned (the issue's acceptance, as amended by the gate, comment 7218964670):
- *  1. the migration empties both unsigned grant tables and their event tables;
- *  2. a run is refused a read through an old per-automation read grant row and a write through an old App write grant row, on the
- *     GraphQL door, the run's own node tools and the MCP server, exactly as with no row;
+ *  1. (removed by #5446 with the tables) the migration empties both unsigned grant tables and their event tables;
+ *  2. (removed by #5446 with the tables) a run is refused a read or a write through an old unsigned row, exactly as with no row;
  *  3. the same read and write work once signed (`memory.read`, `memory.write`, whole memory and the one-loc prefix form);
  *  4. `memory.write` is refused unsigned (PENDING), by a signer who does not manage the memory, for the organization value, for a
  *     target the write rule refuses, and for a prefix with a list; a giver who stops managing the memory ends the write;
- *  5. the six retired GraphQL doors and the three MCP tools answer DOOR_RETIRED, for every caller and argument.
+ *  5. (removed by #5446 with the doors) the six retired GraphQL doors and the three MCP tools answered DOOR_RETIRED.
  *
- * Red on main: main has no `memory.write` action, no DOOR_RETIRED and no migration, and still honours the old rows.
+ * Red on the main of its day: it had no `memory.write` action and still honoured the old rows.
  */
-import { readFileSync, readdirSync } from 'fs';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../integrations/db/client.js';
 import { cleanDb } from '../../../test/helpers.js';
@@ -25,7 +23,7 @@ import { attestedAuthoring } from '../../../lib/authoringAttestation.js';
 import { writeNodeCore } from './resolvers.mutation.node.js';
 import { resolvers, type Context } from './resolvers.js';
 import { createTestableMcpServer } from '../../../mcp/server.js';
-import { canReadMemory, canWriteToMemory } from '../../../mcp/access-control.js';
+import { canReadMemory } from '../../../mcp/access-control.js';
 import { upsertPlatformActions } from '../../../lib/grants/actions.js';
 import { createPendingGrant, GrantCreateRefusal } from '../../../lib/grants/create.js';
 import { requireActionIssuer } from '../../../lib/grants/issuers.js';
@@ -79,8 +77,6 @@ const write = (memoryId: string, loc: string) => writeNodeCore(
   { ownerLimit: 'refuse', sizeCeiling: 'check', authoring: attestedAuthoring(null) },
 );
 const nodeAt = (memoryId: string, loc: string) => db.node.findFirst({ where: { memoryId, loc, deletedAt: null } });
-const mcpCreate = (memory: { urn: string }, loc: string) => createTestableMcpServer(f.principal as never)
-  .callToolText('hadron_create_node', { urn: `hrn:node:${memory.urn}:${loc}`, name: loc.split(':').pop()!, content: 'via mcp' });
 const mcpGet = (memory: { urn: string }, loc: string) => createTestableMcpServer(f.principal as never)
   .callToolText('hadron_get_node', { urn: `hrn:node:${memory.urn}:${loc}` });
 const auth = () => f.principal as never;
@@ -92,58 +88,8 @@ const toolCreate = (memory: { urn: string }, loc: string) =>
 const toolRead = (memory: { urn: string }, loc: string) =>
   hadronReadNode.execute({ db, run: f.run, principal: f.principal, log: () => undefined } as never, { urn: `hrn:node:${memory.urn}:${loc}` });
 
-/** The old unsigned rows, as the retired doors wrote them. */
-const oldWriteRow = () => db.appMemoryWriteGrant.create({ data: { appId: f.app.id, memoryId: f.dest.id, prefix: PREFIX, grantedBy: f.mgr.id } });
-const oldReadRow = () => db.appAutomationReadGrant.create({
-  data: { appId: f.app.id, triggerKind: 'SCHEDULE', triggerId: f.schedule.id, memoryId: f.dest.id, prefix: null, grantedBy: f.mgr.id },
-} as never);
-
-describe('1. the migration empties the unsigned grant tables (D-a, D-b)', () => {
-  it('rows and event rows of both grants are gone after the migration runs; nothing else is touched', async () => {
-    const w = await oldWriteRow();
-    await db.appMemoryWriteGrantEvent.create({ data: { grantId: w.id, appId: f.app.id, memoryId: f.dest.id, prefix: PREFIX, action: 'GRANT', actorUserId: f.mgr.id } } as never);
-    const r = await oldReadRow();
-    await db.appAutomationReadGrantEvent.create({
-      data: { grantId: (r as { id: string }).id, appId: f.app.id, triggerKind: 'SCHEDULE', triggerId: f.schedule.id, memoryId: f.dest.id, action: 'GRANT', actorUserId: f.mgr.id },
-    } as never);
-    const signed = await activeMemoryWriteGrant(f.app.id, f.dest.id, { issuerUserId: f.mgr.id });
-    const dir = readdirSync(new URL('../../../../prisma/migrations', import.meta.url)).find((d) => d.endsWith('_drop_unsigned_app_grants'));
-    expect(dir).toBeTruthy();
-    await db.$executeRawUnsafe(readFileSync(new URL(`../../../../prisma/migrations/${dir}/migration.sql`, import.meta.url), 'utf8'));
-    expect(await db.appMemoryWriteGrant.count()).toBe(0);
-    expect(await db.appMemoryWriteGrantEvent.count()).toBe(0);
-    expect(await db.appAutomationReadGrant.count()).toBe(0);
-    expect(await db.appAutomationReadGrantEvent.count()).toBe(0);
-    expect(await db.grant.findUnique({ where: { id: signed } })).not.toBeNull();
-    expect(await db.memory.count({ where: { id: f.dest.id } })).toBe(1);
-  });
-});
-
-describe('2. an old row reaches nothing', () => {
-  it('write: refused on GraphQL, the run tool and MCP with an old App write grant row covering the loc, exactly as with none', async () => {
-    await oldWriteRow();
-    await expect(write(f.dest.id, LOC)).rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } });
-    await expect(toolCreate(f.dest, `${PREFIX}:tool`)).rejects.toBeTruthy();
-    expect(await nodeAt(f.dest.id, `${PREFIX}:tool`)).toBeNull();
-    expect(await canWriteToMemory(db, auth(), f.dest.id)).toBe(false);
-    const withRow = await mcpCreate(f.dest, `${PREFIX}:mcp`);
-    await db.$executeRawUnsafe('TRUNCATE TABLE app_memory_write_grant_events, app_memory_write_grants');
-    expect(await mcpCreate(f.dest, `${PREFIX}:mcp`)).toBe(withRow);
-    expect(await nodeAt(f.dest.id, LOC)).toBeNull();
-    expect(await nodeAt(f.dest.id, `${PREFIX}:mcp`)).toBeNull();
-  });
-
-  it('read: refused on GraphQL and MCP with an old per-automation read grant row on the memory, exactly as with none', async () => {
-    await oldReadRow();
-    expect(await canReadMemory(db, auth(), f.dest.id)).toBe(false);
-    await expect(toolRead(f.dest, 'kept')).rejects.toBeTruthy();
-    await expect(Q.node({}, { ref: `hrn:node:${f.dest.urn}:kept` }, f.principal)).resolves.toBeNull();
-    const withRow = await mcpGet(f.dest, 'kept');
-    expect(withRow).not.toContain('secret kept');
-    await db.$executeRawUnsafe('TRUNCATE TABLE app_automation_read_grant_events, app_automation_read_grants');
-    expect(await mcpGet(f.dest, 'kept')).toBe(withRow);
-  });
-});
+// #5446: sections 1 (the #5404 migration emptying the unsigned tables) and 2 (an old row reaches nothing) left with the four
+// tables they wrote (prisma/migrations/20261129120000_drop_retired_app_grant_tables; src/lib/grants/retiredGrantRemoval5446.test.ts).
 
 describe('3. the same read and write work once signed', () => {
   it('memory.write on the whole memory: the GraphQL write door and the run tool create; another memory stays refused', async () => {
@@ -237,43 +183,8 @@ describe('4. memory.write is signed, by the memory\'s manager, for a target the 
   });
 });
 
-describe('5. the retired doors answer DOOR_RETIRED (Q2, until a CLI release carrying hadron-cli#3319 ships)', () => {
-  const retired = (replacement: string) => ({ extensions: { code: 'DOOR_RETIRED', replacement } });
-  it('every GraphQL door, for the App\'s manager and for an outsider, with real and junk arguments, writes nothing', async () => {
-    const outsider = await db.user.create({ data: { handle: `out-${generateId().slice(-6).toLowerCase()}` } });
-    for (const ctx of [{ db, userId: f.mgr.id, roles: [] }, { db, userId: outsider.id, roles: [] }]) {
-      for (const appRef of [f.app.id, 'nope']) {
-        await expect(M.setAppMemoryWriteGrant({}, { appRef, memoryRef: f.dest.id, prefix: PREFIX }, ctx)).rejects.toMatchObject(retired('memory.write'));
-        await expect(M.revokeAppMemoryWriteGrant({}, { id: appRef }, ctx)).rejects.toMatchObject(retired('memory.write'));
-        await expect(Q.appMemoryWriteGrants({}, { appRef }, ctx)).rejects.toMatchObject(retired('memory.write'));
-        await expect(M.setAutomationReadGrant({}, { appRef, triggerKind: 'SCHEDULE', triggerId: f.schedule.id, memoryRef: f.dest.id }, ctx)).rejects.toMatchObject(retired('memory.read'));
-        await expect(M.revokeAutomationReadGrant({}, { id: appRef }, ctx)).rejects.toMatchObject(retired('memory.read'));
-        await expect(Q.automationReadGrants({}, { appRef }, ctx)).rejects.toMatchObject(retired('memory.read'));
-      }
-    }
-    expect(await db.appMemoryWriteGrant.count()).toBe(0);
-    expect(await db.appAutomationReadGrant.count()).toBe(0);
-  });
-
-  it('the three MCP tools answer the same refusal and write nothing', async () => {
-    vi.stubEnv('PASSKEY_SIGNING_ENABLED', 'true');
-    const mcp = createTestableMcpServer({ userId: f.mgr.id, roles: [], clientId: 'cli' } as never);
-    const answers = [
-      await mcp.callToolText('hadron_set_automation_read_grant', { app: f.app.id, triggerKind: 'SCHEDULE', triggerId: f.schedule.id, memory: f.dest.id }),
-      await mcp.callToolText('hadron_revoke_automation_read_grant', { id: 'x' }),
-      await mcp.callToolText('hadron_list_automation_read_grants', { app: f.app.id }),
-    ];
-    for (const a of answers) expect(a.startsWith('[door_retired] '), a).toBe(true);
-    expect(await db.appAutomationReadGrant.count()).toBe(0);
-    vi.unstubAllEnvs();
-  });
-
-  it('AutomationApproval.readGrants is always empty', async () => {
-    await oldReadRow();
-    const approval = await Q.automationApproval({}, { triggerKind: 'SCHEDULE', triggerRef: f.schedule.id }, { db, userId: f.mgr.id, roles: [] }).catch(() => null);
-    if (approval) expect(approval.readGrants).toEqual([]);
-  });
-});
+// #5446: section 5 (the retired doors answered DOOR_RETIRED) left with the doors; their absence is pinned in
+// src/lib/grants/retiredGrantRemoval5446.test.ts.
 
 describe('6. Q3 (gate amendment 7228432741): memory.write takes the 0083 target rule, judged at every write, for userless runs only', () => {
   const teamSpace = () => db.memory.create({ data: { name: 'team', urn: `${f.org.urn}:team`, class: 'app', appId: f.app.id, organizationId: f.org.id } as never });

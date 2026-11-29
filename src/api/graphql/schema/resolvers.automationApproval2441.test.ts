@@ -443,29 +443,21 @@ describe('user-owned Apps (CHECKED contract: covered, nullable organization, str
     spy.mockRestore();
   });
 
-  // #5404 (cor:acl:140:02): the per-automation read grant is retired; `readGrants` stays in the SDL, deprecated, and is always
-  // empty. What an App's runs read outside their memories is its signed `memory.read` grants, which an approval does not list.
-  it('#5404 (was #2883): a legacy row whose entry is gone answers the stale-entry shape with an empty readGrants, never null', async () => {
+  // #5446 (the contract step of #5404, cor:acl:140:02): `AutomationApproval.readGrants` is gone with the per-automation read grant.
+  // What an App's runs read outside their memories is its signed `memory.read` grants, which an approval does not list.
+  it('#5446 (was #5404 / #2883): a legacy row whose entry is gone answers the stale-entry shape, with no readGrants', async () => {
     const f = await fixture();
     const legacy = await db.agentSchedule.create({ data: { id: generateId(), organizationId: f.org.id, appId: f.app.id, userId: f.user.id, name: 'Legacy', cron: '* * * * *', entryNodeUrn: 'hrn:node:adopt.test:flow:gone' } });
-    const target = await db.memory.create({ data: { name: 'KnowStale', urn: 'adopt.test:knowstale', class: 'knowledge', organizationId: f.org.id } });
-    await db.appAutomationReadGrant.create({ data: { appId: f.app.id, triggerKind: 'SCHEDULE', triggerId: legacy.id, memoryId: target.id, prefix: 'tasks', grantedBy: f.user.id } });
     const d = await Q.automationApproval({}, { triggerKind: 'SCHEDULE', triggerRef: legacy.id }, f.ctx);
     expect(d.state).toBe('UNADOPTED');
     expect(d.hash).toBe('');
-    expect(d.readGrants).toEqual([]);
+    expect(d).not.toHaveProperty('readGrants');
   });
 
-  it('#5404 (was #2883 0081 A): readGrants is empty for every trigger kind, whatever old rows or signed memory.read grants exist', async () => {
+  it('#5446 (was #5404 / #2883 0081 A): no approval carries readGrants, for any trigger kind, whatever signed memory.read grants exist', async () => {
     const f = await fixture();
     const target = await db.memory.create({ data: { name: 'Know', urn: 'adopt.test:know', class: 'knowledge', organizationId: f.org.id } });
-    const foreignOrg = await db.organization.create({ data: { name: 'Foreign', urn: 'foreign.test' } });
-    const hidden = await db.memory.create({ data: { name: 'Hid', urn: 'foreign.test:hid', class: 'knowledge', organizationId: foreignOrg.id } as never });
-    const base = { appId: f.app.id, triggerKind: 'SCHEDULE', triggerId: f.ref.SCHEDULE, grantedBy: f.user.id };
-    await db.appAutomationReadGrant.create({ data: { ...base, memoryId: target.id, prefix: 'tasks' } });
-    await db.appAutomationReadGrant.create({ data: { ...base, memoryId: target.id, prefix: 'old', revokedAt: new Date(), revokedBy: f.user.id } });
-    await db.appAutomationReadGrant.create({ data: { ...base, memoryId: hidden.id, prefix: null } });
     await activeMemoryReadGrant(f.app.id, target.id, { issuerUserId: f.user.id });
-    for (const kind of ['SCHEDULE', 'WEBHOOK', 'MANUAL'] as const) expect((await detail(f, kind)).readGrants).toEqual([]);
+    for (const kind of ['SCHEDULE', 'WEBHOOK', 'MANUAL'] as const) expect(await detail(f, kind)).not.toHaveProperty('readGrants');
   });
 });
