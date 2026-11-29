@@ -8437,6 +8437,8 @@ export const typeDefs = `#graphql
     requestedByUserId: ID
     requestedByWorkerId: ID
     requestedBySessionId: ID
+    "#4175 (hrn:node:hadronmemory.com:specs:cor:acl:140:01): the agent whose grant request an install copied into this grant (the installed agent, or a base agent whose request passed down). Null on every grant a person, worker, session or run asked for. The person who triggered the install is the actor of the grant's CREATE event, never its requester."
+    requestedByAgentId: ID
     startsAt: DateTime
     expiresAt: DateTime
     maxUses: Int

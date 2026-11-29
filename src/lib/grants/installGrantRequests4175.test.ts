@@ -260,3 +260,17 @@ describe('#4175 only a new installation writes; unreadable and expired cases (By
     expect(res.grantRequests.written[0].grantId).not.toBe(stale);
   });
 });
+
+describe('#4175 who asked, as every surface reads it (Byron)', () => {
+  it('(16) the signing page names the agent as the reason\'s author, and grant reads carry requestedByAgentId', async () => {
+    const a = await agent('pager');
+    await request(a, 'daily', await node(a.mem, 'processes:daily'));
+    const id = (await install(a)).grantRequests.written[0].grantId as string;
+    const { readGrant, reasonAuthorOf } = await import('../signing/grantCeremony.js');
+    const row = await db.$transaction((tx) => readGrant(tx, id, appId));
+    expect(await reasonAuthorOf(db as never, row!)).toEqual({ name: null, via: null, run: false, agent: { name: 'pager' } });
+    const { getGrantForManager } = await import('./read.js');
+    const view = await db.$transaction((tx) => getGrantForManager(tx as never, appId, id, true));
+    expect(view).toMatchObject({ requestedByAgentId: a.id, requestedByUserId: null });
+  });
+});

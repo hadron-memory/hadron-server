@@ -176,7 +176,7 @@ describe('hadron_list_grants (#3710)', () => {
     const g = out.grants.find((x) => x.id === spent)!;
     expect(g).toMatchObject({ allows: false });
     expect(Object.keys(g).sort()).toEqual(['action', 'activatedAt', 'allows', 'appId', 'createdAt', 'expiresAt', 'holderId', 'holderKind', 'id', 'issuerUserId', 'maxUses', 'reason',
-      'requestedBySessionId', 'requestedByUserId', 'requestedByWorkerId', 'revokedAt', 'signatureId', 'startsAt', 'urn', 'useCount', 'values', 'verificationKind', 'verifiedBy'].sort());
+      'requestedByAgentId', 'requestedBySessionId', 'requestedByUserId', 'requestedByWorkerId', 'revokedAt', 'signatureId', 'startsAt', 'urn', 'useCount', 'values', 'verificationKind', 'verifiedBy'].sort());
   });
 
   it('an installed agent whose licence is unusable lists nothing (licensing, not only installation)', async () => {
