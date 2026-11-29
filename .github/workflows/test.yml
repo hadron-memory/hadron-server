@@ -29,7 +29,7 @@ concurrency:
 
 jobs:
   # These regressions use node:test and are deliberately excluded from Vitest.
-  # Their fixtures stub stack commands; no Docker, database or install is needed.
+  # Their fixtures stub stack commands (and, for scripts/objectstore, `curl`); no Docker, database or install is needed.
   node-regressions:
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -39,7 +39,7 @@ jobs:
         with:
           node-version: '22'
       - name: Run disposable-stack Node regressions
-        run: node --test scripts/e2e/*.test.mjs
+        run: node --test scripts/e2e/*.test.mjs scripts/objectstore/*.test.mjs
 
   test-shard:
     # #4487: the shards run on PG17 (prod's major version) so version-dependent behavior (#4476's PG17+
