@@ -67,11 +67,10 @@ async function orgFixture() {
   return { org, app, memory, orgAdmin, orgOwner, plain, outsider, platformAdmin, ownerRole, appOnly, ctx };
 }
 
-/** A USER-owned App holding trigger rows from before a transfer (the only way they arise — every trigger
- * table has a non-null organization_id, and createAgentSchedule writes the App's org, null here; #2441's
- * liveApp note accepts any row org on a user-owned App). The memory keeps its pre-transfer org — the pin
- * walk is org-scoped — and is the App's own class 'app' memory, so the App principal can read it (#2411
- * cause 5) and the owner reads it through App participation. */
+/** A USER-owned App with an App-only trigger row. No door makes one (every trigger table has a non-null organization_id and
+ * requireScheduleAdmin refuses a user-owned App), so this is a hand-built shape. Since #98 the App's flow memory is its own
+ * tenant (organization null, owned by the user): the pin walk, which is scoped to the trigger row's organization, no longer
+ * reaches it, and the tests below pin that the owner is still ADMITTED and the capture fails closed. */
 async function userOwnedFixture() {
   const origin = await db.organization.create({ data: { name: 'Solo origin', urn: 'solo.test' } });
   const owner = await db.user.create({ data: { handle: 'solo-owner' } });
@@ -80,7 +79,7 @@ async function userOwnedFixture() {
   const app = await db.app.create({ data: { name: 'Solo', urn: 'solo-owner:app', ownerUserId: owner.id } });
   await db.appMember.create({ data: { appId: app.id, userId: owner.id, role: 'owner' } });
   await db.appMember.create({ data: { appId: app.id, userId: ownerRole.id, role: 'owner' } });
-  const memory = await db.memory.create({ data: { name: 'Flow', urn: 'solo-owner:flow', class: 'app', appId: app.id, organizationId: origin.id } });
+  const memory = await db.memory.create({ data: { name: 'Flow', urn: 'solo-owner:flow', class: 'app', appId: app.id, ownerUserId: owner.id } });
   await db.node.create({ data: { memoryId: memory.id, loc: 'entry', name: 'Entry', isRunnable: true, content: 'approved' } });
   const appOnly = await db.agentSchedule.create({ data: { id: generateId(), organizationId: origin.id, appId: app.id, userId: null, name: 'Solo flow', cron: '* * * * *', entryNodeUrn: 'hrn:node:solo-owner:flow:entry' } });
   const ctx = (user: { id: string }, roles: string[] = []) => ({ db, userId: user.id, roles });
@@ -181,11 +180,13 @@ describe('#2436 who may adopt an App-only trigger', () => {
   it('the owner of a user-owned App adopts its App-only trigger (strict owner arm)', async () => {
     const f = await userOwnedFixture();
     const input = { triggerKind: 'SCHEDULE' as const, triggerRef: f.appOnly.id };
-    const detail = await Q.automationApproval({}, input, f.ctx(f.owner));
-    expect(detail.state).toBe('UNADOPTED');
-    await expect(M.approveAutomation({}, { ...input, expectedHash: detail.hash }, f.ctx(f.owner))).resolves.toBe(true);
+    // #98: the App's flow memory is its own tenant (organization null, owned by the user) and a trigger row's organization is
+    // NOT NULL (no door makes one for a user-owned App), so the owner is admitted but the capture refuses the flow as another
+    // tenant's: fail closed, no adoption. The listing still shows the trigger, unadopted.
+    await expect(Q.automationApproval({}, input, f.ctx(f.owner))).rejects.toThrow(/out-of-scope node/);
+    await expect(M.approveAutomation({}, { ...input, expectedHash: 'a'.repeat(64) }, f.ctx(f.owner))).rejects.toThrow();
     const page = await Q.automationApprovals({}, { appRef: f.app.id }, f.ctx(f.owner));
-    expect(page.rows.map((r: any) => [r.triggerKind, r.triggerRef, r.state])).toEqual([['SCHEDULE', f.appOnly.id, 'ADOPTED']]);
+    expect(page.rows.map((r: any) => [r.triggerKind, r.triggerRef, r.state])).toEqual([['SCHEDULE', f.appOnly.id, 'UNADOPTED']]);
   });
 
   it('an owner-role member and a platform admin are refused on a user-owned App: only the owner adopts there', async () => {

@@ -226,23 +226,69 @@ describe('hadron-internal#92 the agent chat list', () => {
 });
 
 describe('hadron-internal#92 a user-owned App', () => {
-  it('has no organization to compare: a row kept under its pre-transfer organization stays the App\'s', async () => {
+  it('#98 is strict: a row under any organization is not a user-owned App\'s, whatever its appId says', async () => {
     const own = await row(userApp, 'own', null, otto.id);
-    const kept = await row(userApp, 'kept', elsewhere.id, null);
+    const foreign = await row(userApp, 'foreign', elsewhere.id, null);
     const auth = keyAuth(userApp.id);
     expect(await Q.memory(null, { ref: own.id }, ctxOf(auth)).then((m: any) => m?.id ?? null)).toBe(own.id);
-    // The App principal reads the pre-transfer row (the #2441 contract); the strict own-memory arm is unchanged and does not list it.
-    expect(await canReadMemory(db as never, auth, kept.id)).toBe(true);
+    // The App principal no longer reads a row of another tenant by its App id; the own-memory arm lists only the App's own row.
+    expect(await canReadMemory(db as never, auth, foreign.id)).toBe(false);
     expect([...(await ownAppMemoryIds(db as never, auth))]).toEqual([own.id]);
-    const map = await getMemoryAccess(db as never, userAuth(otto.id));
-    expect(map.has(own.id)).toBe(true);
-    expect(map.has(kept.id)).toBe(true);
-    // Exactly main's levels on the kept row, per principal (the comparison widens nothing beyond main's behaviour).
     const memberUser = await db.user.create({ data: { id: generateId(), githubId: 92_003, githubUsername: 'tr92mm', handle: `mm-${generateId().slice(-6)}` } });
     await db.appMember.create({ data: { appId: userApp.id, userId: memberUser.id, role: 'member' } });
-    const levels = async (auth: AuthContext) => (await getMemoryAccess(db as never, auth)).get(kept.id) ?? null;
-    expect({ owner: await levels(userAuth(otto.id)), member: await levels(userAuth(memberUser.id)), key: await levels(auth), stranger: await levels(userAuth(member.id)) })
-      .toEqual({ owner: 'READ_WRITE', member: 'READ_WRITE', key: 'READ_ONLY', stranger: null });
+    const levels = async (a: AuthContext, id: string) => (await getMemoryAccess(db as never, a)).get(id) ?? null;
+    for (const a of [userAuth(otto.id), userAuth(memberUser.id), auth, userAuth(member.id)]) expect(await levels(a, foreign.id)).toBeNull();
+    // The App's own row is unchanged for the same principals.
+    expect(await levels(userAuth(otto.id), own.id)).toBe('READ_WRITE');
+  }, 30_000);
+});
+
+describe('hadron-internal#98 the strict user-owned arm reaches every consumer of the shared predicate', () => {
+  it('appScopeMemoryIds lists the App\'s own organization-less row and not a row under an organization', async () => {
+    const own = await row(userApp, 'own', null, otto.id);
+    const foreign = await row(userApp, 'foreign', elsewhere.id, null);
+    const ids = await appScopeMemoryIds(db, userApp.id);
+    expect(ids).toContain(own.id);
+    expect(ids).not.toContain(foreign.id);
+  });
+
+  it('the team-chat locator never posts into a team root under an organization, and does into the App\'s own', async () => {
+    const foreign = await row(userApp, 'foreign', elsewhere.id, null);
+    const strayTeam = await ensureChannelWithRoot(db, { memoryId: foreign.id, loc: 'chats:team', name: 'team', createdBy: otto.id });
+    await db.channel.update({ where: { id: strayTeam.channel.id }, data: { lastSeq: 5 } });
+    const ctx = ctxOf(userAuth(otto.id));
+    const before = await db.node.count({ where: { memoryId: foreign.id } });
+    const outcome = await M.createTeamChatMessage({}, { appRef: userApp.urn, body: 'x' }, ctx).then(() => 'posted', (e: any) => e?.extensions?.code ?? 'error');
+    expect(outcome).not.toBe('posted');
+    expect((await db.channel.findUniqueOrThrow({ where: { id: strayTeam.channel.id } })).lastSeq).toBe(5);
+    expect(await db.node.count({ where: { memoryId: foreign.id } })).toBe(before);
+    const own = await row(userApp, 'own', null, otto.id);
+    await ensureChannelWithRoot(db, { memoryId: own.id, loc: 'chats:team', name: 'team', createdBy: otto.id });
+    await M.createTeamChatMessage({}, { appRef: userApp.urn, body: 'hello' }, ctx);
+    expect((await Q.teamChatMessages({}, { appRef: userApp.urn }, ctx)).items.map((m: any) => m.body)).toEqual(['hello']);
+    expect((await db.channel.findUniqueOrThrow({ where: { id: strayTeam.channel.id } })).lastSeq).toBe(5);
+  }, 30_000);
+
+  it('the chat-home locator and provisioner neither locate nor adopt a foreign legacy or keyed home, and do the App\'s own', async () => {
+    const agent = await db.agent.create({ data: { id: generateId(), name: 'H', urn: `${otto.handle}:h98`, ownerUserId: otto.id } as never });
+    await db.appAgent.create({ data: { appId: userApp.id, agentId: agent.id } });
+    const legacyUrn = `${userApp.urn}:h98:shared`;
+    const locate = () => locateAppClassMemory({ appId: userApp.id, agentId: agent.id, agentUrn: agent.urn, organizationId: null, db: db as never });
+    const foreign = await row(userApp, 'legacy-foreign', elsewhere.id, null);
+    await db.memory.update({ where: { id: foreign.id }, data: { urn: legacyUrn } });
+    expect(await locate()).toBeNull();
+    await db.memory.update({ where: { id: foreign.id }, data: { urn: `${generateId().slice(-8)}:legacy-foreign`, sharedMemoryOfAgentId: agent.id } });
+    expect(await locate()).toBeNull();
+    const refused = await findOrCreateAppClassMemory({
+      appId: userApp.id, appUrn: userApp.urn, appName: 'UserApp', agentId: agent.id, agentUrn: agent.urn, agentName: 'H',
+      organizationId: null, ownerUserId: otto.id, actingUserId: otto.id, db: db as never,
+    } as never).then(() => 'ok', (e: any) => e?.extensions?.code);
+    expect(refused).toBe('APP_NOT_FOUND');
+    // Control: the App's own keyed home is located.
+    await db.memory.update({ where: { id: foreign.id }, data: { sharedMemoryOfAgentId: null, deletedAt: new Date() } });
+    const own = await row(userApp, 'own-home', null, otto.id);
+    await db.memory.update({ where: { id: own.id }, data: { sharedMemoryOfAgentId: agent.id } });
+    expect(await locate()).toBe(own.id);
   }, 30_000);
 });
 
@@ -289,14 +335,15 @@ describe('hadron-internal#92 the shared predicates', () => {
     const opts = { appOwnerUserId: null, impersonating: false };
     expect(isTeamSpaceRow({ ...shape, organizationId: 'o1' }, { ...opts, appOrganizationId: 'o1' })).toBe(true);
     expect(isTeamSpaceRow({ ...shape, organizationId: 'o2' }, { ...opts, appOrganizationId: 'o1' })).toBe(false);
-    expect(isTeamSpaceRow({ ...shape, organizationId: 'o1' }, { ...opts, appOrganizationId: null })).toBe(true);
+    // #98: a user-owned App (organization null) is as strict as an organization's: a row under an organization is not its own.
+    expect(isTeamSpaceRow({ ...shape, organizationId: 'o1' }, { ...opts, appOrganizationId: null })).toBe(false);
     expect(isTeamSpaceRow({ ...shape, organizationId: null }, { ...opts, appOrganizationId: null })).toBe(true);
-    // An organization App rejects a row with no organization; a user-owned App accepts any (it has none to compare).
+    // An organization App rejects a row with no organization.
     expect(isTeamSpaceRow({ ...shape, organizationId: null }, { ...opts, appOrganizationId: 'o1' })).toBe(false);
   });
   it('the row filters carry the App id and its organization', () => {
     expect(appTenantRowFilter({ id: 'a', organizationId: 'o1' })).toEqual({ appId: 'a', organizationId: 'o1' });
-    expect(appTenantRowFilter({ id: 'a', organizationId: null })).toEqual({ appId: 'a' });
+    expect(appTenantRowFilter({ id: 'a', organizationId: null })).toEqual({ appId: 'a', organizationId: null });
     expect(appsTenantRowFilter([])).toEqual({ AND: [{ OR: [] }] });
     // An absent organization never drops the bound: only an explicit null means user-owned.
     const absent = { id: 'a' } as unknown as { id: string; organizationId: string | null };
