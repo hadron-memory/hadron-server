@@ -116,15 +116,23 @@ describe('hadron-internal#95 each consumer', () => {
     expect(got?.id).toBe(own);
   }, 30_000);
 
-  it('teamWorkItems locates the worklog in the App\'s own row only', async () => {
+  it('teamWorkItems reads the worklog of the App\'s own row and never a foreign row\'s records', async () => {
+    const record = (memoryId: string, ref: string) =>
+      db.node.create({
+        data: {
+          id: generateId(), memoryId, loc: `worklog:${generateId().slice(-8)}`, name: `pr merged ${ref}`, nodeType: 'record', objectType: 'worklog',
+          properties: { workerName: 'w', tool: 'github', kind: 'pr', ref, action: 'merged', at: new Date().toISOString() },
+        } as never,
+      });
+    // The foreign row is older and holds a worklog root and a record; an id-only locator would read it.
     await db.node.create({ data: { id: generateId(), memoryId: foreign, loc: 'worklog', name: 'worklog', content: '' } });
-    // With only the foreign row holding a worklog root there is no ledger to read.
-    const empty = await Q.teamWorkItems({}, { appRef: app.id }, ctxOf(member.id));
-    expect(empty.items).toEqual([]);
+    await record(foreign, 'o/foreign#1');
+    expect((await Q.teamWorkItems({}, { appRef: app.id }, ctxOf(member.id))).items).toEqual([]);
+    // Control: the App's own worklog (same shape) is read, and only it.
     await db.node.create({ data: { id: generateId(), memoryId: own, loc: 'worklog', name: 'worklog', content: '' } });
-    const present = await Q.teamWorkItems({}, { appRef: app.id }, ctxOf(member.id));
-    expect(present.items).toEqual([]);
-    expect(await resolveAppTeamSpaceMemoryIds(db as never, app.id)).toEqual([own]);
+    await record(own, 'o/own#2');
+    const page = await Q.teamWorkItems({}, { appRef: app.id }, ctxOf(member.id));
+    expect(page.items.map((i: { ref: string }) => i.ref)).toEqual(['o/own#2']);
   }, 30_000);
 
   it('the Channel host lookup picks the App\'s own row', async () => {
