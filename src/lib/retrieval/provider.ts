@@ -119,6 +119,9 @@ export interface FilterWhereOpts {
   includeDeleted?: boolean;
 }
 
+/** #5169 — which weight order a lexical search ranks with (hrn:node:hadronmemory.com:specs:cor:rag:010:02, Tunable). */
+export type LexicalWeighting = 'default' | 'identifier';
+
 export interface LexicalSearchOpts {
   db: PrismaClient;
   /** #2421: opt-in role-task candidate set and abstract-only matching; ordinary search unchanged. */
@@ -129,6 +132,8 @@ export interface LexicalSearchOpts {
   memoryIds: string[];
   /** Weight-mask: only these fields' weight classes contribute to the score. Omit = all. */
   fields?: LexicalField[];
+  /** #5169 — the weight order: `identifier` for a query that names a node URN or loc. Omit = the defaults. */
+  weighting?: LexicalWeighting;
   /** Structured filters, applied in-SQL. */
   filter?: NodeSqlFilter;
   /** Include soft-deleted nodes (default false). */

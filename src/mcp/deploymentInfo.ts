@@ -417,7 +417,10 @@ import { serverInfoFieldPresence } from '../lib/signing/surface.js';
 // `hadron_store_file`, a transfer's receiving side) judges the user's limit for such a memory. With no data change, a user may now be over
 // their `assetBytes` limit and refused `OWNER_LIMIT_REACHED` on their next upload there, and an organization may drop under its own. The stored
 // owner is unchanged; `nodeBytes` still counts for it. (0.61.0 is #5507.)
-// 0.63.0 — BREAKING (stored values and behaviour, no SDL change) (#5453 PR A, Holger 2026-11-27 and the renames of 2026-11-28, decision record sections 16 and 17; the Proposed lines of cor:dmo:020:04,
+// 0.65.0 — DOCS (no behaviour change) (#5443): the SDL description of `OwnerLimitUsage.used` no longer cites an issue number; it states the
+// same rule (a person's nodes in their personal or private memory made under an Agent count for that person). (0.63.0 and 0.64.0 are claimed by
+// open PRs.)
+// 0.66.0 — BREAKING (stored values and behaviour, no SDL change) (#5453 PR A, Holger 2026-11-27 and the renames of 2026-11-28, decision record sections 16 and 17; the Proposed lines of cor:dmo:020:04,
 // cor:agt:040:05, :06, :12, :18): every node that defines an Agent is node type `system`, and its ROLE names the kind. A compiled boot
 // prompt is `system` / `prompt.boot.compiled` (the node type `compiled-boot-prompt` is retired: no row holds it and the database refuses
 // it), a source `prompt.boot.source`, an included rule `prompt.boot.rule` (was `boot-prompt-rule`), and a chatbot's conversation, stage
@@ -429,8 +432,9 @@ import { serverInfoFieldPresence } from '../lib/signing/surface.js';
 // worker session still writes a rule and is still refused a source (worker sessions writing sources and compiling is PR B). The MCP
 // `nodeType` descriptions no longer list `task` or `compiled-boot-prompt`. The same migration renames a
 // memory's (and a template's) role rulebook keys `boot-prompt`, `boot-prompt.<x>` and `boot-prompt-rule[.<x>]` to `prompt.boot`, `prompt.boot.<x>`
-// and `prompt.boot.rule[.<x>]`, so a writer restriction keeps governing the renamed nodes. (0.62.0 is #5506, merged first.)
-export const HADRON_SERVER_VERSION = '0.63.0';
+// and `prompt.boot.rule[.<x>]`, so a writer restriction keeps governing the renamed nodes. (Renumbered from 0.63.0 when
+// main took 0.65.0 for #5443, so the version only rises: a 0.65.0 server without this change must not read as having it.)
+export const HADRON_SERVER_VERSION = '0.66.0';
 
 /**
  * #1006 — the MCP surface's CAPABILITY tokens: what this build can actually do,

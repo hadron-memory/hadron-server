@@ -42,6 +42,7 @@ import { agentQueries } from './resolvers.query.agent.js';
 import { appQueries } from './resolvers.query.app.js';
 import { chatQueries } from './resolvers.query.chat.js';
 import { sessionQueries } from './resolvers.query.session.js';
+import { sessionRecoveryMutations, sessionRecoveryQueries } from './resolvers.sessionRecovery5532.js';
 import { slackQueries } from './resolvers.query.slack.js';
 import { telegramQueries } from './resolvers.query.telegram.js';
 import { mcpQueries } from './resolvers.query.mcp.js';
@@ -270,6 +271,7 @@ export const resolvers = {
     ...teamRoleQueries,
     ...teamSpecQueries,
     ...sessionQueries,
+    ...sessionRecoveryQueries,
     ...slackQueries,
     ...telegramQueries,
     ...mcpQueries,
@@ -365,6 +367,7 @@ export const resolvers = {
     ...appMutations,
     ...chatMutations,
     ...sessionMutations,
+    ...sessionRecoveryMutations,
     ...slackMutations,
     ...telegramMutations,
     ...mcpMutations,

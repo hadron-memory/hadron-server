@@ -2311,7 +2311,7 @@ export const typeDefs = `#graphql
     key: String!
     "The limit in force, a base-10 integer string: the owner's own limit, else the deployment default for that kind of owner. Null means unlimited."
     limit: String
-    "How much the owner holds now, a base-10 integer string, counted when asked for. A total only. For nodes (hadron-server issue 5434): the nodes a person writes in their personal memory made under an Agent count for that person, not for the Agent's organization."
+    "How much the owner holds now, a base-10 integer string, counted when asked for. A total only. For nodes, the nodes a person writes in their personal or private memory made under an Agent count for that person, not for the Agent's organization."
     used: String!
   }
 
@@ -10720,6 +10720,19 @@ export const typeDefs = `#graphql
     (SYSTEM memory class excluded by default; explicit wins). Returns a
     scored-hit envelope. Access-scoped identically to the per-kind node queries.
 
+    #5169: in every mode but regex, a query that names an identifier finds the
+    node it names ahead of nodes that only mention it. A node URN
+    (hrn:node:<root>:<memory>:<loc>) searches its loc within its memory; a
+    memory URN followed by text (hrn:mem:<root>:<memory> <text>) searches the
+    text within that memory; one colon-joined token with no spaces (a loc,
+    such as dev:preflight) searches as written. The memory is a narrowing
+    filter (hrn:node:hadronmemory.com:specs:cor:api:090:02): it is intersected
+    with filter.memoryRefs and with your access, and a memory that does not
+    exist answers the same empty result as one you cannot read. These queries
+    rank with an identifier weight order (name, alias, loc and tags above
+    content; hrn:node:hadronmemory.com:specs:cor:rag:010:02): a weight, not a
+    guarantee.
+
     orgRef (optional) narrows the accessible scope to a single organization the
     caller is a member of; a non-member orgRef returns an empty envelope
     (total 0, no existence disclosure). Combined with filter.isRunnable: true
@@ -11151,6 +11164,14 @@ export const typeDefs = `#graphql
     """
     sessionsPage(type: String, repo: String, customerId: String, workerRef: String, limit: Int, offset: Int): SessionPage!
     session(id: ID!): Session
+    """
+    #5532 (hrn:node:hadronmemory.com:specs:cor:agt:040:10, "what would be served") - the boot prompt a bind of your
+    own worker would be served now: the same resolver and the same typed refusals, never a fallback, and it records
+    NOTHING (not a served-prompt record). Only for your own open worker session, for its own worker: another worker's
+    session, an unknown one and an unbound caller answer as an absent session, an ended one SESSION_ENDED, a session with
+    no worker SESSION_NOT_WORKER_BOUND.
+    """
+    sessionBootPrompt(sessionId: ID!): BootPromptServeOutcome!
 
     """
     The uniform single-user read (#473). 'ref' accepts a primary key or a
@@ -14639,6 +14660,19 @@ export const typeDefs = `#graphql
     impersonation caller receives the same absent-session answer.
     """
     createResumeClaim(sessionId: ID!): ResumeClaimReceipt!
+    """
+    #5532 (hrn:node:hadronmemory.com:specs:cor:agt:050:27 part 3) - say which checkpoint node the reset you are about to
+    take wrote for you to read, or, with a null checkpointNodeId, that this reset wrote none (an earlier one that was never
+    taken is cleared: only the most recent reset counts). The node must be a live node in your worker's own working memory.
+    Only your own open worker session; refusals as sessionBootPrompt. The node is never changed or deleted.
+    """
+    registerSessionCheckpoint(sessionId: ID!, checkpointNodeId: ID): Boolean!
+    """
+    #5532 - take the registered checkpoint once: returns its node URN and clears the registration in the same guarded
+    update, so a second take (or two at once) returns null for all but one. Null too when nothing is registered. Only your
+    own open worker session; the host key's contextReset read never takes anything.
+    """
+    takeSessionCheckpoint(sessionId: ID!): String
     """
     #1956 (hrn:node:hadronmemory.com:specs:cor:agt:020:03) — recover your worker binding after a context reset,
     with one call and no arguments. One unused resume claim of yours binds it
