@@ -95,8 +95,9 @@ describe('hadron-internal#95 the helper itself', () => {
     expect(await resolveAppTeamSpaceMemoryIds(db as never, userApp.id)).toEqual([mine]);
   });
 
-  it('an unknown App answers nothing', async () => {
+  it('an unknown App answers nothing, from both the team-space and the free-standing resolver', async () => {
     expect(await resolveAppTeamSpaceMemoryIds(db as never, generateId())).toEqual([]);
+    expect(await resolveAppFreeStandingMemoryIds(db as never, generateId(), [])).toEqual([]);
   });
 });
 
