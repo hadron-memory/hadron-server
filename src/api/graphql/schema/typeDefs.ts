@@ -16200,8 +16200,8 @@ export const typeDefs = `#graphql
 
     """
     Delete one of an Agent's revisions by loc (#4488). Same gate as restoreRevision: the Agent's manager.
-    Refuses, before any write, the published (pinned) revision (REVISION_PUBLISHED) and the Agent's only
-    revision (REVISION_ONLY). A deleted revision leaves the list and can no longer be restored; its slot
+    Refuses, before any write, the published (pinned) revision (REVISION_PUBLISHED), the Agent's only
+    revision (REVISION_ONLY), and an Agent with no system memory (AGENT_HAS_NO_SYSTEM_MEMORY, #5142). A deleted revision leaves the list and can no longer be restored; its slot
     number is not reused, so a delete does not free a slot (see agentRevisions).
 
     Accepts the entity's ID or URN.
