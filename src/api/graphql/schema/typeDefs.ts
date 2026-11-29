@@ -15002,9 +15002,11 @@ export const typeDefs = `#graphql
     Authorization is split by class: 'app'/'knowledge' are shared data and
     require the App's user-owner or owning-org OWNER/ADMIN. Personal/private
     require the caller's actual App membership (the caller becomes the owner),
-    with no platform-admin membership bypass; they are not yet supported for
-    a user-owned App. Only the signed-in member acting as themselves creates
-    one: a run principal, worker session, App key or impersonation is refused.
+    with no platform-admin membership bypass. In a user-owned App the person who
+    owns it needs no membership row for their own memory, and each member holds
+    their own (hrn:node:hadronmemory.com:specs:cor:dmo:060:20). Only the signed-in
+    member acting as themselves creates one: a run principal, worker session,
+    App key or impersonation is refused.
     The install is rechecked as live and licensed in the deciding transaction.
     Live name collisions of an app or knowledge memory are aliased to a free URN.
 

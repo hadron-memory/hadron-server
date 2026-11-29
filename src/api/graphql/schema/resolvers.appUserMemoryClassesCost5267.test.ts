@@ -40,7 +40,7 @@ let logged: import('../../../generated/prisma/index.js').PrismaClient;
  * in 4 of 1200 repeated runs; the failing CI run read 12 where 14 is the shape's cost). It is not a query the app or the field
  * writes. What it is was not proven (the pool's own connection check is the likely source; only its text and that it appears under
  * load were observed). It is excluded BY TEXT, exactly: any other statement,
- * however it arrives, is counted, and the per-App equality and the [7,14,24] pins stay exact (no tolerance). THE LIMIT of an
+ * however it arrives, is counted, and the per-App equality and the [5,12,22] pins stay exact (no tolerance). THE LIMIT of an
  * exact-text filter: a bare `SELECT 1` issued by app code would be invisible here; the only one in src is the /health probe,
  * and a pin below keeps the field's own files free of one.
  */
@@ -155,7 +155,7 @@ describe('#5267 the weight is what the field costs', () => {
     // Every App of a shape costs the same: the count has no per-App variance, so the max over the 30 samples is the shape's cost.
     for (const s of ['A', 'B', 'C'] as const) expect(new Set(per[s]).size, `shape ${s} statements per App: ${per[s]}`).toBe(1);
     // The doc comment's figures are pinned too, so it cannot drift from what the field issues.
-    expect([worst('A'), worst('B'), worst('C')]).toEqual([7, 14, 24]);
+    expect([worst('A'), worst('B'), worst('C')]).toEqual([5, 12, 22]);
     for (const s of ['A', 'B', 'C'] as const) expect(worst(s)).toBeLessThanOrEqual(APP_VIEWER_USER_MEMORY_CLASSES_COST);
     expect(worst('C')).toBe(APP_VIEWER_USER_MEMORY_CLASSES_COST);
   });

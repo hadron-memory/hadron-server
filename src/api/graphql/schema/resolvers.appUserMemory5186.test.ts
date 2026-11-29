@@ -9,13 +9,16 @@ import { db } from '../../../integrations/db/client.js';
 import { cleanDb, createDbAppAgent, createDbAppMember } from '../../../test/helpers.js';
 import { resolvers, type Context } from './resolvers.js';
 import { generateId } from '../../../lib/id.js';
-import { canReadMemoryRecord, getAccessibleMemoryIds } from './resolvers.helpers.js';
+import { canReadMemoryRecord as gate, getAccessibleMemoryIds } from './resolvers.helpers.js';
 import { canReadMemory, canWriteToMemory } from '../../../mcp/access-control.js';
 import { creatableAppUserMemoryClasses } from './appUserMemoryEligibility.js';
 
 type Fn = (_: unknown, a: Record<string, unknown>, c: Context) => Promise<any>;
 const create = resolvers.Mutation.createMemoryInApp as Fn;
 const attach = resolvers.Mutation.attachMemoryToApp as Fn;
+/** The record gate takes the stored row, not an id. */
+const canReadMemoryRecord = async (ctx: Context, id: string) =>
+  gate(ctx, await db.memory.findUniqueOrThrow({ where: { id } }));
 const code = (e: unknown) => (e as { extensions?: { code?: string } })?.extensions?.code;
 const asUser = (userId: string, extra: Partial<Context> = {}): Context => ({ db, userId, roles: [], ...extra }) as Context;
 
@@ -87,6 +90,27 @@ describe('S1/S4/S6: the person is owner and tenant, the URN roots on their handl
     const results = await Promise.allSettled([mk(owner, 'private'), mk(owner, 'private'), mk(owner, 'private')]);
     expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
     expect(await db.memory.count({ where: { appId: app.id, userId: owner.id, class: 'private', deletedAt: null } })).toBe(1);
+  });
+
+  it('the no-row owner create WAITS on the (App, user) advisory lock (guard pinned directly: the URN unique alone would also yield one memory)', async () => {
+    let released!: () => void;
+    const hold = new Promise<void>((r) => { released = r; });
+    let locked!: () => void;
+    const gotLock = new Promise<void>((r) => { locked = r; });
+    const holder = db.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${'app-user-memory:' + app.id}), hashtext(${owner.id}))`;
+      locked();
+      await hold;
+    }, { timeout: 30000 });
+    await gotLock;
+    let done = false;
+    const creating = mk(owner, 'private').then((m) => { done = true; return m; });
+    await new Promise((r) => setTimeout(r, 1500));
+    expect(done).toBe(false);
+    released();
+    await holder;
+    await creating;
+    expect(done).toBe(true);
   });
 
   it('S12: a non-member (platform admin included) is refused FORBIDDEN, an impersonation and an App key are refused', async () => {

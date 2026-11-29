@@ -417,7 +417,12 @@ import { serverInfoFieldPresence } from '../lib/signing/surface.js';
 // `hadron_store_file`, a transfer's receiving side) judges the user's limit for such a memory. With no data change, a user may now be over
 // their `assetBytes` limit and refused `OWNER_LIMIT_REACHED` on their next upload there, and an organization may drop under its own. The stored
 // owner is unchanged; `nodeBytes` still counts for it. (0.61.0 is #5507.)
-export const HADRON_SERVER_VERSION = '0.62.0';
+// 0.63.0 — BEHAVIOUR (no SDL shape change) (#5186, A4 of #5182; cor:dmo:060:20): `createMemoryInApp` no longer refuses a personal or
+// private memory in a USER-OWNED App. The person is owner and tenant (organizationId null, ownerUserId = userId), the URN roots on their
+// handle, and the App's user-owner needs no app_members row for their own memory (serialized by an advisory lock on App and user).
+// `App.viewerAppUserMemoryClasses` answers the same for that owner. No access rule changes: neither the App owner nor a member reads the
+// other's memory. The viewer field's admission cost is re-measured: 22 per App (was 24). (0.62.0 is #5506.)
+export const HADRON_SERVER_VERSION = '0.63.0';
 
 /**
  * #1006 — the MCP surface's CAPABILITY tokens: what this build can actually do,
