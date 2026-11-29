@@ -117,8 +117,9 @@ export function isBootPromptSourceRole(role: string | null | undefined): boolean
  * What a row captured BEFORE the rename is written back as (a node revision, an Agent snapshot): the retired compiled
  * type becomes `system` / `prompt.boot.compiled`; the bare `boot-prompt` role and `boot-prompt.source` a source
  * (`prompt.boot.source`), and so does a `boot-prompt.compiled` ROLE on any other type; every other legacy family role
- * as {@link modernBootPromptRole} says. A row already in today's form, and every other row, comes back as it is. A capture that holds no node type (a
- * pre-#620 revision) restores no type either: only its role is brought forward.
+ * as {@link modernBootPromptRole} says. A legacy row of type `info` becomes `system`; any other type is kept. A row already in today's form, and every
+ * other row, comes back as it is. A capture that holds no node type (a pre-#620 revision) restores no type either:
+ * only its role is brought forward.
  */
 export function modernBootPromptKind<T extends { nodeType?: string | null; role?: string | null }>(captured: T): T {
   if (captured.nodeType === RETIRED_COMPILED_BOOT_PROMPT_NODE_TYPE) {
@@ -126,7 +127,9 @@ export function modernBootPromptKind<T extends { nodeType?: string | null; role?
   }
   const role = modernBootPromptRole(captured.role);
   if (role === null) return captured;
-  return { ...captured, role, ...(captured.nodeType == null ? {} : { nodeType: BOOT_PROMPT_NODE_TYPE }) };
+  // Only the default `info` becomes `system`, as in the migration's steps 2 and 3; any other type is somebody's choice
+  // and is kept, and a capture with no type restores none (#5461 Jonas delta N2).
+  return { ...captured, role, ...(captured.nodeType === 'info' ? { nodeType: BOOT_PROMPT_NODE_TYPE } : {}) };
 }
 
 /**

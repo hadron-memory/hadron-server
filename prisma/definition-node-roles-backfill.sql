@@ -24,6 +24,7 @@
 --   5. the role rulebooks follow the nodes (`node_role_rules`, per config; `memory_config_template_rules`, per template):
 --        rule key `boot-prompt`           -> `prompt.boot`         `boot-prompt.<x>`      -> `prompt.boot.<x>`
 --        rule key `boot-prompt-rule`      -> `prompt.boot.rule`    `boot-prompt-rule.<x>` -> `prompt.boot.rule.<x>`
+--        rule key `boot-prompt.compiled`  -> `prompt.boot.source`, as step 2 does with the nodes (the exception to `<x>`)
 --      Without it a writer restriction keyed on the old names would govern nothing after steps 2 and 3 (Rook, #5461
 --      sec10 P2-1). Every field of the row moves with its key. Where the new key already has a row in that rulebook
 --      (another old key mapped there first in this run, or someone wrote it), nothing is merged but the writer level and
@@ -227,6 +228,9 @@ BEGIN
   LOOP
     new_key := CASE
       WHEN rule_row."role" = 'boot-prompt' THEN 'prompt.boot'
+      -- Follows the nodes: a compile wrote the bare role before this change, so a `boot-prompt.compiled` node was never a
+      -- compiled prompt, and step 2 makes it a source (#5461 Jonas delta N1).
+      WHEN rule_row."role" = 'boot-prompt.compiled' THEN 'prompt.boot.source'
       WHEN rule_row."role" = 'boot-prompt-rule' THEN 'prompt.boot.rule'
       WHEN rule_row."role" LIKE 'boot-prompt-rule.%' THEN 'prompt.boot.rule.' || substr(rule_row."role", 18)
       ELSE 'prompt.boot.' || substr(rule_row."role", 13) END;
@@ -249,6 +253,9 @@ BEGIN
   LOOP
     new_key := CASE
       WHEN rule_row."role" = 'boot-prompt' THEN 'prompt.boot'
+      -- Follows the nodes: a compile wrote the bare role before this change, so a `boot-prompt.compiled` node was never a
+      -- compiled prompt, and step 2 makes it a source (#5461 Jonas delta N1).
+      WHEN rule_row."role" = 'boot-prompt.compiled' THEN 'prompt.boot.source'
       WHEN rule_row."role" = 'boot-prompt-rule' THEN 'prompt.boot.rule'
       WHEN rule_row."role" LIKE 'boot-prompt-rule.%' THEN 'prompt.boot.rule.' || substr(rule_row."role", 18)
       ELSE 'prompt.boot.' || substr(rule_row."role", 13) END;

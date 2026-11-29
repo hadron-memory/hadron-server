@@ -291,6 +291,10 @@ describe('#5453 what an old capture restores as (modernBootPromptKind)', () => {
     [{ nodeType: 'system', role: 'boot-prompt.compiled' }, { nodeType: 'system', role: 'prompt.boot.source' }],
     [{ nodeType: 'info', role: 'boot-prompt.compiled' }, { nodeType: 'system', role: 'prompt.boot.source' }],
     [{ nodeType: 'info', role: 'boot-prompt.coordinator' }, { nodeType: 'system', role: 'prompt.boot.coordinator' }],
+    // #5461 Jonas delta N2: only `info` is retyped, as in the migration; another type is kept, and no type stays none.
+    [{ nodeType: 'data', role: 'boot-prompt' }, { nodeType: 'data', role: 'prompt.boot.source' }],
+    [{ nodeType: 'reference', role: 'boot-prompt-rule.house' }, { nodeType: 'reference', role: 'prompt.boot.rule.house' }],
+    [{ role: 'boot-prompt.worker' }, { role: 'prompt.boot.worker' }],
     [{ nodeType: 'info', role: 'boot-prompt-rule.house' }, { nodeType: 'system', role: 'prompt.boot.rule.house' }],
     [{ nodeType: 'info', role: 'boot-prompt.rule.dot' }, { nodeType: 'system', role: 'prompt.boot.rule.dot' }],
     [{ nodeType: 'system', role: 'prompt.boot.source' }, { nodeType: 'system', role: 'prompt.boot.source' }],
@@ -498,6 +502,17 @@ describe('#5461 sec10 P2-1: the role rulebooks follow the nodes', () => {
     await migrate();
     expect((await db.memoryConfigTemplateRule.findFirstOrThrow({ where: { templateId: t.id, role: 'prompt.boot' }, select: { writers: true, enabled: true } })))
       .toEqual({ writers: 'ADMIN', enabled: true });
+  });
+
+  it('#5461 Jonas delta N1: a boot-prompt.compiled rule key follows its nodes to prompt.boot.source and keeps governing them', async () => {
+    const config = await rulebook(agentMem, [{ role: 'boot-prompt.compiled', writers: 'ADMIN' }]);
+    const node = await put(agentMem, 'boot:legacy-compiled', { role: 'boot-prompt.compiled' });
+    const who = await contributor();
+    expect(await roleWritersRefusal(db as never, who, agentMem, { priorRole: 'boot-prompt.compiled', nextRole: 'boot-prompt.compiled' })).not.toBeNull();
+    await migrate();
+    expect(await kind(node.id)).toEqual(['system', 'prompt.boot.source']);
+    expect((await keys(config)).map((k) => k.role)).toEqual(['prompt.boot.source']);
+    expect(await roleWritersRefusal(db as never, who, agentMem, { priorRole: 'prompt.boot.source', nextRole: 'prompt.boot.source' })).not.toBeNull();
   });
 
   it('a template rulebook is renamed the same way', async () => {
