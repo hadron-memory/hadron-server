@@ -238,6 +238,15 @@ describe('#5097 the JWT and cookie routes', () => {
     expect(reader.status).toBe(200);
   });
 
+  it('the refusal follows redirect_uri validation: an unregistered redirect_uri is never redirected to, for a BILLING-only user', async () => {
+    await db.oAuthClient.create({ data: { clientId, clientName: 'B5097 Client', redirectUris: [REDIRECT] } });
+    const url = authorizeUrl().replace(encodeURIComponent(REDIRECT), encodeURIComponent('https://evil.example/cb'));
+    const res = await fetch(url, { redirect: 'manual', headers: { cookie: await cookieOf(billingUser) } });
+    expect(res.status).toBe(400);
+    expect(res.headers.get('location')).toBeNull();
+    expect(await db.authCode.count()).toBe(0);
+  });
+
   it('the consent approve is refused when the user became BILLING-only after the page: access_denied, no code minted', async () => {
     await db.oAuthClient.create({ data: { clientId, clientName: 'B5097 Client', redirectUris: [REDIRECT] } });
     const cookie = await cookieOf(readerUser);
@@ -315,7 +324,9 @@ describe('#5097 /mcp', () => {
     expect(opened.status).toBe(200);
     await opened.text();
     const sessionId = opened.headers.get('mcp-session-id')!;
-    await (await mcp(readerKey, { jsonrpc: '2.0', method: 'notifications/initialized' }, sessionId)).text();
+    const initialized = await mcp(readerKey, { jsonrpc: '2.0', method: 'notifications/initialized' }, sessionId);
+    expect(initialized.status).toBe(202);
+    await initialized.text();
     await db.user.update({ where: { id: readerUser }, data: { roles: ['BILLING'] } });
     const stream = await fetch(`${base}/mcp`, {
       headers: { authorization: `Bearer ${readerKey}`, accept: 'text/event-stream', 'mcp-session-id': sessionId },
@@ -333,8 +344,21 @@ describe('#5097 roles come from the stored row, never a credential claim', () =>
     expect((await gql('{ me { id } }', await signJwt({ sub: readerUser, roles: ['BILLING'] }))).json.data?.me?.id).toBe(readerUser);
   });
 
+  it('/mcp refuses a sign-in JWT that claims READER for a BILLING-only user; the same claim for a stored READER opens', async () => {
+    const refused = await mcp(await signJwt({ sub: billingUser, roles: ['READER'] }), initialize());
+    expect(refused.status).toBe(403);
+    expect(await refused.json()).toMatchObject({ error: 'Forbidden', code: 'FORBIDDEN' });
+    const ok = await mcp(await signJwt({ sub: readerUser, roles: ['BILLING'] }), initialize());
+    expect(ok.status).toBe(200);
+    await ok.text();
+  });
+
   it('a context with no user is never billing-only, whatever roles it carries', () => {
     expect(isBillingOnlyPrincipal({ roles: ['BILLING'] })).toBe(false);
     expect(isBillingOnlyPrincipal({ userId: 'u', roles: ['BILLING'] })).toBe(true);
+    // A user context with no roles is not billing-only, by design: every credential path that resolves a user fills
+    // `roles` from the stored row (the two pins above), and an internal context that carries a user but no roles (a
+    // run's authoring principal) must not be refused as if it were BILLING.
+    expect(isBillingOnlyPrincipal({ userId: 'u' })).toBe(false);
   });
 });
