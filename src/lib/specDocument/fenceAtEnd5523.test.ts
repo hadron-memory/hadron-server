@@ -146,6 +146,8 @@ describe('#5523 QA: a fence inside a container is left as authored', () => {
     ['a list marker indented one space', ' - item\n   ```\n   code'],
     ['an ordered marker indented three spaces', '   1. item\n      ```\n      code'],
     ['a tab-indented fence in a bullet item', '- item\n\t```\n\tcode'],
+    ['a lazy continuation line before the fence', '- a\nlazy\n  ```\ncode'],
+    ['two lazy continuation lines before the fence', '- a\nlazy one\nlazy two\n  ```\n  code'],
   ])('%s: the anchor stays live in the markdown readers, as on main', (_label, body) => {
     expect(losers(body, MARKDOWN)).toEqual([]);
     expect(neutraliseBodyEnd(body)).toBe(body);
@@ -157,6 +159,7 @@ describe('#5523 blind delta: only the fence that is open at the end decides', ()
     ['a closed list-item fence, then a declaration + fence', '- a\n  ```\n  x\n  ```\n\n<!DOCTYPE html>```\ny\n```\n'],
     ['a quoted fence, then a plain open fence', '> ```\n> q\n> ```\n\n```\ncode'],
     ['a top-level fence indented two spaces, never closed', '  ```\ncode'],
+    ['a plain paragraph, then an indented top-level fence never closed', 'para\n  ```\ncode'],
   ])('%s is closed', (_label, body) => {
     expect(losers(body, MARKDOWN)).toEqual([]);
     expect(neutraliseBodyEnd(body)).not.toBe(body);
