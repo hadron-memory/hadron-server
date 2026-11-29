@@ -448,6 +448,46 @@ describe('#5461 sec10 P2-1: the role rulebooks follow the nodes', () => {
     ]);
   });
 
+  it('a disabled row at the new key cannot switch off an enabled old restriction: it is enabled at the stricter level (Riana delta P2-1)', async () => {
+    const keysOn = async (configId: string) =>
+      (await db.nodeRoleRule.findMany({ where: { configId }, orderBy: { role: 'asc' }, select: { role: true, writers: true, enabled: true } }));
+    // (a) two old keys meet: the first is disabled and lax, the second enabled and strict.
+    const a = await rulebook(agentMem, [
+      { role: 'boot-prompt-rule', writers: 'ALL', enabled: false }, { role: 'boot-prompt.rule', writers: 'ADMIN' },
+    ]);
+    // (b) a disabled row already at the new key, an enabled strict old row.
+    const b = await rulebook(installMem, [
+      { role: 'prompt.boot', writers: 'ALL', enabled: false }, { role: 'boot-prompt', writers: 'ADMIN' },
+    ]);
+    // A disabled old row never enables anything.
+    const c = await rulebook(knowledgeMem, [
+      { role: 'prompt.boot', writers: 'ALL', enabled: false }, { role: 'boot-prompt', writers: 'ADMIN', enabled: false },
+    ]);
+    await migrate();
+    expect(await keysOn(a)).toEqual([
+      { role: 'boot-prompt.rule', writers: 'ADMIN', enabled: true },
+      { role: 'prompt.boot.rule', writers: 'ADMIN', enabled: true },
+    ]);
+    expect(await keysOn(b)).toEqual([
+      { role: 'boot-prompt', writers: 'ADMIN', enabled: true },
+      { role: 'prompt.boot', writers: 'ADMIN', enabled: true },
+    ]);
+    expect(await keysOn(c)).toEqual([
+      { role: 'boot-prompt', writers: 'ADMIN', enabled: false },
+      { role: 'prompt.boot', writers: 'ALL', enabled: false },
+    ]);
+    // What governs: the contributor is refused the source in (b) after the migration.
+    const who = await contributor();
+    expect(await roleWritersRefusal(db as never, who, installMem, { priorRole: 'prompt.boot.source', nextRole: 'prompt.boot.source' })).not.toBeNull();
+    // The template loop does the same.
+    const t = await db.memoryConfigTemplate.create({ data: { name: 'house2', organizationId: orgId } });
+    await db.memoryConfigTemplateRule.create({ data: { templateId: t.id, role: 'prompt.boot', writers: 'ALL', enabled: false } as never });
+    await db.memoryConfigTemplateRule.create({ data: { templateId: t.id, role: 'boot-prompt', writers: 'ADMIN' } as never });
+    await migrate();
+    expect((await db.memoryConfigTemplateRule.findFirstOrThrow({ where: { templateId: t.id, role: 'prompt.boot' }, select: { writers: true, enabled: true } })))
+      .toEqual({ writers: 'ADMIN', enabled: true });
+  });
+
   it('a template rulebook is renamed the same way', async () => {
     const t = await db.memoryConfigTemplate.create({ data: { name: 'house', organizationId: orgId } });
     await db.memoryConfigTemplateRule.create({ data: { templateId: t.id, role: 'boot-prompt', writers: 'ADMIN' } as never });

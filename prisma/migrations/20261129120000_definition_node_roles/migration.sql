@@ -43,10 +43,13 @@
 --        rule key `boot-prompt-rule`      -> `prompt.boot.rule`    `boot-prompt-rule.<x>` -> `prompt.boot.rule.<x>`
 --      Without it a writer restriction keyed on the old names would govern nothing after steps 2 and 3 (Rook, #5461
 --      sec10 P2-1). Every field of the row moves with its key. Where the new key already has a row in that rulebook
---      (another old key mapped there first in this run, or someone wrote it), nothing is merged but the writer level:
---      the existing row keeps every field and takes the STRICTER of the two levels (ADMIN over OWNER over ALL) when the
---      old row is enabled, and the old row is left as it is (it then governs nothing, and nothing is deleted). So no
---      writer gains access, and no rule is lost without a trace. A new key is never longer than the old one, so the
+--      (another old key mapped there first in this run, or someone wrote it), nothing is merged but the writer level and
+--      the switch: when the old row is enabled, the existing row takes the STRICTER of the two levels (ADMIN over OWNER
+--      over ALL) and is enabled, so a disabled row at the new key cannot switch off a restriction the old key enforced
+--      (Riana, #5464 sec10 delta P2-1); it keeps every other field. A disabled old row changes nothing. The old row is left
+--      as it is (it then governs nothing, and nothing is deleted). So no writer gains access, and no rule is lost
+--      without a trace. Enabling the existing row also brings its other fields into force (an author task, strict
+--      sub-roles): that can only refuse more. A new key is never longer than the old one, so the
 --      grammar and length CHECKs cannot refuse it. Idempotent: a second run finds the old keys already gone, or raises
 --      a level that is already the stricter one.
 --
@@ -225,10 +228,10 @@ BEGIN
       ELSE 'prompt.boot.' || substr(rule_row."role", 13) END;
     IF EXISTS (SELECT 1 FROM "node_role_rules" t WHERE t."config_id" = rule_row.owner_id AND t."role" = new_key) THEN
       UPDATE "node_role_rules" t SET
-        "writers" = rule_row.writers::"NodeRoleWriters", "revision" = t."revision" + 1, "updated_at" = now()
+        "writers" = CASE WHEN (CASE rule_row.writers WHEN 'ADMIN' THEN 2 WHEN 'OWNER' THEN 1 ELSE 0 END) > (CASE t."writers"::text WHEN 'ADMIN' THEN 2 WHEN 'OWNER' THEN 1 ELSE 0 END) THEN rule_row.writers::"NodeRoleWriters" ELSE t."writers" END,
+        "enabled" = true, "revision" = t."revision" + 1, "updated_at" = now()
        WHERE t."config_id" = rule_row.owner_id AND t."role" = new_key AND rule_row."enabled"
-         AND (CASE rule_row.writers WHEN 'ADMIN' THEN 2 WHEN 'OWNER' THEN 1 ELSE 0 END)
-           > (CASE t."writers"::text WHEN 'ADMIN' THEN 2 WHEN 'OWNER' THEN 1 ELSE 0 END);
+         AND (NOT t."enabled" OR (CASE rule_row.writers WHEN 'ADMIN' THEN 2 WHEN 'OWNER' THEN 1 ELSE 0 END) > (CASE t."writers"::text WHEN 'ADMIN' THEN 2 WHEN 'OWNER' THEN 1 ELSE 0 END));
     ELSE
       UPDATE "node_role_rules" t SET "role" = new_key, "revision" = t."revision" + 1, "updated_at" = now()
        WHERE t."id" = rule_row."id";
@@ -246,10 +249,11 @@ BEGIN
       WHEN rule_row."role" LIKE 'boot-prompt-rule.%' THEN 'prompt.boot.rule.' || substr(rule_row."role", 18)
       ELSE 'prompt.boot.' || substr(rule_row."role", 13) END;
     IF EXISTS (SELECT 1 FROM "memory_config_template_rules" t WHERE t."template_id" = rule_row.owner_id AND t."role" = new_key) THEN
-      UPDATE "memory_config_template_rules" t SET "writers" = rule_row.writers::"NodeRoleWriters"
+      UPDATE "memory_config_template_rules" t SET
+        "writers" = CASE WHEN (CASE rule_row.writers WHEN 'ADMIN' THEN 2 WHEN 'OWNER' THEN 1 ELSE 0 END) > (CASE t."writers"::text WHEN 'ADMIN' THEN 2 WHEN 'OWNER' THEN 1 ELSE 0 END) THEN rule_row.writers::"NodeRoleWriters" ELSE t."writers" END,
+        "enabled" = true
        WHERE t."template_id" = rule_row.owner_id AND t."role" = new_key AND rule_row."enabled"
-         AND (CASE rule_row.writers WHEN 'ADMIN' THEN 2 WHEN 'OWNER' THEN 1 ELSE 0 END)
-           > (CASE t."writers"::text WHEN 'ADMIN' THEN 2 WHEN 'OWNER' THEN 1 ELSE 0 END);
+         AND (NOT t."enabled" OR (CASE rule_row.writers WHEN 'ADMIN' THEN 2 WHEN 'OWNER' THEN 1 ELSE 0 END) > (CASE t."writers"::text WHEN 'ADMIN' THEN 2 WHEN 'OWNER' THEN 1 ELSE 0 END));
     ELSE
       UPDATE "memory_config_template_rules" t SET "role" = new_key WHERE t."id" = rule_row."id";
     END IF;
