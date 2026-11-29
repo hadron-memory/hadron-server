@@ -1209,6 +1209,11 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
         res.status(404).json({ error: 'User not found' });
         return;
       }
+      // #5097 (cor:api:010:01): a BILLING-only user does the ledger writes and nothing else, judged on the stored row.
+      if (isBillingOnlyPrincipal({ userId: user.id, roles: user.roles })) {
+        res.status(403).json({ error: 'Forbidden', code: 'FORBIDDEN' });
+        return;
+      }
       res.json({
         id: user.id,
         githubId: user.githubId,

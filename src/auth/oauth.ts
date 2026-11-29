@@ -44,6 +44,7 @@ import { db } from '../integrations/db/client.js';
 import { signJwt } from './jwt.js';
 import { verifyAuthenticatedJwt, SignInNotLive, lockLiveSignInRoot } from './signIn.js';
 import { lockAuthorityAnchors } from '../lib/auth/authorityAnchors.js';
+import { isBillingOnlyPrincipal } from '../lib/auth/billingRole.js';
 import { CONSENT_TEMPLATE } from './consent.template.js';
 import { CODE_PAGE_TEMPLATE } from './code-page.template.js';
 import {
@@ -768,6 +769,16 @@ async function getSessionFromCookie(req: Request): Promise<{ userId: string; sig
 }
 
 /**
+ * #5097 (cor:api:010:01): is the signed-in user BILLING-only? Such a user may not authorize an OAuth client (consent
+ * would mint a long-lived credential), so both consent legs answer `access_denied` and mint nothing. Judged on the
+ * stored row, never the cookie JWT's role claim, so a role change takes effect on the next request.
+ */
+async function isBillingOnlyUser(userId: string): Promise<boolean> {
+  const user = await db.user.findFirst({ where: { id: userId, deletedAt: null }, select: { roles: true } });
+  return isBillingOnlyPrincipal({ userId, roles: user?.roles });
+}
+
+/**
  * Build a redirect URL by setting OAuth-reserved query params on a
  * base. Handles the case where the base already has a query string
  * (the registered redirect_uri can legitimately include one, e.g.
@@ -1077,6 +1088,12 @@ function buildHandleAuthorizeGet(
       return;
     }
 
+    // #5097: a BILLING-only user is refused consent (access_denied, no page, no code).
+    if (await isBillingOnlyUser(userId)) {
+      redirectWithOAuthError(res, redirectUri, 'access_denied', state);
+      return;
+    }
+
     // 3. Post-client-validation shape checks — redirect with OAuth error.
     const responseType = typeof q.response_type === 'string' ? q.response_type : '';
     if (responseType !== 'code') {
@@ -1186,8 +1203,8 @@ async function handleAuthorizePost(req: Request, res: Response): Promise<void> {
     return;
   }
 
-  // 4. Fail-closed decision check. ONLY literal 'approve' mints.
-  if (body.decision !== 'approve') {
+  // 4. Fail-closed decision check. ONLY literal 'approve' mints, and never for a BILLING-only user (#5097).
+  if (body.decision !== 'approve' || await isBillingOnlyUser(userId)) {
     redirectWithOAuthError(res, redirectUri, 'access_denied', state);
     return;
   }
