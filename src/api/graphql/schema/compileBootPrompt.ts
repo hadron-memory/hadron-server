@@ -51,6 +51,7 @@ import { deriveEdgeLoc } from '../../../lib/edgeLoc.js';
 import { generateId } from '../../../lib/id.js';
 import { includeHistoryClient, withIncludeHistoryTransaction } from '../../../lib/includes/includeHistoryFence.js';
 import { acquireLockSet } from '../../../lib/nodeSubtreeLock.js';
+import { isRunPrincipal } from '../../../lib/auth/runPrincipal.js';
 import { liveTxContext } from './authorizedTx.js';
 import { ensureInstallMemory } from './installMemory.js';
 import { isMemoryReadableFresh, isMemoryWriteRefusal, requireMemoryWriteAccess, type Context } from './resolvers.helpers.js';
@@ -209,8 +210,10 @@ async function findInstallMemoryId(db: Pick<Tx, 'memory'>, appId: string, agentI
  * gate's own refusal is mapped; anything else (a database fault) passes through to the caller's handling.
  */
 async function assertSessionMayWrite(ctx: Context, memoryId: string | null): Promise<void> {
-  // Without a person behind it the session has no standing at all (as under the batch grant, Riana F4).
-  if (!ctx.userId || ctx.appKeyId || !memoryId) throw compileNotPermitted();
+  // Without a person behind it the session has no standing at all (as under the batch grant, Riana F4). A run is
+  // refused here by name, as the person branch refuses it (bootPromptPointer.ts), so the refusal never rests on the
+  // shared memory predicates happening to refuse a run (#5464 sec10 P3-3).
+  if (!ctx.userId || ctx.appKeyId || isRunPrincipal(ctx) || !memoryId) throw compileNotPermitted();
   try {
     await requireMemoryWriteAccess(ctx, memoryId);
   } catch (e) {
