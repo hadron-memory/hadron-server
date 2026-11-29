@@ -222,6 +222,9 @@ async function assertSessionMayWrite(ctx: Context, memoryId: string | null): Pro
   }
 }
 
+/** Test seam (#5464 sec10 P3-1): the session gate alone, so a pin can hold its own run refusal apart from the shared predicates. */
+export const assertSessionMayWriteForTest = assertSessionMayWrite;
+
 /**
  * The worker session's LOCK-FREE, non-authoritative gate (#3823, Riana F2 and Andi P2-2; the grant it read is replaced by the
  * memory's write gate, #5453 Ask 5). Like the manager gate it stands in for, it runs before anything is held, so a session that
