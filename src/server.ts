@@ -81,6 +81,8 @@ import { isServerLocalPath } from './auth/server-local-path.js';
 import { mountOAuthRoutes } from './auth/oauth.js';
 import { impersonationReadOnlyPlugin } from './api/graphql/impersonationReadOnlyPlugin.js';
 import { signedOutRefDoorsPlugin } from './api/graphql/signedOutRefDoorsPlugin.js';
+import { billingOnlyPlugin } from './api/graphql/billingOnlyPlugin.js';
+import { isBillingOnlyPrincipal } from './lib/auth/billingRole.js';
 import { taskWarningsPlugin } from './api/graphql/taskWarningsPlugin.js';
 import { requireOrgRole } from './api/graphql/schema/resolvers.helpers.js';
 import type { Context } from './api/graphql/schema/resolvers.js';
@@ -1256,7 +1258,7 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
     status400ForVariableCoercionErrors: false,
     typeDefs,
     resolvers: deploymentResolvers,
-    plugins: [sentryApolloPlugin, impersonationReadOnlyPlugin, signedOutRefDoorsPlugin, taskWarningsPlugin, deliveryPendingPlugin, complexityAdmissionPlugin(admission), memoryPressurePlugin()],
+    plugins: [sentryApolloPlugin, impersonationReadOnlyPlugin, signedOutRefDoorsPlugin, billingOnlyPlugin, taskWarningsPlugin, deliveryPendingPlugin, complexityAdmissionPlugin(admission), memoryPressurePlugin()],
     // #918 — typed client errors carry their stable `extensions.code`.
     // The mapping list lives beside the Sentry predicate that reads it.
     formatError: formatGraphQLError,
@@ -1303,6 +1305,11 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
       if (surfaceRefusal) {
         // #1303: the prose is unchanged; `code` + `reason` make it matchable.
         res.status(403).json({ error: oauthSurfaceRefusalMessage(surfaceRefusal, 'This OAuth credential is limited to the MCP surface.'), code: 'FORBIDDEN', ...surfaceRefusal });
+        return;
+      }
+      // #5097: a billing-only principal reaches the two ledger writes and no other surface.
+      if (isBillingOnlyPrincipal(auth)) {
+        res.status(403).json({ error: 'Forbidden', code: 'FORBIDDEN' });
         return;
       }
       await bindPresentedSession(req, db, auth);

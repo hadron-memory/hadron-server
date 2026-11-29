@@ -151,6 +151,21 @@ describe('#5097 GraphQL: a BILLING-only principal reaches the two ledger writes 
     expect(admin.json.errors).toBeUndefined();
   });
 
+  it('only BILLING ALONE is refused: a user with no roles, and BILLING beside another role (a #5098 merge), keep their reach', async () => {
+    await db.user.update({ where: { id: readerUser }, data: { roles: [] } });
+    expect((await gql(`query { me { id } }`, readerKey)).json.data?.me?.id).toBe(readerUser);
+    await db.user.update({ where: { id: readerUser }, data: { roles: ['BILLING', 'READER'] } });
+    expect((await gql(`query { me { id } }`, readerKey)).json.data?.me?.id).toBe(readerUser);
+  });
+
+  it('a root selection too deep to enumerate is refused (fail closed), even when it only reads', async () => {
+    const depth = 70;
+    const query = `query { ${'... on Query { '.repeat(depth)}me { id }${' }'.repeat(depth)} }`;
+    const r = await gql(query, billingKey);
+    expect(firstError(r)).toEqual(FORBIDDEN);
+    expect(r.json.data ?? null).toBeNull();
+  });
+
   it('the refusal follows the stored row: the same key is refused once its user becomes BILLING-only, and admitted when it stops', async () => {
     await db.user.update({ where: { id: readerUser }, data: { roles: ['BILLING'] } });
     expect(firstError(await gql(`query { me { id } }`, readerKey))).toEqual(FORBIDDEN);
