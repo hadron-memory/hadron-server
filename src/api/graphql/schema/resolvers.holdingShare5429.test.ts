@@ -2,11 +2,16 @@
  * #5429 — shares are personal-only: a share row on a non-personal memory grants
  * nothing. Knowledge and group per-user holdings exercise that rule here. Node
  * access fails closed for these holdings; the record gate admits their creator.
+ * Both holdings are org-owned and the grantee is a live member of that org.
  *
  * Guard mutants:
- * - getAccessibleMemoryIds: remove the sharedWithMe `class: personal` filter.
- * - memories(sharedWithMe): remove the `class: personal` filter.
- * - granteeShareAccess: remove `if (memory.class !== 'personal') return false`.
+ * - getAccessibleMemoryIds: remove the sharedWithMe `class: personal` filter;
+ *   the node gate test fails. Query.memory still uses the creator-only record gate.
+ * - memories(sharedWithMe): remove the `class: personal` filter; its list test fails.
+ * - granteeShareAccess: remove `if (memory.class !== 'personal') return false`;
+ *   the direct-call test fails.
+ * The update/delete refusal also depends on org-role management gates, which
+ * do not consult shares; it is not a mutant pin for the share class guard.
  *
  * A personal share controls for a broken fixture, and creator reads establish
  * that both holdings exist. Shares are seeded directly because the API refuses
@@ -58,7 +63,8 @@ beforeEach(async () => {
   grantee = await user('grantee');
   // The grantee is a live member of the holding's org: only the class selection (not the
   // org-membership mirror, not the sharedWithMe org disjunct) can keep these rows from them.
-  for (const u of [owner, grantee]) await db.orgMember.create({ data: { organizationId: org.id, userId: u, role: 'READER' } });
+  await db.orgMember.create({ data: { organizationId: org.id, userId: owner, role: 'OWNER' } });
+  await db.orgMember.create({ data: { organizationId: org.id, userId: grantee, role: 'READER' } });
   agentId = (await db.agent.create({ data: { name: 'Tutor', urn: `${org.urn}:tutor`, organizationId: org.id } })).id;
   knowledgeHolding = await holding('knowledge', 'owner-holding-knowledge');
   groupHolding = await holding('group', 'owner-holding-group');
@@ -66,7 +72,7 @@ beforeEach(async () => {
     id: generateId(), urn: `${org.urn}:control-personal-${generateId().slice(-8)}`, name: 'control personal',
     class: 'personal', visibility: null, userId: owner, ownerUserId: owner,
   }, select: { id: true } })).id;
-  await sqlSeedShare(knowledgeHolding, 'reader');
+  await sqlSeedShare(knowledgeHolding, 'writer');
   await sqlSeedShare(groupHolding, 'writer');
   // The control share is a legal row: created through the client, like any other.
   await db.memoryShare.create({ data: { memoryId: controlPersonal, granteeId: grantee, grantorId: owner, role: 'reader' } });
@@ -111,12 +117,14 @@ describe('#5429: a share row on a knowledge/group holding grants no read', () =>
   });
 
   it('the writer share cannot update or delete the group holding', async () => {
-    const M = resolvers.Mutation as any;
-    await expect(M.updateMemory(null, { ref: groupHolding, name: 'unauthorized' }, ctx(grantee))).rejects.toThrow(MemoryNotFoundError);
-    await expect(M.deleteMemory(null, { ref: groupHolding }, ctx(grantee))).rejects.toThrow(MemoryNotFoundError);
+    await expect(resolvers.Mutation.updateMemory(null, { ref: groupHolding, name: 'unauthorized' }, ctx(grantee))).rejects.toThrow(MemoryNotFoundError);
+    await expect(resolvers.Mutation.deleteMemory(null, { ref: groupHolding }, ctx(grantee))).rejects.toThrow(MemoryNotFoundError);
     const memory = await db.memory.findUniqueOrThrow({ where: { id: groupHolding } });
     expect(memory.name).not.toBe('unauthorized');
     expect(memory.deletedAt).toBeNull();
+    // The same calls and ref succeed for the creator with the required org role.
+    await expect(resolvers.Mutation.updateMemory(null, { ref: groupHolding, name: 'authorized' }, ctx(owner))).resolves.toMatchObject({ name: 'authorized' });
+    await expect(resolvers.Mutation.deleteMemory(null, { ref: groupHolding }, ctx(owner))).resolves.toBe(true);
   });
 
   it('control: the same grantee is admitted on a personal share — the emptiness is the class filter', async () => {
