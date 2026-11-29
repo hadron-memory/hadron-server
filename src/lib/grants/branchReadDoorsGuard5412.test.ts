@@ -71,7 +71,7 @@ const CLOSED_QUERY = `
   rateLimitPolicies recoveryEdges recoveryNode recoveryNodes registerEntries registerEntry registerRoleCandidates registerRolePick
   renderRunNode resendSender resendSenders resolveAIConfig resolveAiServiceConfigs resolveUrn reviewQualityReport
   saturationAlarmWakeRoles scope scopeExplain scopes secret secretChangeRequest secretEvents secrets selectedSkillFilePlan serverInfo
-  session sessions sessionsPage signingRequest skillPlan slackConnection slackConnections specBacklinks specBacklinksPage
+  session sessionBootPrompt sessions sessionsPage signingRequest skillPlan slackConnection slackConnections specBacklinks specBacklinksPage
   specDocument specUnresolvedReferences specUnresolvedReferencesPage teamAvailability teamChatMessages teamChatSearch
   teamComposition teamHealth teamMetrics teamRoles teamRoster teamSpecSchema teamStopSignals teamUtilization teamWorkItems
   telegramConnection telegramConnections ticker tickers tickersPage usageActivity usageEvents usageEventsPage user users
