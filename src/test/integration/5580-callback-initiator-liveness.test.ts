@@ -30,9 +30,11 @@
  * ways — the deletion runs inside the mocked tool call (deterministic), and a second connection holds the
  * authority anchors exclusive with an uncommitted soft-delete (the write must WAIT on the anchors and
  * re-judge under them, then discard the minted tool connection: the FIT's "discard the exchanged token" arm).
- * Plus a no-membership platform-ADMIN control (Rook P3-1) that kills the `roles: []` mutant, and a
- * provider-error pin (Gaia P2 on the #5590 delta): a refusal is folded by its TYPED shape, never by
- * message text, so a provider error reading 'Forbidden' stays an operational fault.
+ * Plus a no-membership platform-ADMIN control (Rook P3-1) that kills the `roles: []` mutant, a
+ * membership-revocation leg (Rook F1 on the #5590 delta: a plain org ADMIN whose membership is
+ * revoked while the write waits — the in-tx requireOrgRole arm's only pin), and a provider-error
+ * pin (Gaia P2 on the same delta): a refusal is folded by its TYPED shape, never by message text,
+ * so a provider error reading 'Forbidden' stays an operational fault.
  */
 import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vitest';
 import type { AddressInfo } from 'node:net';
@@ -266,6 +268,63 @@ describe.each(PROVIDERS)('#5580 callback initiator liveness ($enum)', ({ enum: p
     expect(cb.status).toBe(200);
     expect(await cb.text()).toContain('not_authorized');
     expect(vi.mocked(deleteToolConnection)).toHaveBeenCalledWith(provider, `tool-wait-${route}`);
+    expect(vi.mocked(subscribeToolFolder)).not.toHaveBeenCalled();
+    expect(await db.exchangeConnection.count({ where: { organizationId: orgId } })).toBe(0);
+    const flow = await db.connectionFlow.findUnique({ where: { id: s.flowId } });
+    expect(flow?.settledAt).not.toBeNull();
+    expect(flow?.failureCode).toBe('not_authorized');
+    expect(flow?.connectionId).toBeNull();
+  });
+
+  it('a membership REVOKED while the write waits on the anchors is refused by the in-tx re-judge — not_authorized, no row, token discarded', async () => {
+    // Rook F1 (SEC10 delta on #5590): every other leg stages a platform ADMIN (to isolate the liveness arm),
+    // so removing the in-tx requireOrgRole re-judge entirely survived 156/156 — no leg revokes a membership.
+    // This leg isolates the MEMBERSHIP arm: the initiator is a plain org ADMIN with no platform role, so
+    // only the live membership admits them, and the revoking transaction (the same authority anchors held
+    // exclusive, an uncommitted membership soft-delete behind them) commits while the write waits.
+    const member = await db.user.create({ data: { githubId: 558098, githubUsername: 'liveness-member' } });
+    await db.orgMember.create({ data: { organizationId: orgId, userId: member.id, role: 'ADMIN' } });
+    // Signed as the member (roles re-read from the DB at every gate — the token claim is not authority).
+    const r = await fetch(`${baseUrl}/graphql`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        authorization: `Bearer ${await signJwt({ sub: member.id, roles: [] })}`,
+      },
+      body: JSON.stringify({ query: START(providerEnum) }),
+    });
+    const started = (await r.json()) as GqlResult;
+    expect(started.errors).toBeUndefined();
+    const s = started.data!.startConnection as { flowId: string; authorizeUrl: string };
+    const opened = await confirmConnect(s.authorizeUrl);
+    expect(opened.status).toBe(302);
+    const state = new URL(opened.headers.get('location')!).searchParams.get('state')!;
+    mockTool(provider, `revoked-${email}`, `tool-revoked-${route}`);
+
+    // The revoking transaction: the SAME authority anchors held EXCLUSIVE, with an UNCOMMITTED
+    // soft-delete of the initiator's membership behind them.
+    const hold = await holdInTransaction(db, async (tx) => {
+      await lockAuthorityAnchors(tx, [{ kind: 'org', id: orgId }, { kind: 'user', id: member.id }], 'exclusive');
+      await tx.orgMember.updateMany({ where: { organizationId: orgId, userId: member.id }, data: { deletedAt: new Date() } });
+    });
+
+    const dl = deadline(10_000);
+    let cb!: Response;
+    const racing = (async () => {
+      cb = await fetch(`${baseUrl}/auth/${route}/callback?code=c1&state=${state}`, { redirect: 'manual' });
+    })();
+    try {
+      // Same property as the deletion leg: the write WAITS on the holder, then re-judges under the anchors.
+      await waitBlocked(db, dl, { blockedBy: [hold.pid] });
+    } finally {
+      hold.release();
+    }
+    await within(dl, 'callback after the anchor wait', racing);
+
+    // The revocation committed while the write waited; the in-tx membership re-judge refuses.
+    expect(cb.status).toBe(200);
+    expect(await cb.text()).toContain('not_authorized');
+    expect(vi.mocked(deleteToolConnection)).toHaveBeenCalledWith(provider, `tool-revoked-${route}`);
     expect(vi.mocked(subscribeToolFolder)).not.toHaveBeenCalled();
     expect(await db.exchangeConnection.count({ where: { organizationId: orgId } })).toBe(0);
     const flow = await db.connectionFlow.findUnique({ where: { id: s.flowId } });
