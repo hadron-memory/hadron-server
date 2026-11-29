@@ -405,7 +405,13 @@ import { serverInfoFieldPresence } from '../lib/signing/surface.js';
 // inside the branch; every other surface treats it as unreadable and memory lists leave it out. Behaviour: `hadron_find_nodes` now carries
 // the App key into its delegated search, so a pure App key's whole-memory read grants also reach MCP search (they already reached GraphQL).
 // (0.59.0 is #5486, merged first.)
-export const HADRON_SERVER_VERSION = '0.60.0';
+// 0.61.0 — BEHAVIOUR (no SDL change) (#5507, cor:agt:140:02 rev 7): `accountUsageProjection` and `accountUsageAccounts` work out an account's
+// projected use differently. A rise of 15 points or more between two consecutive snapshots of one window cycle under 30 minutes apart is a
+// jump: it counts in the used share and is left out of every lookback's burn. Any fall in the used share within one cycle restarts the
+// series (the INSUFFICIENT_DATA thresholds then judge what is left). A lookback's burn counts only after a rise of 2 points over it; the
+// longest lookback with a burn always counts, and the confidence follows the lookbacks that count. A client may therefore see a run-out
+// time disappear after a batch update, and a slow account (under 2 points an hour) read MEDIUM where it read HIGH. (0.60.0 is #5412.)
+export const HADRON_SERVER_VERSION = '0.61.0';
 
 /**
  * #1006 — the MCP surface's CAPABILITY tokens: what this build can actually do,

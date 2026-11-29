@@ -13,6 +13,9 @@
  *  - V13 INSUFFICIENT_DATA when the used share is under 5%, or fewer than 3 snapshots span at least one hour;
  *  - V14 `runsOutAt` only when the LOWER bound of the range reaches 100% before the reset;
  *  - V15 advisory only: nothing here authorizes, refuses or moves anything.
+ * #5507 (cor:agt:140:02 rev 7, Holger 2026-11-28, hadron-cli#3274 item 3): a jump is used, not a rate; a fall restarts the series;
+ * a lookback counts only after a rise of 2 points (whole steps). The weekly shape's hour-of-week rates (`weeklyAdditional`) are NOT
+ * changed by these rules: the spec words them for the lookbacks.
  */
 
 export const ACCOUNT_USAGE_COLLECTION = 'account-usage';
@@ -28,6 +31,14 @@ export const MIN_SPAN_MS = 60 * 60_000;
 /** The burn rate is measured over the last 1h, 6h and 24h; each lookback needs two snapshots at least this far apart. */
 export const LOOKBACKS_HOURS = [1, 6, 24] as const;
 const MIN_RATE_SPAN_MS = 15 * 60_000;
+/**
+ * #5507 (cor:agt:140:02 rev 7, Holger 2026-11-28): platform defaults. A rise of at least {@link JUMP_MIN_RISE_PCT} points between two
+ * consecutive snapshots of one cycle less than {@link JUMP_MAX_GAP_MS} apart is a jump (used, not burn); a lookback's burn counts only
+ * if the used share rose by at least {@link LOOKBACK_MIN_RISE_PCT} points over it (net of jumps).
+ */
+export const JUMP_MIN_RISE_PCT = 15;
+export const JUMP_MAX_GAP_MS = 30 * 60_000;
+export const LOOKBACK_MIN_RISE_PCT = 2;
 /** Two snapshots belong to one window cycle when their reset instants differ by less than this (the source jitters). */
 const SAME_RESET_TOLERANCE_MS = 5 * 60_000;
 /** The weekly shape needs the history to span a full week. */
@@ -228,23 +239,50 @@ export function projectWindow(history: readonly UsageSnapshot[], window: WindowK
     const r = s.windows[window]!.resetsAt;
     return r !== null && Math.abs(r.getTime() - resetsAt.getTime()) <= SAME_RESET_TOLERANCE_MS;
   };
-  const epoch = withWindow.filter(sameCycle);
+  const cycle = withWindow.filter(sameCycle);
+  // A fall restarts the series (#5507): any drop in the used share within one cycle, so the snapshots before the LAST drop give no
+  // burns. The thresholds below judge what is left. The first snapshot after the drop is the new start.
+  let start = 0;
+  for (let i = 1; i < cycle.length; i += 1) {
+    if (cycle[i]!.windows[window]!.pct < cycle[i - 1]!.windows[window]!.pct) start = i;
+  }
+  const epoch = cycle.slice(start);
   const known = { usedPct: reading.pct, resetsAt, observedAt: newest.observedAt };
   const span = newest.observedAt.getTime() - epoch[0]!.observedAt.getTime();
   if (reading.pct < MIN_USED_PCT) return empty(window, 'INSUFFICIENT_DATA', 'LOW_USE', known);
   if (epoch.length < MIN_SNAPSHOTS || span < MIN_SPAN_MS) return empty(window, 'INSUFFICIENT_DATA', 'TOO_FEW_SNAPSHOTS', known);
 
-  const rates: number[] = [];
+  // A jump is used, not a rate (#5507): the rise between two consecutive snapshots that clears the jump bar inside the gap bar is left
+  // out of every lookback's burn (its points and its own gap, so the series splits at the jump and the steady burn on both sides is
+  // kept whole); the history on both sides stays. `jumpBefore[i]`/`jumpGapBefore[i]` are the jump points and jump gap time between
+  // epoch[0] and epoch[i].
+  const pctAt = (i: number): number => epoch[i]!.windows[window]!.pct;
+  const jumpBefore: number[] = [0];
+  const jumpGapBefore: number[] = [0];
+  for (let i = 1; i < epoch.length; i += 1) {
+    const rise = pctAt(i) - pctAt(i - 1);
+    const gap = epoch[i]!.observedAt.getTime() - epoch[i - 1]!.observedAt.getTime();
+    const isJump = rise >= JUMP_MIN_RISE_PCT && gap < JUMP_MAX_GAP_MS;
+    jumpBefore.push(jumpBefore[i - 1]! + (isJump ? rise : 0));
+    jumpGapBefore.push(jumpGapBefore[i - 1]! + (isJump ? gap : 0));
+  }
+  const newestIdx = epoch.length - 1;
+
+  // Whole steps (#5507): a lookback counts only after a net rise of 2 points; the longest lookback that has a burn always counts.
+  const burns: { rise: number; rate: number }[] = [];
   for (const hours of LOOKBACKS_HOURS) {
     const from = newest.observedAt.getTime() - hours * HOUR_MS;
-    const first = epoch.find((s) => s.observedAt.getTime() >= from);
-    if (!first) continue;
-    const dt = newest.observedAt.getTime() - first.observedAt.getTime();
+    const firstIdx = epoch.findIndex((s) => s.observedAt.getTime() >= from);
+    if (firstIdx < 0) continue;
+    const dt = newest.observedAt.getTime() - epoch[firstIdx]!.observedAt.getTime() - (jumpGapBefore[newestIdx]! - jumpGapBefore[firstIdx]!);
     if (dt < MIN_RATE_SPAN_MS) continue;
-    rates.push(Math.max(0, newest.windows[window]!.pct - first.windows[window]!.pct) / (dt / HOUR_MS));
+    const rise = Math.max(0, pctAt(newestIdx) - pctAt(firstIdx) - (jumpBefore[newestIdx]! - jumpBefore[firstIdx]!));
+    burns.push({ rise, rate: rise / (dt / HOUR_MS) });
   }
-  // The span rule guarantees the 24h lookback saw at least an hour, so a rate exists; stay total anyway.
-  if (rates.length === 0) return empty(window, 'INSUFFICIENT_DATA', 'TOO_FEW_SNAPSHOTS', known);
+  // The span rule guarantees the 24h lookback saw at least an hour, so a burn exists; stay total anyway.
+  if (burns.length === 0) return empty(window, 'INSUFFICIENT_DATA', 'TOO_FEW_SNAPSHOTS', known);
+  const counted = burns.filter((b, i) => b.rise >= LOOKBACK_MIN_RISE_PCT || i === burns.length - 1);
+  const rates = counted.map((b) => b.rate);
   const rateLow = Math.min(...rates);
   const rateHigh = Math.max(...rates);
   const confidence: Confidence = rates.length >= 3 ? 'HIGH' : rates.length === 2 ? 'MEDIUM' : 'LOW';
