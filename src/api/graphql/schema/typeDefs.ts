@@ -15017,8 +15017,12 @@ export const typeDefs = `#graphql
     the existing org ADMIN/OWNER gate, or as the actual owner of a user-owned
     App. App participants read and write it;
     the installed Agent's owning org gains no access. Existing memories cannot
-    be attached through this operation. Name determines the slug as createMemory
-    does. Refusals: FORBIDDEN, AGENT_NOT_INSTALLED,
+    be attached through this operation. Name determines the slug (a name that
+    yields no slug uses "untitled"). A slug another memory holds, live or
+    deleted, is aliased to a free URN: a name-derived slug never takes over a
+    deleted holder, which stays restorable (the #5203 gate's choice), and a
+    create that loses a concurrent race for its URN takes the next alias rather
+    than failing. Refusals: FORBIDDEN, AGENT_NOT_INSTALLED,
     BAD_USER_INPUT (empty name). Installation and tenant ownership/membership are checked in the
     inserting transaction, fenced against transfer, uninstall and revocation.
     See hrn:node:hadronmemory.com:specs:cor:acl:010:01.
@@ -15048,7 +15052,11 @@ export const typeDefs = `#graphql
     a user-owned App. Only the signed-in member acting as themselves creates
     one: a run principal, worker session, App key or impersonation is refused.
     The install is rechecked as live and licensed in the deciding transaction.
-    Live name collisions of an app or knowledge memory are aliased to a free URN.
+    A name collision of an app or knowledge memory, with a live or a deleted
+    memory, is aliased to a free URN: a name-derived slug never takes over a
+    deleted holder, which stays restorable (the #5203 gate's choice), and a
+    create that loses a concurrent race for its URN takes the next alias rather
+    than failing. Personal and private memories follow the rule below instead.
 
     A personal or private memory is always the caller's own (owner and tenant;
     its URN roots on their handle). The server derives its slug and display name

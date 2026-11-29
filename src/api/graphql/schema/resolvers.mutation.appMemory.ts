@@ -1,3 +1,4 @@
+import { isUrnUniqueViolationOf, retryDerivedSlugRace } from '../../../lib/derivedSlug.js';
 import { resolveAppInstallation, listAppInstallations } from '../../../lib/appInstallations.js';
 /**
  * App-scoped memory mutations — add a memory to an App.
@@ -327,7 +328,9 @@ export const appMemoryMutations = {
     // #5149: the name's only refusals besides empty, after authorization and before any write.
     const desiredSlug = deriveMemorySlug(name);
     assertStorableText({ shortDescription, description, tags }); // #4106: caller text, refused typed before any write
-    return withFsProjectionRollback(() => withAuthorizedTx(ctx, [
+    // #5300 item 1: the slug is derived from the name, so a create that loses the race for it (P2002 on memories.urn)
+    // runs again in a fresh transaction, whose mint sees the winner and aliases past it (cor:urn:010:01: never refuses).
+    return retryDerivedSlugRace(true, (e) => isUrnUniqueViolationOf(e, ['Memory']), () => withFsProjectionRollback(() => withAuthorizedTx(ctx, [
       ...(observed.organizationId ? [{ kind: 'org' as const, id: observed.organizationId }] : []),
       ...(observed.ownerUserId ? [{ kind: 'user' as const, id: observed.ownerUserId }] : []),
       { kind: 'app', id },
@@ -363,7 +366,7 @@ export const appMemoryMutations = {
       // member row, agent grant or audit row follows it, so there is no later step whose failure needs a rollback pin
       // (resolvers.noRootNode3952.test.ts pins the doors that do have one). A write added after this row needs that pin.
       return memory;
-    }));
+    })));
   },
 
   createMemoryInApp: async (
@@ -559,35 +562,27 @@ export const appMemoryMutations = {
     // round-trip through splitNodeUrn. Root is the owning org or user (from
     // the App URN); the Memory inherits the matching tenant-owner column.
     const memRoot = app.organizationUrn ?? app.urn.split(':')[0]!;
-    // #5203 S3: the slug is derived from the name, so a deleted holder of it is never reclaimed: the mint aliases
-    // past it like a live one, which keeps the deleted memory restorable (hrn:node:hadronmemory.com:specs:cor:urn:010:01;
-    // gate answers on #5203, section 3). A collision, live or deleted, DETERMINISTICALLY aliases (`<slug>-<agent>`)
+    // #5203 S3: the slug is derived from the name and never refuses (hrn:node:hadronmemory.com:specs:cor:urn:010:01). A
+    // deleted holder of it is not reclaimed: the mint aliases past it like a live one, which keeps the deleted memory
+    // restorable. That is the #5203 gate's choice (answers, section 3), not spec text; the personal and private classes
+    // follow hrn:node:hadronmemory.com:specs:cor:dmo:060:20 R6 (the caller's own tombstone is reused) on the path above. A collision, live or deleted, DETERMINISTICALLY aliases (`<slug>-<agent>`)
     // via mintLocalSlug, and so does a reserved word, so two apps/agents in one org can each name a memory the same
     // (they differ by the `appId`/agent columns). The personal and private classes take the #5183 path above.
     const desiredSlug = slug;
-    const memoryUrn = await mintMemoryUrnV2(ctx.db, {
-      root: memRoot,
-      desiredSlug,
-      authorRoot: agentSlug,
-    });
-
-    let memory;
-    try {
-      memory = await withFsProjectionRollback(() => withAppMemoryAuthorityTx(ctx, app, agent.id, klass, async (tx) =>
+    // #5300 item 1: a concurrent create that claims the just-minted URN between the mint's probe and this insert no
+    // longer refuses (it answered MEMORY_URN_CONFLICT): the create runs again in a fresh transaction and the mint,
+    // seeing the winner, aliases past it (cor:urn:010:01: a derivation never refuses).
+    const memory = await retryDerivedSlugRace(true, (e) => isUrnUniqueViolationOf(e, ['Memory']), async () => {
+      const memoryUrn = await mintMemoryUrnV2(ctx.db, {
+        root: memRoot,
+        desiredSlug,
+        authorRoot: agentSlug,
+      });
+      return withFsProjectionRollback(() => withAppMemoryAuthorityTx(ctx, app, agent.id, klass, async (tx) =>
         createRow(tx, {
           urn: memoryUrn, name: name!, organizationId: app.organizationId, ownerUserId: app.ownerUserId, appUserMemory: false,
         })));
-    } catch (err) {
-      // Race backstop: a concurrent create claimed the just-minted urn between
-      // the mint probe and this insert (mintMemoryUrnV2 aliases around known
-      // rows, so this only fires on a genuine race, not a same-name conflict).
-      if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') {
-        throw new GraphQLError(`A memory with URN "${memoryUrn}" already exists.`, {
-          extensions: { code: 'MEMORY_URN_CONFLICT', urn: memoryUrn },
-        });
-      }
-      throw err;
-    }
+    });
 
     return memory;
   },

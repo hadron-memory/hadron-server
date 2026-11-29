@@ -1,12 +1,11 @@
-// #5300 items 2-4: direct tests of the derived-slug core (src/lib/derivedSlug.ts). The doors' pins are in
+// #5300 items 1-4: direct tests of the derived-slug core (src/lib/derivedSlug.ts). The doors' pins are in
 // resolvers.derivedSlugRace5300.test.ts and resolvers.derivedSlug5203.test.ts.
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
-  atomsUnderRoot,
   DERIVED_SLUG_MAX_N,
+  DERIVED_SLUG_PROBE_BATCH,
   DERIVED_SLUG_RACE_ATTEMPTS,
   derivedSlugCandidate,
-  derivedSlugProbePrefix,
   isReservedSlug,
   isUrnUniqueViolationOf,
   nextFreeDerivedSlug,
@@ -16,14 +15,14 @@ import { isValidSlug } from './urn.js';
 
 afterEach(() => vi.restoreAllMocks());
 
-/** A probe over a fixed taken set that records every prefix it was asked for. */
+/** A probe over a fixed taken set that records every batch of candidates it was asked about. */
 function probeOver(taken: string[]) {
-  const prefixes: string[] = [];
-  const probe = async (prefix: string) => {
-    prefixes.push(prefix);
-    return taken.filter((s) => s.startsWith(prefix));
+  const batches: string[][] = [];
+  const probe = async (candidates: string[]) => {
+    batches.push(candidates);
+    return taken.filter((s) => candidates.includes(s));
   };
-  return { probe, prefixes };
+  return { probe, batches };
 }
 
 describe('#5300 item 4 derivedSlugCandidate: 64-character trimming', () => {
@@ -35,7 +34,7 @@ describe('#5300 item 4 derivedSlugCandidate: 64-character trimming', () => {
 
   it('a 64-character base is trimmed to fit the suffix, and every candidate stays within 64', () => {
     const base = 'a'.repeat(64);
-    for (const n of [2, 10, 1000, DERIVED_SLUG_MAX_N]) {
+    for (const n of [2, 10, 100, DERIVED_SLUG_MAX_N]) {
       const c = derivedSlugCandidate(base, n);
       expect(c.length).toBe(64);
       expect(c.endsWith(`-${n}`)).toBe(true);
@@ -55,27 +54,22 @@ describe('#5300 item 4 derivedSlugCandidate: 64-character trimming', () => {
   });
 });
 
-describe('#5300 item 2 derivedSlugProbePrefix: one prefix covers every candidate', () => {
-  it('is the base itself when the base is short', () => {
-    expect(derivedSlugProbePrefix('iris')).toBe('iris');
-  });
-
-  it('covers every candidate of a base near 64 characters, though "-2" and "-1000" trim it differently', () => {
-    for (const base of ['a'.repeat(64), `${'b'.repeat(56)}-c-d-e-f`, `${'x'.repeat(55)}_yy.zz-q`, `${'m'.repeat(58)}--nnnn`]) {
-      const prefix = derivedSlugProbePrefix(base);
-      for (const n of [1, 2, 9, 10, 99, 100, 1000, 12345, DERIVED_SLUG_MAX_N]) {
-        expect(derivedSlugCandidate(base, n).startsWith(prefix), `${base} n=${n}`).toBe(true);
-      }
-    }
-  });
-});
-
 describe('#5300 items 2 and 4 nextFreeDerivedSlug: one probe, candidate order, reserved words', () => {
-  it('reads the taken set with exactly ONE probe, whatever the number of taken candidates', async () => {
-    const taken = ['iris', ...Array.from({ length: 50 }, (_, i) => `iris-${i + 2}`)];
-    const { probe, prefixes } = probeOver(taken);
-    expect(await nextFreeDerivedSlug('iris', probe)).toBe('iris-52');
-    expect(prefixes).toEqual(['iris']);
+  it('asks ONE probe about a whole batch of exact candidates, in order', async () => {
+    const taken = ['iris', ...Array.from({ length: 30 }, (_, i) => `iris-${i + 2}`)];
+    const { probe, batches } = probeOver(taken);
+    expect(await nextFreeDerivedSlug('iris', probe)).toBe('iris-32');
+    expect(batches).toHaveLength(1);
+    expect(batches[0]).toHaveLength(DERIVED_SLUG_PROBE_BATCH);
+    expect(batches[0]!.slice(0, 3)).toEqual(['iris', 'iris-2', 'iris-3']);
+  });
+
+  it('a full batch costs one more probe for the next batch, never one per candidate', async () => {
+    const taken = ['iris', ...Array.from({ length: DERIVED_SLUG_PROBE_BATCH + 5 }, (_, i) => `iris-${i + 2}`)];
+    const { probe, batches } = probeOver(taken);
+    expect(await nextFreeDerivedSlug('iris', probe)).toBe(`iris-${DERIVED_SLUG_PROBE_BATCH + 7}`);
+    expect(batches).toHaveLength(2);
+    expect(batches[1]![0]).toBe(`iris-${DERIVED_SLUG_PROBE_BATCH + 1}`);
   });
 
   it('takes candidates in order: base, base-2, base-3, the first free one wins (a gap is filled)', async () => {
@@ -85,19 +79,21 @@ describe('#5300 items 2 and 4 nextFreeDerivedSlug: one probe, candidate order, r
     expect(await nextFreeDerivedSlug('iris', probeOver(['iris', 'iris-2', 'iris-4']).probe)).toBe('iris-3');
   });
 
-  it('a row that only shares the prefix is not a candidate: it never pushes the answer on', async () => {
-    // `iris-team` and `irisx` start with the prefix; a LIKE wildcard over-match (`i_is`) is just as harmless.
-    expect(await nextFreeDerivedSlug('iris', probeOver(['iris-team', 'irisx', 'iris-2x']).probe)).toBe('iris');
+  it('extra strings from a probe are not candidates: they never push the answer on', async () => {
+    const probe = async () => ['iris-team', 'irisx', 'iris-2x'];
+    expect(await nextFreeDerivedSlug('iris', probe)).toBe('iris');
   });
 
-  it('skips a reserved base, matched case-insensitively, and never returns a reserved word', async () => {
+  it('skips a reserved base, matched case-insensitively, never asks the probe about it, and never returns it', async () => {
     expect(isReservedSlug('agent')).toBe(true);
     expect(isReservedSlug('AGENT')).toBe(true);
-    expect(await nextFreeDerivedSlug('agent', probeOver([]).probe)).toBe('agent-2');
+    const { probe, batches } = probeOver([]);
+    expect(await nextFreeDerivedSlug('agent', probe)).toBe('agent-2');
+    expect(batches[0]).not.toContain('agent');
     expect(await nextFreeDerivedSlug('agent', probeOver(['agent-2']).probe)).toBe('agent-3');
   });
 
-  it('a near-64 base takes the trimmed candidates the probe returned into account', async () => {
+  it('a near-64 base asks about its trimmed candidates and skips the taken ones', async () => {
     const base = `${'b'.repeat(61)}-cc`;
     const two = derivedSlugCandidate(base, 2);
     expect(await nextFreeDerivedSlug(base, probeOver([base, two]).probe)).toBe(derivedSlugCandidate(base, 3));
@@ -112,13 +108,6 @@ describe('#5300 items 2 and 4 nextFreeDerivedSlug: one probe, candidate order, r
     expect(error).toHaveBeenCalledOnce();
     // One more free candidate under the same cap and the answer is that candidate.
     expect(await nextFreeDerivedSlug('iris', probeOver(taken.slice(0, 2)).probe, 3)).toBe('iris-3');
-  });
-});
-
-describe('#5300 item 2 atomsUnderRoot', () => {
-  it('keeps the atom of a URN directly under the root and drops other roots and nulls', () => {
-    expect(atomsUnderRoot('acme.com', ['acme.com:iris', 'acme.com:iris-2', 'other.com:iris', null, undefined, 'acme.comx:iris']))
-      .toEqual(['iris', 'iris-2']);
   });
 });
 

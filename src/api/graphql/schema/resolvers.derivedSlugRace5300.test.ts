@@ -184,13 +184,60 @@ describe('#5300 item 1: a SUPPLIED slug is never retried and keeps the door\'s o
   it('createAgent with a supplied slug that a winner takes after the pre-check answers AGENT_URN_TAKEN', async () => {
     // The supplied path has no probe to hook, so the winner is written by a spy on the pre-check read.
     const findUnique = db.agent.findUnique.bind(db.agent);
-    vi.spyOn(db.agent, 'findUnique').mockImplementationOnce(async (args: any) => {
+    vi.spyOn(db.agent, 'findUnique').mockImplementationOnce((async (args: any) => {
       const r = await findUnique(args);
       await writeWinner('agent', `${org.urn}:taken-slug`);
       return r;
-    });
+    }) as any);
     await expect(M.createAgent({}, { orgRef: org.id, name: 'Anything', slug: 'taken-slug' }, ctx(admin.id)))
       .rejects.toMatchObject({ extensions: { code: 'AGENT_URN_TAKEN' } });
     expect(await db.agent.count({ where: { urn: { startsWith: `${org.urn}:taken-slug-` } } })).toBe(0);
+  });
+});
+
+describe('#5300 item 6: createMemory\'s derived probe counts a memory holding the URN as its legacyUrn', () => {
+  it('a name deriving to a URN another memory holds only as legacyUrn takes -2, so it never shadows that redirect', async () => {
+    // The shape a migration or an account merge leaves: the row moved to a new URN and keeps the old one as legacyUrn.
+    const moved = await db.memory.create({ data: {
+      id: generateId(), organizationId: org.id, urn: `${org.urn}:moved-on`, legacyUrn: `${org.urn}:old-notes`, name: 'Moved', class: 'knowledge',
+    } });
+    const created = await M.createMemory({}, { orgRef: org.id, name: 'Old Notes' }, ctx(admin.id));
+    expect(await urnOf('memory', created.id)).toBe(`${org.urn}:old-notes-2`);
+    expect(await db.memory.findUniqueOrThrow({ where: { id: moved.id }, select: { urn: true, legacyUrn: true } }))
+      .toEqual({ urn: `${org.urn}:moved-on`, legacyUrn: `${org.urn}:old-notes` });
+  });
+});
+
+describe('#5300 item 7: cloneAgent with a SUPPLIED slug reclaims a deleted Agent holding it', () => {
+  it('the tombstone (and its system memory) is removed and the clone takes the exact supplied URN', async () => {
+    const old = await M.createAgent({}, { orgRef: org.id, name: 'Reclaimed' }, ctx(admin.id));
+    expect(old.urn).toBe(`${org.urn}:reclaimed`);
+    expect(await M.deleteAgent({}, { ref: old.id }, ctx(admin.id))).toBe(true);
+    const clone = await M.cloneAgent({}, { source: source.id, target: org.id, name: 'Anything', slug: 'reclaimed' }, ctx(admin.id));
+    expect(await urnOf('agent', clone.id)).toBe(`${org.urn}:reclaimed`);
+    expect(await db.agent.findUnique({ where: { id: old.id } })).toBeNull();
+    expect(await db.memory.count({ where: { urn: `${org.urn}:reclaimed-system`, id: { not: clone.systemMemoryId } } })).toBe(0);
+  });
+
+  it('a LIVE holder of the supplied slug still refuses AGENT_URN_TAKEN, and nothing is created', async () => {
+    await M.createAgent({}, { orgRef: org.id, name: 'Held' }, ctx(admin.id));
+    const before = await db.agent.count();
+    await expect(M.cloneAgent({}, { source: source.id, target: org.id, name: 'Anything', slug: 'held' }, ctx(admin.id)))
+      .rejects.toMatchObject({ extensions: { code: 'AGENT_URN_TAKEN' } });
+    expect(await db.agent.count()).toBe(before);
+  });
+});
+
+describe('#5300 item 1: createAgent retries when the winner\'s SYSTEM MEMORY is what it finds', () => {
+  it('a live memory at <urn>-system committed after the probe sends the create to the next slug, not AGENT_URN_TAKEN', async () => {
+    let held = '';
+    hooks.afterProbe = async (minted) => {
+      held = `${org.urn}:${minted}-system`;
+      await writeWinner('memory', held);
+    };
+    const created = await M.createAgent({}, { orgRef: org.id, name: 'Sysrace' }, ctx(admin.id));
+    expect(held).toBe(`${org.urn}:sysrace-system`);
+    expect(await urnOf('agent', created.id)).toBe(`${org.urn}:sysrace-2`);
+    expect(await db.memory.count({ where: { urn: held, deletedAt: null } })).toBe(1);
   });
 });
