@@ -172,4 +172,51 @@ describe('#4175 an install writes the agent\'s grant requests as new pending gra
     expect(await grantsOf(a.id)).toEqual([]);
     expect(res.grantRequests).toEqual({ written: [], alreadyPending: [], skipped: [] });
   });
+
+  it('(9) createApp installs through its own door: the new App gets the agent\'s and its import\'s pending grants', async () => {
+    const parent = await agent('parent');
+    const imported = await agent('imported');
+    await createDbAgentImport(db, parent.id, imported.id);
+    await request(parent, 'p', await node(parent.mem, 'processes:p'));
+    await request(imported, 'i', await node(imported.mem, 'processes:i'));
+    const app = await M.createApp(null, { orgRef: orgId, agentRef: parent.id, name: 'Fresh' }, ctxOf(admin));
+    const held = (id: string) => db.$queryRawUnsafe<Array<Record<string, any>>>(`SELECT activated_at FROM grants WHERE app_id = $1 AND agent_id = $2`, app.id, id);
+    expect(await held(parent.id)).toHaveLength(1);
+    expect(await held(imported.id)).toHaveLength(1);
+  });
+
+  it('(10) publishing an import onto an installed parent writes the imported agent\'s requests in each App that now derives it', async () => {
+    const parent = await agent('parent');
+    const imported = await agent('imported');
+    await request(imported, 'i', await node(imported.mem, 'processes:i'));
+    await install(parent);
+    expect(await grantsOf(imported.id)).toEqual([]);
+    const { publishAgentImport } = await import('../../controller/operations/publishAgentImport.js');
+    await publishAgentImport(db, { parentAgentId: parent.id, importedAgentId: imported.id, position: 0, actorId: admin } as never);
+    const rows = await grantsOf(imported.id);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ app_id: appId, requested_by_agent_id: imported.id, activated_at: null });
+  });
+
+  it('(11) the nearest request at a loc wins: the extending agent\'s node overrides the base\'s, so only one grant is written, requested by the child', async () => {
+    const base = await agent('base');
+    const child = await agent('child', base.id);
+    const baseEntry = await node(base.mem, 'processes:b');
+    const childEntry = await node(child.mem, 'processes:c');
+    await request(base, 'same', baseEntry);
+    await request(child, 'same', childEntry);
+    await install(child);
+    const rows = await grantsOf(child.id);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ requested_by_agent_id: child.id, action_values: { entryNode: childEntry } });
+  });
+
+  it('(12) the writer judges installation itself: an agent not installed in the App gets nothing written and nothing reported', async () => {
+    const a = await agent('team');
+    await request(a, 'daily', await node(a.mem, 'processes:daily'));
+    const { writeInstallGrantRequests } = await import('./installRequests.js');
+    const report = await db.$transaction((tx) => writeInstallGrantRequests(tx, { appId, agentIds: [a.id], triggeredByUserId: admin }));
+    expect(report).toEqual({ written: [], alreadyPending: [], skipped: [] });
+    expect(await grantsOf(a.id)).toEqual([]);
+  });
 });

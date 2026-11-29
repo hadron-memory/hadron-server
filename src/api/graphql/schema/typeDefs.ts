@@ -3837,6 +3837,30 @@ export const typeDefs = `#graphql
   """
   type InstallAgentIntoAppPayload {
     appAgent: AppAgent!
+    """
+    What the install did with the Agent's grant requests (hrn:node:hadronmemory.com:specs:cor:acl:140:01): the new pending grants
+    it wrote, the requests that already had a pending grant, and the requests it skipped. Empty when the Agent has no requests.
+    """
+    grantRequests: InstallGrantRequestsReport!
+  }
+
+  """The result of an install's grant requests (hrn:node:hadronmemory.com:specs:cor:acl:140:01). A request allows nothing; the grants written are pending and need a fresh signature."""
+  type InstallGrantRequestsReport {
+    written: [InstallGrantWritten!]!
+    alreadyPending: [InstallGrantWritten!]!
+    skipped: [InstallGrantSkipped!]!
+  }
+
+  """A request node and the pending grant it produced (or found already pending)."""
+  type InstallGrantWritten {
+    requestNodeId: ID!
+    grantId: ID!
+  }
+
+  """A request that got no grant, and why: NO_ACTION (free text), ACTION_NOT_REGISTERED, VALUES_INVALID, TERMS_INVALID or NOT_ALLOWED. The request node stays as it was."""
+  type InstallGrantSkipped {
+    requestNodeId: ID!
+    reason: String!
   }
 
   """
