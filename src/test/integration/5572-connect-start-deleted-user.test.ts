@@ -101,15 +101,15 @@ describe.each(PROVIDERS)('#5572 POST /auth/$route/start', ({ route }) => {
   });
 
   it('a failed liveness read is a 500, never the bad-token 401, and mints nothing', async () => {
-    // The first matching read is the rate admission's identity lookup (authRate.ts); the handler's liveness read is the next one.
+    // Rate admission's identity lookup selects `id`; the handler's roles read (getCurrentUserRoles) selects `roles` alone.
     const real = db.user.findFirst.bind(db.user);
     let seen = 0;
     const spy = vi.spyOn(db.user, 'findFirst').mockImplementation(((args: any) =>
-      args?.where?.deletedAt === null && Object.keys(args.select ?? {}).join() === 'id' && ++seen >= 2
+      args?.where?.deletedAt === null && Object.keys(args.select ?? {}).join() === 'roles' && ++seen >= 1
         ? Promise.reject(new Error('connection lost')) : real(args)) as never);
     try {
       const r = await start(route, adminId, ['READER']);
-      expect(seen).toBeGreaterThanOrEqual(2); // the handler's read was reached, so the 500 below is its answer
+      expect(seen).toBe(1); // the handler's read was reached, so the 500 below is its answer
       expect(r.status).toBe(500);
       expect(r.body).not.toContain('connection lost');
       expect(await nonces()).toBe(0);
@@ -119,6 +119,15 @@ describe.each(PROVIDERS)('#5572 POST /auth/$route/start', ({ route }) => {
   it('a token whose subject is empty is the bad-token 401 and mints nothing', async () => {
     const r = await start(route, '', ['READER']);
     expect(r.status).toBe(401);
+    expect(await nonces()).toBe(0);
+  });
+
+  it('a live platform ADMIN demoted since the token was signed is refused by the org gate (403), no nonce: roles come from the row, not the claim', async () => {
+    expect((await start(route, platformAdminId, ['ADMIN'])).status).toBe(200); // control while still ADMIN
+    await db.authHandoffCode.deleteMany({});
+    await db.user.update({ where: { id: platformAdminId }, data: { roles: ['READER'] } });
+    const r = await start(route, platformAdminId, ['ADMIN']); // the old token still claims ADMIN; not an org member
+    expect(r.status).toBe(403);
     expect(await nonces()).toBe(0);
   });
 });
