@@ -274,3 +274,43 @@ describe('#4175 who asked, as every surface reads it (Byron)', () => {
     expect(view).toMatchObject({ requestedByAgentId: a.id, requestedByUserId: null });
   });
 });
+
+describe('#4175 the licence doors and App reinstall (Byron)', () => {
+  /** An agent of ANOTHER organization, PUBLIC, with its own system memory. */
+  async function foreignAgent(slug: string, ownerOrg: string, ownerUrn: string): Promise<Ag> {
+    const mem = await db.memory.create({ data: { id: generateId(), class: 'system', organizationId: ownerOrg, name: slug, urn: `${ownerUrn}:${slug}-system` } });
+    const a = await db.agent.create({ data: { id: generateId(), organizationId: ownerOrg, name: slug, urn: `${ownerUrn}:${slug}`, visibility: 'PUBLIC', systemMemoryId: mem.id } });
+    return { id: a.id, mem: mem.id };
+  }
+
+  it('(17) createAgentOrgGrant: a new licence that derive-installs a foreign imported agent writes its requests in the App', async () => {
+    const sfx = generateId().slice(-6);
+    const other = await db.organization.create({ data: { id: generateId(), name: 'p', urn: `p4175-${sfx}.example` } });
+    const parent = await foreignAgent('parent', other.id, other.urn);
+    const child = await foreignAgent('child', other.id, other.urn);
+    await createDbAgentOrgGrant(db, other.id, child.id); // the edge's own licence (the parent's organization)
+    await createDbAgentImport(db, parent.id, child.id);
+    await createDbAgentOrgGrant(db, orgId, parent.id); // this organization may install the parent
+    await db.appAgent.create({ data: { appId, agentId: parent.id } });
+    const entry = await node(child.mem, 'processes:daily');
+    await request(child, 'daily', entry);
+    expect(await grantsOf(child.id)).toEqual([]);
+    await M.createAgentOrgGrant(null, { agentRef: child.id, orgRef: orgId }, ctxOf(admin));
+    const rows = await grantsOf(child.id);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ app_id: appId, agent_id: child.id, requested_by_agent_id: child.id, activated_at: null });
+    const events = await db.grantEvent.findMany({ where: { grantId: rows[0].id } });
+    expect(events).toMatchObject([{ action: 'CREATE', actorUserId: admin }]);
+  });
+
+  it('(18) reinstallApp writes nothing: an App\'s uninstall ended no agent grant, so the standing grant keeps standing and gets no twin', async () => {
+    const a = await agent('steady');
+    await request(a, 'daily', await node(a.mem, 'processes:daily'));
+    const [written] = (await install(a)).grantRequests.written;
+    await M.uninstallApp(null, { ref: appId }, ctxOf(admin));
+    expect((await db.grant.findUniqueOrThrow({ where: { id: written.grantId } })).holderDepartedAt).toBeNull();
+    await M.reinstallApp(null, { ref: appId }, ctxOf(admin));
+    const rows = await grantsOf(a.id);
+    expect(rows.map((r) => r.id)).toEqual([written.grantId]);
+  });
+});

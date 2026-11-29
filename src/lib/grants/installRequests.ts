@@ -145,3 +145,32 @@ export async function writeInstallGrantRequests(
   }
   return report;
 }
+
+/**
+ * #4175 (Byron): a licence door. A new usable organization licence for `agentId` (cross-organization: without it the agent is not
+ * installable there) makes it installed BY DERIVATION in every live App of that organization where an installed, live parent imports it
+ * (cor:dmo:050:06). `act` writes the licence; the Apps where the agent was not installed before it and is after it get the agent's grant
+ * requests as pending grants, the person who subscribed as the CREATE event's actor.
+ */
+export async function withLicenceInstallGrantRequests(
+  tx: Prisma.TransactionClient,
+  args: { orgId: string; agentId: string; triggeredByUserId: string | null },
+  act: () => Promise<void>,
+): Promise<InstallGrantRequestsReport> {
+  const apps = await tx.$queryRaw<Array<{ id: string }>>`
+    SELECT DISTINCT ap.id FROM apps ap
+      JOIN app_agents aa ON aa.app_id = ap.id
+      JOIN agents pa ON pa.id = aa.agent_id AND pa.deleted_at IS NULL
+      JOIN agent_imports ai ON ai.parent_agent_id = aa.agent_id AND ai.imported_agent_id = ${args.agentId}
+     WHERE ap.organization_id = ${args.orgId} AND ap.deleted_at IS NULL AND ap.uninstalled_at IS NULL
+     ORDER BY ap.id`;
+  const notBefore: string[] = [];
+  for (const { id } of apps) if (!(await resolveAppInstallation(tx as never, id, args.agentId))) notBefore.push(id);
+  await act();
+  const report = emptyInstallGrantReport();
+  for (const appId of notBefore) {
+    const r = await writeInstallGrantRequests(tx, { appId, agentIds: [args.agentId], triggeredByUserId: args.triggeredByUserId });
+    report.written.push(...r.written); report.alreadyPending.push(...r.alreadyPending); report.skipped.push(...r.skipped);
+  }
+  return report;
+}
