@@ -114,3 +114,6 @@ export function isPlatformResendAllowed(organizationId: string): boolean {
       .filter(Boolean),
   ).has(organizationId);
 }
+
+export const RESEND_DOMAIN_VERIFIED_TTL_MS = 60_000;
+export function clearResendDomainVerifiedCacheForTests(): void {}
