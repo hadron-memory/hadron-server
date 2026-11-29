@@ -22,6 +22,15 @@
  *
  * Real Express app over HTTP, real database; the provider tool (emailClient) is mocked and the callback is
  * driven with a fabricated `code`, as in the #2913 suite.
+ *
+ * SEC10 follow-up (Rook P2-1 on #5590, CHANGES_REQUESTED): liveness judged only BEFORE the tool exchange is
+ * a once-only check. An account deletion committing while `createToolConnection` is in flight has already run
+ * its connection sweep, so the upsert then writes a LIVE ExchangeConnection for the deleted user and keeps the
+ * exchanged token (reproduced with the real `deleteUserAccount`). The pins below drive that interleave two
+ * ways — the deletion runs inside the mocked tool call (deterministic), and a second connection holds the
+ * authority anchors exclusive with an uncommitted soft-delete (the write must WAIT on the anchors and
+ * re-judge under them, then discard the minted tool connection: the FIT's "discard the exchanged token" arm).
+ * Plus a no-membership platform-ADMIN control (Rook P3-1) that kills the `roles: []` mutant.
  */
 import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vitest';
 import type { AddressInfo } from 'node:net';
@@ -39,7 +48,11 @@ import { db } from '../../integrations/db/client.js';
 import { cleanDb } from '../helpers.js';
 import { confirmConnect } from '../connectInterstitial.js';
 import { signJwt } from '../../auth/index.js';
-import { createToolConnection } from '../../lib/emailClient.js';
+import { createToolConnection, deleteToolConnection, subscribeToolFolder } from '../../lib/emailClient.js';
+import { deleteUserAccount } from '../../controller/operations/deleteUser.js';
+import { holdInTransaction } from '../lockHold.js';
+import { lockAuthorityAnchors } from '../../lib/auth/authorityAnchors.js';
+import { deadline, waitBlocked, within } from '../lockObserver.js';
 
 /** One leg per mounted provider trio: the GraphQL enum, the route name, and a distinct mailbox. */
 const PROVIDERS = [
@@ -89,6 +102,10 @@ afterAll(async () => {
 
 beforeEach(async () => {
   vi.clearAllMocks();
+  // Rook P3-2: `clearAllMocks` wipes call history but NOT a queued `mockResolvedValueOnce`, so a
+  // failed test's armed-but-unconsumed once-mock would answer the NEXT test's exchange. `mockReset`
+  // drops the queue too; each test arms exactly the mock it drives.
+  vi.mocked(createToolConnection).mockReset();
   await cleanDb(db);
   for (const varName of Object.values(CLIENT_ID_ENV)) process.env[varName] = `${varName.toLowerCase()}-test-client`;
   // The initiator: a platform ADMIN (whose retained roles are exactly what passed the short-circuit on main)
@@ -168,10 +185,100 @@ describe.each(PROVIDERS)('#5580 callback initiator liveness ($enum)', ({ enum: p
     expect(flow?.settledAt).not.toBeNull();
     expect(flow?.failureCode).toBe('not_authorized');
     expect(flow?.connectionId).toBeNull();
-    // Disarm the armed-but-unconsumed once-mock: the refusal (rightly) never called it, and
-    // `vi.clearAllMocks()` clears call history but NOT a queued `mockResolvedValueOnce`, whose
-    // leftover would answer the NEXT test's exchange with this test's identity.
-    vi.mocked(createToolConnection).mockReset();
+  });
+
+  it('an initiator deleted DURING the tool exchange is refused at the write — the minted token is discarded, no row, flow FAILED not_authorized', async () => {
+    // The org survives the deletion (a second OWNER), so the flow row and the org FK stay live and the pin
+    // stays about the callback, not the sole-member org-death policy.
+    const survivor = await db.user.create({ data: { githubId: 558099, githubUsername: 'liveness-survivor' } });
+    await db.orgMember.create({ data: { organizationId: orgId, userId: survivor.id, role: 'OWNER' } });
+    const s = await start(providerEnum);
+    const opened = await confirmConnect(s.authorizeUrl);
+    expect(opened.status).toBe(302);
+    const state = new URL(opened.headers.get('location')!).searchParams.get('state')!;
+    // Rook P2-1's case: the exchange is an external call, and the account deletion commits while it is in
+    // flight — its own connection sweep has ALREADY run, so nothing later removes what this callback writes.
+    // The mock runs the real deletion and then answers with the freshly minted tool identity.
+    vi.mocked(createToolConnection).mockImplementationOnce(async () => {
+      await deleteUserAccount(db, { targetUserId: adminId, actorUserId: adminId });
+      return {
+        id: `tool-raced-${route}`,
+        provider,
+        mailboxEmail: email,
+        displayName: email,
+      } as Awaited<ReturnType<typeof createToolConnection>>;
+    });
+
+    const cb = await fetch(`${baseUrl}/auth/${route}/callback?code=c1&state=${state}`, { redirect: 'manual' });
+
+    // The same generic authority failure, now on the AFTER-exchange arm (FIT: no new refusal code).
+    expect(cb.status).toBe(200);
+    expect(await cb.text()).toContain('not_authorized');
+    // The FIT's "discard the exchanged token" arm: the minted tool connection is torn down (exactly once —
+    // the deletion's own sweep found no rows to tear down).
+    expect(vi.mocked(deleteToolConnection)).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(deleteToolConnection)).toHaveBeenCalledWith(provider, `tool-raced-${route}`);
+    expect(await db.exchangeConnection.count({ where: { organizationId: orgId } })).toBe(0);
+    const flow = await db.connectionFlow.findUnique({ where: { id: s.flowId } });
+    expect(flow?.settledAt).not.toBeNull();
+    expect(flow?.failureCode).toBe('not_authorized');
+    expect(flow?.connectionId).toBeNull();
+  });
+
+  it('the write WAITS on the org+user authority anchors and re-judges under them — a deletion committing while it waits refuses and discards the token', { timeout: 20_000 }, async () => {
+    const s = await start(providerEnum);
+    const opened = await confirmConnect(s.authorizeUrl);
+    expect(opened.status).toBe(302);
+    const state = new URL(opened.headers.get('location')!).searchParams.get('state')!;
+    mockTool(provider, `wait-${email}`, `tool-wait-${route}`);
+
+    // A second connection stands in for the deletion transaction: the SAME authority anchors (org + user)
+    // held EXCLUSIVE, with an UNCOMMITTED soft-delete of the initiator behind them.
+    const hold = await holdInTransaction(db, async (tx) => {
+      await lockAuthorityAnchors(tx, [{ kind: 'org', id: orgId }, { kind: 'user', id: adminId }], 'exclusive');
+      await tx.user.update({ where: { id: adminId }, data: { deletedAt: new Date() } });
+    });
+
+    const dl = deadline(10_000);
+    let cb!: Response;
+    const racing = (async () => {
+      cb = await fetch(`${baseUrl}/auth/${route}/callback?code=c1&state=${state}`, { redirect: 'manual' });
+    })();
+    try {
+      // The upsert's SHARED anchor wait is blocked by the holder's backend: the write must WAIT on the
+      // anchors, not slip past them (on the unfixed path nothing waits and this times out red).
+      await waitBlocked(db, dl, { query: /pg_advisory_xact_lock_shared/, blockedBy: [hold.pid] });
+    } finally {
+      hold.release();
+    }
+    await within(dl, 'callback after the anchor wait', racing);
+
+    // The hold committed the soft-delete while the write waited; the re-judge under the anchors refuses.
+    expect(cb.status).toBe(200);
+    expect(await cb.text()).toContain('not_authorized');
+    expect(vi.mocked(deleteToolConnection)).toHaveBeenCalledWith(provider, `tool-wait-${route}`);
+    expect(await db.exchangeConnection.count({ where: { organizationId: orgId } })).toBe(0);
+    const flow = await db.connectionFlow.findUnique({ where: { id: s.flowId } });
+    expect(flow?.settledAt).not.toBeNull();
+    expect(flow?.failureCode).toBe('not_authorized');
+    expect(flow?.connectionId).toBeNull();
+  });
+
+  it('control: a LIVE platform ADMIN with NO membership connects through the platform short-circuit (kills the roles: [] mutant)', async () => {
+    // Rook P3-1: every other pin stages an admin who also holds a LIVE membership, so a mutant that hands
+    // requireOrgRole `roles: []` still passes through that membership (failing closed, undetected). Here the
+    // initiator has NO membership row: only the platform-ADMIN short-circuit admits them — at /start, at the
+    // interstitial, at the pre-exchange check and at the in-tx re-judge — so `roles: []` refuses and goes red.
+    await db.orgMember.deleteMany({ where: { userId: adminId } });
+    const s = await start(providerEnum);
+    mockTool(provider, `nomember-${email}`, `tool-nomember-${route}`);
+    const cb = await arriveAtCallback(route, s.authorizeUrl);
+    expect(cb.status).toBe(200);
+    expect(vi.mocked(createToolConnection)).toHaveBeenCalledTimes(1);
+    const row = await db.exchangeConnection.findFirstOrThrow({ where: { mailboxEmail: `nomember-${email}` } });
+    const flow = await db.connectionFlow.findUnique({ where: { id: s.flowId } });
+    expect(flow?.connectionId).toBe(row.id); // the derived status is CONNECTED
+    expect(flow?.failureCode).toBeNull();
   });
 
   it('control: a LIVE platform-admin initiator still connects through the same judgement', async () => {
