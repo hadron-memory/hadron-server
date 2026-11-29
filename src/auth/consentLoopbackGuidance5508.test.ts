@@ -20,10 +20,11 @@ const base = {
   csrfToken: 'csrf',
   grantProof: 'proof',
 };
+type Doc = ReturnType<typeof parseHTML>['document'];
 const page = (redirectUri: string, codeDelivery?: 'redirect' | 'page') =>
   parseHTML(renderConsent({ ...base, redirectUri, ...(codeDelivery ? { codeDelivery } : {}) })).document;
-const guidance = (doc: Document) => doc.querySelector('#loopback-guidance');
-const formFields = (doc: Document) =>
+const guidance = (doc: Doc) => doc.querySelector('#loopback-guidance');
+const formFields = (doc: Doc) =>
   [...doc.querySelectorAll('form input, form button')].map((i) => `${i.getAttribute('name')}=${i.getAttribute('value')}`);
 
 
@@ -62,7 +63,7 @@ describe('#5508 consent page: guidance before a loopback redirect', () => {
     // redirect values themselves.
     guidance(withLine)!.remove();
     const plain = page('https://client.example/callback');
-    const norm = (doc: Document) =>
+    const norm = (doc: Doc) =>
       doc.documentElement.outerHTML
         .replaceAll('http://localhost:64061/callback', 'R').replaceAll('localhost:64061', 'A')
         .replaceAll('https://client.example/callback', 'R').replaceAll('client.example', 'A')

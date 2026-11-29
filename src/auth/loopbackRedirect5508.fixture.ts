@@ -13,6 +13,7 @@ export const NOT_LOOPBACK = [
   'http://127.0.0.1.nip.io/callback',
   'http://sub.localhost:5000/callback',
   'com.example.app://callback',
+  'myapp://localhost/callback',
   'cursor://anysphere.cursor-retrieval/oauth/callback',
   'http://128.0.0.1/callback',
   'not a url',
