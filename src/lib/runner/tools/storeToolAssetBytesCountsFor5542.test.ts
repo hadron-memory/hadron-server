@@ -19,6 +19,7 @@ vi.mock('../../../integrations/github/writeNodeToGit.js', () => ({ writeNodeToGi
 vi.mock('../../bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
 import { db } from '../../../integrations/db/client.js';
+import type { Prisma } from '../../../generated/prisma/index.js';
 import { cleanDb } from '../../../test/helpers.js';
 import { generateId } from '../../id.js';
 import { putObject, deleteObject } from '../../../integrations/objectstore/index.js';
@@ -63,6 +64,7 @@ const store = async (memoryUrn: string, loc: string, bytes: number) =>
 
 beforeEach(async () => {
   vi.clearAllMocks();
+  vi.mocked(putObject).mockReset().mockResolvedValue(undefined); // a queued mockImplementationOnce never leaks into the next test
   await cleanDb(db);
   reloadOwnerDefaultLimitsForTests({ OWNER_DEFAULT_LIMITS: '' });
   orgId = (await db.organization.create({ data: { id: generateId(), name: ORG_URN, urn: ORG_URN } })).id;
@@ -73,7 +75,7 @@ beforeEach(async () => {
   const agentId = (await db.agent.create({ data: { id: generateId(), organizationId: orgId, name: 'store-agent', urn: `${ORG_URN}:store-agent` } })).id;
   await db.appAgent.create({ data: { appId, agentId } });
   await db.agentSubscription.create({ data: { userId, agentId, activatedAt: new Date() } }); // the per-Agent memory's write gate
-  const mem = (data: Record<string, unknown>) => db.memory.create({ data: { id: generateId(), vectorIndexEnabled: false, ...data } as never }).then((m) => m.id);
+  const mem = (data: Omit<Prisma.MemoryUncheckedCreateInput, 'id' | 'vectorIndexEnabled'>) => db.memory.create({ data: { id: generateId(), vectorIndexEnabled: false, ...data } }).then((m) => m.id);
   pmId = await mem({ name: 'filestore', urn: `${ORG_URN}:filestore`, class: 'personal', userId, organizationId: orgId, userMemoryOfAgentId: agentId, appId });
   moId = await mem({ name: 'orgstore', urn: `${ORG_URN}:orgstore`, class: 'knowledge', organizationId: orgId, visibility: 'ORGANIZATION' });
   await db.agentMemoryItem.create({ data: { agentId, memoryId: moId, role: 'read-write' } }); // the organization memory's write gate

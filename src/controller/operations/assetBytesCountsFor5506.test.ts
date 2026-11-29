@@ -48,7 +48,7 @@ const limitWhere = (owner: OwnerRef) => ('userId' in owner ? { ownerUserId: owne
 async function cap(owner: OwnerRef, room = 0n) {
   await db.ownerLimit.create({ data: { id: generateId(), ...limitWhere(owner), key: 'assetBytes', limitValue: (await used(owner)) + room, sourceType: 'manual', sourceId: generateId(), note: 't' } });
 }
-const asset = (memoryId: string, sizeBytes: number, over: Record<string, unknown> = {}) =>
+const asset = (memoryId: string, sizeBytes: number, over: Partial<Prisma.AssetUncheckedCreateInput> = {}) =>
   db.asset.create({
     data: {
       id: generateId(), memoryId, filename: 'f.pdf', mimeType: 'application/pdf', sizeBytes,
