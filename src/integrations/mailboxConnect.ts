@@ -12,6 +12,7 @@
  * provider tool holds the client secret and does the code exchange.
  */
 import type { Role } from '../generated/prisma/index.js';
+import type { PrismaClient } from '../generated/prisma/index.js';
 import crypto from 'crypto';
 import { buildAuthRateAdmission } from '../auth/authRate.js';
 import express, { type Express, type Response } from 'express';
@@ -27,6 +28,7 @@ import {
 import { verifyAuthenticatedJwt } from '../auth/index.js';
 import { getCurrentUserRoles } from '../middleware/auth.js';
 import { authorizationDenied } from '../lib/auth/authorizationDenied.js';
+import { lockAuthorityAnchors } from '../lib/auth/authorityAnchors.js';
 import { requireOrgRole } from '../api/graphql/schema/resolvers.helpers.js';
 import { createToolConnection, deleteToolConnection, subscribeToolFolder } from '../lib/emailClient.js';
 import { db } from './db/client.js';
@@ -689,6 +691,26 @@ export function mountMailboxConnectRoutes(app: Express, cfg: MailboxConnectConfi
 
       const minted = identity;
       const connection = await db.$transaction(async (tx) => {
+        // #5580 SEC10 (Rook P2-1 on #5590): the re-check above is a once-only judgement, and the tool exchange
+        // between it and this write is an external call — an account deletion can commit while it is in flight,
+        // its own connection sweep already run. Re-judge INSIDE the write's transaction, under the same org+user
+        // authority anchors a deletion holds EXCLUSIVE (deleteUserAccount), so either the deletion committed
+        // first (this re-check sees the tombstone and refuses — no ExchangeConnection row, and the catch below
+        // discards the exchanged token, the FIT's two arms) or it waits for this write to commit and its sweep
+        // sees the row. SHARED: two concurrent connects for one org may proceed together. The gates run on the
+        // transaction client (`tx`), never the request's `db` — the same rule withAuthorizedTx states.
+        await lockAuthorityAnchors(tx, [
+          { kind: 'org', id: pending.orgId },
+          { kind: 'user', id: pending.userId },
+        ], 'shared');
+        const txDb = tx as unknown as PrismaClient;
+        const freshRoles = await getCurrentUserRoles(txDb, { userId: pending.userId });
+        if (freshRoles === null) throw authorizationDenied();
+        await requireOrgRole(
+          { db: txDb, userId: pending.userId, roles: freshRoles },
+          pending.orgId,
+          'ADMIN',
+        );
         const row = await tx.exchangeConnection.upsert({
           where: {
             organizationId_provider_mailboxEmail: {
@@ -733,7 +755,9 @@ export function mountMailboxConnectRoutes(app: Express, cfg: MailboxConnectConfi
         // The flow settles in the same transaction as the connection it announces: both land or neither does.
         if (pending.origin === 'graphql') await settleConnectionFlow(pending.flowId, { connectionId: row.id }, tx);
         return row;
-      });
+        // The anchor wait must outlive a deletion in flight (Prisma's 5s default would abort the
+        // connect as `connection_failed` while the deletion still holds the anchors exclusive).
+      }, { timeout: 30_000 });
 
       if (superseded) void deleteToolConnection(superseded.provider, superseded.id);
 
@@ -769,22 +793,30 @@ export function mountMailboxConnectRoutes(app: Express, cfg: MailboxConnectConfi
       successUrl.searchParams.set('provider', cfg.provider);
       res.redirect(successUrl.toString());
     } catch (err) {
-      console.error(`[${cfg.logPrefix}] Callback error:`, err);
+      // The in-tx re-judge refuses with `authorizationDenied()` ('Forbidden'), the same shape the
+      // pre-exchange check throws; an authority narrowed mid-flow is an expected refusal, not an
+      // operational fault (the first catch's posture), so it is not logged as one.
+      const forbidden = err instanceof Error && err.message === 'Forbidden';
+      if (!forbidden) console.error(`[${cfg.logPrefix}] Callback error:`, err);
       // If the tool already minted a connection but core failed to record it,
       // tear the orphan down — otherwise every failed attempt leaks a live
-      // refresh token + auto-renewing subscriptions with no core record.
+      // refresh token + auto-renewing subscriptions with no core record. This
+      // is also the FIT's "discard the exchanged token" arm for an initiator
+      // deleted during the exchange (#5580).
       if (identity) {
         void deleteToolConnection(identity.provider, identity.id);
       }
       if (pending.origin === 'graphql') {
-        await settleConnectionFlow(pending.flowId, { failureCode: 'connection_failed' });
-        sendConnectDonePage(res, { provider: cfg.provider, ok: false, code: 'connection_failed' });
+        // The existing generic authority failure code, not a new one.
+        const failureCode = forbidden ? 'not_authorized' : 'connection_failed';
+        await settleConnectionFlow(pending.flowId, { failureCode });
+        sendConnectDonePage(res, { provider: cfg.provider, ok: false, code: failureCode });
         return;
       }
       const errorUrl = new URL(portalPathOrRoot(pending.redirect, frontendUrl), frontendUrl);
       errorUrl.searchParams.set(
         'exchangeError',
-        err instanceof Error ? err.message : 'Mailbox authentication failed',
+        forbidden ? 'not_authorized' : err instanceof Error ? err.message : 'Mailbox authentication failed',
       );
       errorUrl.searchParams.set('provider', cfg.provider);
       res.redirect(errorUrl.toString());
