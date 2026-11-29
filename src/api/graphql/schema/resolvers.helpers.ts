@@ -1460,12 +1460,14 @@ export async function canReadMemoryRecord(
   // #5027 (Holger R1, cor:acl:010:01): a GROUP made in an App is read through its MemoryMembers only, record and
   // nodes alike, so App membership alone does not open its record (the org-member fast path above skips group the
   // same way); a member reaches it through the shared gate below.
+  // hadron-internal#96: and only a row of the App's own tenant (#92's comparison): a record carrying an organization App's id
+  // under another organization is not that App's, so App membership does not open it (the shared gate below still decides).
   if (ctx.userId && memory.appId && memory.class !== 'group' && !ctx.impersonation) {
     const appMember = await ctx.db.appMember.findUnique({
       where: { appId_userId: { appId: memory.appId, userId: ctx.userId } },
-      select: { userId: true },
+      select: { userId: true, app: { select: { organizationId: true } } },
     });
-    if (appMember) return true;
+    if (appMember && isAppTenantRow(memory, appMember.app)) return true;
   }
   // Scope the shared gate to THIS memory so it stays an indexed point-read.
   const accessibleIds = await accessible();
