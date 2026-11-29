@@ -5,6 +5,7 @@
   "hadron_agent_processes",
   "hadron_agent_set_base",
   "hadron_agent_set_index_refs",
+  "hadron_agent_task_lint",
   "hadron_agent_tasks",
   "hadron_agent_ticker_template_create",
   "hadron_agent_ticker_template_delete",
@@ -46,6 +47,7 @@
   "hadron_find_objects",
   "hadron_get_automation_team_snapshot_grant",
   "hadron_get_comment",
+  "hadron_get_instructions",
   "hadron_get_next_node",
   "hadron_get_node",
   "hadron_get_nodes",
@@ -86,6 +88,7 @@
   "hadron_resolve_comment_thread",
   "hadron_restore_node",
   "hadron_resume_session",
+  "hadron_retire_spec",
   "hadron_retract_question_answer",
   "hadron_revoke_automation_read_grant",
   "hadron_revoke_automation_team_snapshot_grant",
@@ -159,9 +162,7 @@
   "hadron_whoami",
   "hadron_withdraw_question",
   "hadron_worker_availability_set",
-  "hadron_worker_wake_settings",
-  "hadron_retire_spec",
-  "hadron_get_instructions"
+  "hadron_worker_wake_settings"
  ],
  "userWithApp": [
   "hadron_ack_wakes",
@@ -169,6 +170,7 @@
   "hadron_agent_processes",
   "hadron_agent_set_base",
   "hadron_agent_set_index_refs",
+  "hadron_agent_task_lint",
   "hadron_agent_tasks",
   "hadron_agent_ticker_template_create",
   "hadron_agent_ticker_template_delete",
@@ -210,6 +212,7 @@
   "hadron_find_objects",
   "hadron_get_automation_team_snapshot_grant",
   "hadron_get_comment",
+  "hadron_get_instructions",
   "hadron_get_next_node",
   "hadron_get_node",
   "hadron_get_nodes",
@@ -250,6 +253,7 @@
   "hadron_resolve_comment_thread",
   "hadron_restore_node",
   "hadron_resume_session",
+  "hadron_retire_spec",
   "hadron_retract_question_answer",
   "hadron_revoke_automation_read_grant",
   "hadron_revoke_automation_team_snapshot_grant",
@@ -323,9 +327,7 @@
   "hadron_whoami",
   "hadron_withdraw_question",
   "hadron_worker_availability_set",
-  "hadron_worker_wake_settings",
-  "hadron_retire_spec",
-  "hadron_get_instructions"
+  "hadron_worker_wake_settings"
  ],
  "appKeyOnly": [
   "hadron_ack_wakes",
@@ -333,6 +335,7 @@
   "hadron_agent_processes",
   "hadron_agent_set_base",
   "hadron_agent_set_index_refs",
+  "hadron_agent_task_lint",
   "hadron_agent_tasks",
   "hadron_agent_ticker_template_create",
   "hadron_agent_ticker_template_delete",
@@ -374,6 +377,7 @@
   "hadron_find_objects",
   "hadron_get_automation_team_snapshot_grant",
   "hadron_get_comment",
+  "hadron_get_instructions",
   "hadron_get_next_node",
   "hadron_get_node",
   "hadron_get_nodes",
@@ -414,6 +418,7 @@
   "hadron_resolve_comment_thread",
   "hadron_restore_node",
   "hadron_resume_session",
+  "hadron_retire_spec",
   "hadron_retract_question_answer",
   "hadron_revoke_automation_read_grant",
   "hadron_revoke_automation_team_snapshot_grant",
@@ -483,9 +488,7 @@
   "hadron_whoami",
   "hadron_withdraw_question",
   "hadron_worker_availability_set",
-  "hadron_worker_wake_settings",
-  "hadron_retire_spec",
-  "hadron_get_instructions"
+  "hadron_worker_wake_settings"
  ],
  "impersonation": [
   "hadron_ack_wakes",
@@ -493,6 +496,7 @@
   "hadron_agent_processes",
   "hadron_agent_set_base",
   "hadron_agent_set_index_refs",
+  "hadron_agent_task_lint",
   "hadron_agent_tasks",
   "hadron_agent_ticker_template_create",
   "hadron_agent_ticker_template_delete",
@@ -534,6 +538,7 @@
   "hadron_find_objects",
   "hadron_get_automation_team_snapshot_grant",
   "hadron_get_comment",
+  "hadron_get_instructions",
   "hadron_get_next_node",
   "hadron_get_node",
   "hadron_get_nodes",
@@ -574,6 +579,7 @@
   "hadron_resolve_comment_thread",
   "hadron_restore_node",
   "hadron_resume_session",
+  "hadron_retire_spec",
   "hadron_retract_question_answer",
   "hadron_revoke_automation_read_grant",
   "hadron_revoke_automation_team_snapshot_grant",
@@ -643,8 +649,6 @@
   "hadron_whoami",
   "hadron_withdraw_question",
   "hadron_worker_availability_set",
-  "hadron_worker_wake_settings",
-  "hadron_retire_spec",
-  "hadron_get_instructions"
+  "hadron_worker_wake_settings"
  ]
 }
