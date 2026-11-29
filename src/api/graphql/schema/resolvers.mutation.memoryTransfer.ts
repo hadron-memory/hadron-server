@@ -18,7 +18,8 @@ import {
   requireCallerIdentity,
 } from './resolvers.helpers.js';
 import { forbiddenError } from '../../../lib/refusals.js';
-import { ownedBy, ownerRefOf } from '../../../lib/owner.js';
+import { ownedBy, ownerRefOf, type OwnerRef } from '../../../lib/owner.js';
+import { countsForOwnerOf } from '../../../lib/ownerLimits/countsFor.js';
 import { isUserHolding, userHoldingCreatorMayRead } from '../../../lib/auth/userHolding.js';
 
 type TransferClass = 'knowledge' | 'group' | 'personal' | 'private';
@@ -113,6 +114,24 @@ async function lockDestinationRoot(tx: TransferDb, destination: Destination): Pr
 function targetClassOf(memory: Memory, requested: TransferClass | null | undefined): TransferClass {
   const current = memory.class as TransferClass;
   return requested ?? current;
+}
+
+/**
+ * #5506 (cor:acl:150:02): the owner the moving memory's nodes and files will COUNT FOR once it is stored under `destination` with
+ * `targetClass`, through the one counts-for rule (`countsFor.ts`). The receiving side is judged with this owner, and the owner-limit counts
+ * read the counts-for figure on both sides (the source's drops by what moves). A memory under an Agent is refused by the preview (Agent
+ * scope), so today this is always the destination itself; reading it through the rule keeps a future change to that refusal from charging
+ * the wrong owner.
+ */
+function receivingCountsForOwner(memory: Memory, destination: Destination, targetClass: TransferClass): OwnerRef {
+  const owner = countsForOwnerOf({
+    organizationId: destination.kind === 'organization' ? destination.id : null,
+    ownerUserId: destination.kind === 'user' ? destination.id : null,
+    userId: targetClass === 'personal' || targetClass === 'private' ? destination.id : null,
+    userMemoryOfAgentId: memory.userMemoryOfAgentId,
+  });
+  if (!owner) throw new Error('receivingCountsForOwner: a destination always names an owner');
+  return owner;
 }
 
 /** What the receiving owner takes on: the memory itself when its target class counts, and its live nodes. */
@@ -253,7 +272,7 @@ async function transferPreview(
   // the lock instead (`transferLimitChecks`), so this read is advisory.
   if (limits && !blockers.some((b) => b.code === 'MEMORY_TRANSFER_SAME_OWNER')) {
     const refusals = await ownerHeadroomRefusals(tx as Prisma.TransactionClient, {
-      owner: destination.kind === 'organization' ? { organizationId: destination.id } : { userId: destination.id },
+      owner: receivingCountsForOwner(memory, destination, targetClass),
       checks: await transferLimitChecks(tx, memory, targetClass), caller: limits.caller,
     });
     for (const r of refusals) blockers.push({ code: 'OWNER_LIMIT_REACHED', message: r.message });
@@ -312,7 +331,7 @@ export const memoryTransferMutations = {
         // owner-limit locks are taken together in resolved order. The owner differs here (a same-owner transfer is a blocker above); before any
         // change, so a refusal leaves the source unchanged. The caller is the asset door's own (no number for impersonation or a headless run).
         await requireOwnerHeadroomMany(tx, {
-          owner: currentDestination.kind === 'organization' ? { organizationId: currentDestination.id } : { userId: currentDestination.id },
+          owner: receivingCountsForOwner(current, currentDestination, plan.targetClass),
           checks: await transferLimitChecks(tx, current, plan.targetClass),
           caller: assetLimitCaller({ userId: ctx.userId, impersonation: ctx.impersonation }),
         });
