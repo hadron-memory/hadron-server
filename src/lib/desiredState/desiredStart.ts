@@ -74,20 +74,59 @@ export const TERMINAL_FRESH_MS = 5 * 60_000;
  * naming no host, or a host with no registration in the App, falls back to `TERMINAL_FRESH_MS`. FLOOR: never below
  * `TERMINAL_FRESH_MS`. The unsafe direction is a window TOO SHORT: it switches the guard off while the agent still runs,
  * and the loop goes back to issuing a start the host refuses every minute until the trip. A window too long only holds
- * the worker longer after its agent died (and there is no cap: poll interval x check-ins, up to 10 x 86400 s, is the
- * lapse rule's own bound; a cap is a team decision). A host has one registration per App (`host_registrations_app_host_uniq`). Read on the start's transaction, after the worker lock, like the report
- * it judges.
+ * the worker longer after its agent died. NO CAP (#5056, Holger's ruling, option C,
+ * hrn:node:hadronmemory.com:hadron-dev-team-shared:decisions:2026-11-25-holger-ruling-server-5056-terminal-fresh-cap):
+ * poll interval x check-ins, up to 10 x 86400 s, is the lapse rule's own bound and both inputs are operator-set, while
+ * a cap below a slow host's real cadence would reopen the unsafe direction above. A window over
+ * `TERMINAL_FRESH_NOTICE_MS` is made visible instead (`noteLongWindow`), and decides exactly as before. A host has one
+ * registration per App (`host_registrations_app_host_uniq`). Read on the start's transaction, after the worker lock,
+ * like the report it judges.
  */
 export async function derivedTerminalFreshMs(db: Db, appId: string, terminal: StoredTerminal | null): Promise<number> {
   const hostId = terminal?.host?.id;
   if (!hostId) return TERMINAL_FRESH_MS;
-  const rows = await db.$queryRaw<{ ms: number }[]>`
-    SELECT (r.poll_interval_seconds::float8 * COALESCE(s.host_lapse_check_ins, ${HOST_LAPSE_CHECK_INS_DEFAULT})::float8 * 1000) AS ms
+  const rows = await db.$queryRaw<{ ms: number; pollIntervalSeconds: number; checkIns: number }[]>`
+    SELECT (r.poll_interval_seconds::float8 * COALESCE(s.host_lapse_check_ins, ${HOST_LAPSE_CHECK_INS_DEFAULT})::float8 * 1000) AS ms,
+           r.poll_interval_seconds AS "pollIntervalSeconds",
+           COALESCE(s.host_lapse_check_ins, ${HOST_LAPSE_CHECK_INS_DEFAULT})::int AS "checkIns"
     FROM host_registrations r
     LEFT JOIN agent_task_stall_schedule s ON s.app_id = r.app_id
     WHERE r.app_id = ${appId} AND r.host_id = ${hostId}`;
   const ms = rows[0]?.ms;
-  return typeof ms === 'number' && Number.isFinite(ms) && ms > 0 ? Math.max(TERMINAL_FRESH_MS, ms) : TERMINAL_FRESH_MS;
+  const windowMs = typeof ms === 'number' && Number.isFinite(ms) && ms > 0 ? Math.max(TERMINAL_FRESH_MS, ms) : TERMINAL_FRESH_MS;
+  noteLongWindow({ appId, hostId, pollIntervalSeconds: rows[0]?.pollIntervalSeconds ?? null, checkIns: rows[0]?.checkIns ?? null }, windowMs);
+  return windowMs;
+}
+/**
+ * #5056: a derived window longer than this is logged (`noteLongWindow`); it is a notice threshold, never a cap. Why an
+ * hour: Holger's ruling (option C, "e.g. 1 h",
+ * hrn:node:hadronmemory.com:hadron-dev-team-shared:decisions:2026-11-25-holger-ruling-server-5056-terminal-fresh-cap)
+ * names `START_FAILURE_WINDOW_MS`. Past it, a worker whose agent died is withheld longer than the hour this loop's own
+ * failure trip judges by, which an operator who set the poll interval or the check-ins should be able to see.
+ */
+export const TERMINAL_FRESH_NOTICE_MS = START_FAILURE_WINDOW_MS;
+/**
+ * The window last logged per App and host (`<appId> <hostId>`). Per process, like `loggedRunning`: a restart or another
+ * replica logs it again. An entry is dropped when the window falls to the threshold or under it, so a return over it is
+ * logged again; it is bounded by the registrations read, one per App and host.
+ */
+const loggedLongWindow = new Map<string, number>();
+/**
+ * Log ONE warn line per App and host while its derived window is over `TERMINAL_FRESH_NOTICE_MS`, and again when that
+ * window changes. Visibility only: the caller's decision does not depend on it. It may be written inside a transaction
+ * that later rolls back; what it reports is the registration's configuration, which a rollback does not change.
+ */
+function noteLongWindow(a: { appId: string; hostId: string; pollIntervalSeconds: number | null; checkIns: number | null }, windowMs: number): void {
+  const key = `${a.appId} ${a.hostId}`;
+  if (windowMs <= TERMINAL_FRESH_NOTICE_MS) {
+    loggedLongWindow.delete(key);
+    return;
+  }
+  if (loggedLongWindow.get(key) === windowMs) return;
+  loggedLongWindow.set(key, windowMs);
+  console.warn('[desired-start] a derived terminal-fresh window is over the notice threshold (window over threshold)', {
+    ...a, derivedMs: windowMs, thresholdMs: TERMINAL_FRESH_NOTICE_MS,
+  });
 }
 /**
  * How far ahead of the moment of the decision (`decideAt`, the pass's `now` plus its lock waits) a report's `reportedAt`
@@ -135,6 +174,7 @@ const loggedRunning = new Map<string, { since: number; longHoldLogged: boolean }
 /** For tests: forget what was logged. */
 export function resetDesiredStartStateLog(): void {
   loggedRunning.clear();
+  loggedLongWindow.clear();
 }
 /**
  * #4941: a worker the guard has held for this long, with no change, gets ONE `held a long time` line. A log line only:
