@@ -17,7 +17,7 @@ import { cleanDb } from '../test/helpers.js';
 import { insertSoftPasskey, softPasskey } from '../test/softPasskey.js';
 import { generateId } from './id.js';
 import { computeApprovalHash } from './approvalHash.js';
-import { modernBootPromptKind } from './bootPrompt.js';
+import { BOOT_PROMPT_ROLE_WHERE, modernBootPromptKind } from './bootPrompt.js';
 import { loadChatScript, type ScriptNode } from './chatScript.js';
 import { sha256Hex, type CompiledProvenance } from './bootCompile/provenance.js';
 import { resolveServedBootPrompt } from './bootPrompt/serve.js';
@@ -529,6 +529,48 @@ describe('#5461 sec10 P2-1: the role rulebooks follow the nodes', () => {
     expect(await at(off.id)).toEqual({ strictSubRoles: false, authorTaskRequired: false, enabled: true });
   });
 
+  it.each([
+    ['boot-prompt.coordinator', 'prompt.boot.coordinator'],
+    ['boot-prompt-rule.house', 'prompt.boot.rule.house'],
+    ['boot-prompt.rule.dot', 'prompt.boot.rule.dot'],
+  ])('#5461 Jonas N3: an ADMIN-only %s row still refuses a contributor the node after both are renamed (to %s)', async (old, renamed) => {
+    const config = await rulebook(agentMem, [{ role: old, writers: 'ADMIN' }]);
+    const node = await put(agentMem, `boot:${old.replace(/\./g, '-')}`, { role: old });
+    const who = await contributor();
+    const edit = async () => {
+      const n = await db.node.findUniqueOrThrow({ where: { id: node.id }, select: { role: true } });
+      return roleWritersRefusal(db as never, who, agentMem, { priorRole: n.role, nextRole: n.role });
+    };
+    expect(await edit()).not.toBeNull();
+    await migrate();
+    expect((await kind(node.id))[1]).toBe(renamed);
+    expect((await keys(config)).map((k) => k.role)).toEqual([renamed]);
+    expect(await edit()).not.toBeNull();
+    expect(await roleWritersRefusal(db as never, { userId: adminId, roles: [], organizationId: orgId } as never, agentMem, { priorRole: renamed, nextRole: renamed })).toBeNull();
+  });
+
+  it.each([
+    ['strict sub-roles only', { strictSubRoles: true }, { strictSubRoles: true, authorTaskRequired: false }],
+    ['a required author task only', { authorTaskRequired: true }, { strictSubRoles: false, authorTaskRequired: true }],
+  ])('#5461 Jonas/Charles: a collision that differs by %s alone still carries it, in both rulebooks', async (_what, flags, want) => {
+    const config = await db.memoryConfig.create({ data: { id: generateId(), memoryId: agentMem } });
+    await db.nodeRoleRule.create({ data: { configId: config.id, role: 'prompt.boot', writers: 'ADMIN' } });
+    await db.nodeRoleRule.create({ data: { configId: config.id, role: 'boot-prompt', writers: 'ADMIN', ...flags } });
+    const t = await db.memoryConfigTemplate.create({ data: { name: `flags-${generateId()}`, organizationId: orgId } });
+    await db.memoryConfigTemplateRule.create({ data: { templateId: t.id, role: 'prompt.boot', writers: 'ADMIN' } as never });
+    await db.memoryConfigTemplateRule.create({ data: { templateId: t.id, role: 'boot-prompt', writers: 'ADMIN', ...flags } as never });
+    await migrate();
+    expect(await db.nodeRoleRule.findFirstOrThrow({ where: { configId: config.id, role: 'prompt.boot' }, select: { strictSubRoles: true, authorTaskRequired: true } })).toEqual(want);
+    expect(await db.memoryConfigTemplateRule.findFirstOrThrow({ where: { templateId: t.id, role: 'prompt.boot' }, select: { strictSubRoles: true, authorTaskRequired: true } })).toEqual(want);
+  });
+
+  it('#5461 Jonas/Charles: a template boot-prompt.compiled rule follows its nodes to prompt.boot.source, like the memory rulebook', async () => {
+    const t = await db.memoryConfigTemplate.create({ data: { name: 'compiled-key', organizationId: orgId } });
+    await db.memoryConfigTemplateRule.create({ data: { templateId: t.id, role: 'boot-prompt.compiled', writers: 'ADMIN' } as never });
+    await migrate();
+    expect((await db.memoryConfigTemplateRule.findMany({ where: { templateId: t.id }, select: { role: true } })).map((r) => r.role)).toEqual(['prompt.boot.source']);
+  });
+
   it('a template rulebook is renamed the same way', async () => {
     const t = await db.memoryConfigTemplate.create({ data: { name: 'house', organizationId: orgId } });
     await db.memoryConfigTemplateRule.create({ data: { templateId: t.id, role: 'boot-prompt', writers: 'ADMIN' } as never });
@@ -597,5 +639,15 @@ describe('#5464 Gustav P2: a legacy rule spelling written AFTER the migration is
              ('${loose}', '${knowledgeMem}', 'notes:x', 'x', 'x', '${role}', 1, now(), 'a writer', '${'f'.repeat(64)}', now())`);
     expect((await db.node.findUniqueOrThrow({ where: { id: placed } })).approvalHash).toBeNull();
     expect((await db.node.findUniqueOrThrow({ where: { id: loose } })).approvalHash).toBe('f'.repeat(64));
+  });
+});
+
+describe('#5461 Charles: BOOT_PROMPT_ROLE_WHERE selects the legacy rule spellings it names', () => {
+  it('finds every family spelling and nothing outside it', async () => {
+    await migrate();
+    const roles = ['prompt.boot', 'prompt.boot.rule.x', 'boot-prompt', 'boot-prompt.x', 'boot-prompt-rule', 'boot-prompt-rule.house', 'prompt', 'boot-promptly', 'note'];
+    for (const role of roles) await put(knowledgeMem, `w:${role}`, { role });
+    const found = (await db.node.findMany({ where: { memoryId: knowledgeMem, ...BOOT_PROMPT_ROLE_WHERE }, select: { role: true } })).map((n) => n.role).sort();
+    expect(found).toEqual(['boot-prompt', 'boot-prompt-rule', 'boot-prompt-rule.house', 'boot-prompt.x', 'prompt.boot', 'prompt.boot.rule.x'].sort());
   });
 });
