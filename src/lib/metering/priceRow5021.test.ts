@@ -12,7 +12,7 @@ import { cleanDb, createPriceRowForTest } from '../../test/helpers.js';
 import { mergeUsers } from '../../test/mergeConsent.js';
 import { testRunAgentId } from '../../test/runAgent.js';
 import { generateId } from '../id.js';
-import { applyMarkupBp, clearPriceCache, getAiModelPrice, recordLlmUsage, resetMeteringWarningsForTests } from './index.js';
+import { applyMarkupBp, clearPriceCache, getAiModelPrice, MARKUP_DEBIT_COST_BOUND, recordLlmUsage, resetMeteringWarningsForTests } from './index.js';
 
 const IN_RATE = 30_000_000n;
 const OUT_RATE = 150_000_000n;
@@ -265,6 +265,29 @@ describe('#5444 metering follow-ups from the #5440 reviews', () => {
   // Item 6, a documented bound (the arithmetic is on MARKUP_DEBIT_COST_BOUND in ./index.ts): at the largest markup a unit
   // can carry (2147483647 bp, a factor of 214749.3647) the int8 debit holds any unit cost up to 42949472980931 micro-cents
   // (about 429,495 USD for ONE call). 6a is a large real unit far under it; 6b is a unit past it.
+  it('item 3: the reset hook re-arms the once-per-process line, so each test that counts it sees its own', async () => {
+    vi.stubEnv('BILLING_DEBIT_ENABLED', 'true');
+    vi.stubEnv('CREDIT_MARKUP_PERCENT', 'junk');
+    await mkPrice(new Date('2026-01-01T00:00:00Z'));
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const count = () => warn.mock.calls.filter((c) => c[0] === 'credit_markup_percent_env_invalid').length;
+    await recordLlmUsage(db, { ...BASE, billableAccount: { organizationId: orgId }, keyOwnerType: 'HADRON_SERVER' });
+    await recordLlmUsage(db, { ...BASE, billableAccount: { organizationId: orgId }, keyOwnerType: 'HADRON_SERVER' });
+    const beforeReset = count();
+    resetMeteringWarningsForTests();
+    await recordLlmUsage(db, { ...BASE, billableAccount: { organizationId: orgId }, keyOwnerType: 'HADRON_SERVER' });
+    const afterReset = count();
+    warn.mockRestore();
+    expect(beforeReset).toBeLessThanOrEqual(1);
+    expect(afterReset).toBe(beforeReset + 1);
+  });
+
+  it('item 6: MARKUP_DEBIT_COST_BOUND is the exact largest cost whose debit at the largest markup fits int8', () => {
+    const INT8_MAX = 2n ** 63n - 1n;
+    expect(applyMarkupBp(MARKUP_DEBIT_COST_BOUND, 2147483647) <= INT8_MAX).toBe(true);
+    expect(applyMarkupBp(MARKUP_DEBIT_COST_BOUND + 1n, 2147483647) > INT8_MAX).toBe(true);
+  });
+
   it('item 6a (guard): at the largest markup, a 4M-token unit at 600 USD/MTok is recorded and debited exactly', async () => {
     vi.stubEnv('BILLING_DEBIT_ENABLED', 'true');
     const RATE = 60_000_000_000n; // 600 USD per MTok in micro-cents (1e-8 USD)
