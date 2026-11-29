@@ -7,16 +7,10 @@
  * the pins in `resolvers.agentMemoryNodesCountForUser5434.test.ts` show (a clone is an ordinary memory, an extract goes to a new
  * organization memory, an Agent-scoped memory cannot be transferred).
  */
-import { readdirSync, readFileSync, statSync } from 'node:fs';
-import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { productionFiles, readCode, readSource } from '../../test/sourceScan.js';
 
-const withoutComments = (src: string): string => src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"`])\/\/.*$/gm, '$1');
-const walk = (dir: string): string[] => readdirSync(dir).flatMap((f) => {
-  const p = join(dir, f);
-  return statSync(p).isDirectory() ? (f === 'generated' ? [] : walk(p)) : [p];
-});
-const production = walk('src').filter((p) => p.endsWith('.ts') && !p.endsWith('.test.ts') && !p.startsWith('src/test/'));
+const production = productionFiles();
 
 /** The files that ask the `nodes` key with an owner they name themselves (not through the memory-id helpers), and why each is safe. */
 const NAMES_OWNER_ITSELF: Record<string, string> = {
@@ -28,21 +22,21 @@ const NAMES_OWNER_ITSELF: Record<string, string> = {
 
 describe('#5434 every door judges the nodes limit through the counts-for owner', () => {
   it('only the listed files ask the nodes key with an owner they name themselves', () => {
-    const found = production.filter((p) => /key:\s*'nodes'/.test(withoutComments(readFileSync(p, 'utf8')))).sort();
+    const found = production.filter((p) => /key:\s*'nodes'/.test(readCode(p))).sort();
     expect(found).toEqual(Object.keys(NAMES_OWNER_ITSELF).sort());
   });
 
   it('no file that uses the memory-id helpers reads a memory\'s stored owner for the limit itself', () => {
-    const users = production.filter((p) => p !== 'src/lib/ownerLimits/nodes.ts' && /ownerLimits\/nodes\.js'/.test(readFileSync(p, 'utf8')));
+    const users = production.filter((p) => p !== 'src/lib/ownerLimits/nodes.ts' && /ownerLimits\/nodes\.js'/.test(readSource(p)));
     expect(users.length).toBeGreaterThan(5); // CONTROL: the scan finds the doors
-    for (const p of users) expect(withoutComments(readFileSync(p, 'utf8')), p).not.toMatch(/\bownerRefOf\(/);
+    for (const p of users) expect(readCode(p), p).not.toMatch(/\bownerRefOf\(/);
   });
 
   it('the helpers read the per-Agent columns and decide through countsForOwnerOf; both count paths use the SQL form of the same rule', () => {
-    const nodes = withoutComments(readFileSync('src/lib/ownerLimits/nodes.ts', 'utf8'));
+    const nodes = readCode('src/lib/ownerLimits/nodes.ts');
     expect(nodes).toMatch(/userMemoryOfAgentId: true/);
     expect(nodes).toMatch(/countsForOwnerOf\(row\)/);
-    const keys = withoutComments(readFileSync('src/lib/ownerLimits/keys.ts', 'utf8'));
+    const keys = readCode('src/lib/ownerLimits/keys.ts');
     // on-demand and totals; #5506 adds assetBytes, which follows the same rule (assetBytesDoors5506.test.ts pins it)
     expect(keys.match(/countedFor\(owner\)/g)).toHaveLength(3);
     // the other keys keep the stored owner (memories, agents, apps, nodeBytes)
