@@ -66,6 +66,7 @@ import { chatHomeAgentIfReachable, refuseUnreachableChatHomeAgent, resolveChatHo
 import { canManageAgentSystemMemory } from '../../../lib/auth/managedSystemMemory.js';
 import { participantAppWhere } from '../../../lib/auth/appParticipation.js';
 import { GraphQLError } from 'graphql';
+import { agentHasNoSystemMemory } from '../../../lib/agentSystemMemory.js';
 import { type InputJsonValue } from '../../../generated/prisma/runtime/library.js';
 import { type Prisma } from '../../../generated/prisma/index.js';
 import {
@@ -372,7 +373,7 @@ export const chatMutations = {
       });
 
       const systemMemoryId = (agent as any).systemMemoryId as string | null;
-      if (!systemMemoryId) throw new Error('Agent has no system memory configured');
+      if (!systemMemoryId) throw agentHasNoSystemMemory(agent.id); // #5142: typed, past the gates, before any write
 
       // #5027 (cor:acl:030:01, D-2026-11-26-008): which home decides. memoryRef first; else an explicit scope (today's
       // paths); else the Agent's default; else today's `private`. A null default is byte-identical to today.
