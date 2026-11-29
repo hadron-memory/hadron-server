@@ -2,7 +2,7 @@
  * #5453 PR A (Asks 6 and 7) — the definition-node migration, run as the real SQL against this worker's database.
  *
  * Each test first puts the database back into the shape it had BEFORE the migration (the old CHECK, no new one),
- * builds its rows through that shape, then runs prisma/migrations/20261129120000_definition_node_roles/migration.sql
+ * builds its rows through that shape, then runs prisma/migrations/20261129130000_definition_node_roles/migration.sql
  * in one batch, as `prisma migrate deploy` sends it.
  *
  * The case that matters most: a compiled prompt that was approved and signed before the migration is served after
@@ -32,7 +32,7 @@ import { approvalRecordOf, approvalStateOf } from './nodeApproval.js';
 vi.mock('../integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
 const read = (rel: string) => readFileSync(new URL(rel, import.meta.url), 'utf8');
-const MIGRATION = read('../../prisma/migrations/20261129120000_definition_node_roles/migration.sql');
+const MIGRATION = read('../../prisma/migrations/20261129130000_definition_node_roles/migration.sql');
 const BACKFILL = read('../../prisma/definition-node-roles-backfill.sql');
 const INVARIANTS = read('../../prisma/boot-prompt-invariants.sql');
 const OLD_CHECK = read('../../prisma/migrations/20261019030000_boot_prompt_compiled_check/migration.sql');
