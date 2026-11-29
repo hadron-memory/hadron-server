@@ -23,7 +23,7 @@ tsx scripts/ticker-wake/ticker-wake.ts loop [--interval <seconds>=120] [--budget
 
 Config: the router's `~/.config/hadron-orca-attention-router/config.json`
 (app, `hadronCli`, `orcaCli`, `stateDir`, and an optional roster). State lives
-in `<stateDir>/ticker-wake/` (`lock`, `receipts.json`, `needs-person.json`, `holds.log`).
+in `<stateDir>/ticker-wake/` (`lock`, `receipts.json`, `needs-person.json`, `needs-person-evicted.log`, `holds.log`).
 
 **Receivers (#2138, Hugo #26221).** The roster is not hand-kept. A hand-kept
 file missed 17 subscribed workers, whose wakes stayed due while every pass
@@ -277,6 +277,20 @@ into) between the script's read and the keystroke would get it (George's
 both: `hrn:node:hadronmemory.com:hadron-server:findings:orca-conditional-submit-for-stranded-drafts`.
 
 ## Recovering an ambiguous entry (a human decision)
+
+### Retention of `needs-person.json` (#2363)
+
+The file is bounded per worker: at most `max(NEEDS_PERSON_CAP_PER_WORKER, protected)` entries for one worker (the cap
+is 20). Protected, never evicted: the worker's newest entry by `at`, and every entry whose receiver is the worker's
+current receiver (the entries `unresolved` reads, so evicting one could let an old prompt be typed again). Other
+entries go oldest first. Before an entry leaves the file, one JSON line (worker id, receiver, `at`, request id; never the
+wake text or detail) is appended to `needs-person-evicted.log`; that log is the only record that an earlier prompt may
+have executed, so it is append-only and no age trims it. A failed log write keeps the entry (the worker stays over the
+cap until the next retention) and the pass logs it with the error code; a crash between the two writes leaves a duplicate line, never a lost
+record. An entry already in the file (same worker, receiver, `at` and request id) is skipped and never overwritten; each skip is counted, the first skip of an entry logs one line, and the run ends with one
+line giving the total skipped and the number of entries (never a repeated line per pass).
+Eviction never acknowledges a wake or task, marks chat read, or certifies non-execution. A chat post to the worker's head
+is not built here.
 
 The script never certifies or discards an unresolved request automatically.
 The newer-tick path above moves a copy into `needs-person.json` before replacing
