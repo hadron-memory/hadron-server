@@ -44,7 +44,7 @@ jobs:
   test-shard:
     # #4487: the shards run on PG17 (prod's major version) so version-dependent behavior (#4476's PG17+
     # `transaction_timeout` guard) runs at the merge gate. ONE extra lane keeps PG16 (the supported floor) green:
-    # shard 1 of 4 on the pg16 image, where the GUC is absent and the guard's no-GUC branch runs. The job name keeps
+    # shard 1 (of 4, or 8 on a private repository, #5581) on the pg16 image, where the GUC is absent and the guard's no-GUC branch runs. The job name keeps
     # the old `test-shard (N)` spelling for the PG17 lanes.
     name: test-shard (${{ matrix.shard }}${{ matrix.pg == 16 && ', pg16' || '' }})
     runs-on: ubuntu-latest
@@ -61,14 +61,18 @@ jobs:
       # results so a failure isn't masked by a sibling shard's early exit.
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        # #5581: the private mirror's hosted runners take 35-53 min a shard at 4 shards (the 40 min watchdog kills them),
+        # so a PRIVATE repository splits the suite 8 ways and the public repository stays at 4. Keep this list and
+        # SHARD_TOTAL below in step: the two arms are the same count.
+        shard: ${{ fromJSON(github.event.repository.private && '[1, 2, 3, 4, 5, 6, 7, 8]' || '[1, 2, 3, 4]') }}
         pg: [17]
         include:
           - shard: 1
             pg: 16
     env:
       # The shard TOTAL is fixed: the extra pg16 lane makes strategy.job-total 5, which would re-split the files.
-      SHARD_TOTAL: '4'
+      # #5581: 8 on a private repository, 4 on the public one (the matrix above lists the same number of shards).
+      SHARD_TOTAL: ${{ github.event.repository.private && '8' || '4' }}
       # #4487 (LOCAL P2): the PG17 lanes EXPECT the transaction_timeout GUC, so a PG17-only pin that would skip there
       # (an engine without the GUC) fails resolvers.teamReadStatementTimeout4476.test.ts's top-level check instead.
       TEST_EXPECT_TX_TIMEOUT: ${{ matrix.pg == 17 && '1' || '' }}
