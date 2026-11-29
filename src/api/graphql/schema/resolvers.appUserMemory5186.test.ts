@@ -116,8 +116,8 @@ describe('S1/S4/S6: the person is owner and tenant, the URN roots on their handl
   it('S12: a non-member (platform admin included) is refused FORBIDDEN, an impersonation and an App key are refused', async () => {
     await expect(mk(stranger, 'private')).rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } });
     await expect(mk(admin, 'private', {}, asUser(admin.id, { roles: ['ADMIN'] }))).rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } });
-    await expect(mk(owner, 'private', {}, asUser(owner.id, { impersonation: { actorUserId: admin.id } } as never))).rejects.toBeTruthy();
-    await expect(mk(owner, 'private', {}, asUser(owner.id, { appKeyId: generateId() }))).rejects.toBeTruthy();
+    await expect(mk(owner, 'private', {}, asUser(owner.id, { impersonation: { actorUserId: admin.id } } as never))).rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } });
+    await expect(mk(owner, 'private', {}, asUser(owner.id, { appKeyId: generateId() }))).rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } });
     expect(await db.memory.count({ where: { appId: app.id, class: 'private' } })).toBe(0);
   });
 
@@ -151,13 +151,13 @@ describe('create and attach agree on tenancy', () => {
   });
 });
 
-describe('S6: neither direction reads, lists, searches or writes the other\'s memory', () => {
+describe.each(['private', 'personal'] as const)('S6 (%s): neither direction reads, lists, searches or writes the other\'s memory', (klass) => {
   let memberMem: { id: string; urn: string };
   let ownerMem: { id: string; urn: string };
 
   beforeEach(async () => {
-    memberMem = await mk(guest, 'private');
-    ownerMem = await mk(owner, 'private');
+    memberMem = await mk(guest, klass);
+    ownerMem = await mk(owner, klass);
   });
 
   it('GraphQL record gate and list gate', async () => {
