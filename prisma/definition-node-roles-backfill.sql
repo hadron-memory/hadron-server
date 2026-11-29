@@ -9,9 +9,13 @@
 --
 --   0. role `prompt.boot.compiled` on a node that is NOT a compiled prompt  -> role `prompt.boot.source`
 --   1. node type `compiled-boot-prompt`                                      -> `system` / `prompt.boot.compiled`
---   2. role `boot-prompt` or `boot-prompt.source`                                       -> `prompt.boot.source`; `info` -> `system`
+--   2. role `boot-prompt`, `boot-prompt.source` or `boot-prompt.compiled`    -> `prompt.boot.source`; `info` -> `system`
+--      any other role `boot-prompt.<x>` (not a rule)                         -> `prompt.boot.<x>`;    `info` -> `system`
 --   3. role `boot-prompt-rule` or `boot-prompt.rule`                         -> `prompt.boot.rule`;   `info` -> `system`
---   3b. node type `prompt`                                                   -> `system`; role NULL -> `prompt`
+--      role `boot-prompt-rule.<x>` or `boot-prompt.rule.<x>`                 -> `prompt.boot.rule.<x>`; `info` -> `system`
+--   3b. node type `prompt`, in EVERY memory                                  -> `system`; role NULL -> `prompt`
+--      (Holger retired the node type `prompt` into `system`, decision record sections 16 and 17: an exception to the
+--      rule below that only `info` is retyped)
 --   4. in an Agent's system memory or an install memory, by loc, `info` and `system` rows only:
 --        conversations:<c>                      role NULL -> `chatbot.conversation`, type `system`
 --        conversations:<c>:<s>                  role NULL -> `chatbot.stage`,        type `system`
@@ -33,12 +37,12 @@
 --      a level that is already the stricter one.
 --
 -- What it does not touch, and why:
---   * A role is only ever SET where it is NULL, the bare `boot-prompt`, or `boot-prompt-rule`. Two exceptions,
+--   * A role is only ever SET where it is NULL or a legacy family role (`boot-prompt[.<x>]`, `boot-prompt-rule[.<x>]`). Two exceptions,
 --     both forced by the compiled mark moving to the role: step 0 (before this change any writer could put
 --     `prompt.boot.compiled` on an ordinary node, where it meant nothing; left alone, that node would become a
 --     compiled prompt no compile wrote), and step 1 (a compiled node keeps being one whatever family role it had).
 --   * A node type other than `info` on a source, a rule or a script node is somebody's choice and is kept; only
---     the default `info` becomes `system`. `comment`, `chat-message` and `record` rows are never retyped, and no
+--     the default `info` becomes `system` (step 3b's retired type `prompt` excepted). `comment`, `chat-message` and `record` rows are never retyped, and no
 --     statement that names `node_type` can select a comment (the comment trigger fires on `UPDATE OF node_type`).
 --   * `node_revisions` is history and stays as captured. A restore maps an old capture forward in code
 --     (`modernBootPromptKind`, src/lib/bootPrompt.ts), so no restore brings the retired type or the bare role back.
@@ -67,6 +71,7 @@ DECLARE
   rule_revision_approvals jsonb;
   rule_row record;
   new_key text;
+  renamed_ids text[];
 BEGIN
   LOCK TABLE "nodes" IN ACCESS EXCLUSIVE MODE;
 
@@ -122,16 +127,29 @@ BEGIN
   WHERE n."node_type" = 'compiled-boot-prompt';
   GET DIAGNOSTICS moved = ROW_COUNT; total := total + moved;
 
-  -- 2. The source: the bare role becomes the source leaf (step 1 left no compiled row under the bare role).
+  -- 2. The source: the bare role becomes the source leaf (step 1 left no compiled row under the bare role). A legacy
+  --    `boot-prompt.compiled` ROLE left after step 1 is on a node no compile wrote (the type decided "compiled" before
+  --    this change), so it is a source too. Every other legacy sub-kind `boot-prompt.<x>` becomes `prompt.boot.<x>`, the
+  --    key step 5 gives its rulebook row, so a writer restriction on a sub-kind keeps governing it (#5461 Jonas P1-1).
+  --    The rule spellings `boot-prompt.rule[.<x>]` are left to step 3. All of these were in the family before and are
+  --    after, so no approval-entry trigger fires and every approval stays.
   UPDATE "nodes" n SET
     "role" = 'prompt.boot.source',
     "revision_content_hash" = CASE WHEN n."revision_content_hash" = hadron_node_revision_state_hash(n) THEN 'refresh' ELSE n."revision_content_hash" END
-  WHERE n."role" IN ('boot-prompt', 'boot-prompt.source');
+  WHERE n."role" IN ('boot-prompt', 'boot-prompt.source', 'boot-prompt.compiled');
   GET DIAGNOSTICS moved = ROW_COUNT; total := total + moved;
+  WITH renamed AS (
+    UPDATE "nodes" n SET
+      "role" = 'prompt.boot.' || substr(n."role", 13),
+      "revision_content_hash" = CASE WHEN n."revision_content_hash" = hadron_node_revision_state_hash(n) THEN 'refresh' ELSE n."revision_content_hash" END
+    WHERE n."role" LIKE 'boot-prompt.%' AND n."role" <> 'boot-prompt.rule' AND n."role" NOT LIKE 'boot-prompt.rule.%'
+    RETURNING n."id")
+  SELECT coalesce(array_agg("id"), '{}') INTO renamed_ids FROM renamed;
+  total := total + cardinality(renamed_ids);
   UPDATE "nodes" n SET
     "node_type" = 'system',
     "revision_content_hash" = CASE WHEN n."revision_content_hash" = hadron_node_revision_state_hash(n) THEN 'refresh' ELSE n."revision_content_hash" END
-  WHERE n."role" = 'prompt.boot.source' AND n."node_type" = 'info';
+  WHERE (n."role" = 'prompt.boot.source' OR n."id" = ANY(renamed_ids)) AND n."node_type" = 'info';
   GET DIAGNOSTICS moved = ROW_COUNT; total := total + moved;
 
   -- 3. The rule joins the family, keeping the approval it had. Where the re-keyed approval-entry triggers are
@@ -139,16 +157,23 @@ BEGIN
   --    the node and of its revisions as it enters; on a production database the triggers still in place key on
   --    `boot-prompt` and clear nothing. Either way both hashes are remembered first and put back after, so the result
   --    is the same. The second write cannot clear again: the node is already in the family, so it is no longer an entry.
+  --    A rule sub-kind (`boot-prompt-rule.<x>`, `boot-prompt.rule.<x>`) becomes `prompt.boot.rule.<x>`, the key step 5
+  --    gives its rulebook row, and stays a rule (#5461 Jonas P1-1 and part-3 P2-2). Both legacy prefixes are 17
+  --    characters, as is `prompt.boot.rule.`.
   SELECT coalesce(jsonb_object_agg(n."id", n."approval_hash"), '{}'::jsonb) INTO rule_approvals
-    FROM "nodes" n WHERE n."role" IN ('boot-prompt-rule', 'boot-prompt.rule') AND n."approval_hash" IS NOT NULL;
+    FROM "nodes" n WHERE (n."role" IN ('boot-prompt-rule', 'boot-prompt.rule') OR n."role" LIKE 'boot-prompt-rule.%' OR n."role" LIKE 'boot-prompt.rule.%') AND n."approval_hash" IS NOT NULL;
   SELECT coalesce(jsonb_object_agg(r."id", r."approval_hash"), '{}'::jsonb) INTO rule_revision_approvals
     FROM "node_revisions" r JOIN "nodes" n ON n."id" = r."node_id"
-   WHERE n."role" IN ('boot-prompt-rule', 'boot-prompt.rule') AND r."approval_hash" IS NOT NULL;
-  UPDATE "nodes" n SET
-    "role" = 'prompt.boot.rule',
-    "revision_content_hash" = CASE WHEN n."revision_content_hash" = hadron_node_revision_state_hash(n) THEN 'refresh' ELSE n."revision_content_hash" END
-  WHERE n."role" IN ('boot-prompt-rule', 'boot-prompt.rule');
-  GET DIAGNOSTICS moved = ROW_COUNT; total := total + moved;
+   WHERE (n."role" IN ('boot-prompt-rule', 'boot-prompt.rule') OR n."role" LIKE 'boot-prompt-rule.%' OR n."role" LIKE 'boot-prompt.rule.%') AND r."approval_hash" IS NOT NULL;
+  WITH renamed AS (
+    UPDATE "nodes" n SET
+      "role" = CASE WHEN n."role" IN ('boot-prompt-rule', 'boot-prompt.rule') THEN 'prompt.boot.rule'
+                    ELSE 'prompt.boot.rule.' || substr(n."role", 18) END,
+      "revision_content_hash" = CASE WHEN n."revision_content_hash" = hadron_node_revision_state_hash(n) THEN 'refresh' ELSE n."revision_content_hash" END
+    WHERE (n."role" IN ('boot-prompt-rule', 'boot-prompt.rule') OR n."role" LIKE 'boot-prompt-rule.%' OR n."role" LIKE 'boot-prompt.rule.%')
+    RETURNING n."id")
+  SELECT coalesce(array_agg("id"), '{}') INTO renamed_ids FROM renamed;
+  total := total + cardinality(renamed_ids);
   UPDATE "nodes" n SET "approval_hash" = rule_approvals ->> n."id"
    WHERE rule_approvals ? n."id" AND n."approval_hash" IS NULL;
   UPDATE "node_revisions" r SET "approval_hash" = rule_revision_approvals ->> r."id"
@@ -156,7 +181,7 @@ BEGIN
   UPDATE "nodes" n SET
     "node_type" = 'system',
     "revision_content_hash" = CASE WHEN n."revision_content_hash" = hadron_node_revision_state_hash(n) THEN 'refresh' ELSE n."revision_content_hash" END
-  WHERE n."role" = 'prompt.boot.rule' AND n."node_type" = 'info';
+  WHERE (n."role" = 'prompt.boot.rule' OR n."id" = ANY(renamed_ids)) AND n."node_type" = 'info';
   GET DIAGNOSTICS moved = ROW_COUNT; total := total + moved;
 
   -- 3b. The retired node type `prompt`: such a node is type `system`; a node with no role gets the bare role `prompt`

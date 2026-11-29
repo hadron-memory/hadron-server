@@ -10,7 +10,7 @@ import { db } from '../db/client.js';
 import { cleanDb, createDbOrgAndGraph, makeTmpDir } from '../../test/helpers.js';
 import { generateId } from '../../lib/id.js';
 import { runAsActor } from '../../lib/requestActor.js';
-import { BOOT_PROMPT_COMPILED_ROLE, BOOT_PROMPT_NODE_TYPE, withCompileWrite } from '../../lib/bootPrompt.js';
+import { BOOT_PROMPT_COMPILED_ROLE, BOOT_PROMPT_NODE_TYPE, isBootPromptItselfRole, isBootPromptRole, isBootPromptRuleRole, withCompileWrite } from '../../lib/bootPrompt.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../lib/workerSignature.js';
 import { syncGraphFromGithub, type MemoryWithOrg } from './syncGraphFromGithub.js';
 
@@ -87,6 +87,16 @@ describe('git sync and boot prompts (#2043)', () => {
     mirror('boot-source', 'name: Source\nrole: boot-prompt\ntype: info', 'You are a worker.');
     expect((await syncGraphFromGithub(graph)).error).toBeUndefined();
     expect(await db.node.findFirstOrThrow({ where: { memoryId: graph.id, loc: 'boot-source' } })).toMatchObject({ role: 'boot-prompt' });
+  });
+
+  it.each([['boot-prompt-rule'], ['boot-prompt-rule.house'], ['boot-prompt.rule']])(
+    '#5464 Gustav P2: a file that still carries the legacy rule spelling %s is written as a rule IN the family, never outside it', async (role) => {
+    mirror('legacy-rule', `name: Legacy rule\nrole: ${role}\ntype: info`, 'Post in the channel.');
+    expect((await syncGraphFromGithub(graph)).error).toBeUndefined();
+    const written = (await db.node.findFirstOrThrow({ where: { memoryId: graph.id, loc: 'legacy-rule' } })).role;
+    expect(written).toBe(role);
+    // What the approval gate, link lint and inheritance read: a member of the family, as a rule (never the prompt itself).
+    expect([isBootPromptRole(written), isBootPromptRuleRole(written), isBootPromptItselfRole(written)]).toEqual([true, true, false]);
   });
 
   it('#5453 PR A: a worker session\'s sync writes a rule (prompt.boot.rule), as it wrote a boot-prompt-rule one', async () => {

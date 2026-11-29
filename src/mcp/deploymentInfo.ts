@@ -432,7 +432,11 @@ import { serverInfoFieldPresence } from '../lib/signing/surface.js';
 // worker session still writes a rule and is still refused a source (worker sessions writing sources and compiling is PR B). The MCP
 // `nodeType` descriptions no longer list `task` or `compiled-boot-prompt`. The same migration renames a
 // memory's (and a template's) role rulebook keys `boot-prompt`, `boot-prompt.<x>` and `boot-prompt-rule[.<x>]` to `prompt.boot`, `prompt.boot.<x>`
-// and `prompt.boot.rule[.<x>]`, so a writer restriction keeps governing the renamed nodes. (Renumbered from 0.63.0 when
+// and `prompt.boot.rule[.<x>]`, so a writer restriction keeps governing the renamed nodes. A family sub-kind is renamed
+// with its rulebook key (`boot-prompt.<x>` -> `prompt.boot.<x>`, `boot-prompt-rule.<x>` and `boot-prompt.rule.<x>` -> `prompt.boot.rule.<x>`),
+// and a sub-kind of a rule is a rule (inherited, never compiled as a source). A role written later in a legacy rule spelling
+// (`boot-prompt-rule[.<x>]`) is in the family as a rule. The node type `prompt` is retired into `system` in every memory and left the
+// documented vocabulary; `nodeType` stays a free string, so a write that names `prompt` is still accepted as it is. (Renumbered from 0.63.0 when
 // main took 0.65.0 for #5443, so the version only rises: a 0.65.0 server without this change must not read as having it.)
 // 0.67.0 — WIDENING (behaviour; the SDL changes in descriptions only) (#5453 PR B, Ask 5; Holger 2026-11-27, decision record
 // hrn:node:hadronmemory.com:hadron-dev-team-shared:decisions:2026-11-27-holger-rulings-to-bo-system-nodes-and-roles, section 4b; this

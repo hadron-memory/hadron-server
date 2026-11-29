@@ -149,7 +149,12 @@ describe('#5453 every row class ends as the table says', () => {
     await add('rule', agentMem, 'boot:rules:core-channel', { role: 'boot-prompt-rule' }, ['system', 'prompt.boot.rule']);
     await add('rule, soft-deleted', agentMem, 'boot:rules:gone', { role: 'boot-prompt-rule', deletedAt: new Date() }, ['system', 'prompt.boot.rule']);
     await add('rule in an ordinary memory', knowledgeMem, 'rules:shared', { role: 'boot-prompt-rule' }, ['system', 'prompt.boot.rule']);
-    await add('a family sub-kind of its own keeps it', agentMem, 'boot:coordinator', { role: 'boot-prompt.coordinator' }, ['info', 'boot-prompt.coordinator']);
+    // #5461 Jonas P1-1: a sub-kind is renamed with its rulebook key (step 5), so a writer restriction on it keeps governing.
+    await add('a family sub-kind is renamed like its rulebook key', agentMem, 'boot:coordinator', { role: 'boot-prompt.coordinator' }, ['system', 'prompt.boot.coordinator']);
+    await add('a rule sub-kind (dash form) becomes a rule sub-kind', agentMem, 'boot:rules:house', { role: 'boot-prompt-rule.house' }, ['system', 'prompt.boot.rule.house']);
+    await add('a rule sub-kind (dot form) becomes a rule sub-kind', agentMem, 'boot:rules:dot', { role: 'boot-prompt.rule.dot' }, ['system', 'prompt.boot.rule.dot']);
+    await add('a legacy compiled ROLE on a non-compiled node is a source', agentMem, 'boot:legacy-compiled', { role: 'boot-prompt.compiled' }, ['system', 'prompt.boot.source']);
+    await add('a sub-kind keeps a type that is not info', agentMem, 'boot:data-kind', { nodeType: 'data', role: 'boot-prompt.worker' }, ['data', 'prompt.boot.worker']);
     // The compiled ROLE on a node no compile wrote: a source, never a compiled prompt.
     await add('forged compiled role on an info node', agentMem, 'boot:forged-info', { role: 'prompt.boot.compiled' }, ['system', 'prompt.boot.source']);
     await add('forged compiled role on a system node', agentMem, 'boot:forged-system', { nodeType: 'system', role: 'prompt.boot.compiled' }, ['system', 'prompt.boot.source']);
@@ -190,6 +195,7 @@ describe('#5453 every row class ends as the table says', () => {
     for (const [what, id, want] of rows) expect(await kind(id), what).toEqual(want);
     expect(await db.node.count({ where: { nodeType: 'compiled-boot-prompt' } })).toBe(0);
     expect(await db.node.count({ where: { role: { in: ['boot-prompt', 'boot-prompt-rule'] } } })).toBe(0);
+    expect(await db.node.count({ where: { OR: [{ role: { startsWith: 'boot-prompt.' } }, { role: { startsWith: 'boot-prompt-rule.' } }] } })).toBe(0);
     // Nothing but the type, the role and the fingerprint moved: content, address, tombstone and revision number are as they were.
     const after = await db.node.findMany({ select: { id: true, content: true, loc: true, memoryId: true, deletedAt: true, revSeq: true } });
     for (const n of after) expect(n, n.loc).toEqual(contentBefore.get(n.id));
@@ -281,7 +287,12 @@ describe('#5453 what an old capture restores as (modernBootPromptKind)', () => {
     [{ nodeType: 'info', role: 'boot-prompt.source' }, { nodeType: 'system', role: 'prompt.boot.source' }],
     [{ nodeType: 'system', role: 'prompt' }, { nodeType: 'system', role: 'prompt' }],
     [{ nodeType: 'system', role: 'prompt.other' }, { nodeType: 'system', role: 'prompt.other' }],
-    [{ nodeType: 'system', role: 'boot-prompt.compiled' }, { nodeType: 'system', role: 'prompt.boot.compiled' }],
+    // #5461 Jonas part-3 P2-1: only the retired TYPE meant "compiled"; a legacy compiled ROLE on another type was a source.
+    [{ nodeType: 'system', role: 'boot-prompt.compiled' }, { nodeType: 'system', role: 'prompt.boot.source' }],
+    [{ nodeType: 'info', role: 'boot-prompt.compiled' }, { nodeType: 'system', role: 'prompt.boot.source' }],
+    [{ nodeType: 'info', role: 'boot-prompt.coordinator' }, { nodeType: 'system', role: 'prompt.boot.coordinator' }],
+    [{ nodeType: 'info', role: 'boot-prompt-rule.house' }, { nodeType: 'system', role: 'prompt.boot.rule.house' }],
+    [{ nodeType: 'info', role: 'boot-prompt.rule.dot' }, { nodeType: 'system', role: 'prompt.boot.rule.dot' }],
     [{ nodeType: 'system', role: 'prompt.boot.source' }, { nodeType: 'system', role: 'prompt.boot.source' }],
     [{ nodeType: 'info', role: 'notes' }, { nodeType: 'info', role: 'notes' }],
     [{ nodeType: 'info', role: null }, { nodeType: 'info', role: null }],
@@ -544,5 +555,18 @@ describe('#5461 sec10 P3-1: a node that becomes a source in step 0 loses an appr
     // The kept approver fields are history: no reader counts them as an approval without the hash.
     expect(approvalRecordOf(a)).toBeNull();
     expect(approvalStateOf(a)).toBe('NOT_APPROVED');
+  });
+});
+
+describe('#5464 Gustav P2: a legacy rule spelling written AFTER the migration is in the manager-approved family', () => {
+  it.each([['boot-prompt-rule'], ['boot-prompt-rule.house']])('%s: entering a placed memory ends an approval it carries; outside one it keeps it', async (role) => {
+    await migrate();
+    const placed = generateId();
+    const loose = generateId();
+    await sql(`INSERT INTO nodes (id, memory_id, loc, name, content, role, approved_rev_no, approved_at, approved_by_info, approval_hash, updated_at)
+      VALUES ('${placed}', '${agentMem}', 'boot:rules:x', 'x', 'x', '${role}', 1, now(), 'a writer', '${'f'.repeat(64)}', now()),
+             ('${loose}', '${knowledgeMem}', 'notes:x', 'x', 'x', '${role}', 1, now(), 'a writer', '${'f'.repeat(64)}', now())`);
+    expect((await db.node.findUniqueOrThrow({ where: { id: placed } })).approvalHash).toBeNull();
+    expect((await db.node.findUniqueOrThrow({ where: { id: loose } })).approvalHash).toBe('f'.repeat(64));
   });
 });
