@@ -1,0 +1,214 @@
+/**
+ * hadron-server#5097 (Billing A5 follow-up; hrn:node:hadronmemory.com:specs:cor:api:010:01, Decided by Holger
+ * 2026-11-24, "Refuse (Recommended)"): a principal whose ONLY platform role is BILLING does the ledger writes and
+ * nothing else. It is refused on every authenticated surface that checks no role, with the gate's ordinary answer:
+ *
+ *  - GraphQL: every operation except `grantCredits` and `adjustCredits` (and `__typename`), queries included, and
+ *    an operation that mixes an allowed field with any other is refused whole. Named in the issue: `createUserApiKey`
+ *    (a leaked key could mint its own successor), `createOrganization`, `acceptInvitation`.
+ *  - `/graphql/schema`, `POST /sessions/:id/outcome`.
+ *  - `/mcp`: a new connection (sessionful and sessionless) and every request on a connection already open when the
+ *    user became BILLING-only.
+ *
+ * Controls: the two ledger writes still succeed for the same key; a READER and a platform ADMIN keep every surface.
+ * Every pin runs through the real HTTP server, so the guard is exercised where the principal is resolved.
+ */
+import { createServer as createHttpServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { db } from '../integrations/db/client.js';
+import { cleanDb } from '../test/helpers.js';
+import { generateId } from '../lib/id.js';
+import { mintUserApiKey } from '../middleware/auth.js';
+import { closeServerIfStarted, createServerOnCleanDb } from '../test/startServerFixture.js';
+
+vi.mock('../integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
+vi.mock('../lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
+
+let server: Server;
+let base: string;
+let billingUser: string;
+let billingKey: string;
+let readerUser: string;
+let readerKey: string;
+let adminKey: string;
+let adminUser: string;
+let orgId: string;
+
+const FORBIDDEN = { message: 'Forbidden', code: 'FORBIDDEN' };
+
+async function gql(query: string, bearer: string, variables?: Record<string, unknown>) {
+  const response = await fetch(`${base}/graphql`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', authorization: `Bearer ${bearer}` },
+    body: JSON.stringify({ query, variables }),
+  });
+  return { status: response.status, json: await response.json() as any };
+}
+const firstError = (r: { json: any }) => r.json.errors?.[0] && { message: r.json.errors[0].message, code: r.json.errors[0].extensions?.code };
+
+let rpc = 1;
+async function mcp(bearer: string, body: unknown, sessionId?: string) {
+  return fetch(`${base}/mcp`, {
+    method: 'POST',
+    headers: {
+      authorization: `Bearer ${bearer}`, accept: 'application/json, text/event-stream', 'content-type': 'application/json',
+      ...(sessionId ? { 'mcp-session-id': sessionId } : {}),
+    },
+    body: JSON.stringify(body),
+  });
+}
+const initialize = () => ({ jsonrpc: '2.0', id: rpc++, method: 'initialize', params: { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'b5097', version: '1' } } });
+const toolsList = () => ({ jsonrpc: '2.0', id: rpc++, method: 'tools/list', params: {} });
+
+const GRANT = `mutation($input: GrantCreditsInput!) { grantCredits(input: $input) { id amountMicroCents } }`;
+const ADJUST = `mutation($input: AdjustCreditsInput!) { adjustCredits(input: $input) { id amountMicroCents } }`;
+const grantInput = (sourceId: string) => ({ orgRef: orgId, amountMicroCents: '1000', sourceType: 'stripe-checkout', sourceId });
+const adjustInput = (sourceId: string) => ({ orgRef: orgId, amountMicroCents: '-300', sourceType: 'refund', sourceId, note: 'refund' });
+
+beforeAll(async () => {
+  server = createHttpServer(await createServerOnCleanDb());
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+});
+afterAll(async () => { await closeServerIfStarted(server); });
+
+beforeEach(async () => {
+  await cleanDb(db);
+  const mk = (handle: string, roles: ('ADMIN' | 'READER' | 'BILLING')[]) => db.user.create({ data: { id: generateId(), handle, roles } });
+  billingUser = (await mk('b5097-svc', ['BILLING'])).id;
+  readerUser = (await mk('b5097-reader', ['READER'])).id;
+  const admin = (await mk('b5097-admin', ['ADMIN'])).id;
+  adminUser = admin;
+  const key = async (userId: string) => (await mintUserApiKey(db, { userId, label: 'k', createdBy: userId, issuedVia: 'admin' })).rawKey;
+  billingKey = await key(billingUser);
+  readerKey = await key(readerUser);
+  adminKey = await key(admin);
+  orgId = (await db.organization.create({ data: { id: generateId(), name: 'b5097-org', urn: `b5097-${generateId().slice(-6)}` } })).id;
+});
+afterEach(() => { delete process.env.MCP_SERVING_MODE; });
+
+describe('#5097 GraphQL: a BILLING-only principal reaches the two ledger writes and nothing else', () => {
+  it('grantCredits and adjustCredits still write for the BILLING key', async () => {
+    const g = await gql(GRANT, billingKey, { input: grantInput('cs_1') });
+    expect(g.json.errors).toBeUndefined();
+    expect(g.json.data.grantCredits.amountMicroCents).toBe('1000');
+    const a = await gql(ADJUST, billingKey, { input: adjustInput('r_1') });
+    expect(a.json.errors).toBeUndefined();
+    expect(await db.creditLedgerEntry.count({ where: { organizationId: orgId } })).toBe(2);
+    // An alias, a fragment and __typename do not change the answer.
+    const aliased = await gql(`mutation($input: GrantCreditsInput!) { __typename ...F }
+      fragment F on Mutation { g: grantCredits(input: $input) { id } }`, billingKey, { input: grantInput('cs_2') });
+    expect(aliased.json.errors).toBeUndefined();
+  });
+
+  it('createUserApiKey is refused and mints no key', async () => {
+    const before = await db.userApiKey.count({ where: { userId: billingUser } });
+    const r = await gql(`mutation { createUserApiKey(label: "successor") { rawKey } }`, billingKey);
+    expect(firstError(r)).toEqual(FORBIDDEN);
+    expect(r.json.data ?? null).toBeNull();
+    expect(await db.userApiKey.count({ where: { userId: billingUser } })).toBe(before);
+  });
+
+  // Green on main as well: createOrganization already calls requireRole(ctx, 'READER'), which BILLING fails (#5090).
+  // Kept because the issue names it: the guard and that threshold must both hold.
+  it('createOrganization is refused and creates nothing', async () => {
+    const r = await gql(`mutation { createOrganization(name: "svc-org", urn: "b5097-svc-org") { id } }`, billingKey);
+    expect(firstError(r)).toEqual(FORBIDDEN);
+    expect(await db.organization.count({ where: { urn: 'b5097-svc-org' } })).toBe(0);
+    expect(await db.orgMember.count({ where: { userId: billingUser } })).toBe(0);
+  });
+
+  it('acceptInvitation of an invitation addressed to it is refused and consumes nothing', async () => {
+    const inv = await db.userInvitation.create({ data: {
+      slug: `b5097-${generateId().slice(-8)}`, senderUserId: adminUser, organizationId: orgId, memberRole: 'READER',
+    } as never });
+    const r = await gql(`mutation($s: String!) { acceptInvitation(slug: $s) }`, billingKey, { s: inv.slug });
+    expect(firstError(r)).toEqual(FORBIDDEN);
+    expect(await db.orgMember.count({ where: { userId: billingUser } })).toBe(0);
+    expect((await db.userInvitation.findUniqueOrThrow({ where: { id: inv.id } })).newUserId).toBeNull();
+  });
+
+  it('a query is refused too (no read surface)', async () => {
+    const r = await gql(`query { me { id roles } }`, billingKey);
+    expect(firstError(r)).toEqual(FORBIDDEN);
+  });
+
+  it('an operation that mixes a ledger write with any other field is refused whole, and writes nothing', async () => {
+    const r = await gql(`mutation($input: GrantCreditsInput!) { grantCredits(input: $input) { id } createOrganization(name: "mix", urn: "b5097-mix") { id } }`,
+      billingKey, { input: grantInput('cs_mix') });
+    expect(firstError(r)).toEqual(FORBIDDEN);
+    expect(await db.creditLedgerEntry.count({ where: { organizationId: orgId } })).toBe(0);
+    expect(await db.organization.count({ where: { urn: 'b5097-mix' } })).toBe(0);
+  });
+
+  it('control: a READER and a platform ADMIN keep the role-less surfaces', async () => {
+    const reader = await gql(`mutation { createUserApiKey(label: "mine") { rawKey } }`, readerKey);
+    expect(reader.json.errors).toBeUndefined();
+    const readerMe = await gql(`query { me { id } }`, readerKey);
+    expect(readerMe.json.data.me.id).toBe(readerUser);
+    const admin = await gql(`mutation { createOrganization(name: "adm-org", urn: "b5097-adm") { id } }`, adminKey);
+    expect(admin.json.errors).toBeUndefined();
+  });
+
+  it('the refusal follows the stored row: the same key is refused once its user becomes BILLING-only, and admitted when it stops', async () => {
+    await db.user.update({ where: { id: readerUser }, data: { roles: ['BILLING'] } });
+    expect(firstError(await gql(`query { me { id } }`, readerKey))).toEqual(FORBIDDEN);
+    await db.user.update({ where: { id: readerUser }, data: { roles: ['READER'] } });
+    expect((await gql(`query { me { id } }`, readerKey)).json.data.me.id).toBe(readerUser);
+  });
+});
+
+describe('#5097 the other credentialed HTTP routes', () => {
+  it('/graphql/schema answers 403 FORBIDDEN for the BILLING key and the SDL for a READER', async () => {
+    const billing = await fetch(`${base}/graphql/schema`, { headers: { authorization: `Bearer ${billingKey}` } });
+    expect(billing.status).toBe(403);
+    expect(await billing.json()).toEqual({ error: 'Forbidden', code: 'FORBIDDEN' });
+    const reader = await fetch(`${base}/graphql/schema`, { headers: { authorization: `Bearer ${readerKey}` } });
+    expect(reader.status).toBe(200);
+  });
+
+  it('POST /sessions/:id/outcome answers 403 for the BILLING key on its own session and writes nothing', async () => {
+    const app = await db.app.create({ data: { id: generateId(), organizationId: orgId, name: 'A', urn: `${orgId}:a` } as never });
+    const session = await db.session.create({ data: { id: generateId(), appId: app.id, userId: billingUser } as never });
+    const res = await fetch(`${base}/sessions/${session.id}/outcome`, {
+      method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${billingKey}` }, body: JSON.stringify({ outcome: 1 }),
+    });
+    expect(res.status).toBe(403);
+    expect((await db.session.findUniqueOrThrow({ where: { id: session.id } })).outcome).toBeNull();
+  });
+});
+
+describe('#5097 /mcp', () => {
+  it('a new connection is refused 403 for the BILLING key; a READER opens one', async () => {
+    const refused = await mcp(billingKey, initialize());
+    expect(refused.status).toBe(403);
+    expect(await refused.json()).toMatchObject({ error: 'Forbidden', code: 'FORBIDDEN' });
+    expect(refused.headers.get('mcp-session-id')).toBeNull();
+    const ok = await mcp(readerKey, initialize());
+    expect(ok.status).toBe(200);
+    await ok.text();
+  });
+
+  it('sessionless serving refuses the BILLING key too', async () => {
+    process.env.MCP_SERVING_MODE = 'sessionless';
+    const refused = await mcp(billingKey, toolsList());
+    expect(refused.status).toBe(403);
+    expect(await refused.json()).toMatchObject({ error: 'Forbidden', code: 'FORBIDDEN' });
+  });
+
+  it('a connection opened before the user became BILLING-only is refused on its next request', async () => {
+    const opened = await mcp(readerKey, initialize());
+    expect(opened.status).toBe(200);
+    await opened.text();
+    const sessionId = opened.headers.get('mcp-session-id')!;
+    await (await mcp(readerKey, { jsonrpc: '2.0', method: 'notifications/initialized' }, sessionId)).text();
+    const before = await mcp(readerKey, toolsList(), sessionId);
+    expect(before.status).toBe(200);
+    await before.text();
+    await db.user.update({ where: { id: readerUser }, data: { roles: ['BILLING'] } });
+    const after = await mcp(readerKey, toolsList(), sessionId);
+    expect(after.status).toBe(403);
+    expect(await after.json()).toMatchObject({ error: 'Forbidden', code: 'FORBIDDEN' });
+  });
+});
