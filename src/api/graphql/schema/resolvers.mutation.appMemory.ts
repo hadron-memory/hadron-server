@@ -519,12 +519,13 @@ export const appMemoryMutations = {
               // #5186: the user-owner of a user-owned App with no row serializes on a transaction advisory lock keyed on
               // (App, user), never an upgrade of the shared lock on their own users row (deadlock avoidance). The class
               // count below is a new statement after it, so a create that committed while we waited is seen.
-              if (isUserOwnerOfApp(app, ctx.userId!)) {
-                await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${'app-user-memory:' + app.id}), hashtext(${ctx.userId!}))`;
-              } else throw new GraphQLError(
-                'You must be a member of this App to add a personal/private memory to it.',
-                { extensions: { code: 'FORBIDDEN' } },
-              );
+              if (!isUserOwnerOfApp(app, ctx.userId!)) {
+                throw new GraphQLError(
+                  'You must be a member of this App to add a personal/private memory to it.',
+                  { extensions: { code: 'FORBIDDEN' } },
+                );
+              }
+              await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${'app-user-memory:' + app.id}), hashtext(${ctx.userId!}))`;
             }
             // A new statement after the lock: READ COMMITTED sees a winner that committed while we waited.
             if ((await heldAppUserMemoryClasses(tx, app.id, ctx.userId!)).includes(memoryClass2)) {

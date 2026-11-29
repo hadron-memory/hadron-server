@@ -181,11 +181,16 @@ describe.each(['private', 'personal'] as const)('S6 (%s): neither direction read
     const memories = resolvers.Query.memories as unknown as Fn;
     for (const ctx of [asUser(owner.id), asUser(admin.id, { roles: ['ADMIN'] })]) {
       const page = await memories(null, {}, ctx);
-      const rows = (page.memories ?? page.items ?? page.nodes ?? []) as Array<{ id: string }>;
+      expect(Object.keys(page).sort(), 'the page shape is read, not guessed').toContain('items');
+      const rows = page.items as Array<{ id: string }>;
+      expect(Array.isArray(rows)).toBe(true);
       expect(rows.map((r) => r.id)).not.toContain(memberMem.id);
     }
-    const guestPage = await memories(null, {}, asUser(guest.id));
-    const guestRows = (guestPage.memories ?? guestPage.items ?? guestPage.nodes ?? []) as Array<{ id: string }>;
+    // Positive controls: each person's own row IS listed, so a vacuous empty page cannot pass.
+    const ownerRows = (await memories(null, {}, asUser(owner.id))).items as Array<{ id: string }>;
+    expect(ownerRows.map((r) => r.id)).toContain(ownerMem.id);
+    const guestRows = (await memories(null, {}, asUser(guest.id))).items as Array<{ id: string }>;
+    expect(guestRows.map((r) => r.id)).toContain(memberMem.id);
     expect(guestRows.map((r) => r.id)).not.toContain(ownerMem.id);
   });
 
@@ -248,5 +253,20 @@ describe('erasure (S6 detach): an account\'s erasure takes its own memory and le
     expect(await gone(memberMem.id)).toBe(true);
     expect(await gone(ownerMem.id)).toBe(false);
     expect(await canReadMemoryRecord(asUser(owner.id), ownerMem.id)).toBe(true);
+  });
+});
+
+describe('org Apps (#5186 blind review F13)', () => {
+  it('an organization OWNER or ADMIN with no membership row in an ORG App is still refused FORBIDDEN', async () => {
+    const org = await db.organization.create({ data: { id: generateId(), name: 'Acme', urn: 'acme5186.test' } });
+    const orgAdmin = await mkUser('ora', 5186_9);
+    await db.orgMember.create({ data: { id: generateId(), organizationId: org.id, userId: orgAdmin.id, role: 'ADMIN' } });
+    const orgApp = await db.app.create({ data: { id: generateId(), name: 'orgapp', urn: `${org.id}:orgapp`, organizationId: org.id } });
+    const orgAgent = await db.agent.create({ data: { id: generateId(), name: 'oagent', urn: 'acme5186.test:oagent', organizationId: org.id } });
+    await createDbAppAgent(db, orgApp.id, orgAgent.id);
+    await expect(
+      create(null, { appRef: orgApp.id, agentRef: orgAgent.id, memoryClass: 'private' }, asUser(orgAdmin.id)),
+    ).rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } });
+    expect(await db.memory.count({ where: { appId: orgApp.id, class: 'private' } })).toBe(0);
   });
 });

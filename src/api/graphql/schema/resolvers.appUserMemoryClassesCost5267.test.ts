@@ -21,7 +21,7 @@ vi.mock('../../../integrations/github/syncGraphFromGithub.js', () => ({ syncGrap
 const server = new ApolloServer({ typeDefs, resolvers });
 const PER_SHAPE = 10;
 let viewer: string;
-const apps: Record<'A' | 'B' | 'C', string[]> = { A: [], B: [], C: [] };
+const apps: Record<'A' | 'B' | 'C' | 'D', string[]> = { A: [], B: [], C: [], D: [] };
 let logged: import('../../../generated/prisma/index.js').PrismaClient;
 /**
  * #5397: the measurement. Every statement the logging client sends is recorded, in the order its query event arrives, and a
@@ -103,6 +103,14 @@ beforeAll(async () => {
       apps[shape].push(id);
     }
   }
+  // #5186 shape D: a USER-OWNED App whose owner (the viewer) holds no app_members row, with the three unlicensed Agents of C. The
+  // door admits that owner through a second App read after the membership miss, and still costs the same as C (measured, #5186 blind review F1).
+  for (let i = 0; i < PER_SHAPE; i++) {
+    const id = generateId();
+    await db.app.create({ data: { id, name: `appD${i}-5267`, urn: `vic5267:appD${i}-5267`, ownerUserId: viewer } });
+    for (const a of unlicensed) await createDbAppAgent(db, id, a);
+    apps.D.push(id);
+  }
   const { PrismaClient } = await import('../../../generated/prisma/index.js');
   expect(process.env.DATABASE_URL, 'the counting client must use the same database as db').toBeTruthy();
   logged = new PrismaClient({ datasourceUrl: process.env.DATABASE_URL, log: [{ emit: 'event', level: 'query' }] });
@@ -144,20 +152,21 @@ describe('#5267 the weight is what the field costs', () => {
     expect(await answer(apps.A[0]!)).toEqual([]); // no Agent: nothing to create through
     expect(await answer(apps.B[0]!)).toEqual(['personal', 'private']);
     expect(await answer(apps.C[0]!)).toEqual([]); // installed, none licensed
+    expect(await answer(apps.D[0]!)).toEqual([]); // owner with no row, installed, none licensed
   });
 
-  it('each shape stays within the constant, and the constant is the worst shape (C)', async () => {
-    const per = { A: [] as number[], B: [] as number[], C: [] as number[] };
+  it('each shape stays within the constant, and the constant is the worst shape (C, a member; D, the owner with no row, costs the same)', async () => {
+    const per = { A: [] as number[], B: [] as number[], C: [] as number[], D: [] as number[] };
     // THREE passes over the 30 Apps (90 with/without pairs): every CI run of this file is a small soak of the barrier's ordering
     // assumption (see the header), and a per-App variance has three chances to show.
-    for (let pass = 0; pass < 3; pass++) for (const shape of ['A', 'B', 'C'] as const) for (const id of apps[shape]) per[shape].push(await fieldStatements(id));
-    const worst = (s: 'A' | 'B' | 'C') => Math.max(...per[s]);
+    for (let pass = 0; pass < 3; pass++) for (const shape of ['A', 'B', 'C', 'D'] as const) for (const id of apps[shape]) per[shape].push(await fieldStatements(id));
+    const worst = (s: 'A' | 'B' | 'C' | 'D') => Math.max(...per[s]);
     // Every App of a shape costs the same: the count has no per-App variance, so the max over the 30 samples is the shape's cost.
-    for (const s of ['A', 'B', 'C'] as const) expect(new Set(per[s]).size, `shape ${s} statements per App: ${per[s]}`).toBe(1);
+    for (const s of ['A', 'B', 'C', 'D'] as const) expect(new Set(per[s]).size, `shape ${s} statements per App: ${per[s]}`).toBe(1);
     // The doc comment's figures are pinned too, so it cannot drift from what the field issues.
-    expect([worst('A'), worst('B'), worst('C')]).toEqual([5, 12, 22]);
-    for (const s of ['A', 'B', 'C'] as const) expect(worst(s)).toBeLessThanOrEqual(APP_VIEWER_USER_MEMORY_CLASSES_COST);
-    expect(worst('C')).toBe(APP_VIEWER_USER_MEMORY_CLASSES_COST);
+    expect([worst('A'), worst('B'), worst('C'), worst('D')]).toEqual([5, 12, 22, 22]);
+    for (const s of ['A', 'B', 'C', 'D'] as const) expect(worst(s)).toBeLessThanOrEqual(APP_VIEWER_USER_MEMORY_CLASSES_COST);
+    expect(Math.max(worst('C'), worst('D'))).toBe(APP_VIEWER_USER_MEMORY_CLASSES_COST);
   });
 });
 
