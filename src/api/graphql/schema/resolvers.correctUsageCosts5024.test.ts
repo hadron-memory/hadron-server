@@ -147,4 +147,23 @@ describe('#5024 pin 13: the correction beside the cost', () => {
     expect((after.data as { aiSpend: { rows: unknown[] } }).aiSpend.rows).toEqual([
       { key: 'anthropic/claude-gql5024', costMicroCents: '210000', correctionMicroCents: '-105000', chargedMicroCents: '65625' }]);
   });
+
+  it('pin 13b: a unit corrected twice shows the NEWEST correction on every read, and charged follows both adjustments', async () => {
+    const app = await db.app.create({ data: { name: 'cu app2', urn: `cu.test:${generateId()}`, organizationId: orgId } });
+    const run = (await db.appRun.create({ data: { id: generateId(), organizationId: orgId, appId: app.id, agentId: await testRunAgentId(db, orgId, app.id), triggerKind: 'MANUAL', entryNodeUrn: 'hrn:node:example.com:synthetic:entry', costMicroCents: 0n } })).id;
+    const mem = await db.memory.create({ data: { id: generateId(), organizationId: orgId, urn: `cu-${generateId()}:k2`, name: 'k2', class: 'knowledge' } });
+    const unit = await recordLlmUsage(db, { ...BASE, userId: member, memoryId: mem.id, appRunId: run, billableAccount: { organizationId: orgId }, keyOwnerType: 'HADRON_SERVER' });
+    C1 = await mkRow(15_000_000n, 75_000_000n);
+    const C2 = await mkRow(10_000_000n, 50_000_000n);
+    await gql(CORRECT, adminCtx(), input());
+    await gql(CORRECT, adminCtx(), input({ wrongPriceRowId: C1, correctedPriceRowId: C2 }));
+    const ue = await gql(`query($m: ID!) { usageEvents(memoryRef: $m) { id costMicroCents correctedCostMicroCents } }`, { userId: member, roles: ['READER'] }, { m: mem.id });
+    expect((ue.data as { usageEvents: unknown[] }).usageEvents).toEqual([{ id: unit!.id, costMicroCents: '105000', correctedCostMicroCents: '35000' }]);
+    const r = await gql(`query($r: ID!) { appRun(ref: $r) { costMicroCents correctedCostMicroCents } }`, adminCtx(), { r: run });
+    expect((r.data as { appRun: unknown }).appRun).toEqual({ costMicroCents: '105000', correctedCostMicroCents: '35000' });
+    const spend = await gql(`query($o: String!, $f: String!, $t: String!) { aiSpend(orgRef: $o, from: $f, to: $t, groupBy: MODEL) { rows { costMicroCents correctionMicroCents chargedMicroCents } } }`, adminCtx(),
+      { o: orgId, f: new Date(Date.now() - 86_400_000).toISOString(), t: new Date(Date.now() + 86_400_000).toISOString() });
+    // Debit 131_250, adjusted +65_625 then +21_875: the account paid 43_750 (35_000 at 2500 bp).
+    expect((spend.data as { aiSpend: { rows: unknown[] } }).aiSpend.rows).toEqual([{ costMicroCents: '105000', correctionMicroCents: '-70000', chargedMicroCents: '43750' }]);
+  });
 });
