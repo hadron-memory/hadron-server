@@ -9,7 +9,7 @@ import { endGrantsOfAgentsNoLongerInstalled, importedPairsOfParent } from '../..
 import { lockAppInstallation, readInstallBootPrompt, lockAppAgentCustomization, resolveAppInstallation } from '../../../lib/appInstallations.js';
 import type { AuthoredWith, TaskReadGate } from '../../../lib/authoringAttestation.js';
 import { cachedManagerOrgRole } from '../../../lib/auth/managerOrgRoles.js';
-import { isAppTenantRow } from '../../../lib/auth/teamSpace.js';
+import { appTenantRowFilter, isAppTenantRow } from '../../../lib/auth/teamSpace.js';
 import { publicKnowledgeAmong, readsPublicKnowledgeWithoutUser } from '../../../lib/auth/publicKnowledgeRead.js';
 import { PAGE_ARGS_DEFAULT, PAGE_ARGS_MAX, pageTake } from '../pageBounds.js';
 import { LINK_CAP_MEMORY_SELECT, linkWriteTargetAdmits } from '../../../lib/auth/agentMemoryLinkCap.js';
@@ -2030,14 +2030,24 @@ export { isAppParticipant } from '../../../lib/auth/appParticipantRead.js';
  * a name-addressable `createMemoryInApp` memory: both have every key null. That
  * is the URN matcher's job, and the reason this is not exported alone.
  */
-function appTeamSpaceColumnFilter(appId: string) {
+function appTeamSpaceColumnFilter(app: { id: string; organizationId: string | null }) {
   return {
-    appId,
+    // hadron-internal#95: the App's id AND its tenant, through the one shared comparison. A row that names the App but sits
+    // under another organization is not the App's team space, so no consumer of this filter serves it as the App's.
+    ...appTenantRowFilter(app),
     class: 'app' as const,
     deletedAt: null,
     workerOf: { none: {} },
     userMemoryOfAgentId: null,
   };
+}
+
+/**
+ * The App's tenant (id and organization) for the team-space filters, read from the App row itself, never from a caller.
+ * An unknown App answers null and the callers answer nothing (hadron-internal#95).
+ */
+async function appTenantOf(db: Context['db'], appId: string): Promise<{ id: string; organizationId: string | null } | null> {
+  return db.app.findUnique({ where: { id: appId }, select: { id: true, organizationId: true } });
 }
 
 /**
@@ -2080,8 +2090,10 @@ export async function resolveAppTeamSpaceMemoryIds(
   db: Context['db'],
   appId: string,
 ): Promise<string[]> {
+  const app = await appTenantOf(db, appId);
+  if (!app) return [];
   const rows = await db.memory.findMany({
-    where: appTeamSpaceColumnFilter(appId),
+    where: appTeamSpaceColumnFilter(app),
     select: { id: true, urn: true, legacyUrn: true, sharedMemoryOfAgentId: true },
     orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
   });
@@ -2133,9 +2145,11 @@ export async function resolveAppFreeStandingMemoryIds(
   appId: string,
   teamSpaceIds: readonly string[],
 ): Promise<string[]> {
+  const app = await appTenantOf(db, appId);
+  if (!app) return [];
   const rows = await db.memory.findMany({
     where: {
-      ...appTeamSpaceColumnFilter(appId),
+      ...appTeamSpaceColumnFilter(app),
       sharedMemoryOfAgentId: null,
       isInstallMemory: false,
       installOfAgentId: null,
