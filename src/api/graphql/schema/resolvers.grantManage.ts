@@ -53,8 +53,18 @@ const notFound = () => manageRefusal(new GrantManageRefusal('GRANT_NOT_FOUND'));
  * FOR SHARE before this judgement, so a null here means the read never happened (a gone worker row), and `null === null`
  * must never match a holder-less run-made row (Beatrix P2 on 99459f15; Antonio P3-2 — unreachable today, guarded anyway).
  */
-export function runMadeRequestOfRoleAgent(row: Pick<LockedGrant, 'requestedByRunId' | 'agentId'>, roleAgentId: string | null): boolean {
-  return roleAgentId !== null && row.requestedByRunId !== null && row.agentId === roleAgentId;
+export function runMadeRequestOfRoleAgent(row: Pick<LockedGrant, 'requestedByRunId' | 'requestedByAgentId' | 'agentId'>, roleAgentId: string | null): boolean {
+  return roleAgentId !== null && row.agentId === roleAgentId && agentOwnRequest(row);
+}
+
+/**
+ * #4175 (cor:acl:140:05: a requester withdraws its own pending grant): the row is its holder agent's OWN request when a run of that agent
+ * asked (#4767) or an install copied an agent's grant request into it (`requested_by_agent_id`: the installed agent's, or one its base
+ * passed down, cor:acl:140:06). Either way it is held by the agent, and the agent (a run of it, or a worker session bound to it) may
+ * withdraw it. A person's or a worker's request never matches: chk_grants_agent_requester keeps the two kinds apart.
+ */
+export function agentOwnRequest(row: Pick<LockedGrant, 'requestedByRunId' | 'requestedByAgentId'>): boolean {
+  return row.requestedByRunId !== null || row.requestedByAgentId !== null;
 }
 
 /** An App by id or URN, or null when it is missing, malformed or soft-deleted (all one answer). Never an uninstalled-App distinction. */
@@ -293,7 +303,7 @@ export async function withdrawGrantForRun(principal: Context, run: { id: string;
         const authorize = (row: LockedGrant) => {
           // The row's own facts only: this App, this agent the holder, a request a RUN made. Every other grant answers the
           // one refusal, byte-identical to a missing id (the tool's concealment, above).
-          if (row.appId !== app.id || row.requestedByRunId === null || row.agentId !== agentId) throw new GrantManageRefusal('GRANT_NOT_REQUESTER');
+          if (row.appId !== app.id || !agentOwnRequest(row) || row.agentId !== agentId) throw new GrantManageRefusal('GRANT_NOT_REQUESTER');
         };
         // The end names no person: the event carries the run, the row carries the withdrawal marker.
         await endGrant(tx, input.grantId, { userId: null, workerId: null, sessionId: null, runId: run.id }, { kind: 'withdraw', authorize, pendingOnly: true });
