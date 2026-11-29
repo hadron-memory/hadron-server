@@ -21,7 +21,7 @@
 
 -- #5453 (Holger, 2026-11-27) — every node that defines an Agent is type `system`, and a role names its kind.
 -- The data step. The ONE source of this SQL: included verbatim by prisma/post-push.sql (dev DB, test template,
--- CI), just before boot-prompt-invariants.sql, and copied into 20261129120000_definition_node_roles (prod, which
+-- CI), just before boot-prompt-invariants.sql, and copied into 20261129130000_definition_node_roles (prod, which
 -- does not run post-push.sql), where the constraint swap follows it in the same transaction. Change it only
 -- together with a new migration that carries the new text.
 --
@@ -307,7 +307,7 @@ $definition_node_roles$;
 
 -- #2043 (S6, cor:agt:040:05), replaced by #5453 — the database backstop for the compiled boot prompt. The ONE
 -- source of this SQL: included verbatim by prisma/post-push.sql (dev DB, test template, CI) and copied into
--- 20261129120000_definition_node_roles (prod, which does not run post-push.sql), after the data step
+-- 20261129130000_definition_node_roles (prod, which does not run post-push.sql), after the data step
 -- (prisma/definition-node-roles-backfill.sql) that leaves no row for it to refuse. Change it only together with a
 -- new migration that carries the new text. Idempotent.
 --
@@ -337,7 +337,7 @@ ALTER TABLE "nodes" ADD CONSTRAINT "chk_nodes_compiled_boot_prompt_kind" CHECK (
 -- endApprovalsOnEncryptedEntry does), so no byte-identical revision qualifies.
 --
 -- The ONE source of this SQL: included verbatim by prisma/post-push.sql (dev DB,
--- test template, CI) and copied into 20261129120000_definition_node_roles (prod,
+-- test template, CI) and copied into 20261129130000_definition_node_roles (prod,
 -- which does not run post-push.sql), the migration that carries this re-keyed
 -- text; 20261022010100_boot_prompt_approval_entry carries the earlier text, keyed
 -- on the legacy boot-prompt roles only. Change it only together with a new

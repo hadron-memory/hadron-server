@@ -3837,6 +3837,46 @@ export const typeDefs = `#graphql
   """
   type InstallAgentIntoAppPayload {
     appAgent: AppAgent!
+    """
+    What the install did with the Agent's grant requests (hrn:node:hadronmemory.com:specs:cor:acl:140:01): the new pending grants
+    it wrote, the requests that already had a pending grant, and the requests it skipped. Empty when the Agent has no requests.
+    """
+    grantRequests: InstallGrantRequestsReport!
+  }
+
+  """The result of an install's grant requests (hrn:node:hadronmemory.com:specs:cor:acl:140:01). A request allows nothing; the grants written are pending and need a fresh signature."""
+  type InstallGrantRequestsReport {
+    written: [InstallGrantWritten!]!
+    alreadyPending: [InstallGrantWritten!]!
+    skipped: [InstallGrantSkipped!]!
+  }
+
+  """A request node and the pending grant it produced (or found already pending)."""
+  type InstallGrantWritten {
+    requestNodeId: ID!
+    grantId: ID!
+  }
+
+  """A request that got no grant, and why. The request node stays as it was."""
+  type InstallGrantSkipped {
+    requestNodeId: ID!
+    reason: InstallGrantSkipReason!
+  }
+
+  """#4175 (hrn:node:hadronmemory.com:specs:cor:acl:140:01): why an install wrote no grant for a request (Holger's rulings of 2026-11-22, item 5, and the builder's interim on unruled terms)."""
+  enum InstallGrantSkipReason {
+    "Free text: the request names no action."
+    NO_ACTION
+    "The action it names is not (or no longer) registered."
+    ACTION_NOT_REGISTERED
+    "Its values do not fit the action's declared parameters (blank values included, until who fills them is ruled)."
+    VALUES_INVALID
+    "Its other terms cannot be written as a grant: a blank reason, an unreadable time, a count below one, or a start not before the expiry."
+    TERMS_INVALID
+    "The grant writer refused it for another reason (for example a holder the action does not admit)."
+    NOT_ALLOWED
+    "It sits in an encrypted system memory, so its terms cannot be read."
+    REQUEST_UNREADABLE
   }
 
   """
@@ -8413,6 +8453,8 @@ export const typeDefs = `#graphql
     requestedByUserId: ID
     requestedByWorkerId: ID
     requestedBySessionId: ID
+    "#4175 (hrn:node:hadronmemory.com:specs:cor:acl:140:01): the agent whose grant request an install copied into this grant (the installed agent, or a base agent whose request passed down). Null on every grant a person, worker, session or run asked for. The person who triggered the install is the actor of the grant's CREATE event, never its requester."
+    requestedByAgentId: ID
     startsAt: DateTime
     expiresAt: DateTime
     maxUses: Int

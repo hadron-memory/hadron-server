@@ -10,7 +10,7 @@
 -- endApprovalsOnEncryptedEntry does), so no byte-identical revision qualifies.
 --
 -- The ONE source of this SQL: included verbatim by prisma/post-push.sql (dev DB,
--- test template, CI) and copied into 20261129120000_definition_node_roles (prod,
+-- test template, CI) and copied into 20261129130000_definition_node_roles (prod,
 -- which does not run post-push.sql), the migration that carries this re-keyed
 -- text; 20261022010100_boot_prompt_approval_entry carries the earlier text, keyed
 -- on the legacy boot-prompt roles only. Change it only together with a new

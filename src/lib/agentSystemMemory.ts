@@ -180,7 +180,6 @@ export async function findSystemMemoryOwnerMismatches(
   return out;
 }
 
-/** Outcome of a repair attempt on one agent. */
 /**
  * #5142 / #5110: the refusal for an Agent whose `system_memory_id` is NULL. Every Agent owns a system memory from
  * creation (hrn:node:hadronmemory.com:specs:cor:dmo:050:01), so this answers a broken invariant, not a product path. Typed,
@@ -191,6 +190,7 @@ export function agentHasNoSystemMemory(agentId: string): GraphQLError {
   return new GraphQLError('Agent has no system memory', { extensions: { code: 'AGENT_HAS_NO_SYSTEM_MEMORY', agentId } });
 }
 
+/** Outcome of a repair attempt on one agent. */
 export interface SystemMemoryRepairResult {
   agentId: string;
   agentUrn: string;
