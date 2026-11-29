@@ -35,7 +35,7 @@ ALTER TABLE "usage_cost_corrections" ADD CONSTRAINT "usage_cost_corrections_pric
 -- #5024 (billing A15, hrn:node:hadronmemory.com:specs:cor:dmo:170:06): a cost correction is only ever added. The correction
 -- of a unit's cost is evidence that the cost was once wrong and what it was corrected to, so no row is changed or deleted, not
 -- even by an operator; a further correction is a new row (the newest stands). One source, shared verbatim with migration
--- 20261129120000_usage_cost_corrections (pinned by src/test/migrations/usageCostCorrection5024.test.ts), applied by
+-- 20261129140000_usage_cost_corrections (pinned by src/test/migrations/usageCostCorrection5024.test.ts), applied by
 -- post-push.sql and the test globalSetup.
 --
 -- DELETE: always refused. (The unit and the corrected price row each restrict their own deletion while a correction names

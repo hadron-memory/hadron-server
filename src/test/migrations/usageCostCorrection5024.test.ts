@@ -14,7 +14,7 @@ import { mergeUsers } from '../mergeConsent.js';
 
 const read = (p: string) => readFileSync(new URL(`../../../prisma/${p}`, import.meta.url), 'utf8');
 const SOURCE = read('usage-cost-correction-invariants.sql');
-const MIGRATION = read('migrations/20261129120000_usage_cost_corrections/migration.sql');
+const MIGRATION = read('migrations/20261129140000_usage_cost_corrections/migration.sql');
 
 let pg: Client;
 beforeAll(async () => { pg = new Client({ connectionString: process.env.DATABASE_URL }); await pg.connect(); });
