@@ -578,7 +578,7 @@ export const memoryQueries = {
         if (linkedIds.length > 0) {
           const linkedRows = await ctx.db.memory.findMany({ where: { id: { in: linkedIds }, deletedAt: null }, include: MEMORY_INCLUDE });
           for (const memory of linkedRows) {
-            if (classSet && !classSet.has(memory.class)) continue;
+            if (classSet ? !classSet.has(memory.class) : memory.class === 'system') continue;
             if (f.visibility && memory.visibility !== f.visibility) continue;
             if (!inScopedOrg(memory)) continue;
             if (!(await canReadMemoryRecord(ctx, memory))) continue;
@@ -592,7 +592,7 @@ export const memoryQueries = {
         if (ownIds.length > 0) {
           const ownRows = await ctx.db.memory.findMany({ where: { id: { in: ownIds }, deletedAt: null }, include: MEMORY_INCLUDE });
           for (const memory of ownRows) {
-            if (classSet ? !classSet.has(memory.class) : memory.class === 'system') continue;
+            if (classSet && !classSet.has(memory.class)) continue;
             if (f.visibility && memory.visibility !== f.visibility) continue;
             if (!inScopedOrg(memory)) continue;
             if (!(await canReadMemoryRecord(ctx, memory))) continue;
