@@ -1,6 +1,6 @@
 /**
  * #5443 (follow-ups from the #5434 review): the stances of the counts-for rule (`countsFor.ts`) that #5434 left unstated, each pinned on
- * the database with both count paths and both forms of the rule (`countsForOwnerOf`, the row form; `nodesCountedFor`, the SQL form).
+ * the database with both count paths and both forms of the rule (`countsForOwnerOf`, the row form; `countedFor`, the SQL form).
  *
  *  - item 2: an Agent's HARD delete sets `memories.user_memory_of_agent_id` to NULL (`ON DELETE SET NULL`), so the user's memory is no
  *    longer the per-Agent shape and its nodes count for its STORED owner again (the Agent's organization). The rule reads the row as it

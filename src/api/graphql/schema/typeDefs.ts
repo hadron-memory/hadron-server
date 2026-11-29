@@ -2526,7 +2526,7 @@ export const typeDefs = `#graphql
   type NodeApproval {
     "The approved revision number (Node.revision at approval time)."
     revision: Int!
-    "The approving user's public identifiers; null when the approver was not a user (see approvedByInfo)."
+    "The approving user's public identifiers. Null when the approver was not a user (see approvedByInfo), and null when the node is in an encrypted memory, where the approval record is not returned (hrn:node:hadronmemory.com:specs:cor:dmo:120:00, hrn:node:hadronmemory.com:specs:cor:dmo:120:10)."
     approvedBy: NodeRevisionEditor
     "The approving principal when no user is known, e.g. app:<id>."
     approvedByInfo: String
@@ -3472,7 +3472,7 @@ export const typeDefs = `#graphql
     Empty for legacy rows.
     """
     changes: [String!]!
-    "User id recorded by per-node approval for this revision; null when no user approval was recorded."
+    "User id recorded by per-node approval for this revision. Null when no user approval was recorded, and null when the node is in an encrypted memory, where the approval record is not returned (hrn:node:hadronmemory.com:specs:cor:dmo:120:00, hrn:node:hadronmemory.com:specs:cor:dmo:120:10)."
     approvedBy: String
     "approvedBy resolved to public identifiers (handle + URN), like editedByUser."
     approvedByUser: NodeRevisionEditor
@@ -11314,7 +11314,7 @@ export const typeDefs = `#graphql
 
     """
     #5393: the attachable-memory picker's search, one page of the memories the caller could
-    attach to this App with attachMemoryToApp (hrn:node:hadronmemory.com:specs:cor:dmo:060:20).
+    attach to this App with attachMemoryToApp (hrn:node:hadronmemory.com:specs:cor:dmo:060:22).
 
     Who may call: the callers attachMemoryToApp admits, refused the same way. No signed-in user:
     UNAUTHENTICATED. An App key, worker session, impersonation or run: FORBIDDEN. An unknown or

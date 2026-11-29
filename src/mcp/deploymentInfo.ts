@@ -411,8 +411,14 @@ import { serverInfoFieldPresence } from '../lib/signing/surface.js';
 // series (the INSUFFICIENT_DATA thresholds then judge what is left; the week's shape drops that cycle's pre-fall pairs). A lookback's burn counts only after a rise of 2 points over it; the
 // longest lookback with a burn always counts, and the confidence follows the lookbacks that count. A client may therefore see a run-out
 // time disappear after a batch update, and a slow account (under 2 points an hour) read MEDIUM where it read HIGH. (0.60.0 is #5412.)
+// 0.62.0 — BEHAVIOUR (no SDL change) (#5506, cor:acl:150:02, Holger's answer A): the `assetBytes` owner limit counts the files in a user's
+// personal memory made under an Agent toward THAT USER, not the Agent's organization (or the person who owns the Agent), the rule `nodes`
+// follows since #5434. `ownerLimits` shows the moved figure on both sides, and every door that adds live bytes (begin, complete, restore,
+// `hadron_store_file`, a transfer's receiving side) judges the user's limit for such a memory. With no data change, a user may now be over
+// their `assetBytes` limit and refused `OWNER_LIMIT_REACHED` on their next upload there, and an organization may drop under its own. The stored
+// owner is unchanged; `nodeBytes` still counts for it. (0.61.0 is #5507.)
 // 0.65.0 — DOCS (no behaviour change) (#5443): the SDL description of `OwnerLimitUsage.used` no longer cites an issue number; it states the
-// same rule (a person's nodes in their personal memory made under an Agent count for that person). (0.62.0 to 0.64.0 are claimed by
+// same rule (a person's nodes in their personal memory made under an Agent count for that person). (0.63.0 and 0.64.0 are claimed by
 // open PRs.)
 export const HADRON_SERVER_VERSION = '0.65.0';
 

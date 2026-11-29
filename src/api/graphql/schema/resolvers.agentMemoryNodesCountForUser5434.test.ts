@@ -2,7 +2,7 @@
  * #5434 (owner limits, Holger's answer A on cor:acl:150:02): the nodes a user writes in their personal memory made under an Agent
  * (`memories.user_memory_of_agent_id` set, class personal or private, so `user_id` is set) count toward THAT USER's `nodes` limit and
  * not toward the Agent's organization. One shared "counts-for" owner decides it, for the count (both paths) and for every door; the
- * stored owner (`organization_id` / `owner_user_id`) is NOT changed. `nodeBytes` and `assetBytes` stay as stored (open for Holger).
+ * stored owner (`organization_id` / `owner_user_id`) is NOT changed. `nodeBytes` stays as stored; #5506 moved `assetBytes` to the same rule.
  *
  * RED on main: the count and every door judge these nodes against the stored owner (the Agent's organization).
  */

@@ -52,11 +52,32 @@ export { debitEnabled } from './switches.js';
 // #5216 (item 2): the recorded markup is an Int4 column, so a value whose basis points exceed it must not reach the insert
 // (it would drop the unit). It falls back to 0, like junk, and warns once per process without echoing the value.
 const MARKUP_BP_MAX = 2147483647;
+/**
+ * #5444 (item 6), a documented bound rather than a ceiling: the largest unit cost, in micro-cents, whose debit at the
+ * largest markup a unit can carry (MARKUP_BP_MAX, from the row column or the env fallback) still fits the int8 ledger
+ * amount. The debit is `ceil(cost * (10000 + bp) / 10000)` (`applyMarkupBp`), a factor of 214749.3647 at MARKUP_BP_MAX,
+ * so it holds any cost up to floor((2^63 - 1) * 10000 / 2147493647) = 42949472980931 micro-cents, about 429,495 USD for
+ * ONE model call. A real call is several orders under it: 4M tokens at 600 USD/MTok costs 2.4e11. Past it, the unit is
+ * still recorded with its cost (the usage row is written before the debit, outside it), so the markup never drops a unit;
+ * only that one debit is not written and the failure is logged. Pinned by #5444 items 6a and 6b.
+ */
+export const MARKUP_DEBIT_COST_BOUND = 42949472980931n;
 let markupEnvWarned = false;
+/** Tests only: re-arm the once-per-process warn lines, so an assertion on them does not depend on test order (#5444 item 3). */
+export function resetMeteringWarningsForTests(): void {
+  markupEnvWarned = false;
+}
+/**
+ * #5444 (item 4): a markup percent in basis points, the ONE rounding both the env guard and the debit use, so the
+ * value the guard admits and the value a unit records cannot drift.
+ */
+function percentToBp(percent: number): number {
+  return Math.round(percent * 100);
+}
 function markupPercent(): number {
   const rawText = process.env.CREDIT_MARKUP_PERCENT;
   const raw = Number(rawText);
-  if (Number.isFinite(raw) && raw >= 0 && Math.round(raw * 100) <= MARKUP_BP_MAX) return raw;
+  if (Number.isFinite(raw) && raw >= 0 && percentToBp(raw) <= MARKUP_BP_MAX) return raw;
   // Unset or empty is the plain default; only a set, unusable value is a misconfiguration worth a line.
   if (rawText !== undefined && rawText.trim() !== '' && !markupEnvWarned) {
     markupEnvWarned = true;
@@ -169,7 +190,7 @@ export function applyMarkupBp(costMicroCents: bigint, basisPoints: number): bigi
 export function applyMarkup(costMicroCents: bigint, percent: number): bigint {
   // Integer-safe: percent is scaled to basis points to survive fractional
   // markups (e.g. 12.5%) without float drift on the bigint path.
-  return applyMarkupBp(costMicroCents, Math.round(percent * 100));
+  return applyMarkupBp(costMicroCents, percentToBp(percent));
 }
 
 /**
@@ -179,7 +200,7 @@ export function applyMarkup(costMicroCents: bigint, percent: number): bigint {
  * remains only as the fleet-wide default).
  */
 export function markupBpFor(price: Pick<AiModelPrice, 'markupBasisPoints'>): number {
-  return price.markupBasisPoints ?? Math.round(markupPercent() * 100);
+  return price.markupBasisPoints ?? percentToBp(markupPercent());
 }
 
 // ── Usage recording (FR-001/003/004) ─────────────────────────────────────
@@ -328,6 +349,10 @@ export async function recordLlmUsage(
       // Only a violation on `app_run_id` retries; any other key still drops the unit as before (known gap, #5246).
       const field = err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2003' ? String(err.meta?.field_name ?? err.meta?.constraint ?? '') : '';
       if (!params.appRunId || !/app_run_id/.test(field)) throw err;
+      // #5444 (item 1): the run row is missing (usually hard-deleted; a caller-supplied id that never existed reads the same),
+      // an anomaly, so the retry is not silent. One line per unit, no value echoed. Deliberately not once-per-process: each
+      // line is one unit recorded without its run.
+      console.warn('metering.usage_run_missing');
       data.appRunId = null;
       event = await db.usageEvent.create({ data });
     }
