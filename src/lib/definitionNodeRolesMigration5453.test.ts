@@ -27,6 +27,7 @@ import { clearSignatureVerifyCache } from './signing/verify.js';
 import { completeSigningRequestInTransaction, createSigningRequestInTransaction } from './signing/requests.js';
 import { resolvers } from '../api/graphql/schema/resolvers.js';
 import { roleWritersRefusal } from './nodeRoleWriters.js';
+import { approvalRecordOf, approvalStateOf } from './nodeApproval.js';
 
 vi.mock('../integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
@@ -514,5 +515,34 @@ describe('#5461 sec10 P3-1: a node that becomes a source in step 0 loses an appr
     expect((await db.nodeRevision.findFirstOrThrow({ where: { nodeId: placed.id } })).approvalHash).toBeNull();
     expect((await db.node.findUniqueOrThrow({ where: { id: loose.id } })).approvalHash).toBe(hashOf(loose));
     expect((await db.nodeRevision.findFirstOrThrow({ where: { nodeId: loose.id } })).approvalHash).toBe('d'.repeat(64));
+  });
+
+  it('ends the approval exactly as the entry trigger does: hash cleared, who/when/revision kept, and every reader says not approved (Bianca blind delta P2)', async () => {
+    const hashOf = (n: { name: string; abstract: string | null; content: string | null }) =>
+      computeApprovalHash({ title: n.name, abstract: n.abstract, content: n.content });
+    const fields = { approvedRevNo: true, approvedAt: true, approvedBy: true, approvedByInfo: true, approvalHash: true, contentRevSeq: true } as const;
+    const approve = async (n: { id: string; name: string; abstract: string | null; content: string | null; memoryId: string; loc: string }) => {
+      await db.node.update({ where: { id: n.id }, data: { approvedRevNo: 1, approvedAt: new Date('2026-11-01T00:00:00Z'), approvedBy: adminId, approvedByInfo: 'a writer', approvalHash: hashOf(n) } });
+      await db.nodeRevision.create({ data: { nodeId: n.id, memoryId: n.memoryId, loc: n.loc, name: n.name, content: 'older', revNo: 0, tags: [], approvedAt: new Date('2026-10-01T00:00:00Z'), approvedBy: adminId, approvedByInfo: 'w', approvalHash: 'e'.repeat(64) } as never });
+    };
+    const revOf = async (id: string) => db.nodeRevision.findFirstOrThrow({ where: { nodeId: id }, select: { approvedAt: true, approvedBy: true, approvedByInfo: true, approvalHash: true } });
+    // Step 0's row, ended by the migration.
+    const viaStep0 = await put(agentMem, 'notes:compiled-ish', { role: 'prompt.boot.compiled' });
+    await approve(viaStep0);
+    await migrate();
+    // The same entry made after the migration by an ordinary role flip, ended by the approval-entry trigger.
+    const viaTrigger = await put(agentMem, 'notes:ordinary', { role: 'note' });
+    await approve(viaTrigger);
+    await sql(`UPDATE nodes SET role = 'prompt.boot.source' WHERE id = '${viaTrigger.id}'`);
+
+    const a = await db.node.findUniqueOrThrow({ where: { id: viaStep0.id }, select: fields });
+    const b = await db.node.findUniqueOrThrow({ where: { id: viaTrigger.id }, select: fields });
+    expect(a).toEqual(b);
+    expect(a).toMatchObject({ approvalHash: null, approvedRevNo: 1, approvedBy: adminId, approvedByInfo: 'a writer' });
+    expect(await revOf(viaStep0.id)).toEqual(await revOf(viaTrigger.id));
+    expect((await revOf(viaStep0.id)).approvalHash).toBeNull();
+    // The kept approver fields are history: no reader counts them as an approval without the hash.
+    expect(approvalRecordOf(a)).toBeNull();
+    expect(approvalStateOf(a)).toBe('NOT_APPROVED');
   });
 });
