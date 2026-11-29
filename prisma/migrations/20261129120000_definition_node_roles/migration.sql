@@ -48,9 +48,9 @@
 --        rule key `boot-prompt.compiled`  -> `prompt.boot.source`, as step 2 does with the nodes (the exception to `<x>`)
 --      Without it a writer restriction keyed on the old names would govern nothing after steps 2 and 3 (Rook, #5461
 --      sec10 P2-1). Every field of the row moves with its key. Where the new key already has a row in that rulebook
---      (another old key mapped there first in this run, or someone wrote it), nothing is merged but the writer level and
---      the switch: when the old row is enabled, the existing row takes the STRICTER of the two levels (ADMIN over OWNER
---      over ALL) and is enabled, so a disabled row at the new key cannot switch off a restriction the old key enforced
+--      (another old key mapped there first in this run, or someone wrote it), nothing is merged but what can only refuse
+--      more: when the old row is enabled, the existing row takes the STRICTER of the two levels (ADMIN over OWNER over
+--      ALL), strict sub-roles and a required author task if either row has them (Arianna, #5461), and is enabled, so a disabled row at the new key cannot switch off a restriction the old key enforced
 --      (Riana, #5464 sec10 delta P2-1); it keeps every other field. A disabled old row changes nothing. The old row is left
 --      as it is (it then governs nothing, and nothing is deleted). So no writer gains access, and no rule is lost
 --      without a trace. Enabling the existing row also brings its other fields into force (an author task, strict
@@ -243,7 +243,7 @@ BEGIN
   -- 5. The role rulebooks follow the nodes (see the table above). One row at a time, in key order, so a second old key
   --    that maps to a new key the first one took meets that row and only raises its level.
   FOR rule_row IN
-    SELECT r."id", r."config_id" AS owner_id, r."role", r."writers"::text AS writers, r."enabled" FROM "node_role_rules" r
+    SELECT r."id", r."config_id" AS owner_id, r."role", r."writers"::text AS writers, r."enabled", r."strict_sub_roles", r."author_task_required" FROM "node_role_rules" r
      WHERE r."role" IN ('boot-prompt', 'boot-prompt-rule') OR r."role" LIKE 'boot-prompt.%' OR r."role" LIKE 'boot-prompt-rule.%'
      ORDER BY r."config_id", r."role"
   LOOP
@@ -258,9 +258,14 @@ BEGIN
     IF EXISTS (SELECT 1 FROM "node_role_rules" t WHERE t."config_id" = rule_row.owner_id AND t."role" = new_key) THEN
       UPDATE "node_role_rules" t SET
         "writers" = CASE WHEN (CASE rule_row.writers WHEN 'ADMIN' THEN 2 WHEN 'OWNER' THEN 1 ELSE 0 END) > (CASE t."writers"::text WHEN 'ADMIN' THEN 2 WHEN 'OWNER' THEN 1 ELSE 0 END) THEN rule_row.writers::"NodeRoleWriters" ELSE t."writers" END,
-        "enabled" = true, "revision" = t."revision" + 1, "updated_at" = now()
+        "enabled" = true,
+        "strict_sub_roles" = t."strict_sub_roles" OR rule_row."strict_sub_roles",
+        "author_task_required" = t."author_task_required" OR rule_row."author_task_required",
+        "revision" = t."revision" + 1, "updated_at" = now()
        WHERE t."config_id" = rule_row.owner_id AND t."role" = new_key AND rule_row."enabled"
-         AND (NOT t."enabled" OR (CASE rule_row.writers WHEN 'ADMIN' THEN 2 WHEN 'OWNER' THEN 1 ELSE 0 END) > (CASE t."writers"::text WHEN 'ADMIN' THEN 2 WHEN 'OWNER' THEN 1 ELSE 0 END));
+         AND (NOT t."enabled" OR (CASE rule_row.writers WHEN 'ADMIN' THEN 2 WHEN 'OWNER' THEN 1 ELSE 0 END) > (CASE t."writers"::text WHEN 'ADMIN' THEN 2 WHEN 'OWNER' THEN 1 ELSE 0 END)
+              OR (rule_row."strict_sub_roles" AND NOT t."strict_sub_roles")
+              OR (rule_row."author_task_required" AND NOT t."author_task_required"));
     ELSE
       UPDATE "node_role_rules" t SET "role" = new_key, "revision" = t."revision" + 1, "updated_at" = now()
        WHERE t."id" = rule_row."id";
@@ -268,7 +273,7 @@ BEGIN
     total := total + 1;
   END LOOP;
   FOR rule_row IN
-    SELECT r."id", r."template_id" AS owner_id, r."role", r."writers"::text AS writers, r."enabled" FROM "memory_config_template_rules" r
+    SELECT r."id", r."template_id" AS owner_id, r."role", r."writers"::text AS writers, r."enabled", r."strict_sub_roles", r."author_task_required" FROM "memory_config_template_rules" r
      WHERE r."role" IN ('boot-prompt', 'boot-prompt-rule') OR r."role" LIKE 'boot-prompt.%' OR r."role" LIKE 'boot-prompt-rule.%'
      ORDER BY r."template_id", r."role"
   LOOP
@@ -283,9 +288,13 @@ BEGIN
     IF EXISTS (SELECT 1 FROM "memory_config_template_rules" t WHERE t."template_id" = rule_row.owner_id AND t."role" = new_key) THEN
       UPDATE "memory_config_template_rules" t SET
         "writers" = CASE WHEN (CASE rule_row.writers WHEN 'ADMIN' THEN 2 WHEN 'OWNER' THEN 1 ELSE 0 END) > (CASE t."writers"::text WHEN 'ADMIN' THEN 2 WHEN 'OWNER' THEN 1 ELSE 0 END) THEN rule_row.writers::"NodeRoleWriters" ELSE t."writers" END,
-        "enabled" = true
+        "enabled" = true,
+        "strict_sub_roles" = t."strict_sub_roles" OR rule_row."strict_sub_roles",
+        "author_task_required" = t."author_task_required" OR rule_row."author_task_required"
        WHERE t."template_id" = rule_row.owner_id AND t."role" = new_key AND rule_row."enabled"
-         AND (NOT t."enabled" OR (CASE rule_row.writers WHEN 'ADMIN' THEN 2 WHEN 'OWNER' THEN 1 ELSE 0 END) > (CASE t."writers"::text WHEN 'ADMIN' THEN 2 WHEN 'OWNER' THEN 1 ELSE 0 END));
+         AND (NOT t."enabled" OR (CASE rule_row.writers WHEN 'ADMIN' THEN 2 WHEN 'OWNER' THEN 1 ELSE 0 END) > (CASE t."writers"::text WHEN 'ADMIN' THEN 2 WHEN 'OWNER' THEN 1 ELSE 0 END)
+              OR (rule_row."strict_sub_roles" AND NOT t."strict_sub_roles")
+              OR (rule_row."author_task_required" AND NOT t."author_task_required"));
     ELSE
       UPDATE "memory_config_template_rules" t SET "role" = new_key WHERE t."id" = rule_row."id";
     END IF;
