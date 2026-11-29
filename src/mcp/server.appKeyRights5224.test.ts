@@ -218,6 +218,8 @@ const normalise = (text: string, t: Target) =>
 
 interface Door {
   name: string;
+  /** #5286 (Arianna's LOCAL P2 at 880e86e6): the Query field a GraphQL row actually queries, read from its query text, never its prose name. */
+  field?: string;
   run: (c: Caller, t: Target, w: World) => Promise<string>;
   /** The door names the target, so its answer must equal the answer for a target that does not exist. */
   byRef: boolean;
@@ -232,8 +234,14 @@ interface Door {
 type Vars = (t: Target, w: World) => Record<string, unknown>;
 interface DoorOpts { byRef?: boolean; reach?: Door['reach']; echo?: Door['echo'] }
 const opts = (o: boolean | DoorOpts | undefined): DoorOpts => (typeof o === 'boolean' ? { byRef: o } : o ?? {});
+/** The first field of the operation's selection set: the Query field the row reaches. */
+const queriedField = (query: string): string => {
+  const field = /^[^{]*\{\s*(\w+)/.exec(query)?.[1];
+  if (!field) throw new Error(`matrix row query names no field: ${query}`);
+  return field;
+};
 const g = (name: string, query: string, vars: Vars, o?: boolean | DoorOpts): Door =>
-  ({ name: `GraphQL ${name}`, ...opts(o), byRef: opts(o).byRef ?? true, run: (c, t, w) => gql(c, query, vars(t, w)) });
+  ({ name: `GraphQL ${name}`, field: queriedField(query), ...opts(o), byRef: opts(o).byRef ?? true, run: (c, t, w) => gql(c, query, vars(t, w)) });
 const m = (name: string, tool: string, args: Vars, o?: boolean | DoorOpts): Door =>
   ({ name: `MCP ${name}`, ...opts(o), byRef: opts(o).byRef ?? true, run: (c, t, w) => mcp(c, tool, args(t, w)) });
 
@@ -627,7 +635,7 @@ const READ_DOOR_FIELDS = QUERY_FIELDS
   .map((f) => f.name);
 /** The Query fields the GraphQL rows of `doors` cover (a row's name starts with its field). */
 const matrixFields = (doors: Door[]) =>
-  new Set(doors.filter((d) => d.name.startsWith('GraphQL ')).flatMap((d) => [...d.name.matchAll(/^GraphQL (\w+)/g)].map((x) => x[1]!)));
+  new Set(doors.flatMap((d) => (d.field ? [d.field] : [])));
 /** The guard: read-door fields that neither `doors` covers nor NOT_READ_DOORS explains. */
 const uncoveredReadDoors = (doors: Door[]) => {
   const inMatrix = matrixFields(doors);
