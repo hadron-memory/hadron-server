@@ -71,13 +71,13 @@ export function resetMeteringWarningsForTests(): void {
  * #5444 (item 4): a markup percent in basis points, the ONE rounding both the env guard and the debit use, so the
  * value the guard admits and the value a unit records cannot drift.
  */
-function markupBp(percent: number): number {
+function percentToBp(percent: number): number {
   return Math.round(percent * 100);
 }
 function markupPercent(): number {
   const rawText = process.env.CREDIT_MARKUP_PERCENT;
   const raw = Number(rawText);
-  if (Number.isFinite(raw) && raw >= 0 && markupBp(raw) <= MARKUP_BP_MAX) return raw;
+  if (Number.isFinite(raw) && raw >= 0 && percentToBp(raw) <= MARKUP_BP_MAX) return raw;
   // Unset or empty is the plain default; only a set, unusable value is a misconfiguration worth a line.
   if (rawText !== undefined && rawText.trim() !== '' && !markupEnvWarned) {
     markupEnvWarned = true;
@@ -190,7 +190,7 @@ export function applyMarkupBp(costMicroCents: bigint, basisPoints: number): bigi
 export function applyMarkup(costMicroCents: bigint, percent: number): bigint {
   // Integer-safe: percent is scaled to basis points to survive fractional
   // markups (e.g. 12.5%) without float drift on the bigint path.
-  return applyMarkupBp(costMicroCents, markupBp(percent));
+  return applyMarkupBp(costMicroCents, percentToBp(percent));
 }
 
 /**
@@ -200,7 +200,7 @@ export function applyMarkup(costMicroCents: bigint, percent: number): bigint {
  * remains only as the fleet-wide default).
  */
 export function markupBpFor(price: Pick<AiModelPrice, 'markupBasisPoints'>): number {
-  return price.markupBasisPoints ?? markupBp(markupPercent());
+  return price.markupBasisPoints ?? percentToBp(markupPercent());
 }
 
 // ── Usage recording (FR-001/003/004) ─────────────────────────────────────
@@ -349,8 +349,10 @@ export async function recordLlmUsage(
       // Only a violation on `app_run_id` retries; any other key still drops the unit as before (known gap, #5246).
       const field = err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2003' ? String(err.meta?.field_name ?? err.meta?.constraint ?? '') : '';
       if (!params.appRunId || !/app_run_id/.test(field)) throw err;
-      // #5444 (item 1): a hard-deleted run is an anomaly, so the retry is not silent. One line, no value echoed.
-      console.warn('metering.usage_run_gone');
+      // #5444 (item 1): the run row is missing (usually hard-deleted; a caller-supplied id that never existed reads the same),
+      // an anomaly, so the retry is not silent. One line per unit, no value echoed. Deliberately not once-per-process: each
+      // line is one unit recorded without its run.
+      console.warn('metering.usage_run_missing');
       data.appRunId = null;
       event = await db.usageEvent.create({ data });
     }
