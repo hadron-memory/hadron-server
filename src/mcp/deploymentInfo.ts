@@ -411,7 +411,12 @@ import { serverInfoFieldPresence } from '../lib/signing/surface.js';
 // series (the INSUFFICIENT_DATA thresholds then judge what is left; the week's shape drops that cycle's pre-fall pairs). A lookback's burn counts only after a rise of 2 points over it; the
 // longest lookback with a burn always counts, and the confidence follows the lookbacks that count. A client may therefore see a run-out
 // time disappear after a batch update, and a slow account (under 2 points an hour) read MEDIUM where it read HIGH. (0.60.0 is #5412.)
-export const HADRON_SERVER_VERSION = '0.61.0';
+// 0.64.0 — BEHAVIOUR (no SDL shape change) (#5505 expand step, cor:dmo:170:06): `setAiModelPrice` refuses an `effectiveAt` earlier than
+// 65 seconds from now (was 60) and defaults an omitted one to now plus 65 seconds: the 60-second lead plus a 5-second margin, so the row
+// clears the database's own 60-second floor (#5505's later contract step) whatever the clock difference with the database. A row dated
+// 60 to 65 seconds ahead that was accepted before is now BAD_USER_INPUT. The refusal for a row the database judges too soon now reads
+// "too soon by the database's clock" (was "already in the past"); same code. (0.62.0 and 0.63.0 are claimed by #5464 and #5489.)
+export const HADRON_SERVER_VERSION = '0.64.0';
 
 /**
  * #1006 — the MCP surface's CAPABILITY tokens: what this build can actually do,

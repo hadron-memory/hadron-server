@@ -19,6 +19,21 @@ export interface CachedPrice {
  * effective instant, before the row takes effect. One number for both, on purpose.
  */
 export const PRICE_CACHE_TTL_MS = 60_000;
+
+/**
+ * #5505 (hrn:node:hadronmemory.com:specs:cor:dmo:170:06, Holger A 2026-11-28): the database enforces the lead too, so
+ * the price-row trigger will refuse an INSERT dated earlier than ITS clock plus {@link PRICE_CACHE_TTL_MS}. This process
+ * judges its own bound on the application clock, a request before the INSERT, so a bound of exactly that lifetime would
+ * lose to any clock difference or latency. `setAiModelPrice` therefore keeps this named margin over the database's
+ * floor: it refuses an `effectiveAt` earlier than now plus {@link PRICE_ROW_MIN_LEAD_MS} and defaults an omitted one to
+ * it. The database floor stays the cache lifetime; only the mutation adds the margin (never loosen the floor to absorb
+ * skew). Shipped as the EXPAND step before the trigger's bound moves, so the image serving when that contract migration
+ * lands already writes rows it accepts (the #5213 rolling-deploy hazard, Xanthos #157260, Xan's amended gate).
+ */
+export const PRICE_ROW_LEAD_MARGIN_MS = 5_000;
+
+/** The lead `setAiModelPrice` enforces and defaults to: the cache lifetime plus {@link PRICE_ROW_LEAD_MARGIN_MS}. */
+export const PRICE_ROW_MIN_LEAD_MS = PRICE_CACHE_TTL_MS + PRICE_ROW_LEAD_MARGIN_MS;
 export const priceCache = new Map<string, CachedPrice>();
 
 /** Test hook: drop the price cache (e.g. after seeding AiModelPrice rows). */
