@@ -34,7 +34,8 @@ beforeEach(async () => {
   await cleanDb(db);
   clearPriceCache();
   admin = (await db.user.create({ data: { id: generateId(), githubId: 50221, githubUsername: 'lead-admin', roles: ['ADMIN'] } })).id;
-  NOW = new Date(Math.floor(Date.now() / 1000) * 1000); // per test: a slow run must not age the frozen clock past the DB's
+  // #5444: the real clock, whatever timers the previous test left installed (order-independent).
+  NOW = new Date(Math.floor(vi.getRealSystemTime() / 1000) * 1000); // per test: a slow run must not age the frozen clock past the DB's
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(NOW);
 });

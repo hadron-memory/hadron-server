@@ -411,7 +411,13 @@ import { serverInfoFieldPresence } from '../lib/signing/surface.js';
 // series (the INSUFFICIENT_DATA thresholds then judge what is left; the week's shape drops that cycle's pre-fall pairs). A lookback's burn counts only after a rise of 2 points over it; the
 // longest lookback with a burn always counts, and the confidence follows the lookbacks that count. A client may therefore see a run-out
 // time disappear after a batch update, and a slow account (under 2 points an hour) read MEDIUM where it read HIGH. (0.60.0 is #5412.)
-// 0.62.0 — BREAKING (stored values and behaviour, no SDL change) (#5453 PR A, Holger 2026-11-27 and the renames of 2026-11-28, decision record sections 16 and 17; the Proposed lines of cor:dmo:020:04,
+// 0.62.0 — BEHAVIOUR (no SDL change) (#5506, cor:acl:150:02, Holger's answer A): the `assetBytes` owner limit counts the files in a user's
+// personal memory made under an Agent toward THAT USER, not the Agent's organization (or the person who owns the Agent), the rule `nodes`
+// follows since #5434. `ownerLimits` shows the moved figure on both sides, and every door that adds live bytes (begin, complete, restore,
+// `hadron_store_file`, a transfer's receiving side) judges the user's limit for such a memory. With no data change, a user may now be over
+// their `assetBytes` limit and refused `OWNER_LIMIT_REACHED` on their next upload there, and an organization may drop under its own. The stored
+// owner is unchanged; `nodeBytes` still counts for it. (0.61.0 is #5507.)
+// 0.63.0 — BREAKING (stored values and behaviour, no SDL change) (#5453 PR A, Holger 2026-11-27 and the renames of 2026-11-28, decision record sections 16 and 17; the Proposed lines of cor:dmo:020:04,
 // cor:agt:040:05, :06, :12, :18): every node that defines an Agent is node type `system`, and its ROLE names the kind. A compiled boot
 // prompt is `system` / `prompt.boot.compiled` (the node type `compiled-boot-prompt` is retired: no row holds it and the database refuses
 // it), a source `prompt.boot.source`, an included rule `prompt.boot.rule` (was `boot-prompt-rule`), and a chatbot's conversation, stage
@@ -421,8 +427,10 @@ import { serverInfoFieldPresence } from '../lib/signing/surface.js';
 // them until #5452 (the opt-in read of `system` nodes, not merged yet) lands. A rule is in the boot-prompt family: only whoever manages its Agent or
 // App approves it, link lint applies to it, and a direct read shows its platform variables as written. Who may WRITE is unchanged: a
 // worker session still writes a rule and is still refused a source (worker sessions writing sources and compiling is PR B). The MCP
-// `nodeType` descriptions no longer list `task` or `compiled-boot-prompt`. (0.60.0 is #5412 and 0.61.0 is #5507, both merged first.)
-// 0.63.0 — WIDENING (behaviour; the SDL changes in descriptions only) (#5453 PR B, Ask 5; Holger 2026-11-27, decision record
+// `nodeType` descriptions no longer list `task` or `compiled-boot-prompt`. The same migration renames a
+// memory's (and a template's) role rulebook keys `boot-prompt`, `boot-prompt.<x>` and `boot-prompt-rule[.<x>]` to `prompt.boot`, `prompt.boot.<x>`
+// and `prompt.boot.rule[.<x>]`, so a writer restriction keeps governing the renamed nodes. (0.62.0 is #5506, merged first.)
+// 0.64.0 — WIDENING (behaviour; the SDL changes in descriptions only) (#5453 PR B, Ask 5; Holger 2026-11-27, decision record
 // hrn:node:hadronmemory.com:hadron-dev-team-shared:decisions:2026-11-27-holger-rulings-to-bo-system-nodes-and-roles, section 4b; this
 // reverses cor:agt:040:11 and cor:agt:040:12 in part): a request bound to a WORKER SESSION now writes a boot prompt source
 // (`prompt.boot.source`, the bare `boot-prompt`) and a rule (`prompt.boot.rule`) wherever its holder may write the memory, on every door
@@ -436,8 +444,8 @@ import { serverInfoFieldPresence } from '../lib/signing/surface.js';
 // a worker session approves a source, a rule or a compiled node only under a batch grant (`bootprompt.compile.approve`, where
 // `BOOT_PROMPT_WORKER_SESSION_REFUSED` is still the answer); what is served is the last approved revision. A client that treated the
 // write refusal as "ask a person to edit" can now let the session edit and compile, and ask the person to approve.
-// (0.62.0 is #5453 PR A, which this is stacked on.)
-export const HADRON_SERVER_VERSION = '0.63.0';
+// (0.63.0 is #5453 PR A, which this is stacked on.)
+export const HADRON_SERVER_VERSION = '0.64.0';
 
 /**
  * #1006 — the MCP surface's CAPABILITY tokens: what this build can actually do,

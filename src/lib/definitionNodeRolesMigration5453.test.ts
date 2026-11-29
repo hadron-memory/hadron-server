@@ -26,6 +26,7 @@ import { signaturePayloadBytes, SIGNATURE_PAYLOAD_V3 } from './signing/payload.j
 import { clearSignatureVerifyCache } from './signing/verify.js';
 import { completeSigningRequestInTransaction, createSigningRequestInTransaction } from './signing/requests.js';
 import { resolvers } from '../api/graphql/schema/resolvers.js';
+import { roleWritersRefusal } from './nodeRoleWriters.js';
 
 vi.mock('../integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
@@ -361,5 +362,117 @@ describe('#5453: a compiled prompt approved and signed before the migration is s
     // …and the next read does not cut a "changed outside a revisioned writer" revision past the approved one.
     expect(await db.$transaction((tx) => ensureCurrentNodeRevisionInTransaction(tx, node.id, { expectedMemoryId: agentMem }))).toBe(1);
     expect(await serve('bind')).toEqual(servedBefore.bind);
+  });
+});
+
+describe('#5461 sec10 P2-1: the role rulebooks follow the nodes', () => {
+  const contributor = async () => {
+    const id = (await db.user.create({ data: { githubId: 545332, githubUsername: 'm5453-contrib', roles: [] } })).id;
+    await db.orgMember.create({ data: { organizationId: orgId, userId: id, role: 'CONTRIBUTOR' } });
+    return { userId: id, roles: [], organizationId: orgId } as never;
+  };
+  const rulebook = async (memoryId: string, rules: Array<{ role: string; writers: 'ALL' | 'OWNER' | 'ADMIN'; enabled?: boolean }>) => {
+    const config = await db.memoryConfig.create({ data: { id: generateId(), memoryId } });
+    for (const r of rules) await db.nodeRoleRule.create({ data: { configId: config.id, ...r } });
+    return config.id;
+  };
+  const keys = async (configId: string) =>
+    (await db.nodeRoleRule.findMany({ where: { configId }, orderBy: { role: 'asc' }, select: { role: true, writers: true, revision: true } }));
+
+  it('an ADMIN-only boot-prompt row still refuses a contributor the source after the migration, and an ADMIN-only rule row the rule', async () => {
+    await rulebook(agentMem, [{ role: 'boot-prompt', writers: 'ADMIN' }, { role: 'boot-prompt-rule', writers: 'ADMIN' }]);
+    const source = await put(agentMem, 'boot:source', { role: 'boot-prompt' });
+    const rule = await put(agentMem, 'boot:rules:core', { role: 'boot-prompt-rule' });
+    const who = await contributor();
+    const edit = async (id: string) => {
+      const n = await db.node.findUniqueOrThrow({ where: { id }, select: { role: true } });
+      return roleWritersRefusal(db as never, who, agentMem, { priorRole: n.role, nextRole: n.role });
+    };
+    expect(await edit(source.id)).not.toBeNull();
+    expect(await edit(rule.id)).not.toBeNull();
+    await migrate();
+    expect(await kind(source.id)).toEqual(['system', 'prompt.boot.source']);
+    expect(await kind(rule.id)).toEqual(['system', 'prompt.boot.rule']);
+    expect(await edit(source.id)).not.toBeNull();
+    expect(await edit(rule.id)).not.toBeNull();
+    // The admin is still admitted: the rename narrows nothing further.
+    expect(await roleWritersRefusal(db as never, { userId: adminId, roles: [], organizationId: orgId } as never, agentMem,
+      { priorRole: 'prompt.boot.source', nextRole: 'prompt.boot.source' })).toBeNull();
+  });
+
+  it('maps every old key form, carries every field, bumps the revision, and a second run changes nothing', async () => {
+    const config = await rulebook(agentMem, [
+      { role: 'boot-prompt', writers: 'ADMIN' }, { role: 'boot-prompt.source', writers: 'OWNER' },
+      { role: 'boot-prompt-rule.house', writers: 'OWNER', enabled: false }, { role: 'unrelated', writers: 'ADMIN' },
+      { role: 'boot-promptly', writers: 'ADMIN' },
+    ]);
+    await migrate();
+    const after = await keys(config);
+    expect(after).toEqual([
+      { role: 'boot-promptly', writers: 'ADMIN', revision: 1 },
+      { role: 'prompt.boot', writers: 'ADMIN', revision: 2 },
+      { role: 'prompt.boot.rule.house', writers: 'OWNER', revision: 2 },
+      { role: 'prompt.boot.source', writers: 'OWNER', revision: 2 },
+      { role: 'unrelated', writers: 'ADMIN', revision: 1 },
+    ]);
+    expect((await db.nodeRoleRule.findFirstOrThrow({ where: { configId: config, role: 'prompt.boot.rule.house' } })).enabled).toBe(false);
+    await migrate();
+    expect(await keys(config)).toEqual(after);
+  });
+
+  it('two old keys meeting at one new key: the row that is there keeps its fields and takes the stricter level, the other stays, nothing is deleted', async () => {
+    const config = await rulebook(agentMem, [
+      { role: 'boot-prompt-rule', writers: 'ADMIN' }, { role: 'boot-prompt.rule', writers: 'ALL' },
+    ]);
+    const lax = await rulebook(installMem, [
+      { role: 'prompt.boot.rule', writers: 'OWNER' }, { role: 'boot-prompt-rule', writers: 'ALL' },
+    ]);
+    await migrate();
+    // `boot-prompt-rule` sorts first and takes the key; `boot-prompt.rule` meets it and, being laxer, changes nothing.
+    expect(await keys(config)).toEqual([
+      { role: 'boot-prompt.rule', writers: 'ALL', revision: 1 },
+      { role: 'prompt.boot.rule', writers: 'ADMIN', revision: 2 },
+    ]);
+    // A laxer old row never loosens the row that is there.
+    expect(await keys(lax)).toEqual([
+      { role: 'boot-prompt-rule', writers: 'ALL', revision: 1 },
+      { role: 'prompt.boot.rule', writers: 'OWNER', revision: 1 },
+    ]);
+    const strict = await rulebook(knowledgeMem, [
+      { role: 'prompt.boot', writers: 'ALL' }, { role: 'boot-prompt', writers: 'ADMIN' },
+    ]);
+    await migrate();
+    expect(await keys(strict)).toEqual([
+      { role: 'boot-prompt', writers: 'ADMIN', revision: 1 },
+      { role: 'prompt.boot', writers: 'ADMIN', revision: 2 },
+    ]);
+  });
+
+  it('a template rulebook is renamed the same way', async () => {
+    const t = await db.memoryConfigTemplate.create({ data: { name: 'house', organizationId: orgId } });
+    await db.memoryConfigTemplateRule.create({ data: { templateId: t.id, role: 'boot-prompt', writers: 'ADMIN' } as never });
+    await db.memoryConfigTemplateRule.create({ data: { templateId: t.id, role: 'boot-prompt-rule', writers: 'OWNER' } as never });
+    await migrate();
+    expect((await db.memoryConfigTemplateRule.findMany({ where: { templateId: t.id }, orderBy: { role: 'asc' }, select: { role: true, writers: true } })))
+      .toEqual([{ role: 'prompt.boot', writers: 'ADMIN' }, { role: 'prompt.boot.rule', writers: 'OWNER' }]);
+  });
+});
+
+describe('#5461 sec10 P3-1: a node that becomes a source in step 0 loses an approval no manager gave', () => {
+  it('in a placed memory the node and its revisions lose the approval hash; outside one they keep it', async () => {
+    const hashOf = (n: { name: string; abstract: string | null; content: string | null }) =>
+      computeApprovalHash({ title: n.name, abstract: n.abstract, content: n.content });
+    const placed = await put(agentMem, 'notes:compiled-ish', { role: 'prompt.boot.compiled' });
+    const loose = await put(knowledgeMem, 'notes:compiled-ish', { role: 'prompt.boot.compiled' });
+    for (const n of [placed, loose]) {
+      await db.node.update({ where: { id: n.id }, data: { approvedRevNo: 1, approvedAt: new Date(), approvedByInfo: 'any writer', approvalHash: hashOf(n) } });
+      await db.nodeRevision.create({ data: { nodeId: n.id, memoryId: n.memoryId, loc: n.loc, name: n.name, content: 'older', revNo: 0, tags: [], approvedAt: new Date(), approvedByInfo: 'w', approvalHash: 'd'.repeat(64) } as never });
+    }
+    await migrate();
+    expect(await kind(placed.id)).toEqual(['system', 'prompt.boot.source']);
+    expect((await db.node.findUniqueOrThrow({ where: { id: placed.id } })).approvalHash).toBeNull();
+    expect((await db.nodeRevision.findFirstOrThrow({ where: { nodeId: placed.id } })).approvalHash).toBeNull();
+    expect((await db.node.findUniqueOrThrow({ where: { id: loose.id } })).approvalHash).toBe(hashOf(loose));
+    expect((await db.nodeRevision.findFirstOrThrow({ where: { nodeId: loose.id } })).approvalHash).toBe('d'.repeat(64));
   });
 });

@@ -7,7 +7,8 @@
 -- (`prompt.boot.compiled`, `prompt.boot.source`, `prompt.boot.rule`), and the node type `prompt` is retired into `system`.
 --
 -- Three parts, each a verbatim copy of its ONE source (pinned by src/lib/definitionNodeRolesMigration5453.test.ts):
---   1. prisma/definition-node-roles-backfill.sql        the data step (takes ACCESS EXCLUSIVE on "nodes" first)
+--   1. prisma/definition-node-roles-backfill.sql        the data step (takes ACCESS EXCLUSIVE on "nodes" first),
+--                                                        the role rulebooks included (step 5)
 --   2. prisma/boot-prompt-invariants.sql                the constraint swap
 --   3. prisma/boot-prompt-approval-invariants.sql       the approval-entry functions and triggers, re-keyed to the
 --                                                        boot-prompt kinds (the file's own text, as it is today)
@@ -37,6 +38,17 @@
 --        conversations:<c>:<s>                  role NULL -> `chatbot.stage`,        type `system`
 --        prompts:<c>:<s> and below              role NULL -> `chatbot.prompt`,       type `system`
 --        boot, boot:rules, conversations, prompts, prompts:<c>   `info` -> `system`, no role set
+--   5. the role rulebooks follow the nodes (`node_role_rules`, per config; `memory_config_template_rules`, per template):
+--        rule key `boot-prompt`           -> `prompt.boot`         `boot-prompt.<x>`      -> `prompt.boot.<x>`
+--        rule key `boot-prompt-rule`      -> `prompt.boot.rule`    `boot-prompt-rule.<x>` -> `prompt.boot.rule.<x>`
+--      Without it a writer restriction keyed on the old names would govern nothing after steps 2 and 3 (Rook, #5461
+--      sec10 P2-1). Every field of the row moves with its key. Where the new key already has a row in that rulebook
+--      (another old key mapped there first in this run, or someone wrote it), nothing is merged but the writer level:
+--      the existing row keeps every field and takes the STRICTER of the two levels (ADMIN over OWNER over ALL) when the
+--      old row is enabled, and the old row is left as it is (it then governs nothing, and nothing is deleted). So no
+--      writer gains access, and no rule is lost without a trace. A new key is never longer than the old one, so the
+--      grammar and length CHECKs cannot refuse it. Idempotent: a second run finds the old keys already gone, or raises
+--      a level that is already the stricter one.
 --
 -- What it does not touch, and why:
 --   * A role is only ever SET where it is NULL, the bare `boot-prompt`, or `boot-prompt-rule`. Two exceptions,
@@ -71,13 +83,30 @@ DECLARE
   total bigint := 0;
   rule_approvals jsonb;
   rule_revision_approvals jsonb;
+  rule_row record;
+  new_key text;
 BEGIN
   LOCK TABLE "nodes" IN ACCESS EXCLUSIVE MODE;
 
   -- 0. A compiled ROLE on a node that no compile wrote. Role only: `node_type` is not named, so the comment
   --    trigger cannot fire, whatever the row is.
+  --    Before this change `prompt.boot.compiled` was an ordinary role, so any writer could approve such a node. Becoming
+  --    a source in a placed memory is an ENTRY into the manager-approved family, and no trigger sees it as one: the
+  --    triggers in place on a production database still key on `boot-prompt` (they are re-keyed after this block), and
+  --    the re-keyed ones already count `prompt.boot.compiled` as inside the family. So step 0 ends those approvals
+  --    itself, on the node and on its revisions, exactly as the entry triggers would (#5461 sec10 P3-1). "Placed" is
+  --    written out here, not called: on a fresh database this block runs before the function is created.
+  UPDATE "node_revisions" r SET "approval_hash" = NULL
+    FROM "nodes" n
+   WHERE r."node_id" = n."id" AND r."approval_hash" IS NOT NULL
+     AND n."role" = 'prompt.boot.compiled' AND n."node_type" NOT IN ('compiled-boot-prompt', 'system')
+     AND (EXISTS (SELECT 1 FROM "agents" a WHERE a."system_memory_id" = n."memory_id")
+          OR EXISTS (SELECT 1 FROM "memories" m WHERE m."id" = n."memory_id" AND m."class" = 'system' AND m."is_install_memory"));
   UPDATE "nodes" n SET
     "role" = 'prompt.boot.source',
+    "approval_hash" = CASE WHEN EXISTS (SELECT 1 FROM "agents" a WHERE a."system_memory_id" = n."memory_id")
+                             OR EXISTS (SELECT 1 FROM "memories" m WHERE m."id" = n."memory_id" AND m."class" = 'system' AND m."is_install_memory")
+                           THEN NULL ELSE n."approval_hash" END,
     "revision_content_hash" = CASE WHEN n."revision_content_hash" = hadron_node_revision_state_hash(n) THEN 'refresh' ELSE n."revision_content_hash" END
   WHERE n."role" = 'prompt.boot.compiled' AND n."node_type" NOT IN ('compiled-boot-prompt', 'system');
   GET DIAGNOSTICS moved = ROW_COUNT; total := total + moved;
@@ -87,8 +116,17 @@ BEGIN
   -- is gone, `system` / `prompt.boot.compiled` is exactly what a compile writes and this statement must not run
   -- again (post-push.sql runs this block on every dev setup).
   IF EXISTS (SELECT 1 FROM pg_constraint c WHERE c.conrelid = '"nodes"'::regclass AND c.conname = 'chk_nodes_compiled_boot_prompt_role') THEN
+    UPDATE "node_revisions" r SET "approval_hash" = NULL
+      FROM "nodes" n
+     WHERE r."node_id" = n."id" AND r."approval_hash" IS NOT NULL
+       AND n."role" = 'prompt.boot.compiled' AND n."node_type" = 'system'
+       AND (EXISTS (SELECT 1 FROM "agents" a WHERE a."system_memory_id" = n."memory_id")
+            OR EXISTS (SELECT 1 FROM "memories" m WHERE m."id" = n."memory_id" AND m."class" = 'system' AND m."is_install_memory"));
     UPDATE "nodes" n SET
       "role" = 'prompt.boot.source',
+      "approval_hash" = CASE WHEN EXISTS (SELECT 1 FROM "agents" a WHERE a."system_memory_id" = n."memory_id")
+                               OR EXISTS (SELECT 1 FROM "memories" m WHERE m."id" = n."memory_id" AND m."class" = 'system' AND m."is_install_memory")
+                             THEN NULL ELSE n."approval_hash" END,
       "revision_content_hash" = CASE WHEN n."revision_content_hash" = hadron_node_revision_state_hash(n) THEN 'refresh' ELSE n."revision_content_hash" END
     WHERE n."role" = 'prompt.boot.compiled' AND n."node_type" = 'system';
     GET DIAGNOSTICS moved = ROW_COUNT; total := total + moved;
@@ -114,9 +152,11 @@ BEGIN
   WHERE n."role" = 'prompt.boot.source' AND n."node_type" = 'info';
   GET DIAGNOSTICS moved = ROW_COUNT; total := total + moved;
 
-  -- 3. The rule joins the family. In a placed memory the approval-entry triggers clear the approval hash of the
-  --    node and of its revisions as it enters; both are remembered first and put back after. The second write
-  --    cannot clear again: the node is already in the family, so it is no longer an entry.
+  -- 3. The rule joins the family, keeping the approval it had. Where the re-keyed approval-entry triggers are
+  --    already installed (post-push.sql: the dev database, the test template, CI), they clear the approval hash of
+  --    the node and of its revisions as it enters; on a production database the triggers still in place key on
+  --    `boot-prompt` and clear nothing. Either way both hashes are remembered first and put back after, so the result
+  --    is the same. The second write cannot clear again: the node is already in the family, so it is no longer an entry.
   SELECT coalesce(jsonb_object_agg(n."id", n."approval_hash"), '{}'::jsonb) INTO rule_approvals
     FROM "nodes" n WHERE n."role" IN ('boot-prompt-rule', 'boot-prompt.rule') AND n."approval_hash" IS NOT NULL;
   SELECT coalesce(jsonb_object_agg(r."id", r."approval_hash"), '{}'::jsonb) INTO rule_revision_approvals
@@ -170,6 +210,51 @@ BEGIN
         AND (n."role" IS NULL OR (n."node_type" = 'info' AND (n."role" = 'chatbot' OR n."role" LIKE 'chatbot.%'))))
     );
   GET DIAGNOSTICS moved = ROW_COUNT; total := total + moved;
+
+  -- 5. The role rulebooks follow the nodes (see the table above). One row at a time, in key order, so a second old key
+  --    that maps to a new key the first one took meets that row and only raises its level.
+  FOR rule_row IN
+    SELECT r."id", r."config_id" AS owner_id, r."role", r."writers"::text AS writers, r."enabled" FROM "node_role_rules" r
+     WHERE r."role" IN ('boot-prompt', 'boot-prompt-rule') OR r."role" LIKE 'boot-prompt.%' OR r."role" LIKE 'boot-prompt-rule.%'
+     ORDER BY r."config_id", r."role"
+  LOOP
+    new_key := CASE
+      WHEN rule_row."role" = 'boot-prompt' THEN 'prompt.boot'
+      WHEN rule_row."role" = 'boot-prompt-rule' THEN 'prompt.boot.rule'
+      WHEN rule_row."role" LIKE 'boot-prompt-rule.%' THEN 'prompt.boot.rule.' || substr(rule_row."role", 18)
+      ELSE 'prompt.boot.' || substr(rule_row."role", 13) END;
+    IF EXISTS (SELECT 1 FROM "node_role_rules" t WHERE t."config_id" = rule_row.owner_id AND t."role" = new_key) THEN
+      UPDATE "node_role_rules" t SET
+        "writers" = rule_row.writers::"NodeRoleWriters", "revision" = t."revision" + 1, "updated_at" = now()
+       WHERE t."config_id" = rule_row.owner_id AND t."role" = new_key AND rule_row."enabled"
+         AND (CASE rule_row.writers WHEN 'ADMIN' THEN 2 WHEN 'OWNER' THEN 1 ELSE 0 END)
+           > (CASE t."writers"::text WHEN 'ADMIN' THEN 2 WHEN 'OWNER' THEN 1 ELSE 0 END);
+    ELSE
+      UPDATE "node_role_rules" t SET "role" = new_key, "revision" = t."revision" + 1, "updated_at" = now()
+       WHERE t."id" = rule_row."id";
+    END IF;
+    total := total + 1;
+  END LOOP;
+  FOR rule_row IN
+    SELECT r."id", r."template_id" AS owner_id, r."role", r."writers"::text AS writers, r."enabled" FROM "memory_config_template_rules" r
+     WHERE r."role" IN ('boot-prompt', 'boot-prompt-rule') OR r."role" LIKE 'boot-prompt.%' OR r."role" LIKE 'boot-prompt-rule.%'
+     ORDER BY r."template_id", r."role"
+  LOOP
+    new_key := CASE
+      WHEN rule_row."role" = 'boot-prompt' THEN 'prompt.boot'
+      WHEN rule_row."role" = 'boot-prompt-rule' THEN 'prompt.boot.rule'
+      WHEN rule_row."role" LIKE 'boot-prompt-rule.%' THEN 'prompt.boot.rule.' || substr(rule_row."role", 18)
+      ELSE 'prompt.boot.' || substr(rule_row."role", 13) END;
+    IF EXISTS (SELECT 1 FROM "memory_config_template_rules" t WHERE t."template_id" = rule_row.owner_id AND t."role" = new_key) THEN
+      UPDATE "memory_config_template_rules" t SET "writers" = rule_row.writers::"NodeRoleWriters"
+       WHERE t."template_id" = rule_row.owner_id AND t."role" = new_key AND rule_row."enabled"
+         AND (CASE rule_row.writers WHEN 'ADMIN' THEN 2 WHEN 'OWNER' THEN 1 ELSE 0 END)
+           > (CASE t."writers"::text WHEN 'ADMIN' THEN 2 WHEN 'OWNER' THEN 1 ELSE 0 END);
+    ELSE
+      UPDATE "memory_config_template_rules" t SET "role" = new_key WHERE t."id" = rule_row."id";
+    END IF;
+    total := total + 1;
+  END LOOP;
 
   RAISE NOTICE '#5453 definition node roles: % row update(s)', total;
 END
