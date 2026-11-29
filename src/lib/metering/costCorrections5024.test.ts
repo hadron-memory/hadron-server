@@ -106,6 +106,27 @@ describe('#5024 the core, the sign and the owner', () => {
     for (const id of [uOrg, uPerson, uOwn]) expect(await unitCost(id)).toEqual({ c: '105000', price_row_id: W });
   });
 
+  it('pin 1c: the corrected charge uses the corrected row\'s own markup when it has one', async () => {
+    const u = await unit('org');
+    const C1 = await mkRow(...C1_RATES, { markupBasisPoints: 5000 });
+    await call(C1);
+    // 52_500 at 5000 bp = 78_750 owed against 131_250 charged: +52_500 back.
+    expect((await corr(u))[0].corrected_charge_micro_cents.toString()).toBe('78750');
+    expect((await adjustments()).map((a) => a.amount)).toEqual(['52500']);
+  });
+
+  it('pin 1d: a corrected row with no markup falls back to the unit\'s recorded markup, not the fleet default of today', async () => {
+    // The unit was charged at its row's 5000 bp; the env default (2500) says nothing about it.
+    const W2 = await mkRow(30_000_000n, 150_000_000n, { model: 'claude-5024-b', markupBasisPoints: 5000 });
+    const u = await unit('org', { model: 'claude-5024-b' });
+    expect((await pg.query('SELECT markup_basis_points FROM usage_events WHERE id = $1', [u])).rows[0].markup_basis_points).toBe(5000);
+    const C = await mkRow(...C1_RATES, { model: 'claude-5024-b' });
+    await call(C, {}, W2);
+    // 105_000 x 1.5 = 157_500 charged; 52_500 x 1.5 = 78_750 owed: +78_750 back (at 2500 bp it would be +91_875).
+    expect((await corr(u))[0].corrected_charge_micro_cents.toString()).toBe('78750');
+    expect((await adjustments()).map((a) => a.amount)).toEqual(['78750']);
+  });
+
   it('pin 2: a second identical call answers {0, 0} and writes nothing', async () => {
     await unit('org'); await unit('own');
     const C1 = await mkRow(...C1_RATES);

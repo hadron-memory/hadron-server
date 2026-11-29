@@ -2316,6 +2316,8 @@ model UsageEvent {
   billableUser User?         @relation("UsageEventBillableUser", fields: [billableUserId], references: [id], onDelete: SetNull)
   priceRow     AiModelPrice? @relation(fields: [priceRowId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   appRun       AppRun?       @relation(fields: [appRunId], references: [id], onDelete: SetNull)
+  /// #5024 (A15): the cost corrections of this unit; its own cost is never touched.
+  costCorrections UsageCostCorrection[]
 
   @@index([nodeLoc])
   @@index([type])
@@ -6464,10 +6466,57 @@ model AiModelPrice {
   deletedBy               String?   @map("deleted_by")
 
   usageEvents UsageEvent[]
+  /// #5024 (A15): the corrections that name this row as the corrected price.
+  costCorrections UsageCostCorrection[]
 
   @@unique([provider, model, tier, effectiveAt])
   @@index([provider, model, tier])
   @@map("ai_model_prices")
+}
+
+/// A cost correction: the record that a unit of usage priced from the wrong price row has a different cost. The unit's own
+/// `costMicroCents` is never touched; cost histories show the original and the correction side by side, and where the unit
+/// was charged, a ledger adjustment carries the difference and names the correction
+/// (hrn:node:hadronmemory.com:specs:cor:dmo:170:06).
+///
+/// Relationships: names one UsageEvent (`usageEventId`) and the AiModelPrice that corrects it (`priceRowId`); both relations
+/// restrict, so neither can be deleted while a correction names it.
+///
+/// Behaviour:
+/// - Written only by `correctUsageCosts` (platform admin, src/lib/metering/costCorrections.ts), in bounded batches under an
+///   advisory lock on the wrong price row.
+/// - A unit may be corrected again: the newest correction (the highest `seq`) stands, and each one adjusts the ledger
+///   against the one before it. The corrected row is always for the same provider, model and tier as the row it replaces.
+/// - `correctedChargeMicroCents` is what the unit's charge is after the correction: null when the unit was never charged (own
+///   key, or no debit on the ledger). The adjustment, when there is one, is a ledger entry of kind `adjustment` with source
+///   `('cost-correction', <this id>)`; this table does not hold it.
+/// - Rows are only ever added: a trigger refuses every UPDATE and DELETE (prisma/usage-cost-correction-invariants.sql),
+///   except that `createdBy` follows an account merge. `reason` is kept for good and must hold no personal data; it is capped
+///   at 500 characters by the mutation.
+///
+/// Rule: hrn:node:hadronmemory.com:specs:cor:dmo:170:06. Background: #5024 (billing A15), epic #5006.
+model UsageCostCorrection {
+  id                        String   @id
+  usageEventId              String   @map("usage_event_id")
+  /// The corrected price row.
+  priceRowId                String   @map("price_row_id")
+  correctedCostMicroCents   BigInt   @map("corrected_cost_micro_cents")
+  correctedChargeMicroCents BigInt?  @map("corrected_charge_micro_cents")
+  reason                    String
+  /// The order the rows were written in, taken from a sequence at the insert. The newest correction of a unit is the one with
+  /// the highest value, whichever transaction began first (`createdAt` is the transaction's start and cannot order them).
+  seq                       BigInt   @unique @default(autoincrement())
+  createdAt                 DateTime @default(now()) @map("created_at")
+  createdBy                 String?  @map("created_by")
+
+  usageEvent UsageEvent   @relation(fields: [usageEventId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  priceRow   AiModelPrice @relation(fields: [priceRowId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  /// The newest correction of a unit.
+  @@index([usageEventId, seq])
+  /// A call selects the units whose current row is the wrong one.
+  @@index([priceRowId])
+  @@map("usage_cost_corrections")
 }
 
 /// One entry in the ledger of AI credits of an organization or a person: an amount added or taken away. The balance of

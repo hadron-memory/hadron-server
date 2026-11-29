@@ -125,6 +125,8 @@ export const AUDIT_USER_COLUMNS: Readonly<Record<string, readonly string[]>> = {
   app_runs: ['created_by'],
   agent_schedules: ['created_by', 'updated_by', 'deleted_by'],
   ai_model_prices: ['created_by', 'updated_by', 'deleted_by'],
+  // #5024: a cost correction's author follows a merge (its trigger allows exactly that move along a user_merges row).
+  usage_cost_corrections: ['created_by'],
   credit_ledger_entries: ['created_by', 'updated_by', 'deleted_by'],
   agent_webhooks: ['created_by', 'updated_by', 'deleted_by'],
   // #1325 — the memory config tables.

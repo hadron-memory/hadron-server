@@ -97,6 +97,7 @@ describe('#5024 pin 13: the correction beside the cost', () => {
     const corrected = await recordLlmUsage(db, { ...BASE, userId: member, memoryId: mem.id, billableAccount: { organizationId: orgId }, keyOwnerType: 'HADRON_SERVER' });
     C1 = await mkRow(15_000_000n, 75_000_000n);
     await gql(CORRECT, adminCtx(), input());
+    clearPriceCache(); // the lookup caches the row in force for a minute
     // A unit recorded after the correction is priced from the newest row (C1) and has no correction.
     const clean = await recordLlmUsage(db, { ...BASE, userId: member, memoryId: mem.id, billableAccount: { organizationId: orgId }, keyOwnerType: 'HADRON_SERVER' });
     const q = `query($m: ID!) { usageEvents(memoryRef: $m) { id costMicroCents correctedCostMicroCents userId } }`;
