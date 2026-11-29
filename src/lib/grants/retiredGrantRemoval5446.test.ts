@@ -181,4 +181,47 @@ describe('#5446 4. the migration: bounded lock wait, HDPRF on a held lock, then 
       await b.end();
     }
   }, 120_000);
+
+  it('a deadlock with a reader of memories then apps is refused with HDPRF, drops nothing, and the reader completes (SECOND P2-1)', async () => {
+    // The four tables with their real foreign keys (as before #5404): dropping one removes its FK triggers on `apps` and
+    // `memories`, which takes ACCESS EXCLUSIVE on those PARENTS, not only on the dropped tables.
+    const a = await connect();
+    const b = await connect();
+    try {
+      await b.query(`CREATE TABLE app_automation_read_grant_events (id text PRIMARY KEY, app_id text REFERENCES apps(id) ON DELETE CASCADE)`);
+      await b.query(`CREATE TABLE app_automation_read_grants (id text PRIMARY KEY, app_id text REFERENCES apps(id) ON DELETE CASCADE, memory_id text REFERENCES memories(id) ON DELETE CASCADE)`);
+      await b.query(`CREATE TABLE app_memory_write_grant_events (id text PRIMARY KEY, app_id text REFERENCES apps(id) ON DELETE CASCADE)`);
+      await b.query(`CREATE TABLE app_memory_write_grants (id text PRIMARY KEY, app_id text REFERENCES apps(id) ON DELETE CASCADE, memory_id text REFERENCES memories(id) ON DELETE CASCADE)`);
+
+      // The serving reader: holds memories, and will ask for apps once the migration holds apps and waits for memories.
+      await a.query('BEGIN');
+      await a.query('SELECT 1 FROM memories LIMIT 0');
+      const migration = b.query(sql).then(() => null, (e: { code?: string }) => e);
+      // Wait until the migration is blocked on memories (it then holds apps).
+      for (let i = 0; i < 100; i++) {
+        const w = await a.query<{ n: number }>(
+          `SELECT count(*)::int AS n FROM pg_locks WHERE NOT granted AND relation = 'memories'::regclass AND pid = $1`, [b.processID]);
+        if (w.rows[0].n > 0) break;
+        await new Promise((r) => setTimeout(r, 50));
+      }
+      const held = await a.query<{ n: number }>(
+        `SELECT count(*)::int AS n FROM pg_locks WHERE granted AND mode = 'AccessExclusiveLock' AND relation = 'apps'::regclass AND pid = $1`, [b.processID]);
+      expect(held.rows[0].n).toBe(1); // CONTROL: the cycle is really set up
+      // The reader now asks for apps: a cycle. The migration waited first, so its deadlock check fires first (deadlock_timeout).
+      const reader = a.query('SELECT 1 FROM apps LIMIT 0');
+      const err = await migration;
+      expect(err).toMatchObject({ code: 'HDPRF' }); // never 40P01, which stops boot and crash-loops on P3009
+      await reader; // the serving reader completes
+      await a.query('COMMIT');
+      expect(await present(b)).toBe(4); // all or nothing: the refusal dropped no table
+
+      await b.query(sql); // free, it applies
+      expect(await present(b)).toBe(0);
+    } finally {
+      await a.query('ROLLBACK').catch(() => undefined);
+      for (const t of TABLES) await b.query(`DROP TABLE IF EXISTS ${t}`).catch(() => undefined);
+      await a.end();
+      await b.end();
+    }
+  }, 120_000);
 });
