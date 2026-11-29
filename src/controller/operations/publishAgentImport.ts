@@ -20,6 +20,9 @@ import type { PrismaClient, Prisma } from '../../generated/prisma/index.js';
 import { isLifecycleActive } from '@hadron-memory/access-control';
 import { withAuthorizedTx } from '../../api/graphql/schema/authorizedTx.js';
 import { requireAgentAccess, type Context } from '../../api/graphql/schema/resolvers.helpers.js';
+import { liveAppsWhereInstalled } from '../../lib/grants/agentInstallDeparture.js';
+import { writeInstallGrantRequests } from '../../lib/grants/installRequests.js';
+import { resolveAppInstallation } from '../../lib/appInstallations.js';
 
 export class SelfImportError extends Error {
   constructor() {
@@ -124,8 +127,12 @@ export async function publishAgentImport(
     //    collisions; surface those as PositionConflictError. Other unique
     //    violations (the composite PK on (parent, imported)) surface as a
     //    rethrown error so callers see the underlying issue.
+    // #4175: the Apps where the parent is installed gain a derived install of the imported agent. Judge which are NEW before the write.
+    const parentApps = await liveAppsWhereInstalled(tx, parentAgentId);
+    const newlyDerivedIn: string[] = [];
+    for (const appId of parentApps) if (!(await resolveAppInstallation(tx as never, appId, importedAgentId))) newlyDerivedIn.push(appId);
     try {
-      return await tx.agentImport.create({
+      const created = await tx.agentImport.create({
         data: {
           parentAgentId,
           importedAgentId,
@@ -136,6 +143,12 @@ export async function publishAgentImport(
           createdBy: actorId,
         },
       });
+      // #4175 (cor:acl:140:01): each App that now installs the imported agent by derivation gets its grant requests as pending grants.
+      // AgentImport! carries no report: a stated limit of #4175, follow-up #5525.
+      for (const appId of newlyDerivedIn) {
+        await writeInstallGrantRequests(tx, { appId, agentIds: [importedAgentId], triggeredByUserId: actorId ?? null });
+      }
+      return created;
     } catch (e: unknown) {
       if (
         typeof e === 'object' &&
