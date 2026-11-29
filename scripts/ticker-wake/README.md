@@ -287,7 +287,8 @@ entries go oldest first. Before an entry leaves the file, one JSON line (worker 
 wake text or detail) is appended to `needs-person-evicted.log`; that log is the only record that an earlier prompt may
 have executed, so it is append-only and no age trims it. A failed log write keeps the entry (the worker stays over the
 cap until the next retention) and the pass logs it with the error code; a crash between the two writes leaves a duplicate line, never a lost
-record. An entry already in the file (same worker, receiver, `at` and request id) is skipped and never overwritten.
+record. An entry already in the file (same worker, receiver, `at` and request id) is skipped and never overwritten; each skip is counted, the first skip of an entry logs one line, and the run ends with one
+line giving the total skipped and the number of entries (never a repeated line per pass).
 Eviction never acknowledges a wake or task, marks chat read, or certifies non-execution. A chat post to the worker's head
 is not built here.
 
