@@ -741,7 +741,8 @@ export const appMutations = {
           // #2553: the App's reserved project AT0, in the transaction that creates the App.
           await ensureProjectZero(tx, app.id, { userId: app.ownerUserId ?? ctx.userId ?? null });
           // #4175 (cor:acl:140:01): the new App's install turns the Agent's grant requests, and those of every import it derives
-          // (a new App has no earlier install, so all of them are new), into pending grants, in this transaction.
+          // (a new App has no earlier install, so all of them are new), into pending grants, in this transaction. App! carries no report:
+          // a stated limit of #4175, follow-up #5525.
           await writeInstallGrantRequests(tx, {
             appId: app.id, triggeredByUserId: ctx.userId ?? null,
             agentIds: [resolvedAgentId, ...(await tx.agentImport.findMany({ where: { parentAgentId: resolvedAgentId }, select: { importedAgentId: true }, orderBy: { position: 'asc' } })).map((i) => i.importedAgentId)],
@@ -903,7 +904,7 @@ export const appMutations = {
               });
               // #2553: the cascaded App's reserved project AT0, in the same transaction.
               await ensureProjectZero(tx, cascaded.id, { userId: ctx.userId ?? null });
-              // #4175: the cascaded dependency App is an install like any other.
+              // #4175: the cascaded dependency App is an install like any other (no report on App!: #5525).
               await writeInstallGrantRequests(tx, { appId: cascaded.id, agentIds: [imp.importedAgentId], triggeredByUserId: ctx.userId ?? null });
               return cascaded;
             },

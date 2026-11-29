@@ -3857,10 +3857,26 @@ export const typeDefs = `#graphql
     grantId: ID!
   }
 
-  """A request that got no grant, and why: NO_ACTION (free text), ACTION_NOT_REGISTERED, VALUES_INVALID, TERMS_INVALID, NOT_ALLOWED or REQUEST_UNREADABLE (it sits in an encrypted system memory). The request node stays as it was."""
+  """A request that got no grant, and why. The request node stays as it was."""
   type InstallGrantSkipped {
     requestNodeId: ID!
-    reason: String!
+    reason: InstallGrantSkipReason!
+  }
+
+  """#4175 (hrn:node:hadronmemory.com:specs:cor:acl:140:01): why an install wrote no grant for a request (Holger's rulings of 2026-11-22, item 5, and the builder's interim on unruled terms)."""
+  enum InstallGrantSkipReason {
+    "Free text: the request names no action."
+    NO_ACTION
+    "The action it names is not (or no longer) registered."
+    ACTION_NOT_REGISTERED
+    "Its values do not fit the action's declared parameters (blank values included, until who fills them is ruled)."
+    VALUES_INVALID
+    "Its other terms cannot be written as a grant: a blank reason, an unreadable time, a count below one, or a start not before the expiry."
+    TERMS_INVALID
+    "The grant writer refused it for another reason (for example a holder the action does not admit)."
+    NOT_ALLOWED
+    "It sits in an encrypted system memory, so its terms cannot be read."
+    REQUEST_UNREADABLE
   }
 
   """

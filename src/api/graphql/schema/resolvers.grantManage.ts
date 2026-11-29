@@ -53,7 +53,7 @@ const notFound = () => manageRefusal(new GrantManageRefusal('GRANT_NOT_FOUND'));
  * FOR SHARE before this judgement, so a null here means the read never happened (a gone worker row), and `null === null`
  * must never match a holder-less run-made row (Beatrix P2 on 99459f15; Antonio P3-2 — unreachable today, guarded anyway).
  */
-export function runMadeRequestOfRoleAgent(row: Pick<LockedGrant, 'requestedByRunId' | 'requestedByAgentId' | 'agentId'>, roleAgentId: string | null): boolean {
+export function ownRequestOfRoleAgent(row: Pick<LockedGrant, 'requestedByRunId' | 'requestedByAgentId' | 'agentId'>, roleAgentId: string | null): boolean {
   return roleAgentId !== null && row.agentId === roleAgentId && agentOwnRequest(row);
 }
 
@@ -212,9 +212,9 @@ export const grantManageMutations = {
             // plus its run column (ruling 0255 item 21: a bound session's call is the agent's). Both are the ROW's facts, and
             // the two arms are exclusive on a well-formed row (a run-made request records no worker), so the worker-id match
             // above is not loosened: a worker-made request still belongs to the worker that made it. The run-made arm fails
-            // closed on an unread role agent (runMadeRequestOfRoleAgent): null never matches null.
+            // closed on an unread role agent (ownRequestOfRoleAgent): null never matches null.
             const mine = reader
-              ? row.requestedByWorkerId === reader.workerId || runMadeRequestOfRoleAgent(row, roleAgentId)
+              ? row.requestedByWorkerId === reader.workerId || ownRequestOfRoleAgent(row, roleAgentId)
               : row.requestedByWorkerId === null && row.requestedByUserId === person;
             if (!mine) throw new GrantManageRefusal('GRANT_NOT_REQUESTER');
           };

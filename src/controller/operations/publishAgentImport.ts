@@ -144,6 +144,7 @@ export async function publishAgentImport(
         },
       });
       // #4175 (cor:acl:140:01): each App that now installs the imported agent by derivation gets its grant requests as pending grants.
+      // AgentImport! carries no report: a stated limit of #4175, follow-up #5525.
       for (const appId of newlyDerivedIn) {
         await writeInstallGrantRequests(tx, { appId, agentIds: [importedAgentId], triggeredByUserId: actorId ?? null });
       }

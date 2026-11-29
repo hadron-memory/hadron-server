@@ -20,7 +20,7 @@ import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
 import { USER_API_KEY_PREFIX, hashUserApiKey } from '../../../middleware/auth.js';
 import { upsertPlatformActions } from '../../../lib/grants/actions.js';
 import { DB_NOW, dropTestActions, insertGrant, insertGrantUnguarded, raw, seedReadableNodes, seedWorld, type World } from '../../../lib/grants/grantFixtures3668.js';
-import { grantManageMutations, runMadeRequestOfRoleAgent } from './resolvers.grantManage.js';
+import { grantManageMutations, ownRequestOfRoleAgent } from './resolvers.grantManage.js';
 import { closeServerIfStarted, createServerOnCleanDb } from '../../../test/startServerFixture.js';
 
 vi.mock('../../../integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
@@ -170,11 +170,11 @@ describe('worker-session withdrawal of a run-made grant (#4767)', () => {
     // The state is unreachable through the door (workers.agent_id is NOT NULL; the read runs under the worker row's FOR
     // SHARE before the judgement; a gone worker row is refused by the reader gate first), so the arm is pinned directly:
     // the first line is the mutant the guard exists to kill (drop `roleAgentId !== null` and it answers true).
-    expect(runMadeRequestOfRoleAgent({ requestedByRunId: 'r', agentId: null, requestedByAgentId: null }, null)).toBe(false);
-    expect(runMadeRequestOfRoleAgent({ requestedByRunId: 'r', agentId: 'a', requestedByAgentId: null }, null)).toBe(false);
-    expect(runMadeRequestOfRoleAgent({ requestedByRunId: null, agentId: 'a', requestedByAgentId: null }, 'a')).toBe(false);
-    expect(runMadeRequestOfRoleAgent({ requestedByRunId: null, agentId: null, requestedByAgentId: null }, 'a')).toBe(false);
-    expect(runMadeRequestOfRoleAgent({ requestedByRunId: 'r', agentId: 'a', requestedByAgentId: null }, 'a')).toBe(true);
+    expect(ownRequestOfRoleAgent({ requestedByRunId: 'r', agentId: null, requestedByAgentId: null }, null)).toBe(false);
+    expect(ownRequestOfRoleAgent({ requestedByRunId: 'r', agentId: 'a', requestedByAgentId: null }, null)).toBe(false);
+    expect(ownRequestOfRoleAgent({ requestedByRunId: null, agentId: 'a', requestedByAgentId: null }, 'a')).toBe(false);
+    expect(ownRequestOfRoleAgent({ requestedByRunId: null, agentId: null, requestedByAgentId: null }, 'a')).toBe(false);
+    expect(ownRequestOfRoleAgent({ requestedByRunId: 'r', agentId: 'a', requestedByAgentId: null }, 'a')).toBe(true);
   });
 });
 
@@ -213,8 +213,8 @@ describe('#4175 an install-written grant is the agent\'s own request', () => {
     const { agentOwnRequest } = await import('./resolvers.grantManage.js');
     expect(agentOwnRequest({ requestedByRunId: null, requestedByAgentId: w.agentId })).toBe(true);
     expect(agentOwnRequest({ requestedByRunId: null, requestedByAgentId: null })).toBe(false);
-    expect(runMadeRequestOfRoleAgent({ requestedByRunId: null, requestedByAgentId: w.agentId, agentId: w.agentId } as never, w.agentId)).toBe(true);
-    expect(runMadeRequestOfRoleAgent({ requestedByRunId: null, requestedByAgentId: w.agentId, agentId: w.agentId } as never, generateId())).toBe(false);
+    expect(ownRequestOfRoleAgent({ requestedByRunId: null, requestedByAgentId: w.agentId, agentId: w.agentId } as never, w.agentId)).toBe(true);
+    expect(ownRequestOfRoleAgent({ requestedByRunId: null, requestedByAgentId: w.agentId, agentId: w.agentId } as never, generateId())).toBe(false);
   });
 
   it('A5 (database): an agent requester has an agent holder and no other requester; its personless withdrawal is admitted, a person\'s is not', async () => {
@@ -222,6 +222,7 @@ describe('#4175 an install-written grant is the agent\'s own request', () => {
     await expect(agentPending({ requested_by_user_id: memberId })).rejects.toThrow(/chk_grants_agent_requester/);
     await expect(agentPending({ requested_by_worker_id: w.workerId })).rejects.toThrow(/chk_grants_agent_requester/);
     await expect(agentPending({ requested_by_run_id: generateId() })).rejects.toThrow(/chk_grants_agent_requester/);
+    await expect(agentPending({ requested_by_agent_id: '' })).rejects.toThrow(/chk_grants_agent_requester/); // P3-3: never an empty id
     const personless = (id: string) => db.$executeRaw`UPDATE grants g SET revoked_at = t.at, withdrawn_at = t.at
       FROM (SELECT (clock_timestamp() AT TIME ZONE 'UTC') AS at) t WHERE g.id = ${id}`;
     const agentRow = await agentPending();

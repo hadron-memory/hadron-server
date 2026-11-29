@@ -314,3 +314,128 @@ describe('#4175 the licence doors and App reinstall (Byron)', () => {
     expect(rows.map((r) => r.id)).toEqual([written.grantId]);
   });
 });
+
+describe('#4175 a request\'s terms: written as asked, or skipped without aborting the install (Belinda BLIND P2-1, P2-2)', () => {
+  const later = (h: number) => new Date(Date.now() + h * 3_600_000).toISOString();
+
+  it('(19) startsAt, expiresAt and maxUses propagate from the request into the pending grant', async () => {
+    const a = await agent('terms');
+    const entry = await node(a.mem, 'processes:daily');
+    const [s, e] = [later(1), later(48)];
+    await request(a, 'daily', entry, { properties: { action: 'schedule.create', values: { entryNode: entry }, startsAt: s, expiresAt: e, maxUses: 3 } });
+    const res = await install(a);
+    expect(res.grantRequests.written).toHaveLength(1);
+    const g = await db.grant.findUniqueOrThrow({ where: { id: res.grantRequests.written[0].grantId } });
+    expect([g.startsAt?.toISOString(), g.expiresAt?.toISOString(), g.maxUses]).toEqual([s, e, 3]);
+  });
+
+  it('(20) bad terms are skipped TERMS_INVALID one by one; a valid sibling is still written and the install succeeds', async () => {
+    const a = await agent('badterms');
+    const entry = await node(a.mem, 'processes:daily');
+    const with_ = (loc: string, extra: Record<string, unknown>) =>
+      request(a, loc, entry, { properties: { action: 'schedule.create', values: { entryNode: entry }, ...extra } });
+    const bad = await Promise.all([
+      with_('zero', { maxUses: 0 }), with_('neg', { maxUses: -1 }), with_('frac', { maxUses: 2.5 }),
+      with_('inverted', { startsAt: later(48), expiresAt: later(1) }), with_('equal', { startsAt: later(5), expiresAt: later(5) }),
+      with_('baddate', { expiresAt: 'not a date' }),
+    ]);
+    // The valid one names another entry node, so it is not a twin of anything above.
+    const okEntry = await node(a.mem, 'processes:ok');
+    const ok = await request(a, 'ok', okEntry);
+    const res = await install(a);
+    expect(res.grantRequests.written.map((w: { requestNodeId: string }) => w.requestNodeId)).toEqual([ok]);
+    expect(new Set(res.grantRequests.skipped.map((s: { requestNodeId: string; reason: string }) => `${s.requestNodeId}:${s.reason}`)))
+      .toEqual(new Set(bad.map((id) => `${id}:TERMS_INVALID`)));
+    expect(await db.appAgent.count({ where: { appId, agentId: a.id } })).toBe(1);
+  });
+
+  it('(21) createApp with an agent carrying a bad request still creates the App, and reports nothing it could not write', async () => {
+    const a = await agent('appbad');
+    const entry = await node(a.mem, 'processes:daily');
+    await request(a, 'daily', entry, { properties: { action: 'schedule.create', values: { entryNode: entry }, maxUses: 0 } });
+    const app = await M.createApp(null, { orgRef: orgId, agentRef: a.id, name: 'Still made' }, ctxOf(admin));
+    expect(app.id).toBeTruthy();
+    expect(await db.grant.count({ where: { appId: app.id } })).toBe(0);
+  });
+});
+
+describe('#4175 the backstop: a grants shape CHECK the writer did not pre-judge skips only that request', () => {
+  it('(22) a row a chk_grants_shape* constraint refuses is rolled back to its savepoint and reported TERMS_INVALID; its sibling is written', async () => {
+    const a = await agent('poison');
+    const entry = await node(a.mem, 'processes:daily');
+    const okEntry = await node(a.mem, 'processes:ok');
+    const poison = await request(a, 'p', entry, { content: 'poison' });
+    const ok = await request(a, 'q', okEntry);
+    await db.appAgent.create({ data: { appId, agentId: a.id } });
+    const { writeInstallGrantRequests } = await import('./installRequests.js');
+    const marker = new Error('roll back the test-only constraint');
+    let report: any;
+    await expect(db.$transaction(async (tx) => {
+      // A constraint only the database knows: the writer cannot pre-judge it, so only the backstop can keep the install alive.
+      await tx.$executeRawUnsafe(`ALTER TABLE grants ADD CONSTRAINT chk_grants_shape_t4175 CHECK (reason <> 'poison')`);
+      report = await writeInstallGrantRequests(tx, { appId, agentIds: [a.id], triggeredByUserId: admin });
+      throw marker;
+    })).rejects.toBe(marker);
+    expect(report.skipped).toEqual([{ requestNodeId: poison, reason: 'TERMS_INVALID' }]);
+    expect(report.written.map((w: { requestNodeId: string }) => w.requestNodeId)).toEqual([ok]);
+  });
+});
+
+describe('#4175 Rook §10 P3 pins', () => {
+  it('(23) P3-1: a node-ref naming a node outside the agent\'s chain is VALUES_INVALID and writes nothing (no existence check through the report)', async () => {
+    const a = await agent('chainonly');
+    const stranger = await agent('stranger');
+    const foreignNode = await node(stranger.mem, 'processes:theirs');
+    const req = await request(a, 'daily', foreignNode);
+    const res = await install(a);
+    expect(res.grantRequests).toEqual({ written: [], alreadyPending: [], skipped: [{ requestNodeId: req, reason: 'VALUES_INVALID' }] });
+    expect(await grantsOf(a.id)).toEqual([]);
+  });
+
+  it('(24) P3-2: publishAgentImport onto a parent in an App that already installs the imported agent (with an ACTIVE grant) writes no pending twin', async () => {
+    const parent = await agent('parent');
+    const imported = await agent('imported');
+    const entry = await node(imported.mem, 'processes:i');
+    await request(imported, 'i', entry);
+    await db.appAgent.create({ data: { appId, agentId: parent.id } });
+    await db.appAgent.create({ data: { appId, agentId: imported.id } });
+    const active = generateId();
+    await db.$transaction(async (tx) => {
+      await tx.$executeRawUnsafe('ALTER TABLE grants DISABLE TRIGGER grants_guard');
+      await tx.$executeRaw`INSERT INTO grants (id, app_id, agent_id, action, action_values, reason, activated_at, created_at, updated_at)
+        VALUES (${active}, ${appId}, ${imported.id}, 'schedule.create', ${JSON.stringify({ entryNode: entry })}::jsonb, 'signed',
+                (clock_timestamp() AT TIME ZONE 'UTC'), (clock_timestamp() AT TIME ZONE 'UTC'), (clock_timestamp() AT TIME ZONE 'UTC'))`;
+      await tx.$executeRawUnsafe('ALTER TABLE grants ENABLE TRIGGER grants_guard');
+    });
+    const { publishAgentImport } = await import('../../controller/operations/publishAgentImport.js');
+    await publishAgentImport(db, { parentAgentId: parent.id, importedAgentId: imported.id, position: 0, actorId: admin } as never);
+    expect((await grantsOf(imported.id)).map((g) => g.id)).toEqual([active]);
+  });
+
+  it('(25) P3-2: a licence door leaves an App that already installs the agent (by row) alone: nothing new is written there', async () => {
+    const sfx = generateId().slice(-6);
+    const other = await db.organization.create({ data: { id: generateId(), name: 'p', urn: `p4175b-${sfx}.example` } });
+    const mk = async (slug: string) => {
+      const mem = await db.memory.create({ data: { id: generateId(), class: 'system', organizationId: other.id, name: slug, urn: `${other.urn}:${slug}-system` } });
+      const ag = await db.agent.create({ data: { id: generateId(), organizationId: other.id, name: slug, urn: `${other.urn}:${slug}`, visibility: 'PUBLIC', systemMemoryId: mem.id } });
+      return { id: ag.id, mem: mem.id };
+    };
+    const parent = await mk('parent'); const child = await mk('child');
+    await createDbAgentOrgGrant(db, other.id, child.id);
+    await createDbAgentImport(db, parent.id, child.id);
+    await createDbAgentOrgGrant(db, orgId, parent.id);
+    await db.appAgent.create({ data: { appId, agentId: parent.id } });
+    const entry = await node(child.mem, 'processes:daily');
+    await request(child, 'daily', entry);
+    // The child is already installed here by its own row (licensed in the same transaction, before the act).
+    const { withLicenceInstallGrantRequests } = await import('./installRequests.js');
+    const report = await db.$transaction(async (tx) => {
+      await tx.appAgent.create({ data: { appId, agentId: child.id } });
+      await tx.$executeRaw`INSERT INTO agent_org_grants (org_id, agent_id, activated_at, created_at) VALUES (${orgId}, ${child.id}, now(), now())`;
+      // Already installed BEFORE the act: the act (a no-op licence write here) installs nothing new.
+      return withLicenceInstallGrantRequests(tx, { orgId, agentId: child.id, triggeredByUserId: admin }, async () => {});
+    });
+    expect(report).toEqual({ written: [], alreadyPending: [], skipped: [] });
+    expect(await grantsOf(child.id)).toEqual([]);
+  });
+});

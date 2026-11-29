@@ -79,7 +79,7 @@ ALTER TABLE grants ADD CONSTRAINT chk_grants_shape CHECK (
 -- worker, session or run is its requester as well; the installing person is the actor of its CREATE event, never the requester.
 ALTER TABLE grants DROP CONSTRAINT IF EXISTS chk_grants_agent_requester;
 ALTER TABLE grants ADD CONSTRAINT chk_grants_agent_requester CHECK (
-  requested_by_agent_id IS NULL OR (agent_id IS NOT NULL AND requested_by_user_id IS NULL AND requested_by_worker_id IS NULL
+  requested_by_agent_id IS NULL OR (requested_by_agent_id <> '' AND agent_id IS NOT NULL AND requested_by_user_id IS NULL AND requested_by_worker_id IS NULL
                                     AND requested_by_session_id IS NULL AND requested_by_run_id IS NULL)
 );
 -- True when `old_id` was merged into `new_id` (a recorded merge), the only proof a person link may move on.

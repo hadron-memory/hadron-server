@@ -14,7 +14,8 @@
  * ONLY A NEW INSTALLATION WRITES. Each door passes only the agents its act newly installs (judged before its write): an agent that was
  * installed already (by row or by derivation) writes nothing, so an active grant never gets a pending twin from a re-install.
  *
- * DUPLICATES (Q4). At most one PENDING grant per (App, holder, action, values): a request that finds one writes nothing and is reported
+ * DUPLICATES (Q4). On the install path (the one this module writes; Belinda P3-4: the person, worker and run doors don't apply it yet),
+ * at most one PENDING grant per (App, holder, action, values): a request that finds one writes nothing and is reported
  * as already pending. An active, ended or withdrawn grant is not a duplicate, so a reinstall writes new pending grants and revives none.
  *
  * NO VALID ACTION (Q5). A free-text request (no action), an action no longer registered, values the action does not accept, or a
@@ -30,6 +31,14 @@ import { resolveAppInstallation } from '../appInstallations.js';
 import { createPendingGrant, GrantCreateRefusal } from './create.js';
 
 export const GRANT_REQUEST_OBJECT_TYPE = 'grant-request';
+
+/** A grants shape CHECK refusing a row (SQLSTATE 23514 naming chk_grants_*), as Prisma reports a statement's error. */
+function isGrantShapeRefusal(e: unknown): boolean {
+  if (!(e instanceof Prisma.PrismaClientKnownRequestError)) return false;
+  const meta = e.meta as { code?: unknown; message?: unknown } | undefined;
+  const text = `${typeof meta?.message === 'string' ? meta.message : ''} ${e.message}`;
+  return (meta?.code === '23514' || /23514|check constraint/i.test(e.message)) && /chk_grants_(shape|agent_requester)/.test(text);
+}
 const MAX_CHAIN = 32;
 
 export type SkippedReason = 'NO_ACTION' | 'ACTION_NOT_REGISTERED' | 'VALUES_INVALID' | 'TERMS_INVALID' | 'NOT_ALLOWED' | 'REQUEST_UNREADABLE';
@@ -111,6 +120,8 @@ export async function writeInstallGrantRequests(
       const startsAt = asDate(p.startsAt); const expiresAt = asDate(p.expiresAt);
       const maxUses = p.maxUses === undefined || p.maxUses === null ? null : p.maxUses;
       const reason = (n.content ?? '').trim();
+      // A count below one and a start not before the expiry are refused typed by the writer itself (grantTermsBytes BAD_COUNT,
+      // create.ts's expiry check: GRANT_TERMS_INVALID), so they skip this request only; pins (19)-(21) (Belinda BLIND P2-1/P2-2).
       if (startsAt === 'bad' || expiresAt === 'bad' || reason === '' || (maxUses !== null && !Number.isSafeInteger(maxUses))) { skip('TERMS_INVALID'); continue; }
       if (!p.values || typeof p.values !== 'object' || Array.isArray(p.values)) { skip('VALUES_INVALID'); continue; }
 
@@ -123,7 +134,12 @@ export async function writeInstallGrantRequests(
           ORDER BY id LIMIT 1`;
       if (pending[0]) { report.alreadyPending.push({ requestNodeId: n.id, grantId: pending[0].id }); continue; }
 
-      const requestMemories = new Set(memoryIds);
+      // A request names nodes the agent's own chain holds: its readable system memories, never another tenant's, and never an
+      // encrypted one, whose requests are unreadable too (Belinda P3-7).
+      const requestMemories = new Set(memoryIds.filter((m) => !encrypted.has(m)));
+      // Backstop: a row refused by a grants shape CHECK (chk_grants_shape, chk_grants_agent_requester) that slipped past the checks
+      // above rolls back only this request, to the savepoint, and is reported; any other error still aborts the install.
+      await tx.$executeRawUnsafe('SAVEPOINT install_grant_request');
       try {
         const grantId = await createPendingGrant(tx, {
           appId: args.appId,
@@ -134,9 +150,14 @@ export async function writeInstallGrantRequests(
           // A request names nodes the agent's own chain holds: its system memories, never another tenant's.
           canReadMemory: async (memoryId) => requestMemories.has(memoryId),
         });
+        // actor_user_id holds a person only: an install no person triggered (an App or client credential) records no actor (Belinda P3-10).
         await tx.grantEvent.create({ data: { grantId, appId: args.appId, action: 'CREATE', actorUserId: args.triggeredByUserId } });
+        await tx.$executeRawUnsafe('RELEASE SAVEPOINT install_grant_request');
         report.written.push({ requestNodeId: n.id, grantId });
       } catch (e) {
+        await tx.$executeRawUnsafe('ROLLBACK TO SAVEPOINT install_grant_request');
+        await tx.$executeRawUnsafe('RELEASE SAVEPOINT install_grant_request');
+        if (isGrantShapeRefusal(e)) { skip('TERMS_INVALID'); continue; }
         if (!(e instanceof GrantCreateRefusal)) throw e;
         skip(e.code === 'GRANT_VALUES_INVALID' ? 'VALUES_INVALID' : e.code === 'GRANT_TERMS_INVALID' ? 'TERMS_INVALID'
           : e.code === 'GRANT_ACTION_UNKNOWN' ? 'ACTION_NOT_REGISTERED' : 'NOT_ALLOWED');
