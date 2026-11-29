@@ -83,9 +83,14 @@ async function setInstalled(ctx: Context, ref: string, install: boolean): Promis
           if (holder) throw urnInUse(current.id, current.urn);
           await tx.app.update({ where: { id: current.id }, data: { uninstalledAt: null, updatedBy: ctx.userId ?? null } });
           // #5547 (cor:acl:140:01): the import edges published while the App was uninstalled become installed by this clear, so their
-          // agents are owed their grant requests. An edge older than the uninstall was installed before it: its pair is not new.
+          // agents are owed their grant requests. A DERIVED installation carries the EARLIEST of its edges' times (the parent's too), so an
+          // agent that was derived before the uninstall keeps that time however many edges it gained since, and is not new. Stated
+          // limit: "before" is the uninstall's application-clock stamp against the edge row's database time (transaction start), so an
+          // edge whose transaction began before the uninstall and committed after it reads as older and is not written for (an owed
+          // request left unwritten, never a twin); no marker of the uninstall's own membership exists to judge it any other way.
+          const since = current.uninstalledAt;
           const owed = (await listUnfilteredAppInstallations(tx as never, current.id))
-            .filter((i) => i.installationKind === 'DERIVED' && i.createdAt > current.uninstalledAt!)
+            .filter((i) => i.installationKind === 'DERIVED' && i.createdAt > since)
             .map((i) => i.agentId);
           if (owed.length > 0) await writeInstallGrantRequests(tx, { appId: current.id, agentIds: owed, triggeredByUserId: ctx.userId ?? null });
           return;
