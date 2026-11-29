@@ -135,11 +135,11 @@ describe('#5446 3. the four tables, their functions and their Prisma delegates a
 describe('#5446 4. the migration: bounded lock wait, HDPRF on a held lock, then applies', () => {
   const sql = readFileSync(MIGRATION, 'utf8');
   const connect = async () => { const c = new PgClient({ connectionString: process.env.DATABASE_URL }); await c.connect(); return c; };
-  /** The four tables as they stood before this migration (empty since #5404), with two of their functions. */
+  /** The four tables as they stood before this migration (empty since #5404), with their four functions. */
   const recreate = async (c: PgClient) => {
     for (const t of TABLES) await c.query(`CREATE TABLE ${t} (id text PRIMARY KEY)`);
-    await c.query(`CREATE FUNCTION hadron_guard_app_memory_write_grant() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN OLD; END $$`);
-    await c.query(`CREATE FUNCTION hadron_guard_app_automation_read_grant() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN OLD; END $$`);
+    // All four functions, so the absence check below observes every DROP FUNCTION (LOCAL F2: with two, dropping an append-only one went unpinned).
+    for (const f of FUNCTIONS) await c.query(`CREATE FUNCTION ${f}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN OLD; END $$`);
   };
   const present = async (c: PgClient) => (await c.query<{ n: number }>(
     `SELECT count(*)::int AS n FROM unnest($1::text[]) t WHERE to_regclass('public.' || t) IS NOT NULL`, [TABLES])).rows[0].n;
