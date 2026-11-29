@@ -1427,8 +1427,8 @@ model Node {
   /// Colon-delimited path within the memory (e.g. "auth:tokens").
   loc                 String
   isLink              Boolean             @default(false) @map("is_link")
-  /// #1450 — a RESERVED spec citation with no spec written yet (a placeholder
-  /// in a draft corpus; see src/lib/specCorpus.ts). Set only by the server's
+  /// #1450 — a placeholder: a reserved spec citation with no spec written yet
+  /// (hrn:node:hadronmemory.com:specs:cor:dmo:120:06; see src/lib/specCorpus.ts). Set only by the server's
   /// `reserveSpecCitation`, never by a client write, and never inferred from an
   /// empty body. Writing real content clears it; the node keeps its citation.
   /// Minting refuses while any remain, so a minted corpus has none.
@@ -2141,6 +2141,13 @@ model Session {
   outcomeMeta       Json?             @map("outcome_meta")
   startedAt         DateTime          @default(now()) @map("started_at")
   endedAt           DateTime?         @map("ended_at")
+  /// #5532 item 2 — the checkpoint node a context reset wrote for THIS session's worker to read, handed over once.
+  /// Set by registerSessionCheckpoint (or by the host's recovery registration), cleared by the same guarded update that
+  /// takeSessionCheckpoint answers from; a later reset with no note registers null, so an earlier one is never handed
+  /// over. A bare node id, never a relation: the node stays whatever its own lifecycle makes it.
+  pendingCheckpointNodeId String?     @map("pending_checkpoint_node_id")
+  /// #5532: when a checkpoint was last handed over (for troubleshooting; the node itself is never touched).
+  checkpointTakenAt DateTime?         @map("checkpoint_taken_at")
   /// First end wins. NULL on legacy ended rows is exposed as unknown, never backfilled.
   endReason         SessionEndReason? @map("end_reason")
   /// #3818 V25: immediate successor stamped by the same bind transaction; disclosure is independently gated on read.

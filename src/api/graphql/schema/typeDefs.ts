@@ -2527,7 +2527,7 @@ export const typeDefs = `#graphql
   type NodeApproval {
     "The approved revision number (Node.revision at approval time)."
     revision: Int!
-    "The approving user's public identifiers; null when the approver was not a user (see approvedByInfo)."
+    "The approving user's public identifiers. Null when the approver was not a user (see approvedByInfo), and null when the node is in an encrypted memory, where the approval record is not returned (hrn:node:hadronmemory.com:specs:cor:dmo:120:00, hrn:node:hadronmemory.com:specs:cor:dmo:120:10)."
     approvedBy: NodeRevisionEditor
     "The approving principal when no user is known, e.g. app:<id>."
     approvedByInfo: String
@@ -3473,7 +3473,7 @@ export const typeDefs = `#graphql
     Empty for legacy rows.
     """
     changes: [String!]!
-    "User id recorded by per-node approval for this revision; null when no user approval was recorded."
+    "User id recorded by per-node approval for this revision. Null when no user approval was recorded, and null when the node is in an encrypted memory, where the approval record is not returned (hrn:node:hadronmemory.com:specs:cor:dmo:120:00, hrn:node:hadronmemory.com:specs:cor:dmo:120:10)."
     approvedBy: String
     "approvedBy resolved to public identifiers (handle + URN), like editedByUser."
     approvedByUser: NodeRevisionEditor
@@ -11152,6 +11152,14 @@ export const typeDefs = `#graphql
     """
     sessionsPage(type: String, repo: String, customerId: String, workerRef: String, limit: Int, offset: Int): SessionPage!
     session(id: ID!): Session
+    """
+    #5532 (hrn:node:hadronmemory.com:specs:cor:agt:040:10, "what would be served") - the boot prompt a bind of your
+    own worker would be served now: the same resolver and the same typed refusals, never a fallback, and it records
+    NOTHING (not a served-prompt record). Only for your own open worker session, for its own worker: another worker's
+    session, an unknown one and an unbound caller answer as an absent session, an ended one SESSION_ENDED, a session with
+    no worker SESSION_NOT_WORKER_BOUND.
+    """
+    sessionBootPrompt(sessionId: ID!): BootPromptServeOutcome!
 
     """
     The uniform single-user read (#473). 'ref' accepts a primary key or a
@@ -14640,6 +14648,19 @@ export const typeDefs = `#graphql
     impersonation caller receives the same absent-session answer.
     """
     createResumeClaim(sessionId: ID!): ResumeClaimReceipt!
+    """
+    #5532 (hrn:node:hadronmemory.com:specs:cor:agt:050:27 part 3) - say which checkpoint node the reset you are about to
+    take wrote for you to read, or, with a null checkpointNodeId, that this reset wrote none (an earlier one that was never
+    taken is cleared: only the most recent reset counts). The node must be a live node in your worker's own working memory.
+    Only your own open worker session; refusals as sessionBootPrompt. The node is never changed or deleted.
+    """
+    registerSessionCheckpoint(sessionId: ID!, checkpointNodeId: ID): Boolean!
+    """
+    #5532 - take the registered checkpoint once: returns its node URN and clears the registration in the same guarded
+    update, so a second take (or two at once) returns null for all but one. Null too when nothing is registered. Only your
+    own open worker session; the host key's contextReset read never takes anything.
+    """
+    takeSessionCheckpoint(sessionId: ID!): String
     """
     #1956 (hrn:node:hadronmemory.com:specs:cor:agt:020:03) — recover your worker binding after a context reset,
     with one call and no arguments. One unused resume claim of yours binds it
