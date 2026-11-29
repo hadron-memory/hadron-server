@@ -23,6 +23,32 @@ async function ownOpenWorkerSession(ctx: Context, sessionId: string) {
   return { own, worker };
 }
 
+type Db = Pick<Context['db'], '$queryRaw' | 'session'>;
+
+/** The guarded write of register: only while the session is open. Returns whether a row changed. */
+export async function writeSessionCheckpointRegistration(db: Db, sessionId: string, checkpointNodeId: string | null): Promise<boolean> {
+  const n = await db.session.updateMany({ where: { id: sessionId, endedAt: null }, data: { pendingCheckpointNodeId: checkpointNodeId } });
+  return n.count > 0;
+}
+
+/**
+ * The guarded take: one statement both reads the pending id and clears it. The row lock the SELECT takes (FOR UPDATE)
+ * serializes two takers, and the predicate is re-judged after the wait, so the second finds nothing pending. Only while
+ * the session is open. Returns the node id taken, or null.
+ */
+export async function takePendingSessionCheckpoint(db: Db, sessionId: string): Promise<string | null> {
+  const rows = await db.$queryRaw<Array<{ taken: string }>>`
+    WITH pending AS (
+      SELECT id, pending_checkpoint_node_id AS taken FROM sessions
+      WHERE id = ${sessionId} AND ended_at IS NULL AND pending_checkpoint_node_id IS NOT NULL
+      FOR UPDATE
+    )
+    UPDATE sessions s SET pending_checkpoint_node_id = NULL, checkpoint_taken_at = CURRENT_TIMESTAMP
+    FROM pending WHERE s.id = pending.id
+    RETURNING pending.taken AS taken`;
+  return rows[0]?.taken ?? null;
+}
+
 export const sessionRecoveryQueries = {
   /** 1a: the same resolver and refusals a bind uses, through the one seam; writes nothing. */
   sessionBootPrompt: async (_: unknown, { sessionId }: { sessionId: string }, ctx: Context) => {
@@ -50,11 +76,7 @@ export const sessionRecoveryMutations = {
         throw new GraphQLError("The checkpoint is a live node in the worker's own working memory.", { extensions: { code: 'BAD_USER_INPUT' } });
       }
     }
-    const n = await ctx.db.session.updateMany({
-      where: { id: sessionId, endedAt: null },
-      data: { pendingCheckpointNodeId: checkpointNodeId ?? null },
-    });
-    if (n.count === 0) throw sessionEndedForClaim(sessionId);
+    if (!(await writeSessionCheckpointRegistration(ctx.db, sessionId, checkpointNodeId ?? null))) throw sessionEndedForClaim(sessionId);
     return true;
   },
 
@@ -63,19 +85,14 @@ export const sessionRecoveryMutations = {
    * UPDATE takes serializes two takers: the second finds nothing pending). The node is only named, never read or changed.
    */
   takeSessionCheckpoint: async (_: unknown, { sessionId }: { sessionId: string }, ctx: Context): Promise<string | null> => {
-    await ownOpenWorkerSession(ctx, sessionId);
-    const rows = await ctx.db.$queryRaw<Array<{ taken: string }>>`
-      WITH pending AS (
-        SELECT id, pending_checkpoint_node_id AS taken FROM sessions
-        WHERE id = ${sessionId} AND ended_at IS NULL AND pending_checkpoint_node_id IS NOT NULL
-        FOR UPDATE
-      )
-      UPDATE sessions s SET pending_checkpoint_node_id = NULL, checkpoint_taken_at = CURRENT_TIMESTAMP
-      FROM pending WHERE s.id = pending.id
-      RETURNING pending.taken AS taken`;
-    const taken = rows[0]?.taken;
+    const { worker } = await ownOpenWorkerSession(ctx, sessionId);
+    const taken = await takePendingSessionCheckpoint(ctx.db, sessionId);
     if (!taken) return null;
-    const node = await ctx.db.node.findFirst({ where: { id: taken, deletedAt: null }, select: { loc: true, memory: { select: { urn: true } } } });
+    // Re-pinned at the take: a node that has since moved out of the worker's own working memory is not named.
+    const node = await ctx.db.node.findFirst({
+      where: { id: taken, deletedAt: null, memoryId: worker.memoryId ?? '' },
+      select: { loc: true, memory: { select: { urn: true } } },
+    });
     return node ? emitNodeUrnV2(node.memory.urn, node.loc) : null;
   },
 };

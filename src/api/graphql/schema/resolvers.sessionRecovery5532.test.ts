@@ -13,6 +13,8 @@ import { cleanDb } from '../../../test/helpers.js';
 import { serveEveryAgent } from '../../../test/servedBootPrompt.js';
 import { generateId } from '../../../lib/id.js';
 import { resolvers, type Context } from './resolvers.js';
+import { takePendingSessionCheckpoint, writeSessionCheckpointRegistration } from './resolvers.sessionRecovery5532.js';
+import { waitForLockWaitersBlockedBy } from '../../../test/lockWait.js';
 
 vi.mock('../../../integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../../../integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));
@@ -126,6 +128,51 @@ describe('2: register and take', () => {
     await register(holder, sess, n.id);
     const got = await Promise.all(Array.from({ length: 6 }, () => take(holder, sess)));
     expect(got.filter((x) => x !== null)).toHaveLength(1);
+  });
+
+  it('a take that overlaps another take, observed: the first holds the row, the second waits and then finds nothing pending (#5532 sec P3-1)', async () => {
+    const n = await note('checkpoints:overlap');
+    await register(holder, sess, n.id);
+    let release!: () => void;
+    const held = new Promise<void>((r) => { release = r; });
+    let firstTaken: string | null = null;
+    let firstPid = 0;
+    let firstHas!: () => void;
+    const firstHasIt = new Promise<void>((r) => { firstHas = r; });
+    const first = db.$transaction(async (tx) => {
+      const [{ pid }] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid()::int AS pid`;
+      firstPid = pid;
+      firstTaken = await takePendingSessionCheckpoint(tx, sess);
+      firstHas();
+      await held; // commit only once the second taker is OBSERVED blocked behind this transaction
+    }, { timeout: 20_000 });
+    await firstHasIt;
+    const second = takePendingSessionCheckpoint(db, sess);
+    await waitForLockWaitersBlockedBy(db, firstPid);
+    release();
+    await first;
+    expect(firstTaken).toBe(n.id);
+    expect(await second).toBeNull();
+  }, 60_000);
+
+  it('a node that moved out of the worker\'s own working memory is not named at the take, and the take is still spent', async () => {
+    const n = await note('checkpoints:moved');
+    await register(holder, sess, n.id);
+    const beaMemory = (await db.worker.findUniqueOrThrow({ where: { id: bea } })).memoryId!;
+    await db.node.update({ where: { id: n.id }, data: { memoryId: beaMemory } });
+    expect(await take(holder, sess)).toBeNull();
+    expect((await db.session.findUniqueOrThrow({ where: { id: sess } })).pendingCheckpointNodeId).toBeNull();
+  });
+
+  it('the guarded writes are live-only: on an ended session register changes nothing and take returns nothing (#5532 sec P3-3)', async () => {
+    const n = await note('checkpoints:ended');
+    await register(holder, sess, n.id);
+    await M.endSession({}, { id: sess }, ctx(holder));
+    expect(await writeSessionCheckpointRegistration(db, sess, null)).toBe(false);
+    expect(await takePendingSessionCheckpoint(db, sess)).toBeNull();
+    const row = await db.session.findUniqueOrThrow({ where: { id: sess } });
+    expect(row.pendingCheckpointNodeId).toBe(n.id);
+    expect(row.checkpointTakenAt).toBeNull();
   });
 
   it('a later reset that wrote no note (register null) clears an untaken earlier one: only the most recent reset counts', async () => {
