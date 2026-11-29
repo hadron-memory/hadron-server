@@ -124,12 +124,12 @@ function assertionBody(ceremonyId: string, key: SoftPasskey, a: ReturnType<SoftP
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 interface Proved { cookie: string; status: number; json: any; text: string }
-async function prove(id: string, who: { key: SoftPasskey }, opts: { cookie?: string; counter?: number } = {}): Promise<Proved> {
+async function prove(id: string, who: { id: string; key: SoftPasskey }, opts: { cookie?: string } = {}): Promise<Proved> {
   const c = await post(id, 'proof/challenge', {}, opts.cookie);
   expect(c.status).toBe(200);
   const preCookie = (c.headers.get('set-cookie') ?? '').split(';')[0] || (opts.cookie ?? '');
   const { ceremonyId, challenge } = await c.json() as { ceremonyId: string; challenge: string };
-  const a = who.key.assert({ payload: Buffer.alloc(0), rawChallenge: Buffer.from(challenge, 'base64url'), origin: ORIGIN, rpId: RP, counter: opts.counter ?? 1 });
+  const a = who.key.assert({ payload: Buffer.alloc(0), rawChallenge: Buffer.from(challenge, 'base64url'), origin: ORIGIN, rpId: RP, counter: await nextCounter(who) });
   const r = await post(id, 'proof', assertionBody(ceremonyId, who.key, a), preCookie);
   const cookie = (r.headers.get('set-cookie') ?? '').split(';')[0] || preCookie;
   const text = await r.text();
@@ -142,9 +142,13 @@ async function prove(id: string, who: { key: SoftPasskey }, opts: { cookie?: str
   }
   return { cookie, status: r.status, json, text };
 }
-function signingBody(p: Proved, who: { key: SoftPasskey }, counter = 2) {
+/**
+ * #5260 F5: ONE counter convention. Every assertion signs with the passkey's stored counter + 1, read when the assertion is made
+ * (`nextCounter`), so no test depends on what an earlier test left stored.
+ */
+async function signingBody(p: Proved, who: { id: string; key: SoftPasskey }) {
   const s = p.json.signing as { ceremonyId: string; challenge: string };
-  const a = who.key.assert({ payload: Buffer.alloc(0), rawChallenge: Buffer.from(s.challenge, 'base64url'), origin: ORIGIN, rpId: RP, counter });
+  const a = who.key.assert({ payload: Buffer.alloc(0), rawChallenge: Buffer.from(s.challenge, 'base64url'), origin: ORIGIN, rpId: RP, counter: await nextCounter(who) });
   return assertionBody(s.ceremonyId, who.key, a, { grantIds: p.json.offered });
 }
 
@@ -163,8 +167,10 @@ const pinsOf = (selectionId: string) => db.grantSigningRequest.findMany({
  * builders are the production ones, so the signature is honest for that set). Only the ceremony's minted challenge hash can refuse it.
  */
 async function namedSetAssertion(selectionId: string, who: { key: SoftPasskey }, named: Array<{ grantId: string; version: number; termsHash: string }>, counter: number) {
-  const [sel] = await db.$queryRawUnsafe<Array<{ payload_version: string }>>('SELECT payload_version FROM grant_signing_selections WHERE id = $1', selectionId);
-  const challenge = signatureChallenge(grantSelectionPayloadBytes(sel!.payload_version, {
+  // #5260 F9: the selection's pinned payload version, read through the model; a missing selection is a named failure, not a TypeError.
+  const sel = await db.grantSigningSelection.findUnique({ where: { id: selectionId }, select: { payloadVersion: true } });
+  if (!sel) throw new Error(`namedSetAssertion: selection ${selectionId} not found`);
+  const challenge = signatureChallenge(grantSelectionPayloadBytes(sel.payloadVersion, {
     selectionId,
     items: sortedSelectionItems(named.map((r) => ({ grantId: r.grantId, recordVersion: r.version, termsHash: r.termsHash }))),
   }));
@@ -175,6 +181,8 @@ const FORBIDDEN = '{"error":"forbidden"}';
 const grantRow = (id: string) => db.$queryRawUnsafe<Array<{ activated_at: Date | null; verified_by: string | null; signature_id: string | null }>>(
   'SELECT activated_at, verified_by, signature_id FROM grants WHERE id = $1', id).then((r) => r[0]);
 const counterOf = (userId: string) => db.$queryRawUnsafe<Array<{ counter: bigint }>>('SELECT max(counter) AS counter FROM passkey_credentials WHERE owner_id = $1', userId).then((r) => Number(r[0].counter));
+/** The counter the next assertion of `who` signs with: the stored counter + 1 (#5260 F5). */
+const nextCounter = async (who: { id: string }) => (await counterOf(who.id)) + 1;
 const activateEvents = (grantId: string) => db.grantEvent.count({ where: { grantId, action: 'ACTIVATE' } });
 const selState = (id: string) => db.grantSigningSelection.findUniqueOrThrow({ where: { id }, select: { state: true } }).then((r) => r.state);
 const itemStates = (selectionId: string) => db.grantSigningRequest.findMany({ where: { selectionId }, orderBy: { grantId: 'asc' }, select: { grantId: true, state: true } });
@@ -225,7 +233,7 @@ describe('P4: one touch activates every offered grant, each with its own record'
     expect(p.json.view.items.every((i: { summary: string }) => typeof i.summary === 'string')).toBe(true);
     expect(p.json.signing.challenge).toMatch(/^[A-Za-z0-9_-]{43}$/);
     const before = await counterOf(admin.id);
-    const r = await post(sel.id, 'complete', signingBody(p, admin), p.cookie);
+    const r = await post(sel.id, 'complete', await signingBody(p, admin), p.cookie);
     expect(r.status).toBe(200);
     const body = await r.json() as { outcomes: unknown };
     expect(body.outcomes).toEqual([...gs].sort().map((grantId) => ({ grantId, outcome: 'ACTIVATED' })));
@@ -251,7 +259,7 @@ describe('P4: one touch activates every offered grant, each with its own record'
     const gs = [await scheduleGrant(), await scheduleGrant()];
     const sel = await openSelection(gs);
     const p = await prove(sel.id, admin);
-    const body = signingBody(p, admin);
+    const body = await signingBody(p, admin);
     expect((await post(sel.id, 'complete', body, p.cookie)).status).toBe(200);
     expect((await post(sel.id, 'complete', body, p.cookie)).status).toBeGreaterThanOrEqual(400);
     expect(await db.grantSelectionSignature.count()).toBe(1);
@@ -266,7 +274,7 @@ describe('P6 + R8: the prover sees, and signs, only the grants they may issue an
     const mixed = await openSelection([sched, restart]);
     const alone = await openSelection([restart]);
     const m = await prove(mixed.id, appOwner);
-    const a = await prove(alone.id, appOwner, { counter: 3 });
+    const a = await prove(alone.id, appOwner);
     expect(m.status).toBe(200);
     expect(m.json.canSign).toBe(true);
     expect(m.json.offered).toEqual([restart]);
@@ -276,7 +284,7 @@ describe('P6 + R8: the prover sees, and signs, only the grants they may issue an
     expect(strip(m.json)).toEqual(strip(a.json));
     expect(m.text).not.toContain(sched);
     expect(m.json.view.items).toHaveLength(1);
-    const r = await post(mixed.id, 'complete', signingBody(m, appOwner, 4), m.cookie);
+    const r = await post(mixed.id, 'complete', await signingBody(m, appOwner), m.cookie);
     expect(r.status).toBe(200);
     expect(((await r.json()) as { outcomes: unknown }).outcomes).toEqual([{ grantId: restart, outcome: 'ACTIVATED' }]);
     expect((await grantRow(restart)).activated_at).not.toBeNull();
@@ -313,7 +321,7 @@ describe('P6 + R8: the prover sees, and signs, only the grants they may issue an
     expect(view).toMatchObject({ status: 'UNREADABLE', summary: null });
     expect(p.text).not.toContain('secret-flow');
     expect(p.text).not.toContain(hidden);
-    const r = await post(sel.id, 'complete', signingBody(p, admin), p.cookie);
+    const r = await post(sel.id, 'complete', await signingBody(p, admin), p.cookie);
     expect(r.status).toBe(200);
     expect(((await r.json()) as { outcomes: unknown }).outcomes).toEqual([{ grantId: ok, outcome: 'ACTIVATED' }]);
     expect((await grantRow(blocked)).activated_at).toBeNull();
@@ -332,7 +340,7 @@ describe('P7 + P8 + R9: items fail alone; all failing is a whole-call refusal', 
     // Demoted to a plain member, still an App owner: may issue the restart grant, no longer the schedule grant.
     await db.orgMember.updateMany({ where: { organizationId: orgId, userId: admin.id }, data: { role: 'CONTRIBUTOR' } });
     await db.appMember.create({ data: { appId, userId: admin.id, role: 'owner' } });
-    const r = await post(sel.id, 'complete', signingBody(p, admin), p.cookie);
+    const r = await post(sel.id, 'complete', await signingBody(p, admin), p.cookie);
     expect(r.status).toBe(200);
     const outcomes = Object.fromEntries(((await r.json()) as { outcomes: Array<{ grantId: string; outcome: string }> }).outcomes.map((o) => [o.grantId, o.outcome]));
     expect(outcomes).toEqual({ [sched]: 'SIGNER_NOT_ELIGIBLE', [restart]: 'ACTIVATED' });
@@ -351,7 +359,7 @@ describe('P7 + P8 + R9: items fail alone; all failing is a whole-call refusal', 
     const p = await prove(sel.id, admin);
     expect(p.json.offered).toEqual([a, c]);
     expect(p.json.view.items.find((i: { grantId: string }) => i.grantId === b)).toMatchObject({ status: 'ENDED', endedState: 'STALE' });
-    const r = await post(sel.id, 'complete', signingBody(p, admin), p.cookie);
+    const r = await post(sel.id, 'complete', await signingBody(p, admin), p.cookie);
     expect(r.status).toBe(200);
     expect(((await r.json()) as { outcomes: unknown }).outcomes).toEqual([{ grantId: a, outcome: 'ACTIVATED' }, { grantId: c, outcome: 'ACTIVATED' }]);
   });
@@ -362,7 +370,7 @@ describe('P7 + P8 + R9: items fail alone; all failing is a whole-call refusal', 
     const [a, b] = [...gs].sort() as [string, string];
     const p = await prove(sel.id, admin);
     await revoke(a);
-    const r = await post(sel.id, 'complete', signingBody(p, admin), p.cookie);
+    const r = await post(sel.id, 'complete', await signingBody(p, admin), p.cookie);
     expect(r.status).toBe(200);
     expect(((await r.json()) as { outcomes: unknown }).outcomes).toEqual([{ grantId: a, outcome: 'STALE' }, { grantId: b, outcome: 'ACTIVATED' }]);
     expect((await grantRow(a)).activated_at).toBeNull();
@@ -379,7 +387,7 @@ describe('P7 + P8 + R9: items fail alone; all failing is a whole-call refusal', 
     const p = await prove(sel.id, admin);
     await db.$executeRawUnsafe(`UPDATE workers SET retired_at = ${now} WHERE id = $1`, w2.id);
     await db.$executeRawUnsafe(`UPDATE grants SET holder_departed_at = ${now} WHERE worker_id = $1`, w2.id);
-    const r = await post(sel.id, 'complete', signingBody(p, admin), p.cookie);
+    const r = await post(sel.id, 'complete', await signingBody(p, admin), p.cookie);
     expect(r.status).toBe(200);
     expect(await outcomesOf(r)).toEqual({ [departing]: 'STALE', [staying]: 'ACTIVATED' });
     expect((await grantRow(departing)).activated_at).toBeNull();
@@ -399,7 +407,7 @@ describe('P7 + P8 + R9: items fail alone; all failing is a whole-call refusal', 
       if (over) break;
       await new Promise((r) => setTimeout(r, 100));
     }
-    const r = await post(sel.id, 'complete', signingBody(p, admin), p.cookie);
+    const r = await post(sel.id, 'complete', await signingBody(p, admin), p.cookie);
     expect(r.status).toBe(200);
     expect(await outcomesOf(r)).toEqual({ [expiring]: 'EXPIRED', [staying]: 'ACTIVATED' });
     expect((await grantRow(expiring)).activated_at).toBeNull();
@@ -412,7 +420,7 @@ describe('P7 + P8 + R9: items fail alone; all failing is a whole-call refusal', 
     const p = await prove(sel.id, admin);
     const counter = await counterOf(admin.id);
     for (const g of gs) await revoke(g);
-    const r = await post(sel.id, 'complete', signingBody(p, admin), p.cookie);
+    const r = await post(sel.id, 'complete', await signingBody(p, admin), p.cookie);
     expect(r.status).toBe(409);
     expect(((await r.json()) as { error: string }).error).toBe('SIGNING_REQUEST_ENDED');
     expect(await db.grantSelectionSignature.count({ where: { selectionId: sel.id } })).toBe(0);
@@ -428,12 +436,12 @@ describe('P11: a first passkey in its cooling-off window cannot sign a selection
     const p = await prove(sel.id, fresh);
     expect(p.json.canSign).toBe(true);
     const counter = await counterOf(fresh.id);
-    const r = await post(sel.id, 'complete', signingBody(p, fresh), p.cookie);
+    const r = await post(sel.id, 'complete', await signingBody(p, fresh), p.cookie);
     expect(r.status).toBe(409);
     expect(await r.json()).toEqual({ error: 'PASSKEY_COOLING_OFF' });
     await nothingWritten(sel.id, gs, fresh.id, counter);
     await db.$executeRawUnsafe(`UPDATE passkey_credentials SET window_outcome = 'ended-early', window_ended_at = ${now} WHERE id = $1`, fresh.passkeyId);
-    const ok = await post(sel.id, 'complete', signingBody(p, fresh, 3), p.cookie);
+    const ok = await post(sel.id, 'complete', await signingBody(p, fresh), p.cookie);
     expect(ok.status).toBe(200);
   });
 });
@@ -444,10 +452,10 @@ describe('P10: a signature made for one ceremony never completes another', () =>
     const bGrants = [await scheduleGrant(), await scheduleGrant()];
     const b = await openSelection(bGrants);
     const pa = await prove(a.id, admin);
-    const pb = await prove(b.id, admin, { cookie: pa.cookie, counter: 3 });
+    const pb = await prove(b.id, admin, { cookie: pa.cookie });
     const counter = await counterOf(admin.id);
     // A's signing assertion (over A's bytes) sent to B's complete route under B's ceremony.
-    const body = { ...signingBody(pa, admin), ceremonyId: pb.json.signing.ceremonyId, grantIds: pb.json.offered };
+    const body = { ...(await signingBody(pa, admin)), ceremonyId: pb.json.signing.ceremonyId, grantIds: pb.json.offered };
     const r = await post(b.id, 'complete', body, pb.cookie);
     // B's ceremony, A's bytes: the assertion does not verify over B's challenge.
     expect(r.status).toBe(403);
@@ -455,7 +463,7 @@ describe('P10: a signature made for one ceremony never completes another', () =>
     for (const g of bGrants) expect((await grantRow(g)).activated_at).toBeNull();
     expect(await counterOf(admin.id)).toBe(counter);
     // A ceremony for A never completes B: the selection id is bound in the bytes and the challenge.
-    const r2 = await post(b.id, 'complete', signingBody(pa, admin), pa.cookie);
+    const r2 = await post(b.id, 'complete', await signingBody(pa, admin), pa.cookie);
     expect(r2.status).toBe(403);
     expect(await db.grantSelectionSignature.count()).toBe(0);
   });
@@ -465,18 +473,18 @@ describe('P10: a signature made for one ceremony never completes another', () =>
     const sel = await openSelection(gs);
     const p = await prove(sel.id, admin);
     expect((await post(sel.id, 'challenge', { grantIds: [p.json.offered[0]] }, p.cookie)).status).toBe(403);
-    const forged = { ...signingBody(p, admin), grantIds: [p.json.offered[0]] };
+    const forged = { ...(await signingBody(p, admin)), grantIds: [p.json.offered[0]] };
     expect((await post(sel.id, 'complete', forged, p.cookie)).status).toBe(403);
     expect((await post(sel.id, 'challenge', { grantIds: [...p.json.offered, 'zzzz'] }, p.cookie)).status).toBe(403);
     expect(await db.grantSelectionSignature.count()).toBe(0);
   });
 });
 
-// #5192 item 1 (Riana's SECURITY P3-1): the completion-time `cer.challenge_hash !== sha256Hex(challenge)` leg. The existing P10 pins
+// #5192: the completion-time `cer.challenge_hash !== sha256Hex(challenge)` leg. The existing P10 pins
 // above are satisfied by signature verification alone (their assertion was signed over the MINTED set), so dropping the hash check
 // survived. Each pin below completes with a set whose challenge was never minted while the assertion HONESTLY verifies over that
 // named set's own bytes — only the ceremony's bound hash can refuse it.
-describe('#5192 item 1: the completion-time offered-set challenge hash', () => {
+describe('completion refuses an offered set whose challenge was never minted (#5192)', () => {
   it('a SUBSET named at completion, signed over that subset\'s own bytes, is the uniform refusal: nothing written, the ceremony unspent', async () => {
     const gs = [await scheduleGrant(), await scheduleGrant()];
     const sel = await openSelection(gs);
@@ -484,7 +492,7 @@ describe('#5192 item 1: the completion-time offered-set challenge hash', () => {
     const rows = await pinsOf(sel.id);
     const counter = await counterOf(admin.id);
     const sub = rows.slice(0, 1); // a set whose challenge was never minted
-    const a = await namedSetAssertion(sel.id, admin, sub, counter + 2);
+    const a = await namedSetAssertion(sel.id, admin, sub, await nextCounter(admin));
     const r = await post(sel.id, 'complete', assertionBody(p.json.signing.ceremonyId, admin.key, a, { grantIds: sub.map((x) => x.grantId) }), p.cookie);
     expect(r.status).toBe(403);
     expect(await r.text()).toBe(FORBIDDEN);
@@ -502,7 +510,7 @@ describe('#5192 item 1: the completion-time offered-set challenge hash', () => {
     const rows = await pinsOf(sel.id);
     expect(rows.map((x) => x.grantId)).toEqual(sorted);
     const counter = await counterOf(admin.id);
-    const a = await namedSetAssertion(sel.id, admin, rows, counter + 2);
+    const a = await namedSetAssertion(sel.id, admin, rows, await nextCounter(admin));
     const r = await post(sel.id, 'complete', assertionBody(p.json.signing.ceremonyId, admin.key, a, { grantIds: rows.map((x) => x.grantId) }), p.cookie);
     expect(r.status).toBe(403);
     expect(await r.text()).toBe(FORBIDDEN);
@@ -515,23 +523,41 @@ describe('#5192 item 1: the completion-time offered-set challenge hash', () => {
     const sel = await openSelection(gs);
     const p = await prove(sel.id, admin);
     expect(p.json.offered).toEqual([...gs].sort());
-    const r = await post(sel.id, 'complete', { ...signingBody(p, admin), grantIds: [...p.json.offered].reverse() }, p.cookie);
+    const r = await post(sel.id, 'complete', { ...(await signingBody(p, admin)), grantIds: [...p.json.offered].reverse() }, p.cookie);
     expect(r.status).toBe(200);
     expect(await r.json()).toMatchObject({ outcomes: [...gs].sort().map((grantId) => ({ grantId, outcome: 'ACTIVATED' })) });
     expect(await selState(sel.id)).toBe('completed');
   });
+
+  // #5260 F6: set equality must not dedupe. A repeated id, or an unknown id of a real id's shape, names a set the proof never offered:
+  // the same uniform refusal, nothing written, the ceremony unspent. (offeredIds refuses a repeat outright; a guard that deduped first
+  // would accept [a, b, b] as {a, b}, and this pin is red under exactly that mutant.)
+  it('a DUPLICATE id ([a, b, b]) or an UNKNOWN id of the right shape is refused: set equality never dedupes first', async () => {
+    const gs = [await scheduleGrant(), await scheduleGrant()];
+    const sel = await openSelection(gs);
+    const p = await prove(sel.id, admin);
+    const [a, b] = p.json.offered as [string, string];
+    const counter = await counterOf(admin.id);
+    for (const grantIds of [[a, b, b], [a, generateId()]]) {
+      const r = await post(sel.id, 'complete', { ...(await signingBody(p, admin)), grantIds }, p.cookie);
+      expect(r.status, JSON.stringify(grantIds)).toBe(403);
+      expect(await r.text()).toBe(FORBIDDEN);
+    }
+    await nothingWritten(sel.id, gs, admin.id, counter);
+    expect(await unconsumed(admin.id)).toBe(1);
+  });
 });
 
-// #5192 item 3 (Antonio's LOCAL F1): the in-lock `cer.consumed_at || cer.expires_at <= now` pre-check. consumeCeremony raises the
+// #5192: the in-lock `cer.consumed_at || cer.expires_at <= now` pre-check. consumeCeremony raises the
 // same refusal later, so the pins below compose a ceremony problem with a request-state problem: the pre-check fires FIRST, so the
 // guard answers the uniform ceremony refusal (403) where the mutant without it answers the request-state one (409).
-describe('#5192 item 3: the in-lock ceremony consumed/expired pre-check fires before the request-state refusals', () => {
+describe('a consumed or expired ceremony is refused before any request-state refusal (#5192)', () => {
   it('CONSUMED: a replay after a successful completion is the uniform ceremony refusal (403), not SIGNING_REQUEST_ENDED (409)', async () => {
     const gs = [await scheduleGrant(), await scheduleGrant()];
     const sel = await openSelection(gs);
     const p = await prove(sel.id, admin);
-    expect((await post(sel.id, 'complete', signingBody(p, admin), p.cookie)).status).toBe(200);
-    const r = await post(sel.id, 'complete', signingBody(p, admin, 3), p.cookie);
+    expect((await post(sel.id, 'complete', await signingBody(p, admin), p.cookie)).status).toBe(200);
+    const r = await post(sel.id, 'complete', await signingBody(p, admin), p.cookie);
     expect(r.status).toBe(403);
     expect(await r.text()).toBe(FORBIDDEN);
     expect(await db.grantSelectionSignature.count()).toBe(1);
@@ -543,18 +569,26 @@ describe('#5192 item 3: the in-lock ceremony consumed/expired pre-check fires be
     const sel = await openSelection(gs);
     const p = await prove(sel.id, admin);
     await db.$executeRawUnsafe(`UPDATE passkey_ceremonies SET expires_at = ${now} - interval '1 second' WHERE id = $1`, p.json.signing.ceremonyId);
+    // (The selection's trigger carries its open items to declined with it: grantSelection5001.test.ts pins that.)
     await db.$executeRawUnsafe(`UPDATE grant_signing_selections SET state = 'declined' WHERE id = $1`, sel.id);
-    const r = await post(sel.id, 'complete', signingBody(p, admin), p.cookie);
+    const counter = await counterOf(admin.id);
+    const r = await post(sel.id, 'complete', await signingBody(p, admin), p.cookie);
     expect(r.status).toBe(403);
     expect(await r.text()).toBe(FORBIDDEN);
-    expect(await db.grantSelectionSignature.count()).toBe(0);
+    // #5260 F4: the same parity as the sibling refusals (nothingWritten's checks, less the open-selection one, since this one is declined).
+    for (const g of gs) { expect((await grantRow(g)).activated_at).toBeNull(); expect(await activateEvents(g)).toBe(0); }
+    expect(await db.grantSelectionSignature.count({ where: { selectionId: sel.id } })).toBe(0);
+    expect(await db.grantSignature.count({ where: { grantId: { in: gs } } })).toBe(0);
+    expect(await counterOf(admin.id)).toBe(counter);
+    expect(await unconsumed(admin.id)).toBe(1); // expired, not consumed: the refusal came before consumeCeremony
+    expect((await itemStates(sel.id)).map((i) => i.state)).toEqual(['declined', 'declined']);
   });
 });
 
-// #5192 (Brooks, deferred from the stale SECURITY seat): the proof challenge's ceremony-id binding. An assertion over the
+// #5192: the proof challenge's ceremony-id binding. An assertion over the
 // challenge a ceremony-id-less `selectionProofChallenge` would build (the selection line only) must be refused; the same
 // ceremony still proves with the honest challenge, so the refusal is the binding, not the fixture.
-describe('#5192: the proof challenge binds the ceremony id', () => {
+describe('the proof challenge binds the ceremony id (#5192)', () => {
   it('an assertion over the selection-only challenge (the ceremony line dropped) is the uniform refusal, and the same ceremony still proves afterwards', async () => {
     const gs = [await scheduleGrant(), await scheduleGrant()];
     const sel = await openSelection(gs);
@@ -570,11 +604,11 @@ describe('#5192: the proof challenge binds the ceremony id', () => {
     expect(served).toEqual(selectionProofChallenge(sel.id, ceremonyId));
     expect(served).toEqual(createHash('sha256').update(`${selectionOnly}ceremony ${ceremonyId}\n`).digest());
     const forged = createHash('sha256').update(selectionOnly).digest();
-    const bad = admin.key.assert({ payload: Buffer.alloc(0), rawChallenge: forged, origin: ORIGIN, rpId: RP, counter: 1 });
+    const bad = admin.key.assert({ payload: Buffer.alloc(0), rawChallenge: forged, origin: ORIGIN, rpId: RP, counter: await nextCounter(admin) });
     const r = await post(sel.id, 'proof', assertionBody(ceremonyId, admin.key, bad), cookie);
     expect(r.status).toBe(403);
     expect(await r.text()).toBe(FORBIDDEN);
-    const honest = admin.key.assert({ payload: Buffer.alloc(0), rawChallenge: served, origin: ORIGIN, rpId: RP, counter: 2 });
+    const honest = admin.key.assert({ payload: Buffer.alloc(0), rawChallenge: served, origin: ORIGIN, rpId: RP, counter: await nextCounter(admin) });
     const ok = await post(sel.id, 'proof', assertionBody(ceremonyId, admin.key, honest), cookie);
     expect(ok.status).toBe(200);
   });
@@ -590,12 +624,12 @@ describe('P18: the one-grant ceremony refuses a selection item, on every route',
     const c = await post(item!.id, 'proof/challenge', {}, undefined, ORIGIN, 'grant-signing');
     const { ceremonyId, challenge } = await c.json() as { ceremonyId: string; challenge: string };
     const cookie = (c.headers.get('set-cookie') ?? '').split(';')[0]!;
-    const a = admin.key.assert({ payload: Buffer.alloc(0), rawChallenge: Buffer.from(challenge, 'base64url'), origin: ORIGIN, rpId: RP, counter: 5 });
+    const a = admin.key.assert({ payload: Buffer.alloc(0), rawChallenge: Buffer.from(challenge, 'base64url'), origin: ORIGIN, rpId: RP, counter: await nextCounter(admin) });
     const proof = await post(item!.id, 'proof', assertionBody(ceremonyId, admin.key, a), cookie, ORIGIN, 'grant-signing');
     expect(proof.status).toBe(403);
     expect(await proof.text()).toBe(FORBIDDEN);
     expect((await post(item!.id, 'challenge', {}, p.cookie, ORIGIN, 'grant-signing')).status).toBe(403);
-    const body = signingBody(p, admin);
+    const body = await signingBody(p, admin);
     expect((await post(item!.id, 'complete', body, p.cookie, ORIGIN, 'grant-signing')).status).toBe(403);
     expect((await post(item!.id, 'decline', { ceremonyId: body.ceremonyId }, p.cookie, ORIGIN, 'grant-signing')).status).toBe(403);
     expect(await db.grantSelectionSignature.count()).toBe(0);
@@ -641,7 +675,7 @@ describe('P3 + P5 + P12: each record re-verifies alone, from the touch record\'s
     for (let i = 0; i < n; i++) gs.push(await scheduleGrant());
     const sel = await openSelection(gs);
     const p = await prove(sel.id, admin);
-    expect((await post(sel.id, 'complete', signingBody(p, admin), p.cookie)).status).toBe(200);
+    expect((await post(sel.id, 'complete', await signingBody(p, admin), p.cookie)).status).toBe(200);
     clearSignatureVerifyCache();
     return { gs: [...gs].sort(), sel };
   }
@@ -752,10 +786,10 @@ describe('P13: completions lock their grants in ascending id, so overlapping one
     const pB = await prove(selB.id, admin2);
     const pause = pauseEachAfterFirstGrantLock();
     const heldA = pause.nextHeld();
-    const doneA = post(selA.id, 'complete', signingBody(pA, admin), pA.cookie);
+    const doneA = post(selA.id, 'complete', await signingBody(pA, admin), pA.cookie);
     const pidA = await heldA;
     const heldB = pause.nextHeld();
-    const doneB = post(selB.id, 'complete', signingBody(pB, admin2), pB.cookie);
+    const doneB = post(selB.id, 'complete', await signingBody(pB, admin2), pB.cookie);
     const pidB = await heldB;
     expect(pidA).not.toBe(pidB);
     pause.release();
@@ -788,9 +822,9 @@ describe('P13: completions lock their grants in ascending id, so overlapping one
     const pB = await prove(selB.id, admin2);
     const pause = pauseEachAfterFirstGrantLock();
     const heldA = pause.nextHeld();
-    const doneA = post(selA.id, 'complete', signingBody(pA, admin), pA.cookie);
+    const doneA = post(selA.id, 'complete', await signingBody(pA, admin), pA.cookie);
     const pidA = await heldA;
-    const doneB = post(selB.id, 'complete', signingBody(pB, admin2), pB.cookie);
+    const doneB = post(selB.id, 'complete', await signingBody(pB, admin2), pB.cookie);
     await waitForLockWaitersBlockedBy(db, pidA, 1);
     pause.release();
     const rA = await doneA;
@@ -810,7 +844,7 @@ describe('P13: completions lock their grants in ascending id, so overlapping one
     const p = await prove(sel.id, admin);
     const pause = pauseEachAfterFirstGrantLock();
     const held = pause.nextHeld();
-    const done = post(sel.id, 'complete', signingBody(p, admin), p.cookie);
+    const done = post(sel.id, 'complete', await signingBody(p, admin), p.cookie);
     await held;
     const b = await blockerConn();
     try {
@@ -842,14 +876,14 @@ describe('P13: completions lock their grants in ascending id, so overlapping one
       const c = await post(single.id, 'proof/challenge', {}, undefined, ORIGIN, 'grant-signing');
       const { ceremonyId, challenge } = await c.json() as { ceremonyId: string; challenge: string };
       const sCookie = (c.headers.get('set-cookie') ?? '').split(';')[0]!;
-      const pa = admin2.key.assert({ payload: Buffer.alloc(0), rawChallenge: Buffer.from(challenge, 'base64url'), origin: ORIGIN, rpId: RP, counter: 1 });
+      const pa = admin2.key.assert({ payload: Buffer.alloc(0), rawChallenge: Buffer.from(challenge, 'base64url'), origin: ORIGIN, rpId: RP, counter: await nextCounter(admin2) });
       const pr = await post(single.id, 'proof', assertionBody(ceremonyId, admin2.key, pa), sCookie, ORIGIN, 'grant-signing');
       expect(pr.status).toBe(200);
       const sCookie2 = (pr.headers.get('set-cookie') ?? '').split(';')[0] || sCookie;
       const sc = await (await post(single.id, 'challenge', {}, sCookie2, ORIGIN, 'grant-signing')).json() as { ceremonyId: string; challenge: string };
-      const sa = admin2.key.assert({ payload: Buffer.alloc(0), rawChallenge: Buffer.from(sc.challenge, 'base64url'), origin: ORIGIN, rpId: RP, counter: 2 });
+      const sa = admin2.key.assert({ payload: Buffer.alloc(0), rawChallenge: Buffer.from(sc.challenge, 'base64url'), origin: ORIGIN, rpId: RP, counter: await nextCounter(admin2) });
       const startSingle = () => post(single.id, 'complete', assertionBody(sc.ceremonyId, admin2.key, sa), sCookie2, ORIGIN, 'grant-signing');
-      const startSel = () => post(sel.id, 'complete', signingBody(p, admin), p.cookie);
+      const startSel = async () => post(sel.id, 'complete', await signingBody(p, admin), p.cookie);
       let rSel: Response; let rSingle: Response;
       if (order === 'selection first') {
         const pause = pauseEachAfterFirstGrantLock(g1);
