@@ -1,5 +1,5 @@
 # Written spec citations in hadronmemory.com:specs: what scripts/check-sdl-spec-citations.mjs checks SDL citations against (#4508).
-# Source: hadron spec list + describe, run 2026-11-25; newest node updatedAt 2026-11-25T22:34:49.790Z; 689 citations; 0 placeholder(s) excluded.
+# Source: hadron spec list + describe, run 2026-11-29; newest node updatedAt 2026-11-29T03:58:58.541Z; 691 citations; 0 placeholder(s) excluded.
 # GENERATED. Do not edit by hand: node scripts/refresh-sdl-spec-citation-snapshot.mjs (needs the hadron CLI and a token).
 cor:acl:000
 cor:acl:010
@@ -490,6 +490,7 @@ cor:dmo:060:18
 cor:dmo:060:19
 cor:dmo:060:20
 cor:dmo:060:21
+cor:dmo:060:22
 cor:dmo:070
 cor:dmo:070:01
 cor:dmo:070:02
@@ -606,6 +607,7 @@ cor:int:030:02
 cor:int:030:03
 cor:int:040
 cor:int:040:01
+cor:int:040:02
 cor:pdf:000
 cor:pdf:010
 cor:pdf:010:00
