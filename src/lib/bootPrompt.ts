@@ -57,12 +57,16 @@ export const RETIRED_COMPILED_BOOT_PROMPT_NODE_TYPE = 'compiled-boot-prompt';
 
 /**
  * Whether `role` is in the boot-prompt family: `prompt.boot` or `prompt.boot.*`, or a LEGACY `boot-prompt` /
- * `boot-prompt.*` value. A rule is in it. A role elsewhere in `prompt.*` is not.
+ * `boot-prompt.*` / `boot-prompt-rule` / `boot-prompt-rule.*` value. A rule is in it. A role elsewhere in `prompt.*` is
+ * not. The legacy rule spellings are in it so a write that still carries one (a mirrored file, an old client) cannot
+ * make a rule outside the manager-approved family (#5464 Gustav P2, #5461 Jonas part-1 P2-2). Its SQL twin is
+ * `hadron_is_boot_prompt_role` (prisma/boot-prompt-approval-invariants.sql).
  */
 export function isBootPromptRole(role: string | null | undefined): boolean {
   return typeof role === 'string' && (
     role === BOOT_PROMPT_ROLE || role.startsWith(`${BOOT_PROMPT_ROLE}.`)
-    || role === LEGACY_BOOT_PROMPT_ROLE || role.startsWith(`${LEGACY_BOOT_PROMPT_ROLE}.`));
+    || role === LEGACY_BOOT_PROMPT_ROLE || role.startsWith(`${LEGACY_BOOT_PROMPT_ROLE}.`)
+    || role === LEGACY_BOOT_PROMPT_RULE_ROLE || role.startsWith(`${LEGACY_BOOT_PROMPT_RULE_ROLE}.`));
 }
 
 /** Whether `role` marks a compiled boot prompt. Exact: no sub-kind of it is one. */
@@ -75,9 +79,17 @@ export function isCompiledBootPrompt(row: { role: string | null | undefined } | 
   return isCompiledBootPromptRole(row?.role);
 }
 
-/** Whether `role` is the rule leaf. Exact, so an unknown sub-kind stays under the stricter rules of a boot prompt itself. */
+/**
+ * Whether `role` is a rule: `prompt.boot.rule` or a sub-kind of it (`prompt.boot.rule.<x>`), or a legacy spelling of
+ * either (`boot-prompt-rule[.<x>]`, `boot-prompt.rule[.<x>]`). A sub-kind of a rule is a rule, so the migration's
+ * rename of `boot-prompt-rule.<x>` to `prompt.boot.rule.<x>` keeps it a rule (inherited by derived Agents, never
+ * compiled as a source; #5461 Jonas part-3 P2-2). Any other unknown sub-kind of the family stays under the stricter
+ * rules of a boot prompt itself. Its SQL twin is `NOT_INHERITED_SQL` (src/lib/effectiveSystemMemory.ts).
+ */
 export function isBootPromptRuleRole(role: string | null | undefined): boolean {
-  return role === BOOT_PROMPT_RULE_ROLE;
+  if (typeof role !== 'string') return false;
+  return [BOOT_PROMPT_RULE_ROLE, LEGACY_BOOT_PROMPT_RULE_ROLE, `${LEGACY_BOOT_PROMPT_ROLE}.rule`]
+    .some((r) => role === r || role.startsWith(`${r}.`));
 }
 
 /**
@@ -100,19 +112,34 @@ export function isBootPromptSourceRole(role: string | null | undefined): boolean
 /**
  * What a row captured BEFORE the rename is written back as (a node revision, an Agent snapshot): the retired compiled
  * type becomes `system` / `prompt.boot.compiled`; the bare `boot-prompt` role and `boot-prompt.source` a source
- * (`prompt.boot.source`); `boot-prompt-rule` and `boot-prompt.rule` a rule; `boot-prompt.compiled` a compiled prompt.
- * A row already in today's form, and every other row, comes back as it is. A capture that holds no node type (a
+ * (`prompt.boot.source`), and so does a `boot-prompt.compiled` ROLE on any other type; every other legacy family role
+ * as {@link modernBootPromptRole} says. A row already in today's form, and every other row, comes back as it is. A capture that holds no node type (a
  * pre-#620 revision) restores no type either: only its role is brought forward.
  */
 export function modernBootPromptKind<T extends { nodeType?: string | null; role?: string | null }>(captured: T): T {
   if (captured.nodeType === RETIRED_COMPILED_BOOT_PROMPT_NODE_TYPE) {
     return { ...captured, nodeType: BOOT_PROMPT_NODE_TYPE, role: BOOT_PROMPT_COMPILED_ROLE };
   }
-  const role = captured.role === LEGACY_BOOT_PROMPT_ROLE || captured.role === `${LEGACY_BOOT_PROMPT_ROLE}.source` ? BOOT_PROMPT_SOURCE_ROLE
-    : captured.role === LEGACY_BOOT_PROMPT_RULE_ROLE || captured.role === `${LEGACY_BOOT_PROMPT_ROLE}.rule` ? BOOT_PROMPT_RULE_ROLE
-    : captured.role === `${LEGACY_BOOT_PROMPT_ROLE}.compiled` ? BOOT_PROMPT_COMPILED_ROLE : null;
+  const role = modernBootPromptRole(captured.role);
   if (role === null) return captured;
   return { ...captured, role, ...(captured.nodeType == null ? {} : { nodeType: BOOT_PROMPT_NODE_TYPE }) };
+}
+
+/**
+ * A legacy family role written as today's (the TypeScript twin of the migration's steps 2 and 3), or null for a role
+ * that is not legacy. Before #5453 the node TYPE decided "compiled", so a legacy `boot-prompt.compiled` ROLE on any
+ * other type was a source and maps to one: only the retired type (handled by the caller) yields the compiled role, so
+ * a restore never forges a compiled marker (#5461 Jonas part-3 P2-1). `boot-prompt-rule[.<x>]` and
+ * `boot-prompt.rule[.<x>]` become `prompt.boot.rule[.<x>]`; every other `boot-prompt.<x>` becomes `prompt.boot.<x>`.
+ */
+export function modernBootPromptRole(role: string | null | undefined): string | null {
+  if (typeof role !== 'string') return null;
+  const L = LEGACY_BOOT_PROMPT_ROLE;
+  if (role === L || role === `${L}.source` || role === `${L}.compiled`) return BOOT_PROMPT_SOURCE_ROLE;
+  if (role === LEGACY_BOOT_PROMPT_RULE_ROLE) return BOOT_PROMPT_RULE_ROLE;
+  if (role.startsWith(`${LEGACY_BOOT_PROMPT_RULE_ROLE}.`)) return `${BOOT_PROMPT_RULE_ROLE}.${role.slice(LEGACY_BOOT_PROMPT_RULE_ROLE.length + 1)}`;
+  if (role.startsWith(`${L}.`)) return `${BOOT_PROMPT_ROLE}.${role.slice(L.length + 1)}`;
+  return null;
 }
 
 export type BootPromptOp = 'create' | 'update' | 'delete' | 'move' | 'merge' | 'restore' | 'import' | 'clone' | 'replace';
