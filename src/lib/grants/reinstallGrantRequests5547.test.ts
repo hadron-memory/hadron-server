@@ -73,7 +73,7 @@ describe('#5547 reinstallApp writes the owed grant requests of the edges it inst
     await reinstall();
     const rows = await grantsOf(child.id);
     expect(rows).toHaveLength(1);
-    expect(rows[0]).toMatchObject({ appId, agentId: child.id, action: 'schedule.create', actionValues: { entryNode: entry }, activatedAt: null, revokedAt: null });
+    expect(rows[0]).toMatchObject({ appId, agentId: child.id, action: 'schedule.create', values: { entryNode: entry }, activatedAt: null, revokedAt: null });
     expect(await db.grantEvent.findMany({ where: { grantId: rows[0]!.id } })).toMatchObject([{ action: 'CREATE', actorUserId: admin }]);
   });
 
@@ -118,5 +118,14 @@ describe('#5547 reinstallApp writes the owed grant requests of the edges it inst
     await reinstall();
     expect(await grantsOf(parent.id)).toEqual([]);
     expect(await grantsOf(quiet.id)).toEqual([]);
+  });
+
+  it('(E) an agent row added while the App was uninstalled is not an import edge: the reinstall writes nothing for it', async () => {
+    const direct = await agent('direct');
+    await withRequest(direct);
+    await uninstall();
+    await db.appAgent.create({ data: { appId, agentId: direct.id } });
+    await reinstall();
+    expect(await grantsOf(direct.id)).toEqual([]);
   });
 });

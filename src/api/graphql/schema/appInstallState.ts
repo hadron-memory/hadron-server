@@ -19,6 +19,8 @@ import { resolveAppRef } from '../../../lib/entityRef/appRef.js';
 import { refHasUnstorableChars } from '../../../lib/entityRef/refNamesNothing.js';
 import { normalizeUrnForLookup, parseUrnInput } from '../../../lib/urn.js';
 import { findLiveUrnAliasTargets } from '../../../lib/urnAlias.js';
+import { listUnfilteredAppInstallations } from '../../../lib/appInstallations.js';
+import { writeInstallGrantRequests } from '../../../lib/grants/installRequests.js';
 import { withAuthorizedTx } from './authorizedTx.js';
 import { requireOwnerOrOrgRole, type Context } from './resolvers.helpers.js';
 import { isAppRefResolutionFailure } from '../../../lib/auth/workerRead.js';
@@ -80,6 +82,12 @@ async function setInstalled(ctx: Context, ref: string, install: boolean): Promis
           const holder = await tx.app.findFirst({ where: { urn: current.urn, uninstalledAt: null, NOT: { id: current.id } }, select: { id: true } });
           if (holder) throw urnInUse(current.id, current.urn);
           await tx.app.update({ where: { id: current.id }, data: { uninstalledAt: null, updatedBy: ctx.userId ?? null } });
+          // #5547 (cor:acl:140:01): the import edges published while the App was uninstalled become installed by this clear, so their
+          // agents are owed their grant requests. An edge older than the uninstall was installed before it: its pair is not new.
+          const owed = (await listUnfilteredAppInstallations(tx as never, current.id))
+            .filter((i) => i.installationKind === 'DERIVED' && i.createdAt > current.uninstalledAt!)
+            .map((i) => i.agentId);
+          if (owed.length > 0) await writeInstallGrantRequests(tx, { appId: current.id, agentIds: owed, triggeredByUserId: ctx.userId ?? null });
           return;
         }
         if (current.uninstalledAt) return; // already uninstalled: no second stamp
