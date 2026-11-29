@@ -13838,7 +13838,7 @@ const recoveryPageArgs = {
 
 const recoveryEdgesArgs = {
   ...recoveryPageArgs,
-  edgeIds: z.array(z.string()).nullable().optional().describe('Restrict the result, total included, to these edge ids (1 to 200). An id that is not a visible edge of this memory is absent.'),
+  edgeIds: z.array(z.string()).nullable().optional().describe('Restrict the result, total included, to these edges (1 to 200), each an edge id or a fully qualified edge URN. A ref that is not a visible edge of this memory is absent; a string that is neither an id nor a URN is refused (URN_NOT_QUALIFIED).'),
 };
 
 

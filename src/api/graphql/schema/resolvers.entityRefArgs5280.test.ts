@@ -12,8 +12,9 @@
  * - askerWorkerFilterId: resolveReadableWorkerRef replaced by resolveWorkerRef (no read gate): pin 3b.
  * - askerWorkerFilterId: the shape check removed: pin 4 (worker row).
  * - askerAppFilterId: the canReadApp gate removed: pin 3b. resolveAppRef given includeDeleted (a deleted App matches): pin 3c.
+ * - askerAppFilterId: the App key's own-App branch removed: pin 3d.
  * - foldFilterMiss: UrnNotQualifiedError folded into NOTHING: pin 4.
- * - recoveryEdges: the URN arm dropped (ids only): pin 5.
+ * - recoveryEdges: the URN arm dropped (ids only): pin 5. The edge refs resolved before the memory gate: pin 5 (stranger).
  * - loadAiConfigByRef: the URN arm reads by id only: pin 6; its concealing read replaced by an ungated URN lookup: pin 6b.
  * - setAppChatbotAiConfig: the own-App check dropped for a URN: pin 7.
  */
@@ -167,6 +168,16 @@ describe('2-4: the questions filters', () => {
     expect(ids(await list({ askedByAppRef: foreignApp.id }))).toEqual([byForeignApp]);
   });
 
+  it('3d: an App key filters by its own App (the own-App branch: canReadApp needs a user)', async () => {
+    // Local P3-2 at 15d1959b. The App key reads the log once its memory is attached to the App.
+    await db.memory.update({ where: { id: memoryId }, data: { appId: app.id, class: 'app', visibility: null } });
+    const key = { db, appId: app.id, appKeyId: generateId(), roles: [] } as Context; // no platform role: canReadApp alone would refuse
+    const all = ids(await Q.questions(null, { logRef: logId }, key));
+    expect(all).toContain(byApp);
+    expect(ids(await Q.questions(null, { logRef: logId, askedByAppRef: app.id }, key))).toEqual([byApp]);
+    expect(ids(await Q.questions(null, { logRef: logId, askedByAppRef: `hrn:app:${app.urn}` }, key))).toEqual([byApp]);
+  });
+
   it('3c: a retired worker still filters by id and URN; a soft-deleted App names nothing, as an absent one', async () => {
     // Blind F2 at 15d1959b: retirement keeps the worker resolvable (workerRef.ts), so its questions stay filterable.
     await db.worker.update({ where: { id: worker.id }, data: { retiredAt: new Date() } });
@@ -211,6 +222,9 @@ describe('5: recoveryEdges(edgeRefs:) takes edge ids and edge URNs', () => {
     expect(await Q.recoveryEdges({}, { memoryRef: memoryId, edgeRefs: [emitEdgeUrnV2(memory.urn, 'hub:to:nowhere')] }, ctx))
       .toEqual({ total: 0, items: [] });
     expect(await codeOf(Q.recoveryEdges({}, { memoryRef: memoryId, edgeRefs: ['hub'] }, ctx))).toBe('URN_NOT_QUALIFIED');
+    // Local P3-1 at 15d1959b: the edge refs resolve AFTER the memory gate, so a caller who may not recover the memory meets
+    // the memory refusal, never the shape refusal of a ref it sent.
+    expect(await codeOf(Q.recoveryEdges({}, { memoryRef: memoryId, edgeRefs: ['hub'] }, as(stranger)))).toBe('MEMORY_NOT_FOUND');
   });
 });
 

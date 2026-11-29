@@ -373,7 +373,7 @@ const SHAPE_HADRON_LIST_QUESTIONS = {
   answered: z.boolean().optional().describe('Only answered (true) or unanswered (false) questions.'),
   state: z.array(STATE).optional().describe('Only questions in these states.'),
   priority: z.array(PRIORITY).optional().describe('Only questions with these priorities.'),
-  assigneeId: z.string().optional().describe('Only questions routed to this user id.'),
+  assigneeId: z.string().optional().describe('Only questions routed to this user: a user id or hrn:user:<handle>.'),
   unassigned: z.boolean().optional().describe('Only questions routed to no one.'),
   answeredSince: z.string().optional().describe('Only questions answered at or after this ISO date-time: with askedByMe, your pull for new answers.'),
   sort: SORT.optional().describe('The order. Default PORTAL_DEFAULT.'),
