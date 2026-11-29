@@ -11,11 +11,11 @@
  * (authorize URL, redirect URI) and the emailClient dispatch key — the
  * provider tool holds the client secret and does the code exchange.
  */
-import type { Role } from '../generated/prisma/index.js';
-import type { PrismaClient } from '../generated/prisma/index.js';
+import type { PrismaClient, Role } from '../generated/prisma/index.js';
 import crypto from 'crypto';
 import { buildAuthRateAdmission } from '../auth/authRate.js';
 import express, { type Express, type Response } from 'express';
+import { GraphQLError } from 'graphql';
 import {
   EXCHANGE_START_TTL_MS,
   connectInterstitialToken,
@@ -27,7 +27,7 @@ import {
 } from '../auth/authHandoff.js';
 import { verifyAuthenticatedJwt } from '../auth/index.js';
 import { getCurrentUserRoles } from '../middleware/auth.js';
-import { authorizationDenied } from '../lib/auth/authorizationDenied.js';
+import { authorizationDenied, AUTHORIZATION_DENIED_CODE } from '../lib/auth/authorizationDenied.js';
 import { lockAuthorityAnchors } from '../lib/auth/authorityAnchors.js';
 import { requireOrgRole } from '../api/graphql/schema/resolvers.helpers.js';
 import { createToolConnection, deleteToolConnection, subscribeToolFolder } from '../lib/emailClient.js';
@@ -154,6 +154,14 @@ export interface ConnectStart {
 export const CONNECTION_FLOW_TTL_MS = 60 * 60 * 1000;
 /** Flow rows are kept a day past their hour, then swept by the next start; nothing reads them after the hour. */
 const CONNECTION_FLOW_RETENTION_MS = 24 * 60 * 60 * 1000;
+/**
+ * The callback's connection upsert may WAIT on the org+user authority anchors while a concurrent account
+ * deletion holds them exclusive (deleteUserAccount's own transaction, #5590's in-tx re-judge). Prisma's
+ * default interactive-transaction timeout is 5 s — shorter than a deletion in flight — which would abort
+ * the connect as `connection_failed` instead of waiting the deletion out and re-judging under it. The wait
+ * is the only leg this window adds; nothing else in the transaction stretches with it.
+ */
+const CONNECT_TX_TIMEOUT_MS = 30_000;
 
 /** Where a settle writes: the shared client, or the transaction that also records the connection. */
 type FlowWriter = Pick<typeof db, 'connectionFlow'>;
@@ -703,6 +711,11 @@ export function mountMailboxConnectRoutes(app: Express, cfg: MailboxConnectConfi
           { kind: 'org', id: pending.orgId },
           { kind: 'user', id: pending.userId },
         ], 'shared');
+        // The shared gates declare `db: PrismaClient`; a Prisma transaction client is the same runtime
+        // object minus the denied admin methods ($disconnect and kin), none of which the gates touch —
+        // so one documented cast here, at the boundary (Gaia P3 on the #5590 delta). The alternative,
+        // narrowing the gates' own signatures to `Pick<Prisma.TransactionClient, …>` workerName-style,
+        // is a production change in the gates' files, outside this delta.
         const txDb = tx as unknown as PrismaClient;
         const freshRoles = await getCurrentUserRoles(txDb, { userId: pending.userId });
         if (freshRoles === null) throw authorizationDenied();
@@ -755,9 +768,7 @@ export function mountMailboxConnectRoutes(app: Express, cfg: MailboxConnectConfi
         // The flow settles in the same transaction as the connection it announces: both land or neither does.
         if (pending.origin === 'graphql') await settleConnectionFlow(pending.flowId, { connectionId: row.id }, tx);
         return row;
-        // The anchor wait must outlive a deletion in flight (Prisma's 5s default would abort the
-        // connect as `connection_failed` while the deletion still holds the anchors exclusive).
-      }, { timeout: 30_000 });
+      }, { timeout: CONNECT_TX_TIMEOUT_MS });
 
       if (superseded) void deleteToolConnection(superseded.provider, superseded.id);
 
@@ -793,10 +804,13 @@ export function mountMailboxConnectRoutes(app: Express, cfg: MailboxConnectConfi
       successUrl.searchParams.set('provider', cfg.provider);
       res.redirect(successUrl.toString());
     } catch (err) {
-      // The in-tx re-judge refuses with `authorizationDenied()` ('Forbidden'), the same shape the
-      // pre-exchange check throws; an authority narrowed mid-flow is an expected refusal, not an
-      // operational fault (the first catch's posture), so it is not logged as one.
-      const forbidden = err instanceof Error && err.message === 'Forbidden';
+      // The in-tx re-judge refuses with `authorizationDenied()` — a GraphQLError carrying the typed
+      // FORBIDDEN code, the one spelling a catch that folds a typed denial matches (#4971; the same
+      // test resolvers.appRun.ts and resolvers.secret.ts use). NOT the message text: unlike the first
+      // catch, this try also wraps the provider tool call, and a provider error whose text happens to
+      // read 'Forbidden' (an HTTP 403 body) must stay an operational fault — logged, `connection_failed`
+      // — not pass as an authority refusal (Gaia P2 on the #5590 delta).
+      const forbidden = err instanceof GraphQLError && err.extensions?.code === AUTHORIZATION_DENIED_CODE;
       if (!forbidden) console.error(`[${cfg.logPrefix}] Callback error:`, err);
       // If the tool already minted a connection but core failed to record it,
       // tear the orphan down — otherwise every failed attempt leaks a live
