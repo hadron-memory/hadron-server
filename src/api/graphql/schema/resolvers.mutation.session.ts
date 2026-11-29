@@ -798,7 +798,7 @@ type ResumeSessionInput = {
  * key or an impersonation. Anything else answers exactly as an absent session (the claim is the caller's own
  * recovery handle, so no one else's session is theirs to name).
  */
-async function ownSessionForClaim(ctx: Context, sessionId: string) {
+export async function ownSessionForClaim(ctx: Context, sessionId: string) {
   const session = await ctx.db.session.findUnique({
     where: { id: sessionId },
     select: { id: true, userId: true, appId: true, workerId: true, endedAt: true, deletedAt: true },
@@ -873,7 +873,7 @@ const workerMismatch = (
   );
 };
 
-const sessionEndedForClaim = (sessionId: string) =>
+export const sessionEndedForClaim = (sessionId: string) =>
   new GraphQLError(
     'This session has ended. Write the claim before the end: endSession(resumeClaim: true) writes it with the handoff.',
     { extensions: { code: 'SESSION_ENDED', sessionId } },
