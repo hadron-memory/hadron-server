@@ -8,6 +8,7 @@
  * second server process holding the slot looks like to this one (its in-memory set is empty).
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { Client } from 'pg';
 import { db } from '../../integrations/db/client.js';
 import { cleanDb } from '../../test/helpers.js';
 import { generateId } from '../id.js';
@@ -45,12 +46,20 @@ async function holdElsewhere(key: string) {
   return async () => { release(); await done; };
 }
 
-/** Whether `key` is free right now, judged from a separate connection (takes and immediately drops it). */
+/**
+ * Whether `key` is free right now, judged on its OWN connection outside the Prisma pool (takes and immediately drops it).
+ * Outside the pool on purpose: advisory locks are re-entrant within a session, so a pooled connection that still holds a
+ * leaked session-level lock would take it again and read "free".
+ */
 async function isFree(key: string): Promise<boolean> {
-  return db.$transaction(async (tx) => {
-    const [{ ok }] = await tx.$queryRaw<Array<{ ok: boolean }>>`SELECT pg_try_advisory_xact_lock(hashtextextended(${key}, 0)) AS ok`;
+  const client = new Client({ connectionString: process.env.DATABASE_URL });
+  await client.connect();
+  try {
+    await client.query('BEGIN');
+    const { rows: [{ ok }] } = await client.query<{ ok: boolean }>('SELECT pg_try_advisory_xact_lock(hashtextextended($1, 0)) AS ok', [key]);
+    await client.query('ROLLBACK');
     return ok;
-  });
+  } finally { await client.end(); }
 }
 
 beforeEach(async () => {
@@ -145,5 +154,28 @@ describe('#5498 the slot is transaction-scoped: held only while the statement\'s
     })).then(() => null, (e: unknown) => e);
     expect(String((err as { meta?: { code?: string }; message?: string })?.meta?.code ?? (err as Error)?.message)).toMatch(/57014|statement timeout|canceling statement/);
     expect(await isFree(slotKey(`USER:${userA}`))).toBe(true);
+  });
+});
+
+describe('#5498 the slot is taken BEFORE the statement runs', () => {
+  it('with the slot held elsewhere and the statement unable to run, the search is refused at once, not after the statement', async () => {
+    vi.stubEnv('REGEX_SEARCH_TIMEOUT_MS', '1000');
+    // Another instance holds the caller's slot AND the table the statement reads. Slot first: refused RATE_LIMITED at once.
+    // Statement first: the statement waits on the table lock until the budget cancels it (57014), so the cap capped nothing.
+    const other = new Client({ connectionString: process.env.DATABASE_URL });
+    await other.connect();
+    try {
+      await other.query('BEGIN');
+      await other.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [slotKey(`USER:${userA}`)]);
+      await other.query('LOCK TABLE nodes IN ACCESS EXCLUSIVE MODE');
+      const ident: RateIdentity = { principal: `USER:${userA}`, internal: false };
+      const err: any = await withRegexSearchSlot(db, ident, 1000, (takeSlot) => postgresRetrievalProvider.regexSearch({
+        db, pattern: 'foo', memoryIds: [memoryId], limit: 5, takeSlot,
+      })).then(() => null, (e: unknown) => e);
+      expect(err?.extensions).toMatchObject({ code: 'RATE_LIMITED', fieldClass: 'REGEX_SEARCH' });
+    } finally {
+      await other.query('ROLLBACK').catch(() => undefined);
+      await other.end();
+    }
   });
 });
