@@ -1,6 +1,6 @@
 -- #5453 (Holger, 2026-11-27) — every node that defines an Agent is type `system`, and a role names its kind.
 -- The data step. The ONE source of this SQL: included verbatim by prisma/post-push.sql (dev DB, test template,
--- CI), just before boot-prompt-invariants.sql, and copied into 20261128010000_definition_node_roles (prod, which
+-- CI), just before boot-prompt-invariants.sql, and copied into 20261129120000_definition_node_roles (prod, which
 -- does not run post-push.sql), where the constraint swap follows it in the same transaction. Change it only
 -- together with a new migration that carries the new text.
 --

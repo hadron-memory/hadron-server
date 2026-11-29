@@ -1,5 +1,6 @@
 // agentQueries — extracted from resolvers.ts Query (split step 3). No behavior change.
 import { GraphQLError } from 'graphql';
+import { agentHasNoSystemMemory } from '../../../lib/agentSystemMemory.js';
 import { Prisma } from '../../../generated/prisma/index.js';
 import { decryptToken } from '../../../lib/tokenCrypto.js';
 import { AI_PROVIDER_ENDPOINTS, effectiveApiStyle, effectiveEndpoint } from '../../../lib/aiEndpoint.js';
@@ -140,7 +141,7 @@ export const agentQueries = {
       // #5110: typed, so the wire does not mask it as a server fault; repairAgentSystemMemory's code for the same state.
       // Reached only past the read gate and ADMIN, so it tells a non-manager nothing (cor:dmo:050:23 S5, S6).
       if (read.kind === 'no-system-memory') {
-        throw new GraphQLError('Agent has no system memory', { extensions: { code: 'AGENT_HAS_NO_SYSTEM_MEMORY', agentId: agent.id } });
+        throw agentHasNoSystemMemory(agent.id);
       }
       return read.list;
     },
