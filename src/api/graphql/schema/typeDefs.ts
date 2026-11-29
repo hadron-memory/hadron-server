@@ -10137,8 +10137,8 @@ export const typeDefs = `#graphql
     recoveryNode(nodeRef: ID!): RecoveryNode
     "Page through retained deleted nodes you can recover. Default 20, maximum 200; total counts all accessible results. No timed purge. hrn:node:hadronmemory.com:specs:cor:api:120:04"
     recoveryNodes(memoryRef: ID!, limit: Int = 20, offset: Int = 0): RecoveryNodesPage!
-    "Inspect live edges and accessible deleted endpoints in one memory you can read and write. Default 20, maximum 200. edgeIds (1 to 200 ids) restricts the result, total included, to those edges; an id that is not a visible edge of this memory is absent. hrn:node:hadronmemory.com:specs:cor:api:110:02"
-    recoveryEdges(memoryRef: ID!, edgeIds: [ID!], limit: Int = 20, offset: Int = 0): RecoveryEdgesPage!
+    "Inspect live edges and accessible deleted endpoints in one memory you can read and write. Default 20, maximum 200. edgeRefs (1 to 200 edge ids or fully qualified edge URNs, #5280) restricts the result, total included, to those edges; a ref that is not a visible edge of this memory is absent. hrn:node:hadronmemory.com:specs:cor:api:110:02"
+    recoveryEdges(memoryRef: ID!, edgeRefs: [ID!], limit: Int = 20, offset: Int = 0): RecoveryEdgesPage!
     "#1719: review exact automation graph bytes and digest. triggerRef is the trigger row ID; MANUAL uses the origin AppRun ID. Only its run-as user or the manager of an App-only trigger may preview."
     previewAutomation(triggerKind: AutomationTriggerKind!, triggerRef: String!): JSON!
     "#3457: what a schedule would do before it exists (org ADMIN of the App, checked first; writes nothing). Admin, App, Agent and timing refusals are createAgentSchedule's errors; an entry create would store UNADOPTED is the typed outcome CANNOT_BE_ADOPTED."
@@ -11105,14 +11105,16 @@ export const typeDefs = `#graphql
       authorizes: Boolean
       "#4428 — true: answered (ANSWERED_UNCONFIRMED, DECIDED or STALE); false: OPEN."
       answered: Boolean
-      "#4428 — the question\'s effective assignee is this user (an account merged into theirs matches)."
-      assigneeId: ID
-      "#4428 — true: no effective assignee. With assigneeId, either match is kept; false alone: has one."
+      "#4428 — the question\'s effective assignee is this user (an account merged into theirs matches). #5280: a user id or hrn:user:<handle>; one that names nothing matches no question."
+      assigneeRef: ID
+      "#4428 — true: no effective assignee. With assigneeRef, either match is kept; false alone: has one."
       unassigned: Boolean
       "#4428 — the caller asked it (same worker with a person behind it, same user, or same bare App key)."
       askedByMe: Boolean
-      askedByWorkerId: ID
-      askedByAppId: ID
+      "#5280 — asked by this worker (id or URN). A worker that does not exist and one the caller may not read both match no question."
+      askedByWorkerRef: ID
+      "#5280 — asked by this App (id or URN). An App that does not exist and one the caller may not read both match no question."
+      askedByAppRef: ID
       "#4428 — has a standing answer given at or after this instant."
       answeredSince: DateTime
       sort: QuestionSort = PORTAL_DEFAULT
@@ -13231,13 +13233,13 @@ export const typeDefs = `#graphql
     setAppProperties(appRef: String!, properties: JSON, expectedRevision: Int, instruction: ActInstructionInput): App!
 
     """
-    #3957 (hrn:node:hadronmemory.com:specs:cor:dmo:050:10, hrn:node:hadronmemory.com:specs:cor:dmo:050:12): set (configId) or clear (null) the App's chatbot
+    #3957 (hrn:node:hadronmemory.com:specs:cor:dmo:050:10, hrn:node:hadronmemory.com:specs:cor:dmo:050:12): set (configRef) or clear (null) the App's chatbot
     AI config. Whoever manages the App, a platform admin included even on a user-owned App: choosing a config reads,
-    sets and tests no key. A person acting as themselves. configId must be one of THIS App's own configs; another
-    App's, a deleted one and an unknown id all get the same AiServiceConfigNotFoundError. A disabled own config is
+    sets and tests no key. A person acting as themselves. configRef (#5280: an id or an hrn:aiconf: URN) must be one of THIS App's own configs; another
+    App's, a deleted one and an unknown ref all get the same AiServiceConfigNotFoundError. A disabled own config is
     accepted and skipped at turn time until it is enabled again.
     """
-    setAppChatbotAiConfig(appRef: ID!, configId: ID): App!
+    setAppChatbotAiConfig(appRef: ID!, configRef: ID): App!
     """
     #2022 (hrn:node:hadronmemory.com:specs:cor:agt:090:01, :06) — set a stop signal. Whoever manages the App: any level and
     scope. A host key: a HALT on its own host only. Never replaces another signal. Refusals: APP_MANAGER_REQUIRED,
@@ -16019,6 +16021,7 @@ export const typeDefs = `#graphql
 
     """
     036-ai-service-config: update a named AI config. All fields optional.
+    ref (#5280): the config's id or its hrn:aiconf: URN; one the caller may not manage answers as a missing one.
 
     apiKey semantics: omitted = keep the stored key; empty string =
     clear it (explicit null also clears); non-empty = replace (encrypted,
@@ -16030,7 +16033,7 @@ export const typeDefs = `#graphql
     access to its stored credential.
     """
     updateAiServiceConfig(
-      id: ID!
+      ref: ID!
       name: String
       provider: String
       model: String
@@ -16044,7 +16047,7 @@ export const typeDefs = `#graphql
     ): AiServiceConfig!
 
     """
-    #1378: test a SAVED config by id with one small real call, through the same
+    #1378: test a SAVED config by ref (#5280: id or hrn:aiconf: URN) with one small real call, through the same
     client, endpoint and egress guard a run uses; the stored key never leaves
     the server. The override argument tests edited values without saving them. Auth: as
     updateAiServiceConfig; refused under impersonation. Every test that
@@ -16060,15 +16063,16 @@ export const typeDefs = `#graphql
     ai-config-test-chat) under the same one rate-limit unit. Absent or false,
     the result and the call are exactly what they were.
     """
-    testAiServiceConfig(id: ID!, override: AiServiceConfigTestOverride, chatProbe: Boolean = false): AiServiceConfigTestResult!
+    testAiServiceConfig(ref: ID!, override: AiServiceConfigTestOverride, chatProbe: Boolean = false): AiServiceConfigTestResult!
 
     """
     036-ai-service-config: delete a named AI config (hard delete; the
     resolution walk simply no longer finds it).
 
-    Auth: admin rights on the owning entity (as aiServiceConfigs).
+    Auth: admin rights on the owning entity (as aiServiceConfigs). ref (#5280): the config's
+    id or its hrn:aiconf: URN.
     """
-    deleteAiServiceConfig(id: ID!): Boolean!
+    deleteAiServiceConfig(ref: ID!): Boolean!
 
     """
     Spec 049 Phase 2 — create a named scope on exactly one owner. Auth by

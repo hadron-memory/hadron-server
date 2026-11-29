@@ -249,7 +249,9 @@ export function registerQuestionTools(server: McpServer, deps: { db: PrismaClien
       + 'you asked, pass askedByMe: true with answeredSince (the time of your last check).',
     SHAPE_HADRON_LIST_QUESTIONS,
     async (args) => run(async (ctx) => {
-      const page = await Q.questions({}, pick(args as Input, LIST_FIELDS), ctx);
+      // #5280: the GraphQL filter is `assigneeRef` (id or hrn:user: URN); this tool keeps its `assigneeId` name.
+      const { assigneeId, ...rest } = pick(args as Input, LIST_FIELDS) as Input & { assigneeId?: unknown };
+      const page = await Q.questions({}, assigneeId === undefined ? rest : { ...rest, assigneeRef: assigneeId }, ctx);
       const lines = await Promise.all(page.items.map((v) => questionLine(v, ctx)));
       return [`${page.items.length} of ${page.total}`, ...lines].join('\n');
     }),

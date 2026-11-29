@@ -45,7 +45,7 @@ afterAll(async () => {
 
 const ctxFor = (userId: string, extra: Partial<Context> = {}): Context => ({ db, roles: [], userId, ...extra }) as Context;
 const M = resolvers.Mutation as unknown as {
-  testAiServiceConfig: (p: unknown, a: { id: string; chatProbe?: boolean }, c: Context) => Promise<Record<string, any>>;
+  testAiServiceConfig: (p: unknown, a: { ref: string; chatProbe?: boolean }, c: Context) => Promise<Record<string, any>>;
 };
 
 async function mkKimi(data: Record<string, unknown> = {}) {
@@ -76,7 +76,7 @@ describe('#4170 testAiServiceConfig on kimi', () => {
     const host = await db.hadronServer.create({ data: { id: generateId(), url: 'https://test.hadron.local' } });
     for (const owner of [{ organizationId: org.id }, { hadronServerId: host.id }]) {
       const cfg = await mkKimi({ apiKeyEncrypted: null, apiKeyPreview: null, endpoint: null, organizationId: null, ...owner });
-      const r = await M.testAiServiceConfig({}, { id: cfg.id }, ctxFor(admin.id, { roles: ['ADMIN'], organizationId: org.id }));
+      const r = await M.testAiServiceConfig({}, { ref: cfg.id }, ctxFor(admin.id, { roles: ['ADMIN'], organizationId: org.id }));
       expect(r).toMatchObject({ ok: false, used: { key: 'NONE' }, error: { code: 'NO_API_KEY' } });
       expect(JSON.stringify(r)).not.toContain(SENTINEL);
     }
@@ -88,7 +88,7 @@ describe('#4170 testAiServiceConfig on kimi', () => {
 
   it('the plain probe sends the saved key to the endpoint; the chat probe is UNSUPPORTED_PROVIDER with no tools request', async () => {
     const cfg = await mkKimi();
-    const r = await M.testAiServiceConfig({}, { id: cfg.id, chatProbe: true }, ctxFor(admin.id));
+    const r = await M.testAiServiceConfig({}, { ref: cfg.id, chatProbe: true }, ctxFor(admin.id));
     expect(r.chat).toEqual({ status: 'UNSUPPORTED_PROVIDER' });
     expect(captured.map((c) => [c.path, c.auth, c.hasTools])).toEqual([['/v1/chat/completions', 'Bearer kimi-saved-key', false]]);
   });

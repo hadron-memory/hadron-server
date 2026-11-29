@@ -14,6 +14,7 @@ import {
 import { creditGateActive } from '../../../lib/metering/switches.js';
 import { resolveAgentRef } from '../../../lib/entityRef/agentRef.js';
 import { resolveAppRef } from '../../../lib/entityRef/appRef.js';
+import { isAiConfigUrnRef } from '../../../lib/entityRef/aiConfigRef.js';
 import { AgentNotFoundError } from '../../../lib/entityRef/errors.js';
 import { assertAgentTaskSearch, listAgentProcesses, listAgentTasks, reverifyServed, type ListedNode } from '../../../lib/agentDefinitionLists.js';
 import { readAgentRevisionList } from '../../../lib/agentRevisionSnapshot.js';
@@ -393,7 +394,7 @@ export const agentQueries = {
       if (!ctx.userId && !isPlatformAdmin(ctx)) throw unauthenticatedError();
       // #3857: an `hrn:aiconf:` URN takes the concealing path (V63); a bare id
       // keeps the posture below.
-      if (/^(?:hrn|urn):/i.test(ref.trim())) {
+      if (isAiConfigUrnRef(ref)) {
         const found = await readAiServiceConfigByUrn(ctx, ref);
         return found ? toGqlAiServiceConfig(found) : null;
       }

@@ -34,6 +34,7 @@ import { GraphQLError } from 'graphql';
 import type { Prisma } from '../../../generated/prisma/index.js';
 import type { Context } from './resolvers.helpers.js';
 import {
+  canReadApp,
   concealUnreadableDenial,
   getAccessibleMemoryIds,
   isAuthorizationDenial,
@@ -52,6 +53,11 @@ import { loadCommentActor, type CommentActorRef } from './resolvers.comments.js'
 import { NodeNotFoundError } from '../../../lib/entityRef/errors.js';
 import { resolveMemoryRef } from '../../../lib/entityRef/memoryRef.js';
 import { resolveAppRef } from '../../../lib/entityRef/appRef.js';
+import { resolveUserRef } from '../../../lib/entityRef/userRef.js';
+import { isId as isIdShape } from '../../../lib/entityRef/shape.js';
+import { refNamesNothing } from '../../../lib/entityRef/refNamesNothing.js';
+import { parseUrnV2, UrnNotQualifiedError, UrnParseError } from '../../../lib/urn.js';
+import { resolveReadableWorkerRef } from './resolvers.worker.js';
 import { isAppRefResolutionFailure } from '../../../lib/auth/workerRead.js';
 import { EntityNotFoundError } from '../../../lib/entityRef/errors.js';
 import { portalUrlForUrn } from '../../../lib/portalUrl.js';
@@ -1284,6 +1290,59 @@ async function readableAppMemoryIds(ctx: Context, appRef: string): Promise<strin
   return memories.map((m) => m.id);
 }
 
+/** #5280: what a filter ref resolves to when it names nothing, or names something the caller may not read. Matches no question. */
+const NOTHING: unique symbol = Symbol('names-nothing');
+type FilterId = string | typeof NOTHING;
+
+/**
+ * #5280: the typed refusals of a malformed ref (URN_NOT_QUALIFIED, the parse error's BAD_USER_INPUT) are kept; every other
+ * name-resolution outcome, an ambiguous legacy URN included (#2975 ruling (a)), names nothing. A fault propagates.
+ */
+function foldFilterMiss(error: unknown): typeof NOTHING {
+  if (error instanceof UrnNotQualifiedError || error instanceof UrnParseError) throw error;
+  if (refNamesNothing(error, { ambiguousNamesNothing: true })) return NOTHING;
+  throw error;
+}
+
+/**
+ * #5280: `assigneeRef`, a user by PK or `hrn:user:<handle>`. Identity only, soft-deleted rows included, as the PK compare it
+ * replaces: the answer is computed over the questions the caller can already read, so a user the caller shares nothing with
+ * answers exactly as one that does not exist (an empty match).
+ */
+async function assigneeFilterId(ctx: Context, ref: string): Promise<FilterId> {
+  try { return (await resolveUserRef(ctx.db, ref, { includeDeleted: true })).id; } catch (e) { return foldFilterMiss(e); }
+}
+
+/**
+ * #5280: `askedByWorkerRef`, through the READABLE worker resolver (cor:api:140:03): an unreadable worker is the same
+ * WORKER_NOT_FOUND as an absent one, and both name nothing. That resolver folds a malformed ref into not-found too, so the
+ * shape is judged first: a ref that is neither an id nor an `hrn:worker:` URN is URN_NOT_QUALIFIED, as for every other ref.
+ */
+async function askerWorkerFilterId(ctx: Context, ref: string): Promise<FilterId> {
+  const trimmed = ref.trim();
+  if (!isIdShape(trimmed)) {
+    let worker = false;
+    try { worker = parseUrnV2(trimmed).type === 'worker'; } catch { /* judged below */ }
+    if (!worker) throw new UrnNotQualifiedError(ref);
+  }
+  try { return (await resolveReadableWorkerRef(ctx, ref)).worker.id; } catch (e) {
+    if (e instanceof GraphQLError && e.extensions.code === 'WORKER_NOT_FOUND') return NOTHING;
+    throw e;
+  }
+}
+
+/**
+ * #5280: `askedByAppRef`, an App by PK or URN, then the App READ gate: an App the caller may not read names nothing, exactly
+ * as an absent one. An App key reads its own App.
+ */
+async function askerAppFilterId(ctx: Context, ref: string): Promise<FilterId> {
+  let id: string;
+  try { ({ id } = await resolveAppRef(ctx.db, ref)); } catch (e) { return foldFilterMiss(e); }
+  if (!ctx.userId && ctx.appId === id) return id;
+  const app = await ctx.db.app.findUnique({ where: { id }, select: { id: true, organizationId: true, ownerUserId: true, deletedAt: true } });
+  return app && await canReadApp(ctx, app) ? id : NOTHING;
+}
+
 export const questionQueries = {
   /** §6.1a — a log's settings, under its memory's read gate. Null when missing or unreadable. */
   questionLog: (_: unknown, { ref }: { ref: string }, ctx: Context) => loadLogView(ctx, ref),
@@ -1335,8 +1394,8 @@ export const questionQueries = {
     args: {
       logRef?: string | null; awaitingMe?: boolean | null; appRef?: string | null;
       state?: QuestionState[] | null; tier?: string | null; priority?: string[] | null; authorizes?: boolean | null;
-      answered?: boolean | null; assigneeId?: string | null; unassigned?: boolean | null;
-      askedByMe?: boolean | null; askedByWorkerId?: string | null; askedByAppId?: string | null; answeredSince?: Date | string | null;
+      answered?: boolean | null; assigneeRef?: string | null; unassigned?: boolean | null;
+      askedByMe?: boolean | null; askedByWorkerRef?: string | null; askedByAppRef?: string | null; answeredSince?: Date | string | null;
       sort?: QuestionSortName | null; limit?: number | null; offset?: number | null;
     },
     ctx: Context,
@@ -1355,6 +1414,11 @@ export const questionQueries = {
       if (Number.isNaN(at.getTime())) throw new GraphQLError('answeredSince is not a time.', { extensions: { code: 'BAD_USER_INPUT' } });
       answeredSince = at.toISOString();
     }
+    // #5280: each filter ref resolves (PK or URN) before anything is read. A malformed ref keeps its typed refusal; a ref
+    // that names nothing and one naming what the caller may not read both become NOTHING, which matches no question.
+    const assigneeRef = args.assigneeRef ? await assigneeFilterId(ctx, args.assigneeRef) : undefined;
+    const askedByWorker = args.askedByWorkerRef ? await askerWorkerFilterId(ctx, args.askedByWorkerRef) : undefined;
+    const askedByApp = args.askedByAppRef ? await askerAppFilterId(ctx, args.askedByAppRef) : undefined;
     let where: Prisma.NodeWhereInput;
     if (args.awaitingMe) {
       if (!ctx.userId || ctx.impersonation) return { items: [], total: 0 };
@@ -1401,7 +1465,7 @@ export const questionQueries = {
     const tier = toTier(args.tier);
     const priorities = args.priority?.map(toPriority);
     // #4428 §3 — every filter reads the EVALUATED view, never `properties`.
-    const assigneeIds = args.assigneeId ? await identitiesOf(ctx.db, args.assigneeId) : null;
+    const assigneeIds = assigneeRef === undefined ? null : assigneeRef === NOTHING ? new Set<string>() : await identitiesOf(ctx.db, assigneeRef);
     const byMe = args.askedByMe ? true : null;
     views = views.filter((v) => {
       if (args.state && !args.state.includes(v.evaluation.state)) return false;
@@ -1415,11 +1479,11 @@ export const questionQueries = {
       }
       const eff = v.effectiveAssigneeId ?? null;
       const mine = !!assigneeIds && eff !== null && assigneeIds.has(eff);
-      if (args.assigneeId && args.unassigned) { if (!mine && eff !== null) return false; }
-      else if (args.assigneeId) { if (!mine) return false; }
+      if (assigneeIds && args.unassigned) { if (!mine && eff !== null) return false; }
+      else if (assigneeIds) { if (!mine) return false; }
       else if (args.unassigned != null) { if (args.unassigned ? eff !== null : eff === null) return false; }
-      if (args.askedByWorkerId && v.shown?.askedBy.workerId !== args.askedByWorkerId) return false;
-      if (args.askedByAppId && v.shown?.askedBy.appId !== args.askedByAppId) return false;
+      if (askedByWorker !== undefined && (askedByWorker === NOTHING || v.shown?.askedBy.workerId !== askedByWorker)) return false;
+      if (askedByApp !== undefined && (askedByApp === NOTHING || v.shown?.askedBy.appId !== askedByApp)) return false;
       if (answeredSince !== null) {
         const at = answeredAtOf(v);
         if (at === null || new Date(at).getTime() < new Date(answeredSince).getTime()) return false;

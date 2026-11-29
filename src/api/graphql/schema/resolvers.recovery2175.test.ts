@@ -539,7 +539,7 @@ describe('single-node restore', () => {
   });
 });
 
-describe('recoveryEdges(edgeIds:) (#2818)', () => {
+describe('recoveryEdges(edgeRefs:) (#2818, renamed #5280)', () => {
   /** Shown, ancestor-hidden, unreadable, unrecoverable and deleted edges, plus a foreign memory's edge. */
   async function graph() {
     const hub = await node('hub', { deletedAt: null });
@@ -583,24 +583,24 @@ describe('recoveryEdges(edgeIds:) (#2818)', () => {
     ];
     for (const set of sets) {
       const expected = full.items.filter((item: any) => set.includes(item.id));
-      const restricted = await Q.recoveryEdges({}, { memoryRef: memoryId, edgeIds: set, limit: 200 }, ctx());
+      const restricted = await Q.recoveryEdges({}, { memoryRef: memoryId, edgeRefs: set, limit: 200 }, ctx());
       expect(restricted).toEqual({ total: expected.length, items: expected });
     }
-    const paged = await Q.recoveryEdges({}, { memoryRef: memoryId, edgeIds: [e.retained.id, e.readable.id, e.live.id], limit: 1, offset: 1 }, ctx());
+    const paged = await Q.recoveryEdges({}, { memoryRef: memoryId, edgeRefs: [e.retained.id, e.readable.id, e.live.id], limit: 1, offset: 1 }, ctx());
     expect(paged).toEqual({ total: 3, items: full.items.slice(1, 2) });
   });
   it('keeps an unreadable or unrecoverable endpoint absent with and without edgeIds', async () => {
     const { edges: e } = await graph();
     for (const masked of [e.sealed.id, e.unrecoverable.id, e.underDeleted.id]) {
       expect(ids(await Q.recoveryEdges({}, { memoryRef: memoryId, limit: 200 }, ctx()))).not.toContain(masked);
-      expect(await Q.recoveryEdges({}, { memoryRef: memoryId, edgeIds: [masked] }, ctx())).toEqual({ total: 0, items: [] });
+      expect(await Q.recoveryEdges({}, { memoryRef: memoryId, edgeRefs: [masked] }, ctx())).toEqual({ total: 0, items: [] });
     }
   });
   it('authorizes only the endpoint memories of the requested edges', async () => {
     const { readOnly, sealed, edges: e } = await graph();
     const lookups = vi.spyOn(db.memory, 'findUnique');
     try {
-      await Q.recoveryEdges({}, { memoryRef: memoryId, edgeIds: [e.live.id] }, ctx());
+      await Q.recoveryEdges({}, { memoryRef: memoryId, edgeRefs: [e.live.id] }, ctx());
       const looked = lookups.mock.calls.map(([args]) => (args as { where: { id?: string } }).where.id);
       expect(looked).toContain(memoryId);
       expect(looked).not.toContain(readOnly.id);
@@ -613,7 +613,7 @@ describe('recoveryEdges(edgeIds:) (#2818)', () => {
     try {
       const edgeIds = Array.from({ length: count }, () => generateId());
       for (const memoryRef of [memoryId, generateId()]) {
-        await expect(Q.recoveryEdges({}, { memoryRef, edgeIds }, ctx())).rejects.toMatchObject({ extensions: { code: 'BAD_USER_INPUT' } });
+        await expect(Q.recoveryEdges({}, { memoryRef, edgeRefs: edgeIds }, ctx())).rejects.toMatchObject({ extensions: { code: 'BAD_USER_INPUT' } });
       }
       expect(raw).not.toHaveBeenCalled();
       for (const lookup of lookups) expect(lookup).not.toHaveBeenCalled();
@@ -633,22 +633,22 @@ describe('recoveryEdges(edgeIds:) (#2818)', () => {
     const raw = vi.spyOn(db, '$queryRaw');
     try {
       await expect(Q.recoveryEdges({}, { memoryRef: memoryId }, caller)).rejects.toThrow(MemoryNotFoundError);
-      await expect(Q.recoveryEdges({}, { memoryRef: memoryId, edgeIds: [e.live.id, e.retained.id] }, caller)).rejects.toThrow(MemoryNotFoundError);
+      await expect(Q.recoveryEdges({}, { memoryRef: memoryId, edgeRefs: [e.live.id, e.retained.id] }, caller)).rejects.toThrow(MemoryNotFoundError);
       expect(raw).not.toHaveBeenCalled();
     } finally { raw.mockRestore(); }
   });
   it('accepts exactly 200 ids and treats null as omitted', async () => {
     const { edges: e } = await graph();
     const edgeIds = [e.live.id, ...Array.from({ length: 199 }, () => generateId())];
-    expect(ids(await Q.recoveryEdges({}, { memoryRef: memoryId, edgeIds }, ctx()))).toEqual([e.live.id]);
-    expect((await Q.recoveryEdges({}, { memoryRef: memoryId, edgeIds: null }, ctx())).total).toBe(3);
+    expect(ids(await Q.recoveryEdges({}, { memoryRef: memoryId, edgeRefs: edgeIds }, ctx()))).toEqual([e.live.id]);
+    expect((await Q.recoveryEdges({}, { memoryRef: memoryId, edgeRefs: null }, ctx())).total).toBe(3);
   });
   it('serves the same restriction over GraphQL and MCP', async () => {
     const { edges: e } = await graph();
     const set = [e.retained.id, e.sealed.id, e.readable.id];
-    const direct = JSON.parse(JSON.stringify(await Q.recoveryEdges({}, { memoryRef: memoryId, edgeIds: set }, ctx())));
+    const direct = JSON.parse(JSON.stringify(await Q.recoveryEdges({}, { memoryRef: memoryId, edgeRefs: set }, ctx())));
     const schema = buildSchema(typeDefs);
-    const read = await graphql({ schema, source: `query($m: ID!, $ids: [ID!]) { recoveryEdges(memoryRef: $m, edgeIds: $ids) { total items { id } } }`,
+    const read = await graphql({ schema, source: `query($m: ID!, $ids: [ID!]) { recoveryEdges(memoryRef: $m, edgeRefs: $ids) { total items { id } } }`,
       variableValues: { m: memoryId, ids: set }, contextValue: ctx(), fieldResolver: (parent, args, context, info) => {
         const fields = resolvers[info.parentType.name as keyof typeof resolvers] as Record<string, Function> | undefined;
         const resolver = fields?.[info.fieldName];

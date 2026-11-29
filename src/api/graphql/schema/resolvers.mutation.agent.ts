@@ -6,6 +6,7 @@ import { endHeldGrants } from '../../../lib/grants/departure.js';
 import { encryptToken } from '../../../lib/tokenCrypto.js';
 import { refuseLegacyBaseUrl, requireEndpointFor, requireKeyFor, validateApiStyle, validateEndpoint } from '../../../lib/aiEndpoint.js';
 import { testAiServiceConfig, type AiConfigTestOverride } from '../../../controller/operations/testAiServiceConfig.js';
+import { isAiConfigUrnRef } from '../../../lib/entityRef/aiConfigRef.js';
 import { assertAgentPublicAllowed } from '../../../lib/agentPublicCongruence.js';
 
 /**
@@ -91,6 +92,7 @@ import {
   lockAiConfigAppOwnerInstalled,
   suppliedSlug,
   assertNameNotBlank,
+  readAiServiceConfigByUrn,
 } from './resolvers.helpers.js';
 import { recordUrnRename } from '../../../lib/urnAlias.js';
 import { authorizationDenied } from '../../../lib/auth/authorizationDenied.js';
@@ -2004,7 +2006,7 @@ export const agentMutations = {
     updateAiServiceConfig: async (
       _: unknown,
       args: {
-        id: string;
+        ref: string;
         name?: string | null;
         provider?: string | null;
         model?: string | null;
@@ -2017,8 +2019,7 @@ export const agentMutations = {
       ctx: Context,
     ) => {
       try {
-        const existing = await ctx.db.aiServiceConfig.findUnique({ where: { id: args.id } });
-        if (!existing) throw new AiServiceConfigNotFoundError(args.id);
+        const existing = await loadAiConfigByRef(ctx, args.ref);
         const owner = aiConfigOwnerOf(existing);
         const { ownerWhere: updateOwnerWhere } = await requireAiConfigOwnerAdmin(ctx, owner.ownerType, owner.ownerId);
         await assertAiConfigAppOwnerInstalled(ctx.db, updateOwnerWhere.appId);
@@ -2054,7 +2055,7 @@ export const agentMutations = {
         const config = await ctx.db.$transaction(async (tx) => {
           await lockAiConfigAppOwnerInstalled(tx, updateOwnerWhere.appId);
           const cur = await lockAiServiceConfig(tx, existing.id);
-          if (!cur) throw new AiServiceConfigNotFoundError(args.id);
+          if (!cur) throw new AiServiceConfigNotFoundError(args.ref);
           const provider = judge(cur);
           return tx.aiServiceConfig.update({
           where: { id: existing.id },
@@ -2086,20 +2087,22 @@ export const agentMutations = {
 
     testAiServiceConfig: async (
       _: unknown,
-      { id, override, chatProbe }: { id: string; override?: AiConfigTestOverride | null; chatProbe?: boolean | null },
+      { ref, override, chatProbe }: { ref: string; override?: AiConfigTestOverride | null; chatProbe?: boolean | null },
       ctx: Context,
     ) => {
       try {
+        // #5280: a URN resolves behind the config's own gate first (an unreadable one is not-found), an id is passed through
+        // and judged by the test's gate, which already answers an unmanageable id as a missing one.
+        const id = isAiConfigUrnRef(ref) ? (await loadAiConfigByRef(ctx, ref)).id : ref;
         return await testAiServiceConfig(ctx, id, override ?? {}, undefined, chatProbe === true);
       } catch (e) {
         rethrowAiConfigTyped(e);
       }
     },
 
-    deleteAiServiceConfig: async (_: unknown, { id }: { id: string }, ctx: Context) => {
+    deleteAiServiceConfig: async (_: unknown, { ref }: { ref: string }, ctx: Context) => {
       try {
-        const existing = await ctx.db.aiServiceConfig.findUnique({ where: { id } });
-        if (!existing) throw new AiServiceConfigNotFoundError(id);
+        const existing = await loadAiConfigByRef(ctx, ref);
         const owner = aiConfigOwnerOf(existing);
         const { ownerWhere } = await requireAiConfigOwnerAdmin(ctx, owner.ownerType, owner.ownerId);
         await ctx.db.$transaction(async (tx) => {
@@ -2115,6 +2118,20 @@ export const agentMutations = {
     // ── Chatbot revisions ─────────────────────────────────────────────
 
 };
+
+/**
+ * #5280: the config an update or delete names, by id or `hrn:aiconf:` URN. An id is a primary-key read, as before; the
+ * caller's gate runs next, unchanged. A URN is guessable (`default`), so it reads through `readAiServiceConfigByUrn`: a
+ * config the caller may not manage answers exactly as one that does not exist (V63). Either miss is
+ * AiServiceConfigNotFoundError.
+ */
+async function loadAiConfigByRef(ctx: Context, ref: string) {
+  const config = isAiConfigUrnRef(ref)
+    ? await readAiServiceConfigByUrn(ctx, ref)
+    : await ctx.db.aiServiceConfig.findUnique({ where: { id: ref } });
+  if (!config) throw new AiServiceConfigNotFoundError(ref);
+  return config;
+}
 
 async function requireAgentOrgGrantRevokeRole(
   ctx: Context,
