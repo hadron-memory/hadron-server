@@ -143,6 +143,20 @@ describe('#5547 reinstallApp writes the owed grant requests of the edges it inst
     expect((await grantsOf(child.id)).map((g) => g.id)).toEqual([before!.id]);
   });
 
+  it('(H) an agent installed by row before the uninstall that gains an import edge while uninstalled is not new: no re-grant once its earlier grant ended', async () => {
+    const parent = await agent('parent-h'); const direct = await agent('direct-h');
+    await db.appAgent.create({ data: { appId, agentId: parent.id } });
+    await db.appAgent.create({ data: { appId, agentId: direct.id } });
+    await withRequest(direct);
+    await db.$transaction((tx) => writeInstallGrantRequests(tx, { appId, agentIds: [direct.id], triggeredByUserId: admin }));
+    const [before] = await grantsOf(direct.id);
+    await db.$executeRaw`UPDATE grants SET revoked_at = clock_timestamp(), revoked_by = ${admin} WHERE id = ${before!.id}`;
+    await uninstall();
+    await createDbAgentImport(db, parent.id, direct.id); // an edge published while uninstalled; the row install shadows it
+    await reinstall();
+    expect((await grantsOf(direct.id)).map((g) => g.id)).toEqual([before!.id]);
+  });
+
   it('(G) reinstalling an App that was never uninstalled is a no-op that writes nothing', async () => {
     const { parent, child } = await parentAndChild();
     await createDbAgentImport(db, parent.id, child.id);

@@ -87,7 +87,9 @@ async function setInstalled(ctx: Context, ref: string, install: boolean): Promis
           // agent that was derived before the uninstall keeps that time however many edges it gained since, and is not new. Stated
           // limit: "before" is the uninstall's application-clock stamp against the edge row's database time (transaction start), so an
           // edge whose transaction began before the uninstall and committed after it reads as older and is not written for (an owed
-          // request left unwritten, never a twin); no marker of the uninstall's own membership exists to judge it any other way.
+          // request left unwritten); the opposite skew (an edge stamped after the uninstall that was already installed by it) could be
+          // written a request it already had, so "never a twin" is not claimed.
+          // No marker of the uninstall's own membership exists to judge it any other way.
           const since = current.uninstalledAt;
           const owed = (await listUnfilteredAppInstallations(tx as never, current.id))
             .filter((i) => i.installationKind === 'DERIVED' && i.createdAt > since)
