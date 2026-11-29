@@ -53,7 +53,8 @@ describe('hadron_find_nodes locs (#5556)', () => {
       const out = await find({ query: 'mcpmarker', locs });
       expect(out, JSON.stringify(locs).slice(0, 60)).toContain('locs');
       expect(out).not.toContain('secret');
-      expect(out).not.toContain('m:');
+      // No supplied value comes back: check each string the call carried, not a fixed fragment.
+      for (const v of new Set(locs.filter((x): x is string => typeof x === 'string'))) expect(out).not.toContain(v);
     }
   });
 

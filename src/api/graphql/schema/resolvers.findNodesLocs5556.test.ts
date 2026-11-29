@@ -14,13 +14,17 @@
  *   7. access: a loc in a memory the caller cannot read adds no row and no distinct answer;
  *   9. appNodes refuses `locs`. (8, MCP parity, is server.findNodesLocs5556.test.ts.)
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { randomUUID } from 'node:crypto';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../integrations/db/client.js';
 import { cleanDb, createDbAppWithKey, createDbOrgAndGraph } from '../../../test/helpers.js';
 import { generateId } from '../../../lib/id.js';
 import { MAX_LOCS } from '../../../lib/retrieval/locList.js';
 import { LOC_SEGMENTS_MAX_LIMIT } from '../../../lib/memoryLocSegments.js';
 import { resolvers, type Context } from './resolvers.js';
+import type { EmbeddingClient } from '../../../lib/embedding/index.js';
+import { setEmbeddingClientForTests, resetEmbeddingClientForTests } from '../../../lib/embedding/index.js';
+import { embedNode } from '../../../jobs/embedNodes.js';
 
 vi.mock('../../../integrations/github/writeNodeToGit.js', () => ({
   writeNodeToGit: vi.fn().mockResolvedValue(undefined),
@@ -86,6 +90,45 @@ describe('#5556 locs on a plain memory', () => {
       const res = await findNodes({ query: 'marker', mode, limit: 1, filter: { memoryRefs: [memoryId], locs: ['a:b'] } });
       expect(locsOf(res), mode).toEqual(['a:b']);
     }
+  });
+
+  describe('1: vector and vector-backed hybrid rank inside the list', () => {
+    // The query embeds to slot 1. The unlisted node embeds to slot 1 too (cosine 1), every listed one half on slot 1
+    // and half on slot 2 (cosine ~0.71), so with limit 1 a vector window that ignored the list would hold only the
+    // unlisted node and the page would come back empty or wrong.
+    const DIM = 768;
+    const vec = (...slots: number[]): number[] => { const v = new Array(DIM).fill(0); for (const s of slots) v[s] = 1; return v; };
+    const stub = (): EmbeddingClient => ({
+      provider: 'test', model: 'stub-model', dim: DIM,
+      async embed(texts: string[]) { return texts.map((t) => (t.includes('zebrabest') ? vec(1) : vec(1, 2))); },
+    });
+    let savedUrl: string | undefined;
+    beforeEach(() => { savedUrl = process.env.EMBEDDING_API_URL; });
+    afterEach(() => {
+      resetEmbeddingClientForTests();
+      if (savedUrl === undefined) delete process.env.EMBEDDING_API_URL;
+      else process.env.EMBEDDING_API_URL = savedUrl;
+    });
+
+    it('vector and hybrid return the listed node, never the better unlisted match', async () => {
+      process.env.EMBEDDING_API_URL = 'http://stub.local/api/embed';
+      setEmbeddingClientForTests(stub());
+      await mk('0best', { name: 'zebrabest', content: 'zebrabest zebrabest' });
+      await db.memory.update({ where: { id: memoryId }, data: { vectorIndexEnabled: true, embeddingSource: 'contentChunks' } });
+      for (const n of await db.node.findMany({ where: { memoryId } })) {
+        await db.node.update({ where: { id: n.id }, data: { embeddingWorkToken: randomUUID(), embeddingPendingAt: new Date() } });
+        expect(await embedNode(db, n.id)).toBe('embedded');
+      }
+      // Control: without the list the unlisted node takes the one slot in both modes.
+      for (const mode of ['vector', 'hybrid'] as const) {
+        const open = await findNodes({ query: 'zebrabest', mode, limit: 1, filter: { memoryRefs: [memoryId] } });
+        expect(locsOf(open), `${mode} control`).toEqual(['0best']);
+        const res = await findNodes({ query: 'zebrabest', mode, limit: 1, filter: { memoryRefs: [memoryId], locs: ['a:b'] } });
+        expect(locsOf(res), mode).toEqual(['a:b']);
+        const two = await findNodes({ query: 'zebrabest', mode, limit: 10, filter: { memoryRefs: [memoryId], locs: ['a:b', 'e'] } });
+        expect(locsOf(two), `${mode} union`).toEqual(['a:b', 'e']);
+      }
+    });
   });
 
   it('1: the SQL browse (a where predicate) carries the list too', async () => {
@@ -207,6 +250,11 @@ describe('#5556 locs under inheritance and access', () => {
   });
 
   it('2: every hasNode segment of a segment page comes back with its node, joined on (memoryId, loc), and nothing else', async () => {
+    // 'prompts' holds only the base's boot prompt, which both reads drop (effectiveScope's excludeNodeIds): its segment
+    // page is empty, and a locs read naming the prompt returns nothing either.
+    const prompts = await Q.memoryLocSegments({}, { memoryRefs: [backend.mem], parentLoc: 'prompts', limit: 200 }, asUser(reader));
+    expect(prompts.items).toEqual([]);
+    expect((await findNodes({ filter: { memoryRefs: [backend.mem], locs: ['prompts:boot'] } }, asUser(reader))).hits).toEqual([]);
     for (const parentLoc of ['processes', 'tasks', 'notes', '']) {
       const page = await Q.memoryLocSegments({}, { memoryRefs: [backend.mem], parentLoc, limit: 200 }, asUser(reader));
       const rows = page.items.map((i: any) => ({ memoryId: i.memoryId, loc: parentLoc ? `${parentLoc}:${i.segment}` : i.segment, hasNode: i.hasNode }));
@@ -218,6 +266,8 @@ describe('#5556 locs under inheritance and access', () => {
   });
 
   it('3: an overridden base node is never returned; an inherited node comes under its own memory, marked inherited', async () => {
+    // prompts:boot is asked for and absent: an inherited boot prompt is excluded from the inheriting memory's reads
+    // (effectiveScope's excludeNodeIds), the same rule the segment read applies.
     const res = await findNodes({ limit: 200, filter: { memoryRefs: [backend.mem], locs: ['tasks:open-pr', 'processes:release', 'prompts:boot'] } }, asUser(reader));
     const byLoc = new Map(res.hits.map((h: any) => [h.node.loc, h.node]));
     expect([...byLoc.keys()].sort()).toEqual(['processes:release', 'tasks:open-pr']);
@@ -228,8 +278,12 @@ describe('#5556 locs under inheritance and access', () => {
   });
 
   it('7: a loc in a memory the caller cannot read adds no row and no distinct answer', async () => {
-    const own = await findNodes({ limit: 200, filter: { locs: ['tasks:open-pr', 'notes:own'] } }, asUser(reader));
-    expect(own.hits.map((h: any) => h.node.memoryId)).not.toContain(foreignMem);
+    // The unreadable memory named next to a readable one: the readable one answers, the other adds nothing.
+    const own = await findNodes({ limit: 200, filter: { memoryRefs: [backend.mem, foreignMem], locs: ['tasks:open-pr', 'notes:own'] } }, asUser(reader));
+    expect(own.hits.map(keyOf).sort()).toEqual([`${backend.mem}|notes:own`, `${backend.mem}|tasks:open-pr`]);
+    // And with no memory named (the default classes leave the system memories out, so nothing readable is in scope).
+    const implicit = await findNodes({ limit: 200, filter: { locs: ['tasks:open-pr', 'notes:own'] } }, asUser(reader));
+    expect(implicit.hits.map((h: any) => h.node.memoryId)).not.toContain(foreignMem);
     const explicitWith = await findNodes({ filter: { memoryRefs: [foreignMem], locs: ['tasks:open-pr'] } }, asUser(reader));
     const explicitWithout = await findNodes({ filter: { memoryRefs: [foreignMem] } }, asUser(reader));
     const missing = await findNodes({ filter: { memoryRefs: ['hrn:mem:nope.example:missing'], locs: ['tasks:open-pr'] } }, asUser(reader));
