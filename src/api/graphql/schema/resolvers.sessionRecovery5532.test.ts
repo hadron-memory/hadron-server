@@ -135,23 +135,23 @@ describe('2: register and take', () => {
     await register(holder, sess, n.id);
     let release!: () => void;
     const held = new Promise<void>((r) => { release = r; });
-    let firstTaken: string | null = null;
+    let firstTaken: { nodeId: string } | null = null;
     let firstPid = 0;
     let firstHas!: () => void;
     const firstHasIt = new Promise<void>((r) => { firstHas = r; });
     const first = db.$transaction(async (tx) => {
       const [{ pid }] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid()::int AS pid`;
       firstPid = pid;
-      firstTaken = await takePendingSessionCheckpoint(tx, sess);
+      firstTaken = await takePendingSessionCheckpoint(tx, sess, adaMemory);
       firstHas();
       await held; // commit only once the second taker is OBSERVED blocked behind this transaction
     }, { timeout: 20_000 });
     await firstHasIt;
-    const second = takePendingSessionCheckpoint(db, sess);
+    const second = takePendingSessionCheckpoint(db, sess, adaMemory);
     await waitForLockWaitersBlockedBy(db, firstPid);
     release();
     await first;
-    expect(firstTaken).toBe(n.id);
+    expect((firstTaken as { nodeId: string } | null)?.nodeId).toBe(n.id);
     expect(await second).toBeNull();
   }, 60_000);
 
@@ -164,12 +164,20 @@ describe('2: register and take', () => {
     expect((await db.session.findUniqueOrThrow({ where: { id: sess } })).pendingCheckpointNodeId).toBeNull();
   });
 
+  it('a checkpoint node deleted after it was registered is not named at the take, and the take is still spent', async () => {
+    const n = await note('checkpoints:deleted');
+    await register(holder, sess, n.id);
+    await db.node.update({ where: { id: n.id }, data: { deletedAt: new Date() } });
+    expect(await take(holder, sess)).toBeNull();
+    expect((await db.session.findUniqueOrThrow({ where: { id: sess } })).pendingCheckpointNodeId).toBeNull();
+  });
+
   it('the guarded writes are live-only: on an ended session register changes nothing and take returns nothing (#5532 sec P3-3)', async () => {
     const n = await note('checkpoints:ended');
     await register(holder, sess, n.id);
     await M.endSession({}, { id: sess }, ctx(holder));
     expect(await writeSessionCheckpointRegistration(db, sess, null)).toBe(false);
-    expect(await takePendingSessionCheckpoint(db, sess)).toBeNull();
+    expect(await takePendingSessionCheckpoint(db, sess, adaMemory)).toBeNull();
     const row = await db.session.findUniqueOrThrow({ where: { id: sess } });
     expect(row.pendingCheckpointNodeId).toBe(n.id);
     expect(row.checkpointTakenAt).toBeNull();
