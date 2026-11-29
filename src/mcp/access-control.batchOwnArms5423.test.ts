@@ -101,6 +101,27 @@ describe('#5423 item 3: the batch admits and refuses exactly what the point gate
   }, 60_000);
 });
 
+describe('#5423 item 3: a user-owned App (SEC10 Riana P3: the own-set is NOT redundant there)', () => {
+  // For a user-owned App's own app-class memory the batch's own-set is the only thing that admits the row: the user-owned
+  // branch of the row gate refuses before the access-map arm, so an empty own-set would drop the row from the batch while the
+  // point gate still admits it. Org Apps hide that, because the access map admits their own memory later.
+  it('a key of a user-owned App: the batch admits its own memory and refuses the rest, as the point gate does, with and without opts.access', async () => {
+    const owner = user;
+    const userApp = await db.app.create({ data: { id: generateId(), ownerUserId: owner, name: 'UserApp', urn: `u5423-${generateId().slice(-6)}:app` } as never });
+    await db.appMember.create({ data: { appId: userApp.id, userId: owner, role: 'owner' } });
+    const mine = await db.memory.create({ data: { id: generateId(), name: 'm', urn: `u5423-${generateId().slice(-6)}:own`, class: 'app', appId: userApp.id, visibility: null, ownerUserId: owner } as never });
+    const strangers = await db.memory.create({ data: { id: generateId(), name: 's', urn: `u5423-${generateId().slice(-6)}:other`, class: 'app', appId: userApp.id, visibility: null, ownerUserId: (await db.user.create({ data: { id: generateId(), handle: `x-${generateId().slice(-6)}`, roles: [] } as never })).id } as never });
+    const gone = await db.memory.create({ data: { id: generateId(), name: 'g', urn: `u5423-${generateId().slice(-6)}:gone`, class: 'app', appId: userApp.id, visibility: null, ownerUserId: owner, deletedAt: new Date() } as never });
+    const ids = [mine.id, strangers.id, gone.id];
+    const key = { appId: userApp.id, roles: [], clientId: `app:${userApp.id}` } as AuthContext;
+    const perRow = new Set<string>();
+    for (const id of ids) if (await canReadMemory(db as never, key, id)) perRow.add(id);
+    expect([...perRow]).toEqual([mine.id]); // non-vacuous: the point gate admits exactly the own row
+    expect([...(await filterReadableMemoryIds(db as never, key, ids))]).toEqual([mine.id]);
+    expect([...(await filterReadableMemoryIds(db as never, key, ids, { access: await getMemoryAccess(db as never, key) }))]).toEqual([mine.id]);
+  }, 60_000);
+});
+
 describe('#5423 item 3: the arms are judged once per batch', () => {
   /** How many times the batch reaches for the App row and for grants, counted at the client. */
   async function cost(ids: string[]) {
