@@ -220,3 +220,43 @@ describe('#4175 an install writes the agent\'s grant requests as new pending gra
     expect(await grantsOf(a.id)).toEqual([]);
   });
 });
+
+describe('#4175 only a new installation writes; unreadable and expired cases (Byron, on Fiona\'s build)', () => {
+  it('(13) an agent already installed by derivation that is then installed by row writes nothing: no twin, no report', async () => {
+    const parent = await agent('parent');
+    const imported = await agent('imported');
+    await createDbAgentImport(db, parent.id, imported.id);
+    await request(imported, 'daily', await node(imported.mem, 'processes:daily'));
+    await install(parent); // derives `imported` and writes its one pending grant
+    expect(await grantsOf(imported.id)).toHaveLength(1);
+    const res = await install(imported);
+    expect(res.grantRequests).toEqual({ written: [], alreadyPending: [], skipped: [] });
+    expect(await grantsOf(imported.id)).toHaveLength(1);
+  });
+
+  it('(14) a request in an encrypted system memory is reported REQUEST_UNREADABLE and writes nothing', async () => {
+    const a = await agent('enc');
+    const req = await request(a, 'daily', await node(a.mem, 'processes:daily'));
+    await db.memory.update({ where: { id: a.mem }, data: { isEncrypted: true } });
+    const res = await install(a);
+    expect(res.grantRequests).toEqual({ written: [], alreadyPending: [], skipped: [{ requestNodeId: req, reason: 'REQUEST_UNREADABLE' }] });
+    expect(await grantsOf(a.id)).toEqual([]);
+  });
+
+  it('(15) a pending grant past its expiry is not the standing twin: the install writes a new pending one', async () => {
+    const a = await agent('exp');
+    const entry = await node(a.mem, 'processes:daily');
+    await request(a, 'daily', entry);
+    await db.appAgent.create({ data: { appId, agentId: a.id } });
+    const stale = generateId();
+    await db.$executeRaw`INSERT INTO grants (id, app_id, agent_id, action, action_values, reason, max_uses, starts_at, expires_at, created_at, updated_at)
+      VALUES (${stale}, ${appId}, ${a.id}, 'schedule.create', ${JSON.stringify({ entryNode: entry })}::jsonb, 'old', 1,
+              (clock_timestamp() AT TIME ZONE 'UTC') - interval '2 hours', (clock_timestamp() AT TIME ZONE 'UTC') - interval '1 hour',
+              (clock_timestamp() AT TIME ZONE 'UTC'), (clock_timestamp() AT TIME ZONE 'UTC'))`;
+    await db.appAgent.delete({ where: { appId_agentId: { appId, agentId: a.id } } });
+    const res = await install(a);
+    expect(res.grantRequests.alreadyPending).toEqual([]);
+    expect(res.grantRequests.written).toHaveLength(1);
+    expect(res.grantRequests.written[0].grantId).not.toBe(stale);
+  });
+});

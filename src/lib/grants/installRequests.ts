@@ -11,6 +11,9 @@
  * (the nearest node at a loc wins, like every inherited read). The person who triggered the install is not the requester: they are the
  * actor of the grant's CREATE event.
  *
+ * ONLY A NEW INSTALLATION WRITES. Each door passes only the agents its act newly installs (judged before its write): an agent that was
+ * installed already (by row or by derivation) writes nothing, so an active grant never gets a pending twin from a re-install.
+ *
  * DUPLICATES (Q4). At most one PENDING grant per (App, holder, action, values): a request that finds one writes nothing and is reported
  * as already pending. An active, ended or withdrawn grant is not a duplicate, so a reinstall writes new pending grants and revives none.
  *
@@ -29,7 +32,7 @@ import { createPendingGrant, GrantCreateRefusal } from './create.js';
 export const GRANT_REQUEST_OBJECT_TYPE = 'grant-request';
 const MAX_CHAIN = 32;
 
-export type SkippedReason = 'NO_ACTION' | 'ACTION_NOT_REGISTERED' | 'VALUES_INVALID' | 'TERMS_INVALID' | 'NOT_ALLOWED';
+export type SkippedReason = 'NO_ACTION' | 'ACTION_NOT_REGISTERED' | 'VALUES_INVALID' | 'TERMS_INVALID' | 'NOT_ALLOWED' | 'REQUEST_UNREADABLE';
 export interface InstallGrantRequestsReport {
   written: Array<{ requestNodeId: string; grantId: string }>;
   alreadyPending: Array<{ requestNodeId: string; grantId: string }>;
@@ -85,6 +88,10 @@ export async function writeInstallGrantRequests(
     const chain = await chainOf(tx, agentId);
     const memoryIds = chain.map((c) => c.systemMemoryId).filter((m): m is string => m !== null);
     if (memoryIds.length === 0) continue;
+    // An encrypted system memory's request terms are ciphertext to the server: reported, never written (Byron, #4175).
+    const encrypted = new Set((await tx.memory.findMany({ where: { id: { in: memoryIds }, isEncrypted: true }, select: { id: true } })).map((m) => m.id));
+    // One install of this (App, agent) at a time, so two doors installing it concurrently cannot both find no pending grant (Q4).
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`grant-request-install:${args.appId}:${agentId}`}))`;
     const nodes = await tx.node.findMany({
       where: { memoryId: { in: memoryIds }, objectType: GRANT_REQUEST_OBJECT_TYPE, deletedAt: null },
       select: { id: true, memoryId: true, loc: true, content: true, properties: true }, orderBy: [{ loc: 'asc' }, { id: 'asc' }],
@@ -96,6 +103,7 @@ export async function writeInstallGrantRequests(
     }
     for (const n of nearest.values()) {
       const skip = (reason: SkippedReason) => report.skipped.push({ requestNodeId: n.id, reason });
+      if (encrypted.has(n.memoryId)) { skip('REQUEST_UNREADABLE'); continue; }
       const p = n.properties && typeof n.properties === 'object' && !Array.isArray(n.properties) ? (n.properties as Record<string, unknown>) : {};
       if (typeof p.action !== 'string' || p.action === '') { skip('NO_ACTION'); continue; }
       const registered = await tx.$queryRaw<Array<{ name: string }>>`SELECT name FROM actions WHERE name = ${p.action}`;
@@ -109,7 +117,10 @@ export async function writeInstallGrantRequests(
       const pending = await tx.$queryRaw<Array<{ id: string }>>`
         SELECT id FROM grants WHERE app_id = ${args.appId} AND agent_id = ${agentId} AND action = ${p.action}
           AND action_values = ${JSON.stringify(p.values)}::jsonb
-          AND activated_at IS NULL AND revoked_at IS NULL AND holder_departed_at IS NULL LIMIT 1`;
+          AND activated_at IS NULL AND revoked_at IS NULL AND holder_departed_at IS NULL
+          -- a pending grant past its expiry reads EXPIRED (cor:acl:140:03), so it is not the standing twin
+          AND (expires_at IS NULL OR expires_at > (clock_timestamp() AT TIME ZONE 'UTC'))
+          ORDER BY id LIMIT 1`;
       if (pending[0]) { report.alreadyPending.push({ requestNodeId: n.id, grantId: pending[0].id }); continue; }
 
       const requestMemories = new Set(memoryIds);

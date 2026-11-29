@@ -3843,7 +3843,8 @@ export async function installAgentIntoAppCore(
       });
       // #4175 (cor:acl:140:01): the install turns the agent's grant requests (and each newly derived import's) into new pending grants.
       grantRequests = await writeInstallGrantRequests(tx, {
-        appId: resolvedAppId, agentIds: [resolvedAgentId, ...derivedImports], triggeredByUserId: ctx.userId ?? null,
+        // An agent already installed here by derivation (prior) is not newly installed by its row: it writes nothing (Byron).
+        appId: resolvedAppId, agentIds: [...(prior ? [] : [resolvedAgentId]), ...derivedImports], triggeredByUserId: ctx.userId ?? null,
       });
       return installed;
     },

@@ -3857,7 +3857,7 @@ export const typeDefs = `#graphql
     grantId: ID!
   }
 
-  """A request that got no grant, and why: NO_ACTION (free text), ACTION_NOT_REGISTERED, VALUES_INVALID, TERMS_INVALID or NOT_ALLOWED. The request node stays as it was."""
+  """A request that got no grant, and why: NO_ACTION (free text), ACTION_NOT_REGISTERED, VALUES_INVALID, TERMS_INVALID, NOT_ALLOWED or REQUEST_UNREADABLE (it sits in an encrypted system memory). The request node stays as it was."""
   type InstallGrantSkipped {
     requestNodeId: ID!
     reason: String!
