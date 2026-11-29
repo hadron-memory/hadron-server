@@ -194,18 +194,19 @@ describe('#5446 4. the migration: bounded lock wait, HDPRF on a held lock, then 
       await b.query(`CREATE TABLE app_memory_write_grants (id text PRIMARY KEY, app_id text REFERENCES apps(id) ON DELETE CASCADE, memory_id text REFERENCES memories(id) ON DELETE CASCADE)`);
 
       // The serving reader: holds memories, and will ask for apps once the migration holds apps and waits for memories.
+      const bPid = (await b.query<{ pid: number }>('SELECT pg_backend_pid() AS pid')).rows[0].pid;
       await a.query('BEGIN');
       await a.query('SELECT 1 FROM memories LIMIT 0');
       const migration = b.query(sql).then(() => null, (e: { code?: string }) => e);
       // Wait until the migration is blocked on memories (it then holds apps).
       for (let i = 0; i < 100; i++) {
         const w = await a.query<{ n: number }>(
-          `SELECT count(*)::int AS n FROM pg_locks WHERE NOT granted AND relation = 'memories'::regclass AND pid = $1`, [b.processID]);
+          `SELECT count(*)::int AS n FROM pg_locks WHERE NOT granted AND relation = 'memories'::regclass AND pid = $1`, [bPid]);
         if (w.rows[0].n > 0) break;
         await new Promise((r) => setTimeout(r, 50));
       }
       const held = await a.query<{ n: number }>(
-        `SELECT count(*)::int AS n FROM pg_locks WHERE granted AND mode = 'AccessExclusiveLock' AND relation = 'apps'::regclass AND pid = $1`, [b.processID]);
+        `SELECT count(*)::int AS n FROM pg_locks WHERE granted AND mode = 'AccessExclusiveLock' AND relation = 'apps'::regclass AND pid = $1`, [bPid]);
       expect(held.rows[0].n).toBe(1); // CONTROL: the cycle is really set up
       // The reader now asks for apps: a cycle. The migration waited first, so its deadlock check fires first (deadlock_timeout).
       const reader = a.query('SELECT 1 FROM apps LIMIT 0');
