@@ -174,8 +174,10 @@ describe.each(PROVIDERS)('#5580 callback initiator liveness ($enum)', ({ enum: p
     expect(cb.status).toBe(200);
     expect(await cb.text()).toContain('not_authorized');
     // Refused BEFORE the code exchange (FIT: the flow allows judging here) — the tool was never called, so no
-    // token was exchanged or kept.
+    // token was exchanged or kept, nothing minted to discard, and no subscription was created.
     expect(vi.mocked(createToolConnection)).not.toHaveBeenCalled();
+    expect(vi.mocked(deleteToolConnection)).not.toHaveBeenCalled();
+    expect(vi.mocked(subscribeToolFolder)).not.toHaveBeenCalled();
     // Nothing persisted: no ExchangeConnection row for the org.
     expect(await db.exchangeConnection.count({ where: { organizationId: orgId } })).toBe(0);
     // The flow settles FAILED with the same code the done page shows (the GraphQL `status` is DERIVED from these
@@ -218,6 +220,7 @@ describe.each(PROVIDERS)('#5580 callback initiator liveness ($enum)', ({ enum: p
     // the deletion's own sweep found no rows to tear down).
     expect(vi.mocked(deleteToolConnection)).toHaveBeenCalledTimes(1);
     expect(vi.mocked(deleteToolConnection)).toHaveBeenCalledWith(provider, `tool-raced-${route}`);
+    expect(vi.mocked(subscribeToolFolder)).not.toHaveBeenCalled();
     expect(await db.exchangeConnection.count({ where: { organizationId: orgId } })).toBe(0);
     const flow = await db.connectionFlow.findUnique({ where: { id: s.flowId } });
     expect(flow?.settledAt).not.toBeNull();
@@ -257,6 +260,7 @@ describe.each(PROVIDERS)('#5580 callback initiator liveness ($enum)', ({ enum: p
     expect(cb.status).toBe(200);
     expect(await cb.text()).toContain('not_authorized');
     expect(vi.mocked(deleteToolConnection)).toHaveBeenCalledWith(provider, `tool-wait-${route}`);
+    expect(vi.mocked(subscribeToolFolder)).not.toHaveBeenCalled();
     expect(await db.exchangeConnection.count({ where: { organizationId: orgId } })).toBe(0);
     const flow = await db.connectionFlow.findUnique({ where: { id: s.flowId } });
     expect(flow?.settledAt).not.toBeNull();
@@ -291,5 +295,51 @@ describe.each(PROVIDERS)('#5580 callback initiator liveness ($enum)', ({ enum: p
     const flow = await db.connectionFlow.findUnique({ where: { id: s.flowId } });
     expect(flow?.connectionId).toBe(row.id); // the derived status is CONNECTED
     expect(flow?.failureCode).toBeNull();
+  });
+});
+
+// One PORTAL-origin leg (Jessie's P3 on #5590): the refusal's redirect arm (`exchangeError=not_authorized`)
+// shares the catch with the graphql done page, and the fix head's after-exchange refusal is what maps it.
+// The route layer is shared by all four providers (the describe.each covers provider breadth); origin
+// breadth needs one leg.
+describe('#5580 callback initiator liveness (portal origin, ms-exchange)', () => {
+  it('an initiator deleted during the exchange is refused on the PORTAL arm too — redirect exchangeError=not_authorized, token discarded, no row', async () => {
+    const { provider, route, email } = PROVIDERS[0];
+    // The portal start: POST /auth/<route>/start with the initiator's Bearer JWT (origin 'portal', no flow row).
+    const startRes = await fetch(`${baseUrl}/auth/${route}/start`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        authorization: `Bearer ${await signJwt({ sub: adminId, roles: ['ADMIN'] })}`,
+      },
+      body: JSON.stringify({ orgId }),
+    });
+    expect(startRes.status).toBe(200);
+    const { nonce } = (await startRes.json()) as { nonce: string };
+    const opened = await confirmConnect(`${baseUrl}/auth/${route}?nonce=${nonce}`);
+    expect(opened.status).toBe(302);
+    const state = new URL(opened.headers.get('location')!).searchParams.get('state')!;
+    // The deletion commits while the exchange is in flight; the mock then answers with the minted identity.
+    vi.mocked(createToolConnection).mockImplementationOnce(async () => {
+      await db.user.update({ where: { id: adminId }, data: { deletedAt: new Date() } });
+      return {
+        id: 'tool-portal',
+        provider,
+        mailboxEmail: email,
+        displayName: email,
+      } as Awaited<ReturnType<typeof createToolConnection>>;
+    });
+
+    const cb = await fetch(`${baseUrl}/auth/${route}/callback?code=c1&state=${state}`, { redirect: 'manual' });
+
+    // The portal arm answers the SAME generic authority failure as a query parameter on the redirect
+    // (the pre-#5590 code echoed err.message here; the refusal now maps to not_authorized like the page does).
+    expect(cb.status).toBe(302);
+    const loc = new URL(cb.headers.get('location')!);
+    expect(loc.searchParams.get('exchangeError')).toBe('not_authorized');
+    expect(loc.searchParams.get('provider')).toBe(provider);
+    expect(vi.mocked(deleteToolConnection)).toHaveBeenCalledWith(provider, 'tool-portal');
+    expect(vi.mocked(subscribeToolFolder)).not.toHaveBeenCalled();
+    expect(await db.exchangeConnection.count({ where: { organizationId: orgId } })).toBe(0);
   });
 });
