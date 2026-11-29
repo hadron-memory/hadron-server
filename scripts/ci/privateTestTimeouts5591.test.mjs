@@ -7,11 +7,13 @@
 //   1. the value is keyed on the repository being private and is EMPTY otherwise, so a public run gets no argument;
 //   2. the command line: with the public (empty) value the watchdog gets exactly the pre-#5591 arguments; with the
 //      private value it gets those plus the two timeout arguments, and nothing else changes;
-//   3. the arguments take effect in vitest: a test's timeout reads 30000 (5000 without them), and a hook that runs
-//      past vitest's 10 s default passes with them and times out without them (the control).
+//   3. the arguments take effect in vitest: a test's timeout reads 30000 with them, and a hook that runs past
+//      vitest's 10 s default passes with them and times out without them (the control). Each inner vitest runs in
+//      its own process group under a deadline that kills the whole group, so a hung inner run fails this test
+//      instead of blocking until the CI watchdog.
 //   4. (Marco's ruling, chat #159811) the fork count is 2 on a private run and stays 3 on a public one.
 import { test, expect } from 'vitest';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -48,7 +50,10 @@ test('2. the public command line is the pre-#5591 one; the private one adds exac
     .replace('${{ matrix.shard }}', '3')
     .replace('${{ env.SHARD_TOTAL }}', '12');
   const argv = (value) => {
-    const r = spawnSync('bash', ['-ec', line], { env: { PATH: process.env.PATH, VITEST_TIMEOUT_ARGS: value }, encoding: 'utf8' });
+    const r = spawnSync('bash', ['-ec', line], {
+      env: { PATH: process.env.PATH, VITEST_TIMEOUT_ARGS: value }, encoding: 'utf8', timeout: 10_000, killSignal: 'SIGKILL',
+    });
+    expect(r.error, 'bash did not finish in time').toBeUndefined();
     expect(r.status, r.stderr).toBe(0);
     return r.stdout.trimEnd().split('\n');
   };
@@ -57,7 +62,25 @@ test('2. the public command line is the pre-#5591 one; the private one adds exac
   expect(argv(PRIVATE_ARGS)).toEqual([...before, '--testTimeout=30000', '--hookTimeout=60000']);
 });
 
-test('3. vitest applies the private arguments to the test and hook defaults (with the default as control)', { timeout: 120_000 }, () => {
+// One inner vitest run, in its own process group, killed as a group at the deadline (its forks too, so none can keep
+// the output pipes open). Resolves with the exit status and output; a run that hits the deadline resolves with
+// timedOut set, which the caller asserts on.
+const INNER_DEADLINE_MS = 50_000;
+const runInner = (args, dir, env) => new Promise((resolve, reject) => {
+  const child = spawn(vitestBin, ['run', '--root', dir, ...args], { cwd: dir, env, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
+  let output = '';
+  let timedOut = false;
+  child.stdout.on('data', (d) => { output += d; });
+  child.stderr.on('data', (d) => { output += d; });
+  const timer = setTimeout(() => {
+    timedOut = true;
+    try { process.kill(-child.pid, 'SIGKILL'); } catch { /* the group already exited */ }
+  }, INNER_DEADLINE_MS);
+  child.on('error', (e) => { clearTimeout(timer); reject(e); });
+  child.on('close', (status) => { clearTimeout(timer); resolve({ status, output, timedOut }); });
+});
+
+test('3. vitest applies the private arguments to the test and hook defaults (with the default as control)', { timeout: 120_000 }, async () => {
   const dir = mkdtempSync(join(tmpdir(), 'timeouts5591-'));
   try {
     writeFileSync(join(dir, 'vitest.config.mjs'), 'export default {};\n');
@@ -70,16 +93,16 @@ test('3. vitest applies the private arguments to the test and hook defaults (wit
       '',
     ].join('\n'));
     const out = join(dir, 'timeout.txt');
-    const vitest = (args) => spawnSync(vitestBin, ['run', '--root', dir, ...args], {
-      cwd: dir, env: { ...process.env, TIMEOUT_OUT: out, CI: '1' }, encoding: 'utf8',
-    });
-    const withArgs = vitest(PRIVATE_ARGS.split(' '));
-    expect(withArgs.status, withArgs.stdout + withArgs.stderr).toBe(0);
+    const env = { ...process.env, TIMEOUT_OUT: out, CI: '1' };
+    const withArgs = await runInner(PRIVATE_ARGS.split(' '), dir, env);
+    expect(withArgs.timedOut, 'the inner run with the private arguments hung').toBe(false);
+    expect(withArgs.status, withArgs.output).toBe(0);
     expect(readFileSync(out, 'utf8')).toBe('30000');
     rmSync(out);
-    const control = vitest([]);
+    const control = await runInner([], dir, env);
+    expect(control.timedOut, 'the control run hung').toBe(false);
     expect(control.status).not.toBe(0);
-    expect(control.stdout + control.stderr).toMatch(/Hook timed out in 10000ms/);
+    expect(control.output).toMatch(/Hook timed out in 10000ms/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
