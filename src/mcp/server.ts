@@ -13167,14 +13167,15 @@ export async function authenticateBoundMcpSession(
     });
     return null;
   }
-  // #5097: judged on the PRESENTED credential's current roles, so a connection opened before its user became
-  // billing-only is refused on its next request.
-  if (refuseBillingOnlyMcp(presented, res)) return null;
   if (!sameMcpPrincipal(active.auth, presented)) {
     // A foreign principal's session ID is indistinguishable from a missing one.
     respondMcpSessionNotFound(res);
     return null;
   }
+  // #5097: judged on the PRESENTED credential's current roles, so a connection opened before its user became
+  // billing-only is refused on its next request. After the principal check, so a billing-only key learns nothing
+  // about another principal's live session id (it gets the same 404 as an unknown one).
+  if (refuseBillingOnlyMcp(presented, res)) return null;
   try {
     await bindPresentedSession(req, db, presented);
   } catch (error) {
