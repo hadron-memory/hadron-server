@@ -1,0 +1,130 @@
+/**
+ * #5423 item 3 (efficiency, no behaviour change): `filterReadableMemoryIds` judges the two pure-key arms of the row gate (the
+ * #5321 grant reach, which replaced #5185's link reach, and #5398's own-App memory) ONCE for the batch and hands the sets to
+ * `canReadMemoryRow`, instead of each row asking for itself. Two pins:
+ *  1. identity: for every principal shape and every row shape in play, the batch admits and refuses exactly the rows the point
+ *     gate `canReadMemory` (which never receives a batch set) does, with and without `opts.access`;
+ *  2. cost: the work the arms do on the batch does not grow with the number of own-shaped or granted rows.
+ */
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { db } from '../integrations/db/client.js';
+import '../api/graphql/schema/resolvers.js'; // registers the own-right reader the grant arm judges the giver with
+import { cleanDb, createDbOrgAndGraph } from '../test/helpers.js';
+import { generateId } from '../lib/id.js';
+import { canReadMemory, filterReadableMemoryIds, getMemoryAccess } from './access-control.js';
+import { upsertPlatformActions } from '../lib/grants/actions.js';
+import { DB_NOW, raw, insertGrantUnguarded, type World } from '../lib/grants/grantFixtures3668.js';
+import type { AuthContext } from '../middleware/auth.js';
+
+vi.mock('../integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
+
+let org: { id: string; urn: string };
+let otherOrg: { id: string; urn: string };
+let user: string;
+let app: { id: string; urn: string };
+let otherApp: { id: string; urn: string };
+let keyId: string;
+
+const keyAuth = (extra: Partial<AuthContext> = {}): AuthContext =>
+  ({ appId: app.id, appKeyId: keyId, roles: [], clientId: `app:${app.id}`, ...extra } as AuthContext);
+const runAuth = (): AuthContext => ({ appId: app.id, roles: [], clientId: 'run:r5423' } as AuthContext);
+
+async function memory(data: Record<string, unknown>) {
+  return db.memory.create({
+    data: { id: generateId(), name: 'm', urn: `${org.urn}:m-${generateId().slice(-8)}`, class: 'knowledge', visibility: 'ORGANIZATION', organizationId: org.id, ...data } as never,
+  });
+}
+/** A knowledge memory the issuer manages and nobody else reads: in an organization the user alone belongs to, as OWNER. */
+async function managedMemory() {
+  const own = await db.organization.create({ data: { id: generateId(), name: `u-${generateId().slice(-8)}`, urn: `u-${generateId().slice(-8)}` } });
+  await db.orgMember.create({ data: { organizationId: own.id, userId: user, role: 'OWNER' } });
+  return memory({ urn: `${own.urn}:kb`, organizationId: own.id });
+}
+async function grant(memoryId: string) {
+  return insertGrantUnguarded({ appId: app.id, userId: user } as World, {
+    user_id: null, grantee_app_id: app.id, issuer_user_id: user, action: 'memory.read', action_values: { memory: memoryId },
+    activated_at: raw(DB_NOW), verification_kind: 'PASSKEY', verified_by: user,
+  } as never);
+}
+
+beforeEach(async () => {
+  await cleanDb(db);
+  await upsertPlatformActions(db);
+  org = (await createDbOrgAndGraph(db, { orgName: 'batch5423', graphName: 'base' })).org;
+  otherOrg = (await createDbOrgAndGraph(db, { orgName: 'batch5423b', graphName: 'base' })).org;
+  user = (await db.user.create({ data: { id: generateId(), handle: `u-${generateId().slice(-6)}`, roles: [] } as never })).id;
+  await db.orgMember.create({ data: { organizationId: org.id, userId: user, role: 'ADMIN' } });
+  app = await db.app.create({ data: { id: generateId(), organizationId: org.id, name: 'App', urn: `${org.urn}:app` } as never });
+  otherApp = await db.app.create({ data: { id: generateId(), organizationId: org.id, name: 'Other', urn: `${org.urn}:other` } as never });
+  await db.appMember.create({ data: { appId: app.id, userId: user, role: 'member' } });
+  keyId = (await db.appKey.create({ data: { appId: app.id, keyHash: generateId(), keyPreview: 'k1' } })).id;
+});
+
+/** Every shape the two arms and the rows after them tell apart. */
+async function rows() {
+  const own = [await memory({ class: 'app', appId: app.id, visibility: null }), await memory({ class: 'app', appId: app.id, visibility: null })];
+  const granted = [await managedMemory(), await managedMemory()];
+  for (const g of granted) await grant(g.id);
+  const refused = {
+    otherAppOwn: await memory({ class: 'app', appId: otherApp.id, visibility: null }),
+    anonymous: await memory({ class: 'app', appId: app.id, visibility: null, userMemoryOfAgentId: (await db.agent.create({ data: { id: generateId(), name: 'A', urn: `${org.urn}:a-${generateId().slice(-5)}`, organizationId: org.id } })).id }),
+    foreignTenant: await memory({ class: 'app', appId: app.id, visibility: null, organizationId: otherOrg.id, urn: `${otherOrg.urn}:f-${generateId().slice(-5)}` }),
+    deleted: await memory({ class: 'app', appId: app.id, visibility: null, deletedAt: new Date() }),
+    ungrantedKnowledge: await memory({ name: 'ungranted' }),
+  };
+  return { own, granted, refused, all: [...own, ...granted, ...Object.values(refused)].map((m) => m.id) };
+}
+
+describe('#5423 item 3: the batch admits and refuses exactly what the point gate does', () => {
+  it.each([
+    ['a pure key without grant:read', () => keyAuth()],
+    ['a userless run', () => runAuth()],
+    ['a session-bound key', () => keyAuth({ sessionId: generateId() })],
+    ['a user with the App selected', () => ({ userId: user, appId: app.id, roles: [], clientId: `user:${user}` } as AuthContext)],
+  ] as const)('%s: same rows with no opts.access, with opts.access, and per row', async (_n, auth) => {
+    const r = await rows();
+    const a = auth();
+    const perRow = new Set<string>();
+    for (const id of r.all) if (await canReadMemory(db as never, a, id)) perRow.add(id);
+    const batch = await filterReadableMemoryIds(db as never, a, r.all);
+    const withAccess = await filterReadableMemoryIds(db as never, a, r.all, { access: await getMemoryAccess(db as never, a) });
+    expect([...batch].sort()).toEqual([...perRow].sort());
+    expect([...withAccess].sort()).toEqual([...perRow].sort());
+  }, 60_000);
+
+  it('the pins are not vacuous: the run reads the granted and own rows, and refuses every other', async () => {
+    const r = await rows();
+    const run = await filterReadableMemoryIds(db as never, runAuth(), r.all);
+    expect([...run].sort()).toEqual([...r.granted.map((m) => m.id), ...r.own.map((m) => m.id)].sort());
+    const key = await filterReadableMemoryIds(db as never, keyAuth(), r.all);
+    expect([...key].sort()).toEqual(r.own.map((m) => m.id).sort()); // no grant:read scope: the grants do not reach a key
+  }, 60_000);
+});
+
+describe('#5423 item 3: the arms are judged once per batch', () => {
+  /** How many times the batch reaches for the App row and for grants, counted at the client. */
+  async function cost(ids: string[]) {
+    const counts: Record<string, number> = {};
+    const bump = (k: string) => { counts[k] = (counts[k] ?? 0) + 1; };
+    const counted = new Proxy(db, {
+      get(target, key, receiver) {
+        const v = Reflect.get(target, key, receiver);
+        if (key === 'app' || key === 'grant') {
+          return new Proxy(v as object, { get: (t, m, rc) => { bump(`${String(key)}.${String(m)}`); return Reflect.get(t, m, rc); } });
+        }
+        if (key === '$queryRaw' || key === '$queryRawUnsafe') bump(String(key));
+        return v;
+      },
+    });
+    await filterReadableMemoryIds(counted as never, runAuth(), ids);
+    return counts;
+  }
+
+  it('the App row and the grant reach are read the same number of times for 2 own rows as for 8', async () => {
+    const small = await rows();
+    const few = await cost(small.all);
+    for (let i = 0; i < 6; i++) { small.all.push((await memory({ class: 'app', appId: app.id, visibility: null })).id); const g = await managedMemory(); await grant(g.id); small.all.push(g.id); }
+    const many = await cost(small.all);
+    expect(many).toEqual(few);
+  }, 60_000);
+});

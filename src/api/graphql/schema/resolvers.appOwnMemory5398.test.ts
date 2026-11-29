@@ -224,7 +224,7 @@ describe('#5398 controls (green on main, stay green)', () => {
     }
   }, 30_000);
 
-  it('a user (even the App\'s own owner with the App selected) gains nothing new; a stranger with the App selected gains nothing', async () => {
+  it('a stranger with the App selected gains nothing', async () => {
     const own = await appMemory(userApp, 'own');
     const strangerAuth = { userId: stranger.id, appId: userApp.id, roles: [], clientId: `user:${stranger.id}` } as AuthContext;
     await refusedLikeMissing(strangerAuth, own);
@@ -232,9 +232,31 @@ describe('#5398 controls (green on main, stay green)', () => {
     await refusedLikeMissing(strangerAuth, orgOwn);
   }, 30_000);
 
+  it('the App\'s own owner with the App selected reads their memory in their own right; the arm is not theirs (#5423 F1)', async () => {
+    const own = await appMemory(userApp, 'own');
+    const ownerAuth = { userId: otto.id, appId: userApp.id, roles: [], clientId: `user:${otto.id}` } as AuthContext;
+    // the owner's read is the ownerUserId branch's, as on main: the arm adds nothing to a user and answers empty for one
+    expect(await ownAppMemoryIds(db as never, ownerAuth)).toEqual(new Set());
+    expect(await canReadMemory(db as never, ownerAuth, own.id)).toBe(true);
+    expect(await recordRead(ownerAuth, own.id)).toBe(own.id);
+    // and the same memory stays the key's, so the two readers differ only by who they are
+    expect(await ownAppMemoryIds(db as never, keyAuth(userApp.id))).toEqual(new Set([own.id]));
+  }, 30_000);
+
   it('a session-bound key of the App gains nothing', async () => {
     const own = await appMemory(userApp, 'own');
     await refusedLikeMissing(keyAuth(userApp.id, { sessionId: generateId() }), own);
+  }, 30_000);
+
+  it('an impersonation alone takes the key out of the arm: the same key without it reads, with it reads nothing (#5423 F2)', async () => {
+    const own = await appMemory(userApp, 'own');
+    const plain = keyAuth(userApp.id);
+    const impersonating = keyAuth(userApp.id, { impersonation: { orgId: org.id, actorUserId: otto.id } as never });
+    expect(await canReadMemory(db as never, plain, own.id)).toBe(true);
+    expect(await canReadMemory(db as never, impersonating, own.id)).toBe(false);
+    expect(await ownAppMemoryIds(db as never, plain)).toEqual(new Set([own.id]));
+    expect(await ownAppMemoryIds(db as never, impersonating)).toEqual(new Set());
+    expect((await getMemoryAccess(db as never, impersonating)).has(own.id)).toBe(false);
   }, 30_000);
 
   it('an impersonation in the App gains nothing', async () => {
@@ -255,12 +277,32 @@ describe('#5398 controls (green on main, stay green)', () => {
 
   it('a deleted or uninstalled App\'s key reads nothing of it', async () => {
     const own = await appMemory(userApp, 'own');
+    expect(await listIds(keyAuth(userApp.id))).toContain(own.id); // the control: live, the key lists and reads it
     await db.app.update({ where: { id: userApp.id }, data: { uninstalledAt: new Date() } });
-    expect(await canReadMemory(db as never, keyAuth(userApp.id), own.id)).toBe(false);
-    expect(await recordRead(keyAuth(userApp.id), own.id)).toBeNull();
+    // #5423 F6: every surface the live case reads, not only the point gate and the record read
+    const refusedEverywhere = async () => {
+      const key = keyAuth(userApp.id);
+      expect(await canReadMemory(db as never, key, own.id)).toBe(false);
+      expect(await recordRead(key, own.id)).toBeNull();
+      expect(await listIds(key)).not.toContain(own.id);
+      expect((await getMemoryAccess(db as never, key)).has(own.id)).toBe(false);
+      expect(await ownAppMemoryIds(db as never, key)).toEqual(new Set());
+    };
+    await refusedEverywhere();
     await db.app.update({ where: { id: userApp.id }, data: { uninstalledAt: null, deletedAt: new Date() } });
-    expect(await canReadMemory(db as never, keyAuth(userApp.id), own.id)).toBe(false);
-    expect(await recordRead(keyAuth(userApp.id), own.id)).toBeNull();
+    await refusedEverywhere();
+  }, 30_000);
+
+  it('a soft-deleted owner of a user-owned App: pinned as it stands today (#5423 F6)', async () => {
+    const own = await appMemory(userApp, 'own');
+    await db.user.update({ where: { id: otto.id }, data: { deletedAt: new Date() } });
+    const key = keyAuth(userApp.id);
+    const state = {
+      canRead: await canReadMemory(db as never, key, own.id),
+      ids: [...(await ownAppMemoryIds(db as never, key))],
+      listed: (await listIds(key)).includes(own.id),
+    };
+    expect(state).toEqual({ canRead: true, ids: [own.id], listed: true });
   }, 30_000);
 
   it('an org-owned App whose organization is soft-deleted: the arm admits nothing of it', async () => {
@@ -289,7 +331,10 @@ describe('#5398 controls (green on main, stay green)', () => {
     expect(await recordRead(auth, enc.id)).toBe(enc.id);
     const uncached = await Q.node({}, { ref: nodeUrn(enc) }, ctxOf(auth)).then(
       (n: { content?: string } | null) => n?.content ?? null, (e: { extensions?: { code?: string }; name?: string }) => e.extensions?.code ?? e.name);
-    expect(uncached).not.toBe('secret enc');
+    // #5423 F3: what an uncached key gets is the stored ciphertext, never a refusal and never the plaintext (observed on main:
+    // the node resolves and its content field is the `enc:v1:` envelope; the issue's SESSION_EXPIRED / MEMORY_ENCRYPTED guess is not what runs)
+    expect(uncached).toEqual(expect.stringMatching(/^enc:v1:/));
+    expect(uncached).not.toContain('secret enc');
     sessionKeyCache.set('s5398', enc.id, key);
     expect((await Q.node({}, { ref: nodeUrn(enc) }, ctxOf(auth)))?.content).toBe('secret enc');
   }, 30_000);
