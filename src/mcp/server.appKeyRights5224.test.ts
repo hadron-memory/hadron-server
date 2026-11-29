@@ -611,19 +611,19 @@ const NOT_READ_DOORS: Record<string, string> = {
  * cannot be deleted silently either.
  */
 const KEYED_READ_DOORS = ['appMemoryScope', 'globalSearch', 'memories', 'resolveUrn'];
-const READ_ARG = /^(memoryRef|memoryRefs|memoryUrn|memoryId|memoryIds|memory|nodeRef|nodeRefs|nodeId|nodeRevRef|parentRef|targetRef|assetId|assetRef|commentRef)$/;
+const READ_ARG = /^(memoryRef|memoryRefs|memoryUrn|memoryId|memoryIds|memory|nodeRef|nodeRefs|nodeId|nodeRevRef|parentRef|targetRef|assetId|assetRef|commentRef|ref|refs|nodes|memories)$/;
 const READ_RETURNS = new Set(['Memory', 'Node', 'Edge', 'Asset', 'Comment', 'NodeRevision']);
 /** Whether an argument, or any field of an input object it takes (at any depth), has a read-door name. */
 const namesReadTarget = (name: string, type: GraphQLInputType, seen = new Set<string>()): boolean => {
   if (READ_ARG.test(name)) return true;
   const named = getNamedType(type);
-  if (true) return false;
+  if (!isInputObjectType(named) || seen.has(named.name)) return false;
   seen.add(named.name);
   return Object.values(named.getFields()).some((f) => namesReadTarget(f.name, f.type, seen));
 };
 const QUERY_FIELDS = Object.values(buildSchema(typeDefs).getQueryType()!.getFields());
 const READ_DOOR_FIELDS = QUERY_FIELDS
-  .filter((f) => f.args.some((x) => namesReadTarget(x.name, x.type)) || READ_RETURNS.has(getNamedType(f.type).name))
+  .filter((f) => KEYED_READ_DOORS.includes(f.name) || f.args.some((x) => namesReadTarget(x.name, x.type)) || READ_RETURNS.has(getNamedType(f.type).name))
   .map((f) => f.name);
 /** The Query fields the GraphQL rows of `doors` cover (a row's name starts with its field). */
 const matrixFields = (doors: Door[]) =>
