@@ -265,6 +265,10 @@ export async function upsertChunkVectors(
       FOR NO KEY UPDATE
     `);
     if (locked.length === 0) return false;
+    // #5094: the memory lock (the one the insert's foreign-key check takes) BEFORE the delete. The encryption flip holds the
+    // memory FOR UPDATE and its trigger updates this memory's rows; a rebuild that deleted first would hold those rows while
+    // waiting for the memory, and the two would deadlock (40P01). Taken first, a rebuild waits holding no row of node_embeddings.
+    await tx.$queryRaw`SELECT m.id FROM memories m JOIN nodes n ON n.memory_id = m.id WHERE n.id = ${nodeId} FOR KEY SHARE OF m`;
     await tx.$executeRaw`DELETE FROM node_embeddings WHERE node_id = ${nodeId} AND kind = 'chunk'`;
     for (const row of rows) {
       // One INSERT per chunk (no multi-row pgvector parameter syntax via

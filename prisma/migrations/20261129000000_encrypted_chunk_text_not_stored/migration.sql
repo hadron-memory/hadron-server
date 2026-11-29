@@ -1,8 +1,11 @@
 -- #5094 (option (a) of #4904): an encrypted memory's node_embeddings rows store no chunk_text.
 -- Creates the two triggers (verbatim from prisma/encrypted-chunk-text-invariants.sql, which post-push.sql applies to dev and
 -- test databases) and scrubs the rows written before them. Reads and writes ids, memories.is_encrypted and chunk_text only,
--- never content. Idempotent; refuses on nothing, so it never raises. expand-safe: the previous image runs against this
--- schema (it writes text, which the trigger turns into NULL).
+-- never content. Idempotent; refuses on nothing, so it never raises. expand-safe for WRITES only: the previous image's writes still work
+-- (it writes text, which the trigger turns into NULL). Its READS of an encrypted memory's passages do not: the previous
+-- image declares Passage.text non-null (a GraphQL error for such a passage) and its MCP chunk view calls p.text.split
+-- (an error), until the new image serves. Node-mode search is unaffected. Ops: expect those errors for passage searches of
+-- encrypted memories during the rollout window only.
 -- Holds SHARE ROW EXCLUSIVE on node_embeddings and memories while the triggers are created, and the trigger it creates in the
 -- same transaction closes the window in which an old instance could write text again.
 -- What the scrub does not reach: the old text stays in dead tuples until VACUUM reclaims it, and in WAL archives and backups
@@ -43,6 +46,11 @@ CREATE OR REPLACE FUNCTION hadron_memory_encrypted_chunk_text() RETURNS trigger
 LANGUAGE plpgsql SET search_path = public, pg_temp AS $$
 BEGIN
   IF NEW.is_encrypted AND NOT OLD.is_encrypted THEN
+    -- A plain UPDATE takes only FOR NO KEY UPDATE on the memory row, which admits an embed's FOR KEY SHARE (its foreign-key
+    -- check): an embed that already inserted a text row would then commit it after this scrub. FOR UPDATE conflicts with
+    -- KEY SHARE, so the flip waits for it and the scrub sees its row. Both production flip sites already hold FOR UPDATE
+    -- (the upgrade is then a no-op and cannot self-deadlock); this makes the backstop hold for any flip.
+    PERFORM 1 FROM memories WHERE id = NEW.id FOR UPDATE;
     UPDATE node_embeddings SET chunk_text = NULL WHERE memory_id = NEW.id AND chunk_text IS NOT NULL;
   END IF;
   RETURN NEW;
