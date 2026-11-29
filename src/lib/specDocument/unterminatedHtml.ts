@@ -1315,3 +1315,52 @@ function escapeLoop(text: string): string {
 
 /** Test seam: the scans the last call of {@link escapeUnterminatedHtml} ran. */
 export const scansOfLastCallForTests = (): number => scansRun;
+
+/**
+ * #5523 (cor:spc:030:02, option (b): the server "escapes or closes such a construct at a body's end"): `text` with the closing lines
+ * a fence needs, when one is still open at its end in a reader, so that the server's anchor after the body is a block of its own.
+ *
+ * The readers disagree about where a fence opens. `<!DOCTYPE html>```` then `x` then a line of backticks: CommonMark and markdown-it read
+ * line 1 as a declaration's block, so line 3 OPENS a fence nothing closes, while marked reads line 1's backticks as an opener and line 3
+ * as its closer. After `<?php` is escaped (#5033) a line of backticks can pair differently again. So the test is a probe, not a state:
+ * a comment opener written after the text and a blank line is "live" when a reader's walk reaches it as markup, and hidden when a fence
+ * holds it. Closing lines are tried, shortest first, until the probe is live in both walks; each is cheap to reason about:
+ *  - a bare run closes a fence in the readers that hold one open (a fence closes on a run at least as long, of its own character);
+ *  - a run followed by a character is no closer, so a reader with a fence open reads it as code, and one with none opens a fence on it:
+ *    paired with a bare run after it, both readers end closed even when only one had a fence open (the marked-only and the CommonMark-only
+ *    cases: parity of the fence lines differs, so a line that only one of them reads as a fence is what brings them back together).
+ * Nothing is added when the probe is live already, and a text with no fence run in it comes back as the same string. When no
+ * candidate works the text is returned as it is (the state before this pass), never a changed body.
+ */
+export function closeFenceAtEnd(text: string): string {
+  if (!/`{3}|~{3}/.test(text)) return text;
+  const live = (t: string): boolean =>
+    (['commonmark', 'marked'] as const).every((model) => firstUnterminated(`${t}\n\n<!--`, 0, model) === t.length + 2);
+  if (live(text)) return text;
+  let k = 3;
+  for (const m of text.matchAll(/`{3,}|~{3,}/g)) if (m[0].length > k) k = m[0].length;
+  const run = (c: string): string => c.repeat(k);
+  // Closing lines: a bare run, a run with a character after it (a code line to a reader with a fence open), and for backticks a run whose
+  // info string holds a backtick (no opener in CommonMark, a closer for marked).
+  const atoms = [run('`'), run('~'), `${run('`')}~`, `${run('~')}x`, `${run('`')}~\``];
+  const sep = text.endsWith('\n') ? '' : '\n';
+  let level: string[][] = [[]];
+  for (let depth = 1; depth <= 3; depth += 1) {
+    const next: string[][] = [];
+    for (const seq of level) for (const a of atoms) next.push([...seq, a]);
+    for (const seq of next) {
+      const t = `${text}${sep}${seq.join('\n')}`;
+      if (live(t)) return t;
+    }
+    level = next;
+  }
+  return text;
+}
+
+/**
+ * #5523 — the part body as the document shows it: {@link escapeUnterminatedHtml}, then {@link closeFenceAtEnd}. The closing lines hold no `<`
+ * and only end a fence, so what the first pass judged stays judged (nothing inside a fence is read, and the lines come after the whole body).
+ */
+export function neutraliseBodyEnd(text: string): string {
+  return closeFenceAtEnd(escapeUnterminatedHtml(text));
+}
