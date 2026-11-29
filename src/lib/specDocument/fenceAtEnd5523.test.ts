@@ -16,7 +16,7 @@ import { marked } from 'marked';
 import { parse } from 'parse5';
 import { describe, expect, it } from 'vitest';
 import { renderSpecDocument, type DocInput, type DocPart } from './render.js';
-import { neutraliseBodyEnd } from './unterminatedHtml.js';
+import { closeFenceAtEnd, neutraliseBodyEnd, scansOfLastCloseForTests } from './unterminatedHtml.js';
 
 const reader = new commonmark.Parser();
 const writer = new commonmark.HtmlRenderer();
@@ -123,7 +123,51 @@ describe('#5523: what must hold', () => {
     },
   );
 
-  it('the closing lines of one body do not reach the next part: its own body is read as authored', () => {
-    expect(MARKDOWN.filter((r) => !lives(['<!DOCTYPE html>```\nx\n```\n', '```\nb\n```'], r))).toEqual([]);
+  it('the closing lines of one body do not reach the next part: its own body still renders as one code block holding it', () => {
+    const bodies = ['<!DOCTYPE html>```\nx\n```\n', '```\nb-line\n```'];
+    // The raw reader is left out: it parses the Markdown string as HTML and has no code blocks to count.
+    for (const r of MARKDOWN) {
+      expect(lives(bodies, r), r).toBe(true);
+      const html = RENDERERS[r]!(docOf(bodies));
+      const second = html.slice(html.indexOf('id="f-1-02"'));
+      expect(second.match(/<pre/g)?.length, r).toBe(1);
+      expect(second, r).toContain('b-line');
+    }
+  });
+});
+
+describe('#5523 QA: a fence inside a container is left as authored', () => {
+  // A list item's fence is ended by the dedent before the anchor, so a column-0 closer would OPEN a fence there (Charles, QA at 3b36969c).
+  it.each([
+    ['a bullet item', '- item\n  ```\n  code'],
+    ['an ordered item', '1. item\n   ```\n   code'],
+    ['a tilde fence in a bullet item', '- item\n  ~~~\n  code'],
+  ])('%s: the anchor stays live in the markdown readers, as on main', (_label, body) => {
+    expect(losers(body, MARKDOWN)).toEqual([]);
+    expect(neutraliseBodyEnd(body)).toBe(body);
+  });
+});
+
+describe('#5523 closeFenceAtEnd', () => {
+  it('adds a bare run to a plain open fence, and nothing to a closed one', () => {
+    expect(closeFenceAtEnd('```\nx')).toBe('```\nx\n```');
+    expect(closeFenceAtEnd('```\nx\n')).toBe('```\nx\n```');
+    expect(closeFenceAtEnd('```\nx\n```')).toBe('```\nx\n```');
+  });
+
+  it('the run is as long as the longest fence run in the text', () => {
+    expect(closeFenceAtEnd('`````\nx')).toBe('`````\nx\n`````');
+  });
+
+  it('a declaration whose later fence line only CommonMark opens gets the code-line-then-bare pair', () => {
+    expect(closeFenceAtEnd('<!DOCTYPE html>```\nx\n```\n')).toBe('<!DOCTYPE html>```\nx\n```\n```~\n```');
+  });
+
+  it('runs a bounded number of scans on a large body, whatever the outcome', () => {
+    const big = `${'paragraph line\n\n'.repeat(20000)}<!DOCTYPE html>\`\`\`\nx\n\`\`\`\n`;
+    closeFenceAtEnd(big);
+    expect(scansOfLastCloseForTests()).toBeLessThanOrEqual(2 + 2 * 8);
+    closeFenceAtEnd('plain text');
+    expect(scansOfLastCloseForTests()).toBe(0);
   });
 });

@@ -1316,6 +1316,14 @@ function escapeLoop(text: string): string {
 /** Test seam: the scans the last call of {@link escapeUnterminatedHtml} ran. */
 export const scansOfLastCallForTests = (): number => scansRun;
 
+/** #5523 — the scans the last call of {@link closeFenceAtEnd} ran, for a pin that bounds the work. */
+let closeScans = 0;
+export const scansOfLastCloseForTests = (): number => closeScans;
+/** The most scans one call of {@link closeFenceAtEnd} runs: two for the probe, two per candidate, at most {@link MAX_CLOSE_CANDIDATES} candidates. */
+const MAX_CLOSE_CANDIDATES = 8;
+/** A fence opener line (or a line inside a container) that is not at the head of the text's top level: the walk's container model is not trusted there. */
+const CONTAINED_FENCE = /^(?: {1,}|\t|[ ]{0,3}(?:>|[-*+]|\d{1,9}[.)])[ \t]*)(?:`{3,}|~{3,})/m;
+
 /**
  * #5523 (cor:spc:030:02, option (b): the server "escapes or closes such a construct at a body's end"): `text` with the closing lines
  * a fence needs, when one is still open at its end in a reader, so that the server's anchor after the body is a block of its own.
@@ -1323,37 +1331,45 @@ export const scansOfLastCallForTests = (): number => scansRun;
  * The readers disagree about where a fence opens. `<!DOCTYPE html>```` then `x` then a line of backticks: CommonMark and markdown-it read
  * line 1 as a declaration's block, so line 3 OPENS a fence nothing closes, while marked reads line 1's backticks as an opener and line 3
  * as its closer. After `<?php` is escaped (#5033) a line of backticks can pair differently again. So the test is a probe, not a state:
- * a comment opener written after the text and a blank line is "live" when a reader's walk reaches it as markup, and hidden when a fence
- * holds it. Closing lines are tried, shortest first, until the probe is live in both walks; each is cheap to reason about:
- *  - a bare run closes a fence in the readers that hold one open (a fence closes on a run at least as long, of its own character);
- *  - a run followed by a character is no closer, so a reader with a fence open reads it as code, and one with none opens a fence on it:
- *    paired with a bare run after it, both readers end closed even when only one had a fence open (the marked-only and the CommonMark-only
- *    cases: parity of the fence lines differs, so a line that only one of them reads as a fence is what brings them back together).
- * Nothing is added when the probe is live already, and a text with no fence run in it comes back as the same string. When no
- * candidate works the text is returned as it is (the state before this pass), never a changed body.
+ * a comment opener written after the text and a blank line (the join `render.ts` uses between a body and what follows it) is "live" when a
+ * reader's walk reaches it as markup, and hidden when a fence holds it. The walks are CommonMark's, which stands for markdown-it too (the
+ * two agree on every fence shape pinned in fenceAtEnd5523.test.ts), and marked's. Which of the two hides the probe picks the closing lines:
+ *  - both: a bare run closes a fence in the readers that hold one open (on a run at least as long, of its own character);
+ *  - CommonMark only (marked closed the fence on a line CommonMark reads as code): a run followed by a character is code to a reader
+ *    with a fence open, so it brings marked's parity back, and a bare run after it closes both;
+ *  - marked only: a backtick run whose info string holds a backtick is no opener in CommonMark and closes marked's fence.
+ * At most {@link MAX_CLOSE_CANDIDATES} candidates are tried, each by two scans, so a call runs at most 2 + 2 * 8 scans however long the text is.
+ * Nothing is added when the probe is live already, and a text with no fence run in it comes back as the same string. A fence inside a list
+ * item or a quote (an opener line that is indented or starts with a container marker) is left as it is: a column-0 closer there would
+ * open a fence once the container ends (#5523 QA). When no candidate works the text is returned as it was, with one warning line.
+ * The closer lines are not part of any stored body: the document is rendered output and nothing parses it back into part bodies.
  */
 export function closeFenceAtEnd(text: string): string {
-  if (!/`{3}|~{3}/.test(text)) return text;
-  const live = (t: string): boolean =>
-    (['commonmark', 'marked'] as const).every((model) => firstUnterminated(`${t}\n\n<!--`, 0, model) === t.length + 2);
-  if (live(text)) return text;
+  closeScans = 0;
+  if (!/`{3}|~{3}/.test(text) || CONTAINED_FENCE.test(text)) return text;
+  const hidden = (t: string, model: ReaderModel): boolean => {
+    closeScans += 1;
+    return firstUnterminated(`${t}\n\n<!--`, 0, model) !== t.length + 2;
+  };
+  const hiddenCm = hidden(text, 'commonmark');
+  const hiddenMk = hidden(text, 'marked');
+  if (!hiddenCm && !hiddenMk) return text;
   let k = 3;
   for (const m of text.matchAll(/`{3,}|~{3,}/g)) if (m[0].length > k) k = m[0].length;
-  const run = (c: string): string => c.repeat(k);
-  // Closing lines: a bare run, a run with a character after it (a code line to a reader with a fence open), and for backticks a run whose
-  // info string holds a backtick (no opener in CommonMark, a closer for marked).
-  const atoms = [run('`'), run('~'), `${run('`')}~`, `${run('~')}x`, `${run('`')}~\``];
+  const bare = (c: string): string => c.repeat(k);
+  const inert = (c: string): string => (c === '`' ? `${bare(c)}~` : `${bare(c)}x`);
+  const candidates: string[][] = hiddenCm && hiddenMk
+    ? [[bare('`')], [bare('~')], [bare('`'), bare('~')], [bare('~'), bare('`')]]
+    : hiddenCm
+      ? [[inert('`'), bare('`')], [inert('~'), bare('~')]]
+      : [[`${bare('`')}~\``]];
   const sep = text.endsWith('\n') ? '' : '\n';
-  let level: string[][] = [[]];
-  for (let depth = 1; depth <= 3; depth += 1) {
-    const next: string[][] = [];
-    for (const seq of level) for (const a of atoms) next.push([...seq, a]);
-    for (const seq of next) {
-      const t = `${text}${sep}${seq.join('\n')}`;
-      if (live(t)) return t;
-    }
-    level = next;
+  for (const lines of candidates.slice(0, MAX_CLOSE_CANDIDATES)) {
+    const t = `${text}${sep}${lines.join('\n')}`;
+    if (!hidden(t, 'commonmark') && !hidden(t, 'marked')) return t;
   }
+  // The anchor stays swallowed in a reader, as it was before this pass; the text is unchanged. Fixed text: no body, no length.
+  console.warn('spec_document_fence_close_failed: no closing lines leave the next anchor live; the body is shown as authored');
   return text;
 }
 
