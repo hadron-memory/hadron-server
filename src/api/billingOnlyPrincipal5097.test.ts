@@ -6,7 +6,8 @@
  *  - GraphQL: every operation except `grantCredits` and `adjustCredits` (and `__typename`), queries included, and
  *    an operation that mixes an allowed field with any other is refused whole. Named in the issue: `createUserApiKey`
  *    (a leaked key could mint its own successor), `createOrganization`, `acceptInvitation`.
- *  - `/graphql/schema`, `POST /sessions/:id/outcome`.
+ *  - `/graphql/schema`, `POST /sessions/:id/outcome`, `GET /auth/me` (a JWT, judged on the stored row).
+ *  - OAuth consent (`/oauth/authorize` GET and POST, signed in by the `hadron_token` cookie): `access_denied`, no code.
  *  - `/mcp`: a new connection (sessionful and sessionless) and every request on a connection already open when the
  *    user became BILLING-only.
  *
@@ -20,6 +21,7 @@ import { db } from '../integrations/db/client.js';
 import { cleanDb } from '../test/helpers.js';
 import { generateId } from '../lib/id.js';
 import { mintUserApiKey } from '../middleware/auth.js';
+import { signJwt } from '../auth/jwt.js';
 import { closeServerIfStarted, createServerOnCleanDb } from '../test/startServerFixture.js';
 
 vi.mock('../integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
@@ -191,6 +193,76 @@ describe('#5097 the other credentialed HTTP routes', () => {
     });
     expect(res.status).toBe(403);
     expect((await db.session.findUniqueOrThrow({ where: { id: session.id } })).outcome).toBeNull();
+  });
+});
+
+describe('#5097 the JWT and cookie routes', () => {
+  it('GET /auth/me answers 403 FORBIDDEN for a BILLING-only JWT and the profile for a READER', async () => {
+    const billing = await fetch(`${base}/auth/me`, { headers: { authorization: `Bearer ${await signJwt({ sub: billingUser, roles: ['BILLING'] })}` } });
+    expect(billing.status).toBe(403);
+    expect(await billing.json()).toEqual({ error: 'Forbidden', code: 'FORBIDDEN' });
+    const reader = await fetch(`${base}/auth/me`, { headers: { authorization: `Bearer ${await signJwt({ sub: readerUser, roles: ['READER'] })}` } });
+    expect(reader.status).toBe(200);
+    expect((await reader.json()).id).toBe(readerUser);
+  });
+
+  it('GET /auth/me judges the stored row, not the JWT claim: a READER-claimed JWT of a BILLING-only user is refused', async () => {
+    const res = await fetch(`${base}/auth/me`, { headers: { authorization: `Bearer ${await signJwt({ sub: billingUser, roles: ['READER'] })}` } });
+    expect(res.status).toBe(403);
+  });
+
+  const REDIRECT = 'https://client.example.com/callback';
+  const RESOURCE = 'https://hadron.example/mcp';
+  const clientId = `dcr_${'c'.repeat(32)}`;
+  const authorizeUrl = () => `${base}/oauth/authorize?${new URLSearchParams({
+    response_type: 'code', client_id: clientId, redirect_uri: REDIRECT, code_challenge: 'a'.repeat(43),
+    code_challenge_method: 'S256', resource: RESOURCE, state: 's5097',
+  })}`;
+  const cookieOf = async (userId: string) => `hadron_token=${await signJwt({ sub: userId, roles: [] })}`;
+  const denied = (r: Response) => {
+    expect(r.status).toBe(302);
+    const u = new URL(r.headers.get('location')!);
+    expect(`${u.origin}${u.pathname}`).toBe(REDIRECT);
+    expect(u.searchParams.get('error')).toBe('access_denied');
+    expect(u.searchParams.get('state')).toBe('s5097');
+    expect(u.searchParams.has('code')).toBe(false);
+  };
+
+  it('the OAuth consent page is refused for a BILLING-only user: access_denied, no consent page, no code', async () => {
+    await db.oAuthClient.create({ data: { clientId, clientName: 'B5097 Client', redirectUris: [REDIRECT] } });
+    denied(await fetch(authorizeUrl(), { redirect: 'manual', headers: { cookie: await cookieOf(billingUser) } }));
+    expect(await db.authCode.count()).toBe(0);
+    // Control: a READER gets the consent page.
+    const reader = await fetch(authorizeUrl(), { redirect: 'manual', headers: { cookie: await cookieOf(readerUser) } });
+    expect(reader.status).toBe(200);
+  });
+
+  it('the consent approve is refused when the user became BILLING-only after the page: access_denied, no code minted', async () => {
+    await db.oAuthClient.create({ data: { clientId, clientName: 'B5097 Client', redirectUris: [REDIRECT] } });
+    const cookie = await cookieOf(readerUser);
+    const page = await fetch(authorizeUrl(), { redirect: 'manual', headers: { cookie } });
+    expect(page.status).toBe(200);
+    const html = await page.text();
+    const fields: Record<string, string> = {
+      _csrf: html.match(/name="_csrf"\s+value="([^"]+)"/)![1], decision: 'approve', client_id: clientId, redirect_uri: REDIRECT,
+      code_challenge: 'a'.repeat(43), code_challenge_method: 'S256', resource: RESOURCE, scope: 'mcp', state: 's5097',
+      grant_proof: html.match(/name="grant_proof"\s+value="([^"]+)"/)![1],
+    };
+    const csrfCookie = page.headers.get('set-cookie')!.match(/_hadron_csrf=([^;]+)/)![1];
+    const post = () => fetch(`${base}/oauth/authorize`, {
+      method: 'POST', redirect: 'manual',
+      headers: { 'content-type': 'application/x-www-form-urlencoded', cookie: `${cookie}; _hadron_csrf=${csrfCookie}` },
+      body: new URLSearchParams(fields).toString(),
+    });
+    await db.user.update({ where: { id: readerUser }, data: { roles: ['BILLING'] } });
+    denied(await post());
+    expect(await db.authCode.count()).toBe(0);
+    // Control: the same form approves once the user is a READER again.
+    await db.user.update({ where: { id: readerUser }, data: { roles: ['READER'] } });
+    const ok = await post();
+    expect(ok.status).toBe(302);
+    expect(new URL(ok.headers.get('location')!).searchParams.get('code')).toMatch(/^[0-9a-f]{64}$/);
+    expect(await db.authCode.count()).toBe(1);
   });
 });
 
