@@ -1321,8 +1321,27 @@ let closeScans = 0;
 export const scansOfLastCloseForTests = (): number => closeScans;
 /** The most scans one call of {@link closeFenceAtEnd} runs: two for the probe, two per candidate, at most {@link MAX_CLOSE_CANDIDATES} candidates. */
 const MAX_CLOSE_CANDIDATES = 8;
-/** A fence opener line (or a line inside a container) that is not at the head of the text's top level: the walk's container model is not trusted there. */
-const CONTAINED_FENCE = /^(?: {1,}|\t|[ ]{0,3}(?:>|[-*+]|\d{1,9}[.)])[ \t]*)(?:`{3,}|~{3,})/m;
+/**
+ * #5523 (QA, blind delta) — whether the LAST fence line of `text` (the only one that can be open at its end) sits in a container: it carries a quote
+ * or list marker, or it is indented under a list item (the nearest line above it with no indent starts with a list marker). A column-0 closer after
+ * such a fence would open a fence once the container ends. A fence indented one to three spaces under no list item is a top-level fence.
+ * An earlier container fence says nothing about the end of the text.
+ */
+function lastFenceInContainer(text: string): boolean {
+  const lines = text.split('\n');
+  const fenceLine = /^(?:[ ]{0,3}(?:>[ \t]*)+|[ ]{0,3}(?:[-*+]|\d{1,9}[.)])[ \t]+| *)(?:`{3,}|~{3,})/;
+  let i = lines.length - 1;
+  while (i >= 0 && !fenceLine.test(lines[i]!)) i -= 1;
+  if (i < 0) return false;
+  const line = lines[i]!;
+  if (/^[ ]{0,3}(?:>|[-*+][ \t]|\d{1,9}[.)][ \t])/.test(line)) return true;
+  if (!/^[ \t]/.test(line)) return false;
+  for (let j = i - 1; j >= 0; j -= 1) {
+    if (lines[j]!.trim() === '' || /^[ \t]/.test(lines[j]!)) continue;
+    return /^(?:[-*+]|\d{1,9}[.)])(?:[ \t]|$)/.test(lines[j]!);
+  }
+  return false;
+}
 
 /**
  * #5523 (cor:spc:030:02, option (b): the server "escapes or closes such a construct at a body's end"): `text` with the closing lines
@@ -1339,14 +1358,14 @@ const CONTAINED_FENCE = /^(?: {1,}|\t|[ ]{0,3}(?:>|[-*+]|\d{1,9}[.)])[ \t]*)(?:`
  *    with a fence open, so it brings marked's parity back, and a bare run after it closes both;
  *  - marked only: a backtick run whose info string holds a backtick is no opener in CommonMark and closes marked's fence.
  * At most {@link MAX_CLOSE_CANDIDATES} candidates are tried, each by two scans, so a call runs at most 2 + 2 * 8 scans however long the text is.
- * Nothing is added when the probe is live already, and a text with no fence run in it comes back as the same string. A fence inside a list
- * item or a quote (an opener line that is indented or starts with a container marker) is left as it is: a column-0 closer there would
+ * Nothing is added when the probe is live already, and a text with no fence run in it comes back as the same string. A fence still open inside a list
+ * item or a quote (the last fence line carries a container marker or is indented under a list item) is left as it is: a column-0 closer there would
  * open a fence once the container ends (#5523 QA). When no candidate works the text is returned as it was, with one warning line.
  * The closer lines are not part of any stored body: the document is rendered output and nothing parses it back into part bodies.
  */
 export function closeFenceAtEnd(text: string): string {
   closeScans = 0;
-  if (!/`{3}|~{3}/.test(text) || CONTAINED_FENCE.test(text)) return text;
+  if (!/`{3}|~{3}/.test(text)) return text;
   const hidden = (t: string, model: ReaderModel): boolean => {
     closeScans += 1;
     return firstUnterminated(`${t}\n\n<!--`, 0, model) !== t.length + 2;
@@ -1354,6 +1373,7 @@ export function closeFenceAtEnd(text: string): string {
   const hiddenCm = hidden(text, 'commonmark');
   const hiddenMk = hidden(text, 'marked');
   if (!hiddenCm && !hiddenMk) return text;
+  if (lastFenceInContainer(text)) return text;
   let k = 3;
   for (const m of text.matchAll(/`{3,}|~{3,}/g)) if (m[0].length > k) k = m[0].length;
   const bare = (c: string): string => c.repeat(k);

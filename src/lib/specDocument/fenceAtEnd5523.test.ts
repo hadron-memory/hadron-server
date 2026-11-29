@@ -131,7 +131,8 @@ describe('#5523: what must hold', () => {
       const html = RENDERERS[r]!(docOf(bodies));
       const second = html.slice(html.indexOf('id="f-1-02"'));
       expect(second.match(/<pre/g)?.length, r).toBe(1);
-      expect(second, r).toContain('b-line');
+      // The line is code inside that one block, not paragraph text beside an empty one.
+      expect(second, r).toMatch(/<pre[^>]*>\s*<code[^>]*>b-line\s*<\/code>/);
     }
   });
 });
@@ -145,6 +146,17 @@ describe('#5523 QA: a fence inside a container is left as authored', () => {
   ])('%s: the anchor stays live in the markdown readers, as on main', (_label, body) => {
     expect(losers(body, MARKDOWN)).toEqual([]);
     expect(neutraliseBodyEnd(body)).toBe(body);
+  });
+});
+
+describe('#5523 blind delta: only the fence that is open at the end decides', () => {
+  it.each([
+    ['a closed list-item fence, then a declaration + fence', '- a\n  ```\n  x\n  ```\n\n<!DOCTYPE html>```\ny\n```\n'],
+    ['a quoted fence, then a plain open fence', '> ```\n> q\n> ```\n\n```\ncode'],
+    ['a top-level fence indented two spaces, never closed', '  ```\ncode'],
+  ])('%s is closed', (_label, body) => {
+    expect(losers(body, MARKDOWN)).toEqual([]);
+    expect(neutraliseBodyEnd(body)).not.toBe(body);
   });
 });
 
