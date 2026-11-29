@@ -417,7 +417,10 @@ import { serverInfoFieldPresence } from '../lib/signing/surface.js';
 // `hadron_store_file`, a transfer's receiving side) judges the user's limit for such a memory. With no data change, a user may now be over
 // their `assetBytes` limit and refused `OWNER_LIMIT_REACHED` on their next upload there, and an organization may drop under its own. The stored
 // owner is unchanged; `nodeBytes` still counts for it. (0.61.0 is #5507.)
-export const HADRON_SERVER_VERSION = '0.62.0';
+// 0.65.0 — DOCS (no behaviour change) (#5443): the SDL description of `OwnerLimitUsage.used` no longer cites an issue number; it states the
+// same rule (a person's nodes in their personal or private memory made under an Agent count for that person). (0.63.0 and 0.64.0 are claimed by
+// open PRs.)
+export const HADRON_SERVER_VERSION = '0.65.0';
 
 /**
  * #1006 — the MCP surface's CAPABILITY tokens: what this build can actually do,
