@@ -3341,6 +3341,8 @@ describe('#2746: a readable per-pass hold reason', () => {
     ['nudged x; ack FAILED', 'ack-failed'],
     ['nudged x; acked', 'ok'],
     ['tick line not typeable', 'info'],
+    ['needs-person retention archived 2 oldest entries to needs-person-evicted.log (cap 20 per worker)', 'info'],
+    ['needs-person retention over the cap (20); the archive line could not be written, so nothing was evicted', 'info'],
     ['held (something new)', 'other'],
     ['a line nobody mapped', 'other'],
   ])('#2746 every log wording maps to its closed code: %s', (body, code) => {
@@ -3484,6 +3486,18 @@ describe('#2363 — needs-person.json retention', () => {
     expect(f[keyOf(amb('w-ada', `old${K + 5}#1`, K + 5))]).toBeDefined(); // newest
     expect(f[keyOf(amb('w-ada', 'old2#1', 2))]).toBeUndefined(); // oldest candidate went first
     expect(Object.values(f).filter((e) => e.workerId === 'w-ada')).toHaveLength(K);
+  });
+
+  // The one shape where the newest exclusion is load-bearing: current-receiver entries alone reach the cap, and a newer entry for
+  // a different receiver arrives. Without `k !== newest` the newest is the only candidate and is evicted at once.
+  it('never evicts the newest entry when current-receiver entries alone fill the cap and the newest is for another receiver', () => {
+    const np = mk();
+    for (let n = 1; n <= K; n++) retainNeedsPerson(sd, np, amb('w-ada', 'cur#1', n), 'w-ada', 'cur#1', T0 + n);
+    const newest = amb('w-ada', 'other#1', K + 1);
+    retainNeedsPerson(sd, np, newest, 'w-ada', 'cur#1', T0 + K + 1);
+    expect(file()[keyOf(newest)]).toBeDefined();
+    expect(Object.values(file())).toHaveLength(K + 1);
+    expect(evicted()).toHaveLength(0);
   });
 
   it('holds at max(K, protected) when protected entries alone exceed K', () => {
