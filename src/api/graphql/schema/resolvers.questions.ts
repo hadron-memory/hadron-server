@@ -1416,7 +1416,7 @@ export const questionQueries = {
     }
     // #5280: each filter ref resolves (PK or URN) before anything is read. A malformed ref keeps its typed refusal; a ref
     // that names nothing and one naming what the caller may not read both become NOTHING, which matches no question.
-    const assigneeRef = args.assigneeRef ? await assigneeFilterId(ctx, args.assigneeRef) : undefined;
+    const assigneeUserId = args.assigneeRef ? await assigneeFilterId(ctx, args.assigneeRef) : undefined;
     const askedByWorker = args.askedByWorkerRef ? await askerWorkerFilterId(ctx, args.askedByWorkerRef) : undefined;
     const askedByApp = args.askedByAppRef ? await askerAppFilterId(ctx, args.askedByAppRef) : undefined;
     let where: Prisma.NodeWhereInput;
@@ -1465,7 +1465,7 @@ export const questionQueries = {
     const tier = toTier(args.tier);
     const priorities = args.priority?.map(toPriority);
     // #4428 §3 — every filter reads the EVALUATED view, never `properties`.
-    const assigneeIds = assigneeRef === undefined ? null : assigneeRef === NOTHING ? new Set<string>() : await identitiesOf(ctx.db, assigneeRef);
+    const assigneeIds = assigneeUserId === undefined ? null : assigneeUserId === NOTHING ? new Set<string>() : await identitiesOf(ctx.db, assigneeUserId);
     const byMe = args.askedByMe ? true : null;
     views = views.filter((v) => {
       if (args.state && !args.state.includes(v.evaluation.state)) return false;

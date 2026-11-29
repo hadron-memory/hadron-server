@@ -11,7 +11,7 @@
  * - questions: assigneeFilterId's resolve replaced by the raw ref: pin 2 (URN arm).
  * - askerWorkerFilterId: resolveReadableWorkerRef replaced by resolveWorkerRef (no read gate): pin 3b.
  * - askerWorkerFilterId: the shape check removed: pin 4 (worker row).
- * - askerAppFilterId: the canReadApp gate removed: pin 3b.
+ * - askerAppFilterId: the canReadApp gate removed: pin 3b. resolveAppRef given includeDeleted (a deleted App matches): pin 3c.
  * - foldFilterMiss: UrnNotQualifiedError folded into NOTHING: pin 4.
  * - recoveryEdges: the URN arm dropped (ids only): pin 5.
  * - loadAiConfigByRef: the URN arm reads by id only: pin 6; its concealing read replaced by an ungated URN lookup: pin 6b.
@@ -165,6 +165,19 @@ describe('2-4: the questions filters', () => {
     await db.appMember.create({ data: { appId: foreignApp.id, userId: reader, role: 'member' } });
     expect(ids(await list({ askedByWorkerRef: foreignWorker.urn }))).toEqual([byForeignWorker]);
     expect(ids(await list({ askedByAppRef: foreignApp.id }))).toEqual([byForeignApp]);
+  });
+
+  it('3c: a retired worker still filters by id and URN; a soft-deleted App names nothing, as an absent one', async () => {
+    // Blind F2 at 15d1959b: retirement keeps the worker resolvable (workerRef.ts), so its questions stay filterable.
+    await db.worker.update({ where: { id: worker.id }, data: { retiredAt: new Date() } });
+    expect(ids(await list({ askedByWorkerRef: worker.id }))).toEqual([byWorker]);
+    expect(ids(await list({ askedByWorkerRef: worker.urn }))).toEqual([byWorker]);
+    // A soft-deleted App is not-found on every read door (cor:api:140:03), so its id and URN match nothing: the stated change
+    // from main's raw id compare (0.68.0 note).
+    await db.app.update({ where: { id: app.id }, data: { deletedAt: new Date() } });
+    const empty = JSON.stringify({ items: [], total: 0 });
+    expect(JSON.stringify(await list({ askedByAppRef: app.id }))).toBe(empty);
+    expect(JSON.stringify(await list({ askedByAppRef: `hrn:app:${app.urn}` }))).toBe(empty);
   });
 
   it('4: a malformed ref keeps URN_NOT_QUALIFIED on each filter', async () => {

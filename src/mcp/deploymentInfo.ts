@@ -426,7 +426,8 @@ import { serverInfoFieldPresence } from '../lib/signing/surface.js';
 // `testAiServiceConfig(id:)` and `deleteAiServiceConfig(id:)` take `ref`, and `setAppChatbotAiConfig(configId:)` takes `configRef`. A
 // client sending an old name gets GRAPHQL_VALIDATION_FAILED. Behaviour: on the three `questions` filters a ref naming nothing and a ref
 // naming a worker or App the caller may not read both match no question (before, any id was compared as it stood); a malformed ref is
-// URN_NOT_QUALIFIED. A config URN naming another owner's config answers AiServiceConfigNotFoundError, as a missing one; a bare id keeps
+// URN_NOT_QUALIFIED; a deleted App matches nothing (before, its id matched), a retired worker still matches. In `recoveryEdges(edgeRefs:)` a
+// string that is neither an id nor a URN is URN_NOT_QUALIFIED (before, it was absent). A config URN naming another owner's config answers AiServiceConfigNotFoundError, as a missing one; a bare id keeps
 // its old answers. The MCP tools keep their argument names (`hadron_list_recovery_edges.edgeIds`, `hadron_list_questions.assigneeId`) and
 // now also accept URNs there. (0.66.0 and 0.67.0 are claimed by open PRs.)
 export const HADRON_SERVER_VERSION = '0.68.0';

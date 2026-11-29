@@ -11111,9 +11111,9 @@ export const typeDefs = `#graphql
       unassigned: Boolean
       "#4428 — the caller asked it (same worker with a person behind it, same user, or same bare App key)."
       askedByMe: Boolean
-      "#5280 — asked by this worker (id or URN). A worker that does not exist and one the caller may not read both match no question."
+      "#5280 — asked by this worker (id or URN; a retired worker still matches). A worker that does not exist and one the caller may not read both match no question."
       askedByWorkerRef: ID
-      "#5280 — asked by this App (id or URN). An App that does not exist and one the caller may not read both match no question."
+      "#5280 — asked by this App (id or URN). An App that does not exist, a deleted one and one the caller may not read all match no question."
       askedByAppRef: ID
       "#4428 — has a standing answer given at or after this instant."
       answeredSince: DateTime
@@ -16021,7 +16021,8 @@ export const typeDefs = `#graphql
 
     """
     036-ai-service-config: update a named AI config. All fields optional.
-    ref (#5280): the config's id or its hrn:aiconf: URN; one the caller may not manage answers as a missing one.
+    ref (#5280): the config's id or its hrn:aiconf: URN. By URN, a config the caller may not manage answers as a missing one;
+    by id, the owner gate answers as before (FORBIDDEN for a config the caller may not manage).
 
     apiKey semantics: omitted = keep the stored key; empty string =
     clear it (explicit null also clears); non-empty = replace (encrypted,
