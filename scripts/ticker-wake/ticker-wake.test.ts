@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import type { Config, Runner } from '../orca-attention-router/router.js';
 import { buildSchema, parse, validate } from 'graphql';
 import { typeDefs } from '../../src/api/graphql/schema/typeDefs.js';
-import { pass, main, acquireLock, proofCoverage, nudgeText, QUERY, ACK, WORKER_CHECK, TASK_STATE, SUBSCRIBERS, SUBSCRIBERS_PAGE, CURRENT_SESSION, ALARM_EVENT, DELIVERY_POOL, SUBMIT_PROBE_S, runCommandAsync, holdOf } from './ticker-wake.js';
+import { pass, main, acquireLock, proofCoverage, nudgeText, QUERY, ACK, WORKER_CHECK, TASK_STATE, SUBSCRIBERS, SUBSCRIBERS_PAGE, CURRENT_SESSION, ALARM_EVENT, DELIVERY_POOL, SUBMIT_PROBE_S, runCommandAsync, holdOf, retainNeedsPerson, NEEDS_PERSON_CAP_PER_WORKER } from './ticker-wake.js';
 import type { RunResult } from '../orca-attention-router/router.js';
 
 const RULE = '─'.repeat(112);
@@ -3441,5 +3441,85 @@ describe('#2746: a readable per-pass hold reason', () => {
     f.wakes = [wake('w-other', 'Zed', [TICK])];
     await go();
     expect(log()).toContain('hold reasons not written');
+  });
+});
+
+
+describe('#2363 — needs-person.json retention', () => {
+  const K = NEEDS_PERSON_CAP_PER_WORKER;
+  const T0 = Date.UTC(2026, 10, 29, 0);
+  let sd: string;
+  beforeEach(() => { sd = mkdtempSync(join(tmpdir(), 'np2363-')); });
+  afterEach(() => { rmSync(sd, { recursive: true, force: true }); });
+  const amb = (id: string, receiver: string, n: number, requestId?: string) => ({
+    state: 'ambiguous' as const, coverage: [`T:${n}`], receiver, at: T0 + n, detail: 'accepted, turn start not confirmed',
+    text: 'secret wake text', handle: 'h', ...(requestId ? { requestId } : {}), workerId: id,
+  });
+  const keyOf = (e: any) => JSON.stringify([e.workerId, e.receiver, e.at, e.requestId ?? null]);
+  const file = () => JSON.parse(readFileSync(join(sd, 'needs-person.json'), 'utf8')) as Record<string, any>;
+  const evicted = () => (existsSync(join(sd, 'needs-person-evicted.log')) ? readFileSync(join(sd, 'needs-person-evicted.log'), 'utf8').split('\n').filter(Boolean) : []);
+  const mk = (): Record<string, any> => ({});
+
+  it('N churn cycles for one worker leave at most K entries and other workers byte-identical', () => {
+    const np = mk();
+    const other = amb('w-bob', 'hb#1', 1);
+    retainNeedsPerson(sd, np, other, 'w-bob', 'hb#1', T0);
+    const bobBefore = JSON.stringify(file()[keyOf(other)]);
+    for (let n = 1; n <= K * 3; n++) retainNeedsPerson(sd, np, amb('w-ada', `h${n}#1`, n), 'w-ada', `h${n}#1`, T0 + n);
+    const mine = Object.values(file()).filter((e) => e.workerId === 'w-ada');
+    expect(mine.length).toBeLessThanOrEqual(K);
+    expect(mine.length).toBe(K);
+    expect(JSON.stringify(file()[keyOf(other)])).toBe(bobBefore);
+    expect(Object.keys(file())).toEqual(Object.keys(np));
+    expect(evicted()).toHaveLength(K * 2);
+  });
+
+  it('evicts the oldest first and never the newest or a current-receiver entry', () => {
+    const np = mk();
+    const pinned = amb('w-ada', 'cur#1', 1); // oldest, but the worker's current receiver
+    retainNeedsPerson(sd, np, pinned, 'w-ada', 'cur#1', T0);
+    for (let n = 2; n <= K + 5; n++) retainNeedsPerson(sd, np, amb('w-ada', `old${n}#1`, n), 'w-ada', 'cur#1', T0 + n);
+    const f = file();
+    expect(f[keyOf(pinned)]).toBeDefined();
+    expect(f[keyOf(amb('w-ada', `old${K + 5}#1`, K + 5))]).toBeDefined(); // newest
+    expect(f[keyOf(amb('w-ada', 'old2#1', 2))]).toBeUndefined(); // oldest candidate went first
+    expect(Object.values(f).filter((e) => e.workerId === 'w-ada')).toHaveLength(K);
+  });
+
+  it('holds at max(K, protected) when protected entries alone exceed K', () => {
+    const np = mk();
+    for (let n = 1; n <= K + 4; n++) retainNeedsPerson(sd, np, amb('w-ada', 'cur#1', n), 'w-ada', 'cur#1', T0 + n);
+    expect(Object.values(file())).toHaveLength(K + 4);
+    expect(evicted()).toHaveLength(0);
+  });
+
+  it('writes the archive line (key tuple, worker, receiver; no text) before the entry leaves, and a failed log write keeps the entry', () => {
+    const np = mk();
+    for (let n = 1; n <= K; n++) retainNeedsPerson(sd, np, amb('w-ada', `h${n}#1`, n, `r${n}`), 'w-ada', `h${K}#1`, T0 + n);
+    retainNeedsPerson(sd, np, amb('w-ada', 'hx#1', K + 1, 'rx'), 'w-ada', 'hx#1', T0 + K + 1);
+    const line = JSON.parse(evicted()[0]);
+    expect(line).toMatchObject({ workerId: 'w-ada', receiver: 'h1#1', at: T0 + 1, requestId: 'r1' });
+    expect(evicted()[0]).not.toContain('secret wake text');
+    // A directory where the log should be: the append fails, nothing is evicted, the new entry is still retained.
+    const sd2 = mkdtempSync(join(tmpdir(), 'np2363b-'));
+    try {
+      mkdirSync(join(sd2, 'needs-person-evicted.log'));
+      const np2 = mk();
+      for (let n = 1; n <= K + 1; n++) retainNeedsPerson(sd2, np2, amb('w-ada', `h${n}#1`, n), 'w-ada', 'zz#1', T0 + n);
+      const disk = JSON.parse(readFileSync(join(sd2, 'needs-person.json'), 'utf8'));
+      expect(Object.keys(disk)).toHaveLength(K + 1);
+      expect(disk[keyOf(amb('w-ada', 'h1#1', 1))]).toBeDefined();
+    } finally { rmSync(sd2, { recursive: true, force: true }); }
+  });
+
+  it('a duplicate of an entry skips, never overwrites stored evidence, and reports not-first', () => {
+    const np = mk();
+    const a = amb('w-ada', 'h#1', 1, 'r1');
+    expect(retainNeedsPerson(sd, np, a, 'w-ada', 'h#1', T0).first).toBe(true);
+    const onDisk = readFileSync(join(sd, 'needs-person.json'), 'utf8');
+    const r = retainNeedsPerson(sd, np, { ...a, detail: 'rewritten' }, 'w-ada', 'h#1', T0 + 9);
+    expect(r.first).toBe(false);
+    expect(readFileSync(join(sd, 'needs-person.json'), 'utf8')).toBe(onDisk);
+    expect(file()[keyOf(a)].detail).toBe('accepted, turn start not confirmed');
   });
 });
