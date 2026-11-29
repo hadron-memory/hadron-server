@@ -1,5 +1,5 @@
-// #5591 (gate CHECKED T1 by Xan; lever 1 only): the private mirror's hosted Unit Tests raise vitest's DEFAULT per-test
-// and per-hook timeouts, and the public run is unchanged. No Actions run and no test database: the pins read the real
+// #5591 (gate CHECKED T1 by Xan, amended by Marco's ruling, chat #159811): the private mirror's hosted Unit Tests raise vitest's DEFAULT per-test
+// and per-hook timeouts and run 2 forks instead of 3, and the public run is unchanged. No Actions run and no test database: the pins read the real
 // test.yml, run the step's real command line through bash with a stand-in for the watchdog, and run the real vitest
 // binary on a throwaway fixture with the exact arguments the private run gets.
 //
@@ -9,6 +9,7 @@
 //      private value it gets those plus the two timeout arguments, and nothing else changes;
 //   3. the arguments take effect in vitest: a test's timeout reads 30000 (5000 without them), and a hook that runs
 //      past vitest's 10 s default passes with them and times out without them (the control).
+//   4. (Marco's ruling, chat #159811) the fork count is 2 on a private run and stays 3 on a public one.
 import { test, expect } from 'vitest';
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -82,4 +83,9 @@ test('3. vitest applies the private arguments to the test and hook defaults (wit
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('4. the fork count is 2 when the repository is private and stays 3 otherwise', () => {
+  // `a && '2' || '3'`: '2' is a non-empty string, so a private run gets 2 and every other run 3, as before #5591.
+  expect(String(step().env.HADRON_TEST_MAX_WORKERS)).toBe("${{ github.event.repository.private && '2' || '3' }}");
 });
