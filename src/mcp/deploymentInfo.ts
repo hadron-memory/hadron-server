@@ -417,6 +417,9 @@ import { serverInfoFieldPresence } from '../lib/signing/surface.js';
 // `hadron_store_file`, a transfer's receiving side) judges the user's limit for such a memory. With no data change, a user may now be over
 // their `assetBytes` limit and refused `OWNER_LIMIT_REACHED` on their next upload there, and an organization may drop under its own. The stored
 // owner is unchanged; `nodeBytes` still counts for it. (0.61.0 is #5507.)
+// 0.65.0 — DOCS (no behaviour change) (#5443): the SDL description of `OwnerLimitUsage.used` no longer cites an issue number; it states the
+// same rule (a person's nodes in their personal or private memory made under an Agent count for that person). (0.63.0 and 0.64.0 are claimed by
+// open PRs.)
 // 0.66.0 — BREAKING (SDL removal + migration) (#5446, the contract step of #5404 (0.58.0); cor:acl:140:02, cor:agt:010:01): the retired
 // unsigned-grant doors are REMOVED, now that hadron-cli v0.63.0 (carrying hadron-cli#3319) no longer calls them. GraphQL: the queries
 // `appMemoryWriteGrants` and `automationReadGrants`, the mutations `setAppMemoryWriteGrant`, `revokeAppMemoryWriteGrant`,
@@ -425,7 +428,7 @@ import { serverInfoFieldPresence } from '../lib/signing/surface.js';
 // `hadron_set_automation_read_grant`, `hadron_revoke_automation_read_grant` and `hadron_list_automation_read_grants` are no longer listed
 // and answer as an unknown tool. The `DOOR_RETIRED` code is gone with them. The migration drops the four tables (empty since 0.58.0) and
 // their trigger functions, waiting at most 5 s for a lock and refusing with HDPRF (boot retries) when it is not granted. The signed
-// `memory.read` and `memory.write` grants (`createGrant`) are unchanged. (0.62.0 to 0.65.0 are claimed by open PRs.)
+// `memory.read` and `memory.write` grants (`createGrant`) are unchanged. (0.63.0 and 0.64.0 are claimed by open PRs.)
 export const HADRON_SERVER_VERSION = '0.66.0';
 
 /**
