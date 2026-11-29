@@ -89,7 +89,7 @@ const toolRead = (memory: { urn: string }, loc: string) =>
   hadronReadNode.execute({ db, run: f.run, principal: f.principal, log: () => undefined } as never, { urn: `hrn:node:${memory.urn}:${loc}` });
 
 // #5446: sections 1 (the #5404 migration emptying the unsigned tables) and 2 (an old row reaches nothing) left with the four
-// tables they wrote (prisma/migrations/20261129120000_drop_retired_app_grant_tables; src/lib/grants/retiredGrantRemoval5446.test.ts).
+// tables they wrote (prisma/migrations/20261129150000_drop_retired_app_grant_tables; src/lib/grants/retiredGrantRemoval5446.test.ts).
 
 describe('3. the same read and write work once signed', () => {
   it('memory.write on the whole memory: the GraphQL write door and the run tool create; another memory stays refused', async () => {

@@ -33,7 +33,7 @@ const FUNCTIONS = [
   'hadron_guard_app_memory_write_grant', 'hadron_append_only_app_memory_write_grant_event',
   'hadron_guard_app_automation_read_grant', 'hadron_append_only_app_automation_read_grant_event',
 ];
-const MIGRATION = new URL('../../../prisma/migrations/20261129120000_drop_retired_app_grant_tables/migration.sql', import.meta.url);
+const MIGRATION = new URL('../../../prisma/migrations/20261129150000_drop_retired_app_grant_tables/migration.sql', import.meta.url);
 
 const objectType = (name: string) => parse(typeDefs).definitions
   .filter((d): d is ObjectTypeDefinitionNode => d.kind === 'ObjectTypeDefinition' || (d.kind as string) === 'ObjectTypeExtension')
