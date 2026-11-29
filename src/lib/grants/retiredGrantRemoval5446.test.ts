@@ -1,0 +1,181 @@
+/**
+ * #5446 (the contract step of #5404; hrn:node:hadronmemory.com:specs:cor:acl:140:02, hrn:node:hadronmemory.com:specs:cor:agt:010:01):
+ * the retired unsigned-grant doors, their MCP tools and their four tables are gone once the deprecation window ended (hadron-cli
+ * v0.63.0 carries hadron-cli#3319).
+ *  1. GraphQL: the six doors, the two types and `AutomationApproval.readGrants` are not in the SDL, so a query naming one fails
+ *     validation like any unknown field (no DOOR_RETIRED, which no longer exists).
+ *  2. MCP: the three `hadron_*_automation_read_grant(s)` tools are not registered, and calling one answers exactly as a name that was
+ *     never registered.
+ *  3. Database: the four tables and their four trigger functions do not exist, and the Prisma client has no delegate for them.
+ *  4. The migration drops them under a 5 s lock timeout and refuses with HDPRF (never a plain failure) when a lock is not granted,
+ *     dropping nothing; once the lock is free it applies, and a second run changes nothing.
+ *
+ * RED on main: every door, tool, table and function is still present.
+ */
+import { readFileSync, readdirSync, statSync } from 'node:fs';
+import { join, sep } from 'node:path';
+import { Client as PgClient } from 'pg';
+import { parse, type ObjectTypeDefinitionNode } from 'graphql';
+import { ApolloServer } from '@apollo/server';
+import { Client, InMemoryTransport } from '@modelcontextprotocol/client';
+import { describe, expect, it } from 'vitest';
+import { db } from '../../integrations/db/client.js';
+import { typeDefs } from '../../api/graphql/schema/typeDefs.js';
+import { resolvers, type Context } from '../../api/graphql/schema/resolvers.js';
+import { formatGraphQLError } from '../../api/graphql/formatError.js';
+import { createMcpServerInstance } from '../../mcp/server.js';
+
+const QUERY_DOORS = ['automationReadGrants', 'appMemoryWriteGrants'];
+const MUTATION_DOORS = ['setAutomationReadGrant', 'revokeAutomationReadGrant', 'setAppMemoryWriteGrant', 'revokeAppMemoryWriteGrant'];
+const TOOLS = ['hadron_set_automation_read_grant', 'hadron_revoke_automation_read_grant', 'hadron_list_automation_read_grants'];
+const TABLES = ['app_memory_write_grants', 'app_memory_write_grant_events', 'app_automation_read_grants', 'app_automation_read_grant_events'];
+const FUNCTIONS = [
+  'hadron_guard_app_memory_write_grant', 'hadron_append_only_app_memory_write_grant_event',
+  'hadron_guard_app_automation_read_grant', 'hadron_append_only_app_automation_read_grant_event',
+];
+const MIGRATION = new URL('../../../prisma/migrations/20261129120000_drop_retired_app_grant_tables/migration.sql', import.meta.url);
+
+const objectType = (name: string) => parse(typeDefs).definitions
+  .filter((d): d is ObjectTypeDefinitionNode => d.kind === 'ObjectTypeDefinition' || (d.kind as string) === 'ObjectTypeExtension')
+  .filter((d) => d.name.value === name);
+const fieldsOf = (name: string) => objectType(name).flatMap((d) => (d.fields ?? []).map((f) => f.name.value));
+
+describe('#5446 1. GraphQL: the retired doors and their types are gone', () => {
+  it('Query, Mutation and AutomationApproval no longer name them, and neither type is defined', () => {
+    const q = fieldsOf('Query');
+    const m = fieldsOf('Mutation');
+    expect(q.length).toBeGreaterThan(100); // CONTROL: the parse found the real Query type
+    for (const f of QUERY_DOORS) expect(q, f).not.toContain(f);
+    for (const f of MUTATION_DOORS) expect(m, f).not.toContain(f);
+    expect(fieldsOf('AutomationApproval')).toEqual(expect.arrayContaining(['state', 'hash', 'summary', 'depth'])); // CONTROL
+    expect(fieldsOf('AutomationApproval')).not.toContain('readGrants');
+    expect(objectType('AppMemoryWriteGrant')).toHaveLength(0);
+    expect(objectType('AutomationReadGrant')).toHaveLength(0);
+    expect(typeDefs).not.toMatch(/DOOR_RETIRED/);
+  });
+
+  it('a query naming a removed door fails validation as an unknown field, never DOOR_RETIRED', async () => {
+    const api = new ApolloServer<Context>({ typeDefs, resolvers, formatError: formatGraphQLError });
+    await api.start();
+    try {
+      const run = async (query: string) => {
+        const r = await api.executeOperation({ query }, { contextValue: { db, roles: [] } as unknown as Context });
+        return r.body.kind === 'single' ? r.body.singleResult.errors ?? [] : [];
+      };
+      for (const query of [
+        '{ automationReadGrants { id } }',
+        '{ appMemoryWriteGrants(appRef: "a") { id } }',
+        'mutation { setAppMemoryWriteGrant(appRef: "a", memoryRef: "m", prefix: "p") { id } }',
+        'mutation { revokeAutomationReadGrant(id: "x") { id } }',
+      ]) {
+        const errors = await run(query);
+        expect(errors, query).toHaveLength(1);
+        expect(errors[0].extensions?.code, query).toBe('GRAPHQL_VALIDATION_FAILED');
+        expect(errors[0].message, query).toMatch(/Cannot query field/);
+      }
+    } finally {
+      await api.stop();
+    }
+  });
+});
+
+describe('#5446 2. MCP: the three retired tools are not registered', () => {
+  const withClient = async <T>(auth: Record<string, unknown>, fn: (c: Client) => Promise<T>): Promise<T> => {
+    const server = createMcpServerInstance(auth as never, () => undefined, { kind: 'multi-app' });
+    const client = new Client({ name: 'removal-5446', version: '1' });
+    const [local, remote] = InMemoryTransport.createLinkedPair();
+    await server.connect(remote);
+    await client.connect(local);
+    try { return await fn(client); } finally { await client.close(); await server.close(); }
+  };
+  const answer = (c: Client, name: string) => c.callTool({ name, arguments: {} }).then((r) => JSON.stringify(r), (e: unknown) => `threw:${(e as Error).message}`);
+
+  it('tools/list leaves them out, and a call answers as a never-registered name does', async () => {
+    await withClient({ userId: 'u-5446', roles: ['READER'], clientId: 'github:u5446' }, async (c) => {
+      const names = (await c.listTools()).tools.map((t) => t.name);
+      expect(names).toContain('hadron_get_node'); // CONTROL
+      for (const t of TOOLS) expect(names, t).not.toContain(t);
+      const baseline = (await answer(c, 'hadron_never_registered_5446')).replaceAll('hadron_never_registered_5446', '<name>');
+      for (const t of TOOLS) expect((await answer(c, t)).replaceAll(t, '<name>'), t).toBe(baseline);
+    });
+  });
+});
+
+describe('#5446 3. the four tables, their functions and their Prisma delegates are gone', () => {
+  it('no table, no trigger function, no client delegate', async () => {
+    for (const t of TABLES) {
+      const [{ r }] = await db.$queryRawUnsafe<Array<{ r: string | null }>>(`SELECT to_regclass('public.${t}')::text AS r`);
+      expect(r, t).toBeNull();
+    }
+    const fns = await db.$queryRaw<Array<{ proname: string }>>`SELECT proname FROM pg_proc WHERE proname = ANY(${FUNCTIONS}::text[])`;
+    expect(fns).toEqual([]);
+    const [{ r: control }] = await db.$queryRawUnsafe<Array<{ r: string | null }>>(`SELECT to_regclass('public.grants')::text AS r`);
+    expect(control).toBe('grants'); // CONTROL: the signed grants that replace them are there
+    for (const d of ['appMemoryWriteGrant', 'appMemoryWriteGrantEvent', 'appAutomationReadGrant', 'appAutomationReadGrantEvent']) {
+      expect((db as unknown as Record<string, unknown>)[d], d).toBeUndefined();
+    }
+  });
+
+  it('no production source names DOOR_RETIRED or the removed doors\' resolver and tool files', () => {
+    const walk = (dir: string): string[] => readdirSync(dir).flatMap((f) => {
+      const p = join(dir, f);
+      return statSync(p).isDirectory() ? (f === 'generated' ? [] : walk(p)) : [p];
+    });
+    const production = walk('src').map((p) => p.split(sep).join('/'))
+      .filter((p) => p.endsWith('.ts') && !p.endsWith('.test.ts') && !p.startsWith('src/test/'));
+    expect(production.length).toBeGreaterThan(500); // CONTROL
+    for (const p of production) {
+      const src = readFileSync(p, 'utf8');
+      expect(src, p).not.toMatch(/\bDOOR_RETIRED\b|resolvers\.retiredGrantDoors|automationReadGrantTools/);
+    }
+  });
+});
+
+describe('#5446 4. the migration: bounded lock wait, HDPRF on a held lock, then applies', () => {
+  const sql = readFileSync(MIGRATION, 'utf8');
+  const connect = async () => { const c = new PgClient({ connectionString: process.env.DATABASE_URL }); await c.connect(); return c; };
+  /** The four tables as they stood before this migration (empty since #5404), with two of their functions. */
+  const recreate = async (c: PgClient) => {
+    for (const t of TABLES) await c.query(`CREATE TABLE ${t} (id text PRIMARY KEY)`);
+    await c.query(`CREATE FUNCTION hadron_guard_app_memory_write_grant() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN OLD; END $$`);
+    await c.query(`CREATE FUNCTION hadron_guard_app_automation_read_grant() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN OLD; END $$`);
+  };
+  const present = async (c: PgClient) => (await c.query<{ n: number }>(
+    `SELECT count(*)::int AS n FROM unnest($1::text[]) t WHERE to_regclass('public.' || t) IS NOT NULL`, [TABLES])).rows[0].n;
+
+  it('carries the lock timeout and the HDPRF refusal, and uses no CASCADE', () => {
+    expect(sql).toMatch(/set_config\('lock_timeout', '5s', true\)/);
+    expect(sql).toMatch(/WHEN lock_not_available THEN[\s\S]*ERRCODE = 'HDPRF'/);
+    const code = sql.split('\n').filter((l) => !l.trimStart().startsWith('--')).join('\n');
+    expect(code).toMatch(/DROP TABLE IF EXISTS/); // CONTROL
+    expect(code).not.toMatch(/CASCADE/i);
+  });
+
+  it('a held lock is refused with HDPRF within the timeout and drops nothing; free, it drops all four and their functions', async () => {
+    const a = await connect();
+    const b = await connect();
+    try {
+      await recreate(a);
+      await a.query('BEGIN');
+      await a.query('LOCK TABLE app_memory_write_grant_events IN ACCESS SHARE MODE');
+      const started = Date.now();
+      await expect(b.query(sql)).rejects.toMatchObject({ code: 'HDPRF' });
+      expect(Date.now() - started).toBeLessThan(15_000);
+      await a.query('ROLLBACK');
+      expect(await present(b)).toBe(4); // all or nothing: the refusal dropped no table
+
+      await b.query(sql);
+      expect(await present(b)).toBe(0);
+      const fns = await b.query(`SELECT proname FROM pg_proc WHERE proname = ANY($1::text[])`, [FUNCTIONS]);
+      expect(fns.rows).toEqual([]);
+      await b.query(sql); // a second run (or a database already without them) changes nothing
+      expect(await present(b)).toBe(0);
+    } finally {
+      await a.query('ROLLBACK').catch(() => undefined);
+      for (const t of TABLES) await b.query(`DROP TABLE IF EXISTS ${t}`).catch(() => undefined);
+      for (const f of FUNCTIONS) await b.query(`DROP FUNCTION IF EXISTS ${f}()`).catch(() => undefined);
+      await a.end();
+      await b.end();
+    }
+  }, 60_000);
+});
