@@ -3519,11 +3519,43 @@ describe('#2363 — needs-person.json retention', () => {
     try {
       mkdirSync(join(sd2, 'needs-person-evicted.log'));
       const np2 = mk();
-      for (let n = 1; n <= K + 1; n++) retainNeedsPerson(sd2, np2, amb('w-ada', `h${n}#1`, n), 'w-ada', 'zz#1', T0 + n);
+      for (let n = 1; n <= K; n++) retainNeedsPerson(sd2, np2, amb('w-ada', `h${n}#1`, n), 'w-ada', 'zz#1', T0 + n);
+      expect(retainNeedsPerson(sd2, np2, amb('w-ada', `h${K + 1}#1`, K + 1), 'w-ada', 'zz#1', T0 + K + 1))
+        .toMatchObject({ first: true, evicted: 0, evictionHeld: true, holdCause: expect.stringMatching(/^[A-Z]+$/) });
       const disk = JSON.parse(readFileSync(join(sd2, 'needs-person.json'), 'utf8'));
       expect(Object.keys(disk)).toHaveLength(K + 1);
       expect(disk[keyOf(amb('w-ada', 'h1#1', 1))]).toBeDefined();
     } finally { rmSync(sd2, { recursive: true, force: true }); }
+  });
+
+  it('a preloaded over-cap worker is trimmed in ONE call, oldest first, one archive line per entry', () => {
+    const np = mk();
+    for (let n = 1; n <= K + 4; n++) np[keyOf(amb('w-ada', `h${n}#1`, n))] = amb('w-ada', `h${n}#1`, n);
+    const r = retainNeedsPerson(sd, np, amb('w-ada', `h${K + 5}#1`, K + 5), 'w-ada', `h${K + 5}#1`, T0);
+    expect(r).toEqual({ first: true, evicted: 5, evictionHeld: false });
+    expect(evicted().map((l) => JSON.parse(l).at)).toEqual([1, 2, 3, 4, 5].map((n) => T0 + n));
+    expect(Object.values(file())).toHaveLength(K);
+  });
+
+  it('a failed write of needs-person.json throws and puts the in-memory state back (the archive line stays: a duplicate, never a loss)', () => {
+    const np = mk();
+    for (let n = 1; n <= K; n++) retainNeedsPerson(sd, np, amb('w-ada', `h${n}#1`, n), 'w-ada', 'zz#1', T0 + n);
+    const snapshot = JSON.stringify(np);
+    rmSync(join(sd, 'needs-person.json'));
+    mkdirSync(join(sd, 'needs-person.json'));
+    expect(() => retainNeedsPerson(sd, np, amb('w-ada', `h${K + 1}#1`, K + 1), 'w-ada', 'zz#1', T0 + K + 1)).toThrow();
+    expect(JSON.stringify(np)).toBe(snapshot);
+    expect(evicted()).toHaveLength(1);
+  });
+
+  it('a just-retired (oldest) entry archived in the same call leaves an archive line: its identity is never lost', () => {
+    const np = mk();
+    for (let n = 2; n <= K + 1; n++) retainNeedsPerson(sd, np, amb('w-ada', 'cur#1', n), 'w-ada', 'cur#1', T0 + n);
+    const retired = amb('w-ada', 'gone#1', 1);
+    const r = retainNeedsPerson(sd, np, retired, 'w-ada', 'cur#1', T0);
+    expect(r.first).toBe(true);
+    expect(file()[keyOf(retired)]).toBeUndefined();
+    expect(JSON.parse(evicted()[0])).toMatchObject({ workerId: 'w-ada', receiver: 'gone#1', at: T0 + 1 });
   });
 
   it('a duplicate of an entry skips, never overwrites stored evidence, and reports not-first', () => {

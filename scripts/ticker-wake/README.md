@@ -278,7 +278,7 @@ both: `hrn:node:hadronmemory.com:hadron-server:findings:orca-conditional-submit-
 
 ## Recovering an ambiguous entry (a human decision)
 
-#### Retention of `needs-person.json` (#2363)
+### Retention of `needs-person.json` (#2363)
 
 The file is bounded per worker: at most `max(NEEDS_PERSON_CAP_PER_WORKER, protected)` entries for one worker (the cap
 is 20). Protected, never evicted: the worker's newest entry by `at`, and every entry whose receiver is the worker's
@@ -286,7 +286,7 @@ current receiver (the entries `unresolved` reads, so evicting one could let an o
 entries go oldest first. Before an entry leaves the file, one JSON line (worker id, receiver, `at`, request id; never the
 wake text or detail) is appended to `needs-person-evicted.log`; that log is the only record that an earlier prompt may
 have executed, so it is append-only and no age trims it. A failed log write keeps the entry (the worker stays over the
-cap until the next retention) and the pass logs it; a crash between the two writes leaves a duplicate line, never a lost
+cap until the next retention) and the pass logs it with the error code; a crash between the two writes leaves a duplicate line, never a lost
 record. An entry already in the file (same worker, receiver, `at` and request id) is skipped and never overwritten.
 Eviction never acknowledges a wake or task, marks chat read, or certifies non-execution. A chat post to the worker's head
 is not built here.

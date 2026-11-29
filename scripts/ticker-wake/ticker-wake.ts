@@ -252,7 +252,7 @@ const needsPersonKey = (e: Ambiguous, workerId: string): string => JSON.stringif
  */
 export function retainNeedsPerson(
   dir: string, needsPerson: NeedsPerson, entry: Ambiguous, workerId: string, currentReceiver: string, now: number,
-): { first: boolean; evicted: number; evictionHeld: boolean } {
+): { first: boolean; evicted: number; evictionHeld: boolean; holdCause?: string } {
   const key = needsPersonKey(entry, workerId);
   if (needsPerson[key] !== undefined) return { first: false, evicted: 0, evictionHeld: false };
   const before = { ...needsPerson };
@@ -264,20 +264,21 @@ export function retainNeedsPerson(
     .sort((a, b) => a[1].at - b[1].at || (a[0] < b[0] ? -1 : 1));
   const drop = candidates.slice(0, Math.max(0, mine.length - NEEDS_PERSON_CAP_PER_WORKER));
   let evictionHeld = false;
+  let holdCause: string | undefined;
   if (drop.length) {
     try {
       appendFileSync(join(dir, NEEDS_PERSON_EVICTED_FILE), drop.map(([, e]) => JSON.stringify({
         evictedAt: new Date(now).toISOString(), workerId, receiver: e.receiver, at: e.at, requestId: e.requestId ?? null,
       }) + '\n').join(''), { mode: 0o644 });
       for (const [k] of drop) delete needsPerson[k];
-    } catch { evictionHeld = true; drop.length = 0; }
+    } catch (e) { evictionHeld = true; holdCause = errno(e); drop.length = 0; }
   }
   try { saveReceipts(dir, needsPerson, NEEDS_PERSON_FILE); } catch (e) {
     for (const k of Object.keys(needsPerson)) delete needsPerson[k];
     Object.assign(needsPerson, before);
     throw e;
   }
-  return { first: true, evicted: drop.length, evictionHeld };
+  return { first: true, evicted: drop.length, evictionHeld, ...(holdCause ? { holdCause } : {}) };
 }
 
 /**
@@ -967,9 +968,9 @@ export async function pass(cfg: Config, run: Runner, opts: Opts = {}, log: Log =
         // An unreconciled earlier request is reconciled with ITS OWN identity. Reissuing it can still perform input, so it
         // needs the same receiver and composer safety. An unresolved request may only be displaced by NEW ticks
         // after two cadences; the old request is never replayed without its id.
-        const noteRetention = (k: { evicted: number; evictionHeld: boolean }): void => {
+        const noteRetention = (k: { evicted: number; evictionHeld: boolean; holdCause?: string }): void => {
           if (k.evicted) log(`${ts} ${name}: needs-person retention archived ${k.evicted} oldest entries to ${NEEDS_PERSON_EVICTED_FILE} (cap ${NEEDS_PERSON_CAP_PER_WORKER} per worker)`);
-          if (k.evictionHeld) log(`${ts} ${name}: needs-person retention over the cap (${NEEDS_PERSON_CAP_PER_WORKER}); the archive line could not be written, so nothing was evicted`);
+          if (k.evictionHeld) log(`${ts} ${name}: needs-person retention over the cap (${NEEDS_PERSON_CAP_PER_WORKER}); the archive line could not be written (${k.holdCause ?? 'error'}), so nothing was evicted`);
         };
         const allowFreshTick = (p: Ambiguous): boolean => {
           if (dry || now - p.at < NEEDS_PERSON_AFTER_MS
