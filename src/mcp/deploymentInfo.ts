@@ -420,7 +420,16 @@ import { serverInfoFieldPresence } from '../lib/signing/surface.js';
 // 0.65.0 — DOCS (no behaviour change) (#5443): the SDL description of `OwnerLimitUsage.used` no longer cites an issue number; it states the
 // same rule (a person's nodes in their personal or private memory made under an Agent count for that person). (0.63.0 and 0.64.0 are claimed by
 // open PRs.)
-export const HADRON_SERVER_VERSION = '0.65.0';
+// 0.68.0 — BREAKING (SDL rename, no alias) (#5280, cor:api:140:01, cor:api:140:03): eight arguments that named an entity by primary
+// key only now take a reference, the id or the entity's URN: `recoveryEdges(edgeIds:)` is `edgeRefs`, `questions(assigneeId:,
+// askedByWorkerId:, askedByAppId:)` are `assigneeRef`, `askedByWorkerRef`, `askedByAppRef`, `updateAiServiceConfig(id:)`,
+// `testAiServiceConfig(id:)` and `deleteAiServiceConfig(id:)` take `ref`, and `setAppChatbotAiConfig(configId:)` takes `configRef`. A
+// client sending an old name gets GRAPHQL_VALIDATION_FAILED. Behaviour: on the three `questions` filters a ref naming nothing and a ref
+// naming a worker or App the caller may not read both match no question (before, any id was compared as it stood); a malformed ref is
+// URN_NOT_QUALIFIED. A config URN naming another owner's config answers AiServiceConfigNotFoundError, as a missing one; a bare id keeps
+// its old answers. The MCP tools keep their argument names (`hadron_list_recovery_edges.edgeIds`, `hadron_list_questions.assigneeId`) and
+// now also accept URNs there. (0.66.0 and 0.67.0 are claimed by open PRs.)
+export const HADRON_SERVER_VERSION = '0.68.0';
 
 /**
  * #1006 — the MCP surface's CAPABILITY tokens: what this build can actually do,
