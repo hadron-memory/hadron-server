@@ -1,0 +1,175 @@
+/**
+ * #4175 (cor:acl:140:01, :05, :06; Holger 2026-11-22, decisions:2026-11-22-holger-rulings-to-victor items 2-5): an install turns
+ * the agent's `grant-request` nodes (objectType grant-request, in its system memory) into NEW pending grants.
+ *
+ * Pins, each red on main (nothing writes a grant on install):
+ *   (1) an install writes one pending grant per valid request: holder = the installed agent, the request's terms, requester = the AGENT
+ *       (not the installer), the installer on the CREATE event, nothing activated or signed;
+ *   (2) an agent with no requests: nothing written, nothing reported;
+ *   (3) a free-text request (no action) or an unregistered action is skipped and REPORTED; the node stays readable;
+ *   (4) at most one pending grant per (holder, action, values): a duplicate request, or a second write, adds none;
+ *   (5) a reinstall after an uninstall writes NEW pending grants and the ended ones stay ended;
+ *   (6) a base agent's requests pass down to the extending agent that is installed, held by the installed agent, requested by the base;
+ *   (7) a derived install (an import of the installed parent) writes the imported agent's requests;
+ *   (8) deleted nodes and nodes of another objectType are not requests.
+ */
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { db } from '../../integrations/db/client.js';
+import { cleanDb, createDbAgentImport, createDbAgentOrgGrant } from '../../test/helpers.js';
+import { generateId } from '../id.js';
+import { resolvers, type Context } from '../../api/graphql/schema/resolvers.js';
+import { upsertPlatformActions } from './actions.js';
+
+vi.mock('../../integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
+vi.mock('../../integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));
+
+const M = resolvers.Mutation as any;
+const ctxOf = (userId: string): Context => ({ db, userId, roles: ['READER'], clientId: `user:${userId}` }) as Context;
+
+type Ag = { id: string; mem: string };
+let orgId: string; let orgUrn: string; let admin: string; let appId: string;
+
+async function agent(slug: string, baseId?: string): Promise<Ag> {
+  const mem = await db.memory.create({ data: { id: generateId(), class: 'system', organizationId: orgId, name: slug, urn: `${orgUrn}:${slug}-system` } });
+  const a = await db.agent.create({ data: { id: generateId(), organizationId: orgId, name: slug, urn: `${orgUrn}:${slug}`, visibility: 'ORGANIZATION', systemMemoryId: mem.id, extendsAgentId: baseId ?? null } });
+  await createDbAgentOrgGrant(db, orgId, a.id);
+  return { id: a.id, mem: mem.id };
+}
+const node = async (memoryId: string, loc: string, extra: Record<string, unknown> = {}) =>
+  (await db.node.create({ data: { id: generateId(), memoryId, loc, name: loc, content: 'x', ...extra } })).id;
+/** A grant-request node asking for a schedule.create grant over the entry node `entry`. */
+const request = (a: Ag, loc: string, entry: string, over: { properties?: unknown; content?: string } = {}) =>
+  node(a.mem, `grant-requests:${loc}`, {
+    objectType: 'grant-request', content: over.content ?? `Needs to schedule ${loc}`,
+    properties: over.properties ?? { action: 'schedule.create', values: { entryNode: entry } },
+  });
+const grantsOf = (agentId: string) => db.$queryRawUnsafe<Array<Record<string, any>>>(
+  `SELECT id, app_id, agent_id, action, action_values, reason, activated_at, signature_id, revoked_at, requested_by_user_id, requested_by_worker_id,
+          requested_by_session_id, requested_by_run_id, to_jsonb(grants)->>'requested_by_agent_id' AS requested_by_agent_id FROM grants WHERE agent_id = $1 ORDER BY created_at, id`, agentId);
+const install = (a: Ag) => M.installAgentIntoApp(null, { appRef: appId, agentRef: a.id }, ctxOf(admin));
+
+beforeEach(async () => {
+  await cleanDb(db);
+  await upsertPlatformActions(db);
+  const sfx = generateId().slice(-8);
+  const org = await db.organization.create({ data: { id: generateId(), name: `o4175`, urn: `o4175-${sfx}.example` } });
+  orgId = org.id; orgUrn = org.urn;
+  admin = (await db.user.create({ data: { id: generateId(), handle: `adm-${sfx}`, roles: ['READER'] } })).id;
+  await db.orgMember.create({ data: { organizationId: orgId, userId: admin, role: 'ADMIN' } });
+  appId = (await db.app.create({ data: { id: generateId(), name: 'A', urn: `${orgUrn}:a`, organizationId: orgId } })).id;
+});
+
+describe('#4175 an install writes the agent\'s grant requests as new pending grants', () => {
+  it('(1) one pending grant per valid request: agent holder, the request\'s terms, the AGENT as requester, the installer on the CREATE event', async () => {
+    const a = await agent('team');
+    const entry = await node(a.mem, 'processes:daily');
+    const req = await request(a, 'daily', entry);
+    const res = await install(a);
+    const rows = await grantsOf(a.id);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      app_id: appId, agent_id: a.id, action: 'schedule.create', action_values: { entryNode: entry }, reason: 'Needs to schedule daily',
+      activated_at: null, signature_id: null, revoked_at: null,
+      requested_by_agent_id: a.id, requested_by_user_id: null, requested_by_worker_id: null, requested_by_session_id: null, requested_by_run_id: null,
+    });
+    const events = await db.grantEvent.findMany({ where: { grantId: rows[0].id } });
+    expect(events.map((e) => [e.action, e.actorUserId])).toEqual([['CREATE', admin]]);
+    expect(res.grantRequests).toMatchObject({ written: [{ requestNodeId: req, grantId: rows[0].id }], alreadyPending: [], skipped: [] });
+  });
+
+  it('(2) an agent with no requests: nothing is written and the report is empty', async () => {
+    const a = await agent('plain');
+    const res = await install(a);
+    expect(await grantsOf(a.id)).toEqual([]);
+    expect(res.grantRequests).toEqual({ written: [], alreadyPending: [], skipped: [] });
+  });
+
+  it('(3) a free-text request and an unregistered action get no grant and are reported; the nodes stay readable', async () => {
+    const a = await agent('team');
+    const entry = await node(a.mem, 'processes:daily');
+    const free = await request(a, 'free', entry, { properties: { text: 'please let me do whatever' } });
+    const gone = await request(a, 'gone', entry, { properties: { action: 'no.such.action', values: {} } });
+    const ok = await request(a, 'ok', entry);
+    const res = await install(a);
+    expect((await grantsOf(a.id)).map((r) => r.action)).toEqual(['schedule.create']);
+    expect(res.grantRequests.skipped).toEqual(expect.arrayContaining([
+      { requestNodeId: free, reason: 'NO_ACTION' }, { requestNodeId: gone, reason: 'ACTION_NOT_REGISTERED' },
+    ]));
+    expect(res.grantRequests.skipped).toHaveLength(2);
+    expect(res.grantRequests.written.map((w: { requestNodeId: string }) => w.requestNodeId)).toEqual([ok]);
+    expect(await db.node.count({ where: { id: { in: [free, gone] }, deletedAt: null } })).toBe(2);
+  });
+
+  it('(3b) a request whose values do not fit the action is skipped and reported, never half-written', async () => {
+    const a = await agent('team');
+    const bad = await request(a, 'bad', 'x', { properties: { action: 'schedule.create', values: { wrongKey: 'y' } } });
+    const res = await install(a);
+    expect(await grantsOf(a.id)).toEqual([]);
+    expect(res.grantRequests.skipped).toEqual([{ requestNodeId: bad, reason: 'VALUES_INVALID' }]);
+  });
+
+  it('(4) at most one pending grant per holder, action and values: a duplicate request adds none', async () => {
+    const a = await agent('team');
+    const entry = await node(a.mem, 'processes:daily');
+    const first = await request(a, 'one', entry);
+    const second = await request(a, 'two', entry);
+    const res = await install(a);
+    const rows = await grantsOf(a.id);
+    expect(rows).toHaveLength(1);
+    expect(res.grantRequests.written).toHaveLength(1);
+    expect(res.grantRequests.alreadyPending).toHaveLength(1);
+    expect([first, second]).toContain(res.grantRequests.alreadyPending[0].requestNodeId);
+  });
+
+  it('(5) a reinstall writes NEW pending grants; the ended ones stay ended', async () => {
+    const a = await agent('team');
+    const entry = await node(a.mem, 'processes:daily');
+    await request(a, 'daily', entry);
+    await install(a);
+    const [old] = await grantsOf(a.id);
+    await M.uninstallAgentFromApp(null, { appRef: appId, agentRef: a.id }, ctxOf(admin));
+    expect((await db.grant.findUniqueOrThrow({ where: { id: old.id } })).holderDepartedAt).not.toBeNull();
+    await install(a);
+    const rows = await grantsOf(a.id);
+    expect(rows).toHaveLength(2);
+    const fresh = rows.find((r) => r.id !== old.id)!;
+    expect(fresh).toMatchObject({ activated_at: null, revoked_at: null, requested_by_agent_id: a.id });
+    expect((await db.grant.findUniqueOrThrow({ where: { id: old.id } })).holderDepartedAt).not.toBeNull();
+  });
+
+  it('(6) a base agent\'s requests pass down: held by the installed agent, requested by the base', async () => {
+    const base = await agent('base');
+    const child = await agent('child', base.id);
+    const entry = await node(base.mem, 'processes:daily');
+    await request(base, 'daily', entry);
+    const res = await install(child);
+    const rows = await grantsOf(child.id);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ agent_id: child.id, requested_by_agent_id: base.id, action_values: { entryNode: entry } });
+    expect(await grantsOf(base.id)).toEqual([]);
+    expect(res.grantRequests.written).toHaveLength(1);
+  });
+
+  it('(7) a derived install: installing a parent writes the imported agent\'s requests, held by the imported agent', async () => {
+    const parent = await agent('parent');
+    const imported = await agent('imported');
+    await createDbAgentImport(db, parent.id, imported.id);
+    const entry = await node(imported.mem, 'processes:daily');
+    await request(imported, 'daily', entry);
+    await install(parent);
+    const rows = await grantsOf(imported.id);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ app_id: appId, requested_by_agent_id: imported.id, activated_at: null });
+  });
+
+  it('(8) a deleted request node and a node of another objectType are not requests', async () => {
+    const a = await agent('team');
+    const entry = await node(a.mem, 'processes:daily');
+    const dead = await request(a, 'dead', entry);
+    await db.node.update({ where: { id: dead }, data: { deletedAt: new Date() } });
+    await node(a.mem, 'grant-requests:other', { objectType: 'note', properties: { action: 'schedule.create', values: { entryNode: entry } } });
+    const res = await install(a);
+    expect(await grantsOf(a.id)).toEqual([]);
+    expect(res.grantRequests).toEqual({ written: [], alreadyPending: [], skipped: [] });
+  });
+});
