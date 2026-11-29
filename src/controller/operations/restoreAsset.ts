@@ -10,7 +10,8 @@
  * uploader or an admin of the Memory's current organization.
  */
 
-import { assetLimitCaller, memoryOwnerRef, requireAssetBytesHeadroom } from '../../lib/asset/ownerBytes.js';
+import { assetLimitCaller, requireAssetBytesHeadroom } from '../../lib/asset/ownerBytes.js';
+import { countsForOwnerOf } from '../../lib/ownerLimits/countsFor.js';
 import type { Asset, PrismaClient } from '../../generated/prisma/index.js';
 import { headObject } from '../../integrations/objectstore/index.js';
 import { reportAssetBytesMissing } from '../../lib/asset/bytesMissingAlarm.js';
@@ -134,9 +135,9 @@ export async function restoreAsset(
       throw new AssetUploadError('PERMISSION_DENIED', 'caller is not the uploader or an org admin');
     }
     // #5017: an un-delete adds live bytes, so the owner's file-bytes cap is judged here, before the row comes back. A BLOCKED file
-    // is never counted, so restoring one adds nothing and is not checked.
+    // is never counted, so restoring one adds nothing and is not checked. #5506: judged against the counts-for owner.
     if (current.scanStatus !== 'BLOCKED') {
-      await requireAssetBytesHeadroom(tx, memoryOwnerRef(memory), current.sizeBytes, assetLimitCaller(caller));
+      await requireAssetBytesHeadroom(tx, countsForOwnerOf(memory), current.sizeBytes, assetLimitCaller(caller));
     }
     return tx.asset.update({
       where: { id: current.id }, data: { deletedAt: null },

@@ -1,5 +1,6 @@
 import { Prisma } from '../generated/prisma/index.js';
 import type { Context } from '../api/graphql/schema/resolvers.js';
+import { isBillingOnlyPrincipal } from './auth/billingRole.js';
 import { requireSessionWriteAccess } from '../api/graphql/schema/resolvers.helpers.js';
 import { serializeJson } from '../integrations/db/provider.js';
 import { oauthSurfaceRefusal, type OAuthSurfaceRefusal } from '../middleware/auth.js';
@@ -41,6 +42,8 @@ export async function recordSessionOutcome(
   if (refusal) return { kind: 'oauth_surface', refusal };
   // The principal must still hold SOME credential: an anonymous request is a 401, not a 403.
   if (!ctx.userId && !ctx.appId) return { kind: 'no_credential' };
+  // #5097: a billing-only principal reaches the two ledger writes and no other surface (before any read of the session).
+  if (isBillingOnlyPrincipal(ctx)) return { kind: 'forbidden' };
 
   const target = await db.session.findUnique({
     where: { id: sessionId },
