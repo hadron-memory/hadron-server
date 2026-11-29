@@ -104,7 +104,13 @@ describe('#5556 locs on a plain memory', () => {
     await mk('gone', { deletedAt: new Date() });
     await mk('sys', { nodeType: 'system' });
     await mk('chat', { nodeType: 'chat-message' });
-    await mk('cmt', { nodeType: 'comment' });
+    // A comment is written the way the comment path writes one (node, comment_meta and anchor edge in one transaction).
+    const target = await db.node.findFirstOrThrow({ where: { memoryId, loc: 'e' } });
+    await db.$transaction(async (tx) => {
+      await tx.node.create({ data: { id: 'comment5556', memoryId, loc: 'cmt', name: 'comment', nodeType: 'comment', content: 'comment' } });
+      await tx.commentMeta.create({ data: { nodeId: 'comment5556', targetNodeId: target.id, threadState: 'OPEN', authorKey: 'u:5556' } });
+      await tx.edge.create({ data: { memoryId, sourceId: 'comment5556', targetId: target.id, loc: 'cmt-anchor', name: 'comment-anchor', governedKind: 'COMMENT_ANCHOR', anchorRevNo: 1, anchorApprovalHash: 'a'.repeat(64) } });
+    });
     const res = await findNodes({ filter: { memoryRefs: [memoryId], locs: ['gone', 'sys', 'chat', 'cmt', 'e'] } });
     expect(locsOf(res)).toEqual(['e']);
   });
