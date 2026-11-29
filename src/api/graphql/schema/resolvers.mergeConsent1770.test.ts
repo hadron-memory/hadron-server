@@ -146,7 +146,7 @@ describe('#1770 concurrent merge loser', () => {
       const p = await parties(`m${round}`);
       const proof = await approvedProof(p);
       const run = () => mergeUsers(db, { sourceUserId: p.source.id, targetUserId: p.target.id, actorUserId: p.admin.id,
-        mergeGlobalRoles: true, consentProof: proof });
+        consentProof: proof });
       const results = await Promise.allSettled([run(), run()]);
       expect(results.filter(r => r.status === 'fulfilled')).toHaveLength(1);
       const loser = (results.find(r => r.status === 'rejected') as PromiseRejectedResult).reason;
@@ -159,10 +159,10 @@ describe('#1770 concurrent merge loser', () => {
   it('another admin reusing a spent proof is refused, never as MERGE_ALREADY_APPLIED', async () => {
     const p = await parties();
     const proof = await approvedProof(p);
-    await mergeUsers(db, { sourceUserId: p.source.id, targetUserId: p.target.id, actorUserId: p.admin.id, mergeGlobalRoles: true, consentProof: proof });
+    await mergeUsers(db, { sourceUserId: p.source.id, targetUserId: p.target.id, actorUserId: p.admin.id, consentProof: proof });
     const other = await db.user.create({ data: { handle: 'other-admin', roles: ['ADMIN'] } });
     const err = await mergeUsers(db, { sourceUserId: p.source.id, targetUserId: p.target.id, actorUserId: other.id,
-      mergeGlobalRoles: true, consentProof: proof }).catch(e => e);
+      consentProof: proof }).catch(e => e);
     expect(err?.extensions?.code).not.toBe('MERGE_ALREADY_APPLIED');
     expect(await db.userMerge.count()).toBe(1);
   });
@@ -174,7 +174,7 @@ describe('#1770 the loser check reveals only the caller’s own applied proof', 
     const proof = await approvedProof(p);
     const other = await db.user.create({ data: { handle: 'other-admin', roles: ['ADMIN'] } });
     expect(await mergeConsentAlreadyApplied(db, proof, p.source.id, p.target.id, p.admin.id)).toBe(false);
-    await mergeUsers(db, { sourceUserId: p.source.id, targetUserId: p.target.id, actorUserId: p.admin.id, mergeGlobalRoles: true, consentProof: proof });
+    await mergeUsers(db, { sourceUserId: p.source.id, targetUserId: p.target.id, actorUserId: p.admin.id, consentProof: proof });
     expect(await mergeConsentAlreadyApplied(db, proof, p.source.id, p.target.id, p.admin.id)).toBe(true);
     expect(await mergeConsentAlreadyApplied(db, proof, p.source.id, p.target.id, other.id)).toBe(false);
     expect(await mergeConsentAlreadyApplied(db, proof, p.source.id, p.target.id, null)).toBe(false);
