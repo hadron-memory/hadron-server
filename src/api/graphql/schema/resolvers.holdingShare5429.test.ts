@@ -1,47 +1,23 @@
 /**
- * #5429 — a `memory_shares` row on a knowledge (and a group) per-user holding grants its
- * grantee NOTHING (#5409 SEC10 P3; Rodolfo's delta re-check, issuecomment-7223777868).
+ * #5429 — shares are personal-only: a share row on a non-personal memory grants
+ * nothing. Knowledge and group per-user holdings exercise that rule here. Node
+ * access fails closed for these holdings; the record gate admits their creator.
  *
- * The share read arms all select `class: 'personal'` only, and `createMemoryShare` refuses
- * any other class at create time (`InvalidMemoryClassForShareError`), so a share row on a
- * holding is unreachable through the API — the two sets are disjoint through BOTH those
- * guards. With `class: 'personal'` dropped from the node-access `sharedWithMe` arm alone,
- * every existing suite still passed, so the disjointness rested on the create-time check.
- * This pin rests it on the read arms themselves.
+ * Guard mutants:
+ * - getAccessibleMemoryIds: remove the sharedWithMe `class: personal` filter.
+ * - memories(sharedWithMe): remove the `class: personal` filter.
+ * - granteeShareAccess: remove `if (memory.class !== 'personal') return false`.
  *
- * Seeded per the issue: the `memory_shares` rows go in through raw SQL (the create-time
- * refusal blocks the API route — and the Prisma client route is equally "behind" it only by
- * convention, so the pin uses the database itself), one on a knowledge holding and one on a
- * group holding — the two classes a per-user holding can carry
- * (`USER_HOLDING_CLASSES`, src/lib/auth/userHolding.ts: knowledge is the shipped no-App
- * startChat shape; a group row with the marker is created by no shipped path and fails
- * closed for everybody, which is exactly why it must stay share-proof). Both are org-owned
- * with the grantee a live org member, so ONLY the class selection keeps the row out of each
- * arm — the org-membership mirror inside `granteeShareAccess` would pass, and the
- * `sharedWithMe` arms' `organizationId: { in: memberOrgIds }` disjunct matches.
- *
- * Red proof (one mutant per arm; re-run to re-verify):
- *   - `getAccessibleMemoryIds`'s `sharedWithMe` arm (resolvers.helpers.ts, `class: 'personal'`
- *     in the `memory.findMany` after the `#778` comment) — drop the clause: the full-set and
- *     scoped node-gate assertions go red. `Query.memory` itself stays null under this mutant
- *     (the record gate early-returns creator-only at `isUserHolding`), which is why the pin
- *     asserts the gate directly.
- *   - the `memories(filter: { sharedWithMe: true })` slice (resolvers.query.memory.ts,
- *     `class: 'personal'` in the early-return `page(...)`) — drop the clause: the list
- *     assertion goes red.
- *   - `granteeShareAccess` (resolvers.helpers.ts, `if (memory.class !== 'personal') return
- *     false;`) — drop the line: the direct-call assertions go red. Its only shipped callers
- *     (`canReadMemoryRecord`, `requireMemoryWriteAccess`) branch on personal/private before
- *     calling it, so no resolver path can observe the early return on a holding row; the
- *     guard is pinned at unit level, matching where it lives.
- *
- * A control personal share to the same grantee proves the emptiness is the class filter, not
- * a broken fixture, and the creator's own record read proves both holding rows are live.
+ * A personal share controls for a broken fixture, and creator reads establish
+ * that both holdings exist. Shares are seeded directly because the API refuses
+ * non-personal classes.
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest';
+import type { Prisma } from '../../../generated/prisma/index.js';
 import { db } from '../../../integrations/db/client.js';
 import { cleanDb } from '../../../test/helpers.js';
 import { generateId } from '../../../lib/id.js';
+import { MemoryNotFoundError } from '../../../lib/asset/gate.js';
 import { resolvers, type Context } from './resolvers.js';
 import { getAccessibleMemoryIds, granteeShareAccess } from './resolvers.helpers.js';
 
@@ -63,12 +39,10 @@ let controlPersonal: string;
 const ctx = (userId?: string): Context => ({ db, userId, roles: ['READER'] });
 const user = async (h: string) => (await db.user.create({ data: { id: generateId(), handle: `${h}-${generateId().slice(-6)}` } })).id;
 
-/** Seed a share row past `createMemoryShare`'s class refusal, straight into the table. */
+/** Bypass the class refusal: the composite PK needs no id and created_at defaults in the DB. */
 const sqlSeedShare = (memoryId: string, role: 'reader' | 'writer') =>
-  db.$executeRawUnsafe(
-    `INSERT INTO memory_shares (memory_id, grantee_id, grantor_id, role) VALUES ($1, $2, $3, $4::"MemoryShareRole")`,
-    memoryId, grantee, owner, role,
-  );
+  db.$executeRaw`INSERT INTO memory_shares (memory_id, grantee_id, grantor_id, role)
+    VALUES (${memoryId}, ${grantee}, ${owner}, ${role}::"MemoryShareRole")`;
 
 async function holding(klass: 'knowledge' | 'group', name: string): Promise<string> {
   return (await db.memory.create({ data: {
@@ -103,15 +77,15 @@ const listed = async (userId: string) =>
   (await Q.memories(null, { filter: { sharedWithMe: true } }, ctx(userId))).items.map((m: { id: string }) => m.id).sort();
 
 describe('#5429: a share row on a knowledge/group holding grants no read', () => {
-  it('memory(ref:) is null for the grantee on both holdings', async () => {
+  it('the record gate creator-only early return hides both holdings from the grantee', async () => {
     await expect(Q.memory(null, { ref: knowledgeHolding }, ctx(grantee))).resolves.toBeNull();
     await expect(Q.memory(null, { ref: groupHolding }, ctx(grantee))).resolves.toBeNull();
   });
 
   it('the node gate holds neither: the full set and the scoped point read', async () => {
     const ids = await gate(ctx(grantee));
-    expect(ids.includes(knowledgeHolding)).toBe(false);
-    expect(ids.includes(groupHolding)).toBe(false);
+    expect(ids).not.toContain(knowledgeHolding);
+    expect(ids).not.toContain(groupHolding);
     await expect(getAccessibleMemoryIds(ctx(grantee), knowledgeHolding)).resolves.toEqual([]);
     await expect(getAccessibleMemoryIds(ctx(grantee), groupHolding)).resolves.toEqual([]);
   });
@@ -121,22 +95,34 @@ describe('#5429: a share row on a knowledge/group holding grants no read', () =>
   });
 
   it('granteeShareAccess itself refuses both holding rows (its shipped callers branch on personal/private first)', async () => {
+    const select = { id: true, class: true, organizationId: true, userMemoryOfAgentId: true } satisfies Prisma.MemorySelect;
     const knowledge = await db.memory.findUniqueOrThrow({
       where: { id: knowledgeHolding },
-      select: { id: true, class: true, organizationId: true, userMemoryOfAgentId: true },
+      select,
     });
     const group = await db.memory.findUniqueOrThrow({
       where: { id: groupHolding },
-      select: { id: true, class: true, organizationId: true, userMemoryOfAgentId: true },
+      select,
     });
-    await expect(granteeShareAccess(db, grantee, knowledge)).resolves.toBe(false);
-    // A writer-role share on the group holding must not write-admit either.
-    await expect(granteeShareAccess(db, grantee, group, { requireWrite: true })).resolves.toBe(false);
+    for (const memory of [knowledge, group]) {
+      await expect(granteeShareAccess(db, grantee, memory)).resolves.toBe(false);
+      await expect(granteeShareAccess(db, grantee, memory, { requireWrite: true })).resolves.toBe(false);
+    }
+  });
+
+  it('the writer share cannot update or delete the group holding', async () => {
+    const M = resolvers.Mutation as any;
+    await expect(M.updateMemory(null, { ref: groupHolding, name: 'unauthorized' }, ctx(grantee))).rejects.toThrow(MemoryNotFoundError);
+    await expect(M.deleteMemory(null, { ref: groupHolding }, ctx(grantee))).rejects.toThrow(MemoryNotFoundError);
+    const memory = await db.memory.findUniqueOrThrow({ where: { id: groupHolding } });
+    expect(memory.name).not.toBe('unauthorized');
+    expect(memory.deletedAt).toBeNull();
   });
 
   it('control: the same grantee is admitted on a personal share — the emptiness is the class filter', async () => {
     expect((await Q.memory(null, { ref: controlPersonal }, ctx(grantee)))?.id).toBe(controlPersonal);
-    expect((await gate(ctx(grantee))).includes(controlPersonal)).toBe(true);
+    expect(await gate(ctx(grantee))).toContain(controlPersonal);
+    await expect(getAccessibleMemoryIds(ctx(grantee), controlPersonal)).resolves.toEqual([controlPersonal]);
     expect(await listed(grantee)).toContain(controlPersonal);
   });
 
