@@ -25,6 +25,8 @@ import {
   type ExchangeStartOrigin,
 } from '../auth/authHandoff.js';
 import { verifyAuthenticatedJwt } from '../auth/index.js';
+import { getCurrentUserRoles } from '../middleware/auth.js';
+import { authorizationDenied } from '../lib/auth/authorizationDenied.js';
 import { requireOrgRole } from '../api/graphql/schema/resolvers.helpers.js';
 import { createToolConnection, deleteToolConnection, subscribeToolFolder } from '../lib/emailClient.js';
 import { db } from './db/client.js';
@@ -604,23 +606,29 @@ export function mountMailboxConnectRoutes(app: Express, cfg: MailboxConnectConfi
 
     // #506 defense-in-depth: /start already gated on org ADMIN, but authority
     // can narrow during the OAuth round-trip (the ~2-min nonce window — e.g.
-    // the user's membership is revoked). Re-verify before writing the
-    // connection. Roles aren't carried on this browser redirect, so fetch
-    // them for requireOrgRole's platform-admin short-circuit.
+    // the user's membership is revoked, or the account itself is deleted).
+    // Re-verify before writing the connection. Roles aren't carried on this
+    // browser redirect, so fetch them for requireOrgRole's platform-admin
+    // short-circuit.
     try {
-      const initiator = await db.user.findUnique({
-        where: { id: pending.userId },
-        select: { roles: true },
-      });
-      // A deleted initiator (null) has no roles and no membership →
-      // requireOrgRole rejects it. Cast the Prisma Role[] to the Context.roles
-      // union (they are the same string set) for the platform-admin
-      // short-circuit.
+      // #5580 (cor:aut:020:03, "immediate for every credential kind"): judge the
+      // initiator's LIVENESS with the shared deleted-user check — the same read
+      // #5572 puts on /start — not a bespoke one. The old findUnique had no
+      // deletedAt filter, so a soft-deleted initiator's RETAINED roles reached
+      // requireOrgRole's platform-admin short-circuit, and a platform admin
+      // deleted mid-flow still connected (Rook P3-3 on #5576). `null` IS the
+      // deleted user: no authority at the callback, and refused here — BEFORE
+      // the code exchange, so no token is exchanged or kept and nothing is
+      // persisted (the FIT's binding guidance). The membership arm of
+      // requireOrgRole is not the liveness check: a deleted initiator may
+      // still hold a live membership row.
+      const roles = await getCurrentUserRoles(db, { userId: pending.userId });
+      if (roles === null) throw authorizationDenied();
       await requireOrgRole(
         {
           db,
           userId: pending.userId,
-          roles: initiator?.roles,
+          roles,
         },
         pending.orgId,
         'ADMIN',
