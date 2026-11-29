@@ -33,11 +33,10 @@ CREATE OR REPLACE FUNCTION hadron_memory_encrypted_chunk_text() RETURNS trigger
 LANGUAGE plpgsql SET search_path = public, pg_temp AS $$
 BEGIN
   IF NEW.is_encrypted AND NOT OLD.is_encrypted THEN
-    -- A plain UPDATE takes only FOR NO KEY UPDATE on the memory row, which admits an embed's FOR KEY SHARE (its foreign-key
-    -- check): an embed that already inserted a text row would then commit it after this scrub. FOR UPDATE conflicts with
-    -- KEY SHARE, so the flip waits for it and the scrub sees its row. Both production flip sites already hold FOR UPDATE
-    -- (the upgrade is then a no-op and cannot self-deadlock); this makes the backstop hold for any flip.
-    PERFORM 1 FROM memories WHERE id = NEW.id FOR UPDATE;
+    -- No lock is taken here, deliberately. Both production flip sites already hold the memory FOR UPDATE in the flip transaction
+    -- (encryptMemory, the anonymous promotion), so an embed that holds KEY SHARE makes them wait. A trigger-side FOR UPDATE
+    -- would also stop a plain-UPDATE flip from running beside a git mirror's FOR KEY SHARE fence, which the R206 and #1273
+    -- fence tests drive, so it is not added (#5094 review, P3).
     UPDATE node_embeddings SET chunk_text = NULL WHERE memory_id = NEW.id AND chunk_text IS NOT NULL;
   END IF;
   RETURN NEW;
