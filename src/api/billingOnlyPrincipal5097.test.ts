@@ -203,7 +203,7 @@ describe('#5097 the JWT and cookie routes', () => {
     expect(await billing.json()).toEqual({ error: 'Forbidden', code: 'FORBIDDEN' });
     const reader = await fetch(`${base}/auth/me`, { headers: { authorization: `Bearer ${await signJwt({ sub: readerUser, roles: ['READER'] })}` } });
     expect(reader.status).toBe(200);
-    expect((await reader.json()).id).toBe(readerUser);
+    expect(((await reader.json()) as { id: string }).id).toBe(readerUser);
   });
 
   it('GET /auth/me judges the stored row, not the JWT claim: a READER-claimed JWT of a BILLING-only user is refused', async () => {
