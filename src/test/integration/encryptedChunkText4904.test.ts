@@ -17,6 +17,7 @@ import { resetEmbeddingClientForTests, setEmbeddingClientForTests } from '../../
 import { sessionKeyCache } from '../../lib/sessionKeyCache.js';
 import { embeddingDispatcher } from '../../jobs/embedNodes.js';
 import { upsertChunkVectors } from '../../services/embedding/vectors.js';
+const realUpsertChunkVectors = (await vi.importActual<typeof import('../../services/embedding/vectors.js')>('../../services/embedding/vectors.js')).upsertChunkVectors;
 import { waitForLockWaiters } from '../lockWait.js';
 import { resolvers, type Context as GqlContext } from '../../api/graphql/schema/resolvers.js';
 
@@ -238,5 +239,67 @@ describe('#5094 Acceptance 6: a plaintext memory is unchanged byte for byte', ()
     await db.memory.update({ where: { id: memoryId }, data: { isEncrypted: false } });
     const after = (await storedRows(nodeId)).filter((r) => r.kind === 'chunk');
     expect(after).toEqual(rows);
+  });
+});
+
+describe('#5094 fix head: the flip and an embed in flight, in every lock order', () => {
+  it('a plain-UPDATE flip waits for an embed that already inserted text, then scrubs it (the trigger takes the memory FOR UPDATE)', async () => {
+    const memoryId = await plaintextMemory('selflock');
+    const nodeId = await writeNode(memoryId, 'plain');
+    const [seed] = (await storedRows(nodeId)).filter((r) => r.kind === 'chunk');
+    const rowId = generateId();
+
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    let inserted!: () => void;
+    const insertedP = new Promise<void>((r) => { inserted = r; });
+    // B: an embed's transaction that has inserted a text row (holding KEY SHARE on the memory) and has not committed.
+    const embed = db.$transaction(async (tx) => {
+      await tx.$executeRaw`
+        INSERT INTO node_embeddings (id, node_id, memory_id, kind, provider, model, dim, chunk_index, char_start, char_end, chunk_text, embedding, created_at)
+        SELECT ${rowId}, node_id, memory_id, 'chunk', provider, model, dim, 97, 0, 5, 'in flight text', embedding, now()
+        FROM node_embeddings WHERE id = ${seed!.id}`;
+      inserted();
+      await gate;
+    }, { timeout: 30_000 });
+    await insertedP;
+    // A: a flip by a plain UPDATE, which takes no FOR UPDATE of its own. It must wait for B and then see its committed row.
+    const flip = (async () => db.memory.update({ where: { id: memoryId }, data: { isEncrypted: true, vectorIndexEncryptedAckAt: new Date() } }))();
+    await waitForLockWaiters(db, 1);
+    release();
+    await embed;
+    await flip;
+
+    const left = await db.$queryRaw<Array<{ n: number }>>`SELECT count(*)::int AS n FROM node_embeddings WHERE memory_id = ${memoryId} AND chunk_text IS NOT NULL`;
+    expect(left[0]!.n, 'no row of the memory holds text').toBe(0);
+  });
+
+  it('the chunk rebuild takes the memory lock before it deletes, so a flip that follows cannot deadlock with it', async () => {
+    const memoryId = await plaintextMemory('nodeadlock');
+    const nodeId = await writeNode(memoryId, 'plain');
+    const [seed] = (await storedRows(nodeId)).filter((r) => r.kind === 'chunk');
+    const [{ v }] = await db.$queryRaw<Array<{ v: string }>>`SELECT embedding::text AS v FROM node_embeddings WHERE id = ${seed!.id}`;
+    const vector = JSON.parse(v) as number[];
+    const rows = expectedSpans.map((c) => ({ nodeId, memoryId, provider: 'test', model: 'stub-5094', dim: DIM, chunkIndex: c.chunkIndex, charStart: c.charStart, charEnd: c.charEnd, chunkText: c.text, embedding: vector }));
+
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    let held!: () => void;
+    const heldP = new Promise<void>((r) => { held = r; });
+    // A: the flip's transaction, holding the memory FOR UPDATE, before its UPDATE.
+    const flip = db.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM memories WHERE id = ${memoryId} FOR UPDATE`;
+      held();
+      await gate;
+      await tx.memory.update({ where: { id: memoryId }, data: { isEncrypted: true, vectorIndexEncryptedAckAt: new Date() } });
+    }, { timeout: 30_000 });
+    await heldP;
+    // B: the rebuild. With the lock first it waits before deleting; without it, it deletes (locking the old rows) and then waits.
+    const rebuild = (async () => realUpsertChunkVectors(db, nodeId, rows))();
+    await waitForLockWaiters(db, 1);
+    release(); // A's trigger now updates the memory's rows: it must not wait on rows B locked.
+    await expect(Promise.all([flip, rebuild])).resolves.toBeDefined();
+    const left = await db.$queryRaw<Array<{ n: number }>>`SELECT count(*)::int AS n FROM node_embeddings WHERE memory_id = ${memoryId} AND chunk_text IS NOT NULL`;
+    expect(left[0]!.n, 'no row holds text').toBe(0);
   });
 });
