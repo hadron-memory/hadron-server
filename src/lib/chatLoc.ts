@@ -46,9 +46,10 @@ import type { Prisma, PrismaClient } from '../generated/prisma/index.js';
 import { isTeamChatLoc } from './teamChatLoc.js';
 import { participantAppIds } from './auth/appParticipation.js';
 import { ancestorLocs } from './nodeSubtreeLock.js';
-import { teamSpaceAudienceFilter } from './auth/teamSpace.js';
+import { appsTenantRowFilter, teamSpaceAudienceFilter } from './auth/teamSpace.js';
 import { NOT_QUESTION_FAMILY_WHERE } from './questions/index.js';
 import { governedRoleWhereClauses } from './governedRole.js';
+import { groupMemberMemoryWhere } from './auth/groupMemberMemory.js';
 
 /**
  * #1717 — the shape of a chat root's address: a direct child of `chats`, as
@@ -239,6 +240,10 @@ export async function chatLocFilter(
   // the drift #1196 exists to remove. `includeMemberships` puts the AppMember
   // arm back, which this caller needs and the access-control fold does not.
   const appIds = await participantAppIds(db, principal, { includeMemberships: true });
+  // hadron-internal#92: each App's rows are matched on its id AND its organization, never the id alone.
+  const tenantApps = appIds.length > 0
+    ? await db.app.findMany({ where: { id: { in: appIds } }, select: { id: true, organizationId: true } })
+    : [];
 
   return {
     ...base,
@@ -256,11 +261,11 @@ export async function chatLocFilter(
       // writes to through this very filter, with no node-memory write gate of
       // its own. Same shared predicate as `resolveChannelTarget` and
       // `locateTeamChatRoot`.
-      ...(appIds.length > 0
+      ...(tenantApps.length > 0
         ? [
             {
               memory: {
-                appId: { in: appIds },
+                ...appsTenantRowFilter(tenantApps),
                 ...teamSpaceAudienceFilter,
                 // Under impersonation `self` is the TARGET, so an owner arm here
                 // would classify a row owned by them as a team space (@copilot
@@ -272,6 +277,19 @@ export async function chatLocFilter(
             } as Prisma.NodeWhereInput,
           ]
         : []),
+      // #5027 Ask 6 (c), cor:acl:030:01 (Holger R1/R4, 2026-11-27): a chat has no access of its own, so a chat in a
+      // group, personal or private home is a candidate for whoever the host memory's read gate admits. These arms are
+      // the identity halves of that gate, as relation filters, so the filter stays a superset; each call site's own
+      // content gate still decides. Group: its MemoryMembers (the shared predicate; bounded to the support session's
+      // org under impersonation). Personal and private: the owner. No share-grantee arm: every home startChat accepts carries
+      // an App, and the shared gate admits no grantee to an App personal memory (option B; #5389 widens both together).
+      // Impersonation never reaches the identity-scoped personal/private arm.
+      { memory: groupMemberMemoryWhere(userId, { restrictToOrgId: principal.impersonation?.orgId ?? null }) },
+      ...(principal.impersonation
+        ? []
+        : [
+            { memory: { class: { in: ['personal', 'private'] as never }, userId } },
+          ]),
     ],
   };
 }

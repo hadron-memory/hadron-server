@@ -33,8 +33,10 @@ import { parseRunPolicySnapshot } from '../lib/runner/runPolicy.js';
 export { parseRunPolicySnapshot } from '../lib/runner/runPolicy.js';
 import { resolveNodeRef } from '../lib/entityRef/nodeRef.js';
 import { emitNodeUrnV2 } from '../lib/urnEmit.js';
-import { resolveAiConfigWithFallback, NoAiConfigAvailableError } from '../lib/aiConfig.js';
+import { NoAiConfigAvailableError } from '../lib/aiConfig.js';
 import { recordLlmUsage } from '../lib/metering/index.js';
+import { CreditsExhaustedError, gateCredit } from '../lib/metering/gate.js';
+import { billableAccountOfRun } from '../lib/metering/billableAccount.js';
 // Spec 049 Phase 3b — the trigger's scope snapshot on the run.
 import { parseRunScopeSnapshot, snapshotScopeForTrigger } from '../lib/scopes.js';
 import { snapshotRegisterForRun } from '../lib/resolveRegister.js';
@@ -58,7 +60,8 @@ import { agentPlatformValues } from '../lib/bootPrompt/variables.js';
 import { bootPromptRefusal } from '../lib/bootPrompt/refusal.js';
 import { applyPlatformVariables, applyRecordedVariables } from '../lib/personaDescription.js';
 import type { NextEdgeSelection } from '../lib/runner/selectNextEdge.js';
-import type { OwnerRef } from '../lib/owner.js';
+import { type OwnerRef, isOwnedBy, orgIdOf, ownerColumns, personalAppRunsEnabled, requireOwnerRefOf } from '../lib/owner.js';
+import { assertRunAiConfigStillOpen, requestedAiConfigName, resolveRunAiConfig } from '../lib/runner/runAiConfig.js';
 import { EdgeConditionEvalError } from '../lib/runner/selectNextEdge.js';
 
 export const RUN_REQUESTED_SUBJECT = 'run.requested.v1';
@@ -105,7 +108,9 @@ export class RunLaunchDeniedError extends Error {
       | 'APP_NOT_FOUND'
       | 'AGENT_NOT_INSTALLED'
       | 'ENCRYPTED_MEMORY_UNSUPPORTED'
-      | 'ENTRY_NOT_IN_ORG',
+      | 'ENTRY_NOT_IN_ORG'
+      // #5023 (cor:acl:050:05): the billable account has no credit left for work on the platform's own key.
+      | 'CREDITS_EXHAUSTED',
   ) {
     super(message);
     this.name = 'RunLaunchDeniedError';
@@ -421,11 +426,14 @@ export async function recordQuotaUsage(
  */
 export async function consumeActionTicket(
   db: PrismaClient,
-  organizationId: string,
+  /** #5077: the run's owner. `action_tickets` has no person column yet, so a person holds no ticket: false, with no query. */
+  owner: OwnerRef,
   appId: string | null,
   action: string,
   runId: string,
 ): Promise<boolean> {
+  const organizationId = orgIdOf(owner);
+  if (organizationId === null) return false;
   const now = new Date();
   const candidates = await db.actionTicket.findMany({
     where: {
@@ -462,7 +470,11 @@ export async function consumeActionTicket(
 export interface MintAppRunArgs extends TriggerRunBudgets {
   /** Internal interactive caller; never accepted from trigger/event data. */
   consentPrincipal?: import('../middleware/auth.js').AuthContext;
-  organizationId: string;
+  /**
+   * #5077: the owner the caller holds for the App (the gate's App, the trigger row, the parent run). Mint checks it against
+   * the App and then uses the App's own owner (`tenant`) for everything after; never a nullable organization id.
+   */
+  owner: OwnerRef;
   appId: string;
   /**
    * The run's Agent. Optional on INPUT only, so every door reaches the one typed refusal (cor:agt:040:07 / 040:10:
@@ -502,11 +514,16 @@ export async function mintAppRun(db: PrismaClient, args: MintAppRunArgs): Promis
   // 1. LAUNCH GATE (cor:acl:050:01). App live?
   const app = await db.app.findFirst({
     where: { id: args.appId, deletedAt: null },
-    select: { id: true, organizationId: true },
+    select: { id: true, organizationId: true, ownerUserId: true },
   });
-  if (!app || app.organizationId !== args.organizationId) {
+  // #5077: the App must be owned by the owner the caller holds (two nulls never match), and with the deploy-window switch
+  // off a person as owner is refused the same way (decision a).
+  if (!app || !isOwnedBy(app, args.owner) || ('userId' in args.owner && !personalAppRunsEnabled())) {
     throw new RunLaunchDeniedError('App not found or not in this organization.', 'APP_NOT_FOUND');
   }
+  // From here on the App's own owner is the run's tenant: the entry check, the policy chain, the counters, the credit, the
+  // consent, the AI configuration and the row.
+  const tenant = requireOwnerRefOf(app);
   // agentId must be an Agent actually installed in this App — otherwise the
   // AI-config walk would consult a FOREIGN agent's credentials (PR-493
   // review, Codex P1). Checked here (defense in depth) and at trigger
@@ -523,7 +540,8 @@ export async function mintAppRun(db: PrismaClient, args: MintAppRunArgs): Promis
   // Preserve mint's existing AppMember OR non-revoked subscription gate.
   // #2168 changes installation membership, not subscriber activation/expiry;
   // manual/trigger pre-checks retain their stricter hasAppRelationship gate.
-  if (args.userId) {
+  // #5077: the owner of a person's App has a relationship with it whether or not it holds a member row.
+  if (args.userId && !('userId' in tenant && tenant.userId === args.userId)) {
     const member = await db.appMember.findFirst({
       where: { appId: args.appId, userId: args.userId },
       select: { userId: true },
@@ -559,7 +577,7 @@ export async function mintAppRun(db: PrismaClient, args: MintAppRunArgs): Promis
     resolvedEntryNodeId = entryNodeId;
     const entryNode = await db.node.findUnique({
       where: { id: entryNodeId },
-      select: { memory: { select: { isEncrypted: true, organizationId: true } } },
+      select: { memory: { select: { isEncrypted: true, organizationId: true, ownerUserId: true } } },
     });
     if (entryNode?.memory.isEncrypted) {
       throw new RunLaunchDeniedError(
@@ -572,9 +590,12 @@ export async function mintAppRun(db: PrismaClient, args: MintAppRunArgs): Promis
     // via a public/subscribed memory) would mint a run that consumes quota
     // and then always fails. Reject synchronously at the gate instead —
     // covers every mint path (schedule/webhook/manual/importNode).
-    if (entryNode && entryNode.memory.organizationId !== args.organizationId) {
+    // #5077: `isOwnedBy`, never `!==` between two nullable columns (two persons' memories both have a null organization).
+    if (entryNode && !isOwnedBy(entryNode.memory, tenant)) {
       throw new RunLaunchDeniedError(
-        'The entry node is not in this App\'s organization — headless runs cannot cross orgs (v1).',
+        'userId' in tenant
+          ? 'The entry node is not in a memory this App\'s owner owns.'
+          : 'The entry node is not in this App\'s organization — headless runs cannot cross orgs (v1).',
         'ENTRY_NOT_IN_ORG',
       );
     }
@@ -588,8 +609,12 @@ export async function mintAppRun(db: PrismaClient, args: MintAppRunArgs): Promis
   // run row below — later policy edits apply to FUTURE mints only (a live
   // run's kill switch is budgets/cancel, not policy edits). #510 wired the
   // upper layers; before that only the trigger link was evaluated.
+  // #5077 (decision b, cor:acl:040:02 Proposed): the owner's link is the organization's policy, or for a person's App the
+  // owner's own `User.policy`.
   const [orgPolicyRow, appPolicyRow, userPolicyRow] = await Promise.all([
-    db.organization.findUnique({ where: { id: args.organizationId }, select: { policy: true } }),
+    'organizationId' in tenant
+      ? db.organization.findUnique({ where: { id: tenant.organizationId }, select: { policy: true } })
+      : db.user.findUnique({ where: { id: tenant.userId }, select: { policy: true } }),
     db.app.findUnique({ where: { id: args.appId }, select: { policy: true } }),
     args.userId
       ? db.user.findUnique({ where: { id: args.userId }, select: { policy: true } })
@@ -622,8 +647,33 @@ export async function mintAppRun(db: PrismaClient, args: MintAppRunArgs): Promis
   }
   const budgets = effectiveRunBudgets(requestedBudgets ?? {});
 
+  // cor:dmo:150:08: `session.llmModel` is the run's model. It is the one the run will resolve (same override, same registry
+  // walk as `resolveConfig`), taken now so the record holds it; with none configured the run fails NO_AI_CONFIG anyway.
+  // #5023 (gate ruling 1a): resolved BEFORE the quota block (it only reads), so the credit check below runs before any counter
+  // moves and a refused launch leaves both run counters where they were.
+  let runModel = '';
+  let runKeyOwnerType: string | null = null;
+  {
+    try {
+      const resolvedConfig = await resolveRunAiConfig(db as PrismaClient, requestedAiConfigName(args.eventData), { appId: args.appId, agentId: args.agentId ?? undefined, tenant });
+      runModel = resolvedConfig.config.model ?? '';
+      runKeyOwnerType = resolvedConfig.ownerType;
+    } catch (err) {
+      if (!(err instanceof NoAiConfigAvailableError)) throw err;
+    }
+  }
+  // #5023 (cor:acl:050:05): the credit check, an access control before the work starts. Only a configuration on the platform's
+  // own key is gated; the billable account of a run is the owner of the App it runs in (cor:dmo:170:05), which is the run's
+  // organization. It is the run's own refusal, mapped by every door like QUOTA_EXCEEDED.
+  try {
+    await gateCredit(db, runKeyOwnerType, billableAccountOfRun(ownerColumns(tenant)));
+  } catch (err) {
+    if (err instanceof CreditsExhaustedError) throw new RunLaunchDeniedError(err.message, 'CREDITS_EXHAUSTED');
+    throw err;
+  }
+
   // Quota tier 1: runs/day per App AND per owner, then the token look-ahead.
-  await consumeRunLaunchQuota(db, { appId: args.appId, owner: { organizationId: args.organizationId } });
+  await consumeRunLaunchQuota(db, { appId: args.appId, owner: tenant });
 
   // 2. MINT the activation (AppRun row) + publish the wake-up.
   // Spec 049 Phase 3b: the scope travels as a SNAPSHOT (like `policy`), so an
@@ -648,7 +698,7 @@ export async function mintAppRun(db: PrismaClient, args: MintAppRunArgs): Promis
   // fresh resolution from the URN. Null on legacy rows and unresolvable refs.
   let entryNodeId: string | null = args.entryNodeId ?? null;
   if (args.triggerKind === 'MANUAL') {
-    automationPin = await captureSetupConsent(db, args.appId, args.userId ?? null, entryNodeId ?? args.entryNodeUrn, args.organizationId, args.consentPrincipal ?? { appId: args.appId, userId: args.userId ?? undefined, organizationId: args.organizationId }, configSelection(args));
+    automationPin = await captureSetupConsent(db, args.appId, args.userId ?? null, entryNodeId ?? args.entryNodeUrn, tenant, args.consentPrincipal ?? { appId: args.appId, userId: args.userId ?? undefined, organizationId: orgIdOf(tenant) ?? undefined }, configSelection(args));
   } else if (args.triggerKind === 'SCHEDULE') {
     const schedule = await db.agentSchedule.findFirst({ where: { id: args.triggerId ?? '', appId: args.appId, deletedAt: null }, select: { automationPin: true, entryNodeId: true } });
     automationPin = schedule?.automationPin;
@@ -674,22 +724,11 @@ export async function mintAppRun(db: PrismaClient, args: MintAppRunArgs): Promis
   const runAgent = await db.agent.findUnique({ where: { id: runAgentId }, select: { id: true, name: true, urn: true, personaRole: true } });
   if (!runAgent) throw bootPromptRefusal('BOOT_PROMPT_NOT_SET', { surface: 'run', agentName: '' });
   await resolveServedBootPrompt(db, { surface: 'run', appId: args.appId, agent: { id: runAgent.id, name: runAgent.name } });
-  // cor:dmo:150:08: `session.llmModel` is the run's model. It is the one the run will resolve (same override, same registry
-  // walk as `resolveConfig`), taken now so the record holds it; with none configured the run fails NO_AI_CONFIG anyway.
-  let runModel = '';
-  {
-    const override = args.eventData && typeof args.eventData === 'object' ? ((args.eventData as Record<string, unknown>).__aiConfigName as string | undefined) : undefined;
-    try {
-      runModel = (await resolveAiConfigWithFallback(db as PrismaClient, override ?? null, { appId: args.appId, agentId: runAgentId, organizationId: args.organizationId })).config.model ?? '';
-    } catch (err) {
-      if (!(err instanceof NoAiConfigAvailableError)) throw err;
-    }
-  }
   const runId = generateId();
   const createRun = (client: Pick<PrismaClient, 'appRun'>) => client.appRun.create({
     data: {
       id: runId,
-      organizationId: args.organizationId,
+      ...ownerColumns(tenant),
       appId: args.appId,
       agentId: runAgentId,
       userId: args.userId ?? null,
@@ -935,6 +974,28 @@ async function executeAppRunInner(
     if (live) entryAddress = emitNodeUrnV2(live.memory.urn, live.loc);
   }
   let lastToolDenial: ActivationDenial | null = null;
+  // AI config is per-run in v1 (trigger override or registry walk), resolved ONCE but LAZILY: at the first hop
+  // that needs a model (#670, cor:agt:010:04 rule 5), so an all-script path runs with none.
+  let resolved: ResolvedAiConfig | null = null;
+  // #5025 (Billing A8, Holger's ruling 3): a person's run on the platform's configuration was admitted only while charging and
+  // the credit gate were on. Once either is off it fails at its next hop with the refusal a fresh run would get (NO_AI_CONFIG),
+  // checked at the top of every hop BEFORE the automation re-check, and preferred over AUTOMATION_CHANGED wherever a consent
+  // check notices first (the pinned AI identity no longer resolves for the same reason). Returns the refusal message, or null
+  // while the level is open.
+  const personPlatformRefusal = (): string | null => {
+    if (resolved === null) return null;
+    try {
+      assertRunAiConfigStillOpen(requireOwnerRefOf(run), run.appId, resolved, requestedAiConfigName(run.eventData));
+      return null;
+    } catch (err) {
+      if (err instanceof NoAiConfigAvailableError) return err.message;
+      throw err;
+    }
+  };
+  const failPin = (err: AutomationPinError): Promise<RunOutcome> => {
+    const closed = personPlatformRefusal();
+    return closed !== null ? fail('NO_AI_CONFIG', closed) : fail(err.code, err.message, err.reason);
+  };
   const checkConsent = () => deps.checkAutomationEffect ? deps.checkAutomationEffect(run) : deps.verifyAutomation(run, run.curNodeUrn ?? entryAddress);
   try {
     await deps.verifyAutomation(run, run.curNodeUrn ?? entryAddress);
@@ -957,9 +1018,6 @@ async function executeAppRunInner(
       ? [...(run.hops as Array<Record<string, unknown>>)]
       : [];
 
-    // AI config is per-run in v1 (trigger override or registry walk), resolved ONCE but LAZILY: at the first hop
-    // that needs a model (#670, cor:agt:010:04 rule 5), so an all-script path runs with none.
-    let resolved: ResolvedAiConfig | null = null;
 
     // #2047 (S10): a run finishes under the revision it was launched with (its record), with the variable values recorded
     // then. A revision deleted since refuses `BOOT_PROMPT_RECORDED_REVISION_DELETED`, never newer text.
@@ -979,6 +1037,8 @@ async function executeAppRunInner(
       if (hop >= MAX_RUN_HOPS) {
         return fail('MAX_HOPS_EXCEEDED', `Flow exceeded ${MAX_RUN_HOPS} hops at "${cur}" (cycle?).`);
       }
+      const closedForPerson = personPlatformRefusal();
+      if (closedForPerson !== null) return fail('NO_AI_CONFIG', closedForPerson);
       if (hop > 0) await deps.verifyAutomation(run, cur);
       const hopStartedAt = Date.now();
       if (Date.now() >= deadline) {
@@ -997,7 +1057,7 @@ async function executeAppRunInner(
       } catch (err) {
         // A mid-flow node that can't be loaded is the D20 entry-missing
         // analog: an OBSERVABLE failed run, position preserved on the row.
-        if (err instanceof AutomationPinError) return fail(err.code, err.message, err.reason);
+        if (err instanceof AutomationPinError) return failPin(err);
         await checkConsent();
         return fail('NODE_LOAD_FAILED', String((err as Error)?.message ?? err));
       }
@@ -1027,6 +1087,18 @@ async function executeAppRunInner(
           'Run cancelled, expired, action budget exhausted, or llm.invoke denied by policy.',
           `DENIED_${entryDenial}`,
         );
+      }
+
+      // #5023 (gate ruling 2: after the activation verdict, so a cancelled, policy-denied or over-budget run is still reported
+      // as such): a model hop on the platform's own key is refused before any model call when the owner has no credit left.
+      // A script hop makes no model call and is not checked. The refusal is stored as DENIED_CREDITS.
+      if (!spec.script && resolved !== null) {
+        try {
+          await gateCredit(db, resolved.ownerType, billableAccountOfRun(run));
+        } catch (err) {
+          if (err instanceof CreditsExhaustedError) return fail('ACTIVATION_DENIED', err.message, 'DENIED_CREDITS');
+          throw err;
+        }
       }
 
       // The resolved AI config, for model hops only (resolved just above). Loud, not a cast: a script hop has none,
@@ -1081,7 +1153,7 @@ async function executeAppRunInner(
         });
         // Recorded even into overage — tokens are already spent at the provider;
         // the NEXT launch gate is the enforcement point (PR-493 Codex P2).
-        await recordRunTokenUsage(db, { appId: run.appId, owner: { organizationId: run.organizationId } }, spent);
+        await recordRunTokenUsage(db, { appId: run.appId, owner: requireOwnerRefOf(run) }, spent);
         // One usage event per hop — a failed flow still shows what it spent.
         // Spec 046: recordLlmUsage enriches with attribution (user + org),
         // the cost snapshot, and BYOK classification; it is throw-safe.
@@ -1091,9 +1163,9 @@ async function executeAppRunInner(
           appId: run.appId,
           userId: run.userId ?? null,
           // #5020 (cor:dmo:170:05): the owner of the work is the owner of the App the run is in, which is the run's own
-          // organization (checked at the mint, `launchAppRun`). Never the Agent's owner: an Agent another organization owns
-          // bills the App's organization (spec S3). F3a (a person's App) passes the run's owner here.
-          billableAccount: { organizationId: run.organizationId },
+          // owner (copied from the App at mint; #5077: an organization or a person). Never the Agent's owner: an Agent another
+          // organization owns bills the App's owner (spec S3).
+          billableAccount: billableAccountOfRun(run),
           provider,
           model,
           tokensIn,
@@ -1224,7 +1296,7 @@ async function executeAppRunInner(
           }
         }
         // Tool-loop terminal errors (plan-tools D-TL-6) — never retried:
-        if (err instanceof AutomationPinError) return fail(err.code, err.message, err.reason);
+        if (err instanceof AutomationPinError) return failPin(err);
         if (err instanceof AuthorFailError) {
           return fail('AUTHOR_FAIL', err.message); // the author's deliberate abort
         }
@@ -1232,7 +1304,7 @@ async function executeAppRunInner(
           return fail('ACTIVATION_DENIED', err.message, lastToolDenial ? `DENIED_${lastToolDenial}` : undefined); // gate said no, mid-hop
         }
         if (err instanceof ToolExecutionError) {
-          if (err.cause instanceof AutomationPinError) return fail(err.cause.code, err.cause.message, err.cause.reason);
+          if (err.cause instanceof AutomationPinError) return failPin(err.cause);
           return fail('TOOL_FAILED', err.message); // handler threw (D21)
         }
         if (err instanceof LlmInvocationError && err.transient && Date.now() < deadline) {
@@ -1356,7 +1428,8 @@ async function executeAppRunInner(
     }
   } catch (err) {
     // Unexpected infra error: record, don't crash the listener.
-    return fail(err instanceof AutomationPinError ? err.code : 'INTERNAL', String((err as Error)?.message ?? err), err instanceof AutomationPinError ? err.reason : undefined);
+    if (err instanceof AutomationPinError) return failPin(err);
+    return fail('INTERNAL', String((err as Error)?.message ?? err));
   } finally { deps.releaseAutomationProof?.(run); }
 }
 
@@ -1476,7 +1549,7 @@ async function tryFireSpawnCallback(db: PrismaClient, parentId: string): Promise
   const tally = await tallyChildren(db, parentId);
   try {
     await mintAppRun(db, {
-      organizationId: parent.organizationId,
+      owner: requireOwnerRefOf(parent),
       appId: parent.appId,
       agentId: parent.agentId,
       userId: parent.userId,
@@ -1540,7 +1613,7 @@ export async function handleSpawnCompletion(db: PrismaClient, runId: string): Pr
   if (cfg.itemCallback) {
     try {
       await mintAppRun(db, {
-        organizationId: parent.organizationId,
+        owner: requireOwnerRefOf(parent),
         appId: parent.appId,
         agentId: parent.agentId,
         userId: parent.userId,

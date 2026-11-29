@@ -33,6 +33,12 @@ export interface SummaryInput {
   values: Readonly<Record<string, unknown>>;
   /** Each stored `node-ref` value resolved to its node's canonical URN. */
   refs: Readonly<Record<string, { urn: string }>>;
+  /**
+   * #5412: each stored `automation-ref` value resolved to its kind, by the caller's lookup of the App's live triggers. A schedule or
+   * webhook has no canonical URN, so the sentence writes its kind and its stored, server-minted id, never its name (the requester wrote
+   * the name; ruling 0258).
+   */
+  automations?: Readonly<Record<string, 'schedule' | 'webhook'>>;
 }
 
 // A name may carry hyphens: an action's parameter names are its spec's own words (`auto-delete`, cor:acl:140:09), and a parameter the
@@ -51,7 +57,7 @@ export function summaryPlaceholders(template: string): string[] {
   return names;
 }
 
-const URN_KIND = { app: 'app', 'node-ref': 'node', 'worker-ref': 'worker' } as const;
+const URN_KIND = { app: 'app', 'node-ref': 'node', 'worker-ref': 'worker', 'memory-ref': 'mem', 'org-ref': 'org' } as const;
 /**
  * The whole string must be a canonical grammar-v2 URN of the right entity kind: the strict v2 parser accepts it whole (so no
  * space, control character, brace or trailing text can ride behind a valid prefix) and carries no `#` fragment. A caller that
@@ -89,9 +95,54 @@ export const SUMMARY_FORMATTERS = {
   'worker-ref': (urn: string, placeholder: string) => canonical('worker-ref', placeholder, urn),
   'secret-ref': (urn: string, placeholder: string) => canonicalSecret(placeholder, urn),
   'secret-mark': (mark: string, placeholder: string) => secretMark(placeholder, mark),
+  // #5321: a memory, and (memory.read's organization form) an organization, are written as their canonical grammar-v2 URNs.
+  'memory-ref': (urn: string, placeholder: string) => canonical('memory-ref', placeholder, urn),
+  'org-ref': (urn: string, placeholder: string) => canonical('org-ref', placeholder, urn),
 } as const;
 
-export type SummaryFormatters = { app: (urn: string) => string; 'node-ref': (urn: string, placeholder: string) => string; 'worker-ref': (urn: string, placeholder: string) => string; 'secret-ref': (urn: string, placeholder: string) => string; 'secret-mark': (mark: string, placeholder: string) => string };
+export type SummaryFormatters = { app: (urn: string) => string; 'node-ref': (urn: string, placeholder: string) => string; 'worker-ref': (urn: string, placeholder: string) => string; 'secret-ref': (urn: string, placeholder: string) => string; 'secret-mark': (mark: string, placeholder: string) => string; 'memory-ref'?: (urn: string, placeholder: string) => string; 'org-ref'?: (urn: string, placeholder: string) => string };
+
+/**
+ * #5321 (cor:acl:140:02, `memory.read`'s two forms): a memory-ref value is written with the words that say which form it is, so the
+ * signer reads what it opens. A single reference that resolves to an ORGANIZATION URN is form (a), "all ORGANIZATION knowledge of
+ * <org>"; one or more references that resolve to memory URNs are form (b), "the memory <urn>" or "the memories <urn>, <urn>" in the
+ * stored order. An organization inside a list, an entry the caller did not resolve, and anything else is refused, never guessed.
+ */
+function memoryRefWords(name: string, value: unknown, entries: unknown[], refs: SummaryInput['refs'], fmt: SummaryFormatters): string {
+  const urns: string[] = [];
+  for (const entry of entries) {
+    if (entry === undefined || entry === null || entry === '') throw new GrantSummaryError('MISSING_VALUE', `summary placeholder {${name}} has no value`);
+    if (entry === '*' || typeof entry === 'object') throw new GrantSummaryError('WILDCARD', `summary placeholder {${name}} has a wildcard or structured value`);
+    if (typeof entry !== 'string') throw new GrantSummaryError('UNSUPPORTED_TYPE', `summary placeholder {${name}} has a value of a type the summary cannot write`);
+    const ref = Object.prototype.hasOwnProperty.call(refs, entry) ? refs[entry] : undefined;
+    if (!ref) throw new GrantSummaryError('MISSING_VALUE', `summary placeholder {${name}} has no resolved reference`);
+    urns.push(ref.urn);
+  }
+  let isOrg = false;
+  try { isOrg = !Array.isArray(value) && parseUrnV2(urns[0]).type === 'org'; } catch { isOrg = false; }
+  if (isOrg) return `all ORGANIZATION knowledge of ${(fmt['org-ref'] ?? SUMMARY_FORMATTERS['org-ref'])(urns[0], name)}`;
+  const format = fmt['memory-ref'] ?? SUMMARY_FORMATTERS['memory-ref'];
+  const written = urns.map((u) => format(u, name));
+  return `${written.length === 1 ? 'the memory' : 'the memories'} ${written.join(', ')}`;
+}
+
+/**
+ * #5412 (cor:acl:140:09, the absent-key form; cor:acl:140:02, every parameter is named): an OPTIONAL parameter's placeholder writes
+ * nothing when its key is absent (the grant then reads, and its sentence reads, exactly as one without the parameter), and a clause when
+ * it is present, so the signer reads every restriction the signature covers. Only a single string value can be written; anything else
+ * refuses the whole sentence.
+ */
+function optionalClause(name: string, type: string, value: unknown, input: SummaryInput): string {
+  if (Array.isArray(value) || typeof value !== 'string') throw new GrantSummaryError('UNSUPPORTED_TYPE', `summary placeholder {${name}} has a value of a type the summary cannot write`);
+  if (value === '*') throw new GrantSummaryError('WILDCARD', `summary placeholder {${name}} has a wildcard or structured value`);
+  if (type === 'loc-prefix') return `, only the loc ${value} and below it`;
+  if (type === 'automation-ref') {
+    const kind = input.automations && Object.prototype.hasOwnProperty.call(input.automations, value) ? input.automations[value] : undefined;
+    if (kind !== 'schedule' && kind !== 'webhook') throw new GrantSummaryError('MISSING_VALUE', `summary placeholder {${name}} has no resolved automation`);
+    return `, and only in the runs of the ${kind} ${value}`;
+  }
+  throw new GrantSummaryError('UNSUPPORTED_TYPE', `summary placeholder {${name}} has a parameter type the summary cannot write`);
+}
 
 export function renderGrantSummary(input: SummaryInput, fmt: SummaryFormatters = SUMMARY_FORMATTERS): string {
   const { action, app, values, refs } = input;
@@ -104,6 +155,13 @@ export function renderGrantSummary(input: SummaryInput, fmt: SummaryFormatters =
     if (name === 'app') { resolved.set(name, fmt.app(app?.urn)); continue; }
     const param = params.get(name);
     if (!param) throw new GrantSummaryError('UNKNOWN_PLACEHOLDER', `summary placeholder {${name}} is not a parameter of the action`);
+    if (param.optional === true) {
+      // An absent key is the only absence: a present null, "" or anything else is refused below, never written as nothing.
+      const present = Object.prototype.hasOwnProperty.call(values, name);
+      if (present && (values[name] === undefined || values[name] === null || values[name] === '')) throw new GrantSummaryError('MISSING_VALUE', `summary placeholder {${name}} has no value`);
+      resolved.set(name, present ? optionalClause(name, param.type, values[name], input) : '');
+      continue;
+    }
     const value = values[name];
     if (value === undefined || value === null || value === '') throw new GrantSummaryError('MISSING_VALUE', `summary placeholder {${name}} has no value`);
     // A list (an action that names several things, such as the boot prompts of a batch grant) is written as each entry's URN, in
@@ -111,6 +169,13 @@ export function renderGrantSummary(input: SummaryInput, fmt: SummaryFormatters =
     // write refuses the whole sentence. An empty list has no value.
     const entries: unknown[] = Array.isArray(value) ? value : [value];
     if (entries.length === 0) throw new GrantSummaryError('MISSING_VALUE', `summary placeholder {${name}} has no value`);
+    if (param.type === 'memory-ref') { resolved.set(name, memoryRefWords(name, value, entries, refs, fmt)); continue; }
+    // #5404 (`memory.write`'s prefix): the wildcard is the whole of every named memory, written as words; a loc is written as itself.
+    if (param.type === 'loc-prefix') {
+      if (Array.isArray(value) || typeof value !== 'string') throw new GrantSummaryError('UNSUPPORTED_TYPE', `summary placeholder {${name}} has a list value`);
+      resolved.set(name, value === '*' ? 'any loc' : `the loc ${value} and below it`);
+      continue;
+    }
     const written: string[] = [];
     for (const entry of entries) {
       if (entry === undefined || entry === null || entry === '') throw new GrantSummaryError('MISSING_VALUE', `summary placeholder {${name}} has no value`);

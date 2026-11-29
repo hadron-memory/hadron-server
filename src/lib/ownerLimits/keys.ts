@@ -4,6 +4,7 @@
  */
 import { Prisma } from '../../generated/prisma/index.js';
 import type { OwnerRef } from '../owner.js';
+import { countedFor } from './countsFor.js';
 
 export type OwnerLimitKey = 'nodes' | 'memories' | 'agents' | 'apps' | 'assetBytes' | 'nodeBytes';
 /** What a count needs: the plain client or a transaction. */
@@ -29,12 +30,14 @@ async function countOf(db: OwnerCountDb, query: Prisma.Sql): Promise<bigint> {
 }
 
 /**
- * Live nodes in every live memory of the owner, of any class, counted from the rows (#5009). A deleted memory keeps its node rows live, so
- * the memory must be live too. This is the figure the stored one must equal: the fallback, and the reference of every pin.
+ * Live nodes in every live memory the owner is COUNTED FOR, of any class, counted from the rows (#5009). #5434: a user's personal memory
+ * under an Agent counts for the user, not for the Agent's organization (`countsFor.ts`); every other memory counts for its stored owner.
+ * A deleted memory keeps its node rows live, so the memory must be live too. This is the figure the stored one must equal: the fallback,
+ * and the reference of every pin.
  */
 export const countOwnerNodesOnDemand = (db: OwnerCountDb, owner: OwnerRef): Promise<bigint> => countOf(db, Prisma.sql`
   SELECT count(*) AS n FROM nodes n JOIN memories o ON o.id = n.memory_id
-  WHERE ${ownedBy(owner)} AND o.deleted_at IS NULL AND n.deleted_at IS NULL`);
+  WHERE ${countedFor(owner)} AND o.deleted_at IS NULL AND n.deleted_at IS NULL`);
 
 /**
  * The same figure from the per-memory totals the triggers on `nodes` keep (#5078). The owner and the memory's liveness are joined here, so
@@ -47,7 +50,7 @@ const countOwnerNodesFromTotals = (db: OwnerCountDb, owner: OwnerRef): Promise<b
     SELECT memory_id, live_nodes AS n FROM memory_node_totals
     UNION ALL SELECT memory_id, delta FROM memory_node_pending
   ) f JOIN memories o ON o.id = f.memory_id
-  WHERE ${ownedBy(owner)} AND o.deleted_at IS NULL`);
+  WHERE ${countedFor(owner)} AND o.deleted_at IS NULL`);
 
 /** Read per call. Only the exact value `on-demand` goes back to counting the rows; anything else reads the totals. */
 const nodesOnDemand = (): boolean => process.env.OWNER_NODE_COUNT_SOURCE === 'on-demand';
@@ -85,18 +88,22 @@ export const OWNER_LIMIT_KEYS: Readonly<Record<OwnerLimitKey, OwnerLimitKeyDef>>
    * let an owner cycle the cap by delete-and-refill. A file's own soft delete is excluded, because the janitor reclaims it after its window.
    * The size is the declared one (capped by the per-file limit), so this is a cap and not an invoice figure. A staged file with no memory
    * has no owner and counts for nobody.
+   * #5506 (Holger's answer A on cor:acl:150:02): the files in a user's personal memory under an Agent count for that USER, not the Agent's
+   * organization (`countsFor.ts`, the rule `nodes` uses); every other memory's files count for its stored owner.
    */
   assetBytes: {
     unitNoun: { one: 'byte of files', many: 'bytes of files' },
     settable: true,
     count: (db, owner) => countOf(db, Prisma.sql`
       SELECT COALESCE(sum(a.size_bytes), 0)::bigint AS n FROM assets a JOIN memories o ON o.id = a.memory_id
-      WHERE ${ownedBy(owner)} AND a.deleted_at IS NULL AND a.scan_status <> 'BLOCKED'`),
+      WHERE ${countedFor(owner)} AND a.deleted_at IS NULL AND a.scan_status <> 'BLOCKED'`),
   },
   /**
    * #5018 (Billing A14, hrn:node:hadronmemory.com:specs:cor:dmo:060:18): the recorded size of the owner's nodes, each node's stored bytes
    * plus its revisions' (a node not measured yet counts zero), over live nodes in live memories, the join `nodes` uses. REPORT-ONLY: nothing
    * may limit it until the plan's section 13, item 6 is ruled, so no row and no deployment default may name it and nothing is refused.
+   * It still counts for the STORED owner (#5506 leaves it as a figure someone reads). Holger's answer A on cor:acl:150:02 covers it too: when
+   * it gets a limit and doors, this count moves to `countedFor` and its doors read `countsForOwnerOf`, as `nodes` and `assetBytes` do.
    */
   nodeBytes: {
     unitNoun: { one: 'byte of node data', many: 'bytes of node data' },

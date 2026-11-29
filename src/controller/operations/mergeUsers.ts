@@ -7,7 +7,6 @@ import { Prisma, type PrismaClient, type User } from '../../generated/prisma/ind
 import { mergeOwnerNamespacedUrns } from '../../lib/mergeOwnerNamespacedUrns.js';
 import { releasePrincipal } from '../../lib/principal/mintPrincipal.js';
 import { waitForSerializationRetry } from '../../lib/serializableRetry.js';
-import { logUserRolesChanged } from '../../lib/auth/userRolesChanged.js';
 
 // Non-conflicting ownership, attribution, credential, and history links. An optional third element names a
 // lineage column: rows that carry one stay put (see the #1897 note in mergeUsers).
@@ -27,6 +26,8 @@ export const DIRECT_USER_REFERENCES: ReadonlyArray<readonly [string, string] | r
   ['auth_codes', 'user_id', 'sign_in_id'],
   ['auth_handoff_codes', 'user_id', 'sign_in_id'],
   ['app_runs', 'user_id'],
+  // #5077: the runs of the Apps a person owns copy that owner; they move with their Apps (mergeOwnerNamespacedUrns).
+  ['app_runs', 'owner_user_id'],
   ['agent_schedules', 'user_id'],
   ['agent_webhooks', 'user_id'],
   ['assets', 'uploaded_by'],
@@ -273,15 +274,6 @@ export interface MergeUsersArgs {
   sourceUserId: string;
   targetUserId: string;
   actorUserId?: string | null;
-  /**
-   * Whether the target may inherit the source's global `User.roles` (platform
-   * ADMIN/OWNER etc). ONLY a platform admin may union roles — otherwise an org
-   * admin authorized to merge two of their members could smuggle a source
-   * account's platform privileges onto the target (privilege escalation). When
-   * false, the target keeps its own roles and the source's are dropped with the
-   * tombstone.
-   */
-  mergeGlobalRoles?: boolean;
 }
 
 /**
@@ -296,7 +288,7 @@ export interface MergeUsersArgs {
  */
 export async function mergeUsers(
   db: PrismaClient,
-  { sourceUserId, targetUserId, actorUserId, mergeGlobalRoles = false, consentProof }: MergeUsersArgs,
+  { sourceUserId, targetUserId, actorUserId, consentProof }: MergeUsersArgs,
 ): Promise<User> {
   // Defense-in-depth: the sole production caller (the mergeUsers resolver)
   // already rejects source === target with MERGE_SOURCE_EQUALS_TARGET, but this
@@ -310,13 +302,7 @@ export async function mergeUsers(
   for (let attempt = 1; ; attempt++) {
     try {
       const limitChanges: OwnerLimitChange[] = [];
-      const rolesBefore: { roles?: readonly string[] } = {};
-      const merged = await runMergeTxn(db, { sourceUserId, targetUserId, actorUserId, mergeGlobalRoles, consentProof }, limitChanges, rolesBefore);
-      // #5012 (gate ruling 10.5): a role-unioning merge changes the target's platform roles, so it writes the same
-      // `user.roles.changed` line as updateUserRoles, after commit (the helper skips an unchanged set).
-      if (rolesBefore.roles) {
-        logUserRolesChanged({ actor: actorUserId ?? 'unknown', target: targetUserId, before: rolesBefore.roles, after: merged.roles });
-      }
+      const merged = await runMergeTxn(db, { sourceUserId, targetUserId, actorUserId, consentProof }, limitChanges);
       logOwnerLimitChanges(actorUserId ?? null, limitChanges);
       return merged;
     } catch (e) {
@@ -421,10 +407,8 @@ async function assertSourceActorRowsFresh(
 /** The single SERIALIZABLE merge transaction {@link mergeUsers} retries. */
 async function runMergeTxn(
   db: PrismaClient,
-  { sourceUserId, targetUserId, actorUserId, mergeGlobalRoles = false, consentProof }: MergeUsersArgs,
+  { sourceUserId, targetUserId, actorUserId, consentProof }: MergeUsersArgs,
   limitChanges: OwnerLimitChange[],
-  /** #5012: filled with the target's platform roles before a role-unioning merge, for the audit line. */
-  rolesBefore: { roles?: readonly string[] },
 ): Promise<User> {
   return db.$transaction(async (tx) => {
     // Serialize two merges involving either account. Ref resolution happens
@@ -485,8 +469,6 @@ async function runMergeTxn(
     // Tombstone the #692 pool principal (name reserved forever; the user→principal link stays).
     if (source.principalId) await releasePrincipal(tx, source.principalId);
 
-    // #5012: the target's platform roles before a role-unioning merge, for the audit line written after commit.
-    if (mergeGlobalRoles) rolesBefore.roles = target.roles;
     await tx.user.update({
       where: { id: targetUserId },
       data: {
@@ -507,12 +489,9 @@ async function runMergeTxn(
         name: target.name ?? source.name,
         email: target.email ?? source.email,
         avatarUrl: target.avatarUrl ?? source.avatarUrl,
-        // Global platform roles union ONLY on a platform-admin-authorized merge
-        // — an org-admin-authorized merge must not let a source account's
-        // ADMIN/OWNER leak onto the target (privilege escalation).
-        ...(mergeGlobalRoles
-          ? { roles: [...new Set([...target.roles, ...source.roles])] }
-          : {}),
+        // #5098 (Holger, 2026-11-24, cor:api:010:02): the target's platform roles stay as they are, so a
+        // merge never grants a platform role; the source's roles drop with the tombstone. `roles` is
+        // deliberately absent from this update.
         updatedBy: actor,
       },
     });

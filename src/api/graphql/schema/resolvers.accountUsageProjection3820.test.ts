@@ -307,7 +307,7 @@ describe('over the real schema', () => {
     if (res.body.kind !== 'single') throw new Error('incremental');
     const out = JSON.parse(JSON.stringify(res.body.singleResult));
     expect(out.errors).toBeUndefined();
-    expect(out.data.accountUsageProjection.windows[1]).toMatchObject({ window: 'SEVEN_DAY', status: 'PROJECTED', ceilingPct: 85, confidence: 'HIGH', shape: 'FLAT' });
+    expect(out.data.accountUsageProjection.windows[1]).toMatchObject({ window: 'SEVEN_DAY', status: 'PROJECTED', ceilingPct: 85, confidence: 'MEDIUM', shape: 'FLAT' }); // #5507 whole steps: the 1 h lookback rises 1 point (under 2), so it no longer counts; was HIGH
     expect(out.data.accountUsageProjection.whatIf.adjusted).toHaveLength(2);
   });
 });

@@ -230,7 +230,20 @@ export async function summaryFor(ctx: Context, tx: Prisma.TransactionClient, g: 
   if (!action || !g.action_values || typeof g.action_values !== 'object' || Array.isArray(g.action_values)) return null;
   const values = g.action_values as Record<string, unknown>;
   const refs: Record<string, { urn: string }> = {};
+  const automations: Record<string, 'schedule' | 'webhook'> = {};
   for (const p of action.parameters) {
+    if (p.type === 'automation-ref') {
+      // #5412: a live schedule or webhook of the grant's own App shows as its kind and id; a gone or foreign one makes the sentence
+      // unsignable, never a guess. An absent key (the parameter is optional) restricts nothing and names nothing.
+      const id = values[p.name];
+      if (id === undefined) continue;
+      if (typeof id !== 'string') return null;
+      const live = { id, appId: g.app_id, deletedAt: null };
+      const [schedule, webhook] = await Promise.all([tx.agentSchedule.findFirst({ where: live, select: { id: true } }), tx.agentWebhook.findFirst({ where: live, select: { id: true } })]);
+      if ((schedule ? 1 : 0) + (webhook ? 1 : 0) !== 1) return null;
+      automations[id] = schedule ? 'schedule' : 'webhook';
+      continue;
+    }
     if (p.type === 'secret-ref') {
       // #3998: the secret shows as its canonical App secret URN (urn-lib-js 0.0.22). A gone or foreign secret is unsignable.
       const id = values[p.name];
@@ -257,6 +270,26 @@ export async function summaryFor(ctx: Context, tx: Prisma.TransactionClient, g: 
       }
       continue;
     }
+    if (p.type === 'memory-ref') {
+      // #5321 (memory.read's two forms): a single value that is the grant's App's own organization shows as that organization's
+      // canonical URN (form (a)); otherwise each named memory shows as its canonical memory URN (form (b)). A memory the prover cannot
+      // read, a gone one, and any other id make the sentence unsignable, never a guess.
+      const value = values[p.name];
+      if (typeof value === 'string') {
+        const org = await tx.organization.findFirst({ where: { id: value, deletedAt: null, apps: { some: { id: g.app_id } } }, select: { urn: true } });
+        if (org) {
+          try { refs[value] = { urn: emitEntityUrnV2('org', org.urn) }; } catch { return null; }
+          continue;
+        }
+      }
+      for (const id of Array.isArray(value) ? value : [value]) {
+        if (typeof id !== 'string' || Object.prototype.hasOwnProperty.call(refs, id)) continue;
+        const memory = await tx.memory.findFirst({ where: { id, deletedAt: null }, select: { urn: true } });
+        if (!memory || !(await isMemoryReadableCached(ctx, id))) return null;
+        try { refs[id] = { urn: emitEntityUrnV2('mem', memory.urn) }; } catch { return null; }
+      }
+      continue;
+    }
     if (p.type !== 'node-ref') continue;
     // A single value or a list of them (a batch grant names several nodes): every entry is resolved behind the prover's read gate,
     // and one the prover cannot read withholds the whole sentence. Anything that is not an id is left for the renderer to refuse.
@@ -271,7 +304,7 @@ export async function summaryFor(ctx: Context, tx: Prisma.TransactionClient, g: 
     }
   }
   try {
-    return renderGrantSummary({ action, app: { urn: appUrn }, values, refs });
+    return renderGrantSummary({ action, app: { urn: appUrn }, values, refs, automations });
   } catch (e) {
     if (e instanceof GrantSummaryError) return null;
     throw e;

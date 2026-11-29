@@ -17,6 +17,12 @@
  * nodeType text now prints the canonical list from src/lib/nodeTypes.ts and the four platform kinds.
  * #4967 amended exactly one (hadron_update_node), whose abstractStillAccurate / appendContent / prependContent text states
  * the join-under-lock concurrency and that an append is not idempotent.
+ * #5408 amended exactly one (hadron_get_instructions): its stale-mapping sentence now states the phrase arm, and its
+ * phrase/eventCode bounds are interpolated from MAX_QUERY_CHARS / MAX_ATOM_LEN (1 to N, blank refused). The SDK 2.x upgrade
+ * (#2605 step 1, @modelcontextprotocol/server 2.4.0) amended EVERY entry, for two reasons only, measured by diffing
+ * `tools/list` under 1.32.0 and 2.4.0 for the same principal: each tool's `inputSchema.$schema` is now JSON Schema 2020-12
+ * (was draft-07), and the tool-level `execution: { taskSupport: 'forbidden' }` is no longer emitted. Names, order,
+ * descriptions, properties, `required` and `additionalProperties` are unchanged.
  */
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -24,9 +30,9 @@ import v8 from 'node:v8';
 import vm from 'node:vm';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
+import { Client, InMemoryTransport } from '@modelcontextprotocol/client';
 import { createMcpServerInstance } from './server.js';
+import type { HadronMcpServer } from './hadronMcpServer.js';
 import { db } from '../integrations/db/client.js';
 import { cleanDb } from '../test/helpers.js';
 import { generateId } from '../lib/id.js';
@@ -98,6 +104,79 @@ describe('#2260 wire surface is unchanged', () => {
   });
 });
 
+describe('#5474: the two SDK 2.x tool-surface deltas, pinned structurally', () => {
+  // The golden above hashes each tool whole, so a regenerate-and-commit would accept any third change along with these
+  // two. These name the two the SDK 2.x upgrade made on purpose (#4630), for every principal kind.
+  // Read from the `tools/list` message the server sent, serialized as JSON the way the HTTP transport sends it, not from
+  // the client's parsed result: in memory every tool object holds an `execution` key whose value is undefined, which
+  // JSON drops, so only the serialized message shows what a client on the wire receives.
+  async function wireTools(auth: Record<string, unknown>): Promise<Array<Record<string, any>>> {
+    const server = build(auth);
+    const client = new Client({ name: 'wire-5474', version: '1' });
+    const [local, remote] = InMemoryTransport.createLinkedPair();
+    await server.connect(remote);
+    await client.connect(local);
+    const received: unknown[] = [];
+    // The client installs its receive callback on connect; if a later SDK renames or defers it, say so here rather
+    // than fail with a TypeError inside the transport.
+    const deliver = local.onmessage;
+    if (!deliver) throw new Error('InMemoryTransport has no onmessage after client.connect: the SDK changed how the client receives');
+    local.onmessage = (message, extra) => { received.push(JSON.parse(JSON.stringify(message))); deliver(message, extra); };
+    try {
+      await client.listTools();
+    } finally {
+      await client.close();
+      await server.close();
+    }
+    const listed = received.find((m) => Array.isArray((m as { result?: { tools?: unknown } }).result?.tools)) as { result: { tools: Array<Record<string, any>>; nextCursor?: string } } | undefined;
+    if (!listed) throw new Error('no tools/list result was received');
+    // Only one page is read: if the SDK ever paginates tools/list, these pins would cover page 1 alone, so refuse that.
+    if (listed.result.nextCursor !== undefined) throw new Error('tools/list was paginated: read every page before pinning the surface');
+    return listed.result.tools;
+  }
+
+  it('advertises every tool input schema as JSON Schema 2020-12 and no tool carries `execution`', async () => {
+    for (const [name, v] of Object.entries(VARIANTS)) {
+      const tools = await wireTools(v.auth);
+      // The same tool count the golden pins for this principal, so a list that came back short (or empty, which would
+      // make the two filters below vacuous) fails here.
+      const golden = JSON.parse(fs.readFileSync(GOLDEN, 'utf8')) as Record<string, unknown[]>;
+      expect(tools.length, `${name}: tools listed`).toBe(golden[name].length);
+      const wrongDialect = tools.filter((t) => t.inputSchema.$schema !== 'https://json-schema.org/draft/2020-12/schema').map((t) => t.name);
+      expect(wrongDialect, `${name}: tools whose inputSchema.$schema is not 2020-12`).toEqual([]);
+      const withExecution = tools.filter((t) => 'execution' in t).map((t) => t.name);
+      expect(withExecution, `${name}: tools that carry execution`).toEqual([]);
+    }
+  });
+});
+
+describe('#5474: an argument a tool does not declare never reaches its handler', () => {
+  // Through the real registration gate (createMcpServerInstance's `tool`), not a bare SDK server: the gate replaces the
+  // shape (the added `session` field) and the handler, so this is the path every Hadron tool takes. The tool and its
+  // handler are this test's own, so the handler can record exactly what it was given.
+  it('strips an unknown argument key before the handler runs', async () => {
+    // createMcpServerInstance is typed as the SDK server; the gate installs `tool` on it (see ./hadronMcpServer.ts).
+    const server = build(VARIANTS.user.auth) as HadronMcpServer;
+    const seen: unknown[] = [];
+    server.tool('qa_record_input_5474', 'Records its input (test only).', { a: z.string() }, async (args) => {
+      seen.push(args);
+      return { content: [{ type: 'text', text: 'ok' }] };
+    });
+    const client = new Client({ name: 'strict-5474', version: '1' });
+    const [local, remote] = InMemoryTransport.createLinkedPair();
+    await server.connect(remote);
+    await client.connect(local);
+    try {
+      const result = await client.callTool({ name: 'qa_record_input_5474', arguments: { a: 'x', notDeclared: 'y' } });
+      expect(result.isError ?? false).toBe(false);
+    } finally {
+      await client.close();
+      await server.close();
+    }
+    expect(seen).toEqual([{ a: 'x' }]);
+  });
+});
+
 describe('#2260 per-session state stays per-session', () => {
   it('answers each concurrent principal from its own auth, even though both instances exist before either is called', async () => {
     await cleanDb(db);
@@ -149,6 +228,10 @@ describe('#2260 per-session state stays per-session', () => {
       }
     }
     expect(unshared, 'fields rebuilt per instance (keep any that depend on session state inline, and list them in the PR)').toEqual([]);
+    // #2605 (SDK 2.x): the `z.object` wrapping each shape is shared too (objectSchemaFor's cache, ./hadronMcpServer.ts),
+    // not rebuilt per tool per instance.
+    const unsharedObjects = names.filter((n) => regB[n].inputSchema !== regA[n].inputSchema);
+    expect(unsharedObjects, 'object schemas rebuilt per instance').toEqual([]);
 
     // Snapshot the whole shared graph (JSON Schema covers nested definitions, defaults and bounds), drive both
     // instances through registration + real invocations, and compare again.

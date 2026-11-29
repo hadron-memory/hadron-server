@@ -81,6 +81,8 @@ import { isServerLocalPath } from './auth/server-local-path.js';
 import { mountOAuthRoutes } from './auth/oauth.js';
 import { impersonationReadOnlyPlugin } from './api/graphql/impersonationReadOnlyPlugin.js';
 import { signedOutRefDoorsPlugin } from './api/graphql/signedOutRefDoorsPlugin.js';
+import { billingOnlyPlugin } from './api/graphql/billingOnlyPlugin.js';
+import { isBillingOnlyPrincipal } from './lib/auth/billingRole.js';
 import { taskWarningsPlugin } from './api/graphql/taskWarningsPlugin.js';
 import { requireOrgRole } from './api/graphql/schema/resolvers.helpers.js';
 import type { Context } from './api/graphql/schema/resolvers.js';
@@ -101,7 +103,7 @@ import { controller } from './controller/controller.js';
 import { syncGraphFromGithub } from './integrations/github/syncGraphFromGithub.js';
 import { assignRequestId, bindRequestId, REQUEST_ID_HEADER } from './lib/requestContext.js';
 import { internalFaultErrorHandler, respondInternalFault } from './lib/internalFault.js';
-import { handleMcpRequest, handleMcpDelete, startMcpTransportSweepLoop } from './mcp/server.js';
+import { handleMcpRequest, handleMcpDelete, handleMcpSessionlessRequest, mcpServingMode, startMcpTransportSweepLoop } from './mcp/server.js';
 import { startAnonymousMemoryCleanupLoop } from './jobs/cleanupAnonymousMemories.js';
 import { startSecretChangeSweepLoop } from './jobs/sweepSecretChanges.js';
 import { startPasskeyCeremonySweepLoop } from './jobs/sweepPasskeyCeremonies.js';
@@ -1207,6 +1209,11 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
         res.status(404).json({ error: 'User not found' });
         return;
       }
+      // #5097 (cor:api:010:01): a BILLING-only user does the ledger writes and nothing else, judged on the stored row.
+      if (isBillingOnlyPrincipal({ userId: user.id, roles: user.roles })) {
+        res.status(403).json({ error: 'Forbidden', code: 'FORBIDDEN' });
+        return;
+      }
       res.json({
         id: user.id,
         githubId: user.githubId,
@@ -1236,7 +1243,7 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
   // #5022: the default monthly grant; a malformed value refuses boot. The effective amounts on one line (micro-cents).
   const monthlyGrant = loadOwnerDefaultMonthlyGrant();
   console.log(JSON.stringify({
-    event: 'period_grant.config', user: monthlyGrant.user.toString(), organization: monthlyGrant.organization.toString(),
+    event: 'period_grant.config', user: monthlyGrant.user.toString(), organization: '0',
   }));
   // The effective L4 configuration, on one line, so ops can confirm the mode a deploy actually booted with.
   console.log(JSON.stringify({
@@ -1256,7 +1263,7 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
     status400ForVariableCoercionErrors: false,
     typeDefs,
     resolvers: deploymentResolvers,
-    plugins: [sentryApolloPlugin, impersonationReadOnlyPlugin, signedOutRefDoorsPlugin, taskWarningsPlugin, deliveryPendingPlugin, complexityAdmissionPlugin(admission), memoryPressurePlugin()],
+    plugins: [sentryApolloPlugin, impersonationReadOnlyPlugin, signedOutRefDoorsPlugin, billingOnlyPlugin, taskWarningsPlugin, deliveryPendingPlugin, complexityAdmissionPlugin(admission), memoryPressurePlugin()],
     // #918 — typed client errors carry their stable `extensions.code`.
     // The mapping list lives beside the Sentry predicate that reads it.
     formatError: formatGraphQLError,
@@ -1303,6 +1310,11 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
       if (surfaceRefusal) {
         // #1303: the prose is unchanged; `code` + `reason` make it matchable.
         res.status(403).json({ error: oauthSurfaceRefusalMessage(surfaceRefusal, 'This OAuth credential is limited to the MCP surface.'), code: 'FORBIDDEN', ...surfaceRefusal });
+        return;
+      }
+      // #5097: a billing-only principal reaches the two ledger writes and no other surface.
+      if (isBillingOnlyPrincipal(auth)) {
+        res.status(403).json({ error: 'Forbidden', code: 'FORBIDDEN' });
         return;
       }
       await bindPresentedSession(req, db, auth);
@@ -1905,16 +1917,21 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
   // ---------------------------------------------------------------------------
 
   // #1610: each MCP request gets its own actor holder (see requestActor.ts).
+  // #2605: MCP_SERVING_MODE=sessionless (off by default, read per request) serves every method through the
+  // sessionless path; anything else is today's sessionful serving.
   app.post('/mcp', bindRequestId, async (req, res) => {
-    await requestActorStorage.run(emptyActor(), () => handleMcpRequest(req, res));
+    const handle = mcpServingMode() === 'sessionless' ? handleMcpSessionlessRequest : handleMcpRequest;
+    await requestActorStorage.run(emptyActor(), () => handle(req, res));
   });
 
   app.get('/mcp', bindRequestId, async (req, res) => {
-    await requestActorStorage.run(emptyActor(), () => handleMcpRequest(req, res));
+    const handle = mcpServingMode() === 'sessionless' ? handleMcpSessionlessRequest : handleMcpRequest;
+    await requestActorStorage.run(emptyActor(), () => handle(req, res));
   });
 
   app.delete('/mcp', bindRequestId, async (req, res) => {
-    await requestActorStorage.run(emptyActor(), () => handleMcpDelete(req, res));
+    const handle = mcpServingMode() === 'sessionless' ? handleMcpSessionlessRequest : handleMcpDelete;
+    await requestActorStorage.run(emptyActor(), () => handle(req, res));
   });
 
   // OAuth dynamic client registration is not supported. MCP/LLM SDKs that

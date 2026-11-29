@@ -1,4 +1,5 @@
 import { assertMoveWithinSizeLimit, mapMoveExpiry, SubtreeMoveTimedOutError, SubtreeMoveTooLargeError } from '../lib/moveSizeLimit.js';
+import { isBillingOnlyPrincipal } from '../lib/auth/billingRole.js';
 import { respondSessionSuperseded } from '../lib/sessionSuperseded.js';
 import { SYNC_NOT_ATTEMPTED, syncNotAttemptedMessage } from '../integrations/github/syncNotAttempted.js';
 import { MCP_WORKER_BINDING_UNSUPPORTED, offTeamTool } from './disabledTools.js';
@@ -8,6 +9,9 @@ import { isChatSeqUniqueViolation, CHAT_SEQ_CONFLICT_MESSAGE } from '../lib/pris
 import { mcpRequestSessionContext } from './requestSession.js';
 import { liveTxContext, liveReadSnapshotContext } from '../api/graphql/schema/authorizedTx.js';
 import { withReconciledNodeRead } from '../lib/includes/reconciledNodeRead.js';
+import { mcpBranchPrefixesFor, mcpNodeBranchScopes } from './branchRead.js';
+import { branchAdmitsLoc } from '../lib/grants/readGrant.js';
+import { NO_BRANCHES, branchNodeWhereArms, type BranchScopes } from '../lib/grants/branchRead.js';
 import { stampEmbeddingObligation } from '../services/embedding/obligation.js';
 import { assertBootPromptWriteAllowed, assertNoBootPromptRows, isBootPromptRole } from '../lib/bootPrompt.js';
 import { assertBootPromptWriteAllowedOrGranted, spendEditGrantFor, suppliedNonTextFields } from '../lib/grants/bootPromptGrant.js';
@@ -42,7 +46,8 @@ import {
   GOVERNED_KINDS,
 } from '../lib/governedRole.js';
 import { assertEdgeSourceWritersById, assertRoleWritersForNodes, assertRoleWritersForWrite, roleWriterRefusalText } from '../lib/nodeRoleWriters.js';
-import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { McpServer, createMcpHandler, isInitializeRequest } from '@modelcontextprotocol/server';
+import { registerLegacyTool, type HadronMcpServer } from './hadronMcpServer.js';
 import { generateId } from '../lib/id.js';
 import {
   type UsageNodeRef,
@@ -121,13 +126,15 @@ import {
   lockEdgeEndpointMemories,
   lockLiveEdgeEndpoints,
 } from '../lib/edgeEndpointLock.js';
-import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
-import { isInitializeRequest } from '@modelcontextprotocol/sdk/types.js';
+// @modelcontextprotocol/node is pinned at 2.1.2 beside client and server at 2.4.0 on purpose: it is released on its own
+// version line, 2.1.2 is its newest release (#5474), and its peer range (@modelcontextprotocol/server ^2.4.0) accepts 2.4.0.
+import { NodeStreamableHTTPServerTransport as StreamableHTTPServerTransport, toNodeHandler } from '@modelcontextprotocol/node';
 import { z } from 'zod';
 import type { Request, Response } from 'express';
 import { db } from '../integrations/db/client.js';
 import { foreignEdgeMemoryIds } from '../lib/foreignEdgeMemories.js';
 import { acquireLockSet, ancestorLocs, lockAncestorsForCreate, lockLocForWrite, lockNodeForDelete } from '../lib/nodeSubtreeLock.js';
+import { createChatbotContainers, missingChatbotContainers } from '../lib/chatbotAncestors.js';
 import { lockMemoryForChannelChange } from '../lib/channels.js';
 import { assertNoMintedSpecRemoval, assertNoMintedSpecUnmark, SPEC_MINTED_PERMANENT } from '../lib/mintedSpecPermanence.js';
 import { governedAmong, governedRemovalError, lockGovernedRowsIn, lockRemovalRows } from '../lib/governedRemoval.js';
@@ -401,12 +408,13 @@ function noteFragment(projection: string, fragment: string | undefined): string 
 // #1012 — durable per-client MCP selections (active App / active memory).
 import {
   CLIENT_KEY_HEADER,
-  normalizeClientKey,
+  selectionClientKey,
   loadMcpSessionState,
   saveActiveApp,
   saveActiveMemory,
   saveActiveOrg,
   saveActiveScope,
+  type RestoredMcpSelection,
 } from '../lib/mcpSessionState.js';
 // Spec 049 Phase 1 — the active-organization ladder (D-2026-09-13-003).
 import { resolveActiveOrg, type ActiveOrgResolution } from '../lib/auth/activeOrg.js';
@@ -1467,13 +1475,15 @@ async function resolveParentForRead(
   memoryUrn: string | undefined,
   accessibleMemoryIds: string[] | null,
   auth: AuthContext,
+  /** #5412: memories the caller reads only under a branch (the listing restricts to it); never consulted for a bare loc. */
+  branches: BranchScopes = NO_BRANCHES,
 ): Promise<
   | { ok: true; loc: string; memoryId?: string }
   | { ok: false; kind: 'invalid' | 'notFound'; message: string }
 > {
   const missing = () => ({ ok: false as const, kind: 'notFound' as const, message: 'Node not found.' });
   const readable = async (id: string) =>
-    await canReadMemory(db, auth, id, EXPLICIT_REF);
+    branches.has(id) || await canReadMemory(db, auth, id, EXPLICIT_REF);
   try {
     const qualified = parseUrnInput(parentRel).type === 'node';
     if (hasSchemePrefix(parentRel) && !qualified) {
@@ -1795,6 +1805,8 @@ async function loadCurrentReadProjection(
   auth: AuthContext,
   readViaMemoryId: string = authorizedMemoryId,
   mode: 'body' | 'metadata' | 'abstract-raw' | 'abstract-expanded' = 'body',
+  /** #5412: the memory is read only by branch; admitted here by the branch map judged in the transaction, the loc by the caller. */
+  byBranch = false,
 ): Promise<ReadProjectionNode | null> {
   return withReconciledNodeRead(db, nodeId, authorizedMemoryId, async (tx, mayReconcile) => {
     let fresh: Context;
@@ -1806,7 +1818,9 @@ async function loadCurrentReadProjection(
       if (error instanceof GraphQLError && error.extensions.code === 'FORBIDDEN') return false;
       throw error;
     }
-    return canReadMemory(tx as unknown as typeof db, { ...auth, roles: fresh.roles }, readViaMemoryId, EXPLICIT_REF);
+    const txAuth = { ...auth, roles: fresh.roles };
+    if (byBranch) return (await mcpBranchPrefixesFor(tx as unknown as typeof db, txAuth, readViaMemoryId)) !== undefined;
+    return canReadMemory(tx as unknown as typeof db, txAuth, readViaMemoryId, EXPLICIT_REF);
   }, async (tx) => {
     const args = { where: { id: nodeId, deletedAt: null }, include: readProjectionInclude };
     // The batch provenance pass retains only metadata. Its render pass reads
@@ -2139,8 +2153,14 @@ async function renderNodeReadProjection(
     memoryUrnOf?: (memoryId: string) => Promise<string>;
     /** #3659: this node's validation task set; absent means no line. Never set for an inherited read. */
     validationTasks?: ValidationTaskSet;
+    /**
+     * #5412 section 5: the node's memory is read only through a `branch` grant. Nothing outside the node is served: no edges
+     * (Related / Referenced by), no action address, no attribution, validation, approval, mint, signature or feedback records.
+     */
+    branchOnly?: boolean;
   } = {},
 ): Promise<string> {
+  if (opts.branchOnly) return renderBranchOnlyProjection(node, scope, opts);
   // #1885 (cor:dmo:050:14) — a node read through a child's effective system
   // memory is the base tenant's: its content is served, its edges and the
   // people and records behind it are not (resolvers.inheritedNode.ts has the
@@ -2411,6 +2431,55 @@ async function renderNodeReadProjection(
   return meta + '\n\n---\n\n' + body;
 }
 
+/**
+ * #5412 section 5: the projection of a node read only through a `branch` grant. The node's own columns and its address, nothing
+ * else: no Related / Referenced by (edges reach nodes outside the branch), no action address, and none of the records kept about
+ * the memory's revisions and people (authorship, validation, approval, mint, signatures, feedback, created/edited by). The body
+ * matrix (cor:api:020:03) and the abstract markers are the full projection's, so a reader sees the same shape minus those lines.
+ */
+async function renderBranchOnlyProjection(
+  node: ReadProjectionNode,
+  scope: 'content' | 'abstract' | 'all',
+  opts: { locked?: boolean; memoryUrnOf?: (memoryId: string) => Promise<string> },
+): Promise<string> {
+  const memoryUrnOf = opts.memoryUrnOf ?? memoizedMemoryUrnLookup();
+  const { urn, fellBack } = await nodeUrnResult(node.loc, node.memoryId, memoryUrnOf);
+  const portalUrl = fellBack ? null : portalUrlForUrn(urn);
+  const hasContent = !!(node.content && node.content.length > 0);
+  const hasAbstract = !!(node.abstract && node.abstract.length > 0);
+  const isFallback = scope === 'content' && !hasContent && hasAbstract;
+  const includeStaleMarker = (scope === 'abstract' || scope === 'all') && !node.memory.isEncrypted
+    && isAbstractUnverified(node, node.contentPresent === undefined ? undefined : { contentPresent: node.contentPresent });
+  const meta = [
+    `**${node.name}**`,
+    urn,
+    `ID: ${node.id}`,
+    `Revision: ${node.revSeq}`,
+    portalUrl ? `URL: ${portalUrl}` : '',
+    'Read through: a branch of this memory (its links, records and the rest of the memory are not shown)',
+    node.description ? `> ${node.description}` : '',
+    `Type: ${node.nodeType}`,
+    node.role ? `Role: ${node.role}` : '',
+    node.isRunnable ? 'Runnable: true' : '',
+    opts.locked ? 'Locked: encrypted memory — call hadron_unlock_memory to read/write its content (spec 041)' : '',
+    isFallback ? 'Source: abstract-fallback' : '',
+    includeStaleMarker ? 'Source: abstract-stale' : '',
+    node.tags.length ? `Tags: ${node.tags.join(', ')}` : '',
+    node.seq !== null ? `Seq: ${node.seq}` : '',
+    node.properties ? `Properties: ${JSON.stringify(node.properties)}` : '',
+    node.data ? `Data: ${JSON.stringify(node.data)}` : '',
+  ].filter(Boolean).join('\n');
+  if (scope === 'abstract') return hasAbstract ? `${meta}\n\n${node.abstract}` : meta;
+  if (scope === 'all') {
+    const parts: string[] = [meta];
+    if (hasAbstract) parts.push(node.abstract!);
+    if (hasContent) parts.push(`---\n\n${node.content}`);
+    return parts.join('\n\n');
+  }
+  const body = hasContent ? node.content! : isFallback ? node.abstract! : '';
+  return meta + '\n\n---\n\n' + body;
+}
+
 // ---------------------------------------------------------------------------
 // MCP Server factory — one McpServer per transport session
 // ---------------------------------------------------------------------------
@@ -2466,6 +2535,8 @@ export function createMcpServerInstance(
     restoredOrgId?: string;
     /** Spec 049 Phase 3 — an already-re-authorized active-scope selection to start from. */
     restoredScopeId?: string;
+    /** #2605 — built for ONE sessionless request: nothing is held between requests, and no server-to-client request can be serviced. */
+    sessionless?: boolean;
   } = {},
 ): McpServer {
   /**
@@ -2474,6 +2545,14 @@ export function createMcpServerInstance(
    * keeps the pre-#1012 in-memory-only behaviour, so opting out costs nothing.
    */
   const clientKey = opts.clientKey ?? null;
+  const sessionless = opts.sessionless === true;
+  /**
+   * #2605: under sessionless serving a caller with no stored-selection key keeps nothing from one request to the next,
+   * so a successful `hadron_set_active_*` must not read as durable. Empty everywhere else.
+   */
+  const requestOnlyNote = sessionless && clientKey === null
+    ? ' This selection applies to this request only: the connection holds no state between requests, and this caller has no stored selection (an OAuth login, or the X-Hadron-Client-Id header, gives one).'
+    : '';
 
   /**
    * #1009 — this MCP session replaced one the client had already been using
@@ -2501,10 +2580,11 @@ export function createMcpServerInstance(
     'memory you had selected — selections live only for the current connection, ' +
     'and clients re-connect without mentioning it. This is not a client ' +
     'limitation and nothing you did is wrong: re-select and continue.';
+  // `tool` is Hadron's own positional registration method, installed by the gate below (see ./hadronMcpServer.ts).
   const server = new McpServer(
     { name: 'hadron', version: HADRON_SERVER_VERSION },
     { capabilities: { tools: {} } },
-  );
+  ) as HadronMcpServer;
 
   /**
    * "Worker Name (session <id>)" for each session, in order — for refusals and
@@ -2677,7 +2757,7 @@ export function createMcpServerInstance(
 
   {
     type ToolCallback = (args: unknown, extra: unknown) => unknown;
-    const sdkRegisterTool = server.tool.bind(server) as (...args: unknown[]) => unknown;
+    const sdkRegisterTool = (...args: unknown[]) => registerLegacyTool(server, args);
     // Every registered handler (including reads and caller-session settlement)
     // gets this outer boundary before the SDK can stringify a database fault.
     const registerTool = (...args: unknown[]) => {
@@ -2704,8 +2784,10 @@ export function createMcpServerInstance(
       }
       const cbIndex = args.length - 1;
       const callback = args[cbIndex] as ToolCallback;
-      // The parameter shape is the first plain object after the name (a
-      // description string may precede it; annotations may follow it).
+      // The parameter shape is the first plain object after the name. Since SDK
+      // 2.x (#2605) the only accepted form is (name, description, shape,
+      // handler): registerLegacyTool refuses any other at registration, so a
+      // tool that adds annotations fails at boot until the shim learns them.
       const shapeIndex = args.findIndex((a, i) => i > 0 && i < cbIndex && typeof a === 'object' && a !== null);
       if (shapeIndex < 0) {
         throw new Error(`#1701: tool ${name} is gated as a writer but declares no parameter shape to carry session`);
@@ -3579,7 +3661,7 @@ export function createMcpServerInstance(
       const dep = getDeploymentInfo();
       return textResult(
         `Active memory set to: ${safeEmitEntityUrnV2('memory', mem.urn)} ` +
-          `(server: ${dep.baseUrl}, version: ${dep.version}).`,
+          `(server: ${dep.baseUrl}, version: ${dep.version}).` + requestOnlyNote,
       );
     },
   );
@@ -3886,7 +3968,7 @@ export function createMcpServerInstance(
             appUrn: r.app.urn,
           });
           return textResult(
-            `Active App set to: **${safeEmitEntityUrnV2('app', r.app.urn)}** (${r.app.name}). Subsequent App-scoped tools will operate against this App. Call hadron_set_active_app again with a different identifier to switch, or hadron_list_apps to see other options.`,
+            `Active App set to: **${safeEmitEntityUrnV2('app', r.app.urn)}** (${r.app.name}). Subsequent App-scoped tools will operate against this App. Call hadron_set_active_app again with a different identifier to switch, or hadron_list_apps to see other options.` + requestOnlyNote,
           );
         }
         case 'ambiguous': {
@@ -4007,7 +4089,7 @@ export function createMcpServerInstance(
           ? ` Note: your active App is owned by ${await renderOrgLine(effective.organizationId)}, which outranks this selection while it is active — the ladder resolves to that organization until you switch or clear the App.`
           : '';
       return textResult(
-        `Active organization set to ${await renderOrgLine(r.organizationId)} and stored for this client. It is the ladder's third rung: a call that names an organization, or an org-owned active App, outranks it. hadron_server_info reports what currently resolves; the scope ladder (spec 049 Phase 3) is the read surface that consumes it.${outranked}`,
+        `Active organization set to ${await renderOrgLine(r.organizationId)} and stored for this client. It is the ladder's third rung: a call that names an organization, or an org-owned active App, outranks it. hadron_server_info reports what currently resolves; the scope ladder (spec 049 Phase 3) is the read surface that consumes it.${outranked}${requestOnlyNote}`,
       );
     },
   );
@@ -4473,7 +4555,7 @@ export function createMcpServerInstance(
       await saveActiveScope(db, auth, clientKey, row.id);
       mcpLog('info', 'active_scope_set', { userId: auth.userId, mcpSessionId: getSessionId(), scopeId: row.id });
       const now = await mcpSearchScope(undefined, false);
-      return textResult(`Active scope set to "${row.name}" (id ${row.id}) and stored for this client.${now ? `\n${scopeNoteLine(now)}` : ''}`);
+      return textResult(`Active scope set to "${row.name}" (id ${row.id}) and stored for this client.${now ? `\n${scopeNoteLine(now)}` : ''}${requestOnlyNote}`);
     },
   );
 
@@ -4660,8 +4742,6 @@ export function createMcpServerInstance(
               ...upsertArgs.update, content,
             });
             if (changes.length === 0) return current.id;
-            // #5019 (cor:dmo:060:19) — the section stores its description as its body too, so both count.
-            assertNodeContentSize(() => resultingNodeContent({ content, description: description ?? null }, currentForDiff));
             sectionChanged = authoredContentChanged(changes);
             // #1328 — a re-save is an update whatever the tool is called
             // (`findings:parent-node-upsert-is-authoring`).
@@ -4669,6 +4749,10 @@ export function createMcpServerInstance(
               priorRole: current.role, priorRunnable: current.isRunnable,
               role: current.role, runnable: current.isRunnable, mintHuman: true, authoredChange: sectionChanged,
             }, attestedAuthoring(recoveryCtx(), authoredWith));
+            // #5019 (cor:dmo:060:19) — the section stores its description as its body too, so both count. #5223: after
+            // the authoring gate — a size refusal counts stored fields, so a writer that gate refuses must not learn
+            // the over/under bit.
+            assertNodeContentSize(() => resultingNodeContent({ content, description: description ?? null }, currentForDiff));
             await createNodeRevision(tx, {
               id: generateId(),
               ...buildNodeRevisionSnapshot(current, editorFromAuth(auth), { changes }),
@@ -4689,7 +4773,10 @@ export function createMcpServerInstance(
           // #5015 (cor:acl:150:04) — only a fresh insert adds a live node here: the upsert leaves a tombstone deleted and
           // a live section is an update. The memory row is held FOR SHARE just above, so the owner read is the one at
           // commit; the owner-limit key is this write's last lock (gate ruling 5).
-          if (!prior) await requireNodeHeadroom(tx, { memoryId, caller: ownerLimitCaller(auth) });
+          // #5390 — a fresh conversation-family section (`prompts:<name>`) also gets its missing container parents, counted with it.
+          const containers = prior ? [] : await missingChatbotContainers(tx, memoryId, [loc]);
+          if (!prior) await requireNodeHeadroom(tx, { memoryId, amount: 1n + BigInt(containers.length), caller: ownerLimitCaller(auth) });
+          await createChatbotContainers(tx, memoryId, containers, auth.clientId ?? null);
           const row = await tx.node.upsert({
             ...upsertArgs,
             update: { ...upsertArgs.update, ...(sectionChanged ? (sectionStamp ?? clearNodeAuthorship()) : {}), revisionContentHash: revisionStateHashRefreshMarker() },
@@ -4782,6 +4869,10 @@ export function createMcpServerInstance(
 
       const trimmedParentRel = parentRel?.trim();
       const accessibleMemoryIds = await getAccessibleMemoryIds(db, auth);
+      // #5412 section 5: memories read only under a branch pass the pre-gates below; findNodes restricts them to the branch in
+      // its statement (it judges the same grants, from the same key, through the context built below).
+      const branches = await mcpNodeBranchScopes(db, auth);
+      const readableOrBranch = async (id: string) => branches.has(id) || await canReadMemory(db, auth, id, EXPLICIT_REF);
 
       // The canonical point gate confines session-bound keys and admits the sole
       // 0114 B exception (named PUBLIC knowledge). Do not intersect a second,
@@ -4826,7 +4917,7 @@ export function createMcpServerInstance(
         const mem = await resolveMemoryByUrn(memoryUrn);
         if (
           !mem ||
-          !(await canReadMemory(db, auth, mem.id, EXPLICIT_REF))
+          !(await readableOrBranch(mem.id))
         ) {
           return textResult(
             `Memory not found or invalid. Use hadron_list_memories to see what is available.`,
@@ -4852,7 +4943,7 @@ export function createMcpServerInstance(
             const mem = await resolveMemoryByUrn(urn);
             if (
               !mem ||
-              !(await canReadMemory(db, auth, mem.id, EXPLICIT_REF))
+              !(await readableOrBranch(mem.id))
             ) {
               return {
                 error: `Memory not found or invalid. Use hadron_list_memories to see what is available.`,
@@ -4880,12 +4971,14 @@ export function createMcpServerInstance(
           (
             await db.memory.findMany({ where: { deletedAt: null }, select: { id: true } })
           ).map((m) => m.id);
+        // #5412: and every branch-only memory (restricted to its branch by findNodes), as a broad GraphQL search has them.
+        filterMemoryRefs = [...new Set([...filterMemoryRefs, ...branches.keys()])];
       }
 
       // #2526: the explicit-parent gate is shared with list_nodes; discovery
       // cannot hide a directly readable owner memory before authorization.
       if (trimmedParentRel) {
-        const parent = await resolveParentForRead(trimmedParentRel, memoryUrn, accessibleMemoryIds, auth);
+        const parent = await resolveParentForRead(trimmedParentRel, memoryUrn, accessibleMemoryIds, auth, branches);
         if (!parent.ok) {
           return parent.kind === 'notFound'
             ? textResult(`No nodes found matching "${safeQuery}".`)
@@ -4907,6 +5000,8 @@ export function createMcpServerInstance(
         limiterIdentity: auth.limiterIdentity,
         apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId, // #1868: the shared authorized tx re-checks the presented key
         appId: auth.appId ?? undefined,
+        // #5412: the key, so findNodes judges the App's read grants (whole and branch) from the same key the pre-gates did.
+        appKeyId: auth.appKeyId ?? undefined,
         sessionId: auth.sessionId ?? undefined,
         roles: auth.roles as Context['roles'],
         organizationId: auth.organizationId ?? undefined,
@@ -5017,7 +5112,7 @@ export function createMcpServerInstance(
           const scoreStr = p.score != null ? `  (score ${p.score.toFixed(3)})` : '';
           const header = `- **${urn}** [chunk ${p.chunkIndex} @ chars ${p.charStart}-${p.charEnd}] — ${name}${scoreStr}`;
           const bodyLines = p.text.split(/\r?\n/).map((l) => `  ${l}`);
-          const asComment = passageComments.get(p.parentNodeId);
+          const asComment = parent && branches.has(parent.memoryId) ? undefined : passageComments.get(p.parentNodeId); // #5412
           const label = asComment
             ? [commentHitLabel(asComment, (await nodeUrnResult(asComment.targetLoc, asComment.targetMemoryId, memoryUrnOf)).urn)]
             : [];
@@ -5137,7 +5232,9 @@ export function createMcpServerInstance(
             ? `- **${urn}** (id: ${n.id}) — ${n.name}  (score ${score.toFixed(3)}${relStr})`
             : `- **${urn}** (id: ${n.id}) — ${n.name}`,
         ];
-        const asComment = commentInfo.get(n.id);
+        // #5412: a hit in a branch-only memory carries nothing from outside it (no comment target, no edges).
+        const hitByBranch = branches.has(n.memoryId);
+        const asComment = hitByBranch ? undefined : commentInfo.get(n.id);
         if (asComment) {
           const target = await nodeUrnResult(asComment.targetLoc, asComment.targetMemoryId, memoryUrnOf);
           parts.push(commentHitLabel(asComment, target.urn));
@@ -5174,7 +5271,7 @@ export function createMcpServerInstance(
         if (n.tags?.length) parts.push(`  Tags: ${n.tags.join(', ')}`);
         // Brief edge rendering — hide edges whose target is soft-deleted
         // (#180 Bug 2); findNodes includes them, so filter here.
-        if (brief) {
+        if (brief && !hitByBranch) {
           // #1893 — an inherited hit's edges come through its child, never raw.
           const edges = hitInheritedFrom
             ? (hitInheritedFrom.via
@@ -5349,6 +5446,8 @@ export function createMcpServerInstance(
       inheritedFrom?: InheritedFrom | null;
       fragment?: string;
       matchedLiteral?: boolean;
+      /** #5412 section 5: the node's memory is read only under these branch prefixes. */
+      branch?: readonly string[];
     },
   ) => {
       // Spec 031 — contentScope-driven response shape. Default 'content'
@@ -5371,13 +5470,15 @@ export function createMcpServerInstance(
       // Reconcile + fetch under one row lock. The first lookup selects the
       // address and authorizes its memory; it must not supply the body after a
       // reconciliation advanced the counter.
-      const current = await loadCurrentReadProjection(node.id, node.memoryId, auth, o.inheritedFrom?.via ?? node.memoryId);
+      const current = await loadCurrentReadProjection(node.id, node.memoryId, auth, o.inheritedFrom?.via ?? node.memoryId, 'body', !!o.branch);
       if (
         !current ||
         current.memoryId !== node.memoryId ||
         current.loc !== node.loc ||
+        // #5412: a branch-only node is judged again, by its memory's branches now and its own current loc.
+        (o.branch && !branchAdmitsLoc(await mcpBranchPrefixesFor(db, auth, current.memoryId), current.loc)) ||
         // An inherited node was admitted through the child's memory above.
-        (!o.inheritedFrom && !(await canReadMemory(db, auth, current.memoryId, EXPLICIT_REF)))
+        (!o.branch && !o.inheritedFrom && !(await canReadMemory(db, auth, current.memoryId, EXPLICIT_REF)))
       ) {
         return refusalResult('Node not found.');
       }
@@ -5393,15 +5494,17 @@ export function createMcpServerInstance(
       // Shared with hadron_get_nodes (batch) so the per-node projection can never
       // drift between the single-read and batch-read surfaces (cor:api:040:01).
       // #2041 — include tags resolve with the caller's own read access; `raw` skips it.
-      const served = lockState === 'locked' || o.raw
+      // #5412: a branch-only node serves its stored text (an include can name any node of the memory).
+      const served = lockState === 'locked' || o.raw || o.branch
         ? current
         : { ...current, content: await resolveNodeContent(scopeCtx(), current, { raw: o.raw }) };
       const projection = await renderNodeReadProjection(served, scope, {
         locked: lockState === 'locked',
         encryptedMemory: lockState !== 'plaintext',
         auth,
+        branchOnly: !!o.branch,
         // The rules are the base memory's, and a report is recorded against the base node.
-        validationTasks: o.inheritedFrom ? undefined : (await validationTaskSetsForNodes(validationReadCtx(), [current.id])).get(current.id),
+        validationTasks: o.inheritedFrom || o.branch ? undefined : (await validationTaskSetsForNodes(validationReadCtx(), [current.id])).get(current.id),
       });
 
       // Record usage event (fire-and-forget), AFTER the projection is in hand:
@@ -5445,7 +5548,7 @@ export function createMcpServerInstance(
       // No notice when the LITERAL row matched: nothing was resolved away, the
       // caller got exactly the loc they named.
       // #2048 (cor:agt:040:13 R19): the warnings that hold for this boot-prompt source now, recomputed on every read.
-      const lint = lockState === 'locked' || !isBootPromptRole(current.role) ? '' : renderLintWarnings(await lintWarningPageForNodeId(scopeCtx(), current.id));
+      const lint = lockState === 'locked' || o.branch || !isBootPromptRole(current.role) ? '' : renderLintWarnings(await lintWarningPageForNodeId(scopeCtx(), current.id));
       return textResult(noteFragment(projection, o.matchedLiteral ? undefined : o.fragment) + lint);
   };
 
@@ -5487,9 +5590,41 @@ export function createMcpServerInstance(
         throw error;
       });
       const sourceReadable = !!memory && await canReadMemory(db, auth, memory.id, EXPLICIT_REF);
-      const missing = () => refusalResult(sourceReadable
+      // #5412 section 5: a memory read only through a `branch` grant answers inside the branch; everything else in it answers
+      // exactly like a missing node, and the memory itself is named (the grant names it), so the text is 'Node not found.'.
+      const branch = !sourceReadable && memory ? await mcpBranchPrefixesFor(db, auth, memory.id) : undefined;
+      const missing = () => refusalResult(sourceReadable || branch
         ? 'Node not found.'
         : 'Memory not found.');
+      if (branch && memory) {
+        // No inheritance for a branch-only memory (a branch is the grant giver's memory, never an Agent's base), and every
+        // candidate row is judged by its own loc.
+        const admitted = async (candidate: string) => {
+          const row = await db.node.findFirst({ where: { loc: candidate, memoryId: memory.id, deletedAt: null }, include: readProjectionInclude });
+          return row && branchAdmitsLoc(branch, row.loc) ? row : null;
+        };
+        let hit = await admitted(literalLoc ?? loc);
+        const literal = !!hit && !!literalLoc;
+        if (!hit && literalLoc) hit = await admitted(loc);
+        if (!hit) {
+          // A moved node: the alias names the node; its CURRENT memory decides, whole or by branch.
+          let target: { id: string; memoryId: string; loc: string } | null = null;
+          try {
+            const { id } = await resolveNodeRefForAuth(rawUrn, auth);
+            target = await db.node.findFirst({ where: { id, deletedAt: null }, select: { id: true, memoryId: true, loc: true } });
+          } catch (e) {
+            if (!(e instanceof NodeNotFoundError)) throw e;
+          }
+          if (!target) return missing();
+          if (await canReadMemory(db, auth, target.memoryId, EXPLICIT_REF)) {
+            return serveNodeReadProjection(target, { rawUrn, contentScope, raw, fragment });
+          }
+          const targetBranch = await mcpBranchPrefixesFor(db, auth, target.memoryId);
+          if (!targetBranch || !branchAdmitsLoc(targetBranch, target.loc)) return missing();
+          return serveNodeReadProjection(target, { rawUrn, contentScope, raw, fragment, branch: targetBranch });
+        }
+        return serveNodeReadProjection(hit, { rawUrn, contentScope, raw, fragment, matchedLiteral: literal, branch });
+      }
 
       // The projection's include, named so the two candidate lookups below
       // cannot drift apart.
@@ -5614,14 +5749,36 @@ export function createMcpServerInstance(
       const unavailable: string[] = [];
       let prefixInheritance: Awaited<ReturnType<typeof effectiveScope>> | null = null;
       let prefixReadMemoryId: string | undefined;
+      // #5412 section 5: the memories this caller reads only under a branch, judged once for the call, and the nodes admitted
+      // through one (they render without anything from outside the node, and are judged by branch again at render).
+      const branches = await mcpNodeBranchScopes(db, auth);
+      const branchNodeIds = new Set<string>();
+      const admitsByBranch = (n: { memoryId: string; loc: string }) => branchAdmitsLoc(branches.get(n.memoryId), n.loc);
 
       if (hasPrefix) {
         // ── Prefix subtree (one memory, gated once) ──────────────────────────
         const mem = await resolveMemoryByUrn(memoryUrn!);
-        if (!mem || !(await canReadMemory(db, auth, mem.id, EXPLICIT_REF))) {
+        const memBranch = mem ? branches.get(mem.id) : undefined;
+        if (mem && memBranch) {
+          // #5412: a branch-only memory's subtree is the prefix intersected with the branch, in the statement; no inheritance.
+          const rows = await db.node.findMany({
+            where: { AND: [{ memoryId: mem.id, loc: { startsWith: locPrefix! }, deletedAt: null }, ...branchNodeWhereArms(new Map([[mem.id, memBranch]]))] },
+            orderBy: { loc: 'asc' },
+            take: BATCH_READ_MAX_NODES + 1,
+            include: readProjectionInclude,
+            omit: { content: true },
+          });
+          if (rows.length > BATCH_READ_MAX_NODES) {
+            return textResult(
+              `hadron_get_nodes: prefix "${locPrefix}" matches more than the ${BATCH_READ_MAX_NODES}-node cap. Narrow the prefix (or page by sub-prefix); the batch read does not silently truncate.`,
+            );
+          }
+          for (const r of rows) branchNodeIds.add(r.id);
+          ordered.push(...(rows as unknown as Array<ReadProjectionNode & { id: string }>));
+        } else if (!mem || !(await canReadMemory(db, auth, mem.id, EXPLICIT_REF))) {
           // Don't leak existence — mirror the single read's phrasing.
           return refusalResult('Memory not found.');
-        }
+        } else {
         prefixReadMemoryId = mem.id;
         // Count cap (cor:api:040:02): take MAX+1 to detect overflow, then fail
         // loud rather than silently returning a truncated subtree.
@@ -5648,6 +5805,7 @@ export function createMcpServerInstance(
           );
         }
         ordered.push(...(rows as unknown as Array<ReadProjectionNode & { id: string }>));
+        }
       } else {
         // ── Explicit set (mixed-memory; per-node gate) ───────────────────────
         // Count cap up front — the caller knows the count, so fail loud before
@@ -5751,7 +5909,8 @@ export function createMcpServerInstance(
             if (error instanceof AmbiguousLegacyUrnError) return null;
             throw error;
           });
-          if (!mem || !(await canReadMemory(db, auth, mem.id, EXPLICIT_REF))) {
+          const viaBranch = !!mem && branches.has(mem.id);
+          if (!mem || (!viaBranch && !(await canReadMemory(db, auth, mem.id, EXPLICIT_REF)))) {
             movedFallbacks.push(...group);
             continue;
           }
@@ -5770,6 +5929,8 @@ export function createMcpServerInstance(
             include: projectionInclude, omit: { content: true },
           });
           const rowByLoc = new Map(rows.map((r) => [r.loc, r]));
+          // #5412: a branch-only memory's rows outside the branch are not there for this caller.
+          if (viaBranch) for (const [loc, row] of rowByLoc) if (!admitsByBranch(row)) rowByLoc.delete(loc);
           for (const r of group) {
             const literal = r.literalLoc ? rowByLoc.get(r.literalLoc) : undefined;
             const row = literal ?? rowByLoc.get(r.loc);
@@ -5779,6 +5940,7 @@ export function createMcpServerInstance(
             }
             // A literal match resolved nothing away, so it carries no notice.
             if (literal) fragmentByRef.delete(r.raw);
+            if (viaBranch) branchNodeIds.add(row.id);
             nodeByRef.set(r.raw, row as unknown as ReadProjectionNode & { id: string });
           }
         }
@@ -5822,14 +5984,16 @@ export function createMcpServerInstance(
         const movedProbes = movedIds.length
           ? await db.node.findMany({
               where: { id: { in: movedIds }, deletedAt: null, memory: { deletedAt: null } },
-              select: { id: true, memoryId: true },
+              select: { id: true, memoryId: true, loc: true },
             })
           : [];
         const readableMemory = new Map<string, boolean>();
         await Promise.all([...new Set(movedProbes.map((n) => n.memoryId))].map(async (memoryId) => {
           readableMemory.set(memoryId, await canReadMemory(db, auth, memoryId, EXPLICIT_REF));
         }));
-        const allowedProbes = movedProbes.filter((n) => readableMemory.get(n.memoryId));
+        // #5412: a moved node whose current memory is branch-only counts when its current loc is inside the branch.
+        for (const n of movedProbes) if (!readableMemory.get(n.memoryId) && admitsByBranch(n)) branchNodeIds.add(n.id);
+        const allowedProbes = movedProbes.filter((n) => readableMemory.get(n.memoryId) || branchNodeIds.has(n.id));
         const movedRows = allowedProbes.length
           ? await db.node.findMany({
               where: { OR: allowedProbes.map((n) => ({ id: n.id, memoryId: n.memoryId })), deletedAt: null },
@@ -5849,6 +6013,7 @@ export function createMcpServerInstance(
             continue;
           }
           if (!childReadable.has(r.memoryUrn)) {
+            // A branch-only memory never reads through to a base (canReadMemory is false for it).
             const mem = await resolveMemoryByUrn(r.memoryUrn).catch(() => null);
             childReadable.set(r.memoryUrn, mem && (await canReadMemory(db, auth, mem.id, EXPLICIT_REF)) ? mem.id : null);
           }
@@ -5880,13 +6045,15 @@ export function createMcpServerInstance(
         if (pkRefs.length > 0) {
           const probes = await db.node.findMany({
             where: { id: { in: pkRefs }, deletedAt: null },
-            select: { id: true, memoryId: true },
+            select: { id: true, memoryId: true, loc: true },
           });
           const readable = new Map<string, boolean>();
           for (const memId of new Set(probes.map((p) => p.memoryId))) {
-            readable.set(memId, await canReadMemory(db, auth, memId, EXPLICIT_REF));
+            readable.set(memId, !branches.has(memId) && await canReadMemory(db, auth, memId, EXPLICIT_REF));
           }
-          const allowedIds = probes.filter((p) => readable.get(p.memoryId)).map((p) => p.id);
+          // #5412: a PK in a branch-only memory counts when its loc is inside the branch.
+          for (const p of probes) if (branches.has(p.memoryId) && admitsByBranch(p)) branchNodeIds.add(p.id);
+          const allowedIds = probes.filter((p) => readable.get(p.memoryId) || branchNodeIds.has(p.id)).map((p) => p.id);
           const rowById = new Map(
             (allowedIds.length > 0
               ? await db.node.findMany({
@@ -5942,12 +6109,14 @@ export function createMcpServerInstance(
       for (const selected of ordered) {
         // #1885 — recheck the child through which the inherited row was admitted.
         const inheritedFrom = (selected as { inheritedFrom?: InheritedFrom }).inheritedFrom;
-        const n = await loadCurrentReadProjection(selected.id, selected.memoryId, auth, inheritedFrom?.via ?? prefixReadMemoryId ?? selected.memoryId, 'metadata');
+        const byBranch = branchNodeIds.has(selected.id);
+        const n = await loadCurrentReadProjection(selected.id, selected.memoryId, auth, inheritedFrom?.via ?? prefixReadMemoryId ?? selected.memoryId, 'metadata', byBranch);
         if (
           !n ||
           n.memoryId !== selected.memoryId ||
           n.loc !== selected.loc ||
-          (!inheritedFrom && !(await canReadMemory(db, auth, n.memoryId, EXPLICIT_REF)))
+          (byBranch && !admitsByBranch(n)) ||
+          (!byBranch && !inheritedFrom && !(await canReadMemory(db, auth, n.memoryId, EXPLICIT_REF)))
         ) {
           unavailable.push(echoByNodeId.get(selected.id) ?? selected.id);
           continue;
@@ -5971,27 +6140,29 @@ export function createMcpServerInstance(
       // serialized inside this loop. Prefetch only after reconciliation, so
       // each report is judged against the revision the batch will actually
       // render, and gate each distinct task memory before exposing its URN.
-      const reports = await batchValidationReports(visible);
+      // #5412: a branch-only node takes none of the batch's records (see renderBranchOnlyProjection).
+      const recordable = visible.filter((n) => !branchNodeIds.has(n.id));
+      const reports = await batchValidationReports(recordable);
       const memoryUrnOf = memoizedMemoryUrnLookup();
       // #1632: signatures for the batch in one load; their signers join the
       // one human-name lookup. #1885: never for an inherited node, whose line
       // is blank, so the base's signers are not even looked up.
       const signatures = signingSurfacePolicy().signing
-        ? await loadSignatureStatuses(db, visible
+        ? await loadSignatureStatuses(db, recordable
           .filter((n) => !(n as { inheritedFrom?: InheritedFrom }).inheritedFrom)
           .map((n) => n.id))
         : new Map<string, NodeSignatureStatusView>();
       const signerIds = [...signatures.values()].flatMap((st) => st.signatures.map((sig) => sig.signerId));
       const [taskRefs, humanNames, feedback, actionUrns] = await Promise.all([
-        batchReadableTaskRefs(visible, reports, auth, memoryUrnOf),
-        batchHumanNames(visible, signerIds),
-        openThreadCounts(db, visible.map((n) => n.id)),
-        batchActionUrns(visible),
+        batchReadableTaskRefs(recordable, reports, auth, memoryUrnOf),
+        batchHumanNames(recordable, signerIds),
+        openThreadCounts(db, recordable.map((n) => n.id)),
+        batchActionUrns(recordable),
       ]);
       const batchProvenance = { reports, taskRefs, humanNames, feedback, signatures, actionUrns };
       const batchReadCtx = scopeCtx(); // one memo for the whole call (#2041)
       const validationTaskSets = await validationTaskSetsForNodes(validationReadCtx(),
-        visible.filter((n) => !(n as { inheritedFrom?: InheritedFrom }).inheritedFrom).map((n) => n.id));
+        recordable.filter((n) => !(n as { inheritedFrom?: InheritedFrom }).inheritedFrom).map((n) => n.id));
       for (const metadata of visible) {
         if (truncated) {
           omitted.push(await nodeUrn(metadata.loc, metadata.memoryId, memoryUrnOf));
@@ -6000,9 +6171,11 @@ export function createMcpServerInstance(
         const inheritedFrom = (metadata as { inheritedFrom?: InheritedFrom }).inheritedFrom;
         const via = inheritedFrom?.via ?? prefixReadMemoryId ?? metadata.memoryId;
         const mode = scope === 'abstract' ? (raw ? 'abstract-raw' : 'abstract-expanded') : 'body';
-        const n = await loadCurrentReadProjection(metadata.id, metadata.memoryId, auth, via, mode);
+        const byBranch = branchNodeIds.has(metadata.id);
+        const n = await loadCurrentReadProjection(metadata.id, metadata.memoryId, auth, via, mode, byBranch);
         if (!n || n.memoryId !== metadata.memoryId || n.loc !== metadata.loc
-          || (!inheritedFrom && !(await canReadMemory(db, auth, n.memoryId, EXPLICIT_REF)))
+          || (byBranch && !admitsByBranch(n))
+          || (!byBranch && !inheritedFrom && !(await canReadMemory(db, auth, n.memoryId, EXPLICIT_REF)))
           || (inheritedFrom && !(inheritedFrom.via
             ? await stillInherited(db, inheritedFrom, n)
             : prefixInheritance !== null && (await retainEffective(db, [n], prefixInheritance)).length === 1))) {
@@ -6016,7 +6189,7 @@ export function createMcpServerInstance(
         const provenance = n.revSeq === metadata.revSeq ? batchProvenance : undefined;
         const lockState = mcpDecryptOrMark(n); // spec 041 — same posture as hadron_get_node
         let served = n;
-        if (lockState !== 'locked' && !raw) {
+        if (lockState !== 'locked' && !raw && !byBranch) {
           try {
             served = { ...n, content: await resolveNodeContent(batchReadCtx, n, { raw }) };
           } catch (e) {
@@ -6032,6 +6205,7 @@ export function createMcpServerInstance(
           auth,
           batch: provenance,
           memoryUrnOf,
+          branchOnly: byBranch,
           // Gated on this copy, as the single read is: the map is keyed by node id, and an inherited
           // copy carries the base node's id (BLIND 6704825426).
           validationTasks: inheritedFrom ? undefined : validationTaskSets.get(n.id),
@@ -6241,12 +6415,14 @@ export function createMcpServerInstance(
 
       const memoryIds = await getAccessibleMemoryIds(db, auth);
       const maxDepth = depth ?? 1;
+      // #5412 section 5: a memory named here that the caller reads only under a branch lists that branch alone.
+      const branches = await mcpNodeBranchScopes(db, auth);
 
       // Resolve the parent prefix
       let prefix: string;
       let memoryId: string | undefined;
       if (trimmedParentRel) {
-        const parent = await resolveParentForRead(trimmedParentRel, memoryUrn, memoryIds, auth);
+        const parent = await resolveParentForRead(trimmedParentRel, memoryUrn, memoryIds, auth, branches);
         if (!parent.ok) return refusalResult(parent.message);
         prefix = parent.loc;
         memoryId = parent.memoryId;
@@ -6270,7 +6446,7 @@ export function createMcpServerInstance(
           }
           // #188 (Gemini): canReadMemory gate — same shape as the
           // hadron_find_nodes memoryUrn branch.
-          if (!(await canReadMemory(db, auth, mem.id, EXPLICIT_REF))) {
+          if (!branches.has(mem.id) && !(await canReadMemory(db, auth, mem.id, EXPLICIT_REF))) {
             return textResult(
               `Memory not found or invalid. Use hadron_list_memories to see what is available.`,
             );
@@ -6278,6 +6454,7 @@ export function createMcpServerInstance(
           memoryId = mem.id;
         }
       }
+      const branchPrefixes = memoryId ? branches.get(memoryId) : undefined;
 
       // #180 Bug 2: tombstoned nodes are not part of the live tree, so
       // they shouldn't show up in browse output. (Their absence also
@@ -6312,7 +6489,8 @@ export function createMcpServerInstance(
       // memory: an Agent's system memory gains its bases' inherited nodes,
       // without their overridden nodes or boot prompts. They are listed in the
       // child's tree, under their own URNs, marked (realMemoryId below).
-      const inheritance = memoryId ? await effectiveScope(db, [memoryId]) : null;
+      if (branchPrefixes) where.AND = branchNodeWhereArms(new Map([[memoryId!, branchPrefixes]]));
+      const inheritance = memoryId && !branchPrefixes ? await effectiveScope(db, [memoryId]) : null;
       if (inheritance && inheritance.memoryIds.length > 1) {
         where.memoryId = { in: inheritance.memoryIds };
         if (inheritance.excludeNodeIds.length > 0) where.id = { notIn: inheritance.excludeNodeIds };
@@ -6425,6 +6603,8 @@ export function createMcpServerInstance(
           const pd = depthRelative(cur);
           if (pd <= 0) break;
           if (!isWithinScope(cur)) break;
+          // #5412: never above a branch root (the caller cannot see whether such an ancestor exists).
+          if (branchPrefixes && !branchAdmitsLoc(branchPrefixes, cur)) break;
           if (pd > maxDepth) continue; // ancestor out of window; keep walking up
           const pk = dedupKey(n.memoryId, cur);
           if (visibleByKey.has(pk)) break;
@@ -7132,7 +7312,11 @@ export function createMcpServerInstance(
           // #5015 (cor:acl:150:04) — every write that reaches here adds a live node (a live loc refused above): an insert,
           // or a tombstone revived. The memory row is held FOR SHARE (assertMemoryEncryptionStateForWrite), so the owner
           // read is the one at commit; the owner-limit key is this write's last lock (gate ruling 5).
-          await requireNodeHeadroom(tx, { memoryId, caller: ownerLimitCaller(auth) });
+          // #5390 — parity with writeNodeCore: a conversation, stage or prompt node also gets its missing container parents,
+          // under the ancestor keys held above, counted with it (cor:acl:150:04).
+          const containers = await missingChatbotContainers(tx, memoryId, [loc]);
+          await requireNodeHeadroom(tx, { memoryId, amount: 1n + BigInt(containers.length), caller: ownerLimitCaller(auth) });
+          await createChatbotContainers(tx, memoryId, containers, auth.clientId ?? null);
           const written = await tx.node.upsert({
             ...upsertArgs,
             create: { ...upsertArgs.create, ...(authoredStamp ?? {}), ...(nestedSeq != null ? { seq: nestedSeq } : {}) },
@@ -9422,6 +9606,9 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
   }
 
   function clientSupportsElicitation(): boolean {
+    // #2605: a per-request instance has no stream back to the client, so a picker would hang or be dropped. Report no
+    // support: every caller already falls back to the list relay, which is the typed answer (cor:api:060:03).
+    if (sessionless) return false;
     try {
       return !!server.server.getClientCapabilities()?.elicitation;
     } catch {
@@ -9436,6 +9623,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
     options: Array<{ const: string; title: string }>,
     message: string,
   ): Promise<string | null> {
+    if (sessionless) throw new Error('Elicitation is not available under sessionless serving.');
     const result = await server.server.elicitInput({
       mode: 'form',
       message,
@@ -9754,14 +9942,16 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
    * one and replies with its id. Delegates to GraphQL `appRun(ref:)`
    * (findings:node-write-surface-invariants: MCP tools delegate, never
    * re-implement), so the gate is exactly that resolver's: a platform admin, a
-   * READER in the run's organization, the run's own App key, or a user with a
+   * READER in the run's organization, whoever manages the App a person owns
+   * (#5077: its owner or an owner-role member, never a platform admin, for a
+   * run with no organization), the run's own App key, or a user with a
    * live App relationship for a run on their behalf or a MANUAL run they
    * started (`mayReadAppRunWithoutOrgRole`). A denial reads as not found, the
    * same answer as a missing run, so the tool is no existence oracle.
    */
   server.tool(
     'hadron_get_run',
-    "Read an app run you started (or may read): its status, where it is or stopped (curNodeUrn), why it failed (failure), what it extracted (data, the run envelope) and the path it walked (hops: one entry per completed hop, with the edge it took). Pass the run id or hrn:apprun URN that hadron_run_task printed. Gated like appRun: you may read a run if you are a READER in its organization; if it runs on your behalf or you started it manually, while you keep a live relationship with its App (App member or active subscriber); or if you hold that App's own key. A run you cannot read answers 'not found', the same as one that does not exist. Read-only.",
+    "Read an app run you started (or may read): its status, where it is or stopped (curNodeUrn), why it failed (failure), what it extracted (data, the run envelope) and the path it walked (hops: one entry per completed hop, with the edge it took). Pass the run id or hrn:apprun URN that hadron_run_task printed. Gated like appRun: you may read a run if you are a READER in its organization, or you manage the App a person owns (its owner or an owner-role member); if it runs on your behalf or you started it manually, while you keep a live relationship with its App (App member or active subscriber); or if you hold that App's own key. A run you cannot read answers 'not found', the same as one that does not exist. Read-only.",
     SHAPE_HADRON_GET_RUN,
     async ({ ref }) => {
       if (!auth.userId && !auth.appId) return refusalResult('Not authenticated.');
@@ -9769,7 +9959,11 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
       if (!runRef) return textResult('Pass the run id or hrn:apprun URN that hadron_run_task printed.');
       let run: Record<string, unknown> | null;
       try {
-        run = (await resolvers.Query.appRun({}, { ref: runRef }, chatCtx())) as Record<string, unknown> | null;
+        // #5077 (F3a-2): the read gate refuses an impersonated session and a refused session binding (isRefusedPrincipal) a
+        // person's run, so it must see both, as GraphQL does (Rook, SEC10 on #5441).
+        run = (await resolvers.Query.appRun({}, { ref: runRef }, {
+          ...chatCtx(), ...mcpRequestSessionContext(auth), impersonation: auth.impersonation ?? undefined,
+        })) as Record<string, unknown> | null;
       } catch (e) {
         // A denied read is indistinguishable from a missing run (no oracle).
         if (/^(Forbidden|Unauthenticated)/.test((e as Error)?.message ?? '')) run = null;
@@ -9822,9 +10016,12 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
             userId: auth.userId ?? undefined,
             apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId, // #1868: the shared authorized tx re-checks the presented key
             appId: auth.appId ?? undefined,
-            sessionId: auth.sessionId ?? undefined,
             roles: auth.roles as Context['roles'],
             organizationId: auth.organizationId ?? undefined,
+            // #5077 (F3a-2): the door refuses an impersonated session and a refused session binding (isRefusedPrincipal) on
+            // a person's App, so it must see both, as GraphQL does (Rook, SEC10 on #5441).
+            ...mcpRequestSessionContext(auth),
+            impersonation: auth.impersonation ?? undefined,
           };
           try {
             const runId = await resolvers.Mutation.runTask(
@@ -12918,6 +13115,18 @@ function respondMcpAuthenticationRequired(req: Request, res: Response): void {
 }
 
 /**
+ * #5097 (hrn:node:hadronmemory.com:specs:cor:api:010:01, Decided: "Refuse"): a principal whose only platform role is
+ * BILLING does the two ledger writes on GraphQL and nothing else, so `/mcp` refuses it with the ordinary 403 on every
+ * path that resolves a credential: a new connection, each request on an open one, and sessionless serving. Answers
+ * and returns true when it refused.
+ */
+function refuseBillingOnlyMcp(auth: AuthContext, res: Response): boolean {
+  if (!isBillingOnlyPrincipal(auth)) return false;
+  res.status(403).json({ error: 'Forbidden', code: 'FORBIDDEN' });
+  return true;
+}
+
+/**
  * A session ID routes to a transport; it never authenticates its bearer. The
  * bearer must still be live, MCP-scoped, and bound to this transport's principal.
  * Recheck the exact transport after credential resolution, which may await DB.
@@ -12963,6 +13172,10 @@ export async function authenticateBoundMcpSession(
     respondMcpSessionNotFound(res);
     return null;
   }
+  // #5097: judged on the PRESENTED credential's current roles, so a connection opened before its user became
+  // billing-only is refused on its next request. After the principal check, so a billing-only key learns nothing
+  // about another principal's live session id (it gets the same 404 as an unknown one).
+  if (refuseBillingOnlyMcp(presented, res)) return null;
   try {
     await bindPresentedSession(req, db, presented);
   } catch (error) {
@@ -13121,6 +13334,108 @@ async function handleUnknownOrNewMcpSession(req: Request, res: Response, session
   }
 }
 
+/**
+ * #2605: what a request needs settled about its principal before a server instance is built for it: the App the
+ * credential resolves to, the key its selections are stored under, and its re-authorized stored selections applied to
+ * `auth`. ONE function for both serving modes (a connection being opened, and a sessionless request), so the
+ * precedence below cannot drift between them. Mutates `auth` in place.
+ *
+ * `opened` is the connection being opened, or null for a sessionless request. Its two log lines record an event that
+ * happens once per connection; per request they would repeat on every call and say nothing.
+ */
+async function prepareMcpPrincipal(
+  req: Request,
+  auth: AuthContext,
+  opened: { isReconnect: boolean } | null,
+): Promise<{ cachedAppResolution: AppResolution | null; clientKey: string | null; restored: RestoredMcpSelection }> {
+  // Spec 025 / 026 — App-identification resolution at the MCP boundary for
+  // user-credential callers (userId set, appId not set; JWT or
+  // hdr_user_<…> Bearer). App-key callers already have appId populated by
+  // the middleware and skip this block.
+  //
+  // **Spec-026 change** (relative to spec-025):
+  // - The legacy `multiple_apps_resolved` HTTP 409 NO LONGER fires here at
+  //   session-init time. Spec 026 requires multi-App sessions to OPEN so
+  //   the user can call `hadron_list_apps` + `hadron_set_active_app` to pick an App.
+  // - For multi-App users, `auth.appId` is left unset at session-init and
+  //   the resolution is cached for per-tool-call dispatch.
+  // - Single-App users continue to get `auth.appId` populated here (regime
+  //   `a` unchanged from spec 025).
+  // - The legacy 409 text survives as the FR-016 fall-through tool-error
+  //   envelope: an App-scoped tool call from a multi-App user who has NOT
+  //   touched the new selection surface gets that text in a tool error
+  //   instead of an HTTP 409.
+  //
+  // **`auth` is mutated in place** on the resolved path. Today this is
+  // safe — `auth` is local to handleMcpRequest and the closure inside
+  // `createMcpServerInstance` reads the post-mutation state.
+  let cachedAppResolution: AppResolution | null = null;
+  /** #1012 — did `auth.appId` come from the single-App default rather than a credential? */
+  let appIdFromSingleAppDefault = false;
+  if (auth.userId && !auth.appId) {
+    cachedAppResolution = await resolveAppForRequest(auth.userId, db);
+    if (cachedAppResolution.kind === 'resolved') {
+      auth.appId = cachedAppResolution.appId;
+      auth.organizationId = cachedAppResolution.organizationId ?? undefined;
+      // #1012 (PR #1013 review, Codex P1): remember that this came from the
+      // regime-a DEFAULT, not from a credential — a stored explicit selection
+      // is allowed to override it below, but must never re-point an App key.
+      appIdFromSingleAppDefault = true;
+    }
+    if (cachedAppResolution.kind === 'multi-app' && opened) {
+      mcpLog('warn', 'multi_app_session_opened_without_selection', {
+        userId: auth.userId,
+      });
+    }
+    // 'no-app': continue without setting appId; downstream tool calls
+    // fail with their existing errors (zero-App fall-through unchanged
+    // from spec 025).
+  }
+
+  // #1012: the client's stable instance id, if it opted in. Read here — at
+  // session construction — because that is the one moment a restore is useful:
+  // the selections must be in place before the first tool call, not after one
+  // has already been refused.
+  const clientKey = selectionClientKey(req.headers[CLIENT_KEY_HEADER], auth);
+
+  // Restore this client's durable selections, re-authorized (see
+  // loadMcpSessionState — a stored selection is a cache of a choice, never a
+  // grant). Applied to `auth` before the server instance closes over it, so
+  // every downstream `if (!auth.appId)` sees the restored value with no
+  // per-tool plumbing — the same shape requireAppScope already relies on.
+  const restored = await loadMcpSessionState(db, auth, clientKey);
+  // Precedence, strongest first (PR #1013 review, Codex P1):
+  //
+  //   1. an App-KEY credential — App identity IS the credential and a stored
+  //      selection must never re-point it (`appIdFromSingleAppDefault` is false
+  //      there, and `loadMcpSessionState` returns nothing for a userId-less
+  //      principal anyway);
+  //   2. this client's EXPLICIT stored selection, re-authorized above;
+  //   3. the regime-a single-App default.
+  //
+  // 2 outranking 3 is the fix: a user who explicitly chose App A can later drop
+  // to exactly one AppMember row (say App B) while remaining a valid
+  // participant in A by org CONTRIBUTOR or ownership. `resolveAppForRequest`
+  // then resolves B as "their only App", and taking that over the choice they
+  // actually made would silently retarget the next App-scoped write. A stated
+  // preference outranks an inferred default whenever it still authorizes.
+  if (restored.appId && (!auth.appId || appIdFromSingleAppDefault)) {
+    const overrodeDefault = auth.appId !== undefined && auth.appId !== restored.appId;
+    auth.appId = restored.appId;
+    auth.organizationId = restored.organizationId ?? undefined;
+    if (opened) {
+      mcpLog('info', 'mcp_session_state_restored', {
+        userId: auth.userId,
+        appId: restored.appId,
+        restoredMemory: Boolean(restored.memoryUrn),
+        overrodeSingleAppDefault: overrodeDefault,
+        reconnect: opened.isReconnect,
+      });
+    }
+  }
+  return { cachedAppResolution, clientKey, restored };
+}
+
 async function openOrRejectMcpSession(
   req: Request,
   res: Response,
@@ -13188,6 +13503,8 @@ async function openOrRejectMcpSession(
     res.status(403).json({ error: oauthSurfaceRefusalMessage(surfaceRefusal, 'This OAuth credential does not grant MCP access'), code: 'FORBIDDEN', ...surfaceRefusal });
     return;
   }
+  // #5097: a billing-only principal does the ledger writes on GraphQL and opens no MCP connection.
+  if (refuseBillingOnlyMcp(auth, res)) return;
   if (!auth.appId && !auth.userId && !auth.clientId) {
     // Advertise the protected-resource metadata URL per RFC 9728 §5.1 so
     // MCP-spec-compliant clients (Claude Desktop, MCP Inspector) can
@@ -13217,58 +13534,6 @@ async function openOrRejectMcpSession(
   }
   held.reservation = reservation;
 
-  // Spec 025 / 026 — App-identification resolution at the MCP boundary for
-  // user-credential callers (userId set, appId not set; JWT or
-  // hdr_user_<…> Bearer). App-key callers already have appId populated by
-  // the middleware and skip this block.
-  //
-  // **Spec-026 change** (relative to spec-025):
-  // - The legacy `multiple_apps_resolved` HTTP 409 NO LONGER fires here at
-  //   session-init time. Spec 026 requires multi-App sessions to OPEN so
-  //   the user can call `hadron_list_apps` + `hadron_set_active_app` to pick an App.
-  // - For multi-App users, `auth.appId` is left unset at session-init and
-  //   the resolution is cached for per-tool-call dispatch.
-  // - Single-App users continue to get `auth.appId` populated here (regime
-  //   `a` unchanged from spec 025).
-  // - The legacy 409 text survives as the FR-016 fall-through tool-error
-  //   envelope: an App-scoped tool call from a multi-App user who has NOT
-  //   touched the new selection surface gets that text in a tool error
-  //   instead of an HTTP 409.
-  //
-  // **`auth` is mutated in place** on the resolved path. Today this is
-  // safe — `auth` is local to handleMcpRequest and the closure inside
-  // `createMcpServerInstance` reads the post-mutation state.
-  let cachedAppResolution: AppResolution | null = null;
-  /** #1012 — did `auth.appId` come from the single-App default rather than a credential? */
-  let appIdFromSingleAppDefault = false;
-  if (auth.userId && !auth.appId) {
-    cachedAppResolution = await resolveAppForRequest(auth.userId, db);
-    if (cachedAppResolution.kind === 'resolved') {
-      auth.appId = cachedAppResolution.appId;
-      auth.organizationId = cachedAppResolution.organizationId ?? undefined;
-      // #1012 (PR #1013 review, Codex P1): remember that this came from the
-      // regime-a DEFAULT, not from a credential — a stored explicit selection
-      // is allowed to override it below, but must never re-point an App key.
-      appIdFromSingleAppDefault = true;
-    }
-    if (cachedAppResolution.kind === 'multi-app') {
-      mcpLog('warn', 'multi_app_session_opened_without_selection', {
-        userId: auth.userId,
-      });
-    }
-    // 'no-app': continue without setting appId; downstream tool calls
-    // fail with their existing errors (zero-App fall-through unchanged
-    // from spec 025).
-  }
-
-  // Session not found or no session — create a new one.
-  // This handles both first-time connections and reconnections after server restart.
-  const transport = new StreamableHTTPServerTransport({
-    sessionIdGenerator: sessionId
-      ? () => sessionId  // Reuse the client's session ID so it doesn't need to re-init
-      : () => randomUUID(),
-  });
-
   // #1009: is this session replacing one the client had already been using?
   // Two shapes — a re-initialize still carrying the stale id (certain), or a
   // headerless re-initialize shortly after this process 404'd someone's session
@@ -13277,45 +13542,15 @@ async function openOrRejectMcpSession(
   // client that will not mention it, so the tools need to be able to say so.
   const isReconnect = isLikelyReconnect(sessionId);
 
-  // #1012: the client's stable instance id, if it opted in. Read here — at
-  // session construction — because that is the one moment a restore is useful:
-  // the selections must be in place before the first tool call, not after one
-  // has already been refused.
-  const clientKey = normalizeClientKey(req.headers[CLIENT_KEY_HEADER]);
+  const { cachedAppResolution, clientKey, restored } = await prepareMcpPrincipal(req, auth, { isReconnect });
 
-  // Restore this client's durable selections, re-authorized (see
-  // loadMcpSessionState — a stored selection is a cache of a choice, never a
-  // grant). Applied to `auth` before the server instance closes over it, so
-  // every downstream `if (!auth.appId)` sees the restored value with no
-  // per-tool plumbing — the same shape requireAppScope already relies on.
-  const restored = await loadMcpSessionState(db, auth, clientKey);
-  // Precedence, strongest first (PR #1013 review, Codex P1):
-  //
-  //   1. an App-KEY credential — App identity IS the credential and a stored
-  //      selection must never re-point it (`appIdFromSingleAppDefault` is false
-  //      there, and `loadMcpSessionState` returns nothing for a userId-less
-  //      principal anyway);
-  //   2. this client's EXPLICIT stored selection, re-authorized above;
-  //   3. the regime-a single-App default.
-  //
-  // 2 outranking 3 is the fix: a user who explicitly chose App A can later drop
-  // to exactly one AppMember row (say App B) while remaining a valid
-  // participant in A by org CONTRIBUTOR or ownership. `resolveAppForRequest`
-  // then resolves B as "their only App", and taking that over the choice they
-  // actually made would silently retarget the next App-scoped write. A stated
-  // preference outranks an inferred default whenever it still authorizes.
-  if (restored.appId && (!auth.appId || appIdFromSingleAppDefault)) {
-    const overrodeDefault = auth.appId !== undefined && auth.appId !== restored.appId;
-    auth.appId = restored.appId;
-    auth.organizationId = restored.organizationId ?? undefined;
-    mcpLog('info', 'mcp_session_state_restored', {
-      userId: auth.userId,
-      appId: restored.appId,
-      restoredMemory: Boolean(restored.memoryUrn),
-      overrodeSingleAppDefault: overrodeDefault,
-      reconnect: isReconnect,
-    });
-  }
+  // Session not found or no session — create a new one.
+  // This handles both first-time connections and reconnections after server restart.
+  const transport = new StreamableHTTPServerTransport({
+    sessionIdGenerator: sessionId
+      ? () => sessionId  // Reuse the client's session ID so it doesn't need to re-init
+      : () => randomUUID(),
+  });
 
   const mcpServer = createMcpServerInstance(
     auth,
@@ -13353,6 +13588,191 @@ async function openOrRejectMcpSession(
     }
   } else {
     reservation.convert();
+  }
+}
+
+// ── #2605: sessionless serving, behind MCP_SERVING_MODE (off by default) ─────────────────────────────────────────────
+//
+// The ruled end state of /mcp (Holger, 2026-11-20): the server keeps nothing about a connection, so any request can be
+// served by any process. This path exists beside the sessionful one so it can merge without serving anyone and be
+// tested first (ruling 8); the setting and the sessionful code are removed together once it has replaced them.
+//
+// One server instance is built per request by the SDK's per-request handler, which serves both protocol eras on one
+// endpoint: a 2025-era client's `initialize` gets no `Mcp-Session-Id` and its later requests are served without one,
+// and a 2026-07-28 client is served natively. GET and DELETE answer 405: there is no stream to open and no session to
+// end.
+//
+// What a request gets instead of connection state:
+//   - its credential, resolved on every request (so a revoked credential or a changed role takes effect at once);
+//   - the `X-Hadron-Session` header is REFUSED (400, `SESSION_HEADER_UNSUPPORTED`), not bound and not dropped: it narrows a
+//     pure App key, so dropping it would widen the key; honouring it is plan H1/H2;
+//   - its stored selections (`prepareMcpPrincipal`, keyed by client id header or OAuth client).
+// Nothing is remembered between two requests of one client: a selection made by a caller with no stored-selection key
+// lasts for that one request. A named session supplying the App and memory is the next slice (plan H1/H2).
+//
+// Known limits, and why the mode is off (each must be settled before it is turned on):
+//   - The stored selection is read on EVERY request, so two chats that present one credential (two conversations in
+//     one connector) move each other's App and memory between calls, with no warning. Sessionful serving reads it only
+//     when a connection is opened. Pinned in server.sessionless2605.test.ts; the session handle (H1/H2) fixes it.
+//   - No bound on requests in flight (plan Q6). That includes `subscriptions/listen`, a long-lived SSE response over
+//     POST, which the 405 does not stop and the stopping-drain shutdown close (#3797) does not track. The SDK's own cap
+//     on listen streams (1024) is one pool for every principal, so one caller can fill it for all.
+//   - Encrypted memories cannot be unlocked: `hadron_unlock_memory` and `hadron_lock_memory` hold the key per
+//     connection and answer "No active MCP session." here.
+//   - Turning the mode back off strands connected clients: they send no `Mcp-Session-Id`, and the sessionful path
+//     answers a non-initialize request without one with the SDK's 400 "Server not initialized", which clients treat
+//     as fatal until they restart.
+
+/** The exact value that selects sessionless serving. Anything else, including unset, is today's sessionful serving. */
+export const MCP_SERVING_MODE_SESSIONLESS = 'sessionless';
+
+/** Read per request, so the mode changes with a restart and no redeploy. */
+export function mcpServingMode(): 'sessionful' | 'sessionless' {
+  return process.env.MCP_SERVING_MODE === MCP_SERVING_MODE_SESSIONLESS ? 'sessionless' : 'sessionful';
+}
+
+/** The JSON-RPC messages of a request body (one, or a batch), tolerating any other shape. */
+function jsonRpcMessages(body: unknown): Array<{ method?: unknown; id?: unknown }> {
+  const items = Array.isArray(body) ? body : [body];
+  return items.filter((m): m is { method?: unknown; id?: unknown } => typeof m === 'object' && m !== null);
+}
+
+const MCP_SESSION_HEADER_NAME = 'X-Hadron-Session';
+
+/** True when the request names a worker session in the header, in any spelling bindPresentedSession would act on. */
+function presentedSessionHeader(req: Request): boolean {
+  const header = req.headers['x-hadron-session'];
+  return (Array.isArray(header) ? header[0] : header) ? true : false;
+}
+
+/** What `handleMcpSessionlessRequest` settled about the principal, handed to the per-request factory. */
+interface SessionlessPrincipal {
+  auth: AuthContext;
+  cachedAppResolution: AppResolution | null;
+  clientKey: string | null;
+  restored: RestoredMcpSelection;
+}
+
+/** The key under the SDK's pass-through `authInfo.extra` that carries the {@link SessionlessPrincipal}. */
+const SESSIONLESS_PRINCIPAL_KEY = 'hadronPrincipal';
+
+const sessionlessMcpHandler = createMcpHandler(
+  ({ authInfo }) => {
+    const principal = authInfo?.extra?.[SESSIONLESS_PRINCIPAL_KEY] as SessionlessPrincipal | undefined;
+    // Only handleMcpSessionlessRequest calls this handler, and it always passes one. Building an instance for nobody
+    // would be an unauthenticated tool surface, so refuse instead.
+    if (!principal) throw new Error('sessionless MCP request reached the server factory without a principal');
+    return createMcpServerInstance(principal.auth, () => undefined, principal.cachedAppResolution, {
+      isReconnect: false,
+      sessionless: true,
+      clientKey: principal.clientKey,
+      restoredMemoryUrn: principal.restored.memoryUrn,
+      restoredOrgId: principal.restored.activeOrgId,
+      restoredScopeId: principal.restored.activeScopeId,
+    });
+  },
+  {
+    // Fixed text only: an SDK error can quote request content.
+    onerror: (error) => mcpLog('error', 'mcp_sessionless_handler_error', { name: error.name }),
+  },
+);
+const sessionlessMcpNodeHandler = toNodeHandler(sessionlessMcpHandler, {
+  onerror: (error) => mcpLog('error', 'mcp_sessionless_adapter_error', { name: error.name }),
+});
+
+/** Serve one /mcp request with no session (see the section comment above). */
+export async function handleMcpSessionlessRequest(req: Request, res: Response): Promise<void> {
+  try { await dispatchMcpSessionlessRequest(req, res); }
+  catch (error) { if (!respondSessionSuperseded(res, error)) throw error; }
+}
+
+async function dispatchMcpSessionlessRequest(req: Request, res: Response): Promise<void> {
+  // Before authentication, like the unknown-session 404 of the sessionful path: the answer is the same for everyone
+  // and says nothing about any principal.
+  if (req.method !== 'POST') {
+    res.setHeader('Allow', 'POST');
+    res.status(405).json({ jsonrpc: '2.0', error: { code: -32000, message: 'Method not allowed.' }, id: null });
+    return;
+  }
+
+  // The same refusals, in the same order, as a connection being opened (openOrRejectMcpSession), with one difference:
+  // a database failure answers 503 here (the credential lookup, and below the session binding and the principal's
+  // App and stored selections), where the sessionful open lets the error propagate. That path meets it once per
+  // connection and answers 503 on an open one (authenticateBoundMcpSession); this path meets it on every request, and
+  // Express 4 never answers a rejected async handler.
+  let auth: AuthContext;
+  try {
+    auth = (await resolveCredentialContextWithStatus(req, db)).auth;
+  } catch (error) {
+    mcpLog('error', 'mcp_sessionless_auth_failed', { name: (error as Error)?.name });
+    res.status(503).json({ error: 'Authentication temporarily unavailable' });
+    return;
+  }
+  if (auth.impersonation) {
+    res.status(401).json({ error: 'Impersonation tokens are not accepted on /mcp' });
+    return;
+  }
+  const surfaceRefusal = oauthSurfaceRefusal(auth, 'mcp');
+  if (surfaceRefusal) {
+    res.setHeader('WWW-Authenticate', 'Bearer error="insufficient_scope", scope="mcp"');
+    res.status(403).json({ error: oauthSurfaceRefusalMessage(surfaceRefusal, 'This OAuth credential does not grant MCP access'), code: 'FORBIDDEN', ...surfaceRefusal });
+    return;
+  }
+  // #5097: a billing-only principal does the ledger writes on GraphQL and opens no MCP connection.
+  if (refuseBillingOnlyMcp(auth, res)) return;
+  if (!auth.appId && !auth.userId && !auth.clientId) {
+    respondMcpAuthenticationRequired(req, res);
+    return;
+  }
+
+  let principal: SessionlessPrincipal;
+  try {
+    // The header is REFUSED, never dropped: on a pure App key it narrows the key's reach to the session's scope
+    // (cor:aut:020:02, cor:agt:020:03, cor:acl:010:04), so ignoring it would widen the key, and honouring it is the
+    // H1/H2 slice. Checked before the principal's stored selections are read, so a refused request touches nothing.
+    if (presentedSessionHeader(req)) {
+      res.status(400).json({
+        jsonrpc: '2.0',
+        error: { code: -32600, message: `The ${MCP_SESSION_HEADER_NAME} header is not supported by sessionless MCP serving. Send the request without it.`, data: { code: 'SESSION_HEADER_UNSUPPORTED', header: MCP_SESSION_HEADER_NAME } },
+        id: null,
+      });
+      return;
+    }
+    // `subscriptions/listen` is a long-lived SSE response over POST, which nothing here bounds or drains (plan Q6, T3):
+    // answered with a typed refusal, never a stream that holds the request open or an answer that drops it silently.
+    const listen = jsonRpcMessages(req.body).find((m) => m.method === 'subscriptions/listen');
+    if (listen) {
+      res.status(400).json({
+        jsonrpc: '2.0',
+        error: { code: -32601, message: 'subscriptions/listen is not supported by sessionless MCP serving.', data: { code: 'SUBSCRIPTIONS_LISTEN_UNSUPPORTED' } },
+        id: listen.id ?? null,
+      });
+      return;
+    }
+    // Nothing is bound, so this only publishes the validated user behind the request's writes (#2176).
+    await bindPresentedSession(req, db, auth);
+    // #2123: session-sensitive consumers read THIS request's binding result.
+    auth.requestSession = { sessionId: auth.sessionId, refused: auth.sessionBindingRefused === true };
+    const { cachedAppResolution, clientKey, restored } = await prepareMcpPrincipal(req, auth, null);
+    principal = { auth, cachedAppResolution, clientKey, restored };
+  } catch (error) {
+    // A superseded session keeps its own refusal; anything else here is the database (see above).
+    if (respondSessionSuperseded(res, error)) return;
+    mcpLog('error', 'mcp_sessionless_prepare_failed', { name: (error as Error)?.name });
+    res.status(503).json({ error: 'Authentication temporarily unavailable' });
+    return;
+  }
+  // The SDK forwards `req.auth` to the factory untouched and verifies nothing itself. No credential goes in it.
+  (req as Request & { auth?: unknown }).auth = { token: '', clientId: '', scopes: [], extra: { [SESSIONLESS_PRINCIPAL_KEY]: principal } };
+  // The adapter answers a conversion or handler failure itself (a 500 through its onerror fallback); this catch is for
+  // what is left (a write to a response whose client went away), because Express 4 never answers a rejected async
+  // handler and an unhandled rejection is process-fatal on current Node.
+  try {
+    await sessionlessMcpNodeHandler(req as never, res as never, req.body);
+  } catch (error) {
+    mcpLog('error', 'mcp_sessionless_adapter_threw', { name: (error as Error)?.name });
+    if (!res.headersSent) res.status(500).json({ jsonrpc: '2.0', error: { code: -32603, message: 'Internal error' }, id: null });
+    else res.destroy();
   }
 }
 

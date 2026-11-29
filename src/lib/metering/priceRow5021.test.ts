@@ -8,11 +8,11 @@
 import { Client } from 'pg';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../integrations/db/client.js';
-import { cleanDb } from '../../test/helpers.js';
+import { cleanDb, createPriceRowForTest } from '../../test/helpers.js';
 import { mergeUsers } from '../../test/mergeConsent.js';
 import { testRunAgentId } from '../../test/runAgent.js';
 import { generateId } from '../id.js';
-import { clearPriceCache, getAiModelPrice, recordLlmUsage } from './index.js';
+import { applyMarkupBp, clearPriceCache, getAiModelPrice, MARKUP_DEBIT_COST_BOUND, recordLlmUsage, resetMeteringWarningsForTests } from './index.js';
 
 const IN_RATE = 30_000_000n;
 const OUT_RATE = 150_000_000n;
@@ -30,7 +30,7 @@ let userT: string;
 let admin: string;
 
 async function mkPrice(effectiveAt: Date, extra: { inRate?: bigint; markupBasisPoints?: number | null; createdBy?: string | null; model?: string } = {}) {
-  return db.aiModelPrice.create({
+  return createPriceRowForTest(db, {
     data: {
       id: generateId(),
       provider: 'anthropic',
@@ -83,8 +83,16 @@ describe('#5021 a unit records its price row', () => {
     expect([row.price_row_id, row.cost_micro_cents]).toEqual([null, null]);
   });
 
+  it('pin 1d (#5216 item 3): a zero-token unit records the row in force, at cost 0', async () => {
+    const row = await mkPrice(new Date('2026-01-01T00:00:00Z'));
+    const event = await recordLlmUsage(db, { ...BASE, tokensIn: 0, tokensOut: 0, billableAccount: { organizationId: orgId } });
+    const unit = await unitRow(event!.id);
+    expect(unit.price_row_id).toBe(row.id);
+    expect(BigInt(unit.cost_micro_cents)).toBe(0n);
+  });
+
   it('pin 1c: an openai-compatible unit carries no price row even when a row exists for it', async () => {
-    await db.aiModelPrice.create({ data: { id: generateId(), provider: 'openai-compatible', model: BASE.model, tier: 1, inputMicroCentsPerMTok: IN_RATE, outputMicroCentsPerMTok: OUT_RATE, effectiveAt: new Date('2026-01-01T00:00:00Z') } });
+    await createPriceRowForTest(db, { data: { id: generateId(), provider: 'openai-compatible', model: BASE.model, tier: 1, inputMicroCentsPerMTok: IN_RATE, outputMicroCentsPerMTok: OUT_RATE, effectiveAt: new Date('2026-01-01T00:00:00Z') } });
     const event = await recordLlmUsage(db, { ...BASE, provider: 'openai-compatible', billableAccount: { organizationId: orgId }, keyOwnerType: 'HADRON_SERVER' });
     expect((await unitRow(event!.id)).price_row_id).toBeNull();
   });
@@ -157,6 +165,174 @@ describe('#5021 a unit records its run (gate ruling 9)', () => {
   });
 });
 
+describe('#5216 a unit survives what would drop it', () => {
+  async function runGone() {
+    const app = await db.app.create({ data: { name: 'Gone app', urn: `price.test:${generateId()}`, organizationId: orgId } });
+    const runId = (await db.appRun.create({ data: { id: generateId(), organizationId: orgId, appId: app.id, agentId: await testRunAgentId(db, orgId, app.id), triggerKind: 'MANUAL', entryNodeUrn: 'hrn:node:example.com:synthetic:entry', costMicroCents: 0n } })).id;
+    await pg.query('DELETE FROM app_runs WHERE id = $1', [runId]);
+    return { runId, appId: app.id };
+  }
+
+  it('C1: a unit whose run row was hard-deleted is still recorded, with its cost and tokens and no run', async () => {
+    await mkPrice(new Date('2026-01-01T00:00:00Z'));
+    const { runId } = await runGone();
+    const event = await recordLlmUsage(db, { ...BASE, billableAccount: { organizationId: orgId }, appRunId: runId });
+    expect(event).toBeTruthy();
+    const row = await unitRow(event!.id);
+    expect(row.app_run_id).toBeNull();
+    expect(BigInt(row.cost_micro_cents)).toBe(COST);
+    expect((await db.usageEvent.findUniqueOrThrow({ where: { id: event!.id } })).tokensIn).toBe(1000);
+  });
+
+  it('C2 (guard): a foreign-key violation on another key still drops the unit, with no retry', async () => {
+    await mkPrice(new Date('2026-01-01T00:00:00Z'));
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const event = await recordLlmUsage(db, { ...BASE, billableAccount: { organizationId: orgId }, appId: generateId() });
+    spy.mockRestore();
+    expect(event).toBeNull();
+    expect((await pg.query('SELECT count(*)::int AS n FROM usage_events')).rows[0].n).toBe(0);
+  });
+
+  it('D1: an env markup past the column is not a dropped unit: it records markup 0, debits the cost, and warns once', async () => {
+    vi.stubEnv('BILLING_DEBIT_ENABLED', 'true');
+    vi.stubEnv('CREDIT_MARKUP_PERCENT', '1e10');
+    await mkPrice(new Date('2026-01-01T00:00:00Z'));
+    resetMeteringWarningsForTests(); // #5444 item 3: the once-per-process flag, so this count does not depend on test order
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const event = await recordLlmUsage(db, { ...BASE, billableAccount: { organizationId: orgId }, keyOwnerType: 'HADRON_SERVER' });
+    // #5444 item 3: a second unit under the same bad value adds no second line.
+    const second = await recordLlmUsage(db, { ...BASE, billableAccount: { organizationId: orgId }, keyOwnerType: 'HADRON_SERVER' });
+    expect(second).toBeTruthy();
+    expect(warn.mock.calls.filter((c) => c[0] === 'credit_markup_percent_env_invalid')).toHaveLength(1);
+    expect(JSON.stringify(warn.mock.calls)).not.toContain('1e10');
+    warn.mockRestore();
+    expect(event).toBeTruthy();
+    expect((await unitRow(event!.id)).markup_basis_points).toBe(0);
+    const [debit] = await db.creditLedgerEntry.findMany({ where: { sourceId: event!.id } });
+    expect(debit.amountMicroCents).toBe(-COST);
+  });
+
+  it('D2: 21474836.47 is used as is; 21474836.48 falls back to 0', async () => {
+    vi.stubEnv('BILLING_DEBIT_ENABLED', 'true');
+    await mkPrice(new Date('2026-01-01T00:00:00Z'));
+    vi.stubEnv('CREDIT_MARKUP_PERCENT', '21474836.47');
+    const ok = await recordLlmUsage(db, { ...BASE, billableAccount: { organizationId: orgId }, keyOwnerType: 'HADRON_SERVER' });
+    expect((await unitRow(ok!.id)).markup_basis_points).toBe(2147483647);
+    vi.stubEnv('CREDIT_MARKUP_PERCENT', '21474836.48');
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const bad = await recordLlmUsage(db, { ...BASE, billableAccount: { organizationId: orgId }, keyOwnerType: 'HADRON_SERVER' });
+    warn.mockRestore();
+    expect((await unitRow(bad!.id)).markup_basis_points).toBe(0);
+  });
+});
+
+describe('#5444 metering follow-ups from the #5440 reviews', () => {
+  async function liveRun() {
+    const app = await db.app.create({ data: { name: 'Live app', urn: `price.test:${generateId()}`, organizationId: orgId } });
+    const runId = (await db.appRun.create({ data: { id: generateId(), organizationId: orgId, appId: app.id, agentId: await testRunAgentId(db, orgId, app.id), triggerKind: 'MANUAL', entryNodeUrn: 'hrn:node:example.com:synthetic:entry', costMicroCents: 0n } })).id;
+    return { runId, appId: app.id };
+  }
+  const RUN_GONE = 'metering.usage_run_missing';
+
+  it('item 1: the retry without a hard-deleted run writes one warn line, which echoes no value', async () => {
+    await mkPrice(new Date('2026-01-01T00:00:00Z'));
+    const { runId } = await liveRun();
+    await pg.query('DELETE FROM app_runs WHERE id = $1', [runId]);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const event = await recordLlmUsage(db, { ...BASE, billableAccount: { organizationId: orgId }, appRunId: runId });
+    const calls = warn.mock.calls;
+    warn.mockRestore();
+    expect(event).toBeTruthy();
+    expect((await unitRow(event!.id)).app_run_id).toBeNull(); // the retry records the unit without the run
+    expect(calls.filter((c) => c[0] === RUN_GONE)).toHaveLength(1);
+    expect(JSON.stringify(calls)).not.toContain(runId);
+  });
+
+  it('item 2 (guard): a live run with a bogus appId is dropped with no retry: no run-gone line, no unit, run total unmoved', async () => {
+    await mkPrice(new Date('2026-01-01T00:00:00Z'));
+    const { runId } = await liveRun();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const event = await recordLlmUsage(db, { ...BASE, billableAccount: { organizationId: orgId }, appRunId: runId, appId: generateId() });
+    const warns = warn.mock.calls;
+    warn.mockRestore();
+    err.mockRestore();
+    expect(event).toBeNull();
+    expect(warns.filter((c) => c[0] === RUN_GONE)).toHaveLength(0);
+    expect((await pg.query('SELECT count(*)::int AS n FROM usage_events')).rows[0].n).toBe(0);
+    expect(BigInt((await pg.query('SELECT cost_micro_cents FROM app_runs WHERE id = $1', [runId])).rows[0].cost_micro_cents)).toBe(0n);
+  });
+
+  it('item 3: the reset hook re-arms the once-per-process line, so each test that counts it sees its own', async () => {
+    vi.stubEnv('BILLING_DEBIT_ENABLED', 'true');
+    vi.stubEnv('CREDIT_MARKUP_PERCENT', 'junk');
+    await mkPrice(new Date('2026-01-01T00:00:00Z'));
+    resetMeteringWarningsForTests();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const count = () => warn.mock.calls.filter((c) => c[0] === 'credit_markup_percent_env_invalid').length;
+    await recordLlmUsage(db, { ...BASE, billableAccount: { organizationId: orgId }, keyOwnerType: 'HADRON_SERVER' });
+    await recordLlmUsage(db, { ...BASE, billableAccount: { organizationId: orgId }, keyOwnerType: 'HADRON_SERVER' });
+    const beforeReset = count();
+    resetMeteringWarningsForTests();
+    await recordLlmUsage(db, { ...BASE, billableAccount: { organizationId: orgId }, keyOwnerType: 'HADRON_SERVER' });
+    const afterReset = count();
+    warn.mockRestore();
+    expect(beforeReset).toBe(1);
+    expect(afterReset).toBe(2);
+  });
+
+  it('item 4: the env percent is rounded to the nearest basis point (0.125% is 12.5 bp, recorded as 13; floor would give 12)', async () => {
+    vi.stubEnv('BILLING_DEBIT_ENABLED', 'true');
+    vi.stubEnv('CREDIT_MARKUP_PERCENT', '0.125');
+    await mkPrice(new Date('2026-01-01T00:00:00Z'));
+    const event = await recordLlmUsage(db, { ...BASE, billableAccount: { organizationId: orgId }, keyOwnerType: 'HADRON_SERVER' });
+    expect((await unitRow(event!.id)).markup_basis_points).toBe(13);
+    const [debit] = await db.creditLedgerEntry.findMany({ where: { sourceId: event!.id } });
+    expect(debit.amountMicroCents).toBe(-105_137n); // ceil(105000 * 10013 / 10000)
+  });
+
+  // Item 6, a documented bound (the arithmetic is on MARKUP_DEBIT_COST_BOUND in ./index.ts): at the largest markup a unit
+  // can carry (2147483647 bp, a factor of 214749.3647) the int8 debit holds any unit cost up to 42949472980931 micro-cents
+  // (about 429,495 USD for ONE call). 6a is a large real unit far under it; 6b is a unit past it.
+  it('item 6: MARKUP_DEBIT_COST_BOUND is the exact largest cost whose debit at the largest markup fits int8', () => {
+    const INT8_MAX = 2n ** 63n - 1n;
+    expect(applyMarkupBp(MARKUP_DEBIT_COST_BOUND, 2147483647) <= INT8_MAX).toBe(true);
+    expect(applyMarkupBp(MARKUP_DEBIT_COST_BOUND + 1n, 2147483647) > INT8_MAX).toBe(true);
+  });
+
+  it('item 6a (guard): at the largest markup, a 4M-token unit at 600 USD/MTok is recorded and debited exactly', async () => {
+    vi.stubEnv('BILLING_DEBIT_ENABLED', 'true');
+    const RATE = 60_000_000_000n; // 600 USD per MTok in micro-cents (1e-8 USD)
+    await createPriceRowForTest(db, { data: { id: generateId(), provider: 'anthropic', model: 'claude-5444-big', tier: 1, inputMicroCentsPerMTok: RATE, outputMicroCentsPerMTok: RATE, markupBasisPoints: 2147483647, effectiveAt: new Date('2026-01-01T00:00:00Z'), createdBy: null } });
+    const event = await recordLlmUsage(db, { ...BASE, model: 'claude-5444-big', tokensIn: 2_000_000, tokensOut: 2_000_000, billableAccount: { organizationId: orgId }, keyOwnerType: 'HADRON_SERVER' });
+    expect(event).toBeTruthy();
+    const cost = 240_000_000_000n; // 4e6 tokens * 6e10 / 1e6
+    expect(BigInt((await unitRow(event!.id)).cost_micro_cents)).toBe(cost);
+    const [debit] = await db.creditLedgerEntry.findMany({ where: { sourceId: event!.id } });
+    expect(debit.amountMicroCents).toBe(-51_539_847_528_000_000n); // ceil(2.4e11 * 2147493647 / 10000), computed independently
+  });
+
+  it('item 6b (guard): past the bound the markup never drops the unit: the usage row is kept, no ledger row is written, and the failure is logged once', async () => {
+    vi.stubEnv('BILLING_DEBIT_ENABLED', 'true');
+    // 1M tokens at 5e13 micro-cents per MTok: cost 5e13, above the bound, so the marked-up debit (about 1.07e19) is past int8.
+    await createPriceRowForTest(db, { data: { id: generateId(), provider: 'anthropic', model: 'claude-5444-over', tier: 1, inputMicroCentsPerMTok: 50_000_000_000_000n, outputMicroCentsPerMTok: 0n, markupBasisPoints: 2147483647, effectiveAt: new Date('2026-01-01T00:00:00Z'), createdBy: null } });
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const returned = await recordLlmUsage(db, { ...BASE, model: 'claude-5444-over', tokensIn: 1_000_000, tokensOut: 0, billableAccount: { organizationId: orgId }, keyOwnerType: 'HADRON_SERVER' });
+    const errors = err.mock.calls;
+    err.mockRestore();
+    const rows = (await pg.query("SELECT id, cost_micro_cents, markup_basis_points FROM usage_events WHERE model = 'claude-5444-over'")).rows;
+    expect(rows).toHaveLength(1);
+    expect(BigInt(rows[0].cost_micro_cents)).toBe(50_000_000_000_000n);
+    expect(rows[0].markup_basis_points).toBe(2147483647);
+    // The debit is not written at all: no ledger row, neither clamped nor wrapped.
+    expect(await db.creditLedgerEntry.count()).toBe(0);
+    // ...and the failure is logged, once, by the fail-open catch (which returns null; its 'usage NOT recorded' text
+    // overstates this case, a stated limit of #5444).
+    expect(errors.filter((c) => String(c[0]).startsWith('recordLlmUsage failed'))).toHaveLength(1);
+    expect(returned).toBeNull();
+  });
+});
+
 describe('#5021 every process switches to a new row at its effective instant', () => {
   it('pin 6: a unit recorded 1 s after a new row takes effect is priced from it, by a process that cached the old row', async () => {
     const T = new Date(Date.now() + 120_000);
@@ -221,6 +397,7 @@ describe('#5021 price rows are kept', () => {
 
   it('pin 7: DELETE of a row nothing references is refused', async () => {
     expect(await code('DELETE FROM ai_model_prices WHERE id = $1', [priceId])).toBe('23514');
+    expect(lastMessage).toMatch(/never deleted/); // #5216: the UPDATE arm also refuses a DELETE with 23514; the message names the DELETE arm
     expect(await priceRow()).toBeTruthy();
   });
 
@@ -228,6 +405,7 @@ describe('#5021 price rows are kept', () => {
     const event = await recordLlmUsage(db, { ...BASE, billableAccount: { organizationId: orgId } });
     expect((await unitRow(event!.id)).price_row_id).toBe(priceId);
     expect(await code('DELETE FROM ai_model_prices WHERE id = $1', [priceId])).toBe('23514');
+    expect(lastMessage).toMatch(/never deleted/);
     expect(await priceRow()).toBeTruthy();
   });
 

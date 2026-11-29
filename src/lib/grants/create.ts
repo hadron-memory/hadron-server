@@ -47,6 +47,8 @@ import { generateId } from '../id.js';
 import { autoDeleteLimitRefusal } from '../secrets/autoDelete.js';
 import { isModelReadableKind } from '../secrets.js';
 import { grantTermsBytes, GrantTermsError, type GrantHolderKind } from './terms.js';
+import { MEMORY_READ_ACTION, READ_GRANT_TARGET_SELECT, isWellFormedLoc, memoryReadGrantOptionsEnabled, memoryReadTargetRefusal } from './readGrant.js';
+import { MEMORY_WRITE_ACTION, WHOLE_MEMORY, WRITE_GRANT_TARGET_SELECT, memoryWriteTargetRefusal } from './writeGrant.js';
 
 export type GrantCreateCode =
   | 'GRANT_REQUESTER_NOT_WORKER'
@@ -126,12 +128,26 @@ function valueMatchesType(type: string, value: unknown): boolean {
     const oneWorker = (v: unknown) => typeof v === 'string' && NODE_ID_RE.test(v);
     return Array.isArray(value) ? value.length > 0 && value.every(oneWorker) : oneWorker(value);
   }
+  // #5321: memories are named by their stored ids, one or a non-empty list, never the wildcard; a single value may instead be the
+  // grant's App's own organization id (form (a), judged below with the rows).
+  if (type === 'memory-ref') {
+    const one = (v: unknown) => typeof v === 'string' && NODE_ID_RE.test(v);
+    return Array.isArray(value) ? value.length > 0 && value.every(one) : one(value);
+  }
+  // #5404: a loc prefix inside one memory (`memory.write`), or the wildcard for the whole of every named memory. (#5412: `memory.read`'s
+  // `branch` has the same type and refuses the wildcard through its parameter.)
+  if (type === 'loc-prefix') return value === WHOLE_MEMORY || isWellFormedLoc(value);
+  // #5412: one schedule or webhook, by its stored id; never a list or the wildcard (judged against the App's live triggers below).
+  if (type === 'automation-ref') return typeof value === 'string' && NODE_ID_RE.test(value);
   if (type === 'https-prefix') return isSecretUsePrefix(value);
   if (type === 'header-name') return isSecretUseHeaderName(value);
   if (type !== 'node-ref') return false;
   const one = (v: unknown) => v === '*' || (typeof v === 'string' && NODE_ID_RE.test(v));
   return Array.isArray(value) ? value.every(one) : one(value);
 }
+
+/** #5321, #5404: the memory-grant actions, held only by the grant's own App (cor:acl:140:02). */
+const APP_READ_ACTIONS: ReadonlySet<string> = new Set([MEMORY_READ_ACTION, MEMORY_WRITE_ACTION]);
 
 /** The one action a person may hold (#3998). */
 const SECRET_REVEAL_ACTION = 'secret.reveal';
@@ -140,12 +156,16 @@ interface ActionRow { name: string; parameters: unknown; max_uses: number | null
 interface WorkerRow { id: string; app_id: string; agent_id: string; retired_at: Date | null }
 
 /** The declared parameter names of an action row (the closed list S1b seeds), or null if the row is malformed. */
-function declaredParameters(parameters: unknown): Array<{ name: string; type: string; refusesWildcard: boolean }> | null {
+function declaredParameters(parameters: unknown): Array<{ name: string; type: string; refusesWildcard: boolean; optional: boolean }> | null {
   if (!Array.isArray(parameters)) return null;
-  const out: Array<{ name: string; type: string; refusesWildcard: boolean }> = [];
+  const out: Array<{ name: string; type: string; refusesWildcard: boolean; optional: boolean }> = [];
   for (const p of parameters) {
     if (!p || typeof p !== 'object' || typeof (p as { name?: unknown }).name !== 'string') return null;
-    out.push({ name: (p as { name: string }).name, type: String((p as { type?: unknown }).type ?? ''), refusesWildcard: (p as { refusesWildcard?: unknown }).refusesWildcard === true });
+    out.push({
+      name: (p as { name: string }).name, type: String((p as { type?: unknown }).type ?? ''), refusesWildcard: (p as { refusesWildcard?: unknown }).refusesWildcard === true,
+      // #5412: only the stored `true` makes a parameter optional; anything else (absent, false, a string) is a required one.
+      optional: (p as { optional?: unknown }).optional === true,
+    });
   }
   return out;
 }
@@ -184,6 +204,9 @@ export async function createPendingGrant(tx: Prisma.TransactionClient, args: Cre
 
   // The holder. A worker session: itself or its role agent. A manager (no `me`): any live worker of this App, or an agent installed
   // and licensed in it (#3711, cor:acl:140:05; ruling 0253 item 4). Anything else, and anything outside this App, is the one refusal.
+  // #5321 (cor:acl:140:02): a read grant is held by the grant's own App and nothing else; the read judge (readGrant.ts) reads only
+  // App-held rows, so a worker-, agent- or person-held one would be signed and allow nothing. Refused here, not left to fail at use.
+  if (APP_READ_ACTIONS.has(args.action) && holder.kind !== 'app') throw new GrantCreateRefusal('GRANT_HOLDER_NOT_ALLOWED');
   if (holder.kind === 'worker') {
     // A use grant is consumed only by a run of its agent or App (readClientReveal prepareSecretUse); a worker holder could never consume it,
     // so signing one would mint a live read client nothing can read. Refused here, not left to fail at use.
@@ -200,7 +223,7 @@ export async function createPendingGrant(tx: Prisma.TransactionClient, args: Cre
     // Held by the agent in this App: installed, licensed and not deleted here, judged on the locked state.
     const agents = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM agents WHERE id = ${holder.id} AND deleted_at IS NULL FOR SHARE`;
     if (agents.length === 0 || !(await isAgentInstalledAndLicensed(tx, appId, holder.id))) throw new GrantCreateRefusal('GRANT_HOLDER_NOT_ALLOWED');
-  } else if (holder.kind === 'app' && args.action === 'secret.use' && !me && holder.id === appId) {
+  } else if (holder.kind === 'app' && (args.action === 'secret.use' || APP_READ_ACTIONS.has(args.action)) && !me && holder.id === appId) {
     // Only this App's run may consume an App-held use grant; keep the holder alive until insertion.
     const apps = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM apps WHERE id = ${holder.id} AND deleted_at IS NULL FOR SHARE`;
     if (apps.length === 0) throw new GrantCreateRefusal('GRANT_HOLDER_NOT_ALLOWED');
@@ -222,11 +245,16 @@ export async function createPendingGrant(tx: Prisma.TransactionClient, args: Cre
 
   const values = args.values;
   if (!values || typeof values !== 'object' || Array.isArray(values)) throw new GrantCreateRefusal('GRANT_VALUES_INVALID', 'values must be an object');
+  // #5412 (cor:acl:140:09, the absent-key form): every key is a declared parameter, every required parameter has its key, and an optional
+  // parameter's key is present only with a value its type admits (no null, "", [] or wildcard stands for its absence; the checks below
+  // refuse each). A missing optional key is that parameter's absence, so the declared list below is narrowed to the keys present.
   const keys = Object.keys(values);
-  if (keys.length !== declared.length || !declared.every((p) => Object.prototype.hasOwnProperty.call(values, p.name))) {
+  const has = (name: string) => Object.prototype.hasOwnProperty.call(values, name);
+  if (!keys.every((k) => declared.some((p) => p.name === k)) || !declared.every((p) => p.optional || has(p.name))) {
     throw new GrantCreateRefusal('GRANT_VALUES_INVALID', 'keys differ from the declared parameters');
   }
-  for (const p of declared) {
+  const present = declared.filter((p) => has(p.name));
+  for (const p of present) {
     const v = (values as Record<string, unknown>)[p.name];
     if (Array.isArray(v) && v.length > MAX_LIST_ENTRIES) throw new GrantCreateRefusal('GRANT_VALUES_INVALID', 'LIST_TOO_LONG');
     if (!valueMatchesType(p.type, v)) throw new GrantCreateRefusal('GRANT_VALUES_INVALID', `${p.name} is not a ${p.type}`);
@@ -236,7 +264,7 @@ export async function createPendingGrant(tx: Prisma.TransactionClient, args: Cre
   // V86 (#4067, ruling 0265, cor:acl:140:07): a grant may name only a node its REQUESTER can read. The signer shows every node as its
   // canonical URN, so an id that resolves to nothing could never be signed. A missing, deleted or unreadable node is the SAME refusal
   // (same code, same detail as a malformed id), so this is no existence oracle. Judged before the insert: a refusal stores nothing.
-  for (const p of declared) {
+  for (const p of present) {
     if (p.type !== 'node-ref') continue;
     const v = (values as Record<string, unknown>)[p.name];
     const ids = [...new Set((Array.isArray(v) ? v : [v]).filter((x): x is string => typeof x === 'string' && x !== '*'))];
@@ -253,7 +281,7 @@ export async function createPendingGrant(tx: Prisma.TransactionClient, args: Cre
   // (no existence oracle, no cross-App naming). The worker rows are locked FOR SHARE, so a retirement that comes next waits for this
   // insert. (A retired HOLDER is reached by nothing, workersReachedByGrant; a retired TARGET named by a live grant is refused by the door as WORKER_RETIRED.)
   // A worker holder may not name itself (a worker never restarts itself, so that term could never be used).
-  for (const p of declared) {
+  for (const p of present) {
     if (p.type !== 'worker-ref') continue;
     const v = (values as Record<string, unknown>)[p.name];
     const ids = [...new Set((Array.isArray(v) ? v : [v]).filter((x): x is string => typeof x === 'string'))];
@@ -266,7 +294,7 @@ export async function createPendingGrant(tx: Prisma.TransactionClient, args: Cre
 
   // #3998: a secret-ref names a secret of THIS App whose kind a model may read (an inject-only kind has no reveal client). A missing,
   // other-App, org, user or inject-only secret is the same refusal as a malformed id, so this is no existence oracle.
-  for (const p of declared) {
+  for (const p of present) {
     if (p.type !== 'secret-ref') continue;
     const secretId = (values as Record<string, unknown>)[p.name] as string;
     // Judge ownership before locking, so a secret of another App is never locked on a requester's say-so.
@@ -289,6 +317,70 @@ export async function createPendingGrant(tx: Prisma.TransactionClient, args: Cre
         if (isStoreFault(e)) throw e; // #4775: a database outage is not an invalid binding
         throw new GrantCreateRefusal('GRANT_VALUES_INVALID', 'Invalid secret use binding');
       }
+    }
+  }
+
+  // #5321 (cor:acl:140:02, two forms): a memory-ref value is either (a) the grant's App's OWN organization id, as a single value (anyone
+  // may create it; an ADMIN or OWNER of that organization signs it), or (b) one or more memory ids, each a memory the requester can read
+  // and that a read grant may name (memoryReadTargetRefusal, judged again at every read), none repeated. A missing, deleted, unreadable
+  // or inadmissible target, another organization, and a repeat are the same refusal as a malformed id, so this is no existence oracle.
+  // A read grant is held by the App only (the holder rule above refuses every other kind).
+  // #5404 (cor:acl:140:02): `memory.write` has no organization form, and its targets are judged by the write rule
+  // (memoryWriteTargetRefusal, judged again at every write); a loc `prefix` is allowed only when `memory` names exactly one memory.
+  // #5412 (the gate's decision): `memory.read`'s `branch` only with form (b) naming exactly ONE memory, a single string that is not the
+  // App's organization (form (a)); never with a list. `automation` names a live schedule or webhook of THIS App, exactly one row of the
+  // two (a missing, deleted or other-App trigger is the same refusal as a malformed id: no existence oracle). Both re-judged at every read.
+  if (action.name === MEMORY_READ_ACTION) {
+    const vals = values as Record<string, unknown>;
+    // The security seat's deploy-order must-fix: until the switch is on, a restricted grant is refused with the one answer, so no
+    // row an older judge would read as the whole memory exists while such a judge may still serve.
+    if ((has('branch') || has('automation')) && !memoryReadGrantOptionsEnabled()) {
+      throw new GrantCreateRefusal('GRANT_VALUES_INVALID', 'keys differ from the declared parameters');
+    }
+    if (has('branch')) {
+      const app = await tx.app.findFirst({ where: { id: appId, deletedAt: null }, select: { organizationId: true } });
+      if (typeof vals.memory !== 'string' || (app?.organizationId != null && vals.memory === app.organizationId)) {
+        throw new GrantCreateRefusal('GRANT_VALUES_INVALID', 'branch is not a loc-prefix');
+      }
+    }
+    if (has('automation')) {
+      const id = vals.automation as string;
+      const live = { id, appId, deletedAt: null };
+      const [schedules, webhooks] = await Promise.all([tx.agentSchedule.count({ where: live }), tx.agentWebhook.count({ where: live })]);
+      if (schedules + webhooks !== 1) throw new GrantCreateRefusal('GRANT_VALUES_INVALID', 'automation is not a automation-ref');
+    }
+  }
+  const writes = action.name === MEMORY_WRITE_ACTION;
+  if (writes) {
+    const m = (values as Record<string, unknown>).memory;
+    if (Array.isArray(m) && m.length !== 1 && (values as Record<string, unknown>).prefix !== WHOLE_MEMORY) {
+      throw new GrantCreateRefusal('GRANT_VALUES_INVALID', 'prefix is not a loc-prefix');
+    }
+  }
+  for (const p of present) {
+    if (p.type !== 'memory-ref') continue;
+    const v = (values as Record<string, unknown>)[p.name];
+    const refuse = () => new GrantCreateRefusal('GRANT_VALUES_INVALID', `${p.name} is not a ${p.type}`);
+    if (writes) {
+      const ids = (Array.isArray(v) ? v : [v]) as string[];
+      if (new Set(ids).size !== ids.length) throw refuse();
+      const app = await tx.app.findFirst({ where: { id: appId, deletedAt: null }, select: { id: true, organizationId: true, ownerUserId: true } });
+      if (!app) throw refuse();
+      for (const id of ids) {
+        const memory = await tx.memory.findFirst({ where: { id, deletedAt: null }, select: WRITE_GRANT_TARGET_SELECT });
+        if (!memory || !(await args.canReadMemory(id)) || memoryWriteTargetRefusal(app, memory) !== null) throw refuse();
+      }
+      continue;
+    }
+    if (!Array.isArray(v)) {
+      const app = await tx.app.findFirst({ where: { id: appId, deletedAt: null }, select: { organizationId: true } });
+      if (app?.organizationId != null && v === app.organizationId) continue; // form (a)
+    }
+    const ids = (Array.isArray(v) ? v : [v]) as string[];
+    if (new Set(ids).size !== ids.length) throw refuse();
+    for (const id of ids) {
+      const memory = await tx.memory.findFirst({ where: { id, deletedAt: null }, select: READ_GRANT_TARGET_SELECT });
+      if (!memory || !(await args.canReadMemory(id)) || (await memoryReadTargetRefusal(tx as never, appId, memory)) !== null) throw refuse();
     }
   }
 

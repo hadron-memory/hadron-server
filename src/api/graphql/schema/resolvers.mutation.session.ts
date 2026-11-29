@@ -81,6 +81,7 @@ import {
 } from '../../../lib/entityRef/errors.js';
 import { triggerManualRun } from './resolvers.appRun.js';
 import { GraphQLError } from 'graphql';
+import { agentHasNoSystemMemory } from '../../../lib/agentSystemMemory.js';
 import { type InputJsonValue } from '../../../generated/prisma/runtime/library.js';
 import { Prisma } from '../../../generated/prisma/index.js';
 import { CHAT_SCRIPT_EDGE_FORMAT } from '../../../lib/chatScript.js';
@@ -798,7 +799,7 @@ type ResumeSessionInput = {
  * key or an impersonation. Anything else answers exactly as an absent session (the claim is the caller's own
  * recovery handle, so no one else's session is theirs to name).
  */
-async function ownSessionForClaim(ctx: Context, sessionId: string) {
+export async function ownSessionForClaim(ctx: Context, sessionId: string) {
   const session = await ctx.db.session.findUnique({
     where: { id: sessionId },
     select: { id: true, userId: true, appId: true, workerId: true, endedAt: true, deletedAt: true },
@@ -873,7 +874,7 @@ const workerMismatch = (
   );
 };
 
-const sessionEndedForClaim = (sessionId: string) =>
+export const sessionEndedForClaim = (sessionId: string) =>
   new GraphQLError(
     'This session has ended. Write the claim before the end: endSession(resumeClaim: true) writes it with the handoff.',
     { extensions: { code: 'SESSION_ENDED', sessionId } },
@@ -2629,7 +2630,7 @@ export const sessionMutations = {
       const resolvedAgentId = agent.id;
       await requireAgentAccess(ctx, agent, 'ADMIN');
       const sysMemId = (agent as any).systemMemoryId as string;
-      if (!sysMemId) throw new Error('Agent has no system memory');
+      if (!sysMemId) throw agentHasNoSystemMemory(agent.id); // #5142: typed, past the gate, before any write
 
       // #3587 (D2): the snapshot is read OUTSIDE the transaction, as before, so a large system memory is not read
       // inside the transaction's timeout. The restore's auto-save reads the same snapshot with its own `tx`.
@@ -2658,7 +2659,7 @@ export const sessionMutations = {
       const agent = await resolveReadableAgentRef(ctx, agentRef);
       await requireAgentAccess(ctx, agent, 'ADMIN');
       const sysMemId = (agent as any).systemMemoryId as string;
-      if (!sysMemId) throw new Error('Agent has no system memory');
+      if (!sysMemId) throw agentHasNoSystemMemory(agent.id); // #5142: typed, past the gate, before any write
       // Only a direct live slot is a revision: anything else (a descendant, a tombstone, another node) is not one.
       if (!isLiveSlotLoc(revisionLoc)) throw revisionNotFound();
 
@@ -2712,7 +2713,7 @@ export const sessionMutations = {
       const resolvedAgentId = agent.id;
       await requireAgentAccess(ctx, agent, 'ADMIN');
       const sysMemId = (agent as any).systemMemoryId as string;
-      if (!sysMemId) throw new Error('Agent has no system memory');
+      if (!sysMemId) throw agentHasNoSystemMemory(agent.id); // #5142: typed, past the gate, before any write
 
       // #4488: the revision is judged live and pinned in ONE transaction under the delete's locks (the revision's loc,
       // then the Agent row), so a concurrent deleteAgentRevision cannot leave the pin on a deleted revision.
@@ -2757,7 +2758,7 @@ export const sessionMutations = {
       const resolvedAgentId = agent.id;
       await requireAgentAccess(ctx, agent, 'ADMIN');
       const sysMemId = (agent as any).systemMemoryId as string;
-      if (!sysMemId) throw new Error('Agent has no system memory');
+      if (!sysMemId) throw agentHasNoSystemMemory(agent.id); // #5142: typed, past the gate, before any write
 
       const revNode = await ctx.db.node.findFirst({
         where: { memoryId: sysMemId, loc: revisionLoc, deletedAt: null },
