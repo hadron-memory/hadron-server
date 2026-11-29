@@ -11314,7 +11314,7 @@ export const typeDefs = `#graphql
 
     """
     #5393: the attachable-memory picker's search, one page of the memories the caller could
-    attach to this App with attachMemoryToApp (hrn:node:hadronmemory.com:specs:cor:dmo:060:20).
+    attach to this App with attachMemoryToApp (hrn:node:hadronmemory.com:specs:cor:dmo:060:22).
 
     Who may call: the callers attachMemoryToApp admits, refused the same way. No signed-in user:
     UNAUTHENTICATED. An App key, worker session, impersonation or run: FORBIDDEN. An unknown or
