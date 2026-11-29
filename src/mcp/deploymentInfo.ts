@@ -417,12 +417,15 @@ import { serverInfoFieldPresence } from '../lib/signing/surface.js';
 // `hadron_store_file`, a transfer's receiving side) judges the user's limit for such a memory. With no data change, a user may now be over
 // their `assetBytes` limit and refused `OWNER_LIMIT_REACHED` on their next upload there, and an organization may drop under its own. The stored
 // owner is unchanged; `nodeBytes` still counts for it. (0.61.0 is #5507.)
-// 0.64.0 — BEHAVIOUR (no SDL shape change) (#5505 expand step, cor:dmo:170:06): `setAiModelPrice` refuses an `effectiveAt` earlier than
+// 0.65.0 — DOCS (no behaviour change) (#5443): the SDL description of `OwnerLimitUsage.used` no longer cites an issue number; it states the
+// same rule (a person's nodes in their personal or private memory made under an Agent count for that person). (0.63.0 and 0.64.0 are claimed by
+// open PRs.)
+// 0.67.0 — BEHAVIOUR (no SDL shape change) (#5505 expand step, cor:dmo:170:06): `setAiModelPrice` refuses an `effectiveAt` earlier than
 // 65 seconds from now (was 60) and defaults an omitted one to now plus 65 seconds: the 60-second lead plus a 5-second margin, so the row
 // clears the database's own 60-second floor (#5505's later contract step) whatever the clock difference with the database. A row dated
 // 60 to 65 seconds ahead that was accepted before is now BAD_USER_INPUT. The refusal for a row the database judges too soon now reads
-// "too soon by the database's clock" (was "already in the past"); same code. (0.62.0 is #5506; 0.63.0 is claimed by open PRs.)
-export const HADRON_SERVER_VERSION = '0.64.0';
+// "too soon by the database's clock" (was "already in the past"); same code. (0.63.0, 0.64.0 and 0.66.0 are claimed by open PRs.)
+export const HADRON_SERVER_VERSION = '0.67.0';
 
 /**
  * #1006 — the MCP surface's CAPABILITY tokens: what this build can actually do,

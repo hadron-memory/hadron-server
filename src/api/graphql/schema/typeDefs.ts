@@ -2311,7 +2311,7 @@ export const typeDefs = `#graphql
     key: String!
     "The limit in force, a base-10 integer string: the owner's own limit, else the deployment default for that kind of owner. Null means unlimited."
     limit: String
-    "How much the owner holds now, a base-10 integer string, counted when asked for. A total only. For nodes (hadron-server issue 5434): the nodes a person writes in their personal memory made under an Agent count for that person, not for the Agent's organization."
+    "How much the owner holds now, a base-10 integer string, counted when asked for. A total only. For nodes, the nodes a person writes in their personal or private memory made under an Agent count for that person, not for the Agent's organization."
     used: String!
   }
 
@@ -10720,6 +10720,19 @@ export const typeDefs = `#graphql
     mode: regex fails loudly on bad syntax. \`filter\` is the structured, AND-combined filter context
     (SYSTEM memory class excluded by default; explicit wins). Returns a
     scored-hit envelope. Access-scoped identically to the per-kind node queries.
+
+    #5169: in every mode but regex, a query that names an identifier finds the
+    node it names ahead of nodes that only mention it. A node URN
+    (hrn:node:<root>:<memory>:<loc>) searches its loc within its memory; a
+    memory URN followed by text (hrn:mem:<root>:<memory> <text>) searches the
+    text within that memory; one colon-joined token with no spaces (a loc,
+    such as dev:preflight) searches as written. The memory is a narrowing
+    filter (hrn:node:hadronmemory.com:specs:cor:api:090:02): it is intersected
+    with filter.memoryRefs and with your access, and a memory that does not
+    exist answers the same empty result as one you cannot read. These queries
+    rank with an identifier weight order (name, alias, loc and tags above
+    content; hrn:node:hadronmemory.com:specs:cor:rag:010:02): a weight, not a
+    guarantee.
 
     orgRef (optional) narrows the accessible scope to a single organization the
     caller is a member of; a non-member orgRef returns an empty envelope

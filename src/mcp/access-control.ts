@@ -1273,6 +1273,14 @@ interface MemoryReadRowOptions extends MemoryGateOptions {
   subscriptionsByAgentId?: ReadonlyMap<string, SubscriptionReadRow>;
   /** #3306: the PUBLIC knowledge among a batch's candidates, looked up once for a principal with no user. */
   publicKnowledgeIds?: ReadonlySet<string>;
+  /**
+   * #5423: the ids among a batch's candidates that `grantReadReachFor` returns for this auth, read once for the batch. When set,
+   * the row gate looks the row up here instead of calling `grantReadReachFor(…, [id])` per row; the same function judged the
+   * same ids, so the admitted rows are the same. Unset (a point read), the row gate asks for itself.
+   */
+  grantReachIds?: ReadonlySet<string>;
+  /** #5423: as `grantReachIds`, for `ownAppMemoryIds` over the batch's own-shaped candidates. */
+  ownAppMemoryIds?: ReadonlySet<string>;
 }
 
 /**
@@ -1303,10 +1311,10 @@ async function canReadMemoryRow(
   // #5321: a pure App key holding grant:read, or a userless run, reads a memory its App holds a live read grant for (judged at
   // use, READ only, the one judge). Before the user-owned branches below, which would answer for it first; a miss falls
   // through to today's logic unchanged.
-  if (isPureAppKeyShape(auth) && (await grantReadReachFor(db, auth, [memory.id])).has(memory.id)) return true;
+  if (isPureAppKeyShape(auth) && (opts.grantReachIds ?? await grantReadReachFor(db, auth, [memory.id])).has(memory.id)) return true;
   // #5398: a pure App key reads its own App's shared app-class memory (the one predicate, READ only). Also above the
   // user-owned branch below, which would refuse a user-owned App's own memory first.
-  if (mayBeOwnAppMemory(auth, memory) && (await ownAppMemoryIds(db, auth, [memory.id])).has(memory.id)) return true;
+  if (mayBeOwnAppMemory(auth, memory) && (opts.ownAppMemoryIds ?? await ownAppMemoryIds(db, auth, [memory.id])).has(memory.id)) return true;
   if (memory.class === 'personal' || memory.class === 'private') {
     // #1719 R5a: private is categorically unavailable to every AppRun,
     // including detached/free-standing holdings. No input or grant overrides it.
@@ -1488,6 +1496,13 @@ export async function filterReadableMemoryIds(
   const workerMemoryIds = memories.some((memory) =>
     memory.class === 'app' && memory.ownerUserId !== null && memory.ownerUserId !== auth.userId)
     ? new Set(await getWorkerMemoryAccess(db, auth)) : undefined;
+  // #5423: the two pure-key arms of the row gate, judged once for the whole batch instead of once per row. Each is the same
+  // function over the same candidate ids, so a row is admitted exactly when the per-row call would have admitted it.
+  const grantReachIds = memories.length > 0 && isPureAppKeyShape(auth)
+    ? await grantReadReachFor(db, auth, memories.map((memory) => memory.id)) : undefined;
+  const ownCandidates = memories.filter((memory) => mayBeOwnAppMemory(auth, memory));
+  const ownAppIds = ownCandidates.length
+    ? await ownAppMemoryIds(db, auth, ownCandidates.map((memory) => memory.id)) : undefined;
   let installedAgentIds: Set<string> | undefined;
   let subscriptionsByAgentId: Map<string, SubscriptionReadRow> | undefined;
 
@@ -1541,6 +1556,8 @@ export async function filterReadableMemoryIds(
         installedAgentIds,
         subscriptionsByAgentId,
         publicKnowledgeIds,
+        grantReachIds,
+        ownAppMemoryIds: ownAppIds,
       })
     ) {
       readable.add(memory.id);
