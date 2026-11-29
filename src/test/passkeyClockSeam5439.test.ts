@@ -10,6 +10,8 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
+import { db } from '../integrations/db/client.js';
+import { restorePasskeyClockOffset, setPasskeyClockOffset } from './passkeyClockOffsetSeam.js';
 
 const CREATE_OFFSET = /CREATE\s+(?:OR\s+REPLACE\s+)?FUNCTION\s+public\.hadron_passkey_clock_offset\s*\(/gi;
 const PINNED = /SET\s+search_path\s*=\s*public\s*,\s*pg_temp/i;
@@ -41,5 +43,24 @@ describe('source level: nothing replaces the clock-seam function without its #50
     // Use the shared seam helper (src/test/passkeyClockOffsetSeam.ts): a bare create commits an unpinned function and the
     // guard test fails in whichever worker later shares that database — order-dependent, never at the culprit.
     expect(offenders, 'a CREATE without SET search_path resets proconfig (#5096); use the seam helper').toEqual([]);
+  });
+});
+
+describe('runtime: a committed seam round-trip leaves the worker database pinned (#5439)', () => {
+  // The issue's repro was two files in one worker (a seam file, then the guard file); this is the same scenario made
+  // deterministic: run the seam's exact shape — replace with an offset, restore, COMMIT, the passkey row's survival is why
+  // the replacement cannot roll back — then judge the guard's own predicate on the one function the seam touches.
+  it('replace with an offset, restore, commit — the pin is intact and the clock is the shipped zero', async () => {
+    await db.$transaction(async (tx) => {
+      await setPasskeyClockOffset(tx, -1000);
+      await restorePasskeyClockOffset(tx);
+    });
+    const [row] = await db.$queryRaw<Array<{ proconfig: string[] | null; atZero: boolean }>>`
+      SELECT p.proconfig, public.hadron_passkey_clock_offset() = interval '0' AS "atZero"
+        FROM pg_proc p
+       WHERE p.proname = 'hadron_passkey_clock_offset' AND p.pronamespace = 'public'::regnamespace`;
+    expect(row?.proconfig ?? [], 'the seam left hadron_passkey_clock_offset unpinned on the shared worker database')
+      .toContain('search_path=public, pg_temp');
+    expect(row?.atZero, 'the restore did not put the clock back to the shipped zero').toBe(true);
   });
 });
