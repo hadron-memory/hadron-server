@@ -109,6 +109,22 @@ describe('#5142: the code is reached only past the gate (cor:dmo:050:23)', () =>
     },
   );
 
+  // The outsider below is refused by identifyChatApp (not in the App) before the Agent is resolved, so it never reaches
+  // canChatWithAgent. This caller passes App identification (a member of an App of her own) and is refused by the chat
+  // gate itself, so moving the refusal above that gate is caught.
+  it('startChat: a caller past App identification whose App does not install the Agent gets the same not-found answer', async () => {
+    const own = await db.organization.create({ data: { id: generateId(), name: 'nsm5142-other', urn: 'nsm5142-other' } });
+    const otherApp = (await db.app.create({ data: { id: generateId(), name: 'app-5142-other', urn: 'nsm5142-other:app-5142-other', organizationId: own.id, members: { create: { userId: outsider.id, role: 'member' } } } })).id;
+    const call = () => server.executeOperation(
+      { query: 'mutation($a: ID!, $p: ID){ startChat(agentRef: $a, appRef: $p){ chatId } }', variables: { a: agent.id, p: otherApp } },
+      { contextValue: { db, roles: ['READER'], userId: outsider.id } as Context },
+    ).then((r) => (r.body.kind === 'single' ? r.body.singleResult.errors?.map((e) => ({ message: e.message, extensions: e.extensions })) : null));
+    const before = await call();
+    expect(before?.[0]?.extensions?.code).toBe('AGENT_NOT_FOUND');
+    await dropSystemMemory();
+    expect(await call()).toEqual(before);
+  });
+
   it.each(NAMES)('%s: an outsider gets the not-found answer with or without the system memory', async (op) => {
     const before = await wireError(op, outsider.id);
     expect(before.extensions?.code).toBe('AGENT_NOT_FOUND');
