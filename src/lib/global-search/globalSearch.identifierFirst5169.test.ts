@@ -71,6 +71,20 @@ describe('#5169: identifier candidates take the capped slots before content cand
     expect(r.hits.some((h) => h.memoryId === hiddenMemory)).toBe(false);
   });
 
+  it('a soft-deleted node whose loc or name is the query never takes an identifier slot', async () => {
+    const gone = (await db.node.create({ data: {
+      id: generateId(), memoryId: devMemory, loc: 'dev:gone', name: 'dev:gone', deletedAt: new Date(),
+    } })).id;
+    const byLoc = await portal('dev:gone');
+    expect(byLoc.hits.some((h) => h.id === gone)).toBe(false);
+    const byName = await portal('gone');
+    expect(byName.hits.some((h) => h.id === gone)).toBe(false);
+    // The same node live is found by both, so the empty answers above are the deletedAt filter, not a dead fixture.
+    await db.node.update({ where: { id: gone }, data: { deletedAt: null } });
+    expect((await portal('dev:gone')).hits[0]?.id).toBe(gone);
+    expect((await portal('gone')).hits.some((h) => h.id === gone)).toBe(true);
+  });
+
   it('the total node budget stays the cap', async () => {
     const r = await globalSearch(db, { query: 'preflight', fields: [...ALL_FIELDS], entityTypes: ['node'], limit: 200 }, principal);
     expect(r.total).toBe(200);

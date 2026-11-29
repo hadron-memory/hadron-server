@@ -9,7 +9,7 @@
  *
  * The fixture has no embedding client, so the default (hybrid) mode runs its keyword-only fallback.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../integrations/db/client.js';
 import { cleanDb } from '../../../test/helpers.js';
 import { generateId } from '../../../lib/id.js';
@@ -35,6 +35,8 @@ const ids = (r: { hits: { node: { id: string } }[] }) => r.hits.map((h) => h.nod
 
 const node = async (memoryId: string, loc: string, data: { name?: string; content?: string } = {}) =>
   (await db.node.create({ data: { id: generateId(), memoryId, loc, name: data.name ?? loc, content: data.content ?? null } })).id;
+
+afterEach(() => { vi.restoreAllMocks(); });
 
 beforeEach(async () => {
   await cleanDb(db);
@@ -118,7 +120,37 @@ describe('#5169: the URN half only narrows', () => {
     const unreadable = await findNodes({ query: 'hrn:node:other5169.example:vault:dev:preflight', mode: 'keyword' });
     const missing = await findNodes({ query: `hrn:node:${ROOT}:nosuch:dev:preflight`, mode: 'keyword' });
     expect(ids(unreadable)).toEqual([]);
-    expect(ids(missing)).toEqual([]);
+    // The whole envelope, not only the hits: an unreadable memory and a missing one answer identically.
+    expect(unreadable).toEqual(missing);
+    expect(missing).toEqual({ hits: [], passages: [], total: 0, reason: null, degraded: null });
+  });
+
+  it('the same holds in the default mode and with a memory URN plus a fragment', async () => {
+    for (const mode of [undefined, 'keyword', 'hybrid']) {
+      const unreadable = await findNodes({ query: 'hrn:mem:other5169.example:vault dev:preflight', mode });
+      const missing = await findNodes({ query: `hrn:mem:${ROOT}:nosuch dev:preflight`, mode });
+      expect(unreadable).toEqual(missing);
+      expect(ids(missing)).toEqual([]);
+    }
+  });
+
+  it('a failure resolving the memory is an error, never a clean empty answer', async () => {
+    vi.spyOn(db.memory, 'findFirst').mockRejectedValueOnce(new Error('connection reset'));
+    await expect(findNodes({ query: `hrn:node:${ROOT}:dev:dev:preflight`, mode: 'keyword' })).rejects.toThrow('connection reset');
+  });
+
+  it('a URN naming a system memory makes it explicit, as filter.memoryRefs does; access still bounds it', async () => {
+    const org = await db.organization.findFirstOrThrow({ where: { urn: ROOT } });
+    const sys = (await db.memory.create({ data: { id: generateId(), organizationId: org.id, urn: `${ROOT}:sys`, name: 'Sys', class: 'system' } })).id;
+    const sysNode = await node(sys, 'dev:preflight', { name: 'System preflight' });
+    const byUrn = await findNodes({ query: `hrn:node:${ROOT}:sys:dev:preflight`, mode: 'keyword' });
+    const byFilter = await findNodes({ query: 'dev:preflight', mode: 'keyword', filter: { memoryRefs: [sys] } });
+    expect(ids(byUrn)).toEqual(ids(byFilter));
+    // Reader cannot read the bare system memory: the URN changes nothing about who may read it.
+    const reachable = ids(byFilter).includes(sysNode);
+    expect(ids(byUrn).includes(sysNode)).toBe(reachable);
+    // An unqualified loc query still hides system memories, as before.
+    expect(ids(await findNodes({ query: 'dev:preflight', mode: 'keyword' }))).not.toContain(sysNode);
   });
 
   it('the memory owner still finds the node by its URN (the empty answer above is the gate, not a dead fixture)', async () => {
