@@ -85,6 +85,17 @@ describe('#5443 item 5: only personal and private memories can be the per-Agent 
     expect(await counts({ userId: u })).toBe(3n); // pm only
   });
 
+  it('a private memory made under an Agent is the per-Agent shape too: its nodes count for the user, by both paths and both forms', async () => {
+    const pv = (await db.memory.create({ data: {
+      id: generateId(), name: 'pv', urn: 'c5443-org:pv', class: 'private', userId: u, organizationId: orgId, userMemoryOfAgentId: agentId,
+    } })).id;
+    await addNodes(pv, 2);
+    expect(countsForOwnerOf(await rowOf(pv))).toEqual({ userId: u });
+    expect(await counted(pv)).toEqual({ userId: u });
+    expect(await counts({ userId: u })).toBe(5n); // pm 3 + pv 2
+    expect(await counts({ organizationId: orgId })).toBe(0n);
+  });
+
   it('the database refuses user_id on a knowledge memory, which is what keeps it out of the per-Agent shape', async () => {
     await expect(db.memory.create({ data: {
       id: generateId(), name: 'k2', urn: 'c5443-org:k2', class: 'knowledge', organizationId: orgId, userId: u, userMemoryOfAgentId: agentId,
