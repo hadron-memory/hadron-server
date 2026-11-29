@@ -326,9 +326,11 @@ describe('#5444 metering follow-ups from the #5440 reviews', () => {
     expect(rows[0].markup_basis_points).toBe(2147483647);
     // The debit is not written at all: no ledger row, neither clamped nor wrapped.
     expect(await db.creditLedgerEntry.count()).toBe(0);
-    // ...and the failure is logged, once, by the fail-open catch (which returns null; its 'usage NOT recorded' text
-    // overstates this case, a stated limit of #5444).
-    expect(errors.filter((c) => String(c[0]).startsWith('recordLlmUsage failed'))).toHaveLength(1);
+    // ...and the failure is logged, once, by the fail-open catch (which returns null). #5546: the line says the usage row
+    // is kept and only the debit failed.
+    const failed = errors.filter((c) => String(c[0]).startsWith('recordLlmUsage failed'));
+    expect(failed).toHaveLength(1);
+    expect(String(failed[0][0])).toMatch(/^recordLlmUsage failed \(usage kept, debit NOT recorded\):/);
     expect(returned).toBeNull();
   });
 });
