@@ -9,12 +9,12 @@
  * (`installContractArm`: the shared SQL source with its INSERT bound moved to now + 60 s and its refusal text replaced by
  * the contract wording) and restore the shared source afterwards.
  *
- * Red on main: pins 1, 2, 3 and 5 (main's default is now + 60 s on the app clock, which the contract arm refuses as soon
- * as the app clock is behind the database's, and main does not recognise the contract arm's refusal, so a caller sees an
- * internal error). Pins 4 and 6 are guards that pass on main by design: the previous image's default is still accepted
+ * Red on main: pins 1, 2, 3, 5, 7 and 8 (main's default is now + 60 s on the app clock, which the contract arm refuses as
+ * soon as the app clock is behind the database's; main does not recognise the contract arm's refusal, so a caller sees an
+ * internal error; main has no exported refusal prefix; main accepts an effectiveAt 62 s ahead). Pins 4 and 6 are guards that pass on main by design: the previous image's default is still accepted
  * during the overlap, and the shared SQL source is untouched by this step.
  */
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync, existsSync } from 'node:fs';
 import { Client } from 'pg';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApolloServer } from '@apollo/server';
@@ -29,12 +29,34 @@ const { clearPriceCache, PRICE_CACHE_TTL_MS } = priceCache;
 // Read off the module object so that main (which has neither) fails these pins on their values rather than at import.
 const MIN_LEAD_MS = (priceCache as Record<string, unknown>).PRICE_ROW_MIN_LEAD_MS as number | undefined;
 const MARGIN_MS = (priceCache as Record<string, unknown>).PRICE_ROW_LEAD_MARGIN_MS as number | undefined;
+const REFUSAL_PREFIX = (priceCache as Record<string, unknown>).PRICE_ROW_LEAD_REFUSAL_PREFIX as string | undefined;
 
 const SOURCE = readFileSync(new URL('../../../../prisma/ai-model-price-invariants.sql', import.meta.url), 'utf8');
 const EXPAND_BOUND = "IF NEW.effective_at < (clock_timestamp() AT TIME ZONE 'UTC')\n";
 const EXPAND_REFUSAL = "'Price rows are never dated in the past: a new price takes effect from now on'";
-/** The contract arm's refusal wording (#5505 contract step): the expand image must recognise it. */
-const CONTRACT_REFUSAL = "'Price rows take effect at least 60 seconds from now: a new price is never dated sooner'";
+/**
+ * The contract arm's refusal wording (#5505 contract step), built from the one exported prefix the contract migration
+ * must use (pin 7 holds it to that), so this test cannot drift from what the image recognises.
+ */
+const CONTRACT_REFUSAL = `'${REFUSAL_PREFIX ?? 'Price rows take effect at least'} ${PRICE_CACHE_TTL_MS / 1000} seconds from now: a new price is never dated sooner'`;
+
+/**
+ * Pin 7's rule, as a function so the pin can also prove it bites: a price-row INSERT bound that adds a lead to the
+ * database clock must be refused with `<prefix> <N> seconds from now`, or the serving image would not recognise it.
+ */
+const LEAD_BOUND = /effective_at\s*<\s*\(clock_timestamp\(\)[^\n]*\)\s*\+\s*interval/;
+const addsLeadWithoutRecognisedRefusal = (sql: string, prefix: string) =>
+  LEAD_BOUND.test(sql) && !new RegExp(`'${prefix} \\d+ seconds from now`).test(sql);
+function prismaSqlFiles(): string[] {
+  const root = new URL('../../../../prisma/', import.meta.url);
+  const files = readdirSync(root).filter(f => f.endsWith('.sql')).map(f => new URL(f, root));
+  const migrations = new URL('migrations/', root);
+  for (const d of readdirSync(migrations)) {
+    const f = new URL(`${d}/migration.sql`, migrations);
+    if (existsSync(f)) files.push(f);
+  }
+  return files.map(f => f.pathname);
+}
 
 /** The shared source with the contract step's INSERT bound (now + 60 s) and refusal text, for these pins only. */
 function contractArmSql(): string {
@@ -124,6 +146,24 @@ describe('#5505 expand: setAiModelPrice keeps a named margin over the database l
     await installContractArm();
     await expect(insertDirect(new Date(Date.now() + PRICE_CACHE_TTL_MS - 1_000))).rejects.toMatchObject({ code: '23514' });
     await expect(insertDirect(new Date(Date.now() + PRICE_CACHE_TTL_MS + 1_000))).resolves.toBeTruthy();
+  });
+
+  it('pin 8: an explicit effectiveAt inside the newly refused band (60-65 s ahead) is the typed BAD_USER_INPUT and writes nothing', async () => {
+    const appNow = appClockBehindBy(0);
+    const res = await gql(SET_PRICE, adminCtx(), { input: { ...priceInput, effectiveAt: new Date(appNow.getTime() + 62_000).toISOString() } });
+    expect(res.errors?.[0]?.extensions?.code).toBe('BAD_USER_INPUT');
+    expect(res.errors?.[0]?.message).toMatch(/at least 65 seconds from now/);
+    expect(await db.aiModelPrice.count()).toBe(0);
+  });
+
+  it('pin 7 (guard, coupling to the contract step): every SQL under prisma/ that adds a lead to the price-row INSERT bound refuses with the exported prefix', () => {
+    expect(REFUSAL_PREFIX).toBe('Price rows take effect at least');
+    const files = prismaSqlFiles();
+    expect(files.some(f => f.endsWith('ai-model-price-invariants.sql'))).toBe(true);
+    expect(files.filter(f => addsLeadWithoutRecognisedRefusal(readFileSync(f, 'utf8'), REFUSAL_PREFIX!))).toEqual([]);
+    // The rule bites: the contract arm as this test installs it passes, and the same arm reworded fails.
+    expect(addsLeadWithoutRecognisedRefusal(contractArmSql(), REFUSAL_PREFIX!)).toBe(false);
+    expect(addsLeadWithoutRecognisedRefusal(contractArmSql().replace(CONTRACT_REFUSAL, "'Price rows must be sixty seconds ahead'"), REFUSAL_PREFIX!)).toBe(true);
   });
 
   it('pin 6 (guard): the expand step leaves the database bound at "not in the past" (the contract is a later migration)', () => {

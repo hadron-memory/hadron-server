@@ -34,6 +34,7 @@ import {
   LedgerOwnerDeletedError,
   isServerWrittenSourceType,
   LEDGER_SOURCE_CONFLICT_MESSAGE,
+  PRICE_ROW_LEAD_REFUSAL_PREFIX,
   PRICE_ROW_MIN_LEAD_MS,
   PRICE_TIER_DEFAULT,
   PRICE_TIER_MAX,
@@ -61,10 +62,12 @@ import type { CreditLedgerEntry, AiModelPrice } from '../../../generated/prisma/
  * The price-row trigger's refusal of a row dated too soon (SQLSTATE 23514), as the query engine renders a model write's
  * error. Two wordings, both recognised: #5213's arm as shipped ("never dated in the past") and the #5505 contract arm
  * ("take effect at least 60 seconds from now"). This image must recognise the contract wording BEFORE that migration
- * lands, because it is the image serving when it does (#5505 expand step); the contract migration must keep that prefix.
+ * lands, because it is the image serving when it does (#5505 expand step). The contract wording is built from the one
+ * exported {@link PRICE_ROW_LEAD_REFUSAL_PREFIX}, which the contract migration must use (pinned by #5505 pin 7).
  */
-const TOO_SOON_PRICE_REFUSAL =
-  /PostgresError \{ code: "23514", message: "Price rows (are never dated in the past|take effect at least \d+ seconds from now)/;
+const TOO_SOON_PRICE_REFUSAL = new RegExp(
+  `PostgresError \\{ code: "23514", message: "(Price rows are never dated in the past|${PRICE_ROW_LEAD_REFUSAL_PREFIX} \\d+ seconds from now)`,
+);
 const isTooSoonPriceRefusal = (err: unknown) => err instanceof Error && TOO_SOON_PRICE_REFUSAL.test(err.message);
 
 const badInput = (message: string) =>

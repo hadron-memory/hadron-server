@@ -34,6 +34,14 @@ export const PRICE_ROW_LEAD_MARGIN_MS = 5_000;
 
 /** The lead `setAiModelPrice` enforces and defaults to: the cache lifetime plus {@link PRICE_ROW_LEAD_MARGIN_MS}. */
 export const PRICE_ROW_MIN_LEAD_MS = PRICE_CACHE_TTL_MS + PRICE_ROW_LEAD_MARGIN_MS;
+
+/**
+ * #5505: the opening words of the price-row trigger's CONTRACT-step refusal, the one place they are written. This image
+ * recognises a refusal that starts with them, followed by a whole number of seconds and "seconds from now", so the
+ * contract migration MUST word its refusal `<this prefix> <N> seconds from now…`. `priceLeadExpand5505.test.ts` pin 7
+ * fails on any SQL under `prisma/` that adds a lead to the INSERT bound without this wording.
+ */
+export const PRICE_ROW_LEAD_REFUSAL_PREFIX = 'Price rows take effect at least';
 export const priceCache = new Map<string, CachedPrice>();
 
 /** Test hook: drop the price cache (e.g. after seeding AiModelPrice rows). */
