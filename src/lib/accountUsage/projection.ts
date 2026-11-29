@@ -14,8 +14,8 @@
  *  - V14 `runsOutAt` only when the LOWER bound of the range reaches 100% before the reset;
  *  - V15 advisory only: nothing here authorizes, refuses or moves anything.
  * #5507 (cor:agt:140:02 rev 7, Holger 2026-11-28, hadron-cli#3274 item 3): a jump is used, not a rate; a fall restarts the series;
- * a lookback counts only after a rise of 2 points (whole steps). The weekly shape's hour-of-week rates (`weeklyAdditional`) are NOT
- * changed by these rules: the spec words them for the lookbacks.
+ * a lookback counts only after a rise of 2 points (whole steps, lookbacks only). Rev 9 (Victor's reading of the ruling): the weekly shape's
+ * hour-of-week rates also leave out a jump, and a fall drops the pre-fall pairs of its cycle (`weeklyAdditional`).
  */
 
 export const ACCOUNT_USAGE_COLLECTION = 'account-usage';
@@ -309,17 +309,29 @@ function weeklyAdditional(series: readonly UsageSnapshot[], newest: UsageSnapsho
   if (newest.observedAt.getTime() - first.observedAt.getTime() < WEEKLY_MIN_HISTORY_MS) return null;
   const sums = new Map<number, { total: number; n: number }>();
   const bucketOf = (t: number): number => Math.floor(t / HOUR_MS) % 168;
+  // #5507 (cor:agt:140:02 rev 9): the week's shape leaves a jump out like every lookback does, and a fall drops the pre-fall pairs of
+  // ITS cycle. Pairs of one cycle are contiguous (the series is sorted), so a cycle's rates are held in `run` until the cycle ends and
+  // a fall empties it.
+  let run: { key: number; rate: number }[] = [];
+  const flush = (): void => {
+    for (const r of run) {
+      const cur = sums.get(r.key) ?? { total: 0, n: 0 };
+      sums.set(r.key, { total: cur.total + r.rate, n: cur.n + 1 });
+    }
+    run = [];
+  };
   for (let i = 1; i < series.length; i += 1) {
     const a = series[i - 1]!; const b = series[i]!;
     const ra = a.windows[SEVEN_DAY_MINUTES]!.resetsAt; const rb = b.windows[SEVEN_DAY_MINUTES]!.resetsAt;
-    if (!ra || !rb || Math.abs(ra.getTime() - rb.getTime()) > SAME_RESET_TOLERANCE_MS) continue;
+    if (!ra || !rb || Math.abs(ra.getTime() - rb.getTime()) > SAME_RESET_TOLERANCE_MS) { flush(); continue; }
     const dt = b.observedAt.getTime() - a.observedAt.getTime();
+    const delta = b.windows[SEVEN_DAY_MINUTES]!.pct - a.windows[SEVEN_DAY_MINUTES]!.pct;
+    if (delta < 0) { run = []; continue; }
+    if (delta >= JUMP_MIN_RISE_PCT && dt < JUMP_MAX_GAP_MS) continue;
     if (dt < 5 * 60_000 || dt > 6 * HOUR_MS) continue;
-    const rate = Math.max(0, b.windows[SEVEN_DAY_MINUTES]!.pct - a.windows[SEVEN_DAY_MINUTES]!.pct) / (dt / HOUR_MS);
-    const key = bucketOf(a.observedAt.getTime() + dt / 2);
-    const cur = sums.get(key) ?? { total: 0, n: 0 };
-    sums.set(key, { total: cur.total + rate, n: cur.n + 1 });
+    run.push({ key: bucketOf(a.observedAt.getTime() + dt / 2), rate: delta / (dt / HOUR_MS) });
   }
+  flush();
   let additional = 0;
   const steps: { hours: number; cum: number }[] = [];
   let t = newest.observedAt.getTime();

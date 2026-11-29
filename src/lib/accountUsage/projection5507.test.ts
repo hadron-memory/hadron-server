@@ -171,3 +171,47 @@ describe('#5507 a fall restarts the series', () => {
     expect(run(tiny, W).confidence).toBe('LOW');
   });
 });
+
+describe('#5507 the weekly shape (cor:agt:140:02 rev 9): a jump and the pre-fall pairs of a cycle are left out of its hour-of-week rates', () => {
+  /**
+   * 14 days of 15-minute samples ending now; the 7-day window resets at day 2, 9 and 16 (so the cycle in force has 2 days left).
+   * 0.1 points per active step (08:00-20:00 UTC). Options add ONE +15 jump at `jumpDay`, and a 1-point fall at `fallDay` with the
+   * cycle's pairs before it (from day 7) running `heavy` times faster.
+   */
+  function fortnight(o: { jumpDay?: number; fallDay?: number; heavy?: number }): UsageSnapshot[] {
+    const out: UsageSnapshot[] = [];
+    const start = NOW.getTime() - 14 * 24 * HOUR;
+    const day = (t: number) => (t - start) / (24 * HOUR);
+    let pct = 0;
+    let reset = start + 2 * 24 * HOUR;
+    let jumped = false; let fell = false;
+    for (let t = start; t <= NOW.getTime(); t += 15 * MIN) {
+      if (t >= reset) { pct = 0; reset += 7 * 24 * HOUR; }
+      const hour = new Date(t).getUTCHours();
+      const heavy = o.heavy !== undefined && o.fallDay !== undefined && day(t) >= 7 && day(t) < o.fallDay ? o.heavy : 1;
+      pct += hour >= 8 && hour < 20 ? 0.1 * heavy : 0;
+      if (o.jumpDay !== undefined && !jumped && day(t) >= o.jumpDay) { pct += 15; jumped = true; }
+      if (o.fallDay !== undefined && !fell && day(t) >= o.fallDay) { pct -= 1; fell = true; }
+      out.push({ label: 'a', family: 'claude', host: 'h', observedAt: new Date(t), windows: { [W]: { pct, resetsAt: new Date(reset) } }, workers: ['A'], workersConfigured: true });
+    }
+    return out;
+  }
+  const spread = (p: ReturnType<typeof run>) => p.highPctAtReset! - p.usedPct!;
+
+  it('a 15-point jump in an earlier cycle does not inflate the hour bucket it fell in', () => {
+    const base = run(fortnight({}), W);
+    expect(base).toMatchObject({ status: 'PROJECTED', shape: 'WEEKLY' });
+    const jumped = run(fortnight({ jumpDay: 8.4 }), W);
+    expect(jumped.shape).toBe('WEEKLY');
+    expect(spread(jumped)).toBeCloseTo(spread(base), 0);
+    expect(jumped.runsOutAt).toBeNull();
+  });
+
+  it('a fall drops the pre-fall pairs of its cycle: a burst before the fall does not shape the week', () => {
+    const calm = run(fortnight({ fallDay: 8.5 }), W);
+    const burst = run(fortnight({ fallDay: 8.5, heavy: 5 }), W);
+    expect(calm.shape).toBe('WEEKLY');
+    expect(burst.shape).toBe('WEEKLY');
+    expect(spread(burst)).toBeCloseTo(spread(calm), 3);
+  });
+});
