@@ -411,7 +411,10 @@ import { serverInfoFieldPresence } from '../lib/signing/surface.js';
 // series (the INSUFFICIENT_DATA thresholds then judge what is left; the week's shape drops that cycle's pre-fall pairs). A lookback's burn counts only after a rise of 2 points over it; the
 // longest lookback with a burn always counts, and the confidence follows the lookbacks that count. A client may therefore see a run-out
 // time disappear after a batch update, and a slow account (under 2 points an hour) read MEDIUM where it read HIGH. (0.60.0 is #5412.)
-export const HADRON_SERVER_VERSION = '0.61.0';
+// 0.65.0 — DOCS (no behaviour change) (#5443): the SDL description of `OwnerLimitUsage.used` no longer cites an issue number; it states the
+// same rule (a person's nodes in their personal memory made under an Agent count for that person). (0.62.0 to 0.64.0 are claimed by
+// open PRs.)
+export const HADRON_SERVER_VERSION = '0.65.0';
 
 /**
  * #1006 — the MCP surface's CAPABILITY tokens: what this build can actually do,
