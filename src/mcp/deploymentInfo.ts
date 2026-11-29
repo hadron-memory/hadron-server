@@ -405,7 +405,7 @@ import { serverInfoFieldPresence } from '../lib/signing/surface.js';
 // inside the branch; every other surface treats it as unreadable and memory lists leave it out. Behaviour: `hadron_find_nodes` now carries
 // the App key into its delegated search, so a pure App key's whole-memory read grants also reach MCP search (they already reached GraphQL).
 // (0.59.0 is #5486, merged first.)
-// 0.61.0 — BEHAVIOUR (no SDL change) (#5507, cor:agt:140:02 rev 7): `accountUsageProjection` and `accountUsageAccounts` work out an account's
+// 0.61.0 — BEHAVIOUR (no SDL change) (#5507, cor:agt:140:02 rev 9): `accountUsageProjection` (the only field that projects, with its what-if) works out an account's
 // projected use differently. A rise of 15 points or more between two consecutive snapshots of one window cycle under 30 minutes apart is a
 // jump: it counts in the used share and is left out of every lookback's burn and of the week's hour-of-week shape. Any fall in the used share within one cycle restarts the
 // series (the INSUFFICIENT_DATA thresholds then judge what is left; the week's shape drops that cycle's pre-fall pairs). A lookback's burn counts only after a rise of 2 points over it; the
