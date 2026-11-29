@@ -161,6 +161,12 @@ describe('hadron-internal#92 an organization App', () => {
     await db.memory.update({ where: { id: keyed.id }, data: { deletedAt: null } });
     await M.createTeamChatMessage({}, { appRef: orgApp.urn, body: 'x' }, ctxOf(userAuth(member.id))).catch(() => undefined);
     expect(await db.channel.count({ where: { memoryId: keyed.id } })).toBe(0);
+    // Positive control, same call shape: another Agent of the same App has no foreign row, and the provisioner answers
+    // (so the APP_NOT_FOUND above is the foreign keyed home, not an unrelated failure of these arguments).
+    const second = await db.agent.create({ data: { id: generateId(), name: 'H2', urn: `${org.urn}:h92b`, organizationId: org.id } });
+    await db.appAgent.create({ data: { appId: orgApp.id, agentId: second.id } });
+    const control = await findOrCreateAppClassMemory({ ...args, agentId: second.id, agentUrn: second.urn, agentName: 'H2' }).then(() => 'ok', (e: any) => e?.extensions?.code ?? String(e));
+    expect(control).toBe('ok');
   }, 30_000);
 
   it('the provisioner adopts a same-organization legacy home and never a foreign one', async () => {
