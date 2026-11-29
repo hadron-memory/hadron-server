@@ -427,7 +427,7 @@ import { serverInfoFieldPresence } from '../lib/signing/surface.js';
 // and prompt-template nodes carry `chatbot.conversation`, `chatbot.stage`, `chatbot.prompt`. One migration retypes the existing rows. A
 // client that found a compiled prompt by `nodeType: "compiled-boot-prompt"`, or a rule by the role `boot-prompt-rule`, now finds nothing:
 // filter by role (`prompt.boot.compiled`, or the family `prompt.boot`). The retyped nodes are `system`, so an unqualified listing hides
-// them until #5452 (the opt-in read of `system` nodes, not merged yet) lands. A rule is in the boot-prompt family: only whoever manages its Agent or
+// them: search shows `info` only unless a type is named (Holger, 2026-11-28, cor:api:090:02; #5452 re-scoped), so name `system`. A rule is in the boot-prompt family: only whoever manages its Agent or
 // App approves it, link lint applies to it, and a direct read shows its platform variables as written. Who may WRITE is unchanged: a
 // worker session still writes a rule and is still refused a source (worker sessions writing sources and compiling is PR B). The MCP
 // `nodeType` descriptions no longer list `task` or `compiled-boot-prompt`. The same migration renames a
