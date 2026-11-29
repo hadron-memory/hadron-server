@@ -62,7 +62,11 @@ describe('#5428 a balanced fence after a line-head declaration does not hide a t
     const out = escapeUnterminatedHtml(body);
     expect(out).toBe(template.replace(/§</g, '&lt;'));
     expect(escapeUnterminatedHtml(out)).toBe(out);
-    expect(losers(out)).toEqual([]);
+    // marked reads the fence as closed, so the `<!--` was live there: lost before, kept now. commonmark.js and markdown-it read
+    // the line-3 backticks as an opener that nothing closes, so they hold the anchor as code however the `<` is written (the unclosed-fence class,
+    // not this one): they still lose it.
+    expect(losers(body)).toContain('marked');
+    expect(losers(out)).toEqual(['commonmark.js', 'markdown-it']);
   });
 
   it('the controls the issue filed escape as before', () => {
