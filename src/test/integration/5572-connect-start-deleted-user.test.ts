@@ -7,7 +7,7 @@
  * All four providers share one mount (microsoft, gmail, google-cal, google-drive). The refusal is the one existing 401, byte-identical
  * to a token whose subject does not exist at all, and it comes before any nonce row exists. Real Express app over HTTP, real database.
  */
-import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vitest';
 import type { AddressInfo } from 'node:net';
 import { createServer as createHttpServer, type Server } from 'node:http';
 import { db } from '../../integrations/db/client.js';
@@ -96,6 +96,28 @@ describe.each(PROVIDERS)('#5572 POST /auth/$route/start', ({ route }) => {
     const unknown = await start(route, generateId(), ['ADMIN']);
     const r = await start(route, platformAdminId, ['ADMIN']);
     expect(r).toEqual(unknown);
+    expect(r.status).toBe(401);
+    expect(await nonces()).toBe(0);
+  });
+
+  it('a failed liveness read is a 500, never the bad-token 401, and mints nothing', async () => {
+    // The first matching read is the rate admission's identity lookup (authRate.ts); the handler's liveness read is the next one.
+    const real = db.user.findFirst.bind(db.user);
+    let seen = 0;
+    const spy = vi.spyOn(db.user, 'findFirst').mockImplementation(((args: any) =>
+      args?.where?.deletedAt === null && Object.keys(args.select ?? {}).join() === 'id' && ++seen >= 2
+        ? Promise.reject(new Error('connection lost')) : real(args)) as never);
+    try {
+      const r = await start(route, adminId, ['READER']);
+      expect(seen).toBeGreaterThanOrEqual(2); // the handler's read was reached, so the 500 below is its answer
+      expect(r.status).toBe(500);
+      expect(r.body).not.toContain('connection lost');
+      expect(await nonces()).toBe(0);
+    } finally { spy.mockRestore(); }
+  });
+
+  it('a token whose subject is empty is the bad-token 401 and mints nothing', async () => {
+    const r = await start(route, '', ['READER']);
     expect(r.status).toBe(401);
     expect(await nonces()).toBe(0);
   });

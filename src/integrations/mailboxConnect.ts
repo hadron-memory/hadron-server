@@ -363,14 +363,26 @@ export function mountMailboxConnectRoutes(app: Express, cfg: MailboxConnectConfi
         res.status(401).json({ error: 'Impersonation tokens are not accepted here' });
         return;
       }
-      // #5572 (cor:aut:020:03, "Immediate credential cutoff — all kinds"): the subject is re-checked against the database before
-      // anything is minted, as `resolveJwt` and `GET /auth/me` do. A soft-deleted user, and an unknown subject, get the answer of a
-      // bad token (the catch below); the token's `roles` claim is never taken for authority a deleted account no longer has.
-      const live = await db.user.findFirst({ where: { id: payload.sub, deletedAt: null }, select: { id: true } });
-      if (!live) throw new Error('subject not live');
+      // A subject that is not a non-empty string would make the liveness read below match anything (Prisma drops an undefined filter).
+      if (typeof payload.sub !== 'string' || payload.sub === '') throw new Error('bad subject');
       userId = payload.sub;
       roles = payload.roles;
     } catch {
+      res.status(401).json({ error: 'Invalid or expired token' });
+      return;
+    }
+    // #5572 (cor:aut:020:03, "Immediate credential cutoff"): the subject is re-checked against the database before anything is minted,
+    // as `resolveJwt` and `GET /auth/me` do. A soft-deleted user and an unknown subject get the bad-token answer. A failed read is NOT
+    // that answer (the account's state is unknown): it is a 500 that mints nothing.
+    let live: { id: string } | null;
+    try {
+      live = await db.user.findFirst({ where: { id: userId, deletedAt: null }, select: { id: true } });
+    } catch {
+      console.error('mailbox_connect.liveness_read_failed');
+      res.status(500).json({ error: 'Could not verify the account' });
+      return;
+    }
+    if (!live) {
       res.status(401).json({ error: 'Invalid or expired token' });
       return;
     }
