@@ -450,7 +450,8 @@ import { serverInfoFieldPresence } from '../lib/signing/surface.js';
 // pointer (`pointerSet` is false) or provisions an organisation grant (`BOOT_PROMPT_GRANT_REQUIRED`, whose text changed), and every other
 // refusal is the one `BOOT_PROMPT_COMPILE_NOT_PERMITTED`. Unchanged: only a compile writes a compiled node (`BOOT_PROMPT_COMPILED_WRITE`);
 // a worker session approves a source, a rule or a compiled node only under a batch grant (`bootprompt.compile.approve`, where
-// `BOOT_PROMPT_WORKER_SESSION_REFUSED` is still the answer); what is served is the last approved revision. A client that treated the
+// `BOOT_PROMPT_WORKER_SESSION_REFUSED` is still the answer); what is served is the newest revision
+// whose approval is the compiled node's CURRENT approval, so recompiling an earlier approved text does not bring it back. A client that treated the
 // write refusal as "ask a person to edit" can now let the session edit and compile, and ask the person to approve.
 // (0.66.0 is #5453 PR A, which this is stacked on.)
 export const HADRON_SERVER_VERSION = '0.67.0';

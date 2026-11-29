@@ -197,15 +197,13 @@ describe('#5453 Ask 5: a worker session compiles with no grant, where it may wri
   });
 });
 
-describe('#5453 Ask 5: "the last approved revision" is judged by TEXT, for a worker session\'s compile as for anyone\'s', () => {
-  // An approval covers a text, not a revision number (cor:dmo:120:04: only a change to the hashed content ends an
-  // approval). So a compile that reproduces a text a person approved EARLIER writes a revision that reads approved,
-  // and the serve picks it as the newest approved one. That is the law as it stands and it was true of a person's
-  // compile and of a batch compile before #5453. What Ask 5 changes is who can cause it with no person in the loop: a
-  // worker session that may write the memory can put the source back to an earlier approved text and compile. It
-  // can never get a text served that no person approved. Pinned as it is, so a change of this rule is a deliberate
-  // one (reported on the PR for a ruling).
-  it('a compile to a NEW text is not served; a compile back to an EARLIER approved text is, with no new approval act', async () => {
+describe('#5453 Ask 5: what is served is the text of the CURRENT approval, for a worker session\'s compile as for anyone\'s', () => {
+  // An approval covers a text (cor:dmo:120:04), so a compile that reproduces a text a person approved EARLIER writes a
+  // revision that reads approved. The serve no longer picks it once a later text was approved: a compiled prompt is
+  // served only from a revision whose approval is the node's current one (#5464, Gustav's finding; Peter's disposition).
+  // So a worker session that may write the memory cannot bring back a superseded text by recompiling it; only a person's
+  // approval moves what is served. A compile to the currently approved text again (a byte-identical restore) still serves.
+  it('a compile to a NEW text is not served; a compile back to an EARLIER approved text is not served either', async () => {
     const s = await source(agentMemId, 'boot:source', 'text one');
     const first = await compileAgent(ctxOf(manager.id));
     await M.approveNode(null, { nodeRef: first.node.id }, ctxOf(manager.id));
@@ -218,12 +216,21 @@ describe('#5453 Ask 5: "the last approved revision" is judged by TEXT, for a wor
     await asWorker(() => M.updateNode(null, { input: { ref: s.id, content: 'text three, never approved' } }, ctxOf(manager.id)));
     await asWorker(() => compileAgent(ctxOf(manager.id)));
     expect(await served()).toBe('text two');
-    // The earlier approved text again: the session's compile is served, and no approval was recorded for it.
+    // The earlier approved text again: the session's compile is NOT served; the current approval (text two) still is.
     const approvedRevNo = (await db.node.findUniqueOrThrow({ where: { id: first.node.id } })).approvedRevNo;
     await asWorker(() => M.updateNode(null, { input: { ref: s.id, content: 'text one' } }, ctxOf(manager.id)));
     await asWorker(() => compileAgent(ctxOf(manager.id)));
-    expect(await served()).toBe('text one');
+    expect(await served()).toBe('text two');
     expect((await db.node.findUniqueOrThrow({ where: { id: first.node.id } })).approvedRevNo).toBe(approvedRevNo);
+    // The currently approved text compiled again (a byte-identical restore) is served.
+    await asWorker(() => M.updateNode(null, { input: { ref: s.id, content: 'text two' } }, ctxOf(manager.id)));
+    await asWorker(() => compileAgent(ctxOf(manager.id)));
+    expect(await served()).toBe('text two');
+    // And a person approving text one again moves the serve back to it.
+    await asWorker(() => M.updateNode(null, { input: { ref: s.id, content: 'text one' } }, ctxOf(manager.id)));
+    await asWorker(() => compileAgent(ctxOf(manager.id)));
+    await M.approveNode(null, { nodeRef: first.node.id }, ctxOf(manager.id));
+    expect(await served()).toBe('text one');
   });
 });
 
