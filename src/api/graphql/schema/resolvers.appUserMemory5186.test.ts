@@ -224,3 +224,29 @@ describe('erasure and App deletion leave the members\' memories (S6 detach)', ()
     expect(await canReadMemoryRecord(asUser(guest.id), m.id)).toBe(true);
   });
 });
+
+describe('erasure (S6 detach): an account\'s erasure takes its own memory and leaves the other person\'s', () => {
+  const gone = async (id: string) => {
+    const row = await db.memory.findUnique({ where: { id } });
+    return row === null || row.deletedAt !== null;
+  };
+
+  it.each(['private', 'personal'] as const)('erasing the App owner leaves the member\'s %s memory, detached and readable by the member', async (klass) => {
+    const memberMem = await mk(guest, klass);
+    const ownerMem = await mk(owner, klass);
+    await resolvers.Mutation.deleteUser(null, {}, asUser(owner.id, { roles: ['READER'] }));
+    expect(await gone(ownerMem.id)).toBe(true);
+    expect(await gone(memberMem.id)).toBe(false);
+    expect(await canReadMemoryRecord(asUser(guest.id), memberMem.id)).toBe(true);
+    expect(await canReadMemory(db, { userId: guest.id, roles: [] } as never, memberMem.id)).toBe(true);
+  });
+
+  it.each(['private', 'personal'] as const)('erasing the member removes their %s memory and leaves the owner\'s', async (klass) => {
+    const memberMem = await mk(guest, klass);
+    const ownerMem = await mk(owner, klass);
+    await resolvers.Mutation.deleteUser(null, {}, asUser(guest.id, { roles: ['READER'] }));
+    expect(await gone(memberMem.id)).toBe(true);
+    expect(await gone(ownerMem.id)).toBe(false);
+    expect(await canReadMemoryRecord(asUser(owner.id), ownerMem.id)).toBe(true);
+  });
+});
