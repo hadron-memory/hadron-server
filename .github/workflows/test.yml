@@ -176,6 +176,12 @@ jobs:
         timeout-minutes: 45
         env:
           HADRON_TEST_MAX_WORKERS: '3'
+          # #5591 (lever 1): on the PRIVATE mirror only, vitest's default per-test and per-hook timeouts (5 s and 10 s)
+          # are raised to 30 s and 60 s. Its hosted runners have 2 vCPUs (nproc=2) where the public ones have 4, so three
+          # forks plus the service cluster starve tests that pass alone (#5581 comment 7261434863). A public run gets
+          # the empty string, so its command line is unchanged. Only the DEFAULTS move: a test or hook that states its
+          # own timeout keeps it, and no product timeout or env default changes. Pinned by privateTestTimeouts5591.test.mjs.
+          VITEST_TIMEOUT_ARGS: ${{ github.event.repository.private && '--testTimeout=30000 --hookTimeout=60000' || '' }}
           WATCHDOG_MINUTES: '40'
           WATCHDOG_STEP_TIMEOUT_MINUTES: '45'
         run: |
@@ -193,7 +199,8 @@ jobs:
           sampler=$!
           trap 'kill "$sampler" 2>/dev/null || true' EXIT
           timeout -k 10 120 psql "$DATABASE_URL" -Atc "SELECT 'cluster: ' || version()"
-          scripts/ci/vitest-watchdog.sh -- pnpm test --shard=${{ matrix.shard }}/${{ env.SHARD_TOTAL }}
+          # Unquoted on purpose: empty on a public run (no argument at all), two arguments on the private mirror.
+          scripts/ci/vitest-watchdog.sh -- pnpm test --shard=${{ matrix.shard }}/${{ env.SHARD_TOTAL }} $VITEST_TIMEOUT_ARGS
 
       # #4487: the pg16 floor lane also runs the file holding #4476's version-dependent pins, whichever shard owns it:
       # here the PG17-only pins skip and the no-GUC guard path is the live executor (the PG17 lanes run the rest).

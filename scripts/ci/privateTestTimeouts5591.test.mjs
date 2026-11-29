@@ -1,0 +1,85 @@
+// #5591 (gate CHECKED T1 by Xan; lever 1 only): the private mirror's hosted Unit Tests raise vitest's DEFAULT per-test
+// and per-hook timeouts, and the public run is unchanged. No Actions run and no test database: the pins read the real
+// test.yml, run the step's real command line through bash with a stand-in for the watchdog, and run the real vitest
+// binary on a throwaway fixture with the exact arguments the private run gets.
+//
+// Pins:
+//   1. the value is keyed on the repository being private and is EMPTY otherwise, so a public run gets no argument;
+//   2. the command line: with the public (empty) value the watchdog gets exactly the pre-#5591 arguments; with the
+//      private value it gets those plus the two timeout arguments, and nothing else changes;
+//   3. the arguments take effect in vitest: a test's timeout reads 30000 (5000 without them), and a hook that runs
+//      past vitest's 10 s default passes with them and times out without them (the control).
+import { test, expect } from 'vitest';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { fileURLToPath } from 'node:url';
+import { parse } from 'yaml';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const repo = join(here, '..', '..');
+const vitestBin = join(repo, 'node_modules', '.bin', 'vitest');
+const PRIVATE_ARGS = '--testTimeout=30000 --hookTimeout=60000';
+
+const step = () => {
+  const wf = parse(readFileSync(join(repo, '.github/workflows/test.yml'), 'utf8'));
+  const s = wf.jobs['test-shard'].steps.find((x) => typeof x.name === 'string' && x.name.startsWith('Run vitest suite'));
+  expect(s, 'the Run vitest suite step').toBeTruthy();
+  return s;
+};
+
+test('1. the timeout arguments are set only when the repository is private, and are empty otherwise', () => {
+  const value = String(step().env.VITEST_TIMEOUT_ARGS);
+  // GitHub's `a && b || c`: b when a is true (b is a non-empty string), c otherwise. c is the empty string.
+  expect(value).toBe(`\${{ github.event.repository.private && '${PRIVATE_ARGS}' || '' }}`);
+  // Only the two defaults, raised: no other vitest option rides on the private value.
+  expect(PRIVATE_ARGS.split(' ')).toEqual(['--testTimeout=30000', '--hookTimeout=60000']);
+});
+
+test('2. the public command line is the pre-#5591 one; the private one adds exactly the two arguments', () => {
+  const run = step().run.split('\n').filter((l) => l.trim() !== '');
+  const last = run[run.length - 1];
+  expect(last).toBe('scripts/ci/vitest-watchdog.sh -- pnpm test --shard=${{ matrix.shard }}/${{ env.SHARD_TOTAL }} $VITEST_TIMEOUT_ARGS');
+  // Stand in for the watchdog (print its arguments, one per line) and fill in the two expressions.
+  const line = last
+    .replace('scripts/ci/vitest-watchdog.sh', 'printf "%s\\n"')
+    .replace('${{ matrix.shard }}', '3')
+    .replace('${{ env.SHARD_TOTAL }}', '12');
+  const argv = (value) => {
+    const r = spawnSync('bash', ['-ec', line], { env: { PATH: process.env.PATH, VITEST_TIMEOUT_ARGS: value }, encoding: 'utf8' });
+    expect(r.status, r.stderr).toBe(0);
+    return r.stdout.trimEnd().split('\n');
+  };
+  const before = ['--', 'pnpm', 'test', '--shard=3/12'];
+  expect(argv('')).toEqual(before);
+  expect(argv(PRIVATE_ARGS)).toEqual([...before, '--testTimeout=30000', '--hookTimeout=60000']);
+});
+
+test('3. vitest applies the private arguments to the test and hook defaults (with the default as control)', { timeout: 120_000 }, () => {
+  const dir = mkdtempSync(join(tmpdir(), 'timeouts5591-'));
+  try {
+    writeFileSync(join(dir, 'vitest.config.mjs'), 'export default {};\n');
+    writeFileSync(join(dir, 'fixture.test.mjs'), [
+      "import { beforeAll, test } from 'vitest';",
+      "import { writeFileSync } from 'node:fs';",
+      // Just past vitest's 10 s hook default.
+      'beforeAll(() => new Promise((r) => setTimeout(r, 10_500)));',
+      "test('t', (ctx) => { writeFileSync(process.env.TIMEOUT_OUT, String(ctx.task.timeout)); });",
+      '',
+    ].join('\n'));
+    const out = join(dir, 'timeout.txt');
+    const vitest = (args) => spawnSync(vitestBin, ['run', '--root', dir, ...args], {
+      cwd: dir, env: { ...process.env, TIMEOUT_OUT: out, CI: '1' }, encoding: 'utf8',
+    });
+    const withArgs = vitest(PRIVATE_ARGS.split(' '));
+    expect(withArgs.status, withArgs.stdout + withArgs.stderr).toBe(0);
+    expect(readFileSync(out, 'utf8')).toBe('30000');
+    rmSync(out);
+    const control = vitest([]);
+    expect(control.status).not.toBe(0);
+    expect(control.stdout + control.stderr).toMatch(/Hook timed out in 10000ms/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
