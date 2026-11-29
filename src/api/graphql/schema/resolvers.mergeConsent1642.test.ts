@@ -33,7 +33,7 @@ async function fixture() {
   const key = { proofHash: createHash('sha256').update(proof).digest('hex') };
   const c = await db.userMergeConsent.findUniqueOrThrow({ where: key });
   const context = (userId: string): Context => ({ db, userId, roles: ['READER'], login: { at: c.createdAt.getTime(), method: 'email' } });
-  const execute = () => mergeUsers(db, { sourceUserId: source.id, targetUserId: target.id, actorUserId: admin.id, mergeGlobalRoles: true, consentProof: proof });
+  const execute = () => mergeUsers(db, { sourceUserId: source.id, targetUserId: target.id, actorUserId: admin.id, consentProof: proof });
   return { admin, source, target, proof, key, c, context, execute };
 }
 
@@ -70,7 +70,7 @@ it('rejects expiry and exact ordered-pair substitution without transferring data
   const f = await fixture();
   await approveUserMergeConsent(f.context(f.source.id), f.proof, f.source.id, f.target.id);
   await approveUserMergeConsent(f.context(f.target.id), f.proof, f.source.id, f.target.id);
-  await expect(mergeUsers(db, { sourceUserId: f.target.id, targetUserId: f.source.id, actorUserId: f.admin.id, mergeGlobalRoles: true, consentProof: f.proof })).rejects.toMatchObject({ extensions: { code: 'MERGE_CONSENT_REQUIRED' } });
+  await expect(mergeUsers(db, { sourceUserId: f.target.id, targetUserId: f.source.id, actorUserId: f.admin.id, consentProof: f.proof })).rejects.toMatchObject({ extensions: { code: 'MERGE_CONSENT_REQUIRED' } });
   await db.userMergeConsent.update({ where: f.key, data: { expiresAt: new Date(0) } });
   await expect(f.execute()).rejects.toMatchObject({ extensions: { code: 'MERGE_CONSENT_REQUIRED' } });
   await expect(approveUserMergeConsent(f.context(f.source.id), f.proof, f.source.id, f.target.id)).rejects.toMatchObject({ extensions: { code: 'MERGE_CONSENT_REQUIRED' } });
@@ -126,7 +126,7 @@ it('another platform admin cannot execute the requester’s approved proof', asy
   await approveUserMergeConsent(f.context(f.source.id), f.proof, f.source.id, f.target.id);
   await approveUserMergeConsent(f.context(f.target.id), f.proof, f.source.id, f.target.id);
   await expect(mergeUsers(db, { sourceUserId: f.source.id, targetUserId: f.target.id, actorUserId: other.id,
-    mergeGlobalRoles: true, consentProof: f.proof })).rejects.toMatchObject({ extensions: { code: 'MERGE_CONSENT_REQUIRED' } });
+    consentProof: f.proof })).rejects.toMatchObject({ extensions: { code: 'MERGE_CONSENT_REQUIRED' } });
   expect((await db.userMergeConsent.findUniqueOrThrow({ where: f.key })).consumedAt).toBeNull();
   expect((await db.user.findUniqueOrThrow({ where: { id: f.source.id } })).deletedAt).toBeNull();
   await expect(f.execute()).resolves.toMatchObject({ id: f.target.id });
@@ -167,13 +167,13 @@ it('an admin API key cannot execute a dual-approved merge', async () => {
   expect(await db.userMerge.count()).toBe(0);
 });
 
-it.each([false, true])('a requester demoted after begin cannot execute under lock (mergeGlobalRoles=%s)', async (mergeGlobalRoles) => {
+it('a requester demoted after begin cannot execute under lock', async () => {
   const f = await fixture();
   await approveUserMergeConsent(f.context(f.source.id), f.proof, f.source.id, f.target.id);
   await approveUserMergeConsent(f.context(f.target.id), f.proof, f.source.id, f.target.id);
   await db.user.update({ where: { id: f.admin.id }, data: { roles: ['READER'] } });
   await expect(mergeUsers(db, { sourceUserId: f.source.id, targetUserId: f.target.id,
-    actorUserId: f.admin.id, mergeGlobalRoles, consentProof: f.proof })).rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } });
+    actorUserId: f.admin.id, consentProof: f.proof })).rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } });
   expect((await db.userMergeConsent.findUniqueOrThrow({ where: f.key })).consumedAt).toBeNull();
   expect((await db.user.findUniqueOrThrow({ where: { id: f.source.id } })).deletedAt).toBeNull();
   expect(await db.userMerge.count()).toBe(0);
