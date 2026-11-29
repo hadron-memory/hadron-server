@@ -22,6 +22,7 @@ import { cleanDb } from '../test/helpers.js';
 import { generateId } from '../lib/id.js';
 import { mintUserApiKey } from '../middleware/auth.js';
 import { signJwt } from '../auth/jwt.js';
+import { isBillingOnlyPrincipal } from '../lib/auth/billingRole.js';
 import { closeServerIfStarted, createServerOnCleanDb } from '../test/startServerFixture.js';
 
 vi.mock('../integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
@@ -297,5 +298,43 @@ describe('#5097 /mcp', () => {
     const after = await mcp(readerKey, toolsList(), sessionId);
     expect(after.status).toBe(403);
     expect(await after.json()).toMatchObject({ error: 'Forbidden', code: 'FORBIDDEN' });
+  });
+  it('a live session id of ANOTHER principal answers the BILLING key 404, the same as an unknown id (no existence oracle)', async () => {
+    const opened = await mcp(readerKey, initialize());
+    expect(opened.status).toBe(200);
+    await opened.text();
+    const foreign = await mcp(billingKey, toolsList(), opened.headers.get('mcp-session-id')!);
+    const unknown = await mcp(billingKey, toolsList(), '00000000-0000-4000-8000-000000000000');
+    expect(foreign.status).toBe(404);
+    expect(unknown.status).toBe(404);
+    expect(await foreign.text()).toBe(await unknown.text());
+  });
+
+  it('the SSE GET on a connection opened before the user became BILLING-only is refused 403', async () => {
+    const opened = await mcp(readerKey, initialize());
+    expect(opened.status).toBe(200);
+    await opened.text();
+    const sessionId = opened.headers.get('mcp-session-id')!;
+    await (await mcp(readerKey, { jsonrpc: '2.0', method: 'notifications/initialized' }, sessionId)).text();
+    await db.user.update({ where: { id: readerUser }, data: { roles: ['BILLING'] } });
+    const stream = await fetch(`${base}/mcp`, {
+      headers: { authorization: `Bearer ${readerKey}`, accept: 'text/event-stream', 'mcp-session-id': sessionId },
+    });
+    expect(stream.status).toBe(403);
+    expect(await stream.json()).toMatchObject({ error: 'Forbidden', code: 'FORBIDDEN' });
+  });
+});
+
+describe('#5097 roles come from the stored row, never a credential claim', () => {
+  it('/graphql refuses a sign-in JWT that claims READER for a BILLING-only user', async () => {
+    const jwt = await signJwt({ sub: billingUser, roles: ['READER'] });
+    expect(firstError(await gql('{ me { id } }', jwt))).toEqual(FORBIDDEN);
+    // Control: the same claim for a stored READER is admitted.
+    expect((await gql('{ me { id } }', await signJwt({ sub: readerUser, roles: ['BILLING'] }))).json.data?.me?.id).toBe(readerUser);
+  });
+
+  it('a context with no user is never billing-only, whatever roles it carries', () => {
+    expect(isBillingOnlyPrincipal({ roles: ['BILLING'] })).toBe(false);
+    expect(isBillingOnlyPrincipal({ userId: 'u', roles: ['BILLING'] })).toBe(true);
   });
 });
