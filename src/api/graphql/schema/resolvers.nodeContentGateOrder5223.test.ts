@@ -12,9 +12,10 @@
  *
  * Placement note (carried over from the restore door's removed size check): #5223 orders the
  * role-writer and authoring gates before the ceiling, not every content check. Two payload-dependent
- * content refusals — assertNoMintedSpecUnmark (#1468) and assertIncludesWritable (#2040) — deliberately
- * stay AFTER the ceiling wherever a door still measures size (main's order; the merge door's shape).
- * The restore door no longer measures size at all (#5432), so nothing here pins that order for it.
+ * content refusals — assertNoMintedSpecUnmark (#1468) and assertIncludesWritable (#2040) — stay AFTER
+ * the ceiling on the update and merge doors (main's order). The search-and-replace family differs:
+ * assertNoMintedSpecUnmark runs BEFORE the ceiling there (the GraphQL apply and the MCP ceiling paths).
+ * The restore door no longer measures size at all (#5432), so nothing here pins any order for it.
  */
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApolloServer } from '@apollo/server';
