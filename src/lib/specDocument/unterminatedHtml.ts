@@ -1329,7 +1329,7 @@ const MAX_CLOSE_CANDIDATES = 8;
  */
 function lastFenceInContainer(text: string): boolean {
   const lines = text.split('\n');
-  const fenceLine = /^(?:[ ]{0,3}(?:>[ \t]*)+|[ ]{0,3}(?:[-*+]|\d{1,9}[.)])[ \t]+| *)(?:`{3,}|~{3,})/;
+  const fenceLine = /^(?:[ ]{0,3}(?:>[ \t]*)+|[ ]{0,3}(?:[-*+]|\d{1,9}[.)])[ \t]+|[ \t]*)(?:`{3,}|~{3,})/;
   let i = lines.length - 1;
   while (i >= 0 && !fenceLine.test(lines[i]!)) i -= 1;
   if (i < 0) return false;
@@ -1337,8 +1337,11 @@ function lastFenceInContainer(text: string): boolean {
   if (/^[ ]{0,3}(?:>|[-*+][ \t]|\d{1,9}[.)][ \t])/.test(line)) return true;
   if (!/^[ \t]/.test(line)) return false;
   for (let j = i - 1; j >= 0; j -= 1) {
-    if (lines[j]!.trim() === '' || /^[ \t]/.test(lines[j]!)) continue;
-    return /^(?:[-*+]|\d{1,9}[.)])(?:[ \t]|$)/.test(lines[j]!);
+    const above = lines[j]!;
+    if (above.trim() === '') continue;
+    // A list marker indented one to three spaces is still a list item's first line (#5523 blind delta); a line indented further is its content.
+    if (/^[ ]{0,3}(?:[-*+]|\d{1,9}[.)])(?:[ \t]|$)/.test(above)) return true;
+    if (!/^[ \t]/.test(above)) return false;
   }
   return false;
 }

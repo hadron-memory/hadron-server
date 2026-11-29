@@ -143,6 +143,9 @@ describe('#5523 QA: a fence inside a container is left as authored', () => {
     ['a bullet item', '- item\n  ```\n  code'],
     ['an ordered item', '1. item\n   ```\n   code'],
     ['a tilde fence in a bullet item', '- item\n  ~~~\n  code'],
+    ['a list marker indented one space', ' - item\n   ```\n   code'],
+    ['an ordered marker indented three spaces', '   1. item\n      ```\n      code'],
+    ['a tab-indented fence in a bullet item', '- item\n\t```\n\tcode'],
   ])('%s: the anchor stays live in the markdown readers, as on main', (_label, body) => {
     expect(losers(body, MARKDOWN)).toEqual([]);
     expect(neutraliseBodyEnd(body)).toBe(body);
