@@ -136,6 +136,10 @@ describe('#5556 locs on a plain memory', () => {
     // A keyword query refuses the same way, before any ranking.
     const kw = await refusal(findNodes({ query: 'marker', mode: 'keyword', filter: { memoryRefs: [memoryId], locs: [] } }));
     expect(kw.code).toBe('BAD_USER_INPUT');
+    // So does a call naming a spec-049 scope that does not resolve: the scope wrapper answers before the core read.
+    const scoped = await refusal(findNodes({ scope: 'no-such-scope-5556', filter: { locs: [] } }));
+    expect(scoped.code).toBe('BAD_USER_INPUT');
+    expect(scoped.message).toContain('filter.locs');
   });
 
   it('4: admits exactly the cap, and the cap is never below the segment page\'s', async () => {

@@ -69,6 +69,8 @@ function filterClause(f: NodeSqlFilter | undefined, bind: (v: unknown) => string
   // #2832 — compared against the SAME expression the expression index is built on, with an equality (never a
   // LIKE), so the planner uses it and `_` / `%` in a loc stay literal. An empty loc (the mirror root) is nobody's child.
   if (flt.childrenOf != null) parts.push(`(${PARENT_LOC_SQL} = ${bind(flt.childrenOf)} AND loc <> '')`);
+  // #5556 — exact equality over a bound text array (never a LIKE), so `_` / `%` in a loc stay literal.
+  if (flt.locs) parts.push(`loc = ANY(${bind(flt.locs)}::text[])`);
   if (flt.createdBy) parts.push(`created_by = ${bind(flt.createdBy)}`);
   // #3193: use the same Date parse as the ORM path (including date-only inputs and caller offsets), then bind UTC-naive.
   // Keep the column bare for indexes; PostgreSQL must not interpret an offset-less bound in the session's zone.
