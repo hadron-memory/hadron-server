@@ -114,7 +114,8 @@ describe('parity', () => {
     // come after the signing ones, and last. The signing and registration files are independent (neither names the other's tables),
     // so their relative order is free: post-push \ir's registration first, this migration holds signing first, and that is not drift.
     const postPush = read('prisma/post-push.sql');
-    const ir = (f: string) => postPush.indexOf(`\\ir ${f}`);
+    // Anchored to a whole line (Georgia F8): a commented-out include never counts.
+    const ir = (f: string) => postPush.search(new RegExp(`^\\\\ir ${f.replace(/\./g, '\\.')}$`, 'm'));
     for (const f of ['grant-signing-invariants.sql', 'passkey-registration-invariants.sql', 'grant-selection-signing-invariants.sql']) {
       expect(ir(f), `post-push includes ${f}`).toBeGreaterThanOrEqual(0);
     }
@@ -198,9 +199,11 @@ describe('P19 selection lifecycle', () => {
   });
   it('after the lifetime the selection and its open items expire together, and nothing else ends it', async () => {
     // #5260 F8: expires_at is immutable once written and re-stamped from the platform clock at insert, so a short lifetime plus a
-    // short poll is the deterministic way to reach "passed" (the early refusal is pinned above, on its own fixture).
-    const f = await fixture('300 milliseconds');
-    for (let i = 0; i < 100; i++) {
+    // short poll is the way to reach "passed" (the early refusal is pinned above, on its own fixture). 2 s, not 300 ms (Georgia F1):
+    // the fixture inserts the selection and then its items, and an item needs an OPEN selection, so the lifetime must outlast a
+    // stalled setup; the poll ceiling (200 x 50 ms) and the explicit timeout leave headroom above it.
+    const f = await fixture('2 seconds');
+    for (let i = 0; i < 200; i++) {
       const [{ over }] = await query<{ over: boolean }>(`SELECT hadron_signing_now() >= expires_at AS over FROM grant_signing_selections WHERE id = $1`, f.sel);
       if (over) break;
       await new Promise((r) => setTimeout(r, 50));
@@ -211,7 +214,7 @@ describe('P19 selection lifecycle', () => {
     expect(await stateOf('grant_signing_requests', f.r2)).toBe('expired');
     const [row] = await query<{ same: boolean }>(`SELECT ended_at = expires_at AS same FROM grant_signing_selections WHERE id = $1`, f.sel);
     expect(row.same).toBe(true);
-  });
+  }, 20000);
 });
 
 // #5192 (lib site): the one-grant withdraw's lockRequest refuses a selection item — an item ends
@@ -220,9 +223,11 @@ describe('an item is never withdrawn alone (lib site, #5192)', () => {
   it('the one-grant withdraw of a selection item is SIGNING_REQUEST_NOT_FOUND; the item and its selection stay open', async () => {
     const f = await fixture();
     // #5260 F7: the refusal's class and code, not its message text.
-    await expect(db.$transaction((tx) => withdrawGrantSigningRequestInTransaction(tx, f.r1, {
+    const withdraw = db.$transaction((tx) => withdrawGrantSigningRequestInTransaction(tx, f.r1, {
       appId: w.appId, caller: { userId: w.userId, appId: null },
-    }))).rejects.toSatisfy((e: unknown) => e instanceof GrantSigningRefusal && e.code === 'SIGNING_REQUEST_NOT_FOUND');
+    }));
+    await expect(withdraw).rejects.toBeInstanceOf(GrantSigningRefusal);
+    await expect(withdraw).rejects.toMatchObject({ code: 'SIGNING_REQUEST_NOT_FOUND' });
     expect(await stateOf('grant_signing_requests', f.r1)).toBe('open');
     expect(await stateOf('grant_signing_requests', f.r2)).toBe('open');
     expect(await stateOf('grant_signing_selections', f.sel)).toBe('open');

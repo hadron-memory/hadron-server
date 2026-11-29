@@ -142,10 +142,6 @@ async function prove(id: string, who: { id: string; key: SoftPasskey }, opts: { 
   }
   return { cookie, status: r.status, json, text };
 }
-/**
- * #5260 F5: ONE counter convention. Every assertion signs with the passkey's stored counter + 1, read when the assertion is made
- * (`nextCounter`), so no test depends on what an earlier test left stored.
- */
 async function signingBody(p: Proved, who: { id: string; key: SoftPasskey }) {
   const s = p.json.signing as { ceremonyId: string; challenge: string };
   const a = who.key.assert({ payload: Buffer.alloc(0), rawChallenge: Buffer.from(s.challenge, 'base64url'), origin: ORIGIN, rpId: RP, counter: await nextCounter(who) });
@@ -166,7 +162,7 @@ const pinsOf = (selectionId: string) => db.grantSigningRequest.findMany({
  * #5192: an assertion that VERIFIES over an arbitrary named set — the exact bytes completion rebuilds for `named` (the payload
  * builders are the production ones, so the signature is honest for that set). Only the ceremony's minted challenge hash can refuse it.
  */
-async function namedSetAssertion(selectionId: string, who: { key: SoftPasskey }, named: Array<{ grantId: string; version: number; termsHash: string }>, counter: number) {
+async function namedSetAssertion(selectionId: string, who: { id: string; key: SoftPasskey }, named: Array<{ grantId: string; version: number; termsHash: string }>, counter: number) {
   // #5260 F9: the selection's pinned payload version, read through the model; a missing selection is a named failure, not a TypeError.
   const sel = await db.grantSigningSelection.findUnique({ where: { id: selectionId }, select: { payloadVersion: true } });
   if (!sel) throw new Error(`namedSetAssertion: selection ${selectionId} not found`);
@@ -181,8 +177,15 @@ const FORBIDDEN = '{"error":"forbidden"}';
 const grantRow = (id: string) => db.$queryRawUnsafe<Array<{ activated_at: Date | null; verified_by: string | null; signature_id: string | null }>>(
   'SELECT activated_at, verified_by, signature_id FROM grants WHERE id = $1', id).then((r) => r[0]);
 const counterOf = (userId: string) => db.$queryRawUnsafe<Array<{ counter: bigint }>>('SELECT max(counter) AS counter FROM passkey_credentials WHERE owner_id = $1', userId).then((r) => Number(r[0].counter));
-/** The counter the next assertion of `who` signs with: the stored counter + 1 (#5260 F5). */
-const nextCounter = async (who: { id: string }) => (await counterOf(who.id)) + 1;
+/**
+ * #5260 F5: ONE counter convention. Every assertion signs with ITS credential's stored counter + 1, read when the assertion is made,
+ * so no test depends on what an earlier test left stored. Keyed on the credential, not the owner (Georgia F2): a per-credential
+ * counter bug can't hide behind another passkey of the same person. Each fixture person signs one assertion at a time.
+ */
+const nextCounter = async (who: { key: SoftPasskey }) => {
+  const c = await db.passkeyCredential.findUniqueOrThrow({ where: { credentialId: new Uint8Array(who.key.credentialId) }, select: { counter: true } });
+  return Number(c.counter) + 1;
+};
 const activateEvents = (grantId: string) => db.grantEvent.count({ where: { grantId, action: 'ACTIVATE' } });
 const selState = (id: string) => db.grantSigningSelection.findUniqueOrThrow({ where: { id }, select: { state: true } }).then((r) => r.state);
 const itemStates = (selectionId: string) => db.grantSigningRequest.findMany({ where: { selectionId }, orderBy: { grantId: 'asc' }, select: { grantId: true, state: true } });
@@ -883,7 +886,9 @@ describe('P13: completions lock their grants in ascending id, so overlapping one
       const sc = await (await post(single.id, 'challenge', {}, sCookie2, ORIGIN, 'grant-signing')).json() as { ceremonyId: string; challenge: string };
       const sa = admin2.key.assert({ payload: Buffer.alloc(0), rawChallenge: Buffer.from(sc.challenge, 'base64url'), origin: ORIGIN, rpId: RP, counter: await nextCounter(admin2) });
       const startSingle = () => post(single.id, 'complete', assertionBody(sc.ceremonyId, admin2.key, sa), sCookie2, ORIGIN, 'grant-signing');
-      const startSel = async () => post(sel.id, 'complete', await signingBody(p, admin), p.cookie);
+      // Built before any pause hook is armed (Georgia F4): no database read happens between the hook and the POST.
+      const selBody = await signingBody(p, admin);
+      const startSel = () => post(sel.id, 'complete', selBody, p.cookie);
       let rSel: Response; let rSingle: Response;
       if (order === 'selection first') {
         const pause = pauseEachAfterFirstGrantLock(g1);
