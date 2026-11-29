@@ -14,6 +14,7 @@
  * Controls: the two ledger writes still succeed for the same key; a READER and a platform ADMIN keep every surface.
  * Every pin runs through the real HTTP server, so the guard is exercised where the principal is resolved.
  */
+import { createHash, randomBytes } from 'node:crypto';
 import { createServer as createHttpServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -360,5 +361,89 @@ describe('#5097 roles come from the stored row, never a credential claim', () =>
     // `roles` from the stored row (the two pins above), and an internal context that carries a user but no roles (a
     // run's authoring principal) must not be refused as if it were BILLING.
     expect(isBillingOnlyPrincipal({ userId: 'u' })).toBe(false);
+  });
+});
+
+/**
+ * Peter's condition on declining the blind review's P2-1(a) (chat #157709): `isBillingOnlyPrincipal` treats a user
+ * context with no `roles` as not billing-only, so its safety rests on every USER CREDENTIAL path filling `roles` from
+ * the stored row. One pin per path: each credential is issued or signed while (or claiming) the user is not BILLING,
+ * the stored row then says BILLING-only, and the next request is refused.
+ */
+describe('#5097 every user credential path fills roles from the stored row', () => {
+  it('sign-in JWT: a token signed with roles [] is refused once the row says BILLING', async () => {
+    const jwt = await signJwt({ sub: readerUser, roles: [] });
+    expect((await gql('{ me { id } }', jwt)).json.data?.me?.id).toBe(readerUser);
+    await db.user.update({ where: { id: readerUser }, data: { roles: ['BILLING'] } });
+    expect(firstError(await gql('{ me { id } }', jwt))).toEqual(FORBIDDEN);
+  });
+
+  it('hdr_user key: a key minted for a READER is refused once the row says BILLING', async () => {
+    expect((await gql('{ me { id } }', readerKey)).json.data?.me?.id).toBe(readerUser);
+    await db.user.update({ where: { id: readerUser }, data: { roles: ['BILLING'] } });
+    expect(firstError(await gql('{ me { id } }', readerKey))).toEqual(FORBIDDEN);
+  });
+
+  it('OAuth access token: issued through consent and /oauth/token to a READER, refused on /mcp once the row says BILLING; a code approved before the demotion and redeemed after it yields a token refused the same way', async () => {
+    const REDIRECT = 'https://client.example.com/callback';
+    const clientId = `dcr_${'d'.repeat(32)}`;
+    const resource = `${base}/mcp`;
+    await db.oAuthClient.create({ data: { clientId, clientName: 'B5097 Token Client', redirectUris: [REDIRECT] } });
+    const cookie = `hadron_token=${await signJwt({ sub: readerUser, roles: [] })}`;
+    const approve = async () => {
+      const verifier = randomBytes(32).toString('base64url');
+      const challenge = createHash('sha256').update(verifier).digest('base64url');
+      const page = await fetch(`${base}/oauth/authorize?${new URLSearchParams({
+        response_type: 'code', client_id: clientId, redirect_uri: REDIRECT, code_challenge: challenge,
+        code_challenge_method: 'S256', resource, scope: 'mcp',
+      })}`, { redirect: 'manual', headers: { cookie } });
+      expect(page.status).toBe(200);
+      const html = await page.text();
+      const post = await fetch(`${base}/oauth/authorize`, {
+        method: 'POST', redirect: 'manual',
+        headers: {
+          'content-type': 'application/x-www-form-urlencoded',
+          cookie: `${cookie}; _hadron_csrf=${page.headers.get('set-cookie')!.match(/_hadron_csrf=([^;]+)/)![1]}`,
+        },
+        body: new URLSearchParams({
+          _csrf: html.match(/name="_csrf"\s+value="([^"]+)"/)![1], decision: 'approve', client_id: clientId,
+          redirect_uri: REDIRECT, code_challenge: challenge, code_challenge_method: 'S256', resource, scope: 'mcp',
+          grant_proof: html.match(/name="grant_proof"\s+value="([^"]+)"/)![1],
+        }).toString(),
+      });
+      expect(post.status).toBe(302);
+      return { code: new URL(post.headers.get('location')!).searchParams.get('code')!, verifier };
+    };
+    const redeem = async ({ code, verifier }: { code: string; verifier: string }) => {
+      const res = await fetch(`${base}/oauth/token`, {
+        method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({ grant_type: 'authorization_code', code, client_id: clientId, redirect_uri: REDIRECT, code_verifier: verifier, resource }).toString(),
+      });
+      expect(res.status).toBe(200);
+      return ((await res.json()) as { access_token: string }).access_token;
+    };
+    const token = await redeem(await approve());
+    const pending = await approve(); // approved while still a READER, redeemed after the demotion below
+    const ok = await mcp(token, initialize());
+    expect(ok.status).toBe(200);
+    await ok.text();
+    await db.user.update({ where: { id: readerUser }, data: { roles: ['BILLING'] } });
+    for (const t of [token, await redeem(pending)]) {
+      const refused = await mcp(t, initialize());
+      expect(refused.status).toBe(403);
+      expect(await refused.json()).toMatchObject({ error: 'Forbidden', code: 'FORBIDDEN' });
+    }
+  });
+
+  it('MCP refresh: an open connection re-reads the row before each request (see the /mcp pins: refused on its next POST and on its SSE GET)', async () => {
+    const opened = await mcp(readerKey, initialize());
+    expect(opened.status).toBe(200);
+    await opened.text();
+    const sessionId = opened.headers.get('mcp-session-id')!;
+    const initialized = await mcp(readerKey, { jsonrpc: '2.0', method: 'notifications/initialized' }, sessionId);
+    expect(initialized.status).toBe(202);
+    await initialized.text();
+    await db.user.update({ where: { id: readerUser }, data: { roles: ['BILLING'] } });
+    expect((await mcp(readerKey, toolsList(), sessionId)).status).toBe(403);
   });
 });
