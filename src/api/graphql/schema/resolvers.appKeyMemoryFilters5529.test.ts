@@ -13,7 +13,6 @@ import { cleanDb, createDbOrgAndGraph } from '../../../test/helpers.js';
 import { generateId } from '../../../lib/id.js';
 import { resolvers, type Context } from './resolvers.js';
 import type { Prisma } from '../../../generated/prisma/index.js';
-import type { AuthContext } from '../../../middleware/auth.js';
 import { DB_NOW, raw, insertGrantUnguarded, type World } from '../../../lib/grants/grantFixtures3668.js';
 import { upsertPlatformActions } from '../../../lib/grants/actions.js';
 
@@ -97,7 +96,7 @@ beforeEach(async () => {
 });
 
 describe('#5529 baseline: the unfiltered key list (control)', () => {
-  it('lists the three parts, the system class hidden, nothing of another App', async () => {
+  it('lists the three parts and nothing of another App', async () => {
     const out = await list();
     expect(out.ids).toEqual(sorted(itemPublic.id, itemPublicB.id, linkedOrg.id, linkedPublic.id, linkedOrgB.id, own.id));
     expect(out.total).toBe(6);
@@ -121,8 +120,8 @@ describe('#5529 orgRef narrows every part of the key arm (red on main)', () => {
 
   it('orgRef composes by AND with memoryClasses and visibility', async () => {
     const out = await list({ orgRef: org.urn, filter: { visibility: 'PUBLIC' } });
-    // PUBLIC is the marketplace slice (org A only because of orgRef); never wider than without it
-    expect(out.ids.every((id) => id !== itemPublicB.id && id !== linkedOrgB.id)).toBe(true);
+    expect(out.ids).not.toContain(itemPublicB.id);
+    expect(out.ids).not.toContain(linkedOrgB.id);
     const cls = await list({ orgRef: org.urn, filter: { memoryClasses: ['app'] } });
     expect(cls).toEqual({ ids: [own.id], total: 1 });
   });
@@ -149,6 +148,16 @@ describe('#5529 memoryClasses and visibility apply on all three parts, total agr
   });
 });
 
+describe('#5529 visibility PUBLIC on a key is the marketplace slice (unchanged), still narrowed by orgRef', () => {
+  // SDL: visibility PUBLIC selects the public marketplace (appId null, user-owned and per-user rows out), which any caller may
+  // read, so it widens no access. The fixtures put every PUBLIC row of the key's reach in that slice; the own app row is
+  // never in it.
+  it('lists the PUBLIC rows of the three-part list and no other, total agrees; orgRef narrows it to the App\'s org', async () => {
+    expect(await list({ filter: { visibility: 'PUBLIC' } })).toEqual({ ids: sorted(itemPublic.id, itemPublicB.id, linkedPublic.id), total: 3 });
+    expect(await list({ orgRef: org.urn, filter: { visibility: 'PUBLIC' } })).toEqual({ ids: sorted(itemPublic.id, linkedPublic.id), total: 2 });
+  });
+});
+
 describe('#5529 sharedWithMe and ownedByMe answer an empty page for a key, on every part', () => {
   it.each([['sharedWithMe'], ['ownedByMe']] as const)('%s: true is {items: [], total: 0}; false changes nothing', async (field) => {
     expect(await list({ filter: { [field]: true } })).toEqual({ ids: [], total: 0 });
@@ -168,8 +177,7 @@ describe('#5529 filters only narrow: nothing outside the unfiltered list ever ap
       const out = await list(c);
       expect(out.total).toBe(out.ids.length);
       for (const id of out.ids) {
-        // PUBLIC is the marketplace slice (a different readable set); every other combination must be a subset
-        if (c.filter?.visibility !== 'PUBLIC') expect(all.has(id)).toBe(true);
+        expect(all.has(id)).toBe(true);
       }
     }
   });
