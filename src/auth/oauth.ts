@@ -756,16 +756,23 @@ async function getUserIdFromCookie(req: Request): Promise<string | null> {
 async function getSessionFromCookie(req: Request): Promise<{ userId: string; signInId: string | null } | null> {
   const token = req.cookies?.[AUTH_COOKIE_NAME];
   if (typeof token !== 'string' || token.length === 0) return null;
+  let session: { userId: string; signInId: string | null };
   try {
     const payload = await verifyAuthenticatedJwt(token, db);
     // Admin impersonation: an impersonation token must never authenticate the
     // OAuth consent screen (it could mint long-lived credentials as the
     // target). Treat it as anonymous.
     if (payload.imp) return null;
-    return typeof payload.sub === 'string' ? { userId: payload.sub, signInId: payload.sid ?? null } : null;
+    if (typeof payload.sub !== 'string') return null;
+    session = { userId: payload.sub, signInId: payload.sid ?? null };
   } catch {
     return null;
   }
+  // #5540: account liveness is live authority, as in `resolveJwt` (#662) and `GET /auth/me`: a soft-deleted user's
+  // still-unexpired cookie is no user here. `deleteUser` does not end sign-ins, so the sign-in check above does not
+  // cover it. Outside the try so a database failure surfaces instead of reading as "not signed in".
+  const live = await db.user.findFirst({ where: { id: session.userId, deletedAt: null }, select: { id: true } });
+  return live ? session : null;
 }
 
 /**
