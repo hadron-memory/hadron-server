@@ -7,12 +7,16 @@
 -- could only be one an image older than #5404 wrote during that deploy's blue/green overlap, which nothing reads; it is dropped with
 -- the table. The production count of the four tables is read before the ready call (#5446 gate, its own register grant).
 --
--- DROP TABLE takes an ACCESS EXCLUSIVE lock (#5455 item 1). `lock_timeout` bounds the wait to 5 s: it is set with
--- `set_config('lock_timeout', '5s', true)` INSIDE the block, the same as `SET LOCAL lock_timeout = '5s'`, so it holds however the
--- migration runner sends the file (a separate `SET LOCAL` outside a transaction block would be a silent no-op). If a lock is not granted in time
--- (an older image still holding one), the migration refuses with SQLSTATE HDPRF (#3770): boot marks it rolled back, logs
--- `db.migration.refused_preflight`, serves the schema that exists (nothing reads these tables) and retries at the next boot. A lock
--- timeout must never be a plain failure, which would stop boot and crash-loop on P3009 (#3236). The block is all or nothing: a
+-- DROP TABLE takes an ACCESS EXCLUSIVE lock (#5455 item 1), and not only on the four tables: dropping one removes its foreign-key
+-- triggers on the tables it references, so the DROP also takes ACCESS EXCLUSIVE on `apps` and `memories`, which the serving app reads
+-- all the time. `lock_timeout` bounds each wait to 5 s: it is set with `set_config('lock_timeout', '5s', true)` INSIDE the block, the
+-- same as `SET LOCAL lock_timeout = '5s'`, so it holds however the migration runner sends the file (a separate `SET LOCAL` outside a
+-- transaction block would be a silent no-op). While the DROP waits, new queries on `apps` and `memories` queue behind it, for at most
+-- that bound on each boot attempt (an accepted deploy effect). Two outcomes refuse with SQLSTATE HDPRF (#3770): a lock not granted in
+-- time (lock_not_available), and a deadlock with a serving transaction that holds `memories` and then asks for `apps` while the DROP
+-- holds `apps` and waits for `memories` (deadlock_detected; SECOND review P2-1 on PR #5550). Boot then marks the migration rolled
+-- back, logs `db.migration.refused_preflight`, serves the schema that exists (nothing reads these tables) and retries at the next
+-- boot. Neither may be a plain failure, which would stop boot and crash-loop on P3009 (#3236). The block is all or nothing: a
 -- refusal drops nothing.
 --
 -- No CASCADE: nothing references these tables, and if that ever changes the DROP fails loudly instead of dropping a dependant.
@@ -29,8 +33,8 @@ BEGIN
   DROP FUNCTION IF EXISTS hadron_append_only_app_memory_write_grant_event();
   DROP FUNCTION IF EXISTS hadron_guard_app_automation_read_grant();
   DROP FUNCTION IF EXISTS hadron_append_only_app_automation_read_grant_event();
-EXCEPTION WHEN lock_not_available THEN
-  RAISE EXCEPTION '#5446: a lock on the retired App grant tables was not granted within 5 s; refusing so the next boot retries'
+EXCEPTION WHEN lock_not_available OR deadlock_detected THEN
+  RAISE EXCEPTION '#5446: a lock for dropping the retired App grant tables was not granted within 5 s, or the drop deadlocked; refusing so the next boot retries'
     USING ERRCODE = 'HDPRF';
 END
 $drop5446$;

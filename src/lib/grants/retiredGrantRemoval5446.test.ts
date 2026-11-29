@@ -146,7 +146,7 @@ describe('#5446 4. the migration: bounded lock wait, HDPRF on a held lock, then 
 
   it('carries the lock timeout and the HDPRF refusal, and uses no CASCADE', () => {
     expect(sql).toMatch(/set_config\('lock_timeout', '5s', true\)/);
-    expect(sql).toMatch(/WHEN lock_not_available THEN[\s\S]*ERRCODE = 'HDPRF'/);
+    expect(sql).toMatch(/WHEN lock_not_available OR deadlock_detected THEN[\s\S]*ERRCODE = 'HDPRF'/);
     const code = sql.split('\n').filter((l) => !l.trimStart().startsWith('--')).join('\n');
     expect(code).toMatch(/DROP TABLE IF EXISTS/); // CONTROL
     expect(code).not.toMatch(/CASCADE/i);
