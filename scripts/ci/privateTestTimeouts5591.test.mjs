@@ -55,7 +55,9 @@ test('2. the public command line is the pre-#5591 one; the private one adds exac
     });
     expect(r.error, 'bash did not finish in time').toBeUndefined();
     expect(r.status, r.stderr).toBe(0);
-    return r.stdout.trimEnd().split('\n');
+    // Drop only printf's final newline: an extra EMPTY argument (a quoted empty expansion) must still show as ''.
+    expect(r.stdout.endsWith('\n')).toBe(true);
+    return r.stdout.slice(0, -1).split('\n');
   };
   const before = ['--', 'pnpm', 'test', '--shard=3/12'];
   expect(argv('')).toEqual(before);
