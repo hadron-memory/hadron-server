@@ -62,7 +62,7 @@ jobs:
       fail-fast: false
       matrix:
         # #5581: the private mirror's hosted runners take 35-53 min a shard at 4 shards (the 40 min watchdog kills them),
-        # so a PRIVATE repository splits the suite 12 ways (8 left shards at 32-33 min and 5 load-shaped red shards on the private mirror) and the public repository stays at 4. Keep this list and
+        # so a PRIVATE repository splits the suite 12 ways and the public repository stays at 4. (A private run at 8 ways left three shards at 32-33 min; at 12 the longest was 24:51.) Keep this list and
         # SHARD_TOTAL below in step: the two arms are the same count.
         shard: ${{ fromJSON(github.event.repository.private && '[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]' || '[1, 2, 3, 4]') }}
         pg: [17]
@@ -97,6 +97,12 @@ jobs:
           --health-timeout 5s
           --health-retries 10
     steps:
+      # #5581 (blind review P2-1): the matrix list and SHARD_TOTAL are two expressions and must be the same number. The matrix has
+      # SHARD_TOTAL PG17 jobs plus the one pg16 job, so strategy.job-total is SHARD_TOTAL + 1; any other count fails every shard here,
+      # before the suite runs, instead of silently skipping or duplicating a slice of the files.
+      - name: The shard list and SHARD_TOTAL agree
+        run: test "${{ strategy.job-total }}" -eq "$((SHARD_TOTAL + 1))"
+
       - uses: actions/checkout@v4
 
       # No `version:` — pnpm/action-setup@v4 reads `packageManager` from
