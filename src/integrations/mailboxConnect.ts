@@ -363,6 +363,11 @@ export function mountMailboxConnectRoutes(app: Express, cfg: MailboxConnectConfi
         res.status(401).json({ error: 'Impersonation tokens are not accepted here' });
         return;
       }
+      // #5572 (cor:aut:020:03, "Immediate credential cutoff — all kinds"): the subject is re-checked against the database before
+      // anything is minted, as `resolveJwt` and `GET /auth/me` do. A soft-deleted user, and an unknown subject, get the answer of a
+      // bad token (the catch below); the token's `roles` claim is never taken for authority a deleted account no longer has.
+      const live = await db.user.findFirst({ where: { id: payload.sub, deletedAt: null }, select: { id: true } });
+      if (!live) throw new Error('subject not live');
       userId = payload.sub;
       roles = payload.roles;
     } catch {
