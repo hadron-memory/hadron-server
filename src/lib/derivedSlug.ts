@@ -116,8 +116,16 @@ export function isUrnUniqueViolationOf(err: unknown, models: readonly ('Memory' 
   });
 }
 
-/** How many times a derived create runs before a lost race stops being retried (#5300 item 1). */
-export const DERIVED_SLUG_RACE_ATTEMPTS = 5;
+/**
+ * How many times a derived create runs before a lost race stops being retried (#5300 item 1).
+ *
+ * Every lost race means another create COMMITTED the candidate, so each round of k concurrent creates under one base
+ * lets at least one of them through, and k such creates finish within k attempts. The bound is therefore sized for
+ * fan-out, not for luck: 5 let the sixth of six concurrent same-name creates fail (Abigail's LOCAL F1 on #5604), and a
+ * derivation may never refuse (hrn:node:hadronmemory.com:specs:cor:urn:010:01). Passing it means more than this many
+ * creates under one base at once, or a probe that misses a holder the unique index sees: an internal error, as for the cap.
+ */
+export const DERIVED_SLUG_RACE_ATTEMPTS = 32;
 
 /**
  * Runs a derived create, and runs it again while it loses the race for its slug (#5300 item 1, hrn:node:hadronmemory.com:specs:cor:urn:010:01: a

@@ -178,6 +178,56 @@ describe('#5300 item 1: a derived create that loses the race for its slug takes 
       expect(new Set(urns).size).toBe(2);
     });
   }
+
+  // Abigail's LOCAL F1 on #5604: with 5 attempts, the sixth of six concurrent creates under one name failed. All twelve
+  // probe the same candidate before any inserts (a twelve-party barrier), so each later round lets one more through.
+  // createAppMemory mints inside its interactive transaction, so a barrier there holds a pooled connection per party:
+  // four parties stay inside the test pool, and the other eight still race them (a twelve-party barrier there only
+  // measures pool exhaustion, 'Unable to start a transaction', not the retry).
+  const FAN_OUT = 12;
+  const partiesFor = (d: Door) => (d.door === 'createAppMemory' ? 4 : FAN_OUT);
+  for (const d of doors.filter((x) => x.door !== 'cloneAgent')) {
+    it(`${d.door}: ${FAN_OUT} concurrent creates under one name all succeed, each at its own URN`, async () => {
+      let release!: () => void;
+      const done = new Promise<void>((r) => { release = r; });
+      hooks.barrier = { parties: partiesFor(d), arrived: 0, release, done };
+      const results = await Promise.allSettled(Array.from({ length: FAN_OUT }, () => d.create('Crowd')));
+      expect(hooks.barrier.arrived).toBe(partiesFor(d));
+      const rejected = results.filter((r): r is PromiseRejectedResult => r.status === 'rejected').map((r) => String(r.reason?.message ?? r.reason));
+      expect(rejected).toEqual([]);
+      const ids = results.map((r) => (r as PromiseFulfilledResult<{ id: string }>).value.id);
+      const urns = await Promise.all(ids.map((id) => urnOf(d.kind, id)));
+      expect(new Set(urns).size).toBe(FAN_OUT);
+    }, 60_000);
+  }
+});
+
+describe('#5300 item 2: what each probe counts as a holder (Abigail LOCAL F2 on #5604)', () => {
+  it('createApp: an UNINSTALLED App at the URN is off the active unique, so the create takes the bare slug', async () => {
+    const gone = await db.app.create({ data: { organizationId: org.id, urn: `${org.urn}:retired`, name: 'old', uninstalledAt: new Date() } });
+    const created = await M.createApp({}, { orgRef: org.id, agentRef: source.id, name: 'Retired' }, ctx(admin.id));
+    expect(await urnOf('app', created.id)).toBe(`${org.urn}:retired`);
+    expect(created.id).not.toBe(gone.id);
+  });
+
+  it('createApp: an INSTALLED App at the URN still sends the create to -2', async () => {
+    await db.app.create({ data: { organizationId: org.id, urn: `${org.urn}:kept`, name: 'old' } });
+    const created = await M.createApp({}, { orgRef: org.id, agentRef: source.id, name: 'Kept' }, ctx(admin.id));
+    expect(await urnOf('app', created.id)).toBe(`${org.urn}:kept-2`);
+  });
+
+  it('createAgent provisioning its system memory: a memory at <slug>-system sends the create to -2', async () => {
+    await writeWinner('memory', `${org.urn}:provisioned-system`);
+    const created = await M.createAgent({}, { orgRef: org.id, name: 'Provisioned' }, ctx(admin.id));
+    expect(await urnOf('agent', created.id)).toBe(`${org.urn}:provisioned-2`);
+  });
+
+  it('createAgent promoting a supplied system memory: a memory at <slug>-system does not move the slug', async () => {
+    await writeWinner('memory', `${org.urn}:promoted-system`);
+    const target = await M.createMemory({}, { orgRef: org.id, name: 'Wizard Target' }, ctx(admin.id));
+    const created = await M.createAgent({}, { orgRef: org.id, name: 'Promoted', systemMemoryRef: target.id }, ctx(admin.id));
+    expect(await urnOf('agent', created.id)).toBe(`${org.urn}:promoted`);
+  });
 });
 
 describe('#5300 item 1: a SUPPLIED slug is never retried and keeps the door\'s own refusal', () => {
