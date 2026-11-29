@@ -59,9 +59,9 @@ async function mem(name: string, o: { org: { id: string; urn: string }; cls?: st
     } satisfies Prisma.MemoryUncheckedCreateInput,
   });
 }
-const grantRead = (memoryId: string) => insertGrantUnguarded({ appId: app.id, userId: alice } as World, {
-  user_id: null, grantee_app_id: app.id, issuer_user_id: alice, action: 'memory.read', action_values: { memory: memoryId },
-  activated_at: raw(DB_NOW), verification_kind: 'PASSKEY', verified_by: alice,
+const grantRead = (memoryId: string, issuer: string = alice) => insertGrantUnguarded({ appId: app.id, userId: issuer } as World, {
+  user_id: null, grantee_app_id: app.id, issuer_user_id: issuer, action: 'memory.read', action_values: { memory: memoryId },
+  activated_at: raw(DB_NOW), verification_kind: 'PASSKEY', verified_by: issuer,
 } as never);
 
 beforeEach(async () => {
@@ -155,6 +155,22 @@ describe('#5529 visibility PUBLIC on a key is the marketplace slice (unchanged),
   it('lists the PUBLIC rows of the three-part list and no other, total agrees; orgRef narrows it to the App\'s org', async () => {
     expect(await list({ filter: { visibility: 'PUBLIC' } })).toEqual({ ids: sorted(itemPublic.id, itemPublicB.id, linkedPublic.id), total: 3 });
     expect(await list({ orgRef: org.urn, filter: { visibility: 'PUBLIC' } })).toEqual({ ids: sorted(itemPublic.id, linkedPublic.id), total: 2 });
+  });
+});
+
+describe('#5529 the linked part keeps main\'s default system-class hide (blind P2-1, local and QA P2 at d8751946)', () => {
+  // A system-class memory reaches the linked part only as a live installed Agent's systemMemoryId, named by a memory.read
+  // grant whose issuer reads it in their own right (an org OWNER). Built that way, main hides it from the unfiltered list and
+  // lists it under memoryClasses: ['system']; a revert of the hide on that loop goes red here.
+  it('is hidden by default, listed under memoryClasses [system], and total agrees', async () => {
+    const owner = (await db.user.create({ data: { id: generateId(), githubId: 5_529_002, githubUsername: 'owner', handle: `own-${generateId().slice(-6)}` } })).id;
+    await db.orgMember.create({ data: { organizationId: org.id, userId: owner, role: 'OWNER' } });
+    const sys = await mem('sysmem', { org, cls: 'system', visibility: null });
+    await db.agent.update({ where: { id: agentId }, data: { systemMemoryId: sys.id } });
+    await grantRead(sys.id, owner);
+    expect((await list()).ids).not.toContain(sys.id);
+    expect((await list({ filter: { memoryClasses: ['knowledge'] } })).ids).not.toContain(sys.id);
+    expect(await list({ filter: { memoryClasses: ['system'] } })).toEqual({ ids: [sys.id], total: 1 });
   });
 });
 
