@@ -36,7 +36,7 @@ BEGIN
     -- No lock is taken here, deliberately. Both production flip sites already hold the memory FOR UPDATE in the flip transaction
     -- (encryptMemory, the anonymous promotion), so an embed that holds KEY SHARE makes them wait. A trigger-side FOR UPDATE
     -- would also stop a plain-UPDATE flip from running beside a git mirror's FOR KEY SHARE fence, which the R206 and #1273
-    -- fence tests drive, so it is not added (#5094 review, P3).
+    -- fence tests drive, so it is not added (#5094 review, the P1 #1 discussion). Drift canary (read-only, any cause): SELECT count(*) FROM node_embeddings ne JOIN memories m ON m.id = ne.memory_id WHERE m.is_encrypted AND ne.chunk_text IS NOT NULL; must be 0.
     UPDATE node_embeddings SET chunk_text = NULL WHERE memory_id = NEW.id AND chunk_text IS NOT NULL;
   END IF;
   RETURN NEW;

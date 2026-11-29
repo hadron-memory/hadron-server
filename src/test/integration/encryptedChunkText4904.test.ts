@@ -17,8 +17,8 @@ import { resetEmbeddingClientForTests, setEmbeddingClientForTests } from '../../
 import { sessionKeyCache } from '../../lib/sessionKeyCache.js';
 import { embeddingDispatcher } from '../../jobs/embedNodes.js';
 import { upsertChunkVectors } from '../../services/embedding/vectors.js';
-const realUpsertChunkVectors = (await vi.importActual<typeof import('../../services/embedding/vectors.js')>('../../services/embedding/vectors.js')).upsertChunkVectors;
 import { waitForLockWaiters } from '../lockWait.js';
+import { encryptWithSecret } from '../encryptMemoryWithSecret.js';
 import { resolvers, type Context as GqlContext } from '../../api/graphql/schema/resolvers.js';
 
 // A pass-through spy: the database trigger would mask a writer that still passes text, so the writer is pinned directly.
@@ -264,11 +264,46 @@ describe('#5094 fix head: the chunk rebuild and the flip, in either lock order',
     }, { timeout: 30_000 });
     await heldP;
     // B: the rebuild. With the lock first it waits before deleting; without it, it deletes (locking the old rows) and then waits.
-    const rebuild = (async () => realUpsertChunkVectors(db, nodeId, rows))();
+    const rebuild = (async () => upsertChunkVectors(db, nodeId, rows))();
     await waitForLockWaiters(db, 1);
     release(); // A's trigger now updates the memory's rows: it must not wait on rows B locked.
     await expect(Promise.all([flip, rebuild])).resolves.toBeDefined();
     const left = await db.$queryRaw<Array<{ n: number }>>`SELECT count(*)::int AS n FROM node_embeddings WHERE memory_id = ${memoryId} AND chunk_text IS NOT NULL`;
     expect(left[0]!.n, 'no row holds text').toBe(0);
+  });
+
+  it('the REAL encryptMemory holds the memory FOR UPDATE across the flip: it waits for an embed that already inserted text, then scrubs it', async () => {
+    // The trigger takes no lock of its own; it relies on every flip site holding FOR UPDATE (an embed's foreign-key check
+    // holds KEY SHARE, which FOR UPDATE conflicts with). This drives the production flip, not a hand-rolled lock.
+    const owner = { id: ctx.userId! };
+    const priv = await db.memory.create({ data: { id: generateId(), name: 'priv5094', urn: 'enc5094:priv', class: 'private', organizationId: orgId, userId: owner.id, vectorIndexEnabled: true, embeddingSource: 'contentChunks', ...CHUNK, forceFixedSize: true, vectorIndexEncryptedAckAt: new Date() } as never });
+    const nodeId = await writeNode(priv.id, 'plain');
+    const [seed] = (await storedRows(nodeId)).filter((r) => r.kind === 'chunk');
+    expect(seed!.chunkText, 'plaintext rows hold text before the flip').not.toBeNull();
+    const rowId = generateId();
+
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    let inserted!: () => void;
+    const insertedP = new Promise<void>((r) => { inserted = r; });
+    const embedTx = db.$transaction(async (tx) => {
+      await tx.$executeRaw`
+        INSERT INTO node_embeddings (id, node_id, memory_id, kind, provider, model, dim, chunk_index, char_start, char_end, chunk_text, embedding, created_at)
+        SELECT ${rowId}, node_id, memory_id, 'chunk', provider, model, dim, 96, 0, 5, 'in flight text', embedding, now()
+        FROM node_embeddings WHERE id = ${seed!.id}`;
+      inserted();
+      await gate;
+    }, { timeout: 30_000 });
+    await insertedP;
+    const dataKey = Buffer.alloc(32, 7).toString('base64');
+    const flip = (async () => encryptWithSecret({}, { memoryRef: priv.id, dataKey }, { db, userId: owner.id, roles: ['READER'] } as GqlContext))();
+    await waitForLockWaiters(db, 1);
+    release();
+    await embedTx;
+    await flip;
+
+    expect((await db.memory.findUniqueOrThrow({ where: { id: priv.id } })).isEncrypted, 'the real flip ran').toBe(true);
+    const left = await db.$queryRaw<Array<{ n: number }>>`SELECT count(*)::int AS n FROM node_embeddings WHERE memory_id = ${priv.id} AND chunk_text IS NOT NULL`;
+    expect(left[0]!.n, 'no row of the memory holds text').toBe(0);
   });
 });
