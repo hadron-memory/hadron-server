@@ -159,6 +159,8 @@ describe('#5446 4. the migration: bounded lock wait, HDPRF on a held lock, then 
       await recreate(a);
       await a.query('BEGIN');
       await a.query('LOCK TABLE app_memory_write_grant_events IN ACCESS SHARE MODE');
+      // The session would wait 60 s: only the migration's own 5 s lock timeout makes the refusal come within the bound below.
+      await b.query("SET lock_timeout = '60s'");
       const started = Date.now();
       await expect(b.query(sql)).rejects.toMatchObject({ code: 'HDPRF' });
       expect(Date.now() - started).toBeLessThan(15_000);
@@ -178,5 +180,5 @@ describe('#5446 4. the migration: bounded lock wait, HDPRF on a held lock, then 
       await a.end();
       await b.end();
     }
-  }, 60_000);
+  }, 120_000);
 });
