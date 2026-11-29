@@ -9,7 +9,7 @@ import { db } from '../../../integrations/db/client.js';
 import { cleanDb, createDbAppAgent, createDbAppMember } from '../../../test/helpers.js';
 import { resolvers, type Context } from './resolvers.js';
 import { generateId } from '../../../lib/id.js';
-import { canReadMemoryRecord as gate, getAccessibleMemoryIds } from './resolvers.helpers.js';
+import { canReadMemoryRecord as gate, getAccessibleMemoryIds, requireMemoryWriteAccess } from './resolvers.helpers.js';
 import { canReadMemory, canWriteToMemory } from '../../../mcp/access-control.js';
 import { creatableAppUserMemoryClasses } from './appUserMemoryEligibility.js';
 
@@ -212,6 +212,16 @@ describe.each(['private', 'personal'] as const)('S6 (%s): neither direction read
     expect(await canWriteToMemory(db, auth(owner.id), memberMem.id)).toBe(false);
     expect(await canWriteToMemory(db, auth(guest.id), ownerMem.id)).toBe(false);
     expect(await canWriteToMemory(db, auth(guest.id), memberMem.id)).toBe(true);
+  });
+
+  it('GraphQL write gate: each person writes their own memory and refuses the other\'s, a platform admin refuses both', async () => {
+    const writes = (who: Context, id: string) => requireMemoryWriteAccess(who, id).then(() => true, () => false);
+    expect(await writes(asUser(guest.id), memberMem.id)).toBe(true);
+    expect(await writes(asUser(owner.id), ownerMem.id)).toBe(true);
+    expect(await writes(asUser(owner.id), memberMem.id)).toBe(false);
+    expect(await writes(asUser(guest.id), ownerMem.id)).toBe(false);
+    expect(await writes(asUser(admin.id, { roles: ['ADMIN'] }), memberMem.id)).toBe(false);
+    expect(await writes(asUser(admin.id, { roles: ['ADMIN'] }), ownerMem.id)).toBe(false);
   });
 
   it('a pure key of the App reads neither person\'s memory', async () => {
