@@ -209,7 +209,7 @@ describe('#5390 MCP writers', () => {
     await section;
     await expect(write).resolves.toBeTruthy();
     expect(await liveLocs(a.memoryId)).toEqual(['prompts', 'prompts:welcome', 'prompts:welcome:greet']);
-  });
+  }, 20_000); // above waitUntilBlockedBy's 10 s bound, so a write that never waits fails on that named bound
 });
 
 describe('#5390 skeleton and retrofit', () => {
