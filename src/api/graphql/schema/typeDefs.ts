@@ -11315,7 +11315,7 @@ export const typeDefs = `#graphql
 
     """
     #5393: the attachable-memory picker's search, one page of the memories the caller could
-    attach to this App with attachMemoryToApp (hrn:node:hadronmemory.com:specs:cor:dmo:060:20).
+    attach to this App with attachMemoryToApp (hrn:node:hadronmemory.com:specs:cor:dmo:060:22).
 
     Who may call: the callers attachMemoryToApp admits, refused the same way. No signed-in user:
     UNAUTHENTICATED. An App key, worker session, impersonation or run: FORBIDDEN. An unknown or
@@ -16201,8 +16201,8 @@ export const typeDefs = `#graphql
 
     """
     Delete one of an Agent's revisions by loc (#4488). Same gate as restoreRevision: the Agent's manager.
-    Refuses, before any write, the published (pinned) revision (REVISION_PUBLISHED) and the Agent's only
-    revision (REVISION_ONLY). A deleted revision leaves the list and can no longer be restored; its slot
+    Refuses, before any write, the published (pinned) revision (REVISION_PUBLISHED), the Agent's only
+    revision (REVISION_ONLY), and an Agent with no system memory (AGENT_HAS_NO_SYSTEM_MEMORY, #5142). A deleted revision leaves the list and can no longer be restored; its slot
     number is not reused, so a delete does not free a slot (see agentRevisions).
 
     Accepts the entity's ID or URN.
