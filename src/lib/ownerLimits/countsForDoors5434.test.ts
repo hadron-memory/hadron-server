@@ -43,8 +43,9 @@ describe('#5434 every door judges the nodes limit through the counts-for owner',
     expect(nodes).toMatch(/userMemoryOfAgentId: true/);
     expect(nodes).toMatch(/countsForOwnerOf\(row\)/);
     const keys = withoutComments(readFileSync('src/lib/ownerLimits/keys.ts', 'utf8'));
-    expect(keys.match(/nodesCountedFor\(owner\)/g)).toHaveLength(2); // on-demand and totals
-    // the other keys keep the stored owner (memories, agents, apps, assetBytes, nodeBytes)
-    expect(keys.match(/\$\{ownedBy\(owner\)\}/g)!.length).toBeGreaterThanOrEqual(5);
+    // on-demand and totals; #5506 adds assetBytes, which follows the same rule (assetBytesDoors5506.test.ts pins it)
+    expect(keys.match(/countedFor\(owner\)/g)).toHaveLength(3);
+    // the other keys keep the stored owner (memories, agents, apps, nodeBytes)
+    expect(keys.match(/\$\{ownedBy\(owner\)\}/g)!.length).toBeGreaterThanOrEqual(4);
   });
 });

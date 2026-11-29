@@ -411,11 +411,17 @@ import { serverInfoFieldPresence } from '../lib/signing/surface.js';
 // series (the INSUFFICIENT_DATA thresholds then judge what is left; the week's shape drops that cycle's pre-fall pairs). A lookback's burn counts only after a rise of 2 points over it; the
 // longest lookback with a burn always counts, and the confidence follows the lookbacks that count. A client may therefore see a run-out
 // time disappear after a batch update, and a slow account (under 2 points an hour) read MEDIUM where it read HIGH. (0.60.0 is #5412.)
+// 0.62.0 — BEHAVIOUR (no SDL change) (#5506, cor:acl:150:02, Holger's answer A): the `assetBytes` owner limit counts the files in a user's
+// personal memory made under an Agent toward THAT USER, not the Agent's organization (or the person who owns the Agent), the rule `nodes`
+// follows since #5434. `ownerLimits` shows the moved figure on both sides, and every door that adds live bytes (begin, complete, restore,
+// `hadron_store_file`, a transfer's receiving side) judges the user's limit for such a memory. With no data change, a user may now be over
+// their `assetBytes` limit and refused `OWNER_LIMIT_REACHED` on their next upload there, and an organization may drop under its own. The stored
+// owner is unchanged; `nodeBytes` still counts for it. (0.61.0 is #5507.)
 // 0.64.0 — BEHAVIOUR (no SDL shape change) (#5505 expand step, cor:dmo:170:06): `setAiModelPrice` refuses an `effectiveAt` earlier than
 // 65 seconds from now (was 60) and defaults an omitted one to now plus 65 seconds: the 60-second lead plus a 5-second margin, so the row
 // clears the database's own 60-second floor (#5505's later contract step) whatever the clock difference with the database. A row dated
 // 60 to 65 seconds ahead that was accepted before is now BAD_USER_INPUT. The refusal for a row the database judges too soon now reads
-// "too soon by the database's clock" (was "already in the past"); same code. (0.62.0 and 0.63.0 are claimed by #5464 and #5489.)
+// "too soon by the database's clock" (was "already in the past"); same code. (0.62.0 is #5506; 0.63.0 is claimed by open PRs.)
 export const HADRON_SERVER_VERSION = '0.64.0';
 
 /**

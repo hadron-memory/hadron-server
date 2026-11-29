@@ -1,20 +1,14 @@
 /**
  * #5017 (Billing A10): the `assetBytes` owner limit at the doors that add live bytes (cor:acl:150:02, :04). One place builds the owner of a
  * memory and the caller the refusal is shaped for, so every door asks the same question the same way.
+ * #5506 (Holger's answer A on cor:acl:150:02): the owner a door judges is the COUNTS-FOR owner (`countsForOwnerOf`, the rule the count
+ * uses): a user's personal memory under an Agent counts for the user. The stored owner still decides ownership, billing and access.
+ * `assetBytesDoors5506.test.ts` lists every call site.
  */
 import type { Prisma, PrismaClient } from '../../generated/prisma/index.js';
 import type { OwnerRef } from '../owner.js';
+import { countsForOwnerOf } from '../ownerLimits/countsFor.js';
 import { requireOwnerHeadroom } from '../ownerLimits/gate.js';
-
-/**
- * The owner a memory row names, or null for a row naming neither. The two columns are exclusive (chk_memory_owner_xor, post-push.sql), so
- * the person-first order only matches `ownedBy` in keys.ts; a row naming neither cannot be stored and counts for nobody.
- */
-export function memoryOwnerRef(row: { organizationId: string | null; ownerUserId: string | null }): OwnerRef | null {
-  if (row.ownerUserId) return { userId: row.ownerUserId };
-  if (row.organizationId) return { organizationId: row.organizationId };
-  return null;
-}
 
 /** The person whose act this is, for the refusal's disclosure form: null under impersonation or for an unattended writer. */
 export const assetLimitCaller = (caller: { userId?: string | null; impersonation?: unknown }): { userId: string } | null =>
@@ -31,12 +25,22 @@ export async function requireAssetBytesHeadroom(
   await requireOwnerHeadroom(tx, { owner, key: 'assetBytes', amount: BigInt(bytes), caller });
 }
 
-/** The owner of a live memory, read under a FOR SHARE lock so a transfer's FOR UPDATE and the write that follows are ordered. */
+/**
+ * The counts-for owner of a live memory, read under a FOR SHARE lock so a transfer's FOR UPDATE and the write that follows are ordered. The
+ * per-Agent columns are read under the same lock; no door changes them (a transfer of an Agent-scoped memory is refused).
+ */
 export async function lockMemoryOwner(tx: Prisma.TransactionClient, memoryId: string): Promise<{ found: boolean; owner: OwnerRef | null }> {
-  const [row] = await tx.$queryRaw<Array<{ organization_id: string | null; owner_user_id: string | null }>>`
-    SELECT organization_id, owner_user_id FROM memories WHERE id = ${memoryId} AND deleted_at IS NULL FOR SHARE`;
+  const [row] = await tx.$queryRaw<Array<{
+    organization_id: string | null; owner_user_id: string | null; user_id: string | null; user_memory_of_agent_id: string | null;
+  }>>`
+    SELECT organization_id, owner_user_id, user_id, user_memory_of_agent_id FROM memories WHERE id = ${memoryId} AND deleted_at IS NULL FOR SHARE`;
   if (!row) return { found: false, owner: null };
-  return { found: true, owner: memoryOwnerRef({ organizationId: row.organization_id, ownerUserId: row.owner_user_id }) };
+  return {
+    found: true,
+    owner: countsForOwnerOf({
+      organizationId: row.organization_id, ownerUserId: row.owner_user_id, userId: row.user_id, userMemoryOfAgentId: row.user_memory_of_agent_id,
+    }),
+  };
 }
 
 /**
