@@ -22,10 +22,13 @@ import { memoryOwnerInTx } from './nodes.js';
 
 const counts = async (owner: OwnerRef) => {
   vi.stubEnv('OWNER_NODE_COUNT_SOURCE', '');
-  const totals = await OWNER_LIMIT_KEYS.nodes.count(db, owner);
-  expect(await countOwnerNodesOnDemand(db, owner), 'on-demand equals totals').toBe(totals);
-  vi.unstubAllEnvs();
-  return totals;
+  try {
+    const totals = await OWNER_LIMIT_KEYS.nodes.count(db, owner);
+    expect(await countOwnerNodesOnDemand(db, owner), 'on-demand equals totals').toBe(totals);
+    return totals;
+  } finally {
+    vi.unstubAllEnvs();
+  }
 };
 const memoriesUsed = (owner: OwnerRef) => OWNER_LIMIT_KEYS.memories.count(db, owner);
 const rowOf = (id: string) => db.memory.findUniqueOrThrow({

@@ -24,7 +24,7 @@ const walk = (dir: string): string[] => readdirSync(dir).flatMap((f) => {
   const p = join(dir, f);
   return statSync(p).isDirectory() ? (f === 'generated' ? [] : walk(p)) : [p];
 });
-/** The owner-limit gate functions that take an owner the caller names (`gate.ts`): every export of it that takes an owner. Named
+/** The owner-limit gate functions that take an owner the caller names (`gate.ts`): every export of it that locks or judges headroom (`ownerLimitWhere` and `effectiveOwnerLimit` take an owner but only read a limit). Named
  * anywhere, not only called, so an aliased import (`requireOwnerHeadroom as withRoom`) or `.call` still counts. */
 const GATE_NAME = /\b(?:lockOwnerLimitKeys|requireOwnerHeadroom|requireOwnerHeadroomMany|ownerHeadroomRefusals)\b/;
 /** The #5434 spelling: flagged on its own, with no condition on how the gate is reached, as the #5434 scan did. */
