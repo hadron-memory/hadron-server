@@ -12,7 +12,7 @@
  * - askerWorkerFilterId: resolveReadableWorkerRef replaced by resolveWorkerRef (no read gate): pin 3b.
  * - askerWorkerFilterId: the shape check removed: pin 4 (worker row).
  * - askerAppFilterId: the canReadApp gate removed: pin 3b. resolveAppRef given includeDeleted (a deleted App matches): pin 3c.
- * - askerAppFilterId: the App key's own-App branch removed: pin 3d.
+ * - askerAppFilterId: the App key's own-App branch removed, or widened to any App key: pin 3d.
  * - foldFilterMiss: UrnNotQualifiedError folded into NOTHING: pin 4.
  * - recoveryEdges: the URN arm dropped (ids only): pin 5. The edge refs resolved before the memory gate: pin 5 (stranger).
  * - loadAiConfigByRef: the URN arm reads by id only: pin 6; its concealing read replaced by an ungated URN lookup: pin 6b.
@@ -176,6 +176,12 @@ describe('2-4: the questions filters', () => {
     expect(all).toContain(byApp);
     expect(ids(await Q.questions(null, { logRef: logId, askedByAppRef: app.id }, key))).toEqual([byApp]);
     expect(ids(await Q.questions(null, { logRef: logId, askedByAppRef: `hrn:app:${app.urn}` }, key))).toEqual([byApp]);
+    // SEC10 F1: the arm is the key's OWN App only. The key reads the question a foreign App asked, but naming that App
+    // answers exactly as a missing one.
+    expect(all).toContain(byForeignApp);
+    const empty = JSON.stringify({ items: [], total: 0 });
+    expect(JSON.stringify(await Q.questions(null, { logRef: logId, askedByAppRef: foreignApp.id }, key))).toBe(empty);
+    expect(JSON.stringify(await Q.questions(null, { logRef: logId, askedByAppRef: generateId() }, key))).toBe(empty);
   });
 
   it('3c: a retired worker still filters by id and URN; a soft-deleted App names nothing, as an absent one', async () => {
