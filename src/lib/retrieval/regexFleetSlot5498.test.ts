@@ -12,7 +12,8 @@ import { db } from '../../integrations/db/client.js';
 import { cleanDb } from '../../test/helpers.js';
 import { generateId } from '../id.js';
 import { resolvers, type Context } from '../../api/graphql/schema/resolvers.js';
-import { withRegexSearchSlot, type RateIdentity } from '../rateLimit/index.js';
+import { withRegexSearchSlot } from '../rateLimit/index.js';
+import type { RateIdentity } from '../rateLimit/identity.js';
 import { postgresRetrievalProvider } from './postgres.js';
 
 vi.mock('../../integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));

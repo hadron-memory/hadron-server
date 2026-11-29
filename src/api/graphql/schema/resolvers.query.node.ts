@@ -2165,7 +2165,7 @@ export const nodeQueries = {
           if (effectiveMode === 'regex') {
             // #5486: one in flight and 10 a minute per caller, counted on the principal; the refusal is RATE_LIMITED.
             const regexHits = await withRegexSearchSlot(ctx.db, ctx.limiterIdentity ?? transportRateIdentity(ctx), regexSearchTimeoutMs(),
-              () => provider.regexSearch({ ...common, pattern: q }));
+              (takeSlot) => provider.regexSearch({ ...common, pattern: q, takeSlot }));
             return await hydrateInOrder(regexHits, null, null, null);
           }
           const ranked = await provider.lexicalSearch({ ...common, query: q });
