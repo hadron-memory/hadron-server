@@ -395,18 +395,34 @@ import { serverInfoFieldPresence } from '../lib/signing/surface.js';
 // throttled per caller (the principal): one statement in flight per server process and 10 per 60 s across the fleet; the refusal is
 // `RATE_LIMITED` with a positive `retryAfterSeconds` (GraphQL `extensions`, MCP `structuredContent.error`), a different code from the
 // pattern refusals, so a client may retry it. (0.58.0 is #5404, merged first.)
-// 0.61.0 — BREAKING (stored values and behaviour, no SDL change) (#5453 PR A, Holger 2026-11-27 and the renames of 2026-11-28, decision record sections 16 and 17; the Proposed lines of cor:dmo:020:04,
+// 0.60.0 — ADDITIVE + behaviour (#5412, cor:acl:140:02, cor:acl:140:09): `memory.read` takes two OPTIONAL parameters, accepted by
+// `createGrant` only while MEMORY_READ_GRANT_OPTIONS_ENABLED is exactly `true` (the read judge honours them whatever the switch says):
+// `branch` (one loc, on the one-memory form only) reads that loc and below it on a `:` boundary, and `automation` (one live schedule or
+// webhook of the App) reaches only the userless runs whose root trigger it is, never a key. An absent key restricts nothing; a present
+// malformed or unknown key makes the grant reach nothing. `GrantActionParameter.optional` (new, non-null) says which parameters may be left
+// out, and the grant sentence names each restriction present. A memory reached ONLY through branch grants is readable only on the node
+// surfaces (GraphQL `node(ref)`, `findNodes`; MCP `hadron_get_node`, `hadron_get_nodes`, `hadron_list_nodes`, `hadron_find_nodes`) and only
+// inside the branch; every other surface treats it as unreadable and memory lists leave it out. Behaviour: `hadron_find_nodes` now carries
+// the App key into its delegated search, so a pure App key's whole-memory read grants also reach MCP search (they already reached GraphQL).
+// (0.59.0 is #5486, merged first.)
+// 0.61.0 — BEHAVIOUR (no SDL change) (#5507, cor:agt:140:02 rev 9): `accountUsageProjection` (the only field that projects, with its what-if) works out an account's
+// projected use differently. A rise of 15 points or more between two consecutive snapshots of one window cycle under 30 minutes apart is a
+// jump: it counts in the used share and is left out of every lookback's burn and of the week's hour-of-week shape. Any fall in the used share within one cycle restarts the
+// series (the INSUFFICIENT_DATA thresholds then judge what is left; the week's shape drops that cycle's pre-fall pairs). A lookback's burn counts only after a rise of 2 points over it; the
+// longest lookback with a burn always counts, and the confidence follows the lookbacks that count. A client may therefore see a run-out
+// time disappear after a batch update, and a slow account (under 2 points an hour) read MEDIUM where it read HIGH. (0.60.0 is #5412.)
+// 0.62.0 — BREAKING (stored values and behaviour, no SDL change) (#5453 PR A, Holger 2026-11-27 and the renames of 2026-11-28, decision record sections 16 and 17; the Proposed lines of cor:dmo:020:04,
 // cor:agt:040:05, :06, :12, :18): every node that defines an Agent is node type `system`, and its ROLE names the kind. A compiled boot
 // prompt is `system` / `prompt.boot.compiled` (the node type `compiled-boot-prompt` is retired: no row holds it and the database refuses
 // it), a source `prompt.boot.source`, an included rule `prompt.boot.rule` (was `boot-prompt-rule`), and a chatbot's conversation, stage
 // and prompt-template nodes carry `chatbot.conversation`, `chatbot.stage`, `chatbot.prompt`. One migration retypes the existing rows. A
 // client that found a compiled prompt by `nodeType: "compiled-boot-prompt"`, or a rule by the role `boot-prompt-rule`, now finds nothing:
 // filter by role (`prompt.boot.compiled`, or the family `prompt.boot`). The retyped nodes are `system`, so an unqualified listing hides
-// them; ask for them with #5452's `includeSystemNodes` (0.60.0). A rule is in the boot-prompt family: only whoever manages its Agent or
+// them until #5452 (the opt-in read of `system` nodes, not merged yet) lands. A rule is in the boot-prompt family: only whoever manages its Agent or
 // App approves it, link lint applies to it, and a direct read shows its platform variables as written. Who may WRITE is unchanged: a
 // worker session still writes a rule and is still refused a source (worker sessions writing sources and compiling is PR B). The MCP
-// `nodeType` descriptions no longer list `task` or `compiled-boot-prompt`. (0.58.0 is #5404 and 0.59.0 is #5486, both merged first; 0.60.0 is #5452, the opt-in read, built in parallel.)
-// 0.62.0 — WIDENING (behaviour; the SDL changes in descriptions only) (#5453 PR B, Ask 5; Holger 2026-11-27, decision record
+// `nodeType` descriptions no longer list `task` or `compiled-boot-prompt`. (0.60.0 is #5412 and 0.61.0 is #5507, both merged first.)
+// 0.63.0 — WIDENING (behaviour; the SDL changes in descriptions only) (#5453 PR B, Ask 5; Holger 2026-11-27, decision record
 // hrn:node:hadronmemory.com:hadron-dev-team-shared:decisions:2026-11-27-holger-rulings-to-bo-system-nodes-and-roles, section 4b; this
 // reverses cor:agt:040:11 and cor:agt:040:12 in part): a request bound to a WORKER SESSION now writes a boot prompt source
 // (`prompt.boot.source`, the bare `boot-prompt`) and a rule (`prompt.boot.rule`) wherever its holder may write the memory, on every door
@@ -420,8 +436,8 @@ import { serverInfoFieldPresence } from '../lib/signing/surface.js';
 // a worker session approves a source, a rule or a compiled node only under a batch grant (`bootprompt.compile.approve`, where
 // `BOOT_PROMPT_WORKER_SESSION_REFUSED` is still the answer); what is served is the last approved revision. A client that treated the
 // write refusal as "ask a person to edit" can now let the session edit and compile, and ask the person to approve.
-// (0.61.0 is #5453 PR A, which this is stacked on.)
-export const HADRON_SERVER_VERSION = '0.62.0';
+// (0.62.0 is #5453 PR A, which this is stacked on.)
+export const HADRON_SERVER_VERSION = '0.63.0';
 
 /**
  * #1006 — the MCP surface's CAPABILITY tokens: what this build can actually do,

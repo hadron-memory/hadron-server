@@ -271,7 +271,7 @@ describe('#2043 S6 — an outside approval ends when its node enters the placed 
     const root = fileURLToPath(new URL('../../../../prisma/', import.meta.url));
     const guard = readFileSync(join(root, 'boot-prompt-approval-invariants.sql'), 'utf8');
     // #5453: the invariants were re-keyed to the boot-prompt kinds, and that migration carries the new text (last).
-    const migration = readFileSync(join(root, 'migrations/20261128010000_definition_node_roles/migration.sql'), 'utf8');
+    const migration = readFileSync(join(root, 'migrations/20261129120000_definition_node_roles/migration.sql'), 'utf8');
     expect(migration.endsWith(guard)).toBe(true);
   });
 

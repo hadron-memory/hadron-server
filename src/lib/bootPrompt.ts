@@ -22,7 +22,7 @@ import { currentActor } from './requestActor.js';
  *
  * Until #5453 the compiled node was told apart by a node type of its own and
  * source and compiled both carried the bare role. That type is retired: the
- * migration 20261128010000_definition_node_roles leaves no row holding it and the
+ * migration 20261129120000_definition_node_roles leaves no row holding it and the
  * CHECK in prisma/boot-prompt-invariants.sql keeps it out. One guard:
  *
  *  - A: a generic write never produces, edits or strips a compiled node.

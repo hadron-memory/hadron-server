@@ -1,6 +1,6 @@
 -- #2043 (S6, cor:agt:040:05), replaced by #5453 — the database backstop for the compiled boot prompt. The ONE
 -- source of this SQL: included verbatim by prisma/post-push.sql (dev DB, test template, CI) and copied into
--- 20261128010000_definition_node_roles (prod, which does not run post-push.sql), after the data step
+-- 20261129120000_definition_node_roles (prod, which does not run post-push.sql), after the data step
 -- (prisma/definition-node-roles-backfill.sql) that leaves no row for it to refuse. Change it only together with a
 -- new migration that carries the new text. Idempotent.
 --
