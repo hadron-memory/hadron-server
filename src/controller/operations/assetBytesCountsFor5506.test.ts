@@ -184,6 +184,13 @@ describe('#5506 the doors refuse the user at the user\'s limit, and never the or
       .toMatchObject({ extensions: { code: 'OWNER_LIMIT_REACHED', ownerType: 'user' } });
   });
 
+  it('the rule is memory-shaped: an organization owner\'s upload into u\'s per-Agent memory counts for u, not for the uploader', async () => {
+    await asset(pm, 10 * KB, { uploadedBy: v });
+    expect(await used({ userId: u })).toBe(BigInt(10 * KB));
+    expect(await used({ userId: v })).toBe(0n);
+    expect(await used({ organizationId: orgId })).toBe(0n);
+  });
+
   it('the early check (begin and hadron_store_file) judges the user', async () => {
     await cap({ organizationId: orgId });
     await expect(checkAssetBytesHeadroom(db, pm, 10 * KB, { userId: u })).resolves.toBeUndefined();
@@ -207,7 +214,6 @@ describe('#5506 transfer: the receiving owner\'s figure is the counts-for figure
   });
 
   it('a user receiving a memory is judged with their per-Agent files counted', async () => {
-    await db.user.update({ where: { id: u }, data: { handle: 'ab5506-u' } });
     const src = await mem({ name: 'src', urn: `${orgUrn}:src`, class: 'knowledge', organizationId: orgId, visibility: 'ORGANIZATION' });
     await asset(src, 400 * KB);
     await asset(pm, 600 * KB); // counts for u
@@ -215,6 +221,26 @@ describe('#5506 transfer: the receiving owner\'s figure is the counts-for figure
     const refused = await settle(resolvers.Mutation.transferMemoryOwnership(null, { memoryRef: src, userRef: u, targetClass: 'private' } as never, ctx(u)));
     expect(refused).toMatchObject({ extensions: { code: 'OWNER_LIMIT_REACHED', limitKey: 'assetBytes', ownerType: 'user' } });
     expect((await db.memory.findUniqueOrThrow({ where: { id: src } })).organizationId).toBe(orgId);
+  });
+
+  it('dryRun: a user receiving a memory sees the limit blocker with their per-Agent files counted', async () => {
+    const src = await mem({ name: 'src', urn: `${orgUrn}:src`, class: 'knowledge', organizationId: orgId, visibility: 'ORGANIZATION' });
+    await asset(src, 400 * KB);
+    await asset(pm, 600 * KB); // counts for u
+    await db.ownerLimit.create({ data: { id: generateId(), ownerUserId: u, key: 'assetBytes', limitValue: BigInt(800 * KB), sourceType: 'manual', sourceId: generateId(), note: 't' } });
+    const plan = await resolvers.Mutation.transferMemoryOwnership(null, { memoryRef: src, userRef: u, targetClass: 'private', dryRun: true } as never, ctx(u)) as { blockers: Array<{ code: string }> };
+    expect(plan.blockers).toEqual([expect.objectContaining({ code: 'OWNER_LIMIT_REACHED' })]);
+    expect((await db.memory.findUniqueOrThrow({ where: { id: src } })).organizationId).toBe(orgId);
+  });
+
+  it('dryRun: an organization destination with a personal targetClass is judged as the organization, never as a user named by its id', async () => {
+    await asset(pm, 10 * KB);
+    const org2 = (await db.organization.create({ data: { id: generateId(), name: 'ab5506-2', urn: 'ab5506-org2' } })).id;
+    await db.orgMember.create({ data: { organizationId: org2, userId: u, role: 'ADMIN' } });
+    await cap({ organizationId: org2 });
+    const plan = await resolvers.Mutation.transferMemoryOwnership(null, { memoryRef: pm, orgRef: org2, targetClass: 'personal', dryRun: true } as never, ctx(u)) as { blockers: Array<{ code: string }> };
+    expect(plan.blockers.map((b) => b.code)).toContain('MEMORY_TRANSFER_CLASS_REQUIRED'); // CONTROL: the shape is refused on apply
+    expect(plan.blockers.map((b) => b.code)).toContain('OWNER_LIMIT_REACHED'); // the organization's limit, not a user's that does not exist
   });
 
   it('a per-Agent memory itself cannot be transferred (the preview refuses it before any limit is read)', async () => {

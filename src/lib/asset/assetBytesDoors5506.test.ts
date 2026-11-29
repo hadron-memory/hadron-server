@@ -16,7 +16,10 @@ const production = walk('src').map((p) => p.split(sep).join('/'))
   .filter((p) => p.endsWith('.ts') && !p.endsWith('.test.ts') && !p.startsWith('src/test/'));
 const src = (p: string) => withoutComments(readFileSync(p, 'utf8'));
 
-/** Calls (not definitions) of each helper, per file. A new call site changes these counts, so its author decides here. */
+/**
+ * Calls (not definitions) of each helper, per file. A new call site changes these counts, so its author decides here. The inventory is
+ * deliberate: if this fails after a refactor that only moved or reformatted a call, update the map.
+ */
 const HELPER_CALLS: Record<string, Record<string, number>> = {
   'src/controller/operations/beginAssetUpload.ts': { checkAssetBytesHeadroom: 2 },
   'src/controller/operations/completeAssetUpload.ts': { requireAssetBytesHeadroom: 1 },

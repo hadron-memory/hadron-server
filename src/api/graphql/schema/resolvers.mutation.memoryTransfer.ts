@@ -127,7 +127,9 @@ function receivingCountsForOwner(memory: Memory, destination: Destination, targe
   const owner = countsForOwnerOf({
     organizationId: destination.kind === 'organization' ? destination.id : null,
     ownerUserId: destination.kind === 'user' ? destination.id : null,
-    userId: targetClass === 'personal' || targetClass === 'private' ? destination.id : null,
+    // Only a USER destination can hold a personal or private memory (an organization destination with that class is a blocker, but a
+    // dryRun still reads the limit), so an organization id is never modelled as the memory's user.
+    userId: destination.kind === 'user' && (targetClass === 'personal' || targetClass === 'private') ? destination.id : null,
     userMemoryOfAgentId: memory.userMemoryOfAgentId,
   });
   if (!owner) throw new Error('receivingCountsForOwner: a destination always names an owner');
