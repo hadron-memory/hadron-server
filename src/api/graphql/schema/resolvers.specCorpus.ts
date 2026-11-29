@@ -845,7 +845,7 @@ async function corpusEdgesTo(db: Pick<Context['db'], 'edge'>, memoryId: string, 
 
 export const specCorpusQueries = {
   /**
-   * #1449 — what refers to the spec at `loc` in a draft corpus: every node URN
+   * #1449 — what refers to the spec at `loc` in a memory's specs (cor:dmo:120:08): every node URN
    * pointing at it in the corpus's text (name, description, abstract, content;
    * inside URLs too), plus real edges from corpus nodes. Exact citation, not
    * its descendants. The spec need not exist: a reference to a missing spec is
@@ -865,7 +865,7 @@ export const specCorpusQueries = {
   ) => pageOfReferences(await specBacklinksOf(ctx, args.memoryRef, args.loc), args),
 
   /**
-   * #1449 — references in a draft corpus that do not reach a written spec: a
+   * #1449 — references in a memory's specs (cor:dmo:120:08) that do not reach a written spec: a
    * URN citing a loc with no live node (MISSING), or citing a placeholder, and
    * real edges pointing at a placeholder (PLACEHOLDER). This is the mint
    * report's "unresolved" block.
