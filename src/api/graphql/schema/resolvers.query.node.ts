@@ -63,6 +63,8 @@ import {
   composeUrnV2,
   validateUrnType,
   splitNodeUrn,
+  UrnNotQualifiedError,
+  UrnParseError,
 } from '../../../lib/urn.js';
 import { compileTemplate } from '../../../lib/template.js';
 import { chargeRequestServed, resolveNodeContent } from '../../../lib/includes/resolveNodeContent.js';
@@ -1717,8 +1719,16 @@ export const nodeQueries = {
       if (identifierQuery) {
         query = identifierQuery.query;
         if (identifierQuery.memoryRef != null) {
+          // A ref that names no memory (missing, malformed or ambiguous) is null, as resolveNodeReadScopeIds reads it;
+          // any other failure (a database error, a timeout) propagates rather than answering a clean empty result.
           const refId = (ref: string) =>
-            isId(ref) ? Promise.resolve<string | null>(ref) : resolveMemoryRef(ctx.db, ref).then((r) => r.id).catch(() => null);
+            isId(ref)
+              ? Promise.resolve<string | null>(ref)
+              : resolveMemoryRef(ctx.db, ref).then((r) => r.id).catch((e: unknown) => {
+                  if (e instanceof MemoryNotFoundError || e instanceof AmbiguousLegacyUrnError
+                    || e instanceof UrnNotQualifiedError || e instanceof UrnParseError) return null;
+                  throw e;
+                });
           const named = await refId(identifierQuery.memoryRef);
           if (named == null) return { hits: [], passages: [], total: 0, reason: null, degraded: null };
           if (f.memoryRefs && f.memoryRefs.length > 0) {

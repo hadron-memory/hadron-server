@@ -13,6 +13,7 @@
  * The shapes, split with the shared URN library (no grammar here):
  * - one token that parses as a node URN (`hrn:node:<root>:<memory>:<loc>`): the query becomes its loc and the scope
  *   its memory (a `#fragment` is dropped: it names part of the node, and the loc is what is searched);
+ *   a token with a URN scheme that does not parse as one of these is plain text, never a loc;
  * - a memory URN (`hrn:mem:<root>:<memory>`) followed by whitespace and a fragment: the scope becomes that memory and
  *   the query the fragment;
  * - one token containing a colon, with no whitespace and none of the boolean grammar's quote or parenthesis
@@ -28,8 +29,11 @@ export interface IdentifierQuery {
   memoryRef: string | null;
 }
 
-/** A token the boolean grammar would read as more than a word: quotes, parentheses, or a leading `-` (negation). */
+/** Quotes and parentheses: the boolean grammar reads them as more than a word. A leading `-` (negation) is checked in isLocShaped. */
 const GRAMMAR_CHARS = /["()]/;
+
+/** The URN schemes the shared library reads (`hrn:`, and the legacy `urn:`). */
+const URN_SCHEME = /^(?:hrn|urn):/i;
 
 function parsedType(token: string): { type: string; segments: string[] } | null {
   try {
@@ -51,11 +55,14 @@ export function readIdentifierQuery(raw: string): IdentifierQuery | null {
   if (q === '') return null;
   const ws = q.search(/\s/);
   if (ws === -1) {
-    const parsed = parsedType(q);
+    // A `#fragment` names part of the node; the loc is what is searched, so the fragment is dropped before parsing.
+    const hash = q.indexOf('#');
+    const urn = hash === -1 ? q : q.slice(0, hash);
+    const parsed = parsedType(urn);
     if (parsed?.type === 'node') {
       let parts: { memoryUrn: string; loc: string };
       try {
-        parts = splitNodeUrn(q);
+        parts = splitNodeUrn(urn);
       } catch (e) {
         // A node-typed URN the library will not decompose (too few segments, an unregistered fragment): plain text.
         if (e instanceof UrnParseError || e instanceof UrnNotQualifiedError) return null;
@@ -64,8 +71,9 @@ export function readIdentifierQuery(raw: string): IdentifierQuery | null {
       if (!parts.loc) return null;
       return { query: parts.loc, memoryRef: parts.memoryUrn };
     }
-    // Any other URN type (a memory alone, an agent, …) names no loc: searched as before.
-    if (parsed) return null;
+    // Any other URN type (a memory alone, an agent, …) names no loc: searched as before. So does a token with a URN
+    // scheme the library will not parse (`hrn:garbage`, a node URN with no loc): it is not a loc either.
+    if (parsed || URN_SCHEME.test(q)) return null;
     return isLocShaped(q) ? { query: q, memoryRef: null } : null;
   }
   const head = q.slice(0, ws);
