@@ -6,6 +6,10 @@
  * (`cloneMemory`, `extractParentNodeToMemory`, `transferMemoryOwnership`): none of them can hold a per-Agent memory's nodes, which
  * the pins in `resolvers.agentMemoryNodesCountForUser5434.test.ts` show (a clone is an ordinary memory, an extract goes to a new
  * organization memory, an Agent-scoped memory cannot be transferred).
+ *
+ * #5443 (item 7): the scan no longer looks for the `key: 'nodes'` spelling only. A door can name the key in a `lockOwnerLimitKeys`
+ * array, in a `checks` list or through a constant, so a file counts as naming the `nodes` key itself when it calls any owner-limit
+ * gate function AND spells the `'nodes'` string anywhere outside a comment ({@link namesNodesKeyItself}).
  */
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
@@ -16,6 +20,14 @@ const walk = (dir: string): string[] => readdirSync(dir).flatMap((f) => {
   const p = join(dir, f);
   return statSync(p).isDirectory() ? (f === 'generated' ? [] : walk(p)) : [p];
 });
+/** The owner-limit gate functions that take an owner the caller names (`gate.ts`). */
+const GATE_CALL = /\b(?:lockOwnerLimitKeys|requireOwnerHeadroom|requireOwnerHeadroomMany|ownerHeadroomRefusals)\s*\(/;
+const NODES_KEY = /(['"`])nodes\1/;
+/** #5443: does this source ask an owner-limit gate about the `nodes` key with an owner it names itself, in any spelling? */
+const namesNodesKeyItself = (src: string): boolean => {
+  const code = withoutComments(src);
+  return GATE_CALL.test(code) && NODES_KEY.test(code);
+};
 const production = walk('src').filter((p) => p.endsWith('.ts') && !p.endsWith('.test.ts') && !p.startsWith('src/test/'));
 
 /** The files that ask the `nodes` key with an owner they name themselves (not through the memory-id helpers), and why each is safe. */
@@ -28,8 +40,19 @@ const NAMES_OWNER_ITSELF: Record<string, string> = {
 
 describe('#5434 every door judges the nodes limit through the counts-for owner', () => {
   it('only the listed files ask the nodes key with an owner they name themselves', () => {
-    const found = production.filter((p) => /key:\s*'nodes'/.test(withoutComments(readFileSync(p, 'utf8')))).sort();
+    const found = production.filter((p) => namesNodesKeyItself(readFileSync(p, 'utf8'))).sort();
     expect(found).toEqual(Object.keys(NAMES_OWNER_ITSELF).sort());
+  });
+
+  it('#5443: the scan sees every spelling of the nodes key, not only `key: \'nodes\'`', () => {
+    // A lockOwnerLimitKeys array that skips the counts-for helpers: the spelling the #5434 scan missed.
+    expect(namesNodesKeyItself(`await lockOwnerLimitKeys(tx, owner, ['memories', 'nodes']);`)).toBe(true);
+    expect(namesNodesKeyItself(`const KEYS = ["nodes"] as const;\nawait lockOwnerLimitKeys(tx, owner, KEYS);`)).toBe(true);
+    expect(namesNodesKeyItself(`await requireOwnerHeadroomMany(tx, { owner, checks: [{ key: \`nodes\`, amount }], caller });`)).toBe(true);
+    expect(namesNodesKeyItself(`await requireOwnerHeadroom(tx, { owner, key: 'nodes', caller });`)).toBe(true);
+    // Not a door: no gate call, or the key named only in a comment.
+    expect(namesNodesKeyItself(`const unit = 'nodes';`)).toBe(false);
+    expect(namesNodesKeyItself(`// the 'nodes' key\nawait lockOwnerLimitKeys(tx, owner, ['memories']);`)).toBe(false);
   });
 
   it('no file that uses the memory-id helpers reads a memory\'s stored owner for the limit itself', () => {
