@@ -24,6 +24,7 @@ import type {
   LexicalSort,
   BrowseSort,
   NodePropertySort,
+  LexicalWeighting,
 } from './provider.js';
 import type { VectorHit, ChunkHit } from '../../services/embedding/vectors.js';
 import { vectorSearchNodes, vectorSearchChunks, vectorRanksOf, type NodeVectorScope } from '../../services/embedding/vectors.js';
@@ -120,6 +121,15 @@ function orderByClause(sort: LexicalSort | undefined, propertySort?: NodePropert
 // Weight-class defaults, ts_rank_cd order {D, C, B, A} (Postgres convention).
 const CLASS_D = 0.1, CLASS_C = 0.2, CLASS_B = 0.4, CLASS_A = 1.0;
 
+/**
+ * #5169 — the weight order for a query that names an identifier (a node URN, a memory URN plus a fragment, or a loc;
+ * `readIdentifierQuery`). The identifier classes (A: name and alias, B: loc and tags) weigh alike and content (D) is
+ * scaled down, so one loc hit ties about fifty one-term content mentions instead of four. A Tunable of
+ * hrn:node:hadronmemory.com:specs:cor:rag:010:02: still field-weighted relevance, never a guarantee tier. C is
+ * unchanged, and D is only scaled, so the order among content-only hits is the same as under the defaults.
+ */
+const IDENTIFIER_WEIGHTS = { D: 0.02, C: CLASS_C, B: 1.0, A: CLASS_A } as const;
+
 // Which weight class each lexical field lives in (must match the tsvector in post-push.sql).
 const FIELD_CLASS: Record<string, 'A' | 'B' | 'C' | 'D'> = {
   name: 'A', alias: 'A',
@@ -133,18 +143,19 @@ const FIELD_CLASS: Record<string, 'A' | 'B' | 'C' | 'D'> = {
  * contribute to the SCORE (a weight-mask, not a hard match filter — matching
  * still spans the whole tsvector; cor:api:090:03). Omitting fields = all classes.
  */
-function weightMask(fields?: string[]): [number, number, number, number] {
-  if (!fields || fields.length === 0) return [CLASS_D, CLASS_C, CLASS_B, CLASS_A];
+function weightMask(fields?: string[], weighting: LexicalWeighting = 'default'): [number, number, number, number] {
+  const w = weighting === 'identifier' ? IDENTIFIER_WEIGHTS : { D: CLASS_D, C: CLASS_C, B: CLASS_B, A: CLASS_A };
+  if (!fields || fields.length === 0) return [w.D, w.C, w.B, w.A];
   const active = new Set<string>();
   for (const f of fields) {
     const cls = FIELD_CLASS[f];
     if (cls) active.add(cls);
   }
   return [
-    active.has('D') ? CLASS_D : 0,
-    active.has('C') ? CLASS_C : 0,
-    active.has('B') ? CLASS_B : 0,
-    active.has('A') ? CLASS_A : 0,
+    active.has('D') ? w.D : 0,
+    active.has('C') ? w.C : 0,
+    active.has('B') ? w.B : 0,
+    active.has('A') ? w.A : 0,
   ];
 }
 
@@ -204,7 +215,7 @@ function nodeVectorScopeOf(opts: Omit<VectorSearchOpts, 'limit' | 'onWindow'>): 
 export const postgresRetrievalProvider: NodeRetrievalProvider = {
   async lexicalSearch(opts: LexicalSearchOpts): Promise<LexicalHit[]> {
     if (opts.memoryIds.length === 0) return [];
-    const weights = weightMask(opts.fields);
+    const weights = weightMask(opts.fields, opts.weighting);
     // Params, in append order: $1..$T leaf terms (compiled first so the tsquery
     // expression's placeholders are stable), then the filter/memory/limit/offset
     // params via the builder. Weights are server-controlled floats → inlined as
@@ -288,10 +299,16 @@ export const postgresRetrievalProvider: NodeRetrievalProvider = {
     // setting dies with the transaction on commit, rollback or cancellation,
     // so it never reaches the pooled connection's session. The budget is a
     // validated positive integer, so inlining it is safe (SET takes no binds).
-    const [, rows] = await opts.db.$transaction([
-      opts.db.$executeRawUnsafe(`SET LOCAL statement_timeout = ${regexSearchTimeoutMs()}`),
-      opts.db.$queryRawUnsafe<{ id: string; score: number }[]>(sql, ...params),
-    ]);
+    //
+    // #5498: the caller's in-flight slot (a transaction-scoped advisory lock) is taken in this same transaction, after
+    // the budget and before the statement, so it is released at commit, rollback or the budget's cancel. The
+    // interactive transaction's own expiry sits past the statement budget, so Postgres's cancel always comes first.
+    const budgetMs = regexSearchTimeoutMs();
+    const rows = await opts.db.$transaction(async (tx) => {
+      await tx.$executeRawUnsafe(`SET LOCAL statement_timeout = ${budgetMs}`);
+      if (opts.takeSlot) await opts.takeSlot(tx);
+      return tx.$queryRawUnsafe<{ id: string; score: number }[]>(sql, ...params);
+    }, { maxWait: 10_000, timeout: budgetMs + 10_000 });
     return rows.map((r) => ({ nodeId: r.id, score: Number(r.score) }));
   },
 

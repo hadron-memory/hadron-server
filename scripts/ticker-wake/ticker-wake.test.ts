@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import type { Config, Runner } from '../orca-attention-router/router.js';
 import { buildSchema, parse, validate } from 'graphql';
 import { typeDefs } from '../../src/api/graphql/schema/typeDefs.js';
-import { pass, main, acquireLock, proofCoverage, nudgeText, QUERY, ACK, WORKER_CHECK, TASK_STATE, SUBSCRIBERS, SUBSCRIBERS_PAGE, CURRENT_SESSION, ALARM_EVENT, DELIVERY_POOL, SUBMIT_PROBE_S, runCommandAsync, holdOf } from './ticker-wake.js';
+import { pass, main, acquireLock, proofCoverage, nudgeText, QUERY, ACK, WORKER_CHECK, TASK_STATE, SUBSCRIBERS, SUBSCRIBERS_PAGE, CURRENT_SESSION, ALARM_EVENT, DELIVERY_POOL, SUBMIT_PROBE_S, runCommandAsync, holdOf, retainNeedsPerson, NEEDS_PERSON_CAP_PER_WORKER, needsPersonSkipTotals, resetNeedsPersonSkips } from './ticker-wake.js';
 import type { RunResult } from '../orca-attention-router/router.js';
 
 const RULE = '─'.repeat(112);
@@ -209,7 +209,7 @@ const log = () => lines.join('\n');
 const receiptsFile = () => join(dir, 'ticker-wake', 'receipts.json');
 
 beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'ticker-wake-')); f = fake(); lines = []; });
-afterEach(() => rmSync(dir, { recursive: true, force: true }));
+afterEach(() => { resetNeedsPersonSkips(); rmSync(dir, { recursive: true, force: true }); });
 
 describe('selection and delivery', () => {
   it('delivers a TICK-only wake and acks it by its own proof', async () => {
@@ -2957,6 +2957,52 @@ describe('#2275 same-receiver never-accepted recovery', () => {
       expect(stored()['w-ada']).toEqual(prior);
     });
   }
+  it('the SAME already-retained entry met on several passes is counted every time but logged ONCE (gate amendment 6413701804)', async () => {
+    resetNeedsPersonSkips();
+    const prior = seed();
+    const key = JSON.stringify(['w-ada', prior.receiver, prior.at, prior.requestId]);
+    writeFileSync(join(dir, 'ticker-wake', 'needs-person.json'), JSON.stringify({ [key]: { ...prior, workerId: 'w-ada' } }));
+    mkdirSync(`${receiptsFile()}.${process.pid}.tmp`); // the send intent cannot be recorded, so every pass meets the same old request
+    for (let n = 0; n < 3; n++) await go(at(T0 + 1_200_000 + n));
+    expect(log().match(/needs-person entry already retained; duplicate skipped/g)).toHaveLength(1);
+    expect(log().match(/send intent could not be recorded/g)).toHaveLength(3);
+    expect(needsPersonSkipTotals()).toEqual({ skipped: 3, entries: 1 });
+    expect(archived()).toHaveLength(1);
+    resetNeedsPersonSkips();
+  });
+  describe('the run-end skip total is per RUN, from the run\'s own passes', () => {
+    const runLoop = (passes: number) => main(['loop', '--interval', '10'], {
+      load: cfg, run: f.run, log: (l: string) => lines.push(l), sleep: async () => {}, now: () => T0 + 1_200_000, maxPasses: passes,
+    });
+    it('three passes meeting the same retained entry: one entry line, one total line (3 across 1 entry), lock released', async () => {
+      const prior = seed();
+      const key = JSON.stringify(['w-ada', prior.receiver, prior.at, prior.requestId]);
+      writeFileSync(join(dir, 'ticker-wake', 'needs-person.json'), JSON.stringify({ [key]: { ...prior, workerId: 'w-ada' } }));
+      mkdirSync(`${receiptsFile()}.${process.pid}.tmp`); // the send intent cannot be recorded, so every pass meets the same old request
+      expect(await runLoop(3)).toBe(0);
+      expect(log().match(/needs-person entry already retained; duplicate skipped/g)).toHaveLength(1);
+      expect(log().match(/needs-person duplicates skipped this run: 3 across 1 entry/g)).toHaveLength(1);
+      expect(existsSync(join(dir, 'ticker-wake', 'lock'))).toBe(false);
+    });
+    it('a count left over from before the run (or from an earlier run in this process) never shows in its summary', async () => {
+      const np: Record<string, any> = {};
+      const e = { state: 'ambiguous' as const, coverage: ['T:1'], receiver: 'h#1', at: 1, detail: 'd', text: 't', handle: 'h' };
+      mkdirSync(join(dir, 'ticker-wake'), { recursive: true });
+      for (let i = 0; i < 3; i++) retainNeedsPerson(join(dir, 'ticker-wake'), np, e, 'w-ada', 'h#1', 1);
+      expect(needsPersonSkipTotals().skipped).toBe(2);
+      expect(await runLoop(2)).toBe(0);
+      expect(log()).not.toContain('duplicates skipped this run');
+    });
+    it('a log that throws at the end of the run cannot leak the lock', async () => {
+      const prior = seed();
+      const key = JSON.stringify(['w-ada', prior.receiver, prior.at, prior.requestId]);
+      writeFileSync(join(dir, 'ticker-wake', 'needs-person.json'), JSON.stringify({ [key]: { ...prior, workerId: 'w-ada' } }));
+      mkdirSync(`${receiptsFile()}.${process.pid}.tmp`);
+      const log2 = (l: string) => { if (l.includes('duplicates skipped this run')) throw new Error('log down'); lines.push(l); };
+      expect(await main(['loop', '--interval', '10'], { load: cfg, run: f.run, log: log2, sleep: async () => {}, now: () => T0 + 1_200_000, maxPasses: 2 })).toBe(0);
+      expect(existsSync(join(dir, 'ticker-wake', 'lock'))).toBe(false);
+    });
+  });
   for (const fault of ['archive', 'intent', 'after send'] as const) {
     it(`keeps durable old ambiguity and unrelated receipts on ${fault} persistence failure`, async () => {
       const prior = seed();
@@ -3341,6 +3387,10 @@ describe('#2746: a readable per-pass hold reason', () => {
     ['nudged x; ack FAILED', 'ack-failed'],
     ['nudged x; acked', 'ok'],
     ['tick line not typeable', 'info'],
+    ['needs-person retention archived 2 oldest entries to needs-person-evicted.log (cap 20 per worker)', 'info'],
+    ['needs-person retention over the cap (20); the archive line could not be written (EISDIR), so nothing was evicted', 'info'],
+    ['needs-person entry already retained; duplicate skipped, stored evidence kept (further skips of it are counted, not logged)', 'info'],
+    ['needs-person duplicates skipped this run: 5 across 2 entries', 'info'],
     ['held (something new)', 'other'],
     ['a line nobody mapped', 'other'],
   ])('#2746 every log wording maps to its closed code: %s', (body, code) => {
@@ -3441,5 +3491,145 @@ describe('#2746: a readable per-pass hold reason', () => {
     f.wakes = [wake('w-other', 'Zed', [TICK])];
     await go();
     expect(log()).toContain('hold reasons not written');
+  });
+});
+
+
+describe('#2363 — needs-person.json retention', () => {
+  const K = NEEDS_PERSON_CAP_PER_WORKER;
+  const T0 = Date.UTC(2026, 10, 29, 0);
+  let sd: string;
+  beforeEach(() => { sd = mkdtempSync(join(tmpdir(), 'np2363-')); });
+  afterEach(() => { rmSync(sd, { recursive: true, force: true }); });
+  const amb = (id: string, receiver: string, n: number, requestId?: string) => ({
+    state: 'ambiguous' as const, coverage: [`T:${n}`], receiver, at: T0 + n, detail: 'accepted, turn start not confirmed',
+    text: 'secret wake text', handle: 'h', ...(requestId ? { requestId } : {}), workerId: id,
+  });
+  const keyOf = (e: any) => JSON.stringify([e.workerId, e.receiver, e.at, e.requestId ?? null]);
+  const file = () => JSON.parse(readFileSync(join(sd, 'needs-person.json'), 'utf8')) as Record<string, any>;
+  const evicted = () => (existsSync(join(sd, 'needs-person-evicted.log')) ? readFileSync(join(sd, 'needs-person-evicted.log'), 'utf8').split('\n').filter(Boolean) : []);
+  const mk = (): Record<string, any> => ({});
+
+  it('N churn cycles for one worker leave at most K entries and other workers byte-identical', () => {
+    const np = mk();
+    const other = amb('w-bob', 'hb#1', 1);
+    retainNeedsPerson(sd, np, other, 'w-bob', 'hb#1', T0);
+    const bobBefore = JSON.stringify(file()[keyOf(other)]);
+    for (let n = 1; n <= K * 3; n++) retainNeedsPerson(sd, np, amb('w-ada', `h${n}#1`, n), 'w-ada', `h${n}#1`, T0 + n);
+    const mine = Object.values(file()).filter((e) => e.workerId === 'w-ada');
+    expect(mine.length).toBeLessThanOrEqual(K);
+    expect(mine.length).toBe(K);
+    expect(JSON.stringify(file()[keyOf(other)])).toBe(bobBefore);
+    expect(Object.keys(file())).toEqual(Object.keys(np));
+    expect(evicted()).toHaveLength(K * 2);
+  });
+
+  it('evicts the oldest first and never the newest or a current-receiver entry', () => {
+    const np = mk();
+    const pinned = amb('w-ada', 'cur#1', 1); // oldest, but the worker's current receiver
+    retainNeedsPerson(sd, np, pinned, 'w-ada', 'cur#1', T0);
+    for (let n = 2; n <= K + 5; n++) retainNeedsPerson(sd, np, amb('w-ada', `old${n}#1`, n), 'w-ada', 'cur#1', T0 + n);
+    const f = file();
+    expect(f[keyOf(pinned)]).toBeDefined();
+    expect(f[keyOf(amb('w-ada', `old${K + 5}#1`, K + 5))]).toBeDefined(); // newest
+    expect(f[keyOf(amb('w-ada', 'old2#1', 2))]).toBeUndefined(); // oldest candidate went first
+    expect(Object.values(f).filter((e) => e.workerId === 'w-ada')).toHaveLength(K);
+  });
+
+  // The one shape where the newest exclusion is load-bearing: current-receiver entries alone reach the cap, and a newer entry for
+  // a different receiver arrives. Without `k !== newest` the newest is the only candidate and is evicted at once.
+  it('never evicts the newest entry when current-receiver entries alone fill the cap and the newest is for another receiver', () => {
+    const np = mk();
+    for (let n = 1; n <= K; n++) retainNeedsPerson(sd, np, amb('w-ada', 'cur#1', n), 'w-ada', 'cur#1', T0 + n);
+    const newest = amb('w-ada', 'other#1', K + 1);
+    retainNeedsPerson(sd, np, newest, 'w-ada', 'cur#1', T0 + K + 1);
+    expect(file()[keyOf(newest)]).toBeDefined();
+    expect(Object.values(file())).toHaveLength(K + 1);
+    expect(evicted()).toHaveLength(0);
+  });
+
+  it('holds at max(K, protected) when protected entries alone exceed K', () => {
+    const np = mk();
+    for (let n = 1; n <= K + 4; n++) retainNeedsPerson(sd, np, amb('w-ada', 'cur#1', n), 'w-ada', 'cur#1', T0 + n);
+    expect(Object.values(file())).toHaveLength(K + 4);
+    expect(evicted()).toHaveLength(0);
+  });
+
+  it('writes the archive line (key tuple, worker, receiver; no text) before the entry leaves, and a failed log write keeps the entry', () => {
+    const np = mk();
+    for (let n = 1; n <= K; n++) retainNeedsPerson(sd, np, amb('w-ada', `h${n}#1`, n, `r${n}`), 'w-ada', `h${K}#1`, T0 + n);
+    retainNeedsPerson(sd, np, amb('w-ada', 'hx#1', K + 1, 'rx'), 'w-ada', 'hx#1', T0 + K + 1);
+    const line = JSON.parse(evicted()[0]);
+    expect(line).toMatchObject({ workerId: 'w-ada', receiver: 'h1#1', at: T0 + 1, requestId: 'r1' });
+    expect(evicted()[0]).not.toContain('secret wake text');
+    // A directory where the log should be: the append fails, nothing is evicted, the new entry is still retained.
+    const sd2 = mkdtempSync(join(tmpdir(), 'np2363b-'));
+    try {
+      mkdirSync(join(sd2, 'needs-person-evicted.log'));
+      const np2 = mk();
+      for (let n = 1; n <= K; n++) retainNeedsPerson(sd2, np2, amb('w-ada', `h${n}#1`, n), 'w-ada', 'zz#1', T0 + n);
+      expect(retainNeedsPerson(sd2, np2, amb('w-ada', `h${K + 1}#1`, K + 1), 'w-ada', 'zz#1', T0 + K + 1))
+        .toMatchObject({ first: true, evicted: 0, evictionHeld: true, holdCause: expect.stringMatching(/^[A-Z]+$/) });
+      const disk = JSON.parse(readFileSync(join(sd2, 'needs-person.json'), 'utf8'));
+      expect(Object.keys(disk)).toHaveLength(K + 1);
+      expect(disk[keyOf(amb('w-ada', 'h1#1', 1))]).toBeDefined();
+    } finally { rmSync(sd2, { recursive: true, force: true }); }
+  });
+
+  it('a preloaded over-cap worker is trimmed in ONE call, oldest first, one archive line per entry', () => {
+    const np = mk();
+    for (let n = 1; n <= K + 4; n++) np[keyOf(amb('w-ada', `h${n}#1`, n))] = amb('w-ada', `h${n}#1`, n);
+    const r = retainNeedsPerson(sd, np, amb('w-ada', `h${K + 5}#1`, K + 5), 'w-ada', `h${K + 5}#1`, T0);
+    expect(r).toEqual({ first: true, evicted: 5, evictionHeld: false });
+    expect(evicted().map((l) => JSON.parse(l).at)).toEqual([1, 2, 3, 4, 5].map((n) => T0 + n));
+    expect(Object.values(file())).toHaveLength(K);
+  });
+
+  it('a failed write of needs-person.json throws and puts the in-memory state back (the archive line stays: a duplicate, never a loss)', () => {
+    const sd2 = mkdtempSync(join(tmpdir(), 'np2363c-'));
+    try {
+      const np = mk();
+      for (let n = 1; n <= K; n++) retainNeedsPerson(sd2, np, amb('w-ada', `h${n}#1`, n), 'w-ada', 'zz#1', T0 + n);
+      const snapshot = JSON.stringify(np);
+      rmSync(join(sd2, 'needs-person.json'));
+      mkdirSync(join(sd2, 'needs-person.json'));
+      expect(() => retainNeedsPerson(sd2, np, amb('w-ada', `h${K + 1}#1`, K + 1), 'w-ada', 'zz#1', T0 + K + 1)).toThrow();
+      expect(JSON.stringify(np)).toBe(snapshot);
+      expect(readFileSync(join(sd2, 'needs-person-evicted.log'), 'utf8').split('\n').filter(Boolean)).toHaveLength(1);
+    } finally { rmSync(sd2, { recursive: true, force: true }); }
+  });
+
+  it('a just-retired (oldest) entry archived in the same call leaves an archive line: its identity is never lost', () => {
+    const np = mk();
+    for (let n = 2; n <= K + 1; n++) retainNeedsPerson(sd, np, amb('w-ada', 'cur#1', n), 'w-ada', 'cur#1', T0 + n);
+    const retired = amb('w-ada', 'gone#1', 1);
+    const r = retainNeedsPerson(sd, np, retired, 'w-ada', 'cur#1', T0);
+    expect(r.first).toBe(true);
+    expect(file()[keyOf(retired)]).toBeUndefined();
+    expect(JSON.parse(evicted()[0])).toMatchObject({ workerId: 'w-ada', receiver: 'gone#1', at: T0 + 1 });
+  });
+
+  it('a duplicate of an entry skips, never overwrites stored evidence, and reports not-first', () => {
+    const np = mk();
+    const a = amb('w-ada', 'h#1', 1, 'r1');
+    expect(retainNeedsPerson(sd, np, a, 'w-ada', 'h#1', T0).first).toBe(true);
+    const onDisk = readFileSync(join(sd, 'needs-person.json'), 'utf8');
+    const r = retainNeedsPerson(sd, np, { ...a, detail: 'rewritten' }, 'w-ada', 'h#1', T0 + 9);
+    expect(r.first).toBe(false);
+    expect(readFileSync(join(sd, 'needs-person.json'), 'utf8')).toBe(onDisk);
+    expect(file()[keyOf(a)].detail).toBe('accepted, turn start not confirmed');
+  });
+
+  it('every duplicate skip is COUNTED per entry (1, 2, 3) and distinct entries count apart; a first write counts nothing', () => {
+    resetNeedsPersonSkips();
+    const np = mk();
+    const a = amb('w-ada', 'h#1', 1, 'r1');
+    const b = amb('w-ada', 'h#1', 2, 'r2');
+    expect(retainNeedsPerson(sd, np, a, 'w-ada', 'h#1', T0).skipped).toBeUndefined();
+    expect([1, 2, 3].map(() => retainNeedsPerson(sd, np, a, 'w-ada', 'h#1', T0).skipped)).toEqual([1, 2, 3]);
+    retainNeedsPerson(sd, np, b, 'w-ada', 'h#1', T0);
+    expect(retainNeedsPerson(sd, np, b, 'w-ada', 'h#1', T0).skipped).toBe(1);
+    expect(needsPersonSkipTotals()).toEqual({ skipped: 4, entries: 2 });
+    resetNeedsPersonSkips();
   });
 });

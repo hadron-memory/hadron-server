@@ -85,6 +85,13 @@ export class GrantCreateRefusal extends Error {
 /** The asker is a headless run (#3753): its own id and the agent the run row names (the only holder it may have). */
 export interface RunRequester { runId: string; agentId: string }
 
+/**
+ * The asker is an AGENT (#4175, cor:acl:140:01): an install turned one of its `grant-request` nodes into this grant. `requestedByAgentId`
+ * is the agent whose node it was (the installed agent, or a base agent in its chain); the holder is the installed agent. No person is
+ * the requester: `triggeredByUserId` is only who triggered the install, kept by the caller on the CREATE event.
+ */
+export interface AgentRequester { requestedByAgentId: string; triggeredByUserId: string | null }
+
 /** A run that is not a live run of this App for this agent, judged on the locked row. Concealing: the tool answers it as APP_NOT_FOUND. */
 export class GrantRunGone extends Error {
   constructor() { super('App not found.'); this.name = 'GrantRunGone'; }
@@ -95,7 +102,7 @@ export interface GrantRequester { userId: string; workerId: string | null; sessi
 
 export interface CreateGrantArgs {
   appId: string;
-  requester: GrantRequester | RunRequester;
+  requester: GrantRequester | RunRequester | AgentRequester;
   holder: { kind: GrantHolderKind; id: string };
   action: string;
   values: unknown;
@@ -180,7 +187,14 @@ export async function createPendingGrant(tx: Prisma.TransactionClient, args: Cre
   // A run asks (#3753): the run row, locked FOR SHARE after the caller's anchors, must be RUNNING in this App and name this agent, so a run
   // that finished first is seen here and one that finishes next waits for this transaction. No person or worker is read or credited.
   const run = 'runId' in requester ? requester : null;
-  const person = 'runId' in requester ? null : requester;
+  const agentAsker = 'requestedByAgentId' in requester ? requester : null;
+  const person = run || agentAsker ? null : (requester as GrantRequester);
+  if (agentAsker) {
+    // An install asks (#4175): the requesting agent must be live, locked FOR SHARE so a deletion either committed (seen here) or waits.
+    // The holder is the installed agent the caller anchored; any other kind is the one holder refusal.
+    const live = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM agents WHERE id = ${agentAsker.requestedByAgentId} AND deleted_at IS NULL FOR SHARE`;
+    if (live.length === 0 || holder.kind !== 'agent') throw new GrantCreateRefusal('GRANT_HOLDER_NOT_ALLOWED');
+  }
   if (run) {
     const rows = await tx.$queryRaw<Array<{ app_id: string; agent_id: string | null; status: string }>>`
       SELECT app_id, agent_id, status::text AS status FROM app_runs WHERE id = ${run.runId} FOR SHARE`;
@@ -417,11 +431,13 @@ export async function createPendingGrant(tx: Prisma.TransactionClient, args: Cre
   const agentId = holder.kind === 'agent' ? holder.id : null;
   const workerId = holder.kind === 'worker' ? holder.id : null;
   const granteeAppId = holder.kind === 'app' ? holder.id : null;
-  const asker = person ? { ...person, runId: null } : { userId: null, workerId: null, sessionId: null, runId: run!.runId };
+  const asker = person ? { ...person, runId: null, agentId: null as string | null }
+    : run ? { userId: null, workerId: null, sessionId: null, runId: run.runId, agentId: null as string | null }
+      : { userId: null, workerId: null, sessionId: null, runId: null, agentId: agentAsker!.requestedByAgentId as string | null };
   await tx.$executeRaw`
-    INSERT INTO grants (id, app_id, user_id, agent_id, worker_id, grantee_app_id, requested_by_user_id, requested_by_worker_id, requested_by_session_id, requested_by_run_id,
+    INSERT INTO grants (id, app_id, user_id, agent_id, worker_id, grantee_app_id, requested_by_user_id, requested_by_worker_id, requested_by_session_id, requested_by_run_id, requested_by_agent_id,
                         action, action_values, starts_at, expires_at, max_uses, reason, created_at, updated_at)
-    VALUES (${id}, ${appId}, ${userId}, ${agentId}, ${workerId}, ${granteeAppId}, ${asker.userId}, ${asker.workerId}, ${asker.sessionId}, ${asker.runId},
+    VALUES (${id}, ${appId}, ${userId}, ${agentId}, ${workerId}, ${granteeAppId}, ${asker.userId}, ${asker.workerId}, ${asker.sessionId}, ${asker.runId}, ${asker.agentId},
             ${action.name}, ${JSON.stringify(values)}::jsonb, ${startsAt?.toISOString() ?? null}::timestamptz AT TIME ZONE 'UTC', ${expiresAt?.toISOString() ?? null}::timestamptz AT TIME ZONE 'UTC', ${maxUses}, ${args.reason},
             (clock_timestamp() AT TIME ZONE 'UTC'), (clock_timestamp() AT TIME ZONE 'UTC'))`;
   return id;

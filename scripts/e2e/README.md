@@ -97,7 +97,7 @@ s3 curl -sS "<download url>"                                                    
 
 Between them, `completeAssetUpload(input: { uploadId })` promotes the staging object (server-side copy, then delete) and
 returns the asset CLEAN. Real-store checks of the client itself live in
-`src/integrations/objectstore/s3/realStore5167.test.ts`.
+`src/integrations/objectstore/s3/realStore.test.ts`.
 
 ## Run worker and the script-node fixture
 
