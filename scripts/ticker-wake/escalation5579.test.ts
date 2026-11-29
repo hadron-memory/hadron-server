@@ -237,24 +237,26 @@ describe('#5579 — the shared router config carries the escalation keys', () =>
     writeFileSync(p, JSON.stringify(o));
     return p;
   };
-  const base = { app: 'a', channel: 'c', stateDir: dir, roster: [] };
+  // A function, not a const: `dir` exists only once beforeEach has run, and a const would freeze stateDir: undefined
+  // into every fixture (the key vanishes in JSON.stringify), failing these pins for a reason that is not the pin.
+  const base = (): Record<string, unknown> => ({ app: 'a', channel: 'c', stateDir: dir, roster: [] });
   it('absent by default (no posting directory, no destination: the post cannot run until configured)', () => {
-    expect(loadConfig(write(base)).tickerEscalation).toBeUndefined();
+    expect(loadConfig(write(base())).tickerEscalation).toBeUndefined();
   });
   it('postingDir and fallbackDestination are accepted, and ~ in postingDir expands', () => {
-    const c = loadConfig(write({ ...base, tickerEscalation: { postingDir: '~/posting', fallbackDestination: 'Dara' } }));
+    const c = loadConfig(write({ ...base(), tickerEscalation: { postingDir: '~/posting', fallbackDestination: 'Dara' } }));
     expect(c.tickerEscalation?.postingDir).toBe(join(process.env.HOME ?? '/root', 'posting'));
     expect(c.tickerEscalation?.fallbackDestination).toBe('Dara');
   });
   it('each key alone is accepted', () => {
-    expect(loadConfig(write({ ...base, tickerEscalation: { fallbackDestination: 'Dara' } })).tickerEscalation).toEqual({ fallbackDestination: 'Dara' });
-    expect(loadConfig(write({ ...base, tickerEscalation: { postingDir: '/tmp/p' } })).tickerEscalation?.postingDir).toBe('/tmp/p');
+    expect(loadConfig(write({ ...base(), tickerEscalation: { fallbackDestination: 'Dara' } })).tickerEscalation).toEqual({ fallbackDestination: 'Dara' });
+    expect(loadConfig(write({ ...base(), tickerEscalation: { postingDir: '/tmp/p' } })).tickerEscalation?.postingDir).toBe('/tmp/p');
   });
   it('anything but a non-empty string or absent refuses the config (no default, no discovery)', () => {
     for (const bad of [7, '', '  ', null, true]) {
-      expect(() => loadConfig(write({ ...base, tickerEscalation: { postingDir: bad } }))).toThrow(RouterError);
-      expect(() => loadConfig(write({ ...base, tickerEscalation: { fallbackDestination: bad } }))).toThrow(RouterError);
+      expect(() => loadConfig(write({ ...base(), tickerEscalation: { postingDir: bad } }))).toThrow(RouterError);
+      expect(() => loadConfig(write({ ...base(), tickerEscalation: { fallbackDestination: bad } }))).toThrow(RouterError);
     }
-    for (const bad of [7, 'x', [], true]) expect(() => loadConfig(write({ ...base, tickerEscalation: bad }))).toThrow(RouterError);
+    for (const bad of [7, 'x', [], true]) expect(() => loadConfig(write({ ...base(), tickerEscalation: bad }))).toThrow(RouterError);
   });
 });

@@ -3737,6 +3737,7 @@ describe('#5579 — the needs-person escalation post', () => {
     mkdirSync(join(dir, 'ticker-wake'), { recursive: true });
     writeFileSync(receiptsFile(), JSON.stringify({ 'w-ada': prior }));
     f.wakes = [wake('w-ada', 'Ada', [TICK], proof(['T:1']), [], timing)];
+    f.heads = { 'w-ada': { id: 'w-bruce', name: 'Bruce' } };
     f.sendReply = () => JSON.stringify(ACCEPTED_ONLY);
     await goEsc(at(T0));
     expect(archived()).toHaveLength(1);

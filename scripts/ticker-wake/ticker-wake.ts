@@ -102,6 +102,7 @@ import {
   CALL_TIMEOUT_MS, type Config, type RosterEntry, type Runner, type RunResult,
 } from '../orca-attention-router/router.js';
 import { openTaskLine } from '../lib/openTaskLine.js';
+import { BROADCAST_MENTION_TOKENS, mentionTokenOf } from '../../src/lib/mentionToken.js';
 
 /** A runner that does not block: the sends of different workers overlap. */
 export type AsyncRunner = (argv: string[]) => Promise<RunResult>;
@@ -109,13 +110,14 @@ export type AsyncRunner = (argv: string[]) => Promise<RunResult>;
 /**
  * The asynchronous twin of the router's `runCommand`, with the same fail-closed contract: a spawn error or a call past
  * the hard timeout (SIGKILL) is code 1 with EMPTY stdout, so a result the failure invalidated never reaches a caller.
+ * The optional `cwd` is the #5579 escalation post's working directory: the worker-session binding there is the author.
  */
-export const runCommandAsync: AsyncRunner = (argv) => new Promise((resolveRun) => {
+export const runCommandAsync: AsyncRunner = (argv, cwd?) => new Promise((resolveRun) => {
   let stdout = '';
   let stderr = '';
   let done = false;
   const finish = (r: RunResult): void => { if (!done) { done = true; clearTimeout(timer); resolveRun(r); } };
-  const child = spawn(argv[0], argv.slice(1), { stdio: ['ignore', 'pipe', 'pipe'] });
+  const child = spawn(argv[0], argv.slice(1), { stdio: ['ignore', 'pipe', 'pipe'], cwd });
   const timer = setTimeout(() => { child.kill('SIGKILL'); finish({ code: 1, stdout: '', stderr: `call exceeded ${CALL_TIMEOUT_MS}ms and was killed` }); }, CALL_TIMEOUT_MS);
   child.stdout.setEncoding('utf8').on('data', (d: string) => { stdout += d; });
   child.stderr.setEncoding('utf8').on('data', (d: string) => { stderr += d; });
@@ -129,6 +131,14 @@ export const QUERY = `query($a:String!,$p:String){dueWakes(appRef:$a,first:100,a
 export const ACK = `mutation($p:[String!]!){acknowledgeWakes(proofs:$p){acknowledged unchanged}}`;
 /** The worker's own last team-channel check (#2138 §3.4; stamped only through its own session). */
 export const WORKER_CHECK = `query($w:ID!,$a:ID){worker(ref:$w,appRef:$a){id checkStatus{lastCheckedAt}}}`;
+/**
+ * #5579 (Refs #2363): one step of the worker's reporting line (cor:agt:020:12) — the head this worker reports to,
+ * with the stale-claim flag, read the same way `hadron team worker get` shows it. The escalation destination is the
+ * FIRST LIVE owner up this line (cor:agt:050:26; Vera's #2363 ruling: "the worker's head", never a fixed name), so a
+ * retired head is walked past exactly as the server's own alarm chain walks past it (src/lib/agentTasks/alarmChain.ts:
+ * the live same-App line, nearest first; only an empty line falls back elsewhere).
+ */
+export const WORKER_HEAD = `query($w:ID!,$a:ID){worker(ref:$w,appRef:$a){id reportsTo{id name} reportsToRetired}}`;
 /** A covered task's state and assignee. */
 // #4148 (S7): these two queries use the renamed arguments (agentTask(ref:), agentTeamEvents(taskRef:)). Under version skew
 // with a server that still has the old names (or an older checkout of this script against the renamed server), both
@@ -210,8 +220,9 @@ type Log = (line: string) => void;
 /**
  * `budgetMs`: no new delivery starts once this long has passed since the pass began (default DEFAULT_ONCE_BUDGET_S).
  * `runAsync`: runs the sends, so they can overlap; without it the synchronous runner is wrapped (tests).
+ * `runPost`: runs the #5579 escalation post in the posting directory; without it the async spawner is used directly.
  */
-export interface Opts { dry?: boolean; now?: () => number; budgetMs?: number; runAsync?: AsyncRunner }
+export interface Opts { dry?: boolean; now?: () => number; budgetMs?: number; runAsync?: AsyncRunner; runPost?: PostRunner }
 
 /** What a confirmed send covered, and who received it. */
 interface Delivered { state: 'sent'; coverage: string[]; receiver: string; at: number }
@@ -294,6 +305,148 @@ export function retainNeedsPerson(
   return { first: true, evicted: drop.length, evictionHeld, ...(holdCause ? { holdCause } : {}) };
 }
 
+// ── #5579 (Refs #2363): the needs-person escalation post ────────────────────
+/**
+ * How many reporting-line reads the destination walk may make before it gives up (one CLI call per hop, so the walk is
+ * bounded well under the server's own depth-64 recursive chain: a line that long in a team is a misconfiguration, and
+ * the answer is the closed reason, never an unbounded loop).
+ */
+const ESCALATION_LINE_MAX_READS = 8;
+
+/**
+ * #5579: where the needs-person escalation post goes — the resolved destination, or the closed reason none was
+ * resolved. `via: 'head'` is cor:agt:050:26's ruled default (the first live owner up the worker's cor:agt:020:12
+ * reporting line); `via: 'config'` is the ruling's allowance, the coordinator's explicitly configured destination,
+ * which answers ONLY when the line resolves no mentionable head (empty, unreadable, dead-ended or itself
+ * unmentionable) — never as a silent replacement of a head the line does resolve (the #5579 FIT, point 1).
+ */
+export type EscalationDestination =
+  | { target: { name: string; mention: string; via: 'head' | 'config' } }
+  | { none: string };
+
+/**
+ * #5579: resolve the escalation destination for one worker. The line is read hop by hop with {@link WORKER_HEAD},
+ * skipping retired heads; a hop that fails, a dead end, or a head whose name has no mention token (or only a broadcast
+ * one — a notice goes to ONE owner, never a group) all fall to the config's explicit destination, which is itself
+ * refused when it is reserved or unmentionable. Every reason is a closed code from this function's own vocabulary.
+ */
+export function resolveEscalationTarget(cfg: Config, run: Runner, workerId: string): EscalationDestination {
+  /** The config leg: the ruling's allowance for an unresolvable line, or the line's own reason when it is absent. */
+  const viaConfig = (lineReason: string): EscalationDestination => {
+    const name = cfg.tickerEscalation?.fallbackDestination;
+    if (name === undefined) return { none: lineReason };
+    const token = mentionTokenOf(name);
+    if (token === null) return { none: 'destination unmentionable' };
+    if ((BROADCAST_MENTION_TOKENS as readonly string[]).includes(token)) return { none: 'destination reserved' };
+    return { target: { name, mention: token, via: 'config' } };
+  };
+  let current: string | null = workerId;
+  for (let read = 0; current !== null && read < ESCALATION_LINE_MAX_READS; read++) {
+    let row: any;
+    try {
+      row = gql(run, [cfg.hadronCli, 'api', WORKER_HEAD, '-F', `w=${current}`, '-F', `a=${cfg.app}`])?.worker;
+    } catch {
+      return viaConfig('reporting line unreadable');
+    }
+    const head = row?.reportsTo;
+    if (!head || typeof head.id !== 'string' || typeof head.name !== 'string') {
+      return viaConfig(read === 0 ? 'no reporting line' : 'reporting line ended');
+    }
+    if (row.reportsToRetired !== true) {
+      const token = mentionTokenOf(head.name);
+      if (token !== null && !(BROADCAST_MENTION_TOKENS as readonly string[]).includes(token)) {
+        return { target: { name: head.name, mention: token, via: 'head' } };
+      }
+      return viaConfig('destination unmentionable'); // a group-named or unaddressable head is not mentionable
+    }
+    current = head.id; // a retired head is walked past, the way the server's alarm chain walks past it
+  }
+  return viaConfig('reporting line too long');
+}
+
+/**
+ * #5579: one field of the post body, in a shape that cannot forge a second mention or a line break — the mention
+ * token grammar and the fixed text carry the only `@`, so every interpolated value is stripped of `@` and control
+ * characters and bounded.
+ */
+const escField = (v: unknown, max: number): string =>
+  String(v ?? '').replace(/[@\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, '').replace(/\s+/g, ' ').trim().slice(0, max);
+
+/**
+ * #5579: the escalation post body. Exactly ONE mention (the destination, first word — never a group), the retained
+ * entry's safe identity fields (the archive line's own vocabulary: worker, receiver, time, request), and what the
+ * message IS NOT: not the cor:agt:050:26 alarm (an event on the App's event stream, which a host-local script cannot
+ * record and this post neither stands in for nor claims to) and not an acknowledgement of any wake, task or read mark
+ * (cor:agt:080:16/:17). Never the wake text, detail or coverage.
+ */
+export function escalationBody(target: { name: string; mention: string }, worker: { id: string; name: string }, entry: Ambiguous): string {
+  const when = typeof entry.at === 'number' && Number.isFinite(entry.at) ? new Date(entry.at).toISOString() : 'unknown time';
+  const request = typeof entry.requestId === 'string' && entry.requestId !== '' ? ` request ${escField(entry.requestId, 64)}` : '';
+  return `@${target.mention} ${escField(worker.name, 64)} (${escField(worker.id, 64)}) has a needs-person entry: an earlier ticker-wake send to `
+    + `${escField(entry.receiver, 128)} at ${when}${request} is retained in needs-person.json and needs a person to reconcile. `
+    + `This is a notice to you as the head, not the cor:agt:050:26 alarm and not an acknowledgement of anything.`;
+}
+
+/**
+ * #5579: the post command. `team chat post` authors the message as the worker bound in the working directory it runs
+ * in (hadron-cli: with a worktree worker-session binding, posts are authored by the bound worker; without one the post
+ * is refused, exit 4) — so the CONFIG-NAMED posting directory alone decides the author, and no identity flag is ever
+ * passed: no `--as-me` (Bruce's ruling: never a fallback credential), no `--session`, no legacy identity flags.
+ */
+export function escalationArgv(hadronCli: string, body: string): string[] {
+  return [hadronCli, 'team', 'chat', 'post', '--json', '--body', body];
+}
+
+/** #5579: runs the post command in the posting directory (the binding there is the author). */
+export type PostRunner = (argv: string[], cwd: string) => Promise<RunResult>;
+
+/**
+ * #5579: post the escalation for a FIRST-retained needs-person entry. One closed-code log line per outcome, never a
+ * throw, never a retry, never a second credential: unset config, an unbound posting directory (CLI exit 4), a refusal
+ * (the server's public code, or the class `other` for anything private), a spawn failure or an unexpected error each
+ * log one line and return — the retention already happened, eviction already ran, and the delivery this entry was
+ * holding continues untouched (a failed post blocks nothing and acknowledges nothing).
+ */
+export async function postNeedsPersonEscalation(
+  cfg: Config, run: Runner, runPost: PostRunner, worker: { id: string; name: string }, entry: Ambiguous, log: Log,
+): Promise<void> {
+  const postingDir = cfg.tickerEscalation?.postingDir;
+  if (postingDir === undefined) { log('needs-person escalation not posted (posting directory unset)'); return; }
+  try {
+    const destination = resolveEscalationTarget(cfg, run, worker.id);
+    if ('none' in destination) { log(`needs-person escalation not posted (no destination: ${destination.none})`); return; }
+    let res: RunResult;
+    try {
+      res = await runPost(escalationArgv(cfg.hadronCli, escalationBody(destination.target, worker, entry)), postingDir);
+    } catch {
+      log('needs-person escalation not posted (post failed: spawn)'); // the runner contract says results, not throws
+      return;
+    }
+    if (res.code === 0) { log(`needs-person escalation posted to ${escField(destination.target.name, 64)}`); return; }
+    if (res.code === 4) { log('needs-person escalation not posted (posting directory unbound)'); return; }
+    const refused = chatRefusalCode(res);
+    log(`needs-person escalation not posted (${refused ? `refused: ${refused}` : `post failed: exit ${res.code}`})`);
+  } catch (e) {
+    log(`needs-person escalation not posted (post failed: ${describeError(e)})`);
+  }
+}
+
+/**
+ * #5579: the server's public refusal code from a failed post's `--json` error envelope (`{"error":{"serverCode":…}}`,
+ * hadron-cli #1306), VALIDATED against the fixed vocabulary like every other code this script logs — a private or
+ * unknown string collapses to the class `other` and its text never reaches a log line. Undefined when the reply is not
+ * a refusal shape at all.
+ */
+function chatRefusalCode(res: RunResult): string | undefined {
+  try {
+    const err = JSON.parse(res.stdout)?.error;
+    if (!err || typeof err !== 'object') return undefined;
+    return safeCode(err.serverCode) ?? 'other';
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * #2746: the per-pass hold reasons, readable by the host's non-privileged user (stdout goes to a journal it cannot read).
  * One line per held worker per pass: `<iso time> <worker name> <worker id> <code>`. The code comes from this closed
@@ -338,7 +491,7 @@ export function holdOf(body: string): HoldCode | 'ok' | 'info' {
     [/^nudged .*ack FAILED/, 'ack-failed'],
     [/^ack-only recovery FAILED/, 'ack-failed'],
     [/^(nudged .*; acked|ack-only recovery acked|WOULD )/, 'ok'],
-    [/^(earlier request needs a person .*newer ticks are a fresh request|earlier request (reconciled|resolved)|open-task count unknown|tick line not typeable|retired ambiguity|needs-person (retention|entry already retained|duplicates skipped))/, 'info'],
+    [/^(earlier request needs a person .*newer ticks are a fresh request|earlier request (reconciled|resolved)|open-task count unknown|tick line not typeable|retired ambiguity|needs-person (retention|entry already retained|duplicates skipped|escalation))/, 'info'],
     [/^held \(/, 'other'],
   ];
   for (const [re, code] of rules) if (re.test(body)) return code;
@@ -485,6 +638,8 @@ const PUBLIC_CODES: ReadonlySet<string> = new Set([
   'BAD_USER_INPUT', 'UNAUTHENTICATED', 'FORBIDDEN', 'NOT_FOUND', 'APP_NOT_FOUND', 'APP_UNINSTALLED', 'GRAPHQL_VALIDATION_FAILED',
   'GRAPHQL_PARSE_FAILED', 'INTERNAL_SERVER_ERROR', 'PERSISTED_QUERY_NOT_FOUND', 'WAKE_PROOF_INVALID',
   'WAKE_PROOF_REQUESTER_MISMATCH', 'WAKE_PROOF_STALE',
+  // hadron-cli #1306: the deliberate team-chat post refusals the #5579 escalation post can meet (exit 5, error.serverCode)
+  'TEAM_CHAT_DUPLICATE', 'TEAM_CHAT_POST_RATE_LIMITED', 'TEAM_CHAT_BODY_TOO_LARGE',
   // Orca (terminal list / send errors)
   'backend_failure', 'composer_not_empty', 'invalid_argument', 'not_accepted', 'terminal_handle_stale', 'terminal_list_failed',
   'timeout', 'transport',
@@ -848,6 +1003,7 @@ export async function pass(cfg: Config, run: Runner, opts: Opts = {}, log: Log =
   log = (m: string): void => rawLog(scrub(m));
   const dry = Boolean(opts.dry);
   const runAsync: AsyncRunner = opts.runAsync ?? ((argv) => Promise.resolve(run(argv)));
+  const runPost: PostRunner = opts.runPost ?? ((argv, cwd) => runCommandAsync(argv, cwd));
   const clock = opts.now ?? Date.now;
   const now = clock();
   const deadline = now + (opts.budgetMs ?? DEFAULT_ONCE_BUDGET_S * 1000);
@@ -985,6 +1141,19 @@ export async function pass(cfg: Config, run: Runner, opts: Opts = {}, log: Log =
           if (k.skipped === 1) log(`${ts} ${name}: needs-person entry already retained; duplicate skipped, stored evidence kept (further skips of it are counted, not logged)`);
           if (k.evicted) log(`${ts} ${name}: needs-person retention archived ${k.evicted} oldest entries to ${NEEDS_PERSON_EVICTED_FILE} (cap ${NEEDS_PERSON_CAP_PER_WORKER} per worker)`);
           if (k.evictionHeld) log(`${ts} ${name}: needs-person retention over the cap (${NEEDS_PERSON_CAP_PER_WORKER}); the archive line could not be written (${k.holdCause ?? 'error'}), so nothing was evicted`);
+        };
+        /**
+         * #5579: retain an entry for a person AND, on its FIRST write (the retention's own dedupe — one post per entry,
+         * keyed on the entry's identity tuple, never per pass), post the escalation to the worker's head. The post is
+         * awaited so its one log line lands in order before the flow moves on, and it never throws: a refused, unbound,
+         * unset or failed post logs one closed-code line and the delivery continues (blocks nothing, acks nothing).
+         * Only a failed retention write still holds below, exactly as before.
+         */
+        const retainForPerson = async (entry: Ambiguous): Promise<boolean> => {
+          const kept = retainNeedsPerson(stateDir, needsPerson, entry, id, receiver, now);
+          noteRetention(kept);
+          if (kept.first && !dry) await postNeedsPersonEscalation(cfg, run, runPost, { id, name }, entry, log);
+          return kept.first;
         };
         const allowFreshTick = (p: Ambiguous): boolean => {
           if (dry || now - p.at < NEEDS_PERSON_AFTER_MS
@@ -1127,7 +1296,7 @@ export async function pass(cfg: Config, run: Runner, opts: Opts = {}, log: Log =
             log(`${ts} ${name}: held (the terminal incarnation changed before the fresh request); nothing sent`);
             return;
           }
-          try { noteRetention(retainNeedsPerson(stateDir, needsPerson, displaced, id, receiver, now)); } catch (e) {
+          try { await retainForPerson(displaced); } catch (e) {
             log(`${ts} ${name}: held (the old request could not be retained: ${errno(e)}); nothing sent`);
             return;
           }
@@ -1145,9 +1314,7 @@ export async function pass(cfg: Config, run: Runner, opts: Opts = {}, log: Log =
           // Archive first, then atomically replace only this worker's receipt with normal send intent.
           // A crash between writes retains the original ambiguity; no read mark/task/wake is acked here.
           try {
-            const kept = retainNeedsPerson(stateDir, needsPerson, retiredReceiver, id, receiver, now);
-            firstRetirement = kept.first;
-            noteRetention(kept);
+            firstRetirement = await retainForPerson(retiredReceiver);
           } catch (e) {
             log(`${ts} ${name}: held (the old request could not be retained: ${errno(e)}); nothing sent`);
             return;
@@ -1332,6 +1499,8 @@ export interface MainDeps {
   sleep?: (ms: number) => Promise<void>;
   /** Runs the sends; defaults to runCommandAsync, or to a wrapped `run` when one is given (tests). */
   runAsync?: AsyncRunner;
+  /** Runs the #5579 escalation post in the posting directory (tests). */
+  runPost?: PostRunner;
   /** loop only: stop after this many passes (tests). */
   maxPasses?: number;
   now?: () => number;
@@ -1366,7 +1535,7 @@ export async function main(argv: string[], deps: MainDeps = {}): Promise<number>
   const run = deps.run ?? runCommand;
   const clock = deps.now ?? Date.now;
   const runAsync = deps.runAsync ?? (deps.run ? undefined : runCommandAsync);
-  const opts: Opts = { dry, now: deps.now, runAsync, budgetMs: (budget ?? (mode === 'loop' ? seconds : DEFAULT_ONCE_BUDGET_S)) * 1000 };
+  const opts: Opts = { dry, now: deps.now, runAsync, runPost: deps.runPost, budgetMs: (budget ?? (mode === 'loop' ? seconds : DEFAULT_ONCE_BUDGET_S)) * 1000 };
   const stateDir = join(cfg.stateDir, 'ticker-wake');
   if (dry) { await pass(cfg, run, opts, log, stateDir); return 0; }
   let release: () => void;

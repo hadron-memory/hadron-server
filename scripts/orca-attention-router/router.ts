@@ -131,6 +131,27 @@ export interface Config {
    * Positive finite number, validated at load; default 20.
    */
   coordinatorWatchMinutes: number;
+  /**
+   * #5579 — the ticker-wake needs-person escalation post's own keys, on this shared config file.
+   * Absent means the post cannot run at all (no default, no discovery). Both keys are optional
+   * within the object; see {@link TickerEscalation}.
+   */
+  tickerEscalation?: TickerEscalation;
+}
+
+/**
+ * #5579 (Refs #2363) — how ticker-wake posts the needs-person escalation to the worker's head.
+ * - `postingDir` is the worktree directory whose WORKER-SESSION BINDING authors the post (Bruce's ruling, team chat
+ *   #159821: explicit config only — no default, and never discovered from the current directory or the recipient's
+ *   worktree; unset, unbound or refused means one closed-code log line and nothing sent, never a fallback credential).
+ *   `~` expands like stateDir.
+ * - `fallbackDestination` is the coordinator's named destination for a worker whose reporting line is empty or
+ *   unreadable (Vera's #2363 ruling allowance): an explicit choice of who is told, never a silent replacement of a
+ *   head the line does resolve.
+ */
+export interface TickerEscalation {
+  postingDir?: string;
+  fallbackDestination?: string;
 }
 
 const expandHome = (p: string) => (p === '~' || p.startsWith('~/') ? join(homedir(), p.slice(1)) : p);
@@ -178,6 +199,24 @@ export function loadConfig(path: string): Config {
   if (!Number.isFinite(watchMinutes) || watchMinutes <= 0 || !Number.isFinite(watchMinutes * 60_000)) {
     throw new RouterError(`coordinatorWatchMinutes must be a positive finite number of minutes (got ${JSON.stringify(watchRaw)})`);
   }
+  // #5579 — explicit config only: each key is absent or a non-empty string (a number, blank, null or boolean is a
+  // config error the operator must see, never a silently coerced path or destination).
+  const escRaw = raw.tickerEscalation;
+  let tickerEscalation: TickerEscalation | undefined;
+  if (escRaw !== undefined) {
+    if (escRaw === null || typeof escRaw !== 'object' || Array.isArray(escRaw)) {
+      throw new RouterError(`tickerEscalation must be an object (got ${JSON.stringify(escRaw)})`);
+    }
+    tickerEscalation = {};
+    for (const key of ['postingDir', 'fallbackDestination'] as const) {
+      const v = (escRaw as Record<string, unknown>)[key];
+      if (v === undefined) continue;
+      if (typeof v !== 'string' || !v.trim()) {
+        throw new RouterError(`tickerEscalation.${key} must be a non-empty string (got ${JSON.stringify(v)})`);
+      }
+      tickerEscalation[key] = key === 'postingDir' ? expandHome(v.trim()) : v.trim();
+    }
+  }
   return {
     app: raw.app,
     channel: raw.channel,
@@ -188,6 +227,7 @@ export function loadConfig(path: string): Config {
     busyWaitMs: Number(raw.busyWaitMs ?? 60_000),
     submitWaitS: Number(raw.submitWaitS ?? 15),
     coordinatorWatchMinutes: watchMinutes,
+    ...(tickerEscalation !== undefined ? { tickerEscalation } : {}),
   };
 }
 
