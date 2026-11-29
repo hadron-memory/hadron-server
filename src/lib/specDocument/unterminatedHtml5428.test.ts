@@ -69,6 +69,18 @@ describe('#5428 a balanced fence after a line-head declaration does not hide a t
     expect(losers(out)).toEqual(['commonmark.js', 'markdown-it']);
   });
 
+  // BLIND F1 (Bianca, c84cb4a1): the lines between the opener and its closer are live in the commonmark.js/markdown-it model (their phantom fence
+  // opens only at the closer line), so a construct on a body line must still be escaped. The marked walk skips those lines; the other walk does not.
+  it.each([
+    ['a comment opener on the body line', '<!DOCTYPE html>```\n§<!--\n```\n'],
+    ['an open tag on the body line', '<!DOCTYPE html>```\nx §<b\n```\n'],
+    ['a body line and a trailing opener', '<!DOCTYPE html>```\n§<!--\n```\n§<!--'],
+  ] as Array<[string, string]>)('%s is escaped', (_l, template) => {
+    const out = escapeUnterminatedHtml(template.replace(/§/g, ''));
+    expect(out).toBe(template.replace(/§</g, '&lt;'));
+    expect(escapeUnterminatedHtml(out)).toBe(out);
+  });
+
   it('the controls the issue filed escape as before', () => {
     expect(escapeUnterminatedHtml('x\n```\nx\n```\n<!--')).toBe('x\n```\nx\n```\n&lt;!--');
     expect(escapeUnterminatedHtml('y\n<!--')).toBe('y\n&lt;!--');
