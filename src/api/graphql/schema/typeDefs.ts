@@ -10720,6 +10720,19 @@ export const typeDefs = `#graphql
     (SYSTEM memory class excluded by default; explicit wins). Returns a
     scored-hit envelope. Access-scoped identically to the per-kind node queries.
 
+    #5169: in every mode but regex, a query that names an identifier finds the
+    node it names ahead of nodes that only mention it. A node URN
+    (hrn:node:<root>:<memory>:<loc>) searches its loc within its memory; a
+    memory URN followed by text (hrn:mem:<root>:<memory> <text>) searches the
+    text within that memory; one colon-joined token with no spaces (a loc,
+    such as dev:preflight) searches as written. The memory is a narrowing
+    filter (hrn:node:hadronmemory.com:specs:cor:api:090:02): it is intersected
+    with filter.memoryRefs and with your access, and a memory that does not
+    exist answers the same empty result as one you cannot read. These queries
+    rank with an identifier weight order (name, alias, loc and tags above
+    content; hrn:node:hadronmemory.com:specs:cor:rag:010:02): a weight, not a
+    guarantee.
+
     orgRef (optional) narrows the accessible scope to a single organization the
     caller is a member of; a non-member orgRef returns an empty envelope
     (total 0, no existence disclosure). Combined with filter.isRunnable: true

@@ -158,4 +158,9 @@ describe('#5169: queries with no URN or loc shape rank exactly as before', () =>
     const r = await findNodes({ query: 'dev:preflight', mode: 'regex' });
     expect(ids(r)).toEqual(expect.arrayContaining([target, manyMentions, oneMention, urnQuoter]));
   });
+
+  it('regex mode keeps a full node URN as its pattern, with no memory scope taken from it', async () => {
+    const r = await findNodes({ query: `hrn:node:${ROOT}:dev:dev:preflight`, mode: 'regex' });
+    expect(ids(r)).toEqual([urnQuoter]);
+  });
 });

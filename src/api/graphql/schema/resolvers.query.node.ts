@@ -38,6 +38,7 @@ import { getRetrievalProvider } from '../../../lib/retrieval/postgres.js';
 import { UNQUALIFIED_SEARCH_EXCLUDED_NODE_TYPES } from '../../../lib/retrieval/defaultNodeTypes.js';
 import { checkNodeTypesFilter, NodeTypesFilterError } from '../../../lib/retrieval/nodeTypeList.js';
 import { assertRegexPatternAllowed } from '../../../lib/retrieval/regexGuard.js';
+import { readIdentifierQuery } from '../../../lib/retrieval/identifierQuery.js';
 import { regexSearchTimeoutMs } from '../../../lib/retrieval/regexTimeout.js';
 import { BooleanQueryError, assertQueryLength, literalQuery, relaxConjunctionToOr } from '../../../lib/retrieval/tsquery.js';
 import {
@@ -1655,7 +1656,7 @@ export const nodeQueries = {
       const core = async ({
         query, mode, filter, fields, sort, sortProperty, expand, granularity, orgRef, limit, offset, minScore, includeTotal,
       }: FindNodesArgs) => {
-      const f = filter ?? {};
+      let f = filter ?? {};
       const nodeTypes = nodeTypesOrRefuse(f, 'findNodes'); // #3113 — already refused above; the validated list
 
       // ── (spec 049 scope handling lives in the wrapper at the end of core) ──
@@ -1705,6 +1706,29 @@ export const nodeQueries = {
           throw e;
         }
       }
+
+      // #5169: a query that names a node URN, a memory URN plus a fragment, or a loc is read as an optional memory
+      // scope plus a loc term, ranked with the identifier weight order (readIdentifierQuery). Every mode but regex,
+      // which is never reinterpreted. The memory half is the existing memory filter (cor:api:090:02): the named
+      // memory replaces an absent filter.memoryRefs and is intersected with a present one, and resolveNodeReadScopeIds
+      // below still intersects it with the caller's access, so it only narrows. A memory that does not resolve
+      // answers the same empty result as one the caller cannot read, so the answer reveals nothing about existence.
+      const identifierQuery = query != null && mode !== 'regex' ? readIdentifierQuery(query) : null;
+      if (identifierQuery) {
+        query = identifierQuery.query;
+        if (identifierQuery.memoryRef != null) {
+          const refId = (ref: string) =>
+            isId(ref) ? Promise.resolve<string | null>(ref) : resolveMemoryRef(ctx.db, ref).then((r) => r.id).catch(() => null);
+          const named = await refId(identifierQuery.memoryRef);
+          if (named == null) return { hits: [], passages: [], total: 0, reason: null, degraded: null };
+          if (f.memoryRefs && f.memoryRefs.length > 0) {
+            const requested = await Promise.all(f.memoryRefs.map(refId));
+            if (!requested.includes(named)) return { hits: [], passages: [], total: 0, reason: null, degraded: null };
+          }
+          f = { ...f, memoryRefs: [named] };
+        }
+      }
+      const weighting = identifierQuery ? ('identifier' as const) : undefined;
 
       // #463: optional single-org narrowing. Resolve + membership-gate up front
       // (member → scope; non-member → empty envelope, no existence disclosure),
@@ -2157,7 +2181,7 @@ export const nodeQueries = {
       // ── LEXICAL modes: keyword (FTS) / regex — filter + sort + page in SQL ──
       if (effectiveMode === 'keyword' || effectiveMode === 'regex') {
         const common = {
-          db: ctx.db, memoryIds: scopeIds, fields: lexFields, filter: sqlFilter,
+          db: ctx.db, memoryIds: scopeIds, fields: lexFields, weighting, filter: sqlFilter,
           includeDeleted: !!f.includeDeleted, sort: lexSort,
           propertySort: sortProperty ?? undefined, offset: off, limit: finalLimit,
         };
@@ -2239,7 +2263,7 @@ export const nodeQueries = {
       // and mislabel a vector-found result as `and_relaxed_to_or`.
       const runKeywordRanked = async (opts: { relax?: boolean; limit?: number; statementTimeoutMs?: number } = {}) => {
         const args = {
-          db: ctx.db, memoryIds: scopeIds, fields: lexFields, filter: sqlFilter,
+          db: ctx.db, memoryIds: scopeIds, fields: lexFields, weighting, filter: sqlFilter,
           includeDeleted: !!f.includeDeleted, sort: 'relevance' as const, offset: 0, limit: opts.limit ?? fetchN,
           statementTimeoutMs: opts.statementTimeoutMs,
         };
