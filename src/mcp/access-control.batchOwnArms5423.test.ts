@@ -123,15 +123,17 @@ describe('#5423 item 3: a user-owned App (SEC10 Riana P3: the own-set is NOT red
     const userApp = await db.app.create({ data: { id: generateId(), ownerUserId: owner, name: 'UserApp', urn: `u5423-${generateId().slice(-6)}:app` } as never });
     await db.appMember.create({ data: { appId: userApp.id, userId: owner, role: 'owner' } });
     const mine = await db.memory.create({ data: { id: generateId(), name: 'm', urn: `u5423-${generateId().slice(-6)}:own`, class: 'app', appId: userApp.id, visibility: null, ownerUserId: owner } as never });
+    // two own rows (local seat, Belinda F1): a set truncated to its first id still holds one, so one row cannot tell a complete own-set from an under-reporting one
+    const mine2 = await db.memory.create({ data: { id: generateId(), name: 'm2', urn: `u5423-${generateId().slice(-6)}:own2`, class: 'app', appId: userApp.id, visibility: null, ownerUserId: owner } as never });
     const strangers = await db.memory.create({ data: { id: generateId(), name: 's', urn: `u5423-${generateId().slice(-6)}:other`, class: 'app', appId: userApp.id, visibility: null, ownerUserId: (await db.user.create({ data: { id: generateId(), handle: `x-${generateId().slice(-6)}`, roles: [] } as never })).id } as never });
     const gone = await db.memory.create({ data: { id: generateId(), name: 'g', urn: `u5423-${generateId().slice(-6)}:gone`, class: 'app', appId: userApp.id, visibility: null, ownerUserId: owner, deletedAt: new Date() } as never });
-    const ids = [mine.id, strangers.id, gone.id];
+    const ids = [mine.id, mine2.id, strangers.id, gone.id];
     const key = { appId: userApp.id, roles: [], clientId: `app:${userApp.id}` } as AuthContext;
     const perRow = new Set<string>();
     for (const id of ids) if (await canReadMemory(db as never, key, id)) perRow.add(id);
-    expect([...perRow]).toEqual([mine.id]); // non-vacuous: the point gate admits exactly the own row
-    expect([...(await filterReadableMemoryIds(db as never, key, ids))]).toEqual([mine.id]);
-    expect([...(await filterReadableMemoryIds(db as never, key, ids, { access: await getMemoryAccess(db as never, key) }))]).toEqual([mine.id]);
+    expect([...perRow].sort()).toEqual([mine.id, mine2.id].sort()); // non-vacuous: the point gate admits exactly the own rows
+    expect([...(await filterReadableMemoryIds(db as never, key, ids))].sort()).toEqual([mine.id, mine2.id].sort());
+    expect([...(await filterReadableMemoryIds(db as never, key, ids, { access: await getMemoryAccess(db as never, key) }))].sort()).toEqual([mine.id, mine2.id].sort());
   }, 60_000);
 });
 
