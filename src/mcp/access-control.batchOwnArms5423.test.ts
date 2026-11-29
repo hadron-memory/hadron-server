@@ -92,6 +92,19 @@ describe('#5423 item 3: the batch admits and refuses exactly what the point gate
     expect([...withAccess].sort()).toEqual([...perRow].sort());
   }, 60_000);
 
+  it('a key holding grant:read (the shape the arm\'s comment names): same rows per row, in a batch, and with opts.access; it reads the granted rows too', async () => {
+    const r = await rows();
+    await db.$executeRawUnsafe(`INSERT INTO app_key_scopes (id, app_key_id, scope, granted_by_user_id) VALUES ($1, $2, $3, $4)`, generateId(), keyId, 'grant:read', user);
+    const a = keyAuth();
+    const perRow = new Set<string>();
+    for (const id of r.all) if (await canReadMemory(db as never, a, id)) perRow.add(id);
+    const batch = await filterReadableMemoryIds(db as never, a, r.all);
+    const withAccess = await filterReadableMemoryIds(db as never, a, r.all, { access: await getMemoryAccess(db as never, a) });
+    expect([...batch].sort()).toEqual([...perRow].sort());
+    expect([...withAccess].sort()).toEqual([...perRow].sort());
+    expect([...batch].sort()).toEqual([...r.granted.map((m) => m.id), ...r.own.map((m) => m.id)].sort()); // non-vacuous
+  }, 60_000);
+
   it('the pins are not vacuous: the run reads the granted and own rows, and refuses every other', async () => {
     const r = await rows();
     const run = await filterReadableMemoryIds(db as never, runAuth(), r.all);
@@ -124,7 +137,7 @@ describe('#5423 item 3: a user-owned App (SEC10 Riana P3: the own-set is NOT red
 
 describe('#5423 item 3: the arms are judged once per batch', () => {
   /** How many times the batch reaches for the App row and for grants, counted at the client. */
-  async function cost(ids: string[]) {
+  async function cost(ids: string[], auth: AuthContext = runAuth()) {
     const counts: Record<string, number> = {};
     const bump = (k: string) => { counts[k] = (counts[k] ?? 0) + 1; };
     const counted = new Proxy(db, {
@@ -137,7 +150,7 @@ describe('#5423 item 3: the arms are judged once per batch', () => {
         return v;
       },
     });
-    await filterReadableMemoryIds(counted as never, runAuth(), ids);
+    await filterReadableMemoryIds(counted as never, auth, ids);
     return counts;
   }
 
@@ -146,6 +159,18 @@ describe('#5423 item 3: the arms are judged once per batch', () => {
     const few = await cost(small.all);
     for (let i = 0; i < 6; i++) { small.all.push((await memory({ class: 'app', appId: app.id, visibility: null })).id); const g = await managedMemory(); await grant(g.id); small.all.push(g.id); }
     const many = await cost(small.all);
+    // not vacuous (blind seat, Gloria P2): the arms do reach for the App row and for grants, so equal counts mean equal work
+    expect(Object.keys(few).length).toBeGreaterThan(0);
+    expect(few['app.findFirst']).toBeGreaterThanOrEqual(1); // the grant arm's live-App read
+    expect(few['$queryRaw']).toBeGreaterThanOrEqual(1); // the grant rows
     expect(many).toEqual(few);
+  }, 60_000);
+
+  it('a pure key: the own arm reads the App row once for 2 own rows and once for 8 (the run above never takes that arm)', async () => {
+    const small = await rows();
+    const few = await cost(small.all, keyAuth());
+    expect(few['app.findUnique']).toBeGreaterThanOrEqual(1); // not vacuous: ownAppMemoryIds reads the App
+    for (let i = 0; i < 6; i++) small.all.push((await memory({ class: 'app', appId: app.id, visibility: null })).id);
+    expect(await cost(small.all, keyAuth())).toEqual(few);
   }, 60_000);
 });
