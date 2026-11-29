@@ -261,21 +261,24 @@ async function searchMemories(ctx: AdapterCtx): Promise<GlobalSearchHit[]> {
 
 async function searchNodes(ctx: AdapterCtx): Promise<GlobalSearchHit[]> {
   const { fields, q, urnTerm, principal } = ctx;
-  const preds: AnyWhere[] = [];
-  if (fields.has('pk')) preds.push(pkPred(q));
+  // #5169: identifier predicates (pk, the direct node-URN/loc matches, name) and text predicates (description,
+  // content) are fetched apart, identifiers first; see the candidate fetch below.
+  const identifierPreds: AnyWhere[] = [];
+  const textPreds: AnyWhere[] = [];
+  if (fields.has('pk')) identifierPreds.push(pkPred(q));
   let broadUrnPreds: AnyWhere[] = [];
   if (fields.has('urn')) {
     const urnPredicates = nodeUrnPreds(urnTerm);
-    preds.push(...urnPredicates.direct);
+    identifierPreds.push(...urnPredicates.direct);
     broadUrnPreds = urnPredicates.broad;
   }
-  if (fields.has('name')) preds.push(textPred('name', q));
-  if (fields.has('description')) preds.push(textPred('description', q));
+  if (fields.has('name')) identifierPreds.push(textPred('name', q));
+  if (fields.has('description')) textPreds.push(textPred('description', q));
   if (fields.has('content')) {
     // content is ciphertext on encrypted memories → restrict to plaintext rows.
-    preds.push({ AND: [textPred('content', q), { memory: { isEncrypted: false } }] });
+    textPreds.push({ AND: [textPred('content', q), { memory: { isEncrypted: false } }] });
   }
-  if (preds.length === 0) return [];
+  if (identifierPreds.length === 0 && textPreds.length === 0) return [];
 
   if (fields.has('content')) {
     const encCount = await ctx.db.memory.count({
@@ -302,32 +305,31 @@ async function searchNodes(ctx: AdapterCtx): Promise<GlobalSearchHit[]> {
 
   // #1586: direct node-field and two-sided boundary matches take candidate slots
   // before memory-only and one-sided matches. A large memory whose address
-  // contains a word must not crowd out a node named that word. Fill only the remaining slots,
-  // so the total fetched/scored node budget stays ctx.cap (not cap per branch).
-  const rows = await ctx.db.node.findMany({
-    where: {
-      // #1608 (cor:dmo:110:08) — global search is content only; comments are
-      // searched by asking for them (findNodes contentScope COMMENTS/ALL).
-      AND: [nodeScopeWhere(principal), { deletedAt: null }, { nodeType: { not: COMMENT_NODE_TYPE } }, { OR: preds }],
-    } as Prisma.NodeWhereInput,
-    select: nodeSelect,
-    take: ctx.cap,
-  });
-
-  if (broadUrnPreds.length > 0 && rows.length < ctx.cap) {
-    const broadMatches = await ctx.db.node.findMany({
+  // contains a word must not crowd out a node named that word.
+  // #5169 (cor:api:050:03): within the direct matches, the identifier candidates
+  // (pk, direct node-URN/loc, name) take slots before the text candidates
+  // (description, content), so more content mentions than the cap cannot crowd
+  // out the node whose loc or name the query is. Each tier fills only the
+  // remaining slots, so the total fetched/scored node budget stays ctx.cap (not
+  // cap per tier), and every tier runs under the same scope, deleted and comment
+  // filters. Scoring is unchanged: only which rows reach it.
+  const rows: Prisma.NodeGetPayload<{ select: typeof nodeSelect }>[] = [];
+  for (const tier of [identifierPreds, textPreds, broadUrnPreds]) {
+    if (tier.length === 0 || rows.length >= ctx.cap) continue;
+    const tierRows = await ctx.db.node.findMany({
       where: {
+        // #1608 (cor:dmo:110:08) — global search is content only; comments are
+        // searched by asking for them (findNodes contentScope COMMENTS/ALL).
         AND: [
-          nodeScopeWhere(principal), { deletedAt: null },
-          { nodeType: { not: COMMENT_NODE_TYPE } },
-          { id: { notIn: rows.map(row => row.id) } },
-          { OR: broadUrnPreds },
+          nodeScopeWhere(principal), { deletedAt: null }, { nodeType: { not: COMMENT_NODE_TYPE } },
+          ...(rows.length > 0 ? [{ id: { notIn: rows.map((row) => row.id) } }] : []),
+          { OR: tier },
         ],
       } as Prisma.NodeWhereInput,
       select: nodeSelect,
       take: ctx.cap - rows.length,
     });
-    rows.push(...broadMatches);
+    rows.push(...tierRows);
   }
 
   const hits: GlobalSearchHit[] = [];

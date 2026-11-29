@@ -10,6 +10,17 @@
  * one answer (`resolvers.agentMemoryNodesCountForUser5434.test.ts`, `assetBytesCountsFor5506.test.ts`).
  * `nodeBytes` is report-only and still counts for the stored owner; the ruling covers it too, so when it gets a limit and doors its count
  * moves to {@link countedFor} and its doors read {@link countsForOwnerOf}.
+ *
+ * Stances, pinned in `countsForStances5443.test.ts` (#5443):
+ * - The rule reads the row as it is now. An Agent's HARD delete sets `user_memory_of_agent_id` to NULL (`ON DELETE SET NULL`), so the
+ *   user's memory leaves the per-Agent shape and its contents count for its stored owner again; nothing remembers the Agent. An Agent's
+ *   soft delete leaves the column set and changes nothing.
+ * - Only personal and private memories can take the per-Agent shape: the shape needs `user_id`, which `chk_personal_visibility_user`
+ *   keeps NULL on every other class, so a knowledge memory with an Agent set counts for its stored owner.
+ * - The `memories` key does NOT follow this rule: it counts a free-standing memory (no App) for its STORED owner, so a per-Agent
+ *   personal memory with no App counts for the Agent's organization, and one inside an App counts for nobody. A key follows this rule
+ *   only where its count uses the SQL form here (today `nodes` and `assetBytes`); `agents` and `apps` are not memory contents and keep
+ *   the stored owner.
  */
 import { Prisma } from '../../generated/prisma/index.js';
 import { ownerRefOf, type OwnerRef } from '../owner.js';
@@ -27,7 +38,8 @@ export interface CountsForRow {
 }
 
 /** A user's own memory under an Agent: the shape whose nodes and files count for the user. A row with no `user_id` falls back to its stored owner. */
-export const isPerUserAgentMemory = (m: CountsForRow): boolean => m.userMemoryOfAgentId != null && m.userId != null;
+export const isPerUserAgentMemory = (m: CountsForRow): m is CountsForRow & { userId: string; userMemoryOfAgentId: string } =>
+  m.userMemoryOfAgentId != null && m.userId != null;
 
 /**
  * The owner `m`'s nodes and files count for, or null for a row that names none (a gone row). Refuses (throws) when either per-Agent column
@@ -37,7 +49,7 @@ export function countsForOwnerOf(m: CountsForRow): OwnerRef | null {
   if (m.userId === undefined || m.userMemoryOfAgentId === undefined) {
     throw new Error('countsForOwnerOf: the memory row must carry userId and userMemoryOfAgentId (the counts-for owner reads both)');
   }
-  if (isPerUserAgentMemory(m)) return { userId: m.userId as string };
+  if (isPerUserAgentMemory(m)) return { userId: m.userId };
   return ownerRefOf(m);
 }
 
