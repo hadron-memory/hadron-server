@@ -1,4 +1,5 @@
 import { assertMoveWithinSizeLimit, mapMoveExpiry, SubtreeMoveTimedOutError, SubtreeMoveTooLargeError } from '../lib/moveSizeLimit.js';
+import { isBillingOnlyPrincipal } from '../lib/auth/billingRole.js';
 import { respondSessionSuperseded } from '../lib/sessionSuperseded.js';
 import { SYNC_NOT_ATTEMPTED, syncNotAttemptedMessage } from '../integrations/github/syncNotAttempted.js';
 import { MCP_WORKER_BINDING_UNSUPPORTED, offTeamTool } from './disabledTools.js';
@@ -13114,6 +13115,18 @@ function respondMcpAuthenticationRequired(req: Request, res: Response): void {
 }
 
 /**
+ * #5097 (hrn:node:hadronmemory.com:specs:cor:api:010:01, Decided: "Refuse"): a principal whose only platform role is
+ * BILLING does the two ledger writes on GraphQL and nothing else, so `/mcp` refuses it with the ordinary 403 on every
+ * path that resolves a credential: a new connection, each request on an open one, and sessionless serving. Answers
+ * and returns true when it refused.
+ */
+function refuseBillingOnlyMcp(auth: AuthContext, res: Response): boolean {
+  if (!isBillingOnlyPrincipal(auth)) return false;
+  res.status(403).json({ error: 'Forbidden', code: 'FORBIDDEN' });
+  return true;
+}
+
+/**
  * A session ID routes to a transport; it never authenticates its bearer. The
  * bearer must still be live, MCP-scoped, and bound to this transport's principal.
  * Recheck the exact transport after credential resolution, which may await DB.
@@ -13159,6 +13172,10 @@ export async function authenticateBoundMcpSession(
     respondMcpSessionNotFound(res);
     return null;
   }
+  // #5097: judged on the PRESENTED credential's current roles, so a connection opened before its user became
+  // billing-only is refused on its next request. After the principal check, so a billing-only key learns nothing
+  // about another principal's live session id (it gets the same 404 as an unknown one).
+  if (refuseBillingOnlyMcp(presented, res)) return null;
   try {
     await bindPresentedSession(req, db, presented);
   } catch (error) {
@@ -13486,6 +13503,8 @@ async function openOrRejectMcpSession(
     res.status(403).json({ error: oauthSurfaceRefusalMessage(surfaceRefusal, 'This OAuth credential does not grant MCP access'), code: 'FORBIDDEN', ...surfaceRefusal });
     return;
   }
+  // #5097: a billing-only principal does the ledger writes on GraphQL and opens no MCP connection.
+  if (refuseBillingOnlyMcp(auth, res)) return;
   if (!auth.appId && !auth.userId && !auth.clientId) {
     // Advertise the protected-resource metadata URL per RFC 9728 §5.1 so
     // MCP-spec-compliant clients (Claude Desktop, MCP Inspector) can
@@ -13699,6 +13718,8 @@ async function dispatchMcpSessionlessRequest(req: Request, res: Response): Promi
     res.status(403).json({ error: oauthSurfaceRefusalMessage(surfaceRefusal, 'This OAuth credential does not grant MCP access'), code: 'FORBIDDEN', ...surfaceRefusal });
     return;
   }
+  // #5097: a billing-only principal does the ledger writes on GraphQL and opens no MCP connection.
+  if (refuseBillingOnlyMcp(auth, res)) return;
   if (!auth.appId && !auth.userId && !auth.clientId) {
     respondMcpAuthenticationRequired(req, res);
     return;
