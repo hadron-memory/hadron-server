@@ -352,20 +352,36 @@ describe('R7: updateUserRoles writes one user.roles.changed line after commit', 
   });
 });
 
-describe('ruling 10.5: a merge that unions platform roles writes the line too', () => {
-  it('source ADMIN merged into target READER: before=READER after=ADMIN,READER', async () => {
+describe('#5098 (cor:api:010:02, Holger 2026-11-24): a merge never grants a platform role', () => {
+  // A caller of the pre-#5098 build asked for the union with this flag; the controller must now ignore it.
+  const ASKS_FOR_ROLES = { mergeGlobalRoles: true } as object;
+  const rolesOf = async (id: string) => (await db.user.findUniqueOrThrow({ where: { id } })).roles.sort();
+
+  it('source ADMIN merged into target READER: the target keeps READER only, and no roles line is written', async () => {
     const source = (await db.user.create({ data: { roles: ['ADMIN'] } })).id;
-    await mergeUsers(db, { sourceUserId: source, targetUserId: member, actorUserId: platformAdmin, mergeGlobalRoles: true });
-    expect((await db.user.findUniqueOrThrow({ where: { id: member } })).roles.sort()).toEqual(['ADMIN', 'READER']);
-    expect(roleLines()).toEqual([
-      `user.roles.changed actor=${platformAdmin} target=${member} before=READER after=ADMIN,READER`,
-    ]);
+    await mergeUsers(db, { sourceUserId: source, targetUserId: member, actorUserId: platformAdmin, ...ASKS_FOR_ROLES });
+    expect(await rolesOf(member)).toEqual(['READER']);
+    expect(roleLines()).toEqual([]);
   });
 
-  it('a merge that leaves the target\'s roles unchanged writes no line', async () => {
-    const source = (await db.user.create({ data: { roles: ['READER'] } })).id;
-    await mergeUsers(db, { sourceUserId: source, targetUserId: member, actorUserId: platformAdmin, mergeGlobalRoles: true });
-    expect(roleLines()).toEqual([]);
+  it('a BILLING service user merged into a person: the person gains no BILLING', async () => {
+    const source = (await db.user.create({ data: { roles: ['BILLING'] } })).id;
+    await mergeUsers(db, { sourceUserId: source, targetUserId: member, actorUserId: platformAdmin, ...ASKS_FOR_ROLES });
+    expect(await rolesOf(member)).toEqual(['READER']);
+  });
+
+  it('a person merged into a BILLING service user: the billing user gains no person roles', async () => {
+    const billing = (await db.user.create({ data: { roles: ['BILLING'] } })).id;
+    const person = (await db.user.create({ data: { roles: ['ADMIN', 'READER'] } })).id;
+    await mergeUsers(db, { sourceUserId: person, targetUserId: billing, actorUserId: platformAdmin, ...ASKS_FOR_ROLES });
+    expect(await rolesOf(billing)).toEqual(['BILLING']);
+  });
+
+  it('source with roles the target lacks: the target\'s roles are unchanged (ruled general)', async () => {
+    const source = (await db.user.create({ data: { roles: ['ADMIN', 'OWNER'] } })).id;
+    const before = await rolesOf(member);
+    await mergeUsers(db, { sourceUserId: source, targetUserId: member, actorUserId: platformAdmin, ...ASKS_FOR_ROLES });
+    expect(await rolesOf(member)).toEqual(before);
   });
 });
 

@@ -801,8 +801,19 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
   };
   // A backtick run of length N that found no closer in its paragraph: no later run of N in the same paragraph has one either.
   const noCloser = new Map<number, number>();
+  // #5428 — the end of the line that closes a fence marked opened after a line-head declaration's `>`: lines up to it are fence lines, not read.
+  let markedFenceUntil = -1;
   let i = from;
   while (i < n) {
+    if ((i === 0 || text[i - 1] === '\n') && i < markedFenceUntil && i >= rawUntil) {
+      prevBefore = prev;
+      prev = 'nonpara';
+      lrd = 0;
+      inDefinition = false;
+      const nl = text.indexOf('\n', i);
+      i = nl === -1 ? n : nl + 1;
+      continue;
+    }
     if ((i === 0 || text[i - 1] === '\n') && i < rawUntil) {
       prevBefore = prev;
       prev = 'nonpara';
@@ -1002,6 +1013,9 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
         if (i >= rawUntil && lineContainers.length === 0 && prevBefore !== 'other' && !loneEqualsAbove(text, i)) {
           const f = markedUnclosedFenceAfter(text, close + 1);
           if (f !== -1) return f;
+          // #5428 — a fence that opened there and is closed below holds its lines as code in marked, and the line that closes it opens no fence.
+          const fenceEnd = markedClosedFenceEnd(text, close + 1);
+          if (fenceEnd !== -1) markedFenceUntil = Math.max(markedFenceUntil, fenceEnd);
         }
       }
       i = close + 1;
@@ -1183,6 +1197,28 @@ function markedUnclosedFenceAfter(text: string, from: number): number {
     s = e + 1;
   }
   return from + m[1]!.length;
+}
+
+/**
+ * #5428 — where the line ends that closes the fence marked opens right after a declaration's `>` (the rest of the line at `from`, as in
+ * {@link markedUnclosedFenceAfter}), or -1 when the rest of the line opens none or nothing closes it. CommonMark reads that line as part of the
+ * declaration's HTML block, so the walk's own fence state sees the closer line as an OPENER and takes what follows for code; marked reads the
+ * fence as closed, so a construct after the closer is markup and must be judged.
+ */
+function markedClosedFenceEnd(text: string, from: number): number {
+  const nl = text.indexOf('\n', from);
+  const rest = text.slice(from, nl === -1 ? text.length : nl).replace(/\r$/, '');
+  const m = /^( {0,3})(`{3,}(?=[^`]*$)|~{3,})/.exec(rest);
+  if (m === null) return -1;
+  const closer = new RegExp(`^ {0,3}${m[2]!}[~\`]* *$`);
+  for (let s = nl === -1 ? text.length : nl + 1; s < text.length;) {
+    const e = text.indexOf('\n', s);
+    const end = e === -1 ? text.length : e;
+    if (closer.test(text.slice(s, end).replace(/\r$/, ''))) return end;
+    if (e === -1) break;
+    s = e + 1;
+  }
+  return -1;
 }
 
 /**
