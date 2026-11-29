@@ -1284,7 +1284,7 @@ export const typeResolvers = {
     // isOrgMemberOrAdmin) instead of trusting whatever query handed the object out: the list
     // also answers App keys of the org, which are not members. No access, no decrypt, no call.
     domainVerified: async (
-      s: { organizationId: string; fromAddress: string; apiKeyEncrypted: string },
+      s: { id: string; organizationId: string; fromAddress: string; apiKeyEncrypted: string },
       _: unknown,
       ctx: Context,
     ): Promise<boolean | null> => {
