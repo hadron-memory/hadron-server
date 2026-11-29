@@ -184,7 +184,10 @@ describe('#2436 who may adopt an App-only trigger', () => {
     // NOT NULL (no door makes one for a user-owned App), so the owner is admitted but the capture refuses the flow as another
     // tenant's: fail closed, no adoption. The listing still shows the trigger, unadopted.
     await expect(Q.automationApproval({}, input, f.ctx(f.owner))).rejects.toThrow(/out-of-scope node/);
-    await expect(M.approveAutomation({}, { ...input, expectedHash: 'a'.repeat(64) }, f.ctx(f.owner))).rejects.toThrow();
+    // The pin walk runs BEFORE the hash comparison in adopt(), so a fabricated hash cannot be what refuses: the refusal is the
+    // walk's own, and no adoption row is written.
+    await expect(M.approveAutomation({}, { ...input, expectedHash: 'a'.repeat(64) }, f.ctx(f.owner))).rejects.toThrow(/out-of-scope node/);
+    expect(await db.automationAdoptionEvent.count({ where: { appId: f.app.id } })).toBe(0);
     const page = await Q.automationApprovals({}, { appRef: f.app.id }, f.ctx(f.owner));
     expect(page.rows.map((r: any) => [r.triggerKind, r.triggerRef, r.state])).toEqual([['SCHEDULE', f.appOnly.id, 'UNADOPTED']]);
   });

@@ -433,7 +433,9 @@ describe('user-owned Apps (CHECKED contract: covered, nullable organization, str
     const { f, appOnly } = await personalApp();
     // The fixture's flow rows are the user-owned App's own (organization null, #98); the trigger row's organization is NOT NULL
     // and no door creates one for a user-owned App, so approval cannot pin the flow and refuses without writing an adoption.
-    await expect(M.approveAutomation({}, { triggerKind: 'SCHEDULE', triggerRef: appOnly.id, expectedHash: 'a'.repeat(64) }, f.ctx)).rejects.toThrow();
+    await expect(M.approveAutomation({}, { triggerKind: 'SCHEDULE', triggerRef: appOnly.id, expectedHash: 'a'.repeat(64) }, f.ctx)).rejects.toThrow(/out-of-scope node/);
+    // The walk precedes the hash comparison, so the fabricated hash is not the cause; and nothing was adopted.
+    expect(await events(f.app.id)).toHaveLength(0);
     expect(await M.declineAutomation({}, { triggerKind: 'SCHEDULE', triggerRef: appOnly.id }, f.ctx)).toBe(true);
     expect((await events(f.app.id)).map(r => [r.action, r.organizationId])).toEqual([['DECLINE', null]]);
     await expect(M.declineAutomation({}, { triggerKind: 'SCHEDULE', triggerRef: appOnly.id }, f.otherCtx)).rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } });
