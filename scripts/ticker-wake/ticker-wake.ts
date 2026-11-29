@@ -241,7 +241,7 @@ export const NEEDS_PERSON_CAP_PER_WORKER = 20;
 const NEEDS_PERSON_EVICTED_FILE = 'needs-person-evicted.log';
 const needsPersonKey = (e: Ambiguous, workerId: string): string => JSON.stringify([workerId, e.receiver, e.at, e.requestId ?? null]);
 /**
- * Duplicate writes skipped by retainNeedsPerson in this process, per entry key (gate amendment 6413701804: a duplicate
+ * Duplicate writes skipped by retainNeedsPerson during the current run (main resets it once the lock is held), per entry key; bounded by the entries in needs-person.json (gate amendment 6413701804: a duplicate
  * "skips + counts"; diagnostics are ONE line per entry per run, so only the first skip of an entry logs, and the total
  * is shown once at the end of the run). Identities only, never wake text.
  */
@@ -1371,6 +1371,7 @@ export async function main(argv: string[], deps: MainDeps = {}): Promise<number>
   if (dry) { await pass(cfg, run, opts, log, stateDir); return 0; }
   let release: () => void;
   try { release = acquireLock(stateDir); } catch (e) { log(`ticker-wake: ${describeError(e)}`); return 1; }
+  resetNeedsPersonSkips(); // the skip count is per RUN: nothing counted before this run (or by an earlier one in this process) shows in its summary
   try {
     // Fixed slots: a pass starts on a slot boundary. One that overran its slot skips the slots it covered (logged) and
     // the next pass starts on the following boundary, so passes never run back to back or pile up behind a slow one.
@@ -1390,9 +1391,12 @@ export async function main(argv: string[], deps: MainDeps = {}): Promise<number>
       await (deps.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms))))(next - ended);
     }
   } finally {
-    const { skipped, entries } = needsPersonSkipTotals();
-    if (skipped) log(`${new Date(clock()).toISOString()} needs-person duplicates skipped this run: ${skipped} across ${entries} entr${entries === 1 ? 'y' : 'ies'}`);
+    // The lock goes first: a diagnostic can never keep it (a throwing log or clock must not leak the single-instance lock).
     release();
+    const { skipped, entries } = needsPersonSkipTotals();
+    if (skipped) {
+      try { log(`${new Date(clock()).toISOString()} needs-person duplicates skipped this run: ${skipped} across ${entries} entr${entries === 1 ? 'y' : 'ies'}`); } catch { /* a summary line never fails the run */ }
+    }
   }
 }
 

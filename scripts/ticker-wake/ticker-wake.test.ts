@@ -209,7 +209,7 @@ const log = () => lines.join('\n');
 const receiptsFile = () => join(dir, 'ticker-wake', 'receipts.json');
 
 beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'ticker-wake-')); f = fake(); lines = []; });
-afterEach(() => rmSync(dir, { recursive: true, force: true }));
+afterEach(() => { resetNeedsPersonSkips(); rmSync(dir, { recursive: true, force: true }); });
 
 describe('selection and delivery', () => {
   it('delivers a TICK-only wake and acks it by its own proof', async () => {
@@ -969,20 +969,6 @@ describe('CLI entry and single instance', () => {
     expect(await main(['once', '--dry'], deps())).toBe(0);
     expect(f.sent).toEqual([]);
     expect(f.acked).toEqual([]);
-  });
-
-  it('the run ends with ONE line giving the skipped-duplicate total, however many passes ran; none when nothing was skipped', async () => {
-    resetNeedsPersonSkips();
-    expect(await main(['loop', '--interval', '10'], { ...deps(), maxPasses: 3 })).toBe(0);
-    expect(log()).not.toContain('duplicates skipped this run');
-    const sd = join(dir, 'ticker-wake-np');
-    mkdirSync(sd, { recursive: true });
-    const np: Record<string, any> = {};
-    const e = { state: 'ambiguous' as const, coverage: ['T:1'], receiver: 'h#1', at: 1, detail: 'd', text: 't', handle: 'h' };
-    for (let i = 0; i < 4; i++) retainNeedsPerson(sd, np, e, 'w-ada', 'h#1', 1);
-    expect(await main(['loop', '--interval', '10'], { ...deps(), maxPasses: 3 })).toBe(0);
-    expect(log().match(/needs-person duplicates skipped this run: 3 across 1 entry/g)).toHaveLength(1);
-    resetNeedsPersonSkips();
   });
 
   it('loop runs passes until stopped and survives a failing pass', async () => {
@@ -2983,6 +2969,39 @@ describe('#2275 same-receiver never-accepted recovery', () => {
     expect(needsPersonSkipTotals()).toEqual({ skipped: 3, entries: 1 });
     expect(archived()).toHaveLength(1);
     resetNeedsPersonSkips();
+  });
+  describe('the run-end skip total is per RUN, from the run\'s own passes', () => {
+    const runLoop = (passes: number) => main(['loop', '--interval', '10'], {
+      load: cfg, run: f.run, log: (l: string) => lines.push(l), sleep: async () => {}, now: () => T0 + 1_200_000, maxPasses: passes,
+    });
+    it('three passes meeting the same retained entry: one entry line, one total line (3 across 1 entry), lock released', async () => {
+      const prior = seed();
+      const key = JSON.stringify(['w-ada', prior.receiver, prior.at, prior.requestId]);
+      writeFileSync(join(dir, 'ticker-wake', 'needs-person.json'), JSON.stringify({ [key]: { ...prior, workerId: 'w-ada' } }));
+      mkdirSync(`${receiptsFile()}.${process.pid}.tmp`); // the send intent cannot be recorded, so every pass meets the same old request
+      expect(await runLoop(3)).toBe(0);
+      expect(log().match(/needs-person entry already retained; duplicate skipped/g)).toHaveLength(1);
+      expect(log().match(/needs-person duplicates skipped this run: 3 across 1 entry/g)).toHaveLength(1);
+      expect(existsSync(join(dir, 'ticker-wake', 'lock'))).toBe(false);
+    });
+    it('a count left over from before the run (or from an earlier run in this process) never shows in its summary', async () => {
+      const np: Record<string, any> = {};
+      const e = { state: 'ambiguous' as const, coverage: ['T:1'], receiver: 'h#1', at: 1, detail: 'd', text: 't', handle: 'h' };
+      mkdirSync(join(dir, 'ticker-wake'), { recursive: true });
+      for (let i = 0; i < 3; i++) retainNeedsPerson(join(dir, 'ticker-wake'), np, e, 'w-ada', 'h#1', 1);
+      expect(needsPersonSkipTotals().skipped).toBe(2);
+      expect(await runLoop(2)).toBe(0);
+      expect(log()).not.toContain('duplicates skipped this run');
+    });
+    it('a log that throws at the end of the run cannot leak the lock', async () => {
+      const prior = seed();
+      const key = JSON.stringify(['w-ada', prior.receiver, prior.at, prior.requestId]);
+      writeFileSync(join(dir, 'ticker-wake', 'needs-person.json'), JSON.stringify({ [key]: { ...prior, workerId: 'w-ada' } }));
+      mkdirSync(`${receiptsFile()}.${process.pid}.tmp`);
+      const log2 = (l: string) => { if (l.includes('duplicates skipped this run')) throw new Error('log down'); lines.push(l); };
+      expect(await main(['loop', '--interval', '10'], { load: cfg, run: f.run, log: log2, sleep: async () => {}, now: () => T0 + 1_200_000, maxPasses: 2 })).toBe(0);
+      expect(existsSync(join(dir, 'ticker-wake', 'lock'))).toBe(false);
+    });
   });
   for (const fault of ['archive', 'intent', 'after send'] as const) {
     it(`keeps durable old ambiguity and unrelated receipts on ${fault} persistence failure`, async () => {
