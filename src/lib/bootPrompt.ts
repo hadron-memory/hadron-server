@@ -224,6 +224,7 @@ export const BOOT_PROMPT_ROLE_WHERE: { OR: Array<{ role: string | { startsWith: 
   OR: [
     { role: BOOT_PROMPT_ROLE }, { role: { startsWith: `${BOOT_PROMPT_ROLE}.` } },
     { role: LEGACY_BOOT_PROMPT_ROLE }, { role: { startsWith: `${LEGACY_BOOT_PROMPT_ROLE}.` } },
+    { role: LEGACY_BOOT_PROMPT_RULE_ROLE }, { role: { startsWith: `${LEGACY_BOOT_PROMPT_RULE_ROLE}.` } },
   ],
 };
 

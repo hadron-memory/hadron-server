@@ -515,6 +515,20 @@ describe('#5461 sec10 P2-1: the role rulebooks follow the nodes', () => {
     expect(await roleWritersRefusal(db as never, who, agentMem, { priorRole: 'prompt.boot.source', nextRole: 'prompt.boot.source' })).not.toBeNull();
   });
 
+  it('#5461 Arianna: on a key collision the existing row also takes strict sub-roles and a required author task from an enabled old row', async () => {
+    const config = await db.memoryConfig.create({ data: { id: generateId(), memoryId: agentMem } });
+    await db.nodeRoleRule.create({ data: { configId: config.id, role: 'prompt.boot', writers: 'ALL' } });
+    await db.nodeRoleRule.create({ data: { configId: config.id, role: 'boot-prompt', writers: 'ALL', strictSubRoles: true, authorTaskRequired: true } });
+    const off = await db.memoryConfig.create({ data: { id: generateId(), memoryId: installMem } });
+    await db.nodeRoleRule.create({ data: { configId: off.id, role: 'prompt.boot', writers: 'ALL' } });
+    await db.nodeRoleRule.create({ data: { configId: off.id, role: 'boot-prompt', writers: 'ALL', strictSubRoles: true, authorTaskRequired: true, enabled: false } });
+    await migrate();
+    const at = (configId: string) => db.nodeRoleRule.findFirstOrThrow({ where: { configId, role: 'prompt.boot' }, select: { strictSubRoles: true, authorTaskRequired: true, enabled: true } });
+    expect(await at(config.id)).toEqual({ strictSubRoles: true, authorTaskRequired: true, enabled: true });
+    // A disabled old row brings nothing over.
+    expect(await at(off.id)).toEqual({ strictSubRoles: false, authorTaskRequired: false, enabled: true });
+  });
+
   it('a template rulebook is renamed the same way', async () => {
     const t = await db.memoryConfigTemplate.create({ data: { name: 'house', organizationId: orgId } });
     await db.memoryConfigTemplateRule.create({ data: { templateId: t.id, role: 'boot-prompt', writers: 'ADMIN' } as never });
