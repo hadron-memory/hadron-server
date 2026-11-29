@@ -30,7 +30,9 @@
  * ways — the deletion runs inside the mocked tool call (deterministic), and a second connection holds the
  * authority anchors exclusive with an uncommitted soft-delete (the write must WAIT on the anchors and
  * re-judge under them, then discard the minted tool connection: the FIT's "discard the exchanged token" arm).
- * Plus a no-membership platform-ADMIN control (Rook P3-1) that kills the `roles: []` mutant.
+ * Plus a no-membership platform-ADMIN control (Rook P3-1) that kills the `roles: []` mutant, and a
+ * provider-error pin (Gaia P2 on the #5590 delta): a refusal is folded by its TYPED shape, never by
+ * message text, so a provider error reading 'Forbidden' stays an operational fault.
  */
 import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vitest';
 import type { AddressInfo } from 'node:net';
@@ -248,9 +250,13 @@ describe.each(PROVIDERS)('#5580 callback initiator liveness ($enum)', ({ enum: p
       cb = await fetch(`${baseUrl}/auth/${route}/callback?code=c1&state=${state}`, { redirect: 'manual' });
     })();
     try {
-      // The upsert's SHARED anchor wait is blocked by the holder's backend: the write must WAIT on the
-      // anchors, not slip past them (on the unfixed path nothing waits and this times out red).
-      await waitBlocked(db, dl, { query: /pg_advisory_xact_lock_shared/, blockedBy: [hold.pid] });
+      // The upsert's authority wait is blocked by the holder's backend: the write must WAIT on the
+      // holder, not slip past it (on the unfixed path nothing waits and this times out red). No
+      // query-text filter on purpose (Gaia P3 on the #5590 delta): the holder owns only the advisory
+      // anchors — MVCC reads never block on its uncommitted user-row write — so whatever statement
+      // of the callback's connection it blocks IS the authority wait; the pin states the property,
+      // not the lock mechanism's SQL spelling.
+      await waitBlocked(db, dl, { blockedBy: [hold.pid] });
     } finally {
       hold.release();
     }
@@ -266,6 +272,37 @@ describe.each(PROVIDERS)('#5580 callback initiator liveness ($enum)', ({ enum: p
     expect(flow?.settledAt).not.toBeNull();
     expect(flow?.failureCode).toBe('not_authorized');
     expect(flow?.connectionId).toBeNull();
+  });
+
+  it('a PROVIDER error whose message happens to be "Forbidden" is an operational fault — connection_failed, logged — not an authority refusal', async () => {
+    // Gaia P2 on the #5590 delta: the catch must fold a TYPED denial (a GraphQLError carrying the
+    // FORBIDDEN code, the #4971 spelling), never the message text. This try wraps the provider tool
+    // call, and a provider error whose text is 'Forbidden' (an HTTP 403 body) classified by text
+    // would answer not_authorized AND skip the operational log — a mislabelled, silenced fault.
+    const s = await start(providerEnum);
+    const opened = await confirmConnect(s.authorizeUrl);
+    const state = new URL(opened.headers.get('location')!).searchParams.get('state')!;
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      vi.mocked(createToolConnection).mockRejectedValueOnce(new Error('Forbidden'));
+      const cb = await fetch(`${baseUrl}/auth/${route}/callback?code=c1&state=${state}`, { redirect: 'manual' });
+      expect(cb.status).toBe(200);
+      const body = await cb.text();
+      expect(body).toContain('connection_failed');
+      expect(body).not.toContain('not_authorized');
+      // An operational fault is logged, never silenced by the authority-refusal arm.
+      expect(errSpy).toHaveBeenCalled();
+      // Nothing was minted, so nothing is torn down; no row, and the flow keeps its generic fault code.
+      expect(vi.mocked(deleteToolConnection)).not.toHaveBeenCalled();
+      expect(vi.mocked(subscribeToolFolder)).not.toHaveBeenCalled();
+      expect(await db.exchangeConnection.count({ where: { organizationId: orgId } })).toBe(0);
+      const flow = await db.connectionFlow.findUnique({ where: { id: s.flowId } });
+      expect(flow?.settledAt).not.toBeNull();
+      expect(flow?.failureCode).toBe('connection_failed');
+      expect(flow?.connectionId).toBeNull();
+    } finally {
+      errSpy.mockRestore();
+    }
   });
 
   it('control: a LIVE platform ADMIN with NO membership connects through the platform short-circuit (kills the roles: [] mutant)', async () => {
