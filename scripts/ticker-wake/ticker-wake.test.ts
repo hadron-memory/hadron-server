@@ -85,6 +85,17 @@ interface Fake {
   order: string[];
   /** #2613: runs when the open-task read is served (a test clock advances here). */
   onCount: (() => void) | null;
+  /** #5579: the reporting line this Fake answers, by worker id — the head row, or null for no line; `retired` says that head is retired. */
+  heads: Record<string, { id: string; name: string; retired?: boolean } | null>;
+  /** When set, the reporting-line read answers this GraphQL error. */
+  headError: string | null;
+  /** The worker ids whose reporting line was read. */
+  headQueries: string[];
+  /** #5579: the escalation posts made — argv plus the posting directory they ran in. */
+  posts: Array<{ argv: string[]; cwd: string }>;
+  postReply: (() => RunResult) | null;
+  /** The fake escalation-post runner injected into pass(); records and succeeds unless postReply answers. */
+  runPost: (argv: string[], cwd: string) => Promise<RunResult>;
 }
 
 let dir: string;
@@ -99,6 +110,7 @@ function fake(): Fake {
     lastCheckedAt: null, tasks: {}, evidenceQueries: [], checkError: null, enters: [], enterReply: null,
     tickers: [], subscribersError: null, extraTerminals: [], sessions: {}, sessionsError: null, sessionQueries: [],
     alarms: {}, alarmError: null, alarmQueries: [], openTasks: {}, openTaskReads: [], openTasksError: false, order: [], onCount: null,
+    heads: {}, headError: null, headQueries: [], posts: [], postReply: null, runPost: undefined as any,
   };
   const subPage = (t: { pages: Array<Array<{ id: string; name: string }>> }, i: number) => ({
     items: (t.pages[i] ?? []).map((w) => ({ worker: w })), hasNextPage: i + 1 < t.pages.length, endCursor: i + 1 < t.pages.length ? `p${i + 1}` : null,
@@ -127,6 +139,13 @@ function fake(): Fake {
         f.sessionQueries.push(w);
         if (f.sessionsError) return out({ errors: [{ message: f.sessionsError, extensions: { code: 'INTERNAL_SERVER_ERROR' } }] });
         return out({ data: { sessions: (f.sessions[w] ?? []).slice(0, 1) } });
+      }
+      if (q.includes('reportsTo')) {
+        const w = fArg(argv, 'w') as string;
+        f.headQueries.push(w);
+        if (f.headError) return out({ errors: [{ message: f.headError, extensions: { code: 'INTERNAL_SERVER_ERROR' } }] });
+        const h = f.heads[w] ?? null;
+        return out({ data: { worker: { id: w, reportsTo: h ? { id: h.id, name: h.name } : null, reportsToRetired: Boolean(h?.retired) } } });
       }
       if (q.includes('checkStatus')) {
         f.evidenceQueries.push(`worker ${fArg(argv, 'w')}`);
@@ -188,6 +207,10 @@ function fake(): Fake {
     }
     throw new Error(`unexpected call ${JSON.stringify(argv)}`);
   };
+  f.runPost = (argv, cwd) => {
+    f.posts.push({ argv, cwd });
+    return Promise.resolve(f.postReply ? f.postReply() : { code: 0, stdout: '{"ok":true}', stderr: '' });
+  };
   return f;
 }
 
@@ -204,7 +227,7 @@ const cfg = (): Config => ({
   roster: [{ worker: 'w-ada', name: 'Ada', worktree: dir, terminal: 'term_a' }],
   busyWaitMs: 10, submitWaitS: 1, coordinatorWatchMinutes: 20,
 } as Config);
-const go = (opts: { dry?: boolean; now?: () => number } = {}) => pass(cfg(), f.run, opts, (l) => lines.push(l));
+const go = (opts: { dry?: boolean; now?: () => number } = {}) => pass(cfg(), f.run, { runPost: f.runPost, ...opts }, (l) => lines.push(l));
 const log = () => lines.join('\n');
 const receiptsFile = () => join(dir, 'ticker-wake', 'receipts.json');
 
@@ -3631,5 +3654,124 @@ describe('#2363 — needs-person.json retention', () => {
     expect(retainNeedsPerson(sd, np, b, 'w-ada', 'h#1', T0).skipped).toBe(1);
     expect(needsPersonSkipTotals()).toEqual({ skipped: 4, entries: 2 });
     resetNeedsPersonSkips();
+  });
+});
+
+
+describe('#5579 — the needs-person escalation post', () => {
+  const T0 = Date.UTC(2026, 9, 21, 0);
+  const timing = {anchorAt: iso(T0 - 600_000), deliverAfter: iso(T0 - 300_000), busyDeadline: iso(T0 + 3_600_000)};
+  const at = (ms: number) => ({now: () => ms});
+  const needsPersonFile = () => join(dir, 'ticker-wake', 'needs-person.json');
+  const archived = () => (existsSync(needsPersonFile()) ? Object.values(JSON.parse(readFileSync(needsPersonFile(), 'utf8'))) : []) as any[];
+  /** pass() with the escalation posting directory configured; the head is f.heads. */
+  const goEsc = (opts: { dry?: boolean; now?: () => number } = {}) =>
+    pass({ ...cfg(), tickerEscalation: { postingDir: '/tmp/posting' } }, f.run, { runPost: f.runPost, ...opts }, (l) => lines.push(l));
+  const bodies = () => f.posts.map((p) => p.argv[p.argv.length - 1]);
+  async function stuck() {
+    f.wakes = [wake('w-ada', 'Ada', [TICK], proof(['T:1'], T0), [], timing)];
+    f.sendReply = () => JSON.stringify(ACCEPTED_ONLY);
+    f.heads = { 'w-ada': { id: 'w-bruce', name: 'Bruce' } };
+    await goEsc(at(T0));
+    f.wakes = [wake('w-ada', 'Ada', [TICK], proof(['T:3'], T0 + 1_200_000), [], timing)];
+  }
+  const freshAccepted = () => JSON.stringify({...ACCEPTED_ONLY, result: {send: {accepted: true, prompt: {requestId: 'r2', stages: ['input_accepted']}}}});
+
+  it('the FIRST retention of an entry posts one chat message from the posting directory, mentioning the head', async () => {
+    await stuck();
+    f.sendReply = freshAccepted;
+    await goEsc(at(T0 + 1_200_000));
+    expect(f.posts).toHaveLength(1);
+    expect(f.posts[0].cwd).toBe('/tmp/posting');
+    expect(f.posts[0].argv[0]).toBe('hadron');
+    expect(f.posts[0].argv).not.toContain('--as-me');
+    expect(bodies()[0].startsWith('@bruce ')).toBe(true);
+    expect(log()).toContain('needs-person escalation posted to Bruce');
+    expect(f.acked).toEqual([]); // the post is a notice; it acknowledges nothing
+  });
+
+  it('no escalation config: no post attempt, one closed-code line, and delivery behaves exactly as before', async () => {
+    await stuck();
+    f.sendReply = () => JSON.stringify(CONFIRMED);
+    await go(at(T0 + 1_200_000)); // plain config: no tickerEscalation key at all
+    expect(f.posts).toHaveLength(0);
+    expect(f.sent).toHaveLength(2); // the fresh request still went
+    expect(f.acked).toEqual([f.wakes[0].proof]);
+    expect(archived()).toHaveLength(1);
+    expect(log()).toContain('needs-person escalation not posted (posting directory unset)');
+  });
+
+  it('an unchanged entry is never re-posted on a later pass (one post per entry, the retention dedupe)', async () => {
+    await stuck();
+    f.sendReply = freshAccepted;
+    await goEsc(at(T0 + 1_200_000));
+    expect(f.posts).toHaveLength(1);
+    await goEsc(at(T0 + 1_200_001)); // the same wake re-offered: no new retention
+    expect(f.posts).toHaveLength(1);
+    expect(log().match(/needs-person escalation posted/g)).toHaveLength(1);
+  });
+
+  it('a refused post blocks nothing: the fresh request still goes, the entry is still retained, nothing is acked', async () => {
+    await stuck();
+    f.postReply = () => ({ code: 5, stdout: JSON.stringify({ error: { serverCode: 'TEAM_CHAT_DUPLICATE' } }), stderr: '' });
+    f.sendReply = freshAccepted;
+    await expect(goEsc(at(T0 + 1_200_000))).resolves.toBeUndefined();
+    expect(f.posts).toHaveLength(1); // sent once, never retried
+    expect(f.sent).toHaveLength(2);
+    expect(archived()).toHaveLength(1);
+    expect(f.acked).toEqual([]);
+    expect(log()).toContain('needs-person escalation not posted (refused: TEAM_CHAT_DUPLICATE)');
+  });
+
+  it('a dry pass posts nothing (a dry pass retains nothing)', async () => {
+    await stuck();
+    await goEsc({ ...at(T0 + 1_200_000), dry: true });
+    expect(f.posts).toHaveLength(0);
+    expect(f.sent).toHaveLength(1); // nothing new typed in dry
+    expect(archived()).toHaveLength(0);
+  });
+
+  it('the retired-receiver leg posts too: both retention sites share the one-per-entry rule', async () => {
+    const prior = { state: 'ambiguous', coverage: ['T:1'], receiver: 'term_old#inc-old', at: T0 - 3_600_000,
+      detail: 'accepted, turn start not confirmed (input_accepted)', text: 'the old nudge', handle: 'term_old' };
+    mkdirSync(join(dir, 'ticker-wake'), { recursive: true });
+    writeFileSync(receiptsFile(), JSON.stringify({ 'w-ada': prior }));
+    f.wakes = [wake('w-ada', 'Ada', [TICK], proof(['T:1']), [], timing)];
+    f.sendReply = () => JSON.stringify(ACCEPTED_ONLY);
+    await goEsc(at(T0));
+    expect(archived()).toHaveLength(1);
+    expect(f.posts).toHaveLength(1);
+    expect(bodies()[0].startsWith('@bruce ')).toBe(true);
+  });
+
+  it('an unbound posting directory (exit 4) is one closed-code line and delivery is unaffected', async () => {
+    await stuck();
+    f.postReply = () => ({ code: 4, stdout: '', stderr: '' });
+    f.sendReply = () => JSON.stringify(CONFIRMED);
+    await goEsc(at(T0 + 1_200_000));
+    expect(f.posts).toHaveLength(1);
+    expect(f.sent).toHaveLength(2);
+    expect(f.acked).toEqual([f.wakes[0].proof]);
+    expect(log()).toContain('needs-person escalation not posted (posting directory unbound)');
+  });
+
+  it('no readable line and no config destination: one closed-code line, delivery unaffected', async () => {
+    await stuck();
+    f.heads = {}; // w-ada has no reporting line
+    f.sendReply = () => JSON.stringify(CONFIRMED);
+    await goEsc(at(T0 + 1_200_000));
+    expect(f.posts).toHaveLength(0);
+    expect(f.sent).toHaveLength(2);
+    expect(f.acked).toEqual([f.wakes[0].proof]);
+    expect(log()).toContain('needs-person escalation not posted (no destination: no reporting line)');
+  });
+
+  it('the escalation lines are info, never hold codes (holds.log stays the delivery record)', async () => {
+    await stuck();
+    f.heads = {};
+    f.sendReply = () => JSON.stringify(CONFIRMED);
+    await goEsc(at(T0 + 1_200_000));
+    const holds = readFileSync(join(dir, 'ticker-wake', 'holds.log'), 'utf8').trim().split('\n');
+    expect(holds.every((l) => !l.includes('escalation'))).toBe(true);
   });
 });
