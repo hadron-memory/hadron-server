@@ -1606,6 +1606,12 @@
       "why": "Function created and owned by the raw-SQL corpus; lives outside the Prisma schema entirely."
     },
     {
+      "name": "hadron_memory_encrypted_chunk_text",
+      "kind": "function",
+      "file": "encrypted-chunk-text-invariants.sql",
+      "why": "Function created and owned by the raw-SQL corpus; lives outside the Prisma schema entirely."
+    },
+    {
       "name": "hadron_memory_encrypted_signing",
       "kind": "function",
       "file": "signing-invariants.sql",
@@ -1651,6 +1657,12 @@
       "name": "hadron_node_content_validation_report_immutable",
       "kind": "function",
       "file": "content-validation-report-invariants.sql",
+      "why": "Function created and owned by the raw-SQL corpus; lives outside the Prisma schema entirely."
+    },
+    {
+      "name": "hadron_node_embedding_no_text_when_encrypted",
+      "kind": "function",
+      "file": "encrypted-chunk-text-invariants.sql",
       "why": "Function created and owned by the raw-SQL corpus; lives outside the Prisma schema entirely."
     },
     {
@@ -2824,6 +2836,12 @@
       "why": "Trigger wiring an invariant to its table; lives outside the Prisma schema entirely."
     },
     {
+      "name": "memories.memory_encrypted_chunk_text",
+      "kind": "trigger",
+      "file": "encrypted-chunk-text-invariants.sql",
+      "why": "Trigger wiring an invariant to its table; lives outside the Prisma schema entirely."
+    },
+    {
       "name": "memories.memory_encrypted_signing",
       "kind": "trigger",
       "file": "signing-invariants.sql",
@@ -2851,6 +2869,12 @@
       "name": "node_content_validation_reports.worker_reference_fence_1162",
       "kind": "trigger",
       "file": "worker-reference-invariants.sql",
+      "why": "Trigger wiring an invariant to its table; lives outside the Prisma schema entirely."
+    },
+    {
+      "name": "node_embeddings.node_embedding_no_text_when_encrypted",
+      "kind": "trigger",
+      "file": "encrypted-chunk-text-invariants.sql",
       "why": "Trigger wiring an invariant to its table; lives outside the Prisma schema entirely."
     },
     {

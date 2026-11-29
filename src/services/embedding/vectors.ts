@@ -203,11 +203,15 @@ export interface ChunkVectorRow {
   chunkIndex: number;
   charStart: number;
   charEnd: number;
-  chunkText: string;
+  /** NULL for every row of an encrypted memory (#5094, cor:sec:040:03): only the vector and the locators are stored there. */
+  chunkText: string | null;
   embedding: number[];
 }
 
 /**
+ * #5094: a row's `chunkText` must be null for an encrypted memory (hrn:node:hadronmemory.com:specs:cor:sec:040:03); the caller
+ * passes null and the database trigger `node_embedding_no_text_when_encrypted` is the backstop for any other writer.
+ *
  * Spec 033 US2 (T039) — replace a node's chunk vectors atomically.
  *
  * delete-all-then-insert-all inside a single transaction so a failed
@@ -974,7 +978,8 @@ export interface ChunkHit {
   chunkIndex: number;
   charStart: number;
   charEnd: number;
-  chunkText: string;
+  /** NULL when the parent node's memory is encrypted: no passage text is stored for it (#5094). */
+  chunkText: string | null;
   score: number; // cosine similarity in [0,1]-ish (1 - distance)
 }
 
@@ -1056,7 +1061,7 @@ export async function vectorSearchChunks(
   const kAsk = windowCut ? k + 1 : k; // #4779: see vectorSearchNodes
   if (opts.scope === 'COMMENTS') {
     // #4779 (P3-6): budgeted, as in vectorSearchNodes; the deleted rule is COMMENT_NOT_DELETED.
-    const { rows, stopped } = await oneStatementUnderBudget(db, (tx) => tx.$queryRaw<{ node_id: string; chunk_index: number; char_start: number; char_end: number; chunk_text: string; distance: number }[]>`
+    const { rows, stopped } = await oneStatementUnderBudget(db, (tx) => tx.$queryRaw<{ node_id: string; chunk_index: number; char_start: number; char_end: number; chunk_text: string | null; distance: number }[]>`
       SELECT ne.node_id, ne.chunk_index, ne.char_start, ne.char_end, ne.chunk_text,
              ne.embedding <=> ${qvec}::vector AS distance
       ${eligibleFrom}
@@ -1069,7 +1074,7 @@ export async function vectorSearchChunks(
       charEnd: Number(r.char_end), chunkText: r.chunk_text, score: 1 - Number(r.distance),
     }));
   }
-  type ChunkRow = { node_id: string; chunk_index: number; char_start: number; char_end: number; chunk_text: string; distance: number };
+  type ChunkRow = { node_id: string; chunk_index: number; char_start: number; char_end: number; chunk_text: string | null; distance: number };
   const ranked = await rankUnderBudget<ChunkRow>(db, {
     deadlineAt: opts.deadlineAt,
     need: kAsk,

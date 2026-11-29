@@ -234,6 +234,8 @@ describe('#5094 Acceptance 6: a plaintext memory is unchanged byte for byte', ()
     for (const r of rows) expect(r.chunkText).toBe(CONTENT.slice(r.charStart!, r.charEnd!));
 
     await resolvers.Mutation.updateMemory({}, { ref: memoryId, name: 'plain-stays-renamed' }, ctx);
+    // A write that names is_encrypted but leaves a plaintext memory plaintext must not touch its text either.
+    await db.memory.update({ where: { id: memoryId }, data: { isEncrypted: false } });
     const after = (await storedRows(nodeId)).filter((r) => r.kind === 'chunk');
     expect(after).toEqual(rows);
   });

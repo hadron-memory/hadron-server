@@ -2,9 +2,10 @@
  * #5094 Acceptance 8: the shipped migration scrubs chunk_text of every encrypted memory's rows, leaves a plaintext memory's
  * rows and every vector alone, and a second run changes nothing. The file is run whole through psql, as migrate deploy would.
  */
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { db } from '../../integrations/db/client.js';
 import { cleanDb, createDbOrgAndGraph } from '../helpers.js';
@@ -36,7 +37,7 @@ async function seedRows(memoryId: string, tag: string) {
   for (const [i, kind] of (['chunk', 'chunk', 'abstract'] as const).entries()) {
     await db.$executeRaw`
       INSERT INTO node_embeddings (id, node_id, memory_id, kind, provider, model, dim, chunk_index, char_start, char_end, chunk_text, embedding, created_at)
-      VALUES (${generateId()}, ${nodeId}, ${memoryId}, ${kind}, 'p', 'm', 768, ${kind === 'chunk' ? i : null}, ${kind === 'chunk' ? 0 : null}, ${kind === 'chunk' ? 4 : null},
+      VALUES (${generateId()}, ${nodeId}, ${memoryId}, ${kind}::"EmbeddingKind", 'p', 'm', 768, ${kind === 'chunk' ? i : null}, ${kind === 'chunk' ? 0 : null}, ${kind === 'chunk' ? 4 : null},
         ${kind === 'chunk' ? `${tag} passage ${i}` : null}, array_fill(0.5::real, ARRAY[768])::vector, now())`;
   }
 }
@@ -54,6 +55,9 @@ beforeEach(async () => {
   await seedRows(plainMem, 'plain');
 });
 
+// The seed drops the shipped triggers; put them back for the next file in this worker's database (the file is idempotent).
+afterEach(async () => { await runFile().catch(() => undefined); });
+
 describe('#5094 migration 20261129000000_encrypted_chunk_text_not_stored', () => {
   it('nulls the encrypted memory\'s chunk text, keeps its vectors, leaves the plaintext memory byte-identical, and is idempotent', async () => {
     const encBefore = await rowsOf(encMem);
@@ -69,6 +73,10 @@ describe('#5094 migration 20261129000000_encrypted_chunk_text_not_stored', () =>
     await runFile();
     expect(await rowsOf(encMem)).toEqual(encAfter);
     expect(await rowsOf(plainMem)).toEqual(plainBefore);
+  });
+
+  it('carries prisma/encrypted-chunk-text-invariants.sql verbatim, so dev/test databases and a migrated one hold the same triggers', () => {
+    expect(readFileSync(FILE, 'utf8')).toContain(readFileSync(resolve('prisma/encrypted-chunk-text-invariants.sql'), 'utf8'));
   });
 
   it('leaves both triggers installed', async () => {
