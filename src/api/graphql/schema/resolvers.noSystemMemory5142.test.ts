@@ -55,7 +55,10 @@ async function wireError(op: string, userId: string | undefined) {
 
 const dropSystemMemory = () => db.agent.update({ where: { id: agent.id }, data: { systemMemoryId: null } });
 
-/** Everything a refused call could have written: nodes, subscriptions, the Agent's pin. */
+/**
+ * Everything a refused call could have written: nodes, subscriptions, the Agent's pin. Complete for startChat: its refusal is
+ * raised before the subscription and chat-node writes (resolvers.mutation.chat.ts).
+ */
 const writeState = async () => ({
   nodes: await db.node.count(),
   subscriptions: await db.agentSubscription.count({ where: { agentId: agent.id } }),

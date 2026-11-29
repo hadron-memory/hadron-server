@@ -36,7 +36,7 @@ function project(g: GrantView) {
   return {
     id: g.id, urn: composeGrantUrn(g.appUrn, g.id), appId: g.appId, action: g.action, values: g.values,
     holderKind: g.holderKind, holderId: g.holderId, issuerUserId: g.issuerUserId, requestedByUserId: g.requestedByUserId,
-    requestedByWorkerId: g.requestedByWorkerId, requestedBySessionId: g.requestedBySessionId,
+    requestedByWorkerId: g.requestedByWorkerId, requestedBySessionId: g.requestedBySessionId, requestedByAgentId: g.requestedByAgentId,
     startsAt: g.startsAt?.toISOString() ?? null, expiresAt: g.expiresAt?.toISOString() ?? null, maxUses: g.maxUses, useCount: g.useCount,
     reason: g.reason, createdAt: g.createdAt.toISOString(), activatedAt: g.activatedAt?.toISOString() ?? null,
     verificationKind: g.verificationKind, verifiedBy: g.verifiedBy, signatureId: g.signatureId, revokedAt: g.revokedAt?.toISOString() ?? null,
