@@ -32,6 +32,10 @@ const alarm = vi.mocked(Sentry.captureMessage);
 let org: { id: string };
 let app: { id: string };
 let admin: { id: string };
+// Juniper's blind F7: the env vars are RESTORED, not deleted — a value a developer's environment carried before this
+// suite must survive it (deleting changed the process for every test that runs after this file in the same worker).
+let priorTelegramUrl: string | undefined;
+let priorSlackUrl: string | undefined;
 
 const ctxFor = (userId: string): Context => ({ db, roles: ['READER'], userId }) as Context;
 
@@ -64,6 +68,8 @@ const deleteCalls = (base: string): string[] =>
 beforeEach(async () => {
   await cleanDb(db);
   alarm.mockReset();
+  priorTelegramUrl = process.env[TELEGRAM_URL_ENV];
+  priorSlackUrl = process.env[SLACK_URL_ENV];
   process.env[TELEGRAM_URL_ENV] = 'http://telegram-tool.test:8080';
   process.env[SLACK_URL_ENV] = 'http://slack-tool.test:8080';
   plan = { createAnswer: '{}', deleteStatus: 500, deleteAnswer: '{"error":"tool down"}' }; // the delete does NOT confirm by default
@@ -76,8 +82,8 @@ beforeEach(async () => {
 
 afterEach(() => {
   vi.unstubAllGlobals();
-  delete process.env[TELEGRAM_URL_ENV];
-  delete process.env[SLACK_URL_ENV];
+  if (priorTelegramUrl === undefined) delete process.env[TELEGRAM_URL_ENV]; else process.env[TELEGRAM_URL_ENV] = priorTelegramUrl;
+  if (priorSlackUrl === undefined) delete process.env[SLACK_URL_ENV]; else process.env[SLACK_URL_ENV] = priorSlackUrl;
 });
 
 const createTelegram = () => resolvers.Mutation.createTelegramConnection({}, { appRef: app.id, botToken: '123456:SECRET-TG' }, ctxFor(admin.id));
@@ -204,5 +210,22 @@ describe('#5618 security posture: no secret reaches the intent row or the wire e
     const intent = intents[0]!;
     expect(Object.keys(intent).sort()).toEqual(['attempts', 'cappedAt', 'confirmedAt', 'connectionId', 'createdAt', 'id', 'kind', 'lastAttemptAt', 'provider', 'state', 'toolConnectionId']);
     expect(intent).toMatchObject({ kind: 'slack', provider: 'slack', toolConnectionId: 'tool-inv-sl', connectionId: null, state: 'PENDING' });
+  });
+
+  // Rodolfo's SEC10 P3: the explicit loop covered the Slack arm only — the same loop over a TELEGRAM invalid-identity
+  // create (its bot token is a different secret shape, and the client runs for real over the stubbed transport).
+  it('the intent row and the refusal of a TELEGRAM invalid-identity create carry no bot token, no registration key', async () => {
+    plan.createAnswer = telegramAnswer({ botUsername: '' }); // shape-invalid; the token stays in the request body only
+    const refusal = await refusalOf(() => createTelegram());
+    await chatToolTeardownIdle();
+    const intents = await db.chatToolTeardownIntent.findMany();
+    expect(intents).toHaveLength(1);
+    const serialized = JSON.stringify(intents[0]);
+    expect(serialized).not.toContain('123456:SECRET-TG');
+    expect(refusal).not.toContain('123456:SECRET-TG');
+    expect(serialized).not.toMatch(/[0-9a-f]{64}/); // no 64-hex registration key or key material in the row
+    const intent = intents[0]!;
+    expect(Object.keys(intent).sort()).toEqual(['attempts', 'cappedAt', 'confirmedAt', 'connectionId', 'createdAt', 'id', 'kind', 'lastAttemptAt', 'provider', 'state', 'toolConnectionId']);
+    expect(intent).toMatchObject({ kind: 'telegram', provider: 'telegram', toolConnectionId: 'tool-inv-tg', connectionId: null, state: 'PENDING' });
   });
 });
