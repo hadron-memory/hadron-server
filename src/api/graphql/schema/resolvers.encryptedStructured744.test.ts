@@ -347,6 +347,18 @@ describe('#744 items 5 and 7 — findNodes where/sortProperty without a key', ()
       expect(codes(r)).toContain('encrypted_data_left_out');
     });
 
+    it('a caller who cannot read the encrypted memory gets no hits, no notice and no name (disclosure gate)', async () => {
+      for (const ref of [memoryId, encUrn]) {
+        const r = await findNodes(adminCtx, { filter: { memoryRefs: [ref], where: dataWhere } });
+        expect(locsOf(r)).toEqual([]);
+        expect(r.degraded ?? null).toBeNull();
+        expect(r.encryptedLeftOut ?? null).toBeNull();
+      }
+      const mixed = await findNodes(adminCtx, { filter: { memoryRefs: [plainId, memoryId], where: dataWhere } });
+      expect(locsOf(mixed)).toEqual(['p.a']);
+      expect(mixed.encryptedLeftOut ?? null).toBeNull();
+    });
+
     it('plaintext control: no notice', async () => {
       const r = await findNodes(adminCtx, { filter: { memoryRefs: [plainId], where: dataWhere } });
       expect(locsOf(r)).toEqual(['p.a']);
