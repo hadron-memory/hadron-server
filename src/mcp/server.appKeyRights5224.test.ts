@@ -361,6 +361,22 @@ const READ_DOORS: Door[] = [
 ];
 
 /**
+ * #5286 (Belinda's BLIND P2 at b68cb2e5, Bill's ruling #160491): read doors with a KNOWN disclosure defect. Each row
+ * runs the full matrix check under `it.fails`, so the defect stays visible in every run and the row turns red the day
+ * its defect is fixed (then it moves into READ_DOORS). A sibling test pins the exact divergence, so `it.fails` cannot
+ * pass on an unrelated error. The guard counts these rows as covered.
+ */
+const KNOWN_RED_DOORS: Array<{ door: Door; defect: string; divergence: (key: string, ghost: string) => boolean }> = [
+  {
+    door: g('skillPlan', 'query($r: String!) { skillPlan(input: { intent: LINT, memories: [$r] }) { entries { urn name } } }', (t) => ({ r: t.id })),
+    defect: 'hadron-server#5598: `memories` answers FORBIDDEN for an unreadable memory and MEMORY_NOT_FOUND for a missing one',
+    divergence: (key, ghost) => key.includes('FORBIDDEN') && !key.includes('MEMORY_NOT_FOUND') && ghost.includes('MEMORY_NOT_FOUND'),
+  },
+];
+/** Every GraphQL and MCP row the guard counts: the matrix proper and the known-red rows. */
+const MATRIX_DOORS: Door[] = [...READ_DOORS, ...KNOWN_RED_DOORS.map((k) => k.door)];
+
+/**
  * What an answer discloses about the target: any marked value, or the URN or id of a thing the call did not name. A
  * mark counts even when the call sent it (a search door sends the content it looks for), so an answer may not echo the
  * query; only an id or URN the call itself sent may come back.
@@ -397,7 +413,7 @@ describe.each(['organization', 'user'] as const)('#5224 item 1: outside a sessio
     expect(await mcp(w.key, 'hadron_get_node', { urn })).toContain(`${w.space.mark}C`);
   });
 
-  it.each(READ_DOORS.map((d) => [d.name, d] as const))('%s', async (_name, d) => {
+  const checkRow = async (d: Door) => {
     let ownerReached = 0;
     for (const t of targets) {
       const key = await probe(d, w.key, t, w);
@@ -411,6 +427,16 @@ describe.each(['organization', 'user'] as const)('#5224 item 1: outside a sessio
       if (d.reach ? d.reach(owner.out, t) && !d.reach(key.out, t) : leaks(owner.out, owner.sent, t).length > 0) ownerReached += 1;
     }
     expect(ownerReached, 'the owner reaches her memory through the same call').toBeGreaterThan(0);
+  };
+  it.each(READ_DOORS.map((d) => [d.name, d] as const))('%s', async (_name, d) => checkRow(d), 120_000);
+  it.fails.each(KNOWN_RED_DOORS.map((k) => [k.door.name, k.defect, k.door] as const))('%s: KNOWN RED (%s)', async (_name, _defect, d) => checkRow(d), 120_000);
+  it.each(KNOWN_RED_DOORS.map((k) => [k.door.name, k] as const))('%s: the known defect is still exactly its divergence', async (_name, k) => {
+    for (const t of targets) {
+      const key = normalise((await probe(k.door, w.key, t, w)).out, t);
+      const ghost = ghostOf(t);
+      const missing = normalise((await probe(k.door, w.key, ghost, w)).out, ghost);
+      expect({ shape: t.shape, divergence: k.divergence(key, missing) }, `${k.defect}; if this is false the defect may be fixed: move the row into READ_DOORS`).toEqual({ shape: t.shape, divergence: true });
+    }
   }, 120_000);
 });
 
@@ -609,7 +635,6 @@ const NOT_READ_DOORS: Record<string, string> = {
   user: NOT_CONTENT('a user'),
   worker: NOT_CONTENT('a worker'),
   teamWorkItems: 'its `ref` is a work-item ref (a PR or issue), a filter on the App\'s own team-space worklog',
-  skillPlan: 'KNOWN DEFECT hadron-server#5598: `memories` answers FORBIDDEN for an unreadable memory and MEMORY_NOT_FOUND for a missing one, so the matrix row is red today; the fix adds the row and removes this line',
 };
 /**
  * #5286: read doors no argument or return type marks (they list, search or resolve), keyed explicitly so their rows
@@ -641,21 +666,21 @@ const uncoveredReadDoors = (doors: Door[]) => {
   return READ_DOOR_FIELDS.filter((f) => !inMatrix.has(f) && !(f in NOT_READ_DOORS)).sort();
 };
 it('#5237: every GraphQL read door that names or returns a memory, node, asset, comment or revision is in the matrix', () => {
-  expect(uncoveredReadDoors(READ_DOORS)).toEqual([]);
+  expect(uncoveredReadDoors(MATRIX_DOORS)).toEqual([]);
   // A listed reason for a door that no longer exists, or that the matrix now covers, is stale.
-  const inMatrix = matrixFields(READ_DOORS);
+  const inMatrix = matrixFields(MATRIX_DOORS);
   expect(Object.keys(NOT_READ_DOORS).filter((f) => !READ_DOOR_FIELDS.includes(f) || inMatrix.has(f))).toEqual([]);
   // A keyed door that is no longer a Query field, or an exempt input type that no longer exists, is stale too (Belinda's BLIND F3).
   expect(KEYED_READ_DOORS.filter((f) => !QUERY_FIELD_NAMES.has(f))).toEqual([]);
   expect([...NOT_A_READ_INPUT].filter((t) => !isInputObjectType(SCHEMA.getType(t)))).toEqual([]);
 });
 it('#5286: deleting the rows of any GraphQL read door in the matrix turns the guard red', () => {
-  const covered = [...matrixFields(READ_DOORS)].filter((f) => QUERY_FIELD_NAMES.has(f)).sort();
+  const covered = [...matrixFields(MATRIX_DOORS)].filter((f) => QUERY_FIELD_NAMES.has(f)).sort();
   // The two shapes #5286 found unguarded are among them.
   expect(covered).toEqual(expect.arrayContaining(['object', 'nodeAuthoringCheck']));
   // For each field, the matrix without that field's rows leaves the field uncovered: no field's last row can be dropped
   // silently. (A field with several rows keeps its coverage while one remains; this pins the field, not each row.)
-  const silent = covered.filter((f) => !uncoveredReadDoors(READ_DOORS.filter((d) => !matrixFields([d]).has(f))).includes(f));
+  const silent = covered.filter((f) => !uncoveredReadDoors(MATRIX_DOORS.filter((d) => !matrixFields([d]).has(f))).includes(f));
   expect(silent).toEqual([]);
 });
 
