@@ -434,11 +434,13 @@ describe('#5579 — the shared router config carries the escalation keys', () =>
 
 describe('#5579 — CI tsc never covers scripts/, so this file pins its own typecheck', () => {
   // The targeted compiler invocation is the one CI never makes: strict, nodenext, over the three files this change
-  // touches. The KNOWN pre-existing pair (present on main, reported to QA separately — see the fix-head comment) is
-  // the entire allowed error multiset: anything more is a regression this pin exists to catch, including in THIS file.
+  // touches. Main's #5624/#5649 fixed the two errors the pin previously allowed, so the baseline is now EMPTY:
+  // the allowed error multiset is [], and ANY error is a regression this pin exists to catch, including in THIS file.
   // `process.cwd()`, not import.meta.url: vitest rewrites the module's import.meta.url to a path that omits the
-  // worktree segment, while the worker's cwd is the repo root the tsc paths are relative to. An unspawnable tsc
-  // yields an empty multiset and FAILS the pin — it can never silently pass.
+  // worktree segment, while the worker's cwd is the repo root the tsc paths are relative to. An unspawnable tsc can
+  // never read as a clean baseline: only tsc's own diagnostics exits (1 or 2 — with --noEmit an errors-found run
+  // exits 2) return output to judge; a missing binary, a signal or any other exit rethrows and FAILS the pin —
+  // it can never silently pass.
   const root = process.cwd();
   const runTsc = (): string => {
     try {
@@ -450,18 +452,17 @@ describe('#5579 — CI tsc never covers scripts/, so this file pins its own type
         { cwd: root, encoding: 'utf8' },
       );
     } catch (e) {
-      return String((e as { stdout?: unknown }).stdout ?? '');
+      const err = e as { status?: unknown; stdout?: unknown };
+      if (err.status === 1 || err.status === 2) return String(err.stdout ?? '');
+      throw e;
     }
   };
-  it('the strict error multiset is exactly the two known pre-existing errors (positions normalized away)', () => {
+  it('the strict error multiset is empty (the #5624 baseline is clean; any error is a regression)', () => {
     const errors = runTsc()
       .split('\n')
       .filter((l) => /: error TS\d+: /.test(l))
       .map((l) => l.replace(/\(\d+,\d+\)/, ''))
       .sort();
-    expect(errors).toEqual([
-      "scripts/orca-attention-router/router.ts: error TS2339: Property 'code' does not exist on type 'Error'.",
-      "scripts/ticker-wake/ticker-wake.ts: error TS2345: Argument of type 'unknown' is not assignable to parameter of type 'string'.",
-    ]);
+    expect(errors).toEqual([]);
   }, 120_000);
 });
