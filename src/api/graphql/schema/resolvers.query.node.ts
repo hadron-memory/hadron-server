@@ -970,21 +970,25 @@ export const nodeQueries = {
           }
           return { kind: 'agent', id };
         }
-        case 'action': {
-          // #2610 — hrn:action:<root>:<agent-slug>:<code> (cor:urn:010:01,
-          // Proposed). The root + slug name the ONE Agent whose system memory
+        // #3669 (ruling 0251): the retired `hrn:action` register spelling has
+        // no arm. It falls to `default` and answers exactly as a URN that names
+        // nothing, for as long as no grant-action URN can take that shape; it is
+        // never normalized to `eventcode`.
+        case 'eventcode': {
+          // #2610 — hrn:eventcode:<root>:<agent-slug>:<code> (cor:urn:010:01; the
+          // type word renamed from `action` by #3669, ruling 0240 point 12). The root + slug name the ONE Agent whose system memory
           // holds the entry at `register:<code>`; the leaf is the code, 1:1
           // with that register node — a computed SECOND address, whose node URN
           // keeps resolving through the `node` arm above. The URN names the
           // entry in one Agent on purpose: no nearest-first fallthrough of the
           // Agent's extends chain here (a child Agent's override entry
           // addresses under its own slug; chain resolution stays with the
-          // code-lookup surface), so `hrn:action:…:child:<code>` with no entry
+          // code-lookup surface), so `hrn:eventcode:…:child:<code>` with no entry
           // in the child's own memory names nothing.
           let agentId: string;
           let code: string;
           try {
-            const parsed = parseUrnV2(baseUrn); // fixed 'action' arity: [agent-slug, code]
+            const parsed = parseUrnV2(baseUrn); // fixed 'eventcode' arity: [agent-slug, code]
             [code] = parsed.segments.slice(1);
             ({ id: agentId } = await resolveAgentRef(
               ctx.db,
@@ -1047,7 +1051,7 @@ export const nodeQueries = {
           // alias heal can cross memories, and the `node` arm reports
           // node.memoryId — parity here means a caller holding both addresses
           // sees one memory, not the system memory the ref STARTED from.
-          return { kind: 'action', id: entryId, memoryId: entry.memoryId };
+          return { kind: 'eventcode', id: entryId, memoryId: entry.memoryId };
         }
         case 'app': {
           let id: string;

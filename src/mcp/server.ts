@@ -84,7 +84,7 @@ import { currentActorAmbiguity, publishActor, publishAmbiguousActor, publishUser
 import {
   emitEntityUrnV2,
   emitNodeUrnV2,
-  emitActionUrnV2,
+  emitEventCodeUrnV2,
   registerEntryCode,
   nodeUrnRoundTrips,
   safeNodeUrnV2,
@@ -2059,9 +2059,10 @@ async function concealUnreadableEdgeEnds<N extends {
 }
 
 /**
- * #2610 — the register entry's action address (`hrn:action:<root>:<agent-slug>:<code>`)
- * for the read projection's `Action URN:` line. Non-null only for a `register:<code>`
- * node in a LIVE Agent's system memory — the MCP spelling of Node.actionUrn
+ * #2610 / #3669 — the register entry's event code address
+ * (`hrn:eventcode:<root>:<agent-slug>:<code>`) for the read projection's
+ * `Event code URN:` line. Non-null only for a `register:<code>`
+ * node in a LIVE Agent's system memory — the MCP spelling of Node.eventCodeUrn
  * (resolvers.types.ts), computed the same way so the two surfaces cannot drift:
  * null, never a throw, on an unemittable stored code atom; a `register:` loc in a
  * memory no live Agent holds names no entry.
@@ -2071,7 +2072,7 @@ async function concealUnreadableEdgeEnds<N extends {
  * the null-and-log below is reachable only for a single-atom code the emitter
  * refuses.
  */
-async function actionUrnForRegisterLoc(loc: string, memoryId: string): Promise<string | null> {
+async function eventCodeUrnForRegisterLoc(loc: string, memoryId: string): Promise<string | null> {
   const code = registerEntryCode(loc);
   if (code === null) return null;
   const agent = await db.agent.findFirst({
@@ -2080,11 +2081,11 @@ async function actionUrnForRegisterLoc(loc: string, memoryId: string): Promise<s
   });
   if (!agent) return null;
   try {
-    return emitActionUrnV2(agent.urn, code);
+    return emitEventCodeUrnV2(agent.urn, code);
   } catch (err) {
     console.warn(
-      `[Action URN:] register code ${JSON.stringify(code)} in memory ${memoryId} is not ` +
-        'emittable as an action URN; omitting the line. The STORED loc needs repair — this is ' +
+      `[Event code URN:] register code ${JSON.stringify(code)} in memory ${memoryId} is not ` +
+        'emittable as an event code URN; omitting the line. The STORED loc needs repair — this is ' +
         'not a malformed caller request:',
       err,
     );
@@ -2093,15 +2094,15 @@ async function actionUrnForRegisterLoc(loc: string, memoryId: string): Promise<s
 }
 
 /**
- * The batch's action addresses in ONE grouped agent lookup (the per-node
- * `Action URN:` line needs the holding Agent's urn, and cor:api:040:01 makes the
+ * The batch's event code addresses in ONE grouped agent lookup (the per-node
+ * `Event code URN:` line needs the holding Agent's urn, and cor:api:040:01 makes the
  * batch projection the same thing as the single read's). Absent from the map —
  * like a null from the single-node path — means no line. #2972: only
  * single-atom `register:` locs are entries (`registerEntryCode`); a nested
  * `register:a:b` loc never reaches the emitter, so it can neither warn nor
  * render a line.
  */
-async function batchActionUrns(nodes: ReadProjectionNode[]): Promise<Map<string, string | null>> {
+async function batchEventCodeUrns(nodes: ReadProjectionNode[]): Promise<Map<string, string | null>> {
   const out = new Map<string, string | null>();
   const entries = nodes.filter((n) => registerEntryCode(n.loc) !== null);
   if (!entries.length) return out;
@@ -2115,7 +2116,7 @@ async function batchActionUrns(nodes: ReadProjectionNode[]): Promise<Map<string,
     if (!agentUrn) continue; // no live Agent holds this memory — no line
     const code = registerEntryCode(n.loc) as string; // non-null: the filter kept only entries
     try {
-      out.set(n.id, emitActionUrnV2(agentUrn, code));
+      out.set(n.id, emitEventCodeUrnV2(agentUrn, code));
     } catch {
       out.set(n.id, null); // unemittable stored code — same posture as the single read
     }
@@ -2146,8 +2147,8 @@ async function renderNodeReadProjection(
       feedback: ReadonlyMap<string, CommentCounts>;
       /** #1632 — signature status per node, one batched load. */
       signatures?: ReadonlyMap<string, NodeSignatureStatusView>;
-      /** #2610 — action addresses per node, one batched agent lookup; absent = no line. */
-      actionUrns?: ReadonlyMap<string, string | null>;
+      /** #2610 / #3669 — event code addresses per node, one batched agent lookup; absent = no line. */
+      eventCodeUrns?: ReadonlyMap<string, string | null>;
     };
     memoryUrnOf?: (memoryId: string) => Promise<string>;
     /** #3659: this node's validation task set; absent means no line. Never set for an inherited read. */
@@ -2234,14 +2235,14 @@ async function renderNodeReadProjection(
   // URL: a link that points somewhere other than the node is worse than none.
   const portalUrl = urnFellBack ? null : portalUrlForUrn(urn);
 
-  // #2610 — the entry's action address (`hrn:action:<root>:<agent-slug>:<code>`),
+  // #2610 / #3669 — the entry's event code address (`hrn:eventcode:<root>:<agent-slug>:<code>`),
   // when this row IS one: a `register:<code>` node in a live Agent's system
   // memory. Address-class like the URL line (#1885 pin: content, served on an
   // inherited read too, keyed on the row's own — the holding base Agent's —
   // memory). Batched callers hand it in one grouped lookup (cor:api:040:01).
-  const actionUrn = opts.batch
-    ? (opts.batch.actionUrns?.get(node.id) ?? null)
-    : await actionUrnForRegisterLoc(node.loc, node.memoryId);
+  const eventCodeUrn = opts.batch
+    ? (opts.batch.eventCodeUrns?.get(node.id) ?? null)
+    : await eventCodeUrnForRegisterLoc(node.loc, node.memoryId);
 
   // #1326: a source node may be readable while its author/validator task
   // lives in another tenant's memory. Resolve task addresses only after that
@@ -2371,7 +2372,8 @@ async function renderNodeReadProjection(
     `ID: ${node.id}`,
     `Revision: ${revision}`,
     portalUrl ? `URL: ${portalUrl}` : '',
-    actionUrn ? `Action URN: ${actionUrn}` : '',
+    // #3669 gate decision 4: user-facing text says event code.
+    eventCodeUrn ? `Event code URN: ${eventCodeUrn}` : '',
     inheritedFrom
       ? `Inherited from: ${emitEntityUrnV2('agent', inheritedFrom.agentUrn)} (a base of the Agent read; its edges and records are not shown)`
       : '',
@@ -5343,12 +5345,19 @@ export function createMcpServerInstance(
 
   // ── hadron_get_node ──────────────────────────────────────────────────────────
 
-  /** An action URN — a register entry's second address (#2610, cor:urn:010:01). */
-  const ACTION_REF_RE = /^(?:hrn|urn):action:/;
+  /** An event code URN — a register entry's second address (#2610, #3669, cor:urn:010:01). */
+  const EVENT_CODE_REF_RE = /^(?:hrn|urn):eventcode:/;
+  /**
+   * #3669 (ruling 0251): the retired `hrn:action` register spelling. It answers exactly as a URN that names
+   * nothing, here the same `Node not found.` a missing code gets, for as long as no grant-action URN can take that
+   * shape; it is never normalized to `eventcode` and never reaches the node-qualification refusal, which would name
+   * the type.
+   */
+  const RETIRED_ACTION_REF_RE = /^(?:hrn|urn):action:/;
 
   /**
-   * #2610 — resolve `hrn:action:<root>:<agent-slug>:<code>` to its register
-   * entry: the SAME steps as resolveUrn's action arm (resolvers.query.node.ts),
+   * #2610 / #3669 — resolve `hrn:eventcode:<root>:<agent-slug>:<code>` to its register
+   * entry: the SAME steps as resolveUrn's eventcode arm (resolvers.query.node.ts),
    * with this surface's gate spellings. The root + slug name the ONE Agent whose
    * system memory holds the entry at `register:<code>` — no nearest-first chain
    * fallthrough (a child's override entry addresses under its own slug). The
@@ -5371,14 +5380,14 @@ export function createMcpServerInstance(
    * participant who reads the entry's memory runs it under either address. The
    * default (true) is the READ surface's, unchanged.
    */
-  const resolveActionEntryRef = async (
+  const resolveEventCodeEntryRef = async (
     rawUrn: string,
     opts: { agentGate?: boolean } = {},
   ): Promise<{ id: string; memoryId: string; loc: string } | null> => {
     let agentId: string;
     let code: string;
     try {
-      const parsed = parseUrnV2(rawUrn); // fixed 'action' arity: [agent-slug, code]
+      const parsed = parseUrnV2(rawUrn); // fixed 'eventcode' arity: [agent-slug, code]
       [code] = parsed.segments.slice(1);
       ({ id: agentId } = await resolveAgentRef(
         db,
@@ -5560,16 +5569,17 @@ export function createMcpServerInstance(
 
   server.tool(
     'hadron_get_node',
-    "Read a node by its fully-qualified URN. The URN MUST be fully qualified (hrn:node:<root>:<memory>:<loc>). An action URN (hrn:action:<root>:<agent-slug>:<code>) is also accepted — the register entry's SECOND address, resolved to that entry and served as the same projection. Optional `contentScope` selects what the response includes: 'content' (default) — meta block + body, with the abstract substituted into the body slot when content is null/empty (a `Source: abstract-fallback` line then appears in the meta block); 'abstract' — meta block + abstract, no body; 'all' — meta block + abstract + body. When the abstract is in the response and its origin hash disagrees with the current content's hash, the meta block also carries a `Source: abstract-stale` line — treat the abstract as a possibly-outdated preview (spec 032 FR-010; on encrypted memories only while unlocked — spec 041). It means the content changed after the abstract was written, NOT that the abstract is known to be wrong. To clear it: read both, then either rewrite the abstract, or — if it still describes the node — re-save the identical text via hadron_update_node (or assert `abstractStillAccurate`). Rewriting an abstract you have not first found inaccurate is the wrong move; the marker is a prompt to check, not a verdict. Spec 031 + 032. The meta block also carries a `URL:` line — the node's portal link. To refer a human to this node, COPY that URL verbatim; never build a link yourself and never put a bare `hrn:` URN in a markdown href (it renders as a link and resolves to nothing). When the line is absent this deployment has no portal configured, so there is no link to give. A node that is an action's register entry also carries an `Action URN:` line — its action address; cite THAT (not the node URN) when naming the action.",
+    "Read a node by its fully-qualified URN. The URN MUST be fully qualified (hrn:node:<root>:<memory>:<loc>). An event code URN (hrn:eventcode:<root>:<agent-slug>:<code>) is also accepted — the register entry's SECOND address, resolved to that entry and served as the same projection; the retired hrn:action spelling names nothing. Optional `contentScope` selects what the response includes: 'content' (default) — meta block + body, with the abstract substituted into the body slot when content is null/empty (a `Source: abstract-fallback` line then appears in the meta block); 'abstract' — meta block + abstract, no body; 'all' — meta block + abstract + body. When the abstract is in the response and its origin hash disagrees with the current content's hash, the meta block also carries a `Source: abstract-stale` line — treat the abstract as a possibly-outdated preview (spec 032 FR-010; on encrypted memories only while unlocked — spec 041). It means the content changed after the abstract was written, NOT that the abstract is known to be wrong. To clear it: read both, then either rewrite the abstract, or — if it still describes the node — re-save the identical text via hadron_update_node (or assert `abstractStillAccurate`). Rewriting an abstract you have not first found inaccurate is the wrong move; the marker is a prompt to check, not a verdict. Spec 031 + 032. The meta block also carries a `URL:` line — the node's portal link. To refer a human to this node, COPY that URL verbatim; never build a link yourself and never put a bare `hrn:` URN in a markdown href (it renders as a link and resolves to nothing). When the line is absent this deployment has no portal configured, so there is no link to give. A node that is an entry of the event code register also carries an `Event code URN:` line — its event code address; cite THAT (not the node URN) when naming the event code.",
     SHAPE_HADRON_GET_NODE,
     async ({ urn: rawUrn, contentScope, raw }) => {
-      // #2610 — an action URN is a register entry's SECOND address, not a node
+      // #2610 — an event code URN is a register entry's SECOND address, not a node
       // URN: the node-qualification gate below would refuse it as a wrong-kind
-      // prefix. Resolve it through the action arm's steps and serve the ENTRY's
+      // prefix. Resolve it through the eventcode arm's steps and serve the ENTRY's
       // projection — one projection for both of a node's addresses, so the
       // surfaces cannot drift.
-      if (ACTION_REF_RE.test(rawUrn)) {
-        const entry = await resolveActionEntryRef(rawUrn);
+      if (RETIRED_ACTION_REF_RE.test(rawUrn)) return refusalResult('Node not found.');
+      if (EVENT_CODE_REF_RE.test(rawUrn)) {
+        const entry = await resolveEventCodeEntryRef(rawUrn);
         if (!entry) return refusalResult('Node not found.');
         return serveNodeReadProjection(entry, { rawUrn, contentScope, raw });
       }
@@ -6159,13 +6169,13 @@ export function createMcpServerInstance(
           .map((n) => n.id))
         : new Map<string, NodeSignatureStatusView>();
       const signerIds = [...signatures.values()].flatMap((st) => st.signatures.map((sig) => sig.signerId));
-      const [taskRefs, humanNames, feedback, actionUrns] = await Promise.all([
+      const [taskRefs, humanNames, feedback, eventCodeUrns] = await Promise.all([
         batchReadableTaskRefs(recordable, reports, auth, memoryUrnOf),
         batchHumanNames(recordable, signerIds),
         openThreadCounts(db, recordable.map((n) => n.id)),
-        batchActionUrns(recordable),
+        batchEventCodeUrns(recordable),
       ]);
-      const batchProvenance = { reports, taskRefs, humanNames, feedback, signatures, actionUrns };
+      const batchProvenance = { reports, taskRefs, humanNames, feedback, signatures, eventCodeUrns };
       const batchReadCtx = scopeCtx(); // one memo for the whole call (#2041)
       const validationTaskSets = await validationTaskSetsForNodes(validationReadCtx(),
         recordable.filter((n) => !(n as { inheritedFrom?: InheritedFrom }).inheritedFrom).map((n) => n.id));
@@ -9357,18 +9367,19 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
 
   server.tool(
     'hadron_run_action',
-    'Load an action node and resolve its dependencies. Returns the prompt a run of the node executes (hrn:node:hadronmemory.com:specs:cor:api:060:05): its instructions with {{placeholders}} filled from args and then from the memory default data (an unsupplied placeholder renders empty), followed by the content of every referenced node you can read. The next-step edges of a flow (next, next.<label>) are routing, not references, and are not included. The URN MUST be fully qualified (hrn:node:<root>:<memory>:<loc>). An action URN (hrn:action:<root>:<agent-slug>:<code>) is also accepted: it is a register entry\'s second address, resolved to that entry and run exactly as by its node URN, under the same memory read gate (the action address additionally needs the Agent\'s system memory to be readable, so a refusal reads as not found).',
+    'Load an action node and resolve its dependencies. Returns the prompt a run of the node executes (hrn:node:hadronmemory.com:specs:cor:api:060:05): its instructions with {{placeholders}} filled from args and then from the memory default data (an unsupplied placeholder renders empty), followed by the content of every referenced node you can read. The next-step edges of a flow (next, next.<label>) are routing, not references, and are not included. The URN MUST be fully qualified (hrn:node:<root>:<memory>:<loc>). An event code URN (hrn:eventcode:<root>:<agent-slug>:<code>) is also accepted: it is a register entry\'s second address, resolved to that entry and run exactly as by its node URN, under the same memory read gate (the event code address additionally needs the Agent\'s system memory to be readable, so a refusal reads as not found). The retired hrn:action spelling names nothing.',
     SHAPE_HADRON_RUN_ACTION,
     async ({ urn: rawUrn, args }) => {
-      // #2718 — an action URN is a register entry's SECOND address. Resolve it
+      // #2718 — an event code URN is a register entry's SECOND address. Resolve it
       // with the memory gates only (no `agent` arm gate: ruling (a)), then run
       // the entry through the SAME loader the node spelling uses, so the final
       // gate and the rendered bundle are one implementation. Every refusal is
       // ONE message naming nothing (cor:api:140:03): other tenant, unreadable
       // memory, unknown Agent, missing or malformed code all read alike.
-      if (ACTION_REF_RE.test(rawUrn)) {
+      if (RETIRED_ACTION_REF_RE.test(rawUrn)) return refusalResult('Node not found.');
+      if (EVENT_CODE_REF_RE.test(rawUrn)) {
         const unreadable = () => refusalResult('Node not found.');
-        const entry = await resolveActionEntryRef(rawUrn, { agentGate: false });
+        const entry = await resolveEventCodeEntryRef(rawUrn, { agentGate: false });
         if (!entry) return unreadable();
         // Carry the RESOLVED entry's id, never a re-emitted node URN: the emitted
         // v2 URN is lossy (a compound memory and its prefix twin emit the same

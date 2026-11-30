@@ -52,7 +52,7 @@
     "@aws-sdk/client-sagemaker-runtime": "^3.1171.0",
     "@aws-sdk/s3-request-presigner": "^3.1171.0",
     "@hadron-memory/access-control": "0.3.0",
-    "@hadron-memory/urn-lib-js": "0.0.23",
+    "@hadron-memory/urn-lib-js": "0.0.26",
     "@modelcontextprotocol/node": "2.1.2",
     "@modelcontextprotocol/server": "2.4.0",
     "@mozilla/readability": "^0.6.0",

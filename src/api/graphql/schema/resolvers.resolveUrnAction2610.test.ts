@@ -1,5 +1,5 @@
 /**
- * Pins for hadron-server#2610 — the `hrn:action:<root>:<agent-slug>:<code>`
+ * Pins for hadron-server#2610 — the `hrn:eventcode:<root>:<agent-slug>:<code>`
  * URN kind on Query.resolveUrn (the CHECKED contract: Vera's Proposed cor:urn:010:01
  * amendment, issue comment 6447611964; Patrick's live-code attach; Xenophon's gate
  * receipt 2026-10-27). Written red-first against the contract while the lib built;
@@ -54,7 +54,7 @@ let childAgent: { id: string; urn: string };
 let childMemoryId: string;
 
 const ctx = (userId: string): Context => ({ db, userId, roles: ['READER'] });
-const actionUrn = (agentUrn: string, code: string) => `hrn:action:${agentUrn}:${code}`;
+const actionUrn = (agentUrn: string, code: string) => `hrn:eventcode:${agentUrn}:${code}`;
 const resolve = (c: Context, urn: string) => resolvers.Query.resolveUrn({}, { urn }, c);
 
 async function node(memoryId: string, loc: string, extra: Record<string, unknown> = {}) {
@@ -98,7 +98,7 @@ describe('#2610 action URN — resolution', () => {
   it('round-trips a Team Agent register entry: resolve returns kind action, the register node id and the Agent system memory', async () => {
     const entry = await registerEntry(teamMemoryId, CODE);
     const r = await resolve(ctx(admin.id), actionUrn(teamAgent.urn, CODE));
-    expect(r).toEqual({ kind: 'action', id: entry.id, memoryId: teamMemoryId });
+    expect(r).toEqual({ kind: 'eventcode', id: entry.id, memoryId: teamMemoryId });
   });
 
   it('resolves a child-Agent override under its OWN URN and does not shadow the Team Agent URN (the URN names one Agent)', async () => {
@@ -107,8 +107,8 @@ describe('#2610 action URN — resolution', () => {
     const c = ctx(admin.id);
     const byChild = await resolve(c, actionUrn(childAgent.urn, CHILD_CODE));
     const byTeam = await resolve(c, actionUrn(teamAgent.urn, CODE));
-    expect(byChild).toEqual({ kind: 'action', id: childEntry.id, memoryId: childMemoryId });
-    expect(byTeam).toEqual({ kind: 'action', id: teamEntry.id, memoryId: teamMemoryId });
+    expect(byChild).toEqual({ kind: 'eventcode', id: childEntry.id, memoryId: childMemoryId });
+    expect(byTeam).toEqual({ kind: 'eventcode', id: teamEntry.id, memoryId: teamMemoryId });
   });
 
   it('heals through the NODE alias after the entry renames (register:old → register:new); the old code keeps resolving', async () => {
@@ -329,6 +329,6 @@ describe('#2610 action URN — review-driven pins (PR #2711 LOCAL/§10 mutation 
     // …while the org admin, whose accessible set includes the target memory,
     // still resolves — and is told the memory the entry lives in NOW.
     const byAdmin = await resolve(ctx(admin.id), actionUrn(teamAgent.urn, CODE));
-    expect(byAdmin).toEqual({ kind: 'action', id: entry.id, memoryId: movedMem.id });
+    expect(byAdmin).toEqual({ kind: 'eventcode', id: entry.id, memoryId: movedMem.id });
   });
 });
