@@ -1878,20 +1878,6 @@ export async function isOwnerOrOrgMember(
 export const APP_OWNER_MEMBER_ROLE = 'owner';
 
 /**
- * `where` over Apps: user-owned Apps on which `userId` holds a CURRENT
- * owner-role membership (#2089). One predicate for the list, the batch filter
- * and the point reads, so they cannot drift. AppMember has no `deletedAt`:
- * removal deletes the row and demotion rewrites `role`, so row existence plus
- * the exact role IS the current membership.
- */
-export function userOwnedAppOwnerMemberWhere(userId: string): Prisma.AppWhereInput {
-  return {
-    ownerUserId: { not: null },
-    members: { some: { userId, role: APP_OWNER_MEMBER_ROLE } },
-  };
-}
-
-/**
  * #5636 (Holger R1): the same arm for a member of ANY role. The list queries' prefilter; the row filter and
  * {@link isUserOwnedAppMember} decide admission.
  */
@@ -1918,10 +1904,13 @@ export async function isUserOwnedAppMember(
 }
 
 /**
- * #5636: does the caller see this App only as a PLAIN member, that is a user-owned App they are neither the owner of nor an
- * owner-role member of (and not its own pure App key)? Such a caller gets the member projection: identity, properties and
- * their own answers; every other field answers `null` = withheld. Decided per field from the App row and a current-membership
- * point query, never from a prefetched relation.
+ * #5636: does the caller reach this USER-owned App without owner privilege: a user who is neither its owner nor a CURRENT
+ * owner-role member? Admission (`requireAppRead`) only lets a member of the App through, so for a reader of the App this IS
+ * the plain member; a caller admitted any other way (an App's own pure key, no user id) is not decided here and keeps its
+ * own gates. Such a caller gets the member projection: identity, properties and their own answers; every other field answers
+ * `null` = withheld. Decided from the App row and a current-membership point query, never from a prefetched relation. A
+ * deleted App fails closed (withheld). Platform ADMIN cannot reach a user-owned App at all, and a manager of one is its owner
+ * or an owner-role member (excluded here), so no caller who may choose or manage is narrowed by this.
  */
 export async function appViewIsMemberOnly(
   ctx: Context,
@@ -1929,6 +1918,7 @@ export async function appViewIsMemberOnly(
 ): Promise<boolean> {
   if (app.ownerUserId === null) return false;
   if (!ctx.userId || ctx.impersonation || ctx.userId === app.ownerUserId) return false;
+  if (app.deletedAt) return true;
   return !(await isUserOwnedAppOwnerMember(ctx, app));
 }
 

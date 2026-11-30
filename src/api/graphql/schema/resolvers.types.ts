@@ -456,20 +456,32 @@ async function appRosterWithheld(ctx: Context, appId: string): Promise<boolean> 
  * projection (identity, properties, the member's own `viewer*`/`selfJoin` answers) answers `null` = withheld? Decided from the
  * App row (request-memoized by `loadApp`) and a current-membership point query, never from the parent object.
  */
-async function appMemberOnlyView(ctx: Context, appId: string): Promise<boolean> {
-  const app = await loadApp(ctx, appId);
-  return !!app && (await appViewIsMemberOnly(ctx, app));
+/** One verdict per App per request: the per-field resolvers share it (the point query runs once, not once per field). */
+const memberOnlyVerdicts = new WeakMap<object, Map<string, Promise<boolean>>>();
+async function appMemberOnlyView(ctx: Context, appId: string | undefined): Promise<boolean> {
+  if (!appId) return true; // fail closed: a parent with no id is withheld
+  let perCtx = memberOnlyVerdicts.get(ctx);
+  if (!perCtx) memberOnlyVerdicts.set(ctx, (perCtx = new Map()));
+  let verdict = perCtx.get(appId);
+  if (!verdict) {
+    verdict = (async () => {
+      const app = await loadApp(ctx, appId);
+      return !!app && (await appViewIsMemberOnly(ctx, app)); // an unknown App has no row to project: the pre-change field logic applies
+    })();
+    perCtx.set(appId, verdict);
+  }
+  return verdict;
 }
 
 /**
  * The scalar App columns with no resolver of their own that a plain member does not receive. One resolver each, so a field
  * added to this list is withheld without a second place to remember (the unruled fields stay withheld until Holger lists them).
  */
-const MEMBER_WITHHELD_APP_COLUMNS = [
+export const MEMBER_WITHHELD_APP_COLUMNS = [
   'agentTools', 'createUserPermission', 'identifyUserMethod', 'expiresAt', 'sessionTimeoutSeconds', 'sessionDormancyDays',
   'agentSessionsExpire', 'anonymousTtlDays', 'trainingMode', 'surfaces', 'policy', 'sweepMode', 'teamPausedAt',
 ] as const;
-const memberWithheldAppColumns = Object.fromEntries(
+export const memberWithheldAppColumns = Object.fromEntries(
   MEMBER_WITHHELD_APP_COLUMNS.map((field) => [
     field,
     async (a: { id: string } & Record<string, unknown>, _: unknown, ctx: Context) =>
@@ -2107,9 +2119,9 @@ export const typeResolvers = {
      * surface (`Channel.memory`) — findings:broadening-read-gate-leaks-nested-
      * objects (Copilot on PR #1165). Null when unreadable, silently.
      */
-    defaultChannel: async (a: { defaultChannelId: string | null }, _: unknown, ctx: Context) => {
+    defaultChannel: async (a: { id: string; defaultChannelId: string | null }, _: unknown, ctx: Context) => {
       if (!a.defaultChannelId) return null;
-      if (await appMemberOnlyView(ctx, (a as unknown as { id: string }).id)) return null; // #5636
+      if (await appMemberOnlyView(ctx, a.id)) return null; // #5636
       const row = await ctx.db.channel.findFirst({
         where: { id: a.defaultChannelId, deletedAt: null },
         // #1172: `Channel.chatRootUrn` reads the host memory's urn; hydrate it

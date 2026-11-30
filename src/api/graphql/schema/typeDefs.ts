@@ -3641,8 +3641,8 @@ export const typeDefs = `#graphql
   #5636 (Holger R1 and R2, 2026-11-30; hrn:node:hadronmemory.com:specs:cor:dmo:050:20): a PLAIN member, of any role, of a
   USER-owned App reads the App through every route (app(ref:), the list, resolveUrn, nested reads) with a member projection:
   the identity fields, properties and propertiesRevision, and the member's own selfJoin, viewerManages and
-  viewerAppUserMemoryClasses. keys, members, memberCount, the AI configuration and every other field not named here answer
-  null = WITHHELD (never [], 0 or false); that is why availableMemberRoles, agentTools, createUserPermission,
+  viewerAppUserMemoryClasses. keys is REFUSED (FORBIDDEN, as for every non-manager; it stays non-null). members, memberCount, the
+  AI configuration and every other field not named here answer null = WITHHELD (never [], 0 or false); that is why availableMemberRoles, agentTools, createUserPermission,
   identifyUserMethod, sessionTimeoutSeconds, sessionDormancyDays, agentSessionsExpire, anonymousTtlDays, trainingMode,
   surfaces, sweepMode and attachedMemories are nullable. The owner and an owner-role member keep their own reads.
   """

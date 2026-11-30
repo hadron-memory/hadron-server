@@ -64,7 +64,7 @@ describe('#5636 the gate: a plain member reads a user-owned App, everyone else i
     await expect(Q.app({}, { ref: app.id }, as(stranger.id))).rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } });
   });
   it('resolveUrn, the apps list and Worker.app agree', async () => {
-    expect(await Q.resolveUrn(null, { urn: `hrn:app:${app.urn}` }, as(cook.id))).not.toBeNull();
+    expect(await Q.resolveUrn(null, { urn: `hrn:app:${app.urn}` }, as(cook.id))).toMatchObject({ kind: 'app', id: app.id });
     expect(await Q.resolveUrn(null, { urn: `hrn:app:${app.urn}` }, as(stranger.id))).toBeNull();
     const page = await Q.apps({}, {}, as(cook.id));
     expect(page.items.map((a: any) => a.id)).toContain(app.id);
@@ -81,7 +81,17 @@ describe('#5636 the gate: a plain member reads a user-owned App, everyone else i
     expect(await Q.resolveUrn(null, { urn: `hrn:app:${orgApp.urn}` }, as(stranger.id))).toBeNull();
   });
   it('an impersonated caller never reaches a user-owned App by membership', async () => {
-    await expect(Q.app({}, { ref: app.id }, as(cook.id, { impersonation: { orgId: 'x' } } as never))).rejects.toBeDefined();
+    await expect(Q.app({}, { ref: app.id }, as(cook.id, { impersonation: { orgId: 'x' } } as never))).rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } });
+  });
+});
+
+describe('#5636 org Apps are unchanged: an org member still reads an org App with real values', () => {
+  it('a READER of the owning organization reads the org App (not through the member arm)', async () => {
+    const r = await run(`query($r: ID!) { app(ref: $r) { id name sessionTimeoutSeconds trainingMode surfaces } }`, as(orgOnlyMember.id), { r: orgApp.id });
+    expect(r.errors?.map((e) => e.message)).toBeUndefined();
+    expect((r.data as any).app).toMatchObject({ id: orgApp.id, trainingMode: false });
+    expect((r.data as any).app.sessionTimeoutSeconds).not.toBeNull();
+    expect((r.data as any).app.surfaces).not.toBeNull();
   });
 });
 
@@ -90,7 +100,10 @@ describe('#5636 the member projection', () => {
     const r = await run(`query($r: ID!) { app(ref: $r) { ${INCLUDED} } }`, as(cook.id), { r: app.id });
     expect(r.errors?.map((e) => e.message)).toBeUndefined();
     const a = (r.data as any).app;
-    expect(a).toMatchObject({ id: app.id, description: 'what it is', properties: { theme: 'dark' }, propertiesRevision: 2, viewerManages: false, selfJoin: { state: 'MEMBER' } });
+    expect(a).toMatchObject({ id: app.id, name: 'mrapp', description: 'what it is', properties: { theme: 'dark' }, propertiesRevision: 2, viewerManages: false, selfJoin: { state: 'MEMBER' } });
+    expect(Array.isArray(a.viewerAppUserMemoryClasses)).toBe(true);
+    expect(a.createdAt).toBeTruthy();
+    expect(a.urn).toContain('mrapp');
   });
   it('withholds the already-nullable fields as null (never [] / 0 / false)', async () => {
     const sel = WITHHELD_NULLABLE_TODAY.map((f) => (['agent', 'defaultChannel', 'sharedMemory'].includes(f) ? `${f} { id }` : ['members', 'appAgents', 'agents'].includes(f) ? `${f} { __typename }` : f)).join(' ');
@@ -106,7 +119,7 @@ describe('#5636 the member projection', () => {
   });
   it('keys are refused to a plain member', async () => {
     const r = await run(`query($r: ID!) { app(ref: $r) { keys { id } } }`, as(cook.id), { r: app.id });
-    expect(r.errors?.length).toBeGreaterThan(0);
+    expect(r.errors?.[0]?.extensions?.code).toBe('FORBIDDEN');
   });
   it('the owner and an owner-role member keep their real values (no regression)', async () => {
     for (const who of [owner, boss]) {
@@ -114,6 +127,7 @@ describe('#5636 the member projection', () => {
       expect(r.errors?.map((e) => e.message), String(who.id)).toBeUndefined();
       expect((r.data as any).app.sessionTimeoutSeconds).not.toBeNull();
       expect((r.data as any).app.surfaces).not.toBeNull(); // list kind
+      expect((r.data as any).app.availableMemberRoles).not.toBeNull();
       expect((r.data as any).app.trainingMode).toBe(false); // boolean kind: a real false for the owner, null for a plain member
     }
   });
@@ -166,5 +180,62 @@ describe('#5636 the list routes admit a member of any role', () => {
     const seenBy = async (id: string) => (await A.apps({ id: agentId }, {}, as(id))).map((a: { id: string }) => a.id);
     expect(await seenBy(cook.id)).toContain(app.id);
     expect(await seenBy(stranger.id)).not.toContain(app.id);
+  });
+});
+
+// Bianca F1: the projection is a denylist, so a future App field would be member-visible by default. This test walks the App type
+// itself: every field a plain member can read must be named in the pinned projection, or answer null / be refused.
+describe('#5636 exhaustive: every App field is in the pinned projection or withheld from a plain member', () => {
+  const PROJECTION = new Set([
+    'id', 'name', 'urn', 'description', 'appType', 'portalUrl', 'createdAt', 'updatedAt', 'organizationId', 'organization',
+    'properties', 'propertiesRevision', 'selfJoin', 'viewerManages', 'viewerAppUserMemoryClasses',
+    'role', // deprecated constant READER for every caller (#4464): it reveals nothing
+  ]);
+  it('lists the App type from the SDL and reads each field as a plain member', async () => {
+    const { buildSchema, isCompositeType, isNonNullType, getNamedType } = await import('graphql');
+    const App_ = (buildSchema(typeDefs) as any).getType('App');
+    const leaks: string[] = [];
+    let checked = 0;
+    for (const f of Object.values(App_.getFields()) as any[]) {
+      if (f.args.some((a: any) => isNonNullType(a.type))) continue;
+      const sel = isCompositeType(getNamedType(f.type)) ? `${f.name} { __typename }` : f.name;
+      const r = await run(`query($r: ID!) { app(ref: $r) { ${sel} } }`, as(cook.id), { r: app.id });
+      checked++;
+      const v = (r.data as any)?.app?.[f.name];
+      if (!PROJECTION.has(f.name) && r.errors === undefined && v !== null) leaks.push(f.name);
+    }
+    expect(checked).toBeGreaterThan(40);
+    expect(leaks).toEqual([]);
+  });
+  it('the column guards are the ones the App type serves (a hand-written resolver cannot silently replace one)', async () => {
+    const { MEMBER_WITHHELD_APP_COLUMNS, memberWithheldAppColumns } = await import('./resolvers.types.js');
+    for (const f of MEMBER_WITHHELD_APP_COLUMNS) expect(App[f], f).toBe(memberWithheldAppColumns[f]);
+  });
+});
+
+// Bianca F2: the shared predicates admit any-role members now. Every call site is listed here with why it is member-admissible; a
+// new caller fails this inventory until someone reads it and adds it (a site that must stay withheld needs appMemberOnlyView).
+describe('#5636 call-site inventory of requireAppRead / canReadApp / loadReadableNestedApp', () => {
+  it('matches the audited list', async () => {
+    const { execSync } = await import('node:child_process');
+    const out = execSync(
+      `grep -rnoE "(requireAppRead|canReadApp|loadReadableNestedApp)\\\\(" src --include=*.ts --exclude=*.test.ts --exclude-dir=generated | sed -E 's/:[0-9]+:/ /' | sort | uniq -c`,
+      { cwd: process.cwd(), encoding: 'utf8' },
+    );
+    const got = out.trim().split('\n').map((l) => l.trim().replace(/\s+/g, ' ')).sort();
+    expect(got).toEqual([
+      // admission points: the App record the member may read (identity + properties only; children are guarded per field)
+      '1 src/api/graphql/schema/resolvers.appProperties.ts requireAppRead(', // properties: R2, a member reads them
+      '1 src/api/graphql/schema/resolvers.helpers.ts requireAppRead(', // the definition
+      '1 src/api/graphql/schema/resolvers.helpers.ts canReadApp(', // the definition
+      '1 src/api/graphql/schema/resolvers.query.app.ts requireAppRead(', // app(ref:)
+      '1 src/api/graphql/schema/resolvers.query.node.ts canReadApp(', // resolveUrn
+      '1 src/api/graphql/schema/resolvers.query.org.ts requireAppRead(', // resolveUrn (the same gate)
+      '1 src/api/graphql/schema/resolvers.worker.ts requireAppRead(', // Worker.app: a nested App, projection applies
+      // nested App objects: each returns the App, whose own fields are then projected per field
+      '1 src/api/graphql/schema/resolvers.types.ts canReadApp(', // App.selfJoin: the member's own answer
+      '7 src/api/graphql/schema/resolvers.types.ts loadReadableNestedApp(', // the definition + AppGrant.app, App.attachedMemories (then withheld from a member), App.members and memberCount (roster guard decides first), AppMember.app, one more nested app
+      '2 src/api/graphql/schema/resolvers.types.ts requireAppRead(', // the nested loader + the run's app
+    ].sort());
   });
 });
