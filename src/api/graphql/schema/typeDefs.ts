@@ -11561,6 +11561,14 @@ export const typeDefs = `#graphql
     """Your own change request; null for every other caller. hrn:node:hadronmemory.com:specs:cor:sec:070:02"""
     secretChangeRequest(id: ID!): SecretChangeRequest
     """
+    Your own OPEN secret change requests, newest first (at most 100), so a request id lost after staging can be found and withdrawn.
+    Requester-only, under the same gate as secretChangeRequest: a person acting as themselves; every other caller (a worker, an App key, an
+    impersonated session) and every person with none get the same empty list, never an error. Open only: a withdrawn, completed, declined,
+    stale or expired request (expiry judged on the server clock, even before the sweep) is not listed. Each row is what secretChangeRequest
+    returns. Absent where signing is off. hrn:node:hadronmemory.com:specs:cor:sec:070:02
+    """
+    secretChangeRequests: [SecretChangeRequest!]!
+    """
     Fetch one secret's inspectable half (never the value). Null when the
     row does not exist OR the caller is not entitled to its owner scope —
     no existence disclosure. Entitlement: user -> that user; org -> org

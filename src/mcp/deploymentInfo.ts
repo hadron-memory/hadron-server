@@ -459,7 +459,10 @@ import { serverInfoFieldPresence } from '../lib/signing/surface.js';
 // handle, and the App's user-owner needs no app_members row for their own memory (serialized by an advisory lock on App and user).
 // `App.viewerAppUserMemoryClasses` answers the same for that owner. No access rule changes: neither the App owner nor a member reads the
 // other's memory. The viewer field's admission cost is re-measured: 22 per App (was 24). (0.65.0 is #5443, 0.66.0 is #5453 A; 0.67.0 is #5453 PR B; 0.68.0 and 0.69.0 are claimed by open PRs.)
-export const HADRON_SERVER_VERSION = '0.70.0';
+// 0.71.0 — ADDITIVE (#5611, cor:sec:070:02 Proposed "Listing one's own open requests"; companion of hadron-cli#3332): the query `secretChangeRequests` lists the caller's
+// own OPEN secret change requests (newest first, at most 100), under the requester-only gate of `secretChangeRequest`; every other caller gets an empty
+// list. Absent where signing is off. No MCP twin (cor:api:240:02). No migration. (0.67.0 is #5453 PR B; 0.70.0 is #5186; the first number this PR claimed, 0.68.0, went to another open PR's range.)
+export const HADRON_SERVER_VERSION = '0.71.0';
 
 /**
  * #1006 — the MCP surface's CAPABILITY tokens: what this build can actually do,
