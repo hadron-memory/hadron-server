@@ -22,6 +22,7 @@ let owner: { id: string }, cook: { id: string }, boss: { id: string }, stranger:
 let app: { id: string; urn: string };
 let orgApp: { id: string; urn: string };
 let orgOnlyMember: { id: string };
+let agentId: string;
 
 const user = (handle: string) => db.user.create({ data: { id: generateId(), name: handle, handle, roles: ['READER'] as never } });
 
@@ -41,6 +42,7 @@ beforeEach(async () => {
   const agent = await db.agent.create({
     data: { id: generateId(), name: 'Ag', urn: `${org.urn}:ag`, organizationId: org.id, visibility: 'PUBLIC' },
   });
+  agentId = agent.id;
   await createDbAppAgent(db, app.id, agent.id);
 });
 
@@ -119,5 +121,50 @@ describe('#5636 the member projection', () => {
     const App_ = App.properties;
     expect(await App_({ id: app.id, organizationId: null, ownerUserId: owner.id }, {}, as(stranger.id))).toBeNull();
     expect(await App_({ id: app.id, organizationId: null, ownerUserId: owner.id }, {}, as(cook.id))).toEqual({ theme: 'dark' });
+  });
+});
+
+// Jorge F1 / Rook P3-1: a withhold is only pinned when the field HAS a value for someone who may read it. This App has every
+// withheld field set; the owner reads each real value and a plain member reads null, so deleting any one guard turns a pin red.
+describe('#5636 every withheld field is populated, so each guard is pinned', () => {
+  beforeEach(async () => {
+    const team = await db.memory.create({ data: {
+      id: generateId(), name: 'Team', urn: `mrteam-${generateId().slice(-6)}:team`, class: 'app', appId: app.id, ownerUserId: owner.id, sharedMemoryOfAgentId: agentId,
+    } as never });
+    const root = await db.node.create({ data: { memoryId: team.id, loc: 'chats:team', name: 'team', nodeType: 'chat' } });
+    const channel = await db.channel.create({ data: { memoryId: team.id, loc: 'chats:team', name: 'team', chatRootNodeId: root.id } });
+    const chat = await db.aiServiceConfig.create({ data: { id: generateId(), name: 'chat', appId: app.id, provider: 'anthropic', model: 'claude-y', apiKeyEncrypted: 'ciphertext-not-a-real-key' } });
+    await db.app.update({ where: { id: app.id }, data: {
+      defaultChannelId: channel.id, chatbotAiConfigId: chat.id, policy: { rules: [] }, expiresAt: new Date(Date.now() + 86_400_000), teamPausedAt: new Date(),
+    } });
+    const linked = await db.memory.create({ data: {
+      id: generateId(), name: 'Linked', urn: `mrlinked-${generateId().slice(-6)}:linked`, class: 'knowledge', visibility: 'PUBLIC', ownerUserId: owner.id,
+    } as never });
+    await db.appMemoryLink.create({ data: { appId: app.id, memoryId: linked.id, attachedBy: owner.id } });
+  });
+
+  const SEL = 'policy expiresAt teamPausedAt chatbotAiConfigId defaultChannel { id } sharedMemory { id } attachedMemories { active }';
+  const FIELDS = ['policy', 'expiresAt', 'teamPausedAt', 'chatbotAiConfigId', 'defaultChannel', 'sharedMemory', 'attachedMemories'];
+
+  it('the owner reads a real value for each, so the pins below can fail', async () => {
+    const r = await run(`query($r: ID!) { app(ref: $r) { ${SEL} } }`, as(owner.id), { r: app.id });
+    expect(r.errors?.map((e) => e.message)).toBeUndefined();
+    for (const f of FIELDS) expect((r.data as any).app[f], f).not.toBeNull();
+    expect((r.data as any).app.attachedMemories).toHaveLength(1);
+  });
+
+  it('a plain member reads null for each of them', async () => {
+    const r = await run(`query($r: ID!) { app(ref: $r) { ${SEL} } }`, as(cook.id), { r: app.id });
+    expect(r.errors?.map((e) => e.message)).toBeUndefined();
+    for (const f of FIELDS) expect((r.data as any).app[f], f).toBeNull();
+  });
+});
+
+describe('#5636 the list routes admit a member of any role', () => {
+  it('Agent.apps lists the App for a plain member, not for a stranger (filterReadableAppRows takes any role)', async () => {
+    const A = (resolvers as any).Agent;
+    const seenBy = async (id: string) => (await A.apps({ id: agentId }, {}, as(id))).map((a: { id: string }) => a.id);
+    expect(await seenBy(cook.id)).toContain(app.id);
+    expect(await seenBy(stranger.id)).not.toContain(app.id);
   });
 });
