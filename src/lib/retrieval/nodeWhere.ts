@@ -33,6 +33,21 @@
 /** The JSONB column a leaf reads. Safelisted — never interpolated from caller text. */
 export type PredicateColumn = 'properties' | 'data';
 
+/**
+ * #5198: whether a `where` tree (any leaf, under and/or/not) or a property sort reads the `data` column. `data` is ciphertext at
+ * rest on an encrypted memory, so such a read can match or order nothing there. The tree has been validated by then; a malformed
+ * node is read as not naming `data`.
+ */
+export function usesDataColumn(where: NodeWhere | null | undefined, sort: { field?: PredicateColumn } | null | undefined): boolean {
+  if (sort?.field === 'data') return true;
+  const walk = (n: NodeWhere | null | undefined): boolean => {
+    if (n == null || typeof n !== 'object') return false;
+    if (n.field === 'data') return true;
+    return !!(n.and?.some(walk) || n.or?.some(walk) || walk(n.not));
+  };
+  return walk(where);
+}
+
 /** How a leaf's extracted value is typed before comparison. */
 export type PredicateCast = 'text' | 'number' | 'datetime' | 'boolean';
 
