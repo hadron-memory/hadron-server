@@ -23,8 +23,8 @@ describe('#5094 FR_026_DISCLOSURE says that no passage text is stored for an enc
     expect(FR_026_DISCLOSURE).toEqual([
       '(a) Stored vectors are plaintext — they are NOT encrypted at rest the way the content column is.',
       '(b) The passage text of an encrypted memory is not stored: when the index includes content passages (embeddingSource contentChunks or both), node_embeddings keeps each chunk\'s vector and its character offsets and no copy of the text. Embedding inversion can additionally reconstruct source text, partially, from a vector alone.',
-      '(c) Anyone with database access is therefore a potential viewer of that text (the full text of every indexed chunk, and whatever inversion recovers from the vectors), even though the content column itself is encrypted.',
-      '(d) The opt-in is revocable; revoking stops further indexing AND removes the memory\'s already-stored vectors and their chunk text.',
+      '(c) Anyone with database access is therefore a potential viewer of the stored vectors and of whatever inversion recovers from them, even though the content column itself is encrypted.',
+      '(d) The opt-in is revocable; revoking stops further indexing AND removes the memory\'s already-stored vectors.',
     ]);
     expect(FR_026_DISCLOSURE).toHaveLength(4);
   });
@@ -38,15 +38,17 @@ describe('#5094 FR_026_DISCLOSURE says that no passage text is stored for an enc
     expect(b).not.toMatch(/verbatim text of each indexed chunk/);
   });
 
-  it('(c) no longer calls what a dump shows "partial content"', () => {
+  it('(c) names the vectors and inversion exposure without claiming stored passage text', () => {
     expect(c).not.toMatch(/partial content/);
-    expect(c).toMatch(/full text of every indexed chunk/);
+    expect(c).toMatch(/stored vectors and of whatever inversion recovers from them/);
+    expect(c).not.toMatch(/full text of every indexed chunk/);
     expect(c).toMatch(/even though the content column itself is encrypted/);
   });
 
-  it('(a) is unchanged and (d) says the revoke removes the chunk text too', () => {
+  it('(a) is unchanged and (d) says revocation removes the vectors', () => {
     expect(a).toMatch(/NOT encrypted at rest/);
-    expect(d).toMatch(/AND removes the memory's already-stored vectors and their chunk text/);
+    expect(d).toMatch(/AND removes the memory's already-stored vectors\./);
+    expect(d).not.toMatch(/chunk text/);
   });
 
   it('the refusal message quotes every point, and the error carries the same four on `disclosure`', () => {
@@ -66,6 +68,8 @@ describe('#5094 FR_026_DISCLOSURE says that no passage text is stored for an enc
     const um = sdl.indexOf('Spec 033 FR-026: enabling');
     expect(um).toBeGreaterThan(0);
     expect(sdl.slice(um, um + 900)).toMatch(/passage\s+text is not stored for an encrypted memory/);
-    expect(sdl.slice(um, um + 900)).not.toMatch(/verbatim (chunk )?text/);
+    expect(sdl.slice(um, um + 1400)).not.toMatch(/verbatim (chunk )?text/);
+    expect(sdl.slice(um, um + 1400)).toContain(c);
+    expect(sdl.slice(um, um + 1400)).toContain(d);
   });
 });
