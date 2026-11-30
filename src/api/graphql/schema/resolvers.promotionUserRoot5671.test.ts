@@ -11,7 +11,6 @@ import { resolvers, type Context } from './resolvers.js';
 import { withTestOperationKey } from '../../../test/operationKey.js';
 import { resolveMemoryRef } from '../../../lib/entityRef/memoryRef.js';
 import { generateId } from '../../../lib/id.js';
-import { ensureUserPrincipal } from '../../../lib/principal/mintPrincipal.js';
 import { propagateOrgUrnRename } from '../../../lib/org/propagateOrgUrnRename.js';
 
 vi.mock('../../../integrations/github/writeNodeToGit.js', () => ({
@@ -38,9 +37,19 @@ beforeEach(async () => {
   memoryId = memory.id;
 });
 
-/** An end user this App already knows, with the stored handle as given (a legacy row holds no pool principal). */
-async function appUser(handle: string, externalId = 'end-user') {
-  return db.user.create({ data: { id: generateId(), externalAppId: appId, externalId, identityProvider: 'APP', handle } });
+/** A legacy end-user row: the stored handle as given, and no pool principal. */
+async function legacyAppUser(handle: string) {
+  return db.user.create({ data: { id: generateId(), externalAppId: appId, externalId: 'end-user', identityProvider: 'APP', handle } });
+}
+
+/**
+ * An end user this App already knows who holds their handle in the principal pool. The row is written directly, so a
+ * stored handle today's mint would refuse can be given one too.
+ */
+async function appUser(handle: string) {
+  const user = await legacyAppUser(handle);
+  const principal = await db.principal.create({ data: { name: handle.toLowerCase(), kind: 'user', status: 'active' } });
+  return db.user.update({ where: { id: user.id }, data: { principalId: principal.id } });
 }
 
 function link(externalUserId = 'end-user') {
@@ -61,8 +70,7 @@ describe('#5671 encrypted promotion roots the URN under the promoting user', () 
   }, 60_000);
 
   it('an existing end user: the stored handle is the root, lower-cased', async () => {
-    const user = await appUser('Mira5671');
-    await db.$transaction((tx) => ensureUserPrincipal(tx, user));
+    await appUser('Mira5671');
     await promote();
     expect((await stored()).urn).toMatch(flatUnder('mira5671'));
   }, 60_000);
@@ -135,7 +143,14 @@ describe('#5671 encrypted promotion roots the URN under the promoting user', () 
   it('a handle the pool holds for another principal is never used as the root', async () => {
     // A legacy user row without a principal whose handle names someone else's root.
     await db.principal.create({ data: { name: 'other5671.test', kind: 'org', status: 'active' } });
-    await appUser('other5671.test');
+    await legacyAppUser('other5671.test');
+    await promote();
+    expect((await stored()).urn).toMatch(flatUnder(ORG));
+  }, 60_000);
+
+  it('a handle the user does not hold in the pool is not used, even when nobody else holds it', async () => {
+    // Unreserved, the name could be claimed by another owner after this user renamed.
+    await legacyAppUser('unheld5671');
     await promote();
     expect((await stored()).urn).toMatch(flatUnder(ORG));
   }, 60_000);
@@ -179,6 +194,7 @@ describe('#5671 the root is read under the user row lock', () => {
   it('a handle renamed before the lock: the URN carries the new handle', async () => {
     const user = await appUser('before5671');
     const barrier = beforeUserLock(async () => {
+      await db.principal.update({ where: { id: user.principalId! }, data: { name: 'after5671' } });
       await db.user.update({ where: { id: user.id }, data: { handle: 'after5671' } });
     });
     try { await promote(); } finally { barrier.restore(); }
