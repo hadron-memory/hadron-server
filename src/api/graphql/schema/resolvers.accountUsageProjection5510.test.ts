@@ -25,11 +25,14 @@ let member: { id: string };
 
 beforeAll(() => undefined);
 /**
- * The fixture: an organization, its member, a team App and its shared memory. Its unique values (the organization's urn, the
- * member's githubId and username) come from one draw `n`.
+ * #5675 item 2: every unique value of the fixture (the organization's urn, the member's githubId and username) comes from this
+ * one per-run counter, never from Math.random, so no two fixtures in a run can share a githubId (P2002, as in #3216 and #5364).
+ * Each run has its own database clone, so a counter per run is enough.
  */
+let fixtureSeq = 5_510_000;
+/** The fixture: an organization, its member, a team App and its shared memory. */
 async function buildAccountFixture() {
-  const n = Math.floor(Math.random() * 1_000_000_000);
+  const n = ++fixtureSeq;
   const org = await db.organization.create({ data: { id: generateId(), name: 'AU', urn: `au5510-${n}.example` } });
   const member = await db.user.create({ data: { id: generateId(), githubId: 700_000 + n, githubUsername: `au5510-${n}`, roles: ['READER'] } });
   const agentId = (await db.agent.create({ data: { id: generateId(), organizationId: org.id, name: 'Team', urn: `${org.urn}:team`, visibility: 'ORGANIZATION' } })).id;
