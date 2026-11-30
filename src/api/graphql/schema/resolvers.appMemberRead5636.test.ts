@@ -75,6 +75,8 @@ describe('#5636 the gate: a plain member reads a user-owned App, everyone else i
   });
   it('an org-external member of an ORG App is still refused (org Apps unchanged)', async () => {
     await expect(Q.app({}, { ref: orgApp.id }, as(stranger.id))).rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } });
+    // canReadApp (resolveUrn, nested reads) is the same predicate: the member arm is for USER-owned Apps only.
+    expect(await Q.resolveUrn(null, { urn: `hrn:app:${orgApp.urn}` }, as(stranger.id))).toBeNull();
   });
   it('an impersonated caller never reaches a user-owned App by membership', async () => {
     await expect(Q.app({}, { ref: app.id }, as(cook.id, { impersonation: { orgId: 'x' } } as never))).rejects.toBeDefined();
@@ -109,7 +111,8 @@ describe('#5636 the member projection', () => {
       const r = await run(`query($r: ID!) { app(ref: $r) { sessionTimeoutSeconds trainingMode surfaces availableMemberRoles } }`, as(who.id), { r: app.id });
       expect(r.errors?.map((e) => e.message), String(who.id)).toBeUndefined();
       expect((r.data as any).app.sessionTimeoutSeconds).not.toBeNull();
-      expect((r.data as any).app.surfaces).not.toBeNull();
+      expect((r.data as any).app.surfaces).not.toBeNull(); // list kind
+      expect((r.data as any).app.trainingMode).toBe(false); // boolean kind: a real false for the owner, null for a plain member
     }
   });
   it('a stranger reads properties as null whichever route reaches the App', async () => {
