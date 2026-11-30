@@ -21,10 +21,13 @@
  * Exit codes: 0 ok, 1 refused (another purge holds the lock), 2 usage, 3 any other failure (connect, statement).
  */
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Prisma, type PrismaClient } from '../generated/prisma/index.js';
 import { withSweepLock } from '../lib/sweepLock.js';
+import { NODE_TYPES } from '../lib/nodeTypes.js';
 import { embeddingEligibleSql, RAW_CHAT_TURN_LOC_PATTERN } from '../services/embedding/rawChat.js';
 
 export const DEFAULT_STATEMENT_TIMEOUT_MS = 60_000;
@@ -91,14 +94,24 @@ export function parsePurgeArgs(argv: readonly string[]): PurgeArgs {
 // ── What this build is ──────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 const here = dirname(fileURLToPath(import.meta.url));
-/** The commit the tool runs from and the git blob id of the predicate file it runs (S3 stops if the blob changed since the measure). */
+/**
+ * The commit the tool runs from and the git blob id of the predicate file it runs (S3 stops if the blob changed since the measure).
+ * The blob id is computed from the file's own bytes (git's `blob <length>\0<bytes>` SHA-1), so it exists wherever the file does:
+ * it is never "unknown", and two runs can never "match" on a missing value. The commit needs git and may read "unknown".
+ */
 export function toolIdentity(): { toolCommit: string; rawChatBlob: string } {
-  const git = (args: string[]) => execFileSync('git', args, { cwd: here, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
-  const safe = (args: string[]) => { try { return git(args) || 'unknown'; } catch { return 'unknown'; } };
-  return {
-    toolCommit: safe(['rev-parse', 'HEAD']),
-    rawChatBlob: safe(['hash-object', resolve(here, '../services/embedding/rawChat.ts')]),
-  };
+  let toolCommit = 'unknown';
+  try {
+    toolCommit = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: here, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim() || 'unknown';
+  } catch { /* no git here: the commit is simply not known */ }
+  const bytes = readFileSync(resolve(here, '../services/embedding/rawChat.ts'));
+  const rawChatBlob = createHash('sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex');
+  return { toolCommit, rawChatBlob };
+}
+
+/** What the operator's terminal says after a batch: a dry run commits nothing, so it never says so. */
+export function resumeNotice(apply: boolean, cursor: string): string {
+  return apply ? `batch committed: resume with --after ${cursor}` : `batch walked (dry run, nothing written): continue with --after ${cursor}`;
 }
 
 // ── census ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -117,6 +130,14 @@ export interface RawChatCensus {
   rawChatBlob: string;
 }
 
+/**
+ * `node_type` is a free string (any App may write its own), so a type outside the platform's vocabulary can carry user-authored
+ * text and is never printed: the census names the platform types below (the vocabulary minus the three the predicate treats
+ * as raw or as a summary) and folds every other type into one `other` bucket. A non-zero count anywhere still stops S3.
+ */
+export const OTHER_TYPES_BUCKET = 'other';
+const NAMED_OTHER_TYPES = NODE_TYPES.filter((t) => t !== 'chat-message' && t !== 'record' && t !== 'abstract');
+
 const num = (v: bigint | number | null | undefined): number => Number(v ?? 0);
 
 /**
@@ -129,6 +150,8 @@ export async function censusRawChatVectors(db: PrismaClient, opts: { timeoutMs?:
   const kept = embeddingEligibleSql('n');
   const hasVector = Prisma.sql`EXISTS (SELECT 1 FROM node_embeddings e WHERE e.node_id = n.id)`;
   const body = await db.$transaction(async (tx) => {
+    // Deliberate redundancy: every statement below is a SELECT, so the transaction cannot write anyway. READ ONLY plus the check
+    // that follows make that a property the database enforces and this tool verifies, not one a later edit could quietly lose.
     await tx.$executeRawUnsafe('SET TRANSACTION READ ONLY');
     await tx.$executeRawUnsafe(`SET LOCAL statement_timeout = ${Math.floor(timeoutMs)}`);
     const [{ transaction_read_only }] = await tx.$queryRawUnsafe<Array<{ transaction_read_only: string }>>('SHOW transaction_read_only');
@@ -152,9 +175,10 @@ export async function censusRawChatVectors(db: PrismaClient, opts: { timeoutMs?:
     const [preserved] = await tx.$queryRaw<Array<{ c: bigint }>>(Prisma.sql`
       SELECT count(*) AS c FROM nodes n WHERE ${kept} AND n.loc ~ ':messages(:|$)' AND ${hasVector}`);
     const others = await tx.$queryRaw<Array<{ t: string; c: bigint }>>(Prisma.sql`
-      SELECT n.node_type AS t, count(*) AS c FROM nodes n
+      SELECT CASE WHEN n.node_type = ANY(${NAMED_OTHER_TYPES as unknown as string[]}::text[]) THEN n.node_type ELSE ${OTHER_TYPES_BUCKET} END AS t, count(*) AS c
+      FROM nodes n
       WHERE n.loc ~ ${RAW_CHAT_TURN_LOC_PATTERN} AND n.node_type NOT IN ('chat-message', 'record', 'abstract') AND ${hasVector}
-      GROUP BY n.node_type`);
+      GROUP BY 1`);
     return { byClass, memories, kinds, withText, stamped, preserved, others };
   }, { timeout: timeoutMs + 5_000 });
 
@@ -300,7 +324,7 @@ if (process.argv[1] && process.argv[1].endsWith('purgeRawChatVectors.ts')) {
         ...args!,
         onBatch: (cursor, locked, rows, n) => {
           console.log(`batch ${n}: locked ${locked}, vectorRows ${args!.apply ? 'deleted' : 'to delete'} ${rows}`);
-          console.error(`batch committed: resume with --after ${cursor}`);
+          console.error(resumeNotice(args!.apply === true, cursor));
         },
       });
       const { cursor, ...totals } = report; // the cursor is a node id: terminal only, never in the printed totals
