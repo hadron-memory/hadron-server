@@ -65,7 +65,7 @@ export interface MintMemoryUrnV2Args {
 /**
  * Mint a collision-free, single-atom grammar-v2 memory URN (`<root>:<slug>`,
  * bare — no `hrn:` prefix, matching the stored `Memory.urn` form). Reuses
- * {@link mintLocalSlug}; the probe consults BOTH `urn` and `legacyUrn` so a
+ * {@link mintLocalSlug}; the (batched, #5659) probe consults BOTH `urn` and `legacyUrn` so a
  * minted URN never shadows another row's stored legacy identity (resolution
  * checks `urn` before the `legacyUrn` fallback).
  */
@@ -79,14 +79,19 @@ export async function mintMemoryUrnV2(
     authorRoot: args.authorRoot,
     // #5203 S3: a reserved word is never stored, so a reserved candidate counts as taken and the mint aliases past
     // it like any other collision (hrn:node:hadronmemory.com:specs:cor:urn:010:01).
-    isTaken: async (composedUrn) =>
-      isReservedSlug(composedUrn.slice(args.root.length + 1)) ||
-      (await db.memory.count({
-        where: { OR: [{ urn: composedUrn }, { legacyUrn: composedUrn }] },
-      })) > 0 ||
+    // #5659: one query per batch of candidates (the mint asks about up to DERIVED_SLUG_PROBE_BATCH at a time), over
+    // `urn` and `legacyUrn` of any row, live or soft-deleted, as the per-candidate count did.
+    takenAmong: async (composedUrns) => {
+      const reserved = composedUrns.filter((urn) => isReservedSlug(urn.slice(args.root.length + 1)));
+      const rows = await db.memory.findMany({
+        where: { OR: [{ urn: { in: composedUrns } }, { legacyUrn: { in: composedUrns } }] },
+        select: { urn: true, legacyUrn: true },
+      });
       // #5609 (hrn:node:hadronmemory.com:specs:cor:urn:030:01 rule 2, D-2026-11-30-R9): an address a MEMORY alias still
       // forwards is taken too, so a minted URN never takes over a renamed memory's old link.
-      (await aliasedAmong(db, 'MEMORY', [composedUrn])).length > 0,
+      const aliased = await aliasedAmong(db, 'MEMORY', composedUrns);
+      return [...reserved, ...rows.flatMap((row) => (row.legacyUrn ? [row.urn, row.legacyUrn] : [row.urn])), ...aliased];
+    },
   });
   return minted.urn; // bare `<root>:<slug>`, single colon.
 }
