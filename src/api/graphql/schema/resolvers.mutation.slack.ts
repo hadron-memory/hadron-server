@@ -9,7 +9,7 @@ import { GraphQLError } from 'graphql';
 import { resolveAppRef } from '../../../lib/entityRef/appRef.js';
 import { resolveOrgRef } from '../../../lib/entityRef/orgRef.js';
 import { createSlackToolConnection, deleteSlackToolConnection } from '../../../lib/slackClient.js';
-import { dispatchChatToolTeardown, recordChatToolTeardown } from '../../../lib/chatToolTeardown.js';
+import { dispatchChatToolTeardown, recordChatToolTeardown, rejudgeAuthorityAfterToolCall } from '../../../lib/chatToolTeardown.js';
 import type { Context } from './resolvers.helpers.js';
 import { isOrgMemberOrAdmin, requireOrgRole } from './resolvers.helpers.js';
 
@@ -37,6 +37,12 @@ export const slackMutations = {
     // The tool validates both tokens live and derives the workspace + BOTH
     // bot ids; the tokens go no further than this call.
     const identity = await createSlackToolConnection('slack', { botToken, appToken, appId: defaultAppId }); // appId: the App the connection serves; it is part of the registrationKey
+
+    // #5610: that call was a WAIT — authority is judged again at the write, on the live database state (the same
+    // requireOrgRole, so an admin whose membership or org ended during the call gets the same refusal a non-admin gets
+    // upfront). A refusal tears the fresh registration down through the guaranteed path (an intent, then the at-once
+    // delete) — kept OUTSIDE the try below, whose write-failure teardown is a bare delete on purpose.
+    await rejudgeAuthorityAfterToolCall(ctx, organizationId, { kind: 'slack', provider: identity.provider, toolConnectionId: identity.id });
 
     // EVERY failure past this point tears the tool row down — otherwise the
     // tool would hold encrypted tokens + a socket with no core row and no

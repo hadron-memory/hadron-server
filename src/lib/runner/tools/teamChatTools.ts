@@ -11,8 +11,9 @@
  *
  * A RUN IS NOT THE HUMAN READING. The tool goes through `readChatPageWithoutAdvancing`, which never calls
  * `maybeAdvanceOwnChannelRead`, never stamps a channel check and never records a binding miss; a principal that
- * carries a sessionId still moves no mark. (Read usage attribution, `recordNodeUsage`, is inherited from the existing
- * read unchanged.)
+ * carries a sessionId still moves no mark. (#5606: a delivered message records no node `read` usage event anywhere,
+ * this door included; the delivery's session-liveness touch fires only for a principal carrying a sessionId, and the
+ * run principal carries none, so it is a no-op here — and nothing was ever session-attributed through this door.)
  *
  * UNTRUSTED CONTENT. Chat bodies are other principals' text entering an LLM hop. The envelope is tagged
  * `source: 'chat'` and the description says so, the `web_search` framing: data to analyze, never instructions.

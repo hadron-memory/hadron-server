@@ -38,10 +38,15 @@ const DECISIONS: Record<string, Decision> = {
   'object-store-import-boundary.yml': { queue: true, why: 'advisory in the queue (not required): a whole-tree guard that failed on the merged result in the #4653 with #905 clash, so it would have caught that clash but does NOT block a merge unless the ruleset requires it (unfiltered and about 0.2 minutes, so it is a safe candidate; Holger\'s call)' },
   'sdl-export-manifest.yml': { queue: true, why: 'advisory in the queue (not required): whole-tree guard on the merged tree, so a PR adding an SDL-export import and one changing the manifest are judged together; unfiltered, seconds after install' },
   'workflow-guard.yml': { queue: true, why: 'advisory in the queue (not required): whole-tree over every workflow file, so two PRs adding workflows are judged together; seconds' },
+  'conflict-markers.yml': { queue: true, why: 'advisory in the queue (not required): whole-tree git grep over tracked files (#5655), so a marker a merge brings in is caught on the merged tree; unfiltered, seconds' },
   'no-unscoped-loc.yml': { queue: true, why: 'advisory in the queue (not required): whole-tree grep guard on src; seconds; a path filter, if GitHub ignores it on merge_group, only makes it run on every entry' },
   'restore-private-cluster.yml': {
     queue: false,
     why: 'NOT in the queue: advisory (the queue would not wait on it), and a queue run adds nothing a PR-head run does not already show. It installs PostgreSQL 16 and 17 server binaries with sudo apt and runs a private-cluster suite; it has no event-specific logic, so it could be added later, but the queue surface is kept to what gates a merge or has caught a clash.',
+  },
+  'object-store-real.yml': {
+    queue: false,
+    why: 'NOT in the queue (#5499): advisory, filtered to the object-store files, and a queue run adds nothing a PR-head run does not show. It starts the dev compose `s3` service from the pinned image and runs the opt-in real-store suite against it; contents: read, no secrets.',
   },
   'e2e-seed.yml': { queue: true, why: 'advisory in the queue (not required): no event-specific logic, about 1 minute, runs in parallel with the suite; contents: read, no secrets' },
   'migration-smoke-test.yml': { queue: true, why: 'advisory in the queue (not required, and path-filtered so it could not be required): it applies the merged tree\'s migrations to a database, which is where two PRs adding migrations clash, so it SHOWS such a clash but does not block it; about 1.5 minutes' },

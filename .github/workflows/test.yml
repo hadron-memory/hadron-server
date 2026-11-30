@@ -29,7 +29,7 @@ concurrency:
 
 jobs:
   # These regressions use node:test and are deliberately excluded from Vitest.
-  # Their fixtures stub stack commands; no Docker, database or install is needed.
+  # Their fixtures stub stack commands (and, for scripts/objectstore, `curl`); no Docker, database or install is needed.
   node-regressions:
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -39,12 +39,12 @@ jobs:
         with:
           node-version: '22'
       - name: Run disposable-stack Node regressions
-        run: node --test scripts/e2e/*.test.mjs
+        run: node --test scripts/e2e/*.test.mjs scripts/objectstore/*.test.mjs
 
   test-shard:
     # #4487: the shards run on PG17 (prod's major version) so version-dependent behavior (#4476's PG17+
     # `transaction_timeout` guard) runs at the merge gate. ONE extra lane keeps PG16 (the supported floor) green:
-    # shard 1 of 4 on the pg16 image, where the GUC is absent and the guard's no-GUC branch runs. The job name keeps
+    # shard 1 (of 4, or 12 on a private repository, #5581) on the pg16 image, where the GUC is absent and the guard's no-GUC branch runs. The job name keeps
     # the old `test-shard (N)` spelling for the PG17 lanes.
     name: test-shard (${{ matrix.shard }}${{ matrix.pg == 16 && ', pg16' || '' }})
     runs-on: ubuntu-latest
@@ -61,14 +61,18 @@ jobs:
       # results so a failure isn't masked by a sibling shard's early exit.
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        # #5581: the private mirror's hosted runners take 35-53 min a shard at 4 shards (the 40 min watchdog kills them),
+        # so a PRIVATE repository splits the suite 12 ways and the public repository stays at 4. (A private run at 8 ways left three shards at 32-33 min; at 12 the longest was 24:51.) Keep this list and
+        # SHARD_TOTAL below in step: the two arms are the same count.
+        shard: ${{ fromJSON(github.event.repository.private && '[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]' || '[1, 2, 3, 4]') }}
         pg: [17]
         include:
           - shard: 1
             pg: 16
     env:
       # The shard TOTAL is fixed: the extra pg16 lane makes strategy.job-total 5, which would re-split the files.
-      SHARD_TOTAL: '4'
+      # #5581: 12 on a private repository, 4 on the public one (the matrix above lists the same number of shards).
+      SHARD_TOTAL: ${{ github.event.repository.private && '12' || '4' }}
       # #4487 (LOCAL P2): the PG17 lanes EXPECT the transaction_timeout GUC, so a PG17-only pin that would skip there
       # (an engine without the GUC) fails resolvers.teamReadStatementTimeout4476.test.ts's top-level check instead.
       TEST_EXPECT_TX_TIMEOUT: ${{ matrix.pg == 17 && '1' || '' }}
@@ -93,6 +97,12 @@ jobs:
           --health-timeout 5s
           --health-retries 10
     steps:
+      # #5581 (blind review P2-1): the matrix list and SHARD_TOTAL are two expressions and must be the same number. The matrix has
+      # SHARD_TOTAL PG17 jobs plus the one pg16 job, so strategy.job-total is SHARD_TOTAL + 1; any other count fails every shard here,
+      # before the suite runs, instead of silently skipping or duplicating a slice of the files.
+      - name: The shard list and SHARD_TOTAL agree
+        run: test "${{ strategy.job-total }}" -eq "$((SHARD_TOTAL + 1))"
+
       - uses: actions/checkout@v4
 
       # No `version:` — pnpm/action-setup@v4 reads `packageManager` from
@@ -158,8 +168,8 @@ jobs:
         #   nowhere, so nothing holds the log open after the suite exits.
         # - a 45 min step timeout (healthy shards take 15-26 min) makes a hang fail as this named step, log kept,
         #   inside the job's 60.
-        # - the fork count pinned at 3, vitest's default on these 4-vCPU runners (CPUs - 1), so a changed runner size
-        #   can't silently change it. A trial of 2 (Hugo's rule: pin 3 if any shard's median grew more than 30%) grew
+        # - the fork count pinned at 3 on a PUBLIC run, vitest's default on these 4-vCPU runners (CPUs - 1), so a
+        #   changed runner size can't silently change it (a private run uses 2, #5591, below). A trial of 2 (Hugo's rule: pin 3 if any shard's median grew more than 30%) grew
         #   shard 4's median by 39%, while healthy shards peaked at 3.7 GB used of 16 GB at 2 forks.
         # #4646: the 45 min step timeout never fired on the lost runners (they were gone 48-53 min in), and GitHub
         # keeps no log for a lost job. So a watchdog (scripts/ci/vitest-watchdog.sh) ends the run itself at
@@ -175,7 +185,18 @@ jobs:
         # it, and the probe is bounded to 130 s at most (TERM at 120 s, KILL 10 s later) so it cannot hold the watchdog back (#4647 BLIND P2).
         timeout-minutes: 45
         env:
-          HADRON_TEST_MAX_WORKERS: '3'
+          # #5591 (Marco's ruling, chat #159811): 3 is sized for the public 4-vCPU runners. The private mirror's runners report
+          # nproc=2, and with lever 1 alone five tests that own their limits (or hit a product timeout) still ran out of
+          # time there (#5594 comment 7262571414), so a PRIVATE run uses 2 forks: one per vCPU. 1 was not chosen: it
+          # nearly serialises a shard, and the slowest private shard already takes about 23 min at 3, against the 40 min
+          # watchdog. A public run keeps 3. Pinned by privateTestTimeouts5591.test.mjs.
+          HADRON_TEST_MAX_WORKERS: ${{ github.event.repository.private && '2' || '3' }}
+          # #5591 (lever 1): on the PRIVATE mirror only, vitest's default per-test and per-hook timeouts (5 s and 10 s)
+          # are raised to 30 s and 60 s. Its hosted runners have 2 vCPUs (nproc=2) where the public ones have 4, so three
+          # forks plus the service cluster starve tests that pass alone (#5581 comment 7261434863). A public run gets
+          # the empty string, so its command line is unchanged. Only the DEFAULTS move: a test or hook that states its
+          # own timeout keeps it, and no product timeout or env default changes. Pinned by privateTestTimeouts5591.test.mjs.
+          VITEST_TIMEOUT_ARGS: ${{ github.event.repository.private && '--testTimeout=30000 --hookTimeout=60000' || '' }}
           WATCHDOG_MINUTES: '40'
           WATCHDOG_STEP_TIMEOUT_MINUTES: '45'
         run: |
@@ -193,7 +214,8 @@ jobs:
           sampler=$!
           trap 'kill "$sampler" 2>/dev/null || true' EXIT
           timeout -k 10 120 psql "$DATABASE_URL" -Atc "SELECT 'cluster: ' || version()"
-          scripts/ci/vitest-watchdog.sh -- pnpm test --shard=${{ matrix.shard }}/${{ env.SHARD_TOTAL }}
+          # Unquoted on purpose: empty on a public run (no argument at all), two arguments on the private mirror.
+          scripts/ci/vitest-watchdog.sh -- pnpm test --shard=${{ matrix.shard }}/${{ env.SHARD_TOTAL }} $VITEST_TIMEOUT_ARGS
 
       # #4487: the pg16 floor lane also runs the file holding #4476's version-dependent pins, whichever shard owns it:
       # here the PG17-only pins skip and the no-GUC guard path is the live executor (the PG17 lanes run the rest).
