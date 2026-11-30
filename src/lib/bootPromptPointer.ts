@@ -238,7 +238,7 @@ export async function validateBootPromptPointer(
     ({ id } = await resolveNodeRef(tx as PrismaClient, nodeRef));
   } catch (e) {
     if (e instanceof UrnNotQualifiedError || e instanceof UrnParseError) {
-      throw new GraphQLError(`nodeRef "${nodeRef}" is not a node id or a fully-qualified node URN.`, {
+      throw new GraphQLError('nodeRef is not a node id or a fully-qualified node URN.', {
         extensions: { code: 'BAD_USER_INPUT' },
       });
     }
