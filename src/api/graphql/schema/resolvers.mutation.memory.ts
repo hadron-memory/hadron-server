@@ -270,14 +270,15 @@ async function resolveGranteeId(
       const { id } = await resolveUserRefOrEmail(ctx.db, ref);
       return id;
     } catch (e) {
+      // #5627 (cor:api:140:01): both refusals name the argument and never quote the value the caller typed in it.
       if (e instanceof UserNotFoundError) {
-        throw new GraphQLError(`No user matches granteeRef "${ref}".`, {
+        throw new GraphQLError('No user matches granteeRef.', {
           extensions: { code: 'NOT_FOUND' },
         });
       }
       if (e instanceof AmbiguousUserRefError) {
         throw new GraphQLError(
-          `granteeRef "${ref}" matches more than one account (differing only by email case). Use the exact-case email, the handle, or the id.`,
+          'granteeRef matches more than one account (differing only by email case). Use the exact-case email, the handle, or the id.',
           { extensions: { code: 'BAD_USER_INPUT' } },
         );
       }
