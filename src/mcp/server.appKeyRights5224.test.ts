@@ -285,6 +285,9 @@ const READ_DOORS: Door[] = [
   // #5404: `automationReadGrants` left this table: the door is retired and refuses DOOR_RETIRED for the owner too, so it has no
   // owner reach to compare against (the key's refusal is pinned with the other retired doors in WIDEN_DOORS).
   g('questionLogs', 'query($r: ID) { questionLogs(memoryRef: $r) { id name } }', (t) => ({ r: t.id })),
+  // #5598: `memories` conceals a memory the caller cannot open.
+  g('skillPlan(memories)', 'query($r: String!) { skillPlan(input: { intent: LINT, memories: [$r] }) { scanned } }', (t) => ({ r: t.id }),
+    { reach: (out) => out.includes('"skillPlan":{"scanned"') }),
   // lists
   g('memories', '{ memories(limit: 200) { total items { id name } } }', () => ({}), false),
   g('appNodes', 'query($a: ID!) { appNodes(appRef: $a, limit: 200) { id name content } }', (_t, w) => ({ a: w.appId }), false),
