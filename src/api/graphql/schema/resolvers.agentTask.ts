@@ -853,8 +853,10 @@ async function resolveParty(
   if ((worker === null) === (user === null)) {
     throw badInput('Name exactly one of worker or user.');
   }
-  const invalid = (ref: string) =>
-    taskError(invalidCode, `${ref} is not a ${invalidCode === 'TASK_OWNER_INVALID' ? 'possible owner' : 'possible assignee'} in this App: it must be a worker of the App that is not retired, or a person who participates in it.`, { ref });
+  // #5680, cor:api:140:01: a refusal for a reference never quotes or relays the value the caller sent, in its message
+  // or its extensions. One fixed text per code; the refusal is the same whether the ref names nobody or somebody elsewhere.
+  const invalid = (_ref: string) =>
+    taskError(invalidCode, `The ${invalidCode === 'TASK_OWNER_INVALID' ? 'owner' : 'assignee'} you named is not a possible ${invalidCode === 'TASK_OWNER_INVALID' ? 'owner' : 'assignee'} in this App: it must be a worker of the App that is not retired, or a person who participates in it.`);
   if (worker !== null) {
     const workerId = await resolveTaskWorkerId(ctx, app.id, worker);
     if (!workerId) throw invalid(worker);
