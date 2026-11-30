@@ -2484,9 +2484,10 @@ export const typeDefs = `#graphql
     markupBasisPoints: Int
     """
     When the row takes effect: an ISO 8601 date or date-time (a date alone is midnight UTC, no offset is UTC). It
-    must be at least 60 seconds from now, so every server applies the row from that instant and no row is ever dated
-    in the past; an earlier time is BAD_USER_INPUT. Defaults to now plus 60 seconds. Appends a new row: price rows
-    are never changed or deleted (hrn:node:hadronmemory.com:specs:cor:dmo:170:06).
+    must be at least 65 seconds from now (the 60-second price-row lead plus a 5-second margin for a clock difference
+    with the database), so every server applies the row from that instant and no row is ever dated in the past; an
+    earlier time is BAD_USER_INPUT. Defaults to now plus 65 seconds. Appends a new row: price rows are never changed
+    or deleted (hrn:node:hadronmemory.com:specs:cor:dmo:170:06).
     """
     effectiveAt: String
   }
@@ -14637,7 +14638,7 @@ export const typeDefs = `#graphql
     mintActionTickets(input: MintActionTicketsInput!): Int!
     "Set the stored (enforced) quota limit for a scope x action (#510) - the operator dial that previously required psql. Org-ADMIN."
     setQuotaLimit(input: SetQuotaLimitInput!): QuotaCounter!
-    "Append an effective-dated provider rate row (spec 046). PLATFORM ADMIN - org admins must never set the prices they are billed at. The row takes effect at least 60 seconds after it is written and is never changed or deleted (hrn:node:hadronmemory.com:specs:cor:dmo:170:06)."
+    "Append an effective-dated provider rate row (spec 046). PLATFORM ADMIN - org admins must never set the prices they are billed at. The row takes effect at least 65 seconds after it is written (the 60-second lead plus a 5-second margin) and is never changed or deleted (hrn:node:hadronmemory.com:specs:cor:dmo:170:06)."
     setAiModelPrice(input: SetAiModelPriceInput!): AiModelPrice!
     """
     Correct, in bounded batches, the units priced from a wrong price row (hrn:node:hadronmemory.com:specs:cor:dmo:170:06). Platform admin only: this is a pricing act, not a payment, so the billing role is not admitted. Each unit gets a correction record (its own costMicroCents is never changed) and, where it was charged, one ledger adjustment of the difference on the account that paid, naming the correction; a charged unit whose account was deleted gets the correction and no adjustment. Units recorded before price rows were recorded on units cannot be corrected. The reason is kept for good and must hold no personal data. Call again until remaining is 0.
