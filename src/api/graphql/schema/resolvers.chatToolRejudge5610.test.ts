@@ -11,9 +11,15 @@
  *   - a registration whose id a LIVE core row already holds is NOT torn down (the winner keeps its bot).
  *
  * The revocation lands inside the mocked tool call, exactly the issue's reproduction.
+ *
+ * #5616 review pins: an operational fault at the re-judge propagates as itself (never masked as Forbidden) with the
+ * teardown still attempted; a failure to RECORD the intent never masks the refusal and raises the orphan alarm; a repeat
+ * refusal keeps ONE intent (ON CONFLICT) with no second dispatch; the happy path records no intent; and at delete time
+ * (`attemptChatToolTeardown`) an intent whose id a LIVE core row now holds is CANCELLED, never deleted past the winner.
  */
-import { chatToolTeardownIdle } from '../../../lib/chatToolTeardown.js';
+import { chatToolTeardownIdle, attemptChatToolTeardown, recordChatToolTeardown, recordRefusedCreateTeardown } from '../../../lib/chatToolTeardown.js';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
+import * as Sentry from '@sentry/node';
 import { db } from '../../../integrations/db/client.js';
 import { cleanDb } from '../../../test/helpers.js';
 import { generateId } from '../../../lib/id.js';
@@ -21,6 +27,7 @@ import { createTelegramToolConnection, deleteTelegramToolConnection } from '../.
 import { createSlackToolConnection, deleteSlackToolConnection, type SlackToolConnectionIdentity } from '../../../lib/slackClient.js';
 import { resolvers, type Context } from './resolvers.js';
 
+vi.mock('@sentry/node', async (original) => ({ ...(await original<typeof import('@sentry/node')>()), captureMessage: vi.fn() }));
 vi.mock('../../../lib/telegramClient.js', () => ({
   createTelegramToolConnection: vi.fn(),
   deleteTelegramToolConnection: vi.fn().mockResolvedValue(undefined),
@@ -31,6 +38,8 @@ vi.mock('../../../lib/slackClient.js', () => ({
   deleteSlackToolConnection: vi.fn().mockResolvedValue(undefined),
   runSlackOperation: vi.fn().mockResolvedValue({ ok: true }),
 }));
+
+const alarm = vi.mocked(Sentry.captureMessage);
 
 let org: { id: string };
 let app: { id: string };
@@ -86,6 +95,7 @@ async function refusalOf(action: () => Promise<unknown>): Promise<string> {
 
 beforeEach(async () => {
   await cleanDb(db);
+  alarm.mockReset();
   vi.mocked(createTelegramToolConnection).mockReset();
   vi.mocked(createTelegramToolConnection).mockResolvedValue(telegramIdentity());
   vi.mocked(deleteTelegramToolConnection).mockClear();
@@ -135,7 +145,7 @@ describe('createTelegramConnection: authority re-judged after the tool call (#56
     expect(await db.telegramConnection.count()).toBe(0);
     await chatToolTeardownIdle();
     expect(deleteTelegramToolConnection).toHaveBeenCalledWith('telegram', 'tool-mid-tg2');
-    // The tool did not confirm (the mock answers undefined): the intent stays PENDING, claimed once, for the sweep to retry.
+    // The tool did not confirm (the mock resolves false, as beforeEach sets): the intent stays PENDING, claimed once, for the sweep to retry.
     const intent = await db.chatToolTeardownIntent.findUnique({ where: { kind_toolConnectionId: { kind: 'telegram', toolConnectionId: 'tool-mid-tg2' } } });
     expect(intent).toMatchObject({ state: 'PENDING', attempts: 1, connectionId: null });
   });
@@ -201,5 +211,173 @@ describe('createSlackConnection: authority re-judged after the tool call (#5610)
     expect(deleteSlackToolConnection).not.toHaveBeenCalledWith('slack', 'tool-held-sl');
     expect(await db.chatToolTeardownIntent.count({ where: { toolConnectionId: 'tool-held-sl' } })).toBe(0);
     expect(await db.slackConnection.count({ where: { deletedAt: null } })).toBe(1);
+  });
+
+  it('a PENDING refused-create intent never deletes a registration a LATER create wrote under the same id (per door: slack)', async () => {
+    vi.mocked(createSlackToolConnection).mockImplementationOnce(async () => {
+      await revokeAdmin();
+      return slackIdentity({ id: 'tool-later-sl' });
+    });
+    await expect(createSlack()).rejects.toThrow('Forbidden'); // step 1: refused, intent PENDING, one unconfirmed attempt
+    await chatToolTeardownIdle();
+    expect(deleteSlackToolConnection).toHaveBeenCalledTimes(1);
+    const intent = await db.chatToolTeardownIntent.findUnique({ where: { kind_toolConnectionId: { kind: 'slack', toolConnectionId: 'tool-later-sl' } } });
+    expect(intent).toMatchObject({ state: 'PENDING' });
+    // Step 2: the membership is restored and a later create gets the SAME id back (#4829 registrationKey idempotency);
+    // this admin's authority holds, so the row is WRITTEN under that id.
+    await db.orgMember.updateMany({ where: { organizationId: org.id, userId: admin.id }, data: { deletedAt: null } });
+    vi.mocked(createSlackToolConnection).mockImplementationOnce(async () => slackIdentity({ id: 'tool-later-sl' }));
+    const row = await createSlack();
+    expect(row).toMatchObject({ toolConnectionId: 'tool-later-sl' });
+    expect(await db.slackConnection.count({ where: { deletedAt: null } })).toBe(1);
+    // Step 3: the sweep's next due attempt on the stale intent is CANCELLED at delete time — no second delete, intent closed.
+    expect(await attemptChatToolTeardown(db, intent!.id, new Date(Date.now() + 6 * 60_000))).toBe('skipped');
+    expect(deleteSlackToolConnection).toHaveBeenCalledTimes(1);
+    expect(await db.slackConnection.count({ where: { deletedAt: null } })).toBe(1);
+    expect(await db.chatToolTeardownIntent.count()).toBe(0);
+  });
+});
+
+describe('createTelegramConnection: the fault and repeat arms (#5616 review pins)', () => {
+  it('an admin who STAYS admin creates with no teardown intent and no delete call (the happy path is unchanged)', async () => {
+    const row = await createTelegram();
+    expect(row).toMatchObject({ toolConnectionId: 'tool-mid-tg' });
+    await chatToolTeardownIdle();
+    expect(deleteTelegramToolConnection).not.toHaveBeenCalled();
+    expect(await db.telegramConnection.count()).toBe(1);
+    expect(await db.chatToolTeardownIntent.count()).toBe(0);
+  });
+
+  it('an OPERATIONAL fault at the re-judge propagates as itself (never masked as Forbidden) and still tears the registration down', async () => {
+    vi.mocked(deleteTelegramToolConnection).mockResolvedValue(true); // the at-once attempt confirms
+    let memberRead: { mockRestore(): void } | undefined;
+    vi.mocked(createTelegramToolConnection).mockImplementationOnce(async () => {
+      // The re-judge's own membership read fails (an operational fault, not a denial); the FIRST door check already ran.
+      memberRead = vi.spyOn(db.orgMember, 'findFirst').mockRejectedValue(new Error('rejudge db fault'));
+      return telegramIdentity({ id: 'tool-fault-tg' });
+    });
+    try {
+      await expect(createTelegram()).rejects.toThrow('rejudge db fault'); // the fault itself, NOT 'Forbidden'
+      expect(await db.telegramConnection.count()).toBe(0);
+      await chatToolTeardownIdle();
+      expect(deleteTelegramToolConnection).toHaveBeenCalledWith('telegram', 'tool-fault-tg');
+      const intent = await db.chatToolTeardownIntent.findUnique({ where: { kind_toolConnectionId: { kind: 'telegram', toolConnectionId: 'tool-fault-tg' } } });
+      expect(intent).toMatchObject({ state: 'CONFIRMED', connectionId: null });
+    } finally {
+      memberRead?.mockRestore();
+    }
+  });
+
+  it('a failure to RECORD the intent never masks the refusal — and the orphan it leaves is ALARMED, not swallowed', async () => {
+    vi.mocked(createTelegramToolConnection).mockImplementationOnce(async () => {
+      await revokeAdmin();
+      vi.spyOn(db, '$queryRaw').mockRejectedValue(new Error('intent insert fault')); // the insert fails after the refusal
+      return telegramIdentity({ id: 'tool-orphan-tg' });
+    });
+    const errorLog = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const refusal = await refusalOf(() => createTelegram());
+      expect(refusal).toBe('Forbidden|FORBIDDEN'); // the original refusal is what the caller gets
+      expect(await db.telegramConnection.count()).toBe(0);
+      expect(await db.chatToolTeardownIntent.count()).toBe(0); // nothing recorded: this is the orphan
+      await chatToolTeardownIdle();
+      expect(deleteTelegramToolConnection).not.toHaveBeenCalled(); // no intent, so no at-once attempt
+      // The alarm: ids only, one Sentry event, and the console line names the registration an operator must clean.
+      expect(alarm).toHaveBeenCalledTimes(1);
+      const [message, hint] = alarm.mock.calls[0]! as [string, { tags?: Record<string, string> }];
+      expect(message).toContain('not recorded');
+      expect(hint?.tags?.kind).toBe('telegram');
+      expect(errorLog).toHaveBeenCalledWith(expect.stringContaining('tool-orphan-tg'), expect.any(Error));
+    } finally {
+      errorLog.mockRestore();
+      vi.mocked(db.$queryRaw).mockRestore();
+    }
+  });
+
+  it('a PENDING refused-create intent never deletes a registration a LATER create wrote under the same id (per door: telegram)', async () => {
+    vi.mocked(createTelegramToolConnection).mockImplementationOnce(async () => {
+      await revokeAdmin();
+      return telegramIdentity({ id: 'tool-later-tg' });
+    });
+    await expect(createTelegram()).rejects.toThrow('Forbidden'); // step 1: refused, intent PENDING, one unconfirmed attempt
+    await chatToolTeardownIdle();
+    expect(deleteTelegramToolConnection).toHaveBeenCalledTimes(1);
+    const intent = await db.chatToolTeardownIntent.findUnique({ where: { kind_toolConnectionId: { kind: 'telegram', toolConnectionId: 'tool-later-tg' } } });
+    expect(intent).toMatchObject({ state: 'PENDING' });
+    // Step 2: the membership is restored and a later create of the same App and token gets the SAME id back
+    // (#4829 registrationKey idempotency) — this admin's authority holds, so the row is WRITTEN under that id.
+    await db.orgMember.updateMany({ where: { organizationId: org.id, userId: admin.id }, data: { deletedAt: null } });
+    vi.mocked(createTelegramToolConnection).mockImplementationOnce(async () => telegramIdentity({ id: 'tool-later-tg' }));
+    const row = await createTelegram();
+    expect(row).toMatchObject({ toolConnectionId: 'tool-later-tg' });
+    expect(await db.telegramConnection.count({ where: { deletedAt: null } })).toBe(1);
+    // Step 3: the sweep's next due attempt on the stale intent is CANCELLED at delete time — no second delete, intent closed.
+    // (Clock past the 5-minute wait: the refusal's at-once attempt already stamped last_attempt_at.)
+    expect(await attemptChatToolTeardown(db, intent!.id, new Date(Date.now() + 6 * 60_000))).toBe('skipped');
+    expect(deleteTelegramToolConnection).toHaveBeenCalledTimes(1); // only the first refusal's unconfirmed at-once attempt
+    expect(await db.telegramConnection.count({ where: { deletedAt: null } })).toBe(1); // the live registration survives
+    expect(await db.chatToolTeardownIntent.count()).toBe(0);
+  });
+
+  it('a REPEAT refusal of the same registration keeps ONE intent (ON CONFLICT) and dispatches no second attempt', async () => {
+    vi.mocked(createTelegramToolConnection).mockImplementationOnce(async () => {
+      await revokeAdmin();
+      return telegramIdentity({ id: 'tool-repeat-tg' });
+    });
+    await expect(createTelegram()).rejects.toThrow('Forbidden'); // first refusal: intent recorded, delete attempted, not confirmed
+    await chatToolTeardownIdle();
+    expect(deleteTelegramToolConnection).toHaveBeenCalledTimes(1);
+    // The admin's membership is restored, then ends again inside the second tool call — same registration id.
+    await db.orgMember.updateMany({ where: { organizationId: org.id, userId: admin.id }, data: { deletedAt: null } });
+    vi.mocked(createTelegramToolConnection).mockImplementationOnce(async () => {
+      await revokeAdmin();
+      return telegramIdentity({ id: 'tool-repeat-tg' });
+    });
+    await expect(createTelegram()).rejects.toThrow('Forbidden');
+    await chatToolTeardownIdle();
+    // ON CONFLICT DO NOTHING: the second insert records nothing and dispatches nothing — ONE intent, still one attempt.
+    expect(await db.chatToolTeardownIntent.count()).toBe(1);
+    const intent = await db.chatToolTeardownIntent.findUnique({ where: { kind_toolConnectionId: { kind: 'telegram', toolConnectionId: 'tool-repeat-tg' } } });
+    expect(intent).toMatchObject({ state: 'PENDING', attempts: 1, connectionId: null });
+    expect(deleteTelegramToolConnection).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('attemptChatToolTeardown: liveness re-judged at DELETE time (#5616 winner/loser race)', () => {
+  it('cancels a refused-create intent whose id a LIVE core row landed on after the recording, and asks the tool nothing', async () => {
+    // The loser's state after its refusal: an intent recorded while NO live row held the id.
+    const recorded = await recordRefusedCreateTeardown(db, { kind: 'telegram', provider: 'telegram', toolConnectionId: 'tool-raced-tg' });
+    expect(recorded).not.toBeNull();
+    // The winner's row lands between the loser's recording and the attempt (#4829 idempotency handed both callers one id).
+    await db.telegramConnection.create({
+      data: { organizationId: org.id, appId: app.id, toolConnectionId: 'tool-raced-tg', botId: '7', botUsername: 'W', displayName: 'W' },
+    });
+    expect(await attemptChatToolTeardown(db, recorded!.id)).toBe('skipped');
+    expect(deleteTelegramToolConnection).not.toHaveBeenCalled();
+    expect(await db.chatToolTeardownIntent.count()).toBe(0); // cancelled outright, not left to spin against a live row
+    expect(await db.telegramConnection.count({ where: { deletedAt: null } })).toBe(1); // the winner keeps its registration
+  });
+
+  it('the slack arm cancels the same way', async () => {
+    const recorded = await recordRefusedCreateTeardown(db, { kind: 'slack', provider: 'slack', toolConnectionId: 'tool-raced-sl' });
+    expect(recorded).not.toBeNull();
+    await db.slackConnection.create({
+      data: { organizationId: org.id, defaultAppId: app.id, toolConnectionId: 'tool-raced-sl', teamId: 'T0010', teamName: 'Raced', botUserId: 'U10', botId: 'B10' },
+    });
+    expect(await attemptChatToolTeardown(db, recorded!.id)).toBe('skipped');
+    expect(deleteSlackToolConnection).not.toHaveBeenCalled();
+    expect(await db.chatToolTeardownIntent.count()).toBe(0);
+  });
+
+  it('a DOOR intent (its row soft-deleted in the same transaction that recorded it) is NOT cancelled: the tool is asked', async () => {
+    const row = await db.telegramConnection.create({
+      data: { organizationId: org.id, appId: app.id, toolConnectionId: 'tool-door-tg', botId: '8', botUsername: 'D', displayName: 'D' },
+    });
+    await db.telegramConnection.update({ where: { id: row.id }, data: { deletedAt: new Date() } });
+    const recorded = await recordChatToolTeardown(db, { kind: 'telegram', id: row.id, provider: 'telegram', toolConnectionId: 'tool-door-tg' });
+    expect(recorded).not.toBeNull();
+    expect(await attemptChatToolTeardown(db, recorded!.id)).toBe('failed'); // the mock does not confirm — but the tool WAS asked
+    expect(deleteTelegramToolConnection).toHaveBeenCalledWith('telegram', 'tool-door-tg');
+    expect(await db.chatToolTeardownIntent.count()).toBe(1); // still PENDING for the sweep
   });
 });
