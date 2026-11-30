@@ -166,9 +166,11 @@ async function workerSession(userId: string, name = 'Iris'): Promise<{ workerId:
  *
  * The memory is the `startAgentSession` scratch shape: app-class, tied to this
  * App and its agent, no worker, no owner — no per-user license needed
- * (`identityMemoryLicensed` passes it through).
+ * (`identityMemoryLicensed` passes it through). `userId` omitted mints the
+ * session PERSON-LESS (the DY-1 RESUME shape: only that may a pure App key
+ * resume — `resumeDecision` refuses a user-bound one with NOT_OWNER).
  */
-async function sessionScopedChannel(userId: string, name = 'Nell'): Promise<{
+async function sessionScopedChannel(userId: string | undefined, name = 'Nell'): Promise<{
   workerId: string; sessionId: string; channel: { id: string; memoryId: string; rootId: string; loc: string };
 }> {
   const teamAgent = await db.appAgent.findFirstOrThrow({ where: { appId: app.id } });
@@ -179,7 +181,7 @@ async function sessionScopedChannel(userId: string, name = 'Nell'): Promise<{
     },
     select: { id: true },
   });
-  const made = await ensureChannelWithRoot(db, { memoryId: memory.id, loc: 'chats:session', name: 'session', createdBy: userId });
+  const made = await ensureChannelWithRoot(db, { memoryId: memory.id, loc: 'chats:session', name: 'session', createdBy: userId ?? null });
   const worker = await db.worker.create({
     data: { ...WORKER_SIGNATURE_DEFAULTS, appId: app.id, agentId: teamAgent.agentId, name, slug: workerSlugBase(name) },
   });
@@ -201,6 +203,21 @@ async function sayIn(c: { id: string; memoryId: string; rootId: string; loc: str
       },
     }),
     { asChannel: true });
+}
+
+/**
+ * The delivery-touch isolation fixture: a session whose worker is RETIRED, so
+ * the #1540 keep-alive (`ownLiveSessionWorker` matches only an un-retired
+ * worker) cannot touch the row, with `startedAt`/`updatedAt` backdated five
+ * minutes — any bump a pin asserts can only come from the delivery touch.
+ * Returns the backdate stamp to assert against.
+ */
+async function retiredStaleSession(userId: string, name = 'Mave'): Promise<{ sessionId: string; stale: Date }> {
+  const { sessionId } = await workerSession(userId, name);
+  await db.worker.update({ where: { id: (await db.session.findUniqueOrThrow({ where: { id: sessionId } })).workerId! }, data: { retiredAt: new Date() } });
+  const stale = new Date(Date.now() - 5 * 60_000);
+  await db.session.update({ where: { id: sessionId }, data: { startedAt: stale, updatedAt: stale } });
+  return { sessionId, stale };
 }
 
 describe('#5606 delivery records no read event (RED on main)', () => {
@@ -301,11 +318,8 @@ describe('#5606 what must NOT move (guards; green on main except the RED-marked 
     // successful read through an owned live worker session, even limit: 0 —
     // found while pinning) refuses, and on main an empty batch recorded
     // nothing. A probe that delivers nothing must touch no session either.
-    const { sessionId } = await workerSession(member.id, 'Mave');
-    await db.worker.update({ where: { id: (await db.session.findUniqueOrThrow({ where: { id: sessionId } })).workerId! }, data: { retiredAt: new Date() } });
+    const { sessionId, stale } = await retiredStaleSession(member.id);
     await post(ctx(member.id), { body: 'seed' });
-    const stale = new Date(Date.now() - 5 * 60_000);
-    await db.session.update({ where: { id: sessionId }, data: { startedAt: stale, updatedAt: stale } });
 
     expect((await readTeam(ctx(member.id, { sessionId }), { limit: 0 })).items).toHaveLength(0);
     const page = await readTeam(ctx(member.id, { sessionId }), { mentionsRef: member.id, limit: 10 });
@@ -372,10 +386,7 @@ describe('#5606 what must NOT move (guards; green on main except the RED-marked 
     // worker's, so the #1540 keep-alive cannot mask the ordering): projection
     // stays BEFORE the touch (#1062), so a SESSION_EXPIRED read — one whose
     // transcript was never delivered — must leave the heartbeat unmoved.
-    const { sessionId } = await workerSession(member.id, 'Mave');
-    await db.worker.update({ where: { id: (await db.session.findUniqueOrThrow({ where: { id: sessionId } })).workerId! }, data: { retiredAt: new Date() } });
-    const stale = new Date(Date.now() - 5 * 60_000);
-    await db.session.update({ where: { id: sessionId }, data: { startedAt: stale, updatedAt: stale } });
+    const { sessionId, stale } = await retiredStaleSession(member.id);
     try {
       await expectCode(readTeam(ctx(member.id, { sessionId })), 'SESSION_EXPIRED');
       await drain();
@@ -390,7 +401,10 @@ describe('#5606 what must NOT move (guards; green on main except the RED-marked 
   it('a chat read through an own live worker session still heartbeats it (liveness parity)', async () => {
     const { workerId, sessionId } = await workerSession(member.id);
     await post(ctx(member.id), { body: 'seed' });
-    // Backdate the heartbeat so the bump below can only come from the read.
+    // Backdate so the bump below is new. NOT carrier-isolated: the worker is
+    // live, so the #1540 keep-alive bumps alongside the delivery touch (on
+    // main no less). The pin is parity — the session stays driven through the
+    // read; the isolated carriers are the retired/workerless/App-key pins.
     const stale = new Date(Date.now() - 5 * 60_000);
     await db.session.update({ where: { id: sessionId }, data: { startedAt: stale, updatedAt: stale } });
 
@@ -434,16 +448,44 @@ describe('#5606 what must NOT move (guards; green on main except the RED-marked 
     await expect(resolvers.Worker.hasLiveSession(worker, {}, ctx(member.id))).resolves.toBe(true);
   });
 
+  it('a LAPSED person-less App-key session RESUMES through the delivery touch (the DY-1 resume arm)', async () => {
+    // Rook SEC10 P3-3: the resume arm of the delivery touch is unpinned, and
+    // swapping `attributedRequestActivity` for `usageEventCountsAsActivity`
+    // survived every pin above — they all use LIVE sessions, which the
+    // activity check alone answers for, and the resume only arms on a lapsed
+    // own session. Narrowing is fail-safe, so this pin must prove the arm is
+    // REACHED: the one shape `reviveOwnLapsedSession` allows (the PERSON-LESS
+    // session of the key's App on an UNHELD, unretired worker of that App,
+    // nobody else live on it — `resumeDecision` refuses a user-bound one),
+    // lapsed past the 24h idle window and short of dormancy (90 days), read
+    // through a pure App key. The activity check says NO here, so losing the
+    // resume arm leaves this session undrivable by any read. GREEN on main
+    // (main resumed through the same judgment inside the event's recording);
+    // the guard is the swap-mutant, not main.
+    const { workerId, sessionId, channel } = await sessionScopedChannel(undefined);
+    await sayIn(channel, 'resume me');
+    const stale = new Date(Date.now() - 30 * 60 * 60_000); // lapsed: past the 24h idle window, well short of 90-day dormancy
+    await db.session.update({ where: { id: sessionId }, data: { startedAt: stale, updatedAt: stale } });
+
+    const page = await Q.channelMessages({}, { channelRef: channel.id }, ctx(undefined, { appId: app.id, sessionId, roles: [] }));
+    expect(page.items).toHaveLength(1);
+    await drain();
+    expect(await readEvents()).toEqual([]);
+
+    const row = await db.session.findUniqueOrThrow({ where: { id: sessionId } });
+    expect(row.updatedAt!.getTime()).toBeGreaterThan(stale.getTime());
+    const worker = await db.worker.findUniqueOrThrow({ where: { id: workerId } });
+    await expect(resolvers.Worker.hasLiveSession(worker, {}, ctx(member.id))).resolves.toBe(true);
+  });
+
   it('a mentions-filtered DELIVERY heartbeats the session (the mentions branch call site)', async () => {
     // The mentions branch has its own touch call site; every other positive
     // pin reads the plain branch, so deleting THAT call alone would pass them
     // all. Same isolation as the retired-worker pin: the #1540 keep-alive
     // cannot fire, so the bump can only come from the mentions delivery.
-    const { sessionId } = await workerSession(reader.id, 'Mave');
-    await db.worker.update({ where: { id: (await db.session.findUniqueOrThrow({ where: { id: sessionId } })).workerId! }, data: { retiredAt: new Date() } });
+    // RED on main twice over (read events recorded, updatedAt never moves).
+    const { sessionId, stale } = await retiredStaleSession(reader.id);
     await post(ctx(member.id), { body: `@${reader.handle} for you` });
-    const stale = new Date(Date.now() - 5 * 60_000);
-    await db.session.update({ where: { id: sessionId }, data: { startedAt: stale, updatedAt: stale } });
 
     const page = await readTeam(ctx(reader.id, { sessionId }), { mentionsRef: reader.id, limit: 10 });
     expect(page.items).toHaveLength(1);
@@ -479,9 +521,29 @@ describe('#5606 what must NOT move (guards; green on main except the RED-marked 
     // less) session got no keep-alive from `maybeAdvanceOwnChannelRead` — on
     // main the read event was its only heartbeat. The delivery touch carries
     // it (RED on main: events recorded and updatedAt never moves).
-    const { sessionId } = await workerSession(member.id, 'Mave');
-    await db.worker.update({ where: { id: (await db.session.findUniqueOrThrow({ where: { id: sessionId } })).workerId! }, data: { retiredAt: new Date() } });
+    const { sessionId, stale } = await retiredStaleSession(member.id);
     await post(ctx(member.id), { body: 'after the retirement' });
+
+    const page = await readTeam(ctx(member.id, { sessionId }));
+    expect(page.items).toHaveLength(1);
+    await drain();
+    expect(await readEvents()).toEqual([]);
+
+    const row = await db.session.findUniqueOrThrow({ where: { id: sessionId } });
+    expect(row.updatedAt!.getTime()).toBeGreaterThan(stale.getTime());
+  });
+
+  it('a USER read through a session with NO worker still heartbeats it (the keep-alive has nothing to touch)', async () => {
+    // The production comment names this shape ("retired or rebound, or when
+    // there is none") and only the retired one was pinned: a WORKERLESS
+    // session (workerId null — a stint created without a casting) matches
+    // nothing `ownLiveSessionWorker` can keep alive, so on main the read
+    // event was its only heartbeat and here the delivery touch is the only
+    // carrier. RED on main: events recorded and updatedAt never moves.
+    const teamAgent = await db.appAgent.findFirstOrThrow({ where: { appId: app.id } });
+    const sessionId = generateId();
+    await db.session.create({ data: { id: sessionId, appId: app.id, userId: member.id, agentId: teamAgent.agentId } });
+    await post(ctx(member.id), { body: 'no worker to keep alive' });
     const stale = new Date(Date.now() - 5 * 60_000);
     await db.session.update({ where: { id: sessionId }, data: { startedAt: stale, updatedAt: stale } });
 
@@ -497,9 +559,11 @@ describe('#5606 what must NOT move (guards; green on main except the RED-marked 
   it('the stall clock measures from the READ, no earlier than on main (episode parity)', async () => {
     // A started task assigned to the worker 80 minutes ago; the only activity
     // since is the chat read below. On main it ended the no-progress episode
-    // through the attributed read event; on this tree through the delivery
-    // heartbeat — the same instant, so the 60-minute window runs from the READ
-    // either way and the alarm raises no earlier than on main.
+    // through the attributed read event; on this tree through the heartbeat
+    // the read writes — the delivery touch, and the #1540 keep-alive beside it
+    // (the worker is live, so either carrier stamps the same column) — at the
+    // delivery's own instant either way, so the 60-minute window runs from the
+    // READ and the alarm raises no earlier than on main.
     const { workerId, sessionId } = await workerSession(member.id);
     const task = await db.agentTask.create({
       data: {
