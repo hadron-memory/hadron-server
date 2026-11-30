@@ -101,6 +101,7 @@ import { isId } from '../../../lib/entityRef/shape.js';
 import { getPortalBaseUrl } from '../../../lib/portalUrl.js';
 import { parseTaskHandle, composeTaskHandle, handleDepth, MAX_HANDLE_DEPTH, MAX_HANDLE_LENGTH, agentTaskUrn } from '../../../lib/agentTasks/handle.js';
 import { UrnParseError, UrnNotQualifiedError } from '../../../lib/urn.js';
+import { composeAppEventUrn } from '../../../lib/entityRef/appEventRef.js';
 import { ensureProjectZero, PROJECT_ZERO_HANDLE, rootTaskWhere } from '../../../lib/agentTasks/projectZero.js';
 import { composeWorkerUrn, resolveWorkerRef as resolveWorkerRefId } from '../../../lib/entityRef/workerRef.js';
 import { resolveWorkerIdByName } from './resolvers.worker.js';
@@ -4018,6 +4019,24 @@ export const agentTaskFieldResolvers = {
       t.assignedAt ? partyView(ctx, t.assignedByWorkerId, t.assignedByWorkerId ? null : t.assignedBy) : null,
   },
   AgentTeamEvent: {
+    /**
+     * #3941 (hrn:node:hadronmemory.com:specs:cor:urn:010:01, App event row): the event's URN
+     * hrn:appevent:<root>:<app-slug>:<event-id>, computed from the App's CURRENT urn and the event id
+     * ({@link composeAppEventUrn}); never stored. After an App rename only the new spelling is emitted; the old one still
+     * resolves through the App's alias map. Null only when the stored App urn cannot compose the fixed-arity URN, so
+     * one such row never fails the whole list, as AgentTask.urn and Grant.urn do.
+     */
+    urn: async (e: { id: string; appId: string }, _: unknown, ctx: Context): Promise<string | null> => {
+      const appUrn = await loadAppUrn(ctx, e.appId);
+      if (appUrn === null) return null;
+      try {
+        return composeAppEventUrn(appUrn, e.id);
+      } catch (error) {
+        // Only the compose refusal is null; a fault propagates (#2975, cor:api:260:01).
+        if (!(error instanceof UrnParseError || error instanceof UrnNotQualifiedError)) throw error;
+        return null;
+      }
+    },
     // Page reads already hydrate this field in one batch. AcknowledgeAlarm returns a single raw event.
     taskHandle: async (e: { appId: string; taskId: string | null; taskHandle?: string | null }, _: unknown, ctx: Context) => {
       if (e.taskHandle !== undefined) return e.taskHandle;
