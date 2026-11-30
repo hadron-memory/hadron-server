@@ -14,8 +14,7 @@ import { lintSpec } from '../../../lib/specLint.js';
 import { sharedOrganizations } from './sharedOrganizations.js';
 import { projectGovernedKind } from '../../../lib/edgeGovernedKind.js';
 import { revisionApprovalOf } from '../../../lib/nodeApproval.js';
-import { requireAppKeyManager } from './appKeyManagement.js';
-import { callerIsWorkerSession } from './resolvers.instruction.js';
+import { isAppKeyInventoryReader } from './appKeyManagement.js';
 import { servedPromptOwnerFields, servedPromptTypeResolvers } from './resolvers.servedPrompt.js';
 import { isRunPrincipal } from '../../../lib/auth/runPrincipal.js';
 import { creatableAppUserMemoryClasses } from './appUserMemoryEligibility.js';
@@ -2292,8 +2291,8 @@ export const typeResolvers = {
       if (!app) throw authorizationDenied();
       // #3311: a nested field carries no instruction, so a worker session reaching it is headless and refused (S3b
       // admits an instructed worker through appKeys / appKeysPage only). Both the transport actor and a session row.
-      if (await callerIsWorkerSession(ctx)) throw authorizationDenied();
-      await requireAppKeyManager(ctx, app);
+      // #4528: the same predicate gates resolveUrn's appkey arm.
+      if (!(await isAppKeyInventoryReader(ctx, app))) throw authorizationDenied();
       if (a.keys) return a.keys;
       return ctx.db.appKey.findMany({
         where: { appId: a.id, revokedAt: null },

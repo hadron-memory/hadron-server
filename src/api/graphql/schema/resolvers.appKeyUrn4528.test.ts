@@ -146,6 +146,12 @@ describe('#4528 resolveUrn appkey arm', () => {
     for (const [name, run] of cases) expect(JSON.stringify(await run()), name).toBe(miss);
   });
 
+  it('a revoked key names nothing: the arm resolves only the live keys the key list shows', async () => {
+    const miss = JSON.stringify(await resolve(keyUrn(app.urn, generateId()), as('admin')));
+    await db.appKey.update({ where: { id: key.id }, data: { revokedAt: new Date() } });
+    expect(JSON.stringify(await resolve(keyUrn(app.urn, key.id), as('admin')))).toBe(miss);
+  });
+
   it('a worker session named by a persisted session row is refused the same way', async () => {
     const miss = JSON.stringify(await resolve(keyUrn(app.urn, generateId()), as('admin')));
     const agent = await db.agent.create({ data: { id: generateId(), name: 'W', urn: `${orgUrn}:w-agent`, organizationId: orgId } });

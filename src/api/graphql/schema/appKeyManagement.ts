@@ -7,6 +7,7 @@ import { authorizationDenied } from '../../../lib/auth/authorizationDenied.js';
 import { requirePersonOnlyAct } from '../../../lib/auth/personAsThemselves.js';
 import { currentActor } from '../../../lib/requestActor.js';
 import type { Context } from './resolvers.helpers.js';
+import { callerIsWorkerSession } from './resolvers.instruction.js';
 
 type KeyApp = { id: string; organizationId: string | null; ownerUserId: string | null };
 
@@ -30,6 +31,18 @@ export async function requireAppKeyManager(ctx: Context, app: KeyApp): Promise<v
 export async function isAppKeyManager(ctx: Context, app: KeyApp): Promise<boolean> {
   if (currentActor().workerId) return false;
   return managesApp(ctx, app);
+}
+
+/**
+ * #4528: may this caller read an App's key inventory with no instruction? Whoever manages the App, as themselves, and
+ * never a worker session in either shape (the transport actor or a persisted session row), instructed or not: the
+ * decision `App.keys` makes (hrn:node:hadronmemory.com:specs:cor:dmo:050:05; hrn:node:hadronmemory.com:specs:cor:dmo:050:12
+ * S6). One predicate for `App.keys` and `resolveUrn`'s `appkey` arm, so a key's URN never resolves for a caller the key
+ * list refuses. An App key, an impersonation and a userless caller fail `managesApp`.
+ */
+export async function isAppKeyInventoryReader(ctx: Context, app: KeyApp): Promise<boolean> {
+  if (await callerIsWorkerSession(ctx)) return false;
+  return isAppKeyManager(ctx, app);
 }
 
 /**
