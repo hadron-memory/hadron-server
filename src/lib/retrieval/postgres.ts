@@ -301,10 +301,16 @@ export const postgresRetrievalProvider: NodeRetrievalProvider = {
     // setting dies with the transaction on commit, rollback or cancellation,
     // so it never reaches the pooled connection's session. The budget is a
     // validated positive integer, so inlining it is safe (SET takes no binds).
-    const [, rows] = await opts.db.$transaction([
-      opts.db.$executeRawUnsafe(`SET LOCAL statement_timeout = ${regexSearchTimeoutMs()}`),
-      opts.db.$queryRawUnsafe<{ id: string; score: number }[]>(sql, ...params),
-    ]);
+    //
+    // #5498: the caller's in-flight slot (a transaction-scoped advisory lock) is taken in this same transaction, after
+    // the budget and before the statement, so it is released at commit, rollback or the budget's cancel. The
+    // interactive transaction's own expiry sits past the statement budget, so Postgres's cancel always comes first.
+    const budgetMs = regexSearchTimeoutMs();
+    const rows = await opts.db.$transaction(async (tx) => {
+      await tx.$executeRawUnsafe(`SET LOCAL statement_timeout = ${budgetMs}`);
+      if (opts.takeSlot) await opts.takeSlot(tx);
+      return tx.$queryRawUnsafe<{ id: string; score: number }[]>(sql, ...params);
+    }, { maxWait: 10_000, timeout: budgetMs + 10_000 });
     return rows.map((r) => ({ nodeId: r.id, score: Number(r.score) }));
   },
 

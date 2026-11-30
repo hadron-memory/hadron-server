@@ -240,13 +240,13 @@ describe('C9 + C5: the proof shows the server-built terms only to someone who ma
     const p = await prove((await openRequest(g)).id, admin);
     expect(p.json.outcome).toBe('open');
     expect(p.json.view.requesterReason).toBe(REASON);
-    expect(p.json.view.reasonAuthor).toEqual({ name: 'gs-reason-author', via: 'gs-worker', run: false });
+    expect(p.json.view.reasonAuthor).toEqual({ name: 'gs-reason-author', via: 'gs-worker', run: false, agent: null });
     expect(p.json.view.requester).toEqual({ name: 'gs-requester', via: null });
   });
 
   it('a grant with no requester link (an erased requester) names no author', async () => {
     const p = await prove((await openRequest(await insertGrant())).id, admin);
-    expect(p.json.view.reasonAuthor).toEqual({ name: null, via: null, run: false });
+    expect(p.json.view.reasonAuthor).toEqual({ name: null, via: null, run: false, agent: null });
   });
 
   // #3753 (Abigail's P2 on #4769): a grant a RUN asked for has no person or worker link, which is not an erased person. The view says a run asked.
@@ -257,7 +257,7 @@ describe('C9 + C5: the proof shows the server-built terms only to someone who ma
     g, appId, workerId, generateId(), JSON.stringify({ entryNode: entryNodeId }), REASON);
     const p = await prove((await openRequest(g)).id, admin);
     expect(p.json.outcome).toBe('open');
-    expect(p.json.view.reasonAuthor).toEqual({ name: null, via: null, run: true });
+    expect(p.json.view.reasonAuthor).toEqual({ name: null, via: null, run: true, agent: null });
   });
 
   it('a grant naming several nodes shows each as its URN and may be signed', async () => {

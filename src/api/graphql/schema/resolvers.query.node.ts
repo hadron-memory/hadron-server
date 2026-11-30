@@ -3,7 +3,7 @@ import { admitOperationRate, withRegexSearchSlot } from '../../../lib/rateLimit/
 import { transportRateIdentity } from '../../../lib/rateLimit/identity.js';
 import { normalizeFindNodesPaging } from '../../../lib/findNodesPaging.js';
 import { readCompiledRevision } from '../../../lib/bootCompile/provenance.js';
-import { COMPILED_BOOT_PROMPT_NODE_TYPE } from '../../../lib/bootPrompt.js';
+import { isCompiledBootPrompt } from '../../../lib/bootPrompt.js';
 import { liveTxContext, liveReadSnapshotContext } from './authorizedTx.js';
 import { projectUsageRowsFor } from './resolvers.usageProjection.js';
 import { withReconciledNodeRead } from '../../../lib/includes/reconciledNodeRead.js';
@@ -40,6 +40,7 @@ import { checkNodeTypesFilter, NodeTypesFilterError } from '../../../lib/retriev
 import { checkLocsFilter, LocsFilterError } from '../../../lib/retrieval/locList.js';
 import { assertRegexPatternAllowed } from '../../../lib/retrieval/regexGuard.js';
 import { readIdentifierQuery } from '../../../lib/retrieval/identifierQuery.js';
+import { ENCRYPTED_DATA_LEFT_OUT } from '../../../lib/retrieval/encryptedDataNotice.js';
 import { regexSearchTimeoutMs } from '../../../lib/retrieval/regexTimeout.js';
 import { BooleanQueryError, assertQueryLength, literalQuery, relaxConjunctionToOr } from '../../../lib/retrieval/tsquery.js';
 import {
@@ -47,6 +48,7 @@ import {
   compileNodePropertySort,
   makePropertySortComparator,
   NodeWhereError,
+  usesDataColumn,
   type NodeWhere,
   type NodePropertySort,
 } from '../../../lib/retrieval/nodeWhere.js';
@@ -551,8 +553,8 @@ export const nodeQueries = {
       const fresh = await liveReadSnapshotContext(ctx, tx);
       const scope = await nodeRevisionsScope(fresh, args.nodeRef);
       if (!scope) return null;
-      const node = await tx.node.findUnique({ where: { id: scope.nodeId }, select: { nodeType: true } });
-      if (node?.nodeType !== COMPILED_BOOT_PROMPT_NODE_TYPE) return null;
+      const node = await tx.node.findUnique({ where: { id: scope.nodeId }, select: { role: true } });
+      if (!isCompiledBootPrompt(node)) return null;
       if (!Number.isInteger(args.revNo) || args.revNo < 1) return null;
       // Numbered snapshots are unique by (nodeId, revNo). Unknown snapshot ownership
       // cannot authorize this provenance read, even when the live node is readable.
@@ -1678,6 +1680,9 @@ export const nodeQueries = {
       // The pre-spec-049 resolver, unchanged, as a local so the scope wrapper
       // at the bottom can re-enter it without a self-reference (which would
       // leave TypeScript unable to infer the return type).
+      // #5198 (cor:sec:040:05, Holger 2026-11-26 answer 2): the encrypted memories a `where` or `sortProperty` on `data` left out,
+      // as { id, urn }, set by core after its scope is known and read by `run` below, which adds the notice to whatever core returns.
+      let encryptedLeftOut: { id: string; urn: string }[] = [];
       const core = async ({
         query, mode, filter, fields, sort, sortProperty, expand, granularity, orgRef, limit, offset, minScore, includeTotal,
       }: FindNodesArgs) => {
@@ -1802,7 +1807,7 @@ export const nodeQueries = {
       // #5412 section 5: the memories this caller reads only through `branch` grants, narrowed by the same memory, class and
       // organization filters. They join the scope AFTER the inheritance widening (a branch-only memory never reads through to a
       // base), and every leg below restricts their rows to the branch inside the statement (sqlFilter / structuredWhere).
-      const branchScope = await findNodesBranchScope(ctx, f, orgScopeId);
+      let branchScope = await findNodesBranchScope(ctx, f, orgScopeId);
       if (scopeIds.length === 0 && branchScope.size === 0) {
         return { hits: [], passages: [], total: 0, reason: null, degraded: null };
       }
@@ -1812,8 +1817,24 @@ export const nodeQueries = {
       // prompts stay out. Widened only from memories already gated above.
       const inheritance = await effectiveScope(ctx.db, scopeIds);
       // Whole memories only: recovery, `expand` neighbours (closed to a branch-only memory, Xan condition 5).
-      const wholeScopeIds = inheritance.memoryIds;
+      let wholeScopeIds = inheritance.memoryIds;
       scopeIds = [...wholeScopeIds, ...[...branchScope.keys()].filter((id) => !wholeScopeIds.includes(id))];
+      // #5198: `data` is ciphertext at rest on an encrypted memory, so a predicate or sort on it can match nothing there. Leave such a
+      // memory out and say so (`encryptedLeftOut`), never a silent empty. Only a memory already in the caller's read scope is named.
+      if (usesDataColumn(f.where, sortProperty)) {
+        const encrypted = await ctx.db.memory.findMany({
+          where: { id: { in: scopeIds }, isEncrypted: true },
+          select: { id: true, urn: true },
+        });
+        if (encrypted.length > 0) {
+          encryptedLeftOut = encrypted;
+          const out = new Set(encrypted.map((m) => m.id));
+          scopeIds = scopeIds.filter((id) => !out.has(id));
+          wholeScopeIds = wholeScopeIds.filter((id) => !out.has(id)); // recovery and `expand` neighbours must not reach a left-out memory either
+          branchScope = new Map([...branchScope].filter(([id]) => !out.has(id))) as BranchScopes;
+          if (scopeIds.length === 0) return { hits: [], passages: [], total: 0, reason: null, degraded: null };
+        }
+      }
       const branchWhere = branchRestrictionWhere(branchScope);
       const inheritanceExcluded = new Set(inheritance.excludeNodeIds);
       const syntheticCommentMemoryIds = [...inheritance.inheritedFrom.keys()];
@@ -2226,7 +2247,7 @@ export const nodeQueries = {
           if (effectiveMode === 'regex') {
             // #5486: one in flight and 10 a minute per caller, counted on the principal; the refusal is RATE_LIMITED.
             const regexHits = await withRegexSearchSlot(ctx.db, ctx.limiterIdentity ?? transportRateIdentity(ctx), regexSearchTimeoutMs(),
-              () => provider.regexSearch({ ...common, pattern: q }));
+              (takeSlot) => provider.regexSearch({ ...common, pattern: q, takeSlot }));
             return await hydrateInOrder(regexHits, null, null, null);
           }
           const ranked = await provider.lexicalSearch({ ...common, query: q });
@@ -2584,7 +2605,13 @@ export const nodeQueries = {
       // so their results do not change under them from a flag they never passed
       // (`cor:acl:020:03` rule 5's surprise). The ambient rungs (session,
       // active App, active org) live on the MCP surface, which has session state.
-      if (scope == null || scope.trim() === '') return core(coreArgs);
+      // #5198: the notice for what a `data` where/sort left out rides the `degraded` marker, naming the memories in `encryptedLeftOut`.
+      const run = async (a: FindNodesArgs) => {
+        const r = await core(a);
+        if (encryptedLeftOut.length === 0) return r;
+        return { ...r, degraded: mergeDegradedCodes(r.degraded, ENCRYPTED_DATA_LEFT_OUT), encryptedLeftOut: encryptedLeftOut.map((m) => m.urn) };
+      };
+      if (scope == null || scope.trim() === '') return run(coreArgs);
 
       const f = coreArgs.filter ?? {};
       const scopeRes = await resolveNamedScopeForQuery(ctx, scope, appRef ?? null, coreArgs.orgRef ?? null);
@@ -2613,7 +2640,7 @@ export const nodeQueries = {
       // runnable catalogue); the list is already within that org, so for every
       // other query the extra organizationId clause changes nothing.
       if (scopeRes.kind === 'global') innerOrgId = scopeRes.orgScopeId;
-      const inner = await core({ ...coreArgs, filter: innerFilter, orgRef: innerOrgId });
+      const inner = await run({ ...coreArgs, filter: innerFilter, orgRef: innerOrgId });
       return { ...inner, scope: info, degraded: mergeDegradedCodes(inner.degraded, narrowed) };
     },
 

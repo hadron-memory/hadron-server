@@ -193,7 +193,7 @@ describe('the signing page resolves the automation behind the server\'s own look
   const row = (values: Record<string, unknown>): GrantRow => ({
     id: generateId(), app_id: w.appId, user_id: null, agent_id: null, worker_id: null, grantee_app_id: w.appId, action: 'memory.read',
     action_values: values, starts_at: null, expires_at: null, max_uses: null, reason: 'r', version: 1, activated_at: null, revoked_at: null,
-    holder_departed_at: null, requested_by_user_id: manager, requested_by_worker_id: null, requested_by_run_id: null,
+    holder_departed_at: null, requested_by_user_id: manager, requested_by_worker_id: null, requested_by_run_id: null, requested_by_agent_id: null,
   });
   const sentence = (values: Record<string, unknown>) => db.$transaction((tx) => summaryFor({ db, userId: manager, roles: [] } as never, tx, row(values), 'hrn:app:x.test:a'));
 
