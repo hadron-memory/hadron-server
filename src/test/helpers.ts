@@ -301,8 +301,9 @@ export async function cleanDb(db: PrismaClient): Promise<void> {
   await db.usageEvent.deleteMany();
   // #5021: price rows are kept by trigger (a row DELETE is refused); TRUNCATE fires no row trigger. Postgres
   // refuses to truncate a table another table references unless both are truncated, so usage_events joins it
-  // (already empty: the deleteMany above ran its rollup triggers). usage_events is listed first, the order a
-  // late usage insert takes them, so the two cannot deadlock.
+  // (already empty: the deleteMany above ran its rollup triggers). The order is usage_cost_corrections (already
+  // emptied above), then usage_events before ai_model_prices, the order a late usage insert takes those two, so
+  // they cannot deadlock (#5679 item 2).
   await db.$executeRawUnsafe('TRUNCATE usage_cost_corrections, usage_events, ai_model_prices');
   // The price cache describes rows that no longer exist: a cached row's id would make the next unit's insert
   // fail its price-row key (#5021), so the cache is reset with the table.
