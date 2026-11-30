@@ -26,6 +26,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Prisma, type PrismaClient } from '../generated/prisma/index.js';
+import { isProcessEntry } from './isProcessEntry.js';
 import { withSweepLock } from '../lib/sweepLock.js';
 import { NODE_TYPES } from '../lib/nodeTypes.js';
 import { embeddingEligibleSql, RAW_CHAT_TURN_LOC_PATTERN } from '../services/embedding/rawChat.js';
@@ -36,6 +37,13 @@ export const DEFAULT_BATCH = 500;
 export const PURGE_LOCK_NAME = 'purge-raw-chat-vectors-5643';
 /** R4 (Holger, 2026-11-30): in the by-class breakdown only, a count below this is shown as "<5". */
 export const SMALL_CELL = 5;
+/**
+ * The transaction budget is the sum of what its statements may each wait: `statement_timeout` bounds ONE statement (a lock wait counts
+ * toward it), so a contended batch of four statements may legitimately take four times it. A shorter transaction timeout would kill it
+ * with a generic transaction-timeout error (rolled back, safe, but misleading) before the statement limit says what happened.
+ */
+const STATEMENTS_PER_BATCH = 4;
+const STATEMENTS_PER_CENSUS = 10;
 const MEMORY_CLASSES = ['app', 'system', 'knowledge', 'group', 'personal', 'private'] as const;
 
 export class PurgeLockHeldError extends Error {
@@ -180,7 +188,7 @@ export async function censusRawChatVectors(db: PrismaClient, opts: { timeoutMs?:
       WHERE n.loc ~ ${RAW_CHAT_TURN_LOC_PATTERN} AND n.node_type NOT IN ('chat-message', 'record', 'abstract') AND ${hasVector}
       GROUP BY 1`);
     return { byClass, memories, kinds, withText, stamped, preserved, others };
-  }, { timeout: timeoutMs + 5_000 });
+  }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead, timeout: STATEMENTS_PER_CENSUS * timeoutMs + 5_000 });
 
   const classTotals = new Map(body.byClass.map((r) => [r.cls, num(r.live) + num(r.soft)]));
   const cell = (cls: string): ClassCell => { const n = classTotals.get(cls) ?? 0; return n < SMALL_CELL ? '<5' : n; };
@@ -219,7 +227,7 @@ export async function listPurgeCandidates(client: Client, opts: { after: string 
 
 /**
  * One batch in the caller's transaction. The predicate is judged AGAIN under the lock, so a node moved or retyped out of the raw
- * shape since it was listed is skipped. Without `apply` it locks and writes nothing and only counts what an apply would do.
+ * shape since it was listed is skipped. Without `apply` it takes no lock and writes nothing, and only counts what an apply would do (so `nodesLocked` there means "would lock").
  */
 export async function purgeBatch(
   tx: Prisma.TransactionClient, ids: string[], apply: boolean,
@@ -236,7 +244,8 @@ export async function purgeBatch(
     return { nodesLocked: locked.length, vectorRowsDeleted: num(rows?.c) };
   }
   const vectorRowsDeleted = await tx.$executeRaw(Prisma.sql`DELETE FROM node_embeddings WHERE node_id = ANY(${locked}::text[])`);
-  // The guard's own clearing for a raw node (`clearMarkers`): the token null is what fences a stale writer.
+  // The guard's own clearing for a raw node (`clearMarkers` clears the first five of these; `embedding_truncated_chunks` is the sixth, as
+  // the plan has it): the token null is what fences a stale writer.
   await tx.$executeRaw(Prisma.sql`
     UPDATE nodes SET embedding_truncated_chunks = NULL, embedding_pending_at = NULL, embedding_work_token = NULL,
       embedding_failed_at = NULL, embedding_error = NULL, embedding_attempts = 0
@@ -278,7 +287,7 @@ async function walk(db: PrismaClient, opts: PurgeOptions): Promise<PurgeReport> 
       await tx.$executeRawUnsafe(`SET LOCAL statement_timeout = ${Math.floor(timeoutMs)}`);
       const ids = await listPurgeCandidates(tx, { after, batch: Math.min(batch, remaining) });
       return { ids, ...(await purgeBatch(tx, ids, apply)) };
-    }, { timeout: timeoutMs + 5_000 });
+    }, { timeout: STATEMENTS_PER_BATCH * timeoutMs + 5_000 });
     if (step.ids.length === 0) return report;
     report.batches += 1;
     report.nodesListed += step.ids.length;
@@ -302,8 +311,8 @@ export async function purgeRawChatVectors(db: PrismaClient, opts: PurgeOptions =
   return result.value;
 }
 
-// Hand-run entry point (run through tsx, as the usage line says: a compiled or wrapped copy would not match this name and would do nothing).
-if (process.argv[1] && process.argv[1].endsWith('purgeRawChatVectors.ts')) {
+// Hand-run entry point (run through tsx; `isProcessEntry` is the shared guard the sibling jobs use, #4348).
+if (isProcessEntry(import.meta.url)) {
   const { db: prisma } = await import('../integrations/db/client.js');
   const shutdown = async (code: number): Promise<never> => {
     await prisma.$disconnect();
@@ -313,7 +322,7 @@ if (process.argv[1] && process.argv[1].endsWith('purgeRawChatVectors.ts')) {
   try {
     args = parsePurgeArgs(process.argv.slice(2));
   } catch (e) {
-    console.error(`${(e as Error).message}\nusage: purgeRawChatVectors.ts census [--timeout-ms N]\n       purgeRawChatVectors.ts purge [--apply] [--batch N] [--limit N] [--after <node id>] [--timeout-ms N]`);
+    console.error(`${(e as Error).message}\nusage: purgeRawChatVectors.ts census [--timeout-ms N]\n       purgeRawChatVectors.ts purge [--apply] [--batch N] [--limit N] [--after <node id>] [--timeout-ms N]\n--limit counts nodes LISTED as candidates per run, not nodes purged.`);
     await shutdown(exitCodeFor(e));
   }
   try {
