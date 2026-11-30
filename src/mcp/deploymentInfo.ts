@@ -454,11 +454,16 @@ import { serverInfoFieldPresence } from '../lib/signing/surface.js';
 // whose approval is the compiled node's CURRENT approval, so recompiling an earlier approved text does not bring it back. A client that treated the
 // write refusal as "ask a person to edit" can now let the session edit and compile, and ask the person to approve.
 // (0.66.0 is #5453 PR A, which this is stacked on.)
+// 0.70.0 — BEHAVIOUR (no SDL shape change) (#5186, A4 of #5182; cor:dmo:060:20): `createMemoryInApp` no longer refuses a personal or
+// private memory in a USER-OWNED App. The person is owner and tenant (organizationId null, ownerUserId = userId), the URN roots on their
+// handle, and the App's user-owner needs no app_members row for their own memory (serialized by an advisory lock on App and user).
+// `App.viewerAppUserMemoryClasses` answers the same for that owner. No access rule changes: neither the App owner nor a member reads the
+// other's memory. The viewer field's admission cost is re-measured: 22 per App (was 24). (0.65.0 is #5443, 0.66.0 is #5453 A; 0.67.0 is #5453 PR B; 0.68.0 and 0.69.0 are claimed by open PRs.)
 // 0.71.0 — BEHAVIOUR (no SDL shape change) (#5505 expand step, cor:dmo:170:06): `setAiModelPrice` refuses an `effectiveAt` earlier than
 // 65 seconds from now (was 60) and defaults an omitted one to now plus 65 seconds: the 60-second lead plus a 5-second margin, so the row
 // clears the database's own 60-second floor (#5505's later contract step) whatever the clock difference with the database. A row dated
 // 60 to 65 seconds ahead that was accepted before is now BAD_USER_INPUT. The refusal for a row the database judges too soon now reads
-// "too soon by the database's clock" (was "already in the past"); same code. (Renumbered from 0.67.0 when main took it for #5453 PR B; 0.68.0, 0.69.0 and 0.70.0 are claimed by open PRs.)
+// "too soon by the database's clock" (was "already in the past"); same code. (Renumbered from 0.67.0 when main took it for #5453 PR B; 0.68.0 and 0.69.0 are claimed by open PRs; 0.70.0 is #5186.)
 export const HADRON_SERVER_VERSION = '0.71.0';
 
 /**

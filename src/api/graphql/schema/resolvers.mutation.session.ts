@@ -2501,23 +2501,28 @@ export const sessionMutations = {
         } else {
           // Anonymous session — create a scratch memory with expiry. Anonymous
           // memories are always plaintext until linkMemoryToUser promotes them.
-          const org = await tx.organization.findUniqueOrThrow({
-            where: { id: agent.organizationId }, select: { urn: true },
-          });
+          //
+          // hadron-internal#99: an app-class row belongs to the APP's tenant, not the Agent's. Another organization's Agent that
+          // an organization App runs would otherwise leave a row under the Agent's organization, which the tenant bound on
+          // app-class rows refuses every write to. A user-owned App keeps the Agent's organization: that case is unchanged here.
+          const orgId = app.organizationId ?? agent.organizationId;
+          // Loud, as before: a missing organization row throws (no silent fallback to the App URN's root).
+          const rootOrg = await tx.organization.findUniqueOrThrow({ where: { id: orgId }, select: { urn: true } });
+          const rootUrn = rootOrg.urn;
           const opaqueId = generateId();
           const agentSlug = agentSlugFromUrn(agent.urn);
           // #697 Stage 3: flat single-atom v2 urn (`<org>:<opaqueId>`) — the anon
           // scope lives in the row columns, not the URN path (see the app-user
           // branch above). Fresh opaque id ⇒ no collision, stored unaliased.
           const memoryUrn = await mintMemoryUrnV2(tx, {
-            root: org.urn,
+            root: rootUrn,
             desiredSlug: opaqueId,
             authorRoot: agentSlug,
           });
           const expires = new Date(Date.now() + app.anonymousTtlDays * 24 * 60 * 60 * 1000);
           const created = await tx.memory.create({
             data: {
-              organizationId: agent.organizationId,
+              organizationId: orgId,
               urn: memoryUrn,
               name: `Anonymous session (${agent.name})`,
               // Anonymous: no userId yet (linkMemoryToUser later may set
