@@ -609,6 +609,7 @@ const NOT_READ_DOORS: Record<string, string> = {
   agentProcessList: NOT_CONTENT('an Agent (its process list)'),
   agentTask: NOT_CONTENT('an agent task'),
   agentTaskList: NOT_CONTENT('an Agent (its task list)'),
+  agentTaskLint: NOT_CONTENT('an Agent (the lint of its task list); the set and the gate are agentTaskList\'s own (openAgentTaskLintSet), and a dead link into an unreadable memory reads the same as one to a missing node (pinned by resolvers.agentTaskLint5170.test.ts "9: a link into an unreadable memory is byte-identical to a link to a missing node")'),
   aiModelPrice: NOT_CONTENT('a model price'),
   aiServiceConfig: NOT_CONTENT('an AI service configuration'),
   app: NOT_CONTENT('an App'),
