@@ -77,7 +77,7 @@ describe('#5611 secretChangeRequests', () => {
     await stage('mine');
     const none = await list(ctx({ userId: (await db.user.create({ data: { email: `${generateId()}@l5611.test` } })).id }));
     expect(none).toEqual([]);
-    for (const over of [{ impersonation: {} }, { appKeyId: 'k' }, { userId: undefined }, { sessionBindingRefused: true }]) expect(await list(ctx(over))).toEqual(none);
+    for (const over of [{ impersonation: {} }, { appKeyId: 'k' }, { userId: undefined }, { sessionBindingRefused: true }, { clientId: 'run:some-run' }]) expect(await list(ctx(over))).toEqual(none);
   });
 
   it('is bounded at exactly 100, the newest first (blind P2-3)', async () => {
