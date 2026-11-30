@@ -5176,6 +5176,13 @@ export function createMcpServerInstance(
           'Note: no node matched ALL of your terms (keyword search ANDs them), so the search was relaxed to ANY term (OR). These hits each match at least one term — a single missing word likely zeroed the strict search; drop or change it to narrow back down. [degraded:and_relaxed_to_or]',
         );
       }
+      if (degradedFlags.has('encrypted_data_left_out')) {
+        // #5198 (cor:sec:040:05): data is ciphertext on an encrypted memory, so a where/sort on it cannot be answered there.
+        const left = ((result as { encryptedLeftOut?: string[] | null }).encryptedLeftOut ?? []).join(', ');
+        noteLines.push(
+          `Note: a where or sortProperty on data cannot be answered on an encrypted memory (its data is ciphertext), so ${left || 'an encrypted memory'} was left out of this search. [degraded:encrypted_data_left_out]`,
+        );
+      }
       // Spec 049: every scoped result says which scope it ran under, first.
       if (scopeRes) noteLines.unshift(scopeNoteLine(scopeRes));
       const note: string | null = noteLines.length ? noteLines.join('\n') : null;

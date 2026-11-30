@@ -359,9 +359,15 @@ export const typeDefs = `#graphql
     hydration left short (or filled past the depth its ranking was certified
     to) was still incomplete after its one deeper re-ranking (chunk
     granularity flags a short page without re-ranking);
-    \`reason\` is also stopped_early when the page is empty).
+    \`reason\` is also stopped_early when the page is empty), encrypted_data_left_out
+    (#5198, hrn:node:hadronmemory.com:specs:cor:sec:040:05: a \`where\` or \`sortProperty\` on the \`data\` field cannot be
+    answered on an encrypted memory, because its data is ciphertext, so that memory was left
+    out of the search and \`encryptedLeftOut\` names it; a search naming only such a memory
+    returns no hits with the same notice).
     """
     degraded: String
+    "#5198: the URNs of the encrypted memories (all ones you can read) a \`where\`/\`sortProperty\` on \`data\` left out; set with the degraded code encrypted_data_left_out, null otherwise."
+    encryptedLeftOut: [String!]
     "Spec 049 (D-2026-09-13-002): what this search was produced under. Null when no scope applied (the pre-049 accessible set, optionally org-narrowed)."
     scope: SearchScopeInfo
   }
