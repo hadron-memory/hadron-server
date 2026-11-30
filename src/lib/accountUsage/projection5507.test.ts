@@ -7,7 +7,14 @@
  * answer. The boundary cases beneath them are this PR's own.
  */
 import { describe, expect, it } from 'vitest';
-import { projectWindow, FIVE_HOUR_MINUTES, SEVEN_DAY_MINUTES, type UsageSnapshot, type WindowKind } from './projection.js';
+import {
+  projectWindow, FIVE_HOUR_MINUTES, SEVEN_DAY_MINUTES, JUMP_MIN_RISE_PCT, JUMP_MAX_GAP_MS, LOOKBACK_MIN_RISE_PCT,   type UsageSnapshot, type WindowKind,
+} from './projection.js';
+
+/** The just-under values are derived from the imported bars, never hardcoded (#5510 F3). */
+const JUMP_GAP_MIN = JUMP_MAX_GAP_MS / 60_000;
+const JUST_UNDER_RISE = JUMP_MIN_RISE_PCT - 0.1;
+const JUST_UNDER_LOOKBACK_RISE = LOOKBACK_MIN_RISE_PCT - 0.1;
 
 const NOW = new Date('2026-11-10T12:00:00.000Z');
 const MIN = 60_000;
@@ -113,17 +120,17 @@ describe('#5507 boundary: a jump is a rise of 15 points in under 30 minutes', ()
   };
 
   it('15 points over 29 minutes is a jump; 14.9 points is not; 30 minutes apart is not', () => {
-    const jump = run(withStep(15, 29), W);
+    const jump = run(withStep(JUMP_MIN_RISE_PCT, JUMP_GAP_MIN - 1), W);
     expect(jump.burn!.highPctPerHour).toBeLessThan(1);
-    const under = run(withStep(14.9, 29), W);
+    const under = run(withStep(JUST_UNDER_RISE, JUMP_GAP_MIN - 1), W);
     expect(under.burn!.highPctPerHour).toBeGreaterThan(10);
-    const slow = run(withStep(15, 30), W);
+    const slow = run(withStep(JUMP_MIN_RISE_PCT, JUMP_GAP_MIN), W);
     expect(slow.burn!.highPctPerHour).toBeGreaterThan(10);
   });
 
   it('the jump counts in the used share, with history on both sides kept', () => {
-    const p = run(withStep(15, 29), W);
-    expect(p.usedPct).toBeCloseTo(10 + (0.5 * (600 - 29)) / 60 + 15, 6);
+    const p = run(withStep(JUMP_MIN_RISE_PCT, JUMP_GAP_MIN - 1), W);
+    expect(p.usedPct).toBeCloseTo(10 + (0.5 * (600 - (JUMP_GAP_MIN - 1))) / 60 + JUMP_MIN_RISE_PCT, 6);
   });
 });
 
@@ -133,8 +140,8 @@ describe('#5507 boundary: whole steps, a lookback counts only after a rise of 2 
     series(W, 180, 15, (m) => 30 + (m >= 60 ? 0 : total * ((60 - m) / 60)), 100);
 
   it('a rise of exactly 2 over each lookback counts all three (HIGH); 1.9 counts only the longest (LOW)', () => {
-    expect(run(climb(2), W).confidence).toBe('HIGH');
-    const p = run(climb(1.9), W);
+    expect(run(climb(LOOKBACK_MIN_RISE_PCT), W).confidence).toBe('HIGH');
+    const p = run(climb(JUST_UNDER_LOOKBACK_RISE), W);
     expect(p.confidence).toBe('LOW');
     expect(p.status).toBe('PROJECTED');
   });
