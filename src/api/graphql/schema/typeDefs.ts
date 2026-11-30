@@ -11457,8 +11457,8 @@ export const typeDefs = `#graphql
 
     Who may call: the callers attachMemoryToApp admits, refused the same way. No signed-in user:
     UNAUTHENTICATED. An App key, worker session, impersonation or run: FORBIDDEN. An unknown or
-    deleted App, or a caller who is not a member of it: the same FORBIDDEN. A member of an
-    uninstalled App: APP_UNINSTALLED. A call past the caller checks takes one
+    deleted App, or a caller who is neither a member of it nor the owner of a user-owned App: the
+    same FORBIDDEN. A member or that owner of an uninstalled App: APP_UNINSTALLED. A call past the caller checks takes one
     FAN_OUT_READS rate admission before it reads anything.
 
     Candidates: the memories the caller reads in their own right (the same judgment attach applies,
@@ -15202,9 +15202,10 @@ export const typeDefs = `#graphql
     any tenant, and the attach succeeds even when the link stays inert. One memory may be linked into several Apps. A link
     you already hold is success and writes nothing. 'agentRef' is accepted and ignored (deployed clients keep working).
 
-    Person only: a signed-in user acting as themselves, and a member of the App. Typed errors, judged in this order before any
-    write: UNAUTHENTICATED (no signed-in user); FORBIDDEN (an App key, run, worker session or impersonation; also an unknown or
-    deleted App, or a caller who is not a member, one identical answer); MEMORY_NOT_FOUND (unknown, deleted or not readable by
+    Person only: a signed-in user acting as themselves, and a member of the App or the owner of a user-owned App (no
+    membership row needed, as for createMemoryInApp). Typed errors, judged in this order before any write: UNAUTHENTICATED (no
+    signed-in user); FORBIDDEN (an App key, run, worker session or impersonation; also an unknown or deleted App, or a caller
+    who is neither a member nor the owner of a user-owned App, one identical answer); MEMORY_NOT_FOUND (unknown, deleted or not readable by
     you in your own right, one identical answer); UNSUPPORTED_MEMORY_CLASS ('memoryClass: system'); APP_UNINSTALLED.
     No longer answered: MEMORY_ALREADY_APP_SCOPED, ORGANIZATION_MISMATCH, AGENT_NOT_INSTALLED.
     """

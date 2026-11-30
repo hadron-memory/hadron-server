@@ -11,6 +11,8 @@ import { db } from '../../../integrations/db/client.js';
 import { cleanDb, createDbAppAgent, createDbAppMember, createDbOrgAndGraph } from '../../../test/helpers.js';
 import { generateId } from '../../../lib/id.js';
 import { seedRateConfig } from '../../../lib/rateLimit/index.js';
+import { lockAuthorityAnchors } from '../../../lib/auth/authorityAnchors.js';
+import { waitForLockWaitersOfType } from '../../../test/lockWait.js';
 import { typeDefs } from './typeDefs.js';
 import { resolvers, type Context } from './resolvers.js';
 
@@ -135,5 +137,27 @@ describe('#5584: who is still refused', () => {
     const { org } = await createDbOrgAndGraph(db, { orgName: 'attach5584moved', graphName: 'base' });
     await db.app.update({ where: { id: app.id }, data: { organizationId: org.id, ownerUserId: null } });
     expect(await attach(asUser(owner.id), ownerMem.urn, app.id)).toEqual({ refused: { code: 'FORBIDDEN', message: 'Forbidden' } });
+  });
+});
+
+describe('#5584: judged again on the App re-read under its anchor', () => {
+  it('attach vs a concurrent move of the App to an organization: waits on the App anchor, then refuses the former owner', async () => {
+    const { org } = await createDbOrgAndGraph(db, { orgName: 'attach5584race', graphName: 'base' });
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    let held!: () => void;
+    const isHeld = new Promise<void>((r) => { held = r; });
+    const done = db.$transaction(async (tx) => {
+      await lockAuthorityAnchors(tx, [{ kind: 'app', id: app.id }], 'exclusive');
+      await tx.app.update({ where: { id: app.id }, data: { organizationId: org.id, ownerUserId: null } });
+      held();
+      await gate;
+    }, { timeout: 20_000 });
+    await isHeld;
+    // The pre-transaction check reads the committed row (still user-owned) and admits; the re-read under the anchor must not.
+    const racing = attach(asUser(owner.id), ownerMem.urn, app.id);
+    try { await waitForLockWaitersOfType(db, 'advisory', 1); } finally { release(); await done; }
+    expect(await racing).toEqual({ refused: { code: 'FORBIDDEN', message: 'Forbidden' } });
+    expect(await linked(app.id, ownerMem.id)).toBe(0);
   });
 });
