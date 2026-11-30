@@ -246,6 +246,13 @@ describe('#5097 the JWT and cookie routes', () => {
     expect(res.status).toBe(400);
     expect(res.headers.get('location')).toBeNull();
     expect(await db.authCode.count()).toBe(0);
+    // #5540 item 1 (Gravitus N1 on #5521): a READER control with the same unregistered redirect_uri gets the same 400,
+    // byte for byte, so the 400 comes from validateClientAndRedirectUri ahead of the billing check, not from it.
+    const reader = await fetch(url, { redirect: 'manual', headers: { cookie: await cookieOf(readerUser) } });
+    expect(reader.status).toBe(400);
+    expect(reader.headers.get('location')).toBeNull();
+    expect(await reader.text()).toBe(await res.text());
+    expect(await db.authCode.count()).toBe(0);
   });
 
   it('the consent approve is refused when the user became BILLING-only after the page: access_denied, no code minted', async () => {
@@ -384,18 +391,21 @@ describe('#5097 every user credential path fills roles from the stored row', () 
     expect(firstError(await gql('{ me { id } }', readerKey))).toEqual(FORBIDDEN);
   });
 
-  it('OAuth access token: issued through consent and /oauth/token to a READER, refused on /mcp once the row says BILLING; a code approved before the demotion and redeemed after it yields a token refused the same way', async () => {
+  it('OAuth access token: issued through consent and /oauth/token to a READER, refused on /mcp and /graphql once the row says BILLING; a code approved before the demotion and redeemed after it yields a token refused the same way', async () => {
     const REDIRECT = 'https://client.example.com/callback';
     const clientId = `dcr_${'d'.repeat(32)}`;
     const resource = `${base}/mcp`;
     await db.oAuthClient.create({ data: { clientId, clientName: 'B5097 Token Client', redirectUris: [REDIRECT] } });
     const cookie = `hadron_token=${await signJwt({ sub: readerUser, roles: [] })}`;
+    // #5540 item 2: `account` beside `mcp`, so the token reaches /graphql at all. An `mcp`-only token is refused there by
+    // the OAuth scope check before billingOnlyPlugin runs, which would leave the plugin unpinned.
+    const scope = 'mcp account';
     const approve = async () => {
       const verifier = randomBytes(32).toString('base64url');
       const challenge = createHash('sha256').update(verifier).digest('base64url');
       const page = await fetch(`${base}/oauth/authorize?${new URLSearchParams({
         response_type: 'code', client_id: clientId, redirect_uri: REDIRECT, code_challenge: challenge,
-        code_challenge_method: 'S256', resource, scope: 'mcp',
+        code_challenge_method: 'S256', resource, scope,
       })}`, { redirect: 'manual', headers: { cookie } });
       expect(page.status).toBe(200);
       const html = await page.text();
@@ -407,7 +417,7 @@ describe('#5097 every user credential path fills roles from the stored row', () 
         },
         body: new URLSearchParams({
           _csrf: html.match(/name="_csrf"\s+value="([^"]+)"/)![1], decision: 'approve', client_id: clientId,
-          redirect_uri: REDIRECT, code_challenge: challenge, code_challenge_method: 'S256', resource, scope: 'mcp',
+          redirect_uri: REDIRECT, code_challenge: challenge, code_challenge_method: 'S256', resource, scope,
           grant_proof: html.match(/name="grant_proof"\s+value="([^"]+)"/)![1],
         }).toString(),
       });
@@ -427,11 +437,16 @@ describe('#5097 every user credential path fills roles from the stored row', () 
     const ok = await mcp(token, initialize());
     expect(ok.status).toBe(200);
     await ok.text();
+    expect((await gql('{ me { id } }', token)).json.data?.me?.id).toBe(readerUser);
     await db.user.update({ where: { id: readerUser }, data: { roles: ['BILLING'] } });
     for (const t of [token, await redeem(pending)]) {
       const refused = await mcp(t, initialize());
       expect(refused.status).toBe(403);
       expect(await refused.json()).toMatchObject({ error: 'Forbidden', code: 'FORBIDDEN' });
+      // #5540 item 2 (Gravitus N2 on #5521): the same token is refused on /graphql too, FORBIDDEN from billingOnlyPlugin.
+      const gqlRefused = await gql('{ me { id } }', t);
+      expect(firstError(gqlRefused)).toEqual(FORBIDDEN);
+      expect(gqlRefused.json.data ?? null).toBeNull();
     }
   });
 
