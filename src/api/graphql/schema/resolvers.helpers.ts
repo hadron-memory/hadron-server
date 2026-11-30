@@ -1406,6 +1406,11 @@ export async function canReadMemoryRecord(
       memory.class === 'system' && isPlatformAdmin(ctx) &&
       await isUserOwnedAgentDefinition(ctx.db, memory.id)
     ) return true;
+    // #5418 (hrn:node:hadronmemory.com:specs:cor:acl:140:02 form (b), hrn:node:hadronmemory.com:specs:cor:api:120:03): a pure App
+    // key holding grant:read, or a userless run, opens a user-owned memory its App holds a live `memory.read` grant for, read
+    // WHOLE (a branch-only grant leaves the record unreadable, #5412). The one judge, asked at use; it gives nothing to any other
+    // shape (a person gains nothing from the App's grant), and its target rule admits only knowledge and group here.
+    if ((await grantReadReachFor(ctx.db, ctx, [memory.id])).has(memory.id)) return true;
     // A user-owned App's Worker row is also visible to its current holder.
     // The shared content gate checks the casting and excludes team/session rows.
     if (memory.class !== 'app') return false;

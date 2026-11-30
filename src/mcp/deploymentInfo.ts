@@ -462,7 +462,12 @@ import { serverInfoFieldPresence } from '../lib/signing/surface.js';
 // 0.71.0 — ADDITIVE (#5611, cor:sec:070:02 Proposed "Listing one's own open requests"; companion of hadron-cli#3332): the query `secretChangeRequests` lists the caller's
 // own OPEN secret change requests (newest first, at most 100), under the requester-only gate of `secretChangeRequest`; every other caller gets an empty
 // list. Absent where signing is off. No MCP twin (cor:api:240:02). No migration. (0.67.0 is #5453 PR B; 0.70.0 is #5186; the first number this PR claimed, 0.68.0, went to another open PR's range.)
-export const HADRON_SERVER_VERSION = '0.71.0';
+// 0.75.0 — BEHAVIOUR (no SDL shape change) (#5418, cor:acl:140:02 form (b), cor:api:120:03): a `memory.read` grant may name a USER-OWNED
+// knowledge or group memory (the `user-owned` target refusal is gone); its owning user signs it. A userless run, and a key holding
+// `grant:read`, then read it on every surface alike: a grant arm in the record gate (`memory(ref:)`, the key's `memories`) beside MCP's
+// row-gate arm, which moves below the personal/private branch. Form (a), links (still inert) and `memory.write` are unchanged. SDL text
+// only: `AppAttachedMemory.active` and `attachMemoryToApp` say a link reads nothing on its own. (0.72.0 to 0.74.0 are claimed by open PRs.)
+export const HADRON_SERVER_VERSION = '0.75.0';
 
 /**
  * #1006 — the MCP surface's CAPABILITY tokens: what this build can actually do,
