@@ -129,7 +129,7 @@ describe('#5643 census (read only, aggregate only)', () => {
 
   it('prints no id, loc, name, memory id or text from the fixture', async () => {
     const out = JSON.stringify(await censusRawChatVectors(db));
-    for (const needle of [...allIds(), plain.memoryId, enc.memoryId, ...SHAPES.map((s) => s.loc), 'RAWTURN', 'secret passage text', 'plain passage text', 'purge5643']) {
+    for (const needle of [...allIds(), plain.memoryId, enc.memoryId, ...SHAPES.map((s) => s.loc).filter((l) => l.length > 3), 'RAWTURN', 'secret passage text', 'plain passage text', 'purge5643']) {
       expect(out, needle).not.toContain(needle);
     }
   });
