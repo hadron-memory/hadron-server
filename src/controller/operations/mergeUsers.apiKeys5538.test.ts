@@ -54,7 +54,7 @@ describe('mergeUsers API keys (#5538)', () => {
     let keyId = '';
     const issuing = db.$transaction(async tx => {
       await lockAuthorityAnchors(tx, [{ kind: 'user', id: source.id }], 'shared');
-      const key = await mintUserApiKeyInTx(tx, { userId: source.id, createdBy: source.id });
+      const key = await mintUserApiKeyInTx(tx, { userId: source.id, createdBy: source.id, label: 'race', issuedVia: 'test' });
       keyId = key.userApiKey.id;
       ready();
       await gate;
