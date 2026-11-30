@@ -454,7 +454,15 @@ import { serverInfoFieldPresence } from '../lib/signing/surface.js';
 // whose approval is the compiled node's CURRENT approval, so recompiling an earlier approved text does not bring it back. A client that treated the
 // write refusal as "ask a person to edit" can now let the session edit and compile, and ask the person to approve.
 // (0.66.0 is #5453 PR A, which this is stacked on.)
-// 0.69.0 — BREAKING (SDL removal + migration) (#5446, the contract step of #5404 (0.58.0); cor:acl:140:02, cor:agt:010:01): the retired
+// 0.70.0 — BEHAVIOUR (no SDL shape change) (#5186, A4 of #5182; cor:dmo:060:20): `createMemoryInApp` no longer refuses a personal or
+// private memory in a USER-OWNED App. The person is owner and tenant (organizationId null, ownerUserId = userId), the URN roots on their
+// handle, and the App's user-owner needs no app_members row for their own memory (serialized by an advisory lock on App and user).
+// `App.viewerAppUserMemoryClasses` answers the same for that owner. No access rule changes: neither the App owner nor a member reads the
+// other's memory. The viewer field's admission cost is re-measured: 22 per App (was 24). (0.65.0 is #5443, 0.66.0 is #5453 A; 0.67.0 is #5453 PR B; 0.68.0 and 0.69.0 are claimed by open PRs.)
+// 0.71.0 — ADDITIVE (#5611, cor:sec:070:02 Proposed "Listing one's own open requests"; companion of hadron-cli#3332): the query `secretChangeRequests` lists the caller's
+// own OPEN secret change requests (newest first, at most 100), under the requester-only gate of `secretChangeRequest`; every other caller gets an empty
+// list. Absent where signing is off. No MCP twin (cor:api:240:02). No migration. (0.67.0 is #5453 PR B; 0.70.0 is #5186; the first number this PR claimed, 0.68.0, went to another open PR's range.)
+// 0.76.0 — BREAKING (SDL removal + migration) (#5446, the contract step of #5404 (0.58.0); cor:acl:140:02, cor:agt:010:01): the retired
 // unsigned-grant doors are REMOVED, now that hadron-cli v0.63.0 (carrying hadron-cli#3319) no longer calls them. GraphQL: the queries
 // `appMemoryWriteGrants` and `automationReadGrants`, the mutations `setAppMemoryWriteGrant`, `revokeAppMemoryWriteGrant`,
 // `setAutomationReadGrant` and `revokeAutomationReadGrant`, the types `AppMemoryWriteGrant` and `AutomationReadGrant`, and the field
@@ -462,8 +470,8 @@ import { serverInfoFieldPresence } from '../lib/signing/surface.js';
 // `hadron_set_automation_read_grant`, `hadron_revoke_automation_read_grant` and `hadron_list_automation_read_grants` are no longer listed
 // and answer as an unknown tool. The `DOOR_RETIRED` code is gone with them. The migration drops the four tables (empty since 0.58.0) and
 // their trigger functions, waiting at most 5 s for a lock and refusing with HDPRF (boot retries) when it is not granted. The signed
-// `memory.read` and `memory.write` grants (`createGrant`) are unchanged. (Renumbered from 0.66.0, which main took with #5461 (#5453 PR A); 0.67.0 is #5453 PR B, and 0.68.0 is claimed by an open PR.)
-export const HADRON_SERVER_VERSION = '0.69.0';
+// `memory.read` and `memory.write` grants (`createGrant`) are unchanged. (Renumbered from 0.66.0, which main took with #5461 (#5453 PR A), then from 0.69.0, which main passed at 0.71.0 (#5611); 0.72.0-0.75.0 are claimed by open PRs.)
+export const HADRON_SERVER_VERSION = '0.76.0';
 
 /**
  * #1006 — the MCP surface's CAPABILITY tokens: what this build can actually do,

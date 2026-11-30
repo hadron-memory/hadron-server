@@ -1774,6 +1774,18 @@
       "why": "Function created and owned by the raw-SQL corpus; lives outside the Prisma schema entirely."
     },
     {
+      "name": "hadron_usage_cost_correction_user_merged",
+      "kind": "function",
+      "file": "usage-cost-correction-invariants.sql",
+      "why": "Function created and owned by the raw-SQL corpus; lives outside the Prisma schema entirely."
+    },
+    {
+      "name": "hadron_usage_cost_corrections_append_only",
+      "kind": "function",
+      "file": "usage-cost-correction-invariants.sql",
+      "why": "Function created and owned by the raw-SQL corpus; lives outside the Prisma schema entirely."
+    },
+    {
       "name": "hadron_usage_rollup_after_delete",
       "kind": "function",
       "file": "usage-activity-rollup-invariants.sql",
@@ -3163,6 +3175,12 @@
       "name": "usage_activity_cells.usage_activity_cells_drop_zero",
       "kind": "trigger",
       "file": "usage-activity-rollup-invariants.sql",
+      "why": "Trigger wiring an invariant to its table; lives outside the Prisma schema entirely."
+    },
+    {
+      "name": "usage_cost_corrections.usage_cost_corrections_append_only",
+      "kind": "trigger",
+      "file": "usage-cost-correction-invariants.sql",
       "why": "Trigger wiring an invariant to its table; lives outside the Prisma schema entirely."
     },
     {

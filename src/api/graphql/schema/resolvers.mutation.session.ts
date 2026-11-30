@@ -2501,23 +2501,35 @@ export const sessionMutations = {
         } else {
           // Anonymous session — create a scratch memory with expiry. Anonymous
           // memories are always plaintext until linkMemoryToUser promotes them.
-          const org = await tx.organization.findUniqueOrThrow({
-            where: { id: agent.organizationId }, select: { urn: true },
-          });
+          //
+          // cor:acl:010:01: a user-owned App has no anonymous visitors. Refused before any write; an identified end user there
+          // is unaffected.
+          if (app.organizationId === null) {
+            throw new GraphQLError('Anonymous sessions are not available in a user-owned App; pass externalUserId.', {
+              extensions: { code: 'BAD_USER_INPUT' },
+            });
+          }
+          // hadron-internal#99: an app-class row belongs to the APP's tenant, not the Agent's. Another organization's Agent that
+          // an App runs would otherwise leave a row under the Agent's organization, which the tenant bound on app-class rows
+          // refuses every write to.
+          const orgId = app.organizationId;
+          // Loud, as before: a missing organization row throws (no silent fallback to the App URN's root).
+          const rootOrg = await tx.organization.findUniqueOrThrow({ where: { id: orgId }, select: { urn: true } });
+          const rootUrn = rootOrg.urn;
           const opaqueId = generateId();
           const agentSlug = agentSlugFromUrn(agent.urn);
           // #697 Stage 3: flat single-atom v2 urn (`<org>:<opaqueId>`) — the anon
           // scope lives in the row columns, not the URN path (see the app-user
           // branch above). Fresh opaque id ⇒ no collision, stored unaliased.
           const memoryUrn = await mintMemoryUrnV2(tx, {
-            root: org.urn,
+            root: rootUrn,
             desiredSlug: opaqueId,
             authorRoot: agentSlug,
           });
           const expires = new Date(Date.now() + app.anonymousTtlDays * 24 * 60 * 60 * 1000);
           const created = await tx.memory.create({
             data: {
-              organizationId: agent.organizationId,
+              organizationId: orgId,
               urn: memoryUrn,
               name: `Anonymous session (${agent.name})`,
               // Anonymous: no userId yet (linkMemoryToUser later may set

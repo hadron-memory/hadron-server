@@ -59,7 +59,8 @@ import { resolveMemoryRef } from '../../../lib/entityRef/memoryRef.js';
 import { MemoryNotFoundError } from '../../../lib/asset/gate.js';
 import { resolveOrgRef } from '../../../lib/entityRef/orgRef.js';
 import { deriveSlugFromName } from '../../../lib/urn.js';
-import { derivedSlugBase, nextFreeDerivedSlug } from '../../../lib/derivedSlug.js';
+import { derivedSlugBase, isUrnUniqueViolationOf, nextFreeDerivedSlug, retryDerivedSlugRace } from '../../../lib/derivedSlug.js';
+import { agentTakenAmong } from '../../../lib/derivedSlugProbes.js';
 import { assertStorableText } from '../../../lib/unstorableTextInput.js';
 import { normalizeHandleOrNull } from '../../../lib/userHandle.js';
 import { generateId } from '../../../lib/id.js';
@@ -359,19 +360,14 @@ export async function createAgentCore(ctx: Context, input: CreateAgentCoreInput)
   if (!supplied) assertNameNotBlank(name, 'Agent');
   // #5203 S3: a slug DERIVED from the name never refuses the create (hrn:node:hadronmemory.com:specs:cor:urn:010:01).
   // It skips a reserved word, an Agent row holding the URN (live or deleted) and, when the system memory is
-  // auto-provisioned, any memory holding `<urn>-system` (as `urn` or `legacyUrn`). A deleted holder is never
-  // reclaimed, so it stays restorable. A SUPPLIED slug keeps today's answers below.
-  const agentSlug = supplied
-    ? suppliedSlug(input.slug!)
-    : await nextFreeDerivedSlug(derivedSlugBase(name), async (candidate) => {
-      const urn = `${namespace}:${candidate}`;
-      if (await ctx.db.agent.count({ where: { urn } })) return true;
-      return !systemMemoryId && (await ctx.db.memory.count({
-        where: { OR: [{ urn: `${urn}-system` }, { legacyUrn: `${urn}-system` }] },
-      })) > 0;
-    });
-  const agentUrn = `${namespace}:${agentSlug}`;
-  // Check for existing agent with the same URN (a supplied slug only: a derived one was minted free above). A tombstone
+  // auto-provisioned, any memory holding `<urn>-system` (as `urn` or `legacyUrn`). Not reclaiming a deleted holder (it
+  // stays restorable) is the #5203 gate's choice (section 3), not spec text. A SUPPLIED slug keeps today's answers below.
+  // #5300: the probe is one query per table per batch of candidates, and the create runs again with a fresh slug when
+  // it loses the race for a derived one (retryDerivedSlugRace around the transaction below).
+  const mintAgentUrn = async () => `${namespace}:${await nextFreeDerivedSlug(
+    derivedSlugBase(name), agentTakenAmong(ctx.db, namespace, { systemMemory: !systemMemoryId }))}`;
+  let agentUrn = supplied ? `${namespace}:${suppliedSlug(input.slug!)}` : '';
+  // Check for existing agent with the same URN (a supplied slug only: a derived one is minted free in the retry below). A tombstone
   // is reclaimed — worker-name permanence lives on Worker rows (cor:agt:020:02), never on
   // agent tombstones (the #974 re-cut removed the persona-reservation branch
   // here; a Worker's agent FK is Restrict, so a casting's agent can't be a
@@ -432,21 +428,30 @@ export async function createAgentCore(ctx: Context, input: CreateAgentCoreInput)
   let createdAgent!: Awaited<ReturnType<typeof createAgentTx>>;
   // #4218: the one name a promotion's not-found carries: the caller's own ref, else the id they passed.
   const promotionTargetName: string | undefined = systemMemoryRef ?? systemMemoryId;
-  for (let attempt = 1; ; attempt++) {
-    const promotionOwner = systemMemoryId ? await observePromotionOwner(ctx.db, systemMemoryId) : null;
-    try {
-      createdAgent = await createAgentTx(promotionOwner);
-      break;
-    } catch (e) {
-      if (!(e instanceof PromotionOwnerDriftError)) throw e;
-      if (attempt >= MAX_PROMOTION_OWNER_ATTEMPTS) {
-        // #4218: a drift is only observed for a promotion, so `systemMemoryId` is set. Name the caller's OWN
-        // reference when they gave one (#4140, cor:api:140:03), else the id; never a non-null assertion.
-        if (promotionTargetName === undefined) throw e;
-        throw promotionTargetNotFound(promotionTargetName);
+  // #5300: on a derived slug, a lost race (the winner's Agent or system memory holds the URN, seen as a unique
+  // violation or by the system-memory pre-check) runs the whole transaction again under the next free slug. A
+  // supplied slug is never retried and keeps AGENT_URN_TAKEN.
+  createdAgent = await retryDerivedSlugRace(
+    !supplied,
+    (e) => e instanceof AgentUrnTakenError || isUrnUniqueViolationOf(e, ['Agent', 'Memory']),
+    async () => {
+      if (!supplied) agentUrn = await mintAgentUrn();
+      for (let attempt = 1; ; attempt++) {
+        const promotionOwner = systemMemoryId ? await observePromotionOwner(ctx.db, systemMemoryId) : null;
+        try {
+          return await createAgentTx(promotionOwner);
+        } catch (e) {
+          if (!(e instanceof PromotionOwnerDriftError)) throw e;
+          if (attempt >= MAX_PROMOTION_OWNER_ATTEMPTS) {
+            // #4218: a drift is only observed for a promotion, so `systemMemoryId` is set. Name the caller's OWN
+            // reference when they gave one (#4140, cor:api:140:03), else the id; never a non-null assertion.
+            if (promotionTargetName === undefined) throw e;
+            throw promotionTargetNotFound(promotionTargetName);
+          }
+        }
       }
-    }
-  }
+    },
+  );
   function createAgentTx(promotionOwner: PromotionOwner | null) {
   return ctx.db.$transaction(async (tx) => {
     let resolvedSystemMemoryId: string;
@@ -555,7 +560,9 @@ export async function createAgentCore(ctx: Context, input: CreateAgentCoreInput)
     // surfaces as P2002 on the agent (or derived system-memory) urn unique
     // instead. Map it to the same typed refusal the pre-check throws, so
     // callers see a stable code instead of a raw P2002.
+    // #5300: a derived slug's clash is left as it came, so the retry around this transaction judges the exact index.
     if (
+      supplied &&
       e instanceof Prisma.PrismaClientKnownRequestError &&
       e.code === 'P2002' &&
       String((e.meta as { target?: unknown } | undefined)?.target ?? '').includes('urn')

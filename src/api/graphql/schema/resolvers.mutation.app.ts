@@ -57,7 +57,8 @@ import { resolveAgentRef } from '../../../lib/entityRef/agentRef.js';
 import { resolveAppRef } from '../../../lib/entityRef/appRef.js';
 import { resolveOrgRef } from '../../../lib/entityRef/orgRef.js';
 import { deriveSlugFromName } from '../../../lib/urn.js';
-import { derivedSlugBase, nextFreeDerivedSlug } from '../../../lib/derivedSlug.js';
+import { derivedSlugBase, isUrnUniqueViolationOf, nextFreeDerivedSlug, retryDerivedSlugRace } from '../../../lib/derivedSlug.js';
+import { appTakenAmong } from '../../../lib/derivedSlugProbes.js';
 import { parsePolicyLink } from '@hadron-memory/access-control';
 import { GraphQLError } from 'graphql';
 import { uninstallApp, reinstallApp, locateForDelete } from './appInstallState.js';
@@ -527,13 +528,16 @@ export const appMutations = {
       // #5203 S3: with no `urn` supplied the slug is DERIVED from the name and never refuses the create
       // (hrn:node:hadronmemory.com:specs:cor:urn:010:01). It skips a reserved word and any App row holding the URN on
       // the active index (`uninstalled_at IS NULL`, the scope of apps_urn_active_uniq), live or deleted, so a deleted
-      // holder is never reclaimed. A supplied `urn` keeps today's answers below.
+      // holder is not reclaimed. A supplied `urn` keeps today's answers below.
+      // #5300: the probe is one query per batch of candidates, and the App's own transaction runs again under the next
+      // free slug when it loses the race for a derived one (retryDerivedSlugRace below). Not reclaiming a deleted holder
+      // is the #5203 gate's choice (section 3), not spec text.
       if (urn == null) assertNameNotBlank(name, 'App');
-      const appSlug = urn != null
-        ? deriveSlugFromName(urn)
-        : await nextFreeDerivedSlug(derivedSlugBase(name), async (candidate) =>
-          (await ctx.db.app.count({ where: { urn: `${namespace}:${candidate}`, uninstalledAt: null } })) > 0);
-      const appUrn = `${namespace}:${appSlug}`;
+      const derived = urn == null;
+      const mintAppUrn = async () => `${namespace}:${derived
+        ? await nextFreeDerivedSlug(derivedSlugBase(name), appTakenAmong(ctx.db, namespace))
+        : deriveSlugFromName(urn!)}`;
+      let appUrn = derived ? '' : await mintAppUrn();
 
       // 009-install-agent-flow: agentRef is required (typeDef gate). Resolve the
       // Agent (resolveAgentRef rejects soft-deleted Agents).
@@ -683,7 +687,9 @@ export const appMutations = {
           (await findExistingDependencyApp(ctx.db, resolvedOrgId, agentId)) ? 0n : 1n,
         )).then((xs) => xs.reduce<bigint>((a, b) => a + b, 0n))
         : 0n;
-      const createdApp = await withAuthorizedTx(
+      const createdApp = await retryDerivedSlugRace(derived, (e) => isUrnUniqueViolationOf(e, ['App']), async () => {
+      if (derived) appUrn = await mintAppUrn();
+      return withAuthorizedTx(
         ctx,
         [
           ...(resolvedOrgId ? [{ kind: 'org' as const, id: resolvedOrgId }] : []),
@@ -764,6 +770,7 @@ export const appMutations = {
           return app;
         },
       );
+      });
 
       // #951 — provision the App's own class='app' shared memory NOW, the way
       // an Agent's system memory is provisioned at Agent-create time. Until
