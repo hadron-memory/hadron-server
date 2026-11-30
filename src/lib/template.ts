@@ -1,4 +1,3 @@
-import { parseIncludeTags } from './includes/parseIncludeTags.js';
 import { spliceIncludes, type SpliceOptions } from './includes/spliceIncludes.js';
 import { LiteralGuardCollision, makeLiteralGuard, restoreLiteralTags } from './includes/literalGuard.js';
 import { ResolutionBudget, isContentResolutionLimitError } from './includes/resolutionBudget.js';
@@ -12,20 +11,6 @@ import {
   isMultiHumanChatHost,
   multiHumanDataView,
 } from './memoryDataView.js';
-
-/**
- * Shared literal partial grammar for rendering and automation consent: the
- * same-memory loc targets of the include tags in `content` (#2040 — the one
- * parser, `parseIncludeTags`; URN targets are S2's). Never throws: a malformed
- * tag is refused at write time, and a stored one renders as before.
- */
-export function templatePartialLocs(content: string): string[] {
-  try {
-    return [...new Set(parseIncludeTags(content).filter(t => t.kind === 'loc').map(t => t.target))];
-  } catch {
-    return [...new Set([...content.matchAll(/\{\{>\s*([^}]+)\s*\}\}/g)].map(match => match[1].trim()))];
-  }
-}
 
 /**
  * Compile a Mustache template against node data.
