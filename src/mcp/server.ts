@@ -8378,7 +8378,7 @@ export function createMcpServerInstance(
         return textResult(JSON.stringify({
           objects: result.objects,
           total: result.total,
-          ...(result.encryptedLeftOut?.length ? { degraded: result.degraded ?? null, encryptedLeftOut: result.encryptedLeftOut } : {}),
+          ...(result.encryptedLeftOut || result.degraded ? { degraded: result.degraded ?? null, encryptedLeftOut: result.encryptedLeftOut ?? [] } : {}),
         }, null, 2));
       } catch (e) {
         return toolErrorResult(e, () => `Error: ${e instanceof Error ? e.message : 'query failed'}`, 'hadron_find_objects:resolver');

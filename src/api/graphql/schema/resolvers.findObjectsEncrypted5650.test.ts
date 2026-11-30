@@ -9,6 +9,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../integrations/db/client.js';
 import { cleanDb } from '../../../test/helpers.js';
 import { generateId } from '../../../lib/id.js';
+import { encryptedNoticeOf } from '../../../lib/retrieval/encryptedDataNotice.js';
 import { createTestableMcpServer } from '../../../mcp/server.js';
 import type { AuthContext } from '../../../middleware/auth.js';
 import { resolvers, type Context } from './resolvers.js';
@@ -42,7 +43,7 @@ async function mkMemory(slug: string, isEncrypted: boolean) {
 
 beforeEach(async () => {
   await cleanDb(db);
-  const n = Math.floor(Math.random() * 1_000_000);
+  const n = generateId().toLowerCase();
   org = await db.organization.create({ data: { name: 'Fo', urn: `fo5650-${n}.example` }, select: { id: true, urn: true } });
   userId = (await db.user.create({ data: { handle: `fo5650-${n}`, roles: ['READER'] } })).id;
   await db.orgMember.create({ data: { organizationId: org.id, userId, role: 'READER' } });
@@ -56,8 +57,16 @@ describe('#5650 findObjects (GraphQL)', () => {
   it('a data where over an encrypted memory names it, with the degraded code and no rows', async () => {
     const r = await find(enc.id, { where: dataWhere });
     expect(r.objects).toEqual([]);
+    expect(r.total).toBe(0);
     expect((r.degraded ?? '').split(',')).toContain('encrypted_data_left_out');
     expect(r.encryptedLeftOut).toEqual([enc.urn]);
+  });
+
+  it('a data leaf nested deep, beside a properties leaf, or with a match, still names the memory', async () => {
+    const props = { path: ['k'], as: 'number', eq: 1 };
+    const deep = { and: [props, { or: [{ not: dataWhere }] }] };
+    expect((await find(enc.id, { where: deep })).encryptedLeftOut).toEqual([enc.urn]);
+    expect((await find(enc.id, { where: dataWhere, match: { k: 1 } })).encryptedLeftOut).toEqual([enc.urn]);
   });
 
   it('the data leaf under and/or/not triggers it too', async () => {
@@ -108,6 +117,11 @@ describe('#5650 hadron_find_objects (MCP)', () => {
     expect(out.encryptedLeftOut).toEqual([enc.urn]);
   });
 
+  it('a tool error is not read as a notice', async () => {
+    const text = await createTestableMcpServer(auth()).callToolText('hadron_find_objects', { memoryUrn: enc.urn, type: 'rec', where: { bogus: 1 } });
+    expect(text).toMatch(/^Error|BAD_USER_INPUT|bad_user_input|\[/);
+  });
+
   it('the no-where happy path keeps the exact { objects, total } shape', async () => {
     const out = await mcp(enc.urn, {});
     expect(Object.keys(out).sort()).toEqual(['objects', 'total']);
@@ -120,5 +134,17 @@ describe('#5650 hadron_find_objects (MCP)', () => {
     expect(Object.keys(out).sort()).toEqual(['objects', 'total']);
     const o = await mcp(enc.urn, { where: dataWhere }, outsiderId);
     expect(JSON.stringify(o)).not.toContain(enc.urn);
+    expect(Object.keys(o).sort()).toEqual(['objects', 'total']);
+  });
+});
+
+describe('#5650 encryptedNoticeOf', () => {
+  it('reports on the code or on the list, never on neither', () => {
+    expect(encryptedNoticeOf({ degraded: 'encrypted_data_left_out', encryptedLeftOut: ['u'] })).toEqual({ degraded: 'encrypted_data_left_out', encryptedLeftOut: ['u'] });
+    expect(encryptedNoticeOf({ degraded: 'stopped_early,encrypted_data_left_out' })).toEqual({ degraded: 'stopped_early,encrypted_data_left_out', encryptedLeftOut: [] });
+    expect(encryptedNoticeOf({ encryptedLeftOut: ['u'] })).toEqual({ degraded: 'encrypted_data_left_out', encryptedLeftOut: ['u'] });
+    expect(encryptedNoticeOf({ degraded: 'stopped_early' })).toBeNull();
+    expect(encryptedNoticeOf({ encryptedLeftOut: [] })).toBeNull();
+    expect(encryptedNoticeOf(null)).toBeNull();
   });
 });

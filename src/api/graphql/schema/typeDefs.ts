@@ -9587,7 +9587,7 @@ export const typeDefs = `#graphql
     \`match\`, \`sort\` and a \`where\` on properties never trigger it). Null otherwise.
     """
     degraded: String
-    "#5650: the URN of the encrypted memory a \`where\` on \`data\` left out (a memory you can read); set with the degraded code, null otherwise."
+    "#5650: the URNs of the encrypted memories (here at most the one named) a \`where\` on \`data\` left out (a memory you can read); set with the degraded code, null otherwise."
     encryptedLeftOut: [String!]
   }
 
