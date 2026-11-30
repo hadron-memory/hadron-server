@@ -12359,9 +12359,11 @@ export const typeDefs = `#graphql
       replyToSeq: Int
       """
       Only false suppresses automatic read-cursor advancement. Session
-      attribution, read usage and the eligible owned-session heartbeat remain.
-      Omitted, null and true preserve normal contiguous-page acknowledgement;
-      callers opting out acknowledge explicitly after successful delivery.
+      attribution and the eligible owned-session heartbeat remain; a delivered
+      message records no node read event (hrn:node:hadronmemory.com:specs:cor:dmo:080:02,
+      #1443). Omitted, null and true preserve normal contiguous-page
+      acknowledgement; callers opting out acknowledge explicitly after
+      successful delivery.
       """
       advanceReadState: Boolean = true
       sinceSeq: Int
@@ -12441,8 +12443,10 @@ export const typeDefs = `#graphql
       """
       expectedIncarnation: Int
       """
-      #2181 — as on teamChatMessages: only false suppresses automatic read-cursor advancement (session attribution, the
-      check stamp and the heartbeat remain), so a pinned page can be acknowledged explicitly after it is delivered.
+      #2181 — as on teamChatMessages: only false suppresses automatic read-cursor advancement (the
+      check stamp and the heartbeat remain; a delivered message records no node read event —
+      hrn:node:hadronmemory.com:specs:cor:dmo:080:02, #1443), so a pinned page can be acknowledged
+      explicitly after it is delivered.
       """
       advanceReadState: Boolean = true
     ): TeamChatMessagesPage!

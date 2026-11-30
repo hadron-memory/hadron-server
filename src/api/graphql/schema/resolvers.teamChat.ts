@@ -78,7 +78,7 @@ import { appTenantRowFilter, isTeamSpaceRow, teamSpaceAudienceFilter, teamSpaceO
 // Spec 049 Phase 4 — the Channel row the team chat became.
 import { DEFAULT_CHANNEL_NAME, ensureChannelWithRoot } from '../../../lib/channels.js';
 import { locateTeamAgent, appNotFound, resolveAppRefConcealed, isAppGateRefusal } from '../../../lib/auth/workerRead.js';
-import { recordNodeUsage, recordNodeWrite } from '../../../lib/usageRecorder.js';
+import { attributedRequestActivity, recordNodeWrite } from '../../../lib/usageRecorder.js';
 import { escapePrismaLikePattern } from '../../../lib/literalLocPrefix.js';
 import { nodeUrnRoundTrips, safeNodeUrnV2 } from '../../../lib/urnEmit.js';
 import { mapChatSeqConflict } from '../../../lib/prismaErrors.js';
@@ -1546,17 +1546,35 @@ async function readChannelRoot(
     id: true, loc: true, seq: true, content: true, data: true, createdAt: true,
   };
 
-  // #1061 — reading the transcript returns message CONTENT, so each message
-  // handed back is a read. Recorded on the page actually returned, never on
-  // the wider candidate set a mentions filter scans: `take: 0` (a pure count
-  // probe) and a filtered-out message both correctly record nothing.
-  const recordRead = (rows: readonly { id: string; loc: string }[]): void => {
-    recordNodeUsage(
-      ctx.db,
-      'read',
-      rows.map((r) => ({ id: r.id, loc: r.loc, memoryId: root.memoryId })),
-      ctx,
-    );
+  // #5606 (S1 of #1443, Holger's option 3, 2026-11-29) — a team-chat message
+  // DELIVERED to a reader is no longer a node read the platform meters: this
+  // door records no `read` usage event, for any caller. The event carried one
+  // session-facing effect — its `counts_as_activity` stamp fed `isSessionLive`,
+  // the stall windows and the roster through the event row — and this function
+  // now carries that effect through the SAME judgment the recorder used:
+  // `attributedRequestActivity`, the exact function `recordNodeUsage` called
+  // for the stamp. When the request's activity counts, the delivery writes the
+  // heartbeat column every other carrier writes (`touchLiveSession`); the same
+  // instant main stamped the event, so liveness and the stall clocks measure
+  // from the same moment either way (cor:agt:020:11 rule 3).
+  //
+  // What that WIDER-than-#1540 stamp covered, and still does: a USER reader's
+  // session stays driven even when `maybeAdvanceOwnChannelRead`'s stricter
+  // own-worker heartbeat (`ownLiveSessionWorker`) touches nothing — a
+  // workerless session, or one whose worker has since been retired or rebound.
+  // A PURE App key bound to a session never gets a delivered page here at all
+  // (the session-scoped isolation drops the team-space fold from its memory
+  // reach), so no App-key shape loses a carrier; `attributedRequestActivity`
+  // is kept as the one shared judgment so that stays true by construction, not
+  // by re-derivation. Impersonated callers and sessions the principal does not
+  // own count as nothing, exactly as their events never did. This fires only
+  // on a delivered page: `take: 0` (a pure count probe) and an empty page
+  // touch nothing, exactly as they recorded nothing.
+  const touchChatDeliverySession = async (delivered: number): Promise<void> => {
+    if (delivered <= 0 || !ctx.sessionId) return;
+    if (await attributedRequestActivity(ctx.db, ctx, ctx.sessionId)) {
+      await touchLiveSession(ctx.db, ctx.sessionId);
+    }
   };
 
   const envelopeFilters: Prisma.NodeWhereInput[] = [];
@@ -1626,7 +1644,7 @@ async function readChannelRoot(
       page = backward ? found.slice(0, take).reverse() : found.slice(skip, skip + take);
       total = found.length;
     }
-    recordRead(page.map((m) => m.row));
+    await touchChatDeliverySession(page.length);
     const out = { items: page.map((m) => m.msg), total };
     // #2018: the own-read advance moves marks only for the worker this page was filtered by.
     if (workerId !== null) recordMentionsWorker(out, workerId);
@@ -1644,13 +1662,13 @@ async function readChannelRoot(
   });
   // Back to ascending: the window moved, the render order never does.
   if (backward) rows.reverse();
-  // Project BEFORE recording (PR #1062 review — Copilot): `projectMessage`
-  // decrypts, and on an encrypted memory with no live session key it throws
-  // SESSION_EXPIRED — so recording first would count reads for a transcript
-  // the caller never received. The mentions branch above already projects
-  // first; this makes the two branches agree.
+  // Project BEFORE touching (the #1062 ordering, kept — PR review, Copilot):
+  // `projectMessage` decrypts, and on an encrypted memory with no live session
+  // key it throws SESSION_EXPIRED — so touching first would heartbeat a
+  // session whose transcript the caller never received. The mentions branch
+  // above already projects first; this makes the two branches agree.
   const items = rows.map((r) => projectMessage(r, memEncInfo, memBareUrn, metadataVisible));
-  recordRead(rows);
+  await touchChatDeliverySession(rows.length);
   return { items, total };
 }
 
@@ -1856,7 +1874,8 @@ export const teamChatQueries = {
    * #939 — read the team chat: the `appRef → App.defaultChannel` convenience
    * over `channelMessages` (spec 049 Phase 8). See `readChannelRoot`.
    * #1628: advanceReadState=false defers acknowledgement to the caller without
-   * suppressing the owned-session heartbeat or read usage attribution.
+   * suppressing the owned-session heartbeat (#5606: delivery records no read
+   * usage event, so attribution is no longer part of what it could suppress).
    */
   teamChatMessages: async (
     _: unknown,
