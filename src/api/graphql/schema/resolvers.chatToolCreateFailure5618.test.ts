@@ -16,7 +16,7 @@
  * The invalid-identity arms (real clients) are pinned in resolvers.chatToolInvalidIdentity5618.test.ts; the
  * refused-AUTHORITY arms (#5610/#5616) in resolvers.chatToolRejudge5610.test.ts.
  */
-import { chatToolTeardownIdle, chatToolTeardownSweepTick } from '../../../lib/chatToolTeardown.js';
+import { chatToolTeardownIdle, chatToolTeardownSweepTick, recordRefusedCreateTeardown } from '../../../lib/chatToolTeardown.js';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import * as Sentry from '@sentry/node';
 import { db } from '../../../integrations/db/client.js';
@@ -351,5 +351,30 @@ describe('createSlackConnection: a failed core write tears the registration down
     expect(deleteSlackToolConnection).not.toHaveBeenCalled();
     expect(await db.chatToolTeardownIntent.count()).toBe(0);
     expect(await db.slackConnection.count()).toBe(1);
+  });
+});
+
+describe('recordRefusedCreateTeardown: the record-time liveness judgment, pinned directly (#5618)', () => {
+  // The door-level pins above assert only the OUTCOME (nothing deleted, nothing left behind): with the record-time
+  // judgment deleted as a mutant, the doomed intent is still recorded and then cancelled by attemptChatToolTeardown's
+  // #5616 re-check before the pins look, so they stay green. This pin holds the judgment itself: the intent is never
+  // even recorded for a tool connection a live core row already holds.
+  it('records NOTHING for a tool connection a live core row holds (the winner keeps its registration)', async () => {
+    const winner = await db.telegramConnection.create({
+      data: { organizationId: org.id, appId: app.id, toolConnectionId: 'tool-live-tg', botId: '31', botUsername: 'Live', displayName: 'L' },
+    });
+    expect(
+      await recordRefusedCreateTeardown(db, { kind: 'telegram', provider: 'telegram', toolConnectionId: winner.toolConnectionId }),
+    ).toBeNull();
+    expect(await db.chatToolTeardownIntent.count()).toBe(0);
+    expect(await db.telegramConnection.count({ where: { deletedAt: null } })).toBe(1);
+  });
+
+  it('records ONE intent (connection_id NULL) for a registration no live row holds', async () => {
+    const recorded = await recordRefusedCreateTeardown(db, { kind: 'telegram', provider: 'telegram', toolConnectionId: 'tool-unheld-tg' });
+    expect(recorded).not.toBeNull();
+    expect(await db.chatToolTeardownIntent.count()).toBe(1);
+    expect(await db.chatToolTeardownIntent.findUnique({ where: { kind_toolConnectionId: { kind: 'telegram', toolConnectionId: 'tool-unheld-tg' } } }))
+      .toMatchObject({ connectionId: null, state: 'PENDING', kind: 'telegram', provider: 'telegram' });
   });
 });

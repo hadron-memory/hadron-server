@@ -16,6 +16,8 @@
  * after which nothing is retried and nothing is dropped until an operator requeues it ({@link requeueCappedChatToolTeardowns}).
  *
  * RECONCILIATION covers the live rows of an owner that is already deleted, and only those, and queues them through the same intent.
+ * A create that will never complete — refused at the authority re-judge (#5610/#5616), its core-row write failed, or its identity
+ * unusable (#5618) — records its intent through {@link recordRefusedCreateTeardown}, composed by {@link teardownRefusedCreate}.
  * LIMITS, stated: a connection deleted BEFORE this existed has no intent and is not swept (the node: "from now on only"); a
  * registration whose core row was hard-deleted earlier has no row to reconcile from (needs a tool-side listing, out of scope).
  * No admin door reaches a deleted connection: a caller's repeat delete still does nothing (cor:dmo:080:04); the retry is the system's own.
@@ -125,14 +127,16 @@ export async function recordChatToolTeardown(
 }
 
 /**
- * #5610 — the teardown intent for a registration NO core row will ever point at, because the create that minted it was
- * refused AFTER the tool call (authority re-judge) or the re-judge itself failed operationally: nothing was written, so
- * there is no row to soft-delete and no delete-time intent — this insert IS the record (hrn:node:hadronmemory.com:specs:cor:int:030:03
- * clauses 1-2: the registration exists at the tool and must not outlive a create that will never complete). `connection_id`
- * is NULL on purpose. ONE statement, atomic in the liveness judgment: the intent is recorded only while NO live core row
- * holds the tool connection id, so the winner of a concurrent or repeated registration keeps its registration (#4829
- * idempotency can hand one id to two callers — the same guard the doors' write-failure paths keep). ON CONFLICT keeps a
- * repeat refusal from doubling the intent.
+ * The teardown intent for a registration NO live core row points at, because the create that minted it will never
+ * complete: the authority re-judge refused it (#5610/#5616), the write of the core row failed (#5618 — a P2002
+ * duplicate race or any fault), or the tool answered an identity core cannot use (#5618). Nothing was written, so
+ * there is no row to soft-delete and no delete-time intent — this insert IS the record
+ * (hrn:node:hadronmemory.com:specs:cor:int:030:03 clauses 1-2: the registration exists at the tool and must not
+ * outlive a create that will never complete). `connection_id` is NULL on purpose. ONE statement, atomic in the
+ * liveness judgment: the intent is recorded only while NO live core row holds the tool connection id, so the winner
+ * of a concurrent or repeated registration keeps its registration (#4829 idempotency can hand one id to two callers).
+ * ON CONFLICT keeps a repeat refusal from doubling the intent (the terminal-intent gap is #5629, not re-litigated
+ * here).
  */
 export async function recordRefusedCreateTeardown(
   db: PrismaClient,
@@ -149,6 +153,31 @@ export async function recordRefusedCreateTeardown(
 }
 
 /**
+ * #5618 — the ONE teardown every create-that-will-never-complete runs: record ONE intent through
+ * {@link recordRefusedCreateTeardown} (atomically with the liveness judgment — a registration whose tool id a live
+ * core row holds records nothing, so the race's winner or a #4829 idempotent re-issue keeps its registration), then
+ * {@link dispatchChatToolTeardown} attempts the delete at once, and the sweep retries a lost or unconfirmed one. A
+ * `toolConnectionId` of null (an invalid-identity answer that named no usable id — the tool-side listing gap the spec
+ * states) records and attempts nothing: the client has logged it loudly. A failure to RECORD never masks the caller's
+ * original error, but it is no longer silent ({@link reportUnrecordedRefusedCreate}): without the alarm, the
+ * registration would sit at the tool holding tokens with no intent, no row and no sweep — an orphan nobody could see
+ * (#5616 review). The arms this serves: the authority re-judge's refusal ({@link rejudgeAuthorityAfterToolCall},
+ * #5610/#5616), the create doors' write-failure catches and the clients' invalid-identity arms (#5618).
+ */
+export async function teardownRefusedCreate(
+  db: PrismaClient,
+  registration: { kind: ChatToolKind; provider: string; toolConnectionId: string | null },
+): Promise<void> {
+  const { kind, provider, toolConnectionId } = registration;
+  if (toolConnectionId === null) return; // nothing the intent could name; the client logged the no-id case loudly
+  const torn = await recordRefusedCreateTeardown(db, { kind, provider, toolConnectionId }).catch((error: unknown) => {
+    reportUnrecordedRefusedCreate({ kind, provider, toolConnectionId }, error);
+    return null;
+  });
+  if (torn) dispatchChatToolTeardown([torn]);
+}
+
+/**
  * #5610 — the create doors' authority re-judge, AFTER the tool call, at the write. The tool call is a wait (a live HTTP
  * round-trip to the capability tool); a caller whose admin authority ended during it — membership revoked or soft-deleted,
  * the org soft-deleted — must not get an org-owned connection row holding the bot tokens. The judgement is the door's OWN
@@ -156,12 +185,9 @@ export async function recordRefusedCreateTeardown(
  * non-admin gets upfront: no distinct "revoked during the call" answer exists.
  *
  * On ANY failure (the denial, or an operational fault — both mean this path writes no row) the fresh registration is
- * torn down through the GUARANTEED path, not a bare fire-and-forget delete: {@link recordRefusedCreateTeardown} records
- * the intent so a lost in-line delete is retried by the sweep, {@link dispatchChatToolTeardown} attempts the delete at
- * once, and the original error is rethrown unchanged. A registration a live core row already holds is left alone.
- * A failure to RECORD the intent still never masks the original error, but it is no longer silent
- * ({@link reportUnrecordedRefusedCreate}): without the alarm, the registration would sit at the tool holding tokens with
- * no intent, no row and no sweep — an orphan nobody could see (#5616 review).
+ * torn down through the GUARANTEED path, not a bare fire-and-forget delete: {@link teardownRefusedCreate} records the
+ * intent so a lost in-line delete is retried by the sweep, attempts the delete at once, and the original error is
+ * rethrown unchanged. A registration a live core row already holds is left alone.
  */
 export async function rejudgeAuthorityAfterToolCall(
   ctx: Parameters<typeof requireOrgRole>[0],
@@ -172,11 +198,7 @@ export async function rejudgeAuthorityAfterToolCall(
     await requireOrgRole(ctx, orgId, 'ADMIN');
   } catch (err) {
     // The refusal still propagates unchanged; only the recording failure is reported, never swallowed silently.
-    const torn = await recordRefusedCreateTeardown(ctx.db, registration).catch((error: unknown) => {
-      reportUnrecordedRefusedCreate(registration, error);
-      return null;
-    });
-    if (torn) dispatchChatToolTeardown([torn]);
+    await teardownRefusedCreate(ctx.db, registration);
     throw err;
   }
 }

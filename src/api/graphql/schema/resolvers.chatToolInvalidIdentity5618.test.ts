@@ -17,6 +17,7 @@
  */
 import { chatToolTeardownIdle, chatToolTeardownSweepTick } from '../../../lib/chatToolTeardown.js';
 import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
+import * as Sentry from '@sentry/node';
 import { db } from '../../../integrations/db/client.js';
 import { cleanDb } from '../../../test/helpers.js';
 import { generateId } from '../../../lib/id.js';
@@ -24,6 +25,9 @@ import { resolvers, type Context } from './resolvers.js';
 
 const TELEGRAM_URL_ENV = 'TELEGRAM_TOOL_URL';
 const SLACK_URL_ENV = 'SLACK_TOOL_URL';
+
+vi.mock('@sentry/node', async (original) => ({ ...(await original<typeof import('@sentry/node')>()), captureMessage: vi.fn() }));
+const alarm = vi.mocked(Sentry.captureMessage);
 
 let org: { id: string };
 let app: { id: string };
@@ -43,7 +47,7 @@ let fetchMock: ReturnType<typeof vi.fn>;
 
 /** Route the stubbed transport: POST /connections answers the plan's identity; DELETE answers deleteStatus. */
 function stubFetch(): void {
-  fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+  fetchMock = vi.fn(async (input: string | URL, init?: RequestInit) => {
     const url = String(input);
     if (url.endsWith('/connections') && init?.method === 'POST') return new Response(plan.createAnswer, { status: 200, headers: { 'content-type': 'application/json' } });
     if (init?.method === 'DELETE') return new Response(plan.deleteAnswer, { status: plan.deleteStatus });
@@ -59,6 +63,7 @@ const deleteCalls = (base: string): string[] =>
 
 beforeEach(async () => {
   await cleanDb(db);
+  alarm.mockReset();
   process.env[TELEGRAM_URL_ENV] = 'http://telegram-tool.test:8080';
   process.env[SLACK_URL_ENV] = 'http://slack-tool.test:8080';
   plan = { createAnswer: '{}', deleteStatus: 500, deleteAnswer: '{"error":"tool down"}' }; // the delete does NOT confirm by default
@@ -115,6 +120,9 @@ describe('createTelegramConnection: the invalid-identity arm (#5618)', () => {
       expect(fetchMock.mock.calls.filter((c) => (c[1] as RequestInit | undefined)?.method === 'DELETE')).toEqual([]); // nothing to delete
       expect(await db.chatToolTeardownIntent.count()).toBe(0); // nothing recordable — but never silent:
       expect(errorLog).toHaveBeenCalledWith(expect.stringContaining('no usable connection id'));
+      // The refused_create_unrecorded alarm is NOT raised: nothing was attempted, so the alarm (whose text names a
+      // registration id) would report a phantom — the client's loud log is this case's signal.
+      expect(alarm).not.toHaveBeenCalled();
     } finally {
       errorLog.mockRestore();
     }
@@ -160,6 +168,7 @@ describe('createSlackConnection: the invalid-identity arm (#5618)', () => {
       expect(fetchMock.mock.calls.filter((c) => (c[1] as RequestInit | undefined)?.method === 'DELETE')).toEqual([]);
       expect(await db.chatToolTeardownIntent.count()).toBe(0);
       expect(errorLog).toHaveBeenCalledWith(expect.stringContaining('no usable connection id'));
+      expect(alarm).not.toHaveBeenCalled(); // no refused_create_unrecorded event for a null id (see the telegram arm)
     } finally {
       errorLog.mockRestore();
     }
