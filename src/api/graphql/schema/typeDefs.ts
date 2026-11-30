@@ -360,7 +360,7 @@ export const typeDefs = `#graphql
     to) was still incomplete after its one deeper re-ranking (chunk
     granularity flags a short page without re-ranking);
     \`reason\` is also stopped_early when the page is empty), encrypted_data_left_out
-    (#5198, cor:sec:040:05: a \`where\` or \`sortProperty\` on the \`data\` field cannot be
+    (#5198, hrn:node:hadronmemory.com:specs:cor:sec:040:05: a \`where\` or \`sortProperty\` on the \`data\` field cannot be
     answered on an encrypted memory, because its data is ciphertext, so that memory was left
     out of the search and \`encryptedLeftOut\` names it; a search naming only such a memory
     returns no hits with the same notice).
