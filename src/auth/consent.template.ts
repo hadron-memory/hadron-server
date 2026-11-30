@@ -88,6 +88,13 @@ export const CONSENT_TEMPLATE = `<!doctype html>
       padding: 0.75rem 0.9rem;
       margin: 1rem 0 0.5rem;
     }
+    /* #5508 — the guidance line under "Returns to:" for a loopback redirect. No background, so it pins only its
+       text to the page pair (#318). */
+    .hint {
+      color: var(--text);
+      font-size: 0.9em;
+      margin: -0.5rem 0 1rem;
+    }
     .warn-sub {
       color: var(--text);
       font-size: 0.9em;

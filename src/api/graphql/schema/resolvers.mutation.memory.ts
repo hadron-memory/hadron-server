@@ -2355,8 +2355,12 @@ export const memoryMutations = {
       if (!agent.organizationId) {
         throw new Error('linkMemoryToUser is not supported for a user-owned Agent yet');
       }
+      // hadron-internal#99: the promoted row keeps the tenant it already has, so its URN root is the ROW's organization, not the
+      // Agent's. An organization App running another organization's Agent holds an anonymous row of the App's organization;
+      // rooting the promotion in the Agent's would re-create, on this path, the cross-tenant name the door no longer mints.
+      // (A row with no organization of its own falls back to the Agent's, as before.)
       const org = await ctx.db.organization.findUniqueOrThrow({
-        where: { id: agent.organizationId }, select: { urn: true },
+        where: { id: memory.organizationId ?? agent.organizationId }, select: { urn: true },
       });
       const opaqueId = generateId();
       const agentSlug = agentSlugFromUrn(agent.urn);

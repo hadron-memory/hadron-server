@@ -3612,9 +3612,10 @@ export const typeDefs = `#graphql
     #5218 (hrn:node:hadronmemory.com:specs:cor:dmo:060:20) — the classes, personal and private, that the signed-in viewer
     may still create in this App through createMemoryInApp: a class is listed when that mutation's checks on the caller, the
     App and the one-per-class limit would admit it through at least one installed Agent. Read from the viewer's own rows
-    only, so nothing another user holds changes it. Empty for a caller who is not a member of the App, a request with no user, an App key, an impersonated
-    session, an AppRun and a request bound to a worker session; for an uninstalled App, an App with no usable installed
-    Agent, and a user-owned App while createMemoryInApp refuses those classes there. It reserves nothing: a later create
+    only, so nothing another user holds changes it. Empty for a caller who is neither a member of the App nor the owner of a
+    user-owned App, a request with no user, an App key, an impersonated session, an AppRun and a request bound to a worker
+    session; for an uninstalled App and an App with no usable installed Agent. (The owner of a user-owned App needs no
+    membership row, as createMemoryInApp admits them.) It reserves nothing: a later create
     is judged again, and two refusals about the memory's name are not predicted (the caller's own deleted memory at that
     name that cannot be removed, and no free name left).
     """
@@ -15052,9 +15053,11 @@ export const typeDefs = `#graphql
     Authorization is split by class: 'app'/'knowledge' are shared data and
     require the App's user-owner or owning-org OWNER/ADMIN. Personal/private
     require the caller's actual App membership (the caller becomes the owner),
-    with no platform-admin membership bypass; they are not yet supported for
-    a user-owned App. Only the signed-in member acting as themselves creates
-    one: a run principal, worker session, App key or impersonation is refused.
+    with no platform-admin membership bypass. In a user-owned App the person who
+    owns it needs no membership row for their own memory, and each member holds
+    their own (hrn:node:hadronmemory.com:specs:cor:dmo:060:20). Only the signed-in
+    member acting as themselves creates one: a run principal, worker session,
+    App key or impersonation is refused.
     The install is rechecked as live and licensed in the deciding transaction.
     Live name collisions of an app or knowledge memory are aliased to a free URN.
 
