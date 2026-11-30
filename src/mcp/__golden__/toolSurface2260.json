@@ -165,6 +165,10 @@
    "a96d87348787f099050de24aba55d351101c7a3eae50be6283430740cc1552df"
   ],
   [
+   "hadron_agent_task_lint",
+   "f109ea0787ba7a1056b40ac6481d7fb0edd9537d295d90f7ec98945825ebb456"
+  ],
+  [
    "hadron_get_instructions",
    "e6d46d5e21d53f1645f4358e2dc260f76c0d4d1446265c9685aa0eb1635f252a"
   ],
@@ -529,6 +533,10 @@
   [
    "hadron_agent_tasks",
    "a96d87348787f099050de24aba55d351101c7a3eae50be6283430740cc1552df"
+  ],
+  [
+   "hadron_agent_task_lint",
+   "f109ea0787ba7a1056b40ac6481d7fb0edd9537d295d90f7ec98945825ebb456"
   ],
   [
    "hadron_get_instructions",
@@ -897,6 +905,10 @@
    "a96d87348787f099050de24aba55d351101c7a3eae50be6283430740cc1552df"
   ],
   [
+   "hadron_agent_task_lint",
+   "f109ea0787ba7a1056b40ac6481d7fb0edd9537d295d90f7ec98945825ebb456"
+  ],
+  [
    "hadron_get_instructions",
    "e6d46d5e21d53f1645f4358e2dc260f76c0d4d1446265c9685aa0eb1635f252a"
   ],
@@ -1261,6 +1273,10 @@
   [
    "hadron_agent_tasks",
    "a96d87348787f099050de24aba55d351101c7a3eae50be6283430740cc1552df"
+  ],
+  [
+   "hadron_agent_task_lint",
+   "f109ea0787ba7a1056b40ac6481d7fb0edd9537d295d90f7ec98945825ebb456"
   ],
   [
    "hadron_get_instructions",
