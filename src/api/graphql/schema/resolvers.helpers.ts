@@ -24,6 +24,7 @@ import type { SnapshotSourceNode } from '../../../lib/nodeRevisionSnapshot.js';
 import { sharedUrnAgentSlug } from '../../../lib/sharedMemoryLegacyKey.js';
 // Spec 049 Phase 5 — the install-created register row (D2) and its removal on uninstall.
 import { ensureInstallRegisterRows, removeRegisterRowsForUninstall } from '../../../lib/registerInstall.js';
+import { emptyInstallGrantReport, newlyDerivedImports, writeInstallGrantRequests, type InstallGrantRequestsReport } from '../../../lib/grants/installRequests.js';
 import { runEmailOperation, type ToolCalendarEvent, type ToolDriveFile } from '../../../lib/emailClient.js';
 import { scopeForOperation } from '../../../lib/emailOperationScopes.js';
 import {
@@ -351,8 +352,9 @@ async function resolveChosenRefArg(
   } catch (e) {
     if (isEntityNotFound(e)) throw refArgNotFoundError(label, chosen);
     if (e instanceof AmbiguousUserRefError) {
+      // #5627 (cor:api:140:01): names the argument, never quotes the value the caller typed in it.
       throw new GraphQLError(
-        `${label}Ref "${chosen}" matches more than one account (differing only by email case). Use the exact-case email, the handle, or the id.`,
+        `${label}Ref matches more than one account (differing only by email case). Use the exact-case email, the handle, or the id.`,
         { extensions: { code: 'BAD_USER_INPUT' } },
       );
     }
@@ -3691,6 +3693,8 @@ export async function installAgentIntoAppCore(
 ): Promise<{
   appId: string;
   agentId: string;
+  /** #4175: what the install did with the Agent's grant requests. */
+  grantRequests: InstallGrantRequestsReport;
   appAgent: {
     appId: string;
     agentId: string;
@@ -3766,6 +3770,8 @@ export async function installAgentIntoAppCore(
   // cannot return while a post-check grant is still waiting to commit.
   let currentAgentOwnerUserId: string | null = agent.ownerUserId;
   let autoProvisionOrgGrant = false;
+  // #4175: what the install did with the agent's grant requests, reported in its result.
+  let grantRequests: InstallGrantRequestsReport = emptyInstallGrantReport();
   const created = await withAuthorizedTx(
     ctx,
     [
@@ -3816,6 +3822,8 @@ export async function installAgentIntoAppCore(
       const prior = await lockAppInstallation(tx,resolvedAppId,resolvedAgentId);
       const inheritedPointer = prior?.installationKind === 'DERIVED'
         ? await readInstallBootPrompt(tx,resolvedAppId,resolvedAgentId) : null;
+      // #4175: the imports this install newly derives are judged BEFORE the write (after it they all read as installed).
+      const derivedImports = await newlyDerivedImports(tx, resolvedAppId, resolvedAgentId);
       let installed;
       try {
         installed = await tx.appAgent.create({
@@ -3834,6 +3842,11 @@ export async function installAgentIntoAppCore(
         agentId: resolvedAgentId,
         createdBy: ctx.userId ?? ctx.appId ?? ctx.clientId ?? null,
       });
+      // #4175 (cor:acl:140:01): the install turns the agent's grant requests (and each newly derived import's) into new pending grants.
+      grantRequests = await writeInstallGrantRequests(tx, {
+        // An agent already installed here by derivation (prior) is not newly installed by its row: it writes nothing (Byron).
+        appId: resolvedAppId, agentIds: [...(prior ? [] : [resolvedAgentId]), ...derivedImports], triggeredByUserId: ctx.userId ?? null,
+      });
       return installed;
     },
     { afterLock: async (tx) => {
@@ -3845,6 +3858,7 @@ export async function installAgentIntoAppCore(
     appId: resolvedAppId,
     agentId: resolvedAgentId,
     appAgent: created,
+    grantRequests,
   };
 }
 

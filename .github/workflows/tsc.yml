@@ -61,3 +61,8 @@ jobs:
           # about 5 GB of heap headroom and stays under the runner's free memory.
           NODE_OPTIONS: --max-old-space-size=12288
         run: pnpm tsc --noEmit -p .
+
+      # #5624: the non-test scripts/ files, which the root tsconfig (src/** only) never read. Test files stay out
+      # (they need vitest globals; a separate follow-up). Reuses the generated client above; much smaller graph.
+      - name: tsc --noEmit (scripts/)
+        run: pnpm tsc --noEmit -p tsconfig.scripts.json
