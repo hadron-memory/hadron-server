@@ -111,8 +111,11 @@ export type AsyncRunner = (argv: string[]) => Promise<RunResult>;
  * The asynchronous twin of the router's `runCommand`, with the same fail-closed contract: a spawn error or a call past
  * the hard timeout (SIGKILL) is code 1 with EMPTY stdout, so a result the failure invalidated never reaches a caller.
  * The optional `cwd` is the #5579 escalation post's working directory: the worker-session binding there is the author.
+ * Typed concretely (not as {@link AsyncRunner}) so the optional `cwd` stays visible to both the walk/post callers and
+ * the compiler: as a bare AsyncRunner the parameter would vanish from the type and a two-argument call would not
+ * typecheck (blind F1 — CI's tsc never sees scripts/, so this file carries its own pin for exactly this).
  */
-export const runCommandAsync: AsyncRunner = (argv, cwd?) => new Promise((resolveRun) => {
+export const runCommandAsync: (argv: string[], cwd?: string) => Promise<RunResult> = (argv, cwd) => new Promise((resolveRun) => {
   let stdout = '';
   let stderr = '';
   let done = false;
@@ -139,6 +142,21 @@ export const WORKER_CHECK = `query($w:ID!,$a:ID){worker(ref:$w,appRef:$a){id che
  * the live same-App line, nearest first; only an empty line falls back elsewhere).
  */
 export const WORKER_HEAD = `query($w:ID!,$a:ID){worker(ref:$w,appRef:$a){id reportsTo{id name} reportsToRetired}}`;
+/**
+ * #5579 (local F9; the CHECKED stamp's binding of "no line → whoever manages the App"): the App's owner-role members,
+ * the readable arm of the manager list `appManagerUserIds` enumerates for the server's own alarm chain
+ * (src/lib/auth/appManagement.ts). The user path of the team-chat mention contract slugs a person's HANDLE
+ * (resolvers.teamChat.ts resolveMentionTokens), so the handle is read alongside the display name.
+ */
+export const APP_MEMBERS = `query($a:ID!){app(ref:$a){organizationId members{role user{id name handle}}}}`;
+/**
+ * #5579: the org-ADMIN/OWNER arm of the same manager list, for an org-owned App — a SEPARATE read, because a caller
+ * who may read the App but not its Organization gets `organization: null` (and a nested selection on it errors), which
+ * must degrade this arm alone, never fail the whole resolution. `OrgMember.role` is additionally null unless the
+ * caller is an ADMIN/OWNER of the org (#384), so a non-admin credential sees no roles here at all; that too only
+ * empties the arm.
+ */
+export const APP_ORG_ADMINS = `query($a:ID!){app(ref:$a){organization{members{role user{id name handle}}}}}`;
 /** A covered task's state and assignee. */
 // #4148 (S7): these two queries use the renamed arguments (agentTask(ref:), agentTeamEvents(taskRef:)). Under version skew
 // with a server that still has the old names (or an older checkout of this script against the renamed server), both
@@ -219,7 +237,10 @@ export function typeableTickText(v: unknown): string | null {
 type Log = (line: string) => void;
 /**
  * `budgetMs`: no new delivery starts once this long has passed since the pass began (default DEFAULT_ONCE_BUDGET_S).
- * `runAsync`: runs the sends, so they can overlap; without it the synchronous runner is wrapped (tests).
+ * The #5579 escalation posts in the pass's tail phase are deliberately NOT gated by it (see the tail-phase comment:
+ * a delivery the budget defers is retried next pass; a first-retained entry's post never is).
+ * `runAsync`: runs the sends AND the escalation walk's reads, so they can overlap; without it the synchronous runner
+ * is wrapped (tests).
  * `runPost`: runs the #5579 escalation post in the posting directory; without it the async spawner is used directly.
  */
 export interface Opts { dry?: boolean; now?: () => number; budgetMs?: number; runAsync?: AsyncRunner; runPost?: PostRunner }
@@ -316,35 +337,52 @@ const ESCALATION_LINE_MAX_READS = 8;
 /**
  * #5579: where the needs-person escalation post goes — the resolved destination, or the closed reason none was
  * resolved. `via: 'head'` is cor:agt:050:26's ruled default (the first live owner up the worker's cor:agt:020:12
- * reporting line); `via: 'config'` is the ruling's allowance, the coordinator's explicitly configured destination,
- * which answers ONLY when the line resolves no mentionable head (empty, unreadable, dead-ended or itself
- * unmentionable) — never as a silent replacement of a head the line does resolve (the #5579 FIT, point 1).
+ * reporting line); `via: 'app-manager'` is the same rule's no-line edge case (whoever manages the App); `via:
+ * 'config'` is the ruling's allowance, the coordinator's explicitly configured destination, which answers ONLY when
+ * the line resolves no mentionable head (empty, unreadable, dead-ended or itself unmentionable) — never as a silent
+ * replacement of a head the line does resolve (the #5579 FIT, point 1).
  */
 export type EscalationDestination =
-  | { target: { name: string; mention: string; via: 'head' | 'config' } }
+  | { target: { name: string; mention: string; via: 'head' | 'config' | 'app-manager' } }
   | { none: string };
+
+/** #5579: a mention token, refused when it is absent or a broadcast word — a notice goes to ONE owner, never a group. */
+const mentionableToken = (name: string): string | null => {
+  const token = mentionTokenOf(name);
+  if (token === null) return null;
+  return (BROADCAST_MENTION_TOKENS as readonly string[]).includes(token) ? null : token;
+};
 
 /**
  * #5579: resolve the escalation destination for one worker. The line is read hop by hop with {@link WORKER_HEAD},
  * skipping retired heads; a hop that fails, a dead end, or a head whose name has no mention token (or only a broadcast
- * one — a notice goes to ONE owner, never a group) all fall to the config's explicit destination, which is itself
- * refused when it is reserved or unmentionable. Every reason is a closed code from this function's own vocabulary.
+ * one — a notice goes to ONE owner, never a group) all fall through, in the CHECKED stamp's order: the config's
+ * explicit destination when one is configured (the ruling's allowance), else whoever manages the App (cor:agt:050:26's
+ * no-line edge case, the same arms and order the server's own `appManagerUserIds` enumerates for its alarm chain,
+ * nearest first: owner-role AppMembers by user id, then an org-owned App's live ADMIN/OWNER org members by user id —
+ * the user-owner arm is empty for an org-owned App by the ownership XOR, and a user-owned App exposes no owner read on
+ * this surface, where its owner-role members remain). The FIRST manager whose handle yields a mention token is the
+ * one destination (an unaddressable or broadcast-named handle is skipped for the next manager, never widened to a
+ * group). Every reason is a closed code from this function's own vocabulary. The walk and the manager reads all run
+ * through the ASYNC runner, so a slow CLI call can never stall the event loop the deliveries share (local F2).
  */
-export function resolveEscalationTarget(cfg: Config, run: Runner, workerId: string): EscalationDestination {
-  /** The config leg: the ruling's allowance for an unresolvable line, or the line's own reason when it is absent. */
-  const viaConfig = (lineReason: string): EscalationDestination => {
+export async function resolveEscalationTarget(cfg: Config, run: AsyncRunner, workerId: string): Promise<EscalationDestination> {
+  /** The config leg: the ruling's allowance, or the App-manager default when no destination is configured. */
+  const viaConfig = async (lineReason: string): Promise<EscalationDestination> => {
     const name = cfg.tickerEscalation?.fallbackDestination;
-    if (name === undefined) return { none: lineReason };
-    const token = mentionTokenOf(name);
-    if (token === null) return { none: 'destination unmentionable' };
-    if ((BROADCAST_MENTION_TOKENS as readonly string[]).includes(token)) return { none: 'destination reserved' };
-    return { target: { name, mention: token, via: 'config' } };
+    if (name !== undefined) {
+      const token = mentionTokenOf(name);
+      if (token === null) return { none: 'destination unmentionable' };
+      if ((BROADCAST_MENTION_TOKENS as readonly string[]).includes(token)) return { none: 'destination reserved' };
+      return { target: { name, mention: token, via: 'config' } };
+    }
+    return viaAppManagers(cfg, run, lineReason);
   };
   let current: string | null = workerId;
   for (let read = 0; current !== null && read < ESCALATION_LINE_MAX_READS; read++) {
     let row: any;
     try {
-      row = gql(run, [cfg.hadronCli, 'api', WORKER_HEAD, '-F', `w=${current}`, '-F', `a=${cfg.app}`])?.worker;
+      row = (await gqlAsync(run, [cfg.hadronCli, 'api', WORKER_HEAD, '-F', `w=${current}`, '-F', `a=${cfg.app}`]))?.worker;
     } catch {
       return viaConfig('reporting line unreadable');
     }
@@ -353,15 +391,66 @@ export function resolveEscalationTarget(cfg: Config, run: Runner, workerId: stri
       return viaConfig(read === 0 ? 'no reporting line' : 'reporting line ended');
     }
     if (row.reportsToRetired !== true) {
-      const token = mentionTokenOf(head.name);
-      if (token !== null && !(BROADCAST_MENTION_TOKENS as readonly string[]).includes(token)) {
-        return { target: { name: head.name, mention: token, via: 'head' } };
-      }
+      const token = mentionableToken(head.name);
+      if (token !== null) return { target: { name: head.name, mention: token, via: 'head' } };
       return viaConfig('destination unmentionable'); // a group-named or unaddressable head is not mentionable
     }
     current = head.id; // a retired head is walked past, the way the server's alarm chain walks past it
   }
   return viaConfig('reporting line too long');
+}
+
+/**
+ * #5579: whoever manages the App (cor:agt:050:26's no-line edge case), as ONE mentionable person. `appManagerUserIds`'
+ * readable arms on the App-participant surface this script's credential holds: owner-role AppMembers
+ * ({@link APP_MEMBERS}; the role is visible to any App participant), then — only for an org-owned App — the org's
+ * ADMIN/OWNER members ({@link APP_ORG_ADMINS}; readable, roles included, only to an org-admin caller, so a weaker
+ * credential simply gets nothing from this arm). Deduplicated by user id, each arm ordered by user id like the
+ * server's own fold; a handle is required, because the team-chat user mention path slugs the HANDLE, not the name.
+ */
+async function viaAppManagers(cfg: Config, run: AsyncRunner, lineReason: string): Promise<EscalationDestination> {
+  let row: any;
+  try {
+    row = await gqlAsync(run, [cfg.hadronCli, 'api', APP_MEMBERS, '-F', `a=${cfg.app}`]);
+  } catch {
+    return { none: `${lineReason}, app managers unreadable` };
+  }
+  const app = row?.app;
+  /** Nearest-first fold, deduplicated by user id: an owner-role App member wins over the same user's org seat. */
+  const managers: Array<{ id: string; name: string; handle: string }> = [];
+  const seen = new Set<string>();
+  const push = (m: any): void => {
+    const id = m?.id;
+    const handle = m?.handle;
+    if (typeof id !== 'string' || typeof handle !== 'string' || handle === '' || seen.has(id)) return;
+    seen.add(id);
+    managers.push({ id, name: typeof m.name === 'string' && m.name !== '' ? m.name : handle, handle });
+  };
+  const byUserId = (x: any, y: any): number => String(x?.user?.id ?? '').localeCompare(String(y?.user?.id ?? ''));
+  if (Array.isArray(app?.members)) {
+    for (const m of [...app.members].sort(byUserId)) {
+      if (m?.role === 'owner') push(m.user); // the free-form lowercase role, the same spelling appManagerUserIds matches
+    }
+  }
+  if (typeof app?.organizationId === 'string' && app.organizationId !== '') {
+    try {
+      const orgRow = await gqlAsync(run, [cfg.hadronCli, 'api', APP_ORG_ADMINS, '-F', `a=${cfg.app}`]);
+      const orgMembers = orgRow?.app?.organization?.members;
+      if (Array.isArray(orgMembers)) {
+        for (const m of [...orgMembers].sort(byUserId)) {
+          if (m?.role === 'ADMIN' || m?.role === 'OWNER') push(m.user); // Role enum; null role for a non-admin viewer is skipped
+        }
+      }
+    } catch {
+      // An org arm this credential cannot read (a non-admin viewer gets errors or a null organization) contributes
+      // nothing, silently: the App-member arm already answered whatever this credential could see.
+    }
+  }
+  for (const m of managers) {
+    const token = mentionableToken(m.handle); // the handle, because team-chat user mentions slug the HANDLE, not the name
+    if (token !== null) return { target: { name: m.name, mention: token, via: 'app-manager' } };
+  }
+  return { none: `${lineReason}, no app manager` };
 }
 
 /**
@@ -375,26 +464,35 @@ const escField = (v: unknown, max: number): string =>
 /**
  * #5579: the escalation post body. Exactly ONE mention (the destination, first word — never a group), the retained
  * entry's safe identity fields (the archive line's own vocabulary: worker, receiver, time, request), and what the
- * message IS NOT: not the cor:agt:050:26 alarm (an event on the App's event stream, which a host-local script cannot
- * record and this post neither stands in for nor claims to) and not an acknowledgement of any wake, task or read mark
- * (cor:agt:080:16/:17). Never the wake text, detail or coverage.
+ * message IS NOT: not an alarm (cor:agt:050:26's alarm is an event on the App's event stream, which a host-local
+ * script cannot record and this post neither stands in for nor claims to) and not an acknowledgement of any wake,
+ * task or read mark (cor:agt:080:16/:17). The addressee's capacity is named per via — the head, a manager of the
+ * App, the configured destination — so a reader always knows why THIS person was paged. Never the wake text, detail
+ * or coverage.
  */
-export function escalationBody(target: { name: string; mention: string }, worker: { id: string; name: string }, entry: Ambiguous): string {
+export function escalationBody(target: { name: string; mention: string; via: 'head' | 'config' | 'app-manager' }, worker: { id: string; name: string }, entry: Ambiguous): string {
   const when = typeof entry.at === 'number' && Number.isFinite(entry.at) ? new Date(entry.at).toISOString() : 'unknown time';
   const request = typeof entry.requestId === 'string' && entry.requestId !== '' ? ` request ${escField(entry.requestId, 64)}` : '';
+  const capacity = target.via === 'head' ? "the worker's head"
+    : target.via === 'app-manager' ? 'a manager of this App'
+      : 'the escalation destination this ticker-wake was configured with';
   return `@${target.mention} ${escField(worker.name, 64)} (${escField(worker.id, 64)}) has a needs-person entry: an earlier ticker-wake send to `
     + `${escField(entry.receiver, 128)} at ${when}${request} is retained in needs-person.json and needs a person to reconcile. `
-    + `This is a notice to you as the head, not the cor:agt:050:26 alarm and not an acknowledgement of anything.`;
+    + `This is a notice to you as ${capacity}, not an alarm and not an acknowledgement of anything.`;
 }
 
 /**
- * #5579: the post command. `team chat post` authors the message as the worker bound in the working directory it runs
- * in (hadron-cli: with a worktree worker-session binding, posts are authored by the bound worker; without one the post
- * is refused, exit 4) — so the CONFIG-NAMED posting directory alone decides the author, and no identity flag is ever
- * passed: no `--as-me` (Bruce's ruling: never a fallback credential), no `--session`, no legacy identity flags.
+ * #5579: the post command. `--app` names the team (local F4): without it the post would go to whichever App the
+ * POSTING DIRECTORY's binding or saved context resolves to — a directory that drifts silently as bindings move — and
+ * the server checks the named App against the bound session and refuses a mismatch, so the flag both pins the audience
+ * and makes a wrong-directory binding a loud refusal instead of a post to the wrong team. `team chat post` authors the
+ * message as the worker bound in the working directory it runs in (hadron-cli: with a worktree worker-session binding,
+ * posts are authored by the bound worker; without one the post is refused, exit 4) — so the CONFIG-NAMED posting
+ * directory alone decides the author, and no identity flag is ever passed: no `--as-me` (Bruce's ruling: never a
+ * fallback credential), no `--session`, no legacy identity flags.
  */
-export function escalationArgv(hadronCli: string, body: string): string[] {
-  return [hadronCli, 'team', 'chat', 'post', '--json', '--body', body];
+export function escalationArgv(hadronCli: string, app: string, body: string): string[] {
+  return [hadronCli, '--app', app, 'team', 'chat', 'post', '--json', '--body', body];
 }
 
 /** #5579: runs the post command in the posting directory (the binding there is the author). */
@@ -402,28 +500,31 @@ export type PostRunner = (argv: string[], cwd: string) => Promise<RunResult>;
 
 /**
  * #5579: post the escalation for a FIRST-retained needs-person entry. One closed-code log line per outcome, never a
- * throw, never a retry, never a second credential: unset config, an unbound posting directory (CLI exit 4), a refusal
- * (the server's public code, or the class `other` for anything private), a spawn failure or an unexpected error each
- * log one line and return — the retention already happened, eviction already ran, and the delivery this entry was
- * holding continues untouched (a failed post blocks nothing and acknowledges nothing).
+ * throw, never a retry, never a second credential: unset config, an unbound or missing posting directory (CLI exit 4),
+ * a refusal (the server's public code, or the class `other` for anything private), a spawn failure or an unexpected
+ * error each log one line and return — the retention already happened, eviction already ran, and the delivery this
+ * entry was holding continues untouched (a failed post blocks nothing and acknowledges nothing). SENT ONCE, never
+ * retried: a repeat could double-page a person, and the retention's own first-write key already prevents a second
+ * attempt on a later pass. Runs through the ASYNC runner and {@link runCommandAsync}'s 90 s hard kill, so neither the
+ * walk nor the post can stall the pass's deliveries (local F2).
  */
 export async function postNeedsPersonEscalation(
-  cfg: Config, run: Runner, runPost: PostRunner, worker: { id: string; name: string }, entry: Ambiguous, log: Log,
+  cfg: Config, run: AsyncRunner, runPost: PostRunner, worker: { id: string; name: string }, entry: Ambiguous, log: Log,
 ): Promise<void> {
   const postingDir = cfg.tickerEscalation?.postingDir;
   if (postingDir === undefined) { log('needs-person escalation not posted (posting directory unset)'); return; }
   try {
-    const destination = resolveEscalationTarget(cfg, run, worker.id);
+    const destination = await resolveEscalationTarget(cfg, run, worker.id);
     if ('none' in destination) { log(`needs-person escalation not posted (no destination: ${destination.none})`); return; }
     let res: RunResult;
     try {
-      res = await runPost(escalationArgv(cfg.hadronCli, escalationBody(destination.target, worker, entry)), postingDir);
+      res = await runPost(escalationArgv(cfg.hadronCli, cfg.app, escalationBody(destination.target, worker, entry)), postingDir);
     } catch {
       log('needs-person escalation not posted (post failed: spawn)'); // the runner contract says results, not throws
       return;
     }
     if (res.code === 0) { log(`needs-person escalation posted to ${escField(destination.target.name, 64)}`); return; }
-    if (res.code === 4) { log('needs-person escalation not posted (posting directory unbound)'); return; }
+    if (res.code === 4) { log('needs-person escalation not posted (posting directory unbound or not found)'); return; }
     const refused = chatRefusalCode(res);
     log(`needs-person escalation not posted (${refused ? `refused: ${refused}` : `post failed: exit ${res.code}`})`);
   } catch (e) {
@@ -638,7 +739,9 @@ const PUBLIC_CODES: ReadonlySet<string> = new Set([
   'BAD_USER_INPUT', 'UNAUTHENTICATED', 'FORBIDDEN', 'NOT_FOUND', 'APP_NOT_FOUND', 'APP_UNINSTALLED', 'GRAPHQL_VALIDATION_FAILED',
   'GRAPHQL_PARSE_FAILED', 'INTERNAL_SERVER_ERROR', 'PERSISTED_QUERY_NOT_FOUND', 'WAKE_PROOF_INVALID',
   'WAKE_PROOF_REQUESTER_MISMATCH', 'WAKE_PROOF_STALE',
-  // hadron-cli #1306: the deliberate team-chat post refusals the #5579 escalation post can meet (exit 5, error.serverCode)
+  // hadron-cli #1306: the deliberate team-chat post refusals the #5579 escalation post can meet. A refusal spans
+  // CLI exits 2 (usage), 5 (server refusal) and 8 (forbidden), and every one of them carries the --json envelope
+  // {error:{code,serverCode,message}} — the envelope is read by shape, so the exit number is not what classifies it.
   'TEAM_CHAT_DUPLICATE', 'TEAM_CHAT_POST_RATE_LIMITED', 'TEAM_CHAT_BODY_TOO_LARGE',
   // Orca (terminal list / send errors)
   'backend_failure', 'composer_not_empty', 'invalid_argument', 'not_accepted', 'terminal_handle_stale', 'terminal_list_failed',
@@ -720,6 +823,22 @@ export function scrub(s: string): string {
 /** Parse a hadron api reply; throws a class-only error on GraphQL/transport failure (never the server's message). */
 function gql(run: Runner, argv: string[]): any {
   const res = run(argv);
+  let data: any;
+  try { data = JSON.parse(res.stdout); } catch { throw new SafeError('unparsable reply'); }
+  if (data.errors?.length || data.error) {
+    const code = safeCode(data.errors?.[0]?.extensions?.code) ?? safeCode(data.error?.code);
+    throw new SafeError(code ? `graphql error ${code}` : 'graphql error');
+  }
+  return data.data;
+}
+
+/**
+ * {@link gql} over the ASYNC runner (#5579 local F2): the escalation walk and the manager reads run beside the pass's
+ * deliveries, where a blocking CLI call would stall every concurrent send on the same event loop. Identical parsing and
+ * class-only errors, so a failure reads exactly like the sync twin's.
+ */
+async function gqlAsync(run: AsyncRunner, argv: string[]): Promise<any> {
+  const res = await run(argv);
   let data: any;
   try { data = JSON.parse(res.stdout); } catch { throw new SafeError('unparsable reply'); }
   if (data.errors?.length || data.error) {
@@ -1038,6 +1157,14 @@ export async function pass(cfg: Config, run: Runner, opts: Opts = {}, log: Log =
   const baseLog = log;
   /** #2746: each held worker's closed reason this pass (the last hold line of its delivery wins; a delivery clears it). */
   const holds = new Map<string, { name: string; code: HoldCode }>();
+  /**
+   * #5579 (local F1): the FIRST-retained needs-person entries this pass, in retention order. Each is recorded only on
+   * its first write (the retention's own dedupe — one post per entry, keyed on the entry's identity tuple, never per
+   * pass), and posted in the tail phase below, after every send has settled — never between a retention and the send
+   * it guards. Empty in dry mode by construction: both retention sites sit behind the dry returns, so no guard here
+   * could ever be false-tested.
+   */
+  const escalations: Array<{ worker: { id: string; name: string }; entry: Ambiguous }> = [];
   /** Deliver one due wake. Only a submit awaits; everything else is synchronous, so a receipt update never interleaves. */
   const deliver = async (w: any): Promise<void> => {
       const name = w.worker.name;
@@ -1143,16 +1270,17 @@ export async function pass(cfg: Config, run: Runner, opts: Opts = {}, log: Log =
           if (k.evictionHeld) log(`${ts} ${name}: needs-person retention over the cap (${NEEDS_PERSON_CAP_PER_WORKER}); the archive line could not be written (${k.holdCause ?? 'error'}), so nothing was evicted`);
         };
         /**
-         * #5579: retain an entry for a person AND, on its FIRST write (the retention's own dedupe — one post per entry,
-         * keyed on the entry's identity tuple, never per pass), post the escalation to the worker's head. The post is
-         * awaited so its one log line lands in order before the flow moves on, and it never throws: a refused, unbound,
-         * unset or failed post logs one closed-code line and the delivery continues (blocks nothing, acks nothing).
-         * Only a failed retention write still holds below, exactly as before.
+         * #5579: retain an entry for a person. Synchronous by design (local F1/F2): it only writes the retention, and
+         * RECORDS a first write for the pass's tail-phase escalation post below — the post itself (a reporting-line
+         * walk plus a CLI spawn) must never sit between this retention and the send it guards, and never run inside a
+         * delivery lane. `first` is the retention's own dedupe (one post per entry, never per pass), so a pre-existing
+         * entry records nothing and a later pass posts nothing. Only a failed retention write still holds below,
+         * exactly as before.
          */
-        const retainForPerson = async (entry: Ambiguous): Promise<boolean> => {
+        const retainForPerson = (entry: Ambiguous): boolean => {
           const kept = retainNeedsPerson(stateDir, needsPerson, entry, id, receiver, now);
           noteRetention(kept);
-          if (kept.first && !dry) await postNeedsPersonEscalation(cfg, run, runPost, { id, name }, entry, log);
+          if (kept.first) escalations.push({ worker: { id, name }, entry });
           return kept.first;
         };
         const allowFreshTick = (p: Ambiguous): boolean => {
@@ -1296,7 +1424,7 @@ export async function pass(cfg: Config, run: Runner, opts: Opts = {}, log: Log =
             log(`${ts} ${name}: held (the terminal incarnation changed before the fresh request); nothing sent`);
             return;
           }
-          try { await retainForPerson(displaced); } catch (e) {
+          try { retainForPerson(displaced); } catch (e) {
             log(`${ts} ${name}: held (the old request could not be retained: ${errno(e)}); nothing sent`);
             return;
           }
@@ -1314,7 +1442,7 @@ export async function pass(cfg: Config, run: Runner, opts: Opts = {}, log: Log =
           // Archive first, then atomically replace only this worker's receipt with normal send intent.
           // A crash between writes retains the original ambiguity; no read mark/task/wake is acked here.
           try {
-            firstRetirement = await retainForPerson(retiredReceiver);
+            firstRetirement = retainForPerson(retiredReceiver);
           } catch (e) {
             log(`${ts} ${name}: held (the old request could not be retained: ${errno(e)}); nothing sent`);
             return;
@@ -1373,6 +1501,24 @@ export async function pass(cfg: Config, run: Runner, opts: Opts = {}, log: Log =
     }
   };
   await Promise.all(Array.from({ length: Math.min(DELIVERY_POOL, due.length) }, lane));
+  // #5579 (local F1+F2): the escalation posts run only now, after every send in flight has settled and written its
+  // receipt — never between a retention and the send it guards, and never as a detached fire-and-forget that could
+  // outlive the pass: they run inside the pass's own tail phase, over the same bounded pool, and each call carries
+  // runCommandAsync's 90 s hard kill, so the phase cannot hang. The budget deadline deliberately does NOT gate them:
+  // it gates delivery STARTS, which the next pass retries, while a first retention is never re-offered (the retention's
+  // dedupe sees the entry as already written), so dropping its post for a spent budget would silently lose the
+  // escalation — the entry would sit in needs-person.json and no person would ever be paged. One post per recorded
+  // entry, sent once, never retried; every outcome is one closed-code line under the worker's attribution prefix.
+  if (escalations.length) {
+    let escalationNext = 0;
+    const escalationLane = async (): Promise<void> => {
+      while (escalationNext < escalations.length) {
+        const e = escalations[escalationNext++];
+        await postNeedsPersonEscalation(cfg, runAsync, runPost, e.worker, e.entry, (m) => log(`${ts} ${e.worker.name}: ${m}`));
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(DELIVERY_POOL, escalations.length) }, escalationLane));
+  }
   if (!dry && holds.size) {
     const plain = (v: unknown, re: RegExp): string => (typeof v === 'string' && re.test(v) ? v : '-');
     const out = [...holds].map(([wid, h]) => `${ts} ${plain(h.name, PLAIN_NAME)} ${plain(wid, PLAIN_ID)} ${h.code}`);

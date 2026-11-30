@@ -91,6 +91,17 @@ interface Fake {
   headError: string | null;
   /** The worker ids whose reporting line was read. */
   headQueries: string[];
+  /** #5579 (local F9): the App-member roster the Fake answers for the manager leg (organizationId arms the org read). */
+  managers: { organizationId: string | null; members: Array<{ role: string; user: { id: string; name: string; handle: string } }> };
+  /** When set, the App-member read answers this GraphQL error. */
+  managersError: string | null;
+  /** The org-admin roster the Fake answers once the manager leg reads the org arm, and that read's failure switch. */
+  orgManagers: Array<{ role: string; user: { id: string; name: string; handle: string } }>;
+  orgManagersError: string | null;
+  /** The manager reads made: 'app' for the member roster, 'org' for the admin roster. */
+  managerQueries: string[];
+  /** #5579 (local F1): f.sent snapshotted at each escalation post — the send must already have gone out. */
+  postSent: string[][];
   /** #5579: the escalation posts made — argv plus the posting directory they ran in. */
   posts: Array<{ argv: string[]; cwd: string }>;
   postReply: (() => RunResult) | null;
@@ -110,7 +121,8 @@ function fake(): Fake {
     lastCheckedAt: null, tasks: {}, evidenceQueries: [], checkError: null, enters: [], enterReply: null,
     tickers: [], subscribersError: null, extraTerminals: [], sessions: {}, sessionsError: null, sessionQueries: [],
     alarms: {}, alarmError: null, alarmQueries: [], openTasks: {}, openTaskReads: [], openTasksError: false, order: [], onCount: null,
-    heads: {}, headError: null, headQueries: [], posts: [], postReply: null, runPost: undefined as any,
+    heads: {}, headError: null, headQueries: [], managers: { organizationId: null, members: [] }, managersError: null,
+    orgManagers: [], orgManagersError: null, managerQueries: [], postSent: [], posts: [], postReply: null, runPost: undefined as any,
   };
   const subPage = (t: { pages: Array<Array<{ id: string; name: string }>> }, i: number) => ({
     items: (t.pages[i] ?? []).map((w) => ({ worker: w })), hasNextPage: i + 1 < t.pages.length, endCursor: i + 1 < t.pages.length ? `p${i + 1}` : null,
@@ -146,6 +158,16 @@ function fake(): Fake {
         if (f.headError) return out({ errors: [{ message: f.headError, extensions: { code: 'INTERNAL_SERVER_ERROR' } }] });
         const h = f.heads[w] ?? null;
         return out({ data: { worker: { id: w, reportsTo: h ? { id: h.id, name: h.name } : null, reportsToRetired: Boolean(h?.retired) } } });
+      }
+      if (q.includes('organizationId')) { // #5579 local F9: the App-member arm of the manager leg
+        f.managerQueries.push('app');
+        if (f.managersError) return out({ errors: [{ message: f.managersError, extensions: { code: 'INTERNAL_SERVER_ERROR' } }] });
+        return out({ data: { app: { organizationId: f.managers.organizationId, members: f.managers.members } } });
+      }
+      if (q.includes('organization{members')) { // #5579 local F9: the org-admin arm (an org-admin-only read)
+        f.managerQueries.push('org');
+        if (f.orgManagersError) return out({ errors: [{ message: f.orgManagersError, extensions: { code: 'FORBIDDEN' } }] });
+        return out({ data: { app: { organization: { members: f.orgManagers } } } });
       }
       if (q.includes('checkStatus')) {
         f.evidenceQueries.push(`worker ${fArg(argv, 'w')}`);
@@ -209,6 +231,7 @@ function fake(): Fake {
   };
   f.runPost = (argv, cwd) => {
     f.posts.push({ argv, cwd });
+    f.postSent.push(f.sent.slice()); // local F1: what had already been sent when the post ran
     return Promise.resolve(f.postReply ? f.postReply() : { code: 0, stdout: '{"ok":true}', stderr: '' });
   };
   return f;
@@ -3753,18 +3776,83 @@ describe('#5579 — the needs-person escalation post', () => {
     expect(f.posts).toHaveLength(1);
     expect(f.sent).toHaveLength(2);
     expect(f.acked).toEqual([f.wakes[0].proof]);
-    expect(log()).toContain('needs-person escalation not posted (posting directory unbound)');
+    expect(log()).toContain('needs-person escalation not posted (posting directory unbound or not found)');
   });
 
-  it('no readable line and no config destination: one closed-code line, delivery unaffected', async () => {
+  it('no readable line and no config destination: the App-manager leg runs, then one closed-code line; delivery unaffected', async () => {
     await stuck();
     f.heads = {}; // w-ada has no reporting line
     f.sendReply = () => JSON.stringify(CONFIRMED);
     await goEsc(at(T0 + 1_200_000));
+    expect(f.managerQueries).toEqual(['app']); // the manager leg answered (the org arm stays unread: no organizationId)
     expect(f.posts).toHaveLength(0);
     expect(f.sent).toHaveLength(2);
     expect(f.acked).toEqual([f.wakes[0].proof]);
-    expect(log()).toContain('needs-person escalation not posted (no destination: no reporting line)');
+    expect(log()).toContain('needs-person escalation not posted (no destination: no reporting line, no app manager)');
+  });
+
+  it('local F9: no line and no config destination, but the App HAS managers — the owner-role member is paged (cor:agt:050:26\'s no-line edge case)', async () => {
+    await stuck();
+    f.heads = {};
+    f.managers = { organizationId: null, members: [{ role: 'cook', user: { id: 'u-1', name: 'Cook', handle: 'cook' } }, { role: 'owner', user: { id: 'u-2', name: 'Belle', handle: 'belle' } }] };
+    f.sendReply = freshAccepted;
+    await goEsc(at(T0 + 1_200_000));
+    expect(f.posts).toHaveLength(1);
+    expect(bodies()[0].startsWith('@belle ')).toBe(true); // the HANDLE slug, and only the owner-role member
+    expect(bodies()[0]).toContain('a manager of this App');
+    expect(log()).toContain('needs-person escalation posted to Belle');
+  });
+
+  it('local F9, org-owned App: the org\'s ADMIN members answer when the App has no owner-role member', async () => {
+    await stuck();
+    f.heads = {};
+    f.managers = { organizationId: 'org-1', members: [] };
+    f.orgManagers = [{ role: 'CONTRIBUTOR', user: { id: 'u-1', name: 'Connie', handle: 'connie' } }, { role: 'ADMIN', user: { id: 'u-5', name: 'Eve', handle: 'eve' } }];
+    f.sendReply = freshAccepted;
+    await goEsc(at(T0 + 1_200_000));
+    expect(f.managerQueries).toEqual(['app', 'org']);
+    expect(f.posts).toHaveLength(1);
+    expect(bodies()[0].startsWith('@eve ')).toBe(true);
+    expect(log()).toContain('needs-person escalation posted to Eve');
+  });
+
+  it('local F1: the post runs only after the send it guards has gone out, under the worker\'s attribution prefix', async () => {
+    await stuck();
+    f.sendReply = freshAccepted;
+    await goEsc(at(T0 + 1_200_000));
+    expect(f.posts).toHaveLength(1);
+    expect(f.postSent[0]).toHaveLength(2); // BOTH sends already out: the original, then the fresh request
+    expect(f.postSent[0][1]).toContain('Fresh tick request at');
+    expect(log()).toContain(`${iso(T0 + 1_200_000)} Ada: needs-person escalation posted to Bruce`);
+  });
+
+  it('local F3: an entry that was ALREADY retained on an earlier run posts nothing (one post per entry, across runs)', async () => {
+    await stuck();
+    const prior = JSON.parse(readFileSync(receiptsFile(), 'utf8'))['w-ada'];
+    const key = JSON.stringify(['w-ada', prior.receiver, prior.at, prior.requestId ?? null]);
+    writeFileSync(needsPersonFile(), JSON.stringify({ [key]: { ...prior, workerId: 'w-ada' } }));
+    f.sendReply = () => JSON.stringify(CONFIRMED);
+    await goEsc(at(T0 + 1_200_000));
+    expect(f.posts).toHaveLength(0);
+    expect(f.sent).toHaveLength(2); // the fresh request still went
+    expect(log()).toContain('needs-person entry already retained; duplicate skipped');
+  });
+
+  it('local F4: the post names the CONFIGURED App, so a drifted posting-directory binding is a loud mismatch, not a wrong team', async () => {
+    await stuck();
+    f.sendReply = freshAccepted;
+    await goEsc(at(T0 + 1_200_000));
+    expect(f.posts[0].argv[1]).toBe('--app');
+    expect(f.posts[0].argv[2]).toBe('hrn:app:test:team');
+  });
+
+  it('the escalation post is not gated by the pass budget: a clock past the deadline still posts (a first retention is never re-offered)', async () => {
+    await stuck();
+    let t = T0 + 1_200_000;
+    f.sendReply = () => { t += 100_000; return freshAccepted(); }; // the clock moves past any 1 ms budget at the send
+    await goEsc({ now: () => t, budgetMs: 1 });
+    expect(f.sent).toHaveLength(2); // the delivery itself started inside the budget…
+    expect(f.posts).toHaveLength(1); // …and the post still ran after the clock had long passed it
   });
 
   it('the escalation lines are info, never hold codes (holds.log stays the delivery record)', async () => {

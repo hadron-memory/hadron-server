@@ -144,10 +144,12 @@ export interface Config {
  * - `postingDir` is the worktree directory whose WORKER-SESSION BINDING authors the post (Bruce's ruling, team chat
  *   #159821: explicit config only — no default, and never discovered from the current directory or the recipient's
  *   worktree; unset, unbound or refused means one closed-code log line and nothing sent, never a fallback credential).
- *   `~` expands like stateDir.
+ *   `~` expands like stateDir, and the result must be ABSOLUTE: a relative path is a config error, because it would
+ *   silently resolve against whatever directory the process happens to run in (ruling #159821: no cwd discovery).
  * - `fallbackDestination` is the coordinator's named destination for a worker whose reporting line is empty or
  *   unreadable (Vera's #2363 ruling allowance): an explicit choice of who is told, never a silent replacement of a
- *   head the line does resolve.
+ *   head the line does resolve. When it is unset, the ruled default fills the same gap: whoever manages the App
+ *   (cor:agt:050:26, resolved at runtime by ticker-wake).
  */
 export interface TickerEscalation {
   postingDir?: string;
@@ -207,6 +209,13 @@ export function loadConfig(path: string): Config {
     if (escRaw === null || typeof escRaw !== 'object' || Array.isArray(escRaw)) {
       throw new RouterError(`tickerEscalation must be an object (got ${JSON.stringify(escRaw)})`);
     }
+    // An unknown key is a config error, not a silently ignored one: a typo in `postingDir` would otherwise
+    // disable every escalation post while the config looks perfectly set (#5579 blind F6).
+    for (const key of Object.keys(escRaw)) {
+      if (key !== 'postingDir' && key !== 'fallbackDestination') {
+        throw new RouterError(`tickerEscalation has no "${key}" key (expected postingDir or fallbackDestination)`);
+      }
+    }
     tickerEscalation = {};
     for (const key of ['postingDir', 'fallbackDestination'] as const) {
       const v = (escRaw as Record<string, unknown>)[key];
@@ -214,7 +223,17 @@ export function loadConfig(path: string): Config {
       if (typeof v !== 'string' || !v.trim()) {
         throw new RouterError(`tickerEscalation.${key} must be a non-empty string (got ${JSON.stringify(v)})`);
       }
-      tickerEscalation[key] = key === 'postingDir' ? expandHome(v.trim()) : v.trim();
+      if (key === 'postingDir') {
+        // Ruling #159821: explicit config only, no discovery — a relative path would silently resolve against the
+        // process's cwd at spawn time, authoring the post as whatever worker session that directory holds.
+        const expanded = expandHome(v.trim());
+        if (!isAbsolute(expanded)) {
+          throw new RouterError(`tickerEscalation.postingDir must be an absolute path (got ${JSON.stringify(v)})`);
+        }
+        tickerEscalation.postingDir = expanded;
+      } else {
+        tickerEscalation.fallbackDestination = v.trim();
+      }
     }
   }
   return {

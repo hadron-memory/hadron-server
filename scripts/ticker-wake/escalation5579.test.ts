@@ -1,27 +1,32 @@
 /**
  * #5579 pins (Refs #2363): the ticker-wake needs-person escalation post.
  *
- * When an ambiguous send is FIRST retained in needs-person.json, the script posts one team-chat message to the
- * worker's head — the cor:agt:020:12 reporting line's first live owner (Vera's #2363 ruling: "the worker's head"
- * by default, never a fixed name), walking past retired heads the way the server's own alarm chain does. When the
- * line is empty or unreadable, the config's explicit destination is the ruling's allowance; still nothing → one
- * closed-code log line. The post is authored by the worker session bound in the CONFIG-NAMED posting directory
- * (Bruce's ruling [159821]: explicit config only, no default, no discovery; unset/unbound/refused → one closed-code
- * line, no fallback credential, never --as-me). A failed post blocks nothing and acks nothing. One post per entry,
- * keyed on the retention's own first-write (the existing needsPersonKey dedupe).
+ * When an ambiguous send is FIRST retained in needs-person.json, the script posts one team-chat message — the
+ * cor:agt:020:12 reporting line's first live owner (Vera's #2363 ruling: "the worker's head" by default, never a
+ * fixed name), walking past retired heads the way the server's own alarm chain does. When the line is empty or
+ * unreadable: the config's explicit destination (the ruling's allowance), else whoever manages the App (the CHECKED
+ * stamp's binding of cor:agt:050:26's no-line edge case — the same arms the server's own appManagerUserIds folds,
+ * read here over the App-participant surface a worker credential holds). The post is authored by the worker session
+ * bound in the CONFIG-NAMED, ABSOLUTE posting directory (Bruce's ruling [159821]: explicit config only, no default,
+ * no discovery; unset/unbound/refused → one closed-code line, no fallback credential, never --as-me), names the
+ * configured --app so a drifted directory binding is a loud refusal, and is sent once, never retried. A failed post
+ * blocks nothing and acks nothing. One post per entry, keyed on the retention's own first-write.
  *
- * These are the unit pins; the pass-level pins (the retention hook, dry mode, no-repeat, never-blocks) live at the
+ * These are the unit pins; the pass-level pins (the tail-phase ordering, dry mode, no-repeat, the budget) live at the
  * end of ticker-wake.test.ts, which owns the full delivery harness.
  */
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { buildSchema, parse, validate } from 'graphql';
+import { execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
+import { execPath } from 'node:process';
 import { join } from 'node:path';
 import {
-  WORKER_HEAD, resolveEscalationTarget, escalationBody, escalationArgv, postNeedsPersonEscalation, holdOf,
+  APP_MEMBERS, APP_ORG_ADMINS, WORKER_HEAD, resolveEscalationTarget, escalationBody, escalationArgv,
+  postNeedsPersonEscalation, runCommandAsync, holdOf,
 } from './ticker-wake.js';
-import { loadConfig, RouterError, type Config, type RunResult, type Runner } from '../orca-attention-router/router.js';
+import { loadConfig, RouterError, type Config, type RunResult } from '../orca-attention-router/router.js';
 import { typeDefs } from '../../src/api/graphql/schema/typeDefs.js';
 
 let dir: string;
@@ -38,99 +43,222 @@ const esc = (postingDir?: string, fallbackDestination?: string): Config =>
 
 /** One head per worker id, or null for no line; `retired` is the head the SUBJECT reports to. */
 type Heads = Record<string, { id: string; name: string; retired?: boolean } | null>;
-const headRun = (heads: Heads, err?: string): Runner => (argv) => {
-  const q = argv[2];
-  if (typeof q === 'string' && q.includes('reportsTo')) {
-    if (err) return { code: 0, stdout: JSON.stringify({ errors: [{ message: err, extensions: { code: 'INTERNAL_SERVER_ERROR' } }] }), stderr: '' };
-    const w = (argv.find((a, i) => argv[i - 1] === '-F' && a.startsWith('w=')) ?? '=x').slice(2);
-    const h = heads[w] ?? null;
-    return {
-      code: 0,
-      stdout: JSON.stringify({ data: { worker: { id: w, reportsTo: h ? { id: h.id, name: h.name } : null, reportsToRetired: Boolean(h?.retired) } } }),
-      stderr: '',
-    };
-  }
-  throw new Error(`unexpected call ${JSON.stringify(argv)}`);
-};
-const headSpy = (heads: Heads, err?: string) => {
+/** A membership row as APP_MEMBERS / APP_ORG_ADMINS return them (role + the user fields the mention path needs). */
+type Member = { role: string; user: { id: string; name: string; handle: string } };
+type AppShape = { organizationId: string | null; members: Member[] };
+
+/**
+ * The async runner behind the destination walk: the reporting-line query is served from `heads`, the App-member query
+ * from `app` ('error' fails it), the org-admin query from `org` ('error' fails it). Every query made is recorded, so
+ * a pin can assert which legs were NEVER consulted.
+ */
+const walkRun = (heads: Heads, app?: AppShape | 'error', org?: Member[] | 'error') => {
   const queries: string[] = [];
-  const run: Runner = (argv) => { if (argv[0] === 'hadron') queries.push(String(argv[2])); return headRun(heads, err)(argv); };
+  const run = (argv: string[]): Promise<RunResult> => Promise.resolve().then((): RunResult => {
+    const q = argv[2];
+    if (typeof q === 'string') queries.push(q);
+    if (q === WORKER_HEAD) {
+      const w = (argv.find((a, i) => argv[i - 1] === '-F' && a.startsWith('w=')) ?? '=x').slice(2);
+      const h = heads[w] ?? null;
+      return {
+        code: 0,
+        stdout: JSON.stringify({ data: { worker: { id: w, reportsTo: h ? { id: h.id, name: h.name } : null, reportsToRetired: Boolean(h?.retired) } } }),
+        stderr: '',
+      };
+    }
+    if (q === APP_MEMBERS) {
+      if (app === 'error') return { code: 0, stdout: JSON.stringify({ errors: [{ message: 'app read down', extensions: { code: 'INTERNAL_SERVER_ERROR' } }] }), stderr: '' };
+      return { code: 0, stdout: JSON.stringify({ data: { app: { organizationId: app?.organizationId ?? null, members: app?.members ?? [] } } }), stderr: '' };
+    }
+    if (q === APP_ORG_ADMINS) {
+      if (org === 'error') return { code: 0, stdout: JSON.stringify({ errors: [{ message: 'org read down', extensions: { code: 'FORBIDDEN' } }] }), stderr: '' };
+      return { code: 0, stdout: JSON.stringify({ data: { app: { organization: { members: org ?? [] } } } }), stderr: '' };
+    }
+    throw new Error(`unexpected call ${JSON.stringify(argv)}`);
+  });
   return { queries, run };
 };
+
 const postSpy = (reply: () => RunResult = () => ({ code: 0, stdout: '{"ok":true}', stderr: '' })) => {
   const calls: Array<{ argv: string[]; cwd: string }> = [];
   return { calls, run: (argv: string[], cwd: string): Promise<RunResult> => { calls.push({ argv, cwd }); return Promise.resolve(reply()); } };
 };
+const capture = (): { lines: string[]; log: (l: string) => void } => {
+  const lines: string[] = [];
+  return { lines, log: (l: string) => { lines.push(l); } };
+};
 const WORKER = { id: 'w-ada', name: 'Ada' };
-const ENTRY = { receiver: 'term_a#inc-1', at: Date.UTC(2026, 9, 21), requestId: 'r1' } as const;
+/** A full ambiguous receipt — the retention entry shape, not a partial (the strict pins type what runs). */
+const ENTRY = {
+  state: 'ambiguous' as const, coverage: ['T:1'], receiver: 'term_a#inc-1', at: Date.UTC(2026, 9, 21),
+  detail: 'send intent recorded before submission; outcome unknown', text: 'the typed nudge text', handle: 'term_a',
+  requestId: 'r1', tasks: {}, checkedBefore: null,
+};
 
-describe('#5579 — the reporting-head query', () => {
+describe('#5579 — the destination queries', () => {
   const schema = buildSchema(typeDefs);
   it('WORKER_HEAD validates against the real typeDefs and reads reportsTo with the retired flag', () => {
     expect(validate(schema, parse(WORKER_HEAD)).map((e) => e.message)).toEqual([]);
     expect(WORKER_HEAD).toContain('reportsTo{id name}');
     expect(WORKER_HEAD).toContain('reportsToRetired');
   });
+  it('APP_MEMBERS validates and reads the App-participant manager arm (owner-role members, org id)', () => {
+    expect(validate(schema, parse(APP_MEMBERS)).map((e) => e.message)).toEqual([]);
+    expect(APP_MEMBERS).toContain('organizationId');
+    expect(APP_MEMBERS).toContain('members{role user{id name handle}}');
+  });
+  it('APP_ORG_ADMINS validates and reads the org arm SEPARATELY (an org read a non-admin credential cannot make)', () => {
+    expect(validate(schema, parse(APP_ORG_ADMINS)).map((e) => e.message)).toEqual([]);
+    expect(APP_ORG_ADMINS).toContain('organization{members{role user{id name handle}}}');
+  });
 });
 
-describe('#5579 — destination resolution (the head first, config only for an empty or unreadable line)', () => {
-  it('a live head is the destination (cor:agt:020:12; Vera: "the worker\'s head", never a fixed name)', () => {
-    const r = resolveEscalationTarget(esc('/tmp/posting', 'Dara'), headRun({ 'w-ada': { id: 'w-bruce', name: 'Bruce' } }), 'w-ada');
+describe('#5579 — destination resolution (head first; config only for an empty or unreadable line; else the App managers)', () => {
+  it('a live head is the destination, and the App managers are never consulted for a resolvable line', async () => {
+    const s = walkRun({ 'w-ada': { id: 'w-bruce', name: 'Bruce' } }, { organizationId: null, members: [{ role: 'owner', user: { id: 'u-1', name: 'Belle', handle: 'belle' } }] });
+    const r = await resolveEscalationTarget(esc('/tmp/posting', 'Dara'), s.run, 'w-ada');
     expect(r).toEqual({ target: { name: 'Bruce', mention: 'bruce', via: 'head' } });
+    expect(s.queries).toEqual([WORKER_HEAD]);
   });
-  it('a retired head is walked past, to the first live owner up the line (the server alarm-chain semantics)', () => {
-    const r = resolveEscalationTarget(esc(), headRun({
+  it('a retired head is walked past, to the first live owner up the line (the server alarm-chain semantics)', async () => {
+    const r = await resolveEscalationTarget(esc(), walkRun({
       'w-ada': { id: 'w-bruce', name: 'Bruce', retired: true },
       'w-bruce': { id: 'w-dara', name: 'Dara' },
-    }), 'w-ada');
+    }).run, 'w-ada');
     expect(r).toEqual({ target: { name: 'Dara', mention: 'dara', via: 'head' } });
   });
-  it('a line of only retired heads is bounded: the walk stops after 8 reads and names no destination', () => {
+  it('a line of only retired heads is bounded: 8 reads, then the manager leg, then the closed reason', async () => {
     const heads: Heads = { 'w-ada': { id: 'w-1', name: 'H1', retired: true } };
     for (let i = 1; i < 10; i++) heads[`w-${i}`] = { id: `w-${i + 1}`, name: `H${i + 1}`, retired: true };
-    const spy = headSpy(heads);
-    const r = resolveEscalationTarget(esc(), spy.run, 'w-ada');
-    expect(r).toEqual({ none: 'reporting line too long' });
-    expect(spy.queries).toHaveLength(8);
+    const s = walkRun(heads, { organizationId: null, members: [] });
+    const r = await resolveEscalationTarget(esc(), s.run, 'w-ada');
+    expect(r).toEqual({ none: 'reporting line too long, no app manager' });
+    expect(s.queries.filter((q) => q === WORKER_HEAD)).toHaveLength(8);
   });
-  it('no line and no config destination names none, with the closed reason', () => {
-    expect(resolveEscalationTarget(esc(), headRun({ 'w-ada': null }), 'w-ada')).toEqual({ none: 'no reporting line' });
+  it('no line, no config, an owner-role member: the manager leg answers (the CHECKED stamp\'s binding)', async () => {
+    const r = await resolveEscalationTarget(esc(), walkRun({ 'w-ada': null }, {
+      organizationId: null, members: [{ role: 'owner', user: { id: 'u-2', name: 'Belle', handle: 'belle' } }],
+    }).run, 'w-ada');
+    expect(r).toEqual({ target: { name: 'Belle', mention: 'belle', via: 'app-manager' } });
   });
-  it('no line falls to the config destination, named as the explicit choice it is', () => {
-    expect(resolveEscalationTarget(esc('/tmp/posting', 'Dara'), headRun({ 'w-ada': null }), 'w-ada'))
+  it('an unreadable line reaches the same manager leg (the gate is empty OR unreadable)', async () => {
+    const r = await resolveEscalationTarget(esc(), walkRun({}, {
+      organizationId: null, members: [{ role: 'owner', user: { id: 'u-2', name: 'Belle', handle: 'belle' } }],
+    }).run, 'w-ada');
+    expect(r).toEqual({ target: { name: 'Belle', mention: 'belle', via: 'app-manager' } });
+  });
+  it('no line falls to the config destination FIRST when one is configured, and never reads the managers', async () => {
+    const s = walkRun({ 'w-ada': null }, { organizationId: null, members: [{ role: 'owner', user: { id: 'u-2', name: 'Belle', handle: 'belle' } }] });
+    const r = await resolveEscalationTarget(esc('/tmp/posting', 'Dara'), s.run, 'w-ada');
+    expect(r).toEqual({ target: { name: 'Dara', mention: 'dara', via: 'config' } });
+    expect(s.queries).toEqual([WORKER_HEAD]);
+  });
+  it('no line and nothing else: the closed reason composes the line\'s reason with the manager leg\'s', async () => {
+    expect(await resolveEscalationTarget(esc(), walkRun({ 'w-ada': null }, { organizationId: null, members: [] }).run, 'w-ada'))
+      .toEqual({ none: 'no reporting line, no app manager' });
+  });
+  it('an unreadable manager read (APP_MEMBERS fails) names its own closed reason', async () => {
+    expect(await resolveEscalationTarget(esc(), walkRun({ 'w-ada': null }, 'error').run, 'w-ada'))
+      .toEqual({ none: 'no reporting line, app managers unreadable' });
+  });
+  it('the owner-role members are folded by USER ID ascending, like the server\'s own fold', async () => {
+    const r = await resolveEscalationTarget(esc(), walkRun({ 'w-ada': null }, {
+      organizationId: null,
+      members: [
+        { role: 'owner', user: { id: 'u-9', name: 'Wren', handle: 'wren' } },
+        { role: 'owner', user: { id: 'u-2', name: 'Belle', handle: 'belle' } },
+      ],
+    }).run, 'w-ada');
+    expect(r).toEqual({ target: { name: 'Belle', mention: 'belle', via: 'app-manager' } });
+  });
+  it('a member whose role is not the owner role is skipped (the fold\'s arm is owner-role AppMembers only)', async () => {
+    const r = await resolveEscalationTarget(esc(), walkRun({ 'w-ada': null }, {
+      organizationId: null,
+      members: [
+        { role: 'cook', user: { id: 'u-1', name: 'Cook', handle: 'cook' } },
+        { role: 'owner', user: { id: 'u-2', name: 'Belle', handle: 'belle' } },
+      ],
+    }).run, 'w-ada');
+    expect(r).toEqual({ target: { name: 'Belle', mention: 'belle', via: 'app-manager' } });
+  });
+  it('an org-owned App adds the org\'s ADMIN/OWNER members after the App members', async () => {
+    const r = await resolveEscalationTarget(esc(), walkRun({ 'w-ada': null }, {
+      organizationId: 'org-1', members: [],
+    }, [
+      { role: 'CONTRIBUTOR', user: { id: 'u-1', name: 'Connie', handle: 'connie' } },
+      { role: 'ADMIN', user: { id: 'u-5', name: 'Eve', handle: 'eve' } },
+    ]).run, 'w-ada');
+    expect(r).toEqual({ target: { name: 'Eve', mention: 'eve', via: 'app-manager' } });
+  });
+  it('the same user in both arms is deduplicated nearest-first: the App member wins', async () => {
+    const r = await resolveEscalationTarget(esc(), walkRun({ 'w-ada': null }, {
+      organizationId: 'org-1', members: [{ role: 'owner', user: { id: 'u-1', name: 'Belle', handle: 'belle' } }],
+    }, [
+      { role: 'OWNER', user: { id: 'u-1', name: 'Someone Else Entirely', handle: 'belle' } },
+    ]).run, 'w-ada');
+    expect(r).toEqual({ target: { name: 'Belle', mention: 'belle', via: 'app-manager' } });
+  });
+  it('an unreadable org arm contributes nothing, silently (a non-admin credential): the App-member arm still answers', async () => {
+    const r = await resolveEscalationTarget(esc(), walkRun({ 'w-ada': null }, {
+      organizationId: 'org-1', members: [{ role: 'owner', user: { id: 'u-2', name: 'Belle', handle: 'belle' } }],
+    }, 'error').run, 'w-ada');
+    expect(r).toEqual({ target: { name: 'Belle', mention: 'belle', via: 'app-manager' } });
+  });
+  it('a user-owned App (no organizationId) never makes the org query at all', async () => {
+    const s = walkRun({ 'w-ada': null }, { organizationId: null, members: [{ role: 'owner', user: { id: 'u-2', name: 'Belle', handle: 'belle' } }] });
+    await resolveEscalationTarget(esc(), s.run, 'w-ada');
+    expect(s.queries).toEqual([WORKER_HEAD, APP_MEMBERS]);
+  });
+  it('a manager without a handle is skipped for the next (the user mention path slugs the HANDLE, not the name)', async () => {
+    const r = await resolveEscalationTarget(esc(), walkRun({ 'w-ada': null }, {
+      organizationId: null,
+      members: [
+        { role: 'owner', user: { id: 'u-1', name: 'No Handle', handle: '' } },
+        { role: 'owner', user: { id: 'u-2', name: 'Belle', handle: 'belle' } },
+      ],
+    }).run, 'w-ada');
+    expect(r).toEqual({ target: { name: 'Belle', mention: 'belle', via: 'app-manager' } });
+  });
+  it('a handle whose token is unmentionable or a broadcast word is skipped for the next, never widened to a group', async () => {
+    const r = await resolveEscalationTarget(esc(), walkRun({ 'w-ada': null }, {
+      organizationId: null,
+      members: [
+        { role: 'owner', user: { id: 'u-1', name: 'Group', handle: 'all' } },
+        { role: 'owner', user: { id: 'u-2', name: 'Odd', handle: '###' } },
+        { role: 'owner', user: { id: 'u-3', name: 'Belle', handle: 'belle' } },
+      ],
+    }).run, 'w-ada');
+    expect(r).toEqual({ target: { name: 'Belle', mention: 'belle', via: 'app-manager' } });
+  });
+  it('a manager with no display name is shown by handle (never an empty name)', async () => {
+    const r = await resolveEscalationTarget(esc(), walkRun({ 'w-ada': null }, {
+      organizationId: null, members: [{ role: 'owner', user: { id: 'u-2', name: '', handle: 'belle' } }],
+    }).run, 'w-ada');
+    expect(r).toEqual({ target: { name: 'belle', mention: 'belle', via: 'app-manager' } });
+  });
+  it('an unreadable line falls to the config destination (the gate: empty OR unreadable)', async () => {
+    expect(await resolveEscalationTarget(esc('/tmp/posting', 'Dara'), walkRun({}, 'error').run, 'w-ada'))
       .toEqual({ target: { name: 'Dara', mention: 'dara', via: 'config' } });
   });
-  it('a readable head is never replaced by the config destination (never a silent fallback)', () => {
-    const r = resolveEscalationTarget(esc('/tmp/posting', 'Dara'), headRun({ 'w-ada': { id: 'w-bruce', name: 'Bruce' } }), 'w-ada');
-    expect(r).toEqual({ target: { name: 'Bruce', mention: 'bruce', via: 'head' } });
-  });
-  it('an unreadable line names none (closed reason) rather than throwing', () => {
-    expect(resolveEscalationTarget(esc(), headRun({}, 'head read down'), 'w-ada')).toEqual({ none: 'reporting line unreadable' });
-  });
-  it('an unreadable line falls to the config destination (the gate: empty OR unreadable)', () => {
-    expect(resolveEscalationTarget(esc('/tmp/posting', 'Dara'), headRun({}, 'head read down'), 'w-ada'))
-      .toEqual({ target: { name: 'Dara', mention: 'dara', via: 'config' } });
-  });
-  it('a head whose name has no mention token cannot be mentioned: the config leg answers', () => {
-    const r = resolveEscalationTarget(esc('/tmp/posting', 'Dara'), headRun({ 'w-ada': { id: 'w-x', name: '###' } }), 'w-ada');
+  it('a head whose name has no mention token cannot be mentioned: the config leg answers', async () => {
+    const r = await resolveEscalationTarget(esc('/tmp/posting', 'Dara'), walkRun({ 'w-ada': { id: 'w-x', name: '###' } }).run, 'w-ada');
     expect(r).toEqual({ target: { name: 'Dara', mention: 'dara', via: 'config' } });
   });
-  it('a head whose token is a broadcast word is refused (never a group mention); the config leg answers', () => {
-    const r = resolveEscalationTarget(esc('/tmp/posting', 'Dara'), headRun({ 'w-ada': { id: 'w-x', name: 'All' } }), 'w-ada');
+  it('a head whose token is a broadcast word is refused (never a group mention); the config leg answers', async () => {
+    const r = await resolveEscalationTarget(esc('/tmp/posting', 'Dara'), walkRun({ 'w-ada': { id: 'w-x', name: 'All' } }).run, 'w-ada');
     expect(r).toEqual({ target: { name: 'Dara', mention: 'dara', via: 'config' } });
   });
-  it('a config destination that is itself reserved (team) names none: never a group mention', () => {
-    expect(resolveEscalationTarget(esc('/tmp/posting', 'Team'), headRun({ 'w-ada': null }), 'w-ada')).toEqual({ none: 'destination reserved' });
+  it('a config destination that is itself reserved (team) names none: never a group mention', async () => {
+    expect(await resolveEscalationTarget(esc('/tmp/posting', 'Team'), walkRun({ 'w-ada': null }).run, 'w-ada')).toEqual({ none: 'destination reserved' });
   });
-  it('a config destination with no mention token names none', () => {
-    expect(resolveEscalationTarget(esc('/tmp/posting', '###'), headRun({ 'w-ada': null }), 'w-ada')).toEqual({ none: 'destination unmentionable' });
+  it('a config destination with no mention token names none', async () => {
+    expect(await resolveEscalationTarget(esc('/tmp/posting', '###'), walkRun({ 'w-ada': null }).run, 'w-ada')).toEqual({ none: 'destination unmentionable' });
   });
 });
 
 describe('#5579 — the post body', () => {
-  const HEAD = { name: 'Bruce', mention: 'bruce', via: 'head' } as const;
   it('mentions exactly ONE worker — the destination — and carries the entry\'s safe identity fields', () => {
-    const b = escalationBody(HEAD, WORKER, ENTRY);
+    const b = escalationBody({ name: 'Bruce', mention: 'bruce', via: 'head' }, WORKER, ENTRY);
     expect(b.startsWith('@bruce ')).toBe(true);
     expect(b.slice(1).includes('@')).toBe(false); // no second mention, ever (never a group)
     expect(b).toContain('Ada');
@@ -139,19 +267,33 @@ describe('#5579 — the post body', () => {
     expect(b).toContain(new Date(ENTRY.at).toISOString());
     expect(b).toContain('r1');
   });
+  it('names the addressee\'s capacity per via: the head', () => {
+    const b = escalationBody({ name: 'Bruce', mention: 'bruce', via: 'head' }, WORKER, ENTRY);
+    expect(b).toContain("as the worker's head");
+    expect(b).not.toContain('cor:agt:050:26'); // a chat line carries no citation — and the rule is what BINDS this post
+  });
+  it('names the addressee\'s capacity per via: a manager of the App', () => {
+    const b = escalationBody({ name: 'Belle', mention: 'belle', via: 'app-manager' }, WORKER, ENTRY);
+    expect(b.startsWith('@belle ')).toBe(true);
+    expect(b).toContain('a manager of this App');
+  });
+  it('names the addressee\'s capacity per via: the configured destination', () => {
+    const b = escalationBody({ name: 'Dara', mention: 'dara', via: 'config' }, WORKER, ENTRY);
+    expect(b).toContain('the escalation destination this ticker-wake was configured with');
+  });
   it('a hostile worker name cannot inject a mention or a line break', () => {
-    const b = escalationBody(HEAD, { id: 'w-ada', name: 'A@all \nBruce' }, ENTRY);
+    const b = escalationBody({ name: 'Bruce', mention: 'bruce', via: 'head' }, { id: 'w-ada', name: 'A@all \nBruce' }, ENTRY);
     expect(b.slice(1).includes('@')).toBe(false);
     expect(b.includes('\n')).toBe(false);
   });
   it('carries no wake text, detail or coverage — only the archive line\'s identity fields', () => {
-    const b = escalationBody(HEAD, WORKER, { ...ENTRY, detail: 'secret-flow detail', text: 'the typed nudge text', coverage: ['T:1'] } as typeof ENTRY);
+    const b = escalationBody({ name: 'Bruce', mention: 'bruce', via: 'head' }, WORKER, { ...ENTRY, detail: 'secret-flow detail', text: 'another typed nudge text', coverage: ['T:2'] });
     expect(b).not.toContain('secret-flow');
-    expect(b).not.toContain('typed nudge');
-    expect(b).not.toContain('T:1');
+    expect(b).not.toContain('nudge text');
+    expect(b).not.toContain('T:2');
   });
-  it('says what to do, and what it is not: a notice to the head, not the alarm, not an acknowledgement', () => {
-    const b = escalationBody(HEAD, WORKER, ENTRY);
+  it('says what to do, and what it is not: a notice, not the alarm, not an acknowledgement', () => {
+    const b = escalationBody({ name: 'Bruce', mention: 'bruce', via: 'head' }, WORKER, ENTRY);
     expect(b).toContain('needs a person');
     expect(b).toMatch(/not .*acknowledgement/);
     expect(b).toMatch(/not .*alarm/);
@@ -160,20 +302,19 @@ describe('#5579 — the post body', () => {
 });
 
 describe('#5579 — the post command', () => {
-  it('is one `team chat post` under --json with the body as --body, and never a fallback credential', () => {
-    const argv = escalationArgv('hadron', 'the body');
-    expect(argv).toEqual(['hadron', 'team', 'chat', 'post', '--json', '--body', 'the body']);
+  it('is one `team chat post` for the CONFIGURED App under --json with the body as --body, and never a fallback credential', () => {
+    const argv = escalationArgv('hadron', 'hrn:app:test:team', 'the body');
+    expect(argv).toEqual(['hadron', '--app', 'hrn:app:test:team', 'team', 'chat', 'post', '--json', '--body', 'the body']);
     expect(argv).not.toContain('--as-me');
-    expect(argv.filter((a) => a.startsWith('--')).sort()).toEqual(['--body', '--json']);
+    expect(argv.filter((a) => a.startsWith('--')).sort()).toEqual(['--app', '--body', '--json']);
   });
 });
 
 describe('#5579 — posting (one closed-code line per outcome; never throws; never blocks)', () => {
-  const capture = (): string[] => { const lines: string[] = []; return { lines, log: (l: string) => lines.push(l) }; };
   it('posts once in the posting directory and logs the one success line', async () => {
     const p = postSpy();
     const c = capture();
-    await postNeedsPersonEscalation(esc('/tmp/posting'), headRun({ 'w-ada': { id: 'w-bruce', name: 'Bruce' } }), p.run, WORKER, ENTRY, c.log);
+    await postNeedsPersonEscalation(esc('/tmp/posting'), walkRun({ 'w-ada': { id: 'w-bruce', name: 'Bruce' } }).run, p.run, WORKER, ENTRY, c.log);
     expect(p.calls).toHaveLength(1);
     expect(p.calls[0].cwd).toBe('/tmp/posting');
     expect(c.lines).toEqual(['needs-person escalation posted to Bruce']);
@@ -181,54 +322,76 @@ describe('#5579 — posting (one closed-code line per outcome; never throws; nev
   it('posting directory unset: no spawn, one closed-code line', async () => {
     const p = postSpy();
     const c = capture();
-    await postNeedsPersonEscalation(cfg(), headRun({ 'w-ada': { id: 'w-bruce', name: 'Bruce' } }), p.run, WORKER, ENTRY, c.log);
+    await postNeedsPersonEscalation(cfg(), walkRun({ 'w-ada': { id: 'w-bruce', name: 'Bruce' } }).run, p.run, WORKER, ENTRY, c.log);
     expect(p.calls).toHaveLength(0);
     expect(c.lines).toEqual(['needs-person escalation not posted (posting directory unset)']);
   });
   it('unbound directory (CLI exit 4): one attempt, one closed-code line, no fallback credential', async () => {
     const p = postSpy(() => ({ code: 4, stdout: '', stderr: '' }));
     const c = capture();
-    await postNeedsPersonEscalation(esc('/tmp/posting'), headRun({ 'w-ada': { id: 'w-bruce', name: 'Bruce' } }), p.run, WORKER, ENTRY, c.log);
+    await postNeedsPersonEscalation(esc('/tmp/posting'), walkRun({ 'w-ada': { id: 'w-bruce', name: 'Bruce' } }).run, p.run, WORKER, ENTRY, c.log);
     expect(p.calls).toHaveLength(1); // sent once, never retried
-    expect(c.lines).toEqual(['needs-person escalation not posted (posting directory unbound)']);
+    expect(c.lines).toEqual(['needs-person escalation not posted (posting directory unbound or not found)']);
   });
-  it('refused (exit 5): the server\'s public code is logged and nothing else of the refusal', async () => {
+  it('a usage refusal (exit 2) logs the envelope\'s public serverCode like any other refusal', async () => {
+    const p = postSpy(() => ({ code: 2, stdout: JSON.stringify({ error: { code: 'BODY_TOO_LARGE', serverCode: 'TEAM_CHAT_BODY_TOO_LARGE' } }), stderr: '' }));
+    const c = capture();
+    await postNeedsPersonEscalation(esc('/tmp/posting'), walkRun({ 'w-ada': { id: 'w-bruce', name: 'Bruce' } }).run, p.run, WORKER, ENTRY, c.log);
+    expect(c.lines).toEqual(['needs-person escalation not posted (refused: TEAM_CHAT_BODY_TOO_LARGE)']);
+  });
+  it('a server refusal (exit 5): the public code is logged and nothing else of the refusal', async () => {
     const p = postSpy(() => ({ code: 5, stdout: JSON.stringify({ error: { serverCode: 'TEAM_CHAT_DUPLICATE' } }), stderr: '' }));
     const c = capture();
-    await postNeedsPersonEscalation(esc('/tmp/posting'), headRun({ 'w-ada': { id: 'w-bruce', name: 'Bruce' } }), p.run, WORKER, ENTRY, c.log);
+    await postNeedsPersonEscalation(esc('/tmp/posting'), walkRun({ 'w-ada': { id: 'w-bruce', name: 'Bruce' } }).run, p.run, WORKER, ENTRY, c.log);
     expect(c.lines).toEqual(['needs-person escalation not posted (refused: TEAM_CHAT_DUPLICATE)']);
   });
   it('a private or unknown refusal code collapses to the class, and its text never reaches the log', async () => {
     const p = postSpy(() => ({ code: 5, stdout: JSON.stringify({ error: { serverCode: 'your private text' } }), stderr: '' }));
     const c = capture();
-    await postNeedsPersonEscalation(esc('/tmp/posting'), headRun({ 'w-ada': { id: 'w-bruce', name: 'Bruce' } }), p.run, WORKER, ENTRY, c.log);
+    await postNeedsPersonEscalation(esc('/tmp/posting'), walkRun({ 'w-ada': { id: 'w-bruce', name: 'Bruce' } }).run, p.run, WORKER, ENTRY, c.log);
     expect(c.lines).toEqual(['needs-person escalation not posted (refused: other)']);
     expect(c.lines.join(' ')).not.toContain('private');
   });
   it('any other failure is one closed-code line and the promise still resolves (blocks nothing)', async () => {
-    const p = { calls: [] as Array<{ argv: string[]; cwd: string }>, run: (argv: string[], cwd: string): Promise<RunResult> => { p.calls.push({ argv, cwd }); return Promise.reject(new Error('spawn went away')); } };
+    const calls: Array<{ argv: string[]; cwd: string }> = [];
+    const run = (argv: string[], cwd: string): Promise<RunResult> => { calls.push({ argv, cwd }); return Promise.reject(new Error('spawn went away')); };
     const c = capture();
-    await expect(postNeedsPersonEscalation(esc('/tmp/posting'), headRun({ 'w-ada': { id: 'w-bruce', name: 'Bruce' } }), p.run as any, WORKER, ENTRY, c.log)).resolves.toBeUndefined();
+    await expect(postNeedsPersonEscalation(esc('/tmp/posting'), walkRun({ 'w-ada': { id: 'w-bruce', name: 'Bruce' } }).run, run, WORKER, ENTRY, c.log)).resolves.toBeUndefined();
+    expect(calls).toHaveLength(1);
     expect(c.lines).toEqual(['needs-person escalation not posted (post failed: spawn)']);
   });
   it('a nonzero exit without a refusal shape is one closed-code line', async () => {
     const p = postSpy(() => ({ code: 1, stdout: '', stderr: '' }));
     const c = capture();
-    await postNeedsPersonEscalation(esc('/tmp/posting'), headRun({ 'w-ada': { id: 'w-bruce', name: 'Bruce' } }), p.run, WORKER, ENTRY, c.log);
+    await postNeedsPersonEscalation(esc('/tmp/posting'), walkRun({ 'w-ada': { id: 'w-bruce', name: 'Bruce' } }).run, p.run, WORKER, ENTRY, c.log);
     expect(c.lines).toEqual(['needs-person escalation not posted (post failed: exit 1)']);
   });
-  it('no destination: no spawn, one closed-code line naming the reason', async () => {
+  it('no destination anywhere: no spawn, one closed-code line naming the composed reason', async () => {
     const p = postSpy();
     const c = capture();
-    await postNeedsPersonEscalation(esc('/tmp/posting'), headRun({ 'w-ada': null }), p.run, WORKER, ENTRY, c.log);
+    await postNeedsPersonEscalation(esc('/tmp/posting'), walkRun({ 'w-ada': null }, { organizationId: null, members: [] }).run, p.run, WORKER, ENTRY, c.log);
     expect(p.calls).toHaveLength(0);
-    expect(c.lines).toEqual(['needs-person escalation not posted (no destination: no reporting line)']);
+    expect(c.lines).toEqual(['needs-person escalation not posted (no destination: no reporting line, no app manager)']);
   });
   it('every escalation line is an info line, never a hold', () => {
     expect(holdOf('needs-person escalation posted to Bruce')).toBe('info');
     expect(holdOf('needs-person escalation not posted (posting directory unset)')).toBe('info');
     expect(holdOf('needs-person escalation not posted (refused: TEAM_CHAT_DUPLICATE)')).toBe('info');
   });
+});
+
+describe('#5579 — the async spawner runs the post in the posting directory', () => {
+  it('runs the command with cwd set (the binding there is the author)', async () => {
+    const out = await runCommandAsync([execPath, '-e', 'console.log(process.cwd())'], dir);
+    expect(out.code).toBe(0);
+    expect(out.stdout.trim()).toBe(dir);
+  }, 30_000);
+  it('a nonexistent working directory is a failed call, not a throw: code 1, EMPTY stdout, the errno', async () => {
+    const out = await runCommandAsync([execPath, '-e', 'console.log(1)'], join(dir, 'not-there'));
+    expect(out.code).toBe(1);
+    expect(out.stdout).toBe('');
+    expect(out.stderr).toMatch(/^call failed: ENOENT/);
+  }, 30_000);
 });
 
 describe('#5579 — the shared router config carries the escalation keys', () => {
@@ -245,7 +408,7 @@ describe('#5579 — the shared router config carries the escalation keys', () =>
   });
   it('postingDir and fallbackDestination are accepted, and ~ in postingDir expands', () => {
     const c = loadConfig(write({ ...base(), tickerEscalation: { postingDir: '~/posting', fallbackDestination: 'Dara' } }));
-    expect(c.tickerEscalation?.postingDir).toBe(join(process.env.HOME ?? '/root', 'posting'));
+    expect(c.tickerEscalation?.postingDir).toBe(join(homedir(), 'posting'));
     expect(c.tickerEscalation?.fallbackDestination).toBe('Dara');
   });
   it('each key alone is accepted', () => {
@@ -259,4 +422,46 @@ describe('#5579 — the shared router config carries the escalation keys', () =>
     }
     for (const bad of [7, 'x', [], true]) expect(() => loadConfig(write({ ...base(), tickerEscalation: bad }))).toThrow(RouterError);
   });
+  it('a RELATIVE postingDir refuses the config (ruling #159821: it would silently resolve against the spawner\'s cwd)', () => {
+    for (const bad of ['relative/posting', './posting', 'posting']) {
+      expect(() => loadConfig(write({ ...base(), tickerEscalation: { postingDir: bad } }))).toThrow(/must be an absolute path/);
+    }
+  });
+  it('an unknown tickerEscalation key refuses the config (a typo must not silently disable every post)', () => {
+    expect(() => loadConfig(write({ ...base(), tickerEscalation: { postingDir: '/tmp/p', zzz: 1 } }))).toThrow(/has no "zzz" key/);
+  });
+});
+
+describe('#5579 — CI tsc never covers scripts/, so this file pins its own typecheck', () => {
+  // The targeted compiler invocation is the one CI never makes: strict, nodenext, over the three files this change
+  // touches. The KNOWN pre-existing pair (present on main, reported to QA separately — see the fix-head comment) is
+  // the entire allowed error multiset: anything more is a regression this pin exists to catch, including in THIS file.
+  // `process.cwd()`, not import.meta.url: vitest rewrites the module's import.meta.url to a path that omits the
+  // worktree segment, while the worker's cwd is the repo root the tsc paths are relative to. An unspawnable tsc
+  // yields an empty multiset and FAILS the pin — it can never silently pass.
+  const root = process.cwd();
+  const runTsc = (): string => {
+    try {
+      return execFileSync(
+        join(root, 'node_modules', '.bin', 'tsc'),
+        ['--noEmit', '--strict', '--target', 'es2022', '--module', 'nodenext', '--moduleResolution', 'nodenext',
+          '--skipLibCheck', '--types', 'node',
+          'scripts/ticker-wake/ticker-wake.ts', 'scripts/orca-attention-router/router.ts', 'scripts/ticker-wake/escalation5579.test.ts'],
+        { cwd: root, encoding: 'utf8' },
+      );
+    } catch (e) {
+      return String((e as { stdout?: unknown }).stdout ?? '');
+    }
+  };
+  it('the strict error multiset is exactly the two known pre-existing errors (positions normalized away)', () => {
+    const errors = runTsc()
+      .split('\n')
+      .filter((l) => /: error TS\d+: /.test(l))
+      .map((l) => l.replace(/\(\d+,\d+\)/, ''))
+      .sort();
+    expect(errors).toEqual([
+      "scripts/orca-attention-router/router.ts: error TS2339: Property 'code' does not exist on type 'Error'.",
+      "scripts/ticker-wake/ticker-wake.ts: error TS2345: Argument of type 'unknown' is not assignable to parameter of type 'string'.",
+    ]);
+  }, 120_000);
 });
