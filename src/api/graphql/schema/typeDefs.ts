@@ -17640,7 +17640,7 @@ export const typeDefs = `#graphql
 
     The linked memory gets a new URN and the one it had stays an alias. An
     encrypted promotion roots it under the user's handle; where the stored
-    handle cannot be a URN root, or the name is held by another principal, the
+    handle cannot be a URN root, or the user does not hold that name, the
     organization root is kept and the promotion still succeeds. A plaintext
     promotion keeps the organization root
     (hrn:node:hadronmemory.com:specs:cor:urn:010:01).

@@ -35,9 +35,9 @@ export function userUrn(handle: string | null | undefined): string | null {
 /**
  * #5671: the root a user's STORED handle may give a newly minted URN, or `null` when it may not. Stored handles are
  * read leniently (grandfathered rows), but a root has to resolve (hrn:node:hadronmemory.com:specs:cor:urn:010:01):
- * the root grammar, not ID-shaped, not a reserved word (a grandfathered dot is allowed), and the name not held in the
- * principal pool by anyone but this user. Without the last check a legacy row holding no principal could name
- * another owner's root.
+ * the root grammar, not ID-shaped, not a reserved word (a grandfathered dot is allowed), and the name held in the
+ * principal pool BY THIS USER. A legacy row holding no principal could otherwise name another owner's root, or one
+ * another owner may still claim: only a held name is kept from reuse after a rename.
  */
 export async function userHandleRoot(
   db: Pick<PrismaClient, 'principal'>,
@@ -52,7 +52,7 @@ export async function userHandleRoot(
     throw err;
   }
   const holder = await db.principal.findUnique({ where: { name: root }, select: { id: true } });
-  return holder === null || holder.id === user.principalId ? root : null;
+  return holder !== null && holder.id === user.principalId ? root : null;
 }
 
 /**
