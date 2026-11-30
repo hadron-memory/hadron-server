@@ -568,7 +568,12 @@ it('#5224: every GraphQL share and memory-member mutation is in the matrix', () 
  * says nothing about its entity, so every bare-ref field that is not in the matrix is listed below with what it names.
  */
 const NOT_CONTENT = (entity: string) => `its ref names ${entity}, not a memory, node, asset, comment or revision`;
-const INSTRUCTION = 'its only ref is `instruction.ref`, the task, chat message or live chat that instructed the act (ActInstructionInput); it reads no memory';
+/**
+ * #5286 (Belinda's BLIND F1 at 880e86e6): `ActInstructionInput.ref` names the task, chat message or live chat that
+ * instructed an act; it reads no memory. The exemption is by input TYPE in namesReadTarget, not by field name, so any
+ * other ref a field's input grows is still seen.
+ */
+const NOT_A_READ_INPUT = new Set(['ActInstructionInput']);
 const NOT_READ_DOORS: Record<string, string> = {
   installMemory: 'an install memory is system-class, never a person\'s personal or private memory',
   automationReadGrants: '#5404: retired, refuses DOOR_RETIRED for every caller (pinned in WIDEN_DOORS); it reads nothing',
@@ -593,9 +598,9 @@ const NOT_READ_DOORS: Record<string, string> = {
   organization: NOT_CONTENT('an organization'),
   principalGrant: NOT_CONTENT('a principal grant'),
   publicOrganization: NOT_CONTENT('an organization'),
-  registerEntry: NOT_CONTENT('a register entry, owned by an organization or App and read by its owner side by design (spec 049 §8.6); its nested channel is gated on the host memory, which the channel rows pin'),
+  registerEntry: NOT_CONTENT('a register entry, owned by an organization or App and read by its owner side by design (spec 049 §8.6); its nested `channel` is null unless the caller reads the host memory (getAccessibleMemoryIds in RegisterEntry.channel, pinned by src/lib/register.test.ts "an owner-side reader without host access sees the row with channel: null")'),
   resendSender: NOT_CONTENT('a Resend sender'),
-  scope: NOT_CONTENT('a Scope; its memories are re-resolved through the shared gate on every use'),
+  scope: NOT_CONTENT('a Scope; its nested `memories` are filtered through getAccessibleMemoryIds on every read (Scope.memories in resolvers.scope.ts, pinned by resolvers.scope.test.ts "another member sees stored ∩ accessible")'),
   secret: NOT_CONTENT('a secret'),
   secretEvents: NOT_CONTENT('a secret (its events)'),
   slackConnection: NOT_CONTENT('a Slack connection'),
@@ -604,14 +609,6 @@ const NOT_READ_DOORS: Record<string, string> = {
   user: NOT_CONTENT('a user'),
   worker: NOT_CONTENT('a worker'),
   teamWorkItems: 'its `ref` is a work-item ref (a PR or issue), a filter on the App\'s own team-space worklog',
-  // #5286: doors whose only ref sits in an input object, and names no memory.
-  appKeys: INSTRUCTION,
-  appKeysPage: INSTRUCTION,
-  appMemoryWriteGrants: INSTRUCTION,
-  automationTeamSnapshotGrants: INSTRUCTION,
-  castWorkerPreview: INSTRUCTION,
-  deleteWorkerPreview: INSTRUCTION,
-  dueWakes: INSTRUCTION,
   skillPlan: 'KNOWN DEFECT hadron-server#5598: `memories` answers FORBIDDEN for an unreadable memory and MEMORY_NOT_FOUND for a missing one, so the matrix row is red today; the fix adds the row and removes this line',
 };
 /**
@@ -625,15 +622,17 @@ const READ_RETURNS = new Set(['Memory', 'Node', 'Edge', 'Asset', 'Comment', 'Nod
 const namesReadTarget = (name: string, type: GraphQLInputType, seen = new Set<string>()): boolean => {
   if (READ_ARG.test(name)) return true;
   const named = getNamedType(type);
-  if (!isInputObjectType(named) || seen.has(named.name)) return false;
+  if (!isInputObjectType(named) || NOT_A_READ_INPUT.has(named.name) || seen.has(named.name)) return false;
   seen.add(named.name);
   return Object.values(named.getFields()).some((f) => namesReadTarget(f.name, f.type, seen));
 };
-const QUERY_FIELDS = Object.values(buildSchema(typeDefs).getQueryType()!.getFields());
+const SCHEMA = buildSchema(typeDefs);
+const QUERY_FIELDS = Object.values(SCHEMA.getQueryType()!.getFields());
+const QUERY_FIELD_NAMES = new Set(QUERY_FIELDS.map((f) => f.name));
 const READ_DOOR_FIELDS = QUERY_FIELDS
   .filter((f) => KEYED_READ_DOORS.includes(f.name) || f.args.some((x) => namesReadTarget(x.name, x.type)) || READ_RETURNS.has(getNamedType(f.type).name))
   .map((f) => f.name);
-/** The Query fields the GraphQL rows of `doors` cover (a row's name starts with its field). */
+/** The Query fields the GraphQL rows of `doors` cover (the field each row's query selects). */
 const matrixFields = (doors: Door[]) =>
   new Set(doors.flatMap((d) => (d.field ? [d.field] : [])));
 /** The guard: read-door fields that neither `doors` covers nor NOT_READ_DOORS explains. */
@@ -646,13 +645,16 @@ it('#5237: every GraphQL read door that names or returns a memory, node, asset, 
   // A listed reason for a door that no longer exists, or that the matrix now covers, is stale.
   const inMatrix = matrixFields(READ_DOORS);
   expect(Object.keys(NOT_READ_DOORS).filter((f) => !READ_DOOR_FIELDS.includes(f) || inMatrix.has(f))).toEqual([]);
+  // A keyed door that is no longer a Query field, or an exempt input type that no longer exists, is stale too (Belinda's BLIND F3).
+  expect(KEYED_READ_DOORS.filter((f) => !QUERY_FIELD_NAMES.has(f))).toEqual([]);
+  expect([...NOT_A_READ_INPUT].filter((t) => !isInputObjectType(SCHEMA.getType(t)))).toEqual([]);
 });
 it('#5286: deleting the rows of any GraphQL read door in the matrix turns the guard red', () => {
-  const queryNames = new Set(QUERY_FIELDS.map((f) => f.name));
-  const covered = [...matrixFields(READ_DOORS)].filter((f) => queryNames.has(f)).sort();
+  const covered = [...matrixFields(READ_DOORS)].filter((f) => QUERY_FIELD_NAMES.has(f)).sort();
   // The two shapes #5286 found unguarded are among them.
   expect(covered).toEqual(expect.arrayContaining(['object', 'nodeAuthoringCheck']));
-  // For each field, the matrix without that field's rows leaves the field uncovered: no row can be dropped silently.
+  // For each field, the matrix without that field's rows leaves the field uncovered: no field's last row can be dropped
+  // silently. (A field with several rows keeps its coverage while one remains; this pins the field, not each row.)
   const silent = covered.filter((f) => !uncoveredReadDoors(READ_DOORS.filter((d) => !matrixFields([d]).has(f))).includes(f));
   expect(silent).toEqual([]);
 });
