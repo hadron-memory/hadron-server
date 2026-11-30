@@ -48,7 +48,7 @@ import { resolveAgentRef } from '../../../lib/entityRef/agentRef.js';
 import { AgentNotFoundError } from '../../../lib/entityRef/errors.js';
 import { resolveMemoryRef } from '../../../lib/entityRef/memoryRef.js';
 import { agentSlugFromUrn, normalizeUrnForLookup } from '../../../lib/urn.js';
-import { refusedAppUserMemoryPrincipal, heldAppUserMemoryClasses, appAdmitsUserMemories } from './appUserMemoryEligibility.js';
+import { refusedAppUserMemoryPrincipal, heldAppUserMemoryClasses, isUserOwnerOfApp } from './appUserMemoryEligibility.js';
 import { appUserMemorySlug, APP_USER_MEMORY_MAX_TAIL } from '../../../lib/appUserMemoryName.js';
 import { withFsProjectionRollback } from '../../../lib/fsProjectionRollback.js';
 import { reclaimTombstonedMemory, SPEC_MINTED_PERMANENT } from '../../../lib/mintedSpecPermanence.js';
@@ -114,7 +114,9 @@ async function loadAppAndAuthorize(
     const membership = await ctx.db.appMember.findUnique({
       where: { appId_userId: { appId: app.id, userId: ctx.userId } },
     });
-    if (!membership) {
+    // #5186 (cor:dmo:060:20 S12, gate answer on open item 5): the signed-in user-owner of a user-owned App is "the person"
+    // of their own memory with no membership row; the row cannot be load-bearing for the one principal the ruling includes.
+    if (!membership && !isUserOwnerOfApp(app, ctx.userId)) {
       throw new GraphQLError(
         'You must be a member of this App to add a personal/private memory to it.',
         { extensions: { code: 'FORBIDDEN' } },
@@ -427,13 +429,6 @@ export const appMemoryMutations = {
 
     const app = await loadAppAndAuthorize(ctx, appRef, klass);
     const agent = await resolveInstalledAgent(ctx, app.id, agentRef);
-    // A user-owned App is A4's (#5186): its personal/private creation stays refused.
-    if (isUserOwned && !appAdmitsUserMemories(app)) {
-      throw new GraphQLError(
-        'Personal/private App-scoped memories are not yet supported for a user-owned App.',
-        { extensions: { code: 'BAD_USER_INPUT' } },
-      );
-    }
     // #5183: a personal or private memory's slug and display name are derived by the server; `name` sets neither and
     // is not judged. app and knowledge keep the caller's name, so a missing one is refused after the gates.
     let slug = '';
@@ -521,10 +516,16 @@ export const appMemoryMutations = {
             const member = await tx.$queryRaw<Array<{ user_id: string }>>`
               SELECT user_id FROM app_members WHERE app_id = ${app.id} AND user_id = ${ctx.userId!} FOR UPDATE`;
             if (member.length === 0) {
-              throw new GraphQLError(
-                'You must be a member of this App to add a personal/private memory to it.',
-                { extensions: { code: 'FORBIDDEN' } },
-              );
+              // #5186: the user-owner of a user-owned App with no row serializes on a transaction advisory lock keyed on
+              // (App, user), never an upgrade of the shared lock on their own users row (deadlock avoidance). The class
+              // count below is a new statement after it, so a create that committed while we waited is seen.
+              if (!isUserOwnerOfApp(app, ctx.userId!)) {
+                throw new GraphQLError(
+                  'You must be a member of this App to add a personal/private memory to it.',
+                  { extensions: { code: 'FORBIDDEN' } },
+                );
+              }
+              await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${'app-user-memory:' + app.id}), hashtext(${ctx.userId!}))`;
             }
             // A new statement after the lock: READ COMMITTED sees a winner that committed while we waited.
             if ((await heldAppUserMemoryClasses(tx, app.id, ctx.userId!)).includes(memoryClass2)) {

@@ -313,14 +313,16 @@ describe('#1405 — createMemoryInApp inherits a user-owned App tenant', () => {
     expect(await db.memory.count({ where: { appId: ownedApp.id, name: args.name } })).toBe(0);
   });
 
-  it.each(['personal', 'private'] as const)('keeps %s unsupported in a user-owned App', async (memoryClass) => {
-    await expect(
-      createMemoryInApp(
-        null,
-        { appRef: ownedApp.id, agentRef: ownedAgent.id, memoryClass, name: 'Unsupported notes' },
-        asUser(owner.id),
-      ),
-    ).rejects.toMatchObject({ extensions: { code: 'BAD_USER_INPUT' } });
+  it.each(['personal', 'private'] as const)('#5186: a user-owned App admits a %s memory, the owner as tenant, no organization', async (memoryClass) => {
+    const m = await createMemoryInApp(
+      null,
+      { appRef: ownedApp.id, agentRef: ownedAgent.id, memoryClass },
+      asUser(owner.id),
+    );
+    expect(m.urn).toBe(`${owner.handle}:app-${owner.handle}-${memoryClass}`);
+    expect(await db.memory.findUniqueOrThrow({ where: { id: m.id } })).toMatchObject({
+      ownerUserId: owner.id, userId: owner.id, organizationId: null, appId: ownedApp.id,
+    });
   });
 });
 
