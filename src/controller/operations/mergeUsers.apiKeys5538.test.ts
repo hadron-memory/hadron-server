@@ -6,11 +6,12 @@ import { mintUserApiKey, mintUserApiKeyInTx } from '../../middleware/auth.js';
 import { createSignIn } from '../../auth/signIn.js';
 import { lockAuthorityAnchors } from '../../lib/auth/authorityAnchors.js';
 import { waitForLockWaitersOfType } from '../../test/lockWait.js';
+import type { Role } from '../../generated/prisma/index.js';
 
 describe('mergeUsers API keys (#5538)', () => {
   beforeEach(async () => { await cleanDb(db); });
 
-  it.each([
+  it.each<{ sourceRoles: Role[]; targetRoles: Role[] }>([
     { sourceRoles: ['BILLING'], targetRoles: ['ADMIN'] },
     { sourceRoles: ['ADMIN'], targetRoles: ['BILLING'] },
     { sourceRoles: ['READER'], targetRoles: ['READER'] },

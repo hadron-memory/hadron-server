@@ -397,6 +397,10 @@ async function assertSourceActorRowsFresh(
       SELECT 'grant:' || id FROM grants
         WHERE user_id = ${sourceUserId} OR issuer_user_id = ${sourceUserId} OR requested_by_user_id = ${sourceUserId}
            OR verified_by = ${sourceUserId} OR revoked_by = ${sourceUserId}
+      UNION ALL
+      -- #5538: issuance can commit while the merge waits for the source anchor;
+      -- retry if its serializable snapshot cannot see a key that must be revoked.
+      SELECT 'key:' || id || ':' || coalesce(revoked_at::text, '') FROM user_api_keys WHERE user_id = ${sourceUserId}
     ) AS source_actor_rows ORDER BY row_key`;
   const snapshot = await tx.$queryRaw<Array<{ row_key: string }>>(rows);
   const fresh = await db.$queryRaw<Array<{ row_key: string }>>(rows);
