@@ -73,7 +73,8 @@ export class UserNotFoundError extends EntityNotFoundError {
  */
 export class AmbiguousUserRefError extends Error {
   constructor(public ref: string) {
-    super(`AMBIGUOUS_USER_REF: ${ref}`);
+    // #5627 (cor:api:140:01): the message never carries the caller's ref; `ref` stays a property for in-process use.
+    super('AMBIGUOUS_USER_REF: more than one account matches the given ref.');
     this.name = 'AmbiguousUserRefError';
   }
 }

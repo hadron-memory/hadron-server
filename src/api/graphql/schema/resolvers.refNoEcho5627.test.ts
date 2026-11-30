@@ -6,6 +6,7 @@
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { GraphQLError } from 'graphql';
+import { formatGraphQLError } from '../formatError.js';
 import { db } from '../../../integrations/db/client.js';
 import { cleanDb, createDbOrgAndGraph } from '../../../test/helpers.js';
 import { generateId } from '../../../lib/id.js';
@@ -45,6 +46,16 @@ describe('#5627 shared helper: the ambiguity arm names the label, never the valu
   it('the paired form with the deprecated id spelling does not relay it either', async () => {
     const e = await refused(resolveRefArg(db, ambiguous, { id: ref, label: 'user' }));
     expect(carries(e)).toBe(false);
+  });
+});
+
+describe('#5627 an AmbiguousUserRefError that reaches the formatter raw (Vera condition 2)', () => {
+  it('its own message and the wire error carry no value', () => {
+    const original = new AmbiguousUserRefError(`Alice-${MARK}@x.com`);
+    expect(original.message.toLowerCase()).not.toContain(MARK);
+    const wrapped = new GraphQLError(original.message, { originalError: original });
+    const out = formatGraphQLError({ message: wrapped.message, extensions: { code: 'INTERNAL_SERVER_ERROR' } }, wrapped);
+    expect(JSON.stringify(out).toLowerCase()).not.toContain(MARK);
   });
 });
 
