@@ -340,7 +340,8 @@ describe('#4175 a request\'s terms: written as asked, or skipped without abortin
     const clock = vi.spyOn(Date, 'now').mockImplementation(() => tick++);
     let equal: { startsAt: string; expiresAt: string };
     try {
-      equal = { startsAt: later(5), expiresAt: later(5) };
+      const same = later(5); // one clock read for both bounds
+      equal = { startsAt: same, expiresAt: same };
     } finally {
       clock.mockRestore();
     }
