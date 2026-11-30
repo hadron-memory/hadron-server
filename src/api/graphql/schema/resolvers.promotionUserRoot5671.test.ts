@@ -12,6 +12,7 @@ import { withTestOperationKey } from '../../../test/operationKey.js';
 import { resolveMemoryRef } from '../../../lib/entityRef/memoryRef.js';
 import { generateId } from '../../../lib/id.js';
 import { ensureUserPrincipal } from '../../../lib/principal/mintPrincipal.js';
+import { propagateOrgUrnRename } from '../../../lib/org/propagateOrgUrnRename.js';
 
 vi.mock('../../../integrations/github/writeNodeToGit.js', () => ({
   writeNodeToGit: vi.fn().mockResolvedValue(undefined),
@@ -184,5 +185,57 @@ describe('#5671 the root is read under the user row lock', () => {
     expect(barrier.fired()).toBe(true);
     expect(await stored()).toMatchObject({ urn: OLD_URN, userId: null, isEncrypted: false, class: 'app' });
     expect(await db.urnAlias.count({ where: { entityId: memoryId } })).toBe(0);
+  }, 60_000);
+});
+
+describe('#5671 an organization rename leaves a user-rooted private memory where it is', () => {
+  const NEW_ORG = 'renamed5671.test';
+  const rename = () => db.$transaction((tx) => propagateOrgUrnRename(tx, orgId, ORG, NEW_ORG));
+  const row = async (handle: string, memoryClass: 'private' | 'personal', urn: string) => {
+    const user = await db.user.create({ data: { id: generateId(), handle } });
+    return db.memory.create({ data: { name: urn, urn, organizationId: orgId, class: memoryClass, userId: user.id } });
+  };
+  const urnOf = async (id: string) => (await db.memory.findUniqueOrThrow({ where: { id } })).urn;
+  const aliasCount = (id: string) => db.urnAlias.count({ where: { entityId: id } });
+
+  it('the promoted memory keeps its user root and gains no cascade alias', async () => {
+    await appUser('mira5671');
+    await promote();
+    const before = await stored();
+    await rename();
+    expect(await urnOf(memoryId)).toBe(before.urn);
+    expect(await db.urnAlias.count({ where: { entityId: memoryId, reason: 'ORG_RENAME_CASCADE' } })).toBe(0);
+  }, 60_000);
+
+  it('control: a private memory rooted under the organization moves with it', async () => {
+    const memory = await row('someone5671', 'private', `${ORG}:diary`);
+    await rename();
+    expect(await urnOf(memory.id)).toBe(`${NEW_ORG}:diary`);
+    expect(await aliasCount(memory.id)).toBe(1);
+  }, 60_000);
+
+  it('control: a private row under a drifted root that is not its user\'s handle is still healed', async () => {
+    const memory = await row('someone5671', 'private', 'stale5671.test:diary');
+    await rename();
+    expect(await urnOf(memory.id)).toBe(`${NEW_ORG}:diary`);
+  }, 60_000);
+
+  it('control: a legacy user whose handle IS the organization name still moves with the organization', async () => {
+    const memory = await row(ORG, 'private', `${ORG}:fallback`);
+    await rename();
+    expect(await urnOf(memory.id)).toBe(`${NEW_ORG}:fallback`);
+  }, 60_000);
+
+  it('control: only the private class is skipped', async () => {
+    const memory = await row('someone5671', 'personal', 'someone5671:notes');
+    await rename();
+    expect(await urnOf(memory.id)).toBe(`${NEW_ORG}:notes`);
+  }, 60_000);
+
+  it('a mixed-case stored handle is matched against its lower-case root', async () => {
+    const memory = await row('Mixed5671', 'private', 'mixed5671:diary');
+    await rename();
+    expect(await urnOf(memory.id)).toBe('mixed5671:diary');
+    expect(await aliasCount(memory.id)).toBe(0);
   }, 60_000);
 });
