@@ -1402,7 +1402,13 @@ export const typeDefs = `#graphql
     chunkIndex: Int!
     charStart: Int!
     charEnd: Int!
-    text: String!
+    """
+    The passage text; null exactly when the parent node's memory is encrypted, because no passage text is stored for an
+    encrypted memory (hrn:node:hadronmemory.com:specs:cor:sec:040:03, #4904). Every other field is returned as usual:
+    read the parent node with its key and take charStart..charEnd of its content. An empty string is never used for
+    "absent": it cannot be told from real text.
+    """
+    text: String
     score: Float!
   }
 
@@ -4975,9 +4981,8 @@ export const typeDefs = `#graphql
     corpusMintedAt: DateTime
     """
     Spec 033 FR-026 — timestamp at which the memory owner accepted the
-    encrypted-memory vector disclosure (plaintext vectors and, when the index
-    includes content passages, the verbatim chunk text stored unencrypted in
-    node_embeddings.chunk_text; #433). Set when the caller
+    encrypted-memory vector disclosure (plaintext vectors; the passage text is
+    not stored for an encrypted memory, #5094). Set when the caller
     passes acknowledgeVectorInversionRisk: true on updateMemory for an
     isEncrypted: true memory enabling vectorIndexEnabled for the first
     time. The portal surfaces this readback so the user can confirm
@@ -7269,9 +7274,11 @@ export const typeDefs = `#graphql
     hasApiKey: Boolean!
     """
     #4865 — report only. Whether the domain of the from address is verified at Resend, read
-    live through the hadrontool-resend capability tool each time this field is selected: never
-    cached, so it is current as of this read, and it costs one tool call per sender. Core never
-    calls Resend itself (hrn:node:hadronmemory.com:specs:cor:int:030:01).
+    through the hadrontool-resend capability tool. #4886 bounds the cost: reads of one sender at
+    the same time share one tool call, and an answer (a null too) is kept for 60 seconds, so it
+    is current as of at most 60 seconds ago; the caller's own access is checked on every read,
+    before any kept answer is served. Core never calls Resend itself
+    (hrn:node:hadronmemory.com:specs:cor:int:030:01).
     true: Resend reports the domain verified.
     false: Resend reports it not verified, including when Resend has no record of the domain.
     null: the state could not be read. The caller is not a member of the sender's organization
@@ -15253,9 +15260,9 @@ export const typeDefs = `#graphql
     the flag, an \`EncryptedVectorIndexNotAcknowledgedError\` is thrown carrying
     the full four-point disclosure on \`error.disclosure\` (single source of
     truth in \`FR_026_DISCLOSURE\` — see \`src/lib/entityRef/errors.ts\`). The
-    disclosure states that the vectors are stored unencrypted and, when the
-    index includes content passages, that the verbatim chunk text is stored
-    unencrypted too, and that revoking removes both. On a
+    disclosure states that the vectors are stored unencrypted, that the passage
+    text is not stored for an encrypted memory (#5094), and that revoking
+    removes the stored vectors. On a
     non-encrypted memory the flag is a no-op.
     """
     updateMemory(ref: ID!, name: String, urn: String, orgRef: ID, shortDescription: String, description: String, data: JSON, tags: [String!], license: String, category0: String, category1: String, category2: String, iconUrl: String, heroUrl: String, homeUrl: String, source: String, readBranch: String, writeBranch: String, visibility: MemoryVisibility, listedOnMarketplace: Boolean, vectorIndexEnabled: Boolean, embeddingSource: EmbeddingSource, acknowledgeVectorInversionRisk: Boolean, chunkTokens: Int, chunkOverlap: Int, forceFixedSize: Boolean, maxRevCount: Int, schema: JSON): Memory!
