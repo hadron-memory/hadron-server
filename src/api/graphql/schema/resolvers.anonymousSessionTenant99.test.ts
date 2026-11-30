@@ -4,7 +4,10 @@
  * write to.
  *
  * Organization arm: an organization App with a same-organization Agent (control) and with another organization's Agent, each
- * writing through the bound session, and the promoted row's URN root. A user-owned App is unchanged by this change.
+ * writing through the bound session, and the promoted row's URN root.
+ *
+ * A user-owned App has no anonymous visitors (cor:acl:010:01): an anonymous start there is refused before any write, and an
+ * identified end user there is unaffected.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createHash } from 'node:crypto';
@@ -81,18 +84,38 @@ describe('hadron-internal#99 the anonymous session memory carries the App\'s ten
     }
   }, 30_000);
 
-  it('a user-owned App is unchanged by this arm: the row keeps the Agent\'s organization (unchanged by this change)', async () => {
+  async function userOwnedApp() {
     const owner = await db.user.create({ data: { id: generateId(), githubId: 98_001, githubUsername: 'as98o', handle: `own-${generateId().slice(-6)}` } });
-    const app = await db.app.create({ data: { id: generateId(), name: 'solo', urn: `${owner.handle}:solo`, ownerUserId: owner.id } as never });
+    const app = await db.app.create({ data: { id: generateId(), name: 'solo', urn: `${owner.handle}:solo`, ownerUserId: owner.id, createUserPermission: 'IMPLICIT' } as never });
     const rawKey = `hdr_app_${generateId()}`;
     const appKey = await db.appKey.create({
       data: { id: generateId(), appId: app.id, keyHash: createHash('sha256').update(rawKey).digest('hex'), keyPreview: rawKey.slice(-4) } as never,
     });
     const agent = await agentOf(other, 'public-org-agent');
     await createDbAppAgent(db, app.id, agent.id);
-    const { memory } = await sessionOn(app, appKey.id, agent.id);
-    expect({ org: memory.organizationId, owner: memory.ownerUserId, app: memory.appId }).toEqual({ org: other.id, owner: null, app: app.id });
-    // Unchanged arm: the URN root is still the Agent's organization, as before this PR.
-    expect(memory.urn.startsWith(`${other.urn}:`)).toBe(true);
+    const key: Context = { db, appId: app.id, appKeyId: appKey.id, roles: [] };
+    return { app, agent, key };
+  }
+  const counts = async () => ({
+    memories: await db.memory.count(), sessions: await db.session.count(), users: await db.user.count(),
+  });
+
+  it('a user-owned App refuses an anonymous session with BAD_USER_INPUT and writes nothing', async () => {
+    const { agent, key } = await userOwnedApp();
+    const before = await counts();
+    for (const externalUserId of [undefined, '']) {
+      await expect(resolvers.Mutation.startAgentSession(null, { agentRef: agent.id, externalUserId }, key)).rejects.toMatchObject({
+        message: 'Anonymous sessions are not available in a user-owned App; pass externalUserId.',
+        extensions: { code: 'BAD_USER_INPUT' },
+      });
+    }
+    expect(await counts()).toEqual(before);
+  }, 30_000);
+
+  it('control: an identified end user in a user-owned App still gets a session', async () => {
+    const { app, agent, key } = await userOwnedApp();
+    const session = await resolvers.Mutation.startAgentSession(null, { agentRef: agent.id, externalUserId: 'end-user-1' }, key);
+    const memory = await db.memory.findUniqueOrThrow({ where: { id: session.memoryId! } });
+    expect({ class: memory.class, app: memory.appId, org: memory.organizationId }).toEqual({ class: 'personal', app: app.id, org: other.id });
   }, 30_000);
 });
