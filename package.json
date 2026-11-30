@@ -40,7 +40,8 @@
     "check:urn-alias": "node scripts/check-urn-rename-aliased.mjs",
     "check:sdl-enums": "tsx scripts/check-sdl-enumerations.mjs",
     "check:sdl-hash-docs": "node scripts/check-sdl-hash-descriptions.mjs",
-    "check:sdl-spec-citations": "node scripts/check-sdl-spec-citations.mjs"
+    "check:sdl-spec-citations": "node scripts/check-sdl-spec-citations.mjs",
+    "check:conflict-markers": "bash scripts/check-conflict-markers.sh"
   },
   "dependencies": {
     "@ai-sdk/amazon-bedrock": "^5.0.10",

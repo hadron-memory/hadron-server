@@ -5112,7 +5112,10 @@ export function createMcpServerInstance(
           // score renders without the trailing marker rather than crashing.
           const scoreStr = p.score != null ? `  (score ${p.score.toFixed(3)})` : '';
           const header = `- **${urn}** [chunk ${p.chunkIndex} @ chars ${p.charStart}-${p.charEnd}] — ${name}${scoreStr}`;
-          const bodyLines = p.text.split(/\r?\n/).map((l) => `  ${l}`);
+          // #5094: no passage text is stored for an encrypted memory, so `text` is null there. One fixed line, never the text.
+          const bodyLines = p.text == null
+            ? [`  (passage text is not stored for an encrypted memory; read the node with its key and take chars ${p.charStart}-${p.charEnd})`]
+            : p.text.split(/\r?\n/).map((l) => `  ${l}`);
           const asComment = parent && branches.has(parent.memoryId) ? undefined : passageComments.get(p.parentNodeId); // #5412
           const label = asComment
             ? [commentHitLabel(asComment, (await nodeUrnResult(asComment.targetLoc, asComment.targetMemoryId, memoryUrnOf)).urn)]

@@ -16,23 +16,26 @@ import { typeDefs } from '../../api/graphql/schema/typeDefs.js';
 
 const [a, b, c, d] = FR_026_DISCLOSURE;
 
-describe('#433 FR_026_DISCLOSURE says that verbatim chunk text is stored unencrypted', () => {
+// #5094 (option (a) of #4904): chunk_text is no longer stored for an encrypted memory, so point (b), which said it was, is
+// reworded; (a), (c) and (d) are unchanged (the gate's scope). The #433 sentence is asserted absent below.
+describe('#5094 FR_026_DISCLOSURE says that no passage text is stored for an encrypted memory', () => {
   it('is exactly this text, four points', () => {
     expect(FR_026_DISCLOSURE).toEqual([
       '(a) Stored vectors are plaintext — they are NOT encrypted at rest the way the content column is.',
-      '(b) When the index includes content passages (embeddingSource contentChunks or both), the verbatim text of each indexed chunk is ALSO stored UNENCRYPTED, in node_embeddings.chunk_text next to its vector: a database dump holds that text in full, readable form. Embedding inversion can additionally reconstruct source text, partially, from a vector alone.',
+      '(b) The passage text of an encrypted memory is not stored: when the index includes content passages (embeddingSource contentChunks or both), node_embeddings keeps each chunk\'s vector and its character offsets and no copy of the text. Embedding inversion can additionally reconstruct source text, partially, from a vector alone.',
       '(c) Anyone with database access is therefore a potential viewer of that text (the full text of every indexed chunk, and whatever inversion recovers from the vectors), even though the content column itself is encrypted.',
       '(d) The opt-in is revocable; revoking stops further indexing AND removes the memory\'s already-stored vectors and their chunk text.',
     ]);
     expect(FR_026_DISCLOSURE).toHaveLength(4);
   });
 
-  it('(b) names the column, the verbatim text, that it is unencrypted and the condition (content passages)', () => {
-    expect(b).toMatch(/verbatim text of each indexed chunk/);
-    expect(b).toMatch(/UNENCRYPTED/);
-    expect(b).toMatch(/node_embeddings\.chunk_text/);
-    expect(b).toMatch(/in full, readable form/);
+  it('(b) says the text is not stored, names the condition, and no longer says it is stored unencrypted', () => {
+    expect(b).toMatch(/passage text of an encrypted memory is not stored/);
     expect(b).toMatch(/contentChunks or both/);
+    expect(b).toMatch(/no copy of the text/);
+    expect(b).not.toMatch(/ALSO stored UNENCRYPTED/);
+    expect(b).not.toMatch(/in full, readable form/);
+    expect(b).not.toMatch(/verbatim text of each indexed chunk/);
   });
 
   it('(c) no longer calls what a dump shows "partial content"', () => {
@@ -49,17 +52,20 @@ describe('#433 FR_026_DISCLOSURE says that verbatim chunk text is stored unencry
   it('the refusal message quotes every point, and the error carries the same four on `disclosure`', () => {
     const err = new EncryptedVectorIndexNotAcknowledgedError('hrn:mem:o:m');
     for (const point of FR_026_DISCLOSURE) expect(err.message).toContain(point);
-    expect(err.message).toContain('node_embeddings.chunk_text');
+    expect(err.message).toContain('no copy of the text');
+    expect(err.message).not.toContain('UNENCRYPTED');
     expect(err.disclosure).toEqual([...FR_026_DISCLOSURE]);
   });
 
-  it('the SDL that quotes the constant says the chunk text is stored too (Memory.vectorIndexEncryptedAckAt and updateMemory)', () => {
+  it('the SDL that quotes the constant says the passage text is not stored (Memory.vectorIndexEncryptedAckAt and updateMemory)', () => {
     const sdl = typeDefs as unknown as string;
     const at = sdl.indexOf('vectorIndexEncryptedAckAt: DateTime');
     expect(at).toBeGreaterThan(0);
-    expect(sdl.slice(at - 900, at)).toMatch(/verbatim chunk text/);
+    expect(sdl.slice(at - 900, at)).toMatch(/passage text is\s+not stored for an encrypted memory/);
+    expect(sdl.slice(at - 900, at)).not.toMatch(/verbatim chunk text/);
     const um = sdl.indexOf('Spec 033 FR-026: enabling');
     expect(um).toBeGreaterThan(0);
-    expect(sdl.slice(um, um + 900)).toMatch(/verbatim (chunk )?text/);
+    expect(sdl.slice(um, um + 900)).toMatch(/passage\s+text is not stored for an encrypted memory/);
+    expect(sdl.slice(um, um + 900)).not.toMatch(/verbatim (chunk )?text/);
   });
 });
