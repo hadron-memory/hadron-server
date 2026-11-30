@@ -352,8 +352,9 @@ async function resolveChosenRefArg(
   } catch (e) {
     if (isEntityNotFound(e)) throw refArgNotFoundError(label, chosen);
     if (e instanceof AmbiguousUserRefError) {
+      // #5627 (cor:api:140:01): names the argument, never quotes the value the caller typed in it.
       throw new GraphQLError(
-        `${label}Ref "${chosen}" matches more than one account (differing only by email case). Use the exact-case email, the handle, or the id.`,
+        `${label}Ref matches more than one account (differing only by email case). Use the exact-case email, the handle, or the id.`,
         { extensions: { code: 'BAD_USER_INPUT' } },
       );
     }

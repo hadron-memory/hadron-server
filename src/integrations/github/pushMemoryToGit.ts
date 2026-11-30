@@ -264,7 +264,21 @@ async function pushMemoryToGitUnderLock(
       if (!(err instanceof InvalidRootMemoryError)) throw err;
     }
     const hasRootNode = nodes.some((n) => n.loc === '' || n.loc === rootLoc);
-    if (!hasRootNode) {
+    // #5204 / cor:int:010:01 (Decided, answer A): a deleted root page's README.md is removed
+    // like any other deleted node's file, and the repository has no front page until a new one
+    // is written. While the root page survives only as a soft-deleted tombstone, step 6 writes
+    // no manifest: the manifest is itself a root README.md, the importer loads any root
+    // README.md as a node at the slug loc, and the manifest carries no `id`, so writing it
+    // would republish the deleted page at its old address under a new id on the next sync. The
+    // removal itself stays with the #425 mechanism (the sweep), never step 6. A HARD deletion
+    // (the tombstone purged) is a known gap, not covered here. The R12 empty-loc root and
+    // compound slugs are outside #5204 (an empty-loc root owes no REMOVE and a compound slug
+    // has no slug loc), so this checks the slug loc only.
+    const rootPageTombstoned = !hasRootNode && rootLoc !== undefined && (await db.node.findFirst({
+      where: { memoryId, loc: rootLoc, deletedAt: { not: null } },
+      select: { id: true },
+    })) !== null;
+    if (!rootPageTombstoned) {
       const rootPath = join(localPath, 'README.md');
       if (!existsSync(rootPath)) {
         const rootFm = stringify({
