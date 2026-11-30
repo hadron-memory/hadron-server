@@ -174,13 +174,16 @@ describe('the terminal-intent alarm: fingerprint, extra, kind filter, soft-delet
     expect(hint.extra).toEqual({ kind: 'slack', provider: 'slack', toolConnectionId: 'tool-term-1', intentState: 'CONFIRMED' });
   });
 
-  it('the diagnosis reads the intent of the SAME kind only: a terminal intent of the other kind for the same id stays quiet', async () => {
+  it('the diagnosis reads the intent of the SAME kind only: a PENDING Telegram intent beside a CAPPED Slack one for the same id is quiet and the read does not fault', async () => {
+    // The Telegram PENDING row makes the record's insert conflict, so the diagnosis runs; the Slack CAPPED row for the same
+    // id must not be read as the Telegram state (without the kind filter the lookup finds two rows and faults).
+    await db.chatToolTeardownIntent.create({ data: { id: generateId(), kind: 'telegram', provider: 'telegram', toolConnectionId: 'tool-shared-id', connectionId: null, state: 'PENDING', attempts: 0 } });
     await seedTerminal('slack', 'tool-shared-id');
+    const errorLog = vi.spyOn(console, 'error').mockImplementation(() => {});
     await teardownRefusedCreate(db, { kind: 'telegram', provider: 'telegram', toolConnectionId: 'tool-shared-id' });
-    await chatToolTeardownIdle();
-    expect(alarm.mock.calls.filter((c) => (c[1] as Hint).tags?.[CHAT_TOOL_TEARDOWN_TERMINAL_INTENT_TAG] !== undefined)).toEqual([]);
-    // ...and the Telegram refusal recorded its own fresh intent beside the Slack one.
-    expect((await intents()).map((i) => i.kind).sort()).toEqual(['slack', 'telegram']);
+    expect(alarm).not.toHaveBeenCalled();
+    expect(errorLog).not.toHaveBeenCalled(); // no "diagnosis failed" log either
+    expect(await intents()).toHaveLength(2); // nothing added
   });
 
   it.each([
