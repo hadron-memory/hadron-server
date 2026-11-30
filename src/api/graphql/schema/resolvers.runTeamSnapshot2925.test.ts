@@ -187,7 +187,7 @@ it('registers one cost-zero snapshot tool with no caller-App or credential argum
   const tool = snapshotTool();
   expect(tool.cost).toBe(0);
   expect(tool.policyAction ?? `tool.${tool.name}`).toBe('tool.hadron_team_snapshot');
-  expect(Object.keys((tool.inputSchema as any).properties).sort()).toEqual(['cursor', 'since', 'until']);
+  expect(Object.keys((tool.inputSchema as any).properties).sort()).toEqual(['cursor', 'limit', 'since', 'until']);
   expect(tool.description).toMatch(/untrusted/i);
 });
 it('a userless run snapshots only its enabled App, never an App supplied as data', async () => {
@@ -209,10 +209,11 @@ it('pages tasks without dropping equal timestamps and carries the bounded window
   await db.agentTask.createMany({ data: Array.from({ length: 105 }, (_, n) => ({ appId, title: `Paged ${n}`, ownerUserId: manager, status: 'pending' })) });
   const c = toolCtx(await mintRun());
   const tool = snapshotTool();
-  const first = await tool.execute(c, WINDOW) as any;
+  // #5666: limit 100 keeps this pin on the cursor across two pages; the default page is smaller (pinned below).
+  const first = await tool.execute(c, { ...WINDOW, limit: 100 }) as any;
   expect(first).toMatchObject({ complete: false, incompleteReason: 'page_limit', hasMore: true });
   expect(typeof first.cursor).toBe('string');
-  const second = await tool.execute(c, { ...WINDOW, cursor: first.cursor }) as any;
+  const second = await tool.execute(c, { ...WINDOW, cursor: first.cursor, limit: 100 }) as any;
   expect(second).toMatchObject({ complete: true, incompleteReason: null, hasMore: false, cursor: null });
   const ids = [...first.tasks, ...second.tasks].map(t => t.id);
   expect(ids).toHaveLength(106);
@@ -221,6 +222,71 @@ it('pages tasks without dropping equal timestamps and carries the bounded window
   await denied(tool.execute(c, { ...WINDOW, since: '2026-10-19T00:00:00Z', cursor: first.cursor }), 'TEAM_SNAPSHOT_INVALID_ARGUMENT');
   expect((await setting(false)).errors).toBeUndefined();
   await denied(tool.execute(c, { ...WINDOW, cursor: first.cursor }), 'APP_NOT_FOUND');
+});
+// #5666 (cor:agt:010:02, cor:agt:050:23): one page fits a default run budget. Eli's #2411 run spent the whole 60000-token
+// default on one first page. The proxy the gate admits: a default page's result, as the compact JSON the model receives, stays
+// within 48 KiB (about a quarter of that budget), and following the cursor still reads every row exactly once.
+const bulky = (n: number) => ({
+  appId, title: `Bulky ${n} `.padEnd(200, 't'), description: `Description ${n} `.padEnd(6000, 'd'), ownerUserId: manager, status: 'pending',
+  properties: { note: 'p'.repeat(4000) },
+});
+async function walk(tool: ReturnType<typeof snapshotTool>, c: ReturnType<typeof toolCtx>, extra: Record<string, unknown> = {}) {
+  const pages: any[] = [];
+  let cursor: string | undefined;
+  do {
+    const page = await tool.execute(c, { ...WINDOW, ...extra, ...(cursor ? { cursor } : {}) }) as any;
+    pages.push(page);
+    cursor = page.cursor ?? undefined;
+    expect(pages.length, 'the cursor must move forward').toBeLessThan(500);
+  } while (cursor);
+  return pages;
+}
+it('#5666 a default page stays within the page bound and the cursor still reads every row once', async () => {
+  await enable();
+  await db.agentTask.createMany({ data: Array.from({ length: 100 }, (_, n) => bulky(n)) });
+  await db.worker.createMany({ data: Array.from({ length: 60 }, (_, n) => ({ ...WORKER_SIGNATURE_DEFAULTS, appId, agentId, name: `Member ${n}`, slug: `member-${n}` })) });
+  const tool = snapshotTool();
+  const c = toolCtx(await mintRun());
+  const first = await tool.execute(c, WINDOW) as any;
+  expect(Buffer.byteLength(JSON.stringify(first), 'utf8')).toBeLessThanOrEqual(48 * 1024);
+  expect(first).toMatchObject({ hasMore: true, complete: false, incompleteReason: 'page_limit' });
+  expect(first.roster.length + first.tasks.length).toBeGreaterThan(0);
+  const pages = await walk(tool, c);
+  for (const page of pages) expect(Buffer.byteLength(JSON.stringify(page), 'utf8')).toBeLessThanOrEqual(48 * 1024);
+  expect(pages.at(-1)).toMatchObject({ hasMore: false, complete: true, cursor: null });
+  const taskIds = pages.flatMap(p => p.tasks.map((t: any) => t.id));
+  const workerIds = pages.flatMap(p => p.roster.map((w: any) => w.worker.id));
+  expect(taskIds).toHaveLength(101); expect(new Set(taskIds).size).toBe(101);
+  expect(workerIds).toHaveLength(61); expect(new Set(workerIds).size).toBe(61);
+  // Rows stay whole: the bound never truncates a field.
+  expect(pages.flatMap(p => p.tasks).find((t: any) => t.title.startsWith('Bulky 7 ')).description).toHaveLength(6000);
+});
+it('#5666 limit caps the rows of each kind on a page, defaults to 25, and is refused outside 1..100', async () => {
+  await enable();
+  await db.agentTask.createMany({ data: Array.from({ length: 40 }, (_, n) => ({ appId, title: `Small ${n}`, ownerUserId: manager, status: 'pending' })) });
+  await db.worker.createMany({ data: Array.from({ length: 40 }, (_, n) => ({ ...WORKER_SIGNATURE_DEFAULTS, appId, agentId, name: `Member ${n}`, slug: `member-${n}` })) });
+  const tool = snapshotTool();
+  const c = toolCtx(await mintRun());
+  const three = await tool.execute(c, { ...WINDOW, limit: 3 }) as any;
+  expect(three.roster).toHaveLength(3); expect(three.tasks).toHaveLength(3); expect(three.hasMore).toBe(true);
+  const byDefault = await tool.execute(c, WINDOW) as any;
+  expect(byDefault.roster).toHaveLength(25); expect(byDefault.tasks).toHaveLength(25);
+  const pages = await walk(tool, c, { limit: 7 });
+  expect(new Set(pages.flatMap(p => p.tasks.map((t: any) => t.id))).size).toBe(41);
+  for (const limit of [0, -1, 101, 2.5, '5', Number.NaN, true]) {
+    await denied(tool.execute(c, { ...WINDOW, limit }), 'TEAM_SNAPSHOT_INVALID_ARGUMENT');
+  }
+});
+it('#5666 a single row larger than the page bound arrives whole on its own page and the cursor moves past it', async () => {
+  await enable();
+  const huge = await db.agentTask.create({ data: { appId, title: 'Huge', description: 'h'.repeat(80 * 1024), ownerUserId: manager, status: 'pending' } });
+  await db.agentTask.createMany({ data: Array.from({ length: 3 }, (_, n) => ({ appId, title: `After ${n}`, ownerUserId: manager, status: 'pending' })) });
+  const pages = await walk(snapshotTool(), toolCtx(await mintRun()));
+  const holding = pages.filter(p => p.tasks.some((t: any) => t.id === huge.id));
+  expect(holding).toHaveLength(1);
+  expect(holding[0].tasks).toHaveLength(1);
+  expect(holding[0].tasks[0].description).toHaveLength(80 * 1024);
+  expect(new Set(pages.flatMap(p => p.tasks.map((t: any) => t.id))).size).toBe(5);
 });
 it('includes live work plus ended work in the half-open window, not unrelated Apps or AT0', async () => {
   await enable();
