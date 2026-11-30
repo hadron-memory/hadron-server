@@ -10,7 +10,7 @@ import { cleanDb } from '../../test/helpers.js';
 import { insertSoftPasskey, softPasskey } from '../../test/softPasskey.js';
 import { DB_NOW, dropTestActions, insertGrant, seedWorld, type World } from '../grants/grantFixtures3668.js';
 import { newSigningRequestId } from './requests.js';
-import { withdrawGrantSigningRequestInTransaction } from './grantRequests.js';
+import { GrantSigningRefusal, withdrawGrantSigningRequestInTransaction } from './grantRequests.js';
 import { GRANT_SELECTION_CAP } from './grantSelectionPayload.js';
 
 const RP = 'localhost';
@@ -87,7 +87,7 @@ const item = (grantId: string, over: Record<string, unknown> = {}) => ({ grantId
 const stateOf = async (table: string, id: string) => (await query<{ state: string }>(`SELECT state FROM ${table} WHERE id = $1`, id))[0].state;
 
 describe('parity', () => {
-  it('the new migration ends with the selection invariants file and holds the two others whole, each exactly once, after the DDL they guard, in the post-push order', () => {
+  it('the new migration ends with the selection invariants file and holds the two others whole, each exactly once, after the DDL they guard, in the order the dependency needs', () => {
     const read = (p: string) => readFileSync(new URL(`../../../${p}`, import.meta.url), 'utf8');
     const migration = read('prisma/migrations/20261125130000_grant_selection_signing/migration.sql');
     const signing = read('prisma/grant-signing-invariants.sql');
@@ -96,18 +96,33 @@ describe('parity', () => {
     expect(migration.endsWith(selection)).toBe(true);
     expect(migration.includes(signing)).toBe(true);
     expect(migration.includes(registration)).toBe(true);
-    // #5192 item 4: `includes` alone lets a copy sit anywhere, or twice. Each copy appears exactly once, comes AFTER the DDL it
-    // guards (the shape CHECKs name the columns the ALTERs add; the triggers need their tables), and the three keep the order
-    // post-push \ir's them in.
+    // #5192: `includes` alone lets a copy sit anywhere, or twice. Each copy appears exactly once and comes AFTER the DDL it
+    // guards (the shape CHECKs name the columns the ALTERs add; the triggers need their tables).
     const at = (s: string) => migration.indexOf(s);
     for (const copy of [signing, registration, selection]) expect(migration.lastIndexOf(copy), 'exactly one copy').toBe(at(copy));
-    expect(at(signing)).toBeGreaterThan(migration.indexOf('ALTER TABLE "grant_signing_requests" ADD COLUMN'));
-    expect(at(selection)).toBeGreaterThan(migration.indexOf('CREATE TABLE "grant_signing_selections"'));
-    expect(at(selection)).toBeGreaterThan(migration.indexOf('ALTER TABLE "grant_signing_requests" ADD COLUMN'));
-    expect(at(registration)).toBeGreaterThan(at(signing));
-    expect(at(selection)).toBeGreaterThan(at(registration));
+    // #5260 F3: an anchor that is missing (indexOf -1) would make every "after it" check pass vacuously, so each must be found first.
+    // The anchor is the LAST ADD COLUMN on grant_signing_requests: the shape CHECKs depend on every column the ALTERs add.
+    const lastAlter = migration.lastIndexOf('ALTER TABLE "grant_signing_requests" ADD COLUMN');
+    const selectionTable = at('CREATE TABLE "grant_signing_selections"');
+    for (const [name, i] of [['the last grant_signing_requests ALTER', lastAlter], ['CREATE TABLE grant_signing_selections', selectionTable]] as const) {
+      expect(i, `anchor present: ${name}`).toBeGreaterThanOrEqual(0);
+    }
+    expect(at(signing)).toBeGreaterThan(lastAlter);
+    expect(at(selection)).toBeGreaterThan(selectionTable);
+    expect(at(selection)).toBeGreaterThan(lastAlter);
+    // The order that MATTERS, in the migration and in post-push.sql alike: the selection invariants (which read grant_signing_requests)
+    // come after the signing ones, and last. The signing and registration files are independent (neither names the other's tables),
+    // so their relative order is free: post-push \ir's registration first, this migration holds signing first, and that is not drift.
     const postPush = read('prisma/post-push.sql');
-    expect(postPush.indexOf('\\ir grant-selection-signing-invariants.sql')).toBeGreaterThan(postPush.indexOf('\\ir grant-signing-invariants.sql'));
+    // Anchored to a whole line (Georgia F8): a commented-out include never counts.
+    const ir = (f: string) => postPush.search(new RegExp(`^\\\\ir ${f.replace(/\./g, '\\.')}$`, 'm'));
+    for (const f of ['grant-signing-invariants.sql', 'passkey-registration-invariants.sql', 'grant-selection-signing-invariants.sql']) {
+      expect(ir(f), `post-push includes ${f}`).toBeGreaterThanOrEqual(0);
+    }
+    expect(ir('grant-selection-signing-invariants.sql')).toBeGreaterThan(ir('grant-signing-invariants.sql'));
+    expect(ir('grant-selection-signing-invariants.sql')).toBeGreaterThan(ir('passkey-registration-invariants.sql'));
+    expect(at(selection)).toBeGreaterThan(at(signing));
+    expect(at(selection)).toBeGreaterThan(at(registration));
   });
 });
 
@@ -176,12 +191,19 @@ describe('P19 selection lifecycle', () => {
     expect(await stateOf('grant_signing_requests', f.r2)).toBe('stale');
     await refused(exec(`UPDATE grant_signing_selections SET state = 'expired' WHERE id = $1`, f.sel), /ends exactly once/);
   });
-  it('expiry: refused before the lifetime has passed; after it the selection and its open items expire together and nothing else ends it', async () => {
-    // #5192 item 4: 5 s, not 1 s — the early-refusal assertion below must hold however long the shard stalls between the
-    // fixture and the statement, and 1 s of lifetime made it a race (the poll ceiling below covers the longer wait).
-    const f = await fixture('5 seconds');
+  it('expiry is refused before the lifetime has passed', async () => {
+    // #5260 F8: an hour of lifetime, so no stall of the shard can turn this into a race.
+    const f = await fixture('1 hour');
     await refused(exec(`UPDATE grant_signing_selections SET state = 'expired' WHERE id = $1`, f.sel), /only once its lifetime has passed/);
-    for (let i = 0; i < 300; i++) {
+    expect(await stateOf('grant_signing_selections', f.sel)).toBe('open');
+  });
+  it('after the lifetime the selection and its open items expire together, and nothing else ends it', async () => {
+    // #5260 F8: expires_at is immutable once written and re-stamped from the platform clock at insert, so a short lifetime plus a
+    // short poll is the way to reach "passed" (the early refusal is pinned above, on its own fixture). 2 s, not 300 ms (Georgia F1):
+    // the fixture inserts the selection and then its items, and an item needs an OPEN selection, so the lifetime must outlast a
+    // stalled setup; the poll ceiling (200 x 50 ms) and the explicit timeout leave headroom above it.
+    const f = await fixture('2 seconds');
+    for (let i = 0; i < 200; i++) {
       const [{ over }] = await query<{ over: boolean }>(`SELECT hadron_signing_now() >= expires_at AS over FROM grant_signing_selections WHERE id = $1`, f.sel);
       if (over) break;
       await new Promise((r) => setTimeout(r, 50));
@@ -195,14 +217,17 @@ describe('P19 selection lifecycle', () => {
   }, 20000);
 });
 
-// #5192 item 2, lib site (Riana's SECURITY P3-2): the one-grant withdraw's lockRequest refuses a selection item — an item ends
+// #5192 (lib site): the one-grant withdraw's lockRequest refuses a selection item — an item ends
 // with its selection, never alone. The caller below IS the requester over the item's own App, so only the selection link refuses it.
-describe('#5192 item 2 (lib site): an item is never withdrawn alone', () => {
+describe('an item is never withdrawn alone (lib site, #5192)', () => {
   it('the one-grant withdraw of a selection item is SIGNING_REQUEST_NOT_FOUND; the item and its selection stay open', async () => {
     const f = await fixture();
-    await refused(db.$transaction((tx) => withdrawGrantSigningRequestInTransaction(tx, f.r1, {
+    // #5260 F7: the refusal's class and code, not its message text.
+    const withdraw = db.$transaction((tx) => withdrawGrantSigningRequestInTransaction(tx, f.r1, {
       appId: w.appId, caller: { userId: w.userId, appId: null },
-    })), /Signing request not found/);
+    }));
+    await expect(withdraw).rejects.toBeInstanceOf(GrantSigningRefusal);
+    await expect(withdraw).rejects.toMatchObject({ code: 'SIGNING_REQUEST_NOT_FOUND' });
     expect(await stateOf('grant_signing_requests', f.r1)).toBe('open');
     expect(await stateOf('grant_signing_requests', f.r2)).toBe('open');
     expect(await stateOf('grant_signing_selections', f.sel)).toBe('open');

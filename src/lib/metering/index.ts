@@ -88,7 +88,7 @@ function markupPercent(): number {
 
 // ── Price lookup (FR-002) ────────────────────────────────────────────────
 
-export { clearPriceCache, PRICE_CACHE_TTL_MS } from './priceCache.js';
+export { clearPriceCache, PRICE_CACHE_TTL_MS, PRICE_ROW_LEAD_MARGIN_MS, PRICE_ROW_LEAD_REFUSAL_PREFIX, PRICE_ROW_MIN_LEAD_MS } from './priceCache.js';
 
 /**
  * Pricing tiers are 1-3 (Holger, 2026-07-11) — schema headroom for future
@@ -271,6 +271,8 @@ export async function recordLlmUsage(
   db: PrismaClient,
   params: LlmUsageParams,
 ): Promise<UsageEvent | null> {
+  // #5546: set once the usage row exists, so the fail-open log in the outer catch can say which half failed.
+  let usageKept = false;
   try {
     // #1660 review (local P2-1): the event is stamped at the instant its
     // activity was judged, so it cannot count for a session that lapsed after.
@@ -356,6 +358,7 @@ export async function recordLlmUsage(
       data.appRunId = null;
       event = await db.usageEvent.create({ data });
     }
+    usageKept = true;
     if (charged) {
       try {
         await debitCredits(db, {
@@ -378,18 +381,21 @@ export async function recordLlmUsage(
     // tokens. But log enough to diagnose transient failures post-hoc — a bare
     // error object logs Prisma's message as truncated noise without the P-code
     // or meta that actually identifies the cause (issue #643).
+    // #5546: say which half failed. A debit that fails after the usage write keeps the usage row (still returned as
+    // null, as before); only a failed usage write loses the unit. Same arguments either way, nothing added.
+    const what = usageKept ? 'usage kept, debit NOT recorded' : 'usage NOT recorded';
     if (err instanceof Prisma.PrismaClientKnownRequestError) {
       // Pass meta as a separate arg rather than JSON.stringify-ing it: meta can
       // carry a bigint, which JSON.stringify throws on — and a throw here would
       // defeat the fail-open guarantee. Node's console formatter is bigint-safe.
       console.error(
-        `recordLlmUsage failed (usage NOT recorded): PrismaClientKnownRequestError code=${err.code}`,
+        `recordLlmUsage failed (${what}): PrismaClientKnownRequestError code=${err.code}`,
         'meta:',
         err.meta,
         err,
       );
     } else {
-      console.error('recordLlmUsage failed (usage NOT recorded):', err);
+      console.error(`recordLlmUsage failed (${what}):`, err);
     }
     return null;
   }

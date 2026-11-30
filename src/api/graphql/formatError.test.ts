@@ -10,7 +10,10 @@
  */
 import { describe, it, expect, vi } from 'vitest';
 import { Prisma } from '../../generated/prisma/index.js';
-import { GraphQLError, type GraphQLFormattedError } from 'graphql';
+import {
+  GraphQLError, GraphQLInt, GraphQLNonNull, GraphQLObjectType, GraphQLScalarType, GraphQLSchema, GraphQLString, getVariableValues, parse,
+  type GraphQLFormattedError, type OperationDefinitionNode,
+} from 'graphql';
 import { formatGraphQLError, isExpectedClientError } from './formatError.js';
 import { UrnNotQualifiedError, UrnParseError } from '../../lib/urn.js';
 import {
@@ -347,5 +350,72 @@ describe('#1688 Prisma failures never expose query internals', () => {
     expect(result.path).toEqual(['createAgent', 'appCount']);
     expect(error.originalError).toBe(original);
     expect(isExpectedClientError(original)).toBe(false);
+  });
+});
+
+/**
+ * #5571 (cor:api:260; Victor's FIT and the gate on #5571): the concealed variable-coercion answer carries one constant extension key,
+ * `inputRefusal: 'VARIABLE_COERCION'`, so a client branches on a declared field instead of the message text. The message and the code are
+ * unchanged (shipped CLIs match them, hadron-cli#3356), no other BAD_USER_INPUT refusal carries the key, and the answer discloses nothing
+ * about the input or the schema beyond what it did before: the key is the same for every variable, type and value.
+ */
+describe('#5571 the concealed variable-coercion answer names itself with a constant key', () => {
+  const SECRET = 'SECRET_5571_VALUE';
+  const scalar = new GraphQLScalarType({
+    name: 'Reject5571',
+    parseValue(value) { throw new GraphQLError(`PRIVATE_${String(value)}`, { extensions: { code: 'SCALAR_FAILURE', rejected: value } }); },
+  });
+  const schema = new GraphQLSchema({
+    query: new GraphQLObjectType({
+      name: 'Query',
+      fields: { echo: { type: GraphQLString, args: { input: { type: scalar }, count: { type: GraphQLInt }, needed: { type: new GraphQLNonNull(GraphQLString) } } } },
+    }),
+  });
+  /** The formatted answer for one failing variable set, exactly as Apollo hands it to formatError. */
+  function coerce(source: string, variables: Record<string, unknown>): GraphQLFormattedError[] {
+    const operation = parse(source).definitions[0] as OperationDefinitionNode;
+    const result = getVariableValues(schema, operation.variableDefinitions ?? [], variables);
+    expect(result.errors?.length).toBeGreaterThan(0);
+    return result.errors!.map((e) => formatGraphQLError(e.toJSON(), e));
+  }
+  const cases: Array<[string, string, Record<string, unknown>]> = [
+    ['a custom scalar that throws', 'query($input:Reject5571){echo(input:$input, needed:"x")}', { input: { secret: SECRET } }],
+    ['a wrong built-in type', 'query($count:Int){echo(count:$count, needed:"x")}', { count: SECRET }],
+    ['a missing required variable', 'query($needed:String!){echo(needed:$needed)}', {}],
+  ];
+
+  it.each(cases)('%s: the fixed message, the unchanged code, and exactly one added constant key', (_label, source, variables) => {
+    for (const out of coerce(source, variables)) {
+      expect(out.message).toBe('Invalid GraphQL variable input.');
+      expect(out.extensions).toEqual({ code: 'BAD_USER_INPUT', inputRefusal: 'VARIABLE_COERCION' });
+    }
+  });
+
+  it('discloses nothing new: the body is exactly message, locations, path and those two extensions; no value, name, type or scalar extension', () => {
+    for (const [, source, variables] of cases) {
+      for (const out of coerce(source, variables)) {
+        expect(Object.keys(out).sort()).toEqual(['extensions', 'locations', 'message', 'path'].filter((k) => k in out).sort());
+        expect(Object.keys(out).every((k) => ['extensions', 'locations', 'message', 'path'].includes(k))).toBe(true);
+        const text = JSON.stringify(out);
+        for (const leak of [SECRET, 'Reject5571', 'PRIVATE_', 'SCALAR_FAILURE', 'rejected', '$input', '$count', '$needed', 'Int', 'String']) {
+          expect(text).not.toContain(leak);
+        }
+      }
+    }
+    // The same key and value whatever the variable, its type or its value: it can't tell inputs apart.
+    const keys = cases.flatMap(([, source, variables]) => coerce(source, variables).map((o) => JSON.stringify(o.extensions)));
+    expect(new Set(keys).size).toBe(1);
+  });
+
+  it('no other BAD_USER_INPUT refusal carries the key: a mapped domain refusal, a resolver refusal with a path, schema validation', () => {
+    const urn = wrap(new UrnParseError('bad', 'reserved-word-slug', 'user'));
+    const mapped = formatGraphQLError(urn.formatted, urn.error);
+    expect(mapped.extensions?.code).toBe('BAD_USER_INPUT');
+    expect(mapped.extensions).not.toHaveProperty('inputRefusal');
+    const resolverRefusal = new GraphQLError('Bad input.', { path: ['echo'], extensions: { code: 'BAD_USER_INPUT' } });
+    const resolverOut = formatGraphQLError(resolverRefusal.toJSON(), resolverRefusal);
+    expect(resolverOut.extensions).toEqual({ code: 'BAD_USER_INPUT' });
+    const validation = new GraphQLError('Cannot query field.', { extensions: { code: 'GRAPHQL_VALIDATION_FAILED' } });
+    expect(formatGraphQLError(validation.toJSON(), validation).extensions).not.toHaveProperty('inputRefusal');
   });
 });
