@@ -273,6 +273,112 @@ describe('#744 items 5 and 7 — findNodes where/sortProperty without a key', ()
     );
     expect(locsOf(res)).toEqual(['p.a']);
   });
+
+  describe('#5198 — a data where/sort over an encrypted memory says it was left out', () => {
+    const dataWhere = { field: 'data', path: ['tools'], contains: 'web_search' };
+    const dataSort = { field: 'data', path: ['rank'], as: 'number', direction: 'asc' };
+    let plainId: string;
+    let adminCtx: Context;
+    let ownerCtx: Context;
+    let encUrn: string;
+
+    beforeEach(async () => {
+      const admin = await db.user.create({ data: { githubId: 51981, githubUsername: 'es-admin2', roles: ['ADMIN'] } });
+      await db.orgMember.create({ data: { organizationId: org.id, userId: admin.id, role: 'ADMIN' } });
+      adminCtx = { db, roles: ['ADMIN'], userId: admin.id } as Context;
+      const plain = await M.createMemory({}, { orgRef: org.id, name: 'es-plain2' }, adminCtx);
+      plainId = plain.id;
+      await db.node.create({
+        data: { id: generateId(), memoryId: plainId, loc: 'p.a', name: 'PA', data: { tools: ['web_search'], rank: 1 } } as never,
+      });
+      await db.orgMember.create({ data: { organizationId: org.id, userId, role: 'ADMIN' } });
+      ownerCtx = { db, roles: [], userId } as Context; // reads the plaintext org memory and its own encrypted one
+      encUrn = (await db.memory.findUniqueOrThrow({ where: { id: memoryId } })).urn;
+    });
+    const codes = (r: any): string[] => (r.degraded ?? '').split(',').filter(Boolean);
+
+    it('encrypted only, keyed and keyless: no hits, the notice names the memory', async () => {
+      for (const c of [keyed(), keyless()]) {
+        const r = await findNodes(c, { filter: { memoryRefs: [memoryId], where: dataWhere } });
+        expect(locsOf(r)).toEqual([]);
+        expect(codes(r)).toContain('encrypted_data_left_out');
+        expect(r.encryptedLeftOut).toEqual([encUrn]);
+      }
+    });
+
+    it('mixed: the plaintext memory answers and the notice names only the encrypted one', async () => {
+      const r = await findNodes(ownerCtx, { filter: { memoryRefs: [plainId, memoryId], where: dataWhere } });
+      expect(locsOf(r)).toEqual(['p.a']);
+      expect(codes(r)).toContain('encrypted_data_left_out');
+      expect(r.encryptedLeftOut).toEqual([encUrn]);
+    });
+
+    it('sortProperty on data: the same notice, mixed and encrypted only', async () => {
+      const mixed = await findNodes(ownerCtx, { filter: { memoryRefs: [plainId, memoryId] }, sortProperty: dataSort });
+      expect(locsOf(mixed)).toEqual(['p.a']);
+      expect(codes(mixed)).toContain('encrypted_data_left_out');
+      const only = await findNodes(keyed(), { sortProperty: dataSort });
+      expect(locsOf(only)).toEqual([]);
+      expect(codes(only)).toContain('encrypted_data_left_out');
+    });
+
+    it('a nested data leaf and a keyword query count too', async () => {
+      const nested = await findNodes(keyed(), { filter: { memoryRefs: [memoryId], where: { not: { and: [dataWhere] } } } });
+      expect(codes(nested)).toContain('encrypted_data_left_out');
+      const kw = await findNodes(keyed(), { query: 'x', filter: { memoryRefs: [memoryId], where: dataWhere } });
+      expect(codes(kw)).toContain('encrypted_data_left_out');
+    });
+
+    it('MCP hadron_find_nodes prints the note naming the memory, and no note for a properties where', async () => {
+      const server = createTestableMcpServer(auth());
+      const text = await server.callToolText('hadron_find_nodes', { memoryUrn: encUrn, query: '*', where: dataWhere });
+      expect(text).toContain('[degraded:encrypted_data_left_out]');
+      expect(text).toContain(encUrn);
+      const plainText = await server.callToolText('hadron_find_nodes', { memoryUrn: encUrn, query: '*', where: { path: ['rank'], as: 'number', gte: 0 } });
+      expect(plainText).not.toContain('encrypted_data_left_out');
+    });
+
+    it('expand does not pull a node of the left-out memory in as a neighbour', async () => {
+      const enc = await db.node.create({ data: { id: generateId(), memoryId, loc: 'e.x', name: 'EX', data: {} } as never });
+      const pa = await db.node.findFirstOrThrow({ where: { memoryId: plainId, loc: 'p.a' } });
+      await db.edge.create({ data: { id: generateId(), memoryId: plainId, sourceId: pa.id, targetId: enc.id, loc: 'p.a/e-x', name: 'x' } as never });
+      const r = await findNodes(ownerCtx, { query: 'PA', filter: { memoryRefs: [plainId, memoryId], where: dataWhere }, expand: 1 });
+      expect(locsOf(r)).toEqual(['p.a']);
+      expect(codes(r)).toContain('encrypted_data_left_out');
+    });
+
+    it('a caller who cannot read the encrypted memory gets no hits, no notice and no name (disclosure gate)', async () => {
+      for (const ref of [memoryId, encUrn]) {
+        const r = await findNodes(adminCtx, { filter: { memoryRefs: [ref], where: dataWhere } });
+        expect(locsOf(r)).toEqual([]);
+        expect(r.degraded ?? null).toBeNull();
+        expect(r.encryptedLeftOut ?? null).toBeNull();
+      }
+      const mixed = await findNodes(adminCtx, { filter: { memoryRefs: [plainId, memoryId], where: dataWhere } });
+      expect(locsOf(mixed)).toEqual(['p.a']);
+      expect(mixed.encryptedLeftOut ?? null).toBeNull();
+    });
+
+    it('plaintext control: no notice', async () => {
+      const r = await findNodes(adminCtx, { filter: { memoryRefs: [plainId], where: dataWhere } });
+      expect(locsOf(r)).toEqual(['p.a']);
+      expect(r.degraded ?? null).toBeNull();
+      expect(r.encryptedLeftOut ?? null).toBeNull();
+    });
+
+    it('properties, tags and name filters and a properties sort over the encrypted memory carry no notice', async () => {
+      for (const args of [
+        { filter: { memoryRefs: [memoryId], where: { path: ['rank'], as: 'number', gte: 0 } } },
+        { filter: { memoryRefs: [memoryId], where: { field: 'properties', path: ['rank'], as: 'number', gte: 0 } } },
+        { filter: { memoryRefs: [memoryId] }, sortProperty: { path: ['rank'], as: 'number', direction: 'asc' } },
+        { filter: { memoryRefs: [memoryId], tags: ['t'] } },
+      ]) {
+        const r = await findNodes(keyed(), args);
+        expect(r.degraded ?? null).toBeNull();
+        expect(r.encryptedLeftOut ?? null).toBeNull();
+      }
+    });
+  });
 });
 
 describe('#744 item 6 — hadron_validate without a key', () => {

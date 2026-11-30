@@ -33,6 +33,7 @@ import { writeSessionHandoff } from './resolvers.mutation.session.js';
 import { generateDataKey } from '../../../lib/crypto.js';
 import { sessionKeyCache } from '../../../lib/sessionKeyCache.js';
 import { decryptNodeFieldsWithKey, encryptNodeFieldsWithKey } from '../../../lib/nodeCrypto.js';
+import { drainNodeUsage } from '../../../lib/usageRecorder.js';
 
 vi.mock('../../../integrations/github/writeNodeToGit.js', () => ({
   writeNodeToGit: vi.fn().mockResolvedValue(undefined),
@@ -251,7 +252,7 @@ describe('createTeamChatMessage — happy path + bootstrap', () => {
   });
 });
 
-describe('#1061 — team chat posts and reads are counted as usage', () => {
+describe('#1061/#5606 — team chat posts are counted as usage; delivery is not', () => {
   /** Poll: recording is fire-and-forget, so the row lands after the call returns. */
   const settle = async (type: 'read' | 'write', want: number) => {
     for (let i = 0; i < 50; i++) {
@@ -280,7 +281,11 @@ describe('#1061 — team chat posts and reads are counted as usage', () => {
     expect(events[0].memoryId).toBe(row.memoryId);
   });
 
-  it('records one read per message returned by a transcript read', async () => {
+  it('records NO read for a transcript read (#5606: delivery is not metered)', async () => {
+    // #5606 (S1 of #1443, Holger's option 3, 2026-11-29): this test asserted
+    // #1061's original rule — one read event per delivered message. The ruling
+    // removes it: a team-chat message DELIVERED to a reader records no `read`
+    // usage event. The page still delivers in full; nothing is recorded.
     await post(ctx(appMember.id), { body: 'one' });
     await post(ctx(appMember.id), { body: 'two' });
     await post(ctx(appMember.id), { body: 'three' });
@@ -288,13 +293,20 @@ describe('#1061 — team chat posts and reads are counted as usage', () => {
     const page = await read(ctx(appMember.id));
     expect(page.items).toHaveLength(3);
 
-    const events = await settle('read', 3);
-    expect(events).toHaveLength(3);
+    await drainNodeUsage(db);
+    expect(await db.usageEvent.findMany({ where: { type: 'read' } })).toEqual([]);
   });
 
-  it('records nothing for an impersonated read that SUCCEEDS', async () => {
+  it('records nothing for an impersonated read that SUCCEEDS, and heartbeats no session', async () => {
     await post(ctx(appMember.id), { body: 'seed' });
     const baseline = await db.usageEvent.count({ where: { type: 'read' } });
+    // A session the touch WOULD bump absent the impersonation guard: the
+    // target's own, with a retired worker so the #1540 keep-alive cannot
+    // touch it either — only the delivery judgment is under test.
+    const { sessionId } = await workerSession(appMember.id, 'Ivy');
+    await db.worker.update({ where: { id: (await db.session.findUniqueOrThrow({ where: { id: sessionId } })).workerId! }, data: { retiredAt: new Date() } });
+    const stale = new Date(Date.now() - 5 * 60_000);
+    await db.session.update({ where: { id: sessionId }, data: { startedAt: stale, updatedAt: stale } });
 
     // The impersonation org MUST match the App's, so the read is genuinely
     // ALLOWED — otherwise this would only be asserting that a FORBIDDEN throw
@@ -302,6 +314,7 @@ describe('#1061 — team chat posts and reads are counted as usage', () => {
     const imp = {
       db,
       userId: appMember.id,
+      sessionId,
       roles: [],
       impersonation: { sessionId: 'imp', adminUserId: admin.id, orgId: org.id },
     } as unknown as Context;
@@ -309,9 +322,13 @@ describe('#1061 — team chat posts and reads are counted as usage', () => {
     expect(page.items).toHaveLength(1); // the read succeeded
 
     // ctx.userId is the TARGET in a support session, so recording would file
-    // an admin's browsing as the target user's own activity.
+    // an admin's browsing as the target user's own activity — and heartbeating
+    // the target's session would drive it on the admin's browsing just the
+    // same (`ownsSession` refuses impersonation).
     await new Promise((r) => setTimeout(r, 150));
     expect(await db.usageEvent.count({ where: { type: 'read' } })).toBe(baseline);
+    const row = await db.session.findUniqueOrThrow({ where: { id: sessionId } });
+    expect(row.updatedAt!.getTime()).toBe(stale.getTime());
   });
 });
 

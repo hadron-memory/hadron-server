@@ -359,9 +359,15 @@ export const typeDefs = `#graphql
     hydration left short (or filled past the depth its ranking was certified
     to) was still incomplete after its one deeper re-ranking (chunk
     granularity flags a short page without re-ranking);
-    \`reason\` is also stopped_early when the page is empty).
+    \`reason\` is also stopped_early when the page is empty), encrypted_data_left_out
+    (#5198, hrn:node:hadronmemory.com:specs:cor:sec:040:05: a \`where\` or \`sortProperty\` on the \`data\` field cannot be
+    answered on an encrypted memory, because its data is ciphertext, so that memory was left
+    out of the search and \`encryptedLeftOut\` names it; a search naming only such a memory
+    returns no hits with the same notice).
     """
     degraded: String
+    "#5198: the URNs of the encrypted memories (all ones you can read) a \`where\`/\`sortProperty\` on \`data\` left out; set with the degraded code encrypted_data_left_out, null otherwise."
+    encryptedLeftOut: [String!]
     "Spec 049 (D-2026-09-13-002): what this search was produced under. Null when no scope applied (the pre-049 accessible set, optionally org-narrowed)."
     scope: SearchScopeInfo
   }
@@ -2189,6 +2195,12 @@ export const typeDefs = `#graphql
     integer string. Null when the (provider, model) pair is unpriced.
     """
     costMicroCents: String
+    """
+    The newest cost correction of this unit in micro-cents, as a base-10 integer string; null when the unit was never
+    corrected (hrn:node:hadronmemory.com:specs:cor:dmo:170:06). costMicroCents stays the original: the two are shown side
+    by side and never merged.
+    """
+    correctedCostMicroCents: String
     createdAt: DateTime!
   }
 
@@ -2416,8 +2428,10 @@ export const typeDefs = `#graphql
     costMicroCents: String!
     "Units with no recorded price: shown as unpriced, never as a zero cost."
     unpricedEvents: Int!
-    "The absolute sum of the debits of the units, in micro-cents. A separate figure from cost."
+    "The absolute sum of the debits of the units, less what their cost corrections returned (and plus what they took), in micro-cents: what the account actually paid. A separate figure from cost."
     chargedMicroCents: String!
+    "Over the units with a cost correction, the newest corrected cost minus the original cost, in micro-cents (negative when the units were overpriced); 0 when none was corrected. costMicroCents stays the original (hrn:node:hadronmemory.com:specs:cor:dmo:170:06)."
+    correctionMicroCents: String!
   }
 
   type AiSpendSummary {
@@ -2431,6 +2445,27 @@ export const typeDefs = `#graphql
     truncated: Boolean!
     "The exact number of groups, so a short list is never read as the whole one."
     totalGroups: Int!
+  }
+
+  """
+  Correct the units a wrong price row priced (hrn:node:hadronmemory.com:specs:cor:dmo:170:06). Both rows must be for the same provider, model and tier and must differ.
+  """
+  input CorrectUsageCostsInput {
+    "The price row the units were priced from."
+    wrongPriceRowId: ID!
+    "The row whose prices the units should have had."
+    correctedPriceRowId: ID!
+    "Why. Kept for good and shown to no one but operators: it must hold no personal data. At most 500 characters."
+    reason: String!
+    "The most units this call corrects, 1 to 1000 (default 1000)."
+    limit: Int
+  }
+
+  type CorrectUsageCostsResult {
+    "Units corrected by this call."
+    corrected: Int!
+    "Units still priced from the wrong row after it: call again until this is 0."
+    remaining: Int!
   }
 
   input SetAiModelPriceInput {
@@ -8049,6 +8084,12 @@ export const typeDefs = `#graphql
     """
     costMicroCents: String
     """
+    The run's cost after cost corrections, in micro-cents as a string: its recorded cost plus, for each of its units that was
+    corrected, the newest corrected cost minus the original. Null when the run's cost is unknown or none of its units was
+    corrected (hrn:node:hadronmemory.com:specs:cor:dmo:170:06). costMicroCents stays the original.
+    """
+    correctedCostMicroCents: String
+    """
     A failed run's cause in plain words (#2439): what happened, who can fix it
     and where. Null when the run has no failure. Static text derived from the
     failure and the run's budgets; it names no memory, id or tool, so it
@@ -12412,9 +12453,11 @@ export const typeDefs = `#graphql
       replyToSeq: Int
       """
       Only false suppresses automatic read-cursor advancement. Session
-      attribution, read usage and the eligible owned-session heartbeat remain.
-      Omitted, null and true preserve normal contiguous-page acknowledgement;
-      callers opting out acknowledge explicitly after successful delivery.
+      attribution and the eligible owned-session heartbeat remain; a delivered
+      message records no node read event (hrn:node:hadronmemory.com:specs:cor:dmo:080:02,
+      #1443). Omitted, null and true preserve normal contiguous-page
+      acknowledgement; callers opting out acknowledge explicitly after
+      successful delivery.
       """
       advanceReadState: Boolean = true
       sinceSeq: Int
@@ -12494,8 +12537,10 @@ export const typeDefs = `#graphql
       """
       expectedIncarnation: Int
       """
-      #2181 — as on teamChatMessages: only false suppresses automatic read-cursor advancement (session attribution, the
-      check stamp and the heartbeat remain), so a pinned page can be acknowledged explicitly after it is delivered.
+      #2181 — as on teamChatMessages: only false suppresses automatic read-cursor advancement (the
+      check stamp and the heartbeat remain; a delivered message records no node read event —
+      hrn:node:hadronmemory.com:specs:cor:dmo:080:02, #1443), so a pinned page can be acknowledged
+      explicitly after it is delivered.
       """
       advanceReadState: Boolean = true
     ): TeamChatMessagesPage!
@@ -14595,6 +14640,10 @@ export const typeDefs = `#graphql
     setQuotaLimit(input: SetQuotaLimitInput!): QuotaCounter!
     "Append an effective-dated provider rate row (spec 046). PLATFORM ADMIN - org admins must never set the prices they are billed at. The row takes effect at least 65 seconds after it is written (the 60-second lead plus a 5-second margin) and is never changed or deleted (hrn:node:hadronmemory.com:specs:cor:dmo:170:06)."
     setAiModelPrice(input: SetAiModelPriceInput!): AiModelPrice!
+    """
+    Correct, in bounded batches, the units priced from a wrong price row (hrn:node:hadronmemory.com:specs:cor:dmo:170:06). Platform admin only: this is a pricing act, not a payment, so the billing role is not admitted. Each unit gets a correction record (its own costMicroCents is never changed) and, where it was charged, one ledger adjustment of the difference on the account that paid, naming the correction; a charged unit whose account was deleted gets the correction and no adjustment. Units recorded before price rows were recorded on units cannot be corrected. The reason is kept for good and must hold no personal data. Call again until remaining is 0.
+    """
+    correctUsageCosts(input: CorrectUsageCostsInput!): CorrectUsageCostsResult!
     "Mint credits for an organization or a person (give exactly one of orgRef and userRef) - a positive grant ledger row (spec 046). PLATFORM ADMIN or the BILLING platform role only (self-grant risk; #5012); processor top-ups land here."
     grantCredits(input: GrantCreditsInput!): CreditLedgerEntry!
     "Set an owner's limits (hadron-server issue 5009). PLATFORM ADMIN ONLY. Returns the owner's limits after the change."
@@ -15070,8 +15119,12 @@ export const typeDefs = `#graphql
     the existing org ADMIN/OWNER gate, or as the actual owner of a user-owned
     App. App participants read and write it;
     the installed Agent's owning org gains no access. Existing memories cannot
-    be attached through this operation. Name determines the slug as createMemory
-    does. Refusals: FORBIDDEN, AGENT_NOT_INSTALLED,
+    be attached through this operation. Name determines the slug (a name that
+    yields no slug uses "untitled"). A slug another memory holds, live or
+    deleted, is aliased to a free URN: a name-derived slug never takes over a
+    deleted holder, which stays restorable (the #5203 gate's choice), and a
+    create that loses a concurrent race for its URN takes the next alias rather
+    than failing. Refusals: FORBIDDEN, AGENT_NOT_INSTALLED,
     BAD_USER_INPUT (empty name). Installation and tenant ownership/membership are checked in the
     inserting transaction, fenced against transfer, uninstall and revocation.
     See hrn:node:hadronmemory.com:specs:cor:acl:010:01.
@@ -15103,7 +15156,11 @@ export const typeDefs = `#graphql
     member acting as themselves creates one: a run principal, worker session,
     App key or impersonation is refused.
     The install is rechecked as live and licensed in the deciding transaction.
-    Live name collisions of an app or knowledge memory are aliased to a free URN.
+    A name collision of an app or knowledge memory, with a live or a deleted
+    memory, is aliased to a free URN: a name-derived slug never takes over a
+    deleted holder, which stays restorable (the #5203 gate's choice), and a
+    create that loses a concurrent race for its URN takes the next alias rather
+    than failing. Personal and private memories follow the rule below instead.
 
     A personal or private memory is always the caller's own (owner and tenant;
     its URN roots on their handle). The server derives its slug and display name
@@ -15567,7 +15624,9 @@ export const typeDefs = `#graphql
     or URN (cor:api:140); the App must belong to the org. Both tokens are
     validated live by the tool and stored encrypted THERE — core keeps
     identity only, and no field ever returns a token. Requires org
-    ADMIN/OWNER.
+    ADMIN/OWNER, judged before the tool call and AGAIN at the write (#5610):
+    an authority that ended during the call gets the same refusal, and the
+    registration is torn down.
     """
     createSlackConnection(orgRef: ID!, appRef: ID!, botToken: String!, appToken: String!): SlackConnection!
     "Soft-delete a Slack connection (org ADMIN/OWNER); tears down the tool side best-effort."
@@ -15580,7 +15639,9 @@ export const typeDefs = `#graphql
     only, and no field ever returns the token. Requires ADMIN/OWNER of the
     App's organization; every caller who may not, and an App that does not
     exist or has no organization, get the same refusal. One active connection
-    per App.
+    per App. The role is judged before the tool call and AGAIN at the write
+    (#5610): an authority that ended during the call gets the same refusal,
+    and the registration is torn down.
     """
     createTelegramConnection(appRef: ID!, botToken: String!): TelegramConnection!
     "Soft-delete a Telegram connection (org ADMIN/OWNER); tears down the tool side best-effort."
