@@ -12,7 +12,7 @@ export function isAppKeyPrincipal(ctx: Context): boolean {
  * classification test in resolvers.usageEventsIdentity3688.test.ts fails until a new field is placed.
  */
 export const USAGE_VOLUME_FIELDS = [
-  'id', 'type', 'nodeLoc', 'memoryId', 'model', 'tokensIn', 'tokensOut', 'provider', 'keyOwnerType', 'costMicroCents', 'createdAt',
+  'id', 'type', 'nodeLoc', 'memoryId', 'model', 'tokensIn', 'tokensOut', 'provider', 'keyOwnerType', 'costMicroCents', 'correctedCostMicroCents', 'createdAt',
 ] as const;
 
 /** Identity and content: null on another principal's row (appId kept only when it is the calling App's own). */

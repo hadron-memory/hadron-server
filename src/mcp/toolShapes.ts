@@ -66,14 +66,14 @@ export const SHAPE_HADRON_RECORD_CONTENT_VALIDATION = {
 
 export const SHAPE_HADRON_CREATE_APP_MEMORY = {
   app: z.string().describe('App ID or URN.'),
-  name: z.string().min(1).describe('Memory name; determines its slug.'),
+  name: z.string().min(1).describe('Memory name; determines its slug. A name that yields no slug uses "untitled". A slug another memory holds, live or deleted, is aliased to a free one; a deleted holder is never taken over.'),
   shortDescription: z.string().optional(),
   description: z.string().optional(),
   tags: z.array(z.string()).optional(),
 };
 
 export const SHAPE_HADRON_CREATE_MEMORY = {
-  name: z.string().min(1).describe('Memory name; its slug becomes the URN tail (e.g. "My Notes" -> my-notes).'),
+  name: z.string().min(1).describe('Memory name; its slug becomes the URN tail (e.g. "My Notes" -> my-notes). A name that yields no slug uses "untitled". When another memory holds that slug, live or deleted, the next free one is taken (my-notes-2, my-notes-3); a deleted holder is never taken over.'),
   memoryClass: z
     .enum(['knowledge', 'group', 'personal', 'private'])
     .optional()
