@@ -1,6 +1,7 @@
 /**
  * #5618 — the create doors' WRITE-FAILURE arms tear the fresh registration down through the GUARANTEED path
- * (cor:int:030:03 clauses 1-2), not the bare fire-and-forget delete main keeps:
+ * (cor:int:030:03 clauses 1-2): record an intent the sweep retries, never a bare fire-and-forget delete that leaves
+ * nothing behind:
  *
  *   - a failed core-row write (the P2002 duplicate race, or any other fault) records ONE `chat_tool_teardown_intents`
  *     row — so a lost or unconfirmed delete is retried by the sweep — and attempts the delete at once; the refusal
@@ -145,7 +146,7 @@ describe('createTelegramConnection: a failed core write tears the registration d
     expect(await db.chatToolTeardownIntent.count()).toBe(1);
   });
 
-  it('the sweep RETRIES the unconfirmed intent the failed write left behind (the acceptance: today zero rows, zero retries)', async () => {
+  it('the sweep RETRIES the unconfirmed intent the failed write left behind (the acceptance: a failed create must not leave zero intents and zero retries)', async () => {
     vi.mocked(createTelegramToolConnection).mockImplementationOnce(async () => {
       await db.telegramConnection.create({
         data: { organizationId: org.id, appId: app2.id, toolConnectionId: 'tool-winner-tg2', botId: '99', botUsername: 'WinnerBot', displayName: 'W' },
@@ -287,7 +288,7 @@ describe('createSlackConnection: a failed core write tears the registration down
     expect(await db.slackConnection.count({ where: { deletedAt: null } })).toBe(1); // the winner keeps its workspace
   });
 
-  it('the sweep RETRIES the unconfirmed intent the failed write left behind (the acceptance: today zero rows, zero retries)', async () => {
+  it('the sweep RETRIES the unconfirmed intent the failed write left behind (the acceptance: a failed create must not leave zero intents and zero retries)', async () => {
     vi.mocked(createSlackToolConnection).mockImplementationOnce(async () => {
       await db.slackConnection.create({
         data: { organizationId: org.id, defaultAppId: app.id, toolConnectionId: 'tool-winner-sl2', teamId: 'T0001', teamName: 'Acme', botUserId: 'U0', botId: 'B0' },

@@ -168,8 +168,12 @@ export async function recordRefusedCreateTeardown(
  * {@link recordRefusedCreateTeardown} (atomically with the liveness judgment — a registration whose tool id a live
  * core row holds records nothing, so the race's winner or a #4829 idempotent re-issue keeps its registration), then
  * {@link dispatchChatToolTeardown} attempts the delete at once, and the sweep retries a lost or unconfirmed one. A
- * `toolConnectionId` of null (an invalid-identity answer that named no usable id — the tool-side listing gap the spec
- * states) records and attempts nothing: the client has logged it loudly. A failure to RECORD never masks the caller's
+ * `toolConnectionId` of null records and attempts nothing — there is no id for an intent to name — and null covers
+ * two shapes that are not the same: an invalid-identity answer that named no usable id (the tool-side listing gap the
+ * spec states) is the one shape that can orphan a tool-side registration, and there the client logs it loudly; every
+ * OTHER error (an HTTP failure, a timeout) reaches these arms too, this path logs nothing for it and the caller's
+ * own refusal surfaces the original error — a registration a lost response may have left behind has no id any intent
+ * could name. A failure to RECORD never masks the caller's
  * original error, but it is no longer silent ({@link reportUnrecordedRefusedCreate}): without the alarm, the
  * registration would sit at the tool holding tokens with no intent, no row and no sweep — an orphan nobody could see
  * (#5616 review). The two no-intent outcomes that follow a CLEAN insert are distinguished by
@@ -184,7 +188,7 @@ export async function teardownRefusedCreate(
   registration: { kind: ChatToolKind; provider: string; toolConnectionId: string | null },
 ): Promise<void> {
   const { kind, provider, toolConnectionId } = registration;
-  if (toolConnectionId === null) return; // nothing the intent could name; the client logged the no-id case loudly
+  if (toolConnectionId === null) return; // nothing the intent could name: a no-id invalid-identity answer (client-logged) or an earlier error (the caller's refusal surfaces it)
   const torn = await recordRefusedCreateTeardown(db, { kind, provider, toolConnectionId }).catch((error: unknown) => {
     reportUnrecordedRefusedCreate({ kind, provider, toolConnectionId }, error);
     return null;
