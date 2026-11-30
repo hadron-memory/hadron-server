@@ -17609,6 +17609,8 @@ export const typeDefs = `#graphql
     relative URN, a malformed ref, another entity's URN) is refused as
     URN_NOT_QUALIFIED; cancelAppRun answers the same kind of ref with
     BAD_USER_INPUT, its own door's existing shape code.
+    A user-owned App has no anonymous sessions: a call there with no
+    externalUserId is refused BAD_USER_INPUT and writes nothing.
     """
     startAgentSession(
       agentRef: ID!

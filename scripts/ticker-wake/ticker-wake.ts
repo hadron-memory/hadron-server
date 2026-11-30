@@ -900,7 +900,7 @@ export async function pass(cfg: Config, run: Runner, opts: Opts = {}, log: Log =
       const undeliverable = w.reasons.filter((r: any) => r.kind === 'TASK'
         && !(r.task && DELIVERED_EVENTS.has(r.task.event) && typeof r.task.id === 'string' && TASK_ID.test(r.task.id)
           && (r.task.event !== 'ALARM' || (typeof r.task.eventId === 'string' && TASK_ID.test(r.task.eventId)))));
-      if (undeliverable.length) other.push(...new Set(undeliverable.map((r: any) => (DELIVERED_EVENTS.has(r.task?.event) ? 'TASK' : `TASK ${safeEvent(r.task?.event)}`))));
+      if (undeliverable.length) other.push(...new Set<string>(undeliverable.map((r: any): string => (DELIVERED_EVENTS.has(r.task?.event) ? 'TASK' : `TASK ${safeEvent(r.task?.event)}`))));
       if (other.length) { log(`${ts} ${name}: left alone (also carries ${other.join(',')}; the proof would record them delivered unseen)`); return; }
       const entry = receivers.entry(id, name);
       if (!entry) { log(`${ts} ${name}: held (${receivers.why(id)} on this host)`); return; }
