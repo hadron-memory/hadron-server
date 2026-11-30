@@ -1,0 +1,355 @@
+/**
+ * #5618 — the create doors' WRITE-FAILURE arms tear the fresh registration down through the GUARANTEED path
+ * (cor:int:030:03 clauses 1-2), not the bare fire-and-forget delete main keeps:
+ *
+ *   - a failed core-row write (the P2002 duplicate race, or any other fault) records ONE `chat_tool_teardown_intents`
+ *     row — so a lost or unconfirmed delete is retried by the sweep — and attempts the delete at once; the refusal
+ *     texts and codes are unchanged;
+ *   - the old separate liveness lookup is GONE: it failed open (a lookup fault silently skipped the teardown
+ *     entirely), and the record's own `WHERE NOT EXISTS` liveness judgment is atomic with the insert. A registration
+ *     whose tool id a LIVE core row holds (the race's winner, or a #4829 idempotent re-issue) records nothing and is
+ *     never deleted;
+ *   - a fault RECORDING the intent alarms (chat_tool_teardown.refused_create_unrecorded) and never masks the original
+ *     error;
+ *   - the happy path and the #4847 delete doors are unchanged.
+ *
+ * The invalid-identity arms (real clients) are pinned in resolvers.chatToolInvalidIdentity5618.test.ts; the
+ * refused-AUTHORITY arms (#5610/#5616) in resolvers.chatToolRejudge5610.test.ts.
+ */
+import { chatToolTeardownIdle, chatToolTeardownSweepTick } from '../../../lib/chatToolTeardown.js';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
+import * as Sentry from '@sentry/node';
+import { db } from '../../../integrations/db/client.js';
+import { cleanDb } from '../../../test/helpers.js';
+import { generateId } from '../../../lib/id.js';
+import { createTelegramToolConnection, deleteTelegramToolConnection } from '../../../lib/telegramClient.js';
+import { createSlackToolConnection, deleteSlackToolConnection, type SlackToolConnectionIdentity } from '../../../lib/slackClient.js';
+import { resolvers, type Context } from './resolvers.js';
+
+vi.mock('@sentry/node', async (original) => ({ ...(await original<typeof import('@sentry/node')>()), captureMessage: vi.fn() }));
+vi.mock('../../../lib/telegramClient.js', () => ({
+  createTelegramToolConnection: vi.fn(),
+  deleteTelegramToolConnection: vi.fn().mockResolvedValue(undefined),
+  runTelegramOperation: vi.fn().mockResolvedValue({ ok: true }),
+}));
+vi.mock('../../../lib/slackClient.js', () => ({
+  createSlackToolConnection: vi.fn(),
+  deleteSlackToolConnection: vi.fn().mockResolvedValue(undefined),
+  runSlackOperation: vi.fn().mockResolvedValue({ ok: true }),
+}));
+
+const alarm = vi.mocked(Sentry.captureMessage);
+
+let org: { id: string };
+let app: { id: string };
+let app2: { id: string };
+let admin: { id: string };
+
+const telegramIdentity = (overrides: Record<string, unknown> = {}) => ({
+  id: 'tool-mid-tg',
+  provider: 'telegram',
+  botId: '99',
+  botUsername: 'IrisBot',
+  displayName: 'Iris',
+  status: 'ACTIVE',
+  ...overrides,
+});
+
+function slackIdentity(overrides: Partial<SlackToolConnectionIdentity> = {}): SlackToolConnectionIdentity {
+  return {
+    id: 'tool-mid-sl',
+    provider: 'slack',
+    teamId: 'T0001',
+    teamName: 'Acme',
+    botUserId: 'U0BOT',
+    botId: 'B0BOT',
+    status: 'ACTIVE',
+    ...overrides,
+  };
+}
+
+const ctxFor = (userId: string): Context => ({ db, roles: ['READER'], userId }) as Context;
+
+async function createUser(name: string, orgId: string, role: 'ADMIN' | 'READER') {
+  const user = await db.user.create({ data: { id: generateId(), email: `${name}@cf.test`, name } });
+  await db.orgMember.create({ data: { id: generateId(), organizationId: orgId, userId: user.id, role } });
+  return user;
+}
+
+/** The refusal's message + wire code, for byte-identity comparisons. */
+async function refusalOf(action: () => Promise<unknown>): Promise<string> {
+  return action().then(
+    () => 'RESOLVED',
+    (e: Error & { extensions?: Record<string, unknown> }) => `${e.message}|${String(e.extensions?.code)}`,
+  );
+}
+
+beforeEach(async () => {
+  await cleanDb(db);
+  alarm.mockReset();
+  vi.mocked(createTelegramToolConnection).mockReset();
+  vi.mocked(createTelegramToolConnection).mockResolvedValue(telegramIdentity());
+  vi.mocked(deleteTelegramToolConnection).mockClear();
+  vi.mocked(deleteTelegramToolConnection).mockResolvedValue(false); // the tool does not confirm: the intent stays PENDING
+  vi.mocked(createSlackToolConnection).mockReset();
+  vi.mocked(createSlackToolConnection).mockResolvedValue(slackIdentity());
+  vi.mocked(deleteSlackToolConnection).mockClear();
+  vi.mocked(deleteSlackToolConnection).mockResolvedValue(false);
+  org = await db.organization.create({ data: { id: generateId(), name: 'cf-org', urn: 'cf-org' } });
+  app = await db.app.create({ data: { id: generateId(), organizationId: org.id, name: 'cf-app', urn: 'cf-org::cf-app' } });
+  // A second App of the same org: where a race's WINNER row lives (so the loser's write meets a unique, not the winner).
+  app2 = await db.app.create({ data: { id: generateId(), organizationId: org.id, name: 'cf-app2', urn: 'cf-org::cf-app2' } });
+  admin = await createUser('admin', org.id, 'ADMIN');
+});
+
+const createTelegram = (ctx?: Context, appRef = app.id) =>
+  resolvers.Mutation.createTelegramConnection({}, { appRef, botToken: '123456:SECRET' }, ctx ?? ctxFor(admin.id));
+
+const createSlack = (ctx?: Context) =>
+  resolvers.Mutation.createSlackConnection({}, { orgRef: org.id, appRef: app.id, botToken: 'xoxb-s', appToken: 'xapp-s' }, ctx ?? ctxFor(admin.id));
+
+const telegramIntentFor = (toolConnectionId: string) =>
+  db.chatToolTeardownIntent.findUnique({ where: { kind_toolConnectionId: { kind: 'telegram', toolConnectionId } } });
+const slackIntentFor = (toolConnectionId: string) =>
+  db.chatToolTeardownIntent.findUnique({ where: { kind_toolConnectionId: { kind: 'slack', toolConnectionId } } });
+
+describe('createTelegramConnection: a failed core write tears the registration down through the guaranteed path (#5618)', () => {
+  it('the duplicate race (the winner takes the bot during the tool call): the refusal is unchanged, ONE intent is recorded for the loser’s registration and the delete is attempted at once', async () => {
+    vi.mocked(createTelegramToolConnection).mockImplementationOnce(async () => {
+      // The winner lands during the tool call: same bot (bot_id), another App — the loser's write meets
+      // telegram_connections_bot_active_uniq. The winner's tool id differs: the loser's registration is unheld.
+      await db.telegramConnection.create({
+        data: { organizationId: org.id, appId: app2.id, toolConnectionId: 'tool-winner-tg', botId: '99', botUsername: 'WinnerBot', displayName: 'W' },
+      });
+      return telegramIdentity();
+    });
+    const refusal = await refusalOf(() => createTelegram());
+    expect(refusal).toBe('This bot is already connected.|BAD_USER_INPUT'); // the P2002 refusal is unchanged
+    expect(await db.telegramConnection.count({ where: { deletedAt: null } })).toBe(1); // only the winner
+    await chatToolTeardownIdle(); // the at-once attempt is claimed in the database before the tool is asked
+    expect(deleteTelegramToolConnection).toHaveBeenCalledTimes(1);
+    expect(deleteTelegramToolConnection).toHaveBeenCalledWith('telegram', 'tool-mid-tg');
+    // One intent for the loser's registration, no core row to name it (connection_id NULL), left PENDING by the unconfirmed attempt.
+    const intent = await telegramIntentFor('tool-mid-tg');
+    expect(intent).toMatchObject({ state: 'PENDING', attempts: 1, connectionId: null, kind: 'telegram', provider: 'telegram' });
+    expect(await db.chatToolTeardownIntent.count()).toBe(1);
+  });
+
+  it('the sweep RETRIES the unconfirmed intent the failed write left behind (the acceptance: today zero rows, zero retries)', async () => {
+    vi.mocked(createTelegramToolConnection).mockImplementationOnce(async () => {
+      await db.telegramConnection.create({
+        data: { organizationId: org.id, appId: app2.id, toolConnectionId: 'tool-winner-tg2', botId: '99', botUsername: 'WinnerBot', displayName: 'W' },
+      });
+      return telegramIdentity({ id: 'tool-mid-tg2' });
+    });
+    await expect(createTelegram()).rejects.toThrow('This bot is already connected.');
+    await chatToolTeardownIdle();
+    expect(deleteTelegramToolConnection).toHaveBeenCalledTimes(1); // the unconfirmed at-once attempt
+    expect((await telegramIntentFor('tool-mid-tg2'))!).toMatchObject({ state: 'PENDING', attempts: 1 });
+    // The sweep's next pass (clock past the first 5-minute wait): the tool now answers success — the intent CONFIRMS.
+    vi.mocked(deleteTelegramToolConnection).mockResolvedValue(true);
+    const tick = await chatToolTeardownSweepTick(db, new Date(Date.now() + 6 * 60_000));
+    expect(tick.confirmed).toBe(1);
+    expect(deleteTelegramToolConnection).toHaveBeenCalledTimes(2);
+    expect((await telegramIntentFor('tool-mid-tg2'))!).toMatchObject({ state: 'CONFIRMED' });
+  });
+
+  it('a non-P2002 write fault propagates AS ITSELF (never a friendly refusal, never masked by the teardown) and still records the intent', async () => {
+    vi.mocked(deleteTelegramToolConnection).mockResolvedValue(true); // the at-once attempt confirms
+    const createSpy = vi.spyOn(db.telegramConnection, 'create').mockRejectedValueOnce(new Error('connection write fault'));
+    try {
+      await expect(createTelegram()).rejects.toThrow('connection write fault');
+      expect(await db.telegramConnection.count()).toBe(0);
+      await chatToolTeardownIdle();
+      expect(deleteTelegramToolConnection).toHaveBeenCalledWith('telegram', 'tool-mid-tg');
+      expect((await telegramIntentFor('tool-mid-tg'))!).toMatchObject({ state: 'CONFIRMED', connectionId: null });
+    } finally {
+      createSpy.mockRestore();
+    }
+  });
+
+  it('a failed write whose registration a LIVE core row already holds records NOTHING and deletes NOTHING (the winner keeps its bot)', async () => {
+    vi.mocked(createTelegramToolConnection).mockImplementationOnce(async () => {
+      // #4829 idempotency: the tool hands the SAME tool id back; the winner's row (another App, same bot) lands during
+      // the call. The loser's write meets the bot unique — and the liveness judgment must protect the winner.
+      await db.telegramConnection.create({
+        data: { organizationId: org.id, appId: app2.id, toolConnectionId: 'tool-same-tg', botId: '98', botUsername: 'SameBot', displayName: 'W' },
+      });
+      return telegramIdentity({ id: 'tool-same-tg', botId: '98', botUsername: 'SameBot' });
+    });
+    const refusal = await refusalOf(() => createTelegram());
+    expect(refusal).toBe('This bot is already connected.|BAD_USER_INPUT');
+    await chatToolTeardownIdle();
+    expect(deleteTelegramToolConnection).not.toHaveBeenCalled();
+    expect(await db.chatToolTeardownIntent.count()).toBe(0);
+    expect(await db.telegramConnection.count({ where: { deletedAt: null } })).toBe(1); // the winner's row, untouched
+  });
+
+  it('a fault in the liveness LOOKUP no longer skips the teardown: the intent is still recorded and the delete still attempted', async () => {
+    const countSpy = vi.spyOn(db.telegramConnection, 'count').mockRejectedValue(new Error('liveness lookup fault'));
+    const createSpy = vi.spyOn(db.telegramConnection, 'create').mockRejectedValueOnce(new Error('connection write fault'));
+    try {
+      // Main: the lookup's failure arm read as "held" and skipped the teardown entirely (zero intents, zero deletes).
+      await expect(createTelegram()).rejects.toThrow('connection write fault');
+      await chatToolTeardownIdle();
+      expect(deleteTelegramToolConnection).toHaveBeenCalledWith('telegram', 'tool-mid-tg');
+      expect((await telegramIntentFor('tool-mid-tg'))!).toMatchObject({ state: 'PENDING', connectionId: null });
+    } finally {
+      countSpy.mockRestore();
+      createSpy.mockRestore();
+    }
+  });
+
+  it('a fault RECORDING the intent alarms and never masks the refusal (the orphan is visible, not silent)', async () => {
+    vi.mocked(createTelegramToolConnection).mockImplementationOnce(async () => {
+      await db.telegramConnection.create({
+        data: { organizationId: org.id, appId: app2.id, toolConnectionId: 'tool-winner-tg3', botId: '99', botUsername: 'WinnerBot', displayName: 'W' },
+      });
+      return telegramIdentity({ id: 'tool-orphan-tg' });
+    });
+    vi.spyOn(db, '$queryRaw').mockRejectedValue(new Error('intent insert fault')); // the record's insert fails
+    const errorLog = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const refusal = await refusalOf(() => createTelegram());
+      expect(refusal).toBe('This bot is already connected.|BAD_USER_INPUT'); // the caller gets the original refusal
+      expect(await db.chatToolTeardownIntent.count()).toBe(0); // nothing recorded: this is the orphan
+      await chatToolTeardownIdle();
+      expect(deleteTelegramToolConnection).not.toHaveBeenCalled(); // no intent, so no at-once attempt
+      // The alarm: ids only, one Sentry event, and the console line names the registration an operator must clean.
+      expect(alarm).toHaveBeenCalledTimes(1);
+      const [message, hint] = alarm.mock.calls[0]! as [string, { tags?: Record<string, string> }];
+      expect(message).toContain('not recorded');
+      expect(hint?.tags?.kind).toBe('telegram');
+      expect(errorLog).toHaveBeenCalledWith(expect.stringContaining('tool-orphan-tg'), expect.any(Error));
+    } finally {
+      errorLog.mockRestore();
+      vi.mocked(db.$queryRaw).mockRestore();
+    }
+  });
+
+  it('the happy path is unchanged: a clean write leaves no intent and calls the tool’s delete never', async () => {
+    const row = await createTelegram();
+    expect(row).toMatchObject({ toolConnectionId: 'tool-mid-tg' });
+    await chatToolTeardownIdle();
+    expect(deleteTelegramToolConnection).not.toHaveBeenCalled();
+    expect(await db.chatToolTeardownIntent.count()).toBe(0);
+    expect(await db.telegramConnection.count()).toBe(1);
+  });
+});
+
+describe('createSlackConnection: a failed core write tears the registration down through the guaranteed path (#5618)', () => {
+  it('the duplicate race (the winner takes the workspace during the tool call): the pre-check refusal is unchanged, ONE intent is recorded for the loser’s registration and the delete is attempted at once', async () => {
+    vi.mocked(createSlackToolConnection).mockImplementationOnce(async () => {
+      // The winner lands during the tool call: same org + workspace — the pre-check inside the try refuses the create,
+      // and the catch must still tear the loser's fresh registration down (the winner's tool id differs).
+      await db.slackConnection.create({
+        data: { organizationId: org.id, defaultAppId: app.id, toolConnectionId: 'tool-winner-sl', teamId: 'T0001', teamName: 'Acme', botUserId: 'U0', botId: 'B0' },
+      });
+      return slackIdentity({ id: 'tool-mid-sl', teamId: 'T0001' });
+    });
+    const refusal = await refusalOf(() => createSlack());
+    expect(refusal).toMatch(/^This workspace is already connected \(.+\)\.\|BAD_USER_INPUT$/); // the pre-check's own text, unchanged
+    expect(await db.slackConnection.count({ where: { deletedAt: null } })).toBe(1); // only the winner
+    await chatToolTeardownIdle();
+    expect(deleteSlackToolConnection).toHaveBeenCalledTimes(1);
+    expect(deleteSlackToolConnection).toHaveBeenCalledWith('slack', 'tool-mid-sl');
+    const intent = await slackIntentFor('tool-mid-sl');
+    expect(intent).toMatchObject({ state: 'PENDING', attempts: 1, connectionId: null, kind: 'slack', provider: 'slack' });
+    expect(await db.chatToolTeardownIntent.count()).toBe(1);
+  });
+
+  it('a REAL P2002 at the write (the winner of another org holds the same tool id): the refusal is unchanged and the winner is protected', async () => {
+    const org2 = await db.organization.create({ data: { id: generateId(), name: 'cf-org2', urn: 'cf-org2' } });
+    const app2sl = await db.app.create({ data: { id: generateId(), organizationId: org2.id, name: 'cf-org2-app', urn: 'cf-org2::app' } });
+    vi.mocked(createSlackToolConnection).mockImplementationOnce(async () => {
+      // #4829 idempotency handed one tool id to two callers: the other org's row lands during the tool call, holds the
+      // SAME tool id, and its (org, team) pair differs — the pre-check misses it, the write meets the toolConnectionId unique.
+      await db.slackConnection.create({
+        data: { organizationId: org2.id, defaultAppId: app2sl.id, toolConnectionId: 'tool-same-sl', teamId: 'T0002', teamName: 'Other', botUserId: 'U2', botId: 'B2' },
+      });
+      return slackIdentity({ id: 'tool-same-sl' });
+    });
+    const refusal = await refusalOf(() => createSlack());
+    expect(refusal).toBe('This workspace is already connected.|BAD_USER_INPUT');
+    await chatToolTeardownIdle();
+    expect(deleteSlackToolConnection).not.toHaveBeenCalled(); // never the winner's registration
+    expect(await db.chatToolTeardownIntent.count()).toBe(0);
+    expect(await db.slackConnection.count({ where: { deletedAt: null } })).toBe(1); // the winner keeps its workspace
+  });
+
+  it('the sweep RETRIES the unconfirmed intent the failed write left behind (the acceptance: today zero rows, zero retries)', async () => {
+    vi.mocked(createSlackToolConnection).mockImplementationOnce(async () => {
+      await db.slackConnection.create({
+        data: { organizationId: org.id, defaultAppId: app.id, toolConnectionId: 'tool-winner-sl2', teamId: 'T0001', teamName: 'Acme', botUserId: 'U0', botId: 'B0' },
+      });
+      return slackIdentity({ id: 'tool-mid-sl2' });
+    });
+    await expect(createSlack()).rejects.toThrow(/This workspace is already connected/);
+    await chatToolTeardownIdle();
+    expect(deleteSlackToolConnection).toHaveBeenCalledTimes(1); // the unconfirmed at-once attempt
+    expect((await slackIntentFor('tool-mid-sl2'))!).toMatchObject({ state: 'PENDING', attempts: 1 });
+    vi.mocked(deleteSlackToolConnection).mockResolvedValue(true);
+    const tick = await chatToolTeardownSweepTick(db, new Date(Date.now() + 6 * 60_000));
+    expect(tick.confirmed).toBe(1);
+    expect(deleteSlackToolConnection).toHaveBeenCalledTimes(2);
+    expect((await slackIntentFor('tool-mid-sl2'))!).toMatchObject({ state: 'CONFIRMED' });
+  });
+
+  it('a non-P2002 write fault propagates AS ITSELF and still records the intent', async () => {
+    vi.mocked(deleteSlackToolConnection).mockResolvedValue(true);
+    const createSpy = vi.spyOn(db.slackConnection, 'create').mockRejectedValueOnce(new Error('slack write fault'));
+    try {
+      await expect(createSlack()).rejects.toThrow('slack write fault');
+      expect(await db.slackConnection.count()).toBe(0);
+      await chatToolTeardownIdle();
+      expect(deleteSlackToolConnection).toHaveBeenCalledWith('slack', 'tool-mid-sl');
+      expect((await slackIntentFor('tool-mid-sl'))!).toMatchObject({ state: 'CONFIRMED', connectionId: null });
+    } finally {
+      createSpy.mockRestore();
+    }
+  });
+
+  it('a fault in the liveness LOOKUP no longer skips the teardown: the intent is still recorded and the delete still attempted', async () => {
+    const countSpy = vi.spyOn(db.slackConnection, 'count').mockRejectedValue(new Error('liveness lookup fault'));
+    const createSpy = vi.spyOn(db.slackConnection, 'create').mockRejectedValueOnce(new Error('slack write fault'));
+    try {
+      await expect(createSlack()).rejects.toThrow('slack write fault');
+      await chatToolTeardownIdle();
+      expect(deleteSlackToolConnection).toHaveBeenCalledWith('slack', 'tool-mid-sl');
+      expect((await slackIntentFor('tool-mid-sl'))!).toMatchObject({ state: 'PENDING', connectionId: null });
+    } finally {
+      countSpy.mockRestore();
+      createSpy.mockRestore();
+    }
+  });
+
+  it('a fault RECORDING the intent alarms and never masks the refusal (the orphan is visible, not silent)', async () => {
+    const createSpy = vi.spyOn(db.slackConnection, 'create').mockRejectedValueOnce(new Error('slack write fault'));
+    vi.spyOn(db, '$queryRaw').mockRejectedValue(new Error('intent insert fault'));
+    const errorLog = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      await expect(createSlack()).rejects.toThrow('slack write fault'); // the original fault, not the record's
+      expect(await db.chatToolTeardownIntent.count()).toBe(0); // the orphan
+      await chatToolTeardownIdle();
+      expect(deleteSlackToolConnection).not.toHaveBeenCalled();
+      expect(alarm).toHaveBeenCalledTimes(1);
+      const [message, hint] = alarm.mock.calls[0]! as [string, { tags?: Record<string, string> }];
+      expect(message).toContain('not recorded');
+      expect(hint?.tags?.kind).toBe('slack');
+      expect(errorLog).toHaveBeenCalledWith(expect.stringContaining('tool-mid-sl'), expect.any(Error));
+    } finally {
+      createSpy.mockRestore();
+      errorLog.mockRestore();
+      vi.mocked(db.$queryRaw).mockRestore();
+    }
+  });
+
+  it('the happy path is unchanged: a clean write leaves no intent and calls the tool’s delete never', async () => {
+    const row = await createSlack();
+    expect(row).toMatchObject({ toolConnectionId: 'tool-mid-sl' });
+    await chatToolTeardownIdle();
+    expect(deleteSlackToolConnection).not.toHaveBeenCalled();
+    expect(await db.chatToolTeardownIntent.count()).toBe(0);
+    expect(await db.slackConnection.count()).toBe(1);
+  });
+});
