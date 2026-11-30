@@ -7681,7 +7681,7 @@ export const typeDefs = `#graphql
   }
 
   """
-  Outgoing edge on a node, used in NodeInput.edges
+  Outgoing edge on a node, used in CreateNodeInput.edges and UpdateNodeInput.edges
   """
   input NodeEdgeInput {
     """
@@ -15213,10 +15213,11 @@ export const typeDefs = `#graphql
     """
     #5185 — remove the link of a memory to an App; the memory is never changed. The person who attached it removes their own
     link (even after losing read); the memory's owner and the person who manages the App remove every link of that memory in
-    that App. No link to remove is success. The memory is judged first. A caller who cannot read it gets MEMORY_NOT_FOUND
-    (the same answer as an unknown memory) whatever the App, so the App side tells them nothing. A caller who can read it gets FORBIDDEN when they have no authority over the link, and the
-    same FORBIDDEN for an unknown or deleted App. The links of a soft-deleted memory cannot be detached; they sit inert
-    until it is restored. Person only, as 'attachMemoryToApp'.
+    that App. No link to remove is success. The memory is judged first. A caller with authority over a link in a live App
+    needs no read. A caller with no authority gets FORBIDDEN if they can read the memory, and MEMORY_NOT_FOUND (the same
+    answer as an unknown memory) if they cannot. An unknown or deleted App is answered by read alone, for every caller:
+    FORBIDDEN or that MEMORY_NOT_FOUND, so the App side tells a caller who cannot read the memory nothing. The links of a
+    soft-deleted memory cannot be detached; they sit inert until it is restored. Person only, as 'attachMemoryToApp'.
     """
     detachMemoryFromApp(memoryRef: ID!, appRef: ID!): Boolean!
 
@@ -15734,8 +15735,9 @@ export const typeDefs = `#graphql
     On a PROTECTED App secret a change is only staged: it answers the error
     SECRET_PROTECTED_NEEDS_PASSKEY with extensions requestId and ceremonyUrl instead
     of a Secret, and nothing changes until the requester completes the passkey
-    ceremony (hrn:node:hadronmemory.com:specs:cor:sec:070:02). The expiry and the two
-    caps are as for createSecret. One exception: protected: true on a secret
+    ceremony (hrn:node:hadronmemory.com:specs:cor:sec:070:02). The expiry and the four
+    open-staged-request caps are as for createSecret; its 500-secret limit judges only
+    a create. One exception: protected: true on a secret
     that is already protected, with no value and with metadata omitted or
     identical to the stored metadata, asks for no change and answers the
     Secret unchanged, staging nothing, to a person who passes the staging
@@ -15961,9 +15963,12 @@ export const typeDefs = `#graphql
     # ── Chat API ──────────────────────────────────────────────────────
     """
     Start an AGENT CHAT (creates chat nodes, loads conversation, returns
-    compiled prompt). When called by a signed-in user, a private agent chat is
-    created in that user's personal memory for the agent in the identified App
-    (provisioned lazily if needed).
+    compiled prompt). #5027 (hrn:node:hadronmemory.com:specs:cor:acl:030:01):
+    where the chat is saved is decided by memoryRef when given; else by an
+    explicit scope; else by the Agent's defaultChatHome; else it is private. When a
+    signed-in user's private start is decided by scope: private, or by neither
+    argument on an Agent with no default, the chat is kept in that user's memory
+    for the agent in the identified App (provisioned lazily if needed).
 
     #5394 (hrn:node:hadronmemory.com:specs:cor:cht:010:02): the App that supplies
     the chatbot and keeps the chat is the one the call identifies: an App
@@ -15991,7 +15996,7 @@ export const typeDefs = `#graphql
     evaluated refuses with ENTRY_CONDITION_FAILED (extensions reason, messageId
     and detail), and nothing is created. A named start never checks a condition.
     """
-    # 017: scope defaults to private (FR-003). #5394: a shared request
+    # #5394: a shared request
     # runs under the identified App, an App credential's included, which
     # installs this Agent with a live licence (FR-006), and is started by a
     # person: a signed-in user who is an AppMember of that App, or the user a
