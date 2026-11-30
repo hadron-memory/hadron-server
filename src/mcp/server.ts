@@ -8365,7 +8365,7 @@ export function createMcpServerInstance(
 
   server.tool(
     'hadron_find_objects',
-    'Query a collection in a memory. Returns { objects, total } — objects of `type` as flat records, plus the full match count for paging with limit/offset. `match` is an equality shorthand ({ field: value }) with each field\'s cast inferred from the memory schema; `where` is the full #719 structured predicate (ANDed with match; same grammar as hadron_find_nodes\' where); `sort` is a single-field shorthand ({ field: "asc" | "desc" }).',
+    'Query a collection in a memory. Returns { objects, total } — objects of `type` as flat records, plus the full match count for paging with limit/offset. A `where` on `data` over an ENCRYPTED memory cannot be answered (its data is ciphertext): the result is empty and adds `degraded: "encrypted_data_left_out"` and `encryptedLeftOut: [the memory URN]` instead of a silent empty; `match`, `sort` and a `where` on properties are unaffected. `match` is an equality shorthand ({ field: value }) with each field\'s cast inferred from the memory schema; `where` is the full #719 structured predicate (ANDed with match; same grammar as hadron_find_nodes\' where); `sort` is a single-field shorthand ({ field: "asc" | "desc" }).',
     SHAPE_HADRON_FIND_OBJECTS,
     async ({ memoryUrn, type, match, where, sort, limit, offset }) => {
       try {
@@ -8374,8 +8374,12 @@ export function createMcpServerInstance(
           { memoryRef: memoryUrn, type, match: match ?? undefined, where: (where ?? undefined) as NodeWhere | undefined, sort: sort ?? undefined, limit, offset },
           objectCtx(),
         );
-        // Return { objects, total } so agents can page deterministically with limit/offset.
-        return textResult(JSON.stringify({ objects: result.objects, total: result.total }, null, 2));
+        // Return { objects, total } so agents can page deterministically with limit/offset; #5650: plus the encrypted-data notice when there is one.
+        return textResult(JSON.stringify({
+          objects: result.objects,
+          total: result.total,
+          ...(result.encryptedLeftOut?.length ? { degraded: result.degraded ?? null, encryptedLeftOut: result.encryptedLeftOut } : {}),
+        }, null, 2));
       } catch (e) {
         return toolErrorResult(e, () => `Error: ${e instanceof Error ? e.message : 'query failed'}`, 'hadron_find_objects:resolver');
       }

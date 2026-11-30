@@ -159,7 +159,7 @@ export const objectQueries = {
       offset?: number | null;
     },
     ctx: Context,
-  ): Promise<{ objects: StoredObject[]; total: number | null }> => {
+  ): Promise<{ objects: StoredObject[]; total: number | null; degraded?: string | null; encryptedLeftOut?: string[] | null }> => {
     const t = requireType(type);
     const schema = await readMemorySchema(ctx, memoryRef);
     let combinedWhere: NodeWhere | undefined;
@@ -197,9 +197,13 @@ export const objectQueries = {
       },
       ctx,
     );
+    const notice = result as { degraded?: string | null; encryptedLeftOut?: string[] | null }; // findNodes' resolver return type does not declare them
     return {
       objects: result.hits.map((h: { node: { id: string; objectType: string | null; properties: unknown } }) => projectNodeToObject(h.node)),
       total: result.total ?? null,
+      // #5650 (cor:sec:040:05): findObjects is a projection onto node search, so it carries node search's notice for a `data` where over an
+      // encrypted memory instead of dropping it. Only present when the notice is, so every other answer keeps its shape.
+      ...(notice.encryptedLeftOut?.length ? { degraded: notice.degraded ?? null, encryptedLeftOut: notice.encryptedLeftOut } : {}),
     };
   },
 };
