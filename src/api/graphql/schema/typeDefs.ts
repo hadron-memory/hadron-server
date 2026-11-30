@@ -7274,9 +7274,11 @@ export const typeDefs = `#graphql
     hasApiKey: Boolean!
     """
     #4865 — report only. Whether the domain of the from address is verified at Resend, read
-    live through the hadrontool-resend capability tool each time this field is selected: never
-    cached, so it is current as of this read, and it costs one tool call per sender. Core never
-    calls Resend itself (hrn:node:hadronmemory.com:specs:cor:int:030:01).
+    through the hadrontool-resend capability tool. #4886 bounds the cost: reads of one sender at
+    the same time share one tool call, and an answer (a null too) is kept for 60 seconds, so it
+    is current as of at most 60 seconds ago; the caller's own access is checked on every read,
+    before any kept answer is served. Core never calls Resend itself
+    (hrn:node:hadronmemory.com:specs:cor:int:030:01).
     true: Resend reports the domain verified.
     false: Resend reports it not verified, including when Resend has no record of the domain.
     null: the state could not be read. The caller is not a member of the sender's organization
