@@ -39,7 +39,7 @@ beforeEach(async () => {
   await db.appAgent.create({ data: { appId: app.id, agentId: child.id } });
   await db.appMember.create({ data: { appId: app.id, userId: reader, role: 'member' } });
   await db.node.create({ data: { memoryId: base.mem, loc: 'tasks:inherited', name: 'Inh', content: 'x', data: { tools: ['web_search'] }, properties: { k: 1 } } as never });
-  await db.node.create({ data: { memoryId: child.mem, loc: 'tasks:own', name: 'Own', content: 'y', data: { tools: ['web_search'] }, properties: { k: 1 } } as never });
+  await db.node.create({ data: { memoryId: child.mem, loc: 'tasks:own', name: 'Own', content: 'zebracontent', data: { tools: ['web_search'] }, properties: { k: 1 } } as never });
   await db.memory.update({ where: { id: base.mem }, data: { isEncrypted: true } });
 });
 
@@ -48,6 +48,15 @@ describe('#5198 an encrypted base reached by inheritance', () => {
     const r = await Q.findNodes({}, { filter: { memoryRefs: [child.mem], where: dataWhere } }, ctx());
     expect(locsOf(r)).toEqual(['tasks:own']);
     expect((r.degraded ?? '').split(',')).toContain('encrypted_data_left_out');
+    expect(r.encryptedLeftOut).toEqual([base.memUrn]);
+  });
+
+  it('expand does not pull the base memory\'s rows in as neighbours', async () => {
+    const own = await db.node.findFirstOrThrow({ where: { memoryId: child.mem, loc: 'tasks:own' } });
+    const inh = await db.node.findFirstOrThrow({ where: { memoryId: base.mem, loc: 'tasks:inherited' } });
+    await db.edge.create({ data: { memoryId: child.mem, sourceId: own.id, targetId: inh.id, loc: 'tasks:own/e-inh', name: 'e' } as never });
+    const r = await Q.findNodes({}, { query: 'zebracontent', filter: { memoryRefs: [child.mem], where: dataWhere }, expand: 1 }, ctx());
+    expect(locsOf(r)).toEqual(['tasks:own']);
     expect(r.encryptedLeftOut).toEqual([base.memUrn]);
   });
 
