@@ -6,7 +6,8 @@
  *
  * One statement, tagged-template parameters, no string-built SQL. The GraphQL enum value never reaches SQL as text: it
  * selects a fragment from {@link GROUP_KEY}. Shaped for the slices that extend it: the owner predicate and the charge
- * are each one named fragment (A13 adds a billable-user owner; A15 adds `cost-correction` adjustments to the charge).
+ * are each one named fragment (A13 adds a billable-user owner; A15 (#5024) adds the `cost-correction` adjustments to the
+ * charge and the correction as a figure beside the cost).
  *
  * `usage_events.created_at` is `timestamp without time zone` holding a UTC instant, so the bounds are bound as
  * naive-UTC literals cast `::timestamp` and the column stays bare (the `(organization_id, created_at)` index is used),
@@ -60,6 +61,26 @@ const chargeJoin = (scope: AiSpendScope): Prisma.Sql =>
     ON c.source_type = 'usage-event' AND c.source_id = ue.id AND c.kind = 'debit'
    AND c.deleted_at IS NULL AND c.organization_id = ue.organization_id`;
 
+/**
+ * #5024 (A15, cor:dmo:170:06): the newest cost correction of a unit, if it has one (`nc.*`). The correction is a figure beside
+ * the unit's own cost, which stays the original: a unit with no correction joins a row of nulls.
+ */
+const correctionJoin = Prisma.sql`LEFT JOIN LATERAL (
+    SELECT k.id, k.corrected_cost_micro_cents FROM usage_cost_corrections k WHERE k.usage_event_id = ue.id ORDER BY k.seq DESC LIMIT 1
+  ) nc ON true`;
+
+/**
+ * #5024 (A15): what the unit's cost corrections returned (positive) or took (negative) on the ledger, `adj.adj`: the sum of the
+ * `cost-correction` adjustments whose source is one of the unit's corrections. A unit's charge is its debit's magnitude less
+ * this, which is what the account actually paid for it now (ruling 8: the unit's period, whatever date the ledger gave the entry).
+ */
+const adjustmentJoin = Prisma.sql`LEFT JOIN LATERAL (
+    SELECT coalesce(sum(a.amount_micro_cents), 0) AS adj
+    FROM usage_cost_corrections k
+    JOIN credit_ledger_entries a ON a.source_type = 'cost-correction' AND a.source_id = k.id AND a.kind = 'adjustment' AND a.deleted_at IS NULL
+    WHERE k.usage_event_id = ue.id
+  ) adj ON true`;
+
 export type AiSpendInput = AiSpendScope & { from: Date; to: Date; groupBy: AiSpendGroup };
 
 export type AiSpendRowData = {
@@ -70,8 +91,10 @@ export type AiSpendRowData = {
   /** Sum over the PRICED units only; `unpricedEvents` counts the rest (cor:dmo:170:04). */
   costMicroCents: string;
   unpricedEvents: number;
-  /** The sum of the magnitudes of the units' debits: a separate figure from cost. */
+  /** The sum of the magnitudes of the units' debits, less what their cost corrections returned: a separate figure from cost. */
   chargedMicroCents: string;
+  /** #5024: over the units with a cost correction, the newest corrected cost minus the original cost. Zero when none. */
+  correctionMicroCents: string;
 };
 
 export type AiSpendResult = { rows: AiSpendRowData[]; totalGroups: number; truncated: boolean };
@@ -84,6 +107,7 @@ type RawRow = {
   cost: string;
   unpriced: bigint;
   charged: string;
+  correction: string;
   total_groups: bigint;
 };
 
@@ -103,10 +127,14 @@ export async function aiSpendSummary(db: Db, input: AiSpendInput): Promise<AiSpe
              coalesce(sum(ue.cost_micro_cents), 0) AS cost,
              count(*) FILTER (WHERE ue.cost_micro_cents IS NULL) AS unpriced,
              -- debitCredits stores a debit negative; the magnitude is summed per row, so a mis-signed row still counts as a
-             -- charge instead of netting against another. This query does not police a debit's sign.
-             coalesce(sum(abs(c.amount_micro_cents)), 0) AS charged
+             -- charge instead of netting against another. This query does not police a debit's sign. A15: less what the unit's
+             -- cost corrections returned (adj is positive when credit was returned), so charged is what was actually paid.
+             coalesce(sum(abs(c.amount_micro_cents) - adj.adj), 0) AS charged,
+             coalesce(sum(nc.corrected_cost_micro_cents - ue.cost_micro_cents) FILTER (WHERE nc.id IS NOT NULL), 0) AS correction
       FROM usage_events ue
       ${chargeJoin(input)}
+      ${correctionJoin}
+      ${adjustmentJoin}
       WHERE ${ownerPredicate(input)}
         AND ue.deleted_at IS NULL
         AND ue.created_at >= ${toNaiveUtc(input.from)}::timestamp
@@ -115,7 +143,7 @@ export async function aiSpendSummary(db: Db, input: AiSpendInput): Promise<AiSpe
       GROUP BY 1
     )
     SELECT key, events, tokens_in::text AS tokens_in, tokens_out::text AS tokens_out, cost::text AS cost, unpriced,
-           charged::text AS charged, count(*) OVER () AS total_groups
+           charged::text AS charged, correction::text AS correction, count(*) OVER () AS total_groups
     FROM g
     ORDER BY g.charged DESC, g.cost DESC, g.events DESC, g.key ASC
     LIMIT ${AI_SPEND_MAX_ROWS}`;
@@ -129,6 +157,7 @@ export async function aiSpendSummary(db: Db, input: AiSpendInput): Promise<AiSpe
       costMicroCents: r.cost,
       unpricedEvents: Number(r.unpriced),
       chargedMicroCents: r.charged,
+      correctionMicroCents: r.correction,
     })),
     totalGroups,
     truncated: totalGroups > AI_SPEND_MAX_ROWS,
