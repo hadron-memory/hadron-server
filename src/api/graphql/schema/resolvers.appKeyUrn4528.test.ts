@@ -171,6 +171,24 @@ describe('#4528 resolveUrn appkey arm', () => {
     expect(res.data).toMatchObject({ resolveUrn: { kind: 'appkey', id: key.id } });
   });
 
+  it("a run that also carries an App key id, a refused binding or an impersonation is refused like any other caller (BLIND delta P2)", async () => {
+    const runOf = (extra: Partial<Context>) => as('admin', { appId: app.id, clientId: `run:${generateId()}`, roles: [], ...extra } as Partial<Context>);
+    const miss = JSON.stringify(await resolve(keyUrn(app.urn, generateId()), as('admin')));
+    const extras: Array<[string, Partial<Context>]> = [
+      ['App key id', { appKeyId: generateId() }],
+      ['refused binding', { sessionBindingRefused: true }],
+      ['impersonation', { impersonation: { sessionId: generateId(), actorUserId: users.outsider, orgId, expiresAt: new Date(Date.now() + 60000) } } as Partial<Context>],
+      ['session id', { sessionId: generateId() } as Partial<Context>],
+    ];
+    for (const [name, extra] of extras) {
+      const keys = await gql('query($a: ID!) { app(ref: $a) { keys { id } } }', runOf(extra), { a: app.id });
+      expect(keys.errors?.[0]?.extensions?.code, name).toBe('FORBIDDEN');
+      expect(JSON.stringify(await resolve(keyUrn(app.urn, key.id), runOf(extra))), name).toBe(miss);
+    }
+    const worker = await runAsActor({ workerId: generateId(), agentId: generateId() }, () => resolve(keyUrn(app.urn, key.id), runOf({})));
+    expect(JSON.stringify(worker)).toBe(miss);
+  });
+
   it('a revoked key names nothing: the arm resolves only the live keys the key list shows', async () => {
     const miss = JSON.stringify(await resolve(keyUrn(app.urn, generateId()), as('admin')));
     await db.appKey.update({ where: { id: key.id }, data: { revokedAt: new Date() } });
