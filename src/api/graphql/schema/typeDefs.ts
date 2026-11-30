@@ -17638,6 +17638,13 @@ export const typeDefs = `#graphql
     PROMOTE_ANONYMOUS_MEMORY, progressCommitted false and the same extensions
     as encryptMemory, and nothing is committed.
 
+    The linked memory gets a new URN and the one it had stays an alias. An
+    encrypted promotion roots it under the user's handle; where the stored
+    handle cannot be a URN root, or the name is held by another principal, the
+    organization root is kept and the promotion still succeeds. A plaintext
+    promotion keeps the organization root
+    (hrn:node:hadronmemory.com:specs:cor:urn:010:01).
+
     Accepts the entity's ID or URN.
     """
     linkMemoryToUser(memoryRef: ID!, externalUserId: String!): Memory!
