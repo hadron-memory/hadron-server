@@ -7,7 +7,8 @@
  * The rule pinned here, in the shared assembler: a nested value resolves by its dotted name, a whole object or array
  * renders as compact JSON, a number or boolean as its text, and a null or absent value renders empty.
  *
- * The MCP pins call the tool handlers below the tool's input schema.
+ * The MCP render pins call the tool handlers; the input schema that admits those values over the transport is pinned
+ * on its own, below.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../integrations/db/client.js';
@@ -123,6 +124,19 @@ describe.each(doors)('#5700 %s: structured args in a prompt', (_name, door) => {
   });
 });
 
+describe.each(['hadron_run_action', 'hadron_run_task'] as const)('#5700 %s: the input schema', (tool) => {
+  const schema = () => createTestableMcpServer(auth()).toolParamSchema(tool, 'args');
+
+  it('admits any JSON value as an argument, unchanged', () => {
+    const args = { a: { b: 'x' }, l: ['p', 1, null], n: 3, t: true, nil: null, s: 'str' };
+    expect(schema().parse(args)).toEqual(args);
+  });
+
+  it.each([['a string', 'x'], ['an array', ['x']], ['a number', 3]])('still refuses %s in place of the args object', (_what, value) => {
+    expect(() => schema().parse(value)).toThrow();
+  });
+});
+
 describe('#5700 parity: every render door returns the same bytes for the same node and args', () => {
   it('the four doors agree', async () => {
     await task('tasks:parity', '{{a.b}}|{{a}}|{{{a}}}|{{{l}}}|{{s}}|{{n}}|[{{nil}}]|[{{a.zz}}]|{{#a}}{{b}}{{/a}}');
@@ -138,6 +152,15 @@ describe('#5700 runTask: what is recorded and executed', () => {
     await task('tasks:rec', '{{a.b}}');
     await viaRunTask('tasks:rec', { a: { b: 'x' }, n: 3, nil: null });
     await drainNodeUsage(db);
+    await vi.waitFor(async () => {
+      const event = await db.usageEvent.findFirstOrThrow({ where: { type: 'action-run' } });
+      expect(event.actionArgs).toEqual({ a: '[object Object]', n: '3', nil: '' });
+    });
+  });
+
+  it.each(['hadron_run_action', 'hadron_run_task'] as const)('A7: %s stores string values too', async (tool) => {
+    await task('tasks:rec', '{{a.b}}');
+    await viaMcp(tool)('tasks:rec', { a: { b: 'x' }, n: 3, nil: null });
     await vi.waitFor(async () => {
       const event = await db.usageEvent.findFirstOrThrow({ where: { type: 'action-run' } });
       expect(event.actionArgs).toEqual({ a: '[object Object]', n: '3', nil: '' });
