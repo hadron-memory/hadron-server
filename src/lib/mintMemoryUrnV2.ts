@@ -41,6 +41,7 @@
 import type { PrismaClient } from '../generated/prisma/index.js';
 import { mintLocalSlug } from './mintLocalSlug.js';
 import { isReservedSlug } from './derivedSlug.js';
+import { aliasedAmong } from './derivedSlugProbes.js';
 
 export interface MintMemoryUrnV2Args {
   /**
@@ -69,7 +70,7 @@ export interface MintMemoryUrnV2Args {
  * checks `urn` before the `legacyUrn` fallback).
  */
 export async function mintMemoryUrnV2(
-  db: Pick<PrismaClient, 'memory'>,
+  db: Pick<PrismaClient, 'memory' | 'agent' | 'app' | 'urnAlias'>,
   args: MintMemoryUrnV2Args,
 ): Promise<string> {
   const minted = await mintLocalSlug({
@@ -82,7 +83,10 @@ export async function mintMemoryUrnV2(
       isReservedSlug(composedUrn.slice(args.root.length + 1)) ||
       (await db.memory.count({
         where: { OR: [{ urn: composedUrn }, { legacyUrn: composedUrn }] },
-      })) > 0,
+      })) > 0 ||
+      // #5609 (hrn:node:hadronmemory.com:specs:cor:urn:030:01 rule 2, D-2026-11-30-R9): an address a MEMORY alias still
+      // forwards is taken too, so a minted URN never takes over a renamed memory's old link.
+      (await aliasedAmong(db, 'MEMORY', [composedUrn])).length > 0,
   });
   return minted.urn; // bare `<root>:<slug>`, single colon.
 }

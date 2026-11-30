@@ -5,14 +5,23 @@
 import { describe, it, expect, vi } from 'vitest';
 import { mintMemoryUrnV2 } from './mintMemoryUrnV2.js';
 
-/** A fake db whose memory.count returns >0 for any urn in `taken`. */
-function fakeDb(taken: Set<string>) {
+/**
+ * A fake db whose memory.count returns >0 for any urn in `taken`. #5609: `aliased` maps an alias URN to the memory id it
+ * forwards; `present` is the memory ids whose rows exist (an alias to any other id forwards nowhere).
+ */
+function fakeDb(taken: Set<string>, aliased: Map<string, string> = new Map(), present: Set<string> = new Set()) {
   return {
     memory: {
       count: vi.fn(async ({ where }: { where: { OR: Array<{ urn?: string; legacyUrn?: string }> } }) => {
         const urns = where.OR.map((c) => c.urn ?? c.legacyUrn);
         return urns.some((u) => u && taken.has(u)) ? 1 : 0;
       }),
+      findMany: vi.fn(async ({ where }: { where: { id: { in: string[] } } }) =>
+        where.id.in.filter((id) => present.has(id)).map((id) => ({ id }))),
+    },
+    urnAlias: {
+      findMany: vi.fn(async ({ where }: { where: { entityType: string; urn: { in: string[] } } }) =>
+        where.entityType !== 'MEMORY' ? [] : where.urn.in.filter((u) => aliased.has(u)).map((u) => ({ urn: u, entityId: aliased.get(u)! }))),
     },
   } as never;
 }
@@ -64,7 +73,10 @@ describe('mintMemoryUrnV2', () => {
           const legacyHit = where.OR.some((c) => c.legacyUrn === 'acme.com:recipes');
           return legacyHit ? 1 : 0;
         }),
+        findMany: vi.fn(async () => []),
       },
+      // #5609: the mint also asks the alias map; none here.
+      urnAlias: { findMany: vi.fn(async () => []) },
     } as never;
     const urn = await mintMemoryUrnV2(db, {
       root: 'acme.com',
@@ -72,5 +84,16 @@ describe('mintMemoryUrnV2', () => {
       authorRoot: 'coder',
     });
     expect(urn).toBe('acme.com:recipes-coder');
+  });
+
+  it('#5609: an address a MEMORY alias still forwards is taken; an alias to a missing row is not', async () => {
+    const forwarded = await mintMemoryUrnV2(fakeDb(new Set(), new Map([['acme.com:recipes', 'm1']]), new Set(['m1'])), {
+      root: 'acme.com', desiredSlug: 'recipes', authorRoot: 'coder',
+    });
+    expect(forwarded).not.toBe('acme.com:recipes');
+    const dangling = await mintMemoryUrnV2(fakeDb(new Set(), new Map([['acme.com:recipes', 'gone']]), new Set()), {
+      root: 'acme.com', desiredSlug: 'recipes', authorRoot: 'coder',
+    });
+    expect(dangling).toBe('acme.com:recipes');
   });
 });
