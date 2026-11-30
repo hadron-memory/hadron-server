@@ -277,6 +277,15 @@ it('#5666 limit caps the rows of each kind on a page, defaults to 25, and is ref
     await denied(tool.execute(c, { ...WINDOW, limit }), 'TEAM_SNAPSHOT_INVALID_ARGUMENT');
   }
 });
+it('#5666 the bound covers the whole result, envelope included, on pages filled to the edge', async () => {
+  await enable();
+  // Rows of about 400 bytes fill a page to within one row of the bound, so the envelope decides whether it holds.
+  await db.agentTask.createMany({ data: Array.from({ length: 300 }, (_, n) => ({ appId, title: `Edge ${n}`, description: 'e'.repeat(300), ownerUserId: manager, status: 'pending' })) });
+  const pages = await walk(snapshotTool(), toolCtx(await mintRun()), { limit: 100 });
+  expect(pages.length).toBeGreaterThan(2);
+  for (const page of pages) expect(Buffer.byteLength(JSON.stringify(page), 'utf8')).toBeLessThanOrEqual(48 * 1024);
+  expect(new Set(pages.flatMap(p => p.tasks.map((t: any) => t.id))).size).toBe(301);
+});
 it('#5666 a single row larger than the page bound arrives whole on its own page and the cursor moves past it', async () => {
   await enable();
   const huge = await db.agentTask.create({ data: { appId, title: 'Huge', description: 'h'.repeat(80 * 1024), ownerUserId: manager, status: 'pending' } });
