@@ -159,6 +159,18 @@ describe('#4528 resolveUrn appkey arm', () => {
     expect(page.errors?.[0]?.extensions?.code).toBe('FORBIDDEN');
   });
 
+  it("a manager's plain run gets the key list's answer on appKeysPage, App.keys and the arm (SEC10 delta P2-1)", async () => {
+    const run = as('admin', { appId: app.id, clientId: `run:${generateId()}`, roles: [] } as Partial<Context>);
+    const page = await gql(PAGE, run, { a: app.id });
+    expect(page.errors).toBeUndefined();
+    expect((page.data as any).appKeysPage.items).toEqual([{ id: key.id, urn: keyUrn(app.urn, key.id) }]);
+    const keys = await gql('query($a: ID!) { app(ref: $a) { keys { id urn } } }', run, { a: app.id });
+    expect(keys.errors).toBeUndefined();
+    expect((keys.data as any).app.keys).toEqual([{ id: key.id, urn: keyUrn(app.urn, key.id) }]);
+    const res = await resolve(keyUrn(app.urn, key.id), run);
+    expect(res.data).toMatchObject({ resolveUrn: { kind: 'appkey', id: key.id } });
+  });
+
   it('a revoked key names nothing: the arm resolves only the live keys the key list shows', async () => {
     const miss = JSON.stringify(await resolve(keyUrn(app.urn, generateId()), as('admin')));
     await db.appKey.update({ where: { id: key.id }, data: { revokedAt: new Date() } });
