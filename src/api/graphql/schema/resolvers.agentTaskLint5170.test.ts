@@ -167,6 +167,61 @@ describe('#5170 agentTaskLint', () => {
     expect(unreadable.replace(eng.id, 'X')).toBe((unknown as string).replace('01a0000000000000000000000000dead', 'X'));
   });
 
+  it('B: a link into a nonexistent memory is byte-identical to a link to a missing node (cor:api:140:03)', async () => {
+    const ghost = 'hrn:node:ghost-org.example:ghost-memory:some:loc';
+    const missing = urn('tasks:never-existed');
+    await task('tasks:a', { content: body(`See ${ghost}.`) });
+    const one = await lint();
+    await db.node.deleteMany({ where: { loc: 'tasks:a', memoryId: eng.mem } });
+    await task('tasks:a', { content: body(`See ${missing}.`) });
+    const two = await lint();
+    const norm = (r: Report, u: string) => JSON.stringify(r).split(u).join('<LINK>');
+    expect(norm(one, ghost)).toBe(norm(two, missing));
+    expect(one.findings.filter((f) => f.rule === 'dead-link')).toHaveLength(1);
+  });
+
+  it('C: link-not-runnable fires for a task that stopped being runnable, not for a spec-like non-task target', async () => {
+    await db.node.create({ data: { memoryId: eng.mem, loc: 'tasks:retired', name: 'retired', nodeType: 'task', content: 'x', isRunnable: false } });
+    await db.node.create({ data: { memoryId: eng.mem, loc: 'specs:cite', name: 'cite', nodeType: 'spec', content: 'x', isRunnable: false } });
+    await task('tasks:a', { content: body(`Uses ${urn('tasks:retired')} and ${urn('specs:cite')}.`) });
+    const f = (await lint()).findings.filter((x) => x.rule === 'link-not-runnable');
+    expect(f).toHaveLength(1);
+    expect(f[0].quote).toBe(urn('tasks:retired'));
+  });
+
+  it('D: an index edge to a non-runnable node is index-edge-not-runnable', async () => {
+    const plain = await db.node.create({ data: { memoryId: eng.mem, loc: 'tasks:plain', name: 'plain', nodeType: 'task', content: 'x', isRunnable: false } });
+    await link(plain.id, 'when plain');
+    const f = (await lint()).findings.filter((x) => x.rule === 'index-edge-not-runnable');
+    expect(f).toHaveLength(1);
+    expect(f[0].taskUrns).toEqual([urn('tasks:plain')]);
+  });
+
+  it('E: similar-trigger, abstract-stale and the structure rules fire, and a well-formed task is clean of them', async () => {
+    await task('tasks:a', { trigger: 'when a pull request is ready for review' });
+    await task('tasks:b', { trigger: 'when a pull request is ready for review today' });
+    await db.node.update({ where: { loc_memoryId: { loc: 'tasks:b', memoryId: eng.mem } }, data: { abstractOriginHash: 'deadbeef' } });
+    await db.node.create({ data: { memoryId: eng.mem, loc: 'misc:bare', name: 'bare', nodeType: 'note', abstract: 'no prefix here', content: 'no headings', isRunnable: true } });
+    const r = await lint();
+    const got = (rule: string) => r.findings.filter((x) => x.rule === rule);
+    expect(got('similar-trigger')).toHaveLength(1);
+    expect(got('abstract-stale').map((x) => x.taskUrns[0])).toContain(urn('tasks:b'));
+    const bare = urn('misc:bare');
+    for (const rule of ['structure-node-type', 'structure-loc', 'structure-abstract', 'structure-symptoms', 'structure-heading']) {
+      expect(got(rule).some((x) => x.taskUrns[0] === bare), rule).toBe(true);
+    }
+    expect(r.findings.some((x) => x.rule.startsWith('structure-') && x.taskUrns[0] === urn('tasks:a'))).toBe(false);
+  });
+
+  it('F: more tasks than the cap is a typed ROLE_TASK_LINT_TOO_LARGE refusal on GraphQL and MCP', async () => {
+    const { ROLE_TASK_LINT_MAX_TASKS } = await import('../../../lib/roleTaskLint.js');
+    await db.node.createMany({ data: Array.from({ length: ROLE_TASK_LINT_MAX_TASKS + 1 }, (_, i) => ({ memoryId: eng.mem, loc: `tasks:bulk${i}`, name: `b${i}`, nodeType: 'task', content: 'x', isRunnable: true })) });
+    const e = await Q.agentTaskLint({}, { ref: eng.id }, ctx(reader)).catch((x: any) => x);
+    expect(e.extensions).toMatchObject({ code: 'ROLE_TASK_LINT_TOO_LARGE', limit: ROLE_TASK_LINT_MAX_TASKS });
+    expect(e.extensions.count).toBeGreaterThan(ROLE_TASK_LINT_MAX_TASKS);
+    expect(await mcp('hadron_agent_task_lint', { agentRef: eng.id })).toContain('[ROLE_TASK_LINT_TOO_LARGE]');
+  }, 60_000);
+
   it('MCP hadron_agent_task_lint returns the same findings as GraphQL', async () => {
     await task('tasks:a', { trigger: 'dup' });
     await task('tasks:b', { trigger: 'dup' });

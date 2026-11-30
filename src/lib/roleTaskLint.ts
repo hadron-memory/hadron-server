@@ -1,3 +1,4 @@
+import { GraphQLError } from 'graphql';
 import { splitNodeUrn } from '@hadron-memory/urn-lib-js';
 import type { PrismaClient } from '../generated/prisma/index.js';
 import { memoryAccessFilter, type Context } from '../api/graphql/schema/resolvers.helpers.js';
@@ -80,7 +81,7 @@ export interface LintInput {
   notRunnable: Array<{ node: LintTaskRow; trigger: string | null }>;
 }
 
-const STOP = new Set(['the', 'and', 'for', 'with', 'that', 'this', 'when', 'from', 'your', 'you', 'are', 'task', 'use', 'then', 'into', 'its']);
+const STOP = new Set(['the', 'and', 'for', 'with', 'that', 'this', 'when', 'from', 'your', 'you', 'are', 'task', 'symptoms', 'use', 'then', 'into', 'its']);
 const tokens = (text: string): Set<string> =>
   new Set(text.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((t) => t.length >= 3 && !STOP.has(t)));
 export function overlap(a: Set<string>, b: Set<string>): number {
@@ -125,9 +126,11 @@ async function liveReadableTargets(ctx: Context, urns: string[]): Promise<Map<st
   const access = await memoryAccessFilter(ctx);
   const rows = await ctx.db.node.findMany({
     where: { AND: [access, { memory: { deletedAt: null } }, { deletedAt: null }, { id: { in: [...new Set(ids.values())] } }] },
-    select: { id: true, isRunnable: true },
+    select: { id: true, isRunnable: true, nodeType: true },
   });
-  const runnableById = new Map(rows.map((r) => [r.id, r.isRunnable]));
+  // A link to a live node that is not a task (a spec citation, a note) is fine; only a task-shaped target that
+  // stopped being runnable is worth a warning (issue check 3).
+  const runnableById = new Map(rows.map((r) => [r.id, r.isRunnable === true || r.nodeType !== 'task']));
   const out = new Map<string, boolean>();
   for (const [urn, id] of ids) if (runnableById.has(id)) out.set(urn, runnableById.get(id)!);
   return out;
@@ -140,9 +143,6 @@ async function memoryUrns(db: PrismaClient, memoryIds: string[]): Promise<Map<st
 
 export async function lintRoleTasks(ctx: Context, input: LintInput): Promise<RoleTaskLintReport> {
   const { entries } = input;
-  if (entries.length > ROLE_TASK_LINT_MAX_TASKS) {
-    throw new RoleTaskLintTooLargeError(entries.length);
-  }
   const all = [...entries, ...input.notRunnable];
   const memUrn = await memoryUrns(ctx.db, all.map((e) => e.node.memoryId));
   const urnOf = (n: LintTaskRow) => safeNodeUrnV2(memUrn.get(n.memoryId) ?? '', n.loc);
@@ -207,7 +207,7 @@ export async function lintRoleTasks(ctx: Context, input: LintInput): Promise<Rol
   for (const t of tasks) {
     const n = t.node;
     if (n.nodeType !== 'task') add({ severity: 'warning', rule: 'structure-node-type', taskUrns: [t.urn], quote: n.nodeType, message: 'A role task has nodeType task.' });
-    if (!/(^|:)tasks:[^:]+/.test(n.loc)) add({ severity: 'error', rule: 'structure-loc', taskUrns: [t.urn], quote: n.loc, message: 'A task lives directly under a tasks node (<role>-system:tasks:<slug>).' });
+    if (!/(^|:)tasks:[^:]+$/.test(n.loc)) add({ severity: 'error', rule: 'structure-loc', taskUrns: [t.urn], quote: n.loc, message: 'A task lives directly under a tasks node (<role>-system:tasks:<slug>).' });
     const abstract = (n.abstract ?? '').trim();
     if (!abstract) add({ severity: 'warning', rule: 'structure-abstract', taskUrns: [t.urn], quote: null, message: 'The abstract is missing; it is the only indexed text.' });
     else {
@@ -242,9 +242,24 @@ export async function lintRoleTasks(ctx: Context, input: LintInput): Promise<Rol
   return { taskCount: tasks.length, errorCount: findings.filter((f) => f.severity === 'error').length, findings };
 }
 
-export class RoleTaskLintTooLargeError extends Error {
-  constructor(public readonly count: number) {
-    super(`This Agent has ${count} tasks; the linter reads at most ${ROLE_TASK_LINT_MAX_TASKS} at once.`);
-    this.name = 'RoleTaskLintTooLargeError';
+/**
+ * The size refusal, judged on the COUNT of the gated set before any task is hydrated or decrypted: past the cap the
+ * answer is a typed refusal (code ROLE_TASK_LINT_TOO_LARGE, with limit and count), never a silently partial
+ * all-clear and never a server fault. Same shape as MOVE_TOO_LARGE.
+ */
+export function assertRoleTaskLintSize(count: number): void {
+  if (count > ROLE_TASK_LINT_MAX_TASKS) {
+    throw new GraphQLError(`This Agent has ${count} tasks; the linter reads at most ${ROLE_TASK_LINT_MAX_TASKS} at once.`, {
+      extensions: { code: 'ROLE_TASK_LINT_TOO_LARGE', limit: ROLE_TASK_LINT_MAX_TASKS, count },
+    });
   }
+}
+
+/** The node fields the linter reads, picked explicitly so a renamed or dropped column fails tsc, not silently. */
+type ServedNodeRow = LintTaskRow;
+export function toLintEntries(served: Array<{ node: ServedNodeRow; trigger: string | null }>): LintInput['entries'] {
+  return served.map(({ node: n, trigger }) => ({
+    trigger,
+    node: { id: n.id, memoryId: n.memoryId, loc: n.loc, name: n.name, nodeType: n.nodeType, abstract: n.abstract, abstractOriginHash: n.abstractOriginHash, content: n.content, properties: n.properties },
+  }));
 }

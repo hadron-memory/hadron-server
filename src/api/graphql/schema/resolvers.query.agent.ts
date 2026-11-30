@@ -15,7 +15,7 @@ import { creditGateActive } from '../../../lib/metering/switches.js';
 import { resolveAgentRef } from '../../../lib/entityRef/agentRef.js';
 import { resolveAppRef } from '../../../lib/entityRef/appRef.js';
 import { AgentNotFoundError } from '../../../lib/entityRef/errors.js';
-import { lintRoleTasks, type LintTaskRow } from '../../../lib/roleTaskLint.js';
+import { assertRoleTaskLintSize, lintRoleTasks, toLintEntries } from '../../../lib/roleTaskLint.js';
 import { assertAgentTaskSearch, listAgentProcesses, listAgentTasks, openAgentTaskLintSet, reverifyServed, type AgentTaskEntry, type ListedNode } from '../../../lib/agentDefinitionLists.js';
 import { readAgentRevisionList } from '../../../lib/agentRevisionSnapshot.js';
 import { decryptNodesBatch } from '../../../lib/nodeCrypto.js';
@@ -169,7 +169,10 @@ export const agentQueries = {
     agentTaskLint: async (_: unknown, { ref }: { ref: string }, ctx: Context) => {
       const { id } = await resolveAgentRef(ctx.db, ref);
       const set = await openAgentTaskLintSet(ctx.db, ctx, id, ref);
-      const serve = async (es: AgentTaskEntry[]) => (await listedEntries(ctx, id, es)) as unknown as Array<{ node: LintTaskRow; trigger: string | null }>;
+      // The size refusal is judged on the gated set's count BEFORE anything is hydrated or decrypted.
+      assertRoleTaskLintSize(set.entries.length + set.notRunnable.length);
+      type Served = Array<{ node: Prisma.NodeGetPayload<object>; trigger: string | null }>;
+      const serve = async (es: AgentTaskEntry[]) => toLintEntries((await listedEntries(ctx, id, es)) as unknown as Served);
       const entries = await serve(set.entries);
       const report = await lintRoleTasks(ctx, { entries, listed: set.listed, notRunnable: await serve(set.notRunnable) });
       return { ...report, findings: report.findings.map((f) => ({ ...f, severity: f.severity.toUpperCase() })) };

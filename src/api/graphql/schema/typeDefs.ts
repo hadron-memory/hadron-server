@@ -11772,7 +11772,8 @@ export const typeDefs = `#graphql
     read through the same gate, so a task or link target the caller cannot read is never named: a link into an
     unreadable memory answers byte-identically to a link to a missing node (hrn:node:hadronmemory.com:specs:cor:api:140:03).
     Deterministic and model-free; it reports and never fixes. hadron_agent_task_lint returns the same answer.
-    An unknown or unreadable Agent is AGENT_NOT_FOUND alike.
+    An unknown or unreadable Agent is AGENT_NOT_FOUND alike. An Agent with more than 1500 tasks is refused
+    ROLE_TASK_LINT_TOO_LARGE (extensions limit and count), judged on the count before any task is read.
     """
     agentTaskLint(ref: ID!): RoleTaskLintReport!
     """

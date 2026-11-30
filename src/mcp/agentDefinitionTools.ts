@@ -164,7 +164,7 @@ export function registerAgentDefinitionTools(server: McpServer, deps: { db: Pris
 
   server.tool(
     'hadron_agent_task_lint',
-    "Lint an Agent's role tasks as a set (#5170): the same tasks hadron_agent_tasks returns, read through the same gate. Reports, never fixes: same or similar triggers, near-duplicate tasks (abstract overlap), dead links in task bodies (a link into an unreadable memory looks exactly like a link to a missing node), orphans with no tasks-index edge, index edges to non-runnable nodes, enabled skill-export name collisions, stale abstracts and the template's structure. No model is called; two runs over one state give the same answer. Each finding has a severity (error, warning, info), a stable rule id, the task URN(s), the quoted text and one line saying what to do. Refusals: AGENT_NOT_FOUND (alike for unknown and unreadable). Returns the same answer as GraphQL agentTaskLint.",
+    "Lint an Agent's role tasks as a set (#5170): the same tasks hadron_agent_tasks returns, read through the same gate. Reports, never fixes: same or similar triggers, near-duplicate tasks (abstract overlap), dead links in task bodies (a link into an unreadable memory looks exactly like a link to a missing node), orphans with no tasks-index edge, index edges to non-runnable nodes, enabled skill-export name collisions, stale abstracts and the template's structure. No model is called; two runs over one state give the same answer. Each finding has a severity (error, warning, info), a stable rule id, the task URN(s), the quoted text and one line saying what to do. Refusals: AGENT_NOT_FOUND (alike for unknown and unreadable), ROLE_TASK_LINT_TOO_LARGE (more than 1500 tasks; judged before any task is read). Returns the same answer as GraphQL agentTaskLint.",
     SHAPE_HADRON_AGENT_TASK_LINT,
     async ({ agentRef: ref }) => {
       try {
@@ -176,7 +176,7 @@ export function registerAgentDefinitionTools(server: McpServer, deps: { db: Pris
         }
         return textResult(lines.join('\n'));
       } catch (e) {
-        return errorResult(e);
+        return refusalResult(e);
       }
     },
   );
