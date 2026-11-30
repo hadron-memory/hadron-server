@@ -1793,7 +1793,7 @@ export const nodeQueries = {
       // prompts stay out. Widened only from memories already gated above.
       const inheritance = await effectiveScope(ctx.db, scopeIds);
       // Whole memories only: recovery, `expand` neighbours (closed to a branch-only memory, Xan condition 5).
-      const wholeScopeIds = inheritance.memoryIds;
+      let wholeScopeIds = inheritance.memoryIds;
       scopeIds = [...wholeScopeIds, ...[...branchScope.keys()].filter((id) => !wholeScopeIds.includes(id))];
       // #5198: `data` is ciphertext at rest on an encrypted memory, so a predicate or sort on it can match nothing there. Leave such a
       // memory out and say so (`encryptedLeftOut`), never a silent empty. Only a memory already in the caller's read scope is named.
@@ -1806,6 +1806,7 @@ export const nodeQueries = {
           encryptedLeftOut = encrypted;
           const out = new Set(encrypted.map((m) => m.id));
           scopeIds = scopeIds.filter((id) => !out.has(id));
+          wholeScopeIds = wholeScopeIds.filter((id) => !out.has(id)); // recovery and `expand` neighbours must not reach a left-out memory either
           branchScope = new Map([...branchScope].filter(([id]) => !out.has(id))) as BranchScopes;
           if (scopeIds.length === 0) return { hits: [], passages: [], total: 0, reason: null, degraded: null };
         }

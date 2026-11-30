@@ -338,6 +338,15 @@ describe('#744 items 5 and 7 — findNodes where/sortProperty without a key', ()
       expect(plainText).not.toContain('encrypted_data_left_out');
     });
 
+    it('expand does not pull a node of the left-out memory in as a neighbour', async () => {
+      const enc = await db.node.create({ data: { id: generateId(), memoryId, loc: 'e.x', name: 'EX', data: {} } as never });
+      const pa = await db.node.findFirstOrThrow({ where: { memoryId: plainId, loc: 'p.a' } });
+      await db.edge.create({ data: { id: generateId(), memoryId: plainId, sourceId: pa.id, targetId: enc.id, loc: 'p.a/e-x', name: 'x' } as never });
+      const r = await findNodes(ownerCtx, { query: 'PA', filter: { memoryRefs: [plainId, memoryId], where: dataWhere }, expand: 1 });
+      expect(locsOf(r)).toEqual(['p.a']);
+      expect(codes(r)).toContain('encrypted_data_left_out');
+    });
+
     it('plaintext control: no notice', async () => {
       const r = await findNodes(adminCtx, { filter: { memoryRefs: [plainId], where: dataWhere } });
       expect(locsOf(r)).toEqual(['p.a']);

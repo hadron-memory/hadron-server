@@ -43,7 +43,7 @@ export function usesDataColumn(where: NodeWhere | null | undefined, sort: { fiel
   const walk = (n: NodeWhere | null | undefined): boolean => {
     if (n == null || typeof n !== 'object') return false;
     if (n.field === 'data') return true;
-    return !!(n.and?.some(walk) || n.or?.some(walk) || walk(n.not));
+    return (Array.isArray(n.and) && n.and.some(walk)) || (Array.isArray(n.or) && n.or.some(walk)) || walk(n.not);
   };
   return walk(where);
 }
