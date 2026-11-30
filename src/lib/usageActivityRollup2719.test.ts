@@ -280,7 +280,8 @@ describe('#2719 the triggers keep the cells equal to a recount on every write pa
     await insert([{ userId: alice.id, memoryId: memX, createdAt: at(-5) }, { userId: alice.id, memoryId: memX, createdAt: at(-6000) }]);
     await db.$executeRaw`DELETE FROM usage_events WHERE created_at > ${naive(at(-100))}::timestamp`;
     await expectConsistent('delete');
-    await db.$executeRaw`TRUNCATE usage_events`;
+    // #5024: usage_cost_corrections references usage_events, so Postgres refuses to truncate usage_events alone; the same statement names it.
+    await db.$executeRaw`TRUNCATE usage_events, usage_cost_corrections`;
     expect(await cellCount()).toBe(0);
   });
 

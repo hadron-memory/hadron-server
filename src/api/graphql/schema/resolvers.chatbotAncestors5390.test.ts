@@ -13,7 +13,7 @@ import { resolvers, type Context } from './resolvers.js';
 import { createTestableMcpServer } from '../../../mcp/server.js';
 import { retrofitAgentSkeletons } from '../../../lib/agentSkeleton.js';
 import { chatbotContainerLocs, missingChatbotContainers } from '../../../lib/chatbotAncestors.js';
-import { topLevelConversations } from '../../../lib/chatConversationOrder.js';
+import { pickUnnamedStartConversation, topLevelConversations } from '../../../lib/chatConversationOrder.js';
 import { reloadOwnerDefaultLimitsForTests } from '../../../lib/ownerLimits/defaults.js';
 
 vi.mock('../../../integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
@@ -29,6 +29,20 @@ const mcp = () => createTestableMcpServer({ userId, roles: ['READER'], clientId:
 const liveLocs = async (memoryId: string) =>
   (await db.node.findMany({ where: { memoryId, deletedAt: null }, select: { loc: true } })).map((n) => n.loc).sort();
 const nodeAt = (memoryId: string, loc: string) => db.node.findFirst({ where: { memoryId, loc } });
+
+/**
+ * #5435 item 1: resolve once some backend is blocked by `pid` (pg_blocking_pids, a lock wait on the held transaction);
+ * throw after `timeoutMs`, so a write that never reaches the conflict fails the pin instead of passing vacuously.
+ */
+async function waitUntilBlockedBy(pid: number, timeoutMs = 10_000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const [row] = await db.$queryRaw<{ n: number }[]>`SELECT count(*)::int AS n FROM pg_stat_activity WHERE ${pid}::int = ANY(pg_blocking_pids(pid))`;
+    if (row!.n > 0) return;
+    if (Date.now() > deadline) throw new Error(`#5435: no backend waited on the held insert (pid ${pid}) within ${timeoutMs} ms`);
+    await new Promise((r) => setTimeout(r, 25));
+  }
+}
 
 /** An Agent made without the resolver, so its system memory starts empty (no skeleton). */
 async function bareAgent(name: string, extendsAgentId?: string): Promise<{ id: string; memoryId: string; urn: string }> {
@@ -67,7 +81,7 @@ describe('#5390 which parents a loc needs', () => {
 });
 
 describe('#5390 GraphQL createNode (the portal\'s Conversation Editor and wizard path)', () => {
-  it('a conversation, a stage and a prompt leave no loc without its parent, and the parents are empty info nodes', async () => {
+  it('a conversation, a stage and a prompt leave no loc without its parent, and the parents are empty system nodes with no role (#5453)', async () => {
     const a = await bareAgent('ky');
     await create(a.memoryId, 'conversations:welcome', { data: { stageOrder: ['greet'] } });
     await create(a.memoryId, 'conversations:welcome:greet', { data: { promptRef: 'prompts:welcome:greet' } });
@@ -75,7 +89,7 @@ describe('#5390 GraphQL createNode (the portal\'s Conversation Editor and wizard
     expect(await liveLocs(a.memoryId)).toEqual(['conversations', 'conversations:welcome', 'conversations:welcome:greet', 'prompts', 'prompts:welcome', 'prompts:welcome:greet']);
     for (const loc of ['conversations', 'prompts', 'prompts:welcome']) {
       const n = await nodeAt(a.memoryId, loc);
-      expect([n!.nodeType, n!.content, n!.data]).toEqual(['info', null, null]);
+      expect([n!.nodeType, n!.role, n!.content, n!.data]).toEqual(['system', null, null, null]);
     }
     expect((await nodeAt(a.memoryId, 'conversations'))!.name).toBe('Conversations');
     expect((await nodeAt(a.memoryId, 'prompts'))!.name).toBe('Prompts');
@@ -172,28 +186,40 @@ describe('#5390 MCP writers', () => {
     // a prompt write (holding `prompts` as an ancestor key) decides that container is missing.
     let commit!: () => void;
     const gate = new Promise<void>((r) => { commit = r; });
-    let held!: () => void;
-    const holding = new Promise<void>((r) => { held = r; });
+    let held!: (pid: number) => void;
+    const holding = new Promise<number>((r) => { held = r; });
     const section = db.$transaction(async (tx) => {
       await tx.node.create({ data: { id: generateId(), memoryId: a.memoryId, loc: 'prompts', name: 'Prompts', nodeType: 'info' } });
-      held();
+      held((await tx.$queryRaw<{ pid: number }[]>`SELECT pg_backend_pid() AS pid`)[0]!.pid);
       await gate;
     }, { timeout: 20_000 });
-    await holding;
+    const holderPid = await holding;
     const write = create(a.memoryId, 'prompts:welcome:greet');
-    await new Promise((r) => setTimeout(r, 300));
+    // #5435 item 1: commit only once the write is WAITING on the held insert, so the pin can never pass without reaching
+    // the conflict; a write that never waits fails the pin at the bound instead of passing silently.
+    try {
+      await waitUntilBlockedBy(holderPid);
+    } catch (e) {
+      commit();
+      await section;
+      await write.catch(() => {});
+      throw e;
+    }
     commit();
     await section;
     await expect(write).resolves.toBeTruthy();
     expect(await liveLocs(a.memoryId)).toEqual(['prompts', 'prompts:welcome', 'prompts:welcome:greet']);
-  });
+  }, 20_000); // above waitUntilBlockedBy's 10 s bound, so a write that never waits fails on that named bound
 });
 
 describe('#5390 skeleton and retrofit', () => {
   it('a new Agent starts with `conversations` and `prompts`', async () => {
     const a = await resolvers.Mutation.createAgent({}, { orgRef: orgId, name: 'fresh', visibility: 'ORGANIZATION' }, { db, roles: ['ADMIN'], userId } as never) as unknown as { systemMemoryId: string };
     const n = await nodeAt(a.systemMemoryId, 'conversations');
-    expect([n!.name, n!.nodeType]).toEqual(['Conversations', 'info']);
+    // #5453 Ask 8: the skeleton writes the definition parents as `system`; `processes` and `tasks` are not in the ruled set.
+    expect([n!.name, n!.nodeType, n!.role]).toEqual(['Conversations', 'system', null]);
+    for (const loc of ['boot', 'boot:rules', 'prompts']) expect((await nodeAt(a.systemMemoryId, loc))!.nodeType, loc).toBe('system');
+    for (const loc of ['processes', 'tasks']) expect((await nodeAt(a.systemMemoryId, loc))!.nodeType, loc).toBe('info');
     expect((await nodeAt(a.systemMemoryId, 'prompts'))!.name).toBe('Prompts');
   });
 
@@ -220,6 +246,9 @@ describe('#5390 skeleton and retrofit', () => {
 describe('#5390 chat start reads the same conversations', () => {
   it('a depth-1 `conversations` or a `prompts` parent is never a conversation', () => {
     const nodes = [{ loc: 'conversations' }, { loc: 'prompts' }, { loc: 'prompts:welcome' }, { loc: 'conversations:welcome' }, { loc: 'conversations:welcome:greet' }];
-    expect(topLevelConversations(nodes.filter((n) => n.loc.startsWith('conversations:'))).map((n) => n.loc)).toEqual(['conversations:welcome']);
+    // #5435 item 2: the selection itself filters; the pin no longer pre-filters the nodes it hands in.
+    expect(topLevelConversations(nodes).map((n) => n.loc)).toEqual(['conversations:welcome']);
+    expect(pickUnnamedStartConversation(nodes)?.loc).toBe('conversations:welcome');
+    expect(pickUnnamedStartConversation(nodes.filter((n) => n.loc !== 'conversations:welcome' && n.loc !== 'conversations:welcome:greet'))).toBeNull();
   });
 });

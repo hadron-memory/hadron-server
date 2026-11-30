@@ -66,14 +66,14 @@ export const SHAPE_HADRON_RECORD_CONTENT_VALIDATION = {
 
 export const SHAPE_HADRON_CREATE_APP_MEMORY = {
   app: z.string().describe('App ID or URN.'),
-  name: z.string().min(1).describe('Memory name; determines its slug.'),
+  name: z.string().min(1).describe('Memory name; determines its slug. A name that yields no slug uses "untitled". A slug another memory holds, live or deleted, is aliased to a free one; a deleted holder is never taken over.'),
   shortDescription: z.string().optional(),
   description: z.string().optional(),
   tags: z.array(z.string()).optional(),
 };
 
 export const SHAPE_HADRON_CREATE_MEMORY = {
-  name: z.string().min(1).describe('Memory name; its slug becomes the URN tail (e.g. "My Notes" -> my-notes).'),
+  name: z.string().min(1).describe('Memory name; its slug becomes the URN tail (e.g. "My Notes" -> my-notes). A name that yields no slug uses "untitled". When another memory holds that slug, live or deleted, the next free one is taken (my-notes-2, my-notes-3); a deleted holder is never taken over.'),
   memoryClass: z
     .enum(['knowledge', 'group', 'personal', 'private'])
     .optional()
@@ -195,7 +195,7 @@ export const SHAPE_HADRON_CREATE_PARENT_NODE = {
 };
 
 export const SHAPE_HADRON_FIND_NODES = {
-  query: z.string().describe('For mode:keyword (default) / mode:hybrid — a full-text query: stemmed terms ranked by relevance, with boolean operators `(a OR b) AND c`, quoted phrases, and `-term` / `NOT`. For mode:vector / mode:hybrid — also embedded and matched semantically against the memory\'s vector index. For mode:regex — a POSIX regular expression. Use "*" or "" to list all nodes (survey mode; rejected for mode:vector / mode:hybrid).'),
+  query: z.string().describe('For mode:keyword (default) / mode:hybrid — a full-text query: stemmed terms ranked by relevance, with boolean operators `(a OR b) AND c`, quoted phrases, and `-term` / `NOT`. For mode:vector / mode:hybrid — also embedded and matched semantically against the memory\'s vector index. For mode:regex — a POSIX regular expression of at most 200 characters, without backreferences (\\1-\\9 are refused), at most 10 searches a minute and one at a time per caller (RATE_LIMITED with retryAfterSeconds). Use "*" or "" to list all nodes (survey mode; rejected for mode:vector / mode:hybrid).'),
   mode: z.enum(['keyword', 'vector', 'hybrid', 'regex']).optional().describe('keyword (default): full-text search — stemmed, relevance-ranked, boolean operators, body + abstract indexed. vector: semantic search over the memory\'s vector index (requires vectorIndexEnabled). hybrid: keyword + vector fused by reciprocal-rank fusion (RRF, k=60). regex: POSIX regular-expression match over node text. On a non-indexed memory, mode:hybrid degrades to keyword-only and emits a [degraded:no_vector_index] note. Spec 033 + cor:api:090.'),
   parentRel: z.string().optional().describe('Scope search to this subtree'),
   memoryUrn: z.string().optional().describe('Scope search to a single memory (fully-qualified URN). Omit to search all memories you can read — see allMemories.'),

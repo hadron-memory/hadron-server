@@ -1,5 +1,5 @@
 -- #5481 — read-only pre-deploy census for "approval by revision". Run it BEFORE the server that carries
--- prisma/migrations/20261128150000_approval_by_revision is deployed, under a register grant for the production read:
+-- prisma/migrations/20261130120000_approval_by_revision is deployed, under a register grant for the production read:
 --
 --   psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f scripts/db/approval-by-revision-predeploy-5481.sql
 --

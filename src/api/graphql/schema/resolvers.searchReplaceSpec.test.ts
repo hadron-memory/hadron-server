@@ -267,7 +267,11 @@ describe('searchReplaceInSpecNodes', () => {
     const minted = await memory('minted', false);
     const outside = await node('pas:020:01', {}, minted.id);
     await expect(call(request([spec.id, outside.id])))
-      .rejects.toMatchObject({ extensions: { code: 'SEARCH_REPLACE_MIXED_CORPUS' } });
+      .rejects.toMatchObject({
+        // #1613 item 4: the message names the chosen memory, not a "draft corpus" (cor:dmo:120:08).
+        message: 'Every selected node must belong to the chosen memory.',
+        extensions: { code: 'SEARCH_REPLACE_MIXED_CORPUS' },
+      });
     // #1591: per node. An unminted node in any memory is a draft; a minted one is not.
     await expect(call(request([outside.id], { memoryRef: minted.id }))).resolves.toBeTruthy();
     await db.node.update({ where: { id: outside.id }, data: { mintedAt: new Date(), mintedByInfo: 'test' } });

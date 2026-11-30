@@ -14,7 +14,7 @@ import { insertSoftPasskey, softPasskey } from '../../test/softPasskey.js';
 import { generateId } from '../id.js';
 import { approveNodeInTransaction } from '../nodeApproval.js';
 import { buildNodeRevisionSnapshot, createNodeRevision, revisionStateHashRefreshMarker } from '../nodeRevisionSnapshot.js';
-import { COMPILED_BOOT_PROMPT_NODE_TYPE, withCompileWrite } from '../bootPrompt.js';
+import { BOOT_PROMPT_COMPILED_ROLE, withCompileWrite } from '../bootPrompt.js';
 import { sha256Hex, type CompiledProvenance } from '../bootCompile/provenance.js';
 import { signaturePayloadBytes, SIGNATURE_PAYLOAD_V3 } from '../signing/payload.js';
 import { clearSignatureVerifyCache } from '../signing/verify.js';
@@ -64,7 +64,7 @@ const compileRow = (nodeId: string, revNo: number, content: string) => db.compil
 /** A compiled node at revision 1 holding `content`, with its compile row, pointed at by the Agent. Not approved. */
 async function compiled(content: string): Promise<string> {
   const node = await withCompileWrite(() => db.node.create({
-    data: { id: generateId(), memoryId, loc: `boot:${generateId().slice(0, 6)}`, name: 'compiled', content, role: 'boot-prompt', nodeType: COMPILED_BOOT_PROMPT_NODE_TYPE },
+    data: { id: generateId(), memoryId, loc: `boot:${generateId().slice(0, 6)}`, name: 'compiled', content, role: BOOT_PROMPT_COMPILED_ROLE, nodeType: 'system' },
   }));
   await compileRow(node.id, 1, content);
   await db.agent.update({ where: { id: agentId }, data: { bootPromptNodeId: node.id, bootPromptUrn: `br-org:sys:${node.id}` } });

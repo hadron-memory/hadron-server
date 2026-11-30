@@ -56,6 +56,10 @@ const MAX_RESTARTS = 32;
 let scansRun = 0;
 /** #5332 — a raw-text element's (or `plaintext`) start: it takes the rest of the page as text once a reader emits it. */
 const RAW_TEXT_START = /<(script|style|textarea|title|xmp|iframe|noembed|noframes|noscript|plaintext)(?=[\s/>]|$)/i;
+// #5384: the span between a bare declaration bracket `<![` and its first `>` (exclusive) ends in a raw-text start's name and attributes (or a
+// `template`'s) at a line head, up to three spaces in.
+const BARE_DECL_BRACKET_HIDES_RAW_START =
+  /\n {0,3}<(?:script|style|textarea|title|xmp|iframe|noembed|noframes|noscript|plaintext|template)(?=[\s/]|$)[^<]*$/i;
 /**
  * #5332 — where a bogus comment (`<!` or `</` with no letter after it, at `at`, running to the `>` at `close`) hides a raw-text start that
  * Markdown emits, or -1. Markdown reads the `<!` or `</` as text and the tag before the `>` as a tag (`<!<script>` emits the `<script>` raw);
@@ -632,6 +636,19 @@ type LineKind = 'blank' | 'code' | 'nonpara' | 'marker' | 'other';
  */
 type ReaderModel = 'commonmark' | 'marked';
 
+/**
+ * Whether the text at `i` is `<!` and a name that no blank or letter follows (so marked takes no declaration there, #5211). Sticky on the whole
+ * text, so a text with no line break costs no search for one (#5476). The regex is shared: `lastIndex` is set before every use and nothing
+ * else reads it.
+ */
+const DECLARATION_NAME = /<![A-Za-z]+(?![A-Za-z\s])/y;
+function declarationWithoutBlankAt(text: string, i: number): boolean {
+  DECLARATION_NAME.lastIndex = i;
+  const found = DECLARATION_NAME.test(text);
+  DECLARATION_NAME.lastIndex = 0;
+  return found;
+}
+
 /** The index of the `<` that opens the first unterminated construct at or after `from`, or -1, as `model` reads the text. */
 function firstUnterminated(text: string, from: number, model: ReaderModel = 'commonmark'): number {
   scansRun += 1;
@@ -784,8 +801,19 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
   };
   // A backtick run of length N that found no closer in its paragraph: no later run of N in the same paragraph has one either.
   const noCloser = new Map<number, number>();
+  // #5428 — the end of the line that closes a fence marked opened after a line-head declaration's `>`: lines up to it are fence lines, not read.
+  let markedFenceUntil = -1;
   let i = from;
   while (i < n) {
+    if ((i === 0 || text[i - 1] === '\n') && i < markedFenceUntil && i >= rawUntil) {
+      prevBefore = prev;
+      prev = 'nonpara';
+      lrd = 0;
+      inDefinition = false;
+      const nl = text.indexOf('\n', i);
+      i = nl === -1 ? n : nl + 1;
+      continue;
+    }
     if ((i === 0 || text[i - 1] === '\n') && i < rawUntil) {
       prevBefore = prev;
       prev = 'nonpara';
@@ -943,10 +971,22 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
     }
     // #5211 — marked takes a declaration only when a blank follows its name; any other `<!` and a name is text to it, so what follows is read.
     // At the head of a line that interrupts no paragraph it starts an HTML block in marked too, and is complete there.
-    if (model === 'marked' && /<![A-Za-z]+(?![A-Za-z\s])/y.test(text.slice(i, text.indexOf('\n', i) === -1 ? n : text.indexOf('\n', i) + 1)) && !(startsLine(i) && prevBefore !== 'other' && prevBefore !== 'marker' && !prevDefinition)) { i += 2; continue; }
+    if (model === 'marked' && declarationWithoutBlankAt(text, i) && !(startsLine(i) && prevBefore !== 'other' && prevBefore !== 'marker' && !prevDefinition)) { i += 2; continue; }
     if (text.startsWith('<!', i)) {
       const close = text.indexOf('>', i + 2);
       if (close === -1 || close + 1 > blockLimit(i)) return i;
+      // #5384 — a bare `<![` (no `CDATA[`) starts nothing in Markdown: no HTML block (type 5 needs `<![CDATA[`) and no inline HTML, so the
+      // readers write it as paragraph text and read on. Only inside an HTML block's raw lines does a browser see it raw, as a bogus comment to its
+      // first `>`. Below those lines, when that `>` ends a raw-text start at a line head (a new line, up to three spaces in), the jump would
+      // leave that start as written: the walk reads on after the `<![` instead, so the start is judged as without it. The rule is that narrow on purpose: reading past every bare `<![` exposes later constructs (a `<?` that
+      // interrupts the paragraph, a start four columns into a list item) to escapes that lose the anchor where the jump kept it (fuzz at f27a59aa,
+      // 87 regressing pairs). With no `>` in reach the `<!` is escaped as above: a reader that keeps the line raw (marked after a line-head
+      // `<?>`) would have the bogus comment take what follows.
+      const bareBracketHidesRawStart = i >= rawUntil && text[i + 2] === '[' && BARE_DECL_BRACKET_HIDES_RAW_START.test(text.slice(i + 3, close));
+      if (bareBracketHidesRawStart) {
+        i += 3;
+        continue;
+      }
       // #5388 QA F2 (at 722ea31f): `<!` and no letter is text to Markdown, so a later line that opens a comment block (type 2, which
       // interrupts a paragraph) is read afresh there, while a browser reading the raw string has that `<!--` inside the bogus comment. When the
       // comment it opens does not end before the bogus comment's `>`, the two readings resume in different places: escape the `<!`.
@@ -973,6 +1013,9 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
         if (i >= rawUntil && lineContainers.length === 0 && prevBefore !== 'other' && !loneEqualsAbove(text, i)) {
           const f = markedUnclosedFenceAfter(text, close + 1);
           if (f !== -1) return f;
+          // #5428 — a fence that opened there and is closed below holds its lines as code in marked, and the line that closes it opens no fence.
+          const fenceEnd = markedClosedFenceEnd(text, close + 1);
+          if (fenceEnd !== -1) markedFenceUntil = Math.max(markedFenceUntil, fenceEnd);
         }
       }
       i = close + 1;
@@ -1157,6 +1200,28 @@ function markedUnclosedFenceAfter(text: string, from: number): number {
 }
 
 /**
+ * #5428 — where the line ends that closes the fence marked opens right after a declaration's `>` (the rest of the line at `from`, as in
+ * {@link markedUnclosedFenceAfter}), or -1 when the rest of the line opens none or nothing closes it. CommonMark reads that line as part of the
+ * declaration's HTML block, so the walk's own fence state sees the closer line as an OPENER and takes what follows for code; marked reads the
+ * fence as closed, so a construct after the closer is markup and must be judged.
+ */
+function markedClosedFenceEnd(text: string, from: number): number {
+  const nl = text.indexOf('\n', from);
+  const rest = text.slice(from, nl === -1 ? text.length : nl).replace(/\r$/, '');
+  const m = /^( {0,3})(`{3,}(?=[^`]*$)|~{3,})/.exec(rest);
+  if (m === null) return -1;
+  const closer = new RegExp(`^ {0,3}${m[2]!}[~\`]* *$`);
+  for (let s = nl === -1 ? text.length : nl + 1; s < text.length;) {
+    const e = text.indexOf('\n', s);
+    const end = e === -1 ? text.length : e;
+    if (closer.test(text.slice(s, end).replace(/\r$/, ''))) return end;
+    if (e === -1) break;
+    s = e + 1;
+  }
+  return -1;
+}
+
+/**
  * #5323 — where the first character of a fence opener is that marked opens on a line after `from` (the end of a line-head type 1 end tag's
  * line) and before `to` (the end of the HTML block that tag starts in CommonMark) with no line after it closing it; -1 otherwise. A line that
  * opens a closed fence or starts with a `<` ends the search: what marked reads after it is not judged here, so nothing is escaped (the safe
@@ -1197,8 +1262,13 @@ function fenceRunBefore(text: string, at: number, before: number): boolean {
  * setext underline or an ATX heading), where it starts a type 7 block in CommonMark.
  */
 function markedFenceBehindBogus(text: string, at: number, close: number): number {
-  const ls = text.lastIndexOf('\n', close) + 1;
-  if (ls <= at || !/^ {0,3}<\/(?:script|style|textarea|pre)[ \t]*>$/i.test(text.slice(ls, close + 1))) return -1;
+  // The line break is looked for inside the bogus comment only, backwards from `close` and no further than `at`: a search to the start of a text
+  // with no line break made each comment cost the whole text before it (#5476, a quadratic walk on a long single line).
+  let brk = close;
+  while (brk > at && text[brk] !== '\n') brk -= 1;
+  if (brk === at) return -1;
+  const ls = brk + 1;
+  if (!/^ {0,3}<\/(?:script|style|textarea|pre)[ \t]*>$/i.test(text.slice(ls, close + 1))) return -1;
   const nl = text.indexOf('\n', close);
   const le = nl === -1 ? text.length : nl;
   if (text.slice(close + 1, le).trim() !== '') return -1;

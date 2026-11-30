@@ -79,7 +79,7 @@ describe('Mutation.mergeUsers — identity and guards', () => {
       name: 'Target Name',
       email: 'source@example.test',
       avatarUrl: 'https://example.test/source.png',
-      roles: ['READER', 'ADMIN'],
+      roles: ['READER'],
     });
 
     const tombstone = await db.user.findUniqueOrThrow({ where: { id: source.id } });
@@ -176,10 +176,10 @@ describe('Mutation.mergeUsers — identity and guards', () => {
     expect(await db.user.findUniqueOrThrow({ where: { id: source.id } })).toMatchObject({ deletedAt: null, roles: ['ADMIN'] });
   });
 
-  it('lets a platform admin carry the source global roles onto the target', async () => {
-    // Platform-admin path (adminCtx): union preserves the source's ADMIN.
+  it('does not carry the source global roles onto the target, even for a platform admin (#5098)', async () => {
+    // Platform-admin path (adminCtx): the target's roles stay; the source's ADMIN drops with the tombstone.
     const out = await merge(source.id, target.id);
-    expect(new Set(out.roles)).toEqual(new Set(['READER', 'ADMIN']));
+    expect(new Set(out.roles)).toEqual(new Set(['READER']));
   });
 
   it('refuses unauthenticated and ordinary-member callers before resolving account refs (#1642)', async () => {

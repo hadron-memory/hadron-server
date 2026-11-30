@@ -8,7 +8,7 @@
  */
 import type { ContentScope } from '../comments/scope.js';
 import type { NodeApprovalState } from '../nodeApproval.js';
-import type { PrismaClient } from '../../generated/prisma/index.js';
+import type { Prisma, PrismaClient } from '../../generated/prisma/index.js';
 import type { VectorRankMemo, VectorHit, ChunkHit } from '../../services/embedding/vectors.js';
 import type { NodeWhere, NodePropertySort } from './nodeWhere.js';
 
@@ -40,6 +40,12 @@ export interface NodeSqlFilter {
   /** #3494: open-root existence; synthetic inherited summaries are zero. */
   hasOpenThreads?: boolean | null;
   syntheticCommentMemoryIds?: string[];
+  /**
+   * #5412 section 5: memories the caller reads only through `branch` grants, each with its loc prefixes. A row in one of them
+   * must sit inside a prefix (`branchSqlClause`, applied in the statement before ranking, paging, totals and the vector limit);
+   * rows in other memories are untouched. Their ids are also in the statement's memory scope.
+   */
+  branches?: ReadonlyArray<{ memoryId: string; prefixes: readonly string[] }>;
   nodeType?: string | null;
   /** #3113 — an explicit, already validated list (`checkNodeTypesFilter`): `node_type = ANY(list)`. Never set together with `nodeType`. */
   nodeTypes?: string[] | null;
@@ -113,6 +119,9 @@ export interface FilterWhereOpts {
   includeDeleted?: boolean;
 }
 
+/** #5169 — which weight order a lexical search ranks with (hrn:node:hadronmemory.com:specs:cor:rag:010:02, Tunable). */
+export type LexicalWeighting = 'default' | 'identifier';
+
 export interface LexicalSearchOpts {
   db: PrismaClient;
   /** #2421: opt-in role-task candidate set and abstract-only matching; ordinary search unchanged. */
@@ -123,6 +132,8 @@ export interface LexicalSearchOpts {
   memoryIds: string[];
   /** Weight-mask: only these fields' weight classes contribute to the score. Omit = all. */
   fields?: LexicalField[];
+  /** #5169 — the weight order: `identifier` for a query that names a node URN or loc. Omit = the defaults. */
+  weighting?: LexicalWeighting;
   /** Structured filters, applied in-SQL. */
   filter?: NodeSqlFilter;
   /** Include soft-deleted nodes (default false). */
@@ -157,6 +168,12 @@ export interface RegexSearchOpts {
   propertySort?: NodePropertySort;
   offset?: number;
   limit: number;
+  /**
+   * #5498 (cor:api:090:01): the caller's fleet-wide in-flight slot, from `withRegexSearchSlot`. Run inside the search's
+   * own transaction, after the statement budget is set and before the statement; it refuses by throwing. Every
+   * caller-facing regex search passes it; only internal callers and tests omit it.
+   */
+  takeSlot?: (tx: Prisma.TransactionClient) => Promise<void>;
 }
 
 export interface VectorSearchOpts {

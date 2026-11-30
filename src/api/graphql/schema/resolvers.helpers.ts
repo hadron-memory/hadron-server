@@ -1,13 +1,15 @@
 import { registerOwnRightReader } from '../../../lib/appMemoryLinks.js';
 import { registerWriteGrantGiverCheck } from '../../../lib/grants/writeGrant.js';
 import { MANAGED_MEMORY_SELECT, managesGrantMemory } from '../../../lib/grants/memoryManager.js';
-import { grantReadReachFor } from '../../../lib/grants/readGrant.js';
+import { grantReadReachFor, grantReadReachDetailFor } from '../../../lib/grants/readGrant.js';
+import { type BranchScopes, NO_BRANCHES, branchOnly } from '../../../lib/grants/branchRead.js';
 import { currentAgentOrgMember } from '../../../lib/auth/personalOrgAgentInstall.js';
 import { requireOrgRole, isAppParticipant } from '../../../lib/auth/appParticipantRead.js';
 import { endGrantsOfAgentsNoLongerInstalled, importedPairsOfParent } from '../../../lib/grants/agentInstallDeparture.js';
 import { lockAppInstallation, readInstallBootPrompt, lockAppAgentCustomization, resolveAppInstallation } from '../../../lib/appInstallations.js';
 import type { AuthoredWith, TaskReadGate } from '../../../lib/authoringAttestation.js';
 import { cachedManagerOrgRole } from '../../../lib/auth/managerOrgRoles.js';
+import { isAppTenantRow } from '../../../lib/auth/teamSpace.js';
 import { publicKnowledgeAmong, readsPublicKnowledgeWithoutUser } from '../../../lib/auth/publicKnowledgeRead.js';
 import { PAGE_ARGS_DEFAULT, PAGE_ARGS_MAX, pageTake } from '../pageBounds.js';
 import { LINK_CAP_MEMORY_SELECT, linkWriteTargetAdmits } from '../../../lib/auth/agentMemoryLinkCap.js';
@@ -22,6 +24,7 @@ import type { SnapshotSourceNode } from '../../../lib/nodeRevisionSnapshot.js';
 import { sharedUrnAgentSlug } from '../../../lib/sharedMemoryLegacyKey.js';
 // Spec 049 Phase 5 — the install-created register row (D2) and its removal on uninstall.
 import { ensureInstallRegisterRows, removeRegisterRowsForUninstall } from '../../../lib/registerInstall.js';
+import { emptyInstallGrantReport, newlyDerivedImports, writeInstallGrantRequests, type InstallGrantRequestsReport } from '../../../lib/grants/installRequests.js';
 import { runEmailOperation, type ToolCalendarEvent, type ToolDriveFile } from '../../../lib/emailClient.js';
 import { scopeForOperation } from '../../../lib/emailOperationScopes.js';
 import {
@@ -206,6 +209,8 @@ export interface Context {
   // response's edges overwhelmingly share a few endpoint memories, so each
   // distinct memory is checked once per request (see canReadMemoryCached).
   memoryReadCache?: Map<string, Promise<boolean>>;
+  /** #5412 section 5: the caller's branch-only memories ({@link nodeBranchScopes}), once per request. */
+  branchScopeCache?: Promise<BranchScopes>;
   // Request-scoped memo for the caller's APP-DERIVED memory ids (#1092). The
   // fold costs several queries per App and the node gate runs on nearly every
   // read surface, so it is computed at most once per request. Independent of
@@ -347,8 +352,9 @@ async function resolveChosenRefArg(
   } catch (e) {
     if (isEntityNotFound(e)) throw refArgNotFoundError(label, chosen);
     if (e instanceof AmbiguousUserRefError) {
+      // #5627 (cor:api:140:01): names the argument, never quotes the value the caller typed in it.
       throw new GraphQLError(
-        `${label}Ref "${chosen}" matches more than one account (differing only by email case). Use the exact-case email, the handle, or the id.`,
+        `${label}Ref matches more than one account (differing only by email case). Use the exact-case email, the handle, or the id.`,
         { extensions: { code: 'BAD_USER_INPUT' } },
       );
     }
@@ -543,6 +549,31 @@ export function isMemoryReadableCached(ctx: Context, memoryId: string): Promise<
     pending.catch(() => { if (cache.get(memoryId) === pending) cache.delete(memoryId); });
   }
   return pending;
+}
+
+/**
+ * #5412 section 5: the memories this caller reads ONLY through `branch` grants, each with its loc prefixes. A memory the caller
+ * also reaches whole (any route of {@link getAccessibleMemoryIds}) is never in it: the whole route wins. These memories are NOT in
+ * the per-memory reach set, so every per-memory gate refuses them; only the node surfaces (point read, listing, search) consult
+ * this map. A node whose memory is a key here is a branch-only node: its derived fields are filtered or empty.
+ */
+export function nodeBranchScopes(ctx: Context): Promise<BranchScopes> {
+  if (ctx.branchScopeCache) return ctx.branchScopeCache;
+  const pending = (async (): Promise<BranchScopes> => {
+    const detail = await grantReadReachDetailFor(ctx.db, ctx);
+    if (detail.branches.size === 0) return NO_BRANCHES;
+    const whole = await getAccessibleMemoryIds(ctx, undefined, { publicTargetIds: [...detail.branches.keys()] });
+    return branchOnly(detail.branches, whole);
+  })();
+  ctx.branchScopeCache = pending;
+  // A rejection is not an answer: drop it so a one-shot fault is not replayed (#1327).
+  pending.catch(() => { if (ctx.branchScopeCache === pending) ctx.branchScopeCache = undefined; });
+  return pending;
+}
+
+/** #5412 section 5: is `memoryId` read only in part by this caller (a branch-only memory)? */
+export async function isBranchOnlyMemory(ctx: Context, memoryId: string): Promise<boolean> {
+  return (await nodeBranchScopes(ctx)).has(memoryId);
 }
 
 /**
@@ -3035,6 +3066,15 @@ export function safeCanonicalUrn(type: CanonicalUrnType, raw: string): string {
 // across memories) would surface there.
 
 /**
+ * hadron-internal#94: an app-class row that carries an organization App's id under another organization (the read fold's
+ * comparison, `isAppTenantRow`). The platform-role shortcuts of {@link requireMemoryWriteAccess} skip it, so it reaches the
+ * shared gate, which refuses it; a user-owned App matches by id (ruling B on #92), so its rows are never foreign here.
+ */
+function isForeignTenantAppRow(memory: { class: string; organizationId: string | null; app: { organizationId: string | null } | null }): boolean {
+  return memory.class === 'app' && memory.app !== null && !isAppTenantRow(memory, memory.app);
+}
+
+/**
  * Verify the caller has write access to a specific memory.
  *
  * Checks (most restrictive wins):
@@ -3056,7 +3096,7 @@ export async function requireMemoryWriteAccess(ctx: Context, memoryId: string, d
   if (ctx.appId) {
     const memory = await ctx.db.memory.findUnique({
       where: { id: memoryId },
-      select: { id: true, ownerUserId: true, userId: true, class: true, appId: true, organizationId: true, installOfAgentId: true, isInstallMemory: true, userMemoryOfAgentId: true, createdBy: true },
+      select: { id: true, ownerUserId: true, userId: true, class: true, appId: true, organizationId: true, installOfAgentId: true, isInstallMemory: true, userMemoryOfAgentId: true, createdBy: true, app: { select: { organizationId: true } } },
     });
     if (!memory) throw memoryWriteForbidden();
     // #2044: an install memory has its own write audience; no platform-role
@@ -3072,7 +3112,9 @@ export async function requireMemoryWriteAccess(ctx: Context, memoryId: string, d
     // with isolation and the subscription check. An inline identity shortcut
     // here (#1500) let GraphQL drift from MCP, so there is no second copy.
     // hadron-internal#88: the platform role does not reach another user's chat holding (it would read it back).
+    // hadron-internal#94: nor an app-class row outside its App's tenant; the shared gate below refuses it.
     if (!strictOwner && memory.ownerUserId === null && !isForeignUserHolding(memory, ctx.userId) &&
+        !isForeignTenantAppRow(memory) &&
         !(ctx.appId && ctx.sessionId && !ctx.userId) &&
         (ctx.roles?.includes('ADMIN') || ctx.roles?.includes('OWNER'))) return;
     // A write always names its target: an explicit reference (#1503).
@@ -3098,6 +3140,7 @@ export async function requireMemoryWriteAccess(ctx: Context, memoryId: string, d
       createdBy: true,
       installOfAgentId: true,
       isInstallMemory: true,
+      app: { select: { organizationId: true } },
     },
   });
 
@@ -3132,7 +3175,9 @@ export async function requireMemoryWriteAccess(ctx: Context, memoryId: string, d
 
   // Non-personal/private, org-owned: global ADMIN/OWNER bypass, except another user's chat holding (hadron-internal#88:
   // it falls through to the creator-only holding rule below, which refuses it).
-  if (!isForeignUserHolding(memory, ctx.userId) && (ctx.roles?.includes('ADMIN') || ctx.roles?.includes('OWNER'))) return;
+  // hadron-internal#94: nor an app-class row outside its App's tenant (it falls to the shared gate below, which refuses it).
+  if (!isForeignUserHolding(memory, ctx.userId) && !isForeignTenantAppRow(memory) &&
+      (ctx.roles?.includes('ADMIN') || ctx.roles?.includes('OWNER'))) return;
 
   // The app class contains team, Worker, and session rows with distinct
   // audiences. Use the same shape-aware gate as MCP rather than allowing a
@@ -3648,6 +3693,8 @@ export async function installAgentIntoAppCore(
 ): Promise<{
   appId: string;
   agentId: string;
+  /** #4175: what the install did with the Agent's grant requests. */
+  grantRequests: InstallGrantRequestsReport;
   appAgent: {
     appId: string;
     agentId: string;
@@ -3723,6 +3770,8 @@ export async function installAgentIntoAppCore(
   // cannot return while a post-check grant is still waiting to commit.
   let currentAgentOwnerUserId: string | null = agent.ownerUserId;
   let autoProvisionOrgGrant = false;
+  // #4175: what the install did with the agent's grant requests, reported in its result.
+  let grantRequests: InstallGrantRequestsReport = emptyInstallGrantReport();
   const created = await withAuthorizedTx(
     ctx,
     [
@@ -3773,6 +3822,8 @@ export async function installAgentIntoAppCore(
       const prior = await lockAppInstallation(tx,resolvedAppId,resolvedAgentId);
       const inheritedPointer = prior?.installationKind === 'DERIVED'
         ? await readInstallBootPrompt(tx,resolvedAppId,resolvedAgentId) : null;
+      // #4175: the imports this install newly derives are judged BEFORE the write (after it they all read as installed).
+      const derivedImports = await newlyDerivedImports(tx, resolvedAppId, resolvedAgentId);
       let installed;
       try {
         installed = await tx.appAgent.create({
@@ -3791,6 +3842,11 @@ export async function installAgentIntoAppCore(
         agentId: resolvedAgentId,
         createdBy: ctx.userId ?? ctx.appId ?? ctx.clientId ?? null,
       });
+      // #4175 (cor:acl:140:01): the install turns the agent's grant requests (and each newly derived import's) into new pending grants.
+      grantRequests = await writeInstallGrantRequests(tx, {
+        // An agent already installed here by derivation (prior) is not newly installed by its row: it writes nothing (Byron).
+        appId: resolvedAppId, agentIds: [...(prior ? [] : [resolvedAgentId]), ...derivedImports], triggeredByUserId: ctx.userId ?? null,
+      });
       return installed;
     },
     { afterLock: async (tx) => {
@@ -3802,6 +3858,7 @@ export async function installAgentIntoAppCore(
     appId: resolvedAppId,
     agentId: resolvedAgentId,
     appAgent: created,
+    grantRequests,
   };
 }
 

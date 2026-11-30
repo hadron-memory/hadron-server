@@ -41,7 +41,7 @@ describe('#1642 mergeUsers containment', () => {
     expect(lookup).toHaveBeenCalledTimes(2);
     expect(consolidate).toHaveBeenCalledWith(expect.anything(), {
       sourceUserId: 'source-id', targetUserId: 'target-id',
-      actorUserId: 'platform-admin-id', mergeGlobalRoles: true, consentProof: 'mock-proof',
+      actorUserId: 'platform-admin-id', consentProof: 'mock-proof',
     });
   });
 });

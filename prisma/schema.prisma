@@ -1370,20 +1370,24 @@ enum NodeContentValidationReporterKind {
 ///   validation task or description of a NodeRoleRule.
 ///
 /// Three fields say what kind of node it is, and they are independent:
-/// - `nodeType` is the platform's kind. It is a free string, not an enum and not constrained in the database, so
-///   that third-party agents and Apps can add their own values; the platform gives no special treatment to values
-///   it does not know. The canonical values for ordinary nodes:
+/// - `nodeType` is the platform's kind. It is a free string, not an enum, so that third-party agents and Apps can
+///   add their own values; the platform gives no special treatment to values it does not know. The database
+///   refuses one value only, a kind retired by #5453 (see `chk_nodes_compiled_boot_prompt_kind`). The node type
+///   "prompt" is retired too (Holger, 2026-11-28): nothing writes it and the migration made every such node `system`;
+///   a prompt is a `system` node whose role is `prompt.*`. The canonical values for ordinary nodes:
 ///   - `abstract`: agent-generated summaries (chat summaries, topic abstracts); retrieval flows search them first.
 ///   - `chat`: chat sessions and messages.
 ///   - `data`: the structured payload is the artifact; there is no human-written body.
 ///   - `info` (the default): reference content such as articles, guides and extracted facts.
-///   - `prompt`: system prompt content for an LLM call.
 ///   - `record`: stored data that is mostly appended to, such as user profiles and event logs.
 ///   - `reference`: pointers to external sources or to other memories, such as papers, URLs and asset references.
 ///   - `system`: an agent's internal configuration, such as conversation designs, stages and topics; usually in
-///     an Agent's system memory and hidden from end-user search.
+///     an Agent's system memory and hidden from end-user search. Every node that defines an Agent is `system`,
+///     and its `role` names the kind (#5453): a boot prompt's source, compiled prompt and included rules
+///     (`prompt.boot.source`, `prompt.boot.compiled`, `prompt.boot.rule`), and a chatbot's conversations, stages
+///     and prompt templates (`chatbot.conversation`, `chatbot.stage`, `chatbot.prompt`).
 ///   `comment` is reserved by the platform for governed feedback (see CommentMeta). The platform also writes
-///   `task`, `chat-message` and `compiled-boot-prompt`. The one list of every value the platform names is
+///   `chat-message`. The one list of every value the platform names is
 ///   `NODE_TYPES` in `src/lib/nodeTypes.ts` (#909); this comment and the MCP tool descriptions cite it.
 /// - `objectType` names the collection the node is an instance of, in a memory that declares a schema.
 /// - `role` says what the node is for. It is an open string; a small closed subset of its values routes writes
@@ -1427,8 +1431,8 @@ model Node {
   /// Colon-delimited path within the memory (e.g. "auth:tokens").
   loc                 String
   isLink              Boolean             @default(false) @map("is_link")
-  /// #1450 — a RESERVED spec citation with no spec written yet (a placeholder
-  /// in a draft corpus; see src/lib/specCorpus.ts). Set only by the server's
+  /// #1450 — a placeholder: a reserved spec citation with no spec written yet
+  /// (hrn:node:hadronmemory.com:specs:cor:dmo:120:06; see src/lib/specCorpus.ts). Set only by the server's
   /// `reserveSpecCitation`, never by a client write, and never inferred from an
   /// empty body. Writing real content clears it; the node keeps its citation.
   /// Minting refuses while any remain, so a minted corpus has none.
@@ -1515,7 +1519,7 @@ model Node {
   /// anything; the platform reads a small CLOSED subset and ignores the rest.
   ///
   /// THREE KIND-ISH FIELDS, and the distinction is what readers get wrong:
-  ///   - `nodeType`   — the PLATFORM-kind axis (info/task/prompt/…), load-bearing
+  ///   - `nodeType`   — the PLATFORM-kind axis (info/system/…), load-bearing
   ///                    for retrieval and rendering. NOT this field.
   ///   - `objectType` — the COLLECTION discriminator (#725): which domain object
   ///                    this is an instance of, schema-validated. NOT this field.
@@ -2141,6 +2145,13 @@ model Session {
   outcomeMeta       Json?             @map("outcome_meta")
   startedAt         DateTime          @default(now()) @map("started_at")
   endedAt           DateTime?         @map("ended_at")
+  /// #5532 item 2 — the checkpoint node a context reset wrote for THIS session's worker to read, handed over once.
+  /// Set by registerSessionCheckpoint (or by the host's recovery registration), cleared by the same guarded update that
+  /// takeSessionCheckpoint answers from; a later reset with no note registers null, so an earlier one is never handed
+  /// over. A bare node id, never a relation: the node stays whatever its own lifecycle makes it.
+  pendingCheckpointNodeId String?     @map("pending_checkpoint_node_id")
+  /// #5532: when a checkpoint was last handed over (for troubleshooting; the node itself is never touched).
+  checkpointTakenAt DateTime?         @map("checkpoint_taken_at")
   /// First end wins. NULL on legacy ended rows is exposed as unknown, never backfilled.
   endReason         SessionEndReason? @map("end_reason")
   /// #3818 V25: immediate successor stamped by the same bind transaction; disclosure is independently gated on read.
@@ -2309,6 +2320,8 @@ model UsageEvent {
   billableUser User?         @relation("UsageEventBillableUser", fields: [billableUserId], references: [id], onDelete: SetNull)
   priceRow     AiModelPrice? @relation(fields: [priceRowId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   appRun       AppRun?       @relation(fields: [appRunId], references: [id], onDelete: SetNull)
+  /// #5024 (A15): the cost corrections of this unit; its own cost is never touched.
+  costCorrections UsageCostCorrection[]
 
   @@index([nodeLoc])
   @@index([type])
@@ -2463,7 +2476,7 @@ model Agent {
   name                  String
   description           String?
   /// #2045 (S8, hrn:node:hadronmemory.com:specs:cor:agt:040:07) — this Agent's boot-prompt POINTER: the id of a
-  /// compiled boot-prompt node (`nodeType = 'compiled-boot-prompt'`), never its
+  /// compiled boot-prompt node (`role = 'prompt.boot.compiled'`, #5453), never its
   /// source. NO foreign key: nodes are hard-deleted on some paths (deleteNode
   /// hard/subtree, memory merge, git-sync cleanup), and SET NULL would turn a
   /// deleted target (R27) into "no pointer" (R26) while RESTRICT would block
@@ -4660,7 +4673,7 @@ model AppAgent {
   updatedAt        DateTime? @updatedAt @map("updated_at")
   updatedBy        String?   @map("updated_by")
   /// #2045 (S8, hrn:node:hadronmemory.com:specs:cor:agt:040:07) — the install's boot-prompt POINTER: the id of a
-  /// compiled boot-prompt node (`nodeType = 'compiled-boot-prompt'`), never its
+  /// compiled boot-prompt node (`role = 'prompt.boot.compiled'`, #5453), never its
   /// source. NO foreign key: nodes are hard-deleted on some paths (deleteNode
   /// hard/subtree, memory merge, git-sync cleanup), and SET NULL would turn a
   /// deleted target (R27) into "no pointer" (R26) while RESTRICT would block
@@ -4759,7 +4772,7 @@ model Worker {
   /// Per-worker commit trailer template, delivered through S4 (hrn:node:hadronmemory.com:specs:cor:agt:040:04).
   trailer           String
   /// #2045 (S8, hrn:node:hadronmemory.com:specs:cor:agt:040:07) — this worker's boot-prompt POINTER: the id of a
-  /// compiled boot-prompt node (`nodeType = 'compiled-boot-prompt'`), never its
+  /// compiled boot-prompt node (`role = 'prompt.boot.compiled'`, #5453), never its
   /// source. NO foreign key: nodes are hard-deleted on some paths (deleteNode
   /// hard/subtree, memory merge, git-sync cleanup), and SET NULL would turn a
   /// deleted target (R27) into "no pointer" (R26) while RESTRICT would block
@@ -6465,10 +6478,57 @@ model AiModelPrice {
   deletedBy               String?   @map("deleted_by")
 
   usageEvents UsageEvent[]
+  /// #5024 (A15): the corrections that name this row as the corrected price.
+  costCorrections UsageCostCorrection[]
 
   @@unique([provider, model, tier, effectiveAt])
   @@index([provider, model, tier])
   @@map("ai_model_prices")
+}
+
+/// A cost correction: the record that a unit of usage priced from the wrong price row has a different cost. The unit's own
+/// `costMicroCents` is never touched; cost histories show the original and the correction side by side, and where the unit
+/// was charged, a ledger adjustment carries the difference and names the correction
+/// (hrn:node:hadronmemory.com:specs:cor:dmo:170:06).
+///
+/// Relationships: names one UsageEvent (`usageEventId`) and the AiModelPrice that corrects it (`priceRowId`); both relations
+/// restrict, so neither can be deleted while a correction names it.
+///
+/// Behaviour:
+/// - Written only by `correctUsageCosts` (platform admin, src/lib/metering/costCorrections.ts), in bounded batches under an
+///   advisory lock on the wrong price row.
+/// - A unit may be corrected again: the newest correction (the highest `seq`) stands, and each one adjusts the ledger
+///   against the one before it. The corrected row is always for the same provider, model and tier as the row it replaces.
+/// - `correctedChargeMicroCents` is what the unit's charge is after the correction: null when the unit was never charged (own
+///   key, or no debit on the ledger). The adjustment, when there is one, is a ledger entry of kind `adjustment` with source
+///   `('cost-correction', <this id>)`; this table does not hold it.
+/// - Rows are only ever added: a trigger refuses every UPDATE and DELETE (prisma/usage-cost-correction-invariants.sql),
+///   except that `createdBy` follows an account merge. `reason` is kept for good and must hold no personal data; it is capped
+///   at 500 characters by the mutation.
+///
+/// Rule: hrn:node:hadronmemory.com:specs:cor:dmo:170:06. Background: #5024 (billing A15), epic #5006.
+model UsageCostCorrection {
+  id                        String   @id
+  usageEventId              String   @map("usage_event_id")
+  /// The corrected price row.
+  priceRowId                String   @map("price_row_id")
+  correctedCostMicroCents   BigInt   @map("corrected_cost_micro_cents")
+  correctedChargeMicroCents BigInt?  @map("corrected_charge_micro_cents")
+  reason                    String
+  /// The order the rows were written in, taken from a sequence at the insert. The newest correction of a unit is the one with
+  /// the highest value, whichever transaction began first (`createdAt` is the transaction's start and cannot order them).
+  seq                       BigInt   @unique @default(autoincrement())
+  createdAt                 DateTime @default(now()) @map("created_at")
+  createdBy                 String?  @map("created_by")
+
+  usageEvent UsageEvent   @relation(fields: [usageEventId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  priceRow   AiModelPrice @relation(fields: [priceRowId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  /// The newest correction of a unit.
+  @@index([usageEventId, seq])
+  /// A call selects the units whose current row is the wrong one.
+  @@index([priceRowId])
+  @@map("usage_cost_corrections")
 }
 
 /// One entry in the ledger of AI credits of an organization or a person: an amount added or taken away. The balance of
@@ -10655,6 +10715,10 @@ model Grant {
   /// requester ids: a run is not a worker or session (no #1162 fence), and the id never changes after the insert. Null on every
   /// worker- and manager-made row. There is no user here: the run's on-behalf-of person is NOT the requester (ruling 0255 item 21).
   requestedByRunId      String?   @map("requested_by_run_id")
+  /// #4175 (hrn:node:hadronmemory.com:specs:cor:acl:140:01, Holger 2026-11-22): the AGENT whose `grant-request` node an install turned into this row.
+  /// FK-free sealed id like the other requester ids; never changes after the insert (not a movable column in prisma/grant-invariants.sql).
+  /// Null on every row not written by an install. The installing person is NOT the requester: they are the actor of the row's CREATE event.
+  requestedByAgentId    String?   @map("requested_by_agent_id")
   /// A registered action (FK): there is no free-text or recorded-only stand-in.
   action                String
   /// The values the grant allows (a single value, a list or a wildcard); never a secret.

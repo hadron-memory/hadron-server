@@ -1,5 +1,6 @@
 // agentQueries — extracted from resolvers.ts Query (split step 3). No behavior change.
 import { GraphQLError } from 'graphql';
+import { agentHasNoSystemMemory } from '../../../lib/agentSystemMemory.js';
 import { Prisma } from '../../../generated/prisma/index.js';
 import { decryptToken } from '../../../lib/tokenCrypto.js';
 import { AI_PROVIDER_ENDPOINTS, effectiveApiStyle, effectiveEndpoint } from '../../../lib/aiEndpoint.js';
@@ -10,10 +11,12 @@ import {
   resolveAiConfigs,
   type AiConfigOwnerType,
 } from '../../../lib/aiConfig.js';
+import { creditGateActive } from '../../../lib/metering/switches.js';
 import { resolveAgentRef } from '../../../lib/entityRef/agentRef.js';
 import { resolveAppRef } from '../../../lib/entityRef/appRef.js';
 import { AgentNotFoundError } from '../../../lib/entityRef/errors.js';
-import { assertAgentTaskSearch, listAgentProcesses, listAgentTasks, reverifyServed, type ListedNode } from '../../../lib/agentDefinitionLists.js';
+import { assertRoleTaskLintSize, lintRoleTasks, toLintEntries } from '../../../lib/roleTaskLint.js';
+import { assertAgentTaskSearch, listAgentProcesses, listAgentTasks, openAgentTaskLintSet, reverifyServed, type AgentTaskEntry, type ListedNode } from '../../../lib/agentDefinitionLists.js';
 import { readAgentRevisionList } from '../../../lib/agentRevisionSnapshot.js';
 import { decryptNodesBatch } from '../../../lib/nodeCrypto.js';
 import { loadAgentInstructions } from '../../../lib/taskMatch/instructions.js';
@@ -139,7 +142,7 @@ export const agentQueries = {
       // #5110: typed, so the wire does not mask it as a server fault; repairAgentSystemMemory's code for the same state.
       // Reached only past the read gate and ADMIN, so it tells a non-manager nothing (cor:dmo:050:23 S5, S6).
       if (read.kind === 'no-system-memory') {
-        throw new GraphQLError('Agent has no system memory', { extensions: { code: 'AGENT_HAS_NO_SYSTEM_MEMORY', agentId: agent.id } });
+        throw agentHasNoSystemMemory(agent.id);
       }
       return read.list;
     },
@@ -156,6 +159,23 @@ export const agentQueries = {
       assertAgentTaskSearch({ phrase, limit });
       const { id } = await resolveAgentRef(ctx.db, ref);
       return listedEntries(ctx, id, await listAgentTasks(ctx.db, ctx, id, ref, { phrase, limit }));
+    },
+
+    /**
+     * #5170 — the role-task set linter (src/lib/roleTaskLint.ts). The set and the gate are agentTaskList's own
+     * (openAgentTaskLintSet); each task is hydrated and re-verified as the list serves it (listedEntries).
+     * hadron_agent_task_lint calls this resolver.
+     */
+    agentTaskLint: async (_: unknown, { ref }: { ref: string }, ctx: Context) => {
+      const { id } = await resolveAgentRef(ctx.db, ref);
+      const set = await openAgentTaskLintSet(ctx.db, ctx, id, ref);
+      // The size refusal is judged on the gated set's count BEFORE anything is hydrated or decrypted.
+      assertRoleTaskLintSize(set.entries.length + set.notRunnable.length);
+      type Served = Array<{ node: Prisma.NodeGetPayload<object>; trigger: string | null }>;
+      const serve = async (es: AgentTaskEntry[]) => toLintEntries((await listedEntries(ctx, id, es)) as unknown as Served);
+      const entries = await serve(set.entries);
+      const report = await lintRoleTasks(ctx, { entries, listed: set.listed, notRunnable: await serve(set.notRunnable) });
+      return { ...report, findings: report.findings.map((f) => ({ ...f, severity: f.severity.toUpperCase() })) };
     },
 
     /**
@@ -544,9 +564,11 @@ export const agentQueries = {
         // manager. An authorized installation can still resolve its identity.
         const discloseKey = await canManageResolvedConfig(ctx, config, agentRef);
         // #5075 backstop (defense in depth, unreachable while the walk is right): a person's App never answers from the
-        // organization or platform level. The walk (aiConfigTenantFor) is the rule; this keeps the one query that
-        // decrypts keys from handing back such a row if the walk ever regresses.
-        if (appOwnerUserId !== null && (ownerType === 'HADRON_SERVER' || ownerType === 'ORGANIZATION')) {
+        // organization level, and from the platform level only while charging and the credit gate are both on (#5025,
+        // Billing A8; the walk's own predicate, creditGateActive). The walk (aiConfigTenantFor) is the rule; this keeps the
+        // one query that decrypts keys from handing back such a row if the walk ever regresses. A platform row admitted here
+        // stays masked: discloseKey above needs whoever manages the platform configuration (a platform admin).
+        if (appOwnerUserId !== null && (ownerType === 'ORGANIZATION' || (ownerType === 'HADRON_SERVER' && !creditGateActive()))) {
           throw new NoAiConfigAvailableError(name ?? DEFAULT_AI_CONFIG_NAME, 'this context');
         }
         if (discloseKey && !config.apiKeyEncrypted) {

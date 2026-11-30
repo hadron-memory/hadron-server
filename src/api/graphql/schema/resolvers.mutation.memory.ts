@@ -1,6 +1,5 @@
 import { encryptChatEngineStateWithKey, buildEngineStateIncompleteError } from '../../../lib/chatRootEngineState.js';
 // memoryMutations — extracted from resolvers.ts Mutation (split step 2). No behavior change.
-import { softDeleteMemoryAssets } from '../../../lib/asset/memoryDelete.js';
 import { requireOwnerHeadroom } from '../../../lib/ownerLimits/gate.js';
 import { ownerLimitCaller } from '../../../lib/ownerLimits/nodes.js';
 import { assertStorableText } from '../../../lib/unstorableTextInput.js';
@@ -12,7 +11,8 @@ import { generateId } from '../../../lib/id.js';
 import { UrnNotQualifiedError } from '../../../lib/urn.js';
 import { AmbiguousLegacyUrnError } from '../../../lib/entityRef/errors.js';
 import { mintMemoryUrnV2 } from '../../../lib/mintMemoryUrnV2.js';
-import { nextFreeDerivedSlug } from '../../../lib/derivedSlug.js';
+import { isUrnUniqueViolationOf, nextFreeDerivedSlug, retryDerivedSlugRace } from '../../../lib/derivedSlug.js';
+import { memoryTakenAmong } from '../../../lib/derivedSlugProbes.js';
 import { generateUniqueHandle, ensureUserHandle } from '../../../lib/userHandle.js';
 import { ensureUserPrincipal } from '../../../lib/principal/mintPrincipal.js';
 import {
@@ -121,8 +121,7 @@ import {
 import { GraphQLError } from 'graphql';
 import { withAuthorizedMemoryTx } from './authorizedTx.js';
 // Spec 049 §8.5 — the memory-level lock Channel creation shares with deleteMemory.
-import { lockMemoryForChannelChange } from '../../../lib/channels.js';
-import { assertNoMintedCorpusRemoval, reclaimTombstonedMemory, tombstoneReclaimableBy } from '../../../lib/mintedSpecPermanence.js';
+import { reclaimTombstonedMemory, tombstoneReclaimableBy } from '../../../lib/mintedSpecPermanence.js';
 import { questionError, memoryHoldsQuestionLog } from '../../../lib/questions/index.js';
 import { type InputJsonValue } from '../../../generated/prisma/runtime/library.js';
 import { validateMemorySchema, MemorySchemaError } from '../../../lib/memorySchema.js';
@@ -173,7 +172,8 @@ import {
 } from './resolvers.helpers.js';
 import { requireOrgAction } from '../../../lib/auth/orgAction.js';
 import { isInstallMemoryRow } from '../../../lib/auth/installMemory.js';
-import { installDeleteAllowed, lockInstallAuthorityFirst } from './installMemory.js';
+import { installDeleteAllowed } from './installMemory.js';
+import { deleteMemoryInTx } from './memoryDelete.js';
 import { LIVE_ORG_MEMBERSHIP } from '../../../lib/auth/liveOrgMembership.js';
 import { refuseBillingMemberRole } from '../../../lib/auth/billingRole.js';
 import { forbiddenError } from '../../../lib/refusals.js';
@@ -271,14 +271,15 @@ async function resolveGranteeId(
       const { id } = await resolveUserRefOrEmail(ctx.db, ref);
       return id;
     } catch (e) {
+      // #5627 (cor:api:140:01): both refusals name the argument and never quote the value the caller typed in it.
       if (e instanceof UserNotFoundError) {
-        throw new GraphQLError(`No user matches granteeRef "${ref}".`, {
+        throw new GraphQLError('No user matches granteeRef.', {
           extensions: { code: 'NOT_FOUND' },
         });
       }
       if (e instanceof AmbiguousUserRefError) {
         throw new GraphQLError(
-          `granteeRef "${ref}" matches more than one account (differing only by email case). Use the exact-case email, the handle, or the id.`,
+          'granteeRef matches more than one account (differing only by email case). Use the exact-case email, the handle, or the id.',
           { extensions: { code: 'BAD_USER_INPUT' } },
         );
       }
@@ -754,16 +755,17 @@ export const memoryMutations = {
       // case-sensitive / space-bearing URN that can't round-trip through parseUrn.
       // #5203 S3: a slug DERIVED from the name never refuses the create (hrn:node:hadronmemory.com:specs:cor:urn:010:01):
       // it skips a reserved word and every row holding the URN, live or deleted, as `urn` or `legacyUrn` (the probe
-      // mintMemoryUrnV2 uses), so a deleted holder is never reclaimed and stays restorable. A SUPPLIED slug keeps
-      // today's answers below: a deleted holder is reclaimed, a live one refused CONFLICT.
-      const memoryUrn = slug != null
-        ? `${memRoot}:${memorySlug}`
-        : `${memRoot}:${await nextFreeDerivedSlug(memorySlug, async (candidate) =>
-          (await ctx.db.memory.count({
-            where: { OR: [{ urn: `${memRoot}:${candidate}` }, { legacyUrn: `${memRoot}:${candidate}` }] },
-          })) > 0)}`;
+      // mintMemoryUrnV2 uses), so a new memory never shadows a legacy redirect. Not reclaiming a deleted holder (it stays
+      // restorable) is the #5203 gate's choice (section 3), not spec text. A SUPPLIED slug keeps today's answers below:
+      // a deleted holder is reclaimed, a live one refused CONFLICT. #5300: the probe is one query per batch of
+      // candidates, and the create runs again when it loses the race for a derived slug (retryDerivedSlugRace below).
+      const derived = slug == null;
+      const mintMemoryUrn = async () => derived
+        ? `${memRoot}:${await nextFreeDerivedSlug(memorySlug, memoryTakenAmong(ctx.db, memRoot))}`
+        : `${memRoot}:${memorySlug}`;
+      const suppliedUrn = derived ? null : await mintMemoryUrn();
       // Check for existing memory with the same URN (a supplied slug only: a derived one was minted free above)
-      const existing = slug != null ? await ctx.db.memory.findUnique({ where: { urn: memoryUrn } }) : null;
+      const existing = suppliedUrn != null ? await ctx.db.memory.findUnique({ where: { urn: suppliedUrn } }) : null;
       if (existing) {
         if (existing.deletedAt && tombstoneReclaimableBy(existing, ctx.userId)) {
           // Reusing an org-owned memory's URN takes memory.create on every arm, the personal one included (private#47).
@@ -772,7 +774,7 @@ export const memoryMutations = {
           await ctx.db.$transaction((tx) => reclaimTombstonedMemory(tx, existing.id, [ctx.userId]));
         } else {
           // A live holder, or a personal/private memory of another user (hadron-internal#70): one answer.
-          throw new GraphQLError(`A memory with URN "${memoryUrn}" already exists`, {
+          throw new GraphQLError(`A memory with URN "${suppliedUrn}" already exists`, {
             extensions: { code: 'CONFLICT' },
           });
         }
@@ -782,7 +784,9 @@ export const memoryMutations = {
       // owner in the same transaction as the Memory create, so the
       // Memory is never persisted in a zero-owner state (which would
       // be effectively unreachable to anyone, including the creator).
-      const memory = await withFsProjectionRollback(() => ctx.db.$transaction(async (tx) => {
+      const memory = await retryDerivedSlugRace(derived, (e) => isUrnUniqueViolationOf(e, ['Memory']), async () => {
+      const memoryUrn = suppliedUrn ?? await mintMemoryUrn();
+      return withFsProjectionRollback(() => ctx.db.$transaction(async (tx) => {
         // #5016: every class this door creates is free-standing and counts; the owner is the row's own, the caller already authorized.
         await requireOwnerHeadroom(tx, { owner: userOwned ? { userId: ctx.userId! } : { organizationId: resolvedOrgId! }, key: 'memories', caller: ctx.userId ? { userId: ctx.userId } : null });
         const created = await tx.memory.create({
@@ -880,6 +884,7 @@ export const memoryMutations = {
         }
         return created;
       }));
+      });
 
       return memory;
     },
@@ -1429,61 +1434,10 @@ export const memoryMutations = {
       if (memory.class === 'system' && !isInstallMemoryRow(memory)) {
         throw new Error('Cannot delete an agent system memory directly. Delete the owning agent instead.');
       }
-      await ctx.db.$transaction(async (tx) => {
-        // #2044: an install memory's authority before the memory row lock below.
-        await lockInstallAuthorityFirst(tx, ctx, resolvedId);
-        // Spec 049 §8.5: a memory hosting a live Channel is not deleted around
-        // the Channel — delete the Channel through its own operation first.
-        // Checked and tombstoned under the memory-level lock Channel creation
-        // also takes (`lockMemoryForChannelChange`), so a Channel cannot land
-        // between the check and the tombstone (Copilot on PR #1165, round 2).
-        await lockMemoryForChannelChange(tx, resolvedId);
-        // A transfer can commit after the first authorization and before this
-        // transaction starts. Lock and recheck the current owner before the
-        // tombstone write; the pre-transfer caller must not delete the new
-        // tenant's memory after waiting on the row.
-        await tx.$queryRaw`SELECT id FROM memories WHERE id = ${resolvedId} FOR UPDATE`;
-        const current = await tx.memory.findUniqueOrThrow({ where: { id: resolvedId } });
-        await authorizeDelete({ ...ctx, db: tx } as Context, current);
-        if (current.class === 'system' && !isInstallMemoryRow(current)) {
-          throw new Error('Cannot delete an agent system memory directly. Delete the owning agent instead.');
-        }
-        const hosted = await tx.channel.findFirst({
-          where: { memoryId: resolvedId, deletedAt: null },
-          select: { id: true, name: true, loc: true },
-        });
-        if (hosted) {
-          throw new GraphQLError(
-            `This memory hosts Channel "${hosted.name}" (${hosted.loc}); delete the Channel first (deleteChannel).`,
-            { extensions: { code: 'MEMORY_HOSTS_CHANNEL', channelId: hosted.id } },
-          );
-        }
-        // Spec 013 FR-014: idempotency. A re-delete on an already-soft-deleted
-        // memory returns true without overwriting the original deletedAt. The
-        // conditional updateMany closes the read-then-write race so deletedAt is
-        // set once. Secrets are org/user-owned only (#696), so there are no
-        // memory-scoped secrets to sweep here anymore.
-        //
-        // #1468 — deleting a mint-stamped corpus removes every spec in it.
-        // FOR UPDATE, not the update's own NO KEY UPDATE (Codex on #1475):
-        // it conflicts with the FK KEY SHARE every node insert or move-in
-        // takes and with the FOR SHARE a write takes when it marks a spec
-        // (lockMintedSpecUnmarks), so no spec can appear between the scan
-        // below and the tombstone. The guard's FOR SHARE re-enters. A
-        // re-delete removes nothing, so it stays idempotent and unguarded.
-        const [row] = await tx.$queryRaw<Array<{ deleted_at: Date | null }>>`
-          SELECT deleted_at FROM memories WHERE id = ${resolvedId} FOR UPDATE`;
-        if (row && row.deleted_at === null) {
-          await assertNoMintedCorpusRemoval(tx, resolvedId, 'delete the corpus', { includeTombstones: false });
-        }
-        const deletedAt = new Date();
-        const { count } = await tx.memory.updateMany({
-          where: { id: resolvedId, deletedAt: null },
-          data: { deletedAt },
-        });
-        // #5124: the memory's files go with it, at the same instant, so the janitor reclaims them. A re-delete touches nothing.
-        if (count === 1) await softDeleteMemoryAssets(tx, resolvedId, deletedAt);
-      });
+      // #5394: the transactional half is shared with the hand-run deletion script, so both take exactly the same path.
+      await ctx.db.$transaction((tx) =>
+        deleteMemoryInTx(tx, ctx, resolvedId, (lockedTx, current) => authorizeDelete({ ...ctx, db: lockedTx } as Context, current)),
+      );
       return true;
     },
 
@@ -2407,8 +2361,12 @@ export const memoryMutations = {
       if (!agent.organizationId) {
         throw new Error('linkMemoryToUser is not supported for a user-owned Agent yet');
       }
+      // hadron-internal#99: the promoted row keeps the tenant it already has, so its URN root is the ROW's organization, not the
+      // Agent's. An organization App running another organization's Agent holds an anonymous row of the App's organization;
+      // rooting the promotion in the Agent's would re-create, on this path, the cross-tenant name the door no longer mints.
+      // (A row with no organization of its own falls back to the Agent's, as before.)
       const org = await ctx.db.organization.findUniqueOrThrow({
-        where: { id: agent.organizationId }, select: { urn: true },
+        where: { id: memory.organizationId ?? agent.organizationId }, select: { urn: true },
       });
       const opaqueId = generateId();
       const agentSlug = agentSlugFromUrn(agent.urn);

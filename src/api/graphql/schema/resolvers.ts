@@ -20,6 +20,7 @@ import { retiredGrantDoorQueries, retiredGrantDoorMutations } from './resolvers.
 // `Context` is re-exported so existing importers (mcp/server.ts + the resolver
 // test suite, ~80 files) keep importing it from './resolvers.js' unchanged.
 import { passkeyQueries } from './resolvers.passkeys.js';
+import { withBranchNodeGuard } from './branchNodeFields.js';
 import { withInstallConcealment } from './installMemory.js';
 import { withInheritedNodeProjection } from './resolvers.inheritedNode.js';
 import { type Context } from './resolvers.helpers.js';
@@ -41,6 +42,7 @@ import { agentQueries } from './resolvers.query.agent.js';
 import { appQueries } from './resolvers.query.app.js';
 import { chatQueries } from './resolvers.query.chat.js';
 import { sessionQueries } from './resolvers.query.session.js';
+import { sessionRecoveryMutations, sessionRecoveryQueries } from './resolvers.sessionRecovery5532.js';
 import { slackQueries } from './resolvers.query.slack.js';
 import { telegramQueries } from './resolvers.query.telegram.js';
 import { mcpQueries } from './resolvers.query.mcp.js';
@@ -66,7 +68,7 @@ import { principalGrantMutations, principalGrantQueries } from './resolvers.prin
 import { grantFieldResolvers, grantQueries } from './resolvers.grant.js';
 import { grantCreateMutations } from './resolvers.grantCreate.js';
 import { grantManageMutations, grantManageQueries } from './resolvers.grantManage.js';
-import { grantActionQueries } from './resolvers.grantActions.js';
+import { grantActionParameterResolvers, grantActionQueries } from './resolvers.grantActions.js';
 import { grantSigningFieldResolvers, grantSigningMutations, grantSigningQueries } from './resolvers.grantSigning.js';
 import { importNodeMutations } from './resolvers.mutation.importNode.js';
 import { assetMutations } from './resolvers.mutation.asset.js';
@@ -185,7 +187,7 @@ export const resolvers = {
   // #1885: an inherited node shows its content and nothing of the base
   // tenant's records (resolvers.inheritedNode.ts).
   // #2064: a non-participant's install-memory write response reads empty (installMemory.ts).
-  Node: withInstallConcealment(withInheritedNodeProjection({ ...typeResolvers.Node, ...nodeApprovalFieldResolvers.Node, ...nodeAttributionFieldResolvers.Node, ...commentFieldResolvers.Node, ...signingFieldResolvers.Node })),
+  Node: withInstallConcealment(withBranchNodeGuard(withInheritedNodeProjection({ ...typeResolvers.Node, ...nodeApprovalFieldResolvers.Node, ...nodeAttributionFieldResolvers.Node, ...commentFieldResolvers.Node, ...signingFieldResolvers.Node }))),
   // #1632: signing requests and signatures.
   CreditBalance: meteringTypeResolvers.CreditBalance,
   SigningRequest: signingFieldResolvers.SigningRequest,
@@ -193,6 +195,7 @@ export const resolvers = {
   GrantSigningRequest: grantSigningFieldResolvers.GrantSigningRequest,
   GrantSigningSelection: grantSigningFieldResolvers.GrantSigningSelection,
   Grant: grantFieldResolvers.Grant,
+  GrantActionParameter: grantActionParameterResolvers,
   GrantSignature: grantFieldResolvers.GrantSignature,
   Comment: commentFieldResolvers.Comment,
   Question: questionFieldResolvers.Question,
@@ -268,6 +271,7 @@ export const resolvers = {
     ...teamRoleQueries,
     ...teamSpecQueries,
     ...sessionQueries,
+    ...sessionRecoveryQueries,
     ...slackQueries,
     ...telegramQueries,
     ...mcpQueries,
@@ -363,6 +367,7 @@ export const resolvers = {
     ...appMutations,
     ...chatMutations,
     ...sessionMutations,
+    ...sessionRecoveryMutations,
     ...slackMutations,
     ...telegramMutations,
     ...mcpMutations,

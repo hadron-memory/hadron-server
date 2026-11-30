@@ -20,6 +20,7 @@ import { Prisma } from '../../generated/prisma/index.js';
 import type { AiModelPrice, PrismaClient, UsageEvent } from '../../generated/prisma/index.js';
 import type { AiConfigOwnerType } from '../aiConfig.js';
 import { generateId } from '../id.js';
+import { debitEnabled } from './switches.js';
 import { PRICE_CACHE_TTL_MS, priceCache } from './priceCache.js';
 import { ownerColumns, ownerWhere, sameOwner, type OwnedRow, type OwnerRef } from '../owner.js';
 import { appendForLiveOwner, LedgerOwnerDeletedError } from './ledgerOwner.js';
@@ -44,21 +45,39 @@ const MTOK = 1_000_000n;
  */
 export const HOST_PRICED_PROVIDERS: ReadonlySet<string> = new Set(['openai-compatible']);
 
-/** FR-006: automatic usage debits are OFF unless explicitly enabled. */
-export function debitEnabled(): boolean {
-  const raw = process.env.BILLING_DEBIT_ENABLED?.trim().toLowerCase();
-  return raw === 'true' || raw === '1';
-}
+/** FR-006: automatic usage debits are OFF unless explicitly enabled. Defined in `./switches.ts` and read per call (#5025). */
+export { debitEnabled } from './switches.js';
 
 /** FR-006: markup applied to platform-key cost when debiting; default 0%. */
 // #5216 (item 2): the recorded markup is an Int4 column, so a value whose basis points exceed it must not reach the insert
 // (it would drop the unit). It falls back to 0, like junk, and warns once per process without echoing the value.
 const MARKUP_BP_MAX = 2147483647;
+/**
+ * #5444 (item 6), a documented bound rather than a ceiling: the largest unit cost, in micro-cents, whose debit at the
+ * largest markup a unit can carry (MARKUP_BP_MAX, from the row column or the env fallback) still fits the int8 ledger
+ * amount. The debit is `ceil(cost * (10000 + bp) / 10000)` (`applyMarkupBp`), a factor of 214749.3647 at MARKUP_BP_MAX,
+ * so it holds any cost up to floor((2^63 - 1) * 10000 / 2147493647) = 42949472980931 micro-cents, about 429,495 USD for
+ * ONE model call. A real call is several orders under it: 4M tokens at 600 USD/MTok costs 2.4e11. Past it, the unit is
+ * still recorded with its cost (the usage row is written before the debit, outside it), so the markup never drops a unit;
+ * only that one debit is not written and the failure is logged. Pinned by #5444 items 6a and 6b.
+ */
+export const MARKUP_DEBIT_COST_BOUND = 42949472980931n;
 let markupEnvWarned = false;
+/** Tests only: re-arm the once-per-process warn lines, so an assertion on them does not depend on test order (#5444 item 3). */
+export function resetMeteringWarningsForTests(): void {
+  markupEnvWarned = false;
+}
+/**
+ * #5444 (item 4): a markup percent in basis points, the ONE rounding both the env guard and the debit use, so the
+ * value the guard admits and the value a unit records cannot drift.
+ */
+function percentToBp(percent: number): number {
+  return Math.round(percent * 100);
+}
 function markupPercent(): number {
   const rawText = process.env.CREDIT_MARKUP_PERCENT;
   const raw = Number(rawText);
-  if (Number.isFinite(raw) && raw >= 0 && Math.round(raw * 100) <= MARKUP_BP_MAX) return raw;
+  if (Number.isFinite(raw) && raw >= 0 && percentToBp(raw) <= MARKUP_BP_MAX) return raw;
   // Unset or empty is the plain default; only a set, unusable value is a misconfiguration worth a line.
   if (rawText !== undefined && rawText.trim() !== '' && !markupEnvWarned) {
     markupEnvWarned = true;
@@ -171,7 +190,7 @@ export function applyMarkupBp(costMicroCents: bigint, basisPoints: number): bigi
 export function applyMarkup(costMicroCents: bigint, percent: number): bigint {
   // Integer-safe: percent is scaled to basis points to survive fractional
   // markups (e.g. 12.5%) without float drift on the bigint path.
-  return applyMarkupBp(costMicroCents, Math.round(percent * 100));
+  return applyMarkupBp(costMicroCents, percentToBp(percent));
 }
 
 /**
@@ -181,7 +200,7 @@ export function applyMarkup(costMicroCents: bigint, percent: number): bigint {
  * remains only as the fleet-wide default).
  */
 export function markupBpFor(price: Pick<AiModelPrice, 'markupBasisPoints'>): number {
-  return price.markupBasisPoints ?? Math.round(markupPercent() * 100);
+  return price.markupBasisPoints ?? percentToBp(markupPercent());
 }
 
 // ── Usage recording (FR-001/003/004) ─────────────────────────────────────
@@ -252,6 +271,8 @@ export async function recordLlmUsage(
   db: PrismaClient,
   params: LlmUsageParams,
 ): Promise<UsageEvent | null> {
+  // #5546: set once the usage row exists, so the fail-open log in the outer catch can say which half failed.
+  let usageKept = false;
   try {
     // #1660 review (local P2-1): the event is stamped at the instant its
     // activity was judged, so it cannot count for a session that lapsed after.
@@ -330,9 +351,14 @@ export async function recordLlmUsage(
       // Only a violation on `app_run_id` retries; any other key still drops the unit as before (known gap, #5246).
       const field = err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2003' ? String(err.meta?.field_name ?? err.meta?.constraint ?? '') : '';
       if (!params.appRunId || !/app_run_id/.test(field)) throw err;
+      // #5444 (item 1): the run row is missing (usually hard-deleted; a caller-supplied id that never existed reads the same),
+      // an anomaly, so the retry is not silent. One line per unit, no value echoed. Deliberately not once-per-process: each
+      // line is one unit recorded without its run.
+      console.warn('metering.usage_run_missing');
       data.appRunId = null;
       event = await db.usageEvent.create({ data });
     }
+    usageKept = true;
     if (charged) {
       try {
         await debitCredits(db, {
@@ -355,18 +381,21 @@ export async function recordLlmUsage(
     // tokens. But log enough to diagnose transient failures post-hoc — a bare
     // error object logs Prisma's message as truncated noise without the P-code
     // or meta that actually identifies the cause (issue #643).
+    // #5546: say which half failed. A debit that fails after the usage write keeps the usage row (still returned as
+    // null, as before); only a failed usage write loses the unit. Same arguments either way, nothing added.
+    const what = usageKept ? 'usage kept, debit NOT recorded' : 'usage NOT recorded';
     if (err instanceof Prisma.PrismaClientKnownRequestError) {
       // Pass meta as a separate arg rather than JSON.stringify-ing it: meta can
       // carry a bigint, which JSON.stringify throws on — and a throw here would
       // defeat the fail-open guarantee. Node's console formatter is bigint-safe.
       console.error(
-        `recordLlmUsage failed (usage NOT recorded): PrismaClientKnownRequestError code=${err.code}`,
+        `recordLlmUsage failed (${what}): PrismaClientKnownRequestError code=${err.code}`,
         'meta:',
         err.meta,
         err,
       );
     } else {
-      console.error('recordLlmUsage failed (usage NOT recorded):', err);
+      console.error(`recordLlmUsage failed (${what}):`, err);
     }
     return null;
   }

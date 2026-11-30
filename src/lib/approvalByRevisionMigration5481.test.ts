@@ -1,5 +1,5 @@
 /**
- * #5481 — the one-time re-anchoring of 20261128150000_approval_by_revision, and the read-only pre-deploy census
+ * #5481 — the one-time re-anchoring of 20261130120000_approval_by_revision, and the read-only pre-deploy census
  * (scripts/db/approval-by-revision-predeploy-5481.sql), run as the real SQL against a fixture in the shape the OLD
  * server left: history rows carry an approval only at the revision it was recorded at.
  *
@@ -18,7 +18,7 @@ import { generateId } from './id.js';
 import { computeApprovalHash } from './approvalHash.js';
 import { approveNodeInTransaction, newestApprovedRevisionOf, revisionApprovalOf } from './nodeApproval.js';
 import { buildNodeRevisionSnapshot, createNodeRevision, revisionStateHashRefreshMarker } from './nodeRevisionSnapshot.js';
-import { COMPILED_BOOT_PROMPT_NODE_TYPE, withCompileWrite } from './bootPrompt.js';
+import { BOOT_PROMPT_COMPILED_ROLE, withCompileWrite } from './bootPrompt.js';
 import { sha256Hex } from './bootCompile/provenance.js';
 import { signaturePayloadBytes, SIGNATURE_PAYLOAD_V3 } from './signing/payload.js';
 import { clearSignatureVerifyCache } from './signing/verify.js';
@@ -26,7 +26,7 @@ import { completeSigningRequestInTransaction, createSigningRequestInTransaction 
 import { resolveServedBootPrompt } from './bootPrompt/serve.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 
-const migration = readFileSync(new URL('../../prisma/migrations/20261128150000_approval_by_revision/migration.sql', import.meta.url), 'utf8');
+const migration = readFileSync(new URL('../../prisma/migrations/20261130120000_approval_by_revision/migration.sql', import.meta.url), 'utf8');
 const census = readFileSync(new URL('../../scripts/db/approval-by-revision-predeploy-5481.sql', import.meta.url), 'utf8');
 
 const ORIGIN = 'https://sign.example.test';
@@ -122,7 +122,7 @@ const compileRow = (nodeId: string, revNo: number, content: string) => db.compil
 });
 async function compiled(content: string): Promise<string> {
   const node = await withCompileWrite(() => db.node.create({
-    data: { id: generateId(), memoryId: placed, loc: `boot:${generateId().slice(0, 6)}`, name: 'compiled', content, role: 'boot-prompt', nodeType: COMPILED_BOOT_PROMPT_NODE_TYPE },
+    data: { id: generateId(), memoryId: placed, loc: `boot:${generateId().slice(0, 6)}`, name: 'compiled', content, role: BOOT_PROMPT_COMPILED_ROLE, nodeType: 'system' },
   }));
   await compileRow(node.id, 1, content);
   await db.agent.update({ where: { id: agentId }, data: { bootPromptNodeId: node.id, bootPromptUrn: `mig5481:sys:${node.id}` } });
@@ -379,7 +379,7 @@ describe('#5481 the read-only pre-deploy census', () => {
     const later = await history(placed, 'later', ['A', 'B', 'A', 'C'], [3]); // no difference in the newest: not listed
     // A pin in the newest compile of a compiled prompt, on an old revision of `table`.
     const compiledNode = await withCompileWrite(() => db.node.create({
-      data: { id: generateId(), memoryId: placed, loc: 'boot:compiled', name: 'compiled', content: 'x', role: 'boot-prompt', nodeType: COMPILED_BOOT_PROMPT_NODE_TYPE },
+      data: { id: generateId(), memoryId: placed, loc: 'boot:compiled', name: 'compiled', content: 'x', role: BOOT_PROMPT_COMPILED_ROLE, nodeType: 'system' },
     }));
     await db.compiledPromptRevision.create({ data: {
       compiledNodeId: compiledNode.id, compiledRevNo: 1, contentHash: sha256Hex('x'), targetKind: 'AGENT', targetAgentId: agentId, occurrenceCount: 2,

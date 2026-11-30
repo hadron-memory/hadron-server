@@ -222,7 +222,6 @@ export const orgMutations = {
         sourceUserId,
         targetUserId,
         actorUserId: ctx.userId ?? null,
-        mergeGlobalRoles: true,
         consentProof: input.consentProof,
       });
     },

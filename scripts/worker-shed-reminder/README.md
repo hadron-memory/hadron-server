@@ -7,8 +7,10 @@ no PostToolUse or PreCompact hook. Output is one JSON object or nothing: on `Use
 continue its turn once with the reminder (see Stop below).
 Any failure is silence with exit 0.
 
-- Source and tests: this directory. Policy numbers come from the team shed policy r16 (task `trim-context-clear-and-recover`),
-  except GLM, which deliberately departs from r16's 100k (next point): Opus 150k, Sonnet 100k, GLM 50k reclaimable;
+- Source and tests: this directory. The reminder points the worker at the shed procedure, task
+  `base-agent-system:tasks:reset-my-context` (installed as the skill `hadron-reset-context`). The policy numbers are set in
+  this script (`THRESHOLDS`), not in that task, whose own guide figures differ; they were taken from the team shed policy r16,
+  whose task no longer exists, except GLM, which deliberately departs from r16's 100k (next point): Opus 150k, Sonnet 100k, GLM 50k reclaimable;
   reclaimable = occupied context minus a fixed 67k floor. After the first fire the reminder escalates once: Opus and Sonnet
   after 50k more, GLM after 20k more.
 - **Why GLM differs** (#4518, 2026-11-19): Claude Code auto-compacts a GLM session at about 167k occupied (92 auto compactions

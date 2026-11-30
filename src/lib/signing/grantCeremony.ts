@@ -125,12 +125,14 @@ export interface GrantRow {
   action: string; action_values: unknown; starts_at: Date | null; expires_at: Date | null; max_uses: number | null; reason: string;
   version: number; activated_at: Date | null; revoked_at: Date | null; holder_departed_at: Date | null;
   requested_by_user_id: string | null; requested_by_worker_id: string | null; requested_by_run_id: string | null;
+  requested_by_agent_id: string | null;
 }
 
 export async function readGrant(tx: Prisma.TransactionClient, grantId: string, appId: string): Promise<GrantRow | null> {
   const [row] = await tx.$queryRaw<GrantRow[]>`
     SELECT id, app_id, user_id, agent_id, worker_id, grantee_app_id, action, action_values, starts_at, expires_at, max_uses, reason,
-           version, activated_at, revoked_at, holder_departed_at, requested_by_user_id, requested_by_worker_id, requested_by_run_id
+           version, activated_at, revoked_at, holder_departed_at, requested_by_user_id, requested_by_worker_id, requested_by_run_id,
+           requested_by_agent_id
       FROM grants WHERE id = ${grantId} AND app_id = ${appId}`;
   return row ?? null;
 }
@@ -175,7 +177,7 @@ export interface GrantCeremonyView {
    * Who wrote that reason: the one who asked for the GRANT (`grants.requested_by_*`), and the worker it came through. Null name: the
    * person was erased, and the link went with them (cor:acl:140:08). Never the account that asked for this signature.
    */
-  reasonAuthor: { name: string | null; via: string | null; run: boolean };
+  reasonAuthor: ReasonAuthor;
   /** Who asked for this SIGNATURE (the signing request's requester). Often a different account from the reason's author. */
   requester: { name: string; via: string | null };
   holder: { kind: 'user' | 'agent' | 'worker' | 'app'; name: string | null };
@@ -203,12 +205,22 @@ export async function requesterOf(tx: Prisma.TransactionClient, r: { requesterUs
  * Who asked for the grant, and so wrote its reason: the person by handle (null once erased) and the worker the request came through; or, when
  * a headless run asked (#3753, `requested_by_run_id`), `run: true` with no name, so the page never calls a run's request an erased person's.
  */
-export async function reasonAuthorOf(tx: Prisma.TransactionClient, g: Pick<GrantRow, 'requested_by_user_id' | 'requested_by_worker_id' | 'requested_by_run_id'>) {
-  const [user, worker] = await Promise.all([
+/**
+ * Who wrote a grant's reason. #4175: when an install copied an agent's grant request (`requested_by_agent_id`), `agent` names that agent
+ * (null name once it is deleted), so the page says the agent's author asked, never the installing person and never an erased person.
+ */
+export interface ReasonAuthor { name: string | null; via: string | null; run: boolean; agent: { name: string | null } | null }
+
+export async function reasonAuthorOf(tx: Prisma.TransactionClient, g: Pick<GrantRow, 'requested_by_user_id' | 'requested_by_worker_id' | 'requested_by_run_id' | 'requested_by_agent_id'>): Promise<ReasonAuthor> {
+  const [user, worker, agent] = await Promise.all([
     g.requested_by_user_id ? tx.user.findFirst({ where: { id: g.requested_by_user_id, deletedAt: null }, select: { handle: true } }) : null,
     g.requested_by_worker_id ? tx.worker.findUnique({ where: { id: g.requested_by_worker_id }, select: { name: true } }) : null,
+    g.requested_by_agent_id ? tx.agent.findFirst({ where: { id: g.requested_by_agent_id, deletedAt: null }, select: { name: true } }) : null,
   ]);
-  return { name: user?.handle ?? null, via: worker?.name ?? null, run: g.requested_by_run_id !== null };
+  return {
+    name: user?.handle ?? null, via: worker?.name ?? null, run: g.requested_by_run_id !== null,
+    agent: g.requested_by_agent_id ? { name: agent?.name ?? null } : null,
+  };
 }
 
 export async function holderName(tx: Prisma.TransactionClient, h: { kind: string; id: string }): Promise<string | null> {
@@ -230,7 +242,20 @@ export async function summaryFor(ctx: Context, tx: Prisma.TransactionClient, g: 
   if (!action || !g.action_values || typeof g.action_values !== 'object' || Array.isArray(g.action_values)) return null;
   const values = g.action_values as Record<string, unknown>;
   const refs: Record<string, { urn: string }> = {};
+  const automations: Record<string, 'schedule' | 'webhook'> = {};
   for (const p of action.parameters) {
+    if (p.type === 'automation-ref') {
+      // #5412: a live schedule or webhook of the grant's own App shows as its kind and id; a gone or foreign one makes the sentence
+      // unsignable, never a guess. An absent key (the parameter is optional) restricts nothing and names nothing.
+      const id = values[p.name];
+      if (id === undefined) continue;
+      if (typeof id !== 'string') return null;
+      const live = { id, appId: g.app_id, deletedAt: null };
+      const [schedule, webhook] = await Promise.all([tx.agentSchedule.findFirst({ where: live, select: { id: true } }), tx.agentWebhook.findFirst({ where: live, select: { id: true } })]);
+      if ((schedule ? 1 : 0) + (webhook ? 1 : 0) !== 1) return null;
+      automations[id] = schedule ? 'schedule' : 'webhook';
+      continue;
+    }
     if (p.type === 'secret-ref') {
       // #3998: the secret shows as its canonical App secret URN (urn-lib-js 0.0.22). A gone or foreign secret is unsignable.
       const id = values[p.name];
@@ -291,7 +316,7 @@ export async function summaryFor(ctx: Context, tx: Prisma.TransactionClient, g: 
     }
   }
   try {
-    return renderGrantSummary({ action, app: { urn: appUrn }, values, refs });
+    return renderGrantSummary({ action, app: { urn: appUrn }, values, refs, automations });
   } catch (e) {
     if (e instanceof GrantSummaryError) return null;
     throw e;

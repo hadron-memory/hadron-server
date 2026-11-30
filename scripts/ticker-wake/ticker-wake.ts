@@ -93,7 +93,7 @@
  *        tsx ticker-wake.ts loop [--interval <seconds>=120] [--budget <seconds>=interval]
  */
 import { spawn } from 'node:child_process';
-import { chmodSync, linkSync, mkdirSync, readFileSync, realpathSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, linkSync, mkdirSync, readFileSync, realpathSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -229,6 +229,70 @@ type Receipts = Record<string, Receipt>; // by worker id
 /** Old requests displaced by NEW tick work, retained for a person; never treated as delivered evidence. */
 type NeedsPerson = Record<string, Ambiguous & { workerId: string }>;
 const NEEDS_PERSON_FILE = 'needs-person.json';
+/**
+ * #2363: most entries one worker keeps in needs-person.json before the oldest unprotected ones are archived. The pin
+ * bounds against this constant, not its value.
+ */
+export const NEEDS_PERSON_CAP_PER_WORKER = 20;
+/**
+ * Where an evicted entry's identity goes first (append-only, one JSON line each, never the wake text or detail): the
+ * archive is the only record that an earlier prompt may have executed, so no age trims it (cor:agt:080:16, :17).
+ */
+const NEEDS_PERSON_EVICTED_FILE = 'needs-person-evicted.log';
+const needsPersonKey = (e: Ambiguous, workerId: string): string => JSON.stringify([workerId, e.receiver, e.at, e.requestId ?? null]);
+/**
+ * Duplicate writes skipped by retainNeedsPerson during the current run (main resets it once the lock is held), per entry key; bounded by the entries in needs-person.json (gate amendment 6413701804: a duplicate
+ * "skips + counts"; diagnostics are ONE line per entry per run, so only the first skip of an entry logs, and the total
+ * is shown once at the end of the run). Identities only, never wake text.
+ */
+const needsPersonSkips = new Map<string, number>();
+export const needsPersonSkipTotals = (): { skipped: number; entries: number } =>
+  ({ skipped: [...needsPersonSkips.values()].reduce((a, b) => a + b, 0), entries: needsPersonSkips.size });
+export const resetNeedsPersonSkips = (): void => needsPersonSkips.clear();
+
+/**
+ * #2363: retain an old request for a person under a per-worker cap. Dedup is on the entry's own tuple
+ * `[workerId, receiver, at, requestId ?? null]`: a duplicate is skipped and never overwrites stored evidence (`first`
+ * false, `skipped` the entry's running skip count). Per worker, the newest entry (by `at`) and every entry for the worker's `currentReceiver` are protected,
+ * because `unresolved` reads exactly those entries' coverage and evicting one could let an old prompt be typed again; so a
+ * worker holds at most max(K, protected) entries. Candidates go oldest `at` first, each archive line written BEFORE the
+ * entry leaves the file; a failed log write holds the eviction (the entries stay, over the cap for now). Only a failed
+ * write of needs-person.json throws, and then the in-memory state is put back.
+ */
+export function retainNeedsPerson(
+  dir: string, needsPerson: NeedsPerson, entry: Ambiguous, workerId: string, currentReceiver: string, now: number,
+): { first: boolean; evicted: number; evictionHeld: boolean; holdCause?: string; skipped?: number } {
+  const key = needsPersonKey(entry, workerId);
+  if (needsPerson[key] !== undefined) {
+    const skipped = (needsPersonSkips.get(key) ?? 0) + 1;
+    needsPersonSkips.set(key, skipped);
+    return { first: false, evicted: 0, evictionHeld: false, skipped };
+  }
+  const before = { ...needsPerson };
+  needsPerson[key] = { ...entry, workerId };
+  const mine = Object.entries(needsPerson).filter(([, e]) => e.workerId === workerId);
+  let newest: string | undefined;
+  for (const [k, e] of mine) if (newest === undefined || e.at >= needsPerson[newest].at) newest = k;
+  const candidates = mine.filter(([k, e]) => k !== newest && e.receiver !== currentReceiver)
+    .sort((a, b) => a[1].at - b[1].at || (a[0] < b[0] ? -1 : 1));
+  const drop = candidates.slice(0, Math.max(0, mine.length - NEEDS_PERSON_CAP_PER_WORKER));
+  let evictionHeld = false;
+  let holdCause: string | undefined;
+  if (drop.length) {
+    try {
+      appendFileSync(join(dir, NEEDS_PERSON_EVICTED_FILE), drop.map(([, e]) => JSON.stringify({
+        evictedAt: new Date(now).toISOString(), workerId, receiver: e.receiver, at: e.at, requestId: e.requestId ?? null,
+      }) + '\n').join(''), { mode: 0o644 });
+      for (const [k] of drop) delete needsPerson[k];
+    } catch (e) { evictionHeld = true; holdCause = errno(e); drop.length = 0; }
+  }
+  try { saveReceipts(dir, needsPerson, NEEDS_PERSON_FILE); } catch (e) {
+    for (const k of Object.keys(needsPerson)) delete needsPerson[k];
+    Object.assign(needsPerson, before);
+    throw e;
+  }
+  return { first: true, evicted: drop.length, evictionHeld, ...(holdCause ? { holdCause } : {}) };
+}
 
 /**
  * #2746: the per-pass hold reasons, readable by the host's non-privileged user (stdout goes to a journal it cannot read).
@@ -274,7 +338,7 @@ export function holdOf(body: string): HoldCode | 'ok' | 'info' {
     [/^nudged .*ack FAILED/, 'ack-failed'],
     [/^ack-only recovery FAILED/, 'ack-failed'],
     [/^(nudged .*; acked|ack-only recovery acked|WOULD )/, 'ok'],
-    [/^(earlier request needs a person .*newer ticks are a fresh request|earlier request (reconciled|resolved)|open-task count unknown|tick line not typeable|retired ambiguity)/, 'info'],
+    [/^(earlier request needs a person .*newer ticks are a fresh request|earlier request (reconciled|resolved)|open-task count unknown|tick line not typeable|retired ambiguity|needs-person (retention|entry already retained|duplicates skipped))/, 'info'],
     [/^held \(/, 'other'],
   ];
   for (const [re, code] of rules) if (re.test(body)) return code;
@@ -836,7 +900,7 @@ export async function pass(cfg: Config, run: Runner, opts: Opts = {}, log: Log =
       const undeliverable = w.reasons.filter((r: any) => r.kind === 'TASK'
         && !(r.task && DELIVERED_EVENTS.has(r.task.event) && typeof r.task.id === 'string' && TASK_ID.test(r.task.id)
           && (r.task.event !== 'ALARM' || (typeof r.task.eventId === 'string' && TASK_ID.test(r.task.eventId)))));
-      if (undeliverable.length) other.push(...new Set(undeliverable.map((r: any) => (DELIVERED_EVENTS.has(r.task?.event) ? 'TASK' : `TASK ${safeEvent(r.task?.event)}`))));
+      if (undeliverable.length) other.push(...new Set<string>(undeliverable.map((r: any): string => (DELIVERED_EVENTS.has(r.task?.event) ? 'TASK' : `TASK ${safeEvent(r.task?.event)}`))));
       if (other.length) { log(`${ts} ${name}: left alone (also carries ${other.join(',')}; the proof would record them delivered unseen)`); return; }
       const entry = receivers.entry(id, name);
       if (!entry) { log(`${ts} ${name}: held (${receivers.why(id)} on this host)`); return; }
@@ -917,6 +981,11 @@ export async function pass(cfg: Config, run: Runner, opts: Opts = {}, log: Log =
         // An unreconciled earlier request is reconciled with ITS OWN identity. Reissuing it can still perform input, so it
         // needs the same receiver and composer safety. An unresolved request may only be displaced by NEW ticks
         // after two cadences; the old request is never replayed without its id.
+        const noteRetention = (k: { evicted: number; evictionHeld: boolean; holdCause?: string; skipped?: number }): void => {
+          if (k.skipped === 1) log(`${ts} ${name}: needs-person entry already retained; duplicate skipped, stored evidence kept (further skips of it are counted, not logged)`);
+          if (k.evicted) log(`${ts} ${name}: needs-person retention archived ${k.evicted} oldest entries to ${NEEDS_PERSON_EVICTED_FILE} (cap ${NEEDS_PERSON_CAP_PER_WORKER} per worker)`);
+          if (k.evictionHeld) log(`${ts} ${name}: needs-person retention over the cap (${NEEDS_PERSON_CAP_PER_WORKER}); the archive line could not be written (${k.holdCause ?? 'error'}), so nothing was evicted`);
+        };
         const allowFreshTick = (p: Ambiguous): boolean => {
           if (dry || now - p.at < NEEDS_PERSON_AFTER_MS
             || p.receiver !== receiver || typeof term0?.incarnationId !== 'string' || !term0.incarnationId) return false;
@@ -1058,9 +1127,7 @@ export async function pass(cfg: Config, run: Runner, opts: Opts = {}, log: Log =
             log(`${ts} ${name}: held (the terminal incarnation changed before the fresh request); nothing sent`);
             return;
           }
-          const key = JSON.stringify([id, displaced.receiver, displaced.at, displaced.requestId ?? null]);
-          needsPerson[key] = { ...displaced, workerId: id };
-          try { saveReceipts(stateDir, needsPerson, NEEDS_PERSON_FILE); } catch (e) {
+          try { noteRetention(retainNeedsPerson(stateDir, needsPerson, displaced, id, receiver, now)); } catch (e) {
             log(`${ts} ${name}: held (the old request could not be retained: ${errno(e)}); nothing sent`);
             return;
           }
@@ -1077,10 +1144,11 @@ export async function pass(cfg: Config, run: Runner, opts: Opts = {}, log: Log =
           }
           // Archive first, then atomically replace only this worker's receipt with normal send intent.
           // A crash between writes retains the original ambiguity; no read mark/task/wake is acked here.
-          const key = JSON.stringify([id, retiredReceiver.receiver, retiredReceiver.at, retiredReceiver.requestId ?? null]);
-          firstRetirement = needsPerson[key] === undefined;
-          needsPerson[key] = { ...retiredReceiver, workerId: id };
-          try { saveReceipts(stateDir, needsPerson, NEEDS_PERSON_FILE); } catch (e) {
+          try {
+            const kept = retainNeedsPerson(stateDir, needsPerson, retiredReceiver, id, receiver, now);
+            firstRetirement = kept.first;
+            noteRetention(kept);
+          } catch (e) {
             log(`${ts} ${name}: held (the old request could not be retained: ${errno(e)}); nothing sent`);
             return;
           }
@@ -1303,6 +1371,7 @@ export async function main(argv: string[], deps: MainDeps = {}): Promise<number>
   if (dry) { await pass(cfg, run, opts, log, stateDir); return 0; }
   let release: () => void;
   try { release = acquireLock(stateDir); } catch (e) { log(`ticker-wake: ${describeError(e)}`); return 1; }
+  resetNeedsPersonSkips(); // the skip count is per RUN: nothing counted before this run (or by an earlier one in this process) shows in its summary
   try {
     // Fixed slots: a pass starts on a slot boundary. One that overran its slot skips the slots it covered (logged) and
     // the next pass starts on the following boundary, so passes never run back to back or pile up behind a slow one.
@@ -1321,7 +1390,14 @@ export async function main(argv: string[], deps: MainDeps = {}): Promise<number>
       }
       await (deps.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms))))(next - ended);
     }
-  } finally { release(); }
+  } finally {
+    // The lock goes first: a diagnostic can never keep it (a throwing log or clock must not leak the single-instance lock).
+    release();
+    const { skipped, entries } = needsPersonSkipTotals();
+    if (skipped) {
+      try { log(`${new Date(clock()).toISOString()} needs-person duplicates skipped this run: ${skipped} across ${entries} entr${entries === 1 ? 'y' : 'ies'}`); } catch { /* a summary line never fails the run */ }
+    }
+  }
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

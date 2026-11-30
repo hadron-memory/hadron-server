@@ -2,12 +2,13 @@
  * #5434 (owner limits, Holger's answer A on cor:acl:150:02): the nodes a user writes in their personal memory made under an Agent
  * (`memories.user_memory_of_agent_id` set, class personal or private, so `user_id` is set) count toward THAT USER's `nodes` limit and
  * not toward the Agent's organization. One shared "counts-for" owner decides it, for the count (both paths) and for every door; the
- * stored owner (`organization_id` / `owner_user_id`) is NOT changed. `nodeBytes` and `assetBytes` stay as stored (open for Holger).
+ * stored owner (`organization_id` / `owner_user_id`) is NOT changed. `nodeBytes` stays as stored; #5506 moved `assetBytes` to the same rule.
  *
  * RED on main: the count and every door judge these nodes against the stored owner (the Agent's organization).
  */
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApolloServer } from '@apollo/server';
+import type { Prisma } from '../../../generated/prisma/index.js';
 import { db } from '../../../integrations/db/client.js';
 import { cleanDb } from '../../../test/helpers.js';
 import { waitForLockWaitersBlockedBy } from '../../../test/lockWait.js';
@@ -42,7 +43,7 @@ const TRANSFER = `mutation($ref: ID!, $org: ID) { transferMemoryOwnership(memory
 const CLONE_MEMORY = `mutation($ref: ID!, $urn: String!) { cloneMemory(ref: $ref, targetUrn: $urn) { id } }`;
 const EXTRACT = `mutation($ref: ID!, $urn: String!, $move: Boolean) { extractParentNodeToMemory(parentRef: $ref, targetUrn: $urn, move: $move) { id } }`;
 const LIMITS = `query($orgRef: String, $userRef: ID) { ownerLimits(orgRef: $orgRef, userRef: $userRef) { key limit used } }`;
-const ctxOf = (userId: string): Partial<Context> => ({ userId, roles: ['READER'] as never });
+const ctxOf = (userId: string): Partial<Context> => ({ userId, roles: ['READER'] });
 const code = (r: Result) => r.errors?.[0]?.extensions?.code ?? null;
 const used = (owner: OwnerRef) => OWNER_LIMIT_KEYS.nodes.count(db, owner);
 const limitWhere = (owner: OwnerRef) => ('userId' in owner ? { ownerUserId: owner.userId } : { organizationId: owner.organizationId });
@@ -50,8 +51,8 @@ const limitWhere = (owner: OwnerRef) => ('userId' in owner ? { ownerUserId: owne
 async function cap(owner: OwnerRef, room = 0n) {
   await db.ownerLimit.create({ data: { id: generateId(), ...limitWhere(owner), key: 'nodes', limitValue: (await used(owner)) + room, sourceType: 'manual', sourceId: generateId(), note: 't' } });
 }
-const node = (memoryId: string, loc: string, extra: Record<string, unknown> = {}) =>
-  db.node.create({ data: { id: generateId(), memoryId, loc, name: loc, content: `Body ${loc}`, ...extra } as never });
+const node = (memoryId: string, loc: string, extra: Partial<Prisma.NodeUncheckedCreateInput> = {}) =>
+  db.node.create({ data: { id: generateId(), memoryId, loc, name: loc, content: `Body ${loc}`, ...extra } });
 const nodes = (memoryId: string, locs: string[]) => Promise.all(locs.map((l) => node(memoryId, l)));
 
 let u: string, v: string, x: string, orgId: string, orgUrn: string;
@@ -63,7 +64,8 @@ let mU: string; // u's own free-standing personal memory
 let mO: string; // an organization knowledge memory
 let mV: string; // v's per-Agent memory (another user)
 
-const mem = (data: Record<string, unknown>) => db.memory.create({ data: { id: generateId(), vectorIndexEnabled: false, ...data } as never }).then((m) => m.id);
+type MemoryFixture = Omit<Prisma.MemoryUncheckedCreateInput, 'id'>;
+const mem = (data: MemoryFixture) => db.memory.create({ data: { id: generateId(), vectorIndexEnabled: false, ...data } }).then((m) => m.id);
 
 beforeEach(async () => {
   await cleanDb(db);
@@ -268,7 +270,7 @@ describe('#5434 pin 4: the user\'s limit key is the one taken, last, for a write
 
 describe('#5434 pin 5: the row-level rule and the SQL count are one rule', () => {
   it('for every memory shape, the owner countsForOwnerOf names is the owner whose count includes the node, and nobody else\'s', async () => {
-    const shapes: Array<[string, Record<string, unknown>]> = [
+    const shapes: Array<[string, MemoryFixture]> = [
       ['organization knowledge', { name: 's1', urn: `${orgUrn}:s1`, class: 'knowledge', organizationId: orgId, visibility: 'ORGANIZATION' }],
       ['a person\'s own free-standing memory', { name: 's2', urn: `c5434-u:s2`, class: 'knowledge', ownerUserId: u }],
       ['a person\'s own personal memory', { name: 's3', urn: `c5434-u:s3`, class: 'personal', userId: u, ownerUserId: u }],

@@ -23,6 +23,7 @@
 import * as Sentry from '@sentry/node';
 import { Prisma, type PrismaClient } from '../generated/prisma/index.js';
 import { db as globalDb } from '../integrations/db/client.js';
+import { requireOrgRole } from './auth/appParticipantRead.js';
 import { toNaiveUtc } from './sessionActivity.js';
 import { deleteSlackToolConnection } from './slackClient.js';
 import { deleteTelegramToolConnection } from './telegramClient.js';
@@ -37,6 +38,15 @@ export type TeardownAttempt = 'confirmed' | 'failed' | 'capped' | 'skipped';
 /** Ten attempts, then CAPPED with one alarm (cor:int:030:03 clause 4). */
 export const CHAT_TOOL_TEARDOWN_MAX_ATTEMPTS = 10;
 export const CHAT_TOOL_TEARDOWN_CAPPED_TAG = 'chat_tool_teardown.capped';
+/** #5616: a refused create whose teardown intent could not be recorded — the one unrecoverable leak this file has. */
+export const CHAT_TOOL_TEARDOWN_UNRECORDED_TAG = 'chat_tool_teardown.refused_create_unrecorded';
+
+/** The core table each kind's registrations are rows of. Exhaustive on purpose: a widened ChatToolKind fails to compile here
+ * instead of silently routing to the telegram table (the ternary fallthrough #5616's blind review flagged). */
+const CHAT_TOOL_TABLE: Record<ChatToolKind, Prisma.Sql> = {
+  slack: Prisma.raw('slack_connections'),
+  telegram: Prisma.raw('telegram_connections'),
+};
 /** Intents one sweep pass attempts at most; the rest wait for the next pass (oldest, never-attempted first). */
 export const CHAT_TOOL_TEARDOWN_SWEEP_BATCH = 20;
 const RECONCILE_BATCH = 100;
@@ -114,6 +124,63 @@ export async function recordChatToolTeardown(
   return rows[0] ? asTeardown(rows[0]) : null;
 }
 
+/**
+ * #5610 — the teardown intent for a registration NO core row will ever point at, because the create that minted it was
+ * refused AFTER the tool call (authority re-judge) or the re-judge itself failed operationally: nothing was written, so
+ * there is no row to soft-delete and no delete-time intent — this insert IS the record (hrn:node:hadronmemory.com:specs:cor:int:030:03
+ * clauses 1-2: the registration exists at the tool and must not outlive a create that will never complete). `connection_id`
+ * is NULL on purpose. ONE statement, atomic in the liveness judgment: the intent is recorded only while NO live core row
+ * holds the tool connection id, so the winner of a concurrent or repeated registration keeps its registration (#4829
+ * idempotency can hand one id to two callers — the same guard the doors' write-failure paths keep). ON CONFLICT keeps a
+ * repeat refusal from doubling the intent.
+ */
+export async function recordRefusedCreateTeardown(
+  db: PrismaClient,
+  registration: { kind: ChatToolKind; provider: string; toolConnectionId: string },
+): Promise<ChatToolTeardown | null> {
+  const table = CHAT_TOOL_TABLE[registration.kind];
+  const rows = await db.$queryRaw<IntentRow[]>(Prisma.sql`
+    INSERT INTO chat_tool_teardown_intents (id, kind, provider, tool_connection_id, connection_id, state, attempts, created_at)
+    SELECT replace(gen_random_uuid()::text, '-', ''), ${registration.kind}, ${registration.provider}, ${registration.toolConnectionId}, NULL, 'PENDING', 0, ${NOW_UTC}
+    WHERE NOT EXISTS (SELECT 1 FROM ${table} WHERE tool_connection_id = ${registration.toolConnectionId} AND deleted_at IS NULL)
+    ON CONFLICT (kind, tool_connection_id) DO NOTHING
+    RETURNING id, kind, provider, tool_connection_id`);
+  return rows[0] ? asTeardown(rows[0]) : null;
+}
+
+/**
+ * #5610 — the create doors' authority re-judge, AFTER the tool call, at the write. The tool call is a wait (a live HTTP
+ * round-trip to the capability tool); a caller whose admin authority ended during it — membership revoked or soft-deleted,
+ * the org soft-deleted — must not get an org-owned connection row holding the bot tokens. The judgement is the door's OWN
+ * first check re-run (`requireOrgRole` over the live database state), so a refusal is byte-identical to the one a
+ * non-admin gets upfront: no distinct "revoked during the call" answer exists.
+ *
+ * On ANY failure (the denial, or an operational fault — both mean this path writes no row) the fresh registration is
+ * torn down through the GUARANTEED path, not a bare fire-and-forget delete: {@link recordRefusedCreateTeardown} records
+ * the intent so a lost in-line delete is retried by the sweep, {@link dispatchChatToolTeardown} attempts the delete at
+ * once, and the original error is rethrown unchanged. A registration a live core row already holds is left alone.
+ * A failure to RECORD the intent still never masks the original error, but it is no longer silent
+ * ({@link reportUnrecordedRefusedCreate}): without the alarm, the registration would sit at the tool holding tokens with
+ * no intent, no row and no sweep — an orphan nobody could see (#5616 review).
+ */
+export async function rejudgeAuthorityAfterToolCall(
+  ctx: Parameters<typeof requireOrgRole>[0],
+  orgId: string,
+  registration: { kind: ChatToolKind; provider: string; toolConnectionId: string },
+): Promise<void> {
+  try {
+    await requireOrgRole(ctx, orgId, 'ADMIN');
+  } catch (err) {
+    // The refusal still propagates unchanged; only the recording failure is reported, never swallowed silently.
+    const torn = await recordRefusedCreateTeardown(ctx.db, registration).catch((error: unknown) => {
+      reportUnrecordedRefusedCreate(registration, error);
+      return null;
+    });
+    if (torn) dispatchChatToolTeardown([torn]);
+    throw err;
+  }
+}
+
 /** The alarm: ids only, never a token. One event per intent (fingerprint), raised only by the one guarded transition to CAPPED. */
 function reportCapped(c: { intentId: string; kind: string; provider: string; toolConnectionId: string; attempts: number }): void {
   console.error(`[chatToolTeardown] ${c.kind} teardown CAPPED after ${c.attempts} attempts: the tool still holds ${c.provider}/${c.toolConnectionId}; an operator must requeue or clean it`);
@@ -128,9 +195,37 @@ function reportCapped(c: { intentId: string; kind: string; provider: string; too
 }
 
 /**
+ * #5616 — the alarm for a refused create whose teardown intent could not be recorded. The refusal itself still propagates
+ * unchanged, but the outcome is the one leak the intent exists to prevent: the tool holds a token-bearing registration with
+ * NO core row, NO intent and therefore nothing any sweep can retry. Without this event nobody could see it (#5616 review:
+ * the old `.catch(() => null)` swallowed it whole). Ids only, never a token; fingerprinted per registration so a repeated
+ * fault raises one event, not a flood.
+ */
+function reportUnrecordedRefusedCreate(r: { kind: ChatToolKind; provider: string; toolConnectionId: string }, error: unknown): void {
+  console.error(`[chatToolTeardown] ${r.kind} refused-create teardown intent NOT recorded for ${r.provider}/${r.toolConnectionId}: the tool holds a registration no sweep can retry; an operator must clean it`, error);
+  try {
+    Sentry.captureMessage('Chat tool refused-create teardown intent not recorded: the tool holds a registration core cannot retry', {
+      level: 'error',
+      tags: { [CHAT_TOOL_TEARDOWN_UNRECORDED_TAG]: 'true', kind: r.kind },
+      fingerprint: [CHAT_TOOL_TEARDOWN_UNRECORDED_TAG, r.toolConnectionId],
+      extra: { kind: r.kind, provider: r.provider, toolConnectionId: r.toolConnectionId },
+    });
+  } catch { /* an alarm must not break the refusal */ }
+}
+
+/**
  * One attempt on one intent, claimed by a single guarded update (PENDING, due, under the cap): a concurrent caller, or an intent
  * confirmed, capped, not yet due or unknown, is 'skipped' and asks the tool nothing. The tool's success confirms; anything else is a
  * failed attempt; the tenth failure caps the intent and raises the alarm once. Never throws.
+ *
+ * #5616: liveness is re-judged at DELETE time. A refused-create intent was recorded while no live core row held the
+ * registration, but that judgment saw only COMMITTED rows — #4829 idempotency can hand one tool id to two callers, and the
+ * winner's row may land after the loser's intent. A live row now holding the id disproves the intent's premise (no core row
+ * will EVER point at the registration), so the intent is CANCELLED — deleted, not left to spin — and the winner keeps its
+ * registration. Every other intent source is unaffected by construction: its core row was soft-deleted in the same
+ * transaction that recorded the intent, and `tool_connection_id` is unique over live AND soft-deleted rows, so no live row
+ * can hold the id. The residual window (a winner row committing between this check and the tool's delete) is the same
+ * accepted check-then-delete shape the doors' write-failure paths keep.
  */
 export async function attemptChatToolTeardown(db: PrismaClient, intentId: string, now: Date = new Date()): Promise<TeardownAttempt> {
   const nowUtc = toNaiveUtc(now);
@@ -141,6 +236,15 @@ export async function attemptChatToolTeardown(db: PrismaClient, intentId: string
     RETURNING kind, provider, tool_connection_id, attempts`);
   const intent = claimed[0];
   if (!intent) return 'skipped';
+  // The winner/loser cancel (#5616): delete the intent, never the winner's registration. ($queryRaw, not $executeRaw, so
+  // a stubbed client whose outcome WRITE fails still reaches the tool call — the #4945 retry contract.)
+  const cancelled = await db.$queryRaw<Array<{ id: string }>>(Prisma.sql`
+    DELETE FROM chat_tool_teardown_intents
+    WHERE id = ${intentId} AND state = 'PENDING'
+      AND EXISTS (SELECT 1 FROM ${CHAT_TOOL_TABLE[intent.kind as ChatToolKind]}
+                  WHERE tool_connection_id = ${intent.tool_connection_id} AND deleted_at IS NULL)
+    RETURNING id`);
+  if (cancelled.length === 1) return 'skipped';
   const call = intent.kind === 'slack' ? deleteSlackToolConnection : deleteTelegramToolConnection;
   const confirmed = await Promise.resolve().then(() => call(intent.provider, intent.tool_connection_id)).then((ok) => ok === true, () => false);
   if (confirmed) {
