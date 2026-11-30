@@ -23,6 +23,7 @@
 import * as Sentry from '@sentry/node';
 import { Prisma, type PrismaClient } from '../generated/prisma/index.js';
 import { db as globalDb } from '../integrations/db/client.js';
+import { requireOrgRole } from './auth/appParticipantRead.js';
 import { toNaiveUtc } from './sessionActivity.js';
 import { deleteSlackToolConnection } from './slackClient.js';
 import { deleteTelegramToolConnection } from './telegramClient.js';
@@ -112,6 +113,57 @@ export async function recordChatToolTeardown(
     ON CONFLICT (kind, tool_connection_id) DO NOTHING
     RETURNING id, kind, provider, tool_connection_id`);
   return rows[0] ? asTeardown(rows[0]) : null;
+}
+
+/**
+ * #5610 — the teardown intent for a registration NO core row will ever point at, because the create that minted it was
+ * refused AFTER the tool call (authority re-judge) or the re-judge itself failed operationally: nothing was written, so
+ * there is no row to soft-delete and no delete-time intent — this insert IS the record (hrn:node:hadronmemory.com:specs:cor:int:030:03
+ * clauses 1-2: the registration exists at the tool and must not outlive a create that will never complete). `connection_id`
+ * is NULL on purpose. ONE statement, atomic in the liveness judgment: the intent is recorded only while NO live core row
+ * holds the tool connection id, so the winner of a concurrent or repeated registration keeps its registration (#4829
+ * idempotency can hand one id to two callers — the same guard the doors' write-failure paths keep). ON CONFLICT keeps a
+ * repeat refusal from doubling the intent.
+ */
+export async function recordRefusedCreateTeardown(
+  db: PrismaClient,
+  registration: { kind: ChatToolKind; provider: string; toolConnectionId: string },
+): Promise<ChatToolTeardown | null> {
+  const table = registration.kind === 'slack' ? Prisma.raw('slack_connections') : Prisma.raw('telegram_connections');
+  const rows = await db.$queryRaw<IntentRow[]>(Prisma.sql`
+    INSERT INTO chat_tool_teardown_intents (id, kind, provider, tool_connection_id, connection_id, state, attempts, created_at)
+    SELECT replace(gen_random_uuid()::text, '-', ''), ${registration.kind}, ${registration.provider}, ${registration.toolConnectionId}, NULL, 'PENDING', 0, ${NOW_UTC}
+    WHERE NOT EXISTS (SELECT 1 FROM ${table} WHERE tool_connection_id = ${registration.toolConnectionId} AND deleted_at IS NULL)
+    ON CONFLICT (kind, tool_connection_id) DO NOTHING
+    RETURNING id, kind, provider, tool_connection_id`);
+  return rows[0] ? asTeardown(rows[0]) : null;
+}
+
+/**
+ * #5610 — the create doors' authority re-judge, AFTER the tool call, at the write. The tool call is a wait (a live HTTP
+ * round-trip to the capability tool); a caller whose admin authority ended during it — membership revoked or soft-deleted,
+ * the org soft-deleted — must not get an org-owned connection row holding the bot tokens. The judgement is the door's OWN
+ * first check re-run (`requireOrgRole` over the live database state), so a refusal is byte-identical to the one a
+ * non-admin gets upfront: no distinct "revoked during the call" answer exists.
+ *
+ * On ANY failure (the denial, or an operational fault — both mean this path writes no row) the fresh registration is
+ * torn down through the GUARANTEED path, not a bare fire-and-forget delete: {@link recordRefusedCreateTeardown} records
+ * the intent so a lost in-line delete is retried by the sweep, {@link dispatchChatToolTeardown} attempts the delete at
+ * once, and the original error is rethrown unchanged. A registration a live core row already holds is left alone.
+ */
+export async function rejudgeAuthorityAfterToolCall(
+  ctx: Parameters<typeof requireOrgRole>[0],
+  orgId: string,
+  registration: { kind: ChatToolKind; provider: string; toolConnectionId: string },
+): Promise<void> {
+  try {
+    await requireOrgRole(ctx, orgId, 'ADMIN');
+  } catch (err) {
+    // A failed intent lookup must not mask the refusal (the doors' own lookup failures skip the teardown): rethrow err.
+    const torn = await recordRefusedCreateTeardown(ctx.db, registration).catch(() => null);
+    if (torn) dispatchChatToolTeardown([torn]);
+    throw err;
+  }
 }
 
 /** The alarm: ids only, never a token. One event per intent (fingerprint), raised only by the one guarded transition to CAPPED. */

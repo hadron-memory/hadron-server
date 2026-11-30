@@ -89,11 +89,11 @@ beforeEach(async () => {
   vi.mocked(createTelegramToolConnection).mockReset();
   vi.mocked(createTelegramToolConnection).mockResolvedValue(telegramIdentity());
   vi.mocked(deleteTelegramToolConnection).mockClear();
-  vi.mocked(deleteTelegramToolConnection).mockResolvedValue(undefined);
+  vi.mocked(deleteTelegramToolConnection).mockResolvedValue(false); // the tool does not confirm: the intent stays PENDING
   vi.mocked(createSlackToolConnection).mockReset();
   vi.mocked(createSlackToolConnection).mockResolvedValue(slackIdentity());
   vi.mocked(deleteSlackToolConnection).mockClear();
-  vi.mocked(deleteSlackToolConnection).mockResolvedValue(undefined);
+  vi.mocked(deleteSlackToolConnection).mockResolvedValue(false);
   org = await db.organization.create({ data: { id: generateId(), name: 'rj-org', urn: 'rj-org' } });
   app = await db.app.create({ data: { id: generateId(), organizationId: org.id, name: 'rj-app', urn: 'rj-org::rj-app' } });
   admin = await createUser('admin', org.id, 'ADMIN');
