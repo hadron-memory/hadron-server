@@ -15259,9 +15259,10 @@ export const typeDefs = `#graphql
     the full four-point disclosure on \`error.disclosure\` (single source of
     truth in \`FR_026_DISCLOSURE\` — see \`src/lib/entityRef/errors.ts\`). The
     disclosure states that the vectors are stored unencrypted, that the passage
-    text is not stored for an encrypted memory (#5094), and that revoking
-    removes the stored vectors. On a
-    non-encrypted memory the flag is a no-op.
+    text is not stored for an encrypted memory (#5094). Its remaining points are:
+    (c) Anyone with database access is therefore a potential viewer of the stored vectors and of whatever inversion recovers from them, even though the content column itself is encrypted.
+    (d) The opt-in is revocable; revoking stops further indexing AND removes the memory's already-stored vectors.
+    On a non-encrypted memory the flag is a no-op.
     """
     updateMemory(ref: ID!, name: String, urn: String, orgRef: ID, shortDescription: String, description: String, data: JSON, tags: [String!], license: String, category0: String, category1: String, category2: String, iconUrl: String, heroUrl: String, homeUrl: String, source: String, readBranch: String, writeBranch: String, visibility: MemoryVisibility, listedOnMarketplace: Boolean, vectorIndexEnabled: Boolean, embeddingSource: EmbeddingSource, acknowledgeVectorInversionRisk: Boolean, chunkTokens: Int, chunkOverlap: Int, forceFixedSize: Boolean, maxRevCount: Int, schema: JSON): Memory!
 

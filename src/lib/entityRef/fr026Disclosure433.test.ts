@@ -1,14 +1,7 @@
 /**
- * #433 (Holger, 2026-11-22: "reword the disclosure now"): FR_026_DISCLOSURE understated what an encrypted memory with an opted-in vector
- * index keeps in the database. Its points (b) and (c) said inversion can only PARTIALLY reconstruct text, but `node_embeddings.chunk_text`
- * holds the VERBATIM text of every indexed content chunk, unencrypted (embedNodes.ts passes `chunkText: ch.text`, vectors.ts
- * `upsertChunkVectors` inserts it with no encryption branch). The wording is the acceptance, so it is pinned here exactly, and each point
- * by what it must say, so a later edit that softens one fails a named pin. The four points stay four (3009-encrypted-refusal-codes pins
- * the count on the wire); point (d) names the chunk text because revoking really deletes whole `node_embeddings` rows (the revoke pin is
- * in 033-us5-encrypted.test.ts). The disclosure is conditional on the index including content passages, because an abstract-only index
- * (the default source) stores no chunk text: saying otherwise would overstate it the other way.
- *
- * No behaviour or storage change, and no re-consent for memories that acknowledged the older wording (the ruling's scope).
+ * #5536 / #5094 — encrypted memories store plaintext vectors and passage
+ * offsets, but no passage text. Pin the four-point disclosure and the SDL
+ * wording so the owner's acknowledgement describes the exposure accurately.
  */
 import { describe, expect, it } from 'vitest';
 import { EncryptedVectorIndexNotAcknowledgedError, FR_026_DISCLOSURE } from './errors.js';
@@ -16,8 +9,7 @@ import { typeDefs } from '../../api/graphql/schema/typeDefs.js';
 
 const [a, b, c, d] = FR_026_DISCLOSURE;
 
-// #5094 (option (a) of #4904): chunk_text is no longer stored for an encrypted memory, so point (b), which said it was, is
-// reworded; (a), (c) and (d) are unchanged (the gate's scope). The #433 sentence is asserted absent below.
+// #5536 aligns (c) and (d) with the no-passage-text rule in #5094.
 describe('#5094 FR_026_DISCLOSURE says that no passage text is stored for an encrypted memory', () => {
   it('is exactly this text, four points', () => {
     expect(FR_026_DISCLOSURE).toEqual([
