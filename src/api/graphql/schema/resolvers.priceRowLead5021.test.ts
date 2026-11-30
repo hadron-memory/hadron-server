@@ -12,7 +12,7 @@ import { cleanDb } from '../../../test/helpers.js';
 import { generateId } from '../../../lib/id.js';
 import { typeDefs } from './typeDefs.js';
 import { resolvers, type Context } from './resolvers.js';
-import { clearPriceCache, PRICE_CACHE_TTL_MS } from '../../../lib/metering/index.js';
+import { clearPriceCache, PRICE_ROW_MIN_LEAD_MS } from '../../../lib/metering/index.js';
 
 const server = new ApolloServer<Context>({ typeDefs, resolvers });
 async function gql(query: string, ctx: Partial<Context>, variables?: Record<string, unknown>) {
@@ -22,7 +22,8 @@ async function gql(query: string, ctx: Partial<Context>, variables?: Record<stri
 }
 const SET_PRICE = `mutation($input: SetAiModelPriceInput!) { setAiModelPrice(input: $input) { id effectiveAt } }`;
 const priceInput = { provider: 'anthropic', model: 'claude-lead', inputMicroCentsPerMTok: '30000000', outputMicroCentsPerMTok: '150000000' };
-const LEAD_MS = PRICE_CACHE_TTL_MS;
+// #5505: the mutation's lead is the cache lifetime plus a named margin over the database's floor.
+const LEAD_MS = PRICE_ROW_MIN_LEAD_MS;
 
 let admin: string;
 const adminCtx = (): Partial<Context> => ({ userId: admin, roles: ['ADMIN'] });
@@ -50,7 +51,7 @@ describe('#5021 setAiModelPrice: the minimum lead', () => {
   it('pin 4a: yesterday is BAD_USER_INPUT and writes nothing', async () => {
     const r = await refused(new Date(NOW.getTime() - 86_400_000).toISOString());
     expect([r.code, r.rows]).toEqual(['BAD_USER_INPUT', 0]);
-    expect(r.message).toMatch(/60 seconds/);
+    expect(r.message).toMatch(new RegExp(`${LEAD_MS / 1000} seconds`)); // #5505: 65 (the lead plus the margin)
   });
 
   it('pin 4b: now is BAD_USER_INPUT and writes nothing', async () => {
@@ -70,13 +71,13 @@ describe('#5021 setAiModelPrice: the minimum lead', () => {
     expect((res.data as { setAiModelPrice: { effectiveAt: string } }).setAiModelPrice.effectiveAt).toBe(at);
   });
 
-  it('pin 4e: exactly now + one cache lifetime is accepted (the boundary is inclusive)', async () => {
+  it('pin 4e: exactly now + the lead (one cache lifetime plus the #5505 margin) is accepted (the boundary is inclusive)', async () => {
     const at = new Date(NOW.getTime() + LEAD_MS).toISOString();
     const res = await gql(SET_PRICE, adminCtx(), { input: { ...priceInput, effectiveAt: at } });
     expect(res.errors).toBeUndefined();
   });
 
-  it('pin 5: an omitted effectiveAt becomes now + one cache lifetime', async () => {
+  it('pin 5: an omitted effectiveAt becomes now + the lead (one cache lifetime plus the #5505 margin)', async () => {
     const res = await gql(SET_PRICE, adminCtx(), { input: priceInput });
     expect(res.errors).toBeUndefined();
     const at = new Date((res.data as { setAiModelPrice: { effectiveAt: string } }).setAiModelPrice.effectiveAt).getTime();
@@ -97,7 +98,7 @@ describe('#5021 setAiModelPrice: strict ISO effectiveAt (gate ruling 7)', () => 
     vi.setSystemTime(new Date(NOW.getTime() - 2 * LEAD_MS)); // the app's clock runs two lead-lengths behind the database's
     const res = await gql(SET_PRICE, adminCtx(), { input: priceInput });
     expect(res.errors?.[0]?.extensions?.code).toBe('BAD_USER_INPUT');
-    expect(res.errors?.[0]?.message).toMatch(/past by the database's clock/);
+    expect(res.errors?.[0]?.message).toMatch(/too soon by the database's clock/); // #5505: one text for both trigger arms
     expect(await db.aiModelPrice.count()).toBe(0);
   });
 });
