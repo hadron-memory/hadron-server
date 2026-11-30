@@ -1927,8 +1927,10 @@ export async function appViewIsMemberOnly(
  * AppMember row on this live USER-owned App? (#2089.) A point query on the
  * deciding read, never a cached or token-carried role: a demotion or removal
  * committed before this statement refuses; a read whose deciding statement ran
- * earlier may complete as an already authorized read. Grants READ reach of the
- * App record only, no write or credential authority and no child fields (see
+ * earlier may complete as an already authorized read. (#5636: the per-field
+ * member-only verdict built on this is memoized per request context in
+ * `appMemberOnlyView`, so within one request it is decided once.) Grants READ reach
+ * of the App record only, no write or credential authority and no child fields (see
  * {@link appChildrenWithheld}).
  */
 export async function isUserOwnedAppOwnerMember(

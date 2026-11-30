@@ -239,3 +239,32 @@ describe('#5636 call-site inventory of requireAppRead / canReadApp / loadReadabl
     ].sort());
   });
 });
+
+// Jorge F5/F6 (delta): the member-only verdict is memoized per request context. A verdict kept across contexts would hand one
+// caller's answer to another, so owner and member read the same field of the same App in both orders, each on its own context.
+describe('#5636 the per-request verdict is per caller, and fails closed', () => {
+  const read = async (id: string) => (await run('query($r: ID!) { app(ref: $r) { sessionTimeoutSeconds trainingMode } }', as(id), { r: app.id })).data as any;
+  it('owner then member, member then owner: each caller keeps their own answer', async () => {
+    for (const order of [[owner, cook], [cook, owner]]) {
+      const got = new Map<string, any>();
+      for (const who of order) got.set(who.id, (await read(who.id)).app);
+      expect(got.get(owner.id).sessionTimeoutSeconds, 'owner').not.toBeNull();
+      expect(got.get(owner.id).trainingMode, 'owner').toBe(false);
+      expect(got.get(cook.id).sessionTimeoutSeconds, 'member').toBeNull();
+      expect(got.get(cook.id).trainingMode, 'member').toBeNull();
+    }
+  });
+  it('one context asked about the same App twice decides it once and stays consistent', async () => {
+    const ctx = as(cook.id);
+    const row = await db.app.findUniqueOrThrow({ where: { id: app.id } });
+    expect(await App.sessionTimeoutSeconds(row, {}, ctx)).toBeNull();
+    expect(await App.trainingMode(row, {}, ctx)).toBeNull();
+  });
+  it('a parent with no id is withheld, and a deleted App is withheld from a member (fail closed)', async () => {
+    expect(await App.sessionTimeoutSeconds({}, {}, as(cook.id))).toBeNull();
+    const row = await db.app.findUniqueOrThrow({ where: { id: app.id } });
+    await db.app.update({ where: { id: app.id }, data: { deletedAt: new Date() } });
+    expect(await App.sessionTimeoutSeconds(row, {}, as(cook.id))).toBeNull();
+    expect(await App.sessionTimeoutSeconds(row, {}, as(owner.id))).not.toBeNull(); // the owner keeps their own columns
+  });
+});

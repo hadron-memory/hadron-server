@@ -451,13 +451,14 @@ async function appRosterWithheld(ctx: Context, appId: string): Promise<boolean> 
   return !(await isUserOwnedAppOwnerMember(ctx, app));
 }
 
+/** One verdict per App per request (keyed on the request context, never shared across callers): the per-field resolvers share it. */
+const memberOnlyVerdicts = new WeakMap<object, Map<string, Promise<boolean>>>();
 /**
  * #5636 (Holger R1/R2): is the caller a PLAIN member of this user-owned App, so that every field outside the stamped member
  * projection (identity, properties, the member's own `viewer*`/`selfJoin` answers) answers `null` = withheld? Decided from the
- * App row (request-memoized by `loadApp`) and a current-membership point query, never from the parent object.
+ * App row (request-memoized by `loadApp`) and a current-membership point query, never from the parent object; the verdict is
+ * memoized per request context, so a removal committed mid-request is judged on the next request (as `appProperties` does).
  */
-/** One verdict per App per request: the per-field resolvers share it (the point query runs once, not once per field). */
-const memberOnlyVerdicts = new WeakMap<object, Map<string, Promise<boolean>>>();
 async function appMemberOnlyView(ctx: Context, appId: string | undefined): Promise<boolean> {
   if (!appId) return true; // fail closed: a parent with no id is withheld
   let perCtx = memberOnlyVerdicts.get(ctx);
