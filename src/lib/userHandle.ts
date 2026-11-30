@@ -13,7 +13,7 @@ import { reservedTeamPrefix } from './teamTagSnapshot.js';
 import { randomBytes } from 'crypto';
 import type { PrismaClient } from '../generated/prisma/client.js';
 import { validateUserSlug, validateUserHandle, validateOrgSlug, formatUrn, UrnParseError } from './urn.js';
-import { checkRootAvailable, ensureUserPrincipal, isValidStoredRootName, RootNameTakenError } from './principal/mintPrincipal.js';
+import { checkRootAvailable, ensureUserPrincipal, RootNameTakenError } from './principal/mintPrincipal.js';
 
 /**
  * The canonical `hrn:user:<handle>` URN for a handle, or `null` when the handle
@@ -44,7 +44,6 @@ export async function userHandleRoot(
   user: { handle: string; principalId: string | null },
 ): Promise<string | null> {
   const root = user.handle.toLowerCase();
-  if (!isValidStoredRootName(root)) return null;
   try {
     // The organization validator is the root policy without the dot-free registration rule new handles also pass.
     validateOrgSlug(root);

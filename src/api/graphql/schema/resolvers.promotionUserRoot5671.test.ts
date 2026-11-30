@@ -141,8 +141,8 @@ describe('#5671 encrypted promotion roots the URN under the promoting user', () 
   }, 60_000);
 });
 
-/** Run `change` immediately before the promotion transaction's first row lock on `users`. */
-function beforeUserLock(change: () => Promise<void>) {
+/** Run `change` immediately before the promotion transaction's first row lock matching `table` and `mode`. */
+function beforeUserLock(change: () => Promise<void>, table = 'users', mode = 'FOR SHARE') {
   const transaction = db.$transaction.bind(db) as any;
   let fired = false;
   const spy = vi.spyOn(db, '$transaction').mockImplementation((async (input: any, options: any) => {
@@ -151,7 +151,7 @@ function beforeUserLock(change: () => Promise<void>) {
       get(target, property) {
         if (property !== '$queryRaw') return Reflect.get(target, property);
         return async (strings: TemplateStringsArray, ...values: unknown[]) => {
-          if (!fired && strings.join('').includes('FROM users') && strings.join('').includes('FOR SHARE')) {
+          if (!fired && strings.join('').includes(`FROM ${table}`) && strings.join('').includes(mode)) {
             fired = true;
             await change();
           }
@@ -164,6 +164,18 @@ function beforeUserLock(change: () => Promise<void>) {
 }
 
 describe('#5671 the root is read under the user row lock', () => {
+  it('the user row is already locked when the promotion takes the memory lock (user, then memory)', async () => {
+    const user = await appUser('held5671');
+    let refusal: unknown;
+    const barrier = beforeUserLock(async () => {
+      refusal = await db.$queryRaw`SELECT id FROM users WHERE id = ${user.id} FOR UPDATE NOWAIT`.then(() => null, (e: Error) => e.message);
+    }, 'memories', 'FOR UPDATE');
+    try { await promote(); } finally { barrier.restore(); }
+    expect(barrier.fired()).toBe(true);
+    // 55P03 lock_not_available: a rename or deletion of this user would wait here.
+    expect(String(refusal)).toContain('55P03');
+  }, 60_000);
+
   it('a handle renamed before the lock: the URN carries the new handle', async () => {
     const user = await appUser('before5671');
     const barrier = beforeUserLock(async () => {

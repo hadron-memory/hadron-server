@@ -21,6 +21,12 @@ import type { Prisma } from '../../generated/prisma/index.js';
  * boundary; keeping everything from that colon onward preserves the `::` vs
  * legacy `:` form verbatim.
  *
+ * One exception to the FK scope (#5671, hrn:node:hadronmemory.com:specs:cor:urn:010:01):
+ * a private memory the organization owns but which is rooted under its own
+ * user's handle is addressed as that user's, so it is left alone. A handle equal
+ * to the organization's current URN is not such a root: that is the promotion's
+ * organization-root fallback, and it moves with the organization.
+ *
  * Only these three tables store a URN string — Node/Edge URNs and installed-agent
  * URNs are composed on read and self-heal once the parents are fixed. Each table
  * is one bulk `UPDATE` (O(1) round-trips, not O(N) per child) inside the caller's
@@ -73,6 +79,9 @@ export async function propagateOrgUrnRename(
     FROM memories m
     WHERE m.organization_id = ${organizationId} AND strpos(m.urn, ':') > 0
       AND NOT starts_with(m.urn, ${newOrgUrn} || ':')
+      AND NOT (m.class = 'private' AND EXISTS (
+        SELECT 1 FROM users u WHERE u.id = m.user_id
+          AND split_part(m.urn, ':', 1) = lower(u.handle) AND lower(u.handle) <> lower(${oldOrgUrn})))
     ON CONFLICT (urn, entity_type, entity_id)
       DO UPDATE SET replaced_by_urn = EXCLUDED.replaced_by_urn
   `;
@@ -118,10 +127,13 @@ export async function propagateOrgUrnRename(
   // that merely shares a leading substring.
   // Table/column names are the Prisma @@map targets.
   await tx.$executeRaw`
-    UPDATE memories
-    SET urn = ${newOrgUrn} || substr(urn, strpos(urn, ':'))
-    WHERE organization_id = ${organizationId} AND strpos(urn, ':') > 0
-      AND NOT starts_with(urn, ${newOrgUrn} || ':')
+    UPDATE memories m
+    SET urn = ${newOrgUrn} || substr(m.urn, strpos(m.urn, ':'))
+    WHERE m.organization_id = ${organizationId} AND strpos(m.urn, ':') > 0
+      AND NOT starts_with(m.urn, ${newOrgUrn} || ':')
+      AND NOT (m.class = 'private' AND EXISTS (
+        SELECT 1 FROM users u WHERE u.id = m.user_id
+          AND split_part(m.urn, ':', 1) = lower(u.handle) AND lower(u.handle) <> lower(${oldOrgUrn})))
   `;
   await tx.$executeRaw`
     UPDATE agents
