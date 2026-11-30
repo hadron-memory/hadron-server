@@ -29,10 +29,12 @@ export const secretChangeQueries = {
  secretChangeRequests: async (_: unknown, __: unknown, ctx: Context) => {
   let userId: string;
   try { userId = await person(ctx); } catch (e) { if (e instanceof GraphQLError && e.extensions.code === 'NOT_FOUND') return []; throw e; }
-  const rows = await ctx.db.$queryRaw<ChangeRequest[]>`SELECT id,state,operation,created_at,expires_at FROM secret_change_requests
-   WHERE requester_id=${userId} AND state='open' AND expires_at > (clock_timestamp() AT TIME ZONE 'UTC') ORDER BY created_at DESC, id DESC LIMIT ${SECRET_CHANGE_LIST_MAX}`;
-  const [{ now }] = await ctx.db.$queryRaw<Array<{now:Date}>>`SELECT clock_timestamp() AT TIME ZONE 'UTC' AS now`;
-  return rows.map((r) => visibleChange(r, now));
+  // ONE clock reading per call (#5620 blind P2-1): the CTE's `now` both filters and is what `visibleChange` judges each row by, so a row
+  // selected as open can never be presented as expired. A second read would let a request that lapsed in between come back as 'expired'.
+  const rows = await ctx.db.$queryRaw<Array<ChangeRequest & { now: Date }>>`WITH t AS (SELECT clock_timestamp() AT TIME ZONE 'UTC' AS now)
+   SELECT r.id,r.state,r.operation,r.created_at,r.expires_at,t.now FROM secret_change_requests r, t
+   WHERE r.requester_id=${userId} AND r.state='open' AND r.expires_at > t.now ORDER BY r.created_at DESC, r.id DESC LIMIT ${SECRET_CHANGE_LIST_MAX}`;
+  return rows.map((r) => visibleChange(r, r.now));
  },
 };
 export const secretChangeMutations = {

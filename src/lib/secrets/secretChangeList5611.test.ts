@@ -35,7 +35,8 @@ afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); });
 
 describe('#5611 secretChangeRequests', () => {
   it('lists exactly the two open requests of the caller, newest first, with the single read\'s fields', async () => {
-    const a = await stage('a'); const b = await stage('b');
+    // a pause between the stagings, so the order never rests on two rows sharing a millisecond (blind P3)
+    const a = await stage('a'); await new Promise((r) => setTimeout(r, 15)); const b = await stage('b');
     const rows = await list();
     expect(rows.map(r => r.id)).toEqual([b, a]);
     const single = await (resolvers.Query as any).secretChangeRequest({}, { id: a }, ctx());
@@ -76,12 +77,32 @@ describe('#5611 secretChangeRequests', () => {
     await stage('mine');
     const none = await list(ctx({ userId: (await db.user.create({ data: { email: `${generateId()}@l5611.test` } })).id }));
     expect(none).toEqual([]);
-    for (const over of [{ impersonation: {} }, { appKeyId: 'k' }, { userId: undefined }]) expect(await list(ctx(over))).toEqual(none);
+    for (const over of [{ impersonation: {} }, { appKeyId: 'k' }, { userId: undefined }, { sessionBindingRefused: true }]) expect(await list(ctx(over))).toEqual(none);
   });
 
-  it('is bounded', async () => {
-    for (let i = 0; i < 3; i++) await stage(`n${i}`);
-    expect((await list()).length).toBeLessThanOrEqual(100);
+  it('is bounded at exactly 100, the newest first (blind P2-3)', async () => {
+    await db.$executeRawUnsafe(`INSERT INTO secret_change_requests
+      (id,app_id,secret_name,secret_kind,metadata,operation,requester_id,state,snapshot,write_version,created_at,expires_at)
+      SELECT 'bulk-' || lpad(g::text,4,'0'), $1, 'n' || g, 'generic', '{}'::jsonb, 'DELETE', $2, 'open', 'snap', false,
+        (clock_timestamp() AT TIME ZONE 'UTC') - g * interval '1 second', (clock_timestamp() AT TIME ZONE 'UTC') + interval '1 hour'
+      FROM generate_series(1, 105) g`, appId, userId);
+    const rows = await list();
+    expect(rows.length).toBe(100);
+    expect(rows[0].id).toBe('bulk-0001');
+    expect(rows[99].id).toBe('bulk-0100');
+  });
+
+  it('reads the database clock once per call and never returns a null row or a non-open row (blind P2-1, P2-2)', async () => {
+    await stage('a'); await stage('b');
+    let clockReads = 0, statements = 0;
+    const counting = new Proxy(db, { get: (t, k, r) => k === '$queryRaw'
+      ? (q: TemplateStringsArray, ...v: unknown[]) => { statements++; if (q.join('?').includes('clock_timestamp')) clockReads++; return (t as any).$queryRaw(q, ...v); }
+      : Reflect.get(t, k, r) });
+    const rows = await list(ctx({ db: counting }));
+    expect(statements).toBe(1);
+    expect(clockReads).toBe(1);
+    expect(rows.length).toBe(2);
+    expect(rows.every(r => r !== null && r.state === 'open')).toBe(true);
   });
 });
 
