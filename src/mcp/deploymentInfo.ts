@@ -454,16 +454,6 @@ import { serverInfoFieldPresence } from '../lib/signing/surface.js';
 // whose approval is the compiled node's CURRENT approval, so recompiling an earlier approved text does not bring it back. A client that treated the
 // write refusal as "ask a person to edit" can now let the session edit and compile, and ask the person to approve.
 // (0.66.0 is #5453 PR A, which this is stacked on.)
-// 0.68.0 — BREAKING (SDL rename, no alias) (#5280, cor:api:140:01, cor:api:140:03): eight arguments that named an entity by primary
-// key only now take a reference, the id or the entity's URN: `recoveryEdges(edgeIds:)` is `edgeRefs`, `questions(assigneeId:,
-// askedByWorkerId:, askedByAppId:)` are `assigneeRef`, `askedByWorkerRef`, `askedByAppRef`, `updateAiServiceConfig(id:)`,
-// `testAiServiceConfig(id:)` and `deleteAiServiceConfig(id:)` take `ref`, and `setAppChatbotAiConfig(configId:)` takes `configRef`. A
-// client sending an old name gets GRAPHQL_VALIDATION_FAILED. Behaviour: on the three `questions` filters a ref naming nothing and a ref
-// naming a worker or App the caller may not read both match no question (before, any id was compared as it stood); a malformed ref is
-// URN_NOT_QUALIFIED; a deleted App matches nothing (before, its id matched), a retired worker still matches. In `recoveryEdges(edgeRefs:)` a
-// string that is neither an id nor a URN is URN_NOT_QUALIFIED (before, it was absent). A config URN naming another owner's config answers AiServiceConfigNotFoundError, as a missing one; a bare id keeps
-// its old answers. The MCP tools keep their argument names (`hadron_list_recovery_edges.edgeIds`, `hadron_list_questions.assigneeId`) and
-// now also accept URNs there.
 // 0.70.0 — BEHAVIOUR (no SDL shape change) (#5186, A4 of #5182; cor:dmo:060:20): `createMemoryInApp` no longer refuses a personal or
 // private memory in a USER-OWNED App. The person is owner and tenant (organizationId null, ownerUserId = userId), the URN roots on their
 // handle, and the App's user-owner needs no app_members row for their own memory (serialized by an advisory lock on App and user).
@@ -472,7 +462,18 @@ import { serverInfoFieldPresence } from '../lib/signing/surface.js';
 // 0.71.0 — ADDITIVE (#5611, cor:sec:070:02 Proposed "Listing one's own open requests"; companion of hadron-cli#3332): the query `secretChangeRequests` lists the caller's
 // own OPEN secret change requests (newest first, at most 100), under the requester-only gate of `secretChangeRequest`; every other caller gets an empty
 // list. Absent where signing is off. No MCP twin (cor:api:240:02). No migration. (0.67.0 is #5453 PR B; 0.70.0 is #5186; the first number this PR claimed, 0.68.0, went to another open PR's range.)
-export const HADRON_SERVER_VERSION = '0.71.0';
+// 0.73.0 — BREAKING (SDL rename, no alias) (#5280, cor:api:140:01, cor:api:140:03): eight arguments that named an entity by primary
+// key only now take a reference, the id or the entity's URN: `recoveryEdges(edgeIds:)` is `edgeRefs`, `questions(assigneeId:,
+// askedByWorkerId:, askedByAppId:)` are `assigneeRef`, `askedByWorkerRef`, `askedByAppRef`, `updateAiServiceConfig(id:)`,
+// `testAiServiceConfig(id:)` and `deleteAiServiceConfig(id:)` take `ref`, and `setAppChatbotAiConfig(configId:)` takes `configRef`. A
+// client sending an old name gets GRAPHQL_VALIDATION_FAILED. Behaviour: on the three `questions` filters a ref naming nothing and a ref
+// naming a worker or App the caller may not read both match no question (before, any id was compared as it stood); a malformed ref is
+// URN_NOT_QUALIFIED; a deleted App matches nothing (before, its id matched), a retired worker still matches. In `recoveryEdges(edgeRefs:)` a
+// string that is neither an id nor a URN is URN_NOT_QUALIFIED (before, it was absent). A config URN naming another owner's config answers AiServiceConfigNotFoundError, as a missing one; a bare id keeps
+// its old answers. The MCP tools keep their argument names (`hadron_list_recovery_edges.edgeIds`, `hadron_list_questions.assigneeId`) and
+// now also accept URNs there. (Was 0.68.0 in review; renumbered above main's 0.71.0 so the version tells a client whether the
+// renamed arguments exist. 0.72.0 is left to #5512, which queues ahead with the same bump.)
+export const HADRON_SERVER_VERSION = '0.73.0';
 
 /**
  * #1006 — the MCP surface's CAPABILITY tokens: what this build can actually do,
