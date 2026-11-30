@@ -161,7 +161,8 @@
   "hadron_worker_availability_set",
   "hadron_worker_wake_settings",
   "hadron_retire_spec",
-  "hadron_get_instructions"
+  "hadron_get_instructions",
+  "hadron_agent_task_lint"
  ],
  "userWithApp": [
   "hadron_ack_wakes",
@@ -325,7 +326,8 @@
   "hadron_worker_availability_set",
   "hadron_worker_wake_settings",
   "hadron_retire_spec",
-  "hadron_get_instructions"
+  "hadron_get_instructions",
+  "hadron_agent_task_lint"
  ],
  "appKeyOnly": [
   "hadron_ack_wakes",
@@ -485,7 +487,8 @@
   "hadron_worker_availability_set",
   "hadron_worker_wake_settings",
   "hadron_retire_spec",
-  "hadron_get_instructions"
+  "hadron_get_instructions",
+  "hadron_agent_task_lint"
  ],
  "impersonation": [
   "hadron_ack_wakes",
@@ -645,6 +648,7 @@
   "hadron_worker_availability_set",
   "hadron_worker_wake_settings",
   "hadron_retire_spec",
-  "hadron_get_instructions"
+  "hadron_get_instructions",
+  "hadron_agent_task_lint"
  ]
 }
