@@ -297,9 +297,16 @@ describe('#1061/#5606 — team chat posts are counted as usage; delivery is not'
     expect(await db.usageEvent.findMany({ where: { type: 'read' } })).toEqual([]);
   });
 
-  it('records nothing for an impersonated read that SUCCEEDS', async () => {
+  it('records nothing for an impersonated read that SUCCEEDS, and heartbeats no session', async () => {
     await post(ctx(appMember.id), { body: 'seed' });
     const baseline = await db.usageEvent.count({ where: { type: 'read' } });
+    // A session the touch WOULD bump absent the impersonation guard: the
+    // target's own, with a retired worker so the #1540 keep-alive cannot
+    // touch it either — only the delivery judgment is under test.
+    const { sessionId } = await workerSession(appMember.id, 'Ivy');
+    await db.worker.update({ where: { id: (await db.session.findUniqueOrThrow({ where: { id: sessionId } })).workerId! }, data: { retiredAt: new Date() } });
+    const stale = new Date(Date.now() - 5 * 60_000);
+    await db.session.update({ where: { id: sessionId }, data: { startedAt: stale, updatedAt: stale } });
 
     // The impersonation org MUST match the App's, so the read is genuinely
     // ALLOWED — otherwise this would only be asserting that a FORBIDDEN throw
@@ -307,6 +314,7 @@ describe('#1061/#5606 — team chat posts are counted as usage; delivery is not'
     const imp = {
       db,
       userId: appMember.id,
+      sessionId,
       roles: [],
       impersonation: { sessionId: 'imp', adminUserId: admin.id, orgId: org.id },
     } as unknown as Context;
@@ -314,9 +322,13 @@ describe('#1061/#5606 — team chat posts are counted as usage; delivery is not'
     expect(page.items).toHaveLength(1); // the read succeeded
 
     // ctx.userId is the TARGET in a support session, so recording would file
-    // an admin's browsing as the target user's own activity.
+    // an admin's browsing as the target user's own activity — and heartbeating
+    // the target's session would drive it on the admin's browsing just the
+    // same (`ownsSession` refuses impersonation).
     await new Promise((r) => setTimeout(r, 150));
     expect(await db.usageEvent.count({ where: { type: 'read' } })).toBe(baseline);
+    const row = await db.session.findUniqueOrThrow({ where: { id: sessionId } });
+    expect(row.updatedAt!.getTime()).toBe(stale.getTime());
   });
 });
 

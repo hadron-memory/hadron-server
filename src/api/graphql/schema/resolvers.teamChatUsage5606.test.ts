@@ -9,9 +9,10 @@
  * surfaces; `server.teamChatUsage5606.test.ts` pins the MCP doors over the real
  * transport and `teamChatTools.usage5606.test.ts` the run tool.
  *
- *   RED on main: the delivery doors leave 0 new `read` events, and the
- *     aggregation surfaces (`usageActivity` both scopes, `memoryUsageSummary`)
- *     show none of them.
+ *   RED on main (these assertions fail there — main records one `read` event
+ *     per delivered message): the delivery doors leave 0 new `read` events,
+ *     and the aggregation surfaces (`usageActivity` both scopes,
+ *     `memoryUsageSummary`) show none of them.
  *   GREEN by design (regression guards for what must NOT move): posts still
  *     record exactly one `write`; generic node reads still record; refusals
  *     are unchanged and record nothing; a chat read through an own live
@@ -283,7 +284,7 @@ describe('#5606 delivery records no read event (RED on main)', () => {
   });
 });
 
-describe('#5606 what must NOT move (guards, green on main)', () => {
+describe('#5606 what must NOT move (guards; green on main except the RED-marked heartbeat pins)', () => {
   it('a post still records exactly one write, attributed to the poster', async () => {
     const msg = await post(ctx(member.id), { body: 'still counted' });
     await drain();
@@ -357,7 +358,7 @@ describe('#5606 what must NOT move (guards, green on main)', () => {
     expect(await readEvents()).toEqual([]);
   });
 
-  it('an encrypted host with no session key is SESSION_EXPIRED and records nothing', async () => {
+  it('an encrypted host with no session key is SESSION_EXPIRED, records nothing and touches no session', async () => {
     const msg = await post(ctx(member.id), { body: 'sealed' });
     const memoryId = await chatMemoryId();
     const key = generateDataKey();
@@ -367,10 +368,20 @@ describe('#5606 what must NOT move (guards, green on main)', () => {
     const sealed = encryptNodeFieldsWithKey({ content: row.content, data: row.data }, key);
     await db.node.update({ where: { id: row.id }, data: { content: sealed.content ?? null, data: sealed.data as never } });
     sessionKeyCache.evict('tcu-5606');
+    // The read CARRIES a session the touch would otherwise bump (a retired
+    // worker's, so the #1540 keep-alive cannot mask the ordering): projection
+    // stays BEFORE the touch (#1062), so a SESSION_EXPIRED read — one whose
+    // transcript was never delivered — must leave the heartbeat unmoved.
+    const { sessionId } = await workerSession(member.id, 'Mave');
+    await db.worker.update({ where: { id: (await db.session.findUniqueOrThrow({ where: { id: sessionId } })).workerId! }, data: { retiredAt: new Date() } });
+    const stale = new Date(Date.now() - 5 * 60_000);
+    await db.session.update({ where: { id: sessionId }, data: { startedAt: stale, updatedAt: stale } });
     try {
-      await expectCode(readTeam(ctx(member.id)), 'SESSION_EXPIRED');
+      await expectCode(readTeam(ctx(member.id, { sessionId })), 'SESSION_EXPIRED');
       await drain();
       expect(await readEvents()).toEqual([]);
+      const session = await db.session.findUniqueOrThrow({ where: { id: sessionId } });
+      expect(session.updatedAt!.getTime()).toBe(stale.getTime());
     } finally {
       sessionKeyCache.evict('tcu-5606');
     }
@@ -421,6 +432,26 @@ describe('#5606 what must NOT move (guards, green on main)', () => {
     expect(row.updatedAt!.getTime()).toBeGreaterThan(stale.getTime());
     const worker = await db.worker.findUniqueOrThrow({ where: { id: workerId } });
     await expect(resolvers.Worker.hasLiveSession(worker, {}, ctx(member.id))).resolves.toBe(true);
+  });
+
+  it('a mentions-filtered DELIVERY heartbeats the session (the mentions branch call site)', async () => {
+    // The mentions branch has its own touch call site; every other positive
+    // pin reads the plain branch, so deleting THAT call alone would pass them
+    // all. Same isolation as the retired-worker pin: the #1540 keep-alive
+    // cannot fire, so the bump can only come from the mentions delivery.
+    const { sessionId } = await workerSession(reader.id, 'Mave');
+    await db.worker.update({ where: { id: (await db.session.findUniqueOrThrow({ where: { id: sessionId } })).workerId! }, data: { retiredAt: new Date() } });
+    await post(ctx(member.id), { body: `@${reader.handle} for you` });
+    const stale = new Date(Date.now() - 5 * 60_000);
+    await db.session.update({ where: { id: sessionId }, data: { startedAt: stale, updatedAt: stale } });
+
+    const page = await readTeam(ctx(reader.id, { sessionId }), { mentionsRef: reader.id, limit: 10 });
+    expect(page.items).toHaveLength(1);
+    await drain();
+    expect(await readEvents()).toEqual([]);
+
+    const row = await db.session.findUniqueOrThrow({ where: { id: sessionId } });
+    expect(row.updatedAt!.getTime()).toBeGreaterThan(stale.getTime());
   });
 
   it('the team door delivers NOTHING to a pure App key carrying a session (isolation unchanged, so no carrier is lost)', async () => {

@@ -1554,20 +1554,23 @@ async function readChannelRoot(
   // now carries that effect through the SAME judgment the recorder used:
   // `attributedRequestActivity`, the exact function `recordNodeUsage` called
   // for the stamp. When the request's activity counts, the delivery writes the
-  // heartbeat column every other carrier writes (`touchLiveSession`); the same
-  // instant main stamped the event, so liveness and the stall clocks measure
-  // from the same moment either way (cor:agt:020:11 rule 3).
+  // heartbeat column every other carrier writes (`touchLiveSession`), stamped
+  // at the delivery's own moment, so liveness and the stall clocks measure
+  // from the delivery either way (cor:agt:020:11 rule 3).
   //
-  // What that WIDER-than-#1540 stamp covered, and still does: a USER reader's
-  // session stays driven even when `maybeAdvanceOwnChannelRead`'s stricter
-  // own-worker heartbeat (`ownLiveSessionWorker`) touches nothing — a
-  // workerless session, or one whose worker has since been retired or rebound.
-  // A PURE App key bound to a session never gets a delivered page here at all
-  // (the session-scoped isolation drops the team-space fold from its memory
-  // reach), so no App-key shape loses a carrier; `attributedRequestActivity`
-  // is kept as the one shared judgment so that stays true by construction, not
-  // by re-derivation. Impersonated callers and sessions the principal does not
-  // own count as nothing, exactly as their events never did. This fires only
+  // That stamp is deliberately WIDER than the #1540 keep-alive beside it
+  // (`maybeAdvanceOwnChannelRead`'s `ownLiveSessionWorker` — an owned LIVE
+  // worker only): a USER reader's session stays driven when its worker has
+  // been retired or rebound, or when there is none. A PURE App key's session
+  // is driven here ALONE (`ownLiveSessionWorker` refuses a no-userId
+  // principal): the TEAM space delivers nothing to a session-bound App key —
+  // its memory reach is hard-isolated to the session's scoped memories — but
+  // `readChannelRoot` also serves `channelMessages`, and a Channel hosted in
+  // that scoped memory DOES deliver to it, with this touch as its only
+  // heartbeat. Keeping `attributedRequestActivity` as the one shared judgment
+  // holds all of that by construction, not by re-derivation. Impersonated
+  // callers and sessions the principal does not own count as nothing, exactly
+  // as their events never did (`ownsSession` refuses both). This fires only
   // on a delivered page: `take: 0` (a pure count probe) and an empty page
   // touch nothing, exactly as they recorded nothing.
   const touchChatDeliverySession = async (delivered: number): Promise<void> => {
