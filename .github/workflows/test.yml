@@ -168,8 +168,8 @@ jobs:
         #   nowhere, so nothing holds the log open after the suite exits.
         # - a 45 min step timeout (healthy shards take 15-26 min) makes a hang fail as this named step, log kept,
         #   inside the job's 60.
-        # - the fork count pinned at 3, vitest's default on these 4-vCPU runners (CPUs - 1), so a changed runner size
-        #   can't silently change it. A trial of 2 (Hugo's rule: pin 3 if any shard's median grew more than 30%) grew
+        # - the fork count pinned at 3 on a PUBLIC run, vitest's default on these 4-vCPU runners (CPUs - 1), so a
+        #   changed runner size can't silently change it (a private run uses 2, #5591, below). A trial of 2 (Hugo's rule: pin 3 if any shard's median grew more than 30%) grew
         #   shard 4's median by 39%, while healthy shards peaked at 3.7 GB used of 16 GB at 2 forks.
         # #4646: the 45 min step timeout never fired on the lost runners (they were gone 48-53 min in), and GitHub
         # keeps no log for a lost job. So a watchdog (scripts/ci/vitest-watchdog.sh) ends the run itself at
@@ -185,7 +185,18 @@ jobs:
         # it, and the probe is bounded to 130 s at most (TERM at 120 s, KILL 10 s later) so it cannot hold the watchdog back (#4647 BLIND P2).
         timeout-minutes: 45
         env:
-          HADRON_TEST_MAX_WORKERS: '3'
+          # #5591 (Marco's ruling, chat #159811): 3 is sized for the public 4-vCPU runners. The private mirror's runners report
+          # nproc=2, and with lever 1 alone five tests that own their limits (or hit a product timeout) still ran out of
+          # time there (#5594 comment 7262571414), so a PRIVATE run uses 2 forks: one per vCPU. 1 was not chosen: it
+          # nearly serialises a shard, and the slowest private shard already takes about 23 min at 3, against the 40 min
+          # watchdog. A public run keeps 3. Pinned by privateTestTimeouts5591.test.mjs.
+          HADRON_TEST_MAX_WORKERS: ${{ github.event.repository.private && '2' || '3' }}
+          # #5591 (lever 1): on the PRIVATE mirror only, vitest's default per-test and per-hook timeouts (5 s and 10 s)
+          # are raised to 30 s and 60 s. Its hosted runners have 2 vCPUs (nproc=2) where the public ones have 4, so three
+          # forks plus the service cluster starve tests that pass alone (#5581 comment 7261434863). A public run gets
+          # the empty string, so its command line is unchanged. Only the DEFAULTS move: a test or hook that states its
+          # own timeout keeps it, and no product timeout or env default changes. Pinned by privateTestTimeouts5591.test.mjs.
+          VITEST_TIMEOUT_ARGS: ${{ github.event.repository.private && '--testTimeout=30000 --hookTimeout=60000' || '' }}
           WATCHDOG_MINUTES: '40'
           WATCHDOG_STEP_TIMEOUT_MINUTES: '45'
         run: |
@@ -203,7 +214,8 @@ jobs:
           sampler=$!
           trap 'kill "$sampler" 2>/dev/null || true' EXIT
           timeout -k 10 120 psql "$DATABASE_URL" -Atc "SELECT 'cluster: ' || version()"
-          scripts/ci/vitest-watchdog.sh -- pnpm test --shard=${{ matrix.shard }}/${{ env.SHARD_TOTAL }}
+          # Unquoted on purpose: empty on a public run (no argument at all), two arguments on the private mirror.
+          scripts/ci/vitest-watchdog.sh -- pnpm test --shard=${{ matrix.shard }}/${{ env.SHARD_TOTAL }} $VITEST_TIMEOUT_ARGS
 
       # #4487: the pg16 floor lane also runs the file holding #4476's version-dependent pins, whichever shard owns it:
       # here the PG17-only pins skip and the no-GUC guard path is the live executor (the PG17 lanes run the rest).
