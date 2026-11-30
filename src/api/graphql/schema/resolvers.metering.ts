@@ -35,7 +35,8 @@ import {
   LedgerOwnerDeletedError,
   isServerWrittenSourceType,
   LEDGER_SOURCE_CONFLICT_MESSAGE,
-  PRICE_CACHE_TTL_MS,
+  PRICE_ROW_LEAD_REFUSAL_PREFIX,
+  PRICE_ROW_MIN_LEAD_MS,
   PRICE_TIER_DEFAULT,
   PRICE_TIER_MAX,
   PRICE_TIER_MIN,
@@ -58,9 +59,17 @@ import { ensurePeriodGrant, periodGrantDue } from '../../../lib/metering/periodG
 import { safeErrorCode } from '../../../lib/safeErrorCode.js';
 import type { CreditLedgerEntry, AiModelPrice } from '../../../generated/prisma/index.js';
 
-/** #5213: the price-row trigger's refusal of a past-dated row (SQLSTATE 23514), as the query engine renders a model write's error. */
-const PAST_DATED_PRICE_REFUSAL = /PostgresError \{ code: "23514", message: "Price rows are never dated in the past/;
-const isPastDatedPriceRefusal = (err: unknown) => err instanceof Error && PAST_DATED_PRICE_REFUSAL.test(err.message);
+/**
+ * The price-row trigger's refusal of a row dated too soon (SQLSTATE 23514), as the query engine renders a model write's
+ * error. Two wordings, both recognised: #5213's arm as shipped ("never dated in the past") and the #5505 contract arm
+ * ("take effect at least 60 seconds from now"). This image must recognise the contract wording BEFORE that migration
+ * lands, because it is the image serving when it does (#5505 expand step). The contract wording is built from the one
+ * exported {@link PRICE_ROW_LEAD_REFUSAL_PREFIX}, which the contract migration must use (pinned by #5505 pin 7).
+ */
+const TOO_SOON_PRICE_REFUSAL = new RegExp(
+  `PostgresError \\{ code: "23514", message: "(Price rows are never dated in the past|${PRICE_ROW_LEAD_REFUSAL_PREFIX} \\d+ seconds from now)`,
+);
+const isTooSoonPriceRefusal = (err: unknown) => err instanceof Error && TOO_SOON_PRICE_REFUSAL.test(err.message);
 
 const badInput = (message: string) =>
   new GraphQLError(message, { extensions: { code: 'BAD_USER_INPUT' } });
@@ -436,14 +445,16 @@ export const meteringMutations = {
     // change which row covers units already recorded, nor before every process's price cache has had one lifetime
     // to expire (or learn the new row's instant), so it takes effect everywhere at once. An omitted date is the
     // earliest allowed instant. The text is read by the strict ISO rule (gate ruling 7, #5008's rule).
-    const earliest = new Date(Date.now() + PRICE_CACHE_TTL_MS);
+    // #5505: the bound is the cache lifetime PLUS a named margin (PRICE_ROW_MIN_LEAD_MS), because the database enforces
+    // the lifetime on its own clock at INSERT time and this bound is judged on the app clock a request earlier.
+    const earliest = new Date(Date.now() + PRICE_ROW_MIN_LEAD_MS);
     let effectiveAt = earliest;
     if (input.effectiveAt != null) {
       const parsed = parseSpendInstant(input.effectiveAt);
       if (!parsed) throw badInput('effectiveAt must be an ISO 8601 date or date-time, for example 2026-12-01T00:00:00Z.');
       if (parsed.getTime() < earliest.getTime()) {
         throw badInput(
-          `effectiveAt must be at least ${PRICE_CACHE_TTL_MS / 1000} seconds from now (not before ${earliest.toISOString()}): a price takes effect only once every server can apply it, and never in the past. Leave it out for the earliest allowed time.`,
+          `effectiveAt must be at least ${PRICE_ROW_MIN_LEAD_MS / 1000} seconds from now (not before ${earliest.toISOString()}): a price takes effect only once every server can apply it, and never in the past. Leave it out for the earliest allowed time.`,
         );
       }
       effectiveAt = parsed;
@@ -469,11 +480,12 @@ export const meteringMutations = {
           `A price for ${provider}/${model} tier ${tier} at ${effectiveAt.toISOString()} already exists — post a new effectiveAt.`,
         );
       }
-      if (isPastDatedPriceRefusal(err)) {
-        // Only a database clock ahead of this process's by more than the lead gets here: the row is dated in the past by the
-        // database's own clock. Nothing was written; an explicit, later effectiveAt is the way round.
+      if (isTooSoonPriceRefusal(err)) {
+        // Only a database clock ahead of this process's by more than the margin gets here: by the database's own clock the
+        // row is dated too soon (in the past under #5213's arm, under the 60 s lead under #5505's). Nothing was written; the
+        // same typed refusal as this mutation's own, and an explicit, later effectiveAt is the way round.
         throw badInput(
-          `effectiveAt ${effectiveAt.toISOString()} is already in the past by the database's clock: a price is never dated in the past. Pass an effectiveAt further ahead.`,
+          `effectiveAt ${effectiveAt.toISOString()} is too soon by the database's clock: a price takes effect at least ${PRICE_ROW_MIN_LEAD_MS / 1000} seconds from now, and never in the past. Pass an effectiveAt further ahead.`,
         );
       }
       throw err;

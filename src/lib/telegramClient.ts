@@ -1,4 +1,5 @@
 import { GraphQLError } from 'graphql';
+import { ToolInvalidIdentityError } from './chatToolInvalidIdentity.js';
 import { toolRegistrationKey } from './toolRegistrationKey.js';
 
 /**
@@ -137,7 +138,9 @@ export interface TelegramToolConnectionIdentity {
 /**
  * Register a bot on the provider tool from its token (the tool validates it live and stores it encrypted). The
  * identity is shape-validated: `id` becomes a DB unique routing key and `botId` the bot's identity, so a buggy tool
- * response must fail loudly here and never put an empty identity into the connection row.
+ * response must fail loudly here and never put an empty identity into the connection row. An unusable identity throws
+ * {@link ToolInvalidIdentityError} naming the tool connection id it answered (when one is usable) — the caller records
+ * the guaranteed teardown intent for it (#5618, cor:int:030:03 clauses 1-2); this module never deletes on its own.
  */
 export async function createTelegramToolConnection(
   provider: string,
@@ -151,10 +154,19 @@ export async function createTelegramToolConnection(
   const required: (keyof TelegramToolConnectionIdentity)[] = ['id', 'botId', 'botUsername', 'displayName'];
   const invalid = required.some((k) => typeof identity[k] !== 'string' || (identity[k] as string).trim() === '');
   if (invalid || identity.provider !== provider) {
-    // The tool already holds the token and a poll loop under this id: tear it down, or nothing in core can reach it.
-    if (typeof identity.id === 'string' && identity.id.trim() !== '') void deleteTelegramToolConnection(provider, identity.id);
-    throw new GraphQLError('Telegram service returned an invalid connection identity.', {
-      extensions: { code: 'TELEGRAM_TOOL_ERROR', provider },
+    // #5618 (cor:int:030:03 clauses 1-2): the tool may hold the token and a poll loop under the id the answer named.
+    // The RESOLVER records the guaranteed teardown intent for it and attempts the delete at once — this module only
+    // REPORTS the unusable identity (as a typed error whose instance field carries the id; the wire error is
+    // unchanged). An answer with no usable id cannot name an intent (the tool-side listing gap the spec states), so
+    // it is logged loudly here instead of skipping silently.
+    const usableId = typeof identity.id === 'string' && identity.id.trim() !== '' ? identity.id : null;
+    if (usableId === null) {
+      console.error(`[telegramClient] ${provider} create returned an invalid identity with no usable connection id: the tool may hold a registration no core row or teardown intent names; clean it tool-side`);
+    }
+    throw new ToolInvalidIdentityError('Telegram service returned an invalid connection identity.', {
+      code: 'TELEGRAM_TOOL_ERROR',
+      provider,
+      toolConnectionId: usableId,
     });
   }
   return identity;
