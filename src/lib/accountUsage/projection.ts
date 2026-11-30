@@ -30,7 +30,11 @@ export const MIN_SNAPSHOTS = 3;
 export const MIN_SPAN_MS = 60 * 60_000;
 /** The burn rate is measured over the last 1h, 6h and 24h; each lookback needs two snapshots at least this far apart. */
 export const LOOKBACKS_HOURS = [1, 6, 24] as const;
-const MIN_RATE_SPAN_MS = 15 * 60_000;
+/**
+ * A lookback needs at least this much time between its two ends. Since #5507 that dt is NET of jump-gap time (the gaps of the jumps
+ * inside the lookback are subtracted), not the raw snapshot spacing, so a lookback dominated by a jump can fall under it and be skipped.
+ */
+export const MIN_RATE_SPAN_MS = 15 * 60_000;
 /**
  * #5507 (cor:agt:140:02 rev 7, Holger 2026-11-28): platform defaults. A rise of at least {@link JUMP_MIN_RISE_PCT} points between two
  * consecutive snapshots of one cycle less than {@link JUMP_MAX_GAP_MS} apart is a jump (used, not burn); a lookback's burn counts only
@@ -240,8 +244,9 @@ export function projectWindow(history: readonly UsageSnapshot[], window: WindowK
     return r !== null && Math.abs(r.getTime() - resetsAt.getTime()) <= SAME_RESET_TOLERANCE_MS;
   };
   const cycle = withWindow.filter(sameCycle);
-  // A fall restarts the series (#5507): any drop in the used share within one cycle, so the snapshots before the LAST drop give no
-  // burns. The thresholds below judge what is left. The first snapshot after the drop is the new start.
+  // A fall restarts the series (#5507): any drop in the used share within one cycle (no noise tolerance: the scan assumes a cumulative
+  // used share within a cycle, cor:agt:140:02 rev 9+, Victor #157337; if a real feed is seen dropping within a cycle, bring the evidence
+  // to Victor for a ruling), so the snapshots before the LAST drop give no burns. The thresholds below judge what is left. The first snapshot after the drop is the new start.
   let start = 0;
   for (let i = 1; i < cycle.length; i += 1) {
     if (cycle[i]!.windows[window]!.pct < cycle[i - 1]!.windows[window]!.pct) start = i;
@@ -269,7 +274,7 @@ export function projectWindow(history: readonly UsageSnapshot[], window: WindowK
   const newestIdx = epoch.length - 1;
 
   // Whole steps (#5507): a lookback counts only after a net rise of 2 points; the longest lookback that has a burn always counts.
-  const burns: { rise: number; rate: number }[] = [];
+  const burns: { hours: number; rise: number; rate: number }[] = [];
   for (const hours of LOOKBACKS_HOURS) {
     const from = newest.observedAt.getTime() - hours * HOUR_MS;
     const firstIdx = epoch.findIndex((s) => s.observedAt.getTime() >= from);
@@ -277,11 +282,14 @@ export function projectWindow(history: readonly UsageSnapshot[], window: WindowK
     const dt = newest.observedAt.getTime() - epoch[firstIdx]!.observedAt.getTime() - (jumpGapBefore[newestIdx]! - jumpGapBefore[firstIdx]!);
     if (dt < MIN_RATE_SPAN_MS) continue;
     const rise = Math.max(0, pctAt(newestIdx) - pctAt(firstIdx) - (jumpBefore[newestIdx]! - jumpBefore[firstIdx]!));
-    burns.push({ rise, rate: rise / (dt / HOUR_MS) });
+    burns.push({ hours, rise, rate: rise / (dt / HOUR_MS) });
   }
-  // The span rule guarantees the 24h lookback saw at least an hour, so a burn exists; stay total anyway.
+  // The span rule does NOT guarantee a burn: it counts raw spacing, and the jump gaps are subtracted from dt, so an epoch whose time is
+  // all jump passes the span rule and leaves every lookback under MIN_RATE_SPAN_MS. That answers INSUFFICIENT_DATA here.
   if (burns.length === 0) return empty(window, 'INSUFFICIENT_DATA', 'TOO_FEW_SNAPSHOTS', known);
-  const counted = burns.filter((b, i) => b.rise >= LOOKBACK_MIN_RISE_PCT || i === burns.length - 1);
+  // The longest lookback that has a burn always counts; compare hours to the max rather than relying on LOOKBACKS_HOURS being ascending.
+  const longest = Math.max(...burns.map((b) => b.hours));
+  const counted = burns.filter((b) => b.rise >= LOOKBACK_MIN_RISE_PCT || b.hours === longest);
   const rates = counted.map((b) => b.rate);
   const rateLow = Math.min(...rates);
   const rateHigh = Math.max(...rates);

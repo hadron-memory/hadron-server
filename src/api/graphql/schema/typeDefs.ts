@@ -2195,6 +2195,12 @@ export const typeDefs = `#graphql
     integer string. Null when the (provider, model) pair is unpriced.
     """
     costMicroCents: String
+    """
+    The newest cost correction of this unit in micro-cents, as a base-10 integer string; null when the unit was never
+    corrected (hrn:node:hadronmemory.com:specs:cor:dmo:170:06). costMicroCents stays the original: the two are shown side
+    by side and never merged.
+    """
+    correctedCostMicroCents: String
     createdAt: DateTime!
   }
 
@@ -2422,8 +2428,10 @@ export const typeDefs = `#graphql
     costMicroCents: String!
     "Units with no recorded price: shown as unpriced, never as a zero cost."
     unpricedEvents: Int!
-    "The absolute sum of the debits of the units, in micro-cents. A separate figure from cost."
+    "The absolute sum of the debits of the units, less what their cost corrections returned (and plus what they took), in micro-cents: what the account actually paid. A separate figure from cost."
     chargedMicroCents: String!
+    "Over the units with a cost correction, the newest corrected cost minus the original cost, in micro-cents (negative when the units were overpriced); 0 when none was corrected. costMicroCents stays the original (hrn:node:hadronmemory.com:specs:cor:dmo:170:06)."
+    correctionMicroCents: String!
   }
 
   type AiSpendSummary {
@@ -2437,6 +2445,27 @@ export const typeDefs = `#graphql
     truncated: Boolean!
     "The exact number of groups, so a short list is never read as the whole one."
     totalGroups: Int!
+  }
+
+  """
+  Correct the units a wrong price row priced (hrn:node:hadronmemory.com:specs:cor:dmo:170:06). Both rows must be for the same provider, model and tier and must differ.
+  """
+  input CorrectUsageCostsInput {
+    "The price row the units were priced from."
+    wrongPriceRowId: ID!
+    "The row whose prices the units should have had."
+    correctedPriceRowId: ID!
+    "Why. Kept for good and shown to no one but operators: it must hold no personal data. At most 500 characters."
+    reason: String!
+    "The most units this call corrects, 1 to 1000 (default 1000)."
+    limit: Int
+  }
+
+  type CorrectUsageCostsResult {
+    "Units corrected by this call."
+    corrected: Int!
+    "Units still priced from the wrong row after it: call again until this is 0."
+    remaining: Int!
   }
 
   input SetAiModelPriceInput {
@@ -8053,6 +8082,12 @@ export const typeDefs = `#graphql
     NULL means UNKNOWN (a run minted before the counter existed), not zero.
     """
     costMicroCents: String
+    """
+    The run's cost after cost corrections, in micro-cents as a string: its recorded cost plus, for each of its units that was
+    corrected, the newest corrected cost minus the original. Null when the run's cost is unknown or none of its units was
+    corrected (hrn:node:hadronmemory.com:specs:cor:dmo:170:06). costMicroCents stays the original.
+    """
+    correctedCostMicroCents: String
     """
     A failed run's cause in plain words (#2439): what happened, who can fix it
     and where. Null when the run has no failure. Static text derived from the
@@ -14604,6 +14639,10 @@ export const typeDefs = `#graphql
     setQuotaLimit(input: SetQuotaLimitInput!): QuotaCounter!
     "Append an effective-dated provider rate row (spec 046). PLATFORM ADMIN - org admins must never set the prices they are billed at. The row takes effect at least 60 seconds after it is written and is never changed or deleted (hrn:node:hadronmemory.com:specs:cor:dmo:170:06)."
     setAiModelPrice(input: SetAiModelPriceInput!): AiModelPrice!
+    """
+    Correct, in bounded batches, the units priced from a wrong price row (hrn:node:hadronmemory.com:specs:cor:dmo:170:06). Platform admin only: this is a pricing act, not a payment, so the billing role is not admitted. Each unit gets a correction record (its own costMicroCents is never changed) and, where it was charged, one ledger adjustment of the difference on the account that paid, naming the correction; a charged unit whose account was deleted gets the correction and no adjustment. Units recorded before price rows were recorded on units cannot be corrected. The reason is kept for good and must hold no personal data. Call again until remaining is 0.
+    """
+    correctUsageCosts(input: CorrectUsageCostsInput!): CorrectUsageCostsResult!
     "Mint credits for an organization or a person (give exactly one of orgRef and userRef) - a positive grant ledger row (spec 046). PLATFORM ADMIN or the BILLING platform role only (self-grant risk; #5012); processor top-ups land here."
     grantCredits(input: GrantCreditsInput!): CreditLedgerEntry!
     "Set an owner's limits (hadron-server issue 5009). PLATFORM ADMIN ONLY. Returns the owner's limits after the change."
@@ -17564,6 +17603,8 @@ export const typeDefs = `#graphql
     relative URN, a malformed ref, another entity's URN) is refused as
     URN_NOT_QUALIFIED; cancelAppRun answers the same kind of ref with
     BAD_USER_INPUT, its own door's existing shape code.
+    A user-owned App has no anonymous sessions: a call there with no
+    externalUserId is refused BAD_USER_INPUT and writes nothing.
     """
     startAgentSession(
       agentRef: ID!
