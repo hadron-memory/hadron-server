@@ -1,0 +1,188 @@
+/**
+ * #5671 (ruling QI): the encrypted anonymous→registered promotion in `linkMemoryToUser` roots the memory's URN under the
+ * promoting user's handle, and the address it had before stays an alias
+ * (hrn:node:hadronmemory.com:specs:cor:urn:010:01, hrn:node:hadronmemory.com:specs:cor:urn:030:02). The plaintext
+ * promotion keeps the organization root.
+ */
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { db } from '../../../integrations/db/client.js';
+import { cleanDb } from '../../../test/helpers.js';
+import { resolvers, type Context } from './resolvers.js';
+import { withTestOperationKey } from '../../../test/operationKey.js';
+import { resolveMemoryRef } from '../../../lib/entityRef/memoryRef.js';
+import { generateId } from '../../../lib/id.js';
+import { ensureUserPrincipal } from '../../../lib/principal/mintPrincipal.js';
+
+vi.mock('../../../integrations/github/writeNodeToGit.js', () => ({
+  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
+}));
+
+const dataKey = Buffer.alloc(32, 67).toString('base64');
+const ORG = 'promo5671.test';
+const OLD_URN = `${ORG}:anon-memory`;
+let orgId: string;
+let appId: string;
+let memoryId: string;
+
+beforeEach(async () => {
+  vi.restoreAllMocks();
+  await cleanDb(db);
+  const org = await db.organization.create({ data: { name: 'Promotion root', urn: ORG } });
+  orgId = org.id;
+  const app = await db.app.create({ data: { name: 'Promotion', urn: `${ORG}:app`, organizationId: org.id } });
+  appId = app.id;
+  const agent = await db.agent.create({ data: { name: 'Promotion', urn: `${ORG}:agent`, organizationId: org.id } });
+  const memory = await db.memory.create({ data: { name: 'Anonymous', urn: OLD_URN, organizationId: org.id,
+    appId, userMemoryOfAgentId: agent.id, class: 'app', anonymousExpiresAt: new Date(Date.now() + 86400000) } });
+  memoryId = memory.id;
+});
+
+/** An end user this App already knows, with the stored handle as given (a legacy row holds no pool principal). */
+async function appUser(handle: string, externalId = 'end-user') {
+  return db.user.create({ data: { id: generateId(), externalAppId: appId, externalId, identityProvider: 'APP', handle } });
+}
+
+function link(externalUserId = 'end-user') {
+  return resolvers.Mutation.linkMemoryToUser({}, { memoryRef: memoryId, externalUserId }, { db, appId, roles: [] });
+}
+const promote = (externalUserId?: string) => withTestOperationKey(dataKey, appId, () => link(externalUserId));
+const stored = () => db.memory.findUniqueOrThrow({ where: { id: memoryId } });
+const flatUnder = (root: string) => new RegExp(`^${root.replaceAll('.', '\\.')}:[a-z0-9]+$`);
+
+describe('#5671 encrypted promotion roots the URN under the promoting user', () => {
+  it('a newly provisioned end user: the URN root is their handle; the tenant stays the organization', async () => {
+    await promote('brand-new');
+    const user = await db.user.findFirstOrThrow({ where: { externalAppId: appId, externalId: 'brand-new' } });
+    const memory = await stored();
+    expect(memory.urn).toMatch(flatUnder(user.handle));
+    expect({ class: memory.class, user: memory.userId, org: memory.organizationId, owner: memory.ownerUserId, encrypted: memory.isEncrypted })
+      .toEqual({ class: 'private', user: user.id, org: orgId, owner: null, encrypted: true });
+  }, 60_000);
+
+  it('an existing end user: the stored handle is the root, lower-cased', async () => {
+    const user = await appUser('Mira5671');
+    await db.$transaction((tx) => ensureUserPrincipal(tx, user));
+    await promote();
+    expect((await stored()).urn).toMatch(flatUnder('mira5671'));
+  }, 60_000);
+
+  it('a grandfathered dotted handle is a legal root', async () => {
+    await appUser('mira.5671');
+    await promote();
+    expect((await stored()).urn).toMatch(flatUnder('mira.5671'));
+  }, 60_000);
+
+  it('the old organization address stays an alias of the new one', async () => {
+    const user = await appUser('mira5671');
+    await promote();
+    const { urn } = await stored();
+    expect(urn).toMatch(flatUnder('mira5671'));
+    const aliases = await db.urnAlias.findMany({ where: { entityType: 'MEMORY', entityId: memoryId } });
+    expect(aliases.map(a => ({ urn: a.urn, replacedByUrn: a.replacedByUrn, createdBy: a.createdBy })))
+      .toEqual([{ urn: OLD_URN, replacedByUrn: urn, createdBy: user.id }]);
+    await expect(resolveMemoryRef(db, `hrn:mem:${OLD_URN}`)).resolves.toMatchObject({ id: memoryId });
+  }, 60_000);
+
+  it('the old address answers a non-owner as a missing memory does, like the new one', async () => {
+    const owner = await appUser('mira5671');
+    await promote();
+    const { urn } = await stored();
+    const stranger = await db.user.create({ data: { id: generateId(), handle: 'stranger5671' } });
+    const ctx: Context = { db, userId: stranger.id, roles: [] };
+    const answer = async (ref: string) => {
+      try {
+        return { data: await resolvers.Query.memory({}, { ref }, ctx) };
+      } catch (e) {
+        const err = e as { message: string; extensions?: { code?: string } };
+        return { code: err.extensions?.code, message: err.message.replaceAll(ref, '<ref>') };
+      }
+    };
+    const missing = await answer(`hrn:mem:${ORG}:never-existed`);
+    expect(await answer(`hrn:mem:${OLD_URN}`)).toEqual(missing);
+    expect(await answer(`hrn:mem:${urn}`)).toEqual(missing);
+    // Control: the owner reads it through the old address.
+    await expect(resolvers.Query.memory({}, { ref: `hrn:mem:${OLD_URN}` }, { db, userId: owner.id, roles: [] }))
+      .resolves.toMatchObject({ id: memoryId });
+  }, 60_000);
+
+  it('control: the plaintext promotion keeps the organization root', async () => {
+    await appUser('mira5671');
+    await link();
+    const memory = await stored();
+    expect(memory.urn).toMatch(flatUnder(ORG));
+    expect(memory.urn).not.toBe(OLD_URN);
+    expect({ class: memory.class, encrypted: memory.isEncrypted }).toEqual({ class: 'app', encrypted: false });
+  }, 60_000);
+
+  it.each([
+    ['outside the root grammar', 'bad handle'],
+    ['ID-shaped', '0123456789abcdef0123456789abcdef'],
+    ['a reserved root word', 'server'],
+    ['too long', 'a'.repeat(65)],
+  ])('a stored handle that is %s keeps the organization root, logs, and the promotion succeeds', async (_name, handle) => {
+    const user = await appUser(handle);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    await promote();
+    const memory = await stored();
+    expect(memory.urn).toMatch(flatUnder(ORG));
+    expect({ class: memory.class, user: memory.userId, encrypted: memory.isEncrypted })
+      .toEqual({ class: 'private', user: user.id, encrypted: true });
+    const lines = warn.mock.calls.map(c => c.join(' ')).filter(l => l.includes('memory.promotion_org_root'));
+    expect(lines).toEqual([`memory.promotion_org_root memoryId=${memoryId} userId=${user.id}`]);
+  }, 60_000);
+
+  it('a handle the pool holds for another principal is never used as the root', async () => {
+    // A legacy user row without a principal whose handle names someone else's root.
+    await db.principal.create({ data: { name: 'other5671.test', kind: 'org', status: 'active' } });
+    await appUser('other5671.test');
+    await promote();
+    expect((await stored()).urn).toMatch(flatUnder(ORG));
+  }, 60_000);
+});
+
+/** Run `change` immediately before the promotion transaction's first row lock on `users`. */
+function beforeUserLock(change: () => Promise<void>) {
+  const transaction = db.$transaction.bind(db) as any;
+  let fired = false;
+  const spy = vi.spyOn(db, '$transaction').mockImplementation((async (input: any, options: any) => {
+    if (typeof input !== 'function') return transaction(input, options);
+    return transaction((tx: any) => input(new Proxy(tx, {
+      get(target, property) {
+        if (property !== '$queryRaw') return Reflect.get(target, property);
+        return async (strings: TemplateStringsArray, ...values: unknown[]) => {
+          if (!fired && strings.join('').includes('FROM users') && strings.join('').includes('FOR SHARE')) {
+            fired = true;
+            await change();
+          }
+          return target.$queryRaw(strings, ...values);
+        };
+      },
+    })), options);
+  }) as typeof db.$transaction);
+  return { restore: () => spy.mockRestore(), fired: () => fired };
+}
+
+describe('#5671 the root is read under the user row lock', () => {
+  it('a handle renamed before the lock: the URN carries the new handle', async () => {
+    const user = await appUser('before5671');
+    const barrier = beforeUserLock(async () => {
+      await db.user.update({ where: { id: user.id }, data: { handle: 'after5671' } });
+    });
+    try { await promote(); } finally { barrier.restore(); }
+    expect(barrier.fired()).toBe(true);
+    expect((await stored()).urn).toMatch(flatUnder('after5671'));
+  }, 60_000);
+
+  it('a user deleted before the lock: refused as a conflict and nothing changes', async () => {
+    const user = await appUser('gone5671');
+    const barrier = beforeUserLock(async () => {
+      await db.user.update({ where: { id: user.id }, data: { deletedAt: new Date() } });
+    });
+    try {
+      await expect(promote()).rejects.toMatchObject({ extensions: { code: 'MEMORY_WRITE_CONFLICT' } });
+    } finally { barrier.restore(); }
+    expect(barrier.fired()).toBe(true);
+    expect(await stored()).toMatchObject({ urn: OLD_URN, userId: null, isEncrypted: false, class: 'app' });
+    expect(await db.urnAlias.count({ where: { entityId: memoryId } })).toBe(0);
+  }, 60_000);
+});
