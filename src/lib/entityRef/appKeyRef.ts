@@ -3,7 +3,7 @@
  * (hrn:node:hadronmemory.com:specs:cor:urn:010:01, App key row, Decided: Holger's answer A, 2026-11-26).
  *
  * An App key has NO `urn` column: the URN is computed on read from the App's CURRENT urn plus the key's id, through
- * urn-lib's `composeAppKeyUrnV2` (0.0.26, which also fixes the type's arity at two segments). The leaf is the id,
+ * urn-lib's `composeAppKeyUrnV2` (0.0.26, which also fixes the type's arity at two segments; reached through urnEmit's `emitAppKeyUrnV2`, which reads the App urn as `App.urn` does). The leaf is the id,
  * never the label (free text, renameable) and never the preview or hash (derived from the secret), so the URN is
  * 1:1 with the row and carries nothing secret. Nothing in the server spells the appkey URN prefix itself.
  *
@@ -13,19 +13,18 @@
  * (`resolveUrn`'s `appkey` arm) applies the key-list gate afterwards and conceals every miss as the same null.
  */
 import type { PrismaClient } from '../../generated/prisma/index.js';
-import { composeAppKeyUrnV2, composeUrnV2, parseUrnV2, UrnNotQualifiedError, UrnParseError } from '../urn.js';
+import { composeUrnV2, parseUrnV2, UrnNotQualifiedError, UrnParseError } from '../urn.js';
+import { emitAppKeyUrnV2 } from '../urnEmit.js';
 import { AppKeyNotFoundError, AppNotFoundError } from './errors.js';
 import { resolveAppRef } from './appRef.js';
 
 /**
- * Compose `hrn:appkey:<root>:<app-slug>:<key-id>` from the App's stored bare urn (`<root>:<slug>`) and the key's id.
- * Throws {@link UrnParseError} when the App urn is not a simple `<root>:<slug>` pair; `composeAppKeyUrnV2` refuses an
- * empty root or slug and a slug or id outside the atom grammar.
+ * Compose `hrn:appkey:<root>:<app-slug>:<key-id>` from the App's stored bare urn and the key's id, through urnEmit's
+ * {@link emitAppKeyUrnV2}: the stored urn is read as `App.urn` reads it, and `composeAppKeyUrnV2` refuses an empty root
+ * or slug and a slug or id outside the atom grammar. Throws on an App urn that is not one root and one slug.
  */
 export function composeAppKeyUrn(appUrn: string, keyId: string): string {
-  const firstColon = appUrn.indexOf(':');
-  if (firstColon === -1) throw new UrnParseError(appUrn, 'invalid-segment-shape');
-  return composeAppKeyUrnV2(appUrn.slice(0, firstColon), appUrn.slice(firstColon + 1), keyId);
+  return emitAppKeyUrnV2(appUrn, keyId);
 }
 
 /**

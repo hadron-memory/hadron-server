@@ -142,8 +142,21 @@ describe('#4528 resolveUrn appkey arm', () => {
       ['wrong arity (no key)', () => resolve(`hrn:appkey:${app.urn}`, as('admin'))],
       ['wrong arity (extra atom)', () => resolve(`${good}:x`, as('admin'))],
       ['unknown App', () => resolve(keyUrn(`${orgUrn}:nope`, key.id), as('admin'))],
+      // SEC10 P3-1 on PR #5652: appKeysPage refuses a refused X-Hadron-Session binding and an App key id; so does the arm.
+      ['manager with a refused session binding', () => resolve(good, as('admin', { sessionBindingRefused: true } as Partial<Context>))],
+      ['manager credential carrying an App key id', () => resolve(good, as('admin', { appKeyId: generateId() } as Partial<Context>))],
     ];
     for (const [name, run] of cases) expect(JSON.stringify(await run()), name).toBe(miss);
+  });
+
+  it('App.keys refuses what appKeysPage refuses: a refused session binding and an App key id (SEC10 P3-1)', async () => {
+    const q = 'query($a: ID!) { app(ref: $a) { keys { id } } }';
+    for (const extra of [{ sessionBindingRefused: true }, { appKeyId: generateId() }] as Array<Partial<Context>>) {
+      const res = await gql(q, as('admin', extra), { a: app.id });
+      expect(res.errors?.[0]?.extensions?.code, JSON.stringify(Object.keys(extra))).toBe('FORBIDDEN');
+    }
+    const page = await gql(PAGE, as('admin', { sessionBindingRefused: true } as Partial<Context>), { a: app.id });
+    expect(page.errors?.[0]?.extensions?.code).toBe('FORBIDDEN');
   });
 
   it('a revoked key names nothing: the arm resolves only the live keys the key list shows', async () => {

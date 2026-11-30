@@ -8,6 +8,7 @@ import { requirePersonOnlyAct } from '../../../lib/auth/personAsThemselves.js';
 import { currentActor } from '../../../lib/requestActor.js';
 import type { Context } from './resolvers.helpers.js';
 import { callerIsWorkerSession } from './resolvers.instruction.js';
+import { isRefusedPrincipal } from '../../../lib/auth/requestPrincipal.js';
 
 type KeyApp = { id: string; organizationId: string | null; ownerUserId: string | null };
 
@@ -38,9 +39,12 @@ export async function isAppKeyManager(ctx: Context, app: KeyApp): Promise<boolea
  * never a worker session in either shape (the transport actor or a persisted session row), instructed or not: the
  * decision `App.keys` makes (hrn:node:hadronmemory.com:specs:cor:dmo:050:05; hrn:node:hadronmemory.com:specs:cor:dmo:050:12
  * S6). One predicate for `App.keys` and `resolveUrn`'s `appkey` arm, so a key's URN never resolves for a caller the key
- * list refuses. An App key, an impersonation and a userless caller fail `managesApp`.
+ * list refuses. It opens with the entry check `appKeysPage` makes (`requireInstructedAct`): a refused principal (no
+ * user, an impersonation, a run principal, an ambiguous actor, a refused `X-Hadron-Session` binding) or an App key id
+ * is refused before anything else (PR #5652 SEC10 P3-1).
  */
 export async function isAppKeyInventoryReader(ctx: Context, app: KeyApp): Promise<boolean> {
+  if (isRefusedPrincipal(ctx) || ctx.appKeyId) return false;
   if (await callerIsWorkerSession(ctx)) return false;
   return isAppKeyManager(ctx, app);
 }

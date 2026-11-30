@@ -22,7 +22,7 @@
  * migrated + org-owned) round-trip cleanly.
  */
 
-import { composeEventCodeUrnV2, composeUrnV2, normalizeUrnForLookup } from './urn.js';
+import { composeAppKeyUrnV2, composeEventCodeUrnV2, composeUrnV2, normalizeUrnForLookup } from './urn.js';
 
 /** v1/`CanonicalUrnType` type word → its v2 spelling (only `memory` renames). */
 const V2_TYPE_WORD: Record<string, string> = {
@@ -123,6 +123,20 @@ export function emitEventCodeUrnV2(agentBareUrn: string, code: string): string {
     throw new Error(`urnEmit: agent urn "${agentBareUrn}" is not a single-slug root form`);
   }
   return composeEventCodeUrnV2(root, segments[0]!, code);
+}
+
+/**
+ * #4528 — `hrn:appkey:<root>:<app-slug>:<key-id>` from the App's STORED bare urn and the key's id. Reads the stored
+ * urn through `bareAtoms`, exactly as `App.urn` does (`emitEntityUrnV2('app', …)`), so a key's URN names its App the
+ * way the App's own URN does (a legacy `@` sigil stripped, a canonical `::` collapsed; PR #5652 blind F1). An App
+ * urn that is not one root and one slug cannot key an App key address: a loud fault, never a made-up string.
+ */
+export function emitAppKeyUrnV2(appBareUrn: string, keyId: string): string {
+  const [root, ...segments] = bareAtoms(appBareUrn);
+  if (segments.length !== 1) {
+    throw new Error(`urnEmit: app urn "${appBareUrn}" is not a single-slug root form`);
+  }
+  return composeAppKeyUrnV2(root, segments[0]!, keyId);
 }
 
 /**
