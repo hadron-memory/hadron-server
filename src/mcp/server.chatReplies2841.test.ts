@@ -59,6 +59,7 @@ import { generateDataKey } from '../lib/crypto.js';
 import { sessionKeyCache } from '../lib/sessionKeyCache.js';
 import { encryptNodeFieldsWithKey } from '../lib/nodeCrypto.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../lib/workerSignature.js';
+import { drainNodeUsage } from '../lib/usageRecorder.js';
 const Q = resolvers.Query as any;
 const context = (userId = admin.id) => ({ db, userId, roles: ['READER'] });
 async function fixture(encrypted: boolean) {
@@ -130,23 +131,23 @@ it('read gate precedes target existence and monitor combination refuses', async 
         expect(await code(Q.teamChatMessages({}, { appRef: app.id, replyToSeq }, context(member.id)))).toBe('APP_NOT_FOUND');
     }
 });
-it('a reply-filtered read attributes activity but does not acknowledge unseen channel messages (fenced or not)', async () => {
+it('a reply-filtered read delivers the replies but does not acknowledge unseen channel messages (fenced or not)', async () => {
     const { s, channel } = await fixture(false);
     const agent = await db.agent.findFirstOrThrow({ where: { organizationId: org.id } });
     const worker = await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, appId: app.id, agentId: agent.id, name: 'Reply reader', slug: 'reply-reader' } });
     const session = await db.session.create({ data: { id: generateId(), userId: admin.id, appId: app.id, agentId: agent.id, workerId: worker.id } });
     for (const pinned of [false, true]) {
-        await Q.channelMessages({}, { channelRef: channel.id, sinceSeq: 0, replyToSeq: 1, ...(pinned ? { expectedIncarnation: channel.incarnation } : {}) }, { ...context(), sessionId: session.id });
+        // #5606: this test's delivery proof used to be the attributed read
+        // events (the replies and only the replies). Delivery now records
+        // nothing, so the page itself carries that proof.
+        const page = await Q.channelMessages({}, { channelRef: channel.id, sinceSeq: 0, replyToSeq: 1, ...(pinned ? { expectedIncarnation: channel.incarnation } : {}) }, { ...context(), sessionId: session.id });
+        expect(page.total).toBe(2);
         const state = await db.channelReadState.findFirst({ where: { workerId: worker.id, channelId: channel.id } });
         expect(state?.lastSeenSeq ?? 0).toBe(0);
         expect(state?.lastCheckedAt).toBeInstanceOf(Date);
     }
-    await vi.waitFor(async () => {
-        const events = await db.usageEvent.findMany({ where: { sessionId: session.id, type: 'read', memoryId: channel.memoryId } });
-        const ids = new Set(events.map(e => e.nodeId));
-        const replies = await db.node.findMany({ where: { memoryId: channel.memoryId, seq: { in: [2, 4] } } });
-        expect(ids).toEqual(new Set(replies.map(n => n.id)));
-    });
+    await drainNodeUsage(db);
+    expect(await db.usageEvent.findMany({ where: { sessionId: session.id, type: 'read', memoryId: channel.memoryId } })).toEqual([]);
 });
 it('envelope is authoritative, not the reply edge, and the target can never return itself', async () => {
     const { channel } = await fixture(false);

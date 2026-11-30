@@ -3,6 +3,7 @@ import { readableSupersedingSessionId } from '../../../lib/sessionSuperseded.js'
 import { isNewInstallPayload } from './installationPayload.js';
 import { listAppInstallations, appInstallationWhere } from '../../../lib/appInstallations.js';
 import { liveTxContext, liveReadSnapshotContext } from './authorizedTx.js';
+import { newestCorrectedCost, runCorrectionDelta } from '../../../lib/metering/costCorrectionReads.js';
 import { batchReadEdges, batchInheritedEndpoint } from './resolvers.nodeBatchEdges.js';
 import { authorizedTriggerLabel } from './resolvers.appRun.js';
 import { plainRunFailure } from '../../../lib/automation/plainReason.js';
@@ -1634,6 +1635,13 @@ export const typeResolvers = {
     servedPrompt: servedPromptOwnerFields.runServedPrompt,
     // #2439: BigInt over the wire as a string, like UsageEvent.costMicroCents; NULL = unknown.
     costMicroCents: (r: { costMicroCents?: bigint | null }) => r.costMicroCents != null ? r.costMicroCents.toString() : null,
+    // #5024 (A15, gate ruling 1 = (a)): the run's counter plus the corrections of its units; null when the counter is unknown
+    // (a run minted before it) or none of its units was corrected.
+    correctedCostMicroCents: async (r: { id: string; costMicroCents?: bigint | null }, _: unknown, ctx: Context) => {
+      if (r.costMicroCents == null) return null;
+      const delta = await runCorrectionDelta(ctx, ctx.db, r.id);
+      return delta != null ? (r.costMicroCents + delta).toString() : null;
+    },
     failureReason: async (
       r: { status: string; failure: unknown; budgetTokens: number | null; budgetActions: number | null; appId?: string | null; triggerKind?: string | null; triggerId?: string | null },
       _: unknown,
@@ -3052,6 +3060,12 @@ export const typeResolvers = {
     // (graphql-js does not serialize bigint to GraphQLString by itself).
     costMicroCents: (ue: { costMicroCents: bigint | null }) =>
       ue.costMicroCents != null ? ue.costMicroCents.toString() : null,
+    // #5024 (A15, cor:dmo:170:06): the newest cost correction beside the original cost, which stays as recorded. Null for a
+    // unit never corrected. One batched read per page; a volume figure (resolvers.usageProjection.ts).
+    correctedCostMicroCents: async (ue: { id: string }, _: unknown, ctx: Context) => {
+      const cost = await newestCorrectedCost(ctx, ctx.db, ue.id);
+      return cost != null ? cost.toString() : null;
+    },
   },
 
 };

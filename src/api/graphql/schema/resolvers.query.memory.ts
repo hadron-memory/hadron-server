@@ -543,6 +543,11 @@ export const memoryQueries = {
           ctx.db, app,
           installedRows.map((row) => row.agent).filter((agent) => agent.deletedAt === null),
         );
+        // #5529 (cor:api:120:03, :02): `orgRef` narrows all three parts below, as it narrows every other arm. `scope` already
+        // answered an empty page for an unresolvable ref or an org the key's App is not in; what is left is the App's own org,
+        // and a row of another organization (an Agent item, a granted link) leaves. Only narrows, adds nothing.
+        const inScopedOrg = (memory: { organizationId: string | null }): boolean =>
+          !scope.scopedOrgId || memory.organizationId === scope.scopedOrgId;
         const memoryMap = new Map<string, any>();
         for (const aa of installedRows) {
           if (!licensedAgentIds.has(aa.agent.id)) continue;
@@ -550,6 +555,7 @@ export const memoryQueries = {
             if (!isGrantedAgentMemoryRole(item.role)) continue;
             if (classSet ? !classSet.has(item.memory.class) : item.memory.class === 'system') continue;
             if (f.visibility && item.memory.visibility !== f.visibility) continue;
+            if (!inScopedOrg(item.memory)) continue;
             // AgentMemoryItem is global to the Agent. An App-scoped memory
             // contributes only to its own App, even when the same Agent is
             // installed elsewhere (#1357 review).
@@ -574,6 +580,7 @@ export const memoryQueries = {
           for (const memory of linkedRows) {
             if (classSet ? !classSet.has(memory.class) : memory.class === 'system') continue;
             if (f.visibility && memory.visibility !== f.visibility) continue;
+            if (!inScopedOrg(memory)) continue;
             if (!(await canReadMemoryRecord(ctx, memory))) continue;
             memoryMap.set(memory.id, memory);
           }
@@ -587,6 +594,7 @@ export const memoryQueries = {
           for (const memory of ownRows) {
             if (classSet && !classSet.has(memory.class)) continue;
             if (f.visibility && memory.visibility !== f.visibility) continue;
+            if (!inScopedOrg(memory)) continue;
             if (!(await canReadMemoryRecord(ctx, memory))) continue;
             memoryMap.set(memory.id, memory);
           }

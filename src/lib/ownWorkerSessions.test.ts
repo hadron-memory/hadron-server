@@ -1,4 +1,5 @@
 import { WORKER_SIGNATURE_DEFAULTS } from './workerSignature.js';
+import { drainNodeUsage } from './usageRecorder.js';
 /** #1353 — loss-safe compact attention, worker-owned reads and switchover. */
 
 import { buildSchema, parse, validate } from 'graphql';
@@ -145,17 +146,22 @@ describe('worker-owned ordinary reads', () => {
       .toBe('Unknown argument "advanceReadState" on field "Query.teamChatMessages".');
   });
 
-  it('#1628 defers acknowledgement while preserving returned messages and attributed usage', async () => {
+  it('#1628 defers acknowledgement while preserving returned messages and the owned-session heartbeat', async () => {
     await post('deferred read');
+    // Backdate so the bump asserted below can only come from the read.
+    const stale = new Date(Date.now() - 5 * 60_000);
+    await db.session.update({ where: { id: sessionId }, data: { startedAt: stale, updatedAt: stale } });
     const ctx = userCtx({ sessionId });
     const page = await Q.teamChatMessages({}, { appRef: app.id, sinceSeq: 0, advanceReadState: false }, ctx);
     expect(page.items.map((m: { seq: number }) => m.seq)).toEqual([1]);
     expect(await seenSeq(worker.id, channel.id)).toBe(0); // #2138: a read may stamp lastCheckedAt, but moves no read position
-    await vi.waitFor(async () => {
-      const reads = await db.usageEvent.findMany({ where: { type: 'read', memoryId: memory.id } });
-      expect(reads).toHaveLength(1);
-      expect(reads[0]).toMatchObject({ sessionId, userId: user.id, nodeId: page.items[0].nodeId });
-    });
+    // #5606: a delivered message records no usage event, so nothing is
+    // attributed; what #1628 preserves is the owned-session heartbeat, which
+    // the delivery now carries directly instead of the event's activity stamp.
+    await drainNodeUsage(db);
+    expect(await db.usageEvent.findMany({ where: { type: 'read', memoryId: memory.id } })).toEqual([]);
+    const row = await db.session.findUniqueOrThrow({ where: { id: sessionId } });
+    expect(row.updatedAt!.getTime()).toBeGreaterThan(stale.getTime());
     await M.markOwnTeamChatRead({}, { appRef: app.id, channelRef: channel.id, sessionRef: sessionId, seq: 1 }, userCtx());
     expect(await db.channelReadState.findFirst({ where: { workerId: worker.id, channelId: channel.id } }))
       .toMatchObject({ lastSeenSeq: 1 });

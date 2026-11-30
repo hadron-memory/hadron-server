@@ -75,6 +75,7 @@ type AgentRow = { id: string; urn: string; extendsAgentId: string | null; tasksI
 type Resolver<A> = (parent: unknown, args: A, ctx: Context) => Promise<AgentRow>;
 type ServedRead = { decision: { pointerLevel: string; compiledNodeId: string; servedRevSeq: number }; text: string };
 const Q = resolvers.Query as unknown as {
+  agentTaskLint: (parent: unknown, args: { ref: string }, ctx: Context) => Promise<{ taskCount: number; errorCount: number; findings: Array<{ severity: string; rule: string; taskUrns: string[]; quote: string | null; message: string }> }>;
   agentInstructions: (parent: unknown, args: { agentRef: string | null; appRef: string | null; phrase: string | null; eventCode: string | null }, ctx: Context) => Promise<InstructionsAnswer>;
   agentServedBootPrompt: (parent: unknown, args: { agentRef: string; appRef?: string | null; llmModel?: string | null }, ctx: Context) => Promise<ServedRead>;
 };
@@ -157,6 +158,25 @@ export function registerAgentDefinitionTools(server: McpServer, deps: { db: Pris
         return textResult(lines.join('\n'));
       } catch (e) {
         return errorResult(e);
+      }
+    },
+  );
+
+  server.tool(
+    'hadron_agent_task_lint',
+    "Lint an Agent's role tasks as a set (#5170): the same tasks hadron_agent_tasks returns, read through the same gate. Reports, never fixes: same or similar triggers, near-duplicate tasks (abstract overlap), dead links in task bodies (a link into an unreadable memory looks exactly like a link to a missing node), orphans with no tasks-index edge, index edges to non-runnable nodes, enabled skill-export name collisions, stale abstracts and the template's structure. No model is called; two runs over one state give the same answer. Each finding has a severity (error, warning, info), a stable rule id, the task URN(s), the quoted text and one line saying what to do. Refusals: AGENT_NOT_FOUND (alike for unknown and unreadable), ROLE_TASK_LINT_TOO_LARGE (more than 1500 tasks; judged before any task is read). Returns the same answer as GraphQL agentTaskLint.",
+    SHAPE_HADRON_AGENT_TASK_LINT,
+    async ({ agentRef: ref }) => {
+      try {
+        const report = await Q.agentTaskLint({}, { ref }, contextOf(db, auth));
+        if (report.findings.length === 0) return textResult(`${report.taskCount} task(s) for Agent ${ref}: no findings.`);
+        const lines = [`${report.taskCount} task(s) for Agent ${ref}: ${report.findings.length} finding(s), ${report.errorCount} error(s).`];
+        for (const f of report.findings) {
+          lines.push(`- [${String(f.severity).toLowerCase()}] ${f.rule} — ${f.taskUrns.join(', ')}`, ...(f.quote ? [`  Quote: ${f.quote}`] : []), `  ${f.message}`);
+        }
+        return textResult(lines.join('\n'));
+      } catch (e) {
+        return refusalResult(e);
       }
     },
   );
@@ -311,6 +331,7 @@ const indexRef = (which: 'tasks' | 'processes', spec: string) => z.string().min(
 // function- or block-scoped binding, so `tsc` rejects one that captures `auth` or any other
 // per-session value). Every MCP session registers these same objects instead of rebuilding ~15 MB.
 
+const SHAPE_HADRON_AGENT_TASK_LINT = { agentRef };
 const SHAPE_HADRON_AGENT_TASKS = { agentRef, phrase: z.string().optional().describe('A phrase describing your situation, matched against the abstracts of the runnable effective-chain tasks; each result carries its Score. Omit it for the unchanged full list.'), limit: z.number().int().positive().optional().describe('How many ranked tasks to return: default 3, at most 10 (11 or more is refused). Ignored without a phrase.') };
 
 const SHAPE_HADRON_GET_INSTRUCTIONS = {

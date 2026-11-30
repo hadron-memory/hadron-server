@@ -9,7 +9,7 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { ApolloServer } from '@apollo/server';
 import { typeDefs } from './typeDefs.js';
-import { drainNodeUsage } from '../../../lib/usageRecorder.js';
+import { drainNodeUsage, recordNodeWrite } from '../../../lib/usageRecorder.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
 import { db } from '../../../integrations/db/client.js';
 import { cleanDb } from '../../../test/helpers.js';
@@ -358,9 +358,10 @@ describe('a search is not a read', () => {
       channel: await db.channel.findUnique({ where: { id: channel.id } }),
       usage: await db.usageEvent.findMany({ orderBy: { id: 'asc' } }),
     });
-    // #2890 mutant: add recordNodeUsage to searchChannelRoot. A real content read
-    // first proves that usage recording is active; drain fire-and-forget writes.
-    await Q.channelMessages({}, { channelRef: channel.id, limit: 1 }, ctx(member.id));
+    // #2890 mutant: add recordNodeUsage to searchChannelRoot. A recorded WRITE
+    // first proves that usage recording is active — #5606 took chat reads out
+    // of the recorder, so the seed can no longer be the read it used to be.
+    recordNodeWrite(db, { id: channel.chatRootNodeId, loc: channel.loc, memoryId: channel.memoryId }, ctx(member.id));
     await drainNodeUsage(db);
     expect(await db.usageEvent.count()).toBeGreaterThan(0);
     const before = await snap();
