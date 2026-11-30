@@ -82,9 +82,9 @@ describe('#5435 item 3: createChatbotContainers refuses a loc that is not a cont
     await createChatbotContainers(db, a.memoryId, ['conversations', 'prompts', 'prompts:welcome'], null);
     const rows = await db.node.findMany({ where: { memoryId: a.memoryId }, orderBy: { loc: 'asc' }, select: { loc: true, name: true, nodeType: true, description: true } });
     expect(rows).toEqual([
-      { loc: 'conversations', name: 'Conversations', nodeType: 'info', description: 'Parent of the Agent\'s conversations.' },
-      { loc: 'prompts', name: 'Prompts', nodeType: 'info', description: 'Parent of the Agent\'s prompt templates, one parent per conversation.' },
-      { loc: 'prompts:welcome', name: 'welcome', nodeType: 'info', description: 'Parent of the prompt templates of the stages of conversation welcome.' },
+      { loc: 'conversations', name: 'Conversations', nodeType: 'system', description: 'Parent of the Agent\'s conversations.' },
+      { loc: 'prompts', name: 'Prompts', nodeType: 'system', description: 'Parent of the Agent\'s prompt templates, one parent per conversation.' },
+      { loc: 'prompts:welcome', name: 'welcome', nodeType: 'system', description: 'Parent of the prompt templates of the stages of conversation welcome.' },
     ]);
   });
 });

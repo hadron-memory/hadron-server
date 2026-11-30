@@ -169,7 +169,7 @@ export const APP_SELF_JOIN_COST = 8;
  * door's own judgement, `cor:dmo:060:20`), which changes the door's answer and needs a ruling; #5267 does neither. The number of
  * installed Agents per App is not bounded by any rule today; the follow-up that asks for the ruling is #5362.
  *
- * Measured per member App when set (re-measured at 0.67.0, #5186 dropped the organization join): 5 with no Agent, 12 with one licensed Agent, 22 with three unlicensed ones, as
+ * Measured per member App when set (re-measured at 0.70.0, #5186 dropped the organization join): 5 with no Agent, 12 with one licensed Agent, 22 with three unlicensed ones, as
  * the Prisma query events the field alone adds (`resolvers.appUserMemoryClassesCost5267.test.ts`, which pins this constant to
  * the worst shape EXACTLY on purpose: if a shared read gate or the Prisma version changes the count, that test fails and the
  * constant is re-measured by running it, not guessed). The viewer is a member in every shape; a non-member costs one statement.

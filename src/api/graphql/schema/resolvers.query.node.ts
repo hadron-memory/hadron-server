@@ -3,7 +3,7 @@ import { admitOperationRate, withRegexSearchSlot } from '../../../lib/rateLimit/
 import { transportRateIdentity } from '../../../lib/rateLimit/identity.js';
 import { normalizeFindNodesPaging } from '../../../lib/findNodesPaging.js';
 import { readCompiledRevision } from '../../../lib/bootCompile/provenance.js';
-import { COMPILED_BOOT_PROMPT_NODE_TYPE } from '../../../lib/bootPrompt.js';
+import { isCompiledBootPrompt } from '../../../lib/bootPrompt.js';
 import { liveTxContext, liveReadSnapshotContext } from './authorizedTx.js';
 import { projectUsageRowsFor } from './resolvers.usageProjection.js';
 import { withReconciledNodeRead } from '../../../lib/includes/reconciledNodeRead.js';
@@ -529,8 +529,8 @@ export const nodeQueries = {
       const fresh = await liveReadSnapshotContext(ctx, tx);
       const scope = await nodeRevisionsScope(fresh, args.nodeRef);
       if (!scope) return null;
-      const node = await tx.node.findUnique({ where: { id: scope.nodeId }, select: { nodeType: true } });
-      if (node?.nodeType !== COMPILED_BOOT_PROMPT_NODE_TYPE) return null;
+      const node = await tx.node.findUnique({ where: { id: scope.nodeId }, select: { role: true } });
+      if (!isCompiledBootPrompt(node)) return null;
       if (!Number.isInteger(args.revNo) || args.revNo < 1) return null;
       // Numbered snapshots are unique by (nodeId, revNo). Unknown snapshot ownership
       // cannot authorize this provenance read, even when the live node is readable.
@@ -2199,7 +2199,7 @@ export const nodeQueries = {
           if (effectiveMode === 'regex') {
             // #5486: one in flight and 10 a minute per caller, counted on the principal; the refusal is RATE_LIMITED.
             const regexHits = await withRegexSearchSlot(ctx.db, ctx.limiterIdentity ?? transportRateIdentity(ctx), regexSearchTimeoutMs(),
-              () => provider.regexSearch({ ...common, pattern: q }));
+              (takeSlot) => provider.regexSearch({ ...common, pattern: q, takeSlot }));
             return await hydrateInOrder(regexHits, null, null, null);
           }
           const ranked = await provider.lexicalSearch({ ...common, query: q });
