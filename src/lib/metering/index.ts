@@ -88,7 +88,7 @@ function markupPercent(): number {
 
 // ── Price lookup (FR-002) ────────────────────────────────────────────────
 
-export { clearPriceCache, PRICE_CACHE_TTL_MS } from './priceCache.js';
+export { clearPriceCache, PRICE_CACHE_TTL_MS, PRICE_ROW_LEAD_MARGIN_MS, PRICE_ROW_LEAD_REFUSAL_PREFIX, PRICE_ROW_MIN_LEAD_MS } from './priceCache.js';
 
 /**
  * Pricing tiers are 1-3 (Holger, 2026-07-11) — schema headroom for future
