@@ -9,11 +9,11 @@ import { formatGraphQLError } from '../formatError.js';
 import { db } from '../../../integrations/db/client.js';
 import { cleanDb } from '../../../test/helpers.js';
 import { generateId } from '../../../lib/id.js';
+import type { Context as Ctx } from './resolvers.helpers.js';
 
 vi.mock('../../../integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
 const { resolvers } = await import('./resolvers.js');
-type Ctx = Parameters<typeof resolvers.Mutation.createMemory>[2];
 
 let api: ApolloServer<Ctx>;
 let outsider: Ctx;
