@@ -335,6 +335,9 @@ describe('hadron-internal#94 the write gate is never wider than the read gate', 
 // gate (that stays a review question), nor a gate passed by reference or under an alias. Definitions are not counted.
 const GATE_CALLS: Record<string, number> = {
   'src/api/graphql/schema/chatHome.ts': 1,
+  // #5453 Ask 5: compiling a boot prompt from a worker session needs the write gate of the memory that holds the compiled node, so
+  // the compile inherits the #94 bound; no person, an App key or no memory refuses before the gate (assertSessionMayWrite).
+  'src/api/graphql/schema/compileBootPrompt.ts': 1,
   'src/api/graphql/schema/resolvers.appMemoryScope.ts': 1,
   'src/api/graphql/schema/resolvers.channel.ts': 3,
   'src/api/graphql/schema/resolvers.comments.ts': 3,
