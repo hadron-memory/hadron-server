@@ -427,7 +427,7 @@ import { serverInfoFieldPresence } from '../lib/signing/surface.js';
 // and prompt-template nodes carry `chatbot.conversation`, `chatbot.stage`, `chatbot.prompt`. One migration retypes the existing rows. A
 // client that found a compiled prompt by `nodeType: "compiled-boot-prompt"`, or a rule by the role `boot-prompt-rule`, now finds nothing:
 // filter by role (`prompt.boot.compiled`, or the family `prompt.boot`). The retyped nodes are `system`, so an unqualified listing hides
-// them until #5452 (the opt-in read of `system` nodes, not merged yet) lands. A rule is in the boot-prompt family: only whoever manages its Agent or
+// them: search shows `info` only unless a type is named (Holger, 2026-11-28, cor:api:090:02; #5452 re-scoped), so name `system`. A rule is in the boot-prompt family: only whoever manages its Agent or
 // App approves it, link lint applies to it, and a direct read shows its platform variables as written. Who may WRITE is unchanged: a
 // worker session still writes a rule and is still refused a source (worker sessions writing sources and compiling is PR B). The MCP
 // `nodeType` descriptions no longer list `task` or `compiled-boot-prompt`. The same migration renames a
@@ -438,11 +438,27 @@ import { serverInfoFieldPresence } from '../lib/signing/surface.js';
 // (`boot-prompt-rule[.<x>]`) is in the family as a rule. The node type `prompt` is retired into `system` in every memory and left the
 // documented vocabulary; `nodeType` stays a free string, so a write that names `prompt` is still accepted as it is. (Renumbered from 0.63.0 when
 // main took 0.65.0 for #5443, so the version only rises: a 0.65.0 server without this change must not read as having it.)
+// 0.67.0 — WIDENING (behaviour; the SDL changes in descriptions only) (#5453 PR B, Ask 5; Holger 2026-11-27, decision record
+// hrn:node:hadronmemory.com:hadron-dev-team-shared:decisions:2026-11-27-holger-rulings-to-bo-system-nodes-and-roles, section 4b; this
+// reverses cor:agt:040:11 and cor:agt:040:12 in part): a request bound to a WORKER SESSION now writes a boot prompt source
+// (`prompt.boot.source`, the bare `boot-prompt`) and a rule (`prompt.boot.rule`) wherever its holder may write the memory, on every door
+// (create, update, delete, move, merge, restore, import, clone, replace, Git sync), with no grant. `BOOT_PROMPT_WORKER_SESSION_REFUSED`
+// is no longer returned by a WRITE; a session whose holder may not write the memory gets that memory's own refusal, as any caller does.
+// The edit grant (`bootprompt.source.edit`) is neither required nor spent; the action stays registered. A worker session also COMPILES
+// with no batch grant (`compileAgentBootPrompt`, `compileAppAgentBootPrompt`, `compileWorkerBootPrompt`): a new unapproved revision of a
+// compiled node that already exists, in a memory the session may write. As before it never creates the compiled node, sets or moves a
+// pointer (`pointerSet` is false) or provisions an organisation grant (`BOOT_PROMPT_GRANT_REQUIRED`, whose text changed), and every other
+// refusal is the one `BOOT_PROMPT_COMPILE_NOT_PERMITTED`. Unchanged: only a compile writes a compiled node (`BOOT_PROMPT_COMPILED_WRITE`);
+// a worker session approves a source, a rule or a compiled node only under a batch grant (`bootprompt.compile.approve`, where
+// `BOOT_PROMPT_WORKER_SESSION_REFUSED` is still the answer); what is served is the newest revision
+// whose approval is the compiled node's CURRENT approval, so recompiling an earlier approved text does not bring it back. A client that treated the
+// write refusal as "ask a person to edit" can now let the session edit and compile, and ask the person to approve.
+// (0.66.0 is #5453 PR A, which this is stacked on.)
 // 0.70.0 — BEHAVIOUR (no SDL shape change) (#5186, A4 of #5182; cor:dmo:060:20): `createMemoryInApp` no longer refuses a personal or
 // private memory in a USER-OWNED App. The person is owner and tenant (organizationId null, ownerUserId = userId), the URN roots on their
 // handle, and the App's user-owner needs no app_members row for their own memory (serialized by an advisory lock on App and user).
 // `App.viewerAppUserMemoryClasses` answers the same for that owner. No access rule changes: neither the App owner nor a member reads the
-// other's memory. The viewer field's admission cost is re-measured: 22 per App (was 24). (0.65.0 is #5443, 0.66.0 is #5453 A; 0.67.0 to 0.69.0 are claimed by open PRs.)
+// other's memory. The viewer field's admission cost is re-measured: 22 per App (was 24). (0.65.0 is #5443, 0.66.0 is #5453 A; 0.67.0 is #5453 PR B; 0.68.0 and 0.69.0 are claimed by open PRs.)
 export const HADRON_SERVER_VERSION = '0.70.0';
 
 /**
