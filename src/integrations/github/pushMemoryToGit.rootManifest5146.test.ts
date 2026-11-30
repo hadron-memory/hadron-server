@@ -3,6 +3,10 @@
  * node at its single-atom slug loc (or an R12 legacy empty-loc root); otherwise the root
  * README.md is the manifest carrying the memory's identity. Git is faked as in the #425 pins.
  * A compound slug is an open spec question and is deliberately not pinned.
+ *
+ * #5204 (cor:int:010:01 Decided, answer A): while the root page survives only as a
+ * soft-deleted tombstone, no manifest is written — the deleted page's README.md is removed
+ * by the #425 mechanism and nothing takes its address until a new root page is written.
  */
 import { describe, it, expect, beforeEach, afterAll, vi } from 'vitest';
 import { existsSync, mkdirSync, readFileSync, rmSync } from 'fs';
@@ -76,10 +80,10 @@ describe('pushMemoryToGit — root page versus manifest (#5146)', () => {
     expect(readme()).not.toContain(`urn: ${URN}`);
   });
 
-  it('a soft-deleted slug-loc node is not a root page: the manifest is written', async () => {
+  it('a soft-deleted slug-loc node leaves no README.md: no manifest is written (#5204, cor:int:010:01 Decided)', async () => {
     await makeNode('m', { deletedAt: new Date() });
     await pushMemoryToGit(memoryId);
-    expect(readme()).toContain(`urn: ${URN}`);
+    expect(existsSync(join(localPath, 'README.md'))).toBe(false);
   });
 
   it('an empty memory gets the manifest', async () => {
