@@ -462,7 +462,10 @@ import { serverInfoFieldPresence } from '../lib/signing/surface.js';
 // 0.71.0 — ADDITIVE (#5611, cor:sec:070:02 Proposed "Listing one's own open requests"; companion of hadron-cli#3332): the query `secretChangeRequests` lists the caller's
 // own OPEN secret change requests (newest first, at most 100), under the requester-only gate of `secretChangeRequest`; every other caller gets an empty
 // list. Absent where signing is off. No MCP twin (cor:api:240:02). No migration. (0.67.0 is #5453 PR B; 0.70.0 is #5186; the first number this PR claimed, 0.68.0, went to another open PR's range.)
-export const HADRON_SERVER_VERSION = '0.71.0';
+// 0.72.0 — ADDITIVE (#5650, cor:sec:040:05 Decided; cor:api:170:03): `ObjectList` gains `degraded` and `encryptedLeftOut`, and `hadron_find_objects` adds the same two keys
+// to its output, ONLY when a `where` on `data` was asked of an encrypted memory (it answers empty with `degraded: encrypted_data_left_out` naming the memory instead of a
+// silent empty); `match`, `sort` and every other answer are unchanged. No migration.
+export const HADRON_SERVER_VERSION = '0.72.0';
 
 /**
  * #1006 — the MCP surface's CAPABILITY tokens: what this build can actually do,
