@@ -3,6 +3,8 @@
  * #1282 guard landed. Plan: hrn:node:hadronmemory.com:hadron-dev-team-shared:plans:server-2344-raw-chat-vector-cleanup, "S1: the tool".
  * Fixtures only: nothing here touches anything but the disposable test database.
  */
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../integrations/db/client.js';
 import { cleanDb, createDbOrgAndGraph } from '../test/helpers.js';
@@ -14,7 +16,7 @@ import { backfillMemoryEmbeddings, restampFailedEmbeddings, stampMemoryEmbedding
 import { embedNode } from './embedNodes.js';
 import {
   censusRawChatVectors, exitCodeFor, listPurgeCandidates, parsePurgeArgs, purgeBatch, purgeRawChatVectors,
-  PurgeLockHeldError, PurgeUsageError, PURGE_LOCK_NAME,
+  PurgeLockHeldError, PurgeUsageError, PURGE_LOCK_NAME, resumeNotice, toolIdentity,
 } from './purgeRawChatVectors.js';
 
 vi.mock('../lib/metering/index.js', () => ({ recordLlmUsage: vi.fn(async () => {}) }));
@@ -114,7 +116,7 @@ describe('#5643 census (read only, aggregate only)', () => {
       memoriesAffected: 2,
       rawNodesStillStamped: 2,
       preservedUnderMessages: 10,
-      otherTypesAtMessagesAtom: { info: 2, note: 2 },
+      otherTypesAtMessagesAtom: { info: 2, other: 2 },
     });
     expect(c.toolCommit).toEqual(expect.any(String));
     expect(c.rawChatBlob).toMatch(/^[0-9a-f]{40}$/);
@@ -134,6 +136,22 @@ describe('#5643 census (read only, aggregate only)', () => {
     }
   });
 
+  it('names a platform node type by name and folds every other type into "other": an author-chosen type never reaches the output (LOCAL2/SEC10 P2)', async () => {
+    const secret = 'acme-customer-secret-type';
+    const id = generateId();
+    await db.node.create({ data: { id, memoryId: plain.memoryId, loc: 'x:messages:a9', nodeType: secret, name: 'n' } });
+    await addVector(id, plain.memoryId, 'abstract');
+    const c = await censusRawChatVectors(db);
+    expect(JSON.stringify(c)).not.toContain(secret);
+    expect(c.otherTypesAtMessagesAtom).toEqual({ info: 2, other: 3 });
+  });
+
+  it('reports the blob id of rawChat.ts from the file bytes, never "unknown" (SEC10 P3: unknown would equal unknown at the S3 stop)', () => {
+    const bytes = readFileSync(new URL('../services/embedding/rawChat.ts', import.meta.url));
+    const blob = createHash('sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex');
+    expect(toolIdentity().rawChatBlob).toBe(blob);
+  });
+
   it('writes nothing', async () => {
     const before = await snapshot();
     await censusRawChatVectors(db);
@@ -142,7 +160,7 @@ describe('#5643 census (read only, aggregate only)', () => {
 
   it('counts a vector-bearing node of an unknown type at a :messages:<atom> loc, and the purge keeps it', async () => {
     const c = await censusRawChatVectors(db);
-    expect(c.otherTypesAtMessagesAtom.note).toBe(2);
+    expect(c.otherTypesAtMessagesAtom.other).toBe(2);
     await purgeRawChatVectors(db, { apply: true });
     expect(await countRows([plain.ids.noteAtAtom!, enc.ids.noteAtAtom!])).toBe(2);
   });
@@ -328,6 +346,11 @@ describe('#5643 a re-embedding does not bring a purged vector back', () => {
 });
 
 describe('#5643 command line', () => {
+  it('a dry run never says a batch was committed (QA P3)', () => {
+    expect(resumeNotice(false, 'abc')).not.toMatch(/committed/);
+    expect(resumeNotice(true, 'abc')).toMatch(/committed.*--after abc/);
+  });
+
   it('parses both commands and refuses anything else', () => {
     expect(parsePurgeArgs(['census'])).toEqual({ command: 'census' });
     expect(parsePurgeArgs(['census', '--timeout-ms', '90000'])).toEqual({ command: 'census', timeoutMs: 90000 });
