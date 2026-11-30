@@ -23,7 +23,7 @@ import { resolvers } from '../api/graphql/schema/resolvers.js';
 import { typeDefs } from '../api/graphql/schema/typeDefs.js';
 import { QUESTION_LOG_ROLE } from '../lib/questions/index.js';
 import { QUESTION_LOG_CODEC } from '../lib/questions/codec.js';
-import { buildSchema, getNamedType } from 'graphql';
+import { buildSchema, getNamedType, isInputObjectType, type GraphQLInputType } from 'graphql';
 
 vi.mock('../lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 vi.mock('../integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
@@ -97,6 +97,10 @@ async function mcp(c: Caller, name: string, args: Record<string, unknown>): Prom
 interface Target {
   shape: string; id: string; urn: string; nodeId: string; childId: string; edgeId: string;
   assetId: string; revId: string; objectId: string; goneId: string; commentId: string; commentBody: string; mark: string;
+  /** #5286: a question in her question log, for the question doors. */
+  questionId: string;
+  /** #5286: a channel hosted in her memory (a personal or private memory may host one). */
+  channelId: string;
 }
 interface World {
   appId: string; agentId: string; mia: string; leo: string; root: string; tenant: Record<string, string>;
@@ -142,7 +146,7 @@ const MARKS = {
   M: 'memory name', N: 'node name', C: 'node content', A: 'node abstract', K: 'child node name', L: 'child node content',
   E: 'edge name', R: 'revision name and content', F: 'asset filename', B: 'comment body', T: 'node tag',
   O: 'object title', D: 'soft-deleted node name and content', U: 'usage event type', G: 'removed edge name',
-  Q: 'question log name',
+  Q: 'question log name', S: 'question title', H: 'channel name',
 } as const;
 const MARK_LETTERS = Object.keys(MARKS);
 /** The marks a write door could echo: every mark of a live value. */
@@ -180,7 +184,13 @@ async function seed(w: World, cls: 'personal' | 'private', shape: (typeof SHAPES
     codec: QUESTION_LOG_CODEC, kind: 'question.log', prefix: 'Q', lastCode: 0, defaultDeciders: [w.mia], eligibleDeciders: [], purges: [],
     lastAction: { op: 'create', by: { userId: w.mia, workerId: null, appId: null }, at: new Date().toISOString(), reason: null },
   };
-  await db.node.create({ data: { id: generateId(), memoryId: memory.id, loc: 'questions', name: `${mark}Q`, role: QUESTION_LOG_ROLE, data: logData } });
+  const log = await db.node.create({ data: { id: generateId(), memoryId: memory.id, loc: 'questions', name: `${mark}Q`, role: QUESTION_LOG_ROLE, data: logData } });
+  // #5286: one question in the log, asked by her, so the question doors have something of hers to read.
+  const asked = await gql(w.miaKey, 'mutation($l: ID!, $t: String!) { askQuestion(logRef: $l, input: { title: $t, yesno: true, recommendation: { key: "yes", reason: "r" } }) { id } }', { l: log.id, t: `${mark}S` });
+  expect(asked).toContain('"askQuestion":{"id"');
+  const questionId = (JSON.parse(asked) as { data: { askQuestion: { id: string } } }).data.askQuestion.id;
+  const chatRoot = await db.node.create({ data: { id: generateId(), memoryId: memory.id, loc: 'chat', name: 'chat' } });
+  const channelId = (await db.channel.create({ data: { id: generateId(), memoryId: memory.id, loc: 'chat', name: `${mark}H`, chatRootNodeId: chatRoot.id } })).id;
   await db.usageEvent.create({ data: { type: `${mark}U`, nodeLoc: 'diary', nodeId: node.id, memoryId: memory.id } });
   await db.usageEvent.create({ data: { type: 'read', nodeLoc: 'diary', nodeId: node.id, memoryId: memory.id } });
   await db.nodeEdgeRemoval.create({ data: { sourceId: node.id, memoryId: memory.id, edgeId: generateId(), edgeLoc: 'diary:r', edgeName: `${mark}G`, targetId: generateId(), targetMemoryId: memory.id, targetLoc: 'r', reason: 'TARGET_HARD_DELETED' } });
@@ -192,22 +202,24 @@ async function seed(w: World, cls: 'personal' | 'private', shape: (typeof SHAPES
     expect(out).toContain('"createComment":{"id"');
     commentId = (JSON.parse(out) as { data: { createComment: { id: string } } }).data.createComment.id;
   }
-  return { shape, id: memory.id, urn: memory.urn, nodeId: node.id, childId: child.id, edgeId: edge.id, assetId, revId: rev.id, objectId: object.id, goneId: gone.id, commentId, commentBody, mark };
+  return { shape, id: memory.id, urn: memory.urn, nodeId: node.id, childId: child.id, edgeId: edge.id, assetId, revId: rev.id, objectId: object.id, goneId: gone.id, commentId, commentBody, mark, questionId, channelId };
 }
 
 /** A target that does not exist, for the same-answer comparison. */
 const ghostOf = (t: Target): Target => ({
   ...t, id: generateId(), urn: `${t.urn.split(':')[0]}:g${generateId().toLowerCase().slice(-8)}`, nodeId: generateId(),
   childId: generateId(), edgeId: generateId(), assetId: generateId(), revId: generateId(),
-  objectId: generateId(), goneId: generateId(), commentId: generateId(),
+  objectId: generateId(), goneId: generateId(), commentId: generateId(), questionId: generateId(), channelId: generateId(),
 });
 const normalise = (text: string, t: Target) =>
-  [t.id, t.urn, t.nodeId, t.childId, t.edgeId, t.assetId, t.revId, t.objectId, t.goneId, t.commentId].reduce((acc, v) => acc.split(v).join('<ref>'), text);
+  [t.id, t.urn, t.nodeId, t.childId, t.edgeId, t.assetId, t.revId, t.objectId, t.goneId, t.commentId, t.questionId, t.channelId].reduce((acc, v) => acc.split(v).join('<ref>'), text);
 
 // ─── The doors ───────────────────────────────────────────────────────────
 
 interface Door {
   name: string;
+  /** #5286 (Arianna's LOCAL P2 at 880e86e6): the Query field a GraphQL row actually queries, read from its query text, never its prose name. */
+  field?: string;
   run: (c: Caller, t: Target, w: World) => Promise<string>;
   /** The door names the target, so its answer must equal the answer for a target that does not exist. */
   byRef: boolean;
@@ -222,8 +234,14 @@ interface Door {
 type Vars = (t: Target, w: World) => Record<string, unknown>;
 interface DoorOpts { byRef?: boolean; reach?: Door['reach']; echo?: Door['echo'] }
 const opts = (o: boolean | DoorOpts | undefined): DoorOpts => (typeof o === 'boolean' ? { byRef: o } : o ?? {});
+/** The first field of the operation's selection set: the Query field the row reaches. */
+const queriedField = (query: string): string => {
+  const field = /^[^{]*\{\s*(\w+)/.exec(query)?.[1];
+  if (!field) throw new Error(`matrix row query names no field: ${query}`);
+  return field;
+};
 const g = (name: string, query: string, vars: Vars, o?: boolean | DoorOpts): Door =>
-  ({ name: `GraphQL ${name}`, ...opts(o), byRef: opts(o).byRef ?? true, run: (c, t, w) => gql(c, query, vars(t, w)) });
+  ({ name: `GraphQL ${name}`, field: queriedField(query), ...opts(o), byRef: opts(o).byRef ?? true, run: (c, t, w) => gql(c, query, vars(t, w)) });
 const m = (name: string, tool: string, args: Vars, o?: boolean | DoorOpts): Door =>
   ({ name: `MCP ${name}`, ...opts(o), byRef: opts(o).byRef ?? true, run: (c, t, w) => mcp(c, tool, args(t, w)) });
 
@@ -285,6 +303,16 @@ const READ_DOORS: Door[] = [
   // #5404: `automationReadGrants` left this table: the door is retired and refuses DOOR_RETIRED for the owner too, so it has no
   // owner reach to compare against (the key's refusal is pinned with the other retired doors in WIDEN_DOORS).
   g('questionLogs', 'query($r: ID) { questionLogs(memoryRef: $r) { id name } }', (t) => ({ r: t.id })),
+  // #5286: the question doors keyed by a bare ref, which the schema guard now sees.
+  g('questionLog', 'query($r: ID!) { questionLog(ref: $r) { id name } }', (t) => ({ r: node(t, 'questions') })),
+  g('question', 'query($r: ID) { question(ref: $r) { id title } }', (t) => ({ r: t.questionId })),
+  g('verifyQuestion', 'query($r: ID!) { verifyQuestion(ref: $r) { state revision } }', (t) => ({ r: t.questionId }),
+    { reach: (out) => out.includes('"verifyQuestion":{"state"') }),
+  // #5286: a channel by a bare ref, and the channel list by its host memory inside the filter.
+  g('channel', 'query($r: ID!) { channel(ref: $r) { id name } }', (t) => ({ r: t.channelId })),
+  g('channels(filter memory)', 'query($r: ID) { channels(filter: { memoryRef: $r }) { total items { id name } } }', (t) => ({ r: t.id })),
+  // #5286: the skill file plan names nodes inside its input object.
+  g('selectedSkillFilePlan', 'query($r: String!) { selectedSkillFilePlan(input: { nodes: [$r] }) { selectionResults { nodeId action reason { code } } } }', (t) => ({ r: node(t) })),
   // lists
   g('memories', '{ memories(limit: 200) { total items { id name } } }', () => ({}), false),
   g('appNodes', 'query($a: ID!) { appNodes(appRef: $a, limit: 200) { id name content } }', (_t, w) => ({ a: w.appId }), false),
@@ -333,13 +361,29 @@ const READ_DOORS: Door[] = [
 ];
 
 /**
+ * #5286 (Belinda's BLIND P2 at b68cb2e5, Bill's ruling #160491): read doors with a KNOWN disclosure defect. Each row
+ * runs the full matrix check under `it.fails`, so the defect stays visible in every run and the row turns red the day
+ * its defect is fixed (then it moves into READ_DOORS). A sibling test pins the exact divergence, so `it.fails` cannot
+ * pass on an unrelated error. The guard counts these rows as covered.
+ */
+const KNOWN_RED_DOORS: Array<{ door: Door; defect: string; divergence: (key: string, ghost: string) => boolean }> = [
+  {
+    door: g('skillPlan', 'query($r: String!) { skillPlan(input: { intent: LINT, memories: [$r] }) { entries { urn name } } }', (t) => ({ r: t.id })),
+    defect: 'hadron-server#5598: `memories` answers FORBIDDEN for an unreadable memory and MEMORY_NOT_FOUND for a missing one',
+    divergence: (key, ghost) => key.includes('FORBIDDEN') && !key.includes('MEMORY_NOT_FOUND') && ghost.includes('MEMORY_NOT_FOUND'),
+  },
+];
+/** Every GraphQL and MCP row the guard counts: the matrix proper and the known-red rows. */
+const MATRIX_DOORS: Door[] = [...READ_DOORS, ...KNOWN_RED_DOORS.map((k) => k.door)];
+
+/**
  * What an answer discloses about the target: any marked value, or the URN or id of a thing the call did not name. A
  * mark counts even when the call sent it (a search door sends the content it looks for), so an answer may not echo the
  * query; only an id or URN the call itself sent may come back.
  */
 const leaks = (out: string, sent: string, t: Target) => [
   ...MARK_LETTERS.map((c) => `${t.mark}${c}`).filter((v) => out.includes(v)),
-  ...[t.id, t.urn, t.nodeId, t.childId, t.edgeId, t.assetId, t.revId, t.objectId, t.goneId, t.commentId].filter((v) => out.includes(v) && !sent.includes(v)),
+  ...[t.id, t.urn, t.nodeId, t.childId, t.edgeId, t.assetId, t.revId, t.objectId, t.goneId, t.commentId, t.questionId, t.channelId].filter((v) => out.includes(v) && !sent.includes(v)),
 ];
 /** Run a door and keep what it sent, so an echoed id or URN is not read as a disclosure. */
 async function probe(d: Door, c: Caller, t: Target, w: World) {
@@ -369,7 +413,7 @@ describe.each(['organization', 'user'] as const)('#5224 item 1: outside a sessio
     expect(await mcp(w.key, 'hadron_get_node', { urn })).toContain(`${w.space.mark}C`);
   });
 
-  it.each(READ_DOORS.map((d) => [d.name, d] as const))('%s', async (_name, d) => {
+  const checkRow = async (d: Door) => {
     let ownerReached = 0;
     for (const t of targets) {
       const key = await probe(d, w.key, t, w);
@@ -383,6 +427,16 @@ describe.each(['organization', 'user'] as const)('#5224 item 1: outside a sessio
       if (d.reach ? d.reach(owner.out, t) && !d.reach(key.out, t) : leaks(owner.out, owner.sent, t).length > 0) ownerReached += 1;
     }
     expect(ownerReached, 'the owner reaches her memory through the same call').toBeGreaterThan(0);
+  };
+  it.each(READ_DOORS.map((d) => [d.name, d] as const))('%s', async (_name, d) => checkRow(d), 120_000);
+  it.fails.each(KNOWN_RED_DOORS.map((k) => [k.door.name, k.defect, k.door] as const))('%s: KNOWN RED (%s)', async (_name, _defect, d) => checkRow(d), 120_000);
+  it.each(KNOWN_RED_DOORS.map((k) => [k.door.name, k] as const))('%s: the known defect is still exactly its divergence', async (_name, k) => {
+    for (const t of targets) {
+      const key = normalise((await probe(k.door, w.key, t, w)).out, t);
+      const ghost = ghostOf(t);
+      const missing = normalise((await probe(k.door, w.key, ghost, w)).out, ghost);
+      expect({ shape: t.shape, divergence: k.divergence(key, missing) }, `${k.defect}; if this is false the defect may be fixed: move the row into READ_DOORS`).toEqual({ shape: t.shape, divergence: true });
+    }
   }, 120_000);
 });
 
@@ -533,21 +587,102 @@ it('#5224: every GraphQL share and memory-member mutation is in the matrix', () 
 /**
  * #5237 item 2: a Query field that names a memory, node, asset, comment or revision, or returns one, is a read door. It
  * must be in READ_DOORS, or listed here with the reason it is not.
+ *
+ * #5286: "names" covers three shapes. An argument named for one of those entities (`memoryRef`, `nodeId`, ...); a bare
+ * `ref` / `refs`, which names whatever the field reads (`object(ref:)` reads a node's object, `user(ref:)` a user); and
+ * either of those nested anywhere inside an input object (`nodeAuthoringCheck(input: { ref, memoryRef })`). A bare ref
+ * says nothing about its entity, so every bare-ref field that is not in the matrix is listed below with what it names.
  */
+const NOT_CONTENT = (entity: string) => `its ref names ${entity}, not a memory, node, asset, comment or revision`;
+/**
+ * #5286 (Belinda's BLIND F1 at 880e86e6): `ActInstructionInput.ref` names the task, chat message or live chat that
+ * instructed an act; it reads no memory. The exemption is by input TYPE in namesReadTarget, not by field name, so any
+ * other ref a field's input grows is still seen.
+ */
+const NOT_A_READ_INPUT = new Set(['ActInstructionInput']);
 const NOT_READ_DOORS: Record<string, string> = {
   installMemory: 'an install memory is system-class, never a person\'s personal or private memory',
   automationReadGrants: '#5404: retired, refuses DOOR_RETIRED for every caller (pinned in WIDEN_DOORS); it reads nothing',
+  // #5286: doors keyed by a bare ref to another entity.
+  action: NOT_CONTENT('a registered grant action of the App'),
+  agent: NOT_CONTENT('an Agent'),
+  agentProcessList: NOT_CONTENT('an Agent (its process list)'),
+  agentTask: NOT_CONTENT('an agent task'),
+  agentTaskList: NOT_CONTENT('an Agent (its task list)'),
+  agentTaskLint: NOT_CONTENT('an Agent (the lint of its task list); the set and the gate are agentTaskList\'s own (openAgentTaskLintSet), and a dead link into an unreadable memory reads the same as one to a missing node (pinned by resolvers.agentTaskLint5170.test.ts "9: a link into an unreadable memory is byte-identical to a link to a missing node")'),
+  aiModelPrice: NOT_CONTENT('a model price'),
+  aiServiceConfig: NOT_CONTENT('an AI service configuration'),
+  app: NOT_CONTENT('an App'),
+  appRun: NOT_CONTENT('an App run'),
+  connectionGrant: NOT_CONTENT('a connection grant'),
+  grant: NOT_CONTENT('a signed grant'),
+  homeAssistantInstance: NOT_CONTENT('a Home Assistant instance'),
+  homeAssistantInstanceOps: NOT_CONTENT('a Home Assistant instance (its operations)'),
+  impersonationSession: NOT_CONTENT('an impersonation session'),
+  mcpServer: NOT_CONTENT('a registered MCP server'),
+  mcpServerTools: NOT_CONTENT('a registered MCP server (its tools)'),
+  memoryConfigTemplate: NOT_CONTENT('a memory configuration template'),
+  organization: NOT_CONTENT('an organization'),
+  principalGrant: NOT_CONTENT('a principal grant'),
+  publicOrganization: NOT_CONTENT('an organization'),
+  registerEntry: NOT_CONTENT('a register entry, owned by an organization or App and read by its owner side by design (spec 049 §8.6); its nested `channel` is null unless the caller reads the host memory (getAccessibleMemoryIds in RegisterEntry.channel, pinned by src/lib/register.test.ts "an owner-side reader without host access sees the row with channel: null")'),
+  resendSender: NOT_CONTENT('a Resend sender'),
+  scope: NOT_CONTENT('a Scope; its nested `memories` are filtered through getAccessibleMemoryIds on every read (Scope.memories in resolvers.scope.ts, pinned by resolvers.scope.test.ts "another member sees stored ∩ accessible")'),
+  secret: NOT_CONTENT('a secret'),
+  secretEvents: NOT_CONTENT('a secret (its events)'),
+  slackConnection: NOT_CONTENT('a Slack connection'),
+  telegramConnection: NOT_CONTENT('a Telegram connection'),
+  ticker: NOT_CONTENT('a ticker'),
+  user: NOT_CONTENT('a user'),
+  worker: NOT_CONTENT('a worker'),
+  teamWorkItems: 'its `ref` is a work-item ref (a PR or issue), a filter on the App\'s own team-space worklog',
+};
+/**
+ * #5286: read doors no argument or return type marks (they list, search or resolve), keyed explicitly so their rows
+ * cannot be deleted silently either.
+ */
+const KEYED_READ_DOORS = ['appMemoryScope', 'globalSearch', 'memories', 'resolveUrn'];
+const READ_ARG = /^(memoryRef|memoryRefs|memoryUrn|memoryId|memoryIds|memory|nodeRef|nodeRefs|nodeId|nodeRevRef|parentRef|targetRef|assetId|assetRef|commentRef|ref|refs|nodes|memories)$/;
+const READ_RETURNS = new Set(['Memory', 'Node', 'Edge', 'Asset', 'Comment', 'NodeRevision']);
+/** Whether an argument, or any field of an input object it takes (at any depth), has a read-door name. */
+const namesReadTarget = (name: string, type: GraphQLInputType, seen = new Set<string>()): boolean => {
+  if (READ_ARG.test(name)) return true;
+  const named = getNamedType(type);
+  if (!isInputObjectType(named) || NOT_A_READ_INPUT.has(named.name) || seen.has(named.name)) return false;
+  seen.add(named.name);
+  return Object.values(named.getFields()).some((f) => namesReadTarget(f.name, f.type, seen));
+};
+const SCHEMA = buildSchema(typeDefs);
+const QUERY_FIELDS = Object.values(SCHEMA.getQueryType()!.getFields());
+const QUERY_FIELD_NAMES = new Set(QUERY_FIELDS.map((f) => f.name));
+const READ_DOOR_FIELDS = QUERY_FIELDS
+  .filter((f) => KEYED_READ_DOORS.includes(f.name) || f.args.some((x) => namesReadTarget(x.name, x.type)) || READ_RETURNS.has(getNamedType(f.type).name))
+  .map((f) => f.name);
+/** The Query fields the GraphQL rows of `doors` cover (the field each row's query selects). */
+const matrixFields = (doors: Door[]) =>
+  new Set(doors.flatMap((d) => (d.field ? [d.field] : [])));
+/** The guard: read-door fields that neither `doors` covers nor NOT_READ_DOORS explains. */
+const uncoveredReadDoors = (doors: Door[]) => {
+  const inMatrix = matrixFields(doors);
+  return READ_DOOR_FIELDS.filter((f) => !inMatrix.has(f) && !(f in NOT_READ_DOORS)).sort();
 };
 it('#5237: every GraphQL read door that names or returns a memory, node, asset, comment or revision is in the matrix', () => {
-  const NAMES = /^(memoryRef|memoryRefs|memoryUrn|memoryId|memoryIds|memory|nodeRef|nodeRefs|nodeId|nodeRevRef|parentRef|targetRef|assetId|assetRef|commentRef)$/;
-  const RETURNS = new Set(['Memory', 'Node', 'Edge', 'Asset', 'Comment', 'NodeRevision']);
-  const fields = Object.values(buildSchema(typeDefs).getQueryType()!.getFields())
-    .filter((f) => f.args.some((x) => NAMES.test(x.name)) || RETURNS.has(getNamedType(f.type).name))
-    .map((f) => f.name);
-  const inMatrix = new Set(READ_DOORS.filter((d) => d.name.startsWith('GraphQL ')).flatMap((d) => [...d.name.matchAll(/^GraphQL (\w+)/g)].map((x) => x[1]!)));
-  expect(fields.filter((f) => !inMatrix.has(f) && !(f in NOT_READ_DOORS)).sort()).toEqual([]);
+  expect(uncoveredReadDoors(MATRIX_DOORS)).toEqual([]);
   // A listed reason for a door that no longer exists, or that the matrix now covers, is stale.
-  expect(Object.keys(NOT_READ_DOORS).filter((f) => !fields.includes(f) || inMatrix.has(f))).toEqual([]);
+  const inMatrix = matrixFields(MATRIX_DOORS);
+  expect(Object.keys(NOT_READ_DOORS).filter((f) => !READ_DOOR_FIELDS.includes(f) || inMatrix.has(f))).toEqual([]);
+  // A keyed door that is no longer a Query field, or an exempt input type that no longer exists, is stale too (Belinda's BLIND F3).
+  expect(KEYED_READ_DOORS.filter((f) => !QUERY_FIELD_NAMES.has(f))).toEqual([]);
+  expect([...NOT_A_READ_INPUT].filter((t) => !isInputObjectType(SCHEMA.getType(t)))).toEqual([]);
+});
+it('#5286: deleting the rows of any GraphQL read door in the matrix turns the guard red', () => {
+  const covered = [...matrixFields(MATRIX_DOORS)].filter((f) => QUERY_FIELD_NAMES.has(f)).sort();
+  // The two shapes #5286 found unguarded are among them.
+  expect(covered).toEqual(expect.arrayContaining(['object', 'nodeAuthoringCheck']));
+  // For each field, the matrix without that field's rows leaves the field uncovered: no field's last row can be dropped
+  // silently. (A field with several rows keeps its coverage while one remains; this pins the field, not each row.)
+  const silent = covered.filter((f) => !uncoveredReadDoors(MATRIX_DOORS.filter((d) => !matrixFields([d]).has(f))).includes(f));
+  expect(silent).toEqual([]);
 });
 
 // ─── Item 3: the session read of ruling 0203 is unchanged ────────────────
