@@ -74,3 +74,20 @@ describe('mintMemoryUrnV2', () => {
     expect(urn).toBe('acme.com:recipes-coder');
   });
 });
+
+describe('#5659 mintMemoryUrnV2 probes in batches and reaches past 100 candidates', () => {
+  it('101 holders under one root and stem: the next alias, in a handful of queries, legacyUrn included', async () => {
+    const claimed = new Set<string>(['acme.com:recipes', 'acme.com:recipes-coder']);
+    for (let n = 2; n <= 100; n++) claimed.add(`acme.com:recipes-coder-${n}`);
+    const legacy = 'acme.com:recipes-coder-101'; // held only as another row's legacyUrn
+    const findMany = vi.fn(async ({ where }: { where: { OR: Array<{ urn?: { in: string[] }; legacyUrn?: { in: string[] } }> } }) => {
+      const asked = where.OR.flatMap((c) => c.urn?.in ?? c.legacyUrn?.in ?? []);
+      return asked.filter((u) => claimed.has(u) || u === legacy)
+        .map((u) => (u === legacy ? { urn: 'acme.com:other', legacyUrn: u } : { urn: u, legacyUrn: null }));
+    });
+    const db = { memory: { findMany, count: vi.fn() } } as never;
+    const urn = await mintMemoryUrnV2(db, { root: 'acme.com', desiredSlug: 'recipes', authorRoot: 'coder' });
+    expect(urn).toBe('acme.com:recipes-coder-102');
+    expect(findMany.mock.calls.length).toBeLessThanOrEqual(4);
+  });
+});
