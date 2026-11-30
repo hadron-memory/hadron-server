@@ -1431,6 +1431,40 @@ export const typeDefs = `#graphql
   }
 
   """
+  #5170 - how serious a role-task lint finding is. Errors make the CLI exit non-zero; nothing is ever blocked.
+  """
+  enum RoleTaskLintSeverity {
+    ERROR
+    WARNING
+    INFO
+  }
+
+  """
+  #5170 - one finding of the role-task set linter. The rule ids are stable once shipped.
+  """
+  type RoleTaskLintFinding {
+    severity: RoleTaskLintSeverity!
+    "Stable rule id, e.g. same-trigger, near-duplicate, dead-link, orphan, export-name-collision."
+    rule: String!
+    "The task URN(s) involved, sorted. A dead-link names only the task holding the link, never its target."
+    taskUrns: [String!]!
+    "The text or edge involved, as authored; null when there is none."
+    quote: String
+    "One line saying what to do."
+    message: String!
+  }
+
+  """
+  #5170 - the role-task set linter's answer for one Agent.
+  """
+  type RoleTaskLintReport {
+    taskCount: Int!
+    "How many findings have severity ERROR; a client exits non-zero when it is above zero."
+    errorCount: Int!
+    findings: [RoleTaskLintFinding!]!
+  }
+
+  """
   #1892 (hrn:node:hadronmemory.com:specs:cor:dmo:050:15) - one task on an Agent's task list.
   """
   type AgentListedTask {
@@ -11529,6 +11563,14 @@ export const typeDefs = `#graphql
     """Your own change request; null for every other caller. hrn:node:hadronmemory.com:specs:cor:sec:070:02"""
     secretChangeRequest(id: ID!): SecretChangeRequest
     """
+    Your own OPEN secret change requests, newest first (at most 100), so a request id lost after staging can be found and withdrawn.
+    Requester-only, under the same gate as secretChangeRequest: a person acting as themselves; every other caller (a worker, an App key, an
+    impersonated session) and every person with none get the same empty list, never an error. Open only: a withdrawn, completed, declined,
+    stale or expired request (expiry judged on the server clock, even before the sweep) is not listed. Each row is what secretChangeRequest
+    returns. Absent where signing is off. hrn:node:hadronmemory.com:specs:cor:sec:070:02
+    """
+    secretChangeRequests: [SecretChangeRequest!]!
+    """
     Fetch one secret's inspectable half (never the value). Null when the
     row does not exist OR the caller is not entitled to its owner scope —
     no existence disclosure. Entitlement: user -> that user; org -> org
@@ -11736,6 +11778,15 @@ export const typeDefs = `#graphql
     found a task.
     """
     agentTaskList(ref: ID!, phrase: String, limit: Int): [AgentListedTask!]!
+    """
+    #5170 - lint an Agent's role tasks as a set: the same tasks agentTaskList returns (hrn:node:hadronmemory.com:specs:cor:dmo:050:15),
+    read through the same gate, so a task or link target the caller cannot read is never named: a link into an
+    unreadable memory answers byte-identically to a link to a missing node (hrn:node:hadronmemory.com:specs:cor:api:140:03).
+    Deterministic and model-free; it reports and never fixes. hadron_agent_task_lint returns the same answer.
+    An unknown or unreadable Agent is AGENT_NOT_FOUND alike. An Agent with more than 1500 tasks is refused
+    ROLE_TASK_LINT_TOO_LARGE (extensions limit and count), judged on the count before any task is read.
+    """
+    agentTaskLint(ref: ID!): RoleTaskLintReport!
     """
     #5284 (hrn:node:hadronmemory.com:specs:cor:dmo:050:24) - the role task to follow, with its body, or that no
     task fits. Give a phrase, an eventCode or both; eventCode needs appRef. With an eventCode, the App's register
