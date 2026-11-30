@@ -420,7 +420,25 @@ import { serverInfoFieldPresence } from '../lib/signing/surface.js';
 // 0.65.0 — DOCS (no behaviour change) (#5443): the SDL description of `OwnerLimitUsage.used` no longer cites an issue number; it states the
 // same rule (a person's nodes in their personal or private memory made under an Agent count for that person). (0.63.0 and 0.64.0 are claimed by
 // open PRs.)
-export const HADRON_SERVER_VERSION = '0.65.0';
+// 0.66.0 — BREAKING (stored values and behaviour, no SDL change) (#5453 PR A, Holger 2026-11-27 and the renames of 2026-11-28, decision record sections 16 and 17; the Proposed lines of cor:dmo:020:04,
+// cor:agt:040:05, :06, :12, :18): every node that defines an Agent is node type `system`, and its ROLE names the kind. A compiled boot
+// prompt is `system` / `prompt.boot.compiled` (the node type `compiled-boot-prompt` is retired: no row holds it and the database refuses
+// it), a source `prompt.boot.source`, an included rule `prompt.boot.rule` (was `boot-prompt-rule`), and a chatbot's conversation, stage
+// and prompt-template nodes carry `chatbot.conversation`, `chatbot.stage`, `chatbot.prompt`. One migration retypes the existing rows. A
+// client that found a compiled prompt by `nodeType: "compiled-boot-prompt"`, or a rule by the role `boot-prompt-rule`, now finds nothing:
+// filter by role (`prompt.boot.compiled`, or the family `prompt.boot`). The retyped nodes are `system`, so an unqualified listing hides
+// them until #5452 (the opt-in read of `system` nodes, not merged yet) lands. A rule is in the boot-prompt family: only whoever manages its Agent or
+// App approves it, link lint applies to it, and a direct read shows its platform variables as written. Who may WRITE is unchanged: a
+// worker session still writes a rule and is still refused a source (worker sessions writing sources and compiling is PR B). The MCP
+// `nodeType` descriptions no longer list `task` or `compiled-boot-prompt`. The same migration renames a
+// memory's (and a template's) role rulebook keys `boot-prompt`, `boot-prompt.<x>` and `boot-prompt-rule[.<x>]` to `prompt.boot`, `prompt.boot.<x>`
+// and `prompt.boot.rule[.<x>]`, so a writer restriction keeps governing the renamed nodes. A family sub-kind is renamed
+// with its rulebook key (`boot-prompt.<x>` -> `prompt.boot.<x>`, `boot-prompt-rule.<x>` and `boot-prompt.rule.<x>` -> `prompt.boot.rule.<x>`),
+// and a sub-kind of a rule is a rule (inherited, never compiled as a source). A role written later in a legacy rule spelling
+// (`boot-prompt-rule[.<x>]`) is in the family as a rule. The node type `prompt` is retired into `system` in every memory and left the
+// documented vocabulary; `nodeType` stays a free string, so a write that names `prompt` is still accepted as it is. (Renumbered from 0.63.0 when
+// main took 0.65.0 for #5443, so the version only rises: a 0.65.0 server without this change must not read as having it.)
+export const HADRON_SERVER_VERSION = '0.66.0';
 
 /**
  * #1006 — the MCP surface's CAPABILITY tokens: what this build can actually do,
