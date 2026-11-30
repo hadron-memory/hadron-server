@@ -104,6 +104,7 @@ async function setup() {
   local = memoryLocalPath(org.urn, graph.urn);
   mkdirSync(dirname(local), { recursive: true });
   execFileSync('git', ['-c', 'protocol.file.allow=always', '-c', `url.${env.bare}.insteadOf=${SOURCE}`, 'clone', SOURCE, local], { stdio: 'ignore' });
+  return { org, graph };
 }
 
 /** Put the fixture files on the write branch only, the way a real mirror write did (#425's harness). */
@@ -220,6 +221,45 @@ describe('#5204 a soft-deleted root page leaves no README.md', () => {
     const other = await makeNode('docs:a');
     writeFrontmatterNode(nodeFilePath(local, 'docs:a', URN()), { id: other.id, name: 'a' }, 'body');
     commitFixtures(['docs/a.md']);
+
+    const pushed = await pushMemoryToGit(memoryId);
+    expect(pushed.error).toBeUndefined();
+    expect(readFileSync(join(local, 'README.md'), 'utf-8')).toContain(`urn: ${URN()}`);
+    expect(git(env.bare, 'ls-tree', '-r', '--name-only', 'main')).toContain('README.md');
+  });
+
+  it('a soft-deleted non-root node does not suppress the manifest (the tombstone check is pinned to the root loc)', async () => {
+    await setup();
+    const other = await makeNode('docs:a');
+    writeFrontmatterNode(nodeFilePath(local, 'docs:a', URN()), { id: other.id, name: 'a' }, 'body');
+    commitFixtures(['docs/a.md']);
+    // No live root page, and a tombstone that is NOT at the slug loc: only a deleted root
+    // page suppresses the manifest, so this memory still gets one. Without the `loc: rootLoc`
+    // filter the tombstone query matches any deleted node and this manifest vanishes
+    // (mutant survived the whole focused suite at 8c4bbcf7 — blind P2, 2026-11-30).
+    const gone = await makeNode('docs:b');
+    await softDelete(gone.id);
+
+    const pushed = await pushMemoryToGit(memoryId);
+    expect(pushed.error).toBeUndefined();
+    expect(readFileSync(join(local, 'README.md'), 'utf-8')).toContain(`urn: ${URN()}`);
+    expect(git(env.bare, 'ls-tree', '-r', '--name-only', 'main')).toContain('README.md');
+  });
+
+  it("a same-loc tombstone in another memory does not suppress this memory's manifest (the tombstone check is pinned to one memory)", async () => {
+    const { org } = await setup();
+    const other = await makeNode('docs:a');
+    writeFrontmatterNode(nodeFilePath(local, 'docs:a', URN()), { id: other.id, name: 'a' }, 'body');
+    commitFixtures(['docs/a.md']);
+    // A second memory holds a soft-deleted node AT this memory's slug loc: the tombstone
+    // query reads one memory, so this push still writes its manifest. Without the
+    // `memoryId` filter the query reaches across memories and the manifest vanishes
+    // (mutant survived the whole focused suite at 8c4bbcf7 — blind P2, 2026-11-30).
+    const second = await db.memory.create({
+      data: { id: generateId(), organizationId: org.id, urn: 'org5204:other5204', name: 'other5204', class: 'knowledge' },
+    });
+    const stranger = await createDbNode(db, { memoryId: second.id, loc: slugLoc });
+    await softDelete(stranger.id);
 
     const pushed = await pushMemoryToGit(memoryId);
     expect(pushed.error).toBeUndefined();

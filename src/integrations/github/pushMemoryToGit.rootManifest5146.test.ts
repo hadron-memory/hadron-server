@@ -82,7 +82,12 @@ describe('pushMemoryToGit — root page versus manifest (#5146)', () => {
 
   it('a soft-deleted slug-loc node leaves no README.md: no manifest is written (#5204, cor:int:010:01 Decided)', async () => {
     await makeNode('m', { deletedAt: new Date() });
-    await pushMemoryToGit(memoryId);
+    const pushed = await pushMemoryToGit(memoryId);
+    // Not vacuous: the push completed over the empty live snapshot (no error, zero live
+    // nodes), so it reached step 6 and chose to skip the manifest — it did not fail before
+    // the choice (blind P3 F2 on the 5204 fix head, 2026-11-30).
+    expect(pushed.error).toBeUndefined();
+    expect(pushed.nodeCount).toBe(0);
     expect(existsSync(join(localPath, 'README.md'))).toBe(false);
   });
 
