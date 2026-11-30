@@ -58,7 +58,7 @@ describe('resolveRefArg (unit)', () => {
     };
     await expect(
       resolveRefArg(db, ambiguous, { ref: 'Alice@x.com', label: 'user' }),
-    ).rejects.toThrow(/matches more than one account/);
+    ).rejects.toThrow(/^userRef matches more than one account/);
   });
 });
 

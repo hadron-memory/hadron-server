@@ -18,6 +18,7 @@ import {
 } from './resolvers.helpers.js';
 import { resolveOrgRef } from '../../../lib/entityRef/orgRef.js';
 import { resolveUserRef } from '../../../lib/entityRef/userRef.js';
+import { correctUsageCosts, CostCorrectionInputError } from '../../../lib/metering/costCorrections.js';
 import { repointMergedLedgerOwners } from '../../../lib/metering/repointMergedOwners.js';
 import { ownerWhere, type OwnerRef } from '../../../lib/owner.js';
 import { OrganizationNotFoundError, UserNotFoundError } from '../../../lib/entityRef/errors.js';
@@ -481,6 +482,32 @@ export const meteringMutations = {
     // effective instant); dropping this process's cache just makes it look the new row up on its next unit.
     clearPriceCache();
     return projectPrice(row);
+  },
+
+  /**
+   * #5024 (Billing A15, hrn:node:hadronmemory.com:specs:cor:dmo:170:06): correct, in bounded batches, the units a wrong price
+   * row priced. PLATFORM ADMIN ONLY, judged first and before anything is read: a cost correction is a pricing act, not a
+   * payment, so the billing role of {@link mayWriteLedger} is deliberately not admitted, and neither is an organization ADMIN.
+   * The write, the lock and every input refusal (BAD_USER_INPUT, before any write) are in the library.
+   */
+  correctUsageCosts: async (
+    _: unknown,
+    { input }: { input: { wrongPriceRowId: string; correctedPriceRowId: string; reason: string; limit?: number | null } },
+    ctx: Context,
+  ) => {
+    if (!isPlatformAdmin(ctx)) throw forbidden();
+    try {
+      return await correctUsageCosts(ctx.db, {
+        wrongPriceRowId: input.wrongPriceRowId,
+        correctedPriceRowId: input.correctedPriceRowId,
+        reason: input.reason,
+        limit: input.limit ?? null,
+        actorId: ctx.userId ?? null,
+      });
+    } catch (err) {
+      if (err instanceof CostCorrectionInputError) throw badInput(err.message);
+      throw err;
+    }
   },
 
   /**

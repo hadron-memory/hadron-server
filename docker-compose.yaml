@@ -29,8 +29,11 @@ services:
     container_name: hadron-s3
     restart: unless-stopped
     command: server -dir=/data -s3 -s3.port=8333 -s3.config=/etc/seaweedfs/s3.json
+    # #5499 (F7): loopback only. The dev identity has Admin (scripts/objectstore/seaweedfs-s3.json), so the store is not
+    # offered to the LAN; a presigned URL names the endpoint host (`localhost`), which only a browser on this machine
+    # resolves anyway. To reach it from another machine on purpose, publish "<address>:9000:8333" in a compose override.
     ports:
-      - "9000:8333"
+      - "127.0.0.1:9000:8333"
     volumes:
       - seaweedfs_data:/data
       - ./scripts/objectstore/seaweedfs-s3.json:/etc/seaweedfs/s3.json:ro

@@ -5,7 +5,8 @@
  *
  * Every pin runs with the passkey guard and CHECK enabled. The closing window comes from the platform clock seam
  * (`public.hadron_passkey_clock_offset()`), replaced only inside the one fixture transaction that registers the passkey, so
- * the passkey is registered "72 hours minus a moment" ago by the guard's own clock.
+ * the passkey is registered "72 hours minus a moment" ago by the guard's own clock. The seam helpers carry the #5096
+ * search_path pin through the replace and the restore (#5439).
  */
 import { createHash } from 'node:crypto';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -13,6 +14,7 @@ import { Prisma } from '../../generated/prisma/index.js';
 import { db } from '../../integrations/db/client.js';
 import { cleanDb } from '../../test/helpers.js';
 import { insertSoftPasskey, softPasskey, type SoftPasskey } from '../../test/softPasskey.js';
+import { restorePasskeyClockOffset, setPasskeyClockOffset } from '../../test/passkeyClockOffsetSeam.js';
 import { generateId } from '../id.js';
 import { createSignIn } from '../../auth/signIn.js';
 import { lockAuthorityAnchors } from '../auth/authorityAnchors.js';
@@ -31,23 +33,17 @@ let ana: string;
 let phone: SoftPasskey; let phoneId: string;
 let first: SoftPasskey; let firstId: string;
 
-const setOffset = (tx: Pick<Prisma.TransactionClient, '$executeRawUnsafe'>, ms: number) => {
-  if (!Number.isSafeInteger(ms)) throw new Error('offset must be an integer');
-  return tx.$executeRawUnsafe(`CREATE OR REPLACE FUNCTION public.hadron_passkey_clock_offset() RETURNS interval LANGUAGE sql STABLE
-    AS $$ SELECT interval '${ms} milliseconds' $$`);
-};
-
 /** A first passkey whose 72-hour window ends `msToEnd` from now, registered through the guard's own clock. */
 async function insertClosingFirstPasskey(ownerId: string, key: SoftPasskey, msToEnd: number): Promise<string> {
   const id = generateId();
   await db.$transaction(async (tx) => {
-    await setOffset(tx, -(WINDOW_MS - msToEnd));
+    await setPasskeyClockOffset(tx, -(WINDOW_MS - msToEnd));
     await tx.$executeRaw`INSERT INTO passkey_credentials
       (id, owner_id, credential_id, public_key, algorithm, user_handle, enrollment_rp_id, label, registered_at, counter, transports,
        backup_eligible, backed_up, registration_method, window_ends_at)
       VALUES (${id}, ${ownerId}, ${key.credentialId}, ${key.cosePublicKey}, -7, ${Buffer.alloc(32, 7)}, ${RP}, 'Closing',
         public.hadron_passkey_now(), 0, ARRAY['internal'], false, false, 'github', public.hadron_passkey_now() + interval '72 hours')`;
-    await setOffset(tx, 0);
+    await restorePasskeyClockOffset(tx);
   });
   return id;
 }
@@ -326,10 +322,10 @@ describe('the second attempt re-decides from what is true then', () => {
     firstId = await insertClosingFirstPasskey(ana, first, 1500);
     const id = await proved();
     try {
-      const result = await crossThenChange(id, async (tx) => { await setOffset(tx, -60_000); });
+      const result = await crossThenChange(id, async (tx) => { await setPasskeyClockOffset(tx, -60_000); });
       expect(result).toBeNull();
     } finally {
-      await setOffset(db, 0);
+      await restorePasskeyClockOffset(db);
     }
     await expectNothingChanged(id);
   }, 20_000);

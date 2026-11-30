@@ -470,7 +470,7 @@ export async function restoreWithRebase(opts: RunOptions): Promise<RunResult> {
       }
       if (opts.fault === 'S1-reply') {
         // The CREATE committed; lose its reply: the session dies and this run never saw the answer.
-        await terminateBackend(opts.adminUrl, maint.processID as number);
+        await terminateBackend(opts.adminUrl, (maint as unknown as { processID: number }).processID);
         await maint.query('SELECT 1');
       }
       oid = chosenOid;
@@ -543,7 +543,7 @@ export async function restoreWithRebase(opts: RunOptions): Promise<RunResult> {
 
     // ── S3: restore, settings ─────────────────────────────────────────────────
     target = await connect(opts.adminUrl, opts.target);
-    const targetPid = (target as Client).processID as number;
+    const targetPid = (target as unknown as { processID: number }).processID;
     try {
       const work = mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), 'restore-with-rebase-'));
       try {
