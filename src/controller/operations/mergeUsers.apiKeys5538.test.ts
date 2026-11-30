@@ -2,8 +2,10 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../integrations/db/client.js';
 import { cleanDb } from '../../test/helpers.js';
 import { mergeUsers } from '../../test/mergeConsent.js';
-import { mintUserApiKey } from '../../middleware/auth.js';
+import { mintUserApiKey, mintUserApiKeyInTx } from '../../middleware/auth.js';
 import { createSignIn } from '../../auth/signIn.js';
+import { lockAuthorityAnchors } from '../../lib/auth/authorityAnchors.js';
+import { waitForLockWaitersOfType } from '../../test/lockWait.js';
 
 describe('mergeUsers API keys (#5538)', () => {
   beforeEach(async () => { await cleanDb(db); });
@@ -39,5 +41,29 @@ describe('mergeUsers API keys (#5538)', () => {
     const survivor = await db.userApiKey.findUniqueOrThrow({ where: { id: targetKey.userApiKey.id } });
     expect(survivor.userId).toBe(target.id);
     expect(survivor.revokedAt).toBeNull();
+  });
+
+  it('revokes a key committed while the merge waits for the source anchor', async () => {
+    const source = await db.user.create({ data: {} });
+    const target = await db.user.create({ data: {} });
+    let release!: () => void;
+    let ready!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const locked = new Promise<void>(resolve => { ready = resolve; });
+    let keyId = '';
+    const issuing = db.$transaction(async tx => {
+      await lockAuthorityAnchors(tx, [{ kind: 'user', id: source.id }], 'shared');
+      const key = await mintUserApiKeyInTx(tx, { userId: source.id, createdBy: source.id });
+      keyId = key.userApiKey.id;
+      ready();
+      await gate;
+    });
+    await locked;
+    const merging = mergeUsers(db, { sourceUserId: source.id, targetUserId: target.id });
+    try { await waitForLockWaitersOfType(db, 'advisory', 1); } finally { release(); await issuing; }
+    await merging;
+    expect(await db.userApiKey.findUniqueOrThrow({ where: { id: keyId } })).toMatchObject({
+      userId: source.id, revokedAt: expect.any(Date),
+    });
   });
 });
