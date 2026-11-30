@@ -15566,7 +15566,9 @@ export const typeDefs = `#graphql
     or URN (cor:api:140); the App must belong to the org. Both tokens are
     validated live by the tool and stored encrypted THERE — core keeps
     identity only, and no field ever returns a token. Requires org
-    ADMIN/OWNER.
+    ADMIN/OWNER, judged before the tool call and AGAIN at the write (#5610):
+    an authority that ended during the call gets the same refusal, and the
+    registration is torn down.
     """
     createSlackConnection(orgRef: ID!, appRef: ID!, botToken: String!, appToken: String!): SlackConnection!
     "Soft-delete a Slack connection (org ADMIN/OWNER); tears down the tool side best-effort."
@@ -15579,7 +15581,9 @@ export const typeDefs = `#graphql
     only, and no field ever returns the token. Requires ADMIN/OWNER of the
     App's organization; every caller who may not, and an App that does not
     exist or has no organization, get the same refusal. One active connection
-    per App.
+    per App. The role is judged before the tool call and AGAIN at the write
+    (#5610): an authority that ended during the call gets the same refusal,
+    and the registration is torn down.
     """
     createTelegramConnection(appRef: ID!, botToken: String!): TelegramConnection!
     "Soft-delete a Telegram connection (org ADMIN/OWNER); tears down the tool side best-effort."

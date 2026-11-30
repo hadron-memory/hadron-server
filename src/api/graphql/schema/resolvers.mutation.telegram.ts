@@ -8,7 +8,7 @@ import { resolveAppRef } from '../../../lib/entityRef/appRef.js';
 import { isAppRefResolutionFailure } from '../../../lib/auth/workerRead.js';
 import { authorizationDenied } from '../../../lib/auth/authorizationDenied.js';
 import { createTelegramToolConnection, deleteTelegramToolConnection } from '../../../lib/telegramClient.js';
-import { dispatchChatToolTeardown, recordChatToolTeardown } from '../../../lib/chatToolTeardown.js';
+import { dispatchChatToolTeardown, recordChatToolTeardown, rejudgeAuthorityAfterToolCall } from '../../../lib/chatToolTeardown.js';
 import type { Context } from './resolvers.helpers.js';
 import { isOrgMemberOrAdmin, requireOrgRole } from './resolvers.helpers.js';
 
@@ -46,6 +46,12 @@ export const telegramMutations = {
 
     // The tool validates the token live and derives the bot identity; the token goes no further than this call.
     const identity = await createTelegramToolConnection('telegram', { botToken, appId });
+
+    // #5610: that call was a WAIT — authority is judged again at the write, on the live database state (the same
+    // requireOrgRole, so an admin whose membership or org ended during the call gets the same refusal a non-admin gets
+    // upfront). A refusal tears the fresh registration down through the guaranteed path (an intent, then the at-once
+    // delete) — kept OUTSIDE the try below, whose write-failure teardown is a bare delete on purpose.
+    await rejudgeAuthorityAfterToolCall(ctx, organizationId, { kind: 'telegram', provider: identity.provider, toolConnectionId: identity.id });
 
     // App and org deletion DO tear the tool row down (#4828, src/lib/chatToolTeardown.ts, shared with Slack). A lost
     // registration response (#4829) is covered by the registrationKey sent above: the retry re-derives it and a tool
