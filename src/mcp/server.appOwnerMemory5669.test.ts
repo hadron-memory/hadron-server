@@ -39,9 +39,13 @@ describe.each(['personal', 'private'] as const)('#5669 App-created %s memory', (
       const node = `hrn:node:${own.urn}:probe`;
       expect(await mcp.callToolText('hadron_create_node', { urn: node, name: 'probe', content: 'sentinel' })).toContain('Node saved:');
       expect(await mcp.callToolText('hadron_get_node', { urn: node })).toContain('sentinel');
-      expect(await mcp.callToolText('hadron_get_node', { urn: `hrn:node:${other.urn}:secret` })).toMatch(/not found/i);
-      expect(await mcp.callToolText('hadron_create_node', { urn: `hrn:node:${other.urn}:intrusion`, name: 'intrusion' })).toMatch(/not found|forbidden|denied/i);
-      expect(await mcp.callToolText('hadron_set_active_memory', { memoryUrn: `hrn:mem:${other.urn}` })).toMatch(/not found|forbidden|denied/i);
+      const missingUrn = `${other.urn}-missing`;
+      expect(await mcp.callToolText('hadron_get_node', { urn: `hrn:node:${other.urn}:secret` }))
+        .toBe(await mcp.callToolText('hadron_get_node', { urn: `hrn:node:${missingUrn}:secret` }));
+      expect(await mcp.callToolText('hadron_create_node', { urn: `hrn:node:${other.urn}:intrusion`, name: 'intrusion' }))
+        .toBe(await mcp.callToolText('hadron_create_node', { urn: `hrn:node:${missingUrn}:intrusion`, name: 'intrusion' }));
+      expect(await mcp.callToolText('hadron_set_active_memory', { memoryUrn: `hrn:mem:${other.urn}` }))
+        .toBe(await mcp.callToolText('hadron_set_active_memory', { memoryUrn: `hrn:mem:${missingUrn}` }));
       expect(await mcp.callToolText('hadron_list_memories', {})).not.toContain(other.urn);
     }
     const outsiderList = await client(c.id).callToolText('hadron_list_memories', {});
