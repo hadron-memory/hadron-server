@@ -227,10 +227,18 @@ const ghostOf = (t: Target): Target => ({
   objectId: generateId(), goneId: generateId(), commentId: generateId(), questionId: generateId(), channelId: generateId(),
   chatId: `chats:t${generateId().toLowerCase().slice(-12)}`, chatNodeId: generateId(),
 });
-/** #5614 (Belinda's BLIND F4): the one list of a Target's ref ids, so an id added to Target cannot be missed by `normalise` or `leaks`. */
-const REF_IDS = (t: Target): string[] =>
-  [t.id, t.urn, t.nodeId, t.childId, t.edgeId, t.assetId, t.revId, t.objectId, t.goneId, t.commentId, t.questionId, t.channelId, t.chatId, t.chatNodeId];
-const normalise = (text: string, t: Target) => REF_IDS(t).reduce((acc, v) => acc.split(v).join('<ref>'), text);
+/**
+ * #5614 (Belinda's BLIND F4, Colin's F7): the one list of a Target's references (ids, URNs and locs), shared by `normalise`
+ * and `leaks`. A new Target field must be named in one of the two lists below, or this file does not compile: the type
+ * `UnclassifiedTargetFields` is `never` only when every field is a reference or listed as carrying none.
+ */
+const TARGET_REF_KEYS = ['id', 'urn', 'nodeId', 'childId', 'edgeId', 'assetId', 'revId', 'objectId', 'goneId', 'commentId', 'questionId', 'channelId', 'chatId', 'chatNodeId'] as const satisfies ReadonlyArray<keyof Target>;
+const TARGET_NON_REF_KEYS = ['shape', 'commentBody', 'mark'] as const satisfies ReadonlyArray<keyof Target>;
+type UnclassifiedTargetFields = Exclude<keyof Target, (typeof TARGET_REF_KEYS)[number] | (typeof TARGET_NON_REF_KEYS)[number]>;
+const everyTargetFieldClassified: [UnclassifiedTargetFields] extends [never] ? true : never = true;
+void everyTargetFieldClassified;
+const targetReferences = (t: Target): string[] => TARGET_REF_KEYS.map((k) => t[k]);
+const normalise = (text: string, t: Target) => targetReferences(t).reduce((acc, v) => acc.split(v).join('<ref>'), text);
 
 // ─── The doors ───────────────────────────────────────────────────────────
 
@@ -257,10 +265,14 @@ interface DoorOpts { byRef?: boolean; reach?: Door['reach']; echo?: Door['echo']
 const opts = (o: boolean | DoorOpts | undefined): DoorOpts => (typeof o === 'boolean' ? { byRef: o } : o ?? {});
 /** The first field of the operation's selection set: the Query field the row reaches. */
 const queriedField = (query: string): string => {
-  // #5614 (Belinda's BLIND F5): parsed, never matched by regex, so an alias or a variable default holding an input object cannot name the wrong field.
-  const op = parse(query).definitions.find((d) => d.kind === Kind.OPERATION_DEFINITION);
-  const first = op?.kind === Kind.OPERATION_DEFINITION ? op.selectionSet.selections[0] : undefined;
-  if (first?.kind !== Kind.FIELD) throw new Error(`matrix row query names no field: ${query}`);
+  // #5614 (Belinda's BLIND F5, Colin's F5): parsed, never matched by regex, and exactly one QUERY operation with exactly one
+  // direct root field, so a mutation, an alias or a multi-field query cannot earn another field's coverage.
+  const ops = parse(query).definitions.filter((d) => d.kind === Kind.OPERATION_DEFINITION);
+  const op = ops[0];
+  if (ops.length !== 1 || op?.kind !== Kind.OPERATION_DEFINITION || op.operation !== 'query') throw new Error(`matrix row is not exactly one query operation: ${query}`);
+  const roots = op.selectionSet.selections;
+  const first = roots[0];
+  if (roots.length !== 1 || first?.kind !== Kind.FIELD) throw new Error(`matrix row query must select exactly one root field: ${query}`);
   return first.name.value;
 };
 const g = (name: string, query: string, vars: Vars, o?: boolean | DoorOpts): Door =>
@@ -393,15 +405,17 @@ const READ_DOORS: Door[] = [
 ];
 
 /**
- * #5286 (Belinda's BLIND P2 at b68cb2e5, Bill's ruling #160491): read doors with a KNOWN disclosure defect. Each row
- * runs the full matrix check under `it.fails`, so the defect stays visible in every run and the row turns red the day
- * its defect is fixed (then it moves into READ_DOORS). A sibling test pins the exact divergence, so the defect cannot
- * vanish unnoticed; it does NOT stop `it.fails` from passing on an unrelated `checkRow` error (#5614, Gino's BLIND P3 on
- * #5602). The guard counts these rows as covered.
+ * #5286 (Belinda's BLIND P2 at b68cb2e5, Bill's ruling #160491): read doors with a KNOWN disclosure defect. Each row runs
+ * the matrix check as an ordinary test with only the same-answer comparison left out (no leak to any target, the owner
+ * reaches her memory), and a sibling test pins the exact divergence (the two error-code arrays, shown on failure). That
+ * test turns red the day the defect is fixed (then the row moves into READ_DOORS). #5614 (Colin's F6): this replaces the
+ * `it.fails` form, which passed on any unrelated `checkRow` error. The guard counts these rows as covered.
  */
 const KNOWN_RED_DOORS: Array<{ door: Door; defect: string; divergence: (key: string[], missingOut: string[]) => boolean }> = [
   {
-    door: g('skillPlan', 'query($r: String!) { skillPlan(input: { intent: LINT, memories: [$r] }) { entries { urn name } } }', (t) => ({ r: t.id })),
+    door: g('skillPlan', 'query($r: String!) { skillPlan(input: { intent: LINT, memories: [$r] }) { entries { urn name } } }', (t) => ({ r: t.id }),
+      // Her memory holds no skill, so the owner's answer is an empty plan where the key's is a refusal (#5614: the row's owner-reach was unprovable before, and `it.fails` hid it).
+      { reach: (out) => out.includes('"skillPlan":{"entries"') }),
     defect: 'hadron-server#5598: `memories` answers FORBIDDEN for an unreadable memory and MEMORY_NOT_FOUND for a missing one',
     // The error codes of each answer, compared whole (#5614): not a substring of the raw text.
     divergence: (key, missingOut) => key.length === 1 && key[0] === 'FORBIDDEN' && missingOut.length === 1 && missingOut[0] === 'MEMORY_NOT_FOUND',
@@ -420,7 +434,7 @@ const MATRIX_DOORS: Door[] = [...READ_DOORS, ...KNOWN_RED_DOORS.map((k) => k.doo
  */
 const leaks = (out: string, sent: string, t: Target) => [
   ...MARK_LETTERS.map((c) => `${t.mark}${c}`).filter((v) => out.includes(v)),
-  ...REF_IDS(t).filter((v) => out.includes(v) && !sent.includes(v)),
+  ...targetReferences(t).filter((v) => out.includes(v) && !sent.includes(v)),
 ];
 /** Run a door and keep what it sent, so an echoed id or URN is not read as a disclosure. */
 async function probe(d: Door, c: Caller, t: Target, w: World) {
@@ -450,13 +464,14 @@ describe.each(['organization', 'user'] as const)('#5224 item 1: outside a sessio
     expect(await mcp(w.key, 'hadron_get_node', { urn })).toContain(`${w.space.mark}C`);
   });
 
-  const checkRow = async (d: Door) => {
+  const checkRow = async (d: Door, o: { knownRed?: boolean } = {}) => {
     let ownerReached = 0;
     for (const t of targets) {
       const key = await probe(d, w.key, t, w);
       // A list or a traversal could carry any of them, so every target is judged on every answer.
       for (const other of targets) expect({ shape: other.shape, leaked: leaks(key.out, key.sent, other) }).toEqual({ shape: other.shape, leaked: [] });
-      if (d.byRef) {
+      // A known-red door's ghost comparison IS its defect: it is pinned exactly by the divergence test, never by this one.
+      if (d.byRef && !o.knownRed) {
         const ghost = ghostOf(t);
         expect(normalise(key.out, t)).toBe(normalise((await probe(d, w.key, ghost, w)).out, ghost));
       }
@@ -466,12 +481,13 @@ describe.each(['organization', 'user'] as const)('#5224 item 1: outside a sessio
     expect(ownerReached, 'the owner reaches her memory through the same call').toBeGreaterThan(0);
   };
   it.each(READ_DOORS.map((d) => [d.name, d] as const))('%s', async (_name, d) => checkRow(d), 120_000);
-  it.fails.each(KNOWN_RED_DOORS.map((k) => [k.door.name, k.defect, k.door] as const))('%s: KNOWN RED (%s)', async (_name, _defect, d) => checkRow(d), 120_000);
+  // The independent assertions (no leak to any target, the owner reaches her memory) run as an ordinary test; only the same-answer comparison is the known defect.
+  it.each(KNOWN_RED_DOORS.map((k) => [k.door.name, k.defect, k.door] as const))('%s: KNOWN RED (%s): everything but the same-answer comparison holds', async (_name, _defect, d) => checkRow(d, { knownRed: true }), 120_000);
   it.each(KNOWN_RED_DOORS.map((k) => [k.door.name, k] as const))('%s: the known defect is still exactly its divergence', async (_name, k) => {
     for (const t of targets) {
       const key = errorCodes((await probe(k.door, w.key, t, w)).out);
       const missing = errorCodes((await probe(k.door, w.key, ghostOf(t), w)).out);
-      expect({ shape: t.shape, divergence: k.divergence(key, missing) }, `${k.defect}; if this is false the defect may be fixed: move the row into READ_DOORS`).toEqual({ shape: t.shape, divergence: true });
+      expect({ shape: t.shape, divergence: k.divergence(key, missing), key, missing }, `${k.defect}; if divergence is false the defect may be fixed: move the row into READ_DOORS`).toEqual({ shape: t.shape, divergence: true, key, missing });
     }
   }, 120_000);
 });
@@ -480,18 +496,49 @@ describe.each(['organization', 'user'] as const)('#5224 item 1: outside a sessio
 
 /**
  * cor:acl:010:04 (Vera's FIT on hadron-server#5614): inside a session an App key reaches only the session's own memory,
- * so a Channel or chat hosted in the App's TEAM SPACE answers as an unknown one, byte-identically to one that does not
- * exist (cor:api:140:03), and never as FORBIDDEN. The expectation comes from the rule, not from what the door answers today.
- * The person's own credential reads the same Channel through the same call, so a row cannot pass by a door that answers
- * nothing to everyone.
+ * so a Channel, chat or question log hosted in the App's TEAM SPACE answers as an unknown one, byte-identically to one
+ * that does not exist (cor:api:140:03), and never as FORBIDDEN. The expectation comes from the rule, not from what the
+ * door answers today. Two controls keep a row from passing by accident: the person's own credential reads the team-space
+ * target through the same call (the fixture is real), and, where the door reads for an App key at all, the SAME session key
+ * reads the target in its own session memory (the key and the session header work, so "unknown" is not "refuses everything").
  */
+interface TeamIds { channelId: string; logId: string; chatId: string; chatNodeId: string; mark: string }
+interface TeamDoor {
+  name: string;
+  query: string;
+  /** The variable a row sends for a target. */
+  vars: (ids: { channelId: string; logId: string; chatId: string; chatNodeId: string }) => Record<string, unknown>;
+  /** The person reads the team-space target through the same call. */
+  person: (out: string, team: TeamIds) => boolean;
+  /** The session key reads its OWN session memory's target through the same call; absent where the door refuses every App key at sign-in (chatHistory and chatEffectiveToolChoice answer an App key UNAUTHENTICATED; chatServedPrompts an empty page). */
+  positive?: (out: string, t: Target) => boolean;
+  /** A refusal code the key must get for the team-space target (a missing target gets the same text). */
+  code?: string;
+}
+const TEAM_DOORS: TeamDoor[] = [
+  { name: 'channelMessages', query: 'query($r: ID!) { channelMessages(channelRef: $r) { total items { seq body } } }', vars: (i) => ({ r: i.channelId }),
+    person: (out, team) => out.includes(`${team.mark}Y`), positive: (out, t) => out.includes(`${t.mark}Y`), code: 'CHANNEL_NOT_FOUND' },
+  { name: 'channelMessageSearch', query: 'query($r: ID!) { channelMessageSearch(channelRef: $r, query: "needle") { items { nodeId seq } } }', vars: (i) => ({ r: i.channelId }),
+    person: (out) => out.includes('"nodeId"'), positive: (out) => out.includes('"nodeId"'), code: 'CHANNEL_NOT_FOUND' },
+  { name: 'questions(logRef)', query: 'query($r: ID) { questions(logRef: $r) { total items { id title } } }', vars: (i) => ({ r: i.logId }),
+    person: (out, team) => out.includes(`${team.mark}S`), positive: (out, t) => out.includes(`${t.mark}S`) },
+  { name: 'chatServedPrompts', query: 'query($r: ID!) { chatServedPrompts(chatId: $r) { total items { id variables } } }', vars: (i) => ({ r: i.chatNodeId }),
+    // No positive control: the door answers an App key an empty page by design (only whoever MANAGES the App reads a chat's records, cor:agt:040:03).
+    person: (out, team) => out.includes(`${team.mark}P`) },
+  { name: 'chatHistory', query: 'query($r: String!) { chatHistory(chatId: $r) { role content seq } }', vars: (i) => ({ r: i.chatId }),
+    person: (out, team) => out.includes(`${team.mark}X`) },
+  { name: 'chatEffectiveToolChoice', query: 'query($r: String!) { chatEffectiveToolChoice(chatId: $r) }', vars: (i) => ({ r: i.chatId }),
+    person: (out) => out.includes('"chatEffectiveToolChoice":') && !out.includes('"errors"') },
+];
+
 describe.each(['organization', 'user'] as const)('#5614: in a session, an App key of a %s-owned App on the entity-named doors', (kind) => {
   let w: World;
+  let t: Target;
   let session: Caller;
-  let team: { channelId: string; mark: string };
+  let team: TeamIds;
   beforeAll(async () => {
     w = await makeWorld(kind);
-    const t = await seed(w, 'personal', SHAPES[0]);
+    t = await seed(w, 'personal', SHAPES[0]);
     const sid = (await db.session.create({ data: { id: generateId(), appId: w.appId, userId: w.mia, agentId: w.agentId, memoryId: t.id } })).id;
     session = { ...w.key, hadronSession: sid };
     const mark = `team${generateId().toLowerCase().slice(-10)}`;
@@ -501,22 +548,36 @@ describe.each(['organization', 'user'] as const)('#5614: in a session, an App ke
     const channelId = (await db.channel.create({ data: { id: generateId(), memoryId: space.id, loc: 'chats:team', name: `${mark}H`, chatRootNodeId: root.id } })).id;
     const posted = await gql(w.miaKey, 'mutation($c: ID!, $b: String!) { createChannelMessage(channelRef: $c, body: $b) { seq } }', { c: channelId, b: `${mark}Y needle` });
     expect(posted).toContain('"createChannelMessage":{"seq"');
-    team = { channelId, mark };
+    // A question log with one question, and a chatbot chat with one message and one served-prompt record, in the team space.
+    const logData = {
+      codec: QUESTION_LOG_CODEC, kind: 'question.log', prefix: 'Q', lastCode: 0, defaultDeciders: [w.mia], eligibleDeciders: [], purges: [],
+      lastAction: { op: 'create', by: { userId: w.mia, workerId: null, appId: null }, at: new Date().toISOString(), reason: null },
+    };
+    const log = await db.node.create({ data: { id: generateId(), memoryId: space.id, loc: 'questions', name: `${mark}Q`, role: QUESTION_LOG_ROLE, data: logData } });
+    const asked = await gql(w.miaKey, 'mutation($l: ID!, $t: String!) { askQuestion(logRef: $l, input: { title: $t, yesno: true, recommendation: { key: "yes", reason: "r" } }) { id } }', { l: log.id, t: `${mark}S` });
+    expect(asked).toContain('"askQuestion":{"id"');
+    const chatId = `chats:t${generateId().toLowerCase().slice(-12)}`;
+    const chatNode = await db.node.create({ data: { id: generateId(), memoryId: space.id, loc: chatId, name: 'chat', createdBy: w.mia } });
+    await db.node.create({ data: { id: generateId(), memoryId: space.id, loc: `${chatId}:messages`, name: 'messages', createdBy: w.mia } });
+    await db.node.create({ data: { id: generateId(), memoryId: space.id, loc: `${chatId}:messages:001`, name: 'm', content: `${mark}X`, seq: 1, data: { role: 'user' }, createdBy: w.mia } });
+    await db.servedPrompt.create({ data: { id: generateId(), kind: 'CHAT', chatId: chatNode.id, ordinal: 1, appId: w.appId, agentId: w.agentId, pointerLevel: 'AGENT', compiledNodeId: log.id, servedRevSeq: 1, provenanceRevSeq: 1, compiledContentHash: 'h', variables: { v: `${mark}P` } } });
+    team = { channelId, logId: log.id, chatId, chatNodeId: chatNode.id, mark };
   }, 120_000);
 
-  const DOORS: Array<[string, string, (id: string) => Record<string, unknown>]> = [
-    ['channelMessages', 'query($r: ID!) { channelMessages(channelRef: $r) { total items { seq body } } }', (id) => ({ r: id })],
-    ['channelMessageSearch', 'query($r: ID!) { channelMessageSearch(channelRef: $r, query: "needle") { items { nodeId seq } } }', (id) => ({ r: id })],
-  ];
-  it.each(DOORS)('%s: the team space\'s Channel is unknown to the key, as a missing one is, and the person reads it', async (_name, query, vars) => {
-    const owner = await gql(w.miaKey, query, vars(team.channelId));
-    expect(owner, 'the person reads her team space\'s Channel through the same call').toContain('"seq"');
-    const known = await gql(session, query, vars(team.channelId));
-    const missingId = generateId();
-    const missing = await gql(session, query, vars(missingId));
-    expect(refusalCode(known)).toBe('CHANNEL_NOT_FOUND');
-    expect(known.split(team.channelId).join('<ref>')).toBe(missing.split(missingId).join('<ref>'));
+  it.each(TEAM_DOORS.map((d) => [d.name, d] as const))('%s: the team space\'s target is unknown to the key, as a missing one is; the person reads it; the key reads its own session memory', async (_name, d) => {
+    const owner = await gql(w.miaKey, d.query, d.vars(team));
+    expect(d.person(owner, team), `the person reads her team space's target through the same call: ${owner}`).toBe(true);
+    const known = await gql(session, d.query, d.vars(team));
+    const missingIds = { channelId: generateId(), logId: generateId(), chatId: `chats:t${generateId().toLowerCase().slice(-12)}`, chatNodeId: generateId() };
+    const missing = await gql(session, d.query, d.vars(missingIds));
+    if (d.code) expect(refusalCode(known)).toBe(d.code);
+    const swap = (text: string, ids: object) => (Object.values(ids) as string[]).reduce((acc, v) => acc.split(v).join('<ref>'), text);
+    expect(swap(known, team), 'byte-identical to a missing target').toBe(swap(missing, missingIds));
     expect(known).not.toContain(team.mark);
+    if (d.positive) {
+      const own = await gql(session, d.query, d.vars({ channelId: t.channelId, logId: node(t, 'questions'), chatId: t.chatId, chatNodeId: t.chatNodeId }));
+      expect(d.positive(own, t), `the session key reads its own session memory's target: ${own}`).toBe(true);
+    }
   });
 });
 
@@ -693,12 +754,12 @@ const cites = (file: string, name: string) => {
   CITED_TESTS.push({ file, name });
   return `pinned by ${file} "${name}"`;
 };
-const EXTERNAL_CONNECTION = (what: string) => `reads ${what} of an external account through an ExchangeConnection (\`connectionRef\`), not memory-hosted content; owner-only plus a ConnectionGrant (requireEmailConnection)`;
+const EXTERNAL_CONNECTION = (what: string) => `reads ${what} of an external account through an ExchangeConnection (\`connectionRef\`, or \`connectionId\` on the mail doors), not memory-hosted content; the interactive owner reads it, and an App only through a ConnectionGrant that covers the read (requireEmailConnection)`;
 const NOT_READ_DOORS: Record<string, string> = {
   installMemory: 'an install memory is system-class, never a person\'s personal or private memory',
   automationReadGrants: '#5404: retired, refuses DOOR_RETIRED for every caller (pinned in WIDEN_DOORS); it reads nothing',
   // #5614 (Vera's FIT on hadron-server#5614): the connectionRef doors read an EXTERNAL mailbox, calendar or drive through an
-  // ExchangeConnection, never memory-hosted content; their gate is owner-only plus a ConnectionGrant (requireEmailConnection).
+  // ExchangeConnection, never memory-hosted content; their gate is the owner, or an App holding a covering ConnectionGrant (requireEmailConnection).
   // The corpus has no rule for that read gate beyond the connect rule cor:dmo:080:04 (recorded as a gap, not a requirement here).
   calendarEvent: EXTERNAL_CONNECTION('a calendar event'),
   calendarEvents: EXTERNAL_CONNECTION('calendar events'),
@@ -712,7 +773,7 @@ const NOT_READ_DOORS: Record<string, string> = {
   connectionGrants: NOT_CONTENT('a connection (its grants; the caller\'s own, narrowed by connectionRef)'),
   // #5614: a cursor on a registered Channel and the register's own rows: neither returns a message or a node.
   channelReadState: NOT_CONTENT('an attendee (its read cursor, lastSeenSeq, on a registered Channel); no message is returned, and the attendee and the Channel are resolved through readableAttendee / registeredChannel'),
-  registerEntries: NOT_CONTENT('a register entry (the filter\'s channelRef narrows entries, it reads no message)'),
+  registerEntries: NOT_CONTENT(`a register entry; the list returns the same RegisterEntry type as registerEntry, whose nested \`channel\` is null unless the caller reads the host memory (the one RegisterEntry.channel resolver, ${cites('src/lib/register.test.ts', 'an owner-side reader without host access sees the row with channel: null')}), and the filter\'s channelRef only narrows entries the caller may already read; it reads no message`),
   resolveAIConfig: NOT_CONTENT('an AI configuration (its chatId only picks the stored config choice of one of appRef\'s chats; any other chat answers as a missing one)'),
   // #5286: doors keyed by a bare ref to another entity.
   action: NOT_CONTENT('a registered grant action of the App'),
@@ -802,7 +863,14 @@ it('#5237: every GraphQL read door that names or returns a memory, node, asset, 
 });
 it('#5614: every test a NOT_READ_DOORS reason cites still exists', () => {
   expect(CITED_TESTS.length).toBeGreaterThan(0);
-  const missing = CITED_TESTS.filter(({ file, name }) => !readFileSync(resolve(process.cwd(), file), 'utf8').includes(name));
+  // An ACTIVE declaration: a line that opens `it(`, `test(`, `it.each(...)(` and so on and carries the name, so a comment or a
+  // disabled (`.skip`, `.todo`) test does not count. A missing file is reported with the rest, not thrown.
+  const DECLARES = /^\s*(?:it|test)(?:\.(?!skip|todo)\w+)*(?:\([^)]*\))?\(/;
+  const missing = CITED_TESTS.filter(({ file, name }) => {
+    let lines: string[];
+    try { lines = readFileSync(resolve(process.cwd(), file), 'utf8').split('\n'); } catch { return true; }
+    return !lines.some((l) => DECLARES.test(l) && l.includes(name));
+  });
   expect(missing).toEqual([]);
 });
 it('#5286: deleting the rows of any GraphQL read door in the matrix turns the guard red', () => {
