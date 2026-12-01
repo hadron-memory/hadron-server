@@ -1,0 +1,33 @@
+/** #5754: state capacity and crash controls. Tests use disposable state, never a real channel. */
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { retainNeedsPerson } from './ticker-wake.js';
+
+let dir: string;
+beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'durable-5754-')); });
+afterEach(() => { rmSync(dir, { recursive: true, force: true }); });
+const entry = (at: number) => ({ state: 'ambiguous' as const, coverage: ['T:1'], receiver: 'term#inc', at,
+  detail: 'unconfirmed', text: 'old', handle: 'term', requestId: `r${at}` });
+
+describe('#5754 durable retention', () => {
+  it('records pending in the same file write as a new retention', () => {
+    const state: Record<string, any> = {};
+    retainNeedsPerson(dir, state, entry(1), 'worker', 'term#inc', 100, 'Worker');
+    const disk = JSON.parse(readFileSync(join(dir, 'needs-person.json'), 'utf8'));
+    const row = Object.values(disk)[0] as any;
+    expect(row).toMatchObject({ workerId: 'worker', workerName: 'Worker', postState: 'pending', enqueueSeq: 1 });
+  });
+
+  it('retains a terminal skipped case at queue capacity without evicting pending entries', () => {
+    const state: Record<string, any> = {};
+    for (let i = 0; i < 1000; i++) state[`existing-${i}`] = { ...entry(i), workerId: `w-${i}`,
+      workerName: `W${i}`, postState: 'pending', enqueueSeq: i + 1 };
+    const result = retainNeedsPerson(dir, state, entry(1001), 'new-worker', 'term#inc', 200, 'New worker');
+    expect(result.first).toBe(true);
+    const disk = JSON.parse(readFileSync(join(dir, 'needs-person.json'), 'utf8')) as Record<string, any>;
+    expect(Object.values(disk).filter((row) => row.postState === 'pending')).toHaveLength(1000);
+    expect(Object.values(disk).find((row) => row.workerId === 'new-worker')).toMatchObject({ postState: 'capacity-skipped' });
+  });
+});
