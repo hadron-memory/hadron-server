@@ -4280,6 +4280,7 @@ model App {
   cadenceClocks           LeadCadenceClock[]
   postLimitEpisodes       PostLimitEpisode[]
   startFailingEpisodes    StartFailingEpisode[]
+  relaunchStuckEpisodes   RelaunchStuckEpisode[]
   hostSweepRuns           HostSweepRun[]
   hostSweepEpisodes       HostSweepEpisode[]
   saturationEpisodes      SaturationEpisode[]
@@ -4764,6 +4765,7 @@ model Worker {
   cadenceClock       LeadCadenceClock?
   postLimitEpisodes PostLimitEpisode[]
   startFailingEpisodes StartFailingEpisode[]
+  relaunchStuckEpisodes RelaunchStuckEpisode[]
   appId             String    @map("app_id")
   agentId           String    @map("agent_id")
   /// The worker's name ("Iris") — the identity every surface renders.
@@ -7953,6 +7955,7 @@ model AgentTeamEvent {
   cadenceEpisode LeadCadenceEpisode?
   postLimitEpisode PostLimitEpisode?
   startFailingEpisode StartFailingEpisode?
+  relaunchStuckEpisode RelaunchStuckEpisode?
   hostSweepEpisode HostSweepEpisode?
   saturationEpisode SaturationEpisode?
   teamDarkEpisode TeamDarkEpisode? @relation("TeamDarkRaised")
@@ -8230,6 +8233,48 @@ model StartFailingEpisode {
 
   @@index([appId, endedAt])
   @@map("start_failing_episodes")
+}
+
+/// One period during which a host reports that it cannot bring a worker back: it refused or failed a relaunch, reached
+/// its cap, or had no launch snapshot. The row opens when the server stores such a report and no episode is open for the
+/// worker; the stall evaluator's pass raises ONE task-less alarm (`alarm.relaunch-stuck`) once the episode has been open
+/// longer than the App's `relaunchAlarmMinutes`, and that alarm climbs the worker's reporting line until acknowledged.
+///
+/// Relationships: belongs to an App and to the Worker it is about, and is deleted with either. `event` is the alarm,
+/// one to one, and NULL until the pass raises it.
+///
+/// Behaviour:
+/// - Opens on a stored terminal report whose `repair` is RELAUNCH_REFUSED, RELAUNCH_FAILED, CAP_REACHED or NO_SNAPSHOT,
+///   unless the refusal's reason is PAUSED, HALTED or LEAVE_ALONE, or the worker has no open session or is PENDING as
+///   TEAM_PAUSED, PAUSED or STOPPED. `openedAt` is the server's time when it stored that report (never the host's
+///   `checkedAt`); later stay-down reports update `repair` and `repairReason` (the latest outcome) and never the clock.
+/// - At most one open episode per worker (partial unique index in prisma/relaunch-stuck-invariants.sql).
+/// - Ends (`endedAt`) on a stored RELAUNCHED report, a stored report that shows an agent, activity of the worker's live
+///   session after `openedAt`, the worker retired, its session ended, it PENDING as TEAM_PAUSED, PAUSED or STOPPED, or
+///   its App uninstalled. The end takes a raised alarm out of effect (AlarmEscalationEnd and the wake schedule read it).
+/// - A separate record from the #4247 chat notice's `Worker.repairNoticeKey`, with separate ends.
+///
+/// Rule: hrn:node:hadronmemory.com:specs:cor:agt:070:01 (with hrn:node:hadronmemory.com:specs:cor:agt:050:18 to :20).
+/// Background: #5704 (Holger QAI, answer A).
+model RelaunchStuckEpisode {
+  id           String    @id @default(cuid())
+  appId        String    @map("app_id")
+  workerId     String    @map("worker_id")
+  /// The alarm raised for the episode (agent_team_events, type `alarm.relaunch-stuck`); NULL until it is raised.
+  eventId      String?   @unique @map("event_id")
+  /// The latest stay-down outcome stored: RELAUNCH_REFUSED, RELAUNCH_FAILED, CAP_REACHED or NO_SNAPSHOT.
+  repair       String
+  /// The closed reason of a RELAUNCH_REFUSED or RELAUNCH_FAILED outcome; NULL for the other two.
+  repairReason String?   @map("repair_reason")
+  openedAt     DateTime  @map("opened_at")
+  endedAt      DateTime? @map("ended_at")
+
+  app    App             @relation(fields: [appId], references: [id], onDelete: Cascade)
+  worker Worker          @relation(fields: [workerId], references: [id], onDelete: Cascade)
+  event  AgentTeamEvent? @relation(fields: [eventId], references: [id], onDelete: Cascade)
+
+  @@index([appId, endedAt])
+  @@map("relaunch_stuck_episodes")
 }
 
 /// One period, at most an hour long, that starts when a worker's team-chat post is refused by the posting
@@ -8597,6 +8642,10 @@ model AgentTaskStallSchedule {
   /// operation it collected before the platform fails it: 5 to 1440; null is
   /// the default, 60.
   hostReportTimeoutMinutes Int?     @map("host_report_timeout_minutes")
+  /// #5704 (hrn:node:hadronmemory.com:specs:cor:agt:070:01, Holger QAI answer A) — how many minutes a host may go on reporting
+  /// that it cannot bring a worker back before the platform raises `alarm.relaunch-stuck`; also that alarm's climb step:
+  /// 1 to 10080 (chk_agent_task_stall_schedule_range); null is the default, 60.
+  relaunchAlarmMinutes     Int?     @map("relaunch_alarm_minutes")
   /// #4777 (hrn:node:hadronmemory.com:specs:cor:agt:060:16) — the roles a saturation alarm wakes: whoever manages the App
   /// sets it (setSaturationAlarmWakeRoles). Empty by default, and the platform names no role of its own. Stored trimmed,
   /// lower-cased, de-duplicated and sorted (at most 32 names of 1 to 64 characters, no ':' or whitespace); a worker's role
