@@ -131,10 +131,10 @@ type RosterRow = Omit<import('../lib/agentTasks/roster.js').RosterEntry, 'teamPl
   heldBy?: { id: string; handle: string | null; name: string | null } | null;
   checkStatus?: import('../lib/workerCheckStatus.js').WorkerCheckStatus | null;
 };
-/** The seven values of an App's stall schedule (cor:agt:050:14–:17, :10, 070:01, :02), in the order the tools render them. */
+/** The eight values of an App's stall schedule (cor:agt:050:14–:17, :10, 070:01, :02; #5704), in the order the tools render them. */
 const STALL_SCHEDULE_KEYS = [
   'notStartedMinutes', 'noProgressMinutes', 'ownerReactionMinutes', 'assignmentMinutes',
-  'hostLapseCheckIns', 'sessionEndGraceMinutes', 'hostReportTimeoutMinutes',
+  'hostLapseCheckIns', 'sessionEndGraceMinutes', 'hostReportTimeoutMinutes', 'relaunchAlarmMinutes',
 ] as const;
 type StallScheduleKey = (typeof STALL_SCHEDULE_KEYS)[number];
 const T = agentTaskFieldResolvers.AgentTask;
@@ -928,6 +928,7 @@ const SHAPE_HADRON_STALL_SCHEDULE_SET = {
   hostLapseCheckIns: stallValue('Missed check-ins before a host\'s registration lapses (2 to 10)'),
   sessionEndGraceMinutes: stallValue('Grace before the platform ends a finished task\'s session (1 to 1440)'),
   hostReportTimeoutMinutes: stallValue('Minutes a host has to report an operation it collected'),
+  relaunchAlarmMinutes: stallValue('Minutes a host may report it cannot bring a worker back before alarm.relaunch-stuck (1 to 10080)'),
   session: SESSION_WRITE,
 };
 

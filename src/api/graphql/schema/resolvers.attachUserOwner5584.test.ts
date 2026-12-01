@@ -1,0 +1,163 @@
+/**
+ * #5584 (hrn:node:hadronmemory.com:specs:cor:dmo:060:22, "To which App"; Holger 2026-11-30 "widen attach", and QE "yes" for
+ * the picker): `attachMemoryToApp` and the attachable-memory picker `attachableMemories` admit the owner of a USER-OWNED App
+ * who has no `app_members` row, the same set `createMemoryInApp` admits (cor:dmo:060:20). Nothing else changes: a
+ * non-member who does not own the App gets the same FORBIDDEN as an unknown App, the principal refusals (App key, worker
+ * session, impersonation, run) stand for the owner too, and an organization's App admits members only.
+ */
+import { describe, it, expect, beforeEach } from 'vitest';
+import { ApolloServer } from '@apollo/server';
+import { db } from '../../../integrations/db/client.js';
+import { cleanDb, createDbAppAgent, createDbAppMember, createDbOrgAndGraph } from '../../../test/helpers.js';
+import { generateId } from '../../../lib/id.js';
+import { seedRateConfig } from '../../../lib/rateLimit/index.js';
+import { lockAuthorityAnchors } from '../../../lib/auth/authorityAnchors.js';
+import { waitForLockWaitersOfType } from '../../../test/lockWait.js';
+import { typeDefs } from './typeDefs.js';
+import { resolvers, type Context } from './resolvers.js';
+
+const server = new ApolloServer<Context>({ typeDefs, resolvers });
+const asUser = (userId: string, extra: Partial<Context> = {}): Context => ({ db, userId, roles: [], ...extra }) as Context;
+
+const PICK = `query($appRef: ID!) { attachableMemories(appRef: $appRef) { total items { id } } }`;
+async function pick(ctx: Context, appRef: string) {
+  const r = await server.executeOperation({ query: PICK, variables: { appRef } }, { contextValue: ctx });
+  if (r.body.kind !== 'single') throw new Error('single response required');
+  const { data, errors } = r.body.singleResult as { data?: any; errors?: Array<{ message: string; extensions?: { code?: string } }> };
+  if (errors?.length) return { refused: { code: errors[0].extensions?.code, message: errors[0].message } };
+  return { ids: (data.attachableMemories.items as Array<{ id: string }>).map((m) => m.id) };
+}
+const ATTACH = `mutation($memoryRef: ID!, $appRef: ID!) { attachMemoryToApp(memoryRef: $memoryRef, appRef: $appRef) { id } }`;
+async function attach(ctx: Context, memoryRef: string, appRef: string) {
+  const r = await server.executeOperation({ query: ATTACH, variables: { memoryRef, appRef } }, { contextValue: ctx });
+  if (r.body.kind !== 'single') throw new Error('single response required');
+  const { errors } = r.body.singleResult as { errors?: Array<{ message: string; extensions?: { code?: string } }> };
+  if (errors?.length) return { refused: { code: errors[0].extensions?.code, message: errors[0].message } };
+  return { ok: true as const };
+}
+const linked = (appId: string, memoryId: string) => db.appMemoryLink.count({ where: { appId, memoryId } });
+
+let owner: { id: string; handle: string };
+let guest: { id: string; handle: string };
+let stranger: { id: string; handle: string };
+let app: { id: string; urn: string };
+let ownerMem: { id: string; urn: string };
+let strangerMem: { id: string; urn: string };
+
+async function mkUser(handle: string, n: number) {
+  return db.user.create({ data: { githubId: n, githubUsername: handle, handle } });
+}
+async function ownMemory(u: { id: string; handle: string }, slug: string) {
+  return db.memory.create({
+    data: { id: generateId(), urn: `${u.handle}:${slug}`, name: slug, class: 'personal', ownerUserId: u.id, userId: u.id, organizationId: null },
+  });
+}
+
+beforeEach(async () => {
+  await cleanDb(db);
+  await seedRateConfig(db);
+  owner = await mkUser('oona', 5584_1);
+  guest = await mkUser('gil', 5584_2);
+  stranger = await mkUser('stu', 5584_3);
+  const agent = await db.agent.create({ data: { id: generateId(), name: 'coach', urn: `${owner.handle}:coach`, ownerUserId: owner.id } });
+  app = await db.app.create({ data: { id: generateId(), name: 'tutor', urn: `${owner.handle}:tutor`, ownerUserId: owner.id } });
+  await createDbAppAgent(db, app.id, agent.id);
+  await createDbAppMember(db, app.id, guest.id, 'member');
+  ownerMem = await ownMemory(owner, 'notes');
+  strangerMem = await ownMemory(stranger, 'notes');
+  // The premise: the owner holds NO membership row in their own App.
+  expect(await db.appMember.count({ where: { appId: app.id, userId: owner.id } })).toBe(0);
+});
+
+describe('#5584: the owner of a user-owned App, with no membership row', () => {
+  it('attaches a memory they read in their own right (red on main: FORBIDDEN)', async () => {
+    expect(await attach(asUser(owner.id), ownerMem.urn, app.id)).toEqual({ ok: true });
+    expect(await linked(app.id, ownerMem.id)).toBe(1);
+  });
+
+  it('the picker offers that memory (red on main: FORBIDDEN), and attach accepts every id it offers', async () => {
+    const r = await pick(asUser(owner.id), app.id);
+    expect(r).toEqual({ ids: [ownerMem.id] });
+    for (const id of r.ids!) expect(await attach(asUser(owner.id), id, app.id)).toEqual({ ok: true });
+  });
+
+  it('an uninstalled App answers the owner APP_UNINSTALLED, as it answers a member (red on main: FORBIDDEN)', async () => {
+    const guestMem = await ownMemory(guest, 'mine');
+    await db.app.update({ where: { id: app.id }, data: { uninstalledAt: new Date() } });
+    const member = await attach(asUser(guest.id), guestMem.urn, app.id);
+    expect(member).toMatchObject({ refused: { code: 'APP_UNINSTALLED' } });
+    expect(await attach(asUser(owner.id), ownerMem.urn, app.id)).toEqual(member);
+    expect(await pick(asUser(owner.id), app.id)).toEqual(await pick(asUser(guest.id), app.id));
+    expect(await linked(app.id, ownerMem.id)).toBe(0);
+  });
+
+  it('the memory rules still apply: a memory the owner cannot read is refused as not found, the same as for a member, and writes nothing', async () => {
+    const r = await attach(asUser(owner.id), strangerMem.urn, app.id);
+    expect(r).toMatchObject({ refused: { message: expect.stringMatching(/^MEMORY_NOT_FOUND/) } });
+    // The same refusal a member gets for the same memory: the owner gains nothing on the memory side.
+    expect(await attach(asUser(guest.id), strangerMem.urn, app.id)).toEqual(r);
+    expect(await linked(app.id, strangerMem.id)).toBe(0);
+  });
+
+  it.each([
+    ['an App key', { appKeyId: 'k' }],
+    ['a worker session', { sessionId: 's' }],
+    ['an impersonation', { impersonation: { actorUserId: 'someone' } }],
+  ] as const)('%s stays refused with the one FORBIDDEN, for the owner too', async (_label, extra) => {
+    const r = await attach(asUser(owner.id, extra as Partial<Context>), ownerMem.urn, app.id);
+    expect(r).toEqual({ refused: { code: 'FORBIDDEN', message: 'Forbidden' } });
+    expect(await linked(app.id, ownerMem.id)).toBe(0);
+  });
+});
+
+describe('#5584: who is still refused', () => {
+  it('a non-member who does not own the App gets the same FORBIDDEN as an unknown App, on both doors, and writes nothing', async () => {
+    const unknown = await attach(asUser(stranger.id), strangerMem.urn, 'nobody:no-such-app');
+    expect(unknown).toEqual({ refused: { code: 'FORBIDDEN', message: 'Forbidden' } });
+    expect(await attach(asUser(stranger.id), strangerMem.urn, app.id)).toEqual(unknown);
+    expect(await pick(asUser(stranger.id), app.id)).toEqual({ refused: unknown.refused });
+    expect(await linked(app.id, strangerMem.id)).toBe(0);
+  });
+
+  it('a member is admitted as before', async () => {
+    const mine = await ownMemory(guest, 'mine');
+    expect(await attach(asUser(guest.id), mine.urn, app.id)).toEqual({ ok: true });
+  });
+
+  it('an organization\'s App admits members only: a non-member org owner is refused', async () => {
+    const { org } = await createDbOrgAndGraph(db, { orgName: 'attach5584', graphName: 'base' });
+    await db.orgMember.create({ data: { organizationId: org.id, userId: owner.id, role: 'OWNER' } as never });
+    const orgApp = await db.app.create({ data: { id: generateId(), name: 'org-app', urn: `${org.urn}:org-app`, organizationId: org.id } });
+    const r = await attach(asUser(owner.id), ownerMem.urn, orgApp.id);
+    expect(r).toEqual({ refused: { code: 'FORBIDDEN', message: 'Forbidden' } });
+    expect(await pick(asUser(owner.id), orgApp.id)).toEqual({ refused: r.refused });
+  });
+
+  it('after the App moves to an organization, its former owner is no longer admitted without a membership row', async () => {
+    const { org } = await createDbOrgAndGraph(db, { orgName: 'attach5584moved', graphName: 'base' });
+    await db.app.update({ where: { id: app.id }, data: { organizationId: org.id, ownerUserId: null } });
+    expect(await attach(asUser(owner.id), ownerMem.urn, app.id)).toEqual({ refused: { code: 'FORBIDDEN', message: 'Forbidden' } });
+  });
+});
+
+describe('#5584: judged again on the App re-read under its anchor', () => {
+  it('attach vs a concurrent move of the App to an organization: waits on the App anchor, then refuses the former owner', async () => {
+    const { org } = await createDbOrgAndGraph(db, { orgName: 'attach5584race', graphName: 'base' });
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    let held!: () => void;
+    const isHeld = new Promise<void>((r) => { held = r; });
+    const done = db.$transaction(async (tx) => {
+      await lockAuthorityAnchors(tx, [{ kind: 'app', id: app.id }], 'exclusive');
+      await tx.app.update({ where: { id: app.id }, data: { organizationId: org.id, ownerUserId: null } });
+      held();
+      await gate;
+    }, { timeout: 20_000 });
+    await isHeld;
+    // The pre-transaction check reads the committed row (still user-owned) and admits; the re-read under the anchor must not.
+    const racing = attach(asUser(owner.id), ownerMem.urn, app.id);
+    try { await waitForLockWaitersOfType(db, 'advisory', 1); } finally { release(); await done; }
+    expect(await racing).toEqual({ refused: { code: 'FORBIDDEN', message: 'Forbidden' } });
+    expect(await linked(app.id, ownerMem.id)).toBe(0);
+  });
+});

@@ -61,6 +61,11 @@ export async function acknowledgeWakes(args: {
   mayReadWorker: (proof: WakeProof, tx: Prisma.TransactionClient, txCtx: Context) => Promise<boolean>;
   /** App-key scope locks for the complete batch, before any per-worker lock. */
   prepareWorkers?: (tx: Prisma.TransactionClient, proofs: readonly WakeProof[]) => Promise<void>;
+  /**
+   * #5799: runs inside the acknowledgement's transaction once every proof is decided and before it commits, with the counts, so a
+   * record of the call commits exactly when its acknowledgements do, and a throw aborts them. Not called for an empty batch, which opens no transaction.
+   */
+  beforeCommit?: (tx: Prisma.TransactionClient, result: AcknowledgeResult) => Promise<void>;
   now?: Date;
 }): Promise<AcknowledgeResult> {
   const { ctx, requester } = args;
@@ -254,6 +259,7 @@ export async function acknowledgeWakes(args: {
           ON CONFLICT (app_id, day) DO UPDATE SET wakes = app_wake_days.wakes + 1`);
       }
     }
+    await args.beforeCommit?.(tx, { acknowledged, unchanged });
     return { acknowledged, unchanged };
   }
 }

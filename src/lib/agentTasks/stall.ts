@@ -1069,7 +1069,7 @@ export async function endedAlarmEpisodeInstants(
  * #3934 (cor:agt:050:20, V77) — the instant each of these alarms' OWN episode ended, by event id: the one answer the
  * wake schedule and the event reads share, for every kind of alarm.
  *   - a task alarm: {@link endedAlarmEpisodeInstants};
- *   - a dark-worker or lead-cadence alarm (task-less): the `ended_at` of its own episode row (#2755, #2763);
+ *   - a dark-worker, lead-cadence or relaunch-stuck alarm (task-less): the `ended_at` of its own episode row (#2755, #2763, #5704);
  *   - any other alarm (a post-limit alarm, #2014): no episode condition, so never.
  * An alarm absent from the map has not had its episode end. Acknowledgement is not here: it is the reader's to
  * combine, and the wake pass has already excluded acknowledged alarms. Writers: {@link recordEndedEscalations} and {@link freezeEndedEscalation}.
@@ -1106,6 +1106,12 @@ export async function alarmEpisodeEnds(
     const over = await db.teamDarkEpisode.findMany({ where: { eventId: { in: teamDarkIds }, endedAt: { not: null } }, select: { eventId: true, endedAt: true } });
     for (const e of over) out.set(e.eventId, e.endedAt as Date);
   }
+  // #5704: a relaunch-stuck alarm's episode ends when `relaunch_stuck_episodes` says so (cor:agt:050:20, V77).
+  const relaunchIds = alarms.filter((a) => a.type === 'alarm.relaunch-stuck').map((a) => a.id);
+  if (relaunchIds.length) {
+    const over = await db.relaunchStuckEpisode.findMany({ where: { eventId: { in: relaunchIds }, endedAt: { not: null } }, select: { eventId: true, endedAt: true } });
+    for (const e of over) out.set(e.eventId as string, e.endedAt as Date);
+  }
   // #4233: a stale-sweep alarm's episode ends when the host records its next run (or the App's sweep mode goes OFF).
   const sweepIds = alarms.filter((a) => a.type === 'alarm.stale-sweep').map((a) => a.id);
   if (sweepIds.length) {
@@ -1134,7 +1140,7 @@ export async function recordEndedEscalations(db: Db, now: Date): Promise<number>
       // re-asked every pass for ever.
       where: {
         severity: 'alarm', acknowledgedAt: null, escalationEnd: { is: null }, id: { gt: after },
-        type: { in: [...STALL_ALARM_TYPES, 'alarm.dark-worker', ...LEAD_CADENCE_EVENT_TYPES, 'alarm.stale-sweep'] },
+        type: { in: [...STALL_ALARM_TYPES, 'alarm.dark-worker', ...LEAD_CADENCE_EVENT_TYPES, 'alarm.stale-sweep', 'alarm.relaunch-stuck'] },
         app: { deletedAt: null, uninstalledAt: null },
       },
       select: { id: true, appId: true, taskId: true, type: true, episodeStart: true, createdAt: true },
