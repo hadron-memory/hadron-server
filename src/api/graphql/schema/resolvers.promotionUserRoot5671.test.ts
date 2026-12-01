@@ -107,6 +107,8 @@ describe('#5671 encrypted promotion roots the URN under the promoting user', () 
       }
     };
     const missing = await answer(`hrn:mem:${ORG}:never-existed`);
+    // The baseline itself says "no such memory", so three equal answers cannot be three equal payloads.
+    expect(missing).toEqual({ data: null });
     expect(await answer(`hrn:mem:${OLD_URN}`)).toEqual(missing);
     expect(await answer(`hrn:mem:${urn}`)).toEqual(missing);
     // Control: the owner reads it through the old address.
@@ -219,8 +221,10 @@ describe('#5671 the root is read under the user row lock', () => {
 describe('#5671 an organization rename leaves a user-rooted private memory where it is', () => {
   const NEW_ORG = 'renamed5671.test';
   const rename = () => db.$transaction((tx) => propagateOrgUrnRename(tx, orgId, ORG, NEW_ORG));
-  const row = async (handle: string, memoryClass: 'private' | 'personal', urn: string) => {
-    const user = await db.user.create({ data: { id: generateId(), handle } });
+  /** A memory of a user who holds `holds` in the principal pool (by default their handle); `null` for a legacy user holding nothing. */
+  const row = async (handle: string, memoryClass: 'private' | 'personal', urn: string, holds: string | null = handle.toLowerCase()) => {
+    const principalId = holds === null ? null : (await db.principal.create({ data: { name: holds, kind: 'user', status: 'active' } })).id;
+    const user = await db.user.create({ data: { id: generateId(), handle, principalId } });
     return db.memory.create({ data: { name: urn, urn, organizationId: orgId, class: memoryClass, userId: user.id } });
   };
   const urnOf = async (id: string) => (await db.memory.findUniqueOrThrow({ where: { id } })).urn;
@@ -252,6 +256,30 @@ describe('#5671 an organization rename leaves a user-rooted private memory where
     const memory = await row(ORG, 'private', `${ORG}:fallback`);
     await rename();
     expect(await urnOf(memory.id)).toBe(`${NEW_ORG}:fallback`);
+  }, 60_000);
+
+  it.each([
+    ['nobody holds it', null],
+    ['the user holds another name', 'elsewhere5671'],
+  ])('a stale root that matches the user\'s handle where %s is healed, with its alias', async (_name, holds) => {
+    const memory = await row('stale5671.test', 'private', 'stale5671.test:diary', holds);
+    await rename();
+    expect(await urnOf(memory.id)).toBe(`${NEW_ORG}:diary`);
+    expect(await db.urnAlias.findMany({ where: { entityId: memory.id }, select: { urn: true, replacedByUrn: true } }))
+      .toEqual([{ urn: 'stale5671.test:diary', replacedByUrn: `${NEW_ORG}:diary` }]);
+  }, 60_000);
+
+  it('a stale root that matches a held name that is no longer the user\'s handle is healed', async () => {
+    const memory = await row('newname5671', 'private', 'oldname5671:diary', 'oldname5671');
+    await rename();
+    expect(await urnOf(memory.id)).toBe(`${NEW_ORG}:diary`);
+  }, 60_000);
+
+  it('a root another principal holds, matching the user\'s handle, is healed', async () => {
+    await db.principal.create({ data: { name: 'taken5671.test', kind: 'org', status: 'active' } });
+    const memory = await row('taken5671.test', 'private', 'taken5671.test:diary', null);
+    await rename();
+    expect(await urnOf(memory.id)).toBe(`${NEW_ORG}:diary`);
   }, 60_000);
 
   it('control: only the private class is skipped', async () => {
