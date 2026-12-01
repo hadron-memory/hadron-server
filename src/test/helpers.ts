@@ -218,7 +218,7 @@ export async function cleanDb(db: PrismaClient): Promise<void> {
   // fires no row triggers. #1706: agent_team_alarm_schedule references the events, so it is
   // truncated with them. #1708: so is worker_delivery_task_events, for the same reason.
   // #2022: a task's stop holds go with it.
-  await db.$executeRawUnsafe('TRUNCATE alarm_escalation_ends, dark_worker_episodes, lead_cadence_episodes, lead_cadence_clocks, post_limit_episodes, host_sweep_episodes, saturation_episodes, team_dark_episodes, host_sweep_runs, start_failing_episodes, worker_delivery_task_events, agent_team_alarm_schedule, agent_team_events, automation_adoption_events, app_memory_write_grant_events, app_memory_write_grants, app_automation_read_grant_events, app_automation_read_grants, secret_read_clients, grant_events, grant_signatures, grant_selection_signatures, grant_signing_selections, grant_signing_requests, grants, agent_task_stop_holds, agent_match_outcomes, agent_task_counters, agent_task_blockers, agent_tasks');
+  await db.$executeRawUnsafe('TRUNCATE alarm_escalation_ends, dark_worker_episodes, lead_cadence_episodes, lead_cadence_clocks, post_limit_episodes, host_sweep_episodes, saturation_episodes, team_dark_episodes, host_sweep_runs, start_failing_episodes, worker_delivery_task_events, agent_team_alarm_schedule, agent_team_events, automation_adoption_events, secret_read_clients, grant_events, grant_signatures, grant_selection_signatures, grant_signing_selections, grant_signing_requests, grants, agent_task_stop_holds, agent_match_outcomes, agent_task_counters, agent_task_blockers, agent_tasks');
   // #974 Workers before agents: workers_agent_id_fkey is RESTRICT.
   await db.worker.deleteMany();
   await db.node.deleteMany();
@@ -301,8 +301,9 @@ export async function cleanDb(db: PrismaClient): Promise<void> {
   await db.usageEvent.deleteMany();
   // #5021: price rows are kept by trigger (a row DELETE is refused); TRUNCATE fires no row trigger. Postgres
   // refuses to truncate a table another table references unless both are truncated, so usage_events joins it
-  // (already empty: the deleteMany above ran its rollup triggers). usage_events is listed first, the order a
-  // late usage insert takes them, so the two cannot deadlock.
+  // (already empty: the deleteMany above ran its rollup triggers). The order is usage_cost_corrections (already
+  // emptied above), then usage_events before ai_model_prices, the order a late usage insert takes those two, so
+  // they cannot deadlock (#5679 item 2).
   await db.$executeRawUnsafe('TRUNCATE usage_cost_corrections, usage_events, ai_model_prices');
   // The price cache describes rows that no longer exist: a cached row's id would make the next unit's insert
   // fail its price-row key (#5021), so the cache is reset with the table.

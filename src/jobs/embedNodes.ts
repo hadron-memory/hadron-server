@@ -292,7 +292,9 @@ export async function embedNode(
               chunkIndex: ch.chunkIndex,
               charStart: ch.charStart,
               charEnd: ch.charEnd,
-              chunkText: ch.text,
+              // #5094 (option (a) of #4904): an encrypted memory stores the vector and the locators and no passage text
+              // (hrn:node:hadronmemory.com:specs:cor:sec:040:03). The text still goes to the embedding provider above.
+              chunkText: memory.isEncrypted ? null : ch.text,
               embedding: vectors[i],
             })),
             capturedWorkToken,

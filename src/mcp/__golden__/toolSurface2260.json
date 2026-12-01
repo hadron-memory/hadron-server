@@ -109,18 +109,6 @@
    "9ea3f3b840cbc88d16235c9c800062cc71a422ddf26db0e4f0922245d72dfbcc"
   ],
   [
-   "hadron_set_automation_read_grant",
-   "23c900b96b8590dadcf500395dffaaf9315d807e054963385d5eddd0cfdd0826"
-  ],
-  [
-   "hadron_revoke_automation_read_grant",
-   "378ab0401bb76c5dbb58321a01e706cea64699f2a2d6af0980cfec5c726e059a"
-  ],
-  [
-   "hadron_list_automation_read_grants",
-   "2862faf21b1e916be9cb8a7a38075bda08a8af09c6bbef6effc59329330a66ea"
-  ],
-  [
    "hadron_set_automation_team_snapshot_grant",
    "ae22bb7386d95e3f7534c8a957f9f86419bbdfe9483468766388b09e3e238678"
   ],
@@ -234,7 +222,7 @@
   ],
   [
    "hadron_find_nodes",
-   "40e6b9803a0a379afafaf84981f68f6bd46f849a36bfe23a359c4b0f3fee0d53"
+   "824d22379597e8a386d919ace0452f77def0ebfc2aaa4bf489af44045204b307"
   ],
   [
    "hadron_get_node",
@@ -310,7 +298,7 @@
   ],
   [
    "hadron_find_objects",
-   "93ab1892209c3e2843095021077bf443fe2030639517bd124aa6793db2c23afa"
+   "05ee5f8c4e3cd88213526150c457347bc1d2df66a0c77457364768959505cfc1"
   ],
   [
    "hadron_replace_text",
@@ -479,18 +467,6 @@
    "9ea3f3b840cbc88d16235c9c800062cc71a422ddf26db0e4f0922245d72dfbcc"
   ],
   [
-   "hadron_set_automation_read_grant",
-   "23c900b96b8590dadcf500395dffaaf9315d807e054963385d5eddd0cfdd0826"
-  ],
-  [
-   "hadron_revoke_automation_read_grant",
-   "378ab0401bb76c5dbb58321a01e706cea64699f2a2d6af0980cfec5c726e059a"
-  ],
-  [
-   "hadron_list_automation_read_grants",
-   "2862faf21b1e916be9cb8a7a38075bda08a8af09c6bbef6effc59329330a66ea"
-  ],
-  [
    "hadron_set_automation_team_snapshot_grant",
    "ae22bb7386d95e3f7534c8a957f9f86419bbdfe9483468766388b09e3e238678"
   ],
@@ -604,7 +580,7 @@
   ],
   [
    "hadron_find_nodes",
-   "40e6b9803a0a379afafaf84981f68f6bd46f849a36bfe23a359c4b0f3fee0d53"
+   "824d22379597e8a386d919ace0452f77def0ebfc2aaa4bf489af44045204b307"
   ],
   [
    "hadron_get_node",
@@ -680,7 +656,7 @@
   ],
   [
    "hadron_find_objects",
-   "93ab1892209c3e2843095021077bf443fe2030639517bd124aa6793db2c23afa"
+   "05ee5f8c4e3cd88213526150c457347bc1d2df66a0c77457364768959505cfc1"
   ],
   [
    "hadron_replace_text",
@@ -849,18 +825,6 @@
    "9ea3f3b840cbc88d16235c9c800062cc71a422ddf26db0e4f0922245d72dfbcc"
   ],
   [
-   "hadron_set_automation_read_grant",
-   "23c900b96b8590dadcf500395dffaaf9315d807e054963385d5eddd0cfdd0826"
-  ],
-  [
-   "hadron_revoke_automation_read_grant",
-   "378ab0401bb76c5dbb58321a01e706cea64699f2a2d6af0980cfec5c726e059a"
-  ],
-  [
-   "hadron_list_automation_read_grants",
-   "2862faf21b1e916be9cb8a7a38075bda08a8af09c6bbef6effc59329330a66ea"
-  ],
-  [
    "hadron_set_automation_team_snapshot_grant",
    "ae22bb7386d95e3f7534c8a957f9f86419bbdfe9483468766388b09e3e238678"
   ],
@@ -974,7 +938,7 @@
   ],
   [
    "hadron_find_nodes",
-   "40e6b9803a0a379afafaf84981f68f6bd46f849a36bfe23a359c4b0f3fee0d53"
+   "824d22379597e8a386d919ace0452f77def0ebfc2aaa4bf489af44045204b307"
   ],
   [
    "hadron_get_node",
@@ -1050,7 +1014,7 @@
   ],
   [
    "hadron_find_objects",
-   "93ab1892209c3e2843095021077bf443fe2030639517bd124aa6793db2c23afa"
+   "05ee5f8c4e3cd88213526150c457347bc1d2df66a0c77457364768959505cfc1"
   ],
   [
    "hadron_replace_text",
@@ -1219,18 +1183,6 @@
    "9ea3f3b840cbc88d16235c9c800062cc71a422ddf26db0e4f0922245d72dfbcc"
   ],
   [
-   "hadron_set_automation_read_grant",
-   "23c900b96b8590dadcf500395dffaaf9315d807e054963385d5eddd0cfdd0826"
-  ],
-  [
-   "hadron_revoke_automation_read_grant",
-   "378ab0401bb76c5dbb58321a01e706cea64699f2a2d6af0980cfec5c726e059a"
-  ],
-  [
-   "hadron_list_automation_read_grants",
-   "2862faf21b1e916be9cb8a7a38075bda08a8af09c6bbef6effc59329330a66ea"
-  ],
-  [
    "hadron_set_automation_team_snapshot_grant",
    "ae22bb7386d95e3f7534c8a957f9f86419bbdfe9483468766388b09e3e238678"
   ],
@@ -1344,7 +1296,7 @@
   ],
   [
    "hadron_find_nodes",
-   "40e6b9803a0a379afafaf84981f68f6bd46f849a36bfe23a359c4b0f3fee0d53"
+   "824d22379597e8a386d919ace0452f77def0ebfc2aaa4bf489af44045204b307"
   ],
   [
    "hadron_get_node",
@@ -1420,7 +1372,7 @@
   ],
   [
    "hadron_find_objects",
-   "93ab1892209c3e2843095021077bf443fe2030639517bd124aa6793db2c23afa"
+   "05ee5f8c4e3cd88213526150c457347bc1d2df66a0c77457364768959505cfc1"
   ],
   [
    "hadron_replace_text",
