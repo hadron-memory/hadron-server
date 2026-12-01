@@ -336,10 +336,7 @@ in #4819's PR body). The queue builds `main` plus the entry, and plus the entrie
 and runs the required checks on that merged tree through the `merge_group` event, so two PRs that are green alone and
 break together fail in the queue and not on `main`.
 
-- **Required checks:** `tsc`, `no-agent-specific-code`, `no-station-refs` and `urn-rename-aliased`. **`test` (Unit Tests) is
-  temporarily NOT required** (removed 2026-11-30 at Holger's instruction; read the live ruleset for the current list), so
-  while it is out the queue does not wait for the suite and a red run does not block a merge. It is meant to be required,
-  and the contract test below still treats it as required. Only required checks gate a queue
+- **Required checks:** `test`, `tsc`, `no-agent-specific-code`, `no-station-refs` and `urn-rename-aliased` (read the live ruleset for the current list). Only required checks gate a queue
   entry. The other workflows that list `merge_group` report a result on the merged tree but do **not** block the merge, so a red
   one is a finding to act on, not a stop. `tsc` has no `paths:` filter on any trigger on purpose: a required check that a path
   filter keeps from running never reports, so it would block every PR (and every queue entry) that touches no `.ts` file.
@@ -360,7 +357,7 @@ break together fail in the queue and not on `main`.
   approval still holds when only comments or tests changed), and then you enqueue the PR again. Do not re-run a red required
   check hoping it turns green: a shard that fails for a reason unrelated to your change is a known-flaky finding to record on
   its issue, and one re-run of just that shard, with the evidence posted, is the most you do.
-- **Unit Tests runs (#5765):** on a pull request that is ready for review and on every queue entry. A draft pull request
+- **Unit Tests runs (#5765):** on a pull request that is ready for review (related tests, or the full suite for harness changes) and the full suite on every queue entry. A draft pull request
   skips them (a skipped `test` is not a pass: nothing ran), and marking it ready starts a run. A push to `main` starts
   none: the queue entry's run is on the same commit, so look for `main`'s result under the `merge_group` event.
 

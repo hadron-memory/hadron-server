@@ -217,7 +217,7 @@ describe('Unit Tests PR and queue split (#5787)', () => {
     const jobs = load('test.yml').jobs as Record<string, any>;
     expect(jobs['test-shard'].if).toBe("github.event_name != 'pull_request' || (github.event.pull_request.draft != true && needs.scope.outputs.mode == 'full')");
     expect(jobs['test-related'].if).toBe("github.event_name == 'pull_request' && github.event.pull_request.draft != true && needs.scope.outputs.mode == 'related'");
-    expect(jobs['test-shard'].strategy.matrix.shard).toContain("'[1, 2, 3, 4]'");
+    expect(jobs['test-shard'].strategy.matrix.shard).toBe("${{ fromJSON(github.event.repository.private && '[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]' || '[1, 2, 3, 4]') }}");
     expect(jobs['test-shard'].strategy.matrix.include).toEqual([{shard: 1, pg: 16}]);
     expect(jobs.test.needs).toEqual(['scope', 'test-shard', 'test-related', 'node-regressions']);
     expect(JSON.stringify(jobs.scope.steps)).toContain('github.event_name');

@@ -15,6 +15,7 @@ describe('unit test scope (#5787)', () => {
   });
   it('runs full when a non-test source is deleted', () => {
     expect(classify('pull_request', [{ status: 'D', path: 'src/lib/a.ts' }], [])).toBe('full');
+    expect(classify('pull_request', [{ status: 'D', path: 'docs/removed.md' }], [])).toBe('full');
   });
   it('allows harness test files through related selection', () => {
     expect(classify('pull_request', [{ status: 'M', path: 'src/test/a.test.ts' }], ['src/test/a.test.ts'])).toBe('related');
@@ -25,6 +26,34 @@ describe('unit test scope (#5787)', () => {
   it('sizes shards by the selection relative to the whole suite', () => {
     expect(shardList(1, 2000, 4)).toEqual([1]);
     expect(shardList(2000, 2000, 4)).toEqual([1, 2, 3, 4]);
+    expect(shardList(2, 2, 4)).toEqual([1, 2]);
     expect(shardList(1001, 2000, 4)).toEqual([1, 2, 3]);
   });
+});
+
+it('runs the selector over a real PR diff and includes non-import readers and scanners', async () => {
+  const { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, chmodSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join, resolve } = await import('node:path');
+  const { execFileSync } = await import('node:child_process');
+  const dir = mkdtempSync(join(tmpdir(), 'scope-5787-'));
+  const script = resolve('scripts/ci/unit-test-scope.mjs');
+  const git = (...args: string[]) => execFileSync('git', args, { cwd: dir, stdio: 'ignore' });
+  try {
+    mkdirSync(join(dir, 'bin'));
+    mkdirSync(join(dir, 'src'));
+    writeFileSync(join(dir, 'src', 'reader.test.ts'), "readFileSync('example.md')");
+    writeFileSync(join(dir, 'src', 'scan.test.ts'), "readdirSync('src')");
+    writeFileSync(join(dir, 'example.md'), 'before');
+    git('init', '-q'); git('config', 'user.email', 'test@example.invalid'); git('config', 'user.name', 'test');
+    git('add', '.'); git('commit', '-qm', 'base');
+    writeFileSync(join(dir, 'example.md'), 'after'); git('add', '.'); git('commit', '-qm', 'change');
+    const fake = join(dir, 'bin', 'pnpm');
+    writeFileSync(fake, `#!/bin/sh\ncase "$*" in *--changed*) printf '[]';; *) printf '[{"file":"%s/src/reader.test.ts"},{"file":"%s/src/scan.test.ts"}]' "$PWD" "$PWD";; esac\n`);
+    chmodSync(fake, 0o755);
+    const output = join(dir, 'outputs'); writeFileSync(output, '');
+    execFileSync(process.execPath, [script, 'pull_request'], { cwd: dir, env: { ...process.env, PATH: `${join(dir, 'bin')}:${process.env.PATH}`, GITHUB_OUTPUT: output, SHARD_TOTAL: '4' } });
+    expect(readFileSync(output, 'utf8')).toContain('mode=related\n');
+    expect(readFileSync(join(dir, 'selected-tests.txt'), 'utf8').split('\0').filter(Boolean)).toEqual(['src/reader.test.ts', 'src/scan.test.ts']);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });

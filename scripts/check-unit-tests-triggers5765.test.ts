@@ -41,7 +41,7 @@ describe('Unit Tests triggers (#5765)', () => {
     expect(wf.on.merge_group).toBeNull();
   });
 
-  it('has exactly the three jobs these pins cover', () => {
+  it('has exactly the five jobs these pins cover', () => {
     expect(Object.keys(wf.jobs).sort()).toEqual(Object.keys(GUARDS).sort());
   });
 
