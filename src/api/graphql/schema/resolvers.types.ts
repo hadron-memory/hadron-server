@@ -15,8 +15,7 @@ import { lintSpec } from '../../../lib/specLint.js';
 import { sharedOrganizations } from './sharedOrganizations.js';
 import { projectGovernedKind } from '../../../lib/edgeGovernedKind.js';
 import { revisionApprovalOf } from '../../../lib/nodeApproval.js';
-import { requireAppKeyManager } from './appKeyManagement.js';
-import { callerIsWorkerSession } from './resolvers.instruction.js';
+import { isAppKeyInventoryReader } from './appKeyManagement.js';
 import { servedPromptOwnerFields, servedPromptTypeResolvers } from './resolvers.servedPrompt.js';
 import { isRunPrincipal } from '../../../lib/auth/runPrincipal.js';
 import { creatableAppUserMemoryClasses } from './appUserMemoryEligibility.js';
@@ -41,7 +40,7 @@ import {
   emitNodeUrnV2,
   emitEdgeUrnV2,
   emitAssetUrnV2,
-  emitActionUrnV2,
+  emitEventCodeUrnV2,
   registerEntryCode,
   emitInstalledAgentUrnV2,
   bestEffortFlatNodeUrn,
@@ -230,20 +229,21 @@ export async function resolveNodeUrnField(
 }
 
 /**
- * #2610 — `Node.actionUrn`: the register entry's action address
- * (`hrn:action:<root>:<agent-slug>:<code>`), computed on read. Non-null only
+ * #2610 / #3669 — `Node.eventCodeUrn` (and its deprecated alias `Node.actionUrn`,
+ * the same value): the register entry's event code address
+ * (`hrn:eventcode:<root>:<agent-slug>:<code>`), computed on read. Non-null only
  * for a `register:<code>` node in a LIVE Agent's system memory — the memory the
- * action URN keys on is the holding Agent's own (`Node.memoryId` here), so a
+ * event code URN keys on is the holding Agent's own (`Node.memoryId` here), so a
  * `register:` loc anywhere else names no entry. Null, never a throw, on an
  * unemittable stored code atom (charset/length): one bad row must not fail the
- * query, and a wrong action URN is worse than none.
+ * query, and a wrong event code URN is worse than none.
  *
  * #2972 — entry-hood is `registerEntryCode`'s call: a NESTED `register:a:b`
  * loc is a writable namespace loc, not an entry, and nulls QUIETLY (no repair
  * warn); the null-and-log below is reachable only for a single-atom code the
  * emitter refuses — a real entry that needs repair.
  */
-export async function resolveNodeActionUrnField(
+export async function resolveNodeEventCodeUrnField(
   n: { loc: string; memoryId: string },
   ctx: Context,
 ): Promise<string | null> {
@@ -254,14 +254,14 @@ export async function resolveNodeActionUrnField(
     select: { urn: true },
   });
   // No live Agent keys this memory (a plain memory, or a deleted Agent whose
-  // URN can no longer resolve): no action address exists for this node.
+  // URN can no longer resolve): no event code address exists for this node.
   if (!agent) return null;
   try {
-    return emitActionUrnV2(agent.urn, code);
+    return emitEventCodeUrnV2(agent.urn, code);
   } catch (err) {
     console.warn(
-      `[Node.actionUrn] register code ${JSON.stringify(code)} in memory ${n.memoryId} is not ` +
-        'emittable as an action URN; serving null. The STORED loc needs repair — this is not a ' +
+      `[Node.eventCodeUrn] register code ${JSON.stringify(code)} in memory ${n.memoryId} is not ` +
+        'emittable as an event code URN; serving null. The STORED loc needs repair — this is not a ' +
         'malformed caller request:',
       err,
     );
@@ -574,7 +574,7 @@ function loadEntryNode(ctx: Context, entryNodeUrn: string): Promise<{ memoryId: 
 function identityOnlyEdgeEndpoint(info?: GraphQLResolveInfo): boolean {
   if (!info) return false;
   const seen = new Set<string>();
-  const identity = new Set(['id', 'loc', 'name', 'urn', 'actionUrn', '__typename']);
+  const identity = new Set(['id', 'loc', 'name', 'urn', 'eventCodeUrn', 'actionUrn', '__typename']);
   function walk(set: SelectionSetNode): boolean {
     return set.selections.every(selection => {
       if (selection.kind === 'Field') return identity.has(selection.name.value);
@@ -1538,11 +1538,15 @@ export const typeResolvers = {
       _: unknown,
       ctx: Context,
     ) => portalUrlForUrn(await resolveNodeUrnField({ loc: n.loc, memoryId: n.memoryId, memory: n.memory, nodeId: n.id }, ctx)),
-    // #2610 — the action-register address for a register:<code> entry in an
-    // Agent system memory; null for every other node. A second address beside
+    // #2610 — the event code register address for a register:<code> entry in
+    // an Agent system memory; null for every other node. A second address beside
     // `urn` (which keeps resolving), computed from the holding Agent's own urn.
+    eventCodeUrn: (n: { loc: string; memoryId: string }, _: unknown, ctx: Context) =>
+      resolveNodeEventCodeUrnField(n, ctx),
+    // #3669 gate decision 2: the deprecated alias an installed CLI or portal still
+    // selects — the SAME value (the hrn:eventcode spelling), never the retired one.
     actionUrn: (n: { loc: string; memoryId: string }, _: unknown, ctx: Context) =>
-      resolveNodeActionUrnField(n, ctx),
+      resolveNodeEventCodeUrnField(n, ctx),
     // #1885 — stamped by the effective-system-memory reads (markInherited);
     // absent everywhere else, which reads as not inherited.
     inheritedFrom: (n: { inheritedFrom?: InheritedFrom }) =>
@@ -2336,8 +2340,8 @@ export const typeResolvers = {
       if (!app) throw authorizationDenied();
       // #3311: a nested field carries no instruction, so a worker session reaching it is headless and refused (S3b
       // admits an instructed worker through appKeys / appKeysPage only). Both the transport actor and a session row.
-      if (await callerIsWorkerSession(ctx)) throw authorizationDenied();
-      await requireAppKeyManager(ctx, app);
+      // #4528: the same predicate gates resolveUrn's appkey arm.
+      if (!(await isAppKeyInventoryReader(ctx, app))) throw authorizationDenied();
       if (a.keys) return a.keys;
       return ctx.db.appKey.findMany({
         where: { appId: a.id, revokedAt: null },

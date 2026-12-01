@@ -25,6 +25,7 @@ const GUARDED: Record<string, (parent: any, args?: any) => unknown> = {
   inheritedFrom: () => null,
   asComment: () => null,
   asset: () => null,
+  eventCodeUrn: () => null,
   actionUrn: () => null,
   moveLinkWarnings: () => null,
   moveEdgeUrnChanges: () => null,
