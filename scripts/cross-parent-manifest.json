@@ -600,8 +600,8 @@
     "App.keys": {
       "target": "AppKey",
       "class": "self-gated",
-      "resolver": "src/api/graphql/schema/resolvers.types.ts::requireAppKeyManager",
-      "gate": "requireAppKeyManager"
+      "resolver": "src/api/graphql/schema/resolvers.types.ts::isAppKeyInventoryReader",
+      "gate": "isAppKeyInventoryReader"
     },
     "App.members": {
       "target": "AppMember",

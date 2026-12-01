@@ -4,7 +4,7 @@ import { runTeamSnapshotMutations, runTeamSnapshotQueries } from './resolvers.ru
 import { rateLimitQueries, rateLimitMutations } from './resolvers.rateLimit.js';
 import { registerRolePickQueries } from './resolvers.registerRolePick.js';
 import { registerRoleCandidateQueries } from './resolvers.registerRoleCandidates.js';
-import { actionRegisterIndexQueries } from './resolvers.actionRegisterIndex.js';
+import { actionRegisterIndexFieldResolvers, actionRegisterIndexQueries } from './resolvers.actionRegisterIndex.js';
 import { automationPinQueries, automationPinMutations } from './resolvers.automationPin.js';
 // GraphQL resolver map — thin assembler.
 //
@@ -195,6 +195,8 @@ export const resolvers = {
   GrantSigningRequest: grantSigningFieldResolvers.GrantSigningRequest,
   GrantSigningSelection: grantSigningFieldResolvers.GrantSigningSelection,
   Grant: grantFieldResolvers.Grant,
+  // #3669: the register index entry's deprecated actionUrn alias.
+  ActionRegisterIndexEntry: actionRegisterIndexFieldResolvers.ActionRegisterIndexEntry,
   GrantActionParameter: grantActionParameterResolvers,
   GrantSignature: grantFieldResolvers.GrantSignature,
   Comment: commentFieldResolvers.Comment,
