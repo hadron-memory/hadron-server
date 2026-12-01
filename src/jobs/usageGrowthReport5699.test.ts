@@ -140,14 +140,15 @@ describe('item 7: caller-written type labels cannot forge the report line', () =
   it('at most 20 labels are listed, the most frequent first chosen; the rest fold into other with exact totals', async () => {
     const log = vi.spyOn(console, 'log').mockImplementation(() => {});
     const at = new Date(NOW.getTime() - H);
-    // 22 allowed labels: t00..t19 get 2 rows each, t20 and t21 get 1 row each.
-    for (let i = 0; i < 22; i++) await seed(`t${String(i).padStart(2, '0')}`, at, i < 20 ? 2 : 1);
+    // 22 allowed labels: t00 and t01 get 1 row each, t02..t21 get 2 rows each. By name t00 and t01 sort first, so
+    // listing by name instead of by frequency would keep them and drop t20 and t21.
+    for (let i = 0; i < 22; i++) await seed(`t${String(i).padStart(2, '0')}`, at, i < 2 ? 1 : 2);
     await runUsageGrowthReport(db, newUsageGrowthState(), NOW);
     const line = lastLine(log);
     const listed = /types_24h=(\S+)/.exec(line)?.[1].split(',') ?? [];
     expect(listed).toHaveLength(21);
     expect(listed.at(-1)).toBe('other:2');
-    expect(listed.slice(0, 20)).toEqual(Array.from({ length: 20 }, (_, i) => `t${String(i).padStart(2, '0')}:2`));
+    expect(listed.slice(0, 20)).toEqual(Array.from({ length: 20 }, (_, i) => `t${String(i + 2).padStart(2, '0')}:2`));
     expect(line).toMatch(/ rows_24h=42 /);
   });
 
