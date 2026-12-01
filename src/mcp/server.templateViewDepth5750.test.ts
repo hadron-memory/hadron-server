@@ -201,7 +201,9 @@ describe.each(depthDoors)('#5750 F3 %s: args nested past 32 levels', (_name, doo
   it('a root array is no arguments at all (as templateArgs reads it), however deep, so it is not refused', async () => {
     await task('tasks:rootarr', 'A=[{{a}}]');
     const answer = await door('tasks:rootarr', [nested(40).a] as unknown as Args);
-    expect('code' in answer ? `${answer.code}: ${answer.message}` : 'answered').not.toContain(DEPTH_MESSAGE);
+    // A render door answers the text with the argument absent; an appRef door mints a run and answers something else, never the refusal.
+    if ('text' in answer && answer.text.startsWith('# Node: T')) expect(rendered(answer)).toBe('A=[]');
+    else expect('code' in answer ? answer.message : '').not.toContain(DEPTH_MESSAGE);
   });
 
   it('32 levels are not refused', async () => {
