@@ -426,7 +426,10 @@ async function viaAppManagers(cfg: Config, run: AsyncRunner, lineReason: string)
     seen.add(id);
     managers.push({ id, name: typeof m.name === 'string' && m.name !== '' ? m.name : handle, handle });
   };
-  const byUserId = (x: any, y: any): number => String(x?.user?.id ?? '').localeCompare(String(y?.user?.id ?? ''));
+  const byUserId = (x: any, y: any): number => {
+    const a = String(x?.user?.id ?? ''), b = String(y?.user?.id ?? '');
+    return a < b ? -1 : a > b ? 1 : 0;
+  };
   if (Array.isArray(app?.members)) {
     for (const m of [...app.members].sort(byUserId)) {
       if (m?.role === 'owner') push(m.user); // the free-form lowercase role, the same spelling appManagerUserIds matches
