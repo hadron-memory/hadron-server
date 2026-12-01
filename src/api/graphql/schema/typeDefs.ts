@@ -5035,13 +5035,17 @@ export const typeDefs = `#graphql
     """
     023-app-shape US3: cross-user grants on this memory. Non-empty
     only when class = personal (FR-018). Includes grantee + role for
-    each row. Visible only to the principal (memory.userId) and to
-    ADMIN/OWNER of the memory's owning org.
+    each row. Visible only to the memory's strict owner (memory.userId),
+    acting as themselves: no org-admin read, no platform-admin read,
+    no read under impersonation. Every other caller gets an empty list;
+    an empty list does not mean the memory is unshared. A grantee reads
+    their own row through myShare.
+    Strict ownership: hrn:node:hadronmemory.com:specs:cor:acl:010:02.
     """
     shares: [MemoryShare!]!
     """
     The caller's OWN share of this memory (they are the grantee), or
-    null. Grantee-readable — unlike shares (principal / org-admin only),
+    null. Grantee-readable — unlike shares (strict owner only),
     this returns at most the single MemoryShare row keyed
     (memoryId, callerId), so it never leaks co-grantees. null for a
     non-grantee or an App-key caller. Lets the portal render
