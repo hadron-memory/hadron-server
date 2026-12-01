@@ -3728,10 +3728,12 @@ describe('#5579 — the needs-person escalation post', () => {
     expect(realpathSync(readFileSync(join(dir, 'post-cwd.txt'), 'utf8').trim())).toBe(realpathSync(postingDir));
   });
 
-  it('#5626 missing posting directory fails at spawn without blocking delivery', async () => {
-    const { c, run } = twoRetained();
-    await pass({ ...c, tickerEscalation: { postingDir: join(dir, 'missing') } }, run, { now: () => T0 }, (l) => lines.push(l));
-    expect(log()).toContain('needs-person escalation not posted (post failed: exit 1)');
+  it('#5771 a missing posting directory fails both tail posts at spawn: the second is still attempted', async () => {
+    const { c, run: base } = twoRetained();
+    // A known existing executable: the spawn can only fail on the missing working directory.
+    const run: Runner = (argv) => base(argv[0] === process.execPath ? ['hadron', ...argv.slice(1)] : argv);
+    await pass({ ...c, hadronCli: process.execPath, tickerEscalation: { postingDir: join(dir, 'missing') } }, run, { now: () => T0 }, (l) => lines.push(l));
+    expect(lines.filter((l) => l.endsWith('needs-person escalation not posted (post failed: exit 1)')), log()).toHaveLength(2);
     expect(f.sent).toHaveLength(2);
     expect(archived()).toHaveLength(2);
   });

@@ -49,7 +49,7 @@ const BOTH = { mcp: true, graphql: true };
 
 /**
  * alice's knowledge memory: she manages it, and nobody else reads it. It lives in an organization alice alone belongs to (as
- * OWNER), not her user tenant: a user-owned memory is no grant target since #5345 (`memoryReadTargetRefusal`, `user-owned`).
+ * OWNER), not her user tenant (a user-owned memory is a target since #5418; it has its own pins in resolvers.userOwnedReadGrant5418.test.ts).
  */
 async function alicesMemory() {
   const own = await db.organization.create({ data: { id: generateId(), name: `alice-${generateId().slice(-8)}`, urn: `alice-${generateId().slice(-8)}` } });
@@ -276,17 +276,18 @@ describe('memory.read: the App reads through its grant', () => {
     }
   });
 
-  it('never reaches a user-owned knowledge memory (#5345), so no surface serves what memory(ref:) refuses', async () => {
-    // alice's own (user-tenant) knowledge memory: she owns and reads it, and an ACTIVE grant she gave names it.
+  it('reaches a user-owned knowledge memory (#5418, was refused by #5345), and memory(ref:) answers it alike', async () => {
+    // alice's own (user-tenant) knowledge memory: she owns and reads it, and an ACTIVE grant she gave names it. The record gate's
+    // grant arm (#5418) opens it, so every surface agrees; the full both-surface pins are resolvers.userOwnedReadGrant5418.test.ts.
     const mine = await db.memory.create({
       data: { id: generateId(), name: 'u', urn: `alice-${generateId().slice(-8)}:uk`, class: 'knowledge', visibility: null, ownerUserId: alice } as never,
     });
     await activeGrant(app.id, 'memory.read', { memory: mine.id });
     await grantScope(keyId);
     for (const auth of [runAuth(app.id), keyAuth(app.id, keyId)]) {
-      expect(await reachFor(auth, mine.id)).toEqual(NONE);
+      expect(await reachFor(auth, mine.id)).toEqual(BOTH);
       const record = await (resolvers.Query as any).memory(null, { ref: mine.id }, { db, ...auth }).then((m: unknown) => m != null, () => false);
-      expect(record).toBe(false);
+      expect(record).toBe(true);
     }
   });
 });
