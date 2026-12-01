@@ -49,27 +49,27 @@ beforeEach(async () => {
 
 describe('App.chatbotAiConfigId and setAppChatbotAiConfig', () => {
   it('whoever manages the App sets and clears it; the field reads back to members', async () => {
-    const set = await M.setAppChatbotAiConfig(null, { appRef: app.id, configId: glm.id }, ctx(admin));
+    const set = await M.setAppChatbotAiConfig(null, { appRef: app.id, configRef: glm.id }, ctx(admin));
     expect(set.chatbotAiConfigId).toBe(glm.id);
     expect((await db.app.findUniqueOrThrow({ where: { id: app.id } })).chatbotAiConfigId).toBe(glm.id);
     const A = (resolvers as any).App;
     expect(await A.chatbotAiConfigId({ id: app.id }, {}, ctx(member))).toBe(glm.id);
     expect(await A.chatbotAiConfigId({ id: app.id }, {}, ctx(outsider))).toBeNull();
-    await M.setAppChatbotAiConfig(null, { appRef: app.id, configId: null }, ctx(admin));
+    await M.setAppChatbotAiConfig(null, { appRef: app.id, configRef: null }, ctx(admin));
     expect((await db.app.findUniqueOrThrow({ where: { id: app.id } })).chatbotAiConfigId).toBeNull();
   });
 
   it('a member who does not manage the App is refused; a stranger gets the missing-App answer', async () => {
-    expect(await code(M.setAppChatbotAiConfig(null, { appRef: app.id, configId: glm.id }, ctx(member)))).toBe('FORBIDDEN');
-    expect(await code(M.setAppChatbotAiConfig(null, { appRef: app.id, configId: glm.id }, ctx(outsider))))
-      .toBe(await code(M.setAppChatbotAiConfig(null, { appRef: generateId(), configId: glm.id }, ctx(outsider))));
+    expect(await code(M.setAppChatbotAiConfig(null, { appRef: app.id, configRef: glm.id }, ctx(member)))).toBe('FORBIDDEN');
+    expect(await code(M.setAppChatbotAiConfig(null, { appRef: app.id, configRef: glm.id }, ctx(outsider))))
+      .toBe(await code(M.setAppChatbotAiConfig(null, { appRef: generateId(), configRef: glm.id }, ctx(outsider))));
     expect((await db.app.findUniqueOrThrow({ where: { id: app.id } })).chatbotAiConfigId).toBeNull();
   });
 
   it('a platform admin sets it even on a user-owned App', async () => {
     const mine = await db.app.create({ data: { ownerUserId: member.id, name: 'Mine', urn: `member-${generateId()}:mine` } });
     const own = await db.aiServiceConfig.create({ data: { appId: mine.id, name: 'default', provider: 'glm', model: 'glm-5' } });
-    const set = await M.setAppChatbotAiConfig(null, { appRef: mine.id, configId: own.id }, ctx(platform, ['ADMIN']));
+    const set = await M.setAppChatbotAiConfig(null, { appRef: mine.id, configRef: own.id }, ctx(platform, ['ADMIN']));
     expect(set.chatbotAiConfigId).toBe(own.id);
   });
 
@@ -77,29 +77,29 @@ describe('App.chatbotAiConfigId and setAppChatbotAiConfig', () => {
     const gone = await db.aiServiceConfig.create({ data: { appId: app.id, name: 'gone', provider: 'glm', model: 'g' } });
     await db.aiServiceConfig.delete({ where: { id: gone.id } });
     const answers = await Promise.all([foreign.id, gone.id, generateId()].map(async id =>
-      M.setAppChatbotAiConfig(null, { appRef: app.id, configId: id }, ctx(admin)).catch((e: any) => ({ code: e.extensions.code, text: e.message.split(id).join('<id>') }))));
+      M.setAppChatbotAiConfig(null, { appRef: app.id, configRef: id }, ctx(admin)).catch((e: any) => ({ code: e.extensions.code, text: e.message.split(id).join('<id>') }))));
     expect(answers.map(a => a.code)).toEqual(['AiServiceConfigNotFoundError', 'AiServiceConfigNotFoundError', 'AiServiceConfigNotFoundError']);
     expect(new Set(answers.map(a => a.text)).size).toBe(1);
     expect((await db.app.findUniqueOrThrow({ where: { id: app.id } })).chatbotAiConfigId).toBeNull();
   });
 
   it('deleting the config clears the field', async () => {
-    await M.setAppChatbotAiConfig(null, { appRef: app.id, configId: glm.id }, ctx(admin));
+    await M.setAppChatbotAiConfig(null, { appRef: app.id, configRef: glm.id }, ctx(admin));
     await db.aiServiceConfig.delete({ where: { id: glm.id } });
     expect((await db.app.findUniqueOrThrow({ where: { id: app.id } })).chatbotAiConfigId).toBeNull();
   });
 
   it('an App key, an impersonation and a headless call cannot set it', async () => {
-    expect(await code(M.setAppChatbotAiConfig(null, { appRef: app.id, configId: glm.id }, { db, appId: app.id, roles: [] } as Context))).toBe('FORBIDDEN');
-    expect(await code(M.setAppChatbotAiConfig(null, { appRef: app.id, configId: glm.id }, { ...ctx(admin), impersonation: { actorId: platform.id } } as unknown as Context))).toBe('FORBIDDEN');
+    expect(await code(M.setAppChatbotAiConfig(null, { appRef: app.id, configRef: glm.id }, { db, appId: app.id, roles: [] } as Context))).toBe('FORBIDDEN');
+    expect(await code(M.setAppChatbotAiConfig(null, { appRef: app.id, configRef: glm.id }, { ...ctx(admin), impersonation: { actorId: platform.id } } as unknown as Context))).toBe('FORBIDDEN');
   });
 
   // Atilla's P3 on #3960: a run carrying a real userId and an authenticated worker, on the mutation, the field and the list.
   const run = () => ({ ...ctx(admin), appId: app.id, clientId: 'run:fixture' }) as unknown as Context;
   const asWorker = <T>(fn: () => Promise<T>) => runAsActor({ workerId: generateId(), agentId: null }, fn);
   it('a run carrying a real userId and a bound worker cannot set it', async () => {
-    expect(await code(M.setAppChatbotAiConfig(null, { appRef: app.id, configId: glm.id }, run()))).toBe('FORBIDDEN');
-    expect(await code(asWorker(() => M.setAppChatbotAiConfig(null, { appRef: app.id, configId: glm.id }, ctx(admin))))).toBe('FORBIDDEN');
+    expect(await code(M.setAppChatbotAiConfig(null, { appRef: app.id, configRef: glm.id }, run()))).toBe('FORBIDDEN');
+    expect(await code(asWorker(() => M.setAppChatbotAiConfig(null, { appRef: app.id, configRef: glm.id }, ctx(admin))))).toBe('FORBIDDEN');
     expect((await db.app.findUniqueOrThrow({ where: { id: app.id } })).chatbotAiConfigId).toBeNull();
   });
 
@@ -111,17 +111,17 @@ describe('App.chatbotAiConfigId and setAppChatbotAiConfig', () => {
       await db.orgMember.update({ where: { organizationId_userId: { organizationId: org.id, userId: admin.id } }, data: { role: 'READER' } });
       return real(...a);
     }) as never);
-    const raced = await code(M.setAppChatbotAiConfig(null, { appRef: app.id, configId: glm.id }, ctx(admin)));
+    const raced = await code(M.setAppChatbotAiConfig(null, { appRef: app.id, configRef: glm.id }, ctx(admin)));
     spy.mockRestore();
     expect(raced).toBe('FORBIDDEN');
     expect((await db.app.findUniqueOrThrow({ where: { id: app.id } })).chatbotAiConfigId).toBeNull();
-    expect(await code(M.setAppChatbotAiConfig(null, { appRef: app.id, configId: glm.id }, ctx(admin)))).toBe('FORBIDDEN');
+    expect(await code(M.setAppChatbotAiConfig(null, { appRef: app.id, configRef: glm.id }, ctx(admin)))).toBe('FORBIDDEN');
   });
 
   // #3965 (cor:dmo:050:12: "never an App key, and never a session acting as someone else"): the setter pins are above;
   // the field and the list refuse the same principals. For the list the audience ("any App member") is built behaviour, not law.
   it('an App key and an impersonated session read the field as null and the list as a missing App', async () => {
-    await M.setAppChatbotAiConfig(null, { appRef: app.id, configId: glm.id }, ctx(admin));
+    await M.setAppChatbotAiConfig(null, { appRef: app.id, configRef: glm.id }, ctx(admin));
     const appKey = { db, appId: app.id, roles: [] } as unknown as Context;
     const impersonated = { ...ctx(admin), impersonation: { actorId: platform.id } } as unknown as Context;
     const field = (c: Context) => (resolvers as any).App.chatbotAiConfigId({ id: app.id }, {}, c);
@@ -148,7 +148,7 @@ describe('App.chatbotAiConfigId and setAppChatbotAiConfig', () => {
     }, { timeout: 30_000 });
     const holderPid = await holding;
     let settled = false;
-    const setter = M.setAppChatbotAiConfig(null, { appRef: app.id, configId: glm.id }, ctx(admin)).then(
+    const setter = M.setAppChatbotAiConfig(null, { appRef: app.id, configRef: glm.id }, ctx(admin)).then(
       (v: unknown) => { settled = true; return v; }, (e: unknown) => { settled = true; throw e; });
     try {
       // Synchronize on a DIFFERENT backend WAITING for this org's authority anchor (the same two-key advisory lock the
@@ -174,7 +174,7 @@ describe('App.chatbotAiConfigId and setAppChatbotAiConfig', () => {
   }, 20_000);
 
   it('the field reads null for a run and a worker, and the list answers them as a missing App', async () => {
-    await M.setAppChatbotAiConfig(null, { appRef: app.id, configId: glm.id }, ctx(admin));
+    await M.setAppChatbotAiConfig(null, { appRef: app.id, configRef: glm.id }, ctx(admin));
     const field = (c: Context) => (resolvers as any).App.chatbotAiConfigId({ id: app.id }, {}, c);
     expect(await field(ctx(admin))).toBe(glm.id);
     expect(await field(run())).toBeNull();
@@ -188,7 +188,7 @@ describe('App.chatbotAiConfigId and setAppChatbotAiConfig', () => {
 describe('chatAiConfigChoices', () => {
   it('lists the App\'s own enabled configs plus one default entry, and never a key', async () => {
     await db.aiServiceConfig.update({ where: { id: claude.id }, data: { enabled: false } });
-    await M.setAppChatbotAiConfig(null, { appRef: app.id, configId: glm.id }, ctx(admin));
+    await M.setAppChatbotAiConfig(null, { appRef: app.id, configRef: glm.id }, ctx(admin));
     const list = await Q.chatAiConfigChoices(null, { appRef: app.id }, ctx(member));
     expect(list.map((c: any) => [c.value, c.name, c.isDefault, c.isAppChatbotConfig])).toEqual([
       ['default', 'default', true, false],
@@ -447,7 +447,7 @@ describe('the chat path', () => {
     });
 
     it('the chat\'s choice beats the App\'s chatbot config, which beats the default walk', async () => {
-      await M.setAppChatbotAiConfig(null, { appRef: app.id, configId: glm.id }, ctx(admin));
+      await M.setAppChatbotAiConfig(null, { appRef: app.id, configRef: glm.id }, ctx(admin));
       const none = await start({});
       const picked = await start({ aiConfigChoice: claude.id });
       expect((await resolve(none.chatId)).configId).toBe(glm.id);
@@ -455,7 +455,7 @@ describe('the chat path', () => {
     });
 
     it('`default` stored on the chat skips the App\'s chatbot config and takes the walk', async () => {
-      await M.setAppChatbotAiConfig(null, { appRef: app.id, configId: glm.id }, ctx(admin));
+      await M.setAppChatbotAiConfig(null, { appRef: app.id, configRef: glm.id }, ctx(admin));
       const { chatId } = await start({ aiConfigChoice: 'default' });
       expect((await resolve(chatId)).configId).toBe(dflt.id);
     });
@@ -478,7 +478,7 @@ describe('the chat path', () => {
     });
 
     it('a disabled or deleted pin is skipped as if unset, never winning', async () => {
-      await M.setAppChatbotAiConfig(null, { appRef: app.id, configId: glm.id }, ctx(admin));
+      await M.setAppChatbotAiConfig(null, { appRef: app.id, configRef: glm.id }, ctx(admin));
       const { chatId } = await start({ aiConfigChoice: claude.id });
       await db.aiServiceConfig.update({ where: { id: claude.id }, data: { enabled: false } });
       expect((await resolve(chatId)).configId).toBe(glm.id);

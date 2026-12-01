@@ -509,6 +509,43 @@ describe('detachMemoryFromApp', () => {
     expect(await links(memB.id)).toEqual([]);
   });
 
+  it('#5670: a memory-org administrator who does not manage the App is refused on an organization-anchored private or personal memory; the owner and the App manager still detach', async () => {
+    const orgB = await db.organization.create({ data: { id: generateId(), name: 'org-b-5670', urn: 'org-b-5670.example' } });
+    const emp = await db.user.create({ data: { id: generateId(), githubId: 5_670_100, githubUsername: 'emp', handle: `emp-${generateId().slice(-6)}` } });
+    const adminB = await db.user.create({ data: { id: generateId(), githubId: 5_670_101, githubUsername: 'admb5670', handle: `admb5670-${generateId().slice(-6)}` } });
+    await db.orgMember.create({ data: { organizationId: orgB.id, userId: emp.id, role: 'READER' } });
+    await db.orgMember.create({ data: { organizationId: orgB.id, userId: adminB.id, role: 'ADMIN' } });
+    await db.appMember.create({ data: { appId: orgApp.id, userId: emp.id, role: 'member' } });
+    for (const klass of ['private', 'personal'] as const) {
+      const m = await db.memory.create({ data: { id: generateId(), name: `m-${klass}`, urn: `${orgB.urn}:${klass}-${generateId().slice(-6)}`, class: klass, userId: emp.id, visibility: null, organizationId: orgB.id } as never });
+      await attach(asUser(emp.id), m.id, orgApp.id);
+      expect(await links(m.id)).toHaveLength(1);
+      // the administrator cannot read an employee's own memory, so the answer is the missing-memory one; the link stays
+      expect(await refusal(detach(asUser(adminB.id), m.id, orgApp.id))).toMatchObject({ code: 'MEMORY_NOT_FOUND' });
+      expect(await links(m.id)).toHaveLength(1);
+      // controls: the owner detaches; the App's manager detaches
+      expect(await detach(asUser(emp.id), m.id, orgApp.id)).toBe(true);
+      expect(await links(m.id)).toEqual([]);
+      await attach(asUser(emp.id), m.id, orgApp.id);
+      await db.appMember.update({ where: { appId_userId: { appId: orgApp.id, userId: bob } }, data: { role: 'owner' } });
+      expect(await detach(asUser(bob), m.id, orgApp.id)).toBe(true);
+      expect(await links(m.id)).toEqual([]);
+      await db.appMember.update({ where: { appId_userId: { appId: orgApp.id, userId: bob } }, data: { role: 'member' } });
+    }
+  });
+
+  it('#5670: a memory-org administrator still detaches a group and an app memory', async () => {
+    const orgB = await db.organization.create({ data: { id: generateId(), name: 'org-c-5670', urn: 'org-c-5670.example' } });
+    const adminB = await db.user.create({ data: { id: generateId(), githubId: 5_670_200, githubUsername: 'admc5670', handle: `admc5670-${generateId().slice(-6)}` } });
+    await db.orgMember.create({ data: { organizationId: orgB.id, userId: adminB.id, role: 'ADMIN' } });
+    for (const klass of ['group', 'app'] as const) {
+      const m = await db.memory.create({ data: { id: generateId(), name: `m-${klass}`, urn: `${orgB.urn}:${klass}-${generateId().slice(-6)}`, class: klass, visibility: klass === 'group' ? 'GROUP' : null, organizationId: orgB.id, ...(klass === 'app' ? { appId: orgApp.id } : {}) } as never });
+      await db.appMemoryLink.create({ data: { appId: orgApp.id, memoryId: m.id, attachedBy: alice } });
+      expect(await detach(asUser(adminB.id), m.id, orgApp.id)).toBe(true);
+      expect(await links(m.id)).toEqual([]);
+    }
+  });
+
   it('the attacher removes their own link even after losing read; the memory never changes', async () => {
     const m = await memory({});
     await attach(asUser(alice), m.id, orgApp.id);

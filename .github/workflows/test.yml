@@ -1,6 +1,10 @@
 name: Unit Tests
 
-# Runs the full vitest suite on every PR + every push to main. The
+# Runs the full vitest suite on every pull request that is ready for review and
+# on every merge queue entry (merge_group). #5765: a DRAFT pull request runs
+# none of these jobs, and marking it ready (ready_for_review) starts a run.
+# There is no run on a push to main: main merges through the merge queue, whose
+# run is on the same commit. The
 # parent issue (#148) was filed because the suite drifted to 67
 # failures across 12 files over four spec-025 PRs without anyone
 # noticing — nothing in CI was treating unit-test failures as
@@ -18,9 +22,8 @@ name: Unit Tests
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   merge_group:
-  push:
-    branches: [main]
 
 # A queue entry (merge_group) has no PR number, so it gets its own group and is never cancelled; see CLAUDE.md, Merge notes (#4819).
 concurrency:
@@ -31,6 +34,9 @@ jobs:
   # These regressions use node:test and are deliberately excluded from Vitest.
   # Their fixtures stub stack commands (and, for scripts/objectstore, `curl`); no Docker, database or install is needed.
   node-regressions:
+    # #5765: skipped on a draft pull request only; a merge queue entry always runs. test-shard has the same guard, and
+    # the `test` job below combines it with always().
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft != true
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -47,6 +53,7 @@ jobs:
     # shard 1 (of 4, or 12 on a private repository, #5581) on the pg16 image, where the GUC is absent and the guard's no-GUC branch runs. The job name keeps
     # the old `test-shard (N)` spelling for the PG17 lanes.
     name: test-shard (${{ matrix.shard }}${{ matrix.pg == 16 && ', pg16' || '' }})
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft != true
     runs-on: ubuntu-latest
     # GH default job timeout is 6 hours — a hung vitest worker or
     # deadlocked postgres connection would consume it before failing.
@@ -236,7 +243,10 @@ jobs:
   # on `main` (individual jobs don't need to be separately required).
   test:
     needs: [test-shard, node-regressions]
-    if: always()
+    # always(): a failed or cancelled shard must make `test` report red, not skipped. #5765: on a draft pull request this
+    # job is skipped with the jobs it reads. A skipped job counts as passing for a required check, so the guard must stay
+    # true on merge_group; check-merge-queue-workflows.test.ts admits this exact expression and no other.
+    if: always() && (github.event_name != 'pull_request' || github.event.pull_request.draft != true)
     runs-on: ubuntu-latest
     steps:
       - name: Require all test jobs to pass

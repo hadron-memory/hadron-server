@@ -1054,6 +1054,17 @@ model Memory {
   syncError            String?           @map("sync_error")
   /// Versioned last completed sync outcome; null after a clean sync (or before any sync).
   lastSyncReport       String?           @map("last_sync_report")
+  /// #5640 (hrn:node:hadronmemory.com:specs:cor:int:010:01, Decided answer A) — when this memory's root page (the node at the
+  /// slug loc) was deleted in Hadron: the repository must keep no front page until a live node
+  /// exists at the slug loc again, with NO time limit, so the state must outlast the soft-deleted
+  /// tombstone that #5204's push check reads. Kept by the triggers in
+  /// prisma/git-mirror-obligation-invariants.sql (set on the slug-loc node's soft or hard delete,
+  /// cleared when a live node lands at the slug loc); step 6 of pushMemoryToGit skips the
+  /// manifest while it is set. NULL = no deletion remembered (also the state of a memory whose
+  /// root page was purged before this shipped — a stated limit, no backfill). Not set by the
+  /// sync's own repo-wins cleanup (that case is a repository-side removal, scope guard 2): the
+  /// cleanup marks its transaction and the capture trigger ignores it.
+  rootPageRemovedAt    DateTime?         @map("root_page_removed_at")
   /// Number of live unresolved PendingEdge records whose live source is in
   /// this memory (a derived projection, denormalized for dashboard display).
   pendingEdgeCount     Int               @default(0) @map("pending_edge_count")
@@ -2182,6 +2193,8 @@ model Session {
   agent        Agent?       @relation("SessionAgent", fields: [agentId], references: [id], onDelete: SetNull)
   worker       Worker?      @relation("SessionWorker", fields: [workerId], references: [id], onDelete: SetNull)
   memory       Memory?      @relation("SessionMemory", fields: [memoryId], references: [id], onDelete: SetNull)
+  /// #5663: see SessionActivityMark.
+  activityMarks SessionActivityMark[]
 
   @@index([type])
   @@index([repo])
@@ -2203,6 +2216,21 @@ model Session {
   /// which is exactly the compaction-recovery case the tool exists for.
   @@index([userId, startedAt])
   @@map("sessions")
+}
+
+/// #5663 (hrn:node:hadronmemory.com:specs:cor:agt:050:20) — the instant a team-chat delivery drove a session while its
+/// worker held a task with a stall alarm no recorded delivery had yet followed. A delivery records no usage event
+/// (hrn:node:hadronmemory.com:specs:cor:dmo:080:02) and the session heartbeat holds only the latest instant, so the
+/// FIRST activity after an alarm, which ends the alarm's episode, is kept here. Written only for that case (about one
+/// row per alarm), never per delivery; read by `endedAlarmEpisodeInstants` and nothing else.
+model SessionActivityMark {
+  sessionId   String   @map("session_id")
+  deliveredAt DateTime @map("delivered_at")
+
+  session Session @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@id([sessionId, deliveredAt])
+  @@map("session_activity_marks")
 }
 
 /// The record of one operation: a node read or write, an action run, an embedding call, an App run. Usage
