@@ -113,6 +113,11 @@ describe('merge queue workflow contract (#4819)', () => {
   // passing, a matrix renames the context to `name (1)`, and an expression in `name:` changes the string. A job whose
   // `needs:` dependency is skipped is skipped too, so a required job with needs must be a guarded aggregator
   // (`if: always()` plus a check of every needed result).
+  // ONE exception (#5765): the Unit Tests aggregator is skipped on a DRAFT pull request, with the jobs it reads. Only
+  // this exact string, only for that file; check-unit-tests-triggers5765.test.ts evaluates it true on merge_group.
+  const ADMITTED_IF: Record<string, string> = {
+    'test.yml': "always() && (github.event_name != 'pull_request' || github.event.pull_request.draft != true)",
+  };
   const EVENT_CONTEXT = /github\.event_name|github\.event\.|github\.base_ref|github\.head_ref|github\.ref\b/;
   type Job = { if?: unknown; name?: unknown; uses?: unknown; needs?: unknown; strategy?: { matrix?: unknown }; steps?: Array<Record<string, unknown>> };
   const scan = (v: unknown): string => JSON.stringify(v ?? '');
@@ -121,9 +126,12 @@ describe('merge queue workflow contract (#4819)', () => {
     expect(j.strategy?.matrix, `${f}: a matrix on the required job renames its context`).toBeUndefined();
     expect(j.uses, `${f}: a required job that calls a reusable workflow gets a different check context`).toBeUndefined();
     expect(String(j.name ?? ''), `${f}: an expression in name changes the context`).not.toContain('${{');
-    expect(String(j.if ?? ''), `${f}: a job-level if that reads the event context can skip the required job on merge_group`).not.toMatch(EVENT_CONTEXT);
-    // Any job-level if other than the aggregator's always() can skip the required job on a queue entry.
-    expect(j.if === undefined || String(j.if).trim() === 'always()', `${f}: a required job may have no job-level if except always()`).toBe(true);
+    const admitted = j.if !== undefined && String(j.if).trim() === ADMITTED_IF[f];
+    if (!admitted) {
+      expect(String(j.if ?? ''), `${f}: a job-level if that reads the event context can skip the required job on merge_group`).not.toMatch(EVENT_CONTEXT);
+    }
+    // Any other job-level if than the aggregator's always() can skip the required job on a queue entry.
+    expect(j.if === undefined || String(j.if).trim() === 'always()' || admitted, `${f}: a required job may have no job-level if except always() or its admitted exception`).toBe(true);
     for (const st of j.steps ?? []) {
       for (const k of ['if', 'run', 'with', 'env']) expect(scan(st[k]), `${f}: step ${k} reads the event context`).not.toMatch(EVENT_CONTEXT);
     }
