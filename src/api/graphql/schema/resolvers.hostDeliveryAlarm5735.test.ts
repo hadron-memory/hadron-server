@@ -22,7 +22,7 @@ import { joinHostForKey } from '../../../test/agentTeamHost.js';
 import { taskStallTick } from '../../../jobs/taskStallEvaluator.js';
 import { waitForLockWaiters } from '../../../test/lockWait.js';
 import { evaluateHostDelivery, recordHostDeliveryAck } from '../../../lib/agentTasks/hostDelivery.js';
-import { evaluateDarkWorkers } from '../../../lib/agentTasks/darkWorker.js';
+import { evaluateDarkWorkers, unackedWakeAges } from '../../../lib/agentTasks/darkWorker.js';
 import { wakeDueOwners } from '../../../lib/agentTasks/stall.js';
 import { resolvers, type Context } from './resolvers.js';
 
@@ -665,5 +665,102 @@ describe('guards inside the passes (acceptance 9)', () => {
     await tick(60);
     const rows = await db.agentTeamAlarmSchedule.findMany({ where: { eventId: kit.id } });
     expect(rows.map((r) => [r.wokenAt, r.endedAt !== null])).toEqual([[null, true], [null, true]]);
+  });
+});
+
+describe('pins from the first review round', () => {
+  const open = async () => { await say(['Kit', 'Ada']); await tick(11); return (await alarms())[0]; };
+
+  it('the episode end is scoped to its App: another App\'s host of the same id ends nothing', async () => {
+    await open();
+    const other = await db.app.create({ data: { organizationId: org.id, name: 'Twin', urn: `${org.urn}:twin` }, select: { id: true } });
+    await db.$transaction((tx) => recordHostDeliveryAck(tx, other.id, 'orca1', after(12)));
+    expect(await recoveries()).toEqual([]);
+    expect(await db.hostDeliveryEpisode.count({ where: { appId: app.id, endedAt: null } })).toBe(1);
+    await db.$transaction((tx) => recordHostDeliveryAck(tx, app.id, 'orca1', after(12)));
+    expect(await recoveries()).toHaveLength(1);
+  });
+
+  it('a replayed delivery batch acknowledgement does not end the episode', async () => {
+    await say(['Kit', 'Ada']);
+    const id = await at(3, async () => {
+      const page = await Q.deliveryBatches({}, { appRef: app.id }, keyCtx(key1));
+      const batch = page.batches.find((b: any) => b.worker.id === w.Kit.id);
+      expect(await M.acknowledgeDeliveryBatches({}, { batchIds: [batch.id] }, keyCtx(key1))).toMatchObject({ acknowledged: 1 });
+      return batch.id as string;
+    });
+    await tick(14);
+    expect(await alarms()).toHaveLength(1);
+    expect(await at(15, () => M.acknowledgeDeliveryBatches({}, { batchIds: [id] }, keyCtx(key1)))).toMatchObject({ acknowledged: 0, unchanged: 1 });
+    expect(await recoveries()).toEqual([]);
+  });
+
+  it('a removed host does not keep a worker\'s notices from being held', async () => {
+    await setWindows({ deliveryDarkAlarmWindowSeconds: 900 });
+    // A third host that lists Kit and Ada was removed: its registration still lists them, and it has no alarm.
+    await db.agentTeamHost.create({ data: { id: generateId(), appId: app.id, hostId: 'orca3', label: 'orca3', removedAt: after(-10), removedByUserId: manager.id } });
+    const reg = await db.hostRegistration.create({ data: { appId: app.id, hostId: 'orca3', label: 'orca3', pollIntervalSeconds: 60, refreshedAt: after(-10), registeredAt: after(-240), lostAt: after(-10) } });
+    await db.hostRegistrationWorker.createMany({ data: [w.Kit, w.Ada].map((x) => ({ registrationId: reg.id, workerId: x.id, family: 'claude', worktrees: [] })) });
+    await say(['Kit', 'Ada']);
+    await tick(11);
+    await tick(20);
+    expect(await hostsAlarmed()).toEqual(['orca1']);
+    expect(await darkAlarmOf('Kit')).toBeTruthy();
+    expect(await darkPosts()).toEqual([]);
+    expect(await woken((await darkAlarmOf('Kit'))!.id)).toEqual([false]);
+  });
+
+  it('counts exactly the wakes a spending read could issue under a spent daily budget (parity with the budget)', async () => {
+    await say(['Kit', 'Ada']);
+    await db.app.update({ where: { id: app.id }, data: { wakeDailyBudget: 1 } });
+    const issued = (await dueFor(key1, 0)).length; // the spending read reserves the one slot and withholds the other
+    expect(issued).toBe(1);
+    await tick(11);
+    expect((await alarms())[0].payload).toMatchObject({ overdueWorkerCount: 1 });
+  });
+
+  it('deriving only some workers\' wakes gives those workers the same ages as deriving all of them', async () => {
+    await say(['Kit', 'Ada', 'Rook']);
+    const all = new Map([w.Kit, w.Ada, w.Rook].map((x) => [x.id, null as Date | null]));
+    const full = await unackedWakeAges(db, { id: app.id, organizationId: org.id, ownerUserId: null }, all, 60, after(30));
+    const some = await unackedWakeAges(db, { id: app.id, organizationId: org.id, ownerUserId: null }, new Map([[w.Ada.id, null as Date | null]]), 60, after(30));
+    expect(full.size).toBe(3);
+    expect([...some]).toEqual([[w.Ada.id, full.get(w.Ada.id)]]);
+  });
+});
+
+describe('pins from the local review', () => {
+  it('a chain already started before the hold falls due one window after the release for its next owner, not two', async () => {
+    const boss = await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, id: generateId(), appId: app.id, agentId, name: 'Boss', slug: 'boss', role: 'engineer', heldByUserId: manager.id, heldAt: new Date() }, select: { id: true } });
+    await db.worker.update({ where: { id: w.Rook.id }, data: { reportsToWorkerId: boss.id } });
+    await db.worker.update({ where: { id: w.Lead.id }, data: { reportsToWorkerId: w.Rook.id } });
+    await setWindows({ deliveryDarkAlarmWindowSeconds: 900, deliveryHostAlarmWindowSeconds: 7200 });
+    await say(['Kit', 'Ada']);
+    await tick(20);
+    await tick(36);
+    const kit = (await darkAlarmOf('Kit'))!;
+    expect(await woken(kit.id)).toEqual([true, true, false]); // two owners woken before the hold
+    await setWindows({ deliveryHostAlarmWindowSeconds: 600 });
+    await tick(40);
+    // (orca2 may alarm too: Rook is woken as an owner and its wake is not delivered; irrelevant to Kit, who is on orca1 only.)
+    expect(await hostsAlarmed()).toContain('orca1');
+    await deliver('Ada', 90);
+    await setWindows({ deliveryHostAlarmWindowSeconds: 86_400 });
+    await tick(91); // the release: the third owner is due 15 minutes later, at 106
+    await tick(105);
+    expect(await woken(kit.id)).toEqual([true, true, false]);
+    await tick(107);
+    expect(await woken(kit.id)).toEqual([true, true, true]);
+  });
+
+  it('a host removed and added again is watched from the re-add, not from its earlier silence', async () => {
+    await say(['Kit']);
+    await at(5, () => M.removeAgentTeamHost({}, { input: { appRef: app.id, hostId: 'orca1' } }, ctx(manager.id)));
+    await at(8, () => M.joinAgentTeamHost({}, { input: { appRef: app.id, hostId: 'orca1' } }, ctx(manager.id)));
+    await at(8, () => register(key1, 'orca1', [w.Kit, w.Ada])).catch(() => undefined);
+    await tick(11);
+    expect(await alarms()).toEqual([]);
+    await tick(19);
+    expect(await alarms()).toHaveLength(1);
   });
 });

@@ -8468,7 +8468,7 @@ model HostDeliveryEpisode {
 /// #5735 — when a host last acknowledged a delivery, and since when the platform has watched it
 /// (hrn:node:hadronmemory.com:specs:cor:agt:070:11, Proposed section beside it). One row per (App, host), written
 /// only by an accepted acknowledgement of a key bound to that host (and seeded at deploy for the hosts then
-/// registered, whose earlier acknowledgements nothing recorded).
+/// registered, whose earlier acknowledgements nothing recorded). Re-adding a removed host resets it (`joinAgentTeamHost`).
 ///
 /// Relationships: belongs to an App and is deleted with it.
 model HostDeliveryAck {

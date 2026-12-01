@@ -96,10 +96,13 @@ export async function releaseHeldDarkEpisodes(db: PrismaClient, appId: string, w
 
 /**
  * The host acknowledged a delivery: called by an acknowledgement door INSIDE its transaction, after it accepted at least
- * one proof from a key bound to `hostId`, with the App's wake-budget lock held. Records the time and, if the host has an
+ * one proof from a key bound to `hostId`. Takes the App's wake-budget lock itself (the doors hold it already). Records the time and, if the host has an
  * open episode, ends it and writes its one recovery event.
  */
 export async function recordHostDeliveryAck(tx: Tx, appId: string, hostId: string, now: Date): Promise<void> {
+  // The lock every acknowledgement door already holds (re-entrant): taken here too, so this function's serialization with
+  // `raise` does not depend on its caller.
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${'wakebudget:' + appId}, 0))`;
   const at = toNaiveUtc(now);
   await tx.$executeRaw`
     INSERT INTO host_delivery_acks (app_id, host_id, watched_since, last_acked_at)
