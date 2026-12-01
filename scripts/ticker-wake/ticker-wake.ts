@@ -1644,6 +1644,7 @@ export async function pass(cfg: Config, run: Runner, opts: Opts = {}, log: Log =
           : !lookupFailed && target && 'none' in target ? `no destination: ${target.none}` : 'lookup deferred';
         log(`${ts} ${entry.workerName}: needs-person escalation not posted (${reason})`);
       } else {
+        if (lookupFailed) log(`${ts} ${entry.workerName}: escalation destination resolved after lookup failure`);
         entry.postState = 'attempted'; delete entry.lookupInProgress; persist();
         if (monotonic() < expiry) {
           const argv = escalationArgv(cfg.hadronCli, cfg.app, escalationBody(target.target, { id: entry.workerId, name: entry.workerName! }, entry));
