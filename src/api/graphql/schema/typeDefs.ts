@@ -9638,6 +9638,14 @@ export const typeDefs = `#graphql
   type ObjectList {
     objects: [JSON!]!
     total: Int
+    """
+    #5650, hrn:node:hadronmemory.com:specs:cor:sec:040:05: encrypted_data_left_out when a \`where\` on the \`data\` field was asked of an
+    encrypted memory, whose data is ciphertext, so the memory was left out and the list is empty (the same notice findNodes gives;
+    \`match\`, \`sort\` and a \`where\` on properties never trigger it). Null otherwise.
+    """
+    degraded: String
+    "#5650: the URNs of the encrypted memories (here at most the one named) a \`where\` on \`data\` left out (a memory you can read); set with the degraded code, null otherwise."
+    encryptedLeftOut: [String!]
   }
 
   "#772 — the kinds of widget placeable on a user's /app/dashboard grid."
@@ -14609,7 +14617,7 @@ export const typeDefs = `#graphql
     "Append an effective-dated provider rate row (spec 046). PLATFORM ADMIN - org admins must never set the prices they are billed at. The row takes effect at least 65 seconds after it is written (the 60-second lead plus a 5-second margin) and is never changed or deleted (hrn:node:hadronmemory.com:specs:cor:dmo:170:06)."
     setAiModelPrice(input: SetAiModelPriceInput!): AiModelPrice!
     """
-    Correct, in bounded batches, the units priced from a wrong price row (hrn:node:hadronmemory.com:specs:cor:dmo:170:06). Platform admin only: this is a pricing act, not a payment, so the billing role is not admitted. Each unit gets a correction record (its own costMicroCents is never changed) and, where it was charged, one ledger adjustment of the difference on the account that paid, naming the correction; a charged unit whose account was deleted gets the correction and no adjustment. Units recorded before price rows were recorded on units cannot be corrected. The reason is kept for good and must hold no personal data. Call again until remaining is 0.
+    Correct, in bounded batches, the units priced from a wrong price row (hrn:node:hadronmemory.com:specs:cor:dmo:170:06). Platform admin only: this is a pricing act, not a payment, so the billing role is not admitted. Each unit gets a correction record (its own costMicroCents is never changed) and, where it was charged, one ledger adjustment of the difference on the account that paid, naming the correction; a charged unit whose account was deleted gets the correction and no adjustment. Units with no recorded price row cannot be corrected. The reason is kept for good and must hold no personal data. Call again until remaining is 0.
     """
     correctUsageCosts(input: CorrectUsageCostsInput!): CorrectUsageCostsResult!
     "Mint credits for an organization or a person (give exactly one of orgRef and userRef) - a positive grant ledger row (spec 046). PLATFORM ADMIN or the BILLING platform role only (self-grant risk; #5012); processor top-ups land here."
