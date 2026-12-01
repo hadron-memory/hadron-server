@@ -151,6 +151,9 @@ describe('#5688 per-caller deletion capability', () => {
     try {
       expect(await memoryField({ id: shared.id }, {}, { ...context(users.admin.id), db: broken } as any)).toBeNull();
       expect(await mem(shared, 'admin')).toBe(true);
+      const brokenApp = { ...db, app: { ...db.app, findUnique: vi.fn().mockRejectedValue(new Error('database unavailable')) } };
+      expect(await appField({ id: app.id }, {}, { ...context(users.admin.id), db: brokenApp } as any)).toBeNull();
+      expect(await appCan(app, 'admin')).toBe(true);
       expect(warn).toHaveBeenCalled();
     } finally { warn.mockRestore(); }
   });
