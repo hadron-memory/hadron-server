@@ -17,6 +17,9 @@ export const DELIVERY_FAILED_CHECKS_MAX = 100;
 /** #2755 — the dark-worker alarm's window: 5 minutes to a day. Independent of the stuck window (no relation). */
 export const DELIVERY_DARK_ALARM_MIN_SECONDS = 300;
 export const DELIVERY_DARK_ALARM_MAX_SECONDS = 86_400;
+/** #5735 (R6) — the host-delivery alarm's window, the dark-worker window's bounds; independent of it. */
+export const DELIVERY_HOST_ALARM_MIN_SECONDS = 300;
+export const DELIVERY_HOST_ALARM_MAX_SECONDS = 86_400;
 export const DELIVERY_SETTINGS_SELECT = {
   tickerMinCadenceSeconds: true,
   deliveryBusyDelaySeconds: true,
@@ -24,6 +27,7 @@ export const DELIVERY_SETTINGS_SELECT = {
   deliveryCheckPeriodSeconds: true,
   deliveryFailedChecksToOverdue: true,
   deliveryDarkAlarmWindowSeconds: true,
+  deliveryHostAlarmWindowSeconds: true,
 } as const;
 export type DeliverySettings = {
   batchWindowSeconds: number;
@@ -35,16 +39,18 @@ export type DeliverySettings = {
   failedChecksToOverdue: number;
   /** #2755: a due wake unacknowledged this long raises the dark-worker alarm (seconds). Default 1800. */
   darkAlarmWindowSeconds: number;
+  /** #5735: a host silent this long with an overdue wake raises the host-delivery alarm (seconds). Default 600. */
+  hostAlarmWindowSeconds: number;
 };
 export type DeliverySettingsPatch = Partial<Pick<DeliverySettings,
-  'batchWindowSeconds' | 'busyDelaySeconds' | 'stuckWindowSeconds' | 'checkPeriodSeconds' | 'failedChecksToOverdue' | 'darkAlarmWindowSeconds'>>;
+  'batchWindowSeconds' | 'busyDelaySeconds' | 'stuckWindowSeconds' | 'checkPeriodSeconds' | 'failedChecksToOverdue' | 'darkAlarmWindowSeconds' | 'hostAlarmWindowSeconds'>>;
 const error = (code: string, message: string, details: Record<string, unknown> = {}) =>
   new GraphQLError(message, { extensions: { code, ...details } });
 
 /** Both transports call this inside the deciding manager transaction; no unknown/null input is silently ignored. */
 export function parseDeliverySettingsPatch(raw: unknown): DeliverySettingsPatch {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw error('BAD_USER_INPUT', 'input must be a settings object.');
-  const allowed = ['batchWindowSeconds', 'busyDelaySeconds', 'stuckWindowSeconds', 'checkPeriodSeconds', 'failedChecksToOverdue', 'darkAlarmWindowSeconds'];
+  const allowed = ['batchWindowSeconds', 'busyDelaySeconds', 'stuckWindowSeconds', 'checkPeriodSeconds', 'failedChecksToOverdue', 'darkAlarmWindowSeconds', 'hostAlarmWindowSeconds'];
   for (const [field, value] of Object.entries(raw)) {
     if (!allowed.includes(field)) throw error('BAD_USER_INPUT', 'Unknown delivery setting.');
     if (value === null || value === undefined) throw error('BAD_USER_INPUT', `${field} cannot be null; omit it to preserve its value.`);
@@ -67,6 +73,7 @@ export function validateDeliverySettings(settings: DeliverySettings): void {
     ['checkPeriodSeconds', DELIVERY_CHECK_PERIOD_MIN_SECONDS, DELIVERY_CHECK_PERIOD_MAX_SECONDS],
     ['failedChecksToOverdue', DELIVERY_FAILED_CHECKS_MIN, DELIVERY_FAILED_CHECKS_MAX],
     ['darkAlarmWindowSeconds', DELIVERY_DARK_ALARM_MIN_SECONDS, DELIVERY_DARK_ALARM_MAX_SECONDS],
+    ['hostAlarmWindowSeconds', DELIVERY_HOST_ALARM_MIN_SECONDS, DELIVERY_HOST_ALARM_MAX_SECONDS],
   ] as const) {
     const value = settings[field];
     if (typeof value !== 'number' || !Number.isInteger(value) || value < min || value > max) {
@@ -88,5 +95,6 @@ export async function loadDeliverySettings(db: Pick<Prisma.TransactionClient, 'a
     checkPeriodSeconds: s.deliveryCheckPeriodSeconds,
     failedChecksToOverdue: s.deliveryFailedChecksToOverdue,
     darkAlarmWindowSeconds: s.deliveryDarkAlarmWindowSeconds,
+    hostAlarmWindowSeconds: s.deliveryHostAlarmWindowSeconds,
   };
 }

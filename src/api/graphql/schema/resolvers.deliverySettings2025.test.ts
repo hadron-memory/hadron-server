@@ -18,7 +18,7 @@ const get = (c = ctx(manager.id), appRef = appId) => Promise.resolve().then(() =
 const set = (input: Record<string, unknown>, c = ctx(manager.id), appRef = appId) =>
   Promise.resolve().then(() => M.setAppDeliverySettings({}, { appRef, input }, c));
 const oldSet = (input: Record<string, unknown>) => M.setAppTickerSettings({}, { appRef: appId, input }, ctx(manager.id));
-const defaults = { batchWindowSeconds: 120, busyDelaySeconds: 600, stuckWindowSeconds: 900, checkPeriodSeconds: 600, failedChecksToOverdue: 2, darkAlarmWindowSeconds: 1800 };
+const defaults = { batchWindowSeconds: 120, busyDelaySeconds: 600, stuckWindowSeconds: 900, checkPeriodSeconds: 600, failedChecksToOverdue: 2, darkAlarmWindowSeconds: 1800, hostAlarmWindowSeconds: 600 };
 async function code(p: Promise<unknown>, expected: string) {
   await expect(p).rejects.toMatchObject({ extensions: { code: expected } });
 }
@@ -172,7 +172,7 @@ describe('delivery settings #2025', () => {
     const { typeDefs } = await import('./typeDefs.js');
     const server = new ApolloServer<Context>({ typeDefs, resolvers });
     try {
-      const r = await server.executeOperation({ query: 'mutation($a:String!,$i:AppDeliverySettingsInput!){setAppDeliverySettings(appRef:$a,input:$i){batchWindowSeconds busyDelaySeconds stuckWindowSeconds checkPeriodSeconds failedChecksToOverdue darkAlarmWindowSeconds}}', variables: { a: appId, i: { busyDelaySeconds: 500 } } }, { contextValue: ctx(manager.id) });
+      const r = await server.executeOperation({ query: 'mutation($a:String!,$i:AppDeliverySettingsInput!){setAppDeliverySettings(appRef:$a,input:$i){batchWindowSeconds busyDelaySeconds stuckWindowSeconds checkPeriodSeconds failedChecksToOverdue darkAlarmWindowSeconds hostAlarmWindowSeconds}}', variables: { a: appId, i: { busyDelaySeconds: 500 } } }, { contextValue: ctx(manager.id) });
       expect(r.body.kind).toBe('single');
       if (r.body.kind !== 'single') throw new Error('unexpected multipart result');
       expect(r.body.singleResult.errors).toBeUndefined();

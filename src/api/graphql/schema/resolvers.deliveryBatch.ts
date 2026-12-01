@@ -9,6 +9,7 @@
 //
 // The batch is DERIVED (src/lib/tickers/deliveryBatch.ts); its id is a signed proof (src/lib/tickers/batchProof.ts).
 
+import { recordHostDeliveryAck } from '../../../lib/agentTasks/hostDelivery.js';
 import type { Prisma } from '../../../generated/prisma/index.js';
 import type { Context } from './resolvers.helpers.js';
 import { withAuthorizedTx } from './authorizedTx.js';
@@ -310,6 +311,11 @@ export const deliveryBatchMutations = {
       ctx: requestCtx,
       requester: { appKeyId: key.appKeyId },
       acks,
+      // #5735: an accepted host acknowledgement; `mayAckBatch` judged every batch's host to be this key's, now.
+      onAccepted: async (tx, now) => {
+        const hostId = await keyHostId(tx, key);
+        if (hostId) await recordHostDeliveryAck(tx, key.appId, hostId, now);
+      },
       mayAckBatch: async (p: BatchProof, tx: Prisma.TransactionClient, txCtx: Context) => {
         if (p.appId !== key.appId) return false;
         // A self proof (hostId null) is never a host key's to acknowledge (R57).

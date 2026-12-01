@@ -24,6 +24,7 @@ import { resolveAppRef } from '../../../lib/entityRef/appRef.js';
 import { resolveWorkerRef } from '../../../lib/entityRef/workerRef.js';
 import { computeDueWakes } from '../../../lib/tickers/dueWakes.js';
 import { acknowledgeWakes } from '../../../lib/tickers/acknowledge.js';
+import { recordHostDeliveryAck } from '../../../lib/agentTasks/hostDelivery.js';
 import type { WakeProof } from '../../../lib/tickers/wakeProof.js';
 import { liveCaller } from '../../../lib/tickers/liveCaller.js';
 import { appKeyCaller, refuseSessionBound, requireKeyScope } from '../../../lib/appKeyScopes/scopes.js';
@@ -299,6 +300,9 @@ async function acknowledgeAsKey(requestCtx: Context, key: { appKeyId: string; ap
     ctx: requestCtx,
     requester: { appKeyId: key.appKeyId },
     proofs,
+    // #5735: an accepted acknowledgement by a key bound to a host is that host delivering (`prepareWorkers` re-judged
+    // the key's host inside this transaction).
+    ...(scope.hostId ? { onAccepted: (tx: Prisma.TransactionClient, now: Date) => recordHostDeliveryAck(tx, key.appId, scope.hostId!, now) } : {}),
     prepareWorkers: async (tx, batch) => {
       if (batch.some(p => p.appId !== key.appId) || !(await authorizeLegacyWakeWorkers(tx, key, scope.hostId, batch.map(p => p.workerId)))) {
         throw taskError('WAKE_PROOF_REQUESTER_MISMATCH', 'This wake proof was issued to someone else.');

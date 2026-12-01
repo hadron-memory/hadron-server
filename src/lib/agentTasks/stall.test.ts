@@ -542,7 +542,7 @@ describe('cor:agt:050:13 — exactly one alarm per stall episode', () => {
   it('a re-run of the same pass is a no-op', async () => {
     await assignedToAnne('10:00');
     expect((await tick('10:15')).raised).toBe(1);
-    expect(await tick('10:15')).toEqual({ raised: 0, woken: 0, cleared: 0, undeliverable: 0, sessionEnds: 0, hostOperationsSettled: 0, contextResetsEnded: 0, darkRaised: 0, cadenceRaised: 0, staleSweepRaised: 0, sweepSummariesPosted: 0, saturationRaised: 0, teamDarkRaised: 0 });
+    expect(await tick('10:15')).toEqual({ raised: 0, woken: 0, cleared: 0, undeliverable: 0, sessionEnds: 0, hostOperationsSettled: 0, contextResetsEnded: 0, darkRaised: 0, cadenceRaised: 0, staleSweepRaised: 0, sweepSummariesPosted: 0, saturationRaised: 0, teamDarkRaised: 0, hostDeliveryRaised: 0 });
     expect(await alarms()).toHaveLength(1);
   });
 
@@ -734,11 +734,12 @@ describe('cor:agt:050:20 — acknowledging an alarm stops its escalation', () =>
     }, { timeout: 20_000 });
     await holding;
     const woken = wakeDueOwners(db, at('10:30'));
-    // Wait until the escalation is blocked on the alarm's row lock.
+    // Wait until the escalation is blocked on the alarm's row lock. Found by the statement's leading marker: its
+    // text is longer than pg_stat_activity keeps, so the lock clause at its end is cut off.
     for (let i = 0; i < 200; i += 1) {
       const [{ n }] = await db.$queryRaw<{ n: number }[]>`
         SELECT count(*)::int AS n FROM pg_stat_activity
-        WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE '%FOR SHARE OF e%'`;
+        WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE '%wake-due-owners%' AND pid <> pg_backend_pid()`;
       if (n > 0) break;
       await new Promise((r) => setTimeout(r, 25));
     }
@@ -1149,7 +1150,7 @@ describe('#1754 — backlog and the stall rules (cor:agt:050:02, :17)', () => {
     await db.agentTask.update({ where: { id: child.id }, data: { status: 'backlog' } });
     // Row 1 fell due at 09:01; the 09:10 pass closes it (nobody is woken) and raises nothing new.
     // #2755: the fixture's worker is silent (OVERDUE), which is the dark-worker alarm's business, not this stall rule's.
-    expect(await tick('09:10')).toEqual({ raised: 0, woken: 0, cleared: 0, undeliverable: 0, sessionEnds: 0, hostOperationsSettled: 0, contextResetsEnded: 0, darkRaised: expect.any(Number), cadenceRaised: expect.any(Number), staleSweepRaised: expect.any(Number), sweepSummariesPosted: expect.any(Number), saturationRaised: expect.any(Number), teamDarkRaised: expect.any(Number) });
+    expect(await tick('09:10')).toEqual({ raised: 0, woken: 0, cleared: 0, undeliverable: 0, sessionEnds: 0, hostOperationsSettled: 0, contextResetsEnded: 0, darkRaised: expect.any(Number), cadenceRaised: expect.any(Number), staleSweepRaised: expect.any(Number), sweepSummariesPosted: expect.any(Number), saturationRaised: expect.any(Number), teamDarkRaised: expect.any(Number), hostDeliveryRaised: expect.any(Number) });
     expect(await alarms('assignment.unassignable')).toHaveLength(1);
     expect((await wakes(a.id))[1]).toMatchObject({ wokenAt: null, endedAt: at('09:10') });
     expect((await wakes(a.id))[2]).toMatchObject({ wokenAt: null, endedAt: at('09:10') });

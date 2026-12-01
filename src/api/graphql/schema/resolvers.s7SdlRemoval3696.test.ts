@@ -61,7 +61,7 @@ it.each([false,true])('raw standbyEnabled=%s is an unknown delivery key before w
 });
 it('remaining delivery outputs have exactly the surviving settings', async () => {
  const {loadDeliverySettings}=await import('../../../lib/tickers/deliverySettings.js');
- const keys=['batchWindowSeconds','busyDelaySeconds','stuckWindowSeconds','checkPeriodSeconds','failedChecksToOverdue','darkAlarmWindowSeconds'].sort();
+ const keys=['batchWindowSeconds','busyDelaySeconds','stuckWindowSeconds','checkPeriodSeconds','failedChecksToOverdue','darkAlarmWindowSeconds','hostAlarmWindowSeconds'].sort();
  expect(Object.keys(await loadDeliverySettings(db,appId)).sort()).toEqual(keys);
  expect(Object.keys(await Q.appDeliverySettings({}, {appRef:appId},ctx(adminId))).sort()).toEqual(keys);
 });

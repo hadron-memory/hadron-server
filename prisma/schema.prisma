@@ -4163,6 +4163,9 @@ model App {
   /// #2755 — a worker's unacknowledged due wake raises the dark-worker alarm after this many seconds (300..86400;
   /// default 1800). Not `deliveryStuckWindowSeconds` (deprecated, hrn:node:hadronmemory.com:specs:cor:agt:050:26's window).
   deliveryDarkAlarmWindowSeconds    Int                  @default(1800) @map("delivery_dark_alarm_window_seconds")
+  /// #5735 — a host whose due wakes have waited this long, and that acknowledged no delivery in that time, raises the
+  /// host-delivery alarm (hrn:node:hadronmemory.com:specs:cor:agt:070:11, Proposed section beside it). 300..86400.
+  deliveryHostAlarmWindowSeconds    Int                  @default(600) @map("delivery_host_alarm_window_seconds")
   /// #2138 §3.6 — a TEAM pause, separate from every worker's own `pausedUntil`: a worker cannot lift
   /// it, and ending it never clears a self-pause. NULL = not paused.
   teamPausedAt                      DateTime?            @map("team_paused_at")
@@ -4277,6 +4280,8 @@ model App {
   hostSweepEpisodes       HostSweepEpisode[]
   saturationEpisodes      SaturationEpisode[]
   teamDarkEpisodes        TeamDarkEpisode[]
+  hostDeliveryEpisodes    HostDeliveryEpisode[]
+  hostDeliveryAcks        HostDeliveryAck[]
   automationAdoptionEvents AutomationAdoptionEvent[]
   automationTeamSnapshotGrants AppAutomationTeamSnapshotGrant[]
   automationTeamSnapshotGrantEvents AppAutomationTeamSnapshotGrantEvent[]
@@ -7870,7 +7875,8 @@ model AgentTaskCounter {
 ///   sealed record of who acted and what it concerned, and a foreign-key action would have to update the row.
 /// - An alarm has AgentTeamAlarmSchedule rows (who it wakes, and when) and at most one AlarmEscalationEnd.
 /// - An alarm that is about no task has one episode row that points at it: DarkWorkerEpisode,
-///   LeadCadenceEpisode, PostLimitEpisode, StartFailingEpisode, HostSweepEpisode or SaturationEpisode.
+///   LeadCadenceEpisode, PostLimitEpisode, StartFailingEpisode, HostSweepEpisode, SaturationEpisode or
+///   HostDeliveryEpisode.
 /// - WorkerDeliveryTaskEvent rows record the delivery of an event to a worker.
 ///
 /// Behaviour:
@@ -7884,7 +7890,7 @@ model AgentTaskCounter {
 ///   alarm with no task, which is why those have episode tables.
 /// - `txId` is the id of the writing transaction, set by the database, so a reader can page in commit order.
 /// - Most events are written by src/lib/agentTasks/events.ts. The modules that raise an alarm about no task
-///   insert their own alarm rows (darkWorker.ts, leadCadence.ts, postLimit.ts and sweepRuns.ts in
+///   insert their own alarm rows (darkWorker.ts, hostDelivery.ts, leadCadence.ts, postLimit.ts and sweepRuns.ts in
 ///   src/lib/agentTasks, and src/lib/desiredState/desiredStart.ts), and src/lib/stopSignals/notices.ts,
 ///   src/lib/hostOperations/sessionEnd.ts and src/lib/contextReset/contextReset.ts write events of their own.
 ///
@@ -7948,6 +7954,8 @@ model AgentTeamEvent {
   saturationEpisode SaturationEpisode?
   teamDarkEpisode TeamDarkEpisode? @relation("TeamDarkRaised")
   teamDarkRecovered TeamDarkEpisode? @relation("TeamDarkRecovered")
+  hostDeliveryEpisode   HostDeliveryEpisode? @relation("HostDeliveryRaised")
+  hostDeliveryRecovered HostDeliveryEpisode? @relation("HostDeliveryRecovered")
   /// #3934 (V77): the recorded end of this alarm's escalation, written once by the evaluator pass or the acknowledgement.
   escalationEnd AlarmEscalationEnd?
 
@@ -8067,6 +8075,8 @@ model AlarmEscalationEnd {
 ///   Uninstalling the App also ends its open episodes.
 /// - `noticePostedAt` is set when the platform's one team-channel post for the episode was written. The post
 ///   is retried on each pass while the episode is open and not yet posted.
+/// - While every host registration listing the worker has an open HostDeliveryEpisode, the episode is held
+///   (`heldAt`): no post and no owner woken. The release restarts the chain from that moment.
 /// - AlarmEscalationEnd and the wake schedule read `endedAt` to stop the alarm's escalation.
 ///
 /// Background: #2755.
@@ -8082,6 +8092,9 @@ model DarkWorkerEpisode {
   endedAt  DateTime? @map("ended_at")
   /// When the platform's one team-channel post for this episode was written; NULL until then (retried each pass while the episode is open).
   noticePostedAt DateTime? @map("notice_posted_at")
+  /// #5735 (R7) — set while the episode is held: every host registration listing the worker has an open
+  /// HostDeliveryEpisode, so no post is made and no owner is woken. Cleared by the release, which restarts the chain.
+  heldAt         DateTime? @map("held_at")
 
   app    App            @relation(fields: [appId], references: [id], onDelete: Cascade)
   worker Worker         @relation(fields: [workerId], references: [id], onDelete: Cascade)
@@ -8422,6 +8435,52 @@ model TeamDarkEpisode {
 
   @@index([appId, endedAt])
   @@map("team_dark_episodes")
+}
+
+/// #5735 — one period during which a host delivered nothing: a due wake of a worker it lists waited longer than
+/// the App's host alarm window and the host acknowledged no delivery in that time
+/// (hrn:node:hadronmemory.com:specs:cor:agt:070:11, Proposed section beside it). Written by the stall evaluator
+/// (src/lib/agentTasks/hostDelivery.ts) and closed by the host's own delivery acknowledgement.
+///
+/// Relationships: belongs to an App and is deleted with it. `hostId` is a plain value, as on HostRegistration.
+/// `eventId` is the one `alarm.host-delivery` raised in the opening transaction; `recoveredEventId` the one
+/// `host.delivery-recovered` written in the transaction that closed it, null for an episode that ended without a
+/// recovery (App gone, host removed, no unretired worker listed).
+///
+/// Behaviour: at most one OPEN row per (App, host) (partial unique index, prisma/host-delivery-invariants.sql).
+model HostDeliveryEpisode {
+  id               String    @id @default(cuid())
+  appId            String    @map("app_id")
+  hostId           String    @map("host_id")
+  eventId          String    @unique @map("event_id")
+  recoveredEventId String?   @unique @map("recovered_event_id")
+  openedAt         DateTime  @map("opened_at")
+  endedAt          DateTime? @map("ended_at")
+
+  app            App             @relation(fields: [appId], references: [id], onDelete: Cascade)
+  event          AgentTeamEvent  @relation("HostDeliveryRaised", fields: [eventId], references: [id], onDelete: Cascade)
+  recoveredEvent AgentTeamEvent? @relation("HostDeliveryRecovered", fields: [recoveredEventId], references: [id], onDelete: Cascade)
+
+  @@index([appId, endedAt])
+  @@map("host_delivery_episodes")
+}
+
+/// #5735 — when a host last acknowledged a delivery, and since when the platform has watched it
+/// (hrn:node:hadronmemory.com:specs:cor:agt:070:11, Proposed section beside it). One row per (App, host), written
+/// only by an accepted acknowledgement of a key bound to that host (and seeded at deploy for the hosts then
+/// registered, whose earlier acknowledgements nothing recorded).
+///
+/// Relationships: belongs to an App and is deleted with it.
+model HostDeliveryAck {
+  appId        String    @map("app_id")
+  hostId       String    @map("host_id")
+  watchedSince DateTime  @map("watched_since")
+  lastAckedAt  DateTime? @map("last_acked_at")
+
+  app App @relation(fields: [appId], references: [id], onDelete: Cascade)
+
+  @@id([appId, hostId])
+  @@map("host_delivery_acks")
 }
 
 /// Whether one worker is available for work, and if not, why and until when. It is one of the inputs to

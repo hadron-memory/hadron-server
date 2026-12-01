@@ -20,6 +20,10 @@ import { getMemoryEncryptionInfo } from '../../../lib/nodeCrypto.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
 import { joinHostForKey } from '../../../test/agentTeamHost.js';
 import { taskStallTick } from '../../../jobs/taskStallEvaluator.js';
+import { waitForLockWaiters } from '../../../test/lockWait.js';
+import { evaluateHostDelivery, recordHostDeliveryAck } from '../../../lib/agentTasks/hostDelivery.js';
+import { evaluateDarkWorkers } from '../../../lib/agentTasks/darkWorker.js';
+import { wakeDueOwners } from '../../../lib/agentTasks/stall.js';
 import { resolvers, type Context } from './resolvers.js';
 
 vi.mock('../../../integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
@@ -134,7 +138,8 @@ const alarms = () => events('alarm.host-delivery');
 const recoveries = () => events('host.delivery-recovered');
 const hostsAlarmed = async () => (await alarms()).map((a) => (a.payload as any).hostId).sort();
 type Wake = { worker: { id: string }; proof: string };
-const dueFor = async (k: Id, minutes: number): Promise<Wake[]> => (await at(minutes, () => Q.dueWakes({}, { appRef: app.id }, keyCtx(k)))).wakes;
+const dueAs = (c: Context, minutes: number): Promise<Wake[]> => at(minutes, async (): Promise<Wake[]> => (await Q.dueWakes({}, { appRef: app.id }, c)).wakes);
+const dueFor = (k: Id, minutes: number) => dueAs(keyCtx(k), minutes);
 const proofOf = (wakes: Wake[], name: Name) => wakes.find((x) => x.worker.id === w[name].id)!.proof;
 const ack = (minutes: number, c: Context, proofs: string[]) => at(minutes, () => M.acknowledgeWakes({}, { proofs }, c));
 /** Host orca1 reads and acknowledges `name`'s wake at `minutes`. */
@@ -187,7 +192,8 @@ describe('what counts as the host acknowledging (acceptance 2)', () => {
     expect(await alarms()).toEqual([]);
     await tick(19);
     const [alarm] = await alarms();
-    expect(alarm.payload).toMatchObject({ hostId: 'orca1', overdueWorkerCount: 1, lastAcknowledgedAt: expect.any(String) });
+    // Both wakes count: an acknowledged mention wake stays due until its worker reads it (cor:agt:080:04).
+    expect(alarm.payload).toMatchObject({ hostId: 'orca1', overdueWorkerCount: 2, lastAcknowledgedAt: expect.any(String) });
     expect(Math.abs(new Date((alarm.payload as any).lastAcknowledgedAt).getTime() - after(8).getTime())).toBeLessThan(5_000);
     expect((alarm.payload as any).episodeStart).toBe((alarm.payload as any).lastAcknowledgedAt);
   });
@@ -209,7 +215,7 @@ describe('what counts as the host acknowledging (acceptance 2)', () => {
     ['an empty batch acknowledgement', async () => { await at(8, () => M.acknowledgeDeliveryBatches({}, { batchIds: [] }, keyCtx(key1))); }],
     ['a refused acknowledgement', async () => { expect(await code(ack(8, keyCtx(key1), ['not-a-proof']))).toBe('WAKE_PROOF_INVALID'); }],
     ['an acknowledgement by a person', async () => {
-      const wakes: Wake[] = (await at(8, () => Q.dueWakes({}, { appRef: app.id }, ctx(manager.id)))).wakes;
+      const wakes: Wake[] = await dueAs(ctx(manager.id), 8);
       await ack(8, ctx(manager.id), [proofOf(wakes, 'Kit')]);
     }],
     ['another host acknowledging its own worker', async () => { await deliver('Rook', 8, key2); }],
@@ -340,15 +346,16 @@ describe('recovery and the end of an episode (acceptance 4)', () => {
     await tick(11);
     expect(await hostsAlarmed()).toEqual(['orca1']);
     await deliver('Rook', 12, key2);
-    const wakes: Wake[] = (await at(12, () => Q.dueWakes({}, { appRef: app.id }, ctx(manager.id)))).wakes;
+    const wakes: Wake[] = await dueAs(ctx(manager.id), 12);
     const proof = proofOf(wakes, 'Kit');
     expect(await code(ack(12, keyCtx(foreignKey, foreignApp.id), [proof]))).toBeDefined();
     await ack(12, ctx(manager.id), [proof]);
     await tick(13);
     expect(await recoveries()).toEqual([]);
-    // Still open: no second alarm although the condition holds.
+    // Still open: no second alarm for this host although the condition holds.
     await tick(40);
-    expect(await hostsAlarmed()).toEqual(['orca1']);
+    expect((await hostsAlarmed()).filter((h) => h === 'orca1')).toHaveLength(1);
+    expect(await recoveries()).toEqual([]);
   });
 
   it('wakes that stop being due without the host acknowledging leave it open', async () => {
@@ -373,6 +380,8 @@ describe('recovery and the end of an episode (acceptance 4)', () => {
     const [row] = await db.$queryRaw<{ ended_at: Date | null }[]>`SELECT ended_at FROM host_delivery_episodes WHERE event_id = ${alarm.id}`;
     expect(row.ended_at).not.toBeNull();
     expect(await recoveries()).toEqual([]);
+    await tick(40);
+    expect(await alarms()).toHaveLength(1); // nothing reopens it
   });
 
   it('acknowledging the alarm ends no episode', async () => {
@@ -400,7 +409,9 @@ describe('dark notices are held while the host alarm is open (R7, acceptance 6)'
     expect(await darkPosts()).toEqual([]);
     expect(await woken(kit.id)).toEqual([false]);
 
-    await deliver('Ada', 61); // the host is back; Kit's wake is still undelivered
+    await deliver('Ada', 61); // the host is back
+    // Ada works again; Kit's wake is still undelivered.
+    await db.session.updateMany({ where: { workerId: w.Ada.id }, data: { updatedAt: after(61) } });
     await tick(62);
     expect(await darkPosts()).toEqual(['Kit has gone dark (wake unacknowledged).']);
     expect(await woken(kit.id)).toEqual([true]);
@@ -417,6 +428,7 @@ describe('dark notices are held while the host alarm is open (R7, acceptance 6)'
     const kit = (await darkAlarmOf('Kit'))!;
     expect(await woken(kit.id)).toEqual([false, false]);
     await deliver('Ada', 90);
+    await setWindows({ deliveryHostAlarmWindowSeconds: 86_400 }); // no second outage in this scenario
     await tick(91);
     expect(await woken(kit.id)).toEqual([true, false]);
     await tick(105);
@@ -439,6 +451,7 @@ describe('dark notices are held while the host alarm is open (R7, acceptance 6)'
     await tick(90);
     expect(await woken(kit.id)).toEqual([true, false]);
     await deliver('Ada', 91);
+    await setWindows({ deliveryHostAlarmWindowSeconds: 86_400 });
     await tick(92);
     expect(await woken(kit.id)).toEqual([true, false]);
     expect(await darkPosts()).toHaveLength(2);
@@ -525,5 +538,110 @@ describe('who sees it and who may act (acceptance 8)', () => {
     expect((await alarms())[0].acknowledgedAt).toBeNull();
     await M.acknowledgeAlarm({}, { eventId: alarm.id }, ctx(manager.id));
     expect((await alarms())[0].acknowledgedAt).not.toBeNull();
+  });
+});
+
+describe('guards inside the passes (acceptance 9)', () => {
+  it('is judged again inside the opening transaction, serialized against the host acknowledging', async () => {
+    await say(['Kit']);
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    let locked!: () => void;
+    const holding = new Promise<void>((r) => { locked = r; });
+    // The acknowledging transaction: it holds the App's wake-budget lock and has not yet committed.
+    const acking = db.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${'wakebudget:' + app.id}, 0))`;
+      locked();
+      await gate;
+      await recordHostDeliveryAck(tx, app.id, 'orca1', after(10));
+    }, { timeout: 120_000 });
+    await holding;
+    const pass = evaluateHostDelivery(db, after(11)); // its first read sees no acknowledgement
+    await waitForLockWaiters(db, 1, 60_000);
+    release();
+    await acking;
+    expect(await pass).toEqual([]);
+    expect(await alarms()).toEqual([]);
+  });
+
+  it('counts silence from the watch start where one is recorded (the deploy seed)', async () => {
+    await say(['Kit']);
+    await db.hostDeliveryAck.create({ data: { appId: app.id, hostId: 'orca1', watchedSince: after(5) } });
+    await tick(11);
+    expect(await alarms()).toEqual([]);
+    await tick(16);
+    expect((await alarms())[0].payload).toMatchObject({ lastAcknowledgedAt: null });
+  });
+
+  it('does not count the time a spent budget withheld a wake the day before', async () => {
+    await say(['Kit']);
+    // A pass shortly after the next UTC midnight; yesterday's budget was spent.
+    const midnight = new Date(Date.UTC(T0.getUTCFullYear(), T0.getUTCMonth(), T0.getUTCDate() + 1));
+    const minutes = (midnight.getTime() - T0.getTime()) / MIN;
+    await db.session.updateMany({ data: { updatedAt: after(minutes - 60) } });
+    await db.app.update({ where: { id: app.id }, data: { wakeDailyBudget: 5 } });
+    await db.appWakeDay.create({ data: { appId: app.id, day: new Date(midnight.getTime() - 86_400_000), wakes: 5 } });
+    expect(await at(minutes + 5, () => evaluateHostDelivery(db, after(minutes + 5)))).toEqual([]);
+    expect(await at(minutes + 11, () => evaluateHostDelivery(db, after(minutes + 11)))).toHaveLength(1);
+  });
+
+  const twoManagers = () => db.orgMember.create({ data: { organizationId: org.id, userId: participant.id, role: 'ADMIN' } });
+
+  it('a recovery stops the climb to the next manager and records the end', async () => {
+    await twoManagers();
+    await say(['Kit', 'Ada']);
+    await tick(11);
+    const [alarm] = await alarms();
+    expect(await woken(alarm.id)).toEqual([true, false]);
+    await deliver('Ada', 12);
+    await tick(30);
+    expect((await woken(alarm.id))[1]).toBe(false);
+    expect(await db.alarmEscalationEnd.findUnique({ where: { eventId: alarm.id } })).not.toBeNull();
+  });
+
+  /** Kit's dark alarm, raised and held under orca1's open alarm, with a two-owner chain. */
+  const heldKit = async () => {
+    await setWindows({ deliveryDarkAlarmWindowSeconds: 900 });
+    await db.worker.update({ where: { id: w.Lead.id }, data: { reportsToWorkerId: w.Rook.id } });
+    await say(['Kit', 'Ada']);
+    await tick(11);
+    await tick(20);
+    const kit = (await darkAlarmOf('Kit'))!;
+    expect(await woken(kit.id)).toEqual([false, false]);
+    return kit;
+  };
+
+  it('a held episode stays unwoken after the recovery until the release restarts its chain', async () => {
+    const kit = await heldKit();
+    await deliver('Ada', 90);
+    await wakeDueOwners(db, after(90.5)); // between the acknowledgement and the dark pass: its rows are long due
+    expect(await woken(kit.id)).toEqual([false, false]);
+  });
+
+  it('a held worker is neither woken nor posted even with no mark on its episode', async () => {
+    await setWindows({ deliveryDarkAlarmWindowSeconds: 900 });
+    // A test-only trigger that refuses every mark, so only the predicates stand between the held worker and a notice.
+    await db.$executeRawUnsafe(`CREATE OR REPLACE FUNCTION t5735_no_mark() RETURNS trigger LANGUAGE plpgsql AS $f$ BEGIN NEW.held_at := NULL; RETURN NEW; END $f$`);
+    await db.$executeRawUnsafe(`CREATE TRIGGER t5735_no_mark BEFORE INSERT OR UPDATE ON dark_worker_episodes FOR EACH ROW EXECUTE FUNCTION t5735_no_mark()`);
+    try {
+      await say(['Kit', 'Ada']);
+      await tick(11);
+      await at(20, () => evaluateDarkWorkers(db, after(20)));
+      await wakeDueOwners(db, after(40));
+      const kit = (await darkAlarmOf('Kit'))!;
+      expect(await woken(kit.id)).toEqual([false]);
+      expect(await darkPosts()).toEqual([]);
+    } finally {
+      await db.$executeRawUnsafe('DROP TRIGGER IF EXISTS t5735_no_mark ON dark_worker_episodes');
+      await db.$executeRawUnsafe('DROP FUNCTION IF EXISTS t5735_no_mark()');
+    }
+  });
+
+  it('closes the unwoken rows of an episode that ended while held', async () => {
+    const kit = await heldKit();
+    await db.session.updateMany({ where: { workerId: w.Kit.id }, data: { endedAt: after(21) } });
+    await tick(60);
+    const rows = await db.agentTeamAlarmSchedule.findMany({ where: { eventId: kit.id } });
+    expect(rows.map((r) => [r.wokenAt, r.endedAt !== null])).toEqual([[null, true], [null, true]]);
   });
 });
