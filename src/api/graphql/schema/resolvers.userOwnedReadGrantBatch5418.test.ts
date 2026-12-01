@@ -117,25 +117,36 @@ describe("SECOND P2: the key's memories list judges the App's grants once, howev
     const granted = [await userOwned('knowledge'), await userOwned('group')];
     const ungranted = await userOwned('knowledge');
     for (const m of granted) await activeGrant(m.id);
-    const listedIds = async () => new Set(((await gql(keyAuth(), LIST(200))).data?.memories?.items ?? []).map((m: { id: string }) => m.id));
-    const point = async (id: string) => (await gql(keyAuth(), MEMORY, { ref: id })).data?.memory?.id === id;
+    // BLIND delta P2: a GraphQL error or missing data throws, never reads as "not listed" or "not served".
+    const listedIds = async () => {
+      const r = await gql(keyAuth(), LIST(200));
+      if (r.errors?.length || !r.data?.memories) throw new Error(`memories: ${JSON.stringify(r)}`);
+      return new Set((r.data.memories.items as Array<{ id: string }>).map((m) => m.id));
+    };
+    const point = async (id: string) => {
+      const r = await gql(keyAuth(), MEMORY, { ref: id });
+      if (r.errors?.length || !r.data || !('memory' in r.data)) throw new Error(`memory(ref:): ${JSON.stringify(r)}`);
+      if (r.data.memory === null) return false;
+      if (r.data.memory.id !== id) throw new Error(`memory(ref:) served another memory: ${JSON.stringify(r)}`);
+      return true;
+    };
+    const both = async (id: string) => ({ id, listed: (await listedIds()).has(id), point: await point(id) });
 
-    const ids = await listedIds();
-    for (const m of [...granted, ungranted]) expect({ id: m.id, listed: ids.has(m.id) }).toEqual({ id: m.id, listed: await point(m.id) });
-    expect(ids.has(ungranted.id)).toBe(false);
+    // Before the revoke: both granted memories are served on both paths, the ungranted one on neither.
+    expect(await both(granted[0].id)).toEqual({ id: granted[0].id, listed: true, point: true });
+    expect(await both(granted[1].id)).toEqual({ id: granted[1].id, listed: true, point: true });
+    expect(await both(ungranted.id)).toEqual({ id: ungranted.id, listed: false, point: false });
 
-    // No snapshot outlives its request: a grant revoked between two lists leaves the second.
+    // No snapshot outlives its request: a grant revoked between two lists leaves the second, and only that one.
     await db.$executeRawUnsafe(`UPDATE grants SET revoked_at = now(), revoked_by = $1 WHERE grantee_app_id = $2 AND action_values->>'memory' = $3`,
       alice, app.id, granted[0].id);
-    const after = await listedIds();
-    expect(after.has(granted[0].id)).toBe(false);
-    expect(await point(granted[0].id)).toBe(false);
-    expect(after.has(granted[1].id)).toBe(true);
+    expect(await both(granted[0].id)).toEqual({ id: granted[0].id, listed: false, point: false });
+    expect(await both(granted[1].id)).toEqual({ id: granted[1].id, listed: true, point: true });
   });
 });
 
 describe('LOCAL P3: personal and private answer before the grant arm, whatever the judge names', () => {
-  it.each(['personal', 'private'] as const)('a judge that names a %s memory opens it on no surface', async (cls) => {
+  it.each(['personal', 'private'] as const)('a judge that names a %s memory opens it on neither MCP\'s row gate nor GraphQL\'s memory(ref:)', async (cls) => {
     const m = await db.memory.create({
       data: { id: generateId(), name: 'p', urn: `alice-${generateId().slice(-8)}:${cls}`, class: cls, visibility: null, userId: alice, ownerUserId: alice } as never,
     });
@@ -145,9 +156,9 @@ describe('LOCAL P3: personal and private answer before the grant arm, whatever t
     injected.add(k.id);
     for (const auth of [keyAuth(), runAuth()]) {
       expect(await canReadMemory(db as never, auth, k.id)).toBe(true);
-      expect((await gql(auth, MEMORY, { ref: k.id })).data?.memory?.id).toBe(k.id);
+      expect(await gql(auth, MEMORY, { ref: k.id })).toEqual({ data: { memory: { id: k.id } } });
       expect(await canReadMemory(db as never, auth, m.id)).toBe(false);
-      expect((await gql(auth, MEMORY, { ref: m.id })).data?.memory ?? null).toBeNull();
+      expect(await gql(auth, MEMORY, { ref: m.id })).toEqual({ data: { memory: null } }); // no errors, an explicit null
     }
   });
 });
