@@ -2455,6 +2455,13 @@ model Agent {
   /// LONG_LIVED Agent that its host reports idle is reset (`worker.reset-context`), at most once an hour. Null (the default)
   /// is no cap. Written by whoever manages the Agent, like `usesTasks`. `chk_agents_context_cap` keeps it at 1 or more.
   contextCap            Int?            @map("context_cap")
+  /// How many pending or started tasks the platform's matcher lets ONE worker of this Agent hold (free for work,
+  /// hrn:node:hadronmemory.com:specs:cor:agt:060:05; Holger's direction of 2026-12-01, not yet written there). Default 1:
+  /// a worker that holds any open task is given no other, as before this column existed. A higher value lets the matcher
+  /// assign while the worker holds fewer open tasks than this. It bounds the MATCHER only: an assigner may still assign
+  /// a task directly to a worker that holds others. Written by whoever manages the Agent, like `usesTasks`.
+  /// `chk_agents_open_task_limit` keeps it from 1 to 100.
+  openTaskLimit         Int             @default(1) @map("open_task_limit")
   /// #5027 (hrn:node:hadronmemory.com:specs:cor:acl:030:01) — the home a chat takes when `startChat` names neither
   /// `memoryRef` nor `scope`. Null (the default) keeps today's behaviour. Written by whoever manages the Agent
   /// (hrn:node:hadronmemory.com:specs:cor:dmo:050:13), like `usesTasks`.
