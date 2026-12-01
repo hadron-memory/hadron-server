@@ -3,6 +3,7 @@ import { db } from '../../../integrations/db/client.js';
 import { cleanDb } from '../../../test/helpers.js';
 import { generateId } from '../../../lib/id.js';
 import { resolvers, type Context } from './resolvers.js';
+import { typeResolvers } from './resolvers.types.js';
 
 vi.mock('../../../integrations/objectstore/index.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../integrations/objectstore/index.js')>()),
@@ -32,14 +33,16 @@ describe('#5669 asset gates preserve caller authority', () => {
     const page = await resolvers.Query.memoryAssets({}, { memoryRef: memoryId }, ctx);
     expect(page.assets.map((a: { id: string }) => a.id)).toContain(assetId);
     expect((await resolvers.Query.assetDownloadUrl({}, { assetId }, ctx)).url).toBe('https://example.test/get');
+    expect((await typeResolvers.Node.asset({ memoryId: 'other-memory', data: { asset: { id: assetId } } }, {}, ctx))?.id).toBe(assetId);
     const ticket = await resolvers.Mutation.beginAssetUploadV2({}, { input: { memoryRef: memoryId, filename: 'new.pdf', mimeType: 'application/pdf', sizeBytes: 123, uploadIntent: 'USER' } }, ctx);
     expect(ticket.putUrl).toBe('https://example.test/put');
   });
-  it.each(['session', 'refused', 'run'] as const)('refuses %s on each asset door after revocation', async (kind) => {
-    const extra = kind === 'session' ? { sessionId: generateId() } : kind === 'refused' ? { sessionBindingRefused: true } : { clientId: `run:${generateId()}` };
+  it.each(['session', 'refused', 'request-session', 'request-refused', 'run'] as const)('refuses %s on each asset door after revocation', async (kind) => {
+    const extra = kind === 'session' ? { sessionId: generateId() } : kind === 'refused' ? { sessionBindingRefused: true } : kind === 'request-session' ? { requestSession: { sessionId: generateId(), refused: false } } : kind === 'request-refused' ? { requestSession: { refused: true } } : { clientId: `run:${generateId()}` };
     const ctx = context(extra);
     await expect(resolvers.Query.memoryAssets({}, { memoryRef: memoryId }, ctx)).rejects.toMatchObject({ code: 'NOT_FOUND' });
     await expect(resolvers.Query.assetDownloadUrl({}, { assetId }, ctx)).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    expect(await typeResolvers.Node.asset({ memoryId: 'other-memory', data: { asset: { id: assetId } } }, {}, ctx)).toBeNull();
     await expect(resolvers.Mutation.beginAssetUploadV2({}, { input: { memoryRef: memoryId, filename: 'new.pdf', mimeType: 'application/pdf', sizeBytes: 123, uploadIntent: 'USER' } }, ctx)).rejects.toMatchObject({ code: 'PERMISSION_DENIED' });
     await expect(resolvers.Mutation.createAssetReferenceNode({}, { input: { assetRef: assetId, nodeUrn: `hrn:node:${memoryUrn}:ref`, name: 'ref' } }, ctx)).rejects.toMatchObject({ code: 'NOT_FOUND' });
   });
