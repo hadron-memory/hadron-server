@@ -111,7 +111,7 @@ beforeAll(async () => {
   await db.node.createMany({ data: [
     { id:'live3596', memoryId, loc:'filtered:live', name:'live' },
     { id:'deleted3596', memoryId, loc:'filtered:deleted:hidden', name:'deleted', deletedAt:new Date() },
-    { id:'system3596', memoryId, loc:'filtered:system:hidden', name:'system', nodeType:'system' },
+    { id:'system3596', memoryId, loc:'filtered:system', name:'system', nodeType:'system' },
     { id:'shadow3596', memoryId, loc:'filtered:shadow:hidden', name:'shadow' },
     { id:'wide-deleted3596', memoryId, loc:'wide:n000500-deleted', name:'deleted', seq:-20, deletedAt:new Date() },
     { id:'wide-system3596', memoryId, loc:'wide:n000500-system', name:'system', seq:-20, nodeType:'system' },
@@ -199,7 +199,7 @@ describe('#3596 sibling-bounded hybrid', () => {
       await tx.$executeRaw`SET LOCAL plan_cache_mode = force_generic_plan`;
       return readLocSegments(observe(tx, true), { memoryIds:[memoryId], excludeNodeIds:wideExclusions, parent:'wide', limit:20, after:null });
     }, { timeout: 15_000 });
-    expect(page.items.map(row => row.segment)).toEqual(['n099999', ...Array.from({length:19}, (_, i) => `n${String(i+1).padStart(6,'0')}`)]);
+    expect(page.items.map(row => row.segment)).toEqual(['n000500-system', 'n099999', ...Array.from({length:18}, (_, i) => `n${String(i+1).padStart(6,'0')}`)]);
     expect(page.items.every(row => row.hasNode && row.memoryId === memoryId)).toBe(true);
     expect(page.hasMore).toBe(true);
     const plan = plans.at(-1);
@@ -208,7 +208,7 @@ describe('#3596 sibling-bounded hybrid', () => {
     const flatScans = nodes(plan.Plan).filter(n => /^flat_node(?:_\d+)?$/.test(n.Alias ?? ''));
     expect(flatScans.length).toBeGreaterThan(0);
     for (const scan of flatScans) {
-      expect(scan['Index Name']).toBe('nodes_memory_segment_key_eligible_idx');
+      expect(scan['Index Name']).toBe('nodes_memory_segment_key_all_types_idx');
       // Per-loop bounds alone would hide work repeated across every block.
       expect(tupleVisits(scan)).toBeLessThanOrEqual(110_000);
     }
@@ -245,13 +245,14 @@ describe('#3596 sibling-bounded hybrid', () => {
   }, 120_000);
 
 
-  it.each([false, true])('the flat arm retains memory, deletion, system/comment and inherited-shadow eligibility (generic %s)', async generic => {
+  it.each([false, true])('the flat arm retains memory, deletion, system/comment and inherited-shadow eligibility, a system node counted (generic %s)', async generic => {
     const args = { memoryIds:[memoryId], excludeNodeIds:['shadow3596'], parent:'filtered', limit:20, after:null };
     const page = generic ? await db.$transaction(async tx => {
       await tx.$executeRawUnsafe("SET LOCAL statement_timeout = '5s'");
       return readLocSegments(observe(tx, true), args);
     }, { timeout: 15_000 }) : await readLocSegments(observed, args);
-    expect(page.items).toEqual([{segment:'live', hasNode:true, memoryId}]);
+    // #5639: a system-type node is eligible by default; only deleted, comment and the inherited shadow stay out.
+    expect(page.items).toEqual([{segment:'live', hasNode:true, memoryId}, {segment:'system', hasNode:true, memoryId}]);
     expect(page.hasMore).toBe(false);
     expectFlat(plans.at(-1));
     const scans = nodes(plans.at(-1).Plan).filter(n => n['Relation Name'] === 'nodes');
@@ -293,8 +294,9 @@ describe('#3596 sibling-bounded hybrid', () => {
     }
     expect(ended).toBe(true);
     expect(seen).toEqual(expected.items);
-    expect(seen).toHaveLength(count);
-    expect(new Set(seen.map(row => row.segment)).size).toBe(count);
+    // #5639: the system-type sibling is eligible, so the parent has count + 1 segments (the deleted one stays out).
+    expect(seen).toHaveLength(count + 1);
+    expect(new Set(seen.map(row => row.segment)).size).toBe(count + 1);
   }, 120_000);
 
   it('pages two flat memories spanning multiple blocks identically to skip-only', async () => {

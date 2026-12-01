@@ -32,7 +32,7 @@ const statementOf = (sql: string): string => {
 };
 
 describe('#2836 eligible-row index: lockstep and list drift', () => {
-  const migration = statementOf(readFileSync(new URL('migrations/20261106050000_nodes_segment_key_eligible_index/migration.sql', root), 'utf8'));
+  const migration = statementOf(readFileSync(new URL('migrations/20261201000000_nodes_segment_key_all_types_index/migration.sql', root), 'utf8'));
   const postPush = statementOf(readFileSync(new URL('post-push.sql', root), 'utf8'));
 
   it('the migration and post-push.sql carry the identical statement', () => {
@@ -40,7 +40,9 @@ describe('#2836 eligible-row index: lockstep and list drift', () => {
   });
 
   it('the index WHERE clause is the walk predicate, built from the shared default list plus comment', () => {
-    expect(SEGMENT_INELIGIBLE_NODE_TYPES).toEqual([...UNQUALIFIED_SEARCH_EXCLUDED_NODE_TYPES, 'comment']);
+    // #5639: browsing shows every type; only comment stays out (search's own default list is separate).
+    expect(SEGMENT_INELIGIBLE_NODE_TYPES).toEqual(['comment']);
+    expect(UNQUALIFIED_SEARCH_EXCLUDED_NODE_TYPES).toEqual(['system', 'chat-message']);
     expect(migration).toContain(`ON nodes (memory_id, ((replace(loc, ':', chr(1))) COLLATE "C"))`);
     expect(migration.endsWith(`WHERE ${segmentEligibleSql()};`)).toBe(true);
     expect(segmentEligibleSql('n')).toBe(segmentEligibleSql().replace(/\b(deleted_at|node_type|loc) /g, 'n.$1 '));
@@ -81,6 +83,10 @@ describe('#2836 eligible-row index: both walk legs scan it', () => {
         ...Array.from({ length: 3000 }, (_, i) => ({
           ...base, id: generateId(), loc: `team-chat:messages:${String(i).padStart(5, '0')}`, nodeType: 'chat-message', seq: i + 1,
         })),
+        // #5639: a parent with few segments and many system descendants (an Agent system memory's conversations).
+        ...Array.from({ length: 3000 }, (_, i) => ({
+          ...base, id: generateId(), loc: `agent-sys:conv:${String(i).padStart(5, '0')}`, nodeType: 'system',
+        })),
       ],
     });
     await db.$executeRawUnsafe('ANALYZE nodes');
@@ -89,7 +95,7 @@ describe('#2836 eligible-row index: both walk legs scan it', () => {
   type PlanNode = { 'Node Type': string; 'Relation Name'?: string; 'Index Name'?: string; Plans?: PlanNode[] };
   const flatten = (n: PlanNode): PlanNode[] => [n, ...(n.Plans ?? []).flatMap(flatten)];
 
-  it.for([['root', ''], ['a message-only branch', 'team-chat'], ['the messages prefix', 'team-chat:messages']] as const)(
+  it.for([['root', ''], ['a message-only branch', 'team-chat'], ['the messages prefix', 'team-chat:messages'], ['a system-only branch', 'agent-sys'], ['many system descendants', 'agent-sys:conv']] as const)(
     '%s: every scan of nodes is an index scan of the eligible-row index, chooser, walk legs and flat blocks',
     async ([, parent], ctx) => {
       // EXPLAIN (GENERIC_PLAN) needs PostgreSQL 16+, but README.md advertises PostgreSQL 15+ (#3639).

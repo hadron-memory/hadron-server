@@ -12030,8 +12030,15 @@ export const typeDefs = `#graphql
     it, all give the identical empty page. Rows are grouped by memory id; inside a memory, node-backed
     segments with a position come first by position, then every other segment by name (ruling 0217).
     Default page 20, cap 200 (larger is served as 200); after is the previous page's endCursor.
+
+    #5639: browsing shows every node type by default, system and chat-message included, unlike search
+    (findNodes leaves those two out unless asked). nodeTypes narrows the read to those types: a branch
+    appears only when at least one of its nodes has a listed type. It validates like NodeFilter.nodeTypes
+    (hrn:node:hadronmemory.com:specs:cor:api:090:02): exact values, an empty list or more than 20 entries is
+    BAD_USER_INPUT, the comment type is refused, null is omitted. Soft-deleted and comment nodes and the
+    SYSTEM memory class stay left out as before.
     """
-    memoryLocSegments(memoryRefs: [ID!]!, parentLoc: String!, limit: Int, after: String): LocSegmentsPage!
+    memoryLocSegments(memoryRefs: [ID!]!, parentLoc: String!, limit: Int, after: String, nodeTypes: [String!]): LocSegmentsPage!
 
     """
     #2190 (hrn:node:hadronmemory.com:specs:cor:dmo:050:17): the memories appNodes

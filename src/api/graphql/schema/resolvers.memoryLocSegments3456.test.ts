@@ -150,7 +150,7 @@ describe('#3456 S6 and the findNodes defaults', () => {
     expect(names(await segs({ memoryRefs: [M.id], parentLoc: '' }))).toEqual(['keep']);
   });
 
-  it('a branch made only of comment or system-type nodes is not listed; a deleted node does not make hasNode true', async () => {
+  it('a branch made only of comment nodes is not listed (a system-type one is, #5639); a deleted node does not make hasNode true', async () => {
     await mkComment('c1:x');
     await mk('s1:x', { nodeType: 'system' });
     await mk('h', { deletedAt: new Date() });
@@ -160,6 +160,7 @@ describe('#3456 S6 and the findNodes defaults', () => {
     expect(page.items).toEqual([
       { segment: 'h', hasNode: false, memoryId: M.id },
       { segment: 'real', hasNode: true, memoryId: M.id },
+      { segment: 's1', hasNode: false, memoryId: M.id },
     ]);
   });
 
@@ -280,30 +281,34 @@ describe('#3586 review folds', () => {
     }
   });
 
-  it('a system-type node that sorts first under the prefix does not become a segment (first probe)', async () => {
+  it('a system-type node that sorts first under the prefix is a segment (first probe; #5639 every type by default), and a types list leaves it out', async () => {
     await mk('0sys:x', { nodeType: 'system' });
     await mk('real');
-    expect(names(await segs({ memoryRefs: [M.id], parentLoc: '' }))).toEqual(['real']);
+    expect(names(await segs({ memoryRefs: [M.id], parentLoc: '' }))).toEqual(['0sys', 'real']);
+    expect(names(await segs({ memoryRefs: [M.id], parentLoc: '', nodeTypes: ['info'] }))).toEqual(['real']);
     await mk('p:0sys', { nodeType: 'system' });
     await mk('p:real');
-    expect(names(await segs({ memoryRefs: [M.id], parentLoc: 'p' }))).toEqual(['real']);
+    expect(names(await segs({ memoryRefs: [M.id], parentLoc: 'p' }))).toEqual(['0sys', 'real']);
+    expect(names(await segs({ memoryRefs: [M.id], parentLoc: 'p', nodeTypes: ['info'] }))).toEqual(['real']);
   });
 });
 
-// #2836 (cor:api:090:05 rev 5): segments share findNodes' default exclusions, so chat-message
-// nodes are left out like system ones. Each pin below targets one walk leg: reverting the seed
+// #5639 (cor:api:090:05, D-2026-11-30-R4) reverses #2836 for browsing: chat-message nodes are shown by default,
+// unlike search, and a nodeTypes list leaves them out. Each pin targets one walk leg: reverting the seed
 // leg alone fails the first, reverting the recursive leg alone fails the second.
-describe('#2836: chat-message is a default exclusion for segments', () => {
+describe('#5639: chat-message nodes are shown by default (they were a default exclusion under #2836)', () => {
   const msg = (loc: string, seq = 1) => mk(loc, { nodeType: 'chat-message', seq });
 
-  it('seed leg: a message-only branch that sorts first under the prefix is not a segment', async () => {
+  it('seed leg: a message-only branch that sorts first under the prefix is a segment; a types list leaves it out', async () => {
     await msg('0chat:messages:001');
     await msg('0chat:messages:002', 2);
     await mk('real');
-    expect(names(await segs({ memoryRefs: [M.id], parentLoc: '' }))).toEqual(['real']);
+    expect(names(await segs({ memoryRefs: [M.id], parentLoc: '' }))).toEqual(['0chat', 'real']);
+    expect(names(await segs({ memoryRefs: [M.id], parentLoc: '', nodeTypes: ['info'] }))).toEqual(['real']);
     await msg('p:0msgs:001');
     await mk('p:real');
-    expect(names(await segs({ memoryRefs: [M.id], parentLoc: 'p' }))).toEqual(['real']);
+    expect(names(await segs({ memoryRefs: [M.id], parentLoc: 'p' }))).toEqual(['0msgs', 'real']);
+    expect(names(await segs({ memoryRefs: [M.id], parentLoc: 'p', nodeTypes: ['info'] }))).toEqual(['real']);
   });
 
   it('recursive leg: message-only and message-rooted branches after an eligible one; siblings, record and hasNode controls', async () => {
@@ -311,36 +316,39 @@ describe('#2836: chat-message is a default exclusion for segments', () => {
     await mk('team-chat', { nodeType: 'chat' });
     for (let i = 1; i <= 3; i++) await msg(`team-chat:messages:00${i}`, i);
     await msg('mid-chat:messages:001');
-    // A segment with both a message block and an eligible node: listed, but only for the eligible node.
     await msg('mixed:msgs:001');
     await msg('mixed:msgs:002', 2);
     await mk('mixed:note');
-    // A message at the segment's own loc does not make it node-backed.
+    // A message at the segment's own loc makes it node-backed now.
     await msg('withnode');
     await mk('withnode:x');
     await mk('zz-rec', { nodeType: 'record' });
 
     const root = await segs({ memoryRefs: [M.id], parentLoc: '' });
+    // withnode is a chat-message with a position (seq 1), and positioned segments come first (ruling 0217).
     expect(root.items).toEqual([
+      { segment: 'withnode', hasNode: true, memoryId: M.id },
       { segment: 'doc', hasNode: true, memoryId: M.id },
+      { segment: 'mid-chat', hasNode: false, memoryId: M.id },
       { segment: 'mixed', hasNode: false, memoryId: M.id },
       { segment: 'team-chat', hasNode: true, memoryId: M.id },
-      { segment: 'withnode', hasNode: false, memoryId: M.id },
       { segment: 'zz-rec', hasNode: true, memoryId: M.id },
     ]);
-    expect(names(await segs({ memoryRefs: [M.id], parentLoc: 'team-chat' }))).toEqual([]);
-    expect(names(await segs({ memoryRefs: [M.id], parentLoc: 'mixed' }))).toEqual(['note']);
-
-    // Parity with findNodes' unqualified read of the same memory.
-    const fn = await findNodes({ filter: { memoryRefs: [M.id] }, limit: 200 });
-    const expected = [...new Set<string>(fn.hits.map((h: any) => (h.node.loc as string).split(':')[0]))].sort();
-    expect(names(root).sort()).toEqual(expected);
+    expect(names(await segs({ memoryRefs: [M.id], parentLoc: 'team-chat:messages' }))).toEqual(['001', '002', '003']);
+    expect(names(await segs({ memoryRefs: [M.id], parentLoc: 'mixed' }))).toEqual(['msgs', 'note']);
+    // Narrowed to info: the message-only branches are gone, a branch with one listed node stays, withnode is no longer node-backed.
+    const narrowed = await segs({ memoryRefs: [M.id], parentLoc: '', nodeTypes: ['info'] });
+    expect(narrowed.items).toEqual([
+      { segment: 'doc', hasNode: true, memoryId: M.id },
+      { segment: 'mixed', hasNode: false, memoryId: M.id },
+      { segment: 'withnode', hasNode: false, memoryId: M.id },
+    ]);
   });
 
-  it('an explicit chat-message read is still findNodes\' job: the messages exist and stay readable there', async () => {
+  it('the browse read is wider than search by design: findNodes\' unqualified read leaves the messages out, segments show them', async () => {
     await msg('team-chat:messages:001');
-    const fn = await findNodes({ filter: { memoryRefs: [M.id], nodeType: 'chat-message' }, limit: 10 });
-    expect(fn.hits.map((h: any) => h.node.loc)).toEqual(['team-chat:messages:001']);
-    expect(names(await segs({ memoryRefs: [M.id], parentLoc: '' }))).toEqual([]);
+    const fn = await findNodes({ filter: { memoryRefs: [M.id] }, limit: 10 });
+    expect(fn.hits.map((h: any) => h.node.loc)).toEqual([]);
+    expect(names(await segs({ memoryRefs: [M.id], parentLoc: '' }))).toEqual(['team-chat']);
   });
 });

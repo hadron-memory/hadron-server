@@ -45,7 +45,7 @@ describe('#5639: every node type by default', () => {
     await mk('0chat:messages:001', { nodeType: 'chat-message' });
     await mk('p:0msgs:001', { nodeType: 'chat-message' });
     await mk('p:real');
-    expect(names(await segs({ memoryRefs: [M.id], parentLoc: '' }))).toEqual(['0chat', 'team-chat']);
+    expect(names(await segs({ memoryRefs: [M.id], parentLoc: '' }))).toEqual(['0chat', 'p', 'team-chat']);
     expect(names(await segs({ memoryRefs: [M.id], parentLoc: 'team-chat' }))).toEqual(['messages']);
     expect(names(await segs({ memoryRefs: [M.id], parentLoc: 'team-chat:messages' }))).toEqual(['001', '002', '003']);
     expect(names(await segs({ memoryRefs: [M.id], parentLoc: 'p' }))).toEqual(['0msgs', 'real']);
