@@ -166,7 +166,7 @@ import {
   isGoogleDriveConnectConfigured,
 } from './integrations/googleDrive/auth.js';
 import { mountMailboxConnectRoutes } from './integrations/mailboxConnect.js';
-import { recordSessionOutcome } from './lib/sessionOutcome.js';
+import { mapSessionOutcomeResult, recordSessionOutcome } from './lib/sessionOutcome.js';
 import { INDEXED_MEMORY_WHERE } from './lib/embedding/indexing.js';
 
 /**
@@ -1460,28 +1460,8 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
         outcomeRef,
         outcomeMeta,
       });
-      switch (result.kind) {
-        case 'out_of_range':
-          res.status(400).json({ error: 'outcome must be a number between 0 and 1' });
-          return;
-        case 'oauth_surface':
-          // #1303: the prose is unchanged; `code` + `reason` make it matchable.
-          res.status(403).json({ error: oauthSurfaceRefusalMessage(result.refusal, 'This OAuth credential is limited to the MCP surface.'), code: 'FORBIDDEN', ...result.refusal });
-          return;
-        case 'no_credential':
-          res.status(401).json({ error: 'A credential is required' });
-          return;
-        case 'not_found':
-          res.status(404).json({ error: 'Session not found' });
-          return;
-        case 'forbidden':
-          // A refusal returns before any write: no outcome, metadata or liveness moves.
-          res.status(403).json({ error: 'Forbidden', code: 'FORBIDDEN' });
-          return;
-        case 'ok':
-          res.json({ ok: true });
-          return;
-      }
+      const [status, body] = mapSessionOutcomeResult(result);
+      res.status(status).json(body);
     } catch (err) {
       // A database fault is a 500, never "Session not found": reporting a connection-pool blip as a missing session
       // would send the caller chasing a session id that is perfectly fine.

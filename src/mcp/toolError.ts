@@ -1,5 +1,5 @@
 import { findUnstorableText, unstorableTextMessage } from '../lib/unstorableTextInput.js';
-import { assertNoReservedJsonKey } from '../lib/jsonKeyReserved.js';
+import { jsonKeyReservedMessage, reservedJsonKeyArgPath } from '../lib/jsonKeyReserved.js';
 import { isSessionSupersededError, sessionSupersededEnvelope } from '../lib/sessionSuperseded.js';
 import { RateLimited } from '../lib/rateLimit/index.js';
 import { isPrismaClientError } from '../lib/prismaErrors.js';
@@ -61,12 +61,9 @@ export function unstorableTextRefusal(fields: Record<string, unknown>): ReturnTy
  * any write, beside `unstorableTextRefusal`.
  */
 export function reservedJsonKeyRefusal(args: Record<string, unknown>): ReturnType<typeof refusalResult> | null {
-  try {
-    assertNoReservedJsonKey(args);
-    return null;
-  } catch (e) {
-    return refusalResult(`[json_key_reserved] ${(e as Error).message}`);
-  }
+  // #5733 PR 2 (BLIND F5): judged directly, with no try/catch, so no unrelated exception can be relabelled as this refusal.
+  const path = reservedJsonKeyArgPath(args);
+  return path === null ? null : refusalResult(`[json_key_reserved] ${jsonKeyReservedMessage(path)}`);
 }
 
 /**

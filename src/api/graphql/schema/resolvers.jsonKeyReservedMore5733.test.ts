@@ -198,6 +198,14 @@ describe('secret metadata (#5733 PR 2)', () => {
     expect(await db.secret.count()).toBe(0);
   });
 
+  it('an App secret: a metadata-only update refuses, leaving the metadata and versions unchanged', async () => {
+    const made = await M.createSecret({}, { ownerType: 'app', ownerRef: appId, name: 'tok', kind: 'generic', value: 'v', metadata: { kept: 1 } }, ctx(member));
+    const versions = await db.secretVersion.count({ where: { secretId: made.id } });
+    await reserved(M.updateSecret({}, { ref: made.id, metadata: PROTO_DEEP() }, ctx(member)), 'metadata.list[1].__proto__');
+    expect((await db.secret.findUniqueOrThrow({ where: { id: made.id } })).metadata).toEqual({ kept: 1 });
+    expect(await db.secretVersion.count({ where: { secretId: made.id } })).toBe(versions);
+  });
+
   it('a caller who may not write the App\'s secrets keeps that answer', async () => {
     const args = (metadata: unknown) => ({ ownerType: 'app', ownerRef: appId, name: 'tok', kind: 'generic', value: 'v', metadata });
     const clean = await answer(M.createSecret({}, args({ x: 1 }), ctx(outsider)));

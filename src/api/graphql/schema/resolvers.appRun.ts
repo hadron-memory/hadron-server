@@ -7,6 +7,7 @@ import { summarizeAutomation } from '../../../lib/automation/approvalSummary.js'
 // read surface (cor:api:120-shaped), manual trigger, and the kill switch.
 
 import { GraphQLError } from 'graphql';
+import { assertNoReservedJsonKey } from '../../../lib/jsonKeyReserved.js';
 // Spec 049 Phase 3b — a trigger's scopeRef, gated and resolved in the App's context.
 import { resolveScopeForTrigger } from '../../../lib/scopes.js';
 import { generateId } from '../../../lib/id.js';
@@ -678,6 +679,8 @@ export async function mintManualRun(
 export async function triggerManualRun(
   ctx: Context,
   input: {
+    /** #5733: the caller's name for `eventData` in a refusal path (`args` on runTask); default `eventData`. */
+    eventDataArg?: string;
     appRef: string;
     agentRef?: string | null;
     entryNodeUrn: string;
@@ -689,6 +692,8 @@ export async function triggerManualRun(
   },
 ) {
   const app = await assertManualRunAllowed(ctx, input);
+  // #5733: after the run gate, before the run is minted and any quota is spent.
+  assertNoReservedJsonKey({ [input.eventDataArg ?? 'eventData']: input.eventData });
   return mintManualRun(ctx, app, input);
 }
 
@@ -752,6 +757,7 @@ export const appRunMutations = {
         extensions: { code: 'BAD_USER_INPUT' },
       });
     }
+    assertNoReservedJsonKey({ eventData: input.eventData, policy: input.policy }); // #5733: after the admin gate, before any write
     // Spec 049 Phase 3b: the trigger's scope — readable by the caller and owned
     // by this App's context; snapshotted onto each run at mint.
     const scopeId = input.scopeRef?.trim() ? await resolveScopeForTrigger(ctx, app.id, input.scopeRef) : null;
@@ -892,6 +898,8 @@ export const appRunMutations = {
             extensions: { code: 'BAD_USER_INPUT' },
           });
         }
+        // #5733: judged inside the transaction after the gates were re-run, before the consent capture and the update.
+        assertNoReservedJsonKey({ eventData: input.eventData, policy: input.policy });
         // Spec 049: a ref sets the scope, an empty string clears it (⇒ `app`),
         // omitted leaves it — the agentRef convention above.
         const scopeId =
@@ -1066,6 +1074,8 @@ export const appRunMutations = {
         extensions: { code: 'BAD_USER_INPUT' },
       });
     }
+    // #5733: after the admin gate, before the transaction writes anything.
+    assertNoReservedJsonKey({ argsSchema: input.argsSchema, eventData: input.eventData, policy: input.policy });
     const webhook = await withAuthorizedTx(
       ctx,
       [{ kind: 'org', id: app.organizationId }, { kind: 'app', id: app.id },
@@ -1314,6 +1324,7 @@ export const appRunMutations = {
         extensions: { code: 'BAD_USER_INPUT' },
       });
     }
+    assertNoReservedJsonKey({ policy }); // #5733
     return ctx.db.user.update({
       where: { id: ctx.userId },
       data: { policy: (policy ?? null) as never },
