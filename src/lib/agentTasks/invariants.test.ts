@@ -317,7 +317,7 @@ describe('agent-task-matching-invariants.sql (#1707)', () => {
   it('the latest matching-invariants migration (#1709) carries a byte-identical copy of the invariants file', () => {
     const source = readFileSync(new URL('../../../prisma/agent-task-matching-invariants.sql', import.meta.url), 'utf8');
     const migration = readFileSync(
-      new URL('../../../prisma/migrations/20261014010000_host_registration_worktrees/migration.sql', import.meta.url),
+      new URL('../../../prisma/migrations/20261201100000_agent_open_task_limit/migration.sql', import.meta.url),
       'utf8',
     );
     expect(migration.endsWith(source)).toBe(true);
