@@ -141,7 +141,7 @@ it('a reply-filtered read delivers the replies but does not acknowledge unseen c
         // events (the replies and only the replies). Delivery now records
         // nothing, so the page itself carries that proof.
         const page = await Q.channelMessages({}, { channelRef: channel.id, sinceSeq: 0, replyToSeq: 1, ...(pinned ? { expectedIncarnation: channel.incarnation } : {}) }, { ...context(), sessionId: session.id });
-        expect(page.total).toBe(2);
+        expect(seqs(page)).toEqual([2, 4]);
         const state = await db.channelReadState.findFirst({ where: { workerId: worker.id, channelId: channel.id } });
         expect(state?.lastSeenSeq ?? 0).toBe(0);
         expect(state?.lastCheckedAt).toBeInstanceOf(Date);

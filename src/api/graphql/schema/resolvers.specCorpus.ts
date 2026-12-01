@@ -845,18 +845,9 @@ async function corpusEdgesTo(db: Pick<Context['db'], 'edge'>, memoryId: string, 
 
 export const specCorpusQueries = {
   /**
-   * #1449 — what refers to the spec at `loc` among a memory's specs (cor:dmo:120:08):
-   * every node URN pointing at it in the memory's text (name, description, abstract, content;
-   * inside URLs too), plus real edges from corpus nodes. Exact citation, not
-   * its descendants. The spec need not exist: a reference to a missing spec is
-   * still a backlink.
-   */
-  specBacklinks: async (_: unknown, { memoryRef, loc }: { memoryRef: string; loc: string }, ctx: Context): Promise<SpecReferenceOut[]> =>
-    specBacklinksOf(ctx, memoryRef, loc),
-
-  /**
-   * #3222 (#2213 S3, cor:api:120:04) — `specBacklinks` one page at a time. The same
-   * list, gate and refusals (it calls `specBacklinksOf`); see `pageOfReferences`.
+   * #3222 (#2213 S3, cor:api:120:04) — what refers to the spec at `loc`, one page at a
+   * time: the list `specBacklinksOf` builds; see `pageOfReferences`. The unbounded
+   * `specBacklinks` field is removed (#5711).
    */
   specBacklinksPage: async (
     _: unknown,
@@ -865,17 +856,8 @@ export const specCorpusQueries = {
   ) => pageOfReferences(await specBacklinksOf(ctx, args.memoryRef, args.loc), args),
 
   /**
-   * #1449 — references among a memory's specs (cor:dmo:120:08) that do not reach a written spec: a
-   * URN citing a loc with no live node (MISSING), or citing a placeholder, and
-   * real edges pointing at a placeholder (PLACEHOLDER). This is the mint
-   * report's "unresolved" block.
-   */
-  specUnresolvedReferences: async (_: unknown, { memoryRef }: { memoryRef: string }, ctx: Context): Promise<SpecReferenceOut[]> =>
-    specUnresolvedReferencesOf(ctx, memoryRef),
-
-  /**
-   * #3222 (#2213 S3, cor:api:120:04) — `specUnresolvedReferences` one page at a time.
-   * The same list, gate and refusals (it calls `specUnresolvedReferencesOf`).
+   * #3222 (#2213 S3, cor:api:120:04) — the references `specUnresolvedReferencesOf` finds,
+   * one page at a time. The unbounded `specUnresolvedReferences` field is removed (#5711).
    */
   specUnresolvedReferencesPage: async (
     _: unknown,
@@ -885,10 +867,15 @@ export const specCorpusQueries = {
 };
 
 /**
- * #1449 — the specBacklinks list, shared by the field and its page (#3222). Gated
- * by `loadScannableCorpus`, which refuses before anything is read.
+ * #1449 — what refers to the spec at `loc` among a memory's specs (cor:dmo:120:08):
+ * every node URN pointing at it in the memory's text (name, description, abstract,
+ * content; inside URLs too), plus real edges from corpus nodes. Exact citation, not
+ * its descendants. The spec need not exist: a reference to a missing spec is still a
+ * backlink. This is the whole list behind `specBacklinksPage`, exported only so tests
+ * can compare the pages against it. Gated by `loadScannableCorpus`, which refuses
+ * before anything is read.
  */
-async function specBacklinksOf(ctx: Context, memoryRef: string, loc: string): Promise<SpecReferenceOut[]> {
+export async function specBacklinksOf(ctx: Context, memoryRef: string, loc: string): Promise<SpecReferenceOut[]> {
   const corpus = await loadScannableCorpus(ctx, memoryRef);
   const nodes = await loadCorpusNodes(ctx.db, corpus.id);
   const scanned = scanReferences(nodes, corpus.pattern);
@@ -910,10 +897,14 @@ async function specBacklinksOf(ctx: Context, memoryRef: string, loc: string): Pr
 }
 
 /**
- * #1449 — the specUnresolvedReferences list, shared by the field and its page
- * (#3222). Gated by `loadScannableCorpus`, which refuses before anything is read.
+ * #1449 — references among a memory's specs (cor:dmo:120:08) that do not reach a
+ * written spec: a URN citing a loc with no live node (MISSING), or citing a
+ * placeholder, and real edges pointing at a placeholder (PLACEHOLDER). This is the
+ * mint report's "unresolved" block, and the whole list behind
+ * `specUnresolvedReferencesPage`, exported only so tests can compare the pages
+ * against it. Gated by `loadScannableCorpus`, which refuses before anything is read.
  */
-async function specUnresolvedReferencesOf(ctx: Context, memoryRef: string): Promise<SpecReferenceOut[]> {
+export async function specUnresolvedReferencesOf(ctx: Context, memoryRef: string): Promise<SpecReferenceOut[]> {
   const corpus = await loadScannableCorpus(ctx, memoryRef);
   return unresolvedReferencesIn(ctx, corpus, await loadCorpusNodes(ctx.db, corpus.id));
 }
@@ -922,11 +913,11 @@ async function specUnresolvedReferencesOf(ctx: Context, memoryRef: string): Prom
  * #3222 (#2213 S3, cor:api:120:04) — one page of a reference list, sized by
  * `pageArgs` (default 20, max 200, over the cap served as the cap).
  *
- * The list is the old field's own, in its own order, which is a deterministic
+ * The list is the one its `...Of` function builds, in its own order, which is a deterministic
  * total order by construction: text references walk the corpus nodes by id
  * (`loadCorpusNodes`), then `SCANNED_FIELDS` in order, then position in the
  * text; each edge section that follows is read `orderBy: { id: 'asc' }`. So the
- * pages concatenate to exactly the old field's list, and rows identical in every
+ * pages concatenate to exactly that list, and rows identical in every
  * output field (one URN cited twice in a field) keep their places.
  *
  * Paging bounds the RESPONSE, not the work: every page still scans the whole
@@ -939,7 +930,7 @@ function pageOfReferences(all: SpecReferenceOut[], args: { limit?: number | null
 
 /**
  * The references in a corpus that do not reach a written spec (MISSING or
- * PLACEHOLDER), shared by specUnresolvedReferences and the mint report.
+ * PLACEHOLDER), shared by specUnresolvedReferencesOf and the mint report.
  */
 async function unresolvedReferencesIn(
   ctx: Context,
@@ -1137,7 +1128,7 @@ export const specCorpusRenumberMutations = {
    * its own compare-and-swap edit, re-read and retried on a concurrent write.
    * A rewrite that still fails is reported FAILED with its reason rather than
    * rolling back the move, since a partial rewrite is visible in
-   * specUnresolvedReferences and fixable by hand.
+   * specUnresolvedReferencesPage and fixable by hand.
    */
   renumberSpec: async (
     _: unknown,

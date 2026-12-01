@@ -51,6 +51,7 @@ import { isAgentInstalledAndLicensed } from '../appAgent.js';
 import { isActiveAgentSubscription } from '../agentSubscription.js';
 import { loadSessionBinding } from '../sessionBinding.js';
 import { isRunPrincipal } from './runPrincipal.js';
+import { isAppScopedRowOf } from './teamSpace.js';
 
 /**
  * Who is asking, beyond the App and the session (#3401, ruling 0203): an impersonation reaches nothing through a
@@ -103,7 +104,7 @@ export async function sessionScopedMemoryIds(
       userId: true,
       memory: {
         select: {
-          id: true, appId: true, userMemoryOfAgentId: true,
+          id: true, appId: true, userMemoryOfAgentId: true, organizationId: true,
           class: true, userId: true, ownerUserId: true, createdBy: true, deletedAt: true,
           workerOf: { select: { id: true } },
         },
@@ -157,7 +158,15 @@ export async function sessionScopedMemoryIds(
     // Agent match below (#3401 D2); the owner + subscription check still applies.
     const strictClass = mem.class === 'personal' || mem.class === 'private';
     const foreignAppScoped = mem.appId !== null && mem.appId !== appId && !strictClass;
-    const tiedToApp = mem.appId === appId;
+    // hadron-internal#96: a shared row (no per-user holding) is tied to this App by its id AND its tenant (#92's comparison,
+    // `isAppScopedRowOf`): an App-scoped knowledge row under another organization is not this App's. A group row is never
+    // tied to an App by its id: an App-scoped group is read through its MemoryMembers alone (cor:acl:010:01 R1), so a
+    // session of its App reaches it no more than the App's members do. Strict classes, holdings and app-class rows keep the
+    // id match their own rules below (and the binding's provenance) already judge.
+    const sharedRow = (mem.class === 'knowledge' || mem.class === 'group') && mem.userMemoryOfAgentId === null;
+    const tiedToApp = sharedRow
+      ? mem.class === 'knowledge' && isAppScopedRowOf(mem, { id: appId, organizationId: app.organizationId })
+      : mem.appId === appId;
     const isAgentsOwnMemory =
       !foreignAppScoped && session.agentId !== null && mem.userMemoryOfAgentId === session.agentId;
     // #3401 D2 (ruling 0203 + its NULL-app FIT): a personal or private memory is reached only when the session's

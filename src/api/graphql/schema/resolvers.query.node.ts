@@ -81,6 +81,8 @@ import { resolveNamedScopeForQuery, scopeInfoOf, mergeDegraded as mergeDegradedC
 import { resolveAppRunRef } from '../../../lib/entityRef/appRunRef.js';
 import { resolveWorkerRef } from '../../../lib/entityRef/workerRef.js';
 import { resolveGrantRef } from '../../../lib/entityRef/grantRef.js';
+import { resolveAppKeyUrn } from '../../../lib/entityRef/appKeyRef.js';
+import { isAppKeyInventoryReader } from './appKeyManagement.js';
 import { parseAppEventUrn } from '../../../lib/entityRef/appEventRef.js';
 import { getGrantForWorker } from '../../../lib/grants/read.js';
 import { branchAdmitsLoc } from '../../../lib/grants/readGrant.js';
@@ -987,21 +989,25 @@ export const nodeQueries = {
           }
           return { kind: 'agent', id };
         }
-        case 'action': {
-          // #2610 — hrn:action:<root>:<agent-slug>:<code> (cor:urn:010:01,
-          // Proposed). The root + slug name the ONE Agent whose system memory
+        // #3669 (ruling 0251): the retired `hrn:action` register spelling has
+        // no arm. It falls to `default` and answers exactly as a URN that names
+        // nothing, for as long as no grant-action URN can take that shape; it is
+        // never normalized to `eventcode`.
+        case 'eventcode': {
+          // #2610 — hrn:eventcode:<root>:<agent-slug>:<code> (cor:urn:010:01; the
+          // type word renamed from `action` by #3669, ruling 0240 point 12). The root + slug name the ONE Agent whose system memory
           // holds the entry at `register:<code>`; the leaf is the code, 1:1
           // with that register node — a computed SECOND address, whose node URN
           // keeps resolving through the `node` arm above. The URN names the
           // entry in one Agent on purpose: no nearest-first fallthrough of the
           // Agent's extends chain here (a child Agent's override entry
           // addresses under its own slug; chain resolution stays with the
-          // code-lookup surface), so `hrn:action:…:child:<code>` with no entry
+          // code-lookup surface), so `hrn:eventcode:…:child:<code>` with no entry
           // in the child's own memory names nothing.
           let agentId: string;
           let code: string;
           try {
-            const parsed = parseUrnV2(baseUrn); // fixed 'action' arity: [agent-slug, code]
+            const parsed = parseUrnV2(baseUrn); // fixed 'eventcode' arity: [agent-slug, code]
             [code] = parsed.segments.slice(1);
             ({ id: agentId } = await resolveAgentRef(
               ctx.db,
@@ -1064,7 +1070,7 @@ export const nodeQueries = {
           // alias heal can cross memories, and the `node` arm reports
           // node.memoryId — parity here means a caller holding both addresses
           // sees one memory, not the system memory the ref STARTED from.
-          return { kind: 'action', id: entryId, memoryId: entry.memoryId };
+          return { kind: 'eventcode', id: entryId, memoryId: entry.memoryId };
         }
         case 'app': {
           let id: string;
@@ -1151,6 +1157,32 @@ export const nodeQueries = {
             organizationId: run.organizationId,
             ...(fragment ? { fragment } : {}),
           };
+        }
+        case 'appkey': {
+          // #4528 (cor:urn:010:01's App key row, Holger's answer A, 2026-11-26):
+          // hrn:appkey:<root>:<app-slug>:<key-id>, an identity only (it grants nothing).
+          // The App resolves BY REFERENCE (its rename alias map) and the key is looked
+          // up inside it, so another App's key id under this slug names nothing. Behind
+          // the gate `App.keys` applies — whoever manages the App, as themselves, never
+          // through a worker session (cor:dmo:050:05, cor:dmo:050:12 S6): one predicate,
+          // so the URN never resolves for a caller the key list refuses. Every refusal
+          // (unreadable, foreign, malformed, wrong arity, missing) is the one null, with
+          // no existence oracle (cor:api:140:02): resolveUrn conceals what a ref door
+          // would refuse as URN_NOT_QUALIFIED, as the grant arm does.
+          let resolved: { id: string; appId: string };
+          try {
+            resolved = await resolveAppKeyUrn(ctx.db, baseUrn);
+          } catch (error) {
+            if (!refNamesNothing(error)) throw error;
+            return null;
+          }
+          const app = await ctx.db.app.findUnique({
+            where: { id: resolved.appId },
+            select: { id: true, organizationId: true, ownerUserId: true, deletedAt: true },
+          });
+          if (!app || app.deletedAt) return null;
+          if (!(await isAppKeyInventoryReader(ctx, app))) return null;
+          return { kind: 'appkey', id: resolved.id, organizationId: app.organizationId };
         }
         case 'worker': {
           // #991: hrn:worker:<root>:<app-slug>:<worker-slug>.

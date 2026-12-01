@@ -1,8 +1,10 @@
+import { isUndeletableSystemMemory, requireMemoryDeleteAccess } from './resolvers.memoryDeleteAccess.js';
 import { encryptChatEngineStateWithKey, buildEngineStateIncompleteError } from '../../../lib/chatRootEngineState.js';
 // memoryMutations — extracted from resolvers.ts Mutation (split step 2). No behavior change.
 import { requireOwnerHeadroom } from '../../../lib/ownerLimits/gate.js';
 import { ownerLimitCaller } from '../../../lib/ownerLimits/nodes.js';
 import { assertStorableText } from '../../../lib/unstorableTextInput.js';
+import { assertNoReservedJsonKey } from '../../../lib/jsonKeyReserved.js';
 import { SYNC_NOT_ATTEMPTED, syncNotAttemptedMessage } from '../../../integrations/github/syncNotAttempted.js';
 import { applyOrgDefaultsAtCreation } from './resolvers.memoryConfigOrgDefault.js';
 import { endApprovalsOnEncryptedEntry } from '../../../lib/nodeApproval.js';
@@ -171,8 +173,6 @@ import {
   deriveMemorySlug,
 } from './resolvers.helpers.js';
 import { requireOrgAction } from '../../../lib/auth/orgAction.js';
-import { isInstallMemoryRow } from '../../../lib/auth/installMemory.js';
-import { installDeleteAllowed } from './installMemory.js';
 import { deleteMemoryInTx } from './memoryDelete.js';
 import { LIVE_ORG_MEMBERSHIP } from '../../../lib/auth/liveOrgMembership.js';
 import { refuseBillingMemberRole } from '../../../lib/auth/billingRole.js';
@@ -740,6 +740,7 @@ export const memoryMutations = {
       // #5149: the name's only refusals, after the gates and before ensureUserHandle, the tombstone reclaim or any create.
       const memorySlug = deriveMemorySlug(name, slug); // #5203 S1: a supplied slug is validated, not derived
       assertStorableText({ shortDescription, description, tags }); // #4106: caller text, refused typed before any write
+      assertNoReservedJsonKey({ data }); // #5733: a `__proto__` key cannot be stored; after the gates, before any write
 
       // The URN root is the owner principal's bare namespace atom — an org
       // domain (`baragaun.com`) or, for the user-owned path, the caller's
@@ -956,6 +957,9 @@ export const memoryMutations = {
         name, urn, shortDescription, description, data, tags, schema, license, category0, category1, category2,
         iconUrl, heroUrl, homeUrl, source, readBranch, writeBranch,
       });
+      // #5733: a `__proto__` key at any depth cannot be stored (Prisma's Json writer drops it), so it is refused
+      // JSON_KEY_RESERVED naming the path, after the manage gate above and before anything is written.
+      assertNoReservedJsonKey({ schema, data });
       // #4140 (cor:api:140:01): `orgRef` resolves only AFTER the memory's own gate (resource before
       // counterparty), and the resolved id is what is compared (here and under the row lock below), so a
       // URN of the memory's OWN org is a no-op. An unknown org is the resolver's typed
@@ -1399,39 +1403,13 @@ export const memoryMutations = {
       // miss — the owner-only refusals below also named the memory's class.
       const authorizeDelete = (authCtx: Context, current: typeof memory) =>
         concealUnreadableDenial(authCtx, resolvedId, ref, async () => {
-          if (isInstallMemoryRow(current)) {
-            // #2044, R45: whoever manages the App (its owner, an OWNER-role member,
-            // an org admin) deletes its install memory by hand, also after the App
-            // was soft-deleted. Not content access: the record is all this opens.
-            if (!(await installDeleteAllowed(authCtx, current))) {
-              throw forbiddenError('Forbidden: only whoever manages the App can delete its install memory');
-            }
-            return;
-          }
-          if (current.class === 'personal' || current.class === 'private') {
-            if (!authCtx.userId || current.userId !== authCtx.userId) {
-              throw forbiddenError(`Forbidden: only the owner can delete a ${current.class} memory`);
-            }
-          } else if (current.ownerUserId !== null) {
-            // spec 047: a user-owned memory is deletable only by its owner.
-            if (authCtx.userId !== current.ownerUserId) {
-              throw forbiddenError('Forbidden: only the owner can delete this memory');
-            }
-          } else {
-            // Org-owned (the XOR CHECK guarantees ownerUserId is null here ⇒ org is
-            // set); assert it explicitly rather than fall back to an empty org id.
-            if (current.organizationId === null) {
-              throw new Error('Invariant: org-owned memory has no organizationId');
-            }
-            // Grant-model gate (design:grant-model P2a) — was requireOrgRole(ADMIN).
-            await requireOrgAction(authCtx, current.organizationId, 'memory.delete');
-          }
+          await requireMemoryDeleteAccess(authCtx, current);
         });
       await authorizeDelete(ctx, memory);
       // System-class memories are owned by their agent and can only be
       // removed by deleting the agent. This prevents the agent from ending
       // up with no brain via a stray deleteMemory call.
-      if (memory.class === 'system' && !isInstallMemoryRow(memory)) {
+      if (isUndeletableSystemMemory(memory)) {
         throw new Error('Cannot delete an agent system memory directly. Delete the owning agent instead.');
       }
       // #5394: the transactional half is shared with the hand-run deletion script, so both take exactly the same path.

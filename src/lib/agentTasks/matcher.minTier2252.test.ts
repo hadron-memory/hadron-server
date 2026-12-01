@@ -161,6 +161,19 @@ describe('#2252 D1 matching under a minTier (S4–S7)', () => {
     expect(await assigneeOf(high.id)).toBeNull();
   });
 
+  it.each(['gpt-6.1-sol', 'gpt-6.1-terra'])('#5796: a worker on %s passes a mid floor', async (model) => {
+    await bind(kit, 'codex', model);
+    const mid = await queued({ role: 'reviewer', minTier: 'mid' });
+    expect(await run()).toEqual([{ taskId: mid.id, workerId: kit.id, family: 'codex' }]);
+  });
+
+  it.each(['gpt-6.1-sol', 'gpt-6.1-terra'])('#5796: a worker on %s does not pass a high floor', async (model) => {
+    await bind(kit, 'codex', model);
+    const high = await queued({ role: 'reviewer', minTier: 'high' });
+    expect(await run()).toEqual([]);
+    expect(await assigneeOf(high.id)).toBeNull();
+  });
+
   it('S5: an unknown model is never eligible under a minTier', async () => {
     await bind(kit, 'glm', 'glm-experimental');
     const t = await queued({ role: 'reviewer', minTier: 'low' });

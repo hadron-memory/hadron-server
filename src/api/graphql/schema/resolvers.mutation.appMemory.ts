@@ -54,6 +54,7 @@ import { appUserMemorySlug, APP_USER_MEMORY_MAX_TAIL } from '../../../lib/appUse
 import { withFsProjectionRollback } from '../../../lib/fsProjectionRollback.js';
 import { reclaimTombstonedMemory, SPEC_MINTED_PERMANENT } from '../../../lib/mintedSpecPermanence.js';
 import { assertStorableText } from '../../../lib/unstorableTextInput.js';
+import { assertNoReservedJsonKey } from '../../../lib/jsonKeyReserved.js';
 import { MemoryNotFoundError } from '../../../lib/asset/gate.js';
 import { managesApp } from '../../../lib/auth/appManagement.js';
 import { LIVE_ORG_MEMBERSHIP } from '../../../lib/auth/liveOrgMembership.js';
@@ -446,6 +447,7 @@ export const appMemoryMutations = {
       slug = deriveMemorySlug(name);
     }
     assertStorableText({ shortDescription, description, tags }); // #4106: caller text, refused typed before any write
+    assertNoReservedJsonKey({ data }); // #5733: a `__proto__` key cannot be stored; after the gates, before any write
     const agentSlug = agentSlugFromUrn(agent.urn);
 
     // The write shared by both paths: the row's columns are the caller's, `urn`/`name`/tenancy/marker come from the path.
@@ -593,7 +595,9 @@ export const appMemoryMutations = {
 
   /**
    * #5185 (A3 of #5182; cor:dmo:060:20, "An attached memory"): LINK a memory the caller can read to an App. The memory row is not
-   * written. The App's key and userless runs may then READ it (`src/lib/appMemoryLinks.ts` is the one judge of that, at use).
+   * written. The link reads nothing on its own (cor:dmo:060:22): the App's key and userless runs read the memory as they would
+   * unlinked, an outside memory only through a `memory.read` grant (#5321, `src/lib/grants/readGrant.ts`), the App's own shared
+   * memories as before (#5398); `src/lib/appMemoryLinks.ts` judges only whether the link stands.
    * `agentRef` is accepted and ignored so deployed clients keep working.
    *
    * Judged top to bottom before any write, and again inside the authority transaction:

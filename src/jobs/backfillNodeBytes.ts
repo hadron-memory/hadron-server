@@ -61,7 +61,8 @@ export function parseBackfillArgs(argv: readonly string[]): NodeBytesBackfillOpt
     else if (flag === '--limit') out.limit = positive(flag, argv[++i]);
     else if (flag === '--after') {
       const raw = argv[++i];
-      if (!raw || !/^[0-9A-Za-z_-]+$/.test(raw)) throw new Error(`--after needs a node id (got ${JSON.stringify(raw)}).`);
+      // #5740: a leading dash is the next option, never a cursor this tool prints, so `--after --apply` is refused (exit 2).
+      if (!raw || !/^[0-9A-Za-z_][0-9A-Za-z_-]*$/.test(raw)) throw new Error(`--after needs a node id (got ${JSON.stringify(raw)}).`);
       out.after = raw;
     } else throw new Error(`Unknown argument ${JSON.stringify(flag)}.`);
   }
