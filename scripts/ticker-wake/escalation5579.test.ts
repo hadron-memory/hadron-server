@@ -473,12 +473,20 @@ describe('#5579 — CI tsc never covers scripts/, so this file pins its own type
       throw e;
     }
   };
+  const diagnostics = (output: string): string[] => output
+    .split('\n')
+    .filter((l) => /: error TS\d+: /.test(l))
+    .map((l) => l.replace(/\(\d+,\d+\)/, ''))
+    .sort();
+  it('#5626 catches global and file-anchored compiler diagnostics', () => {
+    const out = "error TS6053: File 'missing.ts' not found.\nerror TS5023: Unknown compiler option.\nfile.ts(1,2): error TS1234: broken";
+    expect(diagnostics(out)).toEqual([
+      "error TS5023: Unknown compiler option.",
+      "error TS6053: File 'missing.ts' not found.",
+      'file.ts: error TS1234: broken',
+    ]);
+  });
   it('the strict error multiset is empty (the #5624 baseline is clean; any error is a regression)', () => {
-    const errors = runTsc()
-      .split('\n')
-      .filter((l) => /: error TS\d+: /.test(l))
-      .map((l) => l.replace(/\(\d+,\d+\)/, ''))
-      .sort();
-    expect(errors).toEqual([]);
+    expect(diagnostics(runTsc())).toEqual([]);
   }, 120_000);
 });
