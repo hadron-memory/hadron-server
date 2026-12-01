@@ -2507,10 +2507,12 @@ export const typeDefs = `#graphql
     markupBasisPoints: Int
     """
     When the row takes effect: an ISO 8601 date or date-time (a date alone is midnight UTC, no offset is UTC). It
-    must be at least 65 seconds from now (the 60-second price-row lead plus a 5-second margin for a clock difference
-    with the database), so every server applies the row from that instant and no row is ever dated in the past; an
-    earlier time is BAD_USER_INPUT. Defaults to now plus 65 seconds. Appends a new row: price rows are never changed
-    or deleted (hrn:node:hadronmemory.com:specs:cor:dmo:170:06).
+    must be at least 65 seconds after the server's clock when it checks the request (the 60-second price-row lead
+    plus a 5-second margin); an earlier time is BAD_USER_INPUT, and an omitted one defaults to that check time plus
+    65 seconds. The margin tolerates up to 5 seconds of combined delay before the write and clock difference with the
+    database; beyond that, a row can take effect less than 60 seconds after it is written. The database itself refuses
+    only a row dated in the past. Appends a new row: price rows are never changed or deleted
+    (hrn:node:hadronmemory.com:specs:cor:dmo:170:06).
     """
     effectiveAt: String
   }
@@ -14630,7 +14632,7 @@ export const typeDefs = `#graphql
     mintActionTickets(input: MintActionTicketsInput!): Int!
     "Set the stored (enforced) quota limit for a scope x action (#510) - the operator dial that previously required psql. Org-ADMIN."
     setQuotaLimit(input: SetQuotaLimitInput!): QuotaCounter!
-    "Append an effective-dated provider rate row (spec 046). PLATFORM ADMIN - org admins must never set the prices they are billed at. The row takes effect at least 65 seconds after it is written (the 60-second lead plus a 5-second margin) and is never changed or deleted (hrn:node:hadronmemory.com:specs:cor:dmo:170:06)."
+    "Append an effective-dated provider rate row (spec 046). PLATFORM ADMIN - org admins must never set the prices they are billed at. Its effectiveAt must be at least 65 seconds after the server's clock when it checks the request (the 60-second lead plus a 5-second margin that tolerates up to 5 seconds of delay before the write and clock difference with the database), and the row is never changed or deleted (hrn:node:hadronmemory.com:specs:cor:dmo:170:06)."
     setAiModelPrice(input: SetAiModelPriceInput!): AiModelPrice!
     """
     Correct, in bounded batches, the units priced from a wrong price row (hrn:node:hadronmemory.com:specs:cor:dmo:170:06). Platform admin only: this is a pricing act, not a payment, so the billing role is not admitted. Each unit gets a correction record (its own costMicroCents is never changed) and, where it was charged, one ledger adjustment of the difference on the account that paid, naming the correction; a charged unit whose account was deleted gets the correction and no adjustment. Units with no recorded price row cannot be corrected. The reason is kept for good and must hold no personal data. Call again until remaining is 0.
