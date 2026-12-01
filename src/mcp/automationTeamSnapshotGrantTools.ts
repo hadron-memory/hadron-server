@@ -8,6 +8,7 @@ import { isTrustedRefusal } from '../api/graphql/formatError.js';
 import type { AuthContext } from '../middleware/auth.js';
 import type { PrismaClient } from '../generated/prisma/index.js';
 import { AUTOMATION_GRANT_INSTRUCTION } from './automationGrantInstructionShape.js';
+import { mcpDelegatedPrincipal } from './requestSession.js';
 
 export const SHAPE_SET_TEAM_SNAPSHOT_GRANT = {
   app: z.string().min(1), triggerKind: z.enum(['SCHEDULE', 'WEBHOOK']), triggerId: z.string().min(1),
@@ -23,7 +24,8 @@ export function registerAutomationTeamSnapshotGrantTools(server: McpServer, { db
   const ctx = (): Context => ({ db, transport: 'mcp', userId: auth.userId ?? undefined, appId: auth.appId ?? undefined,
     appKeyId: auth.appKeyId ?? undefined, clientId: auth.clientId ?? undefined, sessionId: auth.sessionId ?? undefined,
     apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId, roles: auth.roles as Context['roles'],
-    organizationId: auth.organizationId ?? undefined, sessionBindingRefused: auth.sessionBindingRefused, impersonation: auth.impersonation });
+    organizationId: auth.organizationId ?? undefined, sessionBindingRefused: auth.sessionBindingRefused, impersonation: auth.impersonation,
+    ...mcpDelegatedPrincipal(auth) });
   const call = async (fn: () => Promise<unknown>) => {
     try { return { content: [{ type: 'text' as const, text: JSON.stringify(await fn()) }] }; }
     catch (e) {

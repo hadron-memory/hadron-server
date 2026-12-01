@@ -1,6 +1,7 @@
 /** #3998: MCP exposes App-secret metadata only. Values, writes and read-client reveals have no MCP door. */
 import { z } from 'zod';
 import type { HadronMcpServer as McpServer } from './hadronMcpServer.js';
+import { mcpDelegatedPrincipal } from './requestSession.js';
 import type { PrismaClient } from '../generated/prisma/index.js';
 import type { AuthContext } from '../middleware/auth.js';
 import type { Context } from '../api/graphql/schema/resolvers.helpers.js';
@@ -34,6 +35,7 @@ export function registerSecretTools(server: McpServer, { db, auth }: { db: Prism
     db, transport: 'mcp', userId: auth.userId ?? undefined, appId: auth.appId ?? undefined, appKeyId: auth.appKeyId ?? undefined,
     clientId: auth.clientId ?? undefined, roles: auth.roles as Context['roles'], impersonation: auth.impersonation,
     organizationId: auth.organizationId ?? undefined, apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId ?? undefined,
+    ...mcpDelegatedPrincipal(auth),
   });
   const result = async (run: () => Promise<unknown>) => {
     try { return { content: [{ type: 'text' as const, text: JSON.stringify(await run()) }] }; }

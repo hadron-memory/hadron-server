@@ -1,3 +1,4 @@
+import { projectAuthContext } from '../../../lib/auth/principalProjection.js';
 import { judgeAppLinks } from '../../../lib/appMemoryLinks.js';
 import { readableSupersedingSessionId } from '../../../lib/sessionSuperseded.js';
 import { isNewInstallPayload } from './installationPayload.js';
@@ -1493,9 +1494,9 @@ export const typeResolvers = {
       if (asset.memoryId !== n.memoryId) {
         const readable = await canReadMemory(
           ctx.db,
-          // A readable parent is no grant on its cross-memory asset; carry the
-          // complete principal, including request binding and credential kind.
-          ctx,
+          // A readable parent grants no cross-memory asset access; project
+          // the principal, including request binding and credential kind.
+          projectAuthContext(ctx),
           asset.memoryId,
         );
         if (!readable) return null;

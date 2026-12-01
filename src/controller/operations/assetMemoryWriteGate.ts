@@ -1,3 +1,4 @@
+import { projectAuthContext } from '../../lib/auth/principalProjection.js';
 import { GraphQLError } from 'graphql';
 import type { Prisma } from '../../generated/prisma/index.js';
 import { requireMemoryWriteAccess, type Context } from '../../api/graphql/schema/resolvers.helpers.js';
@@ -26,7 +27,7 @@ export async function requireCurrentAssetMemoryWrite(
   }
   try {
     await requireMemoryWriteAccess({
-      ...caller, db: tx,
+      ...projectAuthContext(caller), db: tx,
     } as Context, memoryId);
   } catch (error) {
     if (error instanceof GraphQLError && error.extensions?.code === 'FORBIDDEN') {

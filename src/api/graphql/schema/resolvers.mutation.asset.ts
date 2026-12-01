@@ -1,3 +1,4 @@
+import { projectAuthContext } from '../../../lib/auth/principalProjection.js';
 // assetMutations — extracted from resolvers.ts Mutation (split step 2). No behavior change.
 import {
   beginAssetUpload,
@@ -62,7 +63,7 @@ export const assetMutations = {
       const input: BeginAssetUploadV2Input = { ...rest, memoryId: memoryRef };
       const ticket = await beginAssetUploadV2(
         ctx.db,
-        { ...ctx, userId: ctx.userId },
+        { ...projectAuthContext(ctx), userId: ctx.userId },
         input,
       );
       return {
@@ -89,7 +90,7 @@ export const assetMutations = {
       if (ctx.impersonation) throw forbiddenError();
       return createAssetReferenceNode(
         ctx.db,
-        { ...ctx, userId: ctx.userId },
+        { ...projectAuthContext(ctx), userId: ctx.userId },
         ctx,
         input,
       );
@@ -103,7 +104,7 @@ export const assetMutations = {
       if (!ctx.userId) throw unauthenticatedError();
       return completeAssetUpload(
         ctx.db,
-        { ...ctx, userId: ctx.userId },
+        { ...projectAuthContext(ctx), userId: ctx.userId },
         input,
       );
     },
@@ -139,7 +140,7 @@ export const assetMutations = {
       if (!ctx.userId) throw unauthenticatedError();
       return softDeleteAsset(
         ctx.db,
-        { ...ctx, userId: ctx.userId },
+        { ...projectAuthContext(ctx), userId: ctx.userId },
         { assetId },
         isOrgAdminFor,
       );
@@ -153,7 +154,7 @@ export const assetMutations = {
       if (!ctx.userId) throw unauthenticatedError();
       return restoreAsset(
         ctx.db,
-        { ...ctx, userId: ctx.userId },
+        { ...projectAuthContext(ctx), userId: ctx.userId },
         { assetId },
         isOrgAdminFor,
       );

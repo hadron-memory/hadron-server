@@ -1,3 +1,4 @@
+import { projectAuthContext } from '../../../lib/auth/principalProjection.js';
 // assetQueries — extracted from resolvers.ts Query (split step 3). No behavior change.
 import { listMemoryAssets } from '../../../controller/operations/listMemoryAssets.js';
 import { listAgentAssets } from '../../../controller/operations/listAgentAssets.js';
@@ -67,7 +68,7 @@ export const assetQueries = {
       if (ctx.impersonation) throw forbiddenError();
       const result = await listMemoryAssets(
         ctx.db,
-        { ...ctx, userId: ctx.userId },
+        { ...projectAuthContext(ctx), userId: ctx.userId },
         // #4142 (S6 chunk A): `memoryRef` on the wire; the controller still names its input `memoryId`.
         { ...rest, memoryId: memoryRef },
       );
@@ -117,7 +118,7 @@ export const assetQueries = {
       if (ctx.impersonation) throw forbiddenError();
       const result = await mintAssetDownloadUrl(
         ctx.db,
-        { ...ctx, userId: ctx.userId },
+        { ...projectAuthContext(ctx), userId: ctx.userId },
         { assetId, ttlSeconds },
       );
       return {

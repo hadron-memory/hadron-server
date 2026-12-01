@@ -20,6 +20,7 @@ import { generateId } from '../../lib/id.js';
 import type { AuthContext } from '../../middleware/auth.js';
 import { canReadMemory, canWriteToMemory } from '../../mcp/access-control.js';
 import { ensureAgentSubscription } from '../../controller/operations/ensureAgentSubscription.js';
+import { runAuthContext } from '../../lib/auth/runPrincipal.js';
 
 beforeEach(async () => {
   await cleanDb(db);
@@ -137,6 +138,23 @@ describe('User Story 1 — personal-memory isolation', () => {
       data: { revokedAt: new Date() },
     });
     expect(await canWriteToMemory(db, ctx, aliceMem.id)).toBe(true);
+  });
+
+  it('a run attributed to the owner loses personal memory access on revocation', async () => {
+    const f = await buildFixture();
+    await ensureAgentSubscription(db, f.alice.id, f.agent.id);
+    const memory = await createDbPersonalMemory(db, {
+      userId: f.alice.id, organizationId: f.org.id, agentId: f.agent.id,
+    });
+    const run = runAuthContext({ id: generateId(), appId: f.app.id, userId: f.alice.id, organizationId: f.org.id });
+    expect(await canReadMemory(db, run, memory.id)).toBe(true);
+    expect(await canWriteToMemory(db, run, memory.id)).toBe(true);
+    await db.agentSubscription.update({
+      where: { userId_agentId: { userId: f.alice.id, agentId: f.agent.id } },
+      data: { revokedAt: new Date() },
+    });
+    expect(await canReadMemory(db, run, memory.id)).toBe(false);
+    expect(await canWriteToMemory(db, run, memory.id)).toBe(false);
   });
 
   it('SC-007: revoked subscription with non-empty personal Memory retains the Memory; user can still read', async () => {

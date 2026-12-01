@@ -1,4 +1,11 @@
 import type { AuthContext } from '../middleware/auth.js';
+import { projectAuthContext } from '../lib/auth/principalProjection.js';
+
+/** Principal for delegated GraphQL doors, with the current MCP request binding. */
+export function mcpDelegatedPrincipal(auth: AuthContext): AuthContext {
+  const { portalHumanUserId: _portalHumanUserId, ...principal } = projectAuthContext(auth);
+  return { ...principal, ...mcpRequestSessionContext(auth) };
+}
 
 /**
  * #2123: session-sensitive MCP consumers use the current request for either

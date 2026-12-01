@@ -6,7 +6,7 @@ import { MCP_WORKER_BINDING_UNSUPPORTED, offTeamTool } from './disabledTools.js'
 import { registerAutomationTeamSnapshotGrantTools } from './automationTeamSnapshotGrantTools.js';
 import { appendDeliveryPending } from '../lib/tickers/deliveryPending.js';
 import { isChatSeqUniqueViolation, CHAT_SEQ_CONFLICT_MESSAGE } from '../lib/prismaErrors.js';
-import { mcpRequestSessionContext } from './requestSession.js';
+import { mcpDelegatedPrincipal, mcpRequestSessionContext } from './requestSession.js';
 import { liveTxContext, liveReadSnapshotContext } from '../api/graphql/schema/authorizedTx.js';
 import { withReconciledNodeRead } from '../lib/includes/reconciledNodeRead.js';
 import { mcpBranchPrefixesFor, mcpNodeBranchScopes } from './branchRead.js';
@@ -4136,6 +4136,7 @@ export function createMcpServerInstance(
     sessionId: auth.sessionId ?? undefined,
     roles: auth.roles as Context['roles'],
     organizationId: auth.organizationId ?? undefined,
+    ...mcpDelegatedPrincipal(auth),
   });
 
   /**
@@ -5002,6 +5003,7 @@ export function createMcpServerInstance(
         sessionId: auth.sessionId ?? undefined,
         roles: auth.roles as Context['roles'],
         organizationId: auth.organizationId ?? undefined,
+        ...mcpDelegatedPrincipal(auth),
       };
 
       // Spec 049 Phase 3 — the ladder. An explicit selector above outranks the
@@ -8047,6 +8049,7 @@ export function createMcpServerInstance(
     sessionId: auth.sessionId ?? undefined,
     roles: auth.roles as Context['roles'],
     organizationId: auth.organizationId ?? undefined,
+    ...mcpDelegatedPrincipal(auth),
   });
 
   /** One handler shape for all four tools — the kind and the mode are the only variables. */
@@ -8263,6 +8266,7 @@ export function createMcpServerInstance(
         sessionId: auth.sessionId ?? undefined,
         roles: auth.roles as Context['roles'],
         organizationId: auth.organizationId ?? undefined,
+        ...mcpDelegatedPrincipal(auth),
       };
 
       try {
@@ -8302,6 +8306,7 @@ export function createMcpServerInstance(
     sessionId: auth.sessionId ?? undefined,
     roles: auth.roles as Context['roles'],
     organizationId: auth.organizationId ?? undefined,
+    ...mcpDelegatedPrincipal(auth),
   });
 
   server.tool(
@@ -8414,6 +8419,7 @@ export function createMcpServerInstance(
         sessionId: auth.sessionId ?? undefined,
         roles: auth.roles as Context['roles'],
         organizationId: auth.organizationId ?? undefined,
+        ...mcpDelegatedPrincipal(auth),
       };
 
       // The resolver accepts IDs OR URNs for both selectors, so URNs pass

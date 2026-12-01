@@ -1,3 +1,4 @@
+import { projectAuthContext } from '../../../lib/auth/principalProjection.js';
 /**
  * #2190 (cor:dmo:050:17) — an App's memory scope: the memories `appNodes`
  * reads for a caller, with the reason each one is there.
@@ -135,12 +136,7 @@ export async function resolveAppNodeScope(ctx: Context, appRef: string): Promise
     allAgents: orgAuthorized, includeTeamSpace: false, callerUserId: ctx.userId ?? null, provenance,
   });
   // #1647: carry impersonation into the read filter, or a support session regains direct-owner identity privilege.
-  const scopedAuth = {
-    userId: ctx.userId, appId: resolvedAppId, roles: ctx.roles, impersonation: ctx.impersonation,
-    appKeyId: ctx.appKeyId, apiKeyId: ctx.apiKeyId, sessionId: ctx.sessionId,
-    sessionBindingRefused: ctx.sessionBindingRefused, requestSession: ctx.requestSession, clientId: ctx.clientId,
-    signInCredential: ctx.userId && ctx.portalHumanUserId === ctx.userId ? true : undefined,
-  } as AuthContext;
+  const scopedAuth: AuthContext = { ...projectAuthContext(ctx), appId: resolvedAppId };
   // #3305: installedAccess is candidate scope/provenance, not the user's
   // authority. Let the canonical batch filter compute its principal map,
   // including the shared independent-item ceiling and valid App-class paths.

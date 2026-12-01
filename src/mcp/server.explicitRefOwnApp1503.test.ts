@@ -19,7 +19,7 @@ import { db } from '../integrations/db/client.js';
 import { cleanDb } from '../test/helpers.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 import { createTestableMcpServer } from './server.js';
-import type { AuthContext } from '../middleware/auth.js';
+import { mintUserApiKey, type AuthContext } from '../middleware/auth.js';
 import { generateId } from '../lib/id.js';
 import { deriveEdgeLoc } from '../lib/edgeLoc.js';
 import { canReadMemory, canWriteToMemory, EXPLICIT_REF, filterReadableMemoryIds } from './access-control.js';
@@ -68,6 +68,40 @@ const userSelecting = (userId: string, appId: string, extra: Partial<AuthContext
   userId, appId, signInCredential: true, roles: userId === admin.id ? ['OWNER'] : ['READER'], clientId: `user:${userId}`, ...extra,
 });
 const content = async (id: string) => (await db.node.findUniqueOrThrow({ where: { id } })).content;
+
+it('a direct sign-in can use delegated MCP writes after its personal subscription is revoked', async () => {
+  const { mem, agent, node, urn } = await ownedAppAMemory('personal');
+  await db.agentSubscription.update({ where: { userId_agentId: { userId: owner.id, agentId: agent.id } }, data: { revokedAt: new Date() } });
+  const mcp = createTestableMcpServer(userSelecting(owner.id, appA.id));
+  const replaced = await mcp.callToolText('hadron_replace_text', { oldText: 'cat', newText: 'dog', nodeUrns: [urn], fields: ['content'] });
+  expect(replaced).not.toMatch(/forbidden|not found|denied/i);
+  expect(await content(node.id)).toBe('dog sentinel');
+  const comment = await mcp.callToolText('hadron_create_comment', { targetRef: urn, body: 'owner comment' });
+  expect(comment).not.toMatch(/forbidden|not found|denied/i);
+  expect(await db.node.count({ where: { nodeType: 'comment', memoryId: node.memoryId } })).toBe(1);
+  const assetId = generateId();
+  await db.asset.create({ data: { id: assetId, memoryId: mem.id, filename: 'f.pdf', mimeType: 'application/pdf', sizeBytes: 1, storageKey: `k-${assetId}`, scanStatus: 'CLEAN' } });
+  await mcp.callToolText('hadron_set_asset_public_link', { asset: assetId, enabled: true });
+  expect((await db.asset.findUniqueOrThrow({ where: { id: assetId } })).publicLinkEnabled).toBe(true);
+});
+
+it.each([
+  ['session', { sessionId: 'bound' }],
+  ['request session', { requestSession: { sessionId: 'bound', refused: false } }],
+  ['request refusal', { requestSession: { refused: true } }],
+  ['binding refusal', { sessionBindingRefused: true }],
+] as const)('delegated MCP writes reject a %s after subscription revocation', async (_label, binding) => {
+  const { mem, agent, urn } = await ownedAppAMemory('personal');
+  await db.agentSubscription.update({ where: { userId_agentId: { userId: owner.id, agentId: agent.id } }, data: { revokedAt: new Date() } });
+  const assetId = generateId();
+  await db.asset.create({ data: { id: assetId, memoryId: mem.id, filename: 'f.pdf', mimeType: 'application/pdf', sizeBytes: 1, storageKey: `k-${assetId}`, scanStatus: 'CLEAN' } });
+  const { userApiKey } = await mintUserApiKey(db, { userId: owner.id, createdBy: owner.id, label: 'owner key', issuedVia: 'portal' });
+  const mcp = createTestableMcpServer(userSelecting(owner.id, appA.id, { ...binding, signInCredential: undefined, apiKeyId: userApiKey.id }));
+  await mcp.callToolText('hadron_create_comment', { targetRef: urn, body: 'not allowed' });
+  await mcp.callToolText('hadron_set_asset_public_link', { asset: assetId, enabled: true });
+  expect(await db.node.count({ where: { nodeType: 'comment', memoryId: mem.id } })).toBe(0);
+  expect((await db.asset.findUniqueOrThrow({ where: { id: assetId } })).publicLinkEnabled).toBe(false);
+});
 
 /** Both write tools try; returns the node's content afterwards. */
 async function tryBothWrites(auth: AuthContext, urn: string, nodeId: string): Promise<string | null> {
@@ -245,10 +279,10 @@ describe.each(['personal', 'private'] as const)('#1503 (c): own %s memory in App
     },
   );
 
-  it.each(['user-key', 'sign-in'] as const)('#5669 admits a verified %s credential after revocation', async (kind) => {
+  it.each(['user-key', 'scoped-user-key', 'sign-in'] as const)('#5669 admits a verified %s credential after revocation', async (kind) => {
     const { mem, agent } = await ownedAppAMemory(memoryClass);
     await db.agentSubscription.update({ where: { userId_agentId: { userId: owner.id, agentId: agent.id } }, data: { revokedAt: new Date() } });
-    const auth: AuthContext = { ...userSelecting(owner.id, appA.id), ...(kind === 'user-key' ? { signInCredential: undefined, apiKeyId: generateId() } : { signInCredential: true as const }) };
+    const auth: AuthContext = { ...userSelecting(owner.id, appA.id), ...(kind === 'sign-in' ? { signInCredential: true as const } : { signInCredential: undefined, apiKeyId: generateId(), ...(kind === 'scoped-user-key' ? { oauthScopes: ['mcp'] } : {}) }) };
     expect(await canReadMemory(db, auth, mem.id, EXPLICIT_REF)).toBe(true);
     expect(await canWriteToMemory(db, auth, mem.id, EXPLICIT_REF)).toBe(true);
   });

@@ -17,6 +17,7 @@
 import { z } from 'zod';
 import { GraphQLError } from 'graphql';
 import type { HadronMcpServer as McpServer } from './hadronMcpServer.js';
+import { mcpDelegatedPrincipal } from './requestSession.js';
 import { publicErrorExtensions } from '../lib/errorDiagnostics.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 import { questionFieldResolvers, type QuestionView, type QuestionLogView } from '../api/graphql/schema/resolvers.questions.js';
@@ -193,6 +194,7 @@ export function registerQuestionTools(server: McpServer, deps: { db: PrismaClien
     roles: auth.roles as Context['roles'],
     organizationId: auth.organizationId ?? undefined,
     impersonation: auth.impersonation,
+    ...mcpDelegatedPrincipal(auth),
   });
   const run = async (fn: (ctx: Context) => Promise<string>) => {
     try {

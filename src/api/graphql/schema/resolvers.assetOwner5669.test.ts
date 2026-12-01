@@ -4,6 +4,7 @@ import { cleanDb } from '../../../test/helpers.js';
 import { generateId } from '../../../lib/id.js';
 import { resolvers, type Context } from './resolvers.js';
 import { typeResolvers } from './resolvers.types.js';
+import { runAuthContext } from '../../../lib/auth/runPrincipal.js';
 
 vi.mock('../../../integrations/objectstore/index.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../integrations/objectstore/index.js')>()),
@@ -36,6 +37,20 @@ describe('#5669 asset gates preserve caller authority', () => {
     expect((await typeResolvers.Node.asset({ memoryId: 'other-memory', data: { asset: { id: assetId } } }, {}, ctx))?.id).toBe(assetId);
     const ticket = await resolvers.Mutation.beginAssetUploadV2({}, { input: { memoryRef: memoryId, filename: 'new.pdf', mimeType: 'application/pdf', sizeBytes: 123, uploadIntent: 'USER' } }, ctx);
     expect(ticket.putUrl).toBe('https://example.test/put');
+  });
+  it.each(['session', 'run'] as const)('preserves %s access with an active subscription', async (kind) => {
+    const memory = await db.memory.findUniqueOrThrow({ where: { id: memoryId } });
+    await db.agentSubscription.update({ where: { userId_agentId: { userId: ownerId, agentId: memory.userMemoryOfAgentId! } }, data: { revokedAt: null } });
+    const sessionId = generateId();
+    await db.session.create({ data: { id: sessionId, appId, userId: ownerId, agentId: memory.userMemoryOfAgentId, memoryId } });
+    const ctx = kind === 'session' ? context({ sessionId }) : { db, ...runAuthContext({ id: generateId(), appId, userId: ownerId, organizationId: memory.organizationId }) } as Context;
+    const page = await resolvers.Query.memoryAssets({}, { memoryRef: memoryId }, ctx);
+    expect(page.assets.map((a: { id: string }) => a.id)).toContain(assetId);
+    expect((await resolvers.Query.assetDownloadUrl({}, { assetId }, ctx)).url).toBe('https://example.test/get');
+    const ticket = await resolvers.Mutation.beginAssetUploadV2({}, { input: { memoryRef: memoryId, filename: 'allowed.pdf', mimeType: 'application/pdf', sizeBytes: 123, uploadIntent: 'USER' } }, ctx);
+    expect(ticket.putUrl).toBe('https://example.test/put');
+    const ref = await resolvers.Mutation.createAssetReferenceNode({}, { input: { assetRef: assetId, nodeUrn: `hrn:node:${memoryUrn}:allowed`, name: 'allowed' } }, ctx);
+    expect(ref.loc).toBe('allowed');
   });
   it.each(['session', 'refused', 'request-session', 'request-refused', 'run'] as const)('refuses %s on each asset door after revocation', async (kind) => {
     const extra = kind === 'session' ? { sessionId: generateId() } : kind === 'refused' ? { sessionBindingRefused: true } : kind === 'request-session' ? { requestSession: { sessionId: generateId(), refused: false } } : kind === 'request-refused' ? { requestSession: { refused: true } } : { clientId: `run:${generateId()}` };
