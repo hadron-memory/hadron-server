@@ -147,6 +147,18 @@ export class GrantNotFoundError extends EntityNotFoundError {
 }
 
 /**
+ * #4528: surfaced by `resolveAppKeyUrn` when an `hrn:appkey:<root>:<app-slug>:<key-id>` URN names no live key of
+ * that App, or its App does not resolve (including through the rename alias map). Every caller conceals it as the
+ * one miss (it is in `refNamesNothing`'s set via the {@link EntityNotFoundError} base).
+ */
+export class AppKeyNotFoundError extends EntityNotFoundError {
+  constructor(ref: string) {
+    super('APP_KEY_NOT_FOUND', ref);
+    this.name = 'AppKeyNotFoundError';
+  }
+}
+
+/**
  * Surfaced by `resolveNodeRevRef` when the inbound reference (a NodeRevision ID
  * or an end-anchored `hrn:noderev:<root>:<mem>:<loc...>:<rev>` URN, #696) does
  * not name a revision — or when the URN is malformed / its node doesn't resolve.
