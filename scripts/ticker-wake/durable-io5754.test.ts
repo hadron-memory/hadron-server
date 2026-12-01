@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { retainNeedsPerson } from './ticker-wake.js';
+import { retainNeedsPerson, saveReceipts } from './ticker-wake.js';
 
 const fault = vi.hoisted(() => ({ directoryFsync: false }));
 vi.mock('node:fs', async (importOriginal) => {
@@ -28,6 +28,17 @@ describe('#5754 state-write safety', () => {
     expect(Object.values(disk)[0]).toMatchObject({ postState: 'pending', workerId: 'worker' });
     expect(() => retainNeedsPerson(dir, state, { ...old, at: 2 }, 'worker', 'term#inc', 3, 'Worker')).toThrow();
     expect(JSON.parse(readFileSync(join(dir, 'needs-person.json'), 'utf8'))).toEqual(disk);
+  });
+
+  it('a marker rename followed by uncertain directory sync remains attempted on disk', () => {
+    const state: Record<string, any> = {};
+    retainNeedsPerson(dir, state, old, 'worker', 'term#inc', 2, 'Worker');
+    const key = Object.keys(state)[0];
+    state[key].postState = 'attempted';
+    fault.directoryFsync = true;
+    expect(() => saveReceipts(dir, state, 'needs-person.json')).toThrow();
+    const disk = JSON.parse(readFileSync(join(dir, 'needs-person.json'), 'utf8'));
+    expect(disk[key].postState).toBe('attempted');
   });
 
   it('does not follow a hostile temporary-name symlink', () => {
