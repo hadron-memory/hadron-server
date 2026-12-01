@@ -3778,13 +3778,16 @@ describe('#5579 — the needs-person escalation post', () => {
     const executable = join(dir, 'fake-hadron');
     const started = join(dir, `started-${leg}`);
     const late = join(dir, `late-${leg}`);
-    const source = `#!${process.execPath}\nconst fs = require('node:fs');\nconst isPost = process.argv.includes('team');\nif (isPost === ${leg === 'post'}) { fs.writeFileSync(${JSON.stringify(started)}, 'yes'); setTimeout(() => { fs.writeFileSync(${JSON.stringify(late)}, 'late'); process.exit(0); }, 3000); } else { console.log(JSON.stringify({data:{worker:{reportsTo:{id:'head',name:'Bruce'},reportsToRetired:false}}})); }\n`;
+    const source = `#!${process.execPath}\nconst fs = require('node:fs');\nconst isPost = process.argv.includes('team');\nif (isPost === ${leg === 'post'}) { fs.writeFileSync(${JSON.stringify(started)}, String(process.pid)); setTimeout(() => { fs.writeFileSync(${JSON.stringify(late)}, 'late'); process.exit(0); }, 3000); } else { console.log(JSON.stringify({data:{worker:{reportsTo:{id:'head',name:'Bruce'},reportsToRetired:false}}})); }\n`;
     writeFileSync(executable, source, { mode: 0o700 });
     const startedAt = performance.now();
     const hostRun: Runner = (argv) => run(argv[0] === executable ? [c.hadronCli, ...argv.slice(1)] : argv);
     await pass({ ...c, hadronCli: executable, tickerEscalation: { postingDir: dir } }, hostRun,
       { now: () => T0, budgetMs: 1200, runAsync: runCommandAsync }, (l) => lines.push(l));
     expect(existsSync(started)).toBe(true);
+    const childPid = Number(readFileSync(started, 'utf8'));
+    expect(Number.isSafeInteger(childPid) && childPid > 0).toBe(true);
+    expect(() => process.kill(childPid, 0)).toThrow(expect.objectContaining({ code: 'ESRCH' }));
     expect(performance.now() - startedAt).toBeLessThan(2200);
     expect(existsSync(late)).toBe(false);
     expect(archived()[0].postState).toBe(leg === 'post' ? 'attempted' : 'pending');
