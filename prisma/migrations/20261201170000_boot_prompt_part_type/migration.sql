@@ -5,7 +5,7 @@
 -- #5647 (cor:agt:040:05; Holger's rulings of 2026-11-27, section 3: "Yes, they should all be system.") — a boot-prompt
 -- SOURCE or RULE is type `system` however it is written. The ONE source of this SQL: included verbatim by
 -- prisma/post-push.sql (dev DB, test template, CI) after boot-prompt-approval-invariants.sql, whose
--- hadron_is_boot_prompt_role it calls, and copied verbatim into migration 20261201110000_boot_prompt_part_type (prod,
+-- hadron_is_boot_prompt_role it calls, and copied verbatim into migration 20261201170000_boot_prompt_part_type (prod,
 -- which does not run post-push.sql; pinned by src/lib/bootPromptPartTypeMigration5647.test.ts). Change it only
 -- together with a new migration that carries the new text. Idempotent.
 --

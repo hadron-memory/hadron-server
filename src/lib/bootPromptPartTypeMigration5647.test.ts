@@ -12,7 +12,7 @@ import { generateId } from './id.js';
 import { isBootPromptPartRole } from './bootPrompt.js';
 
 const read = (rel: string) => readFileSync(new URL(rel, import.meta.url), 'utf8');
-const MIGRATION = read('../../prisma/migrations/20261201110000_boot_prompt_part_type/migration.sql');
+const MIGRATION = read('../../prisma/migrations/20261201170000_boot_prompt_part_type/migration.sql');
 const INVARIANTS = read('../../prisma/boot-prompt-part-type-invariants.sql');
 const POST_PUSH = read('../../prisma/post-push.sql');
 
