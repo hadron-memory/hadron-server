@@ -522,6 +522,9 @@ const TEAM_DOORS: TeamDoor[] = [
   { name: 'chatHistory', query: 'query($r: String!) { chatHistory(chatId: $r) { role content seq } }', vars: (i) => ({ r: i.chatId }),
     person: (out, team) => out.includes(`${team.mark}X`) },
   { name: 'chatEffectiveToolChoice', query: 'query($r: String!) { chatEffectiveToolChoice(chatId: $r) }', vars: (i) => ({ r: i.chatId }),
+    // The seeded chat has no AI config, so its honest answer is null: the answer cannot carry a value. What proves it was REACHED is
+    // that every chat the caller cannot read (missing, or a team space the key does not reach) answers chatNotFoundError, never null
+    // (readableChatForToolChoice), and the same test asserts that error for the key; so an error-free answer is the chat read.
     person: (out) => out.includes('"chatEffectiveToolChoice":') && !out.includes('"errors"') },
 ];
 
@@ -852,13 +855,14 @@ it('#5237: every GraphQL read door that names or returns a memory, node, asset, 
 });
 it('#5614: every test a NOT_READ_DOORS reason cites still exists', () => {
   expect(CITED_TESTS.length).toBeGreaterThan(0);
-  // An ACTIVE declaration: a line that opens `it(`, `test(`, `it.each(...)(` and so on and carries the name, so a comment or a
-  // disabled (`.skip`, `.todo`) test does not count. A missing file is reported with the rest, not thrown.
-  const DECLARES = /^\s*(?:it|test)(?:\.(?!skip|todo)\w+)*(?:\([^)]*\))?\(/;
+  // An ACTIVE declaration: block comments are removed first, then a line that opens `it(`, `test(`, `it.each(...)(` and so on
+  // (not `.skip`/`.todo`) whose FIRST string argument, the title, carries the name. A comment, a disabled test or the name in
+  // a trailing comment on another declaration does not count. A missing file is reported with the rest, not thrown.
+  const DECLARES = /^[ \t]*(?:it|test)(?:\.(?!skip|todo)\w+)*(?:\([^)]*\))?\(\s*(['"`])((?:\\.|(?!\1)[^\\])*)\1/gm;
   const missing = CITED_TESTS.filter(({ file, name }) => {
-    let lines: string[];
-    try { lines = readFileSync(resolve(process.cwd(), file), 'utf8').split('\n'); } catch { return true; }
-    return !lines.some((l) => DECLARES.test(l) && l.includes(name));
+    let source: string;
+    try { source = readFileSync(resolve(process.cwd(), file), 'utf8').replace(/\/\*[\s\S]*?\*\//g, ''); } catch { return true; }
+    return ![...source.matchAll(DECLARES)].some((m) => m[2].includes(name));
   });
   expect(missing).toEqual([]);
 });
