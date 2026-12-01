@@ -49,7 +49,7 @@ import { publicKnowledgeAmong, readsPublicKnowledgeWithoutUser } from '../lib/au
 import { userlessRunHoldsMemoryWriteGrant, type WriteDestination } from '../lib/grants/writeGrant.js';
 import { installMemoryAudience, isInstallMemoryRow, readableInstallMemoryIds } from '../lib/auth/installMemory.js';
 import { canManageAgentSystemMemory } from '../lib/auth/managedSystemMemory.js';
-import { appTenantRowFilter, isAppTenantRow } from '../lib/auth/teamSpace.js';
+import { appTenantRowFilter, isAppScopedRowOf, isAppTenantRow } from '../lib/auth/teamSpace.js';
 
 // ---------------------------------------------------------------------------
 // Shared fold algorithm
@@ -424,7 +424,15 @@ function getPrimaryAgentAccess(
       (item.memory.userMemoryOfAgentId == null ||
         item.memory.class === 'personal' || item.memory.class === 'private') &&
       !(item.memory.class === 'app' && item.memory.workerOf.length > 0) &&
-      (item.memory.appId == null || item.memory.appId === app.id) &&
+      // hadron-internal#96: a shared or app-class row App-scoped to this App means its id AND its tenant (the read fold's
+      // comparison, #92); a row carrying this organization App's id under another organization is never reached through
+      // it, whatever its class (knowledge, group or app). Personal and
+      // private rows keep the id match: their own App AND Agent rule decides them at the strict gates. A group row may pass
+      // this filter, but no item confers anything on it: `cappedLinkLevel` -> `independentReach` answers null for group
+      // (cor:acl:010:01 R1, MemoryMembers alone), so the App's id never keys one.
+      (item.memory.appId == null || (item.memory.class === 'personal' || item.memory.class === 'private'
+        ? item.memory.appId === app.id
+        : isAppScopedRowOf(item.memory, app))) &&
       !foreignUserOwned(item.memory.ownerUserId))
     .flatMap((item) => {
       // #1349: the item is a limit, never a grant — honoured only up to what
