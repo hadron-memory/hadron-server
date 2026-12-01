@@ -345,7 +345,7 @@ describe('former URNs use live-address precedence (@codex P2 on #1453)', () => {
     await resolvers.Mutation.updateMemory(null, { ref: draft.id, urn: 'specs-draft-renamed' } as never, as());
     const newUrn = (await db.memory.findUniqueOrThrow({ where: { id: draft.id } })).urn;
     // Another memory now holds the old URN, with its own live pas:010.
-    const squatter = await resolvers.Mutation.createMemory(null, { orgRef: org.id, name: 'specs-draft' }, as());
+    const squatter = await resolvers.Mutation.createMemory(null, { orgRef: org.id, name: 'specs-draft', slug: 'specs-draft' }, as());
     expect(squatter.urn).toBe(oldUrn);
     await db.node.create({ data: { id: generateId(), memoryId: squatter.id, loc: 'pas:010', name: 'Theirs' } });
 
@@ -372,7 +372,7 @@ describe('former URNs use live-address precedence (@codex P2 on #1453)', () => {
     const formerUrn = draft.urn;
     await resolvers.Mutation.updateMemory(null, { ref: draft.id, urn: 'specs-draft-renamed' } as never, as());
     const newUrn = (await db.memory.findUniqueOrThrow({ where: { id: draft.id } })).urn;
-    const squatter = await resolvers.Mutation.createMemory(null, { orgRef: org.id, name: 'specs-draft' }, as());
+    const squatter = await resolvers.Mutation.createMemory(null, { orgRef: org.id, name: 'specs-draft', slug: 'specs-draft' }, as());
     expect(squatter.urn).toBe(formerUrn);
     // The former holder no longer has the address; its NODE alias resolves to
     // this corpus's live spec at the cited loc.
@@ -396,7 +396,7 @@ describe('former URNs use live-address precedence (@codex P2 on #1453)', () => {
     const formerUrn = draft.urn;
     await resolvers.Mutation.updateMemory(null, { ref: draft.id, urn: 'specs-draft-renamed' } as never, as());
     const currentUrn = (await db.memory.findUniqueOrThrow({ where: { id: draft.id } })).urn;
-    const holder = await resolvers.Mutation.createMemory(null, { orgRef: org.id, name: 'specs-draft' }, as());
+    const holder = await resolvers.Mutation.createMemory(null, { orgRef: org.id, name: 'specs-draft', slug: 'specs-draft' }, as());
     const occupant = await db.node.create({ data: {
       id: generateId(), memoryId: holder.id, loc: 'pas:040', name: 'Published destination occupant',
     } });
@@ -420,7 +420,7 @@ describe('former URNs use live-address precedence (@codex P2 on #1453)', () => {
     const formerUrn = draft.urn;
     await resolvers.Mutation.updateMemory(null, { ref: draft.id, urn: 'specs-draft-renamed' } as never, as());
     const newUrn = (await db.memory.findUniqueOrThrow({ where: { id: draft.id } })).urn;
-    const squatter = await resolvers.Mutation.createMemory(null, { orgRef: org.id, name: 'specs-draft' }, as());
+    const squatter = await resolvers.Mutation.createMemory(null, { orgRef: org.id, name: 'specs-draft', slug: 'specs-draft' }, as());
     expect(squatter.urn).toBe(formerUrn);
     await db.urnAlias.create({ data: {
       urn: `${formerUrn}:pas:500`, entityType: 'NODE', entityId: feature.id, reason: 'RENAME',
@@ -444,7 +444,7 @@ describe('former URNs use live-address precedence (@codex P2 on #1453)', () => {
   it('does not choose arbitrarily among multiple live aliases for one former address', async () => {
     const formerUrn = draft.urn;
     await resolvers.Mutation.updateMemory(null, { ref: draft.id, urn: 'specs-draft-renamed' } as never, as());
-    const squatter = await resolvers.Mutation.createMemory(null, { orgRef: org.id, name: 'specs-draft' }, as());
+    const squatter = await resolvers.Mutation.createMemory(null, { orgRef: org.id, name: 'specs-draft', slug: 'specs-draft' }, as());
     const address = `${formerUrn}:pas:500`;
     await db.urnAlias.createMany({ data: [feature.id, rule.id].map((entityId) => ({
       urn: address, entityType: 'NODE' as const, entityId, reason: 'RENAME' as const,
@@ -479,7 +479,7 @@ describe('former URNs use live-address precedence (@codex P2 on #1453)', () => {
   it('finds a former holder’s moved-node alias under that holder’s current memory URN', async () => {
     const formerUrn = draft.urn;
     await resolvers.Mutation.updateMemory(null, { ref: draft.id, urn: 'specs-draft-renamed' } as never, as());
-    const holder = await resolvers.Mutation.createMemory(null, { orgRef: org.id, name: 'specs-draft' }, as());
+    const holder = await resolvers.Mutation.createMemory(null, { orgRef: org.id, name: 'specs-draft', slug: 'specs-draft' }, as());
     expect(holder.urn).toBe(formerUrn);
     await resolvers.Mutation.updateMemory(null, { ref: holder.id, urn: 'former-holder-renamed' } as never, as());
     const holderUrn = (await db.memory.findUniqueOrThrow({ where: { id: holder.id } })).urn;
@@ -506,7 +506,7 @@ describe('former URNs use live-address precedence (@codex P2 on #1453)', () => {
   it('uses a deleted historical holder only to translate a live moved-node alias', async () => {
     const formerUrn = draft.urn;
     await resolvers.Mutation.updateMemory(null, { ref: draft.id, urn: 'specs-draft-renamed' } as never, as());
-    const holder = await resolvers.Mutation.createMemory(null, { orgRef: org.id, name: 'specs-draft' }, as());
+    const holder = await resolvers.Mutation.createMemory(null, { orgRef: org.id, name: 'specs-draft', slug: 'specs-draft' }, as());
     await resolvers.Mutation.updateMemory(null, { ref: holder.id, urn: 'deleted-holder-renamed' } as never, as());
     const holderUrn = (await db.memory.findUniqueOrThrow({ where: { id: holder.id } })).urn;
     const foreign = await db.node.create({ data: {
@@ -963,7 +963,7 @@ describe('an ambiguous citation blocks the mint as MISSING (#1505)', () => {
   const vacateFormerUrn = async () => {
     const formerUrn = draft.urn;
     await resolvers.Mutation.updateMemory(null, { ref: draft.id, urn: 'specs-draft-renamed' } as never, as());
-    const squatter = await resolvers.Mutation.createMemory(null, { orgRef: org.id, name: 'specs-draft' }, as());
+    const squatter = await resolvers.Mutation.createMemory(null, { orgRef: org.id, name: 'specs-draft', slug: 'specs-draft' }, as());
     expect(squatter.urn).toBe(formerUrn);
     return { formerUrn, squatter };
   };
