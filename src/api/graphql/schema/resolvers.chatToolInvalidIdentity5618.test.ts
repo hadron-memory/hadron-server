@@ -127,8 +127,8 @@ describe('createTelegramConnection: the invalid-identity arm (#5618)', () => {
       expect(await db.chatToolTeardownIntent.count()).toBe(0); // nothing recordable — but never silent:
       expect(errorLog).toHaveBeenCalledWith(expect.stringContaining('no usable connection id'));
       // The refused_create_unrecorded alarm is NOT raised: nothing was attempted, so the alarm (whose text names a
-      // registration id) would report a phantom — the client's loud log is this case's signal.
-      expect(alarm).not.toHaveBeenCalled();
+      // registration id) would report a phantom. The no-usable-id event (#5662; kind and provider only) is the one capture.
+      expect(alarm.mock.calls.map((c) => (c[1] as { tags?: Record<string, string> }).tags?.['chat_tool_teardown.refused_create_unrecorded'])).toEqual([undefined]);
     } finally {
       errorLog.mockRestore();
     }
@@ -174,7 +174,7 @@ describe('createSlackConnection: the invalid-identity arm (#5618)', () => {
       expect(fetchMock.mock.calls.filter((c) => (c[1] as RequestInit | undefined)?.method === 'DELETE')).toEqual([]);
       expect(await db.chatToolTeardownIntent.count()).toBe(0);
       expect(errorLog).toHaveBeenCalledWith(expect.stringContaining('no usable connection id'));
-      expect(alarm).not.toHaveBeenCalled(); // no refused_create_unrecorded event for a null id (see the telegram arm)
+      expect(alarm.mock.calls.map((c) => (c[1] as { tags?: Record<string, string> }).tags?.['chat_tool_teardown.refused_create_unrecorded'])).toEqual([undefined]); // only the no-usable-id event (#5662), never refused_create_unrecorded
     } finally {
       errorLog.mockRestore();
     }
