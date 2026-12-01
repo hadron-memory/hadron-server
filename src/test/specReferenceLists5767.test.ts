@@ -40,12 +40,45 @@ describe('drain (#5767 item 3)', () => {
     await expect(drain(page)).rejects.toThrow(/drained 3 rows.*total.*5/i);
   });
 
-  it('returns every row when the pages are consistent', async () => {
+  // #5837 blind P2: the first page's `total` is the list's total, so a later page that reports another one, or a walk
+  // that reaches it and is still told `hasMore: true`, is refused rather than followed.
+  it('throws when a later page reports a different total than the first', async () => {
     const pages = [
-      { items: [1, 2], hasMore: true, total: 3 },
+      { items: [1, 2], hasMore: true, total: 5 },
       { items: [3], hasMore: false, total: 3 },
     ];
     let calls = 0;
-    expect(await drain(async () => pages[calls++])).toEqual([1, 2, 3]);
+    const page = async () => {
+      calls += 1;
+      if (calls > pages.length) throw new Error(SENTINEL);
+      return pages[calls - 1];
+    };
+    await expect(drain(page)).rejects.toThrow(/total 3 at offset 2.*first page.*total 5/i);
+  });
+
+  it('throws when a page reaches the total and still says hasMore: true', async () => {
+    let calls = 0;
+    const page = async (offset: number) => {
+      calls += 1;
+      if (calls > 4) throw new Error(SENTINEL);
+      return { items: [offset + 1, offset + 2], hasMore: true, total: 3 };
+    };
+    await expect(drain(page)).rejects.toThrow(/4 rows.*total is 3.*hasMore: true/i);
+    expect(calls).toBe(2);
+  });
+
+  it('returns every row when the pages are consistent, asking for each page at the rows drained so far', async () => {
+    const pages: Record<number, { items: number[]; hasMore: boolean; total: number }> = {
+      0: { items: [1, 2], hasMore: true, total: 3 },
+      2: { items: [3], hasMore: false, total: 3 },
+    };
+    const offsets: number[] = [];
+    const page = async (offset: number) => {
+      offsets.push(offset);
+      if (offsets.length > 2 || !pages[offset]) throw new Error(SENTINEL);
+      return pages[offset];
+    };
+    expect(await drain(page)).toEqual([1, 2, 3]);
+    expect(offsets).toEqual([0, 2]);
   });
 });
