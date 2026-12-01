@@ -2,7 +2,8 @@
  * #5557 — marked closes a fence on a line that holds the opener's run, then any backticks and tildes, then blanks (its fences rule); CommonMark
  * and markdown-it allow only blanks after the run. A body whose fence only marked closes that way must not get a closing line that OPENS a fence
  * in marked: the scan's marked walk models marked's closer for ordinary fence lines, so the probe after such a body is live in marked and the
- * pass closes only the fence CommonMark keeps open. The two bodies are Elena's 4000-body fuzz repros against #5554 (issue #5557).
+ * pass closes only the fence CommonMark keeps open. The first two bodies are Elena's 4000-body fuzz repros against #5554 (issue #5557);
+ * the third is the same rule for a tilde fence.
  *
  * The harness is fenceAtEnd5523.test.ts's: each body goes through `renderSpecDocument` as a part's body, each reader makes HTML of the document,
  * and linkedom and parse5 judge the next part's anchor.
@@ -84,13 +85,19 @@ describe('#5557: a fence only marked closes keeps the next anchor live in every 
     expect(losers(body)).toEqual([]);
   });
 
-  it.each(REPROS)('%s: the pass adds no line marked reads as an opener (a code line CommonMark holds, then a bare run)', (_label, body) => {
+  // The pass adds two lines. In marked, which has already closed the body's fence, the first OPENS a fence (a run with an info string) and
+  // the bare run closes it: the two are one complete, empty fence. In CommonMark the first is code in the fence the body left open, and
+  // the bare run closes that fence. Either way nothing stays open after them.
+  it.each(REPROS)('%s: the added lines are one complete fence in marked and the close of the open fence in CommonMark', (_label, body) => {
     const out = closeFenceAtEnd(body);
     expect(out.startsWith(body)).toBe(true);
     const added = out.slice(body.length).split('\n').filter((l) => l !== '');
-    // The first added line is code in CommonMark's open fence and, in marked, a paragraph line: a run followed by a character.
     expect(added.length).toBe(2);
-    expect(added[0]).toMatch(/^(`{3,}~|~{3,}x)$/);
+    expect(marked.lexer(out).at(-1)).toMatchObject({ type: 'code', raw: added.join('\n') });
+    const blocks: commonmark.Node[] = [];
+    for (let child = reader.parse(out).firstChild; child; child = child.next) blocks.push(child);
+    expect(blocks.at(-1)?.type).toBe('code_block');
+    expect(blocks.at(-1)?.literal?.endsWith(`${added[0]}\n`)).toBe(true);
   });
 
   it.each(REPROS)('%s: the output is a fixed point', (_label, body) => {

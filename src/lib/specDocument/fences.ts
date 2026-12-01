@@ -4,7 +4,7 @@
 export interface OpenFence { ch: string; len: number }
 
 /**
- * Which reader's closing line {@link stepFence} applies. `commonmark` (CommonMark 4.5, markdown-it): the run alone, then whitespace.
+ * Which reader's closing line {@link stepFence} applies. `commonmark` (CommonMark 4.5, markdown-it): the run alone, then spaces or tabs.
  * `marked` (#5557, marked's fences rule `^ {0,3}\1[~\`]* *(?=\n|$)`): the opener's run, then any backticks and tildes, then spaces only.
  */
 export type FenceCloser = 'commonmark' | 'marked';
@@ -12,7 +12,7 @@ export type FenceCloser = 'commonmark' | 'marked';
 /**
  * One line against the fence state. A fence opens with 3+ backticks or tildes (up to 3 spaces of indent; a
  * backtick fence's info string holds no backtick) and closes only on the same character, at least as long,
- * with nothing after it but whitespace (`closer` `commonmark`, the default). A shorter or different delimiter inside is body text.
+ * with nothing after it but spaces or tabs (`closer` `commonmark`, the default). A shorter or different delimiter inside is body text.
  * With `closer` `marked` (#5557) the run may be followed by any backticks and tildes, then spaces (no tab): `~~~` then backticks closes a
  * tilde fence there, while CommonMark reads that line as code. The opener is the same in both readers.
  */
