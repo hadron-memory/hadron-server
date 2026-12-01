@@ -42,7 +42,7 @@ import { db } from '../db/client.js';
 import { cleanDb, createDbNode, createDbOrgAndGraph, writeFrontmatterNode } from '../../test/helpers.js';
 import { generateId } from '../../lib/id.js';
 
-const env = vi.hoisted(() => ({ root: '', bare: '' }));
+const env = vi.hoisted(() => ({ root: '', bare: '', temps: [] as string[] }));
 const TOKEN = 'tok-5640-secret';
 const SOURCE = 'https://github.com/acme/repo-5640.git';
 vi.mock('./githubApp.js', async (importOriginal) => ({
@@ -89,7 +89,7 @@ import { gitMirrorSweepTick } from '../../jobs/sweepGitMirrorObligations.js';
 import { pushMemoryToGit } from './pushMemoryToGit.js';
 import { nodeFilePath } from './nodeFrontmatter.js';
 import { memoryLocalPath } from './gitMirrorCheckout.js';
-import { syncGraphFromGithub, type MemoryWithOrg } from './syncGraphFromGithub.js';
+import { syncGraphFromGithub, runRepoWinsCleanup, type MemoryWithOrg } from './syncGraphFromGithub.js';
 
 const IDENT = { GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' };
 const git = (cwd: string, ...args: string[]) =>
@@ -106,6 +106,7 @@ async function setup() {
   env.bare = mkdtempSync(join(tmpdir(), 'hadron-5640-bare-'));
   git(env.bare, 'init', '--bare', '-b', 'main');
   const seed = mkdtempSync(join(tmpdir(), 'hadron-5640-seed-'));
+  env.temps.push(seed); // #5798 item 4: removed in afterEach even when a step below throws
   git(seed, 'init', '-b', 'main');
   git(seed, 'commit', '--allow-empty', '-m', 'seed');
   git(seed, 'push', env.bare, '--all');
@@ -173,6 +174,7 @@ afterEach(() => {
   vi.restoreAllMocks();
   rmSync(env.root, { recursive: true, force: true });
   if (env.bare) rmSync(env.bare, { recursive: true, force: true });
+  for (const dir of env.temps.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
 describe('#5640 a HARD-deleted root page leaves no README.md', () => {
@@ -397,6 +399,27 @@ describe('#5640 condition 3: a memory hard delete whose cascade removes the root
     await db.memory.delete({ where: { id: memoryId } });
     expect(await db.node.count({ where: { memoryId } })).toBe(0);
   });
+
+  it('the capture event fires for the root row during the cascade (#5798 item 4: not only that the delete succeeded)', async () => {
+    await setup();
+    await seedRootPage();
+    // A throwaway trigger on the capture's own event (AFTER DELETE ON nodes, same WHEN) counts the rows it sees, so
+    // the pin proves the capture trigger was reached for the root row, not merely that the cascade did not abort.
+    await db.$executeRawUnsafe('CREATE TABLE IF NOT EXISTS t5798_capture_events (loc text)');
+    await db.$executeRawUnsafe(`CREATE OR REPLACE FUNCTION t5798_count_capture() RETURNS trigger LANGUAGE plpgsql AS $f$
+      BEGIN INSERT INTO t5798_capture_events VALUES (OLD.loc); RETURN NULL; END $f$`);
+    await db.$executeRawUnsafe(`CREATE TRIGGER t5798_count_capture AFTER DELETE ON nodes FOR EACH ROW WHEN (OLD.loc <> '')
+      EXECUTE FUNCTION t5798_count_capture()`);
+    try {
+      await db.memory.delete({ where: { id: memoryId } });
+      const seen = await db.$queryRawUnsafe<Array<{ loc: string }>>('SELECT loc FROM t5798_capture_events');
+      expect(seen.map((r) => r.loc)).toContain(slugLoc);
+    } finally {
+      await db.$executeRawUnsafe('DROP TRIGGER IF EXISTS t5798_count_capture ON nodes');
+      await db.$executeRawUnsafe('DROP FUNCTION IF EXISTS t5798_count_capture()');
+      await db.$executeRawUnsafe('DROP TABLE IF EXISTS t5798_capture_events');
+    }
+  });
 });
 
 describe('#5640 condition 4 / acceptance 4: a live node at the slug loc clears the flag again', () => {
@@ -453,6 +476,85 @@ describe('#5640 condition 4 / acceptance 4: a live node at the slug loc clears t
     const synced = await syncGraphFromGithub(memory as MemoryWithOrg);
     expect(synced.error).toBeUndefined();
     expect(await db.node.findFirst({ where: { memoryId, loc: slugLoc, deletedAt: null } })).not.toBeNull();
+    expect(await flagOf()).toBeNull();
+  });
+});
+
+/**
+ * #5798 item 4: the gaps the #5727 seats named. Each pins behaviour #5727 already has (Vera's FIT condition b: the
+ * compound-slug and empty-loc cases are built-as behaviour, not a rule); the proof is a mutant per guard.
+ */
+describe('#5798 item 4: what never stamps the flag, and a refused push', () => {
+  /** A memory with no git source, no checkout: these legs are database-only. */
+  async function dbOnlyMemory(urnTail: string) {
+    const { graph } = await createDbOrgAndGraph(db, { orgName: 'o5798', graphName: urnTail });
+    memoryId = graph.id;
+    return graph;
+  }
+
+  it('a compound-slug memory never stamps the flag (no single-atom slug, so no root page)', async () => {
+    await dbOnlyMemory('team:repo');
+    const atTail = await makeNode('repo');
+    const atWhole = await makeNode('team:repo');
+    await softDelete(atTail.id);
+    await db.node.delete({ where: { id: atWhole.id } });
+    expect(await flagOf()).toBeNull();
+  });
+
+  it('an empty-loc root (R12) never stamps the flag', async () => {
+    await dbOnlyMemory('r5798e');
+    const emptyRoot = await makeNode('');
+    await softDelete(emptyRoot.id);
+    await db.node.delete({ where: { id: emptyRoot.id } });
+    expect(await flagOf()).toBeNull();
+  });
+
+  it('a memory with no source: the push refuses and the flag is untouched', async () => {
+    const graph = await dbOnlyMemory('r5798s');
+    const root = await makeNode(graph.urn.split(':')[1]!);
+    await softDelete(root.id);
+    const stamped = await flagOf();
+    expect(stamped).not.toBeNull();
+    const pushed = await pushMemoryToGit(memoryId);
+    expect(pushed.error).toBeDefined();
+    expect(await flagOf()).toEqual(stamped);
+  });
+
+  it('a repo-wins purge of a tombstone while the flag is clear leaves it clear (the #5727 N1 limit)', async () => {
+    const graph = await dbOnlyMemory('r5798p');
+    // A tombstone that never stamped (inserted already deleted: the soft-delete trigger fires on UPDATE only).
+    const tomb = await makeNode(graph.urn.split(':')[1]!, { deletedAt: new Date() });
+    expect(await flagOf()).toBeNull();
+    await db.$transaction((tx) => runRepoWinsCleanup(tx, { id: tomb.id }));
+    expect(await db.node.findUnique({ where: { id: tomb.id } })).toBeNull();
+    expect(await flagOf()).toBeNull();
+  });
+});
+
+/**
+ * #5798 item 5: a memory URN rename moves the slug loc without any node event, so the flag follows node events at the
+ * slug loc the memory has AT THAT EVENT. Documented as built (Vera's FIT condition c: no behaviour change); the comment
+ * at step 6 of pushMemoryToGit.ts says the same. Green by design; a mutant on the slug derivation turns them red.
+ */
+describe('#5798 item 5: the flag across a memory URN rename (as built)', () => {
+  it('a rename onto a slug loc a live node already holds fires no node event: a set flag stays set', async () => {
+    const { graph } = await createDbOrgAndGraph(db, { orgName: 'o5798r', graphName: 'old' });
+    memoryId = graph.id;
+    const oldRoot = await makeNode('old');
+    await makeNode('new');
+    await softDelete(oldRoot.id);
+    expect(await flagOf()).not.toBeNull();
+    await db.memory.update({ where: { id: memoryId }, data: { urn: 'o5798r:new' } });
+    // The live node at `new` is now at the memory's slug loc, but no node row changed, so nothing cleared the flag.
+    expect(await flagOf()).not.toBeNull();
+  });
+
+  it('a root deleted under its old slug after a rename without a loc rewrite never stamps', async () => {
+    const { graph } = await createDbOrgAndGraph(db, { orgName: 'o5798q', graphName: 'old' });
+    memoryId = graph.id;
+    const oldRoot = await makeNode('old');
+    await db.memory.update({ where: { id: memoryId }, data: { urn: 'o5798q:new' } });
+    await softDelete(oldRoot.id);
     expect(await flagOf()).toBeNull();
   });
 });

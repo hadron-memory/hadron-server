@@ -147,6 +147,16 @@ export interface SkippedInvalidInclude {
   message: string;
 }
 
+/**
+ * #5640 scope guard 2 / #5798 item 2: the repo-wins cleanup's hard deletes, under the `hadron.repo_wins_cleanup`
+ * marker that tells the root-page capture trigger these are not deletions made in Hadron. Runs inside the sync's
+ * transaction (`set_config`'s third argument makes the marker transaction-local).
+ */
+export async function runRepoWinsCleanup(tx: Prisma.TransactionClient, where: Prisma.NodeWhereInput): Promise<void> {
+  await tx.$executeRaw`SELECT set_config('hadron.repo_wins_cleanup', 'on', true)`;
+  await tx.node.deleteMany({ where });
+}
+
 export function describeSkippedUndeclaredRole(s: SkippedUndeclaredRole): string {
   return `${s.loc} (role "${s.role}", strict parent "${s.strictParent}")`;
 }
@@ -1601,8 +1611,7 @@ const syncGraphFromGithubAsSystem = async (
           // transaction. The CLEAR trigger deliberately does not read it: a live node landing at
           // the slug loc through this same import still clears the flag (the restore leg of the
           // coordinator's condition 1).
-          await tx.$executeRaw`SELECT set_config('hadron.repo_wins_cleanup', 'on', true)`;
-          await tx.node.deleteMany({ where: cleanupWhere });
+          await runRepoWinsCleanup(tx, cleanupWhere);
         }
       }
       // A suppressed cleanup cannot prove that an old write-branch import is
