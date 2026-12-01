@@ -59,9 +59,12 @@ export async function waitForLockWaitersOfType(
   locktype: 'advisory' | 'transactionid',
   n = 1,
   timeoutMs = 10_000,
+  signal?: AbortSignal,
 ): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   for (;;) {
+    // #5725: a caller that has given up (a race fixture past its deadline) stops the poll here.
+    if (signal?.aborted) throw new Error(`waitForLockWaitersOfType: aborted while waiting for ${n} ${locktype} lock waiter(s)`);
     const [{ waiting }] = await db.$queryRaw<Array<{ waiting: number }>>`
       SELECT count(*)::int AS waiting FROM pg_locks
       WHERE locktype = ${locktype}
