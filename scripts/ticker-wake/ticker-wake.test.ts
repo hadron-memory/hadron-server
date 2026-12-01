@@ -3837,7 +3837,7 @@ describe('#5579 — the needs-person escalation post', () => {
     expect(f.posts).toHaveLength(1);
     expect(f.sent).toHaveLength(2);
     expect(f.acked).toEqual([f.wakes[0].proof]);
-    expect(log()).toContain('needs-person escalation not posted (posting directory unbound or not found)');
+    expect(log()).toContain('needs-person escalation not posted (posting directory unbound)');
   });
 
   it('no readable line and no config destination: the App-manager leg runs, then one closed-code line; delivery unaffected', async () => {

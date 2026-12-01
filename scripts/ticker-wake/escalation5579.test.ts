@@ -347,7 +347,7 @@ describe('#5579 — posting (one closed-code line per outcome; never throws; nev
     const c = capture();
     await postNeedsPersonEscalation(esc('/tmp/posting'), walkRun({ 'w-ada': { id: 'w-bruce', name: 'Bruce' } }).run, p.run, WORKER, ENTRY, c.log);
     expect(p.calls).toHaveLength(1); // sent once, never retried
-    expect(c.lines).toEqual(['needs-person escalation not posted (posting directory unbound or not found)']);
+    expect(c.lines).toEqual(['needs-person escalation not posted (posting directory unbound)']);
   });
   it('a usage refusal (exit 2) logs the envelope\'s public serverCode like any other refusal', async () => {
     const p = postSpy(() => ({ code: 2, stdout: JSON.stringify({ error: { code: 'BODY_TOO_LARGE', serverCode: 'TEAM_CHAT_BODY_TOO_LARGE' } }), stderr: '' }));

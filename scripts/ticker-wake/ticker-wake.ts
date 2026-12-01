@@ -503,7 +503,7 @@ export type PostRunner = (argv: string[], cwd: string) => Promise<RunResult>;
 
 /**
  * #5579: post the escalation for a FIRST-retained needs-person entry. One closed-code log line per outcome, never a
- * throw, never a retry, never a second credential: unset config, an unbound or missing posting directory (CLI exit 4),
+ * throw, never a retry, never a second credential: unset config, an unbound posting directory (CLI exit 4),
  * a refusal (the server's public code, or the class `other` for anything private), a spawn failure or an unexpected
  * error each log one line and return — the retention already happened, eviction already ran, and the delivery this
  * entry was holding continues untouched (a failed post blocks nothing and acknowledges nothing). SENT ONCE, never
@@ -527,7 +527,7 @@ export async function postNeedsPersonEscalation(
       return;
     }
     if (res.code === 0) { log(`needs-person escalation posted to ${escField(destination.target.name, 64)}`); return; }
-    if (res.code === 4) { log('needs-person escalation not posted (posting directory unbound or not found)'); return; }
+    if (res.code === 4) { log('needs-person escalation not posted (posting directory unbound)'); return; }
     const refused = chatRefusalCode(res);
     log(`needs-person escalation not posted (${refused ? `refused: ${refused}` : `post failed: exit ${res.code}`})`);
   } catch (e) {
