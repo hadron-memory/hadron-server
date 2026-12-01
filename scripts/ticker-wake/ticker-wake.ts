@@ -518,6 +518,12 @@ async function viaAppManagers(cfg: Config, run: AsyncRunner, lineReason: string)
       if (m?.role === 'owner') push(m.user); // the free-form lowercase role, the same spelling appManagerUserIds matches
     }
   }
+  // App owners precede every org manager: an eligible owner is already the
+  // deterministic answer, so a lower-priority org read cannot change it.
+  for (const m of managers) {
+    const token = mentionableToken(m.handle);
+    if (token !== null) return { target: { name: m.name, mention: token, via: 'app-manager' } };
+  }
   if (typeof app?.organizationId === 'string' && app.organizationId !== '') {
     try {
       const orgRow = await gqlAsync(run, [cfg.hadronCli, 'api', APP_ORG_ADMINS, '-F', `a=${cfg.app}`]);
@@ -1638,13 +1644,13 @@ export async function pass(cfg: Config, run: Runner, opts: Opts = {}, log: Log =
       };
       let target: EscalationDestination | undefined;
       try { target = await resolveEscalationTarget(cfg, lookup, entry.workerId); } catch { lookupFailed = true; }
-      if (!target || 'none' in target || !cfg.tickerEscalation?.postingDir || monotonic() >= expiry) {
+      if (lookupFailed || !target || 'none' in target || !cfg.tickerEscalation?.postingDir || monotonic() >= expiry) {
+        if (lookupFailed) log(`${ts} ${entry.workerName}: escalation lookup failed; pending`);
         rotate(entry);
         const reason = !cfg.tickerEscalation?.postingDir ? 'posting directory unset'
           : !lookupFailed && target && 'none' in target ? `no destination: ${target.none}` : 'lookup deferred';
         log(`${ts} ${entry.workerName}: needs-person escalation not posted (${reason})`);
       } else {
-        if (lookupFailed) log(`${ts} ${entry.workerName}: escalation destination resolved after lookup failure`);
         entry.postState = 'attempted'; delete entry.lookupInProgress; persist();
         if (monotonic() < expiry) {
           const argv = escalationArgv(cfg.hadronCli, cfg.app, escalationBody(target.target, { id: entry.workerId, name: entry.workerName! }, entry));
