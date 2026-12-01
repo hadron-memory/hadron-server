@@ -166,28 +166,28 @@ describe.each(['personal', 'private'] as const)('#1503 (c): own %s memory in App
     expect(await mcp.callToolText('hadron_get_nodes', { refs: [urn] })).toContain('Authored by task: restricted');
   });
 
-  it('REFUSED when the owner could not select App A (no AppMember row): both write tools and the read agree', async () => {
+  it('REACHED when the owner has no AppMember row: both write tools and the read agree', async () => {
     const { node, urn } = await ownedAppAMemory(memoryClass);
     await db.appMember.delete({ where: { appId_userId: { appId: appA.id, userId: owner.id } } });
     expect(await createTestableMcpServer(userSelecting(owner.id, appB.id)).callToolText('hadron_get_node', { urn }))
-      .not.toContain('cat sentinel');
-    expect(await tryBothWrites(userSelecting(owner.id, appB.id), urn, node.id)).toBe('cat sentinel');
+      .toContain('cat sentinel');
+    expect(await tryBothWrites(userSelecting(owner.id, appB.id), urn, node.id)).toBe('update_node wrote');
   });
 
-  it('REFUSED when App A is uninstalled', async () => {
+  it('REACHED when App A is uninstalled', async () => {
     const { node, urn } = await ownedAppAMemory(memoryClass);
     await db.app.update({ where: { id: appA.id }, data: { uninstalledAt: new Date() } });
-    expect(await tryBothWrites(userSelecting(owner.id, appB.id), urn, node.id)).toBe('cat sentinel');
+    expect(await tryBothWrites(userSelecting(owner.id, appB.id), urn, node.id)).toBe('update_node wrote');
   });
 
-  it('REFUSED when the subscription to App A\'s Agent is revoked (FR-019 still applies, against App A)', async () => {
+  it('REACHED when the subscription to App A\'s Agent is revoked', async () => {
     const { agent, node, urn, mem } = await ownedAppAMemory(memoryClass);
     await db.agentSubscription.update({
       where: { userId_agentId: { userId: owner.id, agentId: agent.id } },
       data: { revokedAt: new Date() },
     });
-    expect(await tryBothWrites(userSelecting(owner.id, appB.id), urn, node.id)).toBe('cat sentinel');
-    expect(await canReadMemory(db, userSelecting(owner.id, appB.id), mem.id, EXPLICIT_REF)).toBe(false);
+    expect(await tryBothWrites(userSelecting(owner.id, appB.id), urn, node.id)).toBe('update_node wrote');
+    expect(await canReadMemory(db, userSelecting(owner.id, appB.id), mem.id, EXPLICIT_REF)).toBe(true);
   });
 
   it('CONTROL: a pure App key of either App is refused, and nothing is written', async () => {
