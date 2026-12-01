@@ -2182,6 +2182,8 @@ model Session {
   agent        Agent?       @relation("SessionAgent", fields: [agentId], references: [id], onDelete: SetNull)
   worker       Worker?      @relation("SessionWorker", fields: [workerId], references: [id], onDelete: SetNull)
   memory       Memory?      @relation("SessionMemory", fields: [memoryId], references: [id], onDelete: SetNull)
+  /// #5663: see SessionActivityMark.
+  activityMarks SessionActivityMark[]
 
   @@index([type])
   @@index([repo])
@@ -2203,6 +2205,21 @@ model Session {
   /// which is exactly the compaction-recovery case the tool exists for.
   @@index([userId, startedAt])
   @@map("sessions")
+}
+
+/// #5663 (hrn:node:hadronmemory.com:specs:cor:agt:050:20) — the instant a team-chat delivery drove a session while its
+/// worker held a task with a stall alarm no recorded delivery had yet followed. A delivery records no usage event
+/// (hrn:node:hadronmemory.com:specs:cor:dmo:080:02) and the session heartbeat holds only the latest instant, so the
+/// FIRST activity after an alarm, which ends the alarm's episode, is kept here. Written only for that case (about one
+/// row per alarm), never per delivery; read by `endedAlarmEpisodeInstants` and nothing else.
+model SessionActivityMark {
+  sessionId   String   @map("session_id")
+  deliveredAt DateTime @map("delivered_at")
+
+  session Session @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@id([sessionId, deliveredAt])
+  @@map("session_activity_marks")
 }
 
 /// The record of one operation: a node read or write, an action run, an embedding call, an App run. Usage

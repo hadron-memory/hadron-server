@@ -953,8 +953,9 @@ export async function endedAlarmEpisodeInstants(
   // whose start the record does not hold (a task seeded past the resolvers, or one assigned before the events) opens at
   // the row's own assignment stamp, or the episode's start. Each stint is clamped to the episode (#4298: from the alarm's
   // raise, where given): activity before the assignee held the task, or before that instant, never counts. Activity is the session's start, its heartbeat
-  // (not an auto-expiry's maintenance write) and an attributed usage event, as the roster counts it, never after the
-  // session ended. A latest-only value cannot say when it FIRST happened; this can.
+  // (not an auto-expiry's maintenance write), an attributed usage event, as the roster counts it, and a kept chat
+  // delivery instant (#5663, activityMarks.ts), never after the session ended. A latest-only value cannot say when it
+  // FIRST happened; the other three can.
   const assignments = (await db.agentTeamEvent.findMany({
     where: { taskId: { in: [...new Set(pairs.map((a) => a.taskId))] }, type: { in: [...ASSIGNED_EVENT_TYPES, ...ASSIGNEE_CLEARED_EVENT_TYPES] } },
     select: { taskId: true, appId: true, type: true, createdAt: true, payload: true },
@@ -1009,6 +1010,11 @@ export async function endedAlarmEpisodeInstants(
         CROSS JOIN LATERAL (
           SELECT s.started_at AS t
           UNION ALL SELECT s.updated_at WHERE s.auto_expired_at IS NULL
+          -- #5663: the delivery instants kept because the heartbeat above holds only the latest one and an auto-expired
+          -- session's is not read (session_activity_marks; the primary key serves the probe).
+          UNION ALL SELECT (SELECT m.delivered_at FROM session_activity_marks m WHERE m.session_id = s.id
+            AND m.delivered_at > p.lo AND m.delivered_at <= p.hi AND (s.ended_at IS NULL OR m.delivered_at <= s.ended_at)
+            ORDER BY m.delivered_at LIMIT 1)
           -- #4492: only the EARLIEST qualifying event can be the answer, so one index probe per (window, session)
           -- (usage_events_session_activity_idx), not every event of the window: a current holder's window runs to
           -- FOREVER, and on a long, dense session the range scan read its whole history per window (30 s for 300
