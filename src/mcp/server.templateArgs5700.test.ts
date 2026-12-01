@@ -118,6 +118,11 @@ describe.each(doors)('#5700 %s: structured args in a prompt', (_name, door) => {
     expect(out).toBe('Ax L N');
   });
 
+  it('a top-level __proto__ argument is dropped, never a source of other names', async () => {
+    const args = JSON.parse('{"__proto__":{"ghost":"from-proto"},"s":"str"}') as Args;
+    expect(await body(door, '[{{ghost}}][{{s}}]', args)).toBe('[][str]');
+  });
+
   it('a key that names a coercion hook is data like any other', async () => {
     const a = { toString: 'ts', valueOf: 'vo', __proto__x: 'p' };
     expect(await body(door, '{{a.toString}} {{a.valueOf}} {{{a}}}', { a })).toBe(`ts vo ${JSON.stringify(a)}`);
@@ -144,6 +149,12 @@ describe('#5700 parity: every render door returns the same bytes for the same no
     const [first, ...rest] = await Promise.all(doors.map(([, door]) => door('tasks:parity', args)));
     expect(first).toContain('x|');
     for (const other of rest) expect(other).toBe(first);
+  });
+});
+
+describe.each([['runTask', viaRunTask], ['renderRunNode', viaPreview]] as const)('#5700 %s: args that are not a JSON object', (_name, door) => {
+  it.each([['a string', 'xy'], ['an array', ['x', 'y']]])('%s is ignored, not read as numbered arguments', async (_what, args) => {
+    expect(await body(door, '[{{0}}][{{1}}]', args as unknown as Args)).toBe('[][]');
   });
 });
 

@@ -450,7 +450,7 @@ export const SHAPE_HADRON_MOVE_NODE = {
 
 export const SHAPE_HADRON_RUN_ACTION = {
   urn: z.string().describe('Fully-qualified node URN, e.g. "hrn:node:acme.com:mmdata:actions:review"'),
-  args: z.record(z.string(), z.string()).optional().describe('Action arguments as key-value pairs'),
+  args: z.record(z.string(), z.unknown()).optional().describe('Action arguments: a JSON object. A value may be any JSON value; {{a.b}} reads a nested one, and a whole object or array renders as compact JSON.'),
 };
 
 export const SHAPE_HADRON_GET_RUN = {
@@ -473,9 +473,9 @@ export const SHAPE_HADRON_RUN_TASK = {
     .optional()
     .describe('Fully-qualified node URN to run directly, skipping name resolution.'),
   args: z
-    .record(z.string(), z.string())
+    .record(z.string(), z.unknown())
     .optional()
-    .describe('Task arguments as key-value pairs ({{key}} substitution).'),
+    .describe('Task arguments: a JSON object ({{key}} substitution). A value may be any JSON value; {{a.b}} reads a nested one, and a whole object or array renders as compact JSON.'),
   appRef: z
     .string()
     .optional()
