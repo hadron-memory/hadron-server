@@ -185,6 +185,55 @@ describe('#5636 the list routes admit a member of any role', () => {
 
 // Bianca F1: the projection is a denylist, so a future App field would be member-visible by default. This test walks the App type
 // itself: every field a plain member can read must be named in the pinned projection, or answer null / be refused.
+// #5744: the walk reaches fields that take a REQUIRED argument (the arguments come from an explicit fixture map, and a field
+// missing from it fails the walk), and a field counts as withheld only as a successful null or the authorization refusal AT ITS
+// OWN response path; an error anywhere else withholds nothing.
+type ProbeResult = { data?: any; errors?: readonly { path?: readonly (string | number)[]; extensions?: Record<string, unknown> }[] };
+
+/**
+ * The member-visible verdict of ONE probed App field: 'withheld' (a successful null, or the FORBIDDEN refusal at its own path),
+ * 'leak', or 'unproven' (nothing was actually answered: no `app` object or no such key, so a null proves nothing, #5744 blind F1).
+ */
+export function classifyAppFieldProbe(field: string, r: ProbeResult): 'withheld' | 'leak' | 'unproven' {
+  const errors = r.errors ?? [];
+  const app = r.data?.app;
+  const answered = app !== null && typeof app === 'object' && Object.prototype.hasOwnProperty.call(app, field);
+  if (answered && app[field] !== null) return 'leak';
+  const refusedHere = errors.length > 0 && errors.every((e) => e.path?.length === 2 && e.path[0] === 'app' && e.path[1] === field && e.extensions?.code === 'FORBIDDEN');
+  if (errors.length === 0) return answered ? 'withheld' : 'unproven'; // a null parent with no error reads nothing
+  if (refusedHere) return 'withheld'; // a refused non-null field nulls its parent: no value is visible either way
+  return 'leak'; // an error at another path, or another code, withholds nothing
+}
+
+/** Per-field required arguments for a field of `type App` (e.g. `'(code: "x")'`); a required-argument field with no entry fails the walk. */
+const REQUIRED_ARG_FIXTURES: Record<string, string> = {};
+
+async function appFieldInventory(
+  sdl: string,
+  probe: (selection: string) => Promise<ProbeResult>,
+  projection: ReadonlySet<string>,
+  argFixtures: Record<string, string>,
+) {
+  const { buildSchema, isCompositeType, isNonNullType, getNamedType } = await import('graphql');
+  const App_ = (buildSchema(sdl) as any).getType('App');
+  const leaks: string[] = [];
+  const unproven: string[] = [];
+  const missingFixture: string[] = [];
+  let checked = 0;
+  for (const f of Object.values(App_.getFields()) as any[]) {
+    const needsArgs = f.args.some((a: any) => isNonNullType(a.type) && a.defaultValue === undefined); // a default makes the argument omittable
+    if (needsArgs && argFixtures[f.name] === undefined) { missingFixture.push(f.name); continue; }
+    const call = `${f.name}${needsArgs ? argFixtures[f.name] : ''}`;
+    const sel = isCompositeType(getNamedType(f.type)) ? `${call} { __typename }` : call;
+    const r = await probe(sel);
+    checked++;
+    const verdict = classifyAppFieldProbe(f.name, r);
+    if (verdict === 'unproven') unproven.push(f.name);
+    else if (!projection.has(f.name) && verdict === 'leak') leaks.push(f.name);
+  }
+  return { checked, leaks, unproven, missingFixture };
+}
+
 describe('#5636 exhaustive: every App field is in the pinned projection or withheld from a plain member', () => {
   const PROJECTION = new Set([
     'id', 'name', 'urn', 'description', 'appType', 'portalUrl', 'createdAt', 'updatedAt', 'organizationId', 'organization',
@@ -192,20 +241,75 @@ describe('#5636 exhaustive: every App field is in the pinned projection or withh
     'role', // deprecated constant READER for every caller (#4464): it reveals nothing
   ]);
   it('lists the App type from the SDL and reads each field as a plain member', async () => {
-    const { buildSchema, isCompositeType, isNonNullType, getNamedType } = await import('graphql');
-    const App_ = (buildSchema(typeDefs) as any).getType('App');
-    const leaks: string[] = [];
-    let checked = 0;
-    for (const f of Object.values(App_.getFields()) as any[]) {
-      if (f.args.some((a: any) => isNonNullType(a.type))) continue;
-      const sel = isCompositeType(getNamedType(f.type)) ? `${f.name} { __typename }` : f.name;
-      const r = await run(`query($r: ID!) { app(ref: $r) { ${sel} } }`, as(cook.id), { r: app.id });
-      checked++;
-      const v = (r.data as any)?.app?.[f.name];
-      if (!PROJECTION.has(f.name) && r.errors === undefined && v !== null) leaks.push(f.name);
-    }
+    const { checked, leaks, unproven, missingFixture } = await appFieldInventory(
+      typeDefs as string,
+      (sel) => run(`query($r: ID!) { app(ref: $r) { ${sel} } }`, as(cook.id), { r: app.id }),
+      PROJECTION,
+      REQUIRED_ARG_FIXTURES,
+    );
+    expect(missingFixture).toEqual([]);
+    expect(unproven).toEqual([]); // positive control: every probe really answered
     expect(checked).toBeGreaterThan(40);
     expect(leaks).toEqual([]);
+  });
+
+  // #5744 red-first: planted fields the old walk could not see. On main the first is skipped (it has a required argument).
+  describe('the walk itself is pinned with planted fields', () => {
+    const planted = `${typeDefs as string}\nextend type App { plantedGuarded(code: String!): String plantedOpen: String }`;
+    const plantedApollo = new ApolloServer<Context>({
+      typeDefs: planted,
+      resolvers: { ...(resolvers as any), App: { ...App, plantedGuarded: () => 'exposed', plantedOpen: () => 'exposed' } },
+    });
+    const probePlanted = async (sel: string): Promise<ProbeResult> => {
+      const res = await plantedApollo.executeOperation({ query: `query($r: ID!) { app(ref: $r) { ${sel} } }`, variables: { r: app.id } }, { contextValue: as(cook.id) });
+      if (res.body.kind !== 'single') throw new Error('incremental');
+      return res.body.singleResult as ProbeResult;
+    };
+    it('a probe that answers no app at all is reported unproven, not withheld', async () => {
+      const r = await appFieldInventory(planted, async () => ({ data: { app: null } }), new Set(), { plantedGuarded: '(code: "x")' });
+      expect(r.leaks).toEqual([]);
+      expect(r.unproven.length).toBe(r.checked);
+    });
+    it('a required-argument field with no fixture fails the walk (it is never skipped silently)', async () => {
+      const r = await appFieldInventory(planted, probePlanted, new Set(), {});
+      expect(r.missingFixture).toEqual(['plantedGuarded']);
+    });
+    it('a required-argument field with a fixture is read, and its exposed value is flagged', async () => {
+      const r = await appFieldInventory(planted, probePlanted, new Set(), { plantedGuarded: '(code: "x")' });
+      expect(r.missingFixture).toEqual([]);
+      expect(r.leaks).toContain('plantedGuarded');
+      expect(r.leaks).toContain('plantedOpen');
+    });
+  });
+
+  describe('classifyAppFieldProbe: withheld is a null, or the refusal at the field\'s own path', () => {
+    const refusal = (path: (string | number)[], code = 'FORBIDDEN') => ({ path, extensions: { code } });
+    it('accepts a successful null and the FORBIDDEN refusal at its own path', () => {
+      expect(classifyAppFieldProbe('f', { data: { app: { f: null } } })).toBe('withheld');
+      expect(classifyAppFieldProbe('f', { data: { app: null }, errors: [refusal(['app', 'f'])] })).toBe('withheld');
+      expect(classifyAppFieldProbe('f', { data: { app: { f: null } }, errors: [refusal(['app', 'f'])] })).toBe('withheld');
+    });
+    it('flags an exposed value even when an error sits at another path', () => {
+      expect(classifyAppFieldProbe('f', { data: { app: { f: 'x' } }, errors: [refusal(['app', 'other'])] })).toBe('leak');
+      expect(classifyAppFieldProbe('f', { data: { app: { f: 'x' } } })).toBe('leak');
+    });
+    it('a null parent or a missing key with no error proves nothing (never a vacuous pass)', () => {
+      expect(classifyAppFieldProbe('f', { data: { app: null } })).toBe('unproven');
+      expect(classifyAppFieldProbe('f', { data: {} })).toBe('unproven');
+      expect(classifyAppFieldProbe('f', { data: { app: { g: null } } })).toBe('unproven');
+      expect(classifyAppFieldProbe('f', {})).toBe('unproven');
+    });
+    it('a required argument with a default is omittable and needs no fixture', async () => {
+      const sdl = `${typeDefs as string}\nextend type App { plantedDefaulted(n: Int! = 3): String }`;
+      const r = await appFieldInventory(sdl, async () => ({ data: { app: { plantedDefaulted: null } } }), new Set(), {});
+      expect(r.missingFixture).toEqual([]);
+    });
+    it('does not accept an unrelated error as withholding', () => {
+      expect(classifyAppFieldProbe('f', { data: { app: { f: null } }, errors: [refusal(['app', 'other'])] })).toBe('leak');
+      expect(classifyAppFieldProbe('f', { data: { app: { f: null } }, errors: [refusal(['app', 'f'], 'INTERNAL_SERVER_ERROR')] })).toBe('leak');
+      expect(classifyAppFieldProbe('f', { data: { app: { f: null } }, errors: [refusal(['app', 'f']), refusal(['app', 'other'])] })).toBe('leak');
+      expect(classifyAppFieldProbe('f', { errors: [{ extensions: { code: 'FORBIDDEN' } }] })).toBe('leak'); // no path
+    });
   });
   it('the column guards are the ones the App type serves (a hand-written resolver cannot silently replace one)', async () => {
     const { MEMBER_WITHHELD_APP_COLUMNS, memberWithheldAppColumns } = await import('./resolvers.types.js');

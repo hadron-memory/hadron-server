@@ -10,6 +10,7 @@ import { resolve } from 'node:path';
 import { db } from '../../integrations/db/client.js';
 import { cleanDb, createDbOrgAndGraph } from '../helpers.js';
 import { generateId } from '../../lib/id.js';
+import { restoreEncryptedChunkTriggers } from './restoreEncryptedChunkTriggers.js';
 
 const run = promisify(execFile);
 const FILE = resolve('prisma/migrations/20261129000000_encrypted_chunk_text_not_stored/migration.sql');
@@ -56,7 +57,14 @@ beforeEach(async () => {
 });
 
 // The seed drops the shipped triggers; put them back for the next file in this worker's database (the file is idempotent).
-afterEach(async () => { await runFile().catch(() => undefined); });
+afterEach(async () => {
+  await restoreEncryptedChunkTriggers(runFile, async () => {
+    const rows = await db.$queryRaw<Array<{ tgname: string }>>`
+      SELECT tgname FROM pg_trigger WHERE (tgrelid = 'public.node_embeddings'::regclass AND tgname = 'node_embedding_no_text_when_encrypted'
+        OR tgrelid = 'public.memories'::regclass AND tgname = 'memory_encrypted_chunk_text') AND NOT tgisinternal`;
+    return rows.map(({ tgname }) => tgname);
+  });
+});
 
 describe('#5094 migration 20261129000000_encrypted_chunk_text_not_stored', () => {
   it('nulls the encrypted memory\'s chunk text, keeps its vectors, leaves the plaintext memory byte-identical, and is idempotent', async () => {

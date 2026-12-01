@@ -91,13 +91,24 @@ describe('#5428 a balanced fence after a line-head declaration does not hide a t
   it.each([
     ['a comment opener on the body line', '<!DOCTYPE html>```\n§<!--\n```\n'],
     // #5543 (P3-a): over-escape kept on purpose. marked holds `x <b` as code, so for marked the `&lt;` is not needed; the other walk reads this
-    // line live and must escape it. Display only: the anchor is kept in every reader (a stated limit under cor:spc:030:02, not something it requires).
+    // line live and must escape it. Display only: the escape moves no reader's anchor (#5722; the readers are pinned in the case below).
     ['an open tag on the body line', '<!DOCTYPE html>```\nx §<b\n```\n'],
     ['a body line and a trailing opener', '<!DOCTYPE html>```\n§<!--\n```\n§<!--'],
   ] as Array<[string, string]>)('%s is escaped', (_l, template) => {
     const out = escapeUnterminatedHtml(input(template));
     expect(out).toBe(expected(template));
     expect(escapeUnterminatedHtml(out)).toBe(out);
+  });
+
+  // #5722 (F1 of #5690's blind seat): what the over-escape above does to the anchor, per reader. marked closes the fence and keeps the anchor,
+  // before the pass and after it. commonmark.js and markdown-it read the closer line's backticks as an opener that nothing closes, so the anchor
+  // sits in their code block whether or not the `<` is escaped (the unclosed-fence class): they lose it before and after. The over-escape changes
+  // neither set; a pass that broke marked's closed fence would put marked among the losers and fail here.
+  it('an open tag on the body line: the over-escape keeps the anchor in marked and moves no reader', () => {
+    const body = input('<!DOCTYPE html>```\nx §<b\n```\n');
+    const out = escapeUnterminatedHtml(body);
+    expect(losers(body)).toEqual(['commonmark.js', 'markdown-it']);
+    expect(losers(out)).toEqual(['commonmark.js', 'markdown-it']);
   });
 
   // #5543 (F5 a): the fence marked opens after the declaration's `>` stays unclosed, so the closed-fence path must not take it: the opener's run is

@@ -3,6 +3,7 @@ import { encryptChatEngineStateWithKey, buildEngineStateIncompleteError } from '
 import { requireOwnerHeadroom } from '../../../lib/ownerLimits/gate.js';
 import { ownerLimitCaller } from '../../../lib/ownerLimits/nodes.js';
 import { assertStorableText } from '../../../lib/unstorableTextInput.js';
+import { assertNoReservedJsonKey } from '../../../lib/jsonKeyReserved.js';
 import { SYNC_NOT_ATTEMPTED, syncNotAttemptedMessage } from '../../../integrations/github/syncNotAttempted.js';
 import { applyOrgDefaultsAtCreation } from './resolvers.memoryConfigOrgDefault.js';
 import { endApprovalsOnEncryptedEntry } from '../../../lib/nodeApproval.js';
@@ -740,6 +741,7 @@ export const memoryMutations = {
       // #5149: the name's only refusals, after the gates and before ensureUserHandle, the tombstone reclaim or any create.
       const memorySlug = deriveMemorySlug(name, slug); // #5203 S1: a supplied slug is validated, not derived
       assertStorableText({ shortDescription, description, tags }); // #4106: caller text, refused typed before any write
+      assertNoReservedJsonKey({ data }); // #5733: a `__proto__` key cannot be stored; after the gates, before any write
 
       // The URN root is the owner principal's bare namespace atom — an org
       // domain (`baragaun.com`) or, for the user-owned path, the caller's
@@ -956,6 +958,9 @@ export const memoryMutations = {
         name, urn, shortDescription, description, data, tags, schema, license, category0, category1, category2,
         iconUrl, heroUrl, homeUrl, source, readBranch, writeBranch,
       });
+      // #5733: a `__proto__` key at any depth cannot be stored (Prisma's Json writer drops it), so it is refused
+      // JSON_KEY_RESERVED naming the path, after the manage gate above and before anything is written.
+      assertNoReservedJsonKey({ schema, data });
       // #4140 (cor:api:140:01): `orgRef` resolves only AFTER the memory's own gate (resource before
       // counterparty), and the resolved id is what is compared (here and under the row lock below), so a
       // URN of the memory's OWN org is a no-op. An unknown org is the resolver's typed
