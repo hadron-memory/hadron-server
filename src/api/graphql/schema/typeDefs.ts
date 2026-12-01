@@ -2604,7 +2604,7 @@ export const typeDefs = `#graphql
     revision: Int!
     "The approving user's public identifiers. Null when the approver was not a user (see approvedByInfo), and null when the node is in an encrypted memory, where the approval record is not returned (hrn:node:hadronmemory.com:specs:cor:dmo:120:00, hrn:node:hadronmemory.com:specs:cor:dmo:120:10)."
     approvedBy: NodeRevisionEditor
-    "The approving principal when no user is known, e.g. app:<id>."
+    "The approving principal when no user is known, e.g. app:<id>. Null when no such principal was recorded, and null when the node is in an encrypted memory, where the approval record is not returned (hrn:node:hadronmemory.com:specs:cor:dmo:120:00, hrn:node:hadronmemory.com:specs:cor:dmo:120:10)."
     approvedByInfo: String
     approvedAt: DateTime!
     "Approval hash v1 at approval time: 64 lowercase hex of SHA-256 over the canonical title/abstract/content serialization (src/lib/approvalHash.ts)."
@@ -3548,15 +3548,15 @@ export const typeDefs = `#graphql
     Empty for legacy rows.
     """
     changes: [String!]!
-    "User id recorded by per-node approval for this revision. Null when no user approval was recorded, and null when the node is in an encrypted memory, where the approval record is not returned (hrn:node:hadronmemory.com:specs:cor:dmo:120:00, hrn:node:hadronmemory.com:specs:cor:dmo:120:10)."
+    "User id recorded by per-node approval for this revision. Null when no user approval was recorded, and null when the revision was captured in an encrypted memory, where the approval record is not returned (hrn:node:hadronmemory.com:specs:cor:dmo:120:00, hrn:node:hadronmemory.com:specs:cor:dmo:120:10)."
     approvedBy: String
-    "approvedBy resolved to public identifiers (handle + URN), like editedByUser."
+    "approvedBy resolved to public identifiers (handle + URN), like editedByUser. Null when approvedBy resolves to no user, and null when the revision was captured in an encrypted memory, where the approval record is not returned (hrn:node:hadronmemory.com:specs:cor:dmo:120:00, hrn:node:hadronmemory.com:specs:cor:dmo:120:10)."
     approvedByUser: NodeRevisionEditor
-    "#1591 — the approving principal when no user is known, e.g. app:<id>."
+    "#1591 — the approving principal when no user is known, e.g. app:<id>. Null when no such principal was recorded, and null when the revision was captured in an encrypted memory, where the approval record is not returned (hrn:node:hadronmemory.com:specs:cor:dmo:120:00, hrn:node:hadronmemory.com:specs:cor:dmo:120:10)."
     approvedByInfo: String
-    "#1591 — when this revision was approved; null unless it was approved before it was edited away."
+    "#1591 — when this revision was approved; null unless it was approved before it was edited away, and null when the revision was captured in an encrypted memory, where the approval record is not returned (hrn:node:hadronmemory.com:specs:cor:dmo:120:00, hrn:node:hadronmemory.com:specs:cor:dmo:120:10)."
     approvedAt: DateTime
-    "#1591 — approval hash v1 recorded when this revision was approved."
+    "#1591 — approval hash v1 recorded when this revision was approved. Null when none was recorded, and null when the revision was captured in an encrypted memory, where the approval record is not returned (hrn:node:hadronmemory.com:specs:cor:dmo:120:00, hrn:node:hadronmemory.com:specs:cor:dmo:120:10)."
     approvalHash: String
     "#1838 — was THIS revision approved (for pinning)? Not whether the node is approved now (that is Node.approvalStatus). A revision counts as approved when some recorded approval covers exactly its hashed content, whichever revision the approval was recorded on (Holger's R7, hrn:node:hadronmemory.com:specs:cor:dmo:060:04)."
     revisionApproval: RevisionApproval!
@@ -3570,8 +3570,11 @@ export const typeDefs = `#graphql
     approved: Boolean!
     "The revision the covering approval was recorded at; it can differ from this revision when only metadata changed, or the text recurs."
     recordedAtRevision: Int
+    "Null unless state is APPROVED; state is NOT_APPLICABLE, and the approval record is not returned, when the revision was captured in, or the node is now in, an encrypted memory (hrn:node:hadronmemory.com:specs:cor:dmo:120:00, hrn:node:hadronmemory.com:specs:cor:dmo:120:10)."
     approvedBy: String
+    "Null unless state is APPROVED; state is NOT_APPLICABLE, and the approval record is not returned, when the revision was captured in, or the node is now in, an encrypted memory (hrn:node:hadronmemory.com:specs:cor:dmo:120:00, hrn:node:hadronmemory.com:specs:cor:dmo:120:10)."
     approvedByInfo: String
+    "Null unless state is APPROVED; state is NOT_APPLICABLE, and the approval record is not returned, when the revision was captured in, or the node is now in, an encrypted memory (hrn:node:hadronmemory.com:specs:cor:dmo:120:00, hrn:node:hadronmemory.com:specs:cor:dmo:120:10)."
     approvedAt: DateTime
   }
 
