@@ -210,8 +210,11 @@ describe('#5799 acknowledgeWakes by a host key', () => {
     expect(out).toMatchObject({ acknowledged: 1, unchanged: 1 });
     const acks = (await uses(w.hostKeyId)).filter((r) => r.action === 'wake_ack');
     expect(acks.map((r) => [r.count, r.refusedCode])).toEqual([[1, null], [1, null]]);
-    // the existing wake-ack records are untouched (the effectful acks leave their own rows)
+    // the existing records are untouched: the wake reads, and the effectful acknowledgements' own receipts, attributed to the key
     expect(await reads(w.hostKeyId)).toBe(2);
+    const receipts = await db.workerWakeAck.findMany({ where: { workerId: { in: w.workers.map((x) => x.id) } } });
+    expect(receipts).toHaveLength(2);
+    expect(receipts.every((x) => x.ackedByAppKeyId === w.hostKeyId)).toBe(true);
   });
 
   it('a key that never held host:operate and a person record nothing', async () => {
