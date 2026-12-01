@@ -34,6 +34,20 @@ export const COST_CORRECTION_LOCK_CLASS = 'usage-cost-correction';
 const TX_TIMEOUT_MS = 120_000;
 const TX_MAX_WAIT_MS = 30_000;
 
+/**
+ * #5675 item 1: the writer's own invariant broke. A unit with a live debit is charged, so its corrected charge is never null;
+ * the adjustment below is skipped when it is null, and that skip is right only for a unit never charged. Thrown before the
+ * correction row is written, so the whole call rolls back and nothing is skipped silently
+ * (hrn:node:hadronmemory.com:specs:cor:dmo:170:06). Unreachable while `applyMarkupBp` returns a bigint for every input; it is a
+ * tripwire for a later writer or a change to that function. Not an input fault: the GraphQL door answers it as an internal error.
+ */
+export class CostCorrectionChargeMissingError extends Error {
+  constructor() {
+    super('A charged unit has no corrected charge; nothing was written.');
+    this.name = 'CostCorrectionChargeMissingError';
+  }
+}
+
 /** An input fault, judged before any write. The GraphQL door maps it to BAD_USER_INPUT. */
 export class CostCorrectionInputError extends Error {
   constructor(message: string) {
@@ -148,6 +162,8 @@ export async function correctUsageCosts(db: Db, params: CorrectUsageCostsParams)
       const previousCharge = unit.newest_correction_id != null
         ? (unit.newest_charge != null ? BigInt(unit.newest_charge) : null)
         : (debit ? -BigInt(debit.amount) : null);
+      // #5675 item 1: judged before this unit's correction is written; the throw rolls the whole call back.
+      if (debit && correctedCharge == null) throw new CostCorrectionChargeMissingError();
       const id = generateId();
       await tx.usageCostCorrection.create({
         data: {
