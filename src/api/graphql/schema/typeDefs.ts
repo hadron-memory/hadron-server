@@ -14880,6 +14880,10 @@ export const typeDefs = `#graphql
     Consolidate a duplicate account into a surviving user. Source-only
     identities and relationships move; duplicate role-bearing relationships
     preserve the strongest live entitlement. The source is soft-deleted.
+    The source's API keys stay on the retired account: every live one is
+    revoked inside the merge, and none moves to the surviving account, so
+    issue the surviving account a fresh key if it needs one
+    (hrn:node:hadronmemory.com:specs:cor:api:010:02).
     Requires platform administration, both accounts' consent proof, and an
     unbound user JWT; API keys, Apps, impersonation and session-bound callers
     cannot authorize a merge. The platform-role and missing-proof checks run
