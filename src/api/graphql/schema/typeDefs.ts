@@ -15216,7 +15216,9 @@ export const typeDefs = `#graphql
     """
     #5185 — remove the link of a memory to an App; the memory is never changed. The person who attached it removes their own
     link (even after losing read); the memory's owner and the person who manages the App remove every link of that memory in
-    that App. No link to remove is success. The memory is judged first. A caller with authority over a link in a live App
+    that App. So does an administrator of the memory's organization (an ADMIN or OWNER member), for that organization's
+    shared memories only (knowledge, group and app), never a personal or private memory, even one anchored in the
+    organization (hrn:node:hadronmemory.com:specs:cor:dmo:060:22, Decided, D-2026-12-01-R2). No link to remove is success. The memory is judged first. A caller with authority over a link in a live App
     needs no read. A caller with no authority gets FORBIDDEN if they can read the memory, and MEMORY_NOT_FOUND (the same
     answer as an unknown memory) if they cannot. An unknown or deleted App is answered by read alone, for every caller:
     FORBIDDEN or that MEMORY_NOT_FOUND, so the App side tells a caller who cannot read the memory nothing. The links of a
