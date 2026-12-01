@@ -390,3 +390,18 @@ describe('#5643 command line', () => {
     expect(exitCodeFor(new PurgeUsageError('bad'))).toBe(2);
   });
 });
+
+describe('#5740 --after refuses an option where the cursor belongs', () => {
+  it('a dash-prefixed --after value is a usage error (exit 2), a real node id still parses', () => {
+    for (const bad of [['purge', '--after', '--apply'], ['purge', '--apply', '--after', '--batch', '5'], ['purge', '--apply', '--after', '--apply'], ['purge', '--after', '-x']]) {
+      let thrown: unknown;
+      try { parsePurgeArgs(bad); } catch (e) { thrown = e; }
+      expect(thrown, JSON.stringify(bad)).toBeInstanceOf(PurgeUsageError);
+      expect(exitCodeFor(thrown), JSON.stringify(bad)).toBe(2);
+    }
+    const id = '01a2312186a5741bac0226f48987f5cd';
+    expect(parsePurgeArgs(['purge', '--apply', '--after', id])).toEqual({ command: 'purge', apply: true, after: id });
+    // A dash anywhere but first stays a cursor (the accepted id shapes are unchanged).
+    expect(parsePurgeArgs(['purge', '--after', 'a-b_c'])).toEqual({ command: 'purge', after: 'a-b_c' });
+  });
+});
