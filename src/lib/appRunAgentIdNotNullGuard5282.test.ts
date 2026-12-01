@@ -12,7 +12,7 @@ const stripSqlComments = (sql: string): string => sql.replace(/\/\*[\s\S]*?\*\//
 
 // A statement is `ALTER TABLE [public.]app_runs ...` whose action list holds `ALTER [COLUMN] agent_id DROP NOT NULL`
 // (quoted or not, any case or spacing, alone or comma-joined with other actions).
-const TABLE = String.raw`ALTER\s+TABLE\s+(?:ONLY\s+)?(?:IF\s+EXISTS\s+)?(?:"?public"?\s*\.\s*)?"?app_runs"?\s`;
+const TABLE = String.raw`ALTER\s+TABLE\s+(?:(?:ONLY\s+)?(?:IF\s+EXISTS\s+)?|IF\s+EXISTS\s+ONLY\s+)(?:"?public"?\s*\.\s*)?"?app_runs"?\s`;
 const ACTION = String.raw`ALTER\s+(?:COLUMN\s+)?"?agent_id"?\s+DROP\s+NOT\s+NULL`;
 const OFFENDING = new RegExp(`${TABLE}[^;]*?${ACTION}`, 'i');
 
