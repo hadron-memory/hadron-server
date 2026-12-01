@@ -51,6 +51,11 @@ const ALIAS_NONE = 'amb5779:alias-none';
 const ALIAS_THREE = 'amb5779:alias-three';
 // Two unreadable live claimants and a soft-deleted one the caller owns: a deleted claimant never counts as readable.
 const DELETED = 'amb5779:deleted';
+// Claimants from BOTH sources at one address: an unreadable legacy claimant beside a readable alias claimant, and the
+// reverse. Either source alone holds a single claimant, so only their union is ambiguous, and the readable claimant
+// sits in a different source from the unreadable one each way round.
+const SOURCES_LEGACY_U = 'amb5779:sources-legacy-u';
+const SOURCES_ALIAS_U = 'amb5779:sources-alias-u';
 
 let server: Server;
 let url: string;
@@ -77,9 +82,9 @@ beforeEach(async () => {
     M.createMemory(null, { name, memoryClass: 'personal' }, { db, userId: ownerId, roles: ['READER'] });
   // Unreadable to the caller: another user's personal memories. Readable: the caller's own.
   const u = [];
-  for (let i = 0; i < 10; i++) u.push(await personal(other.id, `amb-u${i}`));
+  for (let i = 0; i < 12; i++) u.push(await personal(other.id, `amb-u${i}`));
   const r = [];
-  for (let i = 0; i < 6; i++) r.push(await personal(caller.id, `amb-r${i}`));
+  for (let i = 0; i < 8; i++) r.push(await personal(caller.id, `amb-r${i}`));
   // Legacy claimants. THREE's readable claimant is created after its two unreadable ones, so its id (UUIDv7) sorts
   // last; the resolvers read claimants in id order, so a fold that looks at two misses it (asserted below).
   const holds: Array<[string, string]> = [
@@ -88,6 +93,7 @@ beforeEach(async () => {
     [u[2]!.id, MIXED], [r[2]!.id, MIXED],
     [u[3]!.id, THREE], [u[4]!.id, THREE], [r[3]!.id, THREE],
     [u[7]!.id, DELETED], [u[8]!.id, DELETED], [r[5]!.id, DELETED],
+    [u[10]!.id, SOURCES_LEGACY_U], [r[7]!.id, SOURCES_ALIAS_U],
   ];
   for (const [id, legacyUrn] of holds) await db.memory.update({ where: { id }, data: { legacyUrn } });
   expect([u[3]!.id, u[4]!.id, r[3]!.id].sort().at(-1)).toBe(r[3]!.id);
@@ -99,6 +105,7 @@ beforeEach(async () => {
     ['a5779-03', ALIAS_THREE, u[9]!.id], ['a5779-04', ALIAS_THREE, u[0]!.id],
     ...Array.from({ length: 100 }, (_, i): [string, string, string] => [`a5779-f${String(i).padStart(3, '0')}`, ALIAS_THREE, generateId()]),
     ['a5779-z', ALIAS_THREE, r[4]!.id],
+    ['a5779-s1', SOURCES_LEGACY_U, r[6]!.id], ['a5779-s2', SOURCES_ALIAS_U, u[11]!.id],
   ];
   await db.urnAlias.createMany({
     data: aliases.map(([id, urn, entityId]) => ({ id, urn, entityType: 'MEMORY' as const, entityId, reason: 'RENAME' as const })),
@@ -211,8 +218,32 @@ describe('#5779: an ambiguous memory reference on a read door', () => {
       it('a soft-deleted claimant the caller could read does not count: answers as missing', async () => {
         expect(await call(DELETED)).toBe(await call(MISSING));
       });
+
+      it('claimants from both sources (legacy and alias), one readable: keeps the ambiguity, either way round', async (ctx) => {
+        // hadron_get_node resolves a node reference's memory prefix from the URN alias map only (see the all-readable
+        // case above), so it never sees the legacy claimant here: not a memory-reference door for this case.
+        if (door === 'MCP hadron_get_node') return ctx.skip();
+        for (const ref of [SOURCES_LEGACY_U, SOURCES_ALIAS_U]) {
+          const out = await call(ref);
+          expect(out).toMatch(/AMBIGUOUS_LEGACY_URN|AmbiguousLegacyUrn/);
+          for (const name of claimantNames) expect(out).not.toContain(name);
+          expect(out).toBe(await call(ALL));
+        }
+      });
     });
   }
+});
+
+describe('#5779: a write door keeps the ambiguity refusal (write-side concealment is #4761, not this fold)', () => {
+  it('hadron_create_parent_node on an address with no readable claimant answers ambiguous, not missing', async () => {
+    const create = (ref: string) => tool('hadron_create_parent_node', { urn: `hrn:node:${ref}:p5779`, name: 'p5779' });
+    const none = await create(NONE);
+    expect(none).toMatch(/AMBIGUOUS_LEGACY_URN|AmbiguousLegacyUrn/);
+    expect(none).not.toBe(await create(MISSING));
+    for (const name of claimantNames) expect(none).not.toContain(name);
+    // loc-scope-ok: a refused create writes into NO memory, so the count spans them all.
+    expect(await db.node.count({ where: { loc: 'p5779' } })).toBe(0);
+  });
 });
 
 describe('#5779: the fold judges every claimant, in the order given', () => {
@@ -249,7 +280,11 @@ describe('#5779: an App key, with a branch-only claimant', () => {
   let branchUrn: string;
   let unreadableUrn: string;
   let names: string[];
+  /** The branch-only memory's URN and its node ids: an admitting door's direct answer carries one of them. */
+  let branchMarks: string[];
 
+  /** A memory reference in the bare form a node reference is built from. */
+  const bare = (r: string) => r.replace(/^hrn:mem:/, '');
   const keyAuth = (): AuthContext => ({ appId: app.id, appKeyId: keyId, roles: [], clientId: `app:${app.id}` } as AuthContext);
   async function kgql(query: string, ref: string): Promise<string> {
     const res = await apollo.executeOperation({ query, variables: { r: ref } }, { contextValue: { db, ...keyAuth() } as unknown as Context });
@@ -273,10 +308,19 @@ describe('#5779: an App key, with a branch-only claimant', () => {
     'MCP hadron_find_nodes memoryUrns': (r) => ktool('hadron_find_nodes', { query: 'marker5779', mode: 'keyword', memoryUrns: [r] }),
     'MCP hadron_get_nodes memoryUrn': (r) => ktool('hadron_get_nodes', { memoryUrn: r, locPrefix: 'docs' }),
     'MCP hadron_list_nodes': (r) => ktool('hadron_list_nodes', { memoryUrn: r }),
+    'MCP hadron_list_nodes parentRel': (r) => ktool('hadron_list_nodes', { memoryUrn: r, parentRel: 'docs' }),
+    'MCP hadron_list_nodes qualified parentRel': (r) => ktool('hadron_list_nodes', { parentRel: `hrn:node:${bare(r)}:docs` }),
+    'MCP hadron_find_nodes parentRel': (r) => ktool('hadron_find_nodes', { query: 'marker5779', mode: 'keyword', memoryUrn: r, parentRel: 'docs' }),
+    'MCP hadron_get_next_node': (r) => ktool('hadron_get_next_node', { parent: `${bare(r)}:docs` }),
+    'MCP hadron_run_action': (r) => ktool('hadron_run_action', { urn: `${bare(r)}:docs:api` }),
+    'MCP hadron_validate': (r) => ktool('hadron_validate', { memoryUrn: r }),
+    'MCP hadron_set_active_memory': (r) => ktool('hadron_set_active_memory', { memoryUrn: r }),
+    'GraphQL usageEvents(memoryRef:)': (r) => kgql('query($r: ID!) { usageEvents(memoryRef: $r) { id } }', r),
   };
   const BRANCH_DOORS = [
     'GraphQL node(ref:, memoryRef:)',
     'MCP hadron_find_nodes memoryUrn', 'MCP hadron_find_nodes memoryUrns', 'MCP hadron_get_nodes memoryUrn', 'MCP hadron_list_nodes',
+    'MCP hadron_list_nodes parentRel', 'MCP hadron_list_nodes qualified parentRel', 'MCP hadron_find_nodes parentRel',
   ];
 
   beforeEach(async () => {
@@ -315,6 +359,7 @@ describe('#5779: an App key, with a branch-only claimant', () => {
     branchUrn = `hrn:mem:${branch.urn}`;
     unreadableUrn = `hrn:mem:${u[0]!.urn}`;
     names = [branch, whole, ...u].flatMap((m) => [m.id, m.urn]);
+    branchMarks = [branch.urn, ...(await db.node.findMany({ where: { memoryId: branch.id }, select: { id: true } })).map((n) => n.id)];
   });
 
   for (const [door, call] of Object.entries(kdoors)) {
@@ -330,8 +375,11 @@ describe('#5779: an App key, with a branch-only claimant', () => {
       });
 
       it('a branch-only claimant counts as readable exactly where this door admits a branch-only read', async () => {
-        const admitsBranch = (await call(branchUrn)) !== (await call(unreadableUrn));
+        const direct = await call(branchUrn);
+        const admitsBranch = direct !== (await call(unreadableUrn));
         expect(admitsBranch).toBe(BRANCH_DOORS.includes(door));
+        // Admission is the door actually answering with the branch memory, not merely a refusal that differs.
+        expect(branchMarks.some((mark) => direct.includes(mark))).toBe(admitsBranch);
         const out = await call(K_BRANCH_MIXED);
         if (admitsBranch) {
           expect(out).toMatch(/AMBIGUOUS_LEGACY_URN|AmbiguousLegacyUrn/);
