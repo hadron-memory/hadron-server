@@ -497,11 +497,11 @@ import { serverInfoFieldPresence } from '../lib/signing/surface.js';
 // `grant:read`, then read it on every surface alike: a grant arm in the record gate (`memory(ref:)`, the key's `memories`) beside MCP's
 // row-gate arm, which moves below the personal/private branch. Form (a), links (still inert) and `memory.write` are unchanged. SDL text
 // only: `AppAttachedMemory.active` and `attachMemoryToApp` say a link reads nothing on its own. (Renumbered from 0.75.0 when main took 0.76.0 for #5446; 0.73.0-0.75.0 are claimed by open PRs; main took 0.77.0 for #5650; then from 0.78.0, as main took 0.79.0 for #5280 first.)
-// 0.81.0 — BEHAVIOUR (no SDL shape change) (#5746, cor:urn:010:01; cor:sec:040:05): `encryptedLeftOut` on `findNodes` and `findObjects`, and the
+// 0.83.0 — BEHAVIOUR (no SDL shape change) (#5746, cor:urn:010:01; cor:sec:040:05): `encryptedLeftOut` on `findNodes` and `findObjects`, and the
 // `hadron_find_nodes` note and `hadron_find_objects` output that carry it, name each left-out memory by its canonical emitted URN (`hrn:mem:…`,
 // equal to `Memory.urn`) instead of the stored bare identifier (`<root>:<slug>`). A stored form that cannot be composed is named as stored, never
 // dropped. Which memories are named and when the notice fires are unchanged. No migration. (0.78.0 and 0.80.0 are claimed by open PRs; 0.79.0 is on main.)
-export const HADRON_SERVER_VERSION = '0.81.0';
+export const HADRON_SERVER_VERSION = '0.83.0';
 
 /**
  * #1006 — the MCP surface's CAPABILITY tokens: what this build can actually do,
