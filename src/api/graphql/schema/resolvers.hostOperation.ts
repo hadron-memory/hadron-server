@@ -81,6 +81,7 @@ import { isId } from '../../../lib/entityRef/shape.js';
 import { normalizeAvailability, type AvailabilityInput } from './resolvers.agentTaskAlarms.js';
 import { lockWorkersForAssignment } from '../../../lib/agentTasks/workerLock.js';
 import { postRepairNoticesDeferred, type RepairNotice } from '../../../lib/agentTasks/hostRepairNotice.js';
+import { noteRelaunchReport } from '../../../lib/agentTasks/relaunchStuck.js';
 import { buildWorkerTerminal, repairRefusal, validateTerminalBatch, type StoredWorkerTerminal, type TerminalReportInput } from '../../../lib/workerTerminal.js';
 import { composeWorkerUrn } from '../../../lib/entityRef/workerRef.js';
 import {
@@ -639,6 +640,8 @@ export const hostOperationMutations = {
           where: { id },
           data: { terminal: terminal as unknown as Prisma.InputJsonObject, ...(rearm ? { repairNoticeKey: null } : {}) },
         });
+        // #5704: this alarm's own episode, under the worker's row lock (a separate record from the notice marker above).
+        await noteRelaunchReport(tx, { appId: app.id, workerId: id, report: { status: r.status, repair: r.repair, repairReason: r.repairReason }, now });
         stored.push({ id, urn: composeWorkerUrn(app.urn, w.slug) });
         if (r.repair) notices.push({ workerId: id, workerName: w.name, hostLabel: reg.label, repair: r.repair, repairReason: r.repairReason, attempt: r.attempt, checkedAt: r.checkedAt });
       }
