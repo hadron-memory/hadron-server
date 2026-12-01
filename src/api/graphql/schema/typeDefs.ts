@@ -5800,7 +5800,7 @@ export const typeDefs = `#graphql
   """
   #4005: PASS = exactly ONE respond call with a string message and every required field, whichever tool choice was sent.
   FAIL_TEXT_ONLY = no tool call. FAIL_OTHER_TOOL = a call to a tool that was not offered. FAIL_MULTIPLE_CALLS = more than one call.
-  FAIL_MALFORMED = one respond call whose arguments do not fit its schema. FAIL_TRUNCATED = such a call that the model cut off at the probe's output cap (#5668). FAIL_PROVIDER_UNAVAILABLE = the call failed or timed out, or
+  FAIL_MALFORMED = one respond call whose arguments do not fit its schema. FAIL_TRUNCATED = the response ended at the probe's output cap and the respond call is unparseable or lacks a required field, so the cap can explain it (#5668); a field present with the wrong type stays FAIL_MALFORMED. FAIL_PROVIDER_UNAVAILABLE = the call failed or timed out, or
   none could be made (no key, an unbuildable config, a quota refusal). UNSUPPORTED_PROVIDER = the provider is not offered tools.
   """
   enum ChatProbeStatus {

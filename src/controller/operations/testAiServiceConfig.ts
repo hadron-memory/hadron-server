@@ -197,31 +197,33 @@ export function chatProbeReserveBase(
  * exactly ONE respond call carrying a string `message` and every required
  * field of the right type passes, whichever tool choice was sent. An empty
  * message is still a string (cor:cht:020:01): no judgment of content.
- * #5668: a respond call that does not fit AND ended at the output cap is
- * FAIL_TRUNCATED (the cause, as the server's own closed value); a missing or
- * mistyped field on a call that finished stays FAIL_MALFORMED.
+ * #5668: FAIL_TRUNCATED (the server's own closed value) is only for a call
+ * the output cap can explain: the response ended at the cap AND the call is
+ * unparseable, not an object, or lacks a required field (cut off before it).
+ * A field that is PRESENT with the wrong type is FAIL_MALFORMED whatever the
+ * finish reason: complete arguments were not cut off.
  * Exported for tests.
  */
 export function classifyChatProbe(out: ChatProbeResult): ChatProbeStatus {
-  const malformed: ChatProbeStatus = out.truncated === true ? 'FAIL_TRUNCATED' : 'FAIL_MALFORMED';
+  const cutOffStatus: ChatProbeStatus = out.outputLimitReached === true ? 'FAIL_TRUNCATED' : 'FAIL_MALFORMED';
   if (out.calls.length === 0) return 'FAIL_TEXT_ONLY';
   if (out.calls.length > 1) return 'FAIL_MULTIPLE_CALLS';
   const call = out.calls[0];
   if (call.name !== 'respond') return 'FAIL_OTHER_TOOL';
-  if (call.invalid) return malformed;
+  if (call.invalid) return cutOffStatus;
   const schema = respondToolDefinition({})[0].parameters as {
     required: string[];
     properties: Record<string, { type?: string | string[] }>;
   };
   const input = call.input;
-  if (typeof input !== 'object' || input === null || Array.isArray(input)) return malformed;
+  if (typeof input !== 'object' || input === null || Array.isArray(input)) return cutOffStatus;
   const args = input as Record<string, unknown>;
   for (const key of schema.required) {
     const want = schema.properties[key]?.type;
     const have = args[key];
-    if (have === undefined || have === null) return malformed;
-    if (want === 'string' && typeof have !== 'string') return malformed;
-    if (want === 'boolean' && typeof have !== 'boolean') return malformed;
+    if (have === undefined || have === null) return cutOffStatus;
+    if (want === 'string' && typeof have !== 'string') return 'FAIL_MALFORMED';
+    if (want === 'boolean' && typeof have !== 'boolean') return 'FAIL_MALFORMED';
   }
   return 'PASS';
 }

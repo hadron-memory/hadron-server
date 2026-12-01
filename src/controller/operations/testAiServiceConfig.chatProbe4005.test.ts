@@ -226,6 +226,10 @@ describe('the chat leg on the wire', () => {
     expect(row.model).toBe('claude-haiku-5-5');
   });
 
+  it('the chat cap is 256 (#5668), independent of the shared constant', () => {
+    expect(AI_CONFIG_CHAT_PROBE_MAX_TOKENS).toBe(256);
+  });
+
   it('an override maxTokens never lifts either cap', async () => {
     const cfg = await mkConfig();
     await run(cfg.id, ctxFor(admin.id), true, { params: { maxTokens: 1_000_000 } });
@@ -250,6 +254,7 @@ describe('the outcome matrix', () => {
     // #5668: a respond call cut off at the output cap names its cause; a missing field on a call that finished stays bare.
     ['a respond call cut off at the cap (arguments cut mid-JSON)', () => ({ json: oaCalls([{ name: 'respond', args: '{"message": "hel' }], null, 'length') }), 'FAIL_TRUNCATED'],
     ['a cut-off call missing a required field', () => ({ json: oaCalls([{ name: 'respond', args: { message: 'x' } }], null, 'length') }), 'FAIL_TRUNCATED'],
+    ['complete arguments with a wrong-typed field at the cap are not cut off: FAIL_MALFORMED', () => ({ json: oaCalls([{ name: 'respond', args: { message: 7, onTrack: true } }], null, 'length') }), 'FAIL_MALFORMED'],
     ['a complete valid call that ended at the cap still passes', () => ({ json: oaCalls([{ name: 'respond', args: OK_ARGS }], null, 'length') }), 'PASS'],
     ['a finished call missing onTrack stays FAIL_MALFORMED', () => ({ json: oaCalls([{ name: 'respond', args: { message: 'x' } }], null, 'stop') }), 'FAIL_MALFORMED'],
     ['text cut off at the cap with no call stays FAIL_TEXT_ONLY', () => ({ json: oaCalls([], SENTINEL, 'length') }), 'FAIL_TEXT_ONLY'],
