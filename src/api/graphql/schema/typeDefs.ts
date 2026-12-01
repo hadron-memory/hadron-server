@@ -10710,14 +10710,16 @@ export const typeDefs = `#graphql
     Access is checked by kind: memory records use the memory-record read gate; nodes use the
     readable-memory set; organizations require membership (or platform administration);
     agents admit public visibility or owner/org access; Apps admit owner/org access;
-    workers use the shared worker-read gate; App events (hrn:appevent) use the gate of agentTeamEvents. Users resolve for themselves, a platform
-    administrator, or a caller who shares an organization with them. App runs require org
-    access, and node revisions use their captured memory (falling back to the current
-    node's memory); a retracted comment's revision history resolves only for memory
-    managers. Under impersonation only the support session's shared organization admits
-    organizations, Apps, non-public Agents, workers and App runs, and a user-owned App or
-    non-public Agent is not visible; a PUBLIC Agent still resolves. A retired worker still resolves. The kinds above are checked by kind,
-    not an exhaustive promise. Dedicated queries can have different refusal shapes.
+    workers use the shared worker-read gate; App events (hrn:appevent) use the gate of
+    agentTeamEvents. Users resolve for themselves, a platform administrator, or a caller
+    who shares an organization with them. App runs require org access, and node revisions
+    use their captured memory (falling back to the current node's memory); a retracted
+    comment's revision history resolves only for memory managers. Under impersonation only
+    the support session's shared organization admits organizations, Apps, non-public
+    Agents, workers and App runs, and a user-owned App or non-public Agent is not visible;
+    a PUBLIC Agent still resolves. A retired worker still resolves. The kinds above are
+    checked by kind, not an exhaustive promise. Dedicated queries can have different
+    refusal shapes.
 
     The type prefix is the dispatch key; an untyped root:slug is ambiguous across kinds
     and returns null. The optional #data fragment is supported only for nodes and App runs.

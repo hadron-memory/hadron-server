@@ -56,8 +56,11 @@ async function eventsOf(app: { id: string }, c: Context): Promise<{ id: string; 
   expect(r.errors, JSON.stringify(r.errors)).toBeUndefined();
   return (r.data as any).agentTeamEvents;
 }
-const urnOfEvent = async (app: { id: string }, eventId: string) =>
-  (await eventsOf(app, as(alice))).find((e) => e.id === eventId)!.urn;
+const urnOfEvent = async (app: { id: string }, eventId: string) => {
+  const row = (await eventsOf(app, as(alice))).find((e) => e.id === eventId);
+  expect(row, `event ${eventId} is in the App's stream`).toBeDefined();
+  return row!.urn;
+};
 
 beforeEach(async () => {
   await cleanDb(db);
@@ -112,8 +115,11 @@ describe('#3941 AgentTeamEvent.urn: computed from the App urn and the event id',
   it('a stored App urn that cannot compose gives urn null on that row, and the list still answers', async () => {
     const { taskEvent } = await seed();
     await db.app.update({ where: { id: appX.id }, data: { urn: `${org.urn}:x:extra` } });
-    const events = await eventsOf(appX, as(alice));
-    expect(events.find((e) => e.id === taskEvent.id)?.urn).toBeNull();
+    const r = await gql(EVENTS, { app: appX.id }, as(alice));
+    expect(r.errors, JSON.stringify(r.errors)).toBeUndefined();
+    const events = (r.data as any).agentTeamEvents as { id: string; urn: string | null }[];
+    expect(events.find((e) => e.id === taskEvent.id)).toBeDefined();
+    for (const e of events) expect(e.urn, e.id).toBeNull();
   });
 
   // #5738 items 1 and 3: each stored App urn below fails a DIFFERENT guard of composeAppEventUrn (the no-colon check, the
@@ -219,10 +225,10 @@ describe('#3941 resolveUrn appevent arm', () => {
       }
       return original(args);
     }) as any);
-    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(console, 'error').mockImplementation(() => {});
     const r = await resolve(urn, as(alice));
     expect(injected, 'the fault reached the arm\'s event lookup').toBe(true);
     expect(r.errors?.length ?? 0).toBeGreaterThan(0);
-    logged.mockRestore();
+    expect((r.data as any)?.resolveUrn ?? null).toBeNull();
   });
 });
