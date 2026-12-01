@@ -142,8 +142,9 @@ export async function recordChatToolTeardown(
  * duplicate race or any fault), or the tool answered an identity core cannot use (#5618). Nothing was written, so
  * there is no row to soft-delete and no delete-time intent — this insert IS the record
  * (hrn:node:hadronmemory.com:specs:cor:int:030:03 clauses 1-2: the registration exists at the tool and must not
- * outlive a create that will never complete). `connection_id` is NULL on purpose. ONE statement, atomic in the
- * liveness judgment: the intent is recorded only while NO live core row holds the tool connection id, so the winner
+ * outlive a create that will never complete). `connection_id` is NULL on purpose. ONE statement, atomic with the
+ * liveness judgment over COMMITTED rows (a create still between its tool call and its write is invisible to it: the
+ * accepted #5616 residual): the intent is recorded only while NO live core row holds the tool connection id, so the winner
  * of a concurrent or repeated registration keeps its registration (#4829 idempotency can hand one id to two callers).
  * ON CONFLICT keeps a repeat refusal from doubling the intent. A TERMINAL conflicting intent (CONFIRMED/CAPPED) means
  * nothing will ever retry the registration — the fresh-intent fix is #5629, and the composer alarms on this case
@@ -196,8 +197,9 @@ export async function teardownRefusedCreate(
   if (torn) {
     dispatchChatToolTeardown([torn]);
   } else {
-    // No fault (a fault already reported above) and no new intent: live-held is the winner's protection, PENDING is
-    // the sweep's, TERMINAL is #5629's gap — nothing will ever retry it, so it is made loud.
+    // No new intent: the insert conflicted or a live row holds the id (live-held is the winner's protection, PENDING is
+    // the sweep's, TERMINAL is #5629's gap — nothing will ever retry it, so it is made loud), OR the record faulted (the
+    // .catch above returns null too and has already alarmed; this diagnosis may then add a second log or alarm).
     await reportIfTerminalIntentBlocks(db, { kind, provider, toolConnectionId });
   }
 }
@@ -245,8 +247,8 @@ function reportCapped(c: { intentId: string; kind: string; provider: string; too
  * #5616 — the alarm for a refused create whose teardown intent could not be recorded. The refusal itself still propagates
  * unchanged, but the outcome is the one leak the intent exists to prevent: the tool holds a token-bearing registration with
  * NO core row, NO intent and therefore nothing any sweep can retry. Without this event nobody could see it (#5616 review:
- * the old `.catch(() => null)` swallowed it whole). Ids only, never a token; fingerprinted per registration so a repeated
- * fault raises one event, not a flood.
+ * the old `.catch(() => null)` swallowed it whole). Ids only, never a token; fingerprinted per registration so repeats of
+ * one fault group in Sentry (a fingerprint groups, it does not dedupe).
  */
 function reportUnrecordedRefusedCreate(r: { kind: ChatToolKind; provider: string; toolConnectionId: string }, error: unknown): void {
   console.error(`[chatToolTeardown] ${r.kind} refused-create teardown intent NOT recorded for ${r.provider}/${r.toolConnectionId}: the tool holds a registration no sweep can retry; an operator must clean it`, error);
@@ -266,8 +268,9 @@ function reportUnrecordedRefusedCreate(r: { kind: ChatToolKind; provider: string
  * a terminal row, and #5629's fresh-intent fix has not landed, so the failed create's registration would sit at the
  * tool holding tokens with nothing observing it — Juniper's blind re-rate of #5654 made the skip loud instead of
  * silent. A PENDING conflict stays quiet (the sweep covers it) and a live core row stays quiet (the winner keeps its
- * registration; that silence is #4829's contract). Ids only, never a token; fingerprinted per tool id so repeats raise
- * one event, not a flood.
+ * registration; that silence is #4829's contract). Ids only, never a token. The fingerprint (tag, kind, tool id: the
+ * intents' unique key is the (kind, tool id) pair) GROUPS repeats of one registration in Sentry; it does not dedupe them,
+ * so every refused create over a terminal intent still sends an event.
  */
 function reportTerminalIntentBlocked(r: { kind: ChatToolKind; provider: string; toolConnectionId: string }, intentState: string): void {
   console.error(`[chatToolTeardown] ${r.kind} refused-create teardown BLOCKED by a ${intentState} intent for ${r.provider}/${r.toolConnectionId}: no active intent can retry it; if the registration survives at the tool, an operator must clean it (a CAPPED intent can be requeued; a CONFIRMED one waits for #5629's fresh intent)`);
@@ -275,7 +278,7 @@ function reportTerminalIntentBlocked(r: { kind: ChatToolKind; provider: string; 
     Sentry.captureMessage('Chat tool refused-create teardown blocked by a terminal intent: the tool may hold a registration no active intent can drop', {
       level: 'error',
       tags: { [CHAT_TOOL_TEARDOWN_TERMINAL_INTENT_TAG]: 'true', kind: r.kind },
-      fingerprint: [CHAT_TOOL_TEARDOWN_TERMINAL_INTENT_TAG, r.toolConnectionId],
+      fingerprint: [CHAT_TOOL_TEARDOWN_TERMINAL_INTENT_TAG, r.kind, r.toolConnectionId],
       extra: { kind: r.kind, provider: r.provider, toolConnectionId: r.toolConnectionId, intentState },
     });
   } catch { /* an alarm must not break the refusal */ }
@@ -285,8 +288,8 @@ function reportTerminalIntentBlocked(r: { kind: ChatToolKind; provider: string; 
  * The composer's null arm, diagnosed — ONE statement reading whether a LIVE core row holds the id and, when not, the
  * state of the intent the insert just conflicted with. Live row: silence (the winner keeps its registration). PENDING:
  * silence (the sweep retries it). CONFIRMED or CAPPED: {@link reportTerminalIntentBlocked} — the one #5629 case
- * nothing can retry. The judgment sees COMMITTED rows (the #5616 limit): a winner landing concurrently is withdrawn at
- * the attempt instead. The insert has just conflicted, so the intent row existed a moment ago; a state read of null (a
+ * nothing can retry. The judgment sees COMMITTED rows (the #5616 limit): a winner landing concurrently makes the alarm
+ * spurious (no attempt is dispatched on this path, so nothing withdraws). The insert has just conflicted, so the intent row existed a moment ago; a state read of null (a
  * concurrent winner-cancel removing it) has nothing nameable to alarm about and stays quiet. Never throws: this runs
  * on the refusal path and must not mask the caller's original error.
  */

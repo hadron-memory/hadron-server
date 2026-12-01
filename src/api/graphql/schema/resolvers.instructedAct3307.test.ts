@@ -185,7 +185,7 @@ it('#3307 SDL accepts one typed instruction per call',async()=>{
 it('#3307 instruction input exists only on the two widened doors',()=>{
  const fields=buildSchema(typeDefs).getMutationType()!.getFields();
  for(const name of ['updateWorker','changeWorkerAgent'])expect(fields[name].args.map(a=>a.name)).toContain('instruction');
- for(const name of ['createAppKey','regenerateAppKey','grantAppKeyScope','grantApp','setAppMemoryWriteGrant','setAutomationReadGrant','startImpersonation'])expect(fields[name].args.map(a=>a.name)).not.toContain('instruction');
+ for(const name of ['createAppKey','regenerateAppKey','grantAppKeyScope','grantApp','startImpersonation'])expect(fields[name].args.map(a=>a.name)).not.toContain('instruction');
 });
 
 it('#3307 a transport-bound actor uses the persisted session and records both principals',async()=>{

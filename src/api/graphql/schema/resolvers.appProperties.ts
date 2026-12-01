@@ -18,7 +18,7 @@
  */
 import { GraphQLError } from 'graphql';
 import { Prisma } from '../../../generated/prisma/index.js';
-import { requireOwnerOrOrgRole, type Context } from './resolvers.helpers.js';
+import { requireAppRead, type Context } from './resolvers.helpers.js';
 import { managesApp } from '../../../lib/auth/appManagement.js';
 import { actorManagesApp, recordInstructedManagerAct, resolveParticipatedApp, taskError, withInstruction } from './resolvers.agentTask.js';
 import type { ActInstruction } from '../../../lib/auth/instructedAct.js';
@@ -36,7 +36,7 @@ type AppPropertiesRow = {
 /** One verdict per App per request: both fields share it. */
 const readVerdicts = new WeakMap<object, Map<string, Promise<boolean>>>();
 
-/** May this caller read the App's properties? `app(ref:)`'s predicate, or whoever manages the App. */
+/** May this caller read the App's properties? `app(ref:)`'s own gate (a plain member of a user-owned App included, #5636 / R2), or whoever manages the App. */
 function mayReadProperties(ctx: Context, a: AppPropertiesRow): Promise<boolean> {
   let perCtx = readVerdicts.get(ctx);
   if (!perCtx) readVerdicts.set(ctx, (perCtx = new Map()));
@@ -48,7 +48,7 @@ function mayReadProperties(ctx: Context, a: AppPropertiesRow): Promise<boolean> 
         : await ctx.db.app.findUnique({ where: { id: a.id }, select: { id: true, organizationId: true, ownerUserId: true } });
       if (!app) return false;
       try {
-        await requireOwnerOrOrgRole(ctx, app, 'READER');
+        await requireAppRead(ctx, app);
         return true;
       } catch (e) {
         if (!(e instanceof GraphQLError) || e.extensions?.code !== 'FORBIDDEN') throw e;
