@@ -503,11 +503,11 @@ export type PostRunner = (argv: string[], cwd: string) => Promise<RunResult>;
 
 /**
  * #5579: post the escalation for a FIRST-retained needs-person entry. One closed-code log line per outcome, never a
- * throw, never a retry, never a second credential: unset config, an unbound posting directory (CLI exit 4),
- * a refusal (the server's public code, or the class `other` for anything private), a spawn failure or an unexpected
- * error each log one line and return — the retention already happened, eviction already ran, and the delivery this
- * entry was holding continues untouched (a failed post blocks nothing and acknowledges nothing). SENT ONCE, never
- * retried: a repeat could double-page a person, and the retention's own first-write key already prevents a second
+ * throw, never a retry, never a second credential: unset config, a refusal (a string `serverCode`, classified first:
+ * the server's public code, or the class `other` for anything private), an unbound posting directory (the fallback for
+ * CLI exit 4 WITHOUT a string `serverCode`), a spawn failure or an unexpected error each log one line and return —
+ * the retention already happened, eviction already ran, and the delivery this entry was holding continues untouched
+ * (a failed post blocks nothing and acknowledges nothing). SENT ONCE, never retried: a repeat could double-page a person, and the retention's own first-write key already prevents a second
  * attempt on a later pass. Runs through the ASYNC runner and {@link runCommandAsync}'s 90 s hard kill, so neither the
  * walk nor the post can stall the pass's deliveries (local F2).
  */
@@ -1507,7 +1507,8 @@ export async function pass(cfg: Config, run: Runner, opts: Opts = {}, log: Log =
   await Promise.all(Array.from({ length: Math.min(DELIVERY_POOL, due.length) }, lane));
   // #5579 (local F1+F2): the escalation posts run only now, after every send in flight has settled and written its
   // receipt — never between a retention and the send it guards, and never as a detached fire-and-forget that could
-  // outlive the pass: they run serially inside the pass's own tail phase for ordering, and each call carries
+  // outlive the pass: they run serially inside the pass's own tail phase, in the order the lanes retained the entries
+  // (no worker order is promised), and a crash here can lose every post not yet attempted. Each call carries
   // runCommandAsync's 90 s hard kill; total tail time still scales with the entries and destination reads. The budget
   // deadline deliberately does NOT gate them:
   // it gates delivery STARTS, which the next pass retries, while a first retention is never re-offered (the retention's

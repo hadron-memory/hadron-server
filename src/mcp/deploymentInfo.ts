@@ -492,12 +492,16 @@ import { serverInfoFieldPresence } from '../lib/signing/surface.js';
 // its old answers. The MCP tools keep their argument names (`hadron_list_recovery_edges.edgeIds`, `hadron_list_questions.assigneeId`) and
 // now also accept URNs there. (Was 0.68.0 in review; renumbered above main's 0.71.0 so the version tells a client whether the
 // renamed arguments exist. 0.72.0 is left to #5512, which queues ahead with the same bump; then renumbered from 0.73.0 above main's 0.76.0 (#5446), and from 0.77.0, which main took with #5650; 0.78.0 is claimed by #5681.)
+// 0.80.0 — BEHAVIOUR (no SDL shape change) (#5418, cor:acl:140:02 form (b), cor:api:120:03): a `memory.read` grant may name a USER-OWNED
+// knowledge or group memory (the `user-owned` target refusal is gone); its owning user signs it. A userless run, and a key holding
+// `grant:read`, then read it on every surface alike: a grant arm in the record gate (`memory(ref:)`, the key's `memories`) beside MCP's
+// row-gate arm, which moves below the personal/private branch. Form (a), links (still inert) and `memory.write` are unchanged. SDL text
+// only: `AppAttachedMemory.active` and `attachMemoryToApp` say a link reads nothing on its own. (Renumbered from 0.75.0 when main took 0.76.0 for #5446; 0.73.0-0.75.0 are claimed by open PRs; main took 0.77.0 for #5650; then from 0.78.0, as main took 0.79.0 for #5280 first.)
 // 0.82.0 — ADDITIVE (migration) (#5735; Holger R6 and R7, 2026-12-01): the event types `alarm.host-delivery` (one per App and host
 // episode: a due wake of a worker the host lists waited longer than the App's window and the host acknowledged no delivery) and
 // `host.delivery-recovered`; the App delivery setting `hostAlarmWindowSeconds` (default 600, 300..86400) on `AppDeliverySettings`, its
 // input and the MCP settings patch. Behaviour: while every host listing a worker has an open host alarm, that worker's dark-worker
-// alarm is recorded with no team-chat post and no owner woken; a still-dark worker is told after the release. (0.80.0 is claimed by
-// open PRs #5681 and #5673, 0.81.0 by #5759.)
+// alarm is recorded with no team-chat post and no owner woken; a still-dark worker is told after the release. (0.80.0 is main's #5681; 0.81.0 is claimed by open PRs #5673 and #5759.)
 export const HADRON_SERVER_VERSION = '0.82.0';
 
 /**
