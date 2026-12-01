@@ -1,0 +1,250 @@
+/**
+ * #5704 (Holger QAI, answer A: D-2026-12-01-R4; recipient V83; climb and acknowledgement cor:agt:050:18 to :20, :24) — a
+ * relaunch refusal or failure that lasts.
+ *
+ * A host reports each repair outcome ONCE per distinct (target, reason, failure reason) (hadron-cli `notifyResult`), so
+ * the server times the condition itself, from the first report it stores. The #4247 chat notice says it once; this alarm
+ * says it again, to the worker's reporting line, when it has lasted longer than the App's `relaunchAlarmMinutes`.
+ *
+ * EPISODES live in `relaunch_stuck_episodes` (one OPEN row per worker, a partial unique index). They are a separate record
+ * from the #4247 notice's `workers.repair_notice_key`, with separate ends: a dark report with no repair outcome clears the
+ * notice's marker and leaves this episode open, because the host never repeats the outcome.
+ *
+ * - OPEN ({@link noteRelaunchReport}, inside the host's terminal report, under the worker's row lock): a stored report whose
+ *   `repair` is RELAUNCH_REFUSED, RELAUNCH_FAILED, CAP_REACHED or NO_SNAPSHOT, for a worker with an open session that is not
+ *   PENDING as TEAM_PAUSED, PAUSED or STOPPED, unless the refusal's reason is PAUSED, HALTED or LEAVE_ALONE (someone chose
+ *   that state). The clock is the server's store time, never the host's `checkedAt`. A later stay-down report updates the
+ *   episode's latest outcome and never its clock.
+ * - END in the report: a stored RELAUNCHED report, or a stored report whose status shows an agent (`AGENT_PRESENT_STATUSES`).
+ * - END in the pass ({@link evaluateRelaunchStuck}): activity of the worker's open session later than the episode's start;
+ *   the worker retired, without an open session, or PENDING as TEAM_PAUSED, PAUSED or STOPPED; its App deleted or
+ *   uninstalled.
+ * - RAISE in the pass: ONE task-less `alarm.relaunch-stuck` once the episode has been open LONGER than the App's limit, with
+ *   the V83 chain (`darkAlarmChain`) and a wake schedule whose step is the limit it was raised with. The episode row is
+ *   locked and its `event_id` set in the raise's transaction, so two passes or instances raise once.
+ *
+ * "Open session" means a session with no `ended_at` (and not soft-deleted), never the 24-hour liveness: a dead agent's
+ * session goes quiet, and silence ends nothing (#1114).
+ */
+
+import { Prisma, type PrismaClient } from '../../generated/prisma/index.js';
+import { generateId } from '../id.js';
+import { loadLastEventBySession, sessionActivityAt, toNaiveUtc } from '../sessionActivity.js';
+import { loadPendingReasons } from '../tickers/checkPending.js';
+import { AGENT_PRESENT_STATUSES } from '../workerTerminal.js';
+import type { AlarmChain } from './events.js';
+import { darkAlarmChain } from './alarmChain.js';
+import { isSerializationFailure } from './serializationFailure.js';
+
+type Db = PrismaClient | Prisma.TransactionClient;
+
+export const RELAUNCH_STUCK_EVENT_TYPE = 'alarm.relaunch-stuck';
+
+/** The App's limit in minutes (`AgentTaskStallSchedule.relaunchAlarmMinutes`): 1 to 10080, null is the default. */
+export const RELAUNCH_ALARM_DEFAULT_MINUTES = 60;
+export const RELAUNCH_ALARM_MIN_MINUTES = 1;
+export const RELAUNCH_ALARM_MAX_MINUTES = 10_080;
+
+/** The repair outcomes that say the host cannot bring the worker back. */
+export const STAY_DOWN_REPAIRS: ReadonlySet<string> = new Set(['RELAUNCH_REFUSED', 'RELAUNCH_FAILED', 'CAP_REACHED', 'NO_SNAPSHOT']);
+/** The refusal reasons that open no episode: someone chose that state. */
+export const CHOSEN_STATE_REASONS: ReadonlySet<string> = new Set(['PAUSED', 'HALTED', 'LEAVE_ALONE']);
+/** The PENDING reasons that open no episode and end an open one (the dark-worker alarm's `EXEMPT_PENDING`). */
+const EXEMPT_PENDING: ReadonlySet<string> = new Set(['TEAM_PAUSED', 'PAUSED', 'STOPPED']);
+
+/** The App's limit, in minutes. */
+export async function relaunchAlarmMinutes(db: Db, appId: string): Promise<number> {
+  const row = await db.agentTaskStallSchedule.findUnique({ where: { appId }, select: { relaunchAlarmMinutes: true } });
+  return row?.relaunchAlarmMinutes ?? RELAUNCH_ALARM_DEFAULT_MINUTES;
+}
+
+/** What {@link noteRelaunchReport} needs of a stored report. */
+export type StoredRelaunchReport = { status: string; repair: string | null; repairReason: string | null };
+
+/**
+ * Open, update or end the worker's episode for one report the host's terminal door has just STORED (a stale or refused
+ * report never reaches here). Runs in that door's transaction, after the worker's row was locked FOR UPDATE, so two
+ * reports for one worker take turns. `now` is the server's store time.
+ */
+export async function noteRelaunchReport(
+  tx: Prisma.TransactionClient,
+  args: { appId: string; workerId: string; report: StoredRelaunchReport; now: Date },
+): Promise<void> {
+  const { appId, workerId, report, now } = args;
+  const at = toNaiveUtc(now);
+  if (report.repair === 'RELAUNCHED' || AGENT_PRESENT_STATUSES.has(report.status)) {
+    // (a) and (b). Never before the open: the row's CHECK needs ended >= opened.
+    await tx.$executeRaw`
+      UPDATE relaunch_stuck_episodes SET ended_at = GREATEST(opened_at, ${at}::timestamp)
+      WHERE worker_id = ${workerId} AND ended_at IS NULL`;
+    return;
+  }
+  if (!report.repair || !STAY_DOWN_REPAIRS.has(report.repair)) return; // a dark report with no outcome changes nothing
+  if (report.repairReason && CHOSEN_STATE_REASONS.has(report.repairReason)) return;
+  const reason = report.repair === 'RELAUNCH_REFUSED' || report.repair === 'RELAUNCH_FAILED' ? report.repairReason : null;
+  // A continuing episode takes the latest outcome; its clock never moves.
+  const updated = await tx.$executeRaw`
+    UPDATE relaunch_stuck_episodes SET repair = ${report.repair}, repair_reason = ${reason}
+    WHERE worker_id = ${workerId} AND ended_at IS NULL`;
+  if (updated > 0) return;
+  if (!(await mayOpen(tx, appId, workerId, now))) return;
+  // The worker's row lock makes this the only writer of its open row; ON CONFLICT is the backstop all the same.
+  await tx.$executeRaw`
+    INSERT INTO relaunch_stuck_episodes (id, app_id, worker_id, repair, repair_reason, opened_at)
+    VALUES (${generateId()}, ${appId}, ${workerId}, ${report.repair}, ${reason}, ${at}::timestamp)
+    ON CONFLICT (worker_id) WHERE ended_at IS NULL DO NOTHING`;
+}
+
+/** An episode opens only for a worker with an open session that is not PENDING for a reason someone chose. */
+async function mayOpen(tx: Prisma.TransactionClient, appId: string, workerId: string, now: Date): Promise<boolean> {
+  const session = await tx.session.findFirst({ where: { workerId, endedAt: null, deletedAt: null }, select: { id: true } });
+  if (!session) return false;
+  const pending = (await loadPendingReasons(tx, appId, [workerId], now)).get(workerId);
+  return !(pending && EXEMPT_PENDING.has(pending));
+}
+
+const partyJson = (p: AlarmChain[number]): Prisma.InputJsonObject =>
+  p.workerId ? { workerId: p.workerId } : { userId: p.userId as string, ...(p.via ? { via: p.via } : {}) };
+
+type OpenEpisode = { id: string; appId: string; workerId: string; openedAt: Date; eventId: string | null };
+
+/**
+ * End the open episodes of one App whose condition is gone in the pass's terms: (c) activity of an open session after the
+ * episode began, (d) the worker retired, without an open session, or PENDING as TEAM_PAUSED, PAUSED or STOPPED. Returns
+ * the ids it ended.
+ */
+async function endCleared(db: PrismaClient, appId: string, open: OpenEpisode[], now: Date): Promise<Set<string>> {
+  const ended = new Set<string>();
+  if (open.length === 0) return ended;
+  const workerIds = [...new Set(open.map((e) => e.workerId))];
+  const [workers, sessions, pending] = await Promise.all([
+    db.worker.findMany({ where: { id: { in: workerIds } }, select: { id: true, retiredAt: true } }),
+    db.session.findMany({
+      where: { workerId: { in: workerIds }, endedAt: null, deletedAt: null },
+      select: { id: true, workerId: true, startedAt: true, updatedAt: true, autoExpiredAt: true, endedAt: true },
+    }),
+    loadPendingReasons(db, appId, workerIds, now),
+  ]);
+  const retired = new Set(workers.filter((w) => w.retiredAt).map((w) => w.id));
+  const lastEvents = await loadLastEventBySession(db as never, sessions.map((s) => s.id));
+  const latestActivity = new Map<string, number>();
+  for (const s of sessions) {
+    if (!s.workerId) continue;
+    const t = sessionActivityAt(s, lastEvents.get(s.id)).getTime();
+    latestActivity.set(s.workerId, Math.max(t, latestActivity.get(s.workerId) ?? -Infinity));
+  }
+  for (const e of open) {
+    const activity = latestActivity.get(e.workerId);
+    const reason = pending.get(e.workerId);
+    const over =
+      retired.has(e.workerId) ||
+      activity === undefined || // no open session
+      activity > e.openedAt.getTime() ||
+      (reason != null && EXEMPT_PENDING.has(reason));
+    if (!over) continue;
+    // Never before the open: another instance's clock may run behind, and the row's CHECK needs ended >= opened.
+    const endedAt = e.openedAt > now ? e.openedAt : now;
+    const n = await db.relaunchStuckEpisode.updateMany({ where: { id: e.id, endedAt: null }, data: { endedAt } });
+    if (n.count > 0) ended.add(e.id);
+  }
+  return ended;
+}
+
+/**
+ * Raise the alarm of one episode, once: the episode row is locked and re-read, so a second pass finds `event_id` set (or
+ * the episode ended) and raises nothing. Returns the alarm's id, or null.
+ */
+async function raise(
+  db: PrismaClient,
+  app: { id: string; organizationId: string | null; ownerUserId: string | null },
+  episodeId: string,
+  limitMinutes: number,
+  now: Date,
+): Promise<string | null> {
+  let chainEmpty = false;
+  let workerId = '';
+  try {
+    const eventId = await db.$transaction(async (tx) => {
+      // #3774's fence: an uninstall or delete in flight holds `apps FOR UPDATE`; after it commits nothing is raised.
+      const live = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM apps WHERE id = ${app.id} AND deleted_at IS NULL AND uninstalled_at IS NULL FOR SHARE`;
+      if (live.length === 0) return null;
+      const [ep] = await tx.$queryRaw<{ workerId: string; repair: string; repairReason: string | null; openedAt: Date }[]>`
+        SELECT worker_id AS "workerId", repair, repair_reason AS "repairReason", opened_at AS "openedAt"
+        FROM relaunch_stuck_episodes
+        WHERE id = ${episodeId} AND app_id = ${app.id} AND ended_at IS NULL AND event_id IS NULL
+        FOR UPDATE`;
+      if (!ep) return null;
+      if (now.getTime() - ep.openedAt.getTime() <= limitMinutes * 60_000) return null;
+      workerId = ep.workerId;
+      const chain = await darkAlarmChain(tx, app, ep.workerId);
+      chainEmpty = chain.length === 0;
+      const eventId = generateId();
+      // Closed codes only, never a host string (cor:agt:070:01). `repair` and `repairReason` are evidence (EVIDENCE_KEYS).
+      const payload: Prisma.InputJsonObject = { repair: ep.repair, repairReason: ep.repairReason, limitMinutes };
+      await tx.$executeRaw`
+        INSERT INTO agent_team_events (id, app_id, type, task_id, subject_worker_id, severity, chain, payload, created_at, episode_start)
+        VALUES (${eventId}, ${app.id}, ${RELAUNCH_STUCK_EVENT_TYPE}, NULL, ${ep.workerId}, 'alarm', ${JSON.stringify(chain.map(partyJson))}::jsonb,
+                ${JSON.stringify(payload)}::jsonb, ${toNaiveUtc(now)}::timestamp, NULL)`;
+      await tx.relaunchStuckEpisode.update({ where: { id: episodeId }, data: { eventId } });
+      // cor:agt:050:19 — the nearest owner is woken now; owner i falls due i limits later, unless acknowledged first. The
+      // schedule is written now, so a raised alarm keeps the interval it was raised with.
+      const stepMs = limitMinutes * 60_000;
+      await tx.agentTeamAlarmSchedule.createMany({
+        data: chain.map((_, i) => ({ eventId, chainIndex: i, dueAt: new Date(now.getTime() + i * stepMs), wokenAt: i === 0 ? now : null })),
+      });
+      return eventId;
+      // SERIALIZABLE like the other alarms: the chain names manager users, sealed, and `mergeUsers` refuses to merge an
+      // account named in an open alarm.
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+    // #2807's line: nobody to wake. Ids only, once per raised episode, after the commit.
+    if (eventId && chainEmpty) console.warn(JSON.stringify({ event: 'relaunch_stuck.chain_empty', appId: app.id, workerId, eventId }));
+    return eventId;
+  } catch (err) {
+    if (isSerializationFailure(err)) return null; // a concurrent pass: the next pass decides again
+    throw err;
+  }
+}
+
+/**
+ * One pass: end the episodes of dead Apps, end the episodes whose condition is gone, then raise one alarm for each
+ * episode open longer than its App's limit. Returns the ids of the alarms raised.
+ */
+export async function evaluateRelaunchStuck(db: PrismaClient, now = new Date()): Promise<string[]> {
+  // (d) the App deleted or uninstalled: later passes skip a dead App, so its episodes are ended here, once.
+  await db.$executeRaw`
+    UPDATE relaunch_stuck_episodes e SET ended_at = GREATEST(e.opened_at, ${toNaiveUtc(now)}::timestamp)
+    FROM apps a
+    WHERE a.id = e.app_id AND e.ended_at IS NULL AND (a.deleted_at IS NOT NULL OR a.uninstalled_at IS NOT NULL)`;
+  const raised: string[] = [];
+  const open = await db.relaunchStuckEpisode.findMany({
+    where: { endedAt: null, app: { deletedAt: null, uninstalledAt: null } },
+    select: { id: true, appId: true, workerId: true, openedAt: true, eventId: true },
+    orderBy: { openedAt: 'asc' },
+  });
+  const byApp = new Map<string, OpenEpisode[]>();
+  for (const e of open) byApp.set(e.appId, [...(byApp.get(e.appId) ?? []), e]);
+  for (const [appId, episodes] of byApp) {
+    // One App's failure must not stop the others.
+    try {
+      const ended = await endCleared(db, appId, episodes, now);
+      const due = episodes.filter((e) => !ended.has(e.id) && e.eventId === null);
+      if (due.length === 0) continue;
+      const app = await db.app.findUnique({ where: { id: appId }, select: { id: true, organizationId: true, ownerUserId: true } });
+      if (!app) continue;
+      // Read per pass, so a changed limit applies to every episode not yet raised.
+      const limitMinutes = await relaunchAlarmMinutes(db, appId);
+      for (const e of due) {
+        if (now.getTime() - e.openedAt.getTime() <= limitMinutes * 60_000) continue;
+        try {
+          const id = await raise(db, app, e.id, limitMinutes, now);
+          if (id) raised.push(id);
+        } catch (err) {
+          console.error(`[relaunch-stuck] raising the alarm for episode ${e.id} failed:`, err);
+        }
+      }
+    } catch (err) {
+      console.error(`[relaunch-stuck] evaluating App ${appId} failed:`, err);
+    }
+  }
+  return raised;
+}

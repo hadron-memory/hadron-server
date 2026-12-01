@@ -30,6 +30,7 @@ import { appKeyCaller, refuseSessionBound, requireKeyScope } from '../../../lib/
 import { lockAuthorityAnchors, type AuthorityAnchor } from '../../../lib/auth/authorityAnchors.js';
 import { legacyWakeKeyScope, authorizeLegacyWakeWorkers } from '../../../lib/tickers/wakeKeyScope.js';
 import { generateId } from '../../../lib/id.js';
+import { recordHostKeyUseApart, recordHostKeyUseIfHostKey, type HostKeyAction } from '../../../lib/hostOperations/hostKey.js';
 import { recordStopConsumerDeclaration, UNHOSTED_LANE } from '../../../lib/stopSignals/delivery.js';
 
 type Reader = { manager: boolean; userId: string | null };
@@ -72,7 +73,27 @@ async function decideKeyAnswer(ctx: Context, app: TaskApp, key: { appKeyId: stri
     await lockAuthorityAnchors(tx, appAnchors(app), 'shared');
     await authorize(tx);
     await tx.appKeyWakeRead.create({ data: { id: generateId(), appKeyId: key.appKeyId, appId: app.id, workerCount } });
+    // #5799 (cor:agt:070:07): a host key's read is also a use of the key, recorded in this same transaction.
+    await recordHostKeyUseIfHostKey(tx, key, 'read', { count: workerCount });
   });
+}
+
+/**
+ * #5799: a host key's refused call is recorded in a write of its own, after the deciding transaction rolled back, so the
+ * rollback cannot erase it (cor:agt:070:07). `state.admitted` is set once the call's own transaction committed its record:
+ * a failure after that point is not a second use. A key that never held `host:operate` records nothing (the recorder).
+ */
+async function recordingKeyRefusal<T>(
+  ctx: Context, key: { appKeyId: string; appId: string }, action: HostKeyAction, state: { admitted: boolean }, call: () => Promise<T>,
+): Promise<T> {
+  try { return await call(); }
+  catch (error) {
+    const code = (error as { extensions?: { code?: unknown } } | null)?.extensions?.code;
+    if (!state.admitted && typeof code === 'string' && /^[A-Z][A-Z0-9_]{0,63}$/.test(code)) {
+      await recordHostKeyUseApart(ctx.db, key, action, { refusedCode: code });
+    }
+    throw error;
+  }
 }
 
 /**
@@ -110,10 +131,16 @@ async function keyEntry(ctx: Context, key: { appKeyId: string; appId: string }, 
 /** #2169: whether a call's `accepts` lists STOP. An unknown kind is refused by the SDL enum, so only the list is read here. */
 const acceptsStop = (accepts: readonly string[] | null | undefined): boolean => !!accepts && accepts.includes('STOP');
 
-export async function dueWakesFor(
-  requestCtx: Context,
-  a: { appRef: string; workerRefs?: string[] | null; first?: number | null; after?: string | null; accepts?: string[] | null; instruction?: ActInstruction | null; preview?: boolean | null },
-) {
+type DueWakesArgs = { appRef: string; workerRefs?: string[] | null; first?: number | null; after?: string | null; accepts?: string[] | null; instruction?: ActInstruction | null; preview?: boolean | null };
+
+export async function dueWakesFor(requestCtx: Context, a: DueWakesArgs) {
+  const key = appKeyCaller(requestCtx);
+  if (!key) return dueWakesBody(requestCtx, a, { admitted: false });
+  const state = { admitted: false };
+  return recordingKeyRefusal(requestCtx, key, 'read', state, () => dueWakesBody(requestCtx, a, state));
+}
+
+async function dueWakesBody(requestCtx: Context, a: DueWakesArgs, state: { admitted: boolean }) {
   const key = appKeyCaller(requestCtx);
   const preview = a.preview === true;
   // Live platform roles: a manager arm taken from an old credential would widen the worker set (Diego P2-1).
@@ -152,6 +179,7 @@ export async function dueWakesFor(
   // The same transaction writes the audit row (key, App, workers shown, time), so a read is recorded exactly when it
   // is allowed to be returned (cor:agt:080:23).
   if (key) await decideKeyAnswer(ctx, app, key, workerIds.length, tx => authorize!(tx, selectedWorkerIds));
+  state.admitted = true;
   // #2169 (R95): a call that takes stop notices declares the lane it serves, once its own answer is authorized. Written
   // whether or not anything is due, because an idle consumer is still a serving one.
   // Only a call that read the lane from its start to its end: no workerRefs, no `after` (a tail page skipped the prefix) and no
@@ -292,6 +320,18 @@ export async function acknowledgeWakesFor(requestCtx: Context, a: { proofs: stri
  * worker being one of it. The proof names the key; another key of the App, or a person, is the wrong requester.
  */
 async function acknowledgeAsKey(requestCtx: Context, key: { appKeyId: string; appId: string }, proofs: string[]) {
+  const state = { admitted: false };
+  return recordingKeyRefusal(requestCtx, key, 'wake_ack', state, async () => {
+    const result = await acknowledgeAsKeyBody(requestCtx, key, proofs);
+    // An empty batch decides nothing in a transaction of its own, so its record gets one here, with the recorder that throws: an
+    // admitted call never answers without its record (blind P2). Every other call records in the acknowledgement's transaction.
+    if (proofs.length === 0) await requestCtx.db.$transaction((tx) => recordHostKeyUseIfHostKey(tx, key, 'wake_ack', { count: 0 }));
+    state.admitted = true;
+    return result;
+  });
+}
+
+async function acknowledgeAsKeyBody(requestCtx: Context, key: { appKeyId: string; appId: string }, proofs: string[]) {
   await requireKeyScope(requestCtx.db, key, 'attention:deliver');
   refuseSessionBound(requestCtx);
   const scope = await legacyWakeKeyScope(requestCtx.db, key);
@@ -299,6 +339,8 @@ async function acknowledgeAsKey(requestCtx: Context, key: { appKeyId: string; ap
     ctx: requestCtx,
     requester: { appKeyId: key.appKeyId },
     proofs,
+    // #5799: the host key's use, in the acknowledgement's own transaction; `count` is the newly acknowledged only.
+    beforeCommit: (tx, result) => recordHostKeyUseIfHostKey(tx, key, 'wake_ack', { count: result.acknowledged }),
     prepareWorkers: async (tx, batch) => {
       if (batch.some(p => p.appId !== key.appId) || !(await authorizeLegacyWakeWorkers(tx, key, scope.hostId, batch.map(p => p.workerId)))) {
         throw taskError('WAKE_PROOF_REQUESTER_MISMATCH', 'This wake proof was issued to someone else.');

@@ -96,7 +96,9 @@ export function validateHostOperation(type: unknown, args: unknown): { type: Hos
   const out: Record<string, string> = {};
   for (const [k, v] of Object.entries(args as Record<string, unknown>)) {
     if (!Object.hasOwn(allowed, k)) {
-      throw new HostOperationArgsError('BAD_HOST_OPERATION_ARGS', `${type} has no argument "${k}". Its arguments are: ${Object.keys(allowed).join(', ')}.`);
+      // #5784: the unknown name is the caller's own input; the refusal keeps the code and the allowed names, which
+      // are what correct the call, and does not echo the name.
+      throw new HostOperationArgsError('BAD_HOST_OPERATION_ARGS', `${type} was given an argument it does not take. Its arguments are: ${Object.keys(allowed).join(', ')}.`);
     }
     const kind = allowed[k];
     if (v === null || v === undefined) continue;

@@ -19,12 +19,34 @@ import type { ResolutionBudget } from './resolutionBudget.js';
  *   multiply render work past the step limit (#40). At the root (no section)
  *   the charge is the visit alone.
  */
+/**
+ * #5750: a Mustache context's lookup cache that a `{{hasOwnProperty}}` tag cannot break. Mustache's `Context.lookup`
+ * tests `cache.hasOwnProperty(name)` and then stores `cache[name] = value`, so looking up the name `hasOwnProperty`
+ * stores an own entry that shadows the method, and every later lookup in that context throws (the render then falls
+ * back to the raw text). With a prototype-less view (`template.ts`) the stored value is `undefined`; before, a caller
+ * argument named `hasOwnProperty` did the same. This cache answers `hasOwnProperty` from its own map and never stores
+ * under that one name (which is then looked up again each time, as any uncached name is).
+ */
+function guardedLookupCache(seed: Record<string, unknown>): Record<string, unknown> {
+  const entries = new Map<string, unknown>(Object.entries(seed));
+  const has = (name: string): boolean => entries.has(name);
+  return new Proxy(Object.create(null) as Record<string, unknown>, {
+    get: (_target, key) => (key === 'hasOwnProperty' ? has : typeof key === 'string' ? entries.get(key) : undefined),
+    set: (_target, key, value) => {
+      if (typeof key === 'string' && key !== 'hasOwnProperty') entries.set(key, value);
+      return true;
+    },
+  });
+}
+
 /** Token types whose render looks a name up through the context stack. */
 const LOOKUP_TOKENS: ReadonlySet<string> = new Set(['name', '&', '#', '^']);
 
 export class BudgetedWriter extends Mustache.Writer {
   /** Each context's stack depth (the root view is 1), memoized so a deep section costs O(1) to measure. */
   private readonly depths = new WeakMap<Mustache.Context, number>();
+  /** Contexts whose lookup cache is already `guardedLookupCache`'s (#5750). */
+  private readonly guarded = new WeakSet<Mustache.Context>();
 
   private depthOf(context: Mustache.Context): number {
     const known = this.depths.get(context);
@@ -49,6 +71,11 @@ export class BudgetedWriter extends Mustache.Writer {
     // by its segments, not once (#40).
     for (const token of tokens) if (LOOKUP_TOKENS.has(token[0])) lookups += String(token[1]).split('.').length;
     this.budget.chargeStep(1 + tokens.length + lookups * (this.depthOf(context) - 1));
+    if (!this.guarded.has(context)) {
+      const holder = context as unknown as { cache: Record<string, unknown> };
+      holder.cache = guardedLookupCache(holder.cache);
+      this.guarded.add(context);
+    }
     return super.renderTokens(tokens, context, partials, originalTemplate, config);
   }
 

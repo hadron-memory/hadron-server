@@ -174,12 +174,15 @@ describe('#5636 every withheld field is populated, so each guard is pinned', () 
   });
 });
 
-describe('#5636 the list routes admit a member of any role', () => {
-  it('Agent.apps lists the App for a plain member, not for a stranger (filterReadableAppRows takes any role)', async () => {
+describe('#5636 the inverse install lists withhold the App from a plain member (hadron-internal#103)', () => {
+  // Inverted by hadron-internal#103: `Agent.apps` answers "this App runs this Agent", the fact App.agents withholds from a plain
+  // member (cor:dmo:050:02), so a plain member gets no row; an owner-role member keeps it. Full pins: resolvers.agentAppsMember103.test.ts.
+  it('Agent.apps withholds the App from a plain member and a stranger, and lists it for an owner-role member', async () => {
     const A = (resolvers as any).Agent;
     const seenBy = async (id: string) => (await A.apps({ id: agentId }, {}, as(id))).map((a: { id: string }) => a.id);
-    expect(await seenBy(cook.id)).toContain(app.id);
+    expect(await seenBy(cook.id)).not.toContain(app.id);
     expect(await seenBy(stranger.id)).not.toContain(app.id);
+    expect(await seenBy(boss.id)).toContain(app.id);
   });
 });
 
