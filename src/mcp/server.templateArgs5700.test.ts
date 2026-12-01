@@ -118,6 +118,10 @@ describe.each(doors)('#5700 %s: structured args in a prompt', (_name, door) => {
     expect(out).toBe('Ax L N');
   });
 
+  it('a section over false or 0 still renders, because a scalar argument is its text', async () => {
+    expect(await body(door, '{{#f}}F{{/f}}{{#z}}Z{{/z}}{{#o.f}}O{{/o.f}}', { f: false, z: 0, o: { f: false } })).toBe('FZO');
+  });
+
   it('a top-level __proto__ argument is dropped, never a source of other names', async () => {
     const args = JSON.parse('{"__proto__":{"ghost":"from-proto"},"s":"str"}') as Args;
     expect(await body(door, '[{{ghost}}][{{s}}]', args)).toBe('[][str]');

@@ -5,7 +5,7 @@
  *
  *   - `{{a.b}}` resolves a nested value, at any depth; `{{list.0}}` an array element.
  *   - A whole object or array renders as compact JSON (`{{a}}` HTML-escaped, `{{{a}}}` raw, as for any value).
- *   - A string, number or boolean renders as its text.
+ *   - A string, number or boolean renders as its text, and a section tests that text: `false` and `0` are not empty.
  *   - A null or absent value renders empty. A prompt never refuses; a script node's argument does (`scriptArgs.ts`).
  *   - A section (`{{#a}}`) over an object or an array renders once and does not iterate; the names inside it resolve
  *     against that value first. `[]` and `{}` are values too, so their section renders.
