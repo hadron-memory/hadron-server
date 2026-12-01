@@ -283,6 +283,35 @@ describe('#5505 expand: setAiModelPrice keeps a named margin over the database l
       expect(flagged(sql)).toBe(true);
     });
 
+    it('keeps the bound branch across CASE arms before its own refusal (#5795 F1)', () => {
+      const sql = contractArmSql().replace(
+        `RAISE EXCEPTION ${CONTRACT_REFUSAL}`,
+        `CASE WHEN false THEN PERFORM 1; ELSE PERFORM 2; END CASE;\n      RAISE EXCEPTION ${CONTRACT_REFUSAL}`,
+      );
+      expect(sql).toContain(`END CASE;\n      RAISE EXCEPTION ${CONTRACT_REFUSAL}`);
+      expect(flagged(sql)).toBe(false);
+    });
+
+    it('flags a recognised refusal only inside a nested IF or CASE (#5795 F2)', () => {
+      for (const nested of [
+        `IF false THEN RAISE EXCEPTION ${CONTRACT_REFUSAL}; END IF;`,
+        `CASE WHEN false THEN RAISE EXCEPTION ${CONTRACT_REFUSAL}; ELSE PERFORM 1; END CASE;`,
+      ]) {
+        const sql = contractArmSql().replace(`RAISE EXCEPTION ${CONTRACT_REFUSAL} USING ERRCODE = '23514';`, nested);
+        expect(sql).toContain(nested);
+        expect(flagged(sql)).toBe(true);
+      }
+    });
+
+    it('accepts a branch-level refusal beside a nested IF that raises nothing (#5795 F2 control)', () => {
+      const sql = contractArmSql().replace(
+        `RAISE EXCEPTION ${CONTRACT_REFUSAL}`,
+        `IF false THEN PERFORM 1; END IF;\n      RAISE EXCEPTION ${CONTRACT_REFUSAL}`,
+      );
+      expect(sql).toContain(`END IF;\n      RAISE EXCEPTION ${CONTRACT_REFUSAL}`);
+      expect(flagged(sql)).toBe(false);
+    });
+
     it('controls: the shipped trigger and the contract arm (bound and recognised refusal in one branch) still pass', () => {
       expect(flagged(SOURCE)).toBe(false);
       expect(flagged(contractArmSql())).toBe(false);
