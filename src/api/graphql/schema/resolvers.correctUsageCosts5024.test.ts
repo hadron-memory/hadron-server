@@ -3,7 +3,8 @@
  * (a pricing act, not a payment), and every place that shows a unit's cost shows the correction beside it. Red on main:
  * neither the mutation nor the fields exist.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { buildSchema } from 'graphql';
 import { ApolloServer } from '@apollo/server';
 import { db } from '../../../integrations/db/client.js';
 import { cleanDb, createDbAppWithKey, createPriceRowForTest } from '../../../test/helpers.js';
@@ -56,6 +57,8 @@ beforeEach(async () => {
   appKeyCtx = { appId: app.id, appKeyId: key?.id ?? generateId(), roles: [] };
   W = await mkRow(30_000_000n, 150_000_000n);
 });
+// #5679 item 3: the stubs above never leak into a later file in the same worker.
+afterEach(() => { vi.unstubAllEnvs(); });
 
 describe('#5024 pin 7: who may call', () => {
   it('an organization ADMIN, a BILLING-only user, an App key, a plain member and an anonymous caller are FORBIDDEN and nothing is written', async () => {
@@ -125,6 +128,11 @@ describe('#5024 pin 13: the correction beside the cost', () => {
     const res = await gql(q, adminCtx(), { r: run });
     expect(res.errors).toBeUndefined();
     expect((res.data as { appRun: unknown }).appRun).toEqual({ costMicroCents: '210000', correctedCostMicroCents: '105000' });
+    // #5679 item 6: a run with a KNOWN cost and no corrected unit has no corrected figure (null), never its own cost restated.
+    const untouched = await mkRun(4200n);
+    const res3 = await gql(q, adminCtx(), { r: untouched });
+    expect(res3.errors).toBeUndefined();
+    expect((res3.data as { appRun: unknown }).appRun).toEqual({ costMicroCents: '4200', correctedCostMicroCents: null });
     const unknownRun = await mkRun(null);
     const res2 = await gql(q, adminCtx(), { r: unknownRun });
     expect((res2.data as { appRun: unknown }).appRun).toEqual({ costMicroCents: null, correctedCostMicroCents: null });
@@ -165,5 +173,13 @@ describe('#5024 pin 13: the correction beside the cost', () => {
       { o: orgId, f: new Date(Date.now() - 86_400_000).toISOString(), t: new Date(Date.now() + 86_400_000).toISOString() });
     // Debit 131_250, adjusted +65_625 then +21_875: the account paid 43_750 (35_000 at 2500 bp).
     expect((spend.data as { aiSpend: { rows: unknown[] } }).aiSpend.rows).toEqual([{ costMicroCents: '105000', correctionMicroCents: '-70000', chargedMicroCents: '43750' }]);
+  });
+});
+
+describe('#5679 item 4: the correctUsageCosts description', () => {
+  it('says which units cannot be corrected in plain words', () => {
+    const doc = buildSchema(typeDefs as unknown as string, { assumeValid: true }).getMutationType()!.getFields().correctUsageCosts.description ?? '';
+    expect(doc).toContain('Units with no recorded price row cannot be corrected.');
+    expect(doc).not.toContain('Units recorded before price rows were recorded on units');
   });
 });
