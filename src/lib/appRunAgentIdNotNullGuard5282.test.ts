@@ -57,6 +57,8 @@ describe('#5282 no migration drops NOT NULL on app_runs.agent_id', () => {
     ['without COLUMN, odd spacing', 'ALTER TABLE  "app_runs"\n  ALTER "agent_id"   DROP  NOT NULL;'],
     ['comma-joined with another action', 'ALTER TABLE "app_runs" ADD COLUMN "x" int, ALTER COLUMN "agent_id" DROP NOT NULL;'],
     ['after other statements in the file', 'SELECT 1;\nALTER TABLE ONLY "app_runs" ALTER COLUMN "agent_id" DROP NOT NULL;'],
+    ['IF EXISTS ONLY, unquoted', 'ALTER TABLE IF EXISTS ONLY public.app_runs ALTER COLUMN agent_id DROP NOT NULL;'],
+    ['IF EXISTS ONLY, quoted', 'ALTER TABLE IF EXISTS ONLY "public"."app_runs" ALTER COLUMN "agent_id" DROP NOT NULL;'],
   ])('fails on a variant: %s', (_name, sql) => {
     expect(findAgentIdDropNotNull([{ file: 'm.sql', sql }])).toHaveLength(1);
   });
