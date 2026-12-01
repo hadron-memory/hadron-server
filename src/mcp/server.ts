@@ -313,6 +313,7 @@ import { resolveNodeRef, isConcealedNodeRefAmbiguity } from '../lib/entityRef/no
 import { resolveChannelRefId } from '../lib/entityRef/channelRef.js';
 import { sortSiblings } from '../lib/siblingOrder.js';
 import { assembleRunNodePrompt } from '../lib/runNodeRender.js';
+import { usageActionArgs } from '../lib/templateArgs.js';
 import { foreignIncludeReader } from '../lib/includes/foreignIncludeReader.js';
 import { compileTemplate } from '../lib/template.js';
 import {
@@ -9470,7 +9471,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
    * #863: the run bundle as a tool result. A read over a content resolution limit (#40) is the tool's named refusal,
    * with nothing partial returned and nothing recorded; every other fault stays a fault.
    */
-  async function runBundleResult(node: RunNode, loc: string, args?: Record<string, string>) {
+  async function runBundleResult(node: RunNode, loc: string, args?: Record<string, unknown>) {
     try {
       return textResult(await renderRunNode(node, loc, args));
     } catch (e) {
@@ -9491,7 +9492,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
   async function renderRunNode(
     node: RunNode,
     loc: string,
-    args?: Record<string, string>,
+    args?: Record<string, unknown>,
   ): Promise<string> {
     // #1061 — collected by the renderer itself (see its `onTargetInlined`
     // note): it inlines a target only when that target HAS content, so a list
@@ -9552,7 +9553,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
           userId: auth.userId ?? null,
           createdBy: auth.clientId ?? null,
           sessionId: auth.sessionId ?? null,
-          actionArgs: (args ?? undefined) as Record<string, string> | undefined,
+          actionArgs: usageActionArgs(args),
         },
       })
       .catch(() => {}));
@@ -10001,7 +10002,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
       const directUrn = typeof a.urn === 'string' ? a.urn.trim() : '';
       const args =
         a.args && typeof a.args === 'object' && !Array.isArray(a.args)
-          ? (a.args as Record<string, string>)
+          ? (a.args as Record<string, unknown>)
           : undefined;
       const appRef = typeof a.appRef === 'string' && a.appRef.trim() ? a.appRef.trim() : undefined;
       const agentRef = typeof a.agentRef === 'string' && a.agentRef.trim() ? a.agentRef.trim() : undefined;
