@@ -101,7 +101,7 @@ describe('a matching alarm kind wakes a subscribed worker', () => {
   });
 
   it('a task alarm (stall.not-started) wakes a subscriber who is NOT in its chain', async () => {
-    await subscribed(['alarm:stall.not-started']);
+    await subscribed(['alarm:stall.not-started'], { since: new Date(Date.now() - 60 * MIN) });
     const { taskId, eventId } = await stalledAlarm(rook, rook); // chain: Rook; Liam only subscribes
     const page = await dueFor();
     expect(alarmReasonsOf(page, liam.id)).toEqual([expect.objectContaining({ eventId, taskId, event: 'ALARM', title: 'Review #42' })]);
@@ -116,7 +116,7 @@ describe('a matching alarm kind wakes a subscribed worker', () => {
   });
 
   it('a subscriber who is also in the alarm\'s chain gets ONE reason for the alarm, not two', async () => {
-    await subscribed(['alarm:stall.not-started']);
+    await subscribed(['alarm:stall.not-started'], { since: new Date(Date.now() - 60 * MIN) });
     const { eventId } = await stalledAlarm(liam, rook); // chain: Liam (owner) first
     const mine = alarmReasonsOf(await dueFor(), liam.id).filter((r) => r.eventId === eventId);
     expect(mine).toHaveLength(1);
@@ -220,16 +220,16 @@ describe('the scan window cannot be kept full by alarms that are never delivered
   });
 
   it('alarms whose episode is no longer current are paged past, not kept in the window', async () => {
-    await subscribed(['alarm:stall.not-started']);
-    // 500 stall alarms on tasks that have since ended (never current), then one live alarm raised later.
+    await subscribed(['alarm:stall.not-started'], { since: new Date(Date.now() - 60 * MIN) });
+    // 500 stall alarms of an episode the task has moved past (never current), then one live alarm raised later.
     const old = new Date(Date.now() - 40 * MIN);
-    const done = await db.agentTask.create({ data: { appId: app.id, title: 'Done', ownerWorkerId: rook.id, assigneeWorkerId: rook.id, status: 'FINISHED', createdAt: old }, select: { id: true } });
+    const done = await db.agentTask.create({ data: { appId: app.id, title: 'Reassigned', ownerWorkerId: rook.id, assigneeWorkerId: rook.id, assignedAt: new Date(Date.now() - 10 * MIN), createdAt: old }, select: { id: true } });
     await db.agentTeamEvent.createMany({
-      data: Array.from({ length: 500 }, () => ({ id: generateId(), appId: app.id, taskId: done.id, type: 'stall.not-started', severity: 'alarm', subjectWorkerId: rook.id, chain: [], payload: {}, createdAt: old, episodeStart: old })),
+      data: Array.from({ length: 500 }, (_, i) => ({ id: generateId(), appId: app.id, taskId: done.id, type: 'stall.not-started', severity: 'alarm', subjectWorkerId: rook.id, chain: [], payload: {}, createdAt: old, episodeStart: new Date(old.getTime() - i * 1000) })),
     });
-    const { eventId } = await stalledAlarm(rook, rook);
+    const { eventId } = await stalledAlarm(liam, rook);
     const reasons = alarmReasonsOf(await dueFor(), liam.id);
-    expect(reasons.map((r) => r.eventId)).toContain(eventId);
+    expect(reasons.map((r) => r.eventId)).toEqual([eventId]);
   });
 });
 

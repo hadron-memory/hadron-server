@@ -283,8 +283,14 @@ export async function pendingTaskWakes(db: Db, workerIds: string[], now: Date): 
  */
 export const SUBSCRIBER_ALARM_CHAIN_INDEX = 1_000_000;
 
-/** At most this many subscribed-alarm candidates are read per call; the rest wait for a later one (oldest first). */
-const SUBSCRIBED_ALARM_SCAN_MAX = 500;
+/** Subscribed-alarm candidates are read in pages of this size, oldest first, by a keyset cursor. */
+const SUBSCRIBED_ALARM_PAGE = 500;
+/**
+ * At most this many pages per call (so at most PAGE x PAGES candidates are examined; the rest wait for a later call).
+ * A page whose rows the episode-currency check then drops is skipped past, so alarms that are never delivered cannot keep a
+ * window full and starve a newer one (Rook SEC10 P2-1 on #5836); the per-subscription (types, since) rule is applied in SQL.
+ */
+const SUBSCRIBED_ALARM_PAGES_MAX = 20;
 
 /** One live, due subscription of a worker to alarm kinds: the event types it names and when it began. */
 export type AlarmSubscription = { types: readonly string[]; since: Date };
@@ -312,12 +318,16 @@ export async function pendingSubscribedAlarmWakes(
       worker_id: w.workerId,
       types: [...new Set(w.subscriptions.flatMap((s) => s.types).filter((t) => SUBSCRIBABLE_ALARM_TYPES.includes(t)))],
       since: w.subscriptions.length === 0 ? null : new Date(Math.min(...w.subscriptions.map((s) => s.since.getTime()))).toISOString(),
+      // Each subscription's own kinds and start, so SQL applies the exact rule before any page limit.
+      subs: w.subscriptions.map((s) => ({
+        types: s.types.filter((t) => SUBSCRIBABLE_ALARM_TYPES.includes(t)), since: s.since.toISOString(),
+      })).filter((s) => s.types.length > 0),
     }))
     .filter((w) => w.types.length > 0 && w.since !== null);
   if (spec.length === 0) return out;
 
   type Row = { workerId: string; eventId: string; type: string; taskId: string | null; taskTitle: string | null; taskHandle: string | null; title: string | null; handle: string | null; at: Date; episodeStart: Date | null };
-  const rows = await db.$queryRaw<Row[]>(Prisma.sql`
+  const readPage = (after: { at: Date; eventId: string; workerId: string } | null) => db.$queryRaw<Row[]>(Prisma.sql`
     SELECT w.worker_id AS "workerId", e.id AS "eventId", e.type, e.task_id AS "taskId", t.title AS "taskTitle", t.handle AS "taskHandle",
            CASE ${Prisma.join(TASKLESS_ALARMS.map((a) => Prisma.sql`WHEN e.type IN (${alarmTypes(a)}) THEN ${a.title}`), ' ')}
                 WHEN e.type = ${SATURATION_EVENT_TYPE} THEN 'Saturation: no work could be given to ' || COALESCE(e.payload ->> 'family', 'any family') || ' / '
@@ -326,10 +336,12 @@ export async function pendingSubscribedAlarmWakes(
            CASE ${Prisma.join(TASKLESS_ALARMS.map((a) => Prisma.sql`WHEN e.type IN (${alarmTypes(a)}) THEN ${a.handle}::text`), ' ')}
                 WHEN e.type = ${SATURATION_EVENT_TYPE} THEN 'SATURATION' WHEN e.type = 'alarm.stale-sweep' THEN 'SWEEP' END AS handle,
            e.created_at AS at, e.episode_start AS "episodeStart"
-    FROM jsonb_to_recordset(${JSON.stringify(spec)}::jsonb) AS w(worker_id text, types jsonb, since timestamp)
+    FROM jsonb_to_recordset(${JSON.stringify(spec)}::jsonb) AS w(worker_id text, types jsonb, since timestamp, subs jsonb)
     JOIN workers ww ON ww.id = w.worker_id AND ww.app_id = ${appId} AND ww.retired_at IS NULL
     JOIN agent_team_events e ON e.app_id = ${appId} AND e.severity = 'alarm' AND e.acknowledged_at IS NULL AND e.created_at >= w.since
          AND e.type IN (SELECT jsonb_array_elements_text(w.types))
+         AND EXISTS (SELECT 1 FROM jsonb_to_recordset(w.subs) AS s(types jsonb, since timestamp)
+                     WHERE e.created_at >= s.since AND e.type IN (SELECT jsonb_array_elements_text(s.types)))
     LEFT JOIN agent_tasks t ON t.id = e.task_id AND t.app_id = e.app_id
     LEFT JOIN workers sw ON sw.id = e.subject_worker_id AND sw.app_id = e.app_id
     LEFT JOIN dark_worker_episodes d ON d.event_id = e.id
@@ -341,11 +353,16 @@ export async function pendingSubscribedAlarmWakes(
                  AND (e.type NOT IN (${Prisma.join(LEAD_CADENCE_EVENT_TYPES.map((x) => Prisma.sql`${x}::text`))}) OR (c.id IS NOT NULL AND c.ended_at IS NULL))
                  AND (e.type <> ${SATURATION_EVENT_TYPE} OR (ep.id IS NOT NULL AND ep.ended_at IS NULL)) END)
       AND NOT EXISTS (SELECT 1 FROM worker_delivery_task_events x WHERE x.worker_id = w.worker_id AND x.event_id = e.id AND x.delivered_at IS NOT NULL)
-    ORDER BY e.created_at, e.id
-    LIMIT ${SUBSCRIBED_ALARM_SCAN_MAX}`);
+      AND (${after === null ? Prisma.sql`TRUE` : Prisma.sql`(e.created_at, e.id, w.worker_id) > (${after.at}, ${after.eventId}, ${after.workerId})`})
+    ORDER BY e.created_at, e.id, w.worker_id
+    LIMIT ${SUBSCRIBED_ALARM_PAGE}`);
 
-  const current = await currentAlarmEpisodes(db, rows.filter((r) => r.taskId).map((r) => ({ taskId: r.taskId!, type: r.type, episodeStart: r.episodeStart })), now);
   const subsOf = new Map(workers.map((w) => [w.workerId, w.subscriptions]));
+  let after: { at: Date; eventId: string; workerId: string } | null = null;
+  for (let page = 0; page < SUBSCRIBED_ALARM_PAGES_MAX; page++) {
+  const rows: Row[] = await readPage(after);
+  if (rows.length === 0) break;
+  const current = await currentAlarmEpisodes(db, rows.filter((r) => r.taskId).map((r) => ({ taskId: r.taskId!, type: r.type, episodeStart: r.episodeStart })), now);
   for (const r of rows) {
     if (r.taskId && (!r.episodeStart || !current.has(alarmEpisodeKey(r.taskId, r.type, r.episodeStart)))) continue;
     // The exact rule per subscription: some due subscription names THIS kind and began at or before the alarm.
@@ -355,6 +372,10 @@ export async function pendingSubscribedAlarmWakes(
       title: r.taskTitle ?? r.title ?? 'An alarm was raised', handle: r.taskHandle ?? r.handle ?? 'ALARM', at: r.at,
     };
     out.set(r.workerId, [...(out.get(r.workerId) ?? []), wake]);
+  }
+  if (rows.length < SUBSCRIBED_ALARM_PAGE) break;
+  const last = rows[rows.length - 1]!;
+  after = { at: last.at, eventId: last.eventId, workerId: last.workerId };
   }
   return out;
 }

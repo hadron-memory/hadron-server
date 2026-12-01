@@ -14,6 +14,7 @@ import { db } from '../../../integrations/db/client.js';
 import { cleanDb } from '../../../test/helpers.js';
 import { generateId } from '../../../lib/id.js';
 import { resolvers, type Context } from './resolvers.js';
+import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
 import { teamChatMutations } from './resolvers.teamChat.js';
 import { ALARM_EVENT_TYPES } from '../../../lib/agentTasks/events.js';
 
@@ -24,6 +25,9 @@ const M = resolvers.Mutation as any;
 const F = resolvers as any;
 const ctx = (userId?: string): Context => ({ db, userId, roles: ['READER'] }) as Context;
 
+async function expectBadInputOrCode(p: Promise<unknown>, code: string) {
+  await expect(p).rejects.toMatchObject({ extensions: { code } });
+}
 async function expectBadInput(p: Promise<unknown>, text?: RegExp) {
   try {
     await p;
@@ -150,6 +154,24 @@ describe('update: partial updates preserve the other partition', () => {
     const t = await createTicker({ alarmReasons: ['alarm:stall.no-progress'] });
     await expectBadInput(updateTicker(t.id, { alarmReasons: ['alarm:team.dark'] }), /alarmReasons/);
     expect(await stored(t.id)).toEqual(['alarm:stall.no-progress']);
+  });
+});
+
+describe('adding an alarm reason is a wider edit (cor:agt:080:20; Rook SEC10 P3-2 on #5836)', () => {
+  it('a non-manager owner cannot add an alarm reason to a ticker another holder\'s worker is subscribed to', async () => {
+    const mkUser = (n: number) => db.user.create({ data: { id: generateId(), githubId: 5_794_500 + n + Math.floor(Math.random() * 1000), githubUsername: `w-${n}-${generateId().slice(-6)}`, roles: ['READER'] }, select: { id: true } });
+    const [owner, other] = [await mkUser(1), await mkUser(2)];
+    await db.appMember.create({ data: { appId: app.id, userId: owner.id, role: 'member' } });
+    await db.appMember.create({ data: { appId: app.id, userId: other.id, role: 'member' } });
+    const worker = await db.worker.create({
+      data: { ...WORKER_SIGNATURE_DEFAULTS, id: generateId(), appId: app.id, agentId: teamAgent.id, name: 'Liam', slug: 'liam', heldByUserId: other.id, heldAt: new Date() },
+    });
+    const t = await M.createTicker({}, { appRef: app.id, input: { name: 'Shared', cadenceSeconds: 600 } }, ctx(owner.id));
+    await db.tickerSubscription.create({ data: { id: generateId(), tickerId: t.id, workerId: worker.id, createdBy: other.id } });
+    await expectBadInputOrCode(M.updateTicker({}, { ref: t.id, input: { alarmReasons: ['alarm:alarm.post-limit'] } }, ctx(owner.id)), 'TICKER_CADENCE_NEEDS_CONSENT');
+    expect(await stored(t.id)).toEqual(['read-team-channel']);
+    // A manager passes.
+    await expect(updateTicker(t.id, { alarmReasons: ['alarm:alarm.post-limit'] })).resolves.toBeTruthy();
   });
 });
 
