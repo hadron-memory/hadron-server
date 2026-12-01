@@ -30,6 +30,7 @@ describe('unit test scope (#5787)', () => {
     expect(shardList(1, 2000, 4)).toEqual([1]);
     expect(shardList(2000, 2000, 4)).toEqual([1, 2, 3, 4]);
     expect(shardList(2, 2, 4)).toEqual([1, 2]);
+    expect(shardList(5, 5, 4)).toEqual([1, 2, 3, 4]);
     expect(shardList(1001, 2000, 4)).toEqual([1, 2, 3]);
   });
 });

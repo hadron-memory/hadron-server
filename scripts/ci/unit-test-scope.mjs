@@ -7,8 +7,12 @@ const isTest = (p) => /\.test\.(?:[cm]?[jt]sx?)$/.test(p);
 export function classify(event, changes, selected) {
   if (event !== 'pull_request') return 'full';
   for (const { status, path: p } of changes) {
-    if (p.startsWith('prisma/') || p === 'prisma.config.ts' || /^(?:vitest|vite)\.config\./.test(p) || /^tsconfig(?:\.[^/]+)?\.json$/.test(p) ||
-      (p.startsWith('src/test/') && !isTest(p)) || ['package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', '.npmrc', '.nvmrc', '.github/workflows/test.yml'].includes(p) || p.startsWith('scripts/ci/') ||
+    if (p.startsWith('prisma/') || p === 'prisma.config.ts' || /(?:^|\/)(?:vitest|vite)\.(?:config|setup|workspace)\./.test(p) || /(?:^|\/)tsconfig(?:\.[^/]+)?\.json$/.test(p) ||
+      (p.startsWith('src/test/') && !isTest(p)) || /(?:^|\/)package\.json$/.test(p) ||
+      ['pnpm-lock.yaml', 'pnpm-workspace.yaml', '.npmrc', '.nvmrc'].includes(p) ||
+      /(?:^|\/)\.env(?:\.|$)/.test(p) || /(?:^|\/)Dockerfile(?:\.|$)/.test(p) ||
+      /(?:^|\/)codegen(?:\.|$)/.test(p) || p.startsWith('patches/') ||
+      p.startsWith('.github/workflows/') || p.startsWith('.github/actions/') || p.startsWith('scripts/ci/') ||
       (status === 'D' && !isTest(p))) return 'full';
   }
   return selected.length ? 'related' : 'none';
@@ -29,14 +33,14 @@ function main() {
     for (let i = 0; i + 1 < parts.length && parts[i]; i += 2) changes.push({ status: parts[i], path: parts[i + 1] });
     mode = classify(event, changes, []);
     if (mode !== 'full') {
-      const list = (args) => JSON.parse(run('pnpm', ['exec', 'vitest', 'list', '--filesOnly', ...args, '--json'])).map((x) => relative(process.cwd(), x.file));
+      const list = (args) => JSON.parse(run('pnpm', ['--silent', 'exec', 'vitest', 'list', '--filesOnly', ...args, '--json'])).map((x) => relative(process.cwd(), x.file));
       const all = list([]);
       const related = list(['--changed', 'HEAD^1']);
       const set = new Set(related);
-      const names = changes.filter(({path}) => !/\.[cm]?[jt]sx?$/.test(path)).map(({path}) => basename(path));
+      const names = changes.map(({path}) => basename(path));
       for (const file of all) {
         const body = readFileSync(file, 'utf8');
-        if (/\breaddirSync\s*\(/.test(body) || names.some((name) => body.includes(name))) set.add(file);
+        if (/\b(?:readdir(?:Sync)?|opendir(?:Sync)?|glob(?:Sync)?|walk(?:Sync)?)\s*\(|\bls-files\b|['"](?:find|grep|git grep)['"]/.test(body) || names.some((name) => body.includes(name))) set.add(file);
       }
       for (const {path} of changes) if (isTest(path) && all.includes(path)) set.add(path);
       selected = [...set].sort();
