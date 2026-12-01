@@ -3718,6 +3718,45 @@ describe('#5579 — the needs-person escalation post', () => {
     return { c: { ...cfg(), roster, tickerEscalation: { postingDir: '/tmp/posting' } }, run };
   };
 
+  it('#5754 retains excess pages durably and processes one per pass', async () => {
+    const { c, run } = twoRetained();
+    const observed: string[] = [];
+    const post = async (...args: Parameters<typeof f.runPost>) => {
+      const states = archived().map((entry) => entry.postState);
+      expect(states.filter((state) => state === 'attempted')).toHaveLength(1);
+      expect(states.filter((state) => state === 'pending')).toHaveLength(1);
+      observed.push(args[0].at(-1)!);
+      return { code: 0, stdout: '{}', stderr: '' };
+    };
+    await pass(c, run, { now: () => T0, budgetMs: 120_000, runPost: post }, (l) => lines.push(l));
+    expect(observed).toHaveLength(1);
+    expect(archived().map((e) => e.postState).sort()).toEqual(['attempted', 'pending']);
+    f.wakes = [];
+    await pass(c, run, { now: () => T0 + 1, budgetMs: 120_000, runPost: f.runPost }, (l) => lines.push(l));
+    expect(f.posts).toHaveLength(1);
+    expect(archived().every((e) => e.postState === 'attempted')).toBe(true);
+  });
+
+  it('#5754 leaves every page pending when the remaining budget is too small', async () => {
+    const { c, run } = twoRetained();
+    let calls = 0;
+    await pass(c, run, { now: () => T0, budgetMs: 120_000, runPost: f.runPost,
+      monotonicNow: () => calls++ === 0 ? 0 : 61_000 }, (l) => lines.push(l));
+    expect(f.posts).toHaveLength(0);
+    expect(archived().map((e) => e.postState)).toEqual(['pending', 'pending']);
+  });
+
+  it('#5754 legacy retained records are not backfilled into the post queue', async () => {
+    const { c, run } = twoRetained();
+    f.wakes = [];
+    const legacy = { state: 'ambiguous', coverage: ['T:1'], receiver: 'term_old#inc-old', at: T0 - 3600000,
+      detail: 'accepted', text: 'old', handle: 'term_old', workerId: 'w-0' };
+    writeFileSync(needsPersonFile(), JSON.stringify({ legacy }));
+    await pass(c, run, { now: () => T0, budgetMs: 120_000, runPost: f.runPost }, (l) => lines.push(l));
+    expect(f.posts).toHaveLength(0);
+    expect(archived()[0].postState).toBeUndefined();
+  });
+
   it('#5626 defaults the actual post process to the configured posting directory', async () => {
     const { c, run: base } = twoRetained();
     const postingDir = join(dir, 'posting'); mkdirSync(postingDir);
