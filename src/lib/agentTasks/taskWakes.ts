@@ -353,7 +353,7 @@ export async function pendingSubscribedAlarmWakes(
                  AND (e.type NOT IN (${Prisma.join(LEAD_CADENCE_EVENT_TYPES.map((x) => Prisma.sql`${x}::text`))}) OR (c.id IS NOT NULL AND c.ended_at IS NULL))
                  AND (e.type <> ${SATURATION_EVENT_TYPE} OR (ep.id IS NOT NULL AND ep.ended_at IS NULL)) END)
       AND NOT EXISTS (SELECT 1 FROM worker_delivery_task_events x WHERE x.worker_id = w.worker_id AND x.event_id = e.id AND x.delivered_at IS NOT NULL)
-      AND (${after === null ? Prisma.sql`TRUE` : Prisma.sql`(e.created_at, e.id, w.worker_id) > (${after.at}, ${after.eventId}, ${after.workerId})`})
+      AND (${after === null ? Prisma.sql`TRUE` : Prisma.sql`(e.created_at, e.id, w.worker_id) > (${toNaiveUtc(after.at)}::timestamp, ${after.eventId}, ${after.workerId})`})
     ORDER BY e.created_at, e.id, w.worker_id
     LIMIT ${SUBSCRIBED_ALARM_PAGE}`);
 

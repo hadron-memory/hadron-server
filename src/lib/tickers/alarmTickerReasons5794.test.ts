@@ -238,13 +238,15 @@ describe('the scan window cannot be kept full by alarms that are never delivered
 
   it('alarms whose episode is no longer current are paged past, not kept in the window', async () => {
     await subscribed(['alarm:stall.not-started'], { since: new Date(Date.now() - 60 * MIN) });
-    // 500 stall alarms of an episode the task has moved past (never current), then one live alarm raised later.
+    // The live alarm first (the evaluator would otherwise close stale episodes of any task it sees), then 500 older stall
+    // alarms of an episode their task has moved past, written straight to the table: SQL admits all of them, the
+    // episode-currency check drops them, and they sort BEFORE the live one, so it sits on the second page.
+    const { eventId } = await stalledAlarm(rook, rook); // Liam is NOT in its chain: only the subscription reaches him
     const old = new Date(Date.now() - 40 * MIN);
-    const done = await db.agentTask.create({ data: { appId: app.id, title: 'Reassigned', ownerWorkerId: rook.id, assigneeWorkerId: rook.id, assignedAt: new Date(Date.now() - 10 * MIN), createdAt: old }, select: { id: true } });
+    const moved = await db.agentTask.create({ data: { appId: app.id, title: 'Reassigned', ownerWorkerId: rook.id, assigneeWorkerId: rook.id, assignedAt: new Date(Date.now() - 10 * MIN), createdAt: old }, select: { id: true } });
     await db.agentTeamEvent.createMany({
-      data: Array.from({ length: 500 }, (_, i) => ({ id: generateId(), appId: app.id, taskId: done.id, type: 'stall.not-started', severity: 'alarm', subjectWorkerId: rook.id, chain: [], payload: {}, createdAt: old, episodeStart: new Date(old.getTime() - i * 1000) })),
+      data: Array.from({ length: 500 }, (_, i) => ({ id: generateId(), appId: app.id, taskId: moved.id, type: 'stall.not-started', severity: 'alarm', subjectWorkerId: rook.id, chain: [], payload: {}, createdAt: old, episodeStart: new Date(old.getTime() - i * 1000) })),
     });
-    const { eventId } = await stalledAlarm(liam, rook);
     const reasons = alarmReasonsOf(await dueFor(), liam.id);
     expect(reasons.map((r) => r.eventId)).toEqual([eventId]);
   });
