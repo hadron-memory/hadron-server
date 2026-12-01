@@ -42,6 +42,11 @@ describe('#5676 hadron_find_objects reads the notice through encryptedNoticeOf',
     expect(out).toEqual({ objects: [], total: 0, degraded: 'encrypted_data_left_out', encryptedLeftOut: [MEM] });
   });
 
+  it('a comma-joined degraded code that includes the encrypted one is kept whole', async () => {
+    const out = JSON.parse(await callWith({ objects: [], total: 0, degraded: 'stopped_early,encrypted_data_left_out', encryptedLeftOut: [MEM] }));
+    expect(out).toEqual({ objects: [], total: 0, degraded: 'stopped_early,encrypted_data_left_out', encryptedLeftOut: [MEM] });
+  });
+
   it('control: an answer with no notice stays exactly { objects, total }', async () => {
     const out = JSON.parse(await callWith({ objects: [{ k: 1 }], total: 1 }));
     expect(Object.keys(out)).toEqual(['objects', 'total']);
