@@ -1402,7 +1402,13 @@ export const typeDefs = `#graphql
     chunkIndex: Int!
     charStart: Int!
     charEnd: Int!
-    text: String!
+    """
+    The passage text; null exactly when the parent node's memory is encrypted, because no passage text is stored for an
+    encrypted memory (hrn:node:hadronmemory.com:specs:cor:sec:040:03, #4904). Every other field is returned as usual:
+    read the parent node with its key and take charStart..charEnd of its content. An empty string is never used for
+    "absent": it cannot be told from real text.
+    """
+    text: String
     score: Float!
   }
 
@@ -3638,6 +3644,14 @@ export const typeDefs = `#graphql
   App may install many Agents, and one Agent may be installed in many Apps.
   The singular agentId / agent fields below are soft-deprecated convenience
   reads of the first install, not a direct foreign key.
+
+  #5636 (Holger R1 and R2, 2026-11-30; hrn:node:hadronmemory.com:specs:cor:dmo:050:20): a PLAIN member, of any role, of a
+  USER-owned App reads the App through every route (app(ref:), the list, resolveUrn, nested reads) with a member projection:
+  the identity fields, properties and propertiesRevision, and the member's own selfJoin, viewerManages and
+  viewerAppUserMemoryClasses. keys is REFUSED (FORBIDDEN, as for every non-manager; it stays non-null). members, memberCount, the
+  AI configuration and every other field not named here answer null = WITHHELD (never [], 0 or false); that is why availableMemberRoles, agentTools, createUserPermission,
+  identifyUserMethod, sessionTimeoutSeconds, sessionDormancyDays, agentSessionsExpire, anonymousTtlDays, trainingMode,
+  surfaces, sweepMode and attachedMemories are nullable. The owner and an owner-role member keep their own reads.
   """
   type App {
     id: ID!
@@ -3653,7 +3667,7 @@ export const typeDefs = `#graphql
     """
     portalUrl: String
     "#2171 (R211): the member roles this App offers: the union over its installed Agents, primary first."
-    availableMemberRoles: [String!]!
+    availableMemberRoles: [String!]
     """
     #4490 (hrn:node:hadronmemory.com:specs:cor:api:140:02, no existence oracle): whether the caller could join this App
     themselves, computed by the SAME check joinApp makes. Null for a caller who cannot read the App by app(ref:) (whichever
@@ -3665,7 +3679,7 @@ export const typeDefs = `#graphql
     "#2138: when the whole team was paused (setTeamPause), or null. Separate from every worker's own pause."
     teamPausedAt: DateTime
     "#4224 (S3 of #4229): the App's sweep switch (setAppSweepMode). OFF by default."
-    sweepMode: SweepMode!
+    sweepMode: SweepMode
     """
     #2109 — whether the current caller manages this App: its owner, an owner-role
     member, a live ADMIN or OWNER of its organization, or a platform admin for an
@@ -3752,8 +3766,8 @@ export const typeDefs = `#graphql
     (it answers as \`agent\` does).
     """
     installedAgentUrn: String
-    trainingMode: Boolean!
-    surfaces: [String!]!
+    trainingMode: Boolean
+    surfaces: [String!]
     """
     #5185 — the memories linked to this App with 'attachMemoryToApp'. You see only entries whose memory you can read in your
     own right; others are absent and not counted. 'active' is whether the link counts right now (its attacher still reads the
@@ -3761,7 +3775,7 @@ export const typeDefs = `#graphql
     #5345: a user-owned memory of any other class is never active for the App's key — the record gate refuses it, so the link
     grants the key nothing (it stays listed, inert, until detached).
     """
-    attachedMemories: [AppAttachedMemory!]!
+    attachedMemories: [AppAttachedMemory!]
     "The App's members. null means WITHHELD from this caller (#2089): an impersonated caller, or one who reaches a user-owned App only by an outer-object route. Never read null as an empty roster. The App's owning user, a current owner-role member of a user-owned App (ruling 0260, #3765), and callers of an org-owned App get the real list (a real empty list included)."
     members: [AppMember!]
     "Member count. null means WITHHELD from this caller (#2089), never zero; the real count (a real 0 included) for callers who may see the roster, a current owner-role member of a user-owned App among them (ruling 0260, #3765)."
@@ -3784,7 +3798,7 @@ export const typeDefs = `#graphql
     appType: AppType!
     role: AppMembershipRole! @deprecated(reason: "${APP_ROLE_DEPRECATION_NOTICE}")
     description: String
-    agentTools: [String!]!
+    agentTools: [String!]
     # 036-ai-service-config: the three AI fields below are registry-backed
     # reads of the App's config named 'default' (legacy columns dropped).
     "null can mean WITHHELD from this caller (#2089), not only that it is not configured."
@@ -3795,23 +3809,23 @@ export const typeDefs = `#graphql
     hasAiApiKey: Boolean
     expiresAt: DateTime
     # App-original fields
-    createUserPermission: CreateUserPermission!
-    identifyUserMethod: IdentifyUserMethod!
-    sessionTimeoutSeconds: Int!
+    createUserPermission: CreateUserPermission
+    identifyUserMethod: IdentifyUserMethod
+    sessionTimeoutSeconds: Int
     """
     Ruling DY-5: days without activity after which a lapsed worker session of
     this App is DORMANT. No agent act (post, read, mark-read) resumes a dormant
     session; only an explicit rebind by its human holder brings the worker
     back, and the router stops routing it. Default 90.
     """
-    sessionDormancyDays: Int!
+    sessionDormancyDays: Int
     """
     Ruling DY-3: whether startAgentSession stamps a hard expiry by default.
     False means this App's agent sessions have no hard expiry unless the call
     passes sessionTimeoutSeconds (still capped by the App's ceiling).
     """
-    agentSessionsExpire: Boolean!
-    anonymousTtlDays: Int!
+    agentSessionsExpire: Boolean
+    anonymousTtlDays: Int
     """
     Agents installed in this App, by a physical row or derived from a direct
     import of a physically installed Agent (#2168). Derived installations do not
@@ -4975,9 +4989,8 @@ export const typeDefs = `#graphql
     corpusMintedAt: DateTime
     """
     Spec 033 FR-026 — timestamp at which the memory owner accepted the
-    encrypted-memory vector disclosure (plaintext vectors and, when the index
-    includes content passages, the verbatim chunk text stored unencrypted in
-    node_embeddings.chunk_text; #433). Set when the caller
+    encrypted-memory vector disclosure (plaintext vectors; the passage text is
+    not stored for an encrypted memory, #5094). Set when the caller
     passes acknowledgeVectorInversionRisk: true on updateMemory for an
     isEncrypted: true memory enabling vectorIndexEnabled for the first
     time. The portal surfaces this readback so the user can confirm
@@ -7269,9 +7282,11 @@ export const typeDefs = `#graphql
     hasApiKey: Boolean!
     """
     #4865 — report only. Whether the domain of the from address is verified at Resend, read
-    live through the hadrontool-resend capability tool each time this field is selected: never
-    cached, so it is current as of this read, and it costs one tool call per sender. Core never
-    calls Resend itself (hrn:node:hadronmemory.com:specs:cor:int:030:01).
+    through the hadrontool-resend capability tool. #4886 bounds the cost: reads of one sender at
+    the same time share one tool call, and an answer (a null too) is kept for 60 seconds, so it
+    is current as of at most 60 seconds ago; the caller's own access is checked on every read,
+    before any kept answer is served. Core never calls Resend itself
+    (hrn:node:hadronmemory.com:specs:cor:int:030:01).
     true: Resend reports the domain verified.
     false: Resend reports it not verified, including when Resend has no record of the domain.
     null: the state could not be read. The caller is not a member of the sender's organization
@@ -15251,9 +15266,9 @@ export const typeDefs = `#graphql
     the flag, an \`EncryptedVectorIndexNotAcknowledgedError\` is thrown carrying
     the full four-point disclosure on \`error.disclosure\` (single source of
     truth in \`FR_026_DISCLOSURE\` — see \`src/lib/entityRef/errors.ts\`). The
-    disclosure states that the vectors are stored unencrypted and, when the
-    index includes content passages, that the verbatim chunk text is stored
-    unencrypted too, and that revoking removes both. On a
+    disclosure states that the vectors are stored unencrypted, that the passage
+    text is not stored for an encrypted memory (#5094), and that revoking
+    removes the stored vectors. On a
     non-encrypted memory the flag is a no-op.
     """
     updateMemory(ref: ID!, name: String, urn: String, orgRef: ID, shortDescription: String, description: String, data: JSON, tags: [String!], license: String, category0: String, category1: String, category2: String, iconUrl: String, heroUrl: String, homeUrl: String, source: String, readBranch: String, writeBranch: String, visibility: MemoryVisibility, listedOnMarketplace: Boolean, vectorIndexEnabled: Boolean, embeddingSource: EmbeddingSource, acknowledgeVectorInversionRisk: Boolean, chunkTokens: Int, chunkOverlap: Int, forceFixedSize: Boolean, maxRevCount: Int, schema: JSON): Memory!
