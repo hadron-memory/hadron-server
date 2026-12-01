@@ -231,10 +231,11 @@ describe('acceptance 4 and 5: the climb and acknowledgement', () => {
 });
 
 describe('acceptance 6: each end, before the raise and after it', () => {
-  type End = { name: string; end: (min: number) => Promise<void>; restore?: (min: number) => Promise<void> };
+  // `atReport`: the end is written with the report, at its store time; every other end is the pass's, at the pass's clock.
+  type End = { name: string; end: (min: number) => Promise<void>; restore?: (min: number) => Promise<void>; atReport?: boolean };
   const ends: End[] = [
-    { name: '(a) a stored RELAUNCHED report', end: async (m) => { await send(m, [dark(m, { repair: 'RELAUNCHED', attempt: 1 })]); } },
-    { name: '(b) a newer stored report that shows an agent', end: async (m) => { await send(m, [{ worker: kit.id, status: 'busy', prompt: 'not_empty', reason: null, lastTurnAt: at(m), checkedAt: at(m) }]); } },
+    { name: '(a) a stored RELAUNCHED report', atReport: true, end: async (m) => { await send(m, [dark(m, { repair: 'RELAUNCHED', attempt: 1 })]); } },
+    { name: '(b) a newer stored report that shows an agent', atReport: true, end: async (m) => { await send(m, [{ worker: kit.id, status: 'busy', prompt: 'not_empty', reason: null, lastTurnAt: at(m), checkedAt: at(m) }]); } },
     {
       name: '(c) activity of the live session after the episode began',
       end: async (m) => { await db.session.update({ where: { id: kitSession.id }, data: { updatedAt: at(m) } }); },
@@ -278,10 +279,21 @@ describe('acceptance 6: each end, before the raise and after it', () => {
       expect(rows[1].wokenAt).toBeNull();
       expect(rows[1].endedAt).not.toBeNull();
       const [read] = (await readEvents(ctx(manager.id))).events ?? (await readEvents(ctx(manager.id)));
-      expect(await E.escalationEndedAt(read, {}, ctx(manager.id))).toEqual(at(91));
+      expect(await E.escalationEndedAt(read, {}, ctx(manager.id))).toEqual(at(e.atReport ? 90 : 91));
       expect((await db.agentTeamEvent.findUniqueOrThrow({ where: { id: a.id } })).acknowledgedAt).toBeNull();
     });
   }
+
+  it('(d) the App is uninstalled: the episode ends and no alarm follows', async () => {
+    await send(0, [refused(0)]);
+    await db.app.update({ where: { id: app.id }, data: { uninstalledAt: at(30) } });
+    await tick(31);
+    const [ep] = await db.relaunchStuckEpisode.findMany({ where: { workerId: kit.id } });
+    expect(ep.endedAt).toEqual(at(31));
+    await db.app.update({ where: { id: app.id }, data: { uninstalledAt: null } });
+    await tick(200);
+    expect(await alarms()).toEqual([]);
+  });
 
   it('a later refusal starts a new episode that alarms after a new full limit', async () => {
     await send(0, [refused(0)]);
