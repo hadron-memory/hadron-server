@@ -295,7 +295,23 @@ it('#5666 a single row larger than the page bound arrives whole on its own page 
   expect(holding).toHaveLength(1);
   expect(holding[0].tasks).toHaveLength(1);
   expect(holding[0].tasks[0].description).toHaveLength(80 * 1024);
+  // The model is told about this exception, in the tool and in the limit input (blind review F1).
+  const tool = snapshotTool();
+  expect(tool.description).toMatch(/single row larger than 48 KB[^.;]*arrives whole, alone on its own page/);
+  expect((tool.inputSchema as any).properties.limit.description).toMatch(/except to a single larger row, which arrives alone/);
   expect(new Set(pages.flatMap(p => p.tasks.map((t: any) => t.id))).size).toBe(5);
+});
+it('#5666 a page the byte bound leaves with no task keeps the task cursor, so no task is read twice', async () => {
+  await enable();
+  // limit 1: page 1 is Builder + Existing task. Page 2 is the second worker, and the 80 KiB task does not fit after it, so the
+  // page carries no task while tasks remain; its cursor must keep page 1's task position. Page 3 is the large task alone.
+  await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, appId, agentId, name: 'Second', slug: 'second' } });
+  const huge = await db.agentTask.create({ data: { appId, title: 'Huge', description: 'h'.repeat(80 * 1024), ownerUserId: manager, status: 'pending' } });
+  const pages = await walk(snapshotTool(), toolCtx(await mintRun()), { limit: 1 });
+  const cut = pages.find(p => p.tasks.length === 0 && p.hasMore);
+  expect(cut, 'the fixture must produce a zero-task page while tasks remain').toBeDefined();
+  const taskIds = pages.flatMap(p => p.tasks.map((t: any) => t.id));
+  expect(taskIds).toEqual([taskId, huge.id]);
 });
 it('includes live work plus ended work in the half-open window, not unrelated Apps or AT0', async () => {
   await enable();
