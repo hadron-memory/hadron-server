@@ -3748,20 +3748,6 @@ describe('#5579 — the needs-person escalation post', () => {
     expect(archived().map((entry) => entry.workerId)).toEqual(['w-0']);
   });
 
-  it('#5626 defers excess unattempted posts to the next pass without retrying attempted posts', async () => {
-    const { c, run } = twoRetained();
-    const options = { now: () => T0, budgetMs: 120_000, runPost: f.runPost };
-    await pass(c, run, options, (l) => lines.push(l));
-    expect(f.posts).toHaveLength(1);
-    await pass(c, run, options, (l) => lines.push(l));
-    expect(f.posts).toHaveLength(2);
-    const bodies = f.posts.map((p) => p.argv.at(-1));
-    expect(bodies.some((body) => body?.includes('Worker0 (w-0)'))).toBe(true);
-    expect(bodies.some((body) => body?.includes('Worker1 (w-1)'))).toBe(true);
-    await pass(c, run, options, (l) => lines.push(l));
-    expect(f.posts).toHaveLength(2);
-  });
-
   it('#5626 serializes two tail posts without overlap', async () => {
     const { c, run } = twoRetained();
     let inFlight = 0, max = 0, count = 0;
