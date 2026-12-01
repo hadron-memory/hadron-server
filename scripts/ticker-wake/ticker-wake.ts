@@ -1639,7 +1639,7 @@ export async function pass(cfg: Config, run: Runner, opts: Opts = {}, log: Log =
           lookupFailed = true;
           throw new SafeError('escalation lookup failed');
         }
-        try { if (JSON.parse(result.stdout)?.errors?.length) lookupFailed = true; } catch { lookupFailed = true; }
+        try { const reply = JSON.parse(result.stdout); if (reply?.errors?.length || reply?.error) lookupFailed = true; } catch { lookupFailed = true; }
         return result;
       };
       let target: EscalationDestination | undefined;
