@@ -1001,16 +1001,14 @@ export const appMutations = {
       assertPositiveSessionTimeout(sessionTimeoutSeconds);
       // URN updates: accept a new slug and rebuild the full URN against the
       // app's current org.
+      // #5789: the full URN is composed inside the transaction, from the organization root read under that row's lock.
       let newUrn: string | undefined;
+      let renamedSlug: string | undefined;
       if (urn !== undefined) {
         if (!app.organizationId) {
           throw new GraphQLError('Renaming via urn is not supported for user-owned Apps.', { extensions: { code: 'BAD_USER_INPUT' } });
         }
-        const org = await ctx.db.organization.findUniqueOrThrow({
-          where: { id: app.organizationId }, select: { urn: true },
-        });
-        const renamedSlug = deriveSlugFromName(urn); // #574: shared slugify
-        newUrn = `${org.urn}:${renamedSlug}`;
+        renamedSlug = deriveSlugFromName(urn); // #574: shared slugify
       }
       // 036-ai-service-config: the legacy aiProvider/aiModel/aiApiKey args
       // maintain the App's 'default' registry config. Explicit null
@@ -1118,6 +1116,18 @@ export const appMutations = {
       // alias heals them without workerRef changing, because a worker URN is
       // resolved by resolving its App URN first.
       return ctx.db.$transaction(async (tx) => {
+        // #5789 (hrn:node:hadronmemory.com:specs:cor:urn:030:01): a URN rename holds the organization row FOR SHARE before
+        // the App lock (lock order organization -> memories -> agents -> apps) and composes its target from the root read
+        // under that lock. An organization rename holds the row FOR UPDATE through its cascade, so the two serialize
+        // there: composed from a root read before the wait, this request wrote a URN under an organization name that no
+        // longer existed.
+        if (renamedSlug !== undefined) {
+          const [root] = await tx.$queryRaw<{ urn: string }[]>`
+            SELECT urn FROM organizations WHERE id = ${app.organizationId} FOR SHARE
+          `;
+          if (!root) throw new Error(`App ${resolvedId}: its organization row is missing`);
+          newUrn = `${root.urn}:${renamedSlug}`;
+        }
         // Lock and RE-READ the urn inside the transaction (PR #1080 review,
         // Codex + Copilot P2). The row above was read before the transaction
         // opened, so two concurrent renames could both record the SAME old urn

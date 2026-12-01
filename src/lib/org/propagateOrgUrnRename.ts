@@ -51,8 +51,8 @@ export async function propagateOrgUrnRename(
   // Ordering is the whole of it: the UPDATE below derives the new urn from the
   // old one, so once it has run the old value is gone and unrecoverable. These
   // INSERTs therefore run first, in the same transaction, and each selects the
-  // rows of its UPDATE EXACTLY (memories by the locked ids; agents and apps by
-  // the same WHERE clause) — an alias recorded for a row the UPDATE
+  // rows of its UPDATE EXACTLY (each table by the ids it locked, #5671 and
+  // #5789) — an alias recorded for a row the UPDATE
   // skips would claim a rename that never happened, and a row rewritten without
   // an alias is the silent 404 this map exists to prevent. If those two
   // selections ever drift, they drift into one of those two bugs.
@@ -79,6 +79,26 @@ export async function propagateOrgUrnRename(
     FOR UPDATE OF m
   `;
   const movingIds = moving.map((m) => m.id);
+  // #5789: the Agent and App arms are decided and locked the same way, after the memories (lock order organization ->
+  // memories -> agents -> apps, each set in id order). Without the lock, a single rename committing between the alias
+  // INSERT and the UPDATE was overwritten with no alias for the URN it wrote (hrn:node:hadronmemory.com:specs:cor:urn:030:01).
+  // The alias INSERTs below run after these locks, so each reads the URN the row holds now, and the UPDATEs name the same
+  // ids. `updateAgent` and `updateApp` hold the organization row FOR SHARE before their own row locks, so through the
+  // public doors they serialize on the organization row; these locks keep any writer that does not take it out too.
+  const movingAgentIds = (await tx.$queryRaw<{ id: string }[]>`
+    SELECT a.id FROM agents a
+    WHERE a.organization_id = ${organizationId} AND strpos(a.urn, ':') > 0
+      AND NOT starts_with(a.urn, ${newOrgUrn} || ':')
+    ORDER BY a.id
+    FOR UPDATE OF a
+  `).map((a) => a.id);
+  const movingAppIds = (await tx.$queryRaw<{ id: string }[]>`
+    SELECT ap.id FROM apps ap
+    WHERE ap.organization_id = ${organizationId} AND strpos(ap.urn, ':') > 0
+      AND NOT starts_with(ap.urn, ${newOrgUrn} || ':')
+    ORDER BY ap.id
+    FOR UPDATE OF ap
+  `).map((ap) => ap.id);
   // `replace(urn, '::', ':')` normalizes the alias KEY the way
   // `normalizeUrnForLookup` does for a bare stored urn (PR #1080 review,
   // Copilot P2). Rows may still hold the canonical `::` spelling from the
@@ -106,8 +126,7 @@ export async function propagateOrgUrnRename(
            replace(${newOrgUrn} || substr(a.urn, strpos(a.urn, ':')), '::', ':'), ${createdBy},
            (CURRENT_TIMESTAMP AT TIME ZONE 'UTC')::timestamp(3)
     FROM agents a
-    WHERE a.organization_id = ${organizationId} AND strpos(a.urn, ':') > 0
-      AND NOT starts_with(a.urn, ${newOrgUrn} || ':')
+    WHERE a.id = ANY(${movingAgentIds}::text[])
     ON CONFLICT (urn, entity_type, entity_id)
       DO UPDATE SET replaced_by_urn = EXCLUDED.replaced_by_urn
   `;
@@ -118,8 +137,7 @@ export async function propagateOrgUrnRename(
            replace(${newOrgUrn} || substr(ap.urn, strpos(ap.urn, ':')), '::', ':'), ${createdBy},
            (CURRENT_TIMESTAMP AT TIME ZONE 'UTC')::timestamp(3)
     FROM apps ap
-    WHERE ap.organization_id = ${organizationId} AND strpos(ap.urn, ':') > 0
-      AND NOT starts_with(ap.urn, ${newOrgUrn} || ':')
+    WHERE ap.id = ANY(${movingAppIds}::text[])
     ON CONFLICT (urn, entity_type, entity_id)
       DO UPDATE SET replaced_by_urn = EXCLUDED.replaced_by_urn
   `;
@@ -148,13 +166,11 @@ export async function propagateOrgUrnRename(
   await tx.$executeRaw`
     UPDATE agents
     SET urn = ${newOrgUrn} || substr(urn, strpos(urn, ':'))
-    WHERE organization_id = ${organizationId} AND strpos(urn, ':') > 0
-      AND NOT starts_with(urn, ${newOrgUrn} || ':')
+    WHERE id = ANY(${movingAgentIds}::text[])
   `;
   await tx.$executeRaw`
     UPDATE apps
     SET urn = ${newOrgUrn} || substr(urn, strpos(urn, ':'))
-    WHERE organization_id = ${organizationId} AND strpos(urn, ':') > 0
-      AND NOT starts_with(urn, ${newOrgUrn} || ':')
+    WHERE id = ANY(${movingAppIds}::text[])
   `;
 }

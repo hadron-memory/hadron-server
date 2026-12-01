@@ -817,14 +817,16 @@ export const agentMutations = {
       // authorization check that no test can distinguish is the drift
       // `AGENTS.md` warns about, and its mutant went green the moment the last
       // write moved out from behind it (@codex, PR #1357).
+      // #5789: the slug is derived here; the full URN is composed INSIDE the transaction, from the organization root read
+      // under that row's FOR SHARE lock (see below), so an organization rename that commits while this request waits is
+      // the root it writes under.
       let newUrn: string | undefined;
+      let renamedSlug: string | undefined;
       if (urn !== undefined) {
         if (!agent.organizationId) {
           throw new GraphQLError('Renaming via urn is not supported for user-owned agents.', { extensions: { code: 'BAD_USER_INPUT' } });
         }
-        const org = await ctx.db.organization.findUniqueOrThrow({ where: { id: agent.organizationId }, select: { urn: true } });
-        const renamedSlug = deriveSlugFromName(urn); // #574: slugify the explicit rename slug
-        newUrn = `${org.urn}:${renamedSlug}`;
+        renamedSlug = deriveSlugFromName(urn); // #574: slugify the explicit rename slug
       }
 
       // ── systemMemoryId: first-attach is allowed, but unset/change are not.
@@ -1005,6 +1007,18 @@ export const agentMutations = {
         // An attach that adds a link to a memory outside this set still cannot
         // slip past: it must take the agent lock below, which this transaction
         // holds until it commits.
+        // #5789 (hrn:node:hadronmemory.com:specs:cor:urn:030:01): a URN rename holds the organization row FOR SHARE before
+        // its memory and agent locks (lock order organization -> memories -> agents -> apps) and composes its target from
+        // the root read under that lock. An organization rename holds the row FOR UPDATE through its cascade, so the two
+        // serialize there: composed from a root read before the wait, this request wrote a URN under an organization
+        // name that no longer existed.
+        if (renamedSlug !== undefined) {
+          const [root] = await tx.$queryRaw<{ urn: string }[]>`
+            SELECT urn FROM organizations WHERE id = ${agent.organizationId} FOR SHARE
+          `;
+          if (!root) throw new Error(`Agent ${id}: its organization row is missing`);
+          newUrn = `${root.urn}:${renamedSlug}`;
+        }
         let lockedMemoryIds: string[] = [];
         if (visibility === 'PUBLIC') {
           const linked = await tx.agentMemoryItem.findMany({
