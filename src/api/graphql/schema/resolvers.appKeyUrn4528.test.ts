@@ -189,6 +189,28 @@ describe('#4528 resolveUrn appkey arm', () => {
     expect(JSON.stringify(worker)).toBe(miss);
   });
 
+  // #5710 (blind N1): the worker-actor run above is checked only through the arm.
+  it('a worker-actor run is refused on App.keys', async () => {
+    const run = as('admin', { appId: app.id, clientId: `run:${generateId()}`, roles: [] } as Partial<Context>);
+    const keys = await runAsActor({ workerId: generateId(), agentId: generateId() }, () => gql('query($a: ID!) { app(ref: $a) { keys { id } } }', run, { a: app.id }));
+    expect(keys.errors?.[0]).toMatchObject({ path: ['app', 'keys'], extensions: { code: 'FORBIDDEN' } });
+  });
+
+  // #5710 (blind N2): every run above carries the App's manager. A plain run holds only what its user holds
+  // (hrn:node:hadronmemory.com:specs:cor:dmo:050:05, hrn:node:hadronmemory.com:specs:cor:dmo:050:12).
+  it("a non-manager's plain run is refused on App.keys", async () => {
+    const run = as('member', { appId: app.id, clientId: `run:${generateId()}`, roles: [] } as Partial<Context>);
+    const keys = await gql('query($a: ID!) { app(ref: $a) { keys { id } } }', run, { a: app.id });
+    expect(keys.errors?.[0]).toMatchObject({ path: ['app', 'keys'], extensions: { code: 'FORBIDDEN' } });
+  });
+
+  it("a non-manager's plain run gets the identical miss on the arm", async () => {
+    const miss = JSON.stringify(await resolve(keyUrn(app.urn, generateId()), as('admin')));
+    expect(JSON.parse(miss)).toEqual({ data: { resolveUrn: null } });
+    const run = as('member', { appId: app.id, clientId: `run:${generateId()}`, roles: [] } as Partial<Context>);
+    expect(JSON.stringify(await resolve(keyUrn(app.urn, key.id), run))).toBe(miss);
+  });
+
   it('a revoked key names nothing: the arm resolves only the live keys the key list shows', async () => {
     const miss = JSON.stringify(await resolve(keyUrn(app.urn, generateId()), as('admin')));
     await db.appKey.update({ where: { id: key.id }, data: { revokedAt: new Date() } });

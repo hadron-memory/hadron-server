@@ -5563,6 +5563,14 @@ export const typeDefs = `#graphql
     for it, and a SHORT_LIVED Agent's workers ignore it. Set by whoever manages the Agent.
     """
     contextCap: Int
+    """
+    How many pending or started tasks the platform's matcher lets one worker of this Agent hold (free for work,
+    hrn:node:hadronmemory.com:specs:cor:agt:060:05). 1 (the default): a worker that holds any open task is given no
+    other. A higher value lets the matcher assign while the worker holds fewer open tasks than this. It bounds the
+    matcher only: an assigner may still assign a task directly to a worker that holds others. A whole number from 1
+    to 100. Set by whoever manages the Agent, like usesTasks.
+    """
+    openTaskLimit: Int!
     "#5027 (hrn:node:hadronmemory.com:specs:cor:acl:030:01): the home a chat takes when startChat names neither memoryRef nor scope. Null (the default) keeps the behaviour from before this field existed. Set by whoever manages the Agent (hrn:node:hadronmemory.com:specs:cor:dmo:050:13), like usesTasks."
     defaultChatHome: ChatHome
     type: AgentType!
@@ -10739,17 +10747,18 @@ export const typeDefs = `#graphql
     readable-memory set; organizations require membership (or platform administration);
     agents admit public visibility or owner/org access; Apps admit owner/org access;
     workers use the shared worker-read gate; App events (hrn:appevent) use the gate of
-    agentTeamEvents; App keys (#4528, kind appkey) resolve only for
-    whoever manages the App, as themselves, never through a worker session, the key list's
-    gate; event code register entries (kind eventcode, #3669) use the Agent gate, then the
-    entry's memory; the retired hrn:action spelling names nothing. Users resolve for themselves, a platform
+    agentTeamEvents; App keys (#4528, kind appkey) resolve only for whoever manages the
+    App, as themselves, never through a worker session, the key list's gate; event code
+    register entries (kind eventcode, #3669) use the Agent gate, then the entry's memory;
+    the retired hrn:action spelling names nothing. Users resolve for themselves, a platform
     administrator, or a caller who shares an organization with them. App runs require org
     access, and node revisions use their captured memory (falling back to the current
     node's memory); a retracted comment's revision history resolves only for memory
     managers. Under impersonation only the support session's shared organization admits
     organizations, Apps, non-public Agents, workers and App runs, and a user-owned App or
-    non-public Agent is not visible; a PUBLIC Agent still resolves. A retired worker still resolves. The kinds above are checked by kind,
-    not an exhaustive promise. Dedicated queries can have different refusal shapes.
+    non-public Agent is not visible; a PUBLIC Agent still resolves. A retired worker still
+    resolves. The kinds above are checked by kind, not an exhaustive promise. Dedicated
+    queries can have different refusal shapes.
 
     The type prefix is the dispatch key; an untyped root:slug is ambiguous across kinds
     and returns null. The optional #data fragment is supported only for nodes and App runs.
@@ -12903,14 +12912,18 @@ export const typeDefs = `#graphql
     validateMemory(memoryRef: ID!, limit: Int): MemoryValidationResult!
 
     """
-    #1449 / #3222 (hrn:node:hadronmemory.com:specs:cor:api:120:04): what refers to the spec at loc
-    in a spec corpus (any memory since #1591): node URNs in the corpus text (inside URLs too) plus
-    real edges from corpus nodes. Exact citation, not descendants. One page at a time, in a stable
-    order: text references by node id, then field, then position, followed by edges by id. total
-    counts the whole list and hasMore says whether rows remain past this page. Default page 20,
-    limit: 0 is count-only, a negative limit is 0, a limit over 200 is served as 200, a negative
-    offset is 0. Paging bounds the response, not the work: each page still scans the whole corpus.
-    memoryRef accepts the memory's ID or URN.
+    #1449 / #3222 (hrn:node:hadronmemory.com:specs:cor:api:120:04, hrn:node:hadronmemory.com:specs:cor:spc:020:04):
+    what refers to the spec at loc in a spec corpus (any memory since #1591): node URNs in the corpus
+    text (inside URLs too) plus real edges from corpus nodes. Exact citation, not descendants. One page
+    at a time, in a stable order: text references by node id, then field (name, description, abstract,
+    content), then position, followed by edges by id. total counts the whole list and hasMore says
+    whether rows remain past this page. Default page 20, limit: 0 is count-only, a negative limit is 0,
+    a limit over 200 is served as 200, a negative offset is 0. Paging bounds the response, not the
+    work: each page still scans the whole corpus. memoryRef accepts the memory's ID or URN. Read gate
+    (#5767, hrn:node:hadronmemory.com:specs:cor:api:140:03): an unreadable and a missing memory answer
+    alike (MEMORY_NOT_FOUND), and an encrypted memory the caller can read refuses with
+    SPEC_CORPUS_ENCRYPTED_UNSUPPORTED (extensions.memoryId); readability is judged first, so an
+    unreadable encrypted memory answers as missing.
     """
     specBacklinksPage(memoryRef: ID!, loc: String!, limit: Int, offset: Int): SpecReferencePage!
 
@@ -12929,11 +12942,16 @@ export const typeDefs = `#graphql
     specDocument(memoryRef: ID!, loc: String!): SpecDocument!
 
     """
-    #1449 / #3222 (hrn:node:hadronmemory.com:specs:cor:api:120:04): references in a spec corpus (any
-    memory since #1591) that do not reach a written spec: URNs citing a missing loc or a placeholder,
-    edges to a placeholder or to a deleted spec of the corpus, and pending edges (field pendingEdge)
-    whose target is not a written node yet. Minting refuses while any remain. One page at a time, in
-    a stable order. Same read gate and refusals as specBacklinksPage. total counts the whole list and
+    #1449 / #3222 (hrn:node:hadronmemory.com:specs:cor:api:120:04, hrn:node:hadronmemory.com:specs:cor:spc:020:04):
+    references in a spec corpus (any memory since #1591) that do not reach a written spec: URNs citing
+    a missing loc or a placeholder; edges to a placeholder or to a deleted spec of the corpus; edges
+    into another memory whose target is a placeholder or deleted there, and every edge into a memory
+    the caller cannot read (named only by the target id, whatever its state); and pending edges (field
+    pendingEdge) whose target is not a written node yet. Minting refuses while any remain. One page at
+    a time, in a stable order: text references by node id, then field (name, description, abstract,
+    content), then position; then edges in four groups, each by id: edges to a placeholder spec of
+    this memory, edges into another memory, edges to a deleted spec of this memory, and pending edges.
+    Same read gate and refusals as specBacklinksPage (#5767). total counts the whole list and
     hasMore says whether rows remain past this page. Default page 20, limit: 0 is count-only, a
     negative limit is 0, a limit over 200 is served as 200, a negative offset is 0. Paging bounds the
     response, not the work: each page still scans the whole corpus. memoryRef accepts the memory's ID
@@ -15435,7 +15453,7 @@ export const typeDefs = `#graphql
     orgRef accepts the org's ID or URN; an empty orgRef is BAD_USER_INPUT. An empty
     systemMemoryRef means none (a system memory is provisioned).
     """
-    createAgent(orgRef: ID, name: String!, "#5203: the slug to store, when the caller chose one. It is validated, not derived: a reserved word or a malformed slug is BAD_USER_INPUT and a taken one is refused as before. Omitted or null: the slug is derived from name, and a derived slug never refuses the create: it skips a reserved word and any taken slug, a deleted holder's included, and an address a URN alias still forwards (#5609), as base, base-2, base-3 (an empty or blank name is BAD_USER_INPUT; a name that yields no slug uses the base untitled)." slug: String, description: String, systemMemoryRef: ID, visibility: AgentVisibility, type: AgentType, surfaces: [String!], personaRole: String, usesTasks: Boolean, resetContextAfterTask: Boolean, "#4224: omitted or null is LONG_LIVED." lifecycle: AgentLifecycle, "#4225: the context cap in tokens, a whole number from 1; omitted or null is no cap." contextCap: Int, "#2171 (R211): the member roles the Agent offers. Omitted: owner and member. Empty or malformed: BAD_USER_INPUT." memberRoles: [String!]): Agent!
+    createAgent(orgRef: ID, name: String!, "#5203: the slug to store, when the caller chose one. It is validated, not derived: a reserved word or a malformed slug is BAD_USER_INPUT and a taken one is refused as before. Omitted or null: the slug is derived from name, and a derived slug never refuses the create: it skips a reserved word and any taken slug, a deleted holder's included, and an address a URN alias still forwards (#5609), as base, base-2, base-3 (an empty or blank name is BAD_USER_INPUT; a name that yields no slug uses the base untitled)." slug: String, description: String, systemMemoryRef: ID, visibility: AgentVisibility, type: AgentType, surfaces: [String!], personaRole: String, usesTasks: Boolean, resetContextAfterTask: Boolean, "#4224: omitted or null is LONG_LIVED." lifecycle: AgentLifecycle, "#4225: the context cap in tokens, a whole number from 1; omitted or null is no cap." contextCap: Int, "The open-task limit (Agent.openTaskLimit), a whole number from 1 to 100; omitted or null is 1." openTaskLimit: Int, "#2171 (R211): the member roles the Agent offers. Omitted: owner and member. Empty or malformed: BAD_USER_INPUT." memberRoles: [String!]): Agent!
     """
     Clone an Agent into an organization you administer: a new PERSONAL-draft Agent
     with its own copy of the source's system memory, its links and imports, and a recorded origin. Needs a
@@ -15468,7 +15486,7 @@ export const typeDefs = `#graphql
 
     Accepts the entity's ID or URN.
     """
-    updateAgent(ref: ID!, name: String, urn: String, description: String, systemMemoryRef: ID, visibility: AgentVisibility, listedOnMarketplace: Boolean, type: AgentType, surfaces: [String!], personaRole: String, usesTasks: Boolean, resetContextAfterTask: Boolean, "#4224: omitted or null leaves it unchanged." lifecycle: AgentLifecycle, "#4225: the context cap in tokens, a whole number from 1; omitted leaves it, null clears it (no cap)." contextCap: Int, registerDefaults: RegisterDefaultsInput, "#2171 (R211): replaces the member roles the Agent offers (and nothing else in its installation policy). Omitted or null: unchanged. Empty or malformed: BAD_USER_INPUT. Existing members keep their role." memberRoles: [String!], "#5027 (hrn:node:hadronmemory.com:specs:cor:acl:030:01): the Agent's default chat home. Omitted leaves it; null clears it (today's behaviour). The same gate as every other field here: whoever manages the Agent (hrn:node:hadronmemory.com:specs:cor:dmo:050:13)." defaultChatHome: ChatHome): Agent!
+    updateAgent(ref: ID!, name: String, urn: String, description: String, systemMemoryRef: ID, visibility: AgentVisibility, listedOnMarketplace: Boolean, type: AgentType, surfaces: [String!], personaRole: String, usesTasks: Boolean, resetContextAfterTask: Boolean, "#4224: omitted or null leaves it unchanged." lifecycle: AgentLifecycle, "#4225: the context cap in tokens, a whole number from 1; omitted leaves it, null clears it (no cap)." contextCap: Int, "The open-task limit (Agent.openTaskLimit), a whole number from 1 to 100; omitted or null leaves it unchanged. Lowering it takes no task from a worker: it only stops further matches." openTaskLimit: Int, registerDefaults: RegisterDefaultsInput, "#2171 (R211): replaces the member roles the Agent offers (and nothing else in its installation policy). Omitted or null: unchanged. Empty or malformed: BAD_USER_INPUT. Existing members keep their role." memberRoles: [String!], "#5027 (hrn:node:hadronmemory.com:specs:cor:acl:030:01): the Agent's default chat home. Omitted leaves it; null clears it (today's behaviour). The same gate as every other field here: whoever manages the Agent (hrn:node:hadronmemory.com:specs:cor:dmo:050:13)." defaultChatHome: ChatHome): Agent!
 
     """
     Soft-delete an Agent and its owned system memory. Requires management

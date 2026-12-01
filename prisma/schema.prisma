@@ -2483,6 +2483,13 @@ model Agent {
   /// LONG_LIVED Agent that its host reports idle is reset (`worker.reset-context`), at most once an hour. Null (the default)
   /// is no cap. Written by whoever manages the Agent, like `usesTasks`. `chk_agents_context_cap` keeps it at 1 or more.
   contextCap            Int?            @map("context_cap")
+  /// How many pending or started tasks the platform's matcher lets ONE worker of this Agent hold (free for work,
+  /// hrn:node:hadronmemory.com:specs:cor:agt:060:05; Holger's direction of 2026-12-01, not yet written there). Default 1:
+  /// a worker that holds any open task is given no other, as before this column existed. A higher value lets the matcher
+  /// assign while the worker holds fewer open tasks than this. It bounds the MATCHER only: an assigner may still assign
+  /// a task directly to a worker that holds others. Written by whoever manages the Agent, like `usesTasks`.
+  /// `chk_agents_open_task_limit` keeps it from 1 to 100.
+  openTaskLimit         Int             @default(1) @map("open_task_limit")
   /// #5027 (hrn:node:hadronmemory.com:specs:cor:acl:030:01) — the home a chat takes when `startChat` names neither
   /// `memoryRef` nor `scope`. Null (the default) keeps today's behaviour. Written by whoever manages the Agent
   /// (hrn:node:hadronmemory.com:specs:cor:dmo:050:13), like `usesTasks`.
@@ -4927,11 +4934,13 @@ model Worker {
   @@map("workers")
 }
 
-/// A link from an App to a memory it may read, made with `attachMemoryToApp` (hrn:node:hadronmemory.com:specs:cor:dmo:060:20, "An attached memory").
+/// An entry on an App's scope list for a memory, made with `attachMemoryToApp` (hrn:node:hadronmemory.com:specs:cor:dmo:060:20, "An attached memory").
 ///
-/// The memory is unchanged: no column of `memories` records a link. A link reaches the App's key and userless runs for
-/// READ only, and only while the attacher can read the memory in their own right, judged at use (`src/lib/appMemoryLinks.ts`);
-/// a row whose attacher lost read stays here, inert, until detached. One row per (App, memory, attacher).
+/// The memory is unchanged: no column of `memories` records an attachment. Attaching gives access to nobody (hrn:node:hadronmemory.com:specs:cor:dmo:060:22): an App
+/// acting for nobody reads outside its own memories only through a signed `memory.read` grant (hrn:node:hadronmemory.com:specs:cor:acl:140:02), never
+/// through a link. AppAttachedMemory.active is judged each time the attachments are listed (`src/lib/appMemoryLinks.ts`): a row is
+/// reported inactive while, for example, its attacher cannot read the memory, and active again once no such reason holds. Active
+/// gives no access either. The row stays until detached. One row per (App, memory, attacher).
 ///
 /// Relationships: joins App, Memory and the attacher (User); a row goes with a hard-deleted App, memory or attacher, and
 /// `mergeUsers` moves the attacher.
