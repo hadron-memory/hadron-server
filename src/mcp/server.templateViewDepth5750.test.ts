@@ -61,7 +61,7 @@ const viaPreview: Door = (loc, args, userId = ownerId) =>
 const viaMcp = (tool: 'hadron_run_action' | 'hadron_run_task', extra: Args = {}): Door => async (loc, args, userId = ownerId) => {
   const result = await createTestableMcpServer(authOf(userId)).callTool(tool, { urn: nodeUrn(loc), ...(args ? { args } : {}), ...extra });
   const text = result.content.filter((c: { type: string }) => c.type === 'text').map((c: { text: string }) => c.text).join('\n');
-  return result.isError ? { code: 'MCP_REFUSAL', message: text } : { text };
+  return (result as { isError?: boolean }).isError ? { code: 'MCP_REFUSAL', message: text } : { text };
 };
 
 const renderDoors: Array<[string, Door]> = [
