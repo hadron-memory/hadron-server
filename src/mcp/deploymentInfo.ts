@@ -476,7 +476,10 @@ import { serverInfoFieldPresence } from '../lib/signing/surface.js';
 // and answer as an unknown tool. The `DOOR_RETIRED` code is gone with them. The migration drops the four tables (empty since 0.58.0) and
 // their trigger functions, waiting at most 5 s for a lock and refusing with HDPRF (boot retries) when it is not granted. The signed
 // `memory.read` and `memory.write` grants (`createGrant`) are unchanged. (Renumbered from 0.66.0, which main took with #5461 (#5453 PR A), then from 0.69.0, which main passed at 0.71.0 (#5611); 0.72.0 is #5505; 0.73.0-0.75.0 are claimed by open PRs.)
-export const HADRON_SERVER_VERSION = '0.76.0';
+// 0.77.0 — ADDITIVE (#5650, cor:sec:040:05 Decided; cor:api:170:03): `ObjectList` gains `degraded` and `encryptedLeftOut`, and `hadron_find_objects` adds the same two keys
+// to its output, ONLY when a `where` on `data` was asked of an encrypted memory (it answers empty with `degraded: encrypted_data_left_out` naming the memory instead of a
+// silent empty); `match`, `sort` and every other answer are unchanged. No migration.
+export const HADRON_SERVER_VERSION = '0.77.0';
 
 /**
  * #1006 — the MCP surface's CAPABILITY tokens: what this build can actually do,

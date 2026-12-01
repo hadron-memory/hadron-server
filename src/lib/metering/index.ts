@@ -334,47 +334,85 @@ export async function recordLlmUsage(
         appRunId: params.appRunId ?? null,
         createdBy: params.createdBy ?? null,
     };
-    const insert = () => params.appRunId && cost != null
-      ? db.$transaction(async (tx) => {
-          const created = await tx.usageEvent.create({ data });
-          // A run minted before the column keeps NULL (unknown): `not: null` skips it.
-          await tx.appRun.updateMany({ where: { id: params.appRunId!, costMicroCents: { not: null } }, data: { costMicroCents: { increment: cost } } });
-          return created;
-        })
-      : db.usageEvent.create({ data });
-    let event: Awaited<ReturnType<typeof insert>>;
+    // #5675 (ruling (a), cor:dmo:170:06): the unit, its run's cost increment and its debit commit in ONE transaction, so a cost
+    // correction (costCorrections.ts) sees the unit and its debit or neither. On main the debit was a later transaction, and a
+    // correction in between stored a null charge for a charged unit; the next correction then skipped its adjustment.
+    //
+    // Lock order inside the transaction: the unit's insert takes FOR KEY SHARE on the rows it references (the billable owner,
+    // the run, the App, the user, the price row) through its foreign keys; then the run row (UPDATE of costMicroCents); then the
+    // debit's `lockLedgerOwnerForAppend`, FOR KEY SHARE on the owner row again (already held, so it waits on nothing new) and the
+    // owner judged live under it (#5352), then the ledger insert. The owner-before-run order is main's: the run-path insert
+    // already took the owner's key-share lock through its foreign key before the run update.
+    //
+    // Fail-open (FR-006, ruling condition 2): a refused debit (#5352, owner deleted) is caught INSIDE the transaction, before
+    // any ledger write, so the unit and the run cost commit without it. Any other debit failure rolls the transaction back,
+    // and the unit is then recorded once more WITHOUT a debit (and with its run cost), in a transaction of its own. Nothing
+    // debits that unit later, so the window cannot reopen.
+    const debitAmount = charged ? applyMarkupBp(cost!, markupBasisPoints!) : null;
+    // Where the write is (an object, so the closures' updates are not narrowed away): which half a failure belongs to.
+    const progress: { stage: 'usage' | 'debit' | 'commit' } = { stage: 'usage' };
+    const write = (withDebit: boolean) => {
+      const withRun = data.appRunId != null && cost != null;
+      if (!withRun && !withDebit) return db.usageEvent.create({ data });
+      return db.$transaction(async (tx) => {
+        progress.stage = 'usage';
+        const created = await tx.usageEvent.create({ data });
+        // A run minted before the column keeps NULL (unknown): `not: null` skips it.
+        if (withRun) await tx.appRun.updateMany({ where: { id: data.appRunId!, costMicroCents: { not: null } }, data: { costMicroCents: { increment: cost! } } });
+        if (withDebit) {
+          progress.stage = 'debit';
+          try {
+            await debitCredits(tx as unknown as PrismaClient, {
+              owner: params.billableAccount!,
+              amountMicroCents: debitAmount!,
+              sourceType: 'usage-event',
+              sourceId: created.id,
+              createdBy: params.createdBy ?? null,
+            });
+          } catch (err) {
+            // #5352 (hrn:node:hadronmemory.com:specs:cor:dmo:170:08): the owner was deleted, so the debit is refused and writes
+            // nothing (the refusal is judged in code, before the ledger insert, so the transaction is still good); the unit stays
+            // recorded as usage and is returned.
+            if (!(err instanceof LedgerOwnerDeletedError)) throw err;
+            console.warn('metering.debit_refused_owner_deleted', { usageEventId: created.id });
+          }
+        }
+        progress.stage = 'commit';
+        return created;
+      });
+    };
+    /** One write, with #5216's missing-run retry (only the unit's insert names `app_run_id`; the ledger has no such key). */
+    const writeKeepingUnit = async (withDebit: boolean) => {
+      try {
+        return await write(withDebit);
+      } catch (err) {
+        // #5216 (item 1): the run row was hard-deleted, so its foreign key refuses the insert. The unit is still real spend
+        // (cor:dmo:170:05/:06): record it once more without the run, which is the state the run's SET NULL key would give it.
+        // Only a violation on `app_run_id` retries; any other key still drops the unit as before (known gap, #5246).
+        const field = err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2003' ? String(err.meta?.field_name ?? err.meta?.constraint ?? '') : '';
+        if (!data.appRunId || !/app_run_id/.test(field)) throw err;
+        // #5444 (item 1): the run row is missing (usually hard-deleted; a caller-supplied id that never existed reads the same),
+        // an anomaly, so the retry is not silent. One line per unit, no value echoed. Deliberately not once-per-process: each
+        // line is one unit recorded without its run.
+        console.warn('metering.usage_run_missing');
+        data.appRunId = null;
+        return write(withDebit);
+      }
+    };
+    let event: UsageEvent;
     try {
-      event = await insert();
+      event = await writeKeepingUnit(charged);
     } catch (err) {
-      // #5216 (item 1): the run row was hard-deleted, so its foreign key refuses the insert. The unit is still real spend
-      // (cor:dmo:170:05/:06): record it once more without the run, which is the state the run's SET NULL key would give it.
-      // Only a violation on `app_run_id` retries; any other key still drops the unit as before (known gap, #5246).
-      const field = err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2003' ? String(err.meta?.field_name ?? err.meta?.constraint ?? '') : '';
-      if (!params.appRunId || !/app_run_id/.test(field)) throw err;
-      // #5444 (item 1): the run row is missing (usually hard-deleted; a caller-supplied id that never existed reads the same),
-      // an anomaly, so the retry is not silent. One line per unit, no value echoed. Deliberately not once-per-process: each
-      // line is one unit recorded without its run.
-      console.warn('metering.usage_run_missing');
-      data.appRunId = null;
-      event = await db.usageEvent.create({ data });
+      // Only a failure of the debit itself keeps the unit: anything earlier (or at commit, where whether it landed is unknown)
+      // is the loss path below, as before.
+      if (progress.stage !== 'debit') throw err;
+      progress.stage = 'usage';
+      // The combined transaction rolled back, the unit with it: record it again without the debit, so it is never lost.
+      await writeKeepingUnit(false);
+      usageKept = true;
+      throw err;
     }
     usageKept = true;
-    if (charged) {
-      try {
-        await debitCredits(db, {
-          owner: params.billableAccount!,
-          amountMicroCents: applyMarkupBp(cost!, markupBasisPoints!),
-          sourceType: 'usage-event',
-          sourceId: event.id,
-          createdBy: params.createdBy ?? null,
-        });
-      } catch (err) {
-        // #5352 (hrn:node:hadronmemory.com:specs:cor:dmo:170:08): the owner was deleted, so the debit is refused and writes
-        // nothing; the usage that caused it stays recorded as usage (the event above), and the event is returned.
-        if (!(err instanceof LedgerOwnerDeletedError)) throw err;
-        console.warn('metering.debit_refused_owner_deleted', { usageEventId: event.id });
-      }
-    }
     return event;
   } catch (err) {
     // Fail-open (FR-006): metering must never fail the run that spent the
