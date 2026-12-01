@@ -2507,10 +2507,12 @@ export const typeDefs = `#graphql
     markupBasisPoints: Int
     """
     When the row takes effect: an ISO 8601 date or date-time (a date alone is midnight UTC, no offset is UTC). It
-    must be at least 65 seconds from now (the 60-second price-row lead plus a 5-second margin for a clock difference
-    with the database), so every server applies the row from that instant and no row is ever dated in the past; an
-    earlier time is BAD_USER_INPUT. Defaults to now plus 65 seconds. Appends a new row: price rows are never changed
-    or deleted (hrn:node:hadronmemory.com:specs:cor:dmo:170:06).
+    must be at least 65 seconds after the server's clock when it checks the request (the 60-second price-row lead
+    plus a 5-second margin); an earlier time is BAD_USER_INPUT, and an omitted one defaults to that check time plus
+    65 seconds. The margin tolerates up to 5 seconds of combined delay before the write and clock difference with the
+    database; beyond that, a row can take effect less than 60 seconds after it is written. The database itself refuses
+    only a row dated in the past. Appends a new row: price rows are never changed or deleted
+    (hrn:node:hadronmemory.com:specs:cor:dmo:170:06).
     """
     effectiveAt: String
   }
@@ -5050,13 +5052,17 @@ export const typeDefs = `#graphql
     """
     023-app-shape US3: cross-user grants on this memory. Non-empty
     only when class = personal (FR-018). Includes grantee + role for
-    each row. Visible only to the principal (memory.userId) and to
-    ADMIN/OWNER of the memory's owning org.
+    each row. Visible only to the memory's strict owner (memory.userId),
+    acting as themselves: no org-admin read, no platform-admin read,
+    no read under impersonation. Every other caller gets an empty list;
+    an empty list does not mean the memory is unshared. A grantee reads
+    their own row through myShare.
+    Strict ownership: hrn:node:hadronmemory.com:specs:cor:acl:010:02.
     """
     shares: [MemoryShare!]!
     """
     The caller's OWN share of this memory (they are the grantee), or
-    null. Grantee-readable — unlike shares (principal / org-admin only),
+    null. Grantee-readable — unlike shares (strict owner only),
     this returns at most the single MemoryShare row keyed
     (memoryId, callerId), so it never leaks co-grantees. null for a
     non-grantee or an App-key caller. Lets the portal render
@@ -9763,7 +9769,7 @@ export const typeDefs = `#graphql
     "The cited loc; for an edge into another memory, the target's node URN; for a pendingEdge not yet resolved to a node, its target as recorded (a loc, file id or URN)."
     targetLoc: String!
     text: String
-    "Set only by specUnresolvedReferences and specUnresolvedReferencesPage."
+    "Set only by specUnresolvedReferencesPage."
     reason: SpecReferenceProblem
   }
 
@@ -10271,6 +10277,7 @@ export const typeDefs = `#graphql
     while any worker it would cover is on a lane with no fresh declaration.
     #3321: the manager's held worker reads the manager scope on an instruction (hrn:node:hadronmemory.com:specs:cor:dmo:050:12), recorded as one app.manager-act event per admitted call, ids only; it never reads its holder's personal scope, and never acknowledges.
     #3455: preview: true is the no-spend read (default false = the read above, unchanged). It reserves no wake and counts no budget use (hrn:node:hadronmemory.com:specs:cor:agt:080:15), withholds nothing and posts no budget notice, declares no stop lane, and returns an empty proof, which acknowledges nothing. It reads exactly what the spending read may read, with the same reach and refusals; an App key's preview is still a read the key is recorded for (hrn:node:hadronmemory.com:specs:cor:agt:080:22).
+    #5734: a host key with both scopes but no live registration is refused HOST_NOT_REGISTERED; register the host and retry. Missing scope or changed binding is APP_KEY_SCOPE_REQUIRED.
     """
     dueWakes(appRef: String!, workerRefs: [String!], first: Int, after: String, accepts: [WakeKind!], instruction: ActInstructionInput, preview: Boolean): DueWakePage!
     """
@@ -10283,6 +10290,7 @@ export const typeDefs = `#graphql
     #2017 (S1) — the ready-to-deliver batches of the workers registered on the calling host (hrn:node:hadronmemory.com:specs:cor:agt:080:22, :26).
     An own live session reads only its bound worker. #5000: a session past its idle window but inside its App's dormancy period is LAPSED, not ended, and its holder's own read resumes it (same session id); a refusal is SESSION_NOT_LIVE with extensions.reason OTHER_SESSION_LIVE, LIVENESS_UNKNOWN (too many open sessions on the worker to check them all, and none of those checked is live) or NOT_OWNER (not the caller's own session to resume, or the caller can no longer drive the App); an ended or dormant session is refused earlier, at the session binding, with the generic message. A host App key needs attention:deliver AND host:operate;
     the host is the key's, the request names none, and a worker not on that host is absent. The text is written by the server and typed unchanged. Reading moves nothing; acknowledge the batch ids.
+    #5734: a host key with both scopes but no live registration is refused HOST_NOT_REGISTERED; register the host and retry. Missing scope or changed binding is APP_KEY_SCOPE_REQUIRED.
     """
     deliveryBatches(appRef: String!, workerRefs: [String!], first: Int, after: String): DeliveryBatchPage!
 
@@ -12454,9 +12462,9 @@ export const typeDefs = `#graphql
       AND-composes with all filters; a partial window never advances the read mark."""
       replyToSeq: Int
       """
-      Only false suppresses automatic read-cursor advancement. Session
-      attribution and the eligible owned-session heartbeat remain; a delivered
-      message records no node read event (hrn:node:hadronmemory.com:specs:cor:dmo:080:02,
+      Only false suppresses automatic read-cursor advancement. The check stamp
+      and the eligible owned-session heartbeat remain; a delivered message
+      records no node read event (hrn:node:hadronmemory.com:specs:cor:dmo:080:02,
       #1443). Omitted, null and true preserve normal contiguous-page
       acknowledgement; callers opting out acknowledge explicitly after
       successful delivery.
@@ -12873,20 +12881,14 @@ export const typeDefs = `#graphql
     validateMemory(memoryRef: ID!, limit: Int): MemoryValidationResult!
 
     """
-    #1449 — what refers to the spec at loc in a spec corpus (any memory since
-    #1591): node URNs in the corpus text (inside URLs too) plus real edges from
-    corpus nodes. Exact citation, not descendants. memoryRef accepts the
-    memory's ID or URN.
-    """
-    specBacklinks(memoryRef: ID!, loc: String!): [SpecReference!]!
-
-    """
-    #3222 (#2213 S3, hrn:node:hadronmemory.com:specs:cor:api:120:04): specBacklinks as a page. Same
-    read gate and refusals as specBacklinks, and the same list in the same order, so the pages
-    concatenate to exactly what specBacklinks returns. total counts that whole list and hasMore says
-    whether rows remain past this page. Default page 20, limit: 0 is count-only, a negative limit is
-    0, a limit over 200 is served as 200, a negative offset is 0. Paging bounds the response, not the
-    work: each page still scans the whole corpus. memoryRef accepts the memory's ID or URN.
+    #1449 / #3222 (hrn:node:hadronmemory.com:specs:cor:api:120:04): what refers to the spec at loc
+    in a spec corpus (any memory since #1591): node URNs in the corpus text (inside URLs too) plus
+    real edges from corpus nodes. Exact citation, not descendants. One page at a time, in a stable
+    order: text references by node id, then field, then position, followed by edges by id. total
+    counts the whole list and hasMore says whether rows remain past this page. Default page 20,
+    limit: 0 is count-only, a negative limit is 0, a limit over 200 is served as 200, a negative
+    offset is 0. Paging bounds the response, not the work: each page still scans the whole corpus.
+    memoryRef accepts the memory's ID or URN.
     """
     specBacklinksPage(memoryRef: ID!, loc: String!, limit: Int, offset: Int): SpecReferencePage!
 
@@ -12895,7 +12897,7 @@ export const typeDefs = `#graphql
     the server for the CLI and the portal. loc names the Feature (any live spec is accepted, and the document starts with
     it); the document covers it and its live descendants on colon boundaries. markdown is the whole document in the form
     of hrn:node:hadronmemory.com:specs:cor:spc:030:02; entries are the same specs with their records, in document order. Same read gate and refusals as
-    specBacklinks: an unreadable and a missing memory answer alike, and an encrypted readable one refuses with
+    specBacklinksPage: an unreadable and a missing memory answer alike, and an encrypted readable one refuses with
     SPEC_CORPUS_ENCRYPTED_UNSUPPORTED. A readable memory with no live spec at loc answers NODE_NOT_FOUND (a deleted spec
     and a never-written loc alike). Over 300 specs it refuses with SPEC_DOCUMENT_TOO_LARGE and extensions.cap, and never
     returns part of the document. Reads only: nothing is stored, approved or minted. The render time is the only part of
@@ -12905,21 +12907,15 @@ export const typeDefs = `#graphql
     specDocument(memoryRef: ID!, loc: String!): SpecDocument!
 
     """
-    #1449 — references in a spec corpus (any memory since #1591) that do not reach a written
-    spec: URNs citing a missing loc or a placeholder, edges to a
-    placeholder or to a deleted spec of the corpus, and pending edges (field pendingEdge) whose target is not
-    a written node yet. Minting refuses while any remain.
-    """
-    specUnresolvedReferences(memoryRef: ID!): [SpecReference!]!
-
-    """
-    #3222 (#2213 S3, hrn:node:hadronmemory.com:specs:cor:api:120:04): specUnresolvedReferences as a
-    page. Same read gate and refusals as specUnresolvedReferences, and the same list in the same
-    order, so the pages concatenate to exactly what specUnresolvedReferences returns. total counts
-    that whole list and hasMore says whether rows remain past this page. Default page 20, limit: 0 is
-    count-only, a negative limit is 0, a limit over 200 is served as 200, a negative offset is 0.
-    Paging bounds the response, not the work: each page still scans the whole corpus. memoryRef
-    accepts the memory's ID or URN.
+    #1449 / #3222 (hrn:node:hadronmemory.com:specs:cor:api:120:04): references in a spec corpus (any
+    memory since #1591) that do not reach a written spec: URNs citing a missing loc or a placeholder,
+    edges to a placeholder or to a deleted spec of the corpus, and pending edges (field pendingEdge)
+    whose target is not a written node yet. Minting refuses while any remain. One page at a time, in
+    a stable order. Same read gate and refusals as specBacklinksPage. total counts the whole list and
+    hasMore says whether rows remain past this page. Default page 20, limit: 0 is count-only, a
+    negative limit is 0, a limit over 200 is served as 200, a negative offset is 0. Paging bounds the
+    response, not the work: each page still scans the whole corpus. memoryRef accepts the memory's ID
+    or URN.
     """
     specUnresolvedReferencesPage(memoryRef: ID!, limit: Int, offset: Int): SpecReferencePage!
 
@@ -13384,12 +13380,13 @@ export const typeDefs = `#graphql
     #3321: the App-manager arm also admits the manager's held worker on an instruction (hrn:node:hadronmemory.com:specs:cor:dmo:050:12), recorded as one app.manager-act event, ids only.
     """
     setWorkerWakeSettings(workerRef: String!, input: WorkerWakeSettingsInput!, instruction: ActInstructionInput): WorkerWakeSettings!
-    "#1748 — record that wakes were delivered (hrn:node:hadronmemory.com:specs:cor:agt:080:16). Never moves a read position."
+    "#1748 — record that wakes were delivered (hrn:node:hadronmemory.com:specs:cor:agt:080:16). Never moves a read position. #5734: a host key acknowledging its own valid proofs without a live registration is refused HOST_NOT_REGISTERED; register the host and retry."
     acknowledgeWakes(proofs: [String!]!): AcknowledgeWakesResult!
     """
     #2017 (S1) — record that delivery batches were typed (hrn:node:hadronmemory.com:specs:cor:agt:080:16, :17). Only the receiving host key or the worker's own receiving live session, within 15 minutes.
     The delivered mark rises to the end of each rendered range; with through (one batch only), only the listed channels move, each to a
     rendered seq of its own. Writes no read position, tick or budget. A repeat changes nothing.
+    #5734: an empty acknowledgement by a host key without a live registration is refused HOST_NOT_REGISTERED; register the host and retry. A batch id whose authority no longer matches is refused WAKE_PROOF_REQUESTER_MISMATCH.
     """
     acknowledgeDeliveryBatches(batchIds: [String!]!, through: [BatchThrough!]): AcknowledgeWakesResult!
 
@@ -14640,7 +14637,7 @@ export const typeDefs = `#graphql
     mintActionTickets(input: MintActionTicketsInput!): Int!
     "Set the stored (enforced) quota limit for a scope x action (#510) - the operator dial that previously required psql. Org-ADMIN."
     setQuotaLimit(input: SetQuotaLimitInput!): QuotaCounter!
-    "Append an effective-dated provider rate row (spec 046). PLATFORM ADMIN - org admins must never set the prices they are billed at. The row takes effect at least 65 seconds after it is written (the 60-second lead plus a 5-second margin) and is never changed or deleted (hrn:node:hadronmemory.com:specs:cor:dmo:170:06)."
+    "Append an effective-dated provider rate row (spec 046). PLATFORM ADMIN - org admins must never set the prices they are billed at. Its effectiveAt must be at least 65 seconds after the server's clock when it checks the request (the 60-second lead plus a 5-second margin that tolerates up to 5 seconds of delay before the write and clock difference with the database), and the row is never changed or deleted (hrn:node:hadronmemory.com:specs:cor:dmo:170:06)."
     setAiModelPrice(input: SetAiModelPriceInput!): AiModelPrice!
     """
     Correct, in bounded batches, the units priced from a wrong price row (hrn:node:hadronmemory.com:specs:cor:dmo:170:06). Platform admin only: this is a pricing act, not a payment, so the billing role is not admitted. Each unit gets a correction record (its own costMicroCents is never changed) and, where it was charged, one ledger adjustment of the difference on the account that paid, naming the correction; a charged unit whose account was deleted gets the correction and no adjustment. Units with no recorded price row cannot be corrected. The reason is kept for good and must hold no personal data. Call again until remaining is 0.

@@ -178,7 +178,7 @@ import {
   mcpPrincipalKey,
   releaseOnceOnResponseEnd,
 } from './transportBounds.js';
-import { ownerLimitResult, unstorableTextRefusal, refusalResult, toolErrorResult, withToolErrorBoundary } from './toolError.js';
+import { ownerLimitResult, unstorableTextRefusal, reservedJsonKeyRefusal, refusalResult, toolErrorResult, withToolErrorBoundary } from './toolError.js';
 import { edgeTextFields, findUnstorableText, unstorableTextMessage, unstorableTextText } from '../lib/unstorableTextInput.js';
 import { refNamesNothing } from '../lib/entityRef/refNamesNothing.js';
 import { textResult } from './textResult.js';
@@ -6864,6 +6864,9 @@ export function createMcpServerInstance(
       // #4096: as hadron_create_parent_node — typed refusal, field named, before any write and after authorization.
       const unstorableCreate = unstorableTextRefusal({ name, description, abstract, content, tags, role: rawRole, nodeType, objectType, llmModel, aiAgent, properties, data: nodeData, ...edgeTextFields(edges) });
       if (unstorableCreate) return unstorableCreate;
+      // #5733: a `__proto__` JSON key cannot be stored; the node core's refusal, after authorization and before any write.
+      const reservedCreate = reservedJsonKeyRefusal({ properties, data: nodeData, ...edgeTextFields(edges) });
+      if (reservedCreate) return reservedCreate;
       // #4039 (B4): an invalid entry condition on a conversation node never lands, before any write (parity with writeNodeCore).
       const entryRefusal = entryConditionRefusal(loc, nodeData);
       if (entryRefusal) return entryRefusal;
@@ -7499,6 +7502,9 @@ export function createMcpServerInstance(
       // #4096: typed refusal for caller text carrying a NUL, after authorization and before any write.
       const unstorableUpdate = unstorableTextRefusal({ name, description, abstract, content, appendContent, prependContent, separator, tags, role: rawRole, nodeType, objectType, llmModel, aiAgent, reason, properties, data: nodeData, removeEdgeRefs: removeEdges, ...edgeTextFields(edges ?? addEdges) });
       if (unstorableUpdate) return unstorableUpdate;
+      // #5733: as hadron_create_node.
+      const reservedUpdate = reservedJsonKeyRefusal({ properties, data: nodeData, ...edgeTextFields(edges ?? addEdges) });
+      if (reservedUpdate) return reservedUpdate;
       // #4039 (B4): the same save-time check as hadron_create_node, before any write.
       const entryRefusal = entryConditionRefusal(loc, nodeData);
       if (entryRefusal) return entryRefusal;

@@ -92,7 +92,8 @@ export function parsePurgeArgs(argv: readonly string[]): PurgeArgs {
     else if (command === 'purge' && flag === '--limit') out.limit = positive(flag, rest[++i]);
     else if (command === 'purge' && flag === '--after') {
       const raw = rest[++i];
-      if (!raw || !/^[0-9A-Za-z_-]+$/.test(raw)) throw new PurgeUsageError(`--after needs a node id (got ${JSON.stringify(raw)}).`);
+      // #5740: a leading dash is the next option, never a cursor these tools print, so `--after --apply` is refused, not read as id '--apply'.
+      if (!raw || !/^[0-9A-Za-z_][0-9A-Za-z_-]*$/.test(raw)) throw new PurgeUsageError(`--after needs a node id (got ${JSON.stringify(raw)}).`);
       out.after = raw;
     } else throw new PurgeUsageError(`Unknown argument ${JSON.stringify(flag)} for ${command}.`);
   }

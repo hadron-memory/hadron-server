@@ -7,6 +7,7 @@ import { generateId } from './id.js';
 import { computeContentHash } from './contentHash.js';
 import { computeApprovalHash } from './approvalHash.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
+import { allUnresolved } from '../test/specReferenceLists.js';
 import { specCorpusMintMutations } from '../api/graphql/schema/resolvers.specCorpus.js';
 import { pendingEdgeStableTargetKey } from './pendingEdgePromotion.js';
 import { resolveNodeRef } from './entityRef/nodeRef.js';
@@ -357,7 +358,7 @@ describe('mintSpecCorpus: pending edges are references too (@codex P2s on #1462)
     await pendingFrom('pas:010:01', pendingEdgeStableTargetKey(reserved.id));
     await pendingFrom('pas:010:01', pendingEdgeStableTargetKey(written.id), 'refines');
     await pendingFrom('pas:010:01', pendingEdgeStableTargetKey(gone.id), 'replaces');
-    const unresolved = await resolvers.Query.specUnresolvedReferences(null, { memoryRef: draft.id }, as());
+    const unresolved = await allUnresolved(null, { memoryRef: draft.id }, as());
     expect(unresolved.map((r) => [r.field, r.text, r.targetLoc, r.reason])).toEqual(expect.arrayContaining([
       ['pendingEdge', 'depends-on', 'pas:020', 'PLACEHOLDER'],
       ['pendingEdge', 'replaces', 'pas:030', 'MISSING'],
@@ -764,10 +765,10 @@ describe('mintSpecCorpus: a text citation into another memory is a CITES_UNMINTE
   });
 
   it('leaves UNRESOLVED_REFERENCE output unchanged by foreign text citations', async () => {
-    const before = await resolvers.Query.specUnresolvedReferences(null, { memoryRef: draft.id }, as());
+    const before = await allUnresolved(null, { memoryRef: draft.id }, as());
     const t = await foreign('other-specs', 'cor:010');
     await cite(`See ${t.urn}.`);
-    const after = await resolvers.Query.specUnresolvedReferences(null, { memoryRef: draft.id }, as());
+    const after = await allUnresolved(null, { memoryRef: draft.id }, as());
     expect(after).toEqual(before);
   });
 });
