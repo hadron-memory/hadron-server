@@ -184,6 +184,8 @@ describe('acceptance 3: which reports open an episode', () => {
   it('a worker with no open session opens none', async () => {
     await db.session.update({ where: { id: kitSession.id }, data: { endedAt: at(-5) } });
     await send(0, [refused(0)]);
+    // No episode row at all, not one the next pass ends.
+    expect(await db.relaunchStuckEpisode.count()).toBe(0);
     await tick(61);
     expect(await alarms()).toEqual([]);
   });
@@ -191,11 +193,13 @@ describe('acceptance 3: which reports open an episode', () => {
   it('a worker PENDING as PAUSED, or as TEAM_PAUSED, opens none', async () => {
     await db.workerWakeSettings.create({ data: { workerId: kit.id, pausedUntil: at(500) } });
     await send(0, [refused(0)]);
+    expect(await db.relaunchStuckEpisode.count()).toBe(0);
     await tick(61);
     expect(await alarms()).toEqual([]);
     await db.workerWakeSettings.update({ where: { workerId: kit.id }, data: { pausedUntil: null } });
     await db.app.update({ where: { id: app.id }, data: { teamPausedAt: at(70) } });
     await send(70, [failed(70)]);
+    expect(await db.relaunchStuckEpisode.count()).toBe(0);
     await tick(140);
     expect(await alarms()).toEqual([]);
   });
