@@ -456,7 +456,10 @@ describe('#5469 the trigger column list and the closed words', () => {
     const src = readFileSync(new URL('./nodeFrontmatter.ts', import.meta.url), 'utf8');
     const iface = /export interface FrontmatterNodeFields \{([\s\S]*?)\n\}/.exec(src)![1]!;
     const camel = [...iface.matchAll(/^\s{2}(\w+)\??:/gm)].map(m => m[1]!).filter(f => f !== 'id');
-    const snake = camel.map(f => f.replace(/[A-Z]/g, c => '_' + c.toLowerCase())).map(f => f === 'is_runnable' ? 'is_runnable' : f);
+    // #5478: a floor, so a reformat of the interface (a regex that matches nothing) cannot pass this test vacuously.
+    // 18 fields besides `id` at 4c103e8531; raise it when a field is added.
+    expect(camel.length).toBeGreaterThanOrEqual(18);
+    const snake = camel.map(f => f.replace(/[A-Z]/g, c => '_' + c.toLowerCase()));
     expect(snake.filter(c => !EXPECTED.includes(c)), 'a FrontmatterNodeFields field the trigger does not watch').toEqual([]);
   });
 
