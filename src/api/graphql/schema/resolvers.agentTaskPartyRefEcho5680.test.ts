@@ -30,6 +30,7 @@ let agentId: string;
 
 const UNKNOWN_WORKER = 'Zorblax-Ghost-5680';
 const UNKNOWN_USER = 'nobody-5680-handle';
+const RETIRED_WORKER = 'Retired-Rhea-5680';
 
 beforeEach(async () => {
   await cleanDb(db);
@@ -49,6 +50,7 @@ beforeEach(async () => {
   await db.appMember.create({ data: { appId: app.id, userId: member.id, role: 'member' } });
   await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, id: generateId(), appId: app.id, agentId, name: 'Anne', slug: 'anne' } });
   await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, id: generateId(), appId: otherApp.id, agentId, name: 'Zed', slug: 'zed' } });
+  await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, id: generateId(), appId: app.id, agentId, name: RETIRED_WORKER, slug: 'retired-rhea', retiredAt: new Date() } });
 });
 
 const create = (input: Record<string, unknown>) =>
@@ -68,10 +70,27 @@ describe('#5680 the party refusals never quote the ref', () => {
     ['create owner, unknown user', 'TASK_OWNER_INVALID', () => ({ owner: { user: `@${UNKNOWN_USER}` } }), () => [UNKNOWN_USER]],
     ['create owner, other-App worker', 'TASK_OWNER_INVALID', () => ({ owner: { worker: 'Zed' } }), () => ['Zed']],
     ['create owner, non-participant', 'TASK_OWNER_INVALID', () => ({ owner: { user: outsider.id } }), () => [outsider.id]],
+    ['create owner, retired worker', 'TASK_OWNER_INVALID', () => ({ owner: { worker: RETIRED_WORKER } }), () => [RETIRED_WORKER]],
     ['create assignee, unknown worker', 'TASK_ASSIGNEE_INVALID', () => ({ assignee: { worker: UNKNOWN_WORKER } }), () => [UNKNOWN_WORKER]],
     ['create assignee, non-participant by handle', 'TASK_ASSIGNEE_INVALID', () => ({ assignee: { user: outsider.handle } }), () => [outsider.handle as string]],
+    ['create assignee, retired worker', 'TASK_ASSIGNEE_INVALID', () => ({ assignee: { worker: RETIRED_WORKER } }), () => [RETIRED_WORKER]],
   ])('%s', async (_n, code, input, refs) => {
     expectNoEcho(await refusal(create(input())), code, refs());
+  });
+
+  it.each([
+    ['TASK_OWNER_INVALID', (w: string) => ({ owner: { worker: w } }), (u: string) => ({ owner: { user: u } })],
+    ['TASK_ASSIGNEE_INVALID', (w: string) => ({ assignee: { worker: w } }), (u: string) => ({ assignee: { user: u } })],
+  ])('%s is one fixed refusal whatever the ref names (unknown, elsewhere, retired, non-participant)', async (code, byWorker, byUser) => {
+    const errs = await Promise.all([
+      refusal(create(byWorker(UNKNOWN_WORKER))), refusal(create(byWorker('Zed'))), refusal(create(byWorker(RETIRED_WORKER))),
+      refusal(create(byUser(UNKNOWN_USER))), refusal(create(byUser(outsider.id))),
+    ]);
+    for (const e of errs) {
+      expect(e.extensions?.code).toBe(code);
+      expect(e.message).toBe(errs[0].message);
+      expect(e.extensions).toEqual(errs[0].extensions);
+    }
   });
 
   it('assign and reassign', async () => {
@@ -80,9 +99,14 @@ describe('#5680 the party refusals never quote the ref', () => {
       await refusal(M.assignAgentTask({}, { taskRef: t.id, assignee: { worker: UNKNOWN_WORKER } }, ctx(member.id))),
       'TASK_ASSIGNEE_INVALID', [UNKNOWN_WORKER],
     );
-    const s = await create({ assignee: { worker: 'Anne' } });
-    await db.agentTask.update({ where: { id: s.id }, data: { status: 'started' } as any }).catch(() => undefined);
+    // A started task, reached through the supported transition (its assignee, a participating person, starts it).
+    const s = await create({ assignee: { user: member.id } });
+    await M.startAgentTask({}, { taskRef: s.id }, ctx(member.id));
+    expect((await db.agentTask.findUniqueOrThrow({ where: { id: s.id } })).status).toBe('started');
     const e = await refusal(M.reassignAgentTask({}, { taskRef: s.id, assignee: { user: UNKNOWN_USER } }, ctx(member.id)));
     expectNoEcho(e, 'TASK_ASSIGNEE_INVALID', [UNKNOWN_USER]);
+    // The refusal wrote nothing: the task is still started under its assignee.
+    const after = await db.agentTask.findUniqueOrThrow({ where: { id: s.id } });
+    expect(after.status).toBe('started');
   });
 });
