@@ -1,9 +1,11 @@
 /** #5754: state capacity and crash controls. Tests use disposable state, never a real channel. */
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { performance } from 'node:perf_hooks';
+import { execPath } from 'node:process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { retainNeedsPerson } from './ticker-wake.js';
+import { retainNeedsPerson, runEscalationCommand } from './ticker-wake.js';
 
 let dir: string;
 beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'durable-5754-')); });
@@ -30,4 +32,18 @@ describe('#5754 durable retention', () => {
     expect(Object.values(disk).filter((row) => row.postState === 'pending')).toHaveLength(1000);
     expect(Object.values(disk).find((row) => row.workerId === 'new-worker')).toMatchObject({ postState: 'capacity-skipped' });
   });
+});
+
+describe('#5754 escalation child deadline', () => {
+  it('kills the process group and reaps it before returning on timeout', async () => {
+    const marker = join(dir, 'late-child-ran');
+    const descendant = `setTimeout(() => require('fs').writeFileSync(${JSON.stringify(marker)}, 'late'), 500)`;
+    const parent = `require('child_process').spawn(process.execPath, ['-e', ${JSON.stringify(descendant)}], {stdio:'inherit'}); setInterval(() => {}, 1000)`;
+    const start = performance.now();
+    const result = await runEscalationCommand([execPath, '-e', parent], dir, start + 180, () => performance.now());
+    expect(result.code).toBe(1);
+    expect(performance.now() - start).toBeLessThan(1500);
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    expect(existsSync(marker)).toBe(false);
+  }, 4000);
 });
