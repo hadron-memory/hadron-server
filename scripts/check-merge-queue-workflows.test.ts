@@ -114,7 +114,7 @@ describe('merge queue workflow contract (#4819)', () => {
   // `needs:` dependency is skipped is skipped too, so a required job with needs must be a guarded aggregator
   // (`if: always()` plus a check of every needed result).
   // ONE exception (#5765): the Unit Tests aggregator is skipped on a DRAFT pull request, with the jobs it reads. Only
-  // this exact string, only for that file; check-unit-tests-triggers5765.test.ts evaluates it true on merge_group.
+  // this exact string, only for that file. It is true on merge_group by its first term (the event name is not pull_request).
   const ADMITTED_IF: Record<string, string> = {
     'test.yml': "always() && (github.event_name != 'pull_request' || github.event.pull_request.draft != true)",
   };

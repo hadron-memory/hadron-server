@@ -3,8 +3,11 @@
  * ready, and no longer runs on a push to `main` (the merge queue already runs it on the same commit). Reads the real
  * `.github/workflows/test.yml`; no Actions run and no database.
  *
- * The jobs' `if:` expressions are EVALUATED against the three event shapes rather than only compared as text, so a
- * guard that also skipped a queue entry (`merge_group` has no `github.event.pull_request`) fails here.
+ * The jobs' `if:` expressions are pinned as EXACT STRINGS, not evaluated: GitHub's `==` and `!=` convert `null` and
+ * booleans to numbers (`null == false` is true there and false in JavaScript), so a JavaScript evaluator can pass a guard
+ * that skips a queue entry. Why these two strings hold: on `merge_group` the first term, `github.event_name !=
+ * 'pull_request'`, is already true; on a `pull_request` the job runs unless `draft` is true. A change to a guard has to
+ * change this file, and with it that argument.
  */
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
@@ -15,24 +18,13 @@ type Job = { if?: unknown };
 type Workflow = { on: Record<string, { types?: string[] } | null>; jobs: Record<string, Job> };
 const wf = parse(readFileSync(join(process.cwd(), '.github', 'workflows', 'test.yml'), 'utf8')) as Workflow;
 
-type Event = { name: 'pull_request' | 'merge_group'; draft?: boolean };
-/**
- * Whether GitHub would run a job with this `if:`. Understands only the terms these guards use and throws on any other,
- * so a new term cannot be silently mis-evaluated. A missing `if:` runs. `merge_group` carries no pull_request, so
- * `draft` is null there, and GitHub's `null != true` is true (as it is in JavaScript).
- */
-const runs = (condition: unknown, event: Event): boolean => {
-  if (condition === undefined) return true;
-  const js = String(condition)
-    .replaceAll('always()', 'true')
-    .replaceAll('github.event_name', JSON.stringify(event.name))
-    .replaceAll('github.event.pull_request.draft', JSON.stringify(event.draft ?? null));
-  const rest = js.replace(/'[a-z_]+'|"[a-z_]+"|\b(true|false|null)\b|==|!=|&&|\|\||[()\s]/g, '');
-  if (rest !== '') throw new Error(`unknown term in a job if: ${String(condition)}`);
-  return Boolean(new Function(`return (${js});`)());
+const NOT_A_DRAFT_PR = "github.event_name != 'pull_request' || github.event.pull_request.draft != true";
+/** The aggregator keeps `always()`, so a failed or cancelled shard makes it report red instead of being skipped. */
+const GUARDS: Record<string, string> = {
+  'node-regressions': NOT_A_DRAFT_PR,
+  'test-shard': NOT_A_DRAFT_PR,
+  test: `always() && (${NOT_A_DRAFT_PR})`,
 };
-
-const JOBS = ['node-regressions', 'test-shard', 'test'];
 
 describe('Unit Tests triggers (#5765)', () => {
   it('runs on pull_request and merge_group only: no run on a push to main', () => {
@@ -48,18 +40,10 @@ describe('Unit Tests triggers (#5765)', () => {
   });
 
   it('has exactly the three jobs these pins cover', () => {
-    expect(Object.keys(wf.jobs).sort()).toEqual([...JOBS].sort());
+    expect(Object.keys(wf.jobs).sort()).toEqual(Object.keys(GUARDS).sort());
   });
 
-  it.each(JOBS)('%s is skipped on a draft pull request', (job) => {
-    expect(runs(wf.jobs[job].if, { name: 'pull_request', draft: true })).toBe(false);
-  });
-
-  it.each(JOBS)('%s runs on a ready pull request', (job) => {
-    expect(runs(wf.jobs[job].if, { name: 'pull_request', draft: false })).toBe(true);
-  });
-
-  it.each(JOBS)('%s runs on every merge queue entry', (job) => {
-    expect(runs(wf.jobs[job].if, { name: 'merge_group' })).toBe(true);
+  it.each(Object.entries(GUARDS))('%s carries exactly its draft guard', (job, guard) => {
+    expect(wf.jobs[job].if).toBe(guard);
   });
 });

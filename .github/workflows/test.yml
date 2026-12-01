@@ -34,7 +34,8 @@ jobs:
   # These regressions use node:test and are deliberately excluded from Vitest.
   # Their fixtures stub stack commands (and, for scripts/objectstore, `curl`); no Docker, database or install is needed.
   node-regressions:
-    # #5765: skipped on a draft pull request only; a merge queue entry always runs. The same guard is on all three jobs.
+    # #5765: skipped on a draft pull request only; a merge queue entry always runs. test-shard has the same guard, and
+    # the `test` job below combines it with always().
     if: github.event_name != 'pull_request' || github.event.pull_request.draft != true
     runs-on: ubuntu-latest
     timeout-minutes: 5
