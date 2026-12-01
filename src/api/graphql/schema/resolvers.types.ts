@@ -144,6 +144,30 @@ import { secretFields } from './resolvers.secret.js';
 // Request-local only: a session list computes the event memory set once.
 type SessionEventMemorySet = { ids: string[]; delegatedMemoryId: string | null };
 const sessionEventMemoryReads = new WeakMap<Context, Promise<SessionEventMemorySet>>();
+/**
+ * #5797: the ONE rule behind `Memory.shares` and `Memory.canSeeShares` (cor:dmo:060:08, Proposed; cor:acl:010:02): the caller is the STRICT
+ * owner (`memory.userId`, acting as themselves) of a PERSONAL memory. No platform-admin or org-admin branch, no impersonation; a grantee reads
+ * their own row through `myShare`. Partial-select-safe: a parent loaded without `class` or `userId` has them fetched, never defaulted; a
+ * non-personal or missing memory answers false.
+ */
+async function callerMayReadShares(
+  ctx: Context,
+  g: { id: string; class?: string; userId?: string | null },
+): Promise<boolean> {
+  // Fast path: a loaded, non-personal class needs no scoping fields.
+  if (g.class !== undefined && g.class !== 'personal') return false;
+  let cls = g.class;
+  let uId = g.userId;
+  if (cls === undefined || uId === undefined) {
+    const m = await ctx.db.memory.findUnique({ where: { id: g.id }, select: { class: true, userId: true } });
+    if (!m) return false;
+    cls = m.class;
+    uId = m.userId;
+  }
+  if (cls !== 'personal') return false;
+  return isStrictOwner(ctx, uId);
+}
+
 function sessionEventMemoryIds(ctx: Context, parentSessionId: string): Promise<string[]> {
   let read = sessionEventMemoryReads.get(ctx);
   if (!read) {
@@ -1962,33 +1986,19 @@ export const typeResolvers = {
       _: unknown,
       ctx: Context,
     ) => {
-      // Fast path: a loaded, non-personal class has no shares and needs no
-      // scoping fields — skip the fallback fetch entirely.
-      if (g.class !== undefined && g.class !== 'personal') return [];
-      // Partial-select-safe: some query paths select Memory with only a subset
-      // of fields. Fetch the missing scoping fields rather than silently
-      // returning `[]` for a real personal memory (mirrors `members` above).
-      let cls = g.class;
-      let uId = g.userId;
-      if (cls === undefined || uId === undefined) {
-        const m = await ctx.db.memory.findUnique({
-          where: { id: g.id },
-          select: { class: true, userId: true },
-        });
-        if (!m) return [];
-        cls = m.class;
-        uId = m.userId;
-      }
-      if (cls !== 'personal') return [];
-      // #1647 (cor:acl:010:02, strict owner wins): the full share list names every co-grantee, so only the memory's
-      // strict owner reads it. No platform-admin or org-admin branch, no impersonation; a grantee reads their OWN row
-      // through `myShare` and never learns of the others.
-      if (!isStrictOwner(ctx, uId)) return [];
+      // #5797: ONE predicate, shared with `canSeeShares`, so the two cannot drift. Everyone else gets the empty list.
+      if (!(await callerMayReadShares(ctx, g))) return [];
       return ctx.db.memoryShare.findMany({
         where: { memoryId: g.id },
         orderBy: { createdAt: 'asc' },
       });
     },
+    // #5797 (cor:dmo:060:08, Proposed): whether the caller may read this memory's share list, derived by the predicate `shares` calls.
+    canSeeShares: async (
+      g: { id: string; class?: string; userId?: string | null },
+      _: unknown,
+      ctx: Context,
+    ) => callerMayReadShares(ctx, g),
     // #778: the CALLER'S OWN share of this memory (they are the grantee),
     // or null. Grantee-readable, and safe where `shares` is not: it reads at
     // most the single row keyed on the composite PK (memoryId, ctx.userId), so

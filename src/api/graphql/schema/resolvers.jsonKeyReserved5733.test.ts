@@ -128,11 +128,17 @@ describe('createMemory refuses a __proto__ data key (#5733)', () => {
 });
 
 describe('createMemoryInApp refuses a __proto__ data key (#5733, LOCAL F1)', () => {
+  // One App and Agent per test, made on first use, so a test may call twice.
+  let made: { appId: string; agentId: string } | null = null;
+  beforeEach(() => { made = null; });
   const inApp = async (data: unknown, userId: string) => {
-    const agent = await db.agent.create({ data: { id: generateId(), name: 'coach', urn: `${org.urn}:coach`, organizationId: org.id } });
-    const { app } = await createDbAppWithKey(db, 'tutor5733', org.id);
-    await createDbAppAgent(db, app.id, agent.id);
-    return M.createMemoryInApp({}, { appRef: app.id, agentRef: agent.id, memoryClass: 'knowledge', name: 'In app', data }, ctx(userId));
+    if (!made) {
+      const agent = await db.agent.create({ data: { id: generateId(), name: 'coach', urn: `${org.urn}:coach`, organizationId: org.id } });
+      const { app } = await createDbAppWithKey(db, 'tutor5733', org.id);
+      await createDbAppAgent(db, app.id, agent.id);
+      made = { appId: app.id, agentId: agent.id };
+    }
+    return M.createMemoryInApp({}, { appRef: made.appId, agentRef: made.agentId, memoryClass: 'knowledge', name: 'In app', data }, ctx(userId));
   };
 
   it('createMemoryInApp: data → refused, no memory', async () => {
@@ -149,9 +155,12 @@ describe('createMemoryInApp refuses a __proto__ data key (#5733, LOCAL F1)', () 
 
   it('a caller the App refuses keeps that answer, whatever the JSON holds', async () => {
     const count = await db.memory.count();
-    const err: any = await inApp(j('{"__proto__":{"p":1}}'), outsider.id).then(() => null, (e) => e);
-    expect(err).not.toBeNull();
-    expect(err.extensions?.code).not.toBe('JSON_KEY_RESERVED');
+    // #5733 PR 2 (BLIND delta F1): compared with the same caller's answer for clean data, so the refusal is the App's own.
+    const answer = (p: Promise<unknown>) => p.then(() => 'ok', (e: any) => `${e.extensions?.code}: ${e.message}`);
+    const clean = await answer(inApp(j('{"x":1}'), outsider.id));
+    const dirty = await answer(inApp(j('{"__proto__":{"p":1}}'), outsider.id));
+    expect(clean).not.toBe('ok');
+    expect(dirty).toBe(clean);
     expect(await db.memory.count()).toBe(count);
   });
 });
@@ -165,6 +174,32 @@ describe('the refusal sits after the access check (#5733, FIT condition 2)', () 
     expect(dirty).toBe(clean);
     expect(dirty).not.toMatch(/JSON_KEY_RESERVED/);
     expect((await row()).data).toEqual(STORED_DATA);
+  });
+
+  // #5733 PR 2 (BLIND F7): a member who can READ the memory but may not manage it exercises the manage gate itself, not
+  // the read gate an outsider already fails.
+  it('a member who can read but not manage the memory keeps the manage refusal', async () => {
+    const reader = await db.user.create({ data: { id: generateId(), handle: `rd5733-${generateId().slice(-6).toLowerCase()}`, roles: ['READER'] } });
+    await db.orgMember.create({ data: { organizationId: org.id, userId: reader.id, role: 'READER' } });
+    const answer = (p: Promise<unknown>) => p.then(() => 'ok', (e: any) => `${e.extensions?.code}: ${e.message}`);
+    expect(await answer((resolvers.Query as any).memory({}, { ref: memory.id }, ctx(reader.id)).then((m: any) => { if (!m) throw new Error('unreadable'); }))).toBe('ok');
+    const clean = await answer(update({ data: j('{"x":1}') }, reader.id));
+    const dirty = await answer(update({ data: j('{"__proto__":{"p":1}}') }, reader.id));
+    expect(clean).not.toBe('ok');
+    expect(dirty).toBe(clean);
+    expect((await row()).data).toEqual(STORED_DATA);
+  });
+
+  // #5760 LOCAL F4: createMemory's refusal is pinned after its organization gate.
+  it('createMemory: a caller who is not in the organization keeps that answer', async () => {
+    const answer = (p: Promise<unknown>) => p.then(() => 'ok', (e: any) => `${e.extensions?.code}: ${e.message}`);
+    const args = (data: unknown) => ({ orgRef: org.id, name: 'Gate', slug: 'gate', memoryClass: 'knowledge', vectorIndexEnabled: false, data });
+    const count = await db.memory.count();
+    const clean = await answer(M.createMemory({}, args(j('{"x":1}')), ctx(outsider.id)));
+    const dirty = await answer(M.createMemory({}, args(j('{"__proto__":{"p":1}}')), ctx(outsider.id)));
+    expect(clean).not.toBe('ok');
+    expect(dirty).toBe(clean);
+    expect(await db.memory.count()).toBe(count);
   });
 });
 

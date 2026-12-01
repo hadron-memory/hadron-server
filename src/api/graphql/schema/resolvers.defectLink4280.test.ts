@@ -16,6 +16,7 @@ import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
 import { resolvers, type Context } from './resolvers.js';
 import { runAsActor } from '../../../lib/requestActor.js';
 import { pendingTaskWakes } from '../../../lib/agentTasks/taskWakes.js';
+import { workerHasRole } from '../../../lib/agentTasks/workerRole.js';
 
 vi.mock('../../../integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../../../lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
@@ -74,9 +75,46 @@ beforeEach(async () => {
   const plain = await create({ title: 'Not a PR' });
   const key = await db.appKey.create({ data: { appId: app.id, keyHash: generateId(), keyPreview: 'abcd', label: 'K' } });
   f = { manager, member, outsider, org, app, otherApp, agent, colin, peter, sam, mo, quinn, build, plain, key };
+  await M.setAppRoleList!({}, { appRef: app.id, purpose: 'DEFECT_LINK', roles: ['qa-engineer', 'coordinator'] }, person(manager.id));
 });
 
 describe('#4280: who may link a defect to a PR', () => {
+  it('#4921 the shared role gate refuses retired and foreign-App workers', async () => {
+    expect(await workerHasRole(db, f.quinn.id, f.app.id, ['qa-engineer'])).toBe(false);
+    expect(await workerHasRole(db, f.quinn.id, f.otherApp.id, ['qa-engineer'])).toBe(true);
+    await db.worker.update({ where: { id: f.colin.id }, data: { retiredAt: new Date() } });
+    expect(await workerHasRole(db, f.colin.id, f.app.id, ['qa-engineer'])).toBe(false);
+  });
+  it('#4921 defaults to leads when the App list is empty', async () => {
+    await M.setAppRoleList!({}, { appRef: f.app.id, purpose: 'DEFECT_LINK', roles: [] }, person(f.manager.id));
+    await db.worker.update({ where: { id: f.peter.id }, data: { reportsToWorkerId: f.sam.id } });
+    expect(await code(link(asWorker(f.colin)))).toBe('DEFECT_LINK_FORBIDDEN');
+    expect((await link(asWorker(f.sam))).created).toBe(true);
+  });
+  it('#4921 uses the App list, ignoring an unlisted historical role and matching case', async () => {
+    await M.setAppRoleList!({}, { appRef: f.app.id, purpose: 'DEFECT_LINK', roles: ['SERVER-ENGINEER'] }, person(f.manager.id));
+    await db.worker.update({ where: { id: f.sam.id }, data: { role: 'Server-Engineer' } });
+    expect(await code(link(asWorker(f.colin)))).toBe('DEFECT_LINK_FORBIDDEN');
+    expect((await link(asWorker(f.sam))).created).toBe(true);
+  });
+  it('#4921 a second App with its own roles grants only its listed worker', async () => {
+    await db.appMember.createMany({ data: [
+      { appId: f.otherApp.id, userId: f.manager.id, role: 'owner' },
+      { appId: f.otherApp.id, userId: f.member.id, role: 'member' },
+    ] });
+    const make = async (name: string, role: string) => {
+      const w = await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, appId: f.otherApp.id, agentId: f.agent.id, name, slug: name.toLowerCase(), role, heldByUserId: f.member.id } });
+      const session = await db.session.create({ data: { id: generateId(), appId: f.otherApp.id, agentId: f.agent.id, workerId: w.id, userId: f.member.id, tool: 'vitest', role } });
+      return { ...w, session, holderId: f.member.id };
+    };
+    const listed = await make('Triage', 'Incident-Lead');
+    const unlisted = await make('Builder', 'builder');
+    await M.setAppRoleList!({}, { appRef: f.otherApp.id, purpose: 'DEFECT_LINK', roles: ['incident-lead'] }, person(f.manager.id));
+    const build = await M.createAgentTask!({}, { input: { appRef: f.otherApp.id, title: 'Other build', source: 'synthetic', references: [{ kind: 'PULL_REQUEST', target: 'https://github.com/example/project/pull/8002' }] } }, person(f.manager.id));
+    expect(await code(link(asWorker(unlisted), { prTaskRef: build.id }))).toBe('DEFECT_LINK_FORBIDDEN');
+    expect((await link(asWorker(listed), { prTaskRef: build.id })).created).toBe(true);
+    expect(await code(link(asWorker(listed)))).toBe('TASK_NOT_FOUND');
+  });
   it('a QA worker through its session records one review.defect-linked event on the build task, as itself', async () => {
     const r = await link(asWorker(f.colin), { introducedAtHead: H2 });
     expect(r).toMatchObject({ taskId: f.build.id, defect: DEFECT, introducedAtHead: H2, created: true });

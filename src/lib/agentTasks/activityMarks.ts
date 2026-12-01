@@ -12,8 +12,17 @@
  *
  * The CALLER has established that this delivery counts as driving the session. Bookkeeping, never a failure.
  */
-import type { PrismaClient, Prisma } from '../../generated/prisma/index.js';
+import { Prisma, type PrismaClient } from '../../generated/prisma/index.js';
 import { toNaiveUtc } from '../sessionActivity.js';
+import type { AlarmEventType } from './events.js';
+
+/**
+ * #5757: the alarm types whose episode ends on the holder's FIRST activity (cor:agt:050:13, :20). ONE list: the mark
+ * writer below keeps a delivery's instant for these alarms, and the episode reader (`endedAlarmEpisodeInstants`,
+ * stall.ts) counts the first activity for exactly these types. A type added to one side only would silently get no
+ * marks, so neither names the types itself.
+ */
+export const ACTIVITY_ENDED_ALARM_TYPES = ['stall.no-progress', 'stall.owner-unreactive'] as const satisfies readonly AlarmEventType[];
 
 export async function markFirstActivityAfterAlarm(
   db: PrismaClient | Prisma.TransactionClient,
@@ -30,7 +39,7 @@ export async function markFirstActivityAfterAlarm(
         AND EXISTS (
           SELECT 1 FROM agent_tasks t
           JOIN agent_team_events e ON e.task_id = t.id AND e.app_id = t.app_id
-            AND e.type IN ('stall.no-progress', 'stall.owner-unreactive') AND e.created_at <= ${instant}::timestamp
+            AND e.type IN (${Prisma.join([...ACTIVITY_ENDED_ALARM_TYPES])}) AND e.created_at <= ${instant}::timestamp
           WHERE t.assignee_worker_id = s.worker_id AND t.status IN ('pending', 'started')
             AND NOT EXISTS (
               SELECT 1 FROM sessions ws
