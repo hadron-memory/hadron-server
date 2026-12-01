@@ -14,7 +14,7 @@
 
 import { emitNodeUrnV2 } from './urnEmit.js';
 import { isRoutingName, routingNameOf } from './runner/selectNextEdge.js';
-import { templateArgs } from './templateArgs.js';
+import { assertTemplateArgsDepth, templateArgs } from './templateArgs.js';
 
 /** The node shape the render needs: content, name, and its dependency edges. */
 export interface RenderableRunNode {
@@ -54,7 +54,9 @@ export type MemoryUrnLookup = (memoryId: string) => Promise<string>;
  *     dereferenced.
  *
  * `args` is the caller's value as received. It is prepared for the template here, and only here, so no surface can
- * render the same arguments differently (#5700, `templateArgs.ts`).
+ * render the same arguments differently (#5700, `templateArgs.ts`). `args` nested past 32 levels is refused here first,
+ * whatever the content holds, so every door refuses it identically (#5750, `TemplateArgsTooDeepError`). Each caller
+ * gates the node before it calls this, so the refusal comes after the access check and before any render or record.
  *
  * ## `includeTarget` is REQUIRED, and that is the fix for #1063
  *
@@ -88,6 +90,7 @@ export async function assembleRunNodePrompt(
     onTargetInlined?: (target: RenderableRunNode['outgoingEdges'][number]['target']) => void;
   },
 ): Promise<string> {
+  assertTemplateArgsDepth(args);
   let actionContent = node.content || '';
   if (actionContent.includes('{{')) {
     actionContent = await deps.compileTemplate(actionContent, templateArgs(args), node.memoryId);

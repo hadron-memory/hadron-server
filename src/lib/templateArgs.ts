@@ -10,6 +10,44 @@
  *   - A section (`{{#a}}`) over an object or an array renders once and does not iterate; the names inside it resolve
  *     against that value first. `[]` and `{}` are values too, so their section renders.
  */
+/**
+ * #5750 (F3; hrn:node:hadronmemory.com:specs:cor:api:060:05): how deep a caller's `args` may nest. A top-level
+ * argument's value is level 1, and each object or array inside it adds one. A fixed constant, not configuration.
+ */
+export const TEMPLATE_ARGS_MAX_DEPTH = 32;
+
+/**
+ * `args` nested deeper than `TEMPLATE_ARGS_MAX_DEPTH`. A caller's input, not a fault: GraphQL `BAD_USER_INPUT`
+ * (`formatError.ts`), MCP `[bad_user_input]` (`toolError.ts`). The message is fixed and echoes nothing of the payload.
+ */
+export class TemplateArgsTooDeepError extends Error {
+  constructor() {
+    super(`args nest deeper than ${TEMPLATE_ARGS_MAX_DEPTH} levels`);
+    this.name = 'TemplateArgsTooDeepError';
+  }
+}
+
+/**
+ * Refuse `args` nested past `TEMPLATE_ARGS_MAX_DEPTH` (#5750). Without it `templateValue`'s recursion threw `RangeError`
+ * at a few thousand levels, a body of about 10 KB. The walk is iterative and stops at the first value past the bound,
+ * so it never recurses itself and never reads more than the bound admits. Anything that is not an object is no
+ * arguments at all (as `templateArgs` reads it) and passes.
+ *
+ * Called by the one assembly (`assembleRunNodePrompt`) and, for `runTask(appRef:)`, before the run is minted. Each
+ * caller runs it after its access check, so an unreadable node keeps its not-found.
+ */
+export function assertTemplateArgsDepth(args: unknown): void {
+  if (args === null || typeof args !== 'object') return;
+  const pending: Array<[unknown, number]> = Object.values(args).map((value) => [value, 1]);
+  for (let next = pending.pop(); next; next = pending.pop()) {
+    const [value, level] = next;
+    if (level > TEMPLATE_ARGS_MAX_DEPTH) throw new TemplateArgsTooDeepError();
+    if (value !== null && typeof value === 'object') {
+      for (const child of Object.values(value)) pending.push([child, level + 1]);
+    }
+  }
+}
+
 export function templateArgs(args: unknown): Record<string, unknown> | null {
   if (args === null || typeof args !== 'object' || Array.isArray(args)) return null;
   // `__proto__` is dropped: assigned onto the render view it would replace the view's prototype.
