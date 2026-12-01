@@ -10256,6 +10256,7 @@ export const typeDefs = `#graphql
     while any worker it would cover is on a lane with no fresh declaration.
     #3321: the manager's held worker reads the manager scope on an instruction (hrn:node:hadronmemory.com:specs:cor:dmo:050:12), recorded as one app.manager-act event per admitted call, ids only; it never reads its holder's personal scope, and never acknowledges.
     #3455: preview: true is the no-spend read (default false = the read above, unchanged). It reserves no wake and counts no budget use (hrn:node:hadronmemory.com:specs:cor:agt:080:15), withholds nothing and posts no budget notice, declares no stop lane, and returns an empty proof, which acknowledges nothing. It reads exactly what the spending read may read, with the same reach and refusals; an App key's preview is still a read the key is recorded for (hrn:node:hadronmemory.com:specs:cor:agt:080:22).
+    #5734: a host key with both scopes but no live registration is refused HOST_NOT_REGISTERED; register the host and retry. Missing scope or changed binding is APP_KEY_SCOPE_REQUIRED.
     """
     dueWakes(appRef: String!, workerRefs: [String!], first: Int, after: String, accepts: [WakeKind!], instruction: ActInstructionInput, preview: Boolean): DueWakePage!
     """
@@ -10268,6 +10269,7 @@ export const typeDefs = `#graphql
     #2017 (S1) — the ready-to-deliver batches of the workers registered on the calling host (hrn:node:hadronmemory.com:specs:cor:agt:080:22, :26).
     An own live session reads only its bound worker. #5000: a session past its idle window but inside its App's dormancy period is LAPSED, not ended, and its holder's own read resumes it (same session id); a refusal is SESSION_NOT_LIVE with extensions.reason OTHER_SESSION_LIVE, LIVENESS_UNKNOWN (too many open sessions on the worker to check them all, and none of those checked is live) or NOT_OWNER (not the caller's own session to resume, or the caller can no longer drive the App); an ended or dormant session is refused earlier, at the session binding, with the generic message. A host App key needs attention:deliver AND host:operate;
     the host is the key's, the request names none, and a worker not on that host is absent. The text is written by the server and typed unchanged. Reading moves nothing; acknowledge the batch ids.
+    #5734: a host key with both scopes but no live registration is refused HOST_NOT_REGISTERED; register the host and retry. Missing scope or changed binding is APP_KEY_SCOPE_REQUIRED.
     """
     deliveryBatches(appRef: String!, workerRefs: [String!], first: Int, after: String): DeliveryBatchPage!
 
@@ -13363,12 +13365,13 @@ export const typeDefs = `#graphql
     #3321: the App-manager arm also admits the manager's held worker on an instruction (hrn:node:hadronmemory.com:specs:cor:dmo:050:12), recorded as one app.manager-act event, ids only.
     """
     setWorkerWakeSettings(workerRef: String!, input: WorkerWakeSettingsInput!, instruction: ActInstructionInput): WorkerWakeSettings!
-    "#1748 — record that wakes were delivered (hrn:node:hadronmemory.com:specs:cor:agt:080:16). Never moves a read position."
+    "#1748 — record that wakes were delivered (hrn:node:hadronmemory.com:specs:cor:agt:080:16). Never moves a read position. #5734: a host key without a live registration is refused HOST_NOT_REGISTERED; register the host and retry."
     acknowledgeWakes(proofs: [String!]!): AcknowledgeWakesResult!
     """
     #2017 (S1) — record that delivery batches were typed (hrn:node:hadronmemory.com:specs:cor:agt:080:16, :17). Only the receiving host key or the worker's own receiving live session, within 15 minutes.
     The delivered mark rises to the end of each rendered range; with through (one batch only), only the listed channels move, each to a
     rendered seq of its own. Writes no read position, tick or budget. A repeat changes nothing.
+    #5734: an empty acknowledgement by a host key without a live registration is refused HOST_NOT_REGISTERED; register the host and retry. A batch id whose authority no longer matches is refused WAKE_PROOF_REQUESTER_MISMATCH.
     """
     acknowledgeDeliveryBatches(batchIds: [String!]!, through: [BatchThrough!]): AcknowledgeWakesResult!
 

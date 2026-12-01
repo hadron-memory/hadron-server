@@ -18,6 +18,8 @@ import { appendChatMessage } from '../../../lib/chatRoot.js';
 import { getMemoryEncryptionInfo } from '../../../lib/nodeCrypto.js';
 import { resolvers, type Context } from './resolvers.js';
 import { joinHostForKey } from '../../../test/agentTeamHost.js';
+import { batchKeyEntry } from './resolvers.deliveryBatch.js';
+import { authorizeLegacyWakeWorkers, legacyWakeKeyScope } from '../../../lib/tickers/wakeKeyScope.js';
 
 vi.mock('../../../integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../../../lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
@@ -49,6 +51,7 @@ let otherHostKey: { id: string }; // attention:deliver + host:operate(orca2)
 let bareKey: { id: string };   // attention:deliver only
 let opOnlyKey: { id: string }; // host:operate only
 let foreignKey: { id: string };
+let neverKey: { id: string };
 
 async function mkKey(appId: string, label: string) {
   const raw = `${APP_KEY_PREFIX}${randomBytes(32).toString('hex')}`;
@@ -86,6 +89,7 @@ beforeEach(async () => {
   bareKey = await mkKey(app.id, 'bare');
   opOnlyKey = await mkKey(app.id, 'op-only');
   foreignKey = await mkKey(otherApp.id, 'foreign');
+  neverKey = await mkKey(app.id, 'never-registered');
   // #5259: a host key is granted only for a host joined to the App.
   const grant = async (k: { id: string }, scope: string, hostId?: string) => {
     if (hostId) await joinHostForKey(db, k.id, hostId);
@@ -95,6 +99,7 @@ beforeEach(async () => {
   await grant(otherHostKey, 'attention:deliver'); await grant(otherHostKey, 'host:operate', 'orca2');
   await grant(bareKey, 'attention:deliver');
   await grant(opOnlyKey, 'host:operate', 'orca1');
+  await grant(neverKey, 'attention:deliver'); await grant(neverKey, 'host:operate', 'never');
   // orca1 launches Kit only; orca2 launches Rook only.
   await M.registerHost({}, { input: { appRef: app.id, label: 'Orca 1', pollIntervalSeconds: 60, workers: [{ worker: kit.id, family: 'claude', worktrees: [] }] } }, keyCtx(hostKey));
   await M.registerHost({}, { input: { appRef: app.id, label: 'Orca 2', pollIntervalSeconds: 60, workers: [{ worker: rook.id, family: 'claude', worktrees: [] }] } }, keyCtx(otherHostKey));
@@ -108,19 +113,19 @@ async function postForBoth() {
 
 describe('#5734 host registration refusal', () => {
   const lose = () => db.hostRegistration.updateMany({ where: { appId: app.id, hostId: 'orca1' }, data: { lostAt: new Date() } });
-  const due = (preview = false) => Q.dueWakes({}, { appRef: app.id, preview }, keyCtx(hostKey));
+  const due = (preview = false, key = hostKey) => Q.dueWakes({}, { appRef: app.id, preview }, keyCtx(key));
   const ackBatches = (ids: string[]) => M.acknowledgeDeliveryBatches({}, { batchIds: ids }, keyCtx(hostKey));
 
   it.each(['lost', 'never'] as const)('a %s registered host gets the new refusal on due wakes', async state => {
     if (state === 'lost') await lose();
-    else await db.hostRegistration.deleteMany({ where: { appId: app.id, hostId: 'orca1' } });
-    expect(await code(due())).toBe('HOST_NOT_REGISTERED');
+    else expect(await db.hostRegistration.count({ where: { appId: app.id, hostId: 'never' } })).toBe(0);
+    expect(await code(due(false, state === 'never' ? neverKey : hostKey))).toBe('HOST_NOT_REGISTERED');
     expect(await db.appKeyWakeRead.count({ where: { appKeyId: hostKey.id } })).toBe(0);
   });
 
   it('preview refuses a lost host', async () => {
     await lose();
-    expect(await code(due(true))).toBe('HOST_NOT_REGISTERED');
+    await expect(due(true)).rejects.toMatchObject({ message: expect.stringMatching(/register/i), extensions: { code: 'HOST_NOT_REGISTERED' } });
   });
 
   it('a lost host cannot acknowledge a wake proof issued before loss', async () => {
@@ -134,8 +139,8 @@ describe('#5734 host registration refusal', () => {
 
   it.each(['lost', 'never'] as const)('a %s registered host gets the new refusal on batch read', async state => {
     if (state === 'lost') await lose();
-    else await db.hostRegistration.deleteMany({ where: { appId: app.id, hostId: 'orca1' } });
-    expect(await code(read(hostKey))).toBe('HOST_NOT_REGISTERED');
+    else expect(await db.hostRegistration.count({ where: { appId: app.id, hostId: 'never' } })).toBe(0);
+    expect(await code(read(state === 'never' ? neverKey : hostKey))).toBe('HOST_NOT_REGISTERED');
   });
 
   it('a lost host gets the new refusal on an empty batch acknowledgement and records it', async () => {
@@ -144,5 +149,83 @@ describe('#5734 host registration refusal', () => {
     const uses = await db.hostKeyUse.findMany({ where: { appKeyId: hostKey.id, action: 'deliver' } });
     expect(uses).toHaveLength(1);
     expect(uses[0].refusedCode).toBe('HOST_NOT_REGISTERED');
+  });
+
+  it('rechecks registration after entry for both deciding transactions', async () => {
+    const key = { appKeyId: hostKey.id, appId: app.id };
+    const wakeEntry = await legacyWakeKeyScope(db, key);
+    const batchEntry = await batchKeyEntry(keyCtx(hostKey), app.id);
+    await lose();
+    expect(await code(db.$transaction(tx => authorizeLegacyWakeWorkers(tx, key, wakeEntry.hostId, [])))).toBe('HOST_NOT_REGISTERED');
+    expect(await code(db.$transaction(tx => batchEntry.authorize(tx)))).toBe('HOST_NOT_REGISTERED');
+    expect(await db.appKeyWakeRead.count({ where: { appKeyId: hostKey.id } })).toBe(0);
+  });
+
+  it('due-wake read refuses a host lost after selection but before the final decision', async () => {
+    await postForBoth();
+    const original = db.$transaction.bind(db);
+    let transactions = 0;
+    let changed = false;
+    const spy = vi.spyOn(db, '$transaction').mockImplementation((async (...args: any[]) => {
+      transactions++;
+      // The liveness read has its own transaction; the final answer is the third (#4273).
+      if (transactions === 3) { spy.mockRestore(); await lose(); changed = true; }
+      return (original as any)(...args);
+    }) as typeof db.$transaction);
+    try {
+      expect(await code(due())).toBe('HOST_NOT_REGISTERED');
+      expect(changed).toBe(true);
+      expect(await db.appKeyWakeRead.count({ where: { appKeyId: hostKey.id } })).toBe(0);
+    } finally { spy.mockRestore(); }
+  });
+
+  it('batch read refuses a host lost after entry but before its decision', async () => {
+    const original = db.$transaction.bind(db);
+    let changed = false;
+    const wrapped = new Proxy(db, { get(target, prop) {
+      if (prop !== '$transaction') return Reflect.get(target, prop);
+      return async (...args: any[]) => {
+        if (!changed) { changed = true; await lose(); }
+        return (original as any)(...args);
+      };
+    }});
+    expect(await code(Q.deliveryBatches({}, { appRef: app.id }, keyCtx(hostKey, app.id, { db: wrapped })))).toBe('HOST_NOT_REGISTERED');
+    expect(changed).toBe(true);
+    expect(await db.workerDeliveryChannel.count()).toBe(0);
+  });
+
+  it.each(['attention:deliver', 'host:operate'] as const)('missing %s wins over both live and lost registration', async scope => {
+    await M.revokeAppKeyScope({}, { id: hostKey.id, scope }, ctx(manager.id));
+    for (const lost of [false, true]) {
+      if (lost) await lose();
+      expect(await code(due())).toBe('APP_KEY_SCOPE_REQUIRED');
+      expect(await code(read(hostKey))).toBe('APP_KEY_SCOPE_REQUIRED');
+    }
+  });
+
+  it('a changed host binding wins over a lost registration', async () => {
+    const key = { appKeyId: hostKey.id, appId: app.id };
+    const wakeEntry = await legacyWakeKeyScope(db, key);
+    const batchEntry = await batchKeyEntry(keyCtx(hostKey), app.id);
+    await M.revokeAppKeyScope({}, { id: hostKey.id, scope: 'host:operate' }, ctx(manager.id));
+    await lose();
+    expect(await code(db.$transaction(tx => authorizeLegacyWakeWorkers(tx, key, wakeEntry.hostId, [])))).toBe('APP_KEY_SCOPE_REQUIRED');
+    expect(await code(db.$transaction(tx => batchEntry.authorize(tx)))).toBe('APP_KEY_SCOPE_REQUIRED');
+  });
+
+  it('the same key works again after host registration', async () => {
+    await lose();
+    await M.registerHost({}, { input: { appRef: app.id, label: 'Orca 1', pollIntervalSeconds: 60, workers: [{ worker: kit.id, family: 'claude', worktrees: [] }] } }, keyCtx(hostKey));
+    expect(await code(due())).toBeUndefined();
+    expect(await code(read(hostKey))).toBeUndefined();
+    expect(await code(ackBatches([]))).toBeUndefined();
+  });
+
+  it('a batch proof from before loss still refuses with requester mismatch and moves nothing', async () => {
+    await postForBoth();
+    const [batch] = (await read(hostKey)).batches;
+    await lose();
+    expect(await code(ackBatches([batch.id]))).toBe('WAKE_PROOF_REQUESTER_MISMATCH');
+    expect(await db.workerDeliveryChannel.count()).toBe(0);
   });
 });
