@@ -12452,9 +12452,9 @@ export const typeDefs = `#graphql
       AND-composes with all filters; a partial window never advances the read mark."""
       replyToSeq: Int
       """
-      Only false suppresses automatic read-cursor advancement. Session
-      attribution and the eligible owned-session heartbeat remain; a delivered
-      message records no node read event (hrn:node:hadronmemory.com:specs:cor:dmo:080:02,
+      Only false suppresses automatic read-cursor advancement. The check stamp
+      and the eligible owned-session heartbeat remain; a delivered message
+      records no node read event (hrn:node:hadronmemory.com:specs:cor:dmo:080:02,
       #1443). Omitted, null and true preserve normal contiguous-page
       acknowledgement; callers opting out acknowledge explicitly after
       successful delivery.
