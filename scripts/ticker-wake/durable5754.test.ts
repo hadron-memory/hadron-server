@@ -55,13 +55,15 @@ describe('#5754 durable retention', () => {
 describe('#5754 escalation child deadline', () => {
   it('kills the process group and reaps it before returning on timeout', async () => {
     const marker = join(dir, 'late-child-ran');
-    const descendant = `setTimeout(() => require('fs').writeFileSync(${JSON.stringify(marker)}, 'late'), 500)`;
+    const started = join(dir, 'descendant-started');
+    const descendant = `require('fs').writeFileSync(${JSON.stringify(started)}, 'started'); setTimeout(() => require('fs').writeFileSync(${JSON.stringify(marker)}, 'late'), 1200)`;
     const parent = `require('child_process').spawn(process.execPath, ['-e', ${JSON.stringify(descendant)}], {stdio:'inherit'}); setInterval(() => {}, 1000)`;
     const start = performance.now();
-    const result = await runEscalationCommand([execPath, '-e', parent], dir, start + 180, () => performance.now());
+    const result = await runEscalationCommand([execPath, '-e', parent], dir, start + 600, () => performance.now());
     expect(result.code).toBe(1);
-    expect(performance.now() - start).toBeLessThan(1500);
-    await new Promise((resolve) => setTimeout(resolve, 600));
+    expect(performance.now() - start).toBeLessThan(2000);
+    expect(existsSync(started)).toBe(true); // proves the descendant was alive before timeout
+    await new Promise((resolve) => setTimeout(resolve, 1300));
     expect(existsSync(marker)).toBe(false);
-  }, 4000);
+  }, 5000);
 });
