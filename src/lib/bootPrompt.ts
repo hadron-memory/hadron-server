@@ -117,6 +117,19 @@ export function isBootPromptPartRole(role: string | null | undefined): boolean {
 }
 
 /**
+ * #5647: the fields a write supplies, as the row will store them, for a writer that diffs before it writes. A supplied
+ * `nodeType` on a boot-prompt source or rule (the role the write sets, else the row's `currentRole`) becomes `system`,
+ * which the trigger stores anyway, so the revision does not record a type change the row never takes. The retired
+ * compiled type is left as given: its CHECK refuses it, and the refusal must stay loud.
+ */
+export function withBootPromptPartType<T extends Record<string, unknown>>(supplied: T, currentRole: string | null | undefined): T {
+  const nodeType = supplied.nodeType;
+  if (nodeType === undefined || nodeType === RETIRED_COMPILED_BOOT_PROMPT_NODE_TYPE) return supplied;
+  const role = supplied.role !== undefined ? (supplied.role as string | null) : currentRole;
+  return isBootPromptPartRole(role) ? { ...supplied, nodeType: BOOT_PROMPT_NODE_TYPE } : supplied;
+}
+
+/**
  * Whether `role` is valid at a source address (cor:agt:040:12): a boot-prompt kind, not compiled and not a rule.
  * The legacy bare `boot-prompt` passes, so a mirrored source that still carries it compiles (#5453 Ask 3).
  */

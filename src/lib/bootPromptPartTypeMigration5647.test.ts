@@ -40,16 +40,22 @@ describe('#5647 the boot-prompt part type migration', () => {
   });
 
   it('applies where the trigger is missing, applies again, and then a source written as info is stored as system', async () => {
-    await sql('DROP TRIGGER IF EXISTS boot_prompt_part_type ON "nodes"; DROP FUNCTION IF EXISTS hadron_boot_prompt_part_type()');
-    const mk = (loc: string, role: string | null) => db.node.create({ data: { id: generateId(), memoryId, loc, name: loc, nodeType: 'info', role } });
-    expect((await mk('before', 'prompt.boot.source')).nodeType).toBe('info');
-    await sql(MIGRATION);
-    await sql(MIGRATION);
-    expect((await mk('after', 'prompt.boot.source')).nodeType).toBe('system');
-    expect((await mk('plain', 'prompt')).nodeType).toBe('info');
-    // Schema only: the row written before is untouched until its next write, which brings it in line.
-    expect((await db.node.findUniqueOrThrow({ where: { loc_memoryId: { loc: 'before', memoryId } } })).nodeType).toBe('info');
-    expect((await db.node.update({ where: { loc_memoryId: { loc: 'before', memoryId } }, data: { content: 'edit' } })).nodeType).toBe('system');
+    // The worker's database is shared with the files that run after this one: whatever fails below, the trigger is put
+    // back from its source file in `finally` (#5884 blind P2).
+    try {
+      await sql('DROP TRIGGER IF EXISTS boot_prompt_part_type ON "nodes"; DROP FUNCTION IF EXISTS hadron_boot_prompt_part_type()');
+      const mk = (loc: string, role: string | null) => db.node.create({ data: { id: generateId(), memoryId, loc, name: loc, nodeType: 'info', role } });
+      expect((await mk('before', 'prompt.boot.source')).nodeType).toBe('info');
+      await sql(MIGRATION);
+      await sql(MIGRATION);
+      expect((await mk('after', 'prompt.boot.source')).nodeType).toBe('system');
+      expect((await mk('plain', 'prompt')).nodeType).toBe('info');
+      // Schema only: the row written before is untouched until its next write, which brings it in line.
+      expect((await db.node.findUniqueOrThrow({ where: { loc_memoryId: { loc: 'before', memoryId } } })).nodeType).toBe('info');
+      expect((await db.node.update({ where: { loc_memoryId: { loc: 'before', memoryId } }, data: { content: 'edit' } })).nodeType).toBe('system');
+    } finally {
+      await sql(INVARIANTS);
+    }
   });
 
   it('leaves the retired compiled type to its CHECK: a source or rule written with it is refused, not made system', async () => {
@@ -59,13 +65,13 @@ describe('#5647 the boot-prompt part type migration', () => {
     }
   });
 
-  it('fires before every other BEFORE trigger on nodes', async () => {
+  it('fires before every BEFORE trigger on nodes except boot_prompt_approval_entry_node, which never reads the type', async () => {
     const { rows } = await sql(`SELECT tgname FROM pg_trigger WHERE tgrelid = '"nodes"'::regclass AND NOT tgisinternal
       AND (tgtype & 2) = 2 ORDER BY tgname`);
     const names = rows.map((r: { tgname: string }) => r.tgname);
     expect(names).toContain('boot_prompt_part_type');
-    // Only the approval-entry trigger may sort first: it reads the role and memory, never the type.
-    expect(names.filter((n: string) => n < 'boot_prompt_part_type')).toEqual(names.filter((n: string) => n.startsWith('boot_prompt_approval_entry')));
+    // Only boot_prompt_approval_entry_node may sort first: it reads the role, memory and approval hash, never the type.
+    expect(names.filter((n: string) => n < 'boot_prompt_part_type')).toEqual(['boot_prompt_approval_entry_node']);
   });
 
   it('the TypeScript twin agrees with the SQL predicate on every role', async () => {

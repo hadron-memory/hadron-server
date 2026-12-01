@@ -93,6 +93,13 @@ describe('#5647 GraphQL updateNode: a later write keeps it system', () => {
     await M.createNode(null, { input: { memoryRef: memoryId, loc: 'u:src', name: 'S', content: 'x', role: 'prompt.boot.source', nodeType: 'system' } }, ctx());
     await M.updateNode(null, { input: { memoryRef: memoryId, loc: 'u:src', nodeType: 'info', content: 'y' } }, ctx());
     expect(await stored('u:src')).toMatchObject({ nodeType: 'system', content: 'y' });
+    // A type the row never took is not a change: the revision records the content only (#5884 blind question).
+    const { id } = await stored('u:src');
+    expect((await db.nodeRevision.findMany({ where: { nodeId: id } })).map((r) => r.changes)).toEqual([['content']]);
+    // And a write that names only another type changes nothing, so it records no revision at all.
+    await M.updateNode(null, { input: { memoryRef: memoryId, loc: 'u:src', nodeType: 'reference' } }, ctx());
+    expect(await db.nodeRevision.count({ where: { nodeId: id } })).toBe(1);
+    expect((await stored('u:src')).nodeType).toBe('system');
   });
   it('a write that gives an ordinary node a rule role makes it system', async () => {
     await M.createNode(null, { input: { memoryRef: memoryId, loc: 'u:plain', name: 'P', content: 'x', nodeType: 'info' } }, ctx());
@@ -140,11 +147,25 @@ describe('#5647 Git sync: a file that carries another type leaves a source or ru
     writeFile('src.md', { name: 'Src', type: 'system', role: 'prompt.boot.source' }, 'body');
     await sync();
     const { id } = await stored('src');
-    writeFile('src.md', { id, name: 'Src', type: 'reference', role: 'prompt.boot.source' }, 'body');
+    // The body changes too, so a sync that skipped the file would fail here (#5884 blind P3).
+    writeFile('src.md', { id, name: 'Src', type: 'reference', role: 'prompt.boot.source' }, 'edited body');
     await sync();
-    expect((await stored('src')).nodeType).toBe('system');
-    // A type the row never took is not a change: the sync writes no revision for it.
-    expect(await db.nodeRevision.count({ where: { nodeId: id } })).toBe(0);
+    expect(await stored('src')).toMatchObject({ nodeType: 'system', content: expect.stringContaining('edited body') });
+    // A type the row never took is not a change: the one revision the sync writes records the body, not the type.
+    const revs = await db.nodeRevision.findMany({ where: { nodeId: id } });
+    expect(revs).toHaveLength(1);
+    expect(revs[0].changes).toContain('content');
+    expect(revs[0].changes).not.toContain('nodeType');
+  });
+  it('a file that names the retired compiled type is skipped and reported before the type rule, and its row kept', async () => {
+    writeFile('src.md', { name: 'Src', type: 'system', role: 'prompt.boot.source' }, 'body');
+    await sync();
+    const { id } = await stored('src');
+    writeFile('src.md', { id, name: 'Src', type: 'compiled-boot-prompt', role: 'prompt.boot.source' }, 'edited body');
+    await sync();
+    expect(await stored('src')).toMatchObject({ id, nodeType: 'system', content: expect.not.stringContaining('edited') });
+    const report = JSON.parse((await db.memory.findUniqueOrThrow({ where: { id: memoryId } })).lastSyncReport ?? '{"entries":[]}');
+    expect(report.entries).toContainEqual(expect.objectContaining({ loc: 'src', code: 'PROTECTED_BOOT_PROMPT' }));
   });
   it('a sync that gives an ordinary node a rule role makes it system', async () => {
     writeFile('plain.md', { name: 'Plain', type: 'reference' }, 'body');
