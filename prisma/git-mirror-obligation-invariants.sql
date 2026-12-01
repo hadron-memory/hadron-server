@@ -211,11 +211,16 @@ CREATE TRIGGER git_mirror_node_write_update AFTER UPDATE OF
 -- no other node write touches a memory row: every trigger here costs one primary-key read of memories
 -- per row event (the same class the #425 capture already pays), and the UPDATE runs only on the rare
 -- slug-loc transition. The capture takes the memory row's lock AFTER the node row is already locked by
--- its own DELETE/UPDATE — the repo's node-before-memory lock order (the move/fold alignment,
--- findings:subtree-move-node-locks-precede-memory-fence) — so a writer that locks the memory row first
--- and then a node of the same memory can deadlock with it; Postgres aborts one side, and the doors'
--- retryOnSerializationFailure covers the retry. The clear trigger inside a sync transaction joins the
--- lock the sync already takes on the memory row for its own writes.
+-- its own DELETE/UPDATE. That is the repo's node-before-memory order for a writer that takes no memory
+-- lock first, but NOT for every door: deleteNode takes the memory row FOR SHARE before any node lock,
+-- and the capture's UPDATE then upgrades that lock, which waits on any other share holder. A writer that
+-- holds the memory row and then wants this node's row can therefore deadlock with the capture on the
+-- slug-loc transition (the root page's own delete or restore, a rare event); Postgres aborts one side
+-- with 40P01 and NO door retries it today (neither retryOnSerializationFailure nor retryOnDeadlock is
+-- used by deleteNode, updateNode or hadron_delete_node), so the aborted write surfaces as an error the
+-- caller repeats. A deadlock was not reproduced in 40 concurrent root updates and soft deletes. The
+-- clear trigger inside a sync transaction joins the lock the sync already takes on the memory row for
+-- its own writes.
 --
 -- Cascade (condition 3): a memory hard delete cascades to its nodes after the memory row is gone, so
 -- the capture's lookup finds no row and the delete still succeeds; the clear trigger is likewise a
@@ -263,6 +268,9 @@ BEGIN
   IF v_slug IS NULL OR OLD.loc IS DISTINCT FROM v_slug THEN
     RETURN NULL;
   END IF;
+  -- No live-node check is needed: (loc, memory_id) is unique over ALL rows, soft-deleted ones
+  -- included, so a tombstone at the slug loc and a live node at it cannot coexist, and purging a
+  -- tombstone can never stamp the flag beside a live root page.
   UPDATE memories SET root_page_removed_at = (now() AT TIME ZONE 'UTC')
   WHERE id = OLD.memory_id AND root_page_removed_at IS NULL;
   RETURN NULL;

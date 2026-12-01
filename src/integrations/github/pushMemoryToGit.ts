@@ -185,9 +185,14 @@ async function pushMemoryToGitUnderLock(
     // whole push, so a conversion (row FOR UPDATE) cannot commit between this
     // check and the final push; one that committed earlier is refused here, at
     // the last boundary before any file is rendered (R206).
+    let rootPageRemovedAt: Date | null = null;
     const snapshot = await db.$transaction(async (tx) => {
-      const live = await tx.memory.findUnique({ where: { id: memoryId }, select: { isEncrypted: true } });
+      const live = await tx.memory.findUnique({ where: { id: memoryId }, select: { isEncrypted: true, rootPageRemovedAt: true } });
       if (!live || live.isEncrypted) return null;
+      // #5640: the flag is read in the SAME snapshot as the nodes. A root page hard-deleted between
+      // the early `memory` load and this snapshot is in neither the node list nor the tombstone
+      // check, and the early value reads stale null.
+      rootPageRemovedAt = live.rootPageRemovedAt;
       return tx.node.findMany({
         where: { memoryId, deletedAt: null },
         include: {
@@ -287,7 +292,7 @@ async function pushMemoryToGitUnderLock(
       where: { memoryId, loc: rootLoc, deletedAt: { not: null } },
       select: { id: true },
     })) !== null;
-    if (!rootPageTombstoned && memory.rootPageRemovedAt == null) {
+    if (!rootPageTombstoned && rootPageRemovedAt == null) {
       const rootPath = join(localPath, 'README.md');
       if (!existsSync(rootPath)) {
         const rootFm = stringify({

@@ -253,6 +253,8 @@ describe('#5640 controls', () => {
 
     const other = await db.node.findFirstOrThrow({ where: { memoryId, loc: 'docs:a' } });
     await db.node.delete({ where: { id: other.id } });
+    // Condition 2: only a slug-loc delete stamps the flag (kills a capture that drops its loc check).
+    expect(await flagOf()).toBeNull();
     await gitMirrorSweepTick(db, new Date(Date.now() + 60_000));
     expect(existsSync(nodeFilePath(local, 'docs:a', URN()))).toBe(false);
 
@@ -264,6 +266,61 @@ describe('#5640 controls', () => {
     expect(text).toContain(`id: ${root.id}`);
     expect(text).not.toContain(`urn: ${URN()}`);
     expect(git(env.bare, 'ls-tree', '-r', '--name-only', 'main')).toContain('README.md');
+  });
+});
+
+describe('#5640 controls: the flag is stamped only by a removal of the front page', () => {
+  it('a soft-deleted NON-root node leaves the flag unset (condition 2)', async () => {
+    await setup();
+    await seedRootPage();
+    const other = await db.node.findFirstOrThrow({ where: { memoryId, loc: 'docs:a' } });
+    await softDelete(other.id);
+    expect(await flagOf()).toBeNull();
+  });
+
+  it('a live node and a tombstone cannot share the slug loc, so a purge never stamps the flag beside a live root page (blind P2 1)', async () => {
+    await setup();
+    const { root } = await seedRootPage();
+    await softDelete(root.id);
+    // (loc, memory_id) is unique over soft-deleted rows too: a new live root page at the slug loc
+    // is refused while the tombstone exists, so the purge-with-a-live-root state is unreachable.
+    await expect(makeNode(slugLoc)).rejects.toThrow(/Unique constraint/);
+    // And a purge of the pre-ship tombstone (no flag yet) records the removal: no live root exists.
+    await db.memory.update({ where: { id: memoryId }, data: { rootPageRemovedAt: null } });
+    await db.node.delete({ where: { id: root.id } });
+    expect(await flagOf()).not.toBeNull();
+  });
+});
+
+describe('#5640 a root page hard-deleted DURING a push (local F1)', () => {
+  it('the flag is read in the node snapshot, so the manifest is not written', async () => {
+    await setup();
+    // A root page that was never mirrored: no README.md in the checkout, so only the flag can
+    // keep step 6 from writing the manifest.
+    const root = await makeNode(slugLoc);
+    expect(existsSync(join(local, 'README.md'))).toBe(false);
+
+    // Fire the hard delete right after the push's early memory load (the one that includes the
+    // organization), and hand the push that stale row.
+    const realFind = db.memory.findUnique.bind(db.memory);
+    let fired = false;
+    vi.spyOn(db.memory, 'findUnique').mockImplementation(((args: { include?: unknown }) => {
+      const result = realFind(args as never);
+      if (!fired && args.include) {
+        fired = true;
+        return result.then(async (row: unknown) => {
+          await db.node.delete({ where: { id: root.id } });
+          return row;
+        });
+      }
+      return result;
+    }) as never);
+
+    const pushed = await pushMemoryToGit(memoryId);
+    expect(pushed.error).toBeUndefined();
+    expect(fired).toBe(true);
+    expect(await flagOf()).not.toBeNull();
+    expect(existsSync(join(local, 'README.md'))).toBe(false);
   });
 });
 
