@@ -25,6 +25,7 @@ ALTER TABLE agent_ticker_templates ADD CONSTRAINT chk_agent_ticker_templates_sha
     'alarm:alarm.lead-cadence',
     'alarm:alarm.post-limit',
     'alarm:alarm.start-failing',
+    'alarm:alarm.relaunch-stuck',
     'alarm:alarm.stale-sweep',
     'alarm:alarm.saturation'
   ]::text[]

@@ -352,11 +352,13 @@ export async function pendingSubscribedAlarmWakes(
     LEFT JOIN dark_worker_episodes d ON d.event_id = e.id
     LEFT JOIN lead_cadence_episodes c ON c.event_id = e.id
     LEFT JOIN saturation_episodes ep ON ep.event_id = e.id
+    LEFT JOIN relaunch_stuck_episodes rs ON rs.event_id = e.id
     WHERE ${liveApp('e')}
       AND (CASE WHEN e.task_id IS NOT NULL THEN t.id IS NOT NULL AND t.status IN ${OPEN}
                 ELSE (e.type <> 'alarm.dark-worker' OR (d.id IS NOT NULL AND d.ended_at IS NULL))
                  AND (e.type NOT IN (${Prisma.join(LEAD_CADENCE_EVENT_TYPES.map((x) => Prisma.sql`${x}::text`))}) OR (c.id IS NOT NULL AND c.ended_at IS NULL))
-                 AND (e.type <> ${SATURATION_EVENT_TYPE} OR (ep.id IS NOT NULL AND ep.ended_at IS NULL)) END)
+                 AND (e.type <> ${SATURATION_EVENT_TYPE} OR (ep.id IS NOT NULL AND ep.ended_at IS NULL))
+                 AND (e.type <> 'alarm.relaunch-stuck' OR (rs.id IS NOT NULL AND rs.ended_at IS NULL)) END)
       AND NOT EXISTS (SELECT 1 FROM worker_delivery_task_events x WHERE x.worker_id = w.worker_id AND x.event_id = e.id AND x.delivered_at IS NOT NULL)
       AND (${after === null ? Prisma.sql`TRUE` : Prisma.sql`(e.created_at, e.id, w.worker_id) > (${toNaiveUtc(after.at)}::timestamp, ${after.eventId}, ${after.workerId})`})
     ORDER BY e.created_at, e.id, w.worker_id
