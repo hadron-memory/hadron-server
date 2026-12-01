@@ -137,18 +137,22 @@ function internalFaultLines(): Array<{ requestId: unknown; site: unknown; error:
     .map((c) => c[1] as { requestId: unknown; site: unknown; error: unknown });
 }
 
-const UNMAPPED_PREFIX = `[${LOG_PREFIX}] provider_error_unmapped `;
+const UNMAPPED_MARKER = `[${LOG_PREFIX}] provider_error_unmapped`;
+const UNMAPPED_PREFIX = `${UNMAPPED_MARKER} `;
 
 /**
  * The unmapped-provider-error lines: ONE string argument, `[prefix] provider_error_unmapped {json}`, on a single physical
- * line (BLIND F2: an object argument would be laid out by the console's inspector, which can break lines).
+ * line (BLIND F2: an object argument would be laid out by the console's inspector, which can break lines). Any call that
+ * STARTS with the marker is collected, the old two-argument shape included (BLIND delta F3), so a zero-warning assertion
+ * sees it and the shape checks below fail on it.
  */
 function unmappedLines(): Array<Record<string, unknown>> {
   return consoleWarnSpy.mock.calls
-    .filter((c) => typeof c[0] === 'string' && c[0].startsWith(UNMAPPED_PREFIX))
+    .filter((c) => typeof c[0] === 'string' && c[0].startsWith(UNMAPPED_MARKER))
     .map((c) => {
       expect(c).toHaveLength(1);
       const line = c[0] as string;
+      expect(line.startsWith(UNMAPPED_PREFIX)).toBe(true);
       expect(line).not.toMatch(CONTROL);
       return JSON.parse(line.slice(UNMAPPED_PREFIX.length)) as Record<string, unknown>;
     });
@@ -290,9 +294,9 @@ describe('item 3: an unmapped provider error is logged, cut and sanitized', () =
   });
 
   it('bidi format characters are neutralized', async () => {
-    await callback(`error=${encodeURIComponent('a\u202eb\u2066c\u200fd')}`);
+    await callback(`error=${encodeURIComponent('a\u202eb\u2066c\u200fd\u061ce')}`);
     const [line] = unmappedLines();
-    expect(line.error).toBe('a b c d');
+    expect(line.error).toBe('a b c d e');
   });
 
   it('a repeated error parameter (an array) is logged and does not fail the callback', async () => {

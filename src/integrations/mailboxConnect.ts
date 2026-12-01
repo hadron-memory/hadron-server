@@ -273,8 +273,8 @@ const STABLE_PROVIDER_ERRORS = new Set([
   'consent_required',
 ]);
 
-/** LRM, RLM, the embeddings and overrides (U+202A-U+202E) and the isolates (U+2066-U+2069). */
-const BIDI_FORMAT_CHARACTERS = /[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
+/** The Arabic letter mark (U+061C), LRM, RLM, the embeddings and overrides (U+202A-U+202E) and the isolates (U+2066-U+2069). */
+const BIDI_FORMAT_CHARACTERS = /[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
 
 /** The longest provider `error` value the callback logs, in characters (code points); stated in #5770. */
 export const PROVIDER_ERROR_LOG_MAX = 200;
