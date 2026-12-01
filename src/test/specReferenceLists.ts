@@ -6,8 +6,8 @@ import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 
 type Row = Awaited<ReturnType<typeof resolvers.Query.specBacklinksPage>>['items'][number];
 
-async function drain(page: (offset: number) => Promise<{ items: Row[]; hasMore: boolean }>): Promise<Row[]> {
-  const all: Row[] = [];
+export async function drain<R = Row>(page: (offset: number) => Promise<{ items: R[]; hasMore: boolean; total: number }>): Promise<R[]> {
+  const all: R[] = [];
   for (;;) {
     const { items, hasMore } = await page(all.length);
     all.push(...items);

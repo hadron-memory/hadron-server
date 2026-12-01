@@ -6,6 +6,8 @@
  * Pins (gate: Xanthos 6569295349):
  *   - each page field calls the SAME `loadScannableCorpus` gate as its whole list: an unreadable and a missing corpus
  *     get that gate's refusal byte for byte (name, message, extensions), never an empty page;
+ *   - (#5767) both pages answer the gate's refusals as literals: not-found for an unreadable, a missing and an
+ *     unreadable encrypted corpus alike, SPEC_CORPUS_ENCRYPTED_UNSUPPORTED for a readable encrypted one;
  *   - over 20 references: page 1 has 20 items, hasMore true and total the full count; the last page has hasMore
  *     false; the pages concatenated equal the whole list exactly, order included, with no duplicate or gap;
  *   - ties: rows identical in every output field (one URN cited many times in one field) straddle the page
@@ -100,6 +102,41 @@ describe('the page fields keep the whole lists\' gate and refusals', () => {
     const wholeU = await refusalOf(specUnresolvedReferencesOf(as(), memoryRef));
     expect(wholeU).not.toBe('NO_ERROR');
     expect(await refusalOf(unresolvedPage({ memoryRef }))).toBe(wholeU);
+  });
+});
+
+/**
+ * #5767 item 4 — the refusals written out literally, for both pages, so a change to the shared gate's answer shows
+ * here and not only as two sides that still agree (hrn:node:hadronmemory.com:specs:cor:api:140:03: an unreadable memory
+ * answers as a missing one). These hold on the code as it is; each is proved by a mutant of `loadScannableCorpus`.
+ */
+const NOT_FOUND = JSON.stringify({
+  name: 'MemoryNotFoundError', message: 'MEMORY_NOT_FOUND: nothing found for the given ref.', extensions: null,
+});
+const encryptedRefusal = (memoryId: string) => JSON.stringify({
+  name: 'GraphQLError', message: 'Reference scans do not support encrypted memories.',
+  extensions: { code: 'SPEC_CORPUS_ENCRYPTED_UNSUPPORTED', memoryId },
+});
+
+describe.each([
+  ['specBacklinksPage', backlinksPage],
+  ['specUnresolvedReferencesPage', unresolvedPage],
+] as const)('%s refuses with the literal gate answers (#5767)', (_name, page) => {
+  it('an unreadable and a missing corpus answer the same literal not-found refusal', async () => {
+    const unreadable = await refusalOf(page({}, as(outsider.id)));
+    const missing = await refusalOf(page({ memoryRef: `hrn:mem:${org.urn}:no-such` }));
+    expect(unreadable).toBe(NOT_FOUND);
+    expect(missing).toBe(NOT_FOUND);
+  });
+
+  it('an encrypted corpus the caller can read refuses SPEC_CORPUS_ENCRYPTED_UNSUPPORTED', async () => {
+    await db.memory.update({ where: { id: draft.id }, data: { isEncrypted: true, vectorIndexEnabled: false } });
+    expect(await refusalOf(page({}))).toBe(encryptedRefusal(draft.id));
+  });
+
+  it('an encrypted corpus the caller cannot read answers not-found: readability is judged first', async () => {
+    await db.memory.update({ where: { id: draft.id }, data: { isEncrypted: true, vectorIndexEnabled: false } });
+    expect(await refusalOf(page({}, as(outsider.id)))).toBe(NOT_FOUND);
   });
 });
 
