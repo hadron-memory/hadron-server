@@ -338,9 +338,12 @@ describe('#5671 an organization rename leaves a user-rooted private memory where
     async (when) => {
       const memory = await row('before5671', 'private', 'before5671:diary');
       await renameWith(when, async () => { await changeHandle(memory.userId!, 'after5671'); });
-      // The set was decided before the handle changed: the row stays, and nothing claims it moved.
-      expect(await urnOf(memory.id)).toBe('before5671:diary');
-      expect(await aliasCount(memory.id)).toBe(0);
+      // The set was decided before the handle changed, so the org cascade neither moves the row nor claims it did. The
+      // handle change itself follows (#5683): one alias, from the handle the user left, and none from the org cascade.
+      expect(await urnOf(memory.id)).toBe('after5671:diary');
+      expect(await db.urnAlias.count({ where: { entityId: memory.id, reason: 'ORG_RENAME_CASCADE' } })).toBe(0);
+      expect(await db.urnAlias.findMany({ where: { entityId: memory.id }, select: { urn: true, replacedByUrn: true } }))
+        .toEqual([{ urn: 'before5671:diary', replacedByUrn: 'after5671:diary' }]);
     }, 60_000);
 
   it.each(['before', 'after'] as const)(

@@ -39,6 +39,7 @@ import { recordUrnRename } from './urnAlias.js';
 import { aliasedAmong } from './derivedSlugProbes.js';
 import { reclaimTombstonedMemory } from './mintedSpecPermanence.js';
 import { isSerializationFailure } from './agentTasks/serializationFailure.js';
+import { lockUserRootedMemories } from './userRootedMemories.js';
 
 export interface MergeOwnerUrnsArgs {
   sourceUserId: string;
@@ -97,10 +98,16 @@ export async function mergeOwnerNamespacedUrns(
   // ── Memories ─────────────────────────────────────────────────────────────
   // Re-root each live owned memory, re-minting on a live collision, and record
   // old→new so the entry_node_urn rewrite below is precise even under a re-mint.
-  const mems = await tx.memory.findMany({
+  const owned = await tx.memory.findMany({
     where: { ownerUserId: sourceUserId, deletedAt: null },
     select: { id: true, urn: true },
   });
+  // #5683 (D-2026-12-01-R3): the source's promoted private memories rooted under its handle follow the survivor too.
+  // They are organization-owned: the root moves, the owner stays null (`user_id` follows in the generic re-point).
+  const promoted = await lockUserRootedMemories(tx, sourceUserId, sourceHandle?.toLowerCase() ?? null);
+  const promotedIds = new Set(promoted.map((p) => p.id));
+  const mems = [...owned.map((m) => ({ ...m, promoted: false })),
+    ...promoted.filter((p) => p.deletedAt === null).map((p) => ({ id: p.id, urn: p.urn, promoted: true }))];
   const memRemap: Array<readonly [string, string]> = [];
   for (const m of mems) {
     const { urn: newUrn } = await mintLocalSlug({
@@ -127,7 +134,7 @@ export async function mergeOwnerNamespacedUrns(
       where: { id: m.id },
       // Record the pre-merge URN so old `@source:slug` references still resolve
       // through the #697 alias map after the re-root.
-      data: { urn: newUrn, ownerUserId: targetUserId, legacyUrn: m.urn },
+      data: m.promoted ? { urn: newUrn } : { urn: newUrn, ownerUserId: targetUserId, legacyUrn: m.urn },
     });
     // #1079 (PR #1080 review, Copilot P2) — a merge RE-ROOTS a urn, which is a
     // rename by any other name, so it owes an alias. `legacyUrn` alone is not
@@ -259,9 +266,11 @@ export async function mergeOwnerNamespacedUrns(
   const deadMems = await tx.memory.findMany({
     where: { ownerUserId: sourceUserId, deletedAt: { not: null } }, select: { id: true, urn: true }, orderBy: { id: 'asc' },
   });
-  for (const m of deadMems) {
+  // #5683: a dead promoted memory is re-rooted like a dead owned one, and stays organization-owned.
+  const deadPromoted = promoted.filter((p) => p.deletedAt !== null).map((p) => ({ id: p.id, urn: p.urn }));
+  for (const m of [...deadMems, ...deadPromoted]) {
     const newUrn = await rerootDead('MEMORY', m, anyMemoryAt, (urn) =>
-      tx.memory.update({ where: { id: m.id }, data: { urn, ownerUserId: targetUserId, legacyUrn: m.urn } }));
+      tx.memory.update({ where: { id: m.id }, data: promotedIds.has(m.id) ? { urn } : { urn, ownerUserId: targetUserId, legacyUrn: m.urn } }));
     // The durable node-URN rewrite below covers a re-rooted dead memory exactly as a live one.
     if (newUrn) memRemap.push([m.urn, newUrn]);
   }
