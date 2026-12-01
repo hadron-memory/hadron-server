@@ -30,6 +30,7 @@ import { createPendingGrant, GrantCreateRefusal } from '../../../lib/grants/crea
 import { requireActionIssuer } from '../../../lib/grants/issuers.js';
 import { summaryFor, type GrantRow } from '../../../lib/signing/grantCeremony.js';
 import { DB_NOW, raw, insertGrantUnguarded, type World } from '../../../lib/grants/grantFixtures3668.js';
+import { testRunAgentId } from '../../../test/runAgent.js';
 
 vi.mock('../../../integrations/github/writeNodeToGit.js', () => ({
   writeNodeToGit: vi.fn().mockResolvedValue(undefined),
@@ -85,24 +86,54 @@ async function grantScope(appKeyId: string) {
     `INSERT INTO app_key_scopes (id, app_key_id, scope, granted_by_user_id) VALUES ($1, $2, 'grant:read', $3)`, generateId(), appKeyId, admin);
 }
 
-/** What each surface answers for `auth` about one user-owned memory and its node. Every entry is true when the surface reads it. */
+/**
+ * What each surface answers for `auth` about one user-owned memory and its node: true when it serves exactly that memory or node,
+ * false ONLY for that surface's documented missing-memory answer (BLIND P2 at 38f53213). Anything else (a GraphQL error, an
+ * unexpected tool error or text) throws, so a broken surface can never pass as a denial, nor a stray substring as a hit.
+ */
+const MCP_GET_MISSING = 'Memory not found.';
+const MCP_FIND_MISSING = 'Memory not found or invalid. Use hadron_list_memories to see what is available.';
+function unexpected(surface: string, answer: unknown): never {
+  throw new Error(`${surface}: neither the served answer nor the documented denial: ${JSON.stringify(answer).slice(0, 400)}`);
+}
+async function gqlData(auth: AuthContext, query: string, variables: Record<string, unknown> = {}) {
+  const r = await gql(auth, query, variables);
+  if (r.errors?.length || !r.data) unexpected('graphql', r);
+  return r.data!;
+}
 async function surfaces(auth: AuthContext, x: Awaited<ReturnType<typeof userOwned>>) {
   const ctx = ctxOf(auth);
   const mcp = createTestableMcpServer(auth);
+  const text = (r: { content: Array<{ type: string; text: string }> }) => r.content.filter((c) => c.type === 'text').map((c) => c.text).join('\n');
+
+  const get = await mcp.callTool('hadron_get_node', { urn: x.urn }) as { isError?: boolean; content: Array<{ type: string; text: string }> };
+  const getText = text(get);
+  const mcpGetNode = !get.isError && getText.includes(`\n${x.urn}\n`) && getText.includes(`ID: ${x.n.id}`) && getText.endsWith(x.marker)
+    ? true : get.isError && getText === MCP_GET_MISSING ? false : unexpected('hadron_get_node', get);
+
+  const find = await mcp.callTool('hadron_find_nodes', { memoryUrn: `hrn:mem:${x.m.urn}`, query: '*' }) as { isError?: boolean; content: Array<{ type: string; text: string }> };
+  const findText = text(find);
+  const mcpFindNodes = !find.isError && findText.includes(`**${x.urn}** (id: ${x.n.id})`)
+    ? true : findText === MCP_FIND_MISSING ? false : unexpected('hadron_find_nodes', find);
+
+  const rec = (await gqlData(auth, MEMORY, { ref: x.m.id })).memory;
+  const record = rec?.id === x.m.id ? true : rec === null ? false : unexpected('memory(ref:)', rec);
+  const nd = (await gqlData(auth, NODE, { ref: x.n.id })).node;
+  const node = nd?.id === x.n.id && nd.content === x.marker ? true : nd === null ? false : unexpected('node(ref:)', nd);
+  const hits: Array<{ node: { id: string } }> = (await gqlData(auth, FIND, { mem: [x.m.id] })).findNodes.hits;
+  const findNodes = hits.length === 1 && hits[0].node.id === x.n.id ? true : hits.length === 0 ? false : unexpected('findNodes', hits);
+
   return {
     mcpGate: await canReadMemory(db as never, auth, x.m.id),
-    mcpGetNode: (await mcp.callToolText('hadron_get_node', { urn: x.urn })).includes(x.marker),
-    mcpFindNodes: (await mcp.callToolText('hadron_find_nodes', { memoryUrn: `hrn:mem:${x.m.urn}`, query: '*' })).includes('note'),
+    mcpGetNode, mcpFindNodes,
     nodeSet: (await getAccessibleMemoryIds(ctx, x.m.id)).includes(x.m.id),
-    record: (await gql(auth, MEMORY, { ref: x.m.id })).data?.memory?.id === x.m.id,
-    node: (await gql(auth, NODE, { ref: x.n.id })).data?.node?.content === x.marker,
-    findNodes: ((await gql(auth, FIND, { mem: [x.m.id] })).data?.findNodes?.hits ?? []).some((h: any) => h.node.id === x.n.id),
+    record, node, findNodes,
   };
 }
 const ALL = { mcpGate: true, mcpGetNode: true, mcpFindNodes: true, nodeSet: true, record: true, node: true, findNodes: true };
 const NONE = { mcpGate: false, mcpGetNode: false, mcpFindNodes: false, nodeSet: false, record: false, node: false, findNodes: false };
 const listed = async (auth: AuthContext, memoryId: string) =>
-  ((await gql(auth, LIST)).data?.memories?.items ?? []).some((m: { id: string }) => m.id === memoryId);
+  ((await gqlData(auth, LIST)).memories.items as Array<{ id: string }>).some((m) => m.id === memoryId);
 
 beforeEach(async () => {
   await cleanDb(db);
@@ -136,7 +167,7 @@ describe('the target rule: a user-owned knowledge or group memory may be named (
     }
   });
 
-  it('the creation door takes it, and its owner signs it; nobody else does', async () => {
+  it('the creation door takes it, and its owner alone is an eligible signer (issuer check; the reads below use ACTIVE rows)', async () => {
     const { m } = await userOwned('knowledge');
     const create = (values: unknown) => db.$transaction((tx) => createPendingGrant(tx, {
       appId: app.id, requester: { userId: alice, workerId: null, sessionId: null }, holder: { kind: 'app', id: app.id },
@@ -232,20 +263,32 @@ describe('the restricted grants keep their limits on a user-owned memory (the FI
     const inside = await db.node.create({ data: { id: generateId(), memoryId: x.m.id, loc: 'docs:a', name: 'A', content: 'inside-5418' } as never });
     await activeGrant({ memory: x.m.id, branch: 'docs' });
     for (const auth of [keyAuth(), runAuth()]) {
-      expect((await gql(auth, NODE, { ref: inside.id })).data?.node?.content).toBe('inside-5418');
-      expect((await gql(auth, NODE, { ref: x.n.id })).data?.node ?? null).toBeNull(); // outside the branch
-      expect((await gql(auth, MEMORY, { ref: x.m.id })).data?.memory ?? null).toBeNull();
+      expect((await gqlData(auth, NODE, { ref: inside.id })).node).toEqual({ id: inside.id, content: 'inside-5418' });
+      expect((await gqlData(auth, NODE, { ref: x.n.id })).node).toBeNull(); // outside the branch
+      expect((await gqlData(auth, MEMORY, { ref: x.m.id })).memory).toBeNull();
       expect(await canReadMemory(db as never, auth, x.m.id)).toBe(false);
       expect(await listed(auth, x.m.id)).toBe(false);
     }
   });
 
-  it('a one-automation grant never admits the grant:read key, nor a run of another automation', async () => {
+  it('a one-automation grant admits a run of that automation alone: not a run of another automation, a manual run or the key', async () => {
+    // BLIND P2 at 38f53213: two REAL automations (live schedules of this App) and runs rooted in each, so the positive case
+    // proves the grant works for its own automation and the negatives are not a run with no trigger at all.
     await grantScope(keyId);
     const x = await userOwned('knowledge');
-    await activeGrant({ memory: x.m.id, automation: generateId() });
+    const ENTRY = 'hrn:node:example.com:m:flows:entry';
+    const schedule = () => db.agentSchedule.create({ data: { id: generateId(), organizationId: org.id, appId: app.id, name: 'S', cron: '* * * * *', entryNodeUrn: ENTRY } });
+    const run = async (triggerKind: 'SCHEDULE' | 'MANUAL', triggerId: string | null) =>
+      db.appRun.create({ data: { id: generateId(), organizationId: org.id, appId: app.id, agentId: await testRunAgentId(db, org.id, app.id), triggerKind, triggerId, entryNodeUrn: ENTRY } });
+    const [mine, other] = [await schedule(), await schedule()];
+    const runOf = async (kind: 'SCHEDULE' | 'MANUAL', triggerId: string | null) =>
+      ({ appId: app.id, roles: [], clientId: `run:${(await run(kind, triggerId)).id}` } as AuthContext);
+    await activeGrant({ memory: x.m.id, automation: mine.id });
+
+    expect(await surfaces(await runOf('SCHEDULE', mine.id), x)).toEqual(ALL);
+    expect(await surfaces(await runOf('SCHEDULE', other.id), x)).toEqual(NONE);
+    expect(await surfaces(await runOf('MANUAL', null), x)).toEqual(NONE);
     expect(await surfaces(keyAuth(), x)).toEqual(NONE);
-    expect(await surfaces(runAuth(), x)).toEqual(NONE); // a run with no root trigger, so not that automation's
     expect(await listed(keyAuth(), x.m.id)).toBe(false);
   });
 });
