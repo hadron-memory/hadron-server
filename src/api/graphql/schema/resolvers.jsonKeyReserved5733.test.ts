@@ -113,6 +113,20 @@ describe('updateMemory refuses a __proto__ key at any depth, writing nothing (#5
   });
 });
 
+describe('createMemory refuses a __proto__ data key (#5733; createMemoryInApp is PR 2)', () => {
+  it('createMemory: data → refused, no memory', async () => {
+    const count = await db.memory.count();
+    await reserved(M.createMemory({}, { orgRef: org.id, name: 'New', slug: 'new', memoryClass: 'knowledge', vectorIndexEnabled: false, data: j(`{"__proto__":{"p":"${SECRET}"}}`) }, ctx(admin.id)), 'data.__proto__');
+    expect(await db.memory.count()).toBe(count);
+  });
+
+  it('control: createMemory stores ordinary data as sent', async () => {
+    const data = j('{"c":1,"x__proto__":2}');
+    const made = await M.createMemory({}, { orgRef: org.id, name: 'Ok', slug: 'ok', memoryClass: 'knowledge', vectorIndexEnabled: false, data }, ctx(admin.id));
+    expect((await db.memory.findUniqueOrThrow({ where: { id: made.id } })).data).toEqual(data);
+  });
+});
+
 describe('the refusal sits after the access check (#5733, FIT condition 2)', () => {
   it('a caller who may not manage the memory keeps today\'s answer, whatever the JSON holds', async () => {
     const answer = (p: Promise<unknown>) => p.then(() => 'ok', (e: any) => `${e.extensions?.code}: ${e.message}`);
