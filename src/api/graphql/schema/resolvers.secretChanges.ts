@@ -6,6 +6,8 @@ import { visibleChange, type ChangeRequest } from '../../../lib/secrets/changeRe
 import { signingSurfacePolicy } from '../../../lib/signing/surface.js';
 import { admitOperationRate } from '../../../lib/rateLimit/index.js';
 import { appRateIdentity } from './resolvers.secret.js';
+/** The most rows one list answers: above the per-requester caps (2 and 20 per App), so a requester is not cut short in practice. */
+const SECRET_CHANGE_LIST_MAX = 100;
 const absent = () => new GraphQLError('Secret change request not found.', { extensions: { code: 'NOT_FOUND' } });
 async function person(ctx: Context) {
  if (!signingSurfacePolicy().signing || ctx.appKeyId) throw absent();
@@ -19,6 +21,20 @@ export const secretChangeQueries = {
   if (!r) return null;
   const [{ now }] = await ctx.db.$queryRaw<Array<{now:Date}>>`SELECT clock_timestamp() AT TIME ZONE 'UTC' AS now`;
   return visibleChange(r, now);
+ },
+ // #5611 (cor:sec:070:02, Proposed "Listing one's own open requests"): the caller's own OPEN requests, newest first. Same gate as the single read:
+ // every caller that is not a person acting as themselves (worker, App key, impersonation, signing off) and every person with none get the same
+ // empty answer, never an error. Like the single read it takes no rate admission (a read; only the withdrawal is admitted). "Open" is the single
+ // read's own judgement on the database clock, so an unswept expired request is not listed. It carries the single read's fields, never the staged value.
+ secretChangeRequests: async (_: unknown, __: unknown, ctx: Context) => {
+  let userId: string;
+  try { userId = await person(ctx); } catch (e) { if (e instanceof GraphQLError && e.extensions.code === 'NOT_FOUND') return []; throw e; }
+  // ONE clock reading per call (#5620 blind P2-1): the CTE's `now` both filters and is what `visibleChange` judges each row by, so a row
+  // selected as open can never be presented as expired. A second read would let a request that lapsed in between come back as 'expired'.
+  const rows = await ctx.db.$queryRaw<Array<ChangeRequest & { now: Date }>>`WITH t AS (SELECT clock_timestamp() AT TIME ZONE 'UTC' AS now)
+   SELECT r.id,r.state,r.operation,r.created_at,r.expires_at,t.now FROM secret_change_requests r, t
+   WHERE r.requester_id=${userId} AND r.state='open' AND r.expires_at > t.now ORDER BY r.created_at DESC, r.id DESC LIMIT ${SECRET_CHANGE_LIST_MAX}`;
+  return rows.map((r) => visibleChange(r, r.now));
  },
 };
 export const secretChangeMutations = {

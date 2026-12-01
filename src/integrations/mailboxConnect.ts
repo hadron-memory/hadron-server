@@ -375,12 +375,30 @@ export function mountMailboxConnectRoutes(app: Express, cfg: MailboxConnectConfi
         res.status(401).json({ error: 'Impersonation tokens are not accepted here' });
         return;
       }
+      // A subject that is not a non-empty string would make the liveness read below match anything (Prisma drops an undefined filter).
+      if (typeof payload.sub !== 'string' || payload.sub === '') throw new Error('bad subject');
       userId = payload.sub;
-      roles = payload.roles;
     } catch {
       res.status(401).json({ error: 'Invalid or expired token' });
       return;
     }
+    // #5572 (cor:aut:020:03, "Immediate credential cutoff"): the subject is judged against the database before anything is minted,
+    // by the shared check `resolveJwt` and the MCP boundary use. A soft-deleted user (null) and an unknown subject get the bad-token
+    // answer; a live user's roles are read from the row, never from the token's claim, so a demotion cuts off at once. A failed read
+    // is NOT that answer (the account's state is unknown): it is a 500 that mints nothing.
+    let current: Role[] | null;
+    try {
+      current = await getCurrentUserRoles(db, { userId });
+    } catch {
+      console.error('mailbox_connect.liveness_read_failed');
+      res.status(500).json({ error: 'Could not verify the account' });
+      return;
+    }
+    if (current === null) {
+      res.status(401).json({ error: 'Invalid or expired token' });
+      return;
+    }
+    roles = current;
 
     if (!cfg.isConfigured()) {
       res.status(503).json({ error: `${cfg.routeName} connections are not configured on this server` });

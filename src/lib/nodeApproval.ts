@@ -5,7 +5,7 @@ import { computeApprovalHash, type ApprovalHashFields } from './approvalHash.js'
 import type { EncryptionKey } from './crypto.js';
 import { decryptNodeFieldsWithKey } from './nodeCrypto.js';
 import { ensureCurrentNodeRevisionInTransaction, RECONCILE_EDITOR_INFO, type SnapshotEditor } from './nodeRevisionSnapshot.js';
-import { COMPILED_BOOT_PROMPT_NODE_TYPE, boundWorkerId, isBootPromptRole } from './bootPrompt.js';
+import { boundWorkerId, isBootPromptRole, isCompiledBootPromptRole } from './bootPrompt.js';
 import { findBatchGrant } from './grants/bootPromptGrant.js';
 import { BOOT_PROMPT_APPROVAL_MESSAGES, type BootPromptApprovalGate, type BootPromptApprovalRefusalCode } from './bootPromptApproval.js';
 
@@ -191,7 +191,7 @@ export async function approveNodeInTransaction(
       // #3823 (ruling 0267, cor:agt:040:18 r9, R30's one exception): a worker session approves a COMPILED prompt only under a live
       // batch grant that names it. The approval is recorded as the worker's, never as its holder's, and it never signs.
       const workerId = boundWorkerId();
-      const batchGrantId = gate.refusal === 'BOOT_PROMPT_WORKER_SESSION_REFUSED' && workerId && opts.workerSessionMayUseBatch === true && row.node_type === COMPILED_BOOT_PROMPT_NODE_TYPE
+      const batchGrantId = gate.refusal === 'BOOT_PROMPT_WORKER_SESSION_REFUSED' && workerId && opts.workerSessionMayUseBatch === true && isCompiledBootPromptRole(row.role)
         ? await findBatchGrant(tx, workerId, { id: row.id, memoryId: row.memory_id, loc: row.loc }, true)
         : null;
       if (!batchGrantId) throw new NodeApprovalRefusal(gate.refusal, BOOT_PROMPT_APPROVAL_MESSAGES[gate.refusal], { op: 'approve' });
@@ -576,6 +576,11 @@ export async function newestApprovedRevisionOf(
   meter?: ApprovalReadMeter,
   /** #3801: examine only revisions numbered below this (a continuation past a truncated batch). */
   below?: number,
+  /**
+   * #5464: the serve's current-approval rule. When set, an APPROVED revision is found only if its approval is the node's
+   * CURRENT one (its hash equals `Node.approvalHash`, read with the candidates, no extra statement); others are walked past.
+   */
+  currentApprovalOnly?: boolean,
 ): Promise<NewestApprovedRevision> {
   const none: NewestApprovedRevision = { found: null, truncated: false };
   const { live, snapshotNos, candidates } = await servableRevisionNumbers(db, nodeId, cap, meter, below);
@@ -587,7 +592,7 @@ export async function newestApprovedRevisionOf(
     if (skippable.has(revNo)) continue;
     const verdict = await revisionApprovalOf(db, nodeId, revNo, meter);
     if (verdict.state === 'NOT_APPLICABLE') return none;
-    if (verdict.state === 'APPROVED') {
+    if (verdict.state === 'APPROVED' && (!currentApprovalOnly || (live.approvalHash !== null && verdict.record!.hash === live.approvalHash))) {
       return { found: { revNo, record: verdict.record!, source: snapshotNos.has(revNo) ? 'snapshot' : 'live' }, truncated: false };
     }
   }
@@ -610,9 +615,9 @@ export async function servableRevisionNumbers(
   cap: number,
   meter?: ApprovalReadMeter,
   below?: number,
-): Promise<{ live: { memoryId: string; revSeq: number } | null; snapshotNos: Set<number>; candidates: number[] }> {
+): Promise<{ live: { memoryId: string; revSeq: number; approvalHash: string | null } | null; snapshotNos: Set<number>; candidates: number[] }> {
   meter?.chargeLookup();
-  const live = await db.node.findUnique({ where: { id: nodeId }, select: { memoryId: true, revSeq: true } });
+  const live = await db.node.findUnique({ where: { id: nodeId }, select: { memoryId: true, revSeq: true, approvalHash: true } });
   if (!live) return { live: null, snapshotNos: new Set(), candidates: [] };
   // Snapshots servable from the node's CURRENT memory only (a foreign-memory capture is never selected).
   meter?.chargeLookup();
@@ -715,9 +720,15 @@ export async function newestApprovedRevisionForServe(
   nodeId: string,
   cap: number = NEWEST_APPROVED_REVISION_SCAN_CAP,
 ): Promise<NewestApprovedRevision> {
-  let result = await newestApprovedRevisionOf(db, nodeId, cap);
+  // #5464 (Gustav's cor:dmo:120:04 serve finding; Peter's disposition, 2026-11-29): a compiled boot prompt is served only
+  // from a revision whose approval is the node's CURRENT approval. An earlier snapshot's approval whose text a compile
+  // reproduces no longer revives that text once a person has approved a later one; a byte-identical restore of the
+  // currently approved text still serves, and with no current approval nothing qualifies. The approved-AND-signed walk
+  // does not use it (R35 serves an older signed approval by design, and a recompile is unsigned). Every other reader of
+  // `revisionApprovalOf` (includes, listings) is unchanged.
+  let result = await newestApprovedRevisionOf(db, nodeId, cap, undefined, undefined, true);
   for (let batch = 1; batch < NEWEST_APPROVED_REVISION_SCAN_BATCHES && !result.found && result.truncated && result.resumeBelow != null; batch++) {
-    result = await newestApprovedRevisionOf(db, nodeId, cap, undefined, result.resumeBelow);
+    result = await newestApprovedRevisionOf(db, nodeId, cap, undefined, result.resumeBelow, true);
   }
   // The ceiling stopped the walk with older revisions unexamined: the serve will refuse as not approved, so leave the one
   // signal an operator needs to tell this from genuine absence.
@@ -790,6 +801,9 @@ export async function newestApprovedAndSignedRevisionForServe(
   signed: (revNo: number) => Promise<boolean>,
   cap: number = NEWEST_APPROVED_REVISION_SCAN_CAP,
 ): Promise<NewestApprovedAndSignedRevision> {
+  // No current-approval rule here (#5464): R35 serves an older revision that is approved AND signed when a newer approved
+  // one is unsigned, which is by definition an earlier approval. A recompile of an earlier text writes a new, unsigned
+  // revision, so under signing it is never served; the revival the unsigned walk guards against cannot happen here.
   let result = await newestApprovedAndSignedRevisionOf(db, nodeId, signed, cap);
   let approvedUnsigned = result.approvedUnsigned;
   for (let batch = 1; batch < NEWEST_APPROVED_REVISION_SCAN_BATCHES && !result.found && result.truncated && result.resumeBelow != null; batch++) {

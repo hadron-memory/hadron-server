@@ -73,7 +73,8 @@ export class UserNotFoundError extends EntityNotFoundError {
  */
 export class AmbiguousUserRefError extends Error {
   constructor(public ref: string) {
-    super(`AMBIGUOUS_USER_REF: ${ref}`);
+    // #5627 (cor:api:140:01): the message never carries the caller's ref; `ref` stays a property for in-process use.
+    super('AMBIGUOUS_USER_REF: more than one account matches the given ref.');
     this.name = 'AmbiguousUserRefError';
   }
 }
@@ -289,9 +290,9 @@ export class InvalidContentScopeError extends Error {
 
 /**
  * Spec 033 FR-026 — the four-point disclosure that must accompany an opt-in
- * to vector indexing on an encrypted memory: plaintext vectors, the verbatim
- * chunk text stored unencrypted beside them (#433), what a database viewer
- * sees, and that a revoke removes both. Single
+ * to vector indexing on an encrypted memory: plaintext vectors, that no passage
+ * text is stored beside them (#5094; #433 had said it was), what a database viewer
+ * sees, and that a revoke removes the stored vectors. Single
  * source of truth for the disclosure copy: the error message below quotes
  * it, the `updateMemory` typeDefs doc-comment quotes it, and the
  * EncryptedVectorIndexNotAcknowledgedError.disclosure property exposes it
@@ -299,7 +300,7 @@ export class InvalidContentScopeError extends Error {
  */
 export const FR_026_DISCLOSURE = [
   '(a) Stored vectors are plaintext — they are NOT encrypted at rest the way the content column is.',
-  '(b) When the index includes content passages (embeddingSource contentChunks or both), the verbatim text of each indexed chunk is ALSO stored UNENCRYPTED, in node_embeddings.chunk_text next to its vector: a database dump holds that text in full, readable form. Embedding inversion can additionally reconstruct source text, partially, from a vector alone.',
+  '(b) The passage text of an encrypted memory is not stored: when the index includes content passages (embeddingSource contentChunks or both), node_embeddings keeps each chunk\'s vector and its character offsets and no copy of the text. Embedding inversion can additionally reconstruct source text, partially, from a vector alone.',
   '(c) Anyone with database access is therefore a potential viewer of that text (the full text of every indexed chunk, and whatever inversion recovers from the vectors), even though the content column itself is encrypted.',
   '(d) The opt-in is revocable; revoking stops further indexing AND removes the memory\'s already-stored vectors and their chunk text.',
 ] as const;
@@ -308,8 +309,7 @@ export const FR_026_DISCLOSURE = [
  * 033-rag-vector-retrieval — surfaced by `updateMemory`/`createMemory` when a
  * caller tries to enable the vector index on an ENCRYPTED memory without
  * acknowledging the embedding-inversion disclosure (FR-026). Stored vectors
- * are plaintext and partially invertible, and (with content passages) their
- * verbatim chunk text is stored unencrypted, so an encrypted memory must not be
+ * are plaintext and partially invertible (no passage text is stored, #5094), so an encrypted memory must not be
  * silently indexed; the caller affirms via `acknowledgeVectorInversionRisk`.
  * The CHECK constraint `chk_memory_vector_encrypted_ack` is the DB backstop.
  *

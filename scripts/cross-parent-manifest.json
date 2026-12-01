@@ -48,6 +48,8 @@
     "NodeMovePlanEntry": "value",
     "InheritedFrom": "value",
     "AgentListedTask": "value",
+    "RoleTaskLintReport": "envelope",
+    "RoleTaskLintFinding": "value",
     "AgentListedProcess": "value",
     "RecoveryNodesPage": "envelope",
     "RecoveryEdgesPage": "envelope",

@@ -65,6 +65,7 @@ import { SIGNIN_PROMPT_TEMPLATE } from './signin-prompt.template.js';
 import { isGoogleConfigured } from './google.js';
 import { isAppleConfigured } from './apple.js';
 import { redirectAnchor } from './redirectAnchor.js';
+import { isLoopbackRedirect } from './loopbackRedirect.js';
 import { isLiveOAuthClient, oauthClientExpiresAt } from '../lib/oauthClientLifetime.js';
 import {
   SUPPORTED_OAUTH_SCOPES,
@@ -576,6 +577,22 @@ const CODE_PAGE_CONSENT_TEMPLATE = CONSENT_TEMPLATE.replace(
 );
 
 /**
+ * #5508: the consent page for an approval that will redirect to a loopback address (`isLoopbackRedirect`) adds one
+ * guidance line under "Returns to:", for a browser on another computer that cannot reach the client's listener. Fixed
+ * text, no placeholder, so no request value reaches it; the form is untouched. A request that asked for the code page
+ * gets no line: it has no redirect. Chosen from the registered redirect address alone, never from anything inferred
+ * about the client's host (hrn:node:hadronmemory.com:specs:cor:aut:030:01). Wording is tunable, as the consent
+ * screen's is.
+ */
+const CONSENT_RETURNS_TO_LINE = '<p>Returns to: <code>{{redirectAnchor}}</code></p>';
+if (!CONSENT_TEMPLATE.includes(CONSENT_RETURNS_TO_LINE)) throw new Error('consent template: the "Returns to" line moved; the loopback guidance has no place');
+const LOOPBACK_CONSENT_TEMPLATE = CONSENT_TEMPLATE.replace(
+  CONSENT_RETURNS_TO_LINE,
+  `${CONSENT_RETURNS_TO_LINE}
+    <p class="hint" id="loopback-guidance">This address is on the computer the application runs on. If the next page says the site can’t be reached, the application is on another computer: copy the full address from this browser’s address bar and paste it into the application if it asks for one. For the Hadron CLI, run <code>hadron auth login --no-browser</code> there instead; it shows a code to type in.</p>`,
+);
+
+/**
  * Substitute `{{placeholder}}` values into a server-hosted HTML
  * template. ALL values are HTML-escaped before substitution — none of
  * the templates has a raw-insertion point, and several values are
@@ -597,7 +614,10 @@ function renderTemplate(template: string, params: Record<string, string>): strin
 export function renderConsent(params: ConsentParams): string {
   const scope = params.oauthScopes.join(' ');
   const accountGrant = params.oauthScopes.includes('account');
-  return renderTemplate(params.codeDelivery === 'page' ? CODE_PAGE_CONSENT_TEMPLATE : CONSENT_TEMPLATE, {
+  const template = params.codeDelivery === 'page'
+    ? CODE_PAGE_CONSENT_TEMPLATE
+    : isLoopbackRedirect(params.redirectUri) ? LOOPBACK_CONSENT_TEMPLATE : CONSENT_TEMPLATE;
+  return renderTemplate(template, {
     clientName: params.clientName,
     scope,
     resource: params.resource,
@@ -756,16 +776,23 @@ async function getUserIdFromCookie(req: Request): Promise<string | null> {
 async function getSessionFromCookie(req: Request): Promise<{ userId: string; signInId: string | null } | null> {
   const token = req.cookies?.[AUTH_COOKIE_NAME];
   if (typeof token !== 'string' || token.length === 0) return null;
+  let session: { userId: string; signInId: string | null };
   try {
     const payload = await verifyAuthenticatedJwt(token, db);
     // Admin impersonation: an impersonation token must never authenticate the
     // OAuth consent screen (it could mint long-lived credentials as the
     // target). Treat it as anonymous.
     if (payload.imp) return null;
-    return typeof payload.sub === 'string' ? { userId: payload.sub, signInId: payload.sid ?? null } : null;
+    if (typeof payload.sub !== 'string') return null;
+    session = { userId: payload.sub, signInId: payload.sid ?? null };
   } catch {
     return null;
   }
+  // #5540: account liveness is live authority, as in `resolveJwt` (#662) and `GET /auth/me`: a soft-deleted user's
+  // still-unexpired cookie is no user here. `deleteUser` does not end sign-ins, so the sign-in check above does not
+  // cover it. Outside the try so a database failure surfaces instead of reading as "not signed in".
+  const live = await db.user.findFirst({ where: { id: session.userId, deletedAt: null }, select: { id: true } });
+  return live ? session : null;
 }
 
 /**

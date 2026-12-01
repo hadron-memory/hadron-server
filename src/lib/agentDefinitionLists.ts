@@ -296,6 +296,29 @@ export async function listAgentTasks(db: Db, auth: AuthContext, agentId: string,
 }
 
 /**
+ * #5170 — the task set the role-task linter judges: the same gate, chain read and entries as
+ * {@link listAgentTasks}, plus which entries a chain index lists (an entry with no listing edge is an orphan,
+ * whatever its trigger) and the index-listed nodes that are not runnable. Only sources the caller may read are
+ * ever named: {@link resolveIndexSources} drops one outside the chain whose memory the caller cannot read, so
+ * the lint can never name a node the list would not (cor:dmo:050:15 "Never a widened gate").
+ */
+export async function openAgentTaskLintSet(db: Db, auth: AuthContext, agentId: string, ref: string) {
+  const agent = await gatedAgent(db, auth, agentId, ref);
+  const ctx = await agentContext(db, agent);
+  const entries = await tasksOf(db, auth, agent, ctx);
+  const indexIds = await chainIndexIds(db, agent, ctx, 'tasksIndexRef');
+  const listed = await resolveIndexSources(db, auth, ctx, await indexEdgeSources(db, indexIds));
+  const rows = await db.node.findMany({ where: { id: { in: [...listed.keys()] } }, select: { id: true, isRunnable: true } });
+  const runnable = new Set(rows.filter((r) => r.isRunnable).map((r) => r.id));
+  return {
+    systemMemoryId: agent.systemMemoryId,
+    entries,
+    listed: new Map([...listed].map(([id, v]) => [id, v.trigger])),
+    notRunnable: [...listed.values()].filter((v) => !runnable.has(v.node.id)).map((v) => ({ node: v.node, trigger: v.trigger })) as AgentTaskEntry[],
+  };
+}
+
+/**
  * #5284 — an Agent's task set after the list gate, with its ranking against a phrase. One gate, one chain read and
  * one task set serve both the list and `agentInstructions` (the register arm finds its task in `entries`).
  */
