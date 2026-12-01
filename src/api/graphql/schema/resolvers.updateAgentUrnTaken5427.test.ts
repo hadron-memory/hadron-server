@@ -59,6 +59,15 @@ describe('#5427 a rename onto a taken slug is a typed refusal', () => {
     expect((await db.agent.findUniqueOrThrow({ where: { id: keeper.id } })).urn).toBe(keeper.urn);
   });
 
+  it('a bare deleted Agent row (no system memory on the derived address) refuses on the Agent row alone', async () => {
+    await db.agent.create({ data: { id: generateId(), organizationId: org.id, name: 'Bare', urn: `${org.urn}:bare`, visibility: 'ORGANIZATION', deletedAt: new Date() } });
+    const before = await snapshot();
+    const err = await refusal(rename(keeper.id, 'bare'));
+    expect(err?.extensions?.code).toBe('AGENT_URN_TAKEN');
+    expect(err.message).toBe(`URN "${org.urn}:bare" is already taken`);
+    expect(await snapshot()).toEqual(before);
+  });
+
   it('a LIVE Agent holding the slug is answered identically (no live-versus-deleted signal)', async () => {
     const live = await create('Live One');
     const deleted = await create('Gone One');
@@ -109,6 +118,15 @@ describe('#5427 controls: a rename to a free slug is unchanged', () => {
     expect(renamed.urn).toBe(`${org.urn}:renamed-keeper`);
     expect((await db.memory.findFirstOrThrow({ where: { id: renamed.systemMemoryId } })).urn).toBe(`${org.urn}:renamed-keeper-system`);
     expect(await resolveAgentRef(db, `hrn:agent:${keeper.urn}`)).toEqual({ id: keeper.id });
+  });
+
+  it("an author-chosen system address never moves with the Agent, so a memory on the new derived address is no collision", async () => {
+    const custom = await db.memory.create({ data: { class: 'system', id: generateId(), organizationId: org.id, urn: `${org.urn}:custom-brain`, name: 'brain', visibility: null, acceptsUploads: false } as never });
+    await db.agent.update({ where: { id: keeper.id }, data: { systemMemoryId: custom.id } });
+    await db.memory.create({ data: { class: 'knowledge', id: generateId(), organizationId: org.id, urn: `${org.urn}:free-system`, name: 'squat' } });
+    const renamed = await rename(keeper.id, 'free');
+    expect(renamed.urn).toBe(`${org.urn}:free`);
+    expect((await db.memory.findUniqueOrThrow({ where: { id: custom.id } })).urn).toBe(`${org.urn}:custom-brain`);
   });
 
   it('a rename to the Agent\'s own slug is not a collision with itself', async () => {

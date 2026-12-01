@@ -129,6 +129,26 @@ export class AgentUrnTakenError extends GraphQLError {
   }
 }
 
+/** #5427: the one refusal for a rename onto a taken slug. The same text whoever holds it (a live Agent, a deleted one, a memory). */
+const agentRenameTaken = (urn: string) => new AgentUrnTakenError(urn, `URN "${urn}" is already taken`);
+
+/**
+ * #5427 (cor:urn:030:01): refuse a rename whose target is held, before anything is written. `agents.urn` is a global unique
+ * that a soft-deleted row still occupies, so the update below would otherwise fail with P2002 and surface as an internal
+ * error. When the system memory sits on the derived `<urn>-system` address (the one `syncSystemMemoryUrn` moves with the
+ * Agent), a memory holding the new address is a refusal too, so the Agent is never renamed ahead of a failed system move.
+ */
+async function assertRenameTargetFree(
+  tx: Prisma.TransactionClient,
+  a: { agentId: string; ownUrn: string; newUrn: string; systemMemoryId: string | null },
+): Promise<void> {
+  if (await tx.agent.findFirst({ where: { urn: a.newUrn, id: { not: a.agentId } }, select: { id: true } })) throw agentRenameTaken(a.newUrn);
+  if (!a.systemMemoryId) return;
+  const sys = await tx.memory.findUnique({ where: { id: a.systemMemoryId }, select: { urn: true } });
+  if (sys?.urn !== `${a.ownUrn}-system`) return; // an author-chosen system address never moves with the Agent
+  if (await tx.memory.findFirst({ where: { urn: `${a.newUrn}-system`, id: { not: a.systemMemoryId } }, select: { id: true } })) throw agentRenameTaken(a.newUrn);
+}
+
 /**
  * Owner-resolved inputs for {@link createAgentCore}: exactly one of
  * `organizationId` / `ownerUserId` is set (spec 047 XOR), and `namespace` is
@@ -1155,6 +1175,9 @@ export const agentMutations = {
           });
         }
         if (newUrn !== undefined) {
+          // #5427: a slug another Agent row holds (live or deleted) or a system address another memory holds is a typed
+          // refusal, decided before the alias is written, so nothing half-applies.
+          await assertRenameTargetFree(tx, { agentId: id, ownUrn: lockedRow?.urn ?? agent.urn, newUrn, systemMemoryId: agent.systemMemoryId });
           await recordUrnRename(tx, {
             entityType: 'AGENT',
             entityId: id,
@@ -1217,6 +1240,8 @@ export const agentMutations = {
           if (!promoteObservedOwner) throw promotionTargetNotFound(systemMemoryRef!);
           continue;
         }
+        // #5427: another rename or create took the slug between the check above and the write (the same unique): typed too.
+        if (newUrn !== undefined && isUrnUniqueViolationOf(err, ['Agent'])) throw agentRenameTaken(newUrn);
         if (err instanceof AgentLinkSetChangedError) {
           throw new GraphQLError(
             'The agent\'s knowledge links kept changing while publishing it; retry the request.',
