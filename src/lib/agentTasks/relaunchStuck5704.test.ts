@@ -21,6 +21,9 @@ import * as workerGate from '../../api/graphql/schema/resolvers.worker.js';
 import { joinHostForKey } from '../../test/agentTeamHost.js';
 import { settleRepairNotices } from './hostRepairNotice.js';
 import { taskStallTick } from '../../jobs/taskStallEvaluator.js';
+import { readFileSync } from 'node:fs';
+import { RELAUNCH_FAILED_REASONS, RELAUNCH_REFUSED_REASONS } from '../workerTerminal.js';
+import { CHOSEN_STATE_REASONS } from './relaunchStuck.js';
 
 vi.mock('../../integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../../lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
@@ -402,5 +405,19 @@ describe('acceptance 10 (hold): the #4247 notice is unchanged, and the alarm pos
     const all = await posts();
     expect(all).toHaveLength(1);
     expect(all[0].content).toMatch(/^Kit is dark on Orca One and was not relaunched \(attempt 1\): .+\.$/);
+  });
+});
+
+describe('the episode CHECK follows the closed reason sets', () => {
+  // A reason the host may send but the CHECK refuses would fail the whole terminal report's transaction; a new code in
+  // workerTerminal.ts must land in prisma/relaunch-stuck-invariants.sql (and a migration) with it.
+  it('admits exactly the refused and failed reasons that open an episode', () => {
+    const sql = readFileSync(new URL('../../../prisma/relaunch-stuck-invariants.sql', import.meta.url), 'utf8');
+    const listOf = (repair: string) => {
+      const m = sql.match(new RegExp(`repair = '${repair}' AND repair_reason IN \\(([^)]*)\\)`));
+      return (m?.[1] ?? '').split(',').map((x) => x.trim().replace(/'/g, '')).filter(Boolean).sort();
+    };
+    expect(listOf('RELAUNCH_REFUSED')).toEqual(RELAUNCH_REFUSED_REASONS.filter((r) => !CHOSEN_STATE_REASONS.has(r)).sort());
+    expect(listOf('RELAUNCH_FAILED')).toEqual(RELAUNCH_FAILED_REASONS.filter((r) => !CHOSEN_STATE_REASONS.has(r)).sort());
   });
 });
