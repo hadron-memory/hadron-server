@@ -12903,14 +12903,18 @@ export const typeDefs = `#graphql
     validateMemory(memoryRef: ID!, limit: Int): MemoryValidationResult!
 
     """
-    #1449 / #3222 (hrn:node:hadronmemory.com:specs:cor:api:120:04): what refers to the spec at loc
-    in a spec corpus (any memory since #1591): node URNs in the corpus text (inside URLs too) plus
-    real edges from corpus nodes. Exact citation, not descendants. One page at a time, in a stable
-    order: text references by node id, then field, then position, followed by edges by id. total
-    counts the whole list and hasMore says whether rows remain past this page. Default page 20,
-    limit: 0 is count-only, a negative limit is 0, a limit over 200 is served as 200, a negative
-    offset is 0. Paging bounds the response, not the work: each page still scans the whole corpus.
-    memoryRef accepts the memory's ID or URN.
+    #1449 / #3222 (hrn:node:hadronmemory.com:specs:cor:api:120:04, hrn:node:hadronmemory.com:specs:cor:spc:020:04):
+    what refers to the spec at loc in a spec corpus (any memory since #1591): node URNs in the corpus
+    text (inside URLs too) plus real edges from corpus nodes. Exact citation, not descendants. One page
+    at a time, in a stable order: text references by node id, then field (name, description, abstract,
+    content), then position, followed by edges by id. total counts the whole list and hasMore says
+    whether rows remain past this page. Default page 20, limit: 0 is count-only, a negative limit is 0,
+    a limit over 200 is served as 200, a negative offset is 0. Paging bounds the response, not the
+    work: each page still scans the whole corpus. memoryRef accepts the memory's ID or URN. Read gate
+    (#5767, hrn:node:hadronmemory.com:specs:cor:api:140:03): an unreadable and a missing memory answer
+    alike (MEMORY_NOT_FOUND), and an encrypted memory the caller can read refuses with
+    SPEC_CORPUS_ENCRYPTED_UNSUPPORTED (extensions.memoryId); readability is judged first, so an
+    unreadable encrypted memory answers as missing.
     """
     specBacklinksPage(memoryRef: ID!, loc: String!, limit: Int, offset: Int): SpecReferencePage!
 
@@ -12929,11 +12933,16 @@ export const typeDefs = `#graphql
     specDocument(memoryRef: ID!, loc: String!): SpecDocument!
 
     """
-    #1449 / #3222 (hrn:node:hadronmemory.com:specs:cor:api:120:04): references in a spec corpus (any
-    memory since #1591) that do not reach a written spec: URNs citing a missing loc or a placeholder,
-    edges to a placeholder or to a deleted spec of the corpus, and pending edges (field pendingEdge)
-    whose target is not a written node yet. Minting refuses while any remain. One page at a time, in
-    a stable order. Same read gate and refusals as specBacklinksPage. total counts the whole list and
+    #1449 / #3222 (hrn:node:hadronmemory.com:specs:cor:api:120:04, hrn:node:hadronmemory.com:specs:cor:spc:020:04):
+    references in a spec corpus (any memory since #1591) that do not reach a written spec: URNs citing
+    a missing loc or a placeholder; edges to a placeholder or to a deleted spec of the corpus; edges
+    into another memory whose target is a placeholder or deleted there, and every edge into a memory
+    the caller cannot read (named only by the target id, whatever its state); and pending edges (field
+    pendingEdge) whose target is not a written node yet. Minting refuses while any remain. One page at
+    a time, in a stable order: text references by node id, then field (name, description, abstract,
+    content), then position; then edges in four groups, each by id: edges to a placeholder spec of
+    this memory, edges into another memory, edges to a deleted spec of this memory, and pending edges.
+    Same read gate and refusals as specBacklinksPage (#5767). total counts the whole list and
     hasMore says whether rows remain past this page. Default page 20, limit: 0 is count-only, a
     negative limit is 0, a limit over 200 is served as 200, a negative offset is 0. Paging bounds the
     response, not the work: each page still scans the whole corpus. memoryRef accepts the memory's ID
