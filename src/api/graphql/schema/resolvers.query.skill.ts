@@ -7,9 +7,10 @@ import { createHash } from 'node:crypto';
 import { BATCH_READ_MAX_BYTES } from '../../../lib/batchRead.js';
 import { Prisma } from '../../../generated/prisma/index.js';
 import type { Context } from './resolvers.helpers.js';
-import { getAccessibleMemoryIds, memoryAccessFilter, isMemoryReadableCached } from './resolvers.helpers.js';
+import { getAccessibleMemoryIds, memoryAccessFilter, isMemoryReadableCached, canOpenMemoryRecordById } from './resolvers.helpers.js';
 import { decryptNodesBatch } from '../../../lib/nodeCrypto.js';
 import { resolveMemoryRef } from '../../../lib/entityRef/memoryRef.js';
+import { MemoryNotFoundError } from '../../../lib/asset/gate.js';
 import { resolveScopeRef } from '../../../lib/entityRef/scopeRef.js';
 import { resolveNodeRef } from '../../../lib/entityRef/nodeRef.js';
 import { NodeNotFoundError } from '../../../lib/entityRef/errors.js';
@@ -622,6 +623,10 @@ async function planSkills(input: SkillPlanInput, ctx: Context, selectedRefs?: st
       for (const ref of [...new Set(input.memories)]) {
         const { id } = await resolveMemoryRef(ctx.db, ref);
         if (!accessible.includes(id)) {
+          // #5598 (cor:api:140:03): a caller who cannot open the memory's record
+          // must not learn it exists, so this is the miss `resolveMemoryRef`
+          // throws. Only a caller who can open the record gets the denial.
+          if (!(await canOpenMemoryRecordById(ctx, id))) throw new MemoryNotFoundError(ref);
           // Named rather than silently dropped: a caller who asked for a
           // memory by name and got an empty plan would read it as "nothing
           // declared here", which is the same wrong answer as a short read.
