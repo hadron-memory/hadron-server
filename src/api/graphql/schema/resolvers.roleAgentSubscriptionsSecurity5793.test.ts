@@ -44,6 +44,37 @@ const add = (agentRef: string, name: string, c: Context) => M.addAgentTickerSubs
 const error = (p: Promise<unknown>) => p.then(() => null, (e: any) => ({ name: e.name, message: e.message, code: e.extensions?.code }));
 
 describe('#5793 agent editor and announcements', () => {
+  it('accepts 50 names and refuses the 51st and a 65-character name with the same typed code', async () => {
+    vi.spyOn(teamChat, 'postSystemNotice').mockResolvedValue(true);
+    await db.agentTickerSubscription.createMany({ data: Array.from({ length: 49 }, (_, i) => ({ agentId, name: `n${i}`, normalizedName: `n${i}` })) });
+    expect(await add(agentId, 'x'.repeat(64), ctx(ownerId))).toMatchObject({ changed: true });
+    expect((await error(add(agentId, 'another', ctx(ownerId))))?.code).toBe('AGENT_TICKER_SUBSCRIPTION_LIMIT');
+    expect((await error(add(agentId, 'x'.repeat(65), ctx(ownerId))))?.code).toBe('AGENT_TICKER_SUBSCRIPTION_LIMIT');
+    expect(await db.agentTickerSubscription.count({ where: { agentId } })).toBe(50);
+  });
+
+  it('serializes competing additions at 49 names', async () => {
+    vi.spyOn(teamChat, 'postSystemNotice').mockResolvedValue(true);
+    await db.agentTickerSubscription.createMany({ data: Array.from({ length: 49 }, (_, i) => ({ agentId, name: `n${i}`, normalizedName: `n${i}` })) });
+    const results = await Promise.all([error(add(agentId, 'one', ctx(ownerId))), error(add(agentId, 'two', ctx(ownerId)))]);
+    expect(results.filter(x => x === null)).toHaveLength(1);
+    expect(results.filter(x => x?.code === 'AGENT_TICKER_SUBSCRIPTION_LIMIT')).toHaveLength(1);
+    expect(await db.agentTickerSubscription.count({ where: { agentId } })).toBe(50);
+  });
+
+  it('sends inert fixed-content notices to every installation without tenant identities', async () => {
+    const post = vi.spyOn(teamChat, 'postSystemNotice').mockResolvedValue(true);
+    await db.agent.update({ where: { id: agentId }, data: { name: 'Role @all\nhttps://evil.example' } });
+    await add(agentId, 'https://evil.example/@all', ctx(ownerId));
+    expect(post).toHaveBeenCalledTimes(2);
+    for (const [, , body] of post.mock.calls) {
+      expect(body).toContain('added');
+      expect(body).not.toMatch(/[@\r\n\x00-\x1f]|https?:\/\/|\]\(/i);
+      expect(body).not.toContain(apps[0]);
+      expect(body).not.toContain(apps[1]);
+      expect(body).not.toContain(orgId);
+    }
+  });
   it('lets org OWNER and ADMIN edit; an App manager gets the same refusal as the shared Agent editor gate', async () => {
     vi.spyOn(teamChat, 'postSystemNotice').mockResolvedValue(true);
     expect(await add(agentId, 'Owner ticker', ctx(ownerId))).toMatchObject({ changed: true });
@@ -94,6 +125,15 @@ describe('#5793 agent editor and announcements', () => {
     const refusal = await denied.get('hadron_agent_ticker_subscription_add')!({ agentRef: agentId, name: 'Forbidden' });
     expect(refusal.isError).toBe(true);
     expect((await Q.agentTickerSubscriptions({}, { agentRef: agentId }, ctx(ownerId))).map((x: any) => x.name)).not.toContain('Forbidden');
+  });
+
+  it('returns the same typed limit refusal through MCP', async () => {
+    vi.spyOn(teamChat, 'postSystemNotice').mockResolvedValue(true);
+    const handlers = new Map<string, (args: any) => Promise<any>>();
+    registerTickerTools({ tool: (name: string, _description: string, _shape: unknown, handler: (args: any) => Promise<any>) => handlers.set(name, handler) } as any, { db, auth: { userId: ownerId, roles: ['READER'] } as any });
+    const result = await handlers.get('hadron_agent_ticker_subscription_add')!({ agentRef: agentId, name: 'x'.repeat(65) });
+    expect(result.isError).toBe(true);
+    expect(JSON.stringify(result)).toContain('[agent_ticker_subscription_limit]');
   });
 
 

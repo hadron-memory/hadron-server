@@ -1,5 +1,6 @@
 /** #5793: Agent-owned names; App-local tickers remain the authority for wakes. */
 import { Prisma } from '../../../generated/prisma/index.js';
+import { GraphQLError } from 'graphql';
 import { AgentNotFoundError } from '../../../lib/entityRef/errors.js';
 import { absentAsWorkerRefusal, assertNoWorkerSessionAgentManagement, type AgentManagementOp } from '../../../lib/auth/agentManagementWorkerSession.js';
 import { withAuthorizedTx } from './authorizedTx.js';
@@ -8,11 +9,21 @@ import { requireAgentAccess, resolveReadableAgentRef, type Context } from './res
 
 type AgentGate = { id: string; organizationId: string | null; ownerUserId: string | null };
 const absent = (e: unknown): boolean => e instanceof AgentNotFoundError;
+const MAX_NAMES = 50;
+const MAX_NAME_LENGTH = 64;
+const limitRefusal = () => new GraphQLError('An Agent may follow at most 50 ticker names of at most 64 characters each.', { extensions: { code: 'AGENT_TICKER_SUBSCRIPTION_LIMIT' } });
+
+// Render both user-chosen names as inert text, including in foreign App chats.
+function noticeText(value: string): string {
+  return value.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, '')
+    .replace(/@/g, '＠').replace(/\./g, '．').replace(/:/g, '：').replace(/\//g, '／')
+    .replace(/\[/g, '［').replace(/\]/g, '］').replace(/\(/g, '（').replace(/\)/g, '）');
+}
 
 async function change(ctx: Context, ref: string, rawName: string, op: AgentManagementOp, add: boolean) {
   const agent: AgentGate = await absentAsWorkerRefusal(op, () => resolveReadableAgentRef(ctx, ref), absent);
   await requireAgentAccess(ctx, agent, 'ADMIN');
-  const name = cleanName(rawName);
+  const name = typeof rawName === 'string' ? rawName.trim() : '';
   const changed = await withAuthorizedTx(ctx, [
     { kind: 'agent', id: agent.id },
     ...(agent.organizationId ? [{ kind: 'org' as const, id: agent.organizationId }] : []),
@@ -25,11 +36,14 @@ async function change(ctx: Context, ref: string, rawName: string, op: AgentManag
     assertNoWorkerSessionAgentManagement(op);
   }, async (tx: Prisma.TransactionClient) => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${'agent-ticker-subscriptions:' + agent.id}, 0))`;
+    if (name.length > MAX_NAME_LENGTH) throw limitRefusal();
+    cleanName(name);
     const folded = await tx.$queryRaw<Array<{ normalizedName: string }>>`SELECT lower(${name}) AS "normalizedName"`;
     const normalizedName = folded[0]!.normalizedName;
     const existing = await tx.agentTickerSubscription.findUnique({ where: { agentId_normalizedName: { agentId: agent.id, normalizedName } } });
     if (add) {
       if (existing) return false;
+      if (await tx.agentTickerSubscription.count({ where: { agentId: agent.id } }) >= MAX_NAMES) throw limitRefusal();
       await tx.agentTickerSubscription.create({ data: { agentId: agent.id, name, normalizedName } });
       return true;
     }
@@ -44,7 +58,7 @@ async function change(ctx: Context, ref: string, rawName: string, op: AgentManag
     const { postSystemNotice } = await import('./resolvers.teamChat.js');
     for (const { appId } of installs) {
       try {
-        if (!await postSystemNotice(ctx.db, appId, `Role Agent ${agentName} ${add ? 'added' : 'removed'} a ticker subscription: ${name}.`)) {
+        if (!await postSystemNotice(ctx.db, appId, `Role Agent ${noticeText(agentName)} ${add ? 'added' : 'removed'} a ticker subscription: ${noticeText(name)}.`)) {
           announcementFailed = true;
         }
       } catch { announcementFailed = true; }
