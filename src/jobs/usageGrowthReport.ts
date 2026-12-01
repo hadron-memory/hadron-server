@@ -9,9 +9,10 @@
  * run (`table_bytes_since_last`, `unknown` on the first run after a boot). The per-type counts are platform-level
  * aggregates: no memory, user or node appears in them.
  *
- * The type labels are caller-written (`UsageEventInput.type` is a free string, cor:dmo:080:02), so the line lists a
- * label only when it matches `[A-Za-z0-9._-]{1,40}`, and at most 20 of them (the most frequent); every other row is
- * counted in one `other` bucket, so no label can forge a field or a second line and the totals stay exact (#5699).
+ * The type labels are caller-written (`UsageEventInput.type` is a free string, cor:dmo:080:02), so the line lists only
+ * the known kinds (KNOWN_USAGE_TYPES) and counts every other row in one `other` bucket: no caller-written text reaches
+ * the line, so a label can neither forge a field or a second line nor carry an id or token, and the totals stay
+ * exact (#5699).
  *
  * Read-only: three plain SELECTs, nothing above ACCESS SHARE, no row written, no usage event recorded. Deliberately
  * NOT on `/health` or `/ready` (cor:api:270:01: a failing check would pull containers from routing); remaining disk
@@ -111,28 +112,38 @@ export async function readUsageGrowth(db: PrismaClient, now: Date = new Date()):
 
 const total = (m: Record<string, number>): number => Object.values(m).reduce((a, b) => a + b, 0);
 
-/** A type label the report line may carry as is (#5699): anything else is counted in `other`. */
-const LOGGABLE_TYPE = /^[A-Za-z0-9._-]{1,40}$/;
-/** The most labels one `types_*` field lists; the rest are counted in `other`. */
-export const MAX_LOGGED_TYPES = 20;
+/**
+ * The usage-event kinds the report line names (#5699). The five kinds cor:dmo:080:02 documents, and the four the
+ * server writes itself (`app-run`, `ai-config-test`, `ai-config-test-chat` and `embedding`, through `recordLlmUsage`).
+ * `type` stays a free string; a kind missing here is still counted, in `other`. Add a kind here when the server
+ * starts writing it.
+ */
+export const KNOWN_USAGE_TYPES: ReadonlySet<string> = new Set([
+  'read',
+  'write',
+  'action-run',
+  'edge-traversal',
+  'session-summary',
+  'app-run',
+  'ai-config-test',
+  'ai-config-test-chat',
+  'embedding',
+]);
 const OTHER_TYPE = 'other';
 
 /**
- * The `types_*` field of the line: up to MAX_LOGGED_TYPES loggable labels (the most frequent; ties by name), sorted
- * by name, then `other` with every remaining row (a label spelled `other` adds to it). Caller-written labels never
- * reach the line unchecked (#5699, cor:dmo:080:02).
+ * The `types_*` field of the line: the known kinds present, sorted by name, then `other` with every remaining row.
+ * A caller-written label never reaches the line (#5699, cor:dmo:080:02).
  */
 const typesText = (m: Record<string, number>): string => {
   let other = 0;
-  const loggable: [string, number][] = [];
+  const known: [string, number][] = [];
   for (const [t, n] of Object.entries(m)) {
-    if (t !== OTHER_TYPE && LOGGABLE_TYPE.test(t)) loggable.push([t, n]);
+    if (KNOWN_USAGE_TYPES.has(t)) known.push([t, n]);
     else other += n;
   }
-  loggable.sort(([a, x], [b, y]) => y - x || (a < b ? -1 : a > b ? 1 : 0));
-  for (const [, n] of loggable.slice(MAX_LOGGED_TYPES)) other += n;
-  const listed = loggable.slice(0, MAX_LOGGED_TYPES).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
-  const parts = listed.map(([t, n]) => `${t}:${n}`);
+  known.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  const parts = known.map(([t, n]) => `${t}:${n}`);
   if (other > 0) parts.push(`${OTHER_TYPE}:${other}`);
   return parts.join(',') || 'none';
 };
@@ -208,7 +219,8 @@ export function startUsageGrowthReportLoop(
     try {
       await runUsageGrowthReport(db, state);
     } catch (err) {
-      console.error('[usage-growth-report] failed:', err instanceof Error ? err.message : 'unknown');
+      // The class name only: a database error's message can carry connection or query text (#5699).
+      console.error(`usage_growth.report_failed error=${errorClass(err)}`);
     }
   };
   return setTimeout(() => {

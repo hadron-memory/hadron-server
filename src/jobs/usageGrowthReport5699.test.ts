@@ -11,6 +11,8 @@ import {
   runUsageGrowthReport,
   newUsageGrowthState,
   resetUsageGrowthWarningsForTests,
+  startUsageGrowthReportLoop,
+  KNOWN_USAGE_TYPES,
 } from './usageGrowthReport.js';
 
 // #5699: follow-ups to the #5608 report from #5677's seats (items 1, 2, 6, 7 and 9 in part are pinned here).
@@ -124,32 +126,32 @@ describe('item 7: caller-written type labels cannot forge the report line', () =
     expect(line).toMatch(/ rows_24h=5 /);
   });
 
-  it('labels over 40 characters or outside [A-Za-z0-9._-] go to other; allowed ones are logged as is', async () => {
+  it('a well-formed but unknown label (an id, a token) is folded into other; only known kinds are named', async () => {
     const log = vi.spyOn(console, 'log').mockImplementation(() => {});
     const at = new Date(NOW.getTime() - H);
-    await seed('x'.repeat(40), at, 1);
-    await seed('y'.repeat(41), at, 1);
-    await seed('a.b_c-D9', at, 1);
-    for (const bad of ['a=b', 'a,b', 'a:b', 'é', '', 'a\tb']) await seed(bad, at, 1);
+    const sensitive = ['usr_01a2b3c4d5e6f7a8b9c0', 'hdr_user_abcdef0123456789', 'node-01a23172768074fb', 'x'.repeat(40)];
+    for (const t of sensitive) await seed(t, at, 1);
+    await seed('write', at, 2);
+    await seed('embedding', at, 1);
     await runUsageGrowthReport(db, newUsageGrowthState(), NOW);
     const line = lastLine(log);
-    expect(line).toMatch(new RegExp(` types_24h=a\\.b_c-D9:1,${'x'.repeat(40)}:1,other:7 `));
-    expect(line).toMatch(/ rows_24h=9 /);
+    for (const t of sensitive) expect(line).not.toContain(t);
+    expect(line).toMatch(/ types_24h=embedding:1,write:2,other:4 /);
+    expect(line).toMatch(/ rows_24h=7 /);
   });
 
-  it('at most 20 labels are listed, the most frequent first chosen; the rest fold into other with exact totals', async () => {
+  it('every known kind is named, sorted by name, and the list cannot grow past them', async () => {
     const log = vi.spyOn(console, 'log').mockImplementation(() => {});
     const at = new Date(NOW.getTime() - H);
-    // 22 allowed labels: t00 and t01 get 1 row each, t02..t21 get 2 rows each. By name t00 and t01 sort first, so
-    // listing by name instead of by frequency would keep them and drop t20 and t21.
-    for (let i = 0; i < 22; i++) await seed(`t${String(i).padStart(2, '0')}`, at, i < 2 ? 1 : 2);
+    const known = [...KNOWN_USAGE_TYPES];
+    for (const t of known) await seed(t, at, 1);
+    for (let i = 0; i < 30; i++) await seed(`k${i}`, at, 1);
     await runUsageGrowthReport(db, newUsageGrowthState(), NOW);
-    const line = lastLine(log);
-    const listed = /types_24h=(\S+)/.exec(line)?.[1].split(',') ?? [];
-    expect(listed).toHaveLength(21);
-    expect(listed.at(-1)).toBe('other:2');
-    expect(listed.slice(0, 20)).toEqual(Array.from({ length: 20 }, (_, i) => `t${String(i + 2).padStart(2, '0')}:2`));
-    expect(line).toMatch(/ rows_24h=42 /);
+    const listed = /types_24h=(\S+)/.exec(lastLine(log))?.[1].split(',') ?? [];
+    expect(listed).toEqual([...[...known].sort().map((t) => `${t}:1`), 'other:30']);
+    expect(known).toEqual(
+      expect.arrayContaining(['read', 'write', 'action-run', 'edge-traversal', 'session-summary', 'app-run', 'embedding']),
+    );
   });
 
   it('a valid label spelled other adds to the bucket rather than appearing twice', async () => {
@@ -159,5 +161,37 @@ describe('item 7: caller-written type labels cannot forge the report line', () =
     await seed('a b', at, 1);
     await runUsageGrowthReport(db, newUsageGrowthState(), NOW);
     expect(lastLine(log)).toMatch(/ types_24h=other:3 /);
+  });
+});
+
+describe('nothing caller-written or error text reaches Sentry or the failure lines', () => {
+  it('the Sentry message is the fixed string, whatever the type labels are', async () => {
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    await seed('a b\nforged', new Date(NOW.getTime() - H), 1);
+    process.env.USAGE_GROWTH_ALARM_DB_BYTES = '1';
+    await runUsageGrowthReport(db, newUsageGrowthState(), NOW);
+    expect(captureMock).toHaveBeenCalledTimes(1);
+    expect(captureMock.mock.calls[0][0]).toBe('Database size is over the usage growth alarm threshold');
+  });
+
+  it('a failed run logs the error class only, never the message', async () => {
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    process.env.NODE_ENV = 'production';
+    delete process.env.DISABLE_USAGE_GROWTH_REPORT;
+    const failing = {
+      $queryRaw: vi.fn(async () => {
+        throw new RangeError('connect postgres://holger:pw@db.internal:5432/hadron SELECT secret');
+      }),
+    } as unknown as typeof db;
+    vi.useFakeTimers();
+    try {
+      expect(startUsageGrowthReportLoop(failing, { initialDelayMs: 1, intervalMs: 60_000 })).not.toBeNull();
+      await vi.advanceTimersByTimeAsync(5);
+    } finally {
+      vi.clearAllTimers();
+      vi.useRealTimers();
+    }
+    const lines = err.mock.calls.map((c) => c.map(String).join(' '));
+    expect(lines).toEqual(['usage_growth.report_failed error=RangeError']);
   });
 });
