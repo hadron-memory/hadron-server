@@ -32,7 +32,7 @@ import { chatNotFoundError } from '../../../lib/chatNotFound.js';
 import { translateSessionExpired } from '../../../lib/channels.js';
 import { decryptNodeFields, getMemoryEncryptionInfo } from '../../../lib/nodeCrypto.js';
 import { withAuthorizedTx } from './authorizedTx.js';
-import { isMemoryReadableCached, isPlatformAdmin, rethrowAiConfigTyped, type Context } from './resolvers.helpers.js';
+import { appViewIsMemberOnly, isMemoryReadableCached, isPlatformAdmin, rethrowAiConfigTyped, type Context } from './resolvers.helpers.js';
 
 type AppRow = { id: string; organizationId: string | null; ownerUserId: string | null };
 
@@ -68,6 +68,7 @@ export const chatbotAiConfigTypeResolvers = {
       ? { id: a.id, organizationId: a.organizationId, ownerUserId: a.ownerUserId }
       : await ctx.db.app.findUnique({ where: { id: a.id }, select: { id: true, organizationId: true, ownerUserId: true } });
     if (!app) return null;
+    if (await appViewIsMemberOnly(ctx, app)) return null; // #5636: the AI configuration is the owning user's alone (cor:dmo:050:10)
     if (!(await isMember(ctx, app)) && !(await mayChoose(ctx, app))) return null;
     if (a.chatbotAiConfigId !== undefined) return a.chatbotAiConfigId;
     return (await ctx.db.app.findUnique({ where: { id: a.id }, select: { chatbotAiConfigId: true } }))?.chatbotAiConfigId ?? null;

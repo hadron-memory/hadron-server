@@ -97,7 +97,6 @@ import { userUrn } from '../lib/userHandle.js';
 import { registerCommentTools } from './commentTools.js';
 import { registerQuestionTools } from './questionTools.js';
 import { registerAssetTools } from './assetTools.js';
-import { registerAutomationReadGrantTools } from './automationReadGrantTools.js';
 import { signingSurfacePolicy, switchCapabilities } from '../lib/signing/surface.js';
 import { registerSigningTools } from './signingTools.js';
 import { registerAgentTaskTools } from './agentTaskTools.js';
@@ -4103,7 +4102,6 @@ export function createMcpServerInstance(
   registerCommentTools(server, { db, auth });
   registerQuestionTools(server, { db, auth }); // #4430: Questions S6
   registerAssetTools(server, { db, auth });
-  registerAutomationReadGrantTools(server, { db, auth });
   registerAutomationTeamSnapshotGrantTools(server, { db, auth });
 
   // ── #1632 — signing requests (cor:dmo:130): request and read, never sign ──

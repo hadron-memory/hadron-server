@@ -467,7 +467,16 @@ import { serverInfoFieldPresence } from '../lib/signing/surface.js';
 // clears the database's own 60-second floor (#5505's later contract step) whatever the clock difference with the database. A row dated
 // 60 to 65 seconds ahead that was accepted before is now BAD_USER_INPUT. The refusal for a row the database judges too soon now reads
 // "too soon by the database's clock" (was "already in the past"); same code. (Renumbered from 0.67.0 when main took it for #5453 PR B, then from 0.71.0 when main took it for #5611; 0.68.0 and 0.69.0 are claimed by open PRs; 0.70.0 is #5186.)
-// 0.73.0 — BREAKING (SDL rename, no alias) (#5280, cor:api:140:01, cor:api:140:03): eight arguments that named an entity by primary
+// 0.76.0 — BREAKING (SDL removal + migration) (#5446, the contract step of #5404 (0.58.0); cor:acl:140:02, cor:agt:010:01): the retired
+// unsigned-grant doors are REMOVED, now that hadron-cli v0.63.0 (carrying hadron-cli#3319) no longer calls them. GraphQL: the queries
+// `appMemoryWriteGrants` and `automationReadGrants`, the mutations `setAppMemoryWriteGrant`, `revokeAppMemoryWriteGrant`,
+// `setAutomationReadGrant` and `revokeAutomationReadGrant`, the types `AppMemoryWriteGrant` and `AutomationReadGrant`, and the field
+// `AutomationApproval.readGrants` (always empty since 0.58.0) are gone: a query naming one fails validation like any unknown field. MCP:
+// `hadron_set_automation_read_grant`, `hadron_revoke_automation_read_grant` and `hadron_list_automation_read_grants` are no longer listed
+// and answer as an unknown tool. The `DOOR_RETIRED` code is gone with them. The migration drops the four tables (empty since 0.58.0) and
+// their trigger functions, waiting at most 5 s for a lock and refusing with HDPRF (boot retries) when it is not granted. The signed
+// `memory.read` and `memory.write` grants (`createGrant`) are unchanged. (Renumbered from 0.66.0, which main took with #5461 (#5453 PR A), then from 0.69.0, which main passed at 0.71.0 (#5611); 0.72.0 is #5505; 0.73.0-0.75.0 are claimed by open PRs.)
+// 0.77.0 — BREAKING (SDL rename, no alias) (#5280, cor:api:140:01, cor:api:140:03): eight arguments that named an entity by primary
 // key only now take a reference, the id or the entity's URN: `recoveryEdges(edgeIds:)` is `edgeRefs`, `questions(assigneeId:,
 // askedByWorkerId:, askedByAppId:)` are `assigneeRef`, `askedByWorkerRef`, `askedByAppRef`, `updateAiServiceConfig(id:)`,
 // `testAiServiceConfig(id:)` and `deleteAiServiceConfig(id:)` take `ref`, and `setAppChatbotAiConfig(configId:)` takes `configRef`. A
@@ -477,8 +486,8 @@ import { serverInfoFieldPresence } from '../lib/signing/surface.js';
 // string that is neither an id nor a URN is URN_NOT_QUALIFIED (before, it was absent). A config URN naming another owner's config answers AiServiceConfigNotFoundError, as a missing one; a bare id keeps
 // its old answers. The MCP tools keep their argument names (`hadron_list_recovery_edges.edgeIds`, `hadron_list_questions.assigneeId`) and
 // now also accept URNs there. (Was 0.68.0 in review; renumbered above main's 0.71.0 so the version tells a client whether the
-// renamed arguments exist. 0.72.0 is left to #5512, which queues ahead with the same bump.)
-export const HADRON_SERVER_VERSION = '0.73.0';
+// renamed arguments exist. 0.72.0 is left to #5512, which queues ahead with the same bump; then renumbered from 0.73.0 above main's 0.76.0 (#5446), 0.73.0-0.75.0 being claimed by open PRs.)
+export const HADRON_SERVER_VERSION = '0.77.0';
 
 /**
  * #1006 — the MCP surface's CAPABILITY tokens: what this build can actually do,
