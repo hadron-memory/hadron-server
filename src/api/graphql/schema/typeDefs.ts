@@ -5069,6 +5069,10 @@ export const typeDefs = `#graphql
     """
     shares: [MemoryShare!]!
     """
+    True only when the caller is the strict owner of this personal memory (the same rule \`shares\` applies); false for everyone else, including impersonation and platform admins. Answers whether the caller may read the share list; do not use it to offer share changes.
+    """
+    canSeeShares: Boolean!
+    """
     The caller's OWN share of this memory (they are the grantee), or
     null. Grantee-readable — unlike shares (strict owner only),
     this returns at most the single MemoryShare row keyed
