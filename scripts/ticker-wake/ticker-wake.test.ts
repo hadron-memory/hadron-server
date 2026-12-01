@@ -3765,6 +3765,29 @@ describe('#5579 — the needs-person escalation post', () => {
     expect(f.posts).toHaveLength(1);
   });
 
+  it('#5754 rotates a failed lookup behind other pending pages', async () => {
+    const { c, run } = twoRetained();
+    f.wakes = [];
+    const make = (workerId: string, enqueueSeq: number) => ({
+      state: 'ambiguous', coverage: ['T:1'], receiver: 'term_old#inc-old', at: T0 - 3600000,
+      detail: 'accepted', text: 'old', handle: 'term_old', workerId, workerName: workerId,
+      postState: 'pending', enqueueSeq,
+    });
+    writeFileSync(needsPersonFile(), JSON.stringify({ first: make('w-0', 1), second: make('w-1', 2) }));
+    c.tickerEscalation.fallbackDestination = 'Bill';
+    const lookup = async (argv: string[]) => {
+      if (argv.some((v) => v === 'w=w-0')) throw new Error('injected lookup outage');
+      return run(argv);
+    };
+    await pass(c, run, { now: () => T0, budgetMs: 120_000, runAsync: lookup, runPost: f.runPost }, (l) => lines.push(l));
+    expect(f.posts).toHaveLength(0);
+    const state = archived();
+    expect(state.find((e) => e.workerId === 'w-0').enqueueSeq).toBeGreaterThan(state.find((e) => e.workerId === 'w-1').enqueueSeq);
+    await pass(c, run, { now: () => T0 + 1, budgetMs: 120_000, runAsync: lookup, runPost: f.runPost }, (l) => lines.push(l));
+    expect(f.posts).toHaveLength(1);
+    expect(f.posts[0].argv.at(-1)).toContain('w-1');
+  });
+
   it('#5754 a marked page is never replayed after a crash before post', async () => {
     const { c, run } = twoRetained();
     f.wakes = [];
