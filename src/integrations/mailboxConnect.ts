@@ -33,6 +33,7 @@ import { requireOrgRole } from '../api/graphql/schema/resolvers.helpers.js';
 import { createToolConnection, deleteToolConnection, subscribeToolFolder } from '../lib/emailClient.js';
 import { db } from './db/client.js';
 import { faultRequestId, logInternalFault, respondInternalFault } from '../lib/internalFault.js';
+import { collapseLineBreaks } from '../lib/collapseLineBreaks.js';
 import { isPortalPath, portalPathOrRoot } from './portalRedirect.js';
 
 export interface MailboxConnectConfig {
@@ -271,6 +272,41 @@ const STABLE_PROVIDER_ERRORS = new Set([
   'login_required',
   'consent_required',
 ]);
+
+/** The longest provider `error` value the callback logs, in characters (code points); stated in #5770. */
+export const PROVIDER_ERROR_LOG_MAX = 200;
+
+/**
+ * #5770 (cor:api:260:01): the log form of an unmapped provider `error` query value — caller-typed text, so it is made
+ * safe before it reaches the log. A repeated parameter arrives as an array (or, with bracket syntax, an object), so a
+ * non-string is serialized as JSON instead of failing the callback. Control characters (C0, DEL, C1, U+2028/U+2029)
+ * collapse to a space through the shared `collapseLineBreaks`, so the value cannot plant a log line of its own; then it
+ * is cut at {@link PROVIDER_ERROR_LOG_MAX} code points (never inside a surrogate pair). `length` is the code-point
+ * length before the cut.
+ */
+export function providerErrorForLog(value: unknown): { error: string; length: number; truncated: boolean } {
+  let text: string;
+  if (typeof value === 'string') {
+    text = value;
+  } else {
+    try {
+      text = JSON.stringify(value) ?? String(value);
+    } catch {
+      text = Object.prototype.toString.call(value);
+    }
+  }
+  const points = Array.from(collapseLineBreaks(text));
+  return {
+    error: points.slice(0, PROVIDER_ERROR_LOG_MAX).join(''),
+    length: points.length,
+    truncated: points.length > PROVIDER_ERROR_LOG_MAX,
+  };
+}
+
+/** The request id this response carries in `X-Request-Id` (set on arrival), or a fresh one outside a request. */
+function callbackRequestId(res: Response): string {
+  return typeof res.locals?.requestId === 'string' ? res.locals.requestId : faultRequestId();
+}
 
 const escapeHtml = (s: string): string =>
   s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
@@ -591,25 +627,39 @@ export function mountMailboxConnectRoutes(app: Express, cfg: MailboxConnectConfi
     const { code, state, error: oauthError } = req.query as {
       code?: string;
       state?: string;
-      error?: string;
+      // A repeated `error` parameter arrives as an array (#5770): only ever compared against the stable set or logged
+      // through providerErrorForLog, never used as a string.
+      error?: unknown;
     };
 
     const frontendUrl = process.env.FRONTEND_URL || 'http://localhost:5173';
 
     if (oauthError) {
+      const stable = typeof oauthError === 'string' && STABLE_PROVIDER_ERRORS.has(oauthError) ? oauthError : null;
+      if (stable === null) {
+        // #5770 (cor:api:260:01): the caller sees `provider_error`; the value goes to the log, made safe, and nothing
+        // else from the query (not `code`, not `state`). A provider's own error is not our fault, so a warning, not an
+        // internal_fault line.
+        // eslint-disable-next-line no-console
+        console.warn(`[${cfg.logPrefix}] provider_error_unmapped`, {
+          requestId: callbackRequestId(res),
+          site: `${cfg.routeName}/callback`,
+          ...providerErrorForLog(oauthError),
+        });
+      }
       // A refused flow consumes its state too, so it cannot be replayed into a success. #2897: the origin lives on
       // the pending state, so a GraphQL-started flow ends on the server page instead of the portal.
       const refused = state ? pendingStates.get(state) : undefined;
       if (state) pendingStates.delete(state);
       if (refused?.origin === 'graphql') {
-        const failureCode = STABLE_PROVIDER_ERRORS.has(oauthError) ? oauthError : 'provider_error';
+        const failureCode = stable ?? 'provider_error';
         await settleConnectionFlow(refused.flowId, { failureCode });
         sendConnectDonePage(res, { provider: cfg.provider, ok: false, code: failureCode });
         return;
       }
       // #5612 (cor:api:260:01): a stable code, never the caller-typed value, the same mapping the graphql arm uses.
       const errorUrl = new URL('/app/dashboard', frontendUrl);
-      errorUrl.searchParams.set('exchangeError', STABLE_PROVIDER_ERRORS.has(oauthError) ? oauthError : 'provider_error');
+      errorUrl.searchParams.set('exchangeError', stable ?? 'provider_error');
       errorUrl.searchParams.set('provider', cfg.provider);
       res.redirect(errorUrl.toString());
       return;
@@ -667,7 +717,8 @@ export function mountMailboxConnectRoutes(app: Express, cfg: MailboxConnectConfi
       // DB outage doesn't masquerade as "not authorized" (PR-509 Copilot
       // review).
       const forbidden = err instanceof Error && err.message === 'Forbidden';
-      if (!forbidden) console.error(`${cfg.routeName}/callback re-check error:`, err);
+      // #5770: an operational fault goes through the shared fault log with the request id; a refusal logs nothing.
+      if (!forbidden) logInternalFault(cfg.logPrefix, `${cfg.routeName}/callback/re-check`, callbackRequestId(res), err);
       if (pending.origin === 'graphql') {
         const failureCode = forbidden ? 'not_authorized' : 'server_error';
         await settleConnectionFlow(pending.flowId, { failureCode });
@@ -831,8 +882,7 @@ export function mountMailboxConnectRoutes(app: Express, cfg: MailboxConnectConfi
       // — not pass as an authority refusal (Gaia P2 on the #5590 delta).
       const forbidden = err instanceof GraphQLError && err.extensions?.code === AUTHORIZATION_DENIED_CODE;
       if (!forbidden) {
-        const requestId = typeof res.locals?.requestId === 'string' ? res.locals.requestId : faultRequestId();
-        logInternalFault(cfg.logPrefix, `${cfg.routeName}/callback`, requestId, err);
+        logInternalFault(cfg.logPrefix, `${cfg.routeName}/callback`, callbackRequestId(res), err);
       }
       // If the tool already minted a connection but core failed to record it,
       // tear the orphan down — otherwise every failed attempt leaks a live
