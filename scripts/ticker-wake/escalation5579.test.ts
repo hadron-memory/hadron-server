@@ -95,6 +95,23 @@ const ENTRY = {
   requestId: 'r1', tasks: {}, checkedBefore: null,
 };
 
+describe('#5626 — deterministic manager ordering', () => {
+  it.each(['app', 'org'] as const)('%s manager IDs use code-unit order even under Czech collation', async (arm) => {
+    const original = String.prototype.localeCompare;
+    expect(original.call('ch', 'ci', 'cs')).toBeGreaterThan(0); // fail loudly if the runtime lacks Czech collation
+    String.prototype.localeCompare = function (other: string) { return original.call(String(this), other, 'cs'); };
+    try {
+      const members = [
+        { role: arm === 'app' ? 'owner' : 'ADMIN', user: { id: 'ci', name: 'Irene', handle: 'irene' } },
+        { role: arm === 'app' ? 'owner' : 'ADMIN', user: { id: 'ch', name: 'Hana', handle: 'hana' } },
+      ];
+      const app = { organizationId: arm === 'org' ? 'org' : null, members: arm === 'app' ? members : [] };
+      const result = await resolveEscalationTarget(esc(), walkRun({}, app, arm === 'org' ? members : []).run, 'w-ada');
+      expect(result).toEqual({ target: { name: 'Hana', mention: 'hana', via: 'app-manager' } });
+    } finally { String.prototype.localeCompare = original; }
+  });
+});
+
 describe('#5579 — the destination queries', () => {
   const schema = buildSchema(typeDefs);
   it('WORKER_HEAD validates against the real typeDefs and reads reportsTo with the retired flag', () => {
@@ -326,12 +343,18 @@ describe('#5579 — posting (one closed-code line per outcome; never throws; nev
     expect(p.calls).toHaveLength(0);
     expect(c.lines).toEqual(['needs-person escalation not posted (posting directory unset)']);
   });
-  it('unbound directory (CLI exit 4): one attempt, one closed-code line, no fallback credential', async () => {
-    const p = postSpy(() => ({ code: 4, stdout: '', stderr: '' }));
+  it.each(['', JSON.stringify({ error: { code: 4, message: 'no worker session is bound' } })])('unbound directory (CLI exit 4): one attempt and one closed-code line', async (stdout) => {
+    const p = postSpy(() => ({ code: 4, stdout, stderr: '' }));
     const c = capture();
     await postNeedsPersonEscalation(esc('/tmp/posting'), walkRun({ 'w-ada': { id: 'w-bruce', name: 'Bruce' } }).run, p.run, WORKER, ENTRY, c.log);
     expect(p.calls).toHaveLength(1); // sent once, never retried
-    expect(c.lines).toEqual(['needs-person escalation not posted (posting directory unbound or not found)']);
+    expect(c.lines).toEqual(['needs-person escalation not posted (posting directory unbound)']);
+  });
+  it('#5626 logs an exit-4 App refusal by server code, not as an unbound directory', async () => {
+    const p = postSpy(() => ({ code: 4, stdout: JSON.stringify({ error: { code: 4, serverCode: 'APP_NOT_FOUND' } }), stderr: '' }));
+    const c = capture();
+    await postNeedsPersonEscalation(esc('/tmp/posting'), walkRun({ 'w-ada': { id: 'w-bruce', name: 'Bruce' } }).run, p.run, WORKER, ENTRY, c.log);
+    expect(c.lines).toEqual(['needs-person escalation not posted (refused: APP_NOT_FOUND)']);
   });
   it('a usage refusal (exit 2) logs the envelope\'s public serverCode like any other refusal', async () => {
     const p = postSpy(() => ({ code: 2, stdout: JSON.stringify({ error: { code: 'BODY_TOO_LARGE', serverCode: 'TEAM_CHAT_BODY_TOO_LARGE' } }), stderr: '' }));
@@ -457,12 +480,20 @@ describe('#5579 — CI tsc never covers scripts/, so this file pins its own type
       throw e;
     }
   };
+  const diagnostics = (output: string): string[] => output
+    .split('\n')
+    .filter((l) => /error TS\d+:/.test(l))
+    .map((l) => l.replace(/\(\d+,\d+\)/, ''))
+    .sort();
+  it('#5626 catches global and file-anchored compiler diagnostics', () => {
+    const out = "error TS6053: File 'missing.ts' not found.\nerror TS5023: Unknown compiler option.\nfile.ts(1,2): error TS1234: broken";
+    expect(diagnostics(out)).toEqual([
+      "error TS5023: Unknown compiler option.",
+      "error TS6053: File 'missing.ts' not found.",
+      'file.ts: error TS1234: broken',
+    ]);
+  });
   it('the strict error multiset is empty (the #5624 baseline is clean; any error is a regression)', () => {
-    const errors = runTsc()
-      .split('\n')
-      .filter((l) => /: error TS\d+: /.test(l))
-      .map((l) => l.replace(/\(\d+,\d+\)/, ''))
-      .sort();
-    expect(errors).toEqual([]);
+    expect(diagnostics(runTsc())).toEqual([]);
   }, 120_000);
 });

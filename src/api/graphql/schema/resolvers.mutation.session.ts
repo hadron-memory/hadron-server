@@ -64,6 +64,7 @@ import {
   handoffSessionId,
 } from '../../../lib/workerHandoff.js';
 import { assembleRunNodePrompt } from '../../../lib/runNodeRender.js';
+import { usageActionArgs } from '../../../lib/templateArgs.js';
 import { foreignIncludeReader } from '../../../lib/includes/foreignIncludeReader.js';
 import { deriveEdgeLoc, edgeLocDecodesAsDerived } from '../../../lib/edgeLoc.js';
 import { generateUniqueHandle } from '../../../lib/userHandle.js';
@@ -3559,12 +3560,8 @@ export const sessionMutations = {
           ? (argsInput as Record<string, unknown>)
           : undefined;
 
-      // Normalize args to string values ({{key}} substitution requires strings).
-      const stringArgs = args
-        ? Object.fromEntries(
-            Object.entries(args).map(([k, v]) => [k, String(v ?? '')]),
-          )
-        : undefined;
+      // The action-run event records each argument as a string (#5700 A7). The render takes `args` as received.
+      const stringArgs = usageActionArgs(args);
 
       // Helper to load a node by URN and render it.
       const auth = {
@@ -3661,7 +3658,7 @@ export const sessionMutations = {
         const foreignReader = foreignIncludeReader(ctx.db, auth);
         const assembled = await assembleRunNodePrompt(
           { ...node, loc },
-          stringArgs ?? undefined,
+          args,
           {
             memoryUrnOf: async (memoryId) =>
               (await ctx.db.memory.findUniqueOrThrow({ where: { id: memoryId }, select: { urn: true } })).urn,
@@ -3773,8 +3770,8 @@ export const sessionMutations = {
           agentRef,
           entryNodeUrn: nodeUrn,
           // Pass the ORIGINAL structured args (not stringArgs) so eventData keeps
-          // its JSON shape for audit + downstream consumers — the assemble path
-          // stringifies for Mustache when it renders (#531 review, Copilot).
+          // its JSON shape for audit + downstream consumers; the assemble path
+          // renders it as any other args (#531 review, Copilot; #5700).
           eventData: args,
           runAsSelf,
         });

@@ -12836,6 +12836,8 @@ export const typeDefs = `#graphql
     literal placeholder replace and inlines every outgoing edge. Where the two
     differ, this one matches execution.
 
+    args render as runTask renders them: see runTask.
+
     nodeRef is a node PK or a fully-qualified URN (cor:api:140). Denied and
     missing both raise NODE_NOT_FOUND - no existence oracle.
     """
@@ -14537,6 +14539,12 @@ export const typeDefs = `#graphql
     resolves to a concrete nodeRef before calling this.
     By default RENDERS the task: returns the assembled instructions (node content
     with {{arg}} substitution and referenced nodes) for an LLM agent to execute.
+    args is a JSON object. {{a.b}} resolves a nested value; a whole object or
+    array renders as compact JSON ({{a}} HTML-escaped, {{{a}}} raw); a string,
+    number or boolean renders as its text; a null or absent value renders empty.
+    A section over an object or array renders once and does not iterate. Every
+    render surface applies the same rule
+    (hrn:node:hadronmemory.com:specs:cor:api:060:05).
     Pass appRef (App PK or URN) to EXECUTE instead (#529): the server mints a
     MANUAL app run for the resolved task under that App and returns the run id
     (poll appRun(ref:) for status + output). runAsSelf attributes the run to
