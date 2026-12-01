@@ -399,7 +399,9 @@ export const prProtocolMutations = {
    * #4441 (Holger's ruling, team chat #138478, "WITHDRAW VERB"): withdraw a FINISHED seat's negative verdict at the head
    * it was recorded at. Who: the actor who recorded that verdict, a worker in an App-listed role,
    * or whoever manages the App (with an instruction for a worker whose holder
-   * does). A caller who may not read the App's tasks is answered as for a task that does not exist. One
+   * does). An empty list grants no role-based authority: only the recorder and managers may withdraw. This differs
+   * from defect linking's lead default by Holger's ruling on #4921; a lead may be the build's assignee.
+   * A caller who may not read the App's tasks is answered as for a task that does not exist. One
    * review.verdict.withdrawn event on the seat task, naming the verdict event; the verdict event and the finished task row
    * are not changed. Afterwards every negative-seat guard reads the verdict as not negative, so the slot can be
    * superseded at the same head, but it counts only through a positive verdict. TASK_ENDED still forbids re-recording on

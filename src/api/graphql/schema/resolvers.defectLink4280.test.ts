@@ -16,6 +16,7 @@ import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
 import { resolvers, type Context } from './resolvers.js';
 import { runAsActor } from '../../../lib/requestActor.js';
 import { pendingTaskWakes } from '../../../lib/agentTasks/taskWakes.js';
+import { workerHasRole } from '../../../lib/agentTasks/workerRole.js';
 
 vi.mock('../../../integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../../../lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
@@ -78,6 +79,12 @@ beforeEach(async () => {
 });
 
 describe('#4280: who may link a defect to a PR', () => {
+  it('#4921 the shared role gate refuses retired and foreign-App workers', async () => {
+    expect(await workerHasRole(db, f.quinn.id, f.app.id, ['qa-engineer'])).toBe(false);
+    expect(await workerHasRole(db, f.quinn.id, f.otherApp.id, ['qa-engineer'])).toBe(true);
+    await db.worker.update({ where: { id: f.colin.id }, data: { retiredAt: new Date() } });
+    expect(await workerHasRole(db, f.colin.id, f.app.id, ['qa-engineer'])).toBe(false);
+  });
   it('#4921 defaults to leads when the App list is empty', async () => {
     await M.setAppRoleList!({}, { appRef: f.app.id, purpose: 'DEFECT_LINK', roles: [] }, person(f.manager.id));
     await db.worker.update({ where: { id: f.peter.id }, data: { reportsToWorkerId: f.sam.id } });
