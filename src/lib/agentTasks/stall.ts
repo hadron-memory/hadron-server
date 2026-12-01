@@ -61,6 +61,7 @@ import { toNaiveUtc } from '../sessionActivity.js';
 import { loadLastGapEnd } from './stallGap.js';
 import { ASSIGNED_EVENT_TYPES, ASSIGNEE_CLEARED_EVENT_TYPES, LEAD_CADENCE_EVENT_TYPES, PASSIVE_EVENT_TYPES, appendAlarmEvent, type AlarmChain, type AlarmEventType, type TaskParty } from './events.js';
 import { markStalled } from './availability.js';
+import { ACTIVITY_ENDED_ALARM_TYPES } from './activityMarks.js';
 import { appManagerUserIds } from '../auth/appManagement.js';
 import { isSerializationFailure } from './serializationFailure.js';
 
@@ -1050,12 +1051,14 @@ export async function endedAlarmEpisodeInstants(
       // The FIRST start from the events: a hand-back clears the row's startedAt, so the row alone would lose an earlier start.
       'stall.not-started': [f?.started ?? row.startedAt, assigned, released, f?.startByEdit, f?.finishByEdit],
       // A hand-back leaves `started`, which ends every ordinary stall episode of the task (cor:agt:050:13); a finish-by one is kept.
-      'stall.no-progress': [assigned, released, f?.note, f?.finishByEdit, firstActivity, firstChildEnd, f?.handedBack],
+      'stall.no-progress': [assigned, released, f?.note, f?.finishByEdit, firstChildEnd, f?.handedBack],
       'assignment.unassignable': [assigned, released, f?.finishByEdit],
-      'stall.owner-unreactive': [assigned, firstActivity, f?.handedBack],
+      'stall.owner-unreactive': [assigned, f?.handedBack],
       'stall.finish-by': [f?.finishByEdit],
     };
-    const moves = [...(byRule[a.type] ?? []), row.finishedAt, row.cancelledAt]
+    // #5757: the holder's first activity ends exactly the types the mark writer keeps a delivery for (one shared list).
+    const endsOnFirstActivity = (ACTIVITY_ENDED_ALARM_TYPES as readonly string[]).includes(a.type);
+    const moves = [...(byRule[a.type] ?? []), ...(endsOnFirstActivity ? [firstActivity] : []), row.finishedAt, row.cancelledAt]
       .filter((d): d is Date => !!d && d.getTime() > from.getTime());
     out.set(key, moves.length ? new Date(Math.min(...moves.map((d) => d.getTime()))) : row.updatedAt && row.updatedAt.getTime() > from.getTime() ? row.updatedAt : now);
   }
