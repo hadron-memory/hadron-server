@@ -276,6 +276,14 @@ into) between the script's read and the keystroke would get it (George's
 #2157 P2). Automatic submission waits for an Orca conditional submit bound to
 both: `hrn:node:hadronmemory.com:hadron-server:findings:orca-conditional-submit-for-stranded-drafts`.
 
+## Needs-person escalation post (#5579, #5626)
+
+When an entry is first retained, the tail phase attempts one team-chat post from the worker session bound in the configured absolute `tickerEscalation.postingDir`. It resolves the worker's first live reporting-line head, otherwise the configured fallback, otherwise an App manager. The body contains exactly one mention and safe identity fields, never the wake text or detail; it does not acknowledge the wake. An unset directory, no destination, an unbound directory (CLI exit 4), a typed refusal, a spawn failure or another failure each produces a closed-code log line. A missing directory causes spawn failure (exit 1), not exit 4.
+
+The post is sent once and never retried: a retry could double-page, and retention deduplicates later passes. A crash between retention and its tail post loses that page because a later pass will not post the same entry. Tail posts are serialized for ordering, not to prevent rate limits. The typed `TEAM_CHAT_POST_RATE_LIMITED` refusal is accepted: under `hrn:node:hadronmemory.com:specs:cor:agt:020:14`, a worker may post 10 messages in a rolling minute and 60 in a rolling hour across Channels; a refusal names the limit and reset, stores nothing, and says not to retry in a loop. The first refusal in an hour raises one alarm up the dark-worker chain.
+
+The post is not the alarm. The server independently raises and escalates its own wake and task alarms (`hrn:node:hadronmemory.com:specs:cor:agt:080:28` and `hrn:node:hadronmemory.com:specs:cor:agt:050`); the rate-limit alarm is a second, independent alarm.
+
 ## Recovering an ambiguous entry (a human decision)
 
 ### Retention of `needs-person.json` (#2363)
@@ -289,8 +297,7 @@ have executed, so it is append-only and no age trims it. A failed log write keep
 cap until the next retention) and the pass logs it with the error code; a crash between the two writes leaves a duplicate line, never a lost
 record. An entry already in the file (same worker, receiver, `at` and request id) is skipped and never overwritten; each skip is counted, the first skip of an entry logs one line, and the run ends with one
 line giving the total skipped and the number of entries (never a repeated line per pass).
-Eviction never acknowledges a wake or task, marks chat read, or certifies non-execution. A chat post to the worker's head
-is not built here.
+Eviction never acknowledges a wake or task, marks chat read, or certifies non-execution.
 
 The script never certifies or discards an unresolved request automatically.
 The newer-tick path above moves a copy into `needs-person.json` before replacing
