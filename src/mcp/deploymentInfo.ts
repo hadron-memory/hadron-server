@@ -476,12 +476,12 @@ import { serverInfoFieldPresence } from '../lib/signing/surface.js';
 // and answer as an unknown tool. The `DOOR_RETIRED` code is gone with them. The migration drops the four tables (empty since 0.58.0) and
 // their trigger functions, waiting at most 5 s for a lock and refusing with HDPRF (boot retries) when it is not granted. The signed
 // `memory.read` and `memory.write` grants (`createGrant`) are unchanged. (Renumbered from 0.66.0, which main took with #5461 (#5453 PR A), then from 0.69.0, which main passed at 0.71.0 (#5611); 0.72.0 is #5505; 0.73.0-0.75.0 are claimed by open PRs.)
-// 0.77.0 — BEHAVIOUR (no SDL shape change) (#5418, cor:acl:140:02 form (b), cor:api:120:03): a `memory.read` grant may name a USER-OWNED
+// 0.78.0 — BEHAVIOUR (no SDL shape change) (#5418, cor:acl:140:02 form (b), cor:api:120:03): a `memory.read` grant may name a USER-OWNED
 // knowledge or group memory (the `user-owned` target refusal is gone); its owning user signs it. A userless run, and a key holding
 // `grant:read`, then read it on every surface alike: a grant arm in the record gate (`memory(ref:)`, the key's `memories`) beside MCP's
 // row-gate arm, which moves below the personal/private branch. Form (a), links (still inert) and `memory.write` are unchanged. SDL text
-// only: `AppAttachedMemory.active` and `attachMemoryToApp` say a link reads nothing on its own. (Renumbered from 0.75.0 when main took 0.76.0 for #5446; 0.73.0-0.75.0 are claimed by open PRs.)
-export const HADRON_SERVER_VERSION = '0.77.0';
+// only: `AppAttachedMemory.active` and `attachMemoryToApp` say a link reads nothing on its own. (Renumbered from 0.75.0 when main took 0.76.0 for #5446; 0.73.0-0.75.0 and 0.77.0 (#5605) are claimed by open PRs.)
+export const HADRON_SERVER_VERSION = '0.78.0';
 
 /**
  * #1006 — the MCP surface's CAPABILITY tokens: what this build can actually do,
