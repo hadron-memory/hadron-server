@@ -367,6 +367,17 @@ export function retainNeedsPerson(
       && k !== activeKey && e.receiver !== active?.receiver)))
     .sort((a, b) => a[1].at - b[1].at || (a[0] < b[0] ? -1 : 1));
   const drop = candidates.slice(0, Math.max(0, mine.length - NEEDS_PERSON_CAP_PER_WORKER));
+  // Reclaim a safely retireable attempted tombstone before skipping a new page,
+  // even when this worker is below the separate historical-retention cap.
+  const queued = Object.values(needsPerson).filter((e) => e.postState === 'pending' || e.postState === 'attempted').length;
+  const afterDrop = queued - drop.filter(([, e]) => e.postState === 'attempted').length;
+  const more = Math.max(0, afterDrop - ESCALATION_QUEUE_CAP);
+  if (more) {
+    const selected = new Set(drop.map(([k]) => k));
+    const attempted = candidates.filter(([k, e]) => !selected.has(k) && e.postState === 'attempted')
+      .sort((a, b) => a[1].enqueueSeq! - b[1].enqueueSeq! || (a[0] < b[0] ? -1 : 1));
+    drop.push(...attempted.slice(0, more));
+  }
   let evictionHeld = false;
   let holdCause: string | undefined;
   if (drop.length) {
