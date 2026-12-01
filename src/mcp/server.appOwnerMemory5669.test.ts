@@ -20,10 +20,16 @@ beforeEach(async () => {
   await createDbAppMember(db, app.id, b.id, 'member');
 });
 describe.each(['personal', 'private'] as const)('#5669 App-created %s memory', (memoryClass) => {
-  it('each owner can list, read, select and write their own without subscriptions; others cannot', async () => {
+  it.each(['missing', 'revoked', 'expired'] as const)('each owner can list, read, select and write their own with subscription %s; others cannot', async (state) => {
     const make = async (user: any) => (resolvers.Mutation.createMemoryInApp as any)(null, { appRef: app.id, agentRef: agent.id, memoryClass }, ctx(user.id));
     const ma = await make(a), mb = await make(b);
     expect(await db.agentSubscription.count({ where: { agentId: agent.id } })).toBe(0);
+    if (state !== 'missing') {
+      for (const user of [a, b]) await db.agentSubscription.create({ data: {
+        userId: user.id, agentId: agent.id, activatedAt: new Date(),
+        ...(state === 'revoked' ? { revokedAt: new Date() } : { expiresAt: new Date(0) }),
+      } });
+    }
     for (const mem of [ma, mb]) await db.node.create({ data: { id: generateId(), memoryId: mem.id, loc: 'secret', name: 'secret', content: 'private sentinel' } });
     for (const [user, own, other] of [[a, ma, mb], [b, mb, ma]] as const) {
       const mcp = client(user.id);
