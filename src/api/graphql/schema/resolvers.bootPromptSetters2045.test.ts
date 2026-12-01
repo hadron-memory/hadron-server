@@ -373,9 +373,12 @@ describe('#2219 BLIND P2 (Gene): concurrent saves of one Agent pointer', () => {
   it.each(FIELDS)('%s: a malformed nodeRef is BAD_USER_INPUT and never echoed (#5651)', async (field) => {
     const f = await fixture();
     const SECRET = 'not-a-urn_SECRET_5651';
-    const e = await errorOf(setters[field](f, SECRET, ctxOf(f.admin.id)));
-    expect(e?.code).toBe('BAD_USER_INPUT');
-    expect(JSON.stringify(e)).not.toContain('SECRET_5651');
-    expect(String((e as any)?.message)).toBe('nodeRef is not a node id or a fully-qualified node URN.');
+    // #5682: judge the RAW error, its message and every extension, not errorOf's {code, message} projection.
+    const raw = await setters[field](f, SECRET, ctxOf(f.admin.id)).then(() => null, (err: unknown) => err);
+    expect(raw).toBeInstanceOf(GraphQLError);
+    const e = raw as GraphQLError;
+    expect(e.extensions.code).toBe('BAD_USER_INPUT');
+    expect(e.message).toBe('nodeRef is not a node id or a fully-qualified node URN.');
+    expect(JSON.stringify({ message: e.message, extensions: e.extensions })).not.toContain('SECRET_5651');
   });
 });
