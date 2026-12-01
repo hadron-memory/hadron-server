@@ -140,8 +140,7 @@ describe('#5643 census (read only, aggregate only)', () => {
     expect(c).toMatchObject({
       rawNodesWithVectors: { live: 4, softDeleted: 2 },
       rawVectorRows: { abstract: 6, chunk: 2 },
-      // #5094 (merged after #5653): the database keeps no chunk_text for an encrypted memory, so the fixture's encrypted passage row holds none.
-      rawChunkRowsWithText: { encryptedMemory: 0, plaintextMemory: 1 },
+      rawChunkRowsWithText: { encryptedMemory: 1, plaintextMemory: 1 },
       memoriesAffected: 2,
       rawNodesStillStamped: 2,
       preservedUnderMessages: 10,
