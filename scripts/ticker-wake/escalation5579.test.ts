@@ -95,6 +95,22 @@ const ENTRY = {
   requestId: 'r1', tasks: {}, checkedBefore: null,
 };
 
+describe('#5626 — deterministic manager ordering', () => {
+  it.each(['app', 'org'] as const)('%s manager IDs use code-unit order even under Czech collation', async (arm) => {
+    const original = String.prototype.localeCompare;
+    String.prototype.localeCompare = function (other: string) { return original.call(String(this), other, 'cs'); };
+    try {
+      const members = [
+        { role: arm === 'app' ? 'owner' : 'ADMIN', user: { id: 'ci', name: 'Irene', handle: 'irene' } },
+        { role: arm === 'app' ? 'owner' : 'ADMIN', user: { id: 'ch', name: 'Hana', handle: 'hana' } },
+      ];
+      const app = { organizationId: arm === 'org' ? 'org' : null, members: arm === 'app' ? members : [] };
+      const result = await resolveEscalationTarget(esc(), walkRun({}, app, arm === 'org' ? members : []).run, 'w-ada');
+      expect(result).toEqual({ target: { name: 'Hana', mention: 'hana', via: 'app-manager' } });
+    } finally { String.prototype.localeCompare = original; }
+  });
+});
+
 describe('#5579 — the destination queries', () => {
   const schema = buildSchema(typeDefs);
   it('WORKER_HEAD validates against the real typeDefs and reads reportsTo with the retired flag', () => {
