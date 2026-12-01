@@ -475,7 +475,7 @@ describe('#5579 — CI tsc never covers scripts/, so this file pins its own type
   };
   const diagnostics = (output: string): string[] => output
     .split('\n')
-    .filter((l) => /: error TS\d+: /.test(l))
+    .filter((l) => /error TS\d+:/.test(l))
     .map((l) => l.replace(/\(\d+,\d+\)/, ''))
     .sort();
   it('#5626 catches global and file-anchored compiler diagnostics', () => {
