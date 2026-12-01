@@ -303,6 +303,15 @@ describe('#5579 — the post body', () => {
     expect(b.slice(1).includes('@')).toBe(false);
     expect(b.includes('\n')).toBe(false);
   });
+  it('(#5619) a hostile worker name or request id carrying control characters the whitespace collapse does not handle is stripped of them', () => {
+    // ESC and CSI open a terminal escape sequence; NUL and DEL are invisible. None is whitespace to `\s+`, so only escField's control-character
+    // ranges remove them: deleting the ranges leaves every one of them in the body.
+    const hostile = 'Ad\u001b[31ma\u009b2J\u0000\u007fX';
+    const b = escalationBody({ name: 'Bruce', mention: 'bruce', via: 'head' }, { id: 'w\u001b-ada', name: hostile }, { ...ENTRY, receiver: 'r\u009bx', requestId: 'req\u001b1' });
+    expect(/[\u0000-\u001f\u007f-\u009f]/.test(b)).toBe(false);
+    // The printable remainder is kept, so the strip is a strip and not a refusal.
+    expect(b).toContain('[31ma2JX');
+  });
   it('carries no wake text, detail or coverage — only the archive line\'s identity fields', () => {
     const b = escalationBody({ name: 'Bruce', mention: 'bruce', via: 'head' }, WORKER, { ...ENTRY, detail: 'secret-flow detail', text: 'another typed nudge text', coverage: ['T:2'] });
     expect(b).not.toContain('secret-flow');
