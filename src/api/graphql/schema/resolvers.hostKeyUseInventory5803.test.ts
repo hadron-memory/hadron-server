@@ -208,7 +208,7 @@ describe('#5803 (found, outside the listed scope) task-level reads by a host key
 /** Seat finding F1 (Andi, #5803): `globalSearch` is a door a host key reaches (resolvers.query.org.ts:394-480); a key gets no org read and its task hits are dropped. */
 describe('#5803 globalSearch by a host key (resolvers.query.org.ts, taskReadGate/taskAppScope key arms)', () => {
   const search = (c: Context, extra: Record<string, unknown> = {}) =>
-    Q.globalSearch({}, { query: 'T', entityTypes: ['AGENT_TASK'], ...extra }, c);
+    Q.globalSearch({}, { query: 'T', entityTypes: ['agentTask'], ...extra }, c);
   it('on the key\'s own organization leaves a HostKeyUse', async () => {
     const outcome = await outcomeOf(search(keyCtx(hostKey), { orgRef: org.id }));
     OUTCOME.set('globalSearch own org', outcome);
