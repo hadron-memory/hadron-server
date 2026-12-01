@@ -23,9 +23,12 @@ import type { Prisma } from '../../generated/prisma/index.js';
  *
  * One exception to the FK scope (#5671, hrn:node:hadronmemory.com:specs:cor:urn:010:01):
  * a private memory the organization owns but which is rooted under its own
- * user's handle is addressed as that user's, so it is left alone. A handle equal
- * to the organization's current URN is not such a root: that is the promotion's
- * organization-root fallback, and it moves with the organization.
+ * user's handle, a name that user holds in the principal pool (the test the
+ * promotion applies, `userHandleRoot`), is addressed as that user's, so it is
+ * left alone. A root that only happens to match an unheld handle is a stale
+ * prefix and is healed. A handle equal to the organization's current URN is not
+ * a user root: that is the promotion's organization-root fallback, and it moves
+ * with the organization.
  *
  * Only these three tables store a URN string — Node/Edge URNs and installed-agent
  * URNs are composed on read and self-heal once the parents are fixed. Each table
@@ -80,8 +83,8 @@ export async function propagateOrgUrnRename(
     WHERE m.organization_id = ${organizationId} AND strpos(m.urn, ':') > 0
       AND NOT starts_with(m.urn, ${newOrgUrn} || ':')
       AND NOT (m.class = 'private' AND EXISTS (
-        SELECT 1 FROM users u WHERE u.id = m.user_id
-          AND split_part(m.urn, ':', 1) = lower(u.handle) AND lower(u.handle) <> lower(${oldOrgUrn})))
+        SELECT 1 FROM users u JOIN principals p ON p.id = u.principal_id WHERE u.id = m.user_id
+          AND split_part(m.urn, ':', 1) = p.name AND p.name = lower(u.handle) AND p.name <> lower(${oldOrgUrn})))
     ON CONFLICT (urn, entity_type, entity_id)
       DO UPDATE SET replaced_by_urn = EXCLUDED.replaced_by_urn
   `;
@@ -132,8 +135,8 @@ export async function propagateOrgUrnRename(
     WHERE m.organization_id = ${organizationId} AND strpos(m.urn, ':') > 0
       AND NOT starts_with(m.urn, ${newOrgUrn} || ':')
       AND NOT (m.class = 'private' AND EXISTS (
-        SELECT 1 FROM users u WHERE u.id = m.user_id
-          AND split_part(m.urn, ':', 1) = lower(u.handle) AND lower(u.handle) <> lower(${oldOrgUrn})))
+        SELECT 1 FROM users u JOIN principals p ON p.id = u.principal_id WHERE u.id = m.user_id
+          AND split_part(m.urn, ':', 1) = p.name AND p.name = lower(u.handle) AND p.name <> lower(${oldOrgUrn})))
   `;
   await tx.$executeRaw`
     UPDATE agents

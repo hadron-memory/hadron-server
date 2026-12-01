@@ -229,6 +229,12 @@ describe('#5671 an organization rename leaves a user-rooted private memory where
   };
   const urnOf = async (id: string) => (await db.memory.findUniqueOrThrow({ where: { id } })).urn;
   const aliasCount = (id: string) => db.urnAlias.count({ where: { entityId: id } });
+  /** The row moved under the new organization root, and its old address is recorded: both statements, not just one. */
+  const expectHealed = async (id: string, from: string, to: string) => {
+    expect(await urnOf(id)).toBe(to);
+    expect(await db.urnAlias.findMany({ where: { entityId: id }, select: { urn: true, replacedByUrn: true } }))
+      .toEqual([{ urn: from, replacedByUrn: to }]);
+  };
 
   it('the promoted memory keeps its user root and gains no cascade alias', async () => {
     await appUser('mira5671');
@@ -255,7 +261,7 @@ describe('#5671 an organization rename leaves a user-rooted private memory where
   it('control: a legacy user whose handle IS the organization name still moves with the organization', async () => {
     const memory = await row(ORG, 'private', `${ORG}:fallback`);
     await rename();
-    expect(await urnOf(memory.id)).toBe(`${NEW_ORG}:fallback`);
+    await expectHealed(memory.id, `${ORG}:fallback`, `${NEW_ORG}:fallback`);
   }, 60_000);
 
   it.each([
@@ -264,22 +270,20 @@ describe('#5671 an organization rename leaves a user-rooted private memory where
   ])('a stale root that matches the user\'s handle where %s is healed, with its alias', async (_name, holds) => {
     const memory = await row('stale5671.test', 'private', 'stale5671.test:diary', holds);
     await rename();
-    expect(await urnOf(memory.id)).toBe(`${NEW_ORG}:diary`);
-    expect(await db.urnAlias.findMany({ where: { entityId: memory.id }, select: { urn: true, replacedByUrn: true } }))
-      .toEqual([{ urn: 'stale5671.test:diary', replacedByUrn: `${NEW_ORG}:diary` }]);
+    await expectHealed(memory.id, 'stale5671.test:diary', `${NEW_ORG}:diary`);
   }, 60_000);
 
   it('a stale root that matches a held name that is no longer the user\'s handle is healed', async () => {
     const memory = await row('newname5671', 'private', 'oldname5671:diary', 'oldname5671');
     await rename();
-    expect(await urnOf(memory.id)).toBe(`${NEW_ORG}:diary`);
+    await expectHealed(memory.id, 'oldname5671:diary', `${NEW_ORG}:diary`);
   }, 60_000);
 
   it('a root another principal holds, matching the user\'s handle, is healed', async () => {
     await db.principal.create({ data: { name: 'taken5671.test', kind: 'org', status: 'active' } });
     const memory = await row('taken5671.test', 'private', 'taken5671.test:diary', null);
     await rename();
-    expect(await urnOf(memory.id)).toBe(`${NEW_ORG}:diary`);
+    await expectHealed(memory.id, 'taken5671.test:diary', `${NEW_ORG}:diary`);
   }, 60_000);
 
   it('control: only the private class is skipped', async () => {
