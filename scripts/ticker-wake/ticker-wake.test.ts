@@ -3746,6 +3746,36 @@ describe('#5579 — the needs-person escalation post', () => {
     expect(archived().map((e) => e.postState)).toEqual(['pending', 'pending']);
   });
 
+  it('#5754 resumes a pending page after restart, but never repeats an attempted one', async () => {
+    const { c, run } = twoRetained();
+    f.wakes = [];
+    const make = (workerId: string, postState: string, enqueueSeq: number) => ({
+      state: 'ambiguous', coverage: ['T:1'], receiver: 'term_old#inc-old', at: T0 - 3600000,
+      detail: 'accepted', text: 'old', handle: 'term_old', workerId, workerName: workerId,
+      postState, enqueueSeq,
+    });
+    writeFileSync(needsPersonFile(), JSON.stringify({
+      first: make('w-0', 'attempted', 1), second: make('w-1', 'pending', 2),
+    }));
+    await pass(c, run, { now: () => T0, budgetMs: 120_000, runPost: f.runPost }, (l) => lines.push(l));
+    expect(f.posts).toHaveLength(1);
+    expect(f.posts[0].argv.at(-1)).toContain('w-1');
+    expect(archived().every((e) => e.postState === 'attempted')).toBe(true);
+    await pass(c, run, { now: () => T0 + 1, budgetMs: 120_000, runPost: f.runPost }, (l) => lines.push(l));
+    expect(f.posts).toHaveLength(1);
+  });
+
+  it('#5754 a marked page is never replayed after a crash before post', async () => {
+    const { c, run } = twoRetained();
+    f.wakes = [];
+    const marked = { state: 'ambiguous', coverage: ['T:1'], receiver: 'term_old#inc-old', at: T0 - 3600000,
+      detail: 'accepted', text: 'old', handle: 'term_old', workerId: 'w-0', workerName: 'Worker0',
+      postState: 'attempted', enqueueSeq: 1 };
+    writeFileSync(needsPersonFile(), JSON.stringify({ marked }));
+    await pass(c, run, { now: () => T0, budgetMs: 120_000, runPost: f.runPost }, (l) => lines.push(l));
+    expect(f.posts).toHaveLength(0);
+  });
+
   it('#5754 legacy retained records are not backfilled into the post queue', async () => {
     const { c, run } = twoRetained();
     f.wakes = [];
