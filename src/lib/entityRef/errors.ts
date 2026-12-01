@@ -88,6 +88,11 @@ export class AmbiguousUserRefError extends Error {
  * `extensions.code: 'AmbiguousLegacyUrnError'`.
  */
 export class AmbiguousLegacyUrnError extends Error {
+  /**
+   * #5779: every live claimant memory id, set only by `resolveMemoryRef`, so a read door can judge whether the
+   * caller can read any of them (`resolveReadableMemoryRef`). Internal: no wire mapping serializes it.
+   */
+  public candidateMemoryIds?: readonly string[];
   constructor(public ref: string, public candidateNodeIds?: readonly string[]) {
     // #5168: the ref is the caller's own text and is not quoted back; `ref` stays on the instance.
     super('AMBIGUOUS_LEGACY_URN: the legacy URN matches more than one entity; use its id or current URN.');
