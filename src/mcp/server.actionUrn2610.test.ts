@@ -1,5 +1,5 @@
 /**
- * MCP-side pins for hadron-server#2610 — the `hrn:action:<root>:<agent-slug>:<code>`
+ * MCP-side pins for hadron-server#2610 — the `hrn:eventcode:<root>:<agent-slug>:<code>`
  * URN on the READ surface (cor:urn:010:01, Proposed). The GraphQL arm and
  * Node.actionUrn are pinned in resolvers.resolveUrnAction2610.test.ts; this file
  * pins their MCP twins so the two surfaces cannot drift apart:
@@ -71,7 +71,7 @@ let childAgent: { id: string; urn: string };
 
 const gqlCtx = (userId: string): Context => ({ db, userId, roles: ['READER'] });
 const auth = (userId: string): AuthContext => ({ userId, roles: ['READER'], clientId: `user:${userId}` });
-const actionUrn = (agentUrn: string, code: string) => `hrn:action:${agentUrn}:${code}`;
+const actionUrn = (agentUrn: string, code: string) => `hrn:eventcode:${agentUrn}:${code}`;
 const getNode = (ref: string, params: Record<string, unknown> = {}) =>
   createTestableMcpServer(auth(admin.id)).callToolText('hadron_get_node', { urn: ref, ...params });
 
@@ -117,7 +117,7 @@ describe('#2610 — hadron_get_node action branch', () => {
     const entry = await registerEntry(teamMemoryId, CODE);
     const text = await getNode(actionUrn(teamAgent.urn, CODE));
     expect(text).toContain(`hrn:node:${teamMemoryUrn}:register:${CODE}`);
-    expect(text).toContain(`Action URN: ${actionUrn(teamAgent.urn, CODE)}`);
+    expect(text).toContain(`Event code URN: ${actionUrn(teamAgent.urn, CODE)}`);
     expect(text).toContain(`ID: ${entry.id}`);
     expect(text).toContain('# x');
   });
@@ -133,7 +133,7 @@ describe('#2610 — hadron_get_node action branch', () => {
     const entry = await registerEntry(teamMemoryId, CODE);
     const urn = actionUrn(teamAgent.urn, CODE);
     const resolved = await resolvers.Query.resolveUrn({}, { urn }, gqlCtx(admin.id));
-    expect(resolved).toEqual({ kind: 'action', id: entry.id, memoryId: teamMemoryId });
+    expect(resolved).toEqual({ kind: 'eventcode', id: entry.id, memoryId: teamMemoryId });
     const text = await getNode(urn);
     expect(text).toContain(`ID: ${resolved!.id}`);
   });
@@ -180,7 +180,7 @@ describe('#2610 — hadron_get_node action branch', () => {
     const byNode = await out.callToolText('hadron_get_node', {
       urn: emitNodeUrnV2(teamMemoryUrn, `register:${CODE}`),
     });
-    expect(byNode).toContain(`Action URN: ${actionUrn(teamAgent.urn, CODE)}`);
+    expect(byNode).toContain(`Event code URN: ${actionUrn(teamAgent.urn, CODE)}`);
     // …but the ACTION address refuses them — the `agent` arm's gate, verbatim.
     const byAction = await out.callToolText('hadron_get_node', { urn: actionUrn(teamAgent.urn, CODE) });
     expect(byAction).toBe('Node not found.');
@@ -206,7 +206,7 @@ describe('#2610 — hadron_get_node action branch', () => {
     // node NAME and Data envelope still carry the old code as content; only
     // the ADDRESS lines speak the current address.)
     expect(text).toContain(`hrn:node:${teamMemoryUrn}:register:${renamed}`);
-    expect(text).toContain(`Action URN: ${actionUrn(teamAgent.urn, renamed)}`);
+    expect(text).toContain(`Event code URN: ${actionUrn(teamAgent.urn, renamed)}`);
     expect(text).not.toMatch(new RegExp(`^hrn:(node|action):.*register:${CODE.replace('.', '\\.')}$`, 'm'));
   });
 
@@ -248,7 +248,7 @@ describe('#2610 — Action URN projection line', () => {
   it('appears when the entry is read by its NODE address (the discovery direction)', async () => {
     await registerEntry(teamMemoryId, CODE);
     const text = await getNode(emitNodeUrnV2(teamMemoryUrn, `register:${CODE}`));
-    expect(text).toContain(`Action URN: ${actionUrn(teamAgent.urn, CODE)}`);
+    expect(text).toContain(`Event code URN: ${actionUrn(teamAgent.urn, CODE)}`);
   });
 
   it('sits directly under the URL line (identifiers stay together) and survives no-portal', async () => {
@@ -256,13 +256,13 @@ describe('#2610 — Action URN projection line', () => {
     const withPortal = await getNode(emitNodeUrnV2(teamMemoryUrn, `register:${CODE}`));
     const lines = withPortal.split('\n');
     const urlIdx = lines.findIndex((l) => l.startsWith('URL: '));
-    expect(lines[urlIdx + 1]).toBe(`Action URN: ${actionUrn(teamAgent.urn, CODE)}`);
+    expect(lines[urlIdx + 1]).toBe(`Event code URN: ${actionUrn(teamAgent.urn, CODE)}`);
     // No portal configured ⇒ no URL line, but the action address stays: the
     // line describes the node, not the portal.
     process.env.FRONTEND_URL = '';
     const noPortal = await getNode(emitNodeUrnV2(teamMemoryUrn, `register:${CODE}`));
     expect(noPortal).not.toMatch(/^URL: /m);
-    expect(noPortal).toContain(`Action URN: ${actionUrn(teamAgent.urn, CODE)}`);
+    expect(noPortal).toContain(`Event code URN: ${actionUrn(teamAgent.urn, CODE)}`);
   });
 
   it('is absent for a non-register node, and for a register:<code> node no live Agent holds', async () => {
@@ -271,7 +271,7 @@ describe('#2610 — Action URN projection line', () => {
     // that drops the startsWith predicate survives this pin vacuously.
     await node(teamMemoryId, 'abcdefghijklmn');
     const plain = await getNode(emitNodeUrnV2(teamMemoryUrn, 'abcdefghijklmn'));
-    expect(plain).not.toMatch(/^Action URN: /m);
+    expect(plain).not.toMatch(/^Event code URN: /m);
 
     const strayMem = await db.memory.create({
       data: {
@@ -281,7 +281,7 @@ describe('#2610 — Action URN projection line', () => {
     });
     await registerEntry(strayMem.id, CODE);
     const stray = await getNode(emitNodeUrnV2(strayMem.urn, `register:${CODE}`));
-    expect(stray).not.toMatch(/^Action URN: /m);
+    expect(stray).not.toMatch(/^Event code URN: /m);
   });
 
   // (A soft-deleted Agent's system memory refuses the READ itself — "Memory
@@ -302,10 +302,10 @@ describe('#2610 — Action URN projection line', () => {
       // address no strict emitter will compose.
       await node(teamMemoryId, 'register:bad code!');
       const text = await getNode(`hrn:node:${teamMemoryUrn}:register:bad code!`);
-      expect(text).not.toMatch(/^Action URN: /m);
+      expect(text).not.toMatch(/^Event code URN: /m);
       // One repair prompt for the ACTION line specifically (the read's corrupt
       // loc also trips the pre-existing [safeUrnEmit] fallback warn — not ours).
-      expect(warn.mock.calls.filter((c) => String(c[0]).startsWith('[Action URN:]'))).toHaveLength(1);
+      expect(warn.mock.calls.filter((c) => String(c[0]).startsWith('[Event code URN:]'))).toHaveLength(1);
     } finally {
       warn.mockRestore();
     }
@@ -327,8 +327,8 @@ describe('#2610 — hadron_get_nodes batch parity (cor:api:040:01)', () => {
     const blocks = body.split('\n\n────────────────────────────────────────\n\n');
     expect(blocks).toHaveLength(2);
     expect(blocks[0]).toBe(single); // the entry block == the single read, byte-for-byte
-    expect(blocks[0]).toContain(`Action URN: ${actionUrn(teamAgent.urn, CODE)}`);
-    expect(blocks[1]).not.toMatch(/^Action URN: /m);
+    expect(blocks[0]).toContain(`Event code URN: ${actionUrn(teamAgent.urn, CODE)}`);
+    expect(blocks[1]).not.toMatch(/^Event code URN: /m);
     expect(batch).not.toContain('Unavailable');
   });
 });

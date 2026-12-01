@@ -1531,7 +1531,7 @@ export const typeDefs = `#graphql
 
   "#5284 (hrn:node:hadronmemory.com:specs:cor:dmo:050:24): which route answered a match."
   enum AgentInstructionsRoute {
-    "The App's action register mapped the event code to the task."
+    "The App's event code register mapped the event code to the task."
     REGISTER
     "The task's abstract scored at or above the no-match floor against the phrase."
     SEARCH
@@ -1718,15 +1718,15 @@ export const typeDefs = `#graphql
     """
     portalUrl: String
     """
-    #2610 — this node's action URN (hrn:action:<root>:<agent-slug>:<code>, the
-    action-register address) when it is a register:<code> entry in an Agent's
+    #2610 / #3669 — this node's event code URN (hrn:eventcode:<root>:<agent-slug>:<code>,
+    the event code register address) when it is a register:<code> entry in an Agent's
     system memory; null for every other node (a register: loc in a non-Agent
     memory names no entry). Computed on read from the holding Agent's own URN —
     never stored — and a second address beside urn: the node URN keeps
     resolving. An unemittable stored code atom (charset/length) also reads as
     null; the stored loc needs repair.
 
-    Two deliberate asymmetries with resolveUrn's action arm (PR #2711 §10
+    Two deliberate asymmetries with resolveUrn's eventcode arm (PR #2711 §10
     review): (1) this field computes for ANY caller who can read the node —
     including an App participant of an install — while the arm resolves only
     under the agent arm's gate, so such a caller can SEE an address that does
@@ -1736,7 +1736,9 @@ export const typeDefs = `#graphql
     urn) while the urn field still shows the stored node URN until alias
     healing catches up — the computed address is the fresher one on purpose.
     """
-    actionUrn: String
+    eventCodeUrn: String
+    "#3669 — deprecated alias of eventCodeUrn, returning the same value (the hrn:eventcode spelling, never the retired hrn:action one) so installed clients that still select it keep working (hrn:node:hadronmemory.com:specs:cor:urn:010:01)."
+    actionUrn: String @deprecated(reason: "Use eventCodeUrn: the same value. The hrn:action type word was renamed to hrn:eventcode (#3669).")
     """
     #1885 (hrn:node:hadronmemory.com:specs:cor:dmo:050:14) - set when this node
     was read through an Agent that extends a base: the node belongs to that
@@ -4416,6 +4418,8 @@ export const typeDefs = `#graphql
 
   type AppKey {
     id: ID!
+    "#4528 — the key's URN, hrn:appkey:<root>:<app-slug>:<key-id>: computed on read from the App's current URN and the key's id (never its label, preview or hash), so it carries no secret and grants nothing. After an App rename the new slug is emitted and the old spelling still resolves through resolveUrn, behind the key-list gate (hrn:node:hadronmemory.com:specs:cor:urn:010:01)."
+    urn: String!
     appId: String!
     keyPreview: String!
     label: String
@@ -10678,7 +10682,7 @@ export const typeDefs = `#graphql
     "Experimental: the routed pick for a register code: the named worker, else one role holder (matcher least-recently-assigned), else one coordinator-role holder, else the App's managers (shown only to a manager). Empty when nothing matches. Never assigns or delivers."
     registerRolePick(appRef: ID!, code: String!, workerRef: ID): RegisterRolePick!
     """
-    #3287 — an App's action-register index, computed at read: every code the App's Team Agent's
+    #3287 — an App's event code register index, computed at read: every code the App's Team Agent's
     chain maps, one row per code in code order, with its task loc resolved through the asking
     Agent's chain (hrn:node:hadronmemory.com:specs:cor:agt:110:03,
     hrn:node:hadronmemory.com:specs:cor:agt:110:04 Relationships; rulings 0101 A and 0102 A: no
@@ -10718,7 +10722,11 @@ export const typeDefs = `#graphql
     Access is checked by kind: memory records use the memory-record read gate; nodes use the
     readable-memory set; organizations require membership (or platform administration);
     agents admit public visibility or owner/org access; Apps admit owner/org access;
-    workers use the shared worker-read gate; App events (hrn:appevent) use the gate of agentTeamEvents. Users resolve for themselves, a platform
+    workers use the shared worker-read gate; App events (hrn:appevent) use the gate of
+    agentTeamEvents; App keys (#4528, kind appkey) resolve only for
+    whoever manages the App, as themselves, never through a worker session, the key list's
+    gate; event code register entries (kind eventcode, #3669) use the Agent gate, then the
+    entry's memory; the retired hrn:action spelling names nothing. Users resolve for themselves, a platform
     administrator, or a caller who shares an organization with them. App runs require org
     access, and node revisions use their captured memory (falling back to the current
     node's memory); a retracted comment's revision history resolves only for memory
@@ -17507,7 +17515,7 @@ export const typeDefs = `#graphql
     \`instruction\` (hrn:node:hadronmemory.com:specs:cor:dmo:050:12 S6, ruling 0098; hrn:node:hadronmemory.com:specs:cor:dmo:050:05;
     hrn:node:hadronmemory.com:specs:cor:acl:010:01). ${RUN_REFUSAL_3340} A worker session that is refused cannot tell a missing key from an existing one.
     An admitted instructed revoke records one team event (never the key id); a key already revoked records none.
-    AppKey has no URN; the id is raw ID-only. An unknown key id answers APP_KEY_NOT_FOUND to a person (#5266); it never quotes the id.
+    Takes the key's id, not its URN (AppKey.urn). An unknown key id answers APP_KEY_NOT_FOUND to a person (#5266); it never quotes the id.
     """
     revokeAppKey(id: ID!, instruction: ActInstructionInput): Boolean!
     """
@@ -18463,7 +18471,7 @@ export const typeDefs = `#graphql
   computed from the App and the permanent slug. Ticks are computed, not stored; nothing reads a ticker until due wakes ship.
   """
   type Ticker {
-    "Permanent stored action-register code; generated copies retain their template's code at generation (hrn:node:hadronmemory.com:specs:cor:agt:110:01)."
+    "Permanent stored event code register code; generated copies retain their template's code at generation (hrn:node:hadronmemory.com:specs:cor:agt:110:01)."
     tickCode: String!
     "The readable Team Agent register entry's loc, without resolving any worker's task; null on absence, refusal or read failure (hrn:node:hadronmemory.com:specs:cor:agt:080:01)."
     registerTaskLoc: String
@@ -19996,18 +20004,20 @@ export const typeDefs = `#graphql
     status: AgentTaskStatus!
   }
 
-  "#3287 — one code's answer in the action-register index (hrn:node:hadronmemory.com:specs:cor:agt:110:03)."
+  "#3287 — one code's answer in the event code register index (hrn:node:hadronmemory.com:specs:cor:agt:110:03)."
   enum ActionRegisterIndexState {
     MAPPED
     UNRESOLVED
     UNMAPPED
   }
-  "#3287 — one row of the action-register index: one code, its winning entry and its task for the asking Agent."
+  "#3287 — one row of the event code register index: one code, its winning entry and its task for the asking Agent."
   type ActionRegisterIndexEntry {
     code: String!
     state: ActionRegisterIndexState!
-    "hrn:action:<root>:<agent-slug>:<code>, keyed on the Agent whose system memory holds the winning entry. Null when UNMAPPED."
-    actionUrn: String
+    "hrn:eventcode:<root>:<agent-slug>:<code>, keyed on the Agent whose system memory holds the winning entry. Null when UNMAPPED (#3669)."
+    eventCodeUrn: String
+    "#3669 — deprecated alias of eventCodeUrn, returning the same value (the hrn:eventcode spelling)."
+    actionUrn: String @deprecated(reason: "Use eventCodeUrn: the same value. The hrn:action type word was renamed to hrn:eventcode (#3669).")
     "The winning register:<code> node's URN. Null when UNMAPPED."
     entryUrn: String
     "The URN of the Agent whose system memory holds the winning entry (so an override shows). Null when UNMAPPED."
@@ -20017,14 +20027,14 @@ export const typeDefs = `#graphql
     "The asking Agent's nearest runnable task at taskLoc. Set only when MAPPED."
     taskUrn: String
   }
-  "#3287 — a page of the action-register index; total and hasMore count after the read gate and the filters."
+  "#3287 — a page of the event code register index; total and hasMore count after the read gate and the filters."
   type ActionRegisterIndexPage {
     entries: [ActionRegisterIndexEntry!]!
     total: Int!
     hasMore: Boolean!
   }
 
-  "Experimental action register role-picking projection. No routing or assignment."
+  "Experimental event code register role-picking projection. No routing or assignment."
   type RegisterRoleCandidatePage {
     appId: ID!
     code: String!
