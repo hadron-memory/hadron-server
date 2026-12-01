@@ -11,6 +11,10 @@
  * a restore in the middle of the sweep's removal. Rows are read straight from
  * `git_mirror_obligations`; deletes are driven straight at `nodes`, below every writer (resolver,
  * MCP delegate, merge, cascade) the same trigger serves.
+ *
+ * #5478: unlike the suites that seed their own obligation rows, this file does NOT call `disableMirrorWriteCapture()`
+ * (#5469). Its assertions are all made after a delete, and a delete drops the node's WRITE rows, so the WRITE-capture
+ * trigger leaves nothing here for them to trip over. Do not add the call to quieten it.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { execFileSync } from 'child_process';
