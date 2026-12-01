@@ -24,6 +24,7 @@ import { taskStallTick } from '../../jobs/taskStallEvaluator.js';
 import { readFileSync } from 'node:fs';
 import { RELAUNCH_FAILED_REASONS, RELAUNCH_REFUSED_REASONS } from '../workerTerminal.js';
 import { CHOSEN_STATE_REASONS } from './relaunchStuck.js';
+import { pendingTaskWakes } from './taskWakes.js';
 
 vi.mock('../../integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../../lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
@@ -217,6 +218,19 @@ describe('acceptance 4 and 5: the climb and acknowledgement', () => {
     expect(rows[1].wokenAt?.getTime()).toBe(at(121).getTime());
   });
 
+  it('the wake reaches the nearest owner while the episode is open, names no repair code, and stops when it ends', async () => {
+    await send(0, [refused(0)]);
+    await tick(61);
+    const [a] = await alarms();
+    const [wake] = (await pendingTaskWakes(db, [mara.id], at(62))).get(mara.id) ?? [];
+    expect(wake).toMatchObject({ workerId: mara.id, eventId: a.id, chainIndex: 0, event: 'ALARM', handle: 'RELAUNCH' });
+    expect(wake.title).toContain('Kit');
+    expect(wake.title).not.toMatch(/RELAUNCH_REFUSED|NO_LAUNCHER_PROFILE/);
+    expect((await pendingTaskWakes(db, [boss.id], at(62))).get(boss.id)).toBeUndefined();
+    await send(70, [dark(70, { repair: 'RELAUNCHED', attempt: 1 })]);
+    expect((await pendingTaskWakes(db, [mara.id], at(71))).get(mara.id)).toBeUndefined();
+  });
+
   it('acknowledged, no higher owner is woken, and the continuing episode raises nothing more', async () => {
     await send(0, [refused(0)]);
     await tick(61);
@@ -281,8 +295,10 @@ describe('acceptance 6: each end, before the raise and after it', () => {
       const rows = await scheduleOf(a.id);
       expect(rows[1].wokenAt).toBeNull();
       expect(rows[1].endedAt).not.toBeNull();
-      const [read] = (await readEvents(ctx(manager.id))).events ?? (await readEvents(ctx(manager.id)));
-      expect(await E.escalationEndedAt(read, {}, ctx(manager.id))).toEqual(at(e.atReport ? 90 : 91));
+      // The row itself, not the stream read: that read serves only transactions below the snapshot xmin (#4098), so a
+      // concurrent transaction elsewhere on a shared database can make it lag behind this commit.
+      const row = await db.agentTeamEvent.findUniqueOrThrow({ where: { id: a.id } });
+      expect(await E.escalationEndedAt(row, {}, ctx(manager.id))).toEqual(at(e.atReport ? 90 : 91));
       expect((await db.agentTeamEvent.findUniqueOrThrow({ where: { id: a.id } })).acknowledgedAt).toBeNull();
     });
   }
