@@ -13724,7 +13724,7 @@ function jsonRpcMessages(body: unknown): Array<{ method?: unknown; id?: unknown 
 const MCP_SESSION_HEADER_NAME = 'X-Hadron-Session';
 
 /** True when the request names a worker session in the header, in any spelling bindPresentedSession would act on. */
-function presentedSessionHeader(req: Request): boolean {
+function hasSessionHeader(req: Request): boolean {
   const header = req.headers['x-hadron-session'];
   return (Array.isArray(header) ? header[0] : header) ? true : false;
 }
@@ -13760,7 +13760,7 @@ const sessionlessMcpHandler = createMcpHandler(
     onerror: (error) => mcpLog('error', 'mcp_sessionless_handler_error', { name: error.name }),
   },
 );
-const sessionlessMcpNodeHandler = toNodeHandler(sessionlessMcpHandler, {
+const sessionlessMcpExpressAdapter = toNodeHandler(sessionlessMcpHandler, {
   onerror: (error) => mcpLog('error', 'mcp_sessionless_adapter_error', { name: error.name }),
 });
 
@@ -13814,7 +13814,7 @@ async function dispatchMcpSessionlessRequest(req: Request, res: Response): Promi
     // The header is REFUSED, never dropped: on a pure App key it narrows the key's reach to the session's scope
     // (cor:aut:020:02, cor:agt:020:03, cor:acl:010:04), so ignoring it would widen the key, and honouring it is the
     // H1/H2 slice. Checked before the principal's stored selections are read, so a refused request touches nothing.
-    if (presentedSessionHeader(req)) {
+    if (hasSessionHeader(req)) {
       res.status(400).json({
         jsonrpc: '2.0',
         error: { code: -32600, message: `The ${MCP_SESSION_HEADER_NAME} header is not supported by sessionless MCP serving. Send the request without it.`, data: { code: 'SESSION_HEADER_UNSUPPORTED', header: MCP_SESSION_HEADER_NAME } },
@@ -13848,11 +13848,28 @@ async function dispatchMcpSessionlessRequest(req: Request, res: Response): Promi
   }
   // The SDK forwards `req.auth` to the factory untouched and verifies nothing itself. No credential goes in it.
   (req as Request & { auth?: unknown }).auth = { token: '', clientId: '', scopes: [], extra: { [SESSIONLESS_PRINCIPAL_KEY]: principal } };
-  // The adapter answers a conversion or handler failure itself (a 500 through its onerror fallback); this catch is for
-  // what is left (a write to a response whose client went away), because Express 4 never answers a rejected async
-  // handler and an unhandled rejection is process-fatal on current Node.
+  await runSessionlessAdapter(req, res);
+}
+
+/**
+ * The ONE place the sessionless adapter is called. The SDK's node adapter is typed against Node's own request and
+ * response, and Express's extend them, so the call needs a cast; it is typed against the adapter's own signature here
+ * (and nowhere else), so a change in that signature fails to compile at this line and not at a call site.
+ */
+type SessionlessAdapterCall = Parameters<typeof sessionlessMcpExpressAdapter>;
+function callSessionlessAdapter(req: Request, res: Response): ReturnType<typeof sessionlessMcpExpressAdapter> {
+  return sessionlessMcpExpressAdapter(req as unknown as SessionlessAdapterCall[0], res as unknown as SessionlessAdapterCall[1], req.body);
+}
+
+/**
+ * The adapter answers a conversion or handler failure itself (a 500 through its onerror fallback); the catch is for
+ * what is left (a write to a response whose client went away), because Express 4 never answers a rejected async
+ * handler and an unhandled rejection is process-fatal on current Node. Exported for the tests, which drive it with a
+ * response whose writes throw.
+ */
+export async function runSessionlessAdapter(req: Request, res: Response): Promise<void> {
   try {
-    await sessionlessMcpNodeHandler(req as never, res as never, req.body);
+    await callSessionlessAdapter(req, res);
   } catch (error) {
     mcpLog('error', 'mcp_sessionless_adapter_threw', { name: (error as Error)?.name });
     if (!res.headersSent) res.status(500).json({ jsonrpc: '2.0', error: { code: -32603, message: 'Internal error' }, id: null });
