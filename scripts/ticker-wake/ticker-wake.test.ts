@@ -3824,6 +3824,26 @@ describe('#5579 — the needs-person escalation post', () => {
     expect(archived()[0]).toMatchObject({ postState: 'pending', enqueueSeq: 2 });
   });
 
+  it('#5754 shares one deadline across the eight-hop walk, manager reads and post', async () => {
+    const { c, run } = twoRetained();
+    f.wakes = [];
+    const row = { state: 'ambiguous', coverage: ['T:1'], receiver: 'term_old#inc-old', at: T0 - 3600000,
+      detail: 'accepted', text: 'old', handle: 'term_old', workerId: 'w-0', workerName: 'Worker0', postState: 'pending', enqueueSeq: 1 };
+    writeFileSync(needsPersonFile(), JSON.stringify({ [JSON.stringify([row.workerId, row.receiver, row.at, null])]: row }));
+    f.heads = {};
+    for (let i = 0; i < 8; i++) f.heads[i === 0 ? 'w-0' : `head-${i - 1}`] = { id: `head-${i}`, name: `Head${i}`, retired: true };
+    f.managers = { organizationId: 'org-1', members: [] };
+    f.orgManagers = [{ role: 'ADMIN', user: { id: 'manager', name: 'Manager', handle: 'manager' } }];
+    let time = 0, calls = 0, postStart = -1;
+    const lookup = async (argv: string[]) => { calls++; time += 5_000; return run(argv); };
+    const post = async () => { postStart = time; time += 10_000; return { code: 0, stdout: '{}', stderr: '' }; };
+    await pass(c, run, { now: () => T0, monotonicNow: () => time, budgetMs: 120_000, runAsync: lookup, runPost: post }, (l) => lines.push(l));
+    expect(calls).toBe(10); // eight reporting-line reads and both manager reads
+    expect(postStart).toBe(50_000);
+    expect(time).toBe(60_000);
+    expect(archived()[0].postState).toBe('attempted');
+  });
+
   it('#5754 a marked page is never replayed after a crash before post', async () => {
     const { c, run } = twoRetained();
     f.wakes = [];
