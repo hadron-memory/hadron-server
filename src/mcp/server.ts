@@ -310,6 +310,7 @@ import {
 } from '../lib/nodeCrypto.js';
 import { resolveSuppliedKey, MemoryUnlockError } from '../lib/memoryUnlock.js';
 import { resolveNodeRef, isConcealedNodeRefAmbiguity } from '../lib/entityRef/nodeRef.js';
+import { isConcealedMemoryRefAmbiguity } from '../lib/entityRef/memoryRef.js';
 import { resolveChannelRefId } from '../lib/entityRef/channelRef.js';
 import { sortSiblings } from '../lib/siblingOrder.js';
 import { assembleRunNodePrompt } from '../lib/runNodeRender.js';
@@ -1494,7 +1495,8 @@ async function resolveParentForRead(
     let resolved: { loc: string; memoryId?: string };
     if (qualified || memoryUrn) {
       const parent = qualified ? splitNodeUrn(parentRel) : { memoryUrn: memoryUrn!, loc: parentRel };
-      const mem = await resolveMemoryByUrn(parent.memoryUrn);
+      // #5779: an ambiguous memory part none of whose claimants `readable` admits answers as missing.
+      const mem = await resolveReadableMemoryByUrn(parent.memoryUrn, readable);
       if (!mem) return missing();
       resolved = { loc: parent.loc, memoryId: mem.id };
     } else {
@@ -1503,7 +1505,7 @@ async function resolveParentForRead(
     if (resolved.memoryId && !await readable(resolved.memoryId)) return missing();
     // Both references authorize before mismatch diagnostics can reveal identity.
     if (qualified && memoryUrn) {
-      const scoped = await resolveMemoryByUrn(memoryUrn);
+      const scoped = await resolveReadableMemoryByUrn(memoryUrn, readable); // #5779, as above
       if (!scoped || !await readable(scoped.id)) return missing();
       if (scoped.id !== resolved.memoryId) {
         return { ok: false, kind: 'invalid', message: 'parentRel and memoryUrn must name the same memory.' };
@@ -1652,7 +1654,9 @@ async function resolveMemoryByUrn(
     db.memory.findMany({
       where: { deletedAt: null, legacyUrn: { in: [legacyForm, canonicalForm] } },
       select: { id: true, urn: true },
-      take: 2,
+      // #5779: every live claimant (no `take: 2`), so a read door can judge whether the caller reads any of them,
+      // in a fixed order (as the alias walk's) so the fold's pins are deterministic.
+      orderBy: { id: 'asc' },
     }),
     // Through the shared PAGED walk, not the one-page primitive (PR #1080
     // third review, Codex P2). Calling `findUrnAliasTargetIds` directly took
@@ -1669,6 +1673,7 @@ async function resolveMemoryByUrn(
               where: { deletedAt: null, id: { in: ids } },
               select: { id: true, urn: true },
             }),
+            { all: true }, // #5779: every claimant, as the legacy arm above
           ),
         ),
       );
@@ -1678,8 +1683,32 @@ async function resolveMemoryByUrn(
   // Deduplicated by id before the ambiguity check: the two alias sources overlap
   // by construction, and the two URN spellings can resolve the same row twice.
   const candidates = dedupeById(legacyRows, aliasRows);
-  const aliased = resolveLegacyAlias(rawUrn, candidates);
+  let aliased: { id: string } | null;
+  try {
+    aliased = resolveLegacyAlias(rawUrn, candidates);
+  } catch (e) {
+    if (e instanceof AmbiguousLegacyUrnError) e.candidateMemoryIds = candidates.map((m) => m.id);
+    throw e;
+  }
   return aliased ? (candidates.find((m) => m.id === aliased.id) ?? null) : null;
+}
+
+/**
+ * #5779 (cor:urn:030:02, cor:api:140:03): {@link resolveMemoryByUrn} for a READ door. An ambiguous reference whose
+ * live claimants `canRead` admits none of answers null, the door's own missing branch; when any claimant is readable
+ * (the mixed case included) the ambiguity refusal propagates unchanged. `canRead` must be the predicate the door
+ * applies to a single resolved memory. Write doors keep {@link resolveMemoryByUrn} and their own refusals.
+ */
+async function resolveReadableMemoryByUrn(
+  rawUrn: string,
+  canRead: (memoryId: string) => Promise<boolean>,
+): Promise<{ id: string; urn: string } | null> {
+  try {
+    return await resolveMemoryByUrn(rawUrn);
+  } catch (e) {
+    if (await isConcealedMemoryRefAmbiguity(e, canRead)) return null;
+    throw e;
+  }
 }
 
 /**
@@ -1706,7 +1735,11 @@ async function resolveVisibleMemoryByUrn(
   rawUrn: string,
   need: 'read' | 'write',
 ): Promise<{ id: string; urn: string } | null> {
-  const memory = await resolveMemoryByUrn(rawUrn);
+  // #5779 (cor:urn:030:02): on a read, an ambiguous URN none of whose claimants this caller can read is hidden the
+  // same way. A write keeps the ambiguity refusal (write-side concealment is #4761's, not this fold's).
+  const memory = need === 'read'
+    ? await resolveReadableMemoryByUrn(rawUrn, async (id) => !(await isMemoryHiddenFrom(auth, id, 'read')))
+    : await resolveMemoryByUrn(rawUrn);
   if (!memory) return null;
   return (await isMemoryHiddenFrom(auth, memory.id, need)) ? null : memory;
 }
@@ -4925,7 +4958,7 @@ export function createMcpServerInstance(
           if (e instanceof UrnNotQualifiedError) return refusalResult(refusalText(e));
           throw e;
         }
-        const mem = await resolveMemoryByUrn(memoryUrn);
+        const mem = await resolveReadableMemoryByUrn(memoryUrn, readableOrBranch);
         if (
           !mem ||
           !(await readableOrBranch(mem.id))
@@ -4951,7 +4984,7 @@ export function createMcpServerInstance(
               if (e instanceof UrnNotQualifiedError) return { error: refusalText(e) };
               throw e;
             }
-            const mem = await resolveMemoryByUrn(urn);
+            const mem = await resolveReadableMemoryByUrn(urn, readableOrBranch);
             if (
               !mem ||
               !(await readableOrBranch(mem.id))
@@ -5787,7 +5820,9 @@ export function createMcpServerInstance(
 
       if (hasPrefix) {
         // ── Prefix subtree (one memory, gated once) ──────────────────────────
-        const mem = await resolveMemoryByUrn(memoryUrn!);
+        const mem = await resolveReadableMemoryByUrn(
+          memoryUrn!, async (id) => branches.has(id) || (await canReadMemory(db, auth, id, EXPLICIT_REF)),
+        );
         const memBranch = mem ? branches.get(mem.id) : undefined;
         if (mem && memBranch) {
           // #5412: a branch-only memory's subtree is the prefix intersected with the branch, in the statement; no inheritance.
@@ -6318,7 +6353,8 @@ export function createMcpServerInstance(
       }
 
       const { memoryUrn, loc: parentLoc } = splitNodeUrn(rawParent);
-      const memory = await resolveMemoryByUrn(memoryUrn);
+      // #5779: an ambiguous memory part none of whose claimants the gate below admits answers the same missing text.
+      const memory = await resolveReadableMemoryByUrn(memoryUrn, (id) => canReadMemory(db, auth, id, EXPLICIT_REF));
       if (!memory) {
         return refusalResult('Memory not found.');
       }
@@ -6468,7 +6504,9 @@ export function createMcpServerInstance(
             if (e instanceof UrnNotQualifiedError) return refusalResult(refusalText(e));
             throw e;
           }
-          const mem = await resolveMemoryByUrn(memoryUrn);
+          const mem = await resolveReadableMemoryByUrn(
+            memoryUrn, async (id) => branches.has(id) || (await canReadMemory(db, auth, id, EXPLICIT_REF)),
+          );
           if (!mem) {
             return textResult(
               `Memory not found or invalid. Use hadron_list_memories to see what is available.`,
@@ -9449,7 +9487,8 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
     const { memoryUrn, loc, fragment } = splitNodeUrn(rawUrn);
     const actionFragRefusal = nodeFragmentRefusal(rawUrn, fragment);
     if (actionFragRefusal) return { error: actionFragRefusal };
-    const memory = await resolveMemoryByUrn(memoryUrn);
+    // #5779: an ambiguous memory part none of whose claimants the gate below admits answers the same missing text.
+    const memory = await resolveReadableMemoryByUrn(memoryUrn, (id) => canReadMemory(db, auth, id));
     if (!memory || !(await canReadMemory(db, auth, memory.id))) {
       return { error: 'Memory not found.' };
     }

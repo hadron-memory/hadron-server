@@ -17,7 +17,7 @@
 import { GraphQLError } from 'graphql';
 import type { Context } from './resolvers.helpers.js';
 import { isMemoryReadableCached } from './resolvers.helpers.js';
-import { resolveMemoryRef } from '../../../lib/entityRef/memoryRef.js';
+import { resolveMemoryRef, resolveReadableMemoryRef } from '../../../lib/entityRef/memoryRef.js';
 import { NodeNotFoundError } from '../../../lib/entityRef/errors.js';
 import { MemoryNotFoundError } from '../../../lib/asset/gate.js';
 import { sortSiblings } from '../../../lib/siblingOrder.js';
@@ -95,7 +95,9 @@ const approvalLineOf = (a: ApprovalOut): ApprovalLine => {
 
 export async function specDocumentOf(ctx: Context, memoryRef: string, loc: string) {
   // The gate, in loadScannableCorpus's order, before any node is read.
-  const { id: memoryId } = await resolveMemoryRef(ctx.db, memoryRef);
+  const { id: memoryId } = await resolveReadableMemoryRef(
+    ctx.db, memoryRef, (id) => isMemoryReadableCached(ctx, id), // #5779: fold an ambiguity no claimant of which is readable
+  );
   if (!(await isMemoryReadableCached(ctx, memoryId))) throw new MemoryNotFoundError(memoryRef);
   const memory = await ctx.db.memory.findUniqueOrThrow({ where: { id: memoryId }, select: { urn: true, isEncrypted: true } });
   if (memory.isEncrypted) {
