@@ -1611,7 +1611,9 @@ export async function pass(cfg: Config, run: Runner, opts: Opts = {}, log: Log =
     const budget = opts.budgetMs ?? DEFAULT_ONCE_BUDGET_S * 1000;
     const bound = Math.min(90_000, Math.floor(budget / 2));
     const start = monotonic();
-    if (selected && bound > 0 && passStarted + budget - start >= bound && !cfg.tickerEscalation?.postingDir) {
+    if (selected && (bound <= 0 || passStarted + budget - start < bound)) {
+      log(`${ts} needs-person escalation deferred (pass budget)`);
+    } else if (selected && bound > 0 && passStarted + budget - start >= bound && !cfg.tickerEscalation?.postingDir) {
       rotate(selected[1]);
       log(`${ts} ${selected[1].workerName}: needs-person escalation not posted (posting directory unset)`);
     } else if (selected && bound > 0 && passStarted + budget - start >= bound) {
