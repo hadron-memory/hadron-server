@@ -204,3 +204,25 @@ describe('#5803 (found, outside the listed scope) task-level reads by a host key
     });
   }
 });
+
+/** Seat finding F1 (Andi, #5803): `globalSearch` is a door a host key reaches (resolvers.query.org.ts:394-480); a key gets no org read and its task hits are dropped. */
+describe('#5803 globalSearch by a host key (resolvers.query.org.ts, taskReadGate/taskAppScope key arms)', () => {
+  const search = (c: Context, extra: Record<string, unknown> = {}) =>
+    Q.globalSearch({}, { query: 'T', entityTypes: ['AGENT_TASK'], ...extra }, c);
+  it('on the key\'s own organization leaves a HostKeyUse', async () => {
+    const outcome = await outcomeOf(search(keyCtx(hostKey), { orgRef: org.id }));
+    OUTCOME.set('globalSearch own org', outcome);
+    expect((await uses(hostKey.id)).length, `outcome ${outcome}`).toBe(1);
+  });
+  it('with no organization leaves a HostKeyUse', async () => {
+    const outcome = await outcomeOf(search(keyCtx(hostKey)));
+    OUTCOME.set('globalSearch no org', outcome);
+    expect((await uses(hostKey.id)).length, `outcome ${outcome}`).toBe(1);
+  });
+  it('on another organization (the early empty return) leaves a HostKeyUse', async () => {
+    const other = await db.organization.create({ data: { name: 'Elsewhere', urn: `else5803-${Math.floor(Math.random() * 1e6)}.example` }, select: { id: true } });
+    const outcome = await outcomeOf(search(keyCtx(hostKey), { orgRef: other.id }));
+    OUTCOME.set('globalSearch other org', outcome);
+    expect((await uses(hostKey.id)).length, `outcome ${outcome}`).toBe(1);
+  });
+});
