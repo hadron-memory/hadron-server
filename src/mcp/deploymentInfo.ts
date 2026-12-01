@@ -476,12 +476,15 @@ import { serverInfoFieldPresence } from '../lib/signing/surface.js';
 // and answer as an unknown tool. The `DOOR_RETIRED` code is gone with them. The migration drops the four tables (empty since 0.58.0) and
 // their trigger functions, waiting at most 5 s for a lock and refusing with HDPRF (boot retries) when it is not granted. The signed
 // `memory.read` and `memory.write` grants (`createGrant`) are unchanged. (Renumbered from 0.66.0, which main took with #5461 (#5453 PR A), then from 0.69.0, which main passed at 0.71.0 (#5611); 0.72.0 is #5505; 0.73.0-0.75.0 are claimed by open PRs.)
-// 0.77.0 — WIDENING (behaviour; the SDL changes in descriptions only) (#5584, cor:dmo:060:22 "To which App"; Holger 2026-11-30 "widen attach",
+// 0.77.0 — ADDITIVE (#5650, cor:sec:040:05 Decided; cor:api:170:03): `ObjectList` gains `degraded` and `encryptedLeftOut`, and `hadron_find_objects` adds the same two keys
+// to its output, ONLY when a `where` on `data` was asked of an encrypted memory (it answers empty with `degraded: encrypted_data_left_out` naming the memory instead of a
+// silent empty); `match`, `sort` and every other answer are unchanged. No migration.
+// 0.80.0 — WIDENING (behaviour; the SDL changes in descriptions only) (#5584, cor:dmo:060:22 "To which App"; Holger 2026-11-30 "widen attach",
 // and QE "yes" for the picker): `attachMemoryToApp` and `attachableMemories` admit the owner of a USER-OWNED App who has no app_members row,
 // the same set `createMemoryInApp` admits (0.70.0). Re-judged inside the attach transaction on the App's re-read owner columns. An
 // organization's App still admits members only; every other refusal is unchanged, and an attachment still gives access to nobody. No
-// migration. (Renumbered from 0.74.0 when main passed it at 0.76.0 (#5446); 0.72.0 is #5505's expand step; 0.73.0 and 0.75.0 are claimed by open PRs.)
-export const HADRON_SERVER_VERSION = '0.77.0';
+// migration. (Renumbered from 0.74.0 when main passed it at 0.76.0 (#5446), then from 0.77.0, which main took with #5650; 0.78.0 and 0.79.0 are claimed by open PRs.)
+export const HADRON_SERVER_VERSION = '0.80.0';
 
 /**
  * #1006 — the MCP surface's CAPABILITY tokens: what this build can actually do,
