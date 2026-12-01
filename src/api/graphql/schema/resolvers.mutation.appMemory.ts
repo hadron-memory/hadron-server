@@ -54,6 +54,7 @@ import { appUserMemorySlug, APP_USER_MEMORY_MAX_TAIL } from '../../../lib/appUse
 import { withFsProjectionRollback } from '../../../lib/fsProjectionRollback.js';
 import { reclaimTombstonedMemory, SPEC_MINTED_PERMANENT } from '../../../lib/mintedSpecPermanence.js';
 import { assertStorableText } from '../../../lib/unstorableTextInput.js';
+import { assertNoReservedJsonKey } from '../../../lib/jsonKeyReserved.js';
 import { MemoryNotFoundError } from '../../../lib/asset/gate.js';
 import { managesApp } from '../../../lib/auth/appManagement.js';
 import { LIVE_ORG_MEMBERSHIP } from '../../../lib/auth/liveOrgMembership.js';
@@ -443,6 +444,7 @@ export const appMemoryMutations = {
       slug = deriveMemorySlug(name);
     }
     assertStorableText({ shortDescription, description, tags }); // #4106: caller text, refused typed before any write
+    assertNoReservedJsonKey({ data }); // #5733: a `__proto__` key cannot be stored; after the gates, before any write
     const agentSlug = agentSlugFromUrn(agent.urn);
 
     // The write shared by both paths: the row's columns are the caller's, `urn`/`name`/tenancy/marker come from the path.
