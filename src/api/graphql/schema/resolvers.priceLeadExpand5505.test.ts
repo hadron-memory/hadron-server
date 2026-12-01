@@ -166,6 +166,56 @@ describe('#5505 expand: setAiModelPrice keeps a named margin over the database l
     expect(addsLeadWithoutRecognisedRefusal(contractArmSql().replace(CONTRACT_REFUSAL, "'Price rows must be sixty seconds ahead'"), REFUSAL_PREFIX!)).toBe(true);
   });
 
+  /**
+   * #5742: pin 7's rule must judge the bound and the refusal within the bound's own branch. A recognised refusal elsewhere
+   * in the file (a comment, another branch, the ELSE of the same IF) is not the refusal that branch raises, so the serving
+   * image would still meet an unrecognised message. Each fixture is the contract arm with its refusal reworded, plus the
+   * recognised wording somewhere the INSERT branch does not raise it.
+   */
+  describe('pin 7 scope (#5742): the recognised refusal must be raised in the bound\'s own branch', () => {
+    const UNRECOGNISED = "'Price rows must be sixty seconds ahead'";
+    const reworded = () => {
+      const sql = contractArmSql().replace(CONTRACT_REFUSAL, UNRECOGNISED);
+      expect(sql).toContain(`RAISE EXCEPTION ${UNRECOGNISED}`);
+      return sql;
+    };
+    const flagged = (sql: string) => addsLeadWithoutRecognisedRefusal(sql, REFUSAL_PREFIX!);
+
+    it('flags the branch when the recognised wording appears only in a -- comment inside it', () => {
+      const sql = reworded().replace(`RAISE EXCEPTION ${UNRECOGNISED}`, `-- was: RAISE EXCEPTION ${CONTRACT_REFUSAL}\n      RAISE EXCEPTION ${UNRECOGNISED}`);
+      expect(sql).toContain(CONTRACT_REFUSAL);
+      expect(flagged(sql)).toBe(true);
+    });
+
+    it('flags the branch when the recognised wording appears only in a /* */ comment', () => {
+      const sql = reworded().replace(`RAISE EXCEPTION ${UNRECOGNISED}`, `/* RAISE EXCEPTION ${CONTRACT_REFUSAL} */ RAISE EXCEPTION ${UNRECOGNISED}`);
+      expect(flagged(sql)).toBe(true);
+    });
+
+    it('flags the branch when the recognised refusal is raised only in another branch (DELETE)', () => {
+      const deleteRefusal = "'Price rows are kept: a price row is never deleted'";
+      const sql = reworded().replace(deleteRefusal, CONTRACT_REFUSAL);
+      expect(sql).toContain(`RAISE EXCEPTION ${CONTRACT_REFUSAL}`);
+      expect(flagged(sql)).toBe(true);
+    });
+
+    it('flags the branch when the recognised refusal is raised only in the ELSE of the bound\'s own IF', () => {
+      const sql = reworded().replace(
+        `RAISE EXCEPTION ${UNRECOGNISED} USING ERRCODE = '23514';\n`,
+        `RAISE EXCEPTION ${UNRECOGNISED} USING ERRCODE = '23514';\n    ELSE\n      RAISE EXCEPTION ${CONTRACT_REFUSAL} USING ERRCODE = '23514';\n`,
+      );
+      expect(sql).toContain(`ELSE\n      RAISE EXCEPTION ${CONTRACT_REFUSAL}`);
+      expect(flagged(sql)).toBe(true);
+    });
+
+    it('controls: the shipped trigger and the contract arm (bound and recognised refusal in one branch) still pass', () => {
+      expect(flagged(SOURCE)).toBe(false);
+      expect(flagged(contractArmSql())).toBe(false);
+      // A comment in the branch does not hide a refusal that is really raised there.
+      expect(flagged(contractArmSql().replace(`RAISE EXCEPTION ${CONTRACT_REFUSAL}`, `-- the contract refusal\n      RAISE EXCEPTION ${CONTRACT_REFUSAL}`))).toBe(false);
+    });
+  });
+
   it('pin 6 (guard): the expand step leaves the database bound at "not in the past" (the contract is a later migration)', () => {
     expect(SOURCE).toContain(EXPAND_BOUND);
     expect(SOURCE).not.toMatch(/clock_timestamp\(\) AT TIME ZONE 'UTC'\)\s*\+/);
