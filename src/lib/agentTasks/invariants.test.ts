@@ -314,13 +314,27 @@ describe('agent-task-stall-invariants.sql (#1706)', () => {
 // ── #1707: prisma/agent-task-matching-invariants.sql ──────────────────────
 
 describe('agent-task-matching-invariants.sql (#1707)', () => {
-  it('the latest matching-invariants migration (#1709) carries a byte-identical copy of the invariants file', () => {
+  it('the matching-invariants migrations (#1709, then the open-task limit) carry a byte-identical copy of the invariants file', () => {
     const source = readFileSync(new URL('../../../prisma/agent-task-matching-invariants.sql', import.meta.url), 'utf8');
-    const migration = readFileSync(
+    // The file up to the open-task-limit section is the #1709 migration's copy; the section is the open-task-limit
+    // migration's copy. That migration re-creates nothing else: a CREATE OR REPLACE FUNCTION there would reset the
+    // search_path the #5096 guard migrations pinned on this file's functions.
+    const marker = "\n-- An Agent's open-task limit";
+    const at = source.indexOf(marker);
+    expect(at).toBeGreaterThan(-1);
+    expect(source.lastIndexOf(marker)).toBe(at);
+    const [head, section] = [source.slice(0, at), source.slice(at + 1)];
+    const hostWorktrees = readFileSync(
       new URL('../../../prisma/migrations/20261014010000_host_registration_worktrees/migration.sql', import.meta.url),
       'utf8',
     );
-    expect(migration.endsWith(source)).toBe(true);
+    const openTaskLimit = readFileSync(
+      new URL('../../../prisma/migrations/20261201100000_agent_open_task_limit/migration.sql', import.meta.url),
+      'utf8',
+    );
+    expect(hostWorktrees.endsWith(head)).toBe(true);
+    expect(openTaskLimit.endsWith(section)).toBe(true);
+    expect(openTaskLimit).not.toMatch(/CREATE (OR REPLACE )?(FUNCTION|TRIGGER)/);
   });
 
   it('sessions.family (cor:agt:060:04): a lowercase family token, or NULL', async () => {
