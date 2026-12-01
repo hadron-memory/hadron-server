@@ -27,7 +27,7 @@ async function seed(n: number, prefix: string) {
   await db.$executeRawUnsafe(`INSERT INTO secret_change_requests
     (id,app_id,secret_name,secret_kind,metadata,operation,requester_id,state,snapshot,write_version,expires_at)
     SELECT $1 || g, $2, 'n' || g, 'generic', '{}'::jsonb, 'DELETE', $3, 'open', 'snap', false,
-      (clock_timestamp() AT TIME ZONE 'UTC') - interval '1 hour' - g * interval '1 millisecond'
+      (now() AT TIME ZONE 'UTC') - interval '1 hour' - g * interval '1 millisecond' -- now(): one base for the statement (#5552)
     FROM generate_series(1, ${n}) g`, prefix, appId, userId);
 }
 const count = (state: string, prefix: string) => db.secretChangeRequest.count({ where: { state, id: { startsWith: prefix } } });
@@ -90,6 +90,25 @@ describe('#5348 the expiry drain makes progress when a batch is slower than the 
     const cleared = await db.secretChangeRequest.findMany({ where: { state: 'expired', id: { startsWith: 'keep' } }, select: { id: true } });
     expect(cleared.map(r => Number(r.id.slice(4))).sort((a, b) => a - b)).toEqual([34, 35, 36, 37, 38, 39, 40]);
     expect(await count('open', 'keep')).toBe(33);
+  });
+
+  it('R4b (#5552): the seeded expiries strictly decrease in g whatever the gap between inserted rows', async () => {
+    // A BEFORE INSERT row trigger that sleeps 5 ms on row 33 stands in for shard load. With a per-row clock_timestamp() base the
+    // gap reorders the seed (row 34 no older than row 33), so R4's "oldest seven" are no longer [34..40]; a base fixed for the
+    // statement (now()) keeps every row exactly 1 ms apart.
+    await db.$executeRawUnsafe(`CREATE OR REPLACE FUNCTION test_slow_insert_5552() RETURNS trigger LANGUAGE plpgsql AS $f$
+      BEGIN IF NEW.id = 'order33' THEN PERFORM pg_sleep(0.005); END IF; RETURN NEW; END $f$`);
+    await db.$executeRawUnsafe(`CREATE TRIGGER test_slow_insert_5552 BEFORE INSERT ON secret_change_requests FOR EACH ROW EXECUTE FUNCTION test_slow_insert_5552()`);
+    try {
+      await seed(40, 'order');
+    } finally {
+      await db.$executeRawUnsafe('DROP TRIGGER IF EXISTS test_slow_insert_5552 ON secret_change_requests');
+      await db.$executeRawUnsafe('DROP FUNCTION IF EXISTS test_slow_insert_5552()');
+    }
+    const rows = await db.secretChangeRequest.findMany({ where: { id: { startsWith: 'order' } }, select: { id: true, expiresAt: true } });
+    const byG = rows.map(r => ({ g: Number(r.id.slice(5)), t: r.expiresAt.getTime() })).sort((a, b) => a.g - b.g);
+    expect(byG).toHaveLength(40);
+    for (let i = 1; i < byG.length; i++) expect(byG[i].t, `row ${byG[i].g} must be older than row ${byG[i - 1].g}`).toBeLessThan(byG[i - 1].t);
   });
 
   it('R5: a single row that still overruns is a failure of the run, not a loop', async () => {
