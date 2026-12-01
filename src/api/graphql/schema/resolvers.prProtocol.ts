@@ -12,6 +12,7 @@ import type { ActInstruction } from '../../../lib/auth/instructedAct.js';
 import { appKeyCaller } from '../../../lib/appKeyScopes/scopes.js';
 import { isRunPrincipal } from '../../../lib/auth/runPrincipal.js';
 import { workerHasRole } from '../../../lib/agentTasks/workerRole.js';
+import { isLeadWorker } from '../../../lib/agentTasks/leads.js';
 import { appendTaskEvent, eventActor } from '../../../lib/agentTasks/events.js';
 import { PR_EVENT_TYPES, REVIEW_VERDICTS, type ReviewVerdict, type PrProtocolEvent } from '../../../lib/agentTasks/prProtocol.js';
 import { normalizeTaskReferences, storedTaskReferences, TaskReferenceError } from '../../../lib/agentTasks/references.js';
@@ -237,10 +238,8 @@ export const prProtocolQueries = {
   },
 };
 
-/** #4280 (Proposed, Peter's ruling on the issue): the worker roles that may link a defect, by the CURRENT Worker.role. */
-export const DEFECT_LINK_ROLES = ['qa-engineer', 'coordinator'] as const;
 const defectLinkForbidden = () => taskError('DEFECT_LINK_FORBIDDEN',
-  'Only a QA engineer or coordinator worker, or whoever manages the App, may link a defect to a pull request. Nothing was written.');
+  'Only a worker authorized by the App or whoever manages the App may link a defect to a pull request. Nothing was written.');
 
 type DefectLinkEvent = Pick<Event, 'id' | 'taskId' | 'payload' | 'createdAt'>;
 const defectLink = (e: DefectLinkEvent, created: boolean) => {
@@ -298,7 +297,10 @@ export const prProtocolMutations = {
     let out: ReturnType<typeof defectLink> | undefined;
     // mutateTask answers a caller who may not read the App's tasks as for a task that does not exist.
     await mutateTask(ctx, args.prTaskRef, async (tx, row, actor, app, c) => {
-      const allowed = (actor.kind === 'worker' && await workerHasRole(tx, actor.workerId, app.id, DEFECT_LINK_ROLES))
+      const roles = (await tx.agentTaskStallSchedule.findUnique({ where: { appId: app.id }, select: { defectLinkRoles: true } }))?.defectLinkRoles ?? [];
+      const allowed = (actor.kind === 'worker' && (roles.length
+        ? await workerHasRole(tx, actor.workerId, app.id, roles)
+        : await isLeadWorker(tx, app.id, actor.workerId)))
         || await actorManagesApp(c, app, actor, actor.instructed);
       if (!allowed) throw defectLinkForbidden();
       if (!storedTaskReferences(row.references).some((r) => r.kind === 'pull_request')) {
@@ -395,8 +397,8 @@ export const prProtocolMutations = {
   },
   /**
    * #4441 (Holger's ruling, team chat #138478, "WITHDRAW VERB"): withdraw a FINISHED seat's negative verdict at the head
-   * it was recorded at. Who: the actor who recorded that verdict (the seat holder), or the coordinator: a worker whose
-   * current role is coordinator in the App, or whoever manages the App (with an instruction for a worker whose holder
+   * it was recorded at. Who: the actor who recorded that verdict, a worker in an App-listed role,
+   * or whoever manages the App (with an instruction for a worker whose holder
    * does). A caller who may not read the App's tasks is answered as for a task that does not exist. One
    * review.verdict.withdrawn event on the seat task, naming the verdict event; the verdict event and the finished task row
    * are not changed. Afterwards every negative-seat guard reads the verdict as not negative, so the slot can be
@@ -415,10 +417,11 @@ export const prProtocolMutations = {
       if (!prior || !isNegative(data(prior).verdict)) throw taskError('REVIEW_VERDICT_NOT_NEGATIVE', 'Only a CHANGES_REQUESTED, FAIL or REFUSED verdict can be withdrawn.');
       if (await withdrawalOf(tx, app.id, row.id, prior.id)) throw taskError('REVIEW_VERDICT_ALREADY_WITHDRAWN', 'This verdict is already withdrawn.');
       const holder = sameEventActor(prior, { workerId: currentActor().workerId, userId: c.userId ?? null });
-      const coordinator = !holder && actor.kind === 'worker' && await workerHasRole(tx, actor.workerId, app.id, ['coordinator']);
-      const manager = !holder && !coordinator && await actorManagesApp(c, app, actor, actor.instructed);
-      if (!holder && !coordinator && !manager) {
-        throw taskError('REVIEW_WITHDRAW_FORBIDDEN', 'Only the reviewer who recorded the negative verdict, a coordinator worker, or whoever manages the App (a worker whose holder does, with an instruction) withdraws it. Nothing was written.');
+      const roles = (await tx.agentTaskStallSchedule.findUnique({ where: { appId: app.id }, select: { reviewWithdrawRoles: true } }))?.reviewWithdrawRoles ?? [];
+      const listed = !holder && actor.kind === 'worker' && await workerHasRole(tx, actor.workerId, app.id, roles);
+      const manager = !holder && !listed && await actorManagesApp(c, app, actor, actor.instructed);
+      if (!holder && !listed && !manager) {
+        throw taskError('REVIEW_WITHDRAW_FORBIDDEN', 'Only the reviewer who recorded the negative verdict, a worker authorized by the App, or whoever manages the App (a worker whose holder does, with an instruction) withdraws it. Nothing was written.');
       }
       await appendTaskEvent(tx, { appId: app.id, taskId: row.id, actor: eventActor(c.userId), event: {
         type: 'review.verdict.withdrawn', slot: assigned.slot, head, verdictEventId: prior.id, verdict: data(prior).verdict as ReviewVerdict, receipt,

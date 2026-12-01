@@ -74,10 +74,12 @@ beforeEach(async () => {
   const plain = await create({ title: 'Not a PR' });
   const key = await db.appKey.create({ data: { appId: app.id, keyHash: generateId(), keyPreview: 'abcd', label: 'K' } });
   f = { manager, member, outsider, org, app, otherApp, agent, colin, peter, sam, mo, quinn, build, plain, key };
+  await M.setAppRoleList!({}, { appRef: app.id, purpose: 'DEFECT_LINK', roles: ['qa-engineer', 'coordinator'] }, person(manager.id));
 });
 
 describe('#4280: who may link a defect to a PR', () => {
   it('#4921 defaults to leads when the App list is empty', async () => {
+    await M.setAppRoleList!({}, { appRef: f.app.id, purpose: 'DEFECT_LINK', roles: [] }, person(f.manager.id));
     await db.worker.update({ where: { id: f.peter.id }, data: { reportsToWorkerId: f.sam.id } });
     expect(await code(link(asWorker(f.colin)))).toBe('DEFECT_LINK_FORBIDDEN');
     expect((await link(asWorker(f.sam))).created).toBe(true);

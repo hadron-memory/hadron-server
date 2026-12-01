@@ -77,10 +77,12 @@ beforeEach(async () => {
   sam = await worker('Sam', 'server-engineer', owner.id);
   mo = await worker('Mo', 'server-engineer', manager.id); // a worker whose holder manages the App
   build = await M.createAgentTask!({}, { input: { appRef: app.id, title: 'Build', source: 'synthetic', assignee: { user: author.id }, references: [{ kind: 'PULL_REQUEST', target: 'https://github.com/example/project/pull/1' }] } }, ctx(owner.id));
+  await M.setAppRoleList!({}, { appRef: app.id, purpose: 'REVIEW_WITHDRAW', roles: ['coordinator'] }, ctx(manager.id));
 });
 
 describe('#4441 the withdraw verb: who, on what, and the record', () => {
   it('#4921 an empty list does not let a lead withdraw another person\'s verdict', async () => {
+    await M.setAppRoleList!({}, { appRef: app.id, purpose: 'REVIEW_WITHDRAW', roles: [] }, ctx(manager.id));
     await db.worker.update({ where: { id: sam.id }, data: { reportsToWorkerId: peter.id } });
     const { blind } = await negativeBlind();
     expect(await code(asWorker(peter, (c) => withdraw(blind, c)))).toBe('REVIEW_WITHDRAW_FORBIDDEN');

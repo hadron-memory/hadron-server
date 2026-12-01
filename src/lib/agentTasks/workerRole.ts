@@ -17,5 +17,5 @@ type Db = PrismaClient | Prisma.TransactionClient;
 
 export async function workerHasRole(db: Db, workerId: string, appId: string, roles: readonly string[]): Promise<boolean> {
   const worker = await db.worker.findFirst({ where: { id: workerId, appId, retiredAt: null }, select: { role: true } });
-  return worker?.role != null && roles.includes(worker.role);
+  return worker?.role != null && roles.some((role) => role.toLowerCase() === worker.role!.trim().toLowerCase());
 }
