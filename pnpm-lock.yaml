@@ -36,8 +36,8 @@ importers:
         specifier: 0.3.0
         version: 0.3.0
       '@hadron-memory/urn-lib-js':
-        specifier: 0.0.23
-        version: 0.0.23
+        specifier: 0.0.26
+        version: 0.0.26
       '@modelcontextprotocol/node':
         specifier: 2.1.2
         version: 2.1.2(@modelcontextprotocol/server@2.4.0)
@@ -628,8 +628,8 @@ packages:
   '@hadron-memory/access-control@0.3.0':
     resolution: {integrity: sha512-rEMpsY2emeckMtrFpj9uPzJQgApnDHF+pBrNczrGmI6GYo6roahYGvPxtohtSuQzi9MSQXP3Pjnzy71WZrDzVw==}
 
-  '@hadron-memory/urn-lib-js@0.0.23':
-    resolution: {integrity: sha512-piPB2KwHc7VWplnHhgcOdLEDlVw1DdvobVxENj2dzjNHiOIJUtnI+owvXOUOtejsFbOBiUWZNQk3p1CkbZo0dA==}
+  '@hadron-memory/urn-lib-js@0.0.26':
+    resolution: {integrity: sha512-v44p2a68ZfrFO1E9sxLoJWPqyWI8D/oiJiAVIsHrOTJxM8oF1nYgXpvMaXiALr/EudqNNqv0fpy5iRm9jwHZlQ==}
 
   '@hexagon/base64@1.1.28':
     resolution: {integrity: sha512-lhqDEAvWixy3bZ+UOYbPwUbBkwBq5C1LAJ/xPC8Oi+lL54oyakv/npbA0aU2hgCsx/1NUd4IBvV03+aUBWxerw==}
@@ -3136,7 +3136,7 @@ snapshots:
 
   '@hadron-memory/access-control@0.3.0': {}
 
-  '@hadron-memory/urn-lib-js@0.0.23': {}
+  '@hadron-memory/urn-lib-js@0.0.26': {}
 
   '@hexagon/base64@1.1.28': {}
 
