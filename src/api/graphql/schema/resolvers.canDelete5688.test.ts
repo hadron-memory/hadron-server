@@ -1,10 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildSchema, type GraphQLObjectType } from 'graphql';
+import { ApolloServer } from '@apollo/server';
 import { db } from '../../../integrations/db/client.js';
 import { cleanDb, createDbAppWithKey, createDbAppAgent, createDbAppMember } from '../../../test/helpers.js';
 import { generateId } from '../../../lib/id.js';
 import { resolvers, type Context } from './resolvers.js';
 import { typeDefs } from './typeDefs.js';
+import { requireMemoryDeleteAccess } from './resolvers.memoryDeleteAccess.js';
+import { requireOwnerOrOrgRole } from './resolvers.helpers.js';
 
 vi.mock('../../../integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../../../integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));
@@ -31,6 +34,7 @@ beforeEach(async () => {
   privateMemory = await mem('private', { class: 'private', userId: users.reader.id });
   owned = await db.memory.create({ data: { id: generateId(), name: 'owned', urn: 'd5688:owned', class: 'knowledge', ownerUserId: users.reader.id } });
   system = await mem('system', { class: 'system' });
+  await db.agent.update({ where: { id: agent.id }, data: { systemMemoryId: system.id } });
   install = await mem('install', { class: 'system', appId: app.id, installOfAgentId: agent.id, isInstallMemory: true });
   userApp = await db.app.create({ data: { id: generateId(), name: 'user-app', urn: 'd5688:user-app', ownerUserId: users.reader.id } });
 });
@@ -47,16 +51,21 @@ describe('#5688 per-caller deletion capability', () => {
     for (const role of ['contributor', 'reader']) expect(await mem(shared, role)).toBe(false);
     expect(await mem(shared, 'platform', { roles: ['ADMIN'] })).toBe(true);
   });
+  it('revoked or expired grants do not authorize a readable memory', async () => {
+    await db.principalGrant.create({ data: { id: generateId(), principalType: 'USER', principalId: users.reader.id, organizationId: org.id, actions: ['memory.delete'], expiresAt: new Date(0) } });
+    await db.principalGrant.create({ data: { id: generateId(), principalType: 'USER', principalId: users.reader.id, organizationId: org.id, actions: ['memory.delete'], deletedAt: new Date() } });
+    expect(await mem(shared, 'reader')).toBe(false);
+  });
   it('personal and private memories are owner-only', async () => {
     for (const row of [personal, privateMemory]) {
       expect(await mem(row, 'reader')).toBe(true);
-      for (const role of ['admin', 'owner']) expect(await mem(row, role)).toBe(false);
-      expect(await mem(row, 'platform', { roles: ['ADMIN'] })).toBe(false);
+      for (const role of ['admin', 'owner']) expect(await mem(row, role)).toBeNull();
+      expect(await mem(row, 'platform', { roles: ['ADMIN'] })).toBeNull();
     }
   });
   it('user-owned memory is owner-only', async () => {
     expect(await mem(owned, 'reader')).toBe(true);
-    expect(await mem(owned, 'admin')).toBe(false);
+    expect(await mem(owned, 'admin')).toBeNull();
   });
   it('install memory follows its App manager even after App deletion', async () => {
     expect(await mem(install, 'holder')).toBe(true);
@@ -75,17 +84,75 @@ describe('#5688 per-caller deletion capability', () => {
   });
   it('user-owned App is owner-only', async () => {
     expect(await appCan(userApp, 'reader')).toBe(true);
-    expect(await appCan(userApp, 'admin')).toBe(false);
+    expect(await appCan(userApp, 'admin')).toBeNull();
+    await createDbAppMember(db, userApp.id, users.holder.id, 'owner');
+    expect(await appCan(userApp, 'holder')).toBe(false); // readable owner-role member, not the App owner
   });
   it('a soft-deleted App is not deletable', async () => {
     await db.app.update({ where: { id: app.id }, data: { deletedAt: new Date() } });
     expect(await appCan(app, 'admin')).toBe(false);
   });
   it('read-only impersonation and app-key principals cannot delete', async () => {
-    expect(await mem(personal, 'reader', { impersonation: { orgId: org.id } })).toBe(false);
-    expect(await appCan(userApp, 'reader', { impersonation: { orgId: org.id } })).toBe(false);
-    expect(await memoryField({ id: shared.id }, {}, context(undefined, { appId: app.id }))).toBe(false);
-    expect(await appField({ id: app.id }, {}, context(undefined, { appId: app.id }))).toBe(false);
+    expect(await mem(personal, 'reader', { impersonation: { orgId: org.id } })).toBeNull();
+    expect(await appCan(userApp, 'reader', { impersonation: { orgId: org.id } })).toBeNull();
+    expect(await memoryField({ id: shared.id }, {}, context(undefined, { appId: app.id }))).toBeNull();
+    expect(await appField({ id: app.id }, {}, context(undefined, { appId: app.id }))).toBeNull();
+    expect(await mem(shared, 'admin', { impersonation: { orgId: org.id } })).toBe(false);
+    expect(await appCan(app, 'admin', { impersonation: { orgId: org.id } })).toBe(false);
+    expect(await mem(shared, 'reader', { appId: app.id, clientId: 'run:5688' })).toBe(false);
+    expect(await appCan(app, 'reader', { appId: app.id, clientId: 'run:5688' })).toBe(false);
+  });
+  it('the shared memory gate keeps the owner-only refusals for unreadable rows', async () => {
+    for (const row of [personal, privateMemory, owned]) {
+      await expect(requireMemoryDeleteAccess(context(users.reader.id), row)).resolves.toBeUndefined();
+      await expect(requireMemoryDeleteAccess(context(users.admin.id), row)).rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } });
+    }
+    await expect(requireOwnerOrOrgRole(context(users.reader.id), userApp, 'ADMIN')).resolves.toBeUndefined();
+    await expect(requireOwnerOrOrgRole(context(users.admin.id), userApp, 'ADMIN')).rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } });
+  });
+  it('resolves both fields through GraphQL for a readable row', async () => {
+    const server = new ApolloServer<Context>({ typeDefs, resolvers });
+    const response = await server.executeOperation({
+      query: 'query($m: ID!, $a: ID!) { memory(ref: $m) { canDelete } app(ref: $a) { canDelete } }',
+      variables: { m: shared.id, a: app.id },
+    }, { contextValue: context(users.admin.id) });
+    if (response.body.kind !== 'single') throw new Error('unexpected incremental response');
+    expect(response.body.singleResult.errors).toBeUndefined();
+    expect(response.body.singleResult.data).toEqual({ memory: { canDelete: true }, app: { canDelete: true } });
+  });
+  it('a live channel still prevents deletion after canDelete admits the gate', async () => {
+    const mutation = resolvers.Mutation as any;
+    await mutation.createChannel({}, { input: { memoryRef: shared.id, loc: 'team', name: 'Team' } }, context(users.admin.id));
+    await expect(mutation.deleteMemory({}, { ref: shared.id }, context(users.admin.id))).rejects.toMatchObject({ extensions: { code: 'MEMORY_HOSTS_CHANNEL' } });
+    expect(await mem(shared, 'admin')).toBe(true);
+  });
+  it('a question log still prevents deletion after canDelete admits the gate', async () => {
+    const mutation = resolvers.Mutation as any;
+    await mutation.createQuestionLog({}, { memoryRef: shared.id, loc: 'questions', defaultDeciders: [users.admin.id] }, context(users.admin.id));
+    await expect(mutation.deleteMemory({}, { ref: shared.id }, context(users.admin.id))).rejects.toMatchObject({ extensions: { code: 'QUESTION_CONTAINED' } });
+    expect(await mem(shared, 'admin')).toBe(true);
+  });
+  it('the declared org answers agree with the actual mutations', async () => {
+    const mutation = resolvers.Mutation as any;
+    for (const role of ['reader', 'contributor']) {
+      expect(await mem(shared, role)).toBe(false);
+      await expect(mutation.deleteMemory({}, { ref: shared.id }, context(users[role].id))).rejects.toThrow();
+      expect(await appCan(app, role)).toBe(false);
+      await expect(mutation.deleteApp({}, { ref: app.id }, context(users[role].id))).rejects.toThrow();
+    }
+    expect(await mem(shared, 'admin')).toBe(true);
+    await expect(mutation.deleteMemory({}, { ref: shared.id }, context(users.admin.id))).resolves.toBe(true);
+    expect(await appCan(app, 'admin')).toBe(true);
+    await expect(mutation.deleteApp({}, { ref: app.id }, context(users.admin.id))).resolves.toBe(true);
+  });
+  it('a database failure is null without contaminating another row', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const broken = { ...db, memory: { ...db.memory, findUnique: vi.fn().mockRejectedValue(new Error('database unavailable')) } };
+    try {
+      expect(await memoryField({ id: shared.id }, {}, { ...context(users.admin.id), db: broken } as any)).toBeNull();
+      expect(await mem(shared, 'admin')).toBe(true);
+      expect(warn).toHaveBeenCalled();
+    } finally { warn.mockRestore(); }
   });
   it('unexpected evaluation failure is unknown for only that row', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});

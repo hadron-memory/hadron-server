@@ -1,3 +1,6 @@
+import { isUndeletableSystemMemory, requireMemoryDeleteAccess } from './resolvers.memoryDeleteAccess.js';
+import { isReadOnlyImpersonation } from '../impersonationReadOnlyPlugin.js';
+import { isAuthorizationDenial } from './resolvers.helpers.js';
 import { judgeAppLinks } from '../../../lib/appMemoryLinks.js';
 import { readableSupersedingSessionId } from '../../../lib/sessionSuperseded.js';
 import { isNewInstallPayload } from './installationPayload.js';
@@ -1819,6 +1822,20 @@ export const typeResolvers = {
     },
   },
   Memory: {
+    // #5688: a row does not grant access to a nested memory; repeat the record read gate.
+    canDelete: async (m: { id: string }, _: unknown, ctx: Context) => {
+      try {
+        const memory = await loadReadableMemoryRecord(ctx, m.id) as import('../../../generated/prisma/index.js').Memory | null;
+        if (!memory) return null;
+        if (isReadOnlyImpersonation(ctx) || (!ctx.userId && !ctx.appId)) return false;
+        try { await requireMemoryDeleteAccess(ctx, memory); }
+        catch (error) { if (isAuthorizationDenial(error)) return false; throw error; }
+        return !isUndeletableSystemMemory(memory);
+      } catch (error) {
+        console.warn(`[Memory.canDelete] evaluation failed for ${m.id}:`, error);
+        return null;
+      }
+    },
     // A nested Memory parent is not independent authorization to expose per-file locs.
     lastSyncReport: async (m: { id: string }, _: unknown, ctx: Context) => {
       const record = await loadReadableMemoryRecord(ctx, m.id) as { lastSyncReport: string | null } | null;
@@ -2035,6 +2052,20 @@ export const typeResolvers = {
     portalUrl: (g: { urn?: string | null }) => portalUrlOfEntity('memory', g.urn),
   },
   App: {
+    // #5688: check the same row-read boundary as app(ref:) for nested Apps too.
+    canDelete: async (a: { id: string }, _: unknown, ctx: Context) => {
+      try {
+        const app = await ctx.db.app.findUnique({ where: { id: a.id } });
+        if (!app || !(await canReadApp(ctx, app))) return null;
+        if (isReadOnlyImpersonation(ctx)) return false;
+        try { await requireOwnerOrOrgRole(ctx, app, 'ADMIN'); }
+        catch (error) { if (isAuthorizationDenial(error)) return false; throw error; }
+        return !app.deletedAt;
+      } catch (error) {
+        console.warn(`[App.canDelete] evaluation failed for ${a.id}:`, error);
+        return null;
+      }
+    },
     /**
      * #4464 stage 1: the App's own role is deprecated — the field answers the
      * constant READER whatever the row stores, and no writer persists a
