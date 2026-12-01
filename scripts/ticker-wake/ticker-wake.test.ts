@@ -3744,6 +3744,7 @@ describe('#5579 — the needs-person escalation post', () => {
       monotonicNow: () => calls++ === 0 ? 0 : 61_000 }, (l) => lines.push(l));
     expect(f.posts).toHaveLength(0);
     expect(archived().map((e) => e.postState)).toEqual(['pending', 'pending']);
+    expect(lines.some((line) => line.includes('needs-person escalation deferred (pass budget)'))).toBe(true);
   });
 
   it('#5754 resumes a pending page after restart, but never repeats an attempted one', async () => {
