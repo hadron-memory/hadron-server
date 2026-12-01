@@ -8689,8 +8689,10 @@ Refuses if the node has descendants under its URN prefix unless \`recursive: tru
       // #5798 (cor:int:010:01): a root-page delete runs the #5640 capture trigger, whose UPDATE memories upgrades the
       // FOR SHARE below and can deadlock with another share holder that then wants the root node's row. Re-run the
       // whole transaction on 40P01 (each attempt re-takes its locks, re-checks write access and re-reads; an aborted
-      // attempt wrote nothing) instead of surfacing the deadlock as an internal error.
+      // attempt wrote nothing) instead of surfacing the deadlock as an internal error. Nothing in the body acts outside
+      // the database (the pending-edge reconcile runs after commit). hadron_update_node is NOT wrapped (out of #5798's scope).
       const result: DeleteResult = await retryOnDeadlock(() => db.$transaction(async (tx) => {
+        pendingSourceMemories = []; // a retried attempt starts clean
         // Keep the dead-Channel cleanup verdict stable through the delete.
         // Channel resurrection takes this same key before any loc key.
         await lockMemoryForChannelChange(tx, memory.id);

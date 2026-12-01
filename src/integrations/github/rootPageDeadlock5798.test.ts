@@ -12,6 +12,8 @@
  * pg_blocking_pids, never a sleep); then B updates the root node row, which waits on A. A began waiting first, so A's
  * deadlock check fires first and A is the side Postgres aborts. The door must retry its transaction (retryOnDeadlock)
  * rather than hand the 40P01 to the caller; B's update then completes, B commits, and the retried delete wins.
+ * The run takes at least one deadlock_timeout (1 s). If B's own wait outlived A's by a stall over deadlock_timeout,
+ * Postgres would abort B instead and the holder leg fails loud: that is a test-timing failure, not the door's.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Client } from 'pg';
@@ -109,7 +111,9 @@ describe('#5798 item 1: a root-page delete against a memory share holder does no
     ]);
     expect(holder.status).toBe('fulfilled');
     expect(door.status).toBe('fulfilled');
-    expect(JSON.stringify((door as PromiseFulfilledResult<unknown>).value)).not.toMatch(/isError|40P01|deadlock/i);
+    const answer = (door as PromiseFulfilledResult<{ isError?: boolean; content?: Array<{ text?: string }> }>).value;
+    expect(answer.isError).toBeFalsy();
+    expect(JSON.stringify(answer.content)).not.toMatch(/40P01|deadlock/i);
     expect((await db.node.findUniqueOrThrow({ where: { id: rootId } })).deletedAt).not.toBeNull();
     expect(await flagOf()).not.toBeNull();
   });

@@ -403,12 +403,12 @@ describe('#5640 condition 3: a memory hard delete whose cascade removes the root
   it('the capture event fires for the root row during the cascade (#5798 item 4: not only that the delete succeeded)', async () => {
     await setup();
     await seedRootPage();
-    // A throwaway trigger on the capture's own event (AFTER DELETE ON nodes, same WHEN) counts the rows it sees, so
+    // A throwaway trigger on the capture's own event (AFTER DELETE ON nodes, the capture's exact WHEN) counts the rows it sees, so
     // the pin proves the capture trigger was reached for the root row, not merely that the cascade did not abort.
     await db.$executeRawUnsafe('CREATE TABLE IF NOT EXISTS t5798_capture_events (loc text)');
     await db.$executeRawUnsafe(`CREATE OR REPLACE FUNCTION t5798_count_capture() RETURNS trigger LANGUAGE plpgsql AS $f$
       BEGIN INSERT INTO t5798_capture_events VALUES (OLD.loc); RETURN NULL; END $f$`);
-    await db.$executeRawUnsafe(`CREATE TRIGGER t5798_count_capture AFTER DELETE ON nodes FOR EACH ROW WHEN (OLD.loc <> '')
+    await db.$executeRawUnsafe(`CREATE TRIGGER t5798_count_capture AFTER DELETE ON nodes FOR EACH ROW WHEN (OLD.loc <> '' AND strpos(OLD.loc, ':') = 0)
       EXECUTE FUNCTION t5798_count_capture()`);
     try {
       await db.memory.delete({ where: { id: memoryId } });
@@ -516,7 +516,7 @@ describe('#5798 item 4: what never stamps the flag, and a refused push', () => {
     const stamped = await flagOf();
     expect(stamped).not.toBeNull();
     const pushed = await pushMemoryToGit(memoryId);
-    expect(pushed.error).toBeDefined();
+    expect(pushed.error).toBe('Memory has no git source configured');
     expect(await flagOf()).toEqual(stamped);
   });
 
@@ -533,8 +533,9 @@ describe('#5798 item 4: what never stamps the flag, and a refused push', () => {
 
 /**
  * #5798 item 5: a memory URN rename moves the slug loc without any node event, so the flag follows node events at the
- * slug loc the memory has AT THAT EVENT. Documented as built (Vera's FIT condition c: no behaviour change); the comment
- * at step 6 of pushMemoryToGit.ts says the same. Green by design; a mutant on the slug derivation turns them red.
+ * slug loc the memory has AT THAT EVENT. CHARACTERISATION tests, on purpose: they document behaviour as built (Vera's
+ * FIT condition c: no behaviour change), not a rule. A later change to what a URN rename does to the root page (a
+ * ruling for Holger) is expected to update them. The comment at step 6 of pushMemoryToGit.ts says the same.
  */
 describe('#5798 item 5: the flag across a memory URN rename (as built)', () => {
   it('a rename onto a slug loc a live node already holds fires no node event: a set flag stays set', async () => {

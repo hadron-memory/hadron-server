@@ -51,7 +51,12 @@ describe('#5798 isDeadlock: a deadlock raised inside a typed query', () => {
   );
   it('is a deadlock only when the connector names SQLSTATE 40P01', () => {
     expect(isDeadlock(unknown('40P01'))).toBe(true);
-    for (const e of [unknown('40001'), unknown('23505'), new Prisma.PrismaClientUnknownRequestError('deadlock detected', { clientVersion: 'test' })]) {
+    // A "40P01" anywhere else in the message (request text, a value in a detail line) is not the connector's SQLSTATE.
+    const elsewhere = new Prisma.PrismaClientUnknownRequestError(
+      'Error occurred during query execution: ConnectorError(ConnectorError { kind: QueryError(PostgresError { code: "23505", message: "duplicate key value 40P01", detail: Some("code: \\"40P01\\"") }) })',
+      { clientVersion: 'test' },
+    );
+    for (const e of [unknown('40001'), unknown('23505'), elsewhere, new Prisma.PrismaClientUnknownRequestError('deadlock detected', { clientVersion: 'test' })]) {
       expect(isDeadlock(e)).toBe(false);
     }
   });

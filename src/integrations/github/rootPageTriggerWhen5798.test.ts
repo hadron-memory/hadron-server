@@ -29,6 +29,9 @@ describe('#5798 item 6: the root-page triggers skip compound locs in their WHEN 
       expect(def, `${name} is not installed`).not.toBe('');
       const loc = name.endsWith('delete') ? 'old.loc' : 'new.loc';
       expect(def.toLowerCase()).toContain(`strpos(${loc}, ':'::text) = 0`);
+      // The empty-loc guard (the R12 empty-loc root is never the front page) is a cost guard: the capture's own slug
+      // check would refuse an empty loc anyway, so no flag outcome can pin it. Its presence in the WHEN is the pin.
+      expect(def.toLowerCase()).toContain(`(${loc} <> ''::text)`);
     });
   }
 

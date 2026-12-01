@@ -72,6 +72,12 @@ export async function retryOnSerializationFailure<T>(
  * Prisma's P2034 is NOT matched: its fixed message names "a write conflict or a deadlock" without a code, so matching it
  * would retry write conflicts too (#4354 BLIND F1, §10 note F1). Deliberately SEPARATE from {@link isSerializationFailure}:
  * widening that predicate would change the behaviour of every existing caller.
+ *
+ * #5798 widened THIS predicate to the typed-query form of the same 40P01 (below), so it changes the two callers that
+ * existed before it as well: the agent-import removal (`resolvers.mutation.agent.ts`, #4318) and `deleteUser` (#4690).
+ * Both already wrap ONE whole transaction with no effect outside the database (the contract of
+ * {@link retryOnDeadlock}), so a deadlock that surfaced through a typed query is the same abort under the same
+ * contract: re-running it is as safe as re-running the raw-statement form they already retry.
  */
 export function isDeadlock(e: unknown): boolean {
   if (e instanceof Prisma.PrismaClientKnownRequestError) {
@@ -79,11 +85,19 @@ export function isDeadlock(e: unknown): boolean {
   }
   // #5798: a deadlock raised inside a TYPED query (an update whose trigger waits on a lock, e.g. the #5640 root-page
   // capture) reaches Prisma as an unknown request error carrying the connector's Postgres error, not as P2010. Its
-  // SQLSTATE is only in the message: match exactly the connector's `code: "40P01"` field, nothing looser.
-  return e instanceof Prisma.PrismaClientUnknownRequestError && e.message.includes('code: "40P01"');
+  // SQLSTATE is only in the message, so the match is anchored on the connector's own frame, `PostgresError { code:
+  // "40P01"`, never a bare "40P01" that request text could carry. This depends on the Prisma engine's message format:
+  // the unit pin builds the message by hand, and rootPageDeadlock5798.test.ts is the integration proof that the real
+  // engine still produces it.
+  return e instanceof Prisma.PrismaClientUnknownRequestError && e.message.includes('PostgresError { code: "40P01"');
 }
 
-/** #4318: how many times a deadlocked transaction is re-run (four attempts in all) before the 40P01 surfaces as today. */
+/**
+ * #4318: how many times a deadlocked transaction is re-run (four attempts in all) before the 40P01 surfaces as today.
+ * Each attempt keeps its own transaction timeout, so the worst case is four of them (four times 120 s at the delete
+ * doors, #5798); a deadlock aborts within `deadlock_timeout` (1 s by default), so that bound is only reached by an
+ * attempt that would have run that long anyway.
+ */
 export const DEADLOCK_RETRIES = 3;
 
 /**

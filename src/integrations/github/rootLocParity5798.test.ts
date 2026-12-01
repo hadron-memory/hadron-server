@@ -28,7 +28,12 @@ const URNS: Array<[string, string | null]> = [
   [':slug', null], // an empty org half
   ['org:', null], // an empty slug half
   ['', null],
+  ['HRN:MEM:org:slug', null], // the scheme prefixes are matched case-sensitively on both sides
+  ['urn:memory:slug', null], // no org atom
 ];
+// Not listed: whitespace, control or non-ASCII characters inside the slug atom. rootLocForMemory also runs validateLoc
+// and the SQL function does not, so they would diverge, but a memory URN is validated at creation and cannot hold
+// them; mirroring validateLoc in SQL is not this issue's change (stated in the PR).
 
 describe('#5798 item 3: SQL and TypeScript derive the same root-page slug loc', () => {
   for (const [urn, expected] of URNS) {

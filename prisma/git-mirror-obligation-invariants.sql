@@ -216,9 +216,9 @@ CREATE TRIGGER git_mirror_node_write_update AFTER UPDATE OF
 -- and the capture's UPDATE then upgrades that lock, which waits on any other share holder. A writer that
 -- holds the memory row and then wants this node's row can therefore deadlock with the capture on the
 -- slug-loc transition (the root page's own delete or restore, a rare event); Postgres aborts one side
--- with 40P01 and NO door retries it today (neither retryOnSerializationFailure nor retryOnDeadlock is
--- used by deleteNode, updateNode or hadron_delete_node), so the aborted write surfaces as an error the
--- caller repeats. A deadlock was not reproduced in 40 concurrent root updates and soft deletes. The
+-- with 40P01. Since #5798, GraphQL deleteNode and MCP hadron_delete_node re-run their transaction on
+-- it (retryOnDeadlock); updateNode and hadron_update_node do not (out of #5798's scope), so an aborted
+-- update there still surfaces as an error the caller repeats. A deadlock was not reproduced in 40 concurrent root updates and soft deletes. The
 -- clear trigger inside a sync transaction joins the lock the sync already takes on the memory row for
 -- its own writes.
 --

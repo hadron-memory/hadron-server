@@ -3851,7 +3851,10 @@ export const nodeMutations = {
         // then wants the root node's row. Postgres aborts one side with 40P01; re-run the whole transaction (every
         // attempt re-takes its locks and re-reads under them, and an aborted attempt wrote nothing) instead of
         // handing the caller a deadlock. The access checks above ran before it and run again inside each attempt.
+        // Nothing in the body acts outside the database (the pending-edge reconcile runs after commit). updateNode can
+        // reach the same capture (a soft delete or restore through an update) and is NOT wrapped: out of #5798's scope.
         await retryOnDeadlock(() => ctx.db.$transaction(async (tx) => {
+          pendingSourceMemories = []; // a retried attempt starts clean
           await lockInstallAuthoritiesFirst(tx, ctx, [memoryId, ...cascadeMemories]);
           // A dead Channel releases strict descendants for cleanup, so this
           // authoritative re-check must serialize with Channel resurrection.
