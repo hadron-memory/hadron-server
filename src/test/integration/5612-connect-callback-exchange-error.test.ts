@@ -12,6 +12,7 @@
  */
 import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vitest';
 import type { AddressInfo } from 'node:net';
+import { inspect } from 'node:util';
 import { createServer as createHttpServer, type Server } from 'node:http';
 
 vi.mock('../../lib/emailClient.js', async (importOriginal) => ({
@@ -108,7 +109,7 @@ describe.each(PROVIDERS)('$provider', (p) => {
       expect(location).not.toContain('SECRET-INTERNAL');
       expect(location).not.toContain('10.0.0.5');
       // the detail goes to the log
-      expect(JSON.stringify(err.mock.calls.map((c) => c.map(String)))).toContain('SECRET-INTERNAL');
+      expect(inspect(err.mock.calls, { depth: 6 })).toContain('SECRET-INTERNAL');
     } finally {
       err.mockRestore();
     }
