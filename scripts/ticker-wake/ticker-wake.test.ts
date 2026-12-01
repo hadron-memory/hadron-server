@@ -3762,6 +3762,7 @@ describe('#5579 — the needs-person escalation post', () => {
       expect(f.posts).toHaveLength(0);
       expect(archived()[0]).toMatchObject({ postState: 'pending', enqueueSeq: 2 });
       expect(lines.some((line) => line.includes('lookup deferred'))).toBe(true);
+      expect(lines.some((line) => line.includes('escalation lookup failed; pending'))).toBe(true);
     }
   });
 
