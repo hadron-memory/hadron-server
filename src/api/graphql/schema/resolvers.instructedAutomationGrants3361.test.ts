@@ -14,7 +14,6 @@ import { Client, InMemoryTransport } from '@modelcontextprotocol/client';
 import { createMcpServerInstance } from '../../../mcp/server.js';
 import { McpServer } from '@modelcontextprotocol/server';
 import { withPositionalTool } from '../../../mcp/hadronMcpServer.js';
-import { registerAutomationReadGrantTools } from '../../../mcp/automationReadGrantTools.js';
 import { registerAutomationTeamSnapshotGrantTools } from '../../../mcp/automationTeamSnapshotGrantTools.js';
 import { waitForLockWaitersOfType } from '../../../test/lockWait.js';
 import { lockAuthorityAnchors } from '../../../lib/auth/authorityAnchors.js';
@@ -31,13 +30,10 @@ const answer = async (p: Promise<unknown>) => { try { await p; return { code: 'R
 const instructionEvents = () => db.agentTeamEvent.findMany({ where: { appId: f.app.id }, orderBy: { id: 'asc' } })
   .then((es) => es.filter((e) => (e.payload as any)?.instruction));
 const snapshot = async () => ({
-  readGrants: await db.appAutomationReadGrant.findMany({ orderBy: { id: 'asc' } }),
   teamGrants: await db.appAutomationTeamSnapshotGrant.findMany({ orderBy: { id: 'asc' } }),
-  readEvents: await db.appAutomationReadGrantEvent.findMany({ orderBy: { id: 'asc' } }),
   teamEvents: await db.appAutomationTeamSnapshotGrantEvent.findMany({ orderBy: { id: 'asc' } }),
   scopes: await db.appKeyScope.findMany({ orderBy: { id: 'asc' } }),
   grants: await db.appGrant.findMany({ orderBy: { id: 'asc' } }),
-  writeGrants: await db.appMemoryWriteGrant.findMany({ orderBy: { id: 'asc' } }),
   events: await db.agentTeamEvent.findMany({ orderBy: { id: 'asc' } }),
 });
 
@@ -89,36 +85,13 @@ beforeEach(async () => {
   await db.appKeyScope.create({ data: { id: generateId(), appKeyId: key.id, scope: 'attention:deliver', grantedByUserId: holder.id } });
   await db.appGrant.create({ data: { appId: app.id, granteeWorkerId: target.id, name: GRANT_SUBSCRIBE_WORKERS, grantedBy: holder.id } });
   const mem = await db.memory.create({ data: { name: 'dest', urn: 'cred3311.test:dest', class: 'knowledge', visibility: 'ORGANIZATION', organizationId: org.id } as never });
-  const writeGrant = await db.appMemoryWriteGrant.create({ data: { appId: app.id, memoryId: mem.id, prefix: 'reports:x', grantedBy: holder.id } });
   const schedule = await db.agentSchedule.create({ data: { id: generateId(), organizationId: org.id, appId: app.id, name: 'grant', cron: '* * * * *', entryNodeUrn: 'hrn:node:cred3311.test:flows:main' } });
-  const readGrant = await db.appAutomationReadGrant.create({ data: { appId: app.id, triggerKind: 'SCHEDULE', triggerId: schedule.id, memoryId: mem.id, grantedBy: holder.id } });
   const teamGrant = await db.appAutomationTeamSnapshotGrant.create({ data: { appId: app.id, triggerKind: 'SCHEDULE', triggerId: schedule.id, grantedBy: holder.id } });
-  f = { holder, other, org, app, agent, worker, target, session, key, mem, writeGrant, schedule, readGrant, teamGrant };
+  f = { holder, other, org, app, agent, worker, target, session, key, mem, schedule, teamGrant };
 });
 
-/**
- * #5404 (Holger, 2026-11-27, "Retire all"): the per-automation read-grant doors are retired. Their instructed-worker admission,
- * concealment, fencing and audit cases are gone with them; in their place, every call (instructed or direct, any principal, any
- * argument) answers DOOR_RETIRED before any check and records nothing. The team snapshot doors below are unchanged.
- */
-describe('#5404 the retired read-grant doors refuse before any instruction admission', () => {
-  const retiredDoors: Record<string, (instruction: unknown, c: Context) => Promise<any>> = {
-    revokeAutomationReadGrant: (instruction, c) => M.revokeAutomationReadGrant({}, { id: f.readGrant.id, instruction }, c),
-    automationReadGrants: (instruction, c) => Q.automationReadGrants({}, { appRef: f.app.id, instruction }, c),
-    automationReadGrantsByMemory: (instruction, c) => Q.automationReadGrants({}, { memoryRef: f.mem.id, instruction }, c),
-  };
-  for (const [door, call] of Object.entries(retiredDoors)) it(`${door}: DOOR_RETIRED for an instructed worker, a direct person, a key, a run and an impersonation; nothing recorded`, async () => {
-    const before = await snapshot();
-    for (const [claim, c] of [
-      [live, bound()], [null, ctx()], [live, { db, appId: f.app.id, roles: [] } as Context], [live, bound({ clientId: 'run:test', appId: f.app.id })],
-      [live, bound({ impersonation: { sessionId: generateId(), actorUserId: f.other.id, orgId: f.org.id, expiresAt: new Date('2099-01-01') } } as any)],
-    ] as Array<[unknown, Context]>) {
-      expect((await answer(call(claim, c))).code).toBe('DOOR_RETIRED');
-    }
-    expect(await snapshot()).toEqual(before);
-  });
-});
-
+// #5446: the per-automation read-grant doors are removed (they answered DOOR_RETIRED from #5404 until then); their absence is
+// pinned in src/lib/grants/retiredGrantRemoval5446.test.ts. The team snapshot doors below are unchanged.
 describe('#3361 instructed automation grants', () => {
   for (const [door, call] of Object.entries(doors)) {
     it(`${door}: an owner-role holder's instruction is admitted${isList(door) ? ' and writes one record per call' : ' with exactly one attributed record'}`, async () => {
@@ -143,7 +116,7 @@ describe('#3361 instructed automation grants', () => {
       await call();
       const [e] = await instructionEvents();
       const text = JSON.stringify(e.payload) + JSON.stringify(e);
-      for (const id of [f.key.id, f.writeGrant.id, f.readGrant.id, f.teamGrant.id, f.mem.id, f.target.id]) expect(text).not.toContain(id);
+      for (const id of [f.key.id, f.teamGrant.id, f.mem.id, f.target.id]) expect(text).not.toContain(id);
       expect(text).not.toContain('attention:deliver');
     });
     for (const kind of ['no-instruction', 'host-launch', 'unheld', 'other-holder', 'ended-session', 'retired-worker', 'plain-member', 'impersonation', 'app-key', 'refused-binding', 'ambiguous', 'run'] as const) {
@@ -183,7 +156,6 @@ describe('#3361 instructed automation grants', () => {
     await call(); const before = await snapshot(); await call(); expect(await snapshot()).toEqual(before);
   });
   for (const [name, call] of Object.entries(lists)) it(`${name} empty admitted list records once`, async () => {
-    await db.appAutomationReadGrant.updateMany({ data: { revokedAt: new Date(), revokedBy: f.holder.id } });
     await db.appAutomationTeamSnapshotGrant.updateMany({ data: { revokedAt: new Date(), revokedBy: f.holder.id } });
     const out = await call(); expect(Array.isArray(out) ? out : out.items).toEqual([]); expect(await instructionEvents()).toHaveLength(1);
   });
@@ -269,11 +241,11 @@ describe('#3361 instructed automation grants', () => {
       ...(principal === 'app-key' ? { appKeyId: f.key.id } : { sessionBindingRefused: true }),
     };
     const mcp = withPositionalTool(new McpServer({ name: '3361-projection', version: '1' }));
-    registerAutomationReadGrantTools(mcp, { db, auth: auth as any }); registerAutomationTeamSnapshotGrantTools(mcp, { db, auth: auth as any });
+    registerAutomationTeamSnapshotGrantTools(mcp, { db, auth: auth as any });
     const client = new Client({ name: '3361-projection', version: '1' }); const [a, b] = InMemoryTransport.createLinkedPair();
     await mcp.connect(b); await client.connect(a); const before = await snapshot();
     try {
-      const id = tool.includes('team_snapshot') ? f.teamGrant.id : f.readGrant.id;
+      const id = f.teamGrant.id;
       const r = await client.callTool({ name: tool, arguments: { ...(revoke ? { id } : { app: f.app.id }), instruction: live } });
       expect(r.isError).toBe(true); expect(JSON.stringify(r)).toContain('[forbidden]'); expect(await snapshot()).toEqual(before);
     } finally { await client.close(); await mcp.close(); }
