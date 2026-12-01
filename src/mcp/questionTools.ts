@@ -251,7 +251,9 @@ export function registerQuestionTools(server: McpServer, deps: { db: PrismaClien
       + 'you asked, pass askedByMe: true with answeredSince (the time of your last check).',
     SHAPE_HADRON_LIST_QUESTIONS,
     async (args) => run(async (ctx) => {
-      const page = await Q.questions({}, pick(args as Input, LIST_FIELDS), ctx);
+      // #5280: the GraphQL filter is `assigneeRef` (id or hrn:user: URN); this tool keeps its `assigneeId` name.
+      const { assigneeId, ...rest } = pick(args as Input, LIST_FIELDS) as Input & { assigneeId?: unknown };
+      const page = await Q.questions({}, assigneeId === undefined ? rest : { ...rest, assigneeRef: assigneeId }, ctx);
       const lines = await Promise.all(page.items.map((v) => questionLine(v, ctx)));
       return [`${page.items.length} of ${page.total}`, ...lines].join('\n');
     }),
@@ -373,7 +375,7 @@ const SHAPE_HADRON_LIST_QUESTIONS = {
   answered: z.boolean().optional().describe('Only answered (true) or unanswered (false) questions.'),
   state: z.array(STATE).optional().describe('Only questions in these states.'),
   priority: z.array(PRIORITY).optional().describe('Only questions with these priorities.'),
-  assigneeId: z.string().optional().describe('Only questions routed to this user id.'),
+  assigneeId: z.string().optional().describe('Only questions routed to this user: a user id or hrn:user:<handle>.'),
   unassigned: z.boolean().optional().describe('Only questions routed to no one.'),
   answeredSince: z.string().optional().describe('Only questions answered at or after this ISO date-time: with askedByMe, your pull for new answers.'),
   sort: SORT.optional().describe('The order. Default PORTAL_DEFAULT.'),

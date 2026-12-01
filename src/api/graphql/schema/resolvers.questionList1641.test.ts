@@ -146,7 +146,7 @@ describe('#4428 acceptance 1: the effective assignee', () => {
       as(platformAdmin.id, { roles: ['ADMIN'] }));
     const view = await Q.question(null, { ref: q.row.id }, as(reader.id));
     expect(D.effectiveAssigneeId(view, {}, as())).toBe(kay.id);
-    expect(ids(await Q.questions(null, { appRef: app.id, assigneeId: kay.id }, as(reader.id)))).toEqual([q.row.id]);
+    expect(ids(await Q.questions(null, { appRef: app.id, assigneeRef: kay.id }, as(reader.id)))).toEqual([q.row.id]);
   });
 
   it('maps a STALE holder row through the merge too (a holder the merge did not reach)', async () => {
@@ -154,7 +154,7 @@ describe('#4428 acceptance 1: the effective assignee', () => {
     // before any read, so the pin above always finds the survivor as the holder and survivorOf is
     // the identity on it — it cannot reach this arm. The defensive arm is a holder row the merge
     // did not reach: put the merged-away id back as the holder by hand, and the read must still
-    // map it to the survivor, so display and the assigneeId filter agree (#4428).
+    // map it to the survivor, so display and the assigneeRef filter agree (#4428).
     await createDbWorkerAttribution(db, writer.id, 'worker-stale');
     await db.worker.update({ where: { id: 'worker-stale' }, data: { heldByUserId: holger.id } });
     const q = await asWorker('worker-stale', () => ask(logA.row.id));
@@ -163,7 +163,7 @@ describe('#4428 acceptance 1: the effective assignee', () => {
     await db.$executeRaw`UPDATE workers SET held_by_user_id = ${holger.id} WHERE id = 'worker-stale'`;
     const view = await Q.question(null, { ref: q.row.id }, as(reader.id));
     expect(D.effectiveAssigneeId(view, {}, as())).toBe(kay.id);
-    expect(ids(await Q.questions(null, { appRef: app.id, assigneeId: kay.id }, as(reader.id)))).toEqual([q.row.id]);
+    expect(ids(await Q.questions(null, { appRef: app.id, assigneeRef: kay.id }, as(reader.id)))).toEqual([q.row.id]);
   });
 
   it('shows the assignee by name and handle, and follows an account merge for the explicit assignee', async () => {
@@ -175,7 +175,7 @@ describe('#4428 acceptance 1: the effective assignee', () => {
     await M.mergeUsers(null, { input: { source: holger.id, target: kay.id, consentProof: await approvedMergeProof(db, holger.id, kay.id, platformAdmin.id) } },
       as(platformAdmin.id, { roles: ['ADMIN'] }));
     expect(D.effectiveAssigneeId(await Q.question(null, { ref: q.row.id }, as(reader.id)), {}, as())).toBe(kay.id);
-    expect(ids(await Q.questions(null, { appRef: app.id, assigneeId: kay.id }, as(reader.id)))).toEqual([q.row.id]);
+    expect(ids(await Q.questions(null, { appRef: app.id, assigneeRef: kay.id }, as(reader.id)))).toEqual([q.row.id]);
   });
 });
 
@@ -190,17 +190,17 @@ describe('#4428 acceptances 2-4: assignee filters', () => {
     return { explicit, viaWorker, nobody, other };
   }
 
-  it('2: assigneeId filters on the EFFECTIVE value (a question with no stored assignee is found)', async () => {
+  it('2: assigneeRef filters on the EFFECTIVE value (a question with no stored assignee is found)', async () => {
     const f = await fixture();
-    const page = await Q.questions(null, { appRef: app.id, assigneeId: holger.id }, as(reader.id));
+    const page = await Q.questions(null, { appRef: app.id, assigneeRef: holger.id }, as(reader.id));
     expect(idSet(page)).toEqual([f.explicit, f.viaWorker].map((v) => v.row.id).sort());
     expect(page.total).toBe(2);
   });
 
-  it('3: unassigned returns the unrouted ones; with assigneeId, either match is kept; false alone is the routed ones', async () => {
+  it('3: unassigned returns the unrouted ones; with assigneeRef, either match is kept; false alone is the routed ones', async () => {
     const f = await fixture();
     expect(idSet(await Q.questions(null, { appRef: app.id, unassigned: true }, as(reader.id)))).toEqual([f.nobody.row.id]);
-    expect(idSet(await Q.questions(null, { appRef: app.id, assigneeId: holger.id, unassigned: true }, as(reader.id))))
+    expect(idSet(await Q.questions(null, { appRef: app.id, assigneeRef: holger.id, unassigned: true }, as(reader.id))))
       .toEqual([f.explicit, f.viaWorker, f.nobody].map((v) => v.row.id).sort());
     expect(idSet(await Q.questions(null, { appRef: app.id, unassigned: false }, as(reader.id))))
       .toEqual([f.explicit, f.viaWorker, f.other].map((v) => v.row.id).sort());
@@ -208,9 +208,9 @@ describe('#4428 acceptances 2-4: assignee filters', () => {
 
   it("4: a member who can read the memory lists another member's questions; a stranger gets the empty page", async () => {
     const f = await fixture();
-    const asAdminsView = await Q.questions(null, { appRef: app.id, assigneeId: admin.id }, as(reader.id));
+    const asAdminsView = await Q.questions(null, { appRef: app.id, assigneeRef: admin.id }, as(reader.id));
     expect(idSet(asAdminsView)).toEqual([f.other.row.id]);
-    const stranger = await Q.questions(null, { appRef: app.id, assigneeId: admin.id }, as(outsider.id));
+    const stranger = await Q.questions(null, { appRef: app.id, assigneeRef: admin.id }, as(outsider.id));
     expect(stranger).toEqual({ items: [], total: 0 });
   });
 });
@@ -294,13 +294,17 @@ describe('#4428 acceptances 7-8: the asker pull', () => {
     expect(page.total).toBe(0);
   });
 
-  it('askedByWorkerId and askedByAppId filter on who asked', async () => {
+  it('askedByWorkerRef and askedByAppRef filter on who asked', async () => {
+    // #5280: the fixture's worker id is not id-shaped, so the filter names it by URN, and the reader must take part in its App.
     await createDbWorkerAttribution(db, writer.id, 'worker-ada');
+    const ada = await db.worker.findUniqueOrThrow({ where: { id: 'worker-ada' }, select: { slug: true, appId: true, app: { select: { urn: true } } } });
+    await db.appMember.create({ data: { appId: ada.appId, userId: reader.id, role: 'member' } });
+    const adaUrn = `hrn:worker:${ada.app.urn}:${ada.slug}`;
     const w = await asWorker('worker-ada', () => ask(logA.row.id));
     await ask(logA.row.id);
-    expect(ids(await Q.questions(null, { appRef: app.id, askedByWorkerId: 'worker-ada' }, as(reader.id)))).toEqual([w.row.id]);
-    expect((await Q.questions(null, { appRef: app.id, askedByWorkerId: 'worker-nobody' }, as(reader.id))).total).toBe(0);
-    expect((await Q.questions(null, { appRef: app.id, askedByAppId: generateId() }, as(reader.id))).total).toBe(0);
+    expect(ids(await Q.questions(null, { appRef: app.id, askedByWorkerRef: adaUrn }, as(reader.id)))).toEqual([w.row.id]);
+    expect((await Q.questions(null, { appRef: app.id, askedByWorkerRef: `hrn:worker:${ada.app.urn}:nobody` }, as(reader.id))).total).toBe(0);
+    expect((await Q.questions(null, { appRef: app.id, askedByAppRef: generateId() }, as(reader.id))).total).toBe(0);
   });
 
   it('8: an hdr_app_ key principal asks in a memory of its App, reads the question, and finds it by askedByMe', async () => {

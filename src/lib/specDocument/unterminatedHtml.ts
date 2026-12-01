@@ -1179,7 +1179,9 @@ export function escapeUnterminatedHtml(text: string): string {
 /**
  * #5543 (F3, F6) — the fence marked opens right after a declaration's `>` (the rest of the line at `from`: up to three spaces, then three or more
  * backticks with none in the info string, or three or more tildes), or null when that rest opens none. `opener` is where the opener's first
- * character is; `closeEnd` is where the line ends that closes the fence, or -1 when no line after it does. A closer is marked's (its fences rule):
+ * character is; `closeEnd` is the end of the line that closes the fence: the index of that line's LF (`\n`), or `text.length` when the closer is
+ * the last line and has no LF; -1 when no line after the opener closes it. On a CRLF line the LF index is one past the CR, so `closeEnd` is never
+ * the CR's index (#5722). A closer is marked's (its fences rule):
  * up to three spaces, the opener's own run, then any run of backticks and tildes, then blanks (so `~~~` then backticks closes). The one matcher
  * both {@link markedUnclosedFenceAfter} and {@link markedClosedFenceEnd} read, so the two cannot drift. The run goes into the closer's pattern
  * escaped: backticks and tildes are not pattern characters today, and the escape keeps that from being something the pattern relies on.

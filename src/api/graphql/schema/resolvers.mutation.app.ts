@@ -1,3 +1,4 @@
+import { appDeleteAnchors, requireAppDeleteAccess } from './appDeleteAccess.js';
 import { softDeleteChatToolConnections, dispatchChatToolTeardown, type ChatToolTeardown } from '../../../lib/chatToolTeardown.js';
 import { requireOwnerHeadroom } from '../../../lib/ownerLimits/gate.js';
 import { endHeldGrants } from '../../../lib/grants/departure.js';
@@ -1194,19 +1195,14 @@ export const appMutations = {
       }
       const app = target.app;
       const resolvedId = app.id;
-      await requireOwnerOrOrgRole(ctx, app, 'ADMIN');
-      if (app.deletedAt) throw new GraphQLError('This App is deleted.', { extensions: { code: 'APP_DELETED', appId: resolvedId } });
+      await requireAppDeleteAccess(ctx, app);
       // Soft-delete the App. The deletedAt-null guard keeps the original deletedAt under a concurrent double-delete.
       // #3997 (cor:sec:010:01 "a secret never outlives its owner"): its App-owned secrets go in the SAME transaction, each
       // with a DELETE event, and the owner's tombstone (the durable start of the one-year event retention, R25) is written
       // when the App has events. The BEFORE DELETE trigger on `apps` covers the hard-delete paths (account erasure, URN reclaim).
       const teardowns = await withAuthorizedTx(
         ctx,
-        [
-          { kind: 'app', id: resolvedId },
-          ...(app.organizationId ? [{ kind: 'org' as const, id: app.organizationId }] : []),
-          ...(app.ownerUserId ? [{ kind: 'user' as const, id: app.ownerUserId }] : []),
-        ],
+        appDeleteAnchors(app),
         async (txCtx) => {
           const current = await txCtx.db.app.findUniqueOrThrow({ where: { id: resolvedId } });
           if (current.organizationId !== app.organizationId || current.ownerUserId !== app.ownerUserId) {

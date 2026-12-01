@@ -10,12 +10,13 @@ import { db } from '../integrations/db/client.js';
 import { cleanDb, createDbOrgAndGraph } from '../test/helpers.js';
 import { generateId } from '../lib/id.js';
 import { withSweepLock } from '../lib/sweepLock.js';
+import { NODE_TYPES } from '../lib/nodeTypes.js';
 import { isRawChatNode } from '../services/embedding/rawChat.js';
 import { upsertAbstractVector } from '../services/embedding/vectors.js';
 import { backfillMemoryEmbeddings, restampFailedEmbeddings, stampMemoryEmbeddingsBatch } from '../services/embedding/enqueue.js';
 import { embedNode } from './embedNodes.js';
 import {
-  censusRawChatVectors, exitCodeFor, listPurgeCandidates, parsePurgeArgs, purgeBatch, purgeRawChatVectors,
+  censusRawChatVectors, CENSUS_EXCLUDED_TYPES, NAMED_OTHER_TYPES, exitCodeFor, listPurgeCandidates, parsePurgeArgs, purgeBatch, purgeRawChatVectors,
   PurgeLockHeldError, PurgeUsageError, PURGE_LOCK_NAME, resumeNotice, toolIdentity,
 } from './purgeRawChatVectors.js';
 
@@ -171,6 +172,22 @@ describe('#5643 census (read only, aggregate only)', () => {
     const c = await censusRawChatVectors(db);
     expect(JSON.stringify(c)).not.toContain(secret);
     expect(c.otherTypesAtMessagesAtom).toEqual({ info: 2, other: 3 });
+  });
+
+  // #5678: one constant feeds the named-types filter and the census SQL. Dropping a type from it must fail a pin at EACH use.
+  it('#5678 the filter use: the named types are the platform vocabulary minus the excluded three, so none of the three can be named', () => {
+    expect([...CENSUS_EXCLUDED_TYPES].sort()).toEqual(['abstract', 'chat-message', 'record']);
+    for (const t of CENSUS_EXCLUDED_TYPES) expect(NAMED_OTHER_TYPES).not.toContain(t);
+    expect([...NAMED_OTHER_TYPES, ...CENSUS_EXCLUDED_TYPES].sort()).toEqual([...NODE_TYPES].sort());
+  });
+
+  it.each(['chat-message', 'record', 'abstract'])('#5678 the SQL use: a vector-bearing %s node at a turn loc is never counted, under its name or in "other"', async (type) => {
+    const id = generateId();
+    await db.node.create({ data: { id, memoryId: plain.memoryId, loc: `x:messages:z-${type}`, nodeType: type, name: 'n' } });
+    await addVector(id, plain.memoryId, 'abstract');
+    const c = await censusRawChatVectors(db);
+    expect(c.otherTypesAtMessagesAtom).toEqual({ info: 2, other: 2 });
+    expect(Object.keys(c.otherTypesAtMessagesAtom)).not.toContain(type);
   });
 
   it('reports the blob id of rawChat.ts from the file bytes, never "unknown" (SEC10 P3: unknown would equal unknown at the S3 stop)', () => {
@@ -388,5 +405,20 @@ describe('#5643 command line', () => {
       expect(() => parsePurgeArgs(bad), JSON.stringify(bad)).toThrow(PurgeUsageError);
     }
     expect(exitCodeFor(new PurgeUsageError('bad'))).toBe(2);
+  });
+});
+
+describe('#5740 --after refuses an option where the cursor belongs', () => {
+  it('a dash-prefixed --after value is a usage error (exit 2), a real node id still parses', () => {
+    for (const bad of [['purge', '--after', '--apply'], ['purge', '--apply', '--after', '--batch', '5'], ['purge', '--apply', '--after', '--apply'], ['purge', '--after', '-x'], ['purge', '--after'], ['purge', '--after', ''], ['purge', '--after', 'a/b']]) {
+      let thrown: unknown;
+      try { parsePurgeArgs(bad); } catch (e) { thrown = e; }
+      expect(thrown, JSON.stringify(bad)).toBeInstanceOf(PurgeUsageError);
+      expect(exitCodeFor(thrown), JSON.stringify(bad)).toBe(2);
+    }
+    const id = '01a2312186a5741bac0226f48987f5cd';
+    expect(parsePurgeArgs(['purge', '--apply', '--after', id])).toEqual({ command: 'purge', apply: true, after: id });
+    // A dash anywhere but first stays a cursor (the accepted id shapes are unchanged).
+    expect(parsePurgeArgs(['purge', '--after', 'a-b_c'])).toEqual({ command: 'purge', after: 'a-b_c' });
   });
 });
