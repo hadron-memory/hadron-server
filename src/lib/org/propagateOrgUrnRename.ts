@@ -50,11 +50,12 @@ export async function propagateOrgUrnRename(
   //
   // Ordering is the whole of it: the UPDATE below derives the new urn from the
   // old one, so once it has run the old value is gone and unrecoverable. These
-  // INSERTs therefore run first, in the same transaction, and each mirrors its
-  // UPDATE's WHERE clause EXACTLY — an alias recorded for a row the UPDATE
+  // INSERTs therefore run first, in the same transaction, and each selects the
+  // rows of its UPDATE EXACTLY (memories by the locked ids; agents and apps by
+  // the same WHERE clause) — an alias recorded for a row the UPDATE
   // skips would claim a rename that never happened, and a row rewritten without
   // an alias is the silent 404 this map exists to prevent. If those two
-  // predicates ever drift, they drift into one of those two bugs.
+  // selections ever drift, they drift into one of those two bugs.
   //
   // This arm matters more than its size suggests: an org rename is the widest
   // rename there is, so it is the one that orphans a whole tenancy's published
@@ -64,6 +65,20 @@ export async function propagateOrgUrnRename(
   // which would read as an ambiguous alias and start refusing a URN that
   // resolves to exactly one entity.
   const createdBy = options?.createdBy ?? null;
+  // #5671: the memories' predicate reads the row's user and principal, which this transaction does not lock, so a handle
+  // change committing between two statements would change their answer. The set is decided ONCE, here, and locked: the
+  // alias INSERT and the UPDATE below both name these ids, and a row's urn cannot change between them.
+  const moving = await tx.$queryRaw<{ id: string }[]>`
+    SELECT m.id FROM memories m
+    WHERE m.organization_id = ${organizationId} AND strpos(m.urn, ':') > 0
+      AND NOT starts_with(m.urn, ${newOrgUrn} || ':')
+      AND NOT (m.class = 'private' AND EXISTS (
+        SELECT 1 FROM users u JOIN principals p ON p.id = u.principal_id WHERE u.id = m.user_id
+          AND split_part(m.urn, ':', 1) = p.name AND p.name = lower(u.handle) AND p.name <> lower(${oldOrgUrn})))
+    ORDER BY m.id
+    FOR UPDATE OF m
+  `;
+  const movingIds = moving.map((m) => m.id);
   // `replace(urn, '::', ':')` normalizes the alias KEY the way
   // `normalizeUrnForLookup` does for a bare stored urn (PR #1080 review,
   // Copilot P2). Rows may still hold the canonical `::` spelling from the
@@ -80,11 +95,7 @@ export async function propagateOrgUrnRename(
            replace(${newOrgUrn} || substr(m.urn, strpos(m.urn, ':')), '::', ':'), ${createdBy},
            (CURRENT_TIMESTAMP AT TIME ZONE 'UTC')::timestamp(3)
     FROM memories m
-    WHERE m.organization_id = ${organizationId} AND strpos(m.urn, ':') > 0
-      AND NOT starts_with(m.urn, ${newOrgUrn} || ':')
-      AND NOT (m.class = 'private' AND EXISTS (
-        SELECT 1 FROM users u JOIN principals p ON p.id = u.principal_id WHERE u.id = m.user_id
-          AND split_part(m.urn, ':', 1) = p.name AND p.name = lower(u.handle) AND p.name <> lower(${oldOrgUrn})))
+    WHERE m.id = ANY(${movingIds}::text[])
     ON CONFLICT (urn, entity_type, entity_id)
       DO UPDATE SET replaced_by_urn = EXCLUDED.replaced_by_urn
   `;
@@ -132,11 +143,7 @@ export async function propagateOrgUrnRename(
   await tx.$executeRaw`
     UPDATE memories m
     SET urn = ${newOrgUrn} || substr(m.urn, strpos(m.urn, ':'))
-    WHERE m.organization_id = ${organizationId} AND strpos(m.urn, ':') > 0
-      AND NOT starts_with(m.urn, ${newOrgUrn} || ':')
-      AND NOT (m.class = 'private' AND EXISTS (
-        SELECT 1 FROM users u JOIN principals p ON p.id = u.principal_id WHERE u.id = m.user_id
-          AND split_part(m.urn, ':', 1) = p.name AND p.name = lower(u.handle) AND p.name <> lower(${oldOrgUrn})))
+    WHERE m.id = ANY(${movingIds}::text[])
   `;
   await tx.$executeRaw`
     UPDATE agents
