@@ -13,11 +13,15 @@ import { cleanDb } from '../../../test/helpers.js';
 import { generateId } from '../../../lib/id.js';
 import { typeDefs } from './typeDefs.js';
 import { resolvers, type Context } from './resolvers.js';
+import { settledTeamEventQueries, useTeamEventHorizonTimeout } from '../../../test/teamEventHorizon.js';
 
 vi.mock('../../../integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../../../integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));
 
 afterEach(() => { vi.restoreAllMocks(); });
+// The oldest-first agentTeamEvents read serves only rows below the cluster-wide snapshot xmin (#4098), so another
+// transaction open anywhere on the instance can briefly hide a fresh fixture; wait for the horizon before each read.
+useTeamEventHorizonTimeout();
 
 const M = resolvers.Mutation as any;
 const Q = resolvers.Query as any;
@@ -55,7 +59,7 @@ const urnOfEvent = async (app: { id: string }, eventId: string) =>
 
 beforeEach(async () => {
   await cleanDb(db);
-  server = new ApolloServer<Context>({ typeDefs, resolvers: resolvers as never, includeStacktraceInErrorResponses: false });
+  server = new ApolloServer<Context>({ typeDefs, resolvers: { ...resolvers, Query: settledTeamEventQueries(resolvers.Query as Record<string, any>, db) } as never, includeStacktraceInErrorResponses: false });
   const suffix = `${Date.now()}-${Math.floor(Math.random() * 100_000)}`;
   org = await db.organization.create({ data: { id: generateId(), name: 'e-org', urn: `e-org-${suffix}.com` } });
   const otherOrg = await db.organization.create({ data: { id: generateId(), name: 'z-org', urn: `z-org-${suffix}.com` } });
