@@ -3737,7 +3737,7 @@ describe('#5579 — the needs-person escalation post', () => {
     expect(archived().every((e) => e.postState === 'attempted')).toBe(true);
   });
 
-  it.each(['fallback', 'owner', 'transport', 'graphql'])('#5754 posts a resolved %s despite a failed optional lookup', async (leg) => {
+  it.each(['fallback', 'owner', 'transport', 'graphql', 'definitive'])('#5754 handles %s destination resolution without guessing on failure', async (leg) => {
     const { c, run } = twoRetained();
     f.wakes = [];
     const row = { state: 'ambiguous', coverage: ['T:1'], receiver: 'term_old#inc-old', at: T0 - 3600000,
@@ -3754,10 +3754,15 @@ describe('#5579 — the needs-person escalation post', () => {
       ? { code: leg === 'transport' ? 1 : 0, stdout: JSON.stringify({ data: { worker: { reportsTo: { id: 'bad', name: 'Unsafe' } } }, ...(leg === 'graphql' ? { errors: [{ message: 'denied' }] } : {}) }), stderr: '' }
       : run(argv);
     await pass(config, run, { now: () => T0, budgetMs: 120_000, runAsync: lookup, runPost: f.runPost }, (l) => lines.push(l));
-    expect(f.posts).toHaveLength(1);
-    expect(f.posts[0].argv.at(-1)).toContain(leg === 'owner' ? '@owner' : '@fallback');
-    expect(lines.some((line) => line.includes('escalation destination resolved after lookup failure'))).toBe(true);
-    expect(archived()[0].postState).toBe('attempted');
+    if (leg === 'owner' || leg === 'definitive') {
+      expect(f.posts).toHaveLength(1);
+      expect(f.posts[0].argv.at(-1)).toContain(leg === 'owner' ? '@owner' : '@fallback');
+      expect(archived()[0].postState).toBe('attempted');
+    } else {
+      expect(f.posts).toHaveLength(0);
+      expect(archived()[0]).toMatchObject({ postState: 'pending', enqueueSeq: 2 });
+      expect(lines.some((line) => line.includes('lookup deferred'))).toBe(true);
+    }
   });
 
   it('#5754 reloads a name truncated at a whitespace boundary on the next pass', async () => {
