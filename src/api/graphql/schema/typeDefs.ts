@@ -9763,7 +9763,7 @@ export const typeDefs = `#graphql
     "The cited loc; for an edge into another memory, the target's node URN; for a pendingEdge not yet resolved to a node, its target as recorded (a loc, file id or URN)."
     targetLoc: String!
     text: String
-    "Set only by specUnresolvedReferences and specUnresolvedReferencesPage."
+    "Set only by specUnresolvedReferencesPage."
     reason: SpecReferenceProblem
   }
 
@@ -12871,20 +12871,14 @@ export const typeDefs = `#graphql
     validateMemory(memoryRef: ID!, limit: Int): MemoryValidationResult!
 
     """
-    #1449 — what refers to the spec at loc in a spec corpus (any memory since
-    #1591): node URNs in the corpus text (inside URLs too) plus real edges from
-    corpus nodes. Exact citation, not descendants. memoryRef accepts the
-    memory's ID or URN.
-    """
-    specBacklinks(memoryRef: ID!, loc: String!): [SpecReference!]!
-
-    """
-    #3222 (#2213 S3, hrn:node:hadronmemory.com:specs:cor:api:120:04): specBacklinks as a page. Same
-    read gate and refusals as specBacklinks, and the same list in the same order, so the pages
-    concatenate to exactly what specBacklinks returns. total counts that whole list and hasMore says
-    whether rows remain past this page. Default page 20, limit: 0 is count-only, a negative limit is
-    0, a limit over 200 is served as 200, a negative offset is 0. Paging bounds the response, not the
-    work: each page still scans the whole corpus. memoryRef accepts the memory's ID or URN.
+    #1449 / #3222 (hrn:node:hadronmemory.com:specs:cor:api:120:04): what refers to the spec at loc
+    in a spec corpus (any memory since #1591): node URNs in the corpus text (inside URLs too) plus
+    real edges from corpus nodes. Exact citation, not descendants. One page at a time, in a stable
+    order: text references by node id, then field, then position, followed by edges by id. total
+    counts the whole list and hasMore says whether rows remain past this page. Default page 20,
+    limit: 0 is count-only, a negative limit is 0, a limit over 200 is served as 200, a negative
+    offset is 0. Paging bounds the response, not the work: each page still scans the whole corpus.
+    memoryRef accepts the memory's ID or URN.
     """
     specBacklinksPage(memoryRef: ID!, loc: String!, limit: Int, offset: Int): SpecReferencePage!
 
@@ -12893,7 +12887,7 @@ export const typeDefs = `#graphql
     the server for the CLI and the portal. loc names the Feature (any live spec is accepted, and the document starts with
     it); the document covers it and its live descendants on colon boundaries. markdown is the whole document in the form
     of hrn:node:hadronmemory.com:specs:cor:spc:030:02; entries are the same specs with their records, in document order. Same read gate and refusals as
-    specBacklinks: an unreadable and a missing memory answer alike, and an encrypted readable one refuses with
+    specBacklinksPage: an unreadable and a missing memory answer alike, and an encrypted readable one refuses with
     SPEC_CORPUS_ENCRYPTED_UNSUPPORTED. A readable memory with no live spec at loc answers NODE_NOT_FOUND (a deleted spec
     and a never-written loc alike). Over 300 specs it refuses with SPEC_DOCUMENT_TOO_LARGE and extensions.cap, and never
     returns part of the document. Reads only: nothing is stored, approved or minted. The render time is the only part of
@@ -12903,21 +12897,15 @@ export const typeDefs = `#graphql
     specDocument(memoryRef: ID!, loc: String!): SpecDocument!
 
     """
-    #1449 — references in a spec corpus (any memory since #1591) that do not reach a written
-    spec: URNs citing a missing loc or a placeholder, edges to a
-    placeholder or to a deleted spec of the corpus, and pending edges (field pendingEdge) whose target is not
-    a written node yet. Minting refuses while any remain.
-    """
-    specUnresolvedReferences(memoryRef: ID!): [SpecReference!]!
-
-    """
-    #3222 (#2213 S3, hrn:node:hadronmemory.com:specs:cor:api:120:04): specUnresolvedReferences as a
-    page. Same read gate and refusals as specUnresolvedReferences, and the same list in the same
-    order, so the pages concatenate to exactly what specUnresolvedReferences returns. total counts
-    that whole list and hasMore says whether rows remain past this page. Default page 20, limit: 0 is
-    count-only, a negative limit is 0, a limit over 200 is served as 200, a negative offset is 0.
-    Paging bounds the response, not the work: each page still scans the whole corpus. memoryRef
-    accepts the memory's ID or URN.
+    #1449 / #3222 (hrn:node:hadronmemory.com:specs:cor:api:120:04): references in a spec corpus (any
+    memory since #1591) that do not reach a written spec: URNs citing a missing loc or a placeholder,
+    edges to a placeholder or to a deleted spec of the corpus, and pending edges (field pendingEdge)
+    whose target is not a written node yet. Minting refuses while any remain. One page at a time, in
+    a stable order. Same read gate and refusals as specBacklinksPage. total counts the whole list and
+    hasMore says whether rows remain past this page. Default page 20, limit: 0 is count-only, a
+    negative limit is 0, a limit over 200 is served as 200, a negative offset is 0. Paging bounds the
+    response, not the work: each page still scans the whole corpus. memoryRef accepts the memory's ID
+    or URN.
     """
     specUnresolvedReferencesPage(memoryRef: ID!, limit: Int, offset: Int): SpecReferencePage!
 
