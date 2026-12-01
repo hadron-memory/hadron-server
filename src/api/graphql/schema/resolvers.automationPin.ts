@@ -158,13 +158,12 @@ async function entryUnavailable(ctx: Context, entryNodeUrn: string): Promise<boo
   return !anchor || !await canReadMemory(ctx.db, ctx, anchor.memoryId);
 }
 /** #2503: no graph resolves, so there is no hash to approve, no flows and no depth; the stale URN is the only detail. */
-const staleEntryApproval = (entryNodeUrn: string, readGrants: Awaited<ReturnType<typeof liveReadGrants>>) => ({
+const staleEntryApproval = (entryNodeUrn: string) => ({
   state: 'UNADOPTED' as AdoptionState,
   hash: '',
   summary: { name: entryNodeUrn, flows: [], reads: [], writes: [], tools: [], schedule: null, cannotDo: [],
     limits: [`The entry node ${entryNodeUrn} this automation was set up with no longer resolves (renamed, moved, deleted or unreadable). Set the trigger to the entry node's current URN, then review and approve again.`] },
   depth: {},
-  readGrants,
 });
 
 export const automationPinQueries = {
@@ -245,7 +244,7 @@ export const automationPinQueries = {
       // #2503: a legacy row (no stamped id, nothing to resolve by) whose stored URN is dead is UNADOPTED, with that
       // URN, which the row already stores, as the detail. Missing and unreadable are one answer (cor:api:140:03).
       // Only the ENTRY decides it: an error from deeper in the graph is not "the entry is gone" and rethrows.
-      if ((e instanceof NodeNotFoundError || e instanceof AutomationPinError) && !row.entryNodeId && !byStoredId && await entryUnavailable(ctx, row.entryNodeUrn)) return staleEntryApproval(row.entryNodeUrn, await liveReadGrants());
+      if ((e instanceof NodeNotFoundError || e instanceof AutomationPinError) && !row.entryNodeId && !byStoredId && await entryUnavailable(ctx, row.entryNodeUrn)) return staleEntryApproval(row.entryNodeUrn);
       throw e;
     }
     let state: AdoptionState = stored.state;
@@ -260,19 +259,9 @@ export const automationPinQueries = {
         catch (e) { if (e instanceof NodeNotFoundError || e instanceof AutomationPinError) state = 'CHANGED'; else throw e; }
       }
     }
-    return { state, hash: pin.hash, summary: summarizeAutomation(pin, factsOf(input.triggerKind, row as never).facts), depth: approvalDepth(pin), readGrants: await liveReadGrants() };
+    return { state, hash: pin.hash, summary: summarizeAutomation(pin, factsOf(input.triggerKind, row as never).facts), depth: approvalDepth(pin) };
   },
 };
-
-/**
- * #5404 (hrn:node:hadronmemory.com:specs:cor:acl:140:02; Holger 2026-11-27, "Drop them", "Retire all"): the per-automation read grant
- * of #2883 is retired and its rows are deleted at deploy, so a trigger holds none. An App's runs read outside it through a signed
- * `memory.read` grant, which is held by the App, not by one automation. The `readGrants` field stays, deprecated, until the doors'
- * deprecation window ends, and is always empty.
- */
-async function liveReadGrants(): Promise<never[]> {
-  return [];
-}
 
 type Row = Awaited<ReturnType<typeof load>>;
 /**

@@ -23,7 +23,7 @@ import {
   requireOrgRole,
   requireOwnerOrOrgRole,
   requireAppRead,
-  userOwnedAppOwnerMemberWhere,
+  userOwnedAppMemberWhere,
   resolveOrgScope,
   APP_INCLUDE,
 } from './resolvers.helpers.js';
@@ -162,7 +162,7 @@ export const appQueries = {
             { ownerUserId: null },
             { ownerUserId: ctx.userId ?? '__none__' },
           ];
-          if (ctx.userId && !ctx.impersonation && f.agentRef == null) adminClauses.push(userOwnedAppOwnerMemberWhere(ctx.userId));
+          if (ctx.userId && !ctx.impersonation && f.agentRef == null) adminClauses.push(userOwnedAppMemberWhere(ctx.userId));
           where = { deletedAt: null, OR: adminClauses, ...agentClause };
         } else {
           // Org-scoped view. In the DEFAULT (no orgRef) view, also surface the
@@ -179,7 +179,7 @@ export const appQueries = {
             // member. In the `where` itself, so count and paging see them.
             // Not under an agent filter: that would answer the install question
             // App.agents WITHHOLDS from this reader (Riana's P3).
-            if (f.agentRef == null) ownerClauses.push(userOwnedAppOwnerMemberWhere(ctx.userId));
+            if (f.agentRef == null) ownerClauses.push(userOwnedAppMemberWhere(ctx.userId));
           }
           where = { deletedAt: null, OR: ownerClauses, ...agentClause };
         }

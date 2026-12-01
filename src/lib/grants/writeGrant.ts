@@ -1,8 +1,8 @@
 /**
  * #5404 (hrn:node:hadronmemory.com:specs:cor:acl:140:02, hrn:node:hadronmemory.com:specs:cor:agt:010:01; Holger, 2026-11-27, decision
  * record 2026-11-27-holger-rulings-to-victor-read-grant-shape-r1, section 6): `memory.write`, the one way a USERLESS run writes
- * outside what it already could. It replaces the unsigned App write grant of ruling 0083 (`app_memory_write_grants`), whose rows are
- * deleted at deploy ("Drop them too"): a run writes a memory only where a signed `memory.write` grant held by its App names it.
+ * outside what it already could. It replaces the unsigned App write grant of ruling 0083 (`app_memory_write_grants`), whose rows were
+ * deleted at deploy ("Drop them too"; #5446 dropped the table): a run writes a memory only where a signed `memory.write` grant held by its App names it.
  *
  * The grant names one or more memories, or a loc prefix in one, and is signed by whoever manages EVERY named memory (Holger: "Owner
  * of each named memory"; for a personal or private memory that is its owner); there is no organization-wide form. Its values:

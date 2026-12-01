@@ -359,9 +359,15 @@ export const typeDefs = `#graphql
     hydration left short (or filled past the depth its ranking was certified
     to) was still incomplete after its one deeper re-ranking (chunk
     granularity flags a short page without re-ranking);
-    \`reason\` is also stopped_early when the page is empty).
+    \`reason\` is also stopped_early when the page is empty), encrypted_data_left_out
+    (#5198, hrn:node:hadronmemory.com:specs:cor:sec:040:05: a \`where\` or \`sortProperty\` on the \`data\` field cannot be
+    answered on an encrypted memory, because its data is ciphertext, so that memory was left
+    out of the search and \`encryptedLeftOut\` names it; a search naming only such a memory
+    returns no hits with the same notice).
     """
     degraded: String
+    "#5198: the URNs of the encrypted memories (all ones you can read) a \`where\`/\`sortProperty\` on \`data\` left out; set with the degraded code encrypted_data_left_out, null otherwise."
+    encryptedLeftOut: [String!]
     "Spec 049 (D-2026-09-13-002): what this search was produced under. Null when no scope applied (the pre-049 accessible set, optionally org-narrowed)."
     scope: SearchScopeInfo
   }
@@ -1190,7 +1196,9 @@ export const typeDefs = `#graphql
 
   input SkillPlanInput {
     intent: SkillPlanIntent!
-    """Memory refs for LINT/STATUS only. EXPORT refuses this field, even an empty list."""
+    """
+    Memory refs for LINT/STATUS only. EXPORT refuses this field, even an empty list. A memory whose record the caller cannot open answers MEMORY_NOT_FOUND, exactly as a missing one (hrn:node:hadronmemory.com:specs:cor:api:140:03); one whose record they can open but whose content they cannot read answers FORBIDDEN.
+    """
     memories: [String!]
     """Persisted Scope ID for a narrowed EXPORT. Omit for unscoped export; explicit null refuses. Membership is resolved afresh for each call."""
     scopeRef: ID
@@ -1396,7 +1404,13 @@ export const typeDefs = `#graphql
     chunkIndex: Int!
     charStart: Int!
     charEnd: Int!
-    text: String!
+    """
+    The passage text; null exactly when the parent node's memory is encrypted, because no passage text is stored for an
+    encrypted memory (hrn:node:hadronmemory.com:specs:cor:sec:040:03, #4904). Every other field is returned as usual:
+    read the parent node with its key and take charStart..charEnd of its content. An empty string is never used for
+    "absent": it cannot be told from real text.
+    """
+    text: String
     score: Float!
   }
 
@@ -1428,6 +1442,40 @@ export const typeDefs = `#graphql
     agentId: ID!
     "The base Agent's URN, fully qualified."
     agentUrn: String!
+  }
+
+  """
+  #5170 - how serious a role-task lint finding is. Errors make the CLI exit non-zero; nothing is ever blocked.
+  """
+  enum RoleTaskLintSeverity {
+    ERROR
+    WARNING
+    INFO
+  }
+
+  """
+  #5170 - one finding of the role-task set linter. The rule ids are stable once shipped.
+  """
+  type RoleTaskLintFinding {
+    severity: RoleTaskLintSeverity!
+    "Stable rule id, e.g. same-trigger, near-duplicate, dead-link, orphan, export-name-collision."
+    rule: String!
+    "The task URN(s) involved, sorted. A dead-link names only the task holding the link, never its target."
+    taskUrns: [String!]!
+    "The text or edge involved, as authored; null when there is none."
+    quote: String
+    "One line saying what to do."
+    message: String!
+  }
+
+  """
+  #5170 - the role-task set linter's answer for one Agent.
+  """
+  type RoleTaskLintReport {
+    taskCount: Int!
+    "How many findings have severity ERROR; a client exits non-zero when it is above zero."
+    errorCount: Int!
+    findings: [RoleTaskLintFinding!]!
   }
 
   """
@@ -2155,6 +2203,12 @@ export const typeDefs = `#graphql
     integer string. Null when the (provider, model) pair is unpriced.
     """
     costMicroCents: String
+    """
+    The newest cost correction of this unit in micro-cents, as a base-10 integer string; null when the unit was never
+    corrected (hrn:node:hadronmemory.com:specs:cor:dmo:170:06). costMicroCents stays the original: the two are shown side
+    by side and never merged.
+    """
+    correctedCostMicroCents: String
     createdAt: DateTime!
   }
 
@@ -2382,8 +2436,10 @@ export const typeDefs = `#graphql
     costMicroCents: String!
     "Units with no recorded price: shown as unpriced, never as a zero cost."
     unpricedEvents: Int!
-    "The absolute sum of the debits of the units, in micro-cents. A separate figure from cost."
+    "The absolute sum of the debits of the units, less what their cost corrections returned (and plus what they took), in micro-cents: what the account actually paid. A separate figure from cost."
     chargedMicroCents: String!
+    "Over the units with a cost correction, the newest corrected cost minus the original cost, in micro-cents (negative when the units were overpriced); 0 when none was corrected. costMicroCents stays the original (hrn:node:hadronmemory.com:specs:cor:dmo:170:06)."
+    correctionMicroCents: String!
   }
 
   type AiSpendSummary {
@@ -2397,6 +2453,27 @@ export const typeDefs = `#graphql
     truncated: Boolean!
     "The exact number of groups, so a short list is never read as the whole one."
     totalGroups: Int!
+  }
+
+  """
+  Correct the units a wrong price row priced (hrn:node:hadronmemory.com:specs:cor:dmo:170:06). Both rows must be for the same provider, model and tier and must differ.
+  """
+  input CorrectUsageCostsInput {
+    "The price row the units were priced from."
+    wrongPriceRowId: ID!
+    "The row whose prices the units should have had."
+    correctedPriceRowId: ID!
+    "Why. Kept for good and shown to no one but operators: it must hold no personal data. At most 500 characters."
+    reason: String!
+    "The most units this call corrects, 1 to 1000 (default 1000)."
+    limit: Int
+  }
+
+  type CorrectUsageCostsResult {
+    "Units corrected by this call."
+    corrected: Int!
+    "Units still priced from the wrong row after it: call again until this is 0."
+    remaining: Int!
   }
 
   input SetAiModelPriceInput {
@@ -2415,9 +2492,10 @@ export const typeDefs = `#graphql
     markupBasisPoints: Int
     """
     When the row takes effect: an ISO 8601 date or date-time (a date alone is midnight UTC, no offset is UTC). It
-    must be at least 60 seconds from now, so every server applies the row from that instant and no row is ever dated
-    in the past; an earlier time is BAD_USER_INPUT. Defaults to now plus 60 seconds. Appends a new row: price rows
-    are never changed or deleted (hrn:node:hadronmemory.com:specs:cor:dmo:170:06).
+    must be at least 65 seconds from now (the 60-second price-row lead plus a 5-second margin for a clock difference
+    with the database), so every server applies the row from that instant and no row is ever dated in the past; an
+    earlier time is BAD_USER_INPUT. Defaults to now plus 65 seconds. Appends a new row: price rows are never changed
+    or deleted (hrn:node:hadronmemory.com:specs:cor:dmo:170:06).
     """
     effectiveAt: String
   }
@@ -2528,7 +2606,7 @@ export const typeDefs = `#graphql
     revision: Int!
     "The approving user's public identifiers. Null when the approver was not a user (see approvedByInfo), and null when the node is in an encrypted memory, where the approval record is not returned (hrn:node:hadronmemory.com:specs:cor:dmo:120:00, hrn:node:hadronmemory.com:specs:cor:dmo:120:10)."
     approvedBy: NodeRevisionEditor
-    "The approving principal when no user is known, e.g. app:<id>."
+    "The approving principal when no user is known, e.g. app:<id>. Null when no such principal was recorded, and null when the node is in an encrypted memory, where the approval record is not returned (hrn:node:hadronmemory.com:specs:cor:dmo:120:00, hrn:node:hadronmemory.com:specs:cor:dmo:120:10)."
     approvedByInfo: String
     approvedAt: DateTime!
     "Approval hash v1 at approval time: 64 lowercase hex of SHA-256 over the canonical title/abstract/content serialization (src/lib/approvalHash.ts)."
@@ -3472,15 +3550,15 @@ export const typeDefs = `#graphql
     Empty for legacy rows.
     """
     changes: [String!]!
-    "User id recorded by per-node approval for this revision. Null when no user approval was recorded, and null when the node is in an encrypted memory, where the approval record is not returned (hrn:node:hadronmemory.com:specs:cor:dmo:120:00, hrn:node:hadronmemory.com:specs:cor:dmo:120:10)."
+    "User id recorded by per-node approval for this revision. Null when no user approval was recorded, and null when the revision was captured in an encrypted memory, where the approval record is not returned (hrn:node:hadronmemory.com:specs:cor:dmo:120:00, hrn:node:hadronmemory.com:specs:cor:dmo:120:10)."
     approvedBy: String
-    "approvedBy resolved to public identifiers (handle + URN), like editedByUser."
+    "approvedBy resolved to public identifiers (handle + URN), like editedByUser. Null when approvedBy resolves to no user, and null when the revision was captured in an encrypted memory, where the approval record is not returned (hrn:node:hadronmemory.com:specs:cor:dmo:120:00, hrn:node:hadronmemory.com:specs:cor:dmo:120:10)."
     approvedByUser: NodeRevisionEditor
-    "#1591 — the approving principal when no user is known, e.g. app:<id>."
+    "#1591 — the approving principal when no user is known, e.g. app:<id>. Null when no such principal was recorded, and null when the revision was captured in an encrypted memory, where the approval record is not returned (hrn:node:hadronmemory.com:specs:cor:dmo:120:00, hrn:node:hadronmemory.com:specs:cor:dmo:120:10)."
     approvedByInfo: String
-    "#1591 — when this revision was approved; null unless it was approved before it was edited away."
+    "#1591 — when this revision was approved; null unless it was approved before it was edited away, and null when the revision was captured in an encrypted memory, where the approval record is not returned (hrn:node:hadronmemory.com:specs:cor:dmo:120:00, hrn:node:hadronmemory.com:specs:cor:dmo:120:10)."
     approvedAt: DateTime
-    "#1591 — approval hash v1 recorded when this revision was approved."
+    "#1591 — approval hash v1 recorded when this revision was approved. Null when none was recorded, and null when the revision was captured in an encrypted memory, where the approval record is not returned (hrn:node:hadronmemory.com:specs:cor:dmo:120:00, hrn:node:hadronmemory.com:specs:cor:dmo:120:10)."
     approvalHash: String
     "#1838 — was THIS revision approved (for pinning)? Not whether the node is approved now (that is Node.approvalStatus). A revision counts as approved when some recorded approval covers exactly its hashed content, whichever revision the approval was recorded on (Holger's R7, hrn:node:hadronmemory.com:specs:cor:dmo:060:04)."
     revisionApproval: RevisionApproval!
@@ -3494,8 +3572,11 @@ export const typeDefs = `#graphql
     approved: Boolean!
     "The revision the covering approval was recorded at; it can differ from this revision when only metadata changed, or the text recurs."
     recordedAtRevision: Int
+    "Null unless state is APPROVED; state is NOT_APPLICABLE, and the approval record is not returned, when the revision was captured in, or the node is now in, an encrypted memory (hrn:node:hadronmemory.com:specs:cor:dmo:120:00, hrn:node:hadronmemory.com:specs:cor:dmo:120:10)."
     approvedBy: String
+    "Null unless state is APPROVED; state is NOT_APPLICABLE, and the approval record is not returned, when the revision was captured in, or the node is now in, an encrypted memory (hrn:node:hadronmemory.com:specs:cor:dmo:120:00, hrn:node:hadronmemory.com:specs:cor:dmo:120:10)."
     approvedByInfo: String
+    "Null unless state is APPROVED; state is NOT_APPLICABLE, and the approval record is not returned, when the revision was captured in, or the node is now in, an encrypted memory (hrn:node:hadronmemory.com:specs:cor:dmo:120:00, hrn:node:hadronmemory.com:specs:cor:dmo:120:10)."
     approvedAt: DateTime
   }
 
@@ -3568,6 +3649,14 @@ export const typeDefs = `#graphql
   App may install many Agents, and one Agent may be installed in many Apps.
   The singular agentId / agent fields below are soft-deprecated convenience
   reads of the first install, not a direct foreign key.
+
+  #5636 (Holger R1 and R2, 2026-11-30; hrn:node:hadronmemory.com:specs:cor:dmo:050:20): a PLAIN member, of any role, of a
+  USER-owned App reads the App through every route (app(ref:), the list, resolveUrn, nested reads) with a member projection:
+  the identity fields, properties and propertiesRevision, and the member's own selfJoin, viewerManages and
+  viewerAppUserMemoryClasses. keys is REFUSED (FORBIDDEN, as for every non-manager; it stays non-null). members, memberCount, the
+  AI configuration and every other field not named here answer null = WITHHELD (never [], 0 or false); that is why availableMemberRoles, agentTools, createUserPermission,
+  identifyUserMethod, sessionTimeoutSeconds, sessionDormancyDays, agentSessionsExpire, anonymousTtlDays, trainingMode,
+  surfaces, sweepMode and attachedMemories are nullable. The owner and an owner-role member keep their own reads.
   """
   type App {
     id: ID!
@@ -3583,7 +3672,7 @@ export const typeDefs = `#graphql
     """
     portalUrl: String
     "#2171 (R211): the member roles this App offers: the union over its installed Agents, primary first."
-    availableMemberRoles: [String!]!
+    availableMemberRoles: [String!]
     """
     #4490 (hrn:node:hadronmemory.com:specs:cor:api:140:02, no existence oracle): whether the caller could join this App
     themselves, computed by the SAME check joinApp makes. Null for a caller who cannot read the App by app(ref:) (whichever
@@ -3595,7 +3684,7 @@ export const typeDefs = `#graphql
     "#2138: when the whole team was paused (setTeamPause), or null. Separate from every worker's own pause."
     teamPausedAt: DateTime
     "#4224 (S3 of #4229): the App's sweep switch (setAppSweepMode). OFF by default."
-    sweepMode: SweepMode!
+    sweepMode: SweepMode
     """
     #2109 — whether the current caller manages this App: its owner, an owner-role
     member, a live ADMIN or OWNER of its organization, or a platform admin for an
@@ -3612,9 +3701,10 @@ export const typeDefs = `#graphql
     #5218 (hrn:node:hadronmemory.com:specs:cor:dmo:060:20) — the classes, personal and private, that the signed-in viewer
     may still create in this App through createMemoryInApp: a class is listed when that mutation's checks on the caller, the
     App and the one-per-class limit would admit it through at least one installed Agent. Read from the viewer's own rows
-    only, so nothing another user holds changes it. Empty for a caller who is not a member of the App, a request with no user, an App key, an impersonated
-    session, an AppRun and a request bound to a worker session; for an uninstalled App, an App with no usable installed
-    Agent, and a user-owned App while createMemoryInApp refuses those classes there. It reserves nothing: a later create
+    only, so nothing another user holds changes it. Empty for a caller who is neither a member of the App nor the owner of a
+    user-owned App, a request with no user, an App key, an impersonated session, an AppRun and a request bound to a worker
+    session; for an uninstalled App and an App with no usable installed Agent. (The owner of a user-owned App needs no
+    membership row, as createMemoryInApp admits them.) It reserves nothing: a later create
     is judged again, and two refusals about the memory's name are not predicted (the caller's own deleted memory at that
     name that cannot be removed, and no free name left).
     """
@@ -3681,8 +3771,8 @@ export const typeDefs = `#graphql
     (it answers as \`agent\` does).
     """
     installedAgentUrn: String
-    trainingMode: Boolean!
-    surfaces: [String!]!
+    trainingMode: Boolean
+    surfaces: [String!]
     """
     #5185 — the memories linked to this App with 'attachMemoryToApp'. You see only entries whose memory you can read in your
     own right; others are absent and not counted. 'active' is whether the link counts right now (its attacher still reads the
@@ -3690,7 +3780,7 @@ export const typeDefs = `#graphql
     #5345: a user-owned memory of any other class is never active for the App's key — the record gate refuses it, so the link
     grants the key nothing (it stays listed, inert, until detached).
     """
-    attachedMemories: [AppAttachedMemory!]!
+    attachedMemories: [AppAttachedMemory!]
     "The App's members. null means WITHHELD from this caller (#2089): an impersonated caller, or one who reaches a user-owned App only by an outer-object route. Never read null as an empty roster. The App's owning user, a current owner-role member of a user-owned App (ruling 0260, #3765), and callers of an org-owned App get the real list (a real empty list included)."
     members: [AppMember!]
     "Member count. null means WITHHELD from this caller (#2089), never zero; the real count (a real 0 included) for callers who may see the roster, a current owner-role member of a user-owned App among them (ruling 0260, #3765)."
@@ -3713,7 +3803,7 @@ export const typeDefs = `#graphql
     appType: AppType!
     role: AppMembershipRole! @deprecated(reason: "${APP_ROLE_DEPRECATION_NOTICE}")
     description: String
-    agentTools: [String!]!
+    agentTools: [String!]
     # 036-ai-service-config: the three AI fields below are registry-backed
     # reads of the App's config named 'default' (legacy columns dropped).
     "null can mean WITHHELD from this caller (#2089), not only that it is not configured."
@@ -3724,23 +3814,23 @@ export const typeDefs = `#graphql
     hasAiApiKey: Boolean
     expiresAt: DateTime
     # App-original fields
-    createUserPermission: CreateUserPermission!
-    identifyUserMethod: IdentifyUserMethod!
-    sessionTimeoutSeconds: Int!
+    createUserPermission: CreateUserPermission
+    identifyUserMethod: IdentifyUserMethod
+    sessionTimeoutSeconds: Int
     """
     Ruling DY-5: days without activity after which a lapsed worker session of
     this App is DORMANT. No agent act (post, read, mark-read) resumes a dormant
     session; only an explicit rebind by its human holder brings the worker
     back, and the router stops routing it. Default 90.
     """
-    sessionDormancyDays: Int!
+    sessionDormancyDays: Int
     """
     Ruling DY-3: whether startAgentSession stamps a hard expiry by default.
     False means this App's agent sessions have no hard expiry unless the call
     passes sessionTimeoutSeconds (still capped by the App's ceiling).
     """
-    agentSessionsExpire: Boolean!
-    anonymousTtlDays: Int!
+    agentSessionsExpire: Boolean
+    anonymousTtlDays: Int
     """
     Agents installed in this App, by a physical row or derived from a direct
     import of a physically installed Agent (#2168). Derived installations do not
@@ -4904,9 +4994,8 @@ export const typeDefs = `#graphql
     corpusMintedAt: DateTime
     """
     Spec 033 FR-026 — timestamp at which the memory owner accepted the
-    encrypted-memory vector disclosure (plaintext vectors and, when the index
-    includes content passages, the verbatim chunk text stored unencrypted in
-    node_embeddings.chunk_text; #433). Set when the caller
+    encrypted-memory vector disclosure (plaintext vectors; the passage text is
+    not stored for an encrypted memory, #5094). Set when the caller
     passes acknowledgeVectorInversionRisk: true on updateMemory for an
     isEncrypted: true memory enabling vectorIndexEnabled for the first
     time. The portal surfaces this readback so the user can confirm
@@ -7198,9 +7287,11 @@ export const typeDefs = `#graphql
     hasApiKey: Boolean!
     """
     #4865 — report only. Whether the domain of the from address is verified at Resend, read
-    live through the hadrontool-resend capability tool each time this field is selected: never
-    cached, so it is current as of this read, and it costs one tool call per sender. Core never
-    calls Resend itself (hrn:node:hadronmemory.com:specs:cor:int:030:01).
+    through the hadrontool-resend capability tool. #4886 bounds the cost: reads of one sender at
+    the same time share one tool call, and an answer (a null too) is kept for 60 seconds, so it
+    is current as of at most 60 seconds ago; the caller's own access is checked on every read,
+    before any kept answer is served. Core never calls Resend itself
+    (hrn:node:hadronmemory.com:specs:cor:int:030:01).
     true: Resend reports the domain verified.
     false: Resend reports it not verified, including when Resend has no record of the domain.
     null: the state could not be read. The caller is not a member of the sender's organization
@@ -7611,7 +7702,7 @@ export const typeDefs = `#graphql
   }
 
   """
-  Outgoing edge on a node, used in NodeInput.edges
+  Outgoing edge on a node, used in CreateNodeInput.edges and UpdateNodeInput.edges
   """
   input NodeEdgeInput {
     """
@@ -8012,6 +8103,12 @@ export const typeDefs = `#graphql
     NULL means UNKNOWN (a run minted before the counter existed), not zero.
     """
     costMicroCents: String
+    """
+    The run's cost after cost corrections, in micro-cents as a string: its recorded cost plus, for each of its units that was
+    corrected, the newest corrected cost minus the original. Null when the run's cost is unknown or none of its units was
+    corrected (hrn:node:hadronmemory.com:specs:cor:dmo:170:06). costMicroCents stays the original.
+    """
+    correctedCostMicroCents: String
     """
     A failed run's cause in plain words (#2439): what happened, who can fix it
     and where. Null when the run has no failure. Static text derived from the
@@ -9540,6 +9637,14 @@ export const typeDefs = `#graphql
   type ObjectList {
     objects: [JSON!]!
     total: Int
+    """
+    #5650, hrn:node:hadronmemory.com:specs:cor:sec:040:05: encrypted_data_left_out when a \`where\` on the \`data\` field was asked of an
+    encrypted memory, whose data is ciphertext, so the memory was left out and the list is empty (the same notice findNodes gives;
+    \`match\`, \`sort\` and a \`where\` on properties never trigger it). Null otherwise.
+    """
+    degraded: String
+    "#5650: the URNs of the encrypted memories (here at most the one named) a \`where\` on \`data\` left out (a memory you can read); set with the degraded code, null otherwise."
+    encryptedLeftOut: [String!]
   }
 
   "#772 — the kinds of widget placeable on a user's /app/dashboard grid."
@@ -9831,8 +9936,6 @@ export const typeDefs = `#graphql
     hash: String!
     summary: AutomationSummary!
     depth: JSON!
-    "#5404: always empty. Per-automation read grants are retired; what the App's runs read is its signed memory.read grants."
-    readGrants: [AutomationReadGrant!]! @deprecated(reason: "Retired by #5404; always empty.")
   }
 
   type AutomationApprovalRow {
@@ -9852,45 +9955,6 @@ export const typeDefs = `#graphql
     rows: [AutomationApprovalRow!]!
     nextCursor: String
     omitted: [AutomationApprovalOmission!]!
-  }
-
-  "#2484: an App's write grant on one memory under one loc prefix, for the App's userless runs only. It permits node create and update at the prefix and its colon-boundary descendants, checked live at each write; never delete, edges, memory settings or stored files, and nothing for another App's run, a user-backed run, an App key or a worker. A revoked grant stays as a terminal row. hrn:node:hadronmemory.com:specs:cor:agt:010:01"
-  type AppMemoryWriteGrant {
-    id: ID!
-    appId: ID!
-    "The granted memory. Null when the grant is on someone's personal or private memory and the caller is not its owner."
-    memoryUrn: String
-    "The loc prefix: the loc itself and its colon-boundary descendants (reports:team-progress does not cover reports:team-progressX). #4734: null whenever memoryUrn is null, because a prefix names content inside a memory the caller may not know exists; never shown without its memory URN."
-    prefix: String
-    "The register line this grant cites. A citation only, never evidence that the line exists. #4734: null whenever memoryUrn is null, as prefix is."
-    registerNodeUrn: String
-    "The person who set it."
-    grantedBy: String!
-    createdAt: DateTime!
-    revokedAt: DateTime
-    revokedBy: String
-    "True when this live grant can no longer take effect because its target memory is no longer one a write grant may target (for example an Agent system memory, or one later encrypted): the row is accurate but authorizes nothing, and only a revoke clears it. Derived at read by the same function the write doors call, never stored, and gone when the memory qualifies again. False on a revoked row and on an effective one. Null when memoryUrn is null (the memory is concealed from the caller). hrn:node:hadronmemory.com:specs:cor:agt:010:01"
-    notEffective: Boolean
-    "Why notEffective is true: system, encrypted, install-memory, no-owner or tenancy; null otherwise, and null whenever memoryUrn is null. Display only: a client must not branch on a value it does not know."
-    notEffectiveReason: String
-  }
-
-  "#2883: an automation's READ grant on one memory (the whole memory, or one loc prefix), held on the trigger row (a schedule or webhook) a run executes. Read-only: consulted only by the run's own node read, live at each read, never for writes, listing or search, and only for the memory's own run. It carries over an edit and a re-adoption and ends on revoke or when the trigger is deleted. Runs the trigger starts carry it; a manual run does not. hrn:node:hadronmemory.com:specs:cor:agt:010:01"
-  type AutomationReadGrant {
-    id: ID!
-    appId: ID!
-    "SCHEDULE or WEBHOOK."
-    triggerKind: String!
-    "The AgentSchedule or AgentWebhook id."
-    triggerId: ID!
-    memoryUrn: String
-    "The loc prefix (the loc itself and its colon-boundary descendants), or null for the whole memory."
-    prefix: String
-    "The person who gave it."
-    grantedBy: String!
-    createdAt: DateTime!
-    revokedAt: DateTime
-    revokedBy: String
   }
 
   "Effective include selection settings recorded by the compiler (hrn:node:hadronmemory.com:specs:cor:agt:040:12)."
@@ -10147,14 +10211,10 @@ export const typeDefs = `#graphql
     automationApprovals(appRef: String!, limit: Int = 20, after: String): AutomationApprovalPage!
     "#2441: state, hash, plain summary and graph depth for one trigger. MANUAL takes the origin run id. Same gate as approveAutomation."
     automationApproval(triggerKind: AutomationTriggerKind!, triggerRef: String!): AutomationApproval!
-    "#5404: retired; answers DOOR_RETIRED (extensions.replacement names the signed grant action). Read the App's memory.write grants from the grant listing instead."
-    appMemoryWriteGrants(appRef: String!, includeRevoked: Boolean = false, instruction: ActInstructionInput): [AppMemoryWriteGrant!]! @deprecated(reason: "Retired by #5404: sign a memory.write grant (createGrant).")
     "#3350: only this App's managers list its team snapshot grants; includeRevoked defaults false. Optional triggerKind (SCHEDULE or WEBHOOK) and triggerId narrow rows and total; triggerId requires triggerKind. Unknown or foreign triggers give an empty page. Authority is checked before filter validation. A held worker on a validated instruction may list within its own App; one ids-only team event per admitted instructed call, including an empty page."
     automationTeamSnapshotGrants(appRef: ID!, triggerKind: String, triggerId: ID, includeRevoked: Boolean, limit: Int, offset: Int, instruction: ActInstructionInput): AutomationTeamSnapshotGrantPage!
     "#3381: read one grant's eight metadata fields by id, including revoked rows. Only a person managing the grant's own App; no worker instruction arm. Unknown and unauthorized ids both refuse NOT_FOUND with the same message. hrn:node:hadronmemory.com:specs:cor:agt:050:23"
     automationTeamSnapshotGrant(id: ID!): AutomationTeamSnapshotGrant!
-    "#5404: retired; answers DOOR_RETIRED (extensions.replacement names the signed grant action). Read the App's memory.read grants from the grant listing instead."
-    automationReadGrants(appRef: String, memoryRef: String, includeRevoked: Boolean = false, instruction: ActInstructionInput): [AutomationReadGrant!]! @deprecated(reason: "Retired by #5404: sign a memory.read grant (createGrant).")
 
     """
     #1705 — one agent task, or null when it does not exist or the caller may
@@ -11526,6 +11586,14 @@ export const typeDefs = `#graphql
     """Your own change request; null for every other caller. hrn:node:hadronmemory.com:specs:cor:sec:070:02"""
     secretChangeRequest(id: ID!): SecretChangeRequest
     """
+    Your own OPEN secret change requests, newest first (at most 100), so a request id lost after staging can be found and withdrawn.
+    Requester-only, under the same gate as secretChangeRequest: a person acting as themselves; every other caller (a worker, an App key, an
+    impersonated session) and every person with none get the same empty list, never an error. Open only: a withdrawn, completed, declined,
+    stale or expired request (expiry judged on the server clock, even before the sweep) is not listed. Each row is what secretChangeRequest
+    returns. Absent where signing is off. hrn:node:hadronmemory.com:specs:cor:sec:070:02
+    """
+    secretChangeRequests: [SecretChangeRequest!]!
+    """
     Fetch one secret's inspectable half (never the value). Null when the
     row does not exist OR the caller is not entitled to its owner scope —
     no existence disclosure. Entitlement: user -> that user; org -> org
@@ -11733,6 +11801,15 @@ export const typeDefs = `#graphql
     found a task.
     """
     agentTaskList(ref: ID!, phrase: String, limit: Int): [AgentListedTask!]!
+    """
+    #5170 - lint an Agent's role tasks as a set: the same tasks agentTaskList returns (hrn:node:hadronmemory.com:specs:cor:dmo:050:15),
+    read through the same gate, so a task or link target the caller cannot read is never named: a link into an
+    unreadable memory answers byte-identically to a link to a missing node (hrn:node:hadronmemory.com:specs:cor:api:140:03).
+    Deterministic and model-free; it reports and never fixes. hadron_agent_task_lint returns the same answer.
+    An unknown or unreadable Agent is AGENT_NOT_FOUND alike. An Agent with more than 1500 tasks is refused
+    ROLE_TASK_LINT_TOO_LARGE (extensions limit and count), judged on the count before any task is read.
+    """
+    agentTaskLint(ref: ID!): RoleTaskLintReport!
     """
     #5284 (hrn:node:hadronmemory.com:specs:cor:dmo:050:24) - the role task to follow, with its body, or that no
     task fits. Give a phrase, an eventCode or both; eventCode needs appRef. With an eventCode, the App's register
@@ -12359,9 +12436,11 @@ export const typeDefs = `#graphql
       replyToSeq: Int
       """
       Only false suppresses automatic read-cursor advancement. Session
-      attribution, read usage and the eligible owned-session heartbeat remain.
-      Omitted, null and true preserve normal contiguous-page acknowledgement;
-      callers opting out acknowledge explicitly after successful delivery.
+      attribution and the eligible owned-session heartbeat remain; a delivered
+      message records no node read event (hrn:node:hadronmemory.com:specs:cor:dmo:080:02,
+      #1443). Omitted, null and true preserve normal contiguous-page
+      acknowledgement; callers opting out acknowledge explicitly after
+      successful delivery.
       """
       advanceReadState: Boolean = true
       sinceSeq: Int
@@ -12441,8 +12520,10 @@ export const typeDefs = `#graphql
       """
       expectedIncarnation: Int
       """
-      #2181 — as on teamChatMessages: only false suppresses automatic read-cursor advancement (session attribution, the
-      check stamp and the heartbeat remain), so a pinned page can be acknowledged explicitly after it is delivered.
+      #2181 — as on teamChatMessages: only false suppresses automatic read-cursor advancement (the
+      check stamp and the heartbeat remain; a delivered message records no node read event —
+      hrn:node:hadronmemory.com:specs:cor:dmo:080:02, #1443), so a pinned page can be acknowledged
+      explicitly after it is delivered.
       """
       advanceReadState: Boolean = true
     ): TeamChatMessagesPage!
@@ -13040,18 +13121,10 @@ export const typeDefs = `#graphql
     approveAutomation(triggerKind: AutomationTriggerKind!, triggerRef: String!, expectedHash: String!): Boolean!
     "#2441: decline. An adopted trigger is revoked, so its next run fails AUTOMATION_UNADOPTED (REVOKE event); with nothing adopted it changes no state (DECLINE event). A MANUAL origin deletes its consent row. Runs already started keep their snapshot."
     declineAutomation(triggerKind: AutomationTriggerKind!, triggerRef: String!): Boolean!
-    "#5404: retired; answers DOOR_RETIRED (extensions.replacement names the signed grant action). Sign a memory.write grant instead."
-    setAppMemoryWriteGrant(appRef: String!, memoryRef: String!, prefix: String!, registerNodeUrn: String): AppMemoryWriteGrant! @deprecated(reason: "Retired by #5404: sign a memory.write grant (createGrant).")
-    "#5404: retired; answers DOOR_RETIRED (extensions.replacement names the signed grant action). Revoke the memory.write grant instead."
-    revokeAppMemoryWriteGrant(id: ID!, instruction: ActInstructionInput): AppMemoryWriteGrant! @deprecated(reason: "Retired by #5404: sign a memory.write grant (createGrant).")
     "#3350: App managers, as people acting as themselves, give this live schedule/webhook a read-only own-App team snapshot grant, off until given; identical repeat returns the live row. hrn:node:hadronmemory.com:specs:cor:agt:050:23"
     setAutomationTeamSnapshotGrant(appRef: ID!, triggerKind: String!, triggerId: ID!): AutomationTeamSnapshotGrant!
     "#3350: terminal revoke, App managers only. A held worker on a validated instruction may revoke within its own App; changing revokes record the worker and holder."
     revokeAutomationTeamSnapshotGrant(id: ID!, instruction: ActInstructionInput): AutomationTeamSnapshotGrant!
-    "#5404: retired; answers DOOR_RETIRED (extensions.replacement names the signed grant action). Sign a memory.read grant held by the App instead."
-    setAutomationReadGrant(appRef: String!, triggerKind: String!, triggerId: ID!, memoryRef: String!, prefix: String): AutomationReadGrant! @deprecated(reason: "Retired by #5404: sign a memory.read grant (createGrant).")
-    "#5404: retired; answers DOOR_RETIRED (extensions.replacement names the signed grant action). Revoke the memory.read grant instead."
-    revokeAutomationReadGrant(id: ID!, instruction: ActInstructionInput): AutomationReadGrant! @deprecated(reason: "Retired by #5404: sign a memory.read grant (createGrant).")
 
     """
     #1705 — create an agent task (hrn:node:hadronmemory.com:specs:cor:agt:050:06 root, :07 child). Writes
@@ -14540,8 +14613,12 @@ export const typeDefs = `#graphql
     mintActionTickets(input: MintActionTicketsInput!): Int!
     "Set the stored (enforced) quota limit for a scope x action (#510) - the operator dial that previously required psql. Org-ADMIN."
     setQuotaLimit(input: SetQuotaLimitInput!): QuotaCounter!
-    "Append an effective-dated provider rate row (spec 046). PLATFORM ADMIN - org admins must never set the prices they are billed at. The row takes effect at least 60 seconds after it is written and is never changed or deleted (hrn:node:hadronmemory.com:specs:cor:dmo:170:06)."
+    "Append an effective-dated provider rate row (spec 046). PLATFORM ADMIN - org admins must never set the prices they are billed at. The row takes effect at least 65 seconds after it is written (the 60-second lead plus a 5-second margin) and is never changed or deleted (hrn:node:hadronmemory.com:specs:cor:dmo:170:06)."
     setAiModelPrice(input: SetAiModelPriceInput!): AiModelPrice!
+    """
+    Correct, in bounded batches, the units priced from a wrong price row (hrn:node:hadronmemory.com:specs:cor:dmo:170:06). Platform admin only: this is a pricing act, not a payment, so the billing role is not admitted. Each unit gets a correction record (its own costMicroCents is never changed) and, where it was charged, one ledger adjustment of the difference on the account that paid, naming the correction; a charged unit whose account was deleted gets the correction and no adjustment. Units recorded before price rows were recorded on units cannot be corrected. The reason is kept for good and must hold no personal data. Call again until remaining is 0.
+    """
+    correctUsageCosts(input: CorrectUsageCostsInput!): CorrectUsageCostsResult!
     "Mint credits for an organization or a person (give exactly one of orgRef and userRef) - a positive grant ledger row (spec 046). PLATFORM ADMIN or the BILLING platform role only (self-grant risk; #5012); processor top-ups land here."
     grantCredits(input: GrantCreditsInput!): CreditLedgerEntry!
     "Set an owner's limits (hadron-server issue 5009). PLATFORM ADMIN ONLY. Returns the owner's limits after the change."
@@ -15017,8 +15094,12 @@ export const typeDefs = `#graphql
     the existing org ADMIN/OWNER gate, or as the actual owner of a user-owned
     App. App participants read and write it;
     the installed Agent's owning org gains no access. Existing memories cannot
-    be attached through this operation. Name determines the slug as createMemory
-    does. Refusals: FORBIDDEN, AGENT_NOT_INSTALLED,
+    be attached through this operation. Name determines the slug (a name that
+    yields no slug uses "untitled"). A slug another memory holds, live or
+    deleted, is aliased to a free URN: a name-derived slug never takes over a
+    deleted holder, which stays restorable (the #5203 gate's choice), and a
+    create that loses a concurrent race for its URN takes the next alias rather
+    than failing. Refusals: FORBIDDEN, AGENT_NOT_INSTALLED,
     BAD_USER_INPUT (empty name). Installation and tenant ownership/membership are checked in the
     inserting transaction, fenced against transfer, uninstall and revocation.
     See hrn:node:hadronmemory.com:specs:cor:acl:010:01.
@@ -15044,11 +15125,17 @@ export const typeDefs = `#graphql
     Authorization is split by class: 'app'/'knowledge' are shared data and
     require the App's user-owner or owning-org OWNER/ADMIN. Personal/private
     require the caller's actual App membership (the caller becomes the owner),
-    with no platform-admin membership bypass; they are not yet supported for
-    a user-owned App. Only the signed-in member acting as themselves creates
-    one: a run principal, worker session, App key or impersonation is refused.
+    with no platform-admin membership bypass. In a user-owned App the person who
+    owns it needs no membership row for their own memory, and each member holds
+    their own (hrn:node:hadronmemory.com:specs:cor:dmo:060:20). Only the signed-in
+    member acting as themselves creates one: a run principal, worker session,
+    App key or impersonation is refused.
     The install is rechecked as live and licensed in the deciding transaction.
-    Live name collisions of an app or knowledge memory are aliased to a free URN.
+    A name collision of an app or knowledge memory, with a live or a deleted
+    memory, is aliased to a free URN: a name-derived slug never takes over a
+    deleted holder, which stays restorable (the #5203 gate's choice), and a
+    create that loses a concurrent race for its URN takes the next alias rather
+    than failing. Personal and private memories follow the rule below instead.
 
     A personal or private memory is always the caller's own (owner and tenant;
     its URN roots on their handle). The server derives its slug and display name
@@ -15102,10 +15189,11 @@ export const typeDefs = `#graphql
     """
     #5185 — remove the link of a memory to an App; the memory is never changed. The person who attached it removes their own
     link (even after losing read); the memory's owner and the person who manages the App remove every link of that memory in
-    that App. No link to remove is success. The memory is judged first. A caller who cannot read it gets MEMORY_NOT_FOUND
-    (the same answer as an unknown memory) whatever the App, so the App side tells them nothing. A caller who can read it gets FORBIDDEN when they have no authority over the link, and the
-    same FORBIDDEN for an unknown or deleted App. The links of a soft-deleted memory cannot be detached; they sit inert
-    until it is restored. Person only, as 'attachMemoryToApp'.
+    that App. No link to remove is success. The memory is judged first. A caller with authority over a link in a live App
+    needs no read. A caller with no authority gets FORBIDDEN if they can read the memory, and MEMORY_NOT_FOUND (the same
+    answer as an unknown memory) if they cannot. An unknown or deleted App is answered by read alone, for every caller:
+    FORBIDDEN or that MEMORY_NOT_FOUND, so the App side tells a caller who cannot read the memory nothing. The links of a
+    soft-deleted memory cannot be detached; they sit inert until it is restored. Person only, as 'attachMemoryToApp'.
     """
     detachMemoryFromApp(memoryRef: ID!, appRef: ID!): Boolean!
 
@@ -15138,9 +15226,9 @@ export const typeDefs = `#graphql
     the flag, an \`EncryptedVectorIndexNotAcknowledgedError\` is thrown carrying
     the full four-point disclosure on \`error.disclosure\` (single source of
     truth in \`FR_026_DISCLOSURE\` — see \`src/lib/entityRef/errors.ts\`). The
-    disclosure states that the vectors are stored unencrypted and, when the
-    index includes content passages, that the verbatim chunk text is stored
-    unencrypted too, and that revoking removes both. On a
+    disclosure states that the vectors are stored unencrypted, that the passage
+    text is not stored for an encrypted memory (#5094), and that revoking
+    removes the stored vectors. On a
     non-encrypted memory the flag is a no-op.
     """
     updateMemory(ref: ID!, name: String, urn: String, orgRef: ID, shortDescription: String, description: String, data: JSON, tags: [String!], license: String, category0: String, category1: String, category2: String, iconUrl: String, heroUrl: String, homeUrl: String, source: String, readBranch: String, writeBranch: String, visibility: MemoryVisibility, listedOnMarketplace: Boolean, vectorIndexEnabled: Boolean, embeddingSource: EmbeddingSource, acknowledgeVectorInversionRisk: Boolean, chunkTokens: Int, chunkOverlap: Int, forceFixedSize: Boolean, maxRevCount: Int, schema: JSON): Memory!
@@ -15512,7 +15600,9 @@ export const typeDefs = `#graphql
     or URN (cor:api:140); the App must belong to the org. Both tokens are
     validated live by the tool and stored encrypted THERE — core keeps
     identity only, and no field ever returns a token. Requires org
-    ADMIN/OWNER.
+    ADMIN/OWNER, judged before the tool call and AGAIN at the write (#5610):
+    an authority that ended during the call gets the same refusal, and the
+    registration is torn down.
     """
     createSlackConnection(orgRef: ID!, appRef: ID!, botToken: String!, appToken: String!): SlackConnection!
     "Soft-delete a Slack connection (org ADMIN/OWNER); tears down the tool side best-effort."
@@ -15525,7 +15615,9 @@ export const typeDefs = `#graphql
     only, and no field ever returns the token. Requires ADMIN/OWNER of the
     App's organization; every caller who may not, and an App that does not
     exist or has no organization, get the same refusal. One active connection
-    per App.
+    per App. The role is judged before the tool call and AGAIN at the write
+    (#5610): an authority that ended during the call gets the same refusal,
+    and the registration is torn down.
     """
     createTelegramConnection(appRef: ID!, botToken: String!): TelegramConnection!
     "Soft-delete a Telegram connection (org ADMIN/OWNER); tears down the tool side best-effort."
@@ -15619,8 +15711,9 @@ export const typeDefs = `#graphql
     On a PROTECTED App secret a change is only staged: it answers the error
     SECRET_PROTECTED_NEEDS_PASSKEY with extensions requestId and ceremonyUrl instead
     of a Secret, and nothing changes until the requester completes the passkey
-    ceremony (hrn:node:hadronmemory.com:specs:cor:sec:070:02). The expiry and the two
-    caps are as for createSecret. One exception: protected: true on a secret
+    ceremony (hrn:node:hadronmemory.com:specs:cor:sec:070:02). The expiry and the four
+    open-staged-request caps are as for createSecret; its 500-secret limit judges only
+    a create. One exception: protected: true on a secret
     that is already protected, with no value and with metadata omitted or
     identical to the stored metadata, asks for no change and answers the
     Secret unchanged, staging nothing, to a person who passes the staging
@@ -15846,9 +15939,12 @@ export const typeDefs = `#graphql
     # ── Chat API ──────────────────────────────────────────────────────
     """
     Start an AGENT CHAT (creates chat nodes, loads conversation, returns
-    compiled prompt). When called by a signed-in user, a private agent chat is
-    created in that user's personal memory for the agent in the identified App
-    (provisioned lazily if needed).
+    compiled prompt). #5027 (hrn:node:hadronmemory.com:specs:cor:acl:030:01):
+    where the chat is saved is decided by memoryRef when given; else by an
+    explicit scope; else by the Agent's defaultChatHome; else it is private. When a
+    signed-in user's private start is decided by scope: private, or by neither
+    argument on an Agent with no default, the chat is kept in that user's memory
+    for the agent in the identified App (provisioned lazily if needed).
 
     #5394 (hrn:node:hadronmemory.com:specs:cor:cht:010:02): the App that supplies
     the chatbot and keeps the chat is the one the call identifies: an App
@@ -15876,7 +15972,7 @@ export const typeDefs = `#graphql
     evaluated refuses with ENTRY_CONDITION_FAILED (extensions reason, messageId
     and detail), and nothing is created. A named start never checks a condition.
     """
-    # 017: scope defaults to private (FR-003). #5394: a shared request
+    # #5394: a shared request
     # runs under the identified App, an App credential's included, which
     # installs this Agent with a live licence (FR-006), and is started by a
     # person: a signed-in user who is an AppMember of that App, or the user a
@@ -16737,11 +16833,18 @@ export const typeDefs = `#graphql
     one, even when the text is unchanged), with its provenance and a derived 'compiled-from' edge to the source.
     Sets 'Agent.bootPromptRef' unless 'setPointer: false'. Never approves or signs ('approvalIssued' is always false).
 
-    Whoever manages the Agent, as themselves: a request bound to a worker session, a non-manager, an App key, an
-    impersonation, a run, and a target that does not exist are alike refused BOOT_PROMPT_COMPILE_NOT_PERMITTED. Only then: BOOT_PROMPT_TARGET_RETIRED, BOOT_PROMPT_NO_SOURCE, BOOT_PROMPT_SOURCE_INVALID, the
+    Whoever manages the Agent, as themselves: a non-manager, an App key, an impersonation, a run, and a target that
+    does not exist are alike refused BOOT_PROMPT_COMPILE_NOT_PERMITTED. Only then: BOOT_PROMPT_TARGET_RETIRED, BOOT_PROMPT_NO_SOURCE, BOOT_PROMPT_SOURCE_INVALID, the
     include refusals (BOOT_PROMPT_INCLUDE_*, _GRANT_REQUIRED, _COMPILE_LIMIT_EXCEEDED, with the tag's 'position'),
     and CONFLICT when the compile could not settle inside its 30-second budget (retry).
     A refusal changes nothing. No MCP twin.
+
+    A request bound to a worker session (#5453) compiles where the session may write the memory that holds the compiled
+    node, with no grant: a new unapproved revision of a compiled node that already exists. It never creates the compiled
+    node, never sets or moves a pointer (setPointer is ignored, and compileAppAgentBootPrompt needs
+    'AppAgent.bootPromptRef' to name the node already) and never provisions an organisation grant
+    (BOOT_PROMPT_GRANT_REQUIRED). A session that may not write that memory, and one whose compile would create the node
+    or change a pointer, get the same BOOT_PROMPT_COMPILE_NOT_PERMITTED, decided before anything is assembled.
     """
     compileAgentBootPrompt(agentRef: String!, setPointer: Boolean = true): CompiledBootPrompt!
     """
@@ -17479,6 +17582,8 @@ export const typeDefs = `#graphql
     relative URN, a malformed ref, another entity's URN) is refused as
     URN_NOT_QUALIFIED; cancelAppRun answers the same kind of ref with
     BAD_USER_INPUT, its own door's existing shape code.
+    A user-owned App has no anonymous sessions: a call there with no
+    externalUserId is refused BAD_USER_INPUT and writes nothing.
     """
     startAgentSession(
       agentRef: ID!

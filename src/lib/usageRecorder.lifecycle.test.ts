@@ -78,7 +78,7 @@ describe('operation usage lifecycle', () => {
     expect(overlapped).toBe(false);
     expect(deleted).toContain('node');
     // #1069: usage events clear last; #5021: then usage_events is truncated with the price rows it references.
-    expect(deleted.slice(-2)).toEqual(['usageEvent', 'TRUNCATE usage_events, ai_model_prices']);
+    expect(deleted.slice(-2)).toEqual(['usageEvent', 'TRUNCATE usage_cost_corrections, usage_events, ai_model_prices']);
   });
 
   it('drains writes added during a drain while keeping unrelated clients independent', async () => {

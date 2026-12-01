@@ -13,7 +13,7 @@ import { generateId } from '../../../lib/id.js';
 import { EntityNotFoundError } from '../../../lib/entityRef/errors.js';
 import { runAsActor } from '../../../lib/requestActor.js';
 import { lockAuthorityAnchors } from '../../../lib/auth/authorityAnchors.js';
-import { COMPILED_BOOT_PROMPT_NODE_TYPE, withCompileWrite } from '../../../lib/bootPrompt.js';
+import { BOOT_PROMPT_COMPILED_ROLE, BOOT_PROMPT_NODE_TYPE, withCompileWrite } from '../../../lib/bootPrompt.js';
 import { resolvers } from './resolvers.js';
 import type { Context } from './resolvers.helpers.js';
 
@@ -44,7 +44,7 @@ const ctxOf = (userId: string, extra: Record<string, unknown> = {}) =>
   ({ db, userId, roles: [], clientId: `user:${userId}`, ...extra }) as unknown as Context;
 const user = (name: string) => db.user.create({ data: { id: generateId(), name } });
 const compiledIn = (memoryId: string, loc = 'boot:compiled') => withCompileWrite(() => db.node.create({
-  data: { id: generateId(), memoryId, loc, name: 'Compiled', content: 'c', role: 'boot-prompt', nodeType: COMPILED_BOOT_PROMPT_NODE_TYPE },
+  data: { id: generateId(), memoryId, loc, name: 'Compiled', content: 'c', role: BOOT_PROMPT_COMPILED_ROLE, nodeType: BOOT_PROMPT_NODE_TYPE },
 }));
 
 async function fixture() {
@@ -367,5 +367,15 @@ describe('#2219 BLIND P2 (Gene): concurrent saves of one Agent pointer', () => {
       pointerHook.beforeSet = null;
     }
     expect(await storedId(f, 'AGENT')).toBe(f.agentNode.id);
+  });
+
+  // #5651 (cor:api:140:01 answer A): a malformed nodeRef is refused with fixed text; the value is in neither the message nor the extensions.
+  it.each(FIELDS)('%s: a malformed nodeRef is BAD_USER_INPUT and never echoed (#5651)', async (field) => {
+    const f = await fixture();
+    const SECRET = 'not-a-urn_SECRET_5651';
+    const e = await errorOf(setters[field](f, SECRET, ctxOf(f.admin.id)));
+    expect(e?.code).toBe('BAD_USER_INPUT');
+    expect(JSON.stringify(e)).not.toContain('SECRET_5651');
+    expect(String((e as any)?.message)).toBe('nodeRef is not a node id or a fully-qualified node URN.');
   });
 });

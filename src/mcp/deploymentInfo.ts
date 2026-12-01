@@ -420,7 +420,66 @@ import { serverInfoFieldPresence } from '../lib/signing/surface.js';
 // 0.65.0 — DOCS (no behaviour change) (#5443): the SDL description of `OwnerLimitUsage.used` no longer cites an issue number; it states the
 // same rule (a person's nodes in their personal or private memory made under an Agent count for that person). (0.63.0 and 0.64.0 are claimed by
 // open PRs.)
-export const HADRON_SERVER_VERSION = '0.65.0';
+// 0.66.0 — BREAKING (stored values and behaviour, no SDL change) (#5453 PR A, Holger 2026-11-27 and the renames of 2026-11-28, decision record sections 16 and 17; the Proposed lines of cor:dmo:020:04,
+// cor:agt:040:05, :06, :12, :18): every node that defines an Agent is node type `system`, and its ROLE names the kind. A compiled boot
+// prompt is `system` / `prompt.boot.compiled` (the node type `compiled-boot-prompt` is retired: no row holds it and the database refuses
+// it), a source `prompt.boot.source`, an included rule `prompt.boot.rule` (was `boot-prompt-rule`), and a chatbot's conversation, stage
+// and prompt-template nodes carry `chatbot.conversation`, `chatbot.stage`, `chatbot.prompt`. One migration retypes the existing rows. A
+// client that found a compiled prompt by `nodeType: "compiled-boot-prompt"`, or a rule by the role `boot-prompt-rule`, now finds nothing:
+// filter by role (`prompt.boot.compiled`, or the family `prompt.boot`). The retyped nodes are `system`, so an unqualified listing hides
+// them: search shows `info` only unless a type is named (Holger, 2026-11-28, cor:api:090:02; #5452 re-scoped), so name `system`. A rule is in the boot-prompt family: only whoever manages its Agent or
+// App approves it, link lint applies to it, and a direct read shows its platform variables as written. Who may WRITE is unchanged: a
+// worker session still writes a rule and is still refused a source (worker sessions writing sources and compiling is PR B). The MCP
+// `nodeType` descriptions no longer list `task` or `compiled-boot-prompt`. The same migration renames a
+// memory's (and a template's) role rulebook keys `boot-prompt`, `boot-prompt.<x>` and `boot-prompt-rule[.<x>]` to `prompt.boot`, `prompt.boot.<x>`
+// and `prompt.boot.rule[.<x>]`, so a writer restriction keeps governing the renamed nodes. A family sub-kind is renamed
+// with its rulebook key (`boot-prompt.<x>` -> `prompt.boot.<x>`, `boot-prompt-rule.<x>` and `boot-prompt.rule.<x>` -> `prompt.boot.rule.<x>`),
+// and a sub-kind of a rule is a rule (inherited, never compiled as a source). A role written later in a legacy rule spelling
+// (`boot-prompt-rule[.<x>]`) is in the family as a rule. The node type `prompt` is retired into `system` in every memory and left the
+// documented vocabulary; `nodeType` stays a free string, so a write that names `prompt` is still accepted as it is. (Renumbered from 0.63.0 when
+// main took 0.65.0 for #5443, so the version only rises: a 0.65.0 server without this change must not read as having it.)
+// 0.67.0 — WIDENING (behaviour; the SDL changes in descriptions only) (#5453 PR B, Ask 5; Holger 2026-11-27, decision record
+// hrn:node:hadronmemory.com:hadron-dev-team-shared:decisions:2026-11-27-holger-rulings-to-bo-system-nodes-and-roles, section 4b; this
+// reverses cor:agt:040:11 and cor:agt:040:12 in part): a request bound to a WORKER SESSION now writes a boot prompt source
+// (`prompt.boot.source`, the bare `boot-prompt`) and a rule (`prompt.boot.rule`) wherever its holder may write the memory, on every door
+// (create, update, delete, move, merge, restore, import, clone, replace, Git sync), with no grant. `BOOT_PROMPT_WORKER_SESSION_REFUSED`
+// is no longer returned by a WRITE; a session whose holder may not write the memory gets that memory's own refusal, as any caller does.
+// The edit grant (`bootprompt.source.edit`) is neither required nor spent; the action stays registered. A worker session also COMPILES
+// with no batch grant (`compileAgentBootPrompt`, `compileAppAgentBootPrompt`, `compileWorkerBootPrompt`): a new unapproved revision of a
+// compiled node that already exists, in a memory the session may write. As before it never creates the compiled node, sets or moves a
+// pointer (`pointerSet` is false) or provisions an organisation grant (`BOOT_PROMPT_GRANT_REQUIRED`, whose text changed), and every other
+// refusal is the one `BOOT_PROMPT_COMPILE_NOT_PERMITTED`. Unchanged: only a compile writes a compiled node (`BOOT_PROMPT_COMPILED_WRITE`);
+// a worker session approves a source, a rule or a compiled node only under a batch grant (`bootprompt.compile.approve`, where
+// `BOOT_PROMPT_WORKER_SESSION_REFUSED` is still the answer); what is served is the newest revision
+// whose approval is the compiled node's CURRENT approval, so recompiling an earlier approved text does not bring it back. A client that treated the
+// write refusal as "ask a person to edit" can now let the session edit and compile, and ask the person to approve.
+// (0.66.0 is #5453 PR A, which this is stacked on.)
+// 0.70.0 — BEHAVIOUR (no SDL shape change) (#5186, A4 of #5182; cor:dmo:060:20): `createMemoryInApp` no longer refuses a personal or
+// private memory in a USER-OWNED App. The person is owner and tenant (organizationId null, ownerUserId = userId), the URN roots on their
+// handle, and the App's user-owner needs no app_members row for their own memory (serialized by an advisory lock on App and user).
+// `App.viewerAppUserMemoryClasses` answers the same for that owner. No access rule changes: neither the App owner nor a member reads the
+// other's memory. The viewer field's admission cost is re-measured: 22 per App (was 24). (0.65.0 is #5443, 0.66.0 is #5453 A; 0.67.0 is #5453 PR B; 0.68.0 and 0.69.0 are claimed by open PRs.)
+// 0.71.0 — ADDITIVE (#5611, cor:sec:070:02 Proposed "Listing one's own open requests"; companion of hadron-cli#3332): the query `secretChangeRequests` lists the caller's
+// own OPEN secret change requests (newest first, at most 100), under the requester-only gate of `secretChangeRequest`; every other caller gets an empty
+// list. Absent where signing is off. No MCP twin (cor:api:240:02). No migration. (0.67.0 is #5453 PR B; 0.70.0 is #5186; the first number this PR claimed, 0.68.0, went to another open PR's range.)
+// 0.72.0 — BEHAVIOUR (no SDL shape change) (#5505 expand step, cor:dmo:170:06): `setAiModelPrice` refuses an `effectiveAt` earlier than
+// 65 seconds from now (was 60) and defaults an omitted one to now plus 65 seconds: the 60-second lead plus a 5-second margin, so the row
+// clears the database's own 60-second floor (#5505's later contract step) whatever the clock difference with the database. A row dated
+// 60 to 65 seconds ahead that was accepted before is now BAD_USER_INPUT. The refusal for a row the database judges too soon now reads
+// "too soon by the database's clock" (was "already in the past"); same code. (Renumbered from 0.67.0 when main took it for #5453 PR B, then from 0.71.0 when main took it for #5611; 0.68.0 and 0.69.0 are claimed by open PRs; 0.70.0 is #5186.)
+// 0.76.0 — BREAKING (SDL removal + migration) (#5446, the contract step of #5404 (0.58.0); cor:acl:140:02, cor:agt:010:01): the retired
+// unsigned-grant doors are REMOVED, now that hadron-cli v0.63.0 (carrying hadron-cli#3319) no longer calls them. GraphQL: the queries
+// `appMemoryWriteGrants` and `automationReadGrants`, the mutations `setAppMemoryWriteGrant`, `revokeAppMemoryWriteGrant`,
+// `setAutomationReadGrant` and `revokeAutomationReadGrant`, the types `AppMemoryWriteGrant` and `AutomationReadGrant`, and the field
+// `AutomationApproval.readGrants` (always empty since 0.58.0) are gone: a query naming one fails validation like any unknown field. MCP:
+// `hadron_set_automation_read_grant`, `hadron_revoke_automation_read_grant` and `hadron_list_automation_read_grants` are no longer listed
+// and answer as an unknown tool. The `DOOR_RETIRED` code is gone with them. The migration drops the four tables (empty since 0.58.0) and
+// their trigger functions, waiting at most 5 s for a lock and refusing with HDPRF (boot retries) when it is not granted. The signed
+// `memory.read` and `memory.write` grants (`createGrant`) are unchanged. (Renumbered from 0.66.0, which main took with #5461 (#5453 PR A), then from 0.69.0, which main passed at 0.71.0 (#5611); 0.72.0 is #5505; 0.73.0-0.75.0 are claimed by open PRs.)
+// 0.77.0 — ADDITIVE (#5650, cor:sec:040:05 Decided; cor:api:170:03): `ObjectList` gains `degraded` and `encryptedLeftOut`, and `hadron_find_objects` adds the same two keys
+// to its output, ONLY when a `where` on `data` was asked of an encrypted memory (it answers empty with `degraded: encrypted_data_left_out` naming the memory instead of a
+// silent empty); `match`, `sort` and every other answer are unchanged. No migration.
+export const HADRON_SERVER_VERSION = '0.77.0';
 
 /**
  * #1006 — the MCP surface's CAPABILITY tokens: what this build can actually do,

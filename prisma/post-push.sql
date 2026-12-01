@@ -145,6 +145,9 @@ ALTER TABLE memories
   ADD CONSTRAINT chk_memory_vector_encrypted_ack
   CHECK (NOT (is_encrypted AND vector_index_enabled) OR vector_index_encrypted_ack_at IS NOT NULL);
 
+-- #5094: an encrypted memory's node_embeddings rows store no chunk_text (the insert backstop and the flip scrub).
+\ir encrypted-chunk-text-invariants.sql
+
 -- FR-003: chunk dials sanity.
 ALTER TABLE memories
   DROP CONSTRAINT IF EXISTS chk_memory_chunk_tokens_positive;
@@ -768,6 +771,10 @@ CREATE INDEX IF NOT EXISTS "nodes_msg_channel_seq_loc_c_idx"
 -- #1606 / #1607 — comment-node invariants. One source, shared verbatim with
 -- migration 20261005200000_comment_nodes (pinned by src/lib/comments/invariantsSql.test.ts).
 \ir comment-invariants.sql
+-- #5453 — the definition-node data step, then the CHECK it makes room for. One source each, both copied verbatim
+-- into migration 20261129130000_definition_node_roles (pinned by src/lib/definitionNodeRolesMigration5453.test.ts).
+-- A database that was pushed before #5453 still holds rows of the retired compiled type; the CHECK would refuse them.
+\ir definition-node-roles-backfill.sql
 \ir boot-prompt-invariants.sql
 \ir boot-prompt-pointer-invariants.sql
 \ir derived-install-prompt-pointer-invariants.sql
@@ -780,12 +787,6 @@ CREATE INDEX IF NOT EXISTS "nodes_msg_channel_seq_loc_c_idx"
 -- #2441: append-only automation adoption events.
 \ir automation-adoption-invariants.sql
 
--- #2484: an App's prefix-scoped write grant for userless runs, and its append-only events.
-\ir app-memory-write-grant-invariants.sql
-
--- #2883: an automation's read grant, keyed to its trigger row, and its append-only events.
-\ir app-automation-read-grant-invariants.sql
-
 -- #2659: the append-only record of a deleted user API key.
 \ir user-api-key-deletion-invariants.sql
 
@@ -796,6 +797,10 @@ CREATE INDEX IF NOT EXISTS "nodes_msg_channel_seq_loc_c_idx"
 -- #5021: price rows are kept (no DELETE, no content UPDATE; audit ids follow a recorded merge). One source, shared
 -- verbatim with migration 20261126080400_ai_model_prices_kept (pinned by src/test/migrations/priceRowKept5021.test.ts).
 \ir ai-model-price-invariants.sql
+
+-- #5024: cost corrections are only ever added (no DELETE, no UPDATE; created_by follows a recorded merge). One source, shared
+-- verbatim with migration 20261129140000_usage_cost_corrections (pinned by src/test/migrations/usageCostCorrection5024.test.ts).
+\ir usage-cost-correction-invariants.sql
 
 -- #5212: the one writer of user_merges. One source, shared verbatim with migration 20261126070000_user_merge_record_function
 -- (pinned by src/test/migrations/userMergeRecord5212.test.ts). After the tables it reads: users, user_merges, user_merge_consents.

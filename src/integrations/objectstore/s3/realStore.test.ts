@@ -6,11 +6,16 @@
  * Gated: skipped unless OBJECTSTORE_TEST_ENDPOINT is set (CI leaves it unset, like BUS_TEST_NATS_URL). Run it against the
  * local dev store started by `docker compose up -d s3 s3-init`:
  *
- *   OBJECTSTORE_TEST_ENDPOINT=http://localhost:9000 pnpm vitest run src/integrations/objectstore/s3/realStore5167.test.ts
+ *   OBJECTSTORE_TEST_ENDPOINT=http://localhost:9000 pnpm vitest run src/integrations/objectstore/s3/realStore.test.ts
  *
- * The credentials, bucket and portal origin default to the dev compose values (docker-compose.yaml); override with
- * OBJECTSTORE_TEST_ACCESS_KEY_ID / _SECRET_ACCESS_KEY / _BUCKET / _ORIGIN. Every object it writes lives under one random
- * prefix and is deleted afterwards.
+ * The credentials, bucket, region and portal origin default to the dev compose values (docker-compose.yaml); override with
+ * OBJECTSTORE_TEST_ACCESS_KEY_ID / _SECRET_ACCESS_KEY / _BUCKET / _REGION / _ORIGIN. Every object it writes lives under
+ * one random prefix and is deleted afterwards.
+ *
+ * Test 4 also needs the test database: it runs the orphan reaper, whose row lookups go through Prisma, and vitest pins
+ * DATABASE_URL to the test database (vitest.config.ts), whatever the shell says. So a local run needs Postgres up too,
+ * as for any other suite (`pnpm test` documents the setup). The `object-store-real` CI workflow runs this file against
+ * the pinned SeaweedFS image (#5499).
  *
  * Specs: hrn:node:hadronmemory.com:specs:cor:dmo:060:12 (staging promotion: server-side copy, head, delete) and
  * hrn:node:hadronmemory.com:specs:cor:dmo:060:13 (the orphan reaper's age floor reads LastModified from ListObjectsV2).
@@ -35,7 +40,7 @@ const endpoint = process.env.OBJECTSTORE_TEST_ENDPOINT ?? '';
 const origin = process.env.OBJECTSTORE_TEST_ORIGIN ?? 'http://localhost:5173';
 const STORE_ENV = {
   ASSET_STORAGE_ENDPOINT: endpoint,
-  ASSET_STORAGE_REGION: 'us-east-1',
+  ASSET_STORAGE_REGION: process.env.OBJECTSTORE_TEST_REGION ?? 'us-east-1',
   ASSET_STORAGE_BUCKET: process.env.OBJECTSTORE_TEST_BUCKET ?? 'hadron-assets-dev',
   ASSET_STORAGE_ACCESS_KEY_ID: process.env.OBJECTSTORE_TEST_ACCESS_KEY_ID ?? 'hadron-dev',
   ASSET_STORAGE_SECRET_ACCESS_KEY: process.env.OBJECTSTORE_TEST_SECRET_ACCESS_KEY ?? 'hadron-dev-secret',

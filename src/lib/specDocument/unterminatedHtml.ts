@@ -1177,26 +1177,42 @@ export function escapeUnterminatedHtml(text: string): string {
 }
 
 /**
- * #5320 — where the first character of a fence opener is, when the rest of the line at `from` (just past a declaration's `>`) opens a fenced
- * code block in marked (up to three spaces, then three or more backticks with none in the info string, or three or more tildes) and no
- * line after it closes the fence; -1 otherwise. A closer is marked's: the opener's run, then any backticks and tildes, then blanks (so `~~~` then backticks closes).
+ * #5543 (F3, F6) — the fence marked opens right after a declaration's `>` (the rest of the line at `from`: up to three spaces, then three or more
+ * backticks with none in the info string, or three or more tildes), or null when that rest opens none. `opener` is where the opener's first
+ * character is; `closeEnd` is where the line ends that closes the fence, or -1 when no line after it does. A closer is marked's (its fences rule):
+ * up to three spaces, the opener's own run, then any run of backticks and tildes, then blanks (so `~~~` then backticks closes). The one matcher
+ * both {@link markedUnclosedFenceAfter} and {@link markedClosedFenceEnd} read, so the two cannot drift. The run goes into the closer's pattern
+ * escaped: backticks and tildes are not pattern characters today, and the escape keeps that from being something the pattern relies on.
  */
-function markedUnclosedFenceAfter(text: string, from: number): number {
+function markedFenceAfter(text: string, from: number): { opener: number; closeEnd: number } | null {
   const nl = text.indexOf('\n', from);
   const rest = text.slice(from, nl === -1 ? text.length : nl).replace(/\r$/, '');
   const m = /^( {0,3})(`{3,}(?=[^`]*$)|~{3,})/.exec(rest);
-  if (m === null) return -1;
-  const mark = m[2]!;
-  // marked's closer (its fences rule): up to three spaces, the opener's own run, then any run of backticks and tildes, then blanks.
-  const closer = new RegExp(`^ {0,3}${mark}[~\`]* *$`);
+  if (m === null) return null;
+  const opener = from + m[1]!.length;
+  const closer = new RegExp(`^ {0,3}${escapeRegExpSource(m[2]!)}[~\`]* *$`);
   for (let s = nl === -1 ? text.length : nl + 1; s < text.length;) {
     const e = text.indexOf('\n', s);
-    const line = text.slice(s, e === -1 ? text.length : e).replace(/\r$/, '');
-    if (closer.test(line)) return -1;
+    const end = e === -1 ? text.length : e;
+    if (closer.test(text.slice(s, end).replace(/\r$/, ''))) return { opener, closeEnd: end };
     if (e === -1) break;
     s = e + 1;
   }
-  return from + m[1]!.length;
+  return { opener, closeEnd: -1 };
+}
+
+/** #5543 (F6) — `s` with every regular-expression pattern character escaped, so it matches itself literally inside `new RegExp`. */
+function escapeRegExpSource(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/**
+ * #5320 — where the first character of a fence opener is, when the rest of the line at `from` (just past a declaration's `>`) opens a fenced
+ * code block in marked and no line after it closes the fence; -1 otherwise ({@link markedFenceAfter} reads the opener and the closer).
+ */
+function markedUnclosedFenceAfter(text: string, from: number): number {
+  const fence = markedFenceAfter(text, from);
+  return fence !== null && fence.closeEnd === -1 ? fence.opener : -1;
 }
 
 /**
@@ -1206,19 +1222,7 @@ function markedUnclosedFenceAfter(text: string, from: number): number {
  * fence as closed, so a construct after the closer is markup and must be judged.
  */
 function markedClosedFenceEnd(text: string, from: number): number {
-  const nl = text.indexOf('\n', from);
-  const rest = text.slice(from, nl === -1 ? text.length : nl).replace(/\r$/, '');
-  const m = /^( {0,3})(`{3,}(?=[^`]*$)|~{3,})/.exec(rest);
-  if (m === null) return -1;
-  const closer = new RegExp(`^ {0,3}${m[2]!}[~\`]* *$`);
-  for (let s = nl === -1 ? text.length : nl + 1; s < text.length;) {
-    const e = text.indexOf('\n', s);
-    const end = e === -1 ? text.length : e;
-    if (closer.test(text.slice(s, end).replace(/\r$/, ''))) return end;
-    if (e === -1) break;
-    s = e + 1;
-  }
-  return -1;
+  return markedFenceAfter(text, from)?.closeEnd ?? -1;
 }
 
 /**
@@ -1315,3 +1319,95 @@ function escapeLoop(text: string): string {
 
 /** Test seam: the scans the last call of {@link escapeUnterminatedHtml} ran. */
 export const scansOfLastCallForTests = (): number => scansRun;
+
+/** #5523 — the scans the last call of {@link closeFenceAtEnd} ran, for a pin that bounds the work. */
+let closeScans = 0;
+export const scansOfLastCloseForTests = (): number => closeScans;
+/** The most scans one call of {@link closeFenceAtEnd} runs: two for the probe, two per candidate, at most {@link MAX_CLOSE_CANDIDATES} candidates. */
+const MAX_CLOSE_CANDIDATES = 8;
+/**
+ * #5523 (QA, blind delta) — whether the LAST fence line of `text` (the only one that can be open at its end) sits in a container: it carries a quote
+ * or list marker, or it is indented under a list item (the nearest line above it with no indent starts with a list marker). A column-0 closer after
+ * such a fence would open a fence once the container ends. A fence indented one to three spaces under no list item is a top-level fence.
+ * An earlier container fence says nothing about the end of the text.
+ */
+function lastFenceInContainer(text: string): boolean {
+  const lines = text.split('\n');
+  const fenceLine = /^(?:[ ]{0,3}(?:>[ \t]*)+|[ ]{0,3}(?:[-*+]|\d{1,9}[.)])[ \t]+|[ \t]*)(?:`{3,}|~{3,})/;
+  let i = lines.length - 1;
+  while (i >= 0 && !fenceLine.test(lines[i]!)) i -= 1;
+  if (i < 0) return false;
+  const line = lines[i]!;
+  if (/^[ ]{0,3}(?:>|[-*+][ \t]|\d{1,9}[.)][ \t])/.test(line)) return true;
+  if (!/^[ \t]/.test(line)) return false;
+  for (let j = i - 1; j >= 0; j -= 1) {
+    const above = lines[j]!;
+    if (above.trim() === '') continue;
+    // A list marker indented one to three spaces is still a list item's first line (#5523 blind delta); a line indented further is its content.
+    if (/^[ ]{0,3}(?:[-*+]|\d{1,9}[.)])(?:[ \t]|$)/.test(above)) return true;
+    if (/^[ \t]/.test(above)) continue;
+    // An unindented line with a line above it is a lazy continuation of that paragraph, which may be a list item's: read on (#5523 local delta).
+    // With a blank (or nothing) above it, it is a paragraph of its own at the top level.
+    if (j > 0 && lines[j - 1]!.trim() !== '') continue;
+    return false;
+  }
+  return false;
+}
+
+/**
+ * #5523 (cor:spc:030:02, option (b): the server "escapes or closes such a construct at a body's end"): `text` with the closing lines
+ * a fence needs, when one is still open at its end in a reader, so that the server's anchor after the body is a block of its own.
+ *
+ * The readers disagree about where a fence opens. `<!DOCTYPE html>```` then `x` then a line of backticks: CommonMark and markdown-it read
+ * line 1 as a declaration's block, so line 3 OPENS a fence nothing closes, while marked reads line 1's backticks as an opener and line 3
+ * as its closer. After `<?php` is escaped (#5033) a line of backticks can pair differently again. So the test is a probe, not a state:
+ * a comment opener written after the text and a blank line (the join `render.ts` uses between a body and what follows it) is "live" when a
+ * reader's walk reaches it as markup, and hidden when a fence holds it. The walks are CommonMark's, which stands for markdown-it too (the
+ * two agree on every fence shape pinned in fenceAtEnd5523.test.ts), and marked's. Which of the two hides the probe picks the closing lines:
+ *  - both: a bare run closes a fence in the readers that hold one open (on a run at least as long, of its own character);
+ *  - CommonMark only (marked closed the fence on a line CommonMark reads as code): a run followed by a character is code to a reader
+ *    with a fence open, so it brings marked's parity back, and a bare run after it closes both;
+ *  - marked only: a backtick run whose info string holds a backtick is no opener in CommonMark and closes marked's fence.
+ * At most {@link MAX_CLOSE_CANDIDATES} candidates are tried, each by two scans, so a call runs at most 2 + 2 * 8 scans however long the text is.
+ * Nothing is added when the probe is live already, and a text with no fence run in it comes back as the same string. A fence still open inside a list
+ * item or a quote (the last fence line carries a container marker or is indented under a list item) is left as it is: a column-0 closer there would
+ * open a fence once the container ends (#5523 QA). When no candidate works the text is returned as it was, with one warning line.
+ * The closer lines are not part of any stored body: the document is rendered output and nothing parses it back into part bodies.
+ */
+export function closeFenceAtEnd(text: string): string {
+  closeScans = 0;
+  if (!/`{3}|~{3}/.test(text)) return text;
+  const hidden = (t: string, model: ReaderModel): boolean => {
+    closeScans += 1;
+    return firstUnterminated(`${t}\n\n<!--`, 0, model) !== t.length + 2;
+  };
+  const hiddenCm = hidden(text, 'commonmark');
+  const hiddenMk = hidden(text, 'marked');
+  if (!hiddenCm && !hiddenMk) return text;
+  if (lastFenceInContainer(text)) return text;
+  let k = 3;
+  for (const m of text.matchAll(/`{3,}|~{3,}/g)) if (m[0].length > k) k = m[0].length;
+  const bare = (c: string): string => c.repeat(k);
+  const inert = (c: string): string => (c === '`' ? `${bare(c)}~` : `${bare(c)}x`);
+  const candidates: string[][] = hiddenCm && hiddenMk
+    ? [[bare('`')], [bare('~')], [bare('`'), bare('~')], [bare('~'), bare('`')]]
+    : hiddenCm
+      ? [[inert('`'), bare('`')], [inert('~'), bare('~')]]
+      : [[`${bare('`')}~\``]];
+  const sep = text.endsWith('\n') ? '' : '\n';
+  for (const lines of candidates.slice(0, MAX_CLOSE_CANDIDATES)) {
+    const t = `${text}${sep}${lines.join('\n')}`;
+    if (!hidden(t, 'commonmark') && !hidden(t, 'marked')) return t;
+  }
+  // The anchor stays swallowed in a reader, as it was before this pass; the text is unchanged. Fixed text: no body, no length.
+  console.warn('spec_document_fence_close_failed: no closing lines leave the next anchor live; the body is shown as authored');
+  return text;
+}
+
+/**
+ * #5523 — the part body as the document shows it: {@link escapeUnterminatedHtml}, then {@link closeFenceAtEnd}. The closing lines hold no `<`
+ * and only end a fence, so what the first pass judged stays judged (nothing inside a fence is read, and the lines come after the whole body).
+ */
+export function neutraliseBodyEnd(text: string): string {
+  return closeFenceAtEnd(escapeUnterminatedHtml(text));
+}

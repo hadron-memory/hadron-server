@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../integrations/db/client.js';
 import { cleanDb } from '../../test/helpers.js';
 import { insertSoftPasskey, softPasskey } from '../../test/softPasskey.js';
+import { restorePasskeyClockOffset, setPasskeyClockOffset } from '../../test/passkeyClockOffsetSeam.js';
 import { resolvers, type Context } from '../../api/graphql/schema/resolvers.js';
 import { createSigningRequestInTransaction, completeSigningRequestInTransaction } from '../signing/requests.js';
 import { signaturePayloadBytes, SIGNATURE_PAYLOAD_V3 } from '../signing/payload.js';
@@ -47,15 +48,16 @@ async function signPart(pending = false) {
   const passkeyId = pending ? generateId() : await insertSoftPasskey(db, writerId, key, { rpId: RP });
   // A pending first-key credential needs `window_ends_at` in the future while `registered_at` is 71 hours old. The offset
   // function is replaced INSIDE this transaction (Postgres DDL is transactional), so it is visible only to this
-  // transaction's inserts and is put back to 0 before the commit: no other connection or test ever sees the offset.
+  // transaction's inserts and is put back to 0 before the commit: no other connection or test ever sees the offset. The
+  // seam helpers keep the #5096 search_path pin through the replace and the restore (#5439).
   if (pending) await db.$transaction(async tx => {
-    await tx.$executeRawUnsafe(`CREATE OR REPLACE FUNCTION public.hadron_passkey_clock_offset() RETURNS interval LANGUAGE sql STABLE AS $$ SELECT interval '-71 hours' $$`);
+    await setPasskeyClockOffset(tx, -71 * 3600 * 1000);
     await tx.$executeRaw`INSERT INTO passkey_credentials
       (id, owner_id, credential_id, public_key, algorithm, user_handle, enrollment_rp_id, label, registered_at, counter,
        transports, backup_eligible, backed_up, registration_method, window_ends_at)
       VALUES (${passkeyId}, ${writerId}, ${key.credentialId}, ${key.cosePublicKey}, -7, ${Buffer.alloc(32, 7)}, ${RP}, 'Pending',
         public.hadron_passkey_now(), 0, ARRAY['internal'], false, false, 'github', public.hadron_passkey_now() + interval '72 hours')`;
-    await tx.$executeRawUnsafe(`CREATE OR REPLACE FUNCTION public.hadron_passkey_clock_offset() RETURNS interval LANGUAGE sql STABLE AS $$ SELECT interval '0' $$`);
+    await restorePasskeyClockOffset(tx);
   });
   const req = await db.$transaction(tx => createSigningRequestInTransaction(tx, partId, {
     memoryId, requester: { userId: writerId, appId: null, workerId: null, sessionId: null }, mayWrite: async () => true,
@@ -223,7 +225,7 @@ describe('#2973 PR3 selection on reads and compile', () => {
     await source();
     vi.stubEnv('PASSKEY_SIGNING_ENABLED', 'false');
     const plan = await compile();
-    const compiled = await withCompileWrite(() => db.node.create({ data: { memoryId, loc: 'boot:compiled', name: 'Compiled', content: plan.text, role: 'boot-prompt', nodeType: 'compiled-boot-prompt' } }));
+    const compiled = await withCompileWrite(() => db.node.create({ data: { memoryId, loc: 'boot:compiled', name: 'Compiled', content: plan.text, role: 'prompt.boot.compiled', nodeType: 'system' } }));
     await db.compiledPromptRevision.create({ data: { compiledNodeId: compiled.id, compiledRevNo: 1, targetKind: 'AGENT', targetAgentId: agentId,
       contentHash: sha256Hex(plan.text), occurrenceCount: plan.occurrences.length, provenance: { version: 1, occurrences: plan.occurrences } as never } });
     for (const flag of ['false', 'true', 'false']) {

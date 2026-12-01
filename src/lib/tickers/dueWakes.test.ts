@@ -706,6 +706,42 @@ describe('R2 — amplification limits', () => {
   });
 });
 
+// #2019 (cor:agt:080:14, Proposed, built dark): each worker a team form reaches gets an ordinary mention wake, under the
+// same wake-rate ceiling (cor:agt:080:13), daily budget and manager exemption (cor:agt:080:15) as a personal mention, with
+// no separate limit. The stamp is written here the way createTeamChatMessage writes it at post time; `team.rook.all`
+// names no worker's token, so these workers are reached only through the stamped recipients.
+describe('#2019 team forms are held to the personal-mention wake limits', () => {
+  const appLike = () => ({ id: app.id, organizationId: org.id, ownerUserId: null });
+  const at = (offsetMs: number) => new Date(Date.now() + offsetMs);
+  const team = (...workerIds: string[]) => ({ mentions: ['team.rook.all'], teamTagsVersion: 1, teamBroadcastWorkerIds: workerIds });
+
+  it('the ceiling: a team form 30 seconds after a wake waits for the window, then wakes, a manager\'s too', async () => {
+    await say(channel, 'one', team(liam.id));
+    const w = (await due(ctx(holderA.id))).wakes[0];
+    expect(w.reasons[0].kind).toBe('MENTION');
+    await M.acknowledgeWakes({}, { proofs: [w.proof] }, ctx(holderA.id));
+    await say(channel, 'burst', { ...team(liam.id), managerPost: true });
+    const args = { ctx: ctx(manager.id), app: appLike(), reader: { manager: true, userId: manager.id }, requester: { userId: manager.id } };
+    expect((await computeDueWakes({ ...args, now: at(30_000) })).wakes).toEqual([]);
+    expect((await computeDueWakes({ ...args, now: at(121_000) })).wakes.map((x) => x.workerId)).toEqual([liam.id]);
+  });
+
+  it('the daily budget: a team form spends it and is withheld once it is spent; a manager\'s team form passes', async () => {
+    await db.app.update({ where: { id: app.id }, data: { wakeDailyBudget: 1 } });
+    const nova = await mkWorker('Nova', { heldByUserId: holderA.id, heldAt: new Date() });
+    await say(channel, 'for liam and rook', team(liam.id, rook.id));
+    await say(channel, 'for nova by a manager', { ...team(nova.id), managerPost: true });
+    const page = await due(ctx(manager.id));
+    expect(page.status).toBe('WAKE_BUDGET_EXHAUSTED');
+    expect(page.wakes).toHaveLength(2); // the exempt one + one against the budget
+    expect(page.wakes.map((w: any) => w.worker.id)).toContain(nova.id);
+    expect(page.withheld).toBe(1);
+    await M.acknowledgeWakes({}, { proofs: page.wakes.map((w: any) => w.proof) }, ctx(manager.id));
+    // One team-reached wake counted against the day; the manager's team form did not.
+    expect((await db.appWakeDay.findFirstOrThrow({ where: { appId: app.id } })).wakes).toBe(1);
+  });
+});
+
 describe('post-time stamps (N3)', () => {
   const appLike = () => ({ id: app.id, organizationId: org.id, ownerUserId: null });
   const grant = (workerId: string, revokedAt: Date | null = null) =>

@@ -109,6 +109,9 @@ async function assertUserGrantSnapshotFresh(
  *    strands the bytes permanently.
  * 3. **Credentials + linked accounts:** UserApiKeys are REVOKED (audit rows
  *    kept, `revokedAt` — auth already rejects revoked keys and deleted users);
+ *    live SignIn roots are ENDED (`endedAt` + `endReason: account-deleted`, rows
+ *    kept as the lineage the revoked keys point at, #5574, cor:aut:020:03; a root
+ *    ended earlier keeps its original reason);
  *    Sessions, AuthCodes, AuthHandoffCodes, ExchangeConnections (provider
  *    tokens; their ConnectionGrants cascade), grantor-side ConnectionGrants,
  *    PrincipalGrants, MemoryShares (granted and received), MemoryMembers,
@@ -411,6 +414,15 @@ async function runDeletionTxn(
       await tx.userApiKey.updateMany({
         where: { userId: targetUserId, revokedAt: null },
         data: { revokedAt: now },
+      });
+      // #5574 (cor:aut:020:03, immediate credential cutoff): END the target's live sign-in roots in this
+      // transaction, so a self-contained token naming one stops authenticating with the deletion rather than at
+      // its natural expiry. Ended, not deleted: revoked keys (kept for audit) still point at the root. The
+      // `endedAt: null` filter leaves an earlier end (e.g. `passkey-cancelled`) as it was; the sign_ins guard
+      // makes an ended row immutable.
+      await tx.signIn.updateMany({
+        where: { userId: targetUserId, endedAt: null },
+        data: { endedAt: now, endReason: 'account-deleted' },
       });
       // #1050 — RELEASE the names this person held. The FK is ON DELETE SET
       // NULL, but this operation SOFT-deletes the User row, so that action

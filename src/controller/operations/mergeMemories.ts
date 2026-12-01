@@ -2,7 +2,7 @@ import { ENGINE_KEYS } from '../../lib/chatRootEngineState.js';
 import { softDeleteMemoryAssets } from '../../lib/asset/memoryDelete.js';
 import { resetEmbeddingObligations, stampEmbeddingObligation } from '../../services/embedding/obligation.js';
 import { memoryIsVectorIndexed } from '../../lib/embedding/indexing.js';
-import { COMPILED_BOOT_PROMPT_NODE_TYPE, assertNoBootPromptMergeCollisions, assertNoBootPromptRows, assertNoBootPromptRowsForWorkerSession } from '../../lib/bootPrompt.js';
+import { NOT_COMPILED_BOOT_PROMPT_WHERE, assertNoBootPromptMergeCollisions, assertNoBootPromptRows } from '../../lib/bootPrompt.js';
 import { resyncDerivedIncludesForNodes } from '../../lib/includes/writeIncludes.js';
 import { assertRoleWritersForNodes, type RoleWriterPrincipal } from '../../lib/nodeRoleWriters.js';
 import type { Prisma, PrismaClient } from '../../generated/prisma/index.js';
@@ -262,7 +262,7 @@ export async function mergeMemoryGraph(
     const committed = progress.relocatedCount + progress.foldedCount + progress.edgesMovedCount + progress.edgesDroppedCount;
     if (committed === 0) throw error;
     const remainingSourceNodes = await db.node
-      .count({ where: { memoryId: args.sourceMemoryId, deletedAt: null, nodeType: { notIn: [COMMENT_NODE_TYPE, COMPILED_BOOT_PROMPT_NODE_TYPE] } } })
+      .count({ where: { memoryId: args.sourceMemoryId, deletedAt: null, nodeType: { not: COMMENT_NODE_TYPE }, AND: [NOT_COMPILED_BOOT_PROMPT_WHERE] } })
       .catch(() => null);
     throw withPartialMerge(error, {
       applied: true,
@@ -395,13 +395,10 @@ async function runMerge(
   // before the first batch commits.
   await assertMemoryBulkMutable(db, sourceMemoryId, 'merge', { comments: 'carry' });
   await assertMemoryBulkMutable(db, targetMemoryId, 'merge into', { comments: 'carry' });
-  // #2043 (cor:agt:040:11) — a worker session's merge that would write ANY
-  // boot-prompt node (source or compiled) is refused whole, before any batch
-  // commits. For any other caller compiled nodes are excluded below, like
-  // comments: a merge is not a compile and the target recompiles.
-  await assertNoBootPromptRowsForWorkerSession(db, sourceMemoryId, 'merge');
-  // Destination writes too (Ruth P2): a source node folding onto a compiled target, or onto a
-  // boot-prompt target under a worker session, is refused before any batch commits.
+  // #2043 — compiled boot prompts are excluded below, like comments: a merge is not a compile and
+  // the target recompiles. Sources and rules are carried, for a worker session too (#5453 Ask 5).
+  // Destination writes too (Ruth P2): a source node folding onto a compiled target is refused
+  // before any batch commits.
   await assertNoBootPromptMergeCollisions(db, sourceMemoryId, targetMemoryId);
   await preflightMergeComments(db, sourceMemoryId, targetMemoryId);
   // #1468 — every source node leaves the source memory (relocated, or folded
@@ -434,7 +431,7 @@ async function runMerge(
     let count = 0;
     for (let cursor: string | undefined; ; ) {
       const page = await db.node.findMany({
-        where: { memoryId: sourceMemoryId, deletedAt: null, nodeType: { notIn: [COMMENT_NODE_TYPE, COMPILED_BOOT_PROMPT_NODE_TYPE] }, ...(cursor ? { id: { gt: cursor } } : {}) },
+        where: { memoryId: sourceMemoryId, deletedAt: null, nodeType: { not: COMMENT_NODE_TYPE }, AND: [NOT_COMPILED_BOOT_PROMPT_WHERE], ...(cursor ? { id: { gt: cursor } } : {}) },
         select: { id: true, loc: true },
         orderBy: { id: 'asc' },
         take: classifyPage,
@@ -498,7 +495,7 @@ async function runMerge(
     const page = await db.node.findMany({
       // #1664 — comments never relocate on their own: each moves in its
       // target's transaction (carryThreadsInTx).
-      where: { memoryId: sourceMemoryId, deletedAt: null, nodeType: { notIn: [COMMENT_NODE_TYPE, COMPILED_BOOT_PROMPT_NODE_TYPE] }, ...(cursor ? { id: { gt: cursor } } : {}) },
+      where: { memoryId: sourceMemoryId, deletedAt: null, nodeType: { not: COMMENT_NODE_TYPE }, AND: [NOT_COMPILED_BOOT_PROMPT_WHERE], ...(cursor ? { id: { gt: cursor } } : {}) },
       select: { id: true, loc: true },
       orderBy: { id: 'asc' },
       take: classifyPage,

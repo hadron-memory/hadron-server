@@ -61,3 +61,14 @@ jobs:
           # about 5 GB of heap headroom and stays under the runner's free memory.
           NODE_OPTIONS: --max-old-space-size=12288
         run: pnpm tsc --noEmit -p .
+
+      # #5624: the non-test scripts/ files, which the root tsconfig (src/** only) never read. Test files stay out
+      # (they need vitest globals; a separate follow-up). Reuses the generated client above; much smaller graph.
+      - name: tsc --noEmit (scripts/)
+        env:
+          # #5685: this graph pulls in src/ too (3395 files), and Node's default heap is only about 2 GB on the
+          # private mirror's runners, where the step died of a V8 OOM (hadron-server-private#63). Measured
+          # 2026-11-30 at main 791f9ee2 (`tsc --extendedDiagnostics`): Memory used 2.80 GB; a 2048 MB heap runs
+          # out. 4 GiB leaves about 1.3 GB of headroom and stays under the runner's free memory.
+          NODE_OPTIONS: --max-old-space-size=4096
+        run: pnpm tsc --noEmit -p tsconfig.scripts.json
