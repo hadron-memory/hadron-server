@@ -1592,6 +1592,16 @@ const syncGraphFromGithubAsSystem = async (
             : 0);
           // #1606 — a pruned (hard-deleted) target takes its comment threads.
           await hardDeleteThreadsOfTargets(tx, pruned.map((n) => n.id));
+          // #5640 scope guard 2: the repo-wins cleanup is NOT a deletion made in Hadron, so its
+          // hard deletes — a live row whose file the author removed from the repository, and a
+          // #5204 tombstone this pass purges (cleanupWhere does not filter on deleted_at) — must
+          // not stamp memories.root_page_removed_at. The capture trigger in
+          // prisma/git-mirror-obligation-invariants.sql ignores deletes made under this marker;
+          // set_config's third argument makes it transaction-local, so it dies with this
+          // transaction. The CLEAR trigger deliberately does not read it: a live node landing at
+          // the slug loc through this same import still clears the flag (the restore leg of the
+          // coordinator's condition 1).
+          await tx.$executeRaw`SELECT set_config('hadron.repo_wins_cleanup', 'on', true)`;
           await tx.node.deleteMany({ where: cleanupWhere });
         }
       }

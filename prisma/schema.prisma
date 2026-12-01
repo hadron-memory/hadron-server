@@ -1054,6 +1054,17 @@ model Memory {
   syncError            String?           @map("sync_error")
   /// Versioned last completed sync outcome; null after a clean sync (or before any sync).
   lastSyncReport       String?           @map("last_sync_report")
+  /// #5640 (hrn:node:hadronmemory.com:specs:cor:int:010:01, Decided answer A) — when this memory's root page (the node at the
+  /// slug loc) was deleted in Hadron: the repository must keep no front page until a live node
+  /// exists at the slug loc again, with NO time limit, so the state must outlast the soft-deleted
+  /// tombstone that #5204's push check reads. Kept by the triggers in
+  /// prisma/git-mirror-obligation-invariants.sql (set on the slug-loc node's soft or hard delete,
+  /// cleared when a live node lands at the slug loc); step 6 of pushMemoryToGit skips the
+  /// manifest while it is set. NULL = no deletion remembered (also the state of a memory whose
+  /// root page was purged before this shipped — a stated limit, no backfill). Not set by the
+  /// sync's own repo-wins cleanup (that case is a repository-side removal, scope guard 2): the
+  /// cleanup marks its transaction and the capture trigger ignores it.
+  rootPageRemovedAt    DateTime?         @map("root_page_removed_at")
   /// Number of live unresolved PendingEdge records whose live source is in
   /// this memory (a derived projection, denormalized for dashboard display).
   pendingEdgeCount     Int               @default(0) @map("pending_edge_count")

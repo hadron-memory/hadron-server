@@ -26,6 +26,8 @@ import { cleanDb } from '../../../test/helpers.js';
 import { resolvers, type Context } from './resolvers.js';
 import { getAccessibleMemoryIds } from './resolvers.helpers.js';
 
+/** #5280: an edge ref that is not id-shaped is read as a URN, so seeded edges carry 32-hex ids, as generateId's do. */
+const edgeId = (j: number) => j.toString(16).padStart(32, '0');
 const Q = resolvers.Query as unknown as Record<string, (p: unknown, a: any, c: Context) => Promise<any>>;
 const M = resolvers.Mutation as unknown as Record<string, (p: unknown, a: any, c: Context) => Promise<any>>;
 
@@ -94,7 +96,7 @@ async function seedScale(orgId: string, memoryId: string, opts: { nodes: number;
     const rows = [];
     for (let j = i; j < Math.min(i + CHUNK, opts.edges); j++) {
       const fanTarget = j < 150 && opts.fanout > 0 ? `fan-node-${j % opts.fanout}` : `n-${(j * 104729 + 12345) % opts.nodes}`;
-      rows.push({ id: `e-${j}`, memoryId, sourceId: `n-${(j * 7919) % opts.nodes}`, targetId: fanTarget, loc: `edge:${j}` });
+      rows.push({ id: edgeId(j), memoryId, sourceId: `n-${(j * 7919) % opts.nodes}`, targetId: fanTarget, loc: `edge:${j}` });
     }
     await db.edge.createMany({ data: rows });
   }
@@ -122,15 +124,15 @@ describe('recoveryEdges bounded work (#2810)', () => {
     await db.$executeRawUnsafe('ANALYZE nodes, edges, memories, organizations');
     t('analyze');
     // The portal's batch shape: 200 named ids, limit = batch size, no offset.
-    // e-0..e-199: the first 150 are seeded onto fan-out endpoints (152 distinct
+    // edgeId(0..199): the first 150 are seeded onto fan-out endpoints (152 distinct
     // endpoint memories incl. the corpus), so the fan-out pin's batch fans out.
     batchIds = (await db.edge.findMany({
-      where: { memoryId, id: { in: Array.from({ length: 200 }, (_, j) => `e-${j}`) } },
+      where: { memoryId, id: { in: Array.from({ length: 200 }, (_, j) => edgeId(j)) } },
       select: { id: true },
     })).map((e) => e.id);
     t('batch select');
     // Warm every cold path (Prisma client, connections, plan caches) before timing.
-    await Q.recoveryEdges({}, { memoryRef: memoryId, edgeIds: [batchIds[0]], limit: 1 }, ctx); t('warm restricted');
+    await Q.recoveryEdges({}, { memoryRef: memoryId, edgeRefs: [batchIds[0]], limit: 1 }, ctx); t('warm restricted');
     await Q.recoveryEdges({}, { memoryRef: memoryId, limit: 20 }, ctx); t('warm full');
   }, 540_000);
 
@@ -143,7 +145,7 @@ describe('recoveryEdges bounded work (#2810)', () => {
   }, 120_000);
 
   it('answers a fan-out restricted batch (150 endpoint memories) within the page budget', async () => {
-    const ms = await medianMs(3, () => Q.recoveryEdges({}, { memoryRef: memoryId, edgeIds: batchIds, limit: 200 }, freshCtx()));
+    const ms = await medianMs(3, () => Q.recoveryEdges({}, { memoryRef: memoryId, edgeRefs: batchIds, limit: 200 }, freshCtx()));
     // Fixed code: ~60-94ms quiet / ~570ms under the same pathological contention (the
     // per-request authz cascade is one shared-gate query now); main measured 2620ms.
     expect(ms).toBeLessThan(800);
@@ -153,7 +155,7 @@ describe('recoveryEdges bounded work (#2810)', () => {
     // Observed through the #3454 seam: the masked statement now runs inside the
     // resolver's one interactive transaction, so a ctx.db spy would see nothing.
     const statements: string[] = [];
-    await Q.recoveryEdges({}, { memoryRef: memoryId, edgeIds: batchIds.slice(0, 3), limit: 3 },
+    await Q.recoveryEdges({}, { memoryRef: memoryId, edgeRefs: batchIds.slice(0, 3), limit: 3 },
       { ...ctx, db: seamDb((sql) => { statements.push(sql); }) });
     // The masked statement is the one carrying the visibility predicate and the window
     // total (WITH page AS — endpoints joined by primary key with the masking predicate as
@@ -187,7 +189,7 @@ describe('recoveryEdges masking stays exact (#2810)', () => {
     const hidden = await edge(hub.id, goneEndpoint.id, 'hub:to:gone');
     const retained = await node('z');
     const visible = await edge(hub.id, retained.id, 'hub:to:z');
-    for (const args of [{ limit: 200 }, { edgeIds: [visible.id, hidden.id], limit: 200 }] as const) {
+    for (const args of [{ limit: 200 }, { edgeRefs: [visible.id, hidden.id], limit: 200 }] as const) {
       const page = await Q.recoveryEdges({}, { memoryRef: memoryId, ...args }, ctx());
       expect(page.total).toBe(1);
       expect(page.items.map((item: any) => item.id)).toEqual([visible.id]);

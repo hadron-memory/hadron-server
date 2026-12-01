@@ -13,7 +13,7 @@ import { AmbiguousLegacyUrnError } from '../../../lib/entityRef/errors.js';
 import { mintMemoryUrnV2 } from '../../../lib/mintMemoryUrnV2.js';
 import { isUrnUniqueViolationOf, nextFreeDerivedSlug, retryDerivedSlugRace } from '../../../lib/derivedSlug.js';
 import { memoryTakenAmong } from '../../../lib/derivedSlugProbes.js';
-import { generateUniqueHandle, ensureUserHandle } from '../../../lib/userHandle.js';
+import { generateUniqueHandle, ensureUserHandle, userHandleRoot } from '../../../lib/userHandle.js';
 import { ensureUserPrincipal } from '../../../lib/principal/mintPrincipal.js';
 import {
   ensureCurrentNodeRevisionInTransaction,
@@ -1084,8 +1084,8 @@ export const memoryMutations = {
 
       // 033 US5 FR-026 — enabling the vector index on an encrypted memory
       // requires explicit acknowledgment of the embedding-inversion
-      // disclosure (stored vectors are plaintext + partially invertible, and
-      // with content passages their verbatim chunk text is stored unencrypted —
+      // disclosure (stored vectors are plaintext + partially invertible; encrypted
+      // memories retain passage offsets but no passage text —
       // see FR_026_DISCLOSURE in src/lib/entityRef/errors.ts for the full
       // four-point text). The friendly typed error fires at the API
       // boundary; the chk_memory_vector_encrypted_ack CHECK is the DB-level
@@ -2361,23 +2361,21 @@ export const memoryMutations = {
       if (!agent.organizationId) {
         throw new Error('linkMemoryToUser is not supported for a user-owned Agent yet');
       }
-      // hadron-internal#99: the promoted row keeps the tenant it already has, so its URN root is the ROW's organization, not the
-      // Agent's. An organization App running another organization's Agent holds an anonymous row of the App's organization;
-      // rooting the promotion in the Agent's would re-create, on this path, the cross-tenant name the door no longer mints.
-      // (A row with no organization of its own falls back to the Agent's, as before.)
+      // hadron-internal#99: the promoted row keeps the tenant it already has, so where its URN is organization-rooted the
+      // root is the ROW's organization, not the Agent's. An organization App running another organization's Agent holds an
+      // anonymous row of the App's organization; rooting the promotion in the Agent's would re-create, on this path, the
+      // cross-tenant name the door no longer mints. (A row with no organization of its own falls back to the Agent's.)
       const org = await ctx.db.organization.findUniqueOrThrow({
         where: { id: memory.organizationId ?? agent.organizationId }, select: { urn: true },
       });
       const opaqueId = generateId();
       const agentSlug = agentSlugFromUrn(agent.urn);
       // #697 Stage 3: the anon→registered promotion re-mints a FLAT single-atom
-      // v2 urn (`<org>:<opaqueId>`); the per-user `app-user` scope lives in the
+      // v2 urn (`<root>:<opaqueId>`); the per-user `app-user` scope lives in the
       // row columns, not the URN path. Fresh opaque id ⇒ no collision.
-      const newUrn = await mintMemoryUrnV2(ctx.db, {
-        root: org.urn,
-        desiredSlug: opaqueId,
-        authorRoot: agentSlug,
-      });
+      // The root differs by branch (#5671), so each branch mints its own.
+      const mintUnder = (client: Parameters<typeof mintMemoryUrnV2>[0], root: string) =>
+        mintMemoryUrnV2(client, { root, desiredSlug: opaqueId, authorRoot: agentSlug });
 
       // If a request key is provided and the memory isn't already encrypted,
       // encrypt every node in a single transaction, then flip isEncrypted.
@@ -2392,7 +2390,16 @@ export const memoryMutations = {
         // Match the bulk node writers' explicit processing budget instead of
         // inheriting Prisma's five-second default. This is not a node limit
         // or an end-to-end latency guarantee (completion runs after commit).
-        await ctx.db.$transaction(async (tx) => {
+        const rootedUnderUser = await ctx.db.$transaction(async (tx) => {
+          // #5671: the user row first (the handle rename locks the user, then its memories). Held to commit, so the
+          // handle the URN is minted under cannot be renamed, nor the user deleted, underneath the claim.
+          const [owner] = await tx.$queryRaw<Array<{ handle: string; principal_id: string | null }>>`
+            SELECT handle, principal_id FROM users WHERE id = ${user.id} AND deleted_at IS NULL FOR SHARE`;
+          if (!owner) {
+            throw new GraphQLError('Anonymous memory changed during promotion; retry.', {
+              extensions: { code: 'MEMORY_WRITE_CONFLICT', memoryId: resolvedMemoryId },
+            });
+          }
           await tx.$queryRaw`SELECT id FROM memories WHERE id = ${resolvedMemoryId} FOR UPDATE`;
           const current = await tx.memory.findUniqueOrThrow({ where: { id: resolvedMemoryId } });
           const [{ now }] = await tx.$queryRaw<Array<{ now: Date }>>`SELECT clock_timestamp() AS now`;
@@ -2471,6 +2478,10 @@ export const memoryMutations = {
               scanFinished: true, progressCommitted: false,
             });
           }
+          // #5671 (hrn:node:hadronmemory.com:specs:cor:urn:010:01): a user's private memory is addressed under the
+          // user's handle. A stored handle that cannot be a root keeps the organization's, so no sign-up is refused.
+          const userRoot = await userHandleRoot(tx, { handle: owner.handle, principalId: owner.principal_id });
+          const newUrn = await mintUnder(tx, userRoot ?? org.urn);
           // #1079 (PR #1080 third review, Codex P2) — linking an anonymous
           // memory to a user REPLACES its urn, which is a rename by any other
           // name and owes an alias. Already inside this transaction, so the
@@ -2514,7 +2525,10 @@ export const memoryMutations = {
           // transaction, so an interrupted completion pass below cannot leave
           // a live or copied hash behind. Who/when/revision stay.
           await endApprovalsOnEncryptedEntry(tx, { memoryId: resolvedMemoryId });
+          return userRoot !== null;
         }, { timeout: 120_000 });
+        // Ids only: the handle that was refused is the user's own data.
+        if (!rootedUnderUser) console.warn(`memory.promotion_org_root memoryId=${resolvedMemoryId} userId=${user.id}`);
         // Promotion's live-node rewrite does not cover tombstones or prior
         // snapshots. Reuse the bounded completion pass under the verifier we
         // just installed. The owning App can recover an interrupted pass by
@@ -2531,6 +2545,8 @@ export const memoryMutations = {
 
       // Claim the plaintext rename under the same scope and lock as encrypted
       // promotion. A competing rename/registration must roll the alias back.
+      // It stays an App memory with no single owner, so the organization root stays.
+      const newUrn = await mintUnder(ctx.db, org.urn);
       return ctx.db.$transaction(async (tx) => {
         await tx.$queryRaw`SELECT id FROM memories WHERE id = ${resolvedMemoryId} FOR UPDATE`;
         const current = await tx.memory.findUniqueOrThrow({ where: { id: resolvedMemoryId } });
