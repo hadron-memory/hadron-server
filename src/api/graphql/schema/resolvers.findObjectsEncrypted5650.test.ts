@@ -130,7 +130,7 @@ describe('#5650 hadron_find_objects (MCP)', () => {
 
   it('#5676: the live notice text is byte-identical: same keys, same order, same text', async () => {
     const text = await createTestableMcpServer(auth()).callToolText('hadron_find_objects', { memoryUrn: enc.urn, type: 'rec', where: dataWhere });
-    expect(text).toBe(JSON.stringify({ objects: [], total: 0, degraded: 'encrypted_data_left_out', encryptedLeftOut: [enc.urn] }, null, 2));
+    expect(text).toBe(JSON.stringify({ objects: [], total: 0, degraded: 'encrypted_data_left_out', encryptedLeftOut: [`hrn:mem:${enc.urn}`] }, null, 2));
   });
 
   it('a tool error is not read as a notice', async () => {
