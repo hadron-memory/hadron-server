@@ -7,7 +7,7 @@ import { OWNER_LIMIT_NO_NUMBER_MESSAGE, OwnerLimitReachedError } from '../../lib
 import { GitCommandError } from './execGit.js';
 import { syncFailureText } from './syncErrorText.js';
 import { stampEmbeddingObligation } from '../../services/embedding/obligation.js';
-import { NOT_COMPILED_BOOT_PROMPT_WHERE, RETIRED_COMPILED_BOOT_PROMPT_NODE_TYPE, assertNoBootPromptRows, isCompiledBootPrompt, isCompiledBootPromptRole } from '../../lib/bootPrompt.js';
+import { BOOT_PROMPT_NODE_TYPE, NOT_COMPILED_BOOT_PROMPT_WHERE, RETIRED_COMPILED_BOOT_PROMPT_NODE_TYPE, assertNoBootPromptRows, isBootPromptPartRole, isCompiledBootPrompt, isCompiledBootPromptRole } from '../../lib/bootPrompt.js';
 import { currentActor } from '../../lib/requestActor.js';
 import { assertIncludesWritable, prospectiveNodeId, includeRefusalCode, storedIncludeTags, syncDerivedIncludesEdges } from '../../lib/includes/writeIncludes.js';
 import { runAsSystem } from '../../lib/requestActor.js';
@@ -316,6 +316,12 @@ export async function updateNodeFromGitSync(
       const { tags: _keptTags, role: _keptRole, ...rest } = update;
       update = rest;
     }
+  }
+  // #5647 (cor:agt:040:05): a boot-prompt source or rule is type `system` whatever the file says. The database makes it
+  // so (trigger boot_prompt_part_type); applied here too, BEFORE the diff, so a file type the row never takes is not
+  // recorded as a change on every sync.
+  if (isBootPromptPartRole('role' in update ? (update.role as string | null) : locked.role)) {
+    update = { ...update, nodeType: BOOT_PROMPT_NODE_TYPE };
   }
   // Compare the logical JSON value, not Prisma's persistence-only null sentinel.
   const changes = diffNodeChanges(before, update.data === Prisma.DbNull ? { ...update, data: null } : update);

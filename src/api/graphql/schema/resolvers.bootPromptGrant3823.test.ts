@@ -244,7 +244,8 @@ describe('the grant is no longer the boundary: each of these was refused before 
     for (const [i, op] of ops.entries()) expect([i, await codeOf(op())]).toEqual([i, 'NO_ERROR']);
     expect(await uses(g)).toBe(0);
     const row = await db.node.findUniqueOrThrow({ where: { id: s.id } });
-    expect([row.loc, row.nodeType, row.deletedAt === null]).toEqual(['elsewhere', 'report', false]);
+    // #5647: the node-type write is admitted, but a boot-prompt source stays type system (cor:agt:040:05).
+    expect([row.loc, row.nodeType, row.deletedAt === null]).toEqual(['elsewhere', 'system', false]);
     expect((await db.node.findUniqueOrThrow({ where: { id: t.id } })).role).toBe('notes');
   });
 

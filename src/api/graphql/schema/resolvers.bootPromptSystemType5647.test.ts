@@ -125,35 +125,37 @@ const graphOf = (): MemoryWithOrg => ({
   organization: { id: orgId, name: 'Test Org', urn: 'test-org', githubInstallationId: 12345 },
 }) as unknown as MemoryWithOrg;
 const sync = async () => expect((await syncGraphFromGithub(graphOf())).error).toBeUndefined();
+// NodeMeta does not declare `type`; a mirrored file carries it (loadNodeFromFs reads it into nodeType).
+const writeFile = (name: string, meta: Record<string, unknown>, body: string) => writeFrontmatterNode(join(repo(), name), meta as never, body);
 
 describe('#5647 Git sync: a file that carries another type leaves a source or rule system', () => {
   it('a new file creates the node as system', async () => {
-    writeFrontmatterNode(join(repo(), 'src.md'), { name: 'Src', type: 'info', role: 'prompt.boot.source' }, 'body');
-    writeFrontmatterNode(join(repo(), 'rule.md'), { name: 'Rule', role: 'prompt.boot.rule' }, 'body');
+    writeFile('src.md', { name: 'Src', type: 'info', role: 'prompt.boot.source' }, 'body');
+    writeFile('rule.md', { name: 'Rule', role: 'prompt.boot.rule' }, 'body');
     await sync();
     expect((await stored('src')).nodeType).toBe('system');
     expect((await stored('rule')).nodeType).toBe('system');
   });
   it('a sync of an existing source whose file names another type leaves it system, and records no type change', async () => {
-    writeFrontmatterNode(join(repo(), 'src.md'), { name: 'Src', type: 'system', role: 'prompt.boot.source' }, 'body');
+    writeFile('src.md', { name: 'Src', type: 'system', role: 'prompt.boot.source' }, 'body');
     await sync();
     const { id } = await stored('src');
-    writeFrontmatterNode(join(repo(), 'src.md'), { id, name: 'Src', type: 'reference', role: 'prompt.boot.source' }, 'body');
+    writeFile('src.md', { id, name: 'Src', type: 'reference', role: 'prompt.boot.source' }, 'body');
     await sync();
     expect((await stored('src')).nodeType).toBe('system');
     // A type the row never took is not a change: the sync writes no revision for it.
     expect(await db.nodeRevision.count({ where: { nodeId: id } })).toBe(0);
   });
   it('a sync that gives an ordinary node a rule role makes it system', async () => {
-    writeFrontmatterNode(join(repo(), 'plain.md'), { name: 'Plain', type: 'reference' }, 'body');
+    writeFile('plain.md', { name: 'Plain', type: 'reference' }, 'body');
     await sync();
     const { id } = await stored('plain');
-    writeFrontmatterNode(join(repo(), 'plain.md'), { id, name: 'Plain', type: 'reference', role: 'prompt.boot.rule' }, 'body');
+    writeFile('plain.md', { id, name: 'Plain', type: 'reference', role: 'prompt.boot.rule' }, 'body');
     await sync();
     expect(await stored('plain')).toMatchObject({ role: 'prompt.boot.rule', nodeType: 'system' });
   });
   it('control: an ordinary file keeps its type', async () => {
-    writeFrontmatterNode(join(repo(), 'ord.md'), { name: 'Ord', type: 'reference', role: 'prompt' }, 'body');
+    writeFile('ord.md', { name: 'Ord', type: 'reference', role: 'prompt' }, 'body');
     await sync();
     expect((await stored('ord')).nodeType).toBe('reference');
   });

@@ -780,6 +780,8 @@ CREATE INDEX IF NOT EXISTS "nodes_msg_channel_seq_loc_c_idx"
 \ir derived-install-prompt-pointer-invariants.sql
 \ir compiled-prompt-revision-invariants.sql
 \ir boot-prompt-approval-invariants.sql
+-- #5647: a boot-prompt source or rule is type system on every write (calls hadron_is_boot_prompt_role, above).
+\ir boot-prompt-part-type-invariants.sql
 
 -- #1655: compiled automation versions.
 \ir automation-invariants.sql

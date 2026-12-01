@@ -106,6 +106,17 @@ export function isBootPromptItselfRole(role: string | null | undefined): boolean
 }
 
 /**
+ * #5647 (cor:agt:040:05): whether `role` is a boot-prompt PART that must be type `system` on every write: a source or a
+ * rule, today's spellings and the legacy ones {@link isBootPromptRole} recognises. The compiled role is not one: its own
+ * CHECK refuses another type and only a compile writes it. The database enforces this on every write (trigger
+ * `boot_prompt_part_type`, prisma/boot-prompt-part-type-invariants.sql, its SQL twin); a writer that diffs before it
+ * writes (the Git sync) applies it first, so a type the row never takes is not recorded as a change.
+ */
+export function isBootPromptPartRole(role: string | null | undefined): boolean {
+  return isBootPromptRole(role) && !isCompiledBootPromptRole(role);
+}
+
+/**
  * Whether `role` is valid at a source address (cor:agt:040:12): a boot-prompt kind, not compiled and not a rule.
  * The legacy bare `boot-prompt` passes, so a mirrored source that still carries it compiles (#5453 Ask 3).
  */

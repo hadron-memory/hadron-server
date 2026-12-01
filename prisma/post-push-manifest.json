@@ -1258,6 +1258,12 @@
       "why": "Function created and owned by the raw-SQL corpus; lives outside the Prisma schema entirely."
     },
     {
+      "name": "hadron_boot_prompt_part_type",
+      "kind": "function",
+      "file": "boot-prompt-part-type-invariants.sql",
+      "why": "Function created and owned by the raw-SQL corpus; lives outside the Prisma schema entirely."
+    },
+    {
       "name": "hadron_boot_prompt_placed",
       "kind": "function",
       "file": "boot-prompt-approval-invariants.sql",
@@ -2881,6 +2887,12 @@
       "name": "nodes.boot_prompt_approval_entry_revisions",
       "kind": "trigger",
       "file": "boot-prompt-approval-invariants.sql",
+      "why": "Trigger wiring an invariant to its table; lives outside the Prisma schema entirely."
+    },
+    {
+      "name": "nodes.boot_prompt_part_type",
+      "kind": "trigger",
+      "file": "boot-prompt-part-type-invariants.sql",
       "why": "Trigger wiring an invariant to its table; lives outside the Prisma schema entirely."
     },
     {
