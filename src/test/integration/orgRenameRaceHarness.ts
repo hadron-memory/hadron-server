@@ -7,6 +7,7 @@
  * lock cycle or an unbounded wait fails the test with 55P03 instead of hanging it (acceptance 4: a bounded-time control,
  * which shows the tested paths complete, not global deadlock freedom).
  */
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { vi } from 'vitest';
 import { db } from '../../integrations/db/client.js';
 
@@ -22,10 +23,19 @@ export interface Pause {
   fired: () => boolean;
   /** The backend PID of the paused transaction, once it has matched. */
   pausedPid: () => number | undefined;
-  /** The backend PIDs of every transaction the harness has opened, in the order they began. */
-  backends: () => readonly number[];
+  /** The backend PIDs of the transactions opened by the mutation `raceUnderPause` started under `party`. */
+  backendsOf: (party: Party) => readonly number[];
   restore: () => void;
 }
+
+/** Which of the two raced mutations opened a transaction. */
+export type Party = 'first' | 'second';
+
+/**
+ * The mutation the current async context belongs to. `raceUnderPause` starts each mutation inside `run`, so every
+ * transaction it opens (and nothing else) carries that party, however the two interleave in time.
+ */
+const partyOf = new AsyncLocalStorage<Party>();
 
 type Raw = (strings: TemplateStringsArray, ...values: unknown[]) => Promise<unknown>;
 
@@ -34,7 +44,7 @@ export function pauseAfter(marker: string): Pause {
   const transaction = db.$transaction.bind(db) as (...a: unknown[]) => Promise<unknown>;
   let fired = false;
   let pid: number | undefined;
-  const backends: number[] = [];
+  const backends: Record<Party, number[]> = { first: [], second: [] };
   let reach!: () => void;
   let release!: () => void;
   const reached = new Promise<void>((r) => { reach = r; });
@@ -46,7 +56,8 @@ export function pauseAfter(marker: string): Pause {
       const [{ backend }] = await (tx.$queryRawUnsafe as (sql: string) => Promise<{ backend: number }[]>)(
         'SELECT pg_backend_pid() AS backend',
       );
-      backends.push(backend);
+      const party = partyOf.getStore();
+      if (party) backends[party].push(backend);
       const wrap = (raw: Raw): Raw => async (strings, ...values) => {
         const out = await raw(strings, ...values);
         if (!fired && strings.join('?').includes(marker)) {
@@ -67,7 +78,7 @@ export function pauseAfter(marker: string): Pause {
       return (input as (t: unknown) => Promise<unknown>)(paused);
     }, options);
   }) as never);
-  return { reached, release, fired: () => fired, pausedPid: () => pid, backends: () => backends, restore: () => spy.mockRestore() };
+  return { reached, release, fired: () => fired, pausedPid: () => pid, backendsOf: (party) => backends[party], restore: () => spy.mockRestore() };
 }
 
 /** How long the harness itself may take to reach each rendezvous before it fails the test. */
@@ -85,8 +96,8 @@ export async function raceUnderPause(
   second: () => Promise<unknown>,
 ): Promise<PromiseSettledResult<unknown>[]> {
   const started: Promise<unknown>[] = [];
-  const start = (run: () => Promise<unknown>): Promise<unknown> => {
-    const p = Promise.resolve().then(run);
+  const start = (party: Party, run: () => Promise<unknown>): Promise<unknown> => {
+    const p = partyOf.run(party, () => Promise.resolve().then(run));
     p.catch(() => undefined); // observed below; never an unhandled rejection
     started.push(p);
     return p;
@@ -101,18 +112,18 @@ export async function raceUnderPause(
     return early;
   };
   try {
-    const a = start(first);
+    const a = start('first', first);
     await withDeadline(Promise.race([pause.reached, settlesEarly(a, 'the first mutation')]), 'the pause marker');
     const pid = pause.pausedPid();
     if (pid === undefined) throw new Error('the pause fired without a backend pid');
-    // The contender is a transaction the second mutation opens: one the harness records from here on.
-    const from = pause.backends().length;
-    const b = start(second);
+    if (!pause.backendsOf('first').includes(pid)) throw new Error('the paused transaction is not one the first mutation opened');
+    // The contender is a transaction the second mutation opened: tagged by its async context, not by when it began.
+    const b = start('second', second);
     const polling = { stop: false };
     try {
       await withDeadline(
         Promise.race([
-          untilContenderBlockedBy(pid, () => pause.backends().slice(from), polling),
+          untilContenderBlockedBy(pid, () => pause.backendsOf('second'), polling),
           settlesEarly(b, 'the second mutation'),
         ]),
         'the second transaction blocking on the paused one',
@@ -142,7 +153,7 @@ async function withDeadline<T>(p: Promise<T>, what: string): Promise<T> {
 }
 
 /**
- * Wait until a transaction of the second mutation (`contenders`: the backends it opened) is blocked by the paused
+ * Wait until a transaction of the second mutation (`contenders`: the backends of the transactions it opened) is blocked by the paused
  * transaction's backend (`pg_blocking_pids(contender)` names it). Another backend, or a wait on any other lock, does not
  * count.
  */
