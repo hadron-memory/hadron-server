@@ -273,18 +273,60 @@ it('#5666 limit caps the rows of each kind on a page, defaults to 25, and is ref
   expect(byDefault.roster).toHaveLength(25); expect(byDefault.tasks).toHaveLength(25);
   const pages = await walk(tool, c, { limit: 7 });
   expect(new Set(pages.flatMap(p => p.tasks.map((t: any) => t.id))).size).toBe(41);
-  for (const limit of [0, -1, 101, 2.5, '5', Number.NaN, true]) {
+  // null is refused, not read as omitted: nothing validates a run tool's input against its schema first (blind review at 3f32ddcd).
+  for (const limit of [0, -1, 101, 2.5, '5', Number.NaN, true, null]) {
     await denied(tool.execute(c, { ...WINDOW, limit }), 'TEAM_SNAPSHOT_INVALID_ARGUMENT');
   }
+  await expect(tool.execute(c, { ...WINDOW, limit: 101 })).rejects.toThrow(/limit must be a whole number from 1 to 100/);
 });
 it('#5666 the bound covers the whole result, envelope included, on pages filled to the edge', async () => {
   await enable();
   // Rows of about 400 bytes fill a page to within one row of the bound, so the envelope decides whether it holds.
-  await db.agentTask.createMany({ data: Array.from({ length: 300 }, (_, n) => ({ appId, title: `Edge ${n}`, description: 'e'.repeat(300), ownerUserId: manager, status: 'pending' })) });
+  // Rows of about 1 KiB: 100 of them (the limit) are about twice the bound, so the byte bound, not the limit, ends each full page.
+  await db.agentTask.createMany({ data: Array.from({ length: 300 }, (_, n) => ({ appId, title: `Edge ${n}`, description: 'e'.repeat(1000), ownerUserId: manager, status: 'pending' })) });
   const pages = await walk(snapshotTool(), toolCtx(await mintRun()), { limit: 100 });
-  expect(pages.length).toBeGreaterThan(2);
-  for (const page of pages) expect(Buffer.byteLength(JSON.stringify(page), 'utf8')).toBeLessThanOrEqual(48 * 1024);
-  expect(new Set(pages.flatMap(p => p.tasks.map((t: any) => t.id))).size).toBe(301);
+  pages.slice(0, -1).forEach((page, i) => {
+    const bytes = Buffer.byteLength(JSON.stringify(page), 'utf8');
+    expect(page.tasks.length, 'the byte bound ends the page before the limit').toBeLessThan(100);
+    expect(bytes).toBeLessThanOrEqual(48 * 1024);
+    // Filled to the edge: the row that opens the next page would not have fitted on this one.
+    expect(bytes + Buffer.byteLength(JSON.stringify(pages[i + 1].tasks[0]), 'utf8') + 1).toBeGreaterThan(48 * 1024);
+  });
+  expect(Buffer.byteLength(JSON.stringify(pages.at(-1)), 'utf8')).toBeLessThanOrEqual(48 * 1024);
+  // Exactly once: the walk's ids, in order and with no repeat, are the seeded ids.
+  const seeded = (await db.agentTask.findMany({ where: { appId, NOT: { handle: 'AT0' } }, select: { id: true }, orderBy: { id: 'asc' } })).map(t => t.id);
+  expect(pages.flatMap(p => p.tasks.map((t: any) => t.id))).toEqual(seeded);
+  expect(seeded).toHaveLength(301);
+});
+it('#5666 a long App name cannot push a page past the bound: the envelope carries at most 200 characters of it', async () => {
+  await enable();
+  // No write bounds an App's name (local review at 3f32ddcd: a 60 KiB name made a 62,772-byte page with no large row).
+  await db.app.update({ where: { id: appId }, data: { name: 'N'.repeat(60 * 1024) } });
+  await db.agentTask.createMany({ data: Array.from({ length: 40 }, (_, n) => ({ appId, title: `Small ${n}`, ownerUserId: manager, status: 'pending' })) });
+  const pages = await walk(snapshotTool(), toolCtx(await mintRun()));
+  for (const page of pages) {
+    expect(Buffer.byteLength(JSON.stringify(page), 'utf8')).toBeLessThanOrEqual(48 * 1024);
+    expect(page.app.name).toBe(`${'N'.repeat(200)}…`);
+  }
+  expect(new Set(pages.flatMap(p => p.tasks.map((t: any) => t.id))).size).toBe(41);
+  await db.app.update({ where: { id: appId }, data: { name: '😀'.repeat(201) } });
+  const [first] = await walk(snapshotTool(), toolCtx(await mintRun()));
+  expect(first.app.name).toBe(`${'😀'.repeat(200)}…`);
+});
+it('#5666 a row just under the bound whose page would pass it arrives alone, and the tool says so', async () => {
+  await enable();
+  // The task's own JSON is under 48 KiB, but with the roster row before it, or the page around it, it does not fit.
+  const near = await db.agentTask.create({ data: { appId, title: 'Near', description: 'n'.repeat(48 * 1024 - 900), ownerUserId: manager, status: 'pending' } });
+  const pages = await walk(snapshotTool(), toolCtx(await mintRun()));
+  const holding = pages.filter(p => p.tasks.some((t: any) => t.id === near.id));
+  expect(holding).toHaveLength(1);
+  expect(holding[0].roster).toHaveLength(0);
+  expect(holding[0].tasks).toHaveLength(1);
+  expect(Buffer.byteLength(JSON.stringify(holding[0].tasks[0]), 'utf8')).toBeLessThan(48 * 1024);
+  for (const page of pages) {
+    if (page.roster.length + page.tasks.length > 1) expect(Buffer.byteLength(JSON.stringify(page), 'utf8')).toBeLessThanOrEqual(48 * 1024);
+  }
+  expect(pages.flatMap(p => p.tasks.map((t: any) => t.id)).sort()).toEqual([taskId, near.id].sort());
 });
 it('#5666 a single row larger than the page bound arrives whole on its own page and the cursor moves past it', async () => {
   await enable();
@@ -297,8 +339,8 @@ it('#5666 a single row larger than the page bound arrives whole on its own page 
   expect(holding[0].tasks[0].description).toHaveLength(80 * 1024);
   // The model is told about this exception, in the tool and in the limit input (blind review F1).
   const tool = snapshotTool();
-  expect(tool.description).toMatch(/single row larger than 48 KB[^.;]*arrives whole, alone on its own page/);
-  expect((tool.inputSchema as any).properties.limit.description).toMatch(/except to a single larger row, which arrives alone/);
+  expect(tool.description).toMatch(/single row too large to fit in 48 KiB with the page around it[^.;]*arrives whole, alone on its own page/);
+  expect((tool.inputSchema as any).properties.limit.description).toMatch(/except to a single row too large to fit, which arrives alone/);
   expect(new Set(pages.flatMap(p => p.tasks.map((t: any) => t.id))).size).toBe(5);
 });
 it('#5666 a page the byte bound leaves with no task keeps the task cursor, so no task is read twice', async () => {
