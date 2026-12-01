@@ -49,7 +49,7 @@ async function readBody(req: IncomingMessage): Promise<Record<string, unknown>> 
 
 const usage = { prompt_tokens: 20, completion_tokens: 5, total_tokens: 25 };
 /** An OpenAI chat completion with the given tool calls. */
-const oaCalls = (calls: Array<{ name: string; args: unknown }>, content: string | null = null) => ({
+const oaCalls = (calls: Array<{ name: string; args: unknown }>, content: string | null = null, finish?: string) => ({
   id: 'c-1', object: 'chat.completion', created: 0, model: 'm',
   choices: [{
     index: 0,
@@ -57,7 +57,7 @@ const oaCalls = (calls: Array<{ name: string; args: unknown }>, content: string 
       role: 'assistant', content,
       ...(calls.length ? { tool_calls: calls.map((c, i) => ({ id: `call_${i}`, type: 'function', function: { name: c.name, arguments: typeof c.args === 'string' ? c.args : JSON.stringify(c.args) } })) } : {}),
     },
-    finish_reason: calls.length ? 'tool_calls' : 'stop',
+    finish_reason: finish ?? (calls.length ? 'tool_calls' : 'stop'),
   }],
   usage,
 });
@@ -182,7 +182,7 @@ describe('run compatibility', () => {
 });
 
 describe('the chat leg on the wire', () => {
-  it('forced: the respond tool, a forced function choice, the 64 cap; the run leg first and unchanged', async () => {
+  it('forced: the respond tool, a forced function choice, the chat cap; the run leg first and unchanged', async () => {
     const cfg = await mkConfig();
     const r = await run(cfg.id, ctxFor(admin.id), true);
     expect(r).toMatchObject({ ok: true, reply: 'OK', chat: { status: 'PASS' } });
@@ -229,7 +229,7 @@ describe('the chat leg on the wire', () => {
   it('an override maxTokens never lifts either cap', async () => {
     const cfg = await mkConfig();
     await run(cfg.id, ctxFor(admin.id), true, { params: { maxTokens: 1_000_000 } });
-    expect(captured.map((c) => c.body.max_tokens)).toEqual([16, 64]);
+    expect(captured.map((c) => c.body.max_tokens)).toEqual([16, AI_CONFIG_CHAT_PROBE_MAX_TOKENS]);
     captured.length = 0;
     resetAiConfigTestLimiter();
     await run(cfg.id, ctxFor(admin.id), true, { params: { maxTokens: 8 } });
@@ -247,6 +247,12 @@ describe('the outcome matrix', () => {
     ['a non-string message', () => ({ json: oaCalls([{ name: 'respond', args: { message: 7, onTrack: true } }]) }), 'FAIL_MALFORMED'],
     ['a missing required field', () => ({ json: oaCalls([{ name: 'respond', args: { message: 'x' } }]) }), 'FAIL_MALFORMED'],
     ['arguments that are not JSON', () => ({ json: oaCalls([{ name: 'respond', args: `{"message": ${SENTINEL}` }]) }), 'FAIL_MALFORMED'],
+    // #5668: a respond call cut off at the output cap names its cause; a missing field on a call that finished stays bare.
+    ['a respond call cut off at the cap (arguments cut mid-JSON)', () => ({ json: oaCalls([{ name: 'respond', args: '{"message": "hel' }], null, 'length') }), 'FAIL_TRUNCATED'],
+    ['a cut-off call missing a required field', () => ({ json: oaCalls([{ name: 'respond', args: { message: 'x' } }], null, 'length') }), 'FAIL_TRUNCATED'],
+    ['a complete valid call that ended at the cap still passes', () => ({ json: oaCalls([{ name: 'respond', args: OK_ARGS }], null, 'length') }), 'PASS'],
+    ['a finished call missing onTrack stays FAIL_MALFORMED', () => ({ json: oaCalls([{ name: 'respond', args: { message: 'x' } }], null, 'stop') }), 'FAIL_MALFORMED'],
+    ['text cut off at the cap with no call stays FAIL_TEXT_ONLY', () => ({ json: oaCalls([], SENTINEL, 'length') }), 'FAIL_TEXT_ONLY'],
     ['a provider error', () => ({ status: 500, json: { error: { message: SENTINEL, type: 'server_error' } } }), 'FAIL_PROVIDER_UNAVAILABLE'],
   ];
   for (const [name, answer, want] of cases) {
