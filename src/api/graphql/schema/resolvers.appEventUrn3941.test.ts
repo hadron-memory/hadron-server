@@ -13,6 +13,8 @@ import { cleanDb } from '../../../test/helpers.js';
 import { generateId } from '../../../lib/id.js';
 import { typeDefs } from './typeDefs.js';
 import { resolvers, type Context } from './resolvers.js';
+import { runContext } from '../../../jobs/appRunDeps.js';
+import { testRunAgentId } from '../../../test/runAgent.js';
 import { settledTeamEventQueries, useTeamEventHorizonTimeout } from '../../../test/teamEventHorizon.js';
 
 vi.mock('../../../integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
@@ -113,6 +115,21 @@ describe('#3941 AgentTeamEvent.urn: computed from the App urn and the event id',
     const events = await eventsOf(appX, as(alice));
     expect(events.find((e) => e.id === taskEvent.id)?.urn).toBeNull();
   });
+
+  // #5738 items 1 and 3: each stored App urn below fails a DIFFERENT guard of composeAppEventUrn (the no-colon check, the
+  // composer's empty-root check, its atom grammar), so deleting any one guard turns exactly its row red.
+  it.each([
+    ['no colon at all (the no-colon guard)', 'nocolon'],
+    ['an empty root (the composer\'s root check)', ':x'],
+    ['an atom outside the grammar (the composer\'s atom check)', 'e-org.com:Bad Slug!'],
+  ])('a stored App urn with %s gives urn null on every row, and the list still answers', async (_why, stored) => {
+    const { taskEvent } = await seed();
+    await db.app.update({ where: { id: appX.id }, data: { urn: stored } });
+    const events = await eventsOf(appX, as(alice));
+    expect(events.length).toBeGreaterThanOrEqual(4);
+    expect(events.find((e) => e.id === taskEvent.id)).toBeDefined();
+    for (const e of events) expect(e.urn, e.id).toBeNull();
+  });
 });
 
 describe('#3941 resolveUrn appevent arm', () => {
@@ -169,7 +186,12 @@ describe('#3941 resolveUrn appevent arm', () => {
 
   it('a headless run answers as agentTeamEvents does: refused, so the one null', async () => {
     const { taskEvent } = await seed();
-    const runCtx: Context = { db, appId: appX.id, organizationId: org.id, clientId: 'run:r1', roles: [] };
+    // A REAL running run whose root automation holds a live team snapshot grant: the run arm (`allowRun`) would admit it
+    // if resolveUrn passed `allowRun`, so the null below is the arm's own refusal and not a run that was never bound.
+    const schedule = await db.agentSchedule.create({ data: { id: generateId(), organizationId: org.id, appId: appX.id, name: 'Snapshot automation', cron: '* * * * *', entryNodeUrn: 'hrn:node:appevent3941.example:flows:report' } });
+    await db.appAutomationTeamSnapshotGrant.create({ data: { appId: appX.id, triggerKind: 'SCHEDULE', triggerId: schedule.id, grantedBy: alice.id } });
+    const run = await db.appRun.create({ data: { id: generateId(), organizationId: org.id, appId: appX.id, agentId: await testRunAgentId(db, org.id, appX.id), userId: null, triggerKind: 'SCHEDULE', triggerId: schedule.id, entryNodeUrn: 'hrn:node:appevent3941.example:flows:report', status: 'RUNNING' } });
+    const runCtx = runContext(db, run);
     const list = await gql(EVENTS, { app: appX.id }, runCtx);
     expect(list.errors?.[0]?.extensions?.code).toBe('APP_NOT_FOUND');
     expect(await resolve(`hrn:appevent:${org.urn}:x:${taskEvent.id}`, runCtx)).toEqual({ data: { resolveUrn: null } });
