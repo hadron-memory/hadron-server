@@ -56,6 +56,8 @@ export interface AuthContext {
   apiKeyId?: string;       // UserApiKey.id — set when a user authenticated via an hdr_user_ key (not JWTs)
   /** #1328: the credential is a person's sign-in JWT, the one the portal holds. Never an impersonation JWT. */
   signInCredential?: true;
+  /** Trusted GraphQL portal principal; only the Apollo context builder sets this, never caller input. */
+  portalHumanUserId?: string;
   /**
    * OAuth scopes bound to the presented `hdr_user_` key. Absent for JWTs,
    * App keys, and legacy/portal user keys whose empty scope list deliberately

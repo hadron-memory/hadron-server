@@ -1000,7 +1000,7 @@ export async function getWorkerMemoryAccess(
 export interface MemoryGateOptions {
   /**
    * The caller named this memory, or one of its nodes, explicitly in the
-   * request (#1503). Only then may a strict owner's memory in another App be
+   * request (#1503), including a named parentRel for a subtree query. Only then may a strict owner's memory in another App be
    * evaluated as that App. Opt-in: traversals (stored edges, linked task
    * refs), listings and discovery leave it unset and stay with the selected
    * App, so a forgotten option fails closed.
@@ -1058,11 +1058,15 @@ async function strictOwnerCallAppId(
   return auth.appId;
 }
 
-/** #5669: only an unbound user credential acts as the owner themselves. */
+/** #5669: only a recognized unbound user credential acts as the owner themselves.
+ * Auth middleware sets signInCredential for user JWTs and apiKeyId for user keys; the GraphQL context adds
+ * portalHumanUserId for a sign-in. These markers are server-owned, never supplied by caller input.
+ */
 function directMemoryOwner(auth: AuthContext, userId: string | null): boolean {
   const binding = mcpRequestSessionContext(auth);
-  return !!userId && auth.userId === userId && !auth.appKeyId && !auth.impersonation &&
-    !isRunPrincipal(auth) && !binding.sessionId && binding.sessionBindingRefused !== true;
+  return !!userId && auth.userId === userId && (auth.signInCredential === true || !!auth.apiKeyId || auth.portalHumanUserId === userId) &&
+    !auth.appKeyId && !auth.impersonation && !isRunPrincipal(auth) &&
+    !binding.sessionId && binding.sessionBindingRefused !== true;
 }
 
 /**
@@ -1073,8 +1077,8 @@ function directMemoryOwner(auth: AuthContext, userId: string | null): boolean {
  * reference needs no subscription; discovery remains scoped to the selected App.
  *
  * Private-class memories (added 2026-05-24): same gates as personal in
- * this legacy access-control layer — strict ownership, App-isolation,
- * AgentSubscription. The "not shareable" semantic is enforced one layer
+ * this legacy access-control layer — strict ownership; the recognized direct owner bypasses
+ * App isolation and AgentSubscription for explicit references (#5669). The "not shareable" semantic is enforced one layer
  * up (the MemoryShare create path rejects non-personal classes), so the
  * gates here are identical to personal's.
  *
