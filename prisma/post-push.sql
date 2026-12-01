@@ -787,12 +787,6 @@ CREATE INDEX IF NOT EXISTS "nodes_msg_channel_seq_loc_c_idx"
 -- #2441: append-only automation adoption events.
 \ir automation-adoption-invariants.sql
 
--- #2484: an App's prefix-scoped write grant for userless runs, and its append-only events.
-\ir app-memory-write-grant-invariants.sql
-
--- #2883: an automation's read grant, keyed to its trigger row, and its append-only events.
-\ir app-automation-read-grant-invariants.sql
-
 -- #2659: the append-only record of a deleted user API key.
 \ir user-api-key-deletion-invariants.sql
 

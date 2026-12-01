@@ -238,18 +238,6 @@
       "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
     },
     {
-      "name": "chk_app_automation_read_grant_event_shape",
-      "kind": "check-constraint",
-      "file": "app-automation-read-grant-invariants.sql",
-      "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
-    },
-    {
-      "name": "chk_app_automation_read_grant_shape",
-      "kind": "check-constraint",
-      "file": "app-automation-read-grant-invariants.sql",
-      "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
-    },
-    {
       "name": "chk_app_automation_team_snapshot_grant_event_shape",
       "kind": "check-constraint",
       "file": "app-automation-team-snapshot-grant-invariants.sql",
@@ -271,18 +259,6 @@
       "name": "chk_app_key_scopes_shape",
       "kind": "check-constraint",
       "file": "app-key-scope-invariants.sql",
-      "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
-    },
-    {
-      "name": "chk_app_memory_write_grant_event_shape",
-      "kind": "check-constraint",
-      "file": "app-memory-write-grant-invariants.sql",
-      "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
-    },
-    {
-      "name": "chk_app_memory_write_grant_shape",
-      "kind": "check-constraint",
-      "file": "app-memory-write-grant-invariants.sql",
       "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
     },
     {
@@ -1240,21 +1216,9 @@
       "why": "Function created and owned by the raw-SQL corpus; lives outside the Prisma schema entirely."
     },
     {
-      "name": "hadron_append_only_app_automation_read_grant_event",
-      "kind": "function",
-      "file": "app-automation-read-grant-invariants.sql",
-      "why": "Function created and owned by the raw-SQL corpus; lives outside the Prisma schema entirely."
-    },
-    {
       "name": "hadron_append_only_app_automation_team_snapshot_grant_event",
       "kind": "function",
       "file": "app-automation-team-snapshot-grant-invariants.sql",
-      "why": "Function created and owned by the raw-SQL corpus; lives outside the Prisma schema entirely."
-    },
-    {
-      "name": "hadron_append_only_app_memory_write_grant_event",
-      "kind": "function",
-      "file": "app-memory-write-grant-invariants.sql",
       "why": "Function created and owned by the raw-SQL corpus; lives outside the Prisma schema entirely."
     },
     {
@@ -1468,21 +1432,9 @@
       "why": "Function created and owned by the raw-SQL corpus; lives outside the Prisma schema entirely."
     },
     {
-      "name": "hadron_guard_app_automation_read_grant",
-      "kind": "function",
-      "file": "app-automation-read-grant-invariants.sql",
-      "why": "Function created and owned by the raw-SQL corpus; lives outside the Prisma schema entirely."
-    },
-    {
       "name": "hadron_guard_app_automation_team_snapshot_grant",
       "kind": "function",
       "file": "app-automation-team-snapshot-grant-invariants.sql",
-      "why": "Function created and owned by the raw-SQL corpus; lives outside the Prisma schema entirely."
-    },
-    {
-      "name": "hadron_guard_app_memory_write_grant",
-      "kind": "function",
-      "file": "app-memory-write-grant-invariants.sql",
       "why": "Function created and owned by the raw-SQL corpus; lives outside the Prisma schema entirely."
     },
     {
@@ -2488,18 +2440,6 @@
       "why": "Trigger wiring an invariant to its table; lives outside the Prisma schema entirely."
     },
     {
-      "name": "app_automation_read_grant_events.app_automation_read_grant_event_append_only",
-      "kind": "trigger",
-      "file": "app-automation-read-grant-invariants.sql",
-      "why": "Trigger wiring an invariant to its table; lives outside the Prisma schema entirely."
-    },
-    {
-      "name": "app_automation_read_grants.app_automation_read_grant_guard",
-      "kind": "trigger",
-      "file": "app-automation-read-grant-invariants.sql",
-      "why": "Trigger wiring an invariant to its table; lives outside the Prisma schema entirely."
-    },
-    {
       "name": "app_automation_team_snapshot_grant_events.app_automation_team_snapshot_grant_event_append_only",
       "kind": "trigger",
       "file": "app-automation-team-snapshot-grant-invariants.sql",
@@ -2527,18 +2467,6 @@
       "name": "app_log.worker_reference_fence_1162",
       "kind": "trigger",
       "file": "worker-reference-invariants.sql",
-      "why": "Trigger wiring an invariant to its table; lives outside the Prisma schema entirely."
-    },
-    {
-      "name": "app_memory_write_grant_events.app_memory_write_grant_event_append_only",
-      "kind": "trigger",
-      "file": "app-memory-write-grant-invariants.sql",
-      "why": "Trigger wiring an invariant to its table; lives outside the Prisma schema entirely."
-    },
-    {
-      "name": "app_memory_write_grants.app_memory_write_grant_guard",
-      "kind": "trigger",
-      "file": "app-memory-write-grant-invariants.sql",
       "why": "Trigger wiring an invariant to its table; lives outside the Prisma schema entirely."
     },
     {
@@ -3478,12 +3406,6 @@
       "why": "Unique index declared in the raw-SQL corpus; its exact shape is retained there, including idempotent declarations of Prisma-modeled indexes."
     },
     {
-      "name": "app_automation_read_grants_live_uq",
-      "kind": "unique-index",
-      "file": "app-automation-read-grant-invariants.sql",
-      "why": "Unique index declared in the raw-SQL corpus; its exact shape is retained there, including idempotent declarations of Prisma-modeled indexes."
-    },
-    {
       "name": "app_automation_team_snapshot_grants_live_uq",
       "kind": "unique-index",
       "file": "app-automation-team-snapshot-grant-invariants.sql",
@@ -3499,12 +3421,6 @@
       "name": "app_key_scopes_live_uniq",
       "kind": "unique-index",
       "file": "app-key-scope-invariants.sql",
-      "why": "Unique index declared in the raw-SQL corpus; its exact shape is retained there, including idempotent declarations of Prisma-modeled indexes."
-    },
-    {
-      "name": "app_memory_write_grants_live_uq",
-      "kind": "unique-index",
-      "file": "app-memory-write-grant-invariants.sql",
       "why": "Unique index declared in the raw-SQL corpus; its exact shape is retained there, including idempotent declarations of Prisma-modeled indexes."
     },
     {
