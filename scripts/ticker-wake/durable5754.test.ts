@@ -26,18 +26,20 @@ describe('#5754 durable retention', () => {
   it('retires only archived unprotected attempted rows, preserving active and pending evidence', () => {
     const state: Record<string, any> = {};
     for (let i = 0; i < 1000; i++) {
-      const old = { ...entry(i), receiver: `old-${i}#inc` };
+      const old = { ...entry(i), receiver: i === 2 ? 'term#inc' : `old-${i}#inc` };
       state[JSON.stringify(['worker', old.receiver, old.at, old.requestId])] = { ...old, workerId: 'worker',
         workerName: 'Worker', postState: i === 1 ? 'pending' : 'attempted', enqueueSeq: i + 1 };
     }
     const active = { ...entry(0), receiver: 'old-0#inc' };
-    retainNeedsPerson(dir, state, entry(1001), 'worker', 'term#inc', 200, 'Worker', { worker: active });
+    retainNeedsPerson(dir, state, entry(-1), 'worker', 'term#inc', 200, 'Worker', { worker: active });
     const rows = Object.values(JSON.parse(readFileSync(join(dir, 'needs-person.json'), 'utf8'))) as any[];
     expect(rows.find((row) => row.at === 0)).toMatchObject({ postState: 'attempted' });
     expect(rows.find((row) => row.at === 1)).toMatchObject({ postState: 'pending' });
-    expect(rows.find((row) => row.at === 1001)).toMatchObject({ postState: 'pending' });
+    expect(rows.find((row) => row.at === 2)).toMatchObject({ postState: 'attempted', receiver: 'term#inc' });
+    expect(rows.find((row) => row.at === 999)).toMatchObject({ postState: 'attempted' });
+    expect(rows.find((row) => row.at === -1)).toMatchObject({ postState: 'pending' });
     expect(rows.length).toBeLessThan(1001);
-    expect(readFileSync(join(dir, 'needs-person-evicted.log'), 'utf8')).toContain('old-2#inc');
+    expect(readFileSync(join(dir, 'needs-person-evicted.log'), 'utf8')).toContain('old-3#inc');
   });
 
   it('retains a terminal skipped case at queue capacity without evicting pending entries', () => {
