@@ -1,0 +1,125 @@
+/**
+ * #5683 (ruling D-2026-12-01-R3; hrn:node:hadronmemory.com:specs:cor:urn:010:01, :030:01, :030:02): a #5671 promoted
+ * private memory is organization-owned and rooted under its user's handle. A handle rename and an account merge re-root
+ * it and keep the old address as an alias; an organization rename never moves it, before or after either.
+ */
+import { beforeEach, describe, expect, it } from 'vitest';
+import { db } from '../../../integrations/db/client.js';
+import { cleanDb } from '../../../test/helpers.js';
+import { resolvers } from './resolvers.js';
+import { generateId } from '../../../lib/id.js';
+import { resolveMemoryRef } from '../../../lib/entityRef/memoryRef.js';
+import { propagateOrgUrnRename } from '../../../lib/org/propagateOrgUrnRename.js';
+import { mergeUsers } from '../../../controller/operations/mergeUsers.js';
+import { approvedMergeProof } from '../../../test/mergeConsent.js';
+
+const ORG = 'follow5683.test';
+const NEW_ORG = 'renamed5683.test';
+let orgId: string;
+
+beforeEach(async () => {
+  await cleanDb(db);
+  orgId = (await db.organization.create({ data: { name: 'Follow', urn: ORG } })).id;
+});
+
+/** A user who holds `handle` in the principal pool, with a promoted-shaped memory rooted under it. */
+async function promotedFor(handle: string, slug = 'diary', extra: { deletedAt?: Date } = {}) {
+  const principal = await db.principal.create({ data: { name: handle, kind: 'user', status: 'active' } });
+  const user = await db.user.create({ data: { id: generateId(), handle, principalId: principal.id } });
+  const memory = await db.memory.create({ data: { name: slug, urn: `${handle}:${slug}`, organizationId: orgId, class: 'private', userId: user.id, ...extra } });
+  return { user, memory };
+}
+const urnOf = async (id: string) => (await db.memory.findUniqueOrThrow({ where: { id } })).urn;
+const aliases = (id: string) => db.urnAlias.findMany({ where: { entityId: id }, select: { urn: true, replacedByUrn: true, reason: true } });
+const changeHandle = (userId: string, handle: string) =>
+  resolvers.Mutation.updateMyProfile({}, { handle }, { db, userId, roles: [] });
+const renameOrg = () => db.$transaction((tx) => propagateOrgUrnRename(tx, orgId, ORG, NEW_ORG));
+
+describe('#5683 a handle rename re-roots the promoted private memory', () => {
+  it('moves it to the new handle and keeps the old address as an alias that still resolves', async () => {
+    const { user, memory } = await promotedFor('before5683');
+    await changeHandle(user.id, 'after5683');
+    expect(await urnOf(memory.id)).toBe('after5683:diary');
+    expect(await aliases(memory.id)).toEqual([{ urn: 'before5683:diary', replacedByUrn: 'after5683:diary', reason: 'RENAME' }]);
+    await expect(resolveMemoryRef(db, 'hrn:mem:before5683:diary')).resolves.toMatchObject({ id: memory.id });
+    // The tenant and owner do not change.
+    expect(await db.memory.findUniqueOrThrow({ where: { id: memory.id } })).toMatchObject({ organizationId: orgId, ownerUserId: null, userId: user.id });
+  }, 60_000);
+
+  it('moves a soft-deleted one too, so no row keeps a root the user left', async () => {
+    const { user, memory } = await promotedFor('before5683', 'gone', { deletedAt: new Date() });
+    await changeHandle(user.id, 'after5683');
+    expect(await urnOf(memory.id)).toBe('after5683:gone');
+  }, 60_000);
+
+  it('leaves a private memory rooted under the organization alone (it is not a user root)', async () => {
+    const { user } = await promotedFor('before5683');
+    const other = await db.memory.create({ data: { name: 'x', urn: `${ORG}:fallback`, organizationId: orgId, class: 'private', userId: user.id } });
+    await changeHandle(user.id, 'after5683');
+    expect(await urnOf(other.id)).toBe(`${ORG}:fallback`);
+    expect(await aliases(other.id)).toEqual([]);
+  }, 60_000);
+
+  it("never touches another user's promoted memory, even one rooted under the same name in another tenant", async () => {
+    const { user } = await promotedFor('before5683');
+    const stranger = await promotedFor('stranger5683');
+    await changeHandle(user.id, 'after5683');
+    expect(await urnOf(stranger.memory.id)).toBe('stranger5683:diary');
+  }, 60_000);
+
+  it('a live memory already at the new root aborts the rename whole (fail closed)', async () => {
+    const { user, memory } = await promotedFor('before5683');
+    await db.memory.create({ data: { name: 'clash', urn: 'after5683:diary', organizationId: orgId, class: 'org' } });
+    await expect(changeHandle(user.id, 'after5683')).rejects.toBeDefined();
+    expect(await urnOf(memory.id)).toBe('before5683:diary');
+    expect(await aliases(memory.id)).toEqual([]);
+  }, 60_000);
+});
+
+describe('#5683 an organization rename never moves a promoted memory, after a handle rename too', () => {
+  it('after the handle rename the row keeps its new user root and gains no org alias', async () => {
+    const { user, memory } = await promotedFor('before5683');
+    await changeHandle(user.id, 'after5683');
+    await renameOrg();
+    expect(await urnOf(memory.id)).toBe('after5683:diary');
+    expect(await db.urnAlias.count({ where: { entityId: memory.id, reason: 'ORG_RENAME_CASCADE' } })).toBe(0);
+  }, 60_000);
+});
+
+describe('#5683 an account merge re-roots the source\'s promoted memory onto the survivor', () => {
+  async function merge(sourceHandle: string, targetHandle: string) {
+    const src = await promotedFor(sourceHandle);
+    const tgt = await db.user.create({ data: { id: generateId(), handle: targetHandle } });
+    const admin = await db.user.create({ data: { handle: `adm-${generateId().slice(-6)}`, roles: ['ADMIN'] } });
+    const consentProof = await approvedMergeProof(db, src.user.id, tgt.id, admin.id);
+    await mergeUsers(db, { sourceUserId: src.user.id, targetUserId: tgt.id, actorUserId: admin.id, consentProof });
+    return { src, tgt };
+  }
+
+  it('re-roots under the survivor, keeps the old address as an alias, and the memory stays organization-owned', async () => {
+    const { src, tgt } = await merge('source5683', 'target5683');
+    expect(await urnOf(src.memory.id)).toBe('target5683:diary');
+    expect(await aliases(src.memory.id)).toEqual([{ urn: 'source5683:diary', replacedByUrn: 'target5683:diary', reason: 'RENAME' }]);
+    await expect(resolveMemoryRef(db, 'hrn:mem:source5683:diary')).resolves.toMatchObject({ id: src.memory.id });
+    expect(await db.memory.findUniqueOrThrow({ where: { id: src.memory.id } }))
+      .toMatchObject({ organizationId: orgId, ownerUserId: null, userId: tgt.id });
+  }, 60_000);
+
+  it('a slug the survivor already holds is minted past, never refused and never overwritten', async () => {
+    const tgtPrincipal = await db.principal.create({ data: { name: 'target5683', kind: 'user', status: 'active' } });
+    const tgt = await db.user.create({ data: { id: generateId(), handle: 'target5683', principalId: tgtPrincipal.id } });
+    const mine = await db.memory.create({ data: { name: 'diary', urn: 'target5683:diary', organizationId: orgId, class: 'private', userId: tgt.id } });
+    const src = await promotedFor('source5683');
+    const admin = await db.user.create({ data: { handle: `adm-${generateId().slice(-6)}`, roles: ['ADMIN'] } });
+    const consentProof = await approvedMergeProof(db, src.user.id, tgt.id, admin.id);
+    await mergeUsers(db, { sourceUserId: src.user.id, targetUserId: tgt.id, actorUserId: admin.id, consentProof });
+    expect(await urnOf(mine.id)).toBe('target5683:diary');
+    expect(await urnOf(src.memory.id)).toMatch(/^target5683:diary-/);
+  }, 60_000);
+
+  it('an organization rename afterwards still leaves it under the survivor', async () => {
+    const { src } = await merge('source5683', 'target5683');
+    await renameOrg();
+    expect(await urnOf(src.memory.id)).toBe('target5683:diary');
+  }, 60_000);
+});
