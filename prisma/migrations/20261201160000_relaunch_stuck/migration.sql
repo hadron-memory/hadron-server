@@ -8,13 +8,15 @@ CREATE TABLE IF NOT EXISTS relaunch_stuck_episodes (
   id            TEXT PRIMARY KEY,
   app_id        TEXT NOT NULL REFERENCES apps(id) ON DELETE CASCADE ON UPDATE CASCADE,
   worker_id     TEXT NOT NULL REFERENCES workers(id) ON DELETE CASCADE ON UPDATE CASCADE,
-  event_id      TEXT UNIQUE REFERENCES agent_team_events(id) ON DELETE CASCADE ON UPDATE CASCADE,
+  event_id      TEXT REFERENCES agent_team_events(id) ON DELETE CASCADE ON UPDATE CASCADE,
   repair        TEXT NOT NULL,
   repair_reason TEXT,
   opened_at     TIMESTAMP(3) NOT NULL,
   ended_at      TIMESTAMP(3)
 );
 CREATE INDEX IF NOT EXISTS relaunch_stuck_episodes_app_id_ended_at_idx ON relaunch_stuck_episodes (app_id, ended_at);
+-- A unique INDEX, not a UNIQUE constraint: the shape (and name) Prisma's @unique gives under push, so replay and push agree.
+CREATE UNIQUE INDEX IF NOT EXISTS relaunch_stuck_episodes_event_id_key ON relaunch_stuck_episodes (event_id);
 -- The closed codes of src/lib/workerTerminal.ts: a refusal or failure carries a reason of its own set, the other two none.
 ALTER TABLE relaunch_stuck_episodes DROP CONSTRAINT IF EXISTS chk_relaunch_stuck_episodes_shape;
 ALTER TABLE relaunch_stuck_episodes ADD CONSTRAINT chk_relaunch_stuck_episodes_shape CHECK (

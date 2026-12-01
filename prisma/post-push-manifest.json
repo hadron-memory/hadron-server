@@ -3634,6 +3634,12 @@
       "why": "Unique index declared in the raw-SQL corpus; its exact shape is retained there, including idempotent declarations of Prisma-modeled indexes."
     },
     {
+      "name": "relaunch_stuck_episodes_event_id_key",
+      "kind": "unique-index",
+      "file": "relaunch-stuck-invariants.sql",
+      "why": "Unique index declared in the raw-SQL corpus; its exact shape is retained there, including idempotent declarations of Prisma-modeled indexes."
+    },
+    {
       "name": "relaunch_stuck_episodes_one_open_uniq",
       "kind": "unique-index",
       "file": "relaunch-stuck-invariants.sql",
