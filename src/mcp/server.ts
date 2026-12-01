@@ -13875,7 +13875,7 @@ async function dispatchMcpSessionlessRequest(req: Request, res: Response): Promi
  */
 type SessionlessAdapterCall = Parameters<typeof sessionlessMcpExpressAdapter>;
 function callSessionlessAdapter(req: Request, res: Response): ReturnType<typeof sessionlessMcpExpressAdapter> {
-  return sessionlessMcpExpressAdapter(req as unknown as SessionlessAdapterCall[0], res as unknown as SessionlessAdapterCall[1], req.body);
+  return sessionlessMcpExpressAdapter(req as SessionlessAdapterCall[0], res as SessionlessAdapterCall[1], req.body);
 }
 
 /**
