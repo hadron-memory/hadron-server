@@ -471,7 +471,12 @@ describe('#4896 the judge locks the Apps in the database\'s id order (Anita on #
    * The ids are plain lowercase letters and digits, so the C collation and en_US order them alike.
    */
   it('the App that sorts first is locked first: a judge blocked on it holds nothing, so the App that sorts last is still free', async () => {
+    // #5811: the worst placement, built on purpose. A freed slot BELOW the first new row is reused by the second, so a sequential scan
+    // returns the Apps in id order; CI reached this by accident (other tests' deletes plus a vacuum), and it must never fail the pin.
+    const filler = (await db.app.create({ data: { id: 'appfill01', name: 'F App filler', urn: 'f4715.example:app-filler', organizationId: orgId } })).id;
     const late = (await db.app.create({ data: { id: 'appzzzz1', name: 'F App late', urn: 'f4715.example:app-late', organizationId: orgId } })).id;
+    await db.app.delete({ where: { id: filler } });
+    await db.$executeRawUnsafe('VACUUM apps');
     const early = (await db.app.create({ data: { id: 'appaaaa1', name: 'F App early', urn: 'f4715.example:app-early', organizationId: orgId } })).id;
     const noIndex = async (tx: Prisma.TransactionClient) => {
       await tx.$executeRaw`SET LOCAL enable_indexscan = off`;
