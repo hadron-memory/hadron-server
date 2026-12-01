@@ -6,6 +6,10 @@ import { requireOwnerOrOrgRole, type Context } from './resolvers.helpers.js';
 
 type AppDeleteRow = { id: string; organizationId: string | null; ownerUserId: string | null; deletedAt: Date | null };
 
+// GraphQL resolves list rows concurrently. Reserve at most one connection per
+// server process for these advisory snapshots instead of one per result row.
+let previewTurn: Promise<void> = Promise.resolve();
+
 /** #5688: deleteApp's initial authorization and deleted-state refusal, shared by the preview. */
 export async function requireAppDeleteAccess(ctx: Context, app: AppDeleteRow): Promise<void> {
   await requireOwnerOrOrgRole(ctx, app, 'ADMIN');
@@ -27,14 +31,22 @@ export function appDeleteAnchors(app: AppDeleteRow, userId?: string | null): Aut
  * is advisory and does not reserve authority. A read-only snapshot uses non-locking credential checks, not liveTxContext.
  */
 export async function previewAppDeleteAuthority(ctx: Context, observed: AppDeleteRow): Promise<void> {
-  await ctx.db.$transaction(async (tx) => {
-    await tx.$executeRaw`SET TRANSACTION READ ONLY`;
-    await assertAuthorityAnchorsLive(tx, appDeleteAnchors(observed, ctx.userId), { allowUninstalledApp: true });
-    const txCtx = await liveReadSnapshotContext(ctx, tx);
-    const current = await tx.app.findUniqueOrThrow({ where: { id: observed.id } });
-    if (current.organizationId !== observed.organizationId || current.ownerUserId !== observed.ownerUserId) {
-      throw new Error('App ownership changed; retry deletion');
-    }
-    await requireOwnerOrOrgRole(txCtx, current, 'ADMIN');
-  }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
+  const previous = previewTurn;
+  let release!: () => void;
+  previewTurn = new Promise<void>((resolve) => { release = resolve; });
+  await previous;
+  try {
+    await ctx.db.$transaction(async (tx) => {
+      await tx.$executeRaw`SET TRANSACTION READ ONLY`;
+      await assertAuthorityAnchorsLive(tx, appDeleteAnchors(observed, ctx.userId), { allowUninstalledApp: true });
+      const txCtx = await liveReadSnapshotContext(ctx, tx);
+      const current = await tx.app.findUniqueOrThrow({ where: { id: observed.id } });
+      if (current.organizationId !== observed.organizationId || current.ownerUserId !== observed.ownerUserId) {
+        throw new Error('App ownership changed; retry deletion');
+      }
+      await requireOwnerOrOrgRole(txCtx, current, 'ADMIN');
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
+  } finally {
+    release();
+  }
 }
