@@ -77,6 +77,11 @@ beforeEach(async () => {
 });
 
 describe('#4280: who may link a defect to a PR', () => {
+  it('#4921 uses the App list, ignoring an unlisted historical role and matching case', async () => {
+    await M.setAppRoleList!({}, { appRef: f.app.id, purpose: 'DEFECT_LINK', roles: ['SERVER-ENGINEER'] }, person(f.manager.id));
+    expect(await code(link(asWorker(f.colin)))).toBe('DEFECT_LINK_FORBIDDEN');
+    expect((await link(asWorker(f.sam))).created).toBe(true);
+  });
   it('a QA worker through its session records one review.defect-linked event on the build task, as itself', async () => {
     const r = await link(asWorker(f.colin), { introducedAtHead: H2 });
     expect(r).toMatchObject({ taskId: f.build.id, defect: DEFECT, introducedAtHead: H2, created: true });
