@@ -87,6 +87,8 @@ describe('#5688 per-caller deletion capability', () => {
     expect(await appCan(userApp, 'admin')).toBeNull();
     await createDbAppMember(db, userApp.id, users.holder.id, 'owner');
     expect(await appCan(userApp, 'holder')).toBe(false); // readable owner-role member, not the App owner
+    await createDbAppMember(db, userApp.id, users.contributor.id, 'member');
+    expect(await appCan(userApp, 'contributor')).toBeNull(); // plain-member projection withholds unlisted fields
   });
   it('a soft-deleted App is not deletable', async () => {
     await db.app.update({ where: { id: app.id }, data: { deletedAt: new Date() } });

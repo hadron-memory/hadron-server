@@ -2093,7 +2093,7 @@ export const typeResolvers = {
     canDelete: async (a: { id: string }, _: unknown, ctx: Context) => {
       try {
         const app = await ctx.db.app.findUnique({ where: { id: a.id } });
-        if (!app || !(await canReadApp(ctx, app))) return null;
+        if (!app || !(await canReadApp(ctx, app)) || await appMemberOnlyView(ctx, a.id)) return null;
         if (isReadOnlyImpersonation(ctx)) return false;
         try { await requireOwnerOrOrgRole(ctx, app, 'ADMIN'); }
         catch (error) { if (isAuthorizationDenial(error)) return false; throw error; }

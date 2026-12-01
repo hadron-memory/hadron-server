@@ -233,7 +233,7 @@ describe('#5636 call-site inventory of requireAppRead / canReadApp / loadReadabl
       '1 src/api/graphql/schema/resolvers.query.org.ts requireAppRead(', // resolveUrn (the same gate)
       '1 src/api/graphql/schema/resolvers.worker.ts requireAppRead(', // Worker.app: a nested App, projection applies
       // nested App objects: each returns the App, whose own fields are then projected per field
-      '1 src/api/graphql/schema/resolvers.types.ts canReadApp(', // App.selfJoin: the member's own answer
+      '2 src/api/graphql/schema/resolvers.types.ts canReadApp(', // App.selfJoin and App.canDelete independently recheck App read access
       '7 src/api/graphql/schema/resolvers.types.ts loadReadableNestedApp(', // the definition + AppGrant.app, App.attachedMemories (then withheld from a member), App.members and memberCount (roster guard decides first), AppMember.app, one more nested app
       '2 src/api/graphql/schema/resolvers.types.ts requireAppRead(', // the nested loader + the run's app
     ].sort());
