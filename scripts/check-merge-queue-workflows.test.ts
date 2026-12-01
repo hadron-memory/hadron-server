@@ -224,3 +224,15 @@ describe('Unit Tests PR and queue split (#5787)', () => {
     expect(JSON.stringify(jobs.test.steps)).toContain('unit-tests-verdict.mjs');
   });
 });
+
+
+it('related shard keeps the full shard watchdog limits and worker settings', () => {
+  const jobs = load('test.yml').jobs as Record<string, any>;
+  const step = (name: string) => jobs[name].steps.find((s: any) => String(s.name).startsWith('Run vitest suite'));
+  const full = step('test-shard');
+  const related = step('test-related');
+  expect(related['timeout-minutes']).toBe(full['timeout-minutes']);
+  for (const key of ['HADRON_TEST_MAX_WORKERS', 'VITEST_TIMEOUT_ARGS', 'WATCHDOG_MINUTES', 'WATCHDOG_STEP_TIMEOUT_MINUTES']) expect(related.env[key]).toBe(full.env[key]);
+  expect(related.run).toContain('node scripts/ci/run-related-tests.mjs');
+  expect(readFileSync('scripts/ci/run-related-tests.mjs', 'utf8')).toContain('scripts/ci/vitest-watchdog.sh');
+});

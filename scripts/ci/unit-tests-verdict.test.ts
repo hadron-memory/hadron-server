@@ -10,6 +10,7 @@ describe('required test verdict (#5787)', () => {
   it.each([
     ['', 'failure', 'skipped', 'skipped', 'success'],
     ['full', 'success', 'skipped', 'skipped', 'success'],
+    ['full', 'success', 'failure', 'success', 'success'],
     ['related', 'success', 'skipped', 'failure', 'success'],
     ['related', 'success', 'skipped', 'cancelled', 'success'],
     ['none', 'success', 'skipped', 'skipped', 'failure'],
