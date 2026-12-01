@@ -43,10 +43,79 @@ const CONTRACT_REFUSAL = `'${REFUSAL_PREFIX ?? 'Price rows take effect at least'
 /**
  * Pin 7's rule, as a function so the pin can also prove it bites: a price-row INSERT bound that adds a lead to the
  * database clock must be refused with `<prefix> <N> seconds from now`, or the serving image would not recognise it.
+ *
+ * #5742: judged per bound, within that bound's own branch. Comments are blanked first (a phrase in a comment raises
+ * nothing), then for every bound the THEN part of the IF whose condition holds it (up to its own ELSIF, ELSE or END IF)
+ * must RAISE EXCEPTION with the recognised wording. A recognised refusal in another branch, or in the ELSE of the same
+ * IF, does not count: it is not what a row this bound refuses would meet.
  */
-const LEAD_BOUND = /effective_at\s*<\s*\(clock_timestamp\(\)[^\n]*\)\s*\+\s*interval/;
-const addsLeadWithoutRecognisedRefusal = (sql: string, prefix: string) =>
-  LEAD_BOUND.test(sql) && !new RegExp(`'${prefix} \\d+ seconds from now`).test(sql);
+const LEAD_BOUND = /effective_at\s*<\s*\(clock_timestamp\(\)[^\n]*\)\s*\+\s*interval/g;
+
+/** `sql` with `--` and `/* *\/` comments replaced by spaces (same length), string literals kept. */
+function blankSqlComments(sql: string): string {
+  let out = '';
+  for (let i = 0; i < sql.length;) {
+    if (sql[i] === "'") {
+      let j = i + 1;
+      while (j < sql.length && !(sql[j] === "'" && sql[j + 1] !== "'")) j += sql[j] === "'" ? 2 : 1;
+      out += sql.slice(i, j + 1);
+      i = j + 1;
+    } else if (sql.startsWith('--', i)) {
+      const end = sql.indexOf('\n', i);
+      const j = end === -1 ? sql.length : end;
+      out += ' '.repeat(j - i);
+      i = j;
+    } else if (sql.startsWith('/*', i)) {
+      const end = sql.indexOf('*/', i + 2);
+      const j = end === -1 ? sql.length : end + 2;
+      out += sql.slice(i, j).replace(/[^\n]/g, ' ');
+      i = j;
+    } else {
+      out += sql[i++];
+    }
+  }
+  return out;
+}
+
+/** `code` (comments already blanked) with each string literal's content replaced by spaces, so keywords inside text never count. */
+const blankStrings = (code: string) => code.replace(/'(?:[^']|'')*'/g, (s) => `'${' '.repeat(s.length - 2)}'`);
+
+/**
+ * The THEN part of the IF statement whose condition contains `at`: from that IF's THEN to its own ELSIF, ELSE or END IF
+ * at the same depth (nested IF and CASE blocks skipped). null when `at` is not in an IF condition.
+ */
+function thenPartAround(code: string, at: number): string | null {
+  const bare = blankStrings(code);
+  const ifStarts = [...bare.slice(0, at).matchAll(/\bIF\b/gi)].filter((m) => !/\bEND\s+$/i.test(bare.slice(0, m.index)));
+  const start = ifStarts.at(-1)?.index;
+  if (start === undefined) return null;
+  const token = /\bEND\s+(?:IF|CASE|LOOP)\b|\bEND\b|\bIF\b|\bCASE\b|\bTHEN\b|\bELSIF\b|\bELSE\b/gi;
+  token.lastIndex = start;
+  let depth = 0;
+  let body = -1;
+  const cases: number[] = [];
+  for (let m = token.exec(bare); m; m = token.exec(bare)) {
+    const word = m[0].toUpperCase().replace(/\s+/g, ' ');
+    if (word === 'CASE') cases.push(depth);
+    else if ((word === 'END CASE' || word === 'END') && cases.length) cases.pop();
+    else if (cases.length && cases.at(-1) === depth && (word === 'THEN' || word === 'ELSE')) continue; // CASE's own arms
+    else if (word === 'IF') depth += 1;
+    else if (word === 'END IF') {
+      if (depth === 1 && body >= 0) return code.slice(body, m.index);
+      depth -= 1;
+    } else if (depth === 1 && word === 'THEN' && body < 0) {
+      if (m.index < at) return null; // the bound is past this IF's condition: not in a condition at all
+      body = m.index + m[0].length;
+    } else if (depth === 1 && (word === 'ELSIF' || word === 'ELSE') && body >= 0) return code.slice(body, m.index);
+  }
+  return null;
+}
+
+const addsLeadWithoutRecognisedRefusal = (sql: string, prefix: string) => {
+  const code = blankSqlComments(sql);
+  const raised = new RegExp(`\\bRAISE\\s+EXCEPTION\\s+'${prefix} \\d+ seconds from now`, 'i');
+  return [...code.matchAll(LEAD_BOUND)].some((m) => !raised.test(thenPartAround(code, m.index) ?? ''));
+};
 function prismaSqlFiles(): string[] {
   const root = new URL('../../../../prisma/', import.meta.url);
   const files = readdirSync(root).filter(f => f.endsWith('.sql')).map(f => new URL(f, root));
@@ -192,6 +261,12 @@ describe('#5505 expand: setAiModelPrice keeps a named margin over the database l
       expect(flagged(sql)).toBe(true);
     });
 
+    it('flags the branch when the recognised wording is only a string it does not raise', () => {
+      const sql = reworded().replace(`RAISE EXCEPTION ${UNRECOGNISED}`, `PERFORM pg_notify('price_lead', ${CONTRACT_REFUSAL});\n      RAISE EXCEPTION ${UNRECOGNISED}`);
+      expect(sql).toContain(`pg_notify('price_lead', ${CONTRACT_REFUSAL})`);
+      expect(flagged(sql)).toBe(true);
+    });
+
     it('flags the branch when the recognised refusal is raised only in another branch (DELETE)', () => {
       const deleteRefusal = "'Price rows are kept: a price row is never deleted'";
       const sql = reworded().replace(deleteRefusal, CONTRACT_REFUSAL);
@@ -213,6 +288,16 @@ describe('#5505 expand: setAiModelPrice keeps a named margin over the database l
       expect(flagged(contractArmSql())).toBe(false);
       // A comment in the branch does not hide a refusal that is really raised there.
       expect(flagged(contractArmSql().replace(`RAISE EXCEPTION ${CONTRACT_REFUSAL}`, `-- the contract refusal\n      RAISE EXCEPTION ${CONTRACT_REFUSAL}`))).toBe(false);
+      // Keywords inside a string literal are text, not structure: an 'END IF' in the condition's setting name changes nothing.
+      const quoted = contractArmSql().replace("'hadron.allow_past_price_row'", "'hadron.allow_past_price_row end if'");
+      expect(quoted).toContain("'hadron.allow_past_price_row end if'");
+      expect(flagged(quoted)).toBe(false);
+    });
+
+    it('fails closed: a lead bound outside any IF condition is flagged, whatever the file raises', () => {
+      const sql = `DO $$ BEGIN PERFORM NEW.effective_at < (clock_timestamp() AT TIME ZONE 'UTC') + interval '60 seconds'; RAISE EXCEPTION ${CONTRACT_REFUSAL}; END $$;`;
+      expect(sql).toContain(`RAISE EXCEPTION ${CONTRACT_REFUSAL}`);
+      expect(flagged(sql)).toBe(true);
     });
   });
 
