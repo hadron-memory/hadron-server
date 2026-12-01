@@ -3744,12 +3744,13 @@ describe('#5579 — the needs-person escalation post', () => {
       detail: 'accepted', text: 'old', handle: 'term_old', workerId: 'w-0', workerName: 'Worker0', postState: 'pending', enqueueSeq: 1 };
     writeFileSync(needsPersonFile(), JSON.stringify({ [JSON.stringify([row.workerId, row.receiver, row.at, null])]: row }));
     f.heads = {};
-    if (leg === 'fallback') { f.headError = 'unreadable'; c.tickerEscalation.fallbackDestination = 'Fallback'; }
+    if (leg === 'fallback') f.headError = 'unreadable';
     else {
       f.managers = { organizationId: 'org-1', members: [{ role: 'owner', user: { id: 'u-1', name: 'Owner', handle: 'owner' } }] };
       f.orgManagersError = 'forbidden';
     }
-    await pass(c, run, { now: () => T0, budgetMs: 120_000, runAsync: async (argv) => run(argv), runPost: f.runPost }, (l) => lines.push(l));
+    const config = leg === 'fallback' ? { ...c, tickerEscalation: { ...c.tickerEscalation, fallbackDestination: 'Fallback' } } : c;
+    await pass(config, run, { now: () => T0, budgetMs: 120_000, runAsync: async (argv) => run(argv), runPost: f.runPost }, (l) => lines.push(l));
     expect(f.posts).toHaveLength(1);
     expect(f.posts[0].argv.at(-1)).toContain(leg === 'fallback' ? '@fallback' : '@owner');
     expect(archived()[0].postState).toBe('attempted');
