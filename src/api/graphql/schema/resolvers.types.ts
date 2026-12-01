@@ -1,4 +1,4 @@
-import { previewAppDeleteAuthority, requireAppDeleteAccess } from './appDeleteAccess.js';
+import { AppDeletePreviewCapacityError, previewAppDeleteAuthority, requireAppDeleteAccess } from './appDeleteAccess.js';
 import { isUndeletableSystemMemory, requireMemoryDeleteAccess } from './resolvers.memoryDeleteAccess.js';
 import { isReadOnlyImpersonation } from '../impersonationReadOnlyPlugin.js';
 import { isAuthorizationDenial } from './resolvers.helpers.js';
@@ -2106,6 +2106,7 @@ export const typeResolvers = {
           throw error;
         }
       } catch (error) {
+        if (error instanceof AppDeletePreviewCapacityError) return null;
         console.warn(`[App.canDelete] evaluation failed for ${a.id}:`, error);
         return null;
       }

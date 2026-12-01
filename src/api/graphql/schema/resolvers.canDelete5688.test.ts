@@ -8,6 +8,7 @@ import { resolvers, type Context } from './resolvers.js';
 import { typeDefs } from './typeDefs.js';
 import { requireMemoryDeleteAccess } from './resolvers.memoryDeleteAccess.js';
 import { requireOwnerOrOrgRole } from './resolvers.helpers.js';
+import { previewAppDeleteAuthority } from './appDeleteAccess.js';
 
 vi.mock('../../../integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../../../integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));
@@ -95,6 +96,21 @@ describe('#5688 per-caller deletion capability', () => {
     expect(await appCan(app, 'admin')).toBe(false);
     await expect((resolvers.Mutation as any).deleteApp({}, {ref: app.id}, context(users.admin.id))).rejects.toMatchObject({extensions: {code: 'APP_DELETED'}});
   });
+  it('returns unknown when preview capacity remains busy, without starting late work', async () => {
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    const busy = { db: { $transaction: () => held }, userId: 'other' } as unknown as Context;
+    const blockers = [previewAppDeleteAuthority(busy, app), previewAppDeleteAuthority({ ...busy }, app)];
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      expect(await appCan(app, 'admin')).toBeNull();
+      expect(warn).not.toHaveBeenCalled();
+    } finally {
+      release();
+      await Promise.allSettled(blockers);
+      warn.mockRestore();
+    }
+  }, 15_000);
   it('does not expose a deleted own App through the App-principal preview', async () => {
     await db.app.update({ where: { id: app.id }, data: { deletedAt: new Date() } });
     expect(await appField({ id: app.id }, {}, context(undefined, { appId: app.id }))).toBeNull();

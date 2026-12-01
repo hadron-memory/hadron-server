@@ -3,7 +3,7 @@ import type { Context } from './resolvers.helpers.js';
 import { previewAppDeleteAuthority } from './appDeleteAccess.js';
 
 const app = { id: 'app', organizationId: 'org', ownerUserId: null, deletedAt: null };
-const ctx = (transaction: (...args: any[]) => Promise<void>) => ({ db: { $transaction: transaction }, userId: 'user' }) as unknown as Context;
+const ctx = (transaction: (...args: any[]) => Promise<void>, userId = 'user') => ({ db: { $transaction: transaction }, userId }) as unknown as Context;
 const tick = () => new Promise((resolve) => setTimeout(resolve, 30));
 
 describe('App preview contention across requests', () => {
@@ -12,7 +12,7 @@ describe('App preview contention across requests', () => {
     const held = new Promise<void>((resolve) => { release = resolve; });
     const aTx = vi.fn(() => held);
     const bTx = vi.fn(async () => {});
-    const a = ctx(aTx), b = ctx(bTx);
+    const a = ctx(aTx, 'tenant-a-user'), b = ctx(bTx, 'tenant-b-user');
     const list = Array.from({ length: 5 }, () => previewAppDeleteAuthority(a, app));
     const settled = Promise.allSettled(list);
     const other = previewAppDeleteAuthority(b, app);
@@ -30,9 +30,9 @@ describe('App preview contention across requests', () => {
     const held = new Promise<void>((resolve) => { release = resolve; });
     const blockedTx = vi.fn(() => held);
     const lateTx = vi.fn(async () => {});
-    const first = previewAppDeleteAuthority(ctx(blockedTx), app);
-    const second = previewAppDeleteAuthority(ctx(blockedTx), app);
-    const third = previewAppDeleteAuthority(ctx(lateTx), app);
+    const first = previewAppDeleteAuthority(ctx(blockedTx, 'tenant-a-user'), app);
+    const second = previewAppDeleteAuthority(ctx(blockedTx, 'tenant-b-user'), app);
+    const third = previewAppDeleteAuthority(ctx(lateTx, 'tenant-c-user'), app);
     const results = Promise.allSettled([first, second, third]);
     await new Promise((resolve) => setTimeout(resolve, 1500));
     const lateBefore = lateTx.mock.calls.length;
@@ -43,5 +43,21 @@ describe('App preview contention across requests', () => {
     expect(lateBefore).toBe(0);
     expect(lateTx).not.toHaveBeenCalled();
     expect(outcomes[2].status).toBe('rejected');
+  }, 5000);
+
+  it('also expires a row waiting behind its own request and never runs it later', async () => {
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    const transaction = vi.fn(() => held);
+    const request = ctx(transaction);
+    const first = previewAppDeleteAuthority(request, app);
+    const second = previewAppDeleteAuthority(request, app);
+    const results = Promise.allSettled([first, second]);
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    release();
+    const outcomes = await results;
+    await tick();
+    expect(transaction).toHaveBeenCalledTimes(1);
+    expect(outcomes[1].status).toBe('rejected');
   }, 5000);
 });
