@@ -185,9 +185,14 @@ async function pushMemoryToGitUnderLock(
     // whole push, so a conversion (row FOR UPDATE) cannot commit between this
     // check and the final push; one that committed earlier is refused here, at
     // the last boundary before any file is rendered (R206).
+    let rootPageRemovedAt: Date | null = null;
     const snapshot = await db.$transaction(async (tx) => {
-      const live = await tx.memory.findUnique({ where: { id: memoryId }, select: { isEncrypted: true } });
+      const live = await tx.memory.findUnique({ where: { id: memoryId }, select: { isEncrypted: true, rootPageRemovedAt: true } });
       if (!live || live.isEncrypted) return null;
+      // #5640: the flag is read in the SAME snapshot as the nodes. A root page hard-deleted between
+      // the early `memory` load and this snapshot is in neither the node list nor the tombstone
+      // check, and the early value reads stale null.
+      rootPageRemovedAt = live.rootPageRemovedAt;
       return tx.node.findMany({
         where: { memoryId, deletedAt: null },
         include: {
@@ -270,15 +275,24 @@ async function pushMemoryToGitUnderLock(
     // no manifest: the manifest is itself a root README.md, the importer loads any root
     // README.md as a node at the slug loc, and the manifest carries no `id`, so writing it
     // would republish the deleted page at its old address under a new id on the next sync. The
-    // removal itself stays with the #425 mechanism (the sweep), never step 6. A HARD deletion
-    // (the tombstone purged) is a known gap, not covered here. The R12 empty-loc root and
-    // compound slugs are outside #5204 (an empty-loc root owes no REMOVE and a compound slug
-    // has no slug loc), so this checks the slug loc only.
+    // removal itself stays with the #425 mechanism (the sweep), never step 6. The R12 empty-loc
+    // root and compound slugs are outside #5204 (an empty-loc root owes no REMOVE and a compound
+    // slug has no slug loc), so this checks the slug loc only.
+    //
+    // #5640 / cor:int:010:01 (Decided, answer A): the no-front-page state has NO time limit, so
+    // it must outlast the tombstone row the check above reads. `memories.root_page_removed_at`
+    // (kept by the triggers in prisma/git-mirror-obligation-invariants.sql) remembers the
+    // deletion past the row: set when the node at the slug loc is soft- or hard-deleted in
+    // Hadron, kept when the tombstone is later purged, cleared when a live node lands at the
+    // slug loc again. While it is set, step 6 writes no manifest, for the same re-publication
+    // reason as the tombstone leg. It is NOT set by the sync's own repo-wins cleanup — that is
+    // a repository-side removal (scope guard 2), which behaves exactly as on main. No backfill:
+    // a root page purged before this shipped leaves no flag (a stated limit).
     const rootPageTombstoned = !hasRootNode && rootLoc !== undefined && (await db.node.findFirst({
       where: { memoryId, loc: rootLoc, deletedAt: { not: null } },
       select: { id: true },
     })) !== null;
-    if (!rootPageTombstoned) {
+    if (!rootPageTombstoned && rootPageRemovedAt == null) {
       const rootPath = join(localPath, 'README.md');
       if (!existsSync(rootPath)) {
         const rootFm = stringify({

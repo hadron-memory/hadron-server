@@ -21,6 +21,15 @@ import type { Prisma } from '../../generated/prisma/index.js';
  * boundary; keeping everything from that colon onward preserves the `::` vs
  * legacy `:` form verbatim.
  *
+ * One exception to the FK scope (#5671, hrn:node:hadronmemory.com:specs:cor:urn:010:01):
+ * a private memory the organization owns but which is rooted under its own
+ * user's handle, a name that user holds in the principal pool (the test the
+ * promotion applies, `userHandleRoot`), is addressed as that user's, so it is
+ * left alone. A root that only happens to match an unheld handle is a stale
+ * prefix and is healed. A handle equal to the organization's current URN is not
+ * a user root: that is the promotion's organization-root fallback, and it moves
+ * with the organization.
+ *
  * Only these three tables store a URN string — Node/Edge URNs and installed-agent
  * URNs are composed on read and self-heal once the parents are fixed. Each table
  * is one bulk `UPDATE` (O(1) round-trips, not O(N) per child) inside the caller's
@@ -41,11 +50,12 @@ export async function propagateOrgUrnRename(
   //
   // Ordering is the whole of it: the UPDATE below derives the new urn from the
   // old one, so once it has run the old value is gone and unrecoverable. These
-  // INSERTs therefore run first, in the same transaction, and each mirrors its
-  // UPDATE's WHERE clause EXACTLY — an alias recorded for a row the UPDATE
+  // INSERTs therefore run first, in the same transaction, and each selects the
+  // rows of its UPDATE EXACTLY (memories by the locked ids; agents and apps by
+  // the same WHERE clause) — an alias recorded for a row the UPDATE
   // skips would claim a rename that never happened, and a row rewritten without
   // an alias is the silent 404 this map exists to prevent. If those two
-  // predicates ever drift, they drift into one of those two bugs.
+  // selections ever drift, they drift into one of those two bugs.
   //
   // This arm matters more than its size suggests: an org rename is the widest
   // rename there is, so it is the one that orphans a whole tenancy's published
@@ -55,6 +65,20 @@ export async function propagateOrgUrnRename(
   // which would read as an ambiguous alias and start refusing a URN that
   // resolves to exactly one entity.
   const createdBy = options?.createdBy ?? null;
+  // #5671: the memories' predicate reads the row's user and principal, which this transaction does not lock, so a handle
+  // change committing between two statements would change their answer. The set is decided ONCE, here, and locked: the
+  // alias INSERT and the UPDATE below both name these ids, and a row's urn cannot change between them.
+  const moving = await tx.$queryRaw<{ id: string }[]>`
+    SELECT m.id FROM memories m
+    WHERE m.organization_id = ${organizationId} AND strpos(m.urn, ':') > 0
+      AND NOT starts_with(m.urn, ${newOrgUrn} || ':')
+      AND NOT (m.class = 'private' AND EXISTS (
+        SELECT 1 FROM users u JOIN principals p ON p.id = u.principal_id WHERE u.id = m.user_id
+          AND split_part(m.urn, ':', 1) = p.name AND p.name = lower(u.handle) AND p.name <> lower(${oldOrgUrn})))
+    ORDER BY m.id
+    FOR UPDATE OF m
+  `;
+  const movingIds = moving.map((m) => m.id);
   // `replace(urn, '::', ':')` normalizes the alias KEY the way
   // `normalizeUrnForLookup` does for a bare stored urn (PR #1080 review,
   // Copilot P2). Rows may still hold the canonical `::` spelling from the
@@ -71,8 +95,7 @@ export async function propagateOrgUrnRename(
            replace(${newOrgUrn} || substr(m.urn, strpos(m.urn, ':')), '::', ':'), ${createdBy},
            (CURRENT_TIMESTAMP AT TIME ZONE 'UTC')::timestamp(3)
     FROM memories m
-    WHERE m.organization_id = ${organizationId} AND strpos(m.urn, ':') > 0
-      AND NOT starts_with(m.urn, ${newOrgUrn} || ':')
+    WHERE m.id = ANY(${movingIds}::text[])
     ON CONFLICT (urn, entity_type, entity_id)
       DO UPDATE SET replaced_by_urn = EXCLUDED.replaced_by_urn
   `;
@@ -118,10 +141,9 @@ export async function propagateOrgUrnRename(
   // that merely shares a leading substring.
   // Table/column names are the Prisma @@map targets.
   await tx.$executeRaw`
-    UPDATE memories
-    SET urn = ${newOrgUrn} || substr(urn, strpos(urn, ':'))
-    WHERE organization_id = ${organizationId} AND strpos(urn, ':') > 0
-      AND NOT starts_with(urn, ${newOrgUrn} || ':')
+    UPDATE memories m
+    SET urn = ${newOrgUrn} || substr(m.urn, strpos(m.urn, ':'))
+    WHERE m.id = ANY(${movingIds}::text[])
   `;
   await tx.$executeRaw`
     UPDATE agents
