@@ -313,6 +313,9 @@ const READ_DOORS: Door[] = [
   g('channels(filter memory)', 'query($r: ID) { channels(filter: { memoryRef: $r }) { total items { id name } } }', (t) => ({ r: t.id })),
   // #5286: the skill file plan names nodes inside its input object.
   g('selectedSkillFilePlan', 'query($r: String!) { selectedSkillFilePlan(input: { nodes: [$r] }) { selectionResults { nodeId action reason { code } } } }', (t) => ({ r: node(t) })),
+  // #5598: `memories` conceals a memory the caller cannot open.
+  g('skillPlan(memories)', 'query($r: String!) { skillPlan(input: { intent: LINT, memories: [$r] }) { scanned } }', (t) => ({ r: t.id }),
+    { reach: (out) => out.includes('"skillPlan":{"scanned"') }),
   // lists
   g('memories', '{ memories(limit: 200) { total items { id name } } }', () => ({}), false),
   g('appNodes', 'query($a: ID!) { appNodes(appRef: $a, limit: 200) { id name content } }', (_t, w) => ({ a: w.appId }), false),
@@ -366,13 +369,7 @@ const READ_DOORS: Door[] = [
  * its defect is fixed (then it moves into READ_DOORS). A sibling test pins the exact divergence, so `it.fails` cannot
  * pass on an unrelated error. The guard counts these rows as covered.
  */
-const KNOWN_RED_DOORS: Array<{ door: Door; defect: string; divergence: (key: string, ghost: string) => boolean }> = [
-  {
-    door: g('skillPlan', 'query($r: String!) { skillPlan(input: { intent: LINT, memories: [$r] }) { entries { urn name } } }', (t) => ({ r: t.id })),
-    defect: 'hadron-server#5598: `memories` answers FORBIDDEN for an unreadable memory and MEMORY_NOT_FOUND for a missing one',
-    divergence: (key, ghost) => key.includes('FORBIDDEN') && !key.includes('MEMORY_NOT_FOUND') && ghost.includes('MEMORY_NOT_FOUND'),
-  },
-];
+const KNOWN_RED_DOORS: Array<{ door: Door; defect: string; divergence: (key: string, ghost: string) => boolean }> = [];
 /** Every GraphQL and MCP row the guard counts: the matrix proper and the known-red rows. */
 const MATRIX_DOORS: Door[] = [...READ_DOORS, ...KNOWN_RED_DOORS.map((k) => k.door)];
 
