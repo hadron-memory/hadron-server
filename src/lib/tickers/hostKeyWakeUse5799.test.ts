@@ -265,3 +265,72 @@ describe('#5799 acknowledgeWakes by a host key', () => {
     expect(rows.map((x) => [x.count, x.refusedCode])).toEqual([[null, 'WAKE_PROOF_REQUESTER_MISMATCH']]);
   });
 });
+
+/** A db whose transactions cannot write a host_key_uses row: the audit insert throws, with no code. */
+function failingAudit(): Context['db'] {
+  const wrapTx = (tx: any) => new Proxy(tx, {
+    get(t, p) {
+      if (p === 'hostKeyUse') return { ...Reflect.get(t, p), create: async () => { throw new Error('audit insert failed'); } };
+      const v = Reflect.get(t, p);
+      return typeof v === 'function' ? v.bind(t) : v;
+    },
+  });
+  return new Proxy(db, {
+    get(t, p) {
+      if (p === '$transaction') return (fn: any, ...rest: any[]) => (t.$transaction as any)((tx: any) => fn(wrapTx(tx)), ...rest);
+      const v = Reflect.get(t, p);
+      return typeof v === 'function' ? v.bind(t) : v;
+    },
+  }) as Context['db'];
+}
+
+describe('#5799 an admitted call never answers without its record (blind P2, P3)', () => {
+  it('dueWakes: a failed audit insert fails the call and leaves no appKeyWakeRead row', async () => {
+    await mention('w0');
+    const r = await settle(due(keyCtx(w.hostKeyId, { db: failingAudit() })));
+    expect(r.error).toBeTruthy();
+    expect(await reads(w.hostKeyId)).toBe(0);
+    expect(await db.hostKeyUse.count()).toBe(0);
+  });
+
+  it('acknowledgeWakes, empty batch: a failed audit insert fails the call', async () => {
+    const r = await settle(ack(keyCtx(w.hostKeyId, { db: failingAudit() }), []));
+    expect(r.error).toBeTruthy();
+    expect(await db.hostKeyUse.count()).toBe(0);
+  });
+
+  it('acknowledgeWakes, nonempty batch: a failed audit insert rolls the acknowledgement back, and it can be repeated', async () => {
+    await mention('w0');
+    const proof = (await due(keyCtx(w.hostKeyId))).wakes[0].proof as string;
+    const before = await db.hostKeyUse.count();
+    const r = await settle(ack(keyCtx(w.hostKeyId, { db: failingAudit() }), [proof]));
+    expect(r.error).toBeTruthy();
+    expect(await db.hostKeyUse.count()).toBe(before);
+    // Nothing was acknowledged: the same proof is still newly acknowledged by a later, healthy call.
+    expect(await ack(keyCtx(w.hostKeyId), [proof])).toMatchObject({ acknowledged: 1, unchanged: 0 });
+  });
+});
+
+describe('#5799 the historical host grant and the plain key (blind P3)', () => {
+  it('a formerly scoped host key is refused and recorded under its latest grant\'s host', async () => {
+    await db.appKeyScope.updateMany({ where: { appKeyId: w.hostKeyId, scope: 'host:operate' }, data: { revokedAt: new Date(), revokedByUserId: w.userId } });
+    const r = await settle(due(keyCtx(w.hostKeyId)));
+    expect(codeOf(r.error)).toBe('APP_KEY_SCOPE_REQUIRED');
+    const r2 = await settle(ack(keyCtx(w.hostKeyId), []));
+    expect(codeOf(r2.error)).toBe('APP_KEY_SCOPE_REQUIRED');
+    expect((await uses(w.hostKeyId)).map((x) => [x.hostId, x.action, x.count, x.refusedCode])).toEqual([
+      [HOST, 'read', null, 'APP_KEY_SCOPE_REQUIRED'],
+      [HOST, 'wake_ack', null, 'APP_KEY_SCOPE_REQUIRED'],
+    ]);
+  });
+
+  it('a plain key acknowledging a nonempty batch records nothing', async () => {
+    await mention('w1');
+    const proof = (await due(keyCtx(w.plainKeyId))).wakes;
+    // a plain key reads the workers registered on no host; the two workers are on HOST, so it has none to acknowledge
+    expect(proof).toHaveLength(0);
+    const r = await settle(ack(keyCtx(w.plainKeyId), ['not-a-proof']));
+    expect(codeOf(r.error)).toBe('WAKE_PROOF_INVALID');
+    expect(await db.hostKeyUse.count()).toBe(0);
+  });
+});

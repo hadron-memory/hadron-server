@@ -80,16 +80,16 @@ async function decideKeyAnswer(ctx: Context, app: TaskApp, key: { appKeyId: stri
 
 /**
  * #5799: a host key's refused call is recorded in a write of its own, after the deciding transaction rolled back, so the
- * rollback cannot erase it (cor:agt:070:07). `state.recorded` is set once the call's own transaction committed its record:
+ * rollback cannot erase it (cor:agt:070:07). `state.admitted` is set once the call's own transaction committed its record:
  * a failure after that point is not a second use. A key that never held `host:operate` records nothing (the recorder).
  */
 async function recordingKeyRefusal<T>(
-  ctx: Context, key: { appKeyId: string; appId: string }, action: HostKeyAction, state: { recorded: boolean }, call: () => Promise<T>,
+  ctx: Context, key: { appKeyId: string; appId: string }, action: HostKeyAction, state: { admitted: boolean }, call: () => Promise<T>,
 ): Promise<T> {
   try { return await call(); }
   catch (error) {
     const code = (error as { extensions?: { code?: unknown } } | null)?.extensions?.code;
-    if (!state.recorded && typeof code === 'string' && /^[A-Z][A-Z0-9_]{0,63}$/.test(code)) {
+    if (!state.admitted && typeof code === 'string' && /^[A-Z][A-Z0-9_]{0,63}$/.test(code)) {
       await recordHostKeyUseApart(ctx.db, key, action, { refusedCode: code });
     }
     throw error;
@@ -135,12 +135,12 @@ type DueWakesArgs = { appRef: string; workerRefs?: string[] | null; first?: numb
 
 export async function dueWakesFor(requestCtx: Context, a: DueWakesArgs) {
   const key = appKeyCaller(requestCtx);
-  if (!key) return dueWakesBody(requestCtx, a, { recorded: false });
-  const state = { recorded: false };
+  if (!key) return dueWakesBody(requestCtx, a, { admitted: false });
+  const state = { admitted: false };
   return recordingKeyRefusal(requestCtx, key, 'read', state, () => dueWakesBody(requestCtx, a, state));
 }
 
-async function dueWakesBody(requestCtx: Context, a: DueWakesArgs, state: { recorded: boolean }) {
+async function dueWakesBody(requestCtx: Context, a: DueWakesArgs, state: { admitted: boolean }) {
   const key = appKeyCaller(requestCtx);
   const preview = a.preview === true;
   // Live platform roles: a manager arm taken from an old credential would widen the worker set (Diego P2-1).
@@ -179,7 +179,7 @@ async function dueWakesBody(requestCtx: Context, a: DueWakesArgs, state: { recor
   // The same transaction writes the audit row (key, App, workers shown, time), so a read is recorded exactly when it
   // is allowed to be returned (cor:agt:080:23).
   if (key) await decideKeyAnswer(ctx, app, key, workerIds.length, tx => authorize!(tx, selectedWorkerIds));
-  state.recorded = true;
+  state.admitted = true;
   // #2169 (R95): a call that takes stop notices declares the lane it serves, once its own answer is authorized. Written
   // whether or not anything is due, because an idle consumer is still a serving one.
   // Only a call that read the lane from its start to its end: no workerRefs, no `after` (a tail page skipped the prefix) and no
@@ -320,12 +320,13 @@ export async function acknowledgeWakesFor(requestCtx: Context, a: { proofs: stri
  * worker being one of it. The proof names the key; another key of the App, or a person, is the wrong requester.
  */
 async function acknowledgeAsKey(requestCtx: Context, key: { appKeyId: string; appId: string }, proofs: string[]) {
-  const state = { recorded: false };
+  const state = { admitted: false };
   return recordingKeyRefusal(requestCtx, key, 'wake_ack', state, async () => {
     const result = await acknowledgeAsKeyBody(requestCtx, key, proofs);
-    // An empty batch opens no transaction, so its record is a write of its own; every other call recorded in its own.
-    if (proofs.length === 0) await recordHostKeyUseApart(requestCtx.db, key, 'wake_ack', { count: 0 });
-    state.recorded = true;
+    // An empty batch decides nothing in a transaction of its own, so its record gets one here, with the recorder that throws: an
+    // admitted call never answers without its record (blind P2). Every other call records in the acknowledgement's transaction.
+    if (proofs.length === 0) await requestCtx.db.$transaction((tx) => recordHostKeyUseIfHostKey(tx, key, 'wake_ack', { count: 0 }));
+    state.admitted = true;
     return result;
   });
 }
@@ -339,7 +340,7 @@ async function acknowledgeAsKeyBody(requestCtx: Context, key: { appKeyId: string
     requester: { appKeyId: key.appKeyId },
     proofs,
     // #5799: the host key's use, in the acknowledgement's own transaction; `count` is the newly acknowledged only.
-    onAdmitted: (tx, result) => recordHostKeyUseIfHostKey(tx, key, 'wake_ack', { count: result.acknowledged }),
+    beforeCommit: (tx, result) => recordHostKeyUseIfHostKey(tx, key, 'wake_ack', { count: result.acknowledged }),
     prepareWorkers: async (tx, batch) => {
       if (batch.some(p => p.appId !== key.appId) || !(await authorizeLegacyWakeWorkers(tx, key, scope.hostId, batch.map(p => p.workerId)))) {
         throw taskError('WAKE_PROOF_REQUESTER_MISMATCH', 'This wake proof was issued to someone else.');
