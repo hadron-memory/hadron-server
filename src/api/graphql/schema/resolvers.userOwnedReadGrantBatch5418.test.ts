@@ -69,9 +69,12 @@ async function userOwned(cls: 'knowledge' | 'group') {
     data: { id: generateId(), name: `u-${generateId().slice(-6)}`, urn: `alice-${generateId().slice(-8)}:${cls}`, class: cls, visibility: null, ownerUserId: alice } as never,
   });
 }
-async function activeGrant(memoryId: string, extra: Record<string, unknown> = {}) {
+/** An ACTIVE `memory.read` grant naming `memoryId`, optionally limited to one `branch` (BLIND P3 at d812c85a: typed, and the
+ *  memory it names can never be overwritten by an option). */
+async function activeGrant(memoryId: string, opts: { branch?: string } = {}) {
+  const values = opts.branch === undefined ? { memory: memoryId } : { memory: memoryId, branch: opts.branch };
   return insertGrantUnguarded({ appId: app.id, userId: alice } as World, {
-    user_id: null, grantee_app_id: app.id, issuer_user_id: alice, action: 'memory.read', action_values: { memory: memoryId, ...extra },
+    user_id: null, grantee_app_id: app.id, issuer_user_id: alice, action: 'memory.read', action_values: values,
     activated_at: raw(DB_NOW), verification_kind: 'PASSKEY', verified_by: alice,
   } as never);
 }
@@ -168,10 +171,14 @@ describe('SEC10 P3: a batched record-gate call reads the whole-memory reach only
   it('filterReadableMemoryRecords refuses a memory only a branch grant names, and serves one a whole grant names', async () => {
     const branchOnly = await userOwned('knowledge');
     const whole = await userOwned('group');
+    const inBranch = await db.node.create({ data: { id: generateId(), memoryId: branchOnly.id, loc: 'docs:a', name: 'A', content: 'in' } as never });
     await activeGrant(branchOnly.id, { branch: 'docs' });
     await activeGrant(whole.id);
     const rows = await db.memory.findMany({ where: { id: { in: [branchOnly.id, whole.id] } }, select: MEMORY_RECORD_GATE_SELECT });
     for (const auth of [keyAuth(), runAuth()]) {
+      // Positive control (BLIND P3 at d812c85a): the branch grant is live and honoured, it serves a node inside `docs`...
+      expect(await gql(auth, `query($ref: ID!) { node(ref: $ref) { id } }`, { ref: inBranch.id })).toEqual({ data: { node: { id: inBranch.id } } });
+      // ...and still never admits the memory record through the batched record gate.
       const readable = (await filterReadableMemoryRecords(ctxOf(auth), rows)).map((m) => m.id);
       expect(readable).toEqual([whole.id]);
     }

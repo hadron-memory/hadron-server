@@ -73,12 +73,14 @@ async function userOwned(cls: 'knowledge' | 'group', marker = `body-${generateId
 }
 
 /** An ACTIVE `memory.read` grant held by `appId`, given by `issuer`. */
-async function activeGrant(values: Record<string, unknown>, opts: { appId?: string; issuer?: string; over?: Record<string, unknown> } = {}) {
+/** The grant-row fields a fixture varies on purpose (BLIND P3): only a revocation, so no option can rewrite the grant itself. */
+type GrantRowOverrides = { revoked_at: ReturnType<typeof raw>; revoked_by: string };
+async function activeGrant(values: Record<string, unknown>, opts: { appId?: string; issuer?: string; revoked?: GrantRowOverrides } = {}) {
   const appId = opts.appId ?? app.id;
   const issuer = opts.issuer ?? alice;
   return insertGrantUnguarded({ appId, userId: issuer } as World, {
     user_id: null, grantee_app_id: appId, issuer_user_id: issuer, action: 'memory.read', action_values: values,
-    activated_at: raw(DB_NOW), verification_kind: 'PASSKEY', verified_by: issuer, ...opts.over,
+    activated_at: raw(DB_NOW), verification_kind: 'PASSKEY', verified_by: issuer, ...opts.revoked,
   } as never);
 }
 async function grantScope(appKeyId: string) {
@@ -114,7 +116,9 @@ async function surfaces(auth: AuthContext, x: Awaited<ReturnType<typeof userOwne
   const find = await mcp.callTool('hadron_find_nodes', { memoryUrn: `hrn:mem:${x.m.urn}`, query: '*' }) as { isError?: boolean; content: Array<{ type: string; text: string }> };
   const findText = text(find);
   const mcpFindNodes = !find.isError && findText.includes(`**${x.urn}** (id: ${x.n.id})`)
-    ? true : findText === MCP_FIND_MISSING ? false : unexpected('hadron_find_nodes', find);
+    // hadron_find_nodes answers a missing memory as a plain (non-error) text result (server.ts, the memoryUrn branch); the
+    // tool's contract is text only, so the served and missing answers are both judged on the exact rendered text.
+    ? true : !find.isError && findText === MCP_FIND_MISSING ? false : unexpected('hadron_find_nodes', find);
 
   const rec = (await gqlData(auth, MEMORY, { ref: x.m.id })).memory;
   const record = rec?.id === x.m.id ? true : rec === null ? false : unexpected('memory(ref:)', rec);
@@ -210,7 +214,7 @@ describe('without a counting grant every surface gives the missing-memory answer
     await grantScope(keyId);
     const none = await userOwned('knowledge');
     const revoked = await userOwned('knowledge');
-    await activeGrant({ memory: revoked.m.id }, { over: { revoked_at: raw(DB_NOW), revoked_by: alice } });
+    await activeGrant({ memory: revoked.m.id }, { revoked: { revoked_at: raw(DB_NOW), revoked_by: alice } });
     const elsewhere = await userOwned('group');
     await activeGrant({ memory: elsewhere.m.id }, { appId: app2.id });
     for (const x of [none, revoked, elsewhere]) {
@@ -307,7 +311,7 @@ describe('the key\'s memory list follows the read (the FIT addition 3, cor:api:1
   it('a revoked grant lists nothing', async () => {
     await grantScope(keyId);
     const x = await userOwned('knowledge');
-    await activeGrant({ memory: x.m.id }, { over: { revoked_at: raw(DB_NOW), revoked_by: alice } });
+    await activeGrant({ memory: x.m.id }, { revoked: { revoked_at: raw(DB_NOW), revoked_by: alice } });
     expect(await listed(keyAuth(), x.m.id)).toBe(false);
   });
 });
