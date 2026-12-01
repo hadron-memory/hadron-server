@@ -63,7 +63,7 @@ describe('#5683 a handle rename re-roots the promoted private memory', () => {
   it('a durable node reference into the memory follows the new root, and a node address resolves through the alias', async () => {
     const { user, memory } = await promotedFor('before5683');
     const app = await db.app.create({ data: { name: 'A', urn: `${ORG}:app`, organizationId: orgId } });
-    const hook = await db.agentWebhook.create({ data: { organizationId: orgId, appId: app.id, name: 'h', secret: generateId(), entryNodeUrn: 'hrn:node:before5683:diary:start' } });
+    const hook = await db.agentWebhook.create({ data: { id: generateId(), organizationId: orgId, appId: app.id, name: 'h', secret: generateId(), entryNodeUrn: 'hrn:node:before5683:diary:start' } });
     await changeHandle(user.id, 'after5683');
     expect((await db.agentWebhook.findUniqueOrThrow({ where: { id: hook.id } })).entryNodeUrn).toBe('hrn:node:after5683:diary:start');
     // Node addresses are composed from the memory's URN on read; the old one reaches the same memory through the alias.
