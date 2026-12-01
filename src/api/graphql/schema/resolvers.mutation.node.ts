@@ -102,6 +102,7 @@ import {
 import { resolveMemoryRef } from '../../../lib/entityRef/memoryRef.js';
 import { resolveNodeRevRef } from '../../../lib/entityRef/nodeRevRef.js';
 import { MemoryNotFoundError } from '../../../lib/asset/gate.js';
+import { retryOnDeadlock } from '../../../lib/serializableRetry.js';
 import { resolveNodeRefForCaller } from './resolvers.nodeRefAccess.js';
 import { resolveEdgeRef } from '../../../lib/entityRef/edgeRef.js';
 import { GraphQLError } from 'graphql';
@@ -141,6 +142,7 @@ import {
 } from '../../../lib/nodeMerge.js';
 import { mapChatSeqConflict } from '../../../lib/prismaErrors.js';
 import { assertStorableText, edgeTextFields } from '../../../lib/unstorableTextInput.js';
+import { assertNoReservedJsonKey } from '../../../lib/jsonKeyReserved.js';
 import {
   requireCallerIdentity,
   type Context,
@@ -552,6 +554,10 @@ async function writeNodeCoreRaw(
         id: input.id, reason: input.reason, properties: input.properties, data: input.data,
         ...edgeTextFields(input.edges),
       });
+      // #5733: a `__proto__` key at any depth of `properties`, `data` or an inline edge's JSON cannot be stored (Prisma's
+      // Json writer drops it), so it is refused JSON_KEY_RESERVED naming the path, at the same seam: after authorization,
+      // before any write, for every node door (and the object, import and question doors that write through here).
+      assertNoReservedJsonKey({ properties: input.properties, data: input.data, ...edgeTextFields(input.edges) });
 
       // #476 / #488 — contentType conversion at the single write seam, so the
       // converted Markdown (not the source HTML/PDF) is what every downstream
@@ -3840,7 +3846,15 @@ export const nodeMutations = {
         // lands under an already-deleted prefix — the tolerated create-after-
         // delete case). READ COMMITTED (the default) is required so the count
         // runs on a fresh snapshot taken after the lock is granted.
-        await ctx.db.$transaction(async (tx) => {
+        // #5798 (cor:int:010:01): deleting the root page runs the #5640 capture trigger, whose UPDATE memories
+        // upgrades this transaction's FOR SHARE on the memory row and so can deadlock with another share holder that
+        // then wants the root node's row. Postgres aborts one side with 40P01; re-run the whole transaction (every
+        // attempt re-takes its locks and re-reads under them, and an aborted attempt wrote nothing) instead of
+        // handing the caller a deadlock. The access checks above ran before it and run again inside each attempt.
+        // Nothing in the body acts outside the database (the pending-edge reconcile runs after commit). updateNode can
+        // reach the same capture (a soft delete or restore through an update) and is NOT wrapped: out of #5798's scope.
+        await retryOnDeadlock(() => ctx.db.$transaction(async (tx) => {
+          pendingSourceMemories = []; // a retried attempt starts clean
           await lockInstallAuthoritiesFirst(tx, ctx, [memoryId, ...cascadeMemories]);
           // A dead Channel releases strict descendants for cleanup, so this
           // authoritative re-check must serialize with Channel resurrection.
@@ -4010,7 +4024,7 @@ export const nodeMutations = {
         // fast at maxWait). Large recursive deletes are rare, operator-driven
         // calls, so we take that over failing every legitimate one; chunking
         // or a concurrency cap is the follow-up if it ever bites.
-        }, { timeout: 120_000 });
+        }, { timeout: 120_000 }));
       } catch (e) {
         if (e instanceof GraphQLError) throw e; // typed NODE_HAS_DESCENDANTS
         // Prisma P2025 = record not found — wrap so a missing node surfaces a
@@ -4133,6 +4147,7 @@ export const nodeMutations = {
       // after the gates above and before the loc derives from `name` or anything is written. `loc` and `condition`
       // already refuse with their own typed codes.
       assertStorableText({ name, loc, description, data, condition });
+      assertNoReservedJsonKey({ data, condition }); // #5733: after the gates, before any write
       // #4461: only a CALLER-SUPPLIED loc is held to the contract (incl. the total cap). A derived loc is
       // `<src>:<name>:<tgt>`: two already-valid node locs and the name slugified to one valid atom of at most 64
       // characters (`deriveEdgeLoc`), so it is valid by construction and only its TOTAL can exceed the cap, through
@@ -4314,6 +4329,7 @@ export const nodeMutations = {
       }
       await requireMemoryWriteAccess({ ...ctx, installWritePreflight: true }, edgeMem.memoryId);
       assertStorableText({ name, description, data, condition }); // #4106: after the gates, before any write
+      assertNoReservedJsonKey({ data, condition }); // #5733: after the gates, before any write
       const updatedEdge = await ctx.db.$transaction(async (tx) => {
         await lockInstallAuthoritiesFirst(tx, ctx, [edgeMem.memoryId]);
         await tx.$queryRaw`SELECT id FROM memories WHERE id = ${edgeMem.memoryId} FOR SHARE`;

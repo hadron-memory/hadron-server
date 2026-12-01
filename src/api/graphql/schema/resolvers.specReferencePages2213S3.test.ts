@@ -1,22 +1,26 @@
 /**
- * #3222 (#2213 S3, cor:api:120:04) — `specBacklinksPage` and `specUnresolvedReferencesPage`, the paged siblings of
- * `specBacklinks` / `specUnresolvedReferences`.
+ * #3222 (#2213 S3, cor:api:120:04) — `specBacklinksPage` and `specUnresolvedReferencesPage`. Their unbounded siblings
+ * are removed (#5711), so the oracle for gate, refusals, order and totals is the whole list each page slices
+ * (`specBacklinksOf` / `specUnresolvedReferencesOf`).
  *
  * Pins (gate: Xanthos 6569295349):
- *   - each page field calls the SAME `loadScannableCorpus` gate as its old field: an unreadable and a missing corpus
- *     get the old field's refusal byte for byte (name, message, extensions), never an empty page;
+ *   - each page field calls the SAME `loadScannableCorpus` gate as its whole list: an unreadable and a missing corpus
+ *     get that gate's refusal byte for byte (name, message, extensions), never an empty page;
+ *   - (#5767) both pages answer the gate's refusals as literals: not-found for an unreadable, a missing and an
+ *     unreadable encrypted corpus alike, SPEC_CORPUS_ENCRYPTED_UNSUPPORTED for a readable encrypted one;
  *   - over 20 references: page 1 has 20 items, hasMore true and total the full count; the last page has hasMore
- *     false; the pages concatenated equal the old field's list exactly, order included, with no duplicate or gap;
+ *     false; the pages concatenated equal the whole list exactly, order included, with no duplicate or gap;
  *   - ties: rows identical in every output field (one URN cited many times in one field) straddle the page
  *     boundaries and the order is the same on every request;
  *   - limit 201 is served as 200; limit 0 is count-only; omitted is 20;
- *   - the old fields still return the full set.
+ *   - the whole lists hold every row.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../integrations/db/client.js';
 import { cleanDb } from '../../../test/helpers.js';
 import { generateId } from '../../../lib/id.js';
 import { resolvers, type Context } from './resolvers.js';
+import { specBacklinksOf, specUnresolvedReferencesOf } from './resolvers.specCorpus.js';
 
 vi.mock('../../../integrations/github/writeNodeToGit.js', () => ({
   writeNodeToGit: vi.fn().mockResolvedValue(undefined),
@@ -80,33 +84,74 @@ beforeEach(async () => {
   }
 });
 
-describe('the page fields share the old fields\' gate and refusals', () => {
-  it('an unreadable corpus refuses byte-identically to the old field, never an empty page', async () => {
-    const oldB = await refusalOf(resolvers.Query.specBacklinks(null, { memoryRef: draft.id, loc: 'pas:010' }, as(outsider.id)));
-    expect(oldB).not.toBe('NO_ERROR');
-    expect(await refusalOf(backlinksPage({}, as(outsider.id)))).toBe(oldB);
-    const oldU = await refusalOf(resolvers.Query.specUnresolvedReferences(null, { memoryRef: draft.id }, as(outsider.id)));
-    expect(oldU).not.toBe('NO_ERROR');
-    expect(await refusalOf(unresolvedPage({}, as(outsider.id)))).toBe(oldU);
+describe('the page fields keep the whole lists\' gate and refusals', () => {
+  it('an unreadable corpus refuses byte-identically to the whole list, never an empty page', async () => {
+    const wholeB = await refusalOf(specBacklinksOf(as(outsider.id), draft.id, 'pas:010'));
+    expect(wholeB).not.toBe('NO_ERROR');
+    expect(await refusalOf(backlinksPage({}, as(outsider.id)))).toBe(wholeB);
+    const wholeU = await refusalOf(specUnresolvedReferencesOf(as(outsider.id), draft.id));
+    expect(wholeU).not.toBe('NO_ERROR');
+    expect(await refusalOf(unresolvedPage({}, as(outsider.id)))).toBe(wholeU);
   });
 
-  it('a missing corpus refuses byte-identically to the old field', async () => {
+  it('a missing corpus refuses byte-identically to the whole list', async () => {
     const memoryRef = `hrn:mem:${org.urn}:no-such`;
-    const oldB = await refusalOf(resolvers.Query.specBacklinks(null, { memoryRef, loc: 'pas:010' }, as()));
-    expect(oldB).not.toBe('NO_ERROR');
-    expect(await refusalOf(backlinksPage({ memoryRef }))).toBe(oldB);
-    const oldU = await refusalOf(resolvers.Query.specUnresolvedReferences(null, { memoryRef }, as()));
-    expect(oldU).not.toBe('NO_ERROR');
-    expect(await refusalOf(unresolvedPage({ memoryRef }))).toBe(oldU);
+    const wholeB = await refusalOf(specBacklinksOf(as(), memoryRef, 'pas:010'));
+    expect(wholeB).not.toBe('NO_ERROR');
+    expect(await refusalOf(backlinksPage({ memoryRef }))).toBe(wholeB);
+    const wholeU = await refusalOf(specUnresolvedReferencesOf(as(), memoryRef));
+    expect(wholeU).not.toBe('NO_ERROR');
+    expect(await refusalOf(unresolvedPage({ memoryRef }))).toBe(wholeU);
+  });
+});
+
+/**
+ * #5767 item 4 — the refusals written out literally, for both pages, so a change to the shared gate's answer shows
+ * here and not only as two sides that still agree (hrn:node:hadronmemory.com:specs:cor:api:140:03: an unreadable memory
+ * answers as a missing one). These hold on the code as it is; each is proved by a mutant of `loadScannableCorpus`.
+ */
+const NOT_FOUND = {
+  name: 'MemoryNotFoundError', message: 'MEMORY_NOT_FOUND: nothing found for the given ref.', extensions: null,
+};
+const encryptedRefusal = (memoryId: string) => ({
+  name: 'GraphQLError', message: 'Reference scans do not support encrypted memories.',
+  extensions: { code: 'SPEC_CORPUS_ENCRYPTED_UNSUPPORTED', memoryId },
+});
+/** The refusal's fields as values (#5837 blind P3: the contract is the values, not the serialized key order). */
+const refusalFields = async (p: Promise<unknown>) => {
+  const r = await refusalOf(p);
+  expect(r).not.toBe('NO_ERROR');
+  return JSON.parse(r) as unknown;
+};
+
+describe.each([
+  ['specBacklinksPage', backlinksPage],
+  ['specUnresolvedReferencesPage', unresolvedPage],
+] as const)('%s refuses with the literal gate answers (#5767)', (_name, page) => {
+  it('an unreadable and a missing corpus answer the same literal not-found refusal', async () => {
+    const unreadable = await refusalFields(page({}, as(outsider.id)));
+    const missing = await refusalFields(page({ memoryRef: `hrn:mem:${org.urn}:no-such` }));
+    expect(unreadable).toStrictEqual(NOT_FOUND);
+    expect(missing).toStrictEqual(NOT_FOUND);
+  });
+
+  it('an encrypted corpus the caller can read refuses SPEC_CORPUS_ENCRYPTED_UNSUPPORTED', async () => {
+    await db.memory.update({ where: { id: draft.id }, data: { isEncrypted: true, vectorIndexEnabled: false } });
+    expect(await refusalFields(page({}))).toStrictEqual(encryptedRefusal(draft.id));
+  });
+
+  it('an encrypted corpus the caller cannot read answers not-found: readability is judged first', async () => {
+    await db.memory.update({ where: { id: draft.id }, data: { isEncrypted: true, vectorIndexEnabled: false } });
+    expect(await refusalFields(page({}, as(outsider.id)))).toStrictEqual(NOT_FOUND);
   });
 });
 
 describe.each([
-  ['specBacklinksPage', () => resolvers.Query.specBacklinks(null, { memoryRef: draft.id, loc: 'pas:010' }, as()), backlinksPage],
-  ['specUnresolvedReferencesPage', () => resolvers.Query.specUnresolvedReferences(null, { memoryRef: draft.id }, as()), unresolvedPage],
-] as const)('%s pages the old field\'s list', (_name, oldField, page) => {
-  it('page 1 is 20 with the full total; the pages concatenate to the old list, order included', async () => {
-    const full = await oldField();
+  ['specBacklinksPage', () => specBacklinksOf(as(), draft.id, 'pas:010'), backlinksPage],
+  ['specUnresolvedReferencesPage', () => specUnresolvedReferencesOf(as(), draft.id), unresolvedPage],
+] as const)('%s pages the whole list', (_name, wholeList, page) => {
+  it('page 1 is 20 with the full total; the pages concatenate to the whole list, order included', async () => {
+    const full = await wholeList();
     expect(full.length).toBeGreaterThan(20);
     const first = await page({});
     expect(first.items).toHaveLength(20);
@@ -120,7 +165,7 @@ describe.each([
   });
 
   it('rows identical in every output field straddle a page boundary in a stable order', async () => {
-    const full = await oldField();
+    const full = await wholeList();
     const keys = full.map((r) => JSON.stringify(r));
     expect(new Set(keys).size).toBeLessThan(keys.length);
     const twice = [await walk(page, 5), await walk(page, 5)];
@@ -130,7 +175,7 @@ describe.each([
 
   it('limit 201 is served as 200, 0 is count-only, past the end is empty', async () => {
     await spec('pas:050', `${repeat('pas:010', 220)} ${repeat('pas:099', 220)}`);
-    const full = await oldField();
+    const full = await wholeList();
     expect(full.length).toBeGreaterThan(201);
     expect(await page({ limit: 201 })).toEqual({ items: full.slice(0, 200), total: full.length, hasMore: true });
     expect(await page({ limit: 0 })).toEqual({ items: [], total: full.length, hasMore: full.length > 0 });
@@ -138,13 +183,13 @@ describe.each([
   });
 });
 
-describe('the old fields are unchanged', () => {
-  it('specBacklinks and specUnresolvedReferences still return every row', async () => {
-    const backlinks = await resolvers.Query.specBacklinks(null, { memoryRef: draft.id, loc: 'pas:010' }, as());
+describe('the whole lists behind the pages', () => {
+  it('hold every row', async () => {
+    const backlinks = await specBacklinksOf(as(), draft.id, 'pas:010');
     // 13 + 4 + 6 text references, then 3 edges.
     expect(backlinks).toHaveLength(26);
     expect(backlinks.slice(-3).map((r) => r.kind)).toEqual(['EDGE', 'EDGE', 'EDGE']);
-    const unresolved = await resolvers.Query.specUnresolvedReferences(null, { memoryRef: draft.id }, as());
+    const unresolved = await specUnresolvedReferencesOf(as(), draft.id);
     // 13 MISSING + 5 PLACEHOLDER text references, then 3 edges to the placeholder.
     expect(unresolved).toHaveLength(21);
   });

@@ -1054,6 +1054,17 @@ model Memory {
   syncError            String?           @map("sync_error")
   /// Versioned last completed sync outcome; null after a clean sync (or before any sync).
   lastSyncReport       String?           @map("last_sync_report")
+  /// #5640 (hrn:node:hadronmemory.com:specs:cor:int:010:01, Decided answer A) — when this memory's root page (the node at the
+  /// slug loc) was deleted in Hadron: the repository must keep no front page until a live node
+  /// exists at the slug loc again, with NO time limit, so the state must outlast the soft-deleted
+  /// tombstone that #5204's push check reads. Kept by the triggers in
+  /// prisma/git-mirror-obligation-invariants.sql (set on the slug-loc node's soft or hard delete,
+  /// cleared when a live node lands at the slug loc); step 6 of pushMemoryToGit skips the
+  /// manifest while it is set. NULL = no deletion remembered (also the state of a memory whose
+  /// root page was purged before this shipped — a stated limit, no backfill). Not set by the
+  /// sync's own repo-wins cleanup (that case is a repository-side removal, scope guard 2): the
+  /// cleanup marks its transaction and the capture trigger ignores it.
+  rootPageRemovedAt    DateTime?         @map("root_page_removed_at")
   /// Number of live unresolved PendingEdge records whose live source is in
   /// this memory (a derived projection, denormalized for dashboard display).
   pendingEdgeCount     Int               @default(0) @map("pending_edge_count")
@@ -2472,6 +2483,13 @@ model Agent {
   /// LONG_LIVED Agent that its host reports idle is reset (`worker.reset-context`), at most once an hour. Null (the default)
   /// is no cap. Written by whoever manages the Agent, like `usesTasks`. `chk_agents_context_cap` keeps it at 1 or more.
   contextCap            Int?            @map("context_cap")
+  /// How many pending or started tasks the platform's matcher lets ONE worker of this Agent hold (free for work,
+  /// hrn:node:hadronmemory.com:specs:cor:agt:060:05; Holger's direction of 2026-12-01, not yet written there). Default 1:
+  /// a worker that holds any open task is given no other, as before this column existed. A higher value lets the matcher
+  /// assign while the worker holds fewer open tasks than this. It bounds the MATCHER only: an assigner may still assign
+  /// a task directly to a worker that holds others. Written by whoever manages the Agent, like `usesTasks`.
+  /// `chk_agents_open_task_limit` keeps it from 1 to 100.
+  openTaskLimit         Int             @default(1) @map("open_task_limit")
   /// #5027 (hrn:node:hadronmemory.com:specs:cor:acl:030:01) — the home a chat takes when `startChat` names neither
   /// `memoryRef` nor `scope`. Null (the default) keeps today's behaviour. Written by whoever manages the Agent
   /// (hrn:node:hadronmemory.com:specs:cor:dmo:050:13), like `usesTasks`.
@@ -4262,6 +4280,7 @@ model App {
   cadenceClocks           LeadCadenceClock[]
   postLimitEpisodes       PostLimitEpisode[]
   startFailingEpisodes    StartFailingEpisode[]
+  relaunchStuckEpisodes   RelaunchStuckEpisode[]
   hostSweepRuns           HostSweepRun[]
   hostSweepEpisodes       HostSweepEpisode[]
   saturationEpisodes      SaturationEpisode[]
@@ -4746,6 +4765,7 @@ model Worker {
   cadenceClock       LeadCadenceClock?
   postLimitEpisodes PostLimitEpisode[]
   startFailingEpisodes StartFailingEpisode[]
+  relaunchStuckEpisodes RelaunchStuckEpisode[]
   appId             String    @map("app_id")
   agentId           String    @map("agent_id")
   /// The worker's name ("Iris") — the identity every surface renders.
@@ -4916,11 +4936,13 @@ model Worker {
   @@map("workers")
 }
 
-/// A link from an App to a memory it may read, made with `attachMemoryToApp` (hrn:node:hadronmemory.com:specs:cor:dmo:060:20, "An attached memory").
+/// An entry on an App's scope list for a memory, made with `attachMemoryToApp` (hrn:node:hadronmemory.com:specs:cor:dmo:060:20, "An attached memory").
 ///
-/// The memory is unchanged: no column of `memories` records a link. A link reaches the App's key and userless runs for
-/// READ only, and only while the attacher can read the memory in their own right, judged at use (`src/lib/appMemoryLinks.ts`);
-/// a row whose attacher lost read stays here, inert, until detached. One row per (App, memory, attacher).
+/// The memory is unchanged: no column of `memories` records an attachment. Attaching gives access to nobody (hrn:node:hadronmemory.com:specs:cor:dmo:060:22): an App
+/// acting for nobody reads outside its own memories only through a signed `memory.read` grant (hrn:node:hadronmemory.com:specs:cor:acl:140:02), never
+/// through a link. AppAttachedMemory.active is judged each time the attachments are listed (`src/lib/appMemoryLinks.ts`): a row is
+/// reported inactive while, for example, its attacher cannot read the memory, and active again once no such reason holds. Active
+/// gives no access either. The row stays until detached. One row per (App, memory, attacher).
 ///
 /// Relationships: joins App, Memory and the attacher (User); a row goes with a hard-deleted App, memory or attacher, and
 /// `mergeUsers` moves the attacher.
@@ -7933,6 +7955,7 @@ model AgentTeamEvent {
   cadenceEpisode LeadCadenceEpisode?
   postLimitEpisode PostLimitEpisode?
   startFailingEpisode StartFailingEpisode?
+  relaunchStuckEpisode RelaunchStuckEpisode?
   hostSweepEpisode HostSweepEpisode?
   saturationEpisode SaturationEpisode?
   teamDarkEpisode TeamDarkEpisode? @relation("TeamDarkRaised")
@@ -8210,6 +8233,48 @@ model StartFailingEpisode {
 
   @@index([appId, endedAt])
   @@map("start_failing_episodes")
+}
+
+/// One period during which a host reports that it cannot bring a worker back: it refused or failed a relaunch, reached
+/// its cap, or had no launch snapshot. The row opens when the server stores such a report and no episode is open for the
+/// worker; the stall evaluator's pass raises ONE task-less alarm (`alarm.relaunch-stuck`) once the episode has been open
+/// longer than the App's `relaunchAlarmMinutes`, and that alarm climbs the worker's reporting line until acknowledged.
+///
+/// Relationships: belongs to an App and to the Worker it is about, and is deleted with either. `event` is the alarm,
+/// one to one, and NULL until the pass raises it.
+///
+/// Behaviour:
+/// - Opens on a stored terminal report whose `repair` is RELAUNCH_REFUSED, RELAUNCH_FAILED, CAP_REACHED or NO_SNAPSHOT,
+///   unless the refusal's reason is PAUSED, HALTED or LEAVE_ALONE, or the worker has no open session or is PENDING as
+///   TEAM_PAUSED, PAUSED or STOPPED. `openedAt` is the server's time when it stored that report (never the host's
+///   `checkedAt`); later stay-down reports update `repair` and `repairReason` (the latest outcome) and never the clock.
+/// - At most one open episode per worker (partial unique index in prisma/relaunch-stuck-invariants.sql).
+/// - Ends (`endedAt`) on a stored RELAUNCHED report, a stored report that shows an agent, activity of the worker's live
+///   session after `openedAt`, the worker retired, its session ended, it PENDING as TEAM_PAUSED, PAUSED or STOPPED, or
+///   its App uninstalled. The end takes a raised alarm out of effect (AlarmEscalationEnd and the wake schedule read it).
+/// - A separate record from the #4247 chat notice's `Worker.repairNoticeKey`, with separate ends.
+///
+/// Rule: hrn:node:hadronmemory.com:specs:cor:agt:070:01 (with hrn:node:hadronmemory.com:specs:cor:agt:050:18 to :20).
+/// Background: #5704 (Holger QAI, answer A).
+model RelaunchStuckEpisode {
+  id           String    @id @default(cuid())
+  appId        String    @map("app_id")
+  workerId     String    @map("worker_id")
+  /// The alarm raised for the episode (agent_team_events, type `alarm.relaunch-stuck`); NULL until it is raised.
+  eventId      String?   @unique @map("event_id")
+  /// The latest stay-down outcome stored: RELAUNCH_REFUSED, RELAUNCH_FAILED, CAP_REACHED or NO_SNAPSHOT.
+  repair       String
+  /// The closed reason of a RELAUNCH_REFUSED or RELAUNCH_FAILED outcome; NULL for the other two.
+  repairReason String?   @map("repair_reason")
+  openedAt     DateTime  @map("opened_at")
+  endedAt      DateTime? @map("ended_at")
+
+  app    App             @relation(fields: [appId], references: [id], onDelete: Cascade)
+  worker Worker          @relation(fields: [workerId], references: [id], onDelete: Cascade)
+  event  AgentTeamEvent? @relation(fields: [eventId], references: [id], onDelete: Cascade)
+
+  @@index([appId, endedAt])
+  @@map("relaunch_stuck_episodes")
 }
 
 /// One period, at most an hour long, that starts when a worker's team-chat post is refused by the posting
@@ -8577,6 +8642,10 @@ model AgentTaskStallSchedule {
   /// operation it collected before the platform fails it: 5 to 1440; null is
   /// the default, 60.
   hostReportTimeoutMinutes Int?     @map("host_report_timeout_minutes")
+  /// #5704 (hrn:node:hadronmemory.com:specs:cor:agt:070:01, Holger QAI answer A) — how many minutes a host may go on reporting
+  /// that it cannot bring a worker back before the platform raises `alarm.relaunch-stuck`; also that alarm's climb step:
+  /// 1 to 10080 (chk_agent_task_stall_schedule_range); null is the default, 60.
+  relaunchAlarmMinutes     Int?     @map("relaunch_alarm_minutes")
   /// #4777 (hrn:node:hadronmemory.com:specs:cor:agt:060:16) — the roles a saturation alarm wakes: whoever manages the App
   /// sets it (setSaturationAlarmWakeRoles). Empty by default, and the platform names no role of its own. Stored trimmed,
   /// lower-cased, de-duplicated and sorted (at most 32 names of 1 to 64 characters, no ':' or whitespace); a worker's role
@@ -9074,7 +9143,9 @@ model HostKeyUse {
   /// App's host registrations or host-operations listing, read with the key;
   /// #2931: its host's tickers, `count` the rows returned) |
   /// `session` (#1969: a refused session write, always with a refusedCode; #4292: also
-  /// endAgentlessSession, accepted with refusedCode null and `count` 1 when it ended the session, else 0).
+  /// endAgentlessSession, accepted with refusedCode null and `count` 1 when it ended the session, else 0) |
+  /// `wake_ack` (#5799: `acknowledgeWakes`, `count` the proofs newly acknowledged, never the unchanged ones; `read` also
+  /// records `dueWakes`, `count` the distinct workers shown, null when refused).
   action      String
   operationId String?  @map("operation_id")
   count       Int?

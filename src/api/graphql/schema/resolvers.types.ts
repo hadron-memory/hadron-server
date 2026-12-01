@@ -1,3 +1,7 @@
+import { AppDeletePreviewCapacityError, previewAppDeleteAuthority, requireAppDeleteAccess } from './appDeleteAccess.js';
+import { isUndeletableSystemMemory, requireMemoryDeleteAccess } from './resolvers.memoryDeleteAccess.js';
+import { isReadOnlyImpersonation } from '../impersonationReadOnlyPlugin.js';
+import { isAuthorizationDenial } from './resolvers.helpers.js';
 import { judgeAppLinks } from '../../../lib/appMemoryLinks.js';
 import { readableSupersedingSessionId } from '../../../lib/sessionSuperseded.js';
 import { isNewInstallPayload } from './installationPayload.js';
@@ -15,8 +19,7 @@ import { lintSpec } from '../../../lib/specLint.js';
 import { sharedOrganizations } from './sharedOrganizations.js';
 import { projectGovernedKind } from '../../../lib/edgeGovernedKind.js';
 import { revisionApprovalOf } from '../../../lib/nodeApproval.js';
-import { requireAppKeyManager } from './appKeyManagement.js';
-import { callerIsWorkerSession } from './resolvers.instruction.js';
+import { isAppKeyInventoryReader } from './appKeyManagement.js';
 import { servedPromptOwnerFields, servedPromptTypeResolvers } from './resolvers.servedPrompt.js';
 import { isRunPrincipal } from '../../../lib/auth/runPrincipal.js';
 import { creatableAppUserMemoryClasses } from './appUserMemoryEligibility.js';
@@ -41,7 +44,7 @@ import {
   emitNodeUrnV2,
   emitEdgeUrnV2,
   emitAssetUrnV2,
-  emitActionUrnV2,
+  emitEventCodeUrnV2,
   registerEntryCode,
   emitInstalledAgentUrnV2,
   bestEffortFlatNodeUrn,
@@ -140,6 +143,30 @@ import { secretFields } from './resolvers.secret.js';
 // Request-local only: a session list computes the event memory set once.
 type SessionEventMemorySet = { ids: string[]; delegatedMemoryId: string | null };
 const sessionEventMemoryReads = new WeakMap<Context, Promise<SessionEventMemorySet>>();
+/**
+ * #5797: the ONE rule behind `Memory.shares` and `Memory.canSeeShares` (cor:dmo:060:08, Proposed; cor:acl:010:02): the caller is the STRICT
+ * owner (`memory.userId`, acting as themselves) of a PERSONAL memory. No platform-admin or org-admin branch, no impersonation; a grantee reads
+ * their own row through `myShare`. Partial-select-safe: a parent loaded without `class` or `userId` has them fetched, never defaulted; a
+ * non-personal or missing memory answers false.
+ */
+async function callerMayReadShares(
+  ctx: Context,
+  g: { id: string; class?: string; userId?: string | null },
+): Promise<boolean> {
+  // Fast path: a loaded, non-personal class needs no scoping fields.
+  if (g.class !== undefined && g.class !== 'personal') return false;
+  let cls = g.class;
+  let uId = g.userId;
+  if (cls === undefined || uId === undefined) {
+    const m = await ctx.db.memory.findUnique({ where: { id: g.id }, select: { class: true, userId: true } });
+    if (!m) return false;
+    cls = m.class;
+    uId = m.userId;
+  }
+  if (cls !== 'personal') return false;
+  return isStrictOwner(ctx, uId);
+}
+
 function sessionEventMemoryIds(ctx: Context, parentSessionId: string): Promise<string[]> {
   let read = sessionEventMemoryReads.get(ctx);
   if (!read) {
@@ -230,20 +257,21 @@ export async function resolveNodeUrnField(
 }
 
 /**
- * #2610 — `Node.actionUrn`: the register entry's action address
- * (`hrn:action:<root>:<agent-slug>:<code>`), computed on read. Non-null only
+ * #2610 / #3669 — `Node.eventCodeUrn` (and its deprecated alias `Node.actionUrn`,
+ * the same value): the register entry's event code address
+ * (`hrn:eventcode:<root>:<agent-slug>:<code>`), computed on read. Non-null only
  * for a `register:<code>` node in a LIVE Agent's system memory — the memory the
- * action URN keys on is the holding Agent's own (`Node.memoryId` here), so a
+ * event code URN keys on is the holding Agent's own (`Node.memoryId` here), so a
  * `register:` loc anywhere else names no entry. Null, never a throw, on an
  * unemittable stored code atom (charset/length): one bad row must not fail the
- * query, and a wrong action URN is worse than none.
+ * query, and a wrong event code URN is worse than none.
  *
  * #2972 — entry-hood is `registerEntryCode`'s call: a NESTED `register:a:b`
  * loc is a writable namespace loc, not an entry, and nulls QUIETLY (no repair
  * warn); the null-and-log below is reachable only for a single-atom code the
  * emitter refuses — a real entry that needs repair.
  */
-export async function resolveNodeActionUrnField(
+export async function resolveNodeEventCodeUrnField(
   n: { loc: string; memoryId: string },
   ctx: Context,
 ): Promise<string | null> {
@@ -254,14 +282,14 @@ export async function resolveNodeActionUrnField(
     select: { urn: true },
   });
   // No live Agent keys this memory (a plain memory, or a deleted Agent whose
-  // URN can no longer resolve): no action address exists for this node.
+  // URN can no longer resolve): no event code address exists for this node.
   if (!agent) return null;
   try {
-    return emitActionUrnV2(agent.urn, code);
+    return emitEventCodeUrnV2(agent.urn, code);
   } catch (err) {
     console.warn(
-      `[Node.actionUrn] register code ${JSON.stringify(code)} in memory ${n.memoryId} is not ` +
-        'emittable as an action URN; serving null. The STORED loc needs repair — this is not a ' +
+      `[Node.eventCodeUrn] register code ${JSON.stringify(code)} in memory ${n.memoryId} is not ` +
+        'emittable as an event code URN; serving null. The STORED loc needs repair — this is not a ' +
         'malformed caller request:',
       err,
     );
@@ -574,7 +602,7 @@ function loadEntryNode(ctx: Context, entryNodeUrn: string): Promise<{ memoryId: 
 function identityOnlyEdgeEndpoint(info?: GraphQLResolveInfo): boolean {
   if (!info) return false;
   const seen = new Set<string>();
-  const identity = new Set(['id', 'loc', 'name', 'urn', 'actionUrn', '__typename']);
+  const identity = new Set(['id', 'loc', 'name', 'urn', 'eventCodeUrn', 'actionUrn', '__typename']);
   function walk(set: SelectionSetNode): boolean {
     return set.selections.every(selection => {
       if (selection.kind === 'Field') return identity.has(selection.name.value);
@@ -1538,11 +1566,15 @@ export const typeResolvers = {
       _: unknown,
       ctx: Context,
     ) => portalUrlForUrn(await resolveNodeUrnField({ loc: n.loc, memoryId: n.memoryId, memory: n.memory, nodeId: n.id }, ctx)),
-    // #2610 — the action-register address for a register:<code> entry in an
-    // Agent system memory; null for every other node. A second address beside
+    // #2610 — the event code register address for a register:<code> entry in
+    // an Agent system memory; null for every other node. A second address beside
     // `urn` (which keeps resolving), computed from the holding Agent's own urn.
+    eventCodeUrn: (n: { loc: string; memoryId: string }, _: unknown, ctx: Context) =>
+      resolveNodeEventCodeUrnField(n, ctx),
+    // #3669 gate decision 2: the deprecated alias an installed CLI or portal still
+    // selects — the SAME value (the hrn:eventcode spelling), never the retired one.
     actionUrn: (n: { loc: string; memoryId: string }, _: unknown, ctx: Context) =>
-      resolveNodeActionUrnField(n, ctx),
+      resolveNodeEventCodeUrnField(n, ctx),
     // #1885 — stamped by the effective-system-memory reads (markInherited);
     // absent everywhere else, which reads as not inherited.
     inheritedFrom: (n: { inheritedFrom?: InheritedFrom }) =>
@@ -1856,6 +1888,20 @@ export const typeResolvers = {
     },
   },
   Memory: {
+    // #5688: a row does not grant access to a nested memory; repeat the record read gate.
+    canDelete: async (m: { id: string }, _: unknown, ctx: Context) => {
+      try {
+        const memory = await loadReadableMemoryRecord(ctx, m.id) as import('../../../generated/prisma/index.js').Memory | null;
+        if (!memory) return null;
+        if (isReadOnlyImpersonation(ctx) || (!ctx.userId && !ctx.appId)) return false;
+        try { await requireMemoryDeleteAccess(ctx, memory); }
+        catch (error) { if (isAuthorizationDenial(error)) return false; throw error; }
+        return !isUndeletableSystemMemory(memory);
+      } catch (error) {
+        console.warn(`[Memory.canDelete] evaluation failed for ${m.id}:`, error);
+        return null;
+      }
+    },
     // A nested Memory parent is not independent authorization to expose per-file locs.
     lastSyncReport: async (m: { id: string }, _: unknown, ctx: Context) => {
       const record = await loadReadableMemoryRecord(ctx, m.id) as { lastSyncReport: string | null } | null;
@@ -1948,33 +1994,19 @@ export const typeResolvers = {
       _: unknown,
       ctx: Context,
     ) => {
-      // Fast path: a loaded, non-personal class has no shares and needs no
-      // scoping fields — skip the fallback fetch entirely.
-      if (g.class !== undefined && g.class !== 'personal') return [];
-      // Partial-select-safe: some query paths select Memory with only a subset
-      // of fields. Fetch the missing scoping fields rather than silently
-      // returning `[]` for a real personal memory (mirrors `members` above).
-      let cls = g.class;
-      let uId = g.userId;
-      if (cls === undefined || uId === undefined) {
-        const m = await ctx.db.memory.findUnique({
-          where: { id: g.id },
-          select: { class: true, userId: true },
-        });
-        if (!m) return [];
-        cls = m.class;
-        uId = m.userId;
-      }
-      if (cls !== 'personal') return [];
-      // #1647 (cor:acl:010:02, strict owner wins): the full share list names every co-grantee, so only the memory's
-      // strict owner reads it. No platform-admin or org-admin branch, no impersonation; a grantee reads their OWN row
-      // through `myShare` and never learns of the others.
-      if (!isStrictOwner(ctx, uId)) return [];
+      // #5797: ONE predicate, shared with `canSeeShares`, so the two cannot drift. Everyone else gets the empty list.
+      if (!(await callerMayReadShares(ctx, g))) return [];
       return ctx.db.memoryShare.findMany({
         where: { memoryId: g.id },
         orderBy: { createdAt: 'asc' },
       });
     },
+    // #5797 (cor:dmo:060:08, Proposed): whether the caller may read this memory's share list, derived by the predicate `shares` calls.
+    canSeeShares: async (
+      g: { id: string; class?: string; userId?: string | null },
+      _: unknown,
+      ctx: Context,
+    ) => callerMayReadShares(ctx, g),
     // #778: the CALLER'S OWN share of this memory (they are the grantee),
     // or null. Grantee-readable, and safe where `shares` is not: it reads at
     // most the single row keyed on the composite PK (memoryId, ctx.userId), so
@@ -2072,6 +2104,27 @@ export const typeResolvers = {
     portalUrl: (g: { urn?: string | null }) => portalUrlOfEntity('memory', g.urn),
   },
   App: {
+    // #5688: check the same row-read boundary as app(ref:) for nested Apps too.
+    canDelete: async (a: { id: string }, _: unknown, ctx: Context) => {
+      try {
+        const app = await ctx.db.app.findUnique({ where: { id: a.id } });
+        // myApp exposes the current live App to its App principal even when app(ref:) does not.
+        if (!app || (!(await canReadApp(ctx, app)) && !(ctx.appId === app.id && !app.deletedAt)) || await appMemberOnlyView(ctx, a.id)) return null;
+        if (isReadOnlyImpersonation(ctx)) return false;
+        try {
+          await requireAppDeleteAccess(ctx, app);
+          await previewAppDeleteAuthority(ctx, app);
+          return true;
+        } catch (error) {
+          if (isAuthorizationDenial(error) || (error instanceof GraphQLError && error.extensions.code === 'APP_DELETED')) return false;
+          throw error;
+        }
+      } catch (error) {
+        if (error instanceof AppDeletePreviewCapacityError) return null;
+        console.warn(`[App.canDelete] evaluation failed for ${a.id}:`, error);
+        return null;
+      }
+    },
     /**
      * #4464 stage 1: the App's own role is deprecated — the field answers the
      * constant READER whatever the row stores, and no writer persists a
@@ -2336,8 +2389,8 @@ export const typeResolvers = {
       if (!app) throw authorizationDenied();
       // #3311: a nested field carries no instruction, so a worker session reaching it is headless and refused (S3b
       // admits an instructed worker through appKeys / appKeysPage only). Both the transport actor and a session row.
-      if (await callerIsWorkerSession(ctx)) throw authorizationDenied();
-      await requireAppKeyManager(ctx, app);
+      // #4528: the same predicate gates resolveUrn's appkey arm.
+      if (!(await isAppKeyInventoryReader(ctx, app))) throw authorizationDenied();
       if (a.keys) return a.keys;
       return ctx.db.appKey.findMany({
         where: { appId: a.id, revokedAt: null },

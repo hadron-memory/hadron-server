@@ -303,6 +303,15 @@ describe('#5579 — the post body', () => {
     expect(b.slice(1).includes('@')).toBe(false);
     expect(b.includes('\n')).toBe(false);
   });
+  it('(#5619) a hostile worker name or request id carrying control characters the whitespace collapse does not handle is stripped of them', () => {
+    // ESC and CSI open a terminal escape sequence; NUL and DEL are invisible. None is whitespace to `\s+`, so only escField's control-character
+    // ranges remove them: deleting the ranges leaves every one of them in the body.
+    const hostile = 'Ad\u001b[31ma\u009b2J\u0000\u007fX';
+    const b = escalationBody({ name: 'Bruce', mention: 'bruce', via: 'head' }, { id: 'w\u001b-ada', name: hostile }, { ...ENTRY, receiver: 'r\u009bx', requestId: 'req\u001b1' });
+    expect(/[\u0000-\u001f\u007f-\u009f]/.test(b)).toBe(false);
+    // The printable remainder is kept, so the strip is a strip and not a refusal.
+    expect(b).toContain('[31ma2JX');
+  });
   it('carries no wake text, detail or coverage — only the archive line\'s identity fields', () => {
     const b = escalationBody({ name: 'Bruce', mention: 'bruce', via: 'head' }, WORKER, { ...ENTRY, detail: 'secret-flow detail', text: 'another typed nudge text', coverage: ['T:2'] });
     expect(b).not.toContain('secret-flow');
@@ -355,6 +364,27 @@ describe('#5579 — posting (one closed-code line per outcome; never throws; nev
     const c = capture();
     await postNeedsPersonEscalation(esc('/tmp/posting'), walkRun({ 'w-ada': { id: 'w-bruce', name: 'Bruce' } }).run, p.run, WORKER, ENTRY, c.log);
     expect(c.lines).toEqual(['needs-person escalation not posted (refused: APP_NOT_FOUND)']);
+  });
+  // #5771: characterization pins. Without a STRING serverCode there is no typed refusal: exit 4 takes the unbound
+  // fallback, any other nonzero exit logs its number. Nothing from the envelope reaches the line.
+  it.each([
+    ['missing', {}],
+    ['a number', { serverCode: 7 }],
+    ['null', { serverCode: null }],
+    ['a boolean', { serverCode: true }],
+    ['an object', { serverCode: { text: 'private code text' } }],
+    ['an array', { serverCode: ['APP_NOT_FOUND'] }],
+  ] as const)('#5771 serverCode %s: exit 4 falls back to unbound, another exit logs its number', async (_name, fields) => {
+    const stdout = JSON.stringify({ error: { code: 4, message: 'private message', ...fields } });
+    for (const [code, line] of [
+      [4, 'needs-person escalation not posted (posting directory unbound)'],
+      [5, 'needs-person escalation not posted (post failed: exit 5)'],
+    ] as const) {
+      const p = postSpy(() => ({ code, stdout, stderr: 'private stderr' }));
+      const c = capture();
+      await postNeedsPersonEscalation(esc('/tmp/posting'), walkRun({ 'w-ada': { id: 'w-bruce', name: 'Bruce' } }).run, p.run, WORKER, ENTRY, c.log);
+      expect(c.lines).toEqual([line]);
+    }
   });
   it('a usage refusal (exit 2) logs the envelope\'s public serverCode like any other refusal', async () => {
     const p = postSpy(() => ({ code: 2, stdout: JSON.stringify({ error: { code: 'BODY_TOO_LARGE', serverCode: 'TEAM_CHAT_BODY_TOO_LARGE' } }), stderr: '' }));

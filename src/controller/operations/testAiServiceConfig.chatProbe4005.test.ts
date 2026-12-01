@@ -49,7 +49,7 @@ async function readBody(req: IncomingMessage): Promise<Record<string, unknown>> 
 
 const usage = { prompt_tokens: 20, completion_tokens: 5, total_tokens: 25 };
 /** An OpenAI chat completion with the given tool calls. */
-const oaCalls = (calls: Array<{ name: string; args: unknown }>, content: string | null = null) => ({
+const oaCalls = (calls: Array<{ name: string; args: unknown }>, content: string | null = null, finish?: string) => ({
   id: 'c-1', object: 'chat.completion', created: 0, model: 'm',
   choices: [{
     index: 0,
@@ -57,7 +57,7 @@ const oaCalls = (calls: Array<{ name: string; args: unknown }>, content: string 
       role: 'assistant', content,
       ...(calls.length ? { tool_calls: calls.map((c, i) => ({ id: `call_${i}`, type: 'function', function: { name: c.name, arguments: typeof c.args === 'string' ? c.args : JSON.stringify(c.args) } })) } : {}),
     },
-    finish_reason: calls.length ? 'tool_calls' : 'stop',
+    finish_reason: finish ?? (calls.length ? 'tool_calls' : 'stop'),
   }],
   usage,
 });
@@ -100,10 +100,10 @@ let admin: { id: string };
 let member: { id: string };
 const ctxFor = (userId: string, extra: Partial<Context> = {}): Context => ({ db, roles: [], userId, ...extra }) as Context;
 const M = resolvers.Mutation as unknown as {
-  testAiServiceConfig: (p: unknown, a: { id: string; override?: Record<string, unknown>; chatProbe?: boolean }, c: Context) => Promise<Record<string, any>>;
+  testAiServiceConfig: (p: unknown, a: { ref: string; override?: Record<string, unknown>; chatProbe?: boolean }, c: Context) => Promise<Record<string, any>>;
 };
 const run = (id: string, ctx: Context, chatProbe?: boolean, override?: Record<string, unknown>) =>
-  M.testAiServiceConfig({}, { id, override, ...(chatProbe === undefined ? {} : { chatProbe }) }, ctx);
+  M.testAiServiceConfig({}, { ref: id, override, ...(chatProbe === undefined ? {} : { chatProbe }) }, ctx);
 
 async function mkConfig(data: Record<string, unknown> = {}) {
   return db.aiServiceConfig.create({
@@ -182,7 +182,7 @@ describe('run compatibility', () => {
 });
 
 describe('the chat leg on the wire', () => {
-  it('forced: the respond tool, a forced function choice, the 64 cap; the run leg first and unchanged', async () => {
+  it('forced: the respond tool, a forced function choice, the chat cap; the run leg first and unchanged', async () => {
     const cfg = await mkConfig();
     const r = await run(cfg.id, ctxFor(admin.id), true);
     expect(r).toMatchObject({ ok: true, reply: 'OK', chat: { status: 'PASS' } });
@@ -226,10 +226,14 @@ describe('the chat leg on the wire', () => {
     expect(row.model).toBe('claude-haiku-5-5');
   });
 
+  it('the chat cap is 256 (#5668), independent of the shared constant', () => {
+    expect(AI_CONFIG_CHAT_PROBE_MAX_TOKENS).toBe(256);
+  });
+
   it('an override maxTokens never lifts either cap', async () => {
     const cfg = await mkConfig();
     await run(cfg.id, ctxFor(admin.id), true, { params: { maxTokens: 1_000_000 } });
-    expect(captured.map((c) => c.body.max_tokens)).toEqual([16, 64]);
+    expect(captured.map((c) => c.body.max_tokens)).toEqual([16, AI_CONFIG_CHAT_PROBE_MAX_TOKENS]);
     captured.length = 0;
     resetAiConfigTestLimiter();
     await run(cfg.id, ctxFor(admin.id), true, { params: { maxTokens: 8 } });
@@ -247,6 +251,17 @@ describe('the outcome matrix', () => {
     ['a non-string message', () => ({ json: oaCalls([{ name: 'respond', args: { message: 7, onTrack: true } }]) }), 'FAIL_MALFORMED'],
     ['a missing required field', () => ({ json: oaCalls([{ name: 'respond', args: { message: 'x' } }]) }), 'FAIL_MALFORMED'],
     ['arguments that are not JSON', () => ({ json: oaCalls([{ name: 'respond', args: `{"message": ${SENTINEL}` }]) }), 'FAIL_MALFORMED'],
+    // #5668: a respond call cut off at the output cap names its cause; a missing field on a call that finished stays bare.
+    ['a respond call cut off at the cap (arguments cut mid-JSON)', () => ({ json: oaCalls([{ name: 'respond', args: '{"message": "hel' }], null, 'length') }), 'FAIL_TRUNCATED'],
+    ['a cut-off call missing a required field', () => ({ json: oaCalls([{ name: 'respond', args: { message: 'x' } }], null, 'length') }), 'FAIL_TRUNCATED'],
+    ['complete arguments with a wrong-typed field at the cap are not cut off: FAIL_MALFORMED', () => ({ json: oaCalls([{ name: 'respond', args: { message: 7, onTrack: true } }], null, 'length') }), 'FAIL_MALFORMED'],
+    ['at the cap: a missing field plus a wrong-typed present field is FAIL_MALFORMED, whatever the field order', () => ({ json: oaCalls([{ name: 'respond', args: { onTrack: 7 } }], null, 'length') }), 'FAIL_MALFORMED'],
+    ['at the cap: the same mix the other way round', () => ({ json: oaCalls([{ name: 'respond', args: { message: 7 } }], null, 'length') }), 'FAIL_MALFORMED'],
+    ['at the cap: an explicit null field is complete data, FAIL_MALFORMED', () => ({ json: oaCalls([{ name: 'respond', args: { message: 'x', onTrack: null } }], null, 'length') }), 'FAIL_MALFORMED'],
+    ['at the cap: parsed arguments that are an array are FAIL_MALFORMED', () => ({ json: oaCalls([{ name: 'respond', args: '[]' }], null, 'length') }), 'FAIL_MALFORMED'],
+    ['a complete valid call that ended at the cap still passes', () => ({ json: oaCalls([{ name: 'respond', args: OK_ARGS }], null, 'length') }), 'PASS'],
+    ['a finished call missing onTrack stays FAIL_MALFORMED', () => ({ json: oaCalls([{ name: 'respond', args: { message: 'x' } }], null, 'stop') }), 'FAIL_MALFORMED'],
+    ['text cut off at the cap with no call stays FAIL_TEXT_ONLY', () => ({ json: oaCalls([], SENTINEL, 'length') }), 'FAIL_TEXT_ONLY'],
     ['a provider error', () => ({ status: 500, json: { error: { message: SENTINEL, type: 'server_error' } } }), 'FAIL_PROVIDER_UNAVAILABLE'],
   ];
   for (const [name, answer, want] of cases) {
@@ -393,7 +408,7 @@ describe('spend accounting', () => {
     expect(await db.usageEvent.count({ where: { type: 'ai-config-test-chat' } })).toBe(AI_CONFIG_TEST_LIMIT);
   });
 
-  it('a platform-funded chat leg reserves its encoded-request base plus 64 and settles to what it spent, in addition to the run leg', async () => {
+  it('a platform-funded chat leg reserves its encoded-request base plus the chat cap and settles to what it spent, in addition to the run leg', async () => {
     const host = await db.hadronServer.create({ data: { id: generateId(), url: 'https://test.hadron.local' } });
     const cfg = await mkConfig({ organizationId: null, hadronServerId: host.id });
     const r = await run(cfg.id, ctxFor(admin.id, { roles: ['ADMIN'], organizationId: org.id }), true);

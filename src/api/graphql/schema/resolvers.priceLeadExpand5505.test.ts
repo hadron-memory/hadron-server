@@ -43,10 +43,105 @@ const CONTRACT_REFUSAL = `'${REFUSAL_PREFIX ?? 'Price rows take effect at least'
 /**
  * Pin 7's rule, as a function so the pin can also prove it bites: a price-row INSERT bound that adds a lead to the
  * database clock must be refused with `<prefix> <N> seconds from now`, or the serving image would not recognise it.
+ *
+ * #5742: judged per bound, within that bound's own branch. Comments are blanked first (a phrase in a comment raises
+ * nothing), then for every bound the THEN part of the IF whose condition holds it (up to its own ELSIF, ELSE or END IF)
+ * must RAISE EXCEPTION with the recognised wording. A recognised refusal in another branch, or in the ELSE of the same
+ * IF, does not count: it is not what a row this bound refuses would meet.
  */
-const LEAD_BOUND = /effective_at\s*<\s*\(clock_timestamp\(\)[^\n]*\)\s*\+\s*interval/;
-const addsLeadWithoutRecognisedRefusal = (sql: string, prefix: string) =>
-  LEAD_BOUND.test(sql) && !new RegExp(`'${prefix} \\d+ seconds from now`).test(sql);
+const LEAD_BOUND = /effective_at\s*<\s*\(clock_timestamp\(\)[^\n]*\)\s*\+\s*interval/g;
+
+/** `sql` with `--` and `/* *\/` comments replaced by spaces (same length), string literals kept. */
+function blankSqlComments(sql: string): string {
+  let out = '';
+  for (let i = 0; i < sql.length;) {
+    if (sql[i] === "'") {
+      let j = i + 1;
+      while (j < sql.length && !(sql[j] === "'" && sql[j + 1] !== "'")) j += sql[j] === "'" ? 2 : 1;
+      out += sql.slice(i, j + 1);
+      i = j + 1;
+    } else if (sql.startsWith('--', i)) {
+      const end = sql.indexOf('\n', i);
+      const j = end === -1 ? sql.length : end;
+      out += ' '.repeat(j - i);
+      i = j;
+    } else if (sql.startsWith('/*', i)) {
+      const end = sql.indexOf('*/', i + 2);
+      const j = end === -1 ? sql.length : end + 2;
+      out += sql.slice(i, j).replace(/[^\n]/g, ' ');
+      i = j;
+    } else {
+      out += sql[i++];
+    }
+  }
+  return out;
+}
+
+/** `code` (comments already blanked) with each string literal's content replaced by spaces, so keywords inside text never count. */
+const blankStrings = (code: string) => code.replace(/'(?:[^']|'')*'/g, (s) => `'${' '.repeat(s.length - 2)}'`);
+
+/**
+ * The THEN part of the IF statement whose condition contains `at`: from that IF's THEN to its own ELSIF, ELSE or END IF
+ * at the same depth (nested IF and CASE blocks skipped). null when `at` is not in an IF condition.
+ */
+function thenPartAround(code: string, at: number): string | null {
+  const bare = blankStrings(code);
+  const ifStarts = [...bare.slice(0, at).matchAll(/\bIF\b/gi)].filter((m) => !/\bEND\s+$/i.test(bare.slice(0, m.index)));
+  const start = ifStarts.at(-1)?.index;
+  if (start === undefined) return null;
+  const token = /\bEND\s+(?:IF|CASE|LOOP)\b|\bEND\b|\bIF\b|\bCASE\b|\bBEGIN\b|\bLOOP\b|\bTHEN\b|\bELSIF\b|\bELSE\b/gi;
+  token.lastIndex = start;
+  let depth = 0;
+  let body = -1;
+  const cases: Array<{ kind: 'CASE' | 'BEGIN' | 'LOOP'; depth: number }> = [];
+  for (let m = token.exec(bare); m; m = token.exec(bare)) {
+    const word = m[0].toUpperCase().replace(/\s+/g, ' ');
+    if (word === 'CASE') cases.push({ kind: 'CASE', depth });
+    else if (cases.length && (word === 'BEGIN' || word === 'LOOP')) cases.push({ kind: word, depth });
+    else if (cases.length && (word === `END ${cases.at(-1)!.kind}` || (word === 'END' && cases.at(-1)!.kind !== 'LOOP'))) cases.pop();
+    else if (cases.at(-1)?.kind === 'CASE' && cases.at(-1)?.depth === depth && (word === 'THEN' || word === 'ELSE')) continue; // CASE's own arms
+    else if (word === 'IF') depth += 1;
+    else if (word === 'END IF') {
+      if (depth === 1 && body >= 0) return code.slice(body, m.index);
+      depth -= 1;
+    } else if (depth === 1 && word === 'THEN' && body < 0) {
+      if (m.index < at) return null; // the bound is past this IF's condition: not in a condition at all
+      body = m.index + m[0].length;
+    } else if (depth === 1 && (word === 'ELSIF' || word === 'ELSE') && body >= 0) return code.slice(body, m.index);
+  }
+  return null;
+}
+
+/** Blank nested IF/CASE blocks: a conditional refusal does not prove the outer branch refuses. */
+function outerBranchOnly(code: string): string {
+  const bare = blankStrings(code);
+  const tokens = /\bEND\s+(?:IF|CASE|LOOP)\b|\bEND\b|\bIF\b|\bCASE\b|\bBEGIN\b|\bLOOP\b/gi;
+  const stack: Array<'IF' | 'CASE' | 'BEGIN' | 'LOOP'> = [];
+  let start = -1;
+  let out = '';
+  let last = 0;
+  for (const m of bare.matchAll(tokens)) {
+    const word = m[0].toUpperCase().replace(/\s+/g, ' ');
+    if (word === 'IF' || word === 'CASE' || word === 'BEGIN' || word === 'LOOP') {
+      if (stack.length === 0) start = m.index;
+      stack.push(word);
+    } else if (stack.length && (word === `END ${stack.at(-1)}` || (word === 'END' && (stack.at(-1) === 'CASE' || stack.at(-1) === 'BEGIN')))) {
+      stack.pop();
+      if (stack.length === 0) {
+        out += code.slice(last, start) + code.slice(start, m.index + m[0].length).replace(/[^\n]/g, ' ');
+        last = m.index + m[0].length;
+      }
+    }
+  }
+  // An unclosed nested block cannot prove an unconditional refusal either.
+  return out + (stack.length ? code.slice(last, start) : code.slice(last));
+}
+
+const addsLeadWithoutRecognisedRefusal = (sql: string, prefix: string) => {
+  const code = blankSqlComments(sql);
+  const raised = new RegExp(`\\bRAISE\\s+EXCEPTION\\s+'${prefix} \\d+ seconds from now`, 'i');
+  return [...code.matchAll(LEAD_BOUND)].some((m) => !raised.test(outerBranchOnly(thenPartAround(code, m.index) ?? '')));
+};
 function prismaSqlFiles(): string[] {
   const root = new URL('../../../../prisma/', import.meta.url);
   const files = readdirSync(root).filter(f => f.endsWith('.sql')).map(f => new URL(f, root));
@@ -164,6 +259,128 @@ describe('#5505 expand: setAiModelPrice keeps a named margin over the database l
     // The rule bites: the contract arm as this test installs it passes, and the same arm reworded fails.
     expect(addsLeadWithoutRecognisedRefusal(contractArmSql(), REFUSAL_PREFIX!)).toBe(false);
     expect(addsLeadWithoutRecognisedRefusal(contractArmSql().replace(CONTRACT_REFUSAL, "'Price rows must be sixty seconds ahead'"), REFUSAL_PREFIX!)).toBe(true);
+  });
+
+  /**
+   * #5742: pin 7's rule must judge the bound and the refusal within the bound's own branch. A recognised refusal elsewhere
+   * in the file (a comment, another branch, the ELSE of the same IF) is not the refusal that branch raises, so the serving
+   * image would still meet an unrecognised message. Each fixture is the contract arm with its refusal reworded, plus the
+   * recognised wording somewhere the INSERT branch does not raise it.
+   */
+  describe('pin 7 scope (#5742): the recognised refusal must be raised in the bound\'s own branch', () => {
+    const UNRECOGNISED = "'Price rows must be sixty seconds ahead'";
+    const reworded = () => {
+      const sql = contractArmSql().replace(CONTRACT_REFUSAL, UNRECOGNISED);
+      expect(sql).toContain(`RAISE EXCEPTION ${UNRECOGNISED}`);
+      return sql;
+    };
+    const flagged = (sql: string) => addsLeadWithoutRecognisedRefusal(sql, REFUSAL_PREFIX!);
+
+    it('flags the branch when the recognised wording appears only in a -- comment inside it', () => {
+      const sql = reworded().replace(`RAISE EXCEPTION ${UNRECOGNISED}`, `-- was: RAISE EXCEPTION ${CONTRACT_REFUSAL}\n      RAISE EXCEPTION ${UNRECOGNISED}`);
+      expect(sql).toContain(CONTRACT_REFUSAL);
+      expect(flagged(sql)).toBe(true);
+    });
+
+    it('flags the branch when the recognised wording appears only in a /* */ comment', () => {
+      const sql = reworded().replace(`RAISE EXCEPTION ${UNRECOGNISED}`, `/* RAISE EXCEPTION ${CONTRACT_REFUSAL} */ RAISE EXCEPTION ${UNRECOGNISED}`);
+      expect(flagged(sql)).toBe(true);
+    });
+
+    it('flags the branch when the recognised wording is only a string it does not raise', () => {
+      const sql = reworded().replace(`RAISE EXCEPTION ${UNRECOGNISED}`, `PERFORM pg_notify('price_lead', ${CONTRACT_REFUSAL});\n      RAISE EXCEPTION ${UNRECOGNISED}`);
+      expect(sql).toContain(`pg_notify('price_lead', ${CONTRACT_REFUSAL})`);
+      expect(flagged(sql)).toBe(true);
+    });
+
+    it('flags the branch when the recognised refusal is raised only in another branch (DELETE)', () => {
+      const deleteRefusal = "'Price rows are kept: a price row is never deleted'";
+      const sql = reworded().replace(deleteRefusal, CONTRACT_REFUSAL);
+      expect(sql).toContain(`RAISE EXCEPTION ${CONTRACT_REFUSAL}`);
+      expect(flagged(sql)).toBe(true);
+    });
+
+    it('flags the branch when the recognised refusal is raised only in the ELSE of the bound\'s own IF', () => {
+      const sql = reworded().replace(
+        `RAISE EXCEPTION ${UNRECOGNISED} USING ERRCODE = '23514';\n`,
+        `RAISE EXCEPTION ${UNRECOGNISED} USING ERRCODE = '23514';\n    ELSE\n      RAISE EXCEPTION ${CONTRACT_REFUSAL} USING ERRCODE = '23514';\n`,
+      );
+      expect(sql).toContain(`ELSE\n      RAISE EXCEPTION ${CONTRACT_REFUSAL}`);
+      expect(flagged(sql)).toBe(true);
+    });
+
+    it('keeps the bound branch across CASE arms before its own refusal (#5795 F1)', () => {
+      const sql = contractArmSql().replace(
+        `RAISE EXCEPTION ${CONTRACT_REFUSAL}`,
+        `CASE WHEN false THEN PERFORM 1; ELSE PERFORM 2; END CASE;\n      RAISE EXCEPTION ${CONTRACT_REFUSAL}`,
+      );
+      expect(sql).toContain(`END CASE;\n      RAISE EXCEPTION ${CONTRACT_REFUSAL}`);
+      expect(flagged(sql)).toBe(false);
+    });
+
+    it.each(['IF', 'CASE'] as const)('flags a recognised refusal only inside a nested %s (#5795 F2)', (kind) => {
+      const nested = kind === 'IF'
+        ? `IF false THEN RAISE EXCEPTION ${CONTRACT_REFUSAL}; END IF;`
+        : `CASE WHEN false THEN RAISE EXCEPTION ${CONTRACT_REFUSAL}; ELSE PERFORM 1; END CASE;`;
+      const sql = contractArmSql().replace(`RAISE EXCEPTION ${CONTRACT_REFUSAL} USING ERRCODE = '23514';`, nested);
+      expect(sql).toContain(nested);
+      expect(flagged(sql)).toBe(true);
+    });
+
+    it.each([
+      ['BEGIN...END', 'BEGIN PERFORM 1; END;'],
+      ['LOOP...END LOOP', 'LOOP EXIT; END LOOP;'],
+    ])('flags a refusal nested in CASE after %s (#5834 blind F1)', (_name, inner) => {
+      const nested = `CASE WHEN false THEN ${inner} RAISE EXCEPTION ${CONTRACT_REFUSAL}; ELSE PERFORM 1; END CASE;`;
+      const sql = contractArmSql().replace(`RAISE EXCEPTION ${CONTRACT_REFUSAL} USING ERRCODE = '23514';`, nested);
+      expect(sql).toContain(nested);
+      expect(flagged(sql)).toBe(true);
+    });
+
+    it.each([
+      ['BEGIN...END', 'BEGIN PERFORM 1; END;'],
+      ['LOOP...END LOOP', 'LOOP EXIT; END LOOP;'],
+    ])('accepts a branch-level refusal after CASE containing %s (#5834 local delta)', (_name, inner) => {
+      const nested = `CASE WHEN false THEN ${inner} ELSE PERFORM 2; END CASE;`;
+      const sql = contractArmSql().replace(`RAISE EXCEPTION ${CONTRACT_REFUSAL}`, `${nested}\n      RAISE EXCEPTION ${CONTRACT_REFUSAL}`);
+      expect(sql).toContain(`${nested}\n      RAISE EXCEPTION ${CONTRACT_REFUSAL}`);
+      expect(flagged(sql)).toBe(false);
+    });
+
+    it.each([
+      ['CASE expression', `PERFORM CASE WHEN true THEN 1 ELSE 2 END;`],
+      ['IF and LOOP', `IF false THEN LOOP EXIT; END LOOP; ELSE PERFORM 1; END IF;`],
+    ])('accepts a branch-level refusal after %s (#5834 blind F1 control)', (_name, nested) => {
+      const sql = contractArmSql().replace(`RAISE EXCEPTION ${CONTRACT_REFUSAL}`, `${nested}\n      RAISE EXCEPTION ${CONTRACT_REFUSAL}`);
+      expect(sql).toContain(`${nested}\n      RAISE EXCEPTION ${CONTRACT_REFUSAL}`);
+      expect(flagged(sql)).toBe(false);
+    });
+
+    it('accepts a branch-level refusal beside a nested IF that raises nothing (#5795 F2 control)', () => {
+      const sql = contractArmSql().replace(
+        `RAISE EXCEPTION ${CONTRACT_REFUSAL}`,
+        `IF false THEN PERFORM 1; END IF;\n      RAISE EXCEPTION ${CONTRACT_REFUSAL}`,
+      );
+      expect(sql).toContain(`END IF;\n      RAISE EXCEPTION ${CONTRACT_REFUSAL}`);
+      expect(flagged(sql)).toBe(false);
+    });
+
+    it('controls: the shipped trigger and the contract arm (bound and recognised refusal in one branch) still pass', () => {
+      expect(flagged(SOURCE)).toBe(false);
+      expect(flagged(contractArmSql())).toBe(false);
+      // A comment in the branch does not hide a refusal that is really raised there.
+      expect(flagged(contractArmSql().replace(`RAISE EXCEPTION ${CONTRACT_REFUSAL}`, `-- the contract refusal\n      RAISE EXCEPTION ${CONTRACT_REFUSAL}`))).toBe(false);
+      // Keywords inside a string literal are text, not structure: an 'END IF' in the condition's setting name changes nothing.
+      const quoted = contractArmSql().replace("'hadron.allow_past_price_row'", "'hadron.allow_past_price_row end if'");
+      expect(quoted).toContain("'hadron.allow_past_price_row end if'");
+      expect(flagged(quoted)).toBe(false);
+    });
+
+    it('fails closed: a lead bound outside any IF condition is flagged, whatever the file raises', () => {
+      const sql = `DO $$ BEGIN PERFORM NEW.effective_at < (clock_timestamp() AT TIME ZONE 'UTC') + interval '60 seconds'; RAISE EXCEPTION ${CONTRACT_REFUSAL}; END $$;`;
+      expect(sql).toContain(`RAISE EXCEPTION ${CONTRACT_REFUSAL}`);
+      expect(flagged(sql)).toBe(true);
+    });
   });
 
   it('pin 6 (guard): the expand step leaves the database bound at "not in the past" (the contract is a later migration)', () => {

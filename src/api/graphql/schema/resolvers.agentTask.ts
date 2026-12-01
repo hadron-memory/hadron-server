@@ -140,6 +140,7 @@ import {
 import { loadAppModelGroups, matchAfterChange, matchTaskNow, matchTaskNowInTx } from '../../../lib/agentTasks/matcher.js';
 import { normalizeModelGroupName } from '../../../lib/agentTasks/modelGroups.js';
 import { checkAgainstTeamSchema, normalizeTaskProperties, propertiesFingerprint, type PropertiesFingerprint } from '../../../lib/agentTasks/properties.js';
+import { assertNoReservedJsonKey } from '../../../lib/jsonKeyReserved.js';
 import { checkOutcomeInTeamSet } from '../../../lib/agentTasks/outcomeSet.js';
 import { checkExternalIdText, normalizeExternalId, normalizeTaskReferences, referenceKind, storedTaskReferences, REFERENCE_KIND_TO_GQL, TaskReferenceError, TASK_EXTERNAL_ID_MAX, TASK_REFERENCE_TARGET_MAX, type TaskReference } from '../../../lib/agentTasks/references.js';
 import { isUniqueViolationOn } from '../../../auth/userProvision.js';
@@ -854,13 +855,16 @@ async function resolveParty(
   if ((worker === null) === (user === null)) {
     throw badInput('Name exactly one of worker or user.');
   }
-  const invalid = (ref: string) =>
-    taskError(invalidCode, `${ref} is not a ${invalidCode === 'TASK_OWNER_INVALID' ? 'possible owner' : 'possible assignee'} in this App: it must be a worker of the App that is not retired, or a person who participates in it.`, { ref });
+  // #5680, cor:api:140:01: a refusal for a reference never quotes or relays the value the caller sent, in its message
+  // or its extensions. One fixed text per code; the refusal is the same whether the ref names nobody or somebody elsewhere.
+  const label = invalidCode === 'TASK_OWNER_INVALID' ? 'owner' : 'assignee';
+  const invalid = () =>
+    taskError(invalidCode, `The ${label} you named is not a possible ${label} in this App: it must be a worker of the App that is not retired, or a person who participates in it.`);
   if (worker !== null) {
     const workerId = await resolveTaskWorkerId(ctx, app.id, worker);
-    if (!workerId) throw invalid(worker);
+    if (!workerId) throw invalid();
     const row = await ctx.db.worker.findUnique({ where: { id: workerId }, select: { appId: true, retiredAt: true } });
-    if (!row || row.appId !== app.id || row.retiredAt) throw invalid(worker);
+    if (!row || row.appId !== app.id || row.retiredAt) throw invalid();
     return { workerId };
   }
   const ref = (user as string).replace(/^@/, '');
@@ -870,11 +874,11 @@ async function resolveParty(
         where: { handle: { equals: ref, mode: 'insensitive' }, deletedAt: null },
         select: { id: true },
       });
-  if (!row) throw invalid(user as string);
+  if (!row) throw invalid();
   // The target's participation, judged on the target alone (no caller roles).
   const participates = await isAppParticipant({ db: ctx.db, userId: row.id } as Context, app);
   // (ctx.db is the write's transaction client when called from a mutation.)
-  if (!participates) throw invalid(user as string);
+  if (!participates) throw invalid();
   return { userId: row.id };
 }
 
@@ -2005,6 +2009,7 @@ export const agentTaskMutations = {
     } catch { throw badInput('payload must be a JSON object of at most 4096 bytes.'); }
     if (Buffer.byteLength(serialized, 'utf8') > 4096) throw badInput('payload must be a JSON object of at most 4096 bytes.');
     const value = JSON.parse(serialized) as Prisma.InputJsonObject;
+    assertNoReservedJsonKey({ payload: value }); // #5733: after the App gate, before the event is written
     const eventId = await inTaskWriteTx(ctx, app, actor, () => appNotFound(args.appRef), async (tx, txCtx, fresh) => {
       requireAppActionCode(fresh.urn, args.code);
       let taskId: string | null = null;

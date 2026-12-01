@@ -17,8 +17,10 @@
  * only the user row is soft-deleted. That way the pin stays red under every mutant that stops judging user
  * liveness — a mutant that drops the deleted-user refusal but keeps the membership check would still connect
  * through the live membership, and one that restores the old `findUnique` read connects through the retained
- * ADMIN roles. (The production `deleteUser` soft-deletes memberships in the same transaction; a deleted
- * non-platform-admin is therefore already refused by the membership check on main — not a red case, not pinned.)
+ * ADMIN roles. (The production `deleteUser` soft-deletes memberships in the same transaction, so a deleted
+ * non-platform-admin is normally refused by the membership check too; the stale-membership shape, a deleted
+ * plain org ADMIN whose membership row is still live, is pinned separately: the membership arm is not the
+ * liveness check.)
  *
  * Real Express app over HTTP, real database; the provider tool (emailClient) is mocked and the callback is
  * driven with a fabricated `code`, as in the #2913 suite.
@@ -78,6 +80,8 @@ let baseUrl: string;
 let adminId: string;
 let orgId: string;
 const savedEnv: Record<string, string | undefined> = {};
+/** Fixture GitHub ids are derived from this one base so no leg hard-codes its own. */
+const INITIATOR_GITHUB_ID = 558001;
 
 beforeAll(async () => {
   for (const varName of Object.values(CLIENT_ID_ENV)) savedEnv[varName] = process.env[varName];
@@ -114,7 +118,7 @@ beforeEach(async () => {
   for (const varName of Object.values(CLIENT_ID_ENV)) process.env[varName] = `${varName.toLowerCase()}-test-client`;
   // The initiator: a platform ADMIN (whose retained roles are exactly what passed the short-circuit on main)
   // with a LIVE org-ADMIN membership, so the staging isolates the user-liveness guard (header comment).
-  const admin = await db.user.create({ data: { githubId: 558001, githubUsername: 'liveness-admin', roles: ['ADMIN'] } });
+  const admin = await db.user.create({ data: { githubId: INITIATOR_GITHUB_ID, githubUsername: 'liveness-admin', roles: ['ADMIN'] } });
   adminId = admin.id;
   const org = await db.organization.create({ data: { name: 'Liveness Org', urn: 'liveness-org' } });
   orgId = org.id;
@@ -122,13 +126,15 @@ beforeEach(async () => {
 });
 
 type GqlResult = {
-  data?: Record<string, any> | null;
+  data?: Record<string, unknown> | null;
   errors?: { message: string; extensions?: Record<string, unknown> }[];
 };
 
-async function gql(query: string, userId: string | null): Promise<GqlResult> {
+async function gql(query: string, userId: string | null, roles: string[] = ['ADMIN']): Promise<GqlResult> {
   const headers: Record<string, string> = { 'content-type': 'application/json' };
-  if (userId) headers.authorization = `Bearer ${await signJwt({ sub: userId, roles: ['ADMIN'] })}`;
+  // The token's roles claim is not authority (the gates re-read roles from the database); callers that stage a
+  // plain member sign `roles: []` so the claim cannot stand in for the platform role.
+  if (userId) headers.authorization = `Bearer ${await signJwt({ sub: userId, roles })}`;
   const res = await fetch(`${baseUrl}/graphql`, { method: 'POST', headers, body: JSON.stringify({ query }) });
   return (await res.json()) as GqlResult;
 }
@@ -193,10 +199,44 @@ describe.each(PROVIDERS)('#5580 callback initiator liveness ($enum)', ({ enum: p
     expect(flow?.connectionId).toBeNull();
   });
 
+  it('a NON-admin initiator deleted mid-OAuth with a LIVE org-ADMIN membership is refused before the exchange — the membership arm is not the liveness check', async () => {
+    // F5 (Gaia, blind on #5590): every other liveness leg stages a platform ADMIN. Here the initiator is a plain
+    // org ADMIN (no platform role) whose USER row is soft-deleted while the membership row stays LIVE (production's
+    // `deleteUser` soft-deletes memberships in the same transaction, so this is the stale-membership shape a
+    // mid-flight race or a partial failure leaves behind). requireOrgRole's membership arm would admit them; only
+    // the shared deleted-user check refuses, so the pin goes red the moment that check is dropped (cor:aut:020:03).
+    const member = await db.user.create({ data: { githubId: INITIATOR_GITHUB_ID + 96, githubUsername: 'liveness-nonadmin' } });
+    await db.orgMember.create({ data: { organizationId: orgId, userId: member.id, role: 'ADMIN' } });
+    const started = await gql(START(providerEnum), member.id, []);
+    expect(started.errors).toBeUndefined();
+    const s = started.data!.startConnection as { flowId: string; authorizeUrl: string };
+    const opened = await confirmConnect(s.authorizeUrl);
+    expect(opened.status).toBe(302);
+    const state = new URL(opened.headers.get('location')!).searchParams.get('state')!;
+    await db.user.update({ where: { id: member.id }, data: { deletedAt: new Date() } });
+    // The membership row is untouched: this is what isolates the liveness guard from the membership arm.
+    expect(await db.orgMember.count({ where: { organizationId: orgId, userId: member.id, deletedAt: null } })).toBe(1);
+    mockTool(provider, `nonadmin-${email}`, `tool-nonadmin-${route}`);
+
+    const cb = await fetch(`${baseUrl}/auth/${route}/callback?code=c1&state=${state}`, { redirect: 'manual' });
+
+    expect(cb.status).toBe(200);
+    expect(await cb.text()).toContain('not_authorized');
+    // Refused BEFORE the exchange: no tool call, nothing minted to discard, no subscription, no row.
+    expect(vi.mocked(createToolConnection)).not.toHaveBeenCalled();
+    expect(vi.mocked(deleteToolConnection)).not.toHaveBeenCalled();
+    expect(vi.mocked(subscribeToolFolder)).not.toHaveBeenCalled();
+    expect(await db.exchangeConnection.count({ where: { organizationId: orgId } })).toBe(0);
+    const flow = await db.connectionFlow.findUnique({ where: { id: s.flowId } });
+    expect(flow?.settledAt).not.toBeNull();
+    expect(flow?.failureCode).toBe('not_authorized');
+    expect(flow?.connectionId).toBeNull();
+  });
+
   it('an initiator deleted DURING the tool exchange is refused at the write — the minted token is discarded, no row, flow FAILED not_authorized', async () => {
     // The org survives the deletion (a second OWNER), so the flow row and the org FK stay live and the pin
     // stays about the callback, not the sole-member org-death policy.
-    const survivor = await db.user.create({ data: { githubId: 558099, githubUsername: 'liveness-survivor' } });
+    const survivor = await db.user.create({ data: { githubId: INITIATOR_GITHUB_ID + 98, githubUsername: 'liveness-survivor' } });
     await db.orgMember.create({ data: { organizationId: orgId, userId: survivor.id, role: 'OWNER' } });
     const s = await start(providerEnum);
     const opened = await confirmConnect(s.authorizeUrl);
@@ -282,18 +322,10 @@ describe.each(PROVIDERS)('#5580 callback initiator liveness ($enum)', ({ enum: p
     // This leg isolates the MEMBERSHIP arm: the initiator is a plain org ADMIN with no platform role, so
     // only the live membership admits them, and the revoking transaction (the same authority anchors held
     // exclusive, an uncommitted membership soft-delete behind them) commits while the write waits.
-    const member = await db.user.create({ data: { githubId: 558098, githubUsername: 'liveness-member' } });
+    const member = await db.user.create({ data: { githubId: INITIATOR_GITHUB_ID + 97, githubUsername: 'liveness-member' } });
     await db.orgMember.create({ data: { organizationId: orgId, userId: member.id, role: 'ADMIN' } });
     // Signed as the member (roles re-read from the DB at every gate — the token claim is not authority).
-    const r = await fetch(`${baseUrl}/graphql`, {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        authorization: `Bearer ${await signJwt({ sub: member.id, roles: [] })}`,
-      },
-      body: JSON.stringify({ query: START(providerEnum) }),
-    });
-    const started = (await r.json()) as GqlResult;
+    const started = await gql(START(providerEnum), member.id, []);
     expect(started.errors).toBeUndefined();
     const s = started.data!.startConnection as { flowId: string; authorizeUrl: string };
     const opened = await confirmConnect(s.authorizeUrl);

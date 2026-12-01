@@ -592,9 +592,9 @@ export type PostRunner = (argv: string[], cwd: string) => Promise<RunResult>;
 
 /**
  * #5579: post the escalation for a FIRST-retained needs-person entry. One closed-code log line per outcome, never a
- * throw, never a retry, never a second credential: unset config, an unbound posting directory (CLI exit 4),
- * a refusal (the server's public code, or the class `other` for anything private), a spawn failure or an unexpected
- * error each log one line and return — the retention already happened, eviction already ran, and the delivery this
+ * throw, never a retry, never a second credential: unset config, a refusal (a string `serverCode`, classified first,
+ * with `other` for unknown codes), exit 4 without a string code (the unbound-directory fallback), a spawn failure or an
+ * unexpected error each log one line and return — the retention already happened, eviction already ran, and the delivery this
  * entry was holding continues untouched (a failed post blocks nothing and acknowledges nothing). SENT ONCE, never
  * retried: a repeat could double-page a person, and the retention's own first-write key already prevents a second
  * attempt on a later pass. Runs through the ASYNC runner and {@link runCommandAsync}'s 90 s hard kill, so neither the

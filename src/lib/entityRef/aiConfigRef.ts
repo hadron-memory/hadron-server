@@ -106,6 +106,14 @@ export function parseAiConfigUrn(ref: string): ParsedAiConfigUrn | null {
   return null;
 }
 
+/**
+ * #5280: does a config ref take the URN path? The one test `aiServiceConfig(ref:)` used (#3857), shared so every config door
+ * dispatches the same way: anything else is a primary key.
+ */
+export function isAiConfigUrnRef(ref: string): boolean {
+  return /^(?:hrn|urn):/i.test(ref.trim());
+}
+
 type AiConfigRefDb = Pick<PrismaClient, 'aiServiceConfig' | 'organization' | 'app' | 'agent' | 'urnAlias' | 'hadronServer'>;
 
 /**

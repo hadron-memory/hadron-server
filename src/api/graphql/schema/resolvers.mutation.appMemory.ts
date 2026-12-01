@@ -54,6 +54,7 @@ import { appUserMemorySlug, APP_USER_MEMORY_MAX_TAIL } from '../../../lib/appUse
 import { withFsProjectionRollback } from '../../../lib/fsProjectionRollback.js';
 import { reclaimTombstonedMemory, SPEC_MINTED_PERMANENT } from '../../../lib/mintedSpecPermanence.js';
 import { assertStorableText } from '../../../lib/unstorableTextInput.js';
+import { assertNoReservedJsonKey } from '../../../lib/jsonKeyReserved.js';
 import { MemoryNotFoundError } from '../../../lib/asset/gate.js';
 import { managesApp } from '../../../lib/auth/appManagement.js';
 import { LIVE_ORG_MEMBERSHIP } from '../../../lib/auth/liveOrgMembership.js';
@@ -298,6 +299,9 @@ export async function mintAppUserMemoryAddress(
   throw conflictWithoutUrn();
 }
 
+/** #5670 (cor:dmo:060:22, D-2026-12-01-R2): the classes whose detach an administrator of the memory's organization may do. */
+const ORG_ADMIN_DETACH_CLASSES = ['knowledge', 'group', 'app'] as const;
+
 export const appMemoryMutations = {
   /**
    * #2661 / cor:acl:010:01: NEW free-standing app memory, not an Agent's
@@ -443,6 +447,7 @@ export const appMemoryMutations = {
       slug = deriveMemorySlug(name);
     }
     assertStorableText({ shortDescription, description, tags }); // #4106: caller text, refused typed before any write
+    assertNoReservedJsonKey({ data }); // #5733: a `__proto__` key cannot be stored; after the gates, before any write
     const agentSlug = agentSlugFromUrn(agent.urn);
 
     // The write shared by both paths: the row's columns are the caller's, `urn`/`name`/tenancy/marker come from the path.
@@ -590,13 +595,16 @@ export const appMemoryMutations = {
 
   /**
    * #5185 (A3 of #5182; cor:dmo:060:20, "An attached memory"): LINK a memory the caller can read to an App. The memory row is not
-   * written. The App's key and userless runs may then READ it (`src/lib/appMemoryLinks.ts` is the one judge of that, at use).
+   * written. The link reads nothing on its own (cor:dmo:060:22): the App's key and userless runs read the memory as they would
+   * unlinked, an outside memory only through a `memory.read` grant (#5321, `src/lib/grants/readGrant.ts`), the App's own shared
+   * memories as before (#5398); `src/lib/appMemoryLinks.ts` judges only whether the link stands.
    * `agentRef` is accepted and ignored so deployed clients keep working.
    *
    * Judged top to bottom before any write, and again inside the authority transaction:
    *   person only (UNAUTHENTICATED / FORBIDDEN) -> memory unknown, deleted or unreadable in the caller's OWN right (one
-   *   MEMORY_NOT_FOUND) -> class `system` (UNSUPPORTED_MEMORY_CLASS) -> App unknown, deleted or the caller not a member (one
-   *   FORBIDDEN) -> uninstalled App (APP_UNINSTALLED). A link already held is success with nothing written.
+   *   MEMORY_NOT_FOUND) -> class `system` (UNSUPPORTED_MEMORY_CLASS) -> App unknown, deleted, or the caller neither a member nor
+   *   the owner of a user-owned App (#5584) (one FORBIDDEN) -> uninstalled App (APP_UNINSTALLED). A link already held is
+   *   success with nothing written.
    */
   attachMemoryToApp: async (
     _: unknown,
@@ -645,9 +653,12 @@ export const appMemoryMutations = {
           });
         }
         // The App, re-read under its anchor: a delete or an uninstall that committed while this waited ends the attach.
-        const liveApp = await txCtx.db.app.findUnique({ where: { id: app.id }, select: { deletedAt: true, uninstalledAt: true } });
+        // Its owner columns are re-read here too: a transfer fenced by the App anchor ends the old owner's admission (#5584).
+        const liveApp = await txCtx.db.app.findUnique({
+          where: { id: app.id }, select: { id: true, organizationId: true, ownerUserId: true, deletedAt: true, uninstalledAt: true },
+        });
         if (!liveApp || liveApp.deletedAt) throw authorizationDenied();
-        await requireAttachMembership(txCtx, app.id);
+        await requireAttachMembership(txCtx, liveApp);
         if (liveApp.uninstalledAt) {
           throw new GraphQLError('This App has been uninstalled and cannot be written to.', { extensions: { code: 'APP_UNINSTALLED' } });
         }
@@ -667,7 +678,8 @@ export const appMemoryMutations = {
 
   /**
    * #5185: remove links, never the memory. The attacher removes their own link (even after losing read); the memory's strict
-   * owner and the person who manages the App remove every link of that memory in that App. A caller with no authority over
+   * owner, the person who manages the App and (#5670) an administrator of the memory's organization, for its shared classes
+   * only (`ORG_ADMIN_DETACH_CLASSES`), remove every link of that memory in that App. A caller with no authority over
    * the link gets FORBIDDEN when they can read the memory and MEMORY_NOT_FOUND when they cannot (the same answer as an
    * unknown memory); an unknown or deleted App answers like that too (the memory is judged first, so the App side is no existence
    * oracle). No link to remove is success. The links of a soft-deleted memory cannot be detached (the anchor refuses it); they sit
@@ -706,17 +718,19 @@ export const appMemoryMutations = {
     });
     const notFound = () => new MemoryNotFoundError(memoryRef);
     // Judged on the rows as the given context sees them (inside the transaction: re-read, never the pre-lock copies).
-    //   owner:    the memory's owner, an administrator of the memory's organization, or the person who manages the App:
-    //             every link of that memory in that App
+    //   owner:    the memory's owner, the person who manages the App, or (#5670, ruling D-2026-12-01-R2, cor:dmo:060:22) an
+    //             administrator of the memory's organization when the memory is one of its SHARED classes (knowledge,
+    //             group, app; never personal or private, even one anchored in that organization): every link of that
+    //             memory in that App
     //   attacher: only their own link
     const authority = async (c: Context): Promise<'owner' | 'attacher' | null> => {
-      const memory = await c.db.memory.findUnique({ where: { id: memoryId }, select: { organizationId: true, ownerUserId: true, userId: true, deletedAt: true } });
+      const memory = await c.db.memory.findUnique({ where: { id: memoryId }, select: { organizationId: true, ownerUserId: true, userId: true, deletedAt: true, class: true } });
       const currentApp = await c.db.app.findUnique({ where: { id: appId }, select: { id: true, organizationId: true, ownerUserId: true, deletedAt: true } });
       if (!memory || memory.deletedAt || !currentApp || currentApp.deletedAt) return null;
       if (memory.userId === ctx.userId || memory.ownerUserId === ctx.userId) return 'owner';
       // c.roles: inside the transaction these are the transaction context's reloaded platform roles, never the request's.
       if (await managesApp({ db: c.db, userId: ctx.userId, roles: c.roles }, currentApp)) return 'owner';
-      if (memory.organizationId) {
+      if (memory.organizationId && (ORG_ADMIN_DETACH_CLASSES as readonly string[]).includes(memory.class)) {
         const admin = await c.db.orgMember.findFirst({
           where: { organizationId: memory.organizationId, userId: ctx.userId!, ...LIVE_ORG_MEMBERSHIP, role: { in: ['ADMIN', 'OWNER'] } },
           select: { userId: true },
@@ -771,7 +785,7 @@ const UNATTACHABLE_CLASSES = ['system', 'app'] as const;
  * Judged in `attachMemoryToApp`'s own order with its own predicates, so the door has no gate of its own to drift:
  *   person only (UNAUTHENTICATED / one FORBIDDEN for an App key, worker session, impersonation or run; these read nothing)
  *   -> one FAN_OUT_READS admission (the #1793 findNodes pattern; a refused call reads nothing) -> `resolveAttachApp`
- *   (unknown, deleted or not a member: one FORBIDDEN; uninstalled: APP_UNINSTALLED).
+ *   (unknown, deleted, or neither a member nor the owner of a user-owned App: one FORBIDDEN; uninstalled: APP_UNINSTALLED).
  * Candidates are `memoryIdsHeldIndependently`, the enumeration `holdsContentReadIndependently` judges one row of, minus deleted
  * rows, classes `system` and `app`, and every memory with ANY link row for this App (any attacher, active or inactive: a
  * surface never offers a memory as attachable while its attachment exists). `query` is a case-insensitive contains over the
@@ -818,7 +832,10 @@ export async function attachableMemoriesPage(
   return { items, total };
 }
 
-/** The attach target: unknown or deleted App, or a caller who is not a member, are ONE refusal; an uninstalled App then answers APP_UNINSTALLED. */
+/**
+ * The attach target: unknown or deleted App, or a caller who is neither a member nor the owner of a user-owned App, are ONE
+ * refusal; an uninstalled App then answers APP_UNINSTALLED.
+ */
 async function resolveAttachApp(ctx: Context, appRef: string) {
   let appId: string;
   try { ({ id: appId } = await resolveAppRef(ctx.db, appRef)); }
@@ -830,17 +847,26 @@ async function resolveAttachApp(ctx: Context, appRef: string) {
     where: { id: appId }, select: { id: true, organizationId: true, ownerUserId: true, deletedAt: true, uninstalledAt: true },
   });
   if (app.deletedAt) throw authorizationDenied();
-  await requireAttachMembership(ctx, app.id);
+  await requireAttachMembership(ctx, app);
   if (app.uninstalledAt) {
     throw new GraphQLError('This App has been uninstalled and cannot be written to.', { extensions: { code: 'APP_UNINSTALLED' } });
   }
   return app;
 }
 
-/** A live App member: today's bar for attach, now for every admitted class. No platform-admin bypass. */
-async function requireAttachMembership(ctx: Context, appId: string): Promise<void> {
+/**
+ * Who may attach to the App, for every admitted class: a live App member, or (#5584, cor:dmo:060:22 "To which App"; Holger
+ * 2026-11-30) the signed-in owner of a USER-OWNED App with no membership row, the same set `createMemoryInApp` admits
+ * (`isUserOwnerOfApp`, cor:dmo:060:20). An organization's App admits members only. No platform-admin bypass. The picker
+ * door reaches this through `resolveAttachApp`, so both doors keep one admit set.
+ */
+async function requireAttachMembership(
+  ctx: Context,
+  app: { id: string; organizationId: string | null; ownerUserId: string | null },
+): Promise<void> {
+  if (isUserOwnerOfApp(app, ctx.userId!)) return;
   const member = await ctx.db.appMember.findUnique({
-    where: { appId_userId: { appId, userId: ctx.userId! } }, select: { appId: true },
+    where: { appId_userId: { appId: app.id, userId: ctx.userId! } }, select: { appId: true },
   });
   if (!member) throw authorizationDenied();
 }
