@@ -305,4 +305,57 @@ describe('#5671 an organization rename leaves a user-rooted private memory where
     expect(await urnOf(memory.id)).toBe('mixed5671:diary');
     expect(await aliasCount(memory.id)).toBe(0);
   }, 60_000);
+
+  /**
+   * Run an organization rename and call `during` between the memory alias INSERT (the cascade's first raw write) and the
+   * memory UPDATE that follows it.
+   */
+  const renameWith = async (during: () => Promise<void>) => {
+    let fired = false;
+    await db.$transaction(async (tx) => {
+      const paused = new Proxy(tx, {
+        get(target, property) {
+          if (property !== '$executeRaw') return Reflect.get(target, property);
+          return async (strings: TemplateStringsArray, ...values: unknown[]) => {
+            const written = await target.$executeRaw(strings, ...values);
+            if (!fired) {
+              fired = true;
+              await during();
+            }
+            return written;
+          };
+        },
+      });
+      await propagateOrgUrnRename(paused, orgId, ORG, NEW_ORG);
+    }, { timeout: 30_000 });
+    expect(fired).toBe(true);
+  };
+  const changeHandle = (userId: string, handle: string) =>
+    resolvers.Mutation.updateMyProfile({}, { handle }, { db, userId, roles: [] });
+
+  it('a handle change that commits mid-cascade cannot move a skipped row without its alias', async () => {
+    const memory = await row('before5671', 'private', 'before5671:diary');
+    await renameWith(async () => { await changeHandle(memory.userId!, 'after5671'); });
+    // The set was decided before the handle changed: the row stays, and nothing claims it moved.
+    expect(await urnOf(memory.id)).toBe('before5671:diary');
+    expect(await aliasCount(memory.id)).toBe(0);
+  }, 60_000);
+
+  it('a handle change that commits mid-cascade cannot leave an alias for a row that did not move', async () => {
+    const memory = await row('mine5671', 'private', 'stale5671:diary');
+    await renameWith(async () => { await changeHandle(memory.userId!, 'stale5671'); });
+    await expectHealed(memory.id, 'stale5671:diary', `${NEW_ORG}:diary`);
+  }, 60_000);
+
+  it('a moving row is locked from before its alias is written, so its address cannot change between the two', async () => {
+    const memory = await row('someone5671', 'private', `${ORG}:diary`);
+    let refusal: unknown;
+    await renameWith(async () => {
+      refusal = await db.$queryRaw`SELECT id FROM memories WHERE id = ${memory.id} FOR UPDATE NOWAIT`
+        .then(() => null, (e: Error) => e.message);
+    });
+    // 55P03 lock_not_available.
+    expect(String(refusal)).toContain('55P03');
+    await expectHealed(memory.id, `${ORG}:diary`, `${NEW_ORG}:diary`);
+  }, 60_000);
 });
