@@ -77,6 +77,11 @@ beforeEach(async () => {
 });
 
 describe('#4280: who may link a defect to a PR', () => {
+  it('#4921 defaults to leads when the App list is empty', async () => {
+    await db.worker.update({ where: { id: f.peter.id }, data: { reportsToWorkerId: f.sam.id } });
+    expect(await code(link(asWorker(f.colin)))).toBe('DEFECT_LINK_FORBIDDEN');
+    expect((await link(asWorker(f.sam))).created).toBe(true);
+  });
   it('#4921 uses the App list, ignoring an unlisted historical role and matching case', async () => {
     await M.setAppRoleList!({}, { appRef: f.app.id, purpose: 'DEFECT_LINK', roles: ['SERVER-ENGINEER'] }, person(f.manager.id));
     expect(await code(link(asWorker(f.colin)))).toBe('DEFECT_LINK_FORBIDDEN');

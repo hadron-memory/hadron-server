@@ -80,6 +80,12 @@ beforeEach(async () => {
 });
 
 describe('#4441 the withdraw verb: who, on what, and the record', () => {
+  it('#4921 an empty list does not let a lead withdraw another person\'s verdict', async () => {
+    await db.worker.update({ where: { id: sam.id }, data: { reportsToWorkerId: peter.id } });
+    const { blind } = await negativeBlind();
+    expect(await code(asWorker(peter, (c) => withdraw(blind, c)))).toBe('REVIEW_WITHDRAW_FORBIDDEN');
+    expect(await withdrawals(blind)).toHaveLength(0);
+  });
   it('#4921 refuses an unlisted role and accepts the listed role irrespective of case', async () => {
     const { blind } = await negativeBlind();
     await M.setAppRoleList!({}, { appRef: app.id, purpose: 'REVIEW_WITHDRAW', roles: ['SERVER-ENGINEER'] }, ctx(manager.id));
