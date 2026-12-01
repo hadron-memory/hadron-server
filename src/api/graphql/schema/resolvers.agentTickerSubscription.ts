@@ -5,7 +5,6 @@ import { absentAsWorkerRefusal, assertNoWorkerSessionAgentManagement, type Agent
 import { withAuthorizedTx } from './authorizedTx.js';
 import { cleanName } from './resolvers.ticker.js';
 import { requireAgentAccess, resolveReadableAgentRef, type Context } from './resolvers.helpers.js';
-import { taskError } from './resolvers.agentTask.js';
 
 type AgentGate = { id: string; organizationId: string | null; ownerUserId: string | null };
 const absent = (e: unknown): boolean => e instanceof AgentNotFoundError;
@@ -31,7 +30,6 @@ async function change(ctx: Context, ref: string, rawName: string, op: AgentManag
     const existing = await tx.agentTickerSubscription.findUnique({ where: { agentId_normalizedName: { agentId: agent.id, normalizedName } } });
     if (add) {
       if (existing) return false;
-      if (await tx.agentTickerSubscription.count({ where: { agentId: agent.id } }) >= 100) throw taskError('BAD_USER_INPUT', 'An Agent may follow at most 100 ticker names.');
       await tx.agentTickerSubscription.create({ data: { agentId: agent.id, name, normalizedName } });
       return true;
     }
