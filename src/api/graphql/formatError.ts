@@ -35,6 +35,7 @@ import { QueryTooComplexError } from './admissionComplexity.js';
 import { TeamReadBusyError } from '../../lib/agentTasks/teamReadBudget.js';
 import { OwnerLimitReachedError } from '../../lib/ownerLimits/errors.js';
 import { NodeContentTooLargeError } from '../../lib/nodeContentLimit.js';
+import { TemplateArgsTooDeepError } from '../../lib/templateArgs.js';
 import { AuthStoreBusyError, authStoreBusyMessage, normalizeAuthStoreBusyReason } from '../../lib/authStoreBusy.js';
 import { GitCommandError } from '../../integrations/github/execGit.js';
 import { SessionExpiredError } from '../../lib/nodeCrypto.js';
@@ -84,6 +85,12 @@ const CLIENT_ERROR_MAPPINGS: readonly ClientErrorMapping[] = [
   mapping(
     (err): err is NodeContentTooLargeError => err instanceof NodeContentTooLargeError,
     (err) => ({ ...err.extensions, code: 'NODE_CONTENT_TOO_LARGE' }),
+    { silenceInSentry: true },
+  ),
+  // #5750: `args` nested past 32 levels at a render door. The caller's input, so silenced; the message is fixed.
+  mapping(
+    (err): err is TemplateArgsTooDeepError => err instanceof TemplateArgsTooDeepError,
+    () => ({ code: 'BAD_USER_INPUT' }),
     { silenceInSentry: true },
   ),
   mapping(
