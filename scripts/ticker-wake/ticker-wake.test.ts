@@ -3737,7 +3737,7 @@ describe('#5579 — the needs-person escalation post', () => {
     expect(archived().every((e) => e.postState === 'attempted')).toBe(true);
   });
 
-  it.each(['fallback', 'owner', 'transport', 'graphql', 'definitive'])('#5754 handles %s destination resolution without guessing on failure', async (leg) => {
+  it.each(['fallback', 'owner', 'transport', 'graphql', 'error-object', 'definitive'])('#5754 handles %s destination resolution without guessing on failure', async (leg) => {
     const { c, run } = twoRetained();
     f.wakes = [];
     const row = { state: 'ambiguous', coverage: ['T:1'], receiver: 'term_old#inc-old', at: T0 - 3600000,
@@ -3750,8 +3750,8 @@ describe('#5579 — the needs-person escalation post', () => {
       f.orgManagersError = 'forbidden';
     }
     const config = leg !== 'owner' ? { ...c, tickerEscalation: { ...c.tickerEscalation, fallbackDestination: 'Fallback' } } : c;
-    const lookup = async (argv: string[]) => (leg === 'transport' || leg === 'graphql') && argv[2]?.includes('reportsTo')
-      ? { code: leg === 'transport' ? 1 : 0, stdout: JSON.stringify({ data: { worker: { reportsTo: { id: 'bad', name: 'Unsafe' } } }, ...(leg === 'graphql' ? { errors: [{ message: 'denied' }] } : {}) }), stderr: '' }
+    const lookup = async (argv: string[]) => (leg === 'transport' || leg === 'graphql' || leg === 'error-object') && argv[2]?.includes('reportsTo')
+      ? { code: leg === 'transport' ? 1 : 0, stdout: JSON.stringify({ data: { worker: { reportsTo: { id: 'bad', name: 'Unsafe' } } }, ...(leg === 'graphql' ? { errors: [{ message: 'denied' }] } : {}), ...(leg === 'error-object' ? { error: { code: 'DENIED' } } : {}) }), stderr: '' }
       : run(argv);
     await pass(config, run, { now: () => T0, budgetMs: 120_000, runAsync: lookup, runPost: f.runPost }, (l) => lines.push(l));
     if (leg === 'owner' || leg === 'definitive') {
