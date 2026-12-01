@@ -71,10 +71,10 @@ describe('runUsageGrowthReport log line (#5608)', () => {
     expect(first).toMatch(/table_bytes=\d+/);
     expect(first).toMatch(/db_bytes=\d+/);
     expect(first).toMatch(/rows_7d=2/);
-    expect(first).toMatch(/bytes_since_last=unknown/);
+    expect(first).toMatch(/ table_bytes_since_last=unknown /);
     await runUsageGrowthReport(db, state, new Date(NOW.getTime() + 24 * H));
     const second = String(log.mock.calls.at(-1)?.[0]);
-    expect(second).toMatch(/bytes_since_last=-?\d+/);
+    expect(second).toMatch(/ table_bytes_since_last=-?\d+ /);
   });
 });
 
