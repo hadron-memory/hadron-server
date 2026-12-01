@@ -35,6 +35,7 @@ import { listAppInstallations } from '../../../lib/appInstallations.js';
 // the generic node-write surface stays open (off-road writes are legal and,
 // once the schema is declared, are themselves held to it by the #725 seam).
 import { GraphQLError } from 'graphql';
+import { assertNoReservedJsonKey } from '../../../lib/jsonKeyReserved.js';
 import { Prisma } from '../../../generated/prisma/index.js';
 import type { InputJsonValue } from '../../../generated/prisma/runtime/library.js';
 import { generateId } from '../../../lib/id.js';
@@ -752,6 +753,7 @@ export const teamWorkMutations = {
     }
     await requireTeamWorkAccess(ctx, app, 'record');
     const { sessionId, workerName, workerId, llmModel, sessionUserId } = await resolveWorkSession(ctx, app, sessionRef);
+    assertNoReservedJsonKey({ detail }); // #5733: after the record gate and the session, before the worklog bootstrap or write
     // Computed ONCE and used by both the stored row and the returned item —
     // two independent `??` expressions let a mutant swap precedence in the
     // stored row alone and survive every receipt-only assertion (Ella, #1401).
