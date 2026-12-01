@@ -42,8 +42,9 @@ const mcp = async (memoryUrn: string, input: Record<string, unknown>, uid = user
   parseToolJson(await createTestableMcpServer(auth(uid)).callToolText('hadron_find_objects', { memoryUrn, type: 'rec', ...input }));
 
 async function mkMemory(slug: string) {
+  // Made plaintext; the `enc` row is flipped to encrypted after its nodes are written (beforeEach).
   const m = await db.memory.create({
-    data: { name: slug, urn: `${org.urn}:${slug}`, class: 'knowledge', visibility: 'ORGANIZATION', organizationId: org.id, schema: schema as never },
+    data: { name: slug, urn: `${org.urn}:${slug}`, class: 'knowledge', visibility: 'ORGANIZATION', organizationId: org.id, schema: schema as never, isEncrypted: false },
     select: { id: true, urn: true },
   });
   await db.node.create({ data: { id: generateId(), memoryId: m.id, loc: 'rec:one', name: 'one', objectType: 'rec', data: { tools: ['web_search'] }, properties: { k: 1, label: 'a' } } as never });
@@ -127,14 +128,23 @@ describe('#5650 hadron_find_objects (MCP)', () => {
     expect(out.encryptedLeftOut).toEqual([enc.urn]);
   });
 
+  it('#5676: the live notice text is byte-identical: same keys, same order, same text', async () => {
+    const text = await createTestableMcpServer(auth()).callToolText('hadron_find_objects', { memoryUrn: enc.urn, type: 'rec', where: dataWhere });
+    expect(text).toBe(JSON.stringify({ objects: [], total: 0, degraded: 'encrypted_data_left_out', encryptedLeftOut: [enc.urn] }, null, 2));
+  });
+
   it('a tool error is not read as a notice', async () => {
-    const text = await createTestableMcpServer(auth()).callToolText('hadron_find_objects', { memoryUrn: enc.urn, type: 'rec', where: { bogus: 1 } });
+    const res = await createTestableMcpServer(auth()).callTool('hadron_find_objects', { memoryUrn: enc.urn, type: 'rec', where: { bogus: 1 } }) as { isError?: boolean; content: Array<{ text: string }> };
+    const text = res.content[0].text;
+    // The invalid-filter refusal itself, not just any `Error: ` text (a generic resolver failure shares the prefix).
+    expect(res.isError).toBe(true);
     expect(text).toMatch(TOOL_REFUSAL);
+    expect(text).toContain('filter.where: a leaf must carry exactly one operator');
   });
 
   it('#5676: the refusal matcher does not match an ordinary answer', async () => {
     const text = await createTestableMcpServer(auth()).callToolText('hadron_find_objects', { memoryUrn: enc.urn, type: 'rec', where: dataWhere });
-    expect(text).toContain('"objects": [');
+    expect(Array.isArray(parseToolJson(text).objects)).toBe(true);
     expect(text).not.toMatch(TOOL_REFUSAL);
   });
 

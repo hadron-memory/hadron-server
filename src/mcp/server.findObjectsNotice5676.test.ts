@@ -47,7 +47,7 @@ describe('#5676 hadron_find_objects reads the notice through encryptedNoticeOf',
     expect(Object.keys(out)).toEqual(['objects', 'total']);
   });
 
-  it('byte-identical on the answer the real resolver gives: same keys, same order, same text', async () => {
+  it('byte-identical on the notice shape the real resolver emits (stubbed fixture): same keys, same order, same text', async () => {
     const text = await callWith({ objects: [], total: 0, degraded: 'encrypted_data_left_out', encryptedLeftOut: [MEM] });
     expect(text).toBe(JSON.stringify({ objects: [], total: 0, degraded: 'encrypted_data_left_out', encryptedLeftOut: [MEM] }, null, 2));
   });
