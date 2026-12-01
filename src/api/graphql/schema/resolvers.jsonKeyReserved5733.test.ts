@@ -15,7 +15,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApolloServer } from '@apollo/server';
 import { db } from '../../../integrations/db/client.js';
-import { cleanDb } from '../../../test/helpers.js';
+import { cleanDb, createDbAppAgent, createDbAppWithKey } from '../../../test/helpers.js';
 import { generateId } from '../../../lib/id.js';
 import { typeDefs } from './typeDefs.js';
 import { resolvers, type Context } from './resolvers.js';
@@ -113,7 +113,7 @@ describe('updateMemory refuses a __proto__ key at any depth, writing nothing (#5
   });
 });
 
-describe('createMemory refuses a __proto__ data key (#5733; createMemoryInApp is PR 2)', () => {
+describe('createMemory refuses a __proto__ data key (#5733)', () => {
   it('createMemory: data → refused, no memory', async () => {
     const count = await db.memory.count();
     await reserved(M.createMemory({}, { orgRef: org.id, name: 'New', slug: 'new', memoryClass: 'knowledge', vectorIndexEnabled: false, data: j(`{"__proto__":{"p":"${SECRET}"}}`) }, ctx(admin.id)), 'data.__proto__');
@@ -124,6 +124,35 @@ describe('createMemory refuses a __proto__ data key (#5733; createMemoryInApp is
     const data = j('{"c":1,"x__proto__":2}');
     const made = await M.createMemory({}, { orgRef: org.id, name: 'Ok', slug: 'ok', memoryClass: 'knowledge', vectorIndexEnabled: false, data }, ctx(admin.id));
     expect((await db.memory.findUniqueOrThrow({ where: { id: made.id } })).data).toEqual(data);
+  });
+});
+
+describe('createMemoryInApp refuses a __proto__ data key (#5733, LOCAL F1)', () => {
+  const inApp = async (data: unknown, userId: string) => {
+    const agent = await db.agent.create({ data: { id: generateId(), name: 'coach', urn: `${org.urn}:coach`, organizationId: org.id } });
+    const { app } = await createDbAppWithKey(db, 'tutor5733', org.id);
+    await createDbAppAgent(db, app.id, agent.id);
+    return M.createMemoryInApp({}, { appRef: app.id, agentRef: agent.id, memoryClass: 'knowledge', name: 'In app', data }, ctx(userId));
+  };
+
+  it('createMemoryInApp: data → refused, no memory', async () => {
+    const count = await db.memory.count();
+    await reserved(inApp(j(`{"x":1,"deep":{"__proto__":{"p":"${SECRET}"}}}`), admin.id), 'data.deep.__proto__');
+    expect(await db.memory.count()).toBe(count);
+  });
+
+  it('control: createMemoryInApp stores ordinary data as sent', async () => {
+    const data = j('{"c":1,"x__proto__":2}');
+    const made = await inApp(data, admin.id);
+    expect((await db.memory.findUniqueOrThrow({ where: { id: made.id } })).data).toEqual(data);
+  });
+
+  it('a caller the App refuses keeps that answer, whatever the JSON holds', async () => {
+    const count = await db.memory.count();
+    const err: any = await inApp(j('{"__proto__":{"p":1}}'), outsider.id).then(() => null, (e) => e);
+    expect(err).not.toBeNull();
+    expect(err.extensions?.code).not.toBe('JSON_KEY_RESERVED');
+    expect(await db.memory.count()).toBe(count);
   });
 });
 
