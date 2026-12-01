@@ -3688,7 +3688,7 @@ describe('#5579 — the needs-person escalation post', () => {
   const needsPersonFile = () => join(dir, 'ticker-wake', 'needs-person.json');
   const archived = () => (existsSync(needsPersonFile()) ? Object.values(JSON.parse(readFileSync(needsPersonFile(), 'utf8'))) : []) as any[];
   /** pass() with the escalation posting directory configured; the head is f.heads. */
-  const goEsc = (opts: { dry?: boolean; now?: () => number } = {}) =>
+  const goEsc = (opts: { dry?: boolean; now?: () => number; budgetMs?: number } = {}) =>
     pass({ ...cfg(), tickerEscalation: { postingDir: '/tmp/posting' } }, f.run, { runPost: f.runPost, ...opts }, (l) => lines.push(l));
   const bodies = () => f.posts.map((p) => p.argv[p.argv.length - 1]);
   async function stuck() {
