@@ -1,4 +1,3 @@
-import { randomUUID } from 'node:crypto';
 /**
  * #5637 — `NodeFilter.allNodeTypes`: ask for every node type (the CLI's `--all-types`).
  *
@@ -8,6 +7,7 @@ import { randomUUID } from 'node:crypto';
  * BAD_USER_INPUT naming the fields and echoing no value, on every path (findNodes and appNodes). `false` / null read
  * as omitted. `appNodes` applies no node-type default, so the option is accepted there and changes nothing.
  */
+import { randomUUID } from 'node:crypto';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../integrations/db/client.js';
 import { cleanDb, createDbAppWithKey, createDbOrgAndGraph } from '../../../test/helpers.js';
@@ -188,6 +188,26 @@ describe('naming types together with it is refused (BAD_USER_INPUT, fields named
   });
 });
 
+describe('null names and the comment scope', () => {
+  it('explicit null nodeType / nodeTypes beside allNodeTypes: true is not "naming": it works', async () => {
+    const res = await findNodes({ filter: { memoryRefs: [memoryId], childrenOf: 'conv', allNodeTypes: true, nodeType: null, nodeTypes: null } });
+    expect(locs(res)).toEqual(ALL);
+  });
+
+  it('contentScope still decides comments: COMMENTS returns only the comment, ALL adds it to the content', async () => {
+    const target = await db.node.findFirstOrThrow({ where: { memoryId, loc: 'conv:info' } });
+    await db.$transaction(async (tx) => {
+      await tx.node.create({ data: { id: 'comment5637b', memoryId, loc: 'conv:cmt', name: 'comment marker', nodeType: 'comment', content: 'marker comment' } });
+      await tx.commentMeta.create({ data: { nodeId: 'comment5637b', targetNodeId: target.id, threadState: 'OPEN', authorKey: 'u:5637' } });
+      await tx.edge.create({ data: { memoryId, sourceId: 'comment5637b', targetId: target.id, loc: 'cmt-anchor-b', name: 'comment-anchor', governedKind: 'COMMENT_ANCHOR', anchorRevNo: 1, anchorApprovalHash: 'a'.repeat(64) } });
+    });
+    const only = await findNodes({ query: 'marker', mode: 'keyword', filter: { memoryRefs: [memoryId], allNodeTypes: true, contentScope: 'COMMENTS' } });
+    expect(locs(only)).toEqual(['conv:cmt']);
+    const both = await findNodes({ query: 'marker', mode: 'keyword', filter: { memoryRefs: [memoryId], allNodeTypes: true, contentScope: 'ALL' } });
+    expect(locs(both)).toEqual(expect.arrayContaining(['conv:cmt', ...ALL]));
+  });
+});
+
 describe('appNodes: accepted, changes nothing, the refusal applies', () => {
   let appId: string;
   beforeEach(async () => {
@@ -200,6 +220,8 @@ describe('appNodes: accepted, changes nothing, the refusal applies', () => {
 
   it('the same answer with true, false, null and omitted', async () => {
     const base = await Q.appNodes(null, { appRef: appId, filter: {} }, admin());
+    // Not vacuous: appNodes applies no node-type default, so the base answer holds the hidden types too.
+    expect(base.map((n: any) => n.loc)).toEqual(expect.arrayContaining(['conv:sys', 'conv:chat', 'conv:info']));
     for (const allNodeTypes of [true, false, null]) {
       const res = await Q.appNodes(null, { appRef: appId, filter: { allNodeTypes } }, admin());
       expect(res.map((n: any) => n.loc).sort()).toEqual(base.map((n: any) => n.loc).sort());

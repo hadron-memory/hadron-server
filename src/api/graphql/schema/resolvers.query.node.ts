@@ -144,7 +144,8 @@ import { canReadAppRun } from './resolvers.appRun.js';
 
 /**
  * #3113 — the validated `filter.nodeTypes` list (or null), refused as
- * BAD_USER_INPUT. Pure, so findNodes and appNodes run it before admission, scope
+ * BAD_USER_INPUT. #5637: it first judges `filter.allNodeTypes` (true together with `nodeType` or `nodeTypes` is the same
+ * refusal), so a mixed request always gets that answer; the boolean itself is read as `filter.allNodeTypes === true`. Pure, so findNodes and appNodes run it before admission, scope
  * resolution and every early return: a bad list is never silently ignored.
  */
 function nodeTypesOrRefuse(filter: Parameters<typeof checkNodeTypesFilter>[0] & Parameters<typeof checkAllNodeTypesFilter>[0], surface: string): string[] | null {
