@@ -3831,16 +3831,15 @@ describe('#5579 — the needs-person escalation post', () => {
       [JSON.stringify([first.workerId, first.receiver, first.at, null])]: first,
       [JSON.stringify([second.workerId, second.receiver, second.at, null])]: second,
     }));
-    const withFallback = { ...c, tickerEscalation: { ...c.tickerEscalation, fallbackDestination: 'Bill' } };
     const lookup = async (argv: string[]) => {
       if (argv.some((v) => v === 'w=w-0')) throw new Error('injected lookup outage');
       return run(argv);
     };
-    await pass(withFallback, run, { now: () => T0, budgetMs: 120_000, runAsync: lookup, runPost: f.runPost }, (l) => lines.push(l));
+    await pass(c, run, { now: () => T0, budgetMs: 120_000, runAsync: lookup, runPost: f.runPost }, (l) => lines.push(l));
     expect(f.posts).toHaveLength(0);
     const state = archived();
     expect(state.find((e) => e.workerId === 'w-0').enqueueSeq).toBeGreaterThan(state.find((e) => e.workerId === 'w-1').enqueueSeq);
-    await pass(withFallback, run, { now: () => T0 + 1, budgetMs: 120_000, runAsync: lookup, runPost: f.runPost }, (l) => lines.push(l));
+    await pass(c, run, { now: () => T0 + 1, budgetMs: 120_000, runAsync: lookup, runPost: f.runPost }, (l) => lines.push(l));
     expect(f.posts).toHaveLength(1);
     expect(f.posts[0].argv.at(-1)).toContain('w-1');
   });
