@@ -61,6 +61,14 @@ describe('#5736 hadron_check_node_schema', () => {
     const ctx = { db, userId: member, roles: ['READER'] } as Context;
     expect((await resolvers.Query.checkNodeSchema(null, { nodeRef: ok.id }, ctx)).status).toBe('CONFORMS');
     expect(await as(member).callToolText('hadron_check_node_schema', { nodeUrn: urnOf('ok') })).toContain('conforms');
+    const plain = await mk('plain');
+    const g1 = await resolvers.Query.checkNodeSchema(null, { nodeRef: plain.id }, ctx);
+    expect([g1.status, g1.notApplicableReason]).toEqual(['NOT_APPLICABLE', 'NO_OBJECT_TYPE']);
+    expect(await as(member).callToolText('hadron_check_node_schema', { nodeUrn: urnOf('plain') })).toContain('this node has no object type');
+    await db.memory.update({ where: { id: memoryId }, data: { schema: null as never } });
+    const g2 = await resolvers.Query.checkNodeSchema(null, { nodeRef: plain.id }, ctx);
+    expect([g2.status, g2.notApplicableReason]).toEqual(['NOT_APPLICABLE', 'NO_MEMORY_SCHEMA']);
+    expect(await as(member).callToolText('hadron_check_node_schema', { nodeUrn: urnOf('plain') })).toContain('this memory has no schema');
   });
 
   it('a missing node, a deleted node and an unreadable node answer identical text', async () => {

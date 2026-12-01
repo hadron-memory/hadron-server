@@ -387,7 +387,7 @@ const READ_DOORS: Door[] = [
   m('get_next_node', 'hadron_get_next_node', (t) => ({ parent: node(t) })),
   m('list_nodes', 'hadron_list_nodes', (t) => ({ memoryUrn: mem(t) })),
   m('validate', 'hadron_validate', (t) => ({ memoryUrn: mem(t) }), { reach: (out) => / in \d+ nodes/.test(out) }),
-  m('check_node_schema', 'hadron_check_node_schema', (t) => ({ nodeUrn: node(t) }), { reach: (out) => /Schema check/.test(out) }),
+  m('check_node_schema', 'hadron_check_node_schema', (t) => ({ nodeUrn: node(t) }), { reach: (out) => /Schema check|^\[schema\]/.test(out) }),
   m('list_comments', 'hadron_list_comments', (t) => ({ targetRef: node(t) })),
   m('get_comment', 'hadron_get_comment', (t) => ({ commentRef: t.commentId })),
   m('get_object(id)', 'hadron_get_object', (t) => ({ ref: t.objectId })),

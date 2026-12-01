@@ -76,10 +76,11 @@ describe('#5736 1. one node loaded', () => {
           if (row) seen.push(row);
         }
       }
+      // Asserted BEFORE the spies are restored: mockRestore clears the call history, which would make this vacuous (blind P2, local F1).
+      expect(many, 'no whole-memory node scan runs').not.toHaveBeenCalled();
     } finally {
       many.mockRestore(); first.mockRestore(); unique.mockRestore();
     }
-    expect(many).not.toHaveBeenCalled();
     expect(seen.length).toBeGreaterThan(0);
     for (const row of seen as Array<{ id: string }>) expect(row.id).toBe(a.id);
   });
@@ -190,6 +191,9 @@ describe('#5736 5. the read gate is reused', () => {
     } as never);
     const inBranch = await mkNode('docs:api', { objectType: 'task', properties: {} });
     const keyCtx = { db, appId: app.id, appKeyId: key.id, roles: [], clientId: `app:${app.id}` } as unknown as Context;
+    // Positive control: the same key DOES read the branch through a branch-aware read, so the grant fixture is effective.
+    const point = await server.executeOperation({ query: 'query($r: ID!) { node(ref: $r) { id } }', variables: { r: inBranch.id } }, { contextValue: keyCtx });
+    expect(point.body.kind === 'single' ? point.body.singleResult.data : null).toEqual({ node: { id: inBranch.id } });
     const refused = refusal(await gql(generateId(), keyCtx));
     expect(refused).toContain('NODE_NOT_FOUND');
     expect(refusal(await gql(inBranch.id, keyCtx))).toBe(refused);
