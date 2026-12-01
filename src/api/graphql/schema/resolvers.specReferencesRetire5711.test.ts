@@ -3,7 +3,7 @@
  * `specUnresolvedReferences` are removed. Their paged siblings stay; `resolvers.specReferencePages2213S3.test.ts` pins
  * their gate, refusals, order and totals.
  *
- * RED on main: both fields are in the SDL, have a resolver, answer a query over HTTP and have golden rows.
+ * Red before #5711 merged: both fields were in the SDL, had a resolver, answered a query over HTTP and had golden rows.
  */
 import { readFileSync } from 'node:fs';
 import { ApolloServer } from '@apollo/server';

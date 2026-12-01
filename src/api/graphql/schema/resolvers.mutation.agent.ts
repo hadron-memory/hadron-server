@@ -68,6 +68,7 @@ import { generateId } from '../../../lib/id.js';
 import { seedAgentSkeleton } from '../../../lib/agentSkeleton.js';
 import { isLifecycleActive } from '@hadron-memory/access-control';
 import { GraphQLError } from 'graphql';
+import { assertNoReservedJsonKey } from '../../../lib/jsonKeyReserved.js';
 import { type InputJsonValue } from '../../../generated/prisma/runtime/library.js';
 import {
   Prisma,
@@ -1964,6 +1965,7 @@ export const agentMutations = {
       try {
         const { ownerWhere } = await requireAiConfigOwnerAdmin(ctx, args.ownerType, args.ownerRef);
         await assertAiConfigAppOwnerInstalled(ctx.db, ownerWhere.appId);
+        assertNoReservedJsonKey({ params: args.params }); // #5733: after the owner gate, before any write
         const name = validateAiConfigName(args.name);
         validateProviderAndParams(args.provider, args.params ?? null);
         validateParamRanges(args.provider, args.params ?? null);
@@ -2030,6 +2032,7 @@ export const agentMutations = {
         const owner = aiConfigOwnerOf(existing);
         const { ownerWhere: updateOwnerWhere } = await requireAiConfigOwnerAdmin(ctx, owner.ownerType, owner.ownerId);
         await assertAiConfigAppOwnerInstalled(ctx.db, updateOwnerWhere.appId);
+        assertNoReservedJsonKey({ params: args.params }); // #5733: after the owner gate, before any write
         if (args.params !== undefined) refuseLegacyBaseUrl(args.params);
         // Omitted = unchanged; null or '' = clear back to the provider default.
         const endpoint =

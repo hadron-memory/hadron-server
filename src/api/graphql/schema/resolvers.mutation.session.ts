@@ -81,6 +81,7 @@ import {
   AmbiguousLegacyUrnError,
 } from '../../../lib/entityRef/errors.js';
 import { triggerManualRun } from './resolvers.appRun.js';
+import { assertNoReservedJsonKey, jsonKeyReservedError } from '../../../lib/jsonKeyReserved.js';
 import { GraphQLError } from 'graphql';
 import { agentHasNoSystemMemory } from '../../../lib/agentSystemMemory.js';
 import { type InputJsonValue } from '../../../generated/prisma/runtime/library.js';
@@ -1959,6 +1960,8 @@ export const sessionMutations = {
           throw new GraphQLError('Session not found', { extensions: { code: 'BAD_USER_INPUT' } });
         case 'forbidden':
           throw authorizationDenied();
+        case 'json_key_reserved':
+          throw jsonKeyReservedError(result.path);
         case 'ok':
           return ctx.db.session.findUniqueOrThrow({ where: { id: sessionId }, include: SESSION_INCLUDE });
       }
@@ -2274,6 +2277,7 @@ export const sessionMutations = {
       // the raw `nodeLoc` string is still recorded, and denied and missing stay
       // indistinguishable, so this can't be used to probe what exists.
       requireRole(ctx, 'READER');
+      assertNoReservedJsonKey({ actionArgs: event.actionArgs }); // #5733: after the role gate, before the insert
       const node = event.nodeLoc
         ? await resolveReadableNodeByLoc(ctx, event.nodeLoc)
         : null;
@@ -3773,6 +3777,7 @@ export const sessionMutations = {
           // its JSON shape for audit + downstream consumers; the assemble path
           // renders it as any other args (#531 review, Copilot; #5700).
           eventData: args,
+          eventDataArg: 'args', // #5733: a refusal names the caller's argument
           runAsSelf,
         });
         return run.id;
