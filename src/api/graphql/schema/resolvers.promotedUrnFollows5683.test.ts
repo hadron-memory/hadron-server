@@ -52,6 +52,32 @@ describe('#5683 a handle rename re-roots the promoted private memory', () => {
     expect(await urnOf(memory.id)).toBe('after5683:gone');
   }, 60_000);
 
+  it('a stored handle in mixed case (the caller normalizes it) still matches the lower-case root', async () => {
+    const principal = await db.principal.create({ data: { name: 'mixed5683', kind: 'user', status: 'active' } });
+    const user = await db.user.create({ data: { id: generateId(), handle: 'Mixed5683', principalId: principal.id } });
+    const memory = await db.memory.create({ data: { name: 'd', urn: 'mixed5683:diary', organizationId: orgId, class: 'private', userId: user.id } });
+    await changeHandle(user.id, 'after5683');
+    expect(await urnOf(memory.id)).toBe('after5683:diary');
+  }, 60_000);
+
+  it('a durable node reference into the memory follows the new root, and a node address resolves through the alias', async () => {
+    const { user, memory } = await promotedFor('before5683');
+    const app = await db.app.create({ data: { name: 'A', urn: `${ORG}:app`, organizationId: orgId } });
+    const hook = await db.agentWebhook.create({ data: { organizationId: orgId, appId: app.id, name: 'h', secret: generateId(), entryNodeUrn: 'hrn:node:before5683:diary:start' } });
+    await changeHandle(user.id, 'after5683');
+    expect((await db.agentWebhook.findUniqueOrThrow({ where: { id: hook.id } })).entryNodeUrn).toBe('hrn:node:after5683:diary:start');
+    // Node addresses are composed from the memory's URN on read; the old one reaches the same memory through the alias.
+    await expect(resolveMemoryRef(db, 'hrn:mem:before5683:diary')).resolves.toMatchObject({ id: memory.id });
+  }, 60_000);
+
+  it('a soft-deleted memory parked at the target address is reclaimed, not a refusal', async () => {
+    const { user, memory } = await promotedFor('before5683');
+    const tomb = await db.memory.create({ data: { name: 't', urn: 'after5683:diary', organizationId: orgId, class: 'knowledge', deletedAt: new Date() } });
+    await changeHandle(user.id, 'after5683');
+    expect(await urnOf(memory.id)).toBe('after5683:diary');
+    expect(await db.memory.findUnique({ where: { id: tomb.id } })).toBeNull();
+  }, 60_000);
+
   it('leaves a private memory rooted under the organization alone (it is not a user root)', async () => {
     const { user } = await promotedFor('before5683');
     const other = await db.memory.create({ data: { name: 'x', urn: `${ORG}:fallback`, organizationId: orgId, class: 'private', userId: user.id } });
@@ -133,6 +159,19 @@ describe('#5683 an account merge re-roots the source\'s promoted memory onto the
     await mergeUsers(db, { sourceUserId: src.user.id, targetUserId: tgt.id, actorUserId: admin.id, consentProof });
     expect(await urnOf(mine.id)).toBe('target5683:diary');
     expect(await urnOf(src.memory.id)).toMatch(/^target5683:diary-/);
+  }, 60_000);
+
+  it('a soft-deleted promoted memory of the source is re-rooted too, stays deleted and organization-owned', async () => {
+    const src = await promotedFor('source5683', 'gone', { deletedAt: new Date() });
+    const tgtPrincipal = await db.principal.create({ data: { name: 'target5683', kind: 'user', status: 'active' } });
+    const tgt = await db.user.create({ data: { id: generateId(), handle: 'target5683', principalId: tgtPrincipal.id } });
+    const admin = await db.user.create({ data: { handle: `adm-${generateId().slice(-6)}`, roles: ['ADMIN'] } });
+    const consentProof = await approvedMergeProof(db, src.user.id, tgt.id, admin.id);
+    await mergeUsers(db, { sourceUserId: src.user.id, targetUserId: tgt.id, actorUserId: admin.id, consentProof });
+    const row = await db.memory.findUniqueOrThrow({ where: { id: src.memory.id } });
+    expect(row).toMatchObject({ urn: 'target5683:gone', organizationId: orgId, ownerUserId: null });
+    expect(row.deletedAt).not.toBeNull();
+    expect(await aliases(src.memory.id)).toEqual([{ urn: 'source5683:gone', replacedByUrn: 'target5683:gone', reason: 'RENAME' }]);
   }, 60_000);
 
   it('an organization rename afterwards still leaves it under the survivor', async () => {
