@@ -309,6 +309,35 @@ describe('open-task limit: a task that ends the session when done never shares a
     expect(await __matcherTesting.tryAssign(db, task, baloo.id, 'claude', at('11:01'), {})).toBe('worker-not-free');
   });
 
+  it('the flag set AFTER the deciding read, before the write: the assignment is lost, not made (review F2 delta)', async () => {
+    await setLimit(3);
+    await bind(baloo);
+    await holds(baloo);
+    const task = await queued();
+    // The hook runs after the worker lock and the re-check, before the guarded update: the edit commits in between.
+    const outcome = await __matcherTesting.tryAssign(db, task, baloo.id, 'claude', at('11:01'), {
+      afterWorkerCheck: async () => { await db.agentTask.update({ where: { id: task.id }, data: ending }); },
+    });
+    expect(outcome).toBe('task-gone');
+    expect(await assigneeOf(task.id)).toBeNull();
+    // The next pass judges the task as it now is: Baloo holds a task, so it stays queued.
+    await run();
+    expect(await assigneeOf(task.id)).toBeNull();
+    expect(await openCount(baloo)).toBe(1);
+  });
+
+  it('and the flag cleared in that same gap loses the write too, then the next pass assigns', async () => {
+    await setLimit(3);
+    await bind(baloo);
+    const task = await queued({ role: 'reviewer' }, ending);
+    const outcome = await __matcherTesting.tryAssign(db, task, baloo.id, 'claude', at('11:01'), {
+      afterWorkerCheck: async () => { await db.agentTask.update({ where: { id: task.id }, data: { closeSessionWhenDone: false } }); },
+    });
+    expect(outcome).toBe('task-gone');
+    await run();
+    expect(await assigneeOf(task.id)).toBe(baloo.id);
+  });
+
   it('tasks that do not end the session still share a worker', async () => {
     await setLimit(3);
     await bind(baloo);

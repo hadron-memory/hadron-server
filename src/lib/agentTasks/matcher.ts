@@ -732,7 +732,11 @@ async function tryAssignInTx(
   const n = await tx.agentTask.updateMany({
     where: { id: task.id, appId: task.appId, status: 'pending', blocked: false, assigneeWorkerId: null, assigneeUserId: null,
       matchPending: matchNow, matchFailedAt: null, ...(matchNow ? { matchClaimedAt: claim ?? null } : {}),
-      requirements: { equals: currentTask.requirements ?? Prisma.AnyNull } },
+      requirements: { equals: currentTask.requirements ?? Prisma.AnyNull },
+      // Review F2 delta (Andi): the flag `stillFreeAs` judged is the flag the task still carries. The worker lock cannot
+      // fence an edit to an unassigned task, so an edit that lands after the deciding read loses this write (count 0),
+      // and the next pass judges the task as it now is.
+      closeSessionWhenDone: currentTask.closeSessionWhenDone },
     data: {
       assigneeWorkerId: workerId,
       matchPending: false, matchFailedAt: null, matchFailedReason: null,
