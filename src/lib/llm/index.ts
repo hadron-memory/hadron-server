@@ -595,6 +595,8 @@ export interface ChatProbeResult {
   calls: ChatProbeCall[];
   tokensIn: number;
   tokensOut: number;
+  /** #5668: the provider stopped because the output cap was reached (the SDK's `length` finish reason). A closed fact, never the provider's own text. */
+  truncated?: boolean;
 }
 
 /**
@@ -637,6 +639,7 @@ export async function generateChatProbe(
       })),
       tokensIn: out.usage?.inputTokens ?? 0,
       tokensOut: out.usage?.outputTokens ?? 0,
+      truncated: out.finishReason === 'length',
     };
   } catch (err) {
     if (err instanceof LlmInvocationError) throw err;

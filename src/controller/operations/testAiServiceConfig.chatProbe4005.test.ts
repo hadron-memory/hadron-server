@@ -399,7 +399,7 @@ describe('spend accounting', () => {
     expect(await db.usageEvent.count({ where: { type: 'ai-config-test-chat' } })).toBe(AI_CONFIG_TEST_LIMIT);
   });
 
-  it('a platform-funded chat leg reserves its encoded-request base plus 64 and settles to what it spent, in addition to the run leg', async () => {
+  it('a platform-funded chat leg reserves its encoded-request base plus the chat cap and settles to what it spent, in addition to the run leg', async () => {
     const host = await db.hadronServer.create({ data: { id: generateId(), url: 'https://test.hadron.local' } });
     const cfg = await mkConfig({ organizationId: null, hadronServerId: host.id });
     const r = await run(cfg.id, ctxFor(admin.id, { roles: ['ADMIN'], organizationId: org.id }), true);
