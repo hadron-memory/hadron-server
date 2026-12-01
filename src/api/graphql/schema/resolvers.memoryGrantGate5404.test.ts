@@ -1,8 +1,9 @@
 /**
  * #5404 (hrn:node:hadronmemory.com:specs:cor:acl:140:02 `memory.read` / `memory.write`, hrn:node:hadronmemory.com:specs:cor:agt:010:01):
  * the GATE half of the retired grant tests, restated for the signed grants that replace them. The doors those files also covered
- * (set, revoke, list, projections, concealment, audit events, instructed workers) are retired (DOOR_RETIRED, pinned in
- * resolvers.memoryWriteGrant5404.test.ts); creating and signing the new grants is pinned there and in
+ * (set, revoke, list, projections, concealment, audit events, instructed workers) were retired, then removed by #5446 (pinned
+ * in src/lib/grants/retiredGrantRemoval5446.test.ts); creating and signing the new grants is pinned in
+ * resolvers.memoryWriteGrant5404.test.ts and in
  * src/lib/grants/memoryRead5321.test.ts.
  *
  * Sources, cited per case:
