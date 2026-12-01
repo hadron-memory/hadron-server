@@ -307,21 +307,21 @@ describe('#5671 an organization rename leaves a user-rooted private memory where
   }, 60_000);
 
   /**
-   * Run an organization rename and call `during` between the memory alias INSERT (the cascade's first raw write) and the
-   * memory UPDATE that follows it.
+   * Run an organization rename and call `during` just before, or just after, the memory alias INSERT (the cascade's
+   * first raw write), so on either side of it and ahead of the memory UPDATE.
    */
-  const renameWith = async (during: () => Promise<void>) => {
+  const renameWith = async (when: 'before' | 'after', during: () => Promise<void>) => {
     let fired = false;
     await db.$transaction(async (tx) => {
       const paused = new Proxy(tx, {
         get(target, property) {
           if (property !== '$executeRaw') return Reflect.get(target, property);
           return async (strings: TemplateStringsArray, ...values: unknown[]) => {
+            const first = !fired;
+            fired = true;
+            if (first && when === 'before') await during();
             const written = await target.$executeRaw(strings, ...values);
-            if (!fired) {
-              fired = true;
-              await during();
-            }
+            if (first && when === 'after') await during();
             return written;
           };
         },
@@ -333,24 +333,28 @@ describe('#5671 an organization rename leaves a user-rooted private memory where
   const changeHandle = (userId: string, handle: string) =>
     resolvers.Mutation.updateMyProfile({}, { handle }, { db, userId, roles: [] });
 
-  it('a handle change that commits mid-cascade cannot move a skipped row without its alias', async () => {
-    const memory = await row('before5671', 'private', 'before5671:diary');
-    await renameWith(async () => { await changeHandle(memory.userId!, 'after5671'); });
-    // The set was decided before the handle changed: the row stays, and nothing claims it moved.
-    expect(await urnOf(memory.id)).toBe('before5671:diary');
-    expect(await aliasCount(memory.id)).toBe(0);
-  }, 60_000);
+  it.each(['before', 'after'] as const)(
+    'a handle change that commits %s the alias write cannot move a skipped row',
+    async (when) => {
+      const memory = await row('before5671', 'private', 'before5671:diary');
+      await renameWith(when, async () => { await changeHandle(memory.userId!, 'after5671'); });
+      // The set was decided before the handle changed: the row stays, and nothing claims it moved.
+      expect(await urnOf(memory.id)).toBe('before5671:diary');
+      expect(await aliasCount(memory.id)).toBe(0);
+    }, 60_000);
 
-  it('a handle change that commits mid-cascade cannot leave an alias for a row that did not move', async () => {
-    const memory = await row('mine5671', 'private', 'stale5671:diary');
-    await renameWith(async () => { await changeHandle(memory.userId!, 'stale5671'); });
-    await expectHealed(memory.id, 'stale5671:diary', `${NEW_ORG}:diary`);
-  }, 60_000);
+  it.each(['before', 'after'] as const)(
+    'a handle change that commits %s the alias write cannot split a moving row from its alias',
+    async (when) => {
+      const memory = await row('mine5671', 'private', 'stale5671:diary');
+      await renameWith(when, async () => { await changeHandle(memory.userId!, 'stale5671'); });
+      await expectHealed(memory.id, 'stale5671:diary', `${NEW_ORG}:diary`);
+    }, 60_000);
 
-  it('a moving row is locked from before its alias is written, so its address cannot change between the two', async () => {
+  it('a moving row is locked before its alias is written, so its address cannot change between the two writes', async () => {
     const memory = await row('someone5671', 'private', `${ORG}:diary`);
     let refusal: unknown;
-    await renameWith(async () => {
+    await renameWith('before', async () => {
       refusal = await db.$queryRaw`SELECT id FROM memories WHERE id = ${memory.id} FOR UPDATE NOWAIT`
         .then(() => null, (e: Error) => e.message);
     });
