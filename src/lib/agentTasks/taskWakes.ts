@@ -87,6 +87,10 @@ const TASKLESS_ALARMS = [
   // #4231: delivered and escalated until acknowledged; its episode only de-duplicates.
   { types: ['alarm.start-failing'], handle: 'START', openEpisodeRequired: false,
     title: Prisma.sql`sw.name || '''s platform starts keep failing'` },
+  // #5704: stops with its episode (a relaunch, an agent seen again, its session active or ended, and the rest of
+  // relaunchStuck.ts). The title names no repair code: those are evidence, for readers of the worker's internals only.
+  { types: ['alarm.relaunch-stuck'], handle: 'RELAUNCH', openEpisodeRequired: 'r',
+    title: Prisma.sql`sw.name || '''s host still cannot bring it back'` },
 ] as const;
 
 /** The SQL list of one task-less alarm's type spellings. */
@@ -204,12 +208,13 @@ export async function pendingTaskWakes(db: Db, workerIds: string[], now: Date): 
       FROM agent_team_events e
       LEFT JOIN dark_worker_episodes d ON d.event_id = e.id
       LEFT JOIN lead_cadence_episodes c ON c.event_id = e.id
+      LEFT JOIN relaunch_stuck_episodes rs ON rs.event_id = e.id
       JOIN workers sw ON sw.id = e.subject_worker_id
       JOIN LATERAL (SELECT max(chain_index) AS idx FROM agent_team_alarm_schedule
                     WHERE event_id = e.id AND woken_at IS NOT NULL) s ON s.idx IS NOT NULL
       JOIN workers w ON w.id = (e.chain -> s.idx ->> 'workerId') AND w.app_id = e.app_id
       WHERE e.type IN (${Prisma.join(TASKLESS_ALARMS.flatMap((t) => t.types).map((type) => Prisma.sql`${type}::text`))}) AND e.severity = 'alarm' AND e.acknowledged_at IS NULL
-        AND (${Prisma.join(TASKLESS_ALARMS.map((t) => t.openEpisodeRequired === 'd' ? Prisma.sql`(e.type IN (${alarmTypes(t)}) AND d.ended_at IS NULL AND d.id IS NOT NULL)` : t.openEpisodeRequired === 'c' ? Prisma.sql`(e.type IN (${alarmTypes(t)}) AND c.ended_at IS NULL AND c.id IS NOT NULL)` : Prisma.sql`e.type IN (${alarmTypes(t)})`), ' OR ')})
+        AND (${Prisma.join(TASKLESS_ALARMS.map((t) => t.openEpisodeRequired === 'd' ? Prisma.sql`(e.type IN (${alarmTypes(t)}) AND d.ended_at IS NULL AND d.id IS NOT NULL)` : t.openEpisodeRequired === 'c' ? Prisma.sql`(e.type IN (${alarmTypes(t)}) AND c.ended_at IS NULL AND c.id IS NOT NULL)` : t.openEpisodeRequired === 'r' ? Prisma.sql`(e.type IN (${alarmTypes(t)}) AND rs.ended_at IS NULL AND rs.id IS NOT NULL)` : Prisma.sql`e.type IN (${alarmTypes(t)})`), ' OR ')})
         AND (e.chain -> s.idx ->> 'workerId') IN (${ids})
         AND ${liveApp('e')}
         AND ${undelivered("(e.chain -> s.idx ->> 'workerId')", 'e.id', 's.idx')}`),

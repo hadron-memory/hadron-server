@@ -76,8 +76,10 @@ export async function compileTemplate(
   // partial, and swapped back on every way out. A guard that meets source text
   // containing it is discarded and drawn again.
   const renderSpliced = async (content: string, guard: string): Promise<string> => {
-    // 1. Build the view: node's own data
-    const view: Record<string, unknown> = {};
+    // 1. Build the view: node's own data. #5750 (hrn:node:hadronmemory.com:specs:cor:dmo:150:08): no prototype, so a
+    // top-level name finds only the variables copied in below (`{{toString}}` with none renders empty, never an
+    // inherited member), and `ref in view` below is false for `constructor`, which is then looked up as a loc.
+    const view: Record<string, unknown> = Object.create(null);
 
     // #910: the default data bag and {{data.…}} references both use the
     // per-person view in a multi-human host.

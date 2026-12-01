@@ -497,12 +497,17 @@ import { serverInfoFieldPresence } from '../lib/signing/surface.js';
 // `grant:read`, then read it on every surface alike: a grant arm in the record gate (`memory(ref:)`, the key's `memories`) beside MCP's
 // row-gate arm, which moves below the personal/private branch. Form (a), links (still inert) and `memory.write` are unchanged. SDL text
 // only: `AppAttachedMemory.active` and `attachMemoryToApp` say a link reads nothing on its own. (Renumbered from 0.75.0 when main took 0.76.0 for #5446; 0.73.0-0.75.0 are claimed by open PRs; main took 0.77.0 for #5650; then from 0.78.0, as main took 0.79.0 for #5280 first.)
-// 0.81.0 — ADDITIVE (GraphQL) (#5637, cor:api:090:02, Proposed): `NodeFilter.allNodeTypes: Boolean` asks for every node type. true lifts ONLY
+// 0.81.0 — WIDENING (behaviour; the SDL changes in descriptions only) (#5584, cor:dmo:060:22 "To which App"; Holger 2026-11-30 "widen attach",
+// and QE "yes" for the picker): `attachMemoryToApp` and `attachableMemories` admit the owner of a USER-OWNED App who has no app_members row,
+// the same set `createMemoryInApp` admits (0.70.0). Re-judged inside the attach transaction on the App's re-read owner columns. An
+// organization's App still admits members only; every other refusal is unchanged, and an attachment still gives access to nobody. No
+// migration. (Renumbered from 0.74.0 when main passed it at 0.76.0 (#5446), then from 0.77.0, which main took with #5650; 0.78.0 is claimed by #5681, main took 0.79.0 with #5280, and 0.80.0 with #5418.)
+// 0.82.0 — ADDITIVE (GraphQL) (#5637, cor:api:090:02, Proposed): `NodeFilter.allNodeTypes: Boolean` asks for every node type. true lifts ONLY
 // the node-type default (the one that leaves out system and chat-message nodes) in every findNodes mode; the memory-class default, access, deleted
 // rows, the comment default and every other filter are unchanged, and a memory the caller cannot read answers the same empty result. false and null
 // are omitted. True together with `nodeType` (empty string counts as set) or `nodeTypes` (empty list counts as set) is BAD_USER_INPUT naming the
-// fields, no value echoed. `appNodes` accepts it and ignores it (it applies no node-type default), with the same refusal. MCP is unchanged.
-export const HADRON_SERVER_VERSION = '0.81.0';
+// fields, no value echoed. `appNodes` accepts it and ignores it (it applies no node-type default), with the same refusal. MCP is unchanged. (Renumbered from 0.81.0 when main took it for #5584.)
+export const HADRON_SERVER_VERSION = '0.82.0';
 
 /**
  * #1006 — the MCP surface's CAPABILITY tokens: what this build can actually do,
