@@ -102,6 +102,7 @@ export async function resolveMemoryRef(
       db.memory.findMany({
         where: { legacyUrn: lookupUrn, ...deletedFilter },
         select: { id: true },
+        orderBy: { id: 'asc' }, // a fixed claimant order, as the alias walk's, so the fold's pins are deterministic
       }),
       findLiveUrnAliasTargets(db, 'MEMORY', lookupUrn, live, { all: true }),
     ]);
