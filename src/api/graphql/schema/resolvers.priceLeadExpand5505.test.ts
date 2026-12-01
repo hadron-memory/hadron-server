@@ -338,6 +338,16 @@ describe('#5505 expand: setAiModelPrice keeps a named margin over the database l
     });
 
     it.each([
+      ['BEGIN...END', 'BEGIN PERFORM 1; END;'],
+      ['LOOP...END LOOP', 'LOOP EXIT; END LOOP;'],
+    ])('accepts a branch-level refusal after CASE containing %s (#5834 local delta)', (_name, inner) => {
+      const nested = `CASE WHEN false THEN ${inner} ELSE PERFORM 2; END CASE;`;
+      const sql = contractArmSql().replace(`RAISE EXCEPTION ${CONTRACT_REFUSAL}`, `${nested}\n      RAISE EXCEPTION ${CONTRACT_REFUSAL}`);
+      expect(sql).toContain(`${nested}\n      RAISE EXCEPTION ${CONTRACT_REFUSAL}`);
+      expect(flagged(sql)).toBe(false);
+    });
+
+    it.each([
       ['CASE expression', `PERFORM CASE WHEN true THEN 1 ELSE 2 END;`],
       ['IF and LOOP', `IF false THEN LOOP EXIT; END LOOP; ELSE PERFORM 1; END IF;`],
     ])('accepts a branch-level refusal after %s (#5834 blind F1 control)', (_name, nested) => {
