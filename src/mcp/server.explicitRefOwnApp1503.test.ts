@@ -2,16 +2,15 @@
  * #1503, Holger's ruling (c) of 2026-10-01: an explicit reference to the
  * caller's OWN personal/private memory that belongs to App A, made while App B
  * is selected, is evaluated as App A. An explicit reference outranks the
- * selection (`cor:acl:020:01`). App isolation and the FR-019 subscription
- * check then run against App A, so:
+ * selection (`cor:acl:020:01`). #5669 removes the direct owner's subscription
+ * and App-selectability requirements, so:
  *
  * - the owner can read and write it by naming it, and every MCP surface agrees
  *   (before the fix `hadron_replace_text` wrote through GraphQL's #1500
  *   shortcut while `hadron_update_node` and `hadron_get_node` refused);
  * - listings and traversals (stored edges, linked task refs) stay confined to
  *   the selected App: substitution is opt-in at the gate, for explicit refs;
- * - the substitution needs exactly what selecting App A would need (a live
- *   AppMember row on a live App), plus the active subscription;
+ * - the owner can explicitly reach it without membership or a live App;
  * - a bound session, an impersonation, an AppRun, a pure App key and a
  *   platform OWNER get nothing from it.
  */
@@ -190,12 +189,40 @@ describe.each(['personal', 'private'] as const)('#1503 (c): own %s memory in App
     expect(await canReadMemory(db, userSelecting(owner.id, appB.id), mem.id, EXPLICIT_REF)).toBe(true);
   });
 
+  it.each(['missing', 'expired'] as const)('#5669 owner reaches the selected App memory with subscription %s', async (state) => {
+    const { mem, agent, urn, memUrn, node } = await ownedAppAMemory(memoryClass);
+    if (state === 'missing') {
+      await db.agentSubscription.delete({ where: { userId_agentId: { userId: owner.id, agentId: agent.id } } });
+    } else {
+      await db.agentSubscription.update({ where: { userId_agentId: { userId: owner.id, agentId: agent.id } }, data: { expiresAt: new Date(0) } });
+    }
+    const auth = userSelecting(owner.id, appA.id);
+    const mcp = createTestableMcpServer(auth);
+    expect(await mcp.callToolText('hadron_list_memories', {})).toContain(mem.urn);
+    expect(await mcp.callToolText('hadron_get_node', { urn })).toContain('cat sentinel');
+    expect(await mcp.callToolText('hadron_set_active_memory', { memoryUrn: memUrn })).not.toMatch(/not found|forbidden|denied/i);
+    expect(await mcp.callToolText('hadron_create_node', { urn: `hrn:node:${mem.urn}:new`, name: 'new', content: 'new' })).toContain('Node saved:');
+    expect(await tryBothWrites(auth, urn, node.id)).toBe('update_node wrote');
+  });
+
   it('CONTROL: a pure App key of either App is refused, and nothing is written', async () => {
     const { mem, node, urn } = await ownedAppAMemory(memoryClass);
     for (const appId of [appA.id, appB.id]) {
       expect(await tryBothWrites({ appId, clientId: `app:${appId}` }, urn, node.id)).toBe('cat sentinel');
       expect(await canWriteToMemory(db, { appId }, mem.id, EXPLICIT_REF)).toBe(false);
       expect(await canReadMemory(db, { appId }, mem.id, EXPLICIT_REF)).toBe(false);
+    }
+  });
+
+  it('#5669 CONTROL: a non-owner with an active subscription and an App key with a revoked owner subscription cannot use the owner arm', async () => {
+    const { mem, agent } = await ownedAppAMemory(memoryClass);
+    await db.agentSubscription.create({ data: { userId: admin.id, agentId: agent.id, activatedAt: new Date() } });
+    await db.agentSubscription.update({ where: { userId_agentId: { userId: owner.id, agentId: agent.id } }, data: { revokedAt: new Date() } });
+    const nonOwner = userSelecting(admin.id, appA.id);
+    const key = { appId: appA.id, appKeyId: generateId(), clientId: `app:${appA.id}` };
+    for (const auth of [nonOwner, key]) {
+      expect(await canReadMemory(db, auth, mem.id, EXPLICIT_REF)).toBe(false);
+      expect(await canWriteToMemory(db, auth, mem.id, EXPLICIT_REF)).toBe(false);
     }
   });
 

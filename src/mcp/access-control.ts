@@ -1027,9 +1027,9 @@ export const EXPLICIT_REF: MemoryGateOptions = Object.freeze({ explicitRef: true
  * its own memory that belongs to a different App, the memory's own App is the
  * call's App: an explicit reference outranks the selection
  * (`cor:acl:020:01`). The substitution is admitted only when the user could
- * have selected that App themselves ({@link isAppSelectableBy}). App
- * isolation and the FR-019 subscription check then run against it, so a
- * revoked or expired subscription still closes the memory.
+ * have selected that App themselves ({@link isAppSelectableBy}). Other
+ * principals retain their App and subscription checks; #5669 admits a direct
+ * owner explicitly before this substitution is needed.
  *
  * Not substituted:
  * - unless the gate was called for an explicit reference
@@ -1069,9 +1069,8 @@ function directMemoryOwner(auth: AuthContext, userId: string | null): boolean {
  * Check if a caller has write access to a specific memory.
  *
  * Personal-class memories (FR-016 + 008 FR-011): strict ownership — only
- * Memory.userId can write, no ADMIN/OWNER bypass; App-keyed callers
- * additionally need (a) Memory.app_id === auth.appId (per-App isolation),
- * and (b) an active AgentSubscription(user, app.agent_id).
+ * Memory.userId can write, no ADMIN/OWNER bypass. A direct owner's explicit
+ * reference needs no subscription; discovery remains scoped to the selected App.
  *
  * Private-class memories (added 2026-05-24): same gates as personal in
  * this legacy access-control layer — strict ownership, App-isolation,
