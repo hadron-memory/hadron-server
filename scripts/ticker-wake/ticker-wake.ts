@@ -426,7 +426,10 @@ async function viaAppManagers(cfg: Config, run: AsyncRunner, lineReason: string)
     seen.add(id);
     managers.push({ id, name: typeof m.name === 'string' && m.name !== '' ? m.name : handle, handle });
   };
-  const byUserId = (x: any, y: any): number => String(x?.user?.id ?? '').localeCompare(String(y?.user?.id ?? ''));
+  const byUserId = (x: any, y: any): number => {
+    const a = String(x?.user?.id ?? ''), b = String(y?.user?.id ?? '');
+    return a < b ? -1 : a > b ? 1 : 0;
+  };
   if (Array.isArray(app?.members)) {
     for (const m of [...app.members].sort(byUserId)) {
       if (m?.role === 'owner') push(m.user); // the free-form lowercase role, the same spelling appManagerUserIds matches
@@ -500,7 +503,7 @@ export type PostRunner = (argv: string[], cwd: string) => Promise<RunResult>;
 
 /**
  * #5579: post the escalation for a FIRST-retained needs-person entry. One closed-code log line per outcome, never a
- * throw, never a retry, never a second credential: unset config, an unbound or missing posting directory (CLI exit 4),
+ * throw, never a retry, never a second credential: unset config, an unbound posting directory (CLI exit 4),
  * a refusal (the server's public code, or the class `other` for anything private), a spawn failure or an unexpected
  * error each log one line and return — the retention already happened, eviction already ran, and the delivery this
  * entry was holding continues untouched (a failed post blocks nothing and acknowledges nothing). SENT ONCE, never
@@ -524,9 +527,10 @@ export async function postNeedsPersonEscalation(
       return;
     }
     if (res.code === 0) { log(`needs-person escalation posted to ${escField(destination.target.name, 64)}`); return; }
-    if (res.code === 4) { log('needs-person escalation not posted (posting directory unbound or not found)'); return; }
     const refused = chatRefusalCode(res);
-    log(`needs-person escalation not posted (${refused ? `refused: ${refused}` : `post failed: exit ${res.code}`})`);
+    if (refused) { log(`needs-person escalation not posted (refused: ${refused})`); return; }
+    if (res.code === 4) { log('needs-person escalation not posted (posting directory unbound)'); return; }
+    log(`needs-person escalation not posted (post failed: exit ${res.code})`);
   } catch (e) {
     log(`needs-person escalation not posted (post failed: ${describeError(e)})`);
   }
@@ -541,7 +545,7 @@ export async function postNeedsPersonEscalation(
 function chatRefusalCode(res: RunResult): string | undefined {
   try {
     const err = JSON.parse(res.stdout)?.error;
-    if (!err || typeof err !== 'object') return undefined;
+    if (!err || typeof err !== 'object' || typeof err.serverCode !== 'string') return undefined;
     return safeCode(err.serverCode) ?? 'other';
   } catch {
     return undefined;
@@ -1503,8 +1507,9 @@ export async function pass(cfg: Config, run: Runner, opts: Opts = {}, log: Log =
   await Promise.all(Array.from({ length: Math.min(DELIVERY_POOL, due.length) }, lane));
   // #5579 (local F1+F2): the escalation posts run only now, after every send in flight has settled and written its
   // receipt — never between a retention and the send it guards, and never as a detached fire-and-forget that could
-  // outlive the pass: they run inside the pass's own tail phase, over the same bounded pool, and each call carries
-  // runCommandAsync's 90 s hard kill, so the phase cannot hang. The budget deadline deliberately does NOT gate them:
+  // outlive the pass: they run serially inside the pass's own tail phase for ordering, and each call carries
+  // runCommandAsync's 90 s hard kill; total tail time still scales with the entries and destination reads. The budget
+  // deadline deliberately does NOT gate them:
   // it gates delivery STARTS, which the next pass retries, while a first retention is never re-offered (the retention's
   // dedupe sees the entry as already written), so dropping its post for a spent budget would silently lose the
   // escalation — the entry would sit in needs-person.json and no person would ever be paged. One post per recorded
@@ -1517,7 +1522,7 @@ export async function pass(cfg: Config, run: Runner, opts: Opts = {}, log: Log =
         await postNeedsPersonEscalation(cfg, runAsync, runPost, e.worker, e.entry, (m) => log(`${ts} ${e.worker.name}: ${m}`));
       }
     };
-    await Promise.all(Array.from({ length: Math.min(DELIVERY_POOL, escalations.length) }, escalationLane));
+    await escalationLane();
   }
   if (!dry && holds.size) {
     const plain = (v: unknown, re: RegExp): string => (typeof v === 'string' && re.test(v) ? v : '-');
