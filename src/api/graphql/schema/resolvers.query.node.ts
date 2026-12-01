@@ -755,13 +755,6 @@ export const nodeQueries = {
         if (await isMemoryReadableCached(ctx, edge.target!.memoryId)) visibleEdges.push(edge);
       }
 
-      // Args are typed JSON on the wire; the assembler substitutes strings.
-      const stringArgs = args
-        ? Object.fromEntries(
-            Object.entries(args).map(([k, v]) => [k, typeof v === 'string' ? v : JSON.stringify(v)]),
-          )
-        : undefined;
-
       // #1061 — a render returns the node's assembled content, so it counts as
       // a read of the run node AND of every dependency inlined into the bundle.
       // Collected from the assembler's own `onTargetInlined` hook rather than
@@ -784,12 +777,12 @@ export const nodeQueries = {
       const foreignReader = foreignIncludeReader(ctx.db, ctx);
       const bundle = await assembleRunNodePrompt(
         { ...node, outgoingEdges: visibleEdges } as never,
-        stringArgs,
+        args,
         {
           memoryUrnOf: (memoryId: string) =>
             loadMemoryUrn(ctx, memoryId).then((u: string | null) => u ?? memoryId),
           // #40: each compiled piece is served, so it counts toward the request's aggregate.
-          compileTemplate: (content: string, data: Record<string, string> | null, memoryId: string) =>
+          compileTemplate: (content: string, data: Record<string, unknown> | null, memoryId: string) =>
             compileTemplate(content, data, memoryId, ctx.db, {}, undefined, { foreignReader }).then(text => chargeRequestServed(ctx, content, text)),
           // visibleEdges was already filtered through this caller's read gate.
           includeTarget: target => !!target,
