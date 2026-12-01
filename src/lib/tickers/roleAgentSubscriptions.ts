@@ -18,6 +18,7 @@ export async function resolveRoleAgentTickers(db: Db, appId: string, workers: Wo
     frontier = [...new Set(rows.flatMap(a => a.extendsAgentId && !agents.has(a.extendsAgentId) ? [a.extendsAgentId] : []))];
   }
   const entries = await db.agentTickerSubscription.findMany({ where: { agentId: { in: [...agents.keys()] } }, select: { agentId: true, normalizedName: true } });
+  if (!entries.length) return [];
   const namesByAgent = new Map<string, string[]>();
   for (const e of entries) namesByAgent.set(e.agentId, [...(namesByAgent.get(e.agentId) ?? []), e.normalizedName]);
   const tickers = await db.ticker.findMany({ where: { appId, deletedAt: null, enabled: true } });

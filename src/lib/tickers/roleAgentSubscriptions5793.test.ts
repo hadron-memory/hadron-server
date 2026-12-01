@@ -41,6 +41,50 @@ const ticker = (appId: string, name: string) => db.ticker.create({ data: { id: g
 const due = (appRef: string) => Q.dueWakes({}, { appRef, preview: true }, ctx);
 
 describe('#5793 role-Agent subscriptions in wakes', () => {
+  it('does not wake for a disabled or deleted matching ticker', async () => {
+    const t = await ticker(apps[0]!, 'Dormant');
+    await add('Dormant');
+    expect((await due(apps[0]!)).wakes).toHaveLength(1);
+    await db.ticker.update({ where: { id: t.id }, data: { enabled: false } });
+    expect((await due(apps[0]!)).wakes).toEqual([]);
+    await db.ticker.update({ where: { id: t.id }, data: { enabled: true, deletedAt: new Date() } });
+    expect((await due(apps[0]!)).wakes).toEqual([]);
+  });
+
+  it('stops waking an uninstalled Agent in that App while it remains installed elsewhere', async () => {
+    await ticker(apps[0]!, 'Pulse');
+    await ticker(apps[1]!, 'Pulse');
+    await add('Pulse');
+    expect((await due(apps[0]!)).wakes).toHaveLength(1);
+    await db.appAgent.deleteMany({ where: { appId: apps[0]!, agentId } });
+    expect((await due(apps[0]!)).wakes).toEqual([]);
+    expect((await due(apps[1]!)).wakes).toHaveLength(1);
+  });
+
+  it('does not inherit names through a deleted parent Agent', async () => {
+    const parent = await M.createAgent({}, { orgRef: orgId, name: 'Deleted parent', personaRole: 'parent' }, ctx);
+    await db.agent.update({ where: { id: agentId }, data: { extendsAgentId: parent.id } });
+    await ticker(apps[0]!, 'Inherited');
+    await add('Inherited', parent.id);
+    expect((await due(apps[0]!)).wakes).toHaveLength(1);
+    await db.agent.update({ where: { id: parent.id }, data: { deletedAt: new Date() } });
+    expect((await due(apps[0]!)).wakes).toEqual([]);
+  });
+
+  it('acknowledges an Agent-derived wake without a per-worker subscription', async () => {
+    const t = await ticker(apps[0]!, 'Ack');
+    await add('Ack');
+    expect(await db.tickerSubscription.count({ where: { tickerId: t.id } })).toBe(0);
+    const page = await Q.dueWakes({}, { appRef: apps[0]! }, ctx);
+    expect(page.wakes).toHaveLength(1);
+    expect(await M.acknowledgeWakes({}, { proofs: [page.wakes[0].proof] }, ctx)).toEqual({ acknowledged: 1, unchanged: 0 });
+    const delivered = await db.workerDeliveryTick.findUniqueOrThrow({ where: { workerId_tickerId: { workerId: workers[0]!, tickerId: t.id } } });
+    expect(delivered.lastAckedTick).toBeGreaterThan(0);
+    await db.workerDeliveryTick.update({ where: { workerId_tickerId: { workerId: workers[0]!, tickerId: t.id } }, data: { ackedAt: new Date(Date.now() - 3_600_000) } });
+    await db.workerWakeAck.updateMany({ data: { ackedAt: new Date(Date.now() - 3_600_000) } });
+    expect((await due(apps[0]!)).wakes).toEqual([]);
+  });
+
   it('resolves case-insensitively in each installed App and wakes every worker without cross-App ticker IDs', async () => {
     const a = await ticker(apps[0]!, 'Team Tick');
     const b = await ticker(apps[1]!, 'TEAM TICK');
