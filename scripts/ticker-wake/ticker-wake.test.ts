@@ -3700,6 +3700,67 @@ describe('#5579 — the needs-person escalation post', () => {
   }
   const freshAccepted = () => JSON.stringify({...ACCEPTED_ONLY, result: {send: {accepted: true, prompt: {requestId: 'r2', stages: ['input_accepted']}}}});
 
+  /** Two retired receipts are first-retained in one pass, one per delivery lane. */
+  const twoRetained = () => {
+    const roster = [0, 1].map((i) => {
+      const wt = join(dir, `worker${i}`); mkdirSync(wt, { recursive: true });
+      return { worker: `w-${i}`, name: `Worker${i}`, worktree: wt, terminal: `term_${i}` };
+    });
+    const terminals = roster.map((r) => ({ handle: r.terminal, incarnationId: 'inc-1', worktreePath: r.worktree, connected: true, writable: true, agentIdentity: 'claude' }));
+    const run: Runner = (argv) => argv[0] === 'orca' && argv[2] === 'list'
+      ? { code: 0, stdout: JSON.stringify({ ok: true, result: { hostScope: { hostIds: ['local'], omittedHostIds: [] }, terminals } }), stderr: '' } : f.run(argv);
+    f.wakes = roster.map((r, i) => wake(r.worker, r.name, [TICK], proof([`T:${i + 1}`]), [], timing));
+    f.heads = { 'w-0': { id: 'head', name: 'Bruce' }, 'w-1': { id: 'head', name: 'Bruce' } };
+    mkdirSync(join(dir, 'ticker-wake'), { recursive: true });
+    const receipt = { state: 'ambiguous', coverage: ['T:1'], receiver: 'term_old#inc-old', at: T0 - 3600000,
+      detail: 'accepted, turn start not confirmed', text: 'old', handle: 'term_old', requestId: 'old', tasks: {}, checkedBefore: null };
+    writeFileSync(receiptsFile(), JSON.stringify({ 'w-0': receipt, 'w-1': receipt }));
+    return { c: { ...cfg(), roster, tickerEscalation: { postingDir: '/tmp/posting' } }, run };
+  };
+
+  it('#5626 defaults the actual post process to the configured posting directory', async () => {
+    const { c, run: base } = twoRetained();
+    const postingDir = join(dir, 'posting'); mkdirSync(postingDir);
+    const executable = join(dir, 'fake-hadron');
+    writeFileSync(executable, `#!/bin/sh\npwd > '${join(dir, 'post-cwd.txt')}'\n`); chmodSync(executable, 0o755);
+    const run: Runner = (argv) => base(argv[0] === executable ? ['hadron', ...argv.slice(1)] : argv);
+    await pass({ ...c, hadronCli: executable, tickerEscalation: { postingDir } }, run, { now: () => T0 }, (l) => lines.push(l));
+    expect(readFileSync(join(dir, 'post-cwd.txt'), 'utf8').trim()).toBe(postingDir);
+  });
+
+  it('#5626 posts retained escalations even if another delivery throws', async () => {
+    const { c, run: base } = twoRetained();
+    const run: Runner = (argv) => {
+      if (argv[0] === 'orca' && argv[2] === 'wait' && argv.includes('term_1')) throw new Error('delivery failed');
+      return base(argv);
+    };
+    await expect(pass(c, run, { now: () => T0, runPost: f.runPost }, (l) => lines.push(l))).rejects.toThrow('delivery failed');
+    expect(f.posts, log()).toHaveLength(1);
+  });
+
+  it('#5626 serializes two tail posts without overlap', async () => {
+    const { c, run } = twoRetained();
+    let inFlight = 0, max = 0, count = 0;
+    const runPost = async () => {
+      count++; inFlight++; max = Math.max(max, inFlight);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      inFlight--; return { code: 0, stdout: '{}', stderr: '' };
+    };
+    await pass(c, run, { now: () => T0, runPost }, (l) => lines.push(l));
+    expect(count, log()).toBe(2);
+    expect(max).toBe(1);
+  });
+
+  it('#5626 tail walks use the async runner even when synchronous runner differs', async () => {
+    const { c, run: base } = twoRetained();
+    const run: Runner = (argv) => { if (argv[0] === 'hadron' && argv[2]?.includes('reportsTo')) throw new Error('sync walk'); return base(argv); };
+    let walks = 0;
+    const runAsync = async (argv: string[]) => { if (argv[0] === 'hadron' && argv[2]?.includes('reportsTo')) walks++; return base(argv); };
+    await pass(c, run, { now: () => T0, runAsync, runPost: f.runPost }, (l) => lines.push(l));
+    expect(walks, log()).toBe(2);
+    expect(f.posts).toHaveLength(2);
+  });
+
   it('the FIRST retention of an entry posts one chat message from the posting directory, mentioning the head', async () => {
     await stuck();
     f.sendReply = freshAccepted;
