@@ -1,6 +1,6 @@
 /** #5754: fsync and hostile temporary-name pins, in a disposable directory. */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { linkSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { NEEDS_PERSON_CAP_PER_WORKER, retainNeedsPerson, saveReceipts } from './ticker-wake.js';
@@ -52,6 +52,19 @@ describe('#5754 state-write safety', () => {
     const result = retainNeedsPerson(dir, state, { ...old, at: 100, receiver: 'current#inc', requestId: 'new' }, 'worker', 'current#inc', 100);
     expect(result.evictionHeld).toBe(true);
     expect(Object.values(state)).toHaveLength(NEEDS_PERSON_CAP_PER_WORKER + 1);
+    expect(readFileSync(target, 'utf8')).toBe('untouched');
+  });
+
+  it('does not append to an archive hard-linked to another file', () => {
+    const state: Record<string, any> = {};
+    for (let i = 0; i < NEEDS_PERSON_CAP_PER_WORKER; i++) {
+      retainNeedsPerson(dir, state, { ...old, at: i, receiver: `old-${i}#inc`, requestId: `r${i}` }, 'worker', 'current#inc', i);
+    }
+    const target = join(dir, 'unrelated-hardlink-target');
+    writeFileSync(target, 'untouched');
+    linkSync(target, join(dir, 'needs-person-evicted.log'));
+    const result = retainNeedsPerson(dir, state, { ...old, at: 100, receiver: 'current#inc', requestId: 'new' }, 'worker', 'current#inc', 100);
+    expect(result.evictionHeld).toBe(true);
     expect(readFileSync(target, 'utf8')).toBe('untouched');
   });
 
