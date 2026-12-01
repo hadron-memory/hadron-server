@@ -2646,7 +2646,10 @@ export const nodeMoveOps = {
         // #2622: a move rebases whole loc subtrees, so it is a chat-message
         // writer like any other — the #992 conflict surfaces typed here, once,
         // for every move caller (moveNode + the spec-corpus relocation).
-        const moved = await mapMoveExpiry(() => mapChatSeqConflict(() => ctx.db.$transaction(
+        // #5855: a move onto the destination's slug loc fires the #5640 root-page clear trigger, whose `UPDATE memories`
+        // can deadlock with another share holder of that row. The deadlock victim answers the typed, retryable
+        // MEMORY_WRITE_CONFLICT the node write core, mergeNodes and searchReplaceInNodes already answer, not a raw 40P01.
+        const moved = await mapMoveExpiry(() => mapDeadlockToWriteConflict(destMemoryId, () => mapChatSeqConflict(() => ctx.db.$transaction(
           async (tx) => {
             if (planOnly) await tx.$executeRaw`SET TRANSACTION READ ONLY`;
             // #2206 (#2233): an Agent definition's authority, at either end, before any loc or row lock.
@@ -2725,7 +2728,7 @@ export const nodeMoveOps = {
           // A large subtree touches many rows; the default 5s interactive-txn
           // timeout is too tight (mirrors extractParentNodeGraph / cloneMemory).
           { timeout: 120_000, ...(planOnly ? { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead } : {}) },
-        )));
+        ))));
         if (planOnly) {
           const urns = planMemoryUrns;
           const ordered = relocated.sort((a, b) => a.previousLoc < b.previousLoc ? -1 : a.previousLoc > b.previousLoc ? 1 : 0);
