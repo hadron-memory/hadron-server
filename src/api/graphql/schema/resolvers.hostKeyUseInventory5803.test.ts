@@ -1,0 +1,206 @@
+/**
+ * #5803 — inventory of GraphQL doors a HOST KEY reaches that write no `HostKeyUse` (cor:agt:070:07: "every call counts as a
+ * use: reads included, and calls the platform refuses", a refusal recorded in a write of its own).
+ *
+ * Investigation only: no product code changes. Each `it` is a probe of ONE door. A door that records passes; a door that
+ * does not is a confirmed gap, and its probe is RED on main (the failing assertion names the door). The probes that
+ * pass today (the recording doors) are the control: they prove the fixture and the assertions can see a record.
+ *
+ * Shape of a probe: an App with a key holding a live `host:operate` scope (the host key), then the door is called
+ *   - ADMITTED: with the host key and the key's own App; expect one new `host_key_uses` row for the key, action `read`.
+ *   - REFUSED:  with the host key and ANOTHER App's ref (the one APP_NOT_FOUND refusal every gate shares); expect one
+ *               new row for the key carrying that `refusedCode`.
+ * The count of rows is read after the call returns, from a connection outside any transaction of the call.
+ */
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { randomBytes } from 'node:crypto';
+import { db } from '../../../integrations/db/client.js';
+import { cleanDb } from '../../../test/helpers.js';
+import { generateId } from '../../../lib/id.js';
+import { APP_KEY_PREFIX, hashAppKey } from '../../../middleware/auth.js';
+import { joinHostForKey } from '../../../test/agentTeamHost.js';
+import { composeAppEventUrn } from '../../../lib/entityRef/appEventRef.js';
+import { resolvers, type Context } from './resolvers.js';
+
+vi.mock('../../../integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
+vi.mock('../../../lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
+
+const M = resolvers.Mutation as any;
+const Q = resolvers.Query as any;
+
+let org: { id: string; urn: string };
+let app: { id: string; urn: string };
+let otherApp: { id: string; urn: string };
+let manager: { id: string };
+let hostKey: { id: string };
+let plainKey: { id: string };
+
+async function mkKey(appId: string, label: string) {
+  const raw = `${APP_KEY_PREFIX}${randomBytes(32).toString('hex')}`;
+  return db.appKey.create({ data: { id: generateId(), appId, keyHash: hashAppKey(raw), keyPreview: raw.slice(-4), label }, select: { id: true } });
+}
+const keyCtx = (k: { id: string }): Context => ({ db, appId: app.id, appKeyId: k.id, organizationId: org.id, roles: [] }) as Context;
+const uses = (keyId: string) => db.hostKeyUse.findMany({ where: { appKeyId: keyId }, orderBy: { usedAt: 'asc' } });
+
+beforeEach(async () => {
+  await cleanDb(db);
+  const n = Math.floor(Math.random() * 1_000_000);
+  org = await db.organization.create({ data: { name: 'Inv', urn: `inv5803-${n}.example` }, select: { id: true, urn: true } });
+  manager = await db.user.create({ data: { githubId: 91 * 1_000_000 + n, githubUsername: `inv-mgr-${n}`, roles: ['READER'] }, select: { id: true } });
+  await db.orgMember.create({ data: { organizationId: org.id, userId: manager.id, role: 'ADMIN' } });
+  app = await db.app.create({ data: { organizationId: org.id, name: 'Team', urn: `${org.urn}:team` }, select: { id: true, urn: true } });
+  otherApp = await db.app.create({ data: { organizationId: org.id, name: 'Other', urn: `${org.urn}:other` }, select: { id: true, urn: true } });
+  hostKey = await mkKey(app.id, 'orca1');
+  plainKey = await mkKey(app.id, 'plain');
+  await joinHostForKey(db, hostKey.id, 'orca1');
+  await M.grantAppKeyScope({}, { id: hostKey.id, scope: 'host:operate', hostId: 'orca1' }, { db, userId: manager.id, roles: ['READER'] } as Context);
+});
+
+type Door = { name: string; at: string; call: (ref: string, c: Context) => Promise<unknown> };
+
+/**
+ * Every door of the issue's first scope bullet: the callers of `withReadableApp` (and of its roster sibling
+ * `withRosterAppRead`) outside the doors that already record. `at` is the resolver file and line at server b19bcdb061.
+ */
+const DOORS: Door[] = [
+  { name: 'agentTasks', at: 'resolvers.agentTask.ts:3184', call: (r, c) => Q.agentTasks({}, { appRef: r }, c) },
+  { name: 'agentTasksPage', at: 'resolvers.agentTask.ts:3207', call: (r, c) => Q.agentTasksPage({}, { appRef: r }, c) },
+  { name: 'agentTeamEvents', at: 'resolvers.agentTask.ts:3248', call: (r, c) => Q.agentTeamEvents({}, { appRef: r }, c) },
+  { name: 'agentTeamEventsPage', at: 'resolvers.agentTask.ts:3261', call: (r, c) => Q.agentTeamEventsPage({}, { appRef: r }, c) },
+  { name: 'agentTaskExternalIdChanges', at: 'resolvers.agentTask.ts:3301', call: (r, c) => Q.agentTaskExternalIdChanges({}, { appRef: r }, c) },
+  { name: 'teamAvailability', at: 'resolvers.agentTaskAlarms.ts:717', call: (r, c) => Q.teamAvailability({}, { appRef: r }, c) },
+  { name: 'teamRoster', at: 'resolvers.agentTaskMatching.ts:102 (withRosterAppRead)', call: (r, c) => Q.teamRoster({}, { appRef: r }, c) },
+  { name: 'saturationAlarmWakeRoles', at: 'resolvers.agentTaskAlarms.ts:686 (withRosterAppRead)', call: (r, c) => Q.saturationAlarmWakeRoles({}, { appRef: r }, c) },
+  { name: 'externalTasksReport', at: 'resolvers.agentTaskAlarms.ts:693 (withRosterAppRead)', call: (r, c) => Q.externalTasksReport({}, { appRef: r }, c) },
+  { name: 'appRoleLists', at: 'resolvers.agentTaskAlarms.ts:700 (withRosterAppRead)', call: (r, c) => Q.appRoleLists({}, { appRef: r }, c) },
+  { name: 'teamHealth', at: 'resolvers.agentTaskAlarms.ts:708 (withRosterAppRead)', call: (r, c) => Q.teamHealth({}, { appRef: r }, c) },
+  { name: 'teamMetrics', at: 'resolvers.teamMetrics.ts:32 (withRosterAppRead)', call: (r, c) => Q.teamMetrics({}, { appRef: r }, c) },
+  { name: 'teamUtilization', at: 'resolvers.utilization.ts:23 (withRosterAppRead)', call: (r, c) => Q.teamUtilization({}, { appRef: r }, c) },
+  { name: 'accountUsageAccounts', at: 'resolvers.accountUsage.ts:85', call: (r, c) => Q.accountUsageAccounts({}, { appRef: r }, c) },
+  { name: 'accountUsageProjection', at: 'resolvers.accountUsage.ts:92', call: (r, c) => Q.accountUsageProjection({}, { appRef: r, account: 'a' }, c) },
+  { name: 'reviewQualityReport', at: 'resolvers.reviewQuality.ts:110', call: (r, c) => Q.reviewQualityReport({}, { appRef: r, month: '2026-11' }, c) },
+];
+
+/** What a door did with the host key (admitted, or the refusal code), by door, for the inventory comment. */
+const OUTCOME = new Map<string, string>();
+async function outcomeOf(p: Promise<unknown>): Promise<string> {
+  try { await p; return 'ADMITTED'; } catch (e) { return String((e as { extensions?: { code?: string } }).extensions?.code ?? 'ERROR'); }
+}
+afterAll(() => { console.log(`#5803 outcomes (host key, own App):\n${[...OUTCOME].map(([k, v]) => `  ${k}: ${v}`).join('\n')}`); });
+
+describe('#5803 a host key calling a door on its own App leaves exactly one HostKeyUse, admitted or refused (cor:agt:070:07)', () => {
+  for (const d of DOORS) {
+    it(`${d.name} (${d.at})`, async () => {
+      const outcome = await outcomeOf(d.call(app.id, keyCtx(hostKey)));
+      OUTCOME.set(d.name, outcome);
+      const rows = await uses(hostKey.id);
+      expect(rows.map((r) => [r.action, r.refusedCode]), `outcome ${outcome}`).toEqual([['read', outcome === 'ADMITTED' ? null : outcome]]);
+    });
+  }
+
+  it('resolveUrn hrn:appevent (resolvers.query.node.ts:1241)', async () => {
+    const outcome = await outcomeOf(Q.resolveUrn({}, { urn: composeAppEventUrn(app.urn, generateId()) }, keyCtx(hostKey)));
+    OUTCOME.set('resolveUrn appevent', outcome);
+    expect((await uses(hostKey.id)).map((r) => [r.action, r.refusedCode]), `outcome ${outcome}`).toEqual([['read', null]]);
+  });
+});
+
+describe('#5803 refused reads by a host key leave a HostKeyUse carrying the code', () => {
+  for (const d of DOORS) {
+    it(`${d.name} (${d.at})`, async () => {
+      await expect(d.call(otherApp.id, keyCtx(hostKey))).rejects.toMatchObject({ extensions: { code: 'APP_NOT_FOUND' } });
+      const rows = await uses(hostKey.id);
+      expect(rows.map((r) => [r.action, r.refusedCode])).toEqual([['read', 'APP_NOT_FOUND']]);
+    });
+  }
+
+  it('resolveUrn hrn:appevent answers null for another App; the use is still a use (resolvers.query.node.ts:1241)', async () => {
+    await Q.resolveUrn({}, { urn: composeAppEventUrn(otherApp.urn, generateId()) }, keyCtx(hostKey));
+    expect((await uses(hostKey.id)).length).toBe(1);
+  });
+});
+
+describe('#5803 control: doors that already record, and a key that never held host:operate records nothing', () => {
+  it('hostSetup-family read (teamHostRegistrations / hostRegistrations) records, so the fixture can see a record', async () => {
+    await Q.hostRegistrations({}, { appRef: app.id }, keyCtx(hostKey));
+    expect((await uses(hostKey.id)).map((r) => r.action)).toEqual(['read']);
+  });
+
+  it('a key that never held host:operate records nothing on any probed door (not a host key, cor:agt:070:07 Built line)', async () => {
+    for (const d of DOORS) await outcomeOf(d.call(app.id, keyCtx(plainKey)));
+    expect(await uses(plainKey.id)).toEqual([]);
+  });
+});
+
+/**
+ * The refusal doors of the issue's second bullet, plus the task write doors a host key also reaches. A host key holds no
+ * actor (resolveTaskActor needs a user), so each of these is a call the platform refuses or answers as absent. Each probe
+ * expects the use record cor:agt:070:07 requires; a null answer (no refusal code) is named in the inventory, not asserted.
+ */
+describe('#5803 refusal doors: a host key whose call is refused or answered as absent leaves a HostKeyUse', () => {
+  let taskId: string;
+  beforeEach(async () => {
+    const made = await M.createAgentTask({}, { input: { appRef: app.id, title: 'T', closeSessionWhenDone: false } }, { db, userId: manager.id, roles: ['READER'] } as Context);
+    taskId = made.id ?? made.task?.id;
+    await db.hostKeyUse.deleteMany({});
+  });
+  const WRITES: Array<[string, string, (c: Context) => Promise<unknown>]> = [
+    ['createAgentTask', 'resolvers.agentTask.ts:2146', (c) => M.createAgentTask({}, { input: { appRef: app.id, title: 'X', closeSessionWhenDone: false } }, c)],
+    ['updateAgentTask', 'resolvers.agentTask.ts:2027', (c) => M.updateAgentTask({}, { taskRef: taskId, input: { title: 'Y' } }, c)],
+    ['setAgentTaskPriority', 'resolvers.agentTask.ts:2110', (c) => M.setAgentTaskPriority({}, { taskRef: taskId, priority: 2 }, c)],
+    ['linkDefectToPullRequest', 'resolvers.prProtocol.ts:294', (c) => M.linkDefectToPullRequest({}, { defectRef: 'https://github.com/hadron-memory/hadron-server/issues/1', prTaskRef: taskId }, c)],
+  ];
+  for (const [name, at, call] of WRITES) {
+    it(`${name} (${at})`, async () => {
+      const outcome = await outcomeOf(call(keyCtx(hostKey)));
+      OUTCOME.set(`WRITE ${name}`, outcome);
+      const rows = await uses(hostKey.id);
+      expect(rows.length, `outcome ${outcome}`).toBe(1);
+      expect(rows[0]!.refusedCode ?? 'ADMITTED').toBe(outcome);
+    });
+  }
+  const GRANTS: Array<[string, string, (c: Context) => Promise<unknown>]> = [
+    ['grant(ref:)', 'resolvers.grant.ts:58 (resolveGrantReader null -> null)', (c) => Q.grant({}, { ref: generateId() }, c)],
+    ['grants', 'resolvers.grant.ts:80 (resolveGrantReader null -> empty page)', (c) => Q.grants({}, {}, c)],
+    ['myGrants', 'resolvers.grant.ts:85 (resolveGrantPerson null -> empty page)', (c) => Q.myGrants({}, {}, c)],
+  ];
+  for (const [name, at, call] of GRANTS) {
+    it(`${name} (${at})`, async () => {
+      const outcome = await outcomeOf(call(keyCtx(hostKey)));
+      OUTCOME.set(`GRANT ${name}`, outcome);
+      expect((await uses(hostKey.id)).length, `outcome ${outcome}`).toBe(1);
+    });
+  }
+});
+
+describe('#5803 a key whose host:operate was revoked is still a host key for the record (cor:agt:070:07, hostOfKeyForRecord)', () => {
+  it('agentTasks by a formerly scoped key leaves a HostKeyUse under its last host', async () => {
+    await M.revokeAppKeyScope({}, { id: hostKey.id, scope: 'host:operate' }, { db, userId: manager.id, roles: ['READER'] } as Context);
+    await db.hostKeyUse.deleteMany({});
+    const outcome = await outcomeOf(Q.agentTasks({}, { appRef: app.id }, keyCtx(hostKey)));
+    OUTCOME.set('formerly scoped agentTasks', outcome);
+    expect((await uses(hostKey.id)).map((r) => [r.action, r.hostId, r.refusedCode]), `outcome ${outcome}`).toEqual([['read', 'orca1', outcome === 'ADMITTED' ? null : outcome]]);
+  });
+});
+
+/** `withReadableTask`, the task-level sibling of `withReadableApp` (same key arm, `inKeyReadTx`): found while inventorying, outside the issue's list. */
+describe('#5803 (found, outside the listed scope) task-level reads by a host key', () => {
+  let taskId: string;
+  beforeEach(async () => {
+    const made = await M.createAgentTask({}, { input: { appRef: app.id, title: 'T', closeSessionWhenDone: false } }, { db, userId: manager.id, roles: ['READER'] } as Context);
+    taskId = made.id ?? made.task?.id;
+    await db.hostKeyUse.deleteMany({});
+  });
+  const READS: Array<[string, string, (c: Context) => Promise<unknown>]> = [
+    ['agentTask(ref:)', 'resolvers.agentTask.ts:3179', (c) => Q.agentTask({}, { ref: taskId }, c)],
+    ['agentTaskTree', 'resolvers.agentTask.ts:3220', (c) => Q.agentTaskTree({}, { root: taskId }, c)],
+    ['pullRequestReadiness', 'resolvers.prProtocol.ts:227', (c) => Q.pullRequestReadiness({}, { taskRef: taskId, head: 'a'.repeat(40) }, c)],
+  ];
+  for (const [name, at, call] of READS) {
+    it(`${name} (${at})`, async () => {
+      const outcome = await outcomeOf(call(keyCtx(hostKey)));
+      OUTCOME.set(`TASKREAD ${name}`, outcome);
+      expect((await uses(hostKey.id)).length, `outcome ${outcome}`).toBe(1);
+    });
+  }
+});
