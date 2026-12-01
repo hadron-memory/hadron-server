@@ -3678,6 +3678,8 @@ export const typeDefs = `#graphql
   surfaces, sweepMode and attachedMemories are nullable. The owner and an owner-role member keep their own reads.
   """
   type App {
+    "#5688: Whether deleteApp by ID would admit this caller now, including the deleted-state refusal. Null if the App is unreadable, its plain-member projection withholds this field, or evaluation fails."
+    canDelete: Boolean
     id: ID!
     name: String!
     urn: String!
@@ -4886,6 +4888,8 @@ export const typeDefs = `#graphql
   A Hadron memory (git repo + branch settings).
   """
   type Memory {
+    "#5688: Whether the deleteMemory authorization admits this caller, including the system-memory refusal. Live Channels and question records can still prevent deletion. Null if the Memory is unreadable or evaluation fails."
+    canDelete: Boolean
     id: ID!
     organizationId: String
     "The owning Organization when the caller may read that Organization; a Memory read alone does not grant it."
