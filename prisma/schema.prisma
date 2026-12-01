@@ -9074,7 +9074,9 @@ model HostKeyUse {
   /// App's host registrations or host-operations listing, read with the key;
   /// #2931: its host's tickers, `count` the rows returned) |
   /// `session` (#1969: a refused session write, always with a refusedCode; #4292: also
-  /// endAgentlessSession, accepted with refusedCode null and `count` 1 when it ended the session, else 0).
+  /// endAgentlessSession, accepted with refusedCode null and `count` 1 when it ended the session, else 0) |
+  /// `wake_ack` (#5799: `acknowledgeWakes`, `count` the proofs newly acknowledged, never the unchanged ones; `read` also
+  /// records `dueWakes`, `count` the distinct workers shown, null when refused).
   action      String
   operationId String?  @map("operation_id")
   count       Int?

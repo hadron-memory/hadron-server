@@ -168,9 +168,15 @@ describe('#5799 dueWakes by a host key', () => {
 
   it('a call that is admitted and then fails after its record is not recorded twice', async () => {
     await mention('w0');
+    // Fails only once the call's own record exists, i.e. after the deciding transaction committed.
     const failing = new Proxy(db, {
       get(t, p) {
-        if (p === 'channel') return { findMany: async () => { throw Object.assign(new Error('boom'), { extensions: { code: 'LATE_FAILURE' } }); } };
+        if (p === 'channel') {
+          return { findMany: async (...args: any[]) => {
+            if ((await db.hostKeyUse.count()) > 0) throw Object.assign(new Error('boom'), { extensions: { code: 'LATE_FAILURE' } });
+            return (t.channel.findMany as any)(...args);
+          } };
+        }
         const v = Reflect.get(t, p);
         return typeof v === 'function' ? v.bind(t) : v;
       },
