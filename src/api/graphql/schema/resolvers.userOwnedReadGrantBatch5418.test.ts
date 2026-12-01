@@ -18,6 +18,7 @@ import { generateId } from '../../../lib/id.js';
 import { typeDefs } from './typeDefs.js';
 import { resolvers, type Context } from './resolvers.js';
 import { canReadMemory } from '../../../mcp/access-control.js';
+import { filterReadableMemoryRecords, MEMORY_RECORD_GATE_SELECT } from './resolvers.helpers.js';
 import type { AuthContext } from '../../../middleware/auth.js';
 import { upsertPlatformActions } from '../../../lib/grants/actions.js';
 import { DB_NOW, raw, insertGrantUnguarded, type World } from '../../../lib/grants/grantFixtures3668.js';
@@ -68,9 +69,9 @@ async function userOwned(cls: 'knowledge' | 'group') {
     data: { id: generateId(), name: `u-${generateId().slice(-6)}`, urn: `alice-${generateId().slice(-8)}:${cls}`, class: cls, visibility: null, ownerUserId: alice } as never,
   });
 }
-async function activeGrant(memoryId: string) {
+async function activeGrant(memoryId: string, extra: Record<string, unknown> = {}) {
   return insertGrantUnguarded({ appId: app.id, userId: alice } as World, {
-    user_id: null, grantee_app_id: app.id, issuer_user_id: alice, action: 'memory.read', action_values: { memory: memoryId },
+    user_id: null, grantee_app_id: app.id, issuer_user_id: alice, action: 'memory.read', action_values: { memory: memoryId, ...extra },
     activated_at: raw(DB_NOW), verification_kind: 'PASSKEY', verified_by: alice,
   } as never);
 }
@@ -159,6 +160,20 @@ describe('LOCAL P3: personal and private answer before the grant arm, whatever t
       expect(await gql(auth, MEMORY, { ref: k.id })).toEqual({ data: { memory: { id: k.id } } });
       expect(await canReadMemory(db as never, auth, m.id)).toBe(false);
       expect(await gql(auth, MEMORY, { ref: m.id })).toEqual({ data: { memory: null } }); // no errors, an explicit null
+    }
+  });
+});
+
+describe('SEC10 P3: a batched record-gate call reads the whole-memory reach only', () => {
+  it('filterReadableMemoryRecords refuses a memory only a branch grant names, and serves one a whole grant names', async () => {
+    const branchOnly = await userOwned('knowledge');
+    const whole = await userOwned('group');
+    await activeGrant(branchOnly.id, { branch: 'docs' });
+    await activeGrant(whole.id);
+    const rows = await db.memory.findMany({ where: { id: { in: [branchOnly.id, whole.id] } }, select: MEMORY_RECORD_GATE_SELECT });
+    for (const auth of [keyAuth(), runAuth()]) {
+      const readable = (await filterReadableMemoryRecords(ctxOf(auth), rows)).map((m) => m.id);
+      expect(readable).toEqual([whole.id]);
     }
   });
 });
