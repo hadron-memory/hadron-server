@@ -1058,6 +1058,13 @@ async function strictOwnerCallAppId(
   return auth.appId;
 }
 
+/** #5669: only an unbound user credential acts as the owner themselves. */
+function directMemoryOwner(auth: AuthContext, userId: string | null): boolean {
+  const binding = mcpRequestSessionContext(auth);
+  return !!userId && auth.userId === userId && !auth.appKeyId && !auth.impersonation &&
+    !isRunPrincipal(auth) && !binding.sessionId && binding.sessionBindingRefused !== true;
+}
+
 /**
  * Check if a caller has write access to a specific memory.
  *
@@ -1114,6 +1121,9 @@ export async function canWriteToMemory(
     // including detached/free-standing holdings. No input or grant overrides it.
     if (memory.class === 'private' && isRunPrincipal(auth)) return false;
 
+    // Explicit references reach the owner's own row even after the App is uninstalled (#5669).
+    if (opts.explicitRef && directMemoryOwner(auth, memory.userId)) return true;
+
     // 034-memory-class-access: a FREE-STANDING personal/private memory
     // (app_id AND agent both NULL — user-owned, created outside any App) is
     // owner-only with no App/agent scope, so the strict-owner check above is
@@ -1160,6 +1170,7 @@ export async function canWriteToMemory(
       // AgentSubscription check uses the memory's own Agent (chk_memory_personal_agent_id
       // guarantees `userMemoryOfAgentId` is non-null for personal-class rows
       // created post-023; legacy null rows already denied above).
+      if (directMemoryOwner(auth, memory.userId)) return true;
       if (!memory.userMemoryOfAgentId || !memory.userId) return false;
       const sub = await db.agentSubscription.findUnique({
         where: {
@@ -1332,6 +1343,8 @@ async function canReadMemoryRow(
     }
     if (auth.userId !== memory.userId || auth.impersonation) return false;
 
+    if (opts.explicitRef && directMemoryOwner(auth, memory.userId)) return true;
+
     // 034-memory-class-access: a FREE-STANDING personal/private memory
     // (app_id AND agent both NULL — user-owned, created outside any App) is
     // owner-only with no App/agent scope, so the strict-owner check above is
@@ -1359,6 +1372,7 @@ async function canReadMemoryRow(
         if (!installed) return false;
       }
 
+      if (directMemoryOwner(auth, memory.userId)) return true;
       if (!memory.userMemoryOfAgentId || !memory.userId) return false;
       const sub = opts.subscriptionsByAgentId
         ? opts.subscriptionsByAgentId.get(memory.userMemoryOfAgentId)
