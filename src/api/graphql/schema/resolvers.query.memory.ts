@@ -23,10 +23,13 @@ import {
   resolveOrgScope,
   resolveReadableMemoryId,
   resolveNodeReadableMemoryRef,
+  isMemoryReadableCached,
   MEMORY_INCLUDE,
 } from './resolvers.helpers.js';
 import { getMemberOrgIds } from '../../../lib/auth/memberOrgIds.js';
-import { validateMemoryNodes } from '../../../lib/memoryValidation.js';
+import { validateMemoryNodes, checkNodeSchemaById } from '../../../lib/memoryValidation.js';
+import { NodeNotFoundError } from '../../../lib/entityRef/errors.js';
+import { resolveNodeRefForCaller } from './resolvers.nodeRefAccess.js';
 import { emitNodeUrnV2 } from '../../../lib/urnEmit.js';
 import { grantReadReachFor } from '../../../lib/grants/readGrant.js';
 import { ownAppMemoryIds } from '../../../lib/appOwnMemory.js';
@@ -45,6 +48,27 @@ function safeCanonicalNodeUrn(memoryUrn: string, loc: string): string | null {
   } catch {
     return null;
   }
+}
+
+/**
+ * #5736: one node against its memory's schema, for GraphQL `checkNodeSchema` and MCP `hadron_check_node_schema` (one
+ * function, so the surfaces cannot drift). The gate is `validateMemory`'s node-content gate on the node's memory,
+ * reached through `resolveNodeRefForCaller`; a missing, deleted and unreadable node are the one `NODE_NOT_FOUND`, judged
+ * before any schema work. A branch-only grantee is refused: the branch route is not in the per-memory reach set.
+ */
+export async function checkNodeSchemaForCaller(ctx: Context, nodeRef: string) {
+  const { id } = await resolveNodeRefForCaller(ctx, nodeRef);
+  const checked = await checkNodeSchemaById(ctx.db, id, (memoryId) => isMemoryReadableCached(ctx, memoryId));
+  if (!checked) throw new NodeNotFoundError(nodeRef);
+  const { verdict } = checked;
+  return {
+    nodeId: checked.nodeId,
+    nodeLoc: checked.nodeLoc,
+    nodeUrn: checked.memoryUrn ? safeCanonicalNodeUrn(checked.memoryUrn, checked.nodeLoc) : null,
+    status: verdict.status,
+    violation: verdict.status === 'VIOLATES' ? verdict.violation : null,
+    notApplicableReason: verdict.status === 'NOT_APPLICABLE' ? verdict.reason : null,
+  };
 }
 
 // Graph-view fetch (issue #466): default page size + hard cap for the slim
@@ -158,6 +182,9 @@ export const memoryQueries = {
       if (!ctx.userId || ctx.impersonation) return [];
       return getUsageActivity(ctx.db, { ...scope, userId: ctx.userId });
     },
+
+    /** #5736 — one node against its memory's schema; see `checkNodeSchemaForCaller`. */
+    checkNodeSchema: (_: unknown, { nodeRef }: { nodeRef: string }, ctx: Context) => checkNodeSchemaForCaller(ctx, nodeRef),
 
     /**
      * #819 — the memory health audit, previously MCP-only. Runs the SAME

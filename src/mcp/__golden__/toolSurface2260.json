@@ -353,6 +353,10 @@
    "b803dbc53a7f54e6a654c9e0ff4737e0f4791e3be5b015c8c4804f96d184d09f"
   ],
   [
+   "hadron_check_node_schema",
+   "f14334b1a531a591efb38f1f09471c10d6469a6a265b1b9f68f9dec1308dd59f"
+  ],
+  [
    "hadron_sync_graph",
    "fe7167c39b2c6eca42a85e77f48b7c79edd9b6f988495d1e3791e5a9d8eaf1b3"
   ]
@@ -709,6 +713,10 @@
   [
    "hadron_validate",
    "b803dbc53a7f54e6a654c9e0ff4737e0f4791e3be5b015c8c4804f96d184d09f"
+  ],
+  [
+   "hadron_check_node_schema",
+   "f14334b1a531a591efb38f1f09471c10d6469a6a265b1b9f68f9dec1308dd59f"
   ],
   [
    "hadron_sync_graph",
@@ -1069,6 +1077,10 @@
    "b803dbc53a7f54e6a654c9e0ff4737e0f4791e3be5b015c8c4804f96d184d09f"
   ],
   [
+   "hadron_check_node_schema",
+   "f14334b1a531a591efb38f1f09471c10d6469a6a265b1b9f68f9dec1308dd59f"
+  ],
+  [
    "hadron_sync_graph",
    "fe7167c39b2c6eca42a85e77f48b7c79edd9b6f988495d1e3791e5a9d8eaf1b3"
   ]
@@ -1425,6 +1437,10 @@
   [
    "hadron_validate",
    "b803dbc53a7f54e6a654c9e0ff4737e0f4791e3be5b015c8c4804f96d184d09f"
+  ],
+  [
+   "hadron_check_node_schema",
+   "f14334b1a531a591efb38f1f09471c10d6469a6a265b1b9f68f9dec1308dd59f"
   ],
   [
    "hadron_sync_graph",

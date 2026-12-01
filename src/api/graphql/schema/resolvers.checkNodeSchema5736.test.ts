@@ -12,7 +12,7 @@ import { generateId } from '../../../lib/id.js';
 import { typeDefs } from './typeDefs.js';
 import { resolvers, type Context } from './resolvers.js';
 import { validateMemoryNodes } from '../../../lib/memoryValidation.js';
-import { judgeNodeSchema } from '../../../lib/memoryValidation.js';
+import { judgeNodeSchema, checkNodeSchemaById } from '../../../lib/memoryValidation.js';
 
 vi.mock('../../../integrations/github/writeNodeToGit.js', () => ({
   writeNodeToGit: vi.fn().mockResolvedValue(undefined),
@@ -224,5 +224,18 @@ describe('#5736 6. parity with validateMemory', () => {
       else expect(r.data?.checkNodeSchema?.status).toBe('CONFORMS');
     }
     expect(report.findings.some((f: { kind: string }) => f.kind === 'SCHEMA')).toBe(true);
+  });
+});
+
+describe('#5736 the lib read refuses on its own', () => {
+  it('checkNodeSchemaById answers null for a deleted node and for a refused gate, and runs the gate before judging', async () => {
+    const live = await mkNode('lib-live', { objectType: 'task', properties: {} });
+    const dead = await mkNode('lib-dead', { objectType: 'task', properties: {} });
+    await db.node.update({ where: { id: dead.id }, data: { deletedAt: new Date() } });
+    expect(await checkNodeSchemaById(db, dead.id, async () => true)).toBeNull();
+    const gate = vi.fn(async () => false);
+    expect(await checkNodeSchemaById(db, live.id, gate)).toBeNull();
+    expect(gate).toHaveBeenCalledWith(mem.id);
+    expect((await checkNodeSchemaById(db, live.id, async () => true))?.verdict.status).toBe('VIOLATES');
   });
 });
