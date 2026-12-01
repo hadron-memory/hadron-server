@@ -111,10 +111,35 @@ function thenPartAround(code: string, at: number): string | null {
   return null;
 }
 
+/** Blank nested IF/CASE blocks: a conditional refusal does not prove the outer branch refuses. */
+function outerBranchOnly(code: string): string {
+  const bare = blankStrings(code);
+  const tokens = /\bEND\s+(?:IF|CASE)\b|\bEND\b|\bIF\b|\bCASE\b/gi;
+  const stack: Array<'IF' | 'CASE'> = [];
+  let start = -1;
+  let out = '';
+  let last = 0;
+  for (const m of bare.matchAll(tokens)) {
+    const word = m[0].toUpperCase().replace(/\s+/g, ' ');
+    if (word === 'IF' || word === 'CASE') {
+      if (stack.length === 0) start = m.index;
+      stack.push(word);
+    } else if (stack.length && (word === `END ${stack.at(-1)}` || (word === 'END' && stack.at(-1) === 'CASE'))) {
+      stack.pop();
+      if (stack.length === 0) {
+        out += code.slice(last, start) + code.slice(start, m.index + m[0].length).replace(/[^\n]/g, ' ');
+        last = m.index + m[0].length;
+      }
+    }
+  }
+  // An unclosed nested block cannot prove an unconditional refusal either.
+  return out + (stack.length ? code.slice(last, start) : code.slice(last));
+}
+
 const addsLeadWithoutRecognisedRefusal = (sql: string, prefix: string) => {
   const code = blankSqlComments(sql);
   const raised = new RegExp(`\\bRAISE\\s+EXCEPTION\\s+'${prefix} \\d+ seconds from now`, 'i');
-  return [...code.matchAll(LEAD_BOUND)].some((m) => !raised.test(thenPartAround(code, m.index) ?? ''));
+  return [...code.matchAll(LEAD_BOUND)].some((m) => !raised.test(outerBranchOnly(thenPartAround(code, m.index) ?? '')));
 };
 function prismaSqlFiles(): string[] {
   const root = new URL('../../../../prisma/', import.meta.url);
@@ -292,15 +317,13 @@ describe('#5505 expand: setAiModelPrice keeps a named margin over the database l
       expect(flagged(sql)).toBe(false);
     });
 
-    it('flags a recognised refusal only inside a nested IF or CASE (#5795 F2)', () => {
-      for (const nested of [
-        `IF false THEN RAISE EXCEPTION ${CONTRACT_REFUSAL}; END IF;`,
-        `CASE WHEN false THEN RAISE EXCEPTION ${CONTRACT_REFUSAL}; ELSE PERFORM 1; END CASE;`,
-      ]) {
-        const sql = contractArmSql().replace(`RAISE EXCEPTION ${CONTRACT_REFUSAL} USING ERRCODE = '23514';`, nested);
-        expect(sql).toContain(nested);
-        expect(flagged(sql)).toBe(true);
-      }
+    it.each(['IF', 'CASE'] as const)('flags a recognised refusal only inside a nested %s (#5795 F2)', (kind) => {
+      const nested = kind === 'IF'
+        ? `IF false THEN RAISE EXCEPTION ${CONTRACT_REFUSAL}; END IF;`
+        : `CASE WHEN false THEN RAISE EXCEPTION ${CONTRACT_REFUSAL}; ELSE PERFORM 1; END CASE;`;
+      const sql = contractArmSql().replace(`RAISE EXCEPTION ${CONTRACT_REFUSAL} USING ERRCODE = '23514';`, nested);
+      expect(sql).toContain(nested);
+      expect(flagged(sql)).toBe(true);
     });
 
     it('accepts a branch-level refusal beside a nested IF that raises nothing (#5795 F2 control)', () => {
