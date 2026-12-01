@@ -1,0 +1,394 @@
+/**
+ * #5704 (Holger QAI, answer A: D-2026-12-01-R4; recipient V83; climb and acknowledgement cor:agt:050:18 to :20, :24) — a
+ * relaunch refusal or failure that lasts longer than the App's `relaunchAlarmMinutes` (default 60) raises ONE task-less
+ * `alarm.relaunch-stuck` that climbs the worker's reporting line until someone acknowledges it.
+ *
+ * The pins drive only the doors that already exist: the host's terminal report (`setHostWorkerTerminals`), the stall
+ * evaluator's pass (`taskStallTick`) on a set clock, `acknowledgeAlarm`, `setAgentTaskStallSchedule` and the event reads.
+ * `Date` is faked (and only `Date`), so the server's store time of a report is the test's clock.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { GraphQLError } from 'graphql';
+import { randomBytes } from 'node:crypto';
+import { db } from '../../integrations/db/client.js';
+import { cleanDb } from '../../test/helpers.js';
+import { generateId } from '../id.js';
+import { ensureChannelWithRoot } from '../channels.js';
+import { APP_KEY_PREFIX, hashAppKey } from '../../middleware/auth.js';
+import { WORKER_SIGNATURE_DEFAULTS } from '../workerSignature.js';
+import { resolvers, type Context } from '../../api/graphql/schema/resolvers.js';
+import * as workerGate from '../../api/graphql/schema/resolvers.worker.js';
+import { joinHostForKey } from '../../test/agentTeamHost.js';
+import { settleRepairNotices } from './hostRepairNotice.js';
+import { taskStallTick } from '../../jobs/taskStallEvaluator.js';
+
+vi.mock('../../integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
+vi.mock('../../lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
+
+const M = resolvers.Mutation as any;
+const Q = resolvers.Query as any;
+const E = (resolvers as any).AgentTeamEvent;
+const TYPE = 'alarm.relaunch-stuck';
+const MIN = 60_000;
+const T0 = new Date('2026-12-01T12:00:00.000Z').getTime();
+const at = (min: number) => new Date(T0 + min * MIN);
+
+const ctx = (userId?: string): Context => ({ db, userId, roles: ['READER'] }) as Context;
+let org: { id: string; urn: string };
+let app: { id: string; urn: string };
+let manager: { id: string };
+let member: { id: string };
+let holder: { id: string };
+let boss: { id: string };
+let mara: { id: string }; // Kit reports to Mara, Mara to Boss: Kit's chain is [Mara, Boss]
+let kit: { id: string };
+let channel: { id: string };
+let key: { id: string };
+let kitSession: { id: string };
+const keyCtx = (): Context => ({ db, appId: app.id, appKeyId: key.id, organizationId: org.id, roles: [] }) as Context;
+
+/** Send one batch as the host at minute `min` of the test clock (the server's store time). */
+const send = async (min: number, reports: unknown[]) => {
+  vi.setSystemTime(at(min));
+  const r = await M.setHostWorkerTerminals({}, { input: { appRef: app.id, reports } }, keyCtx());
+  await settleRepairNotices();
+  return r;
+};
+/** A dark report checked at `min` (each later report must be checked later, or it is refused as stale). */
+const dark = (min: number, extra: Record<string, unknown> = {}) => ({
+  worker: kit.id, status: 'dark', prompt: 'unknown', reason: 'bare_shell', lastTurnAt: null, checkedAt: at(min), ...extra,
+});
+const refused = (min: number, repairReason = 'NO_LAUNCHER_PROFILE', attempt = 1) => dark(min, { repair: 'RELAUNCH_REFUSED', repairReason, attempt });
+const failed = (min: number, repairReason = 'TIMEOUT', attempt = 1) => dark(min, { repair: 'RELAUNCH_FAILED', repairReason, attempt });
+const outcome = (min: number, repair: 'NO_SNAPSHOT' | 'CAP_REACHED') => dark(min, { repair });
+/** One stall evaluator pass at minute `min`. */
+const tick = async (min: number) => {
+  vi.setSystemTime(at(min));
+  return taskStallTick(db, at(min));
+};
+const alarms = () => db.agentTeamEvent.findMany({ where: { type: TYPE }, orderBy: { createdAt: 'asc' } });
+const scheduleOf = (eventId: string) => db.agentTeamAlarmSchedule.findMany({ where: { eventId }, orderBy: { chainIndex: 'asc' } });
+const code = async (p: Promise<unknown>) => {
+  try {
+    await p;
+    return 'OK';
+  } catch (e) {
+    return e instanceof GraphQLError ? String(e.extensions?.code) : `THREW ${String(e)}`;
+  }
+};
+const posts = async () =>
+  (await db.node.findMany({ where: { messageChannelId: channel.id, nodeType: 'chat-message' }, orderBy: { seq: 'asc' } })) as any[];
+const readEvents = (c: Context) => Q.agentTeamEvents({}, { appRef: app.id, types: [TYPE] }, c);
+
+beforeEach(async () => {
+  vi.useFakeTimers({ toFake: ['Date'], now: at(-10) });
+  await cleanDb(db);
+  const n = Math.floor(Math.random() * 1_000_000);
+  org = await db.organization.create({ data: { name: 'Stuck', urn: `stuck-${n}.example` }, select: { id: true, urn: true } });
+  const u = (k: number, name: string) =>
+    db.user.create({ data: { githubId: k * 1_000_000 + n, githubUsername: `rs-${name}-${n}`, roles: ['READER'] }, select: { id: true } });
+  manager = await u(71, 'manager');
+  member = await u(72, 'member');
+  holder = await u(73, 'holder');
+  await db.orgMember.create({ data: { organizationId: org.id, userId: manager.id, role: 'ADMIN' } });
+  const agent = await M.createAgent({}, { orgRef: org.id, name: 'Team Agent' }, ctx(manager.id));
+  app = await db.app.create({ data: { organizationId: org.id, name: 'Team', urn: `${org.urn}:team` }, select: { id: true, urn: true } });
+  for (const id of [member.id, holder.id]) await db.appMember.create({ data: { appId: app.id, userId: id, role: 'member' } });
+  const memory = await db.memory.create({
+    data: { id: generateId(), organizationId: org.id, urn: `${org.urn}:team-shared`, name: 'shared', class: 'app', appId: app.id, sharedMemoryOfAgentId: agent.id },
+  });
+  channel = (await ensureChannelWithRoot(db, { memoryId: memory.id, loc: 'chats:team', name: 'team', createdBy: manager.id, asDefaultOfAppId: app.id })).channel;
+  const w = (name: string, reportsTo: string | null = null) =>
+    db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, appId: app.id, agentId: agent.id, name, slug: name.toLowerCase(), reportsToWorkerId: reportsTo }, select: { id: true } });
+  boss = await w('Boss');
+  mara = await w('Mara', boss.id);
+  kit = await w('Kit', mara.id);
+  const raw = `${APP_KEY_PREFIX}${randomBytes(32).toString('hex')}`;
+  key = await db.appKey.create({ data: { id: generateId(), appId: app.id, keyHash: hashAppKey(raw), keyPreview: raw.slice(-4), label: 'orca1' }, select: { id: true } });
+  await joinHostForKey(db, key.id, 'orca1');
+  await M.grantAppKeyScope({}, { id: key.id, scope: 'host:operate', hostId: 'orca1' }, ctx(manager.id));
+  await M.registerHost(
+    {},
+    { input: { appRef: app.id, label: 'Orca One', pollIntervalSeconds: 60, workers: [boss, mara, kit].map((x) => ({ worker: x.id, family: 'claude' })) } },
+    keyCtx(),
+  );
+  // Kit's worker session is open (its agent is gone; nothing ends a session because it went quiet, #1114).
+  kitSession = await db.session.create({
+    data: { id: generateId(), userId: holder.id, workerId: kit.id, agentId: agent.id, type: 'DEVELOPER', startedAt: at(-10), updatedAt: at(-10) },
+    select: { id: true },
+  });
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+describe('acceptance 1 and 2: one alarm past the limit, none before it', () => {
+  it('(hold) at 59 minutes no alarm exists', async () => {
+    await send(0, [refused(0)]);
+    await tick(59);
+    expect(await alarms()).toEqual([]);
+  });
+
+  it('past 60 minutes with one stored refusal and no further report: exactly one alarm, the V83 chain, the closed codes only', async () => {
+    await send(0, [refused(0)]);
+    await tick(61);
+    const [a, ...rest] = await alarms();
+    expect(rest).toEqual([]);
+    expect(a).toMatchObject({ appId: app.id, taskId: null, subjectWorkerId: kit.id, severity: 'alarm' });
+    expect(a.chain).toEqual([{ workerId: mara.id }, { workerId: boss.id }]);
+    expect(a.payload).toEqual({ repair: 'RELAUNCH_REFUSED', repairReason: 'NO_LAUNCHER_PROFILE', limitMinutes: 60 });
+    // A second pass, and two concurrent passes, add none.
+    await tick(62);
+    await Promise.all([tick(63), taskStallTick(db, at(63))]);
+    expect(await alarms()).toHaveLength(1);
+  });
+});
+
+describe('acceptance 3: which reports open an episode', () => {
+  it('each of the four stay-down outcomes opens one', async () => {
+    const cases: [string, (m: number) => Record<string, unknown>][] = [
+      ['RELAUNCH_REFUSED', (m) => refused(m)],
+      ['RELAUNCH_FAILED', (m) => failed(m)],
+      ['CAP_REACHED', (m) => outcome(m, 'CAP_REACHED')],
+      ['NO_SNAPSHOT', (m) => outcome(m, 'NO_SNAPSHOT')],
+    ];
+    let base = 0;
+    for (const [repair, report] of cases) {
+      // Each case ends the previous episode with a relaunch, then opens a new one and lets it pass the limit.
+      await send(base, [dark(base, { repair: 'RELAUNCHED', attempt: 1 })]);
+      await send(base + 1, [report(base + 1)]);
+      await tick(base + 62);
+      const last = (await alarms()).at(-1);
+      expect(last?.payload, repair).toMatchObject({ repair, limitMinutes: 60 });
+      base += 100;
+    }
+    expect(await alarms()).toHaveLength(4);
+    // NO_SNAPSHOT and CAP_REACHED carry no reason.
+    expect((await alarms()).slice(2).map((a) => (a.payload as any).repairReason)).toEqual([null, null]);
+  });
+
+  for (const reason of ['PAUSED', 'HALTED', 'LEAVE_ALONE']) {
+    it(`a refusal for ${reason} opens none (someone chose that state)`, async () => {
+      await send(0, [refused(0, reason)]);
+      await tick(61);
+      await tick(200);
+      expect(await alarms()).toEqual([]);
+    });
+  }
+
+  it('a worker with no open session opens none', async () => {
+    await db.session.update({ where: { id: kitSession.id }, data: { endedAt: at(-5) } });
+    await send(0, [refused(0)]);
+    await tick(61);
+    expect(await alarms()).toEqual([]);
+  });
+
+  it('a worker PENDING as PAUSED, or as TEAM_PAUSED, opens none', async () => {
+    await db.workerWakeSettings.create({ data: { workerId: kit.id, pausedUntil: at(500) } });
+    await send(0, [refused(0)]);
+    await tick(61);
+    expect(await alarms()).toEqual([]);
+    await db.workerWakeSettings.update({ where: { workerId: kit.id }, data: { pausedUntil: null } });
+    await db.app.update({ where: { id: app.id }, data: { teamPausedAt: at(70) } });
+    await send(70, [failed(70)]);
+    await tick(140);
+    expect(await alarms()).toEqual([]);
+  });
+});
+
+describe('acceptance 4 and 5: the climb and acknowledgement', () => {
+  it('unacknowledged, the next owner is woken after a further limit', async () => {
+    await send(0, [refused(0)]);
+    await tick(61);
+    const [a] = await alarms();
+    let rows = await scheduleOf(a.id);
+    expect(rows.map((r) => [r.chainIndex, r.dueAt.getTime(), r.wokenAt?.getTime() ?? null])).toEqual([
+      [0, at(61).getTime(), at(61).getTime()],
+      [1, at(121).getTime(), null],
+    ]);
+    await tick(120);
+    expect((await scheduleOf(a.id))[1].wokenAt).toBeNull();
+    await tick(121);
+    rows = await scheduleOf(a.id);
+    expect(rows[1].wokenAt?.getTime()).toBe(at(121).getTime());
+  });
+
+  it('acknowledged, no higher owner is woken, and the continuing episode raises nothing more', async () => {
+    await send(0, [refused(0)]);
+    await tick(61);
+    const [a] = await alarms();
+    vi.setSystemTime(at(70));
+    await M.acknowledgeAlarm({}, { eventId: a.id }, ctx(manager.id));
+    await tick(130);
+    await tick(400);
+    expect((await scheduleOf(a.id))[1].wokenAt).toBeNull();
+    // The refusal goes on (a later report of the same kind) and the episode with it: still one alarm.
+    await send(401, [refused(401, 'NO_LAUNCHER_PROFILE', 2)]);
+    await tick(600);
+    expect(await alarms()).toHaveLength(1);
+  });
+});
+
+describe('acceptance 6: each end, before the raise and after it', () => {
+  type End = { name: string; end: (min: number) => Promise<void>; restore?: (min: number) => Promise<void> };
+  const ends: End[] = [
+    { name: '(a) a stored RELAUNCHED report', end: async (m) => { await send(m, [dark(m, { repair: 'RELAUNCHED', attempt: 1 })]); } },
+    { name: '(b) a newer stored report that shows an agent', end: async (m) => { await send(m, [{ worker: kit.id, status: 'busy', prompt: 'not_empty', reason: null, lastTurnAt: at(m), checkedAt: at(m) }]); } },
+    {
+      name: '(c) activity of the live session after the episode began',
+      end: async (m) => { await db.session.update({ where: { id: kitSession.id }, data: { updatedAt: at(m) } }); },
+    },
+    {
+      name: '(d) the session ends',
+      end: async (m) => { await db.session.update({ where: { id: kitSession.id }, data: { endedAt: at(m) } }); },
+      restore: async (m) => {
+        kitSession = await db.session.create({ data: { id: generateId(), userId: holder.id, workerId: kit.id, type: 'DEVELOPER', startedAt: at(m), updatedAt: at(m) }, select: { id: true } });
+      },
+    },
+    {
+      name: '(d) the worker is PENDING as PAUSED',
+      end: async (m) => { await db.workerWakeSettings.upsert({ where: { workerId: kit.id }, create: { workerId: kit.id, pausedUntil: at(m + 10_000) }, update: { pausedUntil: at(m + 10_000) } }); },
+      restore: async () => { await db.workerWakeSettings.update({ where: { workerId: kit.id }, data: { pausedUntil: null } }); },
+    },
+    {
+      name: '(d) the worker is retired',
+      end: async (m) => { await db.worker.update({ where: { id: kit.id }, data: { retiredAt: at(m) } }); },
+    },
+  ];
+
+  for (const e of ends) {
+    it(`${e.name}, before the raise: no alarm follows`, async () => {
+      await send(0, [refused(0)]);
+      await e.end(30);
+      await tick(31);
+      await tick(61);
+      await tick(200);
+      expect(await alarms()).toEqual([]);
+    });
+
+    it(`${e.name}, after the raise: out of effect, escalationEndedAt set, no further wake`, async () => {
+      await send(0, [refused(0)]);
+      await tick(61);
+      const [a] = await alarms();
+      await e.end(90);
+      await tick(91);
+      await tick(200);
+      const rows = await scheduleOf(a.id);
+      expect(rows[1].wokenAt).toBeNull();
+      expect(rows[1].endedAt).not.toBeNull();
+      const [read] = (await readEvents(ctx(manager.id))).events ?? (await readEvents(ctx(manager.id)));
+      expect(await E.escalationEndedAt(read, {}, ctx(manager.id))).toEqual(at(91));
+      expect((await db.agentTeamEvent.findUniqueOrThrow({ where: { id: a.id } })).acknowledgedAt).toBeNull();
+    });
+  }
+
+  it('a later refusal starts a new episode that alarms after a new full limit', async () => {
+    await send(0, [refused(0)]);
+    await tick(61);
+    await send(90, [dark(90, { repair: 'RELAUNCHED', attempt: 1 })]);
+    await send(100, [failed(100)]);
+    await tick(159);
+    expect(await alarms()).toHaveLength(1);
+    await tick(161);
+    const all = await alarms();
+    expect(all).toHaveLength(2);
+    expect(all[1].payload).toEqual({ repair: 'RELAUNCH_FAILED', repairReason: 'TIMEOUT', limitMinutes: 60 });
+  });
+});
+
+describe('acceptance 7: what leaves the episode open', () => {
+  it('a dark report with no repair, and a refused stale report, leave it open', async () => {
+    await send(0, [refused(0)]);
+    await send(10, [dark(10)]);
+    const stale = await send(20, [dark(5, { repair: 'RELAUNCHED', attempt: 1 })]);
+    expect(stale.refused).toEqual([{ worker: kit.id, code: 'TERMINAL_REPORT_STALE' }]);
+    await tick(61);
+    expect(await alarms()).toHaveLength(1);
+  });
+
+  it('a second refusal with another reason does not move the clock', async () => {
+    await send(0, [refused(0)]);
+    await send(30, [failed(30, 'LAUNCH_EXIT_NONZERO', 2)]);
+    await tick(61);
+    const [a, ...rest] = await alarms();
+    expect(rest).toEqual([]);
+    // The payload is the latest stored stay-down outcome when the alarm is raised.
+    expect(a.payload).toEqual({ repair: 'RELAUNCH_FAILED', repairReason: 'LAUNCH_EXIT_NONZERO', limitMinutes: 60 });
+  });
+});
+
+describe('acceptance 8: the per-App limit', () => {
+  const set = (v: unknown, c: Context = ctx(manager.id)) =>
+    M.setAgentTaskStallSchedule({}, { appRef: app.id, input: { relaunchAlarmMinutes: v } }, c);
+  const read = () => Q.agentTaskStallSchedule({}, { appRef: app.id }, ctx(manager.id));
+
+  it('default 60; 1 and 10080 accepted; null resets', async () => {
+    expect((await read()).relaunchAlarmMinutes).toBe(60);
+    expect((await set(1)).relaunchAlarmMinutes).toBe(1);
+    expect((await set(10_080)).relaunchAlarmMinutes).toBe(10_080);
+    expect((await set(null)).relaunchAlarmMinutes).toBe(60);
+  });
+
+  it('0, 10081 and a fraction are refused with nothing written', async () => {
+    await set(30);
+    for (const v of [0, 10_081, 1.5]) expect(await code(set(v)), String(v)).toBe('BAD_USER_INPUT');
+    expect((await read()).relaunchAlarmMinutes).toBe(30);
+  });
+
+  it('a participant who does not manage the App, and a host key, are refused with nothing written', async () => {
+    expect(await code(set(5, ctx(member.id)))).toBe('APP_MANAGER_REQUIRED');
+    expect(await code(set(5, keyCtx()))).not.toBe('OK');
+    expect((await read()).relaunchAlarmMinutes).toBe(60);
+    expect(await db.agentTaskStallSchedule.count({ where: { appId: app.id } })).toBe(0);
+  });
+
+  it("a manager's lower limit raises an open episode at the next pass, and the alarm climbs at its own interval", async () => {
+    await send(0, [refused(0)]);
+    await tick(20);
+    expect(await alarms()).toEqual([]);
+    vi.setSystemTime(at(25));
+    await set(15);
+    await tick(26);
+    const [a] = await alarms();
+    expect(a.payload).toMatchObject({ limitMinutes: 15 });
+    // A raised alarm keeps the interval it was raised with.
+    await set(null);
+    expect((await scheduleOf(a.id)).map((r) => r.dueAt.getTime())).toEqual([at(26).getTime(), at(41).getTime()]);
+  });
+});
+
+describe('acceptance 9: who sees what', () => {
+  it('a reader without access to the worker internals sees the alarm without repair and repairReason', async () => {
+    await send(0, [refused(0)]);
+    await tick(61);
+    const [a] = await alarms();
+    expect(await E.payload(a, {}, ctx(manager.id))).toEqual({ repair: 'RELAUNCH_REFUSED', repairReason: 'NO_LAUNCHER_PROFILE', limitMinutes: 60 });
+    const spy = vi.spyOn(workerGate, 'maySeeWorkerInternals').mockResolvedValue(false);
+    try {
+      expect(await E.payload(a, {}, ctx(member.id))).toEqual({ limitMinutes: 60 });
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('another tenant sees nothing', async () => {
+    await send(0, [refused(0)]);
+    await tick(61);
+    expect(await alarms()).toHaveLength(1);
+    const outsider = await db.user.create({ data: { githubId: 79_000_000 + Math.floor(Math.random() * 999_999), githubUsername: `rs-out-${generateId()}`, roles: ['READER'] }, select: { id: true } });
+    expect(await code(readEvents(ctx(outsider.id)))).not.toBe('OK');
+  });
+});
+
+describe('acceptance 10 (hold): the #4247 notice is unchanged, and the alarm posts no chat line of its own', () => {
+  it('one notice for the refusal, none for the alarm', async () => {
+    await send(0, [refused(0)]);
+    await send(10, [refused(10, 'NO_LAUNCHER_PROFILE', 2)]);
+    await tick(61);
+    await tick(200);
+    const all = await posts();
+    expect(all).toHaveLength(1);
+    expect(all[0].content).toMatch(/^Kit is dark on Orca One and was not relaunched \(attempt 1\): .+\.$/);
+  });
+});
