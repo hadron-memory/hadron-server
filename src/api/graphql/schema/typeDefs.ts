@@ -299,6 +299,21 @@ export const typeDefs = `#graphql
     order of hrn:node:hadronmemory.com:specs:cor:dmo:020:01 (positioned nodes first, then by loc). Not supported by appNodes.
     """
     childrenOf: String
+    """
+    #5556 — an explicit, bounded list of locs, a union of exact loc equality: only nodes whose loc is one of them,
+    never a prefix or a child (hrn:node:hadronmemory.com:specs:cor:api:090:02). Built to read the node data behind one
+    memoryLocSegments page (hrn:node:hadronmemory.com:specs:cor:api:090:05) and join on (memoryId, loc), instead of
+    lining up a second, windowed read. It ANDs every other filter (locPrefix and childrenOf included), applies in
+    every mode (keyword, regex, vector, hybrid and filter-only) and adds no count (total stays null). Access,
+    inheritance and the defaults are the rest of findNodes' unchanged: soft-deleted, system, chat-message and comment
+    nodes are left out, as the segment read leaves them out, so a hasNode segment comes back with its node and an
+    overridden base node never does; adding nodeTypes steps outside that agreement. One loc can match one node per
+    memory in scope, so with several memories the caller pages or reads one memory at a time. The result keeps the
+    existing browse order. null is the same as omitted. Refused with BAD_USER_INPUT, naming the field and never
+    echoing a value: an empty list, more than 200 entries (the segment page's cap, counted before duplicates are
+    dropped), and an entry that is not a well-formed loc. Not supported by appNodes.
+    """
+    locs: [String!]
     createdBy: String
     updatedAfter: String
     updatedBefore: String
