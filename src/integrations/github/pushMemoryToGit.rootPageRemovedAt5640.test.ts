@@ -18,7 +18,13 @@
  * real git with every protocol refused but `file`, and one `insteadOf` rule rewrites the memory's
  * github URL to the bare repo). `gitBranch.js` is NOT mocked. `child_process.execFile` is canned
  * ONLY for the syncGraphFromGithub leg, while `execFileSync` stays real for this file's own git
- * calls.
+ * calls. Two consequences the fixture absorbs: the memory is a SINGLE-BRANCH mirror
+ * (`writeBranch = 'main'` — push, #425 sweep and sync all work on `main`), and because the
+ * canned fetch never lands a remote commit on the checkout, a test that edits the repository
+ * by hand fast-forwards the checkout to the bare `main` itself (`ffToBareMain`), exactly what a
+ * real fetch + checkout of the read branch would produce. Seeded rows carry `ownerRepo`, the
+ * provenance the importer stamps on every synced row — the repo-wins cleanup only prunes
+ * repo-owned rows (syncGraphFromGithub's `cleanupWhere`).
  *
  * Scope: both acceptance legs (hard delete; purged tombstone), the repo-wins cleanup legs of the
  * coordinator's condition 1, the restore legs (acceptance 4), the memory-delete cascade
@@ -93,6 +99,8 @@ let memoryId: string;
 let local: string;
 let slugLoc = '';
 const URN = () => `org5640:repo5640`;
+/** extractOwnerRepo(SOURCE) — the provenance the importer stamps on every synced row. */
+const OWNER_REPO = 'acme/repo-5640';
 
 async function setup() {
   env.bare = mkdtempSync(join(tmpdir(), 'hadron-5640-bare-'));
@@ -104,7 +112,9 @@ async function setup() {
   rmSync(seed, { recursive: true, force: true });
   const { org, graph } = await createDbOrgAndGraph(db, { orgName: 'org5640', graphName: 'repo5640' });
   await db.organization.update({ where: { id: org.id }, data: { githubInstallationId: 4242 } });
-  await db.memory.update({ where: { id: graph.id }, data: { source: SOURCE } });
+  // A single-branch mirror: the push (writeBranch ?? 'main' in pushMemoryToGit), the #425 sweep
+  // (writeBranch ?? 'hadron-updates' in withMirrorCheckout) and the sync all work on `main`.
+  await db.memory.update({ where: { id: graph.id }, data: { source: SOURCE, writeBranch: 'main' } });
   memoryId = graph.id;
   slugLoc = graph.urn.split(':').slice(1).join(':');
   local = memoryLocalPath(org.urn, graph.urn);
@@ -113,17 +123,26 @@ async function setup() {
   return { org, graph };
 }
 
-/** Put the fixture files on the write branch only, the way a real mirror write did (#425's harness). */
+/** Commit the fixture files on `main` — the one branch this single-branch mirror uses. */
 const commitFixtures = (files: string[]) => {
-  git(local, 'checkout', '-b', 'hadron-updates');
   git(local, 'add', ...files);
   git(local, 'commit', '-m', 'fixtures');
-  git(local, 'push', env.bare, 'hadron-updates');
+  git(local, 'push', env.bare, 'main');
+};
+
+/** Land a commit an editor pushed to the bare `main` on the checkout (gitSync's fetch is canned). */
+const ffToBareMain = () => {
+  git(local, 'fetch', env.bare, 'main');
+  git(local, 'merge', '--ff-only', 'FETCH_HEAD');
 };
 
 const makeNode = (loc: string, extra: Record<string, unknown> = {}) =>
-  createDbNode(db, { id: generateId(), loc, memoryId, name: loc || 'root', ...extra });
+  createDbNode(db, { id: generateId(), loc, memoryId, name: loc || 'root', ownerRepo: OWNER_REPO, ...extra });
 const softDelete = (id: string) => db.node.update({ where: { id }, data: { deletedAt: new Date() } });
+
+/** The memory's root_page_removed_at flag (#5640): a Date while the deletion is remembered, else null. */
+const flagOf = async () =>
+  (await db.memory.findUniqueOrThrow({ where: { id: memoryId }, select: { rootPageRemovedAt: true } })).rootPageRemovedAt;
 
 /** The fixture: a live root page at the slug loc (README.md) beside one ordinary node. */
 async function seedRootPage() {
@@ -140,7 +159,7 @@ async function seedRootPage() {
 async function applyRemovalViaSweep() {
   await gitMirrorSweepTick(db, new Date(Date.now() + 60_000));
   expect(existsSync(join(local, 'README.md'))).toBe(false);
-  expect(git(env.bare, 'ls-tree', '-r', '--name-only', 'hadron-updates')).not.toContain('README.md');
+  expect(git(env.bare, 'ls-tree', '-r', '--name-only', 'main')).not.toContain('README.md');
 }
 
 beforeEach(async () => {
@@ -245,5 +264,138 @@ describe('#5640 controls', () => {
     expect(text).toContain(`id: ${root.id}`);
     expect(text).not.toContain(`urn: ${URN()}`);
     expect(git(env.bare, 'ls-tree', '-r', '--name-only', 'main')).toContain('README.md');
+  });
+});
+
+describe('#5640 condition 1, leg a: a repository-side removal is not a Hadron deletion', () => {
+  it('repo-wins cleanup of a LIVE root row leaves the flag unset; the push writes the manifest as on main', async () => {
+    await setup();
+    await seedRootPage();
+    // An explicit read branch is the cleanup's own review decision (the #1566 first-sync guard).
+    await db.memory.update({ where: { id: memoryId }, data: { readBranch: 'main' } });
+    // Land the tree on the branch the sync reads, exactly as a real mirror had.
+    expect((await pushMemoryToGit(memoryId)).error).toBeUndefined();
+
+    // The author removes README.md in the repository (the branch the sync reads).
+    const editor = mkdtempSync(join(tmpdir(), 'hadron-5640-author-'));
+    git(editor, 'clone', env.bare, '.');
+    git(editor, 'rm', 'README.md');
+    git(editor, 'commit', '-m', 'author removes README.md');
+    git(editor, 'push', env.bare, 'main');
+    rmSync(editor, { recursive: true, force: true });
+    ffToBareMain();
+
+    const memory = await db.memory.findUniqueOrThrow({ where: { id: memoryId }, include: { organization: true } });
+    const synced = await syncGraphFromGithub(memory as MemoryWithOrg);
+    expect(synced.error).toBeUndefined();
+    // The cleanup hard-deleted the live root row under the hadron.repo_wins_cleanup marker, so
+    // the capture never stamped the flag (scope guard 2).
+    expect(await db.node.findFirst({ where: { memoryId, loc: slugLoc } })).toBeNull();
+    expect(await flagOf()).toBeNull();
+
+    // The push then writes the manifest back, exactly as on main — out of scope, unchanged.
+    const pushed = await pushMemoryToGit(memoryId);
+    expect(pushed.error).toBeUndefined();
+    const text = readFileSync(join(local, 'README.md'), 'utf-8');
+    expect(text).toContain(`urn: ${URN()}`);
+    expect(text).not.toContain('id:');
+  });
+});
+
+describe('#5640 condition 1, leg b: a flag set in Hadron survives the cleanup purging the tombstone', () => {
+  it('soft delete stamps the flag; the sync purge keeps it; the push writes no manifest', async () => {
+    await setup();
+    const { root } = await seedRootPage();
+    await db.memory.update({ where: { id: memoryId }, data: { readBranch: 'main' } });
+    expect((await pushMemoryToGit(memoryId)).error).toBeUndefined();
+
+    await softDelete(root.id);
+    await applyRemovalViaSweep();
+    // The soft delete stamped the flag (the capture trigger); #5204's tombstone leg already
+    // keeps this push manifest-free, and it takes README.md off main with it.
+    expect(await flagOf()).not.toBeNull();
+    expect((await pushMemoryToGit(memoryId)).error).toBeUndefined();
+
+    // The repo-wins sync purges the tombstone (its file is gone from the tree and cleanupWhere
+    // does not filter on deleted_at) under the repo_wins_cleanup marker — the flag SURVIVES.
+    const memory = await db.memory.findUniqueOrThrow({ where: { id: memoryId }, include: { organization: true } });
+    const synced = await syncGraphFromGithub(memory as MemoryWithOrg);
+    expect(synced.error).toBeUndefined();
+    expect(await db.node.findFirst({ where: { memoryId, loc: slugLoc } })).toBeNull();
+    expect(await flagOf()).not.toBeNull();
+
+    // And the no-manifest state outlasts the row: the next push writes nothing at the address.
+    const pushed = await pushMemoryToGit(memoryId);
+    expect(pushed.error).toBeUndefined();
+    expect(existsSync(join(local, 'README.md'))).toBe(false);
+    expect(git(env.bare, 'ls-tree', '-r', '--name-only', 'main')).not.toContain('README.md');
+  });
+});
+
+describe('#5640 condition 3: a memory hard delete whose cascade removes the root page still succeeds', () => {
+  it('the cascade delete reaches the capture with no memory row and aborts nothing', async () => {
+    await setup();
+    await seedRootPage();
+
+    await db.memory.delete({ where: { id: memoryId } });
+    expect(await db.node.count({ where: { memoryId } })).toBe(0);
+  });
+});
+
+describe('#5640 condition 4 / acceptance 4: a live node at the slug loc clears the flag again', () => {
+  it('restoring the tombstone clears the flag; the push writes the root node\'s own file back', async () => {
+    await setup();
+    const { root } = await seedRootPage();
+    await db.memory.update({ where: { id: memoryId }, data: { readBranch: 'main' } });
+    expect((await pushMemoryToGit(memoryId)).error).toBeUndefined();
+
+    await softDelete(root.id);
+    await applyRemovalViaSweep();
+    expect((await pushMemoryToGit(memoryId)).error).toBeUndefined();
+    expect(await flagOf()).not.toBeNull();
+
+    // The restore: the tombstone comes back live at the slug loc — the capture never fires
+    // (deleted_at NULL-ward), the clear trigger does.
+    await db.node.update({ where: { id: root.id }, data: { deletedAt: null } });
+    expect(await flagOf()).toBeNull();
+
+    const pushed = await pushMemoryToGit(memoryId);
+    expect(pushed.error).toBeUndefined();
+    const text = readFileSync(join(local, 'README.md'), 'utf-8');
+    expect(text).toContain(`id: ${root.id}`);
+    expect(text).not.toContain(`urn: ${URN()}`);
+  });
+
+  it('a repo-wins import of a root README.md clears the flag (the restore leg of condition 1)', async () => {
+    await setup();
+    await seedRootPage();
+    await db.memory.update({ where: { id: memoryId }, data: { readBranch: 'main' } });
+    expect((await pushMemoryToGit(memoryId)).error).toBeUndefined();
+
+    // Hard delete in Hadron: the flag is stamped, the sweep removes the file, the push leaves
+    // the address empty.
+    const root = await db.node.findFirstOrThrow({ where: { memoryId, loc: slugLoc } });
+    await db.node.delete({ where: { id: root.id } });
+    await applyRemovalViaSweep();
+    expect((await pushMemoryToGit(memoryId)).error).toBeUndefined();
+    expect(await flagOf()).not.toBeNull();
+
+    // The author writes a root README.md (the manifest shape: no id) on the branch the sync
+    // reads; the import lands a LIVE node at the slug loc and the clear trigger runs even
+    // though the same transaction's cleanup is marked repo_wins_cleanup.
+    const editor = mkdtempSync(join(tmpdir(), 'hadron-5640-author-'));
+    git(editor, 'clone', env.bare, '.');
+    writeFileSync(join(editor, 'README.md'), `---\nurn: ${URN()}\nname: restored\ndescription: back\ntags: []\n---\n\nrestored body\n`, 'utf-8');
+    git(editor, 'add', 'README.md');
+    git(editor, 'commit', '-m', 'author restores the front page');
+    git(editor, 'push', env.bare, 'main');
+    rmSync(editor, { recursive: true, force: true });
+    ffToBareMain();
+
+    const memory = await db.memory.findUniqueOrThrow({ where: { id: memoryId }, include: { organization: true } });
+    const synced = await syncGraphFromGithub(memory as MemoryWithOrg);
+    expect(synced.error).toBeUndefined();
+    expect(await db.node.findFirst({ where: { memoryId, loc: slugLoc, deletedAt: null } })).not.toBeNull();
+    expect(await flagOf()).toBeNull();
   });
 });

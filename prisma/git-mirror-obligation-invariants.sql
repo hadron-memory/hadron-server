@@ -177,3 +177,134 @@ CREATE TRIGGER git_mirror_node_write_update AFTER UPDATE OF
     OLD.authorship_kind IS DISTINCT FROM NEW.authorship_kind OR OLD.authored_by_task IS DISTINCT FROM NEW.authored_by_task OR
     OLD.authored_by_revision IS DISTINCT FROM NEW.authored_by_revision))
   EXECUTE FUNCTION hadron_git_mirror_capture_node_write();
+
+-- #5640 (cor:int:010:01, Decided answer A): a root page deleted in Hadron leaves the repository with no
+-- front page until a live node exists at the slug loc again — with NO time limit, so the state must
+-- outlast the soft-deleted tombstone that #5204's push check reads. One nullable
+-- memories.root_page_removed_at remembers the deletion: set when the node at the memory's slug loc is
+-- soft-deleted or hard-deleted in Hadron, kept when the tombstone is later purged (the purged row's own
+-- capture finds the flag already set and writes nothing), and cleared when a live node lands at the
+-- slug loc again (a tombstone restore, a new node, or a repo-wins import — the restore legs of the
+-- coordinator's conditions 1 and 4). Step 6 of pushMemoryToGit skips the manifest while it is set; the
+-- #5204 tombstone check stays for rows soft-deleted before this shipped (no backfill).
+--
+-- The slug loc is derived exactly as rootLocForMemory derives it in TypeScript
+-- (src/integrations/localFs/loadNodeFromFs.ts): strip a leading `hrn:mem:` / `urn:memory:` scheme, fold
+-- `::` to `:`, split on `:`, and accept only exactly two non-empty atoms (org, slug) — a compound slug
+-- has no slug loc and the R12 empty-loc root is not this shape, so neither is ever matched (scope guard
+-- 3, unchanged from #5204). The TypeScript side additionally validates the slug with validateLoc; a
+-- node's loc is validated at every write, so an invalid slug can never equal a stored loc and needs no
+-- SQL-side re-check. The flag lives on the MEMORY, never on a loc: a URN rename between the deletion
+-- and the restore leaves the flag set until a live node occupies the memory's CURRENT slug loc (the
+-- slug is derived from the row's urn at each event), and the renamed memory's push consults the flag
+-- the same way.
+--
+-- Scope guard 2 (the coordinator's condition 1): a repository-side removal of README.md followed by
+-- repo-wins cleanup must behave as on main, so the sync's cleanup marks its transaction with the
+-- `hadron.repo_wins_cleanup` custom GUC (SET LOCAL, dies with the transaction) and the capture function
+-- ignores deletes made under it — while the clear function does NOT: a live node landing at the slug
+-- loc through a repo-wins import still clears the flag. A flag set by a deletion in Hadron therefore
+-- survives the cleanup purging that tombstone (condition 1, both legs).
+--
+-- Condition 2: the capture updates at most the one memory row, only for a slug-loc match, and only
+-- when the value actually changes (`root_page_removed_at IS NULL` to set, `IS NOT NULL` to clear), so
+-- no other node write touches a memory row: every trigger here costs one primary-key read of memories
+-- per row event (the same class the #425 capture already pays), and the UPDATE runs only on the rare
+-- slug-loc transition. The capture takes the memory row's lock AFTER the node row is already locked by
+-- its own DELETE/UPDATE — the repo's node-before-memory lock order (the move/fold alignment,
+-- findings:subtree-move-node-locks-precede-memory-fence) — so a writer that locks the memory row first
+-- and then a node of the same memory can deadlock with it; Postgres aborts one side, and the doors'
+-- retryOnSerializationFailure covers the retry. The clear trigger inside a sync transaction joins the
+-- lock the sync already takes on the memory row for its own writes.
+--
+-- Cascade (condition 3): a memory hard delete cascades to its nodes after the memory row is gone, so
+-- the capture's lookup finds no row and the delete still succeeds; the clear trigger is likewise a
+-- no-op against a gone memory. A memory soft delete changes no node row, so neither fires.
+--
+-- Stated limits: a root page purged before this ships leaves no flag (no backfill — the coordinator's
+-- scope call names it), and a load that bypasses triggers (`DISABLE TRIGGER`,
+-- `session_replication_role = replica`) records nothing.
+
+CREATE OR REPLACE FUNCTION hadron_root_page_slug_loc(v_urn text) RETURNS text
+LANGUAGE plpgsql IMMUTABLE SET search_path = public, pg_temp AS $root_page_slug_loc$
+BEGIN
+  IF v_urn IS NULL OR v_urn = '' THEN
+    RETURN NULL;
+  END IF;
+  v_urn := regexp_replace(v_urn, '^(hrn|urn):(mem|memory):', '');
+  v_urn := replace(v_urn, '::', ':');
+  -- Exactly two non-empty atoms (org, slug): the single-atom memory slug. Any other shape (no
+  -- separator, an empty half, three or more atoms — a compound slug) has no slug loc.
+  IF strpos(v_urn, ':') = 0
+     OR split_part(v_urn, ':', 1) = ''
+     OR split_part(v_urn, ':', 2) = ''
+     OR split_part(v_urn, ':', 3) <> '' THEN
+    RETURN NULL;
+  END IF;
+  RETURN split_part(v_urn, ':', 2);
+END
+$root_page_slug_loc$;
+
+CREATE OR REPLACE FUNCTION hadron_root_page_removal_capture() RETURNS trigger
+LANGUAGE plpgsql SET search_path = public, pg_temp AS $root_page_removed$
+DECLARE
+  v_urn text;
+  v_slug text;
+BEGIN
+  -- Scope guard 2: the sync's own repo-wins cleanup never records a Hadron deletion.
+  IF coalesce(current_setting('hadron.repo_wins_cleanup', true), '') <> '' THEN
+    RETURN NULL;
+  END IF;
+  SELECT urn INTO v_urn FROM memories WHERE id = OLD.memory_id;
+  IF NOT FOUND THEN
+    RETURN NULL;  -- a memory delete's cascade reaches child nodes after the parent row is gone (condition 3)
+  END IF;
+  v_slug := hadron_root_page_slug_loc(v_urn);
+  IF v_slug IS NULL OR OLD.loc IS DISTINCT FROM v_slug THEN
+    RETURN NULL;
+  END IF;
+  UPDATE memories SET root_page_removed_at = (now() AT TIME ZONE 'UTC')
+  WHERE id = OLD.memory_id AND root_page_removed_at IS NULL;
+  RETURN NULL;
+END
+$root_page_removed$;
+
+CREATE OR REPLACE FUNCTION hadron_root_page_removal_clear() RETURNS trigger
+LANGUAGE plpgsql SET search_path = public, pg_temp AS $root_page_restored$
+DECLARE
+  v_urn text;
+  v_slug text;
+BEGIN
+  SELECT urn INTO v_urn FROM memories WHERE id = NEW.memory_id;
+  IF NOT FOUND THEN
+    RETURN NULL;
+  END IF;
+  v_slug := hadron_root_page_slug_loc(v_urn);
+  IF v_slug IS NULL OR NEW.loc IS DISTINCT FROM v_slug THEN
+    RETURN NULL;
+  END IF;
+  UPDATE memories SET root_page_removed_at = NULL
+  WHERE id = NEW.memory_id AND root_page_removed_at IS NOT NULL;
+  RETURN NULL;
+END
+$root_page_restored$;
+
+DROP TRIGGER IF EXISTS git_mirror_root_page_hard_delete ON nodes;
+CREATE TRIGGER git_mirror_root_page_hard_delete AFTER DELETE ON nodes
+  FOR EACH ROW WHEN (OLD.loc <> '')
+  EXECUTE FUNCTION hadron_root_page_removal_capture();
+
+DROP TRIGGER IF EXISTS git_mirror_root_page_soft_delete ON nodes;
+CREATE TRIGGER git_mirror_root_page_soft_delete AFTER UPDATE OF deleted_at ON nodes
+  FOR EACH ROW WHEN (OLD.deleted_at IS NULL AND NEW.deleted_at IS NOT NULL AND OLD.loc <> '')
+  EXECUTE FUNCTION hadron_root_page_removal_capture();
+
+DROP TRIGGER IF EXISTS git_mirror_root_page_restore_insert ON nodes;
+CREATE TRIGGER git_mirror_root_page_restore_insert AFTER INSERT ON nodes
+  FOR EACH ROW WHEN (NEW.deleted_at IS NULL AND NEW.loc <> '')
+  EXECUTE FUNCTION hadron_root_page_removal_clear();
+
+DROP TRIGGER IF EXISTS git_mirror_root_page_restore_update ON nodes;
+CREATE TRIGGER git_mirror_root_page_restore_update AFTER UPDATE OF deleted_at, loc ON nodes
+  FOR EACH ROW WHEN (NEW.deleted_at IS NULL AND NEW.loc <> '')
+  EXECUTE FUNCTION hadron_root_page_removal_clear();
