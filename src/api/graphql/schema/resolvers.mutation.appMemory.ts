@@ -412,7 +412,7 @@ export const appMemoryMutations = {
         { extensions: { code: 'UNSUPPORTED_MEMORY_CLASS' } },
       );
     }
-    const klass = memoryClass as AppMemoryClass;
+    const appMemoryClass = memoryClass as AppMemoryClass;
 
     // #621 — friendly guard mirroring chk_memory_max_rev_count_positive.
     if (maxRevCount === null || (maxRevCount !== undefined && maxRevCount < 1)) {
@@ -421,7 +421,7 @@ export const appMemoryMutations = {
       });
     }
 
-    const isUserOwned = klass === 'personal' || klass === 'private';
+    const isUserOwned = appMemoryClass === 'personal' || appMemoryClass === 'private';
     // #5183 (cor:dmo:060:20 S12, "Person only"): only the signed-in member acting as themselves creates a personal or
     // private memory. A run principal (even one carrying the member's user id), a worker session, a refused session
     // binding, an App key and an impersonation are refused the way createAppMemory refuses them, before any read of
@@ -430,7 +430,7 @@ export const appMemoryMutations = {
       throw authorizationDenied();
     }
 
-    const app = await loadAppAndAuthorize(ctx, appRef, klass);
+    const app = await loadAppAndAuthorize(ctx, appRef, appMemoryClass);
     const agent = await resolveInstalledAgent(ctx, app.id, agentRef);
     // #5183: a personal or private memory's slug and display name are derived by the server; `name` sets neither and
     // is not judged. app and knowledge keep the caller's name, so a missing one is refused after the gates.
@@ -448,16 +448,16 @@ export const appMemoryMutations = {
     // The write shared by both paths: the row's columns are the caller's, `urn`/`name`/tenancy/marker come from the path.
     const createRow = async (
       tx: Prisma.TransactionClient,
-      own: { urn: string; name: string; organizationId: string | null; ownerUserId: string | null; appUserMemory: boolean },
+      address: { urn: string; name: string; organizationId: string | null; ownerUserId: string | null; appUserMemory: boolean },
     ) => {
       const created = await tx.memory.create({
         data: {
           id: generateId(),
-          organizationId: own.organizationId,
-          ownerUserId: own.ownerUserId,
-          urn: own.urn,
-          name: own.name,
-          appUserMemory: own.appUserMemory,
+          organizationId: address.organizationId,
+          ownerUserId: address.ownerUserId,
+          urn: address.urn,
+          name: address.name,
+          appUserMemory: address.appUserMemory,
           shortDescription,
           description,
           ...(data !== undefined ? { data: data as InputJsonValue } : {}),
@@ -466,8 +466,8 @@ export const appMemoryMutations = {
           // app-scoped knowledge memory (chk_memory_visibility_class permits a
           // non-null visibility only for knowledge/group). Access is App-scoped
           // regardless — #653 excludes app-scoped rows from org-visibility grants.
-          visibility: klass === 'knowledge' ? 'ORGANIZATION' : null,
-          class: klass,
+          visibility: appMemoryClass === 'knowledge' ? 'ORGANIZATION' : null,
+          class: appMemoryClass,
           appId: app.id,
           // app/knowledge have no strict user owner or agent pivot;
           // personal/private carry the (app, user, agent) pivot required
@@ -487,7 +487,7 @@ export const appMemoryMutations = {
       // link is the ONLY read path (besides platform ADMIN/OWNER). role='read':
       // agents read this reference content; writes stay with the org admin.
       // #1573: written in the same anchored transaction as the memory.
-      if (klass === 'knowledge') {
+      if (appMemoryClass === 'knowledge') {
         await tx.agentMemoryItem.create({
           data: {
             id: generateId(),
@@ -506,13 +506,13 @@ export const appMemoryMutations = {
       // #5183: a personal or private memory is always the person's own: owner and tenant are the user, the URN roots
       // on their handle. One live marked memory per (App, user, class); the name is derived INSIDE the authority
       // transaction, after every wait, so a handle or App rename that won the race is seen.
-      const memoryClass2 = klass as 'personal' | 'private';
+      const userOwnedClass = appMemoryClass as 'personal' | 'private';
       // A concurrent create in ANOTHER App of the same slug can take our candidate between the probe and the insert
       // (the two lock different member rows). The loser re-runs the whole transaction and takes the next tail:
       // a name collision never refuses (R2).
       for (let attempt = 0; attempt < 3; attempt++) {
         try {
-          return await withFsProjectionRollback(() => withAppMemoryAuthorityTx(ctx, app, agent.id, klass, async (tx) => {
+          return await withFsProjectionRollback(() => withAppMemoryAuthorityTx(ctx, app, agent.id, appMemoryClass, async (tx) => {
             // Lock order: advisory anchors, org/user/App/Agent rows FOR SHARE (the helper), then the caller's
             // app_members row, then an own tombstone row. A merge holds the users rows first, so this never
             // takes app_members before the helper.
@@ -531,14 +531,14 @@ export const appMemoryMutations = {
               await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${'app-user-memory:' + app.id}), hashtext(${ctx.userId!}))`;
             }
             // A new statement after the lock: READ COMMITTED sees a winner that committed while we waited.
-            if ((await heldAppUserMemoryClasses(tx, app.id, ctx.userId!)).includes(memoryClass2)) {
+            if ((await heldAppUserMemoryClasses(tx, app.id, ctx.userId!)).includes(userOwnedClass)) {
               throw new GraphQLError(
-                `You already have a ${klass} memory in this App.`,
-                { extensions: { code: 'APP_USER_MEMORY_ALREADY_EXISTS', memoryClass: klass } },
+                `You already have a ${appMemoryClass} memory in this App.`,
+                { extensions: { code: 'APP_USER_MEMORY_ALREADY_EXISTS', memoryClass: appMemoryClass } },
               );
             }
-            const own = await mintAppUserMemoryAddress(tx, app.id, ctx.userId!, memoryClass2);
-            return createRow(tx, { ...own, organizationId: null, ownerUserId: ctx.userId!, appUserMemory: true });
+            const address = await mintAppUserMemoryAddress(tx, app.id, ctx.userId!, userOwnedClass);
+            return createRow(tx, { ...address, organizationId: null, ownerUserId: ctx.userId!, appUserMemory: true });
           }));
         } catch (err) {
           // Only a collision on the URN is a name collision: any other unique violation is a real fault.
@@ -579,7 +579,7 @@ export const appMemoryMutations = {
         desiredSlug,
         authorRoot: agentSlug,
       });
-      return withFsProjectionRollback(() => withAppMemoryAuthorityTx(ctx, app, agent.id, klass, async (tx) =>
+      return withFsProjectionRollback(() => withAppMemoryAuthorityTx(ctx, app, agent.id, appMemoryClass, async (tx) =>
         createRow(tx, {
           urn: memoryUrn, name: name!, organizationId: app.organizationId, ownerUserId: app.ownerUserId, appUserMemory: false,
         })));

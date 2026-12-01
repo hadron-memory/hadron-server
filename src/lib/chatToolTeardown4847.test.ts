@@ -44,7 +44,12 @@ let appA: { id: string }, appB: { id: string }, otherApp: { id: string };
 let admin: { id: string }, platform: { id: string };
 const ctx = (userId: string, roles: string[] = ['READER']): Context => ({ db, roles, userId }) as unknown as Context;
 const minutes = (n: number) => new Date(T0.getTime() + n * 60_000);
-const T0 = new Date('2026-12-01T00:00:00Z');
+/**
+ * The base of every time this file passes to the sweep. #5718: derived from the current clock, never a fixed date. The doors
+ * stamp their first attempt with the real clock, so T0 must stay later than that by more than the longest wait (6 hours):
+ * one day ahead. A fixed date turned this file red the moment the clock passed it.
+ */
+const T0 = new Date(Date.now() + 24 * 3_600_000);
 
 const telegram = (organizationId: string, appId: string, tool: string) => db.telegramConnection.create({
   data: { organizationId, appId, toolConnectionId: tool, botId: `bot-${tool}`, botUsername: `bot_${tool}`, displayName: tool } });
@@ -447,7 +452,7 @@ describe('#4945 the sweep takes one batch, never-attempted first, and leaves the
     }
     // Retries that are due, with ids that sort AFTER the fresh ones: only the ordering (NULLS FIRST), not the id, can keep them out.
     for (let i = 0; i < 5; i++) {
-      await db.chatToolTeardownIntent.create({ data: { id: `z-${i}`, kind: 'telegram', provider: 'telegram', toolConnectionId: `retry-${i}`, attempts: 1, lastAttemptAt: new Date('2026-11-01T00:00:00Z') } });
+      await db.chatToolTeardownIntent.create({ data: { id: `z-${i}`, kind: 'telegram', provider: 'telegram', toolConnectionId: `retry-${i}`, attempts: 1, lastAttemptAt: minutes(-30 * 24 * 60) } });
     }
     const first = await chatToolTeardownSweepTick(db, minutes(0));
     expect(first).toMatchObject({ attempted: CHAT_TOOL_TEARDOWN_SWEEP_BATCH, confirmed: CHAT_TOOL_TEARDOWN_SWEEP_BATCH });
