@@ -3,8 +3,9 @@ name: Unit Tests
 # Runs the full vitest suite on every pull request that is ready for review and
 # on every merge queue entry (merge_group). #5765: a DRAFT pull request runs
 # none of these jobs, and marking it ready (ready_for_review) starts a run.
-# There is no run on a push to main: main merges through the merge queue, whose
-# run is on the same commit. The
+# There is no run on a push to main. After a merge through the merge queue, the
+# queue's run is on the same commit; a direct push to main (a ruleset bypass
+# actor) gets no run at all (CLAUDE.md, Merge notes). The
 # parent issue (#148) was filed because the suite drifted to 67
 # failures across 12 files over four spec-025 PRs without anyone
 # noticing — nothing in CI was treating unit-test failures as
