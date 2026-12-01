@@ -3857,7 +3857,7 @@ describe('#5579 — the needs-person escalation post', () => {
 
   it('#5754 a failed marker write never starts a post and retries only after recovery', async () => {
     const { c, run } = twoRetained();
-    f.wakes = [];
+    f.wakes = [wake('w-other', 'Zed', [TICK])];
     const row = { state: 'ambiguous', coverage: ['T:1'], receiver: 'term_old#inc-old', at: T0 - 3600000,
       detail: 'accepted', text: 'old', handle: 'term_old', workerId: 'w-0', workerName: 'Worker0', postState: 'pending', enqueueSeq: 1 };
     writeFileSync(needsPersonFile(), JSON.stringify({ [JSON.stringify([row.workerId, row.receiver, row.at, null])]: row }));
@@ -3869,6 +3869,7 @@ describe('#5579 — the needs-person escalation post', () => {
     };
     await expect(pass(c, run, { now: () => T0, budgetMs: 120_000, runAsync: lookup, runPost: f.runPost }, (l) => lines.push(l))).rejects.toThrow();
     expect(f.posts).toHaveLength(0);
+    expect(readFileSync(join(dir, 'ticker-wake', 'holds.log'), 'utf8')).toMatch(/ Zed w-other no-receiver-on-host/);
     expect(archived()[0]).toMatchObject({ postState: 'pending', lookupInProgress: true });
     rmSync(blocked, { recursive: true });
     await pass(c, run, { now: () => T0 + 1, budgetMs: 120_000, runPost: f.runPost }, (l) => lines.push(l));
