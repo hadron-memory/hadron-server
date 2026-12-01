@@ -3644,6 +3644,14 @@ export const typeDefs = `#graphql
   App may install many Agents, and one Agent may be installed in many Apps.
   The singular agentId / agent fields below are soft-deprecated convenience
   reads of the first install, not a direct foreign key.
+
+  #5636 (Holger R1 and R2, 2026-11-30; hrn:node:hadronmemory.com:specs:cor:dmo:050:20): a PLAIN member, of any role, of a
+  USER-owned App reads the App through every route (app(ref:), the list, resolveUrn, nested reads) with a member projection:
+  the identity fields, properties and propertiesRevision, and the member's own selfJoin, viewerManages and
+  viewerAppUserMemoryClasses. keys is REFUSED (FORBIDDEN, as for every non-manager; it stays non-null). members, memberCount, the
+  AI configuration and every other field not named here answer null = WITHHELD (never [], 0 or false); that is why availableMemberRoles, agentTools, createUserPermission,
+  identifyUserMethod, sessionTimeoutSeconds, sessionDormancyDays, agentSessionsExpire, anonymousTtlDays, trainingMode,
+  surfaces, sweepMode and attachedMemories are nullable. The owner and an owner-role member keep their own reads.
   """
   type App {
     id: ID!
@@ -3659,7 +3667,7 @@ export const typeDefs = `#graphql
     """
     portalUrl: String
     "#2171 (R211): the member roles this App offers: the union over its installed Agents, primary first."
-    availableMemberRoles: [String!]!
+    availableMemberRoles: [String!]
     """
     #4490 (hrn:node:hadronmemory.com:specs:cor:api:140:02, no existence oracle): whether the caller could join this App
     themselves, computed by the SAME check joinApp makes. Null for a caller who cannot read the App by app(ref:) (whichever
@@ -3671,7 +3679,7 @@ export const typeDefs = `#graphql
     "#2138: when the whole team was paused (setTeamPause), or null. Separate from every worker's own pause."
     teamPausedAt: DateTime
     "#4224 (S3 of #4229): the App's sweep switch (setAppSweepMode). OFF by default."
-    sweepMode: SweepMode!
+    sweepMode: SweepMode
     """
     #2109 — whether the current caller manages this App: its owner, an owner-role
     member, a live ADMIN or OWNER of its organization, or a platform admin for an
@@ -3758,8 +3766,8 @@ export const typeDefs = `#graphql
     (it answers as \`agent\` does).
     """
     installedAgentUrn: String
-    trainingMode: Boolean!
-    surfaces: [String!]!
+    trainingMode: Boolean
+    surfaces: [String!]
     """
     #5185 — the memories linked to this App with 'attachMemoryToApp'. You see only entries whose memory you can read in your
     own right; others are absent and not counted. 'active' is whether the link counts right now (its attacher still reads the
@@ -3767,7 +3775,7 @@ export const typeDefs = `#graphql
     #5345: a user-owned memory of any other class is never active for the App's key — the record gate refuses it, so the link
     grants the key nothing (it stays listed, inert, until detached).
     """
-    attachedMemories: [AppAttachedMemory!]!
+    attachedMemories: [AppAttachedMemory!]
     "The App's members. null means WITHHELD from this caller (#2089): an impersonated caller, or one who reaches a user-owned App only by an outer-object route. Never read null as an empty roster. The App's owning user, a current owner-role member of a user-owned App (ruling 0260, #3765), and callers of an org-owned App get the real list (a real empty list included)."
     members: [AppMember!]
     "Member count. null means WITHHELD from this caller (#2089), never zero; the real count (a real 0 included) for callers who may see the roster, a current owner-role member of a user-owned App among them (ruling 0260, #3765)."
@@ -3790,7 +3798,7 @@ export const typeDefs = `#graphql
     appType: AppType!
     role: AppMembershipRole! @deprecated(reason: "${APP_ROLE_DEPRECATION_NOTICE}")
     description: String
-    agentTools: [String!]!
+    agentTools: [String!]
     # 036-ai-service-config: the three AI fields below are registry-backed
     # reads of the App's config named 'default' (legacy columns dropped).
     "null can mean WITHHELD from this caller (#2089), not only that it is not configured."
@@ -3801,23 +3809,23 @@ export const typeDefs = `#graphql
     hasAiApiKey: Boolean
     expiresAt: DateTime
     # App-original fields
-    createUserPermission: CreateUserPermission!
-    identifyUserMethod: IdentifyUserMethod!
-    sessionTimeoutSeconds: Int!
+    createUserPermission: CreateUserPermission
+    identifyUserMethod: IdentifyUserMethod
+    sessionTimeoutSeconds: Int
     """
     Ruling DY-5: days without activity after which a lapsed worker session of
     this App is DORMANT. No agent act (post, read, mark-read) resumes a dormant
     session; only an explicit rebind by its human holder brings the worker
     back, and the router stops routing it. Default 90.
     """
-    sessionDormancyDays: Int!
+    sessionDormancyDays: Int
     """
     Ruling DY-3: whether startAgentSession stamps a hard expiry by default.
     False means this App's agent sessions have no hard expiry unless the call
     passes sessionTimeoutSeconds (still capped by the App's ceiling).
     """
-    agentSessionsExpire: Boolean!
-    anonymousTtlDays: Int!
+    agentSessionsExpire: Boolean
+    anonymousTtlDays: Int
     """
     Agents installed in this App, by a physical row or derived from a direct
     import of a physically installed Agent (#2168). Derived installations do not
