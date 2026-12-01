@@ -4243,8 +4243,9 @@ export const typeDefs = `#graphql
     """
     Whether the link stands right now: its App is live, the attacher still reads the memory in their own right, and the memory
     is one a link may carry (a 'personal' or 'private' memory only when it is the App owner's; no other user-owned memory, #5345).
-    A link gives no read on its own (hrn:node:hadronmemory.com:specs:cor:dmo:060:22): the App's key or userless runs read an
-    attached memory only through a signed memory.read grant (#5321), active or not.
+    A link gives no read on its own (hrn:node:hadronmemory.com:specs:cor:dmo:060:22), active or not: the App's key or userless
+    runs read an attached memory only as they would unlinked, through a signed memory.read grant (#5321) for a memory outside
+    the App, or because it is one the key reads already (such as its own App's shared memories, #5398).
     """
     active: Boolean!
   }
@@ -15166,8 +15167,9 @@ export const typeDefs = `#graphql
     """
     #5185 — LINK a memory you can read to an App. The memory is not changed: same owner, class, App, Agent, URN and name. A
     link gives no access on its own (hrn:node:hadronmemory.com:specs:cor:dmo:060:22): the App's key and its userless runs read
-    the memory only through a signed memory.read grant (#5321), which the memory's manager gives, and never write it through a
-    link. A user, with or without the App selected, gains nothing from a link. attachedMemories lists the link with 'active',
+    the memory only as they would unlinked, a memory outside the App through a signed memory.read grant (#5321) that the
+    memory's manager gives, one they read already (such as the App's own shared memories, #5398) as before; and never write it
+    through a link. A user, with or without the App selected, gains nothing from a link. attachedMemories lists the link with 'active',
     whether it stands: it lapses while you cannot read the memory in your own right (not through any App) and stands again if
     you regain it; for a 'personal' or 'private' memory it stands only when the memory's owner is the App's owner (a user-owned
     App whose owner linked their own memory); a user-owned memory of any other class (#5345) never makes it stand, so it sits

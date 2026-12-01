@@ -1,0 +1,153 @@
+/**
+ * #5418 fix head after 38f53213, two seat findings that need the grant judge observed or steered, so they live apart from
+ * `resolvers.userOwnedReadGrant5418.test.ts` (which runs the real judge untouched):
+ *
+ *  - SECOND P2: the key's `memories` list judged the App's grants once per user-owned row (the record gate's grant arm, asked
+ *    point-wise inside the list loop), so the work grew with the whole granted set before pagination, even at `limit: 1`. The
+ *    list now shares one per-list snapshot (`MemoryRecordReadBatch.grantReach`): the judge runs once per list, whatever the
+ *    number of granted memories, and the list still equals what the point read (`memory(ref:)`) answers, per memory.
+ *  - LOCAL P3: the grant arm's ORDER is load-bearing (hrn:node:hadronmemory.com:specs:cor:acl:140:02; #1719 R5a): the
+ *    personal/private branch answers first on MCP's row gate and GraphQL's record gate, whatever the judge says. The live target
+ *    rule never lets a grant name such a memory, so only a judge steered to name one shows the order; these pins inject it.
+ */
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { ApolloServer } from '@apollo/server';
+import { db } from '../../../integrations/db/client.js';
+import { cleanDb, createDbOrgAndGraph } from '../../../test/helpers.js';
+import { generateId } from '../../../lib/id.js';
+import { typeDefs } from './typeDefs.js';
+import { resolvers, type Context } from './resolvers.js';
+import { canReadMemory } from '../../../mcp/access-control.js';
+import type { AuthContext } from '../../../middleware/auth.js';
+import { upsertPlatformActions } from '../../../lib/grants/actions.js';
+import { DB_NOW, raw, insertGrantUnguarded, type World } from '../../../lib/grants/grantFixtures3668.js';
+
+/** Memory ids the judge is made to name on top of what it really finds (the ordering pins); empty means the real judge. */
+const injected = new Set<string>();
+const reachCalls = vi.hoisted(() => ({ n: 0 }));
+
+vi.mock('../../../lib/grants/readGrant.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../lib/grants/readGrant.js')>();
+  return {
+    ...actual,
+    grantReadReachFor: async (...args: Parameters<typeof actual.grantReadReachFor>) => {
+      reachCalls.n += 1;
+      const real = await actual.grantReadReachFor(...args);
+      const only = args[2];
+      for (const id of injected) if (!only || only.includes(id)) real.add(id);
+      return real;
+    },
+  };
+});
+vi.mock('../../../integrations/github/writeNodeToGit.js', () => ({
+  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
+}));
+
+const server = new ApolloServer<Context>({ typeDefs, resolvers });
+
+let org: { id: string; urn: string };
+let alice: string;
+let admin: string;
+let app: { id: string; urn: string };
+let keyId: string;
+
+const keyAuth = (): AuthContext => ({ appId: app.id, appKeyId: keyId, roles: [], clientId: `app:${app.id}` } as AuthContext);
+const runAuth = (): AuthContext => ({ appId: app.id, roles: [], clientId: `run:r5418b-${generateId().slice(-8)}` } as AuthContext);
+const ctxOf = (auth: AuthContext): Context => ({ db, ...auth } as unknown as Context);
+
+async function gql(auth: AuthContext, query: string, variables: Record<string, unknown> = {}) {
+  const res = await server.executeOperation({ query, variables }, { contextValue: ctxOf(auth) });
+  if (res.body.kind !== 'single') throw new Error('incremental');
+  return res.body.singleResult as { data?: Record<string, any> | null; errors?: Array<{ message: string }> };
+}
+const MEMORY = `query($ref: ID!) { memory(ref: $ref) { id } }`;
+const LIST = (limit: number) => `query { memories(limit: ${limit}) { items { id } total } }`;
+
+async function userOwned(cls: 'knowledge' | 'group') {
+  return db.memory.create({
+    data: { id: generateId(), name: `u-${generateId().slice(-6)}`, urn: `alice-${generateId().slice(-8)}:${cls}`, class: cls, visibility: null, ownerUserId: alice } as never,
+  });
+}
+async function activeGrant(memoryId: string) {
+  return insertGrantUnguarded({ appId: app.id, userId: alice } as World, {
+    user_id: null, grantee_app_id: app.id, issuer_user_id: alice, action: 'memory.read', action_values: { memory: memoryId },
+    activated_at: raw(DB_NOW), verification_kind: 'PASSKEY', verified_by: alice,
+  } as never);
+}
+
+beforeEach(async () => {
+  injected.clear();
+  reachCalls.n = 0;
+  await cleanDb(db);
+  await upsertPlatformActions(db);
+  org = (await createDbOrgAndGraph(db, { orgName: 'uo5418c', graphName: 'base' })).org;
+  const person = async (h: string) =>
+    (await db.user.create({ data: { id: generateId(), handle: `${h}-${generateId().slice(-6)}`, roles: [] } as never })).id;
+  [alice, admin] = [await person('alice'), await person('admin')];
+  await db.orgMember.create({ data: { organizationId: org.id, userId: alice, role: 'READER' } });
+  await db.orgMember.create({ data: { organizationId: org.id, userId: admin, role: 'ADMIN' } });
+  app = await db.app.create({ data: { id: generateId(), organizationId: org.id, name: 'App', urn: `${org.urn}:app` } as never });
+  await db.appMember.create({ data: { appId: app.id, userId: alice, role: 'member' } });
+  keyId = (await db.appKey.create({ data: { appId: app.id, keyHash: generateId(), keyPreview: 'k1' } })).id;
+  await db.$executeRawUnsafe(
+    `INSERT INTO app_key_scopes (id, app_key_id, scope, granted_by_user_id) VALUES ($1, $2, 'grant:read', $3)`, generateId(), keyId, admin);
+});
+
+describe("SECOND P2: the key's memories list judges the App's grants once, however many it holds", () => {
+  it('one judge call for one granted user-owned memory and for twelve, at any limit', async () => {
+    const calls = async (limit: number) => { reachCalls.n = 0; const r = await gql(keyAuth(), LIST(limit)); return { n: reachCalls.n, r }; };
+
+    const first = await userOwned('knowledge');
+    await activeGrant(first.id);
+    const one = await calls(200);
+    expect(one.r.errors).toBeUndefined();
+    expect(one.r.data?.memories?.items.map((m: { id: string }) => m.id)).toEqual([first.id]);
+
+    for (let i = 0; i < 11; i++) await activeGrant((await userOwned(i % 2 ? 'group' : 'knowledge')).id);
+    const twelve = await calls(200);
+    expect(twelve.r.data?.memories?.total).toBe(12);
+    const page = await calls(1);
+    expect(page.r.data?.memories?.items).toHaveLength(1);
+
+    // Before the fix: 1 + 1 per row (2 for one memory, 13 for twelve, 13 at limit 1).
+    expect({ one: one.n, twelve: twelve.n, limitOne: page.n }).toEqual({ one: 1, twelve: 1, limitOne: 1 });
+  });
+
+  it('the list equals the point read, memory by memory, and a later request judges afresh', async () => {
+    const granted = [await userOwned('knowledge'), await userOwned('group')];
+    const ungranted = await userOwned('knowledge');
+    for (const m of granted) await activeGrant(m.id);
+    const listedIds = async () => new Set(((await gql(keyAuth(), LIST(200))).data?.memories?.items ?? []).map((m: { id: string }) => m.id));
+    const point = async (id: string) => (await gql(keyAuth(), MEMORY, { ref: id })).data?.memory?.id === id;
+
+    const ids = await listedIds();
+    for (const m of [...granted, ungranted]) expect({ id: m.id, listed: ids.has(m.id) }).toEqual({ id: m.id, listed: await point(m.id) });
+    expect(ids.has(ungranted.id)).toBe(false);
+
+    // No snapshot outlives its request: a grant revoked between two lists leaves the second.
+    await db.$executeRawUnsafe(`UPDATE grants SET revoked_at = now(), revoked_by = $1 WHERE grantee_app_id = $2 AND action_values->>'memory' = $3`,
+      alice, app.id, granted[0].id);
+    const after = await listedIds();
+    expect(after.has(granted[0].id)).toBe(false);
+    expect(await point(granted[0].id)).toBe(false);
+    expect(after.has(granted[1].id)).toBe(true);
+  });
+});
+
+describe('LOCAL P3: personal and private answer before the grant arm, whatever the judge names', () => {
+  it.each(['personal', 'private'] as const)('a judge that names a %s memory opens it on no surface', async (cls) => {
+    const m = await db.memory.create({
+      data: { id: generateId(), name: 'p', urn: `alice-${generateId().slice(-8)}:${cls}`, class: cls, visibility: null, userId: alice, ownerUserId: alice } as never,
+    });
+    // Control: the same injection DOES open a user-owned knowledge memory the App holds no grant for, so the steer reaches both gates.
+    const k = await userOwned('knowledge');
+    injected.add(m.id);
+    injected.add(k.id);
+    for (const auth of [keyAuth(), runAuth()]) {
+      expect(await canReadMemory(db as never, auth, k.id)).toBe(true);
+      expect((await gql(auth, MEMORY, { ref: k.id })).data?.memory?.id).toBe(k.id);
+      expect(await canReadMemory(db as never, auth, m.id)).toBe(false);
+      expect((await gql(auth, MEMORY, { ref: m.id })).data?.memory ?? null).toBeNull();
+    }
+  });
+});

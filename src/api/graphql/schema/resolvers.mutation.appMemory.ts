@@ -590,8 +590,9 @@ export const appMemoryMutations = {
 
   /**
    * #5185 (A3 of #5182; cor:dmo:060:20, "An attached memory"): LINK a memory the caller can read to an App. The memory row is not
-   * written. The link reads nothing on its own (cor:dmo:060:22): the App's key and userless runs read the memory only through a
-   * `memory.read` grant (#5321, `src/lib/grants/readGrant.ts`); `src/lib/appMemoryLinks.ts` judges only whether the link stands.
+   * written. The link reads nothing on its own (cor:dmo:060:22): the App's key and userless runs read the memory as they would
+   * unlinked, an outside memory only through a `memory.read` grant (#5321, `src/lib/grants/readGrant.ts`), the App's own shared
+   * memories as before (#5398); `src/lib/appMemoryLinks.ts` judges only whether the link stands.
    * `agentRef` is accepted and ignored so deployed clients keep working.
    *
    * Judged top to bottom before any write, and again inside the authority transaction:
