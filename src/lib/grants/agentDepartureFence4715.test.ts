@@ -478,6 +478,15 @@ describe('#4896 the judge locks the Apps in the database\'s id order (Anita on #
     await db.app.delete({ where: { id: filler } });
     await db.$executeRawUnsafe('VACUUM apps');
     const early = (await db.app.create({ data: { id: 'appaaaa1', name: 'F App early', urn: 'f4715.example:app-early', organizationId: orgId } })).id;
+    // Then FIX the placement instead of hoping for it: CLUSTER rewrites the heap in the order of a descending-id index, so a sequential
+    // scan returns the Apps in DESCENDING id order whatever slots the inserts took. The index is dropped again, and the pin still
+    // checks its own precondition below.
+    await db.$executeRawUnsafe('CREATE INDEX apps_f5811_id_desc ON apps (id DESC)');
+    try {
+      await db.$executeRawUnsafe('CLUSTER apps USING apps_f5811_id_desc');
+    } finally {
+      await db.$executeRawUnsafe('DROP INDEX IF EXISTS apps_f5811_id_desc');
+    }
     const noIndex = async (tx: Prisma.TransactionClient) => {
       await tx.$executeRaw`SET LOCAL enable_indexscan = off`;
       await tx.$executeRaw`SET LOCAL enable_indexonlyscan = off`;
