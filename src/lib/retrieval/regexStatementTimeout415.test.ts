@@ -16,12 +16,15 @@
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { Client } from 'pg';
+import { ApolloServer } from '@apollo/server';
 import { PrismaClient } from '../../generated/prisma/index.js';
 import { db } from '../../integrations/db/client.js';
 import { cleanDb, createDbOrgAndGraph } from '../../test/helpers.js';
 import { generateId } from '../id.js';
 import { postgresRetrievalProvider as provider } from './postgres.js';
 import { resolvers, type Context } from '../../api/graphql/schema/resolvers.js';
+import { typeDefs } from '../../api/graphql/schema/typeDefs.js';
+import { RateLimited } from '../rateLimit/index.js';
 import { formatGraphQLError } from '../../api/graphql/formatError.js';
 import { createTestableMcpServer } from '../../mcp/server.js';
 import { regexSearchTimeoutMs, REGEX_SEARCH_TIMEOUT_DEFAULT_MS } from './regexTimeout.js';
@@ -85,6 +88,20 @@ async function activeRegexStatements(observer: Client): Promise<number> {
         AND state = 'active' AND query LIKE '%~*%'`,
   );
   return rows[0].n;
+}
+
+/**
+ * Wait until at least `n` regex search statements are in the database (parked behind the held lock). The observer is
+ * the locker, inside its transaction, where pg_stat_activity is a snapshot taken at first read: clear it each poll.
+ */
+async function waitForRegexStatements(observer: Client, n: number, withinMs = 5_000): Promise<void> {
+  const deadline = Date.now() + withinMs;
+  for (;;) {
+    await observer.query('SELECT pg_stat_clear_snapshot()');
+    if ((await activeRegexStatements(observer)) >= n) return;
+    if (Date.now() > deadline) throw new Error(`fewer than ${n} regex statements reached the database`);
+    await new Promise((r) => setTimeout(r, 10));
+  }
 }
 
 async function backendState(observer: Client, pid: number): Promise<string | null> {
@@ -187,13 +204,23 @@ describe('#415 regex search statement budget', () => {
 });
 
 describe('#415 through GraphQL findNodes and delegated MCP hadron_find_nodes (no broker)', () => {
-  const findNodes = (args: Record<string, unknown>) =>
-    (resolvers.Query as any).findNodes(null, args, { db, roles: ['ADMIN'], userId: adminId } as Context);
-  const mcp = (args: Record<string, unknown>) =>
-    createTestableMcpServer({ userId: adminId, roles: ['ADMIN'], clientId: `user:${adminId}` }).callToolText(
-      'hadron_find_nodes',
-      args,
-    );
+  // #5549: since #5486 a caller has one regex statement in flight per process (cor:api:090:01), so two legs run as
+  // ONE principal race for that slot and the loser is refused RATE_LIMITED before it reaches the budget. Each
+  // surface therefore names its caller; the held-statement test runs its legs as two principals.
+  const ctxOf = (userId: string) => ({ db, roles: ['ADMIN'], userId }) as Context;
+  const findNodes = (args: Record<string, unknown>, userId = adminId) =>
+    (resolvers.Query as any).findNodes(null, args, ctxOf(userId));
+  const mcpServer = (userId = adminId) =>
+    createTestableMcpServer({ userId, roles: ['ADMIN'], clientId: `user:${userId}` });
+  const mcp = (args: Record<string, unknown>, userId = adminId) =>
+    mcpServer(userId).callToolText('hadron_find_nodes', args);
+  const leak = /57014|statement_timeout|statement timeout|prisma|~\*/i;
+
+  let otherId: string;
+  beforeEach(async () => {
+    const other = await db.user.create({ data: { githubId: 415002, githubUsername: 'rx415-other', roles: ['ADMIN'] } });
+    otherId = other.id;
+  });
 
   it('normal regex hits and the invalid-regex refusal are unchanged', async () => {
     const res = await findNodes({ query: PATTERN, mode: 'regex' });
@@ -206,33 +233,81 @@ describe('#415 through GraphQL findNodes and delegated MCP hadron_find_nodes (no
   });
 
   it('a held statement is cancelled on both paths, and neither refusal echoes the pattern or internals', async () => {
-    const { release } = await holdNodesLock();
+    const { locker, release } = await holdNodesLock();
     let gql: Promise<unknown> | undefined;
     let tool: Promise<string> | undefined;
     try {
-      gql = findNodes({ query: PATTERN, mode: 'regex' });
-      tool = mcp({ query: PATTERN, mode: 'regex', memoryUrn: memUrn });
+      // The MCP leg goes first and reaches the database before the GraphQL leg starts: the order in which one
+      // shared principal refused the GraphQL leg RATE_LIMITED (#5549). As two principals, both are cancelled.
+      tool = mcp({ query: PATTERN, mode: 'regex', memoryUrn: memUrn }, otherId);
+      await waitForRegexStatements(locker, 1);
+      gql = findNodes({ query: PATTERN, mode: 'regex' }, adminId);
       const g = await settleWithin(gql!, UNBOUNDED_AFTER_MS);
       const t = await settleWithin(tool!, UNBOUNDED_AFTER_MS);
 
+      // The database cancelled the GraphQL leg's statement: not the throttle's refusal.
       expect(g.kind).toBe('err');
       if (g.kind === 'err') {
+        expect(g.error).not.toBeInstanceOf(RateLimited);
+        expect(String((g.error as Error).message)).toMatch(/57014|statement timeout/);
         const wire = formatGraphQLError({ message: (g.error as Error).message }, g.error);
         expect(wire.extensions?.code).toBe('INTERNAL_SERVER_ERROR');
         expect(JSON.stringify(wire)).not.toContain('zq7');
-        expect(JSON.stringify(wire)).not.toMatch(/57014|statement_timeout|statement timeout|prisma|~\*/i);
+        expect(JSON.stringify(wire)).not.toMatch(leak);
       }
 
+      // The MCP leg answers the generic internal fault (cor:api:260:01), not RATE_LIMITED.
       expect(t.kind).toBe('ok');
       if (t.kind === 'ok') {
+        expect(t.value).toMatch(/^\[INTERNAL_SERVER_ERROR\] Internal server error\. Request id: /);
         expect(t.value).not.toContain('zq7');
-        expect(t.value).not.toMatch(/57014|statement_timeout|statement timeout|prisma|~\*/i);
+        expect(t.value).not.toMatch(leak);
       }
     } finally {
       await release();
       await gql?.catch(() => undefined);
       await tool?.catch(() => undefined);
     }
+  }, 20_000);
+
+  it('one caller\'s second regex search while its first is held is RATE_LIMITED on both surfaces, without the pattern', async () => {
+    // The first statement is held by the lock, not the budget, so a long budget keeps it in flight for the whole test.
+    process.env.REGEX_SEARCH_TIMEOUT_MS = '10000';
+    const api = new ApolloServer<Context>({ typeDefs, resolvers, formatError: formatGraphQLError, includeStacktraceInErrorResponses: false });
+    const { locker, release } = await holdNodesLock();
+    let held: Promise<unknown> | undefined;
+    try {
+      held = findNodes({ query: PATTERN, mode: 'regex' }, adminId);
+      await waitForRegexStatements(locker, 1);
+
+      // GraphQL, through the server's own formatter: the wire carries the throttle's code and wait.
+      const res = await api.executeOperation(
+        { query: 'query ($q: String) { findNodes(query: $q, mode: regex) { hits { node { id } } } }', variables: { q: PATTERN } },
+        { contextValue: ctxOf(adminId) },
+      );
+      if (res.body.kind !== 'single') throw new Error('unexpected incremental result');
+      const err = res.body.singleResult.errors?.[0];
+      expect(err?.extensions?.code).toBe('RATE_LIMITED');
+      expect(err?.extensions?.retryAfterSeconds).toBe(10);
+      expect(JSON.stringify(res.body.singleResult)).not.toContain('zq7');
+      expect(JSON.stringify(res.body.singleResult)).not.toMatch(leak);
+
+      // MCP: the same refusal, as structured data and text.
+      const out = (await mcpServer(adminId).callTool('hadron_find_nodes', { query: PATTERN, mode: 'regex', memoryUrn: memUrn })) as any;
+      expect(out.isError).toBe(true);
+      expect(out.structuredContent?.error).toMatchObject({ code: 'RATE_LIMITED', retryAfterSeconds: 10 });
+      expect(JSON.stringify(out)).not.toContain('zq7');
+      expect(JSON.stringify(out)).not.toMatch(leak);
+
+      // Only the held statement reached the database.
+      await locker.query('SELECT pg_stat_clear_snapshot()');
+      expect(await activeRegexStatements(locker)).toBe(1);
+    } finally {
+      await release();
+      await held?.catch(() => undefined);
+    }
+    // Released, the held search completes normally.
+    expect(((await held) as any).hits.map((h: any) => h.node.id)).toEqual([bananaId]);
   }, 20_000);
 });
 

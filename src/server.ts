@@ -108,6 +108,7 @@ import { startAnonymousMemoryCleanupLoop } from './jobs/cleanupAnonymousMemories
 import { startSecretChangeSweepLoop } from './jobs/sweepSecretChanges.js';
 import { startPasskeyCeremonySweepLoop } from './jobs/sweepPasskeyCeremonies.js';
 import { startMergeConsentSweepLoop } from './jobs/sweepMergeConsents.js';
+import { startUsageGrowthReportLoop } from './jobs/usageGrowthReport.js';
 import { creditExpirySweepDisabledReason, startCreditExpirySweepLoop } from './jobs/expireCreditGrants.js';
 import { startChatToolTeardownSweepLoop } from './jobs/sweepChatToolTeardown.js';
 import { secretSweepDisabledReason, startSecretSweepLoop } from './jobs/secretSweep.js';
@@ -1986,6 +1987,10 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
   if (process.env.NODE_ENV !== 'test' && process.env.DISABLE_MERGE_CONSENT_SWEEP !== 'true') {
     startMergeConsentSweepLoop(db);
   }
+
+  // #5608 (refs #1443): daily usage_events size and growth report (log line, optional Sentry alarm). Read-only, and
+  // deliberately not part of /health or /ready (cor:api:270:01). The helper skips tests and the disable flag.
+  startUsageGrowthReportLoop(db);
 
   // #5011 (Billing A4, cor:dmo:170:10): settle expired credit grants hourly for owners no read has reached. Reads
   // settle the owner at hand whatever this switch says.
