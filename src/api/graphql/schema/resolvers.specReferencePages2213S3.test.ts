@@ -110,33 +110,39 @@ describe('the page fields keep the whole lists\' gate and refusals', () => {
  * here and not only as two sides that still agree (hrn:node:hadronmemory.com:specs:cor:api:140:03: an unreadable memory
  * answers as a missing one). These hold on the code as it is; each is proved by a mutant of `loadScannableCorpus`.
  */
-const NOT_FOUND = JSON.stringify({
+const NOT_FOUND = {
   name: 'MemoryNotFoundError', message: 'MEMORY_NOT_FOUND: nothing found for the given ref.', extensions: null,
-});
-const encryptedRefusal = (memoryId: string) => JSON.stringify({
+};
+const encryptedRefusal = (memoryId: string) => ({
   name: 'GraphQLError', message: 'Reference scans do not support encrypted memories.',
   extensions: { code: 'SPEC_CORPUS_ENCRYPTED_UNSUPPORTED', memoryId },
 });
+/** The refusal's fields as values (#5837 blind P3: the contract is the values, not the serialized key order). */
+const refusalFields = async (p: Promise<unknown>) => {
+  const r = await refusalOf(p);
+  expect(r).not.toBe('NO_ERROR');
+  return JSON.parse(r) as unknown;
+};
 
 describe.each([
   ['specBacklinksPage', backlinksPage],
   ['specUnresolvedReferencesPage', unresolvedPage],
 ] as const)('%s refuses with the literal gate answers (#5767)', (_name, page) => {
   it('an unreadable and a missing corpus answer the same literal not-found refusal', async () => {
-    const unreadable = await refusalOf(page({}, as(outsider.id)));
-    const missing = await refusalOf(page({ memoryRef: `hrn:mem:${org.urn}:no-such` }));
-    expect(unreadable).toBe(NOT_FOUND);
-    expect(missing).toBe(NOT_FOUND);
+    const unreadable = await refusalFields(page({}, as(outsider.id)));
+    const missing = await refusalFields(page({ memoryRef: `hrn:mem:${org.urn}:no-such` }));
+    expect(unreadable).toStrictEqual(NOT_FOUND);
+    expect(missing).toStrictEqual(NOT_FOUND);
   });
 
   it('an encrypted corpus the caller can read refuses SPEC_CORPUS_ENCRYPTED_UNSUPPORTED', async () => {
     await db.memory.update({ where: { id: draft.id }, data: { isEncrypted: true, vectorIndexEnabled: false } });
-    expect(await refusalOf(page({}))).toBe(encryptedRefusal(draft.id));
+    expect(await refusalFields(page({}))).toStrictEqual(encryptedRefusal(draft.id));
   });
 
   it('an encrypted corpus the caller cannot read answers not-found: readability is judged first', async () => {
     await db.memory.update({ where: { id: draft.id }, data: { isEncrypted: true, vectorIndexEnabled: false } });
-    expect(await refusalOf(page({}, as(outsider.id)))).toBe(NOT_FOUND);
+    expect(await refusalFields(page({}, as(outsider.id)))).toStrictEqual(NOT_FOUND);
   });
 });
 

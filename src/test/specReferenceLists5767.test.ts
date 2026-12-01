@@ -53,7 +53,7 @@ describe('drain (#5767 item 3)', () => {
       if (calls > pages.length) throw new Error(SENTINEL);
       return pages[calls - 1];
     };
-    await expect(drain(page)).rejects.toThrow(/total 3 at offset 2.*first page.*total 5/i);
+    await expect(drain(page)).rejects.toThrow(/offset 2 says total 3.*first page said total 5/i);
   });
 
   it('throws when a page reaches the total and still says hasMore: true', async () => {
