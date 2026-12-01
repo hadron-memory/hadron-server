@@ -100,10 +100,10 @@ let admin: { id: string };
 let member: { id: string };
 const ctxFor = (userId: string, extra: Partial<Context> = {}): Context => ({ db, roles: [], userId, ...extra }) as Context;
 const M = resolvers.Mutation as unknown as {
-  testAiServiceConfig: (p: unknown, a: { id: string; override?: Record<string, unknown>; chatProbe?: boolean }, c: Context) => Promise<Record<string, any>>;
+  testAiServiceConfig: (p: unknown, a: { ref: string; override?: Record<string, unknown>; chatProbe?: boolean }, c: Context) => Promise<Record<string, any>>;
 };
 const run = (id: string, ctx: Context, chatProbe?: boolean, override?: Record<string, unknown>) =>
-  M.testAiServiceConfig({}, { id, override, ...(chatProbe === undefined ? {} : { chatProbe }) }, ctx);
+  M.testAiServiceConfig({}, { ref: id, override, ...(chatProbe === undefined ? {} : { chatProbe }) }, ctx);
 
 async function mkConfig(data: Record<string, unknown> = {}) {
   return db.aiServiceConfig.create({

@@ -22,7 +22,6 @@ import { typeDefs } from './typeDefs.js';
 
 /** `Query.<field>.<arg>` or `Mutation.<field>.<arg>` -> why it stays `id`/`*Id`/`*Ids`. */
 export const ALLOWED_ID_ARGS: Record<string, string> = {
-  'Query.recoveryEdges.edgeIds': 'deferred: hadron-server#5280 (Edge has resolveEdgeRef, with deleted edges); a known gap against cor:api:140:01',
   'Query.automationTeamSnapshotGrants.triggerId': 'a schedule or webhook id (by triggerKind); neither has a ref resolver',
   'Query.automationTeamSnapshotGrant.id': 'an automation team-snapshot grant row; no URN or resolver (not the grants table resolveGrantRef reads)',
   'Query.hostDesiredState.hostId': "a host's token within its App (what a key's host:operate scope names); no resolver",
@@ -38,9 +37,6 @@ export const ALLOWED_ID_ARGS: Record<string, string> = {
   'Query.signingRequest.id': 'a signing request; no URN or resolver',
   'Query.grantSigningRequest.id': 'a grant signing request; no URN or resolver',
   'Query.grantSigningSelection.id': 'a grant signing selection; no URN or resolver',
-  'Query.questions.assigneeId': 'deferred: hadron-server#5280 (a User, resolveUserRef); a known gap against cor:api:140:01',
-  'Query.questions.askedByWorkerId': 'deferred: hadron-server#5280 (a Worker, resolveWorkerRef); a known gap against cor:api:140:01',
-  'Query.questions.askedByAppId': 'deferred: hadron-server#5280 (an App, resolveAppRef); a known gap against cor:api:140:01',
   'Query.sessions.customerId': 'an external-system label, not a Hadron entity',
   'Query.sessionsPage.customerId': 'an external-system label, not a Hadron entity',
   'Query.session.id': 'Session: no ref resolver (#775 N/A)',
@@ -63,7 +59,6 @@ export const ALLOWED_ID_ARGS: Record<string, string> = {
   'Mutation.revokeAutomationTeamSnapshotGrant.id': 'an automation team-snapshot grant row; no URN or resolver (not the grants table resolveGrantRef reads)',
   'Mutation.updateAgentTickerTemplate.id': 'a ticker template; no URN or resolver (resolveTickerRef addresses tickers, not templates)',
   'Mutation.deleteAgentTickerTemplate.id': 'a ticker template; no URN or resolver (resolveTickerRef addresses tickers, not templates)',
-  'Mutation.setAppChatbotAiConfig.configId': 'deferred: hadron-server#5280 (an AiServiceConfig, URN-addressable since #3857); a known gap against cor:api:140:01',
   'Mutation.liftTeamStopSignal.id': 'a team stop signal; no URN or resolver',
   'Mutation.acknowledgeDeliveryBatches.batchIds': 'delivery batch tokens the server handed the caller; no URN or resolver',
   'Mutation.disposeAgentTaskFinding.findingId': "a finding's id within the task named by taskRef (F1, F2, ...), not an entity",
@@ -122,9 +117,6 @@ export const ALLOWED_ID_ARGS: Record<string, string> = {
   'Mutation.saveChatSummary.chatId': 'a chat id; chats have no ref resolver (#775 N/A)',
   'Mutation.updateChatTitle.chatId': 'a chat id; chats have no ref resolver (#775 N/A)',
   'Mutation.deleteChat.chatId': 'a chat id; chats have no ref resolver (#775 N/A)',
-  'Mutation.updateAiServiceConfig.id': 'deferred: hadron-server#5280 (an AiServiceConfig, URN-addressable since #3857); a known gap against cor:api:140:01',
-  'Mutation.testAiServiceConfig.id': 'deferred: hadron-server#5280 (an AiServiceConfig, URN-addressable since #3857); a known gap against cor:api:140:01',
-  'Mutation.deleteAiServiceConfig.id': 'deferred: hadron-server#5280 (an AiServiceConfig, URN-addressable since #3857); a known gap against cor:api:140:01',
   'Mutation.releaseWorker.expectedHolderUserId': 'a PK compare-and-set against the current holder, not a lookup',
   'Mutation.revokeAppKey.id': 'an AppKey credential id; no ref resolver (#775 N/A)',
   'Mutation.grantAppKeyScope.id': 'an AppKey credential id; no ref resolver (#775 N/A)',

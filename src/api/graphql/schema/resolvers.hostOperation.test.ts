@@ -181,6 +181,14 @@ describe('issueHostOperation: the closed set (cor:agt:070:03) and who issues (co
     await register(orca1, [{ worker: kit.id, family: 'claude', worktrees: ['hadron-server/kit'] }]);
   });
 
+  it.each(['__proto__', 'toString'])('#5752 refuses the own inherited-name argument %s before access and writes nothing', async (key) => {
+    const args = { repo: 'r', baseBranch: 'main', branchName: 'b', label: 'l', ...JSON.parse(`{"${key}":"value"}`) };
+    expect(Object.hasOwn(args, key)).toBe(true);
+    expect(await code(create(ctx(manager.id), { args }))).toBe('BAD_HOST_OPERATION_ARGS');
+    expect(await code(create(ctx(member.id), { args }))).toBe('BAD_HOST_OPERATION_ARGS');
+    expect(await db.hostOperation.count()).toBe(0);
+  });
+
   it('S2: an operation of type shell is refused at issue, and nothing is queued', async () => {
     expect(await code(create(ctx(manager.id), { type: 'shell', args: { command: 'rm -rf /' } }))).toBe('HOST_OPERATION_TYPE_UNKNOWN');
     expect(await code(create(ctx(manager.id), { type: 'worktree.create', args: { repo: 'r', baseBranch: 'main', branchName: 'b', label: 'l', command: 'id' } })))
