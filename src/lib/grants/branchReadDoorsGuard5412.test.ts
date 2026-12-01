@@ -48,7 +48,7 @@ const CLOSED_QUERY = `
   accountUsageAccounts accountUsageProjection action actionRegisterIndex actionTickets agent agentAIConfig agentAssets
   agentInstructions agentModelGroups agentProcessList agentRevisions agentSchedules agentServedBootPrompt agentSubscriptions
   agentSubscriptionsPage agentTask agentTaskExternalIdChanges agentTaskLint agentTaskList agentTaskStallSchedule agentTaskTree agentTasks
-  agentTasksPage agentTeamEvents agentTeamEventsPage agentTeamHost agentTeamHosts agentTickerTemplates agentWebhooks agents
+  agentTasksPage agentTeamEvents agentTeamEventsPage agentTeamHost agentTeamHosts agentTickerSubscriptions agentTickerTemplates agentWebhooks agents
   aiModelPrice aiModelPrices aiProviderEndpoints aiServiceConfig aiServiceConfigs aiSpend app appAIConfig appDeliverySettings
   appGrants appKeyScopeCatalogue appKeys appKeysPage appMemoryScope appNodes appNodesPage appRoleLists appRun
   appRuns appTickerSettings apps assetDownloadUrl assets attachableMemories attendeeRegister authContext authenticationStatus
@@ -81,6 +81,7 @@ const CLOSED_QUERY = `
 /** Every other MCP tool: CLOSED, for the same reason (the MCP principal access never holds a branch-only memory). */
 const CLOSED_TOOLS = `
   hadron_agent_boot_prompt hadron_agent_processes hadron_agent_set_base hadron_agent_set_index_refs hadron_agent_task_lint hadron_agent_tasks
+  hadron_agent_ticker_subscription_add hadron_agent_ticker_subscription_list hadron_agent_ticker_subscription_remove
   hadron_amend_question hadron_answer_question hadron_ask_question hadron_create_app_memory hadron_create_comment hadron_create_edge
   hadron_create_memory hadron_create_node hadron_create_object hadron_create_parent_node hadron_create_review hadron_create_scope
   hadron_create_task hadron_delete_comment hadron_delete_edge hadron_delete_node hadron_delete_object hadron_delete_scope
