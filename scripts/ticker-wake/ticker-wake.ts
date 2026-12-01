@@ -545,7 +545,7 @@ async function viaAppManagers(cfg: Config, run: AsyncRunner, lineReason: string)
  * characters and bounded.
  */
 const escField = (v: unknown, max: number): string =>
-  String(v ?? '').replace(/[@\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, '').replace(/\s+/g, ' ').trim().slice(0, max);
+  String(v ?? '').replace(/[@\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, '').replace(/\s+/g, ' ').trim().slice(0, max).trimEnd();
 
 /**
  * #5579: the escalation post body. Exactly ONE mention (the destination, first word — never a group), the retained
