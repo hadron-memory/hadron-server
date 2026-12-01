@@ -267,6 +267,14 @@ describe('no false alarm (acceptance 5)', () => {
     await db.workerWakeSettings.create({ data: { workerId: w.Kit.id, pausedUntil: after(600) } });
     await control();
   });
+  // A `halt` stops a worker's ticks but leaves its mention wakes derived, so only the exemption keeps them out.
+  it('a halted (stopped) worker', async () => {
+    await say(['Kit']);
+    // A stop signal is accepted only for a lane whose consumer declared it takes STOP notices (#2169).
+    await Q.dueWakes({}, { appRef: app.id, accepts: ['STOP'] }, keyCtx(key1));
+    await M.setTeamStopSignal({}, { input: { appRef: app.id, level: 'HALT', scope: 'WORKER', worker: 'Kit' } }, ctx(manager.id));
+    await control();
+  });
   it('a paused team', async () => {
     await say(['Kit', 'Rook']);
     await db.app.update({ where: { id: app.id }, data: { teamPausedAt: after(1) } });
@@ -635,6 +643,20 @@ describe('guards inside the passes (acceptance 9)', () => {
       await db.$executeRawUnsafe('DROP TRIGGER IF EXISTS t5735_no_mark ON dark_worker_episodes');
       await db.$executeRawUnsafe('DROP FUNCTION IF EXISTS t5735_no_mark()');
     }
+  });
+
+  it('marks the alarms it holds in the opening transaction, so a recovery before the next pass wakes nobody early', async () => {
+    await db.worker.update({ where: { id: w.Lead.id }, data: { reportsToWorkerId: w.Rook.id } });
+    await setWindows({ deliveryDarkAlarmWindowSeconds: 900, deliveryHostAlarmWindowSeconds: 7200 });
+    await say(['Kit', 'Ada']);
+    await tick(20);
+    const kit = (await darkAlarmOf('Kit'))!;
+    expect(await woken(kit.id)).toEqual([true, false]);
+    await setWindows({ deliveryHostAlarmWindowSeconds: 600 });
+    expect(await at(25, () => evaluateHostDelivery(db, after(25)))).toHaveLength(1); // the host pass alone
+    await deliver('Ada', 90);
+    await wakeDueOwners(db, after(90.5)); // the second owner has been due since 35
+    expect(await woken(kit.id)).toEqual([true, false]);
   });
 
   it('closes the unwoken rows of an episode that ended while held', async () => {
