@@ -26,8 +26,9 @@ function handled<T>(p: Promise<T>): Promise<T> {
  *    waiting is never an unhandled rejection; the caller still awaits the tracked promise for its result;
  *  - staging (the wait for `ready()` and `stage` itself) has a deadline inside the fixture. Past it the fixture ends the wait
  *    for `ready()`, aborts `signal` (pass it to the lock waits, so the poll stops) and rejects with `heldRace: staging timed out`;
- *  - whatever happens, the holder is released and the holder, the staging and every tracked operation have settled before this
- *    returns or throws, so no transaction outlives its test and races the next test's `cleanDb`.
+ *  - whatever happens, the holder is released and the holder, the staging and every tracked operation (including one staging
+ *    tracks after the deadline) have settled before this returns or throws, so no transaction outlives its test and races the
+ *    next test's `cleanDb`.
  */
 async function heldRace(
   holderBody: (tx: Prisma.TransactionClient) => Promise<void>,
@@ -65,7 +66,10 @@ async function heldRace(
   } finally {
     clearTimeout(timer);
     release();
-    await Promise.allSettled([holder, staging, ...tracked]);
+    // Staging first: until it settles it can still `track` an operation (a lock poll that returns after the abort, then the
+    // next step), so the tracked set is final only once staging has settled.
+    await Promise.allSettled([holder, staging]);
+    await Promise.allSettled(tracked);
   }
   await holder;
 }
@@ -217,6 +221,17 @@ describe('mergeUsers API keys (#5538)', () => {
       expect(settled).toEqual({ merge: true, wait: true });
       expect(await db.user.findUniqueOrThrow({ where: { id: source.id } })).toMatchObject({ deletedAt: expect.any(Date) });
     }, 30_000);
+
+    it('an operation staging tracks after the deadline is drained before the fixture rejects', async () => {
+      const settled = { late: false };
+      const late = heldRace(async () => {}, async track => {
+        // Ignores the abort, as a lock poll whose last query returns after it would, then starts its next step.
+        await new Promise(resolve => setTimeout(resolve, 600));
+        track(new Promise(resolve => setTimeout(resolve, 300)).finally(() => { settled.late = true; }));
+      }, 200);
+      await expect(late).rejects.toThrow('heldRace: staging timed out after 200ms');
+      expect(settled.late).toBe(true);
+    }, 20_000);
 
     it('a tracked operation that rejects while staging still waits is handled, and its caller still sees the rejection', async () => {
       const unhandled: unknown[] = [];
