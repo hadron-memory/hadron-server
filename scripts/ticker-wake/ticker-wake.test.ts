@@ -3754,8 +3754,10 @@ describe('#5579 — the needs-person escalation post', () => {
       detail: 'accepted', text: 'old', handle: 'term_old', workerId, workerName: workerId,
       postState, enqueueSeq,
     });
+    const first = make('w-0', 'attempted', 1), second = make('w-1', 'pending', 2);
     writeFileSync(needsPersonFile(), JSON.stringify({
-      first: make('w-0', 'attempted', 1), second: make('w-1', 'pending', 2),
+      [JSON.stringify([first.workerId, first.receiver, first.at, null])]: first,
+      [JSON.stringify([second.workerId, second.receiver, second.at, null])]: second,
     }));
     await pass(c, run, { now: () => T0, budgetMs: 120_000, runPost: f.runPost }, (l) => lines.push(l));
     expect(f.posts).toHaveLength(1);
@@ -3773,7 +3775,11 @@ describe('#5579 — the needs-person escalation post', () => {
       detail: 'accepted', text: 'old', handle: 'term_old', workerId, workerName: workerId,
       postState: 'pending', enqueueSeq,
     });
-    writeFileSync(needsPersonFile(), JSON.stringify({ first: make('w-0', 1), second: make('w-1', 2) }));
+    const first = make('w-0', 1), second = make('w-1', 2);
+    writeFileSync(needsPersonFile(), JSON.stringify({
+      [JSON.stringify([first.workerId, first.receiver, first.at, null])]: first,
+      [JSON.stringify([second.workerId, second.receiver, second.at, null])]: second,
+    }));
     const withFallback = { ...c, tickerEscalation: { ...c.tickerEscalation, fallbackDestination: 'Bill' } };
     const lookup = async (argv: string[]) => {
       if (argv.some((v) => v === 'w=w-0')) throw new Error('injected lookup outage');
@@ -3794,7 +3800,7 @@ describe('#5579 — the needs-person escalation post', () => {
     const marked = { state: 'ambiguous', coverage: ['T:1'], receiver: 'term_old#inc-old', at: T0 - 3600000,
       detail: 'accepted', text: 'old', handle: 'term_old', workerId: 'w-0', workerName: 'Worker0',
       postState: 'attempted', enqueueSeq: 1 };
-    writeFileSync(needsPersonFile(), JSON.stringify({ marked }));
+    writeFileSync(needsPersonFile(), JSON.stringify({ [JSON.stringify([marked.workerId, marked.receiver, marked.at, null])]: marked }));
     await pass(c, run, { now: () => T0, budgetMs: 120_000, runPost: f.runPost }, (l) => lines.push(l));
     expect(f.posts).toHaveLength(0);
   });
@@ -3804,7 +3810,7 @@ describe('#5579 — the needs-person escalation post', () => {
     f.wakes = [];
     const row = { state: 'ambiguous', coverage: ['T:1'], receiver: 'term_old#inc-old', at: T0 - 3600000,
       detail: 'accepted', text: 'old', handle: 'term_old', workerId: 'w-0', workerName: 'Worker0', postState: 'pending', enqueueSeq: 1 };
-    writeFileSync(needsPersonFile(), JSON.stringify({ row }));
+    writeFileSync(needsPersonFile(), JSON.stringify({ [JSON.stringify([row.workerId, row.receiver, row.at, null])]: row }));
     const blocked = `${needsPersonFile()}.${process.pid}.tmp`;
     const lookup = async (argv: string[]) => {
       const answer = run(argv);
@@ -3824,7 +3830,7 @@ describe('#5579 — the needs-person escalation post', () => {
     f.wakes = [];
     const row = { state: 'ambiguous', coverage: ['T:1'], receiver: 'term_old#inc-old', at: T0 - 3600000,
       detail: 'accepted', text: 'old', handle: 'term_old', workerId: 'w-0', workerName: 'Worker0', postState: 'pending', enqueueSeq: 1 };
-    writeFileSync(needsPersonFile(), JSON.stringify({ row }));
+    writeFileSync(needsPersonFile(), JSON.stringify({ [JSON.stringify([row.workerId, row.receiver, row.at, null])]: row }));
     let attempts = 0;
     let stateAtPost: unknown;
     const post = async () => { attempts++; stateAtPost = archived()[0].postState; throw new Error('injected crash'); };
@@ -3833,6 +3839,16 @@ describe('#5579 — the needs-person escalation post', () => {
     expect(stateAtPost).toBe('attempted');
     await pass(c, run, { now: () => T0 + 1, budgetMs: 120_000, runPost: post }, (l) => lines.push(l));
     expect(attempts).toBe(1);
+  });
+
+  it('#5754 refuses malformed queue state before any send or post', async () => {
+    const { c, run } = twoRetained();
+    const row = { state: 'ambiguous', coverage: ['T:1'], receiver: 'term_old#inc-old', at: T0 - 3600000,
+      detail: 'accepted', text: 'old', handle: 'term_old', workerId: 'w-0', workerName: 'Worker0', postState: 'pending', enqueueSeq: -1 };
+    writeFileSync(needsPersonFile(), JSON.stringify({ [JSON.stringify([row.workerId, row.receiver, row.at, null])]: row }));
+    await expect(pass(c, run, { now: () => T0, budgetMs: 120_000, runPost: f.runPost }, (l) => lines.push(l))).rejects.toThrow('malformed');
+    expect(f.sent).toHaveLength(0);
+    expect(f.posts).toHaveLength(0);
   });
 
   it('#5754 legacy retained records are not backfilled into the post queue', async () => {

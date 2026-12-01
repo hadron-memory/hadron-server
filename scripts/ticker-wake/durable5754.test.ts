@@ -1,5 +1,5 @@
 /** #5754: state capacity and crash controls. Tests use disposable state, never a real channel. */
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { performance } from 'node:perf_hooks';
 import { execPath } from 'node:process';
 import { tmpdir } from 'node:os';
@@ -20,11 +20,12 @@ describe('#5754 durable retention', () => {
     const disk = JSON.parse(readFileSync(join(dir, 'needs-person.json'), 'utf8'));
     const row = Object.values(disk)[0] as any;
     expect(row).toMatchObject({ workerId: 'worker', workerName: 'Worker', postState: 'pending', enqueueSeq: 1 });
+    expect(statSync(join(dir, 'needs-person.json')).mode & 0o777).toBe(0o600);
   });
 
   it('retains a terminal skipped case at queue capacity without evicting pending entries', () => {
     const state: Record<string, any> = {};
-    for (let i = 0; i < 1000; i++) state[`existing-${i}`] = { ...entry(i), workerId: `w-${i}`,
+    for (let i = 0; i < 1000; i++) state[JSON.stringify([`w-${i}`, 'term#inc', i, `r${i}`])] = { ...entry(i), workerId: `w-${i}`,
       workerName: `W${i}`, postState: 'pending', enqueueSeq: i + 1 };
     const result = retainNeedsPerson(dir, state, entry(1001), 'new-worker', 'term#inc', 200, 'New worker');
     expect(result.first).toBe(true);
