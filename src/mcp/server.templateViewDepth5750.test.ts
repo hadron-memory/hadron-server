@@ -143,10 +143,17 @@ describe.each(renderDoors)('#5750 F2 %s: a top-level name never resolves an inhe
     expect(rendered(await door('tasks:nested', { a: { b: 'x' } }))).toBe('[][][]');
   });
 
-  it('{{constructor.x}} looks up the node at loc constructor, under the read filter', async () => {
+  it('{{constructor.x}} looks up the node at loc constructor, and a deleted one stays hidden', async () => {
     await db.node.create({ data: { id: generateId(), memoryId: memId, loc: 'constructor', name: 'c', nodeType: 'info', content: '', data: { x: 'y' }, tags: [] } });
     await task('tasks:ref', 'C=[{{constructor.x}}]');
     expect(rendered(await door('tasks:ref', undefined))).toBe('C=[y]');
+    await db.node.updateMany({ where: { memoryId: memId, loc: 'constructor' }, data: { deletedAt: new Date() } });
+    expect(rendered(await door('tasks:ref', undefined))).toBe('C=[]');
+  });
+
+  it('an argument named hasOwnProperty leaves the next variable rendering, in a section too', async () => {
+    await task('tasks:hop', '[{{hasOwnProperty}}][{{v}}]{{#s}}[{{hasOwnProperty}}][{{v}}]{{/s}}');
+    expect(rendered(await door('tasks:hop', { hasOwnProperty: 'x', v: 'y', s: { k: 1 } }))).toBe('[x][y][x][y]');
   });
 });
 
@@ -189,6 +196,12 @@ describe.each(depthDoors)('#5750 F3 %s: args nested past 32 levels', (_name, doo
   it('the bound holds through arrays and on a node with no template', async () => {
     await task('tasks:plain', 'no placeholders here');
     expectRefused(await door('tasks:plain', { l: [nested(32).a] }));
+  });
+
+  it('a root array is no arguments at all (as templateArgs reads it), however deep, so it is not refused', async () => {
+    await task('tasks:rootarr', 'A=[{{a}}]');
+    const answer = await door('tasks:rootarr', [nested(40).a] as unknown as Args);
+    expect('code' in answer ? `${answer.code}: ${answer.message}` : 'answered').not.toContain(DEPTH_MESSAGE);
   });
 
   it('32 levels are not refused', async () => {

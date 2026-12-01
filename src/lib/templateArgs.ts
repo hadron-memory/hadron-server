@@ -1,16 +1,4 @@
 /**
- * A caller's `args` as a prompt template sees them (#5700; hrn:node:hadronmemory.com:specs:cor:api:060:05, one assembly
- * for every render surface; hrn:node:hadronmemory.com:specs:cor:agt:010:04 rule 3, the templating a script node's
- * arguments follow).
- *
- *   - `{{a.b}}` resolves a nested value, at any depth; `{{list.0}}` an array element.
- *   - A whole object or array renders as compact JSON (`{{a}}` HTML-escaped, `{{{a}}}` raw, as for any value).
- *   - A string, number or boolean renders as its text, and a section tests that text: `false` and `0` are not empty.
- *   - A null or absent value renders empty. A prompt never refuses; a script node's argument does (`scriptArgs.ts`).
- *   - A section (`{{#a}}`) over an object or an array renders once and does not iterate; the names inside it resolve
- *     against that value first. `[]` and `{}` are values too, so their section renders.
- */
-/**
  * #5750 (F3; hrn:node:hadronmemory.com:specs:cor:api:060:05): how deep a caller's `args` may nest. A top-level
  * argument's value is level 1, and each object or array inside it adds one. A fixed constant, not configuration.
  */
@@ -31,13 +19,13 @@ export class TemplateArgsTooDeepError extends Error {
  * Refuse `args` nested past `TEMPLATE_ARGS_MAX_DEPTH` (#5750). Without it `templateValue`'s recursion threw `RangeError`
  * at a few thousand levels, a body of about 10 KB. The walk is iterative and stops at the first value past the bound,
  * so it never recurses itself and never reads more than the bound admits. Anything that is not an object is no
- * arguments at all (as `templateArgs` reads it) and passes.
+ * arguments at all (as `templateArgs` reads it: a null, a primitive or a root array) and passes.
  *
  * Called by the one assembly (`assembleRunNodePrompt`) and, for `runTask(appRef:)`, before the run is minted. Each
  * caller runs it after its access check, so an unreadable node keeps its not-found.
  */
 export function assertTemplateArgsDepth(args: unknown): void {
-  if (args === null || typeof args !== 'object') return;
+  if (args === null || typeof args !== 'object' || Array.isArray(args)) return;
   const pending: Array<[unknown, number]> = Object.values(args).map((value) => [value, 1]);
   for (let next = pending.pop(); next; next = pending.pop()) {
     const [value, level] = next;
@@ -48,6 +36,18 @@ export function assertTemplateArgsDepth(args: unknown): void {
   }
 }
 
+/**
+ * A caller's `args` as a prompt template sees them (#5700; hrn:node:hadronmemory.com:specs:cor:api:060:05, one assembly
+ * for every render surface; hrn:node:hadronmemory.com:specs:cor:agt:010:04 rule 3, the templating a script node's
+ * arguments follow).
+ *
+ *   - `{{a.b}}` resolves a nested value, at any depth; `{{list.0}}` an array element.
+ *   - A whole object or array renders as compact JSON (`{{a}}` HTML-escaped, `{{{a}}}` raw, as for any value).
+ *   - A string, number or boolean renders as its text, and a section tests that text: `false` and `0` are not empty.
+ *   - A null or absent value renders empty. A prompt never refuses; a script node's argument does (`scriptArgs.ts`).
+ *   - A section (`{{#a}}`) over an object or an array renders once and does not iterate; the names inside it resolve
+ *     against that value first. `[]` and `{}` are values too, so their section renders.
+ */
 export function templateArgs(args: unknown): Record<string, unknown> | null {
   if (args === null || typeof args !== 'object' || Array.isArray(args)) return null;
   // `__proto__` is dropped: assigned onto the render view it would replace the view's prototype.

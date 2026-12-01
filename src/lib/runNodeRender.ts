@@ -53,9 +53,10 @@ export type MemoryUrnLookup = (memoryId: string) => Promise<string>;
  *   - A dangling edge (target row deleted) is skipped rather than
  *     dereferenced.
  *
- * `args` is the caller's value as received. It is prepared for the template here, and only here, so no surface can
+ * `args` is the caller's value as received. It is prepared for the template here (`assembleRunNodePrompt`), and only here, so no surface can
  * render the same arguments differently (#5700, `templateArgs.ts`). `args` nested past 32 levels is refused here first,
- * whatever the content holds, so every door refuses it identically (#5750, `TemplateArgsTooDeepError`). Each caller
+ * whatever the content holds, so every door (`runTask`, `renderRunNode`, `hadron_run_action`, `hadron_run_task`) refuses it identically (#5750,
+ * `TemplateArgsTooDeepError`). Each caller
  * gates the node before it calls this, so the refusal comes after the access check and before any render or record.
  *
  * ## `includeTarget` is REQUIRED, and that is the fix for #1063
