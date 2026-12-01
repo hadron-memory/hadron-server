@@ -91,6 +91,7 @@ describe('#4441 the withdraw verb: who, on what, and the record', () => {
   it('#4921 refuses an unlisted role and accepts the listed role irrespective of case', async () => {
     const { blind } = await negativeBlind();
     await M.setAppRoleList!({}, { appRef: app.id, purpose: 'REVIEW_WITHDRAW', roles: ['SERVER-ENGINEER'] }, ctx(manager.id));
+    await db.worker.update({ where: { id: sam.id }, data: { role: 'Server-Engineer' } });
     expect(await code(asWorker(peter, (c) => withdraw(blind, c)))).toBe('REVIEW_WITHDRAW_FORBIDDEN');
     expect(await code(asWorker(sam, (c) => withdraw(blind, c)))).toBe('RESOLVED');
   });

@@ -111,7 +111,7 @@ async function negativeHead(tx: Prisma.TransactionClient, build: Pick<TaskRow, '
       WHERE e.app_id = ${build.appId} AND e.type = 'review.verdict' AND e.payload->>'head' = ${head}
       ORDER BY e.task_id, e.created_at DESC, e.id DESC
     ) latest WHERE latest.payload->>'verdict' IN (${Prisma.join([...NEGATIVE_VERDICTS])})
-      -- #4441: a negative withdrawn by its holder or the coordinator no longer blocks the head.
+      -- #4441: a withdrawn negative no longer blocks the head.
       AND NOT EXISTS (SELECT 1 FROM agent_team_events w
         WHERE w.app_id = ${build.appId} AND w.task_id = latest.task_id AND w.type = 'review.verdict.withdrawn'
           AND w.payload->>'verdictEventId' = latest.id)
