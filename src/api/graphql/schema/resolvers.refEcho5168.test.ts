@@ -19,7 +19,8 @@
  * main 446acb581; the #5225 doors were added from a recording on main 6d8a0dc2c, every earlier code unchanged).
  * #5404 retired the six per-automation read and App memory-write grant doors (`setAutomationReadGrant`, `revokeAutomationReadGrant`,
  * `automationReadGrants`, `setAppMemoryWriteGrant`, `revokeAppMemoryWriteGrant`, `appMemoryWriteGrants`): their 45 rows moved to
- * `DOOR_RETIRED`, the gated answer of a retired door, before any ref is read. No other row moved.
+ * `DOOR_RETIRED`, the gated answer of a retired door, before any ref is read. No other row moved. #5446 removed those six doors and
+ * their 45 rows from the golden.
  */
 import { writeFileSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
