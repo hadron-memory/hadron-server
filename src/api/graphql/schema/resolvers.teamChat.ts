@@ -1569,11 +1569,13 @@ async function readChannelRoot(
   // `readChannelRoot` also serves `channelMessages`, and a Channel hosted in
   // that scoped memory DOES deliver to it, with this touch as its only
   // heartbeat. Keeping `attributedRequestActivity` as the one shared judgment
-  // holds all of that by construction, not by re-derivation. Impersonated
-  // callers and sessions the principal does not own count as nothing, exactly
-  // as their events never did (`ownsSession` refuses both). This fires only
-  // on a delivered page: `take: 0` (a pure count probe) and an empty page
-  // touch nothing, exactly as they recorded nothing.
+  // holds the ownership and impersonation halves of that by construction,
+  // not by re-derivation — which other carriers exist is the memory reach
+  // and `ownLiveSessionWorker`'s refusals above, not this judgment.
+  // Impersonated callers and sessions the principal does not own count as
+  // nothing, exactly as their events never did (`ownsSession` refuses both).
+  // This fires only on a delivered page: `take: 0` (a pure count probe) and
+  // an empty page touch nothing, exactly as they recorded nothing.
   const touchChatDeliverySession = async (delivered: number): Promise<void> => {
     if (delivered <= 0 || !ctx.sessionId) return;
     if (await attributedRequestActivity(ctx.db, ctx, ctx.sessionId)) {
