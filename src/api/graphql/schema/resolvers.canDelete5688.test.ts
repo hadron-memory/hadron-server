@@ -95,6 +95,10 @@ describe('#5688 per-caller deletion capability', () => {
     expect(await appCan(app, 'admin')).toBe(false);
     await expect((resolvers.Mutation as any).deleteApp({}, {ref: app.id}, context(users.admin.id))).rejects.toMatchObject({extensions: {code: 'APP_DELETED'}});
   });
+  it('does not expose a deleted own App through the App-principal preview', async () => {
+    await db.app.update({ where: { id: app.id }, data: { deletedAt: new Date() } });
+    expect(await appField({ id: app.id }, {}, context(undefined, { appId: app.id }))).toBeNull();
+  });
   it('read-only impersonation and app-key principals cannot delete', async () => {
     expect(await mem(personal, 'reader', { impersonation: { orgId: org.id } })).toBeNull();
     expect(await appCan(userApp, 'reader', { impersonation: { orgId: org.id } })).toBeNull();
