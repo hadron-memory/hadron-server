@@ -2,7 +2,7 @@ import { listAppInstallations } from '../../../lib/appInstallations.js';
 // memoryQueries — extracted from resolvers.ts Query (split step 3). No behavior change.
 import { graphViewDisabled } from '../../../lib/graphView.js';
 import { GraphQLError } from 'graphql';
-import { resolveMemoryRef } from '../../../lib/entityRef/memoryRef.js';
+import { resolveMemoryRef, resolveReadableMemoryRef } from '../../../lib/entityRef/memoryRef.js';
 import {
   getUsageActivity,
   isValidTimeZone,
@@ -317,7 +317,12 @@ export const memoryQueries = {
       let resolvedId = ref;
       if (!isId(ref)) {
         try {
-          ({ id: resolvedId } = await resolveMemoryRef(ctx.db, ref));
+          // #5779 (cor:urn:030:02): an ambiguous ref none of whose claimants pass the record gate below answers
+          // the same null as a missing one.
+          ({ id: resolvedId } = await resolveReadableMemoryRef(ctx.db, ref, async (id) => {
+            const claimant = await ctx.db.memory.findUnique({ where: { id }, include: MEMORY_INCLUDE });
+            return !!claimant && !claimant.deletedAt && (await canReadMemoryRecord(ctx, claimant));
+          }));
         } catch (e) {
           if (!(e instanceof MemoryNotFoundError)) throw e;
           return null;

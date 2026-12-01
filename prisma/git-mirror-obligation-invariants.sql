@@ -216,15 +216,21 @@ CREATE TRIGGER git_mirror_node_write_update AFTER UPDATE OF
 -- and the capture's UPDATE then upgrades that lock, which waits on any other share holder. A writer that
 -- holds the memory row and then wants this node's row can therefore deadlock with the capture on the
 -- slug-loc transition (the root page's own delete or restore, a rare event); Postgres aborts one side
--- with 40P01 and NO door retries it today (neither retryOnSerializationFailure nor retryOnDeadlock is
--- used by deleteNode, updateNode or hadron_delete_node), so the aborted write surfaces as an error the
--- caller repeats. A deadlock was not reproduced in 40 concurrent root updates and soft deletes. The
+-- with 40P01. Since #5798, GraphQL deleteNode and MCP hadron_delete_node re-run their transaction on
+-- it (retryOnDeadlock); updateNode and hadron_update_node do not (out of #5798's scope), so an aborted
+-- update there still surfaces as an error the caller repeats. A deadlock was not reproduced in 40 concurrent root updates and soft deletes. The
 -- clear trigger inside a sync transaction joins the lock the sync already takes on the memory row for
 -- its own writes.
 --
 -- Cascade (condition 3): a memory hard delete cascades to its nodes after the memory row is gone, so
 -- the capture's lookup finds no row and the delete still succeeds; the clear trigger is likewise a
 -- no-op against a gone memory. A memory soft delete changes no node row, so neither fires.
+--
+-- #5798 item 6: a slug loc is one atom, so every trigger below carries the slug shape in its WHEN
+-- (`strpos(<loc>, ':') = 0`) and never fires for a compound loc (`docs:a`, the bulk of node writes):
+-- no per-row memories read for a write that can never be the front page. The restore-update trigger
+-- also fires only when the row comes back to life or changes loc. A soft delete, a restore and a move
+-- onto the slug loc all still fire (pinned in pushMemoryToGit.rootPageRemovedAt5640.test.ts).
 --
 -- Stated limits: a root page purged before this ships leaves no flag (no backfill — the coordinator's
 -- scope call names it), and a load that bypasses triggers (`DISABLE TRIGGER`,
@@ -239,11 +245,10 @@ BEGIN
   v_urn := regexp_replace(v_urn, '^(hrn|urn):(mem|memory):', '');
   v_urn := replace(v_urn, '::', ':');
   -- Exactly two non-empty atoms (org, slug): the single-atom memory slug. Any other shape (no
-  -- separator, an empty half, three or more atoms — a compound slug) has no slug loc.
-  IF strpos(v_urn, ':') = 0
-     OR split_part(v_urn, ':', 1) = ''
-     OR split_part(v_urn, ':', 2) = ''
-     OR split_part(v_urn, ':', 3) <> '' THEN
+  -- separator, an empty half, three or more atoms — a compound slug, or a trailing colon, which is a
+  -- third, empty atom) has no slug loc. #5798 item 3: matches rootLocForMemory (loadNodeFromFs.ts),
+  -- pinned by rootLocParity5798.test.ts; split_part could not see an empty THIRD atom.
+  IF v_urn !~ '^[^:]+:[^:]+$' THEN
     RETURN NULL;
   END IF;
   RETURN split_part(v_urn, ':', 2);
@@ -299,20 +304,21 @@ $root_page_restored$;
 
 DROP TRIGGER IF EXISTS git_mirror_root_page_hard_delete ON nodes;
 CREATE TRIGGER git_mirror_root_page_hard_delete AFTER DELETE ON nodes
-  FOR EACH ROW WHEN (OLD.loc <> '')
+  FOR EACH ROW WHEN (OLD.loc <> '' AND strpos(OLD.loc, ':') = 0)
   EXECUTE FUNCTION hadron_root_page_removal_capture();
 
 DROP TRIGGER IF EXISTS git_mirror_root_page_soft_delete ON nodes;
 CREATE TRIGGER git_mirror_root_page_soft_delete AFTER UPDATE OF deleted_at ON nodes
-  FOR EACH ROW WHEN (OLD.deleted_at IS NULL AND NEW.deleted_at IS NOT NULL AND OLD.loc <> '')
+  FOR EACH ROW WHEN (OLD.deleted_at IS NULL AND NEW.deleted_at IS NOT NULL AND OLD.loc <> '' AND strpos(OLD.loc, ':') = 0)
   EXECUTE FUNCTION hadron_root_page_removal_capture();
 
 DROP TRIGGER IF EXISTS git_mirror_root_page_restore_insert ON nodes;
 CREATE TRIGGER git_mirror_root_page_restore_insert AFTER INSERT ON nodes
-  FOR EACH ROW WHEN (NEW.deleted_at IS NULL AND NEW.loc <> '')
+  FOR EACH ROW WHEN (NEW.deleted_at IS NULL AND NEW.loc <> '' AND strpos(NEW.loc, ':') = 0)
   EXECUTE FUNCTION hadron_root_page_removal_clear();
 
 DROP TRIGGER IF EXISTS git_mirror_root_page_restore_update ON nodes;
 CREATE TRIGGER git_mirror_root_page_restore_update AFTER UPDATE OF deleted_at, loc ON nodes
-  FOR EACH ROW WHEN (NEW.deleted_at IS NULL AND NEW.loc <> '')
+  FOR EACH ROW WHEN (NEW.deleted_at IS NULL AND NEW.loc <> '' AND strpos(NEW.loc, ':') = 0
+    AND (OLD.deleted_at IS NOT NULL OR OLD.loc IS DISTINCT FROM NEW.loc))
   EXECUTE FUNCTION hadron_root_page_removal_clear();
