@@ -124,7 +124,7 @@ async function canManageNonAppMemory(ctx: Context, memory: PublicLinkMemory): Pr
       if (memory.userId !== ctx.userId) return false;
       return canReadMemory(
         ctx.db,
-        { userId: ctx.userId, appId: ctx.appId, roles: ctx.roles, organizationId: ctx.organizationId },
+        ctx,
         memory.id,
       );
     case 'knowledge':
@@ -251,7 +251,7 @@ export async function setAssetPublicLink(
   // cor:dmo:060:15's table) still manages it; anyone else who cannot read gets the missing-asset answer.
   const readsMemory = (db: Context['db']) => canReadMemory(
     db,
-    { userId: ctx.userId, appId: ctx.appId, roles: ctx.roles, organizationId: ctx.organizationId },
+    ctx,
     seen.memoryId!,
   );
   // #90: a holding's link may be switched OFF (never ON) by an organisation or platform admin; that act needs no read of the asset or

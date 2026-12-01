@@ -282,7 +282,7 @@ export interface BeginAssetUploadV2Input {
  * (roles + organizationId) so the controller can check write access
  * against the memory directly, without traversing an agent's gate.
  */
-export interface AssetCallerContextV2 extends AssetCallerContext {
+export interface AssetCallerContextV2 extends AssetCallerContext, Omit<AuthContext, 'userId' | 'appId'> {
   roles?: AuthContext['roles'];
   organizationId?: string;
   sessionId?: AuthContext['sessionId'];
@@ -351,12 +351,7 @@ export async function beginAssetUploadV2(
 
   const writeOk = await canWriteToMemory(
     db,
-    {
-      userId: caller.userId,
-      appId: caller.appId,
-      roles: caller.roles,
-      organizationId: caller.organizationId,
-    },
+    caller,
     memoryId,
   );
   if (!writeOk) {

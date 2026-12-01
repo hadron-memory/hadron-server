@@ -18,8 +18,9 @@
  * Replaces v1's listAgentAssets in the v2 surface.
  */
 
-import type { Asset, PrismaClient, Role } from '../../generated/prisma/index.js';
+import type { Asset, PrismaClient } from '../../generated/prisma/index.js';
 import { canReadMemory } from '../../mcp/access-control.js';
+import type { AuthContext } from '../../middleware/auth.js';
 import { logAssetEvent } from '../../lib/asset/audit.js';
 import { resolveMemoryRef } from '../../lib/entityRef/memoryRef.js';
 import { AssetUploadError } from './beginAssetUpload.js';
@@ -41,11 +42,8 @@ export interface ListMemoryAssetsInput {
   mine?: boolean;
 }
 
-export interface ListMemoryAssetsCaller {
+export interface ListMemoryAssetsCaller extends AuthContext {
   userId: string;
-  appId?: string;
-  roles?: Role[];
-  organizationId?: string;
 }
 
 export interface ListMemoryAssetsResult {
@@ -74,12 +72,7 @@ export async function listMemoryAssets(
 
   const readOk = await canReadMemory(
     db,
-    {
-      userId: caller.userId,
-      appId: caller.appId,
-      roles: caller.roles,
-      organizationId: caller.organizationId,
-    },
+    caller,
     memoryId,
   );
   // #1381 (`cor:api:140:03`): a memory the caller cannot read answers

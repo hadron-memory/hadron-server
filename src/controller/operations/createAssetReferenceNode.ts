@@ -101,12 +101,7 @@ export async function createAssetReferenceNode(
     );
   }
 
-  const callerAuth = {
-    userId: caller.userId,
-    appId: caller.appId,
-    roles: caller.roles,
-    organizationId: caller.organizationId,
-  };
+  const callerAuth = caller;
 
   // Unreadable reports NOT_FOUND, matching mintAssetDownloadUrl — a
   // distinct "exists but forbidden" answer is an existence oracle over

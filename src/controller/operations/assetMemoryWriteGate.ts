@@ -26,9 +26,7 @@ export async function requireCurrentAssetMemoryWrite(
   }
   try {
     await requireMemoryWriteAccess({
-      db: tx, userId: caller.userId, appId: caller.appId,
-      roles: caller.roles, organizationId: caller.organizationId,
-      sessionId: caller.sessionId, impersonation: caller.impersonation,
+      ...caller, db: tx,
     } as Context, memoryId);
   } catch (error) {
     if (error instanceof GraphQLError && error.extensions?.code === 'FORBIDDEN') {

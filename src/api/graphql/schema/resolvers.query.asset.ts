@@ -80,12 +80,7 @@ export const assetQueries = {
       if (ctx.impersonation) throw forbiddenError();
       const result = await listMemoryAssets(
         ctx.db,
-        {
-          userId: ctx.userId,
-          appId: ctx.appId,
-          roles: ctx.roles,
-          organizationId: ctx.organizationId,
-        },
+        { ...ctx, userId: ctx.userId },
         // #4142 (S6 chunk A): `memoryRef` on the wire; the controller still names its input `memoryId`.
         { ...rest, memoryId: memoryRef },
       );
@@ -135,12 +130,7 @@ export const assetQueries = {
       if (ctx.impersonation) throw forbiddenError();
       const result = await mintAssetDownloadUrl(
         ctx.db,
-        {
-          userId: ctx.userId,
-          appId: ctx.appId,
-          roles: ctx.roles,
-          organizationId: ctx.organizationId,
-        },
+        { ...ctx, userId: ctx.userId },
         { assetId, ttlSeconds },
       );
       return {
