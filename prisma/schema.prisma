@@ -871,8 +871,7 @@ model OrgMember {
 /// Relationships:
 /// - Content: Nodes, Edges, Assets, NodeEmbeddings.
 /// - Access: MemoryShare (a personal memory shared with another user), MemoryMember (members of a group memory),
-///   MemorySubscription and MemoryLicense (another organization's access), AgentMemoryItem (an Agent's access),
-///   AppMemoryWriteGrant and AppAutomationReadGrant (an App's runs).
+///   MemorySubscription and MemoryLicense (another organization's access), AgentMemoryItem (an Agent's access).
 /// - Configuration: MemoryConfig (the memory's rulebook, created on the first rule write) and
 ///   MemoryConfigDefaultSkip.
 /// - Use: Sessions that write to it, the Worker whose working memory it is, Channels, Scopes it is part of.
@@ -1182,10 +1181,6 @@ model Memory {
   /// hadron-server findings:memory-creation-has-no-shared-helper).
   config              MemoryConfig?
   defaultSkips        MemoryConfigDefaultSkip[]
-  /// #2484 — Apps holding a prefix-scoped write grant on this memory for their userless runs.
-  appWriteGrants      AppMemoryWriteGrant[]
-  /// #2883 — automation read grants on this memory.
-  automationReadGrants AppAutomationReadGrant[]
   gitMirrorObligations GitMirrorObligation[]
   nodeTotal           MemoryNodeTotal?
 
@@ -1719,8 +1714,10 @@ enum EmbeddingKind {
 /// Behaviour: rows exist only for memories with `Memory.vectorIndexEnabled`; `Memory.embeddingSource` decides
 /// whether abstracts, chunks or both are embedded. The embedding job writes them from the plaintext, and the
 /// vectors are stored unencrypted. `provider`, `model` and `dim` record which model produced the vector, so a
-/// later change of model can find the rows to re-embed. For a chunk, `chunkIndex`, `charStart`, `charEnd` and
-/// `chunkText` locate the text the vector stands for.
+/// later change of model can find the rows to re-embed. For a chunk, `chunkIndex`, `charStart` and `charEnd` locate
+/// the text the vector stands for. `chunkText` holds that passage for a plaintext memory and is NULL for every row of an
+/// encrypted memory, whoever writes it (#5094; hrn:node:hadronmemory.com:specs:cor:sec:040:03; triggers in
+/// prisma/encrypted-chunk-text-invariants.sql).
 ///
 /// The `embedding` column is a pgvector `vector(768)`, a type Prisma does not have. It is never read or written
 /// through the generated client: every access is raw SQL. The HNSW index and the partial unique index that allows
@@ -4253,12 +4250,6 @@ model App {
   saturationEpisodes      SaturationEpisode[]
   teamDarkEpisodes        TeamDarkEpisode[]
   automationAdoptionEvents AutomationAdoptionEvent[]
-  /// #2484 — this App's prefix-scoped write grants for its userless runs, and their append-only history.
-  memoryWriteGrants       AppMemoryWriteGrant[]
-  memoryWriteGrantEvents  AppMemoryWriteGrantEvent[]
-  /// #2883 — this App's automation read grants and their append-only history.
-  automationReadGrants    AppAutomationReadGrant[]
-  automationReadGrantEvents AppAutomationReadGrantEvent[]
   automationTeamSnapshotGrants AppAutomationTeamSnapshotGrant[]
   automationTeamSnapshotGrantEvents AppAutomationTeamSnapshotGrantEvent[]
   grantSigningSelections GrantSigningSelection[]
@@ -7471,158 +7462,6 @@ model AutomationAdoptionEvent {
   @@index([appId, createdAt])
   @@index([triggerKind, triggerRef, createdAt])
   @@map("automation_adoption_events")
-}
-
-/// Permission for an App's runs that act for no user to write nodes in one memory, under one loc prefix. A run
-/// with no on-behalf-of user may write only where its App holds such a grant; this row is that grant.
-///
-/// Relationships: belongs to an App and to a Memory, and is deleted with either. `grantedBy` and `revokedBy`
-/// are user ids with no foreign key: they are a sealed record of who acted and must survive the erasure of the
-/// user. Every grant and revocation also writes an AppMemoryWriteGrantEvent.
-///
-/// Behaviour:
-/// - At most one live grant per (App, memory, prefix): a partial unique index in
-///   prisma/app-memory-write-grant-invariants.sql.
-/// - `prefix` is required. It covers the loc itself and its descendants at a `:` boundary, so
-///   `reports:progress` does not cover `reports:progressX`. It is judged on the destination loc, after `writeTo`
-///   expansion, at the moment of each write (src/lib/appWriteGrant.ts).
-/// - The grant allows node create and update only, and only for a userless run of that App. It never allows
-///   delete, move, edge or settings writes, and never serves another App's run, a run for a user, an App key, a
-///   worker session or a person.
-/// - A row is never edited. It ends with a terminal `revokedAt` (trigger and CHECKs in the same SQL file).
-/// - A person who manages the App and can write the memory sets a grant; whoever manages the App revokes it
-///   (src/api/graphql/schema/resolvers.appWriteGrant.ts, the only writer).
-/// - `registerNodeUrn` cites the register entry that records the grant. It is a citation, never evidence that
-///   the entry exists.
-///
-/// Rule: hrn:node:hadronmemory.com:specs:cor:agt:010:01. Background: #2484, #2435.
-model AppMemoryWriteGrant {
-  id              String    @id @default(cuid())
-  appId           String    @map("app_id")
-  memoryId        String    @map("memory_id")
-  prefix          String
-  registerNodeUrn String?   @map("register_node_urn")
-  grantedBy       String    @map("granted_by")
-  createdAt       DateTime  @default(now()) @map("created_at")
-  revokedAt       DateTime? @map("revoked_at")
-  revokedBy       String?   @map("revoked_by")
-
-  app    App    @relation(fields: [appId], references: [id], onDelete: Cascade)
-  memory Memory @relation(fields: [memoryId], references: [id], onDelete: Cascade)
-
-  @@index([appId, createdAt])
-  @@index([memoryId])
-  @@map("app_memory_write_grants")
-}
-
-/// One entry in the history of App memory write grants: that a grant was given or revoked, by whom, for which
-/// App, memory and prefix. The table is the append-only audit trail of AppMemoryWriteGrant. It holds nothing
-/// of any node's content.
-///
-/// Relationships: belongs to an App and is deleted with it. `memoryId`, `grantId` and `actorUserId` are plain
-/// ids with no foreign key, so the history survives the deletion of the memory, the grant and the user.
-///
-/// Behaviour: written in the same transaction as the grant row's change, by the grant doors in
-/// src/api/graphql/schema/resolvers.appWriteGrant.ts and nowhere else. `action` is GRANT or REVOKE (CHECK in
-/// prisma/app-memory-write-grant-invariants.sql). A trigger refuses every update, and lets a delete through
-/// only once the App is gone.
-///
-/// Background: #2484.
-model AppMemoryWriteGrantEvent {
-  id          String   @id @default(cuid())
-  appId       String   @map("app_id")
-  memoryId    String   @map("memory_id")
-  grantId     String   @map("grant_id")
-  prefix      String
-  /// GRANT | REVOKE (CHECK in app-memory-write-grant-invariants.sql).
-  action      String
-  actorUserId String   @map("actor_user_id")
-  createdAt   DateTime @default(now()) @map("created_at")
-
-  app App @relation(fields: [appId], references: [id], onDelete: Cascade)
-
-  @@index([appId, createdAt])
-  @@index([grantId])
-  @@map("app_memory_write_grant_events")
-}
-
-/// Permission for one automation to read one memory, or the part of it under one loc prefix, that its runs
-/// could not otherwise read. The automation is the trigger a run executes for: an AgentSchedule or an
-/// AgentWebhook row.
-///
-/// Relationships: belongs to an App and to a Memory, and is deleted with either. The trigger is named by
-/// (`appId`, `triggerKind`, `triggerId`) with no foreign key, because it is one of two models; whether the
-/// trigger is still live is judged at each read. `grantedBy` and `revokedBy` are user ids with no foreign key:
-/// a sealed record that survives the erasure of the user. Every grant and revocation also writes an
-/// AppAutomationReadGrantEvent.
-///
-/// Behaviour:
-/// - `prefix` null means the whole memory; otherwise the loc itself and its descendants at a `:` boundary.
-/// - The grant is keyed on the trigger row, so it carries over an edit and a re-adoption of the automation. It
-///   ends when it is revoked or when the trigger is soft-deleted. Runs that descend from a trigger's run use
-///   their root trigger's grants; a manual run has no trigger and so no grant.
-/// - It only ever adds read access, and is consulted only by a run's `hadron_read_node` read, after the shared
-///   read gate has refused (`runHoldsReadGrant`, src/lib/automationReadGrant.ts).
-/// - A row is never edited. It ends with a terminal `revokedAt` (trigger and CHECKs in
-///   prisma/app-automation-read-grant-invariants.sql, which also holds the partial unique index).
-/// - Whoever manages the target memory (for an Agent's system memory, the Agent) gives a grant, as a person.
-///   The App's managers or the target's manager revoke it
-///   (src/api/graphql/schema/resolvers.automationReadGrant.ts, the only writer).
-///
-/// Rule: hrn:node:hadronmemory.com:specs:cor:agt:010:01. Background: #2883.
-model AppAutomationReadGrant {
-  id          String    @id @default(cuid())
-  appId       String    @map("app_id")
-  /// SCHEDULE | WEBHOOK (CHECK in app-automation-read-grant-invariants.sql).
-  triggerKind String    @map("trigger_kind")
-  triggerId   String    @map("trigger_id")
-  memoryId    String    @map("memory_id")
-  /// NULL = the whole memory; otherwise a loc prefix covering itself and its `:`-boundary descendants.
-  prefix      String?
-  grantedBy   String    @map("granted_by")
-  createdAt   DateTime  @default(now()) @map("created_at")
-  revokedAt   DateTime? @map("revoked_at")
-  revokedBy   String?   @map("revoked_by")
-
-  app    App    @relation(fields: [appId], references: [id], onDelete: Cascade)
-  memory Memory @relation(fields: [memoryId], references: [id], onDelete: Cascade)
-
-  @@index([appId, createdAt])
-  @@index([memoryId])
-  @@index([appId, triggerKind, triggerId])
-  @@map("app_automation_read_grants")
-}
-
-/// One entry in the history of automation read grants: that a grant was given or revoked, by whom, for which
-/// App, trigger, memory and prefix. The table is the append-only audit trail of AppAutomationReadGrant. It
-/// holds nothing of any node's content.
-///
-/// Relationships: belongs to an App and is deleted with it. `memoryId`, `grantId`, `triggerId` and
-/// `actorUserId` are plain ids with no foreign key, so the history survives their deletion.
-///
-/// Behaviour: written in the same transaction as the grant row's change, by the grant doors in
-/// src/api/graphql/schema/resolvers.automationReadGrant.ts and nowhere else. `action` is GRANT or REVOKE (CHECK
-/// in prisma/app-automation-read-grant-invariants.sql).
-///
-/// Background: #2883.
-model AppAutomationReadGrantEvent {
-  id          String   @id @default(cuid())
-  appId       String   @map("app_id")
-  triggerKind String   @map("trigger_kind")
-  triggerId   String   @map("trigger_id")
-  memoryId    String   @map("memory_id")
-  grantId     String   @map("grant_id")
-  prefix      String?
-  /// GRANT | REVOKE (CHECK in app-automation-read-grant-invariants.sql).
-  action      String
-  actorUserId String   @map("actor_user_id")
-  createdAt   DateTime @default(now()) @map("created_at")
-
-  app App @relation(fields: [appId], references: [id], onDelete: Cascade)
-
-  @@index([appId, createdAt])
-  @@index([grantId])
-  @@map("app_automation_read_grant_events")
 }
 
 /// A file that a memory's Git mirror still owes its repository, because the last attempt to publish it failed.

@@ -105,18 +105,16 @@ async function abstractVector(nodeId: string): Promise<{ id: string; second: num
 }
 
 describe('#4914 what the embed writers store in chunk_text for an encrypted, acknowledged memory', () => {
-  it.each(['contentChunks', 'both'] as const)('%s: every chunk row holds its passage verbatim, and an abstract row holds none', async (source) => {
+  it.each(['contentChunks', 'both'] as const)('%s: every chunk row holds NO passage text (#5094; #4914 pinned it verbatim), and an abstract row holds none', async (source) => {
     const { rows } = await embedInto(source);
     const expected = chunkNode(CONTENT, { ...CHUNK, forceFixedSize: true });
     expect(expected.length, 'several passages').toBeGreaterThan(2);
 
     const chunks = rows.filter((r) => r.kind === 'chunk');
-    expect(chunks.map((r) => r.chunkText)).toEqual(expected.map((c) => c.text));
-    // Against the written content itself, independent of the chunker's own `text`.
-    for (const r of chunks) {
-      expect([r.charStart, r.charEnd]).toEqual([expect.any(Number), expect.any(Number)]);
-      expect(r.chunkText).toBe(CONTENT.slice(r.charStart!, r.charEnd!));
-    }
+    // #5094 (option (a) of #4904): the locators and the vector are stored, the passage text is not.
+    expect(chunks.map((r) => r.chunkText)).toEqual(expected.map(() => null));
+    for (const r of chunks) expect([r.charStart, r.charEnd]).toEqual([expect.any(Number), expect.any(Number)]);
+    expect(chunks.map((r) => [r.charStart, r.charEnd])).toEqual(expected.map((c) => [c.charStart, c.charEnd]));
     // and to the provider, the same passages
     expect(embed.mock.calls.flatMap(([texts]) => texts)).toEqual([...(source === 'both' ? [ABSTRACT] : []), ...expected.map((c) => c.text)]);
 

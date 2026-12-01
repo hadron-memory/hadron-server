@@ -467,12 +467,21 @@ import { serverInfoFieldPresence } from '../lib/signing/surface.js';
 // clears the database's own 60-second floor (#5505's later contract step) whatever the clock difference with the database. A row dated
 // 60 to 65 seconds ahead that was accepted before is now BAD_USER_INPUT. The refusal for a row the database judges too soon now reads
 // "too soon by the database's clock" (was "already in the past"); same code. (Renumbered from 0.67.0 when main took it for #5453 PR B, then from 0.71.0 when main took it for #5611; 0.68.0 and 0.69.0 are claimed by open PRs; 0.70.0 is #5186.)
-// 0.74.0 — WIDENING (behaviour; the SDL changes in descriptions only) (#5584, cor:dmo:060:22 "To which App"; Holger 2026-11-30 "widen attach",
+// 0.76.0 — BREAKING (SDL removal + migration) (#5446, the contract step of #5404 (0.58.0); cor:acl:140:02, cor:agt:010:01): the retired
+// unsigned-grant doors are REMOVED, now that hadron-cli v0.63.0 (carrying hadron-cli#3319) no longer calls them. GraphQL: the queries
+// `appMemoryWriteGrants` and `automationReadGrants`, the mutations `setAppMemoryWriteGrant`, `revokeAppMemoryWriteGrant`,
+// `setAutomationReadGrant` and `revokeAutomationReadGrant`, the types `AppMemoryWriteGrant` and `AutomationReadGrant`, and the field
+// `AutomationApproval.readGrants` (always empty since 0.58.0) are gone: a query naming one fails validation like any unknown field. MCP:
+// `hadron_set_automation_read_grant`, `hadron_revoke_automation_read_grant` and `hadron_list_automation_read_grants` are no longer listed
+// and answer as an unknown tool. The `DOOR_RETIRED` code is gone with them. The migration drops the four tables (empty since 0.58.0) and
+// their trigger functions, waiting at most 5 s for a lock and refusing with HDPRF (boot retries) when it is not granted. The signed
+// `memory.read` and `memory.write` grants (`createGrant`) are unchanged. (Renumbered from 0.66.0, which main took with #5461 (#5453 PR A), then from 0.69.0, which main passed at 0.71.0 (#5611); 0.72.0 is #5505; 0.73.0-0.75.0 are claimed by open PRs.)
+// 0.77.0 — WIDENING (behaviour; the SDL changes in descriptions only) (#5584, cor:dmo:060:22 "To which App"; Holger 2026-11-30 "widen attach",
 // and QE "yes" for the picker): `attachMemoryToApp` and `attachableMemories` admit the owner of a USER-OWNED App who has no app_members row,
 // the same set `createMemoryInApp` admits (0.70.0). Re-judged inside the attach transaction on the App's re-read owner columns. An
 // organization's App still admits members only; every other refusal is unchanged, and an attachment still gives access to nobody. No
-// migration. (0.72.0 is #5505's expand step; 0.73.0 is claimed by open PRs.)
-export const HADRON_SERVER_VERSION = '0.74.0';
+// migration. (Renumbered from 0.74.0 when main passed it at 0.76.0 (#5446); 0.72.0 is #5505's expand step; 0.73.0 and 0.75.0 are claimed by open PRs.)
+export const HADRON_SERVER_VERSION = '0.77.0';
 
 /**
  * #1006 — the MCP surface's CAPABILITY tokens: what this build can actually do,

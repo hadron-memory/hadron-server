@@ -97,7 +97,6 @@ import { userUrn } from '../lib/userHandle.js';
 import { registerCommentTools } from './commentTools.js';
 import { registerQuestionTools } from './questionTools.js';
 import { registerAssetTools } from './assetTools.js';
-import { registerAutomationReadGrantTools } from './automationReadGrantTools.js';
 import { signingSurfacePolicy, switchCapabilities } from '../lib/signing/surface.js';
 import { registerSigningTools } from './signingTools.js';
 import { registerAgentTaskTools } from './agentTaskTools.js';
@@ -4103,7 +4102,6 @@ export function createMcpServerInstance(
   registerCommentTools(server, { db, auth });
   registerQuestionTools(server, { db, auth }); // #4430: Questions S6
   registerAssetTools(server, { db, auth });
-  registerAutomationReadGrantTools(server, { db, auth });
   registerAutomationTeamSnapshotGrantTools(server, { db, auth });
 
   // ── #1632 — signing requests (cor:dmo:130): request and read, never sign ──
@@ -5110,7 +5108,10 @@ export function createMcpServerInstance(
           // score renders without the trailing marker rather than crashing.
           const scoreStr = p.score != null ? `  (score ${p.score.toFixed(3)})` : '';
           const header = `- **${urn}** [chunk ${p.chunkIndex} @ chars ${p.charStart}-${p.charEnd}] — ${name}${scoreStr}`;
-          const bodyLines = p.text.split(/\r?\n/).map((l) => `  ${l}`);
+          // #5094: no passage text is stored for an encrypted memory, so `text` is null there. One fixed line, never the text.
+          const bodyLines = p.text == null
+            ? [`  (passage text is not stored for an encrypted memory; read the node with its key and take chars ${p.charStart}-${p.charEnd})`]
+            : p.text.split(/\r?\n/).map((l) => `  ${l}`);
           const asComment = parent && branches.has(parent.memoryId) ? undefined : passageComments.get(p.parentNodeId); // #5412
           const label = asComment
             ? [commentHitLabel(asComment, (await nodeUrnResult(asComment.targetLoc, asComment.targetMemoryId, memoryUrnOf)).urn)]
