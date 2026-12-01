@@ -21,7 +21,7 @@ import {
   MemoryNotAcceptingUploadsError,
   MemoryNotFoundError,
 } from '../../lib/asset/gate.js';
-import { canWriteToMemory } from '../../mcp/access-control.js';
+import { canReadMemory, canWriteToMemory } from '../../mcp/access-control.js';
 import type { AuthContext } from '../../middleware/auth.js';
 import { resolveAgentRef } from '../../lib/entityRef/agentRef.js';
 import { resolveMemoryRef } from '../../lib/entityRef/memoryRef.js';
@@ -349,17 +349,20 @@ export async function beginAssetUploadV2(
     throw new AssetUploadError('NOT_FOUND', 'memory not found');
   }
 
-  const writeOk = await canWriteToMemory(
-    db,
-    {
-      userId: caller.userId,
-      appId: caller.appId,
-      roles: caller.roles,
-      organizationId: caller.organizationId,
-    },
-    memoryId,
-  );
+  const gateAuth = {
+    userId: caller.userId,
+    appId: caller.appId,
+    roles: caller.roles,
+    organizationId: caller.organizationId,
+  };
+  const writeOk = await canWriteToMemory(db, gateAuth, memoryId);
   if (!writeOk) {
+    // #5849 (cor:api:140:03): a memory the caller cannot open answers exactly as a missing one, since memory URNs are
+    // guessable and any difference is a cross-tenant existence oracle. Judged only after a write refusal, so a writer
+    // is never refused for failing a read check; a caller who can open it keeps the ordinary denial.
+    if (!(await canReadMemory(db, gateAuth, memoryId))) {
+      throw new AssetUploadError('NOT_FOUND', 'memory not found');
+    }
     throw new AssetUploadError(
       'PERMISSION_DENIED',
       'caller does not have write access to target memory',
