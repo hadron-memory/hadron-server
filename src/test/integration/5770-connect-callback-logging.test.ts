@@ -137,11 +137,21 @@ function internalFaultLines(): Array<{ requestId: unknown; site: unknown; error:
     .map((c) => c[1] as { requestId: unknown; site: unknown; error: unknown });
 }
 
-/** The unmapped-provider-error lines: `[prefix] provider_error_unmapped`, { requestId, site, error, length, truncated }. */
+const UNMAPPED_PREFIX = `[${LOG_PREFIX}] provider_error_unmapped `;
+
+/**
+ * The unmapped-provider-error lines: ONE string argument, `[prefix] provider_error_unmapped {json}`, on a single physical
+ * line (BLIND F2: an object argument would be laid out by the console's inspector, which can break lines).
+ */
 function unmappedLines(): Array<Record<string, unknown>> {
   return consoleWarnSpy.mock.calls
-    .filter((c) => c[0] === `[${LOG_PREFIX}] provider_error_unmapped`)
-    .map((c) => c[1] as Record<string, unknown>);
+    .filter((c) => typeof c[0] === 'string' && c[0].startsWith(UNMAPPED_PREFIX))
+    .map((c) => {
+      expect(c).toHaveLength(1);
+      const line = c[0] as string;
+      expect(line).not.toMatch(CONTROL);
+      return JSON.parse(line.slice(UNMAPPED_PREFIX.length)) as Record<string, unknown>;
+    });
 }
 
 async function newFlow(): Promise<string> {
@@ -195,7 +205,7 @@ describe('item 3: an unmapped provider error is logged, cut and sanitized', () =
       requestId: res.headers.get('x-request-id'),
       site: `${ROUTE}/callback`,
       error: 'some_vendor_failure',
-      length: 'some_vendor_failure'.length,
+      sanitizedCodePointLength: 'some_vendor_failure'.length,
       truncated: false,
     });
     // only the error field: never the code or the state
@@ -214,8 +224,58 @@ describe('item 3: an unmapped provider error is logged, cut and sanitized', () =
     await callback(`error=${long}`);
     const [line] = unmappedLines();
     expect(line.error).toBe('A'.repeat(200));
-    expect(line.length).toBe(500);
+    expect(line.sanitizedCodePointLength).toBe(500);
     expect(line.truncated).toBe(true);
+  });
+
+  it('cuts at 200 code points, never inside a surrogate pair', async () => {
+    // 199 ASCII then an astral character (two UTF-16 units) straddling unit 200: a UTF-16 slice would split it.
+    const value = `${'B'.repeat(199)}\u{1F600}tail`;
+    await callback(`error=${encodeURIComponent(value)}`);
+    const [line] = unmappedLines();
+    expect(line.error).toBe(`${'B'.repeat(199)}\u{1F600}`);
+    expect(line.sanitizedCodePointLength).toBe(204);
+    expect(line.truncated).toBe(true);
+  });
+
+  it('a request with no state, or a replayed state, writes no warning', async () => {
+    const noState = await fetch(`${baseUrl}/auth/${ROUTE}/callback?error=unknown_vendor_text`, { redirect: 'manual' });
+    expect(new URL(noState.headers.get('location')!).searchParams.get('exchangeError')).toBe('provider_error');
+    const unknown = await fetch(`${baseUrl}/auth/${ROUTE}/callback?error=unknown_vendor_text&state=deadbeef`, {
+      redirect: 'manual',
+    });
+    expect(new URL(unknown.headers.get('location')!).searchParams.get('exchangeError')).toBe('provider_error');
+    expect(unmappedLines()).toHaveLength(0);
+
+    // The first use of a live state logs once; replaying the same state logs nothing more.
+    let state = '';
+    await callback('error=first_vendor_text', {
+      beforeCallback: () => undefined,
+    }).then((r) => {
+      state = new URL(r.url).searchParams.get('state')!;
+    });
+    expect(unmappedLines()).toHaveLength(1);
+    const replay = await fetch(`${baseUrl}/auth/${ROUTE}/callback?error=replayed_vendor_text&state=${state}`, {
+      redirect: 'manual',
+    });
+    expect(new URL(replay.headers.get('location')!).searchParams.get('exchangeError')).toBe('provider_error');
+    expect(unmappedLines()).toHaveLength(1);
+    expect(JSON.stringify(consoleWarnSpy.mock.calls)).not.toContain('replayed_vendor_text');
+  });
+
+  it('an expired pending state writes no warning', async () => {
+    const realNow = Date.now;
+    const nowSpy = vi.spyOn(Date, 'now');
+    try {
+      const res = await callback('error=late_vendor_text', {
+        // Past the pending state's 10-minute life, only for the callback request.
+        beforeCallback: () => void nowSpy.mockImplementation(() => realNow() + 11 * 60 * 1000),
+      });
+      expect(new URL(res.headers.get('location')!).searchParams.get('exchangeError')).toBe('provider_error');
+    } finally {
+      nowSpy.mockRestore();
+    }
+    expect(unmappedLines()).toHaveLength(0);
   });
 
   it('a CRLF-bearing value cannot forge a second log line', async () => {

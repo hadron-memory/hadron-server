@@ -67,11 +67,17 @@ afterAll(async () => {
   await closeServerIfStarted(server);
 });
 
-beforeEach(async () => {
-  // #5770: mockReset, not clearAllMocks — clearAllMocks keeps a once-implementation a test queued and never consumed,
-  // so it would leak into the next test. mockReset drops the queue and restores the vi.fn() default.
+/**
+ * #5770: mockReset, not clearAllMocks — clearAllMocks keeps a once-implementation a test queued and never consumed, so
+ * it would leak into the next test. mockReset drops the queue and restores the vi.fn() default.
+ */
+async function resetToolMocks(): Promise<void> {
   const { createToolConnection, deleteToolConnection, subscribeToolFolder } = await import('../../lib/emailClient.js');
   for (const m of [createToolConnection, deleteToolConnection, subscribeToolFolder]) vi.mocked(m).mockReset();
+}
+
+beforeEach(async () => {
+  await resetToolMocks();
   await cleanDb(db);
   process.env.BASE_URL = baseUrl;
   process.env.FRONTEND_URL = FRONTEND;
@@ -133,21 +139,21 @@ describe.each(PROVIDERS)('$provider', (p) => {
 });
 
 /**
- * #5770 item 6: a once-implementation a test queues and never consumes must not reach the next test. The first test
- * queues a rejection and ends on the `oauthError` arm, which never calls the tool; the second expects a clean connect.
- * Under `vi.clearAllMocks()` the queued rejection survived and the second test's exchange failed. The two run in order.
+ * #5770 item 6 (BLIND F5: one test, independent of order): a queued once-implementation that was never consumed is
+ * dropped by the same reset the setup hook runs, so the next connect is clean. Under `vi.clearAllMocks()` in
+ * resetToolMocks the queued rejection survives and the connect fails with `server_error`.
  */
 describe('once-implementations do not leak between tests', () => {
-  const gmail = PROVIDERS[1];
-  it('queues a rejection it never consumes', async () => {
+  it('the setup reset drops a queued, unconsumed once-implementation', async () => {
+    const gmail = PROVIDERS[1];
     const { createToolConnection } = await import('../../lib/emailClient.js');
     vi.mocked(createToolConnection).mockRejectedValueOnce(new Error('LEAKED-ONCE'));
-    const loc = new URL(await callback(gmail, 'error=access_denied'));
-    expect(loc.searchParams.get('exchangeError')).toBe('access_denied');
+    const refused = new URL(await callback(gmail, 'error=access_denied'));
+    expect(refused.searchParams.get('exchangeError')).toBe('access_denied');
     expect(createToolConnection).not.toHaveBeenCalled();
-  });
 
-  it('the next test connects cleanly', async () => {
+    await resetToolMocks();
+
     const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
     try {
       const loc = new URL(await callback(gmail, 'code=c'));

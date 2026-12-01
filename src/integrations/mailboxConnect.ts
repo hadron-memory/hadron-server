@@ -279,26 +279,31 @@ export const PROVIDER_ERROR_LOG_MAX = 200;
 /**
  * #5770 (cor:api:260:01): the log form of an unmapped provider `error` query value — caller-typed text, so it is made
  * safe before it reaches the log. A repeated parameter arrives as an array (or, with bracket syntax, an object), so a
- * non-string is serialized as JSON instead of failing the callback. Control characters (C0, DEL, C1, U+2028/U+2029)
- * collapse to a space through the shared `collapseLineBreaks`, so the value cannot plant a log line of its own; then it
- * is cut at {@link PROVIDER_ERROR_LOG_MAX} code points (never inside a surrogate pair). `length` is the code-point
- * length before the cut.
+ * non-string is serialized as JSON instead of failing the callback; anything JSON cannot serialize becomes a constant.
+ * Control characters (C0, DEL, C1, U+2028/U+2029) collapse to a space through the shared `collapseLineBreaks`, so the
+ * value cannot plant a log line of its own; then it is cut at {@link PROVIDER_ERROR_LOG_MAX} code points (never inside a
+ * surrogate pair). `sanitizedCodePointLength` is the length, in code points, of the serialized and sanitized value
+ * before the cut.
  */
-export function providerErrorForLog(value: unknown): { error: string; length: number; truncated: boolean } {
+export function providerErrorForLog(value: string | string[] | Record<string, unknown>): {
+  error: string;
+  sanitizedCodePointLength: number;
+  truncated: boolean;
+} {
   let text: string;
   if (typeof value === 'string') {
     text = value;
   } else {
     try {
-      text = JSON.stringify(value) ?? String(value);
+      text = JSON.stringify(value) ?? '[unserializable]';
     } catch {
-      text = Object.prototype.toString.call(value);
+      text = '[unserializable]';
     }
   }
   const points = Array.from(collapseLineBreaks(text));
   return {
     error: points.slice(0, PROVIDER_ERROR_LOG_MAX).join(''),
-    length: points.length,
+    sanitizedCodePointLength: points.length,
     truncated: points.length > PROVIDER_ERROR_LOG_MAX,
   };
 }
@@ -636,21 +641,25 @@ export function mountMailboxConnectRoutes(app: Express, cfg: MailboxConnectConfi
 
     if (oauthError) {
       const stable = typeof oauthError === 'string' && STABLE_PROVIDER_ERRORS.has(oauthError) ? oauthError : null;
-      if (stable === null) {
-        // #5770 (cor:api:260:01): the caller sees `provider_error`; the value goes to the log, made safe, and nothing
-        // else from the query (not `code`, not `state`). A provider's own error is not our fault, so a warning, not an
-        // internal_fault line.
-        // eslint-disable-next-line no-console
-        console.warn(`[${cfg.logPrefix}] provider_error_unmapped`, {
-          requestId: callbackRequestId(res),
-          site: `${cfg.routeName}/callback`,
-          ...providerErrorForLog(oauthError),
-        });
-      }
       // A refused flow consumes its state too, so it cannot be replayed into a success. #2897: the origin lives on
       // the pending state, so a GraphQL-started flow ends on the server page instead of the portal.
       const refused = state ? pendingStates.get(state) : undefined;
       if (state) pendingStates.delete(state);
+      if (stable === null && refused && refused.expiresAt >= Date.now()) {
+        // #5770 (cor:api:260:01): the caller sees `provider_error`; the value goes to the log, made safe, and nothing
+        // else from the query (not `code`, not `state`). Only for a known, live pending state, so a request that names
+        // no flow (missing, unknown, expired or replayed state) cannot write to the log at all. A provider's own error
+        // is not our fault, so a warning, not an internal_fault line. ONE serialized line: an object argument would be
+        // rendered by the console's inspector, which can break it across lines.
+        // eslint-disable-next-line no-console
+        console.warn(
+          `[${cfg.logPrefix}] provider_error_unmapped ${JSON.stringify({
+            requestId: callbackRequestId(res),
+            site: `${cfg.routeName}/callback`,
+            ...providerErrorForLog(oauthError as string | string[] | Record<string, unknown>),
+          })}`,
+        );
+      }
       if (refused?.origin === 'graphql') {
         const failureCode = stable ?? 'provider_error';
         await settleConnectionFlow(refused.flowId, { failureCode });
