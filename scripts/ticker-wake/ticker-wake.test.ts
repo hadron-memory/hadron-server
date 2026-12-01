@@ -3755,6 +3755,16 @@ describe('#5579 — the needs-person escalation post', () => {
     expect(archived()[0].postState).toBe('attempted');
   });
 
+  it('#5754 reloads a name truncated at a whitespace boundary on the next pass', async () => {
+    const { c, run } = twoRetained();
+    f.wakes = [];
+    const retained = { state: 'ambiguous' as const, coverage: ['T:1'], receiver: 'term_old#inc-old', at: T0 - 3600000,
+      detail: 'accepted', text: 'old', handle: 'term_old' };
+    retainNeedsPerson(join(dir, 'ticker-wake'), {}, retained, 'w-0', retained.receiver, T0, `${'A'.repeat(63)} B`, {});
+    await expect(pass(c, run, { now: () => T0, budgetMs: 120_000, runPost: f.runPost }, (l) => lines.push(l))).resolves.toBeUndefined();
+    expect(archived()[0].workerName).toBe('A'.repeat(63));
+  });
+
   it('#5754 leaves every page pending when the remaining budget is too small', async () => {
     const { c, run } = twoRetained();
     let calls = 0;
