@@ -116,9 +116,10 @@ describe('#2089 parent admission — Query.app', () => {
     expect(got?.id).toBe(app.id);
   });
 
-  it('keeps the owner admitted and refuses everyone else who is not an owner-role member', async () => {
+  it('keeps the owner admitted and refuses everyone who is not a member (a plain member is admitted since #5636)', async () => {
     expect((await eager(as(owner.id)))?.id).toBe(app.id);
-    for (const who of [cook, stranger, admin]) {
+    expect((await eager(as(cook.id)))?.id).toBe(app.id); // #5636: R1, a plain member reads the App (projection pinned in appMemberRead5636)
+    for (const who of [stranger, admin]) {
       await expect(eager(as(who.id, who === admin ? { roles: ['ADMIN'] } : {}))).rejects.toMatchObject({
         extensions: { code: 'FORBIDDEN' },
       });
@@ -142,10 +143,12 @@ describe('#2089 parent admission — Query.app', () => {
     });
   });
 
-  it('uses CURRENT membership: a demoted or removed owner-role member is refused on the very next read', async () => {
+  it('uses CURRENT membership: a demoted owner-role member loses the roster on the very next read, a removed one is refused', async () => {
     expect((await eager(as(boss.id)))?.id).toBe(app.id);
     await db.appMember.update({ where: { appId_userId: { appId: app.id, userId: boss.id } }, data: { role: 'cook' } });
-    await expect(eager(as(boss.id))).rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } });
+    const demoted = await eager(as(boss.id)); // #5636: still a member, so still admitted, now as a plain member
+    expect(demoted?.id).toBe(app.id);
+    expect(await App.members(demoted, {}, as(boss.id))).toBeNull();
     await db.appMember.update({ where: { appId_userId: { appId: app.id, userId: boss.id } }, data: { role: 'owner' } });
     expect((await eager(as(boss.id)))?.id).toBe(app.id);
     await db.appMember.delete({ where: { appId_userId: { appId: app.id, userId: boss.id } } });
@@ -185,11 +188,12 @@ describe('#2089 list admission — Query.apps', () => {
     expect(all.items.map((a: { id: string }) => a.id).sort()).toEqual([app.id, extra.id].sort());
   });
 
-  it('does not list it for an ordinary member, a stranger, or a demoted member', async () => {
-    for (const who of [cook, stranger]) {
-      expect((await Q.apps({}, {}, as(who.id))).items.map((a: { id: string }) => a.id)).not.toContain(app.id);
-    }
+  it('lists it for a member of any role (#5636), not for a stranger or a removed member', async () => {
+    expect((await Q.apps({}, {}, as(cook.id))).items.map((a: { id: string }) => a.id)).toContain(app.id);
+    expect((await Q.apps({}, {}, as(stranger.id))).items.map((a: { id: string }) => a.id)).not.toContain(app.id);
     await db.appMember.update({ where: { appId_userId: { appId: app.id, userId: boss.id } }, data: { role: 'cook' } });
+    expect((await Q.apps({}, {}, as(boss.id))).items.map((a: { id: string }) => a.id)).toContain(app.id);
+    await db.appMember.delete({ where: { appId_userId: { appId: app.id, userId: boss.id } } });
     expect((await Q.apps({}, {}, as(boss.id))).items.map((a: { id: string }) => a.id)).not.toContain(app.id);
   });
 
@@ -221,9 +225,9 @@ describe('#2089 list admission — Query.apps', () => {
 });
 
 describe('#2089 URN resolution', () => {
-  it('resolves the App for the owner-role member and answers null otherwise', async () => {
+  it('resolves the App for a member of any role (#5636) and answers null otherwise', async () => {
     expect(await Q.resolveUrn(null, { urn: `hrn:app:${app.urn}` }, as(boss.id))).toMatchObject({ kind: 'app', id: app.id });
-    expect(await Q.resolveUrn(null, { urn: `hrn:app:${app.urn}` }, as(cook.id))).toBeNull();
+    expect(await Q.resolveUrn(null, { urn: `hrn:app:${app.urn}` }, as(cook.id))).toMatchObject({ kind: 'app', id: app.id });
     expect(await Q.resolveUrn(null, { urn: `hrn:app:${app.urn}` }, as(stranger.id))).toBeNull();
   });
 });
@@ -245,10 +249,11 @@ describe('#2089 nested App-returning surfaces', () => {
     expect(await App.members(got, {}, as(boss.id))).toHaveLength(4); // #3765: the roster is admitted to the owner-role member
     expect(await App.hasAiApiKey(got, {}, as(boss.id))).toBeNull();
     expect((await W.app({ appId: app.id }, {}, as(owner.id)))?.id).toBe(app.id);
-    for (const who of [cook, stranger]) expect(await W.app({ appId: app.id }, {}, as(who.id))).toBeNull();
+    expect((await W.app({ appId: app.id }, {}, as(cook.id)))?.id).toBe(app.id); // #5636
+    expect(await W.app({ appId: app.id }, {}, as(stranger.id))).toBeNull();
     expect(await W.app({ appId: app.id }, {}, as(boss.id, { impersonation: { orgId: 'any-org' } as never }))).toBeNull();
     await db.appMember.update({ where: { appId_userId: { appId: app.id, userId: boss.id } }, data: { role: 'cook' } });
-    expect(await W.app({ appId: app.id }, {}, as(boss.id))).toBeNull();
+    expect((await W.app({ appId: app.id }, {}, as(boss.id)))?.id).toBe(app.id); // still a member, now a plain one
     await db.appMember.update({ where: { appId_userId: { appId: app.id, userId: boss.id } }, data: { role: 'owner' } });
     await db.app.update({ where: { id: app.id }, data: { deletedAt: new Date() } });
     expect(await W.app({ appId: app.id }, {}, as(boss.id))).toBeNull();

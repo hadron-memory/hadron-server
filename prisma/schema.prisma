@@ -1719,8 +1719,10 @@ enum EmbeddingKind {
 /// Behaviour: rows exist only for memories with `Memory.vectorIndexEnabled`; `Memory.embeddingSource` decides
 /// whether abstracts, chunks or both are embedded. The embedding job writes them from the plaintext, and the
 /// vectors are stored unencrypted. `provider`, `model` and `dim` record which model produced the vector, so a
-/// later change of model can find the rows to re-embed. For a chunk, `chunkIndex`, `charStart`, `charEnd` and
-/// `chunkText` locate the text the vector stands for.
+/// later change of model can find the rows to re-embed. For a chunk, `chunkIndex`, `charStart` and `charEnd` locate
+/// the text the vector stands for. `chunkText` holds that passage for a plaintext memory and is NULL for every row of an
+/// encrypted memory, whoever writes it (#5094; hrn:node:hadronmemory.com:specs:cor:sec:040:03; triggers in
+/// prisma/encrypted-chunk-text-invariants.sql).
 ///
 /// The `embedding` column is a pgvector `vector(768)`, a type Prisma does not have. It is never read or written
 /// through the generated client: every access is raw SQL. The HNSW index and the partial unique index that allows
