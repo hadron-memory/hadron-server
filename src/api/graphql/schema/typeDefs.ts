@@ -9637,6 +9637,14 @@ export const typeDefs = `#graphql
   type ObjectList {
     objects: [JSON!]!
     total: Int
+    """
+    #5650, hrn:node:hadronmemory.com:specs:cor:sec:040:05: encrypted_data_left_out when a \`where\` on the \`data\` field was asked of an
+    encrypted memory, whose data is ciphertext, so the memory was left out and the list is empty (the same notice findNodes gives;
+    \`match\`, \`sort\` and a \`where\` on properties never trigger it). Null otherwise.
+    """
+    degraded: String
+    "#5650: the URNs of the encrypted memories (here at most the one named) a \`where\` on \`data\` left out (a memory you can read); set with the degraded code, null otherwise."
+    encryptedLeftOut: [String!]
   }
 
   "#772 — the kinds of widget placeable on a user's /app/dashboard grid."

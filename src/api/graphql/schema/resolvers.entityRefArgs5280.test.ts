@@ -190,7 +190,7 @@ describe('2-4: the questions filters', () => {
     expect(ids(await list({ askedByWorkerRef: worker.id }))).toEqual([byWorker]);
     expect(ids(await list({ askedByWorkerRef: worker.urn }))).toEqual([byWorker]);
     // A soft-deleted App is not-found on every read door (cor:api:140:03), so its id and URN match nothing: the stated change
-    // from main's raw id compare (0.77.0 note).
+    // from main's raw id compare (0.79.0 note).
     await db.app.update({ where: { id: app.id }, data: { deletedAt: new Date() } });
     const empty = JSON.stringify({ items: [], total: 0 });
     expect(JSON.stringify(await list({ askedByAppRef: app.id }))).toBe(empty);
