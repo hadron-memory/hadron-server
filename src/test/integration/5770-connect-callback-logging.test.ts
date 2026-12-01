@@ -289,6 +289,12 @@ describe('item 3: an unmapped provider error is logged, cut and sanitized', () =
     expect(internalFaultLines()).toHaveLength(0);
   });
 
+  it('bidi format characters are neutralized', async () => {
+    await callback(`error=${encodeURIComponent('a\u202eb\u2066c\u200fd')}`);
+    const [line] = unmappedLines();
+    expect(line.error).toBe('a b c d');
+  });
+
   it('a repeated error parameter (an array) is logged and does not fail the callback', async () => {
     const res = await callback('error=access_denied&error=evil%0D%0Aline');
     expect(res.status).toBe(302);

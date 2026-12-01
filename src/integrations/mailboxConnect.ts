@@ -273,6 +273,9 @@ const STABLE_PROVIDER_ERRORS = new Set([
   'consent_required',
 ]);
 
+/** LRM, RLM, the embeddings and overrides (U+202A-U+202E) and the isolates (U+2066-U+2069). */
+const BIDI_FORMAT_CHARACTERS = /[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
+
 /** The longest provider `error` value the callback logs, in characters (code points); stated in #5770. */
 export const PROVIDER_ERROR_LOG_MAX = 200;
 
@@ -281,7 +284,7 @@ export const PROVIDER_ERROR_LOG_MAX = 200;
  * safe before it reaches the log. A repeated parameter arrives as an array (or, with bracket syntax, an object), so a
  * non-string is serialized as JSON instead of failing the callback; anything JSON cannot serialize becomes a constant.
  * Control characters (C0, DEL, C1, U+2028/U+2029) collapse to a space through the shared `collapseLineBreaks`, so the
- * value cannot plant a log line of its own; then it is cut at {@link PROVIDER_ERROR_LOG_MAX} code points (never inside a
+ * value cannot plant a log line of its own, and bidi format characters collapse the same way; then it is cut at {@link PROVIDER_ERROR_LOG_MAX} code points (never inside a
  * surrogate pair). `sanitizedCodePointLength` is the length, in code points, of the serialized and sanitized value
  * before the cut.
  */
@@ -300,7 +303,8 @@ export function providerErrorForLog(value: string | string[] | Record<string, un
       text = '[unserializable]';
     }
   }
-  const points = Array.from(collapseLineBreaks(text));
+  // Bidi format characters cannot plant a line but can visually reorder the value in a log viewer (SEC F2): spaces too.
+  const points = Array.from(collapseLineBreaks(text).replace(BIDI_FORMAT_CHARACTERS, ' '));
   return {
     error: points.slice(0, PROVIDER_ERROR_LOG_MAX).join(''),
     sanitizedCodePointLength: points.length,
