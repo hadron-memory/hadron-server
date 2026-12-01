@@ -24,6 +24,7 @@ import { cleanDb } from '../../test/helpers.js';
 import { generateId } from '../id.js';
 import { resolvers, type Context } from '../../api/graphql/schema/resolvers.js';
 import { __matcherTesting, loadWorkerWorkStates, matchQueuedTasks, parseRequirements, skipReasonsOf } from './matcher.js';
+import { loadTeamRoster } from './roster.js';
 
 const M = resolvers.Mutation as any;
 
@@ -69,19 +70,19 @@ function bind(w: { id: string }, extra: Record<string, unknown> = {}) {
   });
 }
 
-function queued(requirements: Prisma.InputJsonObject = { role: 'reviewer' }) {
+function queued(requirements: Prisma.InputJsonObject = { role: 'reviewer' }, extra: Record<string, unknown> = {}) {
   return db.agentTask.create({
-    data: { appId: app.id, title: 'Review', ownerUserId: mia.id, createdAt: at('10:00'), requirements },
+    data: { appId: app.id, title: 'Review', ownerUserId: mia.id, createdAt: at('10:00'), requirements, ...extra },
     select: { id: true, appId: true, requirements: true, closeSessionWhenDone: true, createdByWorkerId: true },
   });
 }
 
 /** An open task the worker already holds: pending by default, or started. */
-const holds = (w: { id: string }, status: 'pending' | 'started' = 'pending') =>
+const holds = (w: { id: string }, status: 'pending' | 'started' = 'pending', extra: Record<string, unknown> = {}) =>
   db.agentTask.create({
     data: {
       appId: app.id, title: 'Held', ownerUserId: mia.id, assigneeWorkerId: w.id, assignedAt: at('10:30'), createdAt: at('10:30'),
-      status, ...(status === 'started' ? { startedAt: at('10:40') } : {}),
+      status, ...(status === 'started' ? { startedAt: at('10:40') } : {}), ...extra,
     },
   });
 
@@ -224,6 +225,97 @@ describe('open-task limit above 1', () => {
     await run();
     expect(await assigneeOf(task.id)).toBeNull();
     expect(await __matcherTesting.tryAssign(db, task, baloo.id, 'claude', at('11:01'), {})).toBe('worker-not-free');
+  });
+});
+
+describe('open-task limit: every reader reports the capacity the matcher uses (review F1)', () => {
+  const stateOf = async (w: { id: string }, opts?: { bySession: true }) => (await loadWorkerWorkStates(db, app.id, at('11:01'), opts)).find((x) => x.id === w.id)!;
+  const rosterFree = async (w: { id: string }) => (await loadTeamRoster(db, app.id, at('11:01'))).find((r) => r.workerId === w.id)!.free;
+
+  it("a session bound under a higher-limit Agent: the roster's read says free, as the matcher's does", async () => {
+    const other = (await M.createAgent({}, { orgRef: org.id, name: 'Session Agent' }, ctx(admin.id))).id as string;
+    await setLimit(3, other);
+    await bind(baloo, { agentId: other, role: 'reviewer' });
+    await holds(baloo);
+    expect((await stateOf(baloo, { bySession: true })).free).toBe(true);
+    expect(await stateOf(baloo)).toMatchObject({ free: true, openTaskLimit: 3 });
+    expect(await rosterFree(baloo)).toBe(true);
+  });
+
+  it('and the reverse: the live row has the higher limit, and no reader calls the worker free', async () => {
+    const other = (await M.createAgent({}, { orgRef: org.id, name: 'Session Agent' }, ctx(admin.id))).id as string;
+    await setLimit(3);
+    await bind(baloo, { agentId: other, role: 'reviewer' });
+    await holds(baloo);
+    expect((await stateOf(baloo, { bySession: true })).free).toBe(false);
+    expect(await stateOf(baloo)).toMatchObject({ free: false, openTaskLimit: 1 });
+    expect(await rosterFree(baloo)).toBe(false);
+  });
+});
+
+describe('open-task limit: a task that ends the session when done never shares a worker (review F2)', () => {
+  const ending = { closeSessionWhenDone: true };
+
+  it('a session-ending task is not given to a worker that holds another task, by the pass or under the lock', async () => {
+    await setLimit(3);
+    await bind(baloo);
+    await holds(baloo);
+    const task = await queued({ role: 'reviewer' }, ending);
+    await run();
+    expect(await assigneeOf(task.id)).toBeNull();
+    expect(await __matcherTesting.tryAssign(db, task, baloo.id, 'claude', at('11:01'), {})).toBe('worker-not-free');
+    expect(await assigneeOf(task.id)).toBeNull();
+  });
+
+  it('it is given to a worker that holds none', async () => {
+    await setLimit(3);
+    await bind(baloo);
+    const task = await queued({ role: 'reviewer' }, ending);
+    await run();
+    expect(await assigneeOf(task.id)).toBe(baloo.id);
+  });
+
+  it('the other order: a worker that holds a session-ending task is given no other, by the pass or under the lock', async () => {
+    await setLimit(3);
+    await bind(baloo);
+    await holds(baloo, 'started', ending);
+    const task = await queued();
+    await run();
+    expect(await assigneeOf(task.id)).toBeNull();
+    expect(await __matcherTesting.tryAssign(db, task, baloo.id, 'claude', at('11:01'), {})).toBe('worker-not-free');
+    const st = (await loadWorkerWorkStates(db, app.id, at('11:01'), { bySession: true })).find((w) => w.id === baloo.id)!;
+    expect(st).toMatchObject({ openTaskCount: 1, openTaskLimit: 3, holdsSessionEndingTask: true, free: false, freeApartFromFamily: false });
+    expect(skipReasonsOf(parseRequirements({ role: 'reviewer' }), st, [], false)).toContain('HOLDS_TASK');
+  });
+
+  it('a session-ending task the worker cannot take does not cost it the next task of the same pass', async () => {
+    await setLimit(3);
+    await bind(baloo);
+    await holds(baloo);
+    const first = await queued({ role: 'reviewer' }, { ...ending, createdAt: at('09:00') });
+    const second = await queued();
+    await run();
+    expect(await assigneeOf(first.id)).toBeNull();
+    expect(await assigneeOf(second.id)).toBe(baloo.id);
+  });
+
+  it('a flag read under the lock wins over the one the pass saw', async () => {
+    await setLimit(3);
+    await bind(baloo);
+    await holds(baloo);
+    const task = await queued();
+    await db.agentTask.update({ where: { id: task.id }, data: ending });
+    // `task` still says closeSessionWhenDone false, as a pass that loaded it earlier would.
+    expect(await __matcherTesting.tryAssign(db, task, baloo.id, 'claude', at('11:01'), {})).toBe('worker-not-free');
+  });
+
+  it('tasks that do not end the session still share a worker', async () => {
+    await setLimit(3);
+    await bind(baloo);
+    await holds(baloo);
+    const task = await queued();
+    await run();
+    expect(await assigneeOf(task.id)).toBe(baloo.id);
   });
 });
 
