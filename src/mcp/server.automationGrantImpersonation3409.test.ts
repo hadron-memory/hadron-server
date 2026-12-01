@@ -1,12 +1,12 @@
 /**
- * #3409: defence-in-depth pins on the six registered MCP automation-grant handlers.
+ * #3409: defence-in-depth pins on the registered MCP automation-grant handlers (three since #5446).
  * MCP initialization rejects impersonation with HTTP 401 (cor:acl:100:02). These
  * deliberately in-process contexts do not claim an impersonating wire session.
  * The manager's otherwise identical ordinary context must still succeed, so
  * deleting impersonation in ctxOf/ctx cannot hide behind another refusal.
  *
- * #5404: the three read-grant tools are retired (Holger, 2026-11-27, "Retire all"): every call, impersonated or by the managing
- * person, answers the one DOOR_RETIRED refusal before any check and changes nothing. The team snapshot tools are unchanged.
+ * #5446: the three read-grant tools are removed (retired by #5404, answering DOOR_RETIRED until then); their absence is pinned in
+ * src/lib/grants/retiredGrantRemoval5446.test.ts. The team snapshot tools are unchanged.
  */
 import { beforeEach, expect, it, vi } from 'vitest';
 import { Client, InMemoryTransport } from '@modelcontextprotocol/client';
@@ -16,13 +16,12 @@ import { db } from '../integrations/db/client.js';
 import { cleanDb } from '../test/helpers.js';
 import { generateId } from '../lib/id.js';
 import type { AuthContext } from '../middleware/auth.js';
-import { registerAutomationReadGrantTools } from './automationReadGrantTools.js';
 import { registerAutomationTeamSnapshotGrantTools } from './automationTeamSnapshotGrantTools.js';
 
 vi.mock('../integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
 let appId: string, orgId: string, managerId: string, adminId: string, memoryId: string;
-let newTriggerId: string, readGrantId: string, teamGrantId: string;
+let newTriggerId: string, teamGrantId: string;
 
 beforeEach(async () => {
   await cleanDb(db);
@@ -41,16 +40,12 @@ beforeEach(async () => {
   newTriggerId = (await schedule()).id;
   // Nonempty, live rows make revoke/list observable. Set targets another trigger,
   // so dropping forwarding must create a new row/event, not an idempotent no-op.
-  readGrantId = (await db.appAutomationReadGrant.create({ data: { appId, triggerKind: 'SCHEDULE', triggerId: existing.id,
-    memoryId, grantedBy: managerId } })).id;
   teamGrantId = (await db.appAutomationTeamSnapshotGrant.create({ data: { appId, triggerKind: 'SCHEDULE', triggerId: existing.id,
     grantedBy: managerId } })).id;
 });
 
 const snapshot = async () => ({
-  readGrants: await db.appAutomationReadGrant.findMany({ where: { appId }, orderBy: { id: 'asc' } }),
   teamGrants: await db.appAutomationTeamSnapshotGrant.findMany({ where: { appId }, orderBy: { id: 'asc' } }),
-  readEvents: await db.appAutomationReadGrantEvent.findMany({ where: { appId }, orderBy: { id: 'asc' } }),
   teamEvents: await db.appAutomationTeamSnapshotGrantEvent.findMany({ where: { appId }, orderBy: { id: 'asc' } }),
   instructionEvents: await db.agentTeamEvent.findMany({ where: { appId }, orderBy: { id: 'asc' } }),
 });
@@ -62,7 +57,6 @@ const auth = (impersonating: boolean): AuthContext => ({
 async function call(name: string, args: Record<string, unknown>, impersonating: boolean) {
   const server = withPositionalTool(new McpServer({ name: 'grant3409', version: '1' }));
   const client = new Client({ name: 'grant3409', version: '1' });
-  registerAutomationReadGrantTools(server, { db, auth: auth(impersonating) });
   registerAutomationTeamSnapshotGrantTools(server, { db, auth: auth(impersonating) });
   const [a, b] = InMemoryTransport.createLinkedPair();
   try {
@@ -73,29 +67,14 @@ async function call(name: string, args: Record<string, unknown>, impersonating: 
 }
 
 const tools = [
-  ['hadron_set_automation_read_grant', 'read', 'set'],
-  ['hadron_revoke_automation_read_grant', 'read', 'revoke'],
-  ['hadron_list_automation_read_grants', 'read', 'list'],
   ['hadron_set_automation_team_snapshot_grant', 'team', 'set'],
   ['hadron_revoke_automation_team_snapshot_grant', 'team', 'revoke'],
   ['hadron_list_automation_team_snapshot_grants', 'team', 'list'],
 ] as const;
-for (const [tool, kind, action] of tools) {
-  const args = () => action === 'revoke' ? { id: kind === 'read' ? readGrantId : teamGrantId }
+for (const [tool, , action] of tools) {
+  const args = () => action === 'revoke' ? { id: teamGrantId }
     : action === 'list' ? { app: appId }
-    : { app: appId, triggerKind: 'SCHEDULE', triggerId: newTriggerId, ...(kind === 'read' ? { memory: memoryId } : {}) };
-
-  if (kind === 'read') {
-    it(`${tool}: retired (#5404): impersonated and managing-person calls both answer [door_retired], with no grant/event effects`, async () => {
-      for (const impersonating of [true, false]) {
-        const before = await snapshot();
-        const result = await call(tool, args(), impersonating);
-        expect(result).toMatchObject({ isError: true, content: [{ type: 'text', text: expect.stringMatching(/^\[door_retired\] /) }] });
-        expect(await snapshot()).toEqual(before);
-      }
-    });
-    continue;
-  }
+    : { app: appId, triggerKind: 'SCHEDULE', triggerId: newTriggerId };
 
   it(`${tool}: impersonation is [forbidden] Forbidden with no grant/event effects`, async () => {
     const before = await snapshot();
