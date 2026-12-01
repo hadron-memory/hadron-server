@@ -3881,6 +3881,31 @@ describe('#5579 — the needs-person escalation post', () => {
     expect(f.posts).toHaveLength(0);
   });
 
+  it('#5754 a full queue still nudges and never promotes skipped cases after capacity frees', async () => {
+    const { c, run } = twoRetained();
+    const rows: Record<string, unknown> = {};
+    for (let i = 0; i < 1000; i++) {
+      const workerId = `seed-${i}`, receiver = 'seed#inc', at = T0 - 7200000 + i, requestId = `seed-r${i}`;
+      rows[JSON.stringify([workerId, receiver, at, requestId])] = { state: 'ambiguous', coverage: ['T:1'], receiver, at,
+        detail: 'accepted', text: 'old', handle: 'seed', requestId, workerId, workerName: workerId,
+        postState: 'pending', enqueueSeq: i + 1 };
+    }
+    writeFileSync(needsPersonFile(), JSON.stringify(rows));
+    f.heads['seed-0'] = { id: 'head', name: 'Bruce' };
+    f.heads['seed-1'] = { id: 'head', name: 'Bruce' };
+    await pass(c, run, { now: () => T0, budgetMs: 120_000, runPost: f.runPost }, (l) => lines.push(l));
+    expect(f.sent).toHaveLength(2);
+    expect(archived().filter((e) => e.postState === 'capacity-skipped').map((e) => e.workerId).sort()).toEqual(['w-0', 'w-1']);
+    expect(log()).toContain('needs-person escalation not queued (capacity)');
+    const disk = JSON.parse(readFileSync(needsPersonFile(), 'utf8'));
+    delete disk[Object.keys(disk).find((key) => disk[key].postState === 'attempted')!];
+    writeFileSync(needsPersonFile(), JSON.stringify(disk));
+    f.wakes = [];
+    await pass(c, run, { now: () => T0 + 1, budgetMs: 120_000, runPost: f.runPost }, (l) => lines.push(l));
+    expect(archived().filter((e) => e.postState === 'capacity-skipped')).toHaveLength(2);
+    expect(f.posts.every((post) => !post.argv.at(-1)?.includes('Worker0') && !post.argv.at(-1)?.includes('Worker1'))).toBe(true);
+  });
+
   it('#5754 legacy retained records are not backfilled into the post queue', async () => {
     const { c, run } = twoRetained();
     f.wakes = [];
