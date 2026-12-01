@@ -128,7 +128,7 @@ describe('User Story 1 — personal-memory isolation', () => {
     });
 
     // Active sub → write succeeds
-    const ctx: AuthContext = { appId: f.app.id, userId: f.alice.id, organizationId: f.org.id };
+    const ctx: AuthContext = { appId: f.app.id, userId: f.alice.id, organizationId: f.org.id, signInCredential: true };
     expect(await canWriteToMemory(db, ctx, aliceMem.id)).toBe(true);
 
     // Revocation does not remove direct owner access (#5669).

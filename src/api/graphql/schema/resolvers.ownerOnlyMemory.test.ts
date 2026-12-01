@@ -392,7 +392,7 @@ describe('private/personal access is owner-only', () => {
     });
     await db.memory.update({ where: { id: mem.id }, data: { appId: app.id, userMemoryOfAgentId: agent.id } });
     // #5669: direct owner access is independent of the Agent subscription.
-    const asSelectingOwner = ctx({ appId: app.id, userId: owner.id, roles: ['READER'] });
+    const asSelectingOwner = ctx({ appId: app.id, userId: owner.id, portalHumanUserId: owner.id, roles: ['READER'] });
     await expect(requireMemoryWriteAccess(asSelectingOwner, mem.id)).resolves.toBeUndefined();
     await db.agentSubscription.create({ data: { userId: owner.id, agentId: agent.id, activatedAt: new Date() } });
     await expect(requireMemoryWriteAccess(asSelectingOwner, mem.id)).resolves.toBeUndefined();

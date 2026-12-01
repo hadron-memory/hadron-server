@@ -8,8 +8,8 @@
  * - the owner can read and write it by naming it, and every MCP surface agrees
  *   (before the fix `hadron_replace_text` wrote through GraphQL's #1500
  *   shortcut while `hadron_update_node` and `hadron_get_node` refused);
- * - listings and traversals (stored edges, linked task refs) stay confined to
- *   the selected App: substitution is opt-in at the gate, for explicit refs;
+ * - unscoped listings and inferred traversals (stored edges, linked task refs)
+ *   stay with the selected App; a named parentRel is an explicit reference;
  * - the owner can explicitly reach it without membership or a live App;
  * - a bound session, an impersonation, an AppRun, a pure App key and a
  *   platform OWNER get nothing from it.
@@ -65,7 +65,7 @@ async function ownedAppAMemory(memoryClass: 'personal' | 'private') {
 }
 
 const userSelecting = (userId: string, appId: string, extra: Partial<AuthContext> = {}): AuthContext => ({
-  userId, appId, roles: userId === admin.id ? ['OWNER'] : ['READER'], clientId: `user:${userId}`, ...extra,
+  userId, appId, signInCredential: true, roles: userId === admin.id ? ['OWNER'] : ['READER'], clientId: `user:${userId}`, ...extra,
 });
 const content = async (id: string) => (await db.node.findUniqueOrThrow({ where: { id } })).content;
 
@@ -200,7 +200,7 @@ describe.each(['personal', 'private'] as const)('#1503 (c): own %s memory in App
     const mcp = createTestableMcpServer(auth);
     expect(await mcp.callToolText('hadron_list_memories', {})).toContain(mem.urn);
     expect(await mcp.callToolText('hadron_get_node', { urn })).toContain('cat sentinel');
-    expect(await mcp.callToolText('hadron_set_active_memory', { memoryUrn: memUrn })).not.toMatch(/not found|forbidden|denied/i);
+    expect(await mcp.callToolText('hadron_set_active_memory', { memoryUrn: memUrn })).toContain(`Active memory set to: ${memUrn}`);
     expect(await mcp.callToolText('hadron_create_node', { urn: `hrn:node:${mem.urn}:new`, name: 'new', content: 'new' })).toContain('Node saved:');
     expect(await tryBothWrites(auth, urn, node.id)).toBe('update_node wrote');
   });
@@ -224,6 +224,41 @@ describe.each(['personal', 'private'] as const)('#1503 (c): own %s memory in App
       expect(await canReadMemory(db, auth, mem.id, EXPLICIT_REF)).toBe(false);
       expect(await canWriteToMemory(db, auth, mem.id, EXPLICIT_REF)).toBe(false);
     }
+  });
+
+  it.each(['impersonation', 'run', 'app-key', 'session', 'refused', 'request-session', 'request-refused'] as const)(
+    '#5669 CONTROL: revoked subscription and owner identity do not admit %s', async (kind) => {
+      const { mem, agent } = await ownedAppAMemory(memoryClass);
+      await db.agentSubscription.update({ where: { userId_agentId: { userId: owner.id, agentId: agent.id } }, data: { revokedAt: new Date() } });
+      const base = userSelecting(owner.id, appA.id);
+      const cases: Record<typeof kind, AuthContext> = {
+        impersonation: { ...base, impersonation: { sessionId: generateId(), actorUserId: admin.id, orgId: org.id, expiresAt: new Date(Date.now() + 60_000) } },
+        run: { ...base, clientId: `run:${generateId()}` },
+        'app-key': { ...base, appKeyId: generateId() },
+        session: { ...base, sessionId: generateId() },
+        refused: { ...base, sessionBindingRefused: true },
+        'request-session': { ...base, requestSession: { sessionId: generateId(), refused: false } },
+        'request-refused': { ...base, requestSession: { refused: true } },
+      };
+      expect(await canReadMemory(db, cases[kind], mem.id, EXPLICIT_REF)).toBe(false);
+      expect(await canWriteToMemory(db, cases[kind], mem.id, EXPLICIT_REF)).toBe(false);
+    },
+  );
+
+  it.each(['user-key', 'sign-in'] as const)('#5669 admits a verified %s credential after revocation', async (kind) => {
+    const { mem, agent } = await ownedAppAMemory(memoryClass);
+    await db.agentSubscription.update({ where: { userId_agentId: { userId: owner.id, agentId: agent.id } }, data: { revokedAt: new Date() } });
+    const auth: AuthContext = { ...userSelecting(owner.id, appA.id), ...(kind === 'user-key' ? { signInCredential: undefined, apiKeyId: generateId() } : { signInCredential: true as const }) };
+    expect(await canReadMemory(db, auth, mem.id, EXPLICIT_REF)).toBe(true);
+    expect(await canWriteToMemory(db, auth, mem.id, EXPLICIT_REF)).toBe(true);
+  });
+
+  it('#5669 CONTROL: an unclassified principal with the owner id cannot claim the direct owner arm', async () => {
+    const { mem, agent } = await ownedAppAMemory(memoryClass);
+    await db.agentSubscription.update({ where: { userId_agentId: { userId: owner.id, agentId: agent.id } }, data: { revokedAt: new Date() } });
+    const unknown: AuthContext = { userId: owner.id, appId: appA.id, clientId: 'future:unknown' };
+    expect(await canReadMemory(db, unknown, mem.id, EXPLICIT_REF)).toBe(false);
+    expect(await canWriteToMemory(db, unknown, mem.id, EXPLICIT_REF)).toBe(false);
   });
 
   it('CONTROL: a platform OWNER with App B selected is refused on every surface', async () => {

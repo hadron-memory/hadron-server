@@ -1107,7 +1107,7 @@ describe('appNodes', () => {
       },
     });
     await db.appMember.create({ data: { appId: app.id, userId: owner.id, role: 'member' } });
-    const ctx = { db, roles: ['READER'], userId: owner.id } as Context;
+    const ctx = { db, roles: ['READER'], userId: owner.id, portalHumanUserId: owner.id } as Context;
 
     // Active subscription: their own memory is readable.
     await db.agentSubscription.create({
@@ -1129,6 +1129,24 @@ describe('appNodes', () => {
         (n: { loc: string }) => n.loc,
       ),
     ).toContain('mine.private');
+    // The GraphQL App lens must also preserve the authenticated user-key identity.
+    const userKeyCtx = { db, roles: ['READER'], userId: owner.id, apiKeyId: generateId() } as Context;
+    expect((await resolvers.Query.appNodes({}, { appRef: app.id }, userKeyCtx)).map((n: { loc: string }) => n.loc)).toContain('mine.private');
+
+    // These contexts carry the same user identity, but act for a session or run;
+    // the App lens must not drop their restrictions when passing the gate.
+    for (const extra of [
+      { sessionId: generateId() },
+      { sessionBindingRefused: true },
+      { requestSession: { sessionId: generateId(), refused: false } },
+      { requestSession: { refused: true } },
+      { clientId: `run:${generateId()}` },
+    ]) {
+      const delegated = { ...userKeyCtx, ...extra } as Context;
+      expect((await resolvers.Query.appNodes({}, { appRef: app.id }, delegated)).map((n: { loc: string }) => n.loc)).not.toContain('mine.private');
+    }
+
+
   });
 
   it('does NOT let a retained AppMember row revive a soft-uninstalled App (#1093 P1)', async () => {

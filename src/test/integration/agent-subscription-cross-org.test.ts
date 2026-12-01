@@ -129,7 +129,7 @@ beforeEach(async () => {
 describe('User Story 3 — cross-org chain (SC-003)', () => {
   it('all four gates satisfied → App can read knowledge memory + write to personal memory', async () => {
     const f = await buildFourOrgFixture();
-    const ctx: AuthContext = { appId: f.app.id, userId: f.alice.id, organizationId: f.orgA.id };
+    const ctx: AuthContext = { appId: f.app.id, userId: f.alice.id, organizationId: f.orgA.id, signInCredential: true };
 
     // #3305: the Agent's tenant subscription alone cannot admit Alice.
     expect(await canReadMemory(db, ctx, f.knowledgeMemory.id)).toBe(false);
@@ -143,7 +143,7 @@ describe('User Story 3 — cross-org chain (SC-003)', () => {
     await db.memorySubscription.deleteMany({
       where: { organizationId: f.orgB.id, memoryId: f.knowledgeMemory.id },
     });
-    const ctx: AuthContext = { appId: f.app.id, userId: f.alice.id, organizationId: f.orgA.id };
+    const ctx: AuthContext = { appId: f.app.id, userId: f.alice.id, organizationId: f.orgA.id, signInCredential: true };
 
     // Knowledge memory: cross-org reads work via the resolver-side memoryAccessFilter
     // (which uses MemorySubscription). Without the sub, the read is gated out by the
@@ -160,7 +160,7 @@ describe('User Story 3 — cross-org chain (SC-003)', () => {
       where: { userId_agentId: { userId: f.alice.id, agentId: f.agent.id } },
       data: { revokedAt: new Date() },
     });
-    const ctx: AuthContext = { appId: f.app.id, userId: f.alice.id, organizationId: f.orgA.id };
+    const ctx: AuthContext = { appId: f.app.id, userId: f.alice.id, organizationId: f.orgA.id, signInCredential: true };
 
     // Direct owners need no Agent subscription (#5669).
     expect(await canWriteToMemory(db, ctx, f.personalMemory.id)).toBe(true);
@@ -173,7 +173,7 @@ describe('User Story 3 — cross-org chain (SC-003)', () => {
       where: { userId_agentId: { userId: f.alice.id, agentId: f.agent.id } },
       data: { expiresAt: new Date('2020-01-01T00:00:00Z') },
     });
-    const ctx: AuthContext = { appId: f.app.id, userId: f.alice.id, organizationId: f.orgA.id };
+    const ctx: AuthContext = { appId: f.app.id, userId: f.alice.id, organizationId: f.orgA.id, signInCredential: true };
     expect(await canWriteToMemory(db, ctx, f.personalMemory.id)).toBe(true);
   });
 
@@ -183,7 +183,7 @@ describe('User Story 3 — cross-org chain (SC-003)', () => {
       where: { userId_agentId: { userId: f.alice.id, agentId: f.agent.id } },
       data: { activatedAt: null },
     });
-    const ctx: AuthContext = { appId: f.app.id, userId: f.alice.id, organizationId: f.orgA.id };
+    const ctx: AuthContext = { appId: f.app.id, userId: f.alice.id, organizationId: f.orgA.id, signInCredential: true };
     expect(await canWriteToMemory(db, ctx, f.personalMemory.id)).toBe(true);
   });
 

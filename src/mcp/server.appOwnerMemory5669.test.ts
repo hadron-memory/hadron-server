@@ -8,7 +8,7 @@ import { createTestableMcpServer } from './server.js';
 vi.mock('../integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 let a: any, b: any, c: any, app: any, agent: any;
 const ctx = (userId: string): Context => ({ db, userId, roles: [] }) as Context;
-const client = (userId: string) => createTestableMcpServer({ userId, appId: app.id, roles: ['READER'], clientId: `user:${userId}` });
+const client = (userId: string) => createTestableMcpServer({ userId, appId: app.id, signInCredential: true, roles: ['READER'], clientId: `user:${userId}` });
 beforeEach(async () => {
   await cleanDb(db);
   a = await db.user.create({ data: { handle: 'owner5669' } });
@@ -35,7 +35,7 @@ describe.each(['personal', 'private'] as const)('#5669 App-created %s memory', (
       const mcp = client(user.id);
       const ownUrn = `hrn:mem:${own.urn}`;
       expect(await mcp.callToolText('hadron_list_memories', {})).toContain(own.urn);
-      expect(await mcp.callToolText('hadron_set_active_memory', { memoryUrn: ownUrn })).not.toMatch(/not found|forbidden|denied/i);
+      expect(await mcp.callToolText('hadron_set_active_memory', { memoryUrn: ownUrn })).toContain(`Active memory set to: ${ownUrn}`);
       const node = `hrn:node:${own.urn}:probe`;
       expect(await mcp.callToolText('hadron_create_node', { urn: node, name: 'probe', content: 'sentinel' })).toContain('Node saved:');
       expect(await mcp.callToolText('hadron_get_node', { urn: node })).toContain('sentinel');

@@ -154,8 +154,8 @@ describe('T049: access-control gate 3 enforces Memory.app_id === the call\'s App
       },
     });
 
-    const ctxAtX: AuthContext = { appId: appAtX.id, userId: mike.id, organizationId: orgX.id };
-    const ctxAtY: AuthContext = { appId: appAtY.id, userId: mike.id, organizationId: orgY.id };
+    const ctxAtX: AuthContext = { appId: appAtX.id, userId: mike.id, organizationId: orgX.id, signInCredential: true };
+    const ctxAtY: AuthContext = { appId: appAtY.id, userId: mike.id, organizationId: orgY.id, signInCredential: true };
 
     expect(await canReadMemory(db, ctxAtX, memX.id)).toBe(true);
     expect(await canWriteToMemory(db, ctxAtX, memX.id)).toBe(true);

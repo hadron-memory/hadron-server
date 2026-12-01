@@ -14,7 +14,7 @@ async function fixture(kind: 'knowledge' | 'private' = 'private') {
   await db.orgMember.create({ data: { organizationId: org.id, userId: user.id, role: 'ADMIN' } });
   const memory = await db.memory.create({ data: { urn: 'parent2526.example:tree', name: 'tree', class: kind, organizationId: org.id, ...(kind === 'private' ? { userId: user.id } : {}) } });
   for (const loc of ['qa-facts', ...children.map(name => `qa-facts:${name}`)]) await db.node.create({ data: { memoryId: memory.id, loc, name: loc } });
-  const auth: AuthContext = { userId: user.id, roles: kind === 'knowledge' ? ['ADMIN'] : ['READER'], clientId: `user:${user.id}` };
+  const auth: AuthContext = { userId: user.id, signInCredential: true, roles: kind === 'knowledge' ? ['ADMIN'] : ['READER'], clientId: `user:${user.id}` };
   const srv = createTestableMcpServer(auth);
   return { user, org, memory, auth, srv };
 }

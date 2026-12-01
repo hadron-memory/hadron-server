@@ -75,8 +75,8 @@ describe('#1329 the MCP refusal and the MCP read', () => {
     }
     const base = { roles: [], organizationId: org, clientId: 'cli' };
     principals = {
-      user: { ...base, userId: u },
-      hybridA: { ...base, userId: u, appId: appA },
+      user: { ...base, userId: u, signInCredential: true },
+      hybridA: { ...base, userId: u, appId: appA, signInCredential: true },
       hybridASess: { ...base, userId: u, appId: appA, sessionId: sU },
       keyA: { ...base, appId: appA, clientId: 'app:k', appKeyId: 'k' },
       keyASess: { ...base, appId: appA, sessionId: sK, clientId: 'app:k', appKeyId: 'k' },
