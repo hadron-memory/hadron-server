@@ -13889,13 +13889,18 @@ export async function runSessionlessAdapter(req: Request, res: Response): Promis
     await callSessionlessAdapter(req, res);
   } catch (error) {
     mcpLog('error', 'mcp_sessionless_adapter_threw', sessionlessFaultFields(error));
-    if (!res.headersSent && !res.writableEnded) {
+    if (!res.headersSent && !res.writableEnded && !res.destroyed) {
       const requestId = typeof res.locals?.requestId === 'string' ? res.locals.requestId : currentRequestId();
-      res.status(500).json({
-        jsonrpc: '2.0',
-        error: { code: -32603, message: 'Internal error', ...(requestId ? { data: { code: INTERNAL_ERROR_CODE, requestId } } : {}) },
-        id: null,
-      });
+      try {
+        res.status(500).json({
+          jsonrpc: '2.0',
+          error: { code: -32603, message: 'Internal error', ...(requestId ? { data: { code: INTERNAL_ERROR_CODE, requestId } } : {}) },
+          id: null,
+        });
+      } catch {
+        // The fallback write failed too (the client went away between the checks and the write): nothing is left to answer.
+        res.destroy();
+      }
     } else res.destroy();
   }
 }

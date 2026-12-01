@@ -23,6 +23,7 @@ import { McpServer } from '@modelcontextprotocol/server';
 import { EventEmitter } from 'node:events';
 import { Prisma } from '../generated/prisma/index.js';
 import { bindRequestId } from '../lib/requestContext.js';
+import { sessionlessFaultFields, sessionlessFaultKind, sourceFrame } from './sessionlessFault.js';
 import type { Request, Response } from 'express';
 
 let server: Server;
@@ -605,7 +606,8 @@ describe('#5480 item 4: pins of behaviour that exists', () => {
     const key = await mintKey('portal');
     const second = await db.organization.create({ data: { id: generateId(), name: 'sl-org2', urn: `sl2-${generateId().slice(-8)}.com` } });
     await db.orgMember.create({ data: { id: generateId(), organizationId: second.id, userId: user.id, role: 'CONTRIBUTOR' } });
-    const org = await db.organization.findFirstOrThrow({ where: { id: { not: second.id } } });
+    const membership = await db.orgMember.findFirstOrThrow({ where: { userId: user.id, organizationId: { not: second.id } }, include: { organization: true } });
+    const org = membership.organization;
     const set = await post(call('hadron_set_active_org', { org: org.urn }), { key });
     expect(set.json.result.content[0].text).toContain('Active organization set to');
     const info = await post(call('hadron_server_info'), { key });
@@ -667,5 +669,50 @@ describe('#5480 item 6: tool text for a request-only selection', () => {
       expect(stored, tool).toContain('stored for this client');
       expect(stored, tool).not.toContain('this request only');
     }
+  });
+});
+
+
+describe('#5480 fix head: provenance of the fingerprint (blind P1, SEC10 P3), and the destroyed-response catch (blind P2)', () => {
+  const FRAME = /^src\/mcp\/server\.sessionless2605\.test\.ts:\d+/;
+
+  it('a message line shaped like an in-checkout frame is never logged as the frame', () => {
+    const forged = new TypeError(`${SENTINEL}\n    at evil (${process.cwd()}/src/mcp/${SENTINEL}.ts:1:1)`);
+    const frame = sourceFrame(forged);
+    expect(frame).toMatch(FRAME);
+    expect(frame).not.toContain(SENTINEL);
+    expect(JSON.stringify(sessionlessFaultFields(forged))).not.toContain(SENTINEL);
+  });
+
+  it('a stack the message cannot be located in yields no frame', () => {
+    const e = new TypeError('real message');
+    e.stack = `TypeError: something else entirely\n    at f (${process.cwd()}/src/mcp/x.ts:1:1)`;
+    expect(sourceFrame(e)).toBeUndefined();
+  });
+
+  it('a custom error name is not logged: the class\'s own name is', () => {
+    const e = new TypeError('m');
+    e.name = `${SENTINEL} custom name`;
+    expect(sessionlessFaultFields(e).name).toBe('TypeError');
+    expect(JSON.stringify(sessionlessFaultFields(e))).not.toContain(SENTINEL);
+  });
+
+  it('only the transaction-did-not-start arm of P2028 is an outage', () => {
+    const mk = (message: string) => new Prisma.PrismaClientKnownRequestError(message, { code: 'P2028', clientVersion: '6.0.0' });
+    expect(sessionlessFaultKind(mk('Unable to start a transaction in the given time.'))).toBe('outage');
+    expect(sessionlessFaultKind(mk('Transaction API error: Transaction already closed.'))).toBe('bug');
+  });
+
+  it('a destroyed response is not written to, and a fallback write that throws is contained', async () => {
+    const req = { method: 'POST', headers: {} } as unknown as Request;
+    const throwing = { on: () => { throw sentinelError(); } };
+    const destroyed = fakeRes({ ...throwing, destroyed: true });
+    await captureLogs(() => runSessionlessAdapter(req, destroyed));
+    expect(destroyed.calls.some((c) => c.startsWith('status:'))).toBe(false);
+    expect(destroyed.calls).toContain('destroy');
+
+    const failingWrite = fakeRes({ ...throwing, json: () => { throw new Error('write after end'); } });
+    await captureLogs(async () => { await expect(runSessionlessAdapter(req, failingWrite)).resolves.toBeUndefined(); });
+    expect(failingWrite.calls).toContain('destroy');
   });
 });
