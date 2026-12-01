@@ -80,12 +80,13 @@ import { resolveNamedScopeForQuery, scopeInfoOf, mergeDegraded as mergeDegradedC
 import { resolveAppRunRef } from '../../../lib/entityRef/appRunRef.js';
 import { resolveWorkerRef } from '../../../lib/entityRef/workerRef.js';
 import { resolveGrantRef } from '../../../lib/entityRef/grantRef.js';
+import { parseAppEventUrn } from '../../../lib/entityRef/appEventRef.js';
 import { getGrantForWorker } from '../../../lib/grants/read.js';
 import { branchAdmitsLoc } from '../../../lib/grants/readGrant.js';
 import { branchAwareScopeWhere, branchesWithin, branchSqlRows, branchRestrictionWhere, NO_BRANCHES, type BranchScopes } from '../../../lib/grants/branchRead.js';
 import { resolveGrantReader } from './resolvers.grant.js';
 import { requireWorkerProfileAccess } from './resolvers.worker.js';
-import { withReadableTask } from './resolvers.agentTask.js';
+import { withReadableTask, withReadableApp } from './resolvers.agentTask.js';
 import { parseTaskHandle } from '../../../lib/agentTasks/handle.js';
 import { resolveNodeRevRef } from '../../../lib/entityRef/nodeRevRef.js';
 import { resolveMemoryRef } from '../../../lib/entityRef/memoryRef.js';
@@ -1225,6 +1226,36 @@ export const nodeQueries = {
             select: { organizationId: true },
           });
           return { kind: 'grant', id: resolved.id, organizationId: app?.organizationId ?? null };
+        }
+        case 'appevent': {
+          // #3941 (hrn:node:hadronmemory.com:specs:cor:urn:010:01, App event row): hrn:appevent:<root>:<app-slug>:<event-id>,
+          // the URN AgentTeamEvent.urn emits. In this order: parse; the App BY REFERENCE (its rename alias map), inside
+          // the gate agentTeamEvents applies (withReadableApp: an App participant or the App's own key,
+          // hrn:node:hadronmemory.com:specs:cor:agt:050:21, :23); only then the event, scoped to THAT App, so another
+          // App's event id under this slug names nothing. Nothing tells events apart before the gate. Every refusal
+          // is the one null (hrn:node:hadronmemory.com:specs:cor:api:180:01).
+          let appRef: string;
+          let eventId: string;
+          try {
+            const parsed = parseAppEventUrn(baseUrn);
+            appRef = composeUrnV2('app', parsed.root, parsed.appSlug);
+            eventId = parsed.eventId;
+          } catch (error) {
+            if (!refNamesNothing(error)) throw error;
+            return null;
+          }
+          try {
+            return await withReadableApp(ctx, appRef, async (c, app) => {
+              const event = await c.db.agentTeamEvent.findFirst({ where: { id: eventId, appId: app.id }, select: { id: true } });
+              return event ? { kind: 'appevent', id: event.id, organizationId: app.organizationId } : null;
+            });
+          } catch (error) {
+            // The gate's refusal (an unknown, unreadable or ambiguous App reference answers APP_NOT_FOUND) is the
+            // uniform null; any other error, a fault included, propagates (#2975).
+            if (error instanceof GraphQLError && error.extensions?.code === 'APP_NOT_FOUND') return null;
+            if (!refNamesNothing(error, { ambiguousNamesNothing: true })) throw error;
+            return null;
+          }
         }
         case 'aiconf': {
           // #3857 (V63): hrn:aiconf:... behind the config's own read gate, the
