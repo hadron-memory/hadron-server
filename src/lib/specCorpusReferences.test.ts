@@ -8,6 +8,7 @@ import { db } from '../integrations/db/client.js';
 import { cleanDb } from '../test/helpers.js';
 import { generateId } from './id.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
+import { allBacklinks, allUnresolved } from '../test/specReferenceLists.js';
 import { specCorpusRenumberMutations, specCorpusMintMutations } from '../api/graphql/schema/resolvers.specCorpus.js';
 import { resolveNodeRefForCaller } from '../api/graphql/schema/resolvers.nodeRefAccess.js';
 import { resolveNodeRef } from './entityRef/nodeRef.js';
@@ -64,12 +65,12 @@ beforeEach(async () => {
 
 describe('specBacklinks (#1449)', () => {
   it('unions URN references in the text (inside URLs) with real edges, for the exact citation', async () => {
-    const refs = await resolvers.Query.specBacklinks(null, { memoryRef: draft.id, loc: 'pas:010' }, as());
+    const refs = await allBacklinks(null, { memoryRef: draft.id, loc: 'pas:010' }, as());
     expect(refs.map((r) => [r.kind, r.sourceLoc, r.field])).toEqual([
       ['URN', 'pas:020', 'content'],
       ['EDGE', 'pas:020', 'edge'],
     ]);
-    const toRule = await resolvers.Query.specBacklinks(null, { memoryRef: draft.id, loc: 'pas:010:01' }, as());
+    const toRule = await allBacklinks(null, { memoryRef: draft.id, loc: 'pas:010:01' }, as());
     expect(toRule.map((r) => r.sourceLoc)).toEqual(['pas:010']);
   });
 
@@ -80,23 +81,23 @@ describe('specBacklinks (#1449)', () => {
       loc: 'pas:020:cites:pas:080', name: 'cites',
     } });
     await db.node.update({ where: { id: target.id }, data: { deletedAt: new Date() } });
-    const refs = await resolvers.Query.specBacklinks(null, { memoryRef: draft.id, loc: 'pas:080' }, as());
+    const refs = await allBacklinks(null, { memoryRef: draft.id, loc: 'pas:080' }, as());
     expect(refs.map((ref) => [ref.kind, ref.sourceLoc, ref.targetLoc]))
       .toEqual([['EDGE', 'pas:020', 'pas:080']]);
   });
 
   it('scans any memory (#1591), and conceals an unreadable one as not found', async () => {
-    expect(await resolvers.Query.specBacklinks(null, { memoryRef: minted.id, loc: 'x' }, as())).toEqual([]);
-    const hidden = await codeOf(resolvers.Query.specBacklinks(null, { memoryRef: draft.id, loc: 'pas:010' }, as(outsider.id)));
+    expect(await allBacklinks(null, { memoryRef: minted.id, loc: 'x' }, as())).toEqual([]);
+    const hidden = await codeOf(allBacklinks(null, { memoryRef: draft.id, loc: 'pas:010' }, as(outsider.id)));
     expect(hidden).toBe('MemoryNotFoundError');
-    const missing = await codeOf(resolvers.Query.specBacklinks(null, { memoryRef: `hrn:mem:${org.urn}:no-such`, loc: 'pas:010' }, as(outsider.id)));
+    const missing = await codeOf(allBacklinks(null, { memoryRef: `hrn:mem:${org.urn}:no-such`, loc: 'pas:010' }, as(outsider.id)));
     expect(missing).toBe(hidden);
   });
 });
 
 describe('specUnresolvedReferences (#1449)', () => {
   it('reports a URN to a missing spec and one to a placeholder, and nothing that resolves', async () => {
-    const refs = await resolvers.Query.specUnresolvedReferences(null, { memoryRef: draft.id }, as());
+    const refs = await allUnresolved(null, { memoryRef: draft.id }, as());
     expect(refs.map((r) => [r.sourceLoc, r.targetLoc, r.reason])).toEqual([
       ['pas:020', 'pas:099', 'MISSING'],
       ['pas:020', 'pas:030', 'PLACEHOLDER'],
@@ -106,7 +107,7 @@ describe('specUnresolvedReferences (#1449)', () => {
   it('reports an edge that points at a placeholder', async () => {
     const placeholder = await db.node.findFirstOrThrow({ where: { memoryId: draft.id, loc: 'pas:030' } });
     await db.edge.create({ data: { memoryId: draft.id, sourceId: rule.id, targetId: placeholder.id, loc: 'pas:010:01:see:pas:030', name: 'see' } });
-    const refs = await resolvers.Query.specUnresolvedReferences(null, { memoryRef: draft.id }, as());
+    const refs = await allUnresolved(null, { memoryRef: draft.id }, as());
     expect(refs.filter((r) => r.kind === 'EDGE').map((r) => [r.sourceLoc, r.targetLoc, r.reason])).toEqual([
       ['pas:010:01', 'pas:030', 'PLACEHOLDER'],
     ]);
@@ -224,7 +225,7 @@ describe('renumberSpec (#1449)', () => {
     ]));
 
     // Nothing the renumber moved is left unresolved.
-    const unresolved = await resolvers.Query.specUnresolvedReferences(null, { memoryRef: draft.id }, as());
+    const unresolved = await allUnresolved(null, { memoryRef: draft.id }, as());
     expect(unresolved.map((r) => r.targetLoc).sort()).toEqual(['pas:030', 'pas:099']);
   });
 
@@ -274,14 +275,14 @@ describe('renumberSpec (#1449)', () => {
 describe('deleted edges are not references (@codex P2 on #1453)', () => {
   it('drops a soft-deleted edge from backlinks and unresolved', async () => {
     await db.edge.updateMany({ where: { sourceId: other.id, targetId: feature.id }, data: { deletedAt: new Date() } });
-    const refs = await resolvers.Query.specBacklinks(null, { memoryRef: draft.id, loc: 'pas:010' }, as());
+    const refs = await allBacklinks(null, { memoryRef: draft.id, loc: 'pas:010' }, as());
     expect(refs.map((r) => r.kind)).toEqual(['URN']);
 
     const placeholder = await db.node.findFirstOrThrow({ where: { memoryId: draft.id, loc: 'pas:030' } });
     await db.edge.create({ data: {
       memoryId: draft.id, sourceId: rule.id, targetId: placeholder.id, loc: 'pas:010:01:see:pas:030', name: 'see', deletedAt: new Date(),
     } });
-    const unresolved = await resolvers.Query.specUnresolvedReferences(null, { memoryRef: draft.id }, as());
+    const unresolved = await allUnresolved(null, { memoryRef: draft.id }, as());
     expect(unresolved.filter((r) => r.kind === 'EDGE')).toEqual([]);
   });
 });
@@ -297,7 +298,7 @@ describe('former URNs use live-address precedence (@codex P2 on #1453)', () => {
     await db.node.update({ where: { id: other.id }, data: {
       content: `Published: hrn:node:${formerUrn}:pas:010.`,
     } });
-    const beforeBacklinks = await resolvers.Query.specBacklinks(null, { memoryRef: draft.id, loc: 'pas:010' }, as());
+    const beforeBacklinks = await allBacklinks(null, { memoryRef: draft.id, loc: 'pas:010' }, as());
     const beforePlan = await specCorpusRenumberMutations.renumberSpec(
       null, { memoryRef: draft.id, fromLoc: 'pas:010', toLoc: 'pas:040', dryRun: true }, as(),
     );
@@ -307,7 +308,7 @@ describe('former URNs use live-address precedence (@codex P2 on #1453)', () => {
 
     await expect(resolveNodeRefForCaller(as(), `hrn:node:${formerUrn}:pas:010`))
       .resolves.toEqual({ id: hiddenNode.id });
-    const backlinks = await resolvers.Query.specBacklinks(null, { memoryRef: draft.id, loc: 'pas:010' }, as());
+    const backlinks = await allBacklinks(null, { memoryRef: draft.id, loc: 'pas:010' }, as());
     expect(backlinks).toEqual(beforeBacklinks);
     expect(backlinks.filter((ref) => ref.kind === 'URN' && ref.sourceLoc === 'pas:020')).toEqual([]);
     const plan = await specCorpusRenumberMutations.renumberSpec(
@@ -353,9 +354,9 @@ describe('former URNs use live-address precedence (@codex P2 on #1453)', () => {
       content: `Theirs: hrn:node:${oldUrn}:pas:010. Ours via the old name: hrn:node:${oldUrn}:pas:010:01.`,
     } });
 
-    const toFeature = await resolvers.Query.specBacklinks(null, { memoryRef: draft.id, loc: 'pas:010' }, as());
+    const toFeature = await allBacklinks(null, { memoryRef: draft.id, loc: 'pas:010' }, as());
     expect(toFeature.filter((r) => r.kind === 'URN' && r.sourceLoc === 'pas:020')).toEqual([]);
-    const toRule = await resolvers.Query.specBacklinks(null, { memoryRef: draft.id, loc: 'pas:010:01' }, as());
+    const toRule = await allBacklinks(null, { memoryRef: draft.id, loc: 'pas:010:01' }, as());
     expect(toRule.map((r) => r.sourceLoc).sort()).toEqual(['pas:010', 'pas:020']);
 
     const res = await specCorpusRenumberMutations.renumberSpec(null, { memoryRef: draft.id, fromLoc: 'pas:010', toLoc: 'pas:040' }, as());
@@ -383,7 +384,7 @@ describe('former URNs use live-address precedence (@codex P2 on #1453)', () => {
       content: `Ours through the alias: hrn:node:${formerUrn}:pas:010.`,
     } });
 
-    const backlinks = await resolvers.Query.specBacklinks(null, { memoryRef: draft.id, loc: 'pas:010' }, as());
+    const backlinks = await allBacklinks(null, { memoryRef: draft.id, loc: 'pas:010' }, as());
     expect(backlinks.some((ref) => ref.kind === 'URN' && ref.sourceLoc === 'pas:020')).toBe(true);
     const result = await specCorpusRenumberMutations.renumberSpec(
       null, { memoryRef: draft.id, fromLoc: 'pas:010', toLoc: 'pas:040' }, as(),
@@ -429,9 +430,9 @@ describe('former URNs use live-address precedence (@codex P2 on #1453)', () => {
       content: `Alias: hrn:node:${formerUrn}:pas:500.`,
     } });
 
-    const unresolved = await resolvers.Query.specUnresolvedReferences(null, { memoryRef: draft.id }, as());
+    const unresolved = await allUnresolved(null, { memoryRef: draft.id }, as());
     expect(unresolved.map((ref) => ref.targetLoc)).not.toContain('pas:500');
-    const backlinks = await resolvers.Query.specBacklinks(null, { memoryRef: draft.id, loc: 'pas:010' }, as());
+    const backlinks = await allBacklinks(null, { memoryRef: draft.id, loc: 'pas:010' }, as());
     expect(backlinks.some((ref) => ref.kind === 'URN' && ref.sourceLoc === 'pas:020' && ref.targetLoc === 'pas:500')).toBe(true);
 
     const result = await specCorpusRenumberMutations.renumberSpec(
@@ -452,7 +453,7 @@ describe('former URNs use live-address precedence (@codex P2 on #1453)', () => {
     await db.node.update({ where: { id: other.id }, data: { content: `Ambiguous: hrn:node:${address}.` } });
 
     const noAliasBacklink = async () => {
-      const refs = await resolvers.Query.specBacklinks(null, { memoryRef: draft.id, loc: 'pas:010' }, as());
+      const refs = await allBacklinks(null, { memoryRef: draft.id, loc: 'pas:010' }, as());
       return refs.filter((ref) => ref.kind === 'URN' && ref.sourceLoc === 'pas:020');
     };
     const noAliasRewrite = async () => {
@@ -493,9 +494,9 @@ describe('former URNs use live-address precedence (@codex P2 on #1453)', () => {
       content: `Ambiguous: hrn:node:${formerUrn}:pas:010. Foreign: hrn:node:${formerUrn}:pas:500.`,
     } });
 
-    const backlinks = await resolvers.Query.specBacklinks(null, { memoryRef: draft.id, loc: 'pas:010' }, as());
+    const backlinks = await allBacklinks(null, { memoryRef: draft.id, loc: 'pas:010' }, as());
     expect(backlinks.filter((ref) => ref.kind === 'URN' && ref.sourceLoc === 'pas:020')).toEqual([]);
-    const unresolved = await resolvers.Query.specUnresolvedReferences(null, { memoryRef: draft.id }, as());
+    const unresolved = await allUnresolved(null, { memoryRef: draft.id }, as());
     expect(unresolved.map((ref) => ref.targetLoc)).not.toContain('pas:500');
     const plan = await specCorpusRenumberMutations.renumberSpec(
       null, { memoryRef: draft.id, fromLoc: 'pas:010', toLoc: 'pas:040', dryRun: true }, as(),
@@ -521,9 +522,9 @@ describe('former URNs use live-address precedence (@codex P2 on #1453)', () => {
     } });
 
     await expect(resolveNodeRefForCaller(as(), `hrn:node:${formerUrn}:pas:500`)).resolves.toEqual({ id: foreign.id });
-    const unresolved = await resolvers.Query.specUnresolvedReferences(null, { memoryRef: draft.id }, as());
+    const unresolved = await allUnresolved(null, { memoryRef: draft.id }, as());
     expect(unresolved.map((ref) => ref.targetLoc)).not.toContain('pas:500');
-    const backlinks = await resolvers.Query.specBacklinks(null, { memoryRef: draft.id, loc: 'pas:500' }, as());
+    const backlinks = await allBacklinks(null, { memoryRef: draft.id, loc: 'pas:500' }, as());
     expect(backlinks.filter((ref) => ref.kind === 'URN' && ref.sourceLoc === 'pas:020')).toEqual([]);
   });
 
@@ -546,7 +547,7 @@ describe('former URNs use live-address precedence (@codex P2 on #1453)', () => {
 
     await expect(resolveNodeRefForCaller(as(), `hrn:node:${formerUrn}:pas:010`))
       .rejects.toMatchObject({ name: 'AmbiguousLegacyUrnError' });
-    const backlinks = await resolvers.Query.specBacklinks(null, { memoryRef: draft.id, loc: 'pas:010' }, as());
+    const backlinks = await allBacklinks(null, { memoryRef: draft.id, loc: 'pas:010' }, as());
     expect(backlinks.filter((ref) => ref.kind === 'URN' && ref.sourceLoc === 'pas:020')).toEqual([]);
     const plan = await specCorpusRenumberMutations.renumberSpec(
       null, { memoryRef: draft.id, fromLoc: 'pas:010', toLoc: 'pas:040', dryRun: true }, as(),
@@ -561,7 +562,7 @@ describe('former URNs use live-address precedence (@codex P2 on #1453)', () => {
     } });
     await expect(resolveNodeRefForCaller(as(), `hrn:node:${formerUrn}:pas:010`))
       .rejects.toMatchObject({ name: 'AmbiguousLegacyUrnError' });
-    const stillAmbiguous = await resolvers.Query.specBacklinks(null, { memoryRef: draft.id, loc: 'pas:010' }, as());
+    const stillAmbiguous = await allBacklinks(null, { memoryRef: draft.id, loc: 'pas:010' }, as());
     expect(stillAmbiguous.filter((ref) => ref.kind === 'URN' && ref.sourceLoc === 'pas:020')).toEqual([]);
     const stillNoRewrite = await specCorpusRenumberMutations.renumberSpec(
       null, { memoryRef: draft.id, fromLoc: 'pas:010', toLoc: 'pas:040', dryRun: true }, as(),
@@ -637,9 +638,9 @@ describe('historical alias claimants make a reference ambiguous (@codex P2 on #1
       content: `Ambiguous: hrn:node:${shared}:pas:010. Only ours: hrn:node:${shared}:pas:010:01.`,
     } });
 
-    const toFeature = await resolvers.Query.specBacklinks(null, { memoryRef: draft.id, loc: 'pas:010' }, as());
+    const toFeature = await allBacklinks(null, { memoryRef: draft.id, loc: 'pas:010' }, as());
     expect(toFeature.filter((r) => r.kind === 'URN' && r.sourceLoc === 'pas:020')).toEqual([]);
-    const toRule = await resolvers.Query.specBacklinks(null, { memoryRef: draft.id, loc: 'pas:010:01' }, as());
+    const toRule = await allBacklinks(null, { memoryRef: draft.id, loc: 'pas:010:01' }, as());
     expect(toRule.map((r) => r.sourceLoc).sort()).toEqual(['pas:010', 'pas:020']);
   });
 });
@@ -723,9 +724,9 @@ describe('historical holders of the CURRENT corpus URN (@codex P2 on #1453)', ()
       content: `Falls through: hrn:node:${shared}:pas:500. Ours first: hrn:node:${shared}:pas:010.`,
     } });
 
-    const unresolved = await resolvers.Query.specUnresolvedReferences(null, { memoryRef: draft.id }, as());
+    const unresolved = await allUnresolved(null, { memoryRef: draft.id }, as());
     expect(unresolved.map((r) => r.targetLoc)).not.toContain('pas:500');
-    const toFeature = await resolvers.Query.specBacklinks(null, { memoryRef: draft.id, loc: 'pas:010' }, as());
+    const toFeature = await allBacklinks(null, { memoryRef: draft.id, loc: 'pas:010' }, as());
     expect(toFeature.some((r) => r.kind === 'URN' && r.sourceLoc === 'pas:020')).toBe(true);
   });
 });
@@ -743,7 +744,7 @@ describe('an alias claimant the caller cannot read decides nothing (@codex P1 on
   };
   const cites500 = () => db.node.update({ where: { id: other.id }, data: { content: `Probe: hrn:node:${draft.urn}:pas:500.` } });
   const unresolvedLocs = async () =>
-    (await resolvers.Query.specUnresolvedReferences(null, { memoryRef: draft.id }, as())).map((r) => r.targetLoc);
+    (await allUnresolved(null, { memoryRef: draft.id }, as())).map((r) => r.targetLoc);
 
   it('reports the same thing whether or not the unreadable holder has the cited loc', async () => {
     const prior = await unreadablePriorHolder();
@@ -754,7 +755,7 @@ describe('an alias claimant the caller cannot read decides nothing (@codex P1 on
 
     expect(withNode).toEqual(without);
     expect(withNode).toContain('pas:500');
-    const backlinks = await resolvers.Query.specBacklinks(null, { memoryRef: draft.id, loc: 'pas:500' }, as());
+    const backlinks = await allBacklinks(null, { memoryRef: draft.id, loc: 'pas:500' }, as());
     expect(backlinks.map((r) => r.sourceLoc)).toEqual(['pas:020']);
   });
 
@@ -764,7 +765,7 @@ describe('an alias claimant the caller cannot read decides nothing (@codex P1 on
     await db.node.create({ data: { id: generateId(), memoryId: prior.id, loc: 'pas:500', name: 'Theirs' } });
     const readableCtx: Context = { db, userId: outsider.id, roles: [] };
     await db.orgMember.updateMany({ where: { organizationId: org.id, userId: outsider.id }, data: { role: 'ADMIN' } });
-    const unresolved = await resolvers.Query.specUnresolvedReferences(null, { memoryRef: draft.id }, readableCtx);
+    const unresolved = await allUnresolved(null, { memoryRef: draft.id }, readableCtx);
     expect(unresolved.map((r) => r.targetLoc)).not.toContain('pas:500');
   });
 
@@ -779,11 +780,11 @@ describe('an alias claimant the caller cannot read decides nothing (@codex P1 on
     } });
 
     expect(await unresolvedLocs()).toContain('pas:500');
-    expect((await resolvers.Query.specBacklinks(null, { memoryRef: draft.id, loc: 'pas:500' }, as())).map((r) => r.sourceLoc))
+    expect((await allBacklinks(null, { memoryRef: draft.id, loc: 'pas:500' }, as())).map((r) => r.sourceLoc))
       .toEqual(['pas:020']);
 
     await db.orgMember.updateMany({ where: { organizationId: org.id, userId: outsider.id }, data: { role: 'ADMIN' } });
-    const visible = await resolvers.Query.specUnresolvedReferences(null, { memoryRef: draft.id }, as(outsider.id));
+    const visible = await allUnresolved(null, { memoryRef: draft.id }, as(outsider.id));
     expect(visible.map((r) => r.targetLoc)).not.toContain('pas:500');
   });
 });
@@ -850,9 +851,9 @@ describe('#1478 item 6 — a corpus stored with the canonical double-colon Memor
 
     expect(await resolveNodeRef(db, `hrn:node:${canonical}::pas:500`)).toEqual({ id: foreign.id });
     expect(await resolveNodeRef(db, `hrn:node:${legacy}:pas:500`)).toEqual({ id: foreign.id });
-    const unresolved = await resolvers.Query.specUnresolvedReferences(null, { memoryRef: draft.id }, as());
+    const unresolved = await allUnresolved(null, { memoryRef: draft.id }, as());
     expect(unresolved.filter((r) => r.targetLoc === 'pas:500')).toEqual([]);
-    expect(await resolvers.Query.specBacklinks(null, { memoryRef: draft.id, loc: 'pas:500' }, as())).toEqual([]);
+    expect(await allBacklinks(null, { memoryRef: draft.id, loc: 'pas:500' }, as())).toEqual([]);
   });
 });
 
@@ -969,7 +970,7 @@ describe('an ambiguous citation blocks the mint as MISSING (#1505)', () => {
   };
   const cite = (address: string) => db.node.update({ where: { id: other.id }, data: { content: `Cites hrn:node:${address}.` } });
   const unresolvedAt = async (targetLoc: string, userId = admin.id) =>
-    (await resolvers.Query.specUnresolvedReferences(null, { memoryRef: draft.id }, as(userId)))
+    (await allUnresolved(null, { memoryRef: draft.id }, as(userId)))
       .filter((r) => r.sourceLoc === 'pas:020' && r.targetLoc === targetLoc);
   const mintBlocksOn = async (targetLoc: string) => {
     const report = await specCorpusMintMutations.mintSpecCorpus(null, { memoryRef: draft.id, dryRun: true }, as());
@@ -981,7 +982,7 @@ describe('an ambiguous citation blocks the mint as MISSING (#1505)', () => {
   };
   const neitherAttributedNorRewritten = async () => {
     for (const loc of ['pas:010', 'pas:010:01']) {
-      const refs = await resolvers.Query.specBacklinks(null, { memoryRef: draft.id, loc }, as());
+      const refs = await allBacklinks(null, { memoryRef: draft.id, loc }, as());
       expect(refs.filter((r) => r.kind === 'URN' && r.sourceLoc === 'pas:020'), loc).toEqual([]);
     }
     const plan = await specCorpusRenumberMutations.renumberSpec(
@@ -1046,7 +1047,7 @@ describe('an ambiguous citation blocks the mint as MISSING (#1505)', () => {
 
     expect(await resolverRefuses(address)).toBe(false);
     expect(await unresolvedAt('pas:010')).toEqual([]);
-    const refs = await resolvers.Query.specBacklinks(null, { memoryRef: draft.id, loc: 'pas:010' }, as());
+    const refs = await allBacklinks(null, { memoryRef: draft.id, loc: 'pas:010' }, as());
     expect(refs.some((r) => r.kind === 'URN' && r.sourceLoc === 'pas:020')).toBe(true);
   });
 
@@ -1125,7 +1126,7 @@ describe('an ambiguous citation blocks the mint as MISSING (#1505)', () => {
 
       // Before the moved-node alias, the corpus row is the sole candidate.
       expect(await callerSees(address)).toBe('RESOLVED');
-      const before = await resolvers.Query.specBacklinks(null, { memoryRef: draft.id, loc: 'pas:010' }, as());
+      const before = await allBacklinks(null, { memoryRef: draft.id, loc: 'pas:010' }, as());
       expect(before.some((r) => r.kind === 'URN' && r.sourceLoc === 'pas:020')).toBe(true);
 
       const targetMemory = visibility === 'hidden' ? await hiddenMemory('private-target') : minted;
@@ -1189,7 +1190,7 @@ describe('an ambiguous citation blocks the mint as MISSING (#1505)', () => {
     const snapshot = async () => ({
       unresolved: (await unresolvedAt('pas:010')).map((r) => r.reason),
       blocks: await mintBlocksOn('pas:010'),
-      backlinks: (await resolvers.Query.specBacklinks(null, { memoryRef: draft.id, loc: 'pas:010' }, as()))
+      backlinks: (await allBacklinks(null, { memoryRef: draft.id, loc: 'pas:010' }, as()))
         .filter((r) => r.kind === 'URN' && r.sourceLoc === 'pas:020'),
       rewrites: (await specCorpusRenumberMutations.renumberSpec(
         null, { memoryRef: draft.id, fromLoc: 'pas:010', toLoc: 'pas:040', dryRun: true }, as(),
@@ -1229,7 +1230,7 @@ describe('an ambiguous citation blocks the mint as MISSING (#1505)', () => {
     await cite(address);
     const baseline = await unresolvedAt('pas:500');
     const baselineMint = await mintBlocksOn('pas:500');
-    const baselineBacklinks = await resolvers.Query.specBacklinks(null, { memoryRef: draft.id, loc: 'pas:500' }, as());
+    const baselineBacklinks = await allBacklinks(null, { memoryRef: draft.id, loc: 'pas:500' }, as());
 
     const hidden = await hiddenMemory('outsiders-private');
     const [a, b] = await Promise.all(['pas:771', 'pas:772'].map((loc) =>
@@ -1241,7 +1242,7 @@ describe('an ambiguous citation blocks the mint as MISSING (#1505)', () => {
     expect(await callerSees(address)).toBe('NOT_FOUND');
     expect(await unresolvedAt('pas:500')).toEqual(baseline);
     expect(await mintBlocksOn('pas:500')).toBe(baselineMint);
-    expect(await resolvers.Query.specBacklinks(null, { memoryRef: draft.id, loc: 'pas:500' }, as())).toEqual(baselineBacklinks);
+    expect(await allBacklinks(null, { memoryRef: draft.id, loc: 'pas:500' }, as())).toEqual(baselineBacklinks);
   });
 });
 

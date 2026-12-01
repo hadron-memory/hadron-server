@@ -292,9 +292,7 @@ const READ_DOORS: Door[] = [
   g('nodeAuthoringCheck', 'query($r: String) { nodeAuthoringCheck(input: { ref: $r }) { state code } }', (t) => ({ r: node(t) }),
     { reach: (out) => out.includes('"nodeAuthoringCheck":{"state"') }),
   g('nodeEdgeRemovals', 'query($r: ID!) { nodeEdgeRemovals(nodeRef: $r) { id edgeName targetId } }', (t) => ({ r: node(t) })),
-  g('specBacklinks', 'query($r: ID!) { specBacklinks(memoryRef: $r, loc: "diary:one") { kind sourceNodeId sourceLoc } }', (t) => ({ r: t.id })),
   g('specBacklinksPage', 'query($r: ID!) { specBacklinksPage(memoryRef: $r, loc: "diary:one") { total items { sourceNodeId } } }', (t) => ({ r: t.id })),
-  g('specUnresolvedReferences', 'query($r: ID!) { specUnresolvedReferences(memoryRef: $r) { sourceNodeId targetLoc reason } }', (t) => ({ r: t.id })),
   g('specUnresolvedReferencesPage', 'query($r: ID!) { specUnresolvedReferencesPage(memoryRef: $r) { total items { sourceNodeId } } }', (t) => ({ r: t.id })),
   // The node has no compiled prompt, so the owner's answer is an empty one, where the key's is a refusal.
   g('compiledPromptProvenance', 'query($r: ID!) { compiledPromptProvenance(nodeRef: $r, revNo: 1) { total } }', (t) => ({ r: node(t) }),
