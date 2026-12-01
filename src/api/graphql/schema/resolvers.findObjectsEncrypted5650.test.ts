@@ -28,8 +28,12 @@ let plain: { id: string; urn: string };
 const ctx = (uid = userId): Context => ({ db, userId: uid, roles: ['READER'] } as Context);
 const find = (memoryRef: string, input: Record<string, unknown>, c: Context = ctx()) => Q().findObjects(null, { memoryRef, type: 'rec', ...input }, c);
 const auth = (uid = userId): AuthContext => ({ userId: uid, roles: ['READER'], clientId: `user:${uid}` });
+/** #5676 item 4: the tool's text read as JSON. */
+const parseToolJson = (text: string): any => JSON.parse(text);
+/** #5676 item 2: a tool refusal's text. */
+const TOOL_REFUSAL = /^Error|BAD_USER_INPUT|bad_user_input|\[/;
 const mcp = async (memoryUrn: string, input: Record<string, unknown>, uid = userId) =>
-  JSON.parse(await createTestableMcpServer(auth(uid)).callToolText('hadron_find_objects', { memoryUrn, type: 'rec', ...input }));
+  parseToolJson(await createTestableMcpServer(auth(uid)).callToolText('hadron_find_objects', { memoryUrn, type: 'rec', ...input }));
 
 async function mkMemory(slug: string, isEncrypted: boolean) {
   const m = await db.memory.create({
@@ -119,7 +123,18 @@ describe('#5650 hadron_find_objects (MCP)', () => {
 
   it('a tool error is not read as a notice', async () => {
     const text = await createTestableMcpServer(auth()).callToolText('hadron_find_objects', { memoryUrn: enc.urn, type: 'rec', where: { bogus: 1 } });
-    expect(text).toMatch(/^Error|BAD_USER_INPUT|bad_user_input|\[/);
+    expect(text).toMatch(TOOL_REFUSAL);
+  });
+
+  it('#5676: the refusal matcher does not match an ordinary answer', async () => {
+    const text = await createTestableMcpServer(auth()).callToolText('hadron_find_objects', { memoryUrn: enc.urn, type: 'rec', where: dataWhere });
+    expect(text).toContain('"objects": [');
+    expect(text).not.toMatch(TOOL_REFUSAL);
+  });
+
+  it('#5676: a non-JSON tool answer fails naming the tool text, not a bare JSON.parse throw', () => {
+    const text = 'Error: something the tool said that is not JSON '.repeat(4);
+    expect(() => parseToolJson(text)).toThrow(/^hadron_find_objects answered non-JSON: Error: something the tool said/);
   });
 
   it('the no-where happy path keeps the exact { objects, total } shape', async () => {
