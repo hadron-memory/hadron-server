@@ -75,3 +75,8 @@ DROP TRIGGER IF EXISTS trg_host_registration_workers_same_app ON host_registrati
 CREATE TRIGGER trg_host_registration_workers_same_app
   BEFORE INSERT OR UPDATE ON host_registration_workers
   FOR EACH ROW EXECUTE FUNCTION host_registration_worker_same_app();
+
+-- An Agent's open-task limit (free for work, cor:agt:060:05; Holger, 2026-12-01): how many pending or started tasks the
+-- matcher lets one worker of the Agent hold. A whole number from 1 (the default, today's rule) to 100.
+ALTER TABLE agents DROP CONSTRAINT IF EXISTS chk_agents_open_task_limit;
+ALTER TABLE agents ADD CONSTRAINT chk_agents_open_task_limit CHECK (open_task_limit BETWEEN 1 AND 100);
