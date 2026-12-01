@@ -199,9 +199,10 @@ export function chatProbeReserveBase(
  * message is still a string (cor:cht:020:01): no judgment of content.
  * #5668: FAIL_TRUNCATED (the server's own closed value) is only for a call
  * the output cap can explain: the response ended at the cap AND the call is
- * unparseable, not an object, or lacks a required field (cut off before it).
- * A field that is PRESENT with the wrong type is FAIL_MALFORMED whatever the
- * finish reason: complete arguments were not cut off.
+ * unparseable, or is an object that only lacks a required field (cut off
+ * before it). A parsed non-object, or any PRESENT field with the wrong type
+ * (null included), is FAIL_MALFORMED whatever the finish reason and whatever
+ * else is missing: that data was complete.
  * Exported for tests.
  */
 export function classifyChatProbe(out: ChatProbeResult): ChatProbeStatus {
@@ -210,21 +211,31 @@ export function classifyChatProbe(out: ChatProbeResult): ChatProbeStatus {
   if (out.calls.length > 1) return 'FAIL_MULTIPLE_CALLS';
   const call = out.calls[0];
   if (call.name !== 'respond') return 'FAIL_OTHER_TOOL';
+  // Unparseable arguments are the one shape a cut-off explains outright.
   if (call.invalid) return cutOffStatus;
   const schema = respondToolDefinition({})[0].parameters as {
     required: string[];
     properties: Record<string, { type?: string | string[] }>;
   };
   const input = call.input;
-  if (typeof input !== 'object' || input === null || Array.isArray(input)) return cutOffStatus;
+  // A parsed value that is not an object was complete: not cut off.
+  if (typeof input !== 'object' || input === null || Array.isArray(input)) return 'FAIL_MALFORMED';
   const args = input as Record<string, unknown>;
+  // Judge every PRESENT field first, so the status never depends on field order: a present field of the wrong
+  // type (an explicit null included) is complete data that is wrong, whatever else is missing.
+  let missing = false;
   for (const key of schema.required) {
     const want = schema.properties[key]?.type;
     const have = args[key];
-    if (have === undefined || have === null) return cutOffStatus;
+    if (have === undefined) {
+      missing = true;
+      continue;
+    }
+    if (have === null) return 'FAIL_MALFORMED';
     if (want === 'string' && typeof have !== 'string') return 'FAIL_MALFORMED';
     if (want === 'boolean' && typeof have !== 'boolean') return 'FAIL_MALFORMED';
   }
+  if (missing) return cutOffStatus;
   return 'PASS';
 }
 
