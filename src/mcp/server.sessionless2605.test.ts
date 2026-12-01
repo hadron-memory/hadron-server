@@ -18,7 +18,12 @@ import { generateId } from '../lib/id.js';
 import { mintUserApiKey, type OAuthScope } from '../middleware/auth.js';
 import { signJwt } from '../auth/jwt.js';
 import { closeServerIfStarted, createServerOnCleanDb } from '../test/startServerFixture.js';
-import { mcpServingMode, mcpTransportStateForTests } from './server.js';
+import { mcpServingMode, mcpTransportStateForTests, runSessionlessAdapter } from './server.js';
+import { McpServer } from '@modelcontextprotocol/server';
+import { EventEmitter } from 'node:events';
+import { Prisma } from '../generated/prisma/index.js';
+import { bindRequestId } from '../lib/requestContext.js';
+import type { Request, Response } from 'express';
 
 let server: Server;
 let baseUrl: string;
@@ -83,7 +88,7 @@ async function post(body: unknown, opts: { key?: string; headers?: Record<string
   const data = text.split('\n').filter((l) => l.startsWith('data:')).map((l) => l.slice(5).trim()).filter(Boolean);
   let json: any = null;
   try { json = JSON.parse(data.length ? data[data.length - 1] : text); } catch { /* not JSON */ }
-  return { status: res.status, sessionHeader: res.headers.get('mcp-session-id'), wwwAuthenticate: res.headers.get('www-authenticate'), text, json };
+  return { status: res.status, requestIdHeader: res.headers.get('x-request-id'), sessionHeader: res.headers.get('mcp-session-id'), wwwAuthenticate: res.headers.get('www-authenticate'), text, json };
 }
 
 describe('#2605 MCP_SERVING_MODE', () => {
@@ -402,4 +407,265 @@ describe('#2605 sessionless serving', () => {
       expect(mcpTransportStateForTests().sessionIds).toEqual(before);
     });
   }
+});
+
+
+// ── #5480: review follow-ups to the sessionless slice ────────────────────────────────────────────────────────────────
+const SENTINEL = 'SENTINEL-5480-do-not-log';
+
+/** Every console line written while `fn` runs, as one string per call, plus the structured payloads. */
+async function captureLogs<T>(fn: () => Promise<T>): Promise<{ result: T; lines: string[]; payloads: Array<Record<string, any>> }> {
+  const lines: string[] = [];
+  const payloads: Array<Record<string, any>> = [];
+  const sink = (...args: unknown[]) => {
+    lines.push(args.map((a) => (typeof a === 'string' ? a : JSON.stringify(a, (_k, v) => (v instanceof Error ? { name: v.name, message: v.message, stack: v.stack } : v)))).join(' '));
+    for (const a of args) if (a && typeof a === 'object' && !(a instanceof Error)) payloads.push(a as Record<string, any>);
+  };
+  const spies = (['error', 'warn', 'log', 'info'] as const).map((m) => vi.spyOn(console, m).mockImplementation(sink));
+  try { return { result: await fn(), lines, payloads }; } finally { spies.forEach((x) => x.mockRestore()); }
+}
+const eventPayload = (payloads: Array<Record<string, any>>, event: string) => payloads.find((p) => p.event === event);
+
+/** An error whose message and stack text carry the sentinel; its own top frame is in this file. */
+function sentinelError(ctor: ErrorConstructor = TypeError): Error {
+  const e = new ctor(`${SENTINEL} message`);
+  e.stack = `${e.name}: ${SENTINEL} message\n    at SentinelFn (/not/our/source/${SENTINEL}.js:1:1)\n${(e.stack ?? '').split('\n').slice(1).join('\n')}`;
+  return e;
+}
+
+/** A response double: records what the adapter and the catch do to it. */
+function fakeRes(over: Record<string, unknown> = {}) {
+  const calls: string[] = [];
+  const res: any = Object.assign(new EventEmitter(), {
+    headersSent: false, writableEnded: false, destroyed: false, locals: {}, calls,
+    writeHead: () => { calls.push('writeHead'); return res; },
+    end: () => { calls.push('end'); },
+    destroy: () => { calls.push('destroy'); },
+    status: (n: number) => { calls.push(`status:${n}`); return res; },
+    json: (b: unknown) => { calls.push(`json:${JSON.stringify(b)}`); return res; },
+  }, over);
+  return res as Response & { calls: string[] };
+}
+const inRequest = <T>(requestId: string, fn: () => Promise<T>) =>
+  new Promise<T>((resolve, reject) => bindRequestId({} as Request, { locals: { requestId } } as unknown as Response, () => { fn().then(resolve, reject); }));
+
+describe('#5480 item 1: a redacted fingerprint in the sessionless error logs (cor:api:260:01)', () => {
+  const FRAME = /^src\/mcp\/server\.sessionless2605\.test\.ts:\d+/;
+
+  it('handler error: name, frame and the response\'s request id, and no sentinel anywhere', async () => {
+    sessionless();
+    const key = await mintKey('portal');
+    const failing = vi.spyOn(McpServer.prototype, 'connect').mockRejectedValue(sentinelError());
+    try {
+      const { result, lines, payloads } = await captureLogs(() => post(rpc('tools/list'), { key, headers: { 'x-sentinel': SENTINEL } }));
+      expect(result.status).toBe(500);
+      const line = eventPayload(payloads, 'mcp_sessionless_handler_error');
+      expect(line).toBeDefined();
+      expect(line!.name).toBe('TypeError');
+      expect(line!.frame).toMatch(FRAME);
+      expect(result.requestIdHeader).toBeTruthy();
+      expect(line!.requestId).toBe(result.requestIdHeader);
+      expect(Object.keys(line!).sort()).toEqual(['event', 'frame', 'name', 'requestId']);
+      expect(lines.join('\n')).not.toContain(SENTINEL);
+    } finally { failing.mockRestore(); }
+  });
+
+  it('adapter error (the SDK callback): name, frame and the request id set inside the callback', async () => {
+    const req: any = { method: 'POST', auth: undefined, get headers(): never { throw sentinelError(); } };
+    const { lines, payloads } = await captureLogs(() => inRequest('rid-adapter-error', () => runSessionlessAdapter(req, fakeRes())));
+    const line = eventPayload(payloads, 'mcp_sessionless_adapter_error');
+    expect(line).toBeDefined();
+    expect(line!.frame).toMatch(FRAME);
+    expect(line!.requestId).toBe('rid-adapter-error');
+    expect(Object.keys(line!).sort()).toEqual(['event', 'frame', 'name', 'requestId']);
+    expect(lines.join('\n')).not.toContain(SENTINEL);
+  });
+
+  it('adapter threw (the catch): name, frame and request id, and no sentinel', async () => {
+    const res = fakeRes({ on: () => { throw sentinelError(); } });
+    const { lines, payloads } = await captureLogs(() => inRequest('rid-adapter-threw', () => runSessionlessAdapter({ method: 'POST', headers: {} } as unknown as Request, res)));
+    const line = eventPayload(payloads, 'mcp_sessionless_adapter_threw');
+    expect(line).toBeDefined();
+    expect(line!.frame).toMatch(FRAME);
+    expect(line!.requestId).toBe('rid-adapter-threw');
+    expect(Object.keys(line!).sort()).toEqual(['event', 'frame', 'name', 'requestId']);
+    expect(lines.join('\n')).not.toContain(SENTINEL);
+  });
+
+  it('refusal pin: a request whose body and headers carry a sentinel is in no log line of the request', async () => {
+    sessionless();
+    const key = await mintKey('portal');
+    const failing = vi.spyOn(McpServer.prototype, 'connect').mockRejectedValue(sentinelError());
+    try {
+      const { lines } = await captureLogs(() => post(call('hadron_get_node', { urn: SENTINEL }), {
+        key, headers: { 'x-hadron-client-id': SENTINEL, cookie: `c=${SENTINEL}`, 'x-sentinel': SENTINEL },
+      }));
+      const text = lines.join('\n');
+      expect(text).toContain('mcp_sessionless_handler_error');
+      expect(text).not.toContain(SENTINEL);
+      expect(text).not.toContain(key);
+      expect(text).not.toContain(user.id);
+    } finally { failing.mockRestore(); }
+  });
+});
+
+describe('#5480 item 2: a bug is not an outage', () => {
+  const outageError = () => new Prisma.PrismaClientInitializationError('cannot reach the database', '6.0.0', 'P1001');
+
+  it('a stubbed connection failure logs kind outage and answers the unchanged 503', async () => {
+    sessionless();
+    const key = await mintKey('portal');
+    const failing = vi.spyOn(db.appMember, 'findMany').mockRejectedValue(outageError());
+    try {
+      const { result, payloads } = await captureLogs(() => post(rpc('tools/list'), { key }));
+      expect(result.status).toBe(503);
+      expect(result.json).toEqual({ error: 'Authentication temporarily unavailable' });
+      expect(eventPayload(payloads, 'mcp_sessionless_prepare_failed')?.kind).toBe('outage');
+    } finally { failing.mockRestore(); }
+  }, 15_000);
+
+  it('a thrown TypeError logs kind bug and answers 503 with INTERNAL_SERVER_ERROR and the response\'s request id, for tools/call too', async () => {
+    sessionless();
+    const key = await mintKey('portal');
+    const failing = vi.spyOn(db.appMember, 'findMany').mockRejectedValue(new TypeError('x is not a function'));
+    try {
+      for (const body of [rpc('tools/list'), call('hadron_list_memories')]) {
+        const { result, payloads } = await captureLogs(() => post(body, { key }));
+        expect(result.status).toBe(503);
+        const line = eventPayload(payloads, 'mcp_sessionless_prepare_failed');
+        expect(line?.kind).toBe('bug');
+        expect(line?.requestId).toBe(result.requestIdHeader);
+        expect(result.json.code).toBe('INTERNAL_SERVER_ERROR');
+        expect(result.json.requestId).toBe(result.requestIdHeader);
+      }
+    } finally { failing.mockRestore(); }
+  }, 15_000);
+
+  it('a wrapped AuthStoreBusyError on the credential check logs kind outage, and the 503 body is unchanged', async () => {
+    sessionless();
+    const key = await mintKey('portal');
+    const failing = vi.spyOn(db.userApiKey, 'findUnique').mockRejectedValue(new Prisma.PrismaClientKnownRequestError('pool timeout', { code: 'P2024', clientVersion: '6.0.0' }));
+    try {
+      const { result, payloads } = await captureLogs(() => post(rpc('tools/list'), { key }));
+      expect(result.status).toBe(503);
+      expect(result.json).toEqual({ error: 'Authentication temporarily unavailable' });
+      const line = eventPayload(payloads, 'mcp_sessionless_auth_failed');
+      expect(line?.kind).toBe('outage');
+    } finally { failing.mockRestore(); }
+  }, 15_000);
+
+  it('the adapter\'s -32603 answer carries INTERNAL_SERVER_ERROR and the request id', async () => {
+    const res = fakeRes({ on: () => { throw sentinelError(); } });
+    await captureLogs(() => inRequest('rid-32603', () => runSessionlessAdapter({ method: 'POST', headers: {} } as unknown as Request, res)));
+    const sent = res.calls.find((c) => c.startsWith('json:'))!;
+    const body = JSON.parse(sent.slice(5));
+    expect(body.error.code).toBe(-32603);
+    expect(body.error.data).toEqual({ code: 'INTERNAL_SERVER_ERROR', requestId: 'rid-32603' });
+  });
+});
+
+describe('#5480 item 3: one JSON-RPC shape for the two refusals', () => {
+  const HEADER = { 'x-hadron-session': 'a-session-id' };
+  const listen = { jsonrpc: '2.0', id: 9, method: 'subscriptions/listen', params: { notifications: { toolsListChanged: true } } };
+
+  it('the header refusal echoes a single request\'s id, and answers null for a notification and for any batch', async () => {
+    sessionless();
+    const key = await mintKey('portal');
+    expect((await post(rpc('tools/list', undefined, 5), { key, headers: HEADER })).json.id).toBe(5);
+    expect((await post({ jsonrpc: '2.0', method: 'notifications/initialized' }, { key, headers: HEADER })).json.id).toBeNull();
+    const batch = await post([rpc('tools/list', undefined, 5), rpc('tools/list', undefined, 6)], { key, headers: HEADER });
+    expect(batch.status).toBe(400);
+    expect(Array.isArray(batch.json)).toBe(false);
+    expect(batch.json.id).toBeNull();
+  });
+
+  it('a batch containing subscriptions/listen is refused whole with id null and runs none of its requests; a single listen still echoes its id', async () => {
+    sessionless();
+    const key = await mintKey('oauth:dcr_batch');
+    const refused = await post([call('hadron_set_active_app', { app: appA.urn }), listen], { key });
+    expect(refused.status).toBe(400);
+    expect(refused.json.error.data.code).toBe('SUBSCRIPTIONS_LISTEN_UNSUPPORTED');
+    expect(refused.json.id).toBeNull();
+    expect((await post(call('hadron_list_memories'), { key })).json.result.content[0].text).toContain('no active App');
+    expect((await post(listen, { key })).json.id).toBe(9);
+  });
+});
+
+describe('#5480 item 4: pins of behaviour that exists', () => {
+  it('a. stored selections: a caller with X-Hadron-Client-Id sets an App on one request and the next restores it', async () => {
+    sessionless();
+    const key = await mintKey('portal');
+    const headers = { 'x-hadron-client-id': 'client-5480-a' };
+    await post(call('hadron_set_active_app', { app: appA.urn }), { key, headers });
+    expect((await post(call('hadron_list_memories'), { key, headers })).json.result.content[0].text).toContain(appA.urn);
+  });
+
+  it('b. the active organization is request-only for a caller with no stored selection', async () => {
+    sessionless();
+    const key = await mintKey('portal');
+    const second = await db.organization.create({ data: { id: generateId(), name: 'sl-org2', urn: `sl2-${generateId().slice(-8)}.com` } });
+    await db.orgMember.create({ data: { id: generateId(), organizationId: second.id, userId: user.id, role: 'CONTRIBUTOR' } });
+    const org = await db.organization.findFirstOrThrow({ where: { id: { not: second.id } } });
+    const set = await post(call('hadron_set_active_org', { org: org.urn }), { key });
+    expect(set.json.result.content[0].text).toContain('Active organization set to');
+    const info = await post(call('hadron_server_info'), { key });
+    expect(info.json.result.content[0].text).toContain('active organization: unresolved');
+  });
+
+  it('c. lock and unlock answer "No active MCP session." in sessionless mode', async () => {
+    sessionless();
+    const key = await mintKey('portal');
+    for (const name of ['hadron_unlock_memory', 'hadron_lock_memory']) {
+      const out = await post(call(name, { memoryUrn: 'x:y', passphrase: 'p' }), { key });
+      expect(JSON.stringify(out.json.result?.content ?? out.json)).toContain('No active MCP session.');
+    }
+  });
+
+  it('d. the 503 path answers for tools/call as it does for tools/list', async () => {
+    sessionless();
+    const key = await mintKey('portal');
+    const failing = vi.spyOn(db.appMember, 'findMany').mockRejectedValue(new Error('simulated database failure'));
+    try {
+      expect((await post(call('hadron_list_memories'), { key })).status).toBe(503);
+    } finally { failing.mockRestore(); }
+  }, 15_000);
+
+  it('e/8. the adapter catch answers 500 only while the response is open, and destroys it once headers went or it ended', async () => {
+    const throwing = { on: () => { throw sentinelError(); } };
+    const req = { method: 'POST', headers: {} } as unknown as Request;
+    const before = fakeRes(throwing);
+    await captureLogs(() => runSessionlessAdapter(req, before));
+    expect(before.calls.some((c) => c.startsWith('status:500'))).toBe(true);
+    expect(before.calls).not.toContain('destroy');
+
+    const after = fakeRes({ ...throwing, headersSent: true });
+    await captureLogs(() => runSessionlessAdapter(req, after));
+    expect(after.calls).toContain('destroy');
+    expect(after.calls.some((c) => c.startsWith('status:'))).toBe(false);
+
+    // Ended with no header flag set: a write now would throw again, out of the catch.
+    const ended = fakeRes({ ...throwing, writableEnded: true });
+    await captureLogs(() => runSessionlessAdapter(req, ended));
+    expect(ended.calls).toContain('destroy');
+    expect(ended.calls.some((c) => c.startsWith('status:'))).toBe(false);
+  });
+});
+
+describe('#5480 item 6: tool text for a request-only selection', () => {
+  it('hadron_set_active_org and hadron_set_active_scope drop "stored for this client" when the selection is request-only, and keep it with a client key', async () => {
+    sessionless();
+    const org = await db.organization.findFirstOrThrow();
+    const scope = await db.scope.create({ data: { name: 'sl-scope', organizationId: org.id, createdBy: user.id } });
+    const noKey = await mintKey('portal');
+    const withKey = await mintKey('oauth:dcr_text');
+    for (const [tool, args] of [['hadron_set_active_org', { org: org.urn }], ['hadron_set_active_scope', { scope: scope.id }]] as const) {
+      const bare = (await post(call(tool, args), { key: noKey })).json.result.content[0].text as string;
+      expect(bare, tool).toContain('this request only');
+      expect(bare, tool).not.toContain('stored for this client');
+      expect(bare, tool).toMatch(/set for this request/);
+      const stored = (await post(call(tool, args), { key: withKey })).json.result.content[0].text as string;
+      expect(stored, tool).toContain('stored for this client');
+      expect(stored, tool).not.toContain('this request only');
+    }
+  });
 });
