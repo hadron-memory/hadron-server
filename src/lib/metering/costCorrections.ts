@@ -14,6 +14,10 @@
  *   recorded row and is never selected.
  * - "Charged" is the existence of the unit's debit on the ledger, never its recorded markup (a debit can fail after the unit
  *   is inserted, leaving a markup and no entry).
+ * - The corrected charge's markup is the corrected row's own, else the unit's recorded markup, else the fleet default in force
+ *   at correction time (markupBpFor). The third arm covers only a charged unit with no recorded markup, a state no server
+ *   writer produces (the writer that records a unit's price row writes its markup in the same insert whenever it debits) but no
+ *   CHECK forbids; pin 1e (#5679 item 1).
  * - The adjustment is previous charge minus corrected charge: positive returns credit to an overcharged account. The previous
  *   charge is the newest correction's charge, else the debit's magnitude. A zero difference writes the correction and no
  *   adjustment (A1's adjustCredits refuses zero). A deleted owner gets the correction and no adjustment (#5352: the append
@@ -155,7 +159,8 @@ export async function correctUsageCosts(db: Db, params: CorrectUsageCostsParams)
     for (const unit of units) {
       const cost = computeCostMicroCents(corrected, unit.tokens_in ?? 0, unit.tokens_out ?? 0);
       const debit = debitOf.get(unit.id);
-      // Charged = a debit on the ledger. The corrected charge uses the corrected row's markup, else the unit's recorded one.
+      // Charged = a debit on the ledger. The corrected charge uses the corrected row's markup, else the unit's recorded one, else
+      // the fleet default (only for a charged unit with no recorded markup; see the money rules above).
       const correctedCharge = debit
         ? applyMarkupBp(cost, corrected.markupBasisPoints ?? unit.markup_basis_points ?? markupBpFor(corrected))
         : null;
