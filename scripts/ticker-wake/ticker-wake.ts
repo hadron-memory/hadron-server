@@ -150,7 +150,27 @@ export const runEscalationCommand = (argv: string[], cwd: string | undefined, de
   child.on('error', () => { spawnFailed = true; /* close is still required before releasing the pass */ });
   child.on('close', (code) => {
     clearTimeout(timer);
-    resolveRun(expired || spawnFailed || code === null || clock() >= deadline ? { code: 1, stdout: '', stderr: 'escalation call failed or timed out' } : { code, stdout: out, stderr: err });
+    const result = expired || spawnFailed || code === null || clock() >= deadline
+      ? { code: 1, stdout: '', stderr: 'escalation call failed or timed out' } : { code, stdout: out, stderr: err };
+    // The leader may exit before a descendant. Never release the lock while its process group remains.
+    const pid = child.pid;
+    if (typeof pid !== 'number' || !Number.isSafeInteger(pid) || pid <= 0) { resolveRun(result); return; }
+    let reported = false;
+    const finish = () => resolveRun(clock() >= deadline ? { code: 1, stdout: '', stderr: 'escalation deadline exceeded' } : result);
+    const reapGroup = () => {
+      if (!reported && clock() >= deadline) { reportKillFailure(); reported = true; }
+      try { process.kill(-pid, 0); } catch (e) {
+        if ((e as NodeJS.ErrnoException).code === 'ESRCH') { finish(); return; }
+        if (!reported) { reportKillFailure(); reported = true; }
+        setTimeout(reapGroup, 100); return;
+      }
+      try { process.kill(-pid, 'SIGKILL'); } catch (e) {
+        if ((e as NodeJS.ErrnoException).code === 'ESRCH') { finish(); return; }
+        if (!reported) { reportKillFailure(); reported = true; }
+      }
+      setTimeout(reapGroup, 100);
+    };
+    reapGroup();
   });
 });
 
