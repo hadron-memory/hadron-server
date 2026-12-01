@@ -89,7 +89,7 @@ import { requireWorkerProfileAccess } from './resolvers.worker.js';
 import { withReadableTask, withReadableApp } from './resolvers.agentTask.js';
 import { parseTaskHandle } from '../../../lib/agentTasks/handle.js';
 import { resolveNodeRevRef } from '../../../lib/entityRef/nodeRevRef.js';
-import { resolveMemoryRef } from '../../../lib/entityRef/memoryRef.js';
+import { resolveMemoryRef, resolveReadableMemoryRef } from '../../../lib/entityRef/memoryRef.js';
 import { MemoryNotFoundError } from '../../../lib/asset/gate.js';
 import { resolveNodeRefForCaller } from './resolvers.nodeRefAccess.js';
 import { recoveryMemoryIds } from './resolvers.recovery.js';
@@ -1447,7 +1447,11 @@ export const nodeQueries = {
         // when absent: that caller may already see the memory.) `allowed` is
         // the node-content gate this resolver already computed, so the
         // concealment costs no second authorization round (@copilot, #1350).
-        const { id: scopedMemoryId } = await resolveMemoryRef(ctx.db, memoryRef);
+        // #5779 (cor:urn:030:02): an ambiguous `memory:` whose claimants this caller can read none of answers the
+        // same MEMORY_NOT_FOUND, judged under this door's own gate (a branch-only memory counts as readable here).
+        const { id: scopedMemoryId } = await resolveReadableMemoryRef(
+          ctx.db, memoryRef, async (id) => branches.has(id) || (await allowed(id)),
+        );
         const branchOnlyScope = branches.has(scopedMemoryId) && !(await allowed(scopedMemoryId));
         if (!branchOnlyScope && !(await allowed(scopedMemoryId))) throw new MemoryNotFoundError(memoryRef);
         const node = await ctx.db.node.findFirst({
@@ -2836,8 +2840,11 @@ export const nodeQueries = {
         // missing one; the FORBIDDEN it used to throw disclosed existence.
         // Gated on `access`, the node-content filter computed above, rather
         // than a second authorization round (@copilot, #1350).
-        const { id: memId } = await resolveMemoryRef(ctx.db, memory!);
         const accessibleIds = access.memoryId as { in: string[] } | undefined;
+        // #5779: an ambiguous memory ref with no claimant inside `access` answers the same MEMORY_NOT_FOUND.
+        const { id: memId } = await resolveReadableMemoryRef(
+          ctx.db, memory!, async (id) => !accessibleIds || accessibleIds.in.includes(id),
+        );
         if (accessibleIds && !accessibleIds.in.includes(memId)) throw new MemoryNotFoundError(memory!);
         // Count cap: take MAX+1 to detect overflow, then fail loud rather than
         // silently returning a truncated subtree.
