@@ -1,3 +1,7 @@
+import { AppDeletePreviewCapacityError, previewAppDeleteAuthority, requireAppDeleteAccess } from './appDeleteAccess.js';
+import { isUndeletableSystemMemory, requireMemoryDeleteAccess } from './resolvers.memoryDeleteAccess.js';
+import { isReadOnlyImpersonation } from '../impersonationReadOnlyPlugin.js';
+import { isAuthorizationDenial } from './resolvers.helpers.js';
 import { judgeAppLinks } from '../../../lib/appMemoryLinks.js';
 import { readableSupersedingSessionId } from '../../../lib/sessionSuperseded.js';
 import { isNewInstallPayload } from './installationPayload.js';
@@ -139,6 +143,30 @@ import { secretFields } from './resolvers.secret.js';
 // Request-local only: a session list computes the event memory set once.
 type SessionEventMemorySet = { ids: string[]; delegatedMemoryId: string | null };
 const sessionEventMemoryReads = new WeakMap<Context, Promise<SessionEventMemorySet>>();
+/**
+ * #5797: the ONE rule behind `Memory.shares` and `Memory.canSeeShares` (cor:dmo:060:08, Proposed; cor:acl:010:02): the caller is the STRICT
+ * owner (`memory.userId`, acting as themselves) of a PERSONAL memory. No platform-admin or org-admin branch, no impersonation; a grantee reads
+ * their own row through `myShare`. Partial-select-safe: a parent loaded without `class` or `userId` has them fetched, never defaulted; a
+ * non-personal or missing memory answers false.
+ */
+async function callerMayReadShares(
+  ctx: Context,
+  g: { id: string; class?: string; userId?: string | null },
+): Promise<boolean> {
+  // Fast path: a loaded, non-personal class needs no scoping fields.
+  if (g.class !== undefined && g.class !== 'personal') return false;
+  let cls = g.class;
+  let uId = g.userId;
+  if (cls === undefined || uId === undefined) {
+    const m = await ctx.db.memory.findUnique({ where: { id: g.id }, select: { class: true, userId: true } });
+    if (!m) return false;
+    cls = m.class;
+    uId = m.userId;
+  }
+  if (cls !== 'personal') return false;
+  return isStrictOwner(ctx, uId);
+}
+
 function sessionEventMemoryIds(ctx: Context, parentSessionId: string): Promise<string[]> {
   let read = sessionEventMemoryReads.get(ctx);
   if (!read) {
@@ -1860,6 +1888,20 @@ export const typeResolvers = {
     },
   },
   Memory: {
+    // #5688: a row does not grant access to a nested memory; repeat the record read gate.
+    canDelete: async (m: { id: string }, _: unknown, ctx: Context) => {
+      try {
+        const memory = await loadReadableMemoryRecord(ctx, m.id) as import('../../../generated/prisma/index.js').Memory | null;
+        if (!memory) return null;
+        if (isReadOnlyImpersonation(ctx) || (!ctx.userId && !ctx.appId)) return false;
+        try { await requireMemoryDeleteAccess(ctx, memory); }
+        catch (error) { if (isAuthorizationDenial(error)) return false; throw error; }
+        return !isUndeletableSystemMemory(memory);
+      } catch (error) {
+        console.warn(`[Memory.canDelete] evaluation failed for ${m.id}:`, error);
+        return null;
+      }
+    },
     // A nested Memory parent is not independent authorization to expose per-file locs.
     lastSyncReport: async (m: { id: string }, _: unknown, ctx: Context) => {
       const record = await loadReadableMemoryRecord(ctx, m.id) as { lastSyncReport: string | null } | null;
@@ -1952,33 +1994,19 @@ export const typeResolvers = {
       _: unknown,
       ctx: Context,
     ) => {
-      // Fast path: a loaded, non-personal class has no shares and needs no
-      // scoping fields — skip the fallback fetch entirely.
-      if (g.class !== undefined && g.class !== 'personal') return [];
-      // Partial-select-safe: some query paths select Memory with only a subset
-      // of fields. Fetch the missing scoping fields rather than silently
-      // returning `[]` for a real personal memory (mirrors `members` above).
-      let cls = g.class;
-      let uId = g.userId;
-      if (cls === undefined || uId === undefined) {
-        const m = await ctx.db.memory.findUnique({
-          where: { id: g.id },
-          select: { class: true, userId: true },
-        });
-        if (!m) return [];
-        cls = m.class;
-        uId = m.userId;
-      }
-      if (cls !== 'personal') return [];
-      // #1647 (cor:acl:010:02, strict owner wins): the full share list names every co-grantee, so only the memory's
-      // strict owner reads it. No platform-admin or org-admin branch, no impersonation; a grantee reads their OWN row
-      // through `myShare` and never learns of the others.
-      if (!isStrictOwner(ctx, uId)) return [];
+      // #5797: ONE predicate, shared with `canSeeShares`, so the two cannot drift. Everyone else gets the empty list.
+      if (!(await callerMayReadShares(ctx, g))) return [];
       return ctx.db.memoryShare.findMany({
         where: { memoryId: g.id },
         orderBy: { createdAt: 'asc' },
       });
     },
+    // #5797 (cor:dmo:060:08, Proposed): whether the caller may read this memory's share list, derived by the predicate `shares` calls.
+    canSeeShares: async (
+      g: { id: string; class?: string; userId?: string | null },
+      _: unknown,
+      ctx: Context,
+    ) => callerMayReadShares(ctx, g),
     // #778: the CALLER'S OWN share of this memory (they are the grantee),
     // or null. Grantee-readable, and safe where `shares` is not: it reads at
     // most the single row keyed on the composite PK (memoryId, ctx.userId), so
@@ -2076,6 +2104,27 @@ export const typeResolvers = {
     portalUrl: (g: { urn?: string | null }) => portalUrlOfEntity('memory', g.urn),
   },
   App: {
+    // #5688: check the same row-read boundary as app(ref:) for nested Apps too.
+    canDelete: async (a: { id: string }, _: unknown, ctx: Context) => {
+      try {
+        const app = await ctx.db.app.findUnique({ where: { id: a.id } });
+        // myApp exposes the current live App to its App principal even when app(ref:) does not.
+        if (!app || (!(await canReadApp(ctx, app)) && !(ctx.appId === app.id && !app.deletedAt)) || await appMemberOnlyView(ctx, a.id)) return null;
+        if (isReadOnlyImpersonation(ctx)) return false;
+        try {
+          await requireAppDeleteAccess(ctx, app);
+          await previewAppDeleteAuthority(ctx, app);
+          return true;
+        } catch (error) {
+          if (isAuthorizationDenial(error) || (error instanceof GraphQLError && error.extensions.code === 'APP_DELETED')) return false;
+          throw error;
+        }
+      } catch (error) {
+        if (error instanceof AppDeletePreviewCapacityError) return null;
+        console.warn(`[App.canDelete] evaluation failed for ${a.id}:`, error);
+        return null;
+      }
+    },
     /**
      * #4464 stage 1: the App's own role is deprecated — the field answers the
      * constant READER whatever the row stores, and no writer persists a

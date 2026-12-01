@@ -1,5 +1,6 @@
 import { GraphQLError } from 'graphql';
 import { encryptToken, decryptToken } from './tokenCrypto.js';
+import { assertNoReservedJsonKey } from './jsonKeyReserved.js';
 import type { PrismaClient } from '../generated/prisma/index.js';
 import type { WebFetchAuth } from './webfetchClient.js';
 
@@ -169,6 +170,8 @@ export interface SecretPayloadOptions {
 export function validateUnchangedSecretMetadata(kind: string, metadata: unknown, storedMetadata: unknown): Record<string, unknown> {
   if (!(SECRET_KINDS as readonly string[]).includes(kind)) throw badInput(`Unknown secret kind "${kind}".`);
   if (metadata != null && (typeof metadata !== 'object' || Array.isArray(metadata))) throw badInput('metadata must be a JSON object.');
+  // #5733: every door runs this after its owner gate and before any write; the stored metadata cannot hold the key.
+  assertNoReservedJsonKey({ metadata });
   let normalized = (metadata ?? {}) as Record<string, unknown>;
   if (kind === 'webfetch-auth') {
     const type = (storedMetadata as Record<string, unknown> | null)?.type;
@@ -198,6 +201,9 @@ export function validateSecretPayload(
   if (metadata != null && (typeof metadata !== 'object' || Array.isArray(metadata))) {
     throw badInput('metadata must be a JSON object.');
   }
+  // #5733: every door runs this after its owner gate and before any write (the value is stringified and encrypted, so only
+  // the metadata is stored as JSON).
+  assertNoReservedJsonKey({ metadata });
   const given = (metadata ?? {}) as Record<string, unknown>;
 
   let normalized: Record<string, unknown> = given;
