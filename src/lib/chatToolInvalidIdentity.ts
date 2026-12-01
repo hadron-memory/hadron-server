@@ -10,6 +10,31 @@
  * opaque handle only — the bot/app tokens and the registration key never reach it, this error, or the intent row.
  */
 import { GraphQLError } from 'graphql';
+import * as Sentry from '@sentry/node';
+
+/**
+ * #5662: an invalid-identity answer that named NO usable id (the tool may hold a registration nothing can name). Only a
+ * diagnostic: no intent can be recorded for it and no teardown is attempted, so this event makes the case visible and
+ * closes nothing (the registration stays at the tool until an operator cleans it; the tool-side listing gap and #5629
+ * are separate).
+ */
+export const CHAT_TOOL_NO_USABLE_ID_TAG = 'chat_tool_teardown.invalid_identity_no_usable_id';
+
+/**
+ * One Sentry event for the no-usable-id answer. Carries kind and provider ONLY: there is no id to name, and no token or
+ * provider error text may reach it. Fingerprinted per kind (a fingerprint groups events, it does not dedupe them).
+ * Never throws: it runs on the refusal path.
+ */
+export function reportInvalidIdentityNoUsableId(kind: 'telegram' | 'slack', provider: string): void {
+  try {
+    Sentry.captureMessage('Chat tool answered an invalid identity with no usable connection id: the tool may hold a registration nothing can name', {
+      level: 'error',
+      tags: { [CHAT_TOOL_NO_USABLE_ID_TAG]: 'true', kind },
+      fingerprint: [CHAT_TOOL_NO_USABLE_ID_TAG, kind],
+      extra: { kind, provider },
+    });
+  } catch { /* an alarm must not break the refusal */ }
+}
 
 export class ToolInvalidIdentityError extends GraphQLError {
   /** The tool connection id the answer named, when one is usable; null when the answer named none core could use. */

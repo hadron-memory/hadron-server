@@ -26,18 +26,6 @@ const EXEMPT_AUDIT_COLUMNS = new Set([
   // #2441 — adoption events are append-only history of who approved, declined
   // or revoked an automation; sealed like the stream above.
   'automation_adoption_events.actor_user_id',
-  // #2484 — an App's write grant is the sealed record of who delegated and who ended it, and its events are
-  // append-only (triggers refuse the UPDATE a retarget would need). For a personal or private memory the grant also
-  // fails closed after a merge: the write-time check requires the grantor to still own the memory, so a retargeted
-  // owner simply re-grants. Pinned in lib/appWriteGrant.test.ts.
-  'app_memory_write_grants.granted_by',
-  'app_memory_write_grants.revoked_by',
-  'app_memory_write_grant_events.actor_user_id',
-  // #2883 — an automation's read grant is the sealed record of who gave and who ended it; its events are
-  // append-only. Nothing at read time consults the giver, so a merged-away giver changes no admission.
-  'app_automation_read_grants.granted_by',
-  'app_automation_read_grants.revoked_by',
-  'app_automation_read_grant_events.actor_user_id',
   // #3350 — team-snapshot grants have the same sealed actor history. A giver merge does not change admission.
   'app_automation_team_snapshot_grants.granted_by',
   'app_automation_team_snapshot_grants.revoked_by',
@@ -97,10 +85,6 @@ describe('mergeUsers audit actor registry', () => {
           OR (table_name = 'agent_team_hosts' AND column_name IN ('created_by_user_id', 'removed_by_user_id'))
           OR (table_name = 'agent_team_events' AND column_name IN ('actor_user_id', 'acknowledged_by_user_id'))
           OR (table_name = 'automation_adoption_events' AND column_name = 'actor_user_id')
-          OR (table_name = 'app_memory_write_grants' AND column_name = 'granted_by')
-          OR (table_name = 'app_memory_write_grant_events' AND column_name = 'actor_user_id')
-          OR (table_name = 'app_automation_read_grants' AND column_name = 'granted_by')
-          OR (table_name = 'app_automation_read_grant_events' AND column_name = 'actor_user_id')
           OR (table_name = 'app_automation_team_snapshot_grants' AND column_name = 'granted_by')
           OR (table_name = 'app_automation_team_snapshot_grant_events' AND column_name = 'actor_user_id')
           OR (table_name = 'grant_events' AND column_name = 'actor_user_id')

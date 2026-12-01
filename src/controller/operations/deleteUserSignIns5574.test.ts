@@ -43,6 +43,21 @@ describe('account deletion ends the target\'s sign-in roots (#5574)', () => {
     expect((await db.signIn.findUniqueOrThrow({ where: { id: s.id } })).endedAt).toBeNull();
   });
 
+  // #5646: every pin above is a self-delete (actor == target), so a filter keyed on the ACTOR would pass them all.
+  // A platform admin erasing another person ends the TARGET's sign-in and leaves the admin's own live.
+  it('an admin deleting another person ends the target\'s sign-in, not the admin\'s own', async () => {
+    const admin = (await db.user.create({ data: { handle: 'si-admin', email: 'si-admin@example.test', roles: ['ADMIN'] } })).id;
+    const target = await createSignIn(db, { userId: ana, method: 'email', passkeyId: null });
+    const own = await createSignIn(db, { userId: admin, method: 'email', passkeyId: null });
+    await deleteUserAccount(db, { targetUserId: ana, actorUserId: admin, reason: 'test 5646' });
+    const targetAfter = await db.signIn.findUniqueOrThrow({ where: { id: target.id } });
+    expect(targetAfter.endedAt).not.toBeNull();
+    expect(targetAfter.endReason).toBe('account-deleted');
+    const ownAfter = await db.signIn.findUniqueOrThrow({ where: { id: own.id } });
+    expect(ownAfter.endedAt).toBeNull();
+    expect(ownAfter.endReason).toBeNull();
+  });
+
   it('commits with the deletion or not at all: a failing deletion leaves the sign-in live', async () => {
     const s = await createSignIn(db, { userId: ana, method: 'email', passkeyId: null });
     await db.$executeRawUnsafe(`CREATE OR REPLACE FUNCTION test_fail_signin5574() RETURNS trigger LANGUAGE plpgsql AS $$
