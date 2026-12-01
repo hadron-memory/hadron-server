@@ -1,7 +1,7 @@
-import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
 /**
- * #2017 (S1) — `deliveryBatches`: who may read a host's batches, and that every read is recorded.
- * cor:agt:080:22 (host arm, R4), :23, :26; cor:agt:070:04, :07.
+ * #5734 / #5790 — HOST_NOT_REGISTERED: a host key that holds both scopes and its binding but has no live
+ * registration is refused on due wakes, wake acknowledgement and batch reads, with no side effect and one message.
+ * Scope and binding are judged before registration. cor:agt:070:01, cor:agt:080:22.
  */
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -11,6 +11,7 @@ import { db } from '../../../integrations/db/client.js';
 import { cleanDb } from '../../../test/helpers.js';
 import { waitForLockWaitersOfType } from '../../../test/lockWait.js';
 import { generateId } from '../../../lib/id.js';
+import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
 import { runAsActor } from '../../../lib/requestActor.js';
 import { APP_KEY_PREFIX, hashAppKey } from '../../../middleware/auth.js';
 import { ensureChannelWithRoot } from '../../../lib/channels.js';
@@ -36,6 +37,17 @@ async function code(p: Promise<unknown>): Promise<string | undefined> {
     return (e as GraphQLError).extensions?.code as string;
   }
   return undefined;
+}
+
+const NOT_REGISTERED_MESSAGE = 'Host has no live registration. Register the host and retry.';
+async function refusal(p: Promise<unknown>): Promise<{ code?: string; message?: string }> {
+  try {
+    await p;
+  } catch (e) {
+    expect(e).toBeInstanceOf(GraphQLError);
+    return { code: (e as GraphQLError).extensions?.code as string, message: (e as GraphQLError).message };
+  }
+  return {};
 }
 
 let org: { id: string; urn: string };
@@ -119,8 +131,10 @@ describe('#5734 host registration refusal', () => {
   it.each(['lost', 'never'] as const)('a %s registered host gets the new refusal on due wakes', async state => {
     if (state === 'lost') await lose();
     else expect(await db.hostRegistration.count({ where: { appId: app.id, hostId: 'never' } })).toBe(0);
-    expect(await code(due(false, state === 'never' ? neverKey : hostKey))).toBe('HOST_NOT_REGISTERED');
-    expect(await db.appKeyWakeRead.count({ where: { appKeyId: hostKey.id } })).toBe(0);
+    const used = state === 'never' ? neverKey : hostKey;
+    const before = await db.appKeyWakeRead.count({ where: { appKeyId: used.id } });
+    expect(await refusal(due(false, used))).toEqual({ code: 'HOST_NOT_REGISTERED', message: NOT_REGISTERED_MESSAGE });
+    expect(await db.appKeyWakeRead.count({ where: { appKeyId: used.id } })).toBe(before);
   });
 
   it('preview refuses a lost host', async () => {
@@ -140,7 +154,10 @@ describe('#5734 host registration refusal', () => {
   it.each(['lost', 'never'] as const)('a %s registered host gets the new refusal on batch read', async state => {
     if (state === 'lost') await lose();
     else expect(await db.hostRegistration.count({ where: { appId: app.id, hostId: 'never' } })).toBe(0);
-    expect(await code(read(state === 'never' ? neverKey : hostKey))).toBe('HOST_NOT_REGISTERED');
+    const used = state === 'never' ? neverKey : hostKey;
+    const before = await db.workerDeliveryChannel.count();
+    expect(await refusal(read(used))).toEqual({ code: 'HOST_NOT_REGISTERED', message: NOT_REGISTERED_MESSAGE });
+    expect(await db.workerDeliveryChannel.count()).toBe(before);
   });
 
   it('a lost host gets the new refusal on an empty batch acknowledgement and records it', async () => {
@@ -161,36 +178,54 @@ describe('#5734 host registration refusal', () => {
     expect(await db.appKeyWakeRead.count({ where: { appKeyId: hostKey.id } })).toBe(0);
   });
 
-  it('due-wake read refuses a host lost after selection but before the final decision', async () => {
-    await postForBoth();
+  // #5790 F3: not a transaction count. The proxy hands each transaction callback a client that watches for the deciding
+  // registration read (a raw read of host_registrations FOR SHARE) and loses the registration just before it runs. The
+  // recorded order proves the loss came after the deciding transaction began and before its registration read.
+  function loseBeforeRegistrationRead(events: string[]) {
     const original = db.$transaction.bind(db);
-    let transactions = 0;
-    let changed = false;
-    const spy = vi.spyOn(db, '$transaction').mockImplementation((async (...args: any[]) => {
-      transactions++;
-      // The liveness read has its own transaction; the final answer is the third (#4273).
-      if (transactions === 3) { spy.mockRestore(); await lose(); changed = true; }
-      return (original as any)(...args);
-    }) as typeof db.$transaction);
+    const wrapTx = (tx: any) => new Proxy(tx, { get(target, prop) {
+      const value = Reflect.get(target, prop);
+      if (prop !== '$queryRaw' || typeof value !== 'function') return value;
+      return async (...args: any[]) => {
+        const text = Array.isArray(args[0]) ? args[0].join('') : String((args[0] as any)?.sql ?? args[0]);
+        if (/host_registrations/i.test(text) && !events.includes('lose')) { await lose(); events.push('lose'); }
+        if (/host_registrations/i.test(text)) events.push('registration-read');
+        return value.apply(target, args);
+      };
+    } });
+    return (async (...args: any[]) => {
+      if (typeof args[0] !== 'function') return (original as any)(...args);
+      const fn = args[0];
+      return (original as any)((tx: any) => { events.push('tx-begin'); return fn(wrapTx(tx)); }, ...args.slice(1));
+    }) as typeof db.$transaction;
+  }
+  const orderOf = (events: string[]) => {
+    const lost = events.indexOf('lose');
+    expect(lost).toBeGreaterThan(-1);
+    expect(events.slice(0, lost)).toContain('tx-begin');
+    expect(events.indexOf('registration-read', lost)).toBeGreaterThan(lost);
+    expect(events.slice(0, lost)).not.toContain('registration-read');
+  };
+
+  it('due-wake read refuses a host lost after selection but before the deciding registration read', async () => {
+    await postForBoth();
+    const events: string[] = [];
+    const watching = loseBeforeRegistrationRead(events); // binds the real $transaction before the spy replaces it
+    const spy = vi.spyOn(db, '$transaction').mockImplementation(watching);
     try {
-      expect(await code(due())).toBe('HOST_NOT_REGISTERED');
-      expect(changed).toBe(true);
-      expect(await db.appKeyWakeRead.count({ where: { appKeyId: hostKey.id } })).toBe(0);
+      expect(await refusal(due())).toEqual({ code: 'HOST_NOT_REGISTERED', message: NOT_REGISTERED_MESSAGE });
     } finally { spy.mockRestore(); }
+    orderOf(events);
+    expect(await db.appKeyWakeRead.count({ where: { appKeyId: hostKey.id } })).toBe(0);
   });
 
-  it('batch read refuses a host lost after entry but before its decision', async () => {
-    const original = db.$transaction.bind(db);
-    let changed = false;
+  it('batch read refuses a host lost after entry but before its deciding registration read', async () => {
+    const events: string[] = [];
     const wrapped = new Proxy(db, { get(target, prop) {
-      if (prop !== '$transaction') return Reflect.get(target, prop);
-      return async (...args: any[]) => {
-        if (!changed) { changed = true; await lose(); }
-        return (original as any)(...args);
-      };
-    }});
-    expect(await code(Q.deliveryBatches({}, { appRef: app.id }, keyCtx(hostKey, app.id, { db: wrapped })))).toBe('HOST_NOT_REGISTERED');
-    expect(changed).toBe(true);
+      return prop === '$transaction' ? loseBeforeRegistrationRead(events) : Reflect.get(target, prop);
+    } });
+    expect(await refusal(Q.deliveryBatches({}, { appRef: app.id }, keyCtx(hostKey, app.id, { db: wrapped })))).toEqual({ code: 'HOST_NOT_REGISTERED', message: NOT_REGISTERED_MESSAGE });
+    orderOf(events);
     expect(await db.workerDeliveryChannel.count()).toBe(0);
   });
 
