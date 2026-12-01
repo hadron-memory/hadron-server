@@ -85,6 +85,7 @@ describe('#4441 the withdraw verb: who, on what, and the record', () => {
     await M.setAppRoleList!({}, { appRef: app.id, purpose: 'REVIEW_WITHDRAW', roles: [] }, ctx(manager.id));
     await db.worker.update({ where: { id: sam.id }, data: { reportsToWorkerId: peter.id } });
     const { blind } = await negativeBlind();
+    await db.agentTask.update({ where: { id: build.id }, data: { assigneeUserId: null, assigneeWorkerId: peter.id } });
     expect(await code(asWorker(peter, (c) => withdraw(blind, c)))).toBe('REVIEW_WITHDRAW_FORBIDDEN');
     expect(await withdrawals(blind)).toHaveLength(0);
   });
