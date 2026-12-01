@@ -4019,6 +4019,7 @@ describe('#5579 — the needs-person escalation post', () => {
     expect(f.acked).toEqual([f.wakes[0].proof]);
     expect(archived()).toHaveLength(1);
     expect(log()).toContain('needs-person escalation not posted (posting directory unset)');
+    expect(f.headQueries).toEqual([]); // disabled posting must not perform an escalation lookup
   });
 
   it('an unchanged entry is never re-posted on a later pass (one post per entry, the retention dedupe)', async () => {
