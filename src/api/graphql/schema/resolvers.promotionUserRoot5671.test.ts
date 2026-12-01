@@ -286,6 +286,13 @@ describe('#5671 an organization rename leaves a user-rooted private memory where
     await expectHealed(memory.id, 'taken5671.test:diary', `${NEW_ORG}:diary`);
   }, 60_000);
 
+  it('a root another user holds under their own handle does not shield this user\'s row: it moves', async () => {
+    await row('other5671', 'private', `${ORG}:theirs`);
+    const memory = await row('mine5671', 'private', 'other5671:diary');
+    await rename();
+    await expectHealed(memory.id, 'other5671:diary', `${NEW_ORG}:diary`);
+  }, 60_000);
+
   it('control: only the private class is skipped', async () => {
     const memory = await row('someone5671', 'personal', 'someone5671:notes');
     await rename();
