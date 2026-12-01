@@ -99,7 +99,8 @@ describe('#5688 per-caller deletion capability', () => {
     expect(await mem(personal, 'reader', { impersonation: { orgId: org.id } })).toBeNull();
     expect(await appCan(userApp, 'reader', { impersonation: { orgId: org.id } })).toBeNull();
     expect(await memoryField({ id: shared.id }, {}, context(undefined, { appId: app.id }))).toBeNull();
-    expect(await appField({ id: app.id }, {}, context(undefined, { appId: app.id }))).toBeNull();
+    expect(await appField({ id: app.id }, {}, context(undefined, { appId: app.id }))).toBe(false);
+    expect(await appField({ id: userApp.id }, {}, context(undefined, { appId: app.id }))).toBeNull();
     expect(await mem(shared, 'admin', { impersonation: { orgId: org.id } })).toBe(false);
     expect(await appCan(app, 'admin', { impersonation: { orgId: org.id } })).toBe(false);
     expect(await mem(shared, 'reader', { appId: app.id, clientId: 'run:5688' })).toBe(false);
@@ -221,6 +222,16 @@ describe('#5688 per-caller deletion capability', () => {
     expect(await appCan(app, 'admin')).toBe(true);
     await expect((resolvers.Mutation as any).deleteApp({}, {ref: app.urn}, context(users.admin.id))).rejects.toThrow();
     await expect((resolvers.Mutation as any).deleteApp({}, {ref: app.id}, context(users.admin.id))).resolves.toBe(true);
+  });
+
+  it.each(['app-key', 'run'] as const)('a userless %s sees false on its own myApp and the mutation refuses', async (kind) => {
+    const ctx = context(undefined, {appId: app.id, clientId: kind === 'run' ? 'run:5688' : `app:${app.id}`});
+    const server = new ApolloServer<Context>({typeDefs, resolvers});
+    const response = await server.executeOperation({query: '{ myApp { id canDelete } }'}, {contextValue: ctx});
+    if (response.body.kind !== 'single') throw new Error('unexpected incremental response');
+    expect(response.body.singleResult.errors).toBeUndefined();
+    expect(response.body.singleResult.data).toEqual({myApp: {id: app.id, canDelete: false}});
+    await expect((resolvers.Mutation as any).deleteApp({}, {ref: app.id}, ctx)).rejects.toMatchObject({extensions: {code: 'FORBIDDEN'}});
   });
 
 });
