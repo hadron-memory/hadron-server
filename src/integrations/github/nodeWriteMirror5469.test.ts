@@ -456,7 +456,10 @@ describe('#5469 the trigger column list and the closed words', () => {
     const src = readFileSync(new URL('./nodeFrontmatter.ts', import.meta.url), 'utf8');
     const iface = /export interface FrontmatterNodeFields \{([\s\S]*?)\n\}/.exec(src)![1]!;
     const camel = [...iface.matchAll(/^\s{2}(\w+)\??:/gm)].map(m => m[1]!).filter(f => f !== 'id');
-    const snake = camel.map(f => f.replace(/[A-Z]/g, c => '_' + c.toLowerCase())).map(f => f === 'is_runnable' ? 'is_runnable' : f);
+    const snake = camel.map(f => f.replace(/[A-Z]/g, c => '_' + c.toLowerCase()));
+    // Non-vacuity floor (#5478): a reformat of the interface that the two-space regex no longer matches must fail here, not pass on an empty list.
+    // 18 fields at 4c103e8531, `id` excluded.
+    expect(camel.length).toBeGreaterThanOrEqual(18);
     expect(snake.filter(c => !EXPECTED.includes(c)), 'a FrontmatterNodeFields field the trigger does not watch').toEqual([]);
   });
 
