@@ -22,6 +22,8 @@ export interface Pause {
   fired: () => boolean;
   /** The backend PID of the paused transaction, once it has matched. */
   pausedPid: () => number | undefined;
+  /** The backend PIDs of every transaction the harness has opened, in the order they began. */
+  backends: () => readonly number[];
   restore: () => void;
 }
 
@@ -32,6 +34,7 @@ export function pauseAfter(marker: string): Pause {
   const transaction = db.$transaction.bind(db) as (...a: unknown[]) => Promise<unknown>;
   let fired = false;
   let pid: number | undefined;
+  const backends: number[] = [];
   let reach!: () => void;
   let release!: () => void;
   const reached = new Promise<void>((r) => { reach = r; });
@@ -43,6 +46,7 @@ export function pauseAfter(marker: string): Pause {
       const [{ backend }] = await (tx.$queryRawUnsafe as (sql: string) => Promise<{ backend: number }[]>)(
         'SELECT pg_backend_pid() AS backend',
       );
+      backends.push(backend);
       const wrap = (raw: Raw): Raw => async (strings, ...values) => {
         const out = await raw(strings, ...values);
         if (!fired && strings.join('?').includes(marker)) {
@@ -63,7 +67,7 @@ export function pauseAfter(marker: string): Pause {
       return (input as (t: unknown) => Promise<unknown>)(paused);
     }, options);
   }) as never);
-  return { reached, release, fired: () => fired, pausedPid: () => pid, restore: () => spy.mockRestore() };
+  return { reached, release, fired: () => fired, pausedPid: () => pid, backends: () => backends, restore: () => spy.mockRestore() };
 }
 
 /** How long the harness itself may take to reach each rendezvous before it fails the test. */
@@ -101,11 +105,16 @@ export async function raceUnderPause(
     await withDeadline(Promise.race([pause.reached, settlesEarly(a, 'the first mutation')]), 'the pause marker');
     const pid = pause.pausedPid();
     if (pid === undefined) throw new Error('the pause fired without a backend pid');
+    // The contender is a transaction the second mutation opens: one the harness records from here on.
+    const from = pause.backends().length;
     const b = start(second);
     const polling = { stop: false };
     try {
       await withDeadline(
-        Promise.race([untilBlockedBy(pid, polling), settlesEarly(b, 'the second mutation')]),
+        Promise.race([
+          untilContenderBlockedBy(pid, () => pause.backends().slice(from), polling),
+          settlesEarly(b, 'the second mutation'),
+        ]),
         'the second transaction blocking on the paused one',
       );
     } finally {
@@ -133,16 +142,24 @@ async function withDeadline<T>(p: Promise<T>, what: string): Promise<T> {
 }
 
 /**
- * Wait until some backend is blocked by the paused transaction's backend (`pg_blocking_pids` names it): the competing
- * rename has reached a lock the paused one holds. A backend waiting on any other lock does not count.
+ * Wait until a transaction of the second mutation (`contenders`: the backends it opened) is blocked by the paused
+ * transaction's backend (`pg_blocking_pids(contender)` names it). Another backend, or a wait on any other lock, does not
+ * count.
  */
-async function untilBlockedBy(pausedPid: number, polling: { stop: boolean }): Promise<void> {
+async function untilContenderBlockedBy(
+  pausedPid: number,
+  contenders: () => readonly number[],
+  polling: { stop: boolean },
+): Promise<void> {
   while (!polling.stop) {
-    const [{ n }] = await db.$queryRaw<{ n: number }[]>`
-      SELECT count(*)::int AS n FROM pg_stat_activity
-      WHERE datname = current_database() AND ${pausedPid}::int = ANY(pg_blocking_pids(pid))
-    `;
-    if (n > 0) return;
+    const pids = contenders().filter((p) => p !== pausedPid);
+    if (pids.length > 0) {
+      const [{ n }] = await db.$queryRaw<{ n: number }[]>`
+        SELECT count(*)::int AS n FROM unnest(${pids}::int[]) AS c(pid)
+        WHERE ${pausedPid}::int = ANY(pg_blocking_pids(c.pid))
+      `;
+      if (n > 0) return;
+    }
     await new Promise((r) => setTimeout(r, 25));
   }
 }
