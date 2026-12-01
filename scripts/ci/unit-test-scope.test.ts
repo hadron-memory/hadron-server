@@ -56,7 +56,9 @@ it('runs the selector over a real PR diff and includes non-import readers and sc
     writeFileSync(fake, `#!/bin/sh\n[ "$1" = --silent ] || exit 18\ncase "$*" in *--changed*) printf '[]';; *) printf '[{"file":"%s/src/reader.test.ts"},{"file":"%s/src/scan.test.ts"}]' "$PWD" "$PWD";; esac\n`);
     chmodSync(fake, 0o755);
     const output = join(dir, 'outputs'); writeFileSync(output, '');
-    execFileSync(process.execPath, [script, 'pull_request'], { cwd: dir, env: { ...process.env, PATH: `${join(dir, 'bin')}:${process.env.PATH}`, GITHUB_OUTPUT: output, SHARD_TOTAL: '4' } });
+    const log = execFileSync(process.execPath, [script, 'pull_request'], { cwd: dir, encoding: 'utf8', env: { ...process.env, PATH: `${join(dir, 'bin')}:${process.env.PATH}`, GITHUB_OUTPUT: output, SHARD_TOTAL: '4' } });
+    expect(log).toContain('selected src/reader.test.ts: text mentions source.ts');
+    expect(log).toContain('selected src/scan.test.ts: tree scanner');
     expect(readFileSync(output, 'utf8')).toContain('mode=related\n');
     expect(readFileSync(join(dir, 'selected-tests.txt'), 'utf8').split('\0').filter(Boolean)).toEqual(['src/reader.test.ts', 'src/scan.test.ts']);
   } finally { rmSync(dir, { recursive: true, force: true }); }
@@ -73,4 +75,17 @@ it('Vitest distributes five files over four nonempty shards', async () => {
   const { BaseSequencer } = await import('vitest/node');
   const sequencer = new BaseSequencer({} as never);
   expect([1, 2, 3, 4].map((i) => (sequencer as any).calculateShardRange(5, i, 4))).toEqual([[0, 2], [2, 3], [3, 4], [4, 5]]);
+});
+
+it('explains why a merge-group runs the full suite', async () => {
+  const { mkdtempSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join, resolve } = await import('node:path');
+  const { execFileSync } = await import('node:child_process');
+  const dir = mkdtempSync(join(tmpdir(), 'scope-full-5787-'));
+  try {
+    const output = execFileSync(process.execPath, [resolve('scripts/ci/unit-test-scope.mjs'), 'merge_group'], { cwd: dir, encoding: 'utf8' });
+    expect(output).toContain('scope: full, 0 selected');
+    expect(output).toContain('full suite reason: merge_group event');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });

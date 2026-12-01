@@ -27,6 +27,11 @@ function main() {
   const event = process.argv[2];
   if (!event) throw new Error('event required');
   let changes = [], selected = [], shards = [];
+  const reasons = new Map();
+  const add = (file, reason) => {
+    if (!reasons.has(file)) reasons.set(file, new Set());
+    reasons.get(file).add(reason);
+  };
   let mode = classify(event, [], []);
   if (event === 'pull_request') {
     const parts = run('git', ['diff', '--name-status', '-z', '--no-renames', 'HEAD^1', 'HEAD']).split('\0');
@@ -36,21 +41,26 @@ function main() {
       const list = (args) => JSON.parse(run('pnpm', ['--silent', 'exec', 'vitest', 'list', '--filesOnly', ...args, '--json'])).map((x) => relative(process.cwd(), x.file));
       const all = list([]);
       const related = list(['--changed', 'HEAD^1']);
-      const set = new Set(related);
+      for (const file of related) add(file, 'Vitest dependency graph');
       const names = changes.map(({path}) => basename(path));
       for (const file of all) {
         const body = readFileSync(file, 'utf8');
-        if (/\b(?:readdir(?:Sync)?|opendir(?:Sync)?|glob(?:Sync)?|walk(?:Sync)?)\s*\(|\bls-files\b|['"](?:find|grep|git grep)['"]/.test(body) || names.some((name) => body.includes(name))) set.add(file);
+        if (/\b(?:readdir(?:Sync)?|opendir(?:Sync)?|glob(?:Sync)?|walk(?:Sync)?)\s*\(|\bls-files\b|['"](?:find|grep|git grep)['"]/.test(body)) add(file, 'tree scanner');
+        for (const name of names) if (body.includes(name)) add(file, `text mentions ${name}`);
       }
-      for (const {path} of changes) if (isTest(path) && all.includes(path)) set.add(path);
-      selected = [...set].sort();
+      for (const {path} of changes) if (isTest(path) && all.includes(path)) add(path, 'changed test');
+      selected = [...reasons.keys()].sort();
       mode = classify(event, changes, selected);
       if (mode === 'related') shards = shardList(selected.length, all.length, Number(process.env.SHARD_TOTAL));
     }
   }
   for (const {status, path} of changes) console.log(`changed ${status} ${path}`);
   console.log(`scope: ${mode}, ${selected.length} selected`);
-  for (const path of selected) console.log(`selected ${path}`);
+  if (mode === 'full') {
+    const trigger = changes.find((change) => classify(event, [change], []) === 'full');
+    console.log(trigger ? `full suite reason: ${trigger.status} ${trigger.path}` : `full suite reason: ${event} event`);
+  }
+  for (const path of selected) console.log(`selected ${path}: ${[...reasons.get(path)].join(', ')}`);
   writeFileSync('selected-tests.txt', selected.map((x) => `${x}\0`).join(''));
   if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `mode=${mode}\nshards=${JSON.stringify(shards)}\nshard_count=${shards.length}\ncount=${selected.length}\n`);
 }
