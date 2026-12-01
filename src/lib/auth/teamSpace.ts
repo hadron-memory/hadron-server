@@ -86,6 +86,16 @@ export function isAppTenantRow(row: { organizationId: string | null }, app: { or
   return (row.organizationId ?? null) === (app.organizationId ?? null);
 }
 
+/**
+ * hadron-internal#96: "this row is App-scoped to THAT App" for the shared classes an App reaches by its id (an App-scoped
+ * `knowledge` memory, #653): the App's id AND its tenant, the same comparison as {@link isAppTenantRow}. A row that carries an
+ * organization App's id under another organization is not reached through that App. Never applied to `personal`/`private`
+ * (their own App AND Agent rule decides them) nor used to admit a `group` row (MemoryMembers alone, cor:acl:010:01 R1).
+ */
+export function isAppScopedRowOf(row: { appId: string | null; organizationId: string | null }, app: AppTenant): boolean {
+  return row.appId === app.id && isAppTenantRow(row, app);
+}
+
 /** The columns {@link isTeamSpaceRow} needs — select these on the memory. */
 export interface TeamSpaceRowShape {
   class: string;
