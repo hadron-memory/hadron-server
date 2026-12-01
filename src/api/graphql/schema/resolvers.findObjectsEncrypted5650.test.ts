@@ -59,20 +59,20 @@ describe('#5650 findObjects (GraphQL)', () => {
     expect(r.objects).toEqual([]);
     expect(r.total).toBe(0);
     expect((r.degraded ?? '').split(',')).toContain('encrypted_data_left_out');
-    expect(r.encryptedLeftOut).toEqual([enc.urn]);
+    expect(r.encryptedLeftOut).toEqual([`hrn:mem:${enc.urn}`]);
   });
 
   it('a data leaf nested deep, beside a properties leaf, or with a match, still names the memory', async () => {
     const props = { path: ['k'], as: 'number', eq: 1 };
     const deep = { and: [props, { or: [{ not: dataWhere }] }] };
-    expect((await find(enc.id, { where: deep })).encryptedLeftOut).toEqual([enc.urn]);
-    expect((await find(enc.id, { where: dataWhere, match: { k: 1 } })).encryptedLeftOut).toEqual([enc.urn]);
+    expect((await find(enc.id, { where: deep })).encryptedLeftOut).toEqual([`hrn:mem:${enc.urn}`]);
+    expect((await find(enc.id, { where: dataWhere, match: { k: 1 } })).encryptedLeftOut).toEqual([`hrn:mem:${enc.urn}`]);
   });
 
   it('the data leaf under and/or/not triggers it too', async () => {
     for (const where of [{ and: [dataWhere] }, { or: [dataWhere] }, { not: dataWhere }]) {
       const r = await find(enc.id, { where });
-      expect(r.encryptedLeftOut).toEqual([enc.urn]);
+      expect(r.encryptedLeftOut).toEqual([`hrn:mem:${enc.urn}`]);
     }
   });
 
@@ -114,7 +114,7 @@ describe('#5650 hadron_find_objects (MCP)', () => {
     expect(out.objects).toEqual([]);
     expect(out.total).toBe(0);
     expect(out.degraded.split(',')).toContain('encrypted_data_left_out');
-    expect(out.encryptedLeftOut).toEqual([enc.urn]);
+    expect(out.encryptedLeftOut).toEqual([`hrn:mem:${enc.urn}`]);
   });
 
   it('a tool error is not read as a notice', async () => {

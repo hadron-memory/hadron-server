@@ -116,6 +116,7 @@ import {
   memoryAccessFilter,
   isMemoryReadableCached,
   loadMemoryUrn,
+  safeCanonicalUrn,
   CONTENT_RAW_DEFAULT,
   readAiServiceConfigByUrn,
   aiConfigOwnerOf,
@@ -2582,7 +2583,13 @@ export const nodeQueries = {
       const run = async (a: FindNodesArgs) => {
         const r = await core(a);
         if (encryptedLeftOut.length === 0) return r;
-        return { ...r, degraded: mergeDegradedCodes(r.degraded, ENCRYPTED_DATA_LEFT_OUT), encryptedLeftOut: encryptedLeftOut.map((m) => m.urn) };
+        // #5746 (cor:urn:010:01): name each memory by its canonical emitted URN, composed exactly as `Memory.urn` does. A stored form
+        // that cannot be composed is served as stored (safeCanonicalUrn's fallback), never dropped (cor:sec:040:05).
+        return {
+          ...r,
+          degraded: mergeDegradedCodes(r.degraded, ENCRYPTED_DATA_LEFT_OUT),
+          encryptedLeftOut: encryptedLeftOut.map((m) => safeCanonicalUrn('memory', m.urn)),
+        };
       };
       if (scope == null || scope.trim() === '') return run(coreArgs);
 

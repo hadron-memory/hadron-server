@@ -479,7 +479,11 @@ import { serverInfoFieldPresence } from '../lib/signing/surface.js';
 // 0.77.0 — ADDITIVE (#5650, cor:sec:040:05 Decided; cor:api:170:03): `ObjectList` gains `degraded` and `encryptedLeftOut`, and `hadron_find_objects` adds the same two keys
 // to its output, ONLY when a `where` on `data` was asked of an encrypted memory (it answers empty with `degraded: encrypted_data_left_out` naming the memory instead of a
 // silent empty); `match`, `sort` and every other answer are unchanged. No migration.
-export const HADRON_SERVER_VERSION = '0.77.0';
+// 0.81.0 — BEHAVIOUR (no SDL shape change) (#5746, cor:urn:010:01; cor:sec:040:05): `encryptedLeftOut` on `findNodes` and `findObjects`, and the
+// `hadron_find_nodes` note and `hadron_find_objects` output that carry it, name each left-out memory by its canonical emitted URN (`hrn:mem:…`,
+// equal to `Memory.urn`) instead of the stored bare identifier (`<root>:<slug>`). A stored form that cannot be composed is named as stored, never
+// dropped. Which memories are named and when the notice fires are unchanged. No migration. (0.78.0-0.80.0 are claimed by open PRs.)
+export const HADRON_SERVER_VERSION = '0.81.0';
 
 /**
  * #1006 — the MCP surface's CAPABILITY tokens: what this build can actually do,

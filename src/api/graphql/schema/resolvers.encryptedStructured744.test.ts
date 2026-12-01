@@ -302,7 +302,7 @@ describe('#744 items 5 and 7 — findNodes where/sortProperty without a key', ()
         const r = await findNodes(c, { filter: { memoryRefs: [memoryId], where: dataWhere } });
         expect(locsOf(r)).toEqual([]);
         expect(codes(r)).toContain('encrypted_data_left_out');
-        expect(r.encryptedLeftOut).toEqual([encUrn]);
+        expect(r.encryptedLeftOut).toEqual([`hrn:mem:${encUrn}`]);
       }
     });
 
@@ -310,7 +310,7 @@ describe('#744 items 5 and 7 — findNodes where/sortProperty without a key', ()
       const r = await findNodes(ownerCtx, { filter: { memoryRefs: [plainId, memoryId], where: dataWhere } });
       expect(locsOf(r)).toEqual(['p.a']);
       expect(codes(r)).toContain('encrypted_data_left_out');
-      expect(r.encryptedLeftOut).toEqual([encUrn]);
+      expect(r.encryptedLeftOut).toEqual([`hrn:mem:${encUrn}`]);
     });
 
     it('sortProperty on data: the same notice, mixed and encrypted only', async () => {
