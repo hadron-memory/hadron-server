@@ -331,19 +331,23 @@ deployment state, kept in Hadron:
 
 ## Merge notes (merge queue, #4819)
 
-`main` is meant to merge through a GitHub **merge queue** once the repository admin has applied the ruleset described in
-#4819 (the exact settings are in that PR's body). The queue builds `main` plus the entry, and plus the entries ahead of it,
+`main` merges through a GitHub **merge queue**, set by the `main` ruleset (id 25457960; the settings as first applied are
+in #4819's PR body). The queue builds `main` plus the entry, and plus the entries ahead of it,
 and runs the required checks on that merged tree through the `merge_group` event, so two PRs that are green alone and
 break together fail in the queue and not on `main`.
 
-- **Required checks:** `test`, `tsc`, `no-agent-specific-code`, `no-station-refs` and `urn-rename-aliased`. Only these gate a queue
+- **Required checks:** `tsc`, `no-agent-specific-code`, `no-station-refs` and `urn-rename-aliased`. **`test` (Unit Tests) is
+  temporarily NOT required** (removed 2026-11-30 at Holger's instruction; read the live ruleset for the current list), so
+  while it is out the queue does not wait for the suite and a red run does not block a merge. It is meant to be required,
+  and the contract test below still treats it as required. Only required checks gate a queue
   entry. The other workflows that list `merge_group` report a result on the merged tree but do **not** block the merge, so a red
   one is a finding to act on, not a stop. `tsc` has no `paths:` filter on any trigger on purpose: a required check that a path
   filter keeps from running never reports, so it would block every PR (and every queue entry) that touches no `.ts` file.
 - **A new workflow needs a decision.** `scripts/check-merge-queue-workflows.test.ts` has one entry per workflow file (in the queue
   or not, and why) and fails on a workflow that has none. It also fails if a required job is skipped, matrixed or renamed on a
   `merge_group` event (a skipped job reports as passing, a matrix renames the check), or if a required workflow could cancel a
-  queue entry. A workflow whose base logic reads `github.base_ref`, the PR's labels or `github.event.before` must get its own
+  queue entry. It admits one job-level `if:` that reads the event: the exact draft guard on `test.yml`'s `test` job (#5765),
+  which is true on every `merge_group` event. A workflow whose base logic reads `github.base_ref`, the PR's labels or `github.event.before` must get its own
   `merge_group` branch first (a queue entry has none of them); `migration-replay.yml` and `graphql-sdl-parse.yml` are left out for
   that reason today. A queued workflow also may not mention `secrets` or declare a write permission (pinned), because a queue run
   executes the merged tree in the base repository's context. A workflow with no `permissions:` block gets the repository default
@@ -356,8 +360,9 @@ break together fail in the queue and not on `main`.
   approval still holds when only comments or tests changed), and then you enqueue the PR again. Do not re-run a red required
   check hoping it turns green: a shard that fails for a reason unrelated to your change is a known-flaky finding to record on
   its issue, and one re-run of just that shard, with the evidence posted, is the most you do.
-- **Until the ruleset is applied,** the rule stays as it was: before a merge, run `tsc` and the focused suites on a scratch
-  merge with current `main`.
+- **Unit Tests runs (#5765):** on a pull request that is ready for review and on every queue entry. A draft pull request
+  skips them (a skipped `test` is not a pass: nothing ran), and marking it ready starts a run. A push to `main` starts
+  none: the queue entry's run is on the same commit, so look for `main`'s result under the `merge_group` event.
 
 ## Seed fixtures (post-008-agent-installation)
 
