@@ -301,7 +301,7 @@ export type AlarmSubscription = { types: readonly string[]; since: Date };
  * tick (live, enabled, not stopped, a tick newer than the last acknowledged) and decides who may READ them (the App's
  * events, cor:agt:050:21): this only says what is pending, as `pendingTaskWakes` does.
  *
- * - An alarm holds for a worker ONCE: raised at or after the subscription began (history never wakes), of a writable kind
+ * - An alarm holds for a worker ONCE: raised at or after the SUBSCRIPTION began (an alarm raised before it never wakes; the start is the subscription's, not the kind's: adding an alarm kind to a ticker a worker already subscribes to also wakes it for that kind's alarms raised since the subscription began that are still open and unacknowledged. Proposed, for Holger to confirm; the safeguard is the wider-edit check on adding a reason, cor:agt:080:20), of a writable kind
  *   (`team.dark` and the legacy cadence spelling never match), in the worker's own App, unacknowledged, still current
  *   (the same episode rules as the chain's own wake: an open task, an open episode), the App live, and not yet delivered to
  *   this worker at ANY chain position, so a subscriber who is also in the chain is woken once. Acknowledging the wake records

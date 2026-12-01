@@ -141,6 +141,16 @@ describe('a subscriber who is later reached by the alarm\'s own chain (Betty BLI
   });
 });
 
+describe('a kind added to an existing subscription (Proposed: Vera, for Holger to confirm)', () => {
+  it('wakes the subscriber for open alarms of that kind raised since the subscription began, once', async () => {
+    const t = await subscribed(['alarm:alarm.start-failing'], { since: new Date(Date.now() - 60 * MIN) });
+    const early = await postLimitAlarm({ createdAt: new Date(Date.now() - 20 * MIN) });
+    expect(alarmReasonsOf(await dueFor(), liam.id)).toEqual([]);
+    await db.ticker.update({ where: { id: t.id }, data: { reasons: ['alarm:alarm.start-failing', 'alarm:alarm.post-limit'] } });
+    expect(alarmReasonsOf(await dueFor(), liam.id).map((r) => r.eventId)).toEqual([early.id]);
+  });
+});
+
 describe('what does NOT wake', () => {
   it('a ticker subscribed to a different alarm kind', async () => {
     await subscribed(['alarm:stall.no-progress']);
@@ -160,7 +170,7 @@ describe('what does NOT wake', () => {
     expect((await dueFor()).wakes).toEqual([]);
   });
 
-  it('an alarm raised BEFORE the subscription began (it is woken when an alarm is RAISED, never for history)', async () => {
+  it('an alarm raised BEFORE the subscription began never wakes (the start is the subscription\'s: a kind added later to an existing subscription also covers open alarms raised since it began; Proposed)', async () => {
     const early = new Date(Date.now() - 20 * MIN);
     await postLimitAlarm({ createdAt: early });
     await subscribed(['alarm:alarm.post-limit'], { since: new Date(Date.now() - 5 * MIN) });
