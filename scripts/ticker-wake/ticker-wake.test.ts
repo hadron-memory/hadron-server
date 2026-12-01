@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { spawn, type ChildProcess } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -3725,7 +3725,15 @@ describe('#5579 — the needs-person escalation post', () => {
     writeFileSync(executable, `#!/bin/sh\npwd > '${join(dir, 'post-cwd.txt')}'\n`); chmodSync(executable, 0o755);
     const run: Runner = (argv) => base(argv[0] === executable ? ['hadron', ...argv.slice(1)] : argv);
     await pass({ ...c, hadronCli: executable, tickerEscalation: { postingDir } }, run, { now: () => T0 }, (l) => lines.push(l));
-    expect(readFileSync(join(dir, 'post-cwd.txt'), 'utf8').trim()).toBe(postingDir);
+    expect(realpathSync(readFileSync(join(dir, 'post-cwd.txt'), 'utf8').trim())).toBe(realpathSync(postingDir));
+  });
+
+  it('#5626 missing posting directory fails at spawn without blocking delivery', async () => {
+    const { c, run } = twoRetained();
+    await pass({ ...c, tickerEscalation: { postingDir: join(dir, 'missing') } }, run, { now: () => T0 }, (l) => lines.push(l));
+    expect(log()).toContain('needs-person escalation not posted (post failed: exit 1)');
+    expect(f.sent).toHaveLength(2);
+    expect(archived()).toHaveLength(2);
   });
 
   it('#5626 posts retained escalations even if another delivery throws', async () => {
@@ -3736,6 +3744,8 @@ describe('#5579 — the needs-person escalation post', () => {
     };
     await expect(pass(c, run, { now: () => T0, runPost: f.runPost }, (l) => lines.push(l))).rejects.toThrow('delivery failed');
     expect(f.posts, log()).toHaveLength(1);
+    expect(f.posts[0].argv.at(-1)).toContain('Worker0 (w-0)');
+    expect(archived().map((entry) => entry.workerId)).toEqual(['w-0']);
   });
 
   it('#5626 serializes two tail posts without overlap', async () => {

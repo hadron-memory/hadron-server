@@ -98,6 +98,7 @@ const ENTRY = {
 describe('#5626 — deterministic manager ordering', () => {
   it.each(['app', 'org'] as const)('%s manager IDs use code-unit order even under Czech collation', async (arm) => {
     const original = String.prototype.localeCompare;
+    expect(original.call('ch', 'ci', 'cs')).toBeGreaterThan(0); // fail loudly if the runtime lacks Czech collation
     String.prototype.localeCompare = function (other: string) { return original.call(String(this), other, 'cs'); };
     try {
       const members = [
@@ -342,8 +343,8 @@ describe('#5579 — posting (one closed-code line per outcome; never throws; nev
     expect(p.calls).toHaveLength(0);
     expect(c.lines).toEqual(['needs-person escalation not posted (posting directory unset)']);
   });
-  it('unbound directory (CLI exit 4): one attempt, one closed-code line, no fallback credential', async () => {
-    const p = postSpy(() => ({ code: 4, stdout: '', stderr: '' }));
+  it.each(['', JSON.stringify({ error: { code: 4, message: 'no worker session is bound' } })])('unbound directory (CLI exit 4): one attempt and one closed-code line', async (stdout) => {
+    const p = postSpy(() => ({ code: 4, stdout, stderr: '' }));
     const c = capture();
     await postNeedsPersonEscalation(esc('/tmp/posting'), walkRun({ 'w-ada': { id: 'w-bruce', name: 'Bruce' } }).run, p.run, WORKER, ENTRY, c.log);
     expect(p.calls).toHaveLength(1); // sent once, never retried

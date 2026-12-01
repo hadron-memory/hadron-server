@@ -527,9 +527,10 @@ export async function postNeedsPersonEscalation(
       return;
     }
     if (res.code === 0) { log(`needs-person escalation posted to ${escField(destination.target.name, 64)}`); return; }
-    if (res.code === 4) { log('needs-person escalation not posted (posting directory unbound)'); return; }
     const refused = chatRefusalCode(res);
-    log(`needs-person escalation not posted (${refused ? `refused: ${refused}` : `post failed: exit ${res.code}`})`);
+    if (refused) { log(`needs-person escalation not posted (refused: ${refused})`); return; }
+    if (res.code === 4) { log('needs-person escalation not posted (posting directory unbound)'); return; }
+    log(`needs-person escalation not posted (post failed: exit ${res.code})`);
   } catch (e) {
     log(`needs-person escalation not posted (post failed: ${describeError(e)})`);
   }
@@ -544,7 +545,7 @@ export async function postNeedsPersonEscalation(
 function chatRefusalCode(res: RunResult): string | undefined {
   try {
     const err = JSON.parse(res.stdout)?.error;
-    if (!err || typeof err !== 'object') return undefined;
+    if (!err || typeof err !== 'object' || typeof err.serverCode !== 'string') return undefined;
     return safeCode(err.serverCode) ?? 'other';
   } catch {
     return undefined;
@@ -1520,7 +1521,7 @@ export async function pass(cfg: Config, run: Runner, opts: Opts = {}, log: Log =
         await postNeedsPersonEscalation(cfg, runAsync, runPost, e.worker, e.entry, (m) => log(`${ts} ${e.worker.name}: ${m}`));
       }
     };
-    await Promise.all(Array.from({ length: 1 }, escalationLane));
+    await escalationLane();
   }
   if (!dry && holds.size) {
     const plain = (v: unknown, re: RegExp): string => (typeof v === 'string' && re.test(v) ? v : '-');
