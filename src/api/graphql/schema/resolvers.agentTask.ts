@@ -140,6 +140,7 @@ import {
 import { loadAppModelGroups, matchAfterChange, matchTaskNow, matchTaskNowInTx } from '../../../lib/agentTasks/matcher.js';
 import { normalizeModelGroupName } from '../../../lib/agentTasks/modelGroups.js';
 import { checkAgainstTeamSchema, normalizeTaskProperties, propertiesFingerprint, type PropertiesFingerprint } from '../../../lib/agentTasks/properties.js';
+import { assertNoReservedJsonKey } from '../../../lib/jsonKeyReserved.js';
 import { checkOutcomeInTeamSet } from '../../../lib/agentTasks/outcomeSet.js';
 import { checkExternalIdText, normalizeExternalId, normalizeTaskReferences, referenceKind, storedTaskReferences, REFERENCE_KIND_TO_GQL, TaskReferenceError, TASK_EXTERNAL_ID_MAX, TASK_REFERENCE_TARGET_MAX, type TaskReference } from '../../../lib/agentTasks/references.js';
 import { isUniqueViolationOn } from '../../../auth/userProvision.js';
@@ -2008,6 +2009,7 @@ export const agentTaskMutations = {
     } catch { throw badInput('payload must be a JSON object of at most 4096 bytes.'); }
     if (Buffer.byteLength(serialized, 'utf8') > 4096) throw badInput('payload must be a JSON object of at most 4096 bytes.');
     const value = JSON.parse(serialized) as Prisma.InputJsonObject;
+    assertNoReservedJsonKey({ payload: value }); // #5733: after the App gate, before the event is written
     const eventId = await inTaskWriteTx(ctx, app, actor, () => appNotFound(args.appRef), async (tx, txCtx, fresh) => {
       requireAppActionCode(fresh.urn, args.code);
       let taskId: string | null = null;

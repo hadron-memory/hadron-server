@@ -4261,7 +4261,14 @@ export const typeDefs = `#graphql
     attachedById: ID
     attachedByHandle: String
     createdAt: DateTime!
-    "Whether the link counts right now."
+    """
+    Whether the link stands right now: its App is live, the attacher still reads the memory in their own right, and the memory
+    is one a link may carry (a 'personal' or 'private' memory only when it is the App owner's; no other user-owned memory, #5345).
+    Whether a link stands and whether anyone reads the memory are separate questions: a link gives no read on its own, standing
+    or not (hrn:node:hadronmemory.com:specs:cor:dmo:060:22). The App's key or userless runs read an attached memory only as they
+    would unlinked: a memory outside the App through a live memory.read grant (#5321) that names it (signed, not revoked or
+    expired, still within its giver's own read), or one the key reads already (such as its own App's shared memories, #5398).
+    """
     active: Boolean!
   }
 
@@ -5069,6 +5076,10 @@ export const typeDefs = `#graphql
     """
     shares: [MemoryShare!]!
     """
+    True only when the caller is the strict owner of this personal memory (the same rule \`shares\` applies); false for everyone else, including impersonation and platform admins. Answers whether the caller may read the share list; do not use it to offer share changes.
+    """
+    canSeeShares: Boolean!
+    """
     The caller's OWN share of this memory (they are the grantee), or
     null. Grantee-readable — unlike shares (strict owner only),
     this returns at most the single MemoryShare row keyed
@@ -5829,7 +5840,7 @@ export const typeDefs = `#graphql
   """
   #4005: PASS = exactly ONE respond call with a string message and every required field, whichever tool choice was sent.
   FAIL_TEXT_ONLY = no tool call. FAIL_OTHER_TOOL = a call to a tool that was not offered. FAIL_MULTIPLE_CALLS = more than one call.
-  FAIL_MALFORMED = one respond call whose arguments do not fit its schema. FAIL_PROVIDER_UNAVAILABLE = the call failed or timed out, or
+  FAIL_MALFORMED = one respond call whose arguments do not fit its schema. FAIL_TRUNCATED = the response ended at the probe's output cap and the respond call is unparseable or an object that only lacks a required field, so the cap can explain it (#5668); a parsed non-object or any present field of the wrong type stays FAIL_MALFORMED. FAIL_PROVIDER_UNAVAILABLE = the call failed or timed out, or
   none could be made (no key, an unbuildable config, a quota refusal). UNSUPPORTED_PROVIDER = the provider is not offered tools.
   """
   enum ChatProbeStatus {
@@ -5840,6 +5851,7 @@ export const typeDefs = `#graphql
     FAIL_MALFORMED
     FAIL_PROVIDER_UNAVAILABLE
     UNSUPPORTED_PROVIDER
+    FAIL_TRUNCATED
   }
 
   "#4005: how a chat turn offers its respond tool."
@@ -13121,20 +13133,20 @@ export const typeDefs = `#graphql
   type Mutation {
     "#3448 — owner-chain only, never the assignee (hrn:node:hadronmemory.com:specs:cor:agt:050:09). Non-empty unique colon-separated atom slots, at most 64 characters each; latest event replaces the schedule. Dropping a current negative slot at the frozen head refuses REVIEW_SEAT_NOT_SUPERSEDABLE, unless that negative was withdrawn (#4441, withdrawReviewVerdict). All five protocol commands refuse finished/cancelled written tasks with TASK_ENDED after checking authority."
     setReviewSchedule(taskRef: ID!, slots: [String!]!): PrProtocolResult!
-    "#3448 — the assignee freezes a full 40-hex head on a task with a pull_request reference (hrn:node:hadronmemory.com:specs:cor:agt:050:08). Any child seat's newest negative verdict at that SHA, including a superseded seat or dropped slot, refuses REVIEW_SEAT_NOT_SUPERSEDABLE: returning to an old head cannot erase a finding. A negative withdrawn by its holder or the coordinator (#4441) no longer refuses."
+    "#3448 — the assignee freezes a full 40-hex head on a task with a pull_request reference (hrn:node:hadronmemory.com:specs:cor:agt:050:08). Any child seat's newest negative verdict at that SHA, including a superseded seat or dropped slot, refuses REVIEW_SEAT_NOT_SUPERSEDABLE: returning to an old head cannot erase a finding. A negative withdrawn by an authorized actor (#4441) no longer refuses."
     freezePullRequestHead(taskRef: ID!, head: String!): PrProtocolResult!
     "#3448 — Order: schedule, freeze, seat, verdict, finish; a seat binds only while its own task is live. A native negative verdict at a head blocks every slot there; the head must move. TASK_ENDED and REVIEW_SEAT_UNASSIGNED name the remedy (a signed PR receipt at the exact head is the record); REVIEW_HEAD_MISMATCH says to bind at the frozen head. Seat owner-chain binds a direct child to a scheduled slot at the frozen head. A current seat's CHANGES_REQUESTED, FAIL or REFUSED at this head prevents replacement, with or without supersedes, and a negative seat cannot move slots (REVIEW_SEAT_NOT_SUPERSEDABLE), unless that negative was withdrawn (#4441, withdrawReviewVerdict). A seat task is assigned once (REVIEW_SEAT_ALREADY_ASSIGNED); a replacement must name the current sibling in supersedes (REVIEW_SEAT_SUPERSEDES_REQUIRED). Checks and write hold the build row FOR UPDATE."
     assignReviewSeat(taskRef: ID!, slot: String!, head: String!, supersedes: ID): PrProtocolResult!
     "#3448 — Order: schedule, freeze, seat, verdict, finish; a verdict is recorded only on a live, bound seat. TASK_ENDED and REVIEW_SEAT_UNASSIGNED name the remedy (a signed PR receipt at the exact head is the record); REVIEW_HEAD_MISMATCH says to use the assigned head. STARTED seat's assignee records a verdict at its assigned head, without finishing it (hrn:node:hadronmemory.com:specs:cor:agt:050:08). REVIEW_SEAT_UNASSIGNED or REVIEW_HEAD_MISMATCH writes nothing. A different actor cannot overwrite a same-head negative verdict (REVIEW_SEAT_NOT_SUPERSEDABLE); its original actor may re-rate. #4235: the review.verdict event also carries reviewerFamily, reviewerModel and modelReportedAt, copied from the recording worker's session (its self-report, not verified), null where none is recorded or a person records it; no argument sets them and readiness never reads them (hrn:node:hadronmemory.com:specs:cor:agt:130:02)."
     recordReviewVerdict(taskRef: ID!, head: String!, verdict: ReviewVerdict!, node: String, receipt: String): PrProtocolResult!
     """
-    #4441 — withdraw a FINISHED review seat's negative verdict (CHANGES_REQUESTED, FAIL or REFUSED) at the head it was recorded at, on evidence (Holger's ruling, the withdraw verb). Who: the actor who recorded that verdict, or the coordinator: a worker whose current role is coordinator in the App, or whoever manages the App (hrn:node:hadronmemory.com:specs:cor:dmo:050:12; a worker whose holder manages it, with an instruction). Records one review.verdict.withdrawn event on the seat task naming the verdict event; the verdict event and the finished task are unchanged. A withdrawn negative no longer blocks the head: the head may be frozen again, a schedule may drop its slot, and a superseding seat may bind to its slot at the same head. It never counts as a positive verdict: the slot counts only through a superseding seat's APPROVE, PASS or CARRY. Refusals: TASK_NOT_FOUND (a caller who may not read the App's tasks), REVIEW_SEAT_UNASSIGNED, TASK_INVALID_TRANSITION (the seat is not FINISHED; a STARTED seat's holder re-rates instead), REVIEW_HEAD_MISMATCH, REVIEW_VERDICT_NOT_NEGATIVE, REVIEW_VERDICT_ALREADY_WITHDRAWN, REVIEW_WITHDRAW_FORBIDDEN, BAD_USER_INPUT; each writes nothing.
+    #4441 — withdraw a FINISHED review seat's negative verdict (CHANGES_REQUESTED, FAIL or REFUSED) at the head it was recorded at, on evidence (Holger's ruling, the withdraw verb). Who: the actor who recorded that verdict, a worker in an App-listed withdrawal role, or whoever manages the App; an empty withdrawal list admits only the recorder and managers (#4921) (hrn:node:hadronmemory.com:specs:cor:dmo:050:12; a worker whose holder manages it, with an instruction). Records one review.verdict.withdrawn event on the seat task naming the verdict event; the verdict event and the finished task are unchanged. A withdrawn negative no longer blocks the head: the head may be frozen again, a schedule may drop its slot, and a superseding seat may bind to its slot at the same head. It never counts as a positive verdict: the slot counts only through a superseding seat's APPROVE, PASS or CARRY. Refusals: TASK_NOT_FOUND (a caller who may not read the App's tasks), REVIEW_SEAT_UNASSIGNED, TASK_INVALID_TRANSITION (the seat is not FINISHED; a STARTED seat's holder re-rates instead), REVIEW_HEAD_MISMATCH, REVIEW_VERDICT_NOT_NEGATIVE, REVIEW_VERDICT_ALREADY_WITHDRAWN, REVIEW_WITHDRAW_FORBIDDEN, BAD_USER_INPUT; each writes nothing.
     """
     withdrawReviewVerdict(taskRef: ID!, head: String!, receipt: String, instruction: ActInstructionInput): PrProtocolResult!
     "#3448 — build assignee records pr.ready only when every current scheduled seat is finished with APPROVE, PASS or CARRY at the frozen head. Its verdict actor must differ from both the build's current assignee and the newest pr.frozen actor; Worker/person identity stays distinct from holder credentials. PR_NOT_READY carries failing slots; event facts only, never opaque properties (hrn:node:hadronmemory.com:specs:cor:agt:050:28)."
     recordReadyCall(taskRef: ID!, head: String!): PrProtocolResult!
     """
-    #4280 (S12b) — record that a defect found after a pull request merged traces back to it: one review.defect-linked event on the PR's build task (prTaskRef, which needs a pull_request reference: PR_REFERENCE_MISSING). defectRef is the defect's issue URL, under the same rules as a task reference of kind issue, stored as given. introducedAtHead, when given, is a full 40-hex head frozen on that task (DEFECT_HEAD_NOT_FROZEN otherwise); the review-quality report counts the defect against approving reviews at that head or a later one. Who: a worker through its bound session whose current Worker.role is qa-engineer or coordinator, a person who manages the App, or a worker whose holder manages it, with an instruction. The App's key and a run may not. A caller who may not read the App is answered as for a task that does not exist (TASK_NOT_FOUND); one who may read it but not link gets DEFECT_LINK_FORBIDDEN, with nothing written. One link per (defect, task): linking the same pair again returns the existing link with created false and writes nothing. A retry is checked like a first call: an introducedAtHead that was never frozen is still refused DEFECT_HEAD_NOT_FROZEN, not answered with the existing link (#4286). A link never changes a verdict, a seat, readiness or the task.
+    #4280 (S12b) — record that a defect found after a pull request merged traces back to it: one review.defect-linked event on the PR's build task (prTaskRef, which needs a pull_request reference: PR_REFERENCE_MISSING). defectRef is the defect's issue URL, under the same rules as a task reference of kind issue, stored as given. introducedAtHead, when given, is a full 40-hex head frozen on that task (DEFECT_HEAD_NOT_FROZEN otherwise); the review-quality report counts the defect against approving reviews at that head or a later one. Who: a worker through its bound session whose current role the App lists for defect linking (or a lead when the list is empty), a person who manages the App, or a worker whose holder manages it, with an instruction. The App's key and a run may not. A caller who may not read the App is answered as for a task that does not exist (TASK_NOT_FOUND); one who may read it but not link gets DEFECT_LINK_FORBIDDEN, with nothing written. One link per (defect, task): linking the same pair again returns the existing link with created false and writes nothing. A retry is checked like a first call: an introducedAtHead that was never frozen is still refused DEFECT_HEAD_NOT_FROZEN, not answered with the existing link (#4286). A link never changes a verdict, a seat, readiness or the task.
     """
     linkDefectToPullRequest(defectRef: String!, prTaskRef: ID!, introducedAtHead: String, instruction: ActInstructionInput): DefectLink!
 
@@ -13794,7 +13806,7 @@ export const typeDefs = `#graphql
     """
     reportExternalTasks(appRef: ID!, exist: Boolean!, instruction: ActInstructionInput): ExternalTasksReport!
     """
-    #4921 — set ONE of the App's role lists, the whole list at once. Whoever manages the App only (hrn:node:hadronmemory.com:specs:cor:dmo:050:12): a participant who does not manage it gets APP_MANAGER_REQUIRED, a caller who cannot see the App gets the missing App's answer. Names are trimmed and lower-cased and duplicates collapse; at most 32 names of 1 to 64 characters with no ':' or whitespace; an empty list clears it. Stores the list only: no door reads it yet.
+    #4921 — set ONE of the App's role lists, the whole list at once. Whoever manages the App only (hrn:node:hadronmemory.com:specs:cor:dmo:050:12): a participant who does not manage it gets APP_MANAGER_REQUIRED, a caller who cannot see the App gets the missing App's answer. Names are trimmed and lower-cased and duplicates collapse; at most 32 names of 1 to 64 characters with no ':' or whitespace; an empty list clears it. DEFECT_LINK controls defect linking (empty: every lead); REVIEW_WITHDRAW controls withdrawal in addition to the recorder and App managers (empty: only the recorder and managers); REGISTER_PICK is stored but not read by the register pick yet (#5776).
     """
     setAppRoleList(appRef: ID!, purpose: AppRolePurpose!, roles: [String!]!, instruction: ActInstructionInput): AppRoleList!
 
@@ -14880,6 +14892,10 @@ export const typeDefs = `#graphql
     Consolidate a duplicate account into a surviving user. Source-only
     identities and relationships move; duplicate role-bearing relationships
     preserve the strongest live entitlement. The source is soft-deleted.
+    The source's API keys stay on the retired account: every live one is
+    revoked inside the merge, and none moves to the surviving account, so
+    issue the surviving account a fresh key if it needs one
+    (hrn:node:hadronmemory.com:specs:cor:api:010:02).
     Requires platform administration, both accounts' consent proof, and an
     unbound user JWT; API keys, Apps, impersonation and session-bound callers
     cannot authorize a merge. The platform-role and missing-proof checks run
@@ -15203,15 +15219,16 @@ export const typeDefs = `#graphql
     ): Memory!
 
     """
-    #5185 — LINK a memory you can read to an App. The memory is not changed: same owner, class, App, Agent, URN and name. The
-    App's key and its userless runs may then READ it (never write it) for as long as you can read it in your own right (not
-    through any App); when you lose read the link goes inert, and it works again if you regain it. A user, with or without the
-    App selected, gains nothing from a link. For a 'personal' or 'private' memory the key reads it only when the memory's owner
-    is the App's owner (a user-owned App whose owner linked their own memory); in an organization's App the link is inert for
-    the key. The same holds for a user-owned memory of any other class (#5345): a knowledge or group memory under a user root
-    never reaches the key through a link — attaching gives no access, and the record gate refuses it — so the link sits inert
-    (listed with 'active: false' in attachedMemories) until it is detached. You may attach any class except 'system', in
-    any tenant, and the attach succeeds even when the link stays inert. One memory may be linked into several Apps. A link
+    #5185 — LINK a memory you can read to an App. The memory is not changed: same owner, class, App, Agent, URN and name. A
+    link gives no access on its own (hrn:node:hadronmemory.com:specs:cor:dmo:060:22): the App's key and its userless runs read
+    the memory only as they would unlinked, a memory outside the App through a live memory.read grant (#5321) that the
+    memory's manager signs, one they read already (such as the App's own shared memories, #5398) as before; and never write it
+    through a link. A user, with or without the App selected, gains nothing from a link. attachedMemories lists the link with 'active',
+    whether it stands: it lapses while you cannot read the memory in your own right (not through any App) and stands again if
+    you regain it; for a 'personal' or 'private' memory it stands only when the memory's owner is the App's owner (a user-owned
+    App whose owner linked their own memory); a user-owned memory of any other class (#5345) never makes it stand, so it sits
+    with 'active: false' until it is detached. You may attach any class except 'system', in any tenant, and the attach
+    succeeds even when the link does not stand. One memory may be linked into several Apps. A link
     you already hold is success and writes nothing. 'agentRef' is accepted and ignored (deployed clients keep working).
 
     Person only: a signed-in user acting as themselves, and a member of the App. Typed errors, judged in this order before any

@@ -36,6 +36,7 @@
 import { Prisma } from '../generated/prisma/index.js';
 import { mintLocalSlug } from './mintLocalSlug.js';
 import { recordUrnRename } from './urnAlias.js';
+import { aliasedAmong } from './derivedSlugProbes.js';
 import { reclaimTombstonedMemory } from './mintedSpecPermanence.js';
 import { isSerializationFailure } from './agentTasks/serializationFailure.js';
 
@@ -85,6 +86,13 @@ export async function mergeOwnerNamespacedUrns(
   // Task A backfill dropped the sigil); creation mints bare too.
   const newRoot = targetHandle;
   const authorRoot = sourceHandle ?? newRoot;
+  // #5667 (hrn:node:hadronmemory.com:specs:cor:urn:030:01 rule 2, D-2026-11-30-R9 arm A): every target address below is
+  // DERIVED from the source's slug, so it skips an address a URN alias row still forwards, in the live loops and the
+  // dead-row probes alike; the merge mints past it (`-<author>`) and never refuses (cor:api:010:02). #5657's
+  // `aliasedAmong`, so the merge and the creation doors agree on what an alias holds: nothing once its row is gone.
+  const forwarded = (entityType: 'MEMORY' | 'AGENT' | 'APP') => async (u: string) =>
+    (await aliasedAmong(tx, entityType, [u])).length > 0;
+  const forwardedMemory = forwarded('MEMORY'), forwardedAgent = forwarded('AGENT'), forwardedApp = forwarded('APP');
 
   // ── Memories ─────────────────────────────────────────────────────────────
   // Re-root each live owned memory, re-minting on a live collision, and record
@@ -100,11 +108,11 @@ export async function mergeOwnerNamespacedUrns(
       desiredSlug: slugOf(m.urn),
       authorRoot,
       // A tombstone neither merged account owns is a holder too (hadron-internal#75): it is never reclaimed, so mint past it.
-      isTaken: (u) =>
-        tx.memory.findFirst({
+      isTaken: async (u) =>
+        Boolean(await tx.memory.findFirst({
           where: { urn: u, OR: [{ deletedAt: null }, { userId: { notIn: [sourceUserId, targetUserId] } }] },
           select: { id: true },
-        }).then(Boolean),
+        })) || forwardedMemory(u),
     });
     // Reclaim ONLY a soft-deleted holder sitting at this EXACT target URN. The
     // `memories_urn_key` unique spans tombstones (not partial on deleted_at), so
@@ -147,8 +155,9 @@ export async function mergeOwnerNamespacedUrns(
       root: newRoot,
       desiredSlug: slugOf(a.urn),
       authorRoot,
-      isTaken: (u) =>
-        tx.agent.findFirst({ where: { urn: u, OR: [{ deletedAt: null }, { installMemories: { some: {} } }] }, select: { id: true } }).then(Boolean),
+      isTaken: async (u) =>
+        Boolean(await tx.agent.findFirst({ where: { urn: u, OR: [{ deletedAt: null }, { installMemories: { some: {} } }] }, select: { id: true } }))
+        || forwardedAgent(u),
     });
     // Surgical reclaim of a soft-deleted holder at this exact URN — see the
     // memory loop above (agents.urn is likewise a full unique over tombstones).
@@ -186,8 +195,8 @@ export async function mergeOwnerNamespacedUrns(
       root: newRoot,
       desiredSlug: slugOf(app.urn),
       authorRoot,
-      isTaken: (u) =>
-        tx.app.findFirst({ where: { urn: u, uninstalledAt: null }, select: { id: true } }).then(Boolean),
+      isTaken: async (u) =>
+        Boolean(await tx.app.findFirst({ where: { urn: u, uninstalledAt: null }, select: { id: true } })) || forwardedApp(u),
     });
     await tx.app.update({
       where: { id: app.id },
@@ -242,9 +251,10 @@ export async function mergeOwnerNamespacedUrns(
       return null;
     }
   };
-  const anyMemoryAt = (u: string) => tx.memory.findFirst({ where: { urn: u }, select: { id: true } }).then(Boolean);
-  const anyAgentAt = (u: string) => tx.agent.findFirst({ where: { urn: u }, select: { id: true } }).then(Boolean);
-  const anyAppAt = (u: string) => tx.app.findFirst({ where: { urn: u }, select: { id: true } }).then(Boolean);
+  // #5667: a dead row is minted past a forwarded address too.
+  const anyMemoryAt = async (u: string) => Boolean(await tx.memory.findFirst({ where: { urn: u }, select: { id: true } })) || forwardedMemory(u);
+  const anyAgentAt = async (u: string) => Boolean(await tx.agent.findFirst({ where: { urn: u }, select: { id: true } })) || forwardedAgent(u);
+  const anyAppAt = async (u: string) => Boolean(await tx.app.findFirst({ where: { urn: u }, select: { id: true } })) || forwardedApp(u);
 
   const deadMems = await tx.memory.findMany({
     where: { ownerUserId: sourceUserId, deletedAt: { not: null } }, select: { id: true, urn: true }, orderBy: { id: 'asc' },
