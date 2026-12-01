@@ -48,12 +48,27 @@ const allIds = () => all().flatMap((f) => Object.values(f.ids));
 const rawIds = () => all().flatMap((f) => SHAPES.filter((s) => s.raw).map((s) => f.ids[s.key]!));
 const keptIds = () => all().flatMap((f) => SHAPES.filter((s) => !s.raw).map((s) => f.ids[s.key]!));
 
+const INSERT_VECTOR = (kind: 'abstract' | 'chunk') =>
+  `INSERT INTO node_embeddings (id, node_id, memory_id, kind, provider, model, dim, chunk_index, char_start, char_end, chunk_text, embedding, created_at)
+   VALUES ($1, $2, $3, '${kind}', 'test', 'stub', ${DIM}, ${kind === 'chunk' ? 0 : 'NULL'}, ${kind === 'chunk' ? 0 : 'NULL'}, ${kind === 'chunk' ? 10 : 'NULL'}, $4, '${unit}'::vector, now())`;
+
 async function addVector(nodeId: string, memoryId: string, kind: 'abstract' | 'chunk', text: string | null = null) {
-  await db.$executeRawUnsafe(
-    `INSERT INTO node_embeddings (id, node_id, memory_id, kind, provider, model, dim, chunk_index, char_start, char_end, chunk_text, embedding, created_at)
-     VALUES ($1, $2, $3, '${kind}', 'test', 'stub', ${DIM}, ${kind === 'chunk' ? 0 : 'NULL'}, ${kind === 'chunk' ? 0 : 'NULL'}, ${kind === 'chunk' ? 10 : 'NULL'}, $4, '${unit}'::vector, now())`,
-    generateId(), nodeId, memoryId, text,
-  );
+  await db.$executeRawUnsafe(INSERT_VECTOR(kind), generateId(), nodeId, memoryId, text);
+}
+
+/**
+ * #5719: since #5094/#5519 (cor:sec:040:03) the trigger `node_embedding_no_text_when_encrypted` stores NULL for an encrypted
+ * memory's chunk_text, so a normal write can no longer make the row the census exists to find. Seed that one violating row
+ * (made-up text, test database only) with the trigger disabled inside ONE transaction that enables it again before commit:
+ * ALTER TABLE is transactional, so a failed insert rolls the disable back too and no later statement runs without the rule.
+ * The pin "the trigger is live again after the fixture" below proves it.
+ */
+async function addViolatingEncryptedChunk(nodeId: string, memoryId: string, text: string) {
+  await db.$transaction(async (tx) => {
+    await tx.$executeRawUnsafe('ALTER TABLE node_embeddings DISABLE TRIGGER node_embedding_no_text_when_encrypted');
+    await tx.$executeRawUnsafe(INSERT_VECTOR('chunk'), generateId(), nodeId, memoryId, text);
+    await tx.$executeRawUnsafe('ALTER TABLE node_embeddings ENABLE TRIGGER node_embedding_no_text_when_encrypted');
+  });
 }
 
 async function buildFixture(memoryId: string, encrypted: boolean): Promise<Fx> {
@@ -75,7 +90,8 @@ async function buildFixture(memoryId: string, encrypted: boolean): Promise<Fx> {
     if (s.softDeleted) await db.node.update({ where: { id }, data: { deletedAt: new Date() } });
   }
   // The raw turn also has a passage row carrying text beside its vector (the unencrypted-text exposure the census counts).
-  await addVector(ids.turn!, memoryId, 'chunk', encrypted ? 'secret passage text' : 'plain passage text');
+  if (encrypted) await addViolatingEncryptedChunk(ids.turn!, memoryId, 'secret passage text');
+  else await addVector(ids.turn!, memoryId, 'chunk', 'plain passage text');
   // A stamp from before the guard: pending, with a token and failure residue.
   await db.$executeRaw`
     UPDATE nodes SET embedding_work_token = gen_random_uuid(), embedding_pending_at = now(), embedding_attempts = 2,
@@ -103,6 +119,17 @@ const countRows = async (ids: string[]) => (await vectorRows(ids)).length;
 describe('#5643 the fixture says what the landed predicate says', () => {
   it('the shapes marked raw are exactly the nodes isRawChatNode names', () => {
     for (const s of SHAPES) expect(isRawChatNode({ nodeType: s.nodeType, loc: s.loc }), s.key).toBe(s.raw);
+  });
+});
+
+describe('#5719 the violating encrypted row is seeded with the trigger disabled for that insert only', () => {
+  it('the seeded row holds its text, and the trigger is live again after the fixture', async () => {
+    const seeded = await vectorRows([enc.ids.turn!]);
+    expect(seeded.filter((r) => r.kind === 'chunk').map((r) => r.chunk_text)).toEqual(['secret passage text']);
+    // A normal write after the fixture: the rule holds again, so the text is stored as NULL.
+    await addVector(enc.ids.ledger!, enc.memoryId, 'chunk', 'made-up text after the fixture');
+    const after = await vectorRows([enc.ids.ledger!]);
+    expect(after.filter((r) => r.kind === 'chunk').map((r) => r.chunk_text)).toEqual([null]);
   });
 });
 
