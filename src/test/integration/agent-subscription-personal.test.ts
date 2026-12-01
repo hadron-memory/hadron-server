@@ -118,7 +118,7 @@ describe('User Story 1 — personal-memory isolation', () => {
     expect(await canReadMemory(db, ownerCtx, aliceMem.id)).toBe(false);
   });
 
-  it('Agent (App-keyed) write to personal memory requires an active AgentSubscription (FR-019)', async () => {
+  it('a direct owner keeps personal memory write access after subscription revocation (#5669)', async () => {
     const f = await buildFixture();
     await ensureAgentSubscription(db, f.alice.id, f.agent.id);
     const aliceMem = await createDbPersonalMemory(db, {
@@ -131,12 +131,12 @@ describe('User Story 1 — personal-memory isolation', () => {
     const ctx: AuthContext = { appId: f.app.id, userId: f.alice.id, organizationId: f.org.id };
     expect(await canWriteToMemory(db, ctx, aliceMem.id)).toBe(true);
 
-    // Revoke → write denied
+    // Revocation does not remove direct owner access (#5669).
     await db.agentSubscription.update({
       where: { userId_agentId: { userId: f.alice.id, agentId: f.agent.id } },
       data: { revokedAt: new Date() },
     });
-    expect(await canWriteToMemory(db, ctx, aliceMem.id)).toBe(false);
+    expect(await canWriteToMemory(db, ctx, aliceMem.id)).toBe(true);
   });
 
   it('SC-007: revoked subscription with non-empty personal Memory retains the Memory; user can still read', async () => {

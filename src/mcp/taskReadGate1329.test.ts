@@ -106,7 +106,7 @@ describe('#1329 the MCP refusal and the MCP read', () => {
       }
     }
     expect(differ).toEqual([]);
-    expect(surfaceDifference).toBe(17);
+    expect(surfaceDifference).toBe(13); // #5669 aligns four direct-owner reads.
   }, 120_000);
 
   it('asks as an explicit reference, as hadron_get_node does: an own memory in another App they belong to', async () => {

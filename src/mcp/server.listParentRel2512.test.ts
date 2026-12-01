@@ -47,23 +47,22 @@ it.each(['qualified', 'scoped'] as const)('refuses a foreign private owner even 
   expect(text).toContain('not found');
   for (const name of children) expect(text).not.toContain(name);
 });
-it.each(['qualified', 'scoped'] as const)('rechecks revoked participation on the same connection for a %s parent', async mode => {
+it.each(['qualified', 'scoped'] as const)('keeps explicit owner access after participation is removed for a %s parent (#5669)', async mode => {
   const { user, org, memory, auth } = await fixture();
   const app = await db.app.create({ data: { organizationId: org.id, urn: 'parent2512.example:app', name: 'App' } });
   const agent = await db.agent.create({ data: { organizationId: org.id, urn: 'parent2512.example:agent', name: 'Agent' } });
   await db.appAgent.create({ data: { appId: app.id, agentId: agent.id } });
   await db.agentSubscription.create({ data: { userId: user.id, agentId: agent.id, activatedAt: new Date() } });
   await db.memory.update({ where: { id: memory.id }, data: { appId: app.id, userMemoryOfAgentId: agent.id } });
-  // App B is selected: explicitly addressing App A must recheck its live participation.
+  // #5669: an explicit owner reference survives removal of App participation.
   const otherApp = await db.app.create({ data: { organizationId: org.id, urn: 'parent2512.example:other', name: 'Other' } });
   const srv = createTestableMcpServer({ ...auth, appId: otherApp.id });
   await db.appMember.create({ data: { appId: app.id, userId: user.id, role: 'owner' } });
   const args = parentArgs(memory, mode);
   expect(await srv.callToolText('hadron_list_nodes', args)).toContain('alpha-note');
   await db.appMember.delete({ where: { appId_userId: { appId: app.id, userId: user.id } } });
-  const denied = await srv.callToolText('hadron_list_nodes', args);
-  expect(denied).toContain('not found');
-  for (const name of children) expect(denied).not.toContain(name);
+  const reached = await srv.callToolText('hadron_list_nodes', args);
+  for (const name of children) expect(reached).toContain(name);
 });
 it.each(['qualified', 'scoped'] as const)('uses the same explicit not-found envelope for an unknown memory via %s parent', async mode => {
   const { srv } = await fixture();

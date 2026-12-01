@@ -154,7 +154,7 @@ describe('User Story 3 — cross-org chain (SC-003)', () => {
     expect(await canWriteToMemory(db, ctx, f.personalMemory.id)).toBe(true);
   });
 
-  it('revoking AgentSubscription(alice, agent) → personal memory write denied; knowledge unaffected', async () => {
+  it('revoking AgentSubscription leaves the direct owner\'s memory accessible (#5669)', async () => {
     const f = await buildFourOrgFixture();
     await db.agentSubscription.update({
       where: { userId_agentId: { userId: f.alice.id, agentId: f.agent.id } },
@@ -162,29 +162,29 @@ describe('User Story 3 — cross-org chain (SC-003)', () => {
     });
     const ctx: AuthContext = { appId: f.app.id, userId: f.alice.id, organizationId: f.orgA.id };
 
-    // Personal memory: AgentSubscription gate fires
-    expect(await canWriteToMemory(db, ctx, f.personalMemory.id)).toBe(false);
-    expect(await canReadMemory(db, ctx, f.personalMemory.id)).toBe(false);
+    // Direct owners need no Agent subscription (#5669).
+    expect(await canWriteToMemory(db, ctx, f.personalMemory.id)).toBe(true);
+    expect(await canReadMemory(db, ctx, f.personalMemory.id)).toBe(true);
   });
 
-  it('expiring AgentSubscription denies personal memory access', async () => {
+  it('expiring AgentSubscription leaves the direct owner access (#5669)', async () => {
     const f = await buildFourOrgFixture();
     await db.agentSubscription.update({
       where: { userId_agentId: { userId: f.alice.id, agentId: f.agent.id } },
       data: { expiresAt: new Date('2020-01-01T00:00:00Z') },
     });
     const ctx: AuthContext = { appId: f.app.id, userId: f.alice.id, organizationId: f.orgA.id };
-    expect(await canWriteToMemory(db, ctx, f.personalMemory.id)).toBe(false);
+    expect(await canWriteToMemory(db, ctx, f.personalMemory.id)).toBe(true);
   });
 
-  it('non-activated AgentSubscription denies personal memory access', async () => {
+  it('non-activated AgentSubscription leaves the direct owner access (#5669)', async () => {
     const f = await buildFourOrgFixture();
     await db.agentSubscription.update({
       where: { userId_agentId: { userId: f.alice.id, agentId: f.agent.id } },
       data: { activatedAt: null },
     });
     const ctx: AuthContext = { appId: f.app.id, userId: f.alice.id, organizationId: f.orgA.id };
-    expect(await canWriteToMemory(db, ctx, f.personalMemory.id)).toBe(false);
+    expect(await canWriteToMemory(db, ctx, f.personalMemory.id)).toBe(true);
   });
 
   it('App-keyed read of another user\'s personal memory is always denied (FR-016)', async () => {

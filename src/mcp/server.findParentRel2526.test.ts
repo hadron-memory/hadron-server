@@ -40,23 +40,22 @@ it('makes unknown and foreign private qualified parents indistinguishable', asyn
     expect(await srv.callToolText('hadron_find_nodes',{query:'*',parentRel:`hrn:node:${urn}:qa-facts`})).toBe('No nodes found matching "*".');
   }
 });
-it.each(['qualified', 'scoped'] as const)('rechecks revoked participation on the same connection for a %s parent', async mode => {
+it.each(['qualified', 'scoped'] as const)('keeps explicit owner access after participation is removed for a %s parent (#5669)', async mode => {
   const { user, org, memory, auth } = await fixture();
   const app = await db.app.create({ data: { organizationId: org.id, urn: 'parent2526.example:app', name: 'App' } });
   const agent = await db.agent.create({ data: { organizationId: org.id, urn: 'parent2526.example:agent', name: 'Agent' } });
   await db.appAgent.create({ data: { appId: app.id, agentId: agent.id } });
   await db.agentSubscription.create({ data: { userId: user.id, agentId: agent.id, activatedAt: new Date() } });
   await db.memory.update({ where: { id: memory.id }, data: { appId: app.id, userMemoryOfAgentId: agent.id } });
-  // App B is selected: explicitly addressing App A must recheck its live participation.
+  // #5669: an explicit owner reference survives removal of App participation.
   const otherApp = await db.app.create({ data: { organizationId: org.id, urn: 'parent2526.example:other', name: 'Other' } });
   const srv = createTestableMcpServer({ ...auth, appId: otherApp.id });
   await db.appMember.create({ data: { appId: app.id, userId: user.id, role: 'owner' } });
   const args = {query:'*', ...parentArgs(memory, mode)};
   expect(await srv.callToolText('hadron_find_nodes', args)).toContain('alpha-note');
   await db.appMember.delete({ where: { appId_userId: { appId: app.id, userId: user.id } } });
-  const denied = await srv.callToolText('hadron_find_nodes', args);
-  expect(denied).toBe(mode === 'qualified' ? 'No nodes found matching "*".' : 'Memory not found or invalid. Use hadron_list_memories to see what is available.');
-  for (const name of children) expect(denied).not.toContain(name);
+  const reached = await srv.callToolText('hadron_find_nodes', args);
+  for (const name of children) expect(reached).toContain(name);
 });
 
 it.each(['hadron_find_nodes','hadron_list_nodes'])('keeps a colon loc scoped to the supplied memory on %s', async tool => {

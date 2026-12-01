@@ -174,10 +174,10 @@ describe('T049: access-control gate 3 enforces Memory.app_id === the call\'s App
     const sessionAtY: AuthContext = { ...ctxAtY, sessionId: generateId() };
     expect(await canReadMemory(db, sessionAtY, memX.id, EXPLICIT_REF)).toBe(false);
     expect(await canWriteToMemory(db, sessionAtY, memX.id, EXPLICIT_REF)).toBe(false);
-    // and a caller who could not select appAtX.
+    // #5669: explicit owner access remains after App membership is removed.
     await db.appMember.deleteMany({ where: { appId: appAtX.id, userId: mike.id } });
-    expect(await canReadMemory(db, ctxAtY, memX.id, EXPLICIT_REF)).toBe(false);
-    expect(await canWriteToMemory(db, ctxAtY, memX.id, EXPLICIT_REF)).toBe(false);
+    expect(await canReadMemory(db, ctxAtY, memX.id, EXPLICIT_REF)).toBe(true);
+    expect(await canWriteToMemory(db, ctxAtY, memX.id, EXPLICIT_REF)).toBe(true);
   });
 
   it('Bob (a different user) cannot read Mike\'s personal memory through any App (FR-016)', async () => {

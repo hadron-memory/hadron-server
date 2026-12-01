@@ -1079,13 +1079,9 @@ describe('appNodes', () => {
     expect(inB).not.toContain('a.part.internal');
   });
 
-  it('honours subscription REVOCATION on a personal memory (#1093 P1, delegated)', async () => {
-    // The clause I would have missed a fifth time. `canReadMemory` requires an
-    // ACTIVE AgentSubscription for an agent-scoped personal memory, so
-    // revoking one removes access everywhere — and a hand-copied filter here
-    // would have restored it on this surface alone. This test exists to pin
-    // the DELEGATION: it fails the moment anyone reimplements the rule locally
-    // and forgets a clause, which is the failure this PR kept having.
+  it('keeps direct owner access after subscription revocation (#5669)', async () => {
+    // This surface delegates to the shared gate: #5669 keeps direct owner access
+    // after revocation, while the other tests keep non-owner controls.
     const { app } = await withTeamSpace('app-nodes-revoked');
     const owner = await db.user.create({
       data: {
@@ -1123,7 +1119,7 @@ describe('appNodes', () => {
       ),
     ).toContain('mine.private');
 
-    // Revoked: gone here too, not just everywhere else.
+    // Revocation does not remove direct owner access (#5669).
     await db.agentSubscription.update({
       where: { userId_agentId: { userId: owner.id, agentId } },
       data: { revokedAt: new Date() },
@@ -1132,7 +1128,7 @@ describe('appNodes', () => {
       (await resolvers.Query.appNodes({}, { appRef: app.id }, ctx)).map(
         (n: { loc: string }) => n.loc,
       ),
-    ).not.toContain('mine.private');
+    ).toContain('mine.private');
   });
 
   it('does NOT let a retained AppMember row revive a soft-uninstalled App (#1093 P1)', async () => {
