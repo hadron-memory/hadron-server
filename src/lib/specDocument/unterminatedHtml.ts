@@ -1177,26 +1177,42 @@ export function escapeUnterminatedHtml(text: string): string {
 }
 
 /**
- * #5320 — where the first character of a fence opener is, when the rest of the line at `from` (just past a declaration's `>`) opens a fenced
- * code block in marked (up to three spaces, then three or more backticks with none in the info string, or three or more tildes) and no
- * line after it closes the fence; -1 otherwise. A closer is marked's: the opener's run, then any backticks and tildes, then blanks (so `~~~` then backticks closes).
+ * #5543 (F3, F6) — the fence marked opens right after a declaration's `>` (the rest of the line at `from`: up to three spaces, then three or more
+ * backticks with none in the info string, or three or more tildes), or null when that rest opens none. `opener` is where the opener's first
+ * character is; `closeEnd` is where the line ends that closes the fence, or -1 when no line after it does. A closer is marked's (its fences rule):
+ * up to three spaces, the opener's own run, then any run of backticks and tildes, then blanks (so `~~~` then backticks closes). The one matcher
+ * both {@link markedUnclosedFenceAfter} and {@link markedClosedFenceEnd} read, so the two cannot drift. The run goes into the closer's pattern
+ * escaped: backticks and tildes are not pattern characters today, and the escape keeps that from being something the pattern relies on.
  */
-function markedUnclosedFenceAfter(text: string, from: number): number {
+function markedFenceAfter(text: string, from: number): { opener: number; closeEnd: number } | null {
   const nl = text.indexOf('\n', from);
   const rest = text.slice(from, nl === -1 ? text.length : nl).replace(/\r$/, '');
   const m = /^( {0,3})(`{3,}(?=[^`]*$)|~{3,})/.exec(rest);
-  if (m === null) return -1;
-  const mark = m[2]!;
-  // marked's closer (its fences rule): up to three spaces, the opener's own run, then any run of backticks and tildes, then blanks.
-  const closer = new RegExp(`^ {0,3}${mark}[~\`]* *$`);
+  if (m === null) return null;
+  const opener = from + m[1]!.length;
+  const closer = new RegExp(`^ {0,3}${escapeRegExpSource(m[2]!)}[~\`]* *$`);
   for (let s = nl === -1 ? text.length : nl + 1; s < text.length;) {
     const e = text.indexOf('\n', s);
-    const line = text.slice(s, e === -1 ? text.length : e).replace(/\r$/, '');
-    if (closer.test(line)) return -1;
+    const end = e === -1 ? text.length : e;
+    if (closer.test(text.slice(s, end).replace(/\r$/, ''))) return { opener, closeEnd: end };
     if (e === -1) break;
     s = e + 1;
   }
-  return from + m[1]!.length;
+  return { opener, closeEnd: -1 };
+}
+
+/** #5543 (F6) — `s` with every regular-expression pattern character escaped, so it matches itself literally inside `new RegExp`. */
+function escapeRegExpSource(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/**
+ * #5320 — where the first character of a fence opener is, when the rest of the line at `from` (just past a declaration's `>`) opens a fenced
+ * code block in marked and no line after it closes the fence; -1 otherwise ({@link markedFenceAfter} reads the opener and the closer).
+ */
+function markedUnclosedFenceAfter(text: string, from: number): number {
+  const fence = markedFenceAfter(text, from);
+  return fence !== null && fence.closeEnd === -1 ? fence.opener : -1;
 }
 
 /**
@@ -1206,19 +1222,7 @@ function markedUnclosedFenceAfter(text: string, from: number): number {
  * fence as closed, so a construct after the closer is markup and must be judged.
  */
 function markedClosedFenceEnd(text: string, from: number): number {
-  const nl = text.indexOf('\n', from);
-  const rest = text.slice(from, nl === -1 ? text.length : nl).replace(/\r$/, '');
-  const m = /^( {0,3})(`{3,}(?=[^`]*$)|~{3,})/.exec(rest);
-  if (m === null) return -1;
-  const closer = new RegExp(`^ {0,3}${m[2]!}[~\`]* *$`);
-  for (let s = nl === -1 ? text.length : nl + 1; s < text.length;) {
-    const e = text.indexOf('\n', s);
-    const end = e === -1 ? text.length : e;
-    if (closer.test(text.slice(s, end).replace(/\r$/, ''))) return end;
-    if (e === -1) break;
-    s = e + 1;
-  }
-  return -1;
+  return markedFenceAfter(text, from)?.closeEnd ?? -1;
 }
 
 /**

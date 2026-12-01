@@ -103,6 +103,12 @@ const RETIRED_2027_SET = new Set<string>([
   'hadron_team_attention_page',
   'hadron_team_attention_switchover',
 ]);
+/** #5446: the three per-automation read-grant tools (retired by #5404) were later removed outright. */
+const RETIRED_5446_SET = new Set<string>([
+  'hadron_set_automation_read_grant',
+  'hadron_revoke_automation_read_grant',
+  'hadron_list_automation_read_grants',
+]);
 const KEPT_SAMPLE = [
   'hadron_start_session', 'hadron_end_session', 'hadron_whoami', 'hadron_server_info', 'hadron_search', 'hadron_get_node',
   'hadron_create_node', 'hadron_list_apps', 'hadron_agent_tasks', 'hadron_agent_processes', 'hadron_agent_set_base',
@@ -179,9 +185,10 @@ describe('#3082 R1: the 68 team tools are disabled', () => {
       expect(listed.filter((n) => DISABLED_SET.has(n)), 'a disabled tool is still registered').toEqual([]);
       const variant = { user: 'userWithApp', 'app-key': 'appKeyOnly', impersonation: 'impersonation' }[label]!;
       // The complete pre-#3082 name set for this principal (frozen from main at the cut), minus exactly the 68 disabled
-      // names and the three attention tools #2027 S11 later RETIRED outright (deleted, so they are in neither list).
+      // names, the three attention tools #2027 S11 later RETIRED outright (deleted, so they are in neither list), and the three
+      // read-grant tools #5446 removed.
       const before = JSON.parse(fs.readFileSync(BEFORE_NAMES, 'utf8')) as Record<string, string[]>;
-      expect([...listed].sort(), 'the kept tool set is exactly the pre-change set minus the 68').toEqual(before[variant].filter((n) => !DISABLED_SET.has(n) && !RETIRED_2027_SET.has(n)).sort());
+      expect([...listed].sort(), 'the kept tool set is exactly the pre-change set minus the 68').toEqual(before[variant].filter((n) => !DISABLED_SET.has(n) && !RETIRED_2027_SET.has(n) && !RETIRED_5446_SET.has(n)).sort());
       for (const k of KEPT_SAMPLE) {
         if (label === 'app-key' && ['hadron_create_task', 'hadron_update_task'].includes(k)) continue;
         expect(listed, k).toContain(k);

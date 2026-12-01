@@ -127,6 +127,21 @@ describe('#5024 the core, the sign and the owner', () => {
     expect((await adjustments()).map((a) => a.amount)).toEqual(['78750']);
   });
 
+  it('pin 1e (#5679 item 1): a charged unit with NO recorded markup, corrected to a row with none, falls back to the fleet default in force at correction time', async () => {
+    // No server writer leaves a charged unit without its markup (the writer that records a unit's price row writes the markup in the
+    // same insert whenever it debits), and no CHECK forbids it, so the third arm is pinned, not claimed unreachable: the fixture
+    // writes that state by hand. Charged at 2500 bp (131_250), then the default moves to 40%, and the corrected charge follows it.
+    const u = await unit('org');
+    await pg.query('UPDATE usage_events SET markup_basis_points = NULL WHERE id = $1', [u]);
+    expect((await pg.query('SELECT markup_basis_points FROM usage_events WHERE id = $1', [u])).rows[0].markup_basis_points).toBeNull();
+    const C = await mkRow(...C1_RATES);
+    vi.stubEnv('CREDIT_MARKUP_PERCENT', '40');
+    await call(C);
+    // 52_500 x 1.4 = 73_500 owed; the debit was 131_250, so +57_750 back (with no markup at all it would be 52_500 and +78_750).
+    expect((await corr(u))[0].corrected_charge_micro_cents.toString()).toBe('73500');
+    expect((await adjustments()).map((a) => a.amount)).toEqual(['57750']);
+  });
+
   it('pin 2: a second identical call answers {0, 0} and writes nothing', async () => {
     await unit('org'); await unit('own');
     const C1 = await mkRow(...C1_RATES);
