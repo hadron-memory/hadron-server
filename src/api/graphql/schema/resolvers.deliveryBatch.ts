@@ -29,6 +29,7 @@ import { batchProofPayload, loadDeliveryBatches, loadDeliveryChannelPolicy } fro
 import { signBatchProof, type BatchProof } from '../../../lib/tickers/wakeProof.js';
 import { acknowledgeBatchProofs, type BatchAck, type BatchThrough } from '../../../lib/tickers/acknowledge.js';
 import { resolveChannelRefId } from '../../../lib/entityRef/channelRef.js';
+import { hostNotRegistered } from '../../../lib/hostOperations/hostRegistrationError.js';
 
 const appAnchors = (app: TaskApp): AuthorityAnchor[] => [
   { kind: 'app', id: app.id },
@@ -87,7 +88,7 @@ export async function batchKeyEntry(ctx: Context, appRef: string): Promise<{ app
       // The registration this host still holds, read FOR SHARE so a loss that commits first is seen and one after waits.
       const reg = await tx.$queryRaw<Array<{ id: string }>>`
         SELECT id FROM host_registrations WHERE app_id = ${held.id} AND host_id = ${hostId} AND lost_at IS NULL FOR SHARE`;
-      if (reg.length === 0) throw hostScopeRequired();
+      if (reg.length === 0) throw hostNotRegistered();
     },
   };
 }

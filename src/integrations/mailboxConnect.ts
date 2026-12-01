@@ -32,7 +32,7 @@ import { lockAuthorityAnchors } from '../lib/auth/authorityAnchors.js';
 import { requireOrgRole } from '../api/graphql/schema/resolvers.helpers.js';
 import { createToolConnection, deleteToolConnection, subscribeToolFolder } from '../lib/emailClient.js';
 import { db } from './db/client.js';
-import { respondInternalFault } from '../lib/internalFault.js';
+import { faultRequestId, logInternalFault, respondInternalFault } from '../lib/internalFault.js';
 import { isPortalPath, portalPathOrRoot } from './portalRedirect.js';
 
 export interface MailboxConnectConfig {
@@ -607,8 +607,9 @@ export function mountMailboxConnectRoutes(app: Express, cfg: MailboxConnectConfi
         sendConnectDonePage(res, { provider: cfg.provider, ok: false, code: failureCode });
         return;
       }
+      // #5612 (cor:api:260:01): a stable code, never the caller-typed value, the same mapping the graphql arm uses.
       const errorUrl = new URL('/app/dashboard', frontendUrl);
-      errorUrl.searchParams.set('exchangeError', oauthError);
+      errorUrl.searchParams.set('exchangeError', STABLE_PROVIDER_ERRORS.has(oauthError) ? oauthError : 'provider_error');
       errorUrl.searchParams.set('provider', cfg.provider);
       res.redirect(errorUrl.toString());
       return;
@@ -829,7 +830,10 @@ export function mountMailboxConnectRoutes(app: Express, cfg: MailboxConnectConfi
       // read 'Forbidden' (an HTTP 403 body) must stay an operational fault — logged, `connection_failed`
       // — not pass as an authority refusal (Gaia P2 on the #5590 delta).
       const forbidden = err instanceof GraphQLError && err.extensions?.code === AUTHORIZATION_DENIED_CODE;
-      if (!forbidden) console.error(`[${cfg.logPrefix}] Callback error:`, err);
+      if (!forbidden) {
+        const requestId = typeof res.locals?.requestId === 'string' ? res.locals.requestId : faultRequestId();
+        logInternalFault(cfg.logPrefix, `${cfg.routeName}/callback`, requestId, err);
+      }
       // If the tool already minted a connection but core failed to record it,
       // tear the orphan down — otherwise every failed attempt leaks a live
       // refresh token + auto-renewing subscriptions with no core record. This
@@ -846,10 +850,8 @@ export function mountMailboxConnectRoutes(app: Express, cfg: MailboxConnectConfi
         return;
       }
       const errorUrl = new URL(portalPathOrRoot(pending.redirect, frontendUrl), frontendUrl);
-      errorUrl.searchParams.set(
-        'exchangeError',
-        forbidden ? 'not_authorized' : err instanceof Error ? err.message : 'Mailbox authentication failed',
-      );
+      // #5612 (cor:api:260:01): a fault is the existing `server_error` code; its text went to the log above.
+      errorUrl.searchParams.set('exchangeError', forbidden ? 'not_authorized' : 'server_error');
       errorUrl.searchParams.set('provider', cfg.provider);
       res.redirect(errorUrl.toString());
     }

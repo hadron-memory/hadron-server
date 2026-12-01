@@ -44,6 +44,7 @@ import type { InputJsonValue } from '../../../generated/prisma/runtime/library.j
 import { generateId } from '../../../lib/id.js';
 import { appendChatMessage } from '../../../lib/chatRoot.js';
 import { raisePostLimitAlarm } from '../../../lib/agentTasks/postLimit.js';
+import { markFirstActivityAfterAlarm } from '../../../lib/agentTasks/activityMarks.js';
 import { admissionTime, findBrokenPostLimit, findEarlierDuplicate, lockWorkerPostAdmission } from '../../../lib/teamChatAdmission.js';
 import { lockStampAuthority, wakeStampsFor } from '../../../lib/tickers/postStamp.js';
 import { deriveEdgeLoc, sanitizeLocAtom } from '../../../lib/edgeLoc.js';
@@ -1568,15 +1569,20 @@ async function readChannelRoot(
   // `readChannelRoot` also serves `channelMessages`, and a Channel hosted in
   // that scoped memory DOES deliver to it, with this touch as its only
   // heartbeat. Keeping `attributedRequestActivity` as the one shared judgment
-  // holds all of that by construction, not by re-derivation. Impersonated
-  // callers and sessions the principal does not own count as nothing, exactly
-  // as their events never did (`ownsSession` refuses both). This fires only
-  // on a delivered page: `take: 0` (a pure count probe) and an empty page
-  // touch nothing, exactly as they recorded nothing.
+  // holds the ownership and impersonation halves of that by construction,
+  // not by re-derivation — which other carriers exist is the memory reach
+  // and `ownLiveSessionWorker`'s refusals above, not this judgment.
+  // Impersonated callers and sessions the principal does not own count as
+  // nothing, exactly as their events never did (`ownsSession` refuses both).
+  // This fires only on a delivered page: `take: 0` (a pure count probe) and
+  // an empty page touch nothing, exactly as they recorded nothing.
   const touchChatDeliverySession = async (delivered: number): Promise<void> => {
     if (delivered <= 0 || !ctx.sessionId) return;
     if (await attributedRequestActivity(ctx.db, ctx, ctx.sessionId)) {
-      await touchLiveSession(ctx.db, ctx.sessionId);
+      const at = await touchLiveSession(ctx.db, ctx.sessionId);
+      // #5663: the heartbeat keeps only the latest instant; keep this one when it may be a holder's first activity
+      // after a stall alarm.
+      if (at) await markFirstActivityAfterAlarm(ctx.db, ctx.sessionId, at);
     }
   };
 

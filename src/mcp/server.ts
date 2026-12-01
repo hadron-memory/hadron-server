@@ -84,7 +84,7 @@ import { currentActorAmbiguity, publishActor, publishAmbiguousActor, publishUser
 import {
   emitEntityUrnV2,
   emitNodeUrnV2,
-  emitActionUrnV2,
+  emitEventCodeUrnV2,
   registerEntryCode,
   nodeUrnRoundTrips,
   safeNodeUrnV2,
@@ -178,7 +178,7 @@ import {
   mcpPrincipalKey,
   releaseOnceOnResponseEnd,
 } from './transportBounds.js';
-import { ownerLimitResult, unstorableTextRefusal, refusalResult, toolErrorResult, withToolErrorBoundary } from './toolError.js';
+import { ownerLimitResult, unstorableTextRefusal, reservedJsonKeyRefusal, refusalResult, toolErrorResult, withToolErrorBoundary } from './toolError.js';
 import { edgeTextFields, findUnstorableText, unstorableTextMessage, unstorableTextText } from '../lib/unstorableTextInput.js';
 import { refNamesNothing } from '../lib/entityRef/refNamesNothing.js';
 import { textResult } from './textResult.js';
@@ -313,6 +313,7 @@ import { resolveNodeRef, isConcealedNodeRefAmbiguity } from '../lib/entityRef/no
 import { resolveChannelRefId } from '../lib/entityRef/channelRef.js';
 import { sortSiblings } from '../lib/siblingOrder.js';
 import { assembleRunNodePrompt } from '../lib/runNodeRender.js';
+import { usageActionArgs } from '../lib/templateArgs.js';
 import { foreignIncludeReader } from '../lib/includes/foreignIncludeReader.js';
 import { compileTemplate } from '../lib/template.js';
 import {
@@ -345,6 +346,7 @@ import {
 } from '../api/graphql/schema/resolvers.mutation.session.js';
 import { HADRON_SERVER_VERSION, MCP_SURFACE_CAPABILITIES, getDeploymentInfo } from './deploymentInfo.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
+import { encryptedNoticeOf } from '../lib/retrieval/encryptedDataNotice.js';
 import { deleteEdgeInDoorTx, nodeDoorTxContext } from '../api/graphql/schema/resolvers.mutation.node.js';
 import { lockInstallAuthoritiesFirst } from '../api/graphql/schema/installMemory.js';
 import { validationTaskSetsForNodes } from '../api/graphql/schema/resolvers.validationTaskSet.js';
@@ -359,6 +361,7 @@ import {
   type ResolutionLimit,
 } from '../lib/includes/resolutionBudget.js';
 import { checkNodeTypesFilter, NodeTypesFilterError } from '../lib/retrieval/nodeTypeList.js';
+import { checkLocsFilter, LocsFilterError } from '../lib/retrieval/locList.js';
 import { lintWarningPageForNodeId, renderLintWarnings } from '../lib/bootPromptLint.js';
 
 /** Most changed nodes whose lint one hadron_replace_text result checks; the rest are disclosed, never silently dropped. */
@@ -2058,9 +2061,10 @@ async function concealUnreadableEdgeEnds<N extends {
 }
 
 /**
- * #2610 — the register entry's action address (`hrn:action:<root>:<agent-slug>:<code>`)
- * for the read projection's `Action URN:` line. Non-null only for a `register:<code>`
- * node in a LIVE Agent's system memory — the MCP spelling of Node.actionUrn
+ * #2610 / #3669 — the register entry's event code address
+ * (`hrn:eventcode:<root>:<agent-slug>:<code>`) for the read projection's
+ * `Event code URN:` line. Non-null only for a `register:<code>`
+ * node in a LIVE Agent's system memory — the MCP spelling of Node.eventCodeUrn
  * (resolvers.types.ts), computed the same way so the two surfaces cannot drift:
  * null, never a throw, on an unemittable stored code atom; a `register:` loc in a
  * memory no live Agent holds names no entry.
@@ -2070,7 +2074,7 @@ async function concealUnreadableEdgeEnds<N extends {
  * the null-and-log below is reachable only for a single-atom code the emitter
  * refuses.
  */
-async function actionUrnForRegisterLoc(loc: string, memoryId: string): Promise<string | null> {
+async function eventCodeUrnForRegisterLoc(loc: string, memoryId: string): Promise<string | null> {
   const code = registerEntryCode(loc);
   if (code === null) return null;
   const agent = await db.agent.findFirst({
@@ -2079,11 +2083,11 @@ async function actionUrnForRegisterLoc(loc: string, memoryId: string): Promise<s
   });
   if (!agent) return null;
   try {
-    return emitActionUrnV2(agent.urn, code);
+    return emitEventCodeUrnV2(agent.urn, code);
   } catch (err) {
     console.warn(
-      `[Action URN:] register code ${JSON.stringify(code)} in memory ${memoryId} is not ` +
-        'emittable as an action URN; omitting the line. The STORED loc needs repair — this is ' +
+      `[Event code URN:] register code ${JSON.stringify(code)} in memory ${memoryId} is not ` +
+        'emittable as an event code URN; omitting the line. The STORED loc needs repair — this is ' +
         'not a malformed caller request:',
       err,
     );
@@ -2092,15 +2096,15 @@ async function actionUrnForRegisterLoc(loc: string, memoryId: string): Promise<s
 }
 
 /**
- * The batch's action addresses in ONE grouped agent lookup (the per-node
- * `Action URN:` line needs the holding Agent's urn, and cor:api:040:01 makes the
+ * The batch's event code addresses in ONE grouped agent lookup (the per-node
+ * `Event code URN:` line needs the holding Agent's urn, and cor:api:040:01 makes the
  * batch projection the same thing as the single read's). Absent from the map —
  * like a null from the single-node path — means no line. #2972: only
  * single-atom `register:` locs are entries (`registerEntryCode`); a nested
  * `register:a:b` loc never reaches the emitter, so it can neither warn nor
  * render a line.
  */
-async function batchActionUrns(nodes: ReadProjectionNode[]): Promise<Map<string, string | null>> {
+async function batchEventCodeUrns(nodes: ReadProjectionNode[]): Promise<Map<string, string | null>> {
   const out = new Map<string, string | null>();
   const entries = nodes.filter((n) => registerEntryCode(n.loc) !== null);
   if (!entries.length) return out;
@@ -2114,7 +2118,7 @@ async function batchActionUrns(nodes: ReadProjectionNode[]): Promise<Map<string,
     if (!agentUrn) continue; // no live Agent holds this memory — no line
     const code = registerEntryCode(n.loc) as string; // non-null: the filter kept only entries
     try {
-      out.set(n.id, emitActionUrnV2(agentUrn, code));
+      out.set(n.id, emitEventCodeUrnV2(agentUrn, code));
     } catch {
       out.set(n.id, null); // unemittable stored code — same posture as the single read
     }
@@ -2145,8 +2149,8 @@ async function renderNodeReadProjection(
       feedback: ReadonlyMap<string, CommentCounts>;
       /** #1632 — signature status per node, one batched load. */
       signatures?: ReadonlyMap<string, NodeSignatureStatusView>;
-      /** #2610 — action addresses per node, one batched agent lookup; absent = no line. */
-      actionUrns?: ReadonlyMap<string, string | null>;
+      /** #2610 / #3669 — event code addresses per node, one batched agent lookup; absent = no line. */
+      eventCodeUrns?: ReadonlyMap<string, string | null>;
     };
     memoryUrnOf?: (memoryId: string) => Promise<string>;
     /** #3659: this node's validation task set; absent means no line. Never set for an inherited read. */
@@ -2233,14 +2237,14 @@ async function renderNodeReadProjection(
   // URL: a link that points somewhere other than the node is worse than none.
   const portalUrl = urnFellBack ? null : portalUrlForUrn(urn);
 
-  // #2610 — the entry's action address (`hrn:action:<root>:<agent-slug>:<code>`),
+  // #2610 / #3669 — the entry's event code address (`hrn:eventcode:<root>:<agent-slug>:<code>`),
   // when this row IS one: a `register:<code>` node in a live Agent's system
   // memory. Address-class like the URL line (#1885 pin: content, served on an
   // inherited read too, keyed on the row's own — the holding base Agent's —
   // memory). Batched callers hand it in one grouped lookup (cor:api:040:01).
-  const actionUrn = opts.batch
-    ? (opts.batch.actionUrns?.get(node.id) ?? null)
-    : await actionUrnForRegisterLoc(node.loc, node.memoryId);
+  const eventCodeUrn = opts.batch
+    ? (opts.batch.eventCodeUrns?.get(node.id) ?? null)
+    : await eventCodeUrnForRegisterLoc(node.loc, node.memoryId);
 
   // #1326: a source node may be readable while its author/validator task
   // lives in another tenant's memory. Resolve task addresses only after that
@@ -2370,7 +2374,8 @@ async function renderNodeReadProjection(
     `ID: ${node.id}`,
     `Revision: ${revision}`,
     portalUrl ? `URL: ${portalUrl}` : '',
-    actionUrn ? `Action URN: ${actionUrn}` : '',
+    // #3669 gate decision 4: user-facing text says event code.
+    eventCodeUrn ? `Event code URN: ${eventCodeUrn}` : '',
     inheritedFrom
       ? `Inherited from: ${emitEntityUrnV2('agent', inheritedFrom.agentUrn)} (a base of the Agent read; its edges and records are not shown)`
       : '',
@@ -4162,7 +4167,9 @@ export function createMcpServerInstance(
   server.tool('hadron_list_recovery_nodes', 'List retained deleted nodes in one live memory that you can read and write. Ordinary reads return live nodes only.',
     recoveryPageArgs, async (args) => recoveryCall(async () => textResult(JSON.stringify(await resolvers.Query.recoveryNodes({}, args, recoveryCtx())))));
   server.tool('hadron_list_recovery_edges', 'Inspect live edges and accessible deleted endpoints in one memory that you can read and write. Unavailable endpoints are excluded from the page and total.',
-    recoveryEdgesArgs, async (args) => recoveryCall(async () => textResult(JSON.stringify(await resolvers.Query.recoveryEdges({}, args, recoveryCtx())))));
+    recoveryEdgesArgs, async ({ edgeIds, ...args }) => recoveryCall(async () => textResult(JSON.stringify(
+      // #5280: the GraphQL argument is `edgeRefs`; this tool keeps its `edgeIds` name.
+      await resolvers.Query.recoveryEdges({}, { ...args, edgeRefs: edgeIds }, recoveryCtx())))));
   server.tool('hadron_get_recovery_node', 'Read retained deleted-node content in a live memory that you can read and write. Returns the stored body without expanding templates or includes.',
     SHAPE_HADRON_GET_RECOVERY_NODE, async (args) => recoveryCall(async () => {
       const ctx = recoveryCtx();
@@ -4814,13 +4821,20 @@ export function createMcpServerInstance(
     'hadron_find_nodes',
     'Relevance-ranked full-text search across nodes. Keyword mode (default) runs Postgres full-text search: terms are STEMMED (so "running" matches "run"), results are RANKED by field-weighted relevance (name/alias > loc/tags > description/abstract > body/data), and BODY + abstract ARE indexed. Boolean operators are supported — `(banana OR apple) AND shake`, quoted phrases, and `-term` / `NOT term` — operator words are UPPERCASE-ONLY (lowercase and/or/not are plain terms, so natural phrases search literally), and malformed boolean syntax degrades to a literal phrase search instead of erroring. A query is at most 512 characters (longer is refused, never truncated) and at most 64 terms, nested 8 deep (beyond that it runs as a literal phrase); a query that only excludes terms (`-foo`, `a OR -b`) is refused, so put at least one required term in every OR branch (`foo -bar`). A plain multi-word query ANDs its terms; if that matches nothing, the search auto-relaxes to OR (any term) and flags [degraded:and_relaxed_to_or] — so a single off-corpus word doesn\'t dead-end the query. Pass `query: "*"` (or `""`) to list every node (survey mode) — useful as a first pass before adding to a memory. mode:vector / mode:hybrid run semantic search over the memory\'s vector index; mode:regex matches a POSIX regular expression against node text. To browse the tree structure, use `hadron_list_nodes` instead. Scope with `parentRel` (a subtree), `memoryUrn` (one memory), or `memoryUrns` (a set); pass `allMemories: true` to search EVERY memory you can read — the stemmed, ranked org-wide "does anyone know about X?" probe (this is the right tool for cross-memory concept/content questions; hadron_search matches literal substrings only). Each scored hit shows its score as a percentage of the top hit; when many hits sit in a narrow band the result carries a [weak_results] note, meaning the ranking found nothing clearly relevant — treat that as "the answer is probably not here" rather than reading the whole list. Use `minScore` to drop weak hits and `limit` to widen the default 10-hit page. Soft-deleted nodes are excluded. Each hit in the default view carries a `URL:` line — the node\'s portal link; copy it verbatim when citing a source to a human rather than building a link from the URN (`brief: true` omits it, as it omits the abstract).',
     SHAPE_HADRON_FIND_NODES,
-    async ({ query, mode, parentRel, memoryUrn, memoryUrns, allMemories, isRunnable, hasOpenThreads, role, objectType, nodeType, nodeTypes, nodeKind, childrenOf, brief, limit, minScore, expand, granularity, where, scope }) => {
+    async ({ query, mode, parentRel, memoryUrn, memoryUrns, allMemories, isRunnable, hasOpenThreads, role, objectType, nodeType, nodeTypes, nodeKind, childrenOf, locs, brief, limit, minScore, expand, granularity, where, scope }) => {
       // #3113 — the shape of `nodeTypes` is judged first, before any scope work or
       // early return below, with the one validator the resolver also runs.
       try {
         checkNodeTypesFilter({ nodeType, nodeTypes }, 'hadron_find_nodes');
       } catch (e) {
         if (e instanceof NodeTypesFilterError) return refusalResult(e.message);
+        throw e;
+      }
+      // #5556 — likewise `locs`, with the resolver's own validator, before any scope work or early return.
+      try {
+        checkLocsFilter({ locs }, 'hadron_find_nodes');
+      } catch (e) {
+        if (e instanceof LocsFilterError) return refusalResult(e.message);
         throw e;
       }
       try {
@@ -5057,6 +5071,7 @@ export function createMcpServerInstance(
               nodeTypes: nodeTypes ?? undefined, // #3113: the explicit list, through the same resolver
               locPrefix: filterLocPrefix,
               childrenOf: childrenOf ?? undefined, // #2832: direct children only; '' is the top level
+              locs: locs ?? undefined, // #5556: exact locs, through the same resolver and validator
               // #719 — structured JSONB predicate; findNodes validates it and
               // throws BAD_USER_INPUT on a malformed/oversized tree (surfaced as
               // tool-error text by the catch below).
@@ -5344,12 +5359,19 @@ export function createMcpServerInstance(
 
   // ── hadron_get_node ──────────────────────────────────────────────────────────
 
-  /** An action URN — a register entry's second address (#2610, cor:urn:010:01). */
-  const ACTION_REF_RE = /^(?:hrn|urn):action:/;
+  /** An event code URN — a register entry's second address (#2610, #3669, cor:urn:010:01). */
+  const EVENT_CODE_REF_RE = /^(?:hrn|urn):eventcode:/;
+  /**
+   * #3669 (ruling 0251): the retired `hrn:action` register spelling. It answers exactly as a URN that names
+   * nothing, here the same `Node not found.` a missing code gets, for as long as no grant-action URN can take that
+   * shape; it is never normalized to `eventcode` and never reaches the node-qualification refusal, which would name
+   * the type.
+   */
+  const RETIRED_ACTION_REF_RE = /^(?:hrn|urn):action:/;
 
   /**
-   * #2610 — resolve `hrn:action:<root>:<agent-slug>:<code>` to its register
-   * entry: the SAME steps as resolveUrn's action arm (resolvers.query.node.ts),
+   * #2610 / #3669 — resolve `hrn:eventcode:<root>:<agent-slug>:<code>` to its register
+   * entry: the SAME steps as resolveUrn's eventcode arm (resolvers.query.node.ts),
    * with this surface's gate spellings. The root + slug name the ONE Agent whose
    * system memory holds the entry at `register:<code>` — no nearest-first chain
    * fallthrough (a child's override entry addresses under its own slug). The
@@ -5372,14 +5394,14 @@ export function createMcpServerInstance(
    * participant who reads the entry's memory runs it under either address. The
    * default (true) is the READ surface's, unchanged.
    */
-  const resolveActionEntryRef = async (
+  const resolveEventCodeEntryRef = async (
     rawUrn: string,
     opts: { agentGate?: boolean } = {},
   ): Promise<{ id: string; memoryId: string; loc: string } | null> => {
     let agentId: string;
     let code: string;
     try {
-      const parsed = parseUrnV2(rawUrn); // fixed 'action' arity: [agent-slug, code]
+      const parsed = parseUrnV2(rawUrn); // fixed 'eventcode' arity: [agent-slug, code]
       [code] = parsed.segments.slice(1);
       ({ id: agentId } = await resolveAgentRef(
         db,
@@ -5561,16 +5583,17 @@ export function createMcpServerInstance(
 
   server.tool(
     'hadron_get_node',
-    "Read a node by its fully-qualified URN. The URN MUST be fully qualified (hrn:node:<root>:<memory>:<loc>). An action URN (hrn:action:<root>:<agent-slug>:<code>) is also accepted — the register entry's SECOND address, resolved to that entry and served as the same projection. Optional `contentScope` selects what the response includes: 'content' (default) — meta block + body, with the abstract substituted into the body slot when content is null/empty (a `Source: abstract-fallback` line then appears in the meta block); 'abstract' — meta block + abstract, no body; 'all' — meta block + abstract + body. When the abstract is in the response and its origin hash disagrees with the current content's hash, the meta block also carries a `Source: abstract-stale` line — treat the abstract as a possibly-outdated preview (spec 032 FR-010; on encrypted memories only while unlocked — spec 041). It means the content changed after the abstract was written, NOT that the abstract is known to be wrong. To clear it: read both, then either rewrite the abstract, or — if it still describes the node — re-save the identical text via hadron_update_node (or assert `abstractStillAccurate`). Rewriting an abstract you have not first found inaccurate is the wrong move; the marker is a prompt to check, not a verdict. Spec 031 + 032. The meta block also carries a `URL:` line — the node's portal link. To refer a human to this node, COPY that URL verbatim; never build a link yourself and never put a bare `hrn:` URN in a markdown href (it renders as a link and resolves to nothing). When the line is absent this deployment has no portal configured, so there is no link to give. A node that is an action's register entry also carries an `Action URN:` line — its action address; cite THAT (not the node URN) when naming the action.",
+    "Read a node by its fully-qualified URN. The URN MUST be fully qualified (hrn:node:<root>:<memory>:<loc>). An event code URN (hrn:eventcode:<root>:<agent-slug>:<code>) is also accepted — the register entry's SECOND address, resolved to that entry and served as the same projection; the retired hrn:action spelling names nothing. Optional `contentScope` selects what the response includes: 'content' (default) — meta block + body, with the abstract substituted into the body slot when content is null/empty (a `Source: abstract-fallback` line then appears in the meta block); 'abstract' — meta block + abstract, no body; 'all' — meta block + abstract + body. When the abstract is in the response and its origin hash disagrees with the current content's hash, the meta block also carries a `Source: abstract-stale` line — treat the abstract as a possibly-outdated preview (spec 032 FR-010; on encrypted memories only while unlocked — spec 041). It means the content changed after the abstract was written, NOT that the abstract is known to be wrong. To clear it: read both, then either rewrite the abstract, or — if it still describes the node — re-save the identical text via hadron_update_node (or assert `abstractStillAccurate`). Rewriting an abstract you have not first found inaccurate is the wrong move; the marker is a prompt to check, not a verdict. Spec 031 + 032. The meta block also carries a `URL:` line — the node's portal link. To refer a human to this node, COPY that URL verbatim; never build a link yourself and never put a bare `hrn:` URN in a markdown href (it renders as a link and resolves to nothing). When the line is absent this deployment has no portal configured, so there is no link to give. A node that is an entry of the event code register also carries an `Event code URN:` line — its event code address; cite THAT (not the node URN) when naming the event code.",
     SHAPE_HADRON_GET_NODE,
     async ({ urn: rawUrn, contentScope, raw }) => {
-      // #2610 — an action URN is a register entry's SECOND address, not a node
+      // #2610 — an event code URN is a register entry's SECOND address, not a node
       // URN: the node-qualification gate below would refuse it as a wrong-kind
-      // prefix. Resolve it through the action arm's steps and serve the ENTRY's
+      // prefix. Resolve it through the eventcode arm's steps and serve the ENTRY's
       // projection — one projection for both of a node's addresses, so the
       // surfaces cannot drift.
-      if (ACTION_REF_RE.test(rawUrn)) {
-        const entry = await resolveActionEntryRef(rawUrn);
+      if (RETIRED_ACTION_REF_RE.test(rawUrn)) return refusalResult('Node not found.');
+      if (EVENT_CODE_REF_RE.test(rawUrn)) {
+        const entry = await resolveEventCodeEntryRef(rawUrn);
         if (!entry) return refusalResult('Node not found.');
         return serveNodeReadProjection(entry, { rawUrn, contentScope, raw });
       }
@@ -6160,13 +6183,13 @@ export function createMcpServerInstance(
           .map((n) => n.id))
         : new Map<string, NodeSignatureStatusView>();
       const signerIds = [...signatures.values()].flatMap((st) => st.signatures.map((sig) => sig.signerId));
-      const [taskRefs, humanNames, feedback, actionUrns] = await Promise.all([
+      const [taskRefs, humanNames, feedback, eventCodeUrns] = await Promise.all([
         batchReadableTaskRefs(recordable, reports, auth, memoryUrnOf),
         batchHumanNames(recordable, signerIds),
         openThreadCounts(db, recordable.map((n) => n.id)),
-        batchActionUrns(recordable),
+        batchEventCodeUrns(recordable),
       ]);
-      const batchProvenance = { reports, taskRefs, humanNames, feedback, signatures, actionUrns };
+      const batchProvenance = { reports, taskRefs, humanNames, feedback, signatures, eventCodeUrns };
       const batchReadCtx = scopeCtx(); // one memo for the whole call (#2041)
       const validationTaskSets = await validationTaskSetsForNodes(validationReadCtx(),
         recordable.filter((n) => !(n as { inheritedFrom?: InheritedFrom }).inheritedFrom).map((n) => n.id));
@@ -6851,6 +6874,9 @@ export function createMcpServerInstance(
       // #4096: as hadron_create_parent_node — typed refusal, field named, before any write and after authorization.
       const unstorableCreate = unstorableTextRefusal({ name, description, abstract, content, tags, role: rawRole, nodeType, objectType, llmModel, aiAgent, properties, data: nodeData, ...edgeTextFields(edges) });
       if (unstorableCreate) return unstorableCreate;
+      // #5733: a `__proto__` JSON key cannot be stored; the node core's refusal, after authorization and before any write.
+      const reservedCreate = reservedJsonKeyRefusal({ properties, data: nodeData, ...edgeTextFields(edges) });
+      if (reservedCreate) return reservedCreate;
       // #4039 (B4): an invalid entry condition on a conversation node never lands, before any write (parity with writeNodeCore).
       const entryRefusal = entryConditionRefusal(loc, nodeData);
       if (entryRefusal) return entryRefusal;
@@ -7486,6 +7512,9 @@ export function createMcpServerInstance(
       // #4096: typed refusal for caller text carrying a NUL, after authorization and before any write.
       const unstorableUpdate = unstorableTextRefusal({ name, description, abstract, content, appendContent, prependContent, separator, tags, role: rawRole, nodeType, objectType, llmModel, aiAgent, reason, properties, data: nodeData, removeEdgeRefs: removeEdges, ...edgeTextFields(edges ?? addEdges) });
       if (unstorableUpdate) return unstorableUpdate;
+      // #5733: as hadron_create_node.
+      const reservedUpdate = reservedJsonKeyRefusal({ properties, data: nodeData, ...edgeTextFields(edges ?? addEdges) });
+      if (reservedUpdate) return reservedUpdate;
       // #4039 (B4): the same save-time check as hadron_create_node, before any write.
       const entryRefusal = entryConditionRefusal(loc, nodeData);
       if (entryRefusal) return entryRefusal;
@@ -8375,11 +8404,12 @@ export function createMcpServerInstance(
           { memoryRef: memoryUrn, type, match: match ?? undefined, where: (where ?? undefined) as NodeWhere | undefined, sort: sort ?? undefined, limit, offset },
           objectCtx(),
         );
-        // Return { objects, total } so agents can page deterministically with limit/offset; #5650: plus the encrypted-data notice when there is one.
+        // Return { objects, total } so agents can page deterministically with limit/offset; #5650: plus the encrypted-data notice when there is one,
+        // read through encryptedNoticeOf as the GraphQL resolver reads it (#5676), so the rule changes in one place.
         return textResult(JSON.stringify({
           objects: result.objects,
           total: result.total,
-          ...(result.encryptedLeftOut || result.degraded ? { degraded: result.degraded ?? null, encryptedLeftOut: result.encryptedLeftOut ?? [] } : {}),
+          ...(encryptedNoticeOf(result) ?? {}),
         }, null, 2));
       } catch (e) {
         return toolErrorResult(e, () => `Error: ${e instanceof Error ? e.message : 'query failed'}`, 'hadron_find_objects:resolver');
@@ -9362,18 +9392,19 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
 
   server.tool(
     'hadron_run_action',
-    'Load an action node and resolve its dependencies. Returns the prompt a run of the node executes (hrn:node:hadronmemory.com:specs:cor:api:060:05): its instructions with {{placeholders}} filled from args and then from the memory default data (an unsupplied placeholder renders empty), followed by the content of every referenced node you can read. The next-step edges of a flow (next, next.<label>) are routing, not references, and are not included. The URN MUST be fully qualified (hrn:node:<root>:<memory>:<loc>). An action URN (hrn:action:<root>:<agent-slug>:<code>) is also accepted: it is a register entry\'s second address, resolved to that entry and run exactly as by its node URN, under the same memory read gate (the action address additionally needs the Agent\'s system memory to be readable, so a refusal reads as not found).',
+    'Load an action node and resolve its dependencies. Returns the prompt a run of the node executes (hrn:node:hadronmemory.com:specs:cor:api:060:05): its instructions with {{placeholders}} filled from args and then from the memory default data (an unsupplied placeholder renders empty), followed by the content of every referenced node you can read. The next-step edges of a flow (next, next.<label>) are routing, not references, and are not included. The URN MUST be fully qualified (hrn:node:<root>:<memory>:<loc>). An event code URN (hrn:eventcode:<root>:<agent-slug>:<code>) is also accepted: it is a register entry\'s second address, resolved to that entry and run exactly as by its node URN, under the same memory read gate (the event code address additionally needs the Agent\'s system memory to be readable, so a refusal reads as not found). The retired hrn:action spelling names nothing.',
     SHAPE_HADRON_RUN_ACTION,
     async ({ urn: rawUrn, args }) => {
-      // #2718 — an action URN is a register entry's SECOND address. Resolve it
+      // #2718 — an event code URN is a register entry's SECOND address. Resolve it
       // with the memory gates only (no `agent` arm gate: ruling (a)), then run
       // the entry through the SAME loader the node spelling uses, so the final
       // gate and the rendered bundle are one implementation. Every refusal is
       // ONE message naming nothing (cor:api:140:03): other tenant, unreadable
       // memory, unknown Agent, missing or malformed code all read alike.
-      if (ACTION_REF_RE.test(rawUrn)) {
+      if (RETIRED_ACTION_REF_RE.test(rawUrn)) return refusalResult('Node not found.');
+      if (EVENT_CODE_REF_RE.test(rawUrn)) {
         const unreadable = () => refusalResult('Node not found.');
-        const entry = await resolveActionEntryRef(rawUrn, { agentGate: false });
+        const entry = await resolveEventCodeEntryRef(rawUrn, { agentGate: false });
         if (!entry) return unreadable();
         // Carry the RESOLVED entry's id, never a re-emitted node URN: the emitted
         // v2 URN is lossy (a compound memory and its prefix twin emit the same
@@ -9470,7 +9501,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
    * #863: the run bundle as a tool result. A read over a content resolution limit (#40) is the tool's named refusal,
    * with nothing partial returned and nothing recorded; every other fault stays a fault.
    */
-  async function runBundleResult(node: RunNode, loc: string, args?: Record<string, string>) {
+  async function runBundleResult(node: RunNode, loc: string, args?: Record<string, unknown>) {
     try {
       return textResult(await renderRunNode(node, loc, args));
     } catch (e) {
@@ -9491,7 +9522,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
   async function renderRunNode(
     node: RunNode,
     loc: string,
-    args?: Record<string, string>,
+    args?: Record<string, unknown>,
   ): Promise<string> {
     // #1061 — collected by the renderer itself (see its `onTargetInlined`
     // note): it inlines a target only when that target HAS content, so a list
@@ -9552,7 +9583,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
           userId: auth.userId ?? null,
           createdBy: auth.clientId ?? null,
           sessionId: auth.sessionId ?? null,
-          actionArgs: (args ?? undefined) as Record<string, string> | undefined,
+          actionArgs: usageActionArgs(args),
         },
       })
       .catch(() => {}));
@@ -10001,7 +10032,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
       const directUrn = typeof a.urn === 'string' ? a.urn.trim() : '';
       const args =
         a.args && typeof a.args === 'object' && !Array.isArray(a.args)
-          ? (a.args as Record<string, string>)
+          ? (a.args as Record<string, unknown>)
           : undefined;
       const appRef = typeof a.appRef === 'string' && a.appRef.trim() ? a.appRef.trim() : undefined;
       const agentRef = typeof a.agentRef === 'string' && a.agentRef.trim() ? a.agentRef.trim() : undefined;
@@ -13843,7 +13874,7 @@ const recoveryPageArgs = {
 
 const recoveryEdgesArgs = {
   ...recoveryPageArgs,
-  edgeIds: z.array(z.string()).nullable().optional().describe('Restrict the result, total included, to these edge ids (1 to 200). An id that is not a visible edge of this memory is absent.'),
+  edgeIds: z.array(z.string()).nullable().optional().describe('Restrict the result, total included, to these edges (1 to 200), each an edge id or a fully qualified edge URN. A ref that is not a visible edge of this memory is absent; a string that is neither an id nor a URN is refused (URN_NOT_QUALIFIED).'),
 };
 
 

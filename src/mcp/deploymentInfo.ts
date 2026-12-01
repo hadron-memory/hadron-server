@@ -463,8 +463,10 @@ import { serverInfoFieldPresence } from '../lib/signing/surface.js';
 // own OPEN secret change requests (newest first, at most 100), under the requester-only gate of `secretChangeRequest`; every other caller gets an empty
 // list. Absent where signing is off. No MCP twin (cor:api:240:02). No migration. (0.67.0 is #5453 PR B; 0.70.0 is #5186; the first number this PR claimed, 0.68.0, went to another open PR's range.)
 // 0.72.0 — BEHAVIOUR (no SDL shape change) (#5505 expand step, cor:dmo:170:06): `setAiModelPrice` refuses an `effectiveAt` earlier than
-// 65 seconds from now (was 60) and defaults an omitted one to now plus 65 seconds: the 60-second lead plus a 5-second margin, so the row
-// clears the database's own 60-second floor (#5505's later contract step) whatever the clock difference with the database. A row dated
+// 65 seconds from now (was 60) and defaults an omitted one to now plus 65 seconds: the 60-second lead plus a 5-second margin, measured
+// against the server's clock when it checks the request. The margin tolerates up to 5 seconds of combined delay before the write and
+// clock difference with the database, so within it the row clears the database's 60-second floor once #5505's later contract step
+// builds it; beyond it the row can take effect less than 60 seconds after the write (#5743: worded as a bounded tolerance). A row dated
 // 60 to 65 seconds ahead that was accepted before is now BAD_USER_INPUT. The refusal for a row the database judges too soon now reads
 // "too soon by the database's clock" (was "already in the past"); same code. (Renumbered from 0.67.0 when main took it for #5453 PR B, then from 0.71.0 when main took it for #5611; 0.68.0 and 0.69.0 are claimed by open PRs; 0.70.0 is #5186.)
 // 0.76.0 — BREAKING (SDL removal + migration) (#5446, the contract step of #5404 (0.58.0); cor:acl:140:02, cor:agt:010:01): the retired
@@ -479,7 +481,18 @@ import { serverInfoFieldPresence } from '../lib/signing/surface.js';
 // 0.77.0 — ADDITIVE (#5650, cor:sec:040:05 Decided; cor:api:170:03): `ObjectList` gains `degraded` and `encryptedLeftOut`, and `hadron_find_objects` adds the same two keys
 // to its output, ONLY when a `where` on `data` was asked of an encrypted memory (it answers empty with `degraded: encrypted_data_left_out` naming the memory instead of a
 // silent empty); `match`, `sort` and every other answer are unchanged. No migration.
-export const HADRON_SERVER_VERSION = '0.77.0';
+// 0.79.0 — BREAKING (SDL rename, no alias) (#5280, cor:api:140:01, cor:api:140:03): eight arguments that named an entity by primary
+// key only now take a reference, the id or the entity's URN: `recoveryEdges(edgeIds:)` is `edgeRefs`, `questions(assigneeId:,
+// askedByWorkerId:, askedByAppId:)` are `assigneeRef`, `askedByWorkerRef`, `askedByAppRef`, `updateAiServiceConfig(id:)`,
+// `testAiServiceConfig(id:)` and `deleteAiServiceConfig(id:)` take `ref`, and `setAppChatbotAiConfig(configId:)` takes `configRef`. A
+// client sending an old name gets GRAPHQL_VALIDATION_FAILED. Behaviour: on the three `questions` filters a ref naming nothing and a ref
+// naming a worker or App the caller may not read both match no question (before, any id was compared as it stood); a malformed ref is
+// URN_NOT_QUALIFIED; a deleted App matches nothing (before, its id matched), a retired worker still matches. In `recoveryEdges(edgeRefs:)` a
+// string that is neither an id nor a URN is URN_NOT_QUALIFIED (before, it was absent). A config URN naming another owner's config answers AiServiceConfigNotFoundError, as a missing one; a bare id keeps
+// its old answers. The MCP tools keep their argument names (`hadron_list_recovery_edges.edgeIds`, `hadron_list_questions.assigneeId`) and
+// now also accept URNs there. (Was 0.68.0 in review; renumbered above main's 0.71.0 so the version tells a client whether the
+// renamed arguments exist. 0.72.0 is left to #5512, which queues ahead with the same bump; then renumbered from 0.73.0 above main's 0.76.0 (#5446), and from 0.77.0, which main took with #5650; 0.78.0 is claimed by #5681.)
+export const HADRON_SERVER_VERSION = '0.79.0';
 
 /**
  * #1006 — the MCP surface's CAPABILITY tokens: what this build can actually do,

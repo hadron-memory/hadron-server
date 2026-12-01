@@ -92,7 +92,8 @@ export function parsePurgeArgs(argv: readonly string[]): PurgeArgs {
     else if (command === 'purge' && flag === '--limit') out.limit = positive(flag, rest[++i]);
     else if (command === 'purge' && flag === '--after') {
       const raw = rest[++i];
-      if (!raw || !/^[0-9A-Za-z_-]+$/.test(raw)) throw new PurgeUsageError(`--after needs a node id (got ${JSON.stringify(raw)}).`);
+      // #5740: a leading dash is the next option, never a cursor these tools print, so `--after --apply` is refused, not read as id '--apply'.
+      if (!raw || !/^[0-9A-Za-z_][0-9A-Za-z_-]*$/.test(raw)) throw new PurgeUsageError(`--after needs a node id (got ${JSON.stringify(raw)}).`);
       out.after = raw;
     } else throw new PurgeUsageError(`Unknown argument ${JSON.stringify(flag)} for ${command}.`);
   }
@@ -144,7 +145,13 @@ export interface RawChatCensus {
  * as raw or as a summary) and folds every other type into one `other` bucket. A non-zero count anywhere still stops S3.
  */
 export const OTHER_TYPES_BUCKET = 'other';
-const NAMED_OTHER_TYPES = NODE_TYPES.filter((t) => t !== 'chat-message' && t !== 'record' && t !== 'abstract');
+/**
+ * The three types the census does not count in the "other types" bucket: two the predicate can treat as raw (`chat-message`, `record`)
+ * and the summary type. This is the census's own list for that bucket, NOT the guard's eligibility rule (`rawChat.ts`, where `abstract`
+ * stays eligible and `record` is raw only at a turn loc): neither is derived from the other. Both uses below read this one constant.
+ */
+export const CENSUS_EXCLUDED_TYPES: readonly string[] = ['chat-message', 'record', 'abstract'];
+export const NAMED_OTHER_TYPES: readonly string[] = NODE_TYPES.filter((t) => !CENSUS_EXCLUDED_TYPES.includes(t));
 
 const num = (v: bigint | number | null | undefined): number => Number(v ?? 0);
 
@@ -185,7 +192,7 @@ export async function censusRawChatVectors(db: PrismaClient, opts: { timeoutMs?:
     const others = await tx.$queryRaw<Array<{ t: string; c: bigint }>>(Prisma.sql`
       SELECT CASE WHEN n.node_type = ANY(${NAMED_OTHER_TYPES as unknown as string[]}::text[]) THEN n.node_type ELSE ${OTHER_TYPES_BUCKET} END AS t, count(*) AS c
       FROM nodes n
-      WHERE n.loc ~ ${RAW_CHAT_TURN_LOC_PATTERN} AND n.node_type NOT IN ('chat-message', 'record', 'abstract') AND ${hasVector}
+      WHERE n.loc ~ ${RAW_CHAT_TURN_LOC_PATTERN} AND n.node_type <> ALL(${CENSUS_EXCLUDED_TYPES as unknown as string[]}::text[]) AND ${hasVector}
       GROUP BY 1`);
     return { byClass, memories, kinds, withText, stamped, preserved, others };
   }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead, timeout: STATEMENTS_PER_CENSUS * timeoutMs + 5_000 });
@@ -244,8 +251,8 @@ export async function purgeBatch(
     return { nodesLocked: locked.length, vectorRowsDeleted: num(rows?.c) };
   }
   const vectorRowsDeleted = await tx.$executeRaw(Prisma.sql`DELETE FROM node_embeddings WHERE node_id = ANY(${locked}::text[])`);
-  // The guard's own clearing for a raw node (`clearMarkers` clears the first five of these; `embedding_truncated_chunks` is the sixth, as
-  // the plan has it): the token null is what fences a stale writer.
+  // The guard's own clearing for a raw node (`clearMarkers` clears every column below except `embedding_truncated_chunks`, which
+  // this purge resets as well, as the plan has it): the token null is what fences a stale writer.
   await tx.$executeRaw(Prisma.sql`
     UPDATE nodes SET embedding_truncated_chunks = NULL, embedding_pending_at = NULL, embedding_work_token = NULL,
       embedding_failed_at = NULL, embedding_error = NULL, embedding_attempts = 0

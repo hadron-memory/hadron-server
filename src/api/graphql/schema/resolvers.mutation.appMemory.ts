@@ -54,6 +54,7 @@ import { appUserMemorySlug, APP_USER_MEMORY_MAX_TAIL } from '../../../lib/appUse
 import { withFsProjectionRollback } from '../../../lib/fsProjectionRollback.js';
 import { reclaimTombstonedMemory, SPEC_MINTED_PERMANENT } from '../../../lib/mintedSpecPermanence.js';
 import { assertStorableText } from '../../../lib/unstorableTextInput.js';
+import { assertNoReservedJsonKey } from '../../../lib/jsonKeyReserved.js';
 import { MemoryNotFoundError } from '../../../lib/asset/gate.js';
 import { managesApp } from '../../../lib/auth/appManagement.js';
 import { LIVE_ORG_MEMBERSHIP } from '../../../lib/auth/liveOrgMembership.js';
@@ -298,6 +299,9 @@ export async function mintAppUserMemoryAddress(
   throw conflictWithoutUrn();
 }
 
+/** #5670 (cor:dmo:060:22, D-2026-12-01-R2): the classes whose detach an administrator of the memory's organization may do. */
+const ORG_ADMIN_DETACH_CLASSES = ['knowledge', 'group', 'app'] as const;
+
 export const appMemoryMutations = {
   /**
    * #2661 / cor:acl:010:01: NEW free-standing app memory, not an Agent's
@@ -443,6 +447,7 @@ export const appMemoryMutations = {
       slug = deriveMemorySlug(name);
     }
     assertStorableText({ shortDescription, description, tags }); // #4106: caller text, refused typed before any write
+    assertNoReservedJsonKey({ data }); // #5733: a `__proto__` key cannot be stored; after the gates, before any write
     const agentSlug = agentSlugFromUrn(agent.urn);
 
     // The write shared by both paths: the row's columns are the caller's, `urn`/`name`/tenancy/marker come from the path.
@@ -667,7 +672,8 @@ export const appMemoryMutations = {
 
   /**
    * #5185: remove links, never the memory. The attacher removes their own link (even after losing read); the memory's strict
-   * owner and the person who manages the App remove every link of that memory in that App. A caller with no authority over
+   * owner, the person who manages the App and (#5670) an administrator of the memory's organization, for its shared classes
+   * only (`ORG_ADMIN_DETACH_CLASSES`), remove every link of that memory in that App. A caller with no authority over
    * the link gets FORBIDDEN when they can read the memory and MEMORY_NOT_FOUND when they cannot (the same answer as an
    * unknown memory); an unknown or deleted App answers like that too (the memory is judged first, so the App side is no existence
    * oracle). No link to remove is success. The links of a soft-deleted memory cannot be detached (the anchor refuses it); they sit
@@ -706,17 +712,19 @@ export const appMemoryMutations = {
     });
     const notFound = () => new MemoryNotFoundError(memoryRef);
     // Judged on the rows as the given context sees them (inside the transaction: re-read, never the pre-lock copies).
-    //   owner:    the memory's owner, an administrator of the memory's organization, or the person who manages the App:
-    //             every link of that memory in that App
+    //   owner:    the memory's owner, the person who manages the App, or (#5670, ruling D-2026-12-01-R2, cor:dmo:060:22) an
+    //             administrator of the memory's organization when the memory is one of its SHARED classes (knowledge,
+    //             group, app; never personal or private, even one anchored in that organization): every link of that
+    //             memory in that App
     //   attacher: only their own link
     const authority = async (c: Context): Promise<'owner' | 'attacher' | null> => {
-      const memory = await c.db.memory.findUnique({ where: { id: memoryId }, select: { organizationId: true, ownerUserId: true, userId: true, deletedAt: true } });
+      const memory = await c.db.memory.findUnique({ where: { id: memoryId }, select: { organizationId: true, ownerUserId: true, userId: true, deletedAt: true, class: true } });
       const currentApp = await c.db.app.findUnique({ where: { id: appId }, select: { id: true, organizationId: true, ownerUserId: true, deletedAt: true } });
       if (!memory || memory.deletedAt || !currentApp || currentApp.deletedAt) return null;
       if (memory.userId === ctx.userId || memory.ownerUserId === ctx.userId) return 'owner';
       // c.roles: inside the transaction these are the transaction context's reloaded platform roles, never the request's.
       if (await managesApp({ db: c.db, userId: ctx.userId, roles: c.roles }, currentApp)) return 'owner';
-      if (memory.organizationId) {
+      if (memory.organizationId && (ORG_ADMIN_DETACH_CLASSES as readonly string[]).includes(memory.class)) {
         const admin = await c.db.orgMember.findFirst({
           where: { organizationId: memory.organizationId, userId: ctx.userId!, ...LIVE_ORG_MEMBERSHIP, role: { in: ['ADMIN', 'OWNER'] } },
           select: { userId: true },

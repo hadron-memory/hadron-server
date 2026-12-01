@@ -147,6 +147,18 @@ export class GrantNotFoundError extends EntityNotFoundError {
 }
 
 /**
+ * #4528: surfaced by `resolveAppKeyUrn` when an `hrn:appkey:<root>:<app-slug>:<key-id>` URN names no live key of
+ * that App, or its App does not resolve (including through the rename alias map). Every caller conceals it as the
+ * one miss (it is in `refNamesNothing`'s set via the {@link EntityNotFoundError} base).
+ */
+export class AppKeyNotFoundError extends EntityNotFoundError {
+  constructor(ref: string) {
+    super('APP_KEY_NOT_FOUND', ref);
+    this.name = 'AppKeyNotFoundError';
+  }
+}
+
+/**
  * Surfaced by `resolveNodeRevRef` when the inbound reference (a NodeRevision ID
  * or an end-anchored `hrn:noderev:<root>:<mem>:<loc...>:<rev>` URN, #696) does
  * not name a revision — or when the URN is malformed / its node doesn't resolve.
@@ -301,8 +313,8 @@ export class InvalidContentScopeError extends Error {
 export const FR_026_DISCLOSURE = [
   '(a) Stored vectors are plaintext — they are NOT encrypted at rest the way the content column is.',
   '(b) The passage text of an encrypted memory is not stored: when the index includes content passages (embeddingSource contentChunks or both), node_embeddings keeps each chunk\'s vector and its character offsets and no copy of the text. Embedding inversion can additionally reconstruct source text, partially, from a vector alone.',
-  '(c) Anyone with database access is therefore a potential viewer of that text (the full text of every indexed chunk, and whatever inversion recovers from the vectors), even though the content column itself is encrypted.',
-  '(d) The opt-in is revocable; revoking stops further indexing AND removes the memory\'s already-stored vectors and their chunk text.',
+  '(c) Anyone with database access is therefore a potential viewer of the stored vectors and of whatever inversion recovers from them, even though the content column itself is encrypted.',
+  '(d) The opt-in is revocable; revoking stops further indexing AND removes the memory\'s already-stored vectors.',
 ] as const;
 
 /**

@@ -11,10 +11,19 @@
 import { Client } from 'pg';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const stub = vi.hoisted(() => ({ nullCharge: false }));
+// `nullCharge` nulls every corrected charge; `nullOnCall` (#5723) nulls only the Nth call of the writer's `applyMarkupBp`
+// (1-based, counted in `calls`), which is the Nth charged unit of the batch (the loop prices units in its selection order).
+const stub = vi.hoisted(() => ({ nullCharge: false, nullOnCall: 0, calls: 0 }));
 vi.mock('./index.js', async (importOriginal) => {
   const real = await importOriginal<typeof import('./index.js')>();
-  return { ...real, applyMarkupBp: (cost: bigint, bp: number) => (stub.nullCharge ? (null as unknown as bigint) : real.applyMarkupBp(cost, bp)) };
+  return {
+    ...real,
+    applyMarkupBp: (cost: bigint, bp: number) => {
+      stub.calls += 1;
+      if (stub.nullCharge || (stub.nullOnCall > 0 && stub.calls === stub.nullOnCall)) return null as unknown as bigint;
+      return real.applyMarkupBp(cost, bp);
+    },
+  };
 });
 
 import { db } from '../../integrations/db/client.js';
@@ -41,11 +50,13 @@ beforeEach(async () => {
   await cleanDb(db);
   clearPriceCache();
   stub.nullCharge = false;
+  stub.nullOnCall = 0;
+  stub.calls = 0;
   vi.stubEnv('BILLING_DEBIT_ENABLED', 'true');
   vi.stubEnv('CREDIT_MARKUP_PERCENT', '25');
   orgId = (await db.organization.create({ data: { id: generateId(), name: 'c5675-org', urn: `c5675-${generateId()}` } })).id;
 });
-afterEach(() => { stub.nullCharge = false; vi.unstubAllEnvs(); });
+afterEach(() => { stub.nullCharge = false; stub.nullOnCall = 0; vi.unstubAllEnvs(); });
 
 describe('#5675 item 1: a charged unit whose corrected charge is null is refused, not skipped', () => {
   it('a live debit and a null corrected charge: the correction throws the named refusal and writes nothing', async () => {
@@ -69,5 +80,42 @@ describe('#5675 item 1: a charged unit whose corrected charge is null is refused
     expect(await correctUsageCosts(db, { wrongPriceRowId: W, correctedPriceRowId: C1, reason: 'mis-entered rate', actorId: null }))
       .toEqual({ corrected: 1, remaining: 0 });
     expect(await count(`SELECT count(*)::int AS n FROM credit_ledger_entries WHERE kind = 'adjustment'`)).toBe(1);
+  });
+});
+
+/**
+ * hadron-server#5723 pin 2 (deferred from #5702, BLIND F1, Jane): the refusal on a LATER unit rolls back what the same call
+ * already wrote for earlier units. Holds because the whole loop runs in one `db.$transaction`; a change that commits each unit
+ * on its own leaves the first unit's correction and adjustment behind, and turns this red.
+ */
+describe('#5723 pin 2: a refusal on the second unit rolls back the first unit\'s correction and adjustment', () => {
+  it('two charged units under one wrong row, a null corrected charge on the second only: the call throws and writes nothing', async () => {
+    const W = await mkRow(30_000_000n, 150_000_000n);
+    const first = await recordLlmUsage(db, { ...BASE, billableAccount: { organizationId: orgId }, keyOwnerType: 'HADRON_SERVER' });
+    const second = await recordLlmUsage(db, { ...BASE, billableAccount: { organizationId: orgId }, keyOwnerType: 'HADRON_SERVER' });
+    expect(first).not.toBeNull();
+    expect(second).not.toBeNull();
+    expect(await count(`SELECT count(*)::int AS n FROM credit_ledger_entries WHERE kind = 'debit'`)).toBe(2);
+    const C1 = await mkRow(15_000_000n, 75_000_000n);
+
+    stub.calls = 0; // count only the writer's calls from here (recordLlmUsage's markup was taken above)
+    stub.nullOnCall = 2;
+    await expect(correctUsageCosts(db, { wrongPriceRowId: W, correctedPriceRowId: C1, reason: 'mis-entered rate', actorId: null }))
+      .rejects.toMatchObject({ name: 'CostCorrectionChargeMissingError' });
+    // The first unit was priced and reached its writes before the second refused: the refusal came from the second unit.
+    expect(stub.calls).toBe(2);
+    expect(await count('SELECT count(*)::int AS n FROM usage_cost_corrections')).toBe(0);
+    expect(await count(`SELECT count(*)::int AS n FROM credit_ledger_entries WHERE kind = 'adjustment'`)).toBe(0);
+  });
+
+  it('control: unstubbed, the same two units are both corrected, each with its adjustment', async () => {
+    const W = await mkRow(30_000_000n, 150_000_000n);
+    await recordLlmUsage(db, { ...BASE, billableAccount: { organizationId: orgId }, keyOwnerType: 'HADRON_SERVER' });
+    await recordLlmUsage(db, { ...BASE, billableAccount: { organizationId: orgId }, keyOwnerType: 'HADRON_SERVER' });
+    const C1 = await mkRow(15_000_000n, 75_000_000n);
+    expect(await correctUsageCosts(db, { wrongPriceRowId: W, correctedPriceRowId: C1, reason: 'mis-entered rate', actorId: null }))
+      .toEqual({ corrected: 2, remaining: 0 });
+    expect(await count('SELECT count(*)::int AS n FROM usage_cost_corrections')).toBe(2);
+    expect(await count(`SELECT count(*)::int AS n FROM credit_ledger_entries WHERE kind = 'adjustment'`)).toBe(2);
   });
 });

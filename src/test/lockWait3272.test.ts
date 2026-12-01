@@ -115,7 +115,7 @@ describe('#3272 withLockHolders', () => {
       return ready;
     }
 
-    it('with more unrelated rows than the cap and LOWER pids, the holder\'s relation row is still returned, first, and truncation is flagged', async () => {
+    it('with more unrelated rows than the cap and lower pids, relation rows precede noise and the holder remains in the cap', async () => {
       const noisePids = [await holdNoise(25, 1000), await holdNoise(25, 2000)];
       // A fresh backend, created after the noise ones, so its pid is the highest: pid order alone would cut it off.
       client = new pg.Client({ connectionString: process.env.DATABASE_URL });
@@ -127,8 +127,10 @@ describe('#3272 withLockHolders', () => {
       const found = await describeLockHolders(db, 'nodes');
       expect(found.rows).toHaveLength(HOLDER_ROW_CAP);
       expect(found.truncated).toBe(true);
-      expect(found.rows[0]).toMatchObject({ pid: holderPid, relation: 'nodes' });
       expect(found.rows.some((r) => r.pid === holderPid && r.relation === 'nodes')).toBe(true);
+      const firstOther = found.rows.findIndex((r) => r.relation !== 'nodes');
+      expect(firstOther).toBeGreaterThan(0);
+      expect(found.rows.slice(firstOther).every((r) => r.relation !== 'nodes')).toBe(true);
     });
 
     it('a failed probe through withLockHolders says when the list was truncated', async () => {

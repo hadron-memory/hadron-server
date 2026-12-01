@@ -232,7 +232,7 @@ describe('R64 legacy wake scope', () => {
     rawKey = hostRawKey;
     await db.hostRegistration.updateMany({ where: { appId }, data: { lostAt: new Date() } });
     const out = await gql(dueQuery, { app: appId });
-    expect(out.errors?.[0]?.extensions?.code).toBe('APP_KEY_SCOPE_REQUIRED');
+    expect(out.errors?.[0]?.extensions?.code).toBe('HOST_NOT_REGISTERED');
     expect(out.data).toBeNull();
     expect(await db.appKeyWakeRead.count()).toBe(0);
   });
