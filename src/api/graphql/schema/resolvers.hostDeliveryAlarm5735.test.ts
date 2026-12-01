@@ -754,11 +754,11 @@ describe('pins from the local review', () => {
   });
 
   it('a host removed and added again is watched from the re-add, not from its earlier silence', async () => {
-    await say(['Kit']);
+    await say(['Kit', 'Ada']);
+    await deliver('Kit', 1); // the host has an acknowledgement on record before it is removed
     await at(5, () => M.removeAgentTeamHost({}, { input: { appRef: app.id, hostId: 'orca1' } }, ctx(manager.id)));
     await at(8, () => M.joinAgentTeamHost({}, { input: { appRef: app.id, hostId: 'orca1' } }, ctx(manager.id)));
-    await at(8, () => register(key1, 'orca1', [w.Kit, w.Ada])).catch(() => undefined);
-    await tick(11);
+    await tick(11); // silent since its acknowledgement at 1 would be a whole window; watched from the re-add at 8, it is not
     expect(await alarms()).toEqual([]);
     await tick(19);
     expect(await alarms()).toHaveLength(1);
