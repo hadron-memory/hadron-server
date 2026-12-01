@@ -707,7 +707,7 @@ describe.skipIf(!enabled)('#4111 restore-with-rebase on private clusters', { tim
     const err = await restoreWithRebase(base({ target, fault: 'S1-reply', log: (e) => void events.push(e) })).catch((e) => e);
     expect(err).toBeInstanceOf(RestoreError);
     expect(err.stage).toBe('S1');
-    expect(err.teardown).toBe('dropped');
+    expect(err.teardown, err.message).toBe('dropped');
     expect(err.oid).toEqual(expect.any(Number));
     expect(err.message).toMatch(/terminat|connection/i);
     expect(await dbExists(target)).toBe(false);

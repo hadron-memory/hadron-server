@@ -1252,11 +1252,17 @@ export function nodeNotFoundError(ref: string): GraphQLError {
 }
 
 /** Per-list read snapshots; never shared with mutations or another request. */
-type MemoryRecordReadBatch = {
+export type MemoryRecordReadBatch = {
   memberOrgIds?: Promise<string[]>;
   accessibleIds?: Promise<string[]>;
   /** #1813: the caller's system-record grant lookups, built from THIS list's ctx so it cannot span principals. */
   systemGrants?: SystemMemoryGrantBatch;
+  /**
+   * #5418: the caller's whole `memory.read` grant reach (`grantReadReachFor` with no id filter), judged once for THIS list so
+   * the grant arm does not repeat the grant fold per row. A list that already holds the reach may seed it; a point read never
+   * passes a batch, so each request still judges afresh.
+   */
+  grantReach?: Promise<Set<string>>;
 };
 
 /** Gate a record list without repeating membership and access-set queries per row. */
@@ -1406,6 +1412,13 @@ export async function canReadMemoryRecord(
       memory.class === 'system' && isPlatformAdmin(ctx) &&
       await isUserOwnedAgentDefinition(ctx.db, memory.id)
     ) return true;
+    // #5418 (hrn:node:hadronmemory.com:specs:cor:acl:140:02 form (b), hrn:node:hadronmemory.com:specs:cor:api:120:03): a pure App
+    // key holding grant:read, or a userless run, opens a user-owned memory its App holds a live `memory.read` grant for, read
+    // WHOLE (a branch-only grant leaves the record unreadable, #5412). The one judge, asked at use; it gives nothing to any other
+    // shape (a person gains nothing from the App's grant), and its target rule admits only knowledge and group here.
+    // In a list the reach is judged once for the whole list (`batch.grantReach`, #5418 SECOND P2), never per row.
+    const reach = batch ? (batch.grantReach ??= grantReadReachFor(ctx.db, ctx)) : grantReadReachFor(ctx.db, ctx, [memory.id]);
+    if ((await reach).has(memory.id)) return true;
     // A user-owned App's Worker row is also visible to its current holder.
     // The shared content gate checks the casting and excludes team/session rows.
     if (memory.class !== 'app') return false;
@@ -1461,12 +1474,14 @@ export async function canReadMemoryRecord(
   // #5027 (Holger R1, cor:acl:010:01): a GROUP made in an App is read through its MemoryMembers only, record and
   // nodes alike, so App membership alone does not open its record (the org-member fast path above skips group the
   // same way); a member reaches it through the shared gate below.
+  // hadron-internal#96: and only a row of the App's own tenant (#92's comparison): a record carrying an organization App's id
+  // under another organization is not that App's, so App membership does not open it (the shared gate below still decides).
   if (ctx.userId && memory.appId && memory.class !== 'group' && !ctx.impersonation) {
     const appMember = await ctx.db.appMember.findUnique({
       where: { appId_userId: { appId: memory.appId, userId: ctx.userId } },
-      select: { userId: true },
+      select: { userId: true, app: { select: { organizationId: true } } },
     });
-    if (appMember) return true;
+    if (appMember && isAppTenantRow(memory, appMember.app)) return true;
   }
   // Scope the shared gate to THIS memory so it stays an indexed point-read.
   const accessibleIds = await accessible();

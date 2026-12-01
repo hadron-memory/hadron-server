@@ -6,6 +6,8 @@ import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
  */
 
 import { beforeEach, describe, expect, it } from 'vitest';
+import { buildSchema } from 'graphql';
+import { typeDefs } from './typeDefs.js';
 import { db } from '../../../integrations/db/client.js';
 import { cleanDb } from '../../../test/helpers.js';
 import { generateId } from '../../../lib/id.js';
@@ -584,5 +586,17 @@ describe('Mutation.mergeUsers — node approvals (#1591)', () => {
     expect(await db.node.findUniqueOrThrow({ where: { id: mine.id } })).toMatchObject({ approvedBy: target.id, mintedBy: target.id });
     expect((await db.node.findUniqueOrThrow({ where: { id: theirs.id } })).approvedBy).toBe(admin.id);
     expect((await db.nodeRevision.findUniqueOrThrow({ where: { id: revision.id } })).approvedBy).toBe(target.id);
+  });
+});
+
+describe('Mutation.mergeUsers — SDL states the source API-key rule (#5732, cor:api:010:02)', () => {
+  it("the description says the source's keys stay on the retired account, every live one is revoked in the merge, none moves", () => {
+    const field = buildSchema(typeDefs).getMutationType()!.getFields().mergeUsers!;
+    const description = (field.description ?? '').replace(/\s+/g, ' ');
+    expect(description).toMatch(/The source's API keys stay on the retired account/);
+    expect(description).toMatch(/every live one is revoked inside the merge/);
+    expect(description).toMatch(/none moves to the surviving account/);
+    // #5712's unspent authorization and handoff codes are not built: the description must not widen the rule.
+    expect(description).not.toMatch(/all credentials|every credential|codes? (are|is) revoked/i);
   });
 });
