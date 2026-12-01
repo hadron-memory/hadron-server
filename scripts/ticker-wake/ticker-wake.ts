@@ -93,7 +93,7 @@
  *        tsx ticker-wake.ts loop [--interval <seconds>=120] [--budget <seconds>=interval]
  */
 import { spawn } from 'node:child_process';
-import { appendFileSync, chmodSync, closeSync, constants, fsyncSync, linkSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, closeSync, constants, fchmodSync, fstatSync, fsyncSync, linkSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { performance } from 'node:perf_hooks';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -371,11 +371,16 @@ export function retainNeedsPerson(
   let holdCause: string | undefined;
   if (drop.length) {
     try {
-      appendFileSync(join(dir, NEEDS_PERSON_EVICTED_FILE), drop.map(([, e]) => JSON.stringify({
-        evictedAt: new Date(now).toISOString(), workerId, receiver: e.receiver, at: e.at, requestId: e.requestId ?? null,
-      }) + '\n').join(''), { mode: 0o600 });
-      const archive = openSync(join(dir, NEEDS_PERSON_EVICTED_FILE), 'r');
-      try { fsyncSync(archive); } finally { closeSync(archive); }
+      const archive = openSync(join(dir, NEEDS_PERSON_EVICTED_FILE), constants.O_WRONLY | constants.O_APPEND | constants.O_CREAT | constants.O_NOFOLLOW, 0o600);
+      try {
+        const info = fstatSync(archive);
+        if (!info.isFile() || info.nlink !== 1) throw new SafeError('needs-person archive unsafe');
+        fchmodSync(archive, 0o600);
+        writeFileSync(archive, drop.map(([, e]) => JSON.stringify({
+          evictedAt: new Date(now).toISOString(), workerId, receiver: e.receiver, at: e.at, requestId: e.requestId ?? null,
+        }) + '\n').join(''));
+        fsyncSync(archive);
+      } finally { closeSync(archive); }
       const parent = openSync(dir, 'r');
       try { fsyncSync(parent); } finally { closeSync(parent); }
       for (const [k] of drop) delete needsPerson[k];
