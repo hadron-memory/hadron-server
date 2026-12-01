@@ -3106,6 +3106,12 @@
       "why": "Trigger wiring an invariant to its table; lives outside the Prisma schema entirely."
     },
     {
+      "name": "session_activity_marks.worker_reference_fence_1162",
+      "kind": "trigger",
+      "file": "session-activity-mark-invariants.sql",
+      "why": "Trigger wiring an invariant to its table; lives outside the Prisma schema entirely."
+    },
+    {
       "name": "sessions.worker_reference_fence_1162",
       "kind": "trigger",
       "file": "worker-reference-invariants.sql",

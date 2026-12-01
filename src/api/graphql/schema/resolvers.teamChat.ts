@@ -44,6 +44,7 @@ import type { InputJsonValue } from '../../../generated/prisma/runtime/library.j
 import { generateId } from '../../../lib/id.js';
 import { appendChatMessage } from '../../../lib/chatRoot.js';
 import { raisePostLimitAlarm } from '../../../lib/agentTasks/postLimit.js';
+import { markFirstActivityAfterAlarm } from '../../../lib/agentTasks/activityMarks.js';
 import { admissionTime, findBrokenPostLimit, findEarlierDuplicate, lockWorkerPostAdmission } from '../../../lib/teamChatAdmission.js';
 import { lockStampAuthority, wakeStampsFor } from '../../../lib/tickers/postStamp.js';
 import { deriveEdgeLoc, sanitizeLocAtom } from '../../../lib/edgeLoc.js';
@@ -1576,7 +1577,10 @@ async function readChannelRoot(
   const touchChatDeliverySession = async (delivered: number): Promise<void> => {
     if (delivered <= 0 || !ctx.sessionId) return;
     if (await attributedRequestActivity(ctx.db, ctx, ctx.sessionId)) {
-      await touchLiveSession(ctx.db, ctx.sessionId);
+      const at = await touchLiveSession(ctx.db, ctx.sessionId);
+      // #5663: the heartbeat keeps only the latest instant; keep this one when it may be a holder's first activity
+      // after a stall alarm.
+      if (at) await markFirstActivityAfterAlarm(ctx.db, ctx.sessionId, at);
     }
   };
 

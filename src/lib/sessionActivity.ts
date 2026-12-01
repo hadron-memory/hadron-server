@@ -324,19 +324,23 @@ export function sessionLapsesAt(
  *
  * Bookkeeping, never a failure: an error is logged and swallowed, so a
  * caller's post or read cannot fail because liveness bookkeeping did.
+ *
+ * Returns the instant written, or null when no row was written.
  */
 export async function touchLiveSession(
   db: { session: { updateMany: (args: { where: Record<string, unknown>; data: { updatedAt: Date } }) => Promise<unknown> } },
   sessionId: string,
-): Promise<void> {
+): Promise<Date | null> {
   try {
     const now = new Date();
-    await db.session.updateMany({
+    const written = (await db.session.updateMany({
       where: { id: sessionId, endedAt: null, deletedAt: null, OR: [{ expiresAt: null }, { expiresAt: { gt: now } }] },
       data: { updatedAt: now },
-    });
+    })) as { count?: number } | undefined;
+    return written?.count ? now : null;
   } catch (err) {
     console.warn('[touchLiveSession] heartbeat failed:', err);
+    return null;
   }
 }
 
