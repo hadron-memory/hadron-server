@@ -1,5 +1,5 @@
 import { GraphQLError } from 'graphql';
-import { ToolInvalidIdentityError } from './chatToolInvalidIdentity.js';
+import { ToolInvalidIdentityError, reportInvalidIdentityNoUsableId } from './chatToolInvalidIdentity.js';
 import { toolRegistrationKey } from './toolRegistrationKey.js';
 
 /**
@@ -162,6 +162,7 @@ export async function createTelegramToolConnection(
     const usableId = typeof identity.id === 'string' && identity.id.trim() !== '' ? identity.id : null;
     if (usableId === null) {
       console.error(`[telegramClient] ${provider} create returned an invalid identity with no usable connection id: the tool may hold a registration no core row or teardown intent names; clean it tool-side`);
+      reportInvalidIdentityNoUsableId('telegram', provider);
     }
     throw new ToolInvalidIdentityError('Telegram service returned an invalid connection identity.', {
       code: 'TELEGRAM_TOOL_ERROR',
