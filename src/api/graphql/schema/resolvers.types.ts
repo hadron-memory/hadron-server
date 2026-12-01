@@ -1,3 +1,4 @@
+import { previewAppDeleteAuthority, requireAppDeleteAccess } from './appDeleteAccess.js';
 import { isUndeletableSystemMemory, requireMemoryDeleteAccess } from './resolvers.memoryDeleteAccess.js';
 import { isReadOnlyImpersonation } from '../impersonationReadOnlyPlugin.js';
 import { isAuthorizationDenial } from './resolvers.helpers.js';
@@ -2095,9 +2096,14 @@ export const typeResolvers = {
         const app = await ctx.db.app.findUnique({ where: { id: a.id } });
         if (!app || !(await canReadApp(ctx, app)) || await appMemberOnlyView(ctx, a.id)) return null;
         if (isReadOnlyImpersonation(ctx)) return false;
-        try { await requireOwnerOrOrgRole(ctx, app, 'ADMIN'); }
-        catch (error) { if (isAuthorizationDenial(error)) return false; throw error; }
-        return !app.deletedAt;
+        try {
+          await requireAppDeleteAccess(ctx, app);
+          await previewAppDeleteAuthority(ctx, app);
+          return true;
+        } catch (error) {
+          if (isAuthorizationDenial(error) || (error instanceof GraphQLError && error.extensions.code === 'APP_DELETED')) return false;
+          throw error;
+        }
       } catch (error) {
         console.warn(`[App.canDelete] evaluation failed for ${a.id}:`, error);
         return null;

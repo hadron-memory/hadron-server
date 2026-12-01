@@ -21,7 +21,7 @@ beforeEach(async () => {
   org = await db.organization.create({ data: { id: generateId(), name: 'd5688', urn: 'd5688' } });
   users = {};
   for (const role of ['owner', 'admin', 'contributor', 'reader', 'platform', 'holder']) {
-    users[role] = await db.user.create({ data: { id: generateId(), name: role } });
+    users[role] = await db.user.create({ data: { id: generateId(), name: role, roles: role === 'platform' ? ['ADMIN'] : [] } });
     if (role !== 'platform') await db.orgMember.create({ data: { organizationId: org.id, userId: users[role].id, role: ({owner:'OWNER', admin:'ADMIN', contributor:'CONTRIBUTOR', reader:'READER', holder:'READER'} as any)[role] } });
   }
   agent = await db.agent.create({ data: { id: generateId(), name: 'agent', urn: 'd5688:agent', organizationId: org.id } });
@@ -196,6 +196,30 @@ describe('#5688 per-caller deletion capability', () => {
     await expect(mutation.deleteMemory({}, {ref: shared.id}, context(users.admin.id, extra))).resolves.toBe(true);
     expect(await appCan(app, 'admin', extra)).toBe(true);
     await expect(mutation.deleteApp({}, {ref: app.id}, context(users.admin.id, extra))).resolves.toBe(true);
+  });
+
+  it.each(['key', 'sign-in'] as const)('checks a live and revoked %s credential without locks in the preview', async (kind) => {
+    const userId = users.admin.id;
+    const key = await db.userApiKey.create({data: {userId, keyHash: generateId(), keyPreview: '5688', oauthScopes: []}});
+    const signIn = await db.signIn.create({data: {userId, method: 'email', expiresAt: new Date(Date.now() + 60_000)}});
+    const extra = kind === 'key' ? {apiKeyId: key.id} : {signInId: signIn.id};
+    expect(await appCan(app, 'admin', extra)).toBe(true);
+    if (kind === 'key') await db.userApiKey.update({where: {id: key.id}, data: {revokedAt: new Date()}});
+    else await db.signIn.update({where: {id: signIn.id}, data: {endedAt: new Date(), endReason: 'revoked'}});
+    expect(await appCan(app, 'admin', extra)).toBe(false);
+    await expect((resolvers.Mutation as any).deleteApp({}, {ref: app.id}, context(userId, extra))).rejects.toMatchObject({extensions: {code: 'FORBIDDEN'}});
+  });
+  it('re-reads platform roles like the authorized mutation', async () => {
+    await db.user.update({where: {id: users.platform.id}, data: {roles: []}});
+    expect(await appCan(app, 'platform', {roles: ['ADMIN']})).toBe(false);
+    await expect((resolvers.Mutation as any).deleteApp({}, {ref: app.id}, context(users.platform.id, {roles: ['ADMIN']}))).rejects.toMatchObject({extensions: {code: 'FORBIDDEN'}});
+  });
+
+  it('uninstalled App answers for delete by ID, even when its URN is refused', async () => {
+    await db.app.update({where: {id: app.id}, data: {uninstalledAt: new Date()}});
+    expect(await appCan(app, 'admin')).toBe(true);
+    await expect((resolvers.Mutation as any).deleteApp({}, {ref: app.urn}, context(users.admin.id))).rejects.toThrow();
+    await expect((resolvers.Mutation as any).deleteApp({}, {ref: app.id}, context(users.admin.id))).resolves.toBe(true);
   });
 
 });
