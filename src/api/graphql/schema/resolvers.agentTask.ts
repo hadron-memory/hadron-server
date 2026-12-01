@@ -1055,7 +1055,7 @@ async function normalizeRequirements(
       const id = await resolveTaskWorkerId(ctx, app.id, ref);
       const row = id ? await ctx.db.worker.findUnique({ where: { id }, select: { appId: true } }) : null;
       if (!id || !row || row.appId !== app.id) {
-        throw badInput(`requirements.excludeWorkers: ${ref} is not a worker of this App.`);
+        throw badInput('requirements.excludeWorkers: an entry is not a worker of this App.');
       }
       if (!excludeWorkerIds.includes(id)) excludeWorkerIds.push(id);
     }
