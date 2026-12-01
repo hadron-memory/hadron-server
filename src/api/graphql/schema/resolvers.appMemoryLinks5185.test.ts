@@ -658,7 +658,7 @@ describe('App.attachedMemories', () => {
     // field stays as the second line)
     const admin = await db.user.create({ data: { id: generateId(), githubId: 5_185_500, githubUsername: 'adm3', roles: ['ADMIN'] } });
     expect(await field(userApp.id, asUser(admin.id, { roles: ['ADMIN'] }))).toEqual([]);
-    expect(await field(userApp.id, asUser(alice))).toEqual([]);
+    expect(await field(userApp.id, asUser(alice))).toBeNull(); // #5636: a plain member reads the App, and the links answer null = withheld (was an empty list)
   });
 
   it('reaches no other App\'s links', async () => {
