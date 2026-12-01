@@ -304,6 +304,16 @@ describe('item 3: an unmapped provider error is logged, cut and sanitized', () =
     expect(line.error as string).not.toMatch(CONTROL);
   });
 
+  it('a bracket-syntax error parameter (an object) is serialized, sanitized and does not fail the callback', async () => {
+    // Express 4's extended (qs) query parser turns error[a]=...&error[b]=... into an object.
+    const res = await callback('error[a]=x%0D%0Ay&error[b]=z');
+    expect(res.status).toBe(302);
+    expect(new URL(res.headers.get('location')!).searchParams.get('exchangeError')).toBe('provider_error');
+    const [line] = unmappedLines();
+    expect(line.error).toBe('{"a":"x\\r\\ny","b":"z"}');
+    expect(line.error as string).not.toMatch(CONTROL);
+  });
+
   it('the GraphQL-origin arm logs it too and its page carries only provider_error', async () => {
     const flowId = await newFlow();
     const res = await callback('error=vendor%0Aboom', { origin: 'graphql', flowId });
