@@ -345,6 +345,7 @@ import {
 } from '../api/graphql/schema/resolvers.mutation.session.js';
 import { HADRON_SERVER_VERSION, MCP_SURFACE_CAPABILITIES, getDeploymentInfo } from './deploymentInfo.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
+import { encryptedNoticeOf } from '../lib/retrieval/encryptedDataNotice.js';
 import { deleteEdgeInDoorTx, nodeDoorTxContext } from '../api/graphql/schema/resolvers.mutation.node.js';
 import { lockInstallAuthoritiesFirst } from '../api/graphql/schema/installMemory.js';
 import { validationTaskSetsForNodes } from '../api/graphql/schema/resolvers.validationTaskSet.js';
@@ -8375,11 +8376,12 @@ export function createMcpServerInstance(
           { memoryRef: memoryUrn, type, match: match ?? undefined, where: (where ?? undefined) as NodeWhere | undefined, sort: sort ?? undefined, limit, offset },
           objectCtx(),
         );
-        // Return { objects, total } so agents can page deterministically with limit/offset; #5650: plus the encrypted-data notice when there is one.
+        // Return { objects, total } so agents can page deterministically with limit/offset; #5650: plus the encrypted-data notice when there is one,
+        // read through encryptedNoticeOf as the GraphQL resolver reads it (#5676), so the rule changes in one place.
         return textResult(JSON.stringify({
           objects: result.objects,
           total: result.total,
-          ...(result.encryptedLeftOut || result.degraded ? { degraded: result.degraded ?? null, encryptedLeftOut: result.encryptedLeftOut ?? [] } : {}),
+          ...(encryptedNoticeOf(result) ?? {}),
         }, null, 2));
       } catch (e) {
         return toolErrorResult(e, () => `Error: ${e instanceof Error ? e.message : 'query failed'}`, 'hadron_find_objects:resolver');

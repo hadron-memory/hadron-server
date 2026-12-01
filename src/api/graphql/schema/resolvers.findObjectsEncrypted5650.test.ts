@@ -28,16 +28,22 @@ let plain: { id: string; urn: string };
 const ctx = (uid = userId): Context => ({ db, userId: uid, roles: ['READER'] } as Context);
 const find = (memoryRef: string, input: Record<string, unknown>, c: Context = ctx()) => Q().findObjects(null, { memoryRef, type: 'rec', ...input }, c);
 const auth = (uid = userId): AuthContext => ({ userId: uid, roles: ['READER'], clientId: `user:${uid}` });
-/** #5676 item 4: the tool's text read as JSON. */
-const parseToolJson = (text: string): any => JSON.parse(text);
-/** #5676 item 2: a tool refusal's text. */
-const TOOL_REFUSAL = /^Error|BAD_USER_INPUT|bad_user_input|\[/;
+/** #5676 item 4: the tool's text read as JSON; a non-JSON answer (a refusal) fails naming that text, not a bare JSON.parse throw. */
+const parseToolJson = (text: string): any => {
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new Error(`hadron_find_objects answered non-JSON: ${text}`);
+  }
+};
+/** #5676 item 2: a tool refusal's text is the typed `Error: ` prefix (toolErrorResult's refusalResult), which no JSON answer starts with. */
+const TOOL_REFUSAL = /^Error: /;
 const mcp = async (memoryUrn: string, input: Record<string, unknown>, uid = userId) =>
   parseToolJson(await createTestableMcpServer(auth(uid)).callToolText('hadron_find_objects', { memoryUrn, type: 'rec', ...input }));
 
-async function mkMemory(slug: string, isEncrypted: boolean) {
+async function mkMemory(slug: string) {
   const m = await db.memory.create({
-    data: { name: slug, urn: `${org.urn}:${slug}`, class: 'knowledge', visibility: 'ORGANIZATION', organizationId: org.id, schema: schema as never, isEncrypted },
+    data: { name: slug, urn: `${org.urn}:${slug}`, class: 'knowledge', visibility: 'ORGANIZATION', organizationId: org.id, schema: schema as never },
     select: { id: true, urn: true },
   });
   await db.node.create({ data: { id: generateId(), memoryId: m.id, loc: 'rec:one', name: 'one', objectType: 'rec', data: { tools: ['web_search'] }, properties: { k: 1, label: 'a' } } as never });
@@ -52,8 +58,8 @@ beforeEach(async () => {
   userId = (await db.user.create({ data: { handle: `fo5650-${n}`, roles: ['READER'] } })).id;
   await db.orgMember.create({ data: { organizationId: org.id, userId, role: 'READER' } });
   outsiderId = (await db.user.create({ data: { handle: `fo5650o-${n}`, roles: ['READER'] } })).id;
-  enc = await mkMemory('enc', false);
-  plain = await mkMemory('plain', false);
+  enc = await mkMemory('enc');
+  plain = await mkMemory('plain');
   await db.memory.update({ where: { id: enc.id }, data: { isEncrypted: true } });
 });
 
