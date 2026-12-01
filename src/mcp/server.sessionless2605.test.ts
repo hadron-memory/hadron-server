@@ -239,7 +239,7 @@ describe('#2605 sessionless serving', () => {
     sessionless();
     const key = await mintKey('portal');
     // The user's App resolution is the first database read after the credential that does not swallow a failure.
-    const failing = vi.spyOn(db.appMember, 'findMany').mockRejectedValue(new Error('simulated database failure'));
+    const failing = vi.spyOn(db.appMember, 'findMany').mockRejectedValue(new Prisma.PrismaClientInitializationError('simulated database failure', '6.0.0', 'P1001'));
     try {
       const res = await post(rpc('tools/list'), { key });
       expect(res.status).toBe(503);
@@ -327,14 +327,14 @@ describe('#2605 sessionless serving', () => {
     sessionless();
     const key = await mintKey('portal');
     const listen = { jsonrpc: '2.0', id: 9, method: 'subscriptions/listen', params: { notifications: { toolsListChanged: true } } };
-    for (const body of [listen, [rpc('tools/list'), listen]]) {
+    for (const [body, id] of [[listen, 9], [[rpc('tools/list'), listen], null]] as const) {
       const answer = await Promise.race([
         post(body, { key }),
         new Promise<never>((_, reject) => setTimeout(() => reject(new Error('listen held the request open')), 5_000)),
       ]);
       expect(answer.status).toBe(400);
       expect(answer.json.error.data.code).toBe('SUBSCRIPTIONS_LISTEN_UNSUPPORTED');
-      expect(answer.json.id).toBe(9);
+      expect(answer.json.id).toBe(id);
     }
   });
 
@@ -662,7 +662,7 @@ describe('#5480 item 6: tool text for a request-only selection', () => {
       const bare = (await post(call(tool, args), { key: noKey })).json.result.content[0].text as string;
       expect(bare, tool).toContain('this request only');
       expect(bare, tool).not.toContain('stored for this client');
-      expect(bare, tool).toMatch(/set for this request/);
+      expect(bare, tool).toMatch(/for this request\./);
       const stored = (await post(call(tool, args), { key: withKey })).json.result.content[0].text as string;
       expect(stored, tool).toContain('stored for this client');
       expect(stored, tool).not.toContain('this request only');
