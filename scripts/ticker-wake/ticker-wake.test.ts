@@ -3751,7 +3751,7 @@ describe('#5579 — the needs-person escalation post', () => {
     }
     await pass(c, run, { now: () => T0, budgetMs: 120_000, runAsync: async (argv) => run(argv), runPost: f.runPost }, (l) => lines.push(l));
     expect(f.posts).toHaveLength(1);
-    expect(f.posts[0].argv.at(-1)).toContain(leg === 'fallback' ? '@Fallback' : '@owner');
+    expect(f.posts[0].argv.at(-1)).toContain(leg === 'fallback' ? '@fallback' : '@owner');
     expect(archived()[0].postState).toBe('attempted');
   });
 

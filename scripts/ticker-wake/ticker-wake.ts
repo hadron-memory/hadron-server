@@ -1635,7 +1635,7 @@ export async function pass(cfg: Config, run: Runner, opts: Opts = {}, log: Log =
       };
       let target: EscalationDestination | undefined;
       try { target = await resolveEscalationTarget(cfg, lookup, entry.workerId); } catch { lookupFailed = true; }
-      if (lookupFailed || !target || 'none' in target || !cfg.tickerEscalation?.postingDir || monotonic() >= expiry) {
+      if (!target || 'none' in target || !cfg.tickerEscalation?.postingDir || monotonic() >= expiry) {
         rotate(entry);
         const reason = !cfg.tickerEscalation?.postingDir ? 'posting directory unset'
           : !lookupFailed && target && 'none' in target ? `no destination: ${target.none}` : 'lookup deferred';
