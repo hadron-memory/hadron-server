@@ -102,6 +102,7 @@ import {
 import { resolveMemoryRef } from '../../../lib/entityRef/memoryRef.js';
 import { resolveNodeRevRef } from '../../../lib/entityRef/nodeRevRef.js';
 import { MemoryNotFoundError } from '../../../lib/asset/gate.js';
+import { retryOnDeadlock } from '../../../lib/serializableRetry.js';
 import { resolveNodeRefForCaller } from './resolvers.nodeRefAccess.js';
 import { resolveEdgeRef } from '../../../lib/entityRef/edgeRef.js';
 import { GraphQLError } from 'graphql';
@@ -3845,7 +3846,12 @@ export const nodeMutations = {
         // lands under an already-deleted prefix — the tolerated create-after-
         // delete case). READ COMMITTED (the default) is required so the count
         // runs on a fresh snapshot taken after the lock is granted.
-        await ctx.db.$transaction(async (tx) => {
+        // #5798 (cor:int:010:01): deleting the root page runs the #5640 capture trigger, whose UPDATE memories
+        // upgrades this transaction's FOR SHARE on the memory row and so can deadlock with another share holder that
+        // then wants the root node's row. Postgres aborts one side with 40P01; re-run the whole transaction (every
+        // attempt re-takes its locks and re-reads under them, and an aborted attempt wrote nothing) instead of
+        // handing the caller a deadlock. The access checks above ran before it and run again inside each attempt.
+        await retryOnDeadlock(() => ctx.db.$transaction(async (tx) => {
           await lockInstallAuthoritiesFirst(tx, ctx, [memoryId, ...cascadeMemories]);
           // A dead Channel releases strict descendants for cleanup, so this
           // authoritative re-check must serialize with Channel resurrection.
@@ -4015,7 +4021,7 @@ export const nodeMutations = {
         // fast at maxWait). Large recursive deletes are rare, operator-driven
         // calls, so we take that over failing every legitimate one; chunking
         // or a concurrency cap is the follow-up if it ever bites.
-        }, { timeout: 120_000 });
+        }, { timeout: 120_000 }));
       } catch (e) {
         if (e instanceof GraphQLError) throw e; // typed NODE_HAS_DESCENDANTS
         // Prisma P2025 = record not found — wrap so a missing node surfaces a

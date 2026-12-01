@@ -41,3 +41,18 @@ describe('#4318 retryOnDeadlock', () => {
     }
   });
 });
+
+describe('#5798 isDeadlock: a deadlock raised inside a typed query', () => {
+  // The shape Prisma gave in rootPageDeadlock5798.test.ts: the #5640 capture trigger's UPDATE deadlocked under a typed
+  // updateMany, so the 40P01 arrived as an unknown request error, not as P2010.
+  const unknown = (pgCode: string) => new Prisma.PrismaClientUnknownRequestError(
+    `\nError occurred during query execution:\nConnectorError(ConnectorError { user_facing_error: None, kind: QueryError(PostgresError { code: "${pgCode}", message: "x", severity: "ERROR", detail: None, column: None, hint: None }), transient: false })`,
+    { clientVersion: 'test' },
+  );
+  it('is a deadlock only when the connector names SQLSTATE 40P01', () => {
+    expect(isDeadlock(unknown('40P01'))).toBe(true);
+    for (const e of [unknown('40001'), unknown('23505'), new Prisma.PrismaClientUnknownRequestError('deadlock detected', { clientVersion: 'test' })]) {
+      expect(isDeadlock(e)).toBe(false);
+    }
+  });
+});

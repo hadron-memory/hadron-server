@@ -309,6 +309,7 @@ import {
   encryptNodeFieldsWithKey,
 } from '../lib/nodeCrypto.js';
 import { resolveSuppliedKey, MemoryUnlockError } from '../lib/memoryUnlock.js';
+import { retryOnDeadlock } from '../lib/serializableRetry.js';
 import { resolveNodeRef, isConcealedNodeRefAmbiguity } from '../lib/entityRef/nodeRef.js';
 import { resolveChannelRefId } from '../lib/entityRef/channelRef.js';
 import { sortSiblings } from '../lib/siblingOrder.js';
@@ -8685,7 +8686,11 @@ Refuses if the node has descendants under its URN prefix unless \`recursive: tru
 
       // #449 — source memories whose pending-edge count a hard delete changed.
       let pendingSourceMemories: string[] = [];
-      const result: DeleteResult = await db.$transaction(async (tx) => {
+      // #5798 (cor:int:010:01): a root-page delete runs the #5640 capture trigger, whose UPDATE memories upgrades the
+      // FOR SHARE below and can deadlock with another share holder that then wants the root node's row. Re-run the
+      // whole transaction on 40P01 (each attempt re-takes its locks, re-checks write access and re-reads; an aborted
+      // attempt wrote nothing) instead of surfacing the deadlock as an internal error.
+      const result: DeleteResult = await retryOnDeadlock(() => db.$transaction(async (tx) => {
         // Keep the dead-Channel cleanup verdict stable through the delete.
         // Channel resurrection takes this same key before any loc key.
         await lockMemoryForChannelChange(tx, memory.id);
@@ -8832,7 +8837,7 @@ Refuses if the node has descendants under its URN prefix unless \`recursive: tru
         return { ok: true, descendantCount };
       // #1619 — the 5 s default expires on a large cascade. Same accepted pool/lock
       // trade-off as GraphQL deleteNode (see the comment there).
-      }, { timeout: 120_000 });
+      }, { timeout: 120_000 }));
       await reconcilePendingEdgeCounts(db, pendingSourceMemories).catch((err) =>
         console.warn('[hadron_delete_node] pending-edge count reconcile failed (the periodic repair will fix it):', err),
       );

@@ -155,6 +155,9 @@ export interface SkippedInvalidInclude {
 export async function runRepoWinsCleanup(tx: Prisma.TransactionClient, where: Prisma.NodeWhereInput): Promise<void> {
   await tx.$executeRaw`SELECT set_config('hadron.repo_wins_cleanup', 'on', true)`;
   await tx.node.deleteMany({ where });
+  // #5798 item 2: the marker covers the cleanup's own deletes and nothing after them. A root-page deletion made later
+  // in this same transaction is a deletion the flag records; the capture reads an empty value as unset.
+  await tx.$executeRaw`SELECT set_config('hadron.repo_wins_cleanup', '', true)`;
 }
 
 export function describeSkippedUndeclaredRole(s: SkippedUndeclaredRole): string {

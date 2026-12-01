@@ -74,8 +74,13 @@ export async function retryOnSerializationFailure<T>(
  * widening that predicate would change the behaviour of every existing caller.
  */
 export function isDeadlock(e: unknown): boolean {
-  if (!(e instanceof Prisma.PrismaClientKnownRequestError)) return false;
-  return e.code === 'P2010' && (e.meta as { code?: unknown } | undefined)?.code === '40P01';
+  if (e instanceof Prisma.PrismaClientKnownRequestError) {
+    return e.code === 'P2010' && (e.meta as { code?: unknown } | undefined)?.code === '40P01';
+  }
+  // #5798: a deadlock raised inside a TYPED query (an update whose trigger waits on a lock, e.g. the #5640 root-page
+  // capture) reaches Prisma as an unknown request error carrying the connector's Postgres error, not as P2010. Its
+  // SQLSTATE is only in the message: match exactly the connector's `code: "40P01"` field, nothing looser.
+  return e instanceof Prisma.PrismaClientUnknownRequestError && e.message.includes('code: "40P01"');
 }
 
 /** #4318: how many times a deadlocked transaction is re-run (four attempts in all) before the 40P01 surfaces as today. */
