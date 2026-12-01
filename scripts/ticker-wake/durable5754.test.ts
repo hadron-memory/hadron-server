@@ -55,6 +55,18 @@ describe('#5754 durable retention', () => {
 });
 
 describe('#5754 escalation child deadline', () => {
+  it('does not leave a background descendant after the CLI parent exits', async () => {
+    const marker = join(dir, 'background-ran'), started = join(dir, 'background-started');
+    const descendant = `require('fs').writeFileSync(${JSON.stringify(started)}, 'started'); setTimeout(() => require('fs').writeFileSync(${JSON.stringify(marker)}, 'late'), 1400)`;
+    const parent = `const fs=require('fs'); require('child_process').spawn(process.execPath, ['-e', ${JSON.stringify(descendant)}], {stdio:'ignore'}).unref(); const timer=setInterval(() => { if(fs.existsSync(${JSON.stringify(started)})) { clearInterval(timer); process.exit(0); } },10)`;
+    const start = performance.now();
+    const result = await runEscalationCommand([execPath, '-e', parent], dir, start + 1000, () => performance.now());
+    expect(result.code).toBe(0);
+    expect(existsSync(started)).toBe(true);
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    expect(existsSync(marker)).toBe(false);
+  }, 6000);
+
   it('kills the process group and reaps it before returning on timeout', async () => {
     const marker = join(dir, 'late-child-ran');
     const started = join(dir, 'descendant-started');
