@@ -45,6 +45,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { GraphQLError, type GraphQLResolveInfo } from 'graphql';
 import { RegisterLookup, type RegisterEntry } from '../../../lib/actionRegister/lookup.js';
 import { boundedRead, emitTaskWarnings } from './resolvers.taskWarnings.js';
+import { ALARM_REASONS, isAlarmReason, partitionReasons } from '../../../lib/tickers/alarmReasons.js';
 import { tickCodeOfSlug } from '../../../lib/tickers/tickCode.js';
 import { loadDeliverySettings, parseDeliverySettingsPatch, validateDeliverySettings, type DeliverySettings } from '../../../lib/tickers/deliverySettings.js';
 import { Prisma, type PrismaClient } from '../../../generated/prisma/index.js';
@@ -201,8 +202,8 @@ export function checkQuietHours(input: unknown): Prisma.InputJsonObject {
 
 /** The closed set of ticker reasons (cor:agt:080:01). Stored kebab-case; the GraphQL enum spells them in capitals. */
 export const TICKER_REASONS = ['read-team-channel', 'every-tick', 'live-check'] as const;
-export function checkReasons(list: unknown): string[] {
-  if (!Array.isArray(list) || list.length === 0) throw badInput('reasons must name at least one reason: a ticker with none would never fire.');
+export function checkReasons(list: unknown, allowEmpty = false): string[] {
+  if (!Array.isArray(list) || (list.length === 0 && !allowEmpty)) throw badInput('reasons must name at least one reason: a ticker with none would never fire.');
   const out = new Set<string>();
   for (const x of list) {
     const k = typeof x === 'string' ? x.toLowerCase().replace(/_/g, '-') : '';
@@ -211,6 +212,37 @@ export function checkReasons(list: unknown): string[] {
   }
   return TICKER_REASONS.filter((k) => out.has(k));
 }
+
+/** #5794: alarm reasons are exact `alarm:<event-type>` strings from {@link ALARM_REASONS}; nothing is normalized. */
+export function checkAlarmReasons(list: unknown): string[] {
+  if (!Array.isArray(list)) throw badInput('alarmReasons must be a list.');
+  const out = new Set<string>();
+  for (const x of list) {
+    if (typeof x !== 'string' || !ALARM_REASONS.includes(x)) throw badInput(`alarmReasons are from: ${ALARM_REASONS.join(', ')}.`);
+    out.add(x);
+  }
+  return ALARM_REASONS.filter((k) => out.has(k));
+}
+
+/**
+ * #5794: the stored `reasons` of a ticker or template from its two input fields, validated and combined: the closed three,
+ * then the alarm kinds. A field left out (undefined or null) keeps its current partition on an update (`existing`);
+ * an explicit empty list removes it. On a create a missing `reasons` is `[read-team-channel]` unless `alarmReasons`
+ * names something, so an alarm-only ticker does not also read the channel. The combined set is never empty (cor:agt:080:01).
+ */
+export function combineReasons(input: { reasons?: unknown; alarmReasons?: unknown }, existing?: readonly string[]): string[] {
+  const has = (v: unknown) => v !== undefined && v !== null;
+  const alarm = has(input.alarmReasons) ? checkAlarmReasons(input.alarmReasons) : existing ? partitionReasons(existing).alarm : [];
+  const base = has(input.reasons)
+    ? checkReasons(input.reasons, true)
+    : existing ? partitionReasons(existing).base : alarm.length > 0 ? [] : ['read-team-channel'];
+  const all = [...base, ...alarm];
+  if (all.length === 0) throw badInput('reasons must name at least one reason: a ticker with none would never fire.');
+  return all;
+}
+/** #5794: the closed-enum half of a stored reasons array; an alarm string never reaches `TickerReason`. */
+export const enumReasons = (stored: readonly string[]) => partitionReasons(stored).base.map(reasonEnum);
+export const alarmReasonsOf = (stored: readonly string[]) => partitionReasons(stored).alarm;
 export const reasonEnum = (k: string) => k.toUpperCase().replace(/-/g, '_');
 
 export function checkRelevance(r: unknown): string {
@@ -345,6 +377,8 @@ type TickerInput = {
   channelRefs?: string[] | null;
   relevance?: string | null;
   reasons?: string[] | null;
+  /** #5794: canonical `alarm:<event-type>` strings; see {@link combineReasons}. */
+  alarmReasons?: string[] | null;
   enabled?: boolean | null;
 };
 type TickerPatch = Partial<TickerInput> & { clearQuietHours?: boolean | null; clearChannels?: boolean | null };
@@ -508,7 +542,7 @@ const crudMutations = {
     const quiet = input.quietHours == null ? null : checkQuietHours(input.quietHours);
     const channelIds = input.channelRefs == null ? [] : await checkChannels(ctx, input.channelRefs);
     const relevance = input.relevance == null ? 'ALL' : checkRelevance(input.relevance);
-    const reasons = input.reasons == null ? ['read-team-channel'] : checkReasons(input.reasons);
+    const reasons = combineReasons(input);
     const anchorAt = input.anchorAt == null ? new Date() : parseDate(input.anchorAt, 'anchorAt');
     const ticker = await writeInApp(ctx, app, actor, () => taskError('APP_NOT_FOUND', 'App not found.'), async (tx, txCtx, fresh) => {
       await lockAppTickers(tx, fresh.id);
@@ -553,7 +587,10 @@ const crudMutations = {
     const quiet = input.quietHours == null ? undefined : checkQuietHours(input.quietHours);
     const channelIds = input.channelRefs == null ? undefined : await checkChannels(ctx, input.channelRefs);
     const relevance = input.relevance == null ? undefined : checkRelevance(input.relevance);
-    const reasons = input.reasons == null ? undefined : checkReasons(input.reasons);
+    const reasonsGiven = input.reasons != null || input.alarmReasons != null;
+    // Shape checks before any row is read; the merge with the stored partition runs on the locked row.
+    if (input.reasons != null) checkReasons(input.reasons, true);
+    if (input.alarmReasons != null) checkAlarmReasons(input.alarmReasons);
     const anchorAt = input.anchorAt == null ? undefined : parseDate(input.anchorAt, 'anchorAt');
     return writeInApp(ctx, app, actor, () => tickerNotFound(ref), async (tx, txCtx, fresh) => {
       // The App-wide lock first: a rename races a create or another rename for the
@@ -562,6 +599,7 @@ const crudMutations = {
       const t = await lockTicker(tx, seen.id);
       if (!t || t.deletedAt) throw tickerNotFound(ref);
       await requireMayEdit(tx, txCtx, fresh, actor, t, ref);
+      const reasons = reasonsGiven ? combineReasons(input, t.reasons) : undefined;
       const settings = await tx.app.findUniqueOrThrow({ where: { id: fresh.id }, select: SETTINGS_SELECT });
       let cadence: number | undefined;
       if (input.cadenceSeconds != null) cadence = checkCadence(input.cadenceSeconds, settings);
@@ -570,7 +608,7 @@ const crudMutations = {
       // subscriber. Each must be one the editor could subscribe at the new terms
       // (cor:agt:080:20, R3); otherwise the edit is a way round the subscribe rule.
       const faster = cadence !== undefined && cadence < t.cadenceSeconds;
-      const wider = (relevance === 'ALL' && t.relevance !== 'ALL') || (reasons !== undefined && (['every-tick', 'live-check'] as const).some((r) => reasons.includes(r) && !t.reasons.includes(r)));
+      const wider = (relevance === 'ALL' && t.relevance !== 'ALL') || (reasons !== undefined && (['every-tick', 'live-check'] as const).some((r) => reasons.includes(r) && !t.reasons.includes(r))) || (reasons !== undefined && reasons.some((r) => isAlarmReason(r) && !t.reasons.includes(r)));
       if (faster || wider) {
         await requireSubscribersCovered(tx, txCtx, fresh, actor, t, cadence ?? t.cadenceSeconds, settings);
       }
@@ -1226,7 +1264,8 @@ export const tickerFieldResolvers = {
     },
     app: (t: TickerRow, _: unknown, ctx: Context) => ctx.db.app.findUnique({ where: { id: t.appId } }),
     quietHours: (t: TickerRow) => t.quietHours ?? null,
-    reasons: (t: TickerRow) => t.reasons.map(reasonEnum),
+    reasons: (t: TickerRow) => enumReasons(t.reasons),
+    alarmReasons: (t: TickerRow) => alarmReasonsOf(t.reasons),
     nextTickAt: (t: TickerRow) => nextTickAfter(t, new Date()),
     lastTickAt: (t: TickerRow) => {
       const k = currentTick(t, new Date());

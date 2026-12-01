@@ -41,6 +41,7 @@ import { isWorkerDormant, toNaiveUtc } from '../sessionActivity.js';
 import { ASSIGNED_EVENT_TYPES, LEAD_CADENCE_EVENT_TYPES, PASSIVE_EVENT_TYPES } from './events.js';
 import { alarmEpisodeKey, currentAlarmEpisodes } from './stall.js';
 import { SATURATION_EVENT_TYPE } from './saturation.js';
+import { SUBSCRIBABLE_ALARM_TYPES } from '../tickers/alarmReasons.js';
 
 type Db = PrismaClient | Prisma.TransactionClient;
 
@@ -271,6 +272,89 @@ export async function pendingTaskWakes(db: Db, workerIds: string[], now: Date): 
   }
   for (const list of out.values()) {
     list.sort((a, b) => a.at.getTime() - b.at.getTime() || a.eventId.localeCompare(b.eventId) || a.chainIndex - b.chainIndex);
+  }
+  return out;
+}
+
+/**
+ * #5794 — the chain index a SUBSCRIBER's delivery of an alarm is recorded at in `worker_delivery_task_events`. A chain's own
+ * positions are small non-negative integers (the wake proof requires one), so this one cannot collide with a chain wake of
+ * the same alarm, and a delivery at either position is "delivered" for the other (see `pendingSubscribedAlarmWakes`).
+ */
+export const SUBSCRIBER_ALARM_CHAIN_INDEX = 1_000_000;
+
+/** At most this many subscribed-alarm candidates are read per call; the rest wait for a later one (oldest first). */
+const SUBSCRIBED_ALARM_SCAN_MAX = 500;
+
+/** One live, due subscription of a worker to alarm kinds: the event types it names and when it began. */
+export type AlarmSubscription = { types: readonly string[]; since: Date };
+
+/**
+ * #5794 (cor:agt:080:10; the 2026-11-22 lead-cadence outcome, point 2): the alarms a worker is due a wake for because a
+ * ticker it is subscribed to names the alarm's kind as a reason. The caller passes only subscriptions that are due at this
+ * tick (live, enabled, not stopped, a tick newer than the last acknowledged) and decides who may READ them (the App's
+ * events, cor:agt:050:21): this only says what is pending, as `pendingTaskWakes` does.
+ *
+ * - An alarm holds for a worker ONCE: raised at or after the subscription began (history never wakes), of a writable kind
+ *   (`team.dark` and the legacy cadence spelling never match), in the worker's own App, unacknowledged, still current
+ *   (the same episode rules as the chain's own wake: an open task, an open episode), the App live, and not yet delivered to
+ *   this worker at ANY chain position, so a subscriber who is also in the chain is woken once. Acknowledging the wake records
+ *   the delivery at {@link SUBSCRIBER_ALARM_CHAIN_INDEX}, so no later tick holds the same alarm again.
+ * - Delivery is never an alarm acknowledgement, and a subscription adds no right to acknowledge (cor:agt:050:20).
+ * - The nudge is built from words only (the task's title, a worker's name), never evidence.
+ */
+export async function pendingSubscribedAlarmWakes(
+  db: Db, appId: string, workers: Array<{ workerId: string; subscriptions: AlarmSubscription[] }>, now: Date,
+): Promise<Map<string, PendingTaskWake[]>> {
+  const out = new Map<string, PendingTaskWake[]>();
+  const spec = workers
+    .map((w) => ({
+      worker_id: w.workerId,
+      types: [...new Set(w.subscriptions.flatMap((s) => s.types).filter((t) => SUBSCRIBABLE_ALARM_TYPES.includes(t)))],
+      since: w.subscriptions.length === 0 ? null : new Date(Math.min(...w.subscriptions.map((s) => s.since.getTime()))).toISOString(),
+    }))
+    .filter((w) => w.types.length > 0 && w.since !== null);
+  if (spec.length === 0) return out;
+
+  type Row = { workerId: string; eventId: string; type: string; taskId: string | null; taskTitle: string | null; taskHandle: string | null; title: string | null; handle: string | null; at: Date; episodeStart: Date | null };
+  const rows = await db.$queryRaw<Row[]>(Prisma.sql`
+    SELECT w.worker_id AS "workerId", e.id AS "eventId", e.type, e.task_id AS "taskId", t.title AS "taskTitle", t.handle AS "taskHandle",
+           CASE ${Prisma.join(TASKLESS_ALARMS.map((a) => Prisma.sql`WHEN e.type IN (${alarmTypes(a)}) THEN ${a.title}`), ' ')}
+                WHEN e.type = ${SATURATION_EVENT_TYPE} THEN 'Saturation: no work could be given to ' || COALESCE(e.payload ->> 'family', 'any family') || ' / '
+                  || COALESCE(e.payload ->> 'tier', 'any tier') || ' / ' || COALESCE(e.payload ->> 'role', 'any role')
+                WHEN e.type = 'alarm.stale-sweep' THEN 'A host stopped reporting' END AS title,
+           CASE ${Prisma.join(TASKLESS_ALARMS.map((a) => Prisma.sql`WHEN e.type IN (${alarmTypes(a)}) THEN ${a.handle}::text`), ' ')}
+                WHEN e.type = ${SATURATION_EVENT_TYPE} THEN 'SATURATION' WHEN e.type = 'alarm.stale-sweep' THEN 'SWEEP' END AS handle,
+           e.created_at AS at, e.episode_start AS "episodeStart"
+    FROM jsonb_to_recordset(${JSON.stringify(spec)}::jsonb) AS w(worker_id text, types jsonb, since timestamp)
+    JOIN workers ww ON ww.id = w.worker_id AND ww.app_id = ${appId} AND ww.retired_at IS NULL
+    JOIN agent_team_events e ON e.app_id = ${appId} AND e.severity = 'alarm' AND e.acknowledged_at IS NULL AND e.created_at >= w.since
+         AND e.type IN (SELECT jsonb_array_elements_text(w.types))
+    LEFT JOIN agent_tasks t ON t.id = e.task_id AND t.app_id = e.app_id
+    LEFT JOIN workers sw ON sw.id = e.subject_worker_id AND sw.app_id = e.app_id
+    LEFT JOIN dark_worker_episodes d ON d.event_id = e.id
+    LEFT JOIN lead_cadence_episodes c ON c.event_id = e.id
+    LEFT JOIN saturation_episodes ep ON ep.event_id = e.id
+    WHERE ${liveApp('e')}
+      AND (CASE WHEN e.task_id IS NOT NULL THEN t.id IS NOT NULL AND t.status IN ${OPEN}
+                ELSE (e.type <> 'alarm.dark-worker' OR (d.id IS NOT NULL AND d.ended_at IS NULL))
+                 AND (e.type NOT IN (${Prisma.join(LEAD_CADENCE_EVENT_TYPES.map((x) => Prisma.sql`${x}::text`))}) OR (c.id IS NOT NULL AND c.ended_at IS NULL))
+                 AND (e.type <> ${SATURATION_EVENT_TYPE} OR (ep.id IS NOT NULL AND ep.ended_at IS NULL)) END)
+      AND NOT EXISTS (SELECT 1 FROM worker_delivery_task_events x WHERE x.worker_id = w.worker_id AND x.event_id = e.id AND x.delivered_at IS NOT NULL)
+    ORDER BY e.created_at, e.id
+    LIMIT ${SUBSCRIBED_ALARM_SCAN_MAX}`);
+
+  const current = await currentAlarmEpisodes(db, rows.filter((r) => r.taskId).map((r) => ({ taskId: r.taskId!, type: r.type, episodeStart: r.episodeStart })), now);
+  const subsOf = new Map(workers.map((w) => [w.workerId, w.subscriptions]));
+  for (const r of rows) {
+    if (r.taskId && (!r.episodeStart || !current.has(alarmEpisodeKey(r.taskId, r.type, r.episodeStart)))) continue;
+    // The exact rule per subscription: some due subscription names THIS kind and began at or before the alarm.
+    if (!(subsOf.get(r.workerId) ?? []).some((s) => s.types.includes(r.type) && s.since.getTime() <= r.at.getTime())) continue;
+    const wake: PendingTaskWake = {
+      workerId: r.workerId, taskId: r.taskId ?? r.eventId, eventId: r.eventId, chainIndex: SUBSCRIBER_ALARM_CHAIN_INDEX, event: 'ALARM',
+      title: r.taskTitle ?? r.title ?? 'An alarm was raised', handle: r.taskHandle ?? r.handle ?? 'ALARM', at: r.at,
+    };
+    out.set(r.workerId, [...(out.get(r.workerId) ?? []), wake]);
   }
   return out;
 }

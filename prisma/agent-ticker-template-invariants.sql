@@ -1,9 +1,11 @@
 -- #2024 (S8, cor:agt:080:33): the database facts Prisma's schema language cannot model for Agent ticker
 -- templates and the tickers generated from them. Source of truth; the migration carries a byte-identical
--- copy at its end (pinned by src/lib/tickers/agentTickerTemplate.invariants.test.ts) and post-push.sql includes this file.
+-- copy at its end (the migration that last changed it; pinned by src/lib/tickers/agentTickerTemplate.invariants.test.ts) and post-push.sql includes this file.
 
 -- A template is a ticker's declaration: its cadence, relevance and name follow the ticker's bounds, its reasons
--- are a non-empty subset of the closed set (a ticker with none would never fire, R49d), and only shape 1 exists.
+-- are a non-empty subset of the closed set (a ticker with none would never fire, R49d): the three reasons and, since #5794,
+-- `alarm:<event-type>` for every writable alarm type (never team.dark or the legacy cadence spelling; a retirement
+-- never narrows this list, so a stored kind keeps reading back), and only shape 1 exists.
 ALTER TABLE agent_ticker_templates DROP CONSTRAINT IF EXISTS chk_agent_ticker_templates_shape;
 ALTER TABLE agent_ticker_templates ADD CONSTRAINT chk_agent_ticker_templates_shape CHECK (
   shape_version = 1
@@ -12,7 +14,20 @@ ALTER TABLE agent_ticker_templates ADD CONSTRAINT chk_agent_ticker_templates_sha
   AND relevance IN ('ALL', 'MENTIONS')
   AND char_length(name) BETWEEN 1 AND 100
   AND cardinality(reasons) >= 1
-  AND reasons <@ ARRAY['read-team-channel', 'every-tick', 'live-check']::text[]
+  AND reasons <@ ARRAY[
+    'read-team-channel', 'every-tick', 'live-check',
+    'alarm:stall.not-started',
+    'alarm:stall.no-progress',
+    'alarm:stall.owner-unreactive',
+    'alarm:assignment.unassignable',
+    'alarm:stall.finish-by',
+    'alarm:alarm.dark-worker',
+    'alarm:alarm.lead-cadence',
+    'alarm:alarm.post-limit',
+    'alarm:alarm.start-failing',
+    'alarm:alarm.stale-sweep',
+    'alarm:alarm.saturation'
+  ]::text[]
 );
 
 -- A live template's name is unique within its Agent, ignoring case; a removed template's name may be reused.

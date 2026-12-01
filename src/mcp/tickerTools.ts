@@ -555,7 +555,8 @@ const SHAPE_HADRON_TICKER_CREATE = {
   quietHours: quietHours.optional(),
   channelIds: z.array(z.string()).optional().describe('Channels whose unread can wake a subscriber. Not a grant. Omit for every channel the subscriber watches.'),
   relevance: z.enum(['ALL', 'MENTIONS']).optional().describe('Default ALL.'),
-  reasons: z.array(z.enum(['read-team-channel', 'every-tick', 'live-check'])).min(1).optional().describe('Why it fires (cor:agt:080:10). Default [read-team-channel]: only when there is relevant unread. every-tick fires on every tick; live-check fires when the worker has not checked its team channel within the cadence, whatever is unread, and never for a worker not expected to check; the floor, daily budget, pause and dormancy still apply. Never empty.'),
+  reasons: z.array(z.enum(['read-team-channel', 'every-tick', 'live-check'])).optional().describe('Why it fires (cor:agt:080:10). Default [read-team-channel]: only when there is relevant unread. every-tick fires on every tick; live-check fires when the worker has not checked its team channel within the cadence, whatever is unread, and never for a worker not expected to check; the floor, daily budget, pause and dormancy still apply. Never empty.'),
+  alarmReasons: z.array(z.string()).optional().describe('#5794: alarm kinds that wake a subscribed worker once per raised alarm, each alarm:<event-type> (alarm:stall.not-started, alarm:alarm.lead-cadence, alarm:alarm.post-limit, ...; not team.dark). Same resolver and rules as GraphQL alarmReasons: absent keeps the current ones, [] removes them; with reasons the set is never empty.'),
   enabled: z.boolean().optional().describe('Default true.'),
   session: SESSION_WRITE,
 };
@@ -570,7 +571,8 @@ const SHAPE_HADRON_TICKER_UPDATE = {
   channelIds: z.array(z.string()).optional(),
   clearChannels: z.boolean().optional(),
   relevance: z.enum(['ALL', 'MENTIONS']).optional(),
-  reasons: z.array(z.enum(['read-team-channel', 'every-tick', 'live-check'])).min(1).optional(),
+  reasons: z.array(z.enum(['read-team-channel', 'every-tick', 'live-check'])).optional(),
+  alarmReasons: z.array(z.string()).optional().describe('#5794: alarm kinds that wake a subscribed worker once per raised alarm, each alarm:<event-type> (alarm:stall.not-started, alarm:alarm.lead-cadence, alarm:alarm.post-limit, ...; not team.dark). Same resolver and rules as GraphQL alarmReasons: absent keeps the current ones, [] removes them; with reasons the set is never empty.'),
   enabled: z.boolean().optional(),
   session: SESSION_WRITE,
 };
@@ -624,7 +626,8 @@ const SHAPE_HADRON_AGENT_TICKER_TEMPLATE_CREATE = {
   cadenceSeconds: z.number().int().describe('Requested cadence, 1..86400. The cast raises it to the App\'s own floor.'),
   quietHours: quietHours.optional(),
   relevance: z.enum(['ALL', 'MENTIONS']).optional().describe('Default ALL.'),
-  reasons: z.array(z.enum(['read-team-channel', 'every-tick', 'live-check'])).min(1).optional().describe('Why it fires. Default [read-team-channel]. Never empty. A heartbeat is a second template with every-tick.'),
+  reasons: z.array(z.enum(['read-team-channel', 'every-tick', 'live-check'])).optional().describe('Why it fires. Default [read-team-channel]. Never empty. A heartbeat is a second template with every-tick.'),
+  alarmReasons: z.array(z.string()).optional().describe('#5794: alarm kinds that wake a subscribed worker once per raised alarm, each alarm:<event-type> (alarm:stall.not-started, alarm:alarm.lead-cadence, alarm:alarm.post-limit, ...; not team.dark). Same resolver and rules as GraphQL alarmReasons: absent keeps the current ones, [] removes them; with reasons the set is never empty.'),
 };
 
 const SHAPE_HADRON_AGENT_TICKER_TEMPLATE_UPDATE = {
@@ -635,7 +638,8 @@ const SHAPE_HADRON_AGENT_TICKER_TEMPLATE_UPDATE = {
   quietHours: quietHours.optional(),
   clearQuietHours: z.boolean().optional(),
   relevance: z.enum(['ALL', 'MENTIONS']).optional(),
-  reasons: z.array(z.enum(['read-team-channel', 'every-tick', 'live-check'])).min(1).optional(),
+  reasons: z.array(z.enum(['read-team-channel', 'every-tick', 'live-check'])).optional(),
+  alarmReasons: z.array(z.string()).optional().describe('#5794: alarm kinds that wake a subscribed worker once per raised alarm, each alarm:<event-type> (alarm:stall.not-started, alarm:alarm.lead-cadence, alarm:alarm.post-limit, ...; not team.dark). Same resolver and rules as GraphQL alarmReasons: absent keeps the current ones, [] removes them; with reasons the set is never empty.'),
 };
 
 const SHAPE_HADRON_AGENT_TICKER_TEMPLATE_DELETE = {

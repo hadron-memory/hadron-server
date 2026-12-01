@@ -37,7 +37,8 @@ import { collectRegisterRows } from '../resolveRegister.js';
 import { loadPendingReasons } from './checkPending.js';
 import { decryptNodeFields } from '../nodeCrypto.js';
 import { BROADCAST_MENTION_TOKENS, mentionTokenOf } from '../mentionToken.js';
-import { oldestUnackedTickAt, type TickerSchedule } from './ticks.js';
+import { currentTick, oldestUnackedTickAt, type TickerSchedule } from './ticks.js';
+import { liveAlarmTypes } from './alarmReasons.js';
 import { isWorkerDormant, toNaiveUtc } from '../sessionActivity.js';
 import {
   relevantMentionCount,
@@ -52,7 +53,7 @@ import { mayReadAppTasks } from '../../api/graphql/schema/resolvers.agentTask.js
 import { withoutRequestCaches } from '../../api/graphql/schema/resolvers.helpers.js';
 import { liveTxContext } from '../../api/graphql/schema/authorizedTx.js';
 import { lockAuthorityAnchors, type AuthorityAnchor } from '../auth/authorityAnchors.js';
-import { pendingTaskWakes, type PendingTaskWake } from '../agentTasks/taskWakes.js';
+import { pendingTaskWakes, pendingSubscribedAlarmWakes, type PendingTaskWake } from '../agentTasks/taskWakes.js';
 
 /**
  * Messages read per channel per page, and the most one request reads from one channel. Scanning goes on past a
@@ -461,6 +462,27 @@ export async function computeDueWakes(args: {
   // #1708: task reasons, only for a caller who may read the App's tasks (cor:agt:050:21). App-wide, so one check.
   const taskReader = platformRead ? true : await mayReadAppTasks(ctx, app.id);
   const pendingTasks = taskReader ? await pendingTaskWakes(db, ids, now) : new Map<string, PendingTaskWake[]>();
+  if (taskReader) {
+    // #5794: alarms a worker is subscribed to as a ticker reason, for each ticker due at a tick now (live, enabled, a tick newer
+    // than the last acknowledged, the worker not stopped). The same reader gate as every task reason, rechecked in the issue
+    // transaction below; a chain wake of the same alarm already pending is the worker's one wake for it.
+    const forSubs = workers.filter((w) => !tickStopped.has(w.id)).map((w) => ({
+      workerId: w.id,
+      subscriptions: (subsOf.get(w.id) ?? []).flatMap((s) => {
+        const k = currentTick(s.ticker, now);
+        const types = liveAlarmTypes(s.ticker.reasons);
+        if (k === null || k <= (tickAckOf.get(`${w.id}:${s.ticker.id}`)?.lastAckedTick ?? 0) || types.length === 0) return [];
+        return [{ types, since: s.createdAt }];
+      }),
+    }));
+    for (const [workerId, list] of await pendingSubscribedAlarmWakes(db, app.id, forSubs, now)) {
+      const have = pendingTasks.get(workerId) ?? [];
+      const seen = new Set(have.map((p) => p.eventId));
+      const merged = [...have, ...list.filter((p) => !seen.has(p.eventId))];
+      merged.sort((a, b) => a.at.getTime() - b.at.getTime() || a.eventId.localeCompare(b.eventId) || a.chainIndex - b.chainIndex);
+      pendingTasks.set(workerId, merged);
+    }
+  }
   /** A held worker's task reasons need its holder to be a participant still (the channels' holder test). */
   const tasksFor = (workerId: string): PendingTaskWake[] => (holderOf.get(workerId) === null ? [] : pendingTasks.get(workerId) ?? []);
 

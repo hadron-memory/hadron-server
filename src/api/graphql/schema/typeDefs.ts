@@ -6737,6 +6737,8 @@ export const typeDefs = `#graphql
     effectiveCadenceSeconds: Int!
     relevance: TickerRelevance!
     reasons: [TickerReason!]!
+    "#5794: the alarm kinds that fire the ticker, canonical alarm:<event-type> strings; empty when none. A kind retired since it was stored still reads back and never matches (hrn:node:hadronmemory.com:specs:cor:agt:080:01, :10)."
+    alarmReasons: [String!]!
   }
 
   """
@@ -18434,6 +18436,8 @@ export const typeDefs = `#graphql
     quietHours: JSON
     relevance: TickerRelevance!
     reasons: [TickerReason!]!
+    "#5794: the alarm kinds that fire the ticker, canonical alarm:<event-type> strings; empty when none. A kind retired since it was stored still reads back and never matches (hrn:node:hadronmemory.com:specs:cor:agt:080:01, :10)."
+    alarmReasons: [String!]!
     createdAt: DateTime!
     updatedAt: DateTime
   }
@@ -18443,8 +18447,10 @@ export const typeDefs = `#graphql
     cadenceSeconds: Int!
     quietHours: JSON
     relevance: TickerRelevance
-    "Absent = [READ_TEAM_CHANNEL]; an empty list is refused."
+    "Absent = [READ_TEAM_CHANNEL] unless alarmReasons names something. The combined set with alarmReasons is never empty."
     reasons: [TickerReason!]
+    "#5794: alarm kinds that fire the ticker, each alarm:<event-type> over every emitted alarm type except team.dark (for example alarm:stall.not-started, alarm:alarm.lead-cadence); the legacy cadence spelling is refused. A subscribed worker is woken once per raised alarm of that kind, at a tick, for a caller who may read the App's events; a subscription gives no right to read or acknowledge the alarm (hrn:node:hadronmemory.com:specs:cor:agt:080:01, :10). Absent on create = none; on update, absent = unchanged and an empty list removes them. With reasons the set is never empty."
+    alarmReasons: [String!]
   }
 
   "Absent fields are unchanged. Use clearQuietHours to remove the quiet hours."
@@ -18454,8 +18460,10 @@ export const typeDefs = `#graphql
     quietHours: JSON
     clearQuietHours: Boolean
     relevance: TickerRelevance
-    "An empty list is refused."
+    "Absent = unchanged. The combined set with alarmReasons is never empty."
     reasons: [TickerReason!]
+    "#5794: alarm kinds that fire the ticker, each alarm:<event-type> over every emitted alarm type except team.dark (for example alarm:stall.not-started, alarm:alarm.lead-cadence); the legacy cadence spelling is refused. A subscribed worker is woken once per raised alarm of that kind, at a tick, for a caller who may read the App's events; a subscription gives no right to read or acknowledge the alarm (hrn:node:hadronmemory.com:specs:cor:agt:080:01, :10). Absent on create = none; on update, absent = unchanged and an empty list removes them. With reasons the set is never empty."
+    alarmReasons: [String!]
   }
 
   """
@@ -18483,6 +18491,8 @@ export const typeDefs = `#graphql
     relevance: TickerRelevance!
     "#2068 — why the ticker fires. Never empty; existing tickers are READ_TEAM_CHANNEL."
     reasons: [TickerReason!]!
+    "#5794: the alarm kinds that fire the ticker, canonical alarm:<event-type> strings; empty when none. A kind retired since it was stored still reads back and never matches (hrn:node:hadronmemory.com:specs:cor:agt:080:01, :10)."
+    alarmReasons: [String!]!
     enabled: Boolean!
     owner: ActorRef
     "The next moment this ticker ticks, quiet hours skipped; null when disabled."
@@ -18802,8 +18812,10 @@ export const typeDefs = `#graphql
     quietHours: JSON
     channelRefs: [ID!]
     relevance: TickerRelevance
-    "Absent on create = [READ_TEAM_CHANNEL]; an empty list is refused. On update, absent = unchanged."
+    "Absent on create = [READ_TEAM_CHANNEL] unless alarmReasons names something; on update, absent = unchanged. The combined set with alarmReasons is never empty."
     reasons: [TickerReason!]
+    "#5794: alarm kinds that fire the ticker, each alarm:<event-type> over every emitted alarm type except team.dark (for example alarm:stall.not-started, alarm:alarm.lead-cadence); the legacy cadence spelling is refused. A subscribed worker is woken once per raised alarm of that kind, at a tick, for a caller who may read the App's events; a subscription gives no right to read or acknowledge the alarm (hrn:node:hadronmemory.com:specs:cor:agt:080:01, :10). Absent on create = none; on update, absent = unchanged and an empty list removes them. With reasons the set is never empty."
+    alarmReasons: [String!]
     enabled: Boolean
   }
 
@@ -18817,8 +18829,10 @@ export const typeDefs = `#graphql
     channelRefs: [ID!]
     clearChannels: Boolean
     relevance: TickerRelevance
-    "Absent on create = [READ_TEAM_CHANNEL]; an empty list is refused. On update, absent = unchanged."
+    "Absent on create = [READ_TEAM_CHANNEL] unless alarmReasons names something; on update, absent = unchanged. The combined set with alarmReasons is never empty."
     reasons: [TickerReason!]
+    "#5794: alarm kinds that fire the ticker, each alarm:<event-type> over every emitted alarm type except team.dark (for example alarm:stall.not-started, alarm:alarm.lead-cadence); the legacy cadence spelling is refused. A subscribed worker is woken once per raised alarm of that kind, at a tick, for a caller who may read the App's events; a subscription gives no right to read or acknowledge the alarm (hrn:node:hadronmemory.com:specs:cor:agt:080:01, :10). Absent on create = none; on update, absent = unchanged and an empty list removes them. With reasons the set is never empty."
+    alarmReasons: [String!]
     enabled: Boolean
   }
 

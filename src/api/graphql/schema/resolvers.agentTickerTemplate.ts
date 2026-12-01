@@ -14,7 +14,7 @@ import { Prisma } from '../../../generated/prisma/index.js';
 import { type Context, requireAgentAccess, resolveReadableAgentRef } from './resolvers.helpers.js';
 import { taskError } from './resolvers.agentTask.js';
 import { withAuthorizedTx } from './authorizedTx.js';
-import { cleanName, checkQuietHours, checkReasons, checkRelevance, reasonEnum } from './resolvers.ticker.js';
+import { cleanName, checkQuietHours, checkReasons, checkAlarmReasons, combineReasons, enumReasons, alarmReasonsOf, checkRelevance } from './resolvers.ticker.js';
 import { TICKER_MAX_CADENCE_SECONDS } from '../../../lib/tickers/bounds.js';
 import { lockAgentTemplates, liveTemplates, type TemplateRow } from '../../../lib/tickers/agentTickerTemplates.js';
 import { AgentNotFoundError } from '../../../lib/entityRef/errors.js';
@@ -45,10 +45,10 @@ function checkCadence(cadence: unknown): number {
   return cadence;
 }
 
-type TemplateInput = { name: string; cadenceSeconds: number; quietHours?: unknown; relevance?: string | null; reasons?: string[] | null };
+type TemplateInput = { name: string; cadenceSeconds: number; quietHours?: unknown; relevance?: string | null; reasons?: string[] | null; alarmReasons?: string[] | null };
 type TemplatePatch = {
   name?: string | null; cadenceSeconds?: number | null; quietHours?: unknown; clearQuietHours?: boolean | null;
-  relevance?: string | null; reasons?: string[] | null;
+  relevance?: string | null; reasons?: string[] | null; alarmReasons?: string[] | null;
 };
 
 /** Shape that needs no row. A field that is present must be valid: `null` on a non-nullable field is refused, not skipped. */
@@ -57,7 +57,9 @@ function patchFromInput(input: TemplatePatch): Prisma.AgentTickerTemplateUpdateI
   if (input.name !== undefined) data.name = cleanName(input.name);
   if (input.cadenceSeconds !== undefined) data.cadenceSeconds = checkCadence(input.cadenceSeconds);
   if (input.relevance !== undefined) data.relevance = checkRelevance(input.relevance);
-  if (input.reasons !== undefined) data.reasons = checkReasons(input.reasons);
+  // #5794: shape only here; the merge with the stored partition runs on the locked row (see `update`).
+  if (input.reasons != null) checkReasons(input.reasons, true);
+  if (input.alarmReasons != null) checkAlarmReasons(input.alarmReasons);
   if (input.clearQuietHours && input.quietHours !== undefined && input.quietHours !== null) {
     throw badInput('Pass quietHours or clearQuietHours, not both.');
   }
@@ -148,7 +150,7 @@ export const agentTickerTemplateMutations = {
     const cadenceSeconds = checkCadence(input.cadenceSeconds);
     const quietHours = input.quietHours == null ? Prisma.DbNull : checkQuietHours(input.quietHours);
     const relevance = input.relevance == null ? 'ALL' : checkRelevance(input.relevance);
-    const reasons = input.reasons == null ? ['read-team-channel'] : checkReasons(input.reasons);
+    const reasons = combineReasons(input);
     try {
       return await writeAsAgentEditor(ctx, agent, 'createAgentTickerTemplate', async (tx, txCtx) => {
         const live = await tx.agentTickerTemplate.count({ where: { agentId: agent.id, deletedAt: null } });
@@ -179,7 +181,8 @@ export const agentTickerTemplateMutations = {
     const { template: seen, agent } = await absentAsWorkerRefusal('updateAgentTickerTemplate', () => loadTemplate(ctx, id), isTemplateAbsent);
     await requireAgentAccess(ctx, agent, 'ADMIN');
     const data = patchFromInput(input);
-    if (Object.keys(data).length === 0) throw badInput('Nothing to change: name at least one field.');
+    const reasonsGiven = input.reasons != null || input.alarmReasons != null;
+    if (Object.keys(data).length === 0 && !reasonsGiven) throw badInput('Nothing to change: name at least one field.');
     try {
       return await writeAsAgentEditor(ctx, agent, 'updateAgentTickerTemplate', async (tx, txCtx) => {
         await tx.$queryRaw`SELECT id FROM agent_ticker_templates WHERE id = ${seen.id} FOR UPDATE`;
@@ -194,7 +197,7 @@ export const agentTickerTemplateMutations = {
         }
         return tx.agentTickerTemplate.update({
           where: { id: current.id },
-          data: { ...data, revision: { increment: 1 }, updatedBy: txCtx.userId ?? null },
+          data: { ...data, ...(reasonsGiven ? { reasons: combineReasons(input, current.reasons) } : {}), revision: { increment: 1 }, updatedBy: txCtx.userId ?? null },
         });
       });
     } catch (e) {
@@ -249,6 +252,7 @@ export const agentTickerTemplateFieldResolvers = {
     tickCode: (t: TemplateRow) => templateTickCode(t.name),
     agent: (t: TemplateRow, _: unknown, ctx: Context) => ctx.db.agent.findUnique({ where: { id: t.agentId } }),
     quietHours: (t: TemplateRow) => t.quietHours ?? null,
-    reasons: (t: TemplateRow) => t.reasons.map(reasonEnum),
+    reasons: (t: TemplateRow) => enumReasons(t.reasons),
+    alarmReasons: (t: TemplateRow) => alarmReasonsOf(t.reasons),
   },
 };
