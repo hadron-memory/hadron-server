@@ -1,4 +1,5 @@
 import { GraphQLError } from 'graphql';
+import { ToolInvalidIdentityError, reportInvalidIdentityNoUsableId } from './chatToolInvalidIdentity.js';
 import { toolRegistrationKey } from './toolRegistrationKey.js';
 
 /**
@@ -168,8 +169,21 @@ export async function createSlackToolConnection(
   const required: (keyof SlackToolConnectionIdentity)[] = ['id', 'teamId', 'teamName', 'botUserId', 'botId'];
   const invalid = required.some((k) => typeof identity[k] !== 'string' || (identity[k] as string).trim() === '');
   if (invalid || identity.provider !== provider) {
-    throw new GraphQLError('Slack service returned an invalid connection identity.', {
-      extensions: { code: 'SLACK_TOOL_ERROR', provider },
+    // #5618 (cor:int:030:03 clauses 1-2): an unusable identity leaves the registration at the tool holding the
+    // encrypted tokens — before #5618 this arm tore NOTHING down. The RESOLVER records the guaranteed teardown intent
+    // for the id the answer named and attempts the delete at once; this module only REPORTS the unusable identity (as
+    // a typed error whose instance field carries the id; the wire error is unchanged). An answer with no usable id
+    // cannot name an intent (the tool-side listing gap the spec states), so it is logged loudly here.
+    // ToolInvalidIdentityError lives in its own module so the doors can read the id off it without importing the clients.
+    const usableId = typeof identity.id === 'string' && identity.id.trim() !== '' ? identity.id : null;
+    if (usableId === null) {
+      console.error(`[slackClient] ${provider} create returned an invalid identity with no usable connection id: the tool may hold a registration no core row or teardown intent names; clean it tool-side`);
+      reportInvalidIdentityNoUsableId('slack', provider);
+    }
+    throw new ToolInvalidIdentityError('Slack service returned an invalid connection identity.', {
+      code: 'SLACK_TOOL_ERROR',
+      provider,
+      toolConnectionId: usableId,
     });
   }
   return identity;

@@ -126,7 +126,7 @@ describe('#2087 variable coercion',()=>{
     expect(result.errors.length).toBeGreaterThanOrEqual(minimum);
     for(const error of result.errors) {
       expect(error).toMatchObject({message:'Invalid GraphQL variable input.',extensions:{code:'BAD_USER_INPUT'}});
-      expect(error.extensions).toEqual({code:'BAD_USER_INPUT'});
+      expect(error.extensions).toEqual({code:'BAD_USER_INPUT',inputRefusal:'VARIABLE_COERCION'});
       expect(error.locations).toEqual(expect.arrayContaining([expect.objectContaining({line:expect.any(Number),column:expect.any(Number)})]));
       expect(error.path).toBeUndefined();
     }
@@ -169,7 +169,7 @@ describe('#2087 variable coercion',()=>{
     expect(result.errors).toHaveLength(1);
     const error=result.errors![0];
     const formatted=formatGraphQLError({...error.toJSON(),path:['available-path']},error);
-    expect(formatted).toEqual({message:'Invalid GraphQL variable input.',extensions:{code:'BAD_USER_INPUT'},locations:error.locations,path:['available-path']});
+    expect(formatted).toEqual({message:'Invalid GraphQL variable input.',extensions:{code:'BAD_USER_INPUT',inputRefusal:'VARIABLE_COERCION'},locations:error.locations,path:['available-path']});
     expect(JSON.stringify(formatted)).not.toContain(secret); noDiagnostics(formatted);
   });
   it('public domain BAD_USER_INPUT remains a domain refusal',()=>{

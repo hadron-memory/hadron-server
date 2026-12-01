@@ -462,7 +462,21 @@ import { serverInfoFieldPresence } from '../lib/signing/surface.js';
 // 0.71.0 — ADDITIVE (#5611, cor:sec:070:02 Proposed "Listing one's own open requests"; companion of hadron-cli#3332): the query `secretChangeRequests` lists the caller's
 // own OPEN secret change requests (newest first, at most 100), under the requester-only gate of `secretChangeRequest`; every other caller gets an empty
 // list. Absent where signing is off. No MCP twin (cor:api:240:02). No migration. (0.67.0 is #5453 PR B; 0.70.0 is #5186; the first number this PR claimed, 0.68.0, went to another open PR's range.)
-export const HADRON_SERVER_VERSION = '0.71.0';
+// 0.72.0 — BEHAVIOUR (no SDL shape change) (#5505 expand step, cor:dmo:170:06): `setAiModelPrice` refuses an `effectiveAt` earlier than
+// 65 seconds from now (was 60) and defaults an omitted one to now plus 65 seconds: the 60-second lead plus a 5-second margin, so the row
+// clears the database's own 60-second floor (#5505's later contract step) whatever the clock difference with the database. A row dated
+// 60 to 65 seconds ahead that was accepted before is now BAD_USER_INPUT. The refusal for a row the database judges too soon now reads
+// "too soon by the database's clock" (was "already in the past"); same code. (Renumbered from 0.67.0 when main took it for #5453 PR B, then from 0.71.0 when main took it for #5611; 0.68.0 and 0.69.0 are claimed by open PRs; 0.70.0 is #5186.)
+// 0.76.0 — BREAKING (SDL removal + migration) (#5446, the contract step of #5404 (0.58.0); cor:acl:140:02, cor:agt:010:01): the retired
+// unsigned-grant doors are REMOVED, now that hadron-cli v0.63.0 (carrying hadron-cli#3319) no longer calls them. GraphQL: the queries
+// `appMemoryWriteGrants` and `automationReadGrants`, the mutations `setAppMemoryWriteGrant`, `revokeAppMemoryWriteGrant`,
+// `setAutomationReadGrant` and `revokeAutomationReadGrant`, the types `AppMemoryWriteGrant` and `AutomationReadGrant`, and the field
+// `AutomationApproval.readGrants` (always empty since 0.58.0) are gone: a query naming one fails validation like any unknown field. MCP:
+// `hadron_set_automation_read_grant`, `hadron_revoke_automation_read_grant` and `hadron_list_automation_read_grants` are no longer listed
+// and answer as an unknown tool. The `DOOR_RETIRED` code is gone with them. The migration drops the four tables (empty since 0.58.0) and
+// their trigger functions, waiting at most 5 s for a lock and refusing with HDPRF (boot retries) when it is not granted. The signed
+// `memory.read` and `memory.write` grants (`createGrant`) are unchanged. (Renumbered from 0.66.0, which main took with #5461 (#5453 PR A), then from 0.69.0, which main passed at 0.71.0 (#5611); 0.72.0 is #5505; 0.73.0-0.75.0 are claimed by open PRs.)
+export const HADRON_SERVER_VERSION = '0.76.0';
 
 /**
  * #1006 — the MCP surface's CAPABILITY tokens: what this build can actually do,

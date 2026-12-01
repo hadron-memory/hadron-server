@@ -5,13 +5,23 @@
 import { describe, it, expect, vi } from 'vitest';
 import { mintMemoryUrnV2 } from './mintMemoryUrnV2.js';
 
-/** A fake db whose memory.count returns >0 for any urn in `taken`. */
-function fakeDb(taken: Set<string>) {
+type ProbeWhere = { where: { OR: Array<{ urn?: { in: string[] }; legacyUrn?: { in: string[] } }> } };
+
+/**
+ * A fake db whose batched probe (#5659: memory.findMany over `urn IN` / `legacyUrn IN`) returns a row for each asked URN
+ * in `taken` (as its `urn`) or in `legacy` (as another row's `legacyUrn`).
+ */
+function fakeDb(taken: Set<string>, legacy: Set<string> = new Set()) {
   return {
     memory: {
-      count: vi.fn(async ({ where }: { where: { OR: Array<{ urn?: string; legacyUrn?: string }> } }) => {
-        const urns = where.OR.map((c) => c.urn ?? c.legacyUrn);
-        return urns.some((u) => u && taken.has(u)) ? 1 : 0;
+      findMany: vi.fn(async ({ where }: ProbeWhere) => {
+        // Each clause answers only for its own column, so a probe that drops the legacyUrn clause misses `legacy`.
+        const byUrn = where.OR.flatMap((c) => c.urn?.in ?? []);
+        const byLegacy = where.OR.flatMap((c) => c.legacyUrn?.in ?? []);
+        return [
+          ...byUrn.filter((u) => taken.has(u)).map((u) => ({ urn: u, legacyUrn: null })),
+          ...byLegacy.filter((u) => legacy.has(u)).map((u) => ({ urn: 'acme.com:another-row', legacyUrn: u })),
+        ];
       }),
     },
   } as never;
@@ -58,19 +68,32 @@ describe('mintMemoryUrnV2', () => {
   it('treats a legacyUrn hit as taken (must not shadow a stored legacy identity)', async () => {
     // The desired urn is free as a primary `urn` but claimed as another row's
     // `legacyUrn` — the probe ORs both, so the mint aliases away.
-    const db = {
-      memory: {
-        count: vi.fn(async ({ where }: { where: { OR: Array<{ urn?: string; legacyUrn?: string }> } }) => {
-          const legacyHit = where.OR.some((c) => c.legacyUrn === 'acme.com:recipes');
-          return legacyHit ? 1 : 0;
-        }),
-      },
-    } as never;
+    const db = fakeDb(new Set(), new Set(['acme.com:recipes']));
     const urn = await mintMemoryUrnV2(db, {
       root: 'acme.com',
       desiredSlug: 'recipes',
       authorRoot: 'coder',
     });
     expect(urn).toBe('acme.com:recipes-coder');
+  });
+});
+
+describe('#5659 mintMemoryUrnV2 probes in batches and reaches past 100 candidates', () => {
+  it('101 holders under one root and stem: the next alias, in a handful of queries, legacyUrn included', async () => {
+    const claimed = new Set<string>(['acme.com:recipes', 'acme.com:recipes-coder']);
+    for (let n = 2; n <= 100; n++) claimed.add(`acme.com:recipes-coder-${n}`);
+    const legacy = 'acme.com:recipes-coder-101'; // held only as another row's legacyUrn
+    const findMany = vi.fn(async ({ where }: { where: { OR: Array<{ urn?: { in: string[] }; legacyUrn?: { in: string[] } }> } }) => {
+      const byUrn = where.OR.flatMap((c) => c.urn?.in ?? []);
+      const byLegacy = where.OR.flatMap((c) => c.legacyUrn?.in ?? []);
+      return [
+        ...byUrn.filter((u) => claimed.has(u)).map((u) => ({ urn: u, legacyUrn: null })),
+        ...byLegacy.filter((u) => u === legacy).map((u) => ({ urn: 'acme.com:other', legacyUrn: u })),
+      ];
+    });
+    const db = { memory: { findMany } } as never;
+    const urn = await mintMemoryUrnV2(db, { root: 'acme.com', desiredSlug: 'recipes', authorRoot: 'coder' });
+    expect(urn).toBe('acme.com:recipes-coder-102');
+    expect(findMany.mock.calls.length).toBeLessThanOrEqual(4);
   });
 });

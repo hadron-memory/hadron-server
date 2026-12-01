@@ -294,6 +294,18 @@ describe('createAgentTask — root tasks: any App participant (cor:agt:050:06)',
     expect(await db.agentTask.count()).toBe(0);
   });
 
+  it('excludeWorkers naming no worker of this App is refused with fixed text, never echoing the ref (#5651)', async () => {
+    const SECRET = 'nobody_SECRET_5651';
+    try {
+      await create(ctx(member.id), { requirements: { excludeWorkers: [SECRET] } });
+      expect.fail('expected a refusal');
+    } catch (e) {
+      expect((e as GraphQLError).extensions?.code).toBe('BAD_USER_INPUT');
+      expect(JSON.stringify({ m: (e as GraphQLError).message, x: (e as GraphQLError).extensions })).not.toContain('SECRET_5651');
+      expect((e as GraphQLError).message).toBe('requirements.excludeWorkers: an entry is not a worker of this App.');
+    }
+  });
+
   it('validates the shape: title, one party kind, requirements', async () => {
     await expectCode(create(ctx(member.id), { title: '   ' }), 'BAD_USER_INPUT');
     await expectCode(create(ctx(member.id), { assignee: { worker: 'Liam', user: member.id } }), 'BAD_USER_INPUT');

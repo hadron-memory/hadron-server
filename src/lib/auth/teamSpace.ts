@@ -58,20 +58,19 @@ export const teamSpaceAudienceFilter = {
 
 /**
  * THE tenant bound on "this row belongs to that App" (hadron-internal#92): an app-class row carries its App's id AND its
- * App's tenant. For an organization's App, a row that names it but sits under another organization is not the App's,
- * whatever its `appId` says, so it is never read, listed or posted to through that App. This is an organization bound only:
- * each consumer still applies its own owner-user bound. An organization's App matches rows of its organization; a
- * user-owned App has no organization to compare, and matches by id (a transfer out of an organization leaves its rows under
- * the pre-transfer one). Every team-space predicate (the access fold, the chat
+ * App's tenant. A row that names an App but sits under another tenant is not the App's, whatever its `appId` says, so it is
+ * never read, listed or posted to through that App. This is a tenant bound only: each consumer still applies its own owner-user
+ * bound. An organization's App matches rows of its organization; a user-owned App (organization null) matches only rows whose
+ * organization is also null (hadron-internal#98: the user-owned arm is strict, as the organization's is; no App transfer door
+ * exists, so no row legitimately keeps another organization under a user-owned App). Every team-space predicate (the access fold, the chat
  * filters, the own-memory arm, {@link isTeamSpaceRow}) consumes this one comparison, so the next consumer cannot drift.
  */
 export type AppTenant = { id: string; organizationId: string | null };
 
 export function appTenantRowFilter(app: AppTenant): Prisma.MemoryWhereInput {
-  // A user-owned App has no organization to compare: a transfer out of an organization leaves its rows under the
-  // pre-transfer one (a stated contract, #2441), so only an organization's App is bounded by it.
-  // Only an explicit null means user-owned: an absent (undefined) organization must not drop the bound.
-  return app.organizationId === null ? { appId: app.id } : { appId: app.id, organizationId: app.organizationId ?? null };
+  // Both arms compare the organization (#98): a user-owned App's null matches only null. An absent (undefined)
+  // organization reads as null too, so no input drops the bound.
+  return { appId: app.id, organizationId: app.organizationId ?? null };
 }
 
 /**
@@ -82,9 +81,9 @@ export function appsTenantRowFilter(apps: readonly AppTenant[]): Prisma.MemoryWh
   return { AND: [{ OR: apps.map(appTenantRowFilter) }] };
 }
 
-/** The same comparison over a loaded row: an organization App needs the row's organization to equal its own; a user-owned App (organization null) accepts any. */
+/** The same comparison over a loaded row: the row's organization must equal the App's, null included (a user-owned App's rows have none; #98). */
 export function isAppTenantRow(row: { organizationId: string | null }, app: { organizationId: string | null }): boolean {
-  return app.organizationId === null || (row.organizationId ?? null) === (app.organizationId ?? null);
+  return (row.organizationId ?? null) === (app.organizationId ?? null);
 }
 
 /** The columns {@link isTeamSpaceRow} needs — select these on the memory. */

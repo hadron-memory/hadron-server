@@ -1047,14 +1047,20 @@ describe('backfill', () => {
       expect(root.memory.organizationId).toBe(org.id);
     });
 
-    it('a user-owned App has no organization to compare: its root under any organization is still its default (the #2441 contract)', async () => {
+    it('a user-owned App is as strict as an organization\'s (#98): a root under an organization is not its default, an organization-less one is', async () => {
       const user = await db.user.create({ data: { id: generateId(), githubId: 93501 + Math.floor(Math.random() * 1e6), githubUsername: `bf-u-${Date.now()}-${Math.floor(Math.random() * 1e6)}` } });
       const userApp = await db.app.create({ data: { id: generateId(), ownerUserId: user.id, name: 'UserTeam', urn: `${user.githubUsername}:team` } });
       const mem = await db.memory.create({ data: { id: generateId(), organizationId: org.id, urn: `${org.urn}:pretransfer`, name: 'pt', class: 'app', appId: userApp.id } });
       const root = await db.node.create({ data: { id: generateId(), memoryId: mem.id, loc: 'chats:team', name: 'Team chat', nodeType: 'chat', data: { messageCount: 0 } } });
       await backfillChannels(db, { apply: true });
       const row = await db.channel.findUniqueOrThrow({ where: { chatRootNodeId: root.id } });
-      expect((await db.app.findUniqueOrThrow({ where: { id: userApp.id } })).defaultChannelId).toBe(row.id);
+      expect((await db.app.findUniqueOrThrow({ where: { id: userApp.id } })).defaultChannelId).not.toBe(row.id);
+      // Control: the App's own root (organization null, owned by the user) is its default.
+      const ownMem = await db.memory.create({ data: { id: generateId(), ownerUserId: user.id, urn: `${user.githubUsername}:own-team`, name: 'own', class: 'app', appId: userApp.id } });
+      const ownRoot = await db.node.create({ data: { id: generateId(), memoryId: ownMem.id, loc: 'chats:team', name: 'Team chat', nodeType: 'chat', data: { messageCount: 0 } } });
+      await backfillChannels(db, { apply: true });
+      const ownRow = await db.channel.findUniqueOrThrow({ where: { chatRootNodeId: ownRoot.id } });
+      expect((await db.app.findUniqueOrThrow({ where: { id: userApp.id } })).defaultChannelId).toBe(ownRow.id);
     });
 
     it('a same-organization root of a DIFFERENT App is not this App\'s default', async () => {
