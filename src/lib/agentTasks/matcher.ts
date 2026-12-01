@@ -8,8 +8,9 @@ import { lockTaskGraph } from './blockers.js';
  * family, and isn't excluded by name; among those, the one assigned least
  * recently. No language model is involved anywhere.
  *
- * FREE FOR WORK (060:05): in the App and not retired; the assignee of no
- * pending or started task; available for work (060:01: neither its own record
+ * FREE FOR WORK (060:05): in the App and not retired; the assignee of fewer
+ * pending or started tasks than its Agent's open-task limit (`Agent.openTaskLimit`,
+ * default 1: the assignee of none; Holger, 2026-12-01); available for work (060:01: neither its own record
  * nor its family's says unavailable, so a stalled worker is out); and has a
  * model family — its binding's (newest open session's, quiet or not) when
  * bound, else one a live host registration can launch it as (060:04). A worker kept bound after a finished
@@ -334,6 +335,11 @@ export type WorkerWorkState = {
   availability: WorkerAvailabilityView;
   /** Pending or started tasks it is the assignee of. */
   openTaskCount: number;
+  /**
+   * How many of those the matcher lets it hold (`Agent.openTaskLimit`, from 1): its open session's Agent's when it has
+   * one, like `usesTasks` (#2458), else its own Agent's.
+   */
+  openTaskLimit: number;
   /** Families it is free for work as now: `families` whose availability allows it. */
   freeFamilies: string[];
   /** cor:agt:060:05. */
@@ -346,7 +352,7 @@ export type WorkerWorkState = {
   launchSets: boolean;
   /** #4291: the worker's record of what its session last reported (cor:agt:060:04); what it runs as while unbound. */
   lastUsed: WorkerRunRecord;
-  /** #4291: free for work but for the family (060:05): no open task and its own record leaves it available. */
+  /** #4291: free for work but for the family (060:05): under its open-task limit and its own record leaves it available. */
   freeApartFromFamily: boolean;
   /** #4291: set only on a task's view of the worker ({@link launchedAs}): the tier that task's launch would run at. */
   launchTier?: ModelTier | null;
@@ -451,14 +457,20 @@ async function loadEndingSession(db: Db, ids: string[]): Promise<Set<string>> {
   return new Set(rows.map((r) => r.id));
 }
 
-/** cor:agt:060:05 over one worker's inputs. Pure. */
+/** Has the worker room for another task from the matcher? Fewer open tasks than its Agent's limit (from 1). Pure. */
+export function underOpenTaskLimit(w: { openTaskCount: number; openTaskLimit?: number }): boolean {
+  return w.openTaskCount < (w.openTaskLimit ?? 1);
+}
+
+/** cor:agt:060:05 over one worker's inputs. Pure. With no `openTaskLimit` the limit is 1: any open task occupies it. */
 export function freeFamiliesOf(w: {
   retired: boolean;
   openTaskCount: number;
+  openTaskLimit?: number;
   families: string[];
   availability: WorkerAvailabilityView;
 }): string[] {
-  if (w.retired || w.openTaskCount > 0 || w.availability.ownInEffect) return [];
+  if (w.retired || !underOpenTaskLimit(w) || w.availability.ownInEffect) return [];
   return w.families.filter((f) => w.availability.familyAvailable.get(f) === true);
 }
 
@@ -473,14 +485,14 @@ async function loadLastAssignedAt(db: Db, appId: string, workerIds: string[]): P
   return new Map(rows.filter((r) => r.subjectWorkerId && r._max.createdAt).map((r) => [r.subjectWorkerId as string, r._max.createdAt as Date]));
 }
 
-/** The role and `usesTasks` of the agent each worker's newest open session was bound under (#2458). */
-async function loadOpenSessionPlacements(db: Db, workerIds: string[]): Promise<Map<string, { role: string; usesTasks: boolean }>> {
-  const rows = await db.$queryRaw<{ id: string; role: string; usesTasks: boolean }[]>`
-    SELECT w.id, os.role AS role, a.uses_tasks AS "usesTasks" FROM workers w
+/** The role, `usesTasks` and open-task limit of the agent each worker's newest open session was bound under (#2458). */
+async function loadOpenSessionPlacements(db: Db, workerIds: string[]): Promise<Map<string, { role: string; usesTasks: boolean; openTaskLimit: number }>> {
+  const rows = await db.$queryRaw<{ id: string; role: string; usesTasks: boolean; openTaskLimit: number }[]>`
+    SELECT w.id, os.role AS role, a.uses_tasks AS "usesTasks", a.open_task_limit AS "openTaskLimit" FROM workers w
     ${OPEN_SESSION_PLACEMENT_JOIN}
     JOIN agents a ON a.id = os.agent_id
     WHERE w.id = ANY(${workerIds}::text[]) AND os.agent_id IS NOT NULL`;
-  return new Map(rows.map((r) => [r.id, { role: r.role, usesTasks: r.usesTasks }]));
+  return new Map(rows.map((r) => [r.id, { role: r.role, usesTasks: r.usesTasks, openTaskLimit: r.openTaskLimit }]));
 }
 
 /**
@@ -493,7 +505,7 @@ export async function loadWorkerWorkStates(db: Db, appId: string, now: Date, opt
     where: { appId, retiredAt: opts?.retiredOnly ? { not: null } : null },
     select: {
       id: true, appId: true, name: true, slug: true, role: true, lastUsedFamily: true, lastUsedModel: true, lastUsedEffort: true,
-      agent: { select: { usesTasks: true, lifecycle: true } },
+      agent: { select: { usesTasks: true, lifecycle: true, openTaskLimit: true } },
     },
     orderBy: { id: 'asc' },
   });
@@ -501,7 +513,7 @@ export async function loadWorkerWorkStates(db: Db, appId: string, now: Date, opt
   const ids = workers.map((w) => w.id);
   // #2458: a worker with an open session is matched on that session's agent and role, not the live worker row.
   // Only the matcher asks (`bySession`): a manager-facing read, the roster, shows the live row (cor:dmo:050:11).
-  const placed = opts?.bySession ? await loadOpenSessionPlacements(db, ids) : new Map<string, { role: string; usesTasks: boolean }>();
+  const placed = opts?.bySession ? await loadOpenSessionPlacements(db, ids) : new Map<string, { role: string; usesTasks: boolean; openTaskLimit: number }>();
   const [activity, launchableAll, open, lastAssigned, ending] = await Promise.all([
     loadAppWorkerActivity({ db } as unknown as Context, appId, { now }),
     loadLaunchable(db, { appId }, now),
@@ -525,7 +537,8 @@ export async function loadWorkerWorkStates(db: Db, appId: string, now: Date, opt
     const lastUsed = workerRunRecordOf(w);
     const unbound = unboundRunView(lastUsed, launchableFamilies, launchableAll.models.get(w.id) ?? []);
     return {
-      ...w, lastUsed, role: placed.get(w.id)?.role ?? w.role, usesTasks: placed.get(w.id)?.usesTasks ?? w.agent.usesTasks, bound, live, openSession, bindingFamily,
+      ...w, lastUsed, role: placed.get(w.id)?.role ?? w.role, usesTasks: placed.get(w.id)?.usesTasks ?? w.agent.usesTasks,
+      openTaskLimit: placed.get(w.id)?.openTaskLimit ?? w.agent.openTaskLimit, bound, live, openSession, bindingFamily,
       bindingModel: bound ? a?.bindingModel ?? null : null,
       modelReportedAt: bound ? a?.modelReportedAt ?? null : null,
       launchableFamilies, assignedModels: bound ? [] : unbound.models, lastActiveAt: a?.lastActiveAt ?? null, endingSession: ending.has(w.id),
@@ -537,10 +550,10 @@ export async function loadWorkerWorkStates(db: Db, appId: string, now: Date, opt
   return partial.map((w) => {
     const availability = avail.get(w.id) as WorkerAvailabilityView;
     const openTaskCount = openBy.get(w.id) ?? 0;
-    const freeFamilies = freeFamiliesOf({ retired: false, openTaskCount, families: w.families, availability });
+    const freeFamilies = freeFamiliesOf({ retired: false, openTaskCount, openTaskLimit: w.openTaskLimit, families: w.families, availability });
     return {
       ...w, availability, openTaskCount, freeFamilies, free: freeFamilies.length > 0,
-      freeApartFromFamily: openTaskCount === 0 && !availability.ownInEffect,
+      freeApartFromFamily: underOpenTaskLimit({ openTaskCount, openTaskLimit: w.openTaskLimit }) && !availability.ownInEffect,
       lastAssignedAt: lastAssigned.get(w.id) ?? null,
     };
   });
@@ -556,12 +569,12 @@ async function stillFreeAs(
   /** #4291: the task's own run settings, read with its requirements under the locks. */
   run: TaskRunSettings | null = null,
 ): Promise<Combination | null> {
-  // The owning Agent row fences usesTasks against updateAgent, before the
+  // The owning Agent row fences usesTasks and the open-task limit against updateAgent, before the
   // Worker row. No session/worker lock upgrades and no inherited setting.
   // #2458: a worker with an open session is matched on that session's agent and role (it finishes under them); the
   // placement is stable here because a bind and changeWorkerAgent both take this assignment lock.
-  const [owner] = await tx.$queryRaw<{ id: string; usesTasks: boolean; role: string | null; liveAgentId: string; lifecycle: string }[]>`
-    SELECT a.id, a.uses_tasks AS "usesTasks", COALESCE(os.role, w.role) AS role, w.agent_id AS "liveAgentId", a.lifecycle::text AS lifecycle FROM workers w
+  const [owner] = await tx.$queryRaw<{ id: string; usesTasks: boolean; openTaskLimit: number; role: string | null; liveAgentId: string; lifecycle: string }[]>`
+    SELECT a.id, a.uses_tasks AS "usesTasks", a.open_task_limit AS "openTaskLimit", COALESCE(os.role, w.role) AS role, w.agent_id AS "liveAgentId", a.lifecycle::text AS lifecycle FROM workers w
     ${OPEN_SESSION_PLACEMENT_JOIN}
     JOIN agents a ON a.id = COALESCE(os.agent_id, w.agent_id)
     WHERE w.id = ${workerId} FOR SHARE OF a`;
@@ -580,7 +593,9 @@ async function stillFreeAs(
   const openTaskCount = await tx.agentTask.count({
     where: { assigneeWorkerId: workerId, status: { in: OPEN_STATUSES } },
   });
-  if (openTaskCount > 0) return null;
+  // The hard bound, on the count read under the worker lock and the limit read on the Agent row held above: a pass's
+  // stale snapshot never puts a worker past its Agent's limit (1 by default: any open task refuses).
+  if (!underOpenTaskLimit({ openTaskCount, openTaskLimit: owner.openTaskLimit })) return null;
   const decidedAt = afterWaits(now, anchor);
   const activity = (await loadWorkersActivity({ db: tx } as unknown as Context, [workerId], decidedAt)).get(workerId);
   const bound = activity?.bound ?? false;
@@ -603,7 +618,7 @@ async function stillFreeAs(
   const families = override?.family ? [override.family] : familiesOf({ bound, bindingFamily: activity?.bindingFamily ?? null, launchableFamilies: unbound.families });
   if (!families.includes(family)) return null;
   const availability = (await loadAvailabilityByFamily(tx, [{ id: workerId, appId, families: [family] }], decidedAt)).get(workerId) as WorkerAvailabilityView;
-  if (freeFamiliesOf({ retired: false, openTaskCount, families: [family], availability }).length === 0) return null;
+  if (freeFamiliesOf({ retired: false, openTaskCount, openTaskLimit: owner.openTaskLimit, families: [family], availability }).length === 0) return null;
   // #3825 (V44): the chosen worker's own combination, judged on the same rows as the decision above.
   return { family, tier, role: owner.role };
 }
@@ -949,7 +964,8 @@ export function skipReasonsOf(
   const out = new Set<MatchSkipReason>();
   if (!w.usesTasks) out.add('USES_NO_TASKS');
   if (w.endingSession) out.add('ENDING_SESSION');
-  if (w.openTaskCount > 0) out.add('HOLDS_TASK');
+  // At its Agent's open-task limit (1 by default, so any open task); a worker with room is not skipped for the tasks it holds.
+  if (!underOpenTaskLimit(w)) out.add('HOLDS_TASK');
   if (w.availability.ownInEffect) out.add(w.availability.own?.reason === 'stalled' ? 'STALLED' : 'UNAVAILABLE');
   // Independent of the own record: a worker with both carries both (V23).
   if (w.families.length > 0 && w.families.every((f) => w.availability.familyAvailable.get(f) !== true)) out.add('FAMILY_UNAVAILABLE');

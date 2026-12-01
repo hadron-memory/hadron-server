@@ -23,7 +23,7 @@ import { db } from '../../integrations/db/client.js';
 import { cleanDb } from '../../test/helpers.js';
 import { generateId } from '../id.js';
 import { resolvers, type Context } from '../../api/graphql/schema/resolvers.js';
-import { __matcherTesting, matchQueuedTasks } from './matcher.js';
+import { __matcherTesting, loadWorkerWorkStates, matchQueuedTasks, parseRequirements, skipReasonsOf } from './matcher.js';
 
 const M = resolvers.Mutation as any;
 
@@ -164,6 +164,21 @@ describe('open-task limit above 1', () => {
     const task = await queued();
     expect(await __matcherTesting.tryAssign(db, task, baloo.id, 'claude', at('11:01'), {})).toBe('assigned');
     expect(await assigneeOf(task.id)).toBe(baloo.id);
+  });
+
+  it('the work state says so: free with room, HOLDS_TASK only at the limit', async () => {
+    await setLimit(2);
+    await bind(baloo);
+    await holds(baloo);
+    const stateOf = async () => (await loadWorkerWorkStates(db, app.id, at('11:01'), { bySession: true })).find((w) => w.id === baloo.id)!;
+    const req = parseRequirements({ role: 'reviewer' });
+    let st = await stateOf();
+    expect(st).toMatchObject({ openTaskCount: 1, openTaskLimit: 2, free: true, freeApartFromFamily: true });
+    expect(skipReasonsOf(req, st, [], false)).not.toContain('HOLDS_TASK');
+    await holds(baloo);
+    st = await stateOf();
+    expect(st).toMatchObject({ openTaskCount: 2, openTaskLimit: 2, free: false, freeApartFromFamily: false });
+    expect(skipReasonsOf(req, st, [], false)).toContain('HOLDS_TASK');
   });
 
   it('lowering the limit takes no task away and stops further matches', async () => {
