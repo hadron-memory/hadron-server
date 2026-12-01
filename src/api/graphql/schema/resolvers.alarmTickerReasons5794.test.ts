@@ -16,6 +16,7 @@ import { generateId } from '../../../lib/id.js';
 import { resolvers, type Context } from './resolvers.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
 import { teamChatMutations } from './resolvers.teamChat.js';
+import { mcpTickerInput } from '../../../mcp/tickerTools.js';
 import { ALARM_EVENT_TYPES } from '../../../lib/agentTasks/events.js';
 
 vi.mock('../../../integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
@@ -220,6 +221,11 @@ describe('the SQL carriers stay one source with the TypeScript set', () => {
 });
 
 describe('MCP parity: the tools take alarmReasons and pass them to the same resolvers', () => {
+  it('the input the create and update handlers hand to the resolver keeps alarmReasons (only channelIds is renamed)', () => {
+    expect(mcpTickerInput({ name: 'T', alarmReasons: ['alarm:alarm.post-limit'], channelIds: ['c1'] })).toEqual({ name: 'T', alarmReasons: ['alarm:alarm.post-limit'], channelRefs: ['c1'] });
+    expect(mcpTickerInput({ alarmReasons: [] })).toEqual({ alarmReasons: [] });
+  });
+
   it('hadron_ticker_create / _update and the template tools declare alarmReasons', () => {
     const src = readFileSync(new URL('../../../mcp/tickerTools.ts', import.meta.url), 'utf8');
     for (const shape of ['SHAPE_HADRON_TICKER_CREATE', 'SHAPE_HADRON_TICKER_UPDATE', 'SHAPE_HADRON_AGENT_TICKER_TEMPLATE_CREATE', 'SHAPE_HADRON_AGENT_TICKER_TEMPLATE_UPDATE']) {

@@ -124,6 +124,23 @@ describe('a matching alarm kind wakes a subscribed worker', () => {
   });
 });
 
+describe('a subscriber who is later reached by the alarm\'s own chain (Betty BLIND P2-2 on #5836)', () => {
+  it('is not woken a second time when the chain escalates to them after the subscriber wake was delivered', async () => {
+    await subscribed(['alarm:alarm.post-limit'], { since: new Date(Date.now() - 60 * MIN) });
+    const ev = await postLimitAlarm({ chain: [{ workerId: rook.id }, { workerId: liam.id }] });
+    await db.agentTeamAlarmSchedule.createMany({ data: [
+      { eventId: ev.id, chainIndex: 0, dueAt: new Date(Date.now() - 30 * MIN), wokenAt: new Date(Date.now() - 29 * MIN) },
+      { eventId: ev.id, chainIndex: 1, dueAt: new Date(Date.now() + 5 * MIN) },
+    ] });
+    const first = await dueFor();
+    expect(alarmReasonsOf(first, liam.id).map((r) => r.eventId)).toEqual([ev.id]); // the subscriber wake
+    await ack(first.wakes.find((w) => w.workerId === liam.id)!.proof);
+    // The chain reaches Liam's own position.
+    await db.agentTeamAlarmSchedule.update({ where: { eventId_chainIndex: { eventId: ev.id, chainIndex: 1 } }, data: { dueAt: new Date(Date.now() - 1000), wokenAt: new Date() } });
+    expect(alarmReasonsOf(await dueFor(), liam.id).filter((r) => r.eventId === ev.id)).toEqual([]);
+  });
+});
+
 describe('what does NOT wake', () => {
   it('a ticker subscribed to a different alarm kind', async () => {
     await subscribed(['alarm:stall.no-progress']);
