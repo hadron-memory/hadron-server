@@ -205,7 +205,13 @@ describe('what stays strict', () => {
   it('the App object and its nested secrets are not handed to a member through any participant-gated type', async () => {
     // Participation relaxes the team-space, task and chat gates. The App object itself (keys, members, AI config) is
     // admin material behind its own gates, and the participant-gated types return no App object.
-    expect(await code(Q.app({}, { ref: app.id }, ctx(member.id)))).toBeDefined();
+    // #5636 (Holger R1): a plain member now reads the App record, but only the member projection: keys are refused and the
+    // roster and AI configuration answer null (pinned in resolvers.appMemberRead5636.test.ts).
+    const seen = await Q.app({}, { ref: app.id }, ctx(member.id));
+    expect(seen?.id).toBe(app.id);
+    expect(await code((resolvers as any).App.keys(seen, {}, ctx(member.id)))).toBeDefined();
+    expect(await (resolvers as any).App.members(seen, {}, ctx(member.id))).toBeNull();
+    expect(await (resolvers as any).App.hasAiApiKey(seen, {}, ctx(member.id))).toBeNull();
     expect(await code(Q.appAIConfig({}, { appRef: app.id }, ctx(member.id)))).toBeDefined();
     const made = await M.createAgentTask({}, { input: { appRef: app.id, title: 'T' } }, ctx(member.id));
     expect(Object.keys(made)).not.toContain('app');
