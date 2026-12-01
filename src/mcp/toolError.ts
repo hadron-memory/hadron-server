@@ -1,4 +1,5 @@
 import { findUnstorableText, unstorableTextMessage } from '../lib/unstorableTextInput.js';
+import { assertNoReservedJsonKey } from '../lib/jsonKeyReserved.js';
 import { isSessionSupersededError, sessionSupersededEnvelope } from '../lib/sessionSuperseded.js';
 import { RateLimited } from '../lib/rateLimit/index.js';
 import { isPrismaClientError } from '../lib/prismaErrors.js';
@@ -52,6 +53,20 @@ export function refusalResult(text: string) {
 export function unstorableTextRefusal(fields: Record<string, unknown>): ReturnType<typeof refusalResult> | null {
   const found = findUnstorableText(fields);
   return found ? refusalResult(`[bad_user_input] ${unstorableTextMessage(found)}`) : null;
+}
+
+/**
+ * #5733: the inline MCP node writers' JSON_KEY_RESERVED refusal (`[json_key_reserved] <path>: …`), the same answer the
+ * shared node write core gives, or null when no argument holds a `__proto__` key. Call it after authorization and before
+ * any write, beside `unstorableTextRefusal`.
+ */
+export function reservedJsonKeyRefusal(args: Record<string, unknown>): ReturnType<typeof refusalResult> | null {
+  try {
+    assertNoReservedJsonKey(args);
+    return null;
+  } catch (e) {
+    return refusalResult(`[json_key_reserved] ${(e as Error).message}`);
+  }
 }
 
 /**

@@ -141,6 +141,7 @@ import {
 } from '../../../lib/nodeMerge.js';
 import { mapChatSeqConflict } from '../../../lib/prismaErrors.js';
 import { assertStorableText, edgeTextFields } from '../../../lib/unstorableTextInput.js';
+import { assertNoReservedJsonKey } from '../../../lib/jsonKeyReserved.js';
 import {
   requireCallerIdentity,
   type Context,
@@ -552,6 +553,10 @@ async function writeNodeCoreRaw(
         id: input.id, reason: input.reason, properties: input.properties, data: input.data,
         ...edgeTextFields(input.edges),
       });
+      // #5733: a `__proto__` key at any depth of `properties`, `data` or an inline edge's JSON cannot be stored (Prisma's
+      // Json writer drops it), so it is refused JSON_KEY_RESERVED naming the path, at the same seam: after authorization,
+      // before any write, for every node door (and the object, import and question doors that write through here).
+      assertNoReservedJsonKey({ properties: input.properties, data: input.data, ...edgeTextFields(input.edges) });
 
       // #476 / #488 — contentType conversion at the single write seam, so the
       // converted Markdown (not the source HTML/PDF) is what every downstream
@@ -4133,6 +4138,7 @@ export const nodeMutations = {
       // after the gates above and before the loc derives from `name` or anything is written. `loc` and `condition`
       // already refuse with their own typed codes.
       assertStorableText({ name, loc, description, data, condition });
+      assertNoReservedJsonKey({ data, condition }); // #5733: after the gates, before any write
       // #4461: only a CALLER-SUPPLIED loc is held to the contract (incl. the total cap). A derived loc is
       // `<src>:<name>:<tgt>`: two already-valid node locs and the name slugified to one valid atom of at most 64
       // characters (`deriveEdgeLoc`), so it is valid by construction and only its TOTAL can exceed the cap, through
@@ -4314,6 +4320,7 @@ export const nodeMutations = {
       }
       await requireMemoryWriteAccess({ ...ctx, installWritePreflight: true }, edgeMem.memoryId);
       assertStorableText({ name, description, data, condition }); // #4106: after the gates, before any write
+      assertNoReservedJsonKey({ data, condition }); // #5733: after the gates, before any write
       const updatedEdge = await ctx.db.$transaction(async (tx) => {
         await lockInstallAuthoritiesFirst(tx, ctx, [edgeMem.memoryId]);
         await tx.$queryRaw`SELECT id FROM memories WHERE id = ${edgeMem.memoryId} FOR SHARE`;
