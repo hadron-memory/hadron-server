@@ -6,6 +6,7 @@
  */
 import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../integrations/db/client.js';
 import { cleanDb } from '../test/helpers.js';
@@ -278,7 +279,7 @@ describe('#5018 a batch that loses a deadlock is run again (BLIND delta P3)', ()
 
 describe('#5740 --after refuses an option where the cursor belongs', () => {
   it('the parser refuses a dash-prefixed --after value; a real node id still parses', () => {
-    for (const bad of [['--after', '--apply'], ['--apply', '--after', '--batch', '5'], ['--after', '-x']]) {
+    for (const bad of [['--after', '--apply'], ['--apply', '--after', '--batch', '5'], ['--after', '-x'], ['--after'], ['--after', ''], ['--after', 'a b'], ['--after', 'a/b']]) {
       expect(() => parseBackfillArgs(bad), JSON.stringify(bad)).toThrow(/--after needs a node id/);
     }
     const id = '01a2312186a5741bac0226f48987f5cd';
@@ -286,8 +287,8 @@ describe('#5740 --after refuses an option where the cursor belongs', () => {
     expect(parseBackfillArgs(['--after', 'a-b_c'])).toEqual({ after: 'a-b_c' });
   });
 
-  it('the command line exits 2 with the usage line and writes nothing', () => {
-    const root = new URL('../..', import.meta.url).pathname.replace(/\/$/, '');
+  it('the command line exits 2 with the usage line, before any batch runs', () => {
+    const root = fileURLToPath(new URL('../..', import.meta.url)).replace(/\/$/, '');
     const r = spawnSync(join(root, 'node_modules/.bin/tsx'), ['src/jobs/backfillNodeBytes.ts', '--apply', '--after', '--batch', '5'],
       { cwd: root, env: process.env, encoding: 'utf8', timeout: 50_000 });
     expect(r.status, r.stderr).toBe(2);

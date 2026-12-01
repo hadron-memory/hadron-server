@@ -393,7 +393,7 @@ describe('#5643 command line', () => {
 
 describe('#5740 --after refuses an option where the cursor belongs', () => {
   it('a dash-prefixed --after value is a usage error (exit 2), a real node id still parses', () => {
-    for (const bad of [['purge', '--after', '--apply'], ['purge', '--apply', '--after', '--batch', '5'], ['purge', '--apply', '--after', '--apply'], ['purge', '--after', '-x']]) {
+    for (const bad of [['purge', '--after', '--apply'], ['purge', '--apply', '--after', '--batch', '5'], ['purge', '--apply', '--after', '--apply'], ['purge', '--after', '-x'], ['purge', '--after'], ['purge', '--after', ''], ['purge', '--after', 'a/b']]) {
       let thrown: unknown;
       try { parsePurgeArgs(bad); } catch (e) { thrown = e; }
       expect(thrown, JSON.stringify(bad)).toBeInstanceOf(PurgeUsageError);
