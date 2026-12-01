@@ -3794,6 +3794,36 @@ describe('#5579 — the needs-person escalation post', () => {
     expect(f.posts[0].argv.at(-1)).toContain('w-1');
   });
 
+  it('#5754 rotates an interrupted lookup before selecting the next pending page', async () => {
+    const { c, run } = twoRetained();
+    f.wakes = [];
+    const make = (workerId: string, enqueueSeq: number) => ({ state: 'ambiguous', coverage: ['T:1'],
+      receiver: 'term_old#inc-old', at: T0 - 3600000, detail: 'accepted', text: 'old', handle: 'term_old',
+      workerId, workerName: workerId, postState: 'pending', enqueueSeq });
+    const first = { ...make('w-0', 1), lookupInProgress: true }, second = make('w-1', 2);
+    writeFileSync(needsPersonFile(), JSON.stringify({
+      [JSON.stringify([first.workerId, first.receiver, first.at, null])]: first,
+      [JSON.stringify([second.workerId, second.receiver, second.at, null])]: second,
+    }));
+    await pass(c, run, { now: () => T0, budgetMs: 120_000, runPost: f.runPost }, (l) => lines.push(l));
+    expect(f.posts).toHaveLength(1);
+    expect(f.posts[0].argv.at(-1)).toContain('w-1');
+    expect(archived().find((e) => e.workerId === 'w-0')).toMatchObject({ postState: 'pending', enqueueSeq: 3 });
+  });
+
+  it('#5754 a lookup that spends the deadline stays pending and moves to the back', async () => {
+    const { c, run } = twoRetained();
+    f.wakes = [];
+    const row = { state: 'ambiguous', coverage: ['T:1'], receiver: 'term_old#inc-old', at: T0 - 3600000,
+      detail: 'accepted', text: 'old', handle: 'term_old', workerId: 'w-0', workerName: 'Worker0', postState: 'pending', enqueueSeq: 1 };
+    writeFileSync(needsPersonFile(), JSON.stringify({ [JSON.stringify([row.workerId, row.receiver, row.at, null])]: row }));
+    let time = 0;
+    const lookup = async (argv: string[]) => { time = 60_000; return run(argv); };
+    await pass(c, run, { now: () => T0, monotonicNow: () => time, budgetMs: 120_000, runAsync: lookup, runPost: f.runPost }, (l) => lines.push(l));
+    expect(f.posts).toHaveLength(0);
+    expect(archived()[0]).toMatchObject({ postState: 'pending', enqueueSeq: 2 });
+  });
+
   it('#5754 a marked page is never replayed after a crash before post', async () => {
     const { c, run } = twoRetained();
     f.wakes = [];
