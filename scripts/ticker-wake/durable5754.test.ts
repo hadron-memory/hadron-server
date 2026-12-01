@@ -42,6 +42,25 @@ describe('#5754 durable retention', () => {
     expect(readFileSync(join(dir, 'needs-person-evicted.log'), 'utf8')).toContain('old-3#inc');
   });
 
+  it('reclaims the oldest proven-safe attempted row at global capacity even below the per-worker cap', () => {
+    const state: Record<string, any> = {};
+    for (let i = 0; i < 998; i++) state[JSON.stringify([`other-${i}`, 'keep#inc', i, `r${i}`])] = {
+      ...entry(i), receiver: 'keep#inc', workerId: `other-${i}`, workerName: `Other${i}`, postState: 'pending', enqueueSeq: i + 1,
+    };
+    for (let i = 0; i < 2; i++) {
+      const old = { ...entry(2000 + i), receiver: `old-${i}#inc` };
+      state[JSON.stringify(['worker', old.receiver, old.at, old.requestId])] = {
+        ...old, workerId: 'worker', workerName: 'Worker', postState: 'attempted', enqueueSeq: 999 + i,
+      };
+    }
+    retainNeedsPerson(dir, state, entry(3000), 'worker', 'term#inc', 4000, 'Worker', {});
+    const rows = Object.values(JSON.parse(readFileSync(join(dir, 'needs-person.json'), 'utf8'))) as any[];
+    expect(rows.find((row) => row.at === 3000)).toMatchObject({ postState: 'pending' });
+    expect(rows.find((row) => row.at === 2000)).toBeUndefined();
+    expect(rows.find((row) => row.at === 2001)).toMatchObject({ postState: 'attempted' });
+    expect(readFileSync(join(dir, 'needs-person-evicted.log'), 'utf8')).toContain('old-0#inc');
+  });
+
   it('retains a terminal skipped case at queue capacity without evicting pending entries', () => {
     const state: Record<string, any> = {};
     for (let i = 0; i < 1000; i++) state[JSON.stringify([`w-${i}`, 'term#inc', i, `r${i}`])] = { ...entry(i), workerId: `w-${i}`,
