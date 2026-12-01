@@ -368,4 +368,14 @@ describe('#2219 BLIND P2 (Gene): concurrent saves of one Agent pointer', () => {
     }
     expect(await storedId(f, 'AGENT')).toBe(f.agentNode.id);
   });
+
+  // #5651 (cor:api:140:01 answer A): a malformed nodeRef is refused with fixed text; the value is in neither the message nor the extensions.
+  it.each(FIELDS)('%s: a malformed nodeRef is BAD_USER_INPUT and never echoed (#5651)', async (field) => {
+    const f = await fixture();
+    const SECRET = 'not-a-urn_SECRET_5651';
+    const e = await errorOf(setters[field](f, SECRET, ctxOf(f.admin.id)));
+    expect(e?.code).toBe('BAD_USER_INPUT');
+    expect(JSON.stringify(e)).not.toContain('SECRET_5651');
+    expect(String((e as any)?.message)).toBe('nodeRef is not a node id or a fully-qualified node URN.');
+  });
 });

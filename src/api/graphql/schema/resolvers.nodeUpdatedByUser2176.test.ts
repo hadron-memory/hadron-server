@@ -178,6 +178,7 @@ describe('raw-SQL Node writers: the covered and the intentionally exempt (#2176 
     'src/lib/channels.ts': 'wake-stamp strip on adopting a pre-Channel row (server repair) and the soft-delete tombstone move: no authored edit',
     'src/api/graphql/schema/resolvers.specCorpus.ts': 'mint columns only: operational, already stamps minted_by',
     'src/jobs/backfillNodeBytes.ts': '#5018 the hand-run size backfill writes stored_bytes and revision_bytes only (derived figures), never an authored field or attribution, and not updated_at',
+    'src/jobs/purgeRawChatVectors.ts': '#5643 the hand-run raw-chat vector purge clears the six embedding markers only (obligation metadata), never an authored field or attribution, and not updated_at',
     'src/controller/operations/mergeUsers.ts': '#1336 a user merge retargets the HUMAN stamp person (authored_by_human) to the survivor: an identity rewrite, no authored field or edit attribution changes (the updated_by actor columns follow in the audit loop)',
   };
   const walk = (dir: string): string[] => readdirSync(dir).flatMap((f) => {

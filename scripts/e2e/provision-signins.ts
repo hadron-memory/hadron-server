@@ -134,7 +134,7 @@ async function graphqlIdentity(base: string, token: string): Promise<{ id: strin
   const res = await fetch(`${base}/graphql`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
     body: JSON.stringify({ query: '{ me { id email } }' }) });
   assert.equal(res.status, 200);
-  const body = await res.json(); assert.equal(body.errors, undefined, JSON.stringify(body.errors));
+  const body: any = await res.json(); assert.equal(body.errors, undefined, JSON.stringify(body.errors));
   return body.data.me;
 }
 export async function disconnectSignInDb() { await authDb.$disconnect(); }
