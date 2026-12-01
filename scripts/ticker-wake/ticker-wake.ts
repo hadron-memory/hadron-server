@@ -1577,6 +1577,12 @@ export async function pass(cfg: Config, run: Runner, opts: Opts = {}, log: Log =
     }
   };
   await Promise.all(Array.from({ length: Math.min(DELIVERY_POOL, due.length) }, lane));
+  // Record delivery holds before escalation bookkeeping can fail or hold the lock.
+  if (!dry && holds.size) {
+    const plain = (v: unknown, re: RegExp): string => (typeof v === 'string' && re.test(v) ? v : '-');
+    const out = [...holds].map(([wid, h]) => `${ts} ${plain(h.name, PLAIN_NAME)} ${plain(wid, PLAIN_ID)} ${h.code}`);
+    try { writeHolds(stateDir, out); } catch (e) { if (!(e instanceof Error)) throw e; log(`${ts} hold reasons not written (${errno(e)})`); }
+  }
   // #5754: only one page per pass. The queue is persisted with the retained entry, not held in memory.
   if (!dry && poisonedNeedsPersonWrites.has(needsPerson)) log(`${ts} needs-person escalation held (state write uncertain)`);
   if (!dry && !poisonedNeedsPersonWrites.has(needsPerson)) {
@@ -1639,11 +1645,6 @@ export async function pass(cfg: Config, run: Runner, opts: Opts = {}, log: Log =
         }
       }
     }
-  }
-  if (!dry && holds.size) {
-    const plain = (v: unknown, re: RegExp): string => (typeof v === 'string' && re.test(v) ? v : '-');
-    const out = [...holds].map(([wid, h]) => `${ts} ${plain(h.name, PLAIN_NAME)} ${plain(wid, PLAIN_ID)} ${h.code}`);
-    try { writeHolds(stateDir, out); } catch (e) { if (!(e instanceof Error)) throw e; log(`${ts} hold reasons not written (${errno(e)})`); }
   }
   if (failed) throw (failed as { e: unknown }).e;
   if (left) log(`${ts} pass budget spent; ${left} due wake(s) left for the next pass`);
