@@ -13295,7 +13295,7 @@ export const typeDefs = `#graphql
     """
     createTicker(appRef: String!, input: TickerInput!): Ticker!
 
-    "Add a ticker name to an Agent’s configuration. Its own list permits 50 names of at most 64 characters. Reports whether the list changed and whether an announcement failed."
+    "Add a ticker name to an Agent’s configuration. Reports whether the list changed and whether an announcement failed."
     addAgentTickerSubscription(agentRef: String!, name: String!): AgentTickerSubscriptionChange!
     "Remove an Agent’s own ticker name; inherited names remain in effect."
     removeAgentTickerSubscription(agentRef: String!, name: String!): AgentTickerSubscriptionChange!

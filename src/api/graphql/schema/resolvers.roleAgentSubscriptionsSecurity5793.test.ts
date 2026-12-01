@@ -44,22 +44,11 @@ const add = (agentRef: string, name: string, c: Context) => M.addAgentTickerSubs
 const error = (p: Promise<unknown>) => p.then(() => null, (e: any) => ({ name: e.name, message: e.message, code: e.extensions?.code }));
 
 describe('#5793 agent editor and announcements', () => {
-  it('accepts 50 names and refuses the 51st and a 65-character name with the same typed code', async () => {
+  it('accepts more than 50 names and applies the shared ticker name rule', async () => {
     vi.spyOn(teamChat, 'postSystemNotice').mockResolvedValue(true);
-    await db.agentTickerSubscription.createMany({ data: Array.from({ length: 49 }, (_, i) => ({ agentId, name: `n${i}`, normalizedName: `n${i}` })) });
-    expect(await add(agentId, 'x'.repeat(64), ctx(ownerId))).toMatchObject({ changed: true });
-    expect((await error(add(agentId, 'another', ctx(ownerId))))?.code).toBe('AGENT_TICKER_SUBSCRIPTION_LIMIT');
-    expect((await error(add(agentId, 'x'.repeat(65), ctx(ownerId))))?.code).toBe('AGENT_TICKER_SUBSCRIPTION_LIMIT');
-    expect(await db.agentTickerSubscription.count({ where: { agentId } })).toBe(50);
-  });
-
-  it('serializes competing additions at 49 names', async () => {
-    vi.spyOn(teamChat, 'postSystemNotice').mockResolvedValue(true);
-    await db.agentTickerSubscription.createMany({ data: Array.from({ length: 49 }, (_, i) => ({ agentId, name: `n${i}`, normalizedName: `n${i}` })) });
-    const results = await Promise.all([error(add(agentId, 'one', ctx(ownerId))), error(add(agentId, 'two', ctx(ownerId)))]);
-    expect(results.filter(x => x === null)).toHaveLength(1);
-    expect(results.filter(x => x?.code === 'AGENT_TICKER_SUBSCRIPTION_LIMIT')).toHaveLength(1);
-    expect(await db.agentTickerSubscription.count({ where: { agentId } })).toBe(50);
+    await db.agentTickerSubscription.createMany({ data: Array.from({ length: 50 }, (_, i) => ({ agentId, name: `n${i}`, normalizedName: `n${i}` })) });
+    expect(await add(agentId, 'x'.repeat(65), ctx(ownerId))).toMatchObject({ changed: true });
+    expect(await db.agentTickerSubscription.count({ where: { agentId } })).toBe(51);
   });
 
   it('sends inert fixed-content notices to every installation without tenant identities', async () => {
@@ -127,13 +116,13 @@ describe('#5793 agent editor and announcements', () => {
     expect((await Q.agentTickerSubscriptions({}, { agentRef: agentId }, ctx(ownerId))).map((x: any) => x.name)).not.toContain('Forbidden');
   });
 
-  it('returns the same typed limit refusal through MCP', async () => {
+  it('uses the shared ticker name validation through MCP', async () => {
     vi.spyOn(teamChat, 'postSystemNotice').mockResolvedValue(true);
     const handlers = new Map<string, (args: any) => Promise<any>>();
     registerTickerTools({ tool: (name: string, _description: string, _shape: unknown, handler: (args: any) => Promise<any>) => handlers.set(name, handler) } as any, { db, auth: { userId: ownerId, roles: ['READER'] } as any });
-    const result = await handlers.get('hadron_agent_ticker_subscription_add')!({ agentRef: agentId, name: 'x'.repeat(65) });
+    const result = await handlers.get('hadron_agent_ticker_subscription_add')!({ agentRef: agentId, name: 'x'.repeat(1000) });
     expect(result.isError).toBe(true);
-    expect(JSON.stringify(result)).toContain('[agent_ticker_subscription_limit]');
+    expect(JSON.stringify(result)).toContain('[bad_user_input]');
   });
 
 
