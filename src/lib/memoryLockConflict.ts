@@ -1,16 +1,20 @@
 import { Prisma } from '../generated/prisma/index.js';
 import { GraphQLError } from 'graphql';
+import { isDeadlock } from './serializableRetry.js';
 
 /**
  * #1753 — Postgres picked this transaction as a deadlock victim (SQLSTATE
  * 40P01). Raw `SELECT … FOR UPDATE/SHARE` statements surface it as Prisma
  * P2010 with `meta.code`, a model operation as P2034.
+ *
+ * #5855: a deadlock raised inside a TYPED query (an update whose root-page trigger's `UPDATE memories` waits) arrives as
+ * `PrismaClientUnknownRequestError`, neither P2010 nor P2034. The P2010 and typed-query forms are judged by the one shared
+ * {@link isDeadlock} (#5798), never a second string match; P2034 stays matched here only, because this predicate MAPS a
+ * conflict to a typed refusal, where `isDeadlock` RETRIES and so must not take P2034's write conflicts.
  */
 export function isDeadlockVictim(e: unknown): boolean {
-  if (!(e instanceof Prisma.PrismaClientKnownRequestError)) return false;
-  if (e.code === 'P2034') return true;
-  const meta = e.meta as { code?: unknown } | undefined;
-  return e.code === 'P2010' && meta?.code === '40P01';
+  if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2034') return true;
+  return isDeadlock(e);
 }
 
 /**
