@@ -131,10 +131,12 @@ describe('#863: the MCP run tools return the prompt runTask executes', () => {
     expect(text).not.toContain('Review');
   });
 
-  it('the tool admits string arguments only, so a null cannot reach the render', () => {
-    const args = createTestableMcpServer(auth()).toolParamSchema('hadron_run_action', 'args');
-    expect(() => args.parse({ subject: null })).toThrow();
-    expect(args.parse({ subject: 'null' })).toEqual({ subject: 'null' });
+  // #5700 widened the tool to JSON values, so a null now reaches the render: it renders empty, never the word.
+  it.each(tools)('%s: a null argument renders empty, as runTask renders it, and the string "null" stays a string', async (_name, call) => {
+    const empty = await call('tasks:step-one', { subject: null as never });
+    expect(empty).toContain('Review  for Ada.');
+    expect(empty).toBe(await executed('tasks:step-one', { subject: null as never }));
+    expect(await call('tasks:step-one', { subject: 'null' })).toContain('Review null for Ada.');
   });
 });
 

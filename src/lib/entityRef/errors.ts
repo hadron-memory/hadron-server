@@ -301,8 +301,8 @@ export class InvalidContentScopeError extends Error {
 export const FR_026_DISCLOSURE = [
   '(a) Stored vectors are plaintext — they are NOT encrypted at rest the way the content column is.',
   '(b) The passage text of an encrypted memory is not stored: when the index includes content passages (embeddingSource contentChunks or both), node_embeddings keeps each chunk\'s vector and its character offsets and no copy of the text. Embedding inversion can additionally reconstruct source text, partially, from a vector alone.',
-  '(c) Anyone with database access is therefore a potential viewer of that text (the full text of every indexed chunk, and whatever inversion recovers from the vectors), even though the content column itself is encrypted.',
-  '(d) The opt-in is revocable; revoking stops further indexing AND removes the memory\'s already-stored vectors and their chunk text.',
+  '(c) Anyone with database access is therefore a potential viewer of the stored vectors and of whatever inversion recovers from them, even though the content column itself is encrypted.',
+  '(d) The opt-in is revocable; revoking stops further indexing AND removes the memory\'s already-stored vectors.',
 ] as const;
 
 /**

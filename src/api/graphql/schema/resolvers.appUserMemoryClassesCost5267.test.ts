@@ -155,7 +155,10 @@ describe('#5267 the weight is what the field costs', () => {
     expect(await answer(apps.D[0]!)).toEqual([]); // owner with no row, installed, none licensed
   });
 
-  it('each shape stays within the constant, and the constant is the worst shape (C, a member; D, the owner with no row, costs the same)', async () => {
+  // #5709: this test runs the three-pass soak below — 240 sequential executions between barriers — and vitest's default
+  // 5 s timeout crossed on a loaded CI shard (2 of 3 loaded runs). 60 s is load headroom only: every genuine failure still
+  // surfaces earlier, on a barrier's own 30 s lost-event error, which only fires when the ordering assumption is broken.
+  it('each shape stays within the constant, and the constant is the worst shape (C, a member; D, the owner with no row, costs the same)', { timeout: 60_000 }, async () => {
     const per = { A: [] as number[], B: [] as number[], C: [] as number[], D: [] as number[] };
     // THREE passes over the 30 Apps (90 with/without pairs): every CI run of this file is a small soak of the barrier's ordering
     // assumption (see the header), and a per-App variance has three chances to show.

@@ -12,7 +12,7 @@ const stripSqlComments = (sql: string): string => sql.replace(/\/\*[\s\S]*?\*\//
 
 // A statement is `ALTER TABLE [public.]app_runs ...` whose action list holds `ALTER [COLUMN] agent_id DROP NOT NULL`
 // (quoted or not, any case or spacing, alone or comma-joined with other actions).
-const TABLE = String.raw`ALTER\s+TABLE\s+(?:ONLY\s+)?(?:IF\s+EXISTS\s+)?(?:"?public"?\s*\.\s*)?"?app_runs"?\s`;
+const TABLE = String.raw`ALTER\s+TABLE\s+(?:(?:ONLY\s+)?(?:IF\s+EXISTS\s+)?|IF\s+EXISTS\s+ONLY\s+)(?:"?public"?\s*\.\s*)?"?app_runs"?\s`;
 const ACTION = String.raw`ALTER\s+(?:COLUMN\s+)?"?agent_id"?\s+DROP\s+NOT\s+NULL`;
 const OFFENDING = new RegExp(`${TABLE}[^;]*?${ACTION}`, 'i');
 
@@ -57,6 +57,8 @@ describe('#5282 no migration drops NOT NULL on app_runs.agent_id', () => {
     ['without COLUMN, odd spacing', 'ALTER TABLE  "app_runs"\n  ALTER "agent_id"   DROP  NOT NULL;'],
     ['comma-joined with another action', 'ALTER TABLE "app_runs" ADD COLUMN "x" int, ALTER COLUMN "agent_id" DROP NOT NULL;'],
     ['after other statements in the file', 'SELECT 1;\nALTER TABLE ONLY "app_runs" ALTER COLUMN "agent_id" DROP NOT NULL;'],
+    ['IF EXISTS ONLY, unquoted', 'ALTER TABLE IF EXISTS ONLY public.app_runs ALTER COLUMN agent_id DROP NOT NULL;'],
+    ['IF EXISTS ONLY, quoted', 'ALTER TABLE IF EXISTS ONLY "public"."app_runs" ALTER COLUMN "agent_id" DROP NOT NULL;'],
   ])('fails on a variant: %s', (_name, sql) => {
     expect(findAgentIdDropNotNull([{ file: 'm.sql', sql }])).toHaveLength(1);
   });

@@ -95,10 +95,10 @@ export function validateHostOperation(type: unknown, args: unknown): { type: Hos
   const allowed = { ...spec.required, ...(spec.optional ?? {}) };
   const out: Record<string, string> = {};
   for (const [k, v] of Object.entries(args as Record<string, unknown>)) {
-    const kind = allowed[k];
-    if (!kind) {
+    if (!Object.hasOwn(allowed, k)) {
       throw new HostOperationArgsError('BAD_HOST_OPERATION_ARGS', `${type} has no argument "${k}". Its arguments are: ${Object.keys(allowed).join(', ')}.`);
     }
+    const kind = allowed[k];
     if (v === null || v === undefined) continue;
     const ok = kind === 'id' ? typeof v === 'string' && HOST_ID_ARG_PATTERN.test(v)
       : kind === 'family' ? typeof v === 'string' && FAMILY.test(v)
@@ -112,7 +112,7 @@ export function validateHostOperation(type: unknown, args: unknown): { type: Hos
     if (type === 'worker.reset-context' && k === 'cause' && v !== 'task-end' && v !== 'context-cap') {
       throw new HostOperationArgsError('BAD_HOST_OPERATION_ARGS', `${type}'s "cause" is task-end or context-cap.`);
     }
-    out[k] = kind === 'family' ? normalizeFamily(v as string)! : v as string;
+    Object.defineProperty(out, k, { value: kind === 'family' ? normalizeFamily(v as string)! : v as string, enumerable: true, writable: true, configurable: true });
   }
   for (const k of Object.keys(spec.required)) {
     if (!(k in out)) throw new HostOperationArgsError('BAD_HOST_OPERATION_ARGS', `${type} needs "${k}".`);

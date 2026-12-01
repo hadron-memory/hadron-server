@@ -28,12 +28,23 @@ let plain: { id: string; urn: string };
 const ctx = (uid = userId): Context => ({ db, userId: uid, roles: ['READER'] } as Context);
 const find = (memoryRef: string, input: Record<string, unknown>, c: Context = ctx()) => Q().findObjects(null, { memoryRef, type: 'rec', ...input }, c);
 const auth = (uid = userId): AuthContext => ({ userId: uid, roles: ['READER'], clientId: `user:${uid}` });
+/** #5676 item 4: the tool's text read as JSON; a non-JSON answer (a refusal) fails naming that text, not a bare JSON.parse throw. */
+const parseToolJson = (text: string): any => {
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new Error(`hadron_find_objects answered non-JSON: ${text}`);
+  }
+};
+/** #5676 item 2: a tool refusal's text is the typed `Error: ` prefix (toolErrorResult's refusalResult), which no JSON answer starts with. */
+const TOOL_REFUSAL = /^Error: /;
 const mcp = async (memoryUrn: string, input: Record<string, unknown>, uid = userId) =>
-  JSON.parse(await createTestableMcpServer(auth(uid)).callToolText('hadron_find_objects', { memoryUrn, type: 'rec', ...input }));
+  parseToolJson(await createTestableMcpServer(auth(uid)).callToolText('hadron_find_objects', { memoryUrn, type: 'rec', ...input }));
 
-async function mkMemory(slug: string, isEncrypted: boolean) {
+async function mkMemory(slug: string) {
+  // Made plaintext; the `enc` row is flipped to encrypted after its nodes are written (beforeEach).
   const m = await db.memory.create({
-    data: { name: slug, urn: `${org.urn}:${slug}`, class: 'knowledge', visibility: 'ORGANIZATION', organizationId: org.id, schema: schema as never, isEncrypted },
+    data: { name: slug, urn: `${org.urn}:${slug}`, class: 'knowledge', visibility: 'ORGANIZATION', organizationId: org.id, schema: schema as never, isEncrypted: false },
     select: { id: true, urn: true },
   });
   await db.node.create({ data: { id: generateId(), memoryId: m.id, loc: 'rec:one', name: 'one', objectType: 'rec', data: { tools: ['web_search'] }, properties: { k: 1, label: 'a' } } as never });
@@ -48,8 +59,8 @@ beforeEach(async () => {
   userId = (await db.user.create({ data: { handle: `fo5650-${n}`, roles: ['READER'] } })).id;
   await db.orgMember.create({ data: { organizationId: org.id, userId, role: 'READER' } });
   outsiderId = (await db.user.create({ data: { handle: `fo5650o-${n}`, roles: ['READER'] } })).id;
-  enc = await mkMemory('enc', false);
-  plain = await mkMemory('plain', false);
+  enc = await mkMemory('enc');
+  plain = await mkMemory('plain');
   await db.memory.update({ where: { id: enc.id }, data: { isEncrypted: true } });
 });
 
@@ -117,9 +128,29 @@ describe('#5650 hadron_find_objects (MCP)', () => {
     expect(out.encryptedLeftOut).toEqual([`hrn:mem:${enc.urn}`]);
   });
 
+  it('#5676: the live notice text is byte-identical: same keys, same order, same text', async () => {
+    const text = await createTestableMcpServer(auth()).callToolText('hadron_find_objects', { memoryUrn: enc.urn, type: 'rec', where: dataWhere });
+    expect(text).toBe(JSON.stringify({ objects: [], total: 0, degraded: 'encrypted_data_left_out', encryptedLeftOut: [enc.urn] }, null, 2));
+  });
+
   it('a tool error is not read as a notice', async () => {
-    const text = await createTestableMcpServer(auth()).callToolText('hadron_find_objects', { memoryUrn: enc.urn, type: 'rec', where: { bogus: 1 } });
-    expect(text).toMatch(/^Error|BAD_USER_INPUT|bad_user_input|\[/);
+    const res = await createTestableMcpServer(auth()).callTool('hadron_find_objects', { memoryUrn: enc.urn, type: 'rec', where: { bogus: 1 } }) as { isError?: boolean; content: Array<{ text: string }> };
+    const text = res.content[0].text;
+    // The invalid-filter refusal itself, not just any `Error: ` text (a generic resolver failure shares the prefix).
+    expect(res.isError).toBe(true);
+    expect(text).toMatch(TOOL_REFUSAL);
+    expect(text).toContain('filter.where: a leaf must carry exactly one operator');
+  });
+
+  it('#5676: the refusal matcher does not match an ordinary answer', async () => {
+    const text = await createTestableMcpServer(auth()).callToolText('hadron_find_objects', { memoryUrn: enc.urn, type: 'rec', where: dataWhere });
+    expect(Array.isArray(parseToolJson(text).objects)).toBe(true);
+    expect(text).not.toMatch(TOOL_REFUSAL);
+  });
+
+  it('#5676: a non-JSON tool answer fails naming the tool text, not a bare JSON.parse throw', () => {
+    const text = 'Error: something the tool said that is not JSON '.repeat(4);
+    expect(() => parseToolJson(text)).toThrow(/^hadron_find_objects answered non-JSON: Error: something the tool said/);
   });
 
   it('the no-where happy path keeps the exact { objects, total } shape', async () => {

@@ -231,6 +231,7 @@ describe('#5636 call-site inventory of requireAppRead / canReadApp / loadReadabl
       '1 src/api/graphql/schema/resolvers.query.app.ts requireAppRead(', // app(ref:)
       '1 src/api/graphql/schema/resolvers.query.node.ts canReadApp(', // resolveUrn
       '1 src/api/graphql/schema/resolvers.query.org.ts requireAppRead(', // resolveUrn (the same gate)
+      '1 src/api/graphql/schema/resolvers.questions.ts canReadApp(', // #5280 questions(askedByAppRef:): only narrows the list (each question keeps its own memory read gate), and names an App the member may already read
       '1 src/api/graphql/schema/resolvers.worker.ts requireAppRead(', // Worker.app: a nested App, projection applies
       // nested App objects: each returns the App, whose own fields are then projected per field
       '1 src/api/graphql/schema/resolvers.types.ts canReadApp(', // App.selfJoin: the member's own answer
