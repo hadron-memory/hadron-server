@@ -1508,7 +1508,8 @@ export async function pass(cfg: Config, run: Runner, opts: Opts = {}, log: Log =
   // #5579 (local F1+F2): the escalation posts run only now, after every send in flight has settled and written its
   // receipt — never between a retention and the send it guards, and never as a detached fire-and-forget that could
   // outlive the pass: they run serially inside the pass's own tail phase for ordering, and each call carries
-  // runCommandAsync's 90 s hard kill, so the phase cannot hang. The budget deadline deliberately does NOT gate them:
+  // runCommandAsync's 90 s hard kill; total tail time still scales with the entries and destination reads. The budget
+  // deadline deliberately does NOT gate them:
   // it gates delivery STARTS, which the next pass retries, while a first retention is never re-offered (the retention's
   // dedupe sees the entry as already written), so dropping its post for a spent budget would silently lose the
   // escalation — the entry would sit in needs-person.json and no person would ever be paged. One post per recorded
