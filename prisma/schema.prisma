@@ -4928,11 +4928,13 @@ model Worker {
   @@map("workers")
 }
 
-/// A link from an App to a memory it may read, made with `attachMemoryToApp` (hrn:node:hadronmemory.com:specs:cor:dmo:060:20, "An attached memory").
+/// An entry on an App's scope list for a memory, made with `attachMemoryToApp` (hrn:node:hadronmemory.com:specs:cor:dmo:060:20, "An attached memory").
 ///
-/// The memory is unchanged: no column of `memories` records a link. A link reaches the App's key and userless runs for
-/// READ only, and only while the attacher can read the memory in their own right, judged at use (`src/lib/appMemoryLinks.ts`);
-/// a row whose attacher lost read stays here, inert, until detached. One row per (App, memory, attacher).
+/// The memory is unchanged: no column of `memories` records an attachment. Attaching gives access to nobody (hrn:node:hadronmemory.com:specs:cor:dmo:060:22): an App
+/// acting for nobody reads outside its own memories only through a signed `memory.read` grant (hrn:node:hadronmemory.com:specs:cor:acl:140:02), never
+/// through a link. AppAttachedMemory.active is judged each time the attachments are listed (`src/lib/appMemoryLinks.ts`): a row is
+/// reported inactive while, for example, its attacher cannot read the memory, and active again once no such reason holds. Active
+/// gives no access either. The row stays until detached. One row per (App, memory, attacher).
 ///
 /// Relationships: joins App, Memory and the attacher (User); a row goes with a hard-deleted App, memory or attacher, and
 /// `mergeUsers` moves the attacher.

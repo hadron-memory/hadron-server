@@ -67,8 +67,17 @@ afterAll(async () => {
   await closeServerIfStarted(server);
 });
 
+/**
+ * #5770: mockReset, not clearAllMocks — clearAllMocks keeps a once-implementation a test queued and never consumed, so
+ * it would leak into the next test. mockReset drops the queue and restores the vi.fn() default.
+ */
+async function resetToolMocks(): Promise<void> {
+  const { createToolConnection, deleteToolConnection, subscribeToolFolder } = await import('../../lib/emailClient.js');
+  for (const m of [createToolConnection, deleteToolConnection, subscribeToolFolder]) vi.mocked(m).mockReset();
+}
+
 beforeEach(async () => {
-  vi.clearAllMocks();
+  await resetToolMocks();
   await cleanDb(db);
   process.env.BASE_URL = baseUrl;
   process.env.FRONTEND_URL = FRONTEND;
@@ -101,7 +110,7 @@ describe.each(PROVIDERS)('$provider', (p) => {
   it('final catch: a mid-exchange fault redirects with `server_error`, never its message', async () => {
     const { createToolConnection } = await import('../../lib/emailClient.js');
     vi.mocked(createToolConnection).mockRejectedValueOnce(new Error(SECRET));
-    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
     try {
       const location = await callback(p, 'code=c');
       const loc = new URL(location);
@@ -109,9 +118,9 @@ describe.each(PROVIDERS)('$provider', (p) => {
       expect(location).not.toContain('SECRET-INTERNAL');
       expect(location).not.toContain('10.0.0.5');
       // the detail goes to the log
-      expect(inspect(err.mock.calls, { depth: 6 })).toContain('SECRET-INTERNAL');
+      expect(inspect(consoleErrorSpy.mock.calls, { depth: 6 })).toContain('SECRET-INTERNAL');
     } finally {
-      err.mockRestore();
+      consoleErrorSpy.mockRestore();
     }
   });
 
@@ -126,5 +135,33 @@ describe.each(PROVIDERS)('$provider', (p) => {
   it('oauthError arm: an RFC 6749 code passes through unchanged', async () => {
     const loc = new URL(await callback(p, 'error=access_denied'));
     expect(loc.searchParams.get('exchangeError')).toBe('access_denied');
+  });
+});
+
+/**
+ * #5770 item 6 (BLIND F5: one test, independent of order): a queued once-implementation that was never consumed is
+ * dropped by the same reset the setup hook runs, so the next connect is clean. Under `vi.clearAllMocks()` in
+ * resetToolMocks the queued rejection survives and the connect fails with `server_error`.
+ */
+describe('once-implementations do not leak between tests', () => {
+  it('the setup reset drops a queued, unconsumed once-implementation', async () => {
+    const gmail = PROVIDERS[1];
+    const { createToolConnection } = await import('../../lib/emailClient.js');
+    vi.mocked(createToolConnection).mockRejectedValueOnce(new Error('LEAKED-ONCE'));
+    const refused = new URL(await callback(gmail, 'error=access_denied'));
+    expect(refused.searchParams.get('exchangeError')).toBe('access_denied');
+    expect(createToolConnection).not.toHaveBeenCalled();
+
+    await resetToolMocks();
+
+    const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const loc = new URL(await callback(gmail, 'code=c'));
+      expect(loc.searchParams.get('exchangeError')).toBeNull();
+      expect(loc.searchParams.get('exchangeConnected')).toBe('1');
+      expect(inspect(consoleErrorSpy.mock.calls, { depth: 6 })).not.toContain('LEAKED-ONCE');
+    } finally {
+      consoleErrorSpy.mockRestore();
+    }
   });
 });

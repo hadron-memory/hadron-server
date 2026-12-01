@@ -3,7 +3,8 @@ import type { Context } from '../api/graphql/schema/resolvers.js';
 import { isBillingOnlyPrincipal } from './auth/billingRole.js';
 import { requireSessionWriteAccess } from '../api/graphql/schema/resolvers.helpers.js';
 import { serializeJson } from '../integrations/db/provider.js';
-import { oauthSurfaceRefusal, type OAuthSurfaceRefusal } from '../middleware/auth.js';
+import { oauthSurfaceRefusal, oauthSurfaceRefusalMessage, type OAuthSurfaceRefusal } from '../middleware/auth.js';
+import { jsonKeyReservedMessage, reservedJsonKeyArgPath } from './jsonKeyReserved.js';
 import { preserveHeartbeatIfLapsed } from './sessionActivity.js';
 
 /**
@@ -18,7 +19,8 @@ export type SessionOutcomeResult =
   | { kind: 'oauth_surface'; refusal: OAuthSurfaceRefusal }
   | { kind: 'no_credential' }
   | { kind: 'not_found' }
-  | { kind: 'forbidden' };
+  | { kind: 'forbidden' }
+  | { kind: 'json_key_reserved'; path: string };
 
 /**
  * Report a session's outcome: validate the number, refuse an OAuth credential limited to the MCP surface, require SOME
@@ -56,6 +58,9 @@ export async function recordSessionOutcome(
     if ((e as { extensions?: { code?: string } })?.extensions?.code !== 'FORBIDDEN') throw e;
     return { kind: 'forbidden' };
   }
+  // #5733: after the write gate, before the write; the Json writer would drop the key and store something else.
+  const reservedAt = reservedJsonKeyArgPath({ outcomeMeta });
+  if (reservedAt !== null) return { kind: 'json_key_reserved', path: reservedAt };
 
   try {
     await db.session.update({
@@ -74,4 +79,30 @@ export async function recordSessionOutcome(
     throw e;
   }
   return { kind: 'ok', sessionId };
+}
+
+/**
+ * The REST door's answer for each result (`POST /sessions/:id/outcome`, src/server.ts): status and JSON body. Kept beside
+ * the operation so the route and its tests read one mapping.
+ */
+export function mapSessionOutcomeResult(result: SessionOutcomeResult): [number, Record<string, unknown>] {
+  switch (result.kind) {
+    case 'out_of_range':
+      return [400, { error: 'outcome must be a number between 0 and 1' }];
+    case 'oauth_surface':
+      // #1303: the prose is unchanged; `code` + `reason` make it matchable.
+      return [403, { error: oauthSurfaceRefusalMessage(result.refusal, 'This OAuth credential is limited to the MCP surface.'), code: 'FORBIDDEN', ...result.refusal }];
+    case 'no_credential':
+      return [401, { error: 'A credential is required' }];
+    case 'not_found':
+      return [404, { error: 'Session not found' }];
+    case 'forbidden':
+      // A refusal returns before any write: no outcome, metadata or liveness moves.
+      return [403, { error: 'Forbidden', code: 'FORBIDDEN' }];
+    case 'json_key_reserved':
+      // #5733: the path, never a value; nothing is written.
+      return [400, { error: jsonKeyReservedMessage(result.path), code: 'JSON_KEY_RESERVED', path: result.path }];
+    case 'ok':
+      return [200, { ok: true }];
+  }
 }

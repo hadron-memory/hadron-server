@@ -155,6 +155,20 @@ describe('edges (#5733): createEdge and updateEdge', () => {
     expect(await db.edge.findUniqueOrThrow({ where: { id: edge.id } })).toEqual(before);
   });
 
+  it('a caller who cannot write keeps today\'s answer on createEdge and updateEdge, whatever the JSON holds (#5760 LOCAL F4)', async () => {
+    await make('a'); await make('b');
+    const [a, b] = [await nodeRow('a'), await nodeRow('b')];
+    const edge = await M.createEdge({}, { sourceRef: a.id, targetRef: b.id, name: 'uses', data: { keep: 1 } }, ctx(admin.id));
+    const create = (data: unknown) => answer(M.createEdge({}, { sourceRef: a.id, targetRef: b.id, name: 'other', data }, ctx(outsider.id)));
+    const update = (data: unknown) => answer(M.updateEdge({}, { edgeRef: edge.id, data }, ctx(outsider.id)));
+    const [cleanCreate, cleanUpdate] = [await create({ x: 1 }), await update({ x: 1 })];
+    expect(cleanCreate).not.toBe('ok');
+    expect(cleanUpdate).not.toBe('ok');
+    expect(await create(PROTO_TOP())).toBe(cleanCreate);
+    expect(await update(PROTO_DEEP())).toBe(cleanUpdate);
+    expect(await db.edge.count({ where: { memoryId: memory.id } })).toBe(1);
+  });
+
   it('control: an edge with ordinary data stores it as sent', async () => {
     await make('a'); await make('b');
     const [a, b] = [await nodeRow('a'), await nodeRow('b')];
@@ -190,12 +204,16 @@ describe('MCP inline node tools (#5733): the node core\'s refusal, after authori
 
   it('a caller who cannot write gets the write denial, not the key refusal', async () => {
     await make();
+    // #5733 PR 2 (BLIND F7): the answer for the key equals the answer for clean data, so it is the write denial itself and
+    // not some unrelated failure that merely lacks the refusal's text.
     for (const [tool, args] of [
-      ['hadron_create_node', { urn: urn('n9'), name: 'N', data: PROTO_DEEP() }],
-      ['hadron_update_node', { urn: urn('n1'), data: PROTO_DEEP() }],
+      ['hadron_create_node', { urn: urn('n9'), name: 'N' }],
+      ['hadron_update_node', { urn: urn('n1') }],
     ] as [string, any][]) {
-      const text = await mcp(outsider.id).callToolText(tool, args);
-      expect(text).not.toMatch(/json_key_reserved/);
+      const clean = await mcp(outsider.id).callToolText(tool, { ...args, data: { list: [{ ok: 1 }] } });
+      const dirty = await mcp(outsider.id).callToolText(tool, { ...args, data: PROTO_DEEP() });
+      expect(clean).toMatch(/denied|forbidden|not found|access/i);
+      expect(dirty.replace(/\b[0-9a-f]{32}\b/g, '<id>')).toBe(clean.replace(/\b[0-9a-f]{32}\b/g, '<id>'));
     }
     expect(await nodes()).toBe(1);
   });

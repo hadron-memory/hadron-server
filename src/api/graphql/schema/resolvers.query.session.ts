@@ -3,7 +3,7 @@ import {
   assertFullyQualifiedUrn,
   hasSchemePrefix,
 } from '../../../lib/urn.js';
-import { resolveMemoryRef } from '../../../lib/entityRef/memoryRef.js';
+import { resolveMemoryRef, resolveReadableMemoryRef } from '../../../lib/entityRef/memoryRef.js';
 import { MemoryNotFoundError } from '../../../lib/entityRef/errors.js';
 import { resolveNodeRefForCaller } from './resolvers.nodeRefAccess.js';
 import { isAppKeyPrincipal, projectUsageRowsFor } from './resolvers.usageProjection.js';
@@ -270,7 +270,13 @@ async function usageEventsWhere(
       // carve-out still applies — never an "unrestricted" null.
       // A named memory is checked against that one target (the scoped form of the same predicates), so a
       // gate that admits only a NAMED memory, such as an App key's PUBLIC knowledge read (#3306), applies.
-      const resolvedMemoryId = memoryId ? (await resolveMemoryRef(ctx.db, memoryId)).id : undefined;
+      // #5779 (cor:urn:030:02): an ambiguous memoryId none of whose claimants the scoped gate admits answers the same
+      // MEMORY_NOT_FOUND as a missing one.
+      const resolvedMemoryId = memoryId
+        ? (await resolveReadableMemoryRef(
+          ctx.db, memoryId, async (id) => (await getAccessibleMemoryIds(ctx, id)).includes(id),
+        )).id
+        : undefined;
       let accessibleMemoryIds = await getAccessibleMemoryIds(ctx, resolvedMemoryId);
       // An exact node (no memoryId) adds its own memory through the same scoped check, so a gate that admits only a
       // NAMED memory (an App key's PUBLIC knowledge read) applies to the node's memory too. The scoped check answers

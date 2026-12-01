@@ -328,16 +328,16 @@ export function sessionLapsesAt(
  * Returns the instant written, or null when no row was written.
  */
 export async function touchLiveSession(
-  db: { session: { updateMany: (args: { where: Record<string, unknown>; data: { updatedAt: Date } }) => Promise<unknown> } },
+  db: { session: { updateMany: (args: { where: Record<string, unknown>; data: { updatedAt: Date } }) => Promise<{ count: number }> } },
   sessionId: string,
 ): Promise<Date | null> {
   try {
     const now = new Date();
-    const written = (await db.session.updateMany({
+    const written = await db.session.updateMany({
       where: { id: sessionId, endedAt: null, deletedAt: null, OR: [{ expiresAt: null }, { expiresAt: { gt: now } }] },
       data: { updatedAt: now },
-    })) as { count?: number } | undefined;
-    return written?.count ? now : null;
+    });
+    return written.count ? now : null;
   } catch (err) {
     console.warn('[touchLiveSession] heartbeat failed:', err);
     return null;
