@@ -3737,6 +3737,24 @@ describe('#5579 — the needs-person escalation post', () => {
     expect(archived().every((e) => e.postState === 'attempted')).toBe(true);
   });
 
+  it.each(['fallback', 'owner'])('#5754 posts a resolved %s despite a failed optional lookup', async (leg) => {
+    const { c, run } = twoRetained();
+    f.wakes = [];
+    const row = { state: 'ambiguous', coverage: ['T:1'], receiver: 'term_old#inc-old', at: T0 - 3600000,
+      detail: 'accepted', text: 'old', handle: 'term_old', workerId: 'w-0', workerName: 'Worker0', postState: 'pending', enqueueSeq: 1 };
+    writeFileSync(needsPersonFile(), JSON.stringify({ [JSON.stringify([row.workerId, row.receiver, row.at, null])]: row }));
+    f.heads = {};
+    if (leg === 'fallback') { f.headError = 'unreadable'; c.tickerEscalation.fallbackDestination = 'Fallback'; }
+    else {
+      f.managers = { organizationId: 'org-1', members: [{ role: 'owner', user: { id: 'u-1', name: 'Owner', handle: 'owner' } }] };
+      f.orgManagersError = 'forbidden';
+    }
+    await pass(c, run, { now: () => T0, budgetMs: 120_000, runAsync: async (argv) => run(argv), runPost: f.runPost }, (l) => lines.push(l));
+    expect(f.posts).toHaveLength(1);
+    expect(f.posts[0].argv.at(-1)).toContain(leg === 'fallback' ? '@Fallback' : '@owner');
+    expect(archived()[0].postState).toBe('attempted');
+  });
+
   it('#5754 leaves every page pending when the remaining budget is too small', async () => {
     const { c, run } = twoRetained();
     let calls = 0;
