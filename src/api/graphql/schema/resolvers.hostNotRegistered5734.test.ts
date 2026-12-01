@@ -213,6 +213,22 @@ describe('#5734 host registration refusal', () => {
     expect(await code(db.$transaction(tx => batchEntry.authorize(tx)))).toBe('APP_KEY_SCOPE_REQUIRED');
   });
 
+  // #5792: coverage pin for the compare `scope.hostId !== expectedHostId` in authorizeLegacyWakeWorkers. The control above revokes
+  // host:operate, so legacyWakeKeyScope throws before the compare. Only a LIVE host:operate for a DIFFERENT host reaches it; with the
+  // compare removed the answer here becomes HOST_NOT_REGISTERED (host B has a record but no registration), so this fails on that mutant.
+  it('wake authorize rejects a live host binding moved after entry', async () => {
+    const key = { appKeyId: hostKey.id, appId: app.id };
+    const wakeEntry = await legacyWakeKeyScope(db, key);
+    expect(wakeEntry.hostId).toBe('orca1');
+    await M.revokeAppKeyScope({}, { id: hostKey.id, scope: 'host:operate' }, ctx(manager.id));
+    // The suite's grant path: a host record for B (joinHostForKey), so the re-grant is not HOST_NOT_FOUND. B is not orca2 and has no registration.
+    await joinHostForKey(db, hostKey.id, 'orca3');
+    await M.grantAppKeyScope({}, { id: hostKey.id, scope: 'host:operate', hostId: 'orca3' }, ctx(manager.id));
+    expect(await db.hostRegistration.count({ where: { appId: app.id, hostId: 'orca3' } })).toBe(0);
+    await lose();
+    expect(await code(db.$transaction(tx => authorizeLegacyWakeWorkers(tx, key, wakeEntry.hostId, [])))).toBe('APP_KEY_SCOPE_REQUIRED');
+  });
+
   it('the same key works again after host registration', async () => {
     await lose();
     await M.registerHost({}, { input: { appRef: app.id, label: 'Orca 1', pollIntervalSeconds: 60, workers: [{ worker: kit.id, family: 'claude', worktrees: [] }] } }, keyCtx(hostKey));

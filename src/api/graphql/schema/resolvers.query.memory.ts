@@ -2,7 +2,7 @@ import { listAppInstallations } from '../../../lib/appInstallations.js';
 // memoryQueries — extracted from resolvers.ts Query (split step 3). No behavior change.
 import { graphViewDisabled } from '../../../lib/graphView.js';
 import { GraphQLError } from 'graphql';
-import { resolveMemoryRef } from '../../../lib/entityRef/memoryRef.js';
+import { resolveMemoryRef, resolveReadableMemoryRef } from '../../../lib/entityRef/memoryRef.js';
 import {
   getUsageActivity,
   isValidTimeZone,
@@ -19,6 +19,7 @@ import {
   clampListTake,
   granteeShareAccess,
   canReadMemoryRecord,
+  type MemoryRecordReadBatch,
   getAccessibleMemoryIds,
   resolveOrgScope,
   resolveReadableMemoryId,
@@ -289,7 +290,12 @@ export const memoryQueries = {
       let resolvedId = ref;
       if (!isId(ref)) {
         try {
-          ({ id: resolvedId } = await resolveMemoryRef(ctx.db, ref));
+          // #5779 (cor:urn:030:02): an ambiguous ref none of whose claimants pass the record gate below answers
+          // the same null as a missing one.
+          ({ id: resolvedId } = await resolveReadableMemoryRef(ctx.db, ref, async (id) => {
+            const claimant = await ctx.db.memory.findUnique({ where: { id }, include: MEMORY_INCLUDE });
+            return !!claimant && !claimant.deletedAt && (await canReadMemoryRecord(ctx, claimant));
+          }));
         } catch (e) {
           if (!(e instanceof MemoryNotFoundError)) throw e;
           return null;
@@ -549,6 +555,10 @@ export const memoryQueries = {
         const inScopedOrg = (memory: { organizationId: string | null }): boolean =>
           !scope.scopedOrgId || memory.organizationId === scope.scopedOrgId;
         const memoryMap = new Map<string, any>();
+        // #5418 (SECOND P2 at 38f53213): one per-list snapshot for every record-gate call below, so the gate's grant arm folds
+        // the App's grants once for this list, not once per user-owned row; the grant part below reads the same snapshot, so the
+        // whole list judges grants once. Made lazily (never a promise left unawaited) and per request: the next judges afresh.
+        const recordBatch: MemoryRecordReadBatch = {};
         for (const aa of installedRows) {
           if (!licensedAgentIds.has(aa.agent.id)) continue;
           for (const item of aa.agent.memoryItems) {
@@ -565,7 +575,7 @@ export const memoryQueries = {
             // #1626: an agent attachment is not a record-read grant. In
             // particular, app-class worker rows keep their holder/manager
             // audience even if an agent carries one as a memory item.
-            if (!(await canReadMemoryRecord(ctx, item.memory))) continue;
+            if (!(await canReadMemoryRecord(ctx, item.memory, recordBatch))) continue;
             memoryMap.set(item.memory.id, item.memory);
           }
         }
@@ -574,14 +584,14 @@ export const memoryQueries = {
         // list when it stops allowing, and an App with no installed Agent still lists them (as MCP's `hadron_list_memories` does).
         // An attachment adds nothing (cor:dmo:060:22). The judge decides the reach, so the Agent-item exclusions above are not
         // re-applied; the filters the caller chose and the record gate are, as for an Agent item. Empty for any caller but a pure key.
-        const linkedIds = [...(await grantReadReachFor(ctx.db, ctx))].filter((id) => !memoryMap.has(id));
+        const linkedIds = [...(await (recordBatch.grantReach ??= grantReadReachFor(ctx.db, ctx)))].filter((id) => !memoryMap.has(id));
         if (linkedIds.length > 0) {
           const linkedRows = await ctx.db.memory.findMany({ where: { id: { in: linkedIds }, deletedAt: null }, include: MEMORY_INCLUDE });
           for (const memory of linkedRows) {
             if (classSet ? !classSet.has(memory.class) : memory.class === 'system') continue;
             if (f.visibility && memory.visibility !== f.visibility) continue;
             if (!inScopedOrg(memory)) continue;
-            if (!(await canReadMemoryRecord(ctx, memory))) continue;
+            if (!(await canReadMemoryRecord(ctx, memory, recordBatch))) continue;
             memoryMap.set(memory.id, memory);
           }
         }
@@ -595,7 +605,7 @@ export const memoryQueries = {
             if (classSet && !classSet.has(memory.class)) continue;
             if (f.visibility && memory.visibility !== f.visibility) continue;
             if (!inScopedOrg(memory)) continue;
-            if (!(await canReadMemoryRecord(ctx, memory))) continue;
+            if (!(await canReadMemoryRecord(ctx, memory, recordBatch))) continue;
             memoryMap.set(memory.id, memory);
           }
         }

@@ -1316,10 +1316,6 @@ async function canReadMemoryRow(
 ): Promise<boolean> {
   // #2044: an install memory's content is its live App's participants alone.
   if (isInstallMemoryRow(memory)) return (await installMemoryAudience(db, auth, memory)).read;
-  // #5321: a pure App key holding grant:read, or a userless run, reads a memory its App holds a live read grant for (judged at
-  // use, READ only, the one judge). Before the user-owned branches below, which would answer for it first; a miss falls
-  // through to today's logic unchanged.
-  if (isPureAppKeyShape(auth) && (opts.grantReachIds ?? await grantReadReachFor(db, auth, [memory.id])).has(memory.id)) return true;
   // #5398: a pure App key reads its own App's shared app-class memory (the one predicate, READ only). Also above the
   // user-owned branch below, which would refuse a user-owned App's own memory first.
   if (mayBeOwnAppMemory(auth, memory) && (opts.ownAppMemoryIds ?? await ownAppMemoryIds(db, auth, [memory.id])).has(memory.id)) return true;
@@ -1383,8 +1379,15 @@ async function canReadMemoryRow(
     return true;
   }
 
+  // #5321: a pure App key holding grant:read, or a userless run, reads a memory its App holds a live read grant for (judged at
+  // use, READ only, the one judge). #5418 (Bridget's carry from #5411, option 3): BELOW the personal/private branch above, so
+  // #1719 R5a and the strict-owner rules answer first whatever a grant names, and ABOVE the user-owned branch below, which
+  // would refuse a user-owned knowledge or group memory such a grant names (cor:acl:140:02 form (b)). Here it is load-bearing:
+  // the access map does not reach a point read of a user-owned memory, because that branch answers first. A miss falls through.
+  if (isPureAppKeyShape(auth) && (opts.grantReachIds ?? await grantReadReachFor(db, auth, [memory.id])).has(memory.id)) return true;
+
   // The only non-owner reach into a user-owned non-strict memory is the
-  // current holder of a live Worker's working memory.
+  // current holder of a live Worker's working memory, and the grant arm above.
   if (memory.ownerUserId !== null) {
     if (auth.userId === memory.ownerUserId) return true;
     // #1764: and the team space of a user-owned App admits that App's members.

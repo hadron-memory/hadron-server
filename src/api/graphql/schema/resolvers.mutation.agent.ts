@@ -68,6 +68,7 @@ import { generateId } from '../../../lib/id.js';
 import { seedAgentSkeleton } from '../../../lib/agentSkeleton.js';
 import { isLifecycleActive } from '@hadron-memory/access-control';
 import { GraphQLError } from 'graphql';
+import { assertNoReservedJsonKey } from '../../../lib/jsonKeyReserved.js';
 import { type InputJsonValue } from '../../../generated/prisma/runtime/library.js';
 import {
   Prisma,
@@ -157,6 +158,8 @@ export interface CreateAgentCoreInput {
   lifecycle?: 'LONG_LIVED' | 'SHORT_LIVED' | null;
   /** #4225 (S4b of #4229): the context cap in tokens; omitted or null is no cap. */
   contextCap?: number | null;
+  /** The open-task limit (Agent.openTaskLimit): omitted or null is 1. */
+  openTaskLimit?: number | null;
   /** #2171 (R211): omitted/null = the default, owner and member. */
   memberRoles?: string[] | null;
 }
@@ -550,6 +553,7 @@ export async function createAgentCore(ctx: Context, input: CreateAgentCoreInput)
         ...(input.resetContextAfterTask != null ? { resetContextAfterTask: input.resetContextAfterTask } : {}),
         ...(input.lifecycle != null ? { lifecycle: input.lifecycle } : {}),
         ...(input.contextCap != null ? { contextCap: parseContextCap(input.contextCap) } : {}),
+        ...(input.openTaskLimit != null ? { openTaskLimit: parseOpenTaskLimit(input.openTaskLimit) } : {}),
         createdBy: ctx.userId ?? ctx.clientId ?? null,
       },
       include: AGENT_INCLUDE,
@@ -689,10 +693,22 @@ function parseContextCap(v: unknown): number {
   return v;
 }
 
+/**
+ * An Agent's open-task limit (free for work, cor:agt:060:05; Holger, 2026-12-01): how many pending or started tasks the
+ * matcher lets one worker hold. A whole number from 1 to 100; `chk_agents_open_task_limit` holds the same range.
+ */
+export const OPEN_TASK_LIMIT_MAX = 100;
+function parseOpenTaskLimit(v: unknown): number {
+  if (typeof v !== 'number' || !Number.isSafeInteger(v) || v < 1 || v > OPEN_TASK_LIMIT_MAX) {
+    throw new GraphQLError(`openTaskLimit is a whole number from 1 to ${OPEN_TASK_LIMIT_MAX}.`, { extensions: { code: 'BAD_USER_INPUT' } });
+  }
+  return v;
+}
+
 export const agentMutations = {
     createAgent: async (
       _: unknown,
-      { orgRef: orgId, name, slug, description, systemMemoryRef, visibility, type, surfaces, personaRole, usesTasks, resetContextAfterTask, lifecycle, contextCap, memberRoles }: { orgRef?: string | null; name: string; slug?: string | null; description?: string; systemMemoryRef?: string | null; visibility?: string; type?: 'ASSISTANT' | 'CHATBOT'; surfaces?: string[]; personaRole?: string; usesTasks?: boolean | null; resetContextAfterTask?: boolean | null; lifecycle?: 'LONG_LIVED' | 'SHORT_LIVED' | null; contextCap?: number | null; memberRoles?: string[] | null },
+      { orgRef: orgId, name, slug, description, systemMemoryRef, visibility, type, surfaces, personaRole, usesTasks, resetContextAfterTask, lifecycle, contextCap, openTaskLimit, memberRoles }: { orgRef?: string | null; name: string; slug?: string | null; description?: string; systemMemoryRef?: string | null; visibility?: string; type?: 'ASSISTANT' | 'CHATBOT'; surfaces?: string[]; personaRole?: string; usesTasks?: boolean | null; resetContextAfterTask?: boolean | null; lifecycle?: 'LONG_LIVED' | 'SHORT_LIVED' | null; contextCap?: number | null; openTaskLimit?: number | null; memberRoles?: string[] | null },
       ctx: Context,
     ) => {
       // spec 047: an agent is owned by EXACTLY ONE of an org or a user. `orgRef`
@@ -768,13 +784,14 @@ export const agentMutations = {
         resetContextAfterTask,
         lifecycle,
         contextCap,
+        openTaskLimit,
         memberRoles,
       });
     },
 
     updateAgent: async (
       _: unknown,
-      { ref, name, urn, description, systemMemoryRef, visibility, listedOnMarketplace, type, surfaces, personaRole, usesTasks, resetContextAfterTask, lifecycle, contextCap, registerDefaults, memberRoles, defaultChatHome }: { ref: string; name?: string; urn?: string; description?: string; systemMemoryRef?: string | null; visibility?: string; listedOnMarketplace?: boolean; type?: 'ASSISTANT' | 'CHATBOT'; surfaces?: string[]; personaRole?: string | null; usesTasks?: boolean | null; resetContextAfterTask?: boolean | null; lifecycle?: 'LONG_LIVED' | 'SHORT_LIVED' | null; contextCap?: number | null; registerDefaults?: { mentionOnly?: boolean | null } | null; memberRoles?: string[] | null; defaultChatHome?: 'APP_SHARED' | 'PERSONAL' | 'PRIVATE' | null },
+      { ref, name, urn, description, systemMemoryRef, visibility, listedOnMarketplace, type, surfaces, personaRole, usesTasks, resetContextAfterTask, lifecycle, contextCap, openTaskLimit, registerDefaults, memberRoles, defaultChatHome }: { ref: string; name?: string; urn?: string; description?: string; systemMemoryRef?: string | null; visibility?: string; listedOnMarketplace?: boolean; type?: 'ASSISTANT' | 'CHATBOT'; surfaces?: string[]; personaRole?: string | null; usesTasks?: boolean | null; resetContextAfterTask?: boolean | null; lifecycle?: 'LONG_LIVED' | 'SHORT_LIVED' | null; contextCap?: number | null; openTaskLimit?: number | null; registerDefaults?: { mentionOnly?: boolean | null } | null; memberRoles?: string[] | null; defaultChatHome?: 'APP_SHARED' | 'PERSONAL' | 'PRIVATE' | null },
       ctx: Context,
     ) => {
       // #929 review: normalize persona dressing (blank-after-trim clears).
@@ -1192,6 +1209,9 @@ export const agentMutations = {
           // #4225 (S4b of #4229): the same gate and lock as usesTasks. Omitted leaves it; an explicit null clears it (no
           // cap). Lowering or removing it cancels nothing in flight: a reset's claim re-reads it (SETTING_OFF).
           ...(contextCap === null ? { contextCap: null } : contextCap !== undefined ? { contextCap: parseContextCap(contextCap) } : {}),
+          // The open-task limit: the same gate and lock as usesTasks; null and omitted change nothing. Lowering it takes
+          // no task from a worker: the matcher re-reads it under the worker lock, so it only stops further matches.
+          ...(openTaskLimit != null ? { openTaskLimit: parseOpenTaskLimit(openTaskLimit) } : {}),
           // #5027 (cor:acl:030:01): the same gate and lock as usesTasks. Omitted leaves it; an explicit null clears it
           // (today's behaviour). The enum is checked by the schema, so no other value reaches here.
           ...(defaultChatHome !== undefined ? { defaultChatHome } : {}),
@@ -1964,6 +1984,7 @@ export const agentMutations = {
       try {
         const { ownerWhere } = await requireAiConfigOwnerAdmin(ctx, args.ownerType, args.ownerRef);
         await assertAiConfigAppOwnerInstalled(ctx.db, ownerWhere.appId);
+        assertNoReservedJsonKey({ params: args.params }); // #5733: after the owner gate, before any write
         const name = validateAiConfigName(args.name);
         validateProviderAndParams(args.provider, args.params ?? null);
         validateParamRanges(args.provider, args.params ?? null);
@@ -2030,6 +2051,7 @@ export const agentMutations = {
         const owner = aiConfigOwnerOf(existing);
         const { ownerWhere: updateOwnerWhere } = await requireAiConfigOwnerAdmin(ctx, owner.ownerType, owner.ownerId);
         await assertAiConfigAppOwnerInstalled(ctx.db, updateOwnerWhere.appId);
+        assertNoReservedJsonKey({ params: args.params }); // #5733: after the owner gate, before any write
         if (args.params !== undefined) refuseLegacyBaseUrl(args.params);
         // Omitted = unchanged; null or '' = clear back to the provider default.
         const endpoint =

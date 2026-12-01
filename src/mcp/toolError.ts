@@ -1,5 +1,5 @@
 import { findUnstorableText, unstorableTextMessage } from '../lib/unstorableTextInput.js';
-import { assertNoReservedJsonKey } from '../lib/jsonKeyReserved.js';
+import { jsonKeyReservedMessage, reservedJsonKeyArgPath } from '../lib/jsonKeyReserved.js';
 import { isSessionSupersededError, sessionSupersededEnvelope } from '../lib/sessionSuperseded.js';
 import { RateLimited } from '../lib/rateLimit/index.js';
 import { isPrismaClientError } from '../lib/prismaErrors.js';
@@ -10,6 +10,7 @@ import { attestationRefusalResult } from '../lib/authoringAttestation.js';
 import { isContentResolutionLimitError, type ContentResolutionLimitError } from '../lib/includes/resolutionBudget.js';
 import { OwnerLimitReachedError } from '../lib/ownerLimits/errors.js';
 import { NodeContentTooLargeError } from '../lib/nodeContentLimit.js';
+import { TemplateArgsTooDeepError } from '../lib/templateArgs.js';
 import { concealRefEcho } from '../lib/refEcho.js';
 import { FieldNotDeclaredError } from '../lib/objectStore.js';
 
@@ -61,12 +62,9 @@ export function unstorableTextRefusal(fields: Record<string, unknown>): ReturnTy
  * any write, beside `unstorableTextRefusal`.
  */
 export function reservedJsonKeyRefusal(args: Record<string, unknown>): ReturnType<typeof refusalResult> | null {
-  try {
-    assertNoReservedJsonKey(args);
-    return null;
-  } catch (e) {
-    return refusalResult(`[json_key_reserved] ${(e as Error).message}`);
-  }
+  // #5733 PR 2 (BLIND F5): judged directly, with no try/catch, so no unrelated exception can be relabelled as this refusal.
+  const path = reservedJsonKeyArgPath(args);
+  return path === null ? null : refusalResult(`[json_key_reserved] ${jsonKeyReservedMessage(path)}`);
 }
 
 /**
@@ -116,6 +114,11 @@ export function nodeContentLimitResult(error: NodeContentTooLargeError) {
   return refusalResult(`[node_content_too_large] ${error.message}`);
 }
 
+/** #5750: `args` nested past 32 levels, in the same shape at every run tool, whichever door raised it. */
+export function templateArgsDepthResult(error: TemplateArgsTooDeepError) {
+  return refusalResult(`[bad_user_input] ${error.message}`);
+}
+
 /**
  * #725 (cor:api:170:03): a query named a field a strict collection does not declare. The message already names only the caller's own
  * field and the collection the caller named, so nothing here adds or removes detail.
@@ -146,6 +149,7 @@ export function toolErrorResult(
   if (isContentResolutionLimitError(error)) return resolutionLimitResult(error);
   if (error instanceof OwnerLimitReachedError) return ownerLimitResult(error);
   if (error instanceof NodeContentTooLargeError) return nodeContentLimitResult(error);
+  if (error instanceof TemplateArgsTooDeepError) return templateArgsDepthResult(error);
   if (error instanceof FieldNotDeclaredError) return fieldNotDeclaredResult(error);
   const attestation = attestationRefusalResult(error);
   if (attestation) return attestation;
@@ -168,6 +172,7 @@ export function withToolErrorBoundary(
       if (isContentResolutionLimitError(error)) return resolutionLimitResult(error);
       if (error instanceof OwnerLimitReachedError) return ownerLimitResult(error);
       if (error instanceof NodeContentTooLargeError) return nodeContentLimitResult(error);
+      if (error instanceof TemplateArgsTooDeepError) return templateArgsDepthResult(error);
       if (error instanceof FieldNotDeclaredError) return fieldNotDeclaredResult(error);
       const attestation = attestationRefusalResult(error);
       if (attestation) return attestation;
