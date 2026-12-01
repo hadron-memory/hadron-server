@@ -20,6 +20,8 @@ export interface Pause {
   release: () => void;
   /** Whether a statement matched. */
   fired: () => boolean;
+  /** The backend PID of the paused transaction, once it has matched. */
+  pausedPid: () => number | undefined;
   restore: () => void;
 }
 
@@ -29,6 +31,7 @@ type Raw = (strings: TemplateStringsArray, ...values: unknown[]) => Promise<unkn
 export function pauseAfter(marker: string): Pause {
   const transaction = db.$transaction.bind(db) as (...a: unknown[]) => Promise<unknown>;
   let fired = false;
+  let pid: number | undefined;
   let reach!: () => void;
   let release!: () => void;
   const reached = new Promise<void>((r) => { reach = r; });
@@ -37,10 +40,14 @@ export function pauseAfter(marker: string): Pause {
     if (typeof input !== 'function') return transaction(input, options);
     return transaction(async (tx: Record<string, unknown>) => {
       await (tx.$executeRawUnsafe as (sql: string) => Promise<unknown>)(`SET LOCAL lock_timeout = '${RACE_LOCK_TIMEOUT}'`);
+      const [{ backend }] = await (tx.$queryRawUnsafe as (sql: string) => Promise<{ backend: number }[]>)(
+        'SELECT pg_backend_pid() AS backend',
+      );
       const wrap = (raw: Raw): Raw => async (strings, ...values) => {
         const out = await raw(strings, ...values);
         if (!fired && strings.join('?').includes(marker)) {
           fired = true;
+          pid = backend;
           reach();
           await released;
         }
@@ -56,22 +63,86 @@ export function pauseAfter(marker: string): Pause {
       return (input as (t: unknown) => Promise<unknown>)(paused);
     }, options);
   }) as never);
-  return { reached, release, fired: () => fired, restore: () => spy.mockRestore() };
+  return { reached, release, fired: () => fired, pausedPid: () => pid, restore: () => spy.mockRestore() };
+}
+
+/** How long the harness itself may take to reach each rendezvous before it fails the test. */
+export const RACE_HARNESS_DEADLINE_MS = 10_000;
+
+/**
+ * Run one schedule: start `first`, wait until it is paused at the marker, start `second`, wait until `second`'s
+ * transaction is blocked on a lock the paused transaction holds, then release. Fails promptly, rather than at the
+ * test timeout, if `first` settles before reaching the marker or `second` settles before it blocks. Whatever happens,
+ * the pause is released and every started mutation is awaited before this returns, so no write outlives the test.
+ */
+export async function raceUnderPause(
+  pause: Pause,
+  first: () => Promise<unknown>,
+  second: () => Promise<unknown>,
+): Promise<PromiseSettledResult<unknown>[]> {
+  const started: Promise<unknown>[] = [];
+  const start = (run: () => Promise<unknown>): Promise<unknown> => {
+    const p = Promise.resolve().then(run);
+    p.catch(() => undefined); // observed below; never an unhandled rejection
+    started.push(p);
+    return p;
+  };
+  /** A promise that rejects when `p` settles: settling at this point is the schedule failing. */
+  const settlesEarly = (p: Promise<unknown>, what: string): Promise<never> => {
+    const early = p.then(
+      () => { throw new Error(`${what} settled before the schedule expected it to`); },
+      (e: unknown) => { throw e; },
+    );
+    early.catch(() => undefined);
+    return early;
+  };
+  try {
+    const a = start(first);
+    await withDeadline(Promise.race([pause.reached, settlesEarly(a, 'the first mutation')]), 'the pause marker');
+    const pid = pause.pausedPid();
+    if (pid === undefined) throw new Error('the pause fired without a backend pid');
+    const b = start(second);
+    const polling = { stop: false };
+    try {
+      await withDeadline(
+        Promise.race([untilBlockedBy(pid, polling), settlesEarly(b, 'the second mutation')]),
+        'the second transaction blocking on the paused one',
+      );
+    } finally {
+      polling.stop = true;
+    }
+  } finally {
+    // On every path, a failed rendezvous included: let the paused transaction go and wait for both mutations, so
+    // neither writes after this test has moved on to the next one's cleanDb.
+    pause.release();
+    await Promise.allSettled(started);
+  }
+  return Promise.allSettled(started);
+}
+
+async function withDeadline<T>(p: Promise<T>, what: string): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`the race harness did not reach ${what} in time`)), RACE_HARNESS_DEADLINE_MS);
+  });
+  try {
+    return await Promise.race([p, timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /**
- * Wait until another backend on this database is blocked on a lock: the second transaction has reached the row the
- * paused one holds. Bounded, so a schedule that never blocks fails here rather than releasing too early.
+ * Wait until some backend is blocked by the paused transaction's backend (`pg_blocking_pids` names it): the competing
+ * rename has reached a lock the paused one holds. A backend waiting on any other lock does not count.
  */
-export async function untilSomeoneWaitsOnALock(timeoutMs = 10_000): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  for (;;) {
+async function untilBlockedBy(pausedPid: number, polling: { stop: boolean }): Promise<void> {
+  while (!polling.stop) {
     const [{ n }] = await db.$queryRaw<{ n: number }[]>`
       SELECT count(*)::int AS n FROM pg_stat_activity
-      WHERE datname = current_database() AND pid <> pg_backend_pid() AND wait_event_type = 'Lock'
+      WHERE datname = current_database() AND ${pausedPid}::int = ANY(pg_blocking_pids(pid))
     `;
     if (n > 0) return;
-    if (Date.now() > deadline) throw new Error('no transaction blocked on a lock in time');
     await new Promise((r) => setTimeout(r, 25));
   }
 }

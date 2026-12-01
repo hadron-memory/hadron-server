@@ -12,7 +12,7 @@ import { cleanDb } from '../helpers.js';
 import { generateId } from '../../lib/id.js';
 import { propagateOrgUrnRename } from '../../lib/org/propagateOrgUrnRename.js';
 import { resolvers, type Context } from '../../api/graphql/schema/resolvers.js';
-import { aliasesOf, pauseAfter, untilSomeoneWaitsOnALock, type Pause } from './orgRenameRaceHarness.js';
+import { aliasesOf, pauseAfter, raceUnderPause, type Pause } from './orgRenameRaceHarness.js';
 
 vi.mock('../../integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
@@ -47,12 +47,8 @@ describe('#5789 organization rename racing an App rename', () => {
   it('single rename first: the cascade aliases the URN the single rename wrote', async () => {
     // Hold the App rename open, its writes not yet committed, just after it locked the App row.
     pause = pauseAfter('SELECT urn, uninstalled_at, deleted_at FROM apps');
-    const single = renameApp();
-    await pause.reached;
-    const cascade = renameOrg();
-    await untilSomeoneWaitsOnALock();
-    pause.release();
-    await Promise.all([single, cascade]);
+    const settled = await raceUnderPause(pause, renameApp, renameOrg);
+    expect(settled.map((s) => s.status)).toEqual(['fulfilled', 'fulfilled']);
 
     expect(await appUrn()).toBe(`${NEW}:changed`);
     expect(await aliasesOf('APP', appId)).toEqual([
@@ -64,12 +60,8 @@ describe('#5789 organization rename racing an App rename', () => {
   it('cascade first: the waiting App rename composes its URN from the renamed organization', async () => {
     // Hold the organization rename open after its last cascade write.
     pause = pauseAfter('UPDATE apps');
-    const cascade = renameOrg();
-    await pause.reached;
-    const single = renameApp();
-    await untilSomeoneWaitsOnALock();
-    pause.release();
-    await Promise.all([cascade, single]);
+    const settled = await raceUnderPause(pause, renameOrg, renameApp);
+    expect(settled.map((s) => s.status)).toEqual(['fulfilled', 'fulfilled']);
 
     // On main the single rename composed `race-org:changed` from the root it read before waiting.
     expect(await appUrn()).toBe(`${NEW}:changed`);
@@ -104,17 +96,12 @@ describe('#5789 organization rename racing an App rename', () => {
     expect(await appUrn()).toBe(`${NEW}:app`);
   }, 60_000);
 
-  it('bounded-time control: both renames commit, each in well under the lock timeout', async () => {
+  it('bounded-time control: both renames commit, neither waiting past the lock timeout', async () => {
     pause = pauseAfter('UPDATE apps');
-    const started = Date.now();
-    const cascade = renameOrg();
-    await pause.reached;
-    const single = renameApp();
-    await untilSomeoneWaitsOnALock();
-    pause.release();
-    const settled = await Promise.allSettled([cascade, single]);
+    // Every harnessed transaction runs under RACE_LOCK_TIMEOUT, so a lock cycle or an unbounded wait rejects one of
+    // them with 55P03; the harness's own rendezvous are bounded separately (RACE_HARNESS_DEADLINE_MS).
+    const settled = await raceUnderPause(pause, renameOrg, renameApp);
     expect(settled.map((s) => s.status)).toEqual(['fulfilled', 'fulfilled']);
-    expect(Date.now() - started).toBeLessThan(5_000);
     expect((await db.organization.findUniqueOrThrow({ where: { id: orgId } })).urn).toBe(NEW);
   }, 60_000);
 });
