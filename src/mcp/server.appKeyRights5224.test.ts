@@ -17,6 +17,7 @@ import { db } from '../integrations/db/client.js';
 import { cleanDb, createDbAgentSubscription } from '../test/helpers.js';
 import { REGEX_SEARCH_CLASS } from '../lib/rateLimit/index.js';
 import { generateId } from '../lib/id.js';
+import { encryptToken } from '../lib/tokenCrypto.js';
 import { APP_KEY_PREFIX, USER_API_KEY_PREFIX, hashAppKey, hashUserApiKey } from '../middleware/auth.js';
 import { closeServerIfStarted, createServerOnCleanDb } from '../test/startServerFixture.js';
 import { resolvers } from '../api/graphql/schema/resolvers.js';
@@ -522,10 +523,8 @@ const TEAM_DOORS: TeamDoor[] = [
   { name: 'chatHistory', query: 'query($r: String!) { chatHistory(chatId: $r) { role content seq } }', vars: (i) => ({ r: i.chatId }),
     person: (out, team) => out.includes(`${team.mark}X`) },
   { name: 'chatEffectiveToolChoice', query: 'query($r: String!) { chatEffectiveToolChoice(chatId: $r) }', vars: (i) => ({ r: i.chatId }),
-    // The seeded chat has no AI config, so its honest answer is null: the answer cannot carry a value. What proves it was REACHED is
-    // that every chat the caller cannot read (missing, or a team space the key does not reach) answers chatNotFoundError, never null
-    // (readableChatForToolChoice), and the same test asserts that error for the key; so an error-free answer is the chat read.
-    person: (out) => out.includes('"chatEffectiveToolChoice":') && !out.includes('"errors"') },
+    // The App has a default AI config (seeded in the team-space setup), so the person's answer carries a VALUE: a null or an error is the chat not reached.
+    person: (out) => out.includes('"chatEffectiveToolChoice":"AUTO"') && !out.includes('"errors"') },
 ];
 
 describe.each(['organization', 'user'] as const)('#5614: in a session, an App key of a %s-owned App on the entity-named doors', (kind) => {
@@ -558,6 +557,7 @@ describe.each(['organization', 'user'] as const)('#5614: in a session, an App ke
     await db.node.create({ data: { id: generateId(), memoryId: space.id, loc: `${chatId}:messages`, name: 'messages', createdBy: w.mia } });
     await db.node.create({ data: { id: generateId(), memoryId: space.id, loc: `${chatId}:messages:001`, name: 'm', content: `${mark}X`, seq: 1, data: { role: 'user' }, createdBy: w.mia } });
     await db.servedPrompt.create({ data: { id: generateId(), kind: 'CHAT', chatId: chatNode.id, ordinal: 1, appId: w.appId, agentId: w.agentId, pointerLevel: 'AGENT', compiledNodeId: log.id, servedRevSeq: 1, provenanceRevSeq: 1, compiledContentHash: 'h', variables: { v: `${mark}P` } } });
+    await db.aiServiceConfig.create({ data: { appId: w.appId, name: 'default', provider: 'anthropic', model: 'claude-sonnet-5-5', apiKeyEncrypted: encryptToken('fixture-key-5614'), apiKeyPreview: '…5614', enabled: true } });
     team = { channelId, logId: log.id, chatId, chatNodeId: chatNode.id, mark };
   }, 120_000);
 
