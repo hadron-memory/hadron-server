@@ -145,6 +145,9 @@ ALTER TABLE memories
   ADD CONSTRAINT chk_memory_vector_encrypted_ack
   CHECK (NOT (is_encrypted AND vector_index_enabled) OR vector_index_encrypted_ack_at IS NOT NULL);
 
+-- #5094: an encrypted memory's node_embeddings rows store no chunk_text (the insert backstop and the flip scrub).
+\ir encrypted-chunk-text-invariants.sql
+
 -- FR-003: chunk dials sanity.
 ALTER TABLE memories
   DROP CONSTRAINT IF EXISTS chk_memory_chunk_tokens_positive;
