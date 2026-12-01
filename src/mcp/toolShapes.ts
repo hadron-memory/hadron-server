@@ -706,6 +706,10 @@ export const SHAPE_HADRON_VALIDATE = {
   memoryUrn: z.string().describe('Fully-qualified memory URN, e.g. "acme.com:mmdata"'),
 };
 
+export const SHAPE_HADRON_CHECK_NODE_SCHEMA = {
+  nodeUrn: z.string().describe('Fully-qualified node URN, e.g. "hrn:node:acme.com:mmdata:docs:intro"'),
+};
+
 export const SHAPE_HADRON_SYNC_GRAPH = {
   memoryUrn: z.string().describe('Fully-qualified memory URN, e.g. "acme.com:mmdata"'),
 };

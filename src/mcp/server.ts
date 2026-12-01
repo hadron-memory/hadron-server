@@ -254,6 +254,7 @@ import {
   SHAPE_HADRON_RECORD_WORK,
   SHAPE_HADRON_TEAM_WORK_ITEMS,
   SHAPE_HADRON_VALIDATE,
+  SHAPE_HADRON_CHECK_NODE_SCHEMA,
   SHAPE_HADRON_SYNC_GRAPH,
 } from './toolShapes.js';
 export { EDGE_DESCRIPTION_DOC };
@@ -375,6 +376,7 @@ import { composeWorkerPrompt, describeServedWorker, loadAppWorkerActivity, loadA
 import { renderCheckStatusLong, renderCheckStatusShort, type WorkerCheckStatus } from '../lib/workerCheckStatus.js';
 import { splitNodeUrnTolerant, nodeFragmentRefusal } from '../lib/splitNodeUrnTolerant.js';
 import { safeEqual } from '../lib/constantTime.js';
+import { checkNodeSchemaForCaller } from '../api/graphql/schema/resolvers.query.memory.js';
 
 /** Keep alias ambiguity concealed from callers who cannot read any claimant. */
 async function resolveNodeRefForAuth(
@@ -12665,6 +12667,38 @@ function ageOf(at: Date, now: Date = new Date()): string {
         lines.push(formatFindingLine(f, await nodeUrn(f.nodeLoc, memory.id, memoryUrnOf)));
       }
       return textResult(formatValidationProse(report, issues, informational));
+    },
+  );
+
+  // ── hadron_check_node_schema (#5736) ──────────────────────────────────────────
+
+  server.tool(
+    'hadron_check_node_schema',
+    'Check ONE node against its memory\'s declared property schema, without scanning the memory (hadron_validate caps its findings, so a node\'s own violation can be cut off there). Answers one of: `Schema check: conforms. <urn>`; `[schema] <urn> — <violation>` (the same sentence hadron_validate reports for the node); or `Schema check did not apply: <this memory has no schema | this node has no object type>. This is not a conformance result.` A check that did not apply is NOT conformance. The node URN MUST be fully qualified. A missing, deleted or unreadable node answers `Node not found.`',
+    SHAPE_HADRON_CHECK_NODE_SCHEMA,
+    async ({ nodeUrn }) => {
+      try {
+        assertFullyQualifiedUrn(nodeUrn, 'node');
+      } catch (e) {
+        if (e instanceof UrnNotQualifiedError) return refusalResult(refusalText(e));
+        throw e;
+      }
+      // One function with the GraphQL `checkNodeSchema` (the node-content gate, one NODE_NOT_FOUND), so the surfaces cannot drift.
+      let result: Awaited<ReturnType<typeof checkNodeSchemaForCaller>>;
+      try {
+        result = await checkNodeSchemaForCaller(
+          { ...scopeCtx(), appKeyId: auth.appKeyId ?? undefined, impersonation: auth.impersonation ?? undefined },
+          nodeUrn,
+        );
+      } catch (e) {
+        if (e instanceof NodeNotFoundError) return refusalResult('Node not found.');
+        throw e;
+      }
+      const urn = result.nodeUrn ?? nodeUrn;
+      if (result.status === 'CONFORMS') return textResult(`Schema check: conforms. ${urn}`);
+      if (result.status === 'VIOLATES') return textResult(`[schema] ${urn} — ${result.violation}`);
+      const why = result.notApplicableReason === 'NO_MEMORY_SCHEMA' ? 'this memory has no schema' : 'this node has no object type';
+      return textResult(`Schema check did not apply: ${why}. This is not a conformance result.`);
     },
   );
 

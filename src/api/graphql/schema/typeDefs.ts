@@ -8292,6 +8292,29 @@ export const typeDefs = `#graphql
     ok: Boolean!
   }
 
+  """
+  #5736: how one node stands against its memory's declared schema. NOT_APPLICABLE is a check that did not run (see
+  NodeSchemaNotApplicableReason); it is not conformance, so a client gates on status and never reads it as CONFORMS
+  (hrn:node:hadronmemory.com:specs:cor:api:280:01).
+  """
+  enum NodeSchemaCheckStatus { CONFORMS VIOLATES NOT_APPLICABLE }
+
+  "#5736: why a node's schema check did not run. NO_MEMORY_SCHEMA wins when both hold."
+  enum NodeSchemaNotApplicableReason { NO_MEMORY_SCHEMA NO_OBJECT_TYPE }
+
+  "One node checked against its memory's declared schema (#5736). Gate on status."
+  type NodeSchemaCheck {
+    nodeId: ID!
+    nodeLoc: String!
+    "Null where validateMemory's finding would carry a null nodeUrn."
+    nodeUrn: String
+    status: NodeSchemaCheckStatus!
+    "Set exactly when status is VIOLATES: the same sentence as validateMemory's SCHEMA finding detail."
+    violation: String
+    "Set exactly when status is NOT_APPLICABLE: the check did not run, which is not conformance."
+    notApplicableReason: NodeSchemaNotApplicableReason
+  }
+
   type AppRunsPage {
     items: [AppRun!]!
     total: Int!
@@ -12910,6 +12933,15 @@ export const typeDefs = `#graphql
     as the rest of the memory reads.
     """
     validateMemory(memoryRef: ID!, limit: Int): MemoryValidationResult!
+
+    """
+    #5736 (hrn:node:hadronmemory.com:specs:cor:api:280:01): whether ONE node conforms to its memory's declared schema,
+    without scanning the memory: validateMemory's findings are capped at 1000, so a node's own violation can be cut off
+    there. The verdict is the one validateMemory records as its SCHEMA finding. nodeRef is a node id or a fully-qualified
+    URN. Missing, deleted and unreadable all raise NODE_NOT_FOUND (the node-content read gate validateMemory uses; a
+    reader admitted only through a branch grant is refused, as validateMemory refuses them the memory).
+    """
+    checkNodeSchema(nodeRef: ID!): NodeSchemaCheck!
 
     """
     #1449 / #3222 (hrn:node:hadronmemory.com:specs:cor:api:120:04, hrn:node:hadronmemory.com:specs:cor:spc:020:04):
