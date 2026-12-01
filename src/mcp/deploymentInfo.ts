@@ -492,7 +492,13 @@ import { serverInfoFieldPresence } from '../lib/signing/surface.js';
 // its old answers. The MCP tools keep their argument names (`hadron_list_recovery_edges.edgeIds`, `hadron_list_questions.assigneeId`) and
 // now also accept URNs there. (Was 0.68.0 in review; renumbered above main's 0.71.0 so the version tells a client whether the
 // renamed arguments exist. 0.72.0 is left to #5512, which queues ahead with the same bump; then renumbered from 0.73.0 above main's 0.76.0 (#5446), and from 0.77.0, which main took with #5650; 0.78.0 is claimed by #5681.)
-export const HADRON_SERVER_VERSION = '0.79.0';
+// 0.82.0 — ADDITIVE (migration) (#5735; Holger R6 and R7, 2026-12-01): the event types `alarm.host-delivery` (one per App and host
+// episode: a due wake of a worker the host lists waited longer than the App's window and the host acknowledged no delivery) and
+// `host.delivery-recovered`; the App delivery setting `hostAlarmWindowSeconds` (default 600, 300..86400) on `AppDeliverySettings`, its
+// input and the MCP settings patch. Behaviour: while every host listing a worker has an open host alarm, that worker's dark-worker
+// alarm is recorded with no team-chat post and no owner woken; a still-dark worker is told after the release. (0.80.0 is claimed by
+// open PRs #5681 and #5673, 0.81.0 by #5759.)
+export const HADRON_SERVER_VERSION = '0.82.0';
 
 /**
  * #1006 — the MCP surface's CAPABILITY tokens: what this build can actually do,
