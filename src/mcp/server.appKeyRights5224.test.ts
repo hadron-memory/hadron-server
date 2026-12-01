@@ -357,6 +357,9 @@ const READ_DOORS: Door[] = [
     { reach: (out) => out.includes('"chatEffectiveToolChoice":') && !out.includes('"errors"') }),
   // #5286: the skill file plan names nodes inside its input object.
   g('selectedSkillFilePlan', 'query($r: String!) { selectedSkillFilePlan(input: { nodes: [$r] }) { selectionResults { nodeId action reason { code } } } }', (t) => ({ r: node(t) })),
+  // #5598: `memories` conceals a memory the caller cannot open.
+  g('skillPlan(memories)', 'query($r: String!) { skillPlan(input: { intent: LINT, memories: [$r] }) { scanned } }', (t) => ({ r: t.id }),
+    { reach: (out) => out.includes('"skillPlan":{"scanned"') }),
   // lists
   g('memories', '{ memories(limit: 200) { total items { id name } } }', () => ({}), false),
   g('appNodes', 'query($a: ID!) { appNodes(appRef: $a, limit: 200) { id name content } }', (_t, w) => ({ a: w.appId }), false),
@@ -411,16 +414,8 @@ const READ_DOORS: Door[] = [
  * test turns red the day the defect is fixed (then the row moves into READ_DOORS). #5614 (Colin's F6): this replaces the
  * `it.fails` form, which passed on any unrelated `checkRow` error. The guard counts these rows as covered.
  */
-const KNOWN_RED_DOORS: Array<{ door: Door; defect: string; divergence: (key: string[], missingOut: string[]) => boolean }> = [
-  {
-    door: g('skillPlan', 'query($r: String!) { skillPlan(input: { intent: LINT, memories: [$r] }) { entries { urn name } } }', (t) => ({ r: t.id }),
-      // Her memory holds no skill, so the owner's answer is an empty plan where the key's is a refusal (#5614: the row's owner-reach was unprovable before, and `it.fails` hid it).
-      { reach: (out) => out.includes('"skillPlan":{"entries"') }),
-    defect: 'hadron-server#5598: `memories` answers FORBIDDEN for an unreadable memory and MEMORY_NOT_FOUND for a missing one',
-    // The error codes of each answer, compared whole (#5614): not a substring of the raw text.
-    divergence: (key, missingOut) => key.length === 1 && key[0] === 'FORBIDDEN' && missingOut.length === 1 && missingOut[0] === 'MEMORY_NOT_FOUND',
-  },
-];
+// #5598 is fixed (skillPlan moved into READ_DOORS), so no door is known red now. The form stays for the next one.
+const KNOWN_RED_DOORS: Array<{ door: Door; defect: string; divergence: (key: string[], missingOut: string[]) => boolean }> = [];
 /** The GraphQL error codes of an answer, in order (empty for an answer with none). */
 const errorCodes = (out: string): string[] =>
   ((JSON.parse(out) as { errors?: Array<{ extensions?: { code?: string } }> }).errors ?? []).map((e) => e.extensions?.code ?? '');
