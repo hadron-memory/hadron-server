@@ -3765,6 +3765,27 @@ describe('#5579 — the needs-person escalation post', () => {
     expect(archived()[0].workerName).toBe('A'.repeat(63));
   });
 
+  it.each(['lookup', 'post'])('#5754 production %s runner enforces the shared deadline', async (leg) => {
+    const { c, run } = twoRetained();
+    f.wakes = [];
+    const row = { state: 'ambiguous', coverage: ['T:1'], receiver: 'term_old#inc-old', at: T0 - 3600000,
+      detail: 'accepted', text: 'old', handle: 'term_old', workerId: 'w-0', workerName: 'Worker0', postState: 'pending', enqueueSeq: 1 };
+    writeFileSync(needsPersonFile(), JSON.stringify({ [JSON.stringify([row.workerId, row.receiver, row.at, null])]: row }));
+    const executable = join(dir, 'fake-hadron');
+    const started = join(dir, `started-${leg}`);
+    const late = join(dir, `late-${leg}`);
+    const source = `#!${process.execPath}\nconst fs = require('node:fs');\nconst isPost = process.argv.includes('team');\nif (isPost === ${leg === 'post'}) { fs.writeFileSync(${JSON.stringify(started)}, 'yes'); setTimeout(() => { fs.writeFileSync(${JSON.stringify(late)}, 'late'); process.exit(0); }, 3000); } else { console.log(JSON.stringify({data:{worker:{reportsTo:{id:'head',name:'Bruce'},reportsToRetired:false}}})); }\n`;
+    writeFileSync(executable, source, { mode: 0o700 });
+    const startedAt = performance.now();
+    const hostRun: Runner = (argv) => run(argv[0] === executable ? [c.hadronCli, ...argv.slice(1)] : argv);
+    await pass({ ...c, hadronCli: executable, tickerEscalation: { postingDir: dir } }, hostRun,
+      { now: () => T0, budgetMs: 1200, runAsync: runCommandAsync }, (l) => lines.push(l));
+    expect(existsSync(started)).toBe(true);
+    expect(performance.now() - startedAt).toBeLessThan(2200);
+    expect(existsSync(late)).toBe(false);
+    expect(archived()[0].postState).toBe(leg === 'post' ? 'attempted' : 'pending');
+  }, 6000);
+
   it('#5754 leaves every page pending when the remaining budget is too small', async () => {
     const { c, run } = twoRetained();
     let calls = 0;
