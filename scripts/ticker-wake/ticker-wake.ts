@@ -1629,7 +1629,10 @@ export async function pass(cfg: Config, run: Runner, opts: Opts = {}, log: Log =
             ? await opts.runAsync(argv)
             : opts.runAsync === runCommandAsync ? await runEscalationCommand(argv, undefined, expiry, monotonic, () => log(`${ts} escalation child kill unconfirmed; holding lock`)) : run(argv);
         } catch (e) { lookupFailed = true; throw e; }
-        if (result.code !== 0 || monotonic() >= expiry) lookupFailed = true;
+        if (result.code !== 0 || monotonic() >= expiry) {
+          lookupFailed = true;
+          throw new SafeError('escalation lookup failed');
+        }
         try { if (JSON.parse(result.stdout)?.errors?.length) lookupFailed = true; } catch { lookupFailed = true; }
         return result;
       };
