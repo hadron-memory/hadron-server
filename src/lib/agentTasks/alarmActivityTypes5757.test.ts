@@ -78,7 +78,7 @@ describe('#5757: every alarm type — the writer keeps a mark and the reader end
       expect(end).toBeDefined();
       if (inList) expect(end!.getTime()).toBe(at.getTime());
       // Not ended by the mark: the fixed fallback, the task row's own last change.
-      else expect(end!.getTime()).toBe(row.updatedAt.getTime());
+      else expect(end!.getTime()).toBe(row.updatedAt!.getTime());
     });
   }
 });
