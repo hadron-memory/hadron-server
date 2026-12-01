@@ -511,8 +511,9 @@ describe('Mutation.mergeUsers — relationships', () => {
       createdBy: target.id,
     });
     expect(await db.userApiKey.findFirstOrThrow()).toMatchObject({
-      userId: target.id,
+      userId: source.id,
       createdBy: target.id,
+      revokedAt: expect.any(Date),
     });
     expect(await db.pendingSetup.count({ where: { userId: target.id } })).toBe(1);
     expect(await db.pendingSetup.count({ where: { userId: source.id } })).toBe(0);

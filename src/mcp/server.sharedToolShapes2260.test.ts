@@ -23,6 +23,8 @@
  * `tools/list` under 1.32.0 and 2.4.0 for the same principal: each tool's `inputSchema.$schema` is now JSON Schema 2020-12
  * (was draft-07), and the tool-level `execution: { taskSupport: 'forbidden' }` is no longer emitted. Names, order,
  * descriptions, properties, `required` and `additionalProperties` are unchanged.
+ * #5280 amended exactly two (hadron_list_recovery_edges / hadron_list_questions): `edgeIds` and `assigneeId` now say they take
+ * an id or a URN.
  */
 import crypto from 'node:crypto';
 import fs from 'node:fs';

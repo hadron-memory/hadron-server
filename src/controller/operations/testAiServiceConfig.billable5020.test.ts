@@ -35,7 +35,7 @@ afterAll(async () => {
 });
 
 const M = resolvers.Mutation as unknown as {
-  testAiServiceConfig: (p: unknown, a: { id: string; override?: Record<string, unknown> }, c: Context) => Promise<Record<string, any>>;
+  testAiServiceConfig: (p: unknown, a: { ref: string; override?: Record<string, unknown> }, c: Context) => Promise<Record<string, any>>;
 };
 const ctxFor = (userId: string, extra: Partial<Context> = {}): Context => ({ db, roles: [], userId, ...extra }) as Context;
 const mkConfig = (data: Record<string, unknown>) =>
@@ -71,7 +71,7 @@ describe('pin 2: a test of a configuration on a person\'s App bills that person,
     vi.stubEnv('BILLING_DEBIT_ENABLED', 'true');
     const app = await db.app.create({ data: { id: generateId(), name: 'p-app', urn: 'hrn:app:b5020c.test:p-app', ownerUserId: person } });
     const cfg = await mkConfig({ appId: app.id });
-    const r = await M.testAiServiceConfig({}, { id: cfg.id }, ctxFor(person, { organizationId: orgA }));
+    const r = await M.testAiServiceConfig({}, { ref: cfg.id }, ctxFor(person, { organizationId: orgA }));
     expect(r.ok).toBe(true);
     const event = await db.usageEvent.findFirstOrThrow({ where: { type: 'ai-config-test' } });
     expect(event).toMatchObject({ billableUserId: person, organizationId: null, userId: person });
@@ -86,7 +86,7 @@ describe('pin 3: a platform admin\'s test of the platform\'s own configuration h
     const host = await db.hadronServer.create({ data: { id: generateId(), url: 'https://test.hadron.local' } });
     // a platform-owned config that runs on the platform's key (a saved key of the platform is the platform's, keyOwnerType HADRON_SERVER)
     const cfg = await mkConfig({ hadronServerId: host.id });
-    const r = await M.testAiServiceConfig({}, { id: cfg.id }, ctxFor(platformAdmin, { roles: ['ADMIN'], organizationId: orgA }));
+    const r = await M.testAiServiceConfig({}, { ref: cfg.id }, ctxFor(platformAdmin, { roles: ['ADMIN'], organizationId: orgA }));
     expect(r.ok).toBe(true);
     const event = await db.usageEvent.findFirstOrThrow({ where: { type: 'ai-config-test' } });
     expect(event.keyOwnerType).toBe('HADRON_SERVER');
@@ -102,7 +102,7 @@ describe('pin 12 (guards, green on main): an organization\'s configuration bills
   it('a test of an organization-owned configuration records that organization, not the caller\'s active one', async () => {
     const cfg = await mkConfig({ organizationId: orgB });
     // adminA is a member of orgA only; a platform admin may test orgB's configuration
-    const r = await M.testAiServiceConfig({}, { id: cfg.id }, ctxFor(platformAdmin, { roles: ['ADMIN'], organizationId: orgA }));
+    const r = await M.testAiServiceConfig({}, { ref: cfg.id }, ctxFor(platformAdmin, { roles: ['ADMIN'], organizationId: orgA }));
     expect(r.ok).toBe(true);
     const event = await db.usageEvent.findFirstOrThrow({ where: { type: 'ai-config-test' } });
     expect(event).toMatchObject({ organizationId: orgB, billableUserId: null });
@@ -111,7 +111,7 @@ describe('pin 12 (guards, green on main): an organization\'s configuration bills
   it('a test of a configuration on an organization\'s App records the App\'s organization', async () => {
     const app = await db.app.create({ data: { id: generateId(), name: 'a-app', urn: 'hrn:app:b5020c.test:a-app', organizationId: orgA } });
     const cfg = await mkConfig({ appId: app.id });
-    await M.testAiServiceConfig({}, { id: cfg.id }, ctxFor(adminA, { organizationId: orgA }));
+    await M.testAiServiceConfig({}, { ref: cfg.id }, ctxFor(adminA, { organizationId: orgA }));
     const event = await db.usageEvent.findFirstOrThrow({ where: { type: 'ai-config-test' } });
     expect(event).toMatchObject({ organizationId: orgA, billableUserId: null });
   });

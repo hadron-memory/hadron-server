@@ -14,6 +14,7 @@
 
 import { emitNodeUrnV2 } from './urnEmit.js';
 import { isRoutingName, routingNameOf } from './runner/selectNextEdge.js';
+import { templateArgs } from './templateArgs.js';
 
 /** The node shape the render needs: content, name, and its dependency edges. */
 export interface RenderableRunNode {
@@ -52,6 +53,9 @@ export type MemoryUrnLookup = (memoryId: string) => Promise<string>;
  *   - A dangling edge (target row deleted) is skipped rather than
  *     dereferenced.
  *
+ * `args` is the caller's value as received. It is prepared for the template here, and only here, so no surface can
+ * render the same arguments differently (#5700, `templateArgs.ts`).
+ *
  * ## `includeTarget` is REQUIRED, and that is the fix for #1063
  *
  * An edge can point across memories (#781), so inlining a target's content is a
@@ -64,12 +68,12 @@ export type MemoryUrnLookup = (memoryId: string) => Promise<string>;
  */
 export async function assembleRunNodePrompt(
   node: RenderableRunNode & { loc: string },
-  args: Record<string, string> | undefined,
+  args: unknown,
   deps: {
     memoryUrnOf: MemoryUrnLookup;
     compileTemplate: (
       content: string,
-      data: Record<string, string> | null,
+      data: Record<string, unknown> | null,
       memoryId: string,
     ) => Promise<string>;
     /** Include a referenced target? Lets a caller drop unreadable/deleted ones. */
@@ -86,7 +90,7 @@ export async function assembleRunNodePrompt(
 ): Promise<string> {
   let actionContent = node.content || '';
   if (actionContent.includes('{{')) {
-    actionContent = await deps.compileTemplate(actionContent, args ?? null, node.memoryId);
+    actionContent = await deps.compileTemplate(actionContent, templateArgs(args), node.memoryId);
   }
 
   const topicSections: string[] = [];

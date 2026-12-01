@@ -61,6 +61,11 @@ export interface NodeSqlFilter {
    * "" means the top-level locs. Null/undefined means no filter, so "" is a value, never "absent".
    */
   childrenOf?: string | null;
+  /**
+   * #5556 — an explicit, already validated list (`checkLocsFilter`): `loc = ANY(list)`, exact equality, a union.
+   * ANDed with every other filter, `locPrefix` and `childrenOf` included.
+   */
+  locs?: string[] | null;
   createdBy?: string | null;
   updatedAfter?: string | null;
   updatedBefore?: string | null;

@@ -24,6 +24,7 @@ import { isStrictOwner } from '../../../lib/auth/strictOwner.js';
 import { currentActor } from '../../../lib/requestActor.js';
 import { AppNotFoundError } from '../../../lib/entityRef/errors.js';
 import { resolveAppRef } from '../../../lib/entityRef/appRef.js';
+import { isAiConfigUrnRef, resolveAiConfigByUrn } from '../../../lib/entityRef/aiConfigRef.js';
 import { isAppRefResolutionFailure } from '../../../lib/auth/workerRead.js';
 import { forbiddenError, unauthenticatedError } from '../../../lib/refusals.js';
 import { chatLocFilter, pickChatNode } from '../../../lib/chatLoc.js';
@@ -140,7 +141,8 @@ export const chatbotAiConfigQueries = {
 };
 
 export const chatbotAiConfigMutations = {
-  setAppChatbotAiConfig: async (_: unknown, { appRef, configId }: { appRef: string; configId?: string | null }, ctx: Context) => {
+  setAppChatbotAiConfig: async (_: unknown, { appRef, configRef }: { appRef: string; configRef?: string | null }, ctx: Context) => {
+    let configId: string | null = null;
     try {
       if (!isDirectPerson(ctx)) throw forbiddenError();
       const app = await loadApp(ctx, appRef);
@@ -164,9 +166,13 @@ export const chatbotAiConfigMutations = {
             if (!(await mayChoose(txCtx, app))) throw forbiddenError();
           },
           async (tx) => {
-            if (configId != null) {
-              const own = await tx.aiServiceConfig.findFirst({ where: { id: configId, appId: app.id }, select: { id: true } });
-              if (!own) throw new AiServiceConfigNotFoundError(configId.slice(0, 128));
+            if (configRef != null) {
+              // #5280: an id or an hrn:aiconf: URN. Either way it must name one of THIS App's configs, so a URN naming another
+              // owner's config, or nothing, is the same not-found as an unknown id.
+              const named = isAiConfigUrnRef(configRef) ? (await resolveAiConfigByUrn(tx, configRef))?.id ?? null : configRef;
+              const own = named === null ? null : await tx.aiServiceConfig.findFirst({ where: { id: named, appId: app.id }, select: { id: true } });
+              if (!own) throw new AiServiceConfigNotFoundError(configRef.slice(0, 128));
+              configId = own.id;
             }
             await tx.app.update({ where: { id: app.id }, data: { chatbotAiConfigId: configId ?? null } });
           },
@@ -174,7 +180,7 @@ export const chatbotAiConfigMutations = {
       } catch (e) {
         // The config was deleted between the check and the write: the same answer as a missing one.
         if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2003') {
-          throw new AiServiceConfigNotFoundError(String(configId).slice(0, 128));
+          throw new AiServiceConfigNotFoundError(String(configRef).slice(0, 128));
         }
         throw e;
       }
