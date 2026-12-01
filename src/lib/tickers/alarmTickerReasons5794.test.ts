@@ -193,6 +193,46 @@ describe('what does NOT wake', () => {
   });
 });
 
+describe('a preview made for a caller who may not read the App\'s events (Rook SEC10 P3-1 on #5836)', () => {
+  it('carries no alarm reason: the pre-filter is the only gate before the issue transaction', async () => {
+    await subscribed(['alarm:alarm.post-limit']);
+    await postLimitAlarm();
+    const outsider = await mkUser(3);
+    const c = ctx(outsider.id);
+    const page = await computeDueWakes({ ctx: c, app, reader: { manager: true, userId: c.userId ?? null }, requester: { userId: c.userId! }, now: new Date(), preview: true, callerBounded: true });
+    expect(page.wakes).toEqual([]);
+  });
+});
+
+describe('the scan window cannot be kept full by alarms that are never delivered (Rook SEC10 P2-1 on #5836)', () => {
+  it('500 older alarms of a kind the subscription began too late for do not starve a newer alarm of another kind', async () => {
+    // Two subscriptions on one worker: post-limit since 50 min ago, start-failing since 5 min ago.
+    await subscribed(['alarm:alarm.post-limit'], { since: new Date(Date.now() - 50 * MIN) });
+    await subscribed(['alarm:alarm.start-failing'], { since: new Date(Date.now() - 5 * MIN) });
+    // 500 start-failing alarms raised 30 min ago: the earliest `since` admits them, their own subscription does not.
+    const old = new Date(Date.now() - 30 * MIN);
+    await db.agentTeamEvent.createMany({
+      data: Array.from({ length: 500 }, () => ({ id: generateId(), appId: app.id, type: 'alarm.start-failing', severity: 'alarm', subjectWorkerId: rook.id, chain: [], payload: {}, createdAt: old })),
+    });
+    const fresh = await postLimitAlarm({ createdAt: new Date(Date.now() - 2 * MIN) });
+    const reasons = alarmReasonsOf(await dueFor(), liam.id);
+    expect(reasons.map((r) => r.eventId)).toEqual([fresh.id]);
+  });
+
+  it('alarms whose episode is no longer current are paged past, not kept in the window', async () => {
+    await subscribed(['alarm:stall.not-started']);
+    // 500 stall alarms on tasks that have since ended (never current), then one live alarm raised later.
+    const old = new Date(Date.now() - 40 * MIN);
+    const done = await db.agentTask.create({ data: { appId: app.id, title: 'Done', ownerWorkerId: rook.id, assigneeWorkerId: rook.id, status: 'FINISHED', createdAt: old }, select: { id: true } });
+    await db.agentTeamEvent.createMany({
+      data: Array.from({ length: 500 }, () => ({ id: generateId(), appId: app.id, taskId: done.id, type: 'stall.not-started', severity: 'alarm', subjectWorkerId: rook.id, chain: [], payload: {}, createdAt: old, episodeStart: old })),
+    });
+    const { eventId } = await stalledAlarm(rook, rook);
+    const reasons = alarmReasonsOf(await dueFor(), liam.id);
+    expect(reasons.map((r) => r.eventId)).toContain(eventId);
+  });
+});
+
 describe('once per raised alarm per worker, under the usual controls', () => {
   it('after the wake is acknowledged the same alarm does not hold again, at any later tick; the next alarm does', async () => {
     await subscribed(['alarm:alarm.post-limit']);
