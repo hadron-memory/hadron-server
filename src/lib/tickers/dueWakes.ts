@@ -1,3 +1,4 @@
+import { resolveRoleAgentTickers } from './roleAgentSubscriptions.js';
 import { mentionReach, mentionReachSql, reachEnvelopeOf } from '../mentionReach.js';
 import { enrichTickWakes } from './tickActions.js';
 // dueWakes — #1748, cor:agt:080:08–:15, :22, :23 (plan §4.2, §4.2a, §6.1).
@@ -169,7 +170,7 @@ async function readableWorkers(
     where,
     orderBy: { id: 'asc' },
     take,
-    select: { id: true, name: true, heldByUserId: true, agent: { select: { lifecycle: true } } },
+    select: { id: true, name: true, agentId: true, heldByUserId: true, agent: { select: { lifecycle: true } } },
   });
 }
 
@@ -422,13 +423,19 @@ export async function computeDueWakes(args: {
     // #2072 (R53): the latest acknowledged wake per worker. A textless wake moves no mark, so its receipt is the floor's clock.
     db.workerWakeAck.groupBy({ by: ['workerId'], where: { workerId: { in: ids } }, _max: { ackedAt: true } }),
   ]);
+  const roleSubs = await resolveRoleAgentTickers(db, app.id, workers);
   const taskDeliveredOf = new Map(deliveryTasks.map((d) => [d.workerId, d._max.deliveredAt?.getTime() ?? 0]));
   const wakeAckedOf = new Map(wakeAcks.map((d) => [d.workerId, d._max.ackedAt?.getTime() ?? 0]));
   const settingsOf = new Map(wakeSettings.map((s) => [s.workerId, s]));
   const availabilityOf = new Map(availability.map((a) => [a.workerId, a]));
-  const subsOf = new Map<string, typeof subs>();
-  const tickersForAnnotations = new Map(subs.map(s => [s.tickerId, s.ticker]));
-  for (const s of subs) subsOf.set(s.workerId, [...(subsOf.get(s.workerId) ?? []), s]);
+  type WakeSubscription = { workerId: string; tickerId: string; ticker: (typeof subs)[number]['ticker'] };
+  const subsOf = new Map<string, WakeSubscription[]>();
+  const tickersForAnnotations = new Map([...subs, ...roleSubs].map(s => [s.tickerId, s.ticker]));
+  for (const s of [...subs, ...roleSubs]) {
+    const current = subsOf.get(s.workerId) ?? [];
+    if (!current.some(existing => existing.tickerId === s.tickerId)) current.push(s);
+    subsOf.set(s.workerId, current);
+  }
   const deliveredOf = new Map(deliveryChannels.map((d) => [`${d.workerId}:${d.channelId}`, d]));
   const tickAckOf = new Map(deliveryTicks.map((d) => [`${d.workerId}:${d.tickerId}`, d]));
   const seenOf = new Map(readStates.map((r) => [`${r.workerId}:${r.channelId}`, r.lastSeenSeq]));

@@ -25,6 +25,8 @@ import { boundWorkerId } from '../bootPrompt.js';
 export const AGENT_MANAGEMENT_WORKER_SESSION_REFUSED = 'AGENT_MANAGEMENT_WORKER_SESSION_REFUSED';
 
 export type AgentManagementOp =
+  | 'addAgentTickerSubscription'
+  | 'removeAgentTickerSubscription'
   | 'createAgentTickerTemplate'
   | 'updateAgentTickerTemplate'
   | 'deleteAgentTickerTemplate'

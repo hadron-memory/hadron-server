@@ -37,7 +37,7 @@ beforeEach(async () => {
   }
 });
 const add = (name: string, id = agentId) => M.addAgentTickerSubscription({}, { agentRef: id, name }, ctx);
-const ticker = (appId: string, name: string) => db.ticker.create({ data: { id: generateId(), appId, name, slug: name.toLowerCase().replace(/ +/g, '-'), ownerUserId: ctx.userId!, tickCode: 'tick.role-test', cadenceSeconds: 600, anchorAt: new Date(Date.now() - 3_600_000), reasons: ['every-tick'] } });
+const ticker = (appId: string, name: string) => db.ticker.create({ data: { id: generateId(), appId, name, slug: `tick-${generateId().slice(-8)}`, ownerUserId: ctx.userId!, tickCode: 'tick.role-test', cadenceSeconds: 600, anchorAt: new Date(Date.now() - 3_600_000), reasons: ['every-tick'] } });
 const due = (appRef: string) => Q.dueWakes({}, { appRef, preview: true }, ctx);
 
 describe('#5793 role-Agent subscriptions in wakes', () => {
@@ -94,6 +94,13 @@ describe('#5793 role-Agent subscriptions in wakes', () => {
     expect((await due(apps[0]!)).wakes).toEqual([]);
     await db.workerDeliveryTick.updateMany({ where: { workerId: workers[0]! }, data: { ackedAt: new Date(Date.now() - 3_600_000) } });
     expect((await due(apps[0]!)).wakes).toHaveLength(1);
+  });
+
+
+  it('uses the database case fold for non-ASCII ticker names', async () => {
+    await ticker(apps[0]!, 'Älarm');
+    await add('ÄLARM');
+    expect((await due(apps[0]!)).wakes.map((w: any) => w.worker.id)).toEqual([workers[0]]);
   });
 
 });

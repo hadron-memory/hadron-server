@@ -188,7 +188,11 @@ describe('#3082 R1: the 68 team tools are disabled', () => {
       // names, the three attention tools #2027 S11 later RETIRED outright (deleted, so they are in neither list), and the three
       // read-grant tools #5446 removed.
       const before = JSON.parse(fs.readFileSync(BEFORE_NAMES, 'utf8')) as Record<string, string[]>;
-      expect([...listed].sort(), 'the kept tool set is exactly the pre-change set minus the 68').toEqual(before[variant].filter((n) => !DISABLED_SET.has(n) && !RETIRED_2027_SET.has(n) && !RETIRED_5446_SET.has(n)).sort());
+      // #5793 adds Agent-configuration tools; the retired worker tools remain absent.
+      const agentNameTools = ['hadron_agent_ticker_subscription_list', 'hadron_agent_ticker_subscription_add', 'hadron_agent_ticker_subscription_remove'];
+      expect([...listed].sort(), 'the kept tool set plus the three Agent configuration tools').toEqual(
+        [...before[variant].filter((n) => !DISABLED_SET.has(n) && !RETIRED_2027_SET.has(n) && !RETIRED_5446_SET.has(n)), ...agentNameTools].sort(),
+      );
       for (const k of KEPT_SAMPLE) {
         if (label === 'app-key' && ['hadron_create_task', 'hadron_update_task'].includes(k)) continue;
         expect(listed, k).toContain(k);

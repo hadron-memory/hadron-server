@@ -125,6 +125,18 @@
    "853a24bb1c1b33311235a81404c5934ce80334e3bc4da9e81be2ece5609bbea6"
   ],
   [
+   "hadron_agent_ticker_subscription_list",
+   "f4b71891e32b7bf7d4b47267a142409a6881837fbe696c09e4f1c1f90ffd3e54"
+  ],
+  [
+   "hadron_agent_ticker_subscription_add",
+   "a0d1a4bbb121beff9db65242bf8d0c26bbeb894b68891439e470accb57feb35a"
+  ],
+  [
+   "hadron_agent_ticker_subscription_remove",
+   "57877a7a5e9ca08f343da924e356ade172adbe6d290f27c8ef73215da135fe4e"
+  ],
+  [
    "hadron_web_poll_list",
    "f592321e2b4618ea6863d9d6709a3e0c3844b3b957657a252dee36dadebbd971"
   ],
@@ -481,6 +493,18 @@
   [
    "hadron_list_automation_team_snapshot_grants",
    "853a24bb1c1b33311235a81404c5934ce80334e3bc4da9e81be2ece5609bbea6"
+  ],
+  [
+   "hadron_agent_ticker_subscription_list",
+   "f4b71891e32b7bf7d4b47267a142409a6881837fbe696c09e4f1c1f90ffd3e54"
+  ],
+  [
+   "hadron_agent_ticker_subscription_add",
+   "a0d1a4bbb121beff9db65242bf8d0c26bbeb894b68891439e470accb57feb35a"
+  ],
+  [
+   "hadron_agent_ticker_subscription_remove",
+   "57877a7a5e9ca08f343da924e356ade172adbe6d290f27c8ef73215da135fe4e"
   ],
   [
    "hadron_web_poll_list",
@@ -841,6 +865,18 @@
    "853a24bb1c1b33311235a81404c5934ce80334e3bc4da9e81be2ece5609bbea6"
   ],
   [
+   "hadron_agent_ticker_subscription_list",
+   "f4b71891e32b7bf7d4b47267a142409a6881837fbe696c09e4f1c1f90ffd3e54"
+  ],
+  [
+   "hadron_agent_ticker_subscription_add",
+   "a0d1a4bbb121beff9db65242bf8d0c26bbeb894b68891439e470accb57feb35a"
+  ],
+  [
+   "hadron_agent_ticker_subscription_remove",
+   "57877a7a5e9ca08f343da924e356ade172adbe6d290f27c8ef73215da135fe4e"
+  ],
+  [
    "hadron_web_poll_list",
    "f592321e2b4618ea6863d9d6709a3e0c3844b3b957657a252dee36dadebbd971"
   ],
@@ -1197,6 +1233,18 @@
   [
    "hadron_list_automation_team_snapshot_grants",
    "853a24bb1c1b33311235a81404c5934ce80334e3bc4da9e81be2ece5609bbea6"
+  ],
+  [
+   "hadron_agent_ticker_subscription_list",
+   "f4b71891e32b7bf7d4b47267a142409a6881837fbe696c09e4f1c1f90ffd3e54"
+  ],
+  [
+   "hadron_agent_ticker_subscription_add",
+   "a0d1a4bbb121beff9db65242bf8d0c26bbeb894b68891439e470accb57feb35a"
+  ],
+  [
+   "hadron_agent_ticker_subscription_remove",
+   "57877a7a5e9ca08f343da924e356ade172adbe6d290f27c8ef73215da135fe4e"
   ],
   [
    "hadron_web_poll_list",

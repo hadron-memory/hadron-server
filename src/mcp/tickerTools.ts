@@ -41,6 +41,7 @@ const Q = resolvers.Query as unknown as {
   ticker: Resolver<{ ref: string }, Row | null>;
   workerWakeSettings: Resolver<{ workerRef: string }, Row>;
   agentTickerTemplates: Resolver<{ agentRef: string }, Row[]>;
+  agentTickerSubscriptions: Resolver<{ agentRef: string }, Row[]>;
   dueWakes: Resolver<{ appRef: string; workerRefs?: string[]; first?: number; after?: string; accepts?: string[] }, Row>;
   deliveryBatches: Resolver<{ appRef: string; workerRefs?: string[]; first?: number; after?: string }, Row>;
 };
@@ -58,6 +59,8 @@ export function stopLine(stop: { level: string; notice: string }): string {
 }
 
 const M = resolvers.Mutation as unknown as {
+  addAgentTickerSubscription: Resolver<{ agentRef: string; name: string }, { changed: boolean; announcementFailed: boolean }>;
+  removeAgentTickerSubscription: Resolver<{ agentRef: string; name: string }, { changed: boolean; announcementFailed: boolean }>;
   setAppDeliverySettings: Resolver<{ appRef: string; input: unknown }, Row>;
   setTeamPause: Resolver<{ appRef: string; paused: boolean }, Row>;
   createAgentTickerTemplate: Resolver<{ agentRef: string; input: Row }, Row>;
@@ -86,7 +89,7 @@ export const TICKER_WRITE_TOOLS = [
  * optional `session`. `hadron_worker_wake_settings` is a read until it is given
  * something to set, and then enforces the write rule itself.
  */
-export const TICKER_READ_TOOLS = ['hadron_ticker_list', 'hadron_agent_ticker_template_list', 'hadron_worker_wake_settings', 'hadron_due_wakes', 'hadron_delivery_settings_get', 'hadron_team_chat_inbox'] as const;
+export const TICKER_READ_TOOLS = ['hadron_ticker_list', 'hadron_agent_ticker_template_list', 'hadron_agent_ticker_subscription_list', 'hadron_worker_wake_settings', 'hadron_due_wakes', 'hadron_delivery_settings_get', 'hadron_team_chat_inbox'] as const;
 
 /** #5080: the tools keep their `channelIds` input; the GraphQL input names the same list `channelRefs`. */
 export function mcpTickerInput<T extends Record<string, unknown> & { channelIds?: unknown }>(input: T): Omit<T, 'channelIds'> & { channelRefs?: unknown } {
@@ -453,6 +456,23 @@ export function registerTickerTools(server: McpServer, deps: { db: PrismaClient;
     },
   );
 
+  // #5793: the same Agent gates as GraphQL; these names do not grant any App data access.
+  server.tool(
+    'hadron_agent_ticker_subscription_list', 'List ticker names declared by a readable Agent.',
+    SHAPE_AGENT_TICKER_SUBSCRIPTION_LIST,
+    async ({ agentRef, session }) => read(session, async ctx => {
+      const entries = await Q.agentTickerSubscriptions({}, { agentRef }, ctx);
+      return entries.length ? entries.map(e => `- ${e.name}`).join('\n') : 'No ticker subscriptions.';
+    }));
+  server.tool(
+    'hadron_agent_ticker_subscription_add', 'Add a ticker name to an Agent you manage.',
+    SHAPE_AGENT_TICKER_SUBSCRIPTION_WRITE,
+    async ({ agentRef, name }) => plain(async ctx => { const r = await M.addAgentTickerSubscription({}, { agentRef, name }, ctx); return `${r.changed ? 'Added.' : 'Already present.'}${r.announcementFailed ? ' An announcement failed.' : ''}`; }));
+  server.tool(
+    'hadron_agent_ticker_subscription_remove', 'Remove an Agent’s own ticker name; inherited names remain.',
+    SHAPE_AGENT_TICKER_SUBSCRIPTION_WRITE,
+    async ({ agentRef, name }) => plain(async ctx => { const r = await M.removeAgentTickerSubscription({}, { agentRef, name }, ctx); return `${r.changed ? 'Removed.' : 'Not present.'}${r.announcementFailed ? ' An announcement failed.' : ''}`; }));
+
   // #2024 (S8): an Agent's ticker templates. Thin over the same resolvers GraphQL serves: reading is reading the
   // Agent, writing is editing it (the Agent ADMIN door), and an edit reaches only future casts. These are a person's
   // edits to an Agent, not a worker's acts, so they take no worker session of their own.
@@ -616,6 +636,8 @@ const SHAPE_HADRON_TEAM_CHAT_INBOX_ACK = {
   session: z.string().optional().describe('Self: required, the same live bound worker session that received the batch. Host key: omit session and use the receiving key.'),
 };
 
+const SHAPE_AGENT_TICKER_SUBSCRIPTION_LIST = { agentRef: z.string(), session: SESSION_READ };
+const SHAPE_AGENT_TICKER_SUBSCRIPTION_WRITE = { agentRef: z.string(), name: z.string() };
 const SHAPE_HADRON_AGENT_TICKER_TEMPLATE_LIST = { agentRef: z.string().describe('The Agent: its id or hrn:agent: URN.'), session: SESSION_READ };
 
 const SHAPE_HADRON_AGENT_TICKER_TEMPLATE_CREATE = {

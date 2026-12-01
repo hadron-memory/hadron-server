@@ -12670,6 +12670,8 @@ export const typeDefs = `#graphql
     as absent (AGENT_NOT_FOUND).
     """
     agentTickerTemplates(agentRef: String!): [AgentTickerTemplate!]!
+    "Ticker names configured by an Agent; names resolve separately in each installed App."
+    agentTickerSubscriptions(agentRef: String!): [AgentTickerSubscription!]!
 
     """
     #2831 S1 (hrn:node:hadronmemory.com:specs:cor:agt:060:12) - the model groups an Agent declares, by name. Whoever manages
@@ -13250,6 +13252,11 @@ export const typeDefs = `#graphql
     TICKER_LIMIT_REACHED, TICKER_QUIET_HOURS_INVALID, APP_NOT_FOUND, APP_UNINSTALLED.
     """
     createTicker(appRef: String!, input: TickerInput!): Ticker!
+
+    "Add a ticker name to an Agent’s configuration. Reports whether the list changed and whether an announcement failed."
+    addAgentTickerSubscription(agentRef: String!, name: String!): AgentTickerSubscriptionChange!
+    "Remove an Agent’s own ticker name; inherited names remain in effect."
+    removeAgentTickerSubscription(agentRef: String!, name: String!): AgentTickerSubscriptionChange!
 
     """
     #2024 — declare a ticker on an Agent. Whoever may edit the Agent (ADMIN on it); an App manager is not thereby an Agent editor.
@@ -18411,6 +18418,16 @@ export const typeDefs = `#graphql
     items: [AgentSubscription!]!
     total: Int!
     hasMore: Boolean!
+  }
+
+  type AgentTickerSubscriptionChange {
+    changed: Boolean!
+    announcementFailed: Boolean!
+  }
+
+  type AgentTickerSubscription {
+    id: ID!
+    name: String!
   }
 
   """

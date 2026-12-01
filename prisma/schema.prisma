@@ -2660,6 +2660,7 @@ model Agent {
   @@map("agents")
   /// #2024 (S8, hrn:node:hadronmemory.com:specs:cor:agt:080:33): the tickers this Agent declares; each cast of a worker from it instantiates them.
   tickerTemplates       AgentTickerTemplate[]
+  tickerSubscriptions   AgentTickerSubscription[]
 }
 
 /// Attaches one Memory to one Agent and says whether the Agent may only read it or also write it. This is how an
@@ -9273,6 +9274,19 @@ model AgentTickerTemplate {
 
   @@index([agentId, deletedAt])
   @@map("agent_ticker_templates")
+}
+
+/// A role Agent follows an App-local ticker by name (#5793).
+model AgentTickerSubscription {
+  id             String   @id @default(cuid())
+  agentId        String   @map("agent_id")
+  name           String
+  normalizedName String   @map("normalized_name")
+  createdAt      DateTime @default(now()) @map("created_at")
+  agent          Agent    @relation(fields: [agentId], references: [id], onDelete: Cascade)
+
+  @@unique([agentId, normalizedName], map: "agent_ticker_subscriptions_agent_name_key")
+  @@map("agent_ticker_subscriptions")
 }
 
 /// One worker's subscription to one ticker: it says that the ticker's ticks may wake this worker. Without a live
