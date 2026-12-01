@@ -167,4 +167,35 @@ describe('#5688 per-caller deletion capability', () => {
       expect(await mem(shared, 'admin')).toBe(true);
     } finally { warn.mockRestore(); }
   });
+  it('deleted organization anchor denies even a live platform admin', async () => {
+    await db.user.update({where: {id: users.platform.id}, data: {roles: ['ADMIN']}});
+    const control = (await createDbAppWithKey(db, 'control', org.id)).app;
+    await expect((resolvers.Mutation as any).deleteApp({}, {ref: control.id}, context(users.platform.id, {roles: ['ADMIN']}))).resolves.toBe(true);
+    await db.organization.update({where: {id: org.id}, data: {deletedAt: new Date()}});
+    expect(await appCan(app, 'platform', {roles: ['ADMIN']})).toBe(false);
+    await expect((resolvers.Mutation as any).deleteApp({}, {ref: app.id}, context(users.platform.id, {roles: ['ADMIN']}))).rejects.toMatchObject({extensions: {code: 'FORBIDDEN'}});
+  });
+  it('unexpected faults in the memory permission gate are null', async () => {
+    const spy = vi.spyOn(db.principalGrant, 'findMany').mockRejectedValue(new Error('grant database unavailable'));
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try { expect(await mem(shared, 'reader')).toBeNull(); expect(spy).toHaveBeenCalled(); }
+    finally { spy.mockRestore(); warn.mockRestore(); }
+  });
+  it('unexpected faults in the App permission gate are null', async () => {
+    const original = db.orgMember.findFirst.bind(db.orgMember);
+    let calls = 0;
+    const spy = vi.spyOn(db.orgMember, 'findFirst').mockImplementation(((args: any) => { calls++; return calls === 1 ? original(args) : Promise.reject(new Error('permission database unavailable')); }) as any);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try { expect(await appCan(app, 'reader')).toBeNull(); expect(calls).toBeGreaterThan(1); }
+    finally { spy.mockRestore(); warn.mockRestore(); }
+  });
+  it('a privileged run context follows the actual mutation gates', async () => {
+    const mutation = resolvers.Mutation as any;
+    const extra = { appId: app.id, clientId: 'run:5688' };
+    expect(await mem(shared, 'admin', extra)).toBe(true);
+    await expect(mutation.deleteMemory({}, {ref: shared.id}, context(users.admin.id, extra))).resolves.toBe(true);
+    expect(await appCan(app, 'admin', extra)).toBe(true);
+    await expect(mutation.deleteApp({}, {ref: app.id}, context(users.admin.id, extra))).resolves.toBe(true);
+  });
+
 });
