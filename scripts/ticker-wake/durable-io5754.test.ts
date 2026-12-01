@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { retainNeedsPerson, saveReceipts } from './ticker-wake.js';
+import { NEEDS_PERSON_CAP_PER_WORKER, retainNeedsPerson, saveReceipts } from './ticker-wake.js';
 
 const fault = vi.hoisted(() => ({ directoryFsync: false }));
 vi.mock('node:fs', async (importOriginal) => {
@@ -39,6 +39,20 @@ describe('#5754 state-write safety', () => {
     expect(() => saveReceipts(dir, state, 'needs-person.json')).toThrow();
     const disk = JSON.parse(readFileSync(join(dir, 'needs-person.json'), 'utf8'));
     expect(disk[key].postState).toBe('attempted');
+  });
+
+  it('does not follow an archive symlink or evict when the archive is unsafe', () => {
+    const state: Record<string, any> = {};
+    for (let i = 0; i < NEEDS_PERSON_CAP_PER_WORKER; i++) {
+      retainNeedsPerson(dir, state, { ...old, at: i, receiver: `old-${i}#inc`, requestId: `r${i}` }, 'worker', 'current#inc', i);
+    }
+    const target = join(dir, 'unrelated-archive-target');
+    writeFileSync(target, 'untouched');
+    symlinkSync(target, join(dir, 'needs-person-evicted.log'));
+    const result = retainNeedsPerson(dir, state, { ...old, at: 100, receiver: 'current#inc', requestId: 'new' }, 'worker', 'current#inc', 100);
+    expect(result.evictionHeld).toBe(true);
+    expect(Object.values(state)).toHaveLength(NEEDS_PERSON_CAP_PER_WORKER + 1);
+    expect(readFileSync(target, 'utf8')).toBe('untouched');
   });
 
   it('does not follow a hostile temporary-name symlink', () => {
