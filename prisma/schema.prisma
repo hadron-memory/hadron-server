@@ -1055,7 +1055,7 @@ model Memory {
   syncError            String?           @map("sync_error")
   /// Versioned last completed sync outcome; null after a clean sync (or before any sync).
   lastSyncReport       String?           @map("last_sync_report")
-  /// #5640 (cor:int:010:01, Decided answer A) — when this memory's root page (the node at the
+  /// #5640 (hrn:node:hadronmemory.com:specs:cor:int:010:01, Decided answer A) — when this memory's root page (the node at the
   /// slug loc) was deleted in Hadron: the repository must keep no front page until a live node
   /// exists at the slug loc again, with NO time limit, so the state must outlast the soft-deleted
   /// tombstone that #5204's push check reads. Kept by the triggers in
