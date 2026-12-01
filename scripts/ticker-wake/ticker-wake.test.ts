@@ -3737,7 +3737,7 @@ describe('#5579 — the needs-person escalation post', () => {
     expect(archived().every((e) => e.postState === 'attempted')).toBe(true);
   });
 
-  it.each(['fallback', 'owner'])('#5754 posts a resolved %s despite a failed optional lookup', async (leg) => {
+  it.each(['fallback', 'owner', 'transport'])('#5754 posts a resolved %s despite a failed optional lookup', async (leg) => {
     const { c, run } = twoRetained();
     f.wakes = [];
     const row = { state: 'ambiguous', coverage: ['T:1'], receiver: 'term_old#inc-old', at: T0 - 3600000,
@@ -3745,14 +3745,17 @@ describe('#5579 — the needs-person escalation post', () => {
     writeFileSync(needsPersonFile(), JSON.stringify({ [JSON.stringify([row.workerId, row.receiver, row.at, null])]: row }));
     f.heads = {};
     if (leg === 'fallback') f.headError = 'unreadable';
-    else {
+    else if (leg === 'owner') {
       f.managers = { organizationId: 'org-1', members: [{ role: 'owner', user: { id: 'u-1', name: 'Owner', handle: 'owner' } }] };
       f.orgManagersError = 'forbidden';
     }
-    const config = leg === 'fallback' ? { ...c, tickerEscalation: { ...c.tickerEscalation, fallbackDestination: 'Fallback' } } : c;
-    await pass(config, run, { now: () => T0, budgetMs: 120_000, runAsync: async (argv) => run(argv), runPost: f.runPost }, (l) => lines.push(l));
+    const config = leg !== 'owner' ? { ...c, tickerEscalation: { ...c.tickerEscalation, fallbackDestination: 'Fallback' } } : c;
+    const lookup = async (argv: string[]) => leg === 'transport' && argv[2]?.includes('reportsTo')
+      ? { code: 1, stdout: JSON.stringify({ data: { worker: { reportsTo: { id: 'bad', name: 'Unsafe' } } } }), stderr: '' }
+      : run(argv);
+    await pass(config, run, { now: () => T0, budgetMs: 120_000, runAsync: lookup, runPost: f.runPost }, (l) => lines.push(l));
     expect(f.posts).toHaveLength(1);
-    expect(f.posts[0].argv.at(-1)).toContain(leg === 'fallback' ? '@fallback' : '@owner');
+    expect(f.posts[0].argv.at(-1)).toContain(leg === 'owner' ? '@owner' : '@fallback');
     expect(archived()[0].postState).toBe('attempted');
   });
 
