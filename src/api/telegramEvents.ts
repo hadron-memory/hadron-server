@@ -5,7 +5,7 @@
  *
  *   POST /internal/telegram-events
  *   Authorization: Bearer <CORE_EVENTS_TOKEN>
- *   { event: 'telegram.<kind>', connectionId, [eventId], ... }   (eventId optional: the tool sends none today; see eventDedupeKey)
+ *   { event: 'telegram.<kind>', connectionId, [eventId], ... }   (the tool sends eventId, Telegram's update_id; core derives a key when it is absent, see eventDedupeKey)
  *
  * `connectionId` is the TOOL's connection id; dispatch resolves it to the core TelegramConnection. Same posture as
  * emailEvents / slackEvents: 503 while CORE_EVENTS_TOKEN is unset (the event plane is off), 401 for a missing or wrong
@@ -36,8 +36,8 @@ export interface InboundTelegramEvent {
   /** The TOOL's connection id. */
   connectionId: string;
   /**
-   * The tool's event id, the dedupe key, when it sends one. The tool does NOT today (it forwards no update_id), so core
-   * derives one: see {@link eventDedupeKey}. After dispatch resolves it, this is always set.
+   * The tool's event id, the dedupe key: Telegram's decimal update_id, which hadrontool-telegram sends. When it is
+   * absent, core derives one: see {@link eventDedupeKey}. After dispatch resolves it, this is always set.
    */
   eventId?: string | number;
   chatId?: string;
@@ -73,7 +73,7 @@ function isInboundTelegramEvent(body: unknown): body is InboundTelegramEvent {
     b.event.startsWith('telegram.') &&
     typeof b.connectionId === 'string' &&
     b.connectionId !== '' &&
-    // eventId is OPTIONAL on the wire (the tool sends none today); when present it must be a non-empty string or an
+    // eventId is OPTIONAL on the wire (the tool sends it, but core accepts a body without it); when present it must be a non-empty string or an
     // integer (a Telegram update_id), normalized to a string by eventDedupeKey.
     (b.eventId === undefined || (typeof b.eventId === 'string' && b.eventId !== '') || Number.isSafeInteger(b.eventId as unknown))
   );
@@ -90,11 +90,11 @@ function canonicalJson(value: unknown): string {
 }
 
 /**
- * The dedupe key of an event. DERIVED KEY, the tool sends none: hadrontool-telegram forwards no update_id, so core
- * hashes the canonical event JSON (a retry is byte-identical; a message carries its messageId, so distinct messages
- * differ; two identical /start payloads from one chat collapse, harmless as redemption is idempotent). A tool-sent
- * eventId, if one ever arrives, WINS. Option B (the tool forwards update_id as eventId) is tracked in
- * hadron-memory/hadrontool-telegram#4.
+ * The dedupe key of an event. The tool sends eventId (Telegram's update_id), which WINS. When it is absent (an older
+ * tool, or a body without it), core derives a key by hashing the canonical event JSON (a retry is byte-identical; a
+ * message carries its messageId, so distinct messages differ; two identical /start payloads from one chat collapse,
+ * harmless as redemption is idempotent).
+ * The tool side is merged (hadrontool-telegram#15).
  */
 export function eventDedupeKey(event: InboundTelegramEvent): string {
   if (event.eventId !== undefined && event.eventId !== null && String(event.eventId) !== '') return String(event.eventId);
