@@ -10,6 +10,7 @@ import { resolvers } from './resolvers.js';
 import { generateId } from '../../../lib/id.js';
 import { resolveMemoryRef } from '../../../lib/entityRef/memoryRef.js';
 import { propagateOrgUrnRename } from '../../../lib/org/propagateOrgUrnRename.js';
+import { renameOwnerNamespacedUrns } from '../../../lib/ownerUrnRename.js';
 import { mergeUsers } from '../../../controller/operations/mergeUsers.js';
 import { approvedMergeProof } from '../../../test/mergeConsent.js';
 
@@ -91,6 +92,21 @@ describe('#5683 a handle rename re-roots the promoted private memory', () => {
     const memory = await db.memory.create({ data: { name: 'fb', urn: `${ORG}:fallback`, organizationId: orgId, class: 'private', userId: user.id } });
     await changeHandle(user.id, 'after5683');
     expect(await urnOf(memory.id)).toBe(`${ORG}:fallback`);
+    expect(await aliases(memory.id)).toEqual([]);
+  }, 60_000);
+
+  it('only the private class follows: an organization-owned personal-class memory of the user under the old root stays', async () => {
+    const { user } = await promotedFor('before5683');
+    const other = await db.memory.create({ data: { name: 'k', urn: 'before5683:notes', organizationId: orgId, class: 'personal', userId: user.id } });
+    await changeHandle(user.id, 'after5683');
+    expect(await urnOf(other.id)).toBe('before5683:notes');
+    expect(await aliases(other.id)).toEqual([]);
+  }, 60_000);
+
+  it('a row already at the target root is neither rewritten nor given a self-alias', async () => {
+    const { user, memory } = await promotedFor('same5683');
+    await db.$transaction((tx) => renameOwnerNamespacedUrns(tx, user.id, 'same5683', 'same5683'));
+    expect(await urnOf(memory.id)).toBe('same5683:diary');
     expect(await aliases(memory.id)).toEqual([]);
   }, 60_000);
 
