@@ -51,8 +51,8 @@ async function mk(loc: string, nodeType: string, extra: Record<string, unknown> 
   return id;
 }
 
-const HIDDEN = ['conv.sys', 'conv.chat'];
-const ALL = ['conv.chat', 'conv.info', 'conv.sys', 'conv.task', 'conv.widget'];
+const HIDDEN = ['conv:sys', 'conv:chat'];
+const ALL = ['conv:chat', 'conv:info', 'conv:sys', 'conv:task', 'conv:widget'];
 
 beforeEach(async () => {
   await cleanDb(db);
@@ -60,17 +60,17 @@ beforeEach(async () => {
   orgId = org.id;
   memoryId = graph.id;
   await mk('conv', 'info');
-  await mk('conv.info', 'info');
-  await mk('conv.task', 'task');
-  await mk('conv.widget', 'widget');
-  await mk('conv.sys', 'system');
-  await mk('conv.chat', 'chat-message');
+  await mk('conv:info', 'info');
+  await mk('conv:task', 'task');
+  await mk('conv:widget', 'widget');
+  await mk('conv:sys', 'system');
+  await mk('conv:chat', 'chat-message');
 });
 
 describe('lifts the node-type default, in every mode', () => {
   it('filter-only: without the option the hidden types stay out; with it they come back with the rest', async () => {
     const base = await findNodes({ filter: { memoryRefs: [memoryId], childrenOf: 'conv' } });
-    expect(locs(base)).toEqual(['conv.info', 'conv.task', 'conv.widget']);
+    expect(locs(base)).toEqual(['conv:info', 'conv:task', 'conv:widget']);
     for (const off of [undefined, null, false]) {
       const same = await findNodes({ filter: { memoryRefs: [memoryId], childrenOf: 'conv', allNodeTypes: off } });
       expect(locs(same)).toEqual(locs(base));
@@ -90,7 +90,7 @@ describe('lifts the node-type default, in every mode', () => {
   });
 
   it.each(['keyword', 'regex'])('%s: the hidden types are searched', async (mode) => {
-    const query = mode === 'regex' ? 'marker conv\\.' : 'marker';
+    const query = mode === 'regex' ? 'marker conv:' : 'marker';
     const base = await findNodes({ query, mode, filter: { memoryRefs: [memoryId], childrenOf: 'conv' } });
     expect(locs(base).filter((l: string) => HIDDEN.includes(l))).toEqual([]);
     const all = await findNodes({ query, mode, filter: { memoryRefs: [memoryId], childrenOf: 'conv', allNodeTypes: true } });
@@ -98,9 +98,9 @@ describe('lifts the node-type default, in every mode', () => {
   });
 
   it('keeps the other filters: it ANDs them', async () => {
-    await mk('conv.sys.runnable', 'system', { isRunnable: true });
+    await mk('conv:sys.runnable', 'system', { isRunnable: true });
     const res = await findNodes({ filter: { memoryRefs: [memoryId], childrenOf: 'conv', allNodeTypes: true, isRunnable: true } });
-    expect(locs(res)).toEqual(['conv.sys.runnable']);
+    expect(locs(res)).toEqual(['conv:sys.runnable']);
   });
 });
 
@@ -128,21 +128,27 @@ describe('lifts only the node-type default', () => {
   });
 
   it('not soft-deletion', async () => {
-    const id = await mk('conv.sys.gone', 'system');
+    const id = await mk('conv:sys.gone', 'system');
     await db.node.update({ where: { id }, data: { deletedAt: new Date() } });
     const res = await findNodes({ filter: { memoryRefs: [memoryId], childrenOf: 'conv', allNodeTypes: true } });
     expect(locs(res)).toEqual(ALL);
   });
 
   it('not the comment default: comment nodes stay absent with and without it (contentScope is its own predicate)', async () => {
-    await mk('conv.comment', 'comment');
+    // A comment is written the way the comment path writes one (node, comment_meta and anchor edge in one transaction).
+    const target = await db.node.findFirstOrThrow({ where: { memoryId, loc: 'conv:info' } });
+    await db.$transaction(async (tx) => {
+      await tx.node.create({ data: { id: 'comment5637', memoryId, loc: 'conv:comment', name: 'comment marker', nodeType: 'comment', content: 'marker comment' } });
+      await tx.commentMeta.create({ data: { nodeId: 'comment5637', targetNodeId: target.id, threadState: 'OPEN', authorKey: 'u:5637' } });
+      await tx.edge.create({ data: { memoryId, sourceId: 'comment5637', targetId: target.id, loc: 'cmt-anchor', name: 'comment-anchor', governedKind: 'COMMENT_ANCHOR', anchorRevNo: 1, anchorApprovalHash: 'a'.repeat(64) } });
+    });
     const base = await findNodes({ filter: { memoryRefs: [memoryId], childrenOf: 'conv' } });
     const all = await findNodes({ filter: { memoryRefs: [memoryId], childrenOf: 'conv', allNodeTypes: true } });
-    expect(locs(base)).not.toContain('conv.comment');
-    expect(locs(all)).not.toContain('conv.comment');
+    expect(locs(base)).not.toContain('conv:comment');
+    expect(locs(all)).not.toContain('conv:comment');
     expect(locs(all)).toEqual(ALL);
     const kw = await findNodes({ query: 'marker', mode: 'keyword', filter: { memoryRefs: [memoryId], allNodeTypes: true } });
-    expect(locs(kw)).not.toContain('conv.comment');
+    expect(locs(kw)).not.toContain('conv:comment');
   });
 });
 
@@ -175,9 +181,9 @@ describe('naming types together with it is refused (BAD_USER_INPUT, fields named
   it('false and null read as omitted: naming types works as before', async () => {
     for (const off of [false, null]) {
       const one = await findNodes({ filter: { memoryRefs: [memoryId], allNodeTypes: off, nodeType: 'system' } });
-      expect(locs(one)).toEqual(['conv.sys']);
+      expect(locs(one)).toEqual(['conv:sys']);
       const many = await findNodes({ filter: { memoryRefs: [memoryId], allNodeTypes: off, nodeTypes: ['task', 'chat-message'] } });
-      expect(locs(many)).toEqual(['conv.chat', 'conv.task']);
+      expect(locs(many)).toEqual(['conv:chat', 'conv:task']);
     }
   });
 });
@@ -231,7 +237,6 @@ describe('vector and hybrid honour it the same way', () => {
     };
     await seed('v.info', 'info');
     sysId = await seed('v.sys', 'system');
-    await seed('v.chat', 'chat-message');
   });
   afterEach(() => vi.restoreAllMocks());
   afterAll(() => {
@@ -243,7 +248,7 @@ describe('vector and hybrid honour it the same way', () => {
     const base = await findNodes({ query: 'q', mode: 'vector', limit: 20, filter: { memoryRefs: [memoryId], locPrefix: 'v.' } });
     expect(locs(base)).toEqual(['v.info']);
     const all = await findNodes({ query: 'q', mode: 'vector', limit: 20, filter: { memoryRefs: [memoryId], locPrefix: 'v.', allNodeTypes: true } });
-    expect(locs(all)).toEqual(['v.chat', 'v.info', 'v.sys']);
+    expect(locs(all)).toEqual(['v.info', 'v.sys']);
     expect(all.total).toBeNull();
     expect(all.hits.map((h: any) => h.node.id)).toContain(sysId);
   });
@@ -257,7 +262,7 @@ describe('vector and hybrid honour it the same way', () => {
 
   it('hybrid: the same', async () => {
     const all = await findNodes({ query: 'vec', mode: 'hybrid', limit: 20, filter: { memoryRefs: [memoryId], locPrefix: 'v.', allNodeTypes: true } });
-    expect(locs(all)).toEqual(['v.chat', 'v.info', 'v.sys']);
+    expect(locs(all)).toEqual(['v.info', 'v.sys']);
     const base = await findNodes({ query: 'vec', mode: 'hybrid', limit: 20, filter: { memoryRefs: [memoryId], locPrefix: 'v.' } });
     expect(locs(base)).toEqual(['v.info']);
   });

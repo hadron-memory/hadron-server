@@ -261,6 +261,17 @@ export const typeDefs = `#graphql
     """
     nodeTypes: [String!]
     """
+    #5637 — every node type (hrn:node:hadronmemory.com:specs:cor:api:090:02). true lifts ONLY the node-type default,
+    the one that leaves out system and chat-message nodes, so a search returns nodes of every type. It lifts nothing else:
+    the memory-class default, access (a memory you cannot read answers the same empty result with or without it),
+    deleted rows, the comment default (contentScope is its own filter, so comments stay out unless asked for) and every
+    other filter behave as without it, in every search mode. false and null are the same as omitted. Refused with
+    BAD_USER_INPUT, naming the fields and echoing no value: true together with nodeType (an empty string counts as set)
+    or nodeTypes (an empty list counts as set). On appNodes, which applies no node-type default, it is accepted and
+    changes nothing, and the refusal applies there too.
+    """
+    allNodeTypes: Boolean
+    """
     #1608 — content, comments or both (hrn:node:hadronmemory.com:specs:cor:dmo:110:08).
     Default CONTENT. Applied by the server before ranking, pagination and
     limits in every mode (keyword, regex, vector, hybrid and filter-only), so a
