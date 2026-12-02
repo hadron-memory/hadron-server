@@ -525,8 +525,9 @@ import { serverInfoFieldPresence } from '../lib/signing/surface.js';
 // recorded at; one whose text matches an earlier approval is not served, and a pin on it resolves to the notice (a compile refuses).
 // (3) `NodeRevision.approvedBy` / `approvedAt` / `approvalHash` are also set on a later revision that left the hashed content
 // unchanged: it carries the approval forward. A revision made before this version keeps today's answer in an Agent's system memory
-// or an install memory (a one-time re-anchoring at deploy); elsewhere it follows the new rule at once. No SDL field, argument or
-// MCP tool changes. (Renumbered from 0.61.0 when main reached 0.71.0, then from 0.72.0 when main reached 0.85.0, so the version only rises.)
+// or an install memory where the approval was still in force at it (a one-time re-anchoring at deploy); a revision that RESTORED
+// earlier approved text after another text is never re-anchored and reads not approved (D-2026-12-02-R2, question QN answer A);
+// elsewhere it follows the new rule at once. No SDL field, argument or MCP tool changes. (Renumbered from 0.61.0 when main reached 0.71.0, then from 0.72.0 when main reached 0.85.0, so the version only rises.)
 export const HADRON_SERVER_VERSION = '0.86.0';
 
 /**

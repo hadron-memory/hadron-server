@@ -184,17 +184,18 @@ describe('#5481 the SQL approval hash is approval hash v1, byte for byte', () =>
 });
 
 describe('#5481 the re-anchoring step', () => {
-  it('records the covering approval AT each revision the old rule read approved, with the original approver, time, hash and revision', async () => {
+  it('records the approval AT each later revision it stayed in force at, with the original approver, time, hash and revision', async () => {
     // A later non-content revision while the approval stands: rows 2 and 3 are the same text as the approved revision 1.
     const standing = await history(placed, 'standing', ['A', 'A', 'A', 'A'], [1]);
     // The same after a content change: row 2 was in force, row 3 is the new text.
     const superseded = await history(placed, 'superseded', ['A', 'A', 'C', 'D'], [1]);
-    // The approved text comes back later in history (rows 3 and 5), with unapproved text in between.
-    const recurs = await history(placed, 'recurs', ['A', 'B', 'A', 'C', 'A', 'D'], [1]);
+    // A gap in history, but the node's own content_rev_seq (1) proves no content change since the record: row 3 is in force.
+    const gapProved = await history(placed, 'gap-proved', ['A', 'A', 'A', 'A'], [1]);
+    await db.nodeRevision.deleteMany({ where: { nodeId: gapProved, revNo: 2 } });
 
     await runMigration();
 
-    for (const [id, revs] of [[standing, [2, 3]], [superseded, [2]], [recurs, [3, 5]]] as const) {
+    for (const [id, revs] of [[standing, [2, 3]], [superseded, [2]], [gapProved, [3]]] as const) {
       const loc = (await db.node.findUniqueOrThrow({ where: { id } })).loc;
       for (const rev of revs) {
         expect(await rowOf(id, rev), `${loc} r${rev}`).toMatchObject({
@@ -204,31 +205,60 @@ describe('#5481 the re-anchoring step', () => {
       }
     }
     // Rows whose text no record covers stay as they were.
-    for (const [id, rev] of [[superseded, 3], [recurs, 2], [recurs, 4]] as const) {
-      expect(await rowOf(id, rev)).toMatchObject({ approvedBy: null, approvedByInfo: null, approvedAt: null, approvalHash: null, approvedRevNo: null });
-      expect(await stateOf(id, rev)).toBe('NOT_APPROVED');
-    }
+    expect(await rowOf(superseded, 3)).toMatchObject({ approvedBy: null, approvedByInfo: null, approvedAt: null, approvalHash: null, approvedRevNo: null });
+    expect(await stateOf(superseded, 3)).toBe('NOT_APPROVED');
     // The record's own row is not rewritten.
-    expect(await rowOf(recurs, 1)).toMatchObject({ approvedAt: at(1), approvedRevNo: null });
+    expect(await rowOf(superseded, 1)).toMatchObject({ approvedAt: at(1), approvedRevNo: null });
     expect(await newest(standing)).toBe(4); // live, by the standing approval
     expect(await newest(superseded)).toBe(2);
-    expect(await newest(recurs)).toBe(5);
-    expect(notices.join('\n')).toContain('re-anchored 5 history row(s) and 0 live node(s)');
+    expect(notices.join('\n')).toContain('re-anchored 4 history row(s) and 0 live node(s)');
   });
 
-  it('re-anchors a LIVE node whose text an earlier record covers, at its current revision (the four-revision table)', async () => {
-    const table = await history(placed, 'table', ['A', 'B', 'C', 'A'], [1, 2]);
-    expect(await db.node.findUniqueOrThrow({ where: { id: table } })).toMatchObject({ approvedRevNo: 2, contentRevSeq: 4, approvalHash: hashOf('table', 'B') });
-    expect(await newest(table)).toBe(2); // the new rule, before the step
+  it('D-2026-12-02-R2: never re-anchors RESTORED text, nor a revision a history gap leaves unproven', async () => {
+    // The approved text comes back later in history (rows 3 and 5) and live (6), with other text in between: it was never
+    // approved at those revisions (question QN, answer A), whatever revision 1's record says.
+    const recurs = await history(placed, 'recurs', ['A', 'B', 'A', 'C', 'A', 'A'], [1]);
+    // The same text all along, but row 2 is gone and the node's content changed later (content_rev_seq 4): nothing proves
+    // revision 3 was still under revision 1's approval, so it is left alone.
+    const gap = await history(placed, 'gap', ['A', 'A', 'A', 'C'], [1]);
+    await db.nodeRevision.deleteMany({ where: { nodeId: gap, revNo: 2 } });
+    const before = { rows: await db.nodeRevision.findMany({ orderBy: { id: 'asc' } }), nodes: await db.node.findMany({ orderBy: { id: 'asc' } }) };
+
     await runMigration();
-    expect(await db.node.findUniqueOrThrow({ where: { id: table } })).toMatchObject({
-      revSeq: 4, approvedRevNo: 4, approvedBy: approver, approvedByInfo: null, approvedAt: at(1), approvalHash: hashOf('table', 'A'),
+
+    expect(await db.nodeRevision.findMany({ orderBy: { id: 'asc' } })).toEqual(before.rows);
+    expect(await db.node.findMany({ orderBy: { id: 'asc' } })).toEqual(before.nodes);
+    for (const rev of [3, 5]) expect(await stateOf(recurs, rev)).toBe('NOT_APPROVED');
+    expect(await stateOf(recurs, 6)).toBe('NOT_APPROVED');
+    expect(await newest(recurs)).toBe(1);
+    expect(await stateOf(gap, 3)).toBe('NOT_APPROVED');
+    expect(await newest(gap)).toBe(1);
+    expect(notices.join('\n')).toContain('re-anchored 0 history row(s) and 0 live node(s)');
+  });
+
+  it('D-2026-12-02-R2: leaves a LIVE node whose restored text an earlier record covers as it is (the four-revision table)', async () => {
+    const table = await history(placed, 'table', ['A', 'B', 'C', 'A'], [1, 2]);
+    const before = await db.node.findUniqueOrThrow({ where: { id: table } });
+    expect(before).toMatchObject({ approvedRevNo: 2, contentRevSeq: 4, approvalHash: hashOf('table', 'B') });
+    expect(await newest(table)).toBe(2);
+    await runMigration();
+    expect(await db.node.findUniqueOrThrow({ where: { id: table } })).toEqual(before);
+    expect(await newest(table)).toBe(2); // revision 2 is served: the text is not a factor
+    expect(await stateOf(table, 4)).toBe('NOT_APPROVED');
+    expect(notices.join('\n')).toContain('re-anchored 0 history row(s) and 0 live node(s)');
+  });
+
+  it('re-anchors a LIVE node whose approval record is only on a row, when no content changed since that record', async () => {
+    // The node's own approval columns are empty (as some older rows were left), its text is revision 1's and never changed.
+    const kept = await history(placed, 'kept', ['A', 'A', 'A'], [1]);
+    await db.$executeRaw`UPDATE nodes SET approved_rev_no = NULL, approved_by = NULL, approved_by_info = NULL, approved_at = NULL, approval_hash = NULL WHERE id = ${kept}`;
+    expect(await db.node.findUniqueOrThrow({ where: { id: kept } })).toMatchObject({ contentRevSeq: 1, revSeq: 3 });
+    await runMigration();
+    expect(await db.node.findUniqueOrThrow({ where: { id: kept } })).toMatchObject({
+      revSeq: 3, approvedRevNo: 3, approvedBy: approver, approvedByInfo: null, approvedAt: at(1), approvalHash: hashOf('kept', 'A'),
     });
-    expect(await newest(table)).toBe(4); // what the old rule served
-    // The approval of revision 2 is still on its own row, and revision 3 was never approved.
-    expect(await revisionApprovalOf(db, table, 2)).toMatchObject({ state: 'APPROVED', record: { revision: 2 } });
-    expect(await stateOf(table, 3)).toBe('NOT_APPROVED');
-    expect(notices.join('\n')).toContain('re-anchored 0 history row(s) and 1 live node(s)');
+    expect(await newest(kept)).toBe(3);
+    expect(notices.join('\n')).toContain('re-anchored 1 history row(s) and 1 live node(s)');
   });
 
   it('leaves alone: an ordinary memory, an encrypted memory, a tampered record, another capture memory, a row with approval columns, a revision older than its record', async () => {
@@ -268,21 +298,24 @@ describe('#5481 the re-anchoring step', () => {
   it('never refuses on an approver who is gone: the row keeps a note, and the node satisfies its completeness check', async () => {
     const row = await history(placed, 'gone-row', ['A', 'A', 'C'], [1], { by: null });
     await db.nodeRevision.updateMany({ where: { nodeId: row, revNo: 1 }, data: { approvedBy: null, approvedByInfo: null } });
-    const live = await history(placed, 'gone-live', ['A', 'B', 'A'], [1], { by: null });
+    const live = await history(placed, 'gone-live', ['A', 'A', 'A'], [1], { by: null });
     await db.nodeRevision.updateMany({ where: { nodeId: live, revNo: 1 }, data: { approvedBy: null, approvedByInfo: null } });
     await db.$executeRaw`UPDATE nodes SET approved_rev_no = NULL, approved_by = NULL, approved_by_info = NULL, approved_at = NULL, approval_hash = NULL WHERE id = ${live}`;
     await runMigration();
     expect(await rowOf(row, 2)).toMatchObject({ approvedBy: null, approvedByInfo: 'unknown', approvedAt: at(1), approvedRevNo: 1 });
     expect(await db.node.findUniqueOrThrow({ where: { id: live } })).toMatchObject({ approvedRevNo: 3, approvedBy: null, approvedByInfo: 'unknown', approvedAt: at(1) });
+    expect(await rowOf(live, 2)).toMatchObject({ approvedBy: null, approvedByInfo: 'unknown', approvedAt: at(1), approvedRevNo: 1 });
     expect(await newest(live)).toBe(3);
   });
 
   it('runs twice to the same state, deletes nothing, and is a no-op on a database with nothing to re-anchor', async () => {
     await runMigration(); // nothing in scope yet
     expect(notices.join('\n')).toContain('re-anchored 0 history row(s) and 0 live node(s)');
-    await history(placed, 'twice', ['A', 'B', 'A', 'C', 'A'], [1]);
+    const twice = await history(placed, 'twice', ['A', 'A', 'A', 'C', 'A'], [1]);
     const counts = await everything();
     await runMigration();
+    expect(notices.join('\n')).toContain('re-anchored 2 history row(s) and 0 live node(s)'); // rows 2 and 3; the restored live A is not
+    expect(await stateOf(twice, 5)).toBe('NOT_APPROVED');
     const once = { rows: await db.nodeRevision.findMany({ orderBy: { id: 'asc' } }), nodes: await db.node.findMany({ orderBy: { id: 'asc' } }) };
     notices = [];
     await runMigration();
@@ -296,14 +329,14 @@ describe('#5481 the re-anchoring step', () => {
   });
 });
 
-describe('#5481 day one serves what the day before served, with every reference to an older revision still resolving', () => {
-  it('a compiled prompt whose approved text came back live keeps being served that text; nothing is deleted', async () => {
+describe('#5481 day one keeps every answer an approval in force gave, with every reference to an older revision still resolving', () => {
+  it('D-2026-12-02-R2: a compiled prompt whose earlier approved text came back live is served the newest approval\'s revision; nothing is deleted', async () => {
     const id = await compiled('text A');
     await approve(id); // revision 1
     await recompile(id, 'text B');
     await approve(id); // revision 2
     await recompile(id, 'text C'); // revision 3
-    await recompile(id, 'text A'); // revision 4: what the old rule serves today
+    await recompile(id, 'text A'); // revision 4: restores revision 1's text, never approved at revision 4
     // A session that is open on revision 2 keeps its record and its revision.
     const sessionId = generateId();
     const workerId = (await db.worker.create({ data: { id: generateId(), appId, agentId, name: 'W', slug: 'w', signature: '', trailer: '' } })).id;
@@ -313,16 +346,16 @@ describe('#5481 day one serves what the day before served, with every reference 
       compiledContentHash: sha256Hex('text B'), provenance: [] as never, variables: {} as never,
     } });
     const counts = await everything();
-    expect(await serve()).toMatchObject({ servedRevSeq: 2, content: 'text B' }); // the new rule alone would move it
+    expect(await serve()).toMatchObject({ servedRevSeq: 2, content: 'text B' }); // what main serves today too (#5464)
 
     await runMigration();
 
-    expect(await serve()).toMatchObject({ servedRevSeq: 4, provenanceRevSeq: 4, content: 'text A' }); // as the day before
+    expect(await serve()).toMatchObject({ servedRevSeq: 2, provenanceRevSeq: 2, content: 'text B' }); // restored text is not re-anchored
+    expect(await stateOf(id, 4)).toBe('NOT_APPROVED');
     expect(await everything()).toEqual(counts); // no revision, signature, served-prompt record or compile row is gone
     expect((await rowOf(id, 2)).content).toBe('text B'); // the open session's revision is still readable
-    // From here the new rule governs: a further compile back to B is not served without a new approval.
-    await recompile(id, 'text D');
-    await recompile(id, 'text B');
+    // A person approving the restored text moves the serve to it.
+    await approve(id);
     expect(await serve()).toMatchObject({ servedRevSeq: 4, content: 'text A' });
   });
 
@@ -344,20 +377,25 @@ describe('#5481 day one serves what the day before served, with every reference 
     expect(await db.nodeSignature.count({ where: { nodeId: id, revision: 2 } })).toBe(1);
   });
 
-  it('a pinned `approved` include of a re-anchored revision keeps resolving; one in an ordinary memory does not', async () => {
+  it('a pinned `approved` include of a re-anchored revision keeps resolving; one in an ordinary memory, or on restored text, does not', async () => {
     const ctx = (): Context => ({ db, userId: approver, roles: [] });
     const read = async (nodeId: string): Promise<string> => {
       const n = await resolvers.Query.node(null, { ref: nodeId } as never, ctx());
       return (await (resolvers as never as { Node: { content: (...a: unknown[]) => Promise<string> } }).Node.content(n, {}, ctx(), {}));
     };
-    await history(placed, 'rule', ['A', 'B', 'A', 'C'], [1]);
-    const inScope = (await db.node.create({ data: { id: generateId(), memoryId: placed, loc: 'src', name: 'src', content: '{{> rule rev=3 approved}}' } })).id;
-    await history(ordinary, 'rule', ['A', 'B', 'A', 'C'], [1]);
-    const outOfScope = (await db.node.create({ data: { id: generateId(), memoryId: ordinary, loc: 'src', name: 'src', content: '{{> rule rev=3 approved}}' } })).id;
+    // Revision 2 left the text of revision 1 unchanged: the approval was in force at it.
+    await history(placed, 'rule', ['A', 'A', 'C'], [1]);
+    const inScope = (await db.node.create({ data: { id: generateId(), memoryId: placed, loc: 'src', name: 'src', content: '{{> rule rev=2 approved}}' } })).id;
+    await history(ordinary, 'rule', ['A', 'A', 'C'], [1]);
+    const outOfScope = (await db.node.create({ data: { id: generateId(), memoryId: ordinary, loc: 'src', name: 'src', content: '{{> rule rev=2 approved}}' } })).id;
+    // Revision 3 of `restored` brings revision 1's text back after another text: never approved there (D-2026-12-02-R2).
+    await history(placed, 'restored', ['A', 'B', 'A', 'C'], [1]);
+    const onRestored = (await db.node.create({ data: { id: generateId(), memoryId: placed, loc: 'src2', name: 'src2', content: '{{> restored rev=3 approved}}' } })).id;
     expect(await read(inScope)).toBe('[Include unavailable]'); // the new rule, before the step
     await runMigration();
     expect(await read(inScope)).toBe('A');
     expect(await read(outOfScope)).toBe('[Include unavailable]'); // out of the step's scope: listed by the census
+    expect(await read(onRestored)).toBe('[Include unavailable]'); // listed by the census with re_anchored = false
   });
 });
 
@@ -377,6 +415,8 @@ describe('#5481 the read-only pre-deploy census', () => {
     const out = await history(ordinary, 'out', ['A', 'B', 'A', 'C'], [1]); // out of scope: 3 today, 1 by the rule, not re-anchored
     const same = await history(placed, 'same', ['A', 'B', 'C'], [1, 2]); // no difference: not listed
     const later = await history(placed, 'later', ['A', 'B', 'A', 'C'], [3]); // no difference in the newest: not listed
+    // Restored text in a HISTORY row: 3 today, 1 by the rule, and the step does not re-anchor it (D-2026-12-02-R2).
+    const restoredRow = await history(placed, 'restored-row', ['A', 'B', 'A', 'C'], [1]);
     // A pin in the newest compile of a compiled prompt, on an old revision of `table`.
     const compiledNode = await withCompileWrite(() => db.node.create({
       data: { id: generateId(), memoryId: placed, loc: 'boot:compiled', name: 'compiled', content: 'x', role: BOOT_PROMPT_COMPILED_ROLE, nodeType: 'system' },
@@ -398,7 +438,8 @@ describe('#5481 the read-only pre-deploy census', () => {
 
     const served = findings.filter((f) => f.finding === 'served-revision');
     expect(served.map((f) => [f.node_id, f.in_migration_scope, f.today_rev, f.new_rule_rev, f.text_differs, f.re_anchored]).sort()).toEqual([
-      [table, true, 4, 2, true, true],
+      [table, true, 4, 2, true, false], // restored text: not re-anchored (D-2026-12-02-R2), so its answer changes at deploy
+      [restoredRow, true, 3, 1, false, false],
       [successor, true, 2, 1, false, true],
       [out, false, 3, 1, false, false],
     ].sort());
@@ -412,7 +453,7 @@ describe('#5481 the read-only pre-deploy census', () => {
 
     await runMigration();
     const after = await runCensus();
-    expect(after.filter((f) => f.finding === 'served-revision').map((f) => f.node_id)).toEqual([out]);
+    expect(after.filter((f) => f.finding === 'served-revision').map((f) => f.node_id).sort()).toEqual([out, restoredRow, table].sort());
   });
 
   it('lists a signed revision that only today\'s rule reads approved', async () => {

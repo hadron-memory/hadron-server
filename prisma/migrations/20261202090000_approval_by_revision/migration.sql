@@ -13,13 +13,25 @@
 -- Part 2 (one-time re-anchoring, ruled by Holger on 2026-11-28: "It is ok to bless whatever is served today. All is
 -- approved by known humans."). Rows written before this migration carry an approval only at the revision it was
 -- recorded at, so a revision the OLD rule read approved through another revision's record would stop reading approved
--- at deploy. So that day one serves exactly what was served the day before, the approval the old rule found for such a
--- revision is recorded AT it, with the original approver, approval time and hash, and the revision it was recorded at:
+-- at deploy. So that day one keeps every answer an approval in force gave, the approval the old rule found
+-- for such a revision is recorded AT it, with the original approver, approval time and hash, and the revision it was
+-- recorded at, where that approval was still in force at the revision (the rule below):
 --
 --   2a. a history row that carries no approval of its own, whose text hashes to a still-valid approval record of the
---       same node from the same capture memory, recorded at that revision or an earlier one;
---   2b. a live node whose approval does not stand (its content changed since) but whose current text hashes to a
---       still-valid record on one of its history rows: the node's approval is re-anchored at its current revision.
+--       same node from the same capture memory, recorded at that revision or an earlier one, AND that approval stayed
+--       in force from the revision it was recorded at to this one (below);
+--   2b. a live node whose approval does not stand but whose current text hashes to a still-valid record on one of its
+--       history rows, again only where that approval stayed in force up to the live revision: the node's approval is
+--       re-anchored at its current revision.
+--
+-- In force (Holger, 2026-12-02, D-2026-12-02-R2, on question QN answer A "only an approval given at that version counts"):
+-- text that was changed and then RESTORED was never approved at the restoring revision, so it is never re-anchored,
+-- whatever an older record of the same text says. An approval is in force at a later revision only across revisions that
+-- left the title, abstract and content unchanged (hrn:node:hadronmemory.com:specs:cor:dmo:120:04), which the step can prove
+-- one of two ways: the node's own `content_rev_seq` is at or below the record's revision (no content change since it, up to
+-- the live revision), or every revision number between the record's revision and this one is still held by a history row
+-- with the record's text. A gap in that history proves nothing, so it re-anchors nothing (fail closed: the text served is
+-- still the approved text, from the revision the approval was recorded at).
 --
 -- Scope: only nodes that sit in an Agent's system memory or an install memory (where boot prompts, their sources and
 -- the rules they include live), and never an encrypted memory. Nothing is deleted, and no row that already carries any
@@ -75,7 +87,7 @@ CREATE INDEX ON approval_5481_nodes (node_id);
 DROP TABLE IF EXISTS approval_5481_rows;
 CREATE TEMP TABLE approval_5481_rows AS
 SELECT r.id AS row_id, r.node_id, r.rev_no, r.memory_id AS row_memory_id, COALESCE(r.memory_id, n.memory_id) AS capture_memory_id,
-       n.memory_id AS node_memory_id, h.text_hash,
+       n.memory_id AS node_memory_id, n.content_rev_seq AS node_content_rev_seq, h.text_hash,
        (r.approved_at IS NOT NULL AND r.approval_hash IS NOT NULL AND r.approval_hash = h.text_hash) AS own_valid,
        (r.approved_at IS NULL AND r.approval_hash IS NULL AND r.approved_by IS NULL AND r.approved_by_info IS NULL) AS carries_nothing,
        r.approved_by, r.approved_by_info, r.approved_at, r.approval_hash
@@ -84,6 +96,7 @@ JOIN approval_5481_nodes n ON n.node_id = r.node_id
 CROSS JOIN LATERAL (SELECT pg_temp.approval_hash_5481(r.name, r.abstract, r.content) AS text_hash) h
 WHERE r.rev_no IS NOT NULL;
 CREATE INDEX ON approval_5481_rows (node_id, text_hash);
+CREATE INDEX ON approval_5481_rows (node_id, rev_no);
 
 -- The valid approval records the old rule consulted: each row's own, and the node's standing approval. `hash` is the
 -- hash the record itself holds (which a valid record's text still hashes to).
@@ -98,7 +111,9 @@ FROM approval_5481_nodes WHERE stands;
 CREATE INDEX ON approval_5481_records (node_id, hash);
 
 -- 2a. History rows: the earliest valid record of the same capture memory that covers the row's text, recorded at or
--- before the row's revision. A capture in an encrypted memory is never read (NOT_APPLICABLE).
+-- before the row's revision, and still in force at it: no content change since the record up to the live revision, or
+-- every revision between the two held by a row with the record's text (no gap, no other text). A capture in an encrypted
+-- memory is never read (NOT_APPLICABLE).
 DROP TABLE IF EXISTS approval_5481_row_blessing;
 CREATE TEMP TABLE approval_5481_row_blessing AS
 SELECT DISTINCT ON (t.row_id) t.row_id, c.recorded_at, c.approved_by, c.approved_by_info, c.approved_at, c.hash
@@ -107,18 +122,25 @@ JOIN approval_5481_records c
   ON c.node_id = t.node_id AND c.hash = t.text_hash AND c.recorded_at <= t.rev_no
  AND CASE WHEN c.is_standing THEN t.capture_memory_id = t.node_memory_id
           ELSE c.record_memory_id = t.capture_memory_id OR (c.record_memory_id IS NULL AND t.capture_memory_id = t.node_memory_id) END
+ AND (t.node_content_rev_seq <= c.recorded_at
+      OR (NOT EXISTS (SELECT 1 FROM approval_5481_rows g
+                      WHERE g.node_id = t.node_id AND g.rev_no > c.recorded_at AND g.rev_no < t.rev_no AND g.text_hash <> c.hash)
+          AND (SELECT count(DISTINCT g.rev_no) FROM approval_5481_rows g
+               WHERE g.node_id = t.node_id AND g.rev_no > c.recorded_at AND g.rev_no < t.rev_no) = t.rev_no - c.recorded_at - 1))
 WHERE NOT t.own_valid AND t.carries_nothing
   AND NOT EXISTS (SELECT 1 FROM memories em WHERE em.id = t.capture_memory_id AND em.is_encrypted)
 ORDER BY t.row_id, c.recorded_at ASC, c.is_standing ASC;
 
 -- 2b. Live nodes whose approval does not stand, with no history row at their own revision number (such a row, not the
--- node, is that revision), whose current text a valid row record of this memory covers.
+-- node, is that revision), whose current text a valid row record of this memory covers, recorded at or after the node's
+-- last content change (so the approval was still in force at the live revision; restored text never qualifies).
 DROP TABLE IF EXISTS approval_5481_node_blessing;
 CREATE TEMP TABLE approval_5481_node_blessing AS
 SELECT DISTINCT ON (n.node_id) n.node_id, c.approved_by, c.approved_by_info, c.approved_at, c.hash
 FROM approval_5481_nodes n
 JOIN approval_5481_records c
   ON c.node_id = n.node_id AND c.hash = n.live_hash AND NOT c.is_standing AND c.recorded_at <= n.rev_seq
+ AND n.content_rev_seq <= c.recorded_at
  AND (c.record_memory_id = n.memory_id OR c.record_memory_id IS NULL)
 WHERE NOT n.stands AND n.content_rev_seq <= n.rev_seq
   AND NOT EXISTS (SELECT 1 FROM node_revisions x WHERE x.node_id = n.node_id AND x.rev_no = n.rev_seq)

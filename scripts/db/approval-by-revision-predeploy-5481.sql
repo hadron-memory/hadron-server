@@ -23,8 +23,10 @@
 --
 -- `re_anchored` says whether the migration's one-time step records the approval AT that revision, so the answer
 -- after the deploy is today's: true only in an Agent's system memory or an install memory, for a revision that
--- carries no approval column of its own and whose covering record was recorded at that revision or an earlier one.
--- A finding with `re_anchored = false` is one whose answer CHANGES at deploy.
+-- carries no approval column of its own and whose covering record was recorded at that revision or an earlier one and
+-- stayed in force up to it (D-2026-12-02-R2: no content change since the record up to the live revision, or every
+-- revision in between held by a row with the record's text; restored text is never re-anchored). A finding with
+-- `re_anchored = false` is one whose answer CHANGES at deploy.
 --
 -- No row at all means the rule change alters no answer on this database.
 
@@ -62,7 +64,7 @@ node_state AS (
 ),
 row_state AS (
   SELECT r.id AS row_id, r.node_id, r.rev_no, r.memory_id AS row_memory_id, COALESCE(r.memory_id, n.memory_id) AS capture_memory_id,
-         n.memory_id AS node_memory_id, h.hash AS text_hash,
+         n.memory_id AS node_memory_id, n.content_rev_seq AS node_content_rev_seq, h.hash AS text_hash,
          (r.approved_at IS NOT NULL AND r.approval_hash IS NOT NULL AND r.approval_hash = h.hash) AS own_valid,
          (r.approved_at IS NULL AND r.approval_hash IS NULL AND r.approved_by IS NULL AND r.approved_by_info IS NULL) AS carries_nothing,
          EXISTS (SELECT 1 FROM memories em WHERE em.id = COALESCE(r.memory_id, n.memory_id) AND em.is_encrypted) AS capture_encrypted
@@ -90,8 +92,13 @@ record AS (
 ),
 row_cover AS (
   -- Per history row: does any valid record of its capture memory cover its text (today's rule), and is one of them
-  -- recorded at or before the row's own revision (what the migration can re-anchor it from)?
-  SELECT t.row_id, bool_or(c.recorded_at <= t.rev_no) AS from_at_or_before
+  -- recorded at or before the row's own revision and still in force at it (what the migration can re-anchor it from)?
+  SELECT t.row_id, bool_or(c.recorded_at <= t.rev_no
+    AND (t.node_content_rev_seq <= c.recorded_at
+         OR (NOT EXISTS (SELECT 1 FROM row_state g
+                         WHERE g.node_id = t.node_id AND g.rev_no > c.recorded_at AND g.rev_no < t.rev_no AND g.text_hash <> c.hash)
+             AND (SELECT count(DISTINCT g.rev_no) FROM row_state g
+                  WHERE g.node_id = t.node_id AND g.rev_no > c.recorded_at AND g.rev_no < t.rev_no) = t.rev_no - c.recorded_at - 1))) AS from_at_or_before
   FROM row_state t
   JOIN record c ON c.node_id = t.node_id AND c.hash = t.text_hash
    AND CASE WHEN c.is_standing THEN t.capture_memory_id = t.node_memory_id
@@ -99,11 +106,14 @@ row_cover AS (
   GROUP BY t.row_id
 ),
 live_cover AS (
-  -- Per node: does a valid ROW record of its own memory cover its current text?
-  SELECT DISTINCT n.node_id
+  -- Per node: does a valid ROW record of its own memory cover its current text (today's rule), and is one of them
+  -- recorded at or after the node's last content change, so still in force at the live revision (what the migration
+  -- re-anchors)?
+  SELECT n.node_id, bool_or(c.recorded_at <= n.rev_seq AND n.content_rev_seq <= c.recorded_at) AS in_force
   FROM node_state n
   JOIN record c ON c.node_id = n.node_id AND c.hash = n.live_hash AND NOT c.is_standing
    AND (c.record_memory_id = n.memory_id OR c.record_memory_id IS NULL)
+  GROUP BY n.node_id
 ),
 unit AS (
   -- Every revision of a candidate node: its numbered history rows, and the live revision when no row holds its number.
@@ -119,7 +129,7 @@ unit AS (
   SELECT n.node_id, n.rev_seq, n.live_hash, TRUE,
          n.stands,
          (n.stands OR lc.node_id IS NOT NULL),
-         (n.in_scope AND NOT n.stands AND n.content_rev_seq <= n.rev_seq AND lc.node_id IS NOT NULL)
+         (n.in_scope AND NOT n.stands AND n.content_rev_seq <= n.rev_seq AND COALESCE(lc.in_force, FALSE))
   FROM node_state n
   LEFT JOIN live_cover lc ON lc.node_id = n.node_id
   WHERE NOT EXISTS (SELECT 1 FROM node_revisions x WHERE x.node_id = n.node_id AND x.rev_no = n.rev_seq)
