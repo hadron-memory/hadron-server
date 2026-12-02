@@ -76,10 +76,10 @@ describe('#5636 the gate: a plain member reads a user-owned App, everyone else i
     await db.appMember.delete({ where: { appId_userId: { appId: app.id, userId: cook.id } } });
     await expect(Q.app({}, { ref: app.id }, as(cook.id))).rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } });
   });
-  it('an org-external member of an ORG App is still refused (org Apps unchanged)', async () => {
-    await expect(Q.app({}, { ref: orgApp.id }, as(stranger.id))).rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } });
-    // canReadApp (resolveUrn, nested reads) is the same predicate: the member arm is for USER-owned Apps only.
-    expect(await Q.resolveUrn(null, { urn: `hrn:app:${orgApp.urn}` }, as(stranger.id))).toBeNull();
+  it('an org-external member of an ORG App reads it since #5761 (the organization\'s-App half; pins in orgAppMemberRead5761)', async () => {
+    expect((await Q.app({}, { ref: orgApp.id }, as(stranger.id)))?.id).toBe(orgApp.id);
+    // canReadApp (resolveUrn, nested reads) is the same predicate.
+    expect(await Q.resolveUrn(null, { urn: `hrn:app:${orgApp.urn}` }, as(stranger.id))).toMatchObject({ kind: 'app', id: orgApp.id });
   });
   it('an impersonated caller never reaches a user-owned App by membership', async () => {
     await expect(Q.app({}, { ref: app.id }, as(cook.id, { impersonation: { orgId: 'x' } } as never))).rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } });
