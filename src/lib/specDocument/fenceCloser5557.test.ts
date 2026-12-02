@@ -131,3 +131,67 @@ describe('#5557: marked allows only spaces after a closing run', () => {
     expect(losers(body)).toEqual([]);
   });
 });
+
+// #5852 — the tilde twin of the tab case above. CommonMark closes a tilde fence on the run then a tab; marked does not, so its fence swallows
+// the next part's anchor. No appended line can be a marked closer and inert in CommonMark (a tilde run opens a fence there whatever follows it),
+// so the pass closes marked's fence inside a list item: in CommonMark the indented run opens a fence in the item, which ends with the item.
+const TILDE_TAB: [string, string][] = [
+  ['a tilde fence with a line of code', '~~~\nx\n~~~\t'],
+  ['an empty tilde fence', '~~~\n~~~\t'],
+  ['an indented tilde opener', ' ~~~\nx\n~~~\t'],
+  ['a tilde opener with a backtick in its info string', '~~~`\nx\n~~~\t'],
+];
+
+describe('#5852: a tilde fence closed by a run then a tab keeps the next anchor live in every reader', () => {
+  it.each(TILDE_TAB)('%s', (_label, body) => {
+    expect(losers(body)).toEqual([]);
+  });
+
+  it.each(TILDE_TAB)('%s: the body is kept byte for byte and only closing lines follow it', (_label, body) => {
+    const out = closeFenceAtEnd(body);
+    expect(out.startsWith(`${body}\n`)).toBe(true);
+    expect(out.slice(body.length + 1)).not.toContain('<');
+  });
+
+  it.each(TILDE_TAB)('%s: the output is a fixed point', (_label, body) => {
+    const once = neutraliseBodyEnd(body);
+    expect(neutraliseBodyEnd(once)).toBe(once);
+  });
+
+  it('a paragraph after the tab closer: the list item is not read as a heading underline', () => {
+    const body = '~~~\nx\n~~~\t\ntext';
+    expect(losers(body)).toEqual([]);
+  });
+
+  it('the backtick form keeps its own closing line', () => {
+    const body = '```\nx\n```\t';
+    expect(closeFenceAtEnd(body)).toBe(`${body}\n\`\`\`~\``);
+    expect(losers(body)).toEqual([]);
+  });
+});
+
+// #5852 acceptance 3 and 4: two-to-three-line bodies, 9 openers x 18 closing lines x 4 shapes. QA's own enumeration had the same dimensions;
+// these sets are this file's. Every body keeps the next anchor in every reader, and the pass is a fixed point on each.
+const OPENERS = ['```', '````', '~~~', '~~~~', ' ```', '   ~~~', '```js', '~~~`', '~~~ x'];
+const CLOSERS = ['```', '````', '~~~', '~~~~', '```\t', '~~~\t', '``` ', '~~~ ', '```~', '~~~`', '````\t', '~~~~\t', '```x', '~~~x', '  ~~~\t', '  ```\t', '~~', '```` '];
+const SHAPES: ((o: string, c: string) => string)[] = [
+  (o, c) => `${o}\n${c}`,
+  (o, c) => `${o}\nx\n${c}`,
+  (o, c) => `${o}\n\n${c}`,
+  (o, c) => `${o}\nx\n${c}\n`,
+];
+const ENUMERATED = SHAPES.flatMap((s) => OPENERS.flatMap((o) => CLOSERS.map((c) => s(o, c))));
+
+describe('#5852: the 648-body enumeration', () => {
+  it('has 648 distinct bodies', () => {
+    expect(new Set(ENUMERATED).size).toBe(648);
+  });
+
+  it('no body loses the next anchor in any reader', () => {
+    expect(ENUMERATED.filter((b) => losers(b).length > 0).map((b) => JSON.stringify(b))).toEqual([]);
+  });
+
+  it('the pass is a fixed point on every body', () => {
+    expect(ENUMERATED.filter((b) => { const once = neutraliseBodyEnd(b); return neutraliseBodyEnd(once) !== once; })).toEqual([]);
+  });
+});
