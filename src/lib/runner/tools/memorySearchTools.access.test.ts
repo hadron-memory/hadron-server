@@ -308,3 +308,23 @@ describe('#5485 a run can ask for instructions, and gets what findNodes returns 
     if (name === 'nothing') expect(actual.join()).not.toContain('sys-');
   });
 });
+
+// #5489 review (Bindi F5; Rook P3): a run cannot name its way into chat messages or comments through this tool, whatever its
+// prompt asks for: each type is refused as an invalid argument before any search, as a single type and inside a list.
+describe('#5489 the run tool never reaches chat-message or comment nodes by naming them', () => {
+  it.each([
+    ['nodeType chat-message', { nodeType: 'chat-message' }],
+    ['nodeTypes with chat-message', { nodeTypes: ['info', 'chat-message'] }],
+    ['nodeType comment', { nodeType: 'comment' }],
+    ['nodeTypes with comment', { nodeTypes: ['comment'] }],
+  ] as Array<[string, Record<string, unknown>]>)('%s is refused', async (_name, filter) => {
+    const attached = memories.attached.id;
+    await node(attached, 'chat:m1', { nodeType: 'chat-message' });
+    const c = await context(true);
+    const spy = vi.spyOn(Q, 'findNodes');
+    try {
+      await expect(call(c, { memoryUrn: memories.attached.urn, ...filter })).rejects.toThrow(/hadron_find_nodes: expected/);
+      expect(spy).not.toHaveBeenCalled();
+    } finally { spy.mockRestore(); }
+  });
+});

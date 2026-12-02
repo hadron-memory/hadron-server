@@ -294,7 +294,11 @@ describe('#5485: a snapshot published before the task role family', () => {
     await db.node.update({ where: { id: target.id }, data: { data } });
     await db.node.deleteMany({ where: { memoryId: systemMemory.id, loc: { in: ['tasks:deploy', 'processes:release'] } } });
     await restore(rev.revisionLoc);
-    expect(await node('tasks:deploy')).toMatchObject({ nodeType: 'system', role: 'task.role', isRunnable: true, content: 'task body', deletedAt: null });
+    // #5489 review (Bindi F3): a snapshot carries no runnability, so a restore never makes a node runnable (nor did it before
+    // #5485), and a task-family role, which only a runnable row may carry, is left off rather than guessed onto one.
+    const task = await node('tasks:deploy');
+    expect(task).toMatchObject({ nodeType: 'system', role: null, content: 'task body', deletedAt: null });
+    expect(task.isRunnable).not.toBe(true);
     expect(await node('processes:release')).toMatchObject({ nodeType: 'system', role: 'process', content: 'process body', deletedAt: null });
     expect(await db.node.count({ where: { memoryId: systemMemory.id, OR: [{ nodeType: 'task' }, { role: 'role-task' }] } })).toBe(0);
   });
