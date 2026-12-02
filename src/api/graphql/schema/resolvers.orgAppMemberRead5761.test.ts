@@ -214,6 +214,13 @@ describe('#5761 (v) no reach past the record for the plain outside member', () =
     const after = [...(await getAccessibleMemoryIds(as(cook.id)))].sort();
     expect(after).toEqual(before);
   });
+  it('the install lists\' row check drops the App for a plain outside member and keeps it for an owner-role one (not only the prefilter)', async () => {
+    const { keepInstallListAudience } = await import('./resolvers.types.js');
+    const row = await db.app.findUniqueOrThrow({ where: { id: app.id } });
+    expect((await keepInstallListAudience(as(cook.id), [row])).map((a) => a.id)).toEqual([]);
+    expect((await keepInstallListAudience(as(boss.id), [row])).map((a) => a.id)).toEqual([app.id]);
+    expect((await keepInstallListAudience(as(reader.id), [row])).map((a) => a.id)).toEqual([app.id]);
+  });
   it('the install lists of the Agent do not name the App to them (the install fact is withheld)', async () => {
     const seen = (await (resolvers as any).Agent.apps({ id: agentId }, {}, as(cook.id))).map((a: any) => a.id);
     expect(seen).not.toContain(app.id);
@@ -231,6 +238,24 @@ describe('#5761 (vi) an impersonated session holding the member row is refused',
     const impBoss = as(boss.id, { impersonation: { orgId: 'other-org' } } as never);
     await expect(Q.app({}, { ref: app.id }, impBoss)).rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } });
   });
+  it('the row filter and the install lists refuse it too (the list prefilter\'s own impersonation check)', async () => {
+    const impBoss = as(boss.id, { impersonation: { orgId: 'other-org' } } as never);
+    expect((await (resolvers as any).Agent.apps({ id: agentId }, {}, impBoss)).map((a: any) => a.id)).not.toContain(app.id);
+    expect((await (resolvers as any).Agent.appAgents({ id: agentId }, {}, impBoss)).map((r: any) => r.appId)).not.toContain(app.id);
+    expect(await (resolvers as any).AppMember.app({ appId: app.id }, {}, as(cook.id, { impersonation: { orgId: 'other-org' } } as never))).toBeNull();
+  });
+});
+
+describe('#5761 the shared row filter decides on its own (not only behind its callers\' prefilters)', () => {
+  it('admits a live member row, refuses it under impersonation, and refuses a row loaded before the App was deleted', async () => {
+    const { filterReadableAppRows } = await import('./resolvers.types.js');
+    const row = await db.app.findUniqueOrThrow({ where: { id: app.id } });
+    expect((await filterReadableAppRows(as(cook.id), [row])).map((a) => a.id)).toEqual([app.id]);
+    expect(await filterReadableAppRows(as(cook.id, { impersonation: { orgId: 'other-org' } } as never), [row])).toEqual([]);
+    expect(await filterReadableAppRows(as(stranger.id), [row])).toEqual([]);
+    await db.app.update({ where: { id: app.id }, data: { deletedAt: new Date() } });
+    expect(await filterReadableAppRows(as(cook.id), [row])).toEqual([]); // the stale row says live; the statement reads the App
+  });
 });
 
 describe('#5761 (vii) a deleted App and a removed member fail closed', () => {
@@ -242,6 +267,12 @@ describe('#5761 (vii) a deleted App and a removed member fail closed', () => {
     expect(await (resolvers as any).Worker.app({ appId: app.id }, {}, as(cook.id))).toBeNull();
     expect(await (resolvers as any).App.sessionTimeoutSeconds(row, {}, as(cook.id))).toBeNull();
     expect(await (resolvers as any).App.aiProvider(row, {}, as(cook.id))).toBeNull();
+  });
+  it('a parent row loaded before the deletion does not admit: the point query reads the live App (properties, install lists)', async () => {
+    await db.app.update({ where: { id: app.id }, data: { deletedAt: new Date() } });
+    const stale = { id: app.id, organizationId: orgId, ownerUserId: null };
+    expect(await (resolvers as any).App.properties(stale, {}, as(cook.id))).toBeNull();
+    expect((await (resolvers as any).Agent.apps({ id: agentId }, {}, as(boss.id))).map((a: any) => a.id)).not.toContain(app.id);
   });
   it('a member whose row is gone is refused on the next read (point query)', async () => {
     expect((await Q.app({}, { ref: app.id }, as(cook.id)))?.id).toBe(app.id);

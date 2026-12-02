@@ -525,7 +525,7 @@ export const memberWithheldAppColumns = Object.fromEntries(
   ]),
 ) as Record<(typeof MEMBER_WITHHELD_APP_COLUMNS)[number], (a: { id: string } & Record<string, unknown>, _: unknown, ctx: Context) => Promise<unknown>>;
 
-async function filterReadableAppRows<T extends {
+export async function filterReadableAppRows<T extends {
   id: string;
   organizationId: string | null;
   ownerUserId: string | null;
@@ -545,7 +545,7 @@ async function filterReadableAppRows<T extends {
     ? apps.filter((a) => !a.deletedAt && a.ownerUserId !== null && a.ownerUserId !== ctx.userId).map((a) => a.id)
     : [];
   // #5761: and the organization's Apps the caller reaches only as a CURRENT member (any role), in the same one query.
-  const orgCandidateIds = ctx.userId && !ctx.impersonation && !platformAdmin
+  const orgCandidateIds = ctx.userId && !platformAdmin // the impersonation refusal is the filter's own, below
     ? apps.filter((a) => !a.deletedAt && a.ownerUserId === null && a.organizationId !== null && !readableOrgIds.has(a.organizationId)).map((a) => a.id)
     : [];
   const memberIds = [...candidateIds, ...orgCandidateIds];
@@ -581,7 +581,7 @@ async function filterReadableAppRows<T extends {
  * (live App and current role in the same statement, never a cached role). Organization-owned rows pass unchanged. Scoped to
  * these two resolvers on purpose: the shared row filter keeps admitting a member of any role for its other callers.
  */
-async function keepInstallListAudience<T extends { id: string; ownerUserId: string | null; organizationId: string | null }>(ctx: Context, apps: T[]): Promise<T[]> {
+export async function keepInstallListAudience<T extends { id: string; ownerUserId: string | null; organizationId: string | null }>(ctx: Context, apps: T[]): Promise<T[]> {
   // #5761: an organization's App reached without reading the organization (an outside member, admitted by the row filter) is
   // kept only for an owner-role member, as for a user-owned App: a plain outside member is withheld the install fact.
   const platformAdmin = !!ctx.roles?.includes('ADMIN') || !!ctx.roles?.includes('OWNER');
