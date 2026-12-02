@@ -40,21 +40,30 @@ describe('#5647 the boot-prompt part type migration', () => {
   });
 
   it('applies where the trigger is missing, applies again, and then a source written as info is stored as system', async () => {
-    // The worker's database is shared with the files that run after this one: whatever fails below, the trigger is put
-    // back from its source file in `finally` (#5884 blind P2).
+    // One connection, one transaction, rolled back whatever happens (#5884 blind P2): the DROP, both migration runs and
+    // every row below are undone by the ROLLBACK, so no failure here can leave the shared worker database without the
+    // trigger, and no fallible restore can hide the original error. DDL is transactional in Postgres.
+    const tx = new pg.Client({ connectionString: process.env.DATABASE_URL });
+    await tx.connect();
     try {
-      await sql('DROP TRIGGER IF EXISTS boot_prompt_part_type ON "nodes"; DROP FUNCTION IF EXISTS hadron_boot_prompt_part_type()');
-      const mk = (loc: string, role: string | null) => db.node.create({ data: { id: generateId(), memoryId, loc, name: loc, nodeType: 'info', role } });
-      expect((await mk('before', 'prompt.boot.source')).nodeType).toBe('info');
-      await sql(MIGRATION);
-      await sql(MIGRATION);
-      expect((await mk('after', 'prompt.boot.source')).nodeType).toBe('system');
-      expect((await mk('plain', 'prompt')).nodeType).toBe('info');
+      await tx.query('BEGIN');
+      await tx.query('DROP TRIGGER IF EXISTS boot_prompt_part_type ON "nodes"; DROP FUNCTION IF EXISTS hadron_boot_prompt_part_type()');
+      const mk = async (loc: string, role: string | null) => (await tx.query(
+        'INSERT INTO "nodes" (id, memory_id, loc, name, node_type, role, updated_at) VALUES ($1, $2, $3, $3, \'info\', $4, now()) RETURNING node_type',
+        [generateId(), memoryId, loc, role])).rows[0].node_type;
+      const typeOf = async (loc: string) => (await tx.query('SELECT node_type FROM "nodes" WHERE memory_id = $1 AND loc = $2', [memoryId, loc])).rows[0].node_type;
+      expect(await mk('before', 'prompt.boot.source')).toBe('info');
+      await tx.query(MIGRATION);
+      await tx.query(MIGRATION);
+      expect(await mk('after', 'prompt.boot.source')).toBe('system');
+      expect(await mk('plain', 'prompt')).toBe('info');
       // Schema only: the row written before is untouched until its next write, which brings it in line.
-      expect((await db.node.findUniqueOrThrow({ where: { loc_memoryId: { loc: 'before', memoryId } } })).nodeType).toBe('info');
-      expect((await db.node.update({ where: { loc_memoryId: { loc: 'before', memoryId } }, data: { content: 'edit' } })).nodeType).toBe('system');
+      expect(await typeOf('before')).toBe('info');
+      await tx.query('UPDATE "nodes" SET content = \'edit\' WHERE memory_id = $1 AND loc = $2', [memoryId, 'before']);
+      expect(await typeOf('before')).toBe('system');
     } finally {
-      await sql(INVARIANTS);
+      await tx.query('ROLLBACK').catch(() => undefined);
+      await tx.end();
     }
   });
 

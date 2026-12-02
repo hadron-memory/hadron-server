@@ -117,15 +117,18 @@ export function isBootPromptPartRole(role: string | null | undefined): boolean {
 }
 
 /**
- * #5647: the fields a write supplies, as the row will store them, for a writer that diffs before it writes. A supplied
- * `nodeType` on a boot-prompt source or rule (the role the write sets, else the row's `currentRole`) becomes `system`,
- * which the trigger stores anyway, so the revision does not record a type change the row never takes. The retired
- * compiled type is left as given: its CHECK refuses it, and the refusal must stay loud.
+ * #5647: the fields a write supplies, as the row will store them, for a writer that diffs before it writes. When the
+ * row is a boot-prompt source or rule (the role the write sets, else the row's `currentRole`), its `nodeType` is diffed
+ * as `system`, supplied or not, which is what the trigger stores: a type the row never takes is no change, and a type
+ * change a role write causes is recorded. The retired compiled type is left as given: its CHECK refuses it, and the
+ * refusal must stay loud.
  */
 export function withBootPromptPartType<T extends Record<string, unknown>>(supplied: T, currentRole: string | null | undefined): T {
-  const nodeType = supplied.nodeType;
-  if (nodeType === undefined || nodeType === RETIRED_COMPILED_BOOT_PROMPT_NODE_TYPE) return supplied;
+  if (supplied.nodeType === RETIRED_COMPILED_BOOT_PROMPT_NODE_TYPE) return supplied;
   const role = supplied.role !== undefined ? (supplied.role as string | null) : currentRole;
+  // Whether or not the write names a type: the row will store `system`, so a write that only gives an ordinary node
+  // the role records the type change the trigger makes (#5884 local and blind delta P2), and a stored `system` diffs
+  // as no change.
   return isBootPromptPartRole(role) ? { ...supplied, nodeType: BOOT_PROMPT_NODE_TYPE } : supplied;
 }
 

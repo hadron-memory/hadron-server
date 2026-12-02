@@ -105,6 +105,18 @@ describe('#5647 GraphQL updateNode: a later write keeps it system', () => {
     await M.createNode(null, { input: { memoryRef: memoryId, loc: 'u:plain', name: 'P', content: 'x', nodeType: 'info' } }, ctx());
     await M.updateNode(null, { input: { memoryRef: memoryId, loc: 'u:plain', role: 'prompt.boot.rule' } }, ctx());
     expect(await stored('u:plain')).toMatchObject({ role: 'prompt.boot.rule', nodeType: 'system' });
+    // The revision records the type change the role made, not only the role (#5884 local and blind delta P2).
+    const { id } = await stored('u:plain');
+    expect((await db.nodeRevision.findMany({ where: { nodeId: id } })).map((r) => [...r.changes].sort())).toEqual([['nodeType', 'role']]);
+  });
+  it('a create that revives a deleted ordinary node with a rule role records the type change (the second diff site)', async () => {
+    await M.createNode(null, { input: { memoryRef: memoryId, loc: 'u:revive', name: 'R', content: 'x', nodeType: 'info' } }, ctx());
+    const { id } = await stored('u:revive');
+    await db.node.update({ where: { id }, data: { deletedAt: new Date(), deletedBy: adminId } });
+    await M.createNode(null, { input: { memoryRef: memoryId, loc: 'u:revive', name: 'R', content: 'x', role: 'prompt.boot.rule' } }, ctx());
+    expect(await stored('u:revive')).toMatchObject({ id, role: 'prompt.boot.rule', nodeType: 'system', deletedAt: null });
+    const changes = (await db.nodeRevision.findMany({ where: { nodeId: id }, orderBy: { createdAt: 'desc' } }))[0]?.changes ?? [];
+    expect(changes).toEqual(expect.arrayContaining(['nodeType', 'role']));
   });
   it('control: an ordinary node takes the type a write names', async () => {
     await M.createNode(null, { input: { memoryRef: memoryId, loc: 'u:ord', name: 'O', content: 'x', role: 'prompt', nodeType: 'info' } }, ctx());
