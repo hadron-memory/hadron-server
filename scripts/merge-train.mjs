@@ -349,7 +349,7 @@ export function recordInputs(result, receipt, signature) {
   if (result?.version !== 1 || receipt?.version !== 1 || result.repo !== receipt.repo ||
       !validSha(result.batchHead) || result.batchHead !== receipt.batchHead || !validSha(result.baseMain) ||
       result.baseMain !== receipt.baseMain ||
-      result.suite !== 'PASS' || result.historical !== false || !Array.isArray(result.prs) || !result.prs.length ||
+      result.suite !== 'PASS' || result.historical !== false || result.diagnostic !== false || !Array.isArray(result.prs) || !result.prs.length ||
       !Array.isArray(receipt.prs) || result.prs.some((p) => !validPr(p)) || receipt.prs.some((p) => !validPr(p)) ||
       !Array.isArray(result.dropped) || result.dropped.some((p) => !p || !Number.isSafeInteger(p.number) || p.number < 1))
     throw new DataError('invalid test result or push receipt');
