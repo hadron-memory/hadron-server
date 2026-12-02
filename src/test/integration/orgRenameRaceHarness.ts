@@ -23,13 +23,25 @@ export interface Pause {
   fired: () => boolean;
   /** The backend PID of the paused transaction, once it has matched. */
   pausedPid: () => number | undefined;
-  /** The backend PIDs of the transactions opened by the mutation `raceUnderPause` started under `party`. */
-  backendsOf: (party: Party) => readonly number[];
+  /**
+   * The transactions the mutation `raceUnderPause` started under `party` has open right now: each one's backend PID and
+   * the unique, transaction-local `application_name` it runs under. A transaction leaves this list when it ends, and its
+   * tag dies with it (`SET LOCAL`), so a pooled connection reused by any other transaction never carries it.
+   */
+  openOf: (party: Party) => readonly Contender[];
   restore: () => void;
 }
 
 /** Which of the two raced mutations opened a transaction. */
 export type Party = 'first' | 'second';
+
+/** One open transaction of a party: its backend and the tag that identifies this transaction, not the connection. */
+export interface Contender {
+  pid: number;
+  tag: string;
+}
+
+let tagSequence = 0;
 
 /**
  * The mutation the current async context belongs to. `raceUnderPause` starts each mutation inside `run`, so every
@@ -44,7 +56,7 @@ export function pauseAfter(marker: string): Pause {
   const transaction = db.$transaction.bind(db) as (...a: unknown[]) => Promise<unknown>;
   let fired = false;
   let pid: number | undefined;
-  const backends: Record<Party, number[]> = { first: [], second: [] };
+  const open: Record<Party, Contender[]> = { first: [], second: [] };
   let reach!: () => void;
   let release!: () => void;
   const reached = new Promise<void>((r) => { reach = r; });
@@ -57,7 +69,14 @@ export function pauseAfter(marker: string): Pause {
         'SELECT pg_backend_pid() AS backend',
       );
       const party = partyOf.getStore();
-      if (party) backends[party].push(backend);
+      let mine: Contender | undefined;
+      if (party) {
+        // Unique per transaction, and transaction-local: Postgres reverts it at commit or rollback, and pg_stat_activity
+        // shows it only while this transaction is open on this backend.
+        mine = { pid: backend, tag: `race5789-${process.pid}-${party}-${++tagSequence}` };
+        await (tx.$executeRawUnsafe as (sql: string) => Promise<unknown>)(`SET LOCAL application_name = '${mine.tag}'`);
+        open[party].push(mine);
+      }
       const wrap = (raw: Raw): Raw => async (strings, ...values) => {
         const out = await raw(strings, ...values);
         if (!fired && strings.join('?').includes(marker)) {
@@ -75,10 +94,14 @@ export function pauseAfter(marker: string): Pause {
           return value;
         },
       });
-      return (input as (t: unknown) => Promise<unknown>)(paused);
+      try {
+        return await (input as (t: unknown) => Promise<unknown>)(paused);
+      } finally {
+        if (party && mine) open[party] = open[party].filter((c) => c !== mine);
+      }
     }, options);
   }) as never);
-  return { reached, release, fired: () => fired, pausedPid: () => pid, backendsOf: (party) => backends[party], restore: () => spy.mockRestore() };
+  return { reached, release, fired: () => fired, pausedPid: () => pid, openOf: (party) => open[party], restore: () => spy.mockRestore() };
 }
 
 /** How long the harness itself may take to reach each rendezvous before it fails the test. */
@@ -116,14 +139,14 @@ export async function raceUnderPause(
     await withDeadline(Promise.race([pause.reached, settlesEarly(a, 'the first mutation')]), 'the pause marker');
     const pid = pause.pausedPid();
     if (pid === undefined) throw new Error('the pause fired without a backend pid');
-    if (!pause.backendsOf('first').includes(pid)) throw new Error('the paused transaction is not one the first mutation opened');
+    if (!pause.openOf('first').some((c) => c.pid === pid)) throw new Error('the paused transaction is not one the first mutation opened');
     // The contender is a transaction the second mutation opened: tagged by its async context, not by when it began.
     const b = start('second', second);
     const polling = { stop: false };
     try {
       await withDeadline(
         Promise.race([
-          untilContenderBlockedBy(pid, () => pause.backendsOf('second'), polling),
+          untilContenderBlockedBy(pid, () => pause.openOf('second'), polling),
           settlesEarly(b, 'the second mutation'),
         ]),
         'the second transaction blocking on the paused one',
@@ -153,20 +176,25 @@ async function withDeadline<T>(p: Promise<T>, what: string): Promise<T> {
 }
 
 /**
- * Wait until a transaction of the second mutation (`contenders`: the backends of the transactions it opened) is blocked by the paused
- * transaction's backend (`pg_blocking_pids(contender)` names it). Another backend, or a wait on any other lock, does not
- * count.
+ * Wait until an open transaction of the second mutation (`contenders`) is blocked by the paused transaction's backend
+ * (`pg_blocking_pids(contender)` names it). The backend must still run under that transaction's own tag in the same
+ * statement that reads its blockers, so a PID the second mutation used earlier and an unrelated transaction now holds
+ * does not count; nor does another backend, or a wait on any other lock.
  */
 async function untilContenderBlockedBy(
   pausedPid: number,
-  contenders: () => readonly number[],
+  contenders: () => readonly Contender[],
   polling: { stop: boolean },
 ): Promise<void> {
   while (!polling.stop) {
-    const pids = contenders().filter((p) => p !== pausedPid);
-    if (pids.length > 0) {
+    const live = contenders().filter((c) => c.pid !== pausedPid);
+    if (live.length > 0) {
+      const pids = live.map((c) => c.pid);
+      const tags = live.map((c) => c.tag);
       const [{ n }] = await db.$queryRaw<{ n: number }[]>`
-        SELECT count(*)::int AS n FROM unnest(${pids}::int[]) AS c(pid)
+        SELECT count(*)::int AS n
+        FROM unnest(${pids}::int[], ${tags}::text[]) AS c(pid, tag)
+        JOIN pg_stat_activity a ON a.pid = c.pid AND a.application_name = c.tag
         WHERE ${pausedPid}::int = ANY(pg_blocking_pids(c.pid))
       `;
       if (n > 0) return;
