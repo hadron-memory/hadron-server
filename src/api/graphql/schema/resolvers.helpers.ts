@@ -1901,6 +1901,15 @@ export function userOwnedAppMemberWhere(userId: string): Prisma.AppWhereInput {
 }
 
 /**
+ * hadron-internal#103 (cor:dmo:050:02 "Built for a user-owned App", cor:dmo:050:12): the same arm for a member holding the
+ * OWNER role only. The prefilter of the inverse install lists (`Agent.apps`, `Agent.appAgents`), which answer "this App runs
+ * this Agent", the fact a plain member is withheld. A prefilter only: the row check in those resolvers decides.
+ */
+export function userOwnedAppOwnerMemberWhere(userId: string): Prisma.AppWhereInput {
+  return { ownerUserId: { not: null }, members: { some: { userId, role: APP_OWNER_MEMBER_ROLE } } };
+}
+
+/**
  * #5636 (Holger R1, 2026-11-30): is the caller a real, non-impersonated user holding a CURRENT AppMember row, of any role, on
  * this live USER-owned App? Same point query as {@link isUserOwnedAppOwnerMember} minus the role. Admits to the App RECORD
  * only; what a plain member then sees is {@link appViewIsMemberOnly}'s projection.
