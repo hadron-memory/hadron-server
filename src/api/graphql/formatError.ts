@@ -23,6 +23,7 @@
  * so a new entry cannot be half-registered.
  */
 import { GraphQLError as GraphQLErrorClass, Kind, type GraphQLError, type GraphQLFormattedError } from 'graphql';
+import { isTaskRoleRunnableViolation, TASK_ROLE_NOT_RUNNABLE_CODE, TASK_ROLE_NOT_RUNNABLE_MESSAGE } from '../../lib/instructionRoles.js';
 import { publicErrorExtensions } from '../../lib/errorDiagnostics.js';
 import { faultRequestId, INTERNAL_ERROR_CODE, INTERNAL_ERROR_MESSAGE, logInternalFault } from '../../lib/internalFault.js';
 import { UrnNotQualifiedError, UrnParseError } from '../../lib/urn.js';
@@ -80,6 +81,14 @@ function mapping<E>(
 }
 
 const CLIENT_ERROR_MAPPINGS: readonly ClientErrorMapping[] = [
+  // #5489 review (Ella F1, Bob P2): the net under every node writer the doors' typed check does not reach (and a race past
+  // it): the database CHECK chk_nodes_task_role_runnable refusing a row answers its typed refusal with a fixed message,
+  // never the raw driver text (which echoes the row). Nothing was written: the statement failed.
+  mapping(
+    (err): err is unknown => isTaskRoleRunnableViolation(err),
+    () => ({ code: TASK_ROLE_NOT_RUNNABLE_CODE }),
+    { silenceInSentry: true, fixedMessageFor: () => TASK_ROLE_NOT_RUNNABLE_MESSAGE },
+  ),
   // #5009: an owner reached a limit. The caller's to resolve (delete, or ask the owner), so silenced; the extensions are the contract.
   // #5019: `NODE_CONTENT_TOO_LARGE` with `maxBytes` only, never the measured size. A caller's input is not a server fault.
   mapping(
