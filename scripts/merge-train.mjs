@@ -1,0 +1,580 @@
+#!/usr/bin/env node
+/**
+ * hadron-server#5901 — the local merge train, scripted. Slice 1 (#5903): the skeleton and `list`.
+ *
+ * The merge-train operator (role `merge-train-operator`) merges ready PRs into `main` in local batches. This script does
+ * the mechanical steps and leaves the operator only the judgement calls: which PRs go in, and whether to push. Later
+ * slices add `build` (#5904), `test` (#5905), `push` (#5906) and `record` (#5907) to the dispatch table below.
+ *
+ *   node scripts/merge-train.mjs list --operator <worker name> [--pr <n>]... [--json]
+ *
+ * `list` reads every open non-draft PR (or the `--pr` ones), marks each ELIGIBLE or HELD with every reason, and plans
+ * the next train. Never ELIGIBLE by default: a missing fact or a failed command is a HELD reason, not a pass.
+ *
+ * Holger's rulings of 2026-12-02 (#5901 comment 7341481885): a task asks for a work RESULT, not how it is done. So
+ * there are no merge-time marker lines: the completion manager creates a MERGE task (a child of its own completion task)
+ * that the platform assigns to a merge-train operator, with an optional priority; a hold is the operator's own act; a
+ * production preflight is a fact about the PR (it carries a migration; Hugo's receipt at the head).
+ *
+ * ## Where each fact comes from (#5901 gate delta 1, each confirmed against live output on 2026-12-02)
+ *
+ * - Open PRs: `gh api repos/<repo>/pulls?state=open&per_page=100 --paginate` (REST: GraphQL quota runs out).
+ * - Head SHA, `mergeable_state`, draft, open or closed: `gh api repos/<repo>/pulls/<n>`. A PR that is not open (closed or
+ *   merged, e.g. named with `--pr`) is HELD, and so is every `mergeable_state` but `clean`.
+ * - Changed files: `gh api repos/<repo>/pulls/<n>/files --paginate`, each entry's `filename` and, for a rename, its
+ *   `previous_filename` (a migration renamed out of `prisma/migrations/` still counts). The endpoint lists at most 3000
+ *   files, so a list of 3000 or more may be cut short and is HELD.
+ * - PR comments (preflight receipts): `gh api repos/<repo>/issues/<n>/comments --paginate`.
+ * - Tasks carrying the PR: `hadron team task list --ref <PR URL> --ref-kind pull-request` and
+ *   `hadron team task list --source <PR URL>` (each `--limit 200 --json`), joined by id. Both are read because a task
+ *   created with only `--source` has no pull-request reference (the completion task on hadron-server#5773, AT0.11999.14).
+ * - The build task: the root among those tasks (its parent is not one of them) with a `pr.frozen` event for this PR
+ *   (`hadron team events --task <id> --type pr.frozen --newest --limit 1 --json`; payload `{head, pullRequest}`). The
+ *   newest one is the frozen head.
+ * - Seats at the head: `hadron team pr readiness <build> --head <sha> --json` (`{ready, head, slots}`; exit 5 with
+ *   PR_HEAD_NOT_FROZEN when the head is not the frozen one). Printed per seat (slot, verdict, seat task, counts).
+ * - The ready call: `hadron team events --task <build> --type pr.ready --newest --limit 200 --json`, payload `{head}`.
+ *   **`pr.ready` is the BUILD ASSIGNEE's ready call** (`recordReadyCall`, src/api/graphql/schema/resolvers.prProtocol.ts,
+ *   which only the build task's assignee may call, at the frozen head, once readiness is READY). A coordinator's ready
+ *   call is a different act and is not read as one (#5903, Xenophon's CHECKED condition; confirmed on AT0.12170.1,
+ *   hadron-server#5860, whose `pr.ready` actor is the build assignee).
+ * - The completion tasks: the OPEN (PENDING or STARTED) children of the build task that are not seats (a seat carries
+ *   `properties["review.slot"]`), from `hadron team task list --parent <build> --limit 200 --json`. No title is read.
+ * - The merge task (#5901: "created by the completion manager and assigned to a merge-train-operator"): an OPEN task
+ *   carrying the PR (above) whose parent is one of those completion tasks, created by that completion task's assignee
+ *   (compared by worker id; a missing id never matches), and assigned to the
+ *   operator (`--operator <worker name>`, compared without case; without it every PR is HELD, never passed unchecked).
+ *   No title is read. The invariant this rests on (Xenophon's Q1 (a) ruling on #5908): under its own completion task
+ *   the completion manager gives the operator exactly ONE task carrying the PR, and that task is the merge task; other
+ *   work for the operator goes in a task that does not carry the PR. Two such tasks are MERGE_TASK_AMBIGUOUS.
+ * - The priority: the merge task's `properties.priority`, exactly `P1`, `P2`, `P3` or `P4`; absent or null is P4. Any
+ *   other value is unreadable and HELD. (Only a coordinator may ask for P1 or P2; who wrote the property is not
+ *   recorded on the task, so the script cannot check it, and the operator does.)
+ * - A migration PR's preflight receipt (`judgePreflight`, shared with the #5906 push guard; Xenophon's ruling on #5903,
+ *   runbook `hrn:node:hadronmemory.com:dev:ops:alpha:prod-preflight-receipts` §5 and §6): a comment on this PR by a
+ *   repository member (author association OWNER, MEMBER or COLLABORATOR) whose first line is
+ *   exactly `PROD PREFLIGHT RECEIPT — PASS`, with a line `PR: <repo name>#<n> at <full SHA>` and one `<dir> sha256 <hash>` per
+ *   migration. It is bound to the migrations, not the head: it holds at a later head while every listed hash equals
+ *   the sha256 of that `migration.sql` at the PR head (`gh api repos/<repo>/contents/<path>?ref=<head>`, base64), and
+ *   it lists every migration the PR adds or changes. HELD when: no such receipt (a FAIL one, one for another PR, or a
+ *   non-member's is none); a hash changed or a migration is not listed; the receipt is over 72 hours old; or main has
+ *   gained a migration since the receipt (a directory in main's `prisma/migrations` now that was not there at the
+ *   receipt SHA's merge base with main, `gh api repos/<repo>/compare/main...<sha> --jq {base: .merge_base_commit.sha}` then
+ *   `gh api repos/<repo>/git/trees/<ref>:prisma/migrations`; a directory with the PR's own name counts too). Only this
+ *   PR's member receipts are looked up, and one whose lookup fails holds only itself. **Stated residual until #5914**
+ *   (Xenophon's Q2 (b) ruling on #5908; `HELP`, `MAIN_MIGRATION_MANUAL`): the merge base is not main when the
+ *   preflight ran. It can be older (over-holds), and it can already hold a migration that reached main after the
+ *   receipt through a commit the PR shares (missed), so every migration row asks for a manual main-migration check.
+ *   Whether that newer
+ *   migration touches the same tables is the operator's call; the script never passes it. A change under
+ *   `prisma/migrations/` that is not a present `migration.sql` (a removed or renamed-away migration, a lock file) has no
+ *   hash to check and is HELD on its own.
+ *
+ * ## The train (#5903; Holger's rulings 5 and 6)
+ *
+ * `planTrain` boards ELIGIBLE PRs only: a P1 goes alone (the earliest P1 by its merge task's arrival); otherwise P2,
+ * then P3, then P4, each by the arrival of its merge task, up to `TRAIN_CAP` (6). It never waits to fill.
+ *
+ * The blocked window (the hourly pg_dump) is the fixed :15-:27 until #5911 gives the App a merge schedule;
+ * `inBlockedWindow` is the one function the push guard (#5906) uses.
+ *
+ * The script runs only `gh` and `hadron`, through an injectable runner, so the tests drive it with fake output. It
+ * holds, reads and stores no credential.
+ */
+import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { pathToFileURL } from 'node:url';
+
+export const DEFAULT_REPO = 'hadron-memory/hadron-server';
+
+/** Every HELD reason `list` can give. Each one has a test that turns red when its check is removed. */
+export const HELD = Object.freeze({
+  NOT_OPEN: 'NOT_OPEN',
+  DRAFT: 'DRAFT',
+  CONFLICTING: 'CONFLICTING',
+  MERGEABILITY_UNKNOWN: 'MERGEABILITY_UNKNOWN',
+  NOT_CLEAN: 'NOT_CLEAN',
+  NO_BUILD_TASK: 'NO_BUILD_TASK',
+  BUILD_TASK_AMBIGUOUS: 'BUILD_TASK_AMBIGUOUS',
+  HEAD_NOT_FROZEN: 'HEAD_NOT_FROZEN',
+  NOT_READY: 'NOT_READY',
+  NO_READY_CALL: 'NO_READY_CALL',
+  NO_MERGE_TASK: 'NO_MERGE_TASK',
+  MERGE_TASK_AMBIGUOUS: 'MERGE_TASK_AMBIGUOUS',
+  MERGE_TASK_NOT_OPERATOR: 'MERGE_TASK_NOT_OPERATOR',
+  MERGE_TASK_UNREADABLE: 'MERGE_TASK_UNREADABLE',
+  PREFLIGHT_NO_RECEIPT: 'PREFLIGHT_NO_RECEIPT',
+  PREFLIGHT_HASH_CHANGED: 'PREFLIGHT_HASH_CHANGED',
+  PREFLIGHT_RECEIPT_STALE: 'PREFLIGHT_RECEIPT_STALE',
+  PREFLIGHT_MAIN_MIGRATION: 'PREFLIGHT_MAIN_MIGRATION',
+  MIGRATION_UNVERIFIABLE: 'MIGRATION_UNVERIFIABLE',
+  DATA_UNAVAILABLE: 'DATA_UNAVAILABLE',
+});
+
+/** At most this many PRs board one train (Holger's ruling 6; raised if PRs pile up again). */
+export const TRAIN_CAP = 6;
+
+/** The pg_dump window, minutes past the hour, inclusive. Fixed until #5911 supplies the App's merge schedule. */
+export const BLOCKED_WINDOW = Object.freeze({ fromMinute: 15, toMinute: 27 });
+
+/** Whether `now` falls in the blocked window (:15:00 through :27:59, any hour). The push guard (#5906) calls this. */
+export function inBlockedWindow(now = new Date()) {
+  const m = now.getUTCMinutes();
+  return m >= BLOCKED_WINDOW.fromMinute && m <= BLOCKED_WINDOW.toMinute;
+}
+
+const PRIORITIES = ['P1', 'P2', 'P3', 'P4'];
+const DEFAULT_PRIORITY = 'P4';
+/** The pull-request files endpoint lists at most this many files. */
+const FILES_CAP = 3000;
+const TRUSTED_ASSOCIATIONS = new Set(['OWNER', 'MEMBER', 'COLLABORATOR']);
+const OPEN = new Set(['PENDING', 'STARTED']);
+/** A receipt older than this at merge is HELD (runbook §6). */
+export const RECEIPT_MAX_AGE_MS = 72 * 60 * 60 * 1000;
+const MIGRATION_SQL = /^prisma\/migrations\/([^/]+)\/migration\.sql$/;
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Facts read from a task or a comment
+// ---------------------------------------------------------------------------------------------------------------------
+
+/** The merge task's priority: `{ priority }` for P1-P4 (absent or null is P4), `{ error }` for anything else. */
+export function mergePriority(task) {
+  const props = task?.properties;
+  if (props === undefined) return { priority: DEFAULT_PRIORITY };
+  if (props === null || typeof props !== 'object' || Array.isArray(props)) return { error: 'its properties are not an object' };
+  const p = props.priority;
+  if (p === undefined || p === null) return { priority: DEFAULT_PRIORITY };
+  if (typeof p === 'string' && PRIORITIES.includes(p)) return { priority: p };
+  return { error: `properties.priority is ${JSON.stringify(p)}, not one of ${PRIORITIES.join(', ')}` };
+}
+
+/**
+ * Parse one comment body as a PASSING preflight receipt in the runbook's format (§5), or return null. First line
+ * `PROD PREFLIGHT RECEIPT — PASS` (bold allowed); a line `PR: <repo name>#<n> at <40-hex SHA>` (the SHA may be in
+ * backticks); each `<migration dir> sha256 <64-hex>` pair anywhere in the body (a `prisma/migrations/…/migration.sql`
+ * path and backticks allowed). A quoted receipt is not one: the first line must be the header.
+ * Returns `{ repoName, number, sha, hashes: Map<dir, sha256> }`.
+ */
+export function parseReceipt(body) {
+  const lines = String(body ?? '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  const first = (lines[0] ?? '').replace(/^[*_#\s]+|[*_\s]+$/g, '');
+  if (!/^PROD PREFLIGHT RECEIPT\s*[—–-]+\s*PASS$/.test(first)) return null;
+  let pr = null;
+  for (const l of lines) {
+    const m = /^PR:\s*(\S+)#(\d+)\s+at\s+`?([0-9a-f]+)`?(?:\s|$)/.exec(l);
+    if (m) { pr = m; break; }
+  }
+  if (!pr || !/^[0-9a-f]{40}$/.test(pr[3])) return null;
+  const hashes = new Map();
+  for (const m of String(body).matchAll(/`?(?:prisma\/migrations\/)?(\d{14}_[A-Za-z0-9_-]+)(?:\/migration\.sql)?`?\s+sha256\s+`?([0-9a-f]{64})\b/g)) hashes.set(m[1], m[2]);
+  return { repoName: pr[1], number: Number(pr[2]), sha: pr[3], hashes };
+}
+
+/**
+ * The preflight verdict for a migration PR (runbook §6, Xenophon's ruling on #5903); the #5906 push guard calls it too.
+ * `p` is `{ repo, number, migrations: Map<dir, sha256 at the PR head>, unverifiable: [path], comments: [{id, url, assoc,
+ * body, createdAt}], trees: Map<receipt sha, Set<dir>> (main's migration dirs at that SHA's merge base with main),
+ * mainMigrations: Set<dir> (main's now), now }`. Main's newer migrations are those on main now and not at the merge
+ * base: the PR's own directories are not excused, so a same-named directory main gained since is HELD (#5908 LOCAL F2).
+ * Returns `{ migration, receipt, reasons: [{code, detail}] }`; no reasons means the receipt holds.
+ */
+export function judgePreflight(p) {
+  const reasons = [];
+  const held = (code, detail) => reasons.push({ code, detail });
+  const migration = p.migrations.size > 0 || p.unverifiable.length > 0;
+  if (!migration) return { migration, receipt: null, reasons };
+  for (const path of p.unverifiable) held(HELD.MIGRATION_UNVERIFIABLE, `${path} changes under prisma/migrations/ with no migration.sql at the head to hash: the operator decides`);
+  if (p.migrations.size === 0) return { migration, receipt: null, reasons };
+
+  const name = p.repo.split('/')[1];
+  const receipts = p.comments
+    .filter((c) => TRUSTED_ASSOCIATIONS.has(c.assoc))
+    .map((c) => ({ c, r: parseReceipt(c.body) }))
+    .filter(({ r }) => r && r.repoName === name && r.number === p.number)
+    .sort((a, b) => b.c.id - a.c.id);
+  if (receipts.length === 0) {
+    held(HELD.PREFLIGHT_NO_RECEIPT, 'a migration PR with no member PASS preflight receipt for this PR');
+    return { migration, receipt: null, reasons };
+  }
+
+  const problems = ({ c, r }) => {
+    const out = [];
+    for (const [dir, hash] of p.migrations) {
+      const listed = r.hashes.get(dir);
+      if (!listed) out.push({ code: HELD.PREFLIGHT_HASH_CHANGED, detail: `${dir} is not listed in the receipt` });
+      else if (listed !== hash) out.push({ code: HELD.PREFLIGHT_HASH_CHANGED, detail: `${dir} sha256 is ${hash.slice(0, 12)} at the head, ${listed.slice(0, 12)} in the receipt` });
+    }
+    for (const dir of r.hashes.keys()) if (!p.migrations.has(dir)) out.push({ code: HELD.PREFLIGHT_HASH_CHANGED, detail: `the receipt lists ${dir}, which the PR no longer adds or changes` });
+    const at = Date.parse(c.createdAt ?? '');
+    if (!Number.isFinite(at)) out.push({ code: HELD.PREFLIGHT_RECEIPT_STALE, detail: 'the receipt has no readable time' });
+    else if (p.now - at > RECEIPT_MAX_AGE_MS) out.push({ code: HELD.PREFLIGHT_RECEIPT_STALE, detail: `the receipt is ${Math.floor((p.now - at) / 3600000)} h old (over 72 h)` });
+    const then = p.trees.get(r.sha);
+    if (!then) out.push({ code: HELD.DATA_UNAVAILABLE, detail: `main's migrations at the merge base of the receipt's ${short(r.sha)} were not read` });
+    else {
+      const newer = [...p.mainMigrations].filter((d) => !then.has(d)).sort();
+      if (newer.length) out.push({ code: HELD.PREFLIGHT_MAIN_MIGRATION, detail: `main gained ${newer.join(', ')} since the receipt: same tables is the operator's call` });
+    }
+    return out;
+  };
+  const good = receipts.find((x) => problems(x).length === 0);
+  if (good) return { migration, receipt: good.c.url, reasons };
+  reasons.push(...problems(receipts[0]));
+  return { migration, receipt: null, reasons };
+}
+
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Classification: pure, over the facts `collect` gathers
+// ---------------------------------------------------------------------------------------------------------------------
+
+/**
+ * Decide ELIGIBLE or HELD for one PR. `facts` is what `collect` gathered; every missing fact is a HELD reason.
+ */
+export function classify(facts) {
+  const reasons = [];
+  const held = (code, detail) => reasons.push({ code, detail });
+  for (const e of facts.errors ?? []) held(HELD.DATA_UNAVAILABLE, e);
+
+  const pr = facts.pr;
+  if (pr) {
+    if (pr.prState !== 'open') held(HELD.NOT_OPEN, `the PR is ${pr.prState ?? 'in an unknown state'}, not open`);
+    if (pr.draft) held(HELD.DRAFT, 'the PR is a draft');
+    if (pr.state === 'dirty') held(HELD.CONFLICTING, 'mergeable_state is dirty: merge main first');
+    else if (!pr.state || pr.state === 'unknown') held(HELD.MERGEABILITY_UNKNOWN, `mergeable_state is ${pr.state ?? 'missing'}: ask again`);
+    else if (pr.state !== 'clean') held(HELD.NOT_CLEAN, `mergeable_state is ${pr.state}, not clean`);
+  }
+  const head = pr?.head;
+
+  const builds = facts.buildTasks ?? [];
+  if (builds.length === 0) held(HELD.NO_BUILD_TASK, 'no task carrying this PR has a pr.frozen event for it');
+  else if (builds.length > 1) held(HELD.BUILD_TASK_AMBIGUOUS, `${builds.length} tasks froze this PR: ${builds.map((b) => b.handle).join(', ')}`);
+  const build = builds.length === 1 ? builds[0] : null;
+
+  if (build) {
+    if (!head || build.frozenHead !== head) held(HELD.HEAD_NOT_FROZEN, `frozen head ${short(build.frozenHead)} is not the PR head ${short(head)}`);
+    if (facts.readiness?.ready !== true) held(HELD.NOT_READY, describeReadiness(facts.readiness));
+    if (!head || !(facts.readyCalls ?? []).includes(head)) held(HELD.NO_READY_CALL, `no pr.ready (the build assignee's ready call) at ${short(head)}`);
+  }
+
+  // The merge task (#5901): open, carrying the PR, a child of an open child of the build task that is not a seat (the
+  // completion task), and created by that completion task's assignee (the completion manager). No title is read.
+  const completions = build ? (facts.children ?? []).filter((t) => t.parentTaskId === build.id && OPEN.has(t.status) && !isSeat(t)) : [];
+  const completionById = new Map(completions.map((t) => [t.id, t]));
+  const candidates = (facts.tasks ?? []).filter((t) => {
+    const c = OPEN.has(t.status) ? completionById.get(t.parentTaskId) : undefined;
+    return c !== undefined && sameWorker(t.createdBy, c.assignee);
+  });
+  let merge = null;
+  if (build && candidates.length === 0) {
+    held(HELD.NO_MERGE_TASK, `no open merge task carrying this PR under an open non-seat child of ${build.handle}, created by that child's assignee`);
+  } else if (candidates.length > 0 && !facts.operator) {
+    held(HELD.MERGE_TASK_NOT_OPERATOR, `no --operator given: the merge task's assignee (${names(candidates)}) is not checked`);
+  } else if (candidates.length > 0) {
+    const mine = candidates.filter((t) => (t.assignee?.name ?? '').toLowerCase() === facts.operator.toLowerCase());
+    if (mine.length === 0) held(HELD.MERGE_TASK_NOT_OPERATOR, `${candidates.map((t) => t.handle).join(', ')} assigned to ${names(candidates)}, not ${facts.operator}`);
+    else if (mine.length > 1) held(HELD.MERGE_TASK_AMBIGUOUS, `${mine.length} open merge tasks for ${facts.operator}: ${mine.map((t) => t.handle).join(', ')}`);
+    else merge = mine[0];
+  }
+
+  let priority = null;
+  if (merge) {
+    const p = mergePriority(merge);
+    if (p.error) held(HELD.MERGE_TASK_UNREADABLE, `${merge.handle}: ${p.error}`);
+    else priority = p.priority;
+  }
+
+  if ((facts.fileEntries ?? 0) >= FILES_CAP) held(HELD.DATA_UNAVAILABLE, `files: ${facts.fileEntries} entries, at GitHub's ${FILES_CAP}-file cap, so the list may be cut short`);
+  const pre = judgePreflight({
+    repo: facts.repo, number: facts.number, comments: facts.comments ?? [], now: facts.now,
+    migrations: facts.migrations ?? new Map(), unverifiable: facts.unverifiable ?? [],
+    trees: facts.receiptTrees ?? new Map(), mainMigrations: facts.mainMigrations ?? new Set(),
+  });
+  for (const r of pre.reasons) held(r.code, r.detail);
+  const { migration, receipt } = pre;
+
+  const seats = (facts.readiness?.slots ?? []).map((x) => ({ slot: x.slot, verdict: x.verdict ?? null, state: x.state ?? null, task: x.currentTaskId ?? null, head: x.head ?? null, counts: x.counts === true }));
+  return {
+    status: reasons.length === 0 ? 'ELIGIBLE' : 'HELD',
+    reasons,
+    seats,
+    build: build?.handle ?? null,
+    completion: merge ? (completions.find((t) => t.id === merge.parentTaskId)?.handle ?? null) : null,
+    merge: merge?.handle ?? null,
+    priority,
+    mergeCreatedAt: merge?.createdAt ?? null,
+    migration,
+    receipt,
+    manualCheck: migration ? MAIN_MIGRATION_MANUAL : null,
+  };
+}
+
+const isSeat = (t) => t.properties !== null && typeof t.properties === 'object' && t.properties['review.slot'] !== undefined;
+/** Same worker by id; a missing id is never a match. */
+const sameWorker = (a, b) => typeof a?.id === 'string' && a.id !== '' && a.id === b?.id;
+const names = (tasks) => [...new Set(tasks.map((t) => t.assignee?.name ?? 'nobody'))].join(', ');
+
+function describeReadiness(r) {
+  if (!r) return 'readiness unavailable';
+  if (r.error) return `readiness refused: ${r.error}`;
+  const missing = (r.slots ?? []).filter((s) => !s.counts).map((s) => `${s.slot}=${s.verdict ?? s.state ?? '?'}`);
+  return `not READY${missing.length ? ` (${missing.join(', ')})` : ''}`;
+}
+
+const short = (sha) => (sha ? String(sha).slice(0, 8) : '(none)');
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The train plan
+// ---------------------------------------------------------------------------------------------------------------------
+
+const byArrival = (a, b) => String(a.mergeCreatedAt ?? '').localeCompare(String(b.mergeCreatedAt ?? '')) || a.number - b.number;
+
+/**
+ * The next train from `list`'s rows: ELIGIBLE only; a P1 alone; otherwise by priority, then the merge task's arrival,
+ * up to `cap`. Returns `{ prs, rule, cap }`.
+ */
+export function planTrain(rows, { cap = TRAIN_CAP } = {}) {
+  const eligible = rows.filter((r) => r.status === 'ELIGIBLE');
+  const p1 = eligible.filter((r) => r.priority === 'P1').sort(byArrival);
+  if (p1.length > 0) return { prs: [p1[0].number], rule: 'P1: merged alone', cap };
+  const rank = (r) => PRIORITIES.indexOf(r.priority ?? DEFAULT_PRIORITY);
+  const order = [...eligible].sort((a, b) => rank(a) - rank(b) || byArrival(a, b));
+  return { prs: order.slice(0, cap).map((r) => r.number), rule: `by priority, then arrival, at most ${cap}`, cap };
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Collection: the commands, through an injectable runner
+// ---------------------------------------------------------------------------------------------------------------------
+
+/** The default runner: run a command without a shell. Returns `{ code, stdout, stderr }`. */
+export function spawnRunner(cmd, args) {
+  const r = spawnSync(cmd, args, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+  return { code: r.status ?? 1, stdout: r.stdout ?? '', stderr: r.stderr ?? (r.error ? String(r.error) : '') };
+}
+
+class DataError extends Error {}
+
+function runJson(run, cmd, args, { allowCodes = [0] } = {}) {
+  const r = run(cmd, args);
+  if (!allowCodes.includes(r.code)) throw new DataError(`${cmd} ${args.slice(0, 4).join(' ')} exited ${r.code}`);
+  try {
+    return { code: r.code, value: JSON.parse(r.stdout) };
+  } catch {
+    throw new DataError(`${cmd} ${args.slice(0, 4).join(' ')} printed no JSON`);
+  }
+}
+
+/** `gh api … --jq '.[] | …'` prints one JSON value per line. */
+function runJsonLines(run, cmd, args) {
+  const r = run(cmd, args);
+  if (r.code !== 0) throw new DataError(`${cmd} ${args.slice(0, 3).join(' ')} exited ${r.code}`);
+  try {
+    return r.stdout.split('\n').filter((l) => l.trim()).map((l) => JSON.parse(l));
+  } catch {
+    throw new DataError(`${cmd} ${args.slice(0, 3).join(' ')} printed a line that is not JSON`);
+  }
+}
+
+/** The open PR numbers, drafts included (classify holds a draft; `list` leaves them out). */
+export function openPulls(run, repo) {
+  return runJsonLines(run, 'gh', ['api', `repos/${repo}/pulls?state=open&per_page=100`, '--paginate', '--jq', '.[] | {number, draft}']);
+}
+
+/** Gather the facts for one PR. A failed command becomes an error in `facts.errors`, never a silent pass. */
+export function collect(run, repo, number, operator, now = Date.now()) {
+  const url = `https://github.com/${repo}/pull/${number}`;
+  const facts = { repo, number, url, operator: operator ?? null, now, errors: [] };
+  const step = (what, fn) => {
+    try { return fn(); } catch (e) {
+      if (!(e instanceof DataError)) throw e;
+      facts.errors.push(`${what}: ${e.message}`);
+      return undefined;
+    }
+  };
+  const page = (what, args) => {
+    const v = step(what, () => runJson(run, 'hadron', ['team', 'task', 'list', ...args, '--limit', '200', '--json']).value);
+    if (v?.hasMore) facts.errors.push(`${what}: more than 200 tasks`);
+    return v?.tasks ?? [];
+  };
+
+  facts.pr = step('pull', () => runJson(run, 'gh', ['api', `repos/${repo}/pulls/${number}`, '--jq', '{draft, head: .head.sha, ref: .head.ref, state: .mergeable_state, prState: .state}']).value);
+  const entries = step('files', () => runJsonLines(run, 'gh', ['api', `repos/${repo}/pulls/${number}/files?per_page=100`, '--paginate', '--jq', '.[] | {f: .filename, p: .previous_filename, s: .status}']));
+  facts.fileEntries = entries?.length;
+  facts.comments = step('comments', () => runJsonLines(run, 'gh', ['api', `repos/${repo}/issues/${number}/comments?per_page=100`, '--paginate', '--jq', '.[] | {id, url: .html_url, assoc: .author_association, createdAt: .created_at, body}']));
+  collectMigrations(run, repo, facts, entries ?? [], step);
+
+  const byId = new Map();
+  for (const t of [...page('tasks by reference', ['--ref', url, '--ref-kind', 'pull-request']), ...page('tasks by source', ['--source', url])]) byId.set(t.id, t);
+  facts.tasks = [...byId.values()];
+
+  facts.buildTasks = [];
+  for (const t of facts.tasks.filter((x) => !byId.has(x.parentTaskId))) {
+    const ev = step(`pr.frozen of ${t.handle}`, () => runJson(run, 'hadron', ['team', 'events', '--task', t.id, '--type', 'pr.frozen', '--newest', '--limit', '1', '--json']).value);
+    const last = ev?.events?.[0];
+    if (last && last.payload?.pullRequest === url) facts.buildTasks.push({ id: t.id, handle: t.handle, frozenHead: last.payload.head });
+  }
+
+  if (facts.buildTasks.length === 1) {
+    const build = facts.buildTasks[0];
+    if (facts.pr?.head) {
+      facts.readiness = step('readiness', () => {
+        const r = runJson(run, 'hadron', ['team', 'pr', 'readiness', build.id, '--head', facts.pr.head, '--json'], { allowCodes: [0, 5] });
+        return r.value?.error ? { ready: false, error: r.value.error.serverCode ?? r.value.error.message } : r.value;
+      });
+      const ready = step('pr.ready', () => runJson(run, 'hadron', ['team', 'events', '--task', build.id, '--type', 'pr.ready', '--newest', '--limit', '200', '--json']).value);
+      facts.readyCalls = (ready?.events ?? []).filter((e) => e.type === 'pr.ready').map((e) => e.payload?.head).filter(Boolean);
+    }
+    facts.children = page('children of the build task', ['--parent', build.id]);
+  }
+  return facts;
+}
+
+/**
+ * The migration facts `judgePreflight` needs: the sha256 of each present `migration.sql` the PR adds or changes, at the
+ * PR head; the other paths under `prisma/migrations/` (unverifiable); and, when there is a migration, the migration
+ * directories on main now and at each member receipt's SHA.
+ */
+function collectMigrations(run, repo, facts, entries, step) {
+  facts.migrations = new Map();
+  facts.unverifiable = [];
+  for (const e of entries) {
+    for (const path of [e.f, e.p]) {
+      if (typeof path !== 'string' || !path.startsWith('prisma/migrations/')) continue;
+      const m = MIGRATION_SQL.exec(path);
+      if (m && path === e.f && e.s !== 'removed') facts.migrations.set(m[1], null);
+      else if (!facts.unverifiable.includes(path)) facts.unverifiable.push(path);
+    }
+  }
+  if (facts.migrations.size === 0) return;
+  const head = facts.pr?.head;
+  for (const dir of [...facts.migrations.keys()]) {
+    const hash = head ? step(`sha256 of ${dir}`, () => {
+      const r = runJson(run, 'gh', ['api', `repos/${repo}/contents/prisma/migrations/${dir}/migration.sql?ref=${head}`, '--jq', '{encoding, content}']).value;
+      if (r?.encoding !== 'base64' || typeof r.content !== 'string') throw new DataError(`gh api contents of ${dir} gave no base64 content`);
+      return createHash('sha256').update(Buffer.from(r.content.replace(/\s/g, ''), 'base64')).digest('hex');
+    }) : undefined;
+    if (hash) facts.migrations.set(dir, hash);
+    else { facts.migrations.delete(dir); if (!head) facts.errors.push(`sha256 of ${dir}: no PR head`); }
+  }
+  const dirs = (ref) => {
+    const r = runJson(run, 'gh', ['api', `repos/${repo}/git/trees/${ref}:prisma/migrations`, '--jq', '{truncated, dirs: [.tree[] | select(.type == "tree") | .path]}']).value;
+    if (r?.truncated !== false || !Array.isArray(r.dirs)) throw new DataError(`gh api trees of ${ref} is truncated or unreadable`);
+    return new Set(r.dirs);
+  };
+  facts.mainMigrations = step('migrations on main', () => dirs('main'));
+  // Main as it stood at each of THIS PR's member receipts: the receipt SHA's merge base with main. A lookup that fails
+  // holds only its own receipt (judgePreflight reports it if no other receipt holds), never the whole PR.
+  facts.receiptTrees = new Map();
+  const name = repo.split('/')[1];
+  for (const c of facts.comments ?? []) {
+    if (!TRUSTED_ASSOCIATIONS.has(c.assoc)) continue;
+    const r = parseReceipt(c.body);
+    if (!r || r.repoName !== name || r.number !== facts.number || facts.receiptTrees.has(r.sha)) continue;
+    try {
+      const base = runJson(run, 'gh', ['api', `repos/${repo}/compare/main...${r.sha}`, '--jq', '{base: .merge_base_commit.sha}']).value?.base;
+      if (typeof base !== 'string' || !/^[0-9a-f]{40}$/.test(base)) throw new DataError(`no merge base for ${short(r.sha)}`);
+      facts.receiptTrees.set(r.sha, dirs(base));
+    } catch (e) {
+      if (!(e instanceof DataError)) throw e;
+    }
+  }
+}
+
+/** `list`: one row per PR. */
+export function list(run, { repo = DEFAULT_REPO, prs = [], operator = null, now = Date.now() } = {}) {
+  let numbers = prs;
+  if (numbers.length === 0) numbers = openPulls(run, repo).filter((p) => !p.draft).map((p) => p.number);
+  return numbers.map((n) => {
+    const facts = collect(run, repo, n, operator, now);
+    return { number: n, head: facts.pr?.head ?? null, mergeableState: facts.pr?.state ?? null, ...classify(facts) };
+  });
+}
+
+function render(rows, plan) {
+  const lines = [];
+  for (const r of rows) {
+    lines.push(`#${r.number}  ${r.status}  head ${short(r.head)}  ${r.mergeableState ?? '?'}  build ${r.build ?? '-'}  completion ${r.completion ?? '-'}  merge ${r.merge ?? '-'} ${r.priority ?? '-'}`);
+    if (r.seats?.length) lines.push(`    seats: ${r.seats.map((x) => `${x.slot}=${x.verdict ?? x.state ?? '?'} (${x.task ?? 'no seat'}, ${x.counts ? 'counts' : 'does not count'})`).join('; ')}`);
+    if (r.migration) lines.push(`    migration: preflight receipt ${r.receipt ?? 'none at this head'}`);
+    if (r.manualCheck) lines.push(`    ${r.manualCheck}`);
+    for (const x of r.reasons) lines.push(`    HELD ${x.code}: ${x.detail}`);
+  }
+  const eligible = rows.filter((r) => r.status === 'ELIGIBLE').length;
+  lines.push(`${eligible} ELIGIBLE, ${rows.length - eligible} HELD`);
+  lines.push(`next train: ${plan.prs.length ? plan.prs.map((n) => `#${n}`).join(' ') : '(none)'}  (${plan.rule})`);
+  lines.push(`blocked window: :${BLOCKED_WINDOW.fromMinute}-:${BLOCKED_WINDOW.toMinute}${inBlockedWindow() ? ' (NOW)' : ''}`);
+  return lines.join('\n');
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The command line
+// ---------------------------------------------------------------------------------------------------------------------
+
+export function parseArgs(argv) {
+  const [command, ...rest] = argv;
+  const opts = { command, json: false, prs: [], operator: null, repo: DEFAULT_REPO };
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a === '--json') opts.json = true;
+    else if (a === '--pr') opts.prs.push(positiveInt(rest[++i], '--pr'));
+    else if (a === '--operator') opts.operator = required(rest[++i], '--operator');
+    else if (a === '--repo') opts.repo = required(rest[++i], '--repo');
+    else throw new UsageError(`unknown argument: ${a}`);
+  }
+  return opts;
+}
+
+class UsageError extends Error {}
+const required = (v, flag) => { if (!v || v.startsWith('--')) throw new UsageError(`${flag} needs a value`); return v; };
+const positiveInt = (v, flag) => { if (!/^[1-9]\d*$/.test(v ?? '')) throw new UsageError(`${flag} needs a PR number`); return Number(v); };
+
+const COMMANDS = {
+  list: (run, opts) => {
+    const rows = list(run, opts);
+    const plan = planTrain(rows);
+    return opts.json ? JSON.stringify({ rows, train: plan, blockedWindow: BLOCKED_WINDOW }, null, 2) : render(rows, plan);
+  },
+};
+
+export const USAGE = 'usage: node scripts/merge-train.mjs list --operator <worker name> [--pr <n>]... [--repo <owner/name>] [--json]';
+
+/**
+ * The stated residual of the main-migration check (Xenophon's Q2 (b) ruling on #5908; removed by #5914). The baseline
+ * is the receipt SHA's merge base with main NOW, not main when the preflight ran, and the receipt does not record that.
+ */
+export const MAIN_MIGRATION_MANUAL = 'main-migration check: by hand until #5914 (the baseline is the receipt SHA\'s merge base with main, not main when the preflight ran)';
+export const HELP = [
+  USAGE,
+  '',
+  'Residual until #5914: "main gained a migration since the receipt" is judged against the receipt SHA\'s merge base with',
+  'main now, because the receipt does not record main\'s SHA. That base can be older than the preflight (a migration main',
+  'had by then is held), and it can already hold a migration that reached main AFTER the receipt through a commit the PR',
+  'shares (that migration is MISSED). For every migration PR, check main\'s migrations since the receipt by hand before',
+  'it boards a train; each such row says so.',
+].join('\n');
+
+/** Run the command line; returns the exit code. */
+export function main(argv, { run = spawnRunner, out = console.log, err = console.error } = {}) {
+  let opts;
+  try {
+    opts = parseArgs(argv);
+  } catch (e) {
+    if (!(e instanceof UsageError)) throw e;
+    err(`${e.message}\n${USAGE}`);
+    return 2;
+  }
+  const command = COMMANDS[opts.command];
+  if (opts.command === '--help' || opts.command === 'help') { out(HELP); return 0; }
+  if (!command) { err(USAGE); return 2; }
+  try {
+    out(command(run, opts));
+    return 0;
+  } catch (e) {
+    if (!(e instanceof DataError)) throw e;
+    err(e.message);
+    return 1;
+  }
+}
+
+if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
+  process.exitCode = main(process.argv.slice(2));
+}
