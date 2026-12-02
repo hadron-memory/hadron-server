@@ -13,6 +13,31 @@ afterEach(() => { rmSync(dir, { recursive: true, force: true }); });
 const entry = (at: number) => ({ state: 'ambiguous' as const, coverage: ['T:1'], receiver: 'term#inc', at,
   detail: 'unconfirmed', text: 'old', handle: 'term', requestId: `r${at}` });
 
+type Descendant = { pid: number; startTime: string };
+const DECIMAL = /^\d+$/;
+/**
+ * #5863 item 7: is the validated descendant PID gone? ESRCH says gone. A PID that still answers is the descendant
+ * unless /proc shows another start time (a reused PID). If the reused process exits between the probe and the /proc
+ * read (ENOENT), the probe runs again, a bounded number of times, so a vanishing process is never a false failure.
+ * Without a recorded start time only ESRCH counts. A stat record whose start time is not a decimal string is reported
+ * as malformed, never read as reuse. Any other error is thrown.
+ */
+const probeDescendantGone = ({ pid, startTime }: Descendant,
+  io: { kill: (pid: number) => void; readStat: (pid: number) => string }, attempts = 3): boolean => {
+  if (startTime !== '' && !DECIMAL.test(startTime)) throw new Error(`malformed recorded start time for PID ${pid}`);
+  for (let i = 0; i < attempts; i++) {
+    try { io.kill(pid); } catch (e: any) { if (e?.code === 'ESRCH') return true; throw e; }
+    if (!startTime) return false; // no /proc in the child: only ESRCH counts
+    let stat: string;
+    try { stat = io.readStat(pid); } catch (e: any) { if (e?.code === 'ENOENT') continue; throw e; } // vanished: probe again
+    const close = stat.lastIndexOf(')');
+    const now = close < 0 ? undefined : stat.slice(close + 2).split(' ')[19];
+    if (now === undefined || !DECIMAL.test(now)) throw new Error(`malformed /proc/${pid}/stat record`);
+    return now !== startTime; // another start time: a reused PID, so the descendant is gone
+  }
+  return false;
+};
+
 describe('#5754 durable retention', () => {
   it('rejects an invalid worker ID before creating a queue-bearing record', () => {
     const state: Record<string, any> = {};
@@ -97,25 +122,23 @@ describe('#5754 escalation child deadline', () => {
    * group until it is reaped, so a correct runner has already waited out the reaper. A zombie is therefore NOT accepted
    * (that would let a kill-without-reap runner pass) and nothing is polled. The one residual is PID reuse: if the PID
    * answers but /proc shows another start time, the number names a different process and the descendant is gone.
-   * Without /proc only ESRCH counts. Only this validated PID is ever probed (signal 0), never a group.
+   * Without /proc only ESRCH counts; the probe itself is probeDescendantGone above. Only this validated PID is ever probed (signal 0), never a group.
    */
   const handshake = (started: string): string => {
     const tmp = `${started}.tmp`;
     return `const fs=require('fs'); let st=''; try { const s=fs.readFileSync('/proc/self/stat','utf8'); st=s.slice(s.lastIndexOf(')')+2).split(' ')[19]; } catch {} ` +
       `fs.writeFileSync(${JSON.stringify(tmp)}, process.pid+' '+st); fs.renameSync(${JSON.stringify(tmp)}, ${JSON.stringify(started)});`;
   };
-  const descendantOf = (started: string): { pid: number; startTime: string } => {
+  const descendantOf = (started: string): Descendant => {
     const [pidText, startTime = ''] = readFileSync(started, 'utf8').split(' ');
     const pid = Number(pidText);
     expect(Number.isSafeInteger(pid) && pid > 0).toBe(true);
+    expect(startTime === '' || DECIMAL.test(startTime)).toBe(true); // empty only where the child had no /proc
     return { pid, startTime };
   };
-  const descendantGone = ({ pid, startTime }: { pid: number; startTime: string }): boolean => {
-    try { process.kill(pid, 0); } catch (e: any) { if (e?.code === 'ESRCH') return true; throw e; }
-    let stat: string;
-    try { stat = readFileSync(`/proc/${pid}/stat`, 'utf8'); } catch { return false; } // no /proc: only ESRCH counts
-    return Boolean(startTime) && stat.slice(stat.lastIndexOf(')') + 2).split(' ')[19] !== startTime; // reused PID
-  };
+  const descendantGone = (d: Descendant): boolean => probeDescendantGone(d, {
+    kill: (pid) => process.kill(pid, 0), readStat: (pid) => readFileSync(`/proc/${pid}/stat`, 'utf8'),
+  });
 
   it('does not leave a background descendant after the CLI parent exits', async () => {
     const marker = join(dir, 'background-ran'), started = join(dir, 'background-started');
@@ -145,4 +168,42 @@ describe('#5754 escalation child deadline', () => {
     await new Promise((resolve) => setTimeout(resolve, 1300));
     expect(existsSync(marker)).toBe(false);
   }, 15000);
+});
+
+describe('#5863 descendant probe (deterministic)', () => {
+  const err = (code: string) => Object.assign(new Error(code), { code });
+  const stat = (start: string) => `123 (node) S ${Array.from({ length: 18 }, (_, i) => String(i + 1)).join(' ')} ${start} 0 0`;
+  const d = { pid: 123, startTime: '500' };
+
+  it('reads ESRCH as gone', () => {
+    expect(probeDescendantGone(d, { kill: () => { throw err('ESRCH'); }, readStat: () => { throw new Error('unread'); } })).toBe(true);
+  });
+
+  it('re-probes when a reused PID exits between the probe and the /proc read (probe ok, stat ENOENT, re-probe ESRCH)', () => {
+    const kills: number[] = [];
+    const io = {
+      kill: (pid: number) => { kills.push(pid); if (kills.length > 1) throw err('ESRCH'); },
+      readStat: () => { throw err('ENOENT'); },
+    };
+    expect(probeDescendantGone(d, io)).toBe(true);
+    expect(kills).toEqual([123, 123]);
+  });
+
+  it('accepts another start time as a reused PID, and the same start time is the descendant still alive', () => {
+    expect(probeDescendantGone(d, { kill: () => {}, readStat: () => stat('501') })).toBe(true);
+    expect(probeDescendantGone(d, { kill: () => {}, readStat: () => stat('500') })).toBe(false);
+  });
+
+  it('reports a malformed stat record or recorded start time instead of reading it as reuse', () => {
+    expect(() => probeDescendantGone(d, { kill: () => {}, readStat: () => '123 (node) S 1 2' })).toThrow(/malformed/);
+    expect(() => probeDescendantGone(d, { kill: () => {}, readStat: () => 'garbage' })).toThrow(/malformed/);
+    expect(() => probeDescendantGone(d, { kill: () => {}, readStat: () => stat('x1') })).toThrow(/malformed/);
+    expect(() => probeDescendantGone({ pid: 123, startTime: 'abc' }, { kill: () => {}, readStat: () => stat('1') })).toThrow(/malformed/);
+  });
+
+  it('without a recorded start time only ESRCH counts, and a PID that keeps vanishing then answering is not gone', () => {
+    expect(probeDescendantGone({ pid: 123, startTime: '' }, { kill: () => {}, readStat: () => stat('9') })).toBe(false);
+    expect(probeDescendantGone(d, { kill: () => {}, readStat: () => { throw err('ENOENT'); } })).toBe(false);
+    expect(() => probeDescendantGone(d, { kill: () => { throw err('EPERM'); }, readStat: () => stat('1') })).toThrow(/EPERM/);
+  });
 });
