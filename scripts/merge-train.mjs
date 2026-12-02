@@ -15,8 +15,11 @@
  * ## Where each fact comes from (#5901 gate delta 1, each confirmed against live output on 2026-12-02)
  *
  * - Open PRs: `gh api repos/<repo>/pulls?state=open&per_page=100 --paginate` (REST: GraphQL quota runs out).
- * - Head SHA, `mergeable_state`, draft: `gh api repos/<repo>/pulls/<n>`.
- * - Changed files (a migration needs a prod-preflight receipt): `gh api repos/<repo>/pulls/<n>/files --paginate`.
+ * - Head SHA, `mergeable_state`, draft, open or closed: `gh api repos/<repo>/pulls/<n>`. A PR that is not open (closed or
+ *   merged, e.g. named with `--pr`) is HELD.
+ * - Changed files (a migration needs a prod-preflight receipt): `gh api repos/<repo>/pulls/<n>/files --paginate`, with
+ *   each entry's `filename` and, for a rename, its `previous_filename` (a migration renamed out of the directory still
+ *   counts). The endpoint lists at most 3000 files, so a list of 3000 or more may be cut short and is HELD.
  * - PR comments (markers and receipts): `gh api repos/<repo>/issues/<n>/comments --paginate`.
  * - Tasks referencing the PR: `hadron team task list --ref <PR URL> --ref-kind pull-request --limit 200 --json`.
  * - The build task: the root among those tasks (its parent is not one of them) with a `pr.frozen` event for this PR
@@ -31,7 +34,7 @@
  *   call is a different act and is not read as one (#5903, Xenophon's CHECKED condition; confirmed on AT0.12170.1,
  *   hadron-server#5860, whose `pr.ready` actor is the build assignee).
  * - The completion task: an open (PENDING or STARTED) child of the build task whose title starts `Complete` and whose
- *   title or description names the head (the full SHA or its first 8 characters). With `--operator`, its assignee must be
+ *   title or description names the head (the full SHA or its first 8 characters, in either). With `--operator`, its assignee must be
  *   that worker.
  *
  * ## Merge-time markers (#5901 gate delta 2)
@@ -44,8 +47,10 @@
  *   prod-preflight: receipt <URL>        the URL of a comment on THIS PR, by a member, whose body names the full head SHA
  *   merge-hold: <reason>                 HELD
  *
- * A line that starts with one of these keys (any case, after an optional list bullet) but does not match its form exactly
- * is unreadable, and an unreadable marker is HELD. A PR that changes `prisma/migrations/` needs a receipt whether or not
+ * A line is read as a marker when it starts with one of these keys (any case) once the Markdown a member would plausibly
+ * write around it is removed: a quote (`>`), a list bullet (`-`, `*`, `+`, `1.`, `1)`), a task box (`[ ]`, `[x]`), and code
+ * or emphasis (`` ` ``, `*`, `_`) around the key, the colon or the whole line. A marker line that does not then match its
+ * form exactly is unreadable, and an unreadable marker is HELD. A key mentioned mid-line, in prose, is not a marker. A PR that changes `prisma/migrations/` needs a receipt whether or not
  * it says `prod-preflight: required` (the push guard of #5906 refuses it too).
  *
  * The script runs only `gh` and `hadron`, through an injectable runner, so the tests drive it with fake output. It
@@ -58,6 +63,7 @@ export const DEFAULT_REPO = 'hadron-memory/hadron-server';
 
 /** Every HELD reason `list` can give. Each one has a test that turns red when its check is removed. */
 export const HELD = Object.freeze({
+  NOT_OPEN: 'NOT_OPEN',
   DRAFT: 'DRAFT',
   CONFLICTING: 'CONFLICTING',
   MERGEABILITY_UNKNOWN: 'MERGEABILITY_UNKNOWN',
@@ -75,6 +81,8 @@ export const HELD = Object.freeze({
   DATA_UNAVAILABLE: 'DATA_UNAVAILABLE',
 });
 
+/** The pull-request files endpoint lists at most this many files. */
+const FILES_CAP = 3000;
 const TRUSTED_ASSOCIATIONS = new Set(['OWNER', 'MEMBER', 'COLLABORATOR']);
 const SHA40 = /^[0-9a-f]{40}$/;
 
@@ -90,16 +98,40 @@ const MARKER_FORMS = [
   { re: /^merge-hold:\s*(\S.*)$/, apply: (m, out) => { out.holds.push(m[1].trim()); } },
 ];
 
+const EMPHASIS = /[`*_]/;
+
+/**
+ * One line with the Markdown around a marker removed (security P2-1 on #5908): quotes, list bullets, task boxes, and code
+ * or emphasis at the start, around the key's colon and at the end. A member who writes `` `merge-hold: x` `` or
+ * `**merge-hold:** x` means a hold, so it must hold, not be ignored. Returns null when the line holds no marker key.
+ */
+function markerLine(raw) {
+  let line = raw.trim();
+  for (let prev = null; prev !== line;) {
+    prev = line;
+    line = line
+      .replace(/^>\s*/, '')
+      .replace(/^(?:[-*+]|\d+[.)])\s+/, '')
+      .replace(/^\[[ xX]\]\s+/, '')
+      .trim();
+  }
+  while (line && EMPHASIS.test(line[0])) line = line.slice(1);
+  const key = MARKER_KEYS.find((k) => line.toLowerCase().startsWith(k));
+  if (!key) return null;
+  let rest = line.slice(key.length).replace(/^[`*_]*:[`*_]*/, ':');
+  while (rest && EMPHASIS.test(rest[rest.length - 1])) rest = rest.slice(0, -1);
+  return `${line.slice(0, key.length)}${rest}`.trim();
+}
+
 /**
  * Parse the merge-time markers in one text. Returns `{ dumpWindow, preflightRequired, receipts, holds, unreadable }`;
- * `unreadable` holds every line that starts with a marker key but is not one of the exact forms.
+ * `unreadable` holds every marker line (see `markerLine`) that is not one of the exact forms.
  */
 export function parseMarkers(text) {
   const out = { dumpWindow: false, preflightRequired: false, receipts: [], holds: [], unreadable: [] };
   for (const raw of String(text ?? '').split(/\r?\n/)) {
-    const line = raw.trim().replace(/^[-*]\s+/, '');
-    const key = MARKER_KEYS.find((k) => line.toLowerCase().startsWith(k));
-    if (!key) continue;
+    const line = markerLine(raw);
+    if (line === null) continue;
     const form = MARKER_FORMS.find((f) => f.re.test(line));
     if (!form) { out.unreadable.push(line); continue; }
     form.apply(line.match(form.re), out);
@@ -153,6 +185,7 @@ export function classify(facts) {
 
   const pr = facts.pr;
   if (pr) {
+    if (pr.prState !== 'open') held(HELD.NOT_OPEN, `the PR is ${pr.prState ?? 'in an unknown state'}, not open`);
     if (pr.draft) held(HELD.DRAFT, 'the PR is a draft');
     if (pr.state === 'dirty') held(HELD.CONFLICTING, 'mergeable_state is dirty: merge main first');
     else if (!pr.state || pr.state === 'unknown') held(HELD.MERGEABILITY_UNKNOWN, `mergeable_state is ${pr.state ?? 'missing'}: ask again`);
@@ -188,6 +221,7 @@ export function classify(facts) {
   for (const reason of markers.holds) held(HELD.MERGE_HOLD, reason);
 
   const migration = (facts.files ?? []).some((f) => f.startsWith('prisma/migrations/'));
+  if ((facts.fileEntries ?? 0) >= FILES_CAP) held(HELD.DATA_UNAVAILABLE, `files: ${facts.fileEntries} entries, at GitHub's ${FILES_CAP}-file cap, so the list may be cut short`);
   if (markers.preflightRequired || migration) {
     const ok = markers.receipts.some((url) => receiptHoldsAt(url, { repo: facts.repo, number: facts.number, head, comments }));
     if (!ok) held(HELD.PREFLIGHT_NO_RECEIPT, `${migration ? 'a migration PR' : 'prod-preflight: required'} with no receipt at ${short(head)}`);
@@ -203,7 +237,7 @@ function completionTasks(tasks, buildId, head) {
     t.parentTaskId === buildId
     && (t.status === 'PENDING' || t.status === 'STARTED')
     && /^Complete\b/.test(t.title ?? '')
-    && (`${t.title} ${t.description ?? ''}`.includes(head) || (t.title ?? '').includes(head.slice(0, 8))));
+    && `${t.title ?? ''} ${t.description ?? ''}`.includes(head.slice(0, 8)));
 }
 
 function describeReadiness(r) {
@@ -265,8 +299,10 @@ export function collect(run, repo, number, operator) {
     }
   };
 
-  facts.pr = step('pull', () => runJson(run, 'gh', ['api', `repos/${repo}/pulls/${number}`, '--jq', '{draft, head: .head.sha, ref: .head.ref, state: .mergeable_state}']).value);
-  facts.files = step('files', () => runJsonLines(run, 'gh', ['api', `repos/${repo}/pulls/${number}/files?per_page=100`, '--paginate', '--jq', '.[] | .filename | tojson']));
+  facts.pr = step('pull', () => runJson(run, 'gh', ['api', `repos/${repo}/pulls/${number}`, '--jq', '{draft, head: .head.sha, ref: .head.ref, state: .mergeable_state, prState: .state}']).value);
+  const entries = step('files', () => runJsonLines(run, 'gh', ['api', `repos/${repo}/pulls/${number}/files?per_page=100`, '--paginate', '--jq', '.[] | {f: .filename, p: .previous_filename}']));
+  facts.fileEntries = entries?.length;
+  facts.files = entries?.flatMap((e) => [e.f, e.p].filter((x) => typeof x === 'string'));
   facts.comments = step('comments', () => runJsonLines(run, 'gh', ['api', `repos/${repo}/issues/${number}/comments?per_page=100`, '--paginate', '--jq', '.[] | {id, assoc: .author_association, body}']));
 
   const listed = step('tasks', () => runJson(run, 'hadron', ['team', 'task', 'list', '--ref', url, '--ref-kind', 'pull-request', '--limit', '200', '--json']).value);
