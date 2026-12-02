@@ -501,6 +501,9 @@ describe('#5903 a migration PR\'s preflight receipt is bound to its migrations, 
     expect(codes(listOne(big).row)).toContain('DATA_UNAVAILABLE');
     const cut = migrationWorld(hugo()); cut.treeTruncated = true;
     expect(codes(listOne(cut).row)).toContain('DATA_UNAVAILABLE');
+    // a merge base that is not a full SHA (a branch name answers a tree too) is never read as main at the receipt
+    const odd = migrationWorld(hugo()); odd.bases[RECEIPT_SHA] = 'main';
+    expect(codes(listOne(odd).row)).toEqual(['DATA_UNAVAILABLE']);
   });
 
   it('judgePreflight on its own (as the #5906 push guard calls it) holds a receipt whose SHA\'s migrations were not read', () => {
