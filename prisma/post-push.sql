@@ -1078,6 +1078,12 @@ INSERT INTO usage_activity_rollup_state (id, applies_from, complete)
 VALUES (1, hadron_usage_cell((now() AT TIME ZONE 'UTC')::timestamp) + interval '15 minutes', false)
 ON CONFLICT (id) DO NOTHING;
 
+-- #5607: the read fold's unique index and the rollup delete function that skips folded reads. One source, shared verbatim
+-- with migration 20261202170000_usage_read_fold (pinned by src/test/migrations/usageReadFold5607.test.ts). AFTER
+-- usage-activity-rollup-invariants.sql, whose delete function it replaces.
+\ir usage-read-fold-invariants.sql
+INSERT INTO usage_read_fold_state (id, folded_before) VALUES (1, NULL) ON CONFLICT (id) DO NOTHING;
+
 -- #2479: per-trigger run budget limits.
 \ir trigger-run-budget-invariants.sql
 

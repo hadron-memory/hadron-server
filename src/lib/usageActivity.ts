@@ -127,17 +127,26 @@ async function rollupMiddle(
   from: Date,
   to: Date,
 ): Promise<{ from: Date; to: Date } | null> {
-  const [state] = await db.$queryRaw<Array<{ applies_from: Date; complete: boolean }>>`
-    SELECT applies_from, complete FROM usage_activity_rollup_state WHERE id = 1`;
+  const [state] = await db.$queryRaw<Array<{ applies_from: Date; complete: boolean; folded_before: Date | null }>>`
+    SELECT r.applies_from, r.complete, f.folded_before
+    FROM usage_activity_rollup_state r LEFT JOIN usage_read_fold_state f ON f.id = 1
+    WHERE r.id = 1`;
   if (!state) return null;
-  const firstWhole = Math.ceil(from.getTime() / ROLLUP_CELL_MS) * ROLLUP_CELL_MS;
+  // #5607: reads before the fold boundary are no longer in usage_events, only in the cells. An edge cell that lies
+  // wholly before the boundary is therefore counted WHOLE from the cells, on both edges alike (the one direction the
+  // spec FIT asked for; at most 15 minutes each side). A window inside the last 90 days is unchanged and exact.
+  const folded = state.complete && state.folded_before ? state.folded_before.getTime() : null;
+  const wholeBeforeFold = (cellStart: number) => folded !== null && cellStart + ROLLUP_CELL_MS <= folded;
+  const fromCell = Math.floor(from.getTime() / ROLLUP_CELL_MS) * ROLLUP_CELL_MS;
+  const toCell = Math.floor(to.getTime() / ROLLUP_CELL_MS) * ROLLUP_CELL_MS;
+  const firstWhole = wholeBeforeFold(fromCell) ? fromCell : Math.ceil(from.getTime() / ROLLUP_CELL_MS) * ROLLUP_CELL_MS;
   // `applies_from` is cell-aligned by construction; rounding it up keeps a hand-set boundary from leaving the events
   // between it and the next cell edge in neither the rollup nor the raw range.
   const maintainedFrom = Math.ceil(state.applies_from.getTime() / ROLLUP_CELL_MS) * ROLLUP_CELL_MS;
   // Whole cells are only trusted from ROLLUP_MIN_MS on: before it some zones had offsets that are not multiples of 15
   // minutes (Amsterdam 1937, Monrovia 1972), so a cell could straddle a local midnight. Those times use the raw rows.
   const start = Math.max(ROLLUP_MIN_MS, state.complete ? firstWhole : Math.max(firstWhole, maintainedFrom));
-  const end = Math.floor(to.getTime() / ROLLUP_CELL_MS) * ROLLUP_CELL_MS;
+  const end = toCell < to.getTime() && wholeBeforeFold(toCell) ? toCell + ROLLUP_CELL_MS : toCell;
   return start < end ? { from: new Date(start), to: new Date(end) } : null;
 }
 

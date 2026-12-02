@@ -2425,6 +2425,44 @@ model UsageActivityRollupState {
   @@map("usage_activity_rollup_state")
 }
 
+/// A daily count of `read` UsageEvents for one node, made by folding the raw rows older than 90 days (#5607, Holger's
+/// option 3 on #1443; hrn:node:hadronmemory.com:specs:cor:dmo:080:02). The raw rows it replaces are deleted in the same
+/// transaction, so a read is counted either here or in `usage_events`, never both.
+///
+/// Relationships: none by foreign key, on purpose, like UsageEvent's own `memoryId` and `nodeLoc`: the counts outlive
+/// the node and the memory. `memoryId`, `nodeLoc` and `nodeId` are copied from the folded rows (each may be null, as
+/// there); `day` is the UTC day of their `createdAt`. A count carries no user, session, App or key: a fold keeps
+/// volume only, never who read (hrn:node:hadronmemory.com:specs:cor:acl:090:01).
+///
+/// Behaviour: written only by the fold job (src/jobs/foldReadUsageEvents.ts), which adds to a row and never lowers
+/// it. One row per (memoryId, nodeLoc, nodeId, day), nulls equal: the unique index is on COALESCEd columns, which
+/// Prisma cannot model, so it lives in prisma/usage-read-fold-invariants.sql. The per-user and per-memory 15-minute
+/// cells (UsageActivityCell) keep these reads as well.
+model UsageNodeReadDay {
+  id       BigInt   @id @default(autoincrement())
+  memoryId String?  @map("memory_id")
+  nodeLoc  String?  @map("node_loc")
+  nodeId   String?  @map("node_id")
+  day      DateTime @db.Date
+  reads    BigInt
+
+  @@index([memoryId, nodeLoc])
+  @@map("usage_node_read_days")
+}
+
+/// The single row (`id = 1`) that says how far the read fold has gone (#5607): every `read` UsageEvent created before
+/// `foldedBefore` has been folded into UsageNodeReadDay, except the newest activity row of a session that was open
+/// when it was folded. Null until the first complete run. `foldedBefore` is always the start of a UTC day.
+///
+/// Readers use it to know where raw reads end: the usage-activity reader counts a 15-minute edge cell wholly before
+/// it as a whole cell, and the rollup's drift check and backfill leave cells before it alone.
+model UsageReadFoldState {
+  id           Int       @id @default(1)
+  foldedBefore DateTime? @map("folded_before")
+
+  @@map("usage_read_fold_state")
+}
+
 /// The definition of an agent: what a builder creates, and what an organization or a person installs. One row
 /// holds the agent's identity (`urn`, `name`), a pointer to the memory with its instructions (`systemMemoryId`),
 /// and the policies it declares for every installation.

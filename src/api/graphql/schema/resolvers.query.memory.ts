@@ -280,13 +280,29 @@ export const memoryQueries = {
         where: { memoryId: resolvedMemoryId, nodeLoc: { not: null } },
         _count: { id: true },
       });
-      return rows.map((r: { nodeLoc: string | null; type: string; _count: { id: number } }) => ({
+      const entries = rows.map((r: { nodeLoc: string | null; type: string; _count: { id: number } }) => ({
         // nodeLoc is non-null here (guarded in the where above); Prisma's
         // groupBy result type still widens it to string | null.
         nodeLoc: r.nodeLoc as string,
         type: r.type,
         count: r._count.id,
       }));
+      // #5607: reads older than 90 days are folded into daily per-node counts and their raw rows deleted, so a node's
+      // `read` total is its raw reads plus its folded ones. Scoped by the same memory column, so another memory's
+      // counts never reach this one (the gate above already ran).
+      const folded = await ctx.db.usageNodeReadDay.groupBy({
+        by: ['nodeLoc'],
+        where: { memoryId: resolvedMemoryId, nodeLoc: { not: null } },
+        _sum: { reads: true },
+      });
+      for (const f of folded) {
+        const n = Number(f._sum.reads ?? 0);
+        if (n === 0) continue;
+        const read = entries.find((e) => e.nodeLoc === f.nodeLoc && e.type === 'read');
+        if (read) read.count += n;
+        else entries.push({ nodeLoc: f.nodeLoc as string, type: 'read', count: n });
+      }
+      return entries;
     },
 
     // #2044 (cor:agt:040:06): the App's install memory for an Agent. Creates nothing; a

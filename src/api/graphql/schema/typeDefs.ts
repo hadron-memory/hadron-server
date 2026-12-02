@@ -2110,6 +2110,11 @@ export const typeDefs = `#graphql
     only: userId, organizationId and actionArgs are null, appId is kept only when
     it is the calling App's own, and sessionId is this session's id. Admins get the
     same, and an impersonated read is not the target's own session.
+
+    #5607 (hrn:node:hadronmemory.com:specs:cor:dmo:080:02): read events older than 90 days are folded into daily
+    per-node counts and their rows deleted, so they are not listed here, also not in the caller's own activity:
+    a folded count carries no user and is never attributed to anyone.
+    The newest activity event of a session that is still open is kept, so its last activity is unchanged.
     """
     events: [UsageEvent!]!
     """
@@ -11131,6 +11136,10 @@ export const typeDefs = `#graphql
 
     Access control is identical and unchanged (#802) — see usageEvents below.
     Deprecated for redundancy, NOT because this field is unsafe.
+
+    #5607 (hrn:node:hadronmemory.com:specs:cor:dmo:080:02): read events older than 90 days are folded into daily
+    per-node counts and their rows deleted, so they are not listed here, also not in the caller's own activity:
+    a folded count carries no user and is never attributed to anyone.
     """
     nodeUsage(loc: String!, limit: Int): [UsageEvent!]!
       @deprecated(reason: "Use usageEvents(loc: <loc>) — identical exact-match loc semantics and access scoping, plus PK/URN refs via nodeRef, type filtering, memoryRef scoping and paging (#802).")
@@ -11187,6 +11196,10 @@ export const typeDefs = `#graphql
     it can read now, plus its events attributed to no memory (ruling 0254); naming a node, loc or memory, it sees
     only its own events there, in memories it can read. It composes with the window, type and resource filters.
     Rows stay volume-only as above.
+
+    #5607 (hrn:node:hadronmemory.com:specs:cor:dmo:080:02): read events older than 90 days are folded into daily
+    per-node counts and their rows deleted, so they are not listed here, also not in the caller's own activity:
+    a folded count carries no user and is never attributed to anyone.
     """
     usageEvents(type: String, memoryRef: ID, nodeRef: ID, loc: String, since: DateTime, until: DateTime, appKey: ID, limit: Int, offset: Int): [UsageEvent!]!
     """
@@ -11295,6 +11308,10 @@ export const typeDefs = `#graphql
     Aggregated usage counts per node and type for a memory.
 
     Accepts the entity's ID or URN.
+
+    #5607 (hrn:node:hadronmemory.com:specs:cor:dmo:080:02): a node's read count includes its reads older than 90
+    days, which are kept as daily per-node counts after their events are deleted. The totals do not change when
+    reads are folded.
     """
     memoryUsageSummary(memoryRef: ID!): [UsageSummaryEntry!]!
 
@@ -11319,6 +11336,11 @@ export const typeDefs = `#graphql
     strings: from is INCLUSIVE, to is EXCLUSIVE, so adjacent windows tile
     without double-counting. Defaults to the 7 days ending now; a span longer
     than 366 days is clamped by moving from forward.
+
+    #5607 (hrn:node:hadronmemory.com:specs:cor:dmo:080:02): reads older than 90 days are folded and kept as
+    15-minute counts, so counts are exact for whole 15-minute cells. A window edge that falls inside a
+    15-minute cell lying wholly before the fold boundary counts that whole cell (on from and on to alike, at
+    most 15 minutes each side). A window inside the last 90 days is exact as before.
     """
     usageActivity(
       "Window start, inclusive. Default: to minus 7 days."
