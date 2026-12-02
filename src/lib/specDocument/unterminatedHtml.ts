@@ -1072,8 +1072,10 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
       // and escapes the second, as main does, and no reader loses the anchor).
       const start = RAW_TEXT_START.exec(text.slice(i + 2, tagEnd));
       const own = start === null ? null : CM_OPEN_TAG_PREFIX.exec(text.slice(i + 2 + start.index, tagEnd));
-      const hidden = own === null ? -1 : bogusHiddenTag(text, i, i + 2 + start.index + own[0].length - 1, hiddenCtx);
-      if (hidden !== -1) return hidden;
+      if (start !== null && own !== null) {
+        const hidden = bogusHiddenTag(text, i, i + 2 + start.index + own[0].length - 1, hiddenCtx);
+        if (hidden !== -1) return hidden;
+      }
     }
     if (i >= rawUntil && !RAW_TEXT.has(name) && name !== 'template' && name !== 'plaintext' && !(startsLine(i) && opensBlock)
       && !(isEnd ? CM_CLOSE_TAG : CM_OPEN_TAG).test(text.slice(i, tagEnd))) { i += 1; continue; }
