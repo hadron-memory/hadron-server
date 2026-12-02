@@ -86,10 +86,10 @@ const blankStrings = (code: string) => code.replace(/'(?:[^']|'')*'/g, (s) => `'
  */
 function thenPartAround(code: string, at: number): string | null {
   const bare = blankStrings(code);
-  const ifStarts = [...bare.slice(0, at).matchAll(/\bIF\b(?!\s+(?:NOT\s+)?EXISTS\b)/gi)].filter((m) => !/\bEND\s+$/i.test(bare.slice(0, m.index)));
+  const ifStarts = [...bare.slice(0, at).matchAll(/\bIF\b(?!\s+(?:NOT\s+)?EXISTS\b(?!\s*\())/gi)].filter((m) => !/\bEND\s+$/i.test(bare.slice(0, m.index)));
   const start = ifStarts.at(-1)?.index;
   if (start === undefined) return null;
-  const token = /\bEND\s+(?:IF|CASE|LOOP)\b|\bEND\b|\bIF\b(?!\s+(?:NOT\s+)?EXISTS\b)|\bCASE\b|\bBEGIN\b|\bLOOP\b|\bTHEN\b|\bELSIF\b|\bELSE\b/gi;
+  const token = /\bEND\s+(?:IF|CASE|LOOP)\b|\bEND\b|\bIF\b(?!\s+(?:NOT\s+)?EXISTS\b(?!\s*\())|\bCASE\b|\bBEGIN\b|\bLOOP\b|\bTHEN\b|\bELSIF\b|\bELSE\b/gi;
   token.lastIndex = start;
   let depth = 0;
   let body = -1;
@@ -117,7 +117,7 @@ function thenPartAround(code: string, at: number): string | null {
 /** Blank nested IF/CASE blocks: a conditional refusal does not prove the outer branch refuses. */
 function outerBranchOnly(code: string): string {
   const bare = blankStrings(code);
-  const tokens = /\bEND\s+(?:IF|CASE|LOOP)\b|\bEND\b|\bIF\b(?!\s+(?:NOT\s+)?EXISTS\b)|\bCASE\b|\bBEGIN\b|\bLOOP\b/gi;
+  const tokens = /\bEND\s+(?:IF|CASE|LOOP)\b|\bEND\b|\bIF\b(?!\s+(?:NOT\s+)?EXISTS\b(?!\s*\())|\bCASE\b|\bBEGIN\b|\bLOOP\b/gi;
   const stack: Array<'IF' | 'CASE' | 'BEGIN' | 'LOOP'> = [];
   let start = -1;
   let out = '';
