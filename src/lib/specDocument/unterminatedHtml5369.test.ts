@@ -320,3 +320,23 @@ describe('#5369 (#5388 QA at 722ea31f): an escape never uncovers what a hidden t
     expect(losers(body)).toEqual([]);
   });
 });
+
+describe('#5459: hidden raw-text starts split over lines', () => {
+  it.each([
+    ['bogus comment', '</ <xmp\nfoo>', '</ &lt;xmp\nfoo>'],
+    ['line-head block name', '<div/<xmp\nfoo>', '<div/&lt;xmp\nfoo>'],
+  ])('%s keeps the following anchor in all readers', (_name, body, expected) => {
+    expect(losers(body)).toEqual(ALL);
+    const out = escapeUnterminatedHtml(body);
+    expect(out).toBe(expected);
+    expect(losers(out)).toEqual([]);
+    expect(escapeUnterminatedHtml(out)).toBe(out);
+  });
+
+  it.each([
+    ['> </ <xmp\n> foo>', '> &lt;/ &lt;xmp\n> foo>'],
+    ['> <div/<xmp\n> foo>', '> &lt;div/&lt;xmp\n> foo>'],
+  ])('keeps main’s result across a following quote marker: %s', (body, expected) => {
+    expect(escapeUnterminatedHtml(body)).toBe(expected);
+  });
+});
