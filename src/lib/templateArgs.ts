@@ -73,7 +73,11 @@ function templateValue(value: unknown): unknown {
   return view;
 }
 
-/** #5749 (ruling QAP A): the longest JSON form of an object or array argument the `action-run` event stores. */
+/**
+ * #5749 (ruling QAP A): how much of the JSON form of an object or array argument the `action-run` event keeps: a prefix of
+ * this many UTF-16 code units, after which {@link USAGE_ACTION_ARG_CUT_MARKER} is appended (so a cut value is a little
+ * longer than this). A cut never splits a surrogate pair, so it may keep one unit fewer.
+ */
 export const USAGE_ACTION_ARG_JSON_MAX = 1000;
 /** Appended to a JSON form that was cut at {@link USAGE_ACTION_ARG_JSON_MAX}, so a reader can see it is not whole. */
 export const USAGE_ACTION_ARG_CUT_MARKER = '…[cut]';
@@ -93,12 +97,21 @@ export function usageActionArgs(args: Record<string, unknown> | undefined): Reco
 function usageText(value: unknown): string {
   if (value !== null && typeof value === 'object') {
     const json = jsonText(value);
-    return json.length > USAGE_ACTION_ARG_JSON_MAX ? json.slice(0, USAGE_ACTION_ARG_JSON_MAX) + USAGE_ACTION_ARG_CUT_MARKER : json;
+    if (json.length <= USAGE_ACTION_ARG_JSON_MAX) return json;
+    // A lone surrogate is not valid in the jsonb column (Postgres refuses it) and the recorder swallows that failure, so
+    // the whole event would be lost: do not cut between the two halves of a pair.
+    let end = USAGE_ACTION_ARG_JSON_MAX;
+    const last = json.charCodeAt(end - 1);
+    if (last >= 0xd800 && last <= 0xdbff) end -= 1;
+    return json.slice(0, end) + USAGE_ACTION_ARG_CUT_MARKER;
   }
   return String(value ?? '');
 }
 
-/** JSON of a value the caller sent (parsed JSON, so it has no cycle); a value with no JSON form keeps the old text. */
+/**
+ * JSON of an object or array argument. The caller's `args` is parsed JSON, so it has no cycle and no BigInt; a value that
+ * still has no JSON form (a throwing `toJSON`, or `undefined`) records the placeholder `[object Object]`, never a failure.
+ */
 function jsonText(value: object): string {
   try {
     return JSON.stringify(value) ?? '[object Object]';
