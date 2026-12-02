@@ -790,6 +790,11 @@ CREATE INDEX IF NOT EXISTS "nodes_msg_channel_seq_loc_c_idx"
 -- #5647: a boot-prompt source or rule is type system on every write (calls hadron_is_boot_prompt_role, above).
 \ir boot-prompt-part-type-invariants.sql
 
+-- #5485 — the task role family, the stage 1 retype of tasks and processes, and the CHECK that keeps a task role
+-- on a runnable row. One source, copied verbatim into migration 20261202120000_task_role_family (pinned by
+-- src/lib/taskRoleFamilyMigration5485.test.ts). After the boot-prompt invariants.
+\ir task-role-family.sql
+
 -- #1655: compiled automation versions.
 \ir automation-invariants.sql
 
@@ -868,6 +873,7 @@ CREATE INDEX IF NOT EXISTS "nodes_msg_channel_seq_loc_c_idx"
 \ir ticker-tick-code-invariants.sql
 \ir ticker-generated-live-unique.sql
 \ir agent-ticker-template-invariants.sql
+\ir agent-ticker-subscription-invariants.sql
 \ir delivery-settings-invariants.sql
 \ir channel-checks-invariants.sql
 
