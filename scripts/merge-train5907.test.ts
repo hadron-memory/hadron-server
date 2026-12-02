@@ -72,7 +72,7 @@ describe('#5907 record', () => {
     const w = world();
     const dir = mkdtempSync(join(tmpdir(), 'record5907-'));
     const path = join(dir, 'result.json');
-    const result = { version: 1, repo: 'hadron-memory/hadron-server', batchHead: HEAD, suite: 'PASS', wallSeconds: 240,
+    const result = { version: 1, repo: 'hadron-memory/hadron-server', batchHead: HEAD, baseMain: 'd'.repeat(40), suite: 'PASS', wallSeconds: 240,
       historical: false, prs: batch.prs.map((number, i) => ({ number, head: (i ? 'e' : 'c').repeat(40) })), dropped: [{ number: 5879 }] };
     const receipt = { version: 1, repo: result.repo, batchHead: HEAD, baseMain: 'd'.repeat(40), pushedAt: batch.pushedAt,
       prs: result.prs.map(({ number, head }) => ({ number, head })) };
@@ -191,7 +191,7 @@ describe('#5907 record', () => {
 
 describe('#5907 result and push receipt', () => {
   const result = {
-    version: 1, repo: 'hadron-memory/hadron-server', batchHead: HEAD, suite: 'PASS', wallSeconds: 240,
+    version: 1, repo: 'hadron-memory/hadron-server', batchHead: HEAD, baseMain: 'd'.repeat(40), suite: 'PASS', wallSeconds: 240,
     historical: false,
     prs: [{ number: 5812, head: 'c'.repeat(40) }], dropped: [{ number: 5879, reason: 'conflict' }],
   };
@@ -207,6 +207,7 @@ describe('#5907 result and push receipt', () => {
   });
   it('refuses mismatched heads, PR sets and historical test results', () => {
     expect(() => train.recordInputs(result, { ...receipt, batchHead: 'e'.repeat(40) }, 'sig')).toThrow();
+    expect(() => train.recordInputs(result, { ...receipt, baseMain: 'f'.repeat(40) }, 'sig')).toThrow();
     expect(() => train.recordInputs(result, { ...receipt, prs: [{ number: 5812, head: 'f'.repeat(40) }] }, 'sig')).toThrow();
     expect(() => train.recordInputs({ ...result, historical: true }, receipt, 'sig')).toThrow();
   });

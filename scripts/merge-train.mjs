@@ -347,7 +347,8 @@ export function recordInputs(result, receipt, signature) {
   const validSha = (v) => typeof v === 'string' && /^[0-9a-f]{40}$/.test(v);
   const validPr = (p) => p && Number.isSafeInteger(p.number) && p.number > 0 && validSha(p.head);
   if (result?.version !== 1 || receipt?.version !== 1 || result.repo !== receipt.repo ||
-      !validSha(result.batchHead) || result.batchHead !== receipt.batchHead || !validSha(receipt.baseMain) ||
+      !validSha(result.batchHead) || result.batchHead !== receipt.batchHead || !validSha(result.baseMain) ||
+      result.baseMain !== receipt.baseMain ||
       result.suite !== 'PASS' || result.historical !== false || !Array.isArray(result.prs) || !result.prs.length ||
       !Array.isArray(receipt.prs) || result.prs.some((p) => !validPr(p)) || receipt.prs.some((p) => !validPr(p)) ||
       !Array.isArray(result.dropped) || result.dropped.some((p) => !p || !Number.isSafeInteger(p.number) || p.number < 1))
