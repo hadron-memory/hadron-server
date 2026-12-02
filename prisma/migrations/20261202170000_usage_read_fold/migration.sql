@@ -43,8 +43,9 @@ CREATE UNIQUE INDEX IF NOT EXISTS usage_node_read_days_key
 -- Only the fold sets it (SET LOCAL, in the transaction that also writes the daily counts), so the per-user and
 -- per-memory 15-minute cells keep the reads the fold moved out of usage_events. Every other delete, and a deleted
 -- `write` row even with the setting on, nets the cells exactly as before.
+-- SET search_path is stated here because CREATE OR REPLACE without it resets the pin #5096's sweep gave the function.
 CREATE OR REPLACE FUNCTION hadron_usage_rollup_after_delete() RETURNS trigger
-LANGUAGE plpgsql AS $$
+LANGUAGE plpgsql SET search_path = public, pg_temp AS $$
 DECLARE floor_cell timestamp := hadron_usage_rollup_floor();
 DECLARE folding boolean := COALESCE(current_setting('hadron.usage_fold', true), '') = 'on';
 BEGIN
