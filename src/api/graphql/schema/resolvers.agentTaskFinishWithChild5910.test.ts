@@ -20,7 +20,7 @@ import { runAsActor } from '../../../lib/requestActor.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
 import { pendingTaskWakes } from '../../../lib/agentTasks/taskWakes.js';
 import { taskStallTick } from '../../../jobs/taskStallEvaluator.js';
-import { finishParentsWithChildren, FINISHED_BY_CHILDREN_NOTE } from './resolvers.agentTask.js';
+import { finishParentsWithChildren, FINISHED_BY_CHILDREN_NOTE, TASK_SUMMARY_MAX } from './resolvers.agentTask.js';
 import { resolvers, type Context } from './resolvers.js';
 
 vi.mock('../../../integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
@@ -118,6 +118,19 @@ describe('#5910: the chain finishes top to bottom', () => {
     expect(await wakeEvents(anne)).toEqual([]);
   });
 
+  it('a child summary at the input limit is copied whole at every level, after the note (blind/local P2 at d5c9fc54)', async () => {
+    const p = await root(true);
+    const c = await child(p, anne, liam, { finishWithChild: true });
+    const g = await child(c, liam, rook);
+    const long = `${'x'.repeat(TASK_SUMMARY_MAX - 3)}END`;
+    await finish(rook, g, { outcome: 'succeeded', summary: long, evidence: 'https://example.test/pr/9' });
+    for (const t of [c, p]) {
+      const s = (await row(t.id)).resultSummary ?? '';
+      expect(s.startsWith(FINISHED_BY_CHILDREN_NOTE)).toBe(true);
+      expect(s.endsWith(`\n\n${long}`)).toBe(true);
+    }
+  });
+
   it('per level: a parent without the flag is not finished and its owner is woken as today', async () => {
     const p = await root(true);
     const c = await child(p, anne, liam, { finishWithChild: false });
@@ -200,9 +213,22 @@ describe('#5910: concurrency, alarms, sessions', () => {
       const c = await child(await root(false), anne, liam, { finishWithChild: true });
       const g1 = await child(c, liam, rook);
       const g2 = await child(c, liam, tess);
-      await Promise.all([finish(rook, g1), finish(tess, g2)]);
-      expect((await row(c.id)).status).toBe('finished');
-      expect(await finishedEvents(c.id)).toHaveLength(1);
+      await Promise.all([
+        finish(rook, g1, { outcome: 'succeeded', summary: 'From g1.', evidence: 'https://example.test/g1' }),
+        finish(tess, g2, { outcome: 'partial', summary: 'From g2.', evidence: 'https://example.test/g2' }),
+      ]);
+      const r = await row(c.id);
+      expect(r.status).toBe('finished');
+      const ev = await finishedEvents(c.id);
+      expect(ev).toHaveLength(1);
+      // The parent copies the result of the child its event names, never the sibling's (blind P3 at d5c9fc54).
+      const by = (ev[0].payload as { finishedByChildTaskId: string }).finishedByChildTaskId;
+      expect([g1.id, g2.id]).toContain(by);
+      const mine = by === g1.id ? { o: 'succeeded', s: 'From g1.', e: 'https://example.test/g1' } : { o: 'partial', s: 'From g2.', e: 'https://example.test/g2' };
+      expect(r.resultOutcome).toBe(mine.o);
+      expect(r.resultSummary?.endsWith(mine.s)).toBe(true);
+      expect(r.resultEvidence).toBe(mine.e);
+      expect(ev[0].payload).toMatchObject({ outcome: mine.o });
     }
   });
 
