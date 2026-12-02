@@ -177,9 +177,13 @@ async function withDeadline<T>(p: Promise<T>, what: string): Promise<T> {
 
 /**
  * Wait until an open transaction of the second mutation (`contenders`) is blocked by the paused transaction's backend
- * (`pg_blocking_pids(contender)` names it). The backend must still run under that transaction's own tag in the same
- * statement that reads its blockers, so a PID the second mutation used earlier and an unrelated transaction now holds
- * does not count; nor does another backend, or a wait on any other lock.
+ * (`pg_blocking_pids(contender)` names it), and prove that the backend was still running that same transaction while
+ * its blockers were read. A tag is unique, is never reused and exists only while its transaction is open (`SET LOCAL`),
+ * so the poll brackets the blocker read with two reads of the tag: each read is its own autocommit statement, and so
+ * takes a fresh `pg_stat_activity` snapshot (`pg_stat_clear_snapshot()` as well, should the pool ever wrap them). A
+ * contender whose tag is present before AND after the blocker read held that backend for the whole read, so a PID that
+ * an unrelated transaction took over on a reused connection cannot satisfy the poll, however the reads interleave.
+ * Another backend, or a wait on any other lock, does not count either.
  */
 async function untilContenderBlockedBy(
   pausedPid: number,
@@ -189,18 +193,35 @@ async function untilContenderBlockedBy(
   while (!polling.stop) {
     const live = contenders().filter((c) => c.pid !== pausedPid);
     if (live.length > 0) {
-      const pids = live.map((c) => c.pid);
-      const tags = live.map((c) => c.tag);
-      const [{ n }] = await db.$queryRaw<{ n: number }[]>`
-        SELECT count(*)::int AS n
-        FROM unnest(${pids}::int[], ${tags}::text[]) AS c(pid, tag)
-        JOIN pg_stat_activity a ON a.pid = c.pid AND a.application_name = c.tag
-        WHERE ${pausedPid}::int = ANY(pg_blocking_pids(c.pid))
-      `;
-      if (n > 0) return;
+      const before = await stillTagged(live);
+      const blocked = before.length === 0 ? [] : await blockedBy(pausedPid, before);
+      const after = blocked.length === 0 ? [] : await stillTagged(blocked);
+      if (after.length > 0) return;
     }
     await new Promise((r) => setTimeout(r, 25));
   }
+}
+
+/** The contenders whose backend runs under their own transaction's tag now, read from a fresh activity snapshot. */
+async function stillTagged(contenders: readonly Contender[]): Promise<Contender[]> {
+  const rows = await db.$queryRaw<{ tag: string }[]>`
+    SELECT a.application_name AS tag
+    FROM (SELECT pg_stat_clear_snapshot()) AS fresh,
+      unnest(${contenders.map((c) => c.pid)}::int[], ${contenders.map((c) => c.tag)}::text[]) AS c(pid, tag)
+    JOIN pg_stat_activity a ON a.pid = c.pid AND a.application_name = c.tag
+  `;
+  const found = new Set(rows.map((r) => r.tag));
+  return contenders.filter((c) => found.has(c.tag));
+}
+
+/** The contenders whose backend is waiting on a lock the paused backend holds. */
+async function blockedBy(pausedPid: number, contenders: readonly Contender[]): Promise<Contender[]> {
+  const rows = await db.$queryRaw<{ pid: number }[]>`
+    SELECT c.pid FROM unnest(${contenders.map((c) => c.pid)}::int[]) AS c(pid)
+    WHERE ${pausedPid}::int = ANY(pg_blocking_pids(c.pid))
+  `;
+  const found = new Set(rows.map((r) => r.pid));
+  return contenders.filter((c) => found.has(c.pid));
 }
 
 /** The alias rows of one entity, as `old -> replacement`, sorted. */
