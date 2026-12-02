@@ -169,7 +169,7 @@ describe('#5700 runTask: what is recorded and executed', () => {
     await drainNodeUsage(db);
     await vi.waitFor(async () => {
       const event = await db.usageEvent.findFirstOrThrow({ where: { type: 'action-run' } });
-      expect(event.actionArgs).toEqual({ a: '[object Object]', n: '3', nil: '' });
+      expect(event.actionArgs).toEqual({ a: '{"b":"x"}', n: '3', nil: '' });
     });
   });
 
@@ -178,7 +178,7 @@ describe('#5700 runTask: what is recorded and executed', () => {
     await viaMcp(tool)('tasks:rec', { a: { b: 'x' }, n: 3, nil: null });
     await vi.waitFor(async () => {
       const event = await db.usageEvent.findFirstOrThrow({ where: { type: 'action-run' } });
-      expect(event.actionArgs).toEqual({ a: '[object Object]', n: '3', nil: '' });
+      expect(event.actionArgs).toEqual({ a: '{"b":"x"}', n: '3', nil: '' });
     });
   });
 

@@ -73,18 +73,35 @@ function templateValue(value: unknown): unknown {
   return view;
 }
 
+/** #5749 (ruling QAP A): the longest JSON form of an object or array argument the `action-run` event stores. */
+export const USAGE_ACTION_ARG_JSON_MAX = 1000;
+/** Appended to a JSON form that was cut at {@link USAGE_ACTION_ARG_JSON_MAX}, so a reader can see it is not whole. */
+export const USAGE_ACTION_ARG_CUT_MARKER = '…[cut]';
+
 /**
  * The `args` an `action-run` usage event stores: one string per argument (#5700 A7: the column stays a string map).
+ * #5749 (cor:dmo:080:02, Holger's ruling QAP A): an object or array is stored as compact JSON, cut at
+ * USAGE_ACTION_ARG_JSON_MAX characters with a visible marker. Any other value records as its text, and a plain string
+ * is not bounded here (the ruling bounds the JSON form; the string cut, QBN, is a separate question).
  * A caller's own key may be named `toString`, which leaves a value with no text form of its own; that is recorded as
- * any other object is, never a reason to fail the render.
+ * its JSON like any other object, never a reason to fail the render.
  */
 export function usageActionArgs(args: Record<string, unknown> | undefined): Record<string, string> | undefined {
   return args && Object.fromEntries(Object.entries(args).map(([key, value]) => [key, usageText(value)]));
 }
 
 function usageText(value: unknown): string {
+  if (value !== null && typeof value === 'object') {
+    const json = jsonText(value);
+    return json.length > USAGE_ACTION_ARG_JSON_MAX ? json.slice(0, USAGE_ACTION_ARG_JSON_MAX) + USAGE_ACTION_ARG_CUT_MARKER : json;
+  }
+  return String(value ?? '');
+}
+
+/** JSON of a value the caller sent (parsed JSON, so it has no cycle); a value with no JSON form keeps the old text. */
+function jsonText(value: object): string {
   try {
-    return String(value ?? '');
+    return JSON.stringify(value) ?? '[object Object]';
   } catch {
     return '[object Object]';
   }
