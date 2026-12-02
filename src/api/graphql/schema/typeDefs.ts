@@ -392,7 +392,12 @@ export const typeDefs = `#graphql
     returns no hits with the same notice).
     """
     degraded: String
-    "#5198: the URNs of the encrypted memories (all ones you can read) a \`where\`/\`sortProperty\` on \`data\` left out; set with the degraded code encrypted_data_left_out, null otherwise."
+    """
+    #5198: the URNs of the encrypted memories (all ones you can read) a \`where\`/\`sortProperty\` on \`data\` left out;
+    set with the degraded code encrypted_data_left_out, null otherwise. Each entry is the memory's canonical URN
+    (\`hrn:mem:…\`, the same value as \`Memory.urn\`); a memory whose stored identifier cannot be composed into that form
+    is named as stored, never left out of the list.
+    """
     encryptedLeftOut: [String!]
     "Spec 049 (D-2026-09-13-002): what this search was produced under. Null when no scope applied (the pre-049 accessible set, optionally org-narrowed)."
     scope: SearchScopeInfo
@@ -9728,7 +9733,12 @@ export const typeDefs = `#graphql
     \`match\`, \`sort\` and a \`where\` on properties never trigger it). Null otherwise.
     """
     degraded: String
-    "#5650: the URNs of the encrypted memories (here at most the one named) a \`where\` on \`data\` left out (a memory you can read); set with the degraded code, null otherwise."
+    """
+    #5650: the URNs of the encrypted memories (here at most the one named) a \`where\` on \`data\` left out (a memory you can read);
+    set with the degraded code encrypted_data_left_out, null otherwise. Each entry is the memory's canonical URN
+    (\`hrn:mem:…\`, the same value as \`Memory.urn\`); a memory whose stored identifier cannot be composed into that form
+    is named as stored, never left out of the list.
+    """
     encryptedLeftOut: [String!]
   }
 

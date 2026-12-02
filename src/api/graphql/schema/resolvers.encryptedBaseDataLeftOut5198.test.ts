@@ -11,6 +11,12 @@ import { resolvers, type Context } from './resolvers.js';
 vi.mock('../../../integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../../../integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));
 
+/** The emitted value from the Memory.urn field resolver, including its stored-form fallback. */
+async function memoryUrnFieldOf(memoryId: string): Promise<string> {
+  const row = await db.memory.findUniqueOrThrow({ where: { id: memoryId } });
+  return (resolvers.Memory as any).urn(row);
+}
+
 const Q = resolvers.Query as any;
 let org: { id: string; urn: string };
 let reader: string;
@@ -48,7 +54,7 @@ describe('#5198 an encrypted base reached by inheritance', () => {
     const r = await Q.findNodes({}, { filter: { memoryRefs: [child.mem], where: dataWhere } }, ctx());
     expect(locsOf(r)).toEqual(['tasks:own']);
     expect((r.degraded ?? '').split(',')).toContain('encrypted_data_left_out');
-    expect(r.encryptedLeftOut).toEqual([`hrn:mem:${base.memUrn}`]);
+    expect(r.encryptedLeftOut).toEqual([await memoryUrnFieldOf(base.mem)]);
   });
 
   it('expand does not pull the base memory\'s rows in as neighbours', async () => {
@@ -57,13 +63,13 @@ describe('#5198 an encrypted base reached by inheritance', () => {
     await db.edge.create({ data: { memoryId: child.mem, sourceId: own.id, targetId: inh.id, loc: 'tasks:own/e-inh', name: 'e' } as never });
     const r = await Q.findNodes({}, { query: 'zebracontent', filter: { memoryRefs: [child.mem], where: dataWhere }, expand: 1 }, ctx());
     expect(locsOf(r)).toEqual(['tasks:own']);
-    expect(r.encryptedLeftOut).toEqual([`hrn:mem:${base.memUrn}`]);
+    expect(r.encryptedLeftOut).toEqual([await memoryUrnFieldOf(base.mem)]);
   });
 
   it('a data sort over the child: the same', async () => {
     const r = await Q.findNodes({}, { filter: { memoryRefs: [child.mem] }, sortProperty: { field: 'data', path: ['tools'] } }, ctx());
     expect(locsOf(r)).toEqual(['tasks:own']);
-    expect(r.encryptedLeftOut).toEqual([`hrn:mem:${base.memUrn}`]);
+    expect(r.encryptedLeftOut).toEqual([await memoryUrnFieldOf(base.mem)]);
   });
 
   it('control: a properties where keeps serving the inherited node, with no notice', async () => {

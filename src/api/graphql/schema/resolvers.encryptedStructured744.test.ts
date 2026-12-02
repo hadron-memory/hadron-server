@@ -54,6 +54,12 @@ const keyed = (): Context => appCtx({ userId, sessionId });
 /** The same owner with no active session: the key is not in play. */
 const keyless = (): Context => appCtx({ userId });
 
+/** The emitted value from the Memory.urn field resolver, including its stored-form fallback. */
+async function memoryUrnFieldOf(memoryId: string): Promise<string> {
+  const row = await db.memory.findUniqueOrThrow({ where: { id: memoryId } });
+  return (resolvers.Memory as any).urn(row);
+}
+
 const M = resolvers.Mutation as any;
 const updateMemory = (c: Context, s: unknown = schema) => M.updateMemory(null, { ref: memoryId, schema: s }, c);
 const createNode = (c: Context, input: Record<string, unknown>) =>
@@ -302,7 +308,7 @@ describe('#744 items 5 and 7 — findNodes where/sortProperty without a key', ()
         const r = await findNodes(c, { filter: { memoryRefs: [memoryId], where: dataWhere } });
         expect(locsOf(r)).toEqual([]);
         expect(codes(r)).toContain('encrypted_data_left_out');
-        expect(r.encryptedLeftOut).toEqual([`hrn:mem:${encUrn}`]);
+        expect(r.encryptedLeftOut).toEqual([await memoryUrnFieldOf(memoryId)]);
       }
     });
 
@@ -310,7 +316,7 @@ describe('#744 items 5 and 7 — findNodes where/sortProperty without a key', ()
       const r = await findNodes(ownerCtx, { filter: { memoryRefs: [plainId, memoryId], where: dataWhere } });
       expect(locsOf(r)).toEqual(['p.a']);
       expect(codes(r)).toContain('encrypted_data_left_out');
-      expect(r.encryptedLeftOut).toEqual([`hrn:mem:${encUrn}`]);
+      expect(r.encryptedLeftOut).toEqual([await memoryUrnFieldOf(memoryId)]);
     });
 
     it('sortProperty on data: the same notice, mixed and encrypted only', async () => {
