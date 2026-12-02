@@ -6,7 +6,7 @@ import { stampEmbeddingObligation } from '../../../services/embedding/obligation
 // nodeMutations — extracted from resolvers.ts Mutation (split step 2). No behavior change.
 import { edgeDisplayOrder } from '../../../lib/edgeOrder.js';
 import { foreignEdgeMemoryIds } from '../../../lib/foreignEdgeMemories.js';
-import { assertBootPromptWriteAllowed, assertNoBootPromptRows, inCompileScope, isCompiledBootPrompt } from '../../../lib/bootPrompt.js';
+import { assertBootPromptWriteAllowed, assertNoBootPromptRows, inCompileScope, isCompiledBootPrompt, withBootPromptPartType } from '../../../lib/bootPrompt.js';
 import { COMMENT_NODE_TYPE, assertNotCommentWrite, commentError, commentGovernedError } from '../../../lib/comments/index.js';
 import { commentIdsAmong, hardDeleteThreadsOfTargets, restoreThreadsOfTargets, softDeleteThreadsOfTargets } from '../../../lib/comments/lifecycle.js';
 import { questionContainedError, isQuestionFamilyRole, refuseQuestionFamily, refuseUnderQuestionLog } from '../../../lib/questions/index.js';
@@ -1478,8 +1478,9 @@ async function writeNodeCoreRaw(
               ? decryptNodeFields({ ...current }, memEncInfo)
               : current;
             const lockedAbstractHash = hashAgainstLockedContent(current.content);
+            // #5647: a type a boot-prompt source or rule never takes is not a change.
             const changes = diffNodeChanges(currentForDiff, {
-              ...suppliedForDiff, abstractOriginHash: lockedAbstractHash,
+              ...withBootPromptPartType(suppliedForDiff, current.role), abstractOriginHash: lockedAbstractHash,
             });
             const changesUnversionedField =
               input.ownerRepo !== undefined && input.ownerRepo !== current.ownerRepo;
@@ -1783,7 +1784,7 @@ async function writeNodeCoreRaw(
               if (!authoritative.deletedAt) storedForIncludes = authoritativeForDiff.content ?? null;
               authoritativeAbstractHash = hashAgainstLockedContent(authoritative.content);
               authoritativeChanges = diffNodeChanges(authoritativeForDiff, {
-                ...suppliedForDiff, abstractOriginHash: authoritativeAbstractHash,
+                ...withBootPromptPartType(suppliedForDiff, authoritative.role), abstractOriginHash: authoritativeAbstractHash,
               });
               await createNodeRevision(tx, {
                 ...buildNodeRevisionSnapshot(authoritative, editorFromAuth(ctx), {
