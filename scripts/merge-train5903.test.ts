@@ -31,6 +31,8 @@ const SQL = 'ALTER TABLE nodes ADD CONSTRAINT x CHECK (true);\n';
 const SQL_HASH = createHash('sha256').update(SQL).digest('hex');
 /** A receipt's SHA: an earlier head of the PR, where Hugo ran it. */
 const RECEIPT_SHA = 'aaaabbbbccccddddeeeeffff0000111122223333';
+/** The receipt SHA's merge base with main: main as it stood when the receipt's head branched from it. */
+const BASE_SHA = '9999888877776666555544443333222211110000';
 const NOW = Date.parse('2026-12-02T10:00:00Z');
 
 type Comment = { id: number; assoc: string; body: string; url?: string; createdAt?: string };
@@ -43,8 +45,10 @@ interface World {
   files: { f: string; p?: string | null; s?: string }[];
   /** migration.sql content per dir at the PR head */
   sql: Record<string, string>;
-  /** migration dirs on main, and at each SHA a receipt names */
+  /** migration dirs on main, and at each merge base */
   trees: Record<string, string[]>;
+  /** each receipt SHA's merge base with main (`gh api repos/…/compare/main...<sha>`) */
+  bases: Record<string, string>;
   /** the contents API's answer for a file over 1 MB, and a tree listing cut short */
   bigFile?: boolean;
   treeTruncated?: boolean;
@@ -67,10 +71,10 @@ function buildTask(over: Partial<Task> = {}): Task {
 }
 /** Live shape (AT0.11999.14, hadron-server#5773): the PR is the completion task's source, with no pull-request reference. */
 function completionTask(over: Partial<Task> = {}): Task {
-  return { id: COMPLETION, handle: 'AT0.1.9', parentTaskId: BUILD, status: 'STARTED', title: 'Deliver #5999', assignee: { name: 'Zora' }, via: 'source', createdAt: '2026-12-02T09:00:00.000Z', properties: {}, ...over };
+  return { id: COMPLETION, handle: 'AT0.1.9', parentTaskId: BUILD, status: 'STARTED', title: 'Deliver #5999', assignee: { id: 'w-zora', name: 'Zora' }, via: 'source', createdAt: '2026-12-02T09:00:00.000Z', properties: {}, ...over };
 }
 function mergeTask(over: Partial<Task> = {}): Task {
-  return { id: MERGE, handle: 'AT0.1.9.1', parentTaskId: COMPLETION, status: 'PENDING', title: 'Merge #5999', assignee: { name: 'Xan' }, via: 'ref', createdAt: '2026-12-02T09:10:00.000Z', properties: { priority: 'P3' }, ...over };
+  return { id: MERGE, handle: 'AT0.1.9.1', parentTaskId: COMPLETION, status: 'PENDING', title: 'Merge #5999', assignee: { name: 'Xan' }, createdBy: { id: 'w-zora', name: 'Zora' }, via: 'ref', createdAt: '2026-12-02T09:10:00.000Z', properties: { priority: 'P3' }, ...over };
 }
 function seatTask(over: Partial<Task> = {}): Task {
   return { id: '01a2300000000000000000000000seat', handle: 'AT0.1.1', parentTaskId: BUILD, status: 'FINISHED', title: `#${N} LOCAL at ${HEAD.slice(0, 8)}`, assignee: { name: 'Dorian' }, via: 'ref', createdAt: '2026-12-02T08:30:00.000Z', properties: { 'review.slot': 'local' }, ...over };
@@ -81,7 +85,8 @@ function eligibleWorld(): World {
     pr: { draft: false, head: HEAD, ref: 'braxton/5999-x', state: 'clean', prState: 'open' },
     files: [{ f: 'src/lib/x.ts', p: null, s: 'modified' }],
     sql: { [DIR]: SQL },
-    trees: { main: ['20261101000000_old'], [RECEIPT_SHA]: ['20261101000000_old'] },
+    trees: { main: ['20261101000000_old'], [BASE_SHA]: ['20261101000000_old'] },
+    bases: { [RECEIPT_SHA]: BASE_SHA },
     comments: [{ id: 1, assoc: 'MEMBER', body: `**Fix head (frozen): \`${HEAD}\`**` }],
     tasks: [buildTask(), seatTask(), completionTask(), mergeTask()],
     hasMore: false,
@@ -113,6 +118,8 @@ function runnerFor(w: World) {
       const content = /^repos\/[^/]+\/[^/]+\/contents\/prisma\/migrations\/([^/]+)\/migration\.sql\?ref=([0-9a-f]{40})$/.exec(path);
       if (content && w.bigFile) return ok(JSON.stringify({ encoding: 'none', content: '' }));
       if (content && content[2] === w.pr.head && w.sql[content[1]] !== undefined) return ok(JSON.stringify({ encoding: 'base64', content: Buffer.from(w.sql[content[1]]).toString('base64').replace(/(.{60})/g, '$1\n') }));
+      const compare = /^repos\/[^/]+\/[^/]+\/compare\/main\.\.\.([0-9a-f]{40})$/.exec(path);
+      if (compare && w.bases[compare[1]]) return ok(JSON.stringify(w.bases[compare[1]]));
       const tree = /^repos\/[^/]+\/[^/]+\/git\/trees\/([^:]+):prisma\/migrations$/.exec(path);
       if (tree && w.trees[tree[1]]) return ok(JSON.stringify({ truncated: w.treeTruncated === true, dirs: w.trees[tree[1]] }));
     }
@@ -286,6 +293,22 @@ describe('#5903 merge-train list: each HELD reason', () => {
     }
   });
 
+  it('NO_MERGE_TASK: the completion task\'s assignee must have created it, and a seat\'s child is never one (#5908 LOCAL F1)', () => {
+    // #5901: the merge task is "created by the completion manager", the assignee of the completion task it is a child of
+    for (const createdBy of [{ id: 'w-bo', name: 'Bo' }, { name: 'Zora' }, null]) {
+      const w = eligibleWorld(); w.tasks = [buildTask(), seatTask(), completionTask(), mergeTask({ createdBy })];
+      expect(codes(listOne(w).row)).toEqual(['NO_MERGE_TASK']);
+    }
+    const unassigned = eligibleWorld(); unassigned.tasks = [buildTask(), completionTask({ assignee: null }), mergeTask({ createdBy: null })];
+    expect(codes(listOne(unassigned).row)).toEqual(['NO_MERGE_TASK']);
+    // an open seat (it carries review.slot) is not a completion task, even when its reviewer made the child
+    const seat = seatTask({ status: 'STARTED', assignee: { id: 'w-dorian', name: 'Dorian' } });
+    const viaSeat = eligibleWorld(); viaSeat.tasks = [buildTask(), seat, mergeTask({ parentTaskId: seat.id, createdBy: { id: 'w-dorian', name: 'Dorian' } })];
+    expect(codes(listOne(viaSeat).row)).toEqual(['NO_MERGE_TASK']);
+    // the control: the same chain with the completion manager as creator is the merge task
+    expect(listOne(eligibleWorld()).row).toMatchObject({ status: 'ELIGIBLE', merge: 'AT0.1.9.1', completion: 'AT0.1.9' });
+  });
+
   it('the merge task is found whether it carries the PR as a reference or only as its source; the title is never read', () => {
     for (const over of [{ via: 'source' }, { via: 'ref', title: 'anything at all' }]) {
       const w = eligibleWorld(); w.tasks = [buildTask(), seatTask(), completionTask(), mergeTask(over)];
@@ -405,12 +428,35 @@ describe('#5903 a migration PR\'s preflight receipt is bound to its migrations, 
 
   it('PREFLIGHT_MAIN_MIGRATION: main gained a migration since the receipt\'s SHA', () => {
     const w = migrationWorld(hugo()); w.trees.main = ['20261101000000_old', '20261202050000_other'];
-    const { row } = listOne(w);
+    const { row, calls } = listOne(w);
     expect(codes(row)).toEqual(['PREFLIGHT_MAIN_MIGRATION']);
     expect(row.reasons[0].detail).toContain('20261202050000_other');
-    // the PR's own migration on main's list (it is in the tree once merged) is not "newer"
-    const v = migrationWorld(hugo()); v.trees.main = ['20261101000000_old', DIR];
-    expect(codes(listOne(v).row)).toEqual([]);
+    // "since the receipt" is main at the receipt SHA's merge base, not the PR's own tree
+    expect(calls).toContainEqual(['gh', 'api', `repos/${REPO}/compare/main...${RECEIPT_SHA}`, '--jq', '.merge_base_commit.sha']);
+    expect(calls).toContainEqual(['gh', 'api', `repos/${REPO}/git/trees/${BASE_SHA}:prisma/migrations`, '--jq', '{truncated, dirs: [.tree[] | select(.type == "tree") | .path]}']);
+  });
+
+  it('PREFLIGHT_MAIN_MIGRATION: main gained the SAME directory the PR adds, after the receipt (#5908 LOCAL F2)', () => {
+    const w = migrationWorld(hugo()); w.trees.main = ['20261101000000_old', DIR];
+    const { row } = listOne(w);
+    expect(codes(row)).toEqual(['PREFLIGHT_MAIN_MIGRATION']);
+    expect(row.reasons[0].detail).toContain(DIR);
+    // the control: main unchanged since the merge base, and a PR that changes a migration main already had there
+    expect(codes(listOne(migrationWorld(hugo())).row)).toEqual([]);
+    const changes = migrationWorld(hugo()); changes.files[1].s = 'modified'; changes.trees.main = ['20261101000000_old', DIR]; changes.trees[BASE_SHA] = ['20261101000000_old', DIR];
+    expect(codes(listOne(changes).row)).toEqual([]);
+  });
+
+  it('only this PR\'s member receipts are looked up, and one that cannot be looked up holds only itself', () => {
+    const OTHER = 'ffffeeeeddddccccbbbbaaaa9999888877776666';
+    for (const c of [hugo({ id: RECEIPT_ID + 1, body: receipt(OTHER, { pr: 'hadron-server#1' }) }), hugo({ id: RECEIPT_ID + 1, body: receipt(OTHER), assoc: 'NONE' })]) {
+      const { row, calls } = listOne(migrationWorld(hugo(), c));
+      expect(codes(row)).toEqual([]);
+      expect(calls.some((x) => x.join(' ').includes(OTHER))).toBe(false);
+    }
+    // a newer receipt for this PR whose merge base cannot be read: the older valid one still counts
+    const w = migrationWorld(hugo(), hugo({ id: RECEIPT_ID + 5, body: receipt(OTHER) })); w.fail.add(OTHER);
+    expect(listOne(w).row).toMatchObject({ status: 'ELIGIBLE', receipt: RECEIPT_URL });
   });
 
   it('PREFLIGHT_NO_RECEIPT (receipt for another PR): another PR, another repo, a FAIL, a non-member\'s, a quote, an abbreviated SHA', () => {
@@ -422,6 +468,9 @@ describe('#5903 a migration PR\'s preflight receipt is bound to its migrations, 
       hugo({ body: `Quoting it:\n> PROD PREFLIGHT RECEIPT — PASS\n> PR: hadron-server#${N} at ${RECEIPT_SHA}\n> ${DIR} sha256 ${SQL_HASH}` }),
       hugo({ body: receipt(RECEIPT_SHA.slice(0, 8)) }),
       hugo({ body: `Preflight request at ${HEAD}\nPR: hadron-server#${N} at ${HEAD}` }),
+      // the header is exactly PASS (security P3-1)
+      hugo({ body: receipt(RECEIPT_SHA, { verdict: 'PASS / FAIL' }) }),
+      hugo({ body: receipt(RECEIPT_SHA, { verdict: 'PASS-WITH-WARNINGS' }) }),
     ]) {
       expect(codes(listOne(migrationWorld(c)).row)).toEqual(['PREFLIGHT_NO_RECEIPT']);
     }
@@ -443,7 +492,7 @@ describe('#5903 a migration PR\'s preflight receipt is bound to its migrations, 
   });
 
   it('DATA_UNAVAILABLE: an unreadable hash or tree holds, never passes', () => {
-    for (const fail of ['/contents/', ':prisma/migrations']) {
+    for (const fail of ['/contents/', ':prisma/migrations', '/compare/']) {
       const w = migrationWorld(hugo()); w.fail.add(fail);
       expect(codes(listOne(w).row)).toContain('DATA_UNAVAILABLE');
     }
@@ -462,6 +511,9 @@ describe('#5903 a migration PR\'s preflight receipt is bound to its migrations, 
     };
     expect(train.judgePreflight({ ...base, trees: new Map([[RECEIPT_SHA, new Set(['20261101000000_old'])]]) })).toMatchObject({ receipt: RECEIPT_URL, reasons: [] });
     expect(train.judgePreflight({ ...base, trees: new Map() }).reasons.map((r: { code: string }) => r.code)).toEqual(['DATA_UNAVAILABLE']);
+    // a receipt with no readable time is stale, never fresh (security P3-2: now - NaN passes a 72 h check)
+    const timeless = { ...base, trees: new Map([[RECEIPT_SHA, new Set(['20261101000000_old'])]]), comments: [{ ...base.comments[0], createdAt: 'not a time' }] };
+    expect(train.judgePreflight(timeless).reasons.map((r: { code: string }) => r.code)).toEqual(['PREFLIGHT_RECEIPT_STALE']);
   });
 
   it('a PR with no migration needs no receipt and reads no hash or tree', () => {
