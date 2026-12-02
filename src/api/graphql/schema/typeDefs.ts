@@ -246,7 +246,7 @@ export const typeDefs = `#graphql
     memoryRefs: [ID!]
     "Restrict by memory class. SYSTEM is excluded by default; passing this (or naming a system memory in memoryRefs) overrides that."
     memoryClasses: [MemoryClass!]
-    "Without it, system and chat-message nodes are left out (hrn:node:hadronmemory.com:specs:cor:api:090:02); naming one of them returns it. record nodes are never left out. An explicit 'comment' with no contentScope searches comments (as COMMENTS)."
+    "Without it, system and chat-message nodes are left out (hrn:node:hadronmemory.com:specs:cor:api:090:02); naming one of them returns it. Two classes of content: knowledge (the default) and instructions for an LLM (type system: tasks, processes, boot prompts, chatbot scripts); asking for instructions (isRunnable true, or a role in an instruction family) lifts system as naming a type does (#5485), and allNodeTypes asks for every type. record nodes are never left out. An explicit 'comment' with no contentScope searches comments (as COMMENTS)."
     nodeType: String
     """
     #3113 — an explicit list of node types, a union: only nodes whose type is in the list
@@ -282,7 +282,7 @@ export const typeDefs = `#graphql
     objectType: String
     tags: [String!]
     """
-    #2999 — runnability is tri-state. true returns only runnable rows; false returns only rows explicitly marked not runnable. A row never marked (NULL) matches neither, and only an omitted filter returns it. (hrn:node:hadronmemory.com:specs:cor:api:060:04)
+    #2999 — runnability is tri-state. true returns only runnable rows; false returns only rows explicitly marked not runnable. A row never marked (NULL) matches neither, and only an omitted filter returns it. (hrn:node:hadronmemory.com:specs:cor:api:060:04; true is also an explicit ask for instructions and lifts the system node-type default, #5485; chat-message nodes and the memory-class default stay)
     """
     isRunnable: Boolean
     """
@@ -297,7 +297,7 @@ export const typeDefs = `#graphql
     Proposed addition built on the #3494 gate to hrn:node:hadronmemory.com:specs:cor:api:090:02; comment result scope stays hrn:node:hadronmemory.com:specs:cor:dmo:110:08.
     """
     hasOpenThreads: Boolean
-    "#1322 — role-family filter. 'spec' matches 'spec' and 'spec.*' on a dot boundary, never 'special' / 'specification'."
+    "#1322 — role-family filter. 'spec' matches 'spec' and 'spec.*' on a dot boundary, never 'special' / 'specification'. #5485: a role in an instruction family (task, process, prompt, chatbot) is an explicit ask for instructions and lifts the system node-type default; chat-message nodes and the memory-class default stay."
     role: String
     locPrefix: String
     """
@@ -3586,21 +3586,21 @@ export const typeDefs = `#graphql
     approvedByUser: NodeRevisionEditor
     "#1591 — the approving principal when no user is known, e.g. app:<id>. Null when no such principal was recorded, and null when the revision was captured in an encrypted memory, where the approval record is not returned (hrn:node:hadronmemory.com:specs:cor:dmo:120:00, hrn:node:hadronmemory.com:specs:cor:dmo:120:10)."
     approvedByInfo: String
-    "#1591 — when this revision was approved; null unless it was approved before it was edited away, and null when the revision was captured in an encrypted memory, where the approval record is not returned (hrn:node:hadronmemory.com:specs:cor:dmo:120:00, hrn:node:hadronmemory.com:specs:cor:dmo:120:10)."
+    "#1591, #5481 — when the approval this revision carries was recorded; null when it carries none, and null when the revision was captured in an encrypted memory, where the approval record is not returned (hrn:node:hadronmemory.com:specs:cor:dmo:120:00, hrn:node:hadronmemory.com:specs:cor:dmo:120:10). A revision carries the approval recorded at it, and so does each later revision that left the title, abstract and content unchanged (revisionApproval.recordedAtRevision names the revision it was recorded at)."
     approvedAt: DateTime
     "#1591 — approval hash v1 recorded when this revision was approved. Null when none was recorded, and null when the revision was captured in an encrypted memory, where the approval record is not returned (hrn:node:hadronmemory.com:specs:cor:dmo:120:00, hrn:node:hadronmemory.com:specs:cor:dmo:120:10)."
     approvalHash: String
-    "#1838 — was THIS revision approved (for pinning)? Not whether the node is approved now (that is Node.approvalStatus). A revision counts as approved when some recorded approval covers exactly its hashed content, whichever revision the approval was recorded on (Holger's R7, hrn:node:hadronmemory.com:specs:cor:dmo:060:04)."
+    "#1838, #5481 — is THIS revision approved (for pinning and for serving)? Not whether the node is approved now (that is Node.approvalStatus). A revision is approved only when an approval is recorded at it: the revision the approval was made at, and each later revision that left the title, abstract and content unchanged, which keeps the approval in force (hrn:node:hadronmemory.com:specs:cor:dmo:120:04). A revision whose text only equals a text approved at another revision is not approved (Holger, 2026-11-28; this reverses the earlier rule in hrn:node:hadronmemory.com:specs:cor:dmo:060:04)."
     revisionApproval: RevisionApproval!
     createdAt: DateTime!
   }
 
-  "#1838 — whether one revision was approved, and by which recorded approval."
+  "#1838, #5481 — whether one revision is approved, and by which recorded approval."
   type RevisionApproval {
     "NOT_APPLICABLE inside an encrypted memory; APPROVED or NOT_APPROVED otherwise (never SUPERSEDED: that is about the live text)."
     state: NodeApprovalState!
     approved: Boolean!
-    "The revision the covering approval was recorded at; it can differ from this revision when only metadata changed, or the text recurs."
+    "The revision the approval was recorded at. Lower than this revision when the revisions in between changed only metadata (tags, role, location and the like), never the title, abstract or content."
     recordedAtRevision: Int
     "Null unless state is APPROVED; state is NOT_APPLICABLE, and the approval record is not returned, when the revision was captured in, or the node is now in, an encrypted memory (hrn:node:hadronmemory.com:specs:cor:dmo:120:00, hrn:node:hadronmemory.com:specs:cor:dmo:120:10)."
     approvedBy: String
@@ -12746,6 +12746,8 @@ export const typeDefs = `#graphql
     as absent (AGENT_NOT_FOUND).
     """
     agentTickerTemplates(agentRef: String!): [AgentTickerTemplate!]!
+    "Ticker names configured by an Agent; names resolve separately in each installed App."
+    agentTickerSubscriptions(agentRef: String!): [AgentTickerSubscription!]!
 
     """
     #2831 S1 (hrn:node:hadronmemory.com:specs:cor:agt:060:12) - the model groups an Agent declares, by name. Whoever manages
@@ -13344,6 +13346,11 @@ export const typeDefs = `#graphql
     TICKER_LIMIT_REACHED, TICKER_QUIET_HOURS_INVALID, APP_NOT_FOUND, APP_UNINSTALLED.
     """
     createTicker(appRef: String!, input: TickerInput!): Ticker!
+
+    "Add a ticker name to an Agent’s configuration. Reports whether the list changed and whether an announcement failed."
+    addAgentTickerSubscription(agentRef: String!, name: String!): AgentTickerSubscriptionChange!
+    "Remove an Agent’s own ticker name; inherited names remain in effect."
+    removeAgentTickerSubscription(agentRef: String!, name: String!): AgentTickerSubscriptionChange!
 
     """
     #2024 — declare a ticker on an Agent. Whoever may edit the Agent (ADMIN on it); an App manager is not thereby an Agent editor.
@@ -18513,6 +18520,16 @@ export const typeDefs = `#graphql
     hasMore: Boolean!
   }
 
+  type AgentTickerSubscriptionChange {
+    changed: Boolean!
+    announcementFailed: Boolean!
+  }
+
+  type AgentTickerSubscription {
+    id: ID!
+    name: String!
+  }
+
   """
   #2024 — one ticker an Agent declares. Casting a worker from the Agent into an App creates the worker's tickers from the live
   templates and subscribes it, in the cast's own transaction. A SNAPSHOT: a later edit or removal reaches only future casts;
@@ -19118,6 +19135,18 @@ export const typeDefs = `#graphql
     #4223: not read for a worker of a SHORT_LIVED Agent (Agent.lifecycle), whose session ends with its last open task.
     """
     closeSessionWhenDone: Boolean!
+    """
+    #5910 (hrn:node:hadronmemory.com:specs:cor:agt:050:08, an exception to who finishes a task): when true, the platform
+    finishes this task, if it is started, in the same transaction as the finish of its last direct child, once every
+    direct child is finished (a cancelled, pending, started or backlog child blocks it). It takes that child's outcome,
+    summary and evidence, with the note "Finished by its children" first in its summary (the child's summary is copied
+    whole, so the result may exceed the summary input limit by the note), and its task.finished event has no actor. Per
+    level: its own parent is finished in turn only if that parent is marked too. A parent finished this way asks no
+    session end. Not finished, and left started for its owner to finish by hand (who is woken as today), when the
+    copied outcome is outside the team's outcome set or the task is a review seat with no verdict at its head. A
+    cancelled child blocks it for good; clearing the flag returns the task to a finish by hand. False unless set.
+    """
+    finishWithChild: Boolean!
     """
     #1709 — the request this task's finish or cancellation made that its worker assignee end its session
     (hrn:node:hadronmemory.com:specs:cor:agt:050:10); null when none was made (closeSessionWhenDone false, a person
@@ -20655,6 +20684,8 @@ export const typeDefs = `#graphql
     finishBy: DateTime
     "Null clears to false; omission preserves the stored choice."
     closeSessionWhenDone: Boolean
+    "#5910 (hrn:node:hadronmemory.com:specs:cor:agt:050:09): set by whoever may edit the task, never by an assignee's properties-only write (TASK_NOT_OWNER). Null clears to false; omission preserves it. See AgentTask.finishWithChild."
+    finishWithChild: Boolean
     "#2649 (hrn:node:hadronmemory.com:specs:cor:agt:050:09): a list replaces the whole list, order kept; null or an empty list clears it; omission leaves it. The task.edited event names references, never the values."
     references: [AgentTaskReferenceInput!]
   }
@@ -20678,6 +20709,8 @@ export const typeDefs = `#graphql
     tags: [String!]
     references: [AgentTaskReferenceInput!]
     closeSessionWhenDone: Boolean
+    "#5910: left out or null, the clone keeps the source's flag; true or false sets it. See AgentTask.finishWithChild."
+    finishWithChild: Boolean
     "A priority you name and may not set is refused, as on a create; a copied one you may not set is left out."
     priority: Int
     properties: JSON
@@ -20763,6 +20796,8 @@ export const typeDefs = `#graphql
     references: [AgentTaskReferenceInput!]
     "Defaults to false: the assignee's session ends only when whoever assigns the task asks (hrn:node:hadronmemory.com:specs:cor:agt:050:10)."
     closeSessionWhenDone: Boolean
+    "#5910 (hrn:node:hadronmemory.com:specs:cor:agt:050:08): defaults to false. Whoever creates the task may set it. See AgentTask.finishWithChild."
+    finishWithChild: Boolean
     """
     #1754 — PENDING (the default) or BACKLOG
     (hrn:node:hadronmemory.com:specs:cor:agt:050:02). A BACKLOG task is parked: it takes no assignee (BAD_USER_INPUT),
