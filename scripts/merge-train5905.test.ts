@@ -5,7 +5,7 @@ import { testTrain } from './merge-train-test.mjs';
 
 const batch = {
   repo: 'hadron-memory/hadron-server', base: 'a'.repeat(40), head: 'b'.repeat(40),
-  worktree: '/disk/train', historical: false,
+  worktree: '/disk/train', historical: false, diagnostic: false,
   merged: Array.from({ length: 6 }, (_, i) => ({ number: i + 1, head: String(i + 1).repeat(40), ref: `w/p${i + 1}`, commit: 'c'.repeat(40) })),
   dropped: [],
 };
@@ -64,9 +64,10 @@ describe('#5905 suite runner', () => {
     const result = await runBuiltSuite(batch, null, { run, tmpdir: '/disk/tmp', reportPath: '/disk/tmp/report.json' });
     expect(result).toEqual({ status: 'FAIL', failures: [{ file: 'src/a.test.ts', tests: ['a fails'] }] });
     expect(run.mock.calls.map((c: unknown[]) => c[1])).toEqual([
-      ['install', '--frozen-lockfile'], ['prisma', 'generate'], ['tsc', '--noEmit'],
+      ['install', '--frozen-lockfile'], ['prisma', 'generate'], ['run', '--', 'pnpm', 'tsc', '--noEmit'],
       ['vitest', 'run', '--reporter=json', '--outputFile', '/disk/tmp/report.json'],
     ]);
+    expect(run.mock.calls.map((c: unknown[]) => c[0])).toEqual(['pnpm', 'pnpm', 'tsc-slot', 'pnpm']);
     expect(run.mock.calls.every((c: unknown[]) => (c[2] as {env: Record<string,string>}).env.HADRON_TEST_MAX_WORKERS === '12' && (c[2] as {env: Record<string,string>}).env.TMPDIR === '/disk/tmp')).toBe(true);
     run.mockClear();
     await runBuiltSuite(batch, ['src/a.test.ts'], { run, tmpdir: '/disk/tmp', reportPath: '/disk/tmp/report.json' });
@@ -114,7 +115,7 @@ describe('#5905 result recording', () => {
     const result = await runRecordedTrain(batch, { verify, write, runSuite: vi.fn().mockResolvedValue(ok), rebuild: vi.fn() });
     expect(result.suite).toBe('PASS');
     expect(verify).toHaveBeenCalledTimes(2);
-    expect(write).toHaveBeenCalledWith(result);
+    expect(write).toHaveBeenLastCalledWith(result);
   });
   it('cannot leave a PASS result when the worktree head changed while testing', async () => {
     // @ts-expect-error — plain .mjs module without declarations
@@ -123,7 +124,7 @@ describe('#5905 result recording', () => {
     const write = vi.fn();
     const result = await runRecordedTrain(batch, { verify, write, runSuite: vi.fn().mockResolvedValue(ok), rebuild: vi.fn() });
     expect(result.suite).toBe('ERROR');
-    expect(write.mock.calls[0][0].suite).toBe('ERROR');
+    expect(write.mock.calls.at(-1)?.[0].suite).toBe('ERROR');
   });
 });
 
@@ -188,5 +189,143 @@ describe('#5905 diagnostic rebuilds', () => {
     const build = vi.fn(() => ({ ...batch, diagnostic: true, merged: [], dropped: [{ number: 1 }] }));
     const rebuild = makeDiagnosticRebuilder({ build, run: vi.fn(), repoDir: '/repo', tmpdir: '/disk/tmp', operator: 'Maren' });
     await expect(rebuild(batch.merged.slice(0, 1), batch)).rejects.toThrow(/dropped|mismatch/i);
+  });
+});
+
+describe('#5905 stale pass prevention', () => {
+  it('invalidates an older pass before launching any commands', async () => {
+    // @ts-expect-error — plain .mjs module without declarations
+    const { runRecordedTrain } = await import('./merge-train-test.mjs');
+    const events: string[] = [];
+    await runRecordedTrain(batch, {
+      verify: vi.fn().mockResolvedValue(true), rebuild: vi.fn(),
+      write: vi.fn((r: {suite:string}) => { events.push(`write:${r.suite}`); }),
+      runSuite: vi.fn(async () => { events.push('suite'); return ok; }),
+    });
+    expect(events).toEqual(['write:ERROR', 'suite', 'write:PASS']);
+  });
+});
+
+describe('#5905 command dispatch', () => {
+  it('runs test with the explicit worktree and operator and propagates the result code', async () => {
+    // @ts-expect-error — plain .mjs module without declarations
+    const train = await import('./merge-train.mjs');
+    const run = vi.fn().mockReturnValue({ code: 1, stdout: '{"suite":"FAIL"}', stderr: '' });
+    const out = vi.fn();
+    const err = vi.fn();
+    expect(train.main(['test', '--worktree', '/disk/train', '--operator', 'Maren'], { run, out, err })).toBe(1);
+    expect(run.mock.calls[0][1].slice(1)).toEqual(['--worktree', '/disk/train', '--operator', 'Maren']);
+    expect(out).toHaveBeenCalledWith('{"suite":"FAIL"}');
+  });
+  it('requires a worktree and never accepts a push flag in test', async () => {
+    // @ts-expect-error — plain .mjs module without declarations
+    const train = await import('./merge-train.mjs');
+    const io = { run: vi.fn(), out: vi.fn(), err: vi.fn() };
+    expect(train.main(['test'], io)).toBe(2);
+    expect(train.main(['test', '--worktree', '/disk/train', '--push'], io)).toBe(2);
+    expect(io.run).not.toHaveBeenCalled();
+  });
+});
+
+describe('#5905 command end-to-end with a stub runner', () => {
+  it('reads build state, checks pinned readiness and writes a passing result in its git directory', async () => {
+    const { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } = await import('node:fs');
+    const { tmpdir } = await import('node:os');
+    const { join } = await import('node:path');
+    // @ts-expect-error — plain .mjs module without declarations
+    const { testCommand } = await import('./merge-train-test.mjs');
+    const root = mkdtempSync(join(tmpdir(), 'mt5905-'));
+    const worktree = join(root, 'worktree'), gitDir = join(root, 'git');
+    mkdirSync(worktree); mkdirSync(gitDir);
+    const state = { ...batch, worktree, diagnostic: false };
+    writeFileSync(join(gitDir, 'merge-train-build.json'), JSON.stringify(state));
+    const git = vi.fn((_cmd: string, args: string[]) => ({ code: 0, stdout: args.includes('--absolute-git-dir') ? `${gitDir}\n` : args.includes('HEAD') ? `${state.head}\n` : '' }));
+    const train = { BUILD_STATE_FILE: 'merge-train-build.json', spawnRunner: git, checkTmpdir: vi.fn(), list: vi.fn((_r:unknown, opts:{prs:number[]}) => [{ status: 'ELIGIBLE', head: state.merged.find(p => p.number === opts.prs[0])?.head }]), build: vi.fn() };
+    const report = { numTotalTests: 1, numFailedTests: 0, numFailedTestSuites: 0, testResults: [{ name: `${worktree}/src/a.test.ts`, status: 'passed' }] };
+    const commandRunner = vi.fn(async (_c:string, _a:string[], o:{report?:string}) => ({ code: 0, report: o.report ? JSON.stringify(report) : undefined }));
+    const out = vi.fn(), err = vi.fn();
+    try {
+      expect(await testCommand({ worktree, operator: 'Maren', tmpdir: root, train, commandRunner, out, err })).toBe(0);
+      const result = JSON.parse(readFileSync(join(gitDir, 'merge-train-test.json'), 'utf8'));
+      expect(result).toMatchObject({ suite: 'PASS', batchHead: state.head, baseMain: state.base, diagnostic: false, historical: false });
+      expect(commandRunner).toHaveBeenCalledTimes(4);
+      expect(train.list).toHaveBeenCalledTimes(12);
+      expect(err).not.toHaveBeenCalled();
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+});
+
+describe('#5905 stale pass on setup failure', () => {
+  it('invalidates an old PASS even when TMPDIR validation fails', async () => {
+    const { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } = await import('node:fs');
+    const { tmpdir } = await import('node:os');
+    const { join } = await import('node:path');
+    // @ts-expect-error — plain .mjs module without declarations
+    const { testCommand } = await import('./merge-train-test.mjs');
+    const root = mkdtempSync(join(tmpdir(), 'mt5905-'));
+    const worktree = join(root, 'worktree'), gitDir = join(root, 'git');
+    mkdirSync(worktree); mkdirSync(gitDir);
+    writeFileSync(join(gitDir, 'merge-train-build.json'), JSON.stringify({ ...batch, worktree }));
+    writeFileSync(join(gitDir, 'merge-train-test.json'), JSON.stringify({ suite: 'PASS' }));
+    const train = { BUILD_STATE_FILE: 'merge-train-build.json', spawnRunner: vi.fn().mockReturnValue({ code: 0, stdout: `${gitDir}\n` }), checkTmpdir: () => { throw new Error('bad TMPDIR'); } };
+    try {
+      expect(await testCommand({ worktree, operator: 'Maren', tmpdir: root, train, out: vi.fn(), err: vi.fn() })).toBe(1);
+      expect(JSON.parse(readFileSync(join(gitDir, 'merge-train-test.json'), 'utf8')).suite).toBe('ERROR');
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+});
+
+describe('#5905 concurrent test protection', () => {
+  it('refuses another test without removing a lock it does not own', async () => {
+    const { mkdtempSync, mkdirSync, writeFileSync, existsSync, rmSync } = await import('node:fs');
+    const { tmpdir } = await import('node:os');
+    const { join } = await import('node:path');
+    // @ts-expect-error — plain .mjs module without declarations
+    const { testCommand } = await import('./merge-train-test.mjs');
+    const root = mkdtempSync(join(tmpdir(), 'mt5905-'));
+    const worktree = join(root, 'worktree'), gitDir = join(root, 'git');
+    mkdirSync(worktree); mkdirSync(gitDir); mkdirSync(join(gitDir, 'merge-train-test.lock'));
+    writeFileSync(join(gitDir, 'merge-train-build.json'), JSON.stringify({ ...batch, worktree }));
+    const train = { BUILD_STATE_FILE: 'merge-train-build.json', spawnRunner: vi.fn().mockReturnValue({ code: 0, stdout: `${gitDir}\n` }), checkTmpdir: vi.fn() };
+    const run = vi.fn(), err = vi.fn();
+    try {
+      expect(await testCommand({ worktree, operator: 'Maren', tmpdir: root, train, commandRunner: run, out: vi.fn(), err })).toBe(1);
+      expect(run).not.toHaveBeenCalled();
+      expect(err).toHaveBeenCalledWith(expect.stringMatching(/already running/i));
+      expect(existsSync(join(gitDir, 'merge-train-test.lock'))).toBe(true);
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+});
+
+describe('#5905 host-managed worker cap', () => {
+  it('uses the requested four workers through test-slot for a full suite, but not a focused rerun', async () => {
+    // @ts-expect-error — plain .mjs module without declarations
+    const { runBuiltSuite } = await import('./merge-train-test.mjs');
+    const report = { numTotalTests: 1, numFailedTests: 0, numFailedTestSuites: 0, testResults: [{ name: '/disk/train/src/a.test.ts', status: 'passed' }] };
+    const run = vi.fn(async (_c:string, _a:string[], o:{report?:string}) => ({ code: 0, report: o.report ? JSON.stringify(report) : undefined }));
+    await runBuiltSuite(batch, null, { run, tmpdir: '/disk/tmp', reportPath: '/disk/tmp/report.json', workers: 4, useTestSlot: true });
+    expect(run.mock.calls.at(-1)?.[0]).toBe('test-slot');
+    expect(run.mock.calls.at(-1)?.[1]).toEqual(['run', '--', 'pnpm', 'vitest', 'run', '--reporter=json', '--outputFile', '/disk/tmp/report.json']);
+    expect((run.mock.calls.at(-1)?.[2] as {env:Record<string,string>}).env.HADRON_TEST_MAX_WORKERS).toBe('4');
+    run.mockClear();
+    await runBuiltSuite(batch, ['src/a.test.ts'], { run, tmpdir: '/disk/tmp', reportPath: '/disk/tmp/report.json', workers: 4, useTestSlot: true });
+    expect(run.mock.calls[0][0]).toBe('pnpm');
+  });
+  it('refuses a request above the slot cap rather than misreporting worker count', async () => {
+    // @ts-expect-error — plain .mjs module without declarations
+    const { runBuiltSuite } = await import('./merge-train-test.mjs');
+    const run = vi.fn();
+    const result = await runBuiltSuite(batch, null, { run, tmpdir: '/disk/tmp', reportPath: '/disk/tmp/report.json', workers: 12, useTestSlot: true });
+    expect(result.status).toBe('ERROR');
+    expect(run).not.toHaveBeenCalled();
+  });
+});
+
+describe('#5905 rerun coverage', () => {
+  it('does not call a skipped failed test a flake when another test passes', async () => {
+    const runSuite = vi.fn().mockResolvedValueOnce(red).mockResolvedValueOnce({ status: 'PASS', failures: [], executed: [{ file: 'src/problem.test.ts', tests: ['different test'] }] });
+    const result = await testTrain(batch, { runSuite, rebuild: vi.fn() });
+    expect(result.suite).toBe('ERROR');
+    expect(result.reason).toMatch(/did not run/i);
   });
 });

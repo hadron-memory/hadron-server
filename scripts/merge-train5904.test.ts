@@ -361,3 +361,46 @@ describe.runIf(process.env.MERGE_TRAIN_ANCHOR === '1')('#5904 build: the dry-run
     }
   }, 30_000);
 });
+
+describe('#5905 diagnostic subset builds', () => {
+  it('rebuilds the pinned subset and empty baseline at the original base, marking both non-pushable', () => {
+    const fx = fixture();
+    const r = runner(fx);
+    const checkReady = vi.fn((_r: unknown, _repo: unknown, n: number) => ({ status: 'ELIGIBLE', head: fx.heads[n] }));
+    const opts = { repo: REPO, repoDir: fx.clone, tmpdir: fx.tmp, base: fx.base, operator: 'Maren', diagnostic: true, checkReady };
+    const one = train.build(r.run, { ...opts, prs: [{ number: 1, head: fx.heads[1] }] });
+    expect(one).toMatchObject({ base: fx.base, diagnostic: true, merged: [{ number: 1, head: fx.heads[1] }], dropped: [] });
+    expect(checkReady).toHaveBeenCalledOnce();
+    const empty = train.build(r.run, { ...opts, prs: [] });
+    expect(empty).toMatchObject({ base: fx.base, head: fx.base, diagnostic: true, merged: [], dropped: [] });
+  });
+  it('checks eligibility during a live diagnostic build', () => {
+    const fx = fixture();
+    const r = runner(fx);
+    const out = train.build(r.run, { repo: REPO, repoDir: fx.clone, tmpdir: fx.tmp, base: fx.base, operator: 'Maren', diagnostic: true, prs: [{ number: 1, head: fx.heads[1] }], checkReady: () => ({ status: 'HELD' }) });
+    expect(out.merged).toEqual([]);
+    expect(out.dropped).toEqual([expect.objectContaining({ number: 1, reason: 'NOT_READY' })]);
+  });
+});
+
+describe('#5905 built-worktree test handoff', () => {
+  it('tests a real built worktree with a stub suite and records its exact head', async () => {
+    const fx = fixture();
+    const r = runner(fx);
+    const built = train.build(r.run, { repo: REPO, repoDir: fx.clone, tmpdir: fx.tmp, base: fx.base, historical: true, prs: [{ number: 1, head: fx.heads[1] }] });
+    // @ts-expect-error — plain .mjs module without declarations
+    const { testCommand } = await import('./merge-train-test.mjs');
+    const trainApi = { ...train, spawnRunner: r.run };
+    const runnerStub = vi.fn(async (_command: string, _args: string[], opts: {cwd:string; report?:string}) => ({
+      code: 0,
+      report: opts.report ? JSON.stringify({ numTotalTests: 1, numFailedTests: 0, numFailedTestSuites: 0, testResults: [{ name: `${opts.cwd}/a.test.ts`, status: 'passed' }] }) : undefined,
+    }));
+    const output = vi.fn(), errors = vi.fn();
+    expect(await testCommand({ worktree: built.worktree, tmpdir: fx.tmp, train: trainApi, commandRunner: runnerStub, out: output, err: errors })).toBe(0);
+    const gitDir = git(built.worktree, 'rev-parse', '--absolute-git-dir');
+    const result = JSON.parse(readFileSync(join(gitDir, 'merge-train-test.json'), 'utf8'));
+    expect(result).toMatchObject({ batchHead: built.head, baseMain: fx.base, historical: true, diagnostic: false, suite: 'PASS' });
+    expect(existsSync(join(gitDir, 'merge-train-test.lock'))).toBe(false);
+    expect(errors).not.toHaveBeenCalled();
+  });
+});
