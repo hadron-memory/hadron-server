@@ -120,7 +120,7 @@ function runnerFor(w: World) {
       if (content && content[2] === w.pr.head && w.sql[content[1]] !== undefined) return ok(JSON.stringify({ encoding: 'base64', content: Buffer.from(w.sql[content[1]]).toString('base64').replace(/(.{60})/g, '$1\n') }));
       const compare = /^repos\/[^/]+\/[^/]+\/compare\/main\.\.\.([0-9a-f]{40})$/.exec(path);
       // as gh prints it: a --jq that yields a bare string prints it raw, unquoted (live on hadron-server#5833)
-      if (compare && w.onMain[compare[1]]) return ok(args[3] === '{status}' ? JSON.stringify({ status: w.onMain[compare[1]] }) : w.onMain[compare[1]]);
+      if (compare && w.onMain[compare[1]] !== undefined) return ok(args[3] === '{status}' ? JSON.stringify({ status: w.onMain[compare[1]] }) : w.onMain[compare[1]]);
       const tree = /^repos\/[^/]+\/[^/]+\/git\/trees\/([^:]+):prisma\/migrations$/.exec(path);
       if (tree && w.trees[tree[1]]) return ok(JSON.stringify({ truncated: w.treeTruncated === true, dirs: w.trees[tree[1]] }));
     }
