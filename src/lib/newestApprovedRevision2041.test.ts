@@ -224,8 +224,11 @@ describe('the unmetered walk pre-filters by approval hash (#3801)', () => {
     const find = vi.spyOn(db.nodeRevision, 'findMany');
     await newestApprovedRevisionOf(db, n.id, 1);
     const reads = find.mock.calls.map((c) => c[0] as { where?: { approvalHash?: unknown; revNo?: { in?: number[] } }; select?: Record<string, boolean>; take?: number });
+    // Captured before the restore, which clears the recorded calls (#5488 BLIND F5).
+    const grouped = group.mock.calls.length;
     group.mockRestore(); find.mockRestore();
-    expect(group.mock.calls.length).toBe(0);
+    expect(grouped).toBe(0);
+    expect(reads.length, 'the pre-filter read its batch').toBeGreaterThan(0);
     expect(reads.some((r) => r.where?.approvalHash != null)).toBe(false);
     expect(reads.some((r) => r.select?.content || r.select?.name || r.select?.abstract)).toBe(false);
     // Every read of rows is bounded: the batch's own numbers, or the candidate enumeration's `take`.

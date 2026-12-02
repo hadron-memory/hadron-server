@@ -11,11 +11,18 @@
 --
 --   served-revision     a node whose newest approved revision is DIFFERENT under the new rule (a revision is approved
 --                       only when an approval is recorded at it) from today's (a revision is approved when any recorded
---                       approval covers its text), or empty. `today_rev` is what a serve or an `approved` include picks
---                       today; `new_rule_rev` what it would pick with no re-anchoring; `text_differs` whether the two
---                       hold different text (false: only the revision number moves).
---   signed-revision     a revision that carries a signature and reads approved today but not under the new rule: where
---                       signing is on, a serve that today picks it would have nothing both approved and signed.
+--                       approval covers its text), or empty. `today_rev` is what an `approved` include and
+--                       `NodeRevision.revisionApproval` pick today by the covering rule; a boot-prompt serve has also
+--                       required the node's CURRENT approval since #5464, so for a restored text it may already serve an
+--                       older revision than `today_rev` (#5488 BLIND F6). `new_rule_rev` is what the new rule picks with
+--                       no re-anchoring, `after_migration_rev` what it picks after the one-time step (the selection a
+--                       partial re-anchoring leaves), and `text_differs` whether `today_rev` and `new_rule_rev` hold
+--                       different text (false: only the revision number moves).
+--   signed-revision     an APPROVAL change on a revision that has signature rows: it reads approved today and not under
+--                       the new rule (after the step, when `re_anchored` is false). It is not a predicted refusal
+--                       (#5488 BLIND F3): this read checks neither whether the serving App requires signing nor whether
+--                       the signature qualifies, and a signed serve falls back to the newest revision that is both
+--                       approved and signed, which may be another. Read the node's signing state before calling it one.
 --   pinned-include      an include of the newest compile of a compiled boot prompt that PINS a revision (`rev=N`) older
 --                       than its target's newest approved revision, or one that reads approved today and would not.
 --   pinned-tag          a boot-prompt node whose text holds a pinned include tag (`{{> … rev=N …}}`), shown as written:
@@ -152,10 +159,10 @@ pin AS (
   WHERE cpr.compiled_rev_no = (SELECT max(x.compiled_rev_no) FROM compiled_prompt_revisions x WHERE x.compiled_node_id = cpr.compiled_node_id)
     AND jsonb_typeof(o.value -> 'selection' -> 'rev') = 'number'
 )
-SELECT finding, memory_urn, loc, node_id, role, in_migration_scope, today_rev, new_rule_rev, text_differs, re_anchored, detail
+SELECT finding, memory_urn, loc, node_id, role, in_migration_scope, today_rev, new_rule_rev, after_migration_rev, text_differs, re_anchored, detail
 FROM (
   SELECT 'served-revision' AS finding, n.memory_urn, n.loc, n.node_id, n.role, n.in_scope AS in_migration_scope,
-         w.today_rev, w.new_rule_rev,
+         w.today_rev, w.new_rule_rev, w.after_migration_rev,
          (w.new_rule_rev IS NULL OR ut.text_hash IS DISTINCT FROM un.text_hash) AS text_differs,
          (w.after_migration_rev IS NOT DISTINCT FROM w.today_rev) AS re_anchored,
          CASE WHEN w.new_rule_rev IS NULL THEN 'nothing reads approved under the new rule' ELSE 'the newest approved revision moves' END AS detail
@@ -166,8 +173,8 @@ FROM (
   WHERE w.today_rev IS DISTINCT FROM w.new_rule_rev
 
   UNION ALL
-  SELECT 'signed-revision', n.memory_urn, n.loc, n.node_id, n.role, n.in_scope, u.rev, NULL::int, NULL::boolean, u.re_anchored,
-         'signature on revision ' || u.rev || ' (' || (SELECT count(*) FROM node_signatures s WHERE s.node_id = n.node_id AND s.revision = u.rev) || ' signature row(s))'
+  SELECT 'signed-revision', n.memory_urn, n.loc, n.node_id, n.role, n.in_scope, u.rev, NULL::int, NULL::int, NULL::boolean, u.re_anchored,
+         'approval changes on revision ' || u.rev || ', which has ' || (SELECT count(*) FROM node_signatures s WHERE s.node_id = n.node_id AND s.revision = u.rev) || ' signature row(s); not a predicted refusal'
   FROM unit u JOIN node_state n ON n.node_id = u.node_id
   WHERE u.today_ok AND NOT u.new_ok
     AND EXISTS (SELECT 1 FROM node_signatures s WHERE s.node_id = u.node_id AND s.revision = u.rev)
@@ -175,7 +182,7 @@ FROM (
   UNION ALL
   SELECT 'pinned-include', sm.urn, sn.loc, sn.id, sn.role,
          (EXISTS (SELECT 1 FROM agents a WHERE a.system_memory_id = sm.id) OR (sm.class = 'system' AND sm.is_install_memory)),
-         w.today_rev, w.new_rule_rev, NULL::boolean, pu.re_anchored,
+         w.today_rev, w.new_rule_rev, w.after_migration_rev, NULL::boolean, pu.re_anchored,
          'pins revision ' || p.pinned_rev || ' of ' || COALESCE(tn.memory_urn || ' ' || tn.loc, 'node ' || p.target_node_id)
            || CASE WHEN p.wants_approved THEN ' (approved)' ELSE '' END
            || '; that revision reads approved today: ' || COALESCE(pu.today_ok::text, 'not kept')
@@ -192,7 +199,7 @@ FROM (
   UNION ALL
   SELECT 'pinned-tag', m.urn, n.loc, n.id, n.role,
          (EXISTS (SELECT 1 FROM agents a WHERE a.system_memory_id = m.id) OR (m.class = 'system' AND m.is_install_memory)),
-         NULL::int, NULL::int, NULL::boolean, NULL::boolean,
+         NULL::int, NULL::int, NULL::int, NULL::boolean, NULL::boolean,
          (SELECT string_agg(tag[1], ' ') FROM regexp_matches(n.content, '(\{\{>[^}]*\mrev=[0-9]+[^}]*\}\})', 'g') AS tag)
   FROM nodes n JOIN memories m ON m.id = n.memory_id
   WHERE NOT m.is_encrypted AND n.deleted_at IS NULL

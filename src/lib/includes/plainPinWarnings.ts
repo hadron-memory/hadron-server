@@ -82,10 +82,10 @@ export async function plainPinWarnings(
     if (snapshot && !readableSnapshot) continue;
     // Kept by pruning: the revision an approval was RECORDED at. A row that only carries an approval forward from an
     // earlier revision (#5481) is ordinary history, exactly as revisionsExemptFromPruning reads it.
-    const carriesApproval = snapshot
+    const keptByApprovalRecord = snapshot
       ? readableSnapshot!.approvalHash !== null && !(readableSnapshot!.approvedRevNo != null && readableSnapshot!.approvedRevNo < revision)
       : live.approvedRevNo === revision && live.approvalHash !== null;
-    if (carriesApproval) continue;
+    if (keptByApprovalRecord) continue;
     const signature = await ctx.db.nodeSignature.findFirst({
       where: { nodeId: target.id, revision }, select: { id: true },
     });

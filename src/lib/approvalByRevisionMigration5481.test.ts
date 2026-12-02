@@ -47,7 +47,7 @@ async function withClient<T>(fn: (c: pg.Client) => Promise<T>): Promise<T> {
   try { return await fn(c); } finally { await c.end(); }
 }
 const runMigration = () => withClient((c) => c.query(migration));
-type Finding = { finding: string; loc: string; node_id: string; in_migration_scope: boolean; today_rev: number | null; new_rule_rev: number | null; text_differs: boolean | null; re_anchored: boolean | null; detail: string | null };
+type Finding = { finding: string; loc: string; node_id: string; in_migration_scope: boolean; today_rev: number | null; new_rule_rev: number | null; after_migration_rev: number | null; text_differs: boolean | null; re_anchored: boolean | null; detail: string | null };
 const runCensus = () => withClient(async (c) => {
   const results = await c.query(census) as unknown as pg.QueryResult[];
   return results.find((r) => r.command === 'SELECT')!.rows as Finding[];
@@ -261,6 +261,16 @@ describe('#5481 the re-anchoring step', () => {
     expect(notices.join('\n')).toContain('re-anchored 1 history row(s) and 1 live node(s)');
   });
 
+  it('#5488 SEC10 P3-1: leaves a LIVE node alone when its only covering record was captured in another memory', async () => {
+    const moved = await history(placed, 'moved', ['A', 'A', 'A'], [1]);
+    await db.$executeRaw`UPDATE nodes SET approved_rev_no = NULL, approved_by = NULL, approved_by_info = NULL, approved_at = NULL, approval_hash = NULL WHERE id = ${moved}`;
+    await db.nodeRevision.updateMany({ where: { nodeId: moved, revNo: 1 }, data: { memoryId: ordinary } });
+    const before = await db.node.findUniqueOrThrow({ where: { id: moved } });
+    await runMigration();
+    expect(await db.node.findUniqueOrThrow({ where: { id: moved } })).toEqual(before);
+    expect(notices.join('\n')).toContain('re-anchored 0 history row(s) and 0 live node(s)');
+  });
+
   it('leaves alone: an ordinary memory, an encrypted memory, a tampered record, another capture memory, a row with approval columns, a revision older than its record', async () => {
     const outOfScope = await history(ordinary, 'out', ['A', 'B', 'A', 'C'], [1]);
     const encMemory = (await db.memory.create({ data: { id: generateId(), class: 'system', name: 'enc', urn: 'mig5481:enc', organizationId: orgId } })).id;
@@ -308,6 +318,51 @@ describe('#5481 the re-anchoring step', () => {
     expect(await newest(live)).toBe(3);
   });
 
+  it('#5488 BLIND F1: a permanent table named like a staging table is never touched (every staging name is pg_temp)', async () => {
+    const names = ['nodes', 'rows', 'records', 'row_blessing', 'node_blessing', 'counts'].map((n) => `approval_5481_${n}`);
+    try {
+      for (const n of names) await db.$executeRawUnsafe(`CREATE TABLE public.${n} (marker text)`);
+      for (const n of names) await db.$executeRawUnsafe(`INSERT INTO public.${n} VALUES ('keep')`);
+      await history(placed, 'perm', ['A', 'A', 'C'], [1]);
+      await runMigration();
+      for (const n of names) {
+        expect(await db.$queryRawUnsafe(`SELECT marker FROM public.${n}`), n).toEqual([{ marker: 'keep' }]);
+      }
+      expect(notices.join('\n')).toContain('re-anchored 1 history row(s) and 0 live node(s)');
+    } finally {
+      for (const n of names) await db.$executeRawUnsafe(`DROP TABLE IF EXISTS public.${n}`);
+    }
+  });
+
+  it('#5488 BLIND F2: a write between the selection and the update leaves the row as that writer left it', async () => {
+    // Every write below is made on another connection after the step has selected, before it writes.
+    const [selection, writes] = migration.split('-- What the two writes below actually changed');
+    expect(writes, 'the split marker is in the migration').toBeDefined();
+    const restored = await history(placed, 'restored-between', ['A', 'A', 'A'], [1]);
+    const approvedBetween = await history(placed, 'approved-between', ['A', 'A', 'A'], [1]);
+    const tamperedRow = await history(placed, 'tampered-between', ['A', 'A', 'C'], [1]);
+    for (const id of [restored, approvedBetween]) {
+      await db.$executeRaw`UPDATE nodes SET approved_rev_no = NULL, approved_by = NULL, approved_by_info = NULL, approved_at = NULL, approval_hash = NULL WHERE id = ${id}`;
+    }
+    const personal = { approvedRevNo: 3, approvedBy: approver, approvedByInfo: null, approvedAt: at(20), approvalHash: hashOf('approved-between', 'A') };
+    await withClient(async (c) => {
+      await c.query(selection);
+      // A -> B -> A by the previous image: two revisions, the text back where it was (rev_seq and content_rev_seq move).
+      await db.node.update({ where: { id: restored }, data: { revSeq: 5, contentRevSeq: 5 } });
+      // A person approves the live revision.
+      await db.node.update({ where: { id: approvedBetween }, data: personal });
+      // A history row's text changes.
+      await db.nodeRevision.updateMany({ where: { nodeId: tamperedRow, revNo: 2 }, data: { content: 'changed' } });
+      await c.query('-- What the two writes below actually changed' + writes);
+    });
+    expect(await db.node.findUniqueOrThrow({ where: { id: restored } })).toMatchObject({ revSeq: 5, approvedRevNo: null, approvalHash: null });
+    expect(await stateOf(restored, 5)).toBe('NOT_APPROVED');
+    expect(await db.node.findUniqueOrThrow({ where: { id: approvedBetween } })).toMatchObject(personal);
+    expect(await rowOf(tamperedRow, 2)).toMatchObject({ approvedAt: null, approvalHash: null, approvedRevNo: null });
+    // The rows nobody wrote are re-anchored as usual (row 2 of each live node), and the counts say what was written.
+    expect(notices.join('\n')).toContain('re-anchored 2 history row(s) and 0 live node(s)');
+  });
+
   it('runs twice to the same state, deletes nothing, and is a no-op on a database with nothing to re-anchor', async () => {
     await runMigration(); // nothing in scope yet
     expect(notices.join('\n')).toContain('re-anchored 0 history row(s) and 0 live node(s)');
@@ -325,7 +380,7 @@ describe('#5481 the re-anchoring step', () => {
     expect(await everything()).toEqual(counts);
     // No statement of it can refuse on data or remove a row (comments aside).
     const statements = migration.split('\n').filter((l) => !l.trim().startsWith('--')).join('\n');
-    expect(statements).not.toMatch(/RAISE\s+EXCEPTION|DELETE\s+FROM|TRUNCATE|DROP\s+(?!TABLE\s+(IF\s+EXISTS\s+)?approval_5481_|FUNCTION\s+pg_temp\.)/i);
+    expect(statements).not.toMatch(/RAISE\s+EXCEPTION|DELETE\s+FROM|TRUNCATE|DROP\s+(?!TABLE\s+(IF\s+EXISTS\s+)?pg_temp\.approval_5481_|FUNCTION\s+pg_temp\.)/i);
   });
 });
 
@@ -443,6 +498,8 @@ describe('#5481 the read-only pre-deploy census', () => {
       [successor, true, 2, 1, false, true],
       [out, false, 3, 1, false, false],
     ].sort());
+    // after_migration_rev (#5488 BLIND F3): where the selection lands after the step; today's for a re-anchored node.
+    expect(served.map((f) => [f.node_id, f.after_migration_rev]).sort()).toEqual([[table, 2], [restoredRow, 1], [successor, 2], [out, 1]].sort());
     expect(findings.some((f) => f.node_id === same || f.node_id === later)).toBe(false);
     const pins = findings.filter((f) => f.finding === 'pinned-include');
     expect(pins).toHaveLength(1);
@@ -465,8 +522,25 @@ describe('#5481 the read-only pre-deploy census', () => {
     await asTheOldServerLeftIt(id);
     const findings = await runCensus();
     expect(findings.filter((f) => f.finding === 'signed-revision').map((f) => [f.node_id, f.today_rev, f.re_anchored, f.detail]))
-      .toEqual([[id, 2, true, 'signature on revision 2 (1 signature row(s))']]);
+      .toEqual([[id, 2, true, 'approval changes on revision 2, which has 1 signature row(s); not a predicted refusal']]);
     expect(findings.filter((f) => f.finding === 'served-revision').map((f) => [f.node_id, f.today_rev, f.new_rule_rev, f.text_differs, f.re_anchored]))
       .toEqual([[id, 2, 1, false, true]]);
+  });
+
+  it('#5488 BLIND F3: lists the approval change even where an older revision stays approved and signed (a fallback, not a refusal)', async () => {
+    const id = await compiled('text A');
+    await approve(id); // revision 1
+    await sign(id); // signed at revision 1: approved under both rules
+    await recompile(id, 'text A'); // revision 2: same text
+    await sign(id); // signed at revision 2
+    await recompile(id, 'text B'); // revision 3, unapproved
+    await asTheOldServerLeftIt(id);
+    const findings = await runCensus();
+    // Revision 2 loses its approval under the new rule; revision 1, approved and signed, is the fallback and is not listed.
+    expect(findings.filter((f) => f.finding === 'signed-revision').map((f) => [f.node_id, f.today_rev, f.detail]))
+      .toEqual([[id, 2, 'approval changes on revision 2, which has 1 signature row(s); not a predicted refusal']]);
+    expect(findings.filter((f) => f.finding === 'served-revision').map((f) => [f.node_id, f.today_rev, f.new_rule_rev, f.after_migration_rev]))
+      .toEqual([[id, 2, 1, 2]]);
+    expect(await db.nodeSignature.count({ where: { nodeId: id, revision: 1 } })).toBe(1);
   });
 });
