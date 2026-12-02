@@ -11,6 +11,7 @@
  * AT46.1.8; Hugo's receipt on hadron-server#5833). Each HELD reason has a named test below; removing its check turns that
  * test red (the mutant list is in the PR).
  */
+import { createHash } from 'node:crypto';
 // @ts-expect-error — plain .mjs script, no type declarations by design
 import * as train from './merge-train.mjs';
 
@@ -24,16 +25,26 @@ const COMPLETION = '01a234aadc3277d0bc35bdd5042afa49';
 const MERGE = '01a234aadc3277d0bc35bdd5042a0001';
 const RECEIPT_ID = 7400000001;
 const RECEIPT_URL = `${URL}#issuecomment-${RECEIPT_ID}`;
-const MIGRATION = 'prisma/migrations/20261202000000_x/migration.sql';
+const DIR = '20261202000000_x';
+const MIGRATION = `prisma/migrations/${DIR}/migration.sql`;
+const SQL = 'ALTER TABLE nodes ADD CONSTRAINT x CHECK (true);\n';
+const SQL_HASH = createHash('sha256').update(SQL).digest('hex');
+/** A receipt's SHA: an earlier head of the PR, where Hugo ran it. */
+const RECEIPT_SHA = 'aaaabbbbccccddddeeeeffff0000111122223333';
+const NOW = Date.parse('2026-12-02T10:00:00Z');
 
-type Comment = { id: number; assoc: string; body: string; url?: string };
+type Comment = { id: number; assoc: string; body: string; url?: string; createdAt?: string };
 type Task = Record<string, unknown>;
 
 /** The live world one PR sees: everything the fake runner answers from. */
 interface World {
   pr: { draft: boolean; head: string; ref: string; state: string | null; prState?: string | null };
   /** The files endpoint's entries: the current path and, for a rename, the path it had before. */
-  files: { f: string; p?: string | null }[];
+  files: { f: string; p?: string | null; s?: string }[];
+  /** migration.sql content per dir at the PR head */
+  sql: Record<string, string>;
+  /** migration dirs on main, and at each SHA a receipt names */
+  trees: Record<string, string[]>;
   taskListCode?: number;
   childrenHasMore?: boolean;
   comments: Comment[];
@@ -65,7 +76,9 @@ function seatTask(over: Partial<Task> = {}): Task {
 function eligibleWorld(): World {
   return {
     pr: { draft: false, head: HEAD, ref: 'braxton/5999-x', state: 'clean', prState: 'open' },
-    files: [{ f: 'src/lib/x.ts', p: null }],
+    files: [{ f: 'src/lib/x.ts', p: null, s: 'modified' }],
+    sql: { [DIR]: SQL },
+    trees: { main: ['20261101000000_old'], [RECEIPT_SHA]: ['20261101000000_old'] },
     comments: [{ id: 1, assoc: 'MEMBER', body: `**Fix head (frozen): \`${HEAD}\`**` }],
     tasks: [buildTask(), seatTask(), completionTask(), mergeTask()],
     hasMore: false,
@@ -93,7 +106,11 @@ function runnerFor(w: World) {
       if (path === `repos/${REPO}/pulls?state=open&per_page=100`) return lines([{ number: N, draft: w.pr.draft }]);
       if (path === `repos/${REPO}/pulls/${N}`) return ok(JSON.stringify(w.pr));
       if (path === `repos/${REPO}/pulls/${N}/files?per_page=100`) return lines(w.files);
-      if (path === `repos/${REPO}/issues/${N}/comments?per_page=100`) return lines(w.comments.map((c) => ({ url: `${URL}#issuecomment-${c.id}`, ...c })));
+      if (path === `repos/${REPO}/issues/${N}/comments?per_page=100`) return lines(w.comments.map((c) => ({ url: `${URL}#issuecomment-${c.id}`, createdAt: '2026-12-02T08:00:00Z', ...c })));
+      const content = /^repos\/[^/]+\/[^/]+\/contents\/prisma\/migrations\/([^/]+)\/migration\.sql\?ref=([0-9a-f]{40})$/.exec(path);
+      if (content && content[2] === w.pr.head && w.sql[content[1]] !== undefined) return ok(JSON.stringify({ encoding: 'base64', content: Buffer.from(w.sql[content[1]]).toString('base64').replace(/(.{60})/g, '$1\n') }));
+      const tree = /^repos\/[^/]+\/[^/]+\/git\/trees\/([^:]+):prisma\/migrations$/.exec(path);
+      if (tree && w.trees[tree[1]]) return ok(JSON.stringify({ truncated: false, dirs: w.trees[tree[1]] }));
     }
     if (cmd === 'hadron' && args[1] === 'task' && args[2] === 'list') {
       const page = (tasks: Task[], hasMore: boolean, code = 0) => ok(JSON.stringify({ tasks: tasks.map(strip), total: tasks.length, hasMore }), code);
@@ -118,16 +135,16 @@ function runnerFor(w: World) {
 
 function listOne(w: World, operator: string | null = 'Xan') {
   const { run, calls } = runnerFor(w);
-  const rows = train.list(run, { repo: REPO, prs: [N], operator });
+  const rows = train.list(run, { repo: REPO, prs: [N], operator, now: NOW });
   return { row: rows[0], calls };
 }
 const codes = (row: { reasons: { code: string }[] }) => row.reasons.map((r) => r.code);
 
 /** Hugo's receipt, in the runbook's format (ops:alpha:prod-preflight-receipts §5), as posted on hadron-server#5833. */
-const receipt = (head: string, { verdict = 'PASS', pr = `hadron-server#${N}` } = {}) => [
+const receipt = (sha: string, { verdict = 'PASS', pr = `hadron-server#${N}`, hashes = `${DIR} sha256 ${SQL_HASH}` } = {}) => [
   `**PROD PREFLIGHT RECEIPT — ${verdict}**`,
-  `PR: ${pr} at ${head}`,
-  `Migrations: 20261202000000_x sha256 ${'a'.repeat(64)} (recomputed from the head)`,
+  `PR: ${pr} at ${sha}`,
+  `Migrations: ${hashes} (recomputed from the head)`,
   'Mode: A (app user, session read-only, scanned)',
   'Result: no exception.',
 ].join('\n');
@@ -338,13 +355,14 @@ describe('#5903 merge-train list: each HELD reason', () => {
   });
 });
 
-describe('#5903 a migration PR needs Hugo\'s preflight receipt at the exact head', () => {
+describe('#5903 a migration PR\'s preflight receipt is bound to its migrations, not the head (runbook §6, Xenophon\'s ruling)', () => {
   const migrationWorld = (...comments: Comment[]) => {
     const w = eligibleWorld();
-    w.files.push({ f: MIGRATION });
+    w.files.push({ f: MIGRATION, s: 'added' });
     w.comments.push(...comments);
     return w;
   };
+  const hugo = (over: Partial<Comment> & { body?: string } = {}): Comment => ({ id: RECEIPT_ID, assoc: 'MEMBER', body: receipt(RECEIPT_SHA), createdAt: '2026-12-01T20:00:00Z', ...over });
 
   it('PREFLIGHT_NO_RECEIPT (missing receipt): a migration PR with no receipt', () => {
     const { row } = listOne(migrationWorld());
@@ -352,43 +370,85 @@ describe('#5903 a migration PR needs Hugo\'s preflight receipt at the exact head
     expect(row.migration).toBe(true);
   });
 
-  it('PREFLIGHT_NO_RECEIPT: a migration renamed OUT of prisma/migrations/ still needs one', () => {
-    const w = eligibleWorld(); w.files.push({ f: 'prisma/x.sql', p: MIGRATION });
-    const { row, calls } = listOne(w);
-    expect(codes(row)).toEqual(['PREFLIGHT_NO_RECEIPT']);
-    const files = calls.find((c) => String(c[2]).includes('/files'));
-    expect(files?.join(' ')).toContain('previous_filename');
-  });
-
-  it('a member\'s PASS receipt on this PR at the full head clears it, and its link is listed', () => {
-    const { row } = listOne(migrationWorld({ id: RECEIPT_ID, assoc: 'MEMBER', body: receipt(HEAD) }));
+  it('same hashes at a later head stays ELIGIBLE, and the receipt link is listed', () => {
+    // the receipt names an earlier head (RECEIPT_SHA); the PR head is HEAD; the migration.sql bytes are unchanged
+    const { row } = listOne(migrationWorld(hugo()));
     expect(row.reasons).toEqual([]);
     expect(row.receipt).toBe(RECEIPT_URL);
-    // the head in backticks, as Hugo wrote it on #5879
-    expect(codes(listOne(migrationWorld({ id: RECEIPT_ID, assoc: 'MEMBER', body: receipt(`\`${HEAD}\``) })).row)).toEqual([]);
+    // the SHA and the path in backticks, as Hugo wrote them on #5879
+    expect(codes(listOne(migrationWorld(hugo({ body: receipt(`\`${RECEIPT_SHA}\``, { hashes: `\`${DIR}\` sha256 \`${SQL_HASH}\`` }) }))).row)).toEqual([]);
   });
 
-  it('PREFLIGHT_NO_RECEIPT (receipt for another head): an older head, or an abbreviated one', () => {
-    for (const head of [OLD, HEAD.slice(0, 8), `${HEAD}0`]) {
-      expect(codes(listOne(migrationWorld({ id: RECEIPT_ID, assoc: 'MEMBER', body: receipt(head) })).row)).toEqual(['PREFLIGHT_NO_RECEIPT']);
-    }
+  it('the sha256 is of the migration.sql bytes at the PR head, read through the contents API', () => {
+    const w = migrationWorld(hugo());
+    const { calls } = listOne(w);
+    expect(calls).toContainEqual(['gh', 'api', `repos/${REPO}/contents/${MIGRATION}?ref=${HEAD}`, '--jq', '{encoding, content}']);
   });
 
-  it('a FAIL receipt, a receipt for another PR, a non-member\'s, or a comment that only names the head is no receipt', () => {
+  it('PREFLIGHT_HASH_CHANGED: a changed migration, a migration the receipt does not list, or a listed one the PR dropped', () => {
+    const changed = migrationWorld(hugo()); changed.sql[DIR] = `${SQL}-- edited\n`;
+    expect(codes(listOne(changed).row)).toEqual(['PREFLIGHT_HASH_CHANGED']);
+    const added = migrationWorld(hugo()); added.files.push({ f: 'prisma/migrations/20261202010000_y/migration.sql', s: 'added' }); added.sql['20261202010000_y'] = 'SELECT 1;\n';
+    expect(codes(listOne(added).row)).toEqual(['PREFLIGHT_HASH_CHANGED']);
+    const dropped = migrationWorld(hugo({ body: receipt(RECEIPT_SHA, { hashes: `${DIR} sha256 ${SQL_HASH}\n20261202010000_y sha256 ${'b'.repeat(64)}` }) }));
+    expect(codes(listOne(dropped).row)).toEqual(['PREFLIGHT_HASH_CHANGED']);
+  });
+
+  it('PREFLIGHT_RECEIPT_STALE: a receipt over 72 h old', () => {
+    expect(codes(listOne(migrationWorld(hugo({ createdAt: '2026-11-29T09:59:00Z' }))).row)).toEqual(['PREFLIGHT_RECEIPT_STALE']);
+    expect(codes(listOne(migrationWorld(hugo({ createdAt: '2026-11-29T10:01:00Z' }))).row)).toEqual([]);
+  });
+
+  it('PREFLIGHT_MAIN_MIGRATION: main gained a migration since the receipt\'s SHA', () => {
+    const w = migrationWorld(hugo()); w.trees.main = ['20261101000000_old', '20261202050000_other'];
+    const { row } = listOne(w);
+    expect(codes(row)).toEqual(['PREFLIGHT_MAIN_MIGRATION']);
+    expect(row.reasons[0].detail).toContain('20261202050000_other');
+    // the PR's own migration on main's list (it is in the tree once merged) is not "newer"
+    const v = migrationWorld(hugo()); v.trees.main = ['20261101000000_old', DIR];
+    expect(codes(listOne(v).row)).toEqual([]);
+  });
+
+  it('PREFLIGHT_NO_RECEIPT (receipt for another PR): another PR, another repo, a FAIL, a non-member\'s, a quote, an abbreviated SHA', () => {
     for (const c of [
-      { id: RECEIPT_ID, assoc: 'MEMBER', body: receipt(HEAD, { verdict: 'FAIL' }) },
-      { id: RECEIPT_ID, assoc: 'MEMBER', body: receipt(HEAD, { pr: 'hadron-server#1' }) },
-      { id: RECEIPT_ID, assoc: 'MEMBER', body: receipt(HEAD, { pr: `hadron-cli#${N}` }) },
-      { id: RECEIPT_ID, assoc: 'NONE', body: receipt(HEAD) },
-      { id: RECEIPT_ID, assoc: 'MEMBER', body: `Preflight request at ${HEAD}\nPR: hadron-server#${N} at ${HEAD}` },
-      { id: RECEIPT_ID, assoc: 'MEMBER', body: `Quoting it:\n> PROD PREFLIGHT RECEIPT — PASS\n> PR: hadron-server#${N} at ${HEAD}` },
+      hugo({ body: receipt(RECEIPT_SHA, { pr: 'hadron-server#1' }) }),
+      hugo({ body: receipt(RECEIPT_SHA, { pr: `hadron-cli#${N}` }) }),
+      hugo({ body: receipt(RECEIPT_SHA, { verdict: 'FAIL' }) }),
+      hugo({ assoc: 'NONE' }),
+      hugo({ body: `Quoting it:\n> PROD PREFLIGHT RECEIPT — PASS\n> PR: hadron-server#${N} at ${RECEIPT_SHA}\n> ${DIR} sha256 ${SQL_HASH}` }),
+      hugo({ body: receipt(RECEIPT_SHA.slice(0, 8)) }),
+      hugo({ body: `Preflight request at ${HEAD}\nPR: hadron-server#${N} at ${HEAD}` }),
     ]) {
       expect(codes(listOne(migrationWorld(c)).row)).toEqual(['PREFLIGHT_NO_RECEIPT']);
     }
   });
 
-  it('a PR with no migration needs no receipt', () => {
-    expect(codes(listOne(eligibleWorld()).row)).toEqual([]);
+  it('an older valid receipt still counts when a newer one fails; the newest one\'s reasons are given when none holds', () => {
+    const w = migrationWorld(hugo(), hugo({ id: RECEIPT_ID + 5, body: receipt(RECEIPT_SHA, { hashes: `${DIR} sha256 ${'c'.repeat(64)}` }) }));
+    expect(listOne(w).row.receipt).toBe(RECEIPT_URL);
+  });
+
+  it('MIGRATION_UNVERIFIABLE: a migration renamed OUT of prisma/migrations/, removed, or another file there', () => {
+    for (const f of [{ f: 'prisma/x.sql', p: MIGRATION, s: 'renamed' }, { f: MIGRATION, s: 'removed' }, { f: 'prisma/migrations/migration_lock.toml', s: 'modified' }]) {
+      const w = eligibleWorld(); w.files.push(f);
+      const { row, calls } = listOne(w);
+      expect(codes(row)).toEqual(['MIGRATION_UNVERIFIABLE']);
+      expect(row.migration).toBe(true);
+      expect(calls.find((c) => String(c[2]).includes('/files'))?.join(' ')).toContain('previous_filename');
+    }
+  });
+
+  it('DATA_UNAVAILABLE: an unreadable hash or tree holds, never passes', () => {
+    for (const fail of ['/contents/', ':prisma/migrations']) {
+      const w = migrationWorld(hugo()); w.fail.add(fail);
+      expect(codes(listOne(w).row)).toContain('DATA_UNAVAILABLE');
+    }
+  });
+
+  it('a PR with no migration needs no receipt and reads no hash or tree', () => {
+    const { row, calls } = listOne(eligibleWorld());
+    expect(codes(row)).toEqual([]);
+    expect(calls.some((c) => String(c[2]).includes('/contents/') || String(c[2]).includes('/git/trees/'))).toBe(false);
   });
 });
 
