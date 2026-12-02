@@ -94,7 +94,7 @@ function runner(fx: Fixture, opts: { ghFails?: number[]; ghHead?: Record<number,
 }
 
 const build = (fx: Fixture, prs: (number | string)[], extra: Record<string, unknown> = {}, r = runner(fx)) =>
-  train.build(r.run, { repo: REPO, repoDir: fx.clone, tmpdir: fx.tmp, prs: prs.map((p) => train.parsePrSpec(String(p))), ...extra });
+  train.build(r.run, { repo: REPO, repoDir: fx.clone, tmpdir: fx.tmp, prs: prs.map((p) => train.parsePrSpec(String(p))), operator: 'test', checkReady: (_r: unknown, _repo: string, n: number) => ({ status: 'ELIGIBLE', head: fx.heads[n] }), ...extra });
 
 const files = (dir: string, ref: string) => git(dir, 'ls-tree', '--name-only', ref).split('\n').sort();
 
@@ -131,7 +131,7 @@ describe('#5904 build: a clean batch', () => {
     const fx = fixture();
     const lines: string[] = [];
     const r = runner(fx);
-    const code = train.main(['build', '3', '4', '1', '--repo', REPO, '--no-push'], { run: r.run, out: (s: string) => lines.push(s), err: (s: string) => lines.push(s), cwd: fx.clone, env: { TMPDIR: fx.tmp } });
+    const code = train.main(['build', '3', '4', '1', '--repo', REPO, '--no-push'], { run: r.run, out: (s: string) => lines.push(s), err: (s: string) => lines.push(s), cwd: fx.clone, env: { TMPDIR: fx.tmp }, checkReady: (_r: unknown, _repo: string, n: number) => ({ status: 'ELIGIBLE', head: fx.heads[n] }) });
     expect(code).toBe(0);
     const text = lines.join('\n');
     expect(text).toMatch(/^worktree /m);
@@ -140,7 +140,7 @@ describe('#5904 build: a clean batch', () => {
     expect(text).toMatch(/^dropped: #4 CONFLICT/m);
 
     const json: string[] = [];
-    expect(train.main(['build', '1', '--json'], { run: r.run, out: (s: string) => json.push(s), err: (s: string) => json.push(s), cwd: fx.clone, env: { TMPDIR: fx.tmp } })).toBe(0);
+    expect(train.main(['build', '1', '--json'], { run: r.run, out: (s: string) => json.push(s), err: (s: string) => json.push(s), cwd: fx.clone, env: { TMPDIR: fx.tmp }, checkReady: (_r: unknown, _repo: string, n: number) => ({ status: 'ELIGIBLE', head: fx.heads[n] }) })).toBe(0);
     const parsed = JSON.parse(json.join('\n'));
     expect(parsed).toMatchObject({ base: fx.base, merged: [{ number: 1, head: fx.heads[1] }], dropped: [] });
     expect(parsed.head).toMatch(/^[0-9a-f]{40}$/);
@@ -270,6 +270,27 @@ describe('#5904 build: the TMPDIR and the worktree', () => {
   });
 });
 
+describe('#5904 current-head readiness', () => {
+  it('drops held, unavailable and changed-head PRs and continues only eligible ones', () => {
+    const fx = fixture();
+    const checkReady = (_r: unknown, _repo: string, n: number) => {
+      if (n === 1) return { status: 'HELD', head: fx.heads[n] };
+      if (n === 2) throw new Error('unavailable');
+      if (n === 3) return { status: 'ELIGIBLE', head: 'f'.repeat(40) };
+      return { status: 'ELIGIBLE', head: fx.heads[n] };
+    };
+    const out = build(fx, [1, 2, 3, 5], { checkReady });
+    expect(out.merged.map((m: {number: number}) => m.number)).toEqual([5]);
+    expect(out.dropped.map((d: {reason: string}) => d.reason)).toEqual(['NOT_READY', 'NOT_READY', 'HEAD_MOVED']);
+    expect(out.historical).toBe(false);
+  });
+  it('refuses live builds without an operator and historical builds without an explicit base', () => {
+    const fx = fixture();
+    expect(() => build(fx, [1], { operator: null })).toThrow(/operator/);
+    expect(() => build(fx, [1], { historical: true })).toThrow(/base/);
+  });
+});
+
 describe('#5904 build: the command line', () => {
   it('needs at least one PR, takes <n> or <n>@<40-hex sha>, accepts --no-push and refuses --push (build never pushes)', () => {
     const err: string[] = [];
@@ -300,7 +321,7 @@ describe.runIf(process.env.MERGE_TRAIN_ANCHOR === '1')('#5904 build: the dry-run
     const r = (c: string, a: string[]) => train.spawnRunner(c, a);
     const batch = git(cwd, 'rev-parse', '341d38318^{commit}');
     const parent = git(cwd, 'rev-parse', `${batch}~3`);
-    const out = train.build(r, { repo: REPO, repoDir: cwd, tmpdir: process.env.TMPDIR, base: parent, prs: [5812, 5832, 5879].map((n) => ({ number: n, head: null })) });
+    const out = train.build(r, { repo: REPO, repoDir: cwd, tmpdir: process.env.TMPDIR, base: parent, historical: true, prs: [5812, 5832, 5879].map((n) => ({ number: n, head: null })) });
     try {
       expect(out.dropped).toEqual([]);
       expect(git(out.worktree, 'rev-parse', 'HEAD^{tree}')).toBe(git(cwd, 'rev-parse', `${batch}^{tree}`));
