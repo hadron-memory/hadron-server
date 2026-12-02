@@ -1,0 +1,306 @@
+/**
+ * #5761 (Holger R1 + R2, 2026-11-30; QAX A + QAY A, 2026-12-02; cor:dmo:050:02, :04, :12, :20): the organization's-App half of
+ * #5636. A member of an ORGANIZATION's App who is not a member of that organization (an "outside member") reads the App:
+ *   - a plain (non-owner) outside member gets the member projection: identity, properties, the member's own answers and
+ *     `organizationId`; every other field answers `null` = withheld and `keys` refuses;
+ *   - an outside member holding the `owner` role gets the manager's view: each field as an organization ADMIN reads it, except
+ *     `organization` (its own gate, #2557), the Agent fields (the Agent's own read gate), `canDelete` (deleteApp's own gate)
+ *     and the viewer's own answers (`selfJoin`, `viewerAppUserMemoryClasses`).
+ * Every caller who read the App before keeps their view.
+ */
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { ApolloServer } from '@apollo/server';
+import { db } from '../../../integrations/db/client.js';
+import { cleanDb, createDbAppAgent, createDbAppMember } from '../../../test/helpers.js';
+import { appFieldInventory, REQUIRED_ARG_FIXTURES } from '../../../test/appFieldInventory.js';
+import { generateId } from '../../../lib/id.js';
+import { typeDefs } from './typeDefs.js';
+import { resolvers, type Context } from './resolvers.js';
+import { getAccessibleMemoryIds } from './resolvers.helpers.js';
+
+vi.mock('../../../integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
+
+const Q = resolvers.Query as any;
+const as = (userId: string, over: Partial<Context> = {}): Context => ({ db, userId, roles: ['READER'], ...over }) as Context;
+
+const user = (handle: string) => db.user.create({ data: { id: generateId(), name: handle, handle, roles: ['READER'] as never } });
+
+let orgId: string;
+let orgUrn: string;
+let app: { id: string; urn: string };
+/** cook: plain outside member. boss: outside owner-role member. admin / reader: the organization's ADMIN and READER.
+ * readerCook: an org READER who also holds a plain AppMember row. stranger: no row at all. */
+let cook: { id: string }, boss: { id: string }, admin: { id: string }, reader: { id: string }, readerCook: { id: string }, stranger: { id: string };
+let agentId: string;
+let teamId: string;
+let keyId: string;
+
+beforeEach(async () => {
+  await cleanDb(db);
+  [cook, boss, admin, reader, readerCook, stranger] = await Promise.all(
+    ['oacook', 'oaboss', 'oaadmin', 'oareader', 'oareadercook', 'oastranger'].map(user),
+  );
+  orgUrn = `oaorg-${generateId().slice(-6)}`;
+  orgId = (await db.organization.create({ data: { id: generateId(), name: 'OaOrg', urn: orgUrn } })).id;
+  await db.orgMember.create({ data: { organizationId: orgId, userId: admin.id, role: 'ADMIN' } as never });
+  await db.orgMember.create({ data: { organizationId: orgId, userId: reader.id, role: 'READER' } as never });
+  await db.orgMember.create({ data: { organizationId: orgId, userId: readerCook.id, role: 'READER' } as never });
+  app = await db.app.create({
+    data: {
+      id: generateId(), name: 'oaapp', urn: `${orgUrn}:oaapp`, organizationId: orgId,
+      description: 'what it is', properties: { theme: 'dark' }, propertiesRevision: 2,
+      policy: { rules: [] }, expiresAt: new Date(Date.now() + 86_400_000), teamPausedAt: new Date(),
+    },
+  });
+  await createDbAppMember(db, app.id, cook.id, 'cook');
+  await createDbAppMember(db, app.id, boss.id, 'owner');
+  await createDbAppMember(db, app.id, readerCook.id, 'cook');
+  // A PUBLIC Agent, so the Agent's own read gate admits every reader and the install fields can be compared byte for byte.
+  const agent = await db.agent.create({ data: { id: generateId(), name: 'OaAg', urn: `${orgUrn}:oaag`, organizationId: orgId, visibility: 'PUBLIC' } });
+  agentId = agent.id;
+  await createDbAppAgent(db, app.id, agent.id);
+  // Every withheld field carries a value for a reader who may see it, so each withhold can fail.
+  const team = await db.memory.create({ data: {
+    id: generateId(), name: 'Team', urn: `${orgUrn}:oateam`, class: 'app', appId: app.id, organizationId: orgId, sharedMemoryOfAgentId: agentId,
+  } as never });
+  teamId = team.id;
+  const root = await db.node.create({ data: { memoryId: team.id, loc: 'chats:team', name: 'team', nodeType: 'chat' } });
+  const channel = await db.channel.create({ data: { memoryId: team.id, loc: 'chats:team', name: 'team', chatRootNodeId: root.id } });
+  await db.aiServiceConfig.create({ data: { id: generateId(), name: 'default', appId: app.id, provider: 'anthropic', model: 'claude-x', apiKeyEncrypted: 'ciphertext-not-a-real-key' } });
+  const chat = await db.aiServiceConfig.create({ data: { id: generateId(), name: 'chat', appId: app.id, provider: 'anthropic', model: 'claude-y', apiKeyEncrypted: 'ciphertext-not-a-real-key' } });
+  await db.app.update({ where: { id: app.id }, data: { defaultChannelId: channel.id, chatbotAiConfigId: chat.id } });
+  const linked = await db.memory.create({ data: {
+    id: generateId(), name: 'Linked', urn: `${orgUrn}:oalinked`, class: 'knowledge', visibility: 'PUBLIC', organizationId: orgId,
+  } as never });
+  await db.appMemoryLink.create({ data: { appId: app.id, memoryId: linked.id, attachedBy: admin.id } });
+  keyId = (await db.appKey.create({ data: { id: generateId(), appId: app.id, keyHash: `h-${generateId()}`, keyPreview: 'abcd' } })).id;
+});
+
+const apollo = new ApolloServer<Context>({ typeDefs, resolvers });
+async function run(query: string, ctx: Context, variables: Record<string, unknown> = {}) {
+  const res = await apollo.executeOperation({ query, variables }, { contextValue: ctx });
+  if (res.body.kind !== 'single') throw new Error('incremental');
+  return res.body.singleResult;
+}
+const readApp = (sel: string, ctx: Context) => run(`query($r: ID!) { app(ref: $r) { ${sel} } }`, ctx, { r: app.id });
+
+/** The member projection (R1, R2, QAX A): identity, properties, the member's own answers and the owning organization's id. */
+const PROJECTION = new Set([
+  'id', 'name', 'urn', 'description', 'appType', 'portalUrl', 'createdAt', 'updatedAt', 'organizationId', 'organization',
+  'properties', 'propertiesRevision', 'selfJoin', 'viewerManages', 'viewerAppUserMemoryClasses',
+  'role', // deprecated constant READER for every caller (#4464)
+]);
+
+/** Every field of the App, each with a value for a manager (the comparison selection of (iii) and (viii)). */
+const FULL = `id name urn description appType portalUrl createdAt updatedAt properties propertiesRevision role organizationId
+  availableMemberRoles teamPausedAt sweepMode policy agentId installedAgentUrn trainingMode surfaces memberCount agentTools
+  aiProvider aiModel hasAiApiKey expiresAt createUserPermission identifyUserMethod sessionTimeoutSeconds sessionDormancyDays
+  agentSessionsExpire anonymousTtlDays chatbotAiConfigId viewerManages
+  agent { id } agents { id } appAgents { agent { id } } members { userId role } keys { id }
+  defaultChannel { id } sharedMemory { id } attachedMemories { memory { id } active attachedById }`;
+/** The fields an outside owner-role member reads differently from an organization ADMIN, each by its own stated gate. */
+const VIEWER_OR_OWN_GATE = 'organization { id } canDelete selfJoin { state } viewerAppUserMemoryClasses';
+
+describe('#5761 (i) a plain outside member reads an organization\'s App, with the member projection', () => {
+  it('app(ref:) admits them and answers the admitted fields with values', async () => {
+    const r = await readApp('id name urn description appType portalUrl createdAt updatedAt properties propertiesRevision organizationId viewerManages viewerAppUserMemoryClasses selfJoin { state } role', as(cook.id));
+    expect(r.errors?.map((e) => e.message)).toBeUndefined();
+    const a = (r.data as any).app;
+    expect(a).toMatchObject({
+      id: app.id, name: 'oaapp', description: 'what it is', appType: expect.any(String), properties: { theme: 'dark' }, propertiesRevision: 2,
+      organizationId: orgId, viewerManages: false, selfJoin: { state: 'MEMBER' }, role: 'READER',
+    });
+    expect(a.urn).toContain('oaapp');
+    expect(a.createdAt).toBeTruthy();
+    expect(Array.isArray(a.viewerAppUserMemoryClasses)).toBe(true);
+  });
+  it('a stranger (no row) is still refused', async () => {
+    await expect(Q.app({}, { ref: app.id }, as(stranger.id))).rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } });
+  });
+});
+
+describe('#5761 (ii) every App read surface admits the outside member, and still refuses a stranger', () => {
+  for (const [label, who] of [['plain', () => cook], ['owner-role', () => boss]] as const) {
+    it(`${label}: resolveUrn, the apps list, Worker.app, AppRun.app, AppMember.app, selfJoin, properties, effectiveAccess`, async () => {
+      const id = who().id;
+      expect(await Q.resolveUrn(null, { urn: `hrn:app:${app.urn}` }, as(id))).toMatchObject({ kind: 'app', id: app.id });
+      expect((await Q.apps({}, {}, as(id))).items.map((a: any) => a.id)).toContain(app.id);
+      expect((await (resolvers as any).Worker.app({ appId: app.id }, {}, as(id)))?.id).toBe(app.id);
+      expect((await (resolvers as any).AppRun.app({ appId: app.id }, {}, as(id)))?.id).toBe(app.id);
+      expect((await (resolvers as any).AppMember.app({ appId: app.id }, {}, as(id)))?.id).toBe(app.id);
+      expect(await (resolvers as any).App.selfJoin({ id: app.id }, {}, as(id))).toEqual({ state: 'MEMBER', role: null });
+      expect(await (resolvers as any).App.properties({ id: app.id, organizationId: orgId, ownerUserId: null }, {}, as(id))).toEqual({ theme: 'dark' });
+      const audit = await run(`query($u: ID!, $r: ID!) { effectiveAccess(user: $u, resource: $r) { canRead } }`, as(id), { u: id, r: `hrn:app:${app.urn}` });
+      expect(audit.errors?.map((e) => e.message)).toBeUndefined();
+      expect((audit.data as any).effectiveAccess.canRead).toBe(true);
+    });
+  }
+  it('a stranger is refused on each surface', async () => {
+    const id = stranger.id;
+    expect(await Q.resolveUrn(null, { urn: `hrn:app:${app.urn}` }, as(id))).toBeNull();
+    expect((await Q.apps({}, {}, as(id))).items.map((a: any) => a.id)).not.toContain(app.id);
+    expect(await (resolvers as any).Worker.app({ appId: app.id }, {}, as(id))).toBeNull();
+    expect(await (resolvers as any).AppRun.app({ appId: app.id }, {}, as(id))).toBeNull();
+    expect(await (resolvers as any).App.selfJoin({ id: app.id }, {}, as(id))).toBeNull();
+    expect(await (resolvers as any).App.properties({ id: app.id, organizationId: orgId, ownerUserId: null }, {}, as(id))).toBeNull();
+  });
+  it('the list total counts the App for the outside member (the arm is in the where, not a page filter)', async () => {
+    const page = await Q.apps({}, { limit: 0 }, as(cook.id));
+    expect(page.total).toBe(1);
+  });
+});
+
+describe('#5761 (iii) control: an org member, an org ADMIN and an org member who also holds a member row keep their full view', () => {
+  for (const [label, who] of [['org READER', () => reader], ['org ADMIN', () => admin], ['org READER with a plain member row', () => readerCook]] as const) {
+    it(`${label}: every manager-populated field answers a value (no projection)`, async () => {
+      const r = await readApp(FULL.replace('keys { id }', ''), as(who().id));
+      expect(r.errors?.map((e) => e.message)).toBeUndefined();
+      const a = (r.data as any).app;
+      for (const f of ['availableMemberRoles', 'policy', 'agentId', 'installedAgentUrn', 'trainingMode', 'surfaces', 'memberCount', 'aiProvider', 'aiModel', 'hasAiApiKey', 'expiresAt', 'teamPausedAt', 'sessionTimeoutSeconds', 'agent', 'agents', 'appAgents', 'members']) {
+        expect(a[f], `${label}: ${f}`).not.toBeNull();
+      }
+      expect(a.organizationId).toBe(orgId);
+    });
+  }
+  it('the org ADMIN still lists the keys', async () => {
+    const r = await readApp('keys { id }', as(admin.id));
+    expect(r.errors?.map((e) => e.message)).toBeUndefined();
+    expect((r.data as any).app.keys.map((k: any) => k.id)).toEqual([keyId]);
+  });
+});
+
+describe('#5761 (iv) the plain outside member\'s projection: every other field is withheld', () => {
+  it('the exhaustive walk over the App type finds no field outside the projection with a value', async () => {
+    const { checked, leaks, unproven, missingFixture } = await appFieldInventory(
+      typeDefs as string,
+      (sel) => readApp(sel, as(cook.id)),
+      PROJECTION,
+      REQUIRED_ARG_FIXTURES,
+    );
+    expect(missingFixture).toEqual([]);
+    expect(unproven).toEqual([]);
+    expect(checked).toBeGreaterThan(40);
+    expect(leaks).toEqual([]);
+  });
+  it('the fields with a value for a manager are null for the plain outside member (QAY A: the four AI fields included)', async () => {
+    const r = await readApp(FULL.replace('keys { id }', ''), as(cook.id));
+    expect(r.errors?.map((e) => e.message)).toBeUndefined();
+    const a = (r.data as any).app;
+    for (const f of ['availableMemberRoles', 'policy', 'agentId', 'installedAgentUrn', 'trainingMode', 'surfaces', 'memberCount', 'agentTools',
+      'aiProvider', 'aiModel', 'hasAiApiKey', 'chatbotAiConfigId', 'expiresAt', 'teamPausedAt', 'sweepMode', 'createUserPermission', 'identifyUserMethod',
+      'sessionTimeoutSeconds', 'sessionDormancyDays', 'agentSessionsExpire', 'anonymousTtlDays', 'agent', 'agents', 'appAgents', 'members',
+      'defaultChannel', 'sharedMemory', 'attachedMemories']) {
+      expect(a[f], f).toBeNull();
+    }
+  });
+  it('organizationId answers the owning organization (QAX A); the organization object stays null (#2557)', async () => {
+    const r = await readApp('organizationId organization { id }', as(cook.id));
+    expect(r.errors?.map((e) => e.message)).toBeUndefined();
+    expect((r.data as any).app).toEqual({ organizationId: orgId, organization: null });
+  });
+  it('keys refuses', async () => {
+    const r = await readApp('keys { id }', as(cook.id));
+    expect(r.errors?.[0]?.extensions?.code).toBe('FORBIDDEN');
+  });
+  it('canDelete answers null to them (withheld, not false)', async () => {
+    expect((await readApp('canDelete', as(cook.id))).data).toEqual({ app: { canDelete: null } });
+  });
+});
+
+describe('#5761 (v) no reach past the record for the plain outside member', () => {
+  it('memory reach is what it was: the App read adds no memory id', async () => {
+    const before = [...(await getAccessibleMemoryIds(as(cook.id)))].sort();
+    await readApp(FULL.replace('keys { id }', ''), as(cook.id));
+    const after = [...(await getAccessibleMemoryIds(as(cook.id)))].sort();
+    expect(after).toEqual(before);
+  });
+  it('the install lists of the Agent do not name the App to them (the install fact is withheld)', async () => {
+    const seen = (await (resolvers as any).Agent.apps({ id: agentId }, {}, as(cook.id))).map((a: any) => a.id);
+    expect(seen).not.toContain(app.id);
+    const rows = await (resolvers as any).Agent.appAgents({ id: agentId }, {}, as(cook.id));
+    expect(rows.map((r: any) => r.appId)).not.toContain(app.id);
+  });
+});
+
+describe('#5761 (vi) an impersonated session holding the member row is refused', () => {
+  it('app(ref:), resolveUrn and the list refuse it', async () => {
+    const imp = as(cook.id, { impersonation: { orgId: 'other-org' } } as never);
+    await expect(Q.app({}, { ref: app.id }, imp)).rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } });
+    expect(await Q.resolveUrn(null, { urn: `hrn:app:${app.urn}` }, imp)).toBeNull();
+    expect((await Q.apps({}, {}, imp)).items.map((a: any) => a.id)).not.toContain(app.id);
+    const impBoss = as(boss.id, { impersonation: { orgId: 'other-org' } } as never);
+    await expect(Q.app({}, { ref: app.id }, impBoss)).rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } });
+  });
+});
+
+describe('#5761 (vii) a deleted App and a removed member fail closed', () => {
+  it('a deleted App is not found and not listed; its row read later is withheld field by field', async () => {
+    const row = await db.app.findUniqueOrThrow({ where: { id: app.id } });
+    await db.app.update({ where: { id: app.id }, data: { deletedAt: new Date() } });
+    expect(await Q.app({}, { ref: app.id }, as(cook.id))).toBeNull();
+    expect((await Q.apps({}, {}, as(cook.id))).items.map((a: any) => a.id)).not.toContain(app.id);
+    expect(await (resolvers as any).Worker.app({ appId: app.id }, {}, as(cook.id))).toBeNull();
+    expect(await (resolvers as any).App.sessionTimeoutSeconds(row, {}, as(cook.id))).toBeNull();
+    expect(await (resolvers as any).App.aiProvider(row, {}, as(cook.id))).toBeNull();
+  });
+  it('a member whose row is gone is refused on the next read (point query)', async () => {
+    expect((await Q.app({}, { ref: app.id }, as(cook.id)))?.id).toBe(app.id);
+    await db.appMember.delete({ where: { appId_userId: { appId: app.id, userId: cook.id } } });
+    await expect(Q.app({}, { ref: app.id }, as(cook.id))).rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } });
+    expect(await Q.resolveUrn(null, { urn: `hrn:app:${app.urn}` }, as(cook.id))).toBeNull();
+    expect((await Q.apps({}, {}, as(cook.id))).items.map((a: any) => a.id)).not.toContain(app.id);
+  });
+});
+
+describe('#5761 (viii) an outside owner-role member reads the manager\'s view', () => {
+  it('every field answers as the org ADMIN reads it, byte for byte', async () => {
+    const [mine, theirs] = await Promise.all([readApp(FULL, as(boss.id)), readApp(FULL, as(admin.id))]);
+    expect(mine.errors?.map((e) => e.message)).toBeUndefined();
+    expect(theirs.errors?.map((e) => e.message)).toBeUndefined();
+    expect(JSON.stringify(mine.data)).toBe(JSON.stringify(theirs.data));
+    expect((mine.data as any).app.keys.map((k: any) => k.id)).toEqual([keyId]);
+    expect((mine.data as any).app.viewerManages).toBe(true);
+  });
+  it('the exceptions answer by their own gates: organization null, canDelete false (deleteApp is org ADMIN), selfJoin MEMBER', async () => {
+    const r = await readApp(VIEWER_OR_OWN_GATE, as(boss.id));
+    expect(r.errors?.map((e) => e.message)).toBeUndefined();
+    expect((r.data as any).app).toMatchObject({ organization: null, canDelete: false, selfJoin: { state: 'MEMBER' } });
+  });
+  it('an organization-visibility Agent stays behind the Agent\'s own read gate (no Agent reach through the App)', async () => {
+    const priv = await db.agent.create({ data: { id: generateId(), name: 'OaPriv', urn: `${orgUrn}:oapriv`, organizationId: orgId, visibility: 'ORGANIZATION' } as never });
+    await db.appAgent.deleteMany({ where: { appId: app.id } });
+    await createDbAppAgent(db, app.id, priv.id);
+    const sel = 'agentId installedAgentUrn agent { id } agents { id }';
+    const [mine, theirs] = await Promise.all([readApp(sel, as(boss.id)), readApp(sel, as(admin.id))]);
+    expect((theirs.data as any).app).toMatchObject({ agentId: priv.id, agent: { id: priv.id }, agents: [{ id: priv.id }] });
+    expect((mine.data as any).app).toMatchObject({ agentId: null, agent: null, agents: [], installedAgentUrn: null });
+  });
+  it('memory reach is unchanged for them too', async () => {
+    const before = [...(await getAccessibleMemoryIds(as(boss.id)))].sort();
+    await readApp(FULL, as(boss.id));
+    expect([...(await getAccessibleMemoryIds(as(boss.id)))].sort()).toEqual(before);
+  });
+  it('the Agent install lists name the App to them (a manager reads the install fact)', async () => {
+    expect((await (resolvers as any).Agent.apps({ id: agentId }, {}, as(boss.id))).map((a: any) => a.id)).toContain(app.id);
+    expect((await (resolvers as any).Agent.appAgents({ id: agentId }, {}, as(boss.id))).map((r: any) => r.appId)).toContain(app.id);
+  });
+  it('a demotion committed before the read gives the member projection; a removal refuses', async () => {
+    await db.appMember.update({ where: { appId_userId: { appId: app.id, userId: boss.id } }, data: { role: 'cook' } });
+    const r = await readApp('id sessionTimeoutSeconds aiProvider memberCount', as(boss.id));
+    expect(r.errors?.map((e) => e.message)).toBeUndefined();
+    expect((r.data as any).app).toEqual({ id: app.id, sessionTimeoutSeconds: null, aiProvider: null, memberCount: null });
+    expect((await readApp('keys { id }', as(boss.id))).errors?.[0]?.extensions?.code).toBe('FORBIDDEN');
+    await db.appMember.delete({ where: { appId_userId: { appId: app.id, userId: boss.id } } });
+    await expect(Q.app({}, { ref: app.id }, as(boss.id))).rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } });
+  });
+});
+
+describe('#5761 the team memory is the App\'s (fixture check)', () => {
+  it('the org ADMIN reads the team space through sharedMemory, so the withhold above can fail', async () => {
+    const r = await readApp('sharedMemory { id } defaultChannel { id } attachedMemories { active }', as(admin.id));
+    expect(r.errors?.map((e) => e.message)).toBeUndefined();
+    expect((r.data as any).app.sharedMemory).toEqual({ id: teamId });
+    expect((r.data as any).app.defaultChannel).not.toBeNull();
+    expect((r.data as any).app.attachedMemories).toHaveLength(1);
+  });
+});
