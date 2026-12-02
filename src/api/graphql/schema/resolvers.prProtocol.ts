@@ -5,7 +5,8 @@
  * any task row. This serializes protocol changes with one another and with existing task lifecycle
  * writes. Reads hold the graph shared and the contributing task rows shared for one coherent answer.
  */
-import { Prisma } from '../../../generated/prisma/index.js';
+import { Prisma, type PrismaClient } from '../../../generated/prisma/index.js';
+import { recordedKeyCall } from '../../../lib/hostOperations/hostKey.js';
 import type { Context } from './resolvers.helpers.js';
 import { mutateTask, mayDirectTask, isAssignee, notAssignee, refuseEnded, SEAT_RECEIPT_REMEDY, withReadableTask, resolveTaskRef, taskError, taskNotFound, actorManagesApp, recordInstructedManagerAct, type TaskRow, type TaskActor, type TaskApp } from './resolvers.agentTask.js';
 import type { ActInstruction } from '../../../lib/auth/instructedAct.js';
@@ -291,8 +292,13 @@ export const prProtocolMutations = {
     // The App's key and a run never link (rule 1), even a run a manager started: one that may read the task is refused
     // DEFECT_LINK_FORBIDDEN, one that may not is answered as for a task that does not exist (cor:agt:050:21).
     if (isRunPrincipal(ctx) || appKeyCaller(ctx)) {
-      const readable = await withReadableTask(ctx, args.prTaskRef, async () => true, true);
-      throw readable ? defectLinkForbidden() : taskNotFound(args.prTaskRef);
+      const refuse = async (): Promise<never> => {
+        const readable = await withReadableTask(ctx, args.prTaskRef, async () => true, true);
+        throw readable ? defectLinkForbidden() : taskNotFound(args.prTaskRef);
+      };
+      // #5810 (cor:agt:070:07): the key is never admitted, so its call is this refusal, recorded once as a `task_write` use (the read inside it records nothing).
+      const key = appKeyCaller(ctx);
+      return key ? recordedKeyCall(ctx.db as PrismaClient, key, 'task_write', refuse, null) : refuse();
     }
     let out: ReturnType<typeof defectLink> | undefined;
     // mutateTask answers a caller who may not read the App's tasks as for a task that does not exist.
