@@ -28,6 +28,7 @@ for (const provider of ['gmail', 'google-cal', 'google-drive', 'ms-exchange']) {
 test('wrong provider and deliberately failing codes cannot connect', async () => {
   const issued = await (await post('/__test/issue', { provider: 'gmail' })).json();
   assert.equal((await post('/google-cal/connections', { code: issued.code })).status, 400);
+  assert.equal((await post('/gmail/connections', { code: issued.code })).status, 200); // wrong provider did not consume it
   const failing = await (await post('/__test/issue', { provider: 'gmail', fail: true })).json();
   assert.equal((await post('/gmail/connections', { code: failing.code })).status, 400);
   assert.equal((await post('/__test/issue', { provider: 'unsupported' })).status, 400);
