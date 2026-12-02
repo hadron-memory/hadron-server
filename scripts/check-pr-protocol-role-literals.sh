@@ -26,9 +26,10 @@ git ls-files --error-unmatch -- "$FILE" >/dev/null 2>&1 || {
 }
 
 # The index lists the file even where the work tree no longer holds it (an unstaged deletion, a sparse checkout), and
-# git grep then reads nothing and answers "no match". Judge only a file that is there to read.
-[ -r "$FILE" ] || {
-  echo "check-pr-protocol-role-literals: $FILE is not readable in the work tree, so nothing was judged" >&2
+# git grep then reads nothing and answers "no match"; so does a directory standing where the file was. Judge only a
+# regular, readable file.
+[ -f "$FILE" ] && [ -r "$FILE" ] || {
+  echo "check-pr-protocol-role-literals: $FILE is not a readable regular file in the work tree, so nothing was judged" >&2
   exit 2
 }
 
