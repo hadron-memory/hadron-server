@@ -1,9 +1,15 @@
 /**
- * hadron-server#5903 (slice 1 of #5901): `merge-train list` and the merge-time marker parser.
+ * hadron-server#5903 (slice 1 of #5901): `merge-train list`, the merge task and its priority, the train plan.
+ *
+ * Holger's rulings of 2026-12-02 (#5901 comment 7341481885) removed the merge-time markers: a task asks for a result,
+ * not how to merge it. What `list` reads instead: the PR, the build task's frozen head, its seats and the build
+ * assignee's `pr.ready` at the head, the open MERGE task (a child of the completion task, assigned to the operator) and
+ * its `properties.priority`, and for a migration PR Hugo's preflight receipt at the head.
  *
  * Every test drives the script through its injectable runner with fake `gh` and `hadron` output shaped like the live
- * output it was confirmed against on 2026-12-02 (hadron-server#5860 and its build task AT0.12170.1). Each HELD reason
- * has a named test below; removing its check turns that test red (the mutant list is in the PR).
+ * output it was confirmed against on 2026-12-02 (hadron-server#5860 and its build task AT0.12170.1; task JSON from
+ * AT46.1.8; Hugo's receipt on hadron-server#5833). Each HELD reason has a named test below; removing its check turns that
+ * test red (the mutant list is in the PR).
  */
 // @ts-expect-error — plain .mjs script, no type declarations by design
 import * as train from './merge-train.mjs';
@@ -15,10 +21,12 @@ const HEAD = '7e25dab02fbdcac6f207b2cc62ea6ea45ea46581';
 const OLD = 'd8ff6eac3750f4e0a242cab96c5df12f07e0c2d5';
 const BUILD = '01a2327678377e05a0018dbf12c03953';
 const COMPLETION = '01a234aadc3277d0bc35bdd5042afa49';
+const MERGE = '01a234aadc3277d0bc35bdd5042a0001';
 const RECEIPT_ID = 7400000001;
 const RECEIPT_URL = `${URL}#issuecomment-${RECEIPT_ID}`;
+const MIGRATION = 'prisma/migrations/20261202000000_x/migration.sql';
 
-type Comment = { id: number; assoc: string; body: string };
+type Comment = { id: number; assoc: string; body: string; url?: string };
 type Task = Record<string, unknown>;
 
 /** The live world one PR sees: everything the fake runner answers from. */
@@ -29,6 +37,7 @@ interface World {
   taskListCode?: number;
   childrenHasMore?: boolean;
   comments: Comment[];
+  /** Every task; `via` says how the PR is attached: 'ref' (a pull-request reference), 'source', or 'none'. */
   tasks: Task[];
   hasMore: boolean;
   /** pr.frozen events per task id, newest first. */
@@ -40,20 +49,17 @@ interface World {
 }
 
 function buildTask(over: Partial<Task> = {}): Task {
-  return { id: BUILD, handle: 'AT0.1', parentTaskId: '01a2327670000000000000000000parent', status: 'STARTED', title: 'Build hadron-server#5999', description: '', assignee: { name: 'Braxton' }, ...over };
+  return { id: BUILD, handle: 'AT0.1', parentTaskId: '01a2327670000000000000000000parent', status: 'STARTED', title: 'Build hadron-server#5999', assignee: { name: 'Braxton' }, via: 'ref', createdAt: '2026-12-02T08:00:00.000Z', properties: {}, ...over };
 }
+/** Live shape (AT0.11999.14, hadron-server#5773): the PR is the completion task's source, with no pull-request reference. */
 function completionTask(over: Partial<Task> = {}): Task {
-  return {
-    id: COMPLETION, handle: 'AT0.1.9', parentTaskId: BUILD, status: 'PENDING',
-    title: `Complete hadron-memory/hadron-server#${N} at ${HEAD.slice(0, 8)}`,
-    description: `Frozen head: ${HEAD}\nKnown limits: none.`, assignee: { name: 'Xan' },
-    // live shape (AT0.11999.14, hadron-server#5773): the PR is the task's source, with no pull-request reference, so the
-    // `--ref` list never returns it; only the build task's children do (local F1 on #5908)
-    source: URL, refless: true, ...over,
-  };
+  return { id: COMPLETION, handle: 'AT0.1.9', parentTaskId: BUILD, status: 'STARTED', title: 'Deliver #5999', assignee: { name: 'Zora' }, via: 'source', createdAt: '2026-12-02T09:00:00.000Z', properties: {}, ...over };
+}
+function mergeTask(over: Partial<Task> = {}): Task {
+  return { id: MERGE, handle: 'AT0.1.9.1', parentTaskId: COMPLETION, status: 'PENDING', title: 'Merge #5999', assignee: { name: 'Xan' }, via: 'ref', createdAt: '2026-12-02T09:10:00.000Z', properties: { priority: 'P3' }, ...over };
 }
 function seatTask(over: Partial<Task> = {}): Task {
-  return { id: '01a2300000000000000000000000seat', handle: 'AT0.1.1', parentTaskId: BUILD, status: 'FINISHED', title: `#${N} LOCAL at ${HEAD.slice(0, 8)}`, description: '', assignee: { name: 'Dorian' }, ...over };
+  return { id: '01a2300000000000000000000000seat', handle: 'AT0.1.1', parentTaskId: BUILD, status: 'FINISHED', title: `#${N} LOCAL at ${HEAD.slice(0, 8)}`, assignee: { name: 'Dorian' }, via: 'ref', createdAt: '2026-12-02T08:30:00.000Z', properties: { 'review.slot': 'local' }, ...over };
 }
 
 function eligibleWorld(): World {
@@ -61,7 +67,7 @@ function eligibleWorld(): World {
     pr: { draft: false, head: HEAD, ref: 'braxton/5999-x', state: 'clean', prState: 'open' },
     files: [{ f: 'src/lib/x.ts', p: null }],
     comments: [{ id: 1, assoc: 'MEMBER', body: `**Fix head (frozen): \`${HEAD}\`**` }],
-    tasks: [buildTask(), seatTask(), completionTask()],
+    tasks: [buildTask(), seatTask(), completionTask(), mergeTask()],
     hasMore: false,
     frozen: { [BUILD]: [{ head: HEAD, pullRequest: URL }] },
     readiness: { ready: true, head: HEAD, slots: [{ slot: 'local', currentTaskId: '01a2300000000000000000000000seat', state: 'FINISHED', verdict: 'APPROVE', head: HEAD, counts: true }] },
@@ -70,6 +76,8 @@ function eligibleWorld(): World {
     fail: new Set(),
   };
 }
+
+const strip = ({ via: _v, ...t }: Task) => t;
 
 /** The fake runner: answers each command the script runs from `w`, and records every call. */
 function runnerFor(w: World) {
@@ -85,16 +93,16 @@ function runnerFor(w: World) {
       if (path === `repos/${REPO}/pulls?state=open&per_page=100`) return lines([{ number: N, draft: w.pr.draft }]);
       if (path === `repos/${REPO}/pulls/${N}`) return ok(JSON.stringify(w.pr));
       if (path === `repos/${REPO}/pulls/${N}/files?per_page=100`) return lines(w.files);
-      if (path === `repos/${REPO}/issues/${N}/comments?per_page=100`) return lines(w.comments);
-    }
-    if (cmd === 'hadron' && args[1] === 'task' && args[2] === 'list' && args.includes('--parent')) {
-      const parent = args[args.indexOf('--parent') + 1];
-      const kids = w.tasks.filter((t) => t.parentTaskId === parent).map(({ refless: _r, ...t }) => t);
-      return ok(JSON.stringify({ tasks: kids, total: kids.length, hasMore: w.childrenHasMore ?? false }));
+      if (path === `repos/${REPO}/issues/${N}/comments?per_page=100`) return lines(w.comments.map((c) => ({ url: `${URL}#issuecomment-${c.id}`, ...c })));
     }
     if (cmd === 'hadron' && args[1] === 'task' && args[2] === 'list') {
-      const tasks = w.tasks.filter((t) => !t.refless);
-      return ok(JSON.stringify({ tasks, total: tasks.length, hasMore: w.hasMore }), w.taskListCode ?? 0);
+      const page = (tasks: Task[], hasMore: boolean, code = 0) => ok(JSON.stringify({ tasks: tasks.map(strip), total: tasks.length, hasMore }), code);
+      if (args.includes('--parent')) {
+        const parent = args[args.indexOf('--parent') + 1];
+        return page(w.tasks.filter((t) => t.parentTaskId === parent), w.childrenHasMore ?? false);
+      }
+      if (args.includes('--ref')) return page(w.tasks.filter((t) => t.via === 'ref'), w.hasMore, w.taskListCode ?? 0);
+      if (args.includes('--source')) return page(w.tasks.filter((t) => t.via === 'source'), false);
     }
     if (cmd === 'hadron' && args[1] === 'events') {
       const task = args[args.indexOf('--task') + 1];
@@ -115,30 +123,51 @@ function listOne(w: World, operator: string | null = 'Xan') {
 }
 const codes = (row: { reasons: { code: string }[] }) => row.reasons.map((r) => r.code);
 
+/** Hugo's receipt, in the runbook's format (ops:alpha:prod-preflight-receipts §5), as posted on hadron-server#5833. */
+const receipt = (head: string, { verdict = 'PASS', pr = `hadron-server#${N}` } = {}) => [
+  `**PROD PREFLIGHT RECEIPT — ${verdict}**`,
+  `PR: ${pr} at ${head}`,
+  `Migrations: 20261202000000_x sha256 ${'a'.repeat(64)} (recomputed from the head)`,
+  'Mode: A (app user, session read-only, scanned)',
+  'Result: no exception.',
+].join('\n');
+
 describe('#5903 merge-train list: ELIGIBLE only when every fact is present', () => {
-  it('a PR frozen, READY, ready-called and with a completion task at the head is ELIGIBLE', () => {
+  it('a PR frozen, READY, ready-called, with the operator\'s open merge task, is ELIGIBLE', () => {
     const { row } = listOne(eligibleWorld());
     expect(row.reasons).toEqual([]);
     expect(row.status).toBe('ELIGIBLE');
     expect(row.build).toBe('AT0.1');
     expect(row.completion).toBe('AT0.1.9');
-    // the seats at the head, from readiness (local F6)
+    expect(row.merge).toBe('AT0.1.9.1');
+    expect(row.priority).toBe('P3');
+    expect(row.migration).toBe(false);
+    expect(row.receipt).toBeNull();
     expect(row.seats).toEqual([{ slot: 'local', verdict: 'APPROVE', state: 'FINISHED', task: '01a2300000000000000000000000seat', head: HEAD, counts: true }]);
   });
 
-  it('the text output prints the seats at the head (local F6)', () => {
+  it('the text output prints the merge task, its priority and the seats at the head', () => {
     const { run } = runnerFor(eligibleWorld());
     const out: string[] = [];
     expect(train.main(['list', '--pr', String(N), '--operator', 'Xan'], { run, out: (x: string) => out.push(x), err: () => {} })).toBe(0);
+    expect(out[0]).toContain('merge AT0.1.9.1 P3');
     expect(out[0]).toContain('seats: local=APPROVE (01a2300000000000000000000000seat, counts)');
+    expect(out[0]).toContain(`next train: #${N}`);
   });
 
   it('without --pr it lists the open non-draft PRs', () => {
     const w = eligibleWorld();
-    const { run } = runnerFor(w);
-    expect(train.list(run, { repo: REPO, operator: 'Xan' }).map((r: { number: number }) => r.number)).toEqual([N]);
+    expect(train.list(runnerFor(w).run, { repo: REPO, operator: 'Xan' }).map((r: { number: number }) => r.number)).toEqual([N]);
     w.pr.draft = true;
     expect(train.list(runnerFor(w).run, { repo: REPO, operator: 'Xan' })).toEqual([]);
+  });
+
+  it('there are no marker lines any more: a merge-hold line in a comment or task holds nothing (Holger\'s rulings)', () => {
+    const w = eligibleWorld();
+    w.comments.push({ id: 2, assoc: 'MEMBER', body: 'merge-hold: release order' });
+    w.tasks = [buildTask(), seatTask(), completionTask(), mergeTask({ description: 'merge-window: not 15-27\nmerge-hold: x' })];
+    expect(codes(listOne(w).row)).toEqual([]);
+    expect(train.parseMarkers).toBeUndefined();
   });
 });
 
@@ -153,7 +182,7 @@ describe('#5903 merge-train list: each HELD reason', () => {
     expect(codes(listOne(w).row)).toEqual(['CONFLICTING']);
   });
 
-  it('NOT_CLEAN: every mergeable_state but clean, dirty and unknown (local F2)', () => {
+  it('NOT_CLEAN: every mergeable_state but clean, dirty and unknown', () => {
     for (const state of ['blocked', 'unstable', 'behind', 'has_hooks', 'draft', 'whatever']) {
       const w = eligibleWorld(); w.pr.state = state;
       expect(codes(listOne(w).row)).toEqual(['NOT_CLEAN']);
@@ -165,14 +194,18 @@ describe('#5903 merge-train list: each HELD reason', () => {
     expect(codes(listOne(w).row)).toEqual(['MERGEABILITY_UNKNOWN']);
   });
 
-  it('NO_BUILD_TASK: no task froze this PR', () => {
-    const w = eligibleWorld(); w.frozen = {};
-    expect(codes(listOne(w).row)).toEqual(['NO_BUILD_TASK']);
+  it('NOT_OPEN: a closed or merged PR named with --pr is never ELIGIBLE', () => {
+    for (const prState of ['closed', null]) {
+      const w = eligibleWorld(); w.pr.prState = prState;
+      expect(codes(listOne(w).row)).toEqual(['NOT_OPEN']);
+    }
   });
 
-  it('NO_BUILD_TASK: a task froze ANOTHER PR', () => {
-    const w = eligibleWorld(); w.frozen = { [BUILD]: [{ head: HEAD, pullRequest: `https://github.com/${REPO}/pull/1` }] };
+  it('NO_BUILD_TASK: no task froze this PR, or a task froze ANOTHER PR', () => {
+    const w = eligibleWorld(); w.frozen = {};
     expect(codes(listOne(w).row)).toEqual(['NO_BUILD_TASK']);
+    const v = eligibleWorld(); v.frozen = { [BUILD]: [{ head: HEAD, pullRequest: `https://github.com/${REPO}/pull/1` }] };
+    expect(codes(listOne(v).row)).toEqual(['NO_BUILD_TASK']);
   });
 
   it('BUILD_TASK_AMBIGUOUS: two root tasks froze this PR', () => {
@@ -183,7 +216,7 @@ describe('#5903 merge-train list: each HELD reason', () => {
     expect(codes(listOne(w).row)).toEqual(['BUILD_TASK_AMBIGUOUS']);
   });
 
-  it('HEAD_NOT_FROZEN: the PR head moved past the frozen head', () => {
+  it('HEAD_NOT_FROZEN (not frozen): the PR head moved past the frozen head', () => {
     const w = eligibleWorld(); w.frozen[BUILD] = [{ head: OLD, pullRequest: URL }];
     expect(codes(listOne(w).row)).toContain('HEAD_NOT_FROZEN');
   });
@@ -196,13 +229,14 @@ describe('#5903 merge-train list: each HELD reason', () => {
     expect(row.reasons[0].detail).toContain('blind=CHANGES_REQUESTED');
   });
 
-  it('NOT_READY: readiness refuses a head that is not frozen (exit 5, PR_HEAD_NOT_FROZEN)', () => {
+  it('NOT_READY: readiness refuses a head that is not frozen (exit 5, PR_HEAD_NOT_FROZEN), or answers no ready field', () => {
     const w = eligibleWorld();
     w.readiness = { error: { code: 5, message: "This is not the build task's frozen head.", serverCode: 'PR_HEAD_NOT_FROZEN' } };
     w.readinessCode = 5;
     const { row } = listOne(w);
-    expect(codes(row)).toContain('NOT_READY');
     expect(row.reasons.find((r: { code: string }) => r.code === 'NOT_READY').detail).toContain('PR_HEAD_NOT_FROZEN');
+    const v = eligibleWorld(); v.readiness = { head: HEAD, slots: [] };
+    expect(codes(listOne(v).row)).toEqual(['NOT_READY']);
   });
 
   it("NO_READY_CALL: pr.ready is the BUILD ASSIGNEE's recordReadyCall; one at another head does not count", () => {
@@ -216,230 +250,191 @@ describe('#5903 merge-train list: each HELD reason', () => {
     expect(calls).toContainEqual(['hadron', 'team', 'events', '--task', BUILD, '--type', 'pr.ready', '--newest', '--limit', '200', '--json']);
   });
 
-  it('NO_COMPLETION_TASK: none, one for another head, one finished, one not titled Complete', () => {
+  it('NO_MERGE_TASK: none, one finished or cancelled, one under a finished completion task, one not under the build task', () => {
     for (const tasks of [
-      [buildTask()],
-      [buildTask(), completionTask({ title: `Complete hadron-memory/hadron-server#${N} at ${OLD.slice(0, 8)}`, description: `Frozen head: ${OLD}` })],
-      [buildTask(), completionTask({ status: 'FINISHED' })],
-      [buildTask(), completionTask({ title: `Merge #${N} at ${HEAD.slice(0, 8)}` })],
-      [buildTask(), completionTask({ parentTaskId: 'someone-else' })],
+      [buildTask(), seatTask(), completionTask()],
+      [buildTask(), completionTask(), mergeTask({ status: 'FINISHED' })],
+      [buildTask(), completionTask(), mergeTask({ status: 'CANCELLED' })],
+      [buildTask(), completionTask({ status: 'FINISHED' }), mergeTask()],
+      [buildTask(), completionTask({ parentTaskId: 'someone-else' }), mergeTask()],
+      // a direct child of the build task is a seat or the completion task itself, never the merge task
+      [buildTask(), mergeTask({ parentTaskId: BUILD })],
     ]) {
       const w = eligibleWorld(); w.tasks = tasks;
-      expect(codes(listOne(w).row)).toEqual(['NO_COMPLETION_TASK']);
+      expect(codes(listOne(w).row)).toEqual(['NO_MERGE_TASK']);
     }
   });
 
-  it('COMPLETION_TASK_AMBIGUOUS: two open completion tasks at the head', () => {
-    const w = eligibleWorld(); w.tasks.push(completionTask({ id: 'c2', handle: 'AT0.1.10' }));
-    expect(codes(listOne(w).row)).toEqual(['COMPLETION_TASK_AMBIGUOUS']);
+  it('the merge task is found whether it carries the PR as a reference or only as its source; the title is never read', () => {
+    for (const over of [{ via: 'source' }, { via: 'ref', title: 'anything at all' }]) {
+      const w = eligibleWorld(); w.tasks = [buildTask(), seatTask(), completionTask(), mergeTask(over)];
+      const { row, calls } = listOne(w);
+      expect(row.reasons).toEqual([]);
+      expect(row.merge).toBe('AT0.1.9.1');
+      expect(calls).toContainEqual(['hadron', 'team', 'task', 'list', '--source', URL, '--limit', '200', '--json']);
+    }
+    // a merge task that does not carry the PR at all is not this PR's merge task
+    const w = eligibleWorld(); w.tasks = [buildTask(), seatTask(), completionTask(), mergeTask({ via: 'none' })];
+    expect(codes(listOne(w).row)).toEqual(['NO_MERGE_TASK']);
   });
 
-  it('a completion task that names the abbreviated head only in its description counts (blind P2-2)', () => {
-    const w = eligibleWorld();
-    w.tasks = [buildTask(), seatTask(), completionTask({ title: `Complete hadron-memory/hadron-server#${N}`, description: `Frozen head ${HEAD.slice(0, 8)}.` })];
-    const { row } = listOne(w);
-    expect(row.reasons).toEqual([]);
-    expect(row.completion).toBe('AT0.1.9');
+  it('MERGE_TASK_AMBIGUOUS: two open merge tasks assigned to the operator', () => {
+    const w = eligibleWorld(); w.tasks.push(mergeTask({ id: 'm2', handle: 'AT0.1.9.2' }));
+    expect(codes(listOne(w).row)).toEqual(['MERGE_TASK_AMBIGUOUS']);
   });
 
-  it('COMPLETION_NOT_OPERATOR: the completion task must be the operator\'s; no --operator is HELD, never skipped (local F5)', () => {
-    expect(codes(listOne(eligibleWorld(), 'Xan').row)).toEqual([]);
+  it('MERGE_TASK_NOT_OPERATOR: the merge task must be the operator\'s; no --operator is HELD, never skipped', () => {
     expect(codes(listOne(eligibleWorld(), 'xan').row)).toEqual([]);
-    expect(codes(listOne(eligibleWorld(), 'Bo').row)).toEqual(['COMPLETION_NOT_OPERATOR']);
+    const bo = listOne(eligibleWorld(), 'Bo').row;
+    expect(codes(bo)).toEqual(['MERGE_TASK_NOT_OPERATOR']);
+    expect(bo.reasons[0].detail).toContain('Xan');
     const none = listOne(eligibleWorld(), null).row;
-    expect(codes(none)).toEqual(['COMPLETION_NOT_OPERATOR']);
+    expect(codes(none)).toEqual(['MERGE_TASK_NOT_OPERATOR']);
     expect(none.reasons[0].detail).toContain('--operator');
-    const w = eligibleWorld(); w.tasks = [buildTask(), seatTask(), completionTask({ assignee: null })];
-    expect(codes(listOne(w).row)).toEqual(['COMPLETION_NOT_OPERATOR']);
+    const w = eligibleWorld(); w.tasks = [buildTask(), completionTask(), mergeTask({ assignee: null })];
+    expect(codes(listOne(w).row)).toEqual(['MERGE_TASK_NOT_OPERATOR']);
   });
 
-  it('the completion task is found among the build task\'s children, as live tasks carry the PR only as source (local F1)', () => {
-    const { row, calls } = listOne(eligibleWorld());
-    expect(row.completion).toBe('AT0.1.9');
-    expect(calls).toContainEqual(['hadron', 'team', 'task', 'list', '--parent', BUILD, '--limit', '200', '--json']);
-  });
-
-  it('DATA_UNAVAILABLE: more children of the build task than one page holds', () => {
-    const w = eligibleWorld(); w.childrenHasMore = true;
-    expect(codes(listOne(w).row)).toContain('DATA_UNAVAILABLE');
-  });
-
-  it('MARKER_UNREADABLE: a marker key in any other form', () => {
-    for (const line of ['merge-window: not 15-28', 'Merge-Hold:', 'prod-preflight: maybe', 'prod-preflight: receipt', '- merge-window: after 30']) {
-      const w = eligibleWorld(); w.tasks = [buildTask(), completionTask({ description: `Frozen head: ${HEAD}\n${line}` })];
-      expect(codes(listOne(w).row)).toEqual(['MARKER_UNREADABLE']);
+  it('MERGE_TASK_UNREADABLE: a priority that is not P1-P4, or properties that are not an object', () => {
+    for (const properties of [{ priority: 'P5' }, { priority: 'high' }, { priority: 1 }, { priority: 'p1 ' }, { priority: '' }, 'P1', null]) {
+      const w = eligibleWorld(); w.tasks = [buildTask(), completionTask(), mergeTask({ properties })];
+      const { row } = listOne(w);
+      expect(codes(row)).toEqual(['MERGE_TASK_UNREADABLE']);
+      expect(row.priority).toBeNull();
     }
   });
 
-  it('MERGE_HOLD: from the completion task, or from a member\'s PR comment', () => {
-    const a = eligibleWorld(); a.tasks = [buildTask(), completionTask({ description: `Frozen head: ${HEAD}\nmerge-hold: waits for portal#2794` })];
-    const ra = listOne(a).row;
-    expect(codes(ra)).toEqual(['MERGE_HOLD']);
-    expect(ra.reasons[0].detail).toBe('waits for portal#2794');
-    const b = eligibleWorld(); b.comments.push({ id: 2, assoc: 'MEMBER', body: 'merge-hold: release order' });
-    expect(codes(listOne(b).row)).toEqual(['MERGE_HOLD']);
-  });
-
-  it('merge-hold: released <who> <why> releases the holds before it; a later hold holds again (local F4)', () => {
-    const hold = 'merge-hold: release order not ruled (QBG)';
-    const release = 'merge-hold: released Petra 2026-12-02 QBG ruled, existing subscriptions stay';
-    expect(train.parseMarkers(`${hold}\n${release}`)).toMatchObject({ holds: [], unreadable: [] });
-    expect(train.parseMarkers(`${hold}\n${release}\nmerge-hold: second reason`).holds).toEqual(['second reason']);
-    expect(train.parseMarkers(`${release}\n${hold}`).holds).toEqual(['release order not ruled (QBG)']);
-    // across sources, in order: the completion task, then member comments oldest first
-    const a = eligibleWorld(); a.tasks = [buildTask(), completionTask({ description: `Frozen head: ${HEAD}\n${hold}` })];
-    a.comments.push({ id: 5, assoc: 'MEMBER', body: release });
-    expect(codes(listOne(a).row)).toEqual([]);
-    const b = eligibleWorld(); b.tasks = [buildTask(), completionTask({ description: `Frozen head: ${HEAD}\n${release}` })];
-    b.comments.push({ id: 5, assoc: 'MEMBER', body: hold });
-    expect(codes(listOne(b).row)).toEqual(['MERGE_HOLD']);
-    const c = eligibleWorld(); c.comments.push({ id: 7, assoc: 'MEMBER', body: release }, { id: 6, assoc: 'MEMBER', body: hold });
-    expect(codes(listOne(c).row)).toEqual([]);
-    // a non-member cannot release a member's hold
-    const d = eligibleWorld(); d.comments.push({ id: 6, assoc: 'MEMBER', body: hold }, { id: 7, assoc: 'NONE', body: release });
-    expect(codes(listOne(d).row)).toEqual(['MERGE_HOLD']);
-    // a release with no who and why is unreadable, never a hold whose reason is "released"
-    expect(train.parseMarkers('merge-hold: released')).toMatchObject({ holds: [], unreadable: ['merge-hold: released'] });
-    expect(train.parseMarkers('merge-hold: released Petra')).toMatchObject({ holds: [], unreadable: ['merge-hold: released Petra'] });
-  });
-
-  it('PREFLIGHT_NO_RECEIPT: prod-preflight required with no receipt', () => {
-    const w = eligibleWorld(); w.tasks = [buildTask(), completionTask({ description: `Frozen head: ${HEAD}\nprod-preflight: required` })];
-    expect(codes(listOne(w).row)).toEqual(['PREFLIGHT_NO_RECEIPT']);
-  });
-
-  it('PREFLIGHT_NO_RECEIPT: a migration PR needs a receipt even unmarked', () => {
-    const w = eligibleWorld(); w.files.push({ f: 'prisma/migrations/20261202000000_x/migration.sql' });
-    expect(codes(listOne(w).row)).toEqual(['PREFLIGHT_NO_RECEIPT']);
-  });
-
-  it('PREFLIGHT_NO_RECEIPT: a migration renamed OUT of prisma/migrations/ still needs a receipt (blind P2-3)', () => {
-    const w = eligibleWorld(); w.files.push({ f: 'prisma/x.sql', p: 'prisma/migrations/20261202000000_x/migration.sql' });
-    const { row, calls } = listOne(w);
-    expect(codes(row)).toEqual(['PREFLIGHT_NO_RECEIPT']);
-    // the files query must ask GitHub for the previous path, or the fake world above proves nothing
-    const files = calls.find((c) => String(c[2]).includes('/files'));
-    expect(files?.join(' ')).toContain('previous_filename');
-  });
-
-  it('NOT_OPEN: a closed or merged PR named with --pr is never ELIGIBLE (blind P2-1)', () => {
-    for (const prState of ['closed', null]) {
-      const w = eligibleWorld(); w.pr.prState = prState;
-      expect(codes(listOne(w).row)).toEqual(['NOT_OPEN']);
+  it('a merge task with no priority is P4; P1-P4 are read as written', () => {
+    for (const [properties, want] of [[{}, 'P4'], [{ priority: null }, 'P4'], [{ priority: 'P1' }, 'P1'], [{ priority: 'P2' }, 'P2'], [{ priority: 'P4' }, 'P4']] as const) {
+      const w = eligibleWorld(); w.tasks = [buildTask(), completionTask(), mergeTask({ properties })];
+      const { row } = listOne(w);
+      expect(row.reasons).toEqual([]);
+      expect(row.priority).toBe(want);
     }
-  });
-
-  it('DATA_UNAVAILABLE: the files list at GitHub\'s 3000-file cap may be cut short (security P3-3)', () => {
-    const w = eligibleWorld(); w.files = Array.from({ length: 3000 }, (_, i) => ({ f: `src/f${i}.ts` }));
-    expect(codes(listOne(w).row)).toEqual(['DATA_UNAVAILABLE']);
-  });
-
-  it('DATA_UNAVAILABLE: a command that exits non-zero is refused even with JSON on stdout (security P3-3, R11)', () => {
-    const w = eligibleWorld(); w.taskListCode = 1;
-    expect(codes(listOne(w).row)).toContain('DATA_UNAVAILABLE');
-  });
-
-  it('NOT_READY: a readiness answer with no ready field (security P3-3, R15)', () => {
-    const w = eligibleWorld(); w.readiness = { head: HEAD, slots: [] };
-    expect(codes(listOne(w).row)).toEqual(['NOT_READY']);
   });
 
   it('DATA_UNAVAILABLE: a failed command holds the PR, never passes it', () => {
-    for (const fail of ['/comments', '/files', 'task list', 'pr.ready']) {
+    for (const fail of ['/comments', '/files', '--ref', '--source', '--parent', 'pr.ready', 'pr.frozen']) {
       const w = eligibleWorld(); w.fail.add(fail);
       expect(codes(listOne(w).row)).toContain('DATA_UNAVAILABLE');
     }
     const w = eligibleWorld(); w.hasMore = true;
     expect(codes(listOne(w).row)).toContain('DATA_UNAVAILABLE');
+    const v = eligibleWorld(); v.childrenHasMore = true;
+    expect(codes(listOne(v).row)).toContain('DATA_UNAVAILABLE');
+  });
+
+  it('DATA_UNAVAILABLE: a command that exits non-zero is refused even with JSON on stdout', () => {
+    const w = eligibleWorld(); w.taskListCode = 1;
+    expect(codes(listOne(w).row)).toContain('DATA_UNAVAILABLE');
+  });
+
+  it('DATA_UNAVAILABLE: the files list at GitHub\'s 3000-file cap may be cut short', () => {
+    const w = eligibleWorld(); w.files = Array.from({ length: 3000 }, (_, i) => ({ f: `src/f${i}.ts` }));
+    expect(codes(listOne(w).row)).toEqual(['DATA_UNAVAILABLE']);
   });
 });
 
-describe('#5903 prod-preflight receipts bind to the exact head', () => {
-  const receiptWorld = (receipt: Comment, marker = `prod-preflight: receipt ${RECEIPT_URL}`) => {
+describe('#5903 a migration PR needs Hugo\'s preflight receipt at the exact head', () => {
+  const migrationWorld = (...comments: Comment[]) => {
     const w = eligibleWorld();
-    w.files.push({ f: 'prisma/migrations/20261202000000_x/migration.sql' });
-    w.tasks = [buildTask(), completionTask({ description: `Frozen head: ${HEAD}\nprod-preflight: required\n${marker}` })];
-    w.comments.push(receipt);
+    w.files.push({ f: MIGRATION });
+    w.comments.push(...comments);
     return w;
   };
 
-  it('a member\'s receipt comment on this PR naming the full head SHA clears it', () => {
-    expect(codes(listOne(receiptWorld({ id: RECEIPT_ID, assoc: 'MEMBER', body: `Prod preflight PASS.\nprod-preflight: ok ${HEAD}` })).row)).toEqual([]);
+  it('PREFLIGHT_NO_RECEIPT (missing receipt): a migration PR with no receipt', () => {
+    const { row } = listOne(migrationWorld());
+    expect(codes(row)).toEqual(['PREFLIGHT_NO_RECEIPT']);
+    expect(row.migration).toBe(true);
   });
 
-  it('a member comment that names the head but records no passing preflight is not a receipt (local F3, security F2)', () => {
-    for (const body of [`Preflight BLOCKED: no production check was run at ${HEAD}`, `**Frozen head: \`${HEAD}\`**`, `LOCAL APPROVE at ${HEAD}`]) {
-      expect(codes(listOne(receiptWorld({ id: RECEIPT_ID, assoc: 'MEMBER', body })).row)).toEqual(['PREFLIGHT_NO_RECEIPT']);
+  it('PREFLIGHT_NO_RECEIPT: a migration renamed OUT of prisma/migrations/ still needs one', () => {
+    const w = eligibleWorld(); w.files.push({ f: 'prisma/x.sql', p: MIGRATION });
+    const { row, calls } = listOne(w);
+    expect(codes(row)).toEqual(['PREFLIGHT_NO_RECEIPT']);
+    const files = calls.find((c) => String(c[2]).includes('/files'));
+    expect(files?.join(' ')).toContain('previous_filename');
+  });
+
+  it('a member\'s PASS receipt on this PR at the full head clears it, and its link is listed', () => {
+    const { row } = listOne(migrationWorld({ id: RECEIPT_ID, assoc: 'MEMBER', body: receipt(HEAD) }));
+    expect(row.reasons).toEqual([]);
+    expect(row.receipt).toBe(RECEIPT_URL);
+    // the head in backticks, as Hugo wrote it on #5879
+    expect(codes(listOne(migrationWorld({ id: RECEIPT_ID, assoc: 'MEMBER', body: receipt(`\`${HEAD}\``) })).row)).toEqual([]);
+  });
+
+  it('PREFLIGHT_NO_RECEIPT (receipt for another head): an older head, or an abbreviated one', () => {
+    for (const head of [OLD, HEAD.slice(0, 8), `${HEAD}0`]) {
+      expect(codes(listOne(migrationWorld({ id: RECEIPT_ID, assoc: 'MEMBER', body: receipt(head) })).row)).toEqual(['PREFLIGHT_NO_RECEIPT']);
     }
-    // a failed preflight written as a marker is unreadable, so it holds the PR on its own as well
-    expect(codes(listOne(receiptWorld({ id: RECEIPT_ID, assoc: 'MEMBER', body: `prod-preflight: failed ${HEAD}` })).row)).toEqual(['MARKER_UNREADABLE', 'PREFLIGHT_NO_RECEIPT']);
   });
 
-  it('the parser rejects a receipt for another head', () => {
-    expect(codes(listOne(receiptWorld({ id: RECEIPT_ID, assoc: 'MEMBER', body: `prod-preflight: ok ${OLD}` })).row)).toEqual(['PREFLIGHT_NO_RECEIPT']);
-    // the head in another line does not rescue an ok for another head
-    expect(codes(listOne(receiptWorld({ id: RECEIPT_ID, assoc: 'MEMBER', body: `At ${HEAD}:\nprod-preflight: ok ${OLD}` })).row)).toEqual(['PREFLIGHT_NO_RECEIPT']);
-    // an abbreviated SHA is no exact form: unreadable, and no receipt
-    expect(codes(listOne(receiptWorld({ id: RECEIPT_ID, assoc: 'MEMBER', body: `prod-preflight: ok ${HEAD.slice(0, 8)}` })).row)).toEqual(['MARKER_UNREADABLE', 'PREFLIGHT_NO_RECEIPT']);
+  it('a FAIL receipt, a receipt for another PR, a non-member\'s, or a comment that only names the head is no receipt', () => {
+    for (const c of [
+      { id: RECEIPT_ID, assoc: 'MEMBER', body: receipt(HEAD, { verdict: 'FAIL' }) },
+      { id: RECEIPT_ID, assoc: 'MEMBER', body: receipt(HEAD, { pr: 'hadron-server#1' }) },
+      { id: RECEIPT_ID, assoc: 'MEMBER', body: receipt(HEAD, { pr: `hadron-cli#${N}` }) },
+      { id: RECEIPT_ID, assoc: 'NONE', body: receipt(HEAD) },
+      { id: RECEIPT_ID, assoc: 'MEMBER', body: `Preflight request at ${HEAD}\nPR: hadron-server#${N} at ${HEAD}` },
+      { id: RECEIPT_ID, assoc: 'MEMBER', body: `Quoting it:\n> PROD PREFLIGHT RECEIPT — PASS\n> PR: hadron-server#${N} at ${HEAD}` },
+    ]) {
+      expect(codes(listOne(migrationWorld(c)).row)).toEqual(['PREFLIGHT_NO_RECEIPT']);
+    }
   });
 
-  it('a receipt by a non-member, on another PR, or to a missing comment does not count', () => {
-    const pass = `prod-preflight: ok ${HEAD}`;
-    expect(codes(listOne(receiptWorld({ id: RECEIPT_ID, assoc: 'NONE', body: pass })).row)).toEqual(['PREFLIGHT_NO_RECEIPT']);
-    expect(codes(listOne(receiptWorld({ id: RECEIPT_ID, assoc: 'MEMBER', body: pass }, `prod-preflight: receipt https://github.com/${REPO}/pull/1#issuecomment-${RECEIPT_ID}`)).row)).toEqual(['PREFLIGHT_NO_RECEIPT']);
-    expect(codes(listOne(receiptWorld({ id: RECEIPT_ID + 1, assoc: 'MEMBER', body: pass })).row)).toEqual(['PREFLIGHT_NO_RECEIPT']);
-  });
-
-  it('a non-member\'s comment carries no marker at all: it can neither hold nor clear', () => {
-    const w = eligibleWorld();
-    w.comments.push({ id: 3, assoc: 'NONE', body: 'merge-hold: spam' });
-    expect(codes(listOne(w).row)).toEqual([]);
-    const v = receiptWorld({ id: RECEIPT_ID, assoc: 'NONE', body: `prod-preflight: ok ${HEAD}` }, 'prod-preflight: required');
-    v.comments.push({ id: 4, assoc: 'NONE', body: `prod-preflight: receipt ${RECEIPT_URL}` });
-    expect(codes(listOne(v).row)).toEqual(['PREFLIGHT_NO_RECEIPT']);
+  it('a PR with no migration needs no receipt', () => {
+    expect(codes(listOne(eligibleWorld()).row)).toEqual([]);
   });
 });
 
-describe('#5903 the marker parser (exported for the push guard, #5906)', () => {
-  it('reads each exact form', () => {
-    const m = train.parseMarkers(['merge-window: not 15-27', '* prod-preflight: required', `prod-preflight: receipt ${RECEIPT_URL}`, 'merge-hold: release order', 'unrelated: line'].join('\n'));
-    expect(m).toMatchObject({ dumpWindow: true, preflightRequired: true, receipts: [RECEIPT_URL], holds: ['release order'], unreadable: [] });
-    expect(train.parseMarkers(`prod-preflight: ok ${HEAD}`).oks).toEqual([HEAD]);
+describe('#5903 the train plan: priority, arrival, at most 6', () => {
+  const row = (number: number, priority: string, mergeCreatedAt: string, status = 'ELIGIBLE') => ({ number, priority, mergeCreatedAt, status });
+
+  it('P1 is merged alone', () => {
+    const plan = train.planTrain([row(1, 'P4', '2026-12-02T01:00:00Z'), row(2, 'P1', '2026-12-02T03:00:00Z'), row(3, 'P1', '2026-12-02T04:00:00Z'), row(4, 'P2', '2026-12-02T02:00:00Z')]);
+    expect(plan.prs).toEqual([2]);
+    expect(plan.rule).toContain('P1');
   });
 
-  it('a marker in ordinary Markdown is read, not ignored (security P2-1)', () => {
-    for (const line of [
-      '`merge-hold: release order`', '**merge-hold:** release order', '**merge-hold**: release order', '> merge-hold: release order',
-      '1. merge-hold: release order', '- [ ] merge-hold: release order', '+ merge-hold: release order', '_merge-hold: release order_',
-      '> - **merge-hold:** release order',
-    ]) {
-      expect(train.parseMarkers(line)).toMatchObject({ holds: ['release order'], unreadable: [] });
-      const w = eligibleWorld(); w.comments.push({ id: 9, assoc: 'MEMBER', body: line });
-      expect(codes(listOne(w).row)).toEqual(['MERGE_HOLD']);
-    }
-    expect(train.parseMarkers('`prod-preflight: required`').preflightRequired).toBe(true);
-    expect(train.parseMarkers(`**prod-preflight:** receipt ${RECEIPT_URL}`).receipts).toEqual([RECEIPT_URL]);
-    // a decorated line that starts with a key but is no exact form is unreadable, so HELD, never ignored
-    expect(train.parseMarkers('> **merge-window:** sometime').unreadable).toHaveLength(1);
-    // prose that mentions a key mid-line stays ignored
-    expect(train.parseMarkers('We said `merge-hold: x` last week.')).toMatchObject({ holds: [], unreadable: [] });
+  it('otherwise P2, then P3, then P4 by arrival of the merge task, up to the cap of 6', () => {
+    const rows = [
+      row(10, 'P4', '2026-12-02T01:00:00Z'), row(11, 'P4', '2026-12-02T00:30:00Z'), row(12, 'P3', '2026-12-02T05:00:00Z'),
+      row(13, 'P2', '2026-12-02T06:00:00Z'), row(14, 'P4', '2026-12-02T02:00:00Z'), row(15, 'P4', '2026-12-02T03:00:00Z'),
+      row(16, 'P4', '2026-12-02T04:00:00Z'), row(17, 'P3', '2026-12-02T04:30:00Z'), row(18, 'P1', '2026-12-02T00:00:00Z', 'HELD'),
+    ];
+    expect(train.planTrain(rows).prs).toEqual([13, 17, 12, 11, 10, 14]);
+    expect(train.TRAIN_CAP).toBe(6);
+    expect(train.planTrain(rows, { cap: 2 }).prs).toEqual([13, 17]);
   });
 
-  it('a dump-window marker is a condition on the push, not a HELD reason', () => {
-    const w = eligibleWorld(); w.tasks = [buildTask(), completionTask({ description: `Frozen head: ${HEAD}\nmerge-window: not 15-27` })];
-    const { row } = listOne(w);
-    expect(row.status).toBe('ELIGIBLE');
-    expect(row.conditions).toEqual(['merge-window: not 15-27 (no push at :15-:27)']);
+  it('a train does not wait to fill, and HELD PRs never board', () => {
+    expect(train.planTrain([row(1, 'P4', '2026-12-02T01:00:00Z')]).prs).toEqual([1]);
+    expect(train.planTrain([row(1, 'P4', '2026-12-02T01:00:00Z', 'HELD')]).prs).toEqual([]);
+  });
+});
+
+describe('#5903 the blocked window (fixed :15-:27 until #5911 supplies the App\'s merge schedule)', () => {
+  it('minutes 15 through 27 past the hour are blocked, the rest are not', () => {
+    const at = (m: number, s = 0) => new Date(Date.UTC(2026, 11, 2, 10, m, s));
+    expect(train.BLOCKED_WINDOW).toEqual({ fromMinute: 15, toMinute: 27 });
+    for (const m of [15, 20, 27]) expect(train.inBlockedWindow(at(m))).toBe(true);
+    expect(train.inBlockedWindow(at(27, 59))).toBe(true);
+    for (const m of [0, 14, 28, 59]) expect(train.inBlockedWindow(at(m))).toBe(false);
+    expect(train.inBlockedWindow(at(14, 59))).toBe(false);
   });
 });
 
 describe('#5903 the command line', () => {
-  it('dispatches list, prints JSON, and refuses unknown commands and arguments', () => {
+  it('dispatches list, prints JSON rows and the train, and refuses unknown commands and arguments', () => {
     const { run } = runnerFor(eligibleWorld());
     const out: string[] = [];
     const err: string[] = [];
     expect(train.main(['list', '--pr', String(N), '--operator', 'Xan', '--json'], { run, out: (s: string) => out.push(s), err: (s: string) => err.push(s) })).toBe(0);
-    expect(JSON.parse(out[0])[0]).toMatchObject({ number: N, status: 'ELIGIBLE', head: HEAD });
+    const json = JSON.parse(out[0]);
+    expect(json.rows[0]).toMatchObject({ number: N, status: 'ELIGIBLE', head: HEAD, merge: 'AT0.1.9.1', priority: 'P3' });
+    expect(json.train).toMatchObject({ prs: [N], cap: 6 });
     expect(train.main(['push'], { run, out: () => {}, err: (s: string) => err.push(s) })).toBe(2);
     expect(train.main(['list', '--pr', 'x'], { run, out: () => {}, err: (s: string) => err.push(s) })).toBe(2);
     expect(train.main(['list', '--bogus'], { run, out: () => {}, err: (s: string) => err.push(s) })).toBe(2);
