@@ -45,6 +45,9 @@ interface World {
   sql: Record<string, string>;
   /** migration dirs on main, and at each SHA a receipt names */
   trees: Record<string, string[]>;
+  /** the contents API's answer for a file over 1 MB, and a tree listing cut short */
+  bigFile?: boolean;
+  treeTruncated?: boolean;
   taskListCode?: number;
   childrenHasMore?: boolean;
   comments: Comment[];
@@ -108,9 +111,10 @@ function runnerFor(w: World) {
       if (path === `repos/${REPO}/pulls/${N}/files?per_page=100`) return lines(w.files);
       if (path === `repos/${REPO}/issues/${N}/comments?per_page=100`) return lines(w.comments.map((c) => ({ url: `${URL}#issuecomment-${c.id}`, createdAt: '2026-12-02T08:00:00Z', ...c })));
       const content = /^repos\/[^/]+\/[^/]+\/contents\/prisma\/migrations\/([^/]+)\/migration\.sql\?ref=([0-9a-f]{40})$/.exec(path);
+      if (content && w.bigFile) return ok(JSON.stringify({ encoding: 'none', content: '' }));
       if (content && content[2] === w.pr.head && w.sql[content[1]] !== undefined) return ok(JSON.stringify({ encoding: 'base64', content: Buffer.from(w.sql[content[1]]).toString('base64').replace(/(.{60})/g, '$1\n') }));
       const tree = /^repos\/[^/]+\/[^/]+\/git\/trees\/([^:]+):prisma\/migrations$/.exec(path);
-      if (tree && w.trees[tree[1]]) return ok(JSON.stringify({ truncated: false, dirs: w.trees[tree[1]] }));
+      if (tree && w.trees[tree[1]]) return ok(JSON.stringify({ truncated: w.treeTruncated === true, dirs: w.trees[tree[1]] }));
     }
     if (cmd === 'hadron' && args[1] === 'task' && args[2] === 'list') {
       const page = (tasks: Task[], hasMore: boolean, code = 0) => ok(JSON.stringify({ tasks: tasks.map(strip), total: tasks.length, hasMore }), code);
@@ -443,6 +447,21 @@ describe('#5903 a migration PR\'s preflight receipt is bound to its migrations, 
       const w = migrationWorld(hugo()); w.fail.add(fail);
       expect(codes(listOne(w).row)).toContain('DATA_UNAVAILABLE');
     }
+    // a file over the contents API's 1 MB limit comes back with no base64 content; a tree listing may be cut short
+    const big = migrationWorld(hugo()); big.bigFile = true;
+    expect(codes(listOne(big).row)).toContain('DATA_UNAVAILABLE');
+    const cut = migrationWorld(hugo()); cut.treeTruncated = true;
+    expect(codes(listOne(cut).row)).toContain('DATA_UNAVAILABLE');
+  });
+
+  it('judgePreflight on its own (as the #5906 push guard calls it) holds a receipt whose SHA\'s migrations were not read', () => {
+    const base = {
+      repo: REPO, number: N, now: NOW, unverifiable: [], mainMigrations: new Set(['20261101000000_old']),
+      migrations: new Map([[DIR, SQL_HASH]]),
+      comments: [{ id: RECEIPT_ID, url: RECEIPT_URL, assoc: 'MEMBER', createdAt: '2026-12-01T20:00:00Z', body: receipt(RECEIPT_SHA) }],
+    };
+    expect(train.judgePreflight({ ...base, trees: new Map([[RECEIPT_SHA, new Set(['20261101000000_old'])]]) })).toMatchObject({ receipt: RECEIPT_URL, reasons: [] });
+    expect(train.judgePreflight({ ...base, trees: new Map() }).reasons.map((r: { code: string }) => r.code)).toEqual(['DATA_UNAVAILABLE']);
   });
 
   it('a PR with no migration needs no receipt and reads no hash or tree', () => {
