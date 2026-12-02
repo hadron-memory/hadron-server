@@ -4,7 +4,7 @@
  * the offending final segment at the tail, and never splits a surrogate pair. A path at or under the bound is unchanged.
  */
 import { describe, expect, it } from 'vitest';
-import { assertNoReservedJsonKey, jsonKeyReservedMessage, reservedJsonKeyArgPath } from './jsonKeyReserved.js';
+import { assertNoReservedJsonKey, boundReflectedPath, jsonKeyReservedMessage, reservedJsonKeyArgPath } from './jsonKeyReserved.js';
 
 const MAX = 256;
 const proto = (): Record<string, unknown> => JSON.parse('{"__proto__":1}');
@@ -61,5 +61,23 @@ describe('#5861 the reflected path is bounded', () => {
       expect(lone(path), `pad ${pad}`).toBe(false);
       expect(path.endsWith('.__proto__')).toBe(true);
     }
+  });
+
+  it('a final segment that alone exceeds the bound keeps its END, with no lone surrogate at either edge', () => {
+    // The suffix length decides whether the 255-unit window opens on a high or on a low surrogate.
+    for (const end of ['END', 'ENDS']) {
+      const segment = '.' + '😀'.repeat(400) + end;
+      const out = boundReflectedPath(`data${segment}`, segment.length);
+      expect(out.length).toBeLessThanOrEqual(MAX);
+      expect(out.endsWith(end)).toBe(true);
+      expect(lone(out), end).toBe(false);
+    }
+  });
+
+  it('a path at the bound exactly, and one unit over, behave as stated', () => {
+    expect(boundReflectedPath('p'.repeat(MAX), 10)).toBe('p'.repeat(MAX));
+    const over = boundReflectedPath('p'.repeat(MAX - 10) + '.__proto__' + 'x', 10);
+    expect(over.length).toBe(MAX);
+    expect(over).toContain('…');
   });
 });
