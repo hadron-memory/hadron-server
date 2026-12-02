@@ -15,9 +15,15 @@ import { runAsActor } from '../../../lib/requestActor.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
 import { settledTeamEventQueries, useTeamEventHorizonTimeout } from '../../../test/teamEventHorizon.js';
 import { resolvers, type Context } from './resolvers.js';
+import { workerHasRole } from '../../../lib/agentTasks/workerRole.js';
 
 useTeamEventHorizonTimeout();
 vi.mock('../../../integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn() }));
+// #5804: the real role check, wrapped so a pin can see whether, and with which arguments, it ran.
+vi.mock('../../../lib/agentTasks/workerRole.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../lib/agentTasks/workerRole.js')>();
+  return { ...actual, workerHasRole: vi.fn(actual.workerHasRole) };
+});
 
 const M = resolvers.Mutation as Record<string, (...args: any[]) => Promise<any>>;
 const Q = settledTeamEventQueries(resolvers.Query, db) as Record<string, (...args: any[]) => Promise<any>>;
@@ -95,6 +101,35 @@ describe('#4441 the withdraw verb: who, on what, and the record', () => {
     await db.worker.update({ where: { id: sam.id }, data: { role: 'Server-Engineer' } });
     expect(await code(asWorker(peter, (c) => withdraw(blind, c)))).toBe('REVIEW_WITHDRAW_FORBIDDEN');
     expect(await code(asWorker(sam, (c) => withdraw(blind, c)))).toBe('RESOLVED');
+  });
+  it('#5804 an empty list does not read the worker\'s role at all, and refuses all the same', async () => {
+    await M.setAppRoleList!({}, { appRef: app.id, purpose: 'REVIEW_WITHDRAW', roles: [] }, ctx(manager.id));
+    const { blind } = await negativeBlind();
+    vi.mocked(workerHasRole).mockClear();
+    expect(await code(asWorker(peter, (c) => withdraw(blind, c)))).toBe('REVIEW_WITHDRAW_FORBIDDEN');
+    expect(workerHasRole).not.toHaveBeenCalled();
+    expect(await withdrawals(blind)).toHaveLength(0);
+  });
+  it('#5804 a listed App reads the role as (db, appId, workerId, roles)', async () => {
+    const { blind } = await negativeBlind();
+    vi.mocked(workerHasRole).mockClear();
+    expect(await code(asWorker(peter, (c) => withdraw(blind, c)))).toBe('RESOLVED');
+    expect(workerHasRole).toHaveBeenCalledWith(expect.anything(), app.id, peter.id, ['coordinator']);
+  });
+  it('#5804 a renamed role: refused while the list names the old name, withdrawn once it names the new one', async () => {
+    const { blind } = await negativeBlind();
+    await M.setAppRoleList!({}, { appRef: app.id, purpose: 'REVIEW_WITHDRAW', roles: ['release-captain'] }, ctx(manager.id));
+    // The mismatch first: sam is a server-engineer and the list names only the role it is about to take.
+    expect(await code(asWorker(sam, (c) => withdraw(blind, c)))).toBe('REVIEW_WITHDRAW_FORBIDDEN');
+    expect(await withdrawals(blind)).toHaveLength(0);
+    // Sam is recast; the list is the App's, so it follows the new role name and not the old one.
+    await db.worker.update({ where: { id: sam.id }, data: { role: 'release-captain' } });
+    const [negative] = await verdicts(blind);
+    expect(await code(asWorker(sam, (c) => withdraw(blind, c)))).toBe('RESOLVED');
+    const [w, ...rest] = await withdrawals(blind);
+    expect(rest).toEqual([]);
+    expect(w).toMatchObject({ actorWorkerId: sam.id, payload: { head: H, slot: 'blind', verdictEventId: negative.id, verdict: 'CHANGES_REQUESTED' } });
+    expect(await verdicts(blind)).toHaveLength(1); // the verdict stays in the trail
   });
   it('today a finished negative seat blocks the head and cannot be superseded (the reported state)', async () => {
     const { blind } = await negativeBlind();
