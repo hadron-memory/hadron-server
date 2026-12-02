@@ -351,3 +351,15 @@ describe('#5905 suite slot timeout', () => {
     expect(result.reason).toMatch(/slot.*no suite ran/i);
   });
 });
+
+describe('#5905 ambiguous test identities', () => {
+  it('does not attribute a failure when two tests in one file have the same full name', async () => {
+    // @ts-expect-error — plain .mjs module without declarations
+    const { runBuiltSuite } = await import('./merge-train-test.mjs');
+    const report = { numTotalTests: 2, numFailedTests: 1, numFailedTestSuites: 1, testResults: [{ name: '/disk/train/src/a.test.ts', status: 'failed', assertionResults: [{ status: 'passed', fullName: 'same name' }, { status: 'failed', fullName: 'same name' }] }] };
+    const run = vi.fn().mockResolvedValue({ code: 1, report: JSON.stringify(report) });
+    const result = await runBuiltSuite(batch, ['src/a.test.ts'], { run, tmpdir: '/disk/tmp', reportPath: '/disk/tmp/report.json' });
+    expect(result.status).toBe('ERROR');
+    expect(result.reason).toMatch(/ambiguous/i);
+  });
+});

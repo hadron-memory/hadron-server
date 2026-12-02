@@ -53,7 +53,7 @@ export async function testTrain(batch, { runSuite, rebuild, now = () => performa
     if (!valid(rerun) || rerun.status === 'ERROR') return { status: 'ERROR', reason: 'failure rerun did not complete' };
     if (rerun.executed && first.failures.some((f) => {
       const ran = rerun.executed.find((x) => x.file === f.file);
-      return !ran || !(ran.tests?.length) || (f.tests ?? []).some((name) => !ran.tests.includes(name));
+      return !ran || !(ran.tests?.length) || (f.tests ?? []).some((name) => ran.tests.filter((x) => x === name).length !== 1);
     })) return { status: 'ERROR', reason: 'rerun did not run every originally failing test' };
     if (rerun.status === 'PASS') {
       return { status: 'PASS', flaky: first.failures };
@@ -170,7 +170,12 @@ export async function runBuiltSuite(batch, files, { run, tmpdir, reportPath, wor
     if (typeof file.name !== 'string' || !file.name.startsWith(prefix)) return { status: 'ERROR', failures: [], reason: 'failed file is outside the worktree' };
     const relative = file.name.slice(prefix.length);
     if (!relative || relative.startsWith('-') || relative.split('/').includes('..')) return { status: 'ERROR', failures: [], reason: 'unsafe failed file' };
-    const tests = (file.assertionResults ?? []).filter((t) => t.status === 'failed').map((t) => t.fullName).filter((t) => typeof t === 'string');
+    const assertions = file.assertionResults ?? [];
+    const failed = assertions.filter((t) => t.status === 'failed');
+    if (failed.some((t) => typeof t.fullName !== 'string' || !t.fullName || assertions.filter((x) => x.fullName === t.fullName).length !== 1)) {
+      return { status: 'ERROR', failures: [], reason: 'failed test identity is missing or ambiguous' };
+    }
+    const tests = failed.map((t) => t.fullName);
     failures.push({ file: relative, tests });
   }
   if (!failures.length) return { status: 'ERROR', failures: [], reason: 'failed report names no files' };
