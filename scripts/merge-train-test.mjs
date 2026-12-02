@@ -128,7 +128,9 @@ export async function runBuiltSuite(batch, files, { run, tmpdir, reportPath, wor
       ['pnpm', ['prisma', 'generate']],
       ['tsc-slot', ['run', '--', 'pnpm', 'tsc', '--noEmit']],
     ]) {
-      const r = await run(command, args, opts);
+      // The server typecheck exceeds Node's default heap on this host; the slot still bounds concurrency.
+      const stepOpts = command === 'tsc-slot' ? { ...opts, env: { ...env, NODE_OPTIONS: [env.NODE_OPTIONS, '--max-old-space-size=8192'].filter(Boolean).join(' ') } } : opts;
+      const r = await run(command, args, stepOpts);
       if (r.code !== 0) return { status: 'ERROR', failures: [], reason: `${command} ${args[0]} failed` };
     }
   }
