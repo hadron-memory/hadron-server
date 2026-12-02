@@ -220,6 +220,12 @@
       "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
     },
     {
+      "name": "chk_agents_open_task_limit",
+      "kind": "check-constraint",
+      "file": "agent-task-matching-invariants.sql",
+      "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
+    },
+    {
       "name": "chk_ai_service_config_owner",
       "kind": "check-constraint",
       "file": "post-push.sql",
@@ -289,6 +295,12 @@
       "name": "chk_apps_delivery_dark_alarm_window",
       "kind": "check-constraint",
       "file": "dark-alarm-invariants.sql",
+      "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
+    },
+    {
+      "name": "chk_apps_delivery_host_alarm_window",
+      "kind": "check-constraint",
+      "file": "host-delivery-invariants.sql",
       "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
     },
     {
@@ -439,6 +451,12 @@
       "name": "chk_grants_shape",
       "kind": "check-constraint",
       "file": "grant-invariants.sql",
+      "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
+    },
+    {
+      "name": "chk_host_delivery_episodes_shape",
+      "kind": "check-constraint",
+      "file": "host-delivery-invariants.sql",
       "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
     },
     {
@@ -793,6 +811,12 @@
       "name": "chk_register_owner",
       "kind": "check-constraint",
       "file": "post-push.sql",
+      "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
+    },
+    {
+      "name": "chk_relaunch_stuck_episodes_shape",
+      "kind": "check-constraint",
+      "file": "relaunch-stuck-invariants.sql",
       "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
     },
     {
@@ -1255,6 +1279,12 @@
       "name": "hadron_boot_prompt_entered",
       "kind": "function",
       "file": "boot-prompt-approval-invariants.sql",
+      "why": "Function created and owned by the raw-SQL corpus; lives outside the Prisma schema entirely."
+    },
+    {
+      "name": "hadron_boot_prompt_part_type",
+      "kind": "function",
+      "file": "boot-prompt-part-type-invariants.sql",
       "why": "Function created and owned by the raw-SQL corpus; lives outside the Prisma schema entirely."
     },
     {
@@ -2062,6 +2092,12 @@
       "why": "Index declared in the raw-SQL corpus; its exact shape is retained there, including idempotent declarations of Prisma-modeled indexes."
     },
     {
+      "name": "host_delivery_episodes_app_id_ended_at_idx",
+      "kind": "index",
+      "file": "host-delivery-invariants.sql",
+      "why": "Index declared in the raw-SQL corpus; its exact shape is retained there, including idempotent declarations of Prisma-modeled indexes."
+    },
+    {
       "name": "host_operations_failed_platform_start_idx",
       "kind": "index",
       "file": "desired-start-invariants.sql",
@@ -2146,6 +2182,12 @@
       "why": "Index declared in the raw-SQL corpus; its exact shape is retained there, including idempotent declarations of Prisma-modeled indexes."
     },
     {
+      "name": "nodes_memory_segment_key_all_types_idx",
+      "kind": "index",
+      "file": "post-push.sql",
+      "why": "Index declared in the raw-SQL corpus; its exact shape is retained there, including idempotent declarations of Prisma-modeled indexes."
+    },
+    {
       "name": "nodes_memory_segment_key_eligible_idx",
       "kind": "index",
       "file": "post-push.sql",
@@ -2179,6 +2221,12 @@
       "name": "post_limit_episodes_app_id_ended_at_idx",
       "kind": "index",
       "file": "post-limit-invariants.sql",
+      "why": "Index declared in the raw-SQL corpus; its exact shape is retained there, including idempotent declarations of Prisma-modeled indexes."
+    },
+    {
+      "name": "relaunch_stuck_episodes_app_id_ended_at_idx",
+      "kind": "index",
+      "file": "relaunch-stuck-invariants.sql",
       "why": "Index declared in the raw-SQL corpus; its exact shape is retained there, including idempotent declarations of Prisma-modeled indexes."
     },
     {
@@ -2266,6 +2314,18 @@
       "why": "Table declared in the raw-SQL corpus, including idempotent declarations of tables also modeled in Prisma."
     },
     {
+      "name": "host_delivery_acks",
+      "kind": "table",
+      "file": "host-delivery-invariants.sql",
+      "why": "Table declared in the raw-SQL corpus, including idempotent declarations of tables also modeled in Prisma."
+    },
+    {
+      "name": "host_delivery_episodes",
+      "kind": "table",
+      "file": "host-delivery-invariants.sql",
+      "why": "Table declared in the raw-SQL corpus, including idempotent declarations of tables also modeled in Prisma."
+    },
+    {
       "name": "host_sweep_episodes",
       "kind": "table",
       "file": "host-sweep-invariants.sql",
@@ -2293,6 +2353,12 @@
       "name": "post_limit_episodes",
       "kind": "table",
       "file": "post-limit-invariants.sql",
+      "why": "Table declared in the raw-SQL corpus, including idempotent declarations of tables also modeled in Prisma."
+    },
+    {
+      "name": "relaunch_stuck_episodes",
+      "kind": "table",
+      "file": "relaunch-stuck-invariants.sql",
       "why": "Table declared in the raw-SQL corpus, including idempotent declarations of tables also modeled in Prisma."
     },
     {
@@ -2884,6 +2950,12 @@
       "why": "Trigger wiring an invariant to its table; lives outside the Prisma schema entirely."
     },
     {
+      "name": "nodes.boot_prompt_part_type",
+      "kind": "trigger",
+      "file": "boot-prompt-part-type-invariants.sql",
+      "why": "Trigger wiring an invariant to its table; lives outside the Prisma schema entirely."
+    },
+    {
       "name": "nodes.git_mirror_node_remove_capture",
       "kind": "trigger",
       "file": "git-mirror-obligation-invariants.sql",
@@ -3043,6 +3115,12 @@
       "name": "register_entries.worker_reference_fence_1162",
       "kind": "trigger",
       "file": "worker-reference-invariants.sql",
+      "why": "Trigger wiring an invariant to its table; lives outside the Prisma schema entirely."
+    },
+    {
+      "name": "relaunch_stuck_episodes.worker_reference_fence_1162",
+      "kind": "trigger",
+      "file": "relaunch-stuck-invariants.sql",
       "why": "Trigger wiring an invariant to its table; lives outside the Prisma schema entirely."
     },
     {
@@ -3502,6 +3580,24 @@
       "why": "Unique index declared in the raw-SQL corpus; its exact shape is retained there, including idempotent declarations of Prisma-modeled indexes."
     },
     {
+      "name": "host_delivery_episodes_event_id_key",
+      "kind": "unique-index",
+      "file": "host-delivery-invariants.sql",
+      "why": "Unique index declared in the raw-SQL corpus; its exact shape is retained there, including idempotent declarations of Prisma-modeled indexes."
+    },
+    {
+      "name": "host_delivery_episodes_one_open_uniq",
+      "kind": "unique-index",
+      "file": "host-delivery-invariants.sql",
+      "why": "Unique index declared in the raw-SQL corpus; its exact shape is retained there, including idempotent declarations of Prisma-modeled indexes."
+    },
+    {
+      "name": "host_delivery_episodes_recovered_event_id_key",
+      "kind": "unique-index",
+      "file": "host-delivery-invariants.sql",
+      "why": "Unique index declared in the raw-SQL corpus; its exact shape is retained there, including idempotent declarations of Prisma-modeled indexes."
+    },
+    {
       "name": "host_sweep_episodes_one_open_uniq",
       "kind": "unique-index",
       "file": "host-sweep-invariants.sql",
@@ -3607,6 +3703,18 @@
       "name": "register_entries_org_channel_worker_uniq",
       "kind": "unique-index",
       "file": "post-push.sql",
+      "why": "Unique index declared in the raw-SQL corpus; its exact shape is retained there, including idempotent declarations of Prisma-modeled indexes."
+    },
+    {
+      "name": "relaunch_stuck_episodes_event_id_key",
+      "kind": "unique-index",
+      "file": "relaunch-stuck-invariants.sql",
+      "why": "Unique index declared in the raw-SQL corpus; its exact shape is retained there, including idempotent declarations of Prisma-modeled indexes."
+    },
+    {
+      "name": "relaunch_stuck_episodes_one_open_uniq",
+      "kind": "unique-index",
+      "file": "relaunch-stuck-invariants.sql",
       "why": "Unique index declared in the raw-SQL corpus; its exact shape is retained there, including idempotent declarations of Prisma-modeled indexes."
     },
     {

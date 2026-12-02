@@ -75,8 +75,8 @@ describe('#1329 the MCP refusal and the MCP read', () => {
     }
     const base = { roles: [], organizationId: org, clientId: 'cli' };
     principals = {
-      user: { ...base, userId: u },
-      hybridA: { ...base, userId: u, appId: appA },
+      user: { ...base, userId: u, signInCredential: true },
+      hybridA: { ...base, userId: u, appId: appA, signInCredential: true },
       hybridASess: { ...base, userId: u, appId: appA, sessionId: sU },
       keyA: { ...base, appId: appA, clientId: 'app:k', appKeyId: 'k' },
       keyASess: { ...base, appId: appA, sessionId: sK, clientId: 'app:k', appKeyId: 'k' },
@@ -106,7 +106,7 @@ describe('#1329 the MCP refusal and the MCP read', () => {
       }
     }
     expect(differ).toEqual([]);
-    expect(surfaceDifference).toBe(17);
+    expect(surfaceDifference).toBe(13); // #5669 aligns four direct-owner reads.
   }, 120_000);
 
   it('asks as an explicit reference, as hadron_get_node does: an own memory in another App they belong to', async () => {

@@ -181,9 +181,12 @@ export interface Context {
   sessionId?: string;      // Session.id — set when operating inside an active session
   /** #1705 — a named X-Hadron-Session failed validation (see AuthContext.sessionBindingRefused). */
   sessionBindingRefused?: boolean;
+  requestSession?: { sessionId?: string; refused: boolean };
   roles?: Role[];          // #5012: the generated enum (BILLING included); thresholds stay four-valued
   organizationId?: string; // set when the Client is scoped to an organization
   apiKeyId?: string;       // UserApiKey.id — set when a user authenticated via an hdr_user_ key (#562)
+  signInCredential?: true; // server-owned authenticated sign-in marker
+  oauthClientId?: string;
   signInId?: string;       // #1897: the factor-protected sign-in this credential descends from (JWT sid or key root)
   oauthScopes?: string[];  // immutable OAuth grant on the presented hdr_user_ key (#1261)
   // Admin impersonation: set when the request authenticated with an
@@ -1898,6 +1901,15 @@ export const APP_OWNER_MEMBER_ROLE = 'owner';
  */
 export function userOwnedAppMemberWhere(userId: string): Prisma.AppWhereInput {
   return { ownerUserId: { not: null }, members: { some: { userId } } };
+}
+
+/**
+ * hadron-internal#103 (cor:dmo:050:02 "Built for a user-owned App", cor:dmo:050:12): the same arm for a member holding the
+ * OWNER role only. The prefilter of the inverse install lists (`Agent.apps`, `Agent.appAgents`), which answer "this App runs
+ * this Agent", the fact a plain member is withheld. A prefilter only: the row check in those resolvers decides.
+ */
+export function userOwnedAppOwnerMemberWhere(userId: string): Prisma.AppWhereInput {
+  return { ownerUserId: { not: null }, members: { some: { userId, role: APP_OWNER_MEMBER_ROLE } } };
 }
 
 /**

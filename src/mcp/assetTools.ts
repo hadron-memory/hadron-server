@@ -14,6 +14,7 @@ import type { AuthContext } from '../middleware/auth.js';
 import type { PrismaClient } from '../generated/prisma/index.js';
 import { isTrustedRefusal } from '../api/graphql/formatError.js';
 import { GraphQLError } from 'graphql';
+import { mcpDelegatedPrincipal } from './requestSession.js';
 
 export const SHAPE_HADRON_SET_ASSET_PUBLIC_LINK = {
   asset: z.string().min(1).describe('The asset id.'),
@@ -47,6 +48,7 @@ export function registerAssetTools(server: McpServer, deps: { db: PrismaClient; 
     roles: auth.roles as Context['roles'],
     organizationId: auth.organizationId ?? undefined,
     impersonation: auth.impersonation,
+    ...mcpDelegatedPrincipal(auth),
   });
 
   server.tool(

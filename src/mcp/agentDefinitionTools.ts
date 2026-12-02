@@ -20,6 +20,7 @@ import { z } from 'zod';
 import { toolErrorResult } from './toolError.js';
 import { GraphQLError } from 'graphql';
 import type { HadronMcpServer as McpServer } from './hadronMcpServer.js';
+import { mcpDelegatedPrincipal } from './requestSession.js';
 import type { PrismaClient } from '../generated/prisma/index.js';
 import type { AuthContext } from '../middleware/auth.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
@@ -98,6 +99,7 @@ function contextOf(db: PrismaClient, auth: AuthContext): Context {
     roles: auth.roles as Context['roles'],
     organizationId: auth.organizationId ?? undefined,
     impersonation: auth.impersonation,
+    ...mcpDelegatedPrincipal(auth),
   };
 }
 

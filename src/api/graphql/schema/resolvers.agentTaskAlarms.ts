@@ -77,6 +77,7 @@ import { matchAfterChange } from '../../../lib/agentTasks/matcher.js';
 import { APP_ROLE_PURPOSES, isAppRolePurpose, normalizeRoleList, type AppRoleListsView } from '../../../lib/agentTasks/appRoleLists.js';
 import { TEAM_DARK_EVENT_TYPE, teamHealthView } from '../../../lib/agentTasks/teamDark.js';
 import { normalizeWakeRoles, SATURATION_EVENT_TYPE, SATURATION_WAKE_ROLE_MAX_LENGTH, SATURATION_WAKE_ROLES_MAX } from '../../../lib/agentTasks/saturation.js';
+import { RELAUNCH_ALARM_DEFAULT_MINUTES, RELAUNCH_ALARM_MAX_MINUTES, RELAUNCH_ALARM_MIN_MINUTES } from '../../../lib/agentTasks/relaunchStuck.js';
 import { withRosterAppRead } from './resolvers.agentTaskMatching.js';
 import {
   HOST_LAPSE_CHECK_INS_DEFAULT,
@@ -427,11 +428,11 @@ export const agentTaskAlarmMutations = {
    */
   setAgentTaskStallSchedule: async (
     _: unknown,
-    { appRef, input, instruction }: { appRef: string; input: Partial<Record<keyof StallWindows | 'hostLapseCheckIns' | 'sessionEndGraceMinutes' | 'hostReportTimeoutMinutes', number | null>>; instruction?: ActInstruction | null },
+    { appRef, input, instruction }: { appRef: string; input: Partial<Record<keyof StallWindows | 'hostLapseCheckIns' | 'sessionEndGraceMinutes' | 'hostReportTimeoutMinutes' | 'relaunchAlarmMinutes', number | null>>; instruction?: ActInstruction | null },
     ctx: Context,
   ) => {
     if (!input) throw badInput('input is required.');
-    const data: Partial<Record<keyof StallWindows | 'hostLapseCheckIns' | 'sessionEndGraceMinutes' | 'hostReportTimeoutMinutes', number | null>> = {};
+    const data: Partial<Record<keyof StallWindows | 'hostLapseCheckIns' | 'sessionEndGraceMinutes' | 'hostReportTimeoutMinutes' | 'relaunchAlarmMinutes', number | null>> = {};
     for (const key of Object.keys(STALL_WINDOW_DEFAULTS) as (keyof StallWindows)[]) {
       if (!(key in input)) continue;
       const v = input[key];
@@ -472,6 +473,17 @@ export const agentTaskAlarmMutations = {
         );
       }
       data.hostReportTimeoutMinutes = v ?? null;
+    }
+    // #5704 (cor:agt:070:01, Holger QAI answer A): how long a host may report it cannot bring a worker back before the alarm.
+    if ('relaunchAlarmMinutes' in input) {
+      const v = input.relaunchAlarmMinutes;
+      if (v != null && (!Number.isInteger(v) || v < RELAUNCH_ALARM_MIN_MINUTES || v > RELAUNCH_ALARM_MAX_MINUTES)) {
+        throw badInput(
+          `relaunchAlarmMinutes is a whole number of minutes from ${RELAUNCH_ALARM_MIN_MINUTES} to ${RELAUNCH_ALARM_MAX_MINUTES}, ` +
+            `or null for the default (${RELAUNCH_ALARM_DEFAULT_MINUTES}).`,
+        );
+      }
+      data.relaunchAlarmMinutes = v ?? null;
     }
     const participated = await resolveParticipatedApp(ctx, appRef);
     const { app } = participated;
@@ -665,6 +677,7 @@ async function stallWindowsView(ctx: Context, appId: string) {
     hostLapseCheckIns: row?.hostLapseCheckIns ?? HOST_LAPSE_CHECK_INS_DEFAULT,
     sessionEndGraceMinutes: row?.sessionEndGraceMinutes ?? SESSION_END_GRACE_DEFAULT_MINUTES,
     hostReportTimeoutMinutes: row?.hostReportTimeoutMinutes ?? HOST_REPORT_TIMEOUT_DEFAULT_MINUTES,
+    relaunchAlarmMinutes: row?.relaunchAlarmMinutes ?? RELAUNCH_ALARM_DEFAULT_MINUTES,
     updatedAt: row?.updatedAt ?? null,
   };
 }

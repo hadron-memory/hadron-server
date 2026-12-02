@@ -63,7 +63,8 @@ ALTER TABLE model_family_availability ADD CONSTRAINT chk_model_family_availabili
 -- (#1763; Holger, team chat #10405): the host-registration lapse is a whole
 -- number of check-ins from 2 to 10; NULL means the default, 3. cor:agt:050:10
 -- (#1709): the grace before the platform ends a finished task's session is 1
--- to 1440 minutes; NULL means the default, 10.
+-- to 1440 minutes; NULL means the default, 10. #5704: the relaunch-stuck alarm's limit
+-- is 1 to 10080 minutes; NULL means the default, 60.
 ALTER TABLE agent_task_stall_schedule DROP CONSTRAINT IF EXISTS chk_agent_task_stall_schedule_range;
 ALTER TABLE agent_task_stall_schedule ADD CONSTRAINT chk_agent_task_stall_schedule_range CHECK (
   (not_started_minutes IS NULL OR not_started_minutes BETWEEN 1 AND 10080) AND
@@ -72,7 +73,8 @@ ALTER TABLE agent_task_stall_schedule ADD CONSTRAINT chk_agent_task_stall_schedu
   (assignment_minutes IS NULL OR assignment_minutes BETWEEN 1 AND 10080) AND
   (host_lapse_check_ins IS NULL OR host_lapse_check_ins BETWEEN 2 AND 10) AND
   (session_end_grace_minutes IS NULL OR session_end_grace_minutes BETWEEN 1 AND 1440) AND
-  (host_report_timeout_minutes IS NULL OR host_report_timeout_minutes BETWEEN 5 AND 1440)
+  (host_report_timeout_minutes IS NULL OR host_report_timeout_minutes BETWEEN 5 AND 1440) AND
+  (relaunch_alarm_minutes IS NULL OR relaunch_alarm_minutes BETWEEN 1 AND 10080)
 );
 
 -- #2200: the escalation's due-row read, over the rows still open (neither woken

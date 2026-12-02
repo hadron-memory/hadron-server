@@ -3688,7 +3688,7 @@ describe('#5579 — the needs-person escalation post', () => {
   const needsPersonFile = () => join(dir, 'ticker-wake', 'needs-person.json');
   const archived = () => (existsSync(needsPersonFile()) ? Object.values(JSON.parse(readFileSync(needsPersonFile(), 'utf8'))) : []) as any[];
   /** pass() with the escalation posting directory configured; the head is f.heads. */
-  const goEsc = (opts: { dry?: boolean; now?: () => number } = {}) =>
+  const goEsc = (opts: { dry?: boolean; now?: () => number; budgetMs?: number } = {}) =>
     pass({ ...cfg(), tickerEscalation: { postingDir: '/tmp/posting' } }, f.run, { runPost: f.runPost, ...opts }, (l) => lines.push(l));
   const bodies = () => f.posts.map((p) => p.argv[p.argv.length - 1]);
   async function stuck() {
@@ -3718,6 +3718,313 @@ describe('#5579 — the needs-person escalation post', () => {
     return { c: { ...cfg(), roster, tickerEscalation: { postingDir: '/tmp/posting' } }, run };
   };
 
+  it('#5754 holds an invalid worker ID without poisoning the queue or blocking another worker', async () => {
+    const { c, run } = twoRetained();
+    const invalid = 'worker invalid';
+    c.roster[0].worker = invalid;
+    f.wakes[0].worker.id = invalid;
+    const receipts = JSON.parse(readFileSync(receiptsFile(), 'utf8'));
+    receipts[invalid] = receipts['w-0'];
+    delete receipts['w-0'];
+    writeFileSync(receiptsFile(), JSON.stringify(receipts));
+    await pass(c, run, { now: () => T0, budgetMs: 120_000, runPost: f.runPost }, (l) => lines.push(l));
+    const after = JSON.parse(readFileSync(receiptsFile(), 'utf8'));
+    expect(after[invalid]).toEqual(receipts[invalid]);
+    expect(archived().some((row) => row.workerId === invalid)).toBe(false);
+    expect(f.sent).toHaveLength(1);
+    expect(JSON.stringify(f.acked)).not.toContain(invalid);
+    expect(f.posts).toHaveLength(1);
+    expect(JSON.stringify(f.posts)).not.toContain(invalid);
+    const held = lines.find((line) => line.includes('old request could not be retained'));
+    expect(held).toContain('retained: error)');
+    expect(held).not.toContain(invalid);
+    f.wakes = [];
+    await expect(pass(c, run, { now: () => T0 + 1, budgetMs: 120_000, runPost: f.runPost }, (l) => lines.push(l))).resolves.toBeUndefined();
+  });
+
+  it('#5754 retains excess pages durably and processes one per pass', async () => {
+    const { c, run } = twoRetained();
+    const observed: string[] = [];
+    const post = async (...args: Parameters<typeof f.runPost>) => {
+      const states = archived().map((entry) => entry.postState);
+      expect(states.filter((state) => state === 'attempted')).toHaveLength(1);
+      expect(states.filter((state) => state === 'pending')).toHaveLength(1);
+      observed.push(args[0].at(-1)!);
+      return { code: 0, stdout: '{}', stderr: '' };
+    };
+    await pass(c, run, { now: () => T0, budgetMs: 120_000, runPost: post }, (l) => lines.push(l));
+    expect(observed).toHaveLength(1);
+    expect(archived().map((e) => e.postState).sort()).toEqual(['attempted', 'pending']);
+    f.wakes = [];
+    await pass(c, run, { now: () => T0 + 1, budgetMs: 120_000, runPost: f.runPost }, (l) => lines.push(l));
+    expect(f.posts).toHaveLength(1);
+    expect(archived().every((e) => e.postState === 'attempted')).toBe(true);
+  });
+
+  it.each(['fallback', 'owner', 'transport', 'graphql', 'error-object', 'definitive'])('#5754 handles %s destination resolution without guessing on failure', async (leg) => {
+    const { c, run } = twoRetained();
+    f.wakes = [];
+    const row = { state: 'ambiguous', coverage: ['T:1'], receiver: 'term_old#inc-old', at: T0 - 3600000,
+      detail: 'accepted', text: 'old', handle: 'term_old', workerId: 'w-0', workerName: 'Worker0', postState: 'pending', enqueueSeq: 1 };
+    writeFileSync(needsPersonFile(), JSON.stringify({ [JSON.stringify([row.workerId, row.receiver, row.at, null])]: row }));
+    f.heads = {};
+    if (leg === 'fallback') f.headError = 'unreadable';
+    else if (leg === 'owner') {
+      f.managers = { organizationId: 'org-1', members: [{ role: 'owner', user: { id: 'u-1', name: 'Owner', handle: 'owner' } }] };
+      f.orgManagersError = 'forbidden';
+    }
+    const config = leg !== 'owner' ? { ...c, tickerEscalation: { ...c.tickerEscalation, fallbackDestination: 'Fallback' } } : c;
+    const lookup = async (argv: string[]) => (leg === 'transport' || leg === 'graphql' || leg === 'error-object') && argv[2]?.includes('reportsTo')
+      ? { code: leg === 'transport' ? 1 : 0, stdout: JSON.stringify({ data: { worker: { reportsTo: { id: 'bad', name: 'Unsafe' } } }, ...(leg === 'graphql' ? { errors: [{ message: 'denied' }] } : {}), ...(leg === 'error-object' ? { error: { code: 'DENIED' } } : {}) }), stderr: '' }
+      : run(argv);
+    await pass(config, run, { now: () => T0, budgetMs: 120_000, runAsync: lookup, runPost: f.runPost }, (l) => lines.push(l));
+    if (leg === 'owner' || leg === 'definitive') {
+      expect(f.posts).toHaveLength(1);
+      expect(f.posts[0].argv.at(-1)).toContain(leg === 'owner' ? '@owner' : '@fallback');
+      expect(archived()[0].postState).toBe('attempted');
+    } else {
+      expect(f.posts).toHaveLength(0);
+      expect(archived()[0]).toMatchObject({ postState: 'pending', enqueueSeq: 2 });
+      expect(lines.some((line) => line.includes('lookup deferred'))).toBe(true);
+      expect(lines.some((line) => line.includes('escalation lookup failed; pending'))).toBe(true);
+    }
+  });
+
+  it('#5754 reloads a name truncated at a whitespace boundary on the next pass', async () => {
+    const { c, run } = twoRetained();
+    f.wakes = [];
+    const retained = { state: 'ambiguous' as const, coverage: ['T:1'], receiver: 'term_old#inc-old', at: T0 - 3600000,
+      detail: 'accepted', text: 'old', handle: 'term_old' };
+    retainNeedsPerson(join(dir, 'ticker-wake'), {}, retained, 'w-0', retained.receiver, T0, `${'A'.repeat(63)} B`, {});
+    await expect(pass(c, run, { now: () => T0, budgetMs: 120_000, runPost: f.runPost }, (l) => lines.push(l))).resolves.toBeUndefined();
+    expect(archived()[0].workerName).toBe('A'.repeat(63));
+  });
+
+  it.each(['lookup', 'post'])('#5754 production %s runner enforces the shared deadline', async (leg) => {
+    const { c, run } = twoRetained();
+    f.wakes = [];
+    const row = { state: 'ambiguous', coverage: ['T:1'], receiver: 'term_old#inc-old', at: T0 - 3600000,
+      detail: 'accepted', text: 'old', handle: 'term_old', workerId: 'w-0', workerName: 'Worker0', postState: 'pending', enqueueSeq: 1 };
+    writeFileSync(needsPersonFile(), JSON.stringify({ [JSON.stringify([row.workerId, row.receiver, row.at, null])]: row }));
+    const executable = join(dir, 'fake-hadron');
+    const started = join(dir, `started-${leg}`);
+    const late = join(dir, `late-${leg}`);
+    const source = `#!${process.execPath}\nconst fs = require('node:fs');\nconst isPost = process.argv.includes('team');\nif (isPost === ${leg === 'post'}) { fs.writeFileSync(${JSON.stringify(started)}, String(process.pid)); setTimeout(() => { fs.writeFileSync(${JSON.stringify(late)}, 'late'); process.exit(0); }, 3000); } else { console.log(JSON.stringify({data:{worker:{reportsTo:{id:'head',name:'Bruce'},reportsToRetired:false}}})); }\n`;
+    writeFileSync(executable, source, { mode: 0o700 });
+    const startedAt = performance.now();
+    const hostRun: Runner = (argv) => run(argv[0] === executable ? [c.hadronCli, ...argv.slice(1)] : argv);
+    await pass({ ...c, hadronCli: executable, tickerEscalation: { postingDir: dir } }, hostRun,
+      { now: () => T0, budgetMs: 1200, runAsync: runCommandAsync }, (l) => lines.push(l));
+    expect(existsSync(started)).toBe(true);
+    const childPid = Number(readFileSync(started, 'utf8'));
+    expect(Number.isSafeInteger(childPid) && childPid > 0).toBe(true);
+    expect(() => process.kill(childPid, 0)).toThrow(expect.objectContaining({ code: 'ESRCH' }));
+    expect(performance.now() - startedAt).toBeLessThan(2200);
+    expect(existsSync(late)).toBe(false);
+    expect(archived()[0].postState).toBe(leg === 'post' ? 'attempted' : 'pending');
+  }, 6000);
+
+  it('#5754 leaves every page pending when the remaining budget is too small', async () => {
+    const { c, run } = twoRetained();
+    let calls = 0;
+    await pass(c, run, { now: () => T0, budgetMs: 120_000, runPost: f.runPost,
+      monotonicNow: () => calls++ === 0 ? 0 : 61_000 }, (l) => lines.push(l));
+    expect(f.posts).toHaveLength(0);
+    expect(archived().map((e) => e.postState)).toEqual(['pending', 'pending']);
+    expect(lines.some((line) => line.includes('needs-person escalation deferred (pass budget)'))).toBe(true);
+  });
+
+  it('#5754 resumes a pending page after restart, but never repeats an attempted one', async () => {
+    const { c, run } = twoRetained();
+    f.wakes = [];
+    const make = (workerId: string, postState: string, enqueueSeq: number) => ({
+      state: 'ambiguous', coverage: ['T:1'], receiver: 'term_old#inc-old', at: T0 - 3600000,
+      detail: 'accepted', text: 'old', handle: 'term_old', workerId, workerName: workerId,
+      postState, enqueueSeq,
+    });
+    const first = make('w-0', 'attempted', 1), second = make('w-1', 'pending', 2);
+    writeFileSync(needsPersonFile(), JSON.stringify({
+      [JSON.stringify([first.workerId, first.receiver, first.at, null])]: first,
+      [JSON.stringify([second.workerId, second.receiver, second.at, null])]: second,
+    }));
+    await pass(c, run, { now: () => T0, budgetMs: 120_000, runPost: f.runPost }, (l) => lines.push(l));
+    expect(f.posts).toHaveLength(1);
+    expect(f.posts[0].argv.at(-1)).toContain('w-1');
+    expect(archived().every((e) => e.postState === 'attempted')).toBe(true);
+    await pass(c, run, { now: () => T0 + 1, budgetMs: 120_000, runPost: f.runPost }, (l) => lines.push(l));
+    expect(f.posts).toHaveLength(1);
+  });
+
+  it('#5754 rotates a failed lookup behind other pending pages', async () => {
+    const { c, run } = twoRetained();
+    f.wakes = [];
+    const make = (workerId: string, enqueueSeq: number) => ({
+      state: 'ambiguous', coverage: ['T:1'], receiver: 'term_old#inc-old', at: T0 - 3600000,
+      detail: 'accepted', text: 'old', handle: 'term_old', workerId, workerName: workerId,
+      postState: 'pending', enqueueSeq,
+    });
+    const first = make('w-0', 1), second = make('w-1', 2);
+    writeFileSync(needsPersonFile(), JSON.stringify({
+      [JSON.stringify([first.workerId, first.receiver, first.at, null])]: first,
+      [JSON.stringify([second.workerId, second.receiver, second.at, null])]: second,
+    }));
+    const lookup = async (argv: string[]) => {
+      if (argv.some((v) => v === 'w=w-0')) throw new Error('injected lookup outage');
+      return run(argv);
+    };
+    await pass(c, run, { now: () => T0, budgetMs: 120_000, runAsync: lookup, runPost: f.runPost }, (l) => lines.push(l));
+    expect(f.posts).toHaveLength(0);
+    const state = archived();
+    expect(state.find((e) => e.workerId === 'w-0').enqueueSeq).toBeGreaterThan(state.find((e) => e.workerId === 'w-1').enqueueSeq);
+    await pass(c, run, { now: () => T0 + 1, budgetMs: 120_000, runAsync: lookup, runPost: f.runPost }, (l) => lines.push(l));
+    expect(f.posts).toHaveLength(1);
+    expect(f.posts[0].argv.at(-1)).toContain('w-1');
+  });
+
+  it('#5754 rotates an interrupted lookup before selecting the next pending page', async () => {
+    const { c, run } = twoRetained();
+    f.wakes = [];
+    const make = (workerId: string, enqueueSeq: number) => ({ state: 'ambiguous', coverage: ['T:1'],
+      receiver: 'term_old#inc-old', at: T0 - 3600000, detail: 'accepted', text: 'old', handle: 'term_old',
+      workerId, workerName: workerId, postState: 'pending', enqueueSeq });
+    const first = { ...make('w-0', 1), lookupInProgress: true }, second = make('w-1', 2);
+    writeFileSync(needsPersonFile(), JSON.stringify({
+      [JSON.stringify([first.workerId, first.receiver, first.at, null])]: first,
+      [JSON.stringify([second.workerId, second.receiver, second.at, null])]: second,
+    }));
+    await pass(c, run, { now: () => T0, budgetMs: 120_000, runPost: f.runPost }, (l) => lines.push(l));
+    expect(f.posts).toHaveLength(1);
+    expect(f.posts[0].argv.at(-1)).toContain('w-1');
+    expect(archived().find((e) => e.workerId === 'w-0')).toMatchObject({ postState: 'pending', enqueueSeq: 3 });
+  });
+
+  it('#5754 a lookup that spends the deadline stays pending and moves to the back', async () => {
+    const { c, run } = twoRetained();
+    f.wakes = [];
+    const row = { state: 'ambiguous', coverage: ['T:1'], receiver: 'term_old#inc-old', at: T0 - 3600000,
+      detail: 'accepted', text: 'old', handle: 'term_old', workerId: 'w-0', workerName: 'Worker0', postState: 'pending', enqueueSeq: 1 };
+    writeFileSync(needsPersonFile(), JSON.stringify({ [JSON.stringify([row.workerId, row.receiver, row.at, null])]: row }));
+    let time = 0;
+    const lookup = async (argv: string[]) => { time = 60_000; return run(argv); };
+    await pass(c, run, { now: () => T0, monotonicNow: () => time, budgetMs: 120_000, runAsync: lookup, runPost: f.runPost }, (l) => lines.push(l));
+    expect(f.posts).toHaveLength(0);
+    expect(archived()[0]).toMatchObject({ postState: 'pending', enqueueSeq: 2 });
+  });
+
+  it('#5754 shares one deadline across the eight-hop walk, manager reads and post', async () => {
+    const { c, run } = twoRetained();
+    f.wakes = [];
+    const row = { state: 'ambiguous', coverage: ['T:1'], receiver: 'term_old#inc-old', at: T0 - 3600000,
+      detail: 'accepted', text: 'old', handle: 'term_old', workerId: 'w-0', workerName: 'Worker0', postState: 'pending', enqueueSeq: 1 };
+    writeFileSync(needsPersonFile(), JSON.stringify({ [JSON.stringify([row.workerId, row.receiver, row.at, null])]: row }));
+    f.heads = {};
+    for (let i = 0; i < 8; i++) f.heads[i === 0 ? 'w-0' : `head-${i - 1}`] = { id: `head-${i}`, name: `Head${i}`, retired: true };
+    f.managers = { organizationId: 'org-1', members: [] };
+    f.orgManagers = [{ role: 'ADMIN', user: { id: 'manager', name: 'Manager', handle: 'manager' } }];
+    let time = 0, calls = 0, postStart = -1;
+    const lookup = async (argv: string[]) => { calls++; time += 5_000; return run(argv); };
+    const post = async () => { postStart = time; time += 10_000; return { code: 0, stdout: '{}', stderr: '' }; };
+    await pass(c, run, { now: () => T0, monotonicNow: () => time, budgetMs: 120_000, runAsync: lookup, runPost: post }, (l) => lines.push(l));
+    expect(calls).toBe(10); // eight reporting-line reads and both manager reads
+    expect(postStart).toBe(50_000);
+    expect(time).toBe(60_000);
+    expect(archived()[0].postState).toBe('attempted');
+  });
+
+  it('#5754 a marked page is never replayed after a crash before post', async () => {
+    const { c, run } = twoRetained();
+    f.wakes = [];
+    const marked = { state: 'ambiguous', coverage: ['T:1'], receiver: 'term_old#inc-old', at: T0 - 3600000,
+      detail: 'accepted', text: 'old', handle: 'term_old', workerId: 'w-0', workerName: 'Worker0',
+      postState: 'attempted', enqueueSeq: 1 };
+    writeFileSync(needsPersonFile(), JSON.stringify({ [JSON.stringify([marked.workerId, marked.receiver, marked.at, null])]: marked }));
+    await pass(c, run, { now: () => T0, budgetMs: 120_000, runPost: f.runPost }, (l) => lines.push(l));
+    expect(f.posts).toHaveLength(0);
+  });
+
+  it('#5754 a failed marker write never starts a post and retries only after recovery', async () => {
+    const { c, run } = twoRetained();
+    f.wakes = [wake('w-other', 'Zed', [TICK])];
+    const row = { state: 'ambiguous', coverage: ['T:1'], receiver: 'term_old#inc-old', at: T0 - 3600000,
+      detail: 'accepted', text: 'old', handle: 'term_old', workerId: 'w-0', workerName: 'Worker0', postState: 'pending', enqueueSeq: 1 };
+    writeFileSync(needsPersonFile(), JSON.stringify({ [JSON.stringify([row.workerId, row.receiver, row.at, null])]: row }));
+    const blocked = `${needsPersonFile()}.${process.pid}.tmp`;
+    const lookup = async (argv: string[]) => {
+      const answer = run(argv);
+      if (argv[2]?.includes('reportsTo')) mkdirSync(blocked);
+      return answer;
+    };
+    await expect(pass(c, run, { now: () => T0, budgetMs: 120_000, runAsync: lookup, runPost: f.runPost }, (l) => lines.push(l))).rejects.toThrow();
+    expect(f.posts).toHaveLength(0);
+    expect(readFileSync(join(dir, 'ticker-wake', 'holds.log'), 'utf8')).toMatch(/ Zed w-other no-receiver-on-host/);
+    expect(archived()[0]).toMatchObject({ postState: 'pending', lookupInProgress: true });
+    rmSync(blocked, { recursive: true });
+    await pass(c, run, { now: () => T0 + 1, budgetMs: 120_000, runPost: f.runPost }, (l) => lines.push(l));
+    expect(f.posts).toHaveLength(1);
+  });
+
+  it('#5754 a post that throws after starting stays attempted across restart', async () => {
+    const { c, run } = twoRetained();
+    f.wakes = [];
+    const row = { state: 'ambiguous', coverage: ['T:1'], receiver: 'term_old#inc-old', at: T0 - 3600000,
+      detail: 'accepted', text: 'old', handle: 'term_old', workerId: 'w-0', workerName: 'Worker0', postState: 'pending', enqueueSeq: 1 };
+    writeFileSync(needsPersonFile(), JSON.stringify({ [JSON.stringify([row.workerId, row.receiver, row.at, null])]: row }));
+    let attempts = 0;
+    let stateAtPost: unknown;
+    const post = async () => { attempts++; stateAtPost = archived()[0].postState; throw new Error('injected crash'); };
+    await pass(c, run, { now: () => T0, budgetMs: 120_000, runPost: post }, (l) => lines.push(l));
+    expect(attempts).toBe(1);
+    expect(stateAtPost).toBe('attempted');
+    await pass(c, run, { now: () => T0 + 1, budgetMs: 120_000, runPost: post }, (l) => lines.push(l));
+    expect(attempts).toBe(1);
+  });
+
+  it('#5754 refuses malformed queue state before any send or post', async () => {
+    const { c, run } = twoRetained();
+    const row = { state: 'ambiguous', coverage: ['T:1'], receiver: 'term_old#inc-old', at: T0 - 3600000,
+      detail: 'accepted', text: 'old', handle: 'term_old', workerId: 'w-0', workerName: 'Worker0', postState: 'pending', enqueueSeq: -1 };
+    writeFileSync(needsPersonFile(), JSON.stringify({ [JSON.stringify([row.workerId, row.receiver, row.at, null])]: row }));
+    await expect(pass(c, run, { now: () => T0, budgetMs: 120_000, runPost: f.runPost }, (l) => lines.push(l))).rejects.toThrow('malformed');
+    expect(f.sent).toHaveLength(0);
+    expect(f.posts).toHaveLength(0);
+  });
+
+  it('#5754 a full queue still nudges and never promotes skipped cases after capacity frees', async () => {
+    const { c, run } = twoRetained();
+    const rows: Record<string, unknown> = {};
+    for (let i = 0; i < 1000; i++) {
+      const workerId = `seed-${i}`, receiver = 'seed#inc', at = T0 - 7200000 + i, requestId = `seed-r${i}`;
+      rows[JSON.stringify([workerId, receiver, at, requestId])] = { state: 'ambiguous', coverage: ['T:1'], receiver, at,
+        detail: 'accepted', text: 'old', handle: 'seed', requestId, workerId, workerName: workerId,
+        postState: 'pending', enqueueSeq: i + 1 };
+    }
+    writeFileSync(needsPersonFile(), JSON.stringify(rows));
+    f.heads['seed-0'] = { id: 'head', name: 'Bruce' };
+    f.heads['seed-1'] = { id: 'head', name: 'Bruce' };
+    await pass(c, run, { now: () => T0, budgetMs: 120_000, runPost: f.runPost }, (l) => lines.push(l));
+    expect(f.sent).toHaveLength(2);
+    expect(archived().filter((e) => e.postState === 'capacity-skipped').map((e) => e.workerId).sort()).toEqual(['w-0', 'w-1']);
+    expect(log()).toContain('needs-person escalation not queued (capacity)');
+    const disk = JSON.parse(readFileSync(needsPersonFile(), 'utf8'));
+    delete disk[Object.keys(disk).find((key) => disk[key].postState === 'attempted')!];
+    writeFileSync(needsPersonFile(), JSON.stringify(disk));
+    f.wakes = [];
+    await pass(c, run, { now: () => T0 + 1, budgetMs: 120_000, runPost: f.runPost }, (l) => lines.push(l));
+    expect(archived().filter((e) => e.postState === 'capacity-skipped')).toHaveLength(2);
+    expect(f.posts.every((post) => !post.argv.at(-1)?.includes('Worker0') && !post.argv.at(-1)?.includes('Worker1'))).toBe(true);
+  });
+
+  it('#5754 legacy retained records are not backfilled into the post queue', async () => {
+    const { c, run } = twoRetained();
+    f.wakes = [];
+    const legacy = { state: 'ambiguous', coverage: ['T:1'], receiver: 'term_old#inc-old', at: T0 - 3600000,
+      detail: 'accepted', text: 'old', handle: 'term_old', workerId: 'w-0' };
+    writeFileSync(needsPersonFile(), JSON.stringify({ legacy }));
+    await pass(c, run, { now: () => T0, budgetMs: 120_000, runPost: f.runPost }, (l) => lines.push(l));
+    expect(f.posts).toHaveLength(0);
+    expect(archived()[0].postState).toBeUndefined();
+  });
+
   it('#5626 defaults the actual post process to the configured posting directory', async () => {
     const { c, run: base } = twoRetained();
     const postingDir = join(dir, 'posting'); mkdirSync(postingDir);
@@ -3728,14 +4035,19 @@ describe('#5579 — the needs-person escalation post', () => {
     expect(realpathSync(readFileSync(join(dir, 'post-cwd.txt'), 'utf8').trim())).toBe(realpathSync(postingDir));
   });
 
-  it('#5771 a missing posting directory fails both tail posts at spawn: the second is still attempted', async () => {
+  it('#5771 a missing posting directory fails each tail post across separate passes', async () => {
     const { c, run: base } = twoRetained();
     // A known existing executable: the spawn can only fail on the missing working directory.
     const run: Runner = (argv) => base(argv[0] === process.execPath ? ['hadron', ...argv.slice(1)] : argv);
-    await pass({ ...c, hadronCli: process.execPath, tickerEscalation: { postingDir: join(dir, 'missing') } }, run, { now: () => T0 }, (l) => lines.push(l));
-    expect(lines.filter((l) => l.endsWith('needs-person escalation not posted (post failed: exit 1)')), log()).toHaveLength(2);
+    const config = { ...c, hadronCli: process.execPath, tickerEscalation: { postingDir: join(dir, 'missing') } };
+    await pass(config, run, { now: () => T0 }, (l) => lines.push(l));
+    expect(lines.filter((l) => l.endsWith('needs-person escalation not posted (post failed: exit 1)')), log()).toHaveLength(1);
     expect(f.sent).toHaveLength(2);
-    expect(archived()).toHaveLength(2);
+    expect(archived().map((entry) => entry.postState).sort()).toEqual(['attempted', 'pending']);
+    f.wakes = [];
+    await pass(config, run, { now: () => T0 + 1 }, (l) => lines.push(l));
+    expect(lines.filter((l) => l.endsWith('needs-person escalation not posted (post failed: exit 1)')), log()).toHaveLength(2);
+    expect(archived().every((entry) => entry.postState === 'attempted')).toBe(true);
   });
 
   it('#5626 posts retained escalations even if another delivery throws', async () => {
@@ -3750,7 +4062,7 @@ describe('#5579 — the needs-person escalation post', () => {
     expect(archived().map((entry) => entry.workerId)).toEqual(['w-0']);
   });
 
-  it('#5626 serializes two tail posts without overlap', async () => {
+  it('#5754 processes two tail posts in separate passes without overlap', async () => {
     const { c, run } = twoRetained();
     let inFlight = 0, max = 0, count = 0;
     const runPost = async () => {
@@ -3759,6 +4071,9 @@ describe('#5579 — the needs-person escalation post', () => {
       inFlight--; return { code: 0, stdout: '{}', stderr: '' };
     };
     await pass(c, run, { now: () => T0, runPost }, (l) => lines.push(l));
+    expect(count, log()).toBe(1);
+    f.wakes = [];
+    await pass(c, run, { now: () => T0 + 1, runPost }, (l) => lines.push(l));
     expect(count, log()).toBe(2);
     expect(max).toBe(1);
   });
@@ -3769,6 +4084,10 @@ describe('#5579 — the needs-person escalation post', () => {
     let walks = 0;
     const runAsync = async (argv: string[]) => { if (argv[0] === 'hadron' && argv[2]?.includes('reportsTo')) walks++; return base(argv); };
     await pass(c, run, { now: () => T0, runAsync, runPost: f.runPost }, (l) => lines.push(l));
+    expect(walks, log()).toBe(1);
+    expect(f.posts).toHaveLength(1);
+    f.wakes = [];
+    await pass(c, run, { now: () => T0 + 1, runAsync, runPost: f.runPost }, (l) => lines.push(l));
     expect(walks, log()).toBe(2);
     expect(f.posts).toHaveLength(2);
   });
@@ -3795,6 +4114,7 @@ describe('#5579 — the needs-person escalation post', () => {
     expect(f.acked).toEqual([f.wakes[0].proof]);
     expect(archived()).toHaveLength(1);
     expect(log()).toContain('needs-person escalation not posted (posting directory unset)');
+    expect(f.headQueries).toEqual([]); // disabled posting must not perform an escalation lookup
   });
 
   it('an unchanged entry is never re-posted on a later pass (one post per entry, the retention dedupe)', async () => {
@@ -3919,13 +4239,14 @@ describe('#5579 — the needs-person escalation post', () => {
     expect(f.posts[0].argv[2]).toBe('hrn:app:test:team');
   });
 
-  it('the escalation post is not gated by the pass budget: a clock past the deadline still posts (a first retention is never re-offered)', async () => {
+  it('#5754 retains the escalation when the pass budget leaves no tail time', async () => {
     await stuck();
     let t = T0 + 1_200_000;
     f.sendReply = () => { t += 100_000; return freshAccepted(); }; // the clock moves past any 1 ms budget at the send
     await goEsc({ now: () => t, budgetMs: 1 });
     expect(f.sent).toHaveLength(2); // the delivery itself started inside the budget…
-    expect(f.posts).toHaveLength(1); // …and the post still ran after the clock had long passed it
+    expect(f.posts).toHaveLength(0);
+    expect(archived()[0].postState).toBe('pending');
   });
 
   it('the escalation lines are info, never hold codes (holds.log stays the delivery record)', async () => {

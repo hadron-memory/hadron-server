@@ -602,8 +602,9 @@ export const appMemoryMutations = {
    *
    * Judged top to bottom before any write, and again inside the authority transaction:
    *   person only (UNAUTHENTICATED / FORBIDDEN) -> memory unknown, deleted or unreadable in the caller's OWN right (one
-   *   MEMORY_NOT_FOUND) -> class `system` (UNSUPPORTED_MEMORY_CLASS) -> App unknown, deleted or the caller not a member (one
-   *   FORBIDDEN) -> uninstalled App (APP_UNINSTALLED). A link already held is success with nothing written.
+   *   MEMORY_NOT_FOUND) -> class `system` (UNSUPPORTED_MEMORY_CLASS) -> App unknown, deleted, or the caller neither a member nor
+   *   the owner of a user-owned App (#5584) (one FORBIDDEN) -> uninstalled App (APP_UNINSTALLED). A link already held is
+   *   success with nothing written.
    */
   attachMemoryToApp: async (
     _: unknown,
@@ -652,9 +653,12 @@ export const appMemoryMutations = {
           });
         }
         // The App, re-read under its anchor: a delete or an uninstall that committed while this waited ends the attach.
-        const liveApp = await txCtx.db.app.findUnique({ where: { id: app.id }, select: { deletedAt: true, uninstalledAt: true } });
+        // Its owner columns are re-read here too: a transfer fenced by the App anchor ends the old owner's admission (#5584).
+        const liveApp = await txCtx.db.app.findUnique({
+          where: { id: app.id }, select: { id: true, organizationId: true, ownerUserId: true, deletedAt: true, uninstalledAt: true },
+        });
         if (!liveApp || liveApp.deletedAt) throw authorizationDenied();
-        await requireAttachMembership(txCtx, app.id);
+        await requireAttachMembership(txCtx, liveApp);
         if (liveApp.uninstalledAt) {
           throw new GraphQLError('This App has been uninstalled and cannot be written to.', { extensions: { code: 'APP_UNINSTALLED' } });
         }
@@ -781,7 +785,7 @@ const UNATTACHABLE_CLASSES = ['system', 'app'] as const;
  * Judged in `attachMemoryToApp`'s own order with its own predicates, so the door has no gate of its own to drift:
  *   person only (UNAUTHENTICATED / one FORBIDDEN for an App key, worker session, impersonation or run; these read nothing)
  *   -> one FAN_OUT_READS admission (the #1793 findNodes pattern; a refused call reads nothing) -> `resolveAttachApp`
- *   (unknown, deleted or not a member: one FORBIDDEN; uninstalled: APP_UNINSTALLED).
+ *   (unknown, deleted, or neither a member nor the owner of a user-owned App: one FORBIDDEN; uninstalled: APP_UNINSTALLED).
  * Candidates are `memoryIdsHeldIndependently`, the enumeration `holdsContentReadIndependently` judges one row of, minus deleted
  * rows, classes `system` and `app`, and every memory with ANY link row for this App (any attacher, active or inactive: a
  * surface never offers a memory as attachable while its attachment exists). `query` is a case-insensitive contains over the
@@ -828,7 +832,10 @@ export async function attachableMemoriesPage(
   return { items, total };
 }
 
-/** The attach target: unknown or deleted App, or a caller who is not a member, are ONE refusal; an uninstalled App then answers APP_UNINSTALLED. */
+/**
+ * The attach target: unknown or deleted App, or a caller who is neither a member nor the owner of a user-owned App, are ONE
+ * refusal; an uninstalled App then answers APP_UNINSTALLED.
+ */
 async function resolveAttachApp(ctx: Context, appRef: string) {
   let appId: string;
   try { ({ id: appId } = await resolveAppRef(ctx.db, appRef)); }
@@ -840,17 +847,26 @@ async function resolveAttachApp(ctx: Context, appRef: string) {
     where: { id: appId }, select: { id: true, organizationId: true, ownerUserId: true, deletedAt: true, uninstalledAt: true },
   });
   if (app.deletedAt) throw authorizationDenied();
-  await requireAttachMembership(ctx, app.id);
+  await requireAttachMembership(ctx, app);
   if (app.uninstalledAt) {
     throw new GraphQLError('This App has been uninstalled and cannot be written to.', { extensions: { code: 'APP_UNINSTALLED' } });
   }
   return app;
 }
 
-/** A live App member: today's bar for attach, now for every admitted class. No platform-admin bypass. */
-async function requireAttachMembership(ctx: Context, appId: string): Promise<void> {
+/**
+ * Who may attach to the App, for every admitted class: a live App member, or (#5584, cor:dmo:060:22 "To which App"; Holger
+ * 2026-11-30) the signed-in owner of a USER-OWNED App with no membership row, the same set `createMemoryInApp` admits
+ * (`isUserOwnerOfApp`, cor:dmo:060:20). An organization's App admits members only. No platform-admin bypass. The picker
+ * door reaches this through `resolveAttachApp`, so both doors keep one admit set.
+ */
+async function requireAttachMembership(
+  ctx: Context,
+  app: { id: string; organizationId: string | null; ownerUserId: string | null },
+): Promise<void> {
+  if (isUserOwnerOfApp(app, ctx.userId!)) return;
   const member = await ctx.db.appMember.findUnique({
-    where: { appId_userId: { appId, userId: ctx.userId! } }, select: { appId: true },
+    where: { appId_userId: { appId: app.id, userId: ctx.userId! } }, select: { appId: true },
   });
   if (!member) throw authorizationDenied();
 }
