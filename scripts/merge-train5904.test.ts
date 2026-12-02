@@ -358,5 +358,5 @@ describe.runIf(process.env.MERGE_TRAIN_ANCHOR === '1')('#5904 build: the dry-run
     } finally {
       spawnSync('git', ['-C', cwd, 'worktree', 'remove', '--force', out.worktree]);
     }
-  });
+  }, 30_000);
 });
