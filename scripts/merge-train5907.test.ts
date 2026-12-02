@@ -1,9 +1,12 @@
 /** #5907: a pushed batch gets one PR receipt and one batch announcement. */
+import { mkdtempSync, writeFileSync, unlinkSync, rmdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
 // @ts-expect-error — plain .mjs module without declarations
 import * as train from './merge-train.mjs';
 
 const HEAD = 'a'.repeat(40);
-const batch = { head: HEAD, prs: [5812, 5832], suite: 'PASS', wallSeconds: 240, dropped: [5879], pushedAt: '2026-12-02T15:00:00Z', signature: '— Test Operator', mergeTasks: { 5812: 'AT0.1.1', 5832: 'AT0.2.1' } };
+const batch = { head: HEAD, prs: [5812, 5832], suite: 'PASS', wallSeconds: 240, dropped: [5879], pushedAt: '2026-12-02T15:00:00Z', signature: '— Test Operator', prHeads: { 5812: 'c'.repeat(40), 5832: 'e'.repeat(40) }, mergeTasks: { 5812: 'AT0.1.1', 5832: 'AT0.2.1' } };
 
 describe('#5907 record', () => {
   function world(pushed = true, prInBatch = true) {
@@ -15,7 +18,7 @@ describe('#5907 record', () => {
       if (cmd === 'gh' && args[0] === 'api' && args[1].includes('/compare/'))
         { const ok = args[1].includes('/compare/b') ? prInBatch : pushed; return { code: 0, stdout: JSON.stringify({ behind_by: ok ? 0 : 1, status: ok ? 'ahead' : 'diverged' }), stderr: '' }; }
       if (cmd === 'gh' && args[0] === 'api' && /\/pulls\/\d+$/.test(args[1]))
-        return { code: 0, stdout: JSON.stringify({ merged: true, merge_commit_sha: 'b'.repeat(40) }), stderr: '' };
+        return { code: 0, stdout: JSON.stringify({ merged: true, merge_commit_sha: 'b'.repeat(40), head: { sha: args[1].endsWith('/5812') ? 'c'.repeat(40) : 'e'.repeat(40) } }), stderr: '' };
       const m = args[1]?.match(/\/issues\/(\d+)\/comments/);
       if (cmd === 'gh' && args[0] === 'api' && m) {
         const n = Number(m[1]);
@@ -47,6 +50,52 @@ describe('#5907 record', () => {
     expect(w.messages).toHaveLength(1);
     expect(w.messages[0]).toContain(HEAD);
   });
+  it('record command reads matching result files and prints task-finish commands', () => {
+    const w = world();
+    const dir = mkdtempSync(join(tmpdir(), 'record5907-'));
+    const path = join(dir, 'result.json');
+    const result = { version: 1, repo: 'hadron-memory/hadron-server', batchHead: HEAD, suite: 'PASS', wallSeconds: 240,
+      historical: false, prs: batch.prs.map((number, i) => ({ number, head: (i ? 'e' : 'c').repeat(40), mergeTask: batch.mergeTasks[number as 5812 | 5832] })), dropped: [{ number: 5879 }] };
+    const receipt = { version: 1, repo: result.repo, batchHead: HEAD, baseMain: 'd'.repeat(40), pushedAt: batch.pushedAt,
+      prs: result.prs.map(({ number, head }) => ({ number, head })) };
+    try {
+      writeFileSync(path, JSON.stringify(result));
+      writeFileSync(`${path}.push.json`, JSON.stringify(receipt));
+      const output: string[] = [], errors: string[] = [];
+      expect(train.main(['record', '--result', path, '--signature', batch.signature], { run: w.run, out: (s: string) => output.push(s), err: (s: string) => errors.push(s) })).toBe(0);
+      expect(errors).toEqual([]);
+      expect(output.join('\n')).toContain('hadron team task finish AT0.1.1');
+      expect(w.messages).toHaveLength(1);
+    } finally { unlinkSync(path); unlinkSync(`${path}.push.json`); rmdirSync(dir); }
+  });
+  it('resumes after a partial comment failure without duplicating the first PR', () => {
+    const w = world();
+    let fail = true;
+    const run = (cmd: string, args: string[]) => {
+      if (fail && cmd === 'gh' && args[1].includes('/issues/5832/comments') && args.includes('POST')) {
+        fail = false;
+        return { code: 1, stdout: '', stderr: 'unavailable' };
+      }
+      return w.run(cmd, args);
+    };
+    expect(() => train.recordTrain(run, batch)).toThrow(/comment/);
+    expect(w.comments.get(5812)).toHaveLength(1);
+    expect(w.messages).toEqual([]);
+    train.recordTrain(run, batch);
+    expect(w.comments.get(5812)).toHaveLength(1);
+    expect(w.comments.get(5832)).toHaveLength(1);
+    expect(w.messages).toHaveLength(1);
+  });
+  it('refuses a PR whose current head does not match the recorded batch', () => {
+    const w = world();
+    const run = (cmd: string, args: string[]) => {
+      if (cmd === 'gh' && args[1].endsWith('/pulls/5812'))
+        return { code: 0, stdout: JSON.stringify({ merged: true, merge_commit_sha: 'b'.repeat(40), head: { sha: 'f'.repeat(40) } }), stderr: '' };
+      return w.run(cmd, args);
+    };
+    expect(() => train.recordTrain(run, batch)).toThrow(/head/i);
+    expect(w.comments.get(5812)).toEqual([]);
+  });
   it('refuses a PR whose merge commit is not in the pushed batch', () => {
     const w = world(true, false);
     expect(() => train.recordTrain(w.run, batch)).toThrow(/batch/i);
@@ -73,5 +122,29 @@ describe('#5907 record', () => {
     expect(() => train.recordTrain(w.run, batch)).toThrow(/push|ancestor/i);
     expect(w.comments.get(5812)).toEqual([]);
     expect(w.messages).toEqual([]);
+  });
+});
+
+describe('#5907 result and push receipt', () => {
+  const result = {
+    version: 1, repo: 'hadron-memory/hadron-server', batchHead: HEAD, suite: 'PASS', wallSeconds: 240,
+    historical: false,
+    prs: [{ number: 5812, head: 'c'.repeat(40), mergeTask: 'AT0.1.1' }], dropped: [{ number: 5879, reason: 'conflict' }],
+  };
+  const receipt = {
+    version: 1, repo: result.repo, batchHead: HEAD, baseMain: 'd'.repeat(40), pushedAt: '2026-12-02T15:00:00Z',
+    prs: [{ number: 5812, head: 'c'.repeat(40) }],
+  };
+  it('accepts a matching tested result and push receipt', () => {
+    const b = train.recordInputs(result, receipt, '— Test Operator');
+    expect(b.head).toBe(HEAD);
+    expect(b.prs).toEqual([5812]);
+    expect(b.mergeTasks[5812]).toBe('AT0.1.1');
+    expect(b.dropped).toEqual([5879]);
+  });
+  it('refuses mismatched heads, PR sets and historical test results', () => {
+    expect(() => train.recordInputs(result, { ...receipt, batchHead: 'e'.repeat(40) }, 'sig')).toThrow();
+    expect(() => train.recordInputs(result, { ...receipt, prs: [{ number: 5812, head: 'f'.repeat(40) }] }, 'sig')).toThrow();
+    expect(() => train.recordInputs({ ...result, historical: true }, receipt, 'sig')).toThrow();
   });
 });

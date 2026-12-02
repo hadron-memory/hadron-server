@@ -83,6 +83,7 @@
  */
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
 export const DEFAULT_REPO = 'hadron-memory/hadron-server';
@@ -341,21 +342,46 @@ export function planTrain(rows, { cap = TRAIN_CAP } = {}) {
   return { prs: order.slice(0, cap).map((r) => r.number), rule: `by priority, then arrival, at most ${cap}`, cap };
 }
 
+/** Match the tested result against the push receipt before the recorder can do any writes. */
+export function recordInputs(result, receipt, signature) {
+  const validSha = (v) => typeof v === 'string' && /^[0-9a-f]{40}$/.test(v);
+  const validPr = (p) => p && Number.isSafeInteger(p.number) && p.number > 0 && validSha(p.head);
+  if (result?.version !== 1 || receipt?.version !== 1 || result.repo !== receipt.repo ||
+      !validSha(result.batchHead) || result.batchHead !== receipt.batchHead || !validSha(receipt.baseMain) ||
+      result.suite !== 'PASS' || result.historical !== false || !Array.isArray(result.prs) || !result.prs.length ||
+      !Array.isArray(receipt.prs) || result.prs.some((p) => !validPr(p)) || receipt.prs.some((p) => !validPr(p)) ||
+      !Array.isArray(result.dropped) || result.dropped.some((p) => !p || !Number.isSafeInteger(p.number) || p.number < 1))
+    throw new DataError('invalid test result or push receipt');
+  const key = (p) => `${p.number}:${p.head}`;
+  const left = result.prs.map(key).sort();
+  const right = receipt.prs.map(key).sort();
+  if (new Set(result.prs.map((p) => p.number)).size !== result.prs.length ||
+      new Set(receipt.prs.map((p) => p.number)).size !== receipt.prs.length ||
+      left.length !== right.length || left.some((v, i) => v !== right[i]))
+    throw new DataError('push receipt PRs do not match test result');
+  return { repo: result.repo, head: result.batchHead, suite: result.suite, wallSeconds: result.wallSeconds,
+    prs: result.prs.map((p) => p.number), prHeads: Object.fromEntries(result.prs.map((p) => [p.number, p.head])),
+    mergeTasks: Object.fromEntries(result.prs.map((p) => [p.number, p.mergeTask])),
+    dropped: result.dropped.map((p) => p.number), pushedAt: receipt.pushedAt, signature };
+}
+
 /** Record one verified pushed batch. Reads the actual remote before the first write. */
 export function recordTrain(run, batch, repo = DEFAULT_REPO) {
-  const { head, prs, suite, wallSeconds, dropped, pushedAt, signature, mergeTasks } = batch ?? {};
+  const { head, prs, suite, wallSeconds, dropped, pushedAt, signature, mergeTasks, prHeads } = batch ?? {};
   if (!/^[0-9a-f]{40}$/.test(head ?? '') || !Array.isArray(prs) || !prs.length ||
       prs.some((n) => !Number.isSafeInteger(n) || n < 1) || new Set(prs).size !== prs.length ||
       suite !== 'PASS' || !Number.isFinite(wallSeconds) || wallSeconds < 0 || !Array.isArray(dropped) ||
-      dropped.some((n) => !Number.isSafeInteger(n) || n < 1) || !Number.isFinite(Date.parse(pushedAt ?? '')) ||
+      dropped.some((n) => !Number.isSafeInteger(n) || n < 1) || (!Number.isFinite(Date.parse(pushedAt ?? '')) || Date.parse(pushedAt) > Date.now()) ||
       typeof signature !== 'string' || !signature.trim() || !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo) ||
-      !mergeTasks || prs.some((n) => !/^(?:AT\d+(?:\.\d+)+|[a-f0-9]{32})$/.test(mergeTasks[n] ?? '')))
+      !mergeTasks || prs.some((n) => !/^(?:AT\d+(?:\.\d+)+|[a-f0-9]{32})$/.test(mergeTasks[n] ?? '')) ||
+      !prHeads || prs.some((n) => !/^[0-9a-f]{40}$/.test(prHeads[n] ?? '')))
     throw new DataError('invalid batch result');
   const comparison = runJson(run, 'gh', ['api', `repos/${repo}/compare/${head}...main`]).value;
   if (comparison.behind_by !== 0 || !['ahead', 'identical'].includes(comparison.status))
     throw new DataError('batch head is not proven pushed to main');
   for (const n of prs) {
     const pr = runJson(run, 'gh', ['api', `repos/${repo}/pulls/${n}`]).value;
+    if (pr.head?.sha !== prHeads[n]) throw new DataError(`PR #${n} head does not match the batch`);
     if (pr.merged !== true || !/^[0-9a-f]{40}$/.test(pr.merge_commit_sha ?? '')) throw new DataError(`PR #${n} is not merged`);
     const relation = runJson(run, 'gh', ['api', `repos/${repo}/compare/${pr.merge_commit_sha}...${head}`]).value;
     if (relation.behind_by !== 0 || !['ahead', 'identical'].includes(relation.status))
@@ -385,7 +411,7 @@ export function recordTrain(run, batch, repo = DEFAULT_REPO) {
   } while (before !== null);
   const summary = `${marker}\nSuite: ${suite}; wall time: ${wallSeconds} seconds; dropped: ${dropped.length ? dropped.map((n) => `#${n}`).join(', ') : 'none'}.`;
   for (const n of prs) {
-    if (prior.get(n).some((c) => typeof c.body === 'string' && c.body.startsWith(marker))) continue;
+    if (prior.get(n).some((c) => typeof c.body === 'string' && c.body.split('\n', 1)[0] === marker)) continue;
     const result = run('gh', ['api', commentPath(n), '--method', 'POST', '-f', `body=${summary}\n\n${signature}`]);
     if (result.code !== 0) throw new DataError(`comment on #${n} failed`);
   }
@@ -394,7 +420,7 @@ export function recordTrain(run, batch, repo = DEFAULT_REPO) {
     if (run('hadron', ['team', 'chat', 'post', line]).code !== 0) throw new DataError('batch announcement failed');
   }
   const evidence = `https://github.com/${repo}/commit/${head}`;
-  const finishCommands = prs.map((n) => `hadron team task finish ${mergeTasks[n]} --outcome delivered --summary ${head} --evidence ${evidence}`);
+  const finishCommands = prs.map((n) => `hadron team task finish ${mergeTasks[n]} --outcome delivered --summary ${head} --evidence ${evidence} --worked-from hrn:node:hadronmemory.com:merge-train-operator-system:tasks:run-a-merge-train`);
   return { head, prs, finishCommands };
 }
 
@@ -575,6 +601,8 @@ export function parseArgs(argv) {
     else if (a === '--pr') opts.prs.push(positiveInt(rest[++i], '--pr'));
     else if (a === '--operator') opts.operator = required(rest[++i], '--operator');
     else if (a === '--repo') opts.repo = required(rest[++i], '--repo');
+    else if (a === '--result') opts.result = required(rest[++i], '--result');
+    else if (a === '--signature') opts.signature = required(rest[++i], '--signature');
     else throw new UsageError(`unknown argument: ${a}`);
   }
   return opts;
@@ -585,6 +613,17 @@ const required = (v, flag) => { if (!v || v.startsWith('--')) throw new UsageErr
 const positiveInt = (v, flag) => { if (!/^[1-9]\d*$/.test(v ?? '')) throw new UsageError(`${flag} needs a PR number`); return Number(v); };
 
 const COMMANDS = {
+  record: (run, opts) => {
+    if (!opts.result || !opts.signature) throw new DataError('record requires --result and --signature');
+    let result, receipt;
+    try {
+      result = JSON.parse(readFileSync(opts.result, 'utf8'));
+      receipt = JSON.parse(readFileSync(`${opts.result}.push.json`, 'utf8'));
+    } catch { throw new DataError('cannot read test result and push receipt'); }
+    const batch = recordInputs(result, receipt, opts.signature);
+    if (batch.repo !== opts.repo) throw new DataError('result repository does not match --repo');
+    return recordTrain(run, batch, batch.repo).finishCommands.join('\n');
+  },
   list: (run, opts) => {
     const rows = list(run, opts);
     const plan = planTrain(rows);
@@ -592,7 +631,7 @@ const COMMANDS = {
   },
 };
 
-export const USAGE = 'usage: node scripts/merge-train.mjs list --operator <worker name> [--pr <n>]... [--repo <owner/name>] [--json]';
+export const USAGE = 'usage: node scripts/merge-train.mjs list --operator <worker name> [--pr <n>]... [--repo <owner/name>] [--json]\n       node scripts/merge-train.mjs record --result <path> --signature <signed operator> [--repo <owner/name>]';
 
 /**
  * The stated residual of the main-migration check (Xenophon's Q2 (b) ruling on #5908; removed by #5914). The baseline
