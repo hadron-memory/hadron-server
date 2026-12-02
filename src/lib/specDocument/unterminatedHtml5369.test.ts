@@ -344,14 +344,15 @@ describe('#5459: hidden raw-text starts split over lines', () => {
       expect(anchor?.parentElement?.parentElement?.tagName).toBe('BODY');
       expect(anchor?.parentElement?.children.length).toBe(1);
       expect(anchor?.parentElement?.textContent?.trim()).toBe('');
-      const findParent = (node: TreeNode): TreeNode | null => {
-        if (node.childNodes?.some((c) => c.attrs?.some((a) => a.name === 'id' && a.value === 'srv-a'))) return node;
-        for (const child of node.childNodes ?? []) { const found = findParent(child); if (found) return found; }
+      const findParent = (node: TreeNode, outer: TreeNode | null = null): { node: TreeNode; outer: TreeNode | null } | null => {
+        if (node.childNodes?.some((c) => c.attrs?.some((a) => a.name === 'id' && a.value === 'srv-a'))) return { node, outer };
+        for (const child of node.childNodes ?? []) { const found = findParent(child, node); if (found) return found; }
         return null;
       };
       const parent = findParent(parse(page) as unknown as TreeNode);
-      expect(parent?.tagName).toBe('p');
-      expect(parent?.childNodes).toHaveLength(1);
+      expect(parent?.node.tagName).toBe('p');
+      expect(parent?.outer?.tagName).toBe('body');
+      expect(parent?.node.childNodes).toHaveLength(1);
     }
     expect(escapeUnterminatedHtml(out)).toBe(out);
   });
