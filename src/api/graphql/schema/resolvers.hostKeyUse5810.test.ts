@@ -5,7 +5,7 @@
  *   - REFUSED:  with the host key and ANOTHER App's ref (the one APP_NOT_FOUND refusal every gate shares); exactly one new row
  *               carrying that `refusedCode`.
  *   - refused WRITES (createAgentTask, a task mutation, linkDefectToPullRequest) leave one `task_write` row, never a `read`.
- * The rows are read after the call returns, from a connection outside any transaction of the call.
+ * The rows are read after the call returns, from a connection outside any transaction of the call (each door's expected outcome is written down below).
  */
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { randomBytes } from 'node:crypto';
