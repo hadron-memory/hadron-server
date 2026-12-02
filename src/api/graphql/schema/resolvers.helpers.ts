@@ -181,9 +181,12 @@ export interface Context {
   sessionId?: string;      // Session.id — set when operating inside an active session
   /** #1705 — a named X-Hadron-Session failed validation (see AuthContext.sessionBindingRefused). */
   sessionBindingRefused?: boolean;
+  requestSession?: { sessionId?: string; refused: boolean };
   roles?: Role[];          // #5012: the generated enum (BILLING included); thresholds stay four-valued
   organizationId?: string; // set when the Client is scoped to an organization
   apiKeyId?: string;       // UserApiKey.id — set when a user authenticated via an hdr_user_ key (#562)
+  signInCredential?: true; // server-owned authenticated sign-in marker
+  oauthClientId?: string;
   signInId?: string;       // #1897: the factor-protected sign-in this credential descends from (JWT sid or key root)
   oauthScopes?: string[];  // immutable OAuth grant on the presented hdr_user_ key (#1261)
   // Admin impersonation: set when the request authenticated with an

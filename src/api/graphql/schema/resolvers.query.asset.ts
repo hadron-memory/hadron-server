@@ -1,3 +1,4 @@
+import { projectAuthContext } from '../../../lib/auth/principalProjection.js';
 // assetQueries — extracted from resolvers.ts Query (split step 3). No behavior change.
 import { listMemoryAssets } from '../../../controller/operations/listMemoryAssets.js';
 import { listAgentAssets } from '../../../controller/operations/listAgentAssets.js';
@@ -61,31 +62,13 @@ export const assetQueries = {
       ctx: Context,
     ) => {
       if (!ctx.userId) throw unauthenticatedError();
-      // #876 (HIGH): the asset surface builds an ad-hoc caller principal that
-      // cannot carry ctx.impersonation, and routes its memory check through
-      // the MCP gate (src/mcp/access-control.ts canReadMemory) rather than the
-      // narrowed portal gate — the gate-parity drift CLAUDE.md warns about.
-      // That MCP gate admits the target's personal/private memories and calls
-      // getOrgReadableMemoryIds WITHOUT restrictToOrgId, so the target's other
-      // orgs resolve too. Denied rather than threaded, because fixing the
-      // shared MCP gate for one GraphQL caller would risk the MCP surface it
-      // also serves.
-      //
-      // This denial is now load-bearing on its own. It previously had a
-      // second line of defence — rows were filtered `uploadedBy: caller.userId`
-      // regardless, so an impersonated read was identity-scoped even if the
-      // gate leaked. That filter is gone (listing is now gated on the memory,
-      // per cor:dmo:060:10), so DO NOT relax this throw without first
-      // narrowing the gate itself.
+      // #876: asset metadata and IDs must never be exposed to impersonation.
+      // Pass the full principal to the memory gate so session and credential
+      // restrictions survive the GraphQL-to-controller boundary.
       if (ctx.impersonation) throw forbiddenError();
       const result = await listMemoryAssets(
         ctx.db,
-        {
-          userId: ctx.userId,
-          appId: ctx.appId,
-          roles: ctx.roles,
-          organizationId: ctx.organizationId,
-        },
+        { ...projectAuthContext(ctx), userId: ctx.userId },
         // #4142 (S6 chunk A): `memoryRef` on the wire; the controller still names its input `memoryId`.
         { ...rest, memoryId: memoryRef },
       );
@@ -135,12 +118,7 @@ export const assetQueries = {
       if (ctx.impersonation) throw forbiddenError();
       const result = await mintAssetDownloadUrl(
         ctx.db,
-        {
-          userId: ctx.userId,
-          appId: ctx.appId,
-          roles: ctx.roles,
-          organizationId: ctx.organizationId,
-        },
+        { ...projectAuthContext(ctx), userId: ctx.userId },
         { assetId, ttlSeconds },
       );
       return {

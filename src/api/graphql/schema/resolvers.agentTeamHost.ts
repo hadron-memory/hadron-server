@@ -50,6 +50,7 @@ import { createAppKeyRow, lockAppKeyManagerMemberships, newAppKeyMaterial, requi
 import { grantScopeRow, hostNotFound } from './resolvers.appKeyScope.js';
 import { asSetupManager } from './resolvers.hostAssignment.js';
 import { recordingRefusal } from './resolvers.hostOperation.js';
+import { toNaiveUtc } from '../../../lib/sessionActivity.js';
 
 const appNotFound = () => taskError('APP_NOT_FOUND', 'App not found.');
 const badArgs = (message: string) => taskError('BAD_AGENT_TEAM_HOST_ARGS', message);
@@ -150,6 +151,10 @@ export const agentTeamHostMutations = {
           where: { id: row.id },
           data: { label: id.label, pollIntervalSeconds: null, deliveryEnabled: null, createdByUserId: userId, removedAt: null, removedByUserId: null, updatedAt: now },
         });
+        // #5735: a re-added host is watched from now, not from the silence it had before it was removed.
+        await tx.$executeRaw`
+          INSERT INTO host_delivery_acks (app_id, host_id, watched_since, last_acked_at) VALUES (${app.id}, ${id.hostId}, ${toNaiveUtc(now)}::timestamp, NULL)
+          ON CONFLICT (app_id, host_id) DO UPDATE SET watched_since = EXCLUDED.watched_since, last_acked_at = NULL`;
       } else if (!created && id.labelGiven && id.label !== row.label) {
         joined = await tx.agentTeamHost.update({ where: { id: row.id }, data: { label: id.label, updatedAt: now } });
       }
