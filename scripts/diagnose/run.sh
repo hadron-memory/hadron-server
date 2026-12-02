@@ -9,7 +9,7 @@
 # env: DIAG_OUT (default $TMPDIR/diagnose-<project>.jsonl), DIAG_IDLE_S (default 300).
 #   DIAG_SESSION_CAP (1..1000) bakes MCP_MAX_SESSIONS_PER_PRINCIPAL into the staged stack (the held
 #   workload opens cap+1; the measured held count is the cap), DIAG_PROBE_N (held only) times tools/list
-#   round trips on a held session (#4448), DIAG_ACTIVE_RATE (calls/min/client, default 6), DIAG_ACTIVE_MEMORY (<org>:<memory>, the scale fixture memory; required) and DIAG_ACTIVE_CLIENTS (default: the cap) drive the active workload (#5841), DIAG_SETTLE_S (default 60) idles before the load so the
+#   round trips on a held session (#4448), DIAG_ACTIVE_RATE (calls/min/client, default 6), DIAG_ACTIVE_MEMORY (<org>:<memory>, the scale fixture memory; required) and DIAG_ACTIVE_CLIENTS (default: the cap) and DIAG_FIXTURE_COUNT (seeds the scale fixture and sets the memory) drive the active workload (#5841), DIAG_SETTLE_S (default 60) idles before the load so the
 #   per-session baseline is settled, not boot-flushed. The load line (counts, latencies, epoch ms) is
 #   appended to DIAG_OUT with the per-session reduction.
 #   The load generator itself runs inside the app container, never on the shared host (the #4448 host
@@ -105,6 +105,15 @@ limit=$(app_exec cat /sys/fs/cgroup/memory.max | tr -d '\r')
 # the image has timeout(1); find out now, not after the settle window.
 app_exec sh -c 'command -v timeout >/dev/null && test -f /app/scripts/e2e/diagnose/load.mjs' \
   || { echo 'app container lacks timeout(1) or the staged load.mjs; refusing' >&2; exit 4; }
+# #5841: the active workload needs the synthetic scale fixture (scripts/e2e/scale-fixture.mjs) in the stack's own e2e database.
+# DIAG_FIXTURE_COUNT (1000..1000000) seeds it and names the memory DIAG_ACTIVE_MEMORY (e2e-alpha:perf-2899-<count>).
+if [ -n "${DIAG_FIXTURE_COUNT:-}" ]; then
+  [[ "$DIAG_FIXTURE_COUNT" =~ ^[0-9]+$ ]] && [ "$DIAG_FIXTURE_COUNT" -ge 1000 ] && [ "$DIAG_FIXTURE_COUNT" -le 1000000 ] \
+    || { echo 'DIAG_FIXTURE_COUNT must be an integer 1000..1000000' >&2; exit 2; }
+  node "$stage/src/scripts/e2e/scale-fixture.mjs" "$((10#$DIAG_FIXTURE_COUNT))" | compose_exec db psql -X -q -v ON_ERROR_STOP=1 -U e2e -d e2e >/dev/null \
+    || { echo 'scale fixture load failed' >&2; exit 4; }
+  DIAG_ACTIVE_MEMORY="e2e-alpha:perf-2899-$((10#$DIAG_FIXTURE_COUNT))"
+fi
 HADRON_DIAG_ADMIN_KEY=$(app_exec node -e "process.stdout.write(require('/fixtures/credentials.json')['alpha-admin'])")
 export HADRON_DIAG_ADMIN_KEY
 # take_snapshot <label>: ask the server for a snapshot, reduce it in the stub container (outside the server's cgroup),
