@@ -1075,11 +1075,16 @@ export const agentMutations = {
         if (promoteSystemMemoryId && !lockedMemoryIds.includes(promoteSystemMemoryId)) {
           lockedMemoryIds = [...lockedMemoryIds, promoteSystemMemoryId].sort();
         }
+        // #5427 (cor:urn:030:01): a rename moves the derived system address in THIS transaction, so the system memory
+        // joins the ordered memory lock set, ahead of the agent row (memory-then-agent, like every other path).
+        if (renamedSlug !== undefined && agent.systemMemoryId && !lockedMemoryIds.includes(agent.systemMemoryId)) {
+          lockedMemoryIds = [...lockedMemoryIds, agent.systemMemoryId].sort();
+        }
         for (const memoryId of lockedMemoryIds) {
           await tx.$queryRaw`SELECT id FROM memories WHERE id = ${memoryId} FOR UPDATE`;
         }
-        const [lockedRow] = await tx.$queryRaw<{ urn: string }[]>`
-          SELECT urn FROM agents WHERE id = ${id} FOR UPDATE
+        const [lockedRow] = await tx.$queryRaw<{ urn: string; systemMemoryId: string | null }[]>`
+          SELECT urn, system_memory_id AS "systemMemoryId" FROM agents WHERE id = ${id} FOR UPDATE
         `;
         predecessorUrn = lockedRow?.urn;
         // #2171: the roles edit is a read-modify-write of the policy JSON, so it
@@ -1217,6 +1222,20 @@ export const agentMutations = {
             newUrn,
             createdBy: ctx.userId ?? ctx.clientId ?? null,
           });
+          // #5427: the system memory on the DERIVED `<urn>-system` address moves with the Agent, in the same transaction, so
+          // a collision rolls both back and the Agent is never renamed ahead of a failed system move. It was locked above
+          // (memory-then-agent). An author-chosen system address never moves; a memory first attached by this same call
+          // (no system memory in the snapshot) keeps the best-effort sync after the commit.
+          const sysId = lockedRow?.systemMemoryId;
+          if (sysId && sysId === agent.systemMemoryId) {
+            const [sys] = await tx.$queryRaw<{ urn: string }[]>`SELECT urn FROM memories WHERE id = ${sysId}`;
+            const oldAgentUrn = lockedRow?.urn ?? agent.urn;
+            if (sys?.urn === `${oldAgentUrn}-system` && newUrn !== oldAgentUrn) {
+              const actor = ctx.userId ?? ctx.clientId ?? null;
+              await tx.memory.update({ where: { id: sysId }, data: { urn: `${newUrn}-system`, updatedBy: actor } });
+              await recordUrnRename(tx, { entityType: 'MEMORY', entityId: sysId, oldUrn: sys.urn, newUrn: `${newUrn}-system`, createdBy: actor });
+            }
+          }
         }
         return tx.agent.update({
         where: { id },
@@ -1273,8 +1292,9 @@ export const agentMutations = {
           if (!promoteObservedOwner) throw promotionTargetNotFound(systemMemoryRef!);
           continue;
         }
-        // #5427: another rename or create took the slug between the check above and the write (the same unique): typed too.
-        if (newUrn !== undefined && isUrnUniqueViolationOf(err, ['Agent'])) throw agentRenameTaken(newUrn);
+        // #5427: another rename or create took the slug, or a memory took the derived system address, between the check above and
+        // the write (the same `urn` uniques; the whole rename has rolled back): typed too.
+        if (newUrn !== undefined && isUrnUniqueViolationOf(err, ['Agent', 'Memory'])) throw agentRenameTaken(newUrn);
         if (err instanceof AgentLinkSetChangedError) {
           throw new GraphQLError(
             'The agent\'s knowledge links kept changing while publishing it; retry the request.',
