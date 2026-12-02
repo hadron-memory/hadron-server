@@ -106,7 +106,8 @@ import {
   appChildrenWithheld,
   appViewIsMemberOnly,
   isUserOwnedAppOwnerMember,
-  userOwnedAppMemberWhere,
+  userOwnedAppOwnerMemberWhere,
+  APP_OWNER_MEMBER_ROLE,
   safeCanonicalUrn,
   AGENT_INCLUDE,
   APP_INCLUDE,
@@ -556,6 +557,31 @@ async function filterReadableAppRows<T extends {
       return app.ownerUserId === ctx.userId || ownerMemberOf.has(app.id);
     }
     return app.organizationId !== null && (platformAdmin || readableOrgIds.has(app.organizationId));
+  });
+}
+
+/**
+ * hadron-internal#103 (cor:dmo:050:02 "Built for a user-owned App", cor:dmo:050:12): the inverse install lists
+ * (`Agent.apps`, `Agent.appAgents`) answer "this App runs this Agent", which a plain member of a USER-owned App is withheld
+ * (#5636's projection answers `App.agents` / `App.appAgents` null for them). So after {@link filterReadableAppRows}, keep a
+ * user-owned App only for its owning user or a CURRENT owner-role member, decided in ONE point query for the whole list
+ * (live App and current role in the same statement, never a cached role). Organization-owned rows pass unchanged. Scoped to
+ * these two resolvers on purpose: the shared row filter keeps admitting a member of any role for its other callers.
+ */
+async function keepInstallListAudience<T extends { id: string; ownerUserId: string | null }>(ctx: Context, apps: T[]): Promise<T[]> {
+  const candidateIds = ctx.userId && !ctx.impersonation
+    ? apps.filter((a) => a.ownerUserId !== null && a.ownerUserId !== ctx.userId).map((a) => a.id)
+    : [];
+  const ownerRoleOf = candidateIds.length > 0
+    ? new Set((await ctx.db.appMember.findMany({
+        where: { userId: ctx.userId!, appId: { in: candidateIds }, role: APP_OWNER_MEMBER_ROLE, app: { deletedAt: null } },
+        select: { appId: true },
+      })).map((m) => m.appId))
+    : new Set<string>();
+  return apps.filter((a) => {
+    if (a.ownerUserId === null) return true;
+    if (ctx.impersonation || !ctx.userId) return false;
+    return a.ownerUserId === ctx.userId || ownerRoleOf.has(a.id);
   });
 }
 
@@ -3079,10 +3105,11 @@ export const typeResolvers = {
         const orgIds = ctx.userId
           ? await getMemberOrgIds(ctx.db, ctx.userId, ctx.impersonation?.orgId)
           : [];
-        // #2089: the user-owned Apps the caller manages as a current
-        // owner-role member join the org-scoped prefilter in the SQL itself
-        // (never every user's personal Apps); the row filter decides.
-        const memberArm = ctx.userId && !ctx.impersonation ? userOwnedAppMemberWhere(ctx.userId) : null;
+        // #2089, hadron-internal#103: the user-owned Apps the caller manages as a
+        // current OWNER-ROLE member join the org-scoped prefilter in the SQL itself
+        // (never every user's personal Apps, never a plain member's: the install
+        // fact is withheld from them, cor:dmo:050:02); the row checks decide.
+        const memberArm = ctx.userId && !ctx.impersonation ? userOwnedAppOwnerMemberWhere(ctx.userId) : null;
         if (orgIds.length === 0 && !memberArm) return [];
         where.OR = [
           ...(orgIds.length > 0 ? [{ organizationId: { in: orgIds } }] : []),
@@ -3090,7 +3117,7 @@ export const typeResolvers = {
         ];
       }
       const apps = await ctx.db.app.findMany({ where, orderBy: { createdAt: 'asc' } });
-      return filterReadableAppRows(ctx, apps);
+      return keepInstallListAudience(ctx, await filterReadableAppRows(ctx, apps));
     },
     // Adoption count — the agent's owning-TENANT view only (a bare number, but
     // still "who uses this"); everyone else gets 0. The owning tenant of an
@@ -3115,8 +3142,8 @@ export const typeResolvers = {
         const orgIds = ctx.userId
           ? await getMemberOrgIds(ctx.db, ctx.userId, ctx.impersonation?.orgId)
           : [];
-        // #2089: see Agent.apps — the qualified owner-role-member arm only.
-        const memberArm = ctx.userId && !ctx.impersonation ? userOwnedAppMemberWhere(ctx.userId) : null;
+        // #2089, hadron-internal#103: see Agent.apps — the owner-role-member arm only.
+        const memberArm = ctx.userId && !ctx.impersonation ? userOwnedAppOwnerMemberWhere(ctx.userId) : null;
         if (orgIds.length === 0 && !memberArm) return [];
         appWhere.OR = [
           ...(orgIds.length > 0 ? [{ organizationId: { in: orgIds } }] : []),
@@ -3127,7 +3154,7 @@ export const typeResolvers = {
       const installs = await listAppInstallations(ctx.db,apps.map(app=>app.id),a.id);
       const byId = new Map(apps.map(app=>[app.id,app]));
       const rows = installs.map(({agent:_agent,...row})=>({...row,app:byId.get(row.appId)!}));
-      const readableApps = await filterReadableAppRows(ctx, rows.map((row) => row.app));
+      const readableApps = await keepInstallListAudience(ctx, await filterReadableAppRows(ctx, rows.map((row) => row.app)));
       const readableIds = new Set(readableApps.map((app) => app.id));
       return rows.filter((row) => readableIds.has(row.appId));
     },

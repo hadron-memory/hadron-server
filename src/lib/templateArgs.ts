@@ -1,4 +1,42 @@
 /**
+ * #5750 (F3; hrn:node:hadronmemory.com:specs:cor:api:060:05): how deep a caller's `args` may nest. A top-level
+ * argument's value is level 1, and each object or array inside it adds one. A fixed constant, not configuration.
+ */
+export const TEMPLATE_ARGS_MAX_DEPTH = 32;
+
+/**
+ * `args` nested deeper than `TEMPLATE_ARGS_MAX_DEPTH`. A caller's input, not a fault: GraphQL `BAD_USER_INPUT`
+ * (`formatError.ts`), MCP `[bad_user_input]` (`toolError.ts`). The message is fixed and echoes nothing of the payload.
+ */
+export class TemplateArgsTooDeepError extends Error {
+  constructor() {
+    super(`args nest deeper than ${TEMPLATE_ARGS_MAX_DEPTH} levels`);
+    this.name = 'TemplateArgsTooDeepError';
+  }
+}
+
+/**
+ * Refuse `args` nested past `TEMPLATE_ARGS_MAX_DEPTH` (#5750). Without it `templateValue`'s recursion threw `RangeError`
+ * at a few thousand levels, a body of about 10 KB. The walk is iterative and stops at the first value past the bound,
+ * so it never recurses itself and never reads more than the bound admits. Anything that is not an object is no
+ * arguments at all (as `templateArgs` reads it: a null, a primitive or a root array) and passes.
+ *
+ * Called by the one assembly (`assembleRunNodePrompt`) and, for `runTask(appRef:)`, before the run is minted. Each
+ * caller runs it after its access check, so an unreadable node keeps its not-found.
+ */
+export function assertTemplateArgsDepth(args: unknown): void {
+  if (args === null || typeof args !== 'object' || Array.isArray(args)) return;
+  const pending: Array<[unknown, number]> = Object.values(args).map((value) => [value, 1]);
+  for (let next = pending.pop(); next; next = pending.pop()) {
+    const [value, level] = next;
+    if (level > TEMPLATE_ARGS_MAX_DEPTH) throw new TemplateArgsTooDeepError();
+    if (value !== null && typeof value === 'object') {
+      for (const child of Object.values(value)) pending.push([child, level + 1]);
+    }
+  }
+}
+
+/**
  * A caller's `args` as a prompt template sees them (#5700; hrn:node:hadronmemory.com:specs:cor:api:060:05, one assembly
  * for every render surface; hrn:node:hadronmemory.com:specs:cor:agt:010:04 rule 3, the templating a script node's
  * arguments follow).

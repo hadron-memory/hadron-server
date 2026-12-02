@@ -37,6 +37,16 @@ async function code(p: Promise<unknown>): Promise<string | undefined> {
   return undefined;
 }
 
+async function refusal(p: Promise<unknown>): Promise<{ code?: string; message?: string }> {
+  try {
+    await p;
+  } catch (e) {
+    expect(e).toBeInstanceOf(GraphQLError);
+    return { code: (e as GraphQLError).extensions?.code as string, message: (e as GraphQLError).message };
+  }
+  return {};
+}
+
 let org: { id: string; urn: string };
 let app: { id: string; urn: string };
 let otherApp: { id: string };
@@ -186,6 +196,34 @@ describe('issueHostOperation: the closed set (cor:agt:070:03) and who issues (co
     expect(Object.hasOwn(args, key)).toBe(true);
     expect(await code(create(ctx(manager.id), { args }))).toBe('BAD_HOST_OPERATION_ARGS');
     expect(await code(create(ctx(member.id), { args }))).toBe('BAD_HOST_OPERATION_ARGS');
+    expect(await db.hostOperation.count()).toBe(0);
+  });
+
+  // #5784: an unknown argument name is caller input reflected back; the refusal keeps its code and the
+  // allowed-names list but does not echo the name itself.
+  it('#5784 an unknown argument name is left out of the BAD_HOST_OPERATION_ARGS message, which keeps the allowed names, and nothing is written', async () => {
+    const marker = 'zz_marker_5784_qq';
+    const r = await refusal(create(ctx(manager.id), {
+      args: { repo: 'r', baseBranch: 'main', branchName: 'b', label: 'l', [marker]: 'value' },
+    }));
+    expect(r.code).toBe('BAD_HOST_OPERATION_ARGS');
+    expect(r.message).not.toContain(marker);
+    // The list of allowed names is what tells the caller how to correct the call.
+    for (const name of ['repo', 'baseBranch', 'branchName', 'label']) expect(r.message).toContain(name);
+    expect(await db.hostOperation.count()).toBe(0);
+  });
+
+  it('#5784 control: a malformed value still names its own (allowed) argument', async () => {
+    const r = await refusal(create(ctx(manager.id), { args: { repo: '--upload-pack=x', baseBranch: 'main', branchName: 'b', label: 'l' } }));
+    expect(r.code).toBe('BAD_HOST_OPERATION_ARGS');
+    expect(r.message).toContain('"repo"');
+    expect(await db.hostOperation.count()).toBe(0);
+  });
+
+  it('#5784 control: a missing required argument still names it', async () => {
+    const r = await refusal(create(ctx(manager.id), { args: { repo: 'r', baseBranch: 'main', branchName: 'b' } }));
+    expect(r.code).toBe('BAD_HOST_OPERATION_ARGS');
+    expect(r.message).toContain('"label"');
     expect(await db.hostOperation.count()).toBe(0);
   });
 
