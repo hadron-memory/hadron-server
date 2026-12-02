@@ -127,7 +127,7 @@ describe('the invariants file', () => {
     const wakeAck = readFileSync(new URL('../../../prisma/migrations/20261201160000_host_key_use_wake_ack/migration.sql', import.meta.url), 'utf8');
     expect(wakeAck.trim().endsWith(asBefore5810(check))).toBe(true);
     // #5810: the task_write migration carries the current CHECK.
-    const taskWrite = readFileSync(new URL('../../../prisma/migrations/20261202100000_host_key_use_task_write/migration.sql', import.meta.url), 'utf8');
+    const taskWrite = readFileSync(new URL('../../../prisma/migrations/20261202140000_host_key_use_task_write/migration.sql', import.meta.url), 'utf8');
     expect(taskWrite.trim().endsWith(check)).toBe(true);
     const post = readFileSync(new URL('../../../prisma/post-push.sql', import.meta.url), 'utf8');
     const at = post.indexOf('\\ir host-operation-invariants.sql');
