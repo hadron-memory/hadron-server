@@ -1,0 +1,109 @@
+/** #5754: state capacity and crash controls. Tests use disposable state, never a real channel. */
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { performance } from 'node:perf_hooks';
+import { execPath } from 'node:process';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { retainNeedsPerson, runEscalationCommand } from './ticker-wake.js';
+
+let dir: string;
+beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'durable-5754-')); });
+afterEach(() => { rmSync(dir, { recursive: true, force: true }); });
+const entry = (at: number) => ({ state: 'ambiguous' as const, coverage: ['T:1'], receiver: 'term#inc', at,
+  detail: 'unconfirmed', text: 'old', handle: 'term', requestId: `r${at}` });
+
+describe('#5754 durable retention', () => {
+  it('rejects an invalid worker ID before creating a queue-bearing record', () => {
+    const state: Record<string, any> = {};
+    expect(() => retainNeedsPerson(dir, state, entry(1), 'worker invalid', 'term#inc', 100, 'Worker')).toThrow();
+    expect(state).toEqual({});
+    expect(existsSync(join(dir, 'needs-person.json'))).toBe(false);
+  });
+
+  it('records pending in the same file write as a new retention', () => {
+    const state: Record<string, any> = {};
+    retainNeedsPerson(dir, state, entry(1), 'worker', 'term#inc', 100, 'Worker');
+    const disk = JSON.parse(readFileSync(join(dir, 'needs-person.json'), 'utf8'));
+    const row = Object.values(disk)[0] as any;
+    expect(row).toMatchObject({ workerId: 'worker', workerName: 'Worker', postState: 'pending', enqueueSeq: 1 });
+    expect(statSync(join(dir, 'needs-person.json')).mode & 0o777).toBe(0o600);
+  });
+
+  it('retires only archived unprotected attempted rows, preserving active and pending evidence', () => {
+    const state: Record<string, any> = {};
+    for (let i = 0; i < 1000; i++) {
+      const old = { ...entry(i), receiver: i === 2 ? 'term#inc' : `old-${i}#inc` };
+      state[JSON.stringify(['worker', old.receiver, old.at, old.requestId])] = { ...old, workerId: 'worker',
+        workerName: 'Worker', postState: i === 1 ? 'pending' : 'attempted', enqueueSeq: i + 1 };
+    }
+    const active = { ...entry(0), receiver: 'old-0#inc' };
+    retainNeedsPerson(dir, state, entry(-1), 'worker', 'term#inc', 200, 'Worker', { worker: active });
+    const rows = Object.values(JSON.parse(readFileSync(join(dir, 'needs-person.json'), 'utf8'))) as any[];
+    expect(rows.find((row) => row.at === 0)).toMatchObject({ postState: 'attempted' });
+    expect(rows.find((row) => row.at === 1)).toMatchObject({ postState: 'pending' });
+    expect(rows.find((row) => row.at === 2)).toMatchObject({ postState: 'attempted', receiver: 'term#inc' });
+    expect(rows.find((row) => row.at === 999)).toMatchObject({ postState: 'attempted' });
+    expect(rows.find((row) => row.at === -1)).toMatchObject({ postState: 'pending' });
+    expect(rows.length).toBeLessThan(1001);
+    expect(readFileSync(join(dir, 'needs-person-evicted.log'), 'utf8')).toContain('old-3#inc');
+  });
+
+  it('reclaims the oldest proven-safe attempted row at global capacity even below the per-worker cap', () => {
+    const state: Record<string, any> = {};
+    for (let i = 0; i < 998; i++) state[JSON.stringify([`other-${i}`, 'keep#inc', i, `r${i}`])] = {
+      ...entry(i), receiver: 'keep#inc', workerId: `other-${i}`, workerName: `Other${i}`, postState: 'pending', enqueueSeq: i + 1,
+    };
+    for (let i = 0; i < 2; i++) {
+      const old = { ...entry(2000 + i), receiver: `old-${i}#inc` };
+      state[JSON.stringify(['worker', old.receiver, old.at, old.requestId])] = {
+        ...old, workerId: 'worker', workerName: 'Worker', postState: 'attempted', enqueueSeq: 999 + i,
+      };
+    }
+    retainNeedsPerson(dir, state, entry(3000), 'worker', 'term#inc', 4000, 'Worker', {});
+    const rows = Object.values(JSON.parse(readFileSync(join(dir, 'needs-person.json'), 'utf8'))) as any[];
+    expect(rows.find((row) => row.at === 3000)).toMatchObject({ postState: 'pending' });
+    expect(rows.find((row) => row.at === 2000)).toBeUndefined();
+    expect(rows.find((row) => row.at === 2001)).toMatchObject({ postState: 'attempted' });
+    expect(readFileSync(join(dir, 'needs-person-evicted.log'), 'utf8')).toContain('old-0#inc');
+  });
+
+  it('retains a terminal skipped case at queue capacity without evicting pending entries', () => {
+    const state: Record<string, any> = {};
+    for (let i = 0; i < 1000; i++) state[JSON.stringify([`w-${i}`, 'term#inc', i, `r${i}`])] = { ...entry(i), workerId: `w-${i}`,
+      workerName: `W${i}`, postState: 'pending', enqueueSeq: i + 1 };
+    const result = retainNeedsPerson(dir, state, entry(1001), 'new-worker', 'term#inc', 200, 'New worker');
+    expect(result.first).toBe(true);
+    const disk = JSON.parse(readFileSync(join(dir, 'needs-person.json'), 'utf8')) as Record<string, any>;
+    expect(Object.values(disk).filter((row) => row.postState === 'pending')).toHaveLength(1000);
+    expect(Object.values(disk).find((row) => row.workerId === 'new-worker')).toMatchObject({ postState: 'capacity-skipped' });
+  });
+});
+
+describe('#5754 escalation child deadline', () => {
+  it('does not leave a background descendant after the CLI parent exits', async () => {
+    const marker = join(dir, 'background-ran'), started = join(dir, 'background-started');
+    const descendant = `require('fs').writeFileSync(${JSON.stringify(started)}, 'started'); setTimeout(() => require('fs').writeFileSync(${JSON.stringify(marker)}, 'late'), 1400)`;
+    const parent = `const fs=require('fs'); require('child_process').spawn(process.execPath, ['-e', ${JSON.stringify(descendant)}], {stdio:'ignore'}).unref(); const timer=setInterval(() => { if(fs.existsSync(${JSON.stringify(started)})) { clearInterval(timer); process.exit(0); } },10)`;
+    const start = performance.now();
+    const result = await runEscalationCommand([execPath, '-e', parent], dir, start + 1000, () => performance.now());
+    expect(result.code).toBe(0);
+    expect(existsSync(started)).toBe(true);
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    expect(existsSync(marker)).toBe(false);
+  }, 6000);
+
+  it('kills the process group and reaps it before returning on timeout', async () => {
+    const marker = join(dir, 'late-child-ran');
+    const started = join(dir, 'descendant-started');
+    const descendant = `require('fs').writeFileSync(${JSON.stringify(started)}, 'started'); setTimeout(() => require('fs').writeFileSync(${JSON.stringify(marker)}, 'late'), 1200)`;
+    const parent = `require('child_process').spawn(process.execPath, ['-e', ${JSON.stringify(descendant)}], {stdio:'inherit'}); setInterval(() => {}, 1000)`;
+    const start = performance.now();
+    const result = await runEscalationCommand([execPath, '-e', parent], dir, start + 600, () => performance.now());
+    expect(result.code).toBe(1);
+    expect(performance.now() - start).toBeLessThan(2000);
+    expect(existsSync(started)).toBe(true); // proves the descendant was alive before timeout
+    await new Promise((resolve) => setTimeout(resolve, 1300));
+    expect(existsSync(marker)).toBe(false);
+  }, 5000);
+});

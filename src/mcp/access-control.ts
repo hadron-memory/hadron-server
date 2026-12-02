@@ -1008,7 +1008,7 @@ export async function getWorkerMemoryAccess(
 export interface MemoryGateOptions {
   /**
    * The caller named this memory, or one of its nodes, explicitly in the
-   * request (#1503). Only then may a strict owner's memory in another App be
+   * request (#1503), including a named parentRel for a subtree query. Only then may a strict owner's memory in another App be
    * evaluated as that App. Opt-in: traversals (stored edges, linked task
    * refs), listings and discovery leave it unset and stay with the selected
    * App, so a forgotten option fails closed.
@@ -1035,9 +1035,9 @@ export const EXPLICIT_REF: MemoryGateOptions = Object.freeze({ explicitRef: true
  * its own memory that belongs to a different App, the memory's own App is the
  * call's App: an explicit reference outranks the selection
  * (`cor:acl:020:01`). The substitution is admitted only when the user could
- * have selected that App themselves ({@link isAppSelectableBy}). App
- * isolation and the FR-019 subscription check then run against it, so a
- * revoked or expired subscription still closes the memory.
+ * have selected that App themselves ({@link isAppSelectableBy}). Other
+ * principals retain their App and subscription checks; #5669 admits a direct
+ * owner explicitly before this substitution is needed.
  *
  * Not substituted:
  * - unless the gate was called for an explicit reference
@@ -1066,17 +1066,27 @@ async function strictOwnerCallAppId(
   return auth.appId;
 }
 
+/** #5669: only a recognized unbound user credential acts as the owner themselves.
+ * Auth middleware sets signInCredential for user JWTs and apiKeyId for user keys; the GraphQL context adds
+ * portalHumanUserId for a sign-in. These markers are server-owned, never supplied by caller input.
+ */
+function directMemoryOwner(auth: AuthContext, userId: string | null): boolean {
+  const binding = mcpRequestSessionContext(auth);
+  return !!userId && auth.userId === userId && (auth.signInCredential === true || !!auth.apiKeyId || auth.portalHumanUserId === userId) &&
+    !auth.appKeyId && !auth.impersonation && !isRunPrincipal(auth) &&
+    !binding.sessionId && binding.sessionBindingRefused !== true;
+}
+
 /**
  * Check if a caller has write access to a specific memory.
  *
  * Personal-class memories (FR-016 + 008 FR-011): strict ownership — only
- * Memory.userId can write, no ADMIN/OWNER bypass; App-keyed callers
- * additionally need (a) Memory.app_id === auth.appId (per-App isolation),
- * and (b) an active AgentSubscription(user, app.agent_id).
+ * Memory.userId can write, no ADMIN/OWNER bypass. A direct owner's explicit
+ * reference needs no subscription; discovery remains scoped to the selected App.
  *
  * Private-class memories (added 2026-05-24): same gates as personal in
- * this legacy access-control layer — strict ownership, App-isolation,
- * AgentSubscription. The "not shareable" semantic is enforced one layer
+ * this legacy access-control layer — strict ownership; the recognized direct owner bypasses
+ * App isolation and AgentSubscription for explicit references (#5669). The "not shareable" semantic is enforced one layer
  * up (the MemoryShare create path rejects non-personal classes), so the
  * gates here are identical to personal's.
  *
@@ -1121,6 +1131,9 @@ export async function canWriteToMemory(
     // #1719 R5a: private is categorically unavailable to every AppRun,
     // including detached/free-standing holdings. No input or grant overrides it.
     if (memory.class === 'private' && isRunPrincipal(auth)) return false;
+
+    // Explicit references reach the owner's own row even after the App is uninstalled (#5669).
+    if (opts.explicitRef && directMemoryOwner(auth, memory.userId)) return true;
 
     // 034-memory-class-access: a FREE-STANDING personal/private memory
     // (app_id AND agent both NULL — user-owned, created outside any App) is
@@ -1168,6 +1181,7 @@ export async function canWriteToMemory(
       // AgentSubscription check uses the memory's own Agent (chk_memory_personal_agent_id
       // guarantees `userMemoryOfAgentId` is non-null for personal-class rows
       // created post-023; legacy null rows already denied above).
+      if (directMemoryOwner(auth, memory.userId)) return true;
       if (!memory.userMemoryOfAgentId || !memory.userId) return false;
       const sub = await db.agentSubscription.findUnique({
         where: {
@@ -1336,6 +1350,8 @@ async function canReadMemoryRow(
     }
     if (auth.userId !== memory.userId || auth.impersonation) return false;
 
+    if (opts.explicitRef && directMemoryOwner(auth, memory.userId)) return true;
+
     // 034-memory-class-access: a FREE-STANDING personal/private memory
     // (app_id AND agent both NULL — user-owned, created outside any App) is
     // owner-only with no App/agent scope, so the strict-owner check above is
@@ -1363,6 +1379,7 @@ async function canReadMemoryRow(
         if (!installed) return false;
       }
 
+      if (directMemoryOwner(auth, memory.userId)) return true;
       if (!memory.userMemoryOfAgentId || !memory.userId) return false;
       const sub = opts.subscriptionsByAgentId
         ? opts.subscriptionsByAgentId.get(memory.userMemoryOfAgentId)

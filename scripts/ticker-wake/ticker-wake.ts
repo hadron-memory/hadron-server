@@ -93,7 +93,8 @@
  *        tsx ticker-wake.ts loop [--interval <seconds>=120] [--budget <seconds>=interval]
  */
 import { spawn } from 'node:child_process';
-import { appendFileSync, chmodSync, linkSync, mkdirSync, readFileSync, realpathSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, closeSync, constants, fchmodSync, fstatSync, fsyncSync, linkSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { performance } from 'node:perf_hooks';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -128,6 +129,49 @@ export const runCommandAsync: (argv: string[], cwd?: string) => Promise<RunResul
   child.on('close', (code, signal) => finish(code === null
     ? { code: 1, stdout: '', stderr: `call ended by ${signal ?? 'a signal'}` }
     : { code, stdout, stderr }));
+});
+
+/** One escalation CLI child, bounded by the shared monotonic deadline. Do not resolve until the child is reaped. */
+export const runEscalationCommand = (argv: string[], cwd: string | undefined, deadline: number, clock: () => number, onKillFailure: () => void = () => {}): Promise<RunResult> => new Promise((resolveRun) => {
+  const left = Math.floor(deadline - clock());
+  if (left <= 0) { resolveRun({ code: 1, stdout: '', stderr: 'escalation deadline exceeded' }); return; }
+  let out = '', err = '', expired = false, spawnFailed = false;
+  const reportKillFailure = () => { try { onKillFailure(); } catch { /* logging must not release a live child */ } };
+  const child = spawn(argv[0], argv.slice(1), { detached: true, cwd, stdio: ['ignore', 'pipe', 'pipe'] });
+  child.stdout.setEncoding('utf8').on('data', (d: string) => { out += d; });
+  child.stderr.setEncoding('utf8').on('data', (d: string) => { err += d; });
+  const timer = setTimeout(() => {
+    expired = true;
+    // Never signal group zero: only a valid, positive PID from our own detached child is admissible.
+    if (typeof child.pid === 'number' && Number.isSafeInteger(child.pid) && child.pid > 0) {
+      try { process.kill(-child.pid, 'SIGKILL'); } catch { reportKillFailure(); /* wait for close; retaining the lock is fail-closed */ }
+    } else { reportKillFailure(); }
+  }, Math.max(0, Math.floor(deadline - clock())));
+  child.on('error', () => { spawnFailed = true; /* close is still required before releasing the pass */ });
+  child.on('close', (code) => {
+    clearTimeout(timer);
+    const result = expired || spawnFailed || code === null || clock() >= deadline
+      ? { code: 1, stdout: '', stderr: 'escalation call failed or timed out' } : { code, stdout: out, stderr: err };
+    // The leader may exit before a descendant. Never release the lock while its process group remains.
+    const pid = child.pid;
+    if (typeof pid !== 'number' || !Number.isSafeInteger(pid) || pid <= 0) { resolveRun(result); return; }
+    let reported = false;
+    const finish = () => resolveRun(clock() >= deadline ? { code: 1, stdout: '', stderr: 'escalation deadline exceeded' } : result);
+    const reapGroup = () => {
+      if (!reported && clock() >= deadline) { reportKillFailure(); reported = true; }
+      try { process.kill(-pid, 0); } catch (e) {
+        if ((e as NodeJS.ErrnoException).code === 'ESRCH') { finish(); return; }
+        if (!reported) { reportKillFailure(); reported = true; }
+        setTimeout(reapGroup, 100); return;
+      }
+      try { process.kill(-pid, 'SIGKILL'); } catch (e) {
+        if ((e as NodeJS.ErrnoException).code === 'ESRCH') { finish(); return; }
+        if (!reported) { reportKillFailure(); reported = true; }
+      }
+      setTimeout(reapGroup, 100);
+    };
+    reapGroup();
+  });
 });
 
 export const QUERY = `query($a:String!,$p:String){dueWakes(appRef:$a,first:100,after:$p){wakes{tickText worker{id name} reasons{kind ticker{id name} action{state} task{id eventId chainIndex event}} proof anchorAt deliverAfter busyDeadline} pageInfo{hasNextPage endCursor}}}`;
@@ -237,13 +281,13 @@ export function typeableTickText(v: unknown): string | null {
 type Log = (line: string) => void;
 /**
  * `budgetMs`: no new delivery starts once this long has passed since the pass began (default DEFAULT_ONCE_BUDGET_S).
- * The #5579 escalation posts in the pass's tail phase are deliberately NOT gated by it (see the tail-phase comment:
- * a delivery the budget defers is retried next pass; a first-retained entry's post never is).
+ * #5754 reserves at most half that budget (capped at 90 s) for one durable escalation after deliveries settle;
+ * if insufficient budget remains the page stays pending for a later pass.
  * `runAsync`: runs the sends AND the escalation walk's reads, so they can overlap; without it the synchronous runner
  * is wrapped (tests).
  * `runPost`: runs the #5579 escalation post in the posting directory; without it the async spawner is used directly.
  */
-export interface Opts { dry?: boolean; now?: () => number; budgetMs?: number; runAsync?: AsyncRunner; runPost?: PostRunner }
+export interface Opts { dry?: boolean; now?: () => number; monotonicNow?: () => number; budgetMs?: number; runAsync?: AsyncRunner; runPost?: PostRunner }
 
 /** What a confirmed send covered, and who received it. */
 interface Delivered { state: 'sent'; coverage: string[]; receiver: string; at: number }
@@ -259,7 +303,12 @@ interface Ambiguous { state: 'ambiguous'; coverage: string[]; receiver: string; 
 type Receipt = Delivered | Ambiguous;
 type Receipts = Record<string, Receipt>; // by worker id
 /** Old requests displaced by NEW tick work, retained for a person; never treated as delivered evidence. */
-type NeedsPerson = Record<string, Ambiguous & { workerId: string }>;
+type QueueState = 'pending' | 'attempted' | 'capacity-skipped';
+type NeedsPersonEntry = Ambiguous & { workerId: string; workerName?: string; postState?: QueueState; enqueueSeq?: number; lookupInProgress?: boolean };
+type NeedsPerson = Record<string, NeedsPersonEntry>;
+const ESCALATION_QUEUE_CAP = 1000;
+// An uncertain rename/fsync must not be overwritten by another delivery lane in the same pass.
+const poisonedNeedsPersonWrites = new WeakSet<NeedsPerson>();
 const NEEDS_PERSON_FILE = 'needs-person.json';
 /**
  * #2363: most entries one worker keeps in needs-person.json before the oldest unprotected ones are archived. The pin
@@ -292,8 +341,10 @@ export const resetNeedsPersonSkips = (): void => needsPersonSkips.clear();
  * write of needs-person.json throws, and then the in-memory state is put back.
  */
 export function retainNeedsPerson(
-  dir: string, needsPerson: NeedsPerson, entry: Ambiguous, workerId: string, currentReceiver: string, now: number,
+  dir: string, needsPerson: NeedsPerson, entry: Ambiguous, workerId: string, currentReceiver: string, now: number, workerName?: string, activeReceipts?: Receipts,
 ): { first: boolean; evicted: number; evictionHeld: boolean; holdCause?: string; skipped?: number } {
+  if (poisonedNeedsPersonWrites.has(needsPerson)) throw new SafeError('needs-person write uncertain; stopping retention');
+  if (workerName !== undefined && !PLAIN_ID.test(workerId)) throw new SafeError('invalid worker id; stopping retention');
   const key = needsPersonKey(entry, workerId);
   if (needsPerson[key] !== undefined) {
     const skipped = (needsPersonSkips.get(key) ?? 0) + 1;
@@ -301,24 +352,57 @@ export function retainNeedsPerson(
     return { first: false, evicted: 0, evictionHeld: false, skipped };
   }
   const before = { ...needsPerson };
-  needsPerson[key] = { ...entry, workerId };
+  const maxSeq = Object.values(needsPerson).reduce((max, e) => Math.max(max, e.enqueueSeq ?? 0), 0);
+  if (!Number.isSafeInteger(maxSeq) || maxSeq >= Number.MAX_SAFE_INTEGER) throw new SafeError('escalation sequence exhausted');
+  needsPerson[key] = workerName === undefined ? { ...entry, workerId } : {
+    ...entry, workerId, workerName: escField(workerName, 64),
+    postState: 'pending', enqueueSeq: maxSeq + 1,
+  };
   const mine = Object.entries(needsPerson).filter(([, e]) => e.workerId === workerId);
   let newest: string | undefined;
   for (const [k, e] of mine) if (newest === undefined || e.at >= needsPerson[newest].at) newest = k;
-  const candidates = mine.filter(([k, e]) => k !== newest && e.receiver !== currentReceiver)
+  const active = activeReceipts?.[workerId];
+  const activeKey = active?.state === 'ambiguous' ? needsPersonKey(active, workerId) : undefined;
+  const candidates = mine.filter(([k, e]) => k !== newest && e.receiver !== currentReceiver
+    && (e.postState === undefined || (e.postState !== 'pending' && activeReceipts !== undefined
+      && k !== activeKey && e.receiver !== active?.receiver)))
     .sort((a, b) => a[1].at - b[1].at || (a[0] < b[0] ? -1 : 1));
   const drop = candidates.slice(0, Math.max(0, mine.length - NEEDS_PERSON_CAP_PER_WORKER));
+  // Reclaim a safely retireable attempted tombstone before skipping a new page,
+  // even when this worker is below the separate historical-retention cap.
+  const queued = Object.values(needsPerson).filter((e) => e.postState === 'pending' || e.postState === 'attempted').length;
+  const afterDrop = queued - drop.filter(([, e]) => e.postState === 'attempted').length;
+  const more = Math.max(0, afterDrop - ESCALATION_QUEUE_CAP);
+  if (more) {
+    const selected = new Set(drop.map(([k]) => k));
+    const attempted = candidates.filter(([k, e]) => !selected.has(k) && e.postState === 'attempted')
+      .sort((a, b) => a[1].enqueueSeq! - b[1].enqueueSeq! || (a[0] < b[0] ? -1 : 1));
+    drop.push(...attempted.slice(0, more));
+  }
   let evictionHeld = false;
   let holdCause: string | undefined;
   if (drop.length) {
     try {
-      appendFileSync(join(dir, NEEDS_PERSON_EVICTED_FILE), drop.map(([, e]) => JSON.stringify({
-        evictedAt: new Date(now).toISOString(), workerId, receiver: e.receiver, at: e.at, requestId: e.requestId ?? null,
-      }) + '\n').join(''), { mode: 0o644 });
+      const archive = openSync(join(dir, NEEDS_PERSON_EVICTED_FILE), constants.O_WRONLY | constants.O_APPEND | constants.O_CREAT | constants.O_NOFOLLOW, 0o600);
+      try {
+        const info = fstatSync(archive);
+        if (!info.isFile() || info.nlink !== 1) throw new SafeError('needs-person archive unsafe');
+        fchmodSync(archive, 0o600);
+        writeFileSync(archive, drop.map(([, e]) => JSON.stringify({
+          evictedAt: new Date(now).toISOString(), workerId, receiver: e.receiver, at: e.at, requestId: e.requestId ?? null,
+        }) + '\n').join(''));
+        fsyncSync(archive);
+      } finally { closeSync(archive); }
+      const parent = openSync(dir, 'r');
+      try { fsyncSync(parent); } finally { closeSync(parent); }
       for (const [k] of drop) delete needsPerson[k];
     } catch (e) { evictionHeld = true; holdCause = errno(e); drop.length = 0; }
   }
+  // The new case remains retained even when every queue-bearing row is protected.
+  if (workerName !== undefined && Object.values(needsPerson).filter((e) => e.postState === 'pending' || e.postState === 'attempted').length > ESCALATION_QUEUE_CAP)
+    needsPerson[key].postState = 'capacity-skipped';
   try { saveReceipts(dir, needsPerson, NEEDS_PERSON_FILE); } catch (e) {
+    poisonedNeedsPersonWrites.add(needsPerson);
     for (const k of Object.keys(needsPerson)) delete needsPerson[k];
     Object.assign(needsPerson, before);
     throw e;
@@ -435,6 +519,12 @@ async function viaAppManagers(cfg: Config, run: AsyncRunner, lineReason: string)
       if (m?.role === 'owner') push(m.user); // the free-form lowercase role, the same spelling appManagerUserIds matches
     }
   }
+  // App owners precede every org manager: an eligible owner is already the
+  // deterministic answer, so a lower-priority org read cannot change it.
+  for (const m of managers) {
+    const token = mentionableToken(m.handle);
+    if (token !== null) return { target: { name: m.name, mention: token, via: 'app-manager' } };
+  }
   if (typeof app?.organizationId === 'string' && app.organizationId !== '') {
     try {
       const orgRow = await gqlAsync(run, [cfg.hadronCli, 'api', APP_ORG_ADMINS, '-F', `a=${cfg.app}`]);
@@ -462,7 +552,7 @@ async function viaAppManagers(cfg: Config, run: AsyncRunner, lineReason: string)
  * characters and bounded.
  */
 const escField = (v: unknown, max: number): string =>
-  String(v ?? '').replace(/[@\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, '').replace(/\s+/g, ' ').trim().slice(0, max);
+  String(v ?? '').replace(/[@\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, '').replace(/\s+/g, ' ').trim().slice(0, max).trimEnd();
 
 /**
  * #5579: the escalation post body. Exactly ONE mention (the destination, first word — never a group), the retained
@@ -503,11 +593,11 @@ export type PostRunner = (argv: string[], cwd: string) => Promise<RunResult>;
 
 /**
  * #5579: post the escalation for a FIRST-retained needs-person entry. One closed-code log line per outcome, never a
- * throw, never a retry, never a second credential: unset config, a refusal (a string `serverCode`, classified first:
- * the server's public code, or the class `other` for anything private), an unbound posting directory (the fallback for
- * CLI exit 4 WITHOUT a string `serverCode`), a spawn failure or an unexpected error each log one line and return —
- * the retention already happened, eviction already ran, and the delivery this entry was holding continues untouched
- * (a failed post blocks nothing and acknowledges nothing). SENT ONCE, never retried: a repeat could double-page a person, and the retention's own first-write key already prevents a second
+ * throw, never a retry, never a second credential: unset config, a refusal (a string `serverCode`, classified first,
+ * with `other` for unknown codes), exit 4 without a string code (the unbound-directory fallback), a spawn failure or an
+ * unexpected error each log one line and return — the retention already happened, eviction already ran, and the delivery this
+ * entry was holding continues untouched (a failed post blocks nothing and acknowledges nothing). SENT ONCE, never
+ * retried: a repeat could double-page a person, and the retention's own first-write key already prevents a second
  * attempt on a later pass. Runs through the ASYNC runner and {@link runCommandAsync}'s 90 s hard kill, so neither the
  * walk nor the post can stall the pass's deliveries (local F2).
  */
@@ -671,11 +761,17 @@ function loadReceipts(dir: string, file = 'receipts.json'): Receipts {
   }
   return parsed as Receipts;
 }
-function saveReceipts(dir: string, r: Receipts, file = 'receipts.json'): void {
+export function saveReceipts(dir: string, r: Receipts, file = 'receipts.json'): void {
   const path = join(dir, file);
   const tmp = `${path}.${process.pid}.tmp`;
-  writeFileSync(tmp, JSON.stringify(r));
+  if (file !== NEEDS_PERSON_FILE) { writeFileSync(tmp, JSON.stringify(r)); renameSync(tmp, path); return; }
+  // Remove only the old temp name, never follow it; O_EXCL/O_NOFOLLOW refuse races and symlinks.
+  try { unlinkSync(tmp); } catch (e) { if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e; }
+  const fd = openSync(tmp, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
+  try { writeFileSync(fd, JSON.stringify(r)); fsyncSync(fd); } finally { closeSync(fd); }
   renameSync(tmp, path);
+  const parent = openSync(dir, 'r');
+  try { fsyncSync(parent); } finally { closeSync(parent); }
 }
 
 /** Orca execution-host identity grammar, used by its hostScopeCensusIsComplete contract. */
@@ -1126,16 +1222,25 @@ export async function pass(cfg: Config, run: Runner, opts: Opts = {}, log: Log =
   log = (m: string): void => rawLog(scrub(m));
   const dry = Boolean(opts.dry);
   const runAsync: AsyncRunner = opts.runAsync ?? ((argv) => Promise.resolve(run(argv)));
-  const runPost: PostRunner = opts.runPost ?? ((argv, cwd) => runCommandAsync(argv, cwd));
   const clock = opts.now ?? Date.now;
+  const monotonic = opts.monotonicNow ?? (() => performance.now());
+  const passStarted = monotonic();
   const now = clock();
   const deadline = now + (opts.budgetMs ?? DEFAULT_ONCE_BUDGET_S * 1000);
   const ts = new Date(now).toISOString();
   if (!dry) mkdirSync(stateDir, { recursive: true });
   const receipts = loadReceipts(stateDir); // throws on unreadable/malformed state
   const needsPerson = loadReceipts(stateDir, NEEDS_PERSON_FILE) as NeedsPerson;
-  for (const p of Object.values(needsPerson)) {
-    if (p.state !== 'ambiguous' || typeof p.workerId !== 'string' || !p.workerId) throw new SafeError('needs-person receipts malformed; stopping rather than risk a retype');
+  const queueSequences = new Set<number>();
+  for (const [key, p] of Object.entries(needsPerson)) {
+    if (p.state !== 'ambiguous' || typeof p.workerId !== 'string' || !p.workerId
+      || (p.postState !== undefined && !['pending', 'attempted', 'capacity-skipped'].includes(p.postState))
+      || (p.postState !== undefined && (!PLAIN_ID.test(p.workerId) || key !== needsPersonKey(p, p.workerId)
+        || typeof p.workerName !== 'string' || p.workerName !== escField(p.workerName, 64)
+        || !Number.isSafeInteger(p.enqueueSeq) || p.enqueueSeq! < 1 || queueSequences.has(p.enqueueSeq!)))
+      || (p.lookupInProgress !== undefined && (typeof p.lookupInProgress !== 'boolean' || p.postState !== 'pending')))
+      throw new SafeError('needs-person receipts malformed; stopping rather than risk a retype');
+    if (p.postState !== undefined) queueSequences.add(p.enqueueSeq!);
     log(`${ts} ${p.workerId}: earlier request needs a person (${Math.max(0, Math.floor((now - p.at) / 1000))}s old); not retyped, not acked`);
   }
 
@@ -1161,14 +1266,6 @@ export async function pass(cfg: Config, run: Runner, opts: Opts = {}, log: Log =
   const baseLog = log;
   /** #2746: each held worker's closed reason this pass (the last hold line of its delivery wins; a delivery clears it). */
   const holds = new Map<string, { name: string; code: HoldCode }>();
-  /**
-   * #5579 (local F1): the FIRST-retained needs-person entries this pass, in retention order. Each is recorded only on
-   * its first write (the retention's own dedupe — one post per entry, keyed on the entry's identity tuple, never per
-   * pass), and posted in the tail phase below, after every send has settled — never between a retention and the send
-   * it guards. Empty in dry mode by construction: both retention sites sit behind the dry returns, so no guard here
-   * could ever be false-tested.
-   */
-  const escalations: Array<{ worker: { id: string; name: string }; entry: Ambiguous }> = [];
   /** Deliver one due wake. Only a submit awaits; everything else is synchronous, so a receipt update never interleaves. */
   const deliver = async (w: any): Promise<void> => {
       const name = w.worker.name;
@@ -1273,18 +1370,11 @@ export async function pass(cfg: Config, run: Runner, opts: Opts = {}, log: Log =
           if (k.evicted) log(`${ts} ${name}: needs-person retention archived ${k.evicted} oldest entries to ${NEEDS_PERSON_EVICTED_FILE} (cap ${NEEDS_PERSON_CAP_PER_WORKER} per worker)`);
           if (k.evictionHeld) log(`${ts} ${name}: needs-person retention over the cap (${NEEDS_PERSON_CAP_PER_WORKER}); the archive line could not be written (${k.holdCause ?? 'error'}), so nothing was evicted`);
         };
-        /**
-         * #5579: retain an entry for a person. Synchronous by design (local F1/F2): it only writes the retention, and
-         * RECORDS a first write for the pass's tail-phase escalation post below — the post itself (a reporting-line
-         * walk plus a CLI spawn) must never sit between this retention and the send it guards, and never run inside a
-         * delivery lane. `first` is the retention's own dedupe (one post per entry, never per pass), so a pre-existing
-         * entry records nothing and a later pass posts nothing. Only a failed retention write still holds below,
-         * exactly as before.
-         */
+        /** Retention and its pending (or capacity-skipped) page share one durable write before displacement. */
         const retainForPerson = (entry: Ambiguous): boolean => {
-          const kept = retainNeedsPerson(stateDir, needsPerson, entry, id, receiver, now);
+          const kept = retainNeedsPerson(stateDir, needsPerson, entry, id, receiver, now, name, receipts);
           noteRetention(kept);
-          if (kept.first) escalations.push({ worker: { id, name }, entry });
+          if (kept.first && needsPerson[needsPersonKey(entry, id)]?.postState === 'capacity-skipped') log(`${ts} ${name}: needs-person escalation not queued (capacity)`);
           return kept.first;
         };
         const allowFreshTick = (p: Ambiguous): boolean => {
@@ -1505,30 +1595,80 @@ export async function pass(cfg: Config, run: Runner, opts: Opts = {}, log: Log =
     }
   };
   await Promise.all(Array.from({ length: Math.min(DELIVERY_POOL, due.length) }, lane));
-  // #5579 (local F1+F2): the escalation posts run only now, after every send in flight has settled and written its
-  // receipt — never between a retention and the send it guards, and never as a detached fire-and-forget that could
-  // outlive the pass: they run serially inside the pass's own tail phase, in the order the lanes retained the entries
-  // (no worker order is promised), and a crash here can lose every post not yet attempted. Each call carries
-  // runCommandAsync's 90 s hard kill; total tail time still scales with the entries and destination reads. The budget
-  // deadline deliberately does NOT gate them:
-  // it gates delivery STARTS, which the next pass retries, while a first retention is never re-offered (the retention's
-  // dedupe sees the entry as already written), so dropping its post for a spent budget would silently lose the
-  // escalation — the entry would sit in needs-person.json and no person would ever be paged. One post per recorded
-  // entry, sent once, never retried; every outcome is one closed-code line under the worker's attribution prefix.
-  if (escalations.length) {
-    let escalationNext = 0;
-    const escalationLane = async (): Promise<void> => {
-      while (escalationNext < escalations.length) {
-        const e = escalations[escalationNext++];
-        await postNeedsPersonEscalation(cfg, runAsync, runPost, e.worker, e.entry, (m) => log(`${ts} ${e.worker.name}: ${m}`));
-      }
-    };
-    await escalationLane();
-  }
+  // Record delivery holds before escalation bookkeeping can fail or hold the lock.
   if (!dry && holds.size) {
     const plain = (v: unknown, re: RegExp): string => (typeof v === 'string' && re.test(v) ? v : '-');
     const out = [...holds].map(([wid, h]) => `${ts} ${plain(h.name, PLAIN_NAME)} ${plain(wid, PLAIN_ID)} ${h.code}`);
     try { writeHolds(stateDir, out); } catch (e) { if (!(e instanceof Error)) throw e; log(`${ts} hold reasons not written (${errno(e)})`); }
+  }
+  // #5754: only one page per pass. The queue is persisted with the retained entry, not held in memory.
+  if (!dry && poisonedNeedsPersonWrites.has(needsPerson)) log(`${ts} needs-person escalation held (state write uncertain)`);
+  if (!dry && !poisonedNeedsPersonWrites.has(needsPerson)) {
+    const pending = () => Object.entries(needsPerson).filter(([, e]) => e.postState === 'pending')
+      .sort((a, b) => a[1].enqueueSeq! - b[1].enqueueSeq! || (a[0] < b[0] ? -1 : 1));
+    const persist = () => saveReceipts(stateDir, needsPerson, NEEDS_PERSON_FILE);
+    const rotate = (e: NeedsPersonEntry) => {
+      const max = Object.values(needsPerson).reduce((max, row) => Math.max(max, row.enqueueSeq ?? 0), 0);
+      if (!Number.isSafeInteger(max) || max >= Number.MAX_SAFE_INTEGER) throw new SafeError('escalation sequence exhausted');
+      e.enqueueSeq = max + 1; delete e.lookupInProgress; persist();
+    };
+    // A crash during a lookup leaves this flag durable; rotate it before choosing the next page.
+    for (const [, entry] of pending()) if (entry.lookupInProgress) rotate(entry);
+    const selected = pending()[0];
+    const budget = opts.budgetMs ?? DEFAULT_ONCE_BUDGET_S * 1000;
+    const bound = Math.min(90_000, Math.floor(budget / 2));
+    const start = monotonic();
+    if (selected && (bound <= 0 || passStarted + budget - start < bound)) {
+      log(`${ts} needs-person escalation deferred (pass budget)`);
+    } else if (selected && bound > 0 && passStarted + budget - start >= bound && !cfg.tickerEscalation?.postingDir) {
+      rotate(selected[1]);
+      log(`${ts} ${selected[1].workerName}: needs-person escalation not posted (posting directory unset)`);
+    } else if (selected && bound > 0 && passStarted + budget - start >= bound) {
+      const [, entry] = selected;
+      const expiry = start + bound;
+      entry.lookupInProgress = true; persist();
+      let lookupFailed = false;
+      const lookup: AsyncRunner = async (argv) => {
+        if (monotonic() >= expiry) { lookupFailed = true; throw new SafeError('escalation deadline exceeded'); }
+        let result: RunResult;
+        try {
+          result = opts.runAsync && opts.runAsync !== runCommandAsync
+            ? await opts.runAsync(argv)
+            : opts.runAsync === runCommandAsync ? await runEscalationCommand(argv, undefined, expiry, monotonic, () => log(`${ts} escalation child kill unconfirmed; holding lock`)) : run(argv);
+        } catch (e) { lookupFailed = true; throw e; }
+        if (result.code !== 0 || monotonic() >= expiry) {
+          lookupFailed = true;
+          throw new SafeError('escalation lookup failed');
+        }
+        try { const reply = JSON.parse(result.stdout); if (reply?.errors?.length || reply?.error) lookupFailed = true; } catch { lookupFailed = true; }
+        return result;
+      };
+      let target: EscalationDestination | undefined;
+      try { target = await resolveEscalationTarget(cfg, lookup, entry.workerId); } catch { lookupFailed = true; }
+      if (lookupFailed || !target || 'none' in target || !cfg.tickerEscalation?.postingDir || monotonic() >= expiry) {
+        if (lookupFailed) log(`${ts} ${entry.workerName}: escalation lookup failed; pending`);
+        rotate(entry);
+        const reason = !cfg.tickerEscalation?.postingDir ? 'posting directory unset'
+          : !lookupFailed && target && 'none' in target ? `no destination: ${target.none}` : 'lookup deferred';
+        log(`${ts} ${entry.workerName}: needs-person escalation not posted (${reason})`);
+      } else {
+        entry.postState = 'attempted'; delete entry.lookupInProgress; persist();
+        if (monotonic() < expiry) {
+          const argv = escalationArgv(cfg.hadronCli, cfg.app, escalationBody(target.target, { id: entry.workerId, name: entry.workerName! }, entry));
+          let post: RunResult;
+          try {
+            post = opts.runPost
+              ? await opts.runPost(argv, cfg.tickerEscalation.postingDir)
+              : await runEscalationCommand(argv, cfg.tickerEscalation.postingDir, expiry, monotonic, () => log(`${ts} escalation child kill unconfirmed; holding lock`));
+          } catch { post = { code: 1, stdout: '', stderr: '' }; }
+          const code = chatRefusalCode(post);
+          log(post.code === 0 ? `${ts} ${entry.workerName}: needs-person escalation posted to ${escField(target.target.name, 64)}`
+            : `${ts} ${entry.workerName}: needs-person escalation not posted (${code ? `refused: ${code}` : post.code === 4 ? 'posting directory unbound' : `post failed: exit ${post.code}`})`);
+        } else {
+          log(`${ts} ${entry.workerName}: needs-person escalation not posted (deadline after marker)`);
+        }
+      }
+    }
   }
   if (failed) throw (failed as { e: unknown }).e;
   if (left) log(`${ts} pass budget spent; ${left} due wake(s) left for the next pass`);

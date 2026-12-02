@@ -6,7 +6,7 @@ import { MCP_WORKER_BINDING_UNSUPPORTED, offTeamTool } from './disabledTools.js'
 import { registerAutomationTeamSnapshotGrantTools } from './automationTeamSnapshotGrantTools.js';
 import { appendDeliveryPending } from '../lib/tickers/deliveryPending.js';
 import { isChatSeqUniqueViolation, CHAT_SEQ_CONFLICT_MESSAGE } from '../lib/prismaErrors.js';
-import { mcpRequestSessionContext } from './requestSession.js';
+import { mcpDelegatedPrincipal, mcpRequestSessionContext } from './requestSession.js';
 import { liveTxContext, liveReadSnapshotContext } from '../api/graphql/schema/authorizedTx.js';
 import { withReconciledNodeRead } from '../lib/includes/reconciledNodeRead.js';
 import { mcpBranchPrefixesFor, mcpNodeBranchScopes } from './branchRead.js';
@@ -4177,6 +4177,7 @@ export function createMcpServerInstance(
     sessionId: auth.sessionId ?? undefined,
     roles: auth.roles as Context['roles'],
     organizationId: auth.organizationId ?? undefined,
+    ...mcpDelegatedPrincipal(auth),
   });
 
   /**
@@ -5052,6 +5053,7 @@ export function createMcpServerInstance(
         sessionId: auth.sessionId ?? undefined,
         roles: auth.roles as Context['roles'],
         organizationId: auth.organizationId ?? undefined,
+        ...mcpDelegatedPrincipal(auth),
       };
 
       // Spec 049 Phase 3 — the ladder. An explicit selector above outranks the
@@ -7281,7 +7283,12 @@ export function createMcpServerInstance(
 
       let upserted;
       try {
-        upserted = await db.$transaction(async (tx) => {
+        // #5855: reviving a tombstone at the memory's slug loc fires the #5640 root-page clear trigger, whose `UPDATE
+        // memories` can deadlock with another share holder of the row this transaction holds FOR SHARE
+        // (assertMemoryEncryptionStateForWrite). A 40P01 aborts the whole transaction, so the whole transaction is re-run,
+        // as hadron_delete_node does (#5798): every gate and lock below is taken again, and nothing in it writes outside
+        // the database. Past DEADLOCK_RETRIES the 40P01 surfaces unchanged, as the internal error it was before.
+        upserted = await retryOnDeadlock(() => db.$transaction(async (tx) => {
           // #443: a second root allocation in one transaction is refused before ANY lock of its own is taken.
           if (seq === undefined && !loc.includes(':')) await assertRootAllocationAllowed(tx, memoryId);
           // #2206 (Xan's parity ruling on #2233): an Agent definition's authority before any memory/node/loc lock.
@@ -7416,7 +7423,7 @@ export function createMcpServerInstance(
           await applyIncludesInTransaction(tx, written, content ?? null, auth, null);
           written.embeddingWorkToken = await stampEmbeddingObligation(tx, written.id, written.memoryId);
           return written;
-        });
+        }));
       } catch (e) {
         // #2622: this tool writes through its own inline Prisma calls (not
         // writeNodeCore), so the #992 per-chat seq conflict must be typed HERE
@@ -8117,6 +8124,7 @@ export function createMcpServerInstance(
     sessionId: auth.sessionId ?? undefined,
     roles: auth.roles as Context['roles'],
     organizationId: auth.organizationId ?? undefined,
+    ...mcpDelegatedPrincipal(auth),
   });
 
   /** One handler shape for all four tools — the kind and the mode are the only variables. */
@@ -8333,6 +8341,7 @@ export function createMcpServerInstance(
         sessionId: auth.sessionId ?? undefined,
         roles: auth.roles as Context['roles'],
         organizationId: auth.organizationId ?? undefined,
+        ...mcpDelegatedPrincipal(auth),
       };
 
       try {
@@ -8372,6 +8381,7 @@ export function createMcpServerInstance(
     sessionId: auth.sessionId ?? undefined,
     roles: auth.roles as Context['roles'],
     organizationId: auth.organizationId ?? undefined,
+    ...mcpDelegatedPrincipal(auth),
   });
 
   server.tool(
@@ -8485,6 +8495,7 @@ export function createMcpServerInstance(
         sessionId: auth.sessionId ?? undefined,
         roles: auth.roles as Context['roles'],
         organizationId: auth.organizationId ?? undefined,
+        ...mcpDelegatedPrincipal(auth),
       };
 
       // The resolver accepts IDs OR URNs for both selectors, so URNs pass
@@ -9061,7 +9072,12 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
       let linkWarnings: MoveNodeSubtreeResult['linkWarnings'] = [];
       let edgeUrnChanges: MoveNodeSubtreeResult['edgeUrnChanges'] = [];
       try {
-        const completed = await mapMoveExpiry(() => withArchivePlanRetries(async (timeout) => {
+        // #5855: overwriting the root page soft-deletes it (the #5640 capture trigger) and a move onto the slug loc fires the
+        // clear trigger; either trigger's `UPDATE memories` can deadlock with another share holder of that row. A 40P01
+        // aborts the whole transaction, so each deadlock attempt re-runs the archive-plan loop from scratch, with its own
+        // per-attempt state and transaction budget, as hadron_delete_node does (#5798). Past DEADLOCK_RETRIES the 40P01
+        // surfaces unchanged, as the internal error it was before.
+        const completed = await mapMoveExpiry(() => retryOnDeadlock(() => withArchivePlanRetries(async (timeout) => {
           let relocated: MoveNodeSubtreeResult['moved'] = [];
           let linkWarnings: MoveNodeSubtreeResult['linkWarnings'] = [];
           let edgeUrnChanges: MoveNodeSubtreeResult['edgeUrnChanges'] = [];
@@ -9303,7 +9319,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
           // here (mirrors extractParentNodeGraph / cloneMemory).
           { timeout });
           return { result: attemptResult, relocated, linkWarnings, edgeUrnChanges };
-        }));
+        })));
         result = completed.result;
         relocated = completed.relocated;
         linkWarnings = completed.linkWarnings;

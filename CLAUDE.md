@@ -358,7 +358,7 @@ break together fail in the queue and not on `main`.
   approval still holds when only comments or tests changed), and then you enqueue the PR again. Do not re-run a red required
   check hoping it turns green: a shard that fails for a reason unrelated to your change is a known-flaky finding to record on
   its issue, and one re-run of just that shard, with the evidence posted, is the most you do.
-- **Unit Tests runs (#5765):** on a pull request that is ready for review and on every queue entry. A draft pull request
+- **Unit Tests runs (#5765):** on a pull request that is ready for review (related tests, or the full suite for harness changes) and the full suite on every queue entry. A draft pull request
   skips them (a skipped `test` is not a pass: nothing ran), and marking it ready starts a run. A push to `main` starts
   none. After a merge through the queue, the queue entry's run is on the same commit, so look for `main`'s result under
   the `merge_group` event. A **direct push** to `main` (by a ruleset bypass actor, as in a local merge train) has no queue

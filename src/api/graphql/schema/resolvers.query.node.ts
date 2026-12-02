@@ -120,6 +120,7 @@ import {
   memoryAccessFilter,
   isMemoryReadableCached,
   loadMemoryUrn,
+  safeCanonicalUrn,
   CONTENT_RAW_DEFAULT,
   readAiServiceConfigByUrn,
   aiConfigOwnerOf,
@@ -2669,7 +2670,13 @@ export const nodeQueries = {
       const run = async (a: FindNodesArgs) => {
         const r = await core(a);
         if (encryptedLeftOut.length === 0) return r;
-        return { ...r, degraded: mergeDegradedCodes(r.degraded, ENCRYPTED_DATA_LEFT_OUT), encryptedLeftOut: encryptedLeftOut.map((m) => m.urn) };
+        // #5746 (cor:urn:010:01): name each memory by its canonical emitted URN, composed exactly as `Memory.urn` does. A stored form
+        // that cannot be composed is served as stored (safeCanonicalUrn's fallback), never dropped (cor:sec:040:05).
+        return {
+          ...r,
+          degraded: mergeDegradedCodes(r.degraded, ENCRYPTED_DATA_LEFT_OUT),
+          encryptedLeftOut: encryptedLeftOut.map((m) => safeCanonicalUrn('memory', m.urn)),
+        };
       };
       if (scope == null || scope.trim() === '') return run(coreArgs);
 
@@ -3223,7 +3230,7 @@ export const nodeQueries = {
      */
     memoryLocSegments: async (
       _: unknown,
-      args: { memoryRefs: string[]; parentLoc: string; limit?: number | null; after?: string | null },
+      args: { memoryRefs: string[]; parentLoc: string; limit?: number | null; after?: string | null; nodeTypes?: string[] | null },
       ctx: Context,
     ) => {
       const refuse = (msg: string) => new GraphQLError(msg, { extensions: { code: 'BAD_USER_INPUT' } });
@@ -3237,6 +3244,14 @@ export const nodeQueries = {
       if (args.after != null && args.after !== '') {
         after = decodeLocSegmentsCursor(args.after);
         if (!after) throw refuse('memoryLocSegments: after is not a cursor this field issued.');
+      }
+      // #5639: the same validator as findNodes' `filter.nodeTypes` (cor:api:090:02), run before admission like every refusal here.
+      let nodeTypes: string[] | null;
+      try {
+        nodeTypes = checkNodeTypesFilter({ nodeTypes: args.nodeTypes }, 'memoryLocSegments');
+      } catch (e) {
+        if (e instanceof NodeTypesFilterError) throw refuse(e.message.replace('filter.nodeTypes', 'nodeTypes'));
+        throw e;
       }
       const limit = normalizeLocSegmentsLimit(args.limit);
       await admitOperationRate(ctx, ctx.db, 'FAN_OUT_READS', ctx.limiterIdentity ?? transportRateIdentity(ctx));
@@ -3252,6 +3267,7 @@ export const nodeQueries = {
         parent: args.parentLoc,
         limit,
         after,
+        nodeTypes,
       });
     },
 
