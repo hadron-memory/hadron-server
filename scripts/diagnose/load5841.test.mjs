@@ -75,13 +75,16 @@ test('latency is measured per call and reported as percentiles', async () => {
   expect(r.active.latency).toMatchObject({ minMs: 12, p50Ms: 12, p99Ms: 12, maxMs: 12 });
 });
 
-test('an error is counted, never thrown, and invalidates the point', async () => {
+test('an error is counted, never thrown, and is reported rather than refused', async () => {
   const c = clock();
   const srv = fakeServer((_b, i) => (i === 2 ? reply(500) : i === 3 ? (() => { throw new Error('synthetic'); })() : i === 4 ? reply(200, '{"jsonrpc":"2.0","result":{"isError":true}}') : reply(200, ok)));
   const r = await c.drive(run({ base: 'http://x', key: 'k', workload: 'active', durationMs: 60_000, cap: 1, clients: 1, ratePerMin: 6, memory, fetchImpl: srv.fetchImpl, now: c.now, sleep: c.sleep }));
   expect(r.active.errors).toBe(3);
   expect(r.active.ok).toBe(r.active.total - 3);
-  expect(workloadValid('active', r.counts, r.active)).toBe(false);
+  // errors are the measurement past saturation: reported with their counts, not a reason to refuse the point
+  expect(workloadValid('active', r.counts, r.active)).toBe(true);
+  // but a run where no call succeeded is not a measurement
+  expect(workloadValid('active', r.counts, { ...r.active, ok: 0 })).toBe(false);
 });
 
 test('an eviction (404 or -32001) is counted as evicted and invalidates the point', async () => {

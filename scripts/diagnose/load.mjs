@@ -163,10 +163,11 @@ export function latencyPercentiles(samples) {
 }
 
 // A refused request is data, not evidence that a workload ran successfully.
-// #5841: an active point is valid only with zero cap refusals and zero evictions (and no other failure): otherwise it
-// measured eviction, not load. `active` is the run's calls block.
+// #5841: an active point is valid only with zero cap refusals and zero evictions (issue #5841 Ask 5): otherwise it measured
+// eviction, not load. Call errors do NOT invalidate it: past saturation they ARE the measurement (P2028 pool timeouts at 1,000
+// clients), and the report states them with their codes; a run where no call succeeded is still refused. `active` is the run's calls block.
 export function workloadValid(workload, c, active) {
-  if (workload === 'active') return !!active && c.other === 0 && c.missingSession === 0 && c.capRefused === 0 && active.evicted === 0 && active.errors === 0 && c.ok === active.clients && active.total > 0;
+  if (workload === 'active') return !!active && c.missingSession === 0 && c.capRefused === 0 && active.evicted === 0 && c.ok === active.clients && active.ok > 0;
   return c.other === 0 && c.missingSession === 0 && c.closeFailed === 0
     && (workload === 'idle' || c.ok > 0)
     && (workload !== 'closed' || (c.capRefused === 0 && c.closeOk === c.ok));
