@@ -17,8 +17,9 @@
 --      are runnable, carry a process-family role (`process`, `process.*`), or are the `tasks` or `processes` parent.
 --      A `comment`, `chat-message`, `record` or any other typed row is never retyped, and no statement that names
 --      `node_type` can select a comment (the comment trigger fires on `UPDATE OF node_type`).
---   6. the CHECK `chk_nodes_task_role_runnable`: a task-family role only on a runnable row. The reverse (a runnable
---      row has a task role) is NOT enforced: `isRunnable` stays the thing that makes a node a task.
+--   6. the CHECK `chk_nodes_task_role_runnable`: a task-family role only on a runnable row, comment rows exempt (step 1
+--      does not write them, so the CHECK must not judge them). The reverse (a runnable row has a task role) is NOT
+--      enforced: `isRunnable` stays the thing that makes a node a task.
 --
 -- What it does not touch:
 --   * `node_revisions` is history and stays as captured. A restore maps an old capture forward in code
@@ -87,5 +88,7 @@ $task_role_family$;
 
 -- 6. The database rule, one way: a task-family role implies a runnable row.
 ALTER TABLE "nodes" DROP CONSTRAINT IF EXISTS "chk_nodes_task_role_runnable";
+-- #5489 review (Bindi F1, Ella F2, Bob): a comment row is exempt, exactly the class step 1 leaves alone, so no comment
+-- can make this ADD CONSTRAINT fail, and step 1 never has to write a comment row (a comment is never a task).
 ALTER TABLE "nodes" ADD CONSTRAINT "chk_nodes_task_role_runnable" CHECK (
-  NOT COALESCE("role" = 'task' OR "role" LIKE 'task.%', false) OR "is_runnable" IS TRUE);
+  "node_type" = 'comment' OR NOT COALESCE("role" = 'task' OR "role" LIKE 'task.%', false) OR "is_runnable" IS TRUE);
