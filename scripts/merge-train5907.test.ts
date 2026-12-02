@@ -86,6 +86,21 @@ describe('#5907 record', () => {
     expect(w.comments.get(5832)).toHaveLength(1);
     expect(w.messages).toHaveLength(1);
   });
+  it('finds an earlier batch announcement across chat pages without posting again', () => {
+    const w = world();
+    const run = (cmd: string, args: string[]) => {
+      if (cmd === 'hadron' && args[2] === 'read') {
+        const page = args.includes('--before')
+          ? { messages: [{ body: `Merge train batch ${HEAD}: prior announcement`, at: '2026-12-02T15:01:00Z' }], prevBefore: null }
+          : { messages: [{ body: 'other work', at: '2026-12-02T15:02:00Z' }], prevBefore: 12 };
+        return { code: 0, stdout: JSON.stringify(page), stderr: '' };
+      }
+      return w.run(cmd, args);
+    };
+    train.recordTrain(run, batch);
+    expect(w.messages).toEqual([]);
+    expect(w.comments.get(5812)).toHaveLength(1);
+  });
   it('refuses a PR whose current head does not match the recorded batch', () => {
     const w = world();
     const run = (cmd: string, args: string[]) => {
