@@ -329,3 +329,13 @@ describe('#5905 rerun coverage', () => {
     expect(result.reason).toMatch(/did not run/i);
   });
 });
+
+describe('#5905 diagnostic isolation', () => {
+  it('does not expose diagnostic build mode on the operator CLI', async () => {
+    // @ts-expect-error — plain .mjs module without declarations
+    const train = await import('./merge-train.mjs');
+    const io = { run: vi.fn(), out: vi.fn(), err: vi.fn() };
+    expect(train.main(['build', '1', '--operator', 'Maren', '--diagnostic'], io)).toBe(2);
+    expect(io.run).not.toHaveBeenCalled();
+  });
+});
