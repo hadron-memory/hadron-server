@@ -79,6 +79,9 @@ import { TEAM_DARK_EVENT_TYPE, teamHealthView } from '../../../lib/agentTasks/te
 import { normalizeWakeRoles, SATURATION_EVENT_TYPE, SATURATION_WAKE_ROLE_MAX_LENGTH, SATURATION_WAKE_ROLES_MAX } from '../../../lib/agentTasks/saturation.js';
 import { RELAUNCH_ALARM_DEFAULT_MINUTES, RELAUNCH_ALARM_MAX_MINUTES, RELAUNCH_ALARM_MIN_MINUTES } from '../../../lib/agentTasks/relaunchStuck.js';
 import { withRosterAppRead } from './resolvers.agentTaskMatching.js';
+import { appKeyCaller } from '../../../lib/appKeyScopes/scopes.js';
+import { isRunPrincipal } from '../../../lib/auth/runPrincipal.js';
+import { applyTeamReadStatementBudget, isPrismaBusyExhaustion, TeamReadBusyError } from '../../../lib/agentTasks/teamReadBudget.js';
 import {
   HOST_LAPSE_CHECK_INS_DEFAULT,
   HOST_LAPSE_CHECK_INS_MAX,
@@ -684,6 +687,23 @@ async function stallWindowsView(ctx: Context, appId: string) {
 
 // ── Queries ───────────────────────────────────────────────────────────────
 
+/**
+ * #5045: `teamHealth` for the App's own key (see the resolver). The key arm of `withReadableApp` judges the key under the
+ * App's shared anchors on one repeatable-read snapshot; the body takes the roster family's statement budget first (#4476,
+ * as the run arm of `withRosterAppRead` does), so a blocked statement is cancelled and answered as TEAM_READ_BUSY.
+ */
+async function readTeamHealthAsOwnKey(ctx: Context, appRef: string) {
+  try {
+    return await withReadableApp(ctx, appRef, async (readCtx, app) => {
+      await applyTeamReadStatementBudget(readCtx.db);
+      return teamHealthView(readCtx.db as never, app);
+    }, false, undefined, { coherent: true });
+  } catch (error) {
+    if (isPrismaBusyExhaustion(error)) throw new TeamReadBusyError(error);
+    throw error;
+  }
+}
+
 export const agentTaskAlarmQueries = {
   /** An App's effective stall windows, for its task audience (cor:agt:050:21). */
   agentTaskStallSchedule: async (_: unknown, { appRef }: { appRef: string }, ctx: Context) => {
@@ -716,9 +736,18 @@ export const agentTaskAlarmQueries = {
    * #4531 (hrn:node:hadronmemory.com:specs:cor:agt:050:34): whether the App's team is dark, the episode's start, and each
    * worker's oldest unacknowledged wake age, for whoever may read the App's tasks and events, through the roster's gate and
    * its refusal byte for byte (cor:agt:050:21, :23): anyone else is answered as for an App that does not exist.
+   *
+   * #5045 (cor:agt:050:23): the App's OWN key reads it too, as it reads the App's tasks and events (#1755), through the
+   * same key gate: `withReadableApp`'s key arm, i.e. `keyMayReadApp` under the App's shared authority anchors (own App
+   * only, live key, App and org not deleted, no session), on one repeatable-read snapshot. Read-only: a key yields no
+   * TaskActor. Another App's key, a revoked key and a deleted App or org get `withReadableApp`'s missing-App refusal,
+   * the same one the roster gate gives. Only THIS door gains the key arm: the shared roster helper and its other reads
+   * are unchanged (the #5045 gate's scope condition).
    */
   teamHealth: (_: unknown, { appRef }: { appRef: string }, ctx: Context) =>
-    withRosterAppRead(ctx, appRef, (readCtx, app) => teamHealthView(readCtx.db as never, app)),
+    !isRunPrincipal(ctx) && appKeyCaller(ctx)
+      ? readTeamHealthAsOwnKey(ctx, appRef)
+      : withRosterAppRead(ctx, appRef, (readCtx, app) => teamHealthView(readCtx.db as never, app)),
 
   /**
    * Every availability record in an App — its workers' and its model

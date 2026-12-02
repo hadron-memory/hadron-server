@@ -16,9 +16,13 @@ import { cleanDb } from '../../../test/helpers.js';
 import { generateId } from '../../../lib/id.js';
 import { runAsActor } from '../../../lib/requestActor.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
+import { toNaiveUtc } from '../../../lib/sessionActivity.js';
+import { runContext } from '../../../jobs/appRunDeps.js';
+import { testRunAgentId } from '../../../test/runAgent.js';
 import { resolvers, type Context } from './resolvers.js';
 
 const Q = resolvers.Query as any;
+const M = resolvers.Mutation as any;
 
 let member: { id: string };
 let stranger: { id: string };
@@ -84,7 +88,7 @@ describe('#5045 — the App\'s own key reads its own App\'s teamHealth', () => {
     const openedAt = new Date(Date.now() - 60_000);
     const eventId = generateId();
     await db.agentTeamEvent.create({ data: { id: eventId, appId: appX.id, type: 'team.dark', payload: {} } });
-    await db.$executeRaw`INSERT INTO team_dark_episodes (id, app_id, event_id, opened_at) VALUES (${generateId()}, ${appX.id}, ${eventId}, ${openedAt})`;
+    await db.$executeRaw`INSERT INTO team_dark_episodes (id, app_id, event_id, opened_at) VALUES (${generateId()}, ${appX.id}, ${eventId}, ${toNaiveUtc(openedAt)}::timestamp)`;
     const h = await health(appX.id, keyCtx());
     expect(h.dark).toBe(true);
     expect(new Date(h.episodeStart).getTime()).toBe(openedAt.getTime());
@@ -146,6 +150,17 @@ describe('#5045 — participants are unchanged', () => {
   it('a participant reads; a stranger gets the missing-App answer', async () => {
     expect((await health(appX.id, userCtx())).appId).toBe(appX.id);
     expect(await refusal(health(appX.id, userCtx(stranger.id)))).toBe(await missing(userCtx(stranger.id)));
+  });
+});
+
+describe('#5045 — a run still reads through the roster helper\'s run arm', () => {
+  it('a running automation with the App\'s team-snapshot grant reads teamHealth, as before', async () => {
+    const triggerId = (await db.agentSchedule.create({ data: { id: generateId(), organizationId: orgId, appId: appX.id,
+      name: 'Health automation', cron: '* * * * *', entryNodeUrn: 'hrn:node:th.example:flows:report' } })).id;
+    await M.setAutomationTeamSnapshotGrant({}, { appRef: appX.id, triggerKind: 'SCHEDULE', triggerId }, userCtx());
+    const run = await db.appRun.create({ data: { id: generateId(), organizationId: orgId, appId: appX.id, agentId: await testRunAgentId(db, orgId, appX.id),
+      userId: null, triggerKind: 'SCHEDULE', triggerId, entryNodeUrn: 'hrn:node:th.example:flows:report', status: 'RUNNING' } });
+    expect((await health(appX.id, runContext(db, run))).appId).toBe(appX.id);
   });
 });
 
