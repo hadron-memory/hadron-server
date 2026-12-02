@@ -24,6 +24,7 @@ import { resolveAppRef } from '../../../lib/entityRef/appRef.js';
 import { resolveWorkerRef } from '../../../lib/entityRef/workerRef.js';
 import { computeDueWakes } from '../../../lib/tickers/dueWakes.js';
 import { acknowledgeWakes } from '../../../lib/tickers/acknowledge.js';
+import { recordHostDeliveryAck } from '../../../lib/agentTasks/hostDelivery.js';
 import type { WakeProof } from '../../../lib/tickers/wakeProof.js';
 import { liveCaller } from '../../../lib/tickers/liveCaller.js';
 import { appKeyCaller, refuseSessionBound, requireKeyScope } from '../../../lib/appKeyScopes/scopes.js';
@@ -339,6 +340,9 @@ async function acknowledgeAsKeyBody(requestCtx: Context, key: { appKeyId: string
     ctx: requestCtx,
     requester: { appKeyId: key.appKeyId },
     proofs,
+    // #5735: an accepted acknowledgement by a key bound to a host is that host delivering (`prepareWorkers` re-judged
+    // the key's host inside this transaction).
+    ...(scope.hostId ? { onAccepted: (tx: Prisma.TransactionClient, now: Date) => recordHostDeliveryAck(tx, key.appId, scope.hostId!, now) } : {}),
     // #5799: the host key's use, in the acknowledgement's own transaction; `count` is the newly acknowledged only.
     beforeCommit: (tx, result) => recordHostKeyUseIfHostKey(tx, key, 'wake_ack', { count: result.acknowledged }),
     prepareWorkers: async (tx, batch) => {
