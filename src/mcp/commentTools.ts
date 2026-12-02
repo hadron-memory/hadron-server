@@ -27,6 +27,7 @@ import { z } from 'zod';
 import { GraphQLError } from 'graphql';
 import { publicErrorExtensions } from '../lib/errorDiagnostics.js';
 import type { HadronMcpServer as McpServer } from './hadronMcpServer.js';
+import { mcpDelegatedPrincipal } from './requestSession.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 import { commentFieldResolvers, type CommentView } from '../api/graphql/schema/resolvers.comments.js';
 import { userUrn } from '../lib/userHandle.js';
@@ -182,6 +183,7 @@ export function registerCommentTools(server: McpServer, deps: { db: PrismaClient
     roles: auth.roles as Context['roles'],
     organizationId: auth.organizationId ?? undefined,
     impersonation: auth.impersonation,
+    ...mcpDelegatedPrincipal(auth),
   });
 
   server.tool(

@@ -282,7 +282,7 @@ export interface BeginAssetUploadV2Input {
  * (roles + organizationId) so the controller can check write access
  * against the memory directly, without traversing an agent's gate.
  */
-export interface AssetCallerContextV2 extends AssetCallerContext {
+export interface AssetCallerContextV2 extends AssetCallerContext, Omit<AuthContext, 'userId' | 'appId'> {
   roles?: AuthContext['roles'];
   organizationId?: string;
   sessionId?: AuthContext['sessionId'];
@@ -349,18 +349,12 @@ export async function beginAssetUploadV2(
     throw new AssetUploadError('NOT_FOUND', 'memory not found');
   }
 
-  const gateAuth = {
-    userId: caller.userId,
-    appId: caller.appId,
-    roles: caller.roles,
-    organizationId: caller.organizationId,
-  };
-  const writeOk = await canWriteToMemory(db, gateAuth, memoryId);
+  const writeOk = await canWriteToMemory(db, caller, memoryId);
   if (!writeOk) {
     // #5849 (cor:api:140:03): a memory the caller cannot open answers exactly as a missing one, since memory URNs are
     // guessable and any difference is a cross-tenant existence oracle. Judged only after a write refusal, so a writer
     // is never refused for failing a read check; a caller who can open it keeps the ordinary denial.
-    if (!(await canReadMemory(db, gateAuth, memoryId))) {
+    if (!(await canReadMemory(db, caller, memoryId))) {
       throw new AssetUploadError('NOT_FOUND', 'memory not found');
     }
     throw new AssetUploadError(

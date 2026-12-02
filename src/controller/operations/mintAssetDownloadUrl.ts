@@ -78,12 +78,7 @@ export async function mintAssetDownloadUrl(
   // ids, and callers have no legitimate use for the distinction.
   const readOk = await canReadMemory(
     db,
-    {
-      userId: caller.userId,
-      appId: caller.appId,
-      roles: caller.roles,
-      organizationId: caller.organizationId,
-    },
+    caller,
     asset.memoryId,
   );
   if (!readOk) {

@@ -1,3 +1,4 @@
+import { projectAuthContext } from '../../../lib/auth/principalProjection.js';
 import { AppDeletePreviewCapacityError, previewAppDeleteAuthority, requireAppDeleteAccess } from './appDeleteAccess.js';
 import { isUndeletableSystemMemory, requireMemoryDeleteAccess } from './resolvers.memoryDeleteAccess.js';
 import { isReadOnlyImpersonation } from '../impersonationReadOnlyPlugin.js';
@@ -1531,10 +1532,8 @@ export const typeResolvers = {
     ) => {
       // #876: never resolve an asset under impersonation. Every other
       // asset surface denies impersonation outright, and this field
-      // would otherwise route around them — the ad-hoc auth object
-      // below cannot carry ctx.impersonation, so canReadMemory would
-      // evaluate the TARGET's ordinary access across all their orgs,
-      // not the session's org scope.
+      // would otherwise route around them. Impersonation must never expose an
+      // asset identifier, even when the memory gate could read the target.
       //
       // The stakes here are higher than a normal metadata read: asset
       // ids are the credential for the unauthenticated GET /assets/:id
@@ -1549,16 +1548,9 @@ export const typeResolvers = {
       if (asset.memoryId !== n.memoryId) {
         const readable = await canReadMemory(
           ctx.db,
-          {
-            userId: ctx.userId,
-            appId: ctx.appId,
-            // A readable parent is no grant on its cross-memory asset. Preserve
-            // the session boundary, including the sole PUBLIC-read exception.
-            sessionId: ctx.sessionId,
-            clientId: ctx.clientId,
-            roles: ctx.roles,
-            organizationId: ctx.organizationId,
-          },
+          // A readable parent grants no cross-memory asset access; project
+          // the principal, including request binding and credential kind.
+          projectAuthContext(ctx),
           asset.memoryId,
         );
         if (!readable) return null;
