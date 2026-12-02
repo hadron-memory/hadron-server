@@ -106,6 +106,7 @@ export const HELD = Object.freeze({
   BUILD_TASK_AMBIGUOUS: 'BUILD_TASK_AMBIGUOUS',
   HEAD_NOT_FROZEN: 'HEAD_NOT_FROZEN',
   NOT_READY: 'NOT_READY',
+  ALREADY_INCLUDED: 'ALREADY_INCLUDED',
   NO_READY_CALL: 'NO_READY_CALL',
   NO_MERGE_TASK: 'NO_MERGE_TASK',
   MERGE_TASK_AMBIGUOUS: 'MERGE_TASK_AMBIGUOUS',
@@ -522,6 +523,7 @@ export const DROP = Object.freeze({
   /** `git merge` stopped on a conflict; the merge was aborted and the worktree is back at the commit before it. */
   CONFLICT: 'CONFLICT',
   NOT_READY: 'NOT_READY',
+  ALREADY_INCLUDED: 'ALREADY_INCLUDED',
   /** `git fetch origin pull/<n>/head` failed (no such PR, or the fetch itself). */
   FETCH_FAILED: 'FETCH_FAILED',
   /** GitHub's PR record (head label and SHA, for the merge message) could not be read. */
@@ -641,16 +643,25 @@ export function build(run, { repo = DEFAULT_REPO, repoDir = process.cwd(), tmpdi
 
     const ref = info.label.replace(':', '/');
     const before = wt(['rev-parse', 'HEAD'], 'reading HEAD');
+    const ancestor = run('git', ['-C', worktree, 'merge-base', '--is-ancestor', fetched, before]);
+    if (ancestor.code === 0) { drop(n, DROP.ALREADY_INCLUDED, 'PR head is already an ancestor of the batch'); continue; }
+    if (ancestor.code !== 1) throw new DataError(`checking ancestry of #${n} failed (exit ${ancestor.code}); worktree ${worktree}`);
     const m = run('git', ['-C', worktree, 'merge', '--no-ff', '--no-edit', '-m', `Merge pull request #${n} from ${ref}`, fetched]);
     if (m.code === 0) {
-      merged.push({ number: n, head: fetched, ref, commit: wt(['rev-parse', 'HEAD'], 'reading HEAD') });
+      const commit = wt(['rev-parse', 'HEAD'], 'reading HEAD');
+      const parents = wt(['show', '-s', '--format=%P', commit], `reading #${n}'s merge parents`).split(' ');
+      if (parents.length !== 2 || parents[0] !== before || parents[1] !== fetched) {
+        throw new DataError(`merge of #${n} did not create the expected merge commit; worktree ${worktree}`);
+      }
+      merged.push({ number: n, head: fetched, ref, commit });
       continue;
     }
-    // Only a merge that stopped on a conflict leaves MERGE_HEAD. Anything else is not a conflict: stop loudly.
+    // MERGE_HEAD is necessary but not sufficient: a failed commit hook can leave it with no unresolved files.
     if (run('git', ['-C', worktree, 'rev-parse', '--quiet', '--verify', 'MERGE_HEAD']).code !== 0) {
       throw new DataError(`git merge of #${n} failed without a conflict (exit ${m.code}): ${firstLine(m.stderr || m.stdout)}; worktree ${worktree}`);
     }
     const files = wt(['diff', '--name-only', '--diff-filter=U'], `listing #${n}'s conflicts`).split('\n').filter(Boolean);
+    if (files.length === 0) throw new DataError(`git merge of #${n} failed without a conflict (exit ${m.code}): ${firstLine(m.stderr || m.stdout)}; worktree ${worktree}`);
     wt(['merge', '--abort'], `aborting #${n}'s merge`);
     if (wt(['rev-parse', 'HEAD'], 'reading HEAD') !== before || wt(['status', '--porcelain'], 'reading the worktree status') !== '') {
       throw new DataError(`aborting #${n}'s merge did not restore ${short(before)} cleanly; worktree ${worktree}`);
@@ -682,7 +693,7 @@ export function parseArgs(argv) {
   for (let i = 0; i < rest.length; i++) {
     const a = rest[i];
     if (a === '--json') opts.json = true;
-    else if (a === '--pr' && command !== 'test') opts.prs.push(positiveInt(rest[++i], '--pr'));
+    else if (a === '--pr' && command === 'list') opts.prs.push(positiveInt(rest[++i], '--pr'));
     else if (a === '--operator') opts.operator = required(rest[++i], '--operator');
     else if (a === '--repo' && command !== 'test') opts.repo = required(rest[++i], '--repo');
     else if (command === 'test' && a === '--worktree') opts.worktree = required(rest[++i], '--worktree');

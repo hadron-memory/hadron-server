@@ -13,7 +13,7 @@
  * the network, so it runs only with MERGE_TRAIN_ANCHOR=1 from a hadron-server checkout; the PR gives the command.
  */
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 // @ts-expect-error — plain .mjs script, no type declarations by design
@@ -222,6 +222,38 @@ describe('#5904 build: a conflicting PR is dropped and named, the rest continue'
   });
 });
 
+describe('#5904 merge outcomes', () => {
+  it('does not claim the same PR twice or an ancestor already in the base as a new merge', () => {
+    const fx = fixture();
+    const repeated = build(fx, [1, 1, 2]);
+    expect(repeated.merged.map((m: {number: number}) => m.number)).toEqual([1, 2]);
+    expect(repeated.dropped).toContainEqual(expect.objectContaining({ number: 1, reason: 'ALREADY_INCLUDED' }));
+    const inBase = build(fx, [1], { base: fx.heads[1], historical: true });
+    expect(inBase.merged).toEqual([]);
+    expect(inBase.dropped).toContainEqual(expect.objectContaining({ number: 1, reason: 'ALREADY_INCLUDED' }));
+    // A distinct earlier PR can contain this PR's head without having the same PR number.
+    const seed = join(root, 'seed');
+    git(seed, 'switch', '-q', '-c', 'contains-pr1', fx.heads[1]);
+    writeFileSync(join(seed, 'extra.txt'), 'extra\n');
+    git(seed, 'add', '.'); git(seed, 'commit', '-q', '-m', 'contains PR 1');
+    fx.heads[7] = git(seed, 'rev-parse', 'HEAD');
+    git(seed, 'push', '-q', 'origin', 'HEAD:refs/pull/7/head');
+    const included = build(fx, [7, 1]);
+    expect(included.merged.map((m: {number: number}) => m.number)).toEqual([7]);
+    expect(included.dropped).toContainEqual(expect.objectContaining({ number: 1, reason: 'ALREADY_INCLUDED' }));
+  });
+  it('stops loudly when a clean merge fails its commit hook, rather than reporting a conflict', () => {
+    const fx = fixture();
+    const hooks = join(root, 'hooks');
+    mkdirSync(hooks);
+    const hook = join(hooks, 'commit-msg');
+    writeFileSync(hook, '#!/bin/sh\nexit 1\n');
+    chmodSync(hook, 0o755);
+    git(fx.clone, 'config', 'core.hooksPath', hooks);
+    expect(() => build(fx, [1])).toThrow(/failed without a conflict/);
+  });
+});
+
 describe('#5904 build: the TMPDIR and the worktree', () => {
   it('refuses a TMPDIR whose path would push the Postgres socket past its limit, before creating anything', () => {
     const fx = fixture();
@@ -317,6 +349,48 @@ describe('#5904 current-head readiness', () => {
   });
 });
 
+describe('#5904 default readiness path', () => {
+  it('uses list facts to merge an eligible live PR and drops it when readiness is revoked', () => {
+    const fx = fixture();
+    const gitRunner = runner(fx);
+    let allowed = true;
+    const run = (cmd: string, args: string[]) => {
+      const ok = (value: unknown) => ({ code: 0, stdout: JSON.stringify(value), stderr: '' });
+      const url = `https://github.com/${REPO}/pull/1`;
+      if (cmd === 'git') return gitRunner.run(cmd, args);
+      if (cmd === 'gh') {
+        if (args[1]?.includes('/files?') || args[1]?.includes('/comments?')) return { code: 0, stdout: '', stderr: '' };
+        if (args[1]?.endsWith('/pulls/1')) {
+          return args.includes('{label: .head.label, head: .head.sha}')
+            ? ok({ label: 'example:pr-1', head: fx.heads[1] })
+            : ok({ draft: false, head: fx.heads[1], ref: 'pr-1', state: 'clean', prState: 'open' });
+        }
+      }
+      if (cmd === 'hadron' && args[1] === 'task' && args[2] === 'list') {
+        const tasks = args.includes('--parent')
+          ? [{ id: 'c', handle: 'C', parentTaskId: 'b', status: 'STARTED', assignee: {id:'owner'}, properties:{} }]
+          : [{ id:'b', handle:'B', parentTaskId:'root', properties:{} }, { id:'m', handle:'M', parentTaskId:'c', status:'PENDING', createdBy:{id:'owner'}, assignee:{name:'test'}, properties:{} }];
+        return ok({ tasks, hasMore:false });
+      }
+      if (cmd === 'hadron' && args[1] === 'events') {
+        const type = args[args.indexOf('--type') + 1];
+        return ok({events: type === 'pr.frozen' ? (args[args.indexOf('--task') + 1] === 'b' ? [{payload:{head:fx.heads[1], pullRequest:url}}] : []) : [{type:'pr.ready',payload:{head:fx.heads[1]}}], hasMore:false});
+      }
+      if (cmd === 'hadron' && args[1] === 'pr') return ok({ready:allowed, slots:[]});
+      throw new Error(`unexpected command ${cmd} ${args.join(' ')}`);
+    };
+    const options = {repo:REPO, repoDir:fx.clone, tmpdir:fx.tmp, prs:[train.parsePrSpec('1')], operator:'test'};
+    expect(train.list(run, {repo:REPO, prs:[1], operator:'test'})[0].reasons).toEqual([]);
+    const initial = train.build(run, options);
+    expect(initial.dropped).toEqual([]);
+    expect(initial.merged).toHaveLength(1);
+    allowed = false;
+    const refused = train.build(run, options);
+    expect(refused.merged).toHaveLength(0);
+    expect(refused.dropped).toContainEqual(expect.objectContaining({reason:'NOT_READY'}));
+  });
+});
+
 describe('#5904 build: the command line', () => {
   it('needs at least one PR, takes <n> or <n>@<40-hex sha>, accepts --no-push and refuses --push (build never pushes)', () => {
     const err: string[] = [];
@@ -325,6 +399,7 @@ describe('#5904 build: the command line', () => {
     expect(train.main(['build', '12x'], io)).toBe(2);
     expect(train.main(['build', '12@abc'], io)).toBe(2);
     expect(train.main(['build', '12', '--push'], io)).toBe(2);
+    expect(train.main(['build', '12', '--operator', 'test', '--pr', '5'], io)).toBe(2);
     expect(train.main(['build', '12'], io)).toBe(2);
     expect(train.main(['build', '12', '--historical', '--base', 'abc'], io)).toBe(2);
     expect(train.main(['build', '12', '--historical', '--no-push'], io)).toBe(2);
