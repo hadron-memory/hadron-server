@@ -239,7 +239,7 @@ export async function createPendingGrant(tx: Prisma.TransactionClient, args: Cre
     if (agents.length === 0 || !(await isAgentInstalledAndLicensed(tx, appId, holder.id))) throw new GrantCreateRefusal('GRANT_HOLDER_NOT_ALLOWED');
   } else if (holder.kind === 'app' && (args.action === 'secret.use' || APP_READ_ACTIONS.has(args.action)) && !me && holder.id === appId) {
     // Only this App's run may consume an App-held use grant; keep the holder alive until insertion.
-    const apps = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM apps WHERE id = ${holder.id} AND deleted_at IS NULL FOR SHARE`;
+    const apps = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM apps WHERE id = ${holder.id} AND deleted_at IS NULL AND uninstalled_at IS NULL FOR SHARE`;
     if (apps.length === 0) throw new GrantCreateRefusal('GRANT_HOLDER_NOT_ALLOWED');
   } else if (holder.kind === 'user' && args.action === SECRET_REVEAL_ACTION) {
     // #3998: a PERSON holds a secret.reveal grant (the one action that reads its secret on a server-hosted passkey page). Live,
@@ -352,7 +352,7 @@ export async function createPendingGrant(tx: Prisma.TransactionClient, args: Cre
       throw new GrantCreateRefusal('GRANT_VALUES_INVALID', 'keys differ from the declared parameters');
     }
     if (has('branch')) {
-      const app = await tx.app.findFirst({ where: { id: appId, deletedAt: null }, select: { organizationId: true } });
+      const app = await tx.app.findFirst({ where: { id: appId, deletedAt: null, uninstalledAt: null }, select: { organizationId: true } });
       if (typeof vals.memory !== 'string' || (app?.organizationId != null && vals.memory === app.organizationId)) {
         throw new GrantCreateRefusal('GRANT_VALUES_INVALID', 'branch is not a loc-prefix');
       }
@@ -378,7 +378,7 @@ export async function createPendingGrant(tx: Prisma.TransactionClient, args: Cre
     if (writes) {
       const ids = (Array.isArray(v) ? v : [v]) as string[];
       if (new Set(ids).size !== ids.length) throw refuse();
-      const app = await tx.app.findFirst({ where: { id: appId, deletedAt: null }, select: { id: true, organizationId: true, ownerUserId: true } });
+      const app = await tx.app.findFirst({ where: { id: appId, deletedAt: null, uninstalledAt: null }, select: { id: true, organizationId: true, ownerUserId: true } });
       if (!app) throw refuse();
       for (const id of ids) {
         const memory = await tx.memory.findFirst({ where: { id, deletedAt: null }, select: WRITE_GRANT_TARGET_SELECT });
@@ -387,7 +387,7 @@ export async function createPendingGrant(tx: Prisma.TransactionClient, args: Cre
       continue;
     }
     if (!Array.isArray(v)) {
-      const app = await tx.app.findFirst({ where: { id: appId, deletedAt: null }, select: { organizationId: true } });
+      const app = await tx.app.findFirst({ where: { id: appId, deletedAt: null, uninstalledAt: null }, select: { organizationId: true } });
       if (app?.organizationId != null && v === app.organizationId) continue; // form (a)
     }
     const ids = (Array.isArray(v) ? v : [v]) as string[];
