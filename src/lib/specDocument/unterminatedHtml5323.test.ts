@@ -101,7 +101,7 @@ describe('#5323 a fence that only marked opens under a line-head type 1 end tag 
   it('the fence every reader opens is not this rule: left as written', () => {
     // The end tag interrupts no paragraph, shares its line, is indented code, or a blank line ends the block: every reader opens the fence.
     // Behind a bare `<!` the same: text after the end tag on its line, or a paragraph line above it.
-    for (const body of ['x\n</textarea>\n~~~', '</textarea> x\n~~~', '    </textarea>\n~~~', '</textarea>\n\n~~~', '<!\n\n</textarea> x\n~~~', '<!\nx\n</textarea>\n~~~']) {
+    for (const body of ['x\n</textarea>\n~~~', '</textarea> x\n~~~', '    </textarea>\n~~~', '</textarea>\n\n~~~', '<!\n\n</textarea> x\n~~~', '<!\nx\n</textarea>\n~~~', '<!\n\n```\n</textarea>\n~~~']) {
       expect(losers(body), body).toEqual(['commonmark.js', 'markdown-it', 'marked']);
       expect(escapeUnterminatedHtml(body), body).toBe(body);
     }
