@@ -153,20 +153,21 @@ const sessionEventMemoryReads = new WeakMap<Context, Promise<SessionEventMemoryS
  */
 async function callerMayReadShares(
   ctx: Context,
-  g: { id: string; class?: string; userId?: string | null },
+  parent: { id: string; class?: string; userId?: string | null },
 ): Promise<boolean> {
   // Fast path: a loaded, non-personal class needs no scoping fields.
-  if (g.class !== undefined && g.class !== 'personal') return false;
-  let cls = g.class;
-  let uId = g.userId;
-  if (cls === undefined || uId === undefined) {
-    const m = await ctx.db.memory.findUnique({ where: { id: g.id }, select: { class: true, userId: true } });
+  if (parent.class !== undefined && parent.class !== 'personal') return false;
+  let memoryClass = parent.class;
+  let ownerUserId = parent.userId;
+  if (memoryClass === undefined || ownerUserId === undefined) {
+    // #5858: a rejected lookup propagates as an error from both fields (never read as false); pinned in resolvers.canSeeShares5858.test.ts.
+    const m = await ctx.db.memory.findUnique({ where: { id: parent.id }, select: { class: true, userId: true } });
     if (!m) return false;
-    cls = m.class;
-    uId = m.userId;
+    memoryClass = m.class;
+    ownerUserId = m.userId;
   }
-  if (cls !== 'personal') return false;
-  return isStrictOwner(ctx, uId);
+  if (memoryClass !== 'personal') return false;
+  return isStrictOwner(ctx, ownerUserId);
 }
 
 function sessionEventMemoryIds(ctx: Context, parentSessionId: string): Promise<string[]> {
