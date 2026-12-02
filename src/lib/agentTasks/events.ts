@@ -84,7 +84,8 @@ export const PASSIVE_EVENT_TYPES = ['task.warning', 'task.edited', 'task.propert
 export const RECORDED_TASK_WARNING_CODES = ['task.create.no-source', 'task.finish.open-children'] as const;
 export type RecordedTaskWarningCode = (typeof RECORDED_TASK_WARNING_CODES)[number];
 
-export const TASK_EDIT_FIELDS = ['title', 'description', 'tags', 'requirements', 'startBy', 'finishBy', 'closeSessionWhenDone', 'references'] as const;
+// #5910: finishWithChild is an edit like closeSessionWhenDone (cor:agt:050:09), never an assignee's properties write (:28).
+export const TASK_EDIT_FIELDS = ['title', 'description', 'tags', 'requirements', 'startBy', 'finishBy', 'closeSessionWhenDone', 'references', 'finishWithChild'] as const;
 export type TaskEditField = typeof TASK_EDIT_FIELDS[number];
 
 /**
@@ -125,7 +126,11 @@ export type TaskEventPayload =
   | { type: 'task.started' }
   | { type: 'task.progress' }
   | { type: 'task.finding-disposed'; findingId: string; disposition: 'fixed' | 'accepted' | 'deferred' | 'rejected' }
-  | { type: 'task.finished'; outcome: string; findingCounts?: FindingCounts }
+  /**
+   * #5910: `finishedByChildTaskId` is set only on a finish the PLATFORM made for a task marked finishWithChild (its actor is
+   * {@link PLATFORM_ACTOR}): the direct child whose finish completed it, whose outcome it copied.
+   */
+  | { type: 'task.finished'; outcome: string; findingCounts?: FindingCounts; finishedByChildTaskId?: string }
   | { type: 'task.cancelled'; fromStatus: 'backlog' | 'pending' | 'started'; openChildCount: number }
   /** #2651: the code only. The optional reason text is on the task row, never here (cor:agt:050:29). */
   | { type: 'task.handed-back'; code: TaskHandBackCode }
@@ -212,7 +217,11 @@ function payloadJson(e: TaskEventPayload): Prisma.InputJsonObject {
       return {};
     case 'task.finding-disposed': return { findingId: e.findingId, disposition: e.disposition };
     case 'task.finished':
-      return { outcome: e.outcome, ...(e.findingCounts !== undefined ? { findingCounts: e.findingCounts } : {}) };
+      return {
+        outcome: e.outcome,
+        ...(e.findingCounts !== undefined ? { findingCounts: e.findingCounts } : {}),
+        ...(e.finishedByChildTaskId !== undefined ? { finishedByChildTaskId: e.finishedByChildTaskId } : {}),
+      };
     case 'task.cancelled':
       return { fromStatus: e.fromStatus, openChildCount: e.openChildCount };
     case 'task.handed-back':

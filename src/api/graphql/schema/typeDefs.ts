@@ -3586,21 +3586,21 @@ export const typeDefs = `#graphql
     approvedByUser: NodeRevisionEditor
     "#1591 — the approving principal when no user is known, e.g. app:<id>. Null when no such principal was recorded, and null when the revision was captured in an encrypted memory, where the approval record is not returned (hrn:node:hadronmemory.com:specs:cor:dmo:120:00, hrn:node:hadronmemory.com:specs:cor:dmo:120:10)."
     approvedByInfo: String
-    "#1591 — when this revision was approved; null unless it was approved before it was edited away, and null when the revision was captured in an encrypted memory, where the approval record is not returned (hrn:node:hadronmemory.com:specs:cor:dmo:120:00, hrn:node:hadronmemory.com:specs:cor:dmo:120:10)."
+    "#1591, #5481 — when the approval this revision carries was recorded; null when it carries none, and null when the revision was captured in an encrypted memory, where the approval record is not returned (hrn:node:hadronmemory.com:specs:cor:dmo:120:00, hrn:node:hadronmemory.com:specs:cor:dmo:120:10). A revision carries the approval recorded at it, and so does each later revision that left the title, abstract and content unchanged (revisionApproval.recordedAtRevision names the revision it was recorded at)."
     approvedAt: DateTime
     "#1591 — approval hash v1 recorded when this revision was approved. Null when none was recorded, and null when the revision was captured in an encrypted memory, where the approval record is not returned (hrn:node:hadronmemory.com:specs:cor:dmo:120:00, hrn:node:hadronmemory.com:specs:cor:dmo:120:10)."
     approvalHash: String
-    "#1838 — was THIS revision approved (for pinning)? Not whether the node is approved now (that is Node.approvalStatus). A revision counts as approved when some recorded approval covers exactly its hashed content, whichever revision the approval was recorded on (Holger's R7, hrn:node:hadronmemory.com:specs:cor:dmo:060:04)."
+    "#1838, #5481 — is THIS revision approved (for pinning and for serving)? Not whether the node is approved now (that is Node.approvalStatus). A revision is approved only when an approval is recorded at it: the revision the approval was made at, and each later revision that left the title, abstract and content unchanged, which keeps the approval in force (hrn:node:hadronmemory.com:specs:cor:dmo:120:04). A revision whose text only equals a text approved at another revision is not approved (Holger, 2026-11-28; this reverses the earlier rule in hrn:node:hadronmemory.com:specs:cor:dmo:060:04)."
     revisionApproval: RevisionApproval!
     createdAt: DateTime!
   }
 
-  "#1838 — whether one revision was approved, and by which recorded approval."
+  "#1838, #5481 — whether one revision is approved, and by which recorded approval."
   type RevisionApproval {
     "NOT_APPLICABLE inside an encrypted memory; APPROVED or NOT_APPROVED otherwise (never SUPERSEDED: that is about the live text)."
     state: NodeApprovalState!
     approved: Boolean!
-    "The revision the covering approval was recorded at; it can differ from this revision when only metadata changed, or the text recurs."
+    "The revision the approval was recorded at. Lower than this revision when the revisions in between changed only metadata (tags, role, location and the like), never the title, abstract or content."
     recordedAtRevision: Int
     "Null unless state is APPROVED; state is NOT_APPLICABLE, and the approval record is not returned, when the revision was captured in, or the node is now in, an encrypted memory (hrn:node:hadronmemory.com:specs:cor:dmo:120:00, hrn:node:hadronmemory.com:specs:cor:dmo:120:10)."
     approvedBy: String
@@ -19136,6 +19136,18 @@ export const typeDefs = `#graphql
     """
     closeSessionWhenDone: Boolean!
     """
+    #5910 (hrn:node:hadronmemory.com:specs:cor:agt:050:08, an exception to who finishes a task): when true, the platform
+    finishes this task, if it is started, in the same transaction as the finish of its last direct child, once every
+    direct child is finished (a cancelled, pending, started or backlog child blocks it). It takes that child's outcome,
+    summary and evidence, with the note "Finished by its children" first in its summary (the child's summary is copied
+    whole, so the result may exceed the summary input limit by the note), and its task.finished event has no actor. Per
+    level: its own parent is finished in turn only if that parent is marked too. A parent finished this way asks no
+    session end. Not finished, and left started for its owner to finish by hand (who is woken as today), when the
+    copied outcome is outside the team's outcome set or the task is a review seat with no verdict at its head. A
+    cancelled child blocks it for good; clearing the flag returns the task to a finish by hand. False unless set.
+    """
+    finishWithChild: Boolean!
+    """
     #1709 — the request this task's finish or cancellation made that its worker assignee end its session
     (hrn:node:hadronmemory.com:specs:cor:agt:050:10); null when none was made (closeSessionWhenDone false, a person
     assignee, or no open session; #4223: for a worker of a SHORT_LIVED Agent, another pending or started task is still
@@ -20672,6 +20684,8 @@ export const typeDefs = `#graphql
     finishBy: DateTime
     "Null clears to false; omission preserves the stored choice."
     closeSessionWhenDone: Boolean
+    "#5910 (hrn:node:hadronmemory.com:specs:cor:agt:050:09): set by whoever may edit the task, never by an assignee's properties-only write (TASK_NOT_OWNER). Null clears to false; omission preserves it. See AgentTask.finishWithChild."
+    finishWithChild: Boolean
     "#2649 (hrn:node:hadronmemory.com:specs:cor:agt:050:09): a list replaces the whole list, order kept; null or an empty list clears it; omission leaves it. The task.edited event names references, never the values."
     references: [AgentTaskReferenceInput!]
   }
@@ -20695,6 +20709,8 @@ export const typeDefs = `#graphql
     tags: [String!]
     references: [AgentTaskReferenceInput!]
     closeSessionWhenDone: Boolean
+    "#5910: left out or null, the clone keeps the source's flag; true or false sets it. See AgentTask.finishWithChild."
+    finishWithChild: Boolean
     "A priority you name and may not set is refused, as on a create; a copied one you may not set is left out."
     priority: Int
     properties: JSON
@@ -20780,6 +20796,8 @@ export const typeDefs = `#graphql
     references: [AgentTaskReferenceInput!]
     "Defaults to false: the assignee's session ends only when whoever assigns the task asks (hrn:node:hadronmemory.com:specs:cor:agt:050:10)."
     closeSessionWhenDone: Boolean
+    "#5910 (hrn:node:hadronmemory.com:specs:cor:agt:050:08): defaults to false. Whoever creates the task may set it. See AgentTask.finishWithChild."
+    finishWithChild: Boolean
     """
     #1754 — PENDING (the default) or BACKLOG
     (hrn:node:hadronmemory.com:specs:cor:agt:050:02). A BACKLOG task is parked: it takes no assignee (BAD_USER_INPUT),
