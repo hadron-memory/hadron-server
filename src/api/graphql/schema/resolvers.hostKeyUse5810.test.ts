@@ -16,6 +16,7 @@ import { APP_KEY_PREFIX, hashAppKey } from '../../../middleware/auth.js';
 import { joinHostForKey } from '../../../test/agentTeamHost.js';
 import { composeAppEventUrn } from '../../../lib/entityRef/appEventRef.js';
 import { resolvers, type Context } from './resolvers.js';
+import { recordedKeyCall, useCountOf } from '../../../lib/hostOperations/hostKey.js';
 
 vi.mock('../../../integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../../../lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
@@ -51,7 +52,7 @@ beforeEach(async () => {
   await M.grantAppKeyScope({}, { id: hostKey.id, scope: 'host:operate', hostId: 'orca1' }, { db, userId: manager.id, roles: ['READER'] } as Context);
 });
 
-type Door = { name: string; at: string; call: (ref: string, c: Context) => Promise<unknown> };
+type Door = { name: string; at: string; expect?: string; call: (ref: string, c: Context) => Promise<unknown> };
 
 /**
  * Every door of the issue's first scope bullet: the callers of `withReadableApp` (and of its roster sibling
@@ -64,13 +65,13 @@ const DOORS: Door[] = [
   { name: 'agentTeamEventsPage', at: 'resolvers.agentTask.ts:3261', call: (r, c) => Q.agentTeamEventsPage({}, { appRef: r }, c) },
   { name: 'agentTaskExternalIdChanges', at: 'resolvers.agentTask.ts:3301', call: (r, c) => Q.agentTaskExternalIdChanges({}, { appRef: r }, c) },
   { name: 'teamAvailability', at: 'resolvers.agentTaskAlarms.ts:717', call: (r, c) => Q.teamAvailability({}, { appRef: r }, c) },
-  { name: 'teamRoster', at: 'resolvers.agentTaskMatching.ts:102 (withRosterAppRead)', call: (r, c) => Q.teamRoster({}, { appRef: r }, c) },
-  { name: 'saturationAlarmWakeRoles', at: 'resolvers.agentTaskAlarms.ts:686 (withRosterAppRead)', call: (r, c) => Q.saturationAlarmWakeRoles({}, { appRef: r }, c) },
-  { name: 'externalTasksReport', at: 'resolvers.agentTaskAlarms.ts:693 (withRosterAppRead)', call: (r, c) => Q.externalTasksReport({}, { appRef: r }, c) },
-  { name: 'appRoleLists', at: 'resolvers.agentTaskAlarms.ts:700 (withRosterAppRead)', call: (r, c) => Q.appRoleLists({}, { appRef: r }, c) },
-  { name: 'teamHealth', at: 'resolvers.agentTaskAlarms.ts:708 (withRosterAppRead)', call: (r, c) => Q.teamHealth({}, { appRef: r }, c) },
-  { name: 'teamMetrics', at: 'resolvers.teamMetrics.ts:32 (withRosterAppRead)', call: (r, c) => Q.teamMetrics({}, { appRef: r }, c) },
-  { name: 'teamUtilization', at: 'resolvers.utilization.ts:23 (withRosterAppRead)', call: (r, c) => Q.teamUtilization({}, { appRef: r }, c) },
+  { name: 'teamRoster', at: 'resolvers.agentTaskMatching.ts:102 (withRosterAppRead)', expect: 'APP_NOT_FOUND', call: (r, c) => Q.teamRoster({}, { appRef: r }, c) },
+  { name: 'saturationAlarmWakeRoles', at: 'resolvers.agentTaskAlarms.ts:686 (withRosterAppRead)', expect: 'APP_NOT_FOUND', call: (r, c) => Q.saturationAlarmWakeRoles({}, { appRef: r }, c) },
+  { name: 'externalTasksReport', at: 'resolvers.agentTaskAlarms.ts:693 (withRosterAppRead)', expect: 'APP_NOT_FOUND', call: (r, c) => Q.externalTasksReport({}, { appRef: r }, c) },
+  { name: 'appRoleLists', at: 'resolvers.agentTaskAlarms.ts:700 (withRosterAppRead)', expect: 'APP_NOT_FOUND', call: (r, c) => Q.appRoleLists({}, { appRef: r }, c) },
+  { name: 'teamHealth', at: 'resolvers.agentTaskAlarms.ts:708 (withRosterAppRead)', expect: 'APP_NOT_FOUND', call: (r, c) => Q.teamHealth({}, { appRef: r }, c) },
+  { name: 'teamMetrics', at: 'resolvers.teamMetrics.ts:32 (withRosterAppRead)', expect: 'APP_NOT_FOUND', call: (r, c) => Q.teamMetrics({}, { appRef: r }, c) },
+  { name: 'teamUtilization', at: 'resolvers.utilization.ts:23 (withRosterAppRead)', expect: 'APP_NOT_FOUND', call: (r, c) => Q.teamUtilization({}, { appRef: r }, c) },
   { name: 'accountUsageAccounts', at: 'resolvers.accountUsage.ts:85', call: (r, c) => Q.accountUsageAccounts({}, { appRef: r }, c) },
   { name: 'accountUsageProjection', at: 'resolvers.accountUsage.ts:92', call: (r, c) => Q.accountUsageProjection({}, { appRef: r, account: 'a' }, c) },
   { name: 'reviewQualityReport', at: 'resolvers.reviewQuality.ts:110', call: (r, c) => Q.reviewQualityReport({}, { appRef: r, month: '2026-11' }, c) },
@@ -88,8 +89,11 @@ describe('#5803 a host key calling a door on its own App leaves exactly one Host
     it(`${d.name} (${d.at})`, async () => {
       const outcome = await outcomeOf(d.call(app.id, keyCtx(hostKey)));
       OUTCOME.set(d.name, outcome);
+      // The expected outcome is written down per door: a door that changes its answer fails here, not silently.
+      const expected = d.expect ?? 'ADMITTED';
+      expect(outcome).toBe(expected);
       const rows = await uses(hostKey.id);
-      expect(rows.map((r) => [r.action, r.refusedCode]), `outcome ${outcome}`).toEqual([['read', outcome === 'ADMITTED' ? null : outcome]]);
+      expect(rows.map((r) => [r.action, r.refusedCode])).toEqual([['read', expected === 'ADMITTED' ? null : expected]]);
     });
   }
 
@@ -226,6 +230,23 @@ describe('#5803 globalSearch by a host key (resolvers.query.org.ts, taskReadGate
   });
 });
 
+describe('#5810 globalSearch records the number of hits it returned (0 for an empty search)', () => {
+  it('an empty search is a use of count 0', async () => {
+    const out = await Q.globalSearch({}, { query: 'zzz-no-such-task', entityTypes: ['agentTask'], orgRef: org.id }, keyCtx(hostKey));
+    expect(out.hits).toHaveLength(0);
+    expect((await uses(hostKey.id)).map((r) => [r.action, r.count, r.refusedCode])).toEqual([['read', 0, null]]);
+  });
+  it('another organization (the early empty return) is a use of count 0', async () => {
+    const other = await db.organization.create({ data: { name: 'Elsewhere2', urn: `else5810-${Math.floor(Math.random() * 1e6)}.example` }, select: { id: true } });
+    await Q.globalSearch({}, { query: 'T', entityTypes: ['agentTask'], orgRef: other.id }, keyCtx(hostKey));
+    expect((await uses(hostKey.id)).map((r) => [r.action, r.count])).toEqual([['read', 0]]);
+  });
+  it('a non-empty answer records its hit count, not 1 (useCountOf counts hits)', () => {
+    expect(useCountOf({ hits: [{}, {}, {}], total: 3 })).toBe(3);
+    expect(useCountOf({ hits: [], total: 0 })).toBe(0);
+  });
+});
+
 describe('#5810 counts: a list is its length, one object is 1, an empty or absent answer is 0', () => {
   let taskId: string;
   beforeEach(async () => {
@@ -274,15 +295,16 @@ describe('#5810 a refusal inside the call\'s own transaction keeps its record (t
     await expect(Q.agentTasks({}, { appRef: app.id }, keyCtx(hostKey))).rejects.toMatchObject({ extensions: { code: 'APP_NOT_FOUND' } });
     expect((await uses(hostKey.id)).map((r) => [r.action, r.hostId, r.refusedCode])).toEqual([['read', 'orca1', 'APP_NOT_FOUND']]);
   });
-  it('a refused write inside a caller\'s transaction that then rolls back keeps its row (recorded on the outer client)', async () => {
+  it('a refused task write records its row on the context\'s own client, apart from the write\'s transaction', async () => {
     const made = await M.createAgentTask({}, { input: { appRef: app.id, title: 'T', closeSessionWhenDone: false } }, { db, userId: manager.id, roles: ['READER'] } as Context);
     await db.hostKeyUse.deleteMany({});
-    await expect(db.$transaction(async (tx) => {
-      await expect(M.updateAgentTask({}, { taskRef: made.id, input: { title: 'Y' } }, { ...keyCtx(hostKey), db } as Context)).rejects.toBeTruthy();
-      await tx.$executeRawUnsafe('SELECT 1');
-      throw new Error('roll back');
-    })).rejects.toThrow('roll back');
-    expect((await uses(hostKey.id)).map((r) => [r.action, r.refusedCode])).toEqual([['task_write', 'TASK_NOT_FOUND']]);
+    await expect(M.updateAgentTask({}, { taskRef: made.id, input: { title: 'Y' } }, keyCtx(hostKey))).rejects.toBeTruthy();
+    expect((await uses(hostKey.id)).map((r) => [r.action, r.count, r.refusedCode])).toEqual([['task_write', null, 'TASK_NOT_FOUND']]);
+  });
+  it('a call that throws a plain Error (no code) still leaves one row with INTERNAL_SERVER_ERROR, and the Error is rethrown unchanged', async () => {
+    const boom = new Error('database went away');
+    await expect(recordedKeyCall(db, { appKeyId: hostKey.id, appId: app.id }, 'read', () => Promise.reject(boom))).rejects.toBe(boom);
+    expect((await uses(hostKey.id)).map((r) => [r.action, r.count, r.refusedCode])).toEqual([['read', null, 'INTERNAL_SERVER_ERROR']]);
   });
 });
 
@@ -304,6 +326,9 @@ describe('#5810 a key is never ADMITTED at a task write door: the call changes n
 describe('#5810 the CHECK: task_write is only ever a refusal', () => {
   it('a task_write row with no refused_code is rejected by chk_host_key_uses_shape', async () => {
     await expect(db.hostKeyUse.create({ data: { id: generateId(), appKeyId: hostKey.id, appId: app.id, hostId: 'orca1', action: 'task_write' } })).rejects.toThrow(/chk_host_key_uses_shape/);
+  });
+  it('a refused task_write row carrying a count is rejected (the schema says a null count)', async () => {
+    await expect(db.hostKeyUse.create({ data: { id: generateId(), appKeyId: hostKey.id, appId: app.id, hostId: 'orca1', action: 'task_write', refusedCode: 'TASK_NOT_FOUND', count: 2 } })).rejects.toThrow(/chk_host_key_uses_shape/);
   });
   it('a refused task_write row is accepted', async () => {
     await expect(db.hostKeyUse.create({ data: { id: generateId(), appKeyId: hostKey.id, appId: app.id, hostId: 'orca1', action: 'task_write', refusedCode: 'TASK_NOT_FOUND' } })).resolves.toBeTruthy();

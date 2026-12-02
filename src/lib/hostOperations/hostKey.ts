@@ -137,11 +137,11 @@ export async function recordHostKeyUseApart(
 }
 
 /** The call being recorded by its own door, or by an enclosing {@link recordedKeyCall}: a nested wrapper must not record it a second time. */
-const useRecordedByCaller = new AsyncLocalStorage<true>();
+const suppressNestedUseRecording = new AsyncLocalStorage<true>();
 
 /** Run `fn` as a call whose host-key use its caller records itself (the `recordingRefusal` doors, #1881), so the shared read wrappers write no second row. */
 export function runAsSelfRecordedKeyCall<T>(fn: () => Promise<T>): Promise<T> {
-  return useRecordedByCaller.run(true, fn);
+  return suppressNestedUseRecording.run(true, fn);
 }
 
 /** A refusal's code, when it carries one the use record can hold. */
@@ -153,13 +153,13 @@ function refusalCodeOf(e: unknown): string | null {
 /**
  * #5810 (cor:agt:070:07, "every call counts as a use: reads included, and calls the platform refuses"): how many rows an
  * answer carries, for the use record. An absent answer is 0, a list its length, a page the length of its list
- * (`items`, `rows`, `events`, `tasks`, `entries`, `nodes`, `results`, `grants`), and anything else is one object.
+ * (`items`, `rows`, `events`, `tasks`, `entries`, `nodes`, `results`, `grants`, `hits`), and anything else is one object.
  */
 export function useCountOf(answer: unknown): number {
   if (answer === null || answer === undefined) return 0;
   if (Array.isArray(answer)) return answer.length;
   if (typeof answer === 'object') {
-    for (const k of ['items', 'rows', 'events', 'tasks', 'entries', 'nodes', 'results', 'grants'] as const) {
+    for (const k of ['items', 'rows', 'events', 'tasks', 'entries', 'nodes', 'results', 'grants', 'hits'] as const) {
       const v = (answer as Record<string, unknown>)[k];
       if (Array.isArray(v)) return v.length;
     }
@@ -170,7 +170,7 @@ export function useCountOf(answer: unknown): number {
 /**
  * #5810: record ONE use of an App key for the call `fn` makes, apart from the call's own transaction, from the OUTER
  * client (never a transaction client, so a rollback of the call cannot erase it): an admitted call records
- * `action` with its count, a refusal that carries a code records it with `refusedCode`, and an answer the call gives as
+ * `action` with its count, a refusal records its code as `refusedCode` (an unexpected failure with no code of its own records `INTERNAL_SERVER_ERROR`), and an answer the call gives as
  * "absent" (null) is a use of count 0. A key that never held `host:operate` records nothing (it is not a host key,
  * `recordHostKeyUseApart`). A failed record is logged and the call's answer stands. Inside a call that is already
  * being recorded (an outer wrapper, or a `recordingRefusal` door that records for itself) it records nothing, so one
@@ -184,13 +184,14 @@ export async function recordedKeyCall<T>(
   fn: () => Promise<T>,
   countOf: ((answer: T) => number) | null = useCountOf,
 ): Promise<T> {
-  if (useRecordedByCaller.getStore()) return fn();
+  if (suppressNestedUseRecording.getStore()) return fn();
   let answer: T;
   try {
-    answer = await useRecordedByCaller.run(true, fn);
+    answer = await suppressNestedUseRecording.run(true, fn);
   } catch (e) {
-    const code = refusalCodeOf(e);
-    if (code) await recordHostKeyUseApart(db, key, action, { refusedCode: code });
+    // An unexpected failure (a database error, a plain Error) is a call the key made too: one row, the fixed code
+    // INTERNAL_SERVER_ERROR, the original error rethrown unchanged.
+    await recordHostKeyUseApart(db, key, action, { refusedCode: refusalCodeOf(e) ?? 'INTERNAL_SERVER_ERROR' });
     throw e;
   }
   if (countOf) await recordHostKeyUseApart(db, key, action, { count: countOf(answer) });

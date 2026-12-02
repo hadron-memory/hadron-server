@@ -63,7 +63,7 @@ describe('the invariants file', () => {
     // The new migration widens only the CHECK; all other canonical DDL still matches the old migration.
     // #4225: the terminal-shape CHECK is the file's last block and was widened by 20261115120000_worker_terminal_context, so
     // the old migration is compared with everything before that block, and the block with the new migration.
-    const TASK_WRITE_LINES = "  -- #5810: a task write is recorded only when it is REFUSED (no host key is admitted at those doors), so it carries a code.\n  (action <> 'task_write' OR refused_code IS NOT NULL) AND\n";
+    const TASK_WRITE_LINES = "  -- #5810: a task write is recorded only when it is REFUSED (no host key is admitted at those doors), so it carries a code and no count.\n  (action <> 'task_write' OR (refused_code IS NOT NULL AND count IS NULL)) AND\n";
     const asBefore5810 = (t: string) => t.replace(TASK_WRITE_LINES, '').replaceAll(", 'task_write'", '');
     const block = "-- #2771 (proposed cor:agt:070:09) — a worker's stored terminal report";
     const head = source.slice(0, source.indexOf(block));
