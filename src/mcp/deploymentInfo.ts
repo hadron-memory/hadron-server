@@ -528,7 +528,18 @@ import { serverInfoFieldPresence } from '../lib/signing/surface.js';
 // or an install memory where the approval was still in force at it (a one-time re-anchoring at deploy); a revision that RESTORED
 // earlier approved text after another text is never re-anchored and reads not approved (D-2026-12-02-R2, question QN answer A);
 // elsewhere it follows the new rule at once. No SDL field, argument or MCP tool changes. (Renumbered from 0.61.0 when main reached 0.71.0, then from 0.72.0 when main reached 0.85.0, so the version only rises.)
-export const HADRON_SERVER_VERSION = '0.86.0';
+// 0.87.0 — BEHAVIOUR (stored values and search defaults, no SDL shape change) (#5485, Holger 2026-11-28; the Proposed lines of
+// cor:dmo:020:04, cor:api:090:02): a task has a role. Every runnable node with no role is role `task`, one with `role-task` is
+// `task.role` (a runnable node with another role keeps it), the task doors write `task` when the caller gives no role, and the database
+// refuses a task-family role on a row that is not runnable (the reverse is not enforced; `isRunnable` still decides running, role rules
+// and governance). In Agent system memories and install memories every runnable node, every process-family node and the `tasks` and
+// `processes` parents are node type `system` (stage 1; other memories later). A client that found them by `nodeType: "task"` or "info"
+// finds them by `isRunnable: true` or `role: "task"` / `"process"` now. Asking for instructions lifts the `system` default: `findNodes`,
+// MCP `hadron_find_nodes` and the in-run search tool treat `isRunnable: true` or a `role` in the task, process, prompt or chatbot family
+// as an explicit ask, exactly as naming a nodeType is (chat-message nodes and the memory-class default stay excluded; `allNodeTypes`
+// (0.85.0) still lifts both). The in-run tool gains nodeType, nodeTypes, isRunnable and role. (Renumbered from 0.63.0, then from 0.86.0 when main took it for #5481;
+// the `includeSystemNodes` surface of the closed #5460 is not part of this change.)
+export const HADRON_SERVER_VERSION = '0.87.0';
 
 /**
  * #1006 — the MCP surface's CAPABILITY tokens: what this build can actually do,
