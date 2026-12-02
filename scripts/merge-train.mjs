@@ -57,7 +57,7 @@
  *   it lists every migration the PR adds or changes. HELD when: no such receipt (a FAIL one, one for another PR, or a
  *   non-member's is none); a hash changed or a migration is not listed; the receipt is over 72 hours old; or main has
  *   gained a migration since the receipt (a directory in main's `prisma/migrations` now that was not there at the
- *   receipt SHA's merge base with main, `gh api repos/<repo>/compare/main...<sha>` then
+ *   receipt SHA's merge base with main, `gh api repos/<repo>/compare/main...<sha> --jq {base: .merge_base_commit.sha}` then
  *   `gh api repos/<repo>/git/trees/<ref>:prisma/migrations`; a directory with the PR's own name counts too). Only this
  *   PR's member receipts are looked up, and one whose lookup fails holds only itself. Whether that newer
  *   migration touches the same tables is the operator's call; the script never passes it. A change under
@@ -463,7 +463,7 @@ function collectMigrations(run, repo, facts, entries, step) {
     const r = parseReceipt(c.body);
     if (!r || r.repoName !== name || r.number !== facts.number || facts.receiptTrees.has(r.sha)) continue;
     try {
-      const base = runJson(run, 'gh', ['api', `repos/${repo}/compare/main...${r.sha}`, '--jq', '.merge_base_commit.sha']).value;
+      const base = runJson(run, 'gh', ['api', `repos/${repo}/compare/main...${r.sha}`, '--jq', '{base: .merge_base_commit.sha}']).value?.base;
       if (typeof base !== 'string' || !/^[0-9a-f]{40}$/.test(base)) throw new DataError(`no merge base for ${short(r.sha)}`);
       facts.receiptTrees.set(r.sha, dirs(base));
     } catch (e) {
