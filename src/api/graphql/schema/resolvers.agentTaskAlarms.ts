@@ -689,15 +689,17 @@ async function stallWindowsView(ctx: Context, appId: string) {
 
 /**
  * #5045: `teamHealth` for the App's own key (see the resolver). The key arm of `withReadableApp` judges the key under the
- * App's shared anchors on one repeatable-read snapshot; the body takes the roster family's statement budget first (#4476,
- * as the run arm of `withRosterAppRead` does), so a blocked statement is cancelled and answered as TEAM_READ_BUSY.
+ * App's shared anchors on one repeatable-read snapshot. The roster family's statement budget (#4476) is the FIRST
+ * statement of that transaction, before the anchor wait (`beforeAnchors`, #5932 BLIND F1): Prisma's interactive timeout
+ * does not cancel an in-flight lock statement, so a budget set in the body would leave the anchor wait unbounded behind
+ * a revocation or deletion in flight. A cancel (57014, or the PG17 backstop's 25P04) is answered as TEAM_READ_BUSY.
  */
 async function readTeamHealthAsOwnKey(ctx: Context, appRef: string) {
   try {
-    return await withReadableApp(ctx, appRef, async (readCtx, app) => {
-      await applyTeamReadStatementBudget(readCtx.db);
-      return teamHealthView(readCtx.db as never, app);
-    }, false, undefined, { coherent: true });
+    return await withReadableApp(ctx, appRef, (readCtx, app) => teamHealthView(readCtx.db as never, app), false, undefined, {
+      coherent: true,
+      beforeAnchors: (tx) => applyTeamReadStatementBudget(tx),
+    });
   } catch (error) {
     if (isPrismaBusyExhaustion(error)) throw new TeamReadBusyError(error);
     throw error;
