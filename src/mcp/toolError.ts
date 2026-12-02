@@ -1,5 +1,6 @@
 import { GraphQLError } from 'graphql';
 import { findUnstorableText, unstorableTextMessage } from '../lib/unstorableTextInput.js';
+import { isTaskRoleRunnableViolation, TASK_ROLE_NOT_RUNNABLE_MESSAGE } from '../lib/instructionRoles.js';
 import { jsonKeyReservedMessage, reservedJsonKeyArgPath } from '../lib/jsonKeyReserved.js';
 import { isSessionSupersededError, sessionSupersededEnvelope } from '../lib/sessionSuperseded.js';
 import { RateLimited } from '../lib/rateLimit/index.js';
@@ -167,6 +168,8 @@ export function toolErrorResult(
   if (reservedKey) return reservedKey;
   const attestation = attestationRefusalResult(error);
   if (attestation) return attestation;
+  // #5489 review: the task-role CHECK's refusal answers typed, never as a fault carrying the driver's text.
+  if (isTaskRoleRunnableViolation(error)) return refusalResult(`[task_role_not_runnable] ${TASK_ROLE_NOT_RUNNABLE_MESSAGE}`);
   if (containsDatabaseDiagnostic(error) || !isTrustedRefusal(error)) return toolFaultResult(error, site);
   return refusalResult(domainText());
 }
@@ -190,6 +193,7 @@ export function withToolErrorBoundary(
       if (error instanceof FieldNotDeclaredError) return fieldNotDeclaredResult(error);
       const attestation = attestationRefusalResult(error);
       if (attestation) return attestation;
+      if (isTaskRoleRunnableViolation(error)) return refusalResult(`[task_role_not_runnable] ${TASK_ROLE_NOT_RUNNABLE_MESSAGE}`);
       // A typed refusal retains the SDK's existing error handling; any other throw is a fault.
       if (!containsDatabaseDiagnostic(error) && isTrustedRefusal(error)) throw error;
       return toolFaultResult(error, `${name}:handler`);

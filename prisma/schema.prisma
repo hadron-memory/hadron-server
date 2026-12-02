@@ -2667,6 +2667,7 @@ model Agent {
   @@map("agents")
   /// #2024 (S8, hrn:node:hadronmemory.com:specs:cor:agt:080:33): the tickers this Agent declares; each cast of a worker from it instantiates them.
   tickerTemplates       AgentTickerTemplate[]
+  tickerSubscriptions   AgentTickerSubscription[]
 }
 
 /// Attaches one Memory to one Agent and says whether the Agent may only read it or also write it. This is how an
@@ -7769,6 +7770,11 @@ model AgentTask {
   /// Set by whoever assigns; T6 acts on it (hrn:node:hadronmemory.com:specs:cor:agt:050:10). False unless the assigner asks (R182, #2249): the
   /// default only reaches a raw insert, since every create path writes the resolved value.
   closeSessionWhenDone Boolean   @default(false) @map("close_session_when_done")
+  /// #5910 (hrn:node:hadronmemory.com:specs:cor:agt:050:08 exception, Holger 2026-12-02): when true, the platform finishes this
+  /// started task in the same transaction as its last direct child's finish, once every direct child is finished (a
+  /// cancelled or backlog child blocks it). Off for every existing row; set through the edit gate of
+  /// hrn:node:hadronmemory.com:specs:cor:agt:050:09.
+  finishWithChild      Boolean   @default(false) @map("finish_with_child")
   /// #4291 (decision 5, settled B) — the task's own run settings, each optional: a family, an exact model OR a generic
   /// tier (high, mid, low), and an effort (never NOT_APPLICABLE). What a start for this task launches, before the
   /// worker's record; not a matching requirement. Validated at creation (src/lib/agentTasks/runSettings.ts).
@@ -9400,6 +9406,19 @@ model AgentTickerTemplate {
 
   @@index([agentId, deletedAt])
   @@map("agent_ticker_templates")
+}
+
+/// A role Agent follows an App-local ticker by name (#5793).
+model AgentTickerSubscription {
+  id             String   @id @default(cuid())
+  agentId        String   @map("agent_id")
+  name           String
+  normalizedName String   @map("normalized_name")
+  createdAt      DateTime @default(now()) @map("created_at")
+  agent          Agent    @relation(fields: [agentId], references: [id], onDelete: Cascade)
+
+  @@unique([agentId, normalizedName], map: "agent_ticker_subscriptions_agent_name_key")
+  @@map("agent_ticker_subscriptions")
 }
 
 /// One worker's subscription to one ticker: it says that the ticker's ticks may wake this worker. Without a live
