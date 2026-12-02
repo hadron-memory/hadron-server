@@ -12,7 +12,7 @@
  * (hrn:node:hadronmemory.com:specs:cor:urn:030:01), the system memory's address included.
  */
 import { ApolloServer } from '@apollo/server';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../integrations/db/client.js';
 import { cleanDb } from '../../../test/helpers.js';
 import { generateId } from '../../../lib/id.js';
@@ -20,6 +20,24 @@ import { resolveAgentRef } from '../../../lib/entityRef/agentRef.js';
 import { formatGraphQLError } from '../formatError.js';
 import { resolvers, type Context } from './resolvers.js';
 import { typeDefs } from './typeDefs.js';
+
+// A seam inside the rename's own transaction: run once, at the moment the Agent's alias is recorded (after the target
+// check, before any write that can collide), so a competing row can be committed on another connection deterministically.
+const seam = vi.hoisted(() => ({ atAgentAlias: null as null | (() => Promise<void>) }));
+vi.mock('../../../lib/urnAlias.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../lib/urnAlias.js')>();
+  return {
+    ...actual,
+    recordUrnRename: vi.fn(async (...args: Parameters<typeof actual.recordUrnRename>) => {
+      if (args[1].entityType === 'AGENT' && seam.atAgentAlias) {
+        const run = seam.atAgentAlias;
+        seam.atAgentAlias = null;
+        await run();
+      }
+      return actual.recordUrnRename(...args);
+    }),
+  };
+});
 
 const graphql = new ApolloServer<Context>({ typeDefs, resolvers, formatError: formatGraphQLError });
 const M = resolvers.Mutation as unknown as Record<string, (...a: unknown[]) => Promise<any>>;
@@ -38,6 +56,7 @@ const snapshot = async () => ({
 });
 
 beforeEach(async () => {
+  seam.atAgentAlias = null;
   await cleanDb(db);
   const n = generateId().slice(-6).toLowerCase();
   org = await db.organization.create({ data: { id: generateId(), name: 'o', urn: `taken5427-${n}.example` }, select: { id: true, urn: true } });
@@ -109,6 +128,33 @@ describe('#5427 a rename onto a taken slug is a typed refusal', () => {
     expect(e?.extensions?.code).toBe('AGENT_URN_TAKEN');
     expect(e?.extensions?.requestId).toBeUndefined();
     expect(e?.message).toBe(`URN "${org.urn}:doomed-one" is already taken`);
+  });
+});
+
+describe('#5427 a collision that lands between the check and the write rolls the whole rename back', () => {
+  it('a memory takes the derived system address after the check: typed refusal, the Agent is NOT renamed', async () => {
+    const keeperSystem = (await db.agent.findUniqueOrThrow({ where: { id: keeper.id } })).systemMemoryId!;
+    const aliasesBefore = await db.urnAlias.count();
+    seam.atAgentAlias = async () => {
+      await db.memory.create({ data: { class: 'knowledge', id: generateId(), organizationId: org.id, urn: `${org.urn}:racer-system`, name: 'racer' } });
+    };
+    const err = await refusal(rename(keeper.id, 'racer'));
+    expect(err?.extensions?.code).toBe('AGENT_URN_TAKEN');
+    expect(err.message).toBe(`URN "${org.urn}:racer" is already taken`);
+    expect((await db.agent.findUniqueOrThrow({ where: { id: keeper.id } })).urn).toBe(keeper.urn); // not half-renamed
+    expect((await db.memory.findUniqueOrThrow({ where: { id: keeperSystem } })).urn).toBe(`${keeper.urn}-system`);
+    expect(await db.urnAlias.count()).toBe(aliasesBefore); // no alias of either entity survives the rollback
+  });
+
+  it('an Agent takes the slug after the check: the unique violation is the same typed refusal, nothing written', async () => {
+    const aliasesBefore = await db.urnAlias.count();
+    seam.atAgentAlias = async () => {
+      await db.agent.create({ data: { id: generateId(), organizationId: org.id, name: 'Racer', urn: `${org.urn}:racer2`, visibility: 'ORGANIZATION' } });
+    };
+    const err = await refusal(rename(keeper.id, 'racer2'));
+    expect(err?.extensions?.code).toBe('AGENT_URN_TAKEN');
+    expect((await db.agent.findUniqueOrThrow({ where: { id: keeper.id } })).urn).toBe(keeper.urn);
+    expect(await db.urnAlias.count()).toBe(aliasesBefore);
   });
 });
 
