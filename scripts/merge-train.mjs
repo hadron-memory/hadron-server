@@ -680,6 +680,9 @@ export const MAIN_MIGRATION_MANUAL = 'main-migration check: by hand until #5914 
 export const HELP = [
   USAGE,
   '',
+  'record reads the test result and its adjacent <result>.push.json receipt, verifies the batch on main, posts the',
+  'per-PR receipts and one batch message, then prints task-finish commands. --signature is the operator’s signed line.',
+  '',
   'Residual until #5914: "main gained a migration since the receipt" is judged against the receipt SHA\'s merge base with',
   'main now, because the receipt does not record main\'s SHA. That base can be older than the preflight (a migration main',
   'had by then is held), and it can already hold a migration that reached main AFTER the receipt through a commit the PR',
