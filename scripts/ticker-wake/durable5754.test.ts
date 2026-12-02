@@ -90,26 +90,50 @@ describe('#5754 durable retention', () => {
 
 describe('#5754 escalation child deadline', () => {
   /**
-   * #5863 item 7: the descendant writes its own PID at start (the started-child handshake). It must be a positive safe
-   * integer, and once the runner has returned it must answer ESRCH: the runner reaps the whole group before it resolves,
-   * so the descendant is gone, not merely late. Only this validated PID is ever signalled (probe 0), never a group.
+   * #5863 item 7: the descendant publishes its own PID at start (the started-child handshake) ATOMICALLY: it writes
+   * `<pid> <starttime>` to a temporary name and renames it into place, so the parent and the test never see an empty or
+   * half-written file. The PID must be a positive safe integer. Once the runner has returned, the descendant must be
+   * gone. A single probe cannot show that on its own: a killed grandchild stays a zombie until its adoptive parent reaps
+   * it, and the PID can be reused. So `descendantGone` accepts ESRCH, a zombie (state Z: it can no longer run), or a
+   * different process at that PID (another start time in /proc), polling briefly for the reaper; only a live process with
+   * the recorded start time fails it. Without /proc only ESRCH counts. Only this validated PID is ever probed (signal 0),
+   * never a group.
    */
-  const descendantPid = (started: string): number => {
-    const pid = Number(readFileSync(started, 'utf8'));
+  const handshake = (started: string): string => {
+    const tmp = `${started}.tmp`;
+    return `const fs=require('fs'); let st=''; try { const s=fs.readFileSync('/proc/self/stat','utf8'); st=s.slice(s.lastIndexOf(')')+2).split(' ')[19]; } catch {} ` +
+      `fs.writeFileSync(${JSON.stringify(tmp)}, process.pid+' '+st); fs.renameSync(${JSON.stringify(tmp)}, ${JSON.stringify(started)});`;
+  };
+  const descendantOf = (started: string): { pid: number; startTime: string } => {
+    const [pidText, startTime = ''] = readFileSync(started, 'utf8').split(' ');
+    const pid = Number(pidText);
     expect(Number.isSafeInteger(pid) && pid > 0).toBe(true);
-    return pid;
+    return { pid, startTime };
+  };
+  const descendantGone = async ({ pid, startTime }: { pid: number; startTime: string }): Promise<boolean> => {
+    for (let i = 0; i < 50; i++) {
+      try { process.kill(pid, 0); } catch (e: any) { if (e?.code === 'ESRCH') return true; throw e; }
+      let stat: string | null = null;
+      try { stat = readFileSync(`/proc/${pid}/stat`, 'utf8'); } catch { /* no /proc: only ESRCH counts */ }
+      if (stat !== null) {
+        const fields = stat.slice(stat.lastIndexOf(')') + 2).split(' ');
+        if (fields[0] === 'Z') return true; // killed, awaiting its reaper: it cannot run again
+        if (startTime && fields[19] !== startTime) return true; // the PID now names another process
+      }
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    return false;
   };
 
   it('does not leave a background descendant after the CLI parent exits', async () => {
     const marker = join(dir, 'background-ran'), started = join(dir, 'background-started');
-    const descendant = `require('fs').writeFileSync(${JSON.stringify(started)}, String(process.pid)); setTimeout(() => require('fs').writeFileSync(${JSON.stringify(marker)}, 'late'), 1400)`;
+    const descendant = `${handshake(started)} setTimeout(() => require('fs').writeFileSync(${JSON.stringify(marker)}, 'late'), 1400)`;
     const parent = `const fs=require('fs'); require('child_process').spawn(process.execPath, ['-e', ${JSON.stringify(descendant)}], {stdio:'ignore'}).unref(); const timer=setInterval(() => { if(fs.existsSync(${JSON.stringify(started)})) { clearInterval(timer); process.exit(0); } },10)`;
     const start = performance.now();
     const result = await runEscalationCommand([execPath, '-e', parent], dir, start + 1000, () => performance.now());
     expect(result.code).toBe(0);
     expect(existsSync(started)).toBe(true);
-    const pid = descendantPid(started);
-    expect(() => process.kill(pid, 0)).toThrow(expect.objectContaining({ code: 'ESRCH' }));
+    expect(await descendantGone(descendantOf(started))).toBe(true);
     expect(performance.now() - start).toBeLessThan(2000); // bounded completion
     await new Promise((resolve) => setTimeout(resolve, 1500));
     expect(existsSync(marker)).toBe(false);
@@ -118,15 +142,14 @@ describe('#5754 escalation child deadline', () => {
   it('kills the process group and reaps it before returning on timeout', async () => {
     const marker = join(dir, 'late-child-ran');
     const started = join(dir, 'descendant-started');
-    const descendant = `require('fs').writeFileSync(${JSON.stringify(started)}, String(process.pid)); setTimeout(() => require('fs').writeFileSync(${JSON.stringify(marker)}, 'late'), 1200)`;
+    const descendant = `${handshake(started)} setTimeout(() => require('fs').writeFileSync(${JSON.stringify(marker)}, 'late'), 1200)`;
     const parent = `require('child_process').spawn(process.execPath, ['-e', ${JSON.stringify(descendant)}], {stdio:'inherit'}); setInterval(() => {}, 1000)`;
     const start = performance.now();
     const result = await runEscalationCommand([execPath, '-e', parent], dir, start + 600, () => performance.now());
     expect(result.code).toBe(1);
     expect(performance.now() - start).toBeLessThan(2000);
     expect(existsSync(started)).toBe(true); // proves the descendant was alive before timeout
-    const pid = descendantPid(started);
-    expect(() => process.kill(pid, 0)).toThrow(expect.objectContaining({ code: 'ESRCH' }));
+    expect(await descendantGone(descendantOf(started))).toBe(true);
     await new Promise((resolve) => setTimeout(resolve, 1300));
     expect(existsSync(marker)).toBe(false);
   }, 15000);

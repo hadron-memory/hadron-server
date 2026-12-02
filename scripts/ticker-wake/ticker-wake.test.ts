@@ -14,7 +14,7 @@ import type { RunResult } from '../orca-attention-router/router.js';
  * #5863 item 3: a directory-fsync fault armed by the next rename onto needs-person.json, so the rename commits and the
  * directory sync that follows it fails (the uncertain-write window). Disarmed by default; every other call is the real fs.
  */
-const fsFault = vi.hoisted(() => ({ armOnNeedsPersonRename: false, directoryFsync: false }));
+const fsFault = vi.hoisted(() => ({ armOnNeedsPersonRename: false, directoryFsync: false, fired: 0 }));
 vi.mock('node:fs', async (importOriginal) => {
   const fs = await importOriginal<typeof import('node:fs')>();
   return { ...fs,
@@ -23,7 +23,7 @@ vi.mock('node:fs', async (importOriginal) => {
       if (fsFault.armOnNeedsPersonRename && String(to).endsWith('needs-person.json')) { fsFault.armOnNeedsPersonRename = false; fsFault.directoryFsync = true; }
     },
     fsyncSync: (fd: number) => {
-      if (fsFault.directoryFsync && fs.fstatSync(fd).isDirectory()) { fsFault.directoryFsync = false; throw new Error('injected directory fsync failure'); }
+      if (fsFault.directoryFsync && fs.fstatSync(fd).isDirectory()) { fsFault.directoryFsync = false; fsFault.fired += 1; throw new Error('injected directory fsync failure'); }
       return fs.fsyncSync(fd);
     },
   };
@@ -274,7 +274,7 @@ const log = () => lines.join('\n');
 const receiptsFile = () => join(dir, 'ticker-wake', 'receipts.json');
 
 beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'ticker-wake-')); f = fake(); lines = []; });
-afterEach(() => { resetNeedsPersonSkips(); fsFault.armOnNeedsPersonRename = false; fsFault.directoryFsync = false; rmSync(dir, { recursive: true, force: true }); });
+afterEach(() => { resetNeedsPersonSkips(); fsFault.armOnNeedsPersonRename = false; fsFault.directoryFsync = false; fsFault.fired = 0; rmSync(dir, { recursive: true, force: true }); });
 
 describe('selection and delivery', () => {
   it('delivers a TICK-only wake and acks it by its own proof', async () => {
@@ -4316,7 +4316,7 @@ else console.log(JSON.stringify({data:{worker:{reportsTo:{id:'head',name:'Bruce'
     });
     const seed = (...rows: Array<Record<string, any>>) => writeFileSync(needsPersonFile(), JSON.stringify(Object.fromEntries(
       rows.map((r) => [JSON.stringify([r.workerId, r.receiver, r.at, r.requestId ?? null]), r]))));
-    const only = (suffix: string) => lines.filter((l) => l.endsWith(suffix));
+    const linesEndingWith = (suffix: string) => lines.filter((l) => l.endsWith(suffix));
 
     // Item 1. Mutant: drop the post-marker `monotonic() < expiry` guard (the post then starts after the deadline).
     it.each([['expires after the durable marker: no post, attempted, never retried', true], ['stays unexpired (positive control): one post', false]])(
@@ -4330,12 +4330,12 @@ else console.log(JSON.stringify({data:{worker:{reportsTo:{id:'head',name:'Bruce'
         await pass(c, run, { now: () => T0, monotonicNow: clock, budgetMs: 120_000, runPost: f.runPost }, (l) => lines.push(l));
         if (!expire) {
           expect(f.posts).toHaveLength(1);
-          expect(only('Worker0: needs-person escalation posted to Bruce')).toHaveLength(1);
+          expect(linesEndingWith('Worker0: needs-person escalation posted to Bruce')).toHaveLength(1);
           return;
         }
         expect(f.posts, log()).toHaveLength(0);
         expect(archived()[0].postState).toBe('attempted');
-        expect(only('Worker0: needs-person escalation not posted (deadline after marker)')).toHaveLength(1);
+        expect(linesEndingWith('Worker0: needs-person escalation not posted (deadline after marker)')).toHaveLength(1);
         // The lost page is the checked #5754 crash window, not a retry opportunity.
         await pass(c, run, { now: () => T0 + 1, budgetMs: 120_000, runPost: f.runPost }, (l) => lines.push(l));
         expect(f.posts).toHaveLength(0);
@@ -4346,6 +4346,7 @@ else console.log(JSON.stringify({data:{worker:{reportsTo:{id:'head',name:'Bruce'
     it.each([
       [200_000, 89_999, true], [200_000, 90_000, false], // B/2 = 100,000: the cap, 90,000, is the deadline
       [100_000, 49_999, true], [100_000, 50_000, false], // positive control: below the cap the deadline is floor(B/2)
+      [100_001, 49_999, true], [100_001, 50_000, false], // an odd budget: floor(100,001 / 2) = 50,000, not 50,000.5
     ])('item 2: budget %i ms, the first child returns at %i ms: a later child starts = %s', async (budgetMs, returnsAt, later) => {
       const { c, run } = twoRetained();
       f.wakes = [];
@@ -4356,7 +4357,7 @@ else console.log(JSON.stringify({data:{worker:{reportsTo:{id:'head',name:'Bruce'
       const lookup = async (argv: string[]) => { children.push(['lookup', time]); time = returnsAt; return run(argv); };
       const post = async () => { children.push(['post', time]); return { code: 0, stdout: '{}', stderr: '' }; };
       await pass(c, run, { now: () => T0, monotonicNow: () => time, budgetMs, runAsync: lookup, runPost: post }, (l) => lines.push(l));
-      const deadline = budgetMs === 200_000 ? 90_000 : 50_000;
+      const deadline = Math.min(90_000, Math.floor(budgetMs / 2));
       expect(children.every(([, at]) => at < deadline)).toBe(true);
       if (later) {
         expect(children).toEqual([['lookup', 0], ['lookup', returnsAt], ['post', returnsAt]]);
@@ -4364,27 +4365,28 @@ else console.log(JSON.stringify({data:{worker:{reportsTo:{id:'head',name:'Bruce'
       } else {
         expect(children).toEqual([['lookup', 0]]); // no child begins at or after the deadline
         expect(archived()[0]).toMatchObject({ postState: 'pending', enqueueSeq: 2 });
-        expect(only('Worker0: needs-person escalation not posted (lookup deferred)')).toHaveLength(1);
+        expect(linesEndingWith('Worker0: needs-person escalation not posted (lookup deferred)')).toHaveLength(1);
       }
     });
 
     // Item 3. Mutant: drop `!poisonedNeedsPersonWrites.has(needsPerson)` from the escalation tail's condition.
-    it('item 3: a first retention whose directory fsync fails after its rename holds the same pass\'s post; the next pass reloads the durable file', async () => {
+    it('item 3: a first retention whose directory fsync fails after its rename holds the same pass\'s post; the next pass reloads the visible file', async () => {
       const { c, run } = twoRetained();
       seed(row('w-9', 1)); // another page, already pending, with a destination available
       f.heads['w-9'] = { id: 'head', name: 'Bruce' };
       const active = JSON.parse(readFileSync(receiptsFile(), 'utf8'));
       fsFault.armOnNeedsPersonRename = true;
       await pass(c, run, { now: () => T0, budgetMs: 120_000, runPost: f.runPost }, (l) => lines.push(l));
-      expect(fsFault.directoryFsync).toBe(false); // the injected fault fired
+      expect(fsFault.fired).toBe(1); // the injected directory-fsync fault fired, exactly once
+      expect(fsFault.directoryFsync).toBe(false);
       expect(f.posts, log()).toHaveLength(0);
-      expect(only('needs-person escalation held (state write uncertain)')).toHaveLength(1);
-      expect(only('needs-person escalation posted to Bruce')).toHaveLength(0);
+      expect(linesEndingWith('needs-person escalation held (state write uncertain)')).toHaveLength(1);
+      expect(linesEndingWith('needs-person escalation posted to Bruce')).toHaveLength(0);
       const after = JSON.parse(readFileSync(receiptsFile(), 'utf8'));
       expect(after['w-0']).toEqual(active['w-0']); // the uncertain retention displaced nothing: its active receipt stays
       expect(after['w-1']).toEqual(active['w-1']);
       expect(archived().find((e) => e.workerId === 'w-9')).toMatchObject({ postState: 'pending', enqueueSeq: 1 });
-      // Positive recovery control: a fresh pass reloads the durable file and processes its first page.
+      // Positive recovery control: a fresh pass reloads the file as it is visible (no crash is simulated) and processes its first page.
       f.wakes = [];
       await pass(c, run, { now: () => T0 + 1, budgetMs: 120_000, runPost: f.runPost }, (l) => lines.push(l));
       expect(f.posts).toHaveLength(1);
@@ -4466,8 +4468,8 @@ else console.log(JSON.stringify({data:{worker:{reportsTo:{id:'head',name:'Bruce'
       expect(f.managerQueries).toEqual(['app', 'org']);
       expect(f.posts).toHaveLength(0);
       expect(archived()[0]).toMatchObject({ postState: 'pending', enqueueSeq: 2 });
-      expect(only('Worker0: escalation lookup failed; pending')).toHaveLength(1);
-      expect(only('Worker0: needs-person escalation not posted (lookup deferred)')).toHaveLength(1);
+      expect(linesEndingWith('Worker0: escalation lookup failed; pending')).toHaveLength(1);
+      expect(linesEndingWith('Worker0: needs-person escalation not posted (lookup deferred)')).toHaveLength(1);
     });
 
     // (b2) Mutant: consult the App managers (and so the org arm) before the configured fallback.
