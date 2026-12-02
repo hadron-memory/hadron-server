@@ -66,10 +66,11 @@ describe('#5485 the migration is its one source, and never refuses', () => {
     expect(b).toBeGreaterThan(a);
   });
 
-  it('has no statement that raises, and takes ACCESS EXCLUSIVE on nodes before its first write', () => {
+  it('raises in one place only, step 0, with HDPRF, and takes ACCESS EXCLUSIVE on nodes before its first write', () => {
     const code = MIGRATION.split('\n').filter((l) => !l.trimStart().startsWith('--')).join('\n');
-    expect(code).not.toMatch(/RAISE\s+EXCEPTION/i);
-    expect(code).not.toMatch(/HDPRF/);
+    // #5489 review (Eden's ruling A): the governed-row refusal is the one raise, and it uses the boot-retryable SQLSTATE.
+    expect(code.match(/RAISE\s+EXCEPTION/gi)).toHaveLength(1);
+    expect(code).toMatch(/RAISE\s+EXCEPTION '#5485[^']*'[^;]*USING ERRCODE = 'HDPRF';/);
     const lock = MIGRATION.indexOf('LOCK TABLE "nodes" IN ACCESS EXCLUSIVE MODE');
     expect(lock).toBeGreaterThan(-1);
     expect(lock).toBeLessThan(MIGRATION.indexOf('UPDATE "nodes"'));
@@ -130,6 +131,82 @@ describe('#5485 Ask 1: the role step runs in every memory, role only', () => {
     expect((await kind(bad.id))[1]).toBeNull();
     expect((await kind(bad2.id))[1]).toBeNull();
     expect((await kind(legacy.id))[1]).toBe('role-task');
+  });
+});
+
+describe('#5489 review: a governed task role is never cleared silently, and the rulebooks follow the roles', () => {
+  const rulebook = async (memoryId: string, rules: Array<{ role: string; enabled?: boolean; strictSubRoles?: boolean; writers?: 'ALL' | 'OWNER' | 'ADMIN' }>) => {
+    const config = await db.memoryConfig.create({ data: { id: generateId(), memoryId } });
+    for (const r of rules) await db.nodeRoleRule.create({ data: { configId: config.id, ...r } });
+    return config.id;
+  };
+  const rules = async (configId: string) =>
+    (await db.nodeRoleRule.findMany({ where: { configId }, orderBy: { role: 'asc' }, select: { role: true, enabled: true, writers: true, strictSubRoles: true } }));
+
+  // Eden's ruling A (team chat 168458; Bindi F2, Rook): a role rule governs the role, so step 1 clearing it would silently
+  // drop the node out of its writer governance. The migration refuses with HDPRF and changes nothing.
+  it.each([['the role itself', 'task'], ['a dotted ancestor', 'task']] as const)('refuses, HDPRF, when %s governs a non-runnable task role, and writes nothing', async (_n, ruleKey) => {
+    await rulebook(knowledgeMem, [{ role: ruleKey, writers: 'ADMIN' }]);
+    const governed = await put(knowledgeMem, 'x:governed', { role: _n === 'the role itself' ? 'task' : 'task.sub' });
+    const runnable = await put(knowledgeMem, 'x:runnable', { isRunnable: true });
+    const err = await migrate().then(() => null, (e: unknown) => e as { code?: string; message?: string });
+    expect(err?.code).toBe('HDPRF');
+    expect(err?.message).toMatch(/1 node\(s\) carry a governed task-family role/);
+    expect((await kind(governed.id))[1]).toBe(_n === 'the role itself' ? 'task' : 'task.sub');
+    expect((await kind(runnable.id))[1]).toBeNull(); // rolled back with the refusal
+  });
+
+  it('a disabled rule governs nothing: the role is cleared as before', async () => {
+    await rulebook(knowledgeMem, [{ role: 'task', enabled: false }]);
+    const loose = await put(knowledgeMem, 'x:loose', { role: 'task' });
+    await migrate();
+    expect((await kind(loose.id))[1]).toBeNull();
+  });
+
+  it('a comment with a governed task role never refuses: comments are outside step 0, step 1 and the CHECK', async () => {
+    await rulebook(agentMem, [{ role: 'task', writers: 'ADMIN' }]);
+    const target = await put(agentMem, 'tasks:c', { isRunnable: true });
+    const id = generateId();
+    await db.$transaction(async (tx) => {
+      await tx.node.create({ data: { id, memoryId: agentMem, loc: 'tasks:c:comment', name: 'c', nodeType: 'comment', content: 'x', role: 'task' } });
+      await tx.commentMeta.create({ data: { nodeId: id, targetNodeId: target.id, threadState: 'OPEN', authorKey: `u:${id}` } });
+      await tx.edge.create({ data: { memoryId: agentMem, sourceId: id, targetId: target.id, loc: 'tasks:c:comment-anchor', name: 'comment-anchor', governedKind: 'COMMENT_ANCHOR', anchorRevNo: 1, anchorApprovalHash: 'a'.repeat(64) } });
+    });
+    await migrate();
+    expect(await kind(id)).toEqual(['comment', 'task']);
+  });
+
+  it('beside a role-task rule, a task.role rule with the same fields; the role-task rule stays (Rook)', async () => {
+    const configId = await rulebook(knowledgeMem, [{ role: 'role-task', writers: 'ADMIN', strictSubRoles: true }]);
+    await put(knowledgeMem, 'x:t', { role: 'role-task', isRunnable: true });
+    await migrate();
+    expect(await rules(configId)).toEqual([
+      { role: 'role-task', enabled: true, writers: 'ADMIN', strictSubRoles: true },
+      { role: 'task.role', enabled: true, writers: 'ADMIN', strictSubRoles: true },
+    ]);
+  });
+
+  it('under a strict task rule, a disabled task.role row declares the sub-role, so the task rule governs it; an existing task.role row is left', async () => {
+    const strict = await rulebook(knowledgeMem, [{ role: 'task', writers: 'OWNER', strictSubRoles: true }]);
+    const kept = await rulebook(installMem, [{ role: 'task', strictSubRoles: true }, { role: 'task.role', writers: 'ADMIN' }]);
+    await migrate();
+    expect(await rules(strict)).toEqual([
+      { role: 'task', enabled: true, writers: 'OWNER', strictSubRoles: true },
+      { role: 'task.role', enabled: false, writers: 'ALL', strictSubRoles: false },
+    ]);
+    expect((await rules(kept)).find((r) => r.role === 'task.role')).toEqual({ role: 'task.role', enabled: true, writers: 'ADMIN', strictSubRoles: false });
+  });
+
+  it('templates follow the same way', async () => {
+    const t = await db.memoryConfigTemplate.create({ data: { name: 'house5485', organizationId: orgId } });
+    await db.memoryConfigTemplateRule.create({ data: { templateId: t.id, role: 'role-task', writers: 'ADMIN' } as never });
+    const t2 = await db.memoryConfigTemplate.create({ data: { name: 'strict5485', organizationId: orgId } });
+    await db.memoryConfigTemplateRule.create({ data: { templateId: t2.id, role: 'task', strictSubRoles: true } as never });
+    await migrate();
+    expect(await db.memoryConfigTemplateRule.findFirst({ where: { templateId: t.id, role: 'task.role' }, select: { writers: true, enabled: true } }))
+      .toEqual({ writers: 'ADMIN', enabled: true });
+    expect(await db.memoryConfigTemplateRule.findFirst({ where: { templateId: t2.id, role: 'task.role' }, select: { enabled: true } }))
+      .toEqual({ enabled: false });
   });
 });
 
