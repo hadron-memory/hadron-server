@@ -395,7 +395,9 @@ describe('beginAssetUploadV2', () => {
     ).rejects.toMatchObject({ code: 'MEMORY_NOT_ACCEPTING_UPLOADS' });
   });
 
-  it('rejects PERMISSION_DENIED when caller is not the personal-memory owner', async () => {
+  // #5849 (cor:api:140:03): a caller who cannot open the memory is answered as for a missing one; the reader who can open
+  // it but not write keeps PERMISSION_DENIED (assetMemoryOracle5849.test.ts).
+  it('rejects NOT_FOUND when caller is not the personal-memory owner (#5849: unreadable answers as missing)', async () => {
     const otherUser = await db.user.create({
       data: { githubId: 9402, githubUsername: 'asset-other', roles: ['READER'] },
     });
@@ -411,7 +413,7 @@ describe('beginAssetUploadV2', () => {
           uploadIntent: 'USER',
         },
       ),
-    ).rejects.toMatchObject({ code: 'PERMISSION_DENIED' });
+    ).rejects.toMatchObject({ code: 'NOT_FOUND', message: 'memory not found' });
   });
 
   it('rejects oversized files with SIZE_EXCEEDED', async () => {
