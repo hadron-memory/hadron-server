@@ -539,7 +539,11 @@ import { serverInfoFieldPresence } from '../lib/signing/surface.js';
 // as an explicit ask, exactly as naming a nodeType is (chat-message nodes and the memory-class default stay excluded; `allNodeTypes`
 // (0.85.0) still lifts both). The in-run tool gains nodeType, nodeTypes, isRunnable and role. (Renumbered from 0.63.0, then from 0.86.0 when main took it for #5481;
 // the `includeSystemNodes` surface of the closed #5460 is not part of this change.)
-export const HADRON_SERVER_VERSION = '0.87.0';
+// 0.88.0 — BEHAVIOUR (audit rows, no SDL shape change) (#4635, cor:sec:010:05): an App secret's audit events name the read client and the
+// reader. The `REVEAL` row (a refused read of a known client included) carries the client id; the auto-delete `DELETE` row at a last read
+// carries the same actor, worker, session and client as the read's own row (a last `secret.use`: the client and the run); a sweep `DELETE`
+// carries the client whose signed window made the secret due and no actor; a manual delete keeps a null client. No value is ever recorded.
+export const HADRON_SERVER_VERSION = '0.88.0';
 
 /**
  * #1006 — the MCP surface's CAPABILITY tokens: what this build can actually do,
