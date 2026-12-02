@@ -142,15 +142,45 @@ const walk = (dir: string): string[] => readdirSync(dir).flatMap((f) => {
 });
 const withoutComments = (src: string): string => src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"`])\/\/.*$/gm, '$1');
 
+/** Every helper call in a file's code (comments removed), by helper name. */
+function helperCallsByName(src: string): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const m of withoutComments(src).matchAll(HELPER_CALL)) out[m[1]!] = (out[m[1]!] ?? 0) + 1;
+  return out;
+}
+const describeCalls = (byName: Record<string, number>): string =>
+  Object.entries(byName).sort(([x], [y]) => (x < y ? -1 : 1)).map(([k, n]) => `${k} x${n}`).join(', ') || 'none';
+
 describe('#5412 condition 5, part 2: only the admitted surfaces call the branch helpers', () => {
-  it('callers by file and count', () => {
-    const found: Record<string, number> = {};
+  // #5500 item 5 (Bob): the intent is unchanged (a new caller of the helpers fails here until it is classified), but a failing
+  // count now NAMES its caller: the file, how many calls were expected and found, and which helpers they are, so the next person
+  // sees which file to classify instead of diffing an object of counts.
+  it('callers by file and count; a mismatch names the file and its helper calls', () => {
+    const found: Record<string, Record<string, number>> = {};
     for (const p of walk('src')) {
       if (!p.endsWith('.ts') || p.endsWith('.test.ts') || p.startsWith('src/test/')) continue;
-      const n = (withoutComments(readFileSync(p, 'utf8')).match(HELPER_CALL) ?? []).length;
-      if (n) found[p] = n;
+      const byName = helperCallsByName(readFileSync(p, 'utf8'));
+      if (Object.keys(byName).length) found[p] = byName;
     }
-    expect(found).toEqual(Object.fromEntries(Object.entries(HELPER_CALLERS).map(([p, v]) => [p, v.n])));
+    const total = (byName: Record<string, number>) => Object.values(byName).reduce((x, y) => x + y, 0);
+    const problems: string[] = [];
+    for (const file of sorted([...Object.keys(found), ...Object.keys(HELPER_CALLERS)])) {
+      const expected = HELPER_CALLERS[file];
+      const actual = found[file];
+      if (!expected) {
+        problems.push(`${file}: NEW caller of the branch helpers (${describeCalls(actual!)}); classify it in HELPER_CALLERS with the reason it may call them`);
+      } else if (!actual) {
+        problems.push(`${file}: listed with ${expected.n} call(s) (${expected.because}) but now makes none; remove or update its HELPER_CALLERS entry`);
+      } else if (total(actual) !== expected.n) {
+        problems.push(`${file}: expected ${expected.n} call(s), found ${total(actual)} (${describeCalls(actual)}); ${expected.because}`);
+      }
+    }
+    expect(problems, `branch-helper callers changed:\n${problems.join('\n')}`).toEqual([]);
+  });
+
+  it('the report names the file: a synthetic extra call is attributed to its file and helper', () => {
+    expect(describeCalls(helperCallsByName('nodeBranchScopes(ctx); await isBranchOnlyMemory(ctx, id); nodeBranchScopes(ctx);'))).toBe('isBranchOnlyMemory x1, nodeBranchScopes x2');
+    expect(describeCalls(helperCallsByName('// nodeBranchScopes(ctx)\n/* branchSqlClause(x) */ const a = 1;'))).toBe('none');
   });
 });
 

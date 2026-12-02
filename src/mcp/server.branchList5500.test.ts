@@ -1,0 +1,96 @@
+/**
+ * #5500 item 7 (Babaya P3-1): `hadron_list_nodes` on a memory a pure App key reads ONLY under a branch whose root is two or more
+ * levels deep (`docs:api`). Depth used to be counted from the memory's top, so the branch root sat at depth 2 and the default
+ * depth 1 answered "No child nodes found" while the nodes existed (they showed only at depth 5). A whole-memory listing counts a
+ * top-level node as depth 1; for a branch-only memory the branch root is that first level.
+ */
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { db } from '../integrations/db/client.js';
+import { cleanDb, createDbOrgAndGraph } from '../test/helpers.js';
+import { generateId } from '../lib/id.js';
+import type { AuthContext } from '../middleware/auth.js';
+import { upsertPlatformActions } from '../lib/grants/actions.js';
+import { DB_NOW, raw, insertGrantUnguarded, type World } from '../lib/grants/grantFixtures3668.js';
+import { createTestableMcpServer } from './server.js';
+
+vi.mock('../integrations/github/writeNodeToGit.js', () => ({
+  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
+}));
+
+let alice: string;
+let app: { id: string; urn: string };
+let keyId: string;
+
+const keyAuth = (): AuthContext => ({ appId: app.id, appKeyId: keyId, roles: [], clientId: `app:${app.id}` } as AuthContext);
+const call = (tool: string, args: Record<string, unknown>) => createTestableMcpServer(keyAuth()).callToolText(tool, args);
+
+async function branchMemory(branch: string, locs: string[]) {
+  const own = await db.organization.create({ data: { id: generateId(), name: `alice-${generateId().slice(-8)}`, urn: `alice-${generateId().slice(-8)}` } });
+  await db.orgMember.create({ data: { organizationId: own.id, userId: alice, role: 'OWNER' } });
+  const m = await db.memory.create({
+    data: { id: generateId(), name: 'a', urn: `${own.urn}:kb`, class: 'knowledge', visibility: 'ORGANIZATION', organizationId: own.id } as never,
+  });
+  for (const loc of locs) await db.node.create({ data: { id: generateId(), memoryId: m.id, loc, name: `n-${loc}`, content: 'x' } as never });
+  await insertGrantUnguarded({ appId: app.id, userId: alice } as World, {
+    user_id: null, grantee_app_id: app.id, issuer_user_id: alice, action: 'memory.read', action_values: { memory: m.id, branch },
+    activated_at: raw(DB_NOW), verification_kind: 'PASSKEY', verified_by: alice,
+  } as never);
+  return { m, memUrn: `hrn:mem:${m.urn}` };
+}
+
+beforeEach(async () => {
+  await cleanDb(db);
+  await upsertPlatformActions(db);
+  const org = (await createDbOrgAndGraph(db, { orgName: 'bl5500', graphName: 'base' })).org;
+  alice = (await db.user.create({ data: { id: generateId(), handle: `alice-${generateId().slice(-6)}` } as never })).id;
+  app = await db.app.create({ data: { id: generateId(), organizationId: org.id, name: 'App', urn: `${org.urn}:app` } as never });
+  keyId = (await db.appKey.create({ data: { appId: app.id, keyHash: generateId(), keyPreview: 'k1' } })).id;
+  await db.$executeRawUnsafe(`INSERT INTO app_key_scopes (id, app_key_id, scope, granted_by_user_id) VALUES ($1, $2, 'grant:read', $3)`, generateId(), keyId, alice);
+});
+
+const LOCS = ['docs', 'docs:api', 'docs:api:v1', 'docs:api:v1:intro', 'docs:guide', 'docsx', 'other', 'other:secret'];
+
+describe('hadron_list_nodes: a branch root two levels deep', () => {
+  it('the default depth lists the branch root, and nothing above or beside it', async () => {
+    const { memUrn } = await branchMemory('docs:api', LOCS);
+    const out = await call('hadron_list_nodes', { memoryUrn: memUrn });
+    expect(out).not.toContain('No child nodes found');
+    expect(out).toContain('docs:api');
+    expect(out).not.toContain('docs:api:v1');
+    for (const hidden of ['docs:guide', 'docsx', 'other', 'secret', 'missing']) expect(out).not.toContain(hidden);
+    // `docs` itself is above the branch: it is neither listed as a row nor synthesized as a gap.
+    expect(out.split('\n').filter((l) => /\bdocs\b(?!:)/.test(l))).toEqual([]);
+  });
+
+  it('depth counts from the branch root: 2 shows its children, 3 their children', async () => {
+    const { memUrn } = await branchMemory('docs:api', LOCS);
+    const two = await call('hadron_list_nodes', { memoryUrn: memUrn, depth: 2 });
+    expect(two).toContain('docs:api:v1');
+    expect(two).not.toContain('docs:api:v1:intro');
+    const three = await call('hadron_list_nodes', { memoryUrn: memUrn, depth: 3 });
+    expect(three).toContain('docs:api:v1:intro');
+    for (const hidden of ['docs:guide', 'docsx', 'other', 'secret']) expect(three).not.toContain(hidden);
+  });
+
+  it('a root with no node of its own lists as a synthesized gap, never an ancestor above it', async () => {
+    const { memUrn } = await branchMemory('docs:api', ['docs:api:v1', 'docs:api:v2', 'docs', 'other']);
+    const out = await call('hadron_list_nodes', { memoryUrn: memUrn });
+    expect(out).toContain('docs:api');
+    expect(out).not.toContain('docs:api:v1');
+    expect(out.split('\n').filter((l) => /\bdocs\b(?!:)/.test(l))).toEqual([]);
+  });
+
+  it('a top-level branch root lists as before; an explicit parentRel keeps its own depth', async () => {
+    const { memUrn } = await branchMemory('docs', LOCS);
+    const top = await call('hadron_list_nodes', { memoryUrn: memUrn });
+    expect(top).toContain('docs');
+    expect(top).not.toContain('docs:api');
+    expect(top).not.toContain('docsx');
+    expect(await call('hadron_list_nodes', { memoryUrn: memUrn, parentRel: 'docs' })).toContain('docs:api');
+  });
+
+  it('an empty branch still says so', async () => {
+    const { memUrn } = await branchMemory('docs:api', ['other']);
+    expect(await call('hadron_list_nodes', { memoryUrn: memUrn })).toContain('No child nodes found');
+  });
+});

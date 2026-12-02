@@ -220,13 +220,6 @@ export interface FindNodesArgs {
 }
 
 /**
- * The memories a node read may search: the caller's accessible set intersected with the memories the
- * request names (ID/URN mix), then the class and organisation narrowing (#463, #1987, #3306). ONE
- * computation shared by `findNodes` and the loc-segments read (#3456), so the two cannot disagree about
- * who may read what. Returns the gated ids BEFORE system-memory inheritance (`effectiveScope`), which
- * each caller applies itself. An empty list is the one answer for an unreadable, missing or empty scope.
- */
-/**
  * #5412 section 5: the branch-only memories a `findNodes` call may search, narrowed exactly as {@link resolveNodeReadScopeIds}
  * narrows the whole ones (named memories, memory classes with system hidden from a broad search, the organization). A
  * `childrenOf` listing never reaches them (closed, gate condition 5). Kept apart from the shared helper so the loc-segments read,
@@ -262,6 +255,13 @@ async function findNodesBranchScope(
   return branchesWithin(all, rows.map((r) => r.id));
 }
 
+/**
+ * The memories a node read may search: the caller's accessible set intersected with the memories the
+ * request names (ID/URN mix), then the class and organisation narrowing (#463, #1987, #3306). ONE
+ * computation shared by `findNodes` and the loc-segments read (#3456), so the two cannot disagree about
+ * who may read what. Returns the gated ids BEFORE system-memory inheritance (`effectiveScope`), which
+ * each caller applies itself. An empty list is the one answer for an unreadable, missing or empty scope.
+ */
 export async function resolveNodeReadScopeIds(
   ctx: Context,
   f: { memoryRefs?: string[] | null; memoryClasses?: string[] | null; isRunnable?: boolean | null },
@@ -527,6 +527,12 @@ export async function nodeRevisionsScope(ctx: Context, nodeRef: string) {
   return { nodeId, memoryId: node.memoryId, accessible, canRead };
 }
 
+/** The memory ids of a {@link memoryAccessFilter} result; any other shape fails closed (no ids). */
+function accessIdsOf(access: Awaited<ReturnType<typeof memoryAccessFilter>>): string[] {
+  const m = access.memoryId as { in?: unknown } | undefined;
+  return m && typeof m === 'object' && Array.isArray(m.in) ? (m.in as string[]) : [];
+}
+
 /**
  * The node-content read gate shared by node(ref:) and nodeExport (#4139,
  * cor:dmo:150:03 "exports read like any reader"): the caller's accessible
@@ -534,12 +540,6 @@ export async function nodeRevisionsScope(ctx: Context, nodeRef: string) {
  * or userless run, one named memory at a time. A filter without an `in` list
  * fails closed.
  */
-/** The memory ids of a {@link memoryAccessFilter} result; any other shape fails closed (no ids). */
-function accessIdsOf(access: Awaited<ReturnType<typeof memoryAccessFilter>>): string[] {
-  const m = access.memoryId as { in?: unknown } | undefined;
-  return m && typeof m === 'object' && Array.isArray(m.in) ? (m.in as string[]) : [];
-}
-
 async function nodeReadMemoryAllowed(
   ctx: Context,
   access: Awaited<ReturnType<typeof memoryAccessFilter>>,
@@ -1506,8 +1506,9 @@ export const nodeQueries = {
         const { id: scopedMemoryId } = await resolveReadableMemoryRef(
           ctx.db, memoryRef, async (id) => branches.has(id) || (await allowed(id)),
         );
-        const branchOnlyScope = branches.has(scopedMemoryId) && !(await allowed(scopedMemoryId));
-        if (!branchOnlyScope && !(await allowed(scopedMemoryId))) throw new MemoryNotFoundError(memoryRef);
+        const scopedAllowed = await allowed(scopedMemoryId); // #5500 item 12: judged once
+        const branchOnlyScope = branches.has(scopedMemoryId) && !scopedAllowed;
+        if (!branchOnlyScope && !scopedAllowed) throw new MemoryNotFoundError(memoryRef);
         const node = await ctx.db.node.findFirst({
           where: { loc: value, memoryId: scopedMemoryId, deletedAt: null },
           include,
