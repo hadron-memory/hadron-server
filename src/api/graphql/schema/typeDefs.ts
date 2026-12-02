@@ -18058,6 +18058,18 @@ export const typeDefs = `#graphql
   }
 
   """
+  #4856 (Holger's ruling (a), 2026-11-30): an end condition a task's owner states, which must hold before the task
+  finishes (AgentTask.endConditions). PR_FROZEN: the task has a frozen PR head (pr.frozen), judged at its latest
+  freeze. SEATS_STARTED: the task has a frozen head and a review schedule, and every scheduled slot has a current, not
+  superseded seat bound at the latest frozen head whose task is STARTED or FINISHED. A closed set; a new condition is a
+  later change.
+  """
+  enum TaskEndCondition {
+    PR_FROZEN
+    SEATS_STARTED
+  }
+
+  """
   #2651: why an assignee handed a started task back, a closed set (hrn:node:hadronmemory.com:specs:cor:agt:050:29,
   Proposed details). MISSING_INPUT: something the work needs is not there. CANNOT_DO: the worker lacks the
   capability. REFUSED: a policy or safety refusal. OUT_OF_SCOPE: the work is not what this task's role does.
@@ -19157,6 +19169,15 @@ export const typeDefs = `#graphql
     cancelled child blocks it for good; clearing the flag returns the task to a finish by hand. False unless set.
     """
     finishWithChild: Boolean!
+    """
+    #4856 (Holger's ruling (a), 2026-11-30; refines hrn:node:hadronmemory.com:specs:cor:agt:050:08 and
+    hrn:node:hadronmemory.com:specs:cor:agt:050:02): the end conditions the task's owner states for it, in the order of
+    TaskEndCondition. While one does not hold, finishing the task is refused TASK_END_CONDITION_UNMET (judged after the
+    assignee, ended and started checks, before any write; extensions.conditions lists the unmet stated conditions and
+    nothing else), and the platform's finishWithChild finish leaves it started for its owner. Cancel and hand-back are
+    not affected. Set by whoever may edit the task, never by its assignee alone. Empty states none.
+    """
+    endConditions: [TaskEndCondition!]!
     """
     #1709 — the request this task's finish or cancellation made that its worker assignee end its session
     (hrn:node:hadronmemory.com:specs:cor:agt:050:10); null when none was made (closeSessionWhenDone false, a person
@@ -20696,6 +20717,8 @@ export const typeDefs = `#graphql
     closeSessionWhenDone: Boolean
     "#5910 (hrn:node:hadronmemory.com:specs:cor:agt:050:09): set by whoever may edit the task, never by an assignee's properties-only write (TASK_NOT_OWNER). Null clears to false; omission preserves it. See AgentTask.finishWithChild."
     finishWithChild: Boolean
+    "#4856 (hrn:node:hadronmemory.com:specs:cor:agt:050:09): set by whoever may edit the task, never by an assignee's properties-only write (TASK_NOT_OWNER). A list replaces the stated conditions; null or an empty list clears them; omission preserves them. A repeated condition is refused BAD_USER_INPUT. See AgentTask.endConditions."
+    endConditions: [TaskEndCondition!]
     "#2649 (hrn:node:hadronmemory.com:specs:cor:agt:050:09): a list replaces the whole list, order kept; null or an empty list clears it; omission leaves it. The task.edited event names references, never the values."
     references: [AgentTaskReferenceInput!]
   }
@@ -20721,6 +20744,8 @@ export const typeDefs = `#graphql
     closeSessionWhenDone: Boolean
     "#5910: left out or null, the clone keeps the source's flag; true or false sets it. See AgentTask.finishWithChild."
     finishWithChild: Boolean
+    "#4856: left out or null, the clone keeps the source's end conditions; a list (an empty one included) sets them. See AgentTask.endConditions."
+    endConditions: [TaskEndCondition!]
     "A priority you name and may not set is refused, as on a create; a copied one you may not set is left out."
     priority: Int
     properties: JSON
@@ -20808,6 +20833,8 @@ export const typeDefs = `#graphql
     closeSessionWhenDone: Boolean
     "#5910 (hrn:node:hadronmemory.com:specs:cor:agt:050:08): defaults to false. Whoever creates the task may set it. See AgentTask.finishWithChild."
     finishWithChild: Boolean
+    "#4856 (hrn:node:hadronmemory.com:specs:cor:agt:050:08): defaults to none. Whoever creates the task states them; a repeated condition is refused BAD_USER_INPUT. See AgentTask.endConditions."
+    endConditions: [TaskEndCondition!]
     """
     #1754 — PENDING (the default) or BACKLOG
     (hrn:node:hadronmemory.com:specs:cor:agt:050:02). A BACKLOG task is parked: it takes no assignee (BAD_USER_INPUT),

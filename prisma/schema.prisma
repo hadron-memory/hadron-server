@@ -7775,6 +7775,11 @@ model AgentTask {
   /// cancelled or backlog child blocks it). Off for every existing row; set through the edit gate of
   /// hrn:node:hadronmemory.com:specs:cor:agt:050:09.
   finishWithChild      Boolean   @default(false) @map("finish_with_child")
+  /// #4856 (Holger's ruling (a), 2026-11-30; refines hrn:node:hadronmemory.com:specs:cor:agt:050:08): the end conditions
+  /// the task's owner states for it, each a stored word of src/lib/agentTasks/endConditions.ts (pr_frozen, seats_started;
+  /// chk_agent_tasks_end_conditions). A finish is refused TASK_END_CONDITION_UNMET while one does not hold. Empty for every
+  /// existing row (finishes as before); set through the edit gate of hrn:node:hadronmemory.com:specs:cor:agt:050:09.
+  endConditions        String[]  @default([]) @map("end_conditions")
   /// #4291 (decision 5, settled B) — the task's own run settings, each optional: a family, an exact model OR a generic
   /// tier (high, mid, low), and an effort (never NOT_APPLICABLE). What a start for this task launches, before the
   /// worker's record; not a matching requirement. Validated at creation (src/lib/agentTasks/runSettings.ts).
