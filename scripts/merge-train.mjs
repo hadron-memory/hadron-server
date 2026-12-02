@@ -44,7 +44,9 @@
  *   carrying the PR (above) whose parent is one of those completion tasks, created by that completion task's assignee
  *   (compared by worker id; a missing id never matches), and assigned to the
  *   operator (`--operator <worker name>`, compared without case; without it every PR is HELD, never passed unchecked).
- *   No title is read.
+ *   No title is read. The invariant this rests on (Xenophon's Q1 (a) ruling on #5908): under its own completion task
+ *   the completion manager gives the operator exactly ONE task carrying the PR, and that task is the merge task; other
+ *   work for the operator goes in a task that does not carry the PR. Two such tasks are MERGE_TASK_AMBIGUOUS.
  * - The priority: the merge task's `properties.priority`, exactly `P1`, `P2`, `P3` or `P4`; absent or null is P4. Any
  *   other value is unreadable and HELD. (Only a coordinator may ask for P1 or P2; who wrote the property is not
  *   recorded on the task, so the script cannot check it, and the operator does.)
@@ -59,7 +61,11 @@
  *   gained a migration since the receipt (a directory in main's `prisma/migrations` now that was not there at the
  *   receipt SHA's merge base with main, `gh api repos/<repo>/compare/main...<sha> --jq {base: .merge_base_commit.sha}` then
  *   `gh api repos/<repo>/git/trees/<ref>:prisma/migrations`; a directory with the PR's own name counts too). Only this
- *   PR's member receipts are looked up, and one whose lookup fails holds only itself. Whether that newer
+ *   PR's member receipts are looked up, and one whose lookup fails holds only itself. **Stated residual until #5914**
+ *   (Xenophon's Q2 (b) ruling on #5908; `HELP`, `MAIN_MIGRATION_MANUAL`): the merge base is not main when the
+ *   preflight ran. It can be older (over-holds), and it can already hold a migration that reached main after the
+ *   receipt through a commit the PR shares (missed), so every migration row asks for a manual main-migration check.
+ *   Whether that newer
  *   migration touches the same tables is the operator's call; the script never passes it. A change under
  *   `prisma/migrations/` that is not a present `migration.sql` (a removed or renamed-away migration, a lock file) has no
  *   hash to check and is HELD on its own.
@@ -298,6 +304,7 @@ export function classify(facts) {
     mergeCreatedAt: merge?.createdAt ?? null,
     migration,
     receipt,
+    manualCheck: migration ? MAIN_MIGRATION_MANUAL : null,
   };
 }
 
@@ -488,6 +495,7 @@ function render(rows, plan) {
     lines.push(`#${r.number}  ${r.status}  head ${short(r.head)}  ${r.mergeableState ?? '?'}  build ${r.build ?? '-'}  completion ${r.completion ?? '-'}  merge ${r.merge ?? '-'} ${r.priority ?? '-'}`);
     if (r.seats?.length) lines.push(`    seats: ${r.seats.map((x) => `${x.slot}=${x.verdict ?? x.state ?? '?'} (${x.task ?? 'no seat'}, ${x.counts ? 'counts' : 'does not count'})`).join('; ')}`);
     if (r.migration) lines.push(`    migration: preflight receipt ${r.receipt ?? 'none at this head'}`);
+    if (r.manualCheck) lines.push(`    ${r.manualCheck}`);
     for (const x of r.reasons) lines.push(`    HELD ${x.code}: ${x.detail}`);
   }
   const eligible = rows.filter((r) => r.status === 'ELIGIBLE').length;
@@ -529,6 +537,21 @@ const COMMANDS = {
 
 export const USAGE = 'usage: node scripts/merge-train.mjs list --operator <worker name> [--pr <n>]... [--repo <owner/name>] [--json]';
 
+/**
+ * The stated residual of the main-migration check (Xenophon's Q2 (b) ruling on #5908; removed by #5914). The baseline
+ * is the receipt SHA's merge base with main NOW, not main when the preflight ran, and the receipt does not record that.
+ */
+export const MAIN_MIGRATION_MANUAL = 'main-migration check: by hand until #5914 (the baseline is the receipt SHA\'s merge base with main, not main when the preflight ran)';
+export const HELP = [
+  USAGE,
+  '',
+  'Residual until #5914: "main gained a migration since the receipt" is judged against the receipt SHA\'s merge base with',
+  'main now, because the receipt does not record main\'s SHA. That base can be older than the preflight (a migration main',
+  'had by then is held), and it can already hold a migration that reached main AFTER the receipt through a commit the PR',
+  'shares (that migration is MISSED). For every migration PR, check main\'s migrations since the receipt by hand before',
+  'it boards a train; each such row says so.',
+].join('\n');
+
 /** Run the command line; returns the exit code. */
 export function main(argv, { run = spawnRunner, out = console.log, err = console.error } = {}) {
   let opts;
@@ -540,6 +563,7 @@ export function main(argv, { run = spawnRunner, out = console.log, err = console
     return 2;
   }
   const command = COMMANDS[opts.command];
+  if (opts.command === '--help' || opts.command === 'help') { out(HELP); return 0; }
   if (!command) { err(USAGE); return 2; }
   try {
     out(command(run, opts));
