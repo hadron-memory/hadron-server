@@ -313,6 +313,7 @@ describe('#5904 current-head readiness', () => {
     const fx = fixture();
     expect(() => build(fx, [1], { operator: null })).toThrow(/operator/);
     expect(() => build(fx, [1], { historical: true })).toThrow(/base/);
+    expect(() => build(fx, [1], { base: fx.base })).toThrow(/historical/);
   });
 });
 
