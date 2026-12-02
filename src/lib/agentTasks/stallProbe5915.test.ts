@@ -1,0 +1,157 @@
+/**
+ * #5915 — the optional liveness probe (Holger, 2026-12-02; cor:agt:060:11, Proposed). Off unless the App's `properties` carry
+ * `stallProbe: true`. When the stall rules mark a worker, ONE probe goes to the App's team chat per quiet period; any Hadron
+ * call by the worker is the response and clears the mark (the existing rule, cor:agt:050:12 and 060:11); a worker driven
+ * inside the window is never probed; and nothing crosses Apps.
+ *
+ * Real clocks: the chat's own timestamps are the database's, so every scenario time here is relative to the real now.
+ */
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { db } from '../../integrations/db/client.js';
+import { cleanDb } from '../../test/helpers.js';
+import { generateId } from '../id.js';
+import { ensureChannelWithRoot } from '../channels.js';
+import { WORKER_SIGNATURE_DEFAULTS } from '../workerSignature.js';
+import { resolvers, type Context } from '../../api/graphql/schema/resolvers.js';
+import { taskStallTick } from '../../jobs/taskStallEvaluator.js';
+import { probeBody } from './stallProbe.js';
+import { umbrellaProjectOf } from '../../test/umbrellaProject.js';
+
+vi.mock('../../integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
+
+const M = resolvers.Mutation as any;
+const MIN = 60_000;
+const ago = (min: number, base = Date.now()) => new Date(base - min * MIN);
+
+type Side = { app: { id: string }; channel: { id: string }; anne: { id: string }; rook: { id: string }; ada: { id: string } };
+let admin: { id: string };
+let A: Side;
+let B: Side;
+let agentId: string;
+
+async function makeSide(label: string, properties: unknown): Promise<Side> {
+  const n = Math.floor(Math.random() * 1_000_000);
+  const org = await db.organization.create({ data: { name: `Probe ${label}`, urn: `probe5915-${label}-${n}.example` }, select: { id: true, urn: true } });
+  await db.orgMember.create({ data: { organizationId: org.id, userId: admin.id, role: 'ADMIN' } });
+  const agent = await M.createAgent({}, { orgRef: org.id, name: `Team Agent ${label}` }, { db, userId: admin.id, roles: ['READER'] } as Context);
+  agentId = agent.id;
+  const app = await db.app.create({
+    data: { organizationId: org.id, name: `Team ${label}`, urn: `${org.urn}:team`, ...(properties === undefined ? {} : { properties: properties as never }) },
+    select: { id: true },
+  });
+  const memory = await db.memory.create({
+    data: { id: generateId(), organizationId: org.id, urn: `${org.urn}:team-shared`, name: 'shared', class: 'app', appId: app.id, sharedMemoryOfAgentId: agent.id },
+  });
+  const channel = (await ensureChannelWithRoot(db, { memoryId: memory.id, loc: 'chats:team', name: 'team', createdBy: admin.id, asDefaultOfAppId: app.id })).channel;
+  const w = (name: string) => db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, appId: app.id, agentId: agent.id, name, slug: name.toLowerCase() }, select: { id: true } });
+  return { app, channel, anne: await w('Anne'), rook: await w('Rook'), ada: await w('Ada') };
+}
+
+beforeEach(async () => {
+  await cleanDb(db);
+  const n = Math.floor(Math.random() * 1_000_000);
+  admin = await db.user.create({ data: { githubId: 600_000 + n, githubUsername: `pr-admin-${n}`, roles: ['READER'] }, select: { id: true } });
+  A = await makeSide('a', { stallProbe: true });
+  B = await makeSide('b', {});
+});
+
+/** A started ordinary task (under an umbrella project) of `w`, started `startedAgo` minutes ago, its worker last active then. */
+async function stalledWork(side: Side, w: { id: string }, startedAgo: number, base = Date.now()) {
+  const parent = await umbrellaProjectOf(db, side.app.id, side.ada.id, ago(startedAgo + 60, base));
+  const t = await db.agentTask.create({
+    data: { appId: side.app.id, title: 'Work', createdAt: ago(startedAgo + 10, base), ownerWorkerId: side.ada.id, assigneeWorkerId: w.id, assignedAt: ago(startedAgo + 5, base), status: 'started', startedAt: ago(startedAgo, base), parentTaskId: parent },
+    select: { id: true },
+  });
+  return t;
+}
+const driven = (side: Side, w: { id: string }, at: Date) =>
+  db.session.create({ data: { id: generateId(), appId: side.app.id, workerId: w.id, agentId, startedAt: at, updatedAt: at } });
+/** The probe lines of a team chat (the chat also carries the platform's other notices, such as the dark-worker line). */
+const probes = (side: Side) => db.node.findMany({ where: { messageChannelId: side.channel.id, nodeType: 'chat-message', content: { contains: 'liveness probe' } }, orderBy: { createdAt: 'asc' } }) as Promise<any[]>;
+const stalledRow = (w: { id: string }) => db.workerAvailability.findUnique({ where: { workerId: w.id } });
+
+describe('#5915 the liveness probe', () => {
+  it.each([[{}], [{ stallProbe: false }], [{ stallProbe: 'true' }], [{ stallProbe: 1 }], [{ other: true }]])(
+    '(a) setting off (%j): no probe, though the worker is marked',
+    async (props) => {
+      await db.app.update({ where: { id: A.app.id }, data: { properties: props as never } });
+      await stalledWork(A, A.anne, 200);
+      await driven(A, A.anne, ago(200));
+      await taskStallTick(db, new Date());
+      expect(await stalledRow(A.anne)).toMatchObject({ state: 'unavailable', reason: 'stalled' });
+      expect(await probes(A)).toEqual([]);
+    },
+  );
+
+  it('(b) setting on: exactly one probe per episode, mentioning only that worker, and not a second on the next tick', async () => {
+    await stalledWork(A, A.anne, 200);
+    await driven(A, A.anne, ago(200));
+    const now = new Date();
+    await taskStallTick(db, now);
+    await taskStallTick(db, new Date(now.getTime() + MIN));
+    await taskStallTick(db, new Date(now.getTime() + 2 * MIN));
+    const lines = await probes(A);
+    expect(lines).toHaveLength(1);
+    expect(lines[0].content).toBe(probeBody('Anne'));
+    expect(lines[0].data).toMatchObject({ mentions: ['anne'], authorSystem: true }); // mentions only that worker, posted by the platform
+  });
+
+  it("(c) a worker's Hadron call after the probe clears her mark and nobody else's", async () => {
+    await stalledWork(A, A.anne, 200);
+    await stalledWork(A, A.rook, 200);
+    await driven(A, A.anne, ago(200));
+    await driven(A, A.rook, ago(200));
+    await taskStallTick(db, new Date());
+    expect((await probes(A)).map((p) => p.content).sort()).toEqual([probeBody('Anne'), probeBody('Rook')].sort());
+    await driven(A, A.anne, new Date(Date.now() + 1)); // Anne answers: any Hadron call
+    await taskStallTick(db, new Date(Date.now() + 2 * MIN));
+    expect(await stalledRow(A.anne)).toMatchObject({ state: 'available', reason: null });
+    expect(await stalledRow(A.rook)).toMatchObject({ state: 'unavailable', reason: 'stalled' });
+    expect(await probes(A)).toHaveLength(2); // no second probe for Rook, none for the answered Anne
+  });
+
+  it('(d) a worker driven inside the window gets no probe', async () => {
+    // Assigned, not started, past the not-started window: the stall rule marks her at the pass; but she acted 10 minutes ago.
+    await db.agentTask.create({
+      data: { appId: A.app.id, title: 'Pending', createdAt: ago(60), ownerWorkerId: A.ada.id, assigneeWorkerId: A.anne.id, assignedAt: ago(40), status: 'pending' },
+    });
+    await driven(A, A.anne, ago(10));
+    await taskStallTick(db, new Date());
+    expect(await stalledRow(A.anne)).toMatchObject({ state: 'unavailable', reason: 'stalled' });
+    expect(await probes(A)).toEqual([]);
+  });
+
+  it('(e) a new episode gets a new probe', async () => {
+    const t1 = await stalledWork(A, A.anne, 200);
+    await driven(A, A.anne, ago(200));
+    await taskStallTick(db, new Date());
+    expect(await probes(A)).toHaveLength(1);
+    await driven(A, A.anne, new Date(Date.now() + 1)); // she answers
+    await taskStallTick(db, new Date(Date.now() + MIN));
+    expect(await stalledRow(A.anne)).toMatchObject({ state: 'available' });
+    // Hours later the same worker is stalled again on new work: a new episode, a new probe.
+    const later = new Date(Date.now() + 6 * 60 * MIN);
+    await db.agentTask.update({ where: { id: t1.id }, data: { status: 'finished', finishedAt: new Date(), resultOutcome: 'succeeded' } });
+    await stalledWork(A, A.anne, 120, later.getTime());
+    await taskStallTick(db, later);
+    expect(await probes(A)).toHaveLength(2);
+  });
+
+  it('(f) nothing crosses Apps: an App with the setting off posts nothing, and the probe lands only in its own chat', async () => {
+    await stalledWork(A, A.anne, 200);
+    await stalledWork(B, B.anne, 200);
+    await driven(A, A.anne, ago(200));
+    await driven(B, B.anne, ago(200));
+    await taskStallTick(db, new Date());
+    expect(await stalledRow(B.anne)).toMatchObject({ state: 'unavailable', reason: 'stalled' }); // marked
+    expect(await probes(B)).toEqual([]); // the setting is off there
+    expect(await probes(A)).toHaveLength(1);
+    expect((await probes(A))[0].content).toBe(probeBody('Anne'));
+  });
+
+  it('a mark set by anyone but the stall rule is never probed', async () => {
+    await db.workerAvailability.create({ data: { workerId: A.anne.id, state: 'unavailable', reason: 'stalled', setBy: 'worker', setAt: ago(200) } });
+    await taskStallTick(db, new Date());
+    expect(await probes(A)).toEqual([]);
+  });
+});

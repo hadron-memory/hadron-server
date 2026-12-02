@@ -9,6 +9,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../integrations/db/client.js';
 import { cleanDb } from '../../test/helpers.js';
+import { umbrellaProjectOf } from '../../test/umbrellaProject.js';
 import { generateId } from '../id.js';
 import { resolvers, type Context } from '../../api/graphql/schema/resolvers.js';
 import { taskStallTick } from '../../jobs/taskStallEvaluator.js';
@@ -42,11 +43,15 @@ beforeEach(async () => {
   anne = await worker('Anne');
 });
 
+let umbrella: string | null = null;
+beforeEach(() => { umbrella = null; });
+/** #5915: a top-level task is a project and raises no no-progress alarm, so an ordinary task that gets started sits under an umbrella. */
+const umbrellaOf = async () => (umbrella ??= await umbrellaProjectOf(db, app.id, ada.id, at('08:00')));
 type TaskData = Record<string, unknown>;
 const task = (data: TaskData) =>
   db.agentTask.create({ data: { appId: app.id, title: 'T', createdAt: at('09:00'), ...data }, select: { id: true } });
-const assignedToAnne = (assignedAt: string, extra: TaskData = {}) =>
-  task({ ownerWorkerId: ada.id, assigneeWorkerId: anne.id, assignedAt: at(assignedAt), createdAt: at(assignedAt), ...extra });
+const assignedToAnne = async (assignedAt: string, extra: TaskData = {}) =>
+  task({ ownerWorkerId: ada.id, assigneeWorkerId: anne.id, assignedAt: at(assignedAt), createdAt: at(assignedAt), ...(extra.status === 'started' && extra.parentTaskId === undefined ? { parentTaskId: await umbrellaOf() } : {}), ...extra });
 const startedByAnne = (extra: TaskData = {}) =>
   assignedToAnne('09:30', { status: 'started', startedAt: at('10:00'), ...extra });
 const drive = (t: string) =>
