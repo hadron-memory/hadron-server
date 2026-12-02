@@ -20,6 +20,7 @@ import { db } from '../integrations/db/client.js';
 import { cleanDb } from '../test/helpers.js';
 import { mergeUsers } from '../test/mergeConsent.js';
 import { generateId } from '../lib/id.js';
+import { testRunAgentId } from '../test/runAgent.js';
 import { getUsageActivity, ROLLUP_CELL_MS } from '../lib/usageActivity.js';
 import { backfillUsageActivityRollup, findUsageActivityRollupDrift } from './usageActivityRollup.js';
 import { foldReadUsageEvents, startUsageReadFoldLoop } from './foldReadUsageEvents.js';
@@ -177,12 +178,37 @@ describe('#5607 what is never folded (acceptance 2)', () => {
       { type: 'action-run', userId: alice.id, memoryId: memX.id, createdAt: old(1) },
       { type: 'embedding', userId: alice.id, memoryId: memX.id, createdAt: old(2) },
       { type: 'app-run', userId: alice.id, memoryId: memX.id, createdAt: old(3) },
-      { userId: alice.id, memoryId: memX.id, createdAt: old(4), tokensIn: 12 },
-      { userId: alice.id, memoryId: memX.id, createdAt: old(5), organizationId: org.id },
       { userId: alice.id, memoryId: memX.id, createdAt: new Date(RECENT) },
     ]);
+    // One old read per cost or billing column, each column set ALONE, so each clause of the predicate is pinned by itself.
+    // A price row (never updated or deleted, dated past the lead) and an App run back the two foreign keys.
+    const priceRowId = generateId();
+    await db.$executeRaw`INSERT INTO ai_model_prices (id, provider, model, tier, input_micro_cents_per_mtok, output_micro_cents_per_mtok, effective_at)
+      VALUES (${priceRowId}, 'anthropic', ${`fold-5607-${priceRowId}`}, 1, 7, 9, (now() AT TIME ZONE 'UTC') + interval '1 day')`;
+    const app = await db.app.create({ data: { name: 'fold app', urn: `fold-org:${generateId()}`, organizationId: org.id } });
+    const appRunId = (await db.appRun.create({ data: {
+      id: generateId(), organizationId: org.id, appId: app.id, agentId: await testRunAgentId(db, org.id, app.id), triggerKind: 'MANUAL',
+      entryNodeUrn: 'hrn:node:example.com:synthetic:entry', costMicroCents: 0n,
+    } })).id;
+    const metered: Array<[string, (id: string) => Promise<number>]> = [
+      ['tokens_in', (id) => db.$executeRaw`UPDATE usage_events SET tokens_in = 12 WHERE id = ${id}`],
+      ['tokens_out', (id) => db.$executeRaw`UPDATE usage_events SET tokens_out = 7 WHERE id = ${id}`],
+      ['model', (id) => db.$executeRaw`UPDATE usage_events SET model = 'm' WHERE id = ${id}`],
+      ['provider', (id) => db.$executeRaw`UPDATE usage_events SET provider = 'p' WHERE id = ${id}`],
+      ['key_owner_type', (id) => db.$executeRaw`UPDATE usage_events SET key_owner_type = 'HADRON_SERVER' WHERE id = ${id}`],
+      ['cost_micro_cents', (id) => db.$executeRaw`UPDATE usage_events SET cost_micro_cents = 5 WHERE id = ${id}`],
+      ['price_row_id', (id) => db.$executeRaw`UPDATE usage_events SET price_row_id = ${priceRowId} WHERE id = ${id}`],
+      ['markup_basis_points', (id) => db.$executeRaw`UPDATE usage_events SET markup_basis_points = 2500 WHERE id = ${id}`],
+      ['app_run_id', (id) => db.$executeRaw`UPDATE usage_events SET app_run_id = ${appRunId} WHERE id = ${id}`],
+      ['organization_id', (id) => db.$executeRaw`UPDATE usage_events SET organization_id = ${org.id} WHERE id = ${id}`],
+      ['billable_user_id', (id) => db.$executeRaw`UPDATE usage_events SET billable_user_id = ${alice.id} WHERE id = ${id}`],
+    ];
+    for (const [i, [, set]] of metered.entries()) {
+      const [id] = await insert([{ userId: alice.id, memoryId: memX.id, createdAt: old(10 + i) }]);
+      expect(await set(id)).toBe(1);
+      kept.push(id);
+    }
     const folded = await insert([{ userId: alice.id, memoryId: memX.id, createdAt: old(6) }]);
-    await db.$executeRaw`UPDATE usage_events SET cost_micro_cents = 5 WHERE id = ${kept[4]}`;
     const snapshot = () => db.usageEvent.findMany({ where: { id: { in: kept } }, orderBy: { id: 'asc' } });
     const before = await snapshot();
     expect((await apply()).rows).toBe(1);
@@ -224,6 +250,36 @@ describe('#5607 reruns and a killed run (acceptance 3)', () => {
     expect(await count`SELECT COALESCE(sum(reads), 0) AS n FROM usage_node_read_days`).toBe(oldReads);
     expect(await db.usageEvent.count()).toBe(before.events - oldReads);
     expect(await cells()).toEqual(before.cells);
+  });
+});
+
+describe('#5607 the boundary moves only when nothing foldable is left (concurrent runs)', () => {
+  it('a read locked by another run is skipped and keeps folded_before where it was; the next run moves it', async () => {
+    const [lockedId] = await insert([{ userId: alice.id, memoryId: memX.id, createdAt: old(0) }]);
+    await insert([{ userId: alice.id, memoryId: memX.id, createdAt: old(1) }, { userId: bob.id, memoryId: memY.id, createdAt: old(2) }]);
+    let release!: () => void;
+    let locked!: () => void;
+    const released = new Promise<void>((r) => { release = r; });
+    const isLocked = new Promise<void>((r) => { locked = r; });
+    // Another run holding one foldable row, as a concurrent fold batch would (FOR UPDATE, uncommitted).
+    const holder = db.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM usage_events WHERE id = ${lockedId} FOR UPDATE`;
+      locked();
+      await released;
+    }, { timeout: 60_000 });
+    await isLocked;
+    try {
+      const r = await apply();
+      expect(r.rows).toBe(2);
+      expect(r.foldedBefore).toBeNull();
+      expect(await db.usageEvent.count({ where: { id: lockedId } })).toBe(1);
+    } finally {
+      release();
+      await holder;
+    }
+    const r = await apply();
+    expect(r.rows).toBe(1);
+    expect(r.foldedBefore).toBe(r.cutoff);
   });
 });
 
