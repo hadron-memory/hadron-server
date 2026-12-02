@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { ORDINARY_NODE_TYPES_TEXT, PLATFORM_DEFINED_NODE_TYPES_TEXT } from '../lib/nodeTypes.js';
 import { tagsInputSchema } from './tagsInput.js';
+import { jsonObjectInput } from '../lib/jsonObjectInput.js';
 
 /**
  * #236 — the MCP tool input shapes (`SHAPE_HADRON_*`) and the shared constants they carry, moved out of server.ts.
@@ -291,8 +292,8 @@ export const SHAPE_HADRON_CREATE_NODE = {
   content: z.string().optional().describe('Markdown content'),
   seq: z.number().optional().describe('Sort order among siblings (lower values first)'),
   tags: tagsInputSchema.optional().describe('Tags'),
-  properties: z.record(z.string(), z.unknown()).optional().describe('Structured key-value properties'),
-  data: z.record(z.string(), z.unknown()).optional().describe('Runtime data (e.g. stageOrder, promptRef, extractionSpec for chat config)'),
+  properties: jsonObjectInput().optional().describe('Structured key-value properties'),
+  data: jsonObjectInput().optional().describe('Runtime data (e.g. stageOrder, promptRef, extractionSpec for chat config)'),
   llmModel: z.string().optional().describe('LLM model used (e.g. claude-opus-4-6)'),
   aiAgent: z.string().optional().describe('AI agent tool used (e.g. claude-code, cursor)'),
   edges: z.array(z.object({
@@ -337,8 +338,8 @@ export const SHAPE_HADRON_UPDATE_NODE = {
   abstractStillAccurate: z.boolean().optional().describe('ASSERTION, NOT A SETTING — and it SUPPRESSES A CORRECTNESS CHECK. Setting this true tells the server you have RE-READ the existing abstract against the content this call is writing and it still describes it, so the `abstract-stale` marker is cleared instead of armed. It changes no text: it only re-fingerprints the abstract you already have. Do NOT set it to make a marker go away, to save a call, or by default — the marker exists to catch an abstract that quietly stopped matching its node, and this is the one flag that can hide exactly that. If you have not actually compared the two, OMIT IT: a stale marker on an accurate abstract is cheap and self-correcting, a suppressed marker on an inaccurate one is neither, and it misleads every later reader and every RAG hit. Ignored when `abstract` is also supplied (that path already re-fingerprints) or when the node has no abstract. CONCURRENCY — it binds to NEITHER half: it re-fingerprints whatever abstract is STORED when this write lands, against the `content` you pass here — or, if you omit it, the body as this call read it before the write (with `appendContent` / `prependContent`, instead, the body JOINED under the node lock, which you never read, so a concurrent content change is certified unseen too). `expectedRevision` is the bounded form: it refuses the write (NODE_WRITE_CONFLICT) when the node moved since you read it. The two halves fail in OPPOSITE directions: a concurrent ABSTRACT swap is certified unseen and the marker is suppressed on text you never read, whereas, WITHOUT `appendContent` / `prependContent`, a concurrent CONTENT change leaves the stored hash disagreeing with the row, so the marker stays armed: the hash IS written, it just lands on the wrong body, and the one thing you wanted — clearing the marker — does not happen (with append/prepend the hash is computed on the joined body, so that change is certified unseen instead). Neither side is checked against what you read, unless you also pass `expectedRevision`, which refuses the write if the node changed since you read it. The fully-bound form needs no flag at all — pass `abstract` AND `content` together and you are writing exactly the two things you compared. Prefer that whenever the node might have another writer; use this flag when re-sending the abstract is not worth it and you accept that trade.'),
   seq: z.number().optional().describe('New sort order among siblings'),
   tags: tagsInputSchema.optional().describe('Replace tags'),
-  properties: z.record(z.string(), z.unknown()).optional().describe('Structured key-value properties'),
-  data: z.record(z.string(), z.unknown()).nullable().optional().describe('Runtime data (e.g. stageOrder, promptRef, extractionSpec for chat config). REPLACES the whole data bag; null clears it and omission preserves it. To merge in a few keys while preserving the rest, use hadron_update_node_data instead.'),
+  properties: jsonObjectInput().optional().describe('Structured key-value properties'),
+  data: jsonObjectInput().nullable().optional().describe('Runtime data (e.g. stageOrder, promptRef, extractionSpec for chat config). REPLACES the whole data bag; null clears it and omission preserves it. To merge in a few keys while preserving the rest, use hadron_update_node_data instead.'),
   llmModel: z.string().optional().describe('LLM model used'),
   aiAgent: z.string().optional().describe('AI agent tool used'),
   edges: z.array(z.object({
@@ -360,13 +361,13 @@ export const SHAPE_HADRON_UPDATE_NODE = {
 export const SHAPE_HADRON_UPDATE_NODE_DATA = {
   authoredWith: AUTHORED_WITH_ARG,
   nodeUrn: z.string().describe('Node to update — a fully-qualified node URN (hrn:node:<root>:<memory>:<loc>) or an ID-shape PK.'),
-  data: z.record(z.string(), z.unknown()).describe('JSON object to merge into the node\'s `data`. Must be an object (not an array or scalar). Its top-level keys overwrite existing ones; unmentioned keys are preserved.'),
+  data: jsonObjectInput().describe('JSON object to merge into the node\'s `data`. Must be an object (not an array or scalar). Its top-level keys overwrite existing ones; unmentioned keys are preserved.'),
 };
 
 export const SHAPE_HADRON_CREATE_OBJECT = {
   memoryUrn: z.string().describe('Memory to create the object in — a fully-qualified URN (hrn:mem:<root>:<slug>) or an ID.'),
   type: z.string().describe('The collection this object belongs to (e.g. "competitor"). A single segment (no ":").'),
-  fields: z.record(z.string(), z.unknown()).describe('The object\'s flat fields (typed properties). "id"/"type" are reserved.'),
+  fields: jsonObjectInput().describe('The object\'s flat fields (typed properties). "id"/"type" are reserved.'),
   key: z.string().optional().describe('Optional natural id → a human-meaningful loc (<type>:<key>); a single segment (no ":"). Omit for an auto-generated id.'),
   name: z.string().optional().describe('Optional display name for the underlying node (defaults to a name/title field, else the type).'),
 };
@@ -377,7 +378,7 @@ export const SHAPE_HADRON_GET_OBJECT = {
 
 export const SHAPE_HADRON_UPDATE_OBJECT = {
   ref: z.string().describe('Object id (or a fully-qualified node URN).'),
-  fields: z.record(z.string(), z.unknown()).describe('Fields to merge in. "id"/"type" are reserved.'),
+  fields: jsonObjectInput().describe('Fields to merge in. "id"/"type" are reserved.'),
   reason: z.string().optional().describe('Optional rationale, recorded in revision history.'),
 };
 
@@ -426,8 +427,8 @@ export const SHAPE_HADRON_UPDATE_EDGE = {
   description: z.string().nullable().optional().describe(`${EDGE_DESCRIPTION_DOC} Pass null to clear it.`),
   isRunnable: z.boolean().optional().describe('Whether this edge can be run/executed.'),
   priority: z.number().int().optional().describe('Routing priority among sibling edges. Must be an integer.'),
-  condition: z.record(z.string(), z.unknown()).nullable().optional().describe('JSONLogic routing condition evaluated when the walker picks an outgoing edge. Pass null to clear it (an unconditional edge).'),
-  data: z.record(z.string(), z.unknown()).nullable().optional().describe('Structured data carried on the edge. REPLACES the stored object; pass null to clear it.'),
+  condition: jsonObjectInput().nullable().optional().describe('JSONLogic routing condition evaluated when the walker picks an outgoing edge. Pass null to clear it (an unconditional edge).'),
+  data: jsonObjectInput().nullable().optional().describe('Structured data carried on the edge. REPLACES the stored object; pass null to clear it.'),
 };
 
 export const SHAPE_HADRON_DELETE_EDGE = {
@@ -451,7 +452,7 @@ export const SHAPE_HADRON_MOVE_NODE = {
 
 export const SHAPE_HADRON_RUN_ACTION = {
   urn: z.string().describe('Fully-qualified node URN, e.g. "hrn:node:acme.com:mmdata:actions:review"'),
-  args: z.record(z.string(), z.unknown()).optional().describe('Action arguments: a JSON object. A value may be any JSON value; {{a.b}} reads a nested one, and a whole object or array renders as compact JSON.'),
+  args: jsonObjectInput().optional().describe('Action arguments: a JSON object. A value may be any JSON value; {{a.b}} reads a nested one, and a whole object or array renders as compact JSON.'),
 };
 
 export const SHAPE_HADRON_GET_RUN = {
@@ -473,8 +474,7 @@ export const SHAPE_HADRON_RUN_TASK = {
     .string()
     .optional()
     .describe('Fully-qualified node URN to run directly, skipping name resolution.'),
-  args: z
-    .record(z.string(), z.unknown())
+  args: jsonObjectInput()
     .optional()
     .describe('Task arguments: a JSON object ({{key}} substitution). A value may be any JSON value; {{a.b}} reads a nested one, and a whole object or array renders as compact JSON.'),
   appRef: z
@@ -686,7 +686,7 @@ export const SHAPE_HADRON_RECORD_WORK = {
   kind: z.string().describe('Artifact kind: pr | issue | commit | branch | repo.'),
   ref: z.string().describe('The artifact ref — a github URL or short form; stored canonically (e.g. owner/repo#371).'),
   action: z.string().describe('What happened: opened | merged | claimed | reviewed | closed | pushed | ... (free verb).'),
-  detail: z.record(z.string(), z.unknown()).optional().describe('Optional display extras (title, URL) — stored, never filtered on.'),
+  detail: jsonObjectInput().optional().describe('Optional display extras (title, URL) — stored, never filtered on.'),
   model: z.string().optional().describe('Optional explicit report of the LLM model that produced the work (#1398) — use it for a model switch or a late record. Takes precedence over the session\'s model; omit to use the session\'s model. Not verified telemetry.'),
   app: z.string().optional().describe('The team App — an App URN or ID. Omit to use the session\'s active App.'),
 };
