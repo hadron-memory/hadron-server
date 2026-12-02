@@ -161,6 +161,8 @@ import {
   validateSessionBinding,
   type AuthContext,
 } from '../middleware/auth.js';
+import { bindNamedSession } from '../middleware/auth.js';
+import { namedSessionOfRequest, rewriteNamedSessionArguments, deriveSessionSelection, saveSessionSelection, type SessionSelectionPatch } from '../lib/mcpNamedSession.js';
 import {
   resolveAppForRequest,
   resolveAppIdentifier,
@@ -2580,6 +2582,10 @@ export function createMcpServerInstance(
     restoredScopeId?: string;
     /** #2605 — built for ONE sessionless request: nothing is held between requests, and no server-to-client request can be serviced. */
     sessionless?: boolean;
+    /** #5857 — the session this sessionless request NAMED and the request layer bound: selections come from, and are written to, its record. */
+    namedSessionId?: string;
+    /** #5857 — the request named a session that did not validate: every tool call answers `[session_not_bound]` before it reads or writes anything. */
+    namedSessionRefused?: boolean;
   } = {},
 ): McpServer {
   /**
@@ -2593,7 +2599,9 @@ export function createMcpServerInstance(
    * #2605: under sessionless serving a caller with no stored-selection key keeps nothing from one request to the next,
    * so a successful `hadron_set_active_*` must not read as durable. Empty everywhere else.
    */
-  const requestOnlyNote = sessionless && clientKey === null
+  const namedSessionId = opts.namedSessionId;
+  const namedSessionRefused = opts.namedSessionRefused === true;
+  const requestOnlyNote = sessionless && clientKey === null && !namedSessionId
     ? ' This selection applies to this request only: the connection holds no state between requests, and this caller has no stored selection (an OAuth login, or the X-Hadron-Client-Id header, gives one).'
     : '';
 
@@ -2724,6 +2732,22 @@ export function createMcpServerInstance(
     // #1956 — recovering a binding is binding: it is how a fresh context says who it is.
     'hadron_resume_session',
   ]);
+  /**
+   * #5857 (H2): the actor-neutral tools that do NOT take `session` on the sessionless path, and why. Everything else in
+   * the neutral list takes it; a test walks the registered tools, so a tool added without the argument and not listed
+   * here fails (the rule is fail-closed, like the writer gate above).
+   */
+  const SESSIONLESS_NO_SESSION_ARGUMENT = SESSIONLESS_NO_SESSION_ARGUMENT_TOOLS;
+  /** The answer to every tool call of a request that named a session that is not one of the caller's open sessions. */
+  const namedSessionRefusal = (toolName: string) => ({
+    isError: true as const,
+    content: [{
+      type: 'text' as const,
+      text:
+        `[session_not_bound] ${toolName}: the named session is not one of your open sessions (it may have ended, gone dormant, ` +
+        'or belong to someone else). Nothing was read or written. hadron_whoami lists your open sessions and their handles.',
+    }],
+  });
   /** Tools whose own required argument names the caller's session under another name. */
   const SESSION_ARGUMENT: Record<string, string> = { hadron_end_session: 'id' };
   /**
@@ -2813,8 +2837,23 @@ export function createMcpServerInstance(
       if (ACTOR_NEUTRAL_TOOLS.has(name)) {
         const index = args.length - 1;
         const callback = args[index] as ToolCallback;
-        const shape = args.find((a, i) => i > 0 && i < index && typeof a === 'object' && a !== null) as Record<string, unknown> | undefined;
+        const shapeIndexNeutral = args.findIndex((a, i) => i > 0 && i < index && typeof a === 'object' && a !== null);
+        let shape = shapeIndexNeutral >= 0 ? args[shapeIndexNeutral] as Record<string, unknown> : undefined;
+        // #5857 (H2): on the sessionless path every read tool that resolves a selection takes the `session` argument, the
+        // way the writers do through the gate below. The request layer has already resolved it (and refused a name that
+        // is not one of the caller's open sessions) before this call runs; the argument is spent here so the tool never
+        // sees a field it did not declare. Sessionful serving keeps its tool shapes exactly as they were.
+        const addsSession = sessionless && shape !== undefined && !('session' in shape) && !SESSIONLESS_NO_SESSION_ARGUMENT.has(name);
+        if (addsSession) {
+          shape = withReadSessionField(shape!);
+          args[shapeIndexNeutral] = shape;
+        }
         args[index] = async (input: unknown, extra: unknown) => {
+          if (namedSessionRefused) return namedSessionRefusal(name);
+          if (addsSession && input && typeof input === 'object') {
+            const { session: _named, ...rest } = input as Record<string, unknown>;
+            input = rest;
+          }
           // Preserve the neutral callback's original actor scope. Only the optional finalizer gets a child scope.
           const result = await callback(input, extra);
           const named = shape && 'session' in shape ? (input as Record<string, unknown> | undefined)?.session : undefined;
@@ -2848,6 +2887,8 @@ export function createMcpServerInstance(
       // an unnamed sibling was about to be refused on.
       args[cbIndex] = (input: unknown, extra: unknown) =>
         runInChildActorScope(async () => {
+          // #5857: a named session that did not validate is refused before the gate reads or writes anything.
+          if (namedSessionRefused) return namedSessionRefusal(name);
           // #2176: this tool call's own validated user (auth is the connection's, refreshed per request),
           // published in the call's own scope like its Worker, so a batch sibling cannot overwrite it.
           publishUser(auth.userId ?? null);
@@ -3693,6 +3734,7 @@ export function createMcpServerInstance(
       // active-memory has no Hadron session to recover from (#1009), so before
       // this a reconnect meant re-selecting, every restart, forever.
       await saveActiveMemory(db, auth, clientKey, mem.id);
+      if (namedSessionId) await saveSessionSelection(db, namedSessionId, { memoryId: mem.id });
 
       // #187 / #190 — include the bound deployment URL + server version
       // in the success message so an agent (or a transcript reader) can
@@ -4000,10 +4042,19 @@ export function createMcpServerInstance(
 
       switch (r.kind) {
         case 'resolved': {
+          // #5857: a worker-bound session's App is part of what it was bound as (the worker belongs to that App), so a
+          // selection never moves it. Judged before anything is pinned or written.
+          if (namedSessionId && await db.session.findFirst({ where: { id: namedSessionId, workerId: { not: null } }, select: { id: true } })) {
+            return appSelectionError(
+              APP_SELECTION_ERROR_CODES.APP_UNAVAILABLE,
+              'A worker session\'s App is fixed by the worker it is bound to; hadron_set_active_app does not move it. Nothing was changed.',
+            );
+          }
           pinActiveApp(r.app.id, r.app.organizationId, 'selection');
           // #1012: remember it for this client instance, so the next reconnect
           // restores it instead of silently dropping it.
           await saveActiveApp(db, auth, clientKey, r.app.id);
+          if (namedSessionId) await saveSessionSelection(db, namedSessionId, { appId: r.app.id });
           mcpLog('info', 'regime_c_selection_set', {
             userId: auth.userId,
             mcpSessionId: sid,
@@ -4076,6 +4127,7 @@ export function createMcpServerInstance(
         if (clear) {
           activeOrgId = undefined;
           await saveActiveOrg(db, auth, clientKey, null);
+          if (namedSessionId) await saveSessionSelection(db, namedSessionId, { selectedOrganizationId: null });
           mcpLog('info', 'active_org_cleared', { userId: auth.userId, mcpSessionId: sid });
           const now = await currentActiveOrg();
           return textResult(
@@ -4121,6 +4173,7 @@ export function createMcpServerInstance(
 
       activeOrgId = r.organizationId;
       await saveActiveOrg(db, auth, clientKey, r.organizationId);
+      if (namedSessionId) await saveSessionSelection(db, namedSessionId, { selectedOrganizationId: r.organizationId });
       mcpLog('info', 'active_org_set', { userId: auth.userId, mcpSessionId: sid, organizationId: r.organizationId });
 
       // Say when the selection is NOT what decides — an org-owned active App
@@ -4132,7 +4185,7 @@ export function createMcpServerInstance(
           ? ` Note: your active App is owned by ${await renderOrgLine(effective.organizationId)}, which outranks this selection while it is active — the ladder resolves to that organization until you switch or clear the App.`
           : '';
       return textResult(
-        `Active organization set to ${await renderOrgLine(r.organizationId)}${requestOnlyNote ? ' for this request.' : ' and stored for this client.'} It is the ladder's third rung: a call that names an organization, or an org-owned active App, outranks it. hadron_server_info reports what currently resolves; the scope ladder (spec 049 Phase 3) is the read surface that consumes it.${outranked}${requestOnlyNote}`,
+        `Active organization set to ${await renderOrgLine(r.organizationId)}${requestOnlyNote ? ' for this request.' : namedSessionId ? ' and stored on your named session.' : ' and stored for this client.'} It is the ladder's third rung: a call that names an organization, or an org-owned active App, outranks it. hadron_server_info reports what currently resolves; the scope ladder (spec 049 Phase 3) is the read surface that consumes it.${outranked}${requestOnlyNote}`,
       );
     },
   );
@@ -4582,6 +4635,7 @@ export function createMcpServerInstance(
         if (!clear) return refusalResult('[bad_user_input] Pass scope (an id or a name), or clear: true.');
         activeScopeId = undefined;
         await saveActiveScope(db, auth, clientKey, null);
+        if (namedSessionId) await saveSessionSelection(db, namedSessionId, { selectedScopeId: null });
         const now = await mcpSearchScope(undefined, false).catch(() => null);
         return textResult(`Active scope cleared.${now ? ` Searches now run under: ${scopeNoteLine(now)}` : ''}`);
       }
@@ -4598,9 +4652,10 @@ export function createMcpServerInstance(
       }
       activeScopeId = row.id;
       await saveActiveScope(db, auth, clientKey, row.id);
+      if (namedSessionId) await saveSessionSelection(db, namedSessionId, { selectedScopeId: row.id });
       mcpLog('info', 'active_scope_set', { userId: auth.userId, mcpSessionId: getSessionId(), scopeId: row.id });
       const now = await mcpSearchScope(undefined, false);
-      return textResult(`Active scope set to "${row.name}" (id ${row.id})${requestOnlyNote ? ' for this request.' : ' and stored for this client.'}${now ? `\n${scopeNoteLine(now)}` : ''}${requestOnlyNote}`);
+      return textResult(`Active scope set to "${row.name}" (id ${row.id})${requestOnlyNote ? ' for this request.' : namedSessionId ? ' and stored on your named session.' : ' and stored for this client.'}${now ? `\n${scopeNoteLine(now)}` : ''}${requestOnlyNote}`);
     },
   );
 
@@ -10469,7 +10524,12 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
         );
 
         const receipt = await bindReceipt(session, mcpCtx);
-        return textResult(`Session started: ${session.id}\n> ${description}${receipt}`);
+        // #5857: the friendly handle the server minted, so a chat on a sessionless connection can name this session
+        // (`session`, or the X-Hadron-Session header) without carrying the id.
+        const handleLine = (session as { handle?: string | null }).handle
+          ? `\nHandle: ${(session as { handle?: string | null }).handle} (the id or this handle names the session in \`session\`)`
+          : '';
+        return textResult(`Session started: ${session.id}${handleLine}\n> ${description}${receipt}`);
       } catch (e) {
         return toolErrorResult(e, () => `Error: ${e instanceof Error ? e.message : 'session start failed'}`, 'hadron_start_session');
       }
@@ -10803,7 +10863,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
               appId: true, workerId: true,
               // #1617: the liveness inputs, so each open row can say whether it
               // is live and when it lapses — before a post is refused, not after.
-              updatedAt: true, autoExpiredAt: true, expiresAt: true,
+              updatedAt: true, autoExpiredAt: true, handle: true, expiresAt: true,
             },
           });
           const count = await tx.session.count({ where });
@@ -10927,6 +10987,8 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
         return (
           `- session ${s.id}${s.endedAt ? ' [ENDED]' : ''}${s.workerId ? ' (worker session id; pass as `session` on a write to attribute it)' : ' (session id)'}\n` +
           (s.endedAt ? `    ended: ${s.endedAt.toISOString()} · end reason: ${sessionEndReason(s)}\n` : '') +
+          // #5857: the server-minted handle that names this session on a sessionless connection (open sessions only).
+          (!s.endedAt && s.handle ? `    handle: ${s.handle} (the id or this handle names the session in \`session\`)\n` : '') +
           // The un-bound case is the one worth calling out: it is the shape in
           // which a team-chat post silently lands under the human's name.
           (worker
@@ -13491,6 +13553,12 @@ async function prepareMcpPrincipal(
   req: Request,
   auth: AuthContext,
   opened: { isReconnect: boolean } | null,
+  /**
+   * #5857: the selection of the session this (sessionless) request named, already re-authorized, or `{}` when it named
+   * one that was refused. It REPLACES the client's stored selection: a call that names a session outranks it
+   * (cor:acl:020:01), and the caller's stored selection is then neither read nor written.
+   */
+  namedSelection: RestoredMcpSelection | null = null,
 ): Promise<{ cachedAppResolution: AppResolution | null; clientKey: string | null; restored: RestoredMcpSelection }> {
   // Spec 025 / 026 — App-identification resolution at the MCP boundary for
   // user-credential callers (userId set, appId not set; JWT or
@@ -13540,14 +13608,14 @@ async function prepareMcpPrincipal(
   // session construction — because that is the one moment a restore is useful:
   // the selections must be in place before the first tool call, not after one
   // has already been refused.
-  const clientKey = selectionClientKey(req.headers[CLIENT_KEY_HEADER], auth);
+  const clientKey = namedSelection ? null : selectionClientKey(req.headers[CLIENT_KEY_HEADER], auth);
 
   // Restore this client's durable selections, re-authorized (see
   // loadMcpSessionState — a stored selection is a cache of a choice, never a
   // grant). Applied to `auth` before the server instance closes over it, so
   // every downstream `if (!auth.appId)` sees the restored value with no
   // per-tool plumbing — the same shape requireAppScope already relies on.
-  const restored = await loadMcpSessionState(db, auth, clientKey);
+  const restored = namedSelection ?? await loadMcpSessionState(db, auth, clientKey);
   // Precedence, strongest first (PR #1013 review, Codex P1):
   //
   //   1. an App-KEY credential — App identity IS the credential and a stored
@@ -13790,18 +13858,16 @@ function jsonRpcMessages(body: unknown): Array<{ method?: unknown; id?: unknown 
 
 const MCP_SESSION_HEADER_NAME = 'X-Hadron-Session';
 
-/** True when the request names a worker session in the header, in any spelling bindPresentedSession would act on. */
-function hasSessionHeader(req: Request): boolean {
-  const header = req.headers['x-hadron-session'];
-  return (Array.isArray(header) ? header[0] : header) ? true : false;
-}
-
 /** What `handleMcpSessionlessRequest` settled about the principal, handed to the per-request factory. */
 interface SessionlessPrincipal {
   auth: AuthContext;
   cachedAppResolution: AppResolution | null;
   clientKey: string | null;
   restored: RestoredMcpSelection;
+  /** #5857: the session the request named and the request layer bound; its record supplied `restored`. */
+  namedSessionId?: string;
+  /** #5857: the request named a session that is not one of the caller's open sessions. */
+  namedSessionRefused?: boolean;
 }
 
 /** The key under the SDK's pass-through `authInfo.extra` that carries the {@link SessionlessPrincipal}. */
@@ -13816,6 +13882,8 @@ const sessionlessMcpHandler = createMcpHandler(
     return createMcpServerInstance(principal.auth, () => undefined, principal.cachedAppResolution, {
       isReconnect: false,
       sessionless: true,
+      namedSessionId: principal.namedSessionId,
+      namedSessionRefused: principal.namedSessionRefused,
       clientKey: principal.clientKey,
       restoredMemoryUrn: principal.restored.memoryUrn,
       restoredOrgId: principal.restored.activeOrgId,
@@ -13878,13 +13946,16 @@ async function dispatchMcpSessionlessRequest(req: Request, res: Response): Promi
 
   let principal: SessionlessPrincipal;
   try {
-    // The header is REFUSED, never dropped: on a pure App key it narrows the key's reach to the session's scope
-    // (cor:aut:020:02, cor:agt:020:03, cor:acl:010:04), so ignoring it would widen the key, and honouring it is the
-    // H1/H2 slice. Checked before the principal's stored selections are read, so a refused request touches nothing.
-    if (hasSessionHeader(req)) {
+    // #5857 (H1): the header is HONOURED now, not refused. A request names its session in the header, or in the `session`
+    // argument of its tool calls, and the call then resolves its App, memory, organization and scope from that session's
+    // record; on a pure App key the session narrows reach exactly as it does on the sessionful path (cor:aut:020:02,
+    // cor:agt:020:03, cor:acl:010:04). A request that names two different sessions is refused HERE, before the principal's
+    // stored selections are read or anything is bound, because one request carries one resolved selection.
+    const named = namedSessionOfRequest(req.headers['x-hadron-session'], req.body);
+    if (named.conflict) {
       res.status(400).json({
         jsonrpc: '2.0',
-        error: { code: -32600, message: `The ${MCP_SESSION_HEADER_NAME} header is not supported by sessionless MCP serving. Send the request without it.`, data: { code: 'SESSION_HEADER_UNSUPPORTED', header: MCP_SESSION_HEADER_NAME } },
+        error: { code: -32600, message: `This request names more than one session (the ${MCP_SESSION_HEADER_NAME} header and the session argument must agree, and a batch may name only one). Nothing was read or written.`, data: { code: 'SESSION_NAME_CONFLICT', header: MCP_SESSION_HEADER_NAME } },
         id: singleRequestId(req.body),
       });
       return;
@@ -13901,12 +13972,35 @@ async function dispatchMcpSessionlessRequest(req: Request, res: Response): Promi
       });
       return;
     }
-    // Nothing is bound, so this only publishes the validated user behind the request's writes (#2176).
-    await bindPresentedSession(req, db, auth);
+    // No name: nothing is bound, and this only publishes the validated user behind the request's writes (#2176).
+    // A name: bound by id or handle through the ONE ownership check, and refused (never created) when it is not one of
+    // the caller's open sessions; its record is then re-authorized into the selection the request runs in.
+    let namedSessionId: string | undefined;
+    let namedSelection: RestoredMcpSelection | null = null;
+    let namedSessionRefused = false;
+    if (named.name) {
+      const boundId = await bindNamedSession(db, auth, named.name);
+      const selection = boundId ? await deriveSessionSelection(db, auth, boundId) : null;
+      if (boundId && selection) {
+        namedSessionId = boundId;
+        namedSelection = selection;
+        rewriteNamedSessionArguments(req.body, boundId);
+      } else {
+        // Unknown, foreign, another App's, ended, dormant, expired, or one whose App or organization is out of reach:
+        // one answer. Nothing it names is adopted, so unbind what the check just bound.
+        namedSessionRefused = true;
+        namedSelection = {};
+        auth.sessionId = undefined;
+        auth.sessionBindingRefused = true;
+        publishActor({ workerId: null, agentId: null });
+      }
+    } else {
+      await bindPresentedSession(req, db, auth);
+    }
     // #2123: session-sensitive consumers read THIS request's binding result.
     auth.requestSession = { sessionId: auth.sessionId, refused: auth.sessionBindingRefused === true };
-    const { cachedAppResolution, clientKey, restored } = await prepareMcpPrincipal(req, auth, null);
-    principal = { auth, cachedAppResolution, clientKey, restored };
+    const { cachedAppResolution, clientKey, restored } = await prepareMcpPrincipal(req, auth, null, namedSelection);
+    principal = { auth, cachedAppResolution, clientKey, restored, namedSessionId, namedSessionRefused };
   } catch (error) {
     // A superseded session keeps its own refusal; anything else here is the database (see above).
     if (respondSessionSuperseded(res, error)) return;
@@ -13998,8 +14092,36 @@ const SESSION_PARAM_DESCRIPTION =
   'session\'s worker. Optional on a connection bound to one worker; REQUIRED when the connection carries ' +
   'more than one worker\'s session (several chat sessions on one host), where a write without it is ' +
   'refused SESSION_AMBIGUOUS (#1701).';
+/**
+ * #5857: the actor-neutral tools that take no `session` argument on the sessionless path.
+ *   - starting and resuming bind a session, they do not run inside one;
+ *   - lock/unlock hold a key per connection and are unavailable sessionless anyway;
+ *   - `hadron_create_grant` acts as the person and clears any binding itself (no session argument, #3711).
+ */
+export const SESSIONLESS_NO_SESSION_ARGUMENT_TOOLS: ReadonlySet<string> = new Set([
+  'hadron_start_session', 'hadron_resume_session', 'hadron_unlock_memory', 'hadron_lock_memory', 'hadron_create_grant',
+]);
 const SESSION_FIELD_SCHEMA = z.string().optional().describe(SESSION_PARAM_DESCRIPTION);
 const shapeWithSession = new WeakMap<object, Record<string, unknown>>();
+/**
+ * #5857 (H2): the `session` argument of a READ tool on the sessionless path. The request layer resolves it (an id, or the
+ * handle the server minted when the session opened) before the tool runs; a name that is not one of the caller's open
+ * sessions answers `[session_not_bound]` and reads nothing.
+ */
+const READ_SESSION_FIELD_SCHEMA = z.string().optional().describe(
+  'Your session, by id or by the handle hadron_start_session returned (hadron_whoami lists both). This call then runs in that ' +
+  'session\'s App, memory, organization and scope instead of the ones this connection last stored, which another chat on the ' +
+  'same client may have changed. A name that is not one of your open sessions is refused [session_not_bound] and nothing is read.',
+);
+const shapeWithReadSession = new WeakMap<object, Record<string, unknown>>();
+function withReadSessionField(shape: Record<string, unknown>): Record<string, unknown> {
+  let widened = shapeWithReadSession.get(shape);
+  if (!widened) {
+    widened = { ...shape, session: READ_SESSION_FIELD_SCHEMA };
+    shapeWithReadSession.set(shape, widened);
+  }
+  return widened;
+}
 function withSessionField(shape: Record<string, unknown>): Record<string, unknown> {
   let widened = shapeWithSession.get(shape);
   if (!widened) {

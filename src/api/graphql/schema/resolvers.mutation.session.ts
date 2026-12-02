@@ -153,6 +153,7 @@ import {
   issueConnectStart,
 } from '../../../integrations/mailboxConnect.js';
 import { refusalText } from '../../../lib/refEcho.js';
+import { mintSessionHandle } from '../../../lib/sessionHandle.js';
 
 /** `ConnectionProvider` enum value -> the emailClient provider key a connect flow is mounted under (#2897). */
 const CONNECTION_PROVIDER_KEYS: Record<string, string> = {
@@ -1789,9 +1790,13 @@ export const sessionMutations = {
               select: { id: true },
             })
           : [];
+        // #5857: the server mints the handle in the call that opens the session; a person's session only (a handle is
+        // looked up as (user, handle), so a session with no user has none).
+        const handle = ctx.userId ? await mintSessionHandle(tx, ctx.userId) : null;
         const created = await tx.session.create({
         data: {
           id: input.id,
+          handle,
           type: (input.type as any) ?? 'DEVELOPER',
           appId,
           agentId,
@@ -2589,9 +2594,11 @@ export const sessionMutations = {
               app.sessionTimeoutSeconds,
             ) * 1000);
 
+        const handle = userId ? await mintSessionHandle(tx, userId) : null;
         const session = await tx.session.create({
           data: {
             id: generateId(),
+            handle,
             type: 'CHATBOT',
             appId,
             userId: userId ?? null,

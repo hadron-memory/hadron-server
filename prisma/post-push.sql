@@ -184,6 +184,12 @@ CREATE UNIQUE INDEX IF NOT EXISTS telegram_connections_app_active_uniq
 CREATE UNIQUE INDEX IF NOT EXISTS telegram_connections_bot_active_uniq
   ON telegram_connections (bot_id) WHERE deleted_at IS NULL;
 
+-- ─── #5857 session handle ────────────────────────────────────────────────
+-- One friendly handle per user among OPEN sessions (Prisma cannot model the WHERE clause). Synced with the
+-- 20261202140000_session_handle_selections migration.
+CREATE UNIQUE INDEX IF NOT EXISTS sessions_user_handle_open_uniq
+  ON sessions (user_id, handle) WHERE handle IS NOT NULL AND ended_at IS NULL AND deleted_at IS NULL;
+
 -- ─── 036-ai-service-config ──────────────────────────────────────────────
 -- A config belongs to exactly one owner (HadronServer / Organization /
 -- App / Agent). Synced with the 036 migration and src/test/globalSetup.ts.

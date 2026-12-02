@@ -2,6 +2,7 @@ import { refuseSupersededSession } from '../lib/sessionSuperseded.js';
 import { AuthStoreBusyError, authStoreBusyReason } from '../lib/authStoreBusy.js';
 import { transportRateIdentity, type RateIdentity } from '../lib/rateLimit/identity.js';
 import { loadSessionBinding, type SessionBinding } from '../lib/sessionBinding.js';
+import { normalizeSessionHandle } from '../lib/sessionHandle.js';
 import { createHash, randomBytes } from 'crypto';
 import type { Request } from 'express';
 import { Role, type Prisma, type PrismaClient, type UserApiKey } from '../generated/prisma/index.js';
@@ -301,6 +302,34 @@ export async function bindPresentedSession(req: Request, db: PrismaClient, ctx: 
   // #2176: the validated user behind this request's writes, from the SAME resolved context
   // `editorFromAuth` reads for the revision, never from anything the client asserts.
   publishUser(ctx.userId ?? null);
+}
+
+/**
+ * #5857 (H1): bind the session a sessionless `/mcp` request NAMES, by id or by handle, to the resolved principal.
+ * ONE check behind both spellings: the name is tried as an id through `validateSessionBinding` (a pure App key's own
+ * App's session, or a user's own), and, for a caller with a user, as that user's handle among their OPEN sessions.
+ * A pure App key has no user, so a handle never resolves for it. An unknown name, another caller's session, another
+ * App's session and an ended, dormant or expired one all end the same way (null, `sessionBindingRefused`), so the
+ * refusal says nothing about which it was (cor:api:140:02). Never creates a row. Publishes the validated user like
+ * `bindPresentedSession`. Returns the bound session's id, or null.
+ */
+export async function bindNamedSession(db: PrismaClient, ctx: AuthContext, name: string): Promise<string | null> {
+  let binding = await validateSessionBinding(db, ctx, name);
+  if (!binding && ctx.userId) {
+    const row = await db.session.findFirst({
+      where: { userId: ctx.userId, handle: normalizeSessionHandle(name), endedAt: null, deletedAt: null },
+      select: { id: true },
+    });
+    if (row) binding = await validateSessionBinding(db, ctx, row.id);
+  }
+  publishUser(ctx.userId ?? null);
+  if (!binding) {
+    ctx.sessionBindingRefused = true;
+    return null;
+  }
+  ctx.sessionId = binding.sessionId;
+  publishActor(binding.actor);
+  return binding.sessionId;
 }
 
 /**
