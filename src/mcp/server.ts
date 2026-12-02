@@ -45,6 +45,9 @@ import {
   GOVERNED_KINDS,
 } from '../lib/governedRole.js';
 import { assertEdgeSourceWritersById, assertRoleWritersForNodes, assertRoleWritersForWrite, roleWriterRefusalText } from '../lib/nodeRoleWriters.js';
+import { sessionlessFaultFields, sessionlessFaultKind } from './sessionlessFault.js';
+import { INTERNAL_ERROR_CODE } from '../lib/internalFault.js';
+import { currentRequestId } from '../lib/requestContext.js';
 import { McpServer, createMcpHandler, isInitializeRequest } from '@modelcontextprotocol/server';
 import { registerLegacyTool, type HadronMcpServer } from './hadronMcpServer.js';
 import { generateId } from '../lib/id.js';
@@ -4128,7 +4131,7 @@ export function createMcpServerInstance(
           ? ` Note: your active App is owned by ${await renderOrgLine(effective.organizationId)}, which outranks this selection while it is active — the ladder resolves to that organization until you switch or clear the App.`
           : '';
       return textResult(
-        `Active organization set to ${await renderOrgLine(r.organizationId)} and stored for this client. It is the ladder's third rung: a call that names an organization, or an org-owned active App, outranks it. hadron_server_info reports what currently resolves; the scope ladder (spec 049 Phase 3) is the read surface that consumes it.${outranked}${requestOnlyNote}`,
+        `Active organization set to ${await renderOrgLine(r.organizationId)}${requestOnlyNote ? ' for this request.' : ' and stored for this client.'} It is the ladder's third rung: a call that names an organization, or an org-owned active App, outranks it. hadron_server_info reports what currently resolves; the scope ladder (spec 049 Phase 3) is the read surface that consumes it.${outranked}${requestOnlyNote}`,
       );
     },
   );
@@ -4596,7 +4599,7 @@ export function createMcpServerInstance(
       await saveActiveScope(db, auth, clientKey, row.id);
       mcpLog('info', 'active_scope_set', { userId: auth.userId, mcpSessionId: getSessionId(), scopeId: row.id });
       const now = await mcpSearchScope(undefined, false);
-      return textResult(`Active scope set to "${row.name}" (id ${row.id}) and stored for this client.${now ? `\n${scopeNoteLine(now)}` : ''}${requestOnlyNote}`);
+      return textResult(`Active scope set to "${row.name}" (id ${row.id})${requestOnlyNote ? ' for this request.' : ' and stored for this client.'}${now ? `\n${scopeNoteLine(now)}` : ''}${requestOnlyNote}`);
     },
   );
 
@@ -13765,6 +13768,13 @@ export function mcpServingMode(): 'sessionful' | 'sessionless' {
   return process.env.MCP_SERVING_MODE === MCP_SERVING_MODE_SESSIONLESS ? 'sessionless' : 'sessionful';
 }
 
+/** The `id` of a body that is ONE JSON-RPC request carrying one; null for a notification, a batch or anything else. */
+function singleRequestId(body: unknown): string | number | null {
+  if (typeof body !== 'object' || body === null || Array.isArray(body)) return null;
+  const id = (body as { id?: unknown }).id;
+  return typeof id === 'string' || typeof id === 'number' ? id : null;
+}
+
 /** The JSON-RPC messages of a request body (one, or a batch), tolerating any other shape. */
 function jsonRpcMessages(body: unknown): Array<{ method?: unknown; id?: unknown }> {
   const items = Array.isArray(body) ? body : [body];
@@ -13774,7 +13784,7 @@ function jsonRpcMessages(body: unknown): Array<{ method?: unknown; id?: unknown 
 const MCP_SESSION_HEADER_NAME = 'X-Hadron-Session';
 
 /** True when the request names a worker session in the header, in any spelling bindPresentedSession would act on. */
-function presentedSessionHeader(req: Request): boolean {
+function hasSessionHeader(req: Request): boolean {
   const header = req.headers['x-hadron-session'];
   return (Array.isArray(header) ? header[0] : header) ? true : false;
 }
@@ -13807,11 +13817,11 @@ const sessionlessMcpHandler = createMcpHandler(
   },
   {
     // Fixed text only: an SDK error can quote request content.
-    onerror: (error) => mcpLog('error', 'mcp_sessionless_handler_error', { name: error.name }),
+    onerror: (error) => mcpLog('error', 'mcp_sessionless_handler_error', sessionlessFaultFields(error)),
   },
 );
-const sessionlessMcpNodeHandler = toNodeHandler(sessionlessMcpHandler, {
-  onerror: (error) => mcpLog('error', 'mcp_sessionless_adapter_error', { name: error.name }),
+const sessionlessMcpExpressAdapter = toNodeHandler(sessionlessMcpHandler, {
+  onerror: (error) => mcpLog('error', 'mcp_sessionless_adapter_error', sessionlessFaultFields(error)),
 });
 
 /** Serve one /mcp request with no session (see the section comment above). */
@@ -13838,7 +13848,7 @@ async function dispatchMcpSessionlessRequest(req: Request, res: Response): Promi
   try {
     auth = (await resolveCredentialContextWithStatus(req, db)).auth;
   } catch (error) {
-    mcpLog('error', 'mcp_sessionless_auth_failed', { name: (error as Error)?.name });
+    mcpLog('error', 'mcp_sessionless_auth_failed', sessionlessFaultFields(error, { kind: sessionlessFaultKind(error) }));
     res.status(503).json({ error: 'Authentication temporarily unavailable' });
     return;
   }
@@ -13864,11 +13874,11 @@ async function dispatchMcpSessionlessRequest(req: Request, res: Response): Promi
     // The header is REFUSED, never dropped: on a pure App key it narrows the key's reach to the session's scope
     // (cor:aut:020:02, cor:agt:020:03, cor:acl:010:04), so ignoring it would widen the key, and honouring it is the
     // H1/H2 slice. Checked before the principal's stored selections are read, so a refused request touches nothing.
-    if (presentedSessionHeader(req)) {
+    if (hasSessionHeader(req)) {
       res.status(400).json({
         jsonrpc: '2.0',
         error: { code: -32600, message: `The ${MCP_SESSION_HEADER_NAME} header is not supported by sessionless MCP serving. Send the request without it.`, data: { code: 'SESSION_HEADER_UNSUPPORTED', header: MCP_SESSION_HEADER_NAME } },
-        id: null,
+        id: singleRequestId(req.body),
       });
       return;
     }
@@ -13879,7 +13889,8 @@ async function dispatchMcpSessionlessRequest(req: Request, res: Response): Promi
       res.status(400).json({
         jsonrpc: '2.0',
         error: { code: -32601, message: 'subscriptions/listen is not supported by sessionless MCP serving.', data: { code: 'SUBSCRIPTIONS_LISTEN_UNSUPPORTED' } },
-        id: listen.id ?? null,
+        // A batch is refused whole and no single request id stands for it (JSON-RPC 2.0 §5).
+        id: singleRequestId(req.body),
       });
       return;
     }
@@ -13892,21 +13903,55 @@ async function dispatchMcpSessionlessRequest(req: Request, res: Response): Promi
   } catch (error) {
     // A superseded session keeps its own refusal; anything else here is the database (see above).
     if (respondSessionSuperseded(res, error)) return;
-    mcpLog('error', 'mcp_sessionless_prepare_failed', { name: (error as Error)?.name });
-    res.status(503).json({ error: 'Authentication temporarily unavailable' });
+    const kind = sessionlessFaultKind(error);
+    mcpLog('error', 'mcp_sessionless_prepare_failed', sessionlessFaultFields(error, { kind }));
+    // An outage keeps the 503 body. A bug is an unexpected error (cor:api:260:01): same status, plus the generic code
+    // and the request id, so a caller can quote it and the log line finds it. Nothing says which it was.
+    const requestId = typeof res.locals?.requestId === 'string' ? res.locals.requestId : currentRequestId();
+    res.status(503).json(kind === 'bug' && requestId
+      ? { error: 'Authentication temporarily unavailable', code: INTERNAL_ERROR_CODE, requestId }
+      : { error: 'Authentication temporarily unavailable' });
     return;
   }
   // The SDK forwards `req.auth` to the factory untouched and verifies nothing itself. No credential goes in it.
   (req as Request & { auth?: unknown }).auth = { token: '', clientId: '', scopes: [], extra: { [SESSIONLESS_PRINCIPAL_KEY]: principal } };
-  // The adapter answers a conversion or handler failure itself (a 500 through its onerror fallback); this catch is for
-  // what is left (a write to a response whose client went away), because Express 4 never answers a rejected async
-  // handler and an unhandled rejection is process-fatal on current Node.
+  await runSessionlessAdapter(req, res);
+}
+
+/**
+ * The ONE place the sessionless adapter is called. The SDK's node adapter is typed against Node's own request and
+ * response, and Express's extend them, so the call needs a cast; it is typed against the adapter's own signature here
+ * (and nowhere else), so a change in that signature fails to compile at this line and not at a call site.
+ */
+type SessionlessAdapterCall = Parameters<typeof sessionlessMcpExpressAdapter>;
+function callSessionlessAdapter(req: Request, res: Response): ReturnType<typeof sessionlessMcpExpressAdapter> {
+  return sessionlessMcpExpressAdapter(req as SessionlessAdapterCall[0], res as SessionlessAdapterCall[1], req.body);
+}
+
+/**
+ * The adapter answers a conversion or handler failure itself (a 500 through its onerror fallback); the catch is for
+ * what is left (a write to a response whose client went away), because Express 4 never answers a rejected async
+ * handler and an unhandled rejection is process-fatal on current Node. Exported for the tests, which drive it with a
+ * response whose writes throw.
+ */
+export async function runSessionlessAdapter(req: Request, res: Response): Promise<void> {
   try {
-    await sessionlessMcpNodeHandler(req as never, res as never, req.body);
+    await callSessionlessAdapter(req, res);
   } catch (error) {
-    mcpLog('error', 'mcp_sessionless_adapter_threw', { name: (error as Error)?.name });
-    if (!res.headersSent) res.status(500).json({ jsonrpc: '2.0', error: { code: -32603, message: 'Internal error' }, id: null });
-    else res.destroy();
+    mcpLog('error', 'mcp_sessionless_adapter_threw', sessionlessFaultFields(error));
+    if (!res.headersSent && !res.writableEnded && !res.destroyed) {
+      const requestId = typeof res.locals?.requestId === 'string' ? res.locals.requestId : currentRequestId();
+      try {
+        res.status(500).json({
+          jsonrpc: '2.0',
+          error: { code: -32603, message: 'Internal error', ...(requestId ? { data: { code: INTERNAL_ERROR_CODE, requestId } } : {}) },
+          id: null,
+        });
+      } catch {
+        // The fallback write failed too (the client went away between the checks and the write): nothing is left to answer.
+        res.destroy();
+      }
+    } else res.destroy();
   }
 }
 
