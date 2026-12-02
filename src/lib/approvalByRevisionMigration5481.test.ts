@@ -341,6 +341,11 @@ describe('#5481 the re-anchoring step', () => {
     const restored = await history(placed, 'restored-between', ['A', 'A', 'A'], [1]);
     const approvedBetween = await history(placed, 'approved-between', ['A', 'A', 'A'], [1]);
     const tamperedRow = await history(placed, 'tampered-between', ['A', 'A', 'C'], [1]);
+    const noteOnly = await history(placed, 'note-between', ['A', 'A', 'A'], [1]);
+    const movedRow = await history(placed, 'moved-between', ['A', 'A', 'C'], [1]);
+    // An approval on the node that does not stand (its hash is not its text's), so the step selects the node.
+    const stale = 'f'.repeat(64);
+    await db.$executeRaw`UPDATE nodes SET approval_hash = ${stale} WHERE id = ${noteOnly}`;
     for (const id of [restored, approvedBetween]) {
       await db.$executeRaw`UPDATE nodes SET approved_rev_no = NULL, approved_by = NULL, approved_by_info = NULL, approved_at = NULL, approval_hash = NULL WHERE id = ${id}`;
     }
@@ -353,14 +358,19 @@ describe('#5481 the re-anchoring step', () => {
       await db.node.update({ where: { id: approvedBetween }, data: personal });
       // A history row's text changes.
       await db.nodeRevision.updateMany({ where: { nodeId: tamperedRow, revNo: 2 }, data: { content: 'changed' } });
+      // #5488 BLIND delta: only the approver note of a node changes; a history row moves to another capture memory.
+      await db.$executeRaw`UPDATE nodes SET approved_by = NULL, approved_by_info = 'written between' WHERE id = ${noteOnly}`;
+      await db.nodeRevision.updateMany({ where: { nodeId: movedRow, revNo: 2 }, data: { memoryId: ordinary } });
       await c.query('-- What the two writes below actually changed' + writes);
     });
     expect(await db.node.findUniqueOrThrow({ where: { id: restored } })).toMatchObject({ revSeq: 5, approvedRevNo: null, approvalHash: null });
     expect(await stateOf(restored, 5)).toBe('NOT_APPROVED');
     expect(await db.node.findUniqueOrThrow({ where: { id: approvedBetween } })).toMatchObject(personal);
     expect(await rowOf(tamperedRow, 2)).toMatchObject({ approvedAt: null, approvalHash: null, approvedRevNo: null });
-    // The rows nobody wrote are re-anchored as usual (row 2 of each live node), and the counts say what was written.
-    expect(notices.join('\n')).toContain('re-anchored 2 history row(s) and 0 live node(s)');
+    expect(await db.node.findUniqueOrThrow({ where: { id: noteOnly } })).toMatchObject({ approvedBy: null, approvedByInfo: 'written between', approvedRevNo: 1, approvalHash: stale });
+    expect(await rowOf(movedRow, 2)).toMatchObject({ memoryId: ordinary, approvedAt: null, approvalHash: null, approvedRevNo: null });
+    // The rows nobody wrote are re-anchored as usual (row 2 of each untouched node), and the counts say what was written.
+    expect(notices.join('\n')).toContain('re-anchored 3 history row(s) and 0 live node(s)');
   });
 
   it('runs twice to the same state, deletes nothing, and is a no-op on a database with nothing to re-anchor', async () => {
@@ -524,7 +534,7 @@ describe('#5481 the read-only pre-deploy census', () => {
     await asTheOldServerLeftIt(id);
     const findings = await runCensus();
     expect(findings.filter((f) => f.finding === 'signed-revision').map((f) => [f.node_id, f.today_rev, f.re_anchored, f.detail]))
-      .toEqual([[id, 2, true, 'approval changes on revision 2, which has 1 signature row(s); not a predicted refusal']]);
+      .toEqual([[id, 2, true, 'revision 2 has 1 signature row(s); the new rule alone drops its approval, and the migration keeps it; not a predicted refusal']]);
     expect(findings.filter((f) => f.finding === 'served-revision').map((f) => [f.node_id, f.today_rev, f.new_rule_rev, f.text_differs, f.re_anchored]))
       .toEqual([[id, 2, 1, false, true]]);
   });
@@ -540,7 +550,7 @@ describe('#5481 the read-only pre-deploy census', () => {
     const findings = await runCensus();
     // Revision 2 loses its approval under the new rule; revision 1, approved and signed, is the fallback and is not listed.
     expect(findings.filter((f) => f.finding === 'signed-revision').map((f) => [f.node_id, f.today_rev, f.detail]))
-      .toEqual([[id, 2, 'approval changes on revision 2, which has 1 signature row(s); not a predicted refusal']]);
+      .toEqual([[id, 2, 'revision 2 has 1 signature row(s); the new rule alone drops its approval, and the migration keeps it; not a predicted refusal']]);
     expect(findings.filter((f) => f.finding === 'served-revision').map((f) => [f.node_id, f.today_rev, f.new_rule_rev, f.after_migration_rev]))
       .toEqual([[id, 2, 1, 2]]);
     expect(await db.nodeSignature.count({ where: { nodeId: id, revision: 1 } })).toBe(1);

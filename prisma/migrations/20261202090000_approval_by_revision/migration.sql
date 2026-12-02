@@ -119,7 +119,8 @@ CREATE INDEX ON pg_temp.approval_5481_records (node_id, hash);
 -- memory is never read (NOT_APPLICABLE).
 DROP TABLE IF EXISTS pg_temp.approval_5481_row_blessing;
 CREATE TEMP TABLE pg_temp.approval_5481_row_blessing AS
-SELECT DISTINCT ON (t.row_id) t.row_id, t.rev_no AS sel_rev_no, c.recorded_at, c.approved_by, c.approved_by_info, c.approved_at, c.hash
+SELECT DISTINCT ON (t.row_id) t.row_id, t.rev_no AS sel_rev_no, t.row_memory_id AS sel_row_memory_id,
+       t.capture_memory_id AS sel_capture_memory_id, c.recorded_at, c.approved_by, c.approved_by_info, c.approved_at, c.hash
 FROM pg_temp.approval_5481_rows t
 JOIN pg_temp.approval_5481_records c
   ON c.node_id = t.node_id AND c.hash = t.text_hash AND c.recorded_at <= t.rev_no
@@ -141,7 +142,8 @@ DROP TABLE IF EXISTS pg_temp.approval_5481_node_blessing;
 CREATE TEMP TABLE pg_temp.approval_5481_node_blessing AS
 SELECT DISTINCT ON (n.node_id) n.node_id, c.approved_by, c.approved_by_info, c.approved_at, c.hash,
        n.memory_id AS sel_memory_id, n.rev_seq AS sel_rev_seq, n.content_rev_seq AS sel_content_rev_seq,
-       n.approved_rev_no AS sel_approved_rev_no, n.approved_at AS sel_approved_at, n.approval_hash AS sel_approval_hash
+       n.approved_rev_no AS sel_approved_rev_no, n.approved_at AS sel_approved_at, n.approval_hash AS sel_approval_hash,
+       n.approved_by AS sel_approved_by, n.approved_by_info AS sel_approved_by_info
 FROM pg_temp.approval_5481_nodes n
 JOIN pg_temp.approval_5481_records c
   ON c.node_id = n.node_id AND c.hash = n.live_hash AND NOT c.is_standing AND c.recorded_at <= n.rev_seq
@@ -167,8 +169,11 @@ FROM pg_temp.approval_5481_row_blessing b
 LEFT JOIN users u ON u.id = b.approved_by
 WHERE r.id = b.row_id
   AND r.approved_at IS NULL AND r.approval_hash IS NULL AND r.approved_by IS NULL AND r.approved_by_info IS NULL
-  -- Re-checked on the locked row, as for the node below (#5488 BLIND F2): the same revision, its text still the record's.
+  -- Re-checked on the locked row, as for the node below (#5488 BLIND F2): the same revision, its text still the record's,
+  -- and the same capture memory (#5488 BLIND delta: its own memory, or for a legacy row with none, its node's).
   AND r.rev_no = b.sel_rev_no AND pg_temp.approval_hash_5481(r.name, r.abstract, r.content) = b.hash
+  AND r.memory_id IS NOT DISTINCT FROM b.sel_row_memory_id
+  AND COALESCE(r.memory_id, (SELECT pn.memory_id FROM nodes pn WHERE pn.id = r.node_id)) = b.sel_capture_memory_id
 RETURNING r.id
 )
 INSERT INTO pg_temp.approval_5481_counts SELECT 'rows', count(*) FROM written;
@@ -192,6 +197,8 @@ WHERE n.id = b.node_id AND n.rev_seq > 0
   AND n.approved_rev_no IS NOT DISTINCT FROM b.sel_approved_rev_no
   AND n.approved_at IS NOT DISTINCT FROM b.sel_approved_at
   AND n.approval_hash IS NOT DISTINCT FROM b.sel_approval_hash
+  AND n.approved_by IS NOT DISTINCT FROM b.sel_approved_by
+  AND n.approved_by_info IS NOT DISTINCT FROM b.sel_approved_by_info
   AND pg_temp.approval_hash_5481(n.name, n.abstract, n.content) = b.hash
 RETURNING n.id
 )

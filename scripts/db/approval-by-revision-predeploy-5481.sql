@@ -175,7 +175,10 @@ FROM (
 
   UNION ALL
   SELECT 'signed-revision', n.memory_urn, n.loc, n.node_id, n.role, n.in_scope, u.rev, NULL::int, NULL::int, NULL::boolean, u.re_anchored,
-         'approval changes on revision ' || u.rev || ', which has ' || (SELECT count(*) FROM node_signatures s WHERE s.node_id = n.node_id AND s.revision = u.rev) || ' signature row(s); not a predicted refusal'
+         'revision ' || u.rev || ' has ' || (SELECT count(*) FROM node_signatures s WHERE s.node_id = n.node_id AND s.revision = u.rev) || ' signature row(s); '
+           || CASE WHEN u.re_anchored THEN 'the new rule alone drops its approval, and the migration keeps it'
+                   ELSE 'it loses its approval after the migration' END
+           || '; not a predicted refusal'
   FROM unit u JOIN node_state n ON n.node_id = u.node_id
   WHERE u.today_ok AND NOT u.new_ok
     AND EXISTS (SELECT 1 FROM node_signatures s WHERE s.node_id = u.node_id AND s.revision = u.rev)
