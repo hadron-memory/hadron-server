@@ -2961,8 +2961,10 @@ export const sessionMutations = {
               where: { loc_memoryId: { loc, memoryId: sysMemId } },
               // #4244: a row made anew takes the snapshot's role; over an existing row the live role stays.
               // #5485: a task role is only on a runnable row (chk_nodes_task_role_runnable), and a snapshot carries no
-              // `isRunnable`: a node made anew with a task role was a task, so it is made runnable.
-              create: { id: generateId(), memoryId: sysMemId, loc, ...nodeData, role: kind.role, ...(isTaskRole(kind.role) ? { isRunnable: true } : {}) },
+              // `isRunnable`. #5489 review (Bindi F3): runnability is unknown, so a restore never makes a node runnable (a
+              // restored node was never runnable before #5485 either); a task-family role is left off instead, exactly as
+              // `restorableNodeFields` does for a revision restore.
+              create: { id: generateId(), memoryId: sysMemId, loc, ...nodeData, role: isTaskRole(kind.role) ? null : kind.role },
               update: {
                 ...nodeData,
                 ...(clearRestoredAuthorship ? clearNodeAuthorship() : {}),

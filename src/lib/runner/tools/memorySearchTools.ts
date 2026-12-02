@@ -91,8 +91,8 @@ export const hadronFindNodes: RunToolDef = {
     memoryUrn: { type: 'string', minLength: 1, description: 'Optional memory URN within this run’s organization.' },
     limit: { type: 'integer', minimum: 1, maximum: MAX_LIMIT, default: DEFAULT_LIMIT },
     // #5485: the node-type vocabulary of the MCP tool, so a run can ask for instructions (nodes of type system).
-    nodeType: { type: 'string', minLength: 1, description: 'Only nodes of exactly this type. Names the type, so it decides alone (chat-message nodes included when named). Not comment.' },
-    nodeTypes: { type: 'array', items: { type: 'string', minLength: 1 }, minItems: 1, maxItems: 20, description: 'Only nodes whose type is one of these. Not together with nodeType. Not comment.' },
+    nodeType: { type: 'string', minLength: 1, description: 'Only nodes of exactly this type. Names the type, so it decides alone. Not comment or chat-message.' },
+    nodeTypes: { type: 'array', items: { type: 'string', minLength: 1 }, minItems: 1, maxItems: 20, description: 'Only nodes whose type is one of these. Not together with nodeType. Not comment or chat-message.' },
     isRunnable: { type: 'boolean', description: 'true returns only runnable nodes (tasks) and is an explicit ask for instructions: it lifts the default that leaves system nodes out.' },
     role: { type: 'string', minLength: 1, description: 'Only nodes with this role or a dotted descendant. A role in an instruction family (task, process, prompt, chatbot) lifts the default that leaves system nodes out.' },
   } },
@@ -103,7 +103,9 @@ export const hadronFindNodes: RunToolDef = {
     if (args.limit !== undefined && (typeof args.limit !== 'number' || !Number.isSafeInteger(args.limit))) throw invalidArguments();
     const limit = Math.max(1, Math.min(MAX_LIMIT, (args.limit as number | undefined) ?? DEFAULT_LIMIT));
     // #5485: the optional node-type and instruction filters, judged before any scope work; findNodes judges the list's shape.
-    const typed = (value: unknown) => typeof value === 'string' && value.trim() !== '' && value !== 'comment';
+    // #5489 review (Bindi F5): a run never names its way into chat messages or comments: both stay outside this tool's reach,
+    // as the default leaves them, whatever a (possibly injected) prompt asks for.
+    const typed = (value: unknown) => typeof value === 'string' && value.trim() !== '' && value !== 'comment' && value !== 'chat-message';
     if (args.nodeType !== undefined && !typed(args.nodeType)) throw invalidArguments();
     if (args.nodeTypes !== undefined && (!Array.isArray(args.nodeTypes) || !args.nodeTypes.every(typed))) throw invalidArguments();
     if (args.isRunnable !== undefined && typeof args.isRunnable !== 'boolean') throw invalidArguments();

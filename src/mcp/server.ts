@@ -6,6 +6,7 @@ import { MCP_WORKER_BINDING_UNSUPPORTED, offTeamTool } from './disabledTools.js'
 import { registerAutomationTeamSnapshotGrantTools } from './automationTeamSnapshotGrantTools.js';
 import { appendDeliveryPending } from '../lib/tickers/deliveryPending.js';
 import { isChatSeqUniqueViolation, CHAT_SEQ_CONFLICT_MESSAGE } from '../lib/prismaErrors.js';
+import { assertTaskRoleRunnable, isTaskRoleNotRunnableRefusal, taskDoorRole, TASK_ROLE_NOT_RUNNABLE_MESSAGE } from '../lib/instructionRoles.js';
 import { mcpDelegatedPrincipal, mcpRequestSessionContext } from './requestSession.js';
 import { liveTxContext, liveReadSnapshotContext } from '../api/graphql/schema/authorizedTx.js';
 import { withReconciledNodeRead } from '../lib/includes/reconciledNodeRead.js';
@@ -6886,7 +6887,7 @@ export function createMcpServerInstance(
       // #1219 — this tool is an inline parity writer, NOT a writeNodeCore
       // delegate (#206), so the core's role normalization does not reach it:
       // normalize here, before the governance probe and the payload build.
-      const role = normalizeRole(rawRole);
+      let role = normalizeRole(rawRole);
       // Spec 022: enforce qualification at the API boundary. Relative-form
       // URNs (e.g., `review:sort-imports` without org+memory) reject here
       // before any DB lookup runs.
@@ -6951,6 +6952,12 @@ export function createMcpServerInstance(
         where: { loc_memoryId: { loc, memoryId } },
         select: { role: true, isRunnable: true, deletedAt: true, nodeType: true },
       });
+      // #5489 review (Bindi F4) — parity with the write core: a runnable result with no role gets `task` (a revived
+      // tombstone keeps its omitted role and runnability, so it is judged with them). Before the governance probe below.
+      {
+        const defaulted = taskDoorRole('create', governedProbe?.deletedAt ? governedProbe : null, { role, isRunnable }, { ownsTask: false });
+        if (defaulted !== undefined) role = defaulted;
+      }
       try {
         // #1606 (cor:dmo:110:04) — no generic create makes or resurrects a comment.
         assertNotCommentWrite(governedProbe?.nodeType, nodeType, 'create');
@@ -7360,6 +7367,8 @@ export function createMcpServerInstance(
             runnable: mergedGovernedState(pre, { role, isRunnable }).isRunnable,
             mintHuman: true, authoredChange: true,
           }, attestedAuthoring(recoveryCtx(), authoredWith));
+          // #5489 review (Ella F1, Bob P2) — the task-role CHECK, typed, on the locked tombstone or the new row, after the gates.
+          assertTaskRoleRunnable({ ...mergedGovernedState(pre, { role, isRunnable }), nodeType: nodeType ?? pre?.nodeType ?? null });
           // #5019 (cor:dmo:060:19) — the resulting node in plaintext: this tool clears an omitted body or description, and a
           // revived tombstone keeps its omitted data and properties. #5160: after the role and authoring gates, as in
           // writeNodeCore; the snapshot above rolls back with a refusal. A kept field is measured at rest (ciphertext, never
@@ -7440,6 +7449,7 @@ export function createMcpServerInstance(
         }
         if (e instanceof RoleNotDeclaredError) return refusalResult(`[role_not_declared] ${e.message}`);
         if (isLegacyMessageSeqError(e)) return refusalResult(`[seq_protected] ${e.message}`);
+        if (isTaskRoleNotRunnableRefusal(e)) return refusalResult(`[task_role_not_runnable] ${TASK_ROLE_NOT_RUNNABLE_MESSAGE}`);
         const includeText = includeRefusalText(e);
         if (includeText) return refusalResult(includeText);
         const writerRefusal = roleWriterRefusalText(e);
@@ -7530,7 +7540,7 @@ export function createMcpServerInstance(
       }
       // #1219 — inline parity writer, not a writeNodeCore delegate (#206):
       // normalize before mergedGovernedState, the door replay and the payload.
-      const role = normalizeRole(rawRole);
+      let role = normalizeRole(rawRole);
       // Spec 022: qualification at the API boundary.
       try {
         assertFullyQualifiedUrn(rawUrn, 'node');
@@ -7581,6 +7591,13 @@ export function createMcpServerInstance(
       const existing = await db.node.findUnique({
         where: { loc_memoryId: { loc, memoryId: memory.id } },
       });
+      // #5489 review (Bindi F4) — parity with the write core: an update whose result is runnable with no role writes `task`.
+      // Before the governance gate and the payload, so both judge the role that will be written. A generic update never clears
+      // a task role: leaving one on a node made not runnable is refused below, after the gates.
+      if (existing && !existing.deletedAt) {
+        const defaulted = taskDoorRole('update', existing, { role, isRunnable }, { ownsTask: false });
+        if (defaulted !== undefined) role = defaulted;
+      }
 
       // #1201 — the GOVERNED-KIND gate, on the RESULTING state. This handler is
       // an INLINE parity implementation of writeNodeCore (#206), not a delegate,
@@ -7941,6 +7958,8 @@ export function createMcpServerInstance(
               runnable: mergedGovernedState(current, { role, isRunnable }).isRunnable,
               mintHuman: true, authoredChange,
             }, attestedAuthoring(recoveryCtx(), authoredWith));
+            // #5489 review (Ella F1, Bob P2) — the task-role CHECK, typed, on the locked row, after the role and authoring gates.
+            assertTaskRoleRunnable({ ...mergedGovernedState(current, { role, isRunnable }), nodeType: nodeType ?? current.nodeType });
             // #3497 / rulings0149+0198: the token was checked above; an
             // edge-only replacement applies below without consuming it.
             // Mixed writes retain exactly one pre-edit snapshot.
@@ -8013,6 +8032,7 @@ export function createMcpServerInstance(
           if (e instanceof NodeSchemaViolation) return refusalResult(`Schema violation: ${e.message}`);
           if (e instanceof LocProtectedError) return refusalResult(`[loc_protected] ${e.message}`);
           if (isLegacyMessageSeqError(e)) return refusalResult(`[seq_protected] ${e.message}`);
+          if (isTaskRoleNotRunnableRefusal(e)) return refusalResult(`[task_role_not_runnable] ${TASK_ROLE_NOT_RUNNABLE_MESSAGE}`);
           if (e instanceof NodeMovedDuringWriteError) return refusalResult(e.message);
           if (e instanceof MemoryEncryptionChangedDuringWriteError) return refusalResult(e.message);
           if (e instanceof MemoryWriteAccessChangedDuringWriteError) return refusalResult(e.message);

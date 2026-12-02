@@ -39,7 +39,7 @@ import { resolveTaskIndexEdge, withClaudeSkillExport, type TaskIndexInput, type 
 import { assertEdgeSourceWritersById, assertRoleWritersForNodes, assertRoleWritersForWrite, lockEdgeUnderSourceWriters, roleWritersRefusal } from '../../../lib/nodeRoleWriters.js';
 import { assertPlaceholderKeepsSpecRole, placeholderFillPatch } from '../../../lib/specCorpus.js';
 import { carryGovernedSignals } from '../../../lib/governedSignals.js';
-import { taskDoorRole } from '../../../lib/instructionRoles.js';
+import { assertTaskRoleRunnable, taskDoorRole } from '../../../lib/instructionRoles.js';
 import { computeContentHash } from '../../../lib/contentHash.js';
 import { decryptReadableRevisions } from '../../../lib/nodeRevisionRead.js';
 import {
@@ -683,8 +683,11 @@ async function writeNodeCoreRaw(
       // #5485 (Ask 1) — the task doors give a runnable node the role `task` when it has none, and a task retired
       // through its door leaves no task-family role behind (the database refuses one on a row that is not runnable).
       // Before the governed gate, so that gate and every later check judge the role that will be written.
-      if (opts?.ownsKind === 'task') {
-        const role = taskDoorRole(mode === 'update' ? 'update' : 'create', existing, input);
+      // #5489 review (Bindi F4): every door gives a runnable roleless result the role `task`, create and update alike; only a
+      // task door clears the role of a task it retires. A task-family role left on a result that is not runnable is refused
+      // later, on the locked row and after the access and authoring gates (`assertTaskRoleRunnable`, Ella F1, Bob P2).
+      {
+        const role = taskDoorRole(mode === 'update' ? 'update' : 'create', existing, input, { ownsTask: opts?.ownsKind === 'task' });
         if (role !== undefined) input = { ...input, role };
       }
 
@@ -1543,6 +1546,9 @@ async function writeNodeCoreRaw(
             // #5019 — an edit that leaves the node over the ceiling is refused, whichever field it changes; inline edges
             // are not node content. #5223: after the role and authoring gates — a size refusal counts stored fields, so a
             // writer those gates refuse must not learn the over/under bit.
+            // #5489 review (Ella F1, Bob P2) — the database CHECK's rule, typed: judged on the locked row and after the role and
+            // authoring gates, so a caller those gates refuse never learns what the node's role or runnability is.
+            assertTaskRoleRunnable({ ...mergedGovernedState(current, { role: input.role, isRunnable: input.isRunnable }), nodeType: input.nodeType ?? current.nodeType });
             if (changes.length > 0 || changesUnversionedField) assertSizeCeiling(currentForDiff);
 
             // A guarded claim happens only after the no-op decision and inside
@@ -1837,6 +1843,8 @@ async function writeNodeCoreRaw(
               runnable: mergedGovernedState(authoritative, { role: input.role, isRunnable: input.isRunnable }).isRunnable,
               mintHuman: true, authoredChange: authoredByWrite,
             }, opts.authoring);
+            // #5489 review (Ella F1, Bob P2) — the database CHECK's rule, typed, on the locked row (or the new row) after the gates.
+            assertTaskRoleRunnable({ ...mergedGovernedState(authoritative, { role: input.role, isRunnable: input.isRunnable }), nodeType: input.nodeType ?? authoritative?.nodeType ?? null });
             // #5019, #5160 — after the role and authoring gates: a size refusal counts stored fields, so a writer those gates
             // refuse must not learn it. The revision above rolls back with it.
             assertSizeCeiling(sizedAgainst);
