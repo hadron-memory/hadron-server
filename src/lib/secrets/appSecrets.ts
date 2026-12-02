@@ -44,11 +44,14 @@ function limitRefusal(code: string, message: string): GraphQLError {
 /** One audit row. The time is the database clock (column default). Never a value. */
 export async function recordSecretEvent(
   tx: Prisma.TransactionClient,
-  e: { ownerId: string; secretId: string; secretName: string; kind: SecretEventKind; versionNo?: number | null; outcome?: string; actor: SecretActor },
+  e: { ownerId: string; secretId: string; secretName: string; kind: SecretEventKind; versionNo?: number | null; outcome?: string; actor: SecretActor;
+    /** cor:sec:010:05 (#4635): the read client an event involves, and the run a use ran in. Never a value. */
+    clientId?: string | null; runId?: string | null },
 ): Promise<void> {
   await tx.secretEvent.create({
     data: {
       ownerType: 'app', ownerId: e.ownerId, secretId: e.secretId, secretName: e.secretName,
+      clientId: e.clientId ?? null, runId: e.runId ?? null,
       versionNo: e.versionNo ?? null, kind: e.kind, outcome: e.outcome ?? 'OK',
       actorUserId: e.actor.userId, workerId: e.actor.workerId, sessionId: e.actor.sessionId,
     },

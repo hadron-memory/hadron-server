@@ -335,6 +335,17 @@ describe('transactional secret.use (#4000)', () => {
       expect((await db.grant.findUniqueOrThrow({ where: { id: grantId } })).useCount).toBe(1);
       await expect(prepare()).rejects.toBeDefined();
     });
+    // #4635 (cor:sec:010:05): the deleting event of a last-read use names the same client and run as the USE row beside it.
+    it('(#4635) the last-use DELETE row carries the same read client and run as its USE row, with no value', async () => {
+      await mark(1);
+      const client = await db.secretReadClient.findUniqueOrThrow({ where: { id: clientId } });
+      await prepare();
+      const use = await db.secretEvent.findFirstOrThrow({ where: { secretId: client.secretId, kind: 'USE', outcome: 'OK' } });
+      const del = await db.secretEvent.findFirstOrThrow({ where: { secretId: client.secretId, kind: 'DELETE' } });
+      expect(use).toMatchObject({ clientId, runId: runCtx.run.id });
+      expect(del).toMatchObject({ clientId, runId: runCtx.run.id });
+      expect(JSON.stringify(del, bigintAsString)).not.toContain('synthetic-canary');
+    });
     it('a keep client never deletes its secret, even at its last permitted use (SEC10 P2)', async () => {
       await mark(1);
       await db.$transaction(async (tx) => {
