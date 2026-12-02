@@ -2379,7 +2379,7 @@ export const agentTaskMutations = {
       closeSessionWhenDone: ov.closeSessionWhenDone ?? src.closeSessionWhenDone,
       finishWithChild: ov.finishWithChild ?? src.finishWithChild,
       // #4856: left out or null keeps the source's conditions; a list (even empty) sets them.
-      endConditions: ov.endConditions ?? src.endConditions.map((c) => c.toUpperCase()),
+      endConditions: ov.endConditions ?? (src.endConditions ?? []).map((c) => c.toUpperCase()),
       priority: ov.priority ?? src.priority,
       properties: named('properties') ? ov.properties : (src.properties ?? undefined),
       requirements: named('requirements') ? ov.requirements : undefined,
