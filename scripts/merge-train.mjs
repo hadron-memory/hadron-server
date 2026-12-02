@@ -7,7 +7,7 @@
  * which PRs go in, and whether to push. Later slices add `build` (#5904), `test` (#5905), `push` (#5906) and `record`
  * (#5907) to the dispatch table below.
  *
- *   node scripts/merge-train.mjs list [--pr <n>]... [--operator <worker name>] [--json]
+ *   node scripts/merge-train.mjs list --operator <worker name> [--pr <n>]... [--json]
  *
  * `list` reads every open non-draft PR (or the `--pr` ones) and marks it ELIGIBLE or HELD with every reason. Never
  * ELIGIBLE by default: a missing fact, a failed command or an unreadable marker is a HELD reason, not a pass.
@@ -16,7 +16,7 @@
  *
  * - Open PRs: `gh api repos/<repo>/pulls?state=open&per_page=100 --paginate` (REST: GraphQL quota runs out).
  * - Head SHA, `mergeable_state`, draft, open or closed: `gh api repos/<repo>/pulls/<n>`. A PR that is not open (closed or
- *   merged, e.g. named with `--pr`) is HELD.
+ *   merged, e.g. named with `--pr`) is HELD, and so is every `mergeable_state` but `clean`.
  * - Changed files (a migration needs a prod-preflight receipt): `gh api repos/<repo>/pulls/<n>/files --paginate`, with
  *   each entry's `filename` and, for a rename, its `previous_filename` (a migration renamed out of the directory still
  *   counts). The endpoint lists at most 3000 files, so a list of 3000 or more may be cut short and is HELD.
@@ -34,8 +34,11 @@
  *   call is a different act and is not read as one (#5903, Xenophon's CHECKED condition; confirmed on AT0.12170.1,
  *   hadron-server#5860, whose `pr.ready` actor is the build assignee).
  * - The completion task: an open (PENDING or STARTED) child of the build task whose title starts `Complete` and whose
- *   title or description names the head (the full SHA or its first 8 characters, in either). With `--operator`, its assignee must be
- *   that worker.
+ *   title or description names the head (the full SHA or its first 8 characters, in either), read from
+ *   `hadron team task list --parent <build> --limit 200 --json` (a completion task may carry the PR only as its `source`,
+ *   so the `--ref` list does not return it). Its assignee must be the operator: `--operator <worker name>`; without it
+ *   every PR is HELD, never passed unchecked.
+ * - The seats at the head are printed from the readiness answer (slot, verdict, seat task, whether it counts).
  *
  * ## Merge-time markers (#5901 gate delta 2)
  *
@@ -46,6 +49,11 @@
  *   prod-preflight: required             HELD until a receipt at the exact head
  *   prod-preflight: receipt <URL>        the URL of a comment on THIS PR, by a member, whose body names the full head SHA
  *   merge-hold: <reason>                 HELD
+ *   merge-hold: released <who> <why>     releases every hold before it; a hold after it holds again
+ *
+ * The receipt comment itself must carry the line `prod-preflight: ok <full head SHA>` (Hugo's passing check at that
+ * head); a comment that only mentions the head (a seat receipt, a freeze note, a failed preflight) is not a receipt.
+ * Order for releases: the completion task's description first, then member comments oldest first.
  *
  * A line is read as a marker when it starts with one of these keys (any case) once the Markdown a member would plausibly
  * write around it is removed: a quote (`>`), a list bullet (`-`, `*`, `+`, `1.`, `1)`), a task box (`[ ]`, `[x]`), and code
@@ -67,6 +75,7 @@ export const HELD = Object.freeze({
   DRAFT: 'DRAFT',
   CONFLICTING: 'CONFLICTING',
   MERGEABILITY_UNKNOWN: 'MERGEABILITY_UNKNOWN',
+  NOT_CLEAN: 'NOT_CLEAN',
   NO_BUILD_TASK: 'NO_BUILD_TASK',
   BUILD_TASK_AMBIGUOUS: 'BUILD_TASK_AMBIGUOUS',
   HEAD_NOT_FROZEN: 'HEAD_NOT_FROZEN',
@@ -95,8 +104,20 @@ const MARKER_FORMS = [
   { re: /^merge-window:\s*not 15-27$/, apply: (m, out) => { out.dumpWindow = true; } },
   { re: /^prod-preflight:\s*required$/, apply: (m, out) => { out.preflightRequired = true; } },
   { re: /^prod-preflight:\s*receipt\s+(\S+)$/, apply: (m, out) => { out.receipts.push(m[1]); } },
-  { re: /^merge-hold:\s*(\S.*)$/, apply: (m, out) => { out.holds.push(m[1].trim()); } },
+  { re: /^prod-preflight:\s*ok\s+([0-9a-f]{40})$/, apply: (m, out) => { out.oks.push(m[1]); } },
+  { re: /^merge-hold:\s*released\s+(\S+)\s+(\S.*)$/, apply: (m, out) => { out.holdLog.push({ release: `${m[1]} ${m[2].trim()}` }); } },
+  // `released` with no who and why is unreadable (falls through every form), never a hold whose reason is "released"
+  { re: /^merge-hold:\s*(?!released\b)(\S.*)$/, apply: (m, out) => { out.holdLog.push({ hold: m[1].trim() }); } },
 ];
+
+const emptyMarkers = () => ({ dumpWindow: false, preflightRequired: false, receipts: [], oks: [], holdLog: [], holds: [], unreadable: [] });
+
+/** The holds still active after a log of holds and releases, in order: a release clears every hold before it. */
+function activeHolds(log) {
+  let holds = [];
+  for (const e of log) holds = e.release ? [] : [...holds, e.hold];
+  return holds;
+}
 
 const EMPHASIS = /[`*_]/;
 
@@ -128,7 +149,7 @@ function markerLine(raw) {
  * `unreadable` holds every marker line (see `markerLine`) that is not one of the exact forms.
  */
 export function parseMarkers(text) {
-  const out = { dumpWindow: false, preflightRequired: false, receipts: [], holds: [], unreadable: [] };
+  const out = emptyMarkers();
   for (const raw of String(text ?? '').split(/\r?\n/)) {
     const line = markerLine(raw);
     if (line === null) continue;
@@ -136,19 +157,22 @@ export function parseMarkers(text) {
     if (!form) { out.unreadable.push(line); continue; }
     form.apply(line.match(form.re), out);
   }
+  out.holds = activeHolds(out.holdLog);
   return out;
 }
 
-/** Merge several parsed marker sets into one. */
+/** Merge several parsed marker sets into one, IN ORDER: a release in a later set releases the holds of earlier ones. */
 export function mergeMarkers(sets) {
-  const out = { dumpWindow: false, preflightRequired: false, receipts: [], holds: [], unreadable: [] };
+  const out = emptyMarkers();
   for (const s of sets) {
     out.dumpWindow ||= s.dumpWindow;
     out.preflightRequired ||= s.preflightRequired;
     out.receipts.push(...s.receipts);
-    out.holds.push(...s.holds);
+    out.oks.push(...s.oks);
+    out.holdLog.push(...s.holdLog);
     out.unreadable.push(...s.unreadable);
   }
+  out.holds = activeHolds(out.holdLog);
   return out;
 }
 
@@ -160,14 +184,16 @@ export function receiptCommentId(url, repo, number) {
 }
 
 /**
- * Whether one receipt URL is a receipt AT `head`: a comment on this PR, by a repository member, whose body names the full
- * head SHA. A receipt for another head, on another PR, or by anyone else does not count.
+ * Whether one receipt URL is a receipt AT `head`: a comment on this PR, by a repository member, carrying the line
+ * `prod-preflight: ok <full head SHA>`. A comment that only names the head (a seat receipt, a freeze note, a failed
+ * preflight), an ok for another head, a comment on another PR, or one by anyone else does not count. The head binds the
+ * migration too: the migration files are part of the tree at that head.
  */
 export function receiptHoldsAt(url, { repo, number, head, comments }) {
   const id = receiptCommentId(url, repo, number);
   if (id === null) return false;
   const c = comments.find((x) => x.id === id);
-  return Boolean(c && TRUSTED_ASSOCIATIONS.has(c.assoc) && SHA40.test(head) && String(c.body ?? '').includes(head));
+  return Boolean(c && TRUSTED_ASSOCIATIONS.has(c.assoc) && SHA40.test(head) && parseMarkers(c.body).oks.includes(head));
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -189,6 +215,7 @@ export function classify(facts) {
     if (pr.draft) held(HELD.DRAFT, 'the PR is a draft');
     if (pr.state === 'dirty') held(HELD.CONFLICTING, 'mergeable_state is dirty: merge main first');
     else if (!pr.state || pr.state === 'unknown') held(HELD.MERGEABILITY_UNKNOWN, `mergeable_state is ${pr.state ?? 'missing'}: ask again`);
+    else if (pr.state !== 'clean') held(HELD.NOT_CLEAN, `mergeable_state is ${pr.state}, not clean`);
   }
   const head = pr?.head;
 
@@ -203,16 +230,19 @@ export function classify(facts) {
     if (!head || !(facts.readyCalls ?? []).includes(head)) held(HELD.NO_READY_CALL, `no pr.ready (the build assignee's ready call) at ${short(head)}`);
   }
 
-  const completions = build ? completionTasks(facts.tasks ?? [], build.id, head) : [];
+  const completions = build ? completionTasks(facts.children ?? [], build.id, head) : [];
   if (build && completions.length === 0) held(HELD.NO_COMPLETION_TASK, `no open completion task under ${build.handle} names ${short(head)}`);
   if (completions.length > 1) held(HELD.COMPLETION_TASK_AMBIGUOUS, `${completions.length} open completion tasks: ${completions.map((t) => t.handle).join(', ')}`);
   const completion = completions.length === 1 ? completions[0] : null;
-  if (completion && facts.operator && (completion.assignee?.name ?? '').toLowerCase() !== facts.operator.toLowerCase()) {
+  if (completion && !facts.operator) {
+    held(HELD.COMPLETION_NOT_OPERATOR, `no --operator given: ${completion.handle}'s assignee (${completion.assignee?.name ?? 'nobody'}) is not checked`);
+  } else if (completion && (completion.assignee?.name ?? '').toLowerCase() !== facts.operator.toLowerCase()) {
     held(HELD.COMPLETION_NOT_OPERATOR, `${completion.handle} is assigned to ${completion.assignee?.name ?? 'nobody'}, not ${facts.operator}`);
   }
 
   const comments = facts.comments ?? [];
-  const trusted = comments.filter((c) => TRUSTED_ASSOCIATIONS.has(c.assoc));
+  // oldest first, so a later release releases an earlier hold (GitHub lists them so; sorted here so no caller relies on it)
+  const trusted = comments.filter((c) => TRUSTED_ASSOCIATIONS.has(c.assoc)).sort((a, b) => a.id - b.id);
   const markers = mergeMarkers([
     ...(completion ? [parseMarkers(completion.description)] : []),
     ...trusted.map((c) => parseMarkers(c.body)),
@@ -228,7 +258,8 @@ export function classify(facts) {
   }
 
   const conditions = markers.dumpWindow ? ['merge-window: not 15-27 (no push at :15-:27)'] : [];
-  return { status: reasons.length === 0 ? 'ELIGIBLE' : 'HELD', reasons, conditions, markers, build: build?.handle ?? null, completion: completion?.handle ?? null };
+  const seats = (facts.readiness?.slots ?? []).map((x) => ({ slot: x.slot, verdict: x.verdict ?? null, state: x.state ?? null, task: x.currentTaskId ?? null, head: x.head ?? null, counts: x.counts === true }));
+  return { status: reasons.length === 0 ? 'ELIGIBLE' : 'HELD', reasons, conditions, markers, seats, build: build?.handle ?? null, completion: completion?.handle ?? null };
 }
 
 function completionTasks(tasks, buildId, head) {
@@ -326,6 +357,11 @@ export function collect(run, repo, number, operator) {
     const ready = step('pr.ready', () => runJson(run, 'hadron', ['team', 'events', '--task', build.id, '--type', 'pr.ready', '--newest', '--limit', '200', '--json']).value);
     facts.readyCalls = (ready?.events ?? []).filter((e) => e.type === 'pr.ready').map((e) => e.payload?.head).filter(Boolean);
   }
+  if (facts.buildTasks.length === 1) {
+    const children = step('children', () => runJson(run, 'hadron', ['team', 'task', 'list', '--parent', facts.buildTasks[0].id, '--limit', '200', '--json']).value);
+    if (children?.hasMore) facts.errors.push('children: more than 200 children of the build task');
+    facts.children = children?.tasks ?? [];
+  }
   return facts;
 }
 
@@ -344,6 +380,7 @@ function render(rows) {
   const lines = [];
   for (const r of rows) {
     lines.push(`#${r.number}  ${r.status}  head ${short(r.head)}  ${r.mergeableState ?? '?'}  build ${r.build ?? '-'}  completion ${r.completion ?? '-'}`);
+    if (r.seats?.length) lines.push(`    seats: ${r.seats.map((x) => `${x.slot}=${x.verdict ?? x.state ?? '?'} (${x.task ?? 'no seat'}, ${x.counts ? 'counts' : 'does not count'})`).join('; ')}`);
     for (const c of r.conditions) lines.push(`    condition: ${c}`);
     for (const x of r.reasons) lines.push(`    HELD ${x.code}: ${x.detail}`);
   }
@@ -381,7 +418,7 @@ const COMMANDS = {
   },
 };
 
-export const USAGE = 'usage: node scripts/merge-train.mjs list [--pr <n>]... [--operator <worker name>] [--repo <owner/name>] [--json]';
+export const USAGE = 'usage: node scripts/merge-train.mjs list --operator <worker name> [--pr <n>]... [--repo <owner/name>] [--json]';
 
 /** Run the command line; returns the exit code. */
 export function main(argv, { run = spawnRunner, out = console.log, err = console.error } = {}) {
