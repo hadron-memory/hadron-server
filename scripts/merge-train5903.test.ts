@@ -31,8 +31,8 @@ const SQL = 'ALTER TABLE nodes ADD CONSTRAINT x CHECK (true);\n';
 const SQL_HASH = createHash('sha256').update(SQL).digest('hex');
 /** A receipt's SHA: an earlier head of the PR, where Hugo ran it. */
 const RECEIPT_SHA = 'aaaabbbbccccddddeeeeffff0000111122223333';
-/** The receipt SHA's merge base with main: main as it stood when the receipt's head branched from it. */
-const BASE_SHA = '9999888877776666555544443333222211110000';
+/** Main as it stood when the preflight ran: the receipt's `Main:` line (#5908 gate Q2). */
+const MAIN_SHA = '9999888877776666555544443333222211110000';
 const NOW = Date.parse('2026-12-02T10:00:00Z');
 
 type Comment = { id: number; assoc: string; body: string; url?: string; createdAt?: string };
@@ -47,8 +47,8 @@ interface World {
   sql: Record<string, string>;
   /** migration dirs on main, and at each merge base */
   trees: Record<string, string[]>;
-  /** each receipt SHA's merge base with main (`gh api repos/…/compare/main...<sha>`) */
-  bases: Record<string, string>;
+  /** how each receipt's main SHA compares to main now (`gh api repos/…/compare/main...<sha>`): behind or identical = on main */
+  onMain: Record<string, string>;
   /** the contents API's answer for a file over 1 MB, and a tree listing cut short */
   bigFile?: boolean;
   treeTruncated?: boolean;
@@ -85,8 +85,8 @@ function eligibleWorld(): World {
     pr: { draft: false, head: HEAD, ref: 'braxton/5999-x', state: 'clean', prState: 'open' },
     files: [{ f: 'src/lib/x.ts', p: null, s: 'modified' }],
     sql: { [DIR]: SQL },
-    trees: { main: ['20261101000000_old'], [BASE_SHA]: ['20261101000000_old'] },
-    bases: { [RECEIPT_SHA]: BASE_SHA },
+    trees: { main: ['20261101000000_old'], [MAIN_SHA]: ['20261101000000_old'] },
+    onMain: { [MAIN_SHA]: 'behind' },
     comments: [{ id: 1, assoc: 'MEMBER', body: `**Fix head (frozen): \`${HEAD}\`**` }],
     tasks: [buildTask(), seatTask(), completionTask(), mergeTask()],
     hasMore: false,
@@ -120,7 +120,7 @@ function runnerFor(w: World) {
       if (content && content[2] === w.pr.head && w.sql[content[1]] !== undefined) return ok(JSON.stringify({ encoding: 'base64', content: Buffer.from(w.sql[content[1]]).toString('base64').replace(/(.{60})/g, '$1\n') }));
       const compare = /^repos\/[^/]+\/[^/]+\/compare\/main\.\.\.([0-9a-f]{40})$/.exec(path);
       // as gh prints it: a --jq that yields a bare string prints it raw, unquoted (live on hadron-server#5833)
-      if (compare && w.bases[compare[1]]) return ok(args[3] === '{base: .merge_base_commit.sha}' ? JSON.stringify({ base: w.bases[compare[1]] }) : w.bases[compare[1]]);
+      if (compare && w.onMain[compare[1]]) return ok(args[3] === '{status}' ? JSON.stringify({ status: w.onMain[compare[1]] }) : w.onMain[compare[1]]);
       const tree = /^repos\/[^/]+\/[^/]+\/git\/trees\/([^:]+):prisma\/migrations$/.exec(path);
       if (tree && w.trees[tree[1]]) return ok(JSON.stringify({ truncated: w.treeTruncated === true, dirs: w.trees[tree[1]] }));
     }
@@ -153,9 +153,10 @@ function listOne(w: World, operator: string | null = 'Xan') {
 const codes = (row: { reasons: { code: string }[] }) => row.reasons.map((r) => r.code);
 
 /** Hugo's receipt, in the runbook's format (ops:alpha:prod-preflight-receipts §5), as posted on hadron-server#5833. */
-const receipt = (sha: string, { verdict = 'PASS', pr = `hadron-server#${N}`, hashes = `${DIR} sha256 ${SQL_HASH}` } = {}) => [
+const receipt = (sha: string, { verdict = 'PASS', pr = `hadron-server#${N}`, hashes = `${DIR} sha256 ${SQL_HASH}`, main = MAIN_SHA as string | null } = {}) => [
   `**PROD PREFLIGHT RECEIPT — ${verdict}**`,
   `PR: ${pr} at ${sha}`,
+  ...(main === null ? [] : [`Main: ${main}`]),
   `Migrations: ${hashes} (recomputed from the head)`,
   'Mode: A (app user, session read-only, scanned)',
   'Result: no exception.',
@@ -504,9 +505,9 @@ describe('#5903 a migration PR\'s preflight receipt is bound to its migrations, 
     const { row, calls } = listOne(w);
     expect(codes(row)).toEqual(['PREFLIGHT_MAIN_MIGRATION']);
     expect(row.reasons[0].detail).toContain('20261202050000_other');
-    // "since the receipt" is main at the receipt SHA's merge base, not the PR's own tree
-    expect(calls).toContainEqual(['gh', 'api', `repos/${REPO}/compare/main...${RECEIPT_SHA}`, '--jq', '{base: .merge_base_commit.sha}']);
-    expect(calls).toContainEqual(['gh', 'api', `repos/${REPO}/git/trees/${BASE_SHA}:prisma/migrations`, '--jq', '{truncated, dirs: [.tree[] | select(.type == "tree") | .path]}']);
+    // "since the receipt" is main at the SHA the receipt records, checked to be on main, never the PR's own tree
+    expect(calls).toContainEqual(['gh', 'api', `repos/${REPO}/compare/main...${MAIN_SHA}`, '--jq', '{status}']);
+    expect(calls).toContainEqual(['gh', 'api', `repos/${REPO}/git/trees/${MAIN_SHA}:prisma/migrations`, '--jq', '{truncated, dirs: [.tree[] | select(.type == "tree") | .path]}']);
   });
 
   it('PREFLIGHT_MAIN_MIGRATION: main gained the SAME directory the PR adds, after the receipt (#5908 LOCAL F2)', () => {
@@ -514,21 +515,43 @@ describe('#5903 a migration PR\'s preflight receipt is bound to its migrations, 
     const { row } = listOne(w);
     expect(codes(row)).toEqual(['PREFLIGHT_MAIN_MIGRATION']);
     expect(row.reasons[0].detail).toContain(DIR);
-    // the control: main unchanged since the merge base, and a PR that changes a migration main already had there
+    // the control: main unchanged since the receipt, and a PR that changes a migration main already had then
     expect(codes(listOne(migrationWorld(hugo())).row)).toEqual([]);
-    const changes = migrationWorld(hugo()); changes.files[1].s = 'modified'; changes.trees.main = ['20261101000000_old', DIR]; changes.trees[BASE_SHA] = ['20261101000000_old', DIR];
+    const changes = migrationWorld(hugo()); changes.files[1].s = 'modified'; changes.trees.main = ['20261101000000_old', DIR]; changes.trees[MAIN_SHA] = ['20261101000000_old', DIR];
     expect(codes(listOne(changes).row)).toEqual([]);
+  });
+
+  it('main at the receipt is the SHA the receipt records, not a merge base (#5908 BLIND F1 at bb279cd6, LOCAL F2 shared commit)', () => {
+    // BLIND F1: a migration main gained after the PR branched but BEFORE the preflight is not newer
+    const before = migrationWorld(hugo()); before.trees.main = ['20261101000000_old', '20261201000000_between']; before.trees[MAIN_SHA] = ['20261101000000_old', '20261201000000_between'];
+    expect(codes(listOne(before).row)).toEqual([]);
+    // LOCAL F2: one that reached main AFTER the preflight through a commit the PR shares is newer, whatever the merge base holds
+    const shared = migrationWorld(hugo()); shared.trees.main = ['20261101000000_old', '20261202030000_shared'];
+    expect(codes(listOne(shared).row)).toEqual(['PREFLIGHT_MAIN_MIGRATION']);
+  });
+
+  it('PREFLIGHT_MAIN_SHA_INVALID: a receipt with no Main line, an abbreviated one, or one not on main', () => {
+    expect(codes(listOne(migrationWorld(hugo({ body: receipt(RECEIPT_SHA, { main: null }) }))).row)).toEqual(['PREFLIGHT_MAIN_SHA_INVALID']);
+    expect(codes(listOne(migrationWorld(hugo({ body: receipt(RECEIPT_SHA, { main: MAIN_SHA.slice(0, 8) }) }))).row)).toEqual(['PREFLIGHT_MAIN_SHA_INVALID']);
+    for (const status of ['ahead', 'diverged']) {
+      const w = migrationWorld(hugo()); w.onMain[MAIN_SHA] = status;
+      const { row, calls } = listOne(w);
+      expect(codes(row)).toEqual(['PREFLIGHT_MAIN_SHA_INVALID']);
+      expect(calls.some((x) => String(x[2]).includes(`/git/trees/${MAIN_SHA}`))).toBe(false);
+    }
+    // the SHA in backticks, as receipts write SHAs
+    expect(codes(listOne(migrationWorld(hugo({ body: receipt(RECEIPT_SHA, { main: `\`${MAIN_SHA}\`` }) }))).row)).toEqual([]);
   });
 
   it('only this PR\'s member receipts are looked up, and one that cannot be looked up holds only itself', () => {
     const OTHER = 'ffffeeeeddddccccbbbbaaaa9999888877776666';
-    for (const c of [hugo({ id: RECEIPT_ID + 1, body: receipt(OTHER, { pr: 'hadron-server#1' }) }), hugo({ id: RECEIPT_ID + 1, body: receipt(OTHER), assoc: 'NONE' })]) {
+    for (const c of [hugo({ id: RECEIPT_ID + 1, body: receipt(OTHER, { pr: 'hadron-server#1', main: OTHER }) }), hugo({ id: RECEIPT_ID + 1, body: receipt(OTHER, { main: OTHER }), assoc: 'NONE' })]) {
       const { row, calls } = listOne(migrationWorld(hugo(), c));
       expect(codes(row)).toEqual([]);
       expect(calls.some((x) => x.join(' ').includes(OTHER))).toBe(false);
     }
-    // a newer receipt for this PR whose merge base cannot be read: the older valid one still counts
-    const w = migrationWorld(hugo(), hugo({ id: RECEIPT_ID + 5, body: receipt(OTHER) })); w.fail.add(OTHER);
+    // a newer receipt for this PR whose main cannot be read: the older valid one still counts
+    const w = migrationWorld(hugo(), hugo({ id: RECEIPT_ID + 5, body: receipt(OTHER, { main: OTHER }) })); w.fail.add(OTHER);
     expect(listOne(w).row).toMatchObject({ status: 'ELIGIBLE', receipt: RECEIPT_URL });
   });
 
@@ -574,8 +597,8 @@ describe('#5903 a migration PR\'s preflight receipt is bound to its migrations, 
     expect(codes(listOne(big).row)).toContain('DATA_UNAVAILABLE');
     const cut = migrationWorld(hugo()); cut.treeTruncated = true;
     expect(codes(listOne(cut).row)).toContain('DATA_UNAVAILABLE');
-    // a merge base that is not a full SHA (a branch name answers a tree too) is never read as main at the receipt
-    const odd = migrationWorld(hugo()); odd.bases[RECEIPT_SHA] = 'main';
+    // a compare that answers no status is unreadable, never on main
+    const odd = migrationWorld(hugo()); odd.onMain[MAIN_SHA] = '';
     expect(codes(listOne(odd).row)).toEqual(['DATA_UNAVAILABLE']);
   });
 
@@ -585,10 +608,10 @@ describe('#5903 a migration PR\'s preflight receipt is bound to its migrations, 
       migrations: new Map([[DIR, SQL_HASH]]),
       comments: [{ id: RECEIPT_ID, url: RECEIPT_URL, assoc: 'MEMBER', createdAt: '2026-12-01T20:00:00Z', body: receipt(RECEIPT_SHA) }],
     };
-    expect(train.judgePreflight({ ...base, trees: new Map([[RECEIPT_SHA, new Set(['20261101000000_old'])]]) })).toMatchObject({ receipt: RECEIPT_URL, reasons: [] });
+    expect(train.judgePreflight({ ...base, trees: new Map([[MAIN_SHA, new Set(['20261101000000_old'])]]) })).toMatchObject({ receipt: RECEIPT_URL, reasons: [] });
     expect(train.judgePreflight({ ...base, trees: new Map() }).reasons.map((r: { code: string }) => r.code)).toEqual(['DATA_UNAVAILABLE']);
     // a receipt with no readable time is stale, never fresh (security P3-2: now - NaN passes a 72 h check)
-    const timeless = { ...base, trees: new Map([[RECEIPT_SHA, new Set(['20261101000000_old'])]]), comments: [{ ...base.comments[0], createdAt: 'not a time' }] };
+    const timeless = { ...base, trees: new Map([[MAIN_SHA, new Set(['20261101000000_old'])]]), comments: [{ ...base.comments[0], createdAt: 'not a time' }] };
     expect(train.judgePreflight(timeless).reasons.map((r: { code: string }) => r.code)).toEqual(['PREFLIGHT_RECEIPT_STALE']);
   });
 
