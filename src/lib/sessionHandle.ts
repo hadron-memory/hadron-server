@@ -25,7 +25,7 @@ const NOUNS = [
   'lantern', 'marten', 'nettle', 'orchard', 'puffin', 'quartz', 'raven', 'spruce', 'tundra',
 ];
 
-/** How often a candidate is tried before minting refuses loudly (a user with that many open handles in this space is a bug). */
+/** The retry budget: how many random candidates are tried before minting refuses loudly. A collision needs a candidate that is already one of this user's open handles, so only a user with a very large number of open sessions gets near it. */
 const MAX_ATTEMPTS = 25;
 
 /** The normal form a handle is stored and looked up in. */

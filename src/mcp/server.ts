@@ -2748,6 +2748,22 @@ export function createMcpServerInstance(
         'or belong to someone else). Nothing was read or written. hadron_whoami lists your open sessions and their handles.',
     }],
   });
+  /**
+   * #5857: write a selection onto the named session, or answer a tool error. The selection already applies to THIS
+   * request, but it vanishes with it, so a write that did not land must not read as success: the next call naming the
+   * session would run in the old selection while the caller believes the new one.
+   */
+  const persistNamed = async (patch: SessionSelectionPatch) => {
+    if (!namedSessionId) return null;
+    const outcome = await saveSessionSelection(db, namedSessionId, patch);
+    if (outcome === 'stored') return null;
+    if (outcome === 'failed') mcpLog('warn', 'named_session_selection_write_failed', { userId: auth.userId });
+    return refusalResult(
+      '[selection_not_stored] The selection was NOT stored on your named session ' +
+        (outcome === 'gone' ? '(it has ended or been deleted since this request began)' : '(the database refused the write)') +
+        '. It applied to this request only, so your next call naming the session runs in the selection it had before. Nothing else was changed.',
+    );
+  };
   /** Tools whose own required argument names the caller's session under another name. */
   const SESSION_ARGUMENT: Record<string, string> = { hadron_end_session: 'id' };
   /**
@@ -3734,7 +3750,7 @@ export function createMcpServerInstance(
       // active-memory has no Hadron session to recover from (#1009), so before
       // this a reconnect meant re-selecting, every restart, forever.
       await saveActiveMemory(db, auth, clientKey, mem.id);
-      if (namedSessionId) await saveSessionSelection(db, namedSessionId, { memoryId: mem.id });
+      if (namedSessionId) { const notStored = await persistNamed({ memoryId: mem.id }); if (notStored) return notStored; }
 
       // #187 / #190 — include the bound deployment URL + server version
       // in the success message so an agent (or a transcript reader) can
@@ -4054,7 +4070,7 @@ export function createMcpServerInstance(
           // #1012: remember it for this client instance, so the next reconnect
           // restores it instead of silently dropping it.
           await saveActiveApp(db, auth, clientKey, r.app.id);
-          if (namedSessionId) await saveSessionSelection(db, namedSessionId, { appId: r.app.id });
+          if (namedSessionId) { const notStored = await persistNamed({ appId: r.app.id }); if (notStored) return notStored; }
           mcpLog('info', 'regime_c_selection_set', {
             userId: auth.userId,
             mcpSessionId: sid,
@@ -4127,7 +4143,7 @@ export function createMcpServerInstance(
         if (clear) {
           activeOrgId = undefined;
           await saveActiveOrg(db, auth, clientKey, null);
-          if (namedSessionId) await saveSessionSelection(db, namedSessionId, { selectedOrganizationId: null });
+          if (namedSessionId) { const notStored = await persistNamed({ selectedOrganizationId: null }); if (notStored) return notStored; }
           mcpLog('info', 'active_org_cleared', { userId: auth.userId, mcpSessionId: sid });
           const now = await currentActiveOrg();
           return textResult(
@@ -4173,7 +4189,7 @@ export function createMcpServerInstance(
 
       activeOrgId = r.organizationId;
       await saveActiveOrg(db, auth, clientKey, r.organizationId);
-      if (namedSessionId) await saveSessionSelection(db, namedSessionId, { selectedOrganizationId: r.organizationId });
+      if (namedSessionId) { const notStored = await persistNamed({ selectedOrganizationId: r.organizationId }); if (notStored) return notStored; }
       mcpLog('info', 'active_org_set', { userId: auth.userId, mcpSessionId: sid, organizationId: r.organizationId });
 
       // Say when the selection is NOT what decides — an org-owned active App
@@ -4635,7 +4651,7 @@ export function createMcpServerInstance(
         if (!clear) return refusalResult('[bad_user_input] Pass scope (an id or a name), or clear: true.');
         activeScopeId = undefined;
         await saveActiveScope(db, auth, clientKey, null);
-        if (namedSessionId) await saveSessionSelection(db, namedSessionId, { selectedScopeId: null });
+        if (namedSessionId) { const notStored = await persistNamed({ selectedScopeId: null }); if (notStored) return notStored; }
         const now = await mcpSearchScope(undefined, false).catch(() => null);
         return textResult(`Active scope cleared.${now ? ` Searches now run under: ${scopeNoteLine(now)}` : ''}`);
       }
@@ -4652,7 +4668,7 @@ export function createMcpServerInstance(
       }
       activeScopeId = row.id;
       await saveActiveScope(db, auth, clientKey, row.id);
-      if (namedSessionId) await saveSessionSelection(db, namedSessionId, { selectedScopeId: row.id });
+      if (namedSessionId) { const notStored = await persistNamed({ selectedScopeId: row.id }); if (notStored) return notStored; }
       mcpLog('info', 'active_scope_set', { userId: auth.userId, mcpSessionId: getSessionId(), scopeId: row.id });
       const now = await mcpSearchScope(undefined, false);
       return textResult(`Active scope set to "${row.name}" (id ${row.id})${requestOnlyNote ? ' for this request.' : namedSessionId ? ' and stored on your named session.' : ' and stored for this client.'}${now ? `\n${scopeNoteLine(now)}` : ''}${requestOnlyNote}`);
@@ -13956,11 +13972,11 @@ async function dispatchMcpSessionlessRequest(req: Request, res: Response): Promi
     // record; on a pure App key the session narrows reach exactly as it does on the sessionful path (cor:aut:020:02,
     // cor:agt:020:03, cor:acl:010:04). A request that names two different sessions is refused HERE, before the principal's
     // stored selections are read or anything is bound, because one request carries one resolved selection.
-    const named = namedSessionOfRequest(req.headers['x-hadron-session'], req.body);
+    const named = await namedSessionOfRequest(db, auth, req.headers['x-hadron-session'], req.body);
     if (named.conflict) {
       res.status(400).json({
         jsonrpc: '2.0',
-        error: { code: -32600, message: `This request names more than one session (the ${MCP_SESSION_HEADER_NAME} header and the session argument must agree, and a batch may name only one). Nothing was read or written.`, data: { code: 'SESSION_NAME_CONFLICT', header: MCP_SESSION_HEADER_NAME } },
+        error: { code: -32600, message: `This request names more than one session (the ${MCP_SESSION_HEADER_NAME} header, the session argument and a hadron_end_session id must agree; a batch may name only one, and its calls must all name it or none). Nothing was read or written.`, data: { code: 'SESSION_NAME_CONFLICT', header: MCP_SESSION_HEADER_NAME } },
         id: singleRequestId(req.body),
       });
       return;

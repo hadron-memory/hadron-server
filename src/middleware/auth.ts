@@ -2,6 +2,7 @@ import { refuseSupersededSession } from '../lib/sessionSuperseded.js';
 import { AuthStoreBusyError, authStoreBusyReason } from '../lib/authStoreBusy.js';
 import { transportRateIdentity, type RateIdentity } from '../lib/rateLimit/identity.js';
 import { loadSessionBinding, type SessionBinding } from '../lib/sessionBinding.js';
+import { ownsSession } from '../lib/sessionOwnership.js';
 import { normalizeSessionHandle } from '../lib/sessionHandle.js';
 import { createHash, randomBytes } from 'crypto';
 import type { Request } from 'express';
@@ -313,14 +314,25 @@ export async function bindPresentedSession(req: Request, db: PrismaClient, ctx: 
  * refusal says nothing about which it was (cor:api:140:02). Never creates a row. Publishes the validated user like
  * `bindPresentedSession`. Returns the bound session's id, or null.
  */
+async function validateNamedSession(db: PrismaClient, ctx: AuthContext, id: string): Promise<SessionBinding | null> {
+  const { binding, ended } = await loadSessionBinding(db, ctx, id);
+  if (ended) {
+    // The typed superseded refusal is judged only for a session the caller owns: a foreign ended session answers
+    // exactly like an unknown name (cor:api:140:02), never a 409 that discloses its existence or state.
+    const row = await db.session.findUnique({ where: { id }, select: { appId: true, userId: true, launchOperationId: true } });
+    if (row && ownsSession(ctx, row)) await refuseSupersededSession({ ...ctx, db }, id);
+  }
+  return binding;
+}
+
 export async function bindNamedSession(db: PrismaClient, ctx: AuthContext, name: string): Promise<string | null> {
-  let binding = await validateSessionBinding(db, ctx, name);
+  let binding = await validateNamedSession(db, ctx, name);
   if (!binding && ctx.userId) {
     const row = await db.session.findFirst({
       where: { userId: ctx.userId, handle: normalizeSessionHandle(name), endedAt: null, deletedAt: null },
       select: { id: true },
     });
-    if (row) binding = await validateSessionBinding(db, ctx, row.id);
+    if (row) binding = await validateNamedSession(db, ctx, row.id);
   }
   publishUser(ctx.userId ?? null);
   if (!binding) {

@@ -9,7 +9,7 @@
  *   M4 the [session_not_bound] refusal dropped        -> "unknown", "ended", "expired"
  *   M5 a session created from an unminted name        -> "names create nothing"
  */
-import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from 'vitest';
 import { createServer as createHttpServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { db } from '../integrations/db/client.js';
@@ -18,7 +18,7 @@ import { generateId } from '../lib/id.js';
 import { mintUserApiKey } from '../middleware/auth.js';
 import { closeServerIfStarted, createServerOnCleanDb } from '../test/startServerFixture.js';
 import { SESSIONLESS_NO_SESSION_ARGUMENT_TOOLS } from './server.js';
-import { deriveSessionSelection } from '../lib/mcpNamedSession.js';
+import { deriveSessionSelection, saveSessionSelection } from '../lib/mcpNamedSession.js';
 
 let server: Server;
 let baseUrl: string;
@@ -176,6 +176,31 @@ describe('#5857 H1: a name that is not one of the caller\'s open sessions is ref
     }
   });
 
+  it('a foreign superseded session answers like an unknown name (no 409); the caller\'s own keeps its typed refusal (Jane F1)', async () => {
+    sessionless();
+    const key = await mintKey();
+    const unknown = await post(call('hadron_list_memories', { session: 'never-minted-id' }), { key });
+    const foreignSuperseded = await mkSession({ userId: other.id, endedAt: new Date(), endReason: 'superseded' });
+    const foreign = await post(call('hadron_list_memories', { session: foreignSuperseded.id }), { key });
+    expect(foreign.status).toBe(unknown.status);
+    expect(foreign.status).toBe(200);
+    expect(toolText(foreign)).toBe(toolText(unknown));
+    const own = await mkSession({ endedAt: new Date(), endReason: 'superseded' });
+    const ownRes = await post(call('hadron_list_memories', { session: own.id }), { key });
+    expect(ownRes.status).toBe(409);
+  });
+
+  it('a foreign session whose id equals a handle cannot shadow it (Rook P2-1)', async () => {
+    sessionless();
+    const key = await mintKey();
+    const mine = await mkSession({ handle: 'brisk-linden-12' });
+    await mkSession({ id: 'brisk-linden-12', userId: other.id, endedAt: new Date(), endReason: 'superseded' });
+    const r = await post(call('hadron_list_memories', { session: 'brisk-linden-12' }), { key });
+    expect(r.status).toBe(200);
+    expect(toolText(r)).not.toMatch(/^\[session_not_bound\]/);
+    expect(mine.id).toBeTruthy();
+  });
+
   it('a handle is looked up as (user, handle): another user\'s handle never resolves, and ended sessions free theirs', async () => {
     sessionless();
     const key = await mintKey();
@@ -185,6 +210,96 @@ describe('#5857 H1: a name that is not one of the caller\'s open sessions is ref
     await mkSession({ handle: 'hazel-pebble-88', endedAt: new Date() });
     await mkSession({ handle: 'hazel-pebble-88' });
     await expect(mkSession({ handle: 'hazel-pebble-88' })).rejects.toThrow();
+  });
+});
+
+describe('#5857 one request, one resolved selection (blind F1, F2, F4)', () => {
+  it('a batch where one call names a session and another names none is refused whole, so the unnamed write never lands in the named selection', async () => {
+    sessionless();
+    const key = await mintKey();
+    const s1 = await mkSession({ appId: appA.id });
+    const batch = await post([call('hadron_set_active_app', { app: appB.urn, session: s1.id }), call('hadron_set_active_app', { app: appB.urn })], { key });
+    expect(batch.status).toBe(400);
+    expect(batch.json.error.data.code).toBe('SESSION_NAME_CONFLICT');
+    expect((await db.session.findUniqueOrThrow({ where: { id: s1.id } })).appId).toBe(appA.id);
+    // With a header over the whole batch every call is in that session: fine.
+    const ok = await post([call('hadron_list_memories'), call('hadron_list_memories')], { key, headers: { 'x-hadron-session': s1.id } });
+    expect(ok.status).toBe(200);
+  });
+
+  it('a hadron_end_session whose id is not the session the request names conflicts, and both sessions stay open', async () => {
+    sessionless();
+    const key = await mintKey();
+    const s1 = await mkSession({ appId: appA.id });
+    const s2 = await mkSession({ appId: appB.id });
+    const refused = await post(call('hadron_end_session', { id: s2.id }), { key, headers: { 'x-hadron-session': s1.id } });
+    expect(refused.status).toBe(400);
+    expect(refused.json.error.data.code).toBe('SESSION_NAME_CONFLICT');
+    expect((await db.session.findUniqueOrThrow({ where: { id: s1.id } })).endedAt).toBeNull();
+    expect((await db.session.findUniqueOrThrow({ where: { id: s2.id } })).endedAt).toBeNull();
+    // Ending the very session it names is not a conflict.
+    const same = await post(call('hadron_end_session', { id: s1.id }), { key, headers: { 'x-hadron-session': s1.id } });
+    expect(same.status).toBe(200);
+  });
+
+  it('an id and its own handle, and two spellings of one handle, name ONE session: no conflict', async () => {
+    sessionless();
+    const key = await mintKey();
+    const s1 = await mkSession({ appId: appA.id, handle: 'keen-lantern-31' });
+    const idAndHandle = await post(call('hadron_list_memories', { session: 'keen-lantern-31' }), { key, headers: { 'x-hadron-session': s1.id } });
+    expect(idAndHandle.status).toBe(200);
+    expect(toolText(idAndHandle)).toContain(appA.urn);
+    const spellings = await post([call('hadron_list_memories', { session: 'keen-lantern-31' }), call('hadron_list_memories', { session: 'KEEN-Lantern-31' })], { key });
+    expect(spellings.status).toBe(200);
+    // Still refused when they really differ.
+    const s2 = await mkSession({ appId: appB.id, handle: 'lucid-orchard-42' });
+    expect((await post(call('hadron_list_memories', { session: 'lucid-orchard-42' }), { key, headers: { 'x-hadron-session': s1.id } })).status).toBe(400);
+    expect(s2.id).toBeTruthy();
+  });
+});
+
+describe('#5857 a selection that was not stored is never reported as stored (blind F3, second F1)', () => {
+  afterEach(() => { vi.restoreAllMocks(); });
+
+  it('a rejected write answers [selection_not_stored], not success, and the row keeps its old value', async () => {
+    sessionless();
+    const key = await mintKey();
+    const s1 = await mkSession({ appId: appA.id });
+    vi.spyOn(db.session, 'updateMany').mockRejectedValueOnce(new Error('connection reset'));
+    const r = await post(call('hadron_set_active_app', { app: appB.urn, session: s1.id }), { key });
+    expect(isToolError(r)).toBe(true);
+    expect(toolText(r)).toMatch(/^\[selection_not_stored\]/);
+    expect(toolText(r)).toContain('database refused');
+    expect((await db.session.findUniqueOrThrow({ where: { id: s1.id } })).appId).toBe(appA.id);
+  });
+
+  it('a zero-row update (the session ended since the request began) is reported as gone', async () => {
+    const ended = await mkSession({ endedAt: new Date() });
+    expect(await saveSessionSelection(db, ended.id, { appId: appB.id })).toBe('gone');
+    expect((await db.session.findUniqueOrThrow({ where: { id: ended.id } })).appId).toBe(appA.id);
+    const open = await mkSession();
+    expect(await saveSessionSelection(db, open.id, { appId: appB.id })).toBe('stored');
+    vi.spyOn(db.session, 'updateMany').mockRejectedValueOnce(new Error('x'));
+    expect(await saveSessionSelection(db, open.id, { appId: appA.id })).toBe('failed');
+  });
+
+  it('set_active_memory, _org and _scope report an unstored write the same way', async () => {
+    sessionless();
+    const key = await mintKey();
+    const s1 = await mkSession({ appId: appA.id });
+    const memory = await mkMemory('unstored');
+    const scope = await db.scope.create({ data: { id: generateId(), name: 'sc', organizationId: org.id } as never });
+    for (const [tool, args] of [
+      ['hadron_set_active_memory', { memoryUrn: memory.urn }],
+      ['hadron_set_active_org', { org: org.urn }],
+      ['hadron_set_active_scope', { scope: scope.id }],
+    ] as const) {
+      vi.spyOn(db.session, 'updateMany').mockRejectedValueOnce(new Error('x'));
+      const r = await post(call(tool, { ...args, session: s1.id }), { key });
+      expect(toolText(r), tool).toMatch(/^\[selection_not_stored\]/);
+    }
+    const row = await db.session.findUniqueOrThrow({ where: { id: s1.id } });
+    expect([row.memoryId, row.selectedOrganizationId, row.selectedScopeId]).toEqual([null, null, null]);
   });
 });
 
@@ -351,23 +466,43 @@ describe('#5857 H2: read tools take the session argument, and it is judged befor
     expect(toolText(r)).not.toContain(memory.urn);
   });
 
-  it('every tool the sessionless server lists takes session (or id), unless it is named as exempt', async () => {
+  it('every tool the sessionless server lists takes the session argument (hadron_end_session: id), unless it is named as exempt', async () => {
     sessionless();
     const key = await mintKey();
     const list = await post(rpc('tools/list'), { key });
     const tools: Array<{ name: string; inputSchema: { properties?: Record<string, unknown> } }> = list.json.result.tools;
     expect(tools.length).toBeGreaterThan(50);
+    const argumentOf = (name: string) => (name === 'hadron_end_session' ? 'id' : 'session');
     const missing = tools
-      .filter((t) => !('session' in (t.inputSchema.properties ?? {})) && !('id' in (t.inputSchema.properties ?? {})) && !SESSIONLESS_NO_SESSION_ARGUMENT_TOOLS.has(t.name))
+      .filter((t) => !(argumentOf(t.name) in (t.inputSchema.properties ?? {})) && !SESSIONLESS_NO_SESSION_ARGUMENT_TOOLS.has(t.name))
       .map((t) => t.name);
     expect(missing).toEqual([]);
+    // The exempt ones really do not take it (the set names what is exempt, nothing more).
+    for (const t of tools.filter((x) => SESSIONLESS_NO_SESSION_ARGUMENT_TOOLS.has(x.name) && x.name !== 'hadron_start_session')) {
+      expect('session' in (t.inputSchema.properties ?? {}), t.name).toBe(false);
+    }
   });
 
   it('sessionful serving keeps its tool shapes: a read tool has no session argument there', async () => {
     delete process.env.MCP_SERVING_MODE;
     const key = await mintKey();
-    const init = await post({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 't', version: '1' } } }, { key });
+    const init = await fetch(`${baseUrl}/mcp`, {
+      method: 'POST',
+      headers: { accept: 'application/json, text/event-stream', 'content-type': 'application/json', authorization: `Bearer ${key}` },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 't', version: '1' } } }),
+    });
     expect(init.status).toBe(200);
+    const sid = init.headers.get('mcp-session-id')!;
+    await init.text();
+    const list = await fetch(`${baseUrl}/mcp`, {
+      method: 'POST',
+      headers: { accept: 'application/json, text/event-stream', 'content-type': 'application/json', authorization: `Bearer ${key}`, 'mcp-session-id': sid },
+      body: JSON.stringify(rpc('tools/list')),
+    });
+    const text = await list.text();
+    const data = text.split('\n').filter((l) => l.startsWith('data:')).map((l) => l.slice(5).trim()).pop() ?? text;
+    const tools: Array<{ name: string; inputSchema: { properties?: Record<string, unknown> } }> = JSON.parse(data).result.tools;
+    expect('session' in (tools.find((t) => t.name === 'hadron_list_memories')!.inputSchema.properties ?? {})).toBe(false);
   });
 });
 
