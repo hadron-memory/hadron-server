@@ -404,3 +404,30 @@ describe('#5905 built-worktree test handoff', () => {
     expect(errors).not.toHaveBeenCalled();
   });
 });
+
+describe('#5905 real test CLI with stub executables', () => {
+  it('dispatches the test command and writes a non-pushable historical result', () => {
+    const fx = fixture();
+    const r = runner(fx);
+    const built = train.build(r.run, { repo: REPO, repoDir: fx.clone, tmpdir: fx.tmp, base: fx.base, historical: true, prs: [{ number: 1, head: fx.heads[1] }] });
+    const bin = join(root, 'bin'); mkdirSync(bin);
+    writeFileSync(join(bin, 'pnpm'), `#!/bin/sh
+if [ "$1" = vitest ]; then
+  shift
+  while [ "$#" -gt 0 ]; do
+    if [ "$1" = --outputFile ]; then shift; report="$1"; fi
+    shift
+  done
+  printf '{"numTotalTests":1,"numFailedTests":0,"numFailedTestSuites":0,"testResults":[{"name":"%s/a.test.ts","status":"passed","assertionResults":[{"status":"passed","fullName":"a"}]}]}' "$PWD" > "$report"
+fi
+exit 0
+`, { mode: 0o755 });
+    writeFileSync(join(bin, 'tsc-slot'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+    const script = join(process.cwd(), 'scripts/merge-train.mjs');
+    const child = spawnSync(process.execPath, [script, 'test', '--worktree', built.worktree, '--workers', '4'], { encoding: 'utf8', env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, TMPDIR: fx.tmp } });
+    expect(child.status, child.stderr).toBe(0);
+    expect(JSON.parse(child.stdout)).toMatchObject({ suite: 'PASS', historical: true, diagnostic: false, batchHead: built.head, maxWorkers: 4 });
+    const dir = git(built.worktree, 'rev-parse', '--absolute-git-dir');
+    expect(JSON.parse(readFileSync(join(dir, 'merge-train-test.json'), 'utf8'))).toMatchObject({ suite: 'PASS', historical: true, diagnostic: false });
+  });
+});
