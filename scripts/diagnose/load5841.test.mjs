@@ -132,3 +132,9 @@ test('a failed call is labelled by its bracketed code, never by message text', a
   expect(Object.keys(r.active.errorCodes).every((k) => /^hadron_\w+:forbidden$/.test(k))).toBe(true);
   expect(JSON.stringify(r.active)).not.toContain('secret words');
 });
+
+import { readFileSync } from 'node:fs';
+test('run.sh drives the active workload as the org-owner fixture user, not the READER shared key', () => {
+  const sh = readFileSync(new URL('./run.sh', import.meta.url), 'utf8');
+  expect(sh).toMatch(/if \[ "\$workload" = active \]; then credjs=.*c\['alpha-admin'\]/);
+});
