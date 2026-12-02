@@ -340,8 +340,8 @@ describe('#5903 merge-train list: each HELD reason', () => {
     expect(codes(listOne(w).row)).toEqual(['MERGE_TASK_NOT_OPERATOR']);
   });
 
-  it('MERGE_TASK_UNREADABLE: a priority that is not P1-P4, or properties that are not an object', () => {
-    for (const properties of [{ priority: 'P5' }, { priority: 'high' }, { priority: 1 }, { priority: 'p1 ' }, { priority: '' }, 'P1', null]) {
+  it('MERGE_TASK_UNREADABLE: a priority that is not P1-P4, or properties that are not an object (null is not among them, #5954)', () => {
+    for (const properties of [{ priority: 'P5' }, { priority: 'high' }, { priority: 1 }, { priority: 'p1 ' }, { priority: '' }, 'P1', []]) {
       const w = eligibleWorld(); w.tasks = [buildTask(), completionTask(), mergeTask({ properties })];
       const { row } = listOne(w);
       expect(codes(row)).toEqual(['MERGE_TASK_UNREADABLE']);
@@ -349,8 +349,8 @@ describe('#5903 merge-train list: each HELD reason', () => {
     }
   });
 
-  it('a merge task with no priority is P4; P1-P4 are read as written', () => {
-    for (const [properties, want] of [[{}, 'P4'], [{ priority: null }, 'P4'], [{ priority: 'P1' }, 'P1'], [{ priority: 'P2' }, 'P2'], [{ priority: 'P4' }, 'P4']] as const) {
+  it('a merge task with no priority is P4 (properties null as the server serves it, or absent: #5954); P1-P4 are read as written', () => {
+    for (const [properties, want] of [[{}, 'P4'], [null, 'P4'], [undefined, 'P4'], [{ priority: null }, 'P4'], [{ priority: 'P1' }, 'P1'], [{ priority: 'P2' }, 'P2'], [{ priority: 'P4' }, 'P4']] as const) {
       const w = eligibleWorld(); w.tasks = [buildTask(), completionTask(), mergeTask({ properties })];
       const { row } = listOne(w);
       expect(row.reasons).toEqual([]);
@@ -380,6 +380,77 @@ describe('#5903 merge-train list: each HELD reason', () => {
   it('DATA_UNAVAILABLE: the files list at GitHub\'s 3000-file cap may be cut short', () => {
     const w = eligibleWorld(); w.files = Array.from({ length: 3000 }, (_, i) => ({ f: `src/f${i}.ts` }));
     expect(codes(listOne(w).row)).toEqual(['DATA_UNAVAILABLE']);
+  });
+});
+
+/**
+ * #5954 item 2: `hadron` exit 7 is the transport/unavailable class (one gateway 503 during a run held every PR). A read
+ * that exits 7 is tried at most twice more, after a short fixed wait; every other code, and a third 7, stays
+ * DATA_UNAVAILABLE with the exit code in the detail. `wait` is injected so the tests do not sleep.
+ */
+describe('#5954 merge-train list: a read that exits 7 is retried, at most twice', () => {
+  /** `w`'s runner, except that the first `codes.length` calls whose line contains `match` exit with those codes. */
+  function flaky(w: World, match: string, codes: number[]) {
+    const inner = runnerFor(w);
+    const seen: string[] = [];
+    const run = (cmd: string, args: string[]) => {
+      const line = `${cmd} ${args.join(' ')}`;
+      if (line.includes(match)) {
+        seen.push(line);
+        if (seen.length <= codes.length) {
+          inner.calls.push([cmd, ...args]);
+          return { code: codes[seen.length - 1], stdout: '', stderr: 'Error: unavailable (HTTP 503)' };
+        }
+      }
+      return inner.run(cmd, args);
+    };
+    return { run, seen };
+  }
+  const listWith = (run: (c: string, a: string[]) => unknown) => {
+    const waits: number[] = [];
+    const rows = train.list(run, { repo: REPO, prs: [N], operator: 'Xan', now: NOW, wait: (ms: number) => { waits.push(ms); } });
+    return { row: rows[0], waits };
+  };
+
+  it('a task list that exits 7 once, then answers, is ELIGIBLE after one wait', () => {
+    const { run, seen } = flaky(eligibleWorld(), '--ref', [7]);
+    const { row, waits } = listWith(run);
+    expect(row.reasons).toEqual([]);
+    expect(row.status).toBe('ELIGIBLE');
+    expect(seen).toHaveLength(2);
+    expect(waits).toHaveLength(1);
+    expect(waits[0]).toBeGreaterThan(0);
+  });
+
+  it('exit 7 twice, then an answer, is still read (three tries in all); a gh read is retried the same way', () => {
+    const t = flaky(eligibleWorld(), '--ref', [7, 7]);
+    expect(listWith(t.run).row.status).toBe('ELIGIBLE');
+    expect(t.seen).toHaveLength(3);
+    const g = flaky(eligibleWorld(), '/comments', [7]);
+    expect(listWith(g.run).row.status).toBe('ELIGIBLE');
+    expect(g.seen).toHaveLength(2);
+    // readiness answers exit 5 in JSON; an exit 7 before it is retried too
+    const r = flaky(eligibleWorld(), 'readiness', [7]);
+    expect(listWith(r.run).row.status).toBe('ELIGIBLE');
+  });
+
+  it('exit 7 on every try is DATA_UNAVAILABLE naming exit 7, after exactly three tries and two waits', () => {
+    const { run, seen } = flaky(eligibleWorld(), '--ref', [7, 7, 7, 7, 7]);
+    const { row, waits } = listWith(run);
+    expect(codes(row)).toContain('DATA_UNAVAILABLE');
+    expect(row.reasons.find((r: { code: string }) => r.code === 'DATA_UNAVAILABLE').detail).toMatch(/exited 7/);
+    expect(seen).toHaveLength(3);
+    expect(waits).toHaveLength(2);
+  });
+
+  it('any other non-zero exit is final: tried once, no wait', () => {
+    for (const code of [1, 2, 4, 6, 8]) {
+      const { run, seen } = flaky(eligibleWorld(), '--ref', [code]);
+      const { row, waits } = listWith(run);
+      expect(codes(row), `exit ${code}`).toContain('DATA_UNAVAILABLE');
+      expect(seen, `exit ${code}`).toHaveLength(1);
+      expect(waits, `exit ${code}`).toEqual([]);
+    }
   });
 });
 
