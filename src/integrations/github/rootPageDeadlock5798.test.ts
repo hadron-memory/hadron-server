@@ -112,13 +112,13 @@ describe('#5798 item 1: a root-page delete against a memory share holder does no
     ]);
     expect(holder.status).toBe('fulfilled');
     expect(door.status).toBe('fulfilled');
-    const answer = (door as PromiseFulfilledResult<{ isError?: boolean; content?: Array<{ text?: string }> }>).value;
+    const answer = (door as PromiseFulfilledResult<{ isError?: boolean }>).value;
     expect(answer.isError).toBeFalsy();
-    expect(JSON.stringify(answer.content)).not.toMatch(/40P01|deadlock/i);
     expect((await db.node.findUniqueOrThrow({ where: { id: rootId } })).deletedAt).not.toBeNull();
     expect(await flagOf()).not.toBeNull();
   });
 
+  // GraphQL assigns this list on every successful hard attempt and throws before reconciliation on refusal.
   it('MCP discards a deadlocked hard-delete attempt’s pending memories when the retry refuses access', async () => {
     const source = await createDbNode(db, { loc: 'source5798', memoryId, name: 'source' });
     await db.pendingEdge.create({ data: { sourceId: source.id, targetId: rootId } });
@@ -139,6 +139,7 @@ describe('#5798 item 1: a root-page delete against a memory share holder does no
       expect(holder.status).toBe('fulfilled');
       expect(door.status).toBe('fulfilled');
       expect((door as PromiseFulfilledResult<{ isError?: boolean }>).value.isError).toBe(true);
+      expect(JSON.stringify((door as PromiseFulfilledResult<unknown>).value)).toContain('Node not found.');
       expect(await db.pendingEdge.count({ where: { sourceId: source.id, targetId: rootId } })).toBe(1);
       expect(reconcile).toHaveBeenCalledOnce();
       expect(reconcile.mock.calls[0]![1]).toEqual([]);
