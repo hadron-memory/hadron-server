@@ -194,7 +194,7 @@ describe('#5904 build: a conflicting PR is dropped and named, the rest continue'
     const fx = fixture();
     const first = build(fx, [3]);
     // A second build from a base that already has PR 3's line: PR 4 conflicts and nothing merges.
-    const out = build(fx, [4], { base: first.head });
+    const out = build(fx, [4], { base: first.head, historical: true });
     expect(out.merged).toEqual([]);
     expect(out.dropped.map((d: { reason: string }) => d.reason)).toEqual(['CONFLICT']);
     expect(out.head).toBe(first.head);
@@ -267,7 +267,7 @@ describe('#5904 build: the TMPDIR and the worktree', () => {
 
   it('a git failure that is not a conflict stops the build loudly; nothing is reported as merged', () => {
     const fx = fixture();
-    expect(() => build(fx, [1], { base: 'f'.repeat(40) })).toThrow(/base/);
+    expect(() => build(fx, [1], { base: 'f'.repeat(40), historical: true })).toThrow(/base/);
   });
 
   it('a merge that fails WITHOUT a conflict (no MERGE_HEAD) is not dropped as one: the build stops and says so', () => {

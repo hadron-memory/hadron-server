@@ -587,6 +587,7 @@ function gitOk(run, dir, args, what) {
  */
 export function build(run, { repo = DEFAULT_REPO, repoDir = process.cwd(), tmpdir, base = null, prs = [], now = new Date(), operator = null, historical = false, checkReady = (r, repoName, n, who) => list(r, { repo: repoName, prs: [n], operator: who })[0] } = {}) {
   if (historical && !base) throw new UsageError('historical build requires an explicit base');
+  if (!historical && base) throw new UsageError('--base is only allowed for a historical build');
   if (!historical && !operator) throw new UsageError('live build requires --operator');
   if (prs.length === 0) throw new UsageError('build needs at least one PR');
   checkTmpdir(tmpdir);
@@ -688,6 +689,7 @@ export function parseArgs(argv) {
   }
   if (command === 'build' && opts.specs.length === 0) throw new UsageError('build needs at least one PR');
   if (command === 'build' && opts.historical && (!opts.base || !opts.noPush)) throw new UsageError('--historical requires --base and --no-push');
+  if (command === 'build' && !opts.historical && opts.base) throw new UsageError('--base is only allowed for a historical build');
   if (command === 'build' && !opts.historical && !opts.operator) throw new UsageError('live build requires --operator');
   return opts;
 }
