@@ -98,7 +98,7 @@ describe('a matching alarm kind wakes a subscribed worker', () => {
     expect(alarmReasonsOf(await dueFor(), liam.id).map((r) => r.eventId)).toContain(alarm.id);
   });
 
-  it('QBV candidate: applies the latest derived start and keeps an earlier worker subscription', async () => {
+  it('applies the latest derived start and keeps an earlier worker subscription', async () => {
     const now = Date.now();
     const ticker = await subscribed(['alarm:alarm.post-limit'], { since: new Date(now - 60 * MIN) });
     await db.worker.update({ where: { id: liam.id }, data: { createdAt: new Date(now - 50 * MIN) } });
@@ -112,6 +112,30 @@ describe('a matching alarm kind wakes a subscribed worker', () => {
     const ids = alarmReasonsOf(await dueFor(), liam.id).map(r => r.eventId);
     expect(ids).not.toContain(before.id);
     expect(ids).toContain(after.id);
+  });
+
+  it.each(['installation', 'worker'] as const)('uses the %s time when it is the latest derived start', async latest => {
+    const now = Date.now();
+    const ticker = await subscribed(['alarm:alarm.post-limit']);
+    await db.tickerSubscription.deleteMany({ where: { tickerId: ticker.id } });
+    await db.worker.update({ where: { id: liam.id }, data: { createdAt: new Date(now - (latest === 'worker' ? 10 : 50) * MIN) } });
+    await db.appAgent.update({ where: { appId_agentId: { appId: app.id, agentId: agent.id } }, data: { createdAt: new Date(now - (latest === 'installation' ? 10 : 40) * MIN) } });
+    await db.agentTickerSubscription.create({ data: { agentId: agent.id, name: ticker.name, normalizedName: ticker.name.toLowerCase(), createdAt: new Date(now - 30 * MIN) } });
+    const before = await postLimitAlarm({ createdAt: new Date(now - 20 * MIN) });
+    const after = await postLimitAlarm({ createdAt: new Date(now - 5 * MIN) });
+    const ids = alarmReasonsOf(await dueFor(), liam.id).map(r => r.eventId);
+    expect(ids).not.toContain(before.id);
+    expect(ids).toContain(after.id);
+  });
+
+  it('uses the earlier Agent start when a later direct subscription names the same ticker', async () => {
+    const now = Date.now();
+    const ticker = await subscribed(['alarm:alarm.post-limit'], { since: new Date(now - 10 * MIN) });
+    await db.worker.update({ where: { id: liam.id }, data: { createdAt: new Date(now - 60 * MIN) } });
+    await db.appAgent.update({ where: { appId_agentId: { appId: app.id, agentId: agent.id } }, data: { createdAt: new Date(now - 50 * MIN) } });
+    await db.agentTickerSubscription.create({ data: { agentId: agent.id, name: ticker.name, normalizedName: ticker.name.toLowerCase(), createdAt: new Date(now - 40 * MIN) } });
+    const alarm = await postLimitAlarm({ createdAt: new Date(now - 20 * MIN) });
+    expect(alarmReasonsOf(await dueFor(), liam.id).map(r => r.eventId)).toContain(alarm.id);
   });
   it('a task-less alarm.post-limit wakes the subscriber of alarm:alarm.post-limit with an ALARM reason naming the alarm', async () => {
     await subscribed(['alarm:alarm.post-limit']);

@@ -49,7 +49,7 @@ export async function resolveRoleAgentTickers(db: Db, appId: string, workers: Wo
     }
     for (const [name, declaredAt] of names) {
       const ticker = tickerByName.get(name);
-      // QBV candidate, pending ruling: all three facts must have existed for the derived path to be live.
+      // QBV A: all three facts must have existed for the derived path to be live.
       if (ticker) results.push({ workerId: worker.id, tickerId: ticker.id, ticker, createdAt: new Date(Math.max(declaredAt.getTime(), installedAt.getTime(), worker.createdAt.getTime())) });
     }
   }

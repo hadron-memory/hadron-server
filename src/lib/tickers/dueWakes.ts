@@ -435,7 +435,7 @@ export async function computeDueWakes(args: {
   for (const s of [...subs, ...roleSubs]) {
     const current = subsOf.get(s.workerId) ?? [];
     const existing = current.find(entry => entry.tickerId === s.tickerId);
-    if (!existing) current.push(s);
+    if (!existing) current.push({ ...s });
     else if (s.createdAt < existing.createdAt) existing.createdAt = s.createdAt;
     subsOf.set(s.workerId, current);
   }
