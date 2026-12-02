@@ -376,6 +376,48 @@ describe('#5505 expand: setAiModelPrice keeps a named margin over the database l
       expect(flagged(quoted)).toBe(false);
     });
 
+    // The judge deliberately does not prove that both arms of a nested IF refuse.
+    // Even two raising arms remain conditional for this conservative check.
+    describe('#5859: conservative nested-block guards', () => {
+      const raise = `RAISE EXCEPTION ${CONTRACT_REFUSAL} USING ERRCODE = '23514';`;
+      const withBody = (body: string) => {
+        const source = contractArmSql();
+        expect(source.split(raise)).toHaveLength(2);
+        const sql = source.replace(raise, () => body);
+        expect(sql).toContain(body);
+        return sql;
+      };
+
+      it.each([
+        ['zero-iteration loop', `WHILE false LOOP ${raise} END LOOP;`],
+        ['caught refusal', `BEGIN ${raise} EXCEPTION WHEN OTHERS THEN NULL; END;`],
+        ['unclosed nested block', `BEGIN ${raise}`],
+        ['depth two', `IF false THEN CASE WHEN false THEN ${raise} END CASE; END IF;`],
+        ['sequential blocks', `IF false THEN ${raise} END IF; CASE WHEN false THEN ${raise} END CASE;`],
+      ])('flags a refusal only in %s', (_name, body) => {
+        expect(flagged(withBody(body))).toBe(true);
+      });
+
+      it.each([
+        ['loop', 'WHILE false LOOP NULL; END LOOP;'],
+        ['caught block', 'BEGIN NULL; EXCEPTION WHEN OTHERS THEN NULL; END;'],
+        ['depth two', 'IF false THEN CASE WHEN false THEN NULL; END CASE; END IF;'],
+        ['sequential blocks', 'IF false THEN NULL; END IF; CASE WHEN false THEN NULL; END CASE;'],
+        ['IF EXISTS DDL', 'DROP TABLE IF EXISTS example;'],
+        ['IF NOT EXISTS DDL', 'CREATE TABLE IF NOT EXISTS example (id int);'],
+        ['quoted CASE and LOOP', "PERFORM 'CASE LOOP END IF';"],
+      ])('accepts a branch-level refusal after %s', (_name, prefix) => {
+        expect(flagged(withBody(`${prefix}\n${raise}`))).toBe(false);
+      });
+
+      it('flags a refusal only in the outer ELSIF arm', () => {
+        expect(flagged(withBody(`PERFORM 1; ELSIF false THEN ${raise}`))).toBe(true);
+      });
+      it('accepts a branch-level refusal before the outer ELSIF', () => {
+        expect(flagged(withBody(`${raise} ELSIF false THEN PERFORM 1;`))).toBe(false);
+      });
+    });
+
     it('fails closed: a lead bound outside any IF condition is flagged, whatever the file raises', () => {
       const sql = `DO $$ BEGIN PERFORM NEW.effective_at < (clock_timestamp() AT TIME ZONE 'UTC') + interval '60 seconds'; RAISE EXCEPTION ${CONTRACT_REFUSAL}; END $$;`;
       expect(sql).toContain(`RAISE EXCEPTION ${CONTRACT_REFUSAL}`);
