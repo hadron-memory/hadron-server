@@ -89,7 +89,10 @@ export async function runActive({ base, key, durationMs, signal, fetchImpl, now,
   if (!(ratePerMin > 0)) throw new Error('ratePerMin must be positive');
   if (!/^[^:\s]+:[^:\s]+$/.test(memory ?? '')) throw new Error('memory must be <org>:<memory> (the scale fixture memory urn)');
   const counts = { ok: 0, capRefused: 0, other: 0, closeOk: 0, closeFailed: 0, missingSession: 0 };
-  const calls = { total: 0, ok: 0, errors: 0, evicted: 0, byTool: {} };
+  const calls = { total: 0, ok: 0, errors: 0, evicted: 0, byTool: {}, errorCodes: {} };
+  // A failed call's bracketed code ([forbidden], [node_write_conflict]...) or its HTTP status / 'transport': a closed, short label, never message text.
+  const codeOf = (text, status) => { const m = /\[([a-z][a-z0-9_]{1,40})\]/.exec(text ?? ''); return m ? m[1] : status ? `http_${status}` : 'transport'; };
+  const noteErr = (name, text, status) => { const k = `${name}:${codeOf(text, status)}`; calls.errorCodes[k] = (calls.errorCodes[k] ?? 0) + 1; };
   const latencies = [];
   const startAt = now();
   const end = startAt + durationMs;
@@ -112,8 +115,8 @@ export async function runActive({ base, key, durationMs, signal, fetchImpl, now,
         const text = await res.text();
         if (res.status === 200 && jsonRpcResult(text) && !/"isError"\s*:\s*true/.test(text)) { calls.ok++; latencies.push(now() - t0); }
         else if (res.status === 404 || /"code"\s*:\s*-32001/.test(text)) { calls.evicted++; counts.other++; }
-        else { calls.errors++; counts.other++; }
-      } catch { calls.errors++; counts.other++; }
+        else { calls.errors++; counts.other++; noteErr(name, text, res.status); }
+      } catch { calls.errors++; counts.other++; noteErr(name, '', 0); }
       await sleep(interval);
     }
   }

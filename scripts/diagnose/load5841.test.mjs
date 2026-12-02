@@ -124,3 +124,11 @@ test('output is counts and percentiles only: no key, no session id, secret-free'
   expect(loadRecordOk(line.replace('"evicted":0', '"evicted":1'), 'active')).toBe(false);
   expect(loadRecordOk(line.replace(/"active":\{[^}]*\{[^}]*\}[^}]*\}/, ''), 'active')).toBe(false);
 });
+
+test('a failed call is labelled by its bracketed code, never by message text', async () => {
+  const c = clock();
+  const srv = fakeServer(() => reply(200, '{"jsonrpc":"2.0","result":{"isError":true,"content":[{"type":"text","text":"[forbidden] secret words"}]}}'));
+  const r = await c.drive(run({ base: 'http://x', key: 'k', workload: 'active', durationMs: 20_000, cap: 1, clients: 1, ratePerMin: 6, memory, fetchImpl: srv.fetchImpl, now: c.now, sleep: c.sleep }));
+  expect(Object.keys(r.active.errorCodes).every((k) => /^hadron_\w+:forbidden$/.test(k))).toBe(true);
+  expect(JSON.stringify(r.active)).not.toContain('secret words');
+});
