@@ -116,7 +116,7 @@ describe('#4441 the withdraw verb: who, on what, and the record', () => {
     expect(await code(asWorker(peter, (c) => withdraw(blind, c)))).toBe('RESOLVED');
     expect(workerHasRole).toHaveBeenCalledWith(expect.anything(), app.id, peter.id, ['coordinator']);
   });
-  it('#5804 a renamed role: refused while the list names the old name, withdrawn once it names the new one', async () => {
+  it('#5804 a renamed role: refused while the worker has not taken the listed role, withdrawn once the worker is recast into it', async () => {
     const { blind } = await negativeBlind();
     await M.setAppRoleList!({}, { appRef: app.id, purpose: 'REVIEW_WITHDRAW', roles: ['release-captain'] }, ctx(manager.id));
     // The mismatch first: sam is a server-engineer and the list names only the role it is about to take.

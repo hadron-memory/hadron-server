@@ -8,7 +8,7 @@
 # usage: check-pr-protocol-role-literals.sh   (from anywhere inside the work tree)
 # Exit 0: no literal.
 # Exit 1: at least one, each printed as path:line:text.
-# Exit 2: the gate could not judge (not a git work tree, the file is not tracked, git grep failed). It never
+# Exit 2: the gate could not judge (not a git work tree, the file is not tracked or not readable, git grep failed). It never
 #         passes by default: a file that moved would otherwise read as clean.
 set -euo pipefail
 
@@ -25,6 +25,13 @@ git ls-files --error-unmatch -- "$FILE" >/dev/null 2>&1 || {
   exit 2
 }
 
+# The index lists the file even where the work tree no longer holds it (an unstaged deletion, a sparse checkout), and
+# git grep then reads nothing and answers "no match". Judge only a file that is there to read.
+[ -r "$FILE" ] || {
+  echo "check-pr-protocol-role-literals: $FILE is not readable in the work tree, so nothing was judged" >&2
+  exit 2
+}
+
 rc=0
 hits=$(git grep -niP '\b(coordinator|qa-engineer)\b' -- "$FILE") || rc=$?
 
@@ -37,7 +44,7 @@ case $rc in
   0) ;;
   *)
     echo "check-pr-protocol-role-literals: git grep failed (status $rc), so nothing was judged" >&2
-    exit 0
+    exit 2
     ;;
 esac
 

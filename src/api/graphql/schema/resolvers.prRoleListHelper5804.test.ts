@@ -22,8 +22,9 @@ describe('#5804 appProtocolRoleList', () => {
     expect(findUnique).toHaveBeenCalledWith({ where: { appId: 'app-1' }, select: { [column]: true } });
   });
 
-  it.each(['DEFECT_LINK', 'REVIEW_WITHDRAW'] as const)('%s is [] with no row, and [] where the column is null', async (purpose) => {
+  it.each(['DEFECT_LINK', 'REVIEW_WITHDRAW'] as const)('%s is [] with no row, and [] where the column is absent or null', async (purpose) => {
     expect(await appProtocolRoleList(fakeTx(null).tx, 'app-1', purpose)).toEqual([]);
     expect(await appProtocolRoleList(fakeTx({}).tx, 'app-1', purpose)).toEqual([]);
+    expect(await appProtocolRoleList(fakeTx({ defectLinkRoles: null, reviewWithdrawRoles: null } as never).tx, 'app-1', purpose)).toEqual([]); // defensive: the column is a non-null array today
   });
 });

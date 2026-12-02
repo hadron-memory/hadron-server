@@ -6,7 +6,7 @@
  * Red on main: there is no script, so every run exits 127 and the clean and real-tree pins fail with the rest.
  */
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -54,7 +54,7 @@ describe('#4921 / #5804 the PR protocol role-literal guard, run for real', () =>
   ])('%s fails (exit 1) and names the file', (_label, line) => {
     const r = run(repo({ [PROTOCOL]: `const ok = 1;\n${line}` }));
     expect(r.status).toBe(1);
-    expect(`${r.stdout}${r.stderr}`).toContain(PROTOCOL);
+    expect(r.stderr).toContain(`${PROTOCOL}:2:${line.trimEnd()}`); // path:line:text, as documented
   });
 
   it('a literal in another file is out of this guard (coverage stays on the protocol file)', () => {
@@ -65,6 +65,26 @@ describe('#4921 / #5804 the PR protocol role-literal guard, run for real', () =>
   it('a repository without the protocol file is not judged clean: exit 2, never a silent pass', () => {
     const r = run(repo({ 'src/lib/other.ts': 'const ok = 1;\n' }));
     expect(r.status).toBe(2);
+  });
+
+  it('a tracked protocol file deleted from the work tree is not judged clean: exit 2 (F2)', () => {
+    const d = repo({ [PROTOCOL]: 'const ok = 1;\n' });
+    rmSync(join(d, PROTOCOL));
+    const r = run(d);
+    expect(r.status).toBe(2);
+    expect(r.stderr).toContain('nothing was judged');
+  });
+
+  it('a git grep that errors is not judged clean: exit 2, with the reason on stderr (F1)', () => {
+    const d = repo({ [PROTOCOL]: 'const ok = 1;\n' });
+    const real = spawnSync('bash', ['-c', 'command -v git'], { encoding: 'utf8' }).stdout.trim();
+    const bin = mkdtempSync(join(tmpdir(), 'rg5804-bin-'));
+    dirs.push(bin);
+    writeFileSync(join(bin, 'git'), `#!/bin/sh\nif [ "$1" = grep ]; then exit 128; fi\nexec ${real} "$@"\n`);
+    chmodSync(join(bin, 'git'), 0o755);
+    const r = spawnSync('bash', [SCRIPT], { cwd: d, encoding: 'utf8', env: { ...process.env, PATH: `${bin}:${process.env.PATH}` } });
+    expect(r.status).toBe(2);
+    expect(r.stderr).toContain('git grep failed (status 128)');
   });
 
   it('a directory that is not a git work tree is not judged clean: exit 2', () => {
