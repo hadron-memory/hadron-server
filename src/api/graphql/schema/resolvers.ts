@@ -91,6 +91,7 @@ import { agentTaskMutations, agentTaskQueries, agentTaskFieldResolvers } from '.
 import { tickerMutations, tickerQueries, tickerFieldResolvers } from './resolvers.ticker.js';
 import { modelGroupMutations, modelGroupQueries } from './resolvers.modelGroup.js';
 import { agentTickerTemplateFieldResolvers, agentTickerTemplateMutations, agentTickerTemplateQueries } from './resolvers.agentTickerTemplate.js';
+import { agentTickerSubscriptionMutations, agentTickerSubscriptionQueries } from './resolvers.agentTickerSubscription.js';
 import { deliverySettingsQueries, deliverySettingsMutations } from './resolvers.deliverySettings.js';
 import { appPropertiesMutations, appPropertiesTypeResolvers } from './resolvers.appProperties.js';
 import { chatbotAiConfigMutations, chatbotAiConfigQueries, chatbotAiConfigTypeResolvers } from './resolvers.chatbotAiConfig.js';
@@ -243,6 +244,7 @@ export const resolvers = {
     ...prProtocolQueries,
     ...tickerQueries,
     ...agentTickerTemplateQueries,
+    ...agentTickerSubscriptionQueries,
     ...modelGroupQueries,
     ...deliverySettingsQueries,
     ...wakeQueries,
@@ -328,6 +330,7 @@ export const resolvers = {
     ...prProtocolMutations,
     ...tickerMutations,
     ...agentTickerTemplateMutations,
+    ...agentTickerSubscriptionMutations,
     ...modelGroupMutations,
     ...deliverySettingsMutations,
     ...appPropertiesMutations,
