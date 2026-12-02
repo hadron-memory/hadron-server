@@ -505,5 +505,9 @@ exit 0
     const dir = git(built.worktree, 'rev-parse', '--absolute-git-dir');
     expect(JSON.parse(child.stdout).resultFile).toBe(join(dir, 'merge-train-test.json'));
     expect(JSON.parse(readFileSync(join(dir, 'merge-train-test.json'), 'utf8'))).toMatchObject({ suite: 'PASS', historical: true, diagnostic: false });
+    writeFileSync(join(dir, 'merge-train-build.json'), JSON.stringify({ ...built, head: 'f'.repeat(40) }));
+    const moved = spawnSync(process.execPath, [script, 'test', '--worktree', built.worktree, '--workers', '4'], { encoding: 'utf8', env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, TMPDIR: fx.tmp } });
+    expect(moved.status).toBe(1);
+    expect(JSON.parse(readFileSync(join(dir, 'merge-train-test.json'), 'utf8'))).toMatchObject({ suite: 'ERROR', batchHead: 'f'.repeat(40) });
   });
 });
