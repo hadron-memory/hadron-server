@@ -1,7 +1,8 @@
 -- #5485 (Holger, 2026-11-28): the task role family, stage 1 of the retype of tasks and processes to node type
 -- `system`, and the database rule for the task roles.
 --
--- One migration, never refusing on data: no statement raises, so there is no HDPRF path. It is a verbatim copy of
+-- One migration. It refuses on data in one case only (step 0 of the source: a governed task role on a row that is not
+-- runnable), with SQLSTATE HDPRF, so boot logs it and serves the schema it has (#3770). It is a verbatim copy of
 -- its ONE source, prisma/task-role-family.sql (pinned by src/lib/taskRoleFamilyMigration5485.test.ts). Prisma sends
 -- this file as one batch, so the lock taken first is held until the CHECK is in place, and a failure rolls all back.
 --
@@ -14,11 +15,21 @@
 -- 20261202120000_task_role_family (prod, which does not run post-push.sql). Change it only together with a new
 -- migration that carries the new text. Idempotent: a second run finds no row to change.
 --
--- It NEVER refuses: there is no RAISE EXCEPTION in it, and every row class the CHECK at its end would refuse is
--- moved first (step 1).
+-- It refuses in ONE case only (#5489 review; Eden's ruling A, team chat 168458): step 0 below. Every other row class
+-- the CHECK at its end would refuse is moved first (step 1), and comment rows are exempt from the CHECK.
 --
+--   0. a task-family role on a row that is NOT runnable, where an enabled role rule of that memory governs the role
+--      (the role's own key or a dotted ancestor key): step 1 would clear that role and silently drop the node out of
+--      its writer governance, so the migration REFUSES (SQLSTATE HDPRF: boot logs it, serves the schema it has, and
+--      retries on the next boot) until an operator resolves those rows (make each runnable, or give it another role,
+--      through a governed write). The census query is in the PR (#5489) and repeats this step's SELECT.
 --   1. a task-family role (`task`, `task.*`) on a row that is NOT runnable   -> role NULL (the CHECK allows no such row)
 --   2. a runnable row with role `role-task`                                   -> `task.role`
+--  2b. the rulebooks follow step 2 (#5489 review, Rook): beside every `role-task` rule a `task.role` rule with the same
+--      fields (the `role-task` row stays, for `role-task.*` nodes step 2 does not rename); and under an enabled strict
+--      `task` rule with no `task.role` row, a DISABLED `task.role` row, which declares the sub-role (so it is not refused)
+--      and governs nothing itself (so the `task` rule governs it). Configs (`node_role_rules`) and templates alike. A
+--      `task.role` row that already exists is left as it is.
 --   3. a runnable row with no role                                            -> `task`
 --      (steps 2 and 3 run in EVERY memory and change the ROLE only, never the node type)
 --   4. a runnable node that carries another role keeps it; only its count is logged. These are what a later removal
@@ -52,8 +63,23 @@ DECLARE
   given bigint;
   retyped bigint;
   kept bigint;
+  governed bigint;
+  declared bigint;
+  moved bigint;
 BEGIN
   LOCK TABLE "nodes" IN ACCESS EXCLUSIVE MODE;
+
+  -- 0. A governed task role on a row that is not runnable is never cleared silently: refuse instead (ruling A).
+  SELECT count(*) INTO governed FROM "nodes" n
+    JOIN "memory_configs" c ON c."memory_id" = n."memory_id"
+   WHERE n."is_runnable" IS NOT TRUE AND n."node_type" <> 'comment' AND (n."role" = 'task' OR n."role" LIKE 'task.%')
+     AND EXISTS (SELECT 1 FROM "node_role_rules" r
+                  WHERE r."config_id" = c."id" AND r."enabled"
+                    AND (r."role" = n."role" OR left(n."role", length(r."role") + 1) = r."role" || '.'));
+  IF governed > 0 THEN
+    RAISE EXCEPTION '#5485 task role family: % node(s) carry a governed task-family role but are not runnable; make each runnable or give it another role, then redeploy', governed
+      USING ERRCODE = 'HDPRF';
+  END IF;
 
   -- 1. The CHECK below allows no task role on a row that is not runnable.
   UPDATE "nodes" n SET
@@ -68,6 +94,38 @@ BEGIN
     "revision_content_hash" = CASE WHEN n."revision_content_hash" = hadron_node_revision_state_hash(n) THEN 'refresh' ELSE n."revision_content_hash" END
   WHERE n."is_runnable" IS TRUE AND n."node_type" <> 'comment' AND n."role" = 'role-task';
   GET DIAGNOSTICS renamed = ROW_COUNT;
+
+  -- 2b. The rulebooks follow step 2 (see the header). Inserts only; no existing rule changes.
+  INSERT INTO "node_role_rules" ("id", "config_id", "role", "author_task_id", "author_task_required", "validation_task_id",
+      "validation_task_required", "description_node_id", "strict_sub_roles", "writers", "validate_by", "enabled", "source_template_id",
+      "locked", "revision", "created_at", "created_by")
+  SELECT replace(gen_random_uuid()::text, '-', ''), r."config_id", 'task.role', r."author_task_id", r."author_task_required", r."validation_task_id",
+      r."validation_task_required", r."description_node_id", r."strict_sub_roles", r."writers", r."validate_by", r."enabled", r."source_template_id",
+      r."locked", 1, now(), 'migration:5485'
+    FROM "node_role_rules" r
+   WHERE r."role" = 'role-task'
+     AND NOT EXISTS (SELECT 1 FROM "node_role_rules" t WHERE t."config_id" = r."config_id" AND t."role" = 'task.role');
+  GET DIAGNOSTICS declared = ROW_COUNT;
+  INSERT INTO "node_role_rules" ("id", "config_id", "role", "enabled", "revision", "created_at", "created_by")
+  SELECT replace(gen_random_uuid()::text, '-', ''), r."config_id", 'task.role', false, 1, now(), 'migration:5485'
+    FROM "node_role_rules" r
+   WHERE r."role" = 'task' AND r."enabled" AND r."strict_sub_roles"
+     AND NOT EXISTS (SELECT 1 FROM "node_role_rules" t WHERE t."config_id" = r."config_id" AND t."role" = 'task.role');
+  GET DIAGNOSTICS moved = ROW_COUNT; declared := declared + moved;
+  INSERT INTO "memory_config_template_rules" ("id", "template_id", "role", "author_task_id", "author_task_required", "validation_task_id",
+      "validation_task_required", "description_node_id", "strict_sub_roles", "writers", "validate_by", "enabled")
+  SELECT replace(gen_random_uuid()::text, '-', ''), r."template_id", 'task.role', r."author_task_id", r."author_task_required", r."validation_task_id",
+      r."validation_task_required", r."description_node_id", r."strict_sub_roles", r."writers", r."validate_by", r."enabled"
+    FROM "memory_config_template_rules" r
+   WHERE r."role" = 'role-task'
+     AND NOT EXISTS (SELECT 1 FROM "memory_config_template_rules" t WHERE t."template_id" = r."template_id" AND t."role" = 'task.role');
+  GET DIAGNOSTICS moved = ROW_COUNT; declared := declared + moved;
+  INSERT INTO "memory_config_template_rules" ("id", "template_id", "role", "enabled")
+  SELECT replace(gen_random_uuid()::text, '-', ''), r."template_id", 'task.role', false
+    FROM "memory_config_template_rules" r
+   WHERE r."role" = 'task' AND r."enabled" AND r."strict_sub_roles"
+     AND NOT EXISTS (SELECT 1 FROM "memory_config_template_rules" t WHERE t."template_id" = r."template_id" AND t."role" = 'task.role');
+  GET DIAGNOSTICS moved = ROW_COUNT; declared := declared + moved;
 
   -- 3. Every other runnable node with no role is a task.
   UPDATE "nodes" n SET
@@ -91,8 +149,8 @@ BEGIN
     AND (n."is_runnable" IS TRUE OR n."role" = 'process' OR n."role" LIKE 'process.%' OR n."loc" IN ('tasks', 'processes'));
   GET DIAGNOSTICS retyped = ROW_COUNT;
 
-  RAISE NOTICE '#5485 task role family: % task role(s) set, % role-task renamed, % task role(s) cleared on a node that is not runnable, % retyped; % runnable node(s) with another role kept',
-    given, renamed, cleared, retyped, kept;
+  RAISE NOTICE '#5485 task role family: % task role(s) set, % role-task renamed, % task.role rule(s) added, % task role(s) cleared on a node that is not runnable, % retyped; % runnable node(s) with another role kept',
+    given, renamed, declared, cleared, retyped, kept;
 END
 $task_role_family$;
 
