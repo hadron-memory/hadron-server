@@ -52,6 +52,22 @@ describe('#5907 record', () => {
     expect(() => train.recordTrain(w.run, batch)).toThrow(/batch/i);
     expect(w.comments.get(5812)).toEqual([]);
   });
+  it('fails closed on an unreadable comment page, without writing any receipt', () => {
+    const w = world();
+    const run = (cmd: string, args: string[]) => {
+      if (cmd === 'gh' && args[1].includes('/issues/5832/comments')) return { code: 1, stdout: '', stderr: 'unavailable' };
+      return w.run(cmd, args);
+    };
+    expect(() => train.recordTrain(run, batch)).toThrow();
+    expect(w.comments.get(5812)).toEqual([]);
+    expect(w.messages).toEqual([]);
+  });
+  it('refuses a result missing its task or push time before calling external tools', () => {
+    const w = world();
+    expect(() => train.recordTrain(w.run, { ...batch, pushedAt: null })).toThrow(/invalid/);
+    expect(() => train.recordTrain(w.run, { ...batch, mergeTasks: {} })).toThrow(/invalid/);
+    expect(w.calls).toEqual([]);
+  });
   it('refuses an unpushed batch before any comment or chat post', () => {
     const w = world(false);
     expect(() => train.recordTrain(w.run, batch)).toThrow(/push|ancestor/i);
