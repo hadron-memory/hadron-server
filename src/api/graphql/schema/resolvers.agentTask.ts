@@ -108,7 +108,7 @@ import { resolveWorkerIdByName } from './resolvers.worker.js';
 import { LIVE_ORG_MEMBERSHIP } from '../../../lib/auth/liveOrgMembership.js';
 import { managesApp } from '../../../lib/auth/appManagement.js';
 import type { ActAdmission, ActInstruction } from '../../../lib/auth/instructedAct.js';
-import { appendManagerInstructionEvent, type ManagerAct, type ManagerActSubject } from '../../../lib/agentTasks/events.js';
+import { appendManagerInstructionEvent, PLATFORM_ACTOR, type ManagerAct, type ManagerActSubject } from '../../../lib/agentTasks/events.js';
 import { lockCallerSession, readActInstruction, requireInstructedActKeepingRuns } from './resolvers.instruction.js';
 import { lockAppReportsTo } from '../../../lib/workerReportsTo.js';
 import { lockStopFence } from '../../../lib/stopSignals/state.js';
@@ -1375,7 +1375,7 @@ export function refuseEnded(task: TaskRow, remedy?: string): void {
 // ── Mutations ─────────────────────────────────────────────────────────────
 
 /** #2646: the overrides of a clone; every field is optional, and a field left out keeps the source's value. */
-type CloneInput = Partial<Pick<CreateInput, 'title' | 'description' | 'source' | 'tags' | 'references' | 'closeSessionWhenDone' | 'priority' | 'properties' | 'requirements' | 'owner' | 'assignee' | 'status' | 'startBy' | 'finishBy' | 'project' | 'isProject' | 'parentTaskRef'>>;
+type CloneInput = Partial<Pick<CreateInput, 'title' | 'description' | 'source' | 'tags' | 'references' | 'closeSessionWhenDone' | 'finishWithChild' | 'priority' | 'properties' | 'requirements' | 'owner' | 'assignee' | 'status' | 'startBy' | 'finishBy' | 'project' | 'isProject' | 'parentTaskRef'>>;
 
 type CreateInput = {
   match?: boolean | null;
@@ -1398,6 +1398,8 @@ type CreateInput = {
   finishBy?: unknown;
   tags?: string[] | null;
   closeSessionWhenDone?: boolean | null;
+  /** #5910: the platform finishes the task once every direct child is finished (cor:agt:050:08 exception). Default false. */
+  finishWithChild?: boolean | null;
   status?: string | null;
   /** #2553: make a top-level PROJECT (AT1, AT2, ...) instead of a task under AT0. Not with a parentTaskRef. #4997: also sets the project marker. */
   project?: boolean | null;
@@ -1419,6 +1421,8 @@ async function insertTask(
     /** #3125 S2: already validated by the caller; set only here, at creation (V29). */
     externalId?: string | null;
     tags: string[]; references?: TaskReference[]; startBy: Date | null; finishBy?: Date | null; closeSessionWhenDone: boolean; priority?: number;
+    /** #5910: validated by the caller ({@link finishWithChildInput}); default false. */
+    finishWithChild?: boolean;
     requirements: Prisma.InputJsonObject | null; owner: TaskParty; assignee: TaskParty | null;
     /** #4291: already validated against `requirements` by the caller; set only here, at creation. */
     runSettings?: TaskRunSettings | null;
@@ -1488,6 +1492,7 @@ async function insertTask(
       title: a.title, description: a.description, source: a.source, tags: a.tags, references: a.references ?? [], startBy: a.startBy,
       finishBy: a.finishBy ?? null,
       closeSessionWhenDone: a.closeSessionWhenDone,
+      finishWithChild: a.finishWithChild ?? false,
       priority: a.priority ?? 1,
       status: a.status ?? 'pending',
       parentTaskId: parentId,
@@ -1569,6 +1574,7 @@ export async function createRootTaskForRun(
   const startBy = parseStartBy(input.startBy);
   const finishBy = parseFinishBy(input.finishBy);
   const closeSessionWhenDone = input.closeSessionWhenDone ?? false;
+  const finishWithChild = finishWithChildInput(input.finishWithChild);
   const now = new Date();
   const evActor: EventActor = { userId: null, workerId: null, agentId: null, runId: run.id };
   const lockedAssignee = await partyWorkerForLock(principal, app.id, input.assignee);
@@ -1585,7 +1591,7 @@ export async function createRootTaskForRun(
     // #2162 (cor:agt:050:27 §4): never onto a worker that is resetting.
     await refuseResettingAssignee(tx, fresh.id, assignee?.workerId);
     const inserted = await insertTask(tx, {
-      app: fresh, parentId: null, title, description, source, tags, startBy, finishBy, closeSessionWhenDone, requirements, owner, assignee,
+      app: fresh, parentId: null, title, description, source, tags, startBy, finishBy, closeSessionWhenDone, finishWithChild, requirements, owner, assignee,
       created: { createdBy: null, createdByWorkerId: null, createdByAgentId: null, createdByRunId: run.id, updatedBy: null, updatedByWorkerId: null, updatedByAgentId: null },
       assigned: { assignedAt: now, assignedBy: null, assignedByWorkerId: null, assignedByAgentId: null },
       evActor,
@@ -1676,6 +1682,8 @@ type PreparedCreate = {
   /** #4997: the project marker this create sets. */
   isProject: boolean;
   startBy: Date | null; finishBy: Date | null; closeSessionWhenDone: boolean;
+  /** #5910: the finishWithChild flag this create sets. */
+  finishWithChild: boolean;
   status: 'backlog' | 'pending';
   /** #2198: advice decided inside the write transaction, filed after it commits. */
   warn: TaskWarningCode[];
@@ -1756,6 +1764,7 @@ async function prepareTaskCreate(
   const startBy = parseStartBy(input.startBy);
   const finishBy = parseFinishBy(input.finishBy);
   const closeSessionWhenDone = input.closeSessionWhenDone ?? false;
+  const finishWithChild = finishWithChildInput(input.finishWithChild);
   // #1754: backlog or pending — and a backlog task carries no assignee.
   const status = normalizeCreateStatus(input.status);
   if (input.match != null && typeof input.match !== 'boolean') throw badInput('match must be a boolean.');
@@ -1770,7 +1779,7 @@ async function prepareTaskCreate(
   const lockedAssignee = await partyWorkerForLock(ctx, app.id, input.assignee);
   return {
     input, parentRef, parentTaskId, app, actor, priority, title, description, source, tags, references, externalId, isProject,
-    startBy, finishBy, closeSessionWhenDone, status, warn, lockedAssignee, refused,
+    startBy, finishBy, closeSessionWhenDone, finishWithChild, status, warn, lockedAssignee, refused,
   };
 }
 
@@ -1911,7 +1920,7 @@ async function applyTaskCreate(
   const made = await insertTask(tx, {
     app, parentId: parentTaskId, project: input.project === true, isProject: p.isProject, title: p.title, description: p.description, source: p.source,
     externalId: p.externalId, tags: p.tags, references: p.references, startBy: p.startBy, finishBy: p.finishBy,
-    closeSessionWhenDone: p.closeSessionWhenDone, requirements, runSettings, properties, owner, assignee, status: p.status, priority: keepPriority ? p.priority : undefined, clonedFromId: p.clone?.sourceId ?? null,
+    closeSessionWhenDone: p.closeSessionWhenDone, finishWithChild: p.finishWithChild, requirements, runSettings, properties, owner, assignee, status: p.status, priority: keepPriority ? p.priority : undefined, clonedFromId: p.clone?.sourceId ?? null,
     created: createdStamp(txCtx), assigned: assignedStamp(txCtx, new Date()), evActor: eventActor(txCtx.userId), matchPending: input.match === true,
   });
   const row = await tx.agentTask.findUniqueOrThrow({ where: { id: made.id } });
@@ -2079,6 +2088,8 @@ export const agentTaskMutations = {
           case 'closeSessionWhenDone':
             if (input.closeSessionWhenDone != null && typeof input.closeSessionWhenDone !== 'boolean') throw badInput('closeSessionWhenDone must be a boolean.');
             value = input.closeSessionWhenDone ?? false; break;
+          // #5910: an edit through the cor:agt:050:09 gate above; never part of an assignee's properties-only write.
+          case 'finishWithChild': value = finishWithChildInput(input.finishWithChild); break;
           // #2649 (cor:agt:050:09): a named list replaces the whole list, order kept; null or [] clears it.
           case 'references': value = taskReferencesInput(input.references); break;
         }
@@ -2353,6 +2364,7 @@ export const agentTaskMutations = {
       tags: named('tags') ? ov.tags : src.tags,
       references: named('references') ? ov.references : stored,
       closeSessionWhenDone: ov.closeSessionWhenDone ?? src.closeSessionWhenDone,
+      finishWithChild: ov.finishWithChild ?? src.finishWithChild,
       priority: ov.priority ?? src.priority,
       properties: named('properties') ? ov.properties : (src.properties ?? undefined),
       requirements: named('requirements') ? ov.requirements : undefined,
@@ -2716,6 +2728,12 @@ export const agentTaskMutations = {
       await appendTaskEvent(tx, {
         appId: app.id, taskId: task.id, actor: eventActor(ctx.userId), event: { type: 'task.finished', outcome, ...(findings !== undefined ? { findingCounts: countFindings(findings) } : {}) },
       });
+      // #5910 (cor:agt:050:08 exception): a parent marked finishWithChild whose direct children are now all finished is
+      // finished by the platform in THIS transaction, and so on up while each parent carries the flag.
+      await finishParentsWithChildren(tx, {
+        appId: app.id, parentTaskId: task.parentTaskId, txCtx,
+        last: { id: task.id, handle: task.handle, resultOutcome: outcome, resultSummary: summary, resultEvidence: evidence },
+      });
       // #1709 (cor:agt:050:10): ask the assignee to end its session when the task says so.
       const ending = await requestSessionEnd(tx, { appId: app.id, task, actor: eventActor(ctx.userId), now: new Date() });
       // #2162 (cor:agt:050:27): or reset its context, when its Agent asks for that and no session end was asked (R119).
@@ -2861,6 +2879,94 @@ export const agentTaskMutations = {
     return handedBack;
   },
 };
+
+/** #5910: the finishWithChild input. Omitted or null is false (the default, and how an update clears it); anything else but a boolean is refused. */
+function finishWithChildInput(value: unknown): boolean {
+  if (value != null && typeof value !== 'boolean') throw badInput('finishWithChild must be a boolean.');
+  return value ?? false;
+}
+
+/** #5910: the first line of the summary of a task the platform finished for its children. */
+export const FINISHED_BY_CHILDREN_NOTE = 'Finished by its children';
+
+/** #5910: the outcome-set and review-seat refusals that leave a finishWithChild parent to its owner, never bypassed. */
+const AUTO_FINISH_REFUSALS: ReadonlySet<string> = new Set(['TASK_OUTCOME_NOT_IN_SET', 'TASK_OUTCOME_SET_UNUSABLE', 'SEAT_VERDICT_REQUIRED']);
+
+/**
+ * #5910 (hrn:node:hadronmemory.com:specs:cor:agt:050:08, a second exception beside the carried finish; Holger's rulings
+ * of 2026-12-02 in the issue body): finish, as the platform, the parent of a task that has just finished, when that
+ * parent is marked finishWithChild, and then its parent by the same rule, one level at a time.
+ *
+ * Runs inside the finishing child's transaction, after the child's own write, so a failure rolls the child back with
+ * it. For each level the parent row is locked FOR UPDATE and then judged (READ COMMITTED: every read after the lock sees
+ * what committed before it), so two children finishing at once are serialized on the parent and only the later one,
+ * which sees its sibling finished, finishes it: exactly once. The lock order is upward only (child, parent,
+ * grandparent), as the finishing paths that reach here take it.
+ *
+ * The parent is finished only when it carries the flag, is STARTED (not pending, parked or ended; never AT0), has at
+ * least one DIRECT child, and every direct child is FINISHED: a cancelled, open or backlog child blocks (cor:agt:050:04
+ * treats a backlog child as not open, but it is not finished). It takes the outcome, summary and evidence of the child
+ * whose finish completed it, with {@link FINISHED_BY_CHILDREN_NOTE} first in its summary; findings and role tasks are
+ * not copied. The team's outcome set and the review-seat rule are judged as on a finish by hand: a refusal leaves the
+ * parent started, so its owner is woken as today, and stops the climb.
+ *
+ * Nothing else a hand finish does is done: no session end or context reset (closeSessionWhenDone stays a client act),
+ * and no per-worker lock is taken (it precedes every row lock, and a finish only frees a worker). The event's actor is
+ * {@link PLATFORM_ACTOR}. A parent ended here leaves no CHILD_FINISHED wake and no owner-didn't-react alarm, since both
+ * hold only while the parent is open (taskWakes.ts, stall.ts).
+ *
+ * Returns the ids finished, nearest first.
+ */
+export async function finishParentsWithChildren(
+  tx: Prisma.TransactionClient,
+  args: {
+    appId: string; parentTaskId: string | null; txCtx: Context;
+    last: { id: string; handle?: string | null; resultOutcome: string | null; resultSummary: string | null; resultEvidence: string | null };
+  },
+): Promise<string[]> {
+  const done: string[] = [];
+  let parentId = args.parentTaskId;
+  let last = args.last;
+  while (parentId) {
+    const parent = await lockTask(tx, parentId);
+    if (!parent || parent.appId !== args.appId || parent.handle === PROJECT_ZERO_HANDLE) break;
+    if (!parent.finishWithChild || parent.status !== 'started') break;
+    const outcome = last.resultOutcome;
+    if (!outcome) break;
+    const [children, unfinished] = await Promise.all([
+      tx.agentTask.count({ where: { parentTaskId: parent.id } }),
+      tx.agentTask.count({ where: { parentTaskId: parent.id, status: { not: 'finished' } } }),
+    ]);
+    if (children === 0 || unfinished > 0) break;
+    try {
+      await refuseSeatFinishWithoutVerdict(tx, parent, outcome);
+      await checkOutcomeInTeamSet(tx, args.txCtx, args.appId, outcome, (w) => TASK_OUTCOME_PATTERN.test(w));
+    } catch (e) {
+      const code = e instanceof GraphQLError ? e.extensions?.code : undefined;
+      if (typeof code === 'string' && AUTO_FINISH_REFUSALS.has(code)) break;
+      throw e;
+    }
+    const note = `${FINISHED_BY_CHILDREN_NOTE}: the last to finish was ${last.handle ?? last.id}.`;
+    const summary = (last.resultSummary ? `${note}\n\n${last.resultSummary}` : note).slice(0, TASK_SUMMARY_MAX);
+    const n = await tx.agentTask.updateMany({
+      where: { id: parent.id, status: 'started', finishWithChild: true },
+      data: {
+        status: 'finished', finishedAt: new Date(),
+        resultOutcome: outcome, resultSummary: summary, resultEvidence: last.resultEvidence,
+        updatedBy: null, updatedByWorkerId: null, updatedByAgentId: null,
+      },
+    });
+    if (n.count === 0) break;
+    await appendTaskEvent(tx, {
+      appId: args.appId, taskId: parent.id, actor: PLATFORM_ACTOR,
+      event: { type: 'task.finished', outcome, finishedByChildTaskId: last.id },
+    });
+    done.push(parent.id);
+    last = { id: parent.id, handle: parent.handle, resultOutcome: outcome, resultSummary: summary, resultEvidence: last.resultEvidence };
+    parentId = parent.parentTaskId;
+  }
+  return done;
+}
 
 /**
  * #2651: the GraphQL enum name (`MISSING_INPUT`) as the stored word (`missing_input`). Anything that is not exactly

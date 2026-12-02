@@ -84,7 +84,7 @@ async function child(parent: { id: string }, by: { id: string }, to: { id: strin
   const input: Record<string, unknown> = { parentTaskRef: parent.id, title: 'Child', finishWithChild: opts.finishWithChild ?? false };
   if (opts.backlog) input.status = 'BACKLOG';
   else if (to) input.assignee = { worker: to.id };
-  const t = await asWorker(by, () => M.createAgentTask({}, { input }, ctx(mia.id)));
+  const t: { id: string } = await asWorker(by, () => M.createAgentTask({}, { input }, ctx(mia.id)));
   if (to && !opts.backlog && opts.start !== false) await asWorker(to, () => M.startAgentTask({}, { taskRef: t.id }, ctx(mia.id)));
   return t as { id: string };
 }
@@ -179,7 +179,7 @@ describe('#5910: what blocks the automatic finish', () => {
 
   it('a parent with zero children is never finished by the rule', async () => {
     const c = await child(await root(false), anne, liam, { finishWithChild: true });
-    const finished = await db.$transaction((tx) => finishParentsWithChildren(tx, { appId: app.id, parentTaskId: c.id, last: { id: 'none', resultOutcome: 'succeeded', resultSummary: null, resultEvidence: null } }));
+    const finished = await db.$transaction((tx) => finishParentsWithChildren(tx, { appId: app.id, parentTaskId: c.id, txCtx: ctx(mia.id), last: { id: 'none', resultOutcome: 'succeeded', resultSummary: null, resultEvidence: null } }));
     expect(finished).toEqual([]);
     expect((await row(c.id)).status).toBe('started');
   });
@@ -206,18 +206,21 @@ describe('#5910: concurrency, alarms, sessions', () => {
     }
   });
 
-  it('a parent finished this way raises no owner-didn\'t-react alarm, and neither does its owner later', async () => {
-    const c = await child(await root(false), anne, liam, { finishWithChild: true });
+  it('a parent finished this way raises no owner-didn\'t-react alarm; its unflagged parent gets the normal one', async () => {
+    const p = await root(false);
+    const c = await child(p, anne, liam, { finishWithChild: true });
     const g = await child(c, liam, rook);
     await finish(rook, g);
     await taskStallTick(db, new Date(Date.now() + 120 * MIN));
     const alarms = await db.agentTeamEvent.findMany({ where: { appId: app.id, type: 'stall.owner-unreactive' } });
-    expect(alarms).toEqual([]);
+    // Vera's FIT (cor:agt:050:16): the auto-finished parent ended before any window ran; one level up, the unflagged
+    // root's owner had the auto-finished task as a finished child and did not react, so it is alarmed as today.
+    expect(alarms.map((a) => a.taskId)).toEqual([p.id]);
   });
 
   it('an automatic finish ends no session, even with closeSessionWhenDone set', async () => {
     const p = await root(false);
-    const c = await asWorker(anne, () => M.createAgentTask({}, { input: { parentTaskRef: p.id, title: 'C', assignee: { worker: liam.id }, finishWithChild: true, closeSessionWhenDone: true } }, ctx(mia.id)));
+    const c: { id: string } = await asWorker(anne, () => M.createAgentTask({}, { input: { parentTaskRef: p.id, title: 'C', assignee: { worker: liam.id }, finishWithChild: true, closeSessionWhenDone: true } }, ctx(mia.id)));
     const now = new Date();
     await db.session.create({ data: { id: generateId(), appId: app.id, workerId: liam.id, agentId: teamAgent.id, family: 'claude', startedAt: now, updatedAt: now } });
     await asWorker(liam, () => M.startAgentTask({}, { taskRef: c.id }, ctx(mia.id)));
