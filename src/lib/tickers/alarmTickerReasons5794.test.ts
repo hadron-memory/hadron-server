@@ -90,6 +90,29 @@ async function stalledAlarm(owner: { id: string }, assignee: { id: string }) {
 const ack = (proof: string, c: Context = ctx(manager.id)) => M.acknowledgeWakes({}, { proofs: [proof] }, c);
 
 describe('a matching alarm kind wakes a subscribed worker', () => {
+  it('delivers an alarm through a role-Agent ticker subscription without a worker row', async () => {
+    const ticker = await subscribed(['alarm:alarm.post-limit']);
+    await db.tickerSubscription.deleteMany({ where: { tickerId: ticker.id } });
+    await db.agentTickerSubscription.create({ data: { agentId: agent.id, name: ticker.name, normalizedName: ticker.name.toLowerCase(), createdAt: new Date(Date.now() - 60_000) } });
+    const alarm = await postLimitAlarm();
+    expect(alarmReasonsOf(await dueFor(), liam.id).map((r) => r.eventId)).toContain(alarm.id);
+  });
+
+  it('QBV candidate: applies the latest derived start and keeps an earlier worker subscription', async () => {
+    const now = Date.now();
+    const ticker = await subscribed(['alarm:alarm.post-limit'], { since: new Date(now - 60 * MIN) });
+    await db.worker.update({ where: { id: liam.id }, data: { createdAt: new Date(now - 50 * MIN) } });
+    await db.appAgent.update({ where: { appId_agentId: { appId: app.id, agentId: agent.id } }, data: { createdAt: new Date(now - 40 * MIN) } });
+    await db.agentTickerSubscription.create({ data: { agentId: agent.id, name: ticker.name, normalizedName: ticker.name.toLowerCase(), createdAt: new Date(now - 20 * MIN) } });
+    const before = await postLimitAlarm({ createdAt: new Date(now - 30 * MIN) });
+    const after = await postLimitAlarm({ createdAt: new Date(now - 10 * MIN) });
+    // The independently subscribed worker has the earlier start; removing that row leaves only the later Agent path.
+    expect(alarmReasonsOf(await dueFor(), liam.id).map(r => r.eventId)).toEqual(expect.arrayContaining([before.id, after.id]));
+    await db.tickerSubscription.deleteMany({ where: { tickerId: ticker.id, workerId: liam.id } });
+    const ids = alarmReasonsOf(await dueFor(), liam.id).map(r => r.eventId);
+    expect(ids).not.toContain(before.id);
+    expect(ids).toContain(after.id);
+  });
   it('a task-less alarm.post-limit wakes the subscriber of alarm:alarm.post-limit with an ALARM reason naming the alarm', async () => {
     await subscribed(['alarm:alarm.post-limit']);
     const alarm = await postLimitAlarm();

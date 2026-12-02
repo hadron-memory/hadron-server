@@ -171,7 +171,7 @@ async function readableWorkers(
     where,
     orderBy: { id: 'asc' },
     take,
-    select: { id: true, name: true, agentId: true, heldByUserId: true, agent: { select: { lifecycle: true } } },
+    select: { id: true, name: true, agentId: true, createdAt: true, heldByUserId: true, agent: { select: { lifecycle: true } } },
   });
 }
 
@@ -429,12 +429,14 @@ export async function computeDueWakes(args: {
   const wakeAckedOf = new Map(wakeAcks.map((d) => [d.workerId, d._max.ackedAt?.getTime() ?? 0]));
   const settingsOf = new Map(wakeSettings.map((s) => [s.workerId, s]));
   const availabilityOf = new Map(availability.map((a) => [a.workerId, a]));
-  type WakeSubscription = { workerId: string; tickerId: string; ticker: (typeof subs)[number]['ticker'] };
+  type WakeSubscription = { workerId: string; tickerId: string; ticker: (typeof subs)[number]['ticker']; createdAt: Date };
   const subsOf = new Map<string, WakeSubscription[]>();
   const tickersForAnnotations = new Map([...subs, ...roleSubs].map(s => [s.tickerId, s.ticker]));
   for (const s of [...subs, ...roleSubs]) {
     const current = subsOf.get(s.workerId) ?? [];
-    if (!current.some(existing => existing.tickerId === s.tickerId)) current.push(s);
+    const existing = current.find(entry => entry.tickerId === s.tickerId);
+    if (!existing) current.push(s);
+    else if (s.createdAt < existing.createdAt) existing.createdAt = s.createdAt;
     subsOf.set(s.workerId, current);
   }
   const deliveredOf = new Map(deliveryChannels.map((d) => [`${d.workerId}:${d.channelId}`, d]));
