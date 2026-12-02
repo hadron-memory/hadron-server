@@ -231,6 +231,16 @@ describe('#5904 merge outcomes', () => {
     const inBase = build(fx, [1], { base: fx.heads[1], historical: true });
     expect(inBase.merged).toEqual([]);
     expect(inBase.dropped).toContainEqual(expect.objectContaining({ number: 1, reason: 'ALREADY_INCLUDED' }));
+    // A distinct earlier PR can contain this PR's head without having the same PR number.
+    const seed = join(root, 'seed');
+    git(seed, 'switch', '-q', '-c', 'contains-pr1', fx.heads[1]);
+    writeFileSync(join(seed, 'extra.txt'), 'extra\n');
+    git(seed, 'add', '.'); git(seed, 'commit', '-q', '-m', 'contains PR 1');
+    fx.heads[7] = git(seed, 'rev-parse', 'HEAD');
+    git(seed, 'push', '-q', 'origin', 'HEAD:refs/pull/7/head');
+    const included = build(fx, [7, 1]);
+    expect(included.merged.map((m: {number: number}) => m.number)).toEqual([7]);
+    expect(included.dropped).toContainEqual(expect.objectContaining({ number: 1, reason: 'ALREADY_INCLUDED' }));
   });
   it('stops loudly when a clean merge fails its commit hook, rather than reporting a conflict', () => {
     const fx = fixture();
