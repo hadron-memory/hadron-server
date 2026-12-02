@@ -22,6 +22,8 @@ import { testRunAgentId } from '../../../test/runAgent.js';
 import { lockAuthorityAnchors } from '../../../lib/auth/authorityAnchors.js';
 import { TEAM_READ_TX_TIMEOUT_MS } from '../../../lib/agentTasks/teamReadBudget.js';
 import { Prisma } from '../../../generated/prisma/index.js';
+import { withReadableApp } from './resolvers.agentTask.js';
+import { applyTeamReadStatementBudget } from '../../../lib/agentTasks/teamReadBudget.js';
 import { resolvers, type Context } from './resolvers.js';
 
 const Q = resolvers.Query as any;
@@ -215,4 +217,42 @@ describe('#5045 — the own key\'s read is bounded while it waits on the App\'s 
     const sqlstate = cause instanceof Prisma.PrismaClientKnownRequestError ? String((cause.meta as { code?: unknown } | undefined)?.code) : undefined;
     expect(sqlstate, `cause: ${String(cause)}`).toBe('57014');
   }, 30_000);
+});
+
+/**
+ * #5932 a40f0421 (Xenophon's condition on the shared-helper edit): `beforeAnchors` is opt-in. Every other
+ * `withReadableApp` caller passes none, so its transaction runs exactly as before: no statement budget is set in it
+ * (the session default stands), in the key arm, the coherent key arm, the person arm and the run arm. Only a caller
+ * that passes the hook gets the budget.
+ */
+describe('#5045 — withReadableApp\'s beforeAnchors changes no caller that does not pass it', () => {
+  const timeoutIn = (c: Context) => c.db.$queryRaw<Array<{ t: string }>>`SELECT current_setting('statement_timeout') AS t`.then((r) => r[0]!.t);
+  let baseline: string;
+  beforeEach(async () => { baseline = await db.$transaction((tx) => timeoutIn({ db: tx } as never)); });
+
+  it('key arm, plain and coherent: the session default, unchanged', async () => {
+    expect(await withReadableApp(keyCtx(), appX.id, (c) => timeoutIn(c))).toBe(baseline);
+    expect(await withReadableApp(keyCtx(), appX.id, (c) => timeoutIn(c), false, undefined, { coherent: true })).toBe(baseline);
+  });
+
+  it('person arm and run arm: the session default, unchanged', async () => {
+    expect(await withReadableApp(userCtx(), appX.id, (c) => timeoutIn(c))).toBe(baseline);
+    expect(await withReadableApp(userCtx(), appX.id, (c) => timeoutIn(c), false, undefined, { coherent: true })).toBe(baseline);
+    const triggerId = (await db.agentSchedule.create({ data: { id: generateId(), organizationId: orgId, appId: appX.id,
+      name: 'Budget automation', cron: '* * * * *', entryNodeUrn: 'hrn:node:th.example:flows:report' } })).id;
+    await M.setAutomationTeamSnapshotGrant({}, { appRef: appX.id, triggerKind: 'SCHEDULE', triggerId }, userCtx());
+    const run = await db.appRun.create({ data: { id: generateId(), organizationId: orgId, appId: appX.id, agentId: await testRunAgentId(db, orgId, appX.id),
+      userId: null, triggerKind: 'SCHEDULE', triggerId, entryNodeUrn: 'hrn:node:th.example:flows:report', status: 'RUNNING' } });
+    expect(await withReadableApp(runContext(db, run), appX.id, (c) => timeoutIn(c), true)).toBe(baseline);
+  });
+
+  it('only a caller that passes the hook gets the budget, and only in its own transaction', async () => {
+    const withHook = await withReadableApp(keyCtx(), appX.id, (c) => timeoutIn(c), false, undefined, {
+      coherent: true, beforeAnchors: (tx) => applyTeamReadStatementBudget(tx),
+    });
+    expect(withHook).not.toBe(baseline);
+    expect(withHook).toBe(`${TEAM_READ_TX_TIMEOUT_MS / 1000}s`); // Postgres renders 5000ms as 5s
+    // transaction-local: the next plain read is back to the default
+    expect(await withReadableApp(keyCtx(), appX.id, (c) => timeoutIn(c))).toBe(baseline);
+  });
 });
