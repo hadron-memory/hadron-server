@@ -327,6 +327,9 @@ describe('#5903 merge-train list: each HELD reason', () => {
   it('DATA_UNAVAILABLE: a command that exits non-zero is refused even with JSON on stdout', () => {
     const w = eligibleWorld(); w.taskListCode = 1;
     expect(codes(listOne(w).row)).toContain('DATA_UNAVAILABLE');
+    // readiness may exit 5 (a refusal it answers in JSON), never 1, even when what it printed says ready
+    const v = eligibleWorld(); v.readinessCode = 1;
+    expect(codes(listOne(v).row)).toEqual(['DATA_UNAVAILABLE', 'NOT_READY']);
   });
 
   it('DATA_UNAVAILABLE: the files list at GitHub\'s 3000-file cap may be cut short', () => {
