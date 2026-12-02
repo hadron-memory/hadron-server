@@ -119,7 +119,8 @@ function runnerFor(w: World) {
       if (content && w.bigFile) return ok(JSON.stringify({ encoding: 'none', content: '' }));
       if (content && content[2] === w.pr.head && w.sql[content[1]] !== undefined) return ok(JSON.stringify({ encoding: 'base64', content: Buffer.from(w.sql[content[1]]).toString('base64').replace(/(.{60})/g, '$1\n') }));
       const compare = /^repos\/[^/]+\/[^/]+\/compare\/main\.\.\.([0-9a-f]{40})$/.exec(path);
-      if (compare && w.bases[compare[1]]) return ok(JSON.stringify(w.bases[compare[1]]));
+      // as gh prints it: a --jq that yields a bare string prints it raw, unquoted (live on hadron-server#5833)
+      if (compare && w.bases[compare[1]]) return ok(args[3] === '{base: .merge_base_commit.sha}' ? JSON.stringify({ base: w.bases[compare[1]] }) : w.bases[compare[1]]);
       const tree = /^repos\/[^/]+\/[^/]+\/git\/trees\/([^:]+):prisma\/migrations$/.exec(path);
       if (tree && w.trees[tree[1]]) return ok(JSON.stringify({ truncated: w.treeTruncated === true, dirs: w.trees[tree[1]] }));
     }
@@ -432,7 +433,7 @@ describe('#5903 a migration PR\'s preflight receipt is bound to its migrations, 
     expect(codes(row)).toEqual(['PREFLIGHT_MAIN_MIGRATION']);
     expect(row.reasons[0].detail).toContain('20261202050000_other');
     // "since the receipt" is main at the receipt SHA's merge base, not the PR's own tree
-    expect(calls).toContainEqual(['gh', 'api', `repos/${REPO}/compare/main...${RECEIPT_SHA}`, '--jq', '.merge_base_commit.sha']);
+    expect(calls).toContainEqual(['gh', 'api', `repos/${REPO}/compare/main...${RECEIPT_SHA}`, '--jq', '{base: .merge_base_commit.sha}']);
     expect(calls).toContainEqual(['gh', 'api', `repos/${REPO}/git/trees/${BASE_SHA}:prisma/migrations`, '--jq', '{truncated, dirs: [.tree[] | select(.type == "tree") | .path]}']);
   });
 
