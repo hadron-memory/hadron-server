@@ -6,32 +6,59 @@ import { generateId } from '../lib/id.js';
 import { createTestableMcpServer } from './server.js';
 
 vi.mock('../integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-let a: any, b: any, c: any, app: any, agent: any;
+
+// #5669, restructured by #5807: one test per owner identity, memory class and subscription state, so a failure's name says which
+// of the 18 cells broke. The six class/state cases and the two owner/member identities of the earlier loop are all kept (12
+// cells), and the outsider control is now one cell per class/state (6).
+type Person = { id: string; handle: string | null };
+type AppMemory = { id: string; urn: string };
+type MemoryClass = 'personal' | 'private';
+type SubscriptionState = 'missing' | 'revoked' | 'expired';
+type Identity = 'owner' | 'member';
+
+let owner: Person, member: Person, outsider: Person;
+let app: { id: string };
+let agent: { id: string };
+
 const ctx = (userId: string): Context => ({ db, userId, roles: [] }) as Context;
 const client = (userId: string) => createTestableMcpServer({ userId, appId: app.id, signInCredential: true, roles: ['READER'], clientId: `user:${userId}` });
+const createAppMemory = (user: Person, memoryClass: MemoryClass): Promise<AppMemory> =>
+  (resolvers.Mutation.createMemoryInApp as unknown as (...a: unknown[]) => Promise<AppMemory>)(null, { appRef: app.id, agentRef: agent.id, memoryClass }, ctx(user.id));
+
 beforeEach(async () => {
   await cleanDb(db);
-  a = await db.user.create({ data: { handle: 'owner5669' } });
-  b = await db.user.create({ data: { handle: 'member5669' } });
-  c = await db.user.create({ data: { handle: 'outsider5669' } });
-  agent = await db.agent.create({ data: { id: generateId(), name: 'agent', urn: 'owner5669:agent', ownerUserId: a.id } });
-  app = await db.app.create({ data: { id: generateId(), name: 'app', urn: 'owner5669:app', ownerUserId: a.id } });
+  owner = await db.user.create({ data: { handle: 'owner5669' } });
+  member = await db.user.create({ data: { handle: 'member5669' } });
+  outsider = await db.user.create({ data: { handle: 'outsider5669' } });
+  agent = await db.agent.create({ data: { id: generateId(), name: 'agent', urn: 'owner5669:agent', ownerUserId: owner.id } });
+  app = await db.app.create({ data: { id: generateId(), name: 'app', urn: 'owner5669:app', ownerUserId: owner.id } });
   await createDbAppAgent(db, app.id, agent.id);
-  await createDbAppMember(db, app.id, b.id, 'member');
+  await createDbAppMember(db, app.id, member.id, 'member');
 });
+
 describe.each(['personal', 'private'] as const)('#5669 App-created %s memory', (memoryClass) => {
-  it.each(['missing', 'revoked', 'expired'] as const)('each owner can list, read, select and write their own with subscription %s; others cannot', async (state) => {
-    const make = async (user: any) => (resolvers.Mutation.createMemoryInApp as any)(null, { appRef: app.id, agentRef: agent.id, memoryClass }, ctx(user.id));
-    const ma = await make(a), mb = await make(b);
-    expect(await db.agentSubscription.count({ where: { agentId: agent.id } })).toBe(0);
-    if (state !== 'missing') {
-      for (const user of [a, b]) await db.agentSubscription.create({ data: {
-        userId: user.id, agentId: agent.id, activatedAt: new Date(),
-        ...(state === 'revoked' ? { revokedAt: new Date() } : { expiresAt: new Date(0) }),
-      } });
-    }
-    for (const mem of [ma, mb]) await db.node.create({ data: { id: generateId(), memoryId: mem.id, loc: 'secret', name: 'secret', content: 'private sentinel' } });
-    for (const [user, own, other] of [[a, ma, mb], [b, mb, ma]] as const) {
+  describe.each(['missing', 'revoked', 'expired'] as const)('with subscription %s', (state: SubscriptionState) => {
+    let memories: Record<Identity, AppMemory>;
+    beforeEach(async () => {
+      memories = { owner: await createAppMemory(owner, memoryClass), member: await createAppMemory(member, memoryClass) };
+      expect(await db.agentSubscription.count({ where: { agentId: agent.id } })).toBe(0);
+      if (state !== 'missing') {
+        for (const user of [owner, member]) {
+          await db.agentSubscription.create({ data: {
+            userId: user.id, agentId: agent.id, activatedAt: new Date(),
+            ...(state === 'revoked' ? { revokedAt: new Date() } : { expiresAt: new Date(0) }),
+          } });
+        }
+      }
+      for (const mem of Object.values(memories)) {
+        await db.node.create({ data: { id: generateId(), memoryId: mem.id, loc: 'secret', name: 'secret', content: 'private sentinel' } });
+      }
+    });
+
+    it.each(['owner', 'member'] as const)(`the %s can list, read, select and write their own ${memoryClass} memory; the other's is indistinguishable from a missing one`, async (who) => {
+      const user = who === 'owner' ? owner : member;
+      const own = memories[who];
+      const other = memories[who === 'owner' ? 'member' : 'owner'];
       const mcp = client(user.id);
       const ownUrn = `hrn:mem:${own.urn}`;
       expect(await mcp.callToolText('hadron_list_memories', {})).toContain(own.urn);
@@ -47,9 +74,12 @@ describe.each(['personal', 'private'] as const)('#5669 App-created %s memory', (
       expect(await mcp.callToolText('hadron_set_active_memory', { memoryUrn: `hrn:mem:${other.urn}` }))
         .toBe(await mcp.callToolText('hadron_set_active_memory', { memoryUrn: `hrn:mem:${missingUrn}` }));
       expect(await mcp.callToolText('hadron_list_memories', {})).not.toContain(other.urn);
-    }
-    const outsiderList = await client(c.id).callToolText('hadron_list_memories', {});
-    expect(outsiderList).not.toContain(ma.urn);
-    expect(outsiderList).not.toContain(mb.urn);
+    });
+
+    it('the outsider lists neither', async () => {
+      const outsiderList = await client(outsider.id).callToolText('hadron_list_memories', {});
+      expect(outsiderList).not.toContain(memories.owner.urn);
+      expect(outsiderList).not.toContain(memories.member.urn);
+    });
   });
 });
