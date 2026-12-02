@@ -17,8 +17,8 @@ type Db = PrismaClient | Prisma.TransactionClient;
 /** An App key operating as one host of its App. */
 export type HostKey = { appKeyId: string; appId: string; hostId: string };
 
-/** What a host key did, for the use record (cor:agt:070:07). #2162: `reset` is a context reset's protocol step. */
-export type HostKeyAction = 'register' | 'collect' | 'report' | 'availability' | 'read' | 'session' | 'issue' | 'deliver' | 'stop' | 'reset' | 'terminal' | 'checkpoint' | 'sweep';
+/** What a host key did, for the use record (cor:agt:070:07). #2162: `reset` is a context reset's protocol step. #5799: `wake_ack` is `acknowledgeWakes`. */
+export type HostKeyAction = 'register' | 'collect' | 'report' | 'availability' | 'read' | 'session' | 'issue' | 'deliver' | 'stop' | 'reset' | 'terminal' | 'checkpoint' | 'sweep' | 'wake_ack';
 
 /**
  * The host this key operates as RIGHT NOW: the host id on its live
@@ -87,6 +87,21 @@ export async function hostOfKeyForRecord(db: Db, key: { appKeyId: string; appId:
     select: { hostId: true },
   });
   return latest?.hostId ?? null;
+}
+
+/**
+ * #5799: the in-transaction record of a call that may come from ANY App key (a wake door is open to a plain `attention:deliver`
+ * key too). Records the use under the key's host (cor:agt:070:07: its live scope's host, else its latest grant's) and writes
+ * nothing for a key that never held `host:operate`, which is not a host key. Commits exactly when the call's own answer does.
+ */
+export async function recordHostKeyUseIfHostKey(
+  tx: Prisma.TransactionClient,
+  key: { appKeyId: string; appId: string },
+  action: HostKeyAction,
+  detail: { count?: number } = {},
+): Promise<void> {
+  const hostId = await hostOfKeyForRecord(tx, key);
+  if (hostId) await recordHostKeyUse(tx, { ...key, hostId }, action, detail);
 }
 
 /**

@@ -26,6 +26,8 @@ import { type ActAdmission, type ActInstruction } from '../../../lib/auth/instru
 import { admitAppManagement, requireInstructedActKeepingRuns, readActInstruction, callerIsWorkerSession, lockCallerSession } from './resolvers.instruction.js';
 import { appendCredentialInstructionEvent } from '../../../lib/agentTasks/events.js';
 import { isLiveTeamHost } from '../../../lib/hostOperations/teamHosts.js';
+import { tickBatch } from './tickBatch.js';
+import { composeAppKeyUrn } from '../../../lib/entityRef/appKeyRef.js';
 
 /** #5225: the code only; the caller's id is not relayed (cor:api:140:01). */
 const keyNotFound = (_id: string) => taskError('APP_KEY_NOT_FOUND', 'App key not found.');
@@ -151,8 +153,26 @@ export function checkHostArg(scope: AppKeyScopeName, hostId: string | null): voi
   }
 }
 
+/** #4528: the stored bare urn of each App a request's keys belong to, one query per tick. */
+const appUrnOf = tickBatch<string, string | null>(async (ctx, appIds) => {
+  const apps = await ctx.db.app.findMany({ where: { id: { in: appIds } }, select: { id: true, urn: true } });
+  return new Map(apps.map((a) => [a.id, a.urn]));
+}, null);
+
 export const appKeyScopeFieldResolvers = {
   AppKey: {
+    /**
+     * #4528 (hrn:node:hadronmemory.com:specs:cor:urn:010:01, App key row): `hrn:appkey:<root>:<app-slug>:<key-id>`,
+     * computed on read from the App's CURRENT urn and the key's id through urn-lib's composer (never by hand), so after an
+     * App rename only the new slug is emitted while the old one keeps resolving through the alias map. No gate of its
+     * own: every door that returns an `AppKey` is already the key-list gate, and the URN carries nothing the object does
+     * not (the App and the id). Non-null, so an App urn that cannot compose is a loud fault, never a made-up string.
+     */
+    urn: async (key: { id: string; appId: string }, _a: unknown, ctx: Context): Promise<string> => {
+      const appUrn = await appUrnOf(ctx, key.appId);
+      if (appUrn === null) throw new Error(`AppKey.urn: App ${key.appId} of key ${key.id} not found`);
+      return composeAppKeyUrn(appUrn, key.id);
+    },
     /**
      * The live scopes, for whoever manages the key's App. The key list is gated on managing, but an `AppKey` also reaches
      * callers through other fields (App.keys), which do not re-check: so this field does.

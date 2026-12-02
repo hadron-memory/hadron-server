@@ -503,6 +503,63 @@ describe('#1092 memory read gates agree per principal shape', () => {
     expect(await enumerateGate(bCtx, fx.agentItemMemoryId)).toBe(false);
   });
 
+  // #5186 (A4 of #5182) — the personal and private memory of a person in a USER-OWNED App. Each person reads only their own
+  // memory: the App's owner (no app_members row) never reads a member's, the member never reads the owner's, a platform admin
+  // reads neither. Asked of the record gate, the node gate, the MCP point read and the LIST column (the unscoped accessible set).
+  describe.each(['personal', 'private'] as const)('user-owned App, %s memory (#5186)', (klass) => {
+    it('agrees across every gate and the list, per principal', async () => {
+      const appOwner = await makeUser(920101, 'parity-uapp-owner');
+      const uMember = await makeUser(920102, 'parity-uapp-member');
+      const admin = await makeUser(920103, 'parity-uapp-admin');
+      const ownedApp = await db.app.create({
+        data: { id: generateId(), name: 'parity-uapp', urn: `${appOwner}:parity-uapp`, ownerUserId: appOwner },
+      });
+      await db.appMember.create({ data: { appId: ownedApp.id, userId: uMember, role: 'member' } });
+      const uAgent = await db.agent.create({
+        data: { id: generateId(), ownerUserId: appOwner, urn: `${appOwner}:parity-uapp-agent`, name: 'uapp agent' },
+      });
+      await db.appAgent.create({ data: { appId: ownedApp.id, agentId: uAgent.id } });
+      const mkMem = async (userId: string, tag: string) =>
+        (
+          await db.memory.create({
+            data: { id: generateId(), ownerUserId: userId, userId, userMemoryOfAgentId: uAgent.id, appId: ownedApp.id, urn: `${userId}:parity-uapp-${tag}-${klass}`, name: `parity-uapp-${tag}-${klass}`, class: klass },
+          })
+        ).id;
+      const ownerMem = await mkMem(appOwner, 'o');
+      const memberMem = await mkMem(uMember, 'm');
+
+      const shape = (userId: string, roles: string[] = ['READER']) => ({
+        ctx: { db, roles, userId } as Context,
+        auth: { userId, roles } as AuthContext,
+      });
+      const principals = {
+        owner: shape(appOwner),
+        member: shape(uMember),
+        admin: shape(admin, ['ADMIN']),
+      };
+      const expected: Record<keyof typeof principals, { own?: string; other?: string }> = {
+        owner: { own: ownerMem, other: memberMem },
+        member: { own: memberMem, other: ownerMem },
+        admin: { other: ownerMem },
+      };
+      for (const [who, { ctx, auth }] of Object.entries(principals) as Array<[keyof typeof principals, (typeof principals)['owner']]>) {
+        const listed = await getAccessibleMemoryIds(ctx);
+        for (const [id, allowed] of [
+          [ownerMem, expected[who].own === ownerMem],
+          [memberMem, expected[who].own === memberMem],
+        ] as const) {
+          const answers = {
+            record: await recordGate(ctx, id),
+            enumerate: await enumerateGate(ctx, id),
+            mcp: await mcpGate(auth, id),
+            list: listed.includes(id),
+          };
+          expect({ who, id, answers }).toEqual({ who, id, answers: { record: allowed, enumerate: allowed, mcp: allowed, list: allowed } });
+        }
+      }
+    });
+  });
+
   describe('stranger (no org role, no App membership)', () => {
     const ctxOf = (): Context => ({ db, roles: ['READER'], userId: strangerId }) as Context;
     const authOf = (): AuthContext => ({ userId: strangerId, roles: ['READER'] }) as AuthContext;

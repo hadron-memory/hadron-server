@@ -20,6 +20,7 @@ import { z } from 'zod';
 import { toolErrorResult } from './toolError.js';
 import { GraphQLError } from 'graphql';
 import type { HadronMcpServer as McpServer } from './hadronMcpServer.js';
+import { mcpDelegatedPrincipal } from './requestSession.js';
 import type { PrismaClient } from '../generated/prisma/index.js';
 import type { AuthContext } from '../middleware/auth.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
@@ -75,6 +76,7 @@ type AgentRow = { id: string; urn: string; extendsAgentId: string | null; tasksI
 type Resolver<A> = (parent: unknown, args: A, ctx: Context) => Promise<AgentRow>;
 type ServedRead = { decision: { pointerLevel: string; compiledNodeId: string; servedRevSeq: number }; text: string };
 const Q = resolvers.Query as unknown as {
+  agentTaskLint: (parent: unknown, args: { ref: string }, ctx: Context) => Promise<{ taskCount: number; errorCount: number; findings: Array<{ severity: string; rule: string; taskUrns: string[]; quote: string | null; message: string }> }>;
   agentInstructions: (parent: unknown, args: { agentRef: string | null; appRef: string | null; phrase: string | null; eventCode: string | null }, ctx: Context) => Promise<InstructionsAnswer>;
   agentServedBootPrompt: (parent: unknown, args: { agentRef: string; appRef?: string | null; llmModel?: string | null }, ctx: Context) => Promise<ServedRead>;
 };
@@ -97,6 +99,7 @@ function contextOf(db: PrismaClient, auth: AuthContext): Context {
     roles: auth.roles as Context['roles'],
     organizationId: auth.organizationId ?? undefined,
     impersonation: auth.impersonation,
+    ...mcpDelegatedPrincipal(auth),
   };
 }
 
@@ -162,8 +165,27 @@ export function registerAgentDefinitionTools(server: McpServer, deps: { db: Pris
   );
 
   server.tool(
+    'hadron_agent_task_lint',
+    "Lint an Agent's role tasks as a set (#5170): the same tasks hadron_agent_tasks returns, read through the same gate. Reports, never fixes: same or similar triggers, near-duplicate tasks (abstract overlap), dead links in task bodies (a link into an unreadable memory looks exactly like a link to a missing node), orphans with no tasks-index edge, index edges to non-runnable nodes, enabled skill-export name collisions, stale abstracts and the template's structure. No model is called; two runs over one state give the same answer. Each finding has a severity (error, warning, info), a stable rule id, the task URN(s), the quoted text and one line saying what to do. Refusals: AGENT_NOT_FOUND (alike for unknown and unreadable), ROLE_TASK_LINT_TOO_LARGE (more than 1500 tasks; judged before any task is read). Returns the same answer as GraphQL agentTaskLint.",
+    SHAPE_HADRON_AGENT_TASK_LINT,
+    async ({ agentRef: ref }) => {
+      try {
+        const report = await Q.agentTaskLint({}, { ref }, contextOf(db, auth));
+        if (report.findings.length === 0) return textResult(`${report.taskCount} task(s) for Agent ${ref}: no findings.`);
+        const lines = [`${report.taskCount} task(s) for Agent ${ref}: ${report.findings.length} finding(s), ${report.errorCount} error(s).`];
+        for (const f of report.findings) {
+          lines.push(`- [${String(f.severity).toLowerCase()}] ${f.rule} — ${f.taskUrns.join(', ')}`, ...(f.quote ? [`  Quote: ${f.quote}`] : []), `  ${f.message}`);
+        }
+        return textResult(lines.join('\n'));
+      } catch (e) {
+        return refusalResult(e);
+      }
+    },
+  );
+
+  server.tool(
     'hadron_get_instructions',
-    "Get the role task to follow (Proposed cor:dmo:050:24): give a phrase describing your situation, an eventCode, or both, and get the best-fit task with its full body, or a clear 'No task matches this phrase.'. With an eventCode (it needs appRef), the App's action register answers first. Otherwise the phrase is matched against the abstracts of the Agent's tasks (hadron_agent_tasks), and only tasks scoring at or above the no-match floor (0.45 by default) count: the best is returned with its body, runners-up by name only. With no match you get no body; the nearest tasks are named for diagnosis only, and in an App the task the register maps instructions.no-match to is named as the fallback. A register entry that maps but whose task is not in the Agent's list (a stale mapping) never matches by REGISTER: with no phrase the answer is NO_MATCH with the register still MAPPED, and with a phrase the search arm decides as usual — the mapping is still reported, the task never invented. agentRef may be omitted to use your own Agent (a bound worker's); a caller with no Agent of its own must name one. Without appRef the Agent is read as hadron_agent_tasks reads it; with appRef you must take part in the App and the Agent must be installed or cast there. Refusals: BAD_USER_INPUT, APP_NOT_FOUND, AGENT_NOT_FOUND (alike for unknown and unreadable). Nothing is recorded. The same answer as GraphQL agentInstructions.",
+    "Get the role task to follow (Proposed cor:dmo:050:24): give a phrase describing your situation, an eventCode, or both, and get the best-fit task with its full body, or a clear 'No task matches this phrase.'. With an eventCode (it needs appRef), the App's event code register answers first. Otherwise the phrase is matched against the abstracts of the Agent's tasks (hadron_agent_tasks), and only tasks scoring at or above the no-match floor (0.45 by default) count: the best is returned with its body, runners-up by name only. With no match you get no body; the nearest tasks are named for diagnosis only, and in an App the task the register maps instructions.no-match to is named as the fallback. A register entry that maps but whose task is not in the Agent's list (a stale mapping) never matches by REGISTER: with no phrase the answer is NO_MATCH with the register still MAPPED, and with a phrase the search arm decides as usual — the mapping is still reported, the task never invented. agentRef may be omitted to use your own Agent (a bound worker's); a caller with no Agent of its own must name one. Without appRef the Agent is read as hadron_agent_tasks reads it; with appRef you must take part in the App and the Agent must be installed or cast there. Refusals: BAD_USER_INPUT, APP_NOT_FOUND, AGENT_NOT_FOUND (alike for unknown and unreadable). Nothing is recorded. The same answer as GraphQL agentInstructions.",
     SHAPE_HADRON_GET_INSTRUCTIONS,
     async ({ agentRef: ref, appRef, phrase, eventCode }) => {
       try {
@@ -311,13 +333,14 @@ const indexRef = (which: 'tasks' | 'processes', spec: string) => z.string().min(
 // function- or block-scoped binding, so `tsc` rejects one that captures `auth` or any other
 // per-session value). Every MCP session registers these same objects instead of rebuilding ~15 MB.
 
+const SHAPE_HADRON_AGENT_TASK_LINT = { agentRef };
 const SHAPE_HADRON_AGENT_TASKS = { agentRef, phrase: z.string().optional().describe('A phrase describing your situation, matched against the abstracts of the runnable effective-chain tasks; each result carries its Score. Omit it for the unchanged full list.'), limit: z.number().int().positive().optional().describe('How many ranked tasks to return: default 3, at most 10 (11 or more is refused). Ignored without a phrase.') };
 
 const SHAPE_HADRON_GET_INSTRUCTIONS = {
   agentRef: z.string().min(1).optional().describe('The Agent: its ID or fully-qualified URN (hrn:agent:<root>:<slug>). Omit it to use your own Agent (a bound worker\'s).'),
   appRef: z.string().min(1).optional().describe('The App to ask in: its ID or fully-qualified URN (hrn:app:<root>:<slug>). Needed for an eventCode and for the instructions.no-match fallback; omit it if your Agent is in no team App.'),
   phrase: z.string().optional().describe(`Your situation in a few words, 1 to ${MAX_QUERY_CHARS} characters (the one bound every search surface shares); matched against task abstracts.`),
-  eventCode: z.string().optional().describe(`An event code (cor:agt:110:01) for the App's action register to answer first; trimmed, 1 to ${MAX_ATOM_LEN} characters (the register loc atom bound); needs appRef.`),
+  eventCode: z.string().optional().describe(`An event code (cor:agt:110:01) for the App's event code register to answer first; trimmed, 1 to ${MAX_ATOM_LEN} characters (the register loc atom bound); needs appRef.`),
 };
 
 const SHAPE_HADRON_AGENT_PROCESSES = { agentRef };

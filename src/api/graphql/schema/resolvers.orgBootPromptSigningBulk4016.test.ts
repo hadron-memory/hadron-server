@@ -356,7 +356,13 @@ describe('#4016 the preview row at the scan ceiling agrees with the enforced ser
       const content = `approved unsigned ${i}`;
       return { nodeId: node, memoryId: a.memoryId, loc: live.loc, name: live.name, content, revNo: live.revSeq + 1 + i, tags: [], approvedAt: new Date(), approvedByInfo: 'test', approvalHash: computeApprovalHash({ title: live.name, abstract: null, content }) };
     }) as never });
-    await withCompileWrite(() => db.node.update({ where: { id: node }, data: { content: 'unapproved head', revSeq: live.revSeq + n, contentRevSeq: live.revSeq + n } }));
+    // #5464: the node's current approval is the newest approved revision's, as approving it would have left it (the serve
+    // serves only the current approval's revision).
+    const newest = `approved unsigned ${n - 2}`;
+    await withCompileWrite(() => db.node.update({ where: { id: node }, data: {
+      content: 'unapproved head', revSeq: live.revSeq + n, contentRevSeq: live.revSeq + n,
+      approvedRevNo: live.revSeq + n - 1, approvalHash: computeApprovalHash({ title: live.name, abstract: null, content: newest }),
+    } }));
     await db.compiledPromptRevision.create({ data: { compiledNodeId: node, compiledRevNo: live.revSeq + n, contentHash: sha256Hex('unapproved head'), targetKind: 'AGENT', targetAgentId: a.agentId, provenance: prov() as never, occurrenceCount: 1 } });
     await installPointer(a.agentId, node);
     return { agentId: a.agentId, node };

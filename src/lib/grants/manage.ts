@@ -50,6 +50,8 @@ export interface LockedGrant {
   requestedByWorkerId: string | null;
   /** #4767: the run that asked, when a run made the request (the row's own fact, never the calling run's identity). */
   requestedByRunId: string | null;
+  /** #4175: the agent whose grant request an install copied into this row. */
+  requestedByAgentId: string | null;
   /** The AGENT holder of the row, when the holder is an agent. */
   agentId: string | null;
   activatedAt: Date | null;
@@ -83,12 +85,12 @@ export interface EndGrantOptions {
 export async function endGrant(tx: Prisma.TransactionClient, id: string, ender: GrantEnder, opts: EndGrantOptions): Promise<{ changed: boolean }> {
   const locked = await readGrantForUpdate(tx, id);
   if (!locked || locked.row.appDeletedAt !== null) throw new GrantManageRefusal('GRANT_NOT_FOUND');
-  const [extra] = await tx.$queryRaw<Array<{ issuer_user_id: string | null; requested_by_user_id: string | null; requested_by_worker_id: string | null; requested_by_run_id: string | null; agent_id: string | null }>>`
-    SELECT issuer_user_id, requested_by_user_id, requested_by_worker_id, requested_by_run_id, agent_id FROM grants WHERE id = ${id}`;
+  const [extra] = await tx.$queryRaw<Array<{ issuer_user_id: string | null; requested_by_user_id: string | null; requested_by_worker_id: string | null; requested_by_run_id: string | null; requested_by_agent_id: string | null; agent_id: string | null }>>`
+    SELECT issuer_user_id, requested_by_user_id, requested_by_worker_id, requested_by_run_id, requested_by_agent_id, agent_id FROM grants WHERE id = ${id}`;
   if (!extra) throw new GrantManageRefusal('GRANT_NOT_FOUND'); // unreachable under the row lock; explicit rather than asserted
   const row: LockedGrant = {
     id, appId: locked.row.appId, issuerUserId: extra.issuer_user_id, requestedByUserId: extra.requested_by_user_id,
-    requestedByWorkerId: extra.requested_by_worker_id, requestedByRunId: extra.requested_by_run_id, agentId: extra.agent_id,
+    requestedByWorkerId: extra.requested_by_worker_id, requestedByRunId: extra.requested_by_run_id, requestedByAgentId: extra.requested_by_agent_id, agentId: extra.agent_id,
     activatedAt: locked.row.activatedAt, revokedAt: locked.row.revokedAt,
     holderDepartedAt: locked.row.holderDepartedAt,
   };

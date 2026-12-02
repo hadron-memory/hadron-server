@@ -12,7 +12,7 @@ import { db } from '../../../integrations/db/client.js';
 import { cleanDb, createDbOrgAndGraph } from '../../../test/helpers.js';
 import { generateId } from '../../../lib/id.js';
 import { seedRateConfig } from '../../../lib/rateLimit/index.js';
-import { getAccessibleMemoryIds, memoryIdsHeldIndependently, holdsContentReadIndependently } from './resolvers.helpers.js';
+import { getAccessibleMemoryIds, memoryIdsHeldIndependently, holdsContentReadIndependently, LIST_PAGE_MAX } from './resolvers.helpers.js';
 import { typeDefs } from './typeDefs.js';
 import { resolvers, type Context } from './resolvers.js';
 
@@ -257,6 +257,35 @@ describe('#5393 pin 5: paging (cor:api:120:02)', () => {
     expect((await page(ctx, { appRef: orgApp.id })).items).toHaveLength(20);
     expect((await page(ctx, { appRef: orgApp.id, limit: 1000 })).items).toHaveLength(28);
   });
+
+  // #5410 F5: the 28 rows above cannot show the cap is 200, so this scope holds more candidates than the cap.
+  it('the cap is exactly LIST_PAGE_MAX: more candidates than 200, limit 1000 returns 200 rows and the real total', async () => {
+    const rows = Array.from({ length: LIST_PAGE_MAX + 5 }, (_, i) => ({
+      id: generateId(), name: `Bulk ${String(i).padStart(3, '0')}`, urn: `${org.urn}:bulk-${i}`, class: 'knowledge',
+      visibility: 'ORGANIZATION', organizationId: org.id,
+    }));
+    await db.memory.createMany({ data: rows as never });
+    const ctx = asUser(alice);
+    const big = await page(ctx, { appRef: orgApp.id, limit: 1000 });
+    expect(LIST_PAGE_MAX).toBe(200);
+    expect(big.total).toBe(rows.length + 1); // the bulk rows and the org's base memory
+    expect(big.items).toHaveLength(LIST_PAGE_MAX);
+    // a request for exactly the cap, and the page after it, are the same slice of one ordering
+    const tail = await page(ctx, { appRef: orgApp.id, limit: 1000, offset: LIST_PAGE_MAX });
+    expect(tail.items).toHaveLength(rows.length + 1 - LIST_PAGE_MAX);
+    expect(new Set([...big.items, ...tail.items].map((x) => x.id)).size).toBe(rows.length + 1);
+  });
+
+  // #5410 F5: a negative limit is an empty page with the real total; a negative offset reads as 0.
+  it('a negative limit is an empty page with the real total, and a negative offset reads as 0', async () => {
+    for (let i = 0; i < 3; i++) await memory({ name: `Neg ${i}` });
+    const ctx = asUser(alice);
+    const negLimit = await page(ctx, { appRef: orgApp.id, limit: -5 });
+    expect(negLimit).toEqual({ total: 4, items: [] });
+    const first = await page(ctx, { appRef: orgApp.id, limit: 200 });
+    const negOffset = await page(ctx, { appRef: orgApp.id, limit: 200, offset: -7 });
+    expect(negOffset).toEqual(first);
+  });
 });
 
 describe('#5393 pin 6: text match', () => {
@@ -278,6 +307,23 @@ describe('#5393 pin 6: text match', () => {
     expect(unfiltered.total).toBe(4); // the three above and the org's base memory
     expect(await page(ctx, { appRef: orgApp.id, query: '' })).toEqual(unfiltered);
     expect(await page(ctx, { appRef: orgApp.id, query: '   ' })).toEqual(unfiltered);
+  });
+
+  // #5410 F3: the two pins above also pass if the needle were double-escaped (it would then match nothing). A memory whose
+  // name really contains `%`, `_` and `\` is found by its literal text, and a decoy the metacharacters would match as a
+  // pattern is not.
+  it('a name containing %, _ and \\ is found by its literal text, and by each character alone; a pattern decoy is not', async () => {
+    const real = await memory({ name: 'Rate 100%_off\\sale' });
+    const decoy = await memory({ name: 'Rate 100Xyoffxsale' });
+    const ctx = asUser(alice);
+    const ids = async (query: string) => (await page(ctx, { appRef: orgApp.id, query, limit: 200 })).items.map((x) => x.id);
+    expect(await ids('Rate 100%_off\\sale')).toEqual([real.id]);
+    expect(await ids('100%_off')).toEqual([real.id]);
+    expect(await ids('%')).toEqual([real.id]);
+    expect(await ids('_')).toEqual([real.id]);
+    expect(await ids('\\')).toEqual([real.id]);
+    expect(await ids('RATE 100%_OFF\\SALE')).toEqual([real.id]);
+    expect((await ids('Rate 100')).sort()).toEqual([real.id, decoy.id].sort());
   });
 });
 

@@ -108,7 +108,9 @@ it('ANDs role/prefix/direct-child/type/runnability and preserves SYSTEM memory e
   await db.agent.create({data:{id:generateId(),organizationId:mem.organizationId,name:'boot agent',urn:`boot-agent-${generateId()}.test`,systemMemoryId:sys.id,visibility:'ORGANIZATION'}});
   const boot=await db.node.create({data:{memoryId:sys.id,loc:'boot:source',name:'boot',role:'boot-prompt'}});
   await comment(boot.id);
-  const f={role:'boot-prompt',hasOpenThreads:true};
+  // #5647: a boot-prompt source is type system, which the default search leaves out too; naming the type keeps the
+  // SYSTEM memory class the only exclusion this pin judges.
+  const f={role:'boot-prompt',hasOpenThreads:true,nodeType:'system'};
   expect((await Q.findNodes(null,{filter:f},ctx())).hits.map((h:any)=>h.node.id)).not.toContain(boot.id);
   expect((await Q.findNodes(null,{filter:{...f,memoryClasses:['system']}},ctx())).hits.map((h:any)=>h.node.id)).toEqual([boot.id]);
 });

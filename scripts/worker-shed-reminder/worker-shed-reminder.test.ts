@@ -171,6 +171,13 @@ describe('malformed, future and unknown data stay silent', () => {
     expect(text).toMatch(/mid-task or waiting for an answer, end your turn again/);
   });
 
+  it('#5535: both messages name the live shed procedure (task reset-my-context, skill hadron-reset-context), never the deleted task', () => {
+    for (const text of [REMINDER_TEXT(160, 150), STOP_REMINDER_TEXT(160, 150)]) {
+      expect(text).toContain('(task base-agent-system:tasks:reset-my-context, skill hadron-reset-context)');
+      expect(text).not.toContain(['trim-context', 'clear-and-recover'].join('-')); // split so `git grep` of the dead name stays empty (#5535)
+    }
+  });
+
   it('Stop at end of turn blocks once with the reminder, never when stop_hook_active, and shares the arm', () => {
     const b = box();
     write(b, [asst(occ(200_000))]);

@@ -1,5 +1,6 @@
 // agentQueries — extracted from resolvers.ts Query (split step 3). No behavior change.
 import { GraphQLError } from 'graphql';
+import { agentHasNoSystemMemory } from '../../../lib/agentSystemMemory.js';
 import { Prisma } from '../../../generated/prisma/index.js';
 import { decryptToken } from '../../../lib/tokenCrypto.js';
 import { AI_PROVIDER_ENDPOINTS, effectiveApiStyle, effectiveEndpoint } from '../../../lib/aiEndpoint.js';
@@ -13,8 +14,10 @@ import {
 import { creditGateActive } from '../../../lib/metering/switches.js';
 import { resolveAgentRef } from '../../../lib/entityRef/agentRef.js';
 import { resolveAppRef } from '../../../lib/entityRef/appRef.js';
+import { isAiConfigUrnRef } from '../../../lib/entityRef/aiConfigRef.js';
 import { AgentNotFoundError } from '../../../lib/entityRef/errors.js';
-import { assertAgentTaskSearch, listAgentProcesses, listAgentTasks, reverifyServed, type ListedNode } from '../../../lib/agentDefinitionLists.js';
+import { assertRoleTaskLintSize, lintRoleTasks, toLintEntries } from '../../../lib/roleTaskLint.js';
+import { assertAgentTaskSearch, listAgentProcesses, listAgentTasks, openAgentTaskLintSet, reverifyServed, type AgentTaskEntry, type ListedNode } from '../../../lib/agentDefinitionLists.js';
 import { readAgentRevisionList } from '../../../lib/agentRevisionSnapshot.js';
 import { decryptNodesBatch } from '../../../lib/nodeCrypto.js';
 import { loadAgentInstructions } from '../../../lib/taskMatch/instructions.js';
@@ -140,7 +143,7 @@ export const agentQueries = {
       // #5110: typed, so the wire does not mask it as a server fault; repairAgentSystemMemory's code for the same state.
       // Reached only past the read gate and ADMIN, so it tells a non-manager nothing (cor:dmo:050:23 S5, S6).
       if (read.kind === 'no-system-memory') {
-        throw new GraphQLError('Agent has no system memory', { extensions: { code: 'AGENT_HAS_NO_SYSTEM_MEMORY', agentId: agent.id } });
+        throw agentHasNoSystemMemory(agent.id);
       }
       return read.list;
     },
@@ -157,6 +160,23 @@ export const agentQueries = {
       assertAgentTaskSearch({ phrase, limit });
       const { id } = await resolveAgentRef(ctx.db, ref);
       return listedEntries(ctx, id, await listAgentTasks(ctx.db, ctx, id, ref, { phrase, limit }));
+    },
+
+    /**
+     * #5170 — the role-task set linter (src/lib/roleTaskLint.ts). The set and the gate are agentTaskList's own
+     * (openAgentTaskLintSet); each task is hydrated and re-verified as the list serves it (listedEntries).
+     * hadron_agent_task_lint calls this resolver.
+     */
+    agentTaskLint: async (_: unknown, { ref }: { ref: string }, ctx: Context) => {
+      const { id } = await resolveAgentRef(ctx.db, ref);
+      const set = await openAgentTaskLintSet(ctx.db, ctx, id, ref);
+      // The size refusal is judged on the gated set's count BEFORE anything is hydrated or decrypted.
+      assertRoleTaskLintSize(set.entries.length + set.notRunnable.length);
+      type Served = Array<{ node: Prisma.NodeGetPayload<object>; trigger: string | null }>;
+      const serve = async (es: AgentTaskEntry[]) => toLintEntries((await listedEntries(ctx, id, es)) as unknown as Served);
+      const entries = await serve(set.entries);
+      const report = await lintRoleTasks(ctx, { entries, listed: set.listed, notRunnable: await serve(set.notRunnable) });
+      return { ...report, findings: report.findings.map((f) => ({ ...f, severity: f.severity.toUpperCase() })) };
     },
 
     /**
@@ -392,7 +412,7 @@ export const agentQueries = {
       if (!ctx.userId && !isPlatformAdmin(ctx)) throw unauthenticatedError();
       // #3857: an `hrn:aiconf:` URN takes the concealing path (V63); a bare id
       // keeps the posture below.
-      if (/^(?:hrn|urn):/i.test(ref.trim())) {
+      if (isAiConfigUrnRef(ref)) {
         const found = await readAiServiceConfigByUrn(ctx, ref);
         return found ? toGqlAiServiceConfig(found) : null;
       }

@@ -42,7 +42,8 @@ import { generateId } from '../id.js';
 import { jsonOrDbNull } from '../nodeRevisionSnapshot.js';
 import { reclaimTombstonedMemory } from '../mintedSpecPermanence.js';
 import { deriveSlugFromName } from '../urn.js';
-import { derivedSlugBase, nextFreeDerivedSlug } from '../derivedSlug.js';
+import { derivedSlugBase, isUrnUniqueViolationOf, nextFreeDerivedSlug, retryDerivedSlugRace } from '../derivedSlug.js';
+import { agentTakenAmong } from '../derivedSlugProbes.js';
 import { CLONE_BLOCKER_CODES, CLONE_SOURCE_CHANGED, cloneBlockers } from './blockers.js';
 
 /** Whole-transaction attempts before a changing source is refused as {@link CLONE_SOURCE_CHANGED}. */
@@ -168,6 +169,22 @@ export async function cloneAgent(ctx: Context, input: CloneAgentInput, hooks: Cl
   const sourceRow = await ctx.db.agent.findUnique({ where: { id: sourceId } });
   await requireReadableAgent(ctx, sourceRow, input.source);
 
+  // #5300 item 1: a clone under a DERIVED slug that loses the race for it (a create committed the URN between the probe
+  // and the insert) runs again in a FRESH transaction, which re-reads the plan and re-probes under the org lock: the
+  // P2002 aborted the old one, so a retry inside it would only fail with 25P02. A supplied slug is never retried.
+  const derived = !(input.slug ?? '').trim();
+  return retryDerivedSlugRace(derived, (e) => isUrnUniqueViolationOf(e, ['Agent', 'Memory']), () => cloneAttempts(ctx, input, hooks, target, sourceId));
+}
+
+/** The source-change retry loop of {@link cloneAgent}: up to CLONE_MAX_ATTEMPTS transactions while the source moves. */
+async function cloneAttempts(
+  ctx: Context,
+  input: CloneAgentInput,
+  hooks: CloneAgentHooks,
+  target: Awaited<ReturnType<typeof resolveCloneTarget>>,
+  sourceId: string,
+) {
+  const derived = !(input.slug ?? '').trim();
   for (let attempt = 0; attempt < CLONE_MAX_ATTEMPTS; attempt++) {
     const plan = await readPlan(ctx.db, sourceId, input.source);
     const anchors: AuthorityAnchor[] = [
@@ -218,6 +235,8 @@ export async function cloneAgent(ctx: Context, input: CloneAgentInput, hooks: Cl
       return created;
     } catch (e) {
       if (e instanceof CloneRetry) continue;
+      // #5300: a derived slug's clash on the URN index goes up as it came, for cloneAgent's retry to judge.
+      if (derived && isUrnUniqueViolationOf(e, ['Agent', 'Memory'])) throw e;
       throw mapUrnTaken(e);
     }
   }
@@ -270,11 +289,13 @@ async function writeClone(
   const suppliedSlug = (input.slug ?? '').trim();
   // #5203 S3: with no slug supplied, the slug is DERIVED from the name and never refuses the clone
   // (hrn:node:hadronmemory.com:specs:cor:urn:010:01): it skips a reserved word, an Agent row holding the URN and a memory
-  // holding `<urn>-system`, live or deleted, so a deleted holder is never reclaimed. Read under the org row's lock
-  // (the clone's anchors), as the URN is. A supplied slug keeps today's claim: reclaim a tombstone, refuse a live one.
+  // holding `<urn>-system`, live or deleted. Not reclaiming a deleted holder (it stays restorable) is the #5203 gate's
+  // choice (section 3), not spec text. Read under the org row's lock (the clone's anchors), as the URN is, with one query
+  // per table per batch of candidates (#5300 item 2). A lost race is retried by cloneAgent in a fresh transaction.
+  // A supplied slug keeps today's claim: reclaim a tombstone, refuse a live one.
   const urn = suppliedSlug
     ? `${targetUrn}:${deriveSlugFromName(suppliedSlug)}`
-    : `${targetUrn}:${await nextFreeDerivedSlug(derivedSlugBase(name), (candidate) => urnHeld(tx, `${targetUrn}:${candidate}`))}`;
+    : `${targetUrn}:${await nextFreeDerivedSlug(derivedSlugBase(name), agentTakenAmong(tx, targetUrn, { systemMemory: true }))}`;
   if (suppliedSlug) await claimUrn(tx, urn, ctx.userId);
 
   // #5015/#5016: one Agent more for the target organization, and its system memory copy's nodes, asked in the clone's one multi-key call
@@ -376,12 +397,6 @@ async function writeClone(
   });
   // The base is written after the row, so the caller gets the row as it now stands.
   return tx.agent.findUniqueOrThrow({ where: { id: agent.id }, include: AGENT_INCLUDE });
-}
-
-/** #5203 S3: true when any Agent row (live or deleted) holds `urn`, or any memory holds `<urn>-system` as `urn` or `legacyUrn`. */
-async function urnHeld(tx: Prisma.TransactionClient, urn: string): Promise<boolean> {
-  if (await tx.agent.count({ where: { urn } })) return true;
-  return (await tx.memory.count({ where: { OR: [{ urn: `${urn}-system` }, { legacyUrn: `${urn}-system` }] } })) > 0;
 }
 
 /** A tombstoned Agent or system memory holding the SUPPLIED slug's URN is reclaimed (as createAgent does); a live one refuses. */

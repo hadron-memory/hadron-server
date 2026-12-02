@@ -352,6 +352,9 @@ const ALLOWED_INPUT_ID_FIELDS: Record<string, string> = {
   'SetOwnerLimitsInput.sourceId': 'provenance: the id of the thing that sourced the change, not a Hadron entity ref',
   'ClearOwnerLimitsInput.sourceId': 'provenance: the id of the thing that sourced the change, not a Hadron entity ref',
   'CreateAgentTaskInput.externalId': 'an external label (an outside item URL, cor:agt:120:02)',
+  // #5024 (Billing A15): the two price rows a cost correction names, read from the price list (aiModelPrices); the CHECKED contract fixes the names.
+  'CorrectUsageCostsInput.wrongPriceRowId': 'an AI model price row has no URN, name or resolver; the operator copies its id from aiModelPrices',
+  'CorrectUsageCostsInput.correctedPriceRowId': 'an AI model price row has no URN, name or resolver; the operator copies its id from aiModelPrices',
   'ContextResetStepInput.resetId': 'a context reset has no URN or resolver',
   'ClaimContextResetInput.resetId': 'a context reset has no URN or resolver',
   'RegisterContextResetRecoveryInput.resetId': 'a context reset has no URN or resolver',

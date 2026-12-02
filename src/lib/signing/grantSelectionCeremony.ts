@@ -45,7 +45,7 @@ import {
 } from './grantSelectionPayload.js';
 import {
   GRANT_SIGN_PROOF_TTL_SECONDS, GRANT_SIGN_TTL_SECONDS, ensureSecretReadClient, grantEnded, holderName, holderOf, loadCredential, mayIssue,
-  personContext, readGrant, reasonAuthorOf, requesterOf, sha256, sha256Hex, summaryFor, type CredentialRow, type GrantRow,
+  personContext, readGrant, reasonAuthorOf, requesterOf, type ReasonAuthor, sha256, sha256Hex, summaryFor, type CredentialRow, type GrantRow,
 } from './grantCeremony.js';
 
 export { CeremonyRefused };
@@ -99,7 +99,7 @@ export interface SelectionCeremonyItemView {
   endedState: string | null;
   summary: string | null;
   requesterReason: string;
-  reasonAuthor: { name: string | null; via: string | null; run: boolean };
+  reasonAuthor: ReasonAuthor;
   holder: { kind: 'user' | 'agent' | 'worker' | 'app'; name: string | null };
   startsAt: string | null;
   expiresAt: string | null;

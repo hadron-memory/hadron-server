@@ -17,6 +17,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { db } from '../../../integrations/db/client.js';
 import { generateId } from '../../../lib/id.js';
 import { isValidSlug, parseUrn } from '../../../lib/urn.js';
+import { isReservedSlug } from '../../../lib/derivedSlug.js';
 import { cleanDb, createDbAppAgent, createDbAppMember, createDbAppWithKey } from '../../../test/helpers.js';
 import { resolvers, type Context } from './resolvers.js';
 
@@ -86,6 +87,8 @@ async function slugOf(kind: Kind, id: string, name: string): Promise<string> {
   const [root, slug, ...rest] = row.urn.split(':');
   expect([root, rest]).toEqual([org.urn, []]);
   expect(isValidSlug(slug!)).toBe(true);
+  // #5300 item 9: never a reserved word, matched case-insensitively (the doors lowercase, so isValidSlug alone cannot say).
+  expect(isReservedSlug(slug!)).toBe(false);
   expect(parseUrn(`hrn:${TYPE[kind]}:${row.urn}`)).toBeTruthy();
   return slug!;
 }

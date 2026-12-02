@@ -7,8 +7,9 @@ import { GraphQLError } from 'graphql';
 import { resolveAppRef } from '../../../lib/entityRef/appRef.js';
 import { isAppRefResolutionFailure } from '../../../lib/auth/workerRead.js';
 import { authorizationDenied } from '../../../lib/auth/authorizationDenied.js';
-import { createTelegramToolConnection, deleteTelegramToolConnection } from '../../../lib/telegramClient.js';
-import { dispatchChatToolTeardown, recordChatToolTeardown } from '../../../lib/chatToolTeardown.js';
+import { createTelegramToolConnection, type TelegramToolConnectionIdentity } from '../../../lib/telegramClient.js';
+import { dispatchChatToolTeardown, recordChatToolTeardown, rejudgeAuthorityAfterToolCall, teardownRefusedCreate } from '../../../lib/chatToolTeardown.js';
+import { invalidIdentityToolConnectionId } from '../../../lib/chatToolInvalidIdentity.js';
 import type { Context } from './resolvers.helpers.js';
 import { isOrgMemberOrAdmin, requireOrgRole } from './resolvers.helpers.js';
 
@@ -45,7 +46,22 @@ export const telegramMutations = {
     if (existing) throw new GraphQLError(ALREADY_CONNECTED, { extensions: { code: 'BAD_USER_INPUT' } });
 
     // The tool validates the token live and derives the bot identity; the token goes no further than this call.
-    const identity = await createTelegramToolConnection('telegram', { botToken, appId });
+    // An unusable identity (#5618) still leaves a registration at the tool: the typed error names the tool connection
+    // id when one is usable, and this door records the guaranteed teardown intent for it before the refusal propagates
+    // unchanged (the client itself never deletes — the doors own the guaranteed path).
+    let identity: TelegramToolConnectionIdentity;
+    try {
+      identity = await createTelegramToolConnection('telegram', { botToken, appId });
+    } catch (err) {
+      await teardownRefusedCreate(ctx.db, { kind: 'telegram', provider: 'telegram', toolConnectionId: invalidIdentityToolConnectionId(err) });
+      throw err;
+    }
+
+    // #5610: that call was a WAIT — authority is judged again at the write, on the live database state (the same
+    // requireOrgRole, so an admin whose membership or org ended during the call gets the same refusal a non-admin gets
+    // upfront). A refusal tears the fresh registration down through the guaranteed path (an intent, then the at-once
+    // delete) — kept OUTSIDE the try below, whose write-failure teardown records the same guaranteed intent (#5618).
+    await rejudgeAuthorityAfterToolCall(ctx, organizationId, { kind: 'telegram', provider: identity.provider, toolConnectionId: identity.id });
 
     // App and org deletion DO tear the tool row down (#4828, src/lib/chatToolTeardown.ts, shared with Slack). A lost
     // registration response (#4829) is covered by the registrationKey sent above: the retry re-derives it and a tool
@@ -65,13 +81,15 @@ export const telegramMutations = {
         },
       });
     } catch (err) {
-      // Tear the tool row down only if no live core row already holds that tool id: if the tool ever handed back an
-      // id the winner owns, deleting it would kill the winner's bot. (The tool today refuses a duplicate bot with a
-      // 400 and never returns an existing id; this guard does not depend on that.) A failed lookup skips the teardown.
-      const heldByCore = await ctx.db.telegramConnection
-        .count({ where: { toolConnectionId: identity.id, deletedAt: null } })
-        .then((n) => n > 0, () => true);
-      if (!heldByCore) void deleteTelegramToolConnection('telegram', identity.id);
+      // #5618: the write-failure teardown is the GUARANTEED path, not a bare fire-and-forget delete: ONE intent
+      // (connection_id NULL — no row was written), recorded ATOMICALLY with the liveness judgment, the delete attempted
+      // at once, the sweep retrying a lost or unconfirmed one. The judgment protects a registration whose tool id a
+      // LIVE core row already holds — the race's winner, or a #4829 idempotent re-issue — so the winner's bot is never
+      // killed (the tool today refuses a duplicate bot with a 400 and never returns an existing id; the guard does not
+      // depend on that). The old separate liveness lookup is gone: it failed OPEN (a fault read as "held" and skipped
+      // the teardown entirely), while a fault recording here alarms (chat_tool_teardown.refused_create_unrecorded) and
+      // never masks this refusal.
+      await teardownRefusedCreate(ctx.db, { kind: 'telegram', provider: identity.provider, toolConnectionId: identity.id });
       // A concurrent duplicate meets the PARTIAL unique (telegram_connections_app_active_uniq): same answer as the pre-check.
       // Two partial uniques can refuse the write: one ACTIVE connection per App and one per bot. Do not read the driver's
       // target spelling; ask the database which one holds: the App has a live row, or the bot is taken elsewhere.

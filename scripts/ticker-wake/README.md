@@ -23,7 +23,7 @@ tsx scripts/ticker-wake/ticker-wake.ts loop [--interval <seconds>=120] [--budget
 
 Config: the router's `~/.config/hadron-orca-attention-router/config.json`
 (app, `hadronCli`, `orcaCli`, `stateDir`, and an optional roster). State lives
-in `<stateDir>/ticker-wake/` (`lock`, `receipts.json`, `needs-person.json`, `holds.log`).
+in `<stateDir>/ticker-wake/` (`lock`, `receipts.json`, `needs-person.json`, `needs-person-evicted.log`, `holds.log`).
 
 **Receivers (#2138, Hugo #26221).** The roster is not hand-kept. A hand-kept
 file missed 17 subscribed workers, whose wakes stayed due while every pass
@@ -276,7 +276,34 @@ into) between the script's read and the keystroke would get it (George's
 #2157 P2). Automatic submission waits for an Orca conditional submit bound to
 both: `hrn:node:hadronmemory.com:hadron-server:findings:orca-conditional-submit-for-stranded-drafts`.
 
+## Needs-person escalation post (#5579, #5626, #5754)
+
+When a needs-person entry is first retained, its pending page is recorded in the same durable `needs-person.json` write. The tail attempts at most one pending page per pass, in queue order, after deliveries settle. A lookup error, timeout, or interrupted lookup keeps the page pending and rotates it to the back so other entries can proceed. A definitive answer with no usable reporting line may resolve the configured fallback or an App manager. An eligible App owner is selected before the lower-priority organization lookup, so an unavailable organization read cannot change that answer. Failures are logged with a closed diagnostic. A legacy entry without queue state is treated as already attempted and is never backfilled. The body contains exactly one mention and safe identity fields, never the wake text or detail; the post does not acknowledge the wake. It uses only the worker session bound in the configured absolute `tickerEscalation.postingDir`, resolving the first live reporting-line head, otherwise the configured fallback, otherwise an App manager.
+
+The shared escalation deadline is `T = min(90 seconds, floor(pass budget / 2))`; a page starts only when at least T remains. Destination reads and the post share that monotonic deadline. On timeout the script kills the child process group and waits for it to be reaped before releasing the pass. It also kills any remaining group members when the CLI parent exits; if termination cannot be confirmed it holds the lock. The tail adds at most T plus scheduling and process-reaping overhead; delivery or synchronous disk I/O can overrun a slot independently. The single-instance lock refuses overlap and loop mode skips overrun slots, delaying later wakes without duplicating them.
+
+Lookups happen while a page is pending. Immediately before a post starts, the script durably marks the entry attempted. A crash or timeout before the marker leaves it pending; from the marker onward it is never retried, even if the child did not start or its outcome is unknown, so a page can be lost. A missing posting directory, no destination, or a failed lookup is logged and left pending for a later pass. A missing filesystem directory is a spawn failure (exit 1). A failed post is classified from the CLI JSON error envelope first: a string `serverCode` is logged as a refusal (unknown codes become `other`). Without a string code, exit 4 falls back to `posting directory unbound` as a classification, not proof of cause; another nonzero exit logs `post failed: exit N`. A refused page is permanently lost to this sent-once path.
+
+At most 1,000 pending and attempted queue-bearing entries are kept. Pending entries and retention-protected entries are not evicted. An attempted tombstone is retired only when it is not the newest or current-receiver entry, no active receipt can reconstruct it, and its archive record is durable. At capacity, eligible attempted rows for the worker being retained can be retired in enqueue-sequence order even below the per-worker retention cap (ordinary per-worker overflow retirement still sorts by retention time); other workers remain protected when their current receiver cannot be proven. At capacity when no safe slot is freed, the new case is retained as terminal `capacity-skipped`, the usual displacement and wake proceed, and a closed-code capacity line is logged; it will never be posted later. Skipped cases are outside the queue cap and follow retention protections, so the cap is not a bound on the entire state file. An uncertain retention write instead stops that displacement and leaves the original receipt.
+
+One page per pass does not itself enforce the team-chat rate limits: the posting worker can send other messages, and slots may be short. Under `hrn:node:hadronmemory.com:specs:cor:agt:020:14`, a worker may post 10 messages in a rolling minute and 60 in a rolling hour across Channels. A typed `TEAM_CHAT_POST_RATE_LIMITED` refusal names the limit and reset, stores nothing, and is not retried in a loop; the first refusal in an hour raises one alarm up the dark-worker chain.
+
+The post is not the alarm. The server independently raises and escalates its own wake and task alarms (`hrn:node:hadronmemory.com:specs:cor:agt:080:28` and `hrn:node:hadronmemory.com:specs:cor:agt:050`); the rate-limit alarm is a second, independent alarm.
+
 ## Recovering an ambiguous entry (a human decision)
+
+### Retention of `needs-person.json` (#2363)
+
+The file is bounded per worker: at most `max(NEEDS_PERSON_CAP_PER_WORKER, protected)` entries for one worker (the cap
+is 20). Protected, never evicted: the worker's newest entry by `at`, and every entry whose receiver is the worker's
+current receiver (the entries `unresolved` reads, so evicting one could let an old prompt be typed again). Other
+entries go oldest first. Before an entry leaves the file, one JSON line (worker id, receiver, `at`, request id; never the
+wake text or detail) is appended to `needs-person-evicted.log`; that log is the only record that an earlier prompt may
+have executed, so it is append-only and no age trims it. A failed log write keeps the entry (the worker stays over the
+cap until the next retention) and the pass logs it with the error code; a crash between the two writes leaves a duplicate line, never a lost
+record. An entry already in the file (same worker, receiver, `at` and request id) is skipped and never overwritten; each skip is counted, the first skip of an entry logs one line, and the run ends with one
+line giving the total skipped and the number of entries (never a repeated line per pass).
+Eviction never acknowledges a wake or task, marks chat read, or certifies non-execution.
 
 The script never certifies or discards an unresolved request automatically.
 The newer-tick path above moves a copy into `needs-person.json` before replacing

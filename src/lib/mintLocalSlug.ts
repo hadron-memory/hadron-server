@@ -26,6 +26,7 @@
  */
 
 import { deriveSlugFromName, MAX_ATOM_LEN } from './urn.js';
+import { DERIVED_SLUG_MAX_N, DERIVED_SLUG_PROBE_BATCH } from './derivedSlug.js';
 
 /**
  * URN-atom cap (spec `cor:urn:010:01`, FR-017). Sourced from the grammar lib
@@ -59,9 +60,17 @@ export interface MintLocalSlugArgs {
   /**
    * True when `<root>:<slug>` is already claimed by a LIVE row of the target
    * entity (the caller picks the table + liveness predicate — `deletedAt IS
-   * NULL`, or `uninstalled_at IS NULL` for App's partial-unique urn).
+   * NULL`, or `uninstalled_at IS NULL` for App's partial-unique urn). One call
+   * per candidate. Give this OR {@link MintLocalSlugArgs.takenAmong}, never both.
    */
-  isTaken: (composedUrn: string) => Promise<boolean>;
+  isTaken?: (composedUrn: string) => Promise<boolean>;
+  /**
+   * #5659: the batch form of {@link MintLocalSlugArgs.isTaken}. Returns which of
+   * `composedUrns` are claimed, in ONE query (extra strings in the answer are
+   * harmless: only the asked URNs are compared). The mint asks about the desired
+   * URN alone first, then about {@link DERIVED_SLUG_PROBE_BATCH} aliases at a time.
+   */
+  takenAmong?: (composedUrns: string[]) => Promise<Iterable<string>>;
 }
 
 export interface MintedSlug {
@@ -116,32 +125,56 @@ function capJoin(baseSlug: string, suffix: string): string {
 }
 
 /**
+ * The number of author-derived alias candidates tried after the desired slug (#5659). The same bound as the derived
+ * doors' {@link DERIVED_SLUG_MAX_N}: reaching it means the probe is broken, not that the namespace is full.
+ */
+export const MINT_LOCAL_SLUG_MAX_ALIASES = DERIVED_SLUG_MAX_N;
+
+/**
  * Mint a collision-free slug under `root`. Returns the desired slug (and its
  * composed URN) when free; otherwise a deterministic, author-derived alias
  * (`<stem>-<author>`, then `<stem>-<author>-2`, `-3`, … on repeat collision).
- * Throws only if 100 author-derived candidates are all taken (effectively
- * impossible — the caller's DB unique remains the atomic backstop).
+ *
+ * #5659 (hrn:node:hadronmemory.com:specs:cor:urn:010:01: a slug derived from a name never refuses the entity's
+ * creation): the alias candidates run to {@link MINT_LOCAL_SLUG_MAX_ALIASES} (was 100), and a caller that gives
+ * `takenAmong` is asked about {@link DERIVED_SLUG_PROBE_BATCH} of them per query instead of one per query. Passing the
+ * bound is an internal error, logged, with no typed code (as `nextFreeDerivedSlug` does); the caller's DB unique stays
+ * the atomic backstop and the derived doors retry a lost race (`retryDerivedSlugRace`).
  */
 export async function mintLocalSlug(args: MintLocalSlugArgs): Promise<MintedSlug> {
+  if ((args.isTaken === undefined) === (args.takenAmong === undefined)) {
+    throw new Error('mintLocalSlug: give exactly one of isTaken and takenAmong');
+  }
   const desiredSlug = capAtom(args.desiredSlug);
   const compose = (slug: string): string => `${args.root}:${slug}`;
+  /** The first of `slugs` whose composed URN is free, or undefined. A per-candidate probe stops at the first free one. */
+  const firstFree = async (slugs: string[]): Promise<string | undefined> => {
+    if (args.takenAmong) {
+      const taken = new Set(await args.takenAmong(slugs.map(compose)));
+      return slugs.find((slug) => !taken.has(compose(slug)));
+    }
+    for (const slug of slugs) if (!(await args.isTaken!(compose(slug)))) return slug;
+    return undefined;
+  };
 
   // 1. Keep the desired slug when the composed URN is free — stable URNs are
   //    the whole point; only a genuine clash triggers an alias.
-  if (!(await args.isTaken(compose(desiredSlug)))) {
+  if ((await firstFree([desiredSlug])) !== undefined) {
     return { slug: desiredSlug, urn: compose(desiredSlug) };
   }
 
   // 2. Collision → deterministic, author-derived alias (never random, never the
   //    foreign slug verbatim). The numeric tail advances only on repeat clashes.
   const stem = authorStem(args.authorRoot);
-  for (let n = 0; n < 100; n++) {
-    const suffix = n === 0 ? stem : `${stem}-${n + 1}`;
-    const slug = capJoin(desiredSlug, suffix);
-    if (!(await args.isTaken(compose(slug)))) {
-      return { slug, urn: compose(slug) };
+  for (let from = 0; from < MINT_LOCAL_SLUG_MAX_ALIASES; from += DERIVED_SLUG_PROBE_BATCH) {
+    const batch: string[] = [];
+    for (let n = from; n < from + DERIVED_SLUG_PROBE_BATCH && n < MINT_LOCAL_SLUG_MAX_ALIASES; n++) {
+      batch.push(capJoin(desiredSlug, n === 0 ? stem : `${stem}-${n + 1}`));
     }
+    const free = await firstFree(batch);
+    if (free !== undefined) return { slug: free, urn: compose(free) };
   }
+  console.error(`[mintLocalSlug] no free slug for "${args.desiredSlug}" under "${args.root}" within ${MINT_LOCAL_SLUG_MAX_ALIASES} aliases: the probe is broken`);
   throw new Error(
     `mintLocalSlug: could not find a free slug for "${args.desiredSlug}" under "${args.root}"`,
   );

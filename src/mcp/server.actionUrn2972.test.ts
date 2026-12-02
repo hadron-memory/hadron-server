@@ -77,7 +77,7 @@ describe('#2972 — Action URN line, nested register: locs (hadron_get_node)', (
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     await rawNode(teamMemoryId, 'register:a:b');
     const text = await getNode(emitNodeUrnV2(teamMemoryUrn, 'register:a:b'));
-    expect(text).not.toContain('Action URN:');
+    expect(text).not.toContain('Event code URN:');
     // Scoped to THIS memory's nodes — a namespace loc is not repair-worthy.
     const ours = warn.mock.calls.filter((c) => String(c[0]).includes(teamMemoryId));
     expect(ours).toEqual([]);
@@ -90,12 +90,12 @@ describe('#2972 — Action URN line, nested register: locs (hadron_get_node)', (
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     await rawNode(teamMemoryId, 'register:bad code!');
     const text = await getNode(`hrn:node:${teamMemoryUrn}:register:bad code!`);
-    expect(text).not.toContain('Action URN:');
+    expect(text).not.toContain('Event code URN:');
     // Scoped to THIS memory: async warns from earlier tests can land in the
     // spy after their own restore, and the node's own URN line warns
     // separately (safeUrnEmit) — only the action-URN repair signal counts.
     const repair = warn.mock.calls.filter(
-      (c) => String(c[0]).startsWith('[Action URN:]') && String(c[0]).includes(teamMemoryId),
+      (c) => String(c[0]).startsWith('[Event code URN:]') && String(c[0]).includes(teamMemoryId),
     );
     expect(repair).toHaveLength(1);
     expect(String(repair[0]?.[0])).toContain('needs repair');
@@ -112,9 +112,9 @@ describe('#2972 — Action URN line, batch (hadron_get_nodes)', () => {
       emitNodeUrnV2(teamMemoryUrn, `register:${CODE}`),
       emitNodeUrnV2(teamMemoryUrn, 'register:a:b'),
     ]);
-    expect(text).toContain(`Action URN: hrn:action:${teamAgent.urn}:${CODE}`);
+    expect(text).toContain(`Event code URN: hrn:eventcode:${teamAgent.urn}:${CODE}`);
     // the nested loc gets no line of its own while its node line is present
-    expect(text).not.toContain(`Action URN: hrn:action:${teamAgent.urn}:a:b`);
+    expect(text).not.toContain(`Event code URN: hrn:eventcode:${teamAgent.urn}:a:b`);
     expect(text).toContain(`hrn:node:${teamMemoryUrn}:register:a:b`);
     // Scoped to THIS memory (async leak from earlier tests is not ours).
     const ours = warn.mock.calls.filter((c) => String(c[0]).includes(teamMemoryId));

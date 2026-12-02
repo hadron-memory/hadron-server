@@ -2,6 +2,8 @@
  * Run with tsx: <script> <baseline-checkout> <playwright-module> <output-dir>.
  * Playwright/browser are operator-provided; no production or server endpoint.
  */
+/// <reference lib="dom" />
+// The page.evaluate callback below runs in the browser, so it reads DOM globals; this types them for this file.
 import { mkdir, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';

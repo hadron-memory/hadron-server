@@ -206,7 +206,7 @@ describe('adoptSharedMemories', () => {
       expect(applied.skipped).toBe(preview.skipped);
     });
 
-    it('a user-owned App has no organization to compare: a row under any organization is still adopted (the #2441 contract)', async () => {
+    it('a user-owned App is as strict as an organization\'s (#98): a row under an organization is not adopted, its own organization-less row is', async () => {
       const user = await db.user.create({ data: { id: generateId(), githubId: 93001 + Math.floor(Math.random() * 1e6), githubUsername: `adopt-u-${Date.now()}-${Math.floor(Math.random() * 1e6)}` } });
       const userApp = await db.app.create({
         data: { id: generateId(), ownerUserId: user.id, urn: `${user.githubUsername}:eng-team`, name: 'User Team', appType: 'CHATBOT', appAgents: { create: { agentId } } },
@@ -215,8 +215,21 @@ describe('adoptSharedMemories', () => {
         data: { id: generateId(), organizationId: orgId, name: 'pre-transfer', class: 'app', appId: userApp.id, urn: `${userApp.urn}:iris:shared` },
       });
       const stats = await adoptSharedMemories(db, silent);
+      expect(stats.adopted).toBe(0);
+      expect((await db.memory.findUniqueOrThrow({ where: { id: row.id } })).sharedMemoryOfAgentId).toBeNull();
+    });
+
+    it('control (#98): a user-owned App\'s own organization-less shared row is adopted', async () => {
+      const user = await db.user.create({ data: { id: generateId(), githubId: 93001 + Math.floor(Math.random() * 1e6), githubUsername: `adopt-u-${Date.now()}-${Math.floor(Math.random() * 1e6)}` } });
+      const userApp = await db.app.create({
+        data: { id: generateId(), ownerUserId: user.id, urn: `${user.githubUsername}:eng-team`, name: 'User Team', appType: 'CHATBOT', appAgents: { create: { agentId } } },
+      });
+      const own = await db.memory.create({
+        data: { id: generateId(), ownerUserId: user.id, name: 'own', class: 'app', appId: userApp.id, urn: `${userApp.urn}:iris:shared` },
+      });
+      const stats = await adoptSharedMemories(db, silent);
       expect(stats.adopted).toBe(1);
-      expect((await db.memory.findUniqueOrThrow({ where: { id: row.id } })).sharedMemoryOfAgentId).toBe(agentId);
+      expect((await db.memory.findUniqueOrThrow({ where: { id: own.id } })).sharedMemoryOfAgentId).toBe(agentId);
     });
 
     it('alone, it is not adopted', async () => {

@@ -1,0 +1,28 @@
+name: Conflict Markers
+
+# #5655 (sibling of hadron-cli#3446): fail the build on a committed conflict-marker line in any
+# tracked text file. A line that STARTS with seven '<', '|' or '>' and a space, or is exactly seven
+# '=' (a CRLF ending included). No allowlist: a setext underline or a rule of exactly seven '='
+# fails too and must take another form ('# Title', or another length). The script reads git only.
+
+on:
+  pull_request:
+  merge_group:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# A queue entry (merge_group) has no PR number, so it gets its own group and is never cancelled; see CLAUDE.md, Merge notes (#4819).
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  conflict-markers:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: No committed conflict-marker line in a tracked file
+        run: bash scripts/check-conflict-markers.sh

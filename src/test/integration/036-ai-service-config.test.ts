@@ -759,14 +759,14 @@ describe('#1417 — known provider ranges bind what a write sets, never a stored
   it('a stored legacy row stays updatable when the write leaves params and provider alone; setting a bad value is refused', async () => {
     const legacy = await createConfig({ agentId: agent.id }, 'legacy');
     await db.aiServiceConfig.update({ where: { id: legacy.id }, data: { params: { temperature: 1.5 } } });
-    await expect(resolvers.Mutation.updateAiServiceConfig({}, { id: legacy.id, enabled: false }, ctxFor(admin.id)))
+    await expect(resolvers.Mutation.updateAiServiceConfig({}, { ref: legacy.id, enabled: false }, ctxFor(admin.id)))
       .resolves.toMatchObject({ enabled: false });
-    await expect(resolvers.Mutation.updateAiServiceConfig({}, { id: legacy.id, params: { temperature: 1.2 } } as never, ctxFor(admin.id)))
+    await expect(resolvers.Mutation.updateAiServiceConfig({}, { ref: legacy.id, params: { temperature: 1.2 } } as never, ctxFor(admin.id)))
       .rejects.toThrow(/at most 1/);
     // Switching an openai row with 1.5 to anthropic judges the resulting pair.
     const oa = await createConfig({ agentId: agent.id }, 'oa', { provider: 'openai', model: 'gpt-4.1' });
     await db.aiServiceConfig.update({ where: { id: oa.id }, data: { params: { temperature: 1.5 } } });
-    await expect(resolvers.Mutation.updateAiServiceConfig({}, { id: oa.id, provider: 'anthropic', model: 'claude-haiku-4-5-20251001' } as never, ctxFor(admin.id)))
+    await expect(resolvers.Mutation.updateAiServiceConfig({}, { ref: oa.id, provider: 'anthropic', model: 'claude-haiku-4-5-20251001' } as never, ctxFor(admin.id)))
       .rejects.toThrow(/at most 1/);
   });
 });
@@ -809,7 +809,7 @@ describe('AiServiceConfig CRUD (US2)', () => {
 
     const updated = await resolvers.Mutation.updateAiServiceConfig(
       {},
-      { id: created.id, model: 'claude-opus-4-6', enabled: false },
+      { ref: created.id, model: 'claude-opus-4-6', enabled: false },
       ctxFor(admin.id),
     );
     expect(updated.model).toBe('claude-opus-4-6');
@@ -819,7 +819,7 @@ describe('AiServiceConfig CRUD (US2)', () => {
     expect(decryptToken(stored.apiKeyEncrypted!)).toBe('sk-ant-secret-1234');
 
     expect(
-      await resolvers.Mutation.deleteAiServiceConfig({}, { id: created.id }, ctxFor(admin.id)),
+      await resolvers.Mutation.deleteAiServiceConfig({}, { ref: created.id }, ctxFor(admin.id)),
     ).toBe(true);
     expect(await db.aiServiceConfig.findUnique({ where: { id: created.id } })).toBeNull();
   });
@@ -921,7 +921,7 @@ describe('AiServiceConfig CRUD (US2)', () => {
     );
     const replaced = await resolvers.Mutation.updateAiServiceConfig(
       {},
-      { id: created.id, apiKey: 'sk-two' },
+      { ref: created.id, apiKey: 'sk-two' },
       ctxFor(admin.id),
     );
     expect(replaced.apiKeyPreview).toBe('…-two');
@@ -930,7 +930,7 @@ describe('AiServiceConfig CRUD (US2)', () => {
 
     // A tenant (here AGENT) config always needs its own key: clearing is refused.
     await expect(
-      resolvers.Mutation.updateAiServiceConfig({}, { id: created.id, apiKey: '' }, ctxFor(admin.id)),
+      resolvers.Mutation.updateAiServiceConfig({}, { ref: created.id, apiKey: '' }, ctxFor(admin.id)),
     ).rejects.toMatchObject({ extensions: { code: 'AiConfigValidationError' } });
     expect((await db.aiServiceConfig.findUniqueOrThrow({ where: { id: created.id } })).apiKeyEncrypted).not.toBeNull();
     // The platform's own anthropic config may run on the server credential, so it may clear.
@@ -939,17 +939,17 @@ describe('AiServiceConfig CRUD (US2)', () => {
       { ownerType: 'HADRON_SERVER', ownerRef: server.id, name: 'hosted', provider: 'anthropic', model: 'm', apiKey: 'sk-host' },
       platformAdminCtx(),
     );
-    const cleared = await resolvers.Mutation.updateAiServiceConfig({}, { id: host.id, apiKey: '' }, platformAdminCtx());
+    const cleared = await resolvers.Mutation.updateAiServiceConfig({}, { ref: host.id, apiKey: '' }, platformAdminCtx());
     expect(cleared.hasApiKey).toBe(false);
     expect(cleared.apiKeyPreview).toBeNull();
   });
 
   it('update/delete on unknown ids yields the typed not-found error', async () => {
     await expect(
-      resolvers.Mutation.updateAiServiceConfig({}, { id: 'nope', model: 'm' }, ctxFor(admin.id)),
+      resolvers.Mutation.updateAiServiceConfig({}, { ref: 'nope', model: 'm' }, ctxFor(admin.id)),
     ).rejects.toMatchObject({ extensions: { code: 'AiServiceConfigNotFoundError' } });
     await expect(
-      resolvers.Mutation.deleteAiServiceConfig({}, { id: 'nope' }, ctxFor(admin.id)),
+      resolvers.Mutation.deleteAiServiceConfig({}, { ref: 'nope' }, ctxFor(admin.id)),
     ).rejects.toMatchObject({ extensions: { code: 'AiServiceConfigNotFoundError' } });
   });
 });
@@ -1142,7 +1142,7 @@ describe('AiServiceConfig.endpoint (#1373)', () => {
   it('update: omitted keeps the endpoint, a new value replaces it, null and "" clear it', async () => {
     const c = await mk({ endpoint: 'https://api.z.ai/api/paas/v4' });
     const upd = (endpoint?: string | null) =>
-      resolvers.Mutation.updateAiServiceConfig({}, { id: c.id, ...(endpoint === undefined ? {} : { endpoint }) }, ctxFor(admin.id));
+      resolvers.Mutation.updateAiServiceConfig({}, { ref: c.id, ...(endpoint === undefined ? {} : { endpoint }) }, ctxFor(admin.id));
     expect((await upd()).endpoint).toBe('https://api.z.ai/api/paas/v4');
     expect((await upd('https://api.z.ai/api/coding/paas/v4')).endpoint).toBe('https://api.z.ai/api/coding/paas/v4');
     expect((await upd(null)).endpoint).toBeNull();
@@ -1153,13 +1153,13 @@ describe('AiServiceConfig.endpoint (#1373)', () => {
   it('apiStyle round-trips for an OpenAI-compatible provider and is refused for a single-protocol one (D3)', async () => {
     const c = await mk({ apiStyle: 'RESPONSES' });
     expect(c).toMatchObject({ apiStyle: 'RESPONSES', effectiveApiStyle: 'RESPONSES' });
-    const cleared = await resolvers.Mutation.updateAiServiceConfig({}, { id: c.id, apiStyle: null }, ctxFor(admin.id));
+    const cleared = await resolvers.Mutation.updateAiServiceConfig({}, { ref: c.id, apiStyle: null }, ctxFor(admin.id));
     expect(cleared).toMatchObject({ apiStyle: null, effectiveApiStyle: 'CHAT_COMPLETIONS' });
-    await resolvers.Mutation.updateAiServiceConfig({}, { id: c.id, apiStyle: 'RESPONSES' }, ctxFor(admin.id));
+    await resolvers.Mutation.updateAiServiceConfig({}, { ref: c.id, apiStyle: 'RESPONSES' }, ctxFor(admin.id));
     // A provider change is judged with the style it would strand.
     let caught: GraphQLError | null = null;
     try {
-      await resolvers.Mutation.updateAiServiceConfig({}, { id: c.id, provider: 'anthropic' }, ctxFor(admin.id));
+      await resolvers.Mutation.updateAiServiceConfig({}, { ref: c.id, provider: 'anthropic' }, ctxFor(admin.id));
     } catch (e) {
       caught = e as GraphQLError;
     }
@@ -1178,7 +1178,7 @@ describe('AiServiceConfig.endpoint (#1373)', () => {
     const row = await db.aiServiceConfig.findUniqueOrThrow({ where: { id: legacy.id } });
     expect([row.provider, row.apiStyle]).toEqual(['anthropic', null]);
     // …and the modern surface can edit it again without tripping the pair check.
-    await expect(resolvers.Mutation.updateAiServiceConfig({}, { id: legacy.id, enabled: false }, ctxFor(admin.id))).resolves.toMatchObject({ enabled: false });
+    await expect(resolvers.Mutation.updateAiServiceConfig({}, { ref: legacy.id, enabled: false }, ctxFor(admin.id))).resolves.toMatchObject({ enabled: false });
   });
 
   it('a legacy provider change clears the endpoint too: the new key never goes to the old host (#1380 review)', async () => {
@@ -1237,7 +1237,7 @@ describe('AiServiceConfig.endpoint (#1373)', () => {
     expect(caught?.extensions?.code).toBe('AiConfigValidationError');
     const legacy = await createConfig({ organizationId: org.id }, 'legacy', { provider: 'glm' });
     await db.aiServiceConfig.update({ where: { id: legacy.id }, data: { params: { baseUrl: 'https://legacy.example/v4' } } });
-    const edited = await resolvers.Mutation.updateAiServiceConfig({}, { id: legacy.id, enabled: false }, ctxFor(admin.id));
+    const edited = await resolvers.Mutation.updateAiServiceConfig({}, { ref: legacy.id, enabled: false }, ctxFor(admin.id));
     expect(edited).toMatchObject({ enabled: false, effectiveEndpoint: 'https://api.z.ai/api/paas/v4' });
   });
 
@@ -1248,10 +1248,10 @@ describe('AiServiceConfig.endpoint (#1373)', () => {
     const c = await mk({ provider: 'openai-compatible', model: 'llama-3.3-70b', name: 'compat', endpoint: 'https://api.together.xyz/v1', params: { toolCalling: true } });
     expect(c).toMatchObject({ provider: 'openai-compatible', effectiveEndpoint: 'https://api.together.xyz/v1', effectiveApiStyle: 'CHAT_COMPLETIONS' });
     // Clearing its endpoint would strand it.
-    expect(await code(resolvers.Mutation.updateAiServiceConfig({}, { id: c.id, endpoint: null }, ctxFor(admin.id)))).toBe('AiConfigValidationError');
+    expect(await code(resolvers.Mutation.updateAiServiceConfig({}, { ref: c.id, endpoint: null }, ctxFor(admin.id)))).toBe('AiConfigValidationError');
     // Switching another provider to it without one is refused too.
     const other = await mk({ name: 'switch' });
-    expect(await code(resolvers.Mutation.updateAiServiceConfig({}, { id: other.id, provider: 'openai-compatible' }, ctxFor(admin.id)))).toBe('AiConfigValidationError');
+    expect(await code(resolvers.Mutation.updateAiServiceConfig({}, { ref: other.id, provider: 'openai-compatible' }, ctxFor(admin.id)))).toBe('AiConfigValidationError');
     // The legacy surfaces cannot set an endpoint, so they cannot create one.
     expect(await code(resolvers.Mutation.updateAgentAIConfig({}, { agentRef: agent.id, provider: 'openai-compatible', model: 'x', apiKey: 'k' }, ctxFor(admin.id)))).toBe('AiConfigValidationError');
     expect(await code(resolvers.Mutation.updateApp({}, { ref: app.id, aiProvider: 'openai-compatible', aiModel: 'x', aiApiKey: 'k' } as never, ctxFor(admin.id)))).toBe('AiConfigValidationError');
@@ -1259,7 +1259,7 @@ describe('AiServiceConfig.endpoint (#1373)', () => {
     // A key is required too: with none stored, an SDK would reach for the
     // server's own credential and send it to this host (#1389 review).
     expect(await code(mk({ provider: 'openai-compatible', model: 'm', name: 'keyless', endpoint: 'https://api.together.xyz/v1', apiKey: undefined }))).toBe('AiConfigValidationError');
-    expect(await code(resolvers.Mutation.updateAiServiceConfig({}, { id: c.id, apiKey: '' }, ctxFor(admin.id)))).toBe('AiConfigValidationError');
+    expect(await code(resolvers.Mutation.updateAiServiceConfig({}, { ref: c.id, apiKey: '' }, ctxFor(admin.id)))).toBe('AiConfigValidationError');
     // The same rule for every provider (usesProcessCredential): glm's default
     // host is Z.ai, and any explicit endpoint is admin-chosen; only a default
     // host that issued the server's credential may run keyless.
@@ -1351,7 +1351,7 @@ describe('write-time invariants hold against a concurrent edit (#1389 review)', 
       ctxFor(admin.id),
     );
     const err = await race(c.id, { apiKeyEncrypted: null, apiKeyPreview: null }, () =>
-      resolvers.Mutation.updateAiServiceConfig({}, { id: c.id, model: 'm2' }, ctxFor(admin.id)),
+      resolvers.Mutation.updateAiServiceConfig({}, { ref: c.id, model: 'm2' }, ctxFor(admin.id)),
     );
     expect(codeOf(err)).toBe('AiConfigValidationError');
     expect((await db.aiServiceConfig.findUniqueOrThrow({ where: { id: c.id } })).model).toBe('m');
@@ -1393,7 +1393,7 @@ describe('updateAiServiceConfig judges the provider/style pair on the locked row
       { timeout: 15_000 },
     );
     await holding; // the row is locked before our write starts
-    const write = resolvers.Mutation.updateAiServiceConfig({}, { id: c.id, apiStyle: 'RESPONSES' }, ctxFor(admin.id)).then(
+    const write = resolvers.Mutation.updateAiServiceConfig({}, { ref: c.id, apiStyle: 'RESPONSES' }, ctxFor(admin.id)).then(
       () => null,
       (e: unknown) => e,
     );

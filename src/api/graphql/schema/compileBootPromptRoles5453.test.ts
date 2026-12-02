@@ -163,13 +163,14 @@ describe('#5453 Ask 4: a rule is a first-class member of the family', () => {
     const rule = await put(f.agentMem.id, 'boot:rules:core', 'a rule', { nodeType: 'system', role: RULE });
     const legacy = await put(f.agentMem.id, 'boot:rules:legacy', 'a rule under the old role', { role: 'boot-prompt-rule' });
     // The gate a caller who may write the memory but does not manage the Agent gets (bootPromptApprovalGate), applied
-    // to the locked row by role: the rule is refused; the role it carried before #5453 was outside the family and passes.
+    // to the locked row by role: the rule is refused, and so is a rule still carrying the legacy spelling (a mirrored
+    // file or an old client may write it after the migration), which is in the family as a rule (#5464 Gustav P2).
     const asWriter = (nodeId: string) => db.$transaction((tx) => approveNodeInTransaction(tx, nodeId, {
       memoryId: f.agentMem.id, approver: { userId: f.writer.id }, key: null,
       bootPromptGate: { placed: true, refusal: 'BOOT_PROMPT_APPROVAL_FORBIDDEN' },
     }));
     expect(await codeOf(asWriter(rule.id))).toBe('BOOT_PROMPT_APPROVAL_FORBIDDEN');
-    expect(await codeOf(asWriter(legacy.id))).toBe('NO_ERROR');
+    expect(await codeOf(asWriter(legacy.id))).toBe('BOOT_PROMPT_APPROVAL_FORBIDDEN');
     expect(await codeOf(runAsActor({ workerId: f.worker.id, agentId: null }, () => M.approveNode(null, { nodeRef: rule.id }, ctxOf(f.admin.id)))))
       .toBe('BOOT_PROMPT_WORKER_SESSION_REFUSED');
     expect((await db.node.findUniqueOrThrow({ where: { id: rule.id } })).approvedRevNo).toBeNull();

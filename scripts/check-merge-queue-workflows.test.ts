@@ -38,10 +38,15 @@ const DECISIONS: Record<string, Decision> = {
   'object-store-import-boundary.yml': { queue: true, why: 'advisory in the queue (not required): a whole-tree guard that failed on the merged result in the #4653 with #905 clash, so it would have caught that clash but does NOT block a merge unless the ruleset requires it (unfiltered and about 0.2 minutes, so it is a safe candidate; Holger\'s call)' },
   'sdl-export-manifest.yml': { queue: true, why: 'advisory in the queue (not required): whole-tree guard on the merged tree, so a PR adding an SDL-export import and one changing the manifest are judged together; unfiltered, seconds after install' },
   'workflow-guard.yml': { queue: true, why: 'advisory in the queue (not required): whole-tree over every workflow file, so two PRs adding workflows are judged together; seconds' },
+  'conflict-markers.yml': { queue: true, why: 'advisory in the queue (not required): whole-tree git grep over tracked files (#5655), so a marker a merge brings in is caught on the merged tree; unfiltered, seconds' },
   'no-unscoped-loc.yml': { queue: true, why: 'advisory in the queue (not required): whole-tree grep guard on src; seconds; a path filter, if GitHub ignores it on merge_group, only makes it run on every entry' },
   'restore-private-cluster.yml': {
     queue: false,
     why: 'NOT in the queue: advisory (the queue would not wait on it), and a queue run adds nothing a PR-head run does not already show. It installs PostgreSQL 16 and 17 server binaries with sudo apt and runs a private-cluster suite; it has no event-specific logic, so it could be added later, but the queue surface is kept to what gates a merge or has caught a clash.',
+  },
+  'object-store-real.yml': {
+    queue: false,
+    why: 'NOT in the queue (#5499): advisory, filtered to the object-store files, and a queue run adds nothing a PR-head run does not show. It starts the dev compose `s3` service from the pinned image and runs the opt-in real-store suite against it; contents: read, no secrets.',
   },
   'e2e-seed.yml': { queue: true, why: 'advisory in the queue (not required): no event-specific logic, about 1 minute, runs in parallel with the suite; contents: read, no secrets' },
   'migration-smoke-test.yml': { queue: true, why: 'advisory in the queue (not required, and path-filtered so it could not be required): it applies the merged tree\'s migrations to a database, which is where two PRs adding migrations clash, so it SHOWS such a clash but does not block it; about 1.5 minutes' },
@@ -108,6 +113,11 @@ describe('merge queue workflow contract (#4819)', () => {
   // passing, a matrix renames the context to `name (1)`, and an expression in `name:` changes the string. A job whose
   // `needs:` dependency is skipped is skipped too, so a required job with needs must be a guarded aggregator
   // (`if: always()` plus a check of every needed result).
+  // ONE exception (#5765): the Unit Tests aggregator is skipped on a DRAFT pull request, with the jobs it reads. Only
+  // this exact string, only for that file. It is true on merge_group by its first term (the event name is not pull_request).
+  const ADMITTED_IF: Record<string, string> = {
+    'test.yml': "always() && (github.event_name != 'pull_request' || github.event.pull_request.draft != true)",
+  };
   const EVENT_CONTEXT = /github\.event_name|github\.event\.|github\.base_ref|github\.head_ref|github\.ref\b/;
   type Job = { if?: unknown; name?: unknown; uses?: unknown; needs?: unknown; strategy?: { matrix?: unknown }; steps?: Array<Record<string, unknown>> };
   const scan = (v: unknown): string => JSON.stringify(v ?? '');
@@ -116,9 +126,12 @@ describe('merge queue workflow contract (#4819)', () => {
     expect(j.strategy?.matrix, `${f}: a matrix on the required job renames its context`).toBeUndefined();
     expect(j.uses, `${f}: a required job that calls a reusable workflow gets a different check context`).toBeUndefined();
     expect(String(j.name ?? ''), `${f}: an expression in name changes the context`).not.toContain('${{');
-    expect(String(j.if ?? ''), `${f}: a job-level if that reads the event context can skip the required job on merge_group`).not.toMatch(EVENT_CONTEXT);
-    // Any job-level if other than the aggregator's always() can skip the required job on a queue entry.
-    expect(j.if === undefined || String(j.if).trim() === 'always()', `${f}: a required job may have no job-level if except always()`).toBe(true);
+    const admitted = j.if !== undefined && String(j.if).trim() === ADMITTED_IF[f];
+    if (!admitted) {
+      expect(String(j.if ?? ''), `${f}: a job-level if that reads the event context can skip the required job on merge_group`).not.toMatch(EVENT_CONTEXT);
+    }
+    // Any other job-level if than the aggregator's always() can skip the required job on a queue entry.
+    expect(j.if === undefined || String(j.if).trim() === 'always()' || admitted, `${f}: a required job may have no job-level if except always() or its admitted exception`).toBe(true);
     for (const st of j.steps ?? []) {
       for (const k of ['if', 'run', 'with', 'env']) expect(scan(st[k]), `${f}: step ${k} reads the event context`).not.toMatch(EVENT_CONTEXT);
     }
@@ -196,4 +209,30 @@ describe('merge queue workflow contract (#4819)', () => {
     expect(Object.keys(t).sort()).toEqual(['merge_group', 'pull_request', 'push']);
     expect((t.push as { branches?: string[] }).branches).toEqual(['main']);
   });
+});
+
+
+describe('Unit Tests PR and queue split (#5787)', () => {
+  it('pins the queue to the full shard path and the related path to PRs', () => {
+    const jobs = load('test.yml').jobs as Record<string, any>;
+    expect(jobs['test-shard'].if).toBe("github.event_name != 'pull_request' || (github.event.pull_request.draft != true && needs.scope.outputs.mode == 'full')");
+    expect(jobs['test-related'].if).toBe("github.event_name == 'pull_request' && github.event.pull_request.draft != true && needs.scope.outputs.mode == 'related'");
+    expect(jobs['test-shard'].strategy.matrix.shard).toBe("${{ fromJSON(github.event.repository.private && '[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]' || '[1, 2, 3, 4]') }}");
+    expect(jobs['test-shard'].strategy.matrix.include).toEqual([{shard: 1, pg: 16}]);
+    expect(jobs.test.needs).toEqual(['scope', 'test-shard', 'test-related', 'node-regressions']);
+    expect(JSON.stringify(jobs.scope.steps)).toContain('github.event_name');
+    expect(JSON.stringify(jobs.test.steps)).toContain('unit-tests-verdict.mjs');
+  });
+});
+
+
+it('related shard keeps the full shard watchdog limits and worker settings', () => {
+  const jobs = load('test.yml').jobs as Record<string, any>;
+  const step = (name: string) => jobs[name].steps.find((s: any) => String(s.name).startsWith('Run vitest suite'));
+  const full = step('test-shard');
+  const related = step('test-related');
+  expect(related['timeout-minutes']).toBe(full['timeout-minutes']);
+  for (const key of ['HADRON_TEST_MAX_WORKERS', 'VITEST_TIMEOUT_ARGS', 'WATCHDOG_MINUTES', 'WATCHDOG_STEP_TIMEOUT_MINUTES']) expect(related.env[key]).toBe(full.env[key]);
+  expect(related.run).toContain('node scripts/ci/run-related-tests.mjs');
+  expect(readFileSync('scripts/ci/run-related-tests.mjs', 'utf8')).toContain('scripts/ci/vitest-watchdog.sh');
 });

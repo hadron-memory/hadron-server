@@ -19,7 +19,7 @@ import { db } from '../../../integrations/db/client.js';
 import { cleanDb } from '../../../test/helpers.js';
 import { generateId } from '../../../lib/id.js';
 import { validateLoc } from '../../../lib/validateLoc.js';
-import { composeActionUrnV2 } from '../../../lib/urn.js';
+import { composeEventCodeUrnV2 } from '../../../lib/urn.js';
 import { resolvers, type Context } from './resolvers.js';
 
 vi.mock('../../../integrations/github/writeNodeToGit.js', () => ({
@@ -81,7 +81,7 @@ describe('#2972 — drift defence (evidence, green on main)', () => {
     // (see the MCP 2972 file), and the node's own URN line warns separately
     // (safeUrnEmit) — only the action-URN repair signal is this pin's subject.
     const repair = warn.mock.calls.filter(
-      (c) => String(c[0]).startsWith('[Node.actionUrn]') && String(c[0]).includes(teamMemoryId),
+      (c) => String(c[0]).startsWith('[Node.eventCodeUrn]') && String(c[0]).includes(teamMemoryId),
     );
     expect(repair).toHaveLength(1);
     expect(String(repair[0]?.[0])).toContain('needs repair');
@@ -176,7 +176,7 @@ describe('#2972 — validator parity (evidence, green on main)', () => {
         try { validateLoc(`register:${code}`); return false; } catch { return true; }
       })();
       const composeThrows = (() => {
-        try { composeActionUrnV2('parity-root', 'team-agent', code); return false; } catch { return true; }
+        try { composeEventCodeUrnV2('parity-root', 'team-agent', code); return false; } catch { return true; }
       })();
       expect(
         { code, validateLocThrows, composeThrows },

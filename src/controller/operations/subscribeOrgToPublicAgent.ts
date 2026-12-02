@@ -2,6 +2,7 @@ import { GraphQLError } from 'graphql';
 import type { Prisma } from '../../generated/prisma/index.js';
 import { requireOrgRole, type Context } from '../../api/graphql/schema/resolvers.helpers.js';
 import { ensureAgentOrgGrant } from './ensureAgentOrgGrant.js';
+import { withLicenceInstallGrantRequests } from '../../lib/grants/installRequests.js';
 
 /**
  * The subscribe rule of `createAgentOrgGrant`, re-run on the transaction's own context: the org's
@@ -31,5 +32,7 @@ export async function subscribeOrgToPublicAgentInTx(
   createdBy: string | null,
 ): Promise<void> {
   await assertMaySubscribeOrgToPublicAgent(txCtx, orgId, agentId);
-  await ensureAgentOrgGrant(tx, orgId, agentId, { createdBy });
+  // #4175: the licence can newly derive-install the agent in the org's Apps; those installs write its grant requests as pending grants.
+  await withLicenceInstallGrantRequests(tx, { orgId, agentId, triggeredByUserId: txCtx.userId ?? null },
+    () => ensureAgentOrgGrant(tx, orgId, agentId, { createdBy }));
 }

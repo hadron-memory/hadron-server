@@ -1,7 +1,7 @@
 -- #5485 (Holger, 2026-11-28) — the task role family, stage 1 of the retype of tasks and processes to node type
 -- `system` (the instruction class), and the database rule for the task roles. The ONE source of this SQL: included
 -- verbatim by prisma/post-push.sql (dev DB, test template, CI), after boot-prompt-invariants.sql, and copied into
--- 20261128020000_task_role_family (prod, which does not run post-push.sql). Change it only together with a new
+-- 20261202120000_task_role_family (prod, which does not run post-push.sql). Change it only together with a new
 -- migration that carries the new text. Idempotent: a second run finds no row to change.
 --
 -- It NEVER refuses: there is no RAISE EXCEPTION in it, and every row class the CHECK at its end would refuse is

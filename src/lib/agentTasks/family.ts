@@ -93,6 +93,9 @@ const VENDOR_TIER_SHAPES: ReadonlyArray<readonly [RegExp, ModelTier]> = [
   [new RegExp(`^glm-${GLM_VERSIONS}-(?:air|flash)$`), 'low'],
   [new RegExp(`^gpt-${GPT_VERSIONS}(?:-(?:luna|codex))?$`), 'mid'],
   [new RegExp(`^gpt-${GPT_VERSIONS}-(?:mini|nano)$`), 'low'],
+  // #5796 (#5791 slice 4): the two gpt-6.1 ids the roster reports, placed exactly and `mid` (PROPOSED, like the standard gpt line above).
+  // Plain `gpt-6.1` and its `-luna`/`-codex`/`-mini`/`-nano` variants stay null until someone places them, so `6.1` is not added to GPT_VERSIONS.
+  [/^gpt-6\.1-(?:sol|terra)$/, 'mid'],
   [deepseek('pro'), 'high'],
   [deepseek('flash'), 'low'],
 ];

@@ -1,5 +1,5 @@
 -- #3668 (S1a): the database half of the grant row, its events and the actions table. One source; the newest migration to
--- carry it (today 20261124180000_qualify_grant_merge_proof) ends with it verbatim (pinned by src/lib/grants/grantRow3668.test.ts), and
+-- carry it (today 20261129120000_grant_agent_requester_withdraw) ends with it verbatim (pinned by src/lib/grants/grantRow3668.test.ts), and
 -- post-push.sql applies it.
 --
 -- GRANTS. Exactly one holder (a user, an agent, a worker or an App); the CHECK cannot pass on NULL, because
@@ -53,7 +53,8 @@ ALTER TABLE grants ADD CONSTRAINT chk_grants_shape CHECK (
   -- revoked_at NULL) stays admitted exactly as before #4767: the equal-timestamp line below reads such a row as NULL, a
   -- CHECK passes on NULL, and the #4001 lifecycle negative control rides that tolerance.
   (revoked_by IS NULL OR revoked_at IS NOT NULL) AND
-  (revoked_at IS NULL OR revoked_by IS NOT NULL OR (withdrawn_at IS NOT NULL AND requested_by_run_id IS NOT NULL)) AND
+  -- #4175: an install-written row (requested_by_agent_id) is an agent's own request too, so its withdrawal through a run is personless.
+  (revoked_at IS NULL OR revoked_by IS NOT NULL OR (withdrawn_at IS NOT NULL AND (requested_by_run_id IS NOT NULL OR requested_by_agent_id IS NOT NULL))) AND
   (revoked_by IS NULL OR revoked_by <> '') AND
   (withdrawn_at IS NULL OR (withdrawn_at = revoked_at AND activated_at IS NULL)) AND
   -- #4180: a departure cause only on a departed row, and only a cause of the holder's own kind (codes carry no wording, R5).
@@ -66,6 +67,14 @@ ALTER TABLE grants ADD CONSTRAINT chk_grants_shape CHECK (
                                                               'AGENT_IMPORTER_DELETED', 'AGENT_IMPORT_REMOVED', 'AGENT_LICENSE_REVOKED',
                                                               'AGENT_LICENSE_EXPIRED', 'ORG_DELETED'))
      OR (grantee_app_id IS NOT NULL AND holder_departure_reason = 'APP_DELETED'))))
+);
+-- #4175 (cor:acl:140:01, Holger 2026-11-22 item 3): a grant an install copied from an agent's grant-request node names THAT AGENT (the
+-- installed agent, or a base agent whose request passed down) as its requester, and is held by an agent (the installed one). No person,
+-- worker, session or run is its requester as well; the installing person is the actor of its CREATE event, never the requester.
+ALTER TABLE grants DROP CONSTRAINT IF EXISTS chk_grants_agent_requester;
+ALTER TABLE grants ADD CONSTRAINT chk_grants_agent_requester CHECK (
+  requested_by_agent_id IS NULL OR (requested_by_agent_id <> '' AND agent_id IS NOT NULL AND requested_by_user_id IS NULL AND requested_by_worker_id IS NULL
+                                    AND requested_by_session_id IS NULL AND requested_by_run_id IS NULL)
 );
 -- True when `old_id` was merged into `new_id` (a recorded merge), the only proof a person link may move on.
 CREATE OR REPLACE FUNCTION hadron_grant_link_merged(old_id text, new_id text) RETURNS boolean

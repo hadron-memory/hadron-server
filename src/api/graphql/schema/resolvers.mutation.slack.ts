@@ -8,8 +8,9 @@
 import { GraphQLError } from 'graphql';
 import { resolveAppRef } from '../../../lib/entityRef/appRef.js';
 import { resolveOrgRef } from '../../../lib/entityRef/orgRef.js';
-import { createSlackToolConnection, deleteSlackToolConnection } from '../../../lib/slackClient.js';
-import { dispatchChatToolTeardown, recordChatToolTeardown } from '../../../lib/chatToolTeardown.js';
+import { createSlackToolConnection, type SlackToolConnectionIdentity } from '../../../lib/slackClient.js';
+import { dispatchChatToolTeardown, recordChatToolTeardown, rejudgeAuthorityAfterToolCall, teardownRefusedCreate } from '../../../lib/chatToolTeardown.js';
+import { invalidIdentityToolConnectionId } from '../../../lib/chatToolInvalidIdentity.js';
 import type { Context } from './resolvers.helpers.js';
 import { isOrgMemberOrAdmin, requireOrgRole } from './resolvers.helpers.js';
 
@@ -35,8 +36,25 @@ export const slackMutations = {
     }
 
     // The tool validates both tokens live and derives the workspace + BOTH
-    // bot ids; the tokens go no further than this call.
-    const identity = await createSlackToolConnection('slack', { botToken, appToken, appId: defaultAppId }); // appId: the App the connection serves; it is part of the registrationKey
+    // bot ids; the tokens go no further than this call. An unusable identity
+    // (#5618) still leaves a registration at the tool holding the tokens —
+    // before #5618 this arm tore NOTHING down: the typed error names the tool
+    // connection id when one is usable, and this door records the guaranteed
+    // teardown intent for it before the refusal propagates unchanged (the
+    // client itself never deletes — the doors own the guaranteed path).
+    let identity: SlackToolConnectionIdentity;
+    try {
+      identity = await createSlackToolConnection('slack', { botToken, appToken, appId: defaultAppId }); // appId: the App the connection serves; it is part of the registrationKey
+    } catch (err) {
+      await teardownRefusedCreate(ctx.db, { kind: 'slack', provider: 'slack', toolConnectionId: invalidIdentityToolConnectionId(err) });
+      throw err;
+    }
+
+    // #5610: that call was a WAIT — authority is judged again at the write, on the live database state (the same
+    // requireOrgRole, so an admin whose membership or org ended during the call gets the same refusal a non-admin gets
+    // upfront). A refusal tears the fresh registration down through the guaranteed path (an intent, then the at-once
+    // delete) — kept OUTSIDE the try below, whose write-failure teardown records the same guaranteed intent (#5618).
+    await rejudgeAuthorityAfterToolCall(ctx, organizationId, { kind: 'slack', provider: identity.provider, toolConnectionId: identity.id });
 
     // EVERY failure past this point tears the tool row down — otherwise the
     // tool would hold encrypted tokens + a socket with no core row and no
@@ -65,13 +83,14 @@ export const slackMutations = {
         },
       });
     } catch (err) {
-      // #4829: with an idempotent registration the tool can hand back an id a LIVE core row already holds (a repeat or
-      // concurrent registration of the same install by the same App). Tear the tool row down only if no live core row
-      // holds it, or the winner's connection would point at a deleted tool row. A failed lookup skips the teardown.
-      const heldByCore = await ctx.db.slackConnection
-        .count({ where: { toolConnectionId: identity.id, deletedAt: null } })
-        .then((n) => n > 0, () => true);
-      if (!heldByCore) void deleteSlackToolConnection('slack', identity.id);
+      // #5618: the write-failure teardown is the GUARANTEED path, not a bare fire-and-forget delete: ONE intent
+      // (connection_id NULL — no row was written), recorded ATOMICALLY with the liveness judgment, the delete attempted
+      // at once, the sweep retrying a lost or unconfirmed one. #4829: with an idempotent registration the tool can hand
+      // back an id a LIVE core row already holds (a repeat or concurrent registration of the same install by the same
+      // App) — the judgment protects it, so the winner's connection never points at a deleted tool row. The old
+      // separate liveness lookup is gone: it failed OPEN (a fault read as "held" and skipped the teardown entirely),
+      // while a fault recording here alarms (chat_tool_teardown.refused_create_unrecorded) and never masks this refusal.
+      await teardownRefusedCreate(ctx.db, { kind: 'slack', provider: identity.provider, toolConnectionId: identity.id });
       // A concurrent duplicate hits the PARTIAL unique
       // (slack_connections_org_team_active_uniq) — same answer as the
       // pre-check, which only exists for the friendly common case.

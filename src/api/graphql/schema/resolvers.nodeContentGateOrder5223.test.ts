@@ -9,6 +9,13 @@
  * #5432 (cor:dmo:060:19, Holger answer A): the restore door no longer measures size at all — a
  * restore is byte-identical to the revision it restores. Door 2 below stays as the pin of that
  * door's locked-row role gate, which the exemption does not touch.
+ *
+ * Placement note (carried over from the restore door's removed size check): #5223 orders the
+ * role-writer and authoring gates before the ceiling, not every content check. Two payload-dependent
+ * content refusals — assertNoMintedSpecUnmark (#1468) and assertIncludesWritable (#2040) — stay AFTER
+ * the ceiling on the update and merge doors (main's order). The search-and-replace family differs:
+ * assertNoMintedSpecUnmark runs BEFORE the ceiling there (the GraphQL apply and the MCP ceiling paths).
+ * The restore door no longer measures size at all (#5432), so nothing here pins any order for it.
  */
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApolloServer } from '@apollo/server';
@@ -95,11 +102,10 @@ describe('#5223 door 2 — restoreNodeRevision: the locked row\'s role gate stil
   // is byte-identical to its revision — so what stays pinned here is the role gate itself:
   // a demoted writer is refused whatever the stored size, and nothing is written.
   it('a rule that appears under the revision lock refuses a demoted writer', async () => {
-    cap('');
-    const n = await node('n', { role: 'policy', content: a(2000) });
+    // No size setup: the restore door is exempt from the ceiling (#5432), so the stored size is irrelevant here.
+    const n = await node('n', { role: 'policy', content: 'original' });
     await gql(UPDATE, { input: { ref: n.id, content: 'short' } });
     const rev = await db.nodeRevision.findFirstOrThrow({ where: { nodeId: n.id } });
-    cap(1000);
     await db.orgMember.updateMany({ where: { userId: u }, data: { role: 'CONTRIBUTOR' } });
     // A raw pg connection on the per-worker DATABASE_URL (never TEST_DATABASE_URL): the same
     // database the server under test pools into. Raw SQL is unavoidable here — the rulebook must

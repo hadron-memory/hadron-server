@@ -1,0 +1,133 @@
+/**
+ * #5557 — marked closes a fence on a line that holds the opener's run, then any backticks and tildes, then blanks (its fences rule); CommonMark
+ * and markdown-it allow only blanks after the run. A body whose fence only marked closes that way must not get a closing line that OPENS a fence
+ * in marked: the scan's marked walk models marked's closer for ordinary fence lines, so the probe after such a body is live in marked and the
+ * pass closes only the fence CommonMark keeps open. The first two bodies are Elena's 4000-body fuzz repros against #5554 (issue #5557);
+ * the third is the same rule for a tilde fence.
+ *
+ * The harness is fenceAtEnd5523.test.ts's: each body goes through `renderSpecDocument` as a part's body, each reader makes HTML of the document,
+ * and linkedom and parse5 judge the next part's anchor.
+ */
+import * as commonmark from 'commonmark';
+import { parseHTML } from 'linkedom';
+import MarkdownIt from 'markdown-it';
+import { marked } from 'marked';
+import { parse } from 'parse5';
+import { describe, expect, it } from 'vitest';
+import { renderSpecDocument, type DocInput, type DocPart } from './render.js';
+import { closeFenceAtEnd, neutraliseBodyEnd } from './unterminatedHtml.js';
+
+const reader = new commonmark.Parser();
+const writer = new commonmark.HtmlRenderer();
+const markdownIt = new MarkdownIt({ html: true });
+const RENDERERS: Record<string, (md: string) => string> = {
+  'commonmark.js': (md) => writer.render(reader.parse(md)),
+  'markdown-it': (md) => markdownIt.render(md),
+  marked: (md) => marked.parse(md, { async: false }),
+  raw: (md) => md,
+};
+const NAMES = Object.keys(RENDERERS);
+const MARKDOWN = NAMES.filter((n) => n !== 'raw');
+const RAW = new Set(['textarea', 'script', 'style', 'title', 'xmp', 'iframe', 'noembed', 'noframes', 'noscript', 'plaintext', 'pre', 'code']);
+const RAW_SELECTOR = [...RAW, 'template'].join(',');
+
+interface TreeNode { nodeName: string; tagName?: string; value?: string; attrs?: { name: string; value: string }[]; childNodes?: TreeNode[]; content?: TreeNode }
+function locate(node: TreeNode, id: string, inRaw: boolean, inTemplate: boolean): { el: TreeNode; live: boolean } | null {
+  for (const child of [...(node.childNodes ?? []), ...(node.content ? [node.content] : [])]) {
+    const intoTemplate = inTemplate || child === node.content;
+    if (child.attrs?.some((a) => a.name === 'id' && a.value === id)) return { el: child, live: !intoTemplate && !inRaw };
+    const found = locate(child, id, inRaw || RAW.has(child.tagName ?? ''), intoTemplate);
+    if (found) return found;
+  }
+  return null;
+}
+const shownText = (node: TreeNode): string => (node.childNodes ?? []).map((c) => (c.nodeName === '#text' ? c.value ?? '' : shownText(c))).join('');
+
+const part = (loc: string, name: string, body: string | null): DocPart => ({
+  loc, name, body, isPlaceholder: false, superseded: false, supersededBy: [], approval: { state: 'NOT_APPROVED', revision: null } as DocPart['approval'], minted: false,
+});
+const docOf = (bodies: string[]): string => {
+  const input: DocInput = {
+    memory: 'x:specs', renderedAt: new Date('2026-11-29T12:00:00Z'), feature: part('f:1', 'Feature one', null),
+    parts: bodies.map((b, i) => part(`f:1:0${i + 1}`, `Rule ${i + 1}`, b)), links: new Map(),
+  };
+  return renderSpecDocument(input);
+};
+
+/** Whether the anchor of the LAST part (`f-1-0N`) and its heading and state line survive in `renderer`'s reading. */
+function lives(bodies: string[], renderer: string): boolean {
+  const last = bodies.length;
+  const page = `<!doctype html><html><body>${RENDERERS[renderer]!(docOf(bodies))}</body></html>`;
+  const id = `f-1-0${last}`;
+  const { document } = parseHTML(page);
+  const el = document.getElementById(id);
+  const linkedomLives = el !== null && el.tagName === 'A' && [...el.attributes].length === 1 && el.closest(RAW_SELECTOR) === null
+    && (document.body.textContent ?? '').includes(`Rule ${last}`) && (document.body.textContent ?? '').includes('Approval: NOT_APPROVED');
+  const tree = parse(page) as unknown as TreeNode;
+  const found = locate(tree, id, false, false);
+  const parse5Lives = found !== null && found.live && found.el.tagName === 'a' && found.el.attrs?.length === 1 && shownText(tree).includes(`Rule ${last}`);
+  return linkedomLives && parse5Lives;
+}
+/** The readers that lose the last part's anchor when the part before it ends with `body` (the part with a body is the first of two, so the anchor under test is the second part's). */
+const losers = (body: string, names = NAMES): string[] => names.filter((r) => !lives([body, 'ok'], r));
+
+
+// Elena's fuzz repros (#5557): marked closes the fence on line 2, CommonMark and markdown-it keep it open.
+const REPROS: [string, string][] = [
+  ['a run then tildes', '```\n````````~~~~'],
+  ['an indented opener with tildes in its info string, a closer with a trailing backtick', '  ```~~~~~~~\n```~~~~`'],
+  // The same rule for a tilde fence: `~~~` then backticks closes it in marked alone.
+  ['a tilde run then backticks', '~~~\nx\n~~~``'],
+];
+
+describe('#5557: a fence only marked closes keeps the next anchor live in every reader', () => {
+  it.each(REPROS)('%s', (_label, body) => {
+    expect(losers(body)).toEqual([]);
+  });
+
+  // The pass adds two lines. In marked, which has already closed the body's fence, the first OPENS a fence (a run with an info string) and
+  // the bare run closes it: the two are one complete, empty fence. In CommonMark the first is code in the fence the body left open, and
+  // the bare run closes that fence. Either way nothing stays open after them.
+  it.each(REPROS)('%s: the added lines are one complete fence in marked and the close of the open fence in CommonMark', (_label, body) => {
+    const out = closeFenceAtEnd(body);
+    expect(out.startsWith(body)).toBe(true);
+    const added = out.slice(body.length).split('\n').filter((l) => l !== '');
+    expect(added.length).toBe(2);
+    expect(marked.lexer(out).at(-1)).toMatchObject({ type: 'code', raw: added.join('\n') });
+    const blocks: commonmark.Node[] = [];
+    for (let child = reader.parse(out).firstChild; child; child = child.next) blocks.push(child);
+    expect(blocks.at(-1)?.type).toBe('code_block');
+    expect(blocks.at(-1)?.literal?.endsWith(`${added[0]}\n`)).toBe(true);
+  });
+
+  it.each(REPROS)('%s: the output is a fixed point', (_label, body) => {
+    const once = neutraliseBodyEnd(body);
+    expect(neutraliseBodyEnd(once)).toBe(once);
+  });
+});
+
+describe('#5557: what must hold', () => {
+  it.each([
+    ['a closer both accept (spaces only)', '```\nx\n```   '],
+    ['a longer closer both accept', '```\nx\n`````'],
+  ])('%s comes back as it is', (_label, body) => {
+    expect(neutraliseBodyEnd(body)).toBe(body);
+    expect(losers(body, MARKDOWN)).toEqual([]);
+  });
+
+  it.each([
+    ['a shorter run with extra characters does not close in marked either', '````\nx\n```~~~~'],
+    ['another character\'s run does not close', '```\nx\n~~~`'],
+  ])('%s: the fence is closed for every reader', (_label, body) => {
+    expect(losers(body)).toEqual([]);
+    expect(neutraliseBodyEnd(body)).not.toBe(body);
+  });
+});
+
+describe('#5557: marked allows only spaces after a closing run', () => {
+  // CommonMark closes on the run then a tab; marked's closer takes spaces only, so the fence stays open there (marked alone hides the probe).
+  it('a run then a tab: the anchor is live in every reader', () => {
+    const body = '```\nx\n```\t';
+    expect(losers(body)).toEqual([]);
+  });
+});

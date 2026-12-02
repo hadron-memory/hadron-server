@@ -309,8 +309,14 @@ export const ALARM_EVENT_TYPES = [
   'alarm.post-limit',
   // #4231: a worker whose platform starts keep failing (three in an hour). Task-less; its episode lives in `start_failing_episodes`.
   'alarm.start-failing',
+  // #5704 (Holger QAI, answer A): a host has reported for longer than the App's `relaunchAlarmMinutes` that it cannot bring
+  // a worker back. Task-less; its episode lives in `relaunch_stuck_episodes`.
+  'alarm.relaunch-stuck',
   // #4233: a host whose sweep stopped reporting (S10 of #4229). Task-less and workerless; its episode lives in `host_sweep_episodes`.
   'alarm.stale-sweep',
+  // #5735: a host that stopped delivering wakes and chat. Task-less and workerless; its episode lives in
+  // `host_delivery_episodes`, and its end by an acknowledgement is a `host.delivery-recovered` event.
+  'alarm.host-delivery',
   // #3819 slice 1: a family/tier/role combination the platform could not give work to (cor:agt:060:14). Task-less and
   // workerless, with an empty chain; its episode lives in `saturation_episodes`.
   'alarm.saturation',

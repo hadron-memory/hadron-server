@@ -106,7 +106,7 @@ beforeAll(async () => {
   const nodeB = await db.node.create({ data: { id: generateId(), memoryId: memory.id, loc: 'fault-node-b', name: 'fault-node-b', content: 'b' } });
 
   urn.node = { mine: emitNodeUrnV2(memory.urn, 'fault-node'), unknown: emitNodeUrnV2(memory.urn, 'no-such-node') };
-  urn.action = { mine: `hrn:action:${agent.urn}:${CODE}`, unknown: `hrn:action:${agent.urn}:no.such.code` };
+  urn.action = { mine: `hrn:eventcode:${agent.urn}:${CODE}`, unknown: `hrn:eventcode:${agent.urn}:no.such.code` };
 
   // Two live nodes both hold one OLD node address (#1079 node-alias map). For
   // a caller who can read neither claimant, resolveNodeRefForCaller conceals
@@ -152,7 +152,7 @@ describe('#3130 resolveUrn node arm and action-arm entry lookup: a fault is a fa
   it.each(ARMS)('control: the owner resolves the %s fixture with no fault', async (arm) => {
     const r = await gql('owner', urn[arm].mine);
     expect(r.errors, arm).toBeUndefined();
-    expect(r.data?.resolveUrn, arm).toMatchObject({ kind: arm === 'node' ? 'node' : 'action' });
+    expect(r.data?.resolveUrn, arm).toMatchObject({ kind: arm === 'node' ? 'node' : 'eventcode' });
   });
 
   it('node arm: a DB fault in the node-ref lookup surfaces the generic internal-fault envelope', async () => {
@@ -192,7 +192,7 @@ describe('#3130 resolveUrn node / action entry: refusals stay byte-identical', (
     for (const u of [
       'hrn:node:no-root-only', // not fully qualified
       `hrn:node:${agentUrn}`, // a memory-less shape
-      `hrn:action:${agentUrn}:BAD CODE!`, // charset
+      `hrn:eventcode:${agentUrn}:BAD CODE!`, // charset
     ]) {
       const r = await gql('owner', u);
       expect(r, u).toEqual({ status: 200, data: { resolveUrn: null }, errors: undefined });

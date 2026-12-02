@@ -1,6 +1,6 @@
 import { resolveAppInstallation, listAppInstallations } from '../../../lib/appInstallations.js';
 /**
- * #3287 — `Query.actionRegisterIndex`: an App's action-register index, computed
+ * #3287 — `Query.actionRegisterIndex`: an App's event code register index, computed
  * at read (ruling 0101 A: no stored edge; ruling 0102 A: one server field the
  * CLI and the portal share). cor:agt:110:04 Relationships, cor:agt:110:03.
  *
@@ -23,7 +23,7 @@ import { resolveParticipatedApp } from './resolvers.agentTask.js';
 import { locateTeamAgent } from './resolvers.worker.js';
 import { agentBaseChains } from '../../../lib/agentBase.js';
 import { inheritable, registerTaskLoc } from '../../../lib/actionRegister/lookup.js';
-import { emitActionUrnV2, emitEntityUrnV2, registerEntryCode } from '../../../lib/urnEmit.js';
+import { emitEventCodeUrnV2, emitEntityUrnV2, registerEntryCode } from '../../../lib/urnEmit.js';
 import { resolveAgentRef } from '../../../lib/entityRef/agentRef.js';
 import { AgentNotFoundError } from '../../../lib/entityRef/errors.js';
 import { filterReadableMemoryIds } from '../../../mcp/access-control.js';
@@ -32,7 +32,7 @@ import { currentActor } from '../../../lib/requestActor.js';
 type State = 'MAPPED' | 'UNRESOLVED' | 'UNMAPPED';
 export type ActionRegisterIndexEntry = {
   code: string; state: State;
-  actionUrn: string | null; entryUrn: string | null; definedBy: string | null;
+  eventCodeUrn: string | null; entryUrn: string | null; definedBy: string | null;
   taskLoc: string | null; taskUrn: string | null;
 };
 export type ActionRegisterIndexPage = { entries: ActionRegisterIndexEntry[]; total: number; hasMore: boolean };
@@ -118,9 +118,9 @@ function nearest<R extends { memoryId: string; nodeType: string; role: string | 
   return null;
 }
 
-/** The emitted action URN, or null for a stored code the emitter refuses (as `Node.actionUrn`). */
-function actionUrnOf(agentUrn: string, code: string): string | null {
-  try { return emitActionUrnV2(agentUrn, code); } catch { return null; }
+/** The emitted event code URN, or null for a stored code the emitter refuses (as `Node.eventCodeUrn`). */
+function eventCodeUrnOf(agentUrn: string, code: string): string | null {
+  try { return emitEventCodeUrnV2(agentUrn, code); } catch { return null; }
 }
 
 export async function loadActionRegisterIndex(tx: Prisma.TransactionClient, c: Context, args: Args): Promise<ActionRegisterIndexPage> {
@@ -194,13 +194,13 @@ export async function loadActionRegisterIndex(tx: Prisma.TransactionClient, c: C
     : [];
 
   const out: ActionRegisterIndexEntry[] = page.map((e) => {
-    if (!e.taskLoc) return { code: e.code, state: 'UNMAPPED', actionUrn: null, entryUrn: null, definedBy: null, taskLoc: null, taskUrn: null };
+    if (!e.taskLoc) return { code: e.code, state: 'UNMAPPED', eventCodeUrn: null, entryUrn: null, definedBy: null, taskLoc: null, taskUrn: null };
     const hit = nearest(askingChain, taskRows.filter((t) => t.loc === e.taskLoc));
     const taskUrn = hit && hit.row.isRunnable ? `hrn:node:${memUrn(hit.row.memoryId)}:${hit.row.loc}` : null;
     return {
       code: e.code,
       state: taskUrn ? 'MAPPED' : 'UNRESOLVED',
-      actionUrn: actionUrnOf(e.link.agentUrn, e.code),
+      eventCodeUrn: eventCodeUrnOf(e.link.agentUrn, e.code),
       entryUrn: `hrn:node:${memUrn(e.link.memoryId)}:${e.loc}`,
       definedBy: emitEntityUrnV2('agent', e.link.agentUrn),
       taskLoc: e.taskLoc,
@@ -209,6 +209,16 @@ export async function loadActionRegisterIndex(tx: Prisma.TransactionClient, c: C
   });
   return { entries: out, total: entries.length, hasMore: skip + page.length < entries.length };
 }
+
+/**
+ * #3669 gate decision 2: `actionUrn` stays on the entry as a deprecated alias an installed CLI or portal still
+ * selects, answering the SAME value as `eventCodeUrn` (the hrn:eventcode spelling), never the retired one.
+ */
+export const actionRegisterIndexFieldResolvers = {
+  ActionRegisterIndexEntry: {
+    actionUrn: (e: ActionRegisterIndexEntry): string | null => e.eventCodeUrn,
+  },
+};
 
 export const actionRegisterIndexQueries = {
   actionRegisterIndex: async (_: unknown, args: Args, ctx: Context): Promise<ActionRegisterIndexPage> =>

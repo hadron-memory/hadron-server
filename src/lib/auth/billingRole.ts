@@ -47,3 +47,25 @@ export type ThresholdRole = 'OWNER' | 'ADMIN' | 'CONTRIBUTOR' | 'READER';
 export function thresholdRoles(roles: readonly string[] | undefined): ThresholdRole[] | undefined {
   return roles?.filter((r): r is ThresholdRole => r !== 'BILLING');
 }
+
+/**
+ * #5097 (hrn:node:hadronmemory.com:specs:cor:api:010:01, Decided by Holger 2026-11-24, "Refuse"): is this a principal
+ * whose ONLY platform role is BILLING? Such a principal does the ledger writes and nothing else: it is refused on every
+ * authenticated surface that checks no role (GraphQL outside {@link BILLING_ONLY_FIELDS}, `/graphql/schema`, the
+ * session-outcome route, `/mcp`), so a leaked billing key cannot mint a successor key, create an organization, accept
+ * an invitation or open MCP.
+ *
+ * Judged on the request's resolved roles, which the HTTP auth reads from the stored user row on every request and an
+ * open MCP connection re-presents on every request, so a role change takes effect on the next request. BILLING beside
+ * another role is not billing-only (`updateUserRoles` refuses that list, ruling 10.1; a merge that unions roles is
+ * #5098). An App key carries no user and no roles, and an impersonated session carries `roles: []`, so neither is ever
+ * billing-only here.
+ */
+export function isBillingOnlyPrincipal(auth: { userId?: string; roles?: readonly string[] } | null | undefined): boolean {
+  if (!auth?.userId) return false;
+  const roles = auth.roles ?? [];
+  return roles.length > 0 && roles.every((r) => r === 'BILLING');
+}
+
+/** #5097: the GraphQL root fields a billing-only principal may select: the two ledger writes, and `__typename`. */
+export const BILLING_ONLY_FIELDS: ReadonlySet<string> = new Set(['grantCredits', 'adjustCredits', '__typename']);

@@ -1,0 +1,95 @@
+name: Object Store (real)
+
+# #5499: the real-store suite (src/integrations/objectstore/s3/realStore.test.ts) against the pinned SeaweedFS image that
+# local dev and QA run (docker-compose.yaml, `s3` and `s3-init`), so that store, its init script and the S3 client's calls
+# cannot rot silently. The suite is opt-in everywhere else (OBJECTSTORE_TEST_ENDPOINT, like BUS_TEST_NATS_URL), so the
+# unit-test workflow never starts a store. This job starts the compose services themselves, not a copy of their settings,
+# so a change to the image digest, the init script or the published address is exercised here.
+#
+# Filtered to the files that can change the answer. Not in the merge queue (advisory, and a queue run adds nothing a
+# PR-head run does not show), and read-only with no secrets.
+
+on:
+  pull_request:
+    paths:
+      - 'scripts/objectstore/**'
+      - 'docker-compose.yaml'
+      - 'src/integrations/objectstore/**'
+      - 'src/lib/asset/**'
+      - 'src/jobs/reapOrphanAssetObjects.ts'
+      - '.github/workflows/object-store-real.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'scripts/objectstore/**'
+      - 'docker-compose.yaml'
+      - 'src/integrations/objectstore/**'
+      - 'src/lib/asset/**'
+      - 'src/jobs/reapOrphanAssetObjects.ts'
+      - '.github/workflows/object-store-real.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  object-store-real:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      # Test 4 runs the orphan reaper, whose row lookups go through Prisma; vitest pins DATABASE_URL to the test database.
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/hadron_test
+      TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/hadron_test
+    services:
+      postgres:
+        image: pgvector/pgvector:pg17
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: hadron_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'pnpm'
+
+      - run: pnpm install --frozen-lockfile
+
+      - run: pnpm prisma generate
+
+      # The dev compose's own `s3` service (pinned by digest, healthcheck on /healthz) and its one-shot init, which creates
+      # the bucket, asserts it is usable and private, and applies CORS for http://localhost:5173. Only these two services
+      # are started: the compose file's database and bus are not needed here.
+      - name: Start the dev object store and initialise it
+        run: |
+          docker compose up -d --wait s3
+          docker compose run --rm s3-init
+
+      - name: Run the real-store suite against it
+        env:
+          OBJECTSTORE_TEST_ENDPOINT: http://127.0.0.1:9000
+        run: pnpm vitest run src/integrations/objectstore/s3/realStore.test.ts --reporter=json --outputFile=real-store.json
+
+      # A skipped suite reads as green, and this job exists so the store cannot rot silently: require that the four
+      # checks ran and passed.
+      - name: The suite ran, not skipped
+        run: |
+          jq -e '.numPassedTests == 4 and .numFailedTests == 0 and .numPendingTests == 0' real-store.json \
+            || { jq '{passed: .numPassedTests, failed: .numFailedTests, pending: .numPendingTests}' real-store.json; exit 1; }
+
+      - name: Store logs on failure
+        if: failure()
+        run: docker compose logs --no-color s3 s3-init | tail -200

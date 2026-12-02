@@ -22,15 +22,19 @@ import { currentActor } from './requestActor.js';
  *
  * Until #5453 the compiled node was told apart by a node type of its own and
  * source and compiled both carried the bare role. That type is retired: the
- * migration 20261128010000_definition_node_roles leaves no row holding it and the
- * CHECK in prisma/boot-prompt-invariants.sql keeps it out. Two guards:
+ * migration 20261129130000_definition_node_roles leaves no row holding it and the
+ * CHECK in prisma/boot-prompt-invariants.sql keeps it out. One guard:
  *
  *  - A: a generic write never produces, edits or strips a compiled node.
  *       Only the compile (S9) writes one, through {@link withCompileWrite}.
- *  - B: a worker session never edits a boot prompt (cor:agt:040:11). Its reach is
- *       the boot prompt ITSELF (source, compiled, the bare role), never a rule: a
- *       rule was outside the family before #5453, and PR A changes no one's write
- *       access.
+ *
+ * There was a second, B: a worker session never wrote a boot prompt (cor:agt:040:11, ruling 0267), on every
+ * door, whatever its holder could write. #5453 Ask 5 removed it (Holger, 2026-11-27: "The workers must be able
+ * to update their boot prompts. [...] The humans then must approve them."; decision record
+ * hrn:node:hadronmemory.com:hadron-dev-team-shared:decisions:2026-11-27-holger-rulings-to-bo-system-nodes-and-roles,
+ * section 4b). A worker session now writes a source and a rule wherever the memory's own write gate admits
+ * it, as it writes any other node there, with no grant. What still holds a worker session back is approval
+ * (src/lib/bootPromptApproval.ts) and guard A, which asks nothing about who is calling.
  */
 
 /** The boot-prompt family: this role, and every role that starts `prompt.boot.`. */
@@ -57,12 +61,16 @@ export const RETIRED_COMPILED_BOOT_PROMPT_NODE_TYPE = 'compiled-boot-prompt';
 
 /**
  * Whether `role` is in the boot-prompt family: `prompt.boot` or `prompt.boot.*`, or a LEGACY `boot-prompt` /
- * `boot-prompt.*` value. A rule is in it. A role elsewhere in `prompt.*` is not.
+ * `boot-prompt.*` / `boot-prompt-rule` / `boot-prompt-rule.*` value. A rule is in it. A role elsewhere in `prompt.*` is
+ * not. The legacy rule spellings are in it so a write that still carries one (a mirrored file, an old client) cannot
+ * make a rule outside the manager-approved family (#5464 Gustav P2, #5461 Jonas part-1 P2-2). Its SQL twin is
+ * `hadron_is_boot_prompt_role` (prisma/boot-prompt-approval-invariants.sql).
  */
 export function isBootPromptRole(role: string | null | undefined): boolean {
   return typeof role === 'string' && (
     role === BOOT_PROMPT_ROLE || role.startsWith(`${BOOT_PROMPT_ROLE}.`)
-    || role === LEGACY_BOOT_PROMPT_ROLE || role.startsWith(`${LEGACY_BOOT_PROMPT_ROLE}.`));
+    || role === LEGACY_BOOT_PROMPT_ROLE || role.startsWith(`${LEGACY_BOOT_PROMPT_ROLE}.`)
+    || role === LEGACY_BOOT_PROMPT_RULE_ROLE || role.startsWith(`${LEGACY_BOOT_PROMPT_RULE_ROLE}.`));
 }
 
 /** Whether `role` marks a compiled boot prompt. Exact: no sub-kind of it is one. */
@@ -75,18 +83,53 @@ export function isCompiledBootPrompt(row: { role: string | null | undefined } | 
   return isCompiledBootPromptRole(row?.role);
 }
 
-/** Whether `role` is the rule leaf. Exact, so an unknown sub-kind stays under the stricter rules of a boot prompt itself. */
+/**
+ * Whether `role` is a rule: `prompt.boot.rule` or a sub-kind of it (`prompt.boot.rule.<x>`), or a legacy spelling of
+ * either (`boot-prompt-rule[.<x>]`, `boot-prompt.rule[.<x>]`). A sub-kind of a rule is a rule, so the migration's
+ * rename of `boot-prompt-rule.<x>` to `prompt.boot.rule.<x>` keeps it a rule (inherited by derived Agents, never
+ * compiled as a source; #5461 Jonas part-3 P2-2). Any other unknown sub-kind of the family stays under the stricter
+ * rules of a boot prompt itself. Its SQL twin is `NOT_INHERITED_SQL` (src/lib/effectiveSystemMemory.ts).
+ */
 export function isBootPromptRuleRole(role: string | null | undefined): boolean {
-  return role === BOOT_PROMPT_RULE_ROLE;
+  if (typeof role !== 'string') return false;
+  return [BOOT_PROMPT_RULE_ROLE, LEGACY_BOOT_PROMPT_RULE_ROLE, `${LEGACY_BOOT_PROMPT_ROLE}.rule`]
+    .some((r) => role === r || role.startsWith(`${r}.`));
 }
 
 /**
- * Whether `role` is the boot prompt ITSELF: in the family and not a rule (a source, a compiled prompt, the legacy
- * bare role, and any sub-kind this code does not know). The checks that cannot mean a rule use it: a base
- * Agent's boot prompt is never inherited (a base's rule is: derived Agents include it), and guard B.
+ * Whether `role` is the boot prompt ITSELF: in the family and not a rule (a source, a compiled prompt, the bare
+ * legacy role, and any sub-kind this code does not know). The check that cannot mean a rule uses it: a base
+ * Agent's boot prompt is never inherited (a base's rule is: derived Agents include it).
  */
 export function isBootPromptItselfRole(role: string | null | undefined): boolean {
   return isBootPromptRole(role) && !isBootPromptRuleRole(role);
+}
+
+/**
+ * #5647 (cor:agt:040:05): whether `role` is a boot-prompt PART that must be type `system` on every write: a source or a
+ * rule, today's spellings and the legacy ones {@link isBootPromptRole} recognises. The compiled role is not one: its own
+ * CHECK refuses another type and only a compile writes it. The database enforces this on every write (trigger
+ * `boot_prompt_part_type`, prisma/boot-prompt-part-type-invariants.sql, its SQL twin); a writer that diffs before it
+ * writes (the Git sync) applies it first, so a type the row never takes is not recorded as a change.
+ */
+export function isBootPromptPartRole(role: string | null | undefined): boolean {
+  return isBootPromptRole(role) && !isCompiledBootPromptRole(role);
+}
+
+/**
+ * #5647: the fields a write supplies, as the row will store them, for a writer that diffs before it writes. When the
+ * row is a boot-prompt source or rule (the role the write sets, else the row's `currentRole`), its `nodeType` is diffed
+ * as `system`, supplied or not, which is what the trigger stores: a type the row never takes is no change, and a type
+ * change a role write causes is recorded. The retired compiled type is left as given: its CHECK refuses it, and the
+ * refusal must stay loud.
+ */
+export function withBootPromptPartType<T extends Record<string, unknown>>(supplied: T, currentRole: string | null | undefined): T {
+  if (supplied.nodeType === RETIRED_COMPILED_BOOT_PROMPT_NODE_TYPE) return supplied;
+  const role = supplied.role !== undefined ? (supplied.role as string | null) : currentRole;
+  // Whether or not the write names a type: the row will store `system`, so a write that only gives an ordinary node
+  // the role records the type change the trigger makes (#5884 local and blind delta P2), and a stored `system` diffs
+  // as no change.
+  return isBootPromptPartRole(role) ? { ...supplied, nodeType: BOOT_PROMPT_NODE_TYPE } : supplied;
 }
 
 /**
@@ -100,19 +143,37 @@ export function isBootPromptSourceRole(role: string | null | undefined): boolean
 /**
  * What a row captured BEFORE the rename is written back as (a node revision, an Agent snapshot): the retired compiled
  * type becomes `system` / `prompt.boot.compiled`; the bare `boot-prompt` role and `boot-prompt.source` a source
- * (`prompt.boot.source`); `boot-prompt-rule` and `boot-prompt.rule` a rule; `boot-prompt.compiled` a compiled prompt.
- * A row already in today's form, and every other row, comes back as it is. A capture that holds no node type (a
- * pre-#620 revision) restores no type either: only its role is brought forward.
+ * (`prompt.boot.source`), and so does a `boot-prompt.compiled` ROLE on any other type; every other legacy family role
+ * as {@link modernBootPromptRole} says. A legacy row of type `info` becomes `system`; any other type is kept. A row already in today's form, and every
+ * other row, comes back as it is. A capture that holds no node type (a pre-#620 revision) restores no type either:
+ * only its role is brought forward.
  */
 export function modernBootPromptKind<T extends { nodeType?: string | null; role?: string | null }>(captured: T): T {
   if (captured.nodeType === RETIRED_COMPILED_BOOT_PROMPT_NODE_TYPE) {
     return { ...captured, nodeType: BOOT_PROMPT_NODE_TYPE, role: BOOT_PROMPT_COMPILED_ROLE };
   }
-  const role = captured.role === LEGACY_BOOT_PROMPT_ROLE || captured.role === `${LEGACY_BOOT_PROMPT_ROLE}.source` ? BOOT_PROMPT_SOURCE_ROLE
-    : captured.role === LEGACY_BOOT_PROMPT_RULE_ROLE || captured.role === `${LEGACY_BOOT_PROMPT_ROLE}.rule` ? BOOT_PROMPT_RULE_ROLE
-    : captured.role === `${LEGACY_BOOT_PROMPT_ROLE}.compiled` ? BOOT_PROMPT_COMPILED_ROLE : null;
+  const role = modernBootPromptRole(captured.role);
   if (role === null) return captured;
-  return { ...captured, role, ...(captured.nodeType == null ? {} : { nodeType: BOOT_PROMPT_NODE_TYPE }) };
+  // Only the default `info` becomes `system`, as in the migration's steps 2 and 3; any other type is somebody's choice
+  // and is kept, and a capture with no type restores none (#5461 Jonas delta N2).
+  return { ...captured, role, ...(captured.nodeType === 'info' ? { nodeType: BOOT_PROMPT_NODE_TYPE } : {}) };
+}
+
+/**
+ * A legacy family role written as today's (the TypeScript twin of the migration's steps 2 and 3), or null for a role
+ * that is not legacy. Before #5453 the node TYPE decided "compiled", so a legacy `boot-prompt.compiled` ROLE on any
+ * other type was a source and maps to one: only the retired type (handled by the caller) yields the compiled role, so
+ * a restore never forges a compiled marker (#5461 Jonas part-3 P2-1). `boot-prompt-rule[.<x>]` and
+ * `boot-prompt.rule[.<x>]` become `prompt.boot.rule[.<x>]`; every other `boot-prompt.<x>` becomes `prompt.boot.<x>`.
+ */
+export function modernBootPromptRole(role: string | null | undefined): string | null {
+  if (typeof role !== 'string') return null;
+  const L = LEGACY_BOOT_PROMPT_ROLE;
+  if (role === L || role === `${L}.source` || role === `${L}.compiled`) return BOOT_PROMPT_SOURCE_ROLE;
+  if (role === LEGACY_BOOT_PROMPT_RULE_ROLE) return BOOT_PROMPT_RULE_ROLE;
+  if (role.startsWith(`${LEGACY_BOOT_PROMPT_RULE_ROLE}.`)) return `${BOOT_PROMPT_RULE_ROLE}.${role.slice(LEGACY_BOOT_PROMPT_RULE_ROLE.length + 1)}`;
+  if (role.startsWith(`${L}.`)) return `${BOOT_PROMPT_ROLE}.${role.slice(L.length + 1)}`;
+  return null;
 }
 
 export type BootPromptOp = 'create' | 'update' | 'delete' | 'move' | 'merge' | 'restore' | 'import' | 'clone' | 'replace';
@@ -130,20 +191,12 @@ export function withCompileWrite<T>(fn: () => Promise<T>): Promise<T> {
 }
 
 /**
- * The worker session behind a git sync. The sync itself runs as the system
- * (#1610: its revisions name `system:github-sync`), so the requester is carried
- * here for guard B alone.
+ * The worker session behind this request, from the request's published actor. A Git sync runs as the system
+ * (#1610: its revisions name `system:github-sync`), so nothing inside one is bound to a worker: until #5453 the
+ * requester was carried into the sync for guard B alone, and went with it.
  */
-const syncCallerScope = new AsyncLocalStorage<{ workerId: string | null }>();
-
-/** Run a sync as the system while remembering which worker session asked for it. */
-export function withSyncCaller<T>(workerId: string | null, fn: () => Promise<T>): Promise<T> {
-  return syncCallerScope.run({ workerId }, fn);
-}
-
-/** The worker session behind this request: the actor, else the git sync's saved requester. */
 export function boundWorkerId(): string | null {
-  return currentActor().workerId ?? syncCallerScope.getStore()?.workerId ?? null;
+  return currentActor().workerId ?? null;
 }
 
 /** Whether the caller is inside {@link withCompileWrite}: the compile, and nothing a request can reach. */
@@ -180,35 +233,10 @@ export function assertNotCompiledBootPromptWrite(
   if (was) throw bootPromptCompiledWriteError(op, 'edits');
 }
 
-export function bootPromptWorkerSessionError(op: BootPromptOp): GraphQLError {
-  return new GraphQLError(
-    `BOOT_PROMPT_WORKER_SESSION_REFUSED: a worker session edits a boot prompt (${op}) only under a signed edit grant for its own source; otherwise its manager does it as themselves.`,
-    { extensions: { code: 'BOOT_PROMPT_WORKER_SESSION_REFUSED', op } },
-  );
-}
-
 /**
- * Guard B (cor:agt:040:11). Under a bound worker session, refuse a write whose
- * prior OR requested role is a boot prompt itself ({@link isBootPromptItselfRole}),
- * whatever the holder may write, so a session cannot strip or add the role to edit
- * around the rule. `nextRole` undefined means "unchanged". A rule is outside its
- * reach (#5453 PR A): a worker session wrote a rule before the rename and still does.
- */
-export function assertNoWorkerSessionBootPromptWrite(
-  priorRole: string | null | undefined,
-  nextRole: string | null | undefined,
-  op: BootPromptOp,
-): void {
-  if (inCompileScope()) return;
-  if (!boundWorkerId()) return;
-  if (isBootPromptItselfRole(priorRole) || isBootPromptItselfRole(nextRole === undefined ? priorRole : nextRole)) {
-    throw bootPromptWorkerSessionError(op);
-  }
-}
-
-/**
- * Both guards at one site, for a node's prior row and the requested change. `prior.role` is REQUIRED, not
+ * Guard A at a write site, for a node's prior row and the requested change. `prior.role` is REQUIRED, not
  * optional: the compiled marker is the role now, so a caller that did not read the role does not type-check.
+ * It judges the node and never the caller (#5453 Ask 5): a worker session gets the answer anyone gets.
  */
 export function assertBootPromptWriteAllowed(
   prior: { role: string | null } | null | undefined,
@@ -216,7 +244,6 @@ export function assertBootPromptWriteAllowed(
   op: BootPromptOp,
 ): void {
   assertNotCompiledBootPromptWrite(prior?.role, next.role, op, next.nodeType);
-  assertNoWorkerSessionBootPromptWrite(prior?.role, next.role, op);
 }
 
 /** Prisma `where` for the boot-prompt role family (a rule included; legacy values too). */
@@ -224,6 +251,7 @@ export const BOOT_PROMPT_ROLE_WHERE: { OR: Array<{ role: string | { startsWith: 
   OR: [
     { role: BOOT_PROMPT_ROLE }, { role: { startsWith: `${BOOT_PROMPT_ROLE}.` } },
     { role: LEGACY_BOOT_PROMPT_ROLE }, { role: { startsWith: `${LEGACY_BOOT_PROMPT_ROLE}.` } },
+    { role: LEGACY_BOOT_PROMPT_RULE_ROLE }, { role: { startsWith: `${LEGACY_BOOT_PROMPT_RULE_ROLE}.` } },
   ],
 };
 
@@ -242,8 +270,8 @@ export const NOT_COMPILED_BOOT_PROMPT_WHERE: { OR: [{ role: null }, { role: { no
 type NodeReader = { node: { findMany: (args: any) => Promise<Array<{ role: string | null }>> } };
 
 /**
- * Guard A and B over a set of existing node ids (delete, move, bulk): refuse
- * when any is compiled, or, under a worker session, a boot prompt itself.
+ * Guard A over a set of existing node ids (delete, move, bulk): refuse when any is a compiled boot prompt.
+ * The rows are read by the family and judged by the guard, so the rule stays in one place.
  */
 export async function assertNoBootPromptRows(db: NodeReader, nodeIds: string[], op: BootPromptOp): Promise<void> {
   if (nodeIds.length === 0 || inCompileScope()) return;
@@ -255,29 +283,10 @@ export async function assertNoBootPromptRows(db: NodeReader, nodeIds: string[], 
 }
 
 /**
- * A worker session's whole-memory copy or merge: refused when the source holds
- * any live boot-prompt node, source or compiled (cor:agt:040:11). A rule does not
- * count (guard B's reach). A no-op for any other caller, whose copy simply
- * excludes compiled nodes.
- */
-export async function assertNoBootPromptRowsForWorkerSession(
-  db: NodeReader & { node: { findFirst: (args: any) => Promise<unknown> } },
-  memoryId: string,
-  op: BootPromptOp,
-): Promise<void> {
-  if (!boundWorkerId() || inCompileScope()) return;
-  const hit = await db.node.findFirst({
-    where: { memoryId, deletedAt: null, ...BOOT_PROMPT_ROLE_WHERE, NOT: { role: BOOT_PROMPT_RULE_ROLE } },
-    select: { id: true },
-  });
-  if (hit) throw bootPromptWorkerSessionError(op);
-}
-
-/**
  * A merge folds a source node onto the target node at the same loc. Refuse,
  * before anything commits, when that target is a compiled boot prompt (only a
- * compile writes one) or, under a worker session, a boot-prompt source
- * (cor:agt:040:11). Source-only checks miss this: the written node is the target's.
+ * compile writes one). Source-only checks miss this: the written node is the target's.
+ * A fold onto a source or a rule of the target is an ordinary write of that node (#5453 Ask 5).
  */
 export async function assertNoBootPromptMergeCollisions(
   db: { node: { findFirst: (args: any) => Promise<unknown>; findMany: (args: any) => Promise<Array<{ role: string | null; loc: string }>> } },
@@ -289,8 +298,7 @@ export async function assertNoBootPromptMergeCollisions(
     where: { memoryId: targetMemoryId, deletedAt: null, ...BOOT_PROMPT_ROLE_WHERE },
     select: { role: true, loc: true },
   });
-  const worker = boundWorkerId();
-  const relevant = targets.filter((t) => isCompiledBootPrompt(t) || (worker && isBootPromptItselfRole(t.role)));
+  const relevant = targets.filter((t) => isCompiledBootPrompt(t));
   if (relevant.length === 0) return;
   const collides = await db.node.findFirst({
     where: { memoryId: sourceMemoryId, deletedAt: null, loc: { in: relevant.map((t) => t.loc) }, nodeType: { not: 'comment' }, AND: [NOT_COMPILED_BOOT_PROMPT_WHERE] },

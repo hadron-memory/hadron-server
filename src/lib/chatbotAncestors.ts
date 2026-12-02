@@ -95,14 +95,29 @@ export async function missingChatbotContainers(db: Db, memoryId: string, locs: r
  */
 export const DEFINITION_PARENT_NODE_TYPE = 'system' as const;
 
+/**
+ * #5435 (item 3): `createChatbotContainers` was handed a loc that is not a container parent. Callers pass only
+ * {@link missingChatbotContainers} output, so this is a contract breach, refused before anything is written.
+ */
+export class ChatbotContainerLocError extends Error {
+  readonly code = 'CHATBOT_CONTAINER_LOC_INVALID';
+  constructor() {
+    super('Not a chatbot container loc: only a family root (conversations, prompts) or prompts:<name> is created here.');
+    this.name = 'ChatbotContainerLocError';
+  }
+}
+
 /** Create the parents {@link missingChatbotContainers} returned, as empty `system` nodes with no role. */
 export async function createChatbotContainers(db: Db, memoryId: string, locs: readonly string[], createdBy: string | null): Promise<void> {
   if (locs.length === 0) return;
   const rows = [];
   for (const loc of locs) {
-    // Only a root (`conversations`, `prompts`) or a `prompts:<name>` parent is ever created here.
+    // Only a root (`conversations`, `prompts`) or a `prompts:<name>` parent is ever created here; anything else is
+    // refused by name before any row is written (#5435 item 3), never read through an unchecked map lookup.
     const parts = loc.split(':');
-    const root = ROOTS.get(parts[0]!)!;
+    const root = ROOTS.get(parts[0]!);
+    const isContainer = root != null && (parts.length === 1 || (parts.length === 2 && parts[0] === 'prompts' && parts[1] !== ''));
+    if (!root || !isContainer) throw new ChatbotContainerLocError();
     const name = parts.length === 1 ? root.name : parts[1]!;
     const description = parts.length === 1 ? root.description : `Parent of the prompt templates of the stages of conversation ${parts[1]}.`;
     rows.push({ id: generateId(), memoryId, loc, name, description, nodeType: DEFINITION_PARENT_NODE_TYPE, createdBy });

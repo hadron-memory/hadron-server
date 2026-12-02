@@ -656,6 +656,9 @@ export async function registerContextResetRecovery(
     // #3300 / cor:agt:050:27 part 3: retain the registered address, not a later address of the node or worker memory.
     data: { phase: 'checkpointed', recoveryRef: { checkpointNodeId: nodeId!, checkpointNodeUrn, sessionId: r.sessionId, taskId: r.taskId }, recoveryRegisteredAt: now },
   });
+  // #5532: the worker's own session now has this checkpoint to take once (a later reset registers its own, or null).
+  // Raw, so the session's updated_at does not move: the stop gate reads session activity since the claim as the old agent acting again (R5).
+  await tx.$executeRaw`UPDATE sessions SET pending_checkpoint_node_id = ${nodeId!} WHERE id = ${r.sessionId} AND ended_at IS NULL`;
   // Capture only; the transport publishes after the enclosing transaction commits.
   if (write) checkpointWritten?.(write);
   return step(registered);

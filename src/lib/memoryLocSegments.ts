@@ -15,58 +15,46 @@
  */
 import { Buffer } from 'node:buffer';
 import { Prisma, type PrismaClient } from '../generated/prisma/index.js';
-import { defaultExcludedNodeTypes } from './retrieval/defaultNodeTypes.js';
 
 type Db = PrismaClient | Prisma.TransactionClient;
 
 /** The indexed key expression (nodes_memory_segment_key_idx); the walk query inlines it and must match it unchanged. */
 export const SEGMENT_KEY_SQL = `(replace(loc, ':', chr(1))) COLLATE "C"`;
 
-/** #5452 — what a segments read may ask for beyond the defaults. */
-export interface SegmentEligibility {
-  /** `true` lists segments that `system` nodes make (cor:api:090:05); anything else keeps the default. */
-  includeSystemNodes?: boolean | null;
-}
-
 /**
- * #2836 / #5452 (cor:api:090:05): the node types a segment never comes from. findNodes' node-type default for
- * the same request (`defaultExcludedNodeTypes`: system and chat-message, or chat-message alone when the caller
- * asked for system nodes), plus comment, which segments always leave out.
+ * #5639 (cor:api:090:05, D-2026-11-30-R4): the node types a segment never comes from. Browsing shows every
+ * type by default, unlike search (#2836 had left out system and chat-message): only comment is left out.
  */
-export function segmentIneligibleNodeTypes(opts?: SegmentEligibility | null): readonly string[] {
-  return Object.freeze([...defaultExcludedNodeTypes(opts), 'comment']);
-}
+export const SEGMENT_INELIGIBLE_NODE_TYPES: readonly string[] = Object.freeze(['comment']);
 
-/** The default list (no flag): system, chat-message, comment. */
-export const SEGMENT_INELIGIBLE_NODE_TYPES: readonly string[] = segmentIneligibleNodeTypes();
-
-/** The partial index holding only eligible rows (prisma/migrations/20261106050000_nodes_segment_key_eligible_index). */
-export const SEGMENT_ELIGIBLE_INDEX = 'nodes_memory_segment_key_eligible_idx';
-
-/**
- * #5452 — its twin for a read that asked for system nodes: the same key, holding `system` rows too and still no
- * chat-message or comment rows (prisma/migrations/20261127234000_nodes_segment_key_with_system_index).
- */
-export const SEGMENT_WITH_SYSTEM_INDEX = 'nodes_memory_segment_key_with_system_idx';
+/** The partial index holding only default-eligible rows (prisma/migrations/20261201000000_nodes_segment_key_all_types_index). */
+export const SEGMENT_ELIGIBLE_INDEX = 'nodes_memory_segment_key_all_types_idx';
 
 /**
  * The eligible-row predicate, with the type list inlined as a SQL literal, never a bound parameter:
- * the planner can use a partial index only when it can prove the query's predicate implies the
+ * the planner can use the partial index only when it can prove the query's predicate implies the
  * index's, and it cannot prove that from a parameter. With `alias` omitted this is, byte for byte,
- * the WHERE clause of one of the two partial indexes (pinned against the migrations and post-push.sql):
- * `SEGMENT_ELIGIBLE_INDEX` by default, `SEGMENT_WITH_SYSTEM_INDEX` for `includeSystemNodes: true`. A chat
- * root holds tens of thousands of messages; as a row filter on the full index the walk would step over
- * every one (and the planner, expecting that, flips plans and JIT-compiles every read), so neither index
- * holds a message. A flagged read cannot use the first index (it holds no system row), which is why the
- * second exists; an unflagged read may be served by either, and system rows are then a row filter.
+ * the index's WHERE clause (pinned against the migration and post-push.sql). A chat root holds tens
+ * of thousands of messages; as a row filter on the full index the walk would step over every one
+ * (and the planner, expecting that, flips plans and JIT-compiles every read).
  */
-export function segmentEligibleSql(alias?: string, opts?: SegmentEligibility | null): string {
+export function segmentEligibleSql(alias?: string): string {
   const col = (c: string) => (alias ? `${alias}.${c}` : c);
-  const list = segmentIneligibleNodeTypes(opts).map((t) => {
+  const list = SEGMENT_INELIGIBLE_NODE_TYPES.map((t) => {
     if (!/^[a-z][a-z0-9-]*$/.test(t)) throw new Error(`segmentEligibleSql: unexpected node type literal ${JSON.stringify(t)}`);
     return `'${t}'`;
   }).join(',');
   return `${col('deleted_at')} IS NULL AND ${col('node_type')} <> ALL(ARRAY[${list}]) AND ${col('loc')} <> ''`;
+}
+
+/**
+ * The eligibility predicate of one read: the default one (the index's WHERE clause, so the partial index
+ * stays usable), and for a narrowed read ALSO the caller's types as a bound array. The validated list never
+ * holds comment, so the default conjunct is implied and only keeps the index provable.
+ */
+function eligibleSql(alias: string, nodeTypes: readonly string[] | null | undefined): Prisma.Sql {
+  const base = Prisma.raw(segmentEligibleSql(alias));
+  return nodeTypes ? Prisma.sql`${base} AND ${Prisma.raw(alias)}.node_type = ANY(${[...nodeTypes]}::text[])` : base;
 }
 
 export const LOC_SEGMENTS_DEFAULT_LIMIT = 20;
@@ -118,16 +106,17 @@ export function decodeLocSegmentsCursor(raw: string): Cursor | null {
  * One page. `memoryIds` and `excludeNodeIds` are the already-gated scope (readable set after
  * system-memory inheritance). `parent` is "" for the root. `after` is a decoded cursor.
  *
- * Eligible nodes match findNodes' defaults: live (not soft-deleted), not system/chat-message/comment, and not an overridden inherited node. A segment exists for a memory when an eligible
+ * Eligible nodes: live (not soft-deleted), not comment, of a listed type when `nodeTypes` is given (#5639, every type otherwise), and not an overridden inherited node. A segment exists for a memory when an eligible
  * node has loc `<parent>:<seg>` or starts with `<parent>:<seg>:` (root: `<seg>` / `<seg>:`).
- * #5452: `includeSystemNodes: true` makes `system` nodes eligible too; chat-message and comment never are.
  */
-export interface LocSegmentsArgs extends SegmentEligibility {
+export interface LocSegmentsArgs {
   memoryIds: string[];
   excludeNodeIds: string[];
   parent: string;
   limit: number;
   after: Cursor | null;
+  /** #5639: the validated list of node types that narrows the read; null/omitted is every type. */
+  nodeTypes?: readonly string[] | null;
 }
 
 export async function readLocSegments(db: Db, args: LocSegmentsArgs): Promise<LocSegmentsPage> {
@@ -148,10 +137,7 @@ export async function readLocSegments(db: Db, args: LocSegmentsArgs): Promise<Lo
 
 /** The exact hybrid walk statement, exported for application-query plan regressions. */
 export function locSegmentsWalkSql(args: LocSegmentsArgs): Prisma.Sql {
-  const { memoryIds, excludeNodeIds, parent, limit, after } = args;
-  // #5452: ONE eligibility for every leg of the statement (chooser, both skip legs, both flat blocks).
-  const eligible = (alias: 'probe_node' | 'n' | 'flat_node') =>
-    Prisma.raw(segmentEligibleSql(alias, { includeSystemNodes: args.includeSystemNodes }));
+  const { memoryIds, excludeNodeIds, parent, limit, after, nodeTypes } = args;
   // #3596 / ruling 0229: prove a flat prefix with a sibling-bounded ordered probe,
   // then scan only its index range; otherwise keep the skip-scan below.
   // Skip-scan over nodes_memory_segment_key_idx: ':' is chr(1) in the key, so one segment's locs are a
@@ -179,7 +165,7 @@ export function locSegmentsWalkSql(args: LocSegmentsArgs): Prisma.Sql {
             AND (replace(flat_node.loc, ':', chr(1))) COLLATE "C" >= ${prefixKey}::text COLLATE "C"
             ${upperBound('flat_node')}
             ${afterKey ? Prisma.sql`AND (replace(flat_node.loc, ':', chr(1))) COLLATE "C" > m.last_key COLLATE "C"` : Prisma.empty}
-            AND ${eligible('flat_node')}
+            AND ${eligibleSql('flat_node', nodeTypes)}
             AND NOT (flat_node.id = ANY(${excludeNodeIds}::text[]))
           ORDER BY (replace(flat_node.loc, ':', chr(1))) COLLATE "C" ASC
           LIMIT 64
@@ -195,7 +181,7 @@ export function locSegmentsWalkSql(args: LocSegmentsArgs): Prisma.Sql {
           WHERE probe_node.memory_id = m.memory_id
             AND (replace(probe_node.loc, ':', chr(1))) COLLATE "C" >= ${prefixKey}::text COLLATE "C"
             ${upperBound('probe_node')}
-            AND ${eligible('probe_node')}
+            AND ${eligibleSql('probe_node', nodeTypes)}
             AND NOT (probe_node.id = ANY(${excludeNodeIds}::text[]))
           ORDER BY (replace(probe_node.loc, ':', chr(1))) COLLATE "C" ASC
           OFFSET 0
@@ -211,7 +197,7 @@ export function locSegmentsWalkSql(args: LocSegmentsArgs): Prisma.Sql {
         WHERE n.memory_id = m.memory_id
           AND (replace(n.loc, ':', chr(1))) COLLATE "C" >= ${prefixKey}::text COLLATE "C"
           ${upperBound('n')}
-          AND ${eligible('n')}
+          AND ${eligibleSql('n', nodeTypes)}
           AND NOT (n.id = ANY(${excludeNodeIds}::text[]))
         ORDER BY (replace(n.loc, ':', chr(1))) COLLATE "C" ASC
         LIMIT 1
@@ -226,7 +212,7 @@ export function locSegmentsWalkSql(args: LocSegmentsArgs): Prisma.Sql {
           AND (replace(n.loc, ':', chr(1))) COLLATE "C" >=
               (${prefixKey}::text || replace(split_part(substr(w.loc, length(${prefix}::text) + 1), ':', 1), ':', chr(1)) || chr(2)) COLLATE "C"
           ${upperBound('n')}
-          AND ${eligible('n')}
+          AND ${eligibleSql('n', nodeTypes)}
           AND NOT (n.id = ANY(${excludeNodeIds}::text[]))
         ORDER BY (replace(n.loc, ':', chr(1))) COLLATE "C" ASC
         LIMIT 1

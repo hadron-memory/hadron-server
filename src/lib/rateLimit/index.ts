@@ -268,17 +268,37 @@ export async function admitRegexSearchRate(db: PrismaClient, identity: RateIdent
   }
 }
 
-// One regex statement in flight per caller, per process. A second concurrent attempt is refused (not queued) with the
-// same RATE_LIMITED code; the wait it names is the statement budget, the longest the first can still run. That is true
-// because provider.regexSearch applies `SET LOCAL statement_timeout` of regexSearchTimeoutMs() to its own statement (#415
-// slice 1), so the slot is freed at the budget at the latest.
+/**
+ * #5486, #5498 (cor:api:090:01): one regex statement in flight per caller, across the FLEET. A second concurrent attempt
+ * is refused (not queued) with the same RATE_LIMITED code; the wait it names is the statement budget, the longest the
+ * first can still run, because provider.regexSearch applies `SET LOCAL statement_timeout` of regexSearchTimeoutMs() to
+ * its own transaction (#415 slice 1).
+ *
+ * The slot is decided by `takeSlot`, which `run` must hand to the provider: a transaction-scoped advisory lock
+ * (`pg_try_advisory_xact_lock`) taken inside regexSearch's own transaction before the statement, so it is released at
+ * commit, rollback and a statement-timeout cancel, never left on a pooled connection's session. Its key is
+ * {@link regexSlotKey}: the identity the 10-per-60s window counts (the principal; the client address when there is
+ * none), never anything from the request. The in-memory set is only an early refusal within this process, so a
+ * same-process second attempt is refused before it spends the window; the lock decides.
+ */
 const regexInFlight = new Set<string>();
-export async function withRegexSearchSlot<T>(db: PrismaClient, identity: RateIdentity, budgetMs: number, run: () => Promise<T>): Promise<T> {
-  const key = identity.principal ?? `ip:${identity.ip ?? ''}`;
-  if (regexInFlight.has(key)) throw new RateLimited(REGEX_SEARCH_CLASS, Math.max(1, Math.ceil(budgetMs / 1000)));
+/** The caller's slot key text: the window's identity, class-prefixed so it cannot meet another lock class's key. */
+export function regexSlotKey(identity: RateIdentity): string {
+  return `regex-search:${identity.principal ?? `ip:${identity.ip ?? ''}`}`;
+}
+/** Takes the caller's fleet-wide slot in `tx` or refuses; given to `run` by {@link withRegexSearchSlot}. */
+export type RegexSlot = (tx: Prisma.TransactionClient) => Promise<void>;
+export async function withRegexSearchSlot<T>(db: PrismaClient, identity: RateIdentity, budgetMs: number, run: (takeSlot: RegexSlot) => Promise<T>): Promise<T> {
+  const key = regexSlotKey(identity);
+  const refusal = () => new RateLimited(REGEX_SEARCH_CLASS, Math.max(1, Math.ceil(budgetMs / 1000)));
+  if (regexInFlight.has(key)) throw refusal();
   regexInFlight.add(key);
   try {
     await admitRegexSearchRate(db, identity);
-    return await run();
+    // hashtextextended: a 64-bit key, so a collision with another caller (which would refuse them) is negligible.
+    return await run(async (tx) => {
+      const [{ taken }] = await tx.$queryRaw<Array<{ taken: boolean }>>`SELECT pg_try_advisory_xact_lock(hashtextextended(${key}, 0)) AS taken`;
+      if (!taken) throw refusal();
+    });
   } finally { regexInFlight.delete(key); }
 }

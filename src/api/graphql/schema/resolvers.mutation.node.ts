@@ -4,11 +4,9 @@ import { refNamesNothing } from '../../../lib/entityRef/refNamesNothing.js';
 import { assertNoGenericMessageSeqWrite } from '../../../lib/legacyMessageSeq.js';
 import { stampEmbeddingObligation } from '../../../services/embedding/obligation.js';
 // nodeMutations — extracted from resolvers.ts Mutation (split step 2). No behavior change.
-import { currentActor } from '../../../lib/requestActor.js';
 import { edgeDisplayOrder } from '../../../lib/edgeOrder.js';
 import { foreignEdgeMemoryIds } from '../../../lib/foreignEdgeMemories.js';
-import { assertBootPromptWriteAllowedOrGranted, spendEditGrantFor, graphqlEditFacts, withUpdateNodeDoor } from '../../../lib/grants/bootPromptGrant.js';
-import { assertBootPromptWriteAllowed, assertNoBootPromptRows, inCompileScope, isBootPromptItselfRole, isCompiledBootPrompt } from '../../../lib/bootPrompt.js';
+import { assertBootPromptWriteAllowed, assertNoBootPromptRows, inCompileScope, isCompiledBootPrompt, withBootPromptPartType } from '../../../lib/bootPrompt.js';
 import { COMMENT_NODE_TYPE, assertNotCommentWrite, commentError, commentGovernedError } from '../../../lib/comments/index.js';
 import { commentIdsAmong, hardDeleteThreadsOfTargets, restoreThreadsOfTargets, softDeleteThreadsOfTargets } from '../../../lib/comments/lifecycle.js';
 import { questionContainedError, isQuestionFamilyRole, refuseQuestionFamily, refuseUnderQuestionLog } from '../../../lib/questions/index.js';
@@ -105,6 +103,7 @@ import {
 import { resolveMemoryRef } from '../../../lib/entityRef/memoryRef.js';
 import { resolveNodeRevRef } from '../../../lib/entityRef/nodeRevRef.js';
 import { MemoryNotFoundError } from '../../../lib/asset/gate.js';
+import { retryOnDeadlock } from '../../../lib/serializableRetry.js';
 import { resolveNodeRefForCaller } from './resolvers.nodeRefAccess.js';
 import { resolveEdgeRef } from '../../../lib/entityRef/edgeRef.js';
 import { GraphQLError } from 'graphql';
@@ -144,6 +143,7 @@ import {
 } from '../../../lib/nodeMerge.js';
 import { mapChatSeqConflict } from '../../../lib/prismaErrors.js';
 import { assertStorableText, edgeTextFields } from '../../../lib/unstorableTextInput.js';
+import { assertNoReservedJsonKey } from '../../../lib/jsonKeyReserved.js';
 import {
   requireCallerIdentity,
   type Context,
@@ -555,6 +555,10 @@ async function writeNodeCoreRaw(
         id: input.id, reason: input.reason, properties: input.properties, data: input.data,
         ...edgeTextFields(input.edges),
       });
+      // #5733: a `__proto__` key at any depth of `properties`, `data` or an inline edge's JSON cannot be stored (Prisma's
+      // Json writer drops it), so it is refused JSON_KEY_RESERVED naming the path, at the same seam: after authorization,
+      // before any write, for every node door (and the object, import and question doors that write through here).
+      assertNoReservedJsonKey({ properties: input.properties, data: input.data, ...edgeTextFields(input.edges) });
 
       // #476 / #488 — contentType conversion at the single write seam, so the
       // converted Markdown (not the source HTML/PDF) is what every downstream
@@ -736,9 +740,9 @@ async function writeNodeCoreRaw(
       // #2987 (V13) — a message outside a Channel (assertLocWritable above already refused one under a
       // Channel) keeps its seq: no generic write sets or changes it. A clone copies the source's seq to a new row.
       if (!opts?.copiesSeq || existing) assertNoGenericMessageSeqWrite(existing, input.nodeType, input.seq, mode === 'update' ? 'update' : 'create');
-      // #2043 — the compiled-node and worker-session boot-prompt guards (cor:agt:040:11).
-      // #3823 — the one lift: a worker session's in-place text edit of its own source, under an edit grant (a read here; spent below).
-      await assertBootPromptWriteAllowedOrGranted(ctx.db as unknown as Prisma.TransactionClient, existing, { nodeType: input.nodeType, role: normalizeRole(input.role), ...graphqlEditFacts(input) }, mode === 'update' ? 'update' : 'create');
+      // #2043 — the compiled-node guard: only a compile writes one. #5453 Ask 5: it asks nothing about the caller. A worker
+      // session's write of a source or a rule is decided by the memory's write gate above, like any other node's, with no grant.
+      assertBootPromptWriteAllowed(existing, { nodeType: input.nodeType, role: normalizeRole(input.role) }, mode === 'update' ? 'update' : 'create');
       // #1641 — a log's child locs are its question codes: only the question
       // doors write there, so a squatter can never block a code.
       if (!existing && opts?.ownsKind !== 'question') {
@@ -1341,7 +1345,7 @@ async function writeNodeCoreRaw(
         assertNotCommentWrite(current.nodeType, input.nodeType, 'update');
         // #2987 — re-checked under the lock with the row it guards, like the comment gate.
         if (!opts?.copiesSeq) assertNoGenericMessageSeqWrite(current, input.nodeType, input.seq, 'update');
-        await assertBootPromptWriteAllowedOrGranted(tx, current, { nodeType: input.nodeType, role: normalizeRole(input.role), ...graphqlEditFacts(input) }, 'update');
+        assertBootPromptWriteAllowed(current, { nodeType: input.nodeType, role: normalizeRole(input.role) }, 'update');
         assertGovernedWrite(
           current,
           mergedGovernedState(current, { role: input.role, isRunnable: input.isRunnable }),
@@ -1453,10 +1457,6 @@ async function writeNodeCoreRaw(
               }
             }
 
-            // #3823 — spend the worker session's edit grant ONCE, on the final locked row and in this transaction, so any later
-            // refusal rolls the spend back. The last lock the act takes is the grant row.
-            await spendEditGrantFor(tx, current, { nodeType: input.nodeType, role: normalizeRole(input.role), ...graphqlEditFacts(input) });
-
             // #1330 — H1 strict sub-roles, judged on the locked row: a role the
             // write assigns must be declared under a strict parent.
             await assertRoleDeclaredForWrite(
@@ -1487,8 +1487,9 @@ async function writeNodeCoreRaw(
               ? decryptNodeFields({ ...current }, memEncInfo)
               : current;
             const lockedAbstractHash = hashAgainstLockedContent(current.content);
+            // #5647: a type a boot-prompt source or rule never takes is not a change.
             const changes = diffNodeChanges(currentForDiff, {
-              ...suppliedForDiff, abstractOriginHash: lockedAbstractHash,
+              ...withBootPromptPartType(suppliedForDiff, current.role), abstractOriginHash: lockedAbstractHash,
             });
             const changesUnversionedField =
               input.ownerRepo !== undefined && input.ownerRepo !== current.ownerRepo;
@@ -1792,7 +1793,7 @@ async function writeNodeCoreRaw(
               if (!authoritative.deletedAt) storedForIncludes = authoritativeForDiff.content ?? null;
               authoritativeAbstractHash = hashAgainstLockedContent(authoritative.content);
               authoritativeChanges = diffNodeChanges(authoritativeForDiff, {
-                ...suppliedForDiff, abstractOriginHash: authoritativeAbstractHash,
+                ...withBootPromptPartType(suppliedForDiff, authoritative.role), abstractOriginHash: authoritativeAbstractHash,
               });
               await createNodeRevision(tx, {
                 ...buildNodeRevisionSnapshot(authoritative, editorFromAuth(ctx), {
@@ -2655,7 +2656,10 @@ export const nodeMoveOps = {
         // #2622: a move rebases whole loc subtrees, so it is a chat-message
         // writer like any other — the #992 conflict surfaces typed here, once,
         // for every move caller (moveNode + the spec-corpus relocation).
-        const moved = await mapMoveExpiry(() => mapChatSeqConflict(() => ctx.db.$transaction(
+        // #5855: a move onto the destination's slug loc fires the #5640 root-page clear trigger, whose `UPDATE memories`
+        // can deadlock with another share holder of that row. The deadlock victim answers the typed, retryable
+        // MEMORY_WRITE_CONFLICT the node write core, mergeNodes and searchReplaceInNodes already answer, not a raw 40P01.
+        const moved = await mapMoveExpiry(() => mapDeadlockToWriteConflict(destMemoryId, () => mapChatSeqConflict(() => ctx.db.$transaction(
           async (tx) => {
             if (planOnly) await tx.$executeRaw`SET TRANSACTION READ ONLY`;
             // #2206 (#2233): an Agent definition's authority, at either end, before any loc or row lock.
@@ -2734,7 +2738,7 @@ export const nodeMoveOps = {
           // A large subtree touches many rows; the default 5s interactive-txn
           // timeout is too tight (mirrors extractParentNodeGraph / cloneMemory).
           { timeout: 120_000, ...(planOnly ? { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead } : {}) },
-        )));
+        ))));
         if (planOnly) {
           const urns = planMemoryUrns;
           const ordered = relocated.sort((a, b) => a.previousLoc < b.previousLoc ? -1 : a.previousLoc > b.previousLoc ? 1 : 0);
@@ -2976,8 +2980,7 @@ export const nodeMutations = {
     // Update an existing node (spec 039 Phase 0 D2–D4). Target = `id` (PK or
     // fully-qualified node URN) XOR (`memoryId` + `loc`); never creates,
     // never moves. All content fields preserve-on-omit.
-    // #3823: the one GraphQL door whose update writes may spend a worker session's boot-prompt edit grant.
-    updateNode: (_: unknown, { input }: { input: UpdateNodeArgs }, ctx: Context) => withUpdateNodeDoor(async () => {
+    updateNode: async (_: unknown, { input }: { input: UpdateNodeArgs }, ctx: Context) => {
       requireCallerIdentity(ctx);
       if (input.install) {
         // #3628 / ruling0234: shared participant/manager gates and live-install
@@ -2997,7 +3000,7 @@ export const nodeMutations = {
         return written;
       }
       return updateNodeCore(toUpdateNodeInput(input) as UpdateNodeInput, ctx, 'updateNode', { governedContext: 'node-write' });
-    }),
+    },
 
 
     // Shallow-merge a JSON patch into a node's `data` bag (issue #366).
@@ -3295,9 +3298,9 @@ export const nodeMutations = {
       for (const row of nodeById.values()) {
         // #1606 — a comment is governed too (cor:dmo:110:04): skipped, reported as governed.
         if (governedKindsOf({ role: row.role, isRunnable: row.isRunnable }).length > 0 || row.nodeType === COMMENT_NODE_TYPE
-          // #2043 — compiled boot prompts are written only by a compile; a worker session also skips sources.
-          // #5453 — compiled by role; the worker-session skip reaches a boot prompt itself, never a rule (PR A).
-          || isCompiledBootPrompt(row) || (isBootPromptItselfRole(row.role) && currentActor().workerId != null)) {
+          // #2043 — compiled boot prompts are written only by a compile (#5453: compiled by role). A source and a rule are
+          // replaced in like any other node, by a worker session too (#5453 Ask 5).
+          || isCompiledBootPrompt(row)) {
           skipCounts.governed += 1;
           continue;
         }
@@ -3856,7 +3859,15 @@ export const nodeMutations = {
         // lands under an already-deleted prefix — the tolerated create-after-
         // delete case). READ COMMITTED (the default) is required so the count
         // runs on a fresh snapshot taken after the lock is granted.
-        await ctx.db.$transaction(async (tx) => {
+        // #5798 (cor:int:010:01): deleting the root page runs the #5640 capture trigger, whose UPDATE memories
+        // upgrades this transaction's FOR SHARE on the memory row and so can deadlock with another share holder that
+        // then wants the root node's row. Postgres aborts one side with 40P01; re-run the whole transaction (every
+        // attempt re-takes its locks and re-reads under them, and an aborted attempt wrote nothing) instead of
+        // handing the caller a deadlock. The access checks above ran before it and run again inside each attempt.
+        // Nothing in the body acts outside the database (the pending-edge reconcile runs after commit). updateNode can
+        // reach the same capture (a soft delete or restore through an update) and is NOT wrapped: out of #5798's scope.
+        await retryOnDeadlock(() => ctx.db.$transaction(async (tx) => {
+          pendingSourceMemories = []; // a retried attempt starts clean
           await lockInstallAuthoritiesFirst(tx, ctx, [memoryId, ...cascadeMemories]);
           // A dead Channel releases strict descendants for cleanup, so this
           // authoritative re-check must serialize with Channel resurrection.
@@ -4026,7 +4037,7 @@ export const nodeMutations = {
         // fast at maxWait). Large recursive deletes are rare, operator-driven
         // calls, so we take that over failing every legitimate one; chunking
         // or a concurrency cap is the follow-up if it ever bites.
-        }, { timeout: 120_000 });
+        }, { timeout: 120_000 }));
       } catch (e) {
         if (e instanceof GraphQLError) throw e; // typed NODE_HAS_DESCENDANTS
         // Prisma P2025 = record not found — wrap so a missing node surfaces a
@@ -4149,6 +4160,7 @@ export const nodeMutations = {
       // after the gates above and before the loc derives from `name` or anything is written. `loc` and `condition`
       // already refuse with their own typed codes.
       assertStorableText({ name, loc, description, data, condition });
+      assertNoReservedJsonKey({ data, condition }); // #5733: after the gates, before any write
       // #4461: only a CALLER-SUPPLIED loc is held to the contract (incl. the total cap). A derived loc is
       // `<src>:<name>:<tgt>`: two already-valid node locs and the name slugified to one valid atom of at most 64
       // characters (`deriveEdgeLoc`), so it is valid by construction and only its TOTAL can exceed the cap, through
@@ -4330,6 +4342,7 @@ export const nodeMutations = {
       }
       await requireMemoryWriteAccess({ ...ctx, installWritePreflight: true }, edgeMem.memoryId);
       assertStorableText({ name, description, data, condition }); // #4106: after the gates, before any write
+      assertNoReservedJsonKey({ data, condition }); // #5733: after the gates, before any write
       const updatedEdge = await ctx.db.$transaction(async (tx) => {
         await lockInstallAuthoritiesFirst(tx, ctx, [edgeMem.memoryId]);
         await tx.$queryRaw`SELECT id FROM memories WHERE id = ${edgeMem.memoryId} FOR SHARE`;

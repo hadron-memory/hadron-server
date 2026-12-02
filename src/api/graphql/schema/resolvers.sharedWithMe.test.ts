@@ -435,7 +435,7 @@ describe('deleteMemoryShare — grantee self-removal (#785)', () => {
       M.deleteMemoryShare(
         null, { memoryRef: freeShared.id, granteeRef: 'nobody@nowhere.example' }, ctx(owner.id),
       ),
-    ).rejects.toThrow(/No user matches granteeRef/);
+    ).rejects.toThrow(/^No user matches granteeRef\.$/);
   });
 
   it('rejects an unauthenticated caller with UNAUTHENTICATED', async () => {

@@ -22,7 +22,7 @@ async function main(): Promise<void> {
   let collisions = 0;
   for (const memory of memories) {
     const slug = memory.urn.includes(':') ? memory.urn.split(':').slice(1).join(':') : memory.urn;
-    const localPath = join(GRAPHS_PATH, memory.organization.urn, slug);
+    const localPath = join(GRAPHS_PATH, memory.organization!.urn, slug);
     let fsGraph;
     try {
       ({ graph: fsGraph } = await loadGraphFromFs(localPath, memory.urn, 'diagnose/diagnose'));

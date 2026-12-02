@@ -24,7 +24,7 @@ import { Prisma, type PrismaClient } from '../../../generated/prisma/index.js';
 import { mintMemoryUrnV2 } from '../../../lib/mintMemoryUrnV2.js';
 import { isGrantedAgentMemoryRole } from '../../../lib/appAgent.js';
 import { agentSlugFromUrn, normalizeUrnForLookup } from '../../../lib/urn.js';
-import { appTenantRowFilter, isAppTenantRow } from '../../../lib/auth/teamSpace.js';
+import { appTenantRowFilter, isAppScopedRowOf, isAppTenantRow } from '../../../lib/auth/teamSpace.js';
 import { notFoundError } from '../../../lib/refusals.js';
 import {
   agentSlugCandidates,
@@ -82,10 +82,17 @@ export async function sharedChatKnowledgeMemoryIds(
   // #1349: an item grounds the chat only as far as the Agent's tenant reaches
   // the memory on its own (cor:dmo:050:09) — a link is a limit, never a grant.
   const tenant = { ...(await agentLinkTenant(db, agentId)), appId, userId: callerUserId };
+  // hadron-internal#96: an App-scoped item grounds this App's chat only when it is the App's row by id AND tenant (#92's
+  // comparison); a missing App has no tenant to match, so no App-scoped row grounds it. A group row may pass the App
+  // filter, but `cappedLinkLevel` (its `independentReach`) confers nothing on group, so it never grounds a chat (R1).
+  // The App is read only when an item carries an App id (Bridget's P3-1): App-agnostic items need no tenant.
+  const app = items.some(({ memory }) => memory.appId != null)
+    ? await db.app.findUnique({ where: { id: appId }, select: { id: true, organizationId: true } })
+    : null;
   return items
     .filter(({ role, memory }) =>
       isGrantedAgentMemoryRole(role) &&
-      (memory.appId == null || memory.appId === appId) &&
+      (memory.appId == null || (app !== null && isAppScopedRowOf(memory, app))) &&
       (memory.ownerUserId == null || memory.ownerUserId === callerUserId) &&
       cappedLinkLevel(tenant, memory, role) !== null,
     )

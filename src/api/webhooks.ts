@@ -25,6 +25,7 @@ import type { PrismaClient, AppRun } from '../generated/prisma/index.js';
 import { generateId } from '../lib/id.js';
 import { mintAppRun, RunLaunchDeniedError, consumeActionTicket } from '../jobs/appRuns.js';
 import { assertUrlAllowed } from '../lib/webFetch.js';
+import { jsonKeyReservedMessage, reservedJsonKeyArgPath } from '../lib/jsonKeyReserved.js';
 import { respondInternalFault } from '../lib/internalFault.js';
 import { bootPromptRefusalCode } from '../lib/bootPrompt/refusal.js';
 import { requireOwnerRefOf } from '../lib/owner.js';
@@ -107,6 +108,13 @@ async function handleWebhook(db: PrismaClient, req: Request, res: Response): Pro
   if (req.method === 'POST' && req.body != null) {
     if (typeof req.body !== 'object' || Array.isArray(req.body)) {
       res.status(400).json({ error: 'body must be a JSON object' });
+      return;
+    }
+    // #5733: the body becomes the run's stored eventData, where the Json writer would drop a `__proto__` key. Judged after
+    // the two-factor check (a prober still gets the uniform 404) and before the run is minted; the path, never a value.
+    const reservedAt = reservedJsonKeyArgPath({ body: req.body });
+    if (reservedAt !== null) {
+      res.status(400).json({ error: jsonKeyReservedMessage(reservedAt), code: 'JSON_KEY_RESERVED', path: reservedAt });
       return;
     }
     const { callbackUrl: cb, ...rest } = req.body as Record<string, unknown>;

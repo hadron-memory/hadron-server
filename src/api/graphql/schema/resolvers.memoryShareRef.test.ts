@@ -101,7 +101,7 @@ describe('createMemoryShare — granteeRef resolution (#769)', () => {
         { memoryRef: mem.id, granteeRef: 'nobody@nowhere.example', role: 'reader' },
         asOwner(),
       ),
-    ).rejects.toThrow(/No user matches granteeRef/);
+    ).rejects.toThrow(/^No user matches granteeRef\.$/);
   });
 
   it('requires a grantee', async () => {

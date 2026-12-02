@@ -1,7 +1,8 @@
 import { stampEmbeddingObligation } from '../../../services/embedding/obligation.js';
 /**
- * #1294: the spec-only bulk door. Selection is explicit and belongs to one
- * draft corpus. Apply locks that corpus and every selected row, rebuilds the
+ * #1294: the spec-only bulk door. Selection is explicit: the never-minted
+ * nodes of one memory (draft rights are per node, cor:dmo:120:08). Apply locks
+ * that memory and every selected row, rebuilds the
  * same preview under those locks, and writes only when its fingerprint agrees.
  * The generic mutation still excludes governed nodes.
  */
@@ -189,7 +190,7 @@ export async function searchReplaceInSpecNodes(
     if (!row || row.deletedAt) throw dryRun ? new NodeNotFoundError(ref) : stale();
     if (row.memoryId !== memoryId) {
       throw dryRun
-        ? error('Every selected node must belong to the chosen draft corpus.', 'SEARCH_REPLACE_MIXED_CORPUS')
+        ? error('Every selected node must belong to the chosen memory.', 'SEARCH_REPLACE_MIXED_CORPUS')
         : stale();
     }
     ids.add(id);
@@ -214,7 +215,7 @@ export async function searchReplaceInSpecNodes(
     });
     if (meta.length !== selectedIds.length ||
         meta.some((row) => row.deletedAt || row.memoryId !== memoryId)) {
-      throw applying ? stale() : error('Selected nodes changed or left the draft corpus.', 'SEARCH_REPLACE_MIXED_CORPUS');
+      throw applying ? stale() : error('Selected nodes changed or left the chosen memory.', 'SEARCH_REPLACE_MIXED_CORPUS');
     }
     // #1591: bulk replacement is a draft right, so every target must be
     // unminted. Read under the snapshot's own transaction, so a mint that

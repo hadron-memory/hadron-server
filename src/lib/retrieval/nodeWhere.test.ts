@@ -8,6 +8,7 @@ import {
   compileNodeWhere,
   compileNodePropertySort,
   makePropertySortComparator,
+  usesDataColumn,
   NodeWhereError,
   WHERE_MAX_DEPTH,
   WHERE_MAX_LEAVES,
@@ -359,5 +360,21 @@ describe('makePropertySortComparator — JS mirror for the vector/hybrid re-sort
   it('fails fast on an invalid path (no silent degrade to loc)', () => {
     expect(() => makePropertySortComparator({ path: [] })).toThrow(NodeWhereError);
     expect(() => makePropertySortComparator({ path: [`x') --`] })).toThrow(NodeWhereError);
+  });
+});
+
+describe('usesDataColumn (#5198)', () => {
+  it('finds a data leaf anywhere in the tree, or a data sort', () => {
+    expect(usesDataColumn({ field: 'data', path: ['a'], eq: 1 }, null)).toBe(true);
+    expect(usesDataColumn({ and: [{ path: ['a'], eq: 1 }, { not: { or: [{ field: 'data', path: ['b'], eq: 2 }] } }] }, undefined)).toBe(true);
+    expect(usesDataColumn(null, { field: 'data' })).toBe(true);
+  });
+  it('is false for properties leaves, the default column, no predicate, and a properties sort', () => {
+    expect(usesDataColumn({ path: ['a'], eq: 1 }, null)).toBe(false);
+    expect(usesDataColumn({ and: [{ field: 'properties', path: ['a'], eq: 1 }] }, { field: 'properties' })).toBe(false);
+    expect(usesDataColumn(undefined, undefined)).toBe(false);
+  });
+  it('reads a malformed node as not naming data, without throwing', () => {
+    expect(usesDataColumn({ and: 'x' as never, or: { a: 1 } as never, not: 5 as never }, null)).toBe(false);
   });
 });

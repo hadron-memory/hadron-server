@@ -2,7 +2,7 @@
  * The `user.roles.changed` audit line (#5012, Billing A5).
  *
  * One key=value line per change of a user's platform roles, written by every writer of `User.roles` that changes
- * them: `updateUserRoles`, a role-unioning `mergeUsers` (gate ruling 10.5) and the service-user mode of
+ * them: `updateUserRoles` and the service-user mode of
  * `admin:mint-token`. Ids and role names only (no handle, email or name). Roles are sorted so the line is stable,
  * and an empty side is written empty (`before=`). Callers write it AFTER their transaction commits, so a
  * rolled-back change logs nothing.

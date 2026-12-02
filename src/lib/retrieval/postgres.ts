@@ -24,6 +24,7 @@ import type {
   LexicalSort,
   BrowseSort,
   NodePropertySort,
+  LexicalWeighting,
 } from './provider.js';
 import type { VectorHit, ChunkHit } from '../../services/embedding/vectors.js';
 import { vectorSearchNodes, vectorSearchChunks, vectorRanksOf, type NodeVectorScope } from '../../services/embedding/vectors.js';
@@ -32,6 +33,7 @@ import { compileNodeWhere, compileNodePropertySort } from './nodeWhere.js';
 import { regexSearchTimeoutMs } from './regexTimeout.js';
 import { defaultExcludedNodeTypes } from './defaultNodeTypes.js';
 import { PARENT_LOC_SQL } from '../childLoc.js';
+import { branchSqlClause } from '../grants/branchRead.js';
 
 /** Ordered parameter accumulator — appends a value and returns its `$n` placeholder. */
 function paramBuilder(seed: unknown[] = []) {
@@ -43,17 +45,19 @@ function paramBuilder(seed: unknown[] = []) {
 function filterClause(f: NodeSqlFilter | undefined, bind: (v: unknown) => string): string {
   const parts: string[] = [];
   const flt = f ?? {};
+  // #5412 section 5: the branch arm first, so every leg (lexical, regex, browse, counts, vector) carries it.
+  const branch = branchSqlClause(flt.branches, bind);
+  if (branch) parts.push(branch);
   if (flt.tombstoneMemoryIds !== undefined) {
     parts.push(`(deleted_at IS NULL OR (node_type <> 'comment' AND memory_id = ANY(${bind(flt.tombstoneMemoryIds)}::text[])))`);
   }
   // Explicit nodeType wins; otherwise exclude the unqualified-search defaults,
   // system and chat-message (#2836; node_type is NOT NULL, default 'info').
   // #3113 — an explicit list is also explicit: it narrows to the named types and replaces the default.
-  // #5452 — the default is asked of the one shared function, which lifts `system` for includeSystemNodes: true
-  // and never chat-message; with an explicit type above, the flag is not read at all.
   if (flt.nodeTypes) parts.push(`node_type = ANY(${bind(flt.nodeTypes)}::text[])`);
   else if (flt.nodeType) parts.push(`node_type = ${bind(flt.nodeType)}`);
-  else parts.push(`node_type <> ALL(${bind([...defaultExcludedNodeTypes(flt)])}::text[])`);
+  // #5637 — allNodeTypes lifts exactly this default and nothing else. #5485 — asking for instructions lifts `system` from it.
+  else if (!flt.allNodeTypes) parts.push(`node_type <> ALL(${bind([...defaultExcludedNodeTypes(flt)])}::text[])`);
   if (flt.objectType) parts.push(`object_type = ${bind(flt.objectType)}`); // #725 collection facet
   if (flt.isRunnable != null) parts.push(`is_runnable = ${bind(flt.isRunnable)}`);
   if (flt.role != null) {
@@ -66,6 +70,8 @@ function filterClause(f: NodeSqlFilter | undefined, bind: (v: unknown) => string
   // #2832 — compared against the SAME expression the expression index is built on, with an equality (never a
   // LIKE), so the planner uses it and `_` / `%` in a loc stay literal. An empty loc (the mirror root) is nobody's child.
   if (flt.childrenOf != null) parts.push(`(${PARENT_LOC_SQL} = ${bind(flt.childrenOf)} AND loc <> '')`);
+  // #5556 — exact equality over a bound text array (never a LIKE), so `_` / `%` in a loc stay literal.
+  if (flt.locs) parts.push(`loc = ANY(${bind(flt.locs)}::text[])`);
   if (flt.createdBy) parts.push(`created_by = ${bind(flt.createdBy)}`);
   // #3193: use the same Date parse as the ORM path (including date-only inputs and caller offsets), then bind UTC-naive.
   // Keep the column bare for indexes; PostgreSQL must not interpret an offset-less bound in the session's zone.
@@ -118,6 +124,15 @@ function orderByClause(sort: LexicalSort | undefined, propertySort?: NodePropert
 // Weight-class defaults, ts_rank_cd order {D, C, B, A} (Postgres convention).
 const CLASS_D = 0.1, CLASS_C = 0.2, CLASS_B = 0.4, CLASS_A = 1.0;
 
+/**
+ * #5169 — the weight order for a query that names an identifier (a node URN, a memory URN plus a fragment, or a loc;
+ * `readIdentifierQuery`). The identifier classes (A: name and alias, B: loc and tags) weigh alike and content (D) is
+ * scaled down, so one loc hit ties about fifty one-term content mentions instead of four. A Tunable of
+ * hrn:node:hadronmemory.com:specs:cor:rag:010:02: still field-weighted relevance, never a guarantee tier. C is
+ * unchanged, and D is only scaled, so the order among content-only hits is the same as under the defaults.
+ */
+const IDENTIFIER_WEIGHTS = { D: 0.02, C: CLASS_C, B: 1.0, A: CLASS_A } as const;
+
 // Which weight class each lexical field lives in (must match the tsvector in post-push.sql).
 const FIELD_CLASS: Record<string, 'A' | 'B' | 'C' | 'D'> = {
   name: 'A', alias: 'A',
@@ -131,18 +146,19 @@ const FIELD_CLASS: Record<string, 'A' | 'B' | 'C' | 'D'> = {
  * contribute to the SCORE (a weight-mask, not a hard match filter — matching
  * still spans the whole tsvector; cor:api:090:03). Omitting fields = all classes.
  */
-function weightMask(fields?: string[]): [number, number, number, number] {
-  if (!fields || fields.length === 0) return [CLASS_D, CLASS_C, CLASS_B, CLASS_A];
+function weightMask(fields?: string[], weighting: LexicalWeighting = 'default'): [number, number, number, number] {
+  const w = weighting === 'identifier' ? IDENTIFIER_WEIGHTS : { D: CLASS_D, C: CLASS_C, B: CLASS_B, A: CLASS_A };
+  if (!fields || fields.length === 0) return [w.D, w.C, w.B, w.A];
   const active = new Set<string>();
   for (const f of fields) {
     const cls = FIELD_CLASS[f];
     if (cls) active.add(cls);
   }
   return [
-    active.has('D') ? CLASS_D : 0,
-    active.has('C') ? CLASS_C : 0,
-    active.has('B') ? CLASS_B : 0,
-    active.has('A') ? CLASS_A : 0,
+    active.has('D') ? w.D : 0,
+    active.has('C') ? w.C : 0,
+    active.has('B') ? w.B : 0,
+    active.has('A') ? w.A : 0,
   ];
 }
 
@@ -202,7 +218,7 @@ function nodeVectorScopeOf(opts: Omit<VectorSearchOpts, 'limit' | 'onWindow'>): 
 export const postgresRetrievalProvider: NodeRetrievalProvider = {
   async lexicalSearch(opts: LexicalSearchOpts): Promise<LexicalHit[]> {
     if (opts.memoryIds.length === 0) return [];
-    const weights = weightMask(opts.fields);
+    const weights = weightMask(opts.fields, opts.weighting);
     // Params, in append order: $1..$T leaf terms (compiled first so the tsquery
     // expression's placeholders are stable), then the filter/memory/limit/offset
     // params via the builder. Weights are server-controlled floats → inlined as
@@ -286,10 +302,16 @@ export const postgresRetrievalProvider: NodeRetrievalProvider = {
     // setting dies with the transaction on commit, rollback or cancellation,
     // so it never reaches the pooled connection's session. The budget is a
     // validated positive integer, so inlining it is safe (SET takes no binds).
-    const [, rows] = await opts.db.$transaction([
-      opts.db.$executeRawUnsafe(`SET LOCAL statement_timeout = ${regexSearchTimeoutMs()}`),
-      opts.db.$queryRawUnsafe<{ id: string; score: number }[]>(sql, ...params),
-    ]);
+    //
+    // #5498: the caller's in-flight slot (a transaction-scoped advisory lock) is taken in this same transaction, after
+    // the budget and before the statement, so it is released at commit, rollback or the budget's cancel. The
+    // interactive transaction's own expiry sits past the statement budget, so Postgres's cancel always comes first.
+    const budgetMs = regexSearchTimeoutMs();
+    const rows = await opts.db.$transaction(async (tx) => {
+      await tx.$executeRawUnsafe(`SET LOCAL statement_timeout = ${budgetMs}`);
+      if (opts.takeSlot) await opts.takeSlot(tx);
+      return tx.$queryRawUnsafe<{ id: string; score: number }[]>(sql, ...params);
+    }, { maxWait: 10_000, timeout: budgetMs + 10_000 });
     return rows.map((r) => ({ nodeId: r.id, score: Number(r.score) }));
   },
 

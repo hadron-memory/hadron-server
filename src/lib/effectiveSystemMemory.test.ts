@@ -155,6 +155,23 @@ describe('boot prompts are never inherited (ruling 2)', () => {
     expect(await descendantMemoriesInheriting(db, { id: rule, memoryId: engineer.mem, loc: 'boot:rules:core', role: 'prompt.boot.rule' })).toEqual([]);
   });
 
+  it.each([['prompt.boot.rule.house'], ['boot-prompt-rule'], ['boot-prompt-rule.house'], ['boot-prompt.rule']])(
+    '#5461 Jonas part-3 P2-2 / #5464 Gustav P2: a base\'s rule sub-kind or legacy rule spelling (%s) IS passed down, in SQL and in TypeScript', async (role) => {
+    const engineer = await agent('engineer');
+    const go = await agent('go-engineer', engineer);
+    const rule = await node(engineer, 'boot:rules:house', { role, nodeType: 'system' });
+    const sub = await node(engineer, 'boot:worker', { role: 'prompt.boot.worker', nodeType: 'system' });
+    const got = await inherited(go);
+    expect(got.get(rule)).toBe(engineer.id);
+    expect(got.has(sub)).toBe(false);
+    const scope = await effectiveScope(db, [go.mem]);
+    const kept = await retainEffective(db, [
+      { id: rule, memoryId: engineer.mem, role },
+      { id: sub, memoryId: engineer.mem, role: 'prompt.boot.worker' },
+    ], scope);
+    expect(kept.map((r) => r.id)).toEqual([rule]);
+  });
+
   it('a child\'s own node at a base boot prompt\'s loc is simply the child\'s', async () => {
     const engineer = await agent('engineer');
     const backend = await agent('backend-engineer', engineer);

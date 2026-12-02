@@ -128,7 +128,7 @@ it.each(['id loc name', 'id content'])('keeps child-effective inherited endpoint
   expect(result.nodeBatch.nodes[0].outgoingEdges).toEqual([{ target: expected }]);
 });
 
-it.each(['urn', 'actionUrn'])('preserves a non-null computed %s through identity and body aliases', async field => {
+it.each(['urn', 'eventCodeUrn', 'actionUrn'])('preserves a non-null computed %s through identity and body aliases', async field => {
   const home = await db.memory.findUniqueOrThrow({ where: { id: memoryId }, select: { organizationId: true } });
   const agent = await (resolvers.Mutation as any).createAgent({}, { orgRef: home.organizationId, name: 'Address2793' }, context());
   const stored = await db.agent.findUniqueOrThrow({ where: { id: agent.id } });
@@ -136,7 +136,7 @@ it.each(['urn', 'actionUrn'])('preserves a non-null computed %s through identity
   const parent = await createDbNode(db, { memoryId: memory.id, loc: 'parent' });
   const entry = await createDbNode(db, { memoryId: memory.id, loc: 'register:task.run', content: 'entry' });
   await db.edge.create({ data: { memoryId: memory.id, loc: 'entry', sourceId: parent.id, targetId: entry.id } });
-  const expected = { id: entry.id, [field]: field === 'urn' ? `hrn:node:${memory.urn}:register:task.run` : `hrn:action:${stored.urn}:task.run` };
+  const expected = { id: entry.id, [field]: field === 'urn' ? `hrn:node:${memory.urn}:register:task.run` : `hrn:eventcode:${stored.urn}:task.run` };
   const result = await execute(`query($refs:[ID!]){nodeBatch(refs:$refs){nodes{outgoingEdges{small:target{id ${field}} body:target{id ${field} content}}}}}`, { refs: [parent.id] });
   expect(result.nodeBatch.nodes[0].outgoingEdges).toEqual([{ small: expected, body: { ...expected, content: 'entry' } }]);
 });

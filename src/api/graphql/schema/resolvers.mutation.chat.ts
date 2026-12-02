@@ -66,6 +66,8 @@ import { chatHomeAgentIfReachable, refuseUnreachableChatHomeAgent, resolveChatHo
 import { canManageAgentSystemMemory } from '../../../lib/auth/managedSystemMemory.js';
 import { participantAppWhere } from '../../../lib/auth/appParticipation.js';
 import { GraphQLError } from 'graphql';
+import { assertNoReservedJsonKey } from '../../../lib/jsonKeyReserved.js';
+import { agentHasNoSystemMemory } from '../../../lib/agentSystemMemory.js';
 import { type InputJsonValue } from '../../../generated/prisma/runtime/library.js';
 import { type Prisma } from '../../../generated/prisma/index.js';
 import {
@@ -372,7 +374,7 @@ export const chatMutations = {
       });
 
       const systemMemoryId = (agent as any).systemMemoryId as string | null;
-      if (!systemMemoryId) throw new Error('Agent has no system memory configured');
+      if (!systemMemoryId) throw agentHasNoSystemMemory(agent.id); // #5142: typed, past the gates, before any write
 
       // #5027 (cor:acl:030:01, D-2026-11-26-008): which home decides. memoryRef first; else an explicit scope (today's
       // paths); else the Agent's default; else today's `private`. A null default is byte-identical to today.
@@ -1640,6 +1642,9 @@ export const chatMutations = {
       }
       const message = toolResponse.message;
       const data = toolResponse.data as Record<string, unknown> | undefined;
+      // #5733: the extracted data is merged into the chat's stored data; a `__proto__` key would be dropped by the Json
+      // writer (and set a prototype in the merge). After the write gate, before the assistant turn is written.
+      assertNoReservedJsonKey({ 'toolResponse.data': data });
       const onTrack = toolResponse.onTrack as boolean | undefined;
       const offTrackReason = toolResponse.offTrackReason as string | undefined;
 

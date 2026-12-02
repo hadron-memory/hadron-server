@@ -1,7 +1,9 @@
+import { appDeleteAnchors, requireAppDeleteAccess } from './appDeleteAccess.js';
 import { softDeleteChatToolConnections, dispatchChatToolTeardown, type ChatToolTeardown } from '../../../lib/chatToolTeardown.js';
 import { requireOwnerHeadroom } from '../../../lib/ownerLimits/gate.js';
 import { endHeldGrants } from '../../../lib/grants/departure.js';
 import { markNewInstallPayload } from './installationPayload.js';
+import { writeInstallGrantRequests } from '../../../lib/grants/installRequests.js';
 import { requireInstructedAct, sameActPrincipal, type StaffActAdmission, type ActInstruction, type ActAdmission } from '../../../lib/auth/instructedAct.js';
 import { readActInstruction } from './resolvers.instruction.js';
 import { lockStaffingAct } from '../../../lib/auth/staffingAct.js';
@@ -56,7 +58,8 @@ import { resolveAgentRef } from '../../../lib/entityRef/agentRef.js';
 import { resolveAppRef } from '../../../lib/entityRef/appRef.js';
 import { resolveOrgRef } from '../../../lib/entityRef/orgRef.js';
 import { deriveSlugFromName } from '../../../lib/urn.js';
-import { derivedSlugBase, nextFreeDerivedSlug } from '../../../lib/derivedSlug.js';
+import { derivedSlugBase, isUrnUniqueViolationOf, nextFreeDerivedSlug, retryDerivedSlugRace } from '../../../lib/derivedSlug.js';
+import { appTakenAmong } from '../../../lib/derivedSlugProbes.js';
 import { parsePolicyLink } from '@hadron-memory/access-control';
 import { GraphQLError } from 'graphql';
 import { uninstallApp, reinstallApp, locateForDelete } from './appInstallState.js';
@@ -526,13 +529,16 @@ export const appMutations = {
       // #5203 S3: with no `urn` supplied the slug is DERIVED from the name and never refuses the create
       // (hrn:node:hadronmemory.com:specs:cor:urn:010:01). It skips a reserved word and any App row holding the URN on
       // the active index (`uninstalled_at IS NULL`, the scope of apps_urn_active_uniq), live or deleted, so a deleted
-      // holder is never reclaimed. A supplied `urn` keeps today's answers below.
+      // holder is not reclaimed. A supplied `urn` keeps today's answers below.
+      // #5300: the probe is one query per batch of candidates, and the App's own transaction runs again under the next
+      // free slug when it loses the race for a derived one (retryDerivedSlugRace below). Not reclaiming a deleted holder
+      // is the #5203 gate's choice (section 3), not spec text.
       if (urn == null) assertNameNotBlank(name, 'App');
-      const appSlug = urn != null
-        ? deriveSlugFromName(urn)
-        : await nextFreeDerivedSlug(derivedSlugBase(name), async (candidate) =>
-          (await ctx.db.app.count({ where: { urn: `${namespace}:${candidate}`, uninstalledAt: null } })) > 0);
-      const appUrn = `${namespace}:${appSlug}`;
+      const derived = urn == null;
+      const mintAppUrn = async () => `${namespace}:${derived
+        ? await nextFreeDerivedSlug(derivedSlugBase(name), appTakenAmong(ctx.db, namespace))
+        : deriveSlugFromName(urn!)}`;
+      let appUrn = derived ? '' : await mintAppUrn();
 
       // 009-install-agent-flow: agentRef is required (typeDef gate). Resolve the
       // Agent (resolveAgentRef rejects soft-deleted Agents).
@@ -682,7 +688,9 @@ export const appMutations = {
           (await findExistingDependencyApp(ctx.db, resolvedOrgId, agentId)) ? 0n : 1n,
         )).then((xs) => xs.reduce<bigint>((a, b) => a + b, 0n))
         : 0n;
-      const createdApp = await withAuthorizedTx(
+      const createdApp = await retryDerivedSlugRace(derived, (e) => isUrnUniqueViolationOf(e, ['App']), async () => {
+      if (derived) appUrn = await mintAppUrn();
+      return withAuthorizedTx(
         ctx,
         [
           ...(resolvedOrgId ? [{ kind: 'org' as const, id: resolvedOrgId }] : []),
@@ -739,6 +747,13 @@ export const appMutations = {
         });
           // #2553: the App's reserved project AT0, in the transaction that creates the App.
           await ensureProjectZero(tx, app.id, { userId: app.ownerUserId ?? ctx.userId ?? null });
+          // #4175 (cor:acl:140:01): the new App's install turns the Agent's grant requests, and those of every import it derives
+          // (a new App has no earlier install, so all of them are new), into pending grants, in this transaction. App! carries no report:
+          // a stated limit of #4175, follow-up #5525.
+          await writeInstallGrantRequests(tx, {
+            appId: app.id, triggeredByUserId: ctx.userId ?? null,
+            agentIds: [resolvedAgentId, ...(await tx.agentImport.findMany({ where: { parentAgentId: resolvedAgentId }, select: { importedAgentId: true }, orderBy: { position: 'asc' } })).map((i) => i.importedAgentId)],
+          });
           // 009-install-agent-flow T015: the installer is auto-added as an
           // AppMember with role 'owner' when the Agent's installationPolicy
           // permits it, routed through ensureAppMember so the memberRoles +
@@ -756,6 +771,7 @@ export const appMutations = {
           return app;
         },
       );
+      });
 
       // #951 — provision the App's own class='app' shared memory NOW, the way
       // an Agent's system memory is provisioned at Agent-create time. Until
@@ -896,6 +912,8 @@ export const appMutations = {
               });
               // #2553: the cascaded App's reserved project AT0, in the same transaction.
               await ensureProjectZero(tx, cascaded.id, { userId: ctx.userId ?? null });
+              // #4175: the cascaded dependency App is an install like any other (no report on App!: #5525).
+              await writeInstallGrantRequests(tx, { appId: cascaded.id, agentIds: [imp.importedAgentId], triggeredByUserId: ctx.userId ?? null });
               return cascaded;
             },
           );
@@ -983,16 +1001,14 @@ export const appMutations = {
       assertPositiveSessionTimeout(sessionTimeoutSeconds);
       // URN updates: accept a new slug and rebuild the full URN against the
       // app's current org.
+      // #5789: the full URN is composed inside the transaction, from the organization root read under that row's lock.
       let newUrn: string | undefined;
+      let renamedSlug: string | undefined;
       if (urn !== undefined) {
         if (!app.organizationId) {
           throw new GraphQLError('Renaming via urn is not supported for user-owned Apps.', { extensions: { code: 'BAD_USER_INPUT' } });
         }
-        const org = await ctx.db.organization.findUniqueOrThrow({
-          where: { id: app.organizationId }, select: { urn: true },
-        });
-        const renamedSlug = deriveSlugFromName(urn); // #574: shared slugify
-        newUrn = `${org.urn}:${renamedSlug}`;
+        renamedSlug = deriveSlugFromName(urn); // #574: shared slugify
       }
       // 036-ai-service-config: the legacy aiProvider/aiModel/aiApiKey args
       // maintain the App's 'default' registry config. Explicit null
@@ -1100,6 +1116,18 @@ export const appMutations = {
       // alias heals them without workerRef changing, because a worker URN is
       // resolved by resolving its App URN first.
       return ctx.db.$transaction(async (tx) => {
+        // #5789 (hrn:node:hadronmemory.com:specs:cor:urn:030:01): a URN rename holds the organization row FOR SHARE before
+        // the App lock (lock order organization -> memories -> agents -> apps) and composes its target from the root read
+        // under that lock. An organization rename holds the row FOR UPDATE through its cascade, so the two serialize
+        // there: composed from a root read before the wait, this request wrote a URN under an organization name that no
+        // longer existed.
+        if (renamedSlug !== undefined) {
+          const [root] = await tx.$queryRaw<{ urn: string }[]>`
+            SELECT urn FROM organizations WHERE id = ${app.organizationId} FOR SHARE
+          `;
+          if (!root) throw new Error(`App ${resolvedId}: its organization row is missing`);
+          newUrn = `${root.urn}:${renamedSlug}`;
+        }
         // Lock and RE-READ the urn inside the transaction (PR #1080 review,
         // Codex + Copilot P2). The row above was read before the transaction
         // opened, so two concurrent renames could both record the SAME old urn
@@ -1177,19 +1205,14 @@ export const appMutations = {
       }
       const app = target.app;
       const resolvedId = app.id;
-      await requireOwnerOrOrgRole(ctx, app, 'ADMIN');
-      if (app.deletedAt) throw new GraphQLError('This App is deleted.', { extensions: { code: 'APP_DELETED', appId: resolvedId } });
+      await requireAppDeleteAccess(ctx, app);
       // Soft-delete the App. The deletedAt-null guard keeps the original deletedAt under a concurrent double-delete.
       // #3997 (cor:sec:010:01 "a secret never outlives its owner"): its App-owned secrets go in the SAME transaction, each
       // with a DELETE event, and the owner's tombstone (the durable start of the one-year event retention, R25) is written
       // when the App has events. The BEFORE DELETE trigger on `apps` covers the hard-delete paths (account erasure, URN reclaim).
       const teardowns = await withAuthorizedTx(
         ctx,
-        [
-          { kind: 'app', id: resolvedId },
-          ...(app.organizationId ? [{ kind: 'org' as const, id: app.organizationId }] : []),
-          ...(app.ownerUserId ? [{ kind: 'user' as const, id: app.ownerUserId }] : []),
-        ],
+        appDeleteAnchors(app),
         async (txCtx) => {
           const current = await txCtx.db.app.findUniqueOrThrow({ where: { id: resolvedId } });
           if (current.organizationId !== app.organizationId || current.ownerUserId !== app.ownerUserId) {
@@ -1243,12 +1266,12 @@ export const appMutations = {
       }: { appRef: string; agentRef: string; trainingMode?: boolean },
       ctx: Context,
     ) => {
-      const { appAgent } = await installAgentIntoAppCore(ctx, {
+      const { appAgent, grantRequests } = await installAgentIntoAppCore(ctx, {
         appRef,
         agentRef,
         trainingMode,
       });
-      return { appAgent: markNewInstallPayload(appAgent,ctx) };
+      return { appAgent: markNewInstallPayload(appAgent,ctx), grantRequests };
     },
 
     uninstallAgentFromApp: async (

@@ -145,6 +145,9 @@ ALTER TABLE memories
   ADD CONSTRAINT chk_memory_vector_encrypted_ack
   CHECK (NOT (is_encrypted AND vector_index_enabled) OR vector_index_encrypted_ack_at IS NOT NULL);
 
+-- #5094: an encrypted memory's node_embeddings rows store no chunk_text (the insert backstop and the flip scrub).
+\ir encrypted-chunk-text-invariants.sql
+
 -- FR-003: chunk dials sanity.
 ALTER TABLE memories
   DROP CONSTRAINT IF EXISTS chk_memory_chunk_tokens_positive;
@@ -542,13 +545,12 @@ CREATE INDEX IF NOT EXISTS nodes_memory_segment_key_eligible_idx
   ON nodes (memory_id, ((replace(loc, ':', chr(1))) COLLATE "C"))
   WHERE deleted_at IS NULL AND node_type <> ALL(ARRAY['system','chat-message','comment']) AND loc <> '';
 
--- #5452: its twin for a segments read that asked for system nodes (includeSystemNodes): system rows in, chat-message
--- and comment rows still out. Same definition as migration 20261127234000_nodes_segment_key_with_system_index, which
--- builds it CONCURRENTLY for production (keep in lockstep; pinned). The WHERE clause is
--- segmentEligibleSql(undefined, { includeSystemNodes: true }) in src/lib/memoryLocSegments.ts.
-CREATE INDEX IF NOT EXISTS nodes_memory_segment_key_with_system_idx
+-- #5639: the eligible-row partial index of the every-type default (only comment and soft-deleted rows left out).
+-- Mirrors prisma/migrations/20261201000000_nodes_segment_key_all_types_index (keep in lockstep; pinned). The WHERE
+-- clause is segmentEligibleSql() in src/lib/memoryLocSegments.ts. The #2836 index above stays until a later contraction.
+CREATE INDEX IF NOT EXISTS nodes_memory_segment_key_all_types_idx
   ON nodes (memory_id, ((replace(loc, ':', chr(1))) COLLATE "C"))
-  WHERE deleted_at IS NULL AND node_type <> ALL(ARRAY['chat-message','comment']) AND loc <> '';
+  WHERE deleted_at IS NULL AND node_type <> ALL(ARRAY['comment']) AND loc <> '';
 
 -- ── #719 structured/faceted query: value-cast guard functions + JSONB GIN ────
 -- Mirrors prisma/migrations/20260718120000_where_query_helpers/migration.sql
@@ -777,7 +779,7 @@ CREATE INDEX IF NOT EXISTS "nodes_msg_channel_seq_loc_c_idx"
 -- migration 20261005200000_comment_nodes (pinned by src/lib/comments/invariantsSql.test.ts).
 \ir comment-invariants.sql
 -- #5453 — the definition-node data step, then the CHECK it makes room for. One source each, both copied verbatim
--- into migration 20261128010000_definition_node_roles (pinned by src/lib/definitionNodeRolesMigration5453.test.ts).
+-- into migration 20261129130000_definition_node_roles (pinned by src/lib/definitionNodeRolesMigration5453.test.ts).
 -- A database that was pushed before #5453 still holds rows of the retired compiled type; the CHECK would refuse them.
 \ir definition-node-roles-backfill.sql
 \ir boot-prompt-invariants.sql
@@ -785,9 +787,11 @@ CREATE INDEX IF NOT EXISTS "nodes_msg_channel_seq_loc_c_idx"
 \ir derived-install-prompt-pointer-invariants.sql
 \ir compiled-prompt-revision-invariants.sql
 \ir boot-prompt-approval-invariants.sql
+-- #5647: a boot-prompt source or rule is type system on every write (calls hadron_is_boot_prompt_role, above).
+\ir boot-prompt-part-type-invariants.sql
 
 -- #5485 — the task role family, the stage 1 retype of tasks and processes, and the CHECK that keeps a task role
--- on a runnable row. One source, copied verbatim into migration 20261128020000_task_role_family (pinned by
+-- on a runnable row. One source, copied verbatim into migration 20261202120000_task_role_family (pinned by
 -- src/lib/taskRoleFamilyMigration5485.test.ts). After the boot-prompt invariants.
 \ir task-role-family.sql
 
@@ -796,12 +800,6 @@ CREATE INDEX IF NOT EXISTS "nodes_msg_channel_seq_loc_c_idx"
 
 -- #2441: append-only automation adoption events.
 \ir automation-adoption-invariants.sql
-
--- #2484: an App's prefix-scoped write grant for userless runs, and its append-only events.
-\ir app-memory-write-grant-invariants.sql
-
--- #2883: an automation's read grant, keyed to its trigger row, and its append-only events.
-\ir app-automation-read-grant-invariants.sql
 
 -- #2659: the append-only record of a deleted user API key.
 \ir user-api-key-deletion-invariants.sql
@@ -813,6 +811,10 @@ CREATE INDEX IF NOT EXISTS "nodes_msg_channel_seq_loc_c_idx"
 -- #5021: price rows are kept (no DELETE, no content UPDATE; audit ids follow a recorded merge). One source, shared
 -- verbatim with migration 20261126080400_ai_model_prices_kept (pinned by src/test/migrations/priceRowKept5021.test.ts).
 \ir ai-model-price-invariants.sql
+
+-- #5024: cost corrections are only ever added (no DELETE, no UPDATE; created_by follows a recorded merge). One source, shared
+-- verbatim with migration 20261129140000_usage_cost_corrections (pinned by src/test/migrations/usageCostCorrection5024.test.ts).
+\ir usage-cost-correction-invariants.sql
 
 -- #5212: the one writer of user_merges. One source, shared verbatim with migration 20261126070000_user_merge_record_function
 -- (pinned by src/test/migrations/userMergeRecord5212.test.ts). After the tables it reads: users, user_merges, user_merge_consents.
@@ -1061,6 +1063,9 @@ CREATE INDEX IF NOT EXISTS "edges_source_id_idx" ON "edges"("source_id");
 -- #4531: the dark-team episodes.
 \ir team-dark-invariants.sql
 
+-- #5735: the host-delivery episodes, the acknowledgement clock and the App's host alarm window.
+\ir host-delivery-invariants.sql
+
 -- #3997 (S2 of #3991): App-owned secrets, versions, events, tombstones. One source, shared verbatim with migration
 -- 20261114120000_app_secret_versions. After worker-reference-invariants.sql: it puts the #1162 fence on its three tables.
 \ir secret-versions-invariants.sql
@@ -1194,6 +1199,14 @@ INSERT INTO memory_node_totals (memory_id, live_nodes)
 UPDATE memory_node_totals t SET live_nodes = 0
   WHERE t.live_nodes <> 0 AND NOT EXISTS (SELECT 1 FROM nodes n WHERE n.memory_id = t.memory_id);
 COMMIT;
+
+-- #5663: the fence on a session activity mark. One source, shared verbatim with migration
+-- 20261201020000_session_activity_marks. After worker-reference-invariants.sql, whose fence function it uses.
+\ir session-activity-mark-invariants.sql
+
+-- #5704: the relaunch-stuck episodes. One source, shared verbatim with migration 20261201160000_relaunch_stuck.
+-- After worker-reference-invariants.sql, whose fence function its trigger uses.
+\ir relaunch-stuck-invariants.sql
 
 -- #5096: pin every guard function's search path; LAST, after every file above that (re)creates a function.
 \ir guard-search-path-invariants.sql

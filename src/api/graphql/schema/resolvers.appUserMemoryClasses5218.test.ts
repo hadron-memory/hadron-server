@@ -262,10 +262,9 @@ describe('#5218 App.viewerAppUserMemoryClasses', () => {
     await differential(ctxFor(member), ['personal', 'private']);
   });
 
-  it("a member of a user-owned App gets exactly the door's answer", async () => {
-    // The owner's own Agent is licensed there, so the App's ownership is what the door judges.
+  it("the owner of a user-owned App gets exactly the door's answer (#5186: both classes)", async () => {
+    // The owner's own Agent is licensed there; #5186 removed the user-owned refusal, so both classes are creatable.
     await db.agent.update({ where: { id: agentId }, data: { organizationId: null, ownerUserId: userOwner } });
-    // Today the door refuses both for this reason; #5186 changes the door and this expectation together.
-    await refusedBecause(ctxFor(userOwner), /not yet supported for a user-owned App/, userAppId);
+    await differential(ctxFor(userOwner), ['personal', 'private'], userAppId);
   });
 });

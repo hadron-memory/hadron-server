@@ -289,7 +289,6 @@ describe('#632 adapter fences, inherited-base scoping and paging (shares the mod
 describe('#5485 a run can ask for instructions, and gets what findNodes returns for the same filter', () => {
   it.each([
     ['nothing', {}],
-    ['includeSystemNodes', { includeSystemNodes: true }],
     ['nodeType system', { nodeType: 'system' }],
     ['nodeTypes info', { nodeTypes: ['info'] }],
     ['isRunnable true', { isRunnable: true }],

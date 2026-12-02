@@ -73,7 +73,9 @@ function markdownCodeMask(body: string): Uint8Array {
         line = line.slice(listMarker[0].length);
         paragraphActive = false;
       }
-      const opener = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+      // The lookahead takes the whole run at once, so a line with a CR, U+2028 or U+2029 after the
+      // run fails once, not once per shorter run; the groups are the same (hadron-internal#41).
+      const opener = /^ {0,3}(?=(`{3,}|~{3,}))\1(.*)$/.exec(line);
       if (opener && (opener[1][0] === '~' || !opener[2].includes('`'))) {
         fence = { marker: opener[1][0], length: opener[1].length, quoteDepth, listIndent };
         mark(start, end);
@@ -116,6 +118,15 @@ function markdownCodeMask(body: string): Uint8Array {
   return mask;
 }
 
+const isAsciiAlphanumeric = (c: number): boolean => (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122);
+
+/** Drop the trailing non-alphanumerics of a token, by walking back from its end (hadron-internal#41). */
+function trimTrailingPunctuation(token: string): string {
+  let end = token.length;
+  while (end > 0 && !isAsciiAlphanumeric(token.charCodeAt(end - 1))) end--;
+  return token.slice(0, end);
+}
+
 /**
  * Extract write-time mention tokens (cor:agt:020:04), excluding Markdown code
  * per Holger's #1423 ruling. Email boundaries and token spelling
@@ -126,7 +137,7 @@ export function extractMentions(body: string): string[] {
   const seen = new Set<string>();
   for (const match of body.matchAll(/(?<=^|[^A-Za-z0-9._-])@([A-Za-z0-9][A-Za-z0-9._-]*)/g)) {
     if (code[match.index]) continue;
-    const token = match[1].replace(/[^A-Za-z0-9]+$/, '').toLowerCase();
+    const token = trimTrailingPunctuation(match[1]).toLowerCase();
     if (token) seen.add(token);
   }
   return [...seen];

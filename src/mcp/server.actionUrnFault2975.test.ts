@@ -36,7 +36,7 @@ let agent: { id: string; urn: string };
 
 const auth = (userId: string): AuthContext => ({ userId, roles: ['READER'], clientId: `user:${userId}` });
 const gqlCtx = (userId: string): Context => ({ db, userId, roles: ['READER'] });
-const actionUrn = (agentUrn: string, code = CODE) => `hrn:action:${agentUrn}:${code}`;
+const actionUrn = (agentUrn: string, code = CODE) => `hrn:eventcode:${agentUrn}:${code}`;
 const notFound = (urn: string) => 'Node not found.';
 const getNode = async (as: string, urn: string) =>
   (await createTestableMcpServer(auth(as)).callTool('hadron_get_node', { urn })) as ToolResult;
@@ -146,7 +146,7 @@ describe('#2975 hadron_get_node by action URN: refusals stay byte-identical', ()
       actionUrn(`${org.urn}:no-such-agent`),
       actionUrn(agent.urn, 'task.no.such.code'),
       actionUrn(agent.urn, 'BAD CODE!'),
-      `hrn:action:${agent.urn}`,
+      `hrn:eventcode:${agent.urn}`,
     ]) {
       const r = await getNode(owner.id, urn);
       expect(r.isError, urn).toBe(true);

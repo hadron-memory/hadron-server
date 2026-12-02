@@ -91,9 +91,9 @@ let member: { id: string };
 
 const ctxFor = (userId: string, extra: Partial<Context> = {}): Context => ({ db, roles: [], userId, ...extra }) as Context;
 const M = resolvers.Mutation as unknown as {
-  testAiServiceConfig: (p: unknown, a: { id: string; override?: Record<string, unknown> }, c: Context) => Promise<Record<string, any>>;
+  testAiServiceConfig: (p: unknown, a: { ref: string; override?: Record<string, unknown> }, c: Context) => Promise<Record<string, any>>;
 };
-const test = (id: string, ctx: Context, override?: Record<string, unknown>) => M.testAiServiceConfig({}, { id, override }, ctx);
+const test = (id: string, ctx: Context, override?: Record<string, unknown>) => M.testAiServiceConfig({}, { ref: id, override }, ctx);
 
 async function mkConfig(data: Record<string, unknown>) {
   return db.aiServiceConfig.create({

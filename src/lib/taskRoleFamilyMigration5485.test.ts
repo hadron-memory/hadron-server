@@ -2,7 +2,7 @@
  * #5485 (Asks 1 and 2; Holger 2026-11-28) — the task role family and stage 1 of the retype, run as the real SQL.
  *
  * Each test first puts the database back into the shape it had before this migration (no task-role CHECK), builds
- * its rows through that shape, then runs prisma/migrations/20261128020000_task_role_family/migration.sql in one
+ * its rows through that shape, then runs prisma/migrations/20261202120000_task_role_family/migration.sql in one
  * batch, as `prisma migrate deploy` sends it.
  */
 import { readFileSync } from 'node:fs';
@@ -16,7 +16,7 @@ import { ensureCurrentNodeRevisionInTransaction } from './nodeRevisionSnapshot.j
 vi.mock('../integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
 const read = (rel: string) => readFileSync(new URL(rel, import.meta.url), 'utf8');
-const MIGRATION = read('../../prisma/migrations/20261128020000_task_role_family/migration.sql');
+const MIGRATION = read('../../prisma/migrations/20261202120000_task_role_family/migration.sql');
 const SOURCE = read('../../prisma/task-role-family.sql');
 const POST_PUSH = read('../../prisma/post-push.sql');
 

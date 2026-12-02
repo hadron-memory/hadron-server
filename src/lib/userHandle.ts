@@ -12,7 +12,7 @@ import { reservedTeamPrefix } from './teamTagSnapshot.js';
 
 import { randomBytes } from 'crypto';
 import type { PrismaClient } from '../generated/prisma/client.js';
-import { validateUserSlug, validateUserHandle, formatUrn } from './urn.js';
+import { validateUserSlug, validateUserHandle, validateOrgSlug, formatUrn, UrnParseError } from './urn.js';
 import { checkRootAvailable, ensureUserPrincipal, RootNameTakenError } from './principal/mintPrincipal.js';
 
 /**
@@ -30,6 +30,29 @@ export function userUrn(handle: string | null | undefined): string | null {
     return null;
   }
   return formatUrn('user', h);
+}
+
+/**
+ * #5671: the root a user's STORED handle may give a newly minted URN, or `null` when it may not. Stored handles are
+ * read leniently (grandfathered rows), but a root has to resolve (hrn:node:hadronmemory.com:specs:cor:urn:010:01):
+ * the root grammar, not ID-shaped, not a reserved word (a grandfathered dot is allowed), and the name held in the
+ * principal pool BY THIS USER. A legacy row holding no principal could otherwise name another owner's root, or one
+ * another owner may still claim: only a held name is kept from reuse after a rename.
+ */
+export async function userHandleRoot(
+  db: Pick<PrismaClient, 'principal'>,
+  user: { handle: string; principalId: string | null },
+): Promise<string | null> {
+  const root = user.handle.toLowerCase();
+  try {
+    // The organization validator is the root policy without the dot-free registration rule new handles also pass.
+    validateOrgSlug(root);
+  } catch (err) {
+    if (err instanceof UrnParseError) return null;
+    throw err;
+  }
+  const holder = await db.principal.findUnique({ where: { name: root }, select: { id: true } });
+  return holder !== null && holder.id === user.principalId ? root : null;
 }
 
 /**

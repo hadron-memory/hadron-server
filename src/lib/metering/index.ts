@@ -52,11 +52,32 @@ export { debitEnabled } from './switches.js';
 // #5216 (item 2): the recorded markup is an Int4 column, so a value whose basis points exceed it must not reach the insert
 // (it would drop the unit). It falls back to 0, like junk, and warns once per process without echoing the value.
 const MARKUP_BP_MAX = 2147483647;
+/**
+ * #5444 (item 6), a documented bound rather than a ceiling: the largest unit cost, in micro-cents, whose debit at the
+ * largest markup a unit can carry (MARKUP_BP_MAX, from the row column or the env fallback) still fits the int8 ledger
+ * amount. The debit is `ceil(cost * (10000 + bp) / 10000)` (`applyMarkupBp`), a factor of 214749.3647 at MARKUP_BP_MAX,
+ * so it holds any cost up to floor((2^63 - 1) * 10000 / 2147493647) = 42949472980931 micro-cents, about 429,495 USD for
+ * ONE model call. A real call is several orders under it: 4M tokens at 600 USD/MTok costs 2.4e11. Past it, the unit is
+ * still recorded with its cost (the usage row is written before the debit, outside it), so the markup never drops a unit;
+ * only that one debit is not written and the failure is logged. Pinned by #5444 items 6a and 6b.
+ */
+export const MARKUP_DEBIT_COST_BOUND = 42949472980931n;
 let markupEnvWarned = false;
+/** Tests only: re-arm the once-per-process warn lines, so an assertion on them does not depend on test order (#5444 item 3). */
+export function resetMeteringWarningsForTests(): void {
+  markupEnvWarned = false;
+}
+/**
+ * #5444 (item 4): a markup percent in basis points, the ONE rounding both the env guard and the debit use, so the
+ * value the guard admits and the value a unit records cannot drift.
+ */
+function percentToBp(percent: number): number {
+  return Math.round(percent * 100);
+}
 function markupPercent(): number {
   const rawText = process.env.CREDIT_MARKUP_PERCENT;
   const raw = Number(rawText);
-  if (Number.isFinite(raw) && raw >= 0 && Math.round(raw * 100) <= MARKUP_BP_MAX) return raw;
+  if (Number.isFinite(raw) && raw >= 0 && percentToBp(raw) <= MARKUP_BP_MAX) return raw;
   // Unset or empty is the plain default; only a set, unusable value is a misconfiguration worth a line.
   if (rawText !== undefined && rawText.trim() !== '' && !markupEnvWarned) {
     markupEnvWarned = true;
@@ -67,7 +88,7 @@ function markupPercent(): number {
 
 // ── Price lookup (FR-002) ────────────────────────────────────────────────
 
-export { clearPriceCache, PRICE_CACHE_TTL_MS } from './priceCache.js';
+export { clearPriceCache, PRICE_CACHE_TTL_MS, PRICE_ROW_LEAD_MARGIN_MS, PRICE_ROW_LEAD_REFUSAL_PREFIX, PRICE_ROW_MIN_LEAD_MS } from './priceCache.js';
 
 /**
  * Pricing tiers are 1-3 (Holger, 2026-07-11) — schema headroom for future
@@ -169,7 +190,7 @@ export function applyMarkupBp(costMicroCents: bigint, basisPoints: number): bigi
 export function applyMarkup(costMicroCents: bigint, percent: number): bigint {
   // Integer-safe: percent is scaled to basis points to survive fractional
   // markups (e.g. 12.5%) without float drift on the bigint path.
-  return applyMarkupBp(costMicroCents, Math.round(percent * 100));
+  return applyMarkupBp(costMicroCents, percentToBp(percent));
 }
 
 /**
@@ -179,7 +200,7 @@ export function applyMarkup(costMicroCents: bigint, percent: number): bigint {
  * remains only as the fleet-wide default).
  */
 export function markupBpFor(price: Pick<AiModelPrice, 'markupBasisPoints'>): number {
-  return price.markupBasisPoints ?? Math.round(markupPercent() * 100);
+  return price.markupBasisPoints ?? percentToBp(markupPercent());
 }
 
 // ── Usage recording (FR-001/003/004) ─────────────────────────────────────
@@ -250,6 +271,8 @@ export async function recordLlmUsage(
   db: PrismaClient,
   params: LlmUsageParams,
 ): Promise<UsageEvent | null> {
+  // #5546: set once the usage row exists, so the fail-open log in the outer catch can say which half failed.
+  let usageKept = false;
   try {
     // #1660 review (local P2-1): the event is stamped at the instant its
     // activity was judged, so it cannot count for a session that lapsed after.
@@ -311,60 +334,106 @@ export async function recordLlmUsage(
         appRunId: params.appRunId ?? null,
         createdBy: params.createdBy ?? null,
     };
-    const insert = () => params.appRunId && cost != null
-      ? db.$transaction(async (tx) => {
-          const created = await tx.usageEvent.create({ data });
-          // A run minted before the column keeps NULL (unknown): `not: null` skips it.
-          await tx.appRun.updateMany({ where: { id: params.appRunId!, costMicroCents: { not: null } }, data: { costMicroCents: { increment: cost } } });
-          return created;
-        })
-      : db.usageEvent.create({ data });
-    let event: Awaited<ReturnType<typeof insert>>;
-    try {
-      event = await insert();
-    } catch (err) {
-      // #5216 (item 1): the run row was hard-deleted, so its foreign key refuses the insert. The unit is still real spend
-      // (cor:dmo:170:05/:06): record it once more without the run, which is the state the run's SET NULL key would give it.
-      // Only a violation on `app_run_id` retries; any other key still drops the unit as before (known gap, #5246).
-      const field = err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2003' ? String(err.meta?.field_name ?? err.meta?.constraint ?? '') : '';
-      if (!params.appRunId || !/app_run_id/.test(field)) throw err;
-      data.appRunId = null;
-      event = await db.usageEvent.create({ data });
-    }
-    if (charged) {
+    // #5675 (ruling (a), cor:dmo:170:06): the unit, its run's cost increment and its debit commit in ONE transaction, so a cost
+    // correction (costCorrections.ts) sees the unit and its debit or neither. On main the debit was a later transaction, and a
+    // correction in between stored a null charge for a charged unit; the next correction then skipped its adjustment.
+    //
+    // Lock order inside the transaction: the unit's insert takes FOR KEY SHARE on the rows it references (the billable owner,
+    // the run, the App, the user, the price row) through its foreign keys; then the run row (UPDATE of costMicroCents); then the
+    // debit's `lockLedgerOwnerForAppend`, FOR KEY SHARE on the owner row again (already held, so it waits on nothing new) and the
+    // owner judged live under it (#5352), then the ledger insert. The owner-before-run order is main's: the run-path insert
+    // already took the owner's key-share lock through its foreign key before the run update.
+    //
+    // Fail-open (FR-006, ruling condition 2): a refused debit (#5352, owner deleted) is caught INSIDE the transaction, before
+    // any ledger write, so the unit and the run cost commit without it. Any other debit failure rolls the transaction back,
+    // and the unit is then recorded once more WITHOUT a debit (and with its run cost), in a transaction of its own. Nothing
+    // debits that unit later, so the window cannot reopen.
+    const debitAmount = charged ? applyMarkupBp(cost!, markupBasisPoints!) : null;
+    // Where the write is (an object, so the closures' updates are not narrowed away): which half a failure belongs to.
+    const progress: { stage: 'usage' | 'debit' | 'commit' } = { stage: 'usage' };
+    const write = (withDebit: boolean) => {
+      const withRun = data.appRunId != null && cost != null;
+      if (!withRun && !withDebit) return db.usageEvent.create({ data });
+      return db.$transaction(async (tx) => {
+        progress.stage = 'usage';
+        const created = await tx.usageEvent.create({ data });
+        // A run minted before the column keeps NULL (unknown): `not: null` skips it.
+        if (withRun) await tx.appRun.updateMany({ where: { id: data.appRunId!, costMicroCents: { not: null } }, data: { costMicroCents: { increment: cost! } } });
+        if (withDebit) {
+          progress.stage = 'debit';
+          try {
+            await debitCredits(tx as unknown as PrismaClient, {
+              owner: params.billableAccount!,
+              amountMicroCents: debitAmount!,
+              sourceType: 'usage-event',
+              sourceId: created.id,
+              createdBy: params.createdBy ?? null,
+            });
+          } catch (err) {
+            // #5352 (hrn:node:hadronmemory.com:specs:cor:dmo:170:08): the owner was deleted, so the debit is refused and writes
+            // nothing (the refusal is judged in code, before the ledger insert, so the transaction is still good); the unit stays
+            // recorded as usage and is returned.
+            if (!(err instanceof LedgerOwnerDeletedError)) throw err;
+            console.warn('metering.debit_refused_owner_deleted', { usageEventId: created.id });
+          }
+        }
+        progress.stage = 'commit';
+        return created;
+      });
+    };
+    /** One write, with #5216's missing-run retry (only the unit's insert names `app_run_id`; the ledger has no such key). */
+    const writeKeepingUnit = async (withDebit: boolean) => {
       try {
-        await debitCredits(db, {
-          owner: params.billableAccount!,
-          amountMicroCents: applyMarkupBp(cost!, markupBasisPoints!),
-          sourceType: 'usage-event',
-          sourceId: event.id,
-          createdBy: params.createdBy ?? null,
-        });
+        return await write(withDebit);
       } catch (err) {
-        // #5352 (hrn:node:hadronmemory.com:specs:cor:dmo:170:08): the owner was deleted, so the debit is refused and writes
-        // nothing; the usage that caused it stays recorded as usage (the event above), and the event is returned.
-        if (!(err instanceof LedgerOwnerDeletedError)) throw err;
-        console.warn('metering.debit_refused_owner_deleted', { usageEventId: event.id });
+        // #5216 (item 1): the run row was hard-deleted, so its foreign key refuses the insert. The unit is still real spend
+        // (cor:dmo:170:05/:06): record it once more without the run, which is the state the run's SET NULL key would give it.
+        // Only a violation on `app_run_id` retries; any other key still drops the unit as before (known gap, #5246).
+        const field = err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2003' ? String(err.meta?.field_name ?? err.meta?.constraint ?? '') : '';
+        if (!data.appRunId || !/app_run_id/.test(field)) throw err;
+        // #5444 (item 1): the run row is missing (usually hard-deleted; a caller-supplied id that never existed reads the same),
+        // an anomaly, so the retry is not silent. One line per unit, no value echoed. Deliberately not once-per-process: each
+        // line is one unit recorded without its run.
+        console.warn('metering.usage_run_missing');
+        data.appRunId = null;
+        return write(withDebit);
       }
+    };
+    let event: UsageEvent;
+    try {
+      event = await writeKeepingUnit(charged);
+    } catch (err) {
+      // Only a failure of the debit itself keeps the unit: anything earlier (or at commit, where whether it landed is unknown)
+      // is the loss path below, as before.
+      if (progress.stage !== 'debit') throw err;
+      progress.stage = 'usage';
+      // The combined transaction rolled back, the unit with it: record it again without the debit, so it is never lost.
+      await writeKeepingUnit(false);
+      usageKept = true;
+      throw err;
     }
+    usageKept = true;
     return event;
   } catch (err) {
     // Fail-open (FR-006): metering must never fail the run that spent the
     // tokens. But log enough to diagnose transient failures post-hoc — a bare
     // error object logs Prisma's message as truncated noise without the P-code
     // or meta that actually identifies the cause (issue #643).
+    // #5546: say which half failed. A debit that fails after the usage write keeps the usage row (still returned as
+    // null, as before); only a failed usage write loses the unit. Same arguments either way, nothing added.
+    const what = usageKept ? 'usage kept, debit NOT recorded' : 'usage NOT recorded';
     if (err instanceof Prisma.PrismaClientKnownRequestError) {
       // Pass meta as a separate arg rather than JSON.stringify-ing it: meta can
       // carry a bigint, which JSON.stringify throws on — and a throw here would
       // defeat the fail-open guarantee. Node's console formatter is bigint-safe.
       console.error(
-        `recordLlmUsage failed (usage NOT recorded): PrismaClientKnownRequestError code=${err.code}`,
+        `recordLlmUsage failed (${what}): PrismaClientKnownRequestError code=${err.code}`,
         'meta:',
         err.meta,
         err,
       );
     } else {
-      console.error('recordLlmUsage failed (usage NOT recorded):', err);
+      console.error(`recordLlmUsage failed (${what}):`, err);
     }
     return null;
   }

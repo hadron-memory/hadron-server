@@ -41,6 +41,16 @@ it('writes exactly one plain node in the working memory, with host-key authorshi
  expect(tree).toMatch(/sheds.*missing.*use hadron_create_parent_node/);
  expect(await db.node.count({where:{memoryId:f.kitMemory.id,loc:'sheds'}})).toBe(0);
 });
+it('#5532: a registration makes the checkpoint the worker session\'s pending one, and the host read never takes it',async()=>{
+ const s=await claimed();
+ expect((await db.session.findUniqueOrThrow({where:{id:f.session.id}})).pendingCheckpointNodeId).toBeNull();
+ const out=await call(s);
+ const pending=(await db.session.findUniqueOrThrow({where:{id:f.session.id}})).pendingCheckpointNodeId;
+ expect(pending).toBe(out.reset.recoveryRef.checkpointNodeId);
+ // The host's replayed registration is a read of the reset; the worker's take is what hands it over.
+ await call(s);
+ expect((await db.session.findUniqueOrThrow({where:{id:f.session.id}})).pendingCheckpointNodeId).toBe(pending);
+});
 it('replays the stored node through each registered nonended phase, ignoring changed checkpoint content',async()=>{
  const s=await claimed();const first=await call(s);const n=await nodeCount();
  const replay=async()=>{const before=(await uses()).length;const r=await call(s,{checkpoint:{title:'Changed',content:'ignore me'}});expect(r.replayed).toBe(true);expect(r.reset.recoveryRef).toEqual(first.reset.recoveryRef);expect(await nodeCount()).toBe(n);expect(await uses()).toHaveLength(before+1);};

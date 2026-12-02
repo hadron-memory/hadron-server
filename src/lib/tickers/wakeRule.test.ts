@@ -214,3 +214,16 @@ describe('S3 versioned subtree wake routing', () => {
     expect(run([channel('c',[msg(3,{mentions:['team'],broadcastWakes:true})],true)])).not.toBeNull();
   });
 });
+
+// #2019 (cor:agt:080:14, Proposed, built dark): a team form reaches each worker as a direct mention, so the budget
+// exemption for a manager's post (cor:agt:080:15) applies to it exactly as to a personal mention, and to nothing else.
+describe('#2019 a team-form wake takes the personal-mention budget exemption', () => {
+  const team = (seq: number, over: Partial<RoutedMessage> = {}) =>
+    msg(seq, { mentions: ['team.head.all'], teamTagsVersion: 1, teamBroadcastWorkerIds: [W], ...over });
+  it('a manager-authored team form is exempt; anyone else\'s is not', () => {
+    expect(run([channel('c', [team(1, { managerPost: true })], true)])?.exempt).toBe(true);
+    expect(run([channel('c', [team(1)], true)])?.exempt).toBe(false);
+    // The same post that does not reach this worker neither wakes it nor exempts it.
+    expect(run([channel('c', [team(1, { managerPost: true, teamBroadcastWorkerIds: ['elsewhere'] })], true)])).toBeNull();
+  });
+});

@@ -42,7 +42,7 @@ import {
   endGeneratedTickersForWorker, instantiateAgentTickerTemplates, planGeneratedTickers,
   GeneratedAgentNotInstalledError, lockAgentTemplates,
 } from '../../../lib/tickers/agentTickerTemplates.js';
-import { lockAppTickers, reasonEnum } from './resolvers.ticker.js';
+import { lockAppTickers, enumReasons, alarmReasonsOf } from './resolvers.ticker.js';
 import { Prisma } from '../../../generated/prisma/index.js';
 import { resolveAppRef } from '../../../lib/entityRef/appRef.js';
 import { resolveAgentRef } from '../../../lib/entityRef/agentRef.js';
@@ -2249,7 +2249,8 @@ export const workerQueries = {
           requestedCadenceSeconds: t.requestedCadenceSeconds,
           effectiveCadenceSeconds: t.effectiveCadenceSeconds,
           relevance: t.relevance,
-          reasons: t.reasons.map(reasonEnum),
+          reasons: enumReasons(t.reasons),
+          alarmReasons: alarmReasonsOf(t.reasons),
         })),
       };
     });

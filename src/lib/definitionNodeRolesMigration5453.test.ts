@@ -2,7 +2,7 @@
  * #5453 PR A (Asks 6 and 7) — the definition-node migration, run as the real SQL against this worker's database.
  *
  * Each test first puts the database back into the shape it had BEFORE the migration (the old CHECK, no new one),
- * builds its rows through that shape, then runs prisma/migrations/20261128010000_definition_node_roles/migration.sql
+ * builds its rows through that shape, then runs prisma/migrations/20261129130000_definition_node_roles/migration.sql
  * in one batch, as `prisma migrate deploy` sends it.
  *
  * The case that matters most: a compiled prompt that was approved and signed before the migration is served after
@@ -17,7 +17,7 @@ import { cleanDb } from '../test/helpers.js';
 import { insertSoftPasskey, softPasskey } from '../test/softPasskey.js';
 import { generateId } from './id.js';
 import { computeApprovalHash } from './approvalHash.js';
-import { modernBootPromptKind } from './bootPrompt.js';
+import { BOOT_PROMPT_ROLE_WHERE, modernBootPromptKind } from './bootPrompt.js';
 import { loadChatScript, type ScriptNode } from './chatScript.js';
 import { sha256Hex, type CompiledProvenance } from './bootCompile/provenance.js';
 import { resolveServedBootPrompt } from './bootPrompt/serve.js';
@@ -26,15 +26,18 @@ import { signaturePayloadBytes, SIGNATURE_PAYLOAD_V3 } from './signing/payload.j
 import { clearSignatureVerifyCache } from './signing/verify.js';
 import { completeSigningRequestInTransaction, createSigningRequestInTransaction } from './signing/requests.js';
 import { resolvers } from '../api/graphql/schema/resolvers.js';
+import { roleWritersRefusal } from './nodeRoleWriters.js';
+import { approvalRecordOf, approvalStateOf } from './nodeApproval.js';
 
 vi.mock('../integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
 const read = (rel: string) => readFileSync(new URL(rel, import.meta.url), 'utf8');
-const MIGRATION = read('../../prisma/migrations/20261128010000_definition_node_roles/migration.sql');
+const MIGRATION = read('../../prisma/migrations/20261129130000_definition_node_roles/migration.sql');
 const BACKFILL = read('../../prisma/definition-node-roles-backfill.sql');
 const INVARIANTS = read('../../prisma/boot-prompt-invariants.sql');
 const OLD_CHECK = read('../../prisma/migrations/20261019030000_boot_prompt_compiled_check/migration.sql');
 const POST_PUSH = read('../../prisma/post-push.sql');
+const PART_TYPE_INVARIANTS = read('../../prisma/boot-prompt-part-type-invariants.sql');
 
 const ORIGIN = 'https://sign.example.test';
 const RP = 'example.test';
@@ -44,8 +47,11 @@ async function sql(text: string) {
   await c.connect();
   try { return await c.query(text); } finally { await c.end(); }
 }
-/** The database as it was before #5453: the old CHECK (a compiled TYPE keeps a family role), and not the new one. */
-const beforeTheMigration = () => sql(`ALTER TABLE "nodes" DROP CONSTRAINT IF EXISTS "chk_nodes_compiled_boot_prompt_kind";\n${OLD_CHECK}`);
+/**
+ * The database as it was before #5453: the old CHECK (a compiled TYPE keeps a family role), and not the new one; nor
+ * #5647's later trigger, which would retype the legacy rows this file builds before the migration reads them.
+ */
+const beforeTheMigration = () => sql(`ALTER TABLE "nodes" DROP CONSTRAINT IF EXISTS "chk_nodes_compiled_boot_prompt_kind";\n${OLD_CHECK}\nDROP TRIGGER IF EXISTS boot_prompt_part_type ON "nodes";`);
 const migrate = () => sql(MIGRATION);
 
 let orgId: string;
@@ -86,7 +92,7 @@ afterEach(async () => {
   delete process.env.PASSKEY_SIGNING_ENABLED;
 });
 // Leave the worker's database in today's shape for the files that run after this one, whatever a test left behind.
-afterAll(async () => { await cleanDb(db); await sql(INVARIANTS); });
+afterAll(async () => { await cleanDb(db); await sql(INVARIANTS); await sql(PART_TYPE_INVARIANTS); });
 
 const put = (memoryId: string, loc: string, extra: Record<string, unknown> = {}) =>
   db.node.create({ data: { id: generateId(), memoryId, loc, name: loc, content: `text of ${loc}`, ...extra } });
@@ -147,7 +153,12 @@ describe('#5453 every row class ends as the table says', () => {
     await add('rule', agentMem, 'boot:rules:core-channel', { role: 'boot-prompt-rule' }, ['system', 'prompt.boot.rule']);
     await add('rule, soft-deleted', agentMem, 'boot:rules:gone', { role: 'boot-prompt-rule', deletedAt: new Date() }, ['system', 'prompt.boot.rule']);
     await add('rule in an ordinary memory', knowledgeMem, 'rules:shared', { role: 'boot-prompt-rule' }, ['system', 'prompt.boot.rule']);
-    await add('a family sub-kind of its own keeps it', agentMem, 'boot:coordinator', { role: 'boot-prompt.coordinator' }, ['info', 'boot-prompt.coordinator']);
+    // #5461 Jonas P1-1: a sub-kind is renamed with its rulebook key (step 5), so a writer restriction on it keeps governing.
+    await add('a family sub-kind is renamed like its rulebook key', agentMem, 'boot:coordinator', { role: 'boot-prompt.coordinator' }, ['system', 'prompt.boot.coordinator']);
+    await add('a rule sub-kind (dash form) becomes a rule sub-kind', agentMem, 'boot:rules:house', { role: 'boot-prompt-rule.house' }, ['system', 'prompt.boot.rule.house']);
+    await add('a rule sub-kind (dot form) becomes a rule sub-kind', agentMem, 'boot:rules:dot', { role: 'boot-prompt.rule.dot' }, ['system', 'prompt.boot.rule.dot']);
+    await add('a legacy compiled ROLE on a non-compiled node is a source', agentMem, 'boot:legacy-compiled', { role: 'boot-prompt.compiled' }, ['system', 'prompt.boot.source']);
+    await add('a sub-kind keeps a type that is not info', agentMem, 'boot:data-kind', { nodeType: 'data', role: 'boot-prompt.worker' }, ['data', 'prompt.boot.worker']);
     // The compiled ROLE on a node no compile wrote: a source, never a compiled prompt.
     await add('forged compiled role on an info node', agentMem, 'boot:forged-info', { role: 'prompt.boot.compiled' }, ['system', 'prompt.boot.source']);
     await add('forged compiled role on a system node', agentMem, 'boot:forged-system', { nodeType: 'system', role: 'prompt.boot.compiled' }, ['system', 'prompt.boot.source']);
@@ -188,6 +199,7 @@ describe('#5453 every row class ends as the table says', () => {
     for (const [what, id, want] of rows) expect(await kind(id), what).toEqual(want);
     expect(await db.node.count({ where: { nodeType: 'compiled-boot-prompt' } })).toBe(0);
     expect(await db.node.count({ where: { role: { in: ['boot-prompt', 'boot-prompt-rule'] } } })).toBe(0);
+    expect(await db.node.count({ where: { OR: [{ role: { startsWith: 'boot-prompt.' } }, { role: { startsWith: 'boot-prompt-rule.' } }] } })).toBe(0);
     // Nothing but the type, the role and the fingerprint moved: content, address, tombstone and revision number are as they were.
     const after = await db.node.findMany({ select: { id: true, content: true, loc: true, memoryId: true, deletedAt: true, revSeq: true } });
     for (const n of after) expect(n, n.loc).toEqual(contentBefore.get(n.id));
@@ -279,7 +291,16 @@ describe('#5453 what an old capture restores as (modernBootPromptKind)', () => {
     [{ nodeType: 'info', role: 'boot-prompt.source' }, { nodeType: 'system', role: 'prompt.boot.source' }],
     [{ nodeType: 'system', role: 'prompt' }, { nodeType: 'system', role: 'prompt' }],
     [{ nodeType: 'system', role: 'prompt.other' }, { nodeType: 'system', role: 'prompt.other' }],
-    [{ nodeType: 'system', role: 'boot-prompt.compiled' }, { nodeType: 'system', role: 'prompt.boot.compiled' }],
+    // #5461 Jonas part-3 P2-1: only the retired TYPE meant "compiled"; a legacy compiled ROLE on another type was a source.
+    [{ nodeType: 'system', role: 'boot-prompt.compiled' }, { nodeType: 'system', role: 'prompt.boot.source' }],
+    [{ nodeType: 'info', role: 'boot-prompt.compiled' }, { nodeType: 'system', role: 'prompt.boot.source' }],
+    [{ nodeType: 'info', role: 'boot-prompt.coordinator' }, { nodeType: 'system', role: 'prompt.boot.coordinator' }],
+    // #5461 Jonas delta N2: only `info` is retyped, as in the migration; another type is kept, and no type stays none.
+    [{ nodeType: 'data', role: 'boot-prompt' }, { nodeType: 'data', role: 'prompt.boot.source' }],
+    [{ nodeType: 'reference', role: 'boot-prompt-rule.house' }, { nodeType: 'reference', role: 'prompt.boot.rule.house' }],
+    [{ role: 'boot-prompt.worker' }, { role: 'prompt.boot.worker' }],
+    [{ nodeType: 'info', role: 'boot-prompt-rule.house' }, { nodeType: 'system', role: 'prompt.boot.rule.house' }],
+    [{ nodeType: 'info', role: 'boot-prompt.rule.dot' }, { nodeType: 'system', role: 'prompt.boot.rule.dot' }],
     [{ nodeType: 'system', role: 'prompt.boot.source' }, { nodeType: 'system', role: 'prompt.boot.source' }],
     [{ nodeType: 'info', role: 'notes' }, { nodeType: 'info', role: 'notes' }],
     [{ nodeType: 'info', role: null }, { nodeType: 'info', role: null }],
@@ -361,5 +382,276 @@ describe('#5453: a compiled prompt approved and signed before the migration is s
     // …and the next read does not cut a "changed outside a revisioned writer" revision past the approved one.
     expect(await db.$transaction((tx) => ensureCurrentNodeRevisionInTransaction(tx, node.id, { expectedMemoryId: agentMem }))).toBe(1);
     expect(await serve('bind')).toEqual(servedBefore.bind);
+  });
+});
+
+describe('#5461 sec10 P2-1: the role rulebooks follow the nodes', () => {
+  const contributor = async () => {
+    const id = (await db.user.create({ data: { githubId: 545332, githubUsername: 'm5453-contrib', roles: [] } })).id;
+    await db.orgMember.create({ data: { organizationId: orgId, userId: id, role: 'CONTRIBUTOR' } });
+    return { userId: id, roles: [], organizationId: orgId } as never;
+  };
+  const rulebook = async (memoryId: string, rules: Array<{ role: string; writers: 'ALL' | 'OWNER' | 'ADMIN'; enabled?: boolean }>) => {
+    const config = await db.memoryConfig.create({ data: { id: generateId(), memoryId } });
+    for (const r of rules) await db.nodeRoleRule.create({ data: { configId: config.id, ...r } });
+    return config.id;
+  };
+  const keys = async (configId: string) =>
+    (await db.nodeRoleRule.findMany({ where: { configId }, orderBy: { role: 'asc' }, select: { role: true, writers: true, revision: true } }));
+
+  it('an ADMIN-only boot-prompt row still refuses a contributor the source after the migration, and an ADMIN-only rule row the rule', async () => {
+    await rulebook(agentMem, [{ role: 'boot-prompt', writers: 'ADMIN' }, { role: 'boot-prompt-rule', writers: 'ADMIN' }]);
+    const source = await put(agentMem, 'boot:source', { role: 'boot-prompt' });
+    const rule = await put(agentMem, 'boot:rules:core', { role: 'boot-prompt-rule' });
+    const who = await contributor();
+    const edit = async (id: string) => {
+      const n = await db.node.findUniqueOrThrow({ where: { id }, select: { role: true } });
+      return roleWritersRefusal(db as never, who, agentMem, { priorRole: n.role, nextRole: n.role });
+    };
+    expect(await edit(source.id)).not.toBeNull();
+    expect(await edit(rule.id)).not.toBeNull();
+    await migrate();
+    expect(await kind(source.id)).toEqual(['system', 'prompt.boot.source']);
+    expect(await kind(rule.id)).toEqual(['system', 'prompt.boot.rule']);
+    expect(await edit(source.id)).not.toBeNull();
+    expect(await edit(rule.id)).not.toBeNull();
+    // The admin is still admitted: the rename narrows nothing further.
+    expect(await roleWritersRefusal(db as never, { userId: adminId, roles: [], organizationId: orgId } as never, agentMem,
+      { priorRole: 'prompt.boot.source', nextRole: 'prompt.boot.source' })).toBeNull();
+  });
+
+  it('maps every old key form, carries every field, bumps the revision, and a second run changes nothing', async () => {
+    const config = await rulebook(agentMem, [
+      { role: 'boot-prompt', writers: 'ADMIN' }, { role: 'boot-prompt.source', writers: 'OWNER' },
+      { role: 'boot-prompt-rule.house', writers: 'OWNER', enabled: false }, { role: 'unrelated', writers: 'ADMIN' },
+      { role: 'boot-promptly', writers: 'ADMIN' },
+    ]);
+    await migrate();
+    const after = await keys(config);
+    expect(after).toEqual([
+      { role: 'boot-promptly', writers: 'ADMIN', revision: 1 },
+      { role: 'prompt.boot', writers: 'ADMIN', revision: 2 },
+      { role: 'prompt.boot.rule.house', writers: 'OWNER', revision: 2 },
+      { role: 'prompt.boot.source', writers: 'OWNER', revision: 2 },
+      { role: 'unrelated', writers: 'ADMIN', revision: 1 },
+    ]);
+    expect((await db.nodeRoleRule.findFirstOrThrow({ where: { configId: config, role: 'prompt.boot.rule.house' } })).enabled).toBe(false);
+    await migrate();
+    expect(await keys(config)).toEqual(after);
+  });
+
+  it('two old keys meeting at one new key: the row that is there keeps its fields and takes the stricter level, the other stays, nothing is deleted', async () => {
+    const config = await rulebook(agentMem, [
+      { role: 'boot-prompt-rule', writers: 'ADMIN' }, { role: 'boot-prompt.rule', writers: 'ALL' },
+    ]);
+    const lax = await rulebook(installMem, [
+      { role: 'prompt.boot.rule', writers: 'OWNER' }, { role: 'boot-prompt-rule', writers: 'ALL' },
+    ]);
+    await migrate();
+    // `boot-prompt-rule` sorts first and takes the key; `boot-prompt.rule` meets it and, being laxer, changes nothing.
+    expect(await keys(config)).toEqual([
+      { role: 'boot-prompt.rule', writers: 'ALL', revision: 1 },
+      { role: 'prompt.boot.rule', writers: 'ADMIN', revision: 2 },
+    ]);
+    // A laxer old row never loosens the row that is there.
+    expect(await keys(lax)).toEqual([
+      { role: 'boot-prompt-rule', writers: 'ALL', revision: 1 },
+      { role: 'prompt.boot.rule', writers: 'OWNER', revision: 1 },
+    ]);
+    const strict = await rulebook(knowledgeMem, [
+      { role: 'prompt.boot', writers: 'ALL' }, { role: 'boot-prompt', writers: 'ADMIN' },
+    ]);
+    await migrate();
+    expect(await keys(strict)).toEqual([
+      { role: 'boot-prompt', writers: 'ADMIN', revision: 1 },
+      { role: 'prompt.boot', writers: 'ADMIN', revision: 2 },
+    ]);
+  });
+
+  it('a disabled row at the new key cannot switch off an enabled old restriction: it is enabled at the stricter level (Riana delta P2-1)', async () => {
+    const keysOn = async (configId: string) =>
+      (await db.nodeRoleRule.findMany({ where: { configId }, orderBy: { role: 'asc' }, select: { role: true, writers: true, enabled: true } }));
+    // (a) two old keys meet: the first is disabled and lax, the second enabled and strict.
+    const a = await rulebook(agentMem, [
+      { role: 'boot-prompt-rule', writers: 'ALL', enabled: false }, { role: 'boot-prompt.rule', writers: 'ADMIN' },
+    ]);
+    // (b) a disabled row already at the new key, an enabled strict old row.
+    const b = await rulebook(installMem, [
+      { role: 'prompt.boot', writers: 'ALL', enabled: false }, { role: 'boot-prompt', writers: 'ADMIN' },
+    ]);
+    // A disabled old row never enables anything.
+    const c = await rulebook(knowledgeMem, [
+      { role: 'prompt.boot', writers: 'ALL', enabled: false }, { role: 'boot-prompt', writers: 'ADMIN', enabled: false },
+    ]);
+    await migrate();
+    expect(await keysOn(a)).toEqual([
+      { role: 'boot-prompt.rule', writers: 'ADMIN', enabled: true },
+      { role: 'prompt.boot.rule', writers: 'ADMIN', enabled: true },
+    ]);
+    expect(await keysOn(b)).toEqual([
+      { role: 'boot-prompt', writers: 'ADMIN', enabled: true },
+      { role: 'prompt.boot', writers: 'ADMIN', enabled: true },
+    ]);
+    expect(await keysOn(c)).toEqual([
+      { role: 'boot-prompt', writers: 'ADMIN', enabled: false },
+      { role: 'prompt.boot', writers: 'ALL', enabled: false },
+    ]);
+    // What governs: the contributor is refused the source in (b) after the migration.
+    const who = await contributor();
+    expect(await roleWritersRefusal(db as never, who, installMem, { priorRole: 'prompt.boot.source', nextRole: 'prompt.boot.source' })).not.toBeNull();
+    // The template loop does the same.
+    const t = await db.memoryConfigTemplate.create({ data: { name: 'house2', organizationId: orgId } });
+    await db.memoryConfigTemplateRule.create({ data: { templateId: t.id, role: 'prompt.boot', writers: 'ALL', enabled: false } as never });
+    await db.memoryConfigTemplateRule.create({ data: { templateId: t.id, role: 'boot-prompt', writers: 'ADMIN' } as never });
+    await migrate();
+    expect((await db.memoryConfigTemplateRule.findFirstOrThrow({ where: { templateId: t.id, role: 'prompt.boot' }, select: { writers: true, enabled: true } })))
+      .toEqual({ writers: 'ADMIN', enabled: true });
+  });
+
+  it('#5461 Jonas delta N1: a boot-prompt.compiled rule key follows its nodes to prompt.boot.source and keeps governing them', async () => {
+    const config = await rulebook(agentMem, [{ role: 'boot-prompt.compiled', writers: 'ADMIN' }]);
+    const node = await put(agentMem, 'boot:legacy-compiled', { role: 'boot-prompt.compiled' });
+    const who = await contributor();
+    expect(await roleWritersRefusal(db as never, who, agentMem, { priorRole: 'boot-prompt.compiled', nextRole: 'boot-prompt.compiled' })).not.toBeNull();
+    await migrate();
+    expect(await kind(node.id)).toEqual(['system', 'prompt.boot.source']);
+    expect((await keys(config)).map((k) => k.role)).toEqual(['prompt.boot.source']);
+    expect(await roleWritersRefusal(db as never, who, agentMem, { priorRole: 'prompt.boot.source', nextRole: 'prompt.boot.source' })).not.toBeNull();
+  });
+
+  it('#5461 Arianna: on a key collision the existing row also takes strict sub-roles and a required author task from an enabled old row', async () => {
+    const config = await db.memoryConfig.create({ data: { id: generateId(), memoryId: agentMem } });
+    await db.nodeRoleRule.create({ data: { configId: config.id, role: 'prompt.boot', writers: 'ALL' } });
+    await db.nodeRoleRule.create({ data: { configId: config.id, role: 'boot-prompt', writers: 'ALL', strictSubRoles: true, authorTaskRequired: true } });
+    const off = await db.memoryConfig.create({ data: { id: generateId(), memoryId: installMem } });
+    await db.nodeRoleRule.create({ data: { configId: off.id, role: 'prompt.boot', writers: 'ALL' } });
+    await db.nodeRoleRule.create({ data: { configId: off.id, role: 'boot-prompt', writers: 'ALL', strictSubRoles: true, authorTaskRequired: true, enabled: false } });
+    await migrate();
+    const at = (configId: string) => db.nodeRoleRule.findFirstOrThrow({ where: { configId, role: 'prompt.boot' }, select: { strictSubRoles: true, authorTaskRequired: true, enabled: true } });
+    expect(await at(config.id)).toEqual({ strictSubRoles: true, authorTaskRequired: true, enabled: true });
+    // A disabled old row brings nothing over.
+    expect(await at(off.id)).toEqual({ strictSubRoles: false, authorTaskRequired: false, enabled: true });
+  });
+
+  it.each([
+    ['boot-prompt.coordinator', 'prompt.boot.coordinator'],
+    ['boot-prompt-rule.house', 'prompt.boot.rule.house'],
+    ['boot-prompt.rule.dot', 'prompt.boot.rule.dot'],
+  ])('#5461 Jonas N3: an ADMIN-only %s row still refuses a contributor the node after both are renamed (to %s)', async (old, renamed) => {
+    const config = await rulebook(agentMem, [{ role: old, writers: 'ADMIN' }]);
+    const node = await put(agentMem, `boot:${old.replace(/\./g, '-')}`, { role: old });
+    const who = await contributor();
+    const edit = async () => {
+      const n = await db.node.findUniqueOrThrow({ where: { id: node.id }, select: { role: true } });
+      return roleWritersRefusal(db as never, who, agentMem, { priorRole: n.role, nextRole: n.role });
+    };
+    expect(await edit()).not.toBeNull();
+    await migrate();
+    expect((await kind(node.id))[1]).toBe(renamed);
+    expect((await keys(config)).map((k) => k.role)).toEqual([renamed]);
+    expect(await edit()).not.toBeNull();
+    expect(await roleWritersRefusal(db as never, { userId: adminId, roles: [], organizationId: orgId } as never, agentMem, { priorRole: renamed, nextRole: renamed })).toBeNull();
+  });
+
+  it.each([
+    ['strict sub-roles only', { strictSubRoles: true }, { strictSubRoles: true, authorTaskRequired: false }],
+    ['a required author task only', { authorTaskRequired: true }, { strictSubRoles: false, authorTaskRequired: true }],
+  ])('#5461 Jonas/Charles: a collision that differs by %s alone still carries it, in both rulebooks', async (_what, flags, want) => {
+    const config = await db.memoryConfig.create({ data: { id: generateId(), memoryId: agentMem } });
+    await db.nodeRoleRule.create({ data: { configId: config.id, role: 'prompt.boot', writers: 'ADMIN' } });
+    await db.nodeRoleRule.create({ data: { configId: config.id, role: 'boot-prompt', writers: 'ADMIN', ...flags } });
+    const t = await db.memoryConfigTemplate.create({ data: { name: `flags-${generateId()}`, organizationId: orgId } });
+    await db.memoryConfigTemplateRule.create({ data: { templateId: t.id, role: 'prompt.boot', writers: 'ADMIN' } as never });
+    await db.memoryConfigTemplateRule.create({ data: { templateId: t.id, role: 'boot-prompt', writers: 'ADMIN', ...flags } as never });
+    await migrate();
+    expect(await db.nodeRoleRule.findFirstOrThrow({ where: { configId: config.id, role: 'prompt.boot' }, select: { strictSubRoles: true, authorTaskRequired: true } })).toEqual(want);
+    expect(await db.memoryConfigTemplateRule.findFirstOrThrow({ where: { templateId: t.id, role: 'prompt.boot' }, select: { strictSubRoles: true, authorTaskRequired: true } })).toEqual(want);
+  });
+
+  it('#5461 Jonas/Charles: a template boot-prompt.compiled rule follows its nodes to prompt.boot.source, like the memory rulebook', async () => {
+    const t = await db.memoryConfigTemplate.create({ data: { name: 'compiled-key', organizationId: orgId } });
+    await db.memoryConfigTemplateRule.create({ data: { templateId: t.id, role: 'boot-prompt.compiled', writers: 'ADMIN' } as never });
+    await migrate();
+    expect((await db.memoryConfigTemplateRule.findMany({ where: { templateId: t.id }, select: { role: true } })).map((r) => r.role)).toEqual(['prompt.boot.source']);
+  });
+
+  it('a template rulebook is renamed the same way', async () => {
+    const t = await db.memoryConfigTemplate.create({ data: { name: 'house', organizationId: orgId } });
+    await db.memoryConfigTemplateRule.create({ data: { templateId: t.id, role: 'boot-prompt', writers: 'ADMIN' } as never });
+    await db.memoryConfigTemplateRule.create({ data: { templateId: t.id, role: 'boot-prompt-rule', writers: 'OWNER' } as never });
+    await migrate();
+    expect((await db.memoryConfigTemplateRule.findMany({ where: { templateId: t.id }, orderBy: { role: 'asc' }, select: { role: true, writers: true } })))
+      .toEqual([{ role: 'prompt.boot', writers: 'ADMIN' }, { role: 'prompt.boot.rule', writers: 'OWNER' }]);
+  });
+});
+
+describe('#5461 sec10 P3-1: a node that becomes a source in step 0 loses an approval no manager gave', () => {
+  it('in a placed memory the node and its revisions lose the approval hash; outside one they keep it', async () => {
+    const hashOf = (n: { name: string; abstract: string | null; content: string | null }) =>
+      computeApprovalHash({ title: n.name, abstract: n.abstract, content: n.content });
+    const placed = await put(agentMem, 'notes:compiled-ish', { role: 'prompt.boot.compiled' });
+    const loose = await put(knowledgeMem, 'notes:compiled-ish', { role: 'prompt.boot.compiled' });
+    for (const n of [placed, loose]) {
+      await db.node.update({ where: { id: n.id }, data: { approvedRevNo: 1, approvedAt: new Date(), approvedByInfo: 'any writer', approvalHash: hashOf(n) } });
+      await db.nodeRevision.create({ data: { nodeId: n.id, memoryId: n.memoryId, loc: n.loc, name: n.name, content: 'older', revNo: 0, tags: [], approvedAt: new Date(), approvedByInfo: 'w', approvalHash: 'd'.repeat(64) } as never });
+    }
+    await migrate();
+    expect(await kind(placed.id)).toEqual(['system', 'prompt.boot.source']);
+    expect((await db.node.findUniqueOrThrow({ where: { id: placed.id } })).approvalHash).toBeNull();
+    expect((await db.nodeRevision.findFirstOrThrow({ where: { nodeId: placed.id } })).approvalHash).toBeNull();
+    expect((await db.node.findUniqueOrThrow({ where: { id: loose.id } })).approvalHash).toBe(hashOf(loose));
+    expect((await db.nodeRevision.findFirstOrThrow({ where: { nodeId: loose.id } })).approvalHash).toBe('d'.repeat(64));
+  });
+
+  it('ends the approval exactly as the entry trigger does: hash cleared, who/when/revision kept, and every reader says not approved (Bianca blind delta P2)', async () => {
+    const hashOf = (n: { name: string; abstract: string | null; content: string | null }) =>
+      computeApprovalHash({ title: n.name, abstract: n.abstract, content: n.content });
+    const fields = { approvedRevNo: true, approvedAt: true, approvedBy: true, approvedByInfo: true, approvalHash: true, contentRevSeq: true } as const;
+    const approve = async (n: { id: string; name: string; abstract: string | null; content: string | null; memoryId: string; loc: string }) => {
+      await db.node.update({ where: { id: n.id }, data: { approvedRevNo: 1, approvedAt: new Date('2026-11-01T00:00:00Z'), approvedBy: adminId, approvedByInfo: 'a writer', approvalHash: hashOf(n) } });
+      await db.nodeRevision.create({ data: { nodeId: n.id, memoryId: n.memoryId, loc: n.loc, name: n.name, content: 'older', revNo: 0, tags: [], approvedAt: new Date('2026-10-01T00:00:00Z'), approvedBy: adminId, approvedByInfo: 'w', approvalHash: 'e'.repeat(64) } as never });
+    };
+    const revOf = async (id: string) => db.nodeRevision.findFirstOrThrow({ where: { nodeId: id }, select: { approvedAt: true, approvedBy: true, approvedByInfo: true, approvalHash: true } });
+    // Step 0's row, ended by the migration.
+    const viaStep0 = await put(agentMem, 'notes:compiled-ish', { role: 'prompt.boot.compiled' });
+    await approve(viaStep0);
+    await migrate();
+    // The same entry made after the migration by an ordinary role flip, ended by the approval-entry trigger.
+    const viaTrigger = await put(agentMem, 'notes:ordinary', { role: 'note' });
+    await approve(viaTrigger);
+    await sql(`UPDATE nodes SET role = 'prompt.boot.source' WHERE id = '${viaTrigger.id}'`);
+
+    const a = await db.node.findUniqueOrThrow({ where: { id: viaStep0.id }, select: fields });
+    const b = await db.node.findUniqueOrThrow({ where: { id: viaTrigger.id }, select: fields });
+    expect(a).toEqual(b);
+    expect(a).toMatchObject({ approvalHash: null, approvedRevNo: 1, approvedBy: adminId, approvedByInfo: 'a writer' });
+    expect(await revOf(viaStep0.id)).toEqual(await revOf(viaTrigger.id));
+    expect((await revOf(viaStep0.id)).approvalHash).toBeNull();
+    // The kept approver fields are history: no reader counts them as an approval without the hash.
+    expect(approvalRecordOf(a)).toBeNull();
+    expect(approvalStateOf(a)).toBe('NOT_APPROVED');
+  });
+});
+
+describe('#5464 Gustav P2: a legacy rule spelling written AFTER the migration is in the manager-approved family', () => {
+  it.each([['boot-prompt-rule'], ['boot-prompt-rule.house']])('%s: entering a placed memory ends an approval it carries; outside one it keeps it', async (role) => {
+    await migrate();
+    const placed = generateId();
+    const loose = generateId();
+    await sql(`INSERT INTO nodes (id, memory_id, loc, name, content, role, approved_rev_no, approved_at, approved_by_info, approval_hash, updated_at)
+      VALUES ('${placed}', '${agentMem}', 'boot:rules:x', 'x', 'x', '${role}', 1, now(), 'a writer', '${'f'.repeat(64)}', now()),
+             ('${loose}', '${knowledgeMem}', 'notes:x', 'x', 'x', '${role}', 1, now(), 'a writer', '${'f'.repeat(64)}', now())`);
+    expect((await db.node.findUniqueOrThrow({ where: { id: placed } })).approvalHash).toBeNull();
+    expect((await db.node.findUniqueOrThrow({ where: { id: loose } })).approvalHash).toBe('f'.repeat(64));
+  });
+});
+
+describe('#5461 Charles: BOOT_PROMPT_ROLE_WHERE selects the legacy rule spellings it names', () => {
+  it('finds every family spelling and nothing outside it', async () => {
+    await migrate();
+    const roles = ['prompt.boot', 'prompt.boot.rule.x', 'boot-prompt', 'boot-prompt.x', 'boot-prompt-rule', 'boot-prompt-rule.house', 'prompt', 'boot-promptly', 'note'];
+    for (const role of roles) await put(knowledgeMem, `w:${role}`, { role });
+    const found = (await db.node.findMany({ where: { memoryId: knowledgeMem, ...BOOT_PROMPT_ROLE_WHERE }, select: { role: true } })).map((n) => n.role).sort();
+    expect(found).toEqual(['boot-prompt', 'boot-prompt-rule', 'boot-prompt-rule.house', 'boot-prompt.x', 'prompt.boot', 'prompt.boot.rule.x'].sort());
   });
 });

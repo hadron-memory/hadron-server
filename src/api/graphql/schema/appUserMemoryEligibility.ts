@@ -15,9 +15,12 @@ export function refusedAppUserMemoryPrincipal(ctx: Context): boolean {
   return !ctx.userId || !!(ctx.appKeyId || ctx.sessionId || ctx.sessionBindingRefused || ctx.impersonation || isRunPrincipal(ctx));
 }
 
-/** A user-owned App's personal/private creation is refused until #5186 (A4) builds it; the door and the read ask here. */
-export function appAdmitsUserMemories(app: { organizationUrn: string | null }): boolean {
-  return !!app.organizationUrn;
+/**
+ * #5186: true when `userId` is the signed-in owner of a USER-OWNED App (no organization). That person needs no
+ * `app_members` row to hold their own personal or private memory (cor:dmo:060:20 S12; the gate's answer on open item 5).
+ */
+export function isUserOwnerOfApp(app: { organizationId: string | null; ownerUserId: string | null }, userId: string): boolean {
+  return app.organizationId === null && app.ownerUserId !== null && app.ownerUserId === userId;
 }
 
 /** The classes in which the user already holds a live marked memory in the App (the limit's count; no id, no URN). */
@@ -39,8 +42,8 @@ export async function heldAppUserMemoryClasses(
  * classes `createMemoryInApp` would not refuse for this caller in this App. Built from the caller's own rows only:
  * every query on a memory or a membership is keyed on `ctx.userId`.
  *
- * The door's refusals: the principal; membership; a deleted caller (the door's anchored transaction re-reads it); a
- * user-owned App; no installed and licensed Agent; the one-per-class limit. The door takes one Agent, so a class is
+ * The door's refusals: the principal; membership (or being the user-owner of a user-owned App); a deleted caller (the door's
+ * anchored transaction re-reads it); no installed and licensed Agent; the one-per-class limit. The door takes one Agent, so a class is
  * creatable when some installed Agent passes. A deleted or uninstalled App and a deleted organization are inside
  * {@link isAgentInstalledAndLicensed}: no Agent is licensed there.
  */
@@ -49,13 +52,18 @@ export async function creatableAppUserMemoryClasses(ctx: Context, appId: string)
   const userId = ctx.userId!;
   const member = await ctx.db.appMember.findUnique({
     where: { appId_userId: { appId, userId } },
-    select: {
-      user: { select: { deletedAt: true } },
-      app: { select: { organization: { select: { urn: true } } } },
-    },
+    select: { user: { select: { deletedAt: true } } },
   });
-  if (!member || member.user.deletedAt) return [];
-  if (!appAdmitsUserMemories({ organizationUrn: member.app.organization?.urn ?? null })) return [];
+  if (member) {
+    if (member.user.deletedAt) return [];
+  } else {
+    // #5186: the user-owner of a user-owned App needs no membership row (the door admits them the same way).
+    const owned = await ctx.db.app.findUnique({
+      where: { id: appId },
+      select: { organizationId: true, ownerUserId: true, ownerUser: { select: { deletedAt: true } } },
+    });
+    if (!owned || !isUserOwnerOfApp(owned, userId) || owned.ownerUser?.deletedAt) return [];
+  }
   let installed = false;
   for (const { agentId } of await listAppInstallations(ctx.db, appId)) {
     if (await isAgentInstalledAndLicensed(ctx.db, appId, agentId)) { installed = true; break; }

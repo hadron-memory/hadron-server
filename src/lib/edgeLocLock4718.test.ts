@@ -224,7 +224,9 @@ describe('KNOWN, ACCEPTED: a writer key-sharing two edges against a mover re-key
     } finally {
       await releaseDecoys();
     }
-  });
+    // Explicit budget (#5159): the test's own work is bounded by the inner transactions' 20 s timeouts (mover, writer,
+    // and the victim's retry), so the vitest default of 5 s must not be what cuts it short under load.
+  }, 60_000);
 
   async function runTwoEdgeCycle() {
     const { org, graph } = await createDbOrgAndGraph(db, { orgName: 'edge-lock-multi', graphName: 'edge/multi4718' });

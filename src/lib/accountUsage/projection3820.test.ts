@@ -114,7 +114,8 @@ describe('the range and V14 runsOutAt', () => {
     expect(w.burn).toEqual({ lowPctPerHour: 1.5, highPctPerHour: 1.5 });
     expect(w.lowPctAtReset).toBe(100);
     expect(w.highPctAtReset).toBe(100);
-    expect(w.confidence).toBe('HIGH');
+    // #5507 (whole steps): the 1-hour lookback rose 1.5 points, under 2, so it no longer counts; 6 h and 24 h do. Was HIGH.
+    expect(w.confidence).toBe('MEDIUM');
     expect(w.shape).toBe('FLAT');
     // 30 points left at 1.5/h from the newest snapshot = 20 hours
     expect(w.runsOutAt!.getTime()).toBe(w.observedAt!.getTime() + 20 * HOUR);
@@ -138,11 +139,17 @@ describe('the range and V14 runsOutAt', () => {
   });
 
   it('a fall in the reported percentage inside one cycle is no negative burn', () => {
-    const h = series({ fromMin: 180, lastMin: 0, stepMin: 30, pctAt: (m) => 40 + m / 60, resetsInHours: 100 });
+    // A single dip 90 minutes ago, flat afterwards: the series restarts there (#5507) and the burn is 0, never negative.
+    const h = series({ fromMin: 180, lastMin: 0, stepMin: 30, pctAt: (m) => (m > 90 ? 41 : 40), resetsInHours: 100 });
     const w = projectWindow(h, SEVEN_DAY_MINUTES, NOW).projection;
     expect(w.burn).toEqual({ lowPctPerHour: 0, highPctPerHour: 0 });
     expect(w.lowPctAtReset).toBe(w.usedPct);
     expect(w.runsOutAt).toBeNull();
+  });
+
+  it('a history that falls at every step leaves nothing to burn from (#5507: a fall restarts the series; was burn 0)', () => {
+    const h = series({ fromMin: 180, lastMin: 0, stepMin: 30, pctAt: (m) => 40 + m / 60, resetsInHours: 100 });
+    expect(projectWindow(h, SEVEN_DAY_MINUTES, NOW).projection).toMatchObject({ status: 'INSUFFICIENT_DATA', reason: 'TOO_FEW_SNAPSHOTS' });
   });
 
   it('snapshots of an earlier cycle (another reset instant) do not feed the burn', () => {

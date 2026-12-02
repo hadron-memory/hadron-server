@@ -187,9 +187,9 @@ describe('#4921 slice A: the App role lists, one per purpose, empty by default, 
     expect(await db.agentTaskStallSchedule.count({ where: { appId } })).toBe(0);
   });
 
-  it('slice A changes no door: with every list set, the doors still behave as on main (no role-list read in the doors)', async () => {
+  it('the register pick remains outside slice B until its subscriber route lands', async () => {
     const { readFileSync } = await import('node:fs');
-    for (const f of ['resolvers.prProtocol.ts', 'resolvers.registerRolePick.ts']) {
+    for (const f of ['resolvers.registerRolePick.ts']) {
       expect(readFileSync(new URL(`./${f}`, import.meta.url), 'utf8')).not.toMatch(/defectLinkRoles|registerPickRoles|reviewWithdrawRoles|appRoleLists/);
     }
   });

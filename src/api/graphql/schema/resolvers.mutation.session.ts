@@ -64,6 +64,7 @@ import {
   handoffSessionId,
 } from '../../../lib/workerHandoff.js';
 import { assembleRunNodePrompt } from '../../../lib/runNodeRender.js';
+import { assertTemplateArgsDepth, usageActionArgs } from '../../../lib/templateArgs.js';
 import { foreignIncludeReader } from '../../../lib/includes/foreignIncludeReader.js';
 import { deriveEdgeLoc, edgeLocDecodesAsDerived } from '../../../lib/edgeLoc.js';
 import { generateUniqueHandle } from '../../../lib/userHandle.js';
@@ -80,7 +81,9 @@ import {
   AmbiguousLegacyUrnError,
 } from '../../../lib/entityRef/errors.js';
 import { triggerManualRun } from './resolvers.appRun.js';
+import { assertNoReservedJsonKey, jsonKeyReservedError } from '../../../lib/jsonKeyReserved.js';
 import { GraphQLError } from 'graphql';
+import { agentHasNoSystemMemory } from '../../../lib/agentSystemMemory.js';
 import { type InputJsonValue } from '../../../generated/prisma/runtime/library.js';
 import { Prisma } from '../../../generated/prisma/index.js';
 import { CHAT_SCRIPT_EDGE_FORMAT } from '../../../lib/chatScript.js';
@@ -799,7 +802,7 @@ type ResumeSessionInput = {
  * key or an impersonation. Anything else answers exactly as an absent session (the claim is the caller's own
  * recovery handle, so no one else's session is theirs to name).
  */
-async function ownSessionForClaim(ctx: Context, sessionId: string) {
+export async function ownSessionForClaim(ctx: Context, sessionId: string) {
   const session = await ctx.db.session.findUnique({
     where: { id: sessionId },
     select: { id: true, userId: true, appId: true, workerId: true, endedAt: true, deletedAt: true },
@@ -874,7 +877,7 @@ const workerMismatch = (
   );
 };
 
-const sessionEndedForClaim = (sessionId: string) =>
+export const sessionEndedForClaim = (sessionId: string) =>
   new GraphQLError(
     'This session has ended. Write the claim before the end: endSession(resumeClaim: true) writes it with the handoff.',
     { extensions: { code: 'SESSION_ENDED', sessionId } },
@@ -1958,6 +1961,8 @@ export const sessionMutations = {
           throw new GraphQLError('Session not found', { extensions: { code: 'BAD_USER_INPUT' } });
         case 'forbidden':
           throw authorizationDenied();
+        case 'json_key_reserved':
+          throw jsonKeyReservedError(result.path);
         case 'ok':
           return ctx.db.session.findUniqueOrThrow({ where: { id: sessionId }, include: SESSION_INCLUDE });
       }
@@ -2273,6 +2278,7 @@ export const sessionMutations = {
       // the raw `nodeLoc` string is still recorded, and denied and missing stay
       // indistinguishable, so this can't be used to probe what exists.
       requireRole(ctx, 'READER');
+      assertNoReservedJsonKey({ actionArgs: event.actionArgs }); // #5733: after the role gate, before the insert
       const node = event.nodeLoc
         ? await resolveReadableNodeByLoc(ctx, event.nodeLoc)
         : null;
@@ -2501,23 +2507,35 @@ export const sessionMutations = {
         } else {
           // Anonymous session — create a scratch memory with expiry. Anonymous
           // memories are always plaintext until linkMemoryToUser promotes them.
-          const org = await tx.organization.findUniqueOrThrow({
-            where: { id: agent.organizationId }, select: { urn: true },
-          });
+          //
+          // cor:acl:010:01: a user-owned App has no anonymous visitors. Refused before any write; an identified end user there
+          // is unaffected.
+          if (app.organizationId === null) {
+            throw new GraphQLError('Anonymous sessions are not available in a user-owned App; pass externalUserId.', {
+              extensions: { code: 'BAD_USER_INPUT' },
+            });
+          }
+          // hadron-internal#99: an app-class row belongs to the APP's tenant, not the Agent's. Another organization's Agent that
+          // an App runs would otherwise leave a row under the Agent's organization, which the tenant bound on app-class rows
+          // refuses every write to.
+          const orgId = app.organizationId;
+          // Loud, as before: a missing organization row throws (no silent fallback to the App URN's root).
+          const rootOrg = await tx.organization.findUniqueOrThrow({ where: { id: orgId }, select: { urn: true } });
+          const rootUrn = rootOrg.urn;
           const opaqueId = generateId();
           const agentSlug = agentSlugFromUrn(agent.urn);
           // #697 Stage 3: flat single-atom v2 urn (`<org>:<opaqueId>`) — the anon
           // scope lives in the row columns, not the URN path (see the app-user
           // branch above). Fresh opaque id ⇒ no collision, stored unaliased.
           const memoryUrn = await mintMemoryUrnV2(tx, {
-            root: org.urn,
+            root: rootUrn,
             desiredSlug: opaqueId,
             authorRoot: agentSlug,
           });
           const expires = new Date(Date.now() + app.anonymousTtlDays * 24 * 60 * 60 * 1000);
           const created = await tx.memory.create({
             data: {
-              organizationId: agent.organizationId,
+              organizationId: orgId,
               urn: memoryUrn,
               name: `Anonymous session (${agent.name})`,
               // Anonymous: no userId yet (linkMemoryToUser later may set
@@ -2630,7 +2648,7 @@ export const sessionMutations = {
       const resolvedAgentId = agent.id;
       await requireAgentAccess(ctx, agent, 'ADMIN');
       const sysMemId = (agent as any).systemMemoryId as string;
-      if (!sysMemId) throw new Error('Agent has no system memory');
+      if (!sysMemId) throw agentHasNoSystemMemory(agent.id); // #5142: typed, past the gate, before any write
 
       // #3587 (D2): the snapshot is read OUTSIDE the transaction, as before, so a large system memory is not read
       // inside the transaction's timeout. The restore's auto-save reads the same snapshot with its own `tx`.
@@ -2659,7 +2677,7 @@ export const sessionMutations = {
       const agent = await resolveReadableAgentRef(ctx, agentRef);
       await requireAgentAccess(ctx, agent, 'ADMIN');
       const sysMemId = (agent as any).systemMemoryId as string;
-      if (!sysMemId) throw new Error('Agent has no system memory');
+      if (!sysMemId) throw agentHasNoSystemMemory(agent.id); // #5142: typed, past the gate, before any write
       // Only a direct live slot is a revision: anything else (a descendant, a tombstone, another node) is not one.
       if (!isLiveSlotLoc(revisionLoc)) throw revisionNotFound();
 
@@ -2713,7 +2731,7 @@ export const sessionMutations = {
       const resolvedAgentId = agent.id;
       await requireAgentAccess(ctx, agent, 'ADMIN');
       const sysMemId = (agent as any).systemMemoryId as string;
-      if (!sysMemId) throw new Error('Agent has no system memory');
+      if (!sysMemId) throw agentHasNoSystemMemory(agent.id); // #5142: typed, past the gate, before any write
 
       // #4488: the revision is judged live and pinned in ONE transaction under the delete's locks (the revision's loc,
       // then the Agent row), so a concurrent deleteAgentRevision cannot leave the pin on a deleted revision.
@@ -2758,7 +2776,7 @@ export const sessionMutations = {
       const resolvedAgentId = agent.id;
       await requireAgentAccess(ctx, agent, 'ADMIN');
       const sysMemId = (agent as any).systemMemoryId as string;
-      if (!sysMemId) throw new Error('Agent has no system memory');
+      if (!sysMemId) throw agentHasNoSystemMemory(agent.id); // #5142: typed, past the gate, before any write
 
       const revNode = await ctx.db.node.findFirst({
         where: { memoryId: sysMemId, loc: revisionLoc, deletedAt: null },
@@ -3554,12 +3572,8 @@ export const sessionMutations = {
           ? (argsInput as Record<string, unknown>)
           : undefined;
 
-      // Normalize args to string values ({{key}} substitution requires strings).
-      const stringArgs = args
-        ? Object.fromEntries(
-            Object.entries(args).map(([k, v]) => [k, String(v ?? '')]),
-          )
-        : undefined;
+      // The action-run event records each argument as a string (#5700 A7). The render takes `args` as received.
+      const stringArgs = usageActionArgs(args);
 
       // Helper to load a node by URN and render it.
       const auth = {
@@ -3656,7 +3670,7 @@ export const sessionMutations = {
         const foreignReader = foreignIncludeReader(ctx.db, auth);
         const assembled = await assembleRunNodePrompt(
           { ...node, loc },
-          stringArgs ?? undefined,
+          args,
           {
             memoryUrnOf: async (memoryId) =>
               (await ctx.db.memory.findUniqueOrThrow({ where: { id: memoryId }, select: { urn: true } })).urn,
@@ -3745,6 +3759,9 @@ export const sessionMutations = {
           select: { memoryId: true, abstract: true, content: true, data: true },
         });
         if (!node) return;
+        // #5750: `args` nested past 32 levels, refused here as in the one assembly, so `appRef` refuses before the
+        // run is minted with them as `eventData` (the render path's assembly would refuse the same at the first hop).
+        assertTemplateArgsDepth(args);
         // Without a cached session key an encrypted memory's `data` stays ciphertext, which is
         // not an object, so nothing is refused: the unchanged pre-#317 behaviour, never a new
         // refusal. Every divergence between this lookup and loadAndRender's lands the same way
@@ -3768,9 +3785,10 @@ export const sessionMutations = {
           agentRef,
           entryNodeUrn: nodeUrn,
           // Pass the ORIGINAL structured args (not stringArgs) so eventData keeps
-          // its JSON shape for audit + downstream consumers — the assemble path
-          // stringifies for Mustache when it renders (#531 review, Copilot).
+          // its JSON shape for audit + downstream consumers; the assemble path
+          // renders it as any other args (#531 review, Copilot; #5700).
           eventData: args,
+          eventDataArg: 'args', // #5733: a refusal names the caller's argument
           runAsSelf,
         });
         return run.id;

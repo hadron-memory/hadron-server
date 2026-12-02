@@ -154,6 +154,7 @@
   "hadron_update_task",
   "hadron_update_worker",
   "hadron_validate",
+  "hadron_check_node_schema",
   "hadron_web_poll_cancel",
   "hadron_web_poll_list",
   "hadron_whoami",
@@ -161,7 +162,8 @@
   "hadron_worker_availability_set",
   "hadron_worker_wake_settings",
   "hadron_retire_spec",
-  "hadron_get_instructions"
+  "hadron_get_instructions",
+  "hadron_agent_task_lint"
  ],
  "userWithApp": [
   "hadron_ack_wakes",
@@ -318,6 +320,7 @@
   "hadron_update_task",
   "hadron_update_worker",
   "hadron_validate",
+  "hadron_check_node_schema",
   "hadron_web_poll_cancel",
   "hadron_web_poll_list",
   "hadron_whoami",
@@ -325,7 +328,8 @@
   "hadron_worker_availability_set",
   "hadron_worker_wake_settings",
   "hadron_retire_spec",
-  "hadron_get_instructions"
+  "hadron_get_instructions",
+  "hadron_agent_task_lint"
  ],
  "appKeyOnly": [
   "hadron_ack_wakes",
@@ -478,6 +482,7 @@
   "hadron_update_task",
   "hadron_update_worker",
   "hadron_validate",
+  "hadron_check_node_schema",
   "hadron_web_poll_cancel",
   "hadron_web_poll_list",
   "hadron_whoami",
@@ -485,7 +490,8 @@
   "hadron_worker_availability_set",
   "hadron_worker_wake_settings",
   "hadron_retire_spec",
-  "hadron_get_instructions"
+  "hadron_get_instructions",
+  "hadron_agent_task_lint"
  ],
  "impersonation": [
   "hadron_ack_wakes",
@@ -638,6 +644,7 @@
   "hadron_update_task",
   "hadron_update_worker",
   "hadron_validate",
+  "hadron_check_node_schema",
   "hadron_web_poll_cancel",
   "hadron_web_poll_list",
   "hadron_whoami",
@@ -645,6 +652,7 @@
   "hadron_worker_availability_set",
   "hadron_worker_wake_settings",
   "hadron_retire_spec",
-  "hadron_get_instructions"
+  "hadron_get_instructions",
+  "hadron_agent_task_lint"
  ]
 }

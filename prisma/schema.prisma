@@ -871,8 +871,7 @@ model OrgMember {
 /// Relationships:
 /// - Content: Nodes, Edges, Assets, NodeEmbeddings.
 /// - Access: MemoryShare (a personal memory shared with another user), MemoryMember (members of a group memory),
-///   MemorySubscription and MemoryLicense (another organization's access), AgentMemoryItem (an Agent's access),
-///   AppMemoryWriteGrant and AppAutomationReadGrant (an App's runs).
+///   MemorySubscription and MemoryLicense (another organization's access), AgentMemoryItem (an Agent's access).
 /// - Configuration: MemoryConfig (the memory's rulebook, created on the first rule write) and
 ///   MemoryConfigDefaultSkip.
 /// - Use: Sessions that write to it, the Worker whose working memory it is, Channels, Scopes it is part of.
@@ -1055,6 +1054,17 @@ model Memory {
   syncError            String?           @map("sync_error")
   /// Versioned last completed sync outcome; null after a clean sync (or before any sync).
   lastSyncReport       String?           @map("last_sync_report")
+  /// #5640 (hrn:node:hadronmemory.com:specs:cor:int:010:01, Decided answer A) — when this memory's root page (the node at the
+  /// slug loc) was deleted in Hadron: the repository must keep no front page until a live node
+  /// exists at the slug loc again, with NO time limit, so the state must outlast the soft-deleted
+  /// tombstone that #5204's push check reads. Kept by the triggers in
+  /// prisma/git-mirror-obligation-invariants.sql (set on the slug-loc node's soft or hard delete,
+  /// cleared when a live node lands at the slug loc); step 6 of pushMemoryToGit skips the
+  /// manifest while it is set. NULL = no deletion remembered (also the state of a memory whose
+  /// root page was purged before this shipped — a stated limit, no backfill). Not set by the
+  /// sync's own repo-wins cleanup (that case is a repository-side removal, scope guard 2): the
+  /// cleanup marks its transaction and the capture trigger ignores it.
+  rootPageRemovedAt    DateTime?         @map("root_page_removed_at")
   /// Number of live unresolved PendingEdge records whose live source is in
   /// this memory (a derived projection, denormalized for dashboard display).
   pendingEdgeCount     Int               @default(0) @map("pending_edge_count")
@@ -1182,10 +1192,6 @@ model Memory {
   /// hadron-server findings:memory-creation-has-no-shared-helper).
   config              MemoryConfig?
   defaultSkips        MemoryConfigDefaultSkip[]
-  /// #2484 — Apps holding a prefix-scoped write grant on this memory for their userless runs.
-  appWriteGrants      AppMemoryWriteGrant[]
-  /// #2883 — automation read grants on this memory.
-  automationReadGrants AppAutomationReadGrant[]
   gitMirrorObligations GitMirrorObligation[]
   nodeTotal           MemoryNodeTotal?
 
@@ -1431,8 +1437,8 @@ model Node {
   /// Colon-delimited path within the memory (e.g. "auth:tokens").
   loc                 String
   isLink              Boolean             @default(false) @map("is_link")
-  /// #1450 — a RESERVED spec citation with no spec written yet (a placeholder
-  /// in a draft corpus; see src/lib/specCorpus.ts). Set only by the server's
+  /// #1450 — a placeholder: a reserved spec citation with no spec written yet
+  /// (hrn:node:hadronmemory.com:specs:cor:dmo:120:06; see src/lib/specCorpus.ts). Set only by the server's
   /// `reserveSpecCitation`, never by a client write, and never inferred from an
   /// empty body. Writing real content clears it; the node keeps its citation.
   /// Minting refuses while any remain, so a minted corpus has none.
@@ -1719,8 +1725,10 @@ enum EmbeddingKind {
 /// Behaviour: rows exist only for memories with `Memory.vectorIndexEnabled`; `Memory.embeddingSource` decides
 /// whether abstracts, chunks or both are embedded. The embedding job writes them from the plaintext, and the
 /// vectors are stored unencrypted. `provider`, `model` and `dim` record which model produced the vector, so a
-/// later change of model can find the rows to re-embed. For a chunk, `chunkIndex`, `charStart`, `charEnd` and
-/// `chunkText` locate the text the vector stands for.
+/// later change of model can find the rows to re-embed. For a chunk, `chunkIndex`, `charStart` and `charEnd` locate
+/// the text the vector stands for. `chunkText` holds that passage for a plaintext memory and is NULL for every row of an
+/// encrypted memory, whoever writes it (#5094; hrn:node:hadronmemory.com:specs:cor:sec:040:03; triggers in
+/// prisma/encrypted-chunk-text-invariants.sql).
 ///
 /// The `embedding` column is a pgvector `vector(768)`, a type Prisma does not have. It is never read or written
 /// through the generated client: every access is raw SQL. The HNSW index and the partial unique index that allows
@@ -2145,6 +2153,13 @@ model Session {
   outcomeMeta       Json?             @map("outcome_meta")
   startedAt         DateTime          @default(now()) @map("started_at")
   endedAt           DateTime?         @map("ended_at")
+  /// #5532 item 2 — the checkpoint node a context reset wrote for THIS session's worker to read, handed over once.
+  /// Set by registerSessionCheckpoint (or by the host's recovery registration), cleared by the same guarded update that
+  /// takeSessionCheckpoint answers from; a later reset with no note registers null, so an earlier one is never handed
+  /// over. A bare node id, never a relation: the node stays whatever its own lifecycle makes it.
+  pendingCheckpointNodeId String?     @map("pending_checkpoint_node_id")
+  /// #5532: when a checkpoint was last handed over (for troubleshooting; the node itself is never touched).
+  checkpointTakenAt DateTime?         @map("checkpoint_taken_at")
   /// First end wins. NULL on legacy ended rows is exposed as unknown, never backfilled.
   endReason         SessionEndReason? @map("end_reason")
   /// #3818 V25: immediate successor stamped by the same bind transaction; disclosure is independently gated on read.
@@ -2178,6 +2193,8 @@ model Session {
   agent        Agent?       @relation("SessionAgent", fields: [agentId], references: [id], onDelete: SetNull)
   worker       Worker?      @relation("SessionWorker", fields: [workerId], references: [id], onDelete: SetNull)
   memory       Memory?      @relation("SessionMemory", fields: [memoryId], references: [id], onDelete: SetNull)
+  /// #5663: see SessionActivityMark.
+  activityMarks SessionActivityMark[]
 
   @@index([type])
   @@index([repo])
@@ -2199,6 +2216,21 @@ model Session {
   /// which is exactly the compaction-recovery case the tool exists for.
   @@index([userId, startedAt])
   @@map("sessions")
+}
+
+/// #5663 (hrn:node:hadronmemory.com:specs:cor:agt:050:20) — the instant a team-chat delivery drove a session while its
+/// worker held a task with a stall alarm no recorded delivery had yet followed. A delivery records no usage event
+/// (hrn:node:hadronmemory.com:specs:cor:dmo:080:02) and the session heartbeat holds only the latest instant, so the
+/// FIRST activity after an alarm, which ends the alarm's episode, is kept here. Written only for that case (about one
+/// row per alarm), never per delivery; read by `endedAlarmEpisodeInstants` and nothing else.
+model SessionActivityMark {
+  sessionId   String   @map("session_id")
+  deliveredAt DateTime @map("delivered_at")
+
+  session Session @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@id([sessionId, deliveredAt])
+  @@map("session_activity_marks")
 }
 
 /// The record of one operation: a node read or write, an action run, an embedding call, an App run. Usage
@@ -2313,6 +2345,8 @@ model UsageEvent {
   billableUser User?         @relation("UsageEventBillableUser", fields: [billableUserId], references: [id], onDelete: SetNull)
   priceRow     AiModelPrice? @relation(fields: [priceRowId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   appRun       AppRun?       @relation(fields: [appRunId], references: [id], onDelete: SetNull)
+  /// #5024 (A15): the cost corrections of this unit; its own cost is never touched.
+  costCorrections UsageCostCorrection[]
 
   @@index([nodeLoc])
   @@index([type])
@@ -2449,6 +2483,13 @@ model Agent {
   /// LONG_LIVED Agent that its host reports idle is reset (`worker.reset-context`), at most once an hour. Null (the default)
   /// is no cap. Written by whoever manages the Agent, like `usesTasks`. `chk_agents_context_cap` keeps it at 1 or more.
   contextCap            Int?            @map("context_cap")
+  /// How many pending or started tasks the platform's matcher lets ONE worker of this Agent hold (free for work,
+  /// hrn:node:hadronmemory.com:specs:cor:agt:060:05; Holger's direction of 2026-12-01, not yet written there). Default 1:
+  /// a worker that holds any open task is given no other, as before this column existed. A higher value lets the matcher
+  /// assign while the worker holds fewer open tasks than this. It bounds the MATCHER only: an assigner may still assign
+  /// a task directly to a worker that holds others. Written by whoever manages the Agent, like `usesTasks`.
+  /// `chk_agents_open_task_limit` keeps it from 1 to 100.
+  openTaskLimit         Int             @default(1) @map("open_task_limit")
   /// #5027 (hrn:node:hadronmemory.com:specs:cor:acl:030:01) — the home a chat takes when `startChat` names neither
   /// `memoryRef` nor `scope`. Null (the default) keeps today's behaviour. Written by whoever manages the Agent
   /// (hrn:node:hadronmemory.com:specs:cor:dmo:050:13), like `usesTasks`.
@@ -4129,6 +4170,9 @@ model App {
   /// #2755 — a worker's unacknowledged due wake raises the dark-worker alarm after this many seconds (300..86400;
   /// default 1800). Not `deliveryStuckWindowSeconds` (deprecated, hrn:node:hadronmemory.com:specs:cor:agt:050:26's window).
   deliveryDarkAlarmWindowSeconds    Int                  @default(1800) @map("delivery_dark_alarm_window_seconds")
+  /// #5735 — a host whose due wakes have waited this long, and that acknowledged no delivery in that time, raises the
+  /// host-delivery alarm (hrn:node:hadronmemory.com:specs:cor:agt:070:11, Proposed section beside it). 300..86400.
+  deliveryHostAlarmWindowSeconds    Int                  @default(600) @map("delivery_host_alarm_window_seconds")
   /// #2138 §3.6 — a TEAM pause, separate from every worker's own `pausedUntil`: a worker cannot lift
   /// it, and ending it never clears a self-pause. NULL = not paused.
   teamPausedAt                      DateTime?            @map("team_paused_at")
@@ -4239,17 +4283,14 @@ model App {
   cadenceClocks           LeadCadenceClock[]
   postLimitEpisodes       PostLimitEpisode[]
   startFailingEpisodes    StartFailingEpisode[]
+  relaunchStuckEpisodes   RelaunchStuckEpisode[]
   hostSweepRuns           HostSweepRun[]
   hostSweepEpisodes       HostSweepEpisode[]
   saturationEpisodes      SaturationEpisode[]
   teamDarkEpisodes        TeamDarkEpisode[]
+  hostDeliveryEpisodes    HostDeliveryEpisode[]
+  hostDeliveryAcks        HostDeliveryAck[]
   automationAdoptionEvents AutomationAdoptionEvent[]
-  /// #2484 — this App's prefix-scoped write grants for its userless runs, and their append-only history.
-  memoryWriteGrants       AppMemoryWriteGrant[]
-  memoryWriteGrantEvents  AppMemoryWriteGrantEvent[]
-  /// #2883 — this App's automation read grants and their append-only history.
-  automationReadGrants    AppAutomationReadGrant[]
-  automationReadGrantEvents AppAutomationReadGrantEvent[]
   automationTeamSnapshotGrants AppAutomationTeamSnapshotGrant[]
   automationTeamSnapshotGrantEvents AppAutomationTeamSnapshotGrantEvent[]
   grantSigningSelections GrantSigningSelection[]
@@ -4729,6 +4770,7 @@ model Worker {
   cadenceClock       LeadCadenceClock?
   postLimitEpisodes PostLimitEpisode[]
   startFailingEpisodes StartFailingEpisode[]
+  relaunchStuckEpisodes RelaunchStuckEpisode[]
   appId             String    @map("app_id")
   agentId           String    @map("agent_id")
   /// The worker's name ("Iris") — the identity every surface renders.
@@ -4899,11 +4941,13 @@ model Worker {
   @@map("workers")
 }
 
-/// A link from an App to a memory it may read, made with `attachMemoryToApp` (hrn:node:hadronmemory.com:specs:cor:dmo:060:20, "An attached memory").
+/// An entry on an App's scope list for a memory, made with `attachMemoryToApp` (hrn:node:hadronmemory.com:specs:cor:dmo:060:20, "An attached memory").
 ///
-/// The memory is unchanged: no column of `memories` records a link. A link reaches the App's key and userless runs for
-/// READ only, and only while the attacher can read the memory in their own right, judged at use (`src/lib/appMemoryLinks.ts`);
-/// a row whose attacher lost read stays here, inert, until detached. One row per (App, memory, attacher).
+/// The memory is unchanged: no column of `memories` records an attachment. Attaching gives access to nobody (hrn:node:hadronmemory.com:specs:cor:dmo:060:22): an App
+/// acting for nobody reads outside its own memories only through a signed `memory.read` grant (hrn:node:hadronmemory.com:specs:cor:acl:140:02), never
+/// through a link. AppAttachedMemory.active is judged each time the attachments are listed (`src/lib/appMemoryLinks.ts`): a row is
+/// reported inactive while, for example, its attacher cannot read the memory, and active again once no such reason holds. Active
+/// gives no access either. The row stays until detached. One row per (App, memory, attacher).
 ///
 /// Relationships: joins App, Memory and the attacher (User); a row goes with a hard-deleted App, memory or attacher, and
 /// `mergeUsers` moves the attacher.
@@ -6461,10 +6505,57 @@ model AiModelPrice {
   deletedBy               String?   @map("deleted_by")
 
   usageEvents UsageEvent[]
+  /// #5024 (A15): the corrections that name this row as the corrected price.
+  costCorrections UsageCostCorrection[]
 
   @@unique([provider, model, tier, effectiveAt])
   @@index([provider, model, tier])
   @@map("ai_model_prices")
+}
+
+/// A cost correction: the record that a unit of usage priced from the wrong price row has a different cost. The unit's own
+/// `costMicroCents` is never touched; cost histories show the original and the correction side by side, and where the unit
+/// was charged, a ledger adjustment carries the difference and names the correction
+/// (hrn:node:hadronmemory.com:specs:cor:dmo:170:06).
+///
+/// Relationships: names one UsageEvent (`usageEventId`) and the AiModelPrice that corrects it (`priceRowId`); both relations
+/// restrict, so neither can be deleted while a correction names it.
+///
+/// Behaviour:
+/// - Written only by `correctUsageCosts` (platform admin, src/lib/metering/costCorrections.ts), in bounded batches under an
+///   advisory lock on the wrong price row.
+/// - A unit may be corrected again: the newest correction (the highest `seq`) stands, and each one adjusts the ledger
+///   against the one before it. The corrected row is always for the same provider, model and tier as the row it replaces.
+/// - `correctedChargeMicroCents` is what the unit's charge is after the correction: null when the unit was never charged (own
+///   key, or no debit on the ledger). The adjustment, when there is one, is a ledger entry of kind `adjustment` with source
+///   `('cost-correction', <this id>)`; this table does not hold it.
+/// - Rows are only ever added: a trigger refuses every UPDATE and DELETE (prisma/usage-cost-correction-invariants.sql),
+///   except that `createdBy` follows an account merge. `reason` is kept for good and must hold no personal data; it is capped
+///   at 500 characters by the mutation.
+///
+/// Rule: hrn:node:hadronmemory.com:specs:cor:dmo:170:06. Background: #5024 (billing A15), epic #5006.
+model UsageCostCorrection {
+  id                        String   @id
+  usageEventId              String   @map("usage_event_id")
+  /// The corrected price row.
+  priceRowId                String   @map("price_row_id")
+  correctedCostMicroCents   BigInt   @map("corrected_cost_micro_cents")
+  correctedChargeMicroCents BigInt?  @map("corrected_charge_micro_cents")
+  reason                    String
+  /// The order the rows were written in, taken from a sequence at the insert. The newest correction of a unit is the one with
+  /// the highest value, whichever transaction began first (`createdAt` is the transaction's start and cannot order them).
+  seq                       BigInt   @unique @default(autoincrement())
+  createdAt                 DateTime @default(now()) @map("created_at")
+  createdBy                 String?  @map("created_by")
+
+  usageEvent UsageEvent   @relation(fields: [usageEventId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  priceRow   AiModelPrice @relation(fields: [priceRowId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  /// The newest correction of a unit.
+  @@index([usageEventId, seq])
+  /// A call selects the units whose current row is the wrong one.
+  @@index([priceRowId])
+  @@map("usage_cost_corrections")
 }
 
 /// One entry in the ledger of AI credits of an organization or a person: an amount added or taken away. The balance of
@@ -7417,158 +7508,6 @@ model AutomationAdoptionEvent {
   @@map("automation_adoption_events")
 }
 
-/// Permission for an App's runs that act for no user to write nodes in one memory, under one loc prefix. A run
-/// with no on-behalf-of user may write only where its App holds such a grant; this row is that grant.
-///
-/// Relationships: belongs to an App and to a Memory, and is deleted with either. `grantedBy` and `revokedBy`
-/// are user ids with no foreign key: they are a sealed record of who acted and must survive the erasure of the
-/// user. Every grant and revocation also writes an AppMemoryWriteGrantEvent.
-///
-/// Behaviour:
-/// - At most one live grant per (App, memory, prefix): a partial unique index in
-///   prisma/app-memory-write-grant-invariants.sql.
-/// - `prefix` is required. It covers the loc itself and its descendants at a `:` boundary, so
-///   `reports:progress` does not cover `reports:progressX`. It is judged on the destination loc, after `writeTo`
-///   expansion, at the moment of each write (src/lib/appWriteGrant.ts).
-/// - The grant allows node create and update only, and only for a userless run of that App. It never allows
-///   delete, move, edge or settings writes, and never serves another App's run, a run for a user, an App key, a
-///   worker session or a person.
-/// - A row is never edited. It ends with a terminal `revokedAt` (trigger and CHECKs in the same SQL file).
-/// - A person who manages the App and can write the memory sets a grant; whoever manages the App revokes it
-///   (src/api/graphql/schema/resolvers.appWriteGrant.ts, the only writer).
-/// - `registerNodeUrn` cites the register entry that records the grant. It is a citation, never evidence that
-///   the entry exists.
-///
-/// Rule: hrn:node:hadronmemory.com:specs:cor:agt:010:01. Background: #2484, #2435.
-model AppMemoryWriteGrant {
-  id              String    @id @default(cuid())
-  appId           String    @map("app_id")
-  memoryId        String    @map("memory_id")
-  prefix          String
-  registerNodeUrn String?   @map("register_node_urn")
-  grantedBy       String    @map("granted_by")
-  createdAt       DateTime  @default(now()) @map("created_at")
-  revokedAt       DateTime? @map("revoked_at")
-  revokedBy       String?   @map("revoked_by")
-
-  app    App    @relation(fields: [appId], references: [id], onDelete: Cascade)
-  memory Memory @relation(fields: [memoryId], references: [id], onDelete: Cascade)
-
-  @@index([appId, createdAt])
-  @@index([memoryId])
-  @@map("app_memory_write_grants")
-}
-
-/// One entry in the history of App memory write grants: that a grant was given or revoked, by whom, for which
-/// App, memory and prefix. The table is the append-only audit trail of AppMemoryWriteGrant. It holds nothing
-/// of any node's content.
-///
-/// Relationships: belongs to an App and is deleted with it. `memoryId`, `grantId` and `actorUserId` are plain
-/// ids with no foreign key, so the history survives the deletion of the memory, the grant and the user.
-///
-/// Behaviour: written in the same transaction as the grant row's change, by the grant doors in
-/// src/api/graphql/schema/resolvers.appWriteGrant.ts and nowhere else. `action` is GRANT or REVOKE (CHECK in
-/// prisma/app-memory-write-grant-invariants.sql). A trigger refuses every update, and lets a delete through
-/// only once the App is gone.
-///
-/// Background: #2484.
-model AppMemoryWriteGrantEvent {
-  id          String   @id @default(cuid())
-  appId       String   @map("app_id")
-  memoryId    String   @map("memory_id")
-  grantId     String   @map("grant_id")
-  prefix      String
-  /// GRANT | REVOKE (CHECK in app-memory-write-grant-invariants.sql).
-  action      String
-  actorUserId String   @map("actor_user_id")
-  createdAt   DateTime @default(now()) @map("created_at")
-
-  app App @relation(fields: [appId], references: [id], onDelete: Cascade)
-
-  @@index([appId, createdAt])
-  @@index([grantId])
-  @@map("app_memory_write_grant_events")
-}
-
-/// Permission for one automation to read one memory, or the part of it under one loc prefix, that its runs
-/// could not otherwise read. The automation is the trigger a run executes for: an AgentSchedule or an
-/// AgentWebhook row.
-///
-/// Relationships: belongs to an App and to a Memory, and is deleted with either. The trigger is named by
-/// (`appId`, `triggerKind`, `triggerId`) with no foreign key, because it is one of two models; whether the
-/// trigger is still live is judged at each read. `grantedBy` and `revokedBy` are user ids with no foreign key:
-/// a sealed record that survives the erasure of the user. Every grant and revocation also writes an
-/// AppAutomationReadGrantEvent.
-///
-/// Behaviour:
-/// - `prefix` null means the whole memory; otherwise the loc itself and its descendants at a `:` boundary.
-/// - The grant is keyed on the trigger row, so it carries over an edit and a re-adoption of the automation. It
-///   ends when it is revoked or when the trigger is soft-deleted. Runs that descend from a trigger's run use
-///   their root trigger's grants; a manual run has no trigger and so no grant.
-/// - It only ever adds read access, and is consulted only by a run's `hadron_read_node` read, after the shared
-///   read gate has refused (`runHoldsReadGrant`, src/lib/automationReadGrant.ts).
-/// - A row is never edited. It ends with a terminal `revokedAt` (trigger and CHECKs in
-///   prisma/app-automation-read-grant-invariants.sql, which also holds the partial unique index).
-/// - Whoever manages the target memory (for an Agent's system memory, the Agent) gives a grant, as a person.
-///   The App's managers or the target's manager revoke it
-///   (src/api/graphql/schema/resolvers.automationReadGrant.ts, the only writer).
-///
-/// Rule: hrn:node:hadronmemory.com:specs:cor:agt:010:01. Background: #2883.
-model AppAutomationReadGrant {
-  id          String    @id @default(cuid())
-  appId       String    @map("app_id")
-  /// SCHEDULE | WEBHOOK (CHECK in app-automation-read-grant-invariants.sql).
-  triggerKind String    @map("trigger_kind")
-  triggerId   String    @map("trigger_id")
-  memoryId    String    @map("memory_id")
-  /// NULL = the whole memory; otherwise a loc prefix covering itself and its `:`-boundary descendants.
-  prefix      String?
-  grantedBy   String    @map("granted_by")
-  createdAt   DateTime  @default(now()) @map("created_at")
-  revokedAt   DateTime? @map("revoked_at")
-  revokedBy   String?   @map("revoked_by")
-
-  app    App    @relation(fields: [appId], references: [id], onDelete: Cascade)
-  memory Memory @relation(fields: [memoryId], references: [id], onDelete: Cascade)
-
-  @@index([appId, createdAt])
-  @@index([memoryId])
-  @@index([appId, triggerKind, triggerId])
-  @@map("app_automation_read_grants")
-}
-
-/// One entry in the history of automation read grants: that a grant was given or revoked, by whom, for which
-/// App, trigger, memory and prefix. The table is the append-only audit trail of AppAutomationReadGrant. It
-/// holds nothing of any node's content.
-///
-/// Relationships: belongs to an App and is deleted with it. `memoryId`, `grantId`, `triggerId` and
-/// `actorUserId` are plain ids with no foreign key, so the history survives their deletion.
-///
-/// Behaviour: written in the same transaction as the grant row's change, by the grant doors in
-/// src/api/graphql/schema/resolvers.automationReadGrant.ts and nowhere else. `action` is GRANT or REVOKE (CHECK
-/// in prisma/app-automation-read-grant-invariants.sql).
-///
-/// Background: #2883.
-model AppAutomationReadGrantEvent {
-  id          String   @id @default(cuid())
-  appId       String   @map("app_id")
-  triggerKind String   @map("trigger_kind")
-  triggerId   String   @map("trigger_id")
-  memoryId    String   @map("memory_id")
-  grantId     String   @map("grant_id")
-  prefix      String?
-  /// GRANT | REVOKE (CHECK in app-automation-read-grant-invariants.sql).
-  action      String
-  actorUserId String   @map("actor_user_id")
-  createdAt   DateTime @default(now()) @map("created_at")
-
-  app App @relation(fields: [appId], references: [id], onDelete: Cascade)
-
-  @@index([appId, createdAt])
-  @@index([grantId])
-  @@map("app_automation_read_grant_events")
-}
-
 /// A file that a memory's Git mirror still owes its repository, because the last attempt to publish it failed.
 /// When a memory is mirrored to Git, every node write is also pushed to the repository; that push can fail
 /// after the database write has committed. This row records the failure, so the difference between the memory
@@ -7947,7 +7886,8 @@ model AgentTaskCounter {
 ///   sealed record of who acted and what it concerned, and a foreign-key action would have to update the row.
 /// - An alarm has AgentTeamAlarmSchedule rows (who it wakes, and when) and at most one AlarmEscalationEnd.
 /// - An alarm that is about no task has one episode row that points at it: DarkWorkerEpisode,
-///   LeadCadenceEpisode, PostLimitEpisode, StartFailingEpisode, HostSweepEpisode or SaturationEpisode.
+///   LeadCadenceEpisode, PostLimitEpisode, StartFailingEpisode, HostSweepEpisode, SaturationEpisode or
+///   HostDeliveryEpisode.
 /// - WorkerDeliveryTaskEvent rows record the delivery of an event to a worker.
 ///
 /// Behaviour:
@@ -7961,7 +7901,7 @@ model AgentTaskCounter {
 ///   alarm with no task, which is why those have episode tables.
 /// - `txId` is the id of the writing transaction, set by the database, so a reader can page in commit order.
 /// - Most events are written by src/lib/agentTasks/events.ts. The modules that raise an alarm about no task
-///   insert their own alarm rows (darkWorker.ts, leadCadence.ts, postLimit.ts and sweepRuns.ts in
+///   insert their own alarm rows (darkWorker.ts, hostDelivery.ts, leadCadence.ts, postLimit.ts and sweepRuns.ts in
 ///   src/lib/agentTasks, and src/lib/desiredState/desiredStart.ts), and src/lib/stopSignals/notices.ts,
 ///   src/lib/hostOperations/sessionEnd.ts and src/lib/contextReset/contextReset.ts write events of their own.
 ///
@@ -8021,10 +7961,13 @@ model AgentTeamEvent {
   cadenceEpisode LeadCadenceEpisode?
   postLimitEpisode PostLimitEpisode?
   startFailingEpisode StartFailingEpisode?
+  relaunchStuckEpisode RelaunchStuckEpisode?
   hostSweepEpisode HostSweepEpisode?
   saturationEpisode SaturationEpisode?
   teamDarkEpisode TeamDarkEpisode? @relation("TeamDarkRaised")
   teamDarkRecovered TeamDarkEpisode? @relation("TeamDarkRecovered")
+  hostDeliveryEpisode   HostDeliveryEpisode? @relation("HostDeliveryRaised")
+  hostDeliveryRecovered HostDeliveryEpisode? @relation("HostDeliveryRecovered")
   /// #3934 (V77): the recorded end of this alarm's escalation, written once by the evaluator pass or the acknowledgement.
   escalationEnd AlarmEscalationEnd?
 
@@ -8144,6 +8087,8 @@ model AlarmEscalationEnd {
 ///   Uninstalling the App also ends its open episodes.
 /// - `noticePostedAt` is set when the platform's one team-channel post for the episode was written. The post
 ///   is retried on each pass while the episode is open and not yet posted.
+/// - While every host registration listing the worker has an open HostDeliveryEpisode, the episode is held
+///   (`heldAt`): no post and no owner woken. The release restarts the chain from that moment.
 /// - AlarmEscalationEnd and the wake schedule read `endedAt` to stop the alarm's escalation.
 ///
 /// Background: #2755.
@@ -8159,6 +8104,9 @@ model DarkWorkerEpisode {
   endedAt  DateTime? @map("ended_at")
   /// When the platform's one team-channel post for this episode was written; NULL until then (retried each pass while the episode is open).
   noticePostedAt DateTime? @map("notice_posted_at")
+  /// #5735 (R7) — set while the episode is held: every host registration listing the worker has an open
+  /// HostDeliveryEpisode, so no post is made and no owner is woken. Cleared by the release, which restarts the chain.
+  heldAt         DateTime? @map("held_at")
 
   app    App            @relation(fields: [appId], references: [id], onDelete: Cascade)
   worker Worker         @relation(fields: [workerId], references: [id], onDelete: Cascade)
@@ -8298,6 +8246,48 @@ model StartFailingEpisode {
 
   @@index([appId, endedAt])
   @@map("start_failing_episodes")
+}
+
+/// One period during which a host reports that it cannot bring a worker back: it refused or failed a relaunch, reached
+/// its cap, or had no launch snapshot. The row opens when the server stores such a report and no episode is open for the
+/// worker; the stall evaluator's pass raises ONE task-less alarm (`alarm.relaunch-stuck`) once the episode has been open
+/// longer than the App's `relaunchAlarmMinutes`, and that alarm climbs the worker's reporting line until acknowledged.
+///
+/// Relationships: belongs to an App and to the Worker it is about, and is deleted with either. `event` is the alarm,
+/// one to one, and NULL until the pass raises it.
+///
+/// Behaviour:
+/// - Opens on a stored terminal report whose `repair` is RELAUNCH_REFUSED, RELAUNCH_FAILED, CAP_REACHED or NO_SNAPSHOT,
+///   unless the refusal's reason is PAUSED, HALTED or LEAVE_ALONE, or the worker has no open session or is PENDING as
+///   TEAM_PAUSED, PAUSED or STOPPED. `openedAt` is the server's time when it stored that report (never the host's
+///   `checkedAt`); later stay-down reports update `repair` and `repairReason` (the latest outcome) and never the clock.
+/// - At most one open episode per worker (partial unique index in prisma/relaunch-stuck-invariants.sql).
+/// - Ends (`endedAt`) on a stored RELAUNCHED report, a stored report that shows an agent, activity of the worker's live
+///   session after `openedAt`, the worker retired, its session ended, it PENDING as TEAM_PAUSED, PAUSED or STOPPED, or
+///   its App uninstalled. The end takes a raised alarm out of effect (AlarmEscalationEnd and the wake schedule read it).
+/// - A separate record from the #4247 chat notice's `Worker.repairNoticeKey`, with separate ends.
+///
+/// Rule: hrn:node:hadronmemory.com:specs:cor:agt:070:01 (with hrn:node:hadronmemory.com:specs:cor:agt:050:18 to :20).
+/// Background: #5704 (Holger QAI, answer A).
+model RelaunchStuckEpisode {
+  id           String    @id @default(cuid())
+  appId        String    @map("app_id")
+  workerId     String    @map("worker_id")
+  /// The alarm raised for the episode (agent_team_events, type `alarm.relaunch-stuck`); NULL until it is raised.
+  eventId      String?   @unique @map("event_id")
+  /// The latest stay-down outcome stored: RELAUNCH_REFUSED, RELAUNCH_FAILED, CAP_REACHED or NO_SNAPSHOT.
+  repair       String
+  /// The closed reason of a RELAUNCH_REFUSED or RELAUNCH_FAILED outcome; NULL for the other two.
+  repairReason String?   @map("repair_reason")
+  openedAt     DateTime  @map("opened_at")
+  endedAt      DateTime? @map("ended_at")
+
+  app    App             @relation(fields: [appId], references: [id], onDelete: Cascade)
+  worker Worker          @relation(fields: [workerId], references: [id], onDelete: Cascade)
+  event  AgentTeamEvent? @relation(fields: [eventId], references: [id], onDelete: Cascade)
+
+  @@index([appId, endedAt])
+  @@map("relaunch_stuck_episodes")
 }
 
 /// One period, at most an hour long, that starts when a worker's team-chat post is refused by the posting
@@ -8501,6 +8491,52 @@ model TeamDarkEpisode {
   @@map("team_dark_episodes")
 }
 
+/// #5735 — one period during which a host delivered nothing: a due wake of a worker it lists waited longer than
+/// the App's host alarm window and the host acknowledged no delivery in that time
+/// (hrn:node:hadronmemory.com:specs:cor:agt:070:11, Proposed section beside it). Written by the stall evaluator
+/// (src/lib/agentTasks/hostDelivery.ts) and closed by the host's own delivery acknowledgement.
+///
+/// Relationships: belongs to an App and is deleted with it. `hostId` is a plain value, as on HostRegistration.
+/// `eventId` is the one `alarm.host-delivery` raised in the opening transaction; `recoveredEventId` the one
+/// `host.delivery-recovered` written in the transaction that closed it, null for an episode that ended without a
+/// recovery (App gone, host removed, no unretired worker listed).
+///
+/// Behaviour: at most one OPEN row per (App, host) (partial unique index, prisma/host-delivery-invariants.sql).
+model HostDeliveryEpisode {
+  id               String    @id @default(cuid())
+  appId            String    @map("app_id")
+  hostId           String    @map("host_id")
+  eventId          String    @unique @map("event_id")
+  recoveredEventId String?   @unique @map("recovered_event_id")
+  openedAt         DateTime  @map("opened_at")
+  endedAt          DateTime? @map("ended_at")
+
+  app            App             @relation(fields: [appId], references: [id], onDelete: Cascade)
+  event          AgentTeamEvent  @relation("HostDeliveryRaised", fields: [eventId], references: [id], onDelete: Cascade)
+  recoveredEvent AgentTeamEvent? @relation("HostDeliveryRecovered", fields: [recoveredEventId], references: [id], onDelete: Cascade)
+
+  @@index([appId, endedAt])
+  @@map("host_delivery_episodes")
+}
+
+/// #5735 — when a host last acknowledged a delivery, and since when the platform has watched it
+/// (hrn:node:hadronmemory.com:specs:cor:agt:070:11, Proposed section beside it). One row per (App, host), written
+/// only by an accepted acknowledgement of a key bound to that host (and seeded at deploy for the hosts then
+/// registered, whose earlier acknowledgements nothing recorded). Re-adding a removed host resets it (`joinAgentTeamHost`).
+///
+/// Relationships: belongs to an App and is deleted with it.
+model HostDeliveryAck {
+  appId        String    @map("app_id")
+  hostId       String    @map("host_id")
+  watchedSince DateTime  @map("watched_since")
+  lastAckedAt  DateTime? @map("last_acked_at")
+
+  app App @relation(fields: [appId], references: [id], onDelete: Cascade)
+
+  @@id([appId, hostId])
+  @@map("host_delivery_acks")
+}
+
 /// Whether one worker is available for work, and if not, why and until when. It is one of the inputs to
 /// whether the matcher may give the worker a task. A worker with no row is available.
 ///
@@ -8665,6 +8701,10 @@ model AgentTaskStallSchedule {
   /// operation it collected before the platform fails it: 5 to 1440; null is
   /// the default, 60.
   hostReportTimeoutMinutes Int?     @map("host_report_timeout_minutes")
+  /// #5704 (hrn:node:hadronmemory.com:specs:cor:agt:070:01, Holger QAI answer A) — how many minutes a host may go on reporting
+  /// that it cannot bring a worker back before the platform raises `alarm.relaunch-stuck`; also that alarm's climb step:
+  /// 1 to 10080 (chk_agent_task_stall_schedule_range); null is the default, 60.
+  relaunchAlarmMinutes     Int?     @map("relaunch_alarm_minutes")
   /// #4777 (hrn:node:hadronmemory.com:specs:cor:agt:060:16) — the roles a saturation alarm wakes: whoever manages the App
   /// sets it (setSaturationAlarmWakeRoles). Empty by default, and the platform names no role of its own. Stored trimmed,
   /// lower-cased, de-duplicated and sorted (at most 32 names of 1 to 64 characters, no ':' or whitespace); a worker's role
@@ -9162,7 +9202,9 @@ model HostKeyUse {
   /// App's host registrations or host-operations listing, read with the key;
   /// #2931: its host's tickers, `count` the rows returned) |
   /// `session` (#1969: a refused session write, always with a refusedCode; #4292: also
-  /// endAgentlessSession, accepted with refusedCode null and `count` 1 when it ended the session, else 0).
+  /// endAgentlessSession, accepted with refusedCode null and `count` 1 when it ended the session, else 0) |
+  /// `wake_ack` (#5799: `acknowledgeWakes`, `count` the proofs newly acknowledged, never the unchanged ones; `read` also
+  /// records `dueWakes`, `count` the distinct workers shown, null when refused).
   action      String
   operationId String?  @map("operation_id")
   count       Int?
@@ -10651,6 +10693,10 @@ model Grant {
   /// requester ids: a run is not a worker or session (no #1162 fence), and the id never changes after the insert. Null on every
   /// worker- and manager-made row. There is no user here: the run's on-behalf-of person is NOT the requester (ruling 0255 item 21).
   requestedByRunId      String?   @map("requested_by_run_id")
+  /// #4175 (hrn:node:hadronmemory.com:specs:cor:acl:140:01, Holger 2026-11-22): the AGENT whose `grant-request` node an install turned into this row.
+  /// FK-free sealed id like the other requester ids; never changes after the insert (not a movable column in prisma/grant-invariants.sql).
+  /// Null on every row not written by an install. The installing person is NOT the requester: they are the actor of the row's CREATE event.
+  requestedByAgentId    String?   @map("requested_by_agent_id")
   /// A registered action (FK): there is no free-text or recorded-only stand-in.
   action                String
   /// The values the grant allows (a single value, a list or a wildcard); never a secret.

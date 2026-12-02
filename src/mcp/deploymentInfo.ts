@@ -395,37 +395,139 @@ import { serverInfoFieldPresence } from '../lib/signing/surface.js';
 // throttled per caller (the principal): one statement in flight per server process and 10 per 60 s across the fleet; the refusal is
 // `RATE_LIMITED` with a positive `retryAfterSeconds` (GraphQL `extensions`, MCP `structuredContent.error`), a different code from the
 // pattern refusals, so a client may retry it. (0.58.0 is #5404, merged first.)
-// 0.60.0 — ADDITIVE (#5452, cor:api:090:02, cor:api:090:05): an explicit way to read `system` nodes. New optional
-// `NodeFilter.includeSystemNodes: Boolean` on `findNodes`, the same argument on `Query.memoryLocSegments`, and the same parameter on
-// MCP `hadron_find_nodes` (and on `hadron_list_nodes`, where it is accepted and changes nothing: that tree never hid system nodes).
-// `true` lifts `system`, and only `system`, from the default node-type exclusion; `chat-message`, comments, the memory-class SYSTEM
-// default, access, soft-deleted rows and inheritance are untouched, and an explicit `nodeType` / `nodeTypes` decides alone. No default
-// changes: `false`, `null` and omitted are the answers of 0.56.0. `appNodes` / `appNodesPage` refuse either boolean with BAD_USER_INPUT
-// (a new refusal on a new field only). A client keys on this version before sending the field: an older server refuses an unknown
-// input field over GraphQL and silently drops an unknown MCP argument (hadron-portal#2695, hadron-cli#3328). (0.59.0 is #5486,
-// merged first.)
-// 0.61.0 — BREAKING (stored values and behaviour, no SDL change) (#5453 PR A, Holger 2026-11-27 and the renames of 2026-11-28, decision record sections 16 and 17; the Proposed lines of cor:dmo:020:04,
+// 0.60.0 — ADDITIVE + behaviour (#5412, cor:acl:140:02, cor:acl:140:09): `memory.read` takes two OPTIONAL parameters, accepted by
+// `createGrant` only while MEMORY_READ_GRANT_OPTIONS_ENABLED is exactly `true` (the read judge honours them whatever the switch says):
+// `branch` (one loc, on the one-memory form only) reads that loc and below it on a `:` boundary, and `automation` (one live schedule or
+// webhook of the App) reaches only the userless runs whose root trigger it is, never a key. An absent key restricts nothing; a present
+// malformed or unknown key makes the grant reach nothing. `GrantActionParameter.optional` (new, non-null) says which parameters may be left
+// out, and the grant sentence names each restriction present. A memory reached ONLY through branch grants is readable only on the node
+// surfaces (GraphQL `node(ref)`, `findNodes`; MCP `hadron_get_node`, `hadron_get_nodes`, `hadron_list_nodes`, `hadron_find_nodes`) and only
+// inside the branch; every other surface treats it as unreadable and memory lists leave it out. Behaviour: `hadron_find_nodes` now carries
+// the App key into its delegated search, so a pure App key's whole-memory read grants also reach MCP search (they already reached GraphQL).
+// (0.59.0 is #5486, merged first.)
+// 0.61.0 — BEHAVIOUR (no SDL change) (#5507, cor:agt:140:02 rev 9): `accountUsageProjection` (the only field that projects, with its what-if) works out an account's
+// projected use differently. A rise of 15 points or more between two consecutive snapshots of one window cycle under 30 minutes apart is a
+// jump: it counts in the used share and is left out of every lookback's burn and of the week's hour-of-week shape. Any fall in the used share within one cycle restarts the
+// series (the INSUFFICIENT_DATA thresholds then judge what is left; the week's shape drops that cycle's pre-fall pairs). A lookback's burn counts only after a rise of 2 points over it; the
+// longest lookback with a burn always counts, and the confidence follows the lookbacks that count. A client may therefore see a run-out
+// time disappear after a batch update, and a slow account (under 2 points an hour) read MEDIUM where it read HIGH. (0.60.0 is #5412.)
+// 0.62.0 — BEHAVIOUR (no SDL change) (#5506, cor:acl:150:02, Holger's answer A): the `assetBytes` owner limit counts the files in a user's
+// personal memory made under an Agent toward THAT USER, not the Agent's organization (or the person who owns the Agent), the rule `nodes`
+// follows since #5434. `ownerLimits` shows the moved figure on both sides, and every door that adds live bytes (begin, complete, restore,
+// `hadron_store_file`, a transfer's receiving side) judges the user's limit for such a memory. With no data change, a user may now be over
+// their `assetBytes` limit and refused `OWNER_LIMIT_REACHED` on their next upload there, and an organization may drop under its own. The stored
+// owner is unchanged; `nodeBytes` still counts for it. (0.61.0 is #5507.)
+// 0.65.0 — DOCS (no behaviour change) (#5443): the SDL description of `OwnerLimitUsage.used` no longer cites an issue number; it states the
+// same rule (a person's nodes in their personal or private memory made under an Agent count for that person). (0.63.0 and 0.64.0 are claimed by
+// open PRs.)
+// 0.66.0 — BREAKING (stored values and behaviour, no SDL change) (#5453 PR A, Holger 2026-11-27 and the renames of 2026-11-28, decision record sections 16 and 17; the Proposed lines of cor:dmo:020:04,
 // cor:agt:040:05, :06, :12, :18): every node that defines an Agent is node type `system`, and its ROLE names the kind. A compiled boot
 // prompt is `system` / `prompt.boot.compiled` (the node type `compiled-boot-prompt` is retired: no row holds it and the database refuses
 // it), a source `prompt.boot.source`, an included rule `prompt.boot.rule` (was `boot-prompt-rule`), and a chatbot's conversation, stage
 // and prompt-template nodes carry `chatbot.conversation`, `chatbot.stage`, `chatbot.prompt`. One migration retypes the existing rows. A
 // client that found a compiled prompt by `nodeType: "compiled-boot-prompt"`, or a rule by the role `boot-prompt-rule`, now finds nothing:
 // filter by role (`prompt.boot.compiled`, or the family `prompt.boot`). The retyped nodes are `system`, so an unqualified listing hides
-// them; ask for them with #5452's `includeSystemNodes` (0.60.0). A rule is in the boot-prompt family: only whoever manages its Agent or
+// them: search shows `info` only unless a type is named (Holger, 2026-11-28, cor:api:090:02; #5452 re-scoped), so name `system`. A rule is in the boot-prompt family: only whoever manages its Agent or
 // App approves it, link lint applies to it, and a direct read shows its platform variables as written. Who may WRITE is unchanged: a
 // worker session still writes a rule and is still refused a source (worker sessions writing sources and compiling is PR B). The MCP
-// `nodeType` descriptions no longer list `task` or `compiled-boot-prompt`. (0.58.0 is #5404 and 0.59.0 is #5486, both merged first; 0.60.0 is #5452, the opt-in read, built in parallel.)
-// 0.63.0 — BEHAVIOUR (stored values and search defaults, no SDL change) (#5485, Holger 2026-11-28; the Proposed lines of cor:dmo:020:04,
-// cor:api:090:02): a task has a role. Every runnable node with no role is role `task`, one with `role-task` is `task.role` (a runnable
-// node with another role keeps it), the task doors write `task` when the caller gives no role, and the database refuses a task-family
-// role on a row that is not runnable (the reverse is not enforced; `isRunnable` still decides running, role rules and governance). In
-// Agent system memories and install memories every runnable node, every process-family node and the `tasks` and `processes` parents
-// are node type `system` (stage 1; other memories later). A client that found them by `nodeType: "task"` or "info" finds them by
-// `isRunnable: true` or `role: "task"` / `"process"` now. Asking for instructions lifts the `system` default: `findNodes`, MCP
-// `hadron_find_nodes` and the in-run search tool treat `isRunnable: true` or a `role` in the task, process, prompt or chatbot family
-// as an explicit ask, exactly as naming a nodeType is (chat-message nodes and the memory-class default stay excluded). The in-run
-// tool gains nodeType, nodeTypes, includeSystemNodes, isRunnable and role. (0.59.0 is #5486 on main, 0.60.0 is #5452 and 0.61.0 is #5453 PR A, merged first; 0.62.0 is #5453 PR B.)
-export const HADRON_SERVER_VERSION = '0.63.0';
+// `nodeType` descriptions no longer list `task` or `compiled-boot-prompt`. The same migration renames a
+// memory's (and a template's) role rulebook keys `boot-prompt`, `boot-prompt.<x>` and `boot-prompt-rule[.<x>]` to `prompt.boot`, `prompt.boot.<x>`
+// and `prompt.boot.rule[.<x>]`, so a writer restriction keeps governing the renamed nodes. A family sub-kind is renamed
+// with its rulebook key (`boot-prompt.<x>` -> `prompt.boot.<x>`, `boot-prompt-rule.<x>` and `boot-prompt.rule.<x>` -> `prompt.boot.rule.<x>`),
+// and a sub-kind of a rule is a rule (inherited, never compiled as a source). A role written later in a legacy rule spelling
+// (`boot-prompt-rule[.<x>]`) is in the family as a rule. The node type `prompt` is retired into `system` in every memory and left the
+// documented vocabulary; `nodeType` stays a free string, so a write that names `prompt` is still accepted as it is. (Renumbered from 0.63.0 when
+// main took 0.65.0 for #5443, so the version only rises: a 0.65.0 server without this change must not read as having it.)
+// 0.67.0 — WIDENING (behaviour; the SDL changes in descriptions only) (#5453 PR B, Ask 5; Holger 2026-11-27, decision record
+// hrn:node:hadronmemory.com:hadron-dev-team-shared:decisions:2026-11-27-holger-rulings-to-bo-system-nodes-and-roles, section 4b; this
+// reverses cor:agt:040:11 and cor:agt:040:12 in part): a request bound to a WORKER SESSION now writes a boot prompt source
+// (`prompt.boot.source`, the bare `boot-prompt`) and a rule (`prompt.boot.rule`) wherever its holder may write the memory, on every door
+// (create, update, delete, move, merge, restore, import, clone, replace, Git sync), with no grant. `BOOT_PROMPT_WORKER_SESSION_REFUSED`
+// is no longer returned by a WRITE; a session whose holder may not write the memory gets that memory's own refusal, as any caller does.
+// The edit grant (`bootprompt.source.edit`) is neither required nor spent; the action stays registered. A worker session also COMPILES
+// with no batch grant (`compileAgentBootPrompt`, `compileAppAgentBootPrompt`, `compileWorkerBootPrompt`): a new unapproved revision of a
+// compiled node that already exists, in a memory the session may write. As before it never creates the compiled node, sets or moves a
+// pointer (`pointerSet` is false) or provisions an organisation grant (`BOOT_PROMPT_GRANT_REQUIRED`, whose text changed), and every other
+// refusal is the one `BOOT_PROMPT_COMPILE_NOT_PERMITTED`. Unchanged: only a compile writes a compiled node (`BOOT_PROMPT_COMPILED_WRITE`);
+// a worker session approves a source, a rule or a compiled node only under a batch grant (`bootprompt.compile.approve`, where
+// `BOOT_PROMPT_WORKER_SESSION_REFUSED` is still the answer); what is served is the newest revision
+// whose approval is the compiled node's CURRENT approval, so recompiling an earlier approved text does not bring it back. A client that treated the
+// write refusal as "ask a person to edit" can now let the session edit and compile, and ask the person to approve.
+// (0.66.0 is #5453 PR A, which this is stacked on.)
+// 0.70.0 — BEHAVIOUR (no SDL shape change) (#5186, A4 of #5182; cor:dmo:060:20): `createMemoryInApp` no longer refuses a personal or
+// private memory in a USER-OWNED App. The person is owner and tenant (organizationId null, ownerUserId = userId), the URN roots on their
+// handle, and the App's user-owner needs no app_members row for their own memory (serialized by an advisory lock on App and user).
+// `App.viewerAppUserMemoryClasses` answers the same for that owner. No access rule changes: neither the App owner nor a member reads the
+// other's memory. The viewer field's admission cost is re-measured: 22 per App (was 24). (0.65.0 is #5443, 0.66.0 is #5453 A; 0.67.0 is #5453 PR B; 0.68.0 and 0.69.0 are claimed by open PRs.)
+// 0.71.0 — ADDITIVE (#5611, cor:sec:070:02 Proposed "Listing one's own open requests"; companion of hadron-cli#3332): the query `secretChangeRequests` lists the caller's
+// own OPEN secret change requests (newest first, at most 100), under the requester-only gate of `secretChangeRequest`; every other caller gets an empty
+// list. Absent where signing is off. No MCP twin (cor:api:240:02). No migration. (0.67.0 is #5453 PR B; 0.70.0 is #5186; the first number this PR claimed, 0.68.0, went to another open PR's range.)
+// 0.72.0 — BEHAVIOUR (no SDL shape change) (#5505 expand step, cor:dmo:170:06): `setAiModelPrice` refuses an `effectiveAt` earlier than
+// 65 seconds from now (was 60) and defaults an omitted one to now plus 65 seconds: the 60-second lead plus a 5-second margin, measured
+// against the server's clock when it checks the request. The margin tolerates up to 5 seconds of combined delay before the write and
+// clock difference with the database, so within it the row clears the database's 60-second floor once #5505's later contract step
+// builds it; beyond it the row can take effect less than 60 seconds after the write (#5743: worded as a bounded tolerance). A row dated
+// 60 to 65 seconds ahead that was accepted before is now BAD_USER_INPUT. The refusal for a row the database judges too soon now reads
+// "too soon by the database's clock" (was "already in the past"); same code. (Renumbered from 0.67.0 when main took it for #5453 PR B, then from 0.71.0 when main took it for #5611; 0.68.0 and 0.69.0 are claimed by open PRs; 0.70.0 is #5186.)
+// 0.76.0 — BREAKING (SDL removal + migration) (#5446, the contract step of #5404 (0.58.0); cor:acl:140:02, cor:agt:010:01): the retired
+// unsigned-grant doors are REMOVED, now that hadron-cli v0.63.0 (carrying hadron-cli#3319) no longer calls them. GraphQL: the queries
+// `appMemoryWriteGrants` and `automationReadGrants`, the mutations `setAppMemoryWriteGrant`, `revokeAppMemoryWriteGrant`,
+// `setAutomationReadGrant` and `revokeAutomationReadGrant`, the types `AppMemoryWriteGrant` and `AutomationReadGrant`, and the field
+// `AutomationApproval.readGrants` (always empty since 0.58.0) are gone: a query naming one fails validation like any unknown field. MCP:
+// `hadron_set_automation_read_grant`, `hadron_revoke_automation_read_grant` and `hadron_list_automation_read_grants` are no longer listed
+// and answer as an unknown tool. The `DOOR_RETIRED` code is gone with them. The migration drops the four tables (empty since 0.58.0) and
+// their trigger functions, waiting at most 5 s for a lock and refusing with HDPRF (boot retries) when it is not granted. The signed
+// `memory.read` and `memory.write` grants (`createGrant`) are unchanged. (Renumbered from 0.66.0, which main took with #5461 (#5453 PR A), then from 0.69.0, which main passed at 0.71.0 (#5611); 0.72.0 is #5505; 0.73.0-0.75.0 are claimed by open PRs.)
+// 0.77.0 — ADDITIVE (#5650, cor:sec:040:05 Decided; cor:api:170:03): `ObjectList` gains `degraded` and `encryptedLeftOut`, and `hadron_find_objects` adds the same two keys
+// to its output, ONLY when a `where` on `data` was asked of an encrypted memory (it answers empty with `degraded: encrypted_data_left_out` naming the memory instead of a
+// silent empty); `match`, `sort` and every other answer are unchanged. No migration.
+// 0.79.0 — BREAKING (SDL rename, no alias) (#5280, cor:api:140:01, cor:api:140:03): eight arguments that named an entity by primary
+// key only now take a reference, the id or the entity's URN: `recoveryEdges(edgeIds:)` is `edgeRefs`, `questions(assigneeId:,
+// askedByWorkerId:, askedByAppId:)` are `assigneeRef`, `askedByWorkerRef`, `askedByAppRef`, `updateAiServiceConfig(id:)`,
+// `testAiServiceConfig(id:)` and `deleteAiServiceConfig(id:)` take `ref`, and `setAppChatbotAiConfig(configId:)` takes `configRef`. A
+// client sending an old name gets GRAPHQL_VALIDATION_FAILED. Behaviour: on the three `questions` filters a ref naming nothing and a ref
+// naming a worker or App the caller may not read both match no question (before, any id was compared as it stood); a malformed ref is
+// URN_NOT_QUALIFIED; a deleted App matches nothing (before, its id matched), a retired worker still matches. In `recoveryEdges(edgeRefs:)` a
+// string that is neither an id nor a URN is URN_NOT_QUALIFIED (before, it was absent). A config URN naming another owner's config answers AiServiceConfigNotFoundError, as a missing one; a bare id keeps
+// its old answers. The MCP tools keep their argument names (`hadron_list_recovery_edges.edgeIds`, `hadron_list_questions.assigneeId`) and
+// now also accept URNs there. (Was 0.68.0 in review; renumbered above main's 0.71.0 so the version tells a client whether the
+// renamed arguments exist. 0.72.0 is left to #5512, which queues ahead with the same bump; then renumbered from 0.73.0 above main's 0.76.0 (#5446), and from 0.77.0, which main took with #5650; 0.78.0 is claimed by #5681.)
+// 0.80.0 — BEHAVIOUR (no SDL shape change) (#5418, cor:acl:140:02 form (b), cor:api:120:03): a `memory.read` grant may name a USER-OWNED
+// knowledge or group memory (the `user-owned` target refusal is gone); its owning user signs it. A userless run, and a key holding
+// `grant:read`, then read it on every surface alike: a grant arm in the record gate (`memory(ref:)`, the key's `memories`) beside MCP's
+// row-gate arm, which moves below the personal/private branch. Form (a), links (still inert) and `memory.write` are unchanged. SDL text
+// only: `AppAttachedMemory.active` and `attachMemoryToApp` say a link reads nothing on its own. (Renumbered from 0.75.0 when main took 0.76.0 for #5446; 0.73.0-0.75.0 are claimed by open PRs; main took 0.77.0 for #5650; then from 0.78.0, as main took 0.79.0 for #5280 first.)
+// 0.81.0 — WIDENING (behaviour; the SDL changes in descriptions only) (#5584, cor:dmo:060:22 "To which App"; Holger 2026-11-30 "widen attach",
+// and QE "yes" for the picker): `attachMemoryToApp` and `attachableMemories` admit the owner of a USER-OWNED App who has no app_members row,
+// the same set `createMemoryInApp` admits (0.70.0). Re-judged inside the attach transaction on the App's re-read owner columns. An
+// organization's App still admits members only; every other refusal is unchanged, and an attachment still gives access to nobody. No
+// migration. (Renumbered from 0.74.0 when main passed it at 0.76.0 (#5446), then from 0.77.0, which main took with #5650; 0.78.0 is claimed by #5681, main took 0.79.0 with #5280, and 0.80.0 with #5418.)
+// 0.82.0 — ADDITIVE (migration) (#5735; Holger R6 and R7, 2026-12-01): the event types `alarm.host-delivery` (one per App and host
+// episode: a due wake of a worker the host lists waited longer than the App's window and the host acknowledged no delivery) and
+// `host.delivery-recovered`; the App delivery setting `hostAlarmWindowSeconds` (default 600, 300..86400) on `AppDeliverySettings`, its
+// input and the MCP settings patch. Behaviour: while every host listing a worker has an open host alarm, that worker's dark-worker
+// alarm is recorded with no team-chat post and no owner woken; a still-dark worker is told after the release. (0.81.0 is main's #5584; 0.82.0 and up were not claimed by another open PR when this was written.)
+// 0.84.0 — BEHAVIOUR (no SDL shape change) (#5746, cor:urn:010:01; cor:sec:040:05): `encryptedLeftOut` on `findNodes` and `findObjects`, and the
+// `hadron_find_nodes` note and `hadron_find_objects` output that carry it, name each left-out memory by its canonical emitted URN (`hrn:mem:…`,
+// equal to `Memory.urn`) instead of the stored bare identifier (`<root>:<slug>`). A stored form that cannot be composed is named as stored, never
+// dropped. Which memories are named and when the notice fires are unchanged. No migration. (0.78.0 and 0.80.0 are claimed by open PRs; 0.79.0 is on main.)
+// 0.85.0 — ADDITIVE (GraphQL) (#5637, cor:api:090:02, Proposed): `NodeFilter.allNodeTypes: Boolean` asks for every node type. true lifts ONLY
+// the node-type default (the one that leaves out system and chat-message nodes) in every findNodes mode; the memory-class default, access, deleted
+// rows, the comment default and every other filter are unchanged, and a memory the caller cannot read answers the same empty result. false and null
+// are omitted. True together with `nodeType` (empty string counts as set) or `nodeTypes` (empty list counts as set) is BAD_USER_INPUT naming the
+// fields, no value echoed. `appNodes` accepts it and ignores it (it applies no node-type default), with the same refusal. MCP is unchanged. (Renumbered from 0.81.0 when main took it for #5584, then from 0.82.0, which main took for #5735, then from 0.83.0, which main took too; 0.84.0 is also main's.)
+// 0.86.0 — BEHAVIOUR (stored values and search defaults, no SDL shape change) (#5485, Holger 2026-11-28; the Proposed lines of
+// cor:dmo:020:04, cor:api:090:02): a task has a role. Every runnable node with no role is role `task`, one with `role-task` is
+// `task.role` (a runnable node with another role keeps it), the task doors write `task` when the caller gives no role, and the database
+// refuses a task-family role on a row that is not runnable (the reverse is not enforced; `isRunnable` still decides running, role rules
+// and governance). In Agent system memories and install memories every runnable node, every process-family node and the `tasks` and
+// `processes` parents are node type `system` (stage 1; other memories later). A client that found them by `nodeType: "task"` or "info"
+// finds them by `isRunnable: true` or `role: "task"` / `"process"` now. Asking for instructions lifts the `system` default: `findNodes`,
+// MCP `hadron_find_nodes` and the in-run search tool treat `isRunnable: true` or a `role` in the task, process, prompt or chatbot family
+// as an explicit ask, exactly as naming a nodeType is (chat-message nodes and the memory-class default stay excluded; `allNodeTypes`
+// (0.85.0) still lifts both). The in-run tool gains nodeType, nodeTypes, isRunnable and role. (Renumbered from 0.63.0 above main's 0.85.0;
+// the `includeSystemNodes` surface of the closed #5460 is not part of this change.)
+export const HADRON_SERVER_VERSION = '0.86.0';
 
 /**
  * #1006 — the MCP surface's CAPABILITY tokens: what this build can actually do,

@@ -9,6 +9,7 @@
 //
 // The batch is DERIVED (src/lib/tickers/deliveryBatch.ts); its id is a signed proof (src/lib/tickers/batchProof.ts).
 
+import { recordHostDeliveryAck } from '../../../lib/agentTasks/hostDelivery.js';
 import type { Prisma } from '../../../generated/prisma/index.js';
 import type { Context } from './resolvers.helpers.js';
 import { withAuthorizedTx } from './authorizedTx.js';
@@ -29,6 +30,7 @@ import { batchProofPayload, loadDeliveryBatches, loadDeliveryChannelPolicy } fro
 import { signBatchProof, type BatchProof } from '../../../lib/tickers/wakeProof.js';
 import { acknowledgeBatchProofs, type BatchAck, type BatchThrough } from '../../../lib/tickers/acknowledge.js';
 import { resolveChannelRefId } from '../../../lib/entityRef/channelRef.js';
+import { hostNotRegistered } from '../../../lib/hostOperations/hostRegistrationError.js';
 
 const appAnchors = (app: TaskApp): AuthorityAnchor[] => [
   { kind: 'app', id: app.id },
@@ -87,7 +89,7 @@ export async function batchKeyEntry(ctx: Context, appRef: string): Promise<{ app
       // The registration this host still holds, read FOR SHARE so a loss that commits first is seen and one after waits.
       const reg = await tx.$queryRaw<Array<{ id: string }>>`
         SELECT id FROM host_registrations WHERE app_id = ${held.id} AND host_id = ${hostId} AND lost_at IS NULL FOR SHARE`;
-      if (reg.length === 0) throw hostScopeRequired();
+      if (reg.length === 0) throw hostNotRegistered();
     },
   };
 }
@@ -309,6 +311,11 @@ export const deliveryBatchMutations = {
       ctx: requestCtx,
       requester: { appKeyId: key.appKeyId },
       acks,
+      // #5735: an accepted host acknowledgement; `mayAckBatch` judged every batch's host to be this key's, now.
+      onAccepted: async (tx, now) => {
+        const hostId = await keyHostId(tx, key);
+        if (hostId) await recordHostDeliveryAck(tx, key.appId, hostId, now);
+      },
       mayAckBatch: async (p: BatchProof, tx: Prisma.TransactionClient, txCtx: Context) => {
         if (p.appId !== key.appId) return false;
         // A self proof (hostId null) is never a host key's to acknowledge (R57).

@@ -6,6 +6,8 @@ import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
  */
 
 import { beforeEach, describe, expect, it } from 'vitest';
+import { buildSchema } from 'graphql';
+import { typeDefs } from './typeDefs.js';
 import { db } from '../../../integrations/db/client.js';
 import { cleanDb } from '../../../test/helpers.js';
 import { generateId } from '../../../lib/id.js';
@@ -79,7 +81,7 @@ describe('Mutation.mergeUsers — identity and guards', () => {
       name: 'Target Name',
       email: 'source@example.test',
       avatarUrl: 'https://example.test/source.png',
-      roles: ['READER', 'ADMIN'],
+      roles: ['READER'],
     });
 
     const tombstone = await db.user.findUniqueOrThrow({ where: { id: source.id } });
@@ -176,10 +178,10 @@ describe('Mutation.mergeUsers — identity and guards', () => {
     expect(await db.user.findUniqueOrThrow({ where: { id: source.id } })).toMatchObject({ deletedAt: null, roles: ['ADMIN'] });
   });
 
-  it('lets a platform admin carry the source global roles onto the target', async () => {
-    // Platform-admin path (adminCtx): union preserves the source's ADMIN.
+  it('does not carry the source global roles onto the target, even for a platform admin (#5098)', async () => {
+    // Platform-admin path (adminCtx): the target's roles stay; the source's ADMIN drops with the tombstone.
     const out = await merge(source.id, target.id);
-    expect(new Set(out.roles)).toEqual(new Set(['READER', 'ADMIN']));
+    expect(new Set(out.roles)).toEqual(new Set(['READER']));
   });
 
   it('refuses unauthenticated and ordinary-member callers before resolving account refs (#1642)', async () => {
@@ -511,8 +513,9 @@ describe('Mutation.mergeUsers — relationships', () => {
       createdBy: target.id,
     });
     expect(await db.userApiKey.findFirstOrThrow()).toMatchObject({
-      userId: target.id,
+      userId: source.id,
       createdBy: target.id,
+      revokedAt: expect.any(Date),
     });
     expect(await db.pendingSetup.count({ where: { userId: target.id } })).toBe(1);
     expect(await db.pendingSetup.count({ where: { userId: source.id } })).toBe(0);
@@ -583,5 +586,17 @@ describe('Mutation.mergeUsers — node approvals (#1591)', () => {
     expect(await db.node.findUniqueOrThrow({ where: { id: mine.id } })).toMatchObject({ approvedBy: target.id, mintedBy: target.id });
     expect((await db.node.findUniqueOrThrow({ where: { id: theirs.id } })).approvedBy).toBe(admin.id);
     expect((await db.nodeRevision.findUniqueOrThrow({ where: { id: revision.id } })).approvedBy).toBe(target.id);
+  });
+});
+
+describe('Mutation.mergeUsers — SDL states the source API-key rule (#5732, cor:api:010:02)', () => {
+  it("the description says the source's keys stay on the retired account, every live one is revoked in the merge, none moves", () => {
+    const field = buildSchema(typeDefs).getMutationType()!.getFields().mergeUsers!;
+    const description = (field.description ?? '').replace(/\s+/g, ' ');
+    expect(description).toMatch(/The source's API keys stay on the retired account/);
+    expect(description).toMatch(/every live one is revoked inside the merge/);
+    expect(description).toMatch(/none moves to the surviving account/);
+    // #5712's unspent authorization and handoff codes are not built: the description must not widen the rule.
+    expect(description).not.toMatch(/all credentials|every credential|codes? (are|is) revoked/i);
   });
 });

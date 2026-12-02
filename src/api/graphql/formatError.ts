@@ -35,6 +35,7 @@ import { QueryTooComplexError } from './admissionComplexity.js';
 import { TeamReadBusyError } from '../../lib/agentTasks/teamReadBudget.js';
 import { OwnerLimitReachedError } from '../../lib/ownerLimits/errors.js';
 import { NodeContentTooLargeError } from '../../lib/nodeContentLimit.js';
+import { TemplateArgsTooDeepError } from '../../lib/templateArgs.js';
 import { AuthStoreBusyError, authStoreBusyMessage, normalizeAuthStoreBusyReason } from '../../lib/authStoreBusy.js';
 import { GitCommandError } from '../../integrations/github/execGit.js';
 import { SessionExpiredError } from '../../lib/nodeCrypto.js';
@@ -84,6 +85,12 @@ const CLIENT_ERROR_MAPPINGS: readonly ClientErrorMapping[] = [
   mapping(
     (err): err is NodeContentTooLargeError => err instanceof NodeContentTooLargeError,
     (err) => ({ ...err.extensions, code: 'NODE_CONTENT_TOO_LARGE' }),
+    { silenceInSentry: true },
+  ),
+  // #5750: `args` nested past 32 levels at a render door. The caller's input, so silenced; the message is fixed.
+  mapping(
+    (err): err is TemplateArgsTooDeepError => err instanceof TemplateArgsTooDeepError,
+    () => ({ code: 'BAD_USER_INPUT' }),
     { silenceInSentry: true },
   ),
   mapping(
@@ -307,6 +314,9 @@ export function isTrustedRefusal(error: unknown): boolean {
   return false;
 }
 
+/** #5571: the constant `extensions.inputRefusal` of the concealed variable-coercion answer. */
+export const VARIABLE_COERCION_REFUSAL = 'VARIABLE_COERCION';
+
 /** Apollo error boundary: conceal diagnostics and coercion values, retaining public domain codes/fields. */
 export function formatGraphQLError(
   formattedError: GraphQLFormattedError,
@@ -325,7 +335,10 @@ export function formatGraphQLError(
       message: 'Invalid GraphQL variable input.',
       locations: formattedError.locations,
       path: formattedError.path,
-      extensions: { code: 'BAD_USER_INPUT' },
+      // #5571 (cor:api:260): one CONSTANT key that tells this concealed answer apart from every other BAD_USER_INPUT refusal, so a
+      // client branches on a declared field and not on the message. The message and code stay as they are (shipped CLIs match them,
+      // hadron-cli#3356); the key's value is the same for every variable, type and value, so it discloses nothing about the input.
+      extensions: { code: 'BAD_USER_INPUT', inputRefusal: VARIABLE_COERCION_REFUSAL },
     };
   }
   // #2087: supplied diagnostics are unsafe even when Apollo suppresses its own stacks.

@@ -23,7 +23,7 @@ describe('#632 run memory search registry and model surface', () => {
     expect(schema.additionalProperties).toBe(false);
     expect(schema.required).toEqual(['query']);
     // #5485: the node-type vocabulary of the MCP tool, so a run can ask for instructions.
-    expect(Object.keys(schema.properties).sort()).toEqual(['includeSystemNodes', 'isRunnable', 'limit', 'memoryUrn', 'nodeType', 'nodeTypes', 'query', 'role']);
+    expect(Object.keys(schema.properties).sort()).toEqual(['isRunnable', 'limit', 'memoryUrn', 'nodeType', 'nodeTypes', 'query', 'role']);
     expect(schema.properties.limit).toMatchObject({ type: 'integer', minimum: 1, maximum: 20, default: 10 });
     expect(schema.properties).not.toHaveProperty('orgId');
     expect(schema.properties).not.toHaveProperty('principal');

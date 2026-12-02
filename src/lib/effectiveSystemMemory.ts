@@ -25,20 +25,23 @@ import { resolveAppInstallation, type InstallationDb } from './appInstallations.
 import type { Prisma, PrismaClient } from '../generated/prisma/index.js';
 import { AGENT_BASE_CHAIN_CAP } from './agentBase.js';
 import { COMMENT_NODE_TYPE } from './comments/index.js';
-import { BOOT_PROMPT_ROLE, BOOT_PROMPT_RULE_ROLE, LEGACY_BOOT_PROMPT_ROLE, isBootPromptItselfRole } from './bootPrompt.js';
+import { BOOT_PROMPT_ROLE, BOOT_PROMPT_RULE_ROLE, LEGACY_BOOT_PROMPT_ROLE, LEGACY_BOOT_PROMPT_RULE_ROLE, isBootPromptItselfRole } from './bootPrompt.js';
 
 type Db = (Pick<PrismaClient, '$queryRaw'> & InstallationDb) | Prisma.TransactionClient;
 
 /**
  * The role family a base never passes down (cor:dmo:050:14 ruling 2): a boot prompt ITSELF, that is the family
- * `prompt.boot` (and the legacy `boot-prompt`) minus its rule. #5453: a rule (`prompt.boot.rule`) IS inherited, as it
- * was under its old role `boot-prompt-rule`: derived Agents include their base's rules. A role in `prompt.*` outside
+ * `prompt.boot` (and the legacy `boot-prompt` and `boot-prompt-rule`) minus its rules. #5453: a rule (`prompt.boot.rule` or a
+ * sub-kind of it, in either spelling) IS inherited, as it was under its old role `boot-prompt-rule`: derived Agents
+ * include their base's rules. A role in `prompt.*` outside
  * `prompt.boot.*` is an ordinary node and is inherited. The TypeScript twin of the SQL predicates is
  * `isBootPromptItselfRole` (src/lib/bootPrompt.ts).
  */
-export const NOT_INHERITED_ROLES = [BOOT_PROMPT_ROLE, LEGACY_BOOT_PROMPT_ROLE] as const;
-export const NOT_INHERITED_LIKES = [`${BOOT_PROMPT_ROLE}.%`, `${LEGACY_BOOT_PROMPT_ROLE}.%`] as const;
-export const INHERITED_FAMILY_ROLE = BOOT_PROMPT_RULE_ROLE;
+export const NOT_INHERITED_ROLES = [BOOT_PROMPT_ROLE, LEGACY_BOOT_PROMPT_ROLE, LEGACY_BOOT_PROMPT_RULE_ROLE];
+export const NOT_INHERITED_LIKES = [`${BOOT_PROMPT_ROLE}.%`, `${LEGACY_BOOT_PROMPT_ROLE}.%`, `${LEGACY_BOOT_PROMPT_RULE_ROLE}.%`];
+/** The rule roles inside that family, which ARE inherited: a rule and any sub-kind of it, in today's and the legacy spellings (`isBootPromptRuleRole`). */
+export const INHERITED_RULE_ROLES = [BOOT_PROMPT_RULE_ROLE, LEGACY_BOOT_PROMPT_RULE_ROLE, `${LEGACY_BOOT_PROMPT_ROLE}.rule`];
+export const INHERITED_RULE_LIKES = INHERITED_RULE_ROLES.map((r) => `${r}.%`);
 
 /** One Agent in a chain, with the system memory it contributes. */
 export type ChainLink = { agentId: string; agentUrn: string; memoryId: string };
@@ -87,7 +90,7 @@ export async function inheritedNodeIds(db: Db, chain: ChainLink[]): Promise<Map<
     candidate AS (
       SELECT n.id, n.loc, c.pos FROM nodes n JOIN chain c ON n.memory_id = c.memory_id
       WHERE n.deleted_at IS NULL
-        AND (c.pos = 1 OR n.role IS NULL OR NOT ((n.role IN (${NOT_INHERITED_ROLES[0]}, ${NOT_INHERITED_ROLES[1]}) OR n.role LIKE ${NOT_INHERITED_LIKES[0]} OR n.role LIKE ${NOT_INHERITED_LIKES[1]}) AND n.role <> ${INHERITED_FAMILY_ROLE}))
+        AND (c.pos = 1 OR n.role IS NULL OR NOT ((n.role = ANY(${NOT_INHERITED_ROLES}::text[]) OR n.role LIKE ANY(${NOT_INHERITED_LIKES}::text[])) AND NOT (n.role = ANY(${INHERITED_RULE_ROLES}::text[]) OR n.role LIKE ANY(${INHERITED_RULE_LIKES}::text[]))))
         AND (c.pos = 1 OR n.node_type <> ${COMMENT_NODE_TYPE})
     )
     SELECT c.id, c.pos FROM candidate c
@@ -132,7 +135,7 @@ export async function descendantMemoriesInheriting(
       AND NOT EXISTS (
         SELECT 1 FROM nodes o
         WHERE o.memory_id = ANY(d.path) AND o.loc = ${node.loc} AND o.deleted_at IS NULL
-          AND (o.memory_id = d.memory_id OR o.role IS NULL OR NOT ((o.role IN (${NOT_INHERITED_ROLES[0]}, ${NOT_INHERITED_ROLES[1]}) OR o.role LIKE ${NOT_INHERITED_LIKES[0]} OR o.role LIKE ${NOT_INHERITED_LIKES[1]}) AND o.role <> ${INHERITED_FAMILY_ROLE}))
+          AND (o.memory_id = d.memory_id OR o.role IS NULL OR NOT ((o.role = ANY(${NOT_INHERITED_ROLES}::text[]) OR o.role LIKE ANY(${NOT_INHERITED_LIKES}::text[])) AND NOT (o.role = ANY(${INHERITED_RULE_ROLES}::text[]) OR o.role LIKE ANY(${INHERITED_RULE_LIKES}::text[]))))
       )`;
   return rows.map((r) => r.memory_id);
 }
@@ -225,7 +228,7 @@ export async function findEffectiveNodeIdByLoc(
     FROM unnest(${memIds}::text[]) WITH ORDINALITY AS c(memory_id, pos)
     JOIN nodes n ON n.memory_id = c.memory_id
     WHERE n.loc = ${loc} AND n.deleted_at IS NULL
-      AND ((c.pos = 1 AND NOT ${inheritRoot}) OR n.role IS NULL OR NOT ((n.role IN (${NOT_INHERITED_ROLES[0]}, ${NOT_INHERITED_ROLES[1]}) OR n.role LIKE ${NOT_INHERITED_LIKES[0]} OR n.role LIKE ${NOT_INHERITED_LIKES[1]}) AND n.role <> ${INHERITED_FAMILY_ROLE}))
+      AND ((c.pos = 1 AND NOT ${inheritRoot}) OR n.role IS NULL OR NOT ((n.role = ANY(${NOT_INHERITED_ROLES}::text[]) OR n.role LIKE ANY(${NOT_INHERITED_LIKES}::text[])) AND NOT (n.role = ANY(${INHERITED_RULE_ROLES}::text[]) OR n.role LIKE ANY(${INHERITED_RULE_LIKES}::text[]))))
       AND ((c.pos = 1 AND NOT ${inheritRoot}) OR n.node_type <> ${COMMENT_NODE_TYPE})
     ORDER BY c.pos LIMIT 1`;
   const hit = rows[0];
@@ -289,7 +292,7 @@ export async function findEffectiveNodeIdsByLoc(
     JOIN ask ON ask.root = l.root
     JOIN nodes n ON n.memory_id = l.memory_id
     WHERE n.loc = ${loc} AND n.deleted_at IS NULL
-      AND ((l.pos = 1 AND NOT ask.inherit_root) OR n.role IS NULL OR NOT ((n.role IN (${NOT_INHERITED_ROLES[0]}, ${NOT_INHERITED_ROLES[1]}) OR n.role LIKE ${NOT_INHERITED_LIKES[0]} OR n.role LIKE ${NOT_INHERITED_LIKES[1]}) AND n.role <> ${INHERITED_FAMILY_ROLE}))
+      AND ((l.pos = 1 AND NOT ask.inherit_root) OR n.role IS NULL OR NOT ((n.role = ANY(${NOT_INHERITED_ROLES}::text[]) OR n.role LIKE ANY(${NOT_INHERITED_LIKES}::text[])) AND NOT (n.role = ANY(${INHERITED_RULE_ROLES}::text[]) OR n.role LIKE ANY(${INHERITED_RULE_LIKES}::text[]))))
       AND ((l.pos = 1 AND NOT ask.inherit_root) OR n.node_type <> ${COMMENT_NODE_TYPE})
     ORDER BY l.root, ask.inherit_root, l.pos`;
   for (const r of rows) {
@@ -566,7 +569,7 @@ export async function findCompileNodeIdByLoc(
     FROM unnest(${memIds}::text[]) WITH ORDINALITY AS c(memory_id, pos)
     JOIN nodes n ON n.memory_id = c.memory_id
     WHERE n.loc = ${loc} AND n.deleted_at IS NULL
-      AND (c.pos <= ${exemptThrough} OR n.role IS NULL OR NOT ((n.role IN (${NOT_INHERITED_ROLES[0]}, ${NOT_INHERITED_ROLES[1]}) OR n.role LIKE ${NOT_INHERITED_LIKES[0]} OR n.role LIKE ${NOT_INHERITED_LIKES[1]}) AND n.role <> ${INHERITED_FAMILY_ROLE}))
+      AND (c.pos <= ${exemptThrough} OR n.role IS NULL OR NOT ((n.role = ANY(${NOT_INHERITED_ROLES}::text[]) OR n.role LIKE ANY(${NOT_INHERITED_LIKES}::text[])) AND NOT (n.role = ANY(${INHERITED_RULE_ROLES}::text[]) OR n.role LIKE ANY(${INHERITED_RULE_LIKES}::text[]))))
       AND (c.pos <= ${exemptThrough} OR n.node_type <> ${COMMENT_NODE_TYPE})
     ORDER BY c.pos LIMIT 1`;
   const hit = rows[0];

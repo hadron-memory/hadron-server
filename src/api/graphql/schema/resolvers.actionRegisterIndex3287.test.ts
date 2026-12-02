@@ -14,7 +14,7 @@ import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
 import { validateSessionBinding } from '../../../middleware/auth.js';
 import { requestActorStorage } from '../../../lib/requestActor.js';
 import { typeDefs } from './typeDefs.js';
-import { emitActionUrnV2, emitEntityUrnV2 } from '../../../lib/urnEmit.js';
+import { emitEventCodeUrnV2, emitEntityUrnV2 } from '../../../lib/urnEmit.js';
 import { resolvers, type Context } from './resolvers.js';
 
 vi.mock('../../../integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
@@ -47,7 +47,7 @@ const entry = (memoryId: string, code: string, taskLoc: unknown, entryCode: stri
   node(memoryId, `register:${code}`, { data: { registerEntry: { code: entryCode, taskLoc } } });
 const task = (memoryId: string, loc: string, extra: Record<string, unknown> = {}) => node(memoryId, loc, { isRunnable: true, ...extra });
 const memUrn = async (memoryId: string) => (await db.memory.findUniqueOrThrow({ where: { id: memoryId } })).urn;
-const actionUrn = (agentUrn: string, code: string) => emitActionUrnV2(agentUrn, code);
+const actionUrn = (agentUrn: string, code: string) => emitEventCodeUrnV2(agentUrn, code);
 const agentUrn = (a: A) => emitEntityUrnV2('agent', a.urn);
 
 const index = (args: Record<string, unknown> = {}, c: Context = ctx(admin.id)) =>
@@ -107,13 +107,13 @@ describe('#3287 resolution and states (acceptance 1, 2)', () => {
     expect(r.hasMore).toBe(false);
     const teamBaseMem = await memUrn(teamBase.memoryId), teamMem = await memUrn(team.memoryId);
     expect(r.entries).toEqual([
-      { code: 'a.base', state: 'MAPPED', actionUrn: actionUrn(teamBase.urn, 'a.base'), entryUrn: `hrn:node:${teamBaseMem}:register:a.base`,
+      { code: 'a.base', state: 'MAPPED', eventCodeUrn: actionUrn(teamBase.urn, 'a.base'), entryUrn: `hrn:node:${teamBaseMem}:register:a.base`,
         definedBy: agentUrn(teamBase), taskLoc: 'tasks:alpha', taskUrn: `hrn:node:${await memUrn(coder.memoryId)}:tasks:alpha` },
-      { code: 'b.over', state: 'MAPPED', actionUrn: actionUrn(team.urn, 'b.over'), entryUrn: `hrn:node:${teamMem}:register:b.over`,
+      { code: 'b.over', state: 'MAPPED', eventCodeUrn: actionUrn(team.urn, 'b.over'), entryUrn: `hrn:node:${teamMem}:register:b.over`,
         definedBy: agentUrn(team), taskLoc: 'tasks:beta', taskUrn: `hrn:node:${await memUrn(engineer.memoryId)}:tasks:beta` },
-      { code: 'c.unres', state: 'UNRESOLVED', actionUrn: actionUrn(teamBase.urn, 'c.unres'), entryUrn: `hrn:node:${teamBaseMem}:register:c.unres`,
+      { code: 'c.unres', state: 'UNRESOLVED', eventCodeUrn: actionUrn(teamBase.urn, 'c.unres'), entryUrn: `hrn:node:${teamBaseMem}:register:c.unres`,
         definedBy: agentUrn(teamBase), taskLoc: 'tasks:none', taskUrn: null },
-      { code: 'd.bad', state: 'UNMAPPED', actionUrn: null, entryUrn: null, definedBy: null, taskLoc: null, taskUrn: null },
+      { code: 'd.bad', state: 'UNMAPPED', eventCodeUrn: null, entryUrn: null, definedBy: null, taskLoc: null, taskUrn: null },
     ]);
   });
 
@@ -136,7 +136,7 @@ describe('#3287 resolution and states (acceptance 1, 2)', () => {
   it('a nearest malformed entry is UNMAPPED: the farther well-formed one is never used', async () => {
     await entry(team.memoryId, 'a.base', '', 'a.base');
     const r = await index({ code: 'a.base' });
-    expect(r.entries).toEqual([{ code: 'a.base', state: 'UNMAPPED', actionUrn: null, entryUrn: null, definedBy: null, taskLoc: null, taskUrn: null }]);
+    expect(r.entries).toEqual([{ code: 'a.base', state: 'UNMAPPED', eventCodeUrn: null, entryUrn: null, definedBy: null, taskLoc: null, taskUrn: null }]);
   });
 
   it('a nearest non-runnable task is UNRESOLVED (no farther task), identical to the task deleted and to no task', async () => {

@@ -179,7 +179,9 @@ describe('#5432 restoreNodeRevision in an encrypted memory', () => {
     // The restored body is written as stored (still ciphertext at rest) and decrypts back to
     // exactly the revision's plaintext — no truncation, no re-measure.
     const raw = await row(over.n.id);
-    expect(raw.content!.length).toBeGreaterThan(1001);
+    // Exactly the revision's stored ciphertext LENGTH (not `> 1001`): the envelope is re-sealed under a fresh
+    // nonce, so the bytes differ, but its size is fixed by the plaintext, so any truncation shows here.
+    expect(raw.content!.length).toBe(over.rev.content!.length);
     expect(decryptNodeFieldsWithKey({ ...raw }, parseDataKey(dataKey)).content).toBe(a(1001));
     ok(await gql(RESTORE, { ref: fits.rev.id }));
   });
@@ -244,7 +246,7 @@ describe('#5019 the other content doors', () => {
     expect(await db.nodeRevision.count({ where: { nodeId: t.id } })).toBe(0);
   });
 
-  it('#5432 a revision over a lowered ceiling restores; the same content as an ordinary update is still refused', async () => {
+  it('#5432 a revision over a lowered ceiling restores; a larger ordinary update is still refused', async () => {
     cap('');
     const n = await node('n', { content: a(2000) });
     ok(await gql(UPDATE, { input: { ref: n.id, content: 'short' } }));
@@ -262,6 +264,25 @@ describe('#5019 the other content doors', () => {
     const before = await row(n.id);
     refusedAt(await gql(UPDATE, { input: { ref: n.id, content: a(2001) } }));
     expect(await row(n.id)).toEqual(before);
+  });
+
+  it('#5432 a truncating restore (truncate: true) over a lowered ceiling is exempt too, and still collapses the history', async () => {
+    cap('');
+    const n = await node('n', { content: a(2000) });
+    ok(await gql(UPDATE, { input: { ref: n.id, content: 'short' } }));
+    ok(await gql(UPDATE, { input: { ref: n.id, content: 'shorter' } }));
+    const oldest = await db.nodeRevision.findFirstOrThrow({ where: { nodeId: n.id }, orderBy: { createdAt: 'asc' } });
+    expect(oldest.content).toBe(a(2000));
+    cap(1000);
+    // Same exemption as the plain restore above: truncate only decides what happens to the history.
+    const res = await gql(`mutation($ref: String!) { restoreNodeRevision(nodeRevRef: $ref, truncate: true) { id } }`, { ref: oldest.id });
+    ok(res);
+    expect((await row(n.id)).content).toBe(a(2000));
+    // The selected revision is kept as the baseline; every newer snapshot is gone.
+    expect(await db.nodeRevision.count({ where: { nodeId: n.id, createdAt: { gt: oldest.createdAt } } })).toBe(0);
+    expect(await db.nodeRevision.count({ where: { id: oldest.id } })).toBe(1);
+    // And the node is still bound by the ceiling for an ordinary write.
+    refusedAt(await gql(UPDATE, { input: { ref: n.id, content: a(2001) } }));
   });
 
   it('searchReplaceInSpecNodes is refused on apply and writes nothing; #5223: a dry run previews the over-size change', async () => {
