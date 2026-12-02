@@ -406,6 +406,17 @@ describe('task-number SQL parity (#2666)', () => {
   });
 });
 
+// #4856: the end-conditions CHECK, one source shared with its migration and wired into post-push.
+describe('task end-conditions SQL parity (#4856)', () => {
+  it('the migration ends with a byte-identical copy of the invariants file, and post-push includes it', () => {
+    const source = readFileSync(new URL('../../../prisma/agent-task-end-conditions-invariants.sql', import.meta.url), 'utf8');
+    const migration = readFileSync(new URL('../../../prisma/migrations/20261202190000_agent_task_end_conditions/migration.sql', import.meta.url), 'utf8');
+    const push = readFileSync(new URL('../../../prisma/post-push.sql', import.meta.url), 'utf8');
+    expect(migration.endsWith(source)).toBe(true);
+    expect(push).toContain('\\ir agent-task-end-conditions-invariants.sql');
+  });
+});
+
 // #2651: the hand-back columns' CHECK, one source shared with its migration.
 describe('task hand-back SQL parity (#2651)', () => {
   it('the hand-back migration carries a byte-identical copy of the invariants file', () => {
