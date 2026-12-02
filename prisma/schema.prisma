@@ -7769,6 +7769,11 @@ model AgentTask {
   /// Set by whoever assigns; T6 acts on it (hrn:node:hadronmemory.com:specs:cor:agt:050:10). False unless the assigner asks (R182, #2249): the
   /// default only reaches a raw insert, since every create path writes the resolved value.
   closeSessionWhenDone Boolean   @default(false) @map("close_session_when_done")
+  /// #5910 (hrn:node:hadronmemory.com:specs:cor:agt:050:08 exception, Holger 2026-12-02): when true, the platform finishes this
+  /// started task in the same transaction as its last direct child's finish, once every direct child is finished (a
+  /// cancelled or backlog child blocks it). Off for every existing row; set through the edit gate of
+  /// hrn:node:hadronmemory.com:specs:cor:agt:050:09.
+  finishWithChild      Boolean   @default(false) @map("finish_with_child")
   /// #4291 (decision 5, settled B) — the task's own run settings, each optional: a family, an exact model OR a generic
   /// tier (high, mid, low), and an effort (never NOT_APPLICABLE). What a start for this task launches, before the
   /// worker's record; not a matching requirement. Validated at creation (src/lib/agentTasks/runSettings.ts).
