@@ -417,6 +417,8 @@ export function recordTrain(run, batch, repo = DEFAULT_REPO) {
   // Read every comment page before writing; an unavailable page must never look like an empty one.
   const commentPath = (n) => `repos/${repo}/issues/${n}/comments`;
   const prior = new Map(prs.map((n) => [n, runJsonLines(run, 'gh', ['api', commentPath(n), '--paginate', '--jq', '.[] | {body}']).flat()]));
+  if ([...prior.values()].some((comments) => comments.some((c) => !c || typeof c.body !== 'string')))
+    throw new DataError('batch comment history malformed');
   const marker = `Merge train batch ${head}`;
   // The push timestamp bounds the backwards scan. --before never changes the worker's chat read cursor.
   let before = null;
@@ -425,7 +427,8 @@ export function recordTrain(run, batch, repo = DEFAULT_REPO) {
     const args = ['team', 'chat', 'read', '--limit', '200', '--json'];
     if (before !== null) args.push('--before', String(before));
     const page = runJson(run, 'hadron', args).value;
-    if (!Array.isArray(page.messages) || page.readState?.suspectedStale === true)
+    if (!Array.isArray(page.messages) || page.readState?.suspectedStale !== false || !Object.hasOwn(page, 'prevBefore') ||
+        page.messages.some((m) => !m || typeof m.body !== 'string'))
       throw new DataError('batch chat history unavailable');
     if (page.messages.some((m) => m.body?.startsWith(marker))) announced = true;
     const times = page.messages.map((m) => Date.parse(m.at));

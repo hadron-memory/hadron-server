@@ -107,8 +107,8 @@ describe('#5907 record', () => {
     const run = (cmd: string, args: string[]) => {
       if (cmd === 'hadron' && args[2] === 'read') {
         const page = args.includes('--before')
-          ? { messages: [{ body: `Merge train batch ${HEAD}: prior announcement`, at: '2026-12-02T15:01:00Z' }], prevBefore: null }
-          : { messages: [{ body: 'other work', at: '2026-12-02T15:02:00Z' }], prevBefore: 12 };
+          ? { messages: [{ body: `Merge train batch ${HEAD}: prior announcement`, at: '2026-12-02T15:01:00Z' }], prevBefore: null, readState: { suspectedStale: false } }
+          : { messages: [{ body: 'other work', at: '2026-12-02T15:02:00Z' }], prevBefore: 12, readState: { suspectedStale: false } };
         return { code: 0, stdout: JSON.stringify(page), stderr: '' };
       }
       return w.run(cmd, args);
@@ -157,6 +157,21 @@ describe('#5907 record', () => {
     expect(() => train.recordTrain(run, batch)).toThrow();
     expect(w.comments.get(5812)).toEqual([]);
     expect(w.messages).toEqual([]);
+  });
+  it('fails closed on malformed comment or chat history', () => {
+    for (const kind of ['comments', 'chat']) {
+      const w = world();
+      const run = (cmd: string, args: string[]) => {
+        if (kind === 'comments' && cmd === 'gh' && args[1].includes('/issues/5812/comments'))
+          return { code: 0, stdout: JSON.stringify({ wrong: 'shape' }), stderr: '' };
+        if (kind === 'chat' && cmd === 'hadron' && args[2] === 'read')
+          return { code: 0, stdout: JSON.stringify({ messages: [] }), stderr: '' };
+        return w.run(cmd, args);
+      };
+      expect(() => train.recordTrain(run, batch)).toThrow();
+      expect(w.comments.get(5812)).toEqual([]);
+      expect(w.messages).toEqual([]);
+    }
   });
   it('refuses a result missing its task or push time before calling external tools', () => {
     const w = world();
