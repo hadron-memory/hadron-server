@@ -49,6 +49,8 @@ export interface NodeSqlFilter {
   nodeType?: string | null;
   /** #3113 — an explicit, already validated list (`checkNodeTypesFilter`): `node_type = ANY(list)`. Never set together with `nodeType`. */
   nodeTypes?: string[] | null;
+  /** #5637 — every node type: lifts only the node-type default (`checkAllNodeTypesFilter`). Never set with `nodeType` or `nodeTypes`. */
+  allNodeTypes?: boolean | null;
   /** #725 — collection discriminator facet (which domain object; e.g. "competitor"). */
   objectType?: string | null;
   isRunnable?: boolean | null;

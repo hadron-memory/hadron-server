@@ -54,3 +54,26 @@ export function checkNodeTypesFilter(
   }
   return [...new Set(list as string[])];
 }
+
+/**
+ * #5637 (`cor:api:090:02`) — `NodeFilter.allNodeTypes`: ask for every node type.
+ *
+ * It lifts ONLY the node-type default (the types an unqualified search leaves out); the memory-class default, access,
+ * deleted rows, the comment default and every other filter are untouched. `true` is on; `false`, null and omitted are
+ * the same, off. Naming types in the same request is refused, never "one wins": `nodeType` (an empty string counts as set)
+ * or `nodeTypes` (an empty list counts as set) together with `true`. The refusal names the fields and echoes no value.
+ * Pure, so every surface runs it before admission, scope resolution and any early return, and BEFORE the `nodeTypes`
+ * shape check so the answer for a mixed request is always this one.
+ */
+export function checkAllNodeTypesFilter(
+  filter: { nodeType?: string | null; nodeTypes?: readonly unknown[] | null; allNodeTypes?: boolean | null } | null | undefined,
+  surface: string,
+): boolean {
+  if (filter?.allNodeTypes !== true) return false;
+  if (filter.nodeType != null || filter.nodeTypes != null) {
+    throw new NodeTypesFilterError(
+      `${surface}: filter.allNodeTypes cannot be combined with filter.nodeType or filter.nodeTypes; pass the types or allNodeTypes, not both.`,
+    );
+  }
+  return true;
+}
