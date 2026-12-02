@@ -137,6 +137,22 @@ describe('a matching alarm kind wakes a subscribed worker', () => {
     const alarm = await postLimitAlarm({ createdAt: new Date(now - 20 * MIN) });
     expect(alarmReasonsOf(await dueFor(), liam.id).map(r => r.eventId)).toContain(alarm.id);
   });
+
+  it('keeps the earlier parent start when the child redeclares the same ticker', async () => {
+    const now = Date.now();
+    const ticker = await subscribed(['alarm:alarm.post-limit']);
+    await db.tickerSubscription.deleteMany({ where: { tickerId: ticker.id } });
+    const parent = await db.agent.create({ data: { id: generateId(), organizationId: org.id, name: 'Parent', urn: `${org.urn}:parent` } });
+    await db.agent.update({ where: { id: agent.id }, data: { extendsAgentId: parent.id } });
+    await db.worker.update({ where: { id: liam.id }, data: { createdAt: new Date(now - 60 * MIN) } });
+    await db.appAgent.update({ where: { appId_agentId: { appId: app.id, agentId: agent.id } }, data: { createdAt: new Date(now - 50 * MIN) } });
+    await db.agentTickerSubscription.createMany({ data: [
+      { agentId: parent.id, name: ticker.name, normalizedName: ticker.name.toLowerCase(), createdAt: new Date(now - 40 * MIN) },
+      { agentId: agent.id, name: ticker.name, normalizedName: ticker.name.toLowerCase(), createdAt: new Date(now - 10 * MIN) },
+    ] });
+    const alarm = await postLimitAlarm({ createdAt: new Date(now - 20 * MIN) });
+    expect(alarmReasonsOf(await dueFor(), liam.id).map(r => r.eventId)).toContain(alarm.id);
+  });
   it('a task-less alarm.post-limit wakes the subscriber of alarm:alarm.post-limit with an ALARM reason naming the alarm', async () => {
     await subscribed(['alarm:alarm.post-limit']);
     const alarm = await postLimitAlarm();

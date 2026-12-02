@@ -43,7 +43,8 @@ export async function resolveRoleAgentTickers(db: Db, appId: string, workers: Wo
       const agent = agents.get(id);
       if (!agent || agent.deletedAt) break;
       for (const entry of namesByAgent.get(id) ?? []) {
-        if (!names.has(entry.name)) names.set(entry.name, entry.createdAt);
+        const previous = names.get(entry.name);
+        if (!previous || entry.createdAt < previous) names.set(entry.name, entry.createdAt);
       }
       id = agent.extendsAgentId;
     }
