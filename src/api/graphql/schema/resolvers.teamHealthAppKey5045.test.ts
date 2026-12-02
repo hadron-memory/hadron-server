@@ -1,0 +1,168 @@
+/**
+ * #5045 (hrn:node:hadronmemory.com:specs:cor:agt:050:34, :21, :23) — the team App's OWN key reads its own App's
+ * `teamHealth`, read-only and with no session, as it reads the App's tasks and events (#1755). Everyone a key is not
+ * (another App's key, a revoked key, a deleted App or org) gets the answer a missing App gets, byte for byte, so a key
+ * learns nothing about an App that is not its own. Participants are unchanged.
+ *
+ * Gate scope (Xenophon, CHECKED): only the `teamHealth` door changes. The other reads on the shared roster helper
+ * (`withRosterAppRead`: teamRoster, saturationAlarmWakeRoles, externalTasksReport, appRoleLists, teamUtilization,
+ * teamMetrics) keep refusing an own key, pinned below so a widening of the shared helper cannot pass silently.
+ */
+
+import { describe, it, expect, beforeEach } from 'vitest';
+import { GraphQLError } from 'graphql';
+import { db } from '../../../integrations/db/client.js';
+import { cleanDb } from '../../../test/helpers.js';
+import { generateId } from '../../../lib/id.js';
+import { runAsActor } from '../../../lib/requestActor.js';
+import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
+import { resolvers, type Context } from './resolvers.js';
+
+const Q = resolvers.Query as any;
+
+let member: { id: string };
+let stranger: { id: string };
+let orgId: string;
+let appX: { id: string; urn: string };
+let appY: { id: string; urn: string };
+let keyX: { id: string };
+let keyY: { id: string };
+let agentId: string;
+let anne: { id: string };
+
+const userCtx = (userId = member.id): Context => ({ db, userId, roles: ['READER'] });
+const keyCtx = (extra: Partial<Context> = {}): Context => ({ db, appId: appX.id, appKeyId: keyX.id, roles: [], ...extra });
+const keyYCtx = (): Context => ({ db, appId: appY.id, appKeyId: keyY.id, roles: [] });
+
+/** The whole refusal as a client sees it: message and every extension. */
+async function refusal(p: Promise<unknown>): Promise<string> {
+  try {
+    await p;
+  } catch (e) {
+    expect(e).toBeInstanceOf(GraphQLError);
+    const g = e as GraphQLError;
+    return JSON.stringify({ message: g.message, extensions: g.extensions });
+  }
+  return expect.fail('expected a refusal, got an answer') as never;
+}
+
+const health = (appRef: string, ctx: Context) => Q.teamHealth({}, { appRef }, ctx);
+/** What a missing App answers this caller. */
+const missing = (ctx: Context) => refusal(health(generateId(), ctx));
+
+beforeEach(async () => {
+  await cleanDb(db);
+  const suffix = `${Date.now()}-${Math.floor(Math.random() * 100_000)}`;
+  const org = await db.organization.create({ data: { id: generateId(), name: 'th-org', urn: `th-org-${suffix}.com` } });
+  orgId = org.id;
+  member = await db.user.create({ data: { id: generateId(), githubId: 95_100 + Math.floor(Math.random() * 1000), githubUsername: `th-${suffix}`, roles: ['READER'] }, select: { id: true } });
+  stranger = await db.user.create({ data: { id: generateId(), githubId: 94_100 + Math.floor(Math.random() * 1000), githubUsername: `ths-${suffix}`, roles: ['READER'] }, select: { id: true } });
+  await db.orgMember.create({ data: { id: generateId(), organizationId: org.id, userId: member.id, role: 'ADMIN' } });
+  appX = await db.app.create({ data: { id: generateId(), organizationId: org.id, name: 'X', urn: `${org.urn}:x` } });
+  appY = await db.app.create({ data: { id: generateId(), organizationId: org.id, name: 'Y', urn: `${org.urn}:y` } });
+  await db.appMember.create({ data: { appId: appX.id, userId: member.id, role: 'member' } });
+  const agent = await db.agent.create({ data: { id: generateId(), organizationId: org.id, name: 'Engineer', urn: `${org.urn}:engineer`, visibility: 'ORGANIZATION' } });
+  agentId = agent.id;
+  await db.appAgent.create({ data: { appId: appX.id, agentId } });
+  anne = await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, id: generateId(), appId: appX.id, agentId, name: 'Anne', slug: 'anne', role: 'coordinator' }, select: { id: true } });
+  keyX = await db.appKey.create({ data: { id: generateId(), appId: appX.id, keyHash: `h-${generateId()}`, keyPreview: 'abcd' }, select: { id: true } });
+  keyY = await db.appKey.create({ data: { id: generateId(), appId: appY.id, keyHash: `h-${generateId()}`, keyPreview: 'wxyz' }, select: { id: true } });
+});
+
+describe('#5045 — the App\'s own key reads its own App\'s teamHealth', () => {
+  it('returns the view, by id and by URN, the same one a participant reads', async () => {
+    const byId = await health(appX.id, keyCtx());
+    const byUrn = await health(appX.urn, keyCtx());
+    const asMember = await health(appX.id, userCtx());
+    expect(byId).toMatchObject({ appId: appX.id, dark: false, episodeStart: null, windowSeconds: 1800 });
+    expect(byId.workers.map((w: { workerId: string }) => w.workerId)).toEqual([anne.id]);
+    expect(byUrn).toEqual(byId);
+    expect(byId).toEqual(asMember);
+  });
+
+  it('shows an open episode to the key', async () => {
+    const openedAt = new Date(Date.now() - 60_000);
+    const eventId = generateId();
+    await db.agentTeamEvent.create({ data: { id: eventId, appId: appX.id, type: 'team.dark', payload: {} } });
+    await db.$executeRaw`INSERT INTO team_dark_episodes (id, app_id, event_id, opened_at) VALUES (${generateId()}, ${appX.id}, ${eventId}, ${openedAt})`;
+    const h = await health(appX.id, keyCtx());
+    expect(h.dark).toBe(true);
+    expect(new Date(h.episodeStart).getTime()).toBe(openedAt.getTime());
+  });
+
+  it('is read-only: the read writes no event and no episode', async () => {
+    const events = await db.agentTeamEvent.count();
+    await health(appX.id, keyCtx());
+    expect(await db.agentTeamEvent.count()).toBe(events);
+    expect(await db.teamDarkEpisode.count()).toBe(0);
+  });
+});
+
+describe('#5045 — everyone else gets the missing-App answer, byte for byte', () => {
+  it('another App\'s key, asking for this App', async () => {
+    const answer = await refusal(health(appX.id, keyYCtx()));
+    expect(answer).toContain('APP_NOT_FOUND');
+    expect(answer).toBe(await missing(keyYCtx()));
+    // and the own key asking for another App
+    expect(await refusal(health(appY.id, keyCtx()))).toBe(await missing(keyCtx()));
+  });
+
+  it('a key whose row names another App than the one it presents', async () => {
+    const forged = keyCtx({ appKeyId: keyY.id });
+    expect(await refusal(health(appX.id, forged))).toBe(await missing(forged));
+  });
+
+  it('a revoked own key', async () => {
+    await db.appKey.update({ where: { id: keyX.id }, data: { revokedAt: new Date() } });
+    expect(await refusal(health(appX.id, keyCtx()))).toBe(await missing(keyCtx()));
+  });
+
+  it('a deleted App', async () => {
+    await db.app.update({ where: { id: appX.id }, data: { deletedAt: new Date() } });
+    expect(await refusal(health(appX.id, keyCtx()))).toBe(await missing(keyCtx()));
+  });
+
+  it('an App whose organization is deleted', async () => {
+    await db.organization.update({ where: { id: orgId }, data: { deletedAt: new Date() } });
+    expect(await refusal(health(appX.id, keyCtx()))).toBe(await missing(keyCtx()));
+  });
+});
+
+describe('#5045 — no session is bound to a key', () => {
+  it('an own key carrying a session, a refused binding or a worker is refused, never narrowed', async () => {
+    for (const c of [keyCtx({ sessionId: generateId() }), keyCtx({ sessionBindingRefused: true })]) {
+      expect(await refusal(health(appX.id, c))).toContain('APP_KEY_SESSION_BOUND');
+    }
+    expect(await refusal(runAsActor({ workerId: anne.id, agentId }, () => health(appX.id, keyCtx())))).toContain('APP_KEY_SESSION_BOUND');
+  });
+
+  it('a foreign App is still "not found" first, never a session refusal', async () => {
+    const c = keyCtx({ sessionId: generateId() });
+    expect(await refusal(health(appY.id, c))).toBe(await refusal(health(generateId(), keyCtx())));
+  });
+});
+
+describe('#5045 — participants are unchanged', () => {
+  it('a participant reads; a stranger gets the missing-App answer', async () => {
+    expect((await health(appX.id, userCtx())).appId).toBe(appX.id);
+    expect(await refusal(health(appX.id, userCtx(stranger.id)))).toBe(await missing(userCtx(stranger.id)));
+  });
+});
+
+describe('#5045 — the shared roster helper is NOT widened (gate scope)', () => {
+  const siblings: Array<[string, (ctx: Context, appRef: string) => Promise<unknown>]> = [
+    ['teamRoster', (c, appRef) => Q.teamRoster({}, { appRef }, c)],
+    ['saturationAlarmWakeRoles', (c, appRef) => Q.saturationAlarmWakeRoles({}, { appRef }, c)],
+    ['externalTasksReport', (c, appRef) => Q.externalTasksReport({}, { appRef }, c)],
+    ['appRoleLists', (c, appRef) => Q.appRoleLists({}, { appRef }, c)],
+    ['teamUtilization', (c, appRef) => Q.teamUtilization({}, { appRef }, c)],
+    ['teamMetrics', (c, appRef) => Q.teamMetrics({}, { appRef }, c)],
+  ];
+  for (const [name, read] of siblings) {
+    it(`${name}: an own key still gets the missing-App answer; a participant still reads`, async () => {
+      expect(await refusal(read(keyCtx(), appX.id))).toBe(await refusal(read(keyCtx(), generateId())));
+      expect(await refusal(read(keyCtx(), appX.id))).toContain('APP_NOT_FOUND');
+      await expect(read(userCtx(), appX.id)).resolves.toBeDefined();
+    });
+  }
+});
