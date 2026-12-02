@@ -3326,7 +3326,7 @@ export const typeDefs = `#graphql
     grant: JSON
     "Narrows the log\'s default deciders; never widens past its eligible set."
     deciders: [ID!]
-    "Who the question is routed to; must be one of its deciders (QUESTION_ASSIGNEE_NOT_DECIDER)."
+    "Who the question is routed to: a user id or an hrn:user: URN (anything else is URN_NOT_QUALIFIED); must be one of its deciders (QUESTION_ASSIGNEE_NOT_DECIDER, which names no user)."
     assignee: ID
     neededBy: DateTime
     "Needs neededBy."
@@ -3351,6 +3351,7 @@ export const typeDefs = `#graphql
     whyNow: String
     priority: QuestionPriority
     tier: QuestionTier
+    "#5887 — a user id or an hrn:user: URN, as on askQuestion; null clears it."
     assignee: ID
     neededBy: DateTime
     defaultAction: String
@@ -11257,7 +11258,7 @@ export const typeDefs = `#graphql
       authorizes: Boolean
       "#4428 — true: answered (ANSWERED_UNCONFIRMED, DECIDED or STALE); false: OPEN."
       answered: Boolean
-      "#4428 — the question\'s effective assignee is this user (an account merged into theirs matches). #5280: a user id or hrn:user:<handle>; one that names nothing matches no question."
+      "#4428 — the question\'s effective assignee is this user (an account merged into theirs matches). #5280: a user id or hrn:user:<handle>; one that names nothing matches no question. #5887: a bare handle or any other non-user ref is URN_NOT_QUALIFIED."
       assigneeRef: ID
       "#4428 — true: no effective assignee. With assigneeRef, either match is kept; false alone: has one."
       unassigned: Boolean
