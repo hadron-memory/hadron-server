@@ -18,6 +18,7 @@ import { generateId } from '../lib/id.js';
 import { mintUserApiKey } from '../middleware/auth.js';
 import { closeServerIfStarted, createServerOnCleanDb } from '../test/startServerFixture.js';
 import { SESSIONLESS_NO_SESSION_ARGUMENT_TOOLS } from './server.js';
+import { deriveSessionSelection } from '../lib/mcpNamedSession.js';
 
 let server: Server;
 let baseUrl: string;
@@ -184,6 +185,39 @@ describe('#5857 H1: a name that is not one of the caller\'s open sessions is ref
     await mkSession({ handle: 'hazel-pebble-88', endedAt: new Date() });
     await mkSession({ handle: 'hazel-pebble-88' });
     await expect(mkSession({ handle: 'hazel-pebble-88' })).rejects.toThrow();
+  });
+});
+
+describe('#5857 the handle is per user (M2)', () => {
+  it('two users may hold the same handle; each names their own session, whoever opened theirs first', async () => {
+    sessionless();
+    // An id that sorts before the caller's, so an unscoped lookup would meet this user's row first.
+    const first = await db.user.create({ data: { id: '00000000000000000000000000000001', githubId: 58579, githubUsername: `ns0-${generateId().slice(-6)}`, roles: ['READER'] } });
+    await mkSession({ userId: first.id, appId: appA.id, handle: 'twin-heron-10' });
+    await mkSession({ userId: user.id, appId: appB.id, handle: 'twin-heron-10' });
+    const text = toolText(await post(call('hadron_list_memories', { session: 'twin-heron-10' }), { key: await mintKey() }));
+    expect(text).toContain(appB.urn);
+    expect(text).not.toContain(appA.urn);
+  });
+});
+
+describe('#5857 deriveSessionSelection: stored pointers are re-authorized, never adopted as stored (M9)', () => {
+  it('drops a memory and a scope the caller cannot read, keeps the ones they can', async () => {
+    const mine = await mkMemory('derive-mine');
+    const theirs = await db.memory.create({ data: { id: generateId(), name: 'derive-theirs', urn: `${org.urn}:derive-theirs`, class: 'personal', userId: other.id, organizationId: org.id } as never });
+    const readableScope = await db.scope.create({ data: { id: generateId(), name: 'org scope', organizationId: org.id } as never });
+    const foreignOrg = await db.organization.create({ data: { id: generateId(), name: 'f', urn: `f-${generateId().slice(-6)}.com` } });
+    const foreignScope = await db.scope.create({ data: { id: generateId(), name: 'foreign scope', organizationId: foreignOrg.id } as never });
+    const auth = { userId: user.id, roles: ['READER'] } as never;
+    const ok = await mkSession({ memoryId: mine.id, selectedScopeId: readableScope.id });
+    const kept = await deriveSessionSelection(db, auth, ok.id);
+    expect(kept?.memoryUrn).toBe(mine.urn);
+    expect(kept?.activeScopeId).toBe(readableScope.id);
+    const bad = await mkSession({ memoryId: theirs.id, selectedScopeId: foreignScope.id });
+    const dropped = await deriveSessionSelection(db, auth, bad.id);
+    expect(dropped).not.toBeNull();
+    expect(dropped?.memoryUrn).toBeUndefined();
+    expect(dropped?.activeScopeId).toBeUndefined();
   });
 });
 

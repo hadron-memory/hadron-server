@@ -13816,16 +13816,21 @@ async function openOrRejectMcpSession(
 //
 // What a request gets instead of connection state:
 //   - its credential, resolved on every request (so a revoked credential or a changed role takes effect at once);
-//   - the `X-Hadron-Session` header is REFUSED (400, `SESSION_HEADER_UNSUPPORTED`), not bound and not dropped: it narrows a
-//     pure App key, so dropping it would widen the key; honouring it is plan H1/H2;
-//   - its stored selections (`prepareMcpPrincipal`, keyed by client id header or OAuth client).
-// Nothing is remembered between two requests of one client: a selection made by a caller with no stored-selection key
-// lasts for that one request. A named session supplying the App and memory is the next slice (plan H1/H2).
+//   - a named session (#5857, plan H1/H2): the `X-Hadron-Session` header, or the `session` argument of a tool call (an id,
+//     or the handle the server minted when the session opened), supplies the call's App, memory, organization and scope
+//     from that session's record, re-authorized as the caller is now (src/lib/mcpNamedSession.ts); on a pure App key it
+//     narrows reach exactly as it does on the sessionful path. A name that is not one of the caller's open sessions answers
+//     `[session_not_bound]` from every tool call before anything is read or written; a request naming two different
+//     sessions is refused (400, `SESSION_NAME_CONFLICT`);
+//   - otherwise its stored selections (`prepareMcpPrincipal`, keyed by client id header or OAuth client).
+// Nothing is remembered between two requests of one client except what a named session's record or the client's stored
+// selection holds: a selection made by a caller with no stored-selection key and no named session lasts for that one request.
 //
 // Known limits, and why the mode is off (each must be settled before it is turned on):
 //   - The stored selection is read on EVERY request, so two chats that present one credential (two conversations in
 //     one connector) move each other's App and memory between calls, with no warning. Sessionful serving reads it only
-//     when a connection is opened. Pinned in server.sessionless2605.test.ts; the session handle (H1/H2) fixes it.
+//     when a connection is opened. Pinned in server.sessionless2605.test.ts. A chat that names its session (#5857) is not affected;
+//     one that names none still is (stored defaults per chat are H3's follow-up).
 //   - No bound on requests in flight (plan Q6). That includes `subscriptions/listen`, a long-lived SSE response over
 //     POST, which the 405 does not stop and the stopping-drain shutdown close (#3797) does not track. The SDK's own cap
 //     on listen streams (1024) is one pool for every principal, so one caller can fill it for all.
