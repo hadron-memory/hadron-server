@@ -68,7 +68,7 @@ describe('#5905 suite runner', () => {
       ['vitest', 'run', '--reporter=json', '--outputFile', '/disk/tmp/report.json'],
     ]);
     expect(run.mock.calls.map((c: unknown[]) => c[0])).toEqual(['pnpm', 'pnpm', 'tsc-slot', 'pnpm']);
-    expect(run.mock.calls.every((c: unknown[]) => (c[2] as {env: Record<string,string>}).env.HADRON_TEST_MAX_WORKERS === '12' && (c[2] as {env: Record<string,string>}).env.TMPDIR === '/disk/tmp')).toBe(true);
+    expect(run.mock.calls.every((c: unknown[]) => (c[2] as {env: Record<string,string>}).env.HADRON_TEST_MAX_WORKERS === '12' && (c[2] as {env: Record<string,string>}).env.HADRON_TEST_PARALLEL === '1' && (c[2] as {env: Record<string,string>}).env.TMPDIR === '/disk/tmp')).toBe(true);
     run.mockClear();
     await runBuiltSuite(batch, ['src/a.test.ts'], { run, tmpdir: '/disk/tmp', reportPath: '/disk/tmp/report.json' });
     expect(run.mock.calls.map((c: unknown[]) => c[1])).toEqual([['vitest', 'run', '--reporter=json', '--outputFile', '/disk/tmp/report.json', 'src/a.test.ts']]);
