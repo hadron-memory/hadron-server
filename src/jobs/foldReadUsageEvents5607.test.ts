@@ -1,0 +1,380 @@
+/**
+ * #5607 (usage retention S2, T3): fold `read` usage events older than 90 days into daily per-node counts and delete the
+ * raw rows. CHECKED by Xenophon (issue comment of 2026-11-29 and the 2026-12-02 scope addendum); spec FIT by Vera.
+ *
+ * Pins, by the issue's acceptance list:
+ *  1. usageActivity (user and memory, whole-cell windows) and memoryUsageSummary answer the same after the fold.
+ *  2. Writes, action runs, embeddings, any row carrying cost or billing, and recent reads survive untouched.
+ *  3. A second run changes nothing; a run killed mid-way rolls back whole and a rerun counts nothing twice.
+ *  4. A plain DELETE still nets the cells; the fold setting has no effect on a deleted write.
+ *  5. An open session keeps its newest activity row; an ended one is folded.
+ *  6. memoryUsageSummary: a denied and a missing memory are the same MEMORY_NOT_FOUND; B's folded counts never reach A.
+ *  7. The loop is not started under NODE_ENV=test; DISABLE_USAGE_READ_FOLD stops it; a run is a dry run unless applied.
+ *  Plus: the fold refuses until the rollup backfill is complete; edge cells wholly before the boundary count whole;
+ *  the drift check and the backfill leave folded cells alone; and the addendum's erasure and merge pins on a REAL
+ *  hard-deleted user and a REAL mergeUsers, each with folded and live reads.
+ */
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { GraphQLError } from 'graphql';
+import { db } from '../integrations/db/client.js';
+import { cleanDb } from '../test/helpers.js';
+import { mergeUsers } from '../test/mergeConsent.js';
+import { generateId } from '../lib/id.js';
+import { getUsageActivity, ROLLUP_CELL_MS } from '../lib/usageActivity.js';
+import { backfillUsageActivityRollup, findUsageActivityRollupDrift } from './usageActivityRollup.js';
+import { foldReadUsageEvents, startUsageReadFoldLoop } from './foldReadUsageEvents.js';
+import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
+
+vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
+
+const DAY = 86_400_000;
+const MIN = 60_000;
+const naive = (d: Date) => d.toISOString().replace('Z', '');
+// An unaligned instant 200 days back (folded) and one 10 days back (kept raw).
+const OLD = Math.floor((Date.now() - 200 * DAY) / ROLLUP_CELL_MS) * ROLLUP_CELL_MS + 7 * MIN + 33_123;
+const RECENT = Date.now() - 10 * DAY;
+const old = (minutes: number) => new Date(OLD + minutes * MIN);
+
+let org: { id: string; urn: string };
+let memX: { id: string; urn: string };
+let memY: { id: string; urn: string };
+let alice: { id: string };
+let bob: { id: string };
+let outsider: { id: string };
+
+type Row = {
+  type?: string; userId?: string | null; memoryId?: string | null; nodeLoc?: string | null; createdAt: Date;
+  sessionId?: string | null; countsAsActivity?: boolean; tokensIn?: number | null; organizationId?: string | null;
+};
+const insert = async (rows: Row[]) => {
+  const data = rows.map((r) => ({
+    id: generateId(), type: r.type ?? 'read', userId: r.userId ?? null, memoryId: r.memoryId ?? null,
+    nodeLoc: r.nodeLoc === undefined ? 'guide' : r.nodeLoc, createdAt: r.createdAt, sessionId: r.sessionId ?? null,
+    countsAsActivity: r.countsAsActivity ?? false, tokensIn: r.tokensIn ?? null, organizationId: r.organizationId ?? null,
+  }));
+  await db.usageEvent.createMany({ data });
+  return data.map((d) => d.id);
+};
+const apply = () => foldReadUsageEvents(db, { apply: true, batchSize: 7, maxBatches: 1000 });
+const count = async (sql: TemplateStringsArray) => Number((await db.$queryRaw<Array<{ n: bigint }>>(sql))[0].n);
+const cells = () => db.$queryRaw<Array<{ scope_kind: string; scope_id: string; cell: Date; reads: bigint; writes: bigint }>>`
+  SELECT scope_kind, scope_id, cell, reads, writes FROM usage_activity_cells ORDER BY scope_kind, scope_id, cell`;
+const memberCtx = (userId: string) => ({ db, userId, roles: ['READER'] }) as unknown as Context;
+const summary = async (memoryRef: string, userId = alice.id) => {
+  const rows = await resolvers.Query.memoryUsageSummary(null, { memoryRef }, memberCtx(userId)) as Array<{ nodeLoc: string; type: string; count: number }>;
+  return [...rows].sort((a, b) => `${a.nodeLoc}|${a.type}`.localeCompare(`${b.nodeLoc}|${b.type}`));
+};
+/** Whole-cell windows over the folded span, every scope and bucket the reader answers. */
+const activity = async () => {
+  const from = new Date(Math.floor((OLD - 3 * DAY) / ROLLUP_CELL_MS) * ROLLUP_CELL_MS);
+  const to = new Date(Math.floor((OLD + 40 * DAY) / ROLLUP_CELL_MS) * ROLLUP_CELL_MS);
+  const out: unknown[] = [];
+  for (const bucket of ['DAY', 'WEEK', 'MONTH'] as const) {
+    for (const timeZone of ['UTC', 'Asia/Kolkata']) {
+      out.push(await getUsageActivity(db, { from, to, bucket, timeZone, userId: alice.id }));
+      out.push(await getUsageActivity(db, { from, to, bucket, timeZone, userId: bob.id }));
+      out.push(await getUsageActivity(db, { from, to, bucket, timeZone, memoryIds: [memX.id] }));
+      out.push(await getUsageActivity(db, { from, to, bucket, timeZone, memoryIds: [memX.id, memY.id] }));
+    }
+  }
+  return out;
+};
+
+/** Reads and writes across 30 old days on cell edges, two users, two memories, two nodes; and recent ones. */
+async function seed() {
+  const rows: Row[] = [];
+  for (let day = 0; day < 30; day++) {
+    for (const m of [0, 1, 14, 15, 16, 44, 45, 59, 60, 61, 119]) {
+      rows.push({
+        type: m % 3 === 0 ? 'write' : 'read', userId: m % 4 === 0 ? bob.id : alice.id,
+        memoryId: m % 5 === 0 ? memY.id : memX.id, nodeLoc: m % 2 ? 'guide' : 'intro', createdAt: old(day * 1440 + m),
+      });
+    }
+  }
+  rows.push({ userId: alice.id, memoryId: memX.id, createdAt: new Date(RECENT) });
+  rows.push({ type: 'write', userId: alice.id, memoryId: memX.id, createdAt: new Date(RECENT + MIN) });
+  rows.push({ userId: null, memoryId: memX.id, createdAt: old(3) }); // a read attributed to no user
+  rows.push({ userId: alice.id, memoryId: null, nodeLoc: null, createdAt: old(4) }); // a read attributed to no memory
+  await insert(rows);
+}
+
+beforeEach(async () => {
+  await cleanDb(db);
+  await db.$executeRaw`TRUNCATE usage_activity_cells`;
+  await db.$executeRaw`TRUNCATE usage_node_read_days`;
+  await db.$executeRaw`UPDATE usage_read_fold_state SET folded_before = NULL WHERE id = 1`;
+  // The triggers maintain every cell, so with the boundary at the epoch the rollup is complete from the first insert.
+  await db.$executeRaw`UPDATE usage_activity_rollup_state SET complete = true, applies_from = '1970-01-01'::timestamp WHERE id = 1`;
+  org = await db.organization.create({ data: { id: generateId(), name: 'fold-org', urn: 'fold-org' } });
+  memX = await db.memory.create({ data: { id: generateId(), organizationId: org.id, urn: 'fold-org:x', name: 'x', class: 'knowledge' } });
+  memY = await db.memory.create({ data: { id: generateId(), organizationId: org.id, urn: 'fold-org:y', name: 'y', class: 'knowledge' } });
+  alice = await db.user.create({ data: { id: generateId(), githubId: 560701, githubUsername: 'fold-alice', roles: ['READER'] } });
+  bob = await db.user.create({ data: { id: generateId(), githubId: 560702, githubUsername: 'fold-bob', roles: ['READER'] } });
+  outsider = await db.user.create({ data: { id: generateId(), githubId: 560703, githubUsername: 'fold-out', roles: ['READER'] } });
+  await db.orgMember.create({ data: { organizationId: org.id, userId: alice.id, role: 'READER' } });
+});
+
+afterAll(async () => {
+  await cleanDb(db);
+  await db.$executeRaw`TRUNCATE usage_activity_cells`;
+  await db.$executeRaw`TRUNCATE usage_node_read_days`;
+  await db.$executeRaw`UPDATE usage_read_fold_state SET folded_before = NULL WHERE id = 1`;
+  await db.$executeRaw`UPDATE usage_activity_rollup_state SET applies_from = hadron_usage_cell((now() AT TIME ZONE 'UTC')::timestamp) + interval '15 minutes', complete = false WHERE id = 1`;
+});
+
+describe('#5607 the fold changes no answer (acceptance 1)', () => {
+  it('usageActivity and memoryUsageSummary answer the same, the old reads are gone and the day rows hold them', async () => {
+    await seed();
+    const oldReads = await count`SELECT count(*) AS n FROM usage_events WHERE type = 'read' AND created_at < now() - interval '90 days'`;
+    expect(oldReads).toBeGreaterThan(100);
+    const before = { activity: await activity(), x: await summary(memX.id), y: await summary(memY.id), cells: await cells() };
+
+    const r = await apply();
+    expect(r).toMatchObject({ dryRun: false, rows: oldReads });
+
+    expect(await count`SELECT count(*) AS n FROM usage_events WHERE type = 'read' AND created_at < now() - interval '90 days'`).toBe(0);
+    expect(await count`SELECT COALESCE(sum(reads), 0) AS n FROM usage_node_read_days`).toBe(oldReads);
+    expect(await activity()).toEqual(before.activity);
+    expect(await summary(memX.id)).toEqual(before.x);
+    expect(await summary(memY.id)).toEqual(before.y);
+    expect(await cells()).toEqual(before.cells);
+    // A day row is one memory, node and UTC day, with no person on it.
+    const [day] = await db.usageNodeReadDay.findMany({ where: { memoryId: memX.id, nodeLoc: 'guide' }, orderBy: { day: 'asc' }, take: 1 });
+    expect(day.day.toISOString().slice(0, 10)).toBe(new Date(OLD).toISOString().slice(0, 10));
+    expect(Object.keys(day).sort()).toEqual(['day', 'id', 'memoryId', 'nodeId', 'nodeLoc', 'reads']);
+    expect(r.foldedBefore).toBe(r.cutoff);
+  });
+
+  it('an edge cell wholly before the fold boundary counts whole, on from and on to alike', async () => {
+    await insert([
+      { userId: alice.id, memoryId: memX.id, createdAt: old(1) }, // inside the from edge cell, before `from`
+      { userId: alice.id, memoryId: memX.id, createdAt: old(6) }, // inside the from edge cell, after `from`
+      { userId: alice.id, memoryId: memX.id, createdAt: old(62) }, // inside the to edge cell, before `to`
+      { userId: alice.id, memoryId: memX.id, createdAt: old(67.2) }, // inside the to edge cell, after `to`
+    ]);
+    await apply();
+    // OLD sits 7m33s into its cell, so old(5) and old(6) share the from cell and old(62), old(67) and old(67.2) the to cell.
+    const w = { from: old(5), to: old(67), bucket: 'DAY' as const, timeZone: 'UTC' };
+    // Raw rows are gone, so without the rule this read 0; with it both edge cells count whole: all four reads.
+    expect(await getUsageActivity(db, { ...w, userId: alice.id })).toEqual([{ date: expect.any(String), reads: 4, writes: 0 }]);
+    expect(await getUsageActivity(db, { ...w, memoryIds: [memX.id] })).toEqual([{ date: expect.any(String), reads: 4, writes: 0 }]);
+  });
+
+  it('a window inside the last 90 days is exact (no whole-cell rounding)', async () => {
+    const edge = Math.floor(RECENT / ROLLUP_CELL_MS) * ROLLUP_CELL_MS;
+    await insert([{ userId: alice.id, memoryId: memX.id, createdAt: new Date(edge + MIN) }, { userId: alice.id, memoryId: memX.id, createdAt: new Date(edge + 9 * MIN) }]);
+    await insert([{ userId: alice.id, memoryId: memX.id, createdAt: old(0) }]);
+    await apply();
+    const got = await getUsageActivity(db, { from: new Date(edge + 5 * MIN), to: new Date(edge + 20 * MIN), bucket: 'DAY', timeZone: 'UTC', userId: alice.id });
+    expect(got).toEqual([{ date: expect.any(String), reads: 1, writes: 0 }]);
+  });
+});
+
+describe('#5607 what is never folded (acceptance 2)', () => {
+  it('writes, action runs, embeddings, app runs, metered or billed reads and recent reads survive untouched', async () => {
+    const kept = await insert([
+      { type: 'write', userId: alice.id, memoryId: memX.id, createdAt: old(0) },
+      { type: 'action-run', userId: alice.id, memoryId: memX.id, createdAt: old(1) },
+      { type: 'embedding', userId: alice.id, memoryId: memX.id, createdAt: old(2) },
+      { type: 'app-run', userId: alice.id, memoryId: memX.id, createdAt: old(3) },
+      { userId: alice.id, memoryId: memX.id, createdAt: old(4), tokensIn: 12 },
+      { userId: alice.id, memoryId: memX.id, createdAt: old(5), organizationId: org.id },
+      { userId: alice.id, memoryId: memX.id, createdAt: new Date(RECENT) },
+    ]);
+    const folded = await insert([{ userId: alice.id, memoryId: memX.id, createdAt: old(6) }]);
+    await db.$executeRaw`UPDATE usage_events SET cost_micro_cents = 5 WHERE id = ${kept[4]}`;
+    const snapshot = () => db.usageEvent.findMany({ where: { id: { in: kept } }, orderBy: { id: 'asc' } });
+    const before = await snapshot();
+    expect((await apply()).rows).toBe(1);
+    expect(await snapshot()).toEqual(before);
+    expect(await db.usageEvent.count({ where: { id: { in: folded } } })).toBe(0);
+  });
+});
+
+describe('#5607 reruns and a killed run (acceptance 3)', () => {
+  it('a second run changes nothing', async () => {
+    await seed();
+    await apply();
+    const after = { days: await db.usageNodeReadDay.findMany({ orderBy: { id: 'asc' } }), cells: await cells(), events: await db.usageEvent.count() };
+    expect((await apply()).rows).toBe(0);
+    expect({ days: await db.usageNodeReadDay.findMany({ orderBy: { id: 'asc' } }), cells: await cells(), events: await db.usageEvent.count() }).toEqual(after);
+  });
+
+  it('a batch that fails rolls back whole, and the rerun counts each read once', async () => {
+    await seed();
+    const oldReads = await count`SELECT count(*) AS n FROM usage_events WHERE type = 'read' AND created_at < now() - interval '90 days'`;
+    const before = { events: await db.usageEvent.count(), cells: await cells() };
+    // Fail the THIRD batch's day-row write, after two batches committed.
+    await db.$executeRaw`CREATE TABLE fold_fail_5607 (n int)`;
+    await db.$executeRaw`CREATE FUNCTION fold_fail_5607() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN UPDATE fold_fail_5607 SET n = n + 1; IF (SELECT n FROM fold_fail_5607) = 3 THEN RAISE EXCEPTION 'killed'; END IF; RETURN NULL; END $$`;
+    await db.$executeRaw`INSERT INTO fold_fail_5607 VALUES (0)`;
+    await db.$executeRaw`CREATE TRIGGER fold_fail_5607 AFTER INSERT ON usage_node_read_days FOR EACH STATEMENT EXECUTE FUNCTION fold_fail_5607()`;
+    try {
+      await expect(apply()).rejects.toThrow();
+      // Two batches of 7 committed; the third left no trace.
+      expect(await db.usageEvent.count()).toBe(before.events - 14);
+      expect(await count`SELECT COALESCE(sum(reads), 0) AS n FROM usage_node_read_days`).toBe(14);
+    } finally {
+      await db.$executeRaw`DROP TRIGGER fold_fail_5607 ON usage_node_read_days`;
+      await db.$executeRaw`DROP FUNCTION fold_fail_5607()`;
+      await db.$executeRaw`DROP TABLE fold_fail_5607`;
+    }
+    await apply();
+    expect(await count`SELECT COALESCE(sum(reads), 0) AS n FROM usage_node_read_days`).toBe(oldReads);
+    expect(await db.usageEvent.count()).toBe(before.events - oldReads);
+    expect(await cells()).toEqual(before.cells);
+  });
+});
+
+describe('#5607 the delete trigger (acceptance 4)', () => {
+  it('a plain DELETE of a read still nets the cells (erasure and hard deletes unchanged)', async () => {
+    const [id] = await insert([{ userId: alice.id, memoryId: memX.id, createdAt: old(0) }, { type: 'write', userId: alice.id, memoryId: memX.id, createdAt: old(1) }]);
+    await db.$executeRaw`DELETE FROM usage_events WHERE id = ${id}`;
+    expect((await cells()).map((c) => Number(c.reads))).toEqual([0, 0]);
+  });
+
+  it('the fold setting has no effect on a deleted write', async () => {
+    const [w] = await insert([{ type: 'write', userId: alice.id, memoryId: memX.id, createdAt: old(1) }, { userId: alice.id, memoryId: memX.id, createdAt: old(2) }]);
+    await db.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT set_config('hadron.usage_fold', 'on', true)`;
+      await tx.$executeRaw`DELETE FROM usage_events WHERE id = ${w}`;
+    });
+    expect((await cells()).map((c) => [Number(c.reads), Number(c.writes)])).toEqual([[1, 0], [1, 0]]);
+  });
+});
+
+describe('#5607 session liveness (acceptance 5)', () => {
+  it('an open session keeps its newest activity row; an ended session is folded whole', async () => {
+    const open = await db.session.create({ data: { id: generateId(), userId: alice.id } });
+    const ended = await db.session.create({ data: { id: generateId(), userId: alice.id, endedAt: new Date(OLD + DAY), endReason: 'ended' } });
+    const last = async (id: string) => (await db.$queryRaw<Array<{ at: Date | null }>>`
+      SELECT max(created_at) AS at FROM usage_events WHERE session_id = ${id} AND counts_as_activity`)[0].at;
+    const rows = (s: string) => [0, 1, 2].map((i) => ({ userId: alice.id, memoryId: memX.id, sessionId: s, countsAsActivity: true, createdAt: old(i) }));
+    const openIds = await insert(rows(open.id));
+    await insert(rows(ended.id));
+    const before = await last(open.id);
+    await apply();
+    expect(await last(open.id)).toEqual(before);
+    expect(await db.usageEvent.findMany({ where: { sessionId: open.id }, select: { id: true } })).toEqual([{ id: openIds[2] }]);
+    expect(await db.usageEvent.count({ where: { sessionId: ended.id } })).toBe(0);
+    // The kept row is folded once its session has ended.
+    await db.session.update({ where: { id: open.id }, data: { endedAt: new Date(), endReason: 'ended' } });
+    await apply();
+    expect(await db.usageEvent.count({ where: { sessionId: open.id } })).toBe(0);
+  });
+});
+
+describe('#5607 access (acceptance 6)', () => {
+  it('a denied and a missing memory are the same MEMORY_NOT_FOUND, and B\'s folded counts never reach A', async () => {
+    await insert([{ userId: alice.id, memoryId: memY.id, nodeLoc: 'only-in-y', createdAt: old(0) }, { userId: alice.id, memoryId: memX.id, createdAt: old(1) }]);
+    await apply();
+    expect((await summary(memX.id)).map((e) => e.nodeLoc)).toEqual(['guide']);
+    const code = async (ref: string) => {
+      try {
+        await summary(ref, outsider.id);
+        return 'none';
+      } catch (e) {
+        return e instanceof GraphQLError ? e.extensions?.code : `${(e as Error).name}: ${(e as Error).message}`;
+      }
+    };
+    const denied = await code(memX.id);
+    expect(denied).toMatch(/MEMORY_NOT_FOUND/);
+    expect(await code(generateId())).toBe(denied);
+  });
+});
+
+describe('#5607 switches and preconditions (acceptance 7)', () => {
+  it('the loop is not started under NODE_ENV=test, and DISABLE_USAGE_READ_FOLD=true stops it elsewhere', () => {
+    expect(startUsageReadFoldLoop(db)).toBeNull();
+    const env = { NODE_ENV: process.env.NODE_ENV, DISABLE: process.env.DISABLE_USAGE_READ_FOLD };
+    try {
+      process.env.NODE_ENV = 'production';
+      process.env.DISABLE_USAGE_READ_FOLD = 'true';
+      expect(startUsageReadFoldLoop(db)).toBeNull();
+    } finally {
+      process.env.NODE_ENV = env.NODE_ENV;
+      if (env.DISABLE === undefined) delete process.env.DISABLE_USAGE_READ_FOLD;
+      else process.env.DISABLE_USAGE_READ_FOLD = env.DISABLE;
+    }
+  });
+
+  it('a run is a dry run unless applied: it counts and writes nothing', async () => {
+    await seed();
+    const before = { events: await db.usageEvent.count(), cells: await cells() };
+    const r = await foldReadUsageEvents(db);
+    expect(r.dryRun).toBe(true);
+    expect(r.rows).toBeGreaterThan(100);
+    expect({ events: await db.usageEvent.count(), cells: await cells() }).toEqual(before);
+    expect(await db.usageNodeReadDay.count()).toBe(0);
+    expect(r.foldedBefore).toBeNull();
+  });
+
+  it('folds nothing while the rollup backfill is incomplete', async () => {
+    await seed();
+    await db.$executeRaw`UPDATE usage_activity_rollup_state SET complete = false WHERE id = 1`;
+    const events = await db.usageEvent.count();
+    expect(await apply()).toMatchObject({ refused: 'rollup_incomplete', rows: 0 });
+    expect(await db.usageEvent.count()).toBe(events);
+  });
+});
+
+describe('#5607 the rollup jobs leave folded cells alone', () => {
+  it('the drift check reports no drift after a fold, and a backfill does not rebuild folded cells', async () => {
+    await seed();
+    await apply();
+    expect((await findUsageActivityRollupDrift(db, { from: new Date(0), limit: 5 })).total).toBe(0);
+    const before = await cells();
+    // A backfill rerun (as if the flag were reset): cells before folded_before must not be recounted from raw rows.
+    await db.$executeRaw`UPDATE usage_activity_rollup_state SET complete = false, applies_from = ${naive(new Date(RECENT))}::timestamp WHERE id = 1`;
+    await backfillUsageActivityRollup(db);
+    expect(await cells()).toEqual(before);
+  });
+});
+
+describe('#5607 erasure and merge of a user with folded reads (scope addendum)', () => {
+  it('a hard-deleted user with folded and live reads leaves no user cell, and no cell goes negative', async () => {
+    const carol = await db.user.create({ data: { id: generateId(), githubId: 560704, githubUsername: 'fold-carol' } });
+    await insert([
+      { userId: carol.id, memoryId: memX.id, createdAt: old(0) },
+      { userId: carol.id, memoryId: memX.id, createdAt: old(1) },
+      { type: 'write', userId: carol.id, memoryId: memX.id, createdAt: old(2) },
+      { userId: carol.id, memoryId: memX.id, createdAt: new Date(RECENT) },
+      { userId: alice.id, memoryId: memX.id, createdAt: old(3) },
+    ]);
+    await apply();
+    await db.user.delete({ where: { id: carol.id } });
+    expect(await count`SELECT count(*) AS n FROM usage_activity_cells WHERE scope_kind = 'user' AND scope_id NOT IN (SELECT id FROM users)`).toBe(0);
+    expect(await count`SELECT count(*) AS n FROM usage_activity_cells WHERE reads < 0 OR writes < 0`).toBe(0);
+    // Memory history is volume and stays whole; alice's own cell stays.
+    const memoryReads = await count`SELECT COALESCE(sum(reads), 0) AS n FROM usage_activity_cells WHERE scope_kind = 'memory'`;
+    expect(memoryReads).toBe(4);
+    expect(await count`SELECT count(*) AS n FROM usage_activity_cells WHERE scope_kind = 'user'`).toBe(1);
+  });
+
+  it('a merge gives the survivor the merged account\'s folded reads, and leaves the merged account no cell', async () => {
+    const dave = await db.user.create({ data: { id: generateId(), githubId: 560705, githubUsername: 'fold-dave', roles: ['READER'] } });
+    await insert([
+      { userId: dave.id, memoryId: memX.id, createdAt: old(0) },
+      { userId: dave.id, memoryId: memX.id, createdAt: old(16) },
+      { type: 'write', userId: dave.id, memoryId: memX.id, createdAt: old(1) },
+      { userId: dave.id, memoryId: memX.id, createdAt: new Date(RECENT) },
+      { userId: alice.id, memoryId: memX.id, createdAt: old(2) },
+      { userId: alice.id, memoryId: memX.id, createdAt: new Date(RECENT + MIN) },
+    ]);
+    await apply();
+    const w = { from: new Date(OLD - DAY), to: new Date(Date.now()), bucket: 'MONTH' as const, timeZone: 'UTC' };
+    const total = (rows: Array<{ reads: number; writes: number }>) => rows.reduce((a, r) => ({ reads: a.reads + r.reads, writes: a.writes + r.writes }), { reads: 0, writes: 0 });
+    const sum = { reads: 0, writes: 0 };
+    for (const id of [dave.id, alice.id]) {
+      const t = total(await getUsageActivity(db, { ...w, userId: id }));
+      sum.reads += t.reads;
+      sum.writes += t.writes;
+    }
+    expect(sum).toEqual({ reads: 5, writes: 1 });
+    await mergeUsers(db, { sourceUserId: dave.id, targetUserId: alice.id });
+    expect(total(await getUsageActivity(db, { ...w, userId: alice.id }))).toEqual(sum);
+    expect(await count`SELECT count(*) AS n FROM usage_activity_cells WHERE reads < 0 OR writes < 0`).toBe(0);
+    expect(await db.usageActivityCell.count({ where: { scopeKind: 'user', scopeId: dave.id } })).toBe(0);
+  });
+});
