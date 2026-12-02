@@ -290,7 +290,7 @@ export async function testCommand({ worktree, operator, tmpdir, train, workers =
       runSuite: (b, files) => runBuiltSuite(b, files, { run: commandRunner, tmpdir, reportPath, workers, useTestSlot }),
       write: (r) => { r.maxWorkers = workers; r.testSlot = useTestSlot; writeTestState(gitDir, r); },
     });
-    out(JSON.stringify(result, null, 2));
+    out(JSON.stringify({ ...result, resultFile: join(gitDir, TEST_STATE_FILE) }, null, 2));
     return result.suite === 'PASS' ? 0 : 1;
   } catch (e) {
     err(e instanceof Error ? e.message : String(e));

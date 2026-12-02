@@ -503,6 +503,7 @@ exit 0
     expect(child.status, child.stderr).toBe(0);
     expect(JSON.parse(child.stdout)).toMatchObject({ suite: 'PASS', historical: true, diagnostic: false, batchHead: built.head, maxWorkers: 4 });
     const dir = git(built.worktree, 'rev-parse', '--absolute-git-dir');
+    expect(JSON.parse(child.stdout).resultFile).toBe(join(dir, 'merge-train-test.json'));
     expect(JSON.parse(readFileSync(join(dir, 'merge-train-test.json'), 'utf8'))).toMatchObject({ suite: 'PASS', historical: true, diagnostic: false });
   });
 });
