@@ -224,8 +224,11 @@ describe('#4604 F5 (BLIND P2): identities are resolved only for a row that needs
     const byAda = await asWorker('worker-ada', () => ask(logA.row.id));
     const byBob = await asWorker('worker-bob', () => ask(logA.row.id));
     // The matching worker arm settles every surviving row it owns: no lookup.
+    // #5280: the filter names the fixture worker by URN (its id is not id-shaped), and the caller must take part in its App.
+    const ada = await db.worker.findUniqueOrThrow({ where: { id: 'worker-ada' }, select: { slug: true, appId: true, app: { select: { urn: true } } } });
+    await db.appMember.create({ data: { appId: ada.appId, userId: writer.id, role: 'member' } });
     const only = observedDb();
-    const adaOnly = await asWorker('worker-ada', () => Q.questions(null, { logRef: logA.row.id, askedByMe: true, askedByWorkerId: 'worker-ada' }, as(writer.id, { db: only.db })));
+    const adaOnly = await asWorker('worker-ada', () => Q.questions(null, { logRef: logA.row.id, askedByMe: true, askedByWorkerRef: `hrn:worker:${ada.app.urn}:${ada.slug}` }, as(writer.id, { db: only.db })));
     expect(ids(adaOnly)).toEqual([byAda.row.id]);
     expect(only.log.identityLookups).toBe(0);
     // A worker that did not ask: the rows name a user, so ONE lookup, and the same user's rows still match by identity.

@@ -209,17 +209,18 @@ export const SHAPE_HADRON_FIND_NODES = {
   nodeTypes: z.array(z.string()).nullish().describe('#3113 — an explicit LIST of node types (GraphQL: NodeFilter.nodeTypes; null is the same as omitted), a union: only nodes whose nodeType is one of them. Applies in every mode. It narrows, ANDs the other filters and, being explicit, replaces the default that leaves out system and chat-message nodes; it never lifts the memory-class default, access, deleted rows or inheritance. Values are exact and case-sensitive; an unknown value matches nothing. Refused: an empty list, nodeType together with nodeTypes, more than 20 entries (counted before duplicates are dropped), and a list containing "comment" (search comments with nodeType or nodeKind). Vector and hybrid have no candidate cap (cor:api:090:04): the filters run inside the vector query, so an offset is a true page up to an offset+limit window of 20000 rows, past which the search reports stopped_early.'),
   nodeKind: z.enum(['CONTENT', 'COMMENTS', 'ALL']).optional().describe('#1608/#1678 — which KIND of node to search (GraphQL: NodeFilter.contentScope). CONTENT (default): content nodes only. COMMENTS: comment nodes only (feedback about other nodes), found exhaustively in every mode before ranking and limits. ALL: both. A comment hit is labelled COMMENT and is never content of, or verified fact about, its target. Not hadron_get_node\'s contentScope, which picks the parts of one node to return.'),
   childrenOf: z.string().optional().describe('#2832 — list only the DIRECT children of this loc (GraphQL: NodeFilter.childrenOf). A direct child is a node whose loc is exactly this loc plus one more segment (no further colon); "" means the top-level nodes. It reads loc strings only (not edges, not parentRel), so a loc whose parent has no node of its own is still listed. Applies in every mode, with the same access and default exclusions as the rest of the search, and pairs with memoryUrn (loc is per memory). With no query and no sort the order is the sibling order (positioned nodes first, then by loc). Unlike parentRel, which scopes the WHOLE subtree.'),
+  locs: z.array(z.string()).nullish().describe('#5556 — an explicit LIST of locs (GraphQL: NodeFilter.locs; null is the same as omitted), a union of exact loc equality: only nodes whose loc is one of them (never a prefix or a child). Built to read the node data behind one hadron_list_nodes segment page and join on (memory, loc). Applies in every mode and ANDs every other filter, under the same access and defaults (soft-deleted, system, chat-message and comment nodes left out; naming nodeTypes steps outside that). A loc can match one node per memory in scope, so pair it with memoryUrn or page. Refused: an empty list, more than 200 entries (counted before duplicates are dropped), and an entry that is not a well-formed loc; a refusal never echoes a value.'),
   scope: z.string().optional().describe('Spec 049: search under a named scope — a scope id, a scope NAME (resolved in the active App\'s context), "app" (the active App\'s attached memories), or "global" (your active organization\'s view). Omitted with no memory selector: the ladder applies (active scope › active App › active organization), and the result says which. An explicit memoryUrn / memoryUrns / allMemories outranks the ambient scope but still intersects with one named here.'),
   brief: z.boolean().optional().describe('Return index info only: name, description, edges'),
   limit: z.number().int().optional().describe('Max primary results: integer clamped to 1–200 (default 10 for a query; 20 for survey mode "*"/""). Expansion neighbors are additional.'),
   minScore: z.number().optional().describe('Absolute relevance floor: drop hits scoring below this. Scores are NOT comparable across modes — keyword ranks run roughly 0..a-few, vector cosine similarity is 0..1, hybrid is a small RRF fraction — so read the (score …) values in a first unfiltered call, then set a floor for the mode in use. Prefer this (or a narrower query) over reading a long tail of weak hits. Returns fewer hits, never weaker ones; does not apply to survey mode.'),
   expand: z.number().int().min(0).max(3).optional().describe('Append undirected graph neighbors (all edge types) within depth N AFTER the ranked hits, unscored. Default 0 (no expansion). Max 3. Useful for context-stuffing — the ranked nodes plus their immediate graph context in one tool call. Spec 033 FR-020.'),
-  granularity: z.enum(['node', 'chunk']).optional().describe('node (default): one entry per matching node, ranked by best-chunk similarity for content-chunk indexes. chunk: return matching passages (span text + character offsets + chunk index + parent node URN), useful for RAG context-stuffing. **chunk requires mode:vector** — hybrid + chunk is out of v1 (the design call for how RRF fuses with passage-level results was deferred). Spec 033 US2 FR-022.'),
+  granularity: z.enum(['node', 'chunk']).optional().describe('node (default): one entry per matching node, ranked by best-chunk similarity for content-chunk indexes. chunk: return matching passages (span text + character offsets + chunk index + parent node URN), useful for RAG context-stuffing; an encrypted memory returns the locators with no text (none is stored for it), so read the node with its key and take the span. **chunk requires mode:vector** — hybrid + chunk is out of v1 (the design call for how RRF fuses with passage-level results was deferred). Spec 033 US2 FR-022.'),
   where: z.record(z.string(), z.unknown()).optional().describe('Structured predicate over a node\'s `properties`/`data` JSONB (#719) — filters, then the chosen mode ranks the survivors (composes with keyword/vector/hybrid/regex and survey/browse). A node is EITHER a branch (exactly one of `and`/`or`/`not`) OR a leaf: a `path` (array of JSON keys, e.g. ["sourceKind"]) plus exactly ONE operator — eq | ne | in | lt | lte | gt | gte | between | exists | contains. `field`: "properties" (default) | "data". `as`: "text" (default) | "number" | "datetime" | "boolean" — number/datetime route through DB guards so unparseable values drop the row (never an error); `contains` is jsonb @> containment. Bounded: depth ≤ 4, ≤ 32 leaves, path ≤ 8. Example: {"and":[{"path":["sourceKind"],"eq":"substack"},{"path":["extractedAt"],"as":"datetime","gte":"2026-07-04T00:00:00Z"}]}'),
 };
 
 export const SHAPE_HADRON_GET_NODE = {
-  urn: z.string().describe('Fully-qualified node URN, e.g. "hrn:node:acme.com:mmdata:architecture" (legacy :: forms still accepted), or an action URN "hrn:action:<root>:<agent-slug>:<code>" — the register entry\'s second address'),
+  urn: z.string().describe('Fully-qualified node URN, e.g. "hrn:node:acme.com:mmdata:architecture" (legacy :: forms still accepted), or an event code URN "hrn:eventcode:<root>:<agent-slug>:<code>" — the register entry\'s second address'),
   contentScope: z
     .enum(['content', 'abstract', 'all'])
     .optional()
@@ -450,7 +451,7 @@ export const SHAPE_HADRON_MOVE_NODE = {
 
 export const SHAPE_HADRON_RUN_ACTION = {
   urn: z.string().describe('Fully-qualified node URN, e.g. "hrn:node:acme.com:mmdata:actions:review"'),
-  args: z.record(z.string(), z.string()).optional().describe('Action arguments as key-value pairs'),
+  args: z.record(z.string(), z.unknown()).optional().describe('Action arguments: a JSON object. A value may be any JSON value; {{a.b}} reads a nested one, and a whole object or array renders as compact JSON.'),
 };
 
 export const SHAPE_HADRON_GET_RUN = {
@@ -473,9 +474,9 @@ export const SHAPE_HADRON_RUN_TASK = {
     .optional()
     .describe('Fully-qualified node URN to run directly, skipping name resolution.'),
   args: z
-    .record(z.string(), z.string())
+    .record(z.string(), z.unknown())
     .optional()
-    .describe('Task arguments as key-value pairs ({{key}} substitution).'),
+    .describe('Task arguments: a JSON object ({{key}} substitution). A value may be any JSON value; {{a.b}} reads a nested one, and a whole object or array renders as compact JSON.'),
   appRef: z
     .string()
     .optional()
@@ -703,6 +704,10 @@ export const SHAPE_HADRON_TEAM_WORK_ITEMS = {
 
 export const SHAPE_HADRON_VALIDATE = {
   memoryUrn: z.string().describe('Fully-qualified memory URN, e.g. "acme.com:mmdata"'),
+};
+
+export const SHAPE_HADRON_CHECK_NODE_SCHEMA = {
+  nodeUrn: z.string().describe('Fully-qualified node URN, e.g. "hrn:node:acme.com:mmdata:docs:intro"'),
 };
 
 export const SHAPE_HADRON_SYNC_GRAPH = {

@@ -188,22 +188,21 @@ describe('#5272 GraphQL memories for a pure App key lists what its grants let it
     await db.app.update({ where: { id: app.id }, data: { deletedAt: new Date() } });
     expect(await list(keyCtx(app.id))).toEqual({ ids: [], total: 0 });
   });
-  it('the record gate still applies to a granted memory: the list never shows one `memory(ref:)` refuses the key', async () => {
+  it('the record gate and the list agree on a granted user-owned memory: both show it together (#5418)', async () => {
     const userKnowledge = await db.memory.create({
       data: { id: generateId(), name: 'uk', urn: `hrn-test-${generateId().slice(-8)}`, class: 'knowledge', visibility: 'ORGANIZATION', ownerUserId: otto, organizationId: null } satisfies Prisma.MemoryUncheckedCreateInput,
     });
     await attach(asUser(otto), userKnowledge.id, userApp.id);
     await grantRead(userApp.id, userKnowledge.id, otto);
     const judged = await grantReadReachFor(db as never, keyAuth(userApp.id));
-    // The gate's refusal is a NULL answer, not a thrown error: asserting exactly that (and not mapping any rejection to
-    // false) means a resolver that starts throwing, or one that starts answering the record, fails this pin (#5361 item 2).
-    await expect(Q.memory(null, { ref: userKnowledge.id }, keyCtx(userApp.id))).resolves.toBeNull();
+    // #5418 replaced #5345's narrowing with a grant arm in the record gate: a user-owned knowledge memory the App holds a
+    // `memory.read` grant for is read by the judge, the record read and the list together, so the list still follows the record
+    // read. The record is an answer, not a thrown error (#5361 item 2). The refusal half lives in
+    // resolvers.userOwnedReadGrant5418.test.ts (no grant, revoked, giver gone: every surface refuses).
+    await expect(Q.memory(null, { ref: userKnowledge.id }, keyCtx(userApp.id))).resolves.toMatchObject({ id: userKnowledge.id });
     const listed = (await list(keyCtx(userApp.id))).ids.includes(userKnowledge.id);
-    // #5345 narrowed the judge to the record gate: a user-owned non-personal memory (`canReadMemoryRecord`'s ownerUserId
-    // branch refuses it to a key with no user) is inert for the key, so the judge, the list and the record read all refuse
-    // it together — the list follows the record read, never the other way.
-    expect(judged.has(userKnowledge.id)).toBe(false);
-    expect(listed).toBe(false);
+    expect(judged.has(userKnowledge.id)).toBe(true);
+    expect(listed).toBe(true);
   });
   // #5361 item 1: an ORGANIZATION-owned App with attachments and no installed Agent. The #5272 change removed an early return,
   // so the #758 block (the foreign-user-owned and licence checks) is now reachable with zero installs; it must add nothing

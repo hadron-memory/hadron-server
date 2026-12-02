@@ -412,7 +412,7 @@ describe('migration', () => {
 describe('user-owned Apps (CHECKED contract: covered, nullable organization, strict-owner authorization)', () => {
   async function personalApp() {
     const f = await fixture();
-    await db.memory.update({ where: { id: f.memory.id }, data: { class: 'app', appId: f.app.id } });
+    await db.memory.update({ where: { id: f.memory.id }, data: { class: 'app', appId: f.app.id, organizationId: null, ownerUserId: f.user.id } });
     await db.app.update({ where: { id: f.app.id }, data: { organizationId: null, ownerUserId: f.user.id } });
     const appOnly = await db.agentSchedule.create({ data: { id: generateId(), organizationId: f.org.id, appId: f.app.id, userId: null, name: 'App-only', cron: '* * * * *', entryNodeUrn: f.entryNodeUrn } });
     return { f, appOnly };
@@ -422,15 +422,22 @@ describe('user-owned Apps (CHECKED contract: covered, nullable organization, str
     const page = await Q.automationApprovals({}, { appRef: f.app.id }, f.ctx);
     expect(page.rows.map((r: any) => r.triggerRef).sort()).toEqual([f.ref.SCHEDULE, f.ref.WEBHOOK, appOnly.id].sort());
     expect((await Q.automationApprovals({}, { appRef: f.app.id }, f.otherCtx)).rows).toEqual([]);
-    expect((await Q.automationApproval({}, { triggerKind: 'SCHEDULE', triggerRef: appOnly.id }, f.ctx)).state).toBe('UNADOPTED');
+    // #98: no door makes a trigger for a user-owned App (requireScheduleAdmin refuses; the row's organization is NOT NULL), so
+    // its tenant here is the former organization while the App's flow rows (organization null, owned by the user) are the App's
+    // own tenant. The strict arm keeps the two apart: the owner is ADMITTED (the error below is the pin walk's, not a refusal of
+    // the caller) and the capture fails closed rather than pinning a flow of another tenant.
+    await expect(Q.automationApproval({}, { triggerKind: 'SCHEDULE', triggerRef: appOnly.id }, f.ctx)).rejects.toThrow(/out-of-scope node/);
     await expect(Q.automationApproval({}, { triggerKind: 'SCHEDULE', triggerRef: appOnly.id }, f.otherCtx)).rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } });
   });
-  it('approve and decline work for the owner and record the App\'s null organization', async () => {
+  it('decline works for the owner and records the App\'s null organization; approve fails closed on the strict tenant arm (#98)', async () => {
     const { f, appOnly } = await personalApp();
-    const d = await Q.automationApproval({}, { triggerKind: 'SCHEDULE', triggerRef: appOnly.id }, f.ctx);
-    expect(await M.approveAutomation({}, { triggerKind: 'SCHEDULE', triggerRef: appOnly.id, expectedHash: d.hash }, f.ctx)).toBe(true);
+    // The fixture's flow rows are the user-owned App's own (organization null, #98); the trigger row's organization is NOT NULL
+    // and no door creates one for a user-owned App, so approval cannot pin the flow and refuses without writing an adoption.
+    await expect(M.approveAutomation({}, { triggerKind: 'SCHEDULE', triggerRef: appOnly.id, expectedHash: 'a'.repeat(64) }, f.ctx)).rejects.toThrow(/out-of-scope node/);
+    // The walk precedes the hash comparison, so the fabricated hash is not the cause; and nothing was adopted.
+    expect(await events(f.app.id)).toHaveLength(0);
     expect(await M.declineAutomation({}, { triggerKind: 'SCHEDULE', triggerRef: appOnly.id }, f.ctx)).toBe(true);
-    expect((await events(f.app.id)).map(r => [r.action, r.organizationId])).toEqual([['APPROVE', null], ['REVOKE', null]]);
+    expect((await events(f.app.id)).map(r => [r.action, r.organizationId])).toEqual([['DECLINE', null]]);
     await expect(M.declineAutomation({}, { triggerKind: 'SCHEDULE', triggerRef: appOnly.id }, f.otherCtx)).rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } });
   });
   it('the second stage drops a row that changed or was deleted between the two reads', async () => {
@@ -443,29 +450,21 @@ describe('user-owned Apps (CHECKED contract: covered, nullable organization, str
     spy.mockRestore();
   });
 
-  // #5404 (cor:acl:140:02): the per-automation read grant is retired; `readGrants` stays in the SDL, deprecated, and is always
-  // empty. What an App's runs read outside their memories is its signed `memory.read` grants, which an approval does not list.
-  it('#5404 (was #2883): a legacy row whose entry is gone answers the stale-entry shape with an empty readGrants, never null', async () => {
+  // #5446 (the contract step of #5404, cor:acl:140:02): `AutomationApproval.readGrants` is gone with the per-automation read grant.
+  // What an App's runs read outside their memories is its signed `memory.read` grants, which an approval does not list.
+  it('#5446 (was #5404 / #2883): a legacy row whose entry is gone answers the stale-entry shape, with no readGrants', async () => {
     const f = await fixture();
     const legacy = await db.agentSchedule.create({ data: { id: generateId(), organizationId: f.org.id, appId: f.app.id, userId: f.user.id, name: 'Legacy', cron: '* * * * *', entryNodeUrn: 'hrn:node:adopt.test:flow:gone' } });
-    const target = await db.memory.create({ data: { name: 'KnowStale', urn: 'adopt.test:knowstale', class: 'knowledge', organizationId: f.org.id } });
-    await db.appAutomationReadGrant.create({ data: { appId: f.app.id, triggerKind: 'SCHEDULE', triggerId: legacy.id, memoryId: target.id, prefix: 'tasks', grantedBy: f.user.id } });
     const d = await Q.automationApproval({}, { triggerKind: 'SCHEDULE', triggerRef: legacy.id }, f.ctx);
     expect(d.state).toBe('UNADOPTED');
     expect(d.hash).toBe('');
-    expect(d.readGrants).toEqual([]);
+    expect(d).not.toHaveProperty('readGrants');
   });
 
-  it('#5404 (was #2883 0081 A): readGrants is empty for every trigger kind, whatever old rows or signed memory.read grants exist', async () => {
+  it('#5446 (was #5404 / #2883 0081 A): no approval carries readGrants, for any trigger kind, whatever signed memory.read grants exist', async () => {
     const f = await fixture();
     const target = await db.memory.create({ data: { name: 'Know', urn: 'adopt.test:know', class: 'knowledge', organizationId: f.org.id } });
-    const foreignOrg = await db.organization.create({ data: { name: 'Foreign', urn: 'foreign.test' } });
-    const hidden = await db.memory.create({ data: { name: 'Hid', urn: 'foreign.test:hid', class: 'knowledge', organizationId: foreignOrg.id } as never });
-    const base = { appId: f.app.id, triggerKind: 'SCHEDULE', triggerId: f.ref.SCHEDULE, grantedBy: f.user.id };
-    await db.appAutomationReadGrant.create({ data: { ...base, memoryId: target.id, prefix: 'tasks' } });
-    await db.appAutomationReadGrant.create({ data: { ...base, memoryId: target.id, prefix: 'old', revokedAt: new Date(), revokedBy: f.user.id } });
-    await db.appAutomationReadGrant.create({ data: { ...base, memoryId: hidden.id, prefix: null } });
     await activeMemoryReadGrant(f.app.id, target.id, { issuerUserId: f.user.id });
-    for (const kind of ['SCHEDULE', 'WEBHOOK', 'MANUAL'] as const) expect((await detail(f, kind)).readGrants).toEqual([]);
+    for (const kind of ['SCHEDULE', 'WEBHOOK', 'MANUAL'] as const) expect(await detail(f, kind)).not.toHaveProperty('readGrants');
   });
 });

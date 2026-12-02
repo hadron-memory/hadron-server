@@ -4,6 +4,7 @@ import { GraphQLError } from 'graphql';
 import { keyEverHeldHostOperate, keyHostId } from '../hostOperations/hostKey.js';
 import { requireKeyScope } from '../appKeyScopes/scopes.js';
 import { lockTaskGraph } from '../agentTasks/blockers.js';
+import { hostNotRegistered } from '../hostOperations/hostRegistrationError.js';
 
 type Db = Parameters<typeof keyHostId>[0];
 type Key = { appKeyId: string; appId: string };
@@ -56,7 +57,7 @@ export async function authorizeLegacyWakeWorkers(
   // worker lock already fences every insertion; a removal cannot widen an
   // answer that was validated as having no registration.
   if (scope.hostId) await tx.$queryRaw`SELECT id FROM host_registrations WHERE app_id = ${key.appId} AND host_id = ${scope.hostId} FOR SHARE`;
-  if (scope.hostId && !(await tx.hostRegistration.findFirst({ where: { appId: key.appId, hostId: scope.hostId, lostAt: null }, select: { id: true } }))) throw scopeRequired();
+  if (scope.hostId && !(await tx.hostRegistration.findFirst({ where: { appId: key.appId, hostId: scope.hostId, lostAt: null }, select: { id: true } }))) throw hostNotRegistered();
   const allowed = await tx.worker.count({ where: { AND: [{ id: { in: ids }, appId: key.appId, retiredAt: null }, scope.where] } });
   return allowed === ids.length;
 }

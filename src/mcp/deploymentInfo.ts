@@ -462,7 +462,61 @@ import { serverInfoFieldPresence } from '../lib/signing/surface.js';
 // 0.71.0 — ADDITIVE (#5611, cor:sec:070:02 Proposed "Listing one's own open requests"; companion of hadron-cli#3332): the query `secretChangeRequests` lists the caller's
 // own OPEN secret change requests (newest first, at most 100), under the requester-only gate of `secretChangeRequest`; every other caller gets an empty
 // list. Absent where signing is off. No MCP twin (cor:api:240:02). No migration. (0.67.0 is #5453 PR B; 0.70.0 is #5186; the first number this PR claimed, 0.68.0, went to another open PR's range.)
-// 0.72.0 — BREAKING (behaviour; the SDL changes in descriptions only) (#5481, Holger 2026-11-28, decision record
+// 0.72.0 — BEHAVIOUR (no SDL shape change) (#5505 expand step, cor:dmo:170:06): `setAiModelPrice` refuses an `effectiveAt` earlier than
+// 65 seconds from now (was 60) and defaults an omitted one to now plus 65 seconds: the 60-second lead plus a 5-second margin, measured
+// against the server's clock when it checks the request. The margin tolerates up to 5 seconds of combined delay before the write and
+// clock difference with the database, so within it the row clears the database's 60-second floor once #5505's later contract step
+// builds it; beyond it the row can take effect less than 60 seconds after the write (#5743: worded as a bounded tolerance). A row dated
+// 60 to 65 seconds ahead that was accepted before is now BAD_USER_INPUT. The refusal for a row the database judges too soon now reads
+// "too soon by the database's clock" (was "already in the past"); same code. (Renumbered from 0.67.0 when main took it for #5453 PR B, then from 0.71.0 when main took it for #5611; 0.68.0 and 0.69.0 are claimed by open PRs; 0.70.0 is #5186.)
+// 0.76.0 — BREAKING (SDL removal + migration) (#5446, the contract step of #5404 (0.58.0); cor:acl:140:02, cor:agt:010:01): the retired
+// unsigned-grant doors are REMOVED, now that hadron-cli v0.63.0 (carrying hadron-cli#3319) no longer calls them. GraphQL: the queries
+// `appMemoryWriteGrants` and `automationReadGrants`, the mutations `setAppMemoryWriteGrant`, `revokeAppMemoryWriteGrant`,
+// `setAutomationReadGrant` and `revokeAutomationReadGrant`, the types `AppMemoryWriteGrant` and `AutomationReadGrant`, and the field
+// `AutomationApproval.readGrants` (always empty since 0.58.0) are gone: a query naming one fails validation like any unknown field. MCP:
+// `hadron_set_automation_read_grant`, `hadron_revoke_automation_read_grant` and `hadron_list_automation_read_grants` are no longer listed
+// and answer as an unknown tool. The `DOOR_RETIRED` code is gone with them. The migration drops the four tables (empty since 0.58.0) and
+// their trigger functions, waiting at most 5 s for a lock and refusing with HDPRF (boot retries) when it is not granted. The signed
+// `memory.read` and `memory.write` grants (`createGrant`) are unchanged. (Renumbered from 0.66.0, which main took with #5461 (#5453 PR A), then from 0.69.0, which main passed at 0.71.0 (#5611); 0.72.0 is #5505; 0.73.0-0.75.0 are claimed by open PRs.)
+// 0.77.0 — ADDITIVE (#5650, cor:sec:040:05 Decided; cor:api:170:03): `ObjectList` gains `degraded` and `encryptedLeftOut`, and `hadron_find_objects` adds the same two keys
+// to its output, ONLY when a `where` on `data` was asked of an encrypted memory (it answers empty with `degraded: encrypted_data_left_out` naming the memory instead of a
+// silent empty); `match`, `sort` and every other answer are unchanged. No migration.
+// 0.79.0 — BREAKING (SDL rename, no alias) (#5280, cor:api:140:01, cor:api:140:03): eight arguments that named an entity by primary
+// key only now take a reference, the id or the entity's URN: `recoveryEdges(edgeIds:)` is `edgeRefs`, `questions(assigneeId:,
+// askedByWorkerId:, askedByAppId:)` are `assigneeRef`, `askedByWorkerRef`, `askedByAppRef`, `updateAiServiceConfig(id:)`,
+// `testAiServiceConfig(id:)` and `deleteAiServiceConfig(id:)` take `ref`, and `setAppChatbotAiConfig(configId:)` takes `configRef`. A
+// client sending an old name gets GRAPHQL_VALIDATION_FAILED. Behaviour: on the three `questions` filters a ref naming nothing and a ref
+// naming a worker or App the caller may not read both match no question (before, any id was compared as it stood); a malformed ref is
+// URN_NOT_QUALIFIED; a deleted App matches nothing (before, its id matched), a retired worker still matches. In `recoveryEdges(edgeRefs:)` a
+// string that is neither an id nor a URN is URN_NOT_QUALIFIED (before, it was absent). A config URN naming another owner's config answers AiServiceConfigNotFoundError, as a missing one; a bare id keeps
+// its old answers. The MCP tools keep their argument names (`hadron_list_recovery_edges.edgeIds`, `hadron_list_questions.assigneeId`) and
+// now also accept URNs there. (Was 0.68.0 in review; renumbered above main's 0.71.0 so the version tells a client whether the
+// renamed arguments exist. 0.72.0 is left to #5512, which queues ahead with the same bump; then renumbered from 0.73.0 above main's 0.76.0 (#5446), and from 0.77.0, which main took with #5650; 0.78.0 is claimed by #5681.)
+// 0.80.0 — BEHAVIOUR (no SDL shape change) (#5418, cor:acl:140:02 form (b), cor:api:120:03): a `memory.read` grant may name a USER-OWNED
+// knowledge or group memory (the `user-owned` target refusal is gone); its owning user signs it. A userless run, and a key holding
+// `grant:read`, then read it on every surface alike: a grant arm in the record gate (`memory(ref:)`, the key's `memories`) beside MCP's
+// row-gate arm, which moves below the personal/private branch. Form (a), links (still inert) and `memory.write` are unchanged. SDL text
+// only: `AppAttachedMemory.active` and `attachMemoryToApp` say a link reads nothing on its own. (Renumbered from 0.75.0 when main took 0.76.0 for #5446; 0.73.0-0.75.0 are claimed by open PRs; main took 0.77.0 for #5650; then from 0.78.0, as main took 0.79.0 for #5280 first.)
+// 0.81.0 — WIDENING (behaviour; the SDL changes in descriptions only) (#5584, cor:dmo:060:22 "To which App"; Holger 2026-11-30 "widen attach",
+// and QE "yes" for the picker): `attachMemoryToApp` and `attachableMemories` admit the owner of a USER-OWNED App who has no app_members row,
+// the same set `createMemoryInApp` admits (0.70.0). Re-judged inside the attach transaction on the App's re-read owner columns. An
+// organization's App still admits members only; every other refusal is unchanged, and an attachment still gives access to nobody. No
+// migration. (Renumbered from 0.74.0 when main passed it at 0.76.0 (#5446), then from 0.77.0, which main took with #5650; 0.78.0 is claimed by #5681, main took 0.79.0 with #5280, and 0.80.0 with #5418.)
+// 0.82.0 — ADDITIVE (migration) (#5735; Holger R6 and R7, 2026-12-01): the event types `alarm.host-delivery` (one per App and host
+// episode: a due wake of a worker the host lists waited longer than the App's window and the host acknowledged no delivery) and
+// `host.delivery-recovered`; the App delivery setting `hostAlarmWindowSeconds` (default 600, 300..86400) on `AppDeliverySettings`, its
+// input and the MCP settings patch. Behaviour: while every host listing a worker has an open host alarm, that worker's dark-worker
+// alarm is recorded with no team-chat post and no owner woken; a still-dark worker is told after the release. (0.81.0 is main's #5584; 0.82.0 and up were not claimed by another open PR when this was written.)
+// 0.84.0 — BEHAVIOUR (no SDL shape change) (#5746, cor:urn:010:01; cor:sec:040:05): `encryptedLeftOut` on `findNodes` and `findObjects`, and the
+// `hadron_find_nodes` note and `hadron_find_objects` output that carry it, name each left-out memory by its canonical emitted URN (`hrn:mem:…`,
+// equal to `Memory.urn`) instead of the stored bare identifier (`<root>:<slug>`). A stored form that cannot be composed is named as stored, never
+// dropped. Which memories are named and when the notice fires are unchanged. No migration. (0.78.0 and 0.80.0 are claimed by open PRs; 0.79.0 is on main.)
+// 0.85.0 — ADDITIVE (GraphQL) (#5637, cor:api:090:02, Proposed): `NodeFilter.allNodeTypes: Boolean` asks for every node type. true lifts ONLY
+// the node-type default (the one that leaves out system and chat-message nodes) in every findNodes mode; the memory-class default, access, deleted
+// rows, the comment default and every other filter are unchanged, and a memory the caller cannot read answers the same empty result. false and null
+// are omitted. True together with `nodeType` (empty string counts as set) or `nodeTypes` (empty list counts as set) is BAD_USER_INPUT naming the
+// fields, no value echoed. `appNodes` accepts it and ignores it (it applies no node-type default), with the same refusal. MCP is unchanged. (Renumbered from 0.81.0 when main took it for #5584, then from 0.82.0, which main took for #5735, then from 0.83.0, which main took too; 0.84.0 is also main's.)
+// 0.86.0 — BREAKING (behaviour; the SDL changes in descriptions only) (#5481, Holger 2026-11-28, decision record
 // 2026-11-27-holger-rulings-to-bo-system-nodes-and-roles section 7; reverses the #1838 rule of cor:dmo:060:04): a revision is approved
 // only when an approval is recorded AT it. (1) `NodeRevision.revisionApproval` no longer reads APPROVED for a revision whose text only
 // equals a text approved at another revision (a restore or a compile back to earlier text, or a revision older than the approval);
@@ -472,8 +526,8 @@ import { serverInfoFieldPresence } from '../lib/signing/surface.js';
 // (3) `NodeRevision.approvedBy` / `approvedAt` / `approvalHash` are also set on a later revision that left the hashed content
 // unchanged: it carries the approval forward. A revision made before this version keeps today's answer in an Agent's system memory
 // or an install memory (a one-time re-anchoring at deploy); elsewhere it follows the new rule at once. No SDL field, argument or
-// MCP tool changes. (Renumbered from 0.61.0 when main reached 0.71.0, so the version only rises.)
-export const HADRON_SERVER_VERSION = '0.72.0';
+// MCP tool changes. (Renumbered from 0.61.0 when main reached 0.71.0, then from 0.72.0 when main reached 0.85.0, so the version only rises.)
+export const HADRON_SERVER_VERSION = '0.86.0';
 
 /**
  * #1006 — the MCP surface's CAPABILITY tokens: what this build can actually do,

@@ -6,11 +6,13 @@
  * The write rules live here so every door (create, update, the GraphQL and MCP surfaces) judges a value the same way:
  *   1. it is a JSON OBJECT                                  → PROPERTIES_NOT_AN_OBJECT
  *   2. its canonical JSON is at most 16 KiB of UTF-8        → PROPERTIES_TOO_LARGE
+ *   2a. no key named `__proto__`, at any depth (#5733)       → JSON_KEY_RESERVED (names the path)
  *   3. it satisfies the team's schema when one applies      → PROPERTIES_SCHEMA_VIOLATION
  *      (a schema that exists but cannot be used refuses     → PROPERTIES_SCHEMA_UNUSABLE, never "no schema")
  * A clear (`null`) skips all of them. The fingerprint (size and SHA-256 of the canonical JSON) is what a change
  * records in the event stream: never the content, which may describe sensitive scheduling.
  */
+import { assertNoReservedJsonKey } from '../jsonKeyReserved.js';
 import { createHash } from 'node:crypto';
 import { GraphQLError } from 'graphql';
 import Ajv from 'ajv';
@@ -80,7 +82,7 @@ function nestsDeeperThan(value: object, max: number): boolean {
   return false;
 }
 
-/** Checks 1 and 2: the value must be a JSON object within the size and depth bounds. Returns it for the write. */
+/** Checks 1, 2 and 2a: a JSON object within the size and depth bounds, with no `__proto__` key (#5733). Returns it for the write. */
 export function normalizeTaskProperties(value: unknown): Prisma.InputJsonObject {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) {
     throw refusal('PROPERTIES_NOT_AN_OBJECT', 'properties must be a JSON object (or null to clear them).');
@@ -91,6 +93,10 @@ export function normalizeTaskProperties(value: unknown): Prisma.InputJsonObject 
   if (Buffer.byteLength(canonicalJson(value), 'utf8') > TASK_PROPERTIES_MAX_BYTES) {
     throw refusal('PROPERTIES_TOO_LARGE', `properties may hold at most ${TASK_PROPERTIES_MAX_BYTES} bytes of JSON.`);
   }
+  // #5733: a `__proto__` key at any depth cannot be stored (Prisma's Json writer drops it): JSON_KEY_RESERVED, naming
+  // the path. Every caller runs this after its writer check (create: mayWriteProperties; update: the assignee or
+  // mayDirectTask), and after the depth bound, so the walk stays bounded.
+  assertNoReservedJsonKey({ properties: value });
   return value as Prisma.InputJsonObject;
 }
 

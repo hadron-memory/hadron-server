@@ -237,6 +237,16 @@ describe('#4430 the asker\'s pull and withdraw', () => {
     expect(none).toMatch(/^0 of 0/);
   });
 
+  it('#5280: assigneeId still filters (mapped to the GraphQL assigneeRef), by user id or hrn:user URN', async () => {
+    const { urn } = await workerAsks({ ...ASK, assignee: holder.id });
+    const list = (assigneeId: string) => mcp(holder.id).callToolText('hadron_list_questions', { logRef: logId, assigneeId });
+    const byId = await list(holder.id);
+    expect(byId).toMatch(/^1 of 1/);
+    expect(byId).toContain(urn);
+    expect(await list('hrn:user:q-holder')).toBe(byId);
+    expect(await list(reader.id)).toMatch(/^0 of 0/);
+  });
+
   it('the asking worker withdraws its unanswered question; after an answer it is refused [question_not_decider]', async () => {
     const first = await workerAsks();
     const withdrawn = await asWorker(() => mcp(holder.id).callToolText('hadron_withdraw_question', { ref: first.urn, expectedRevision: revOf(first.text), reason: 'not needed' }));

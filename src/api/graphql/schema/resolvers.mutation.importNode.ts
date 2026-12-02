@@ -27,6 +27,7 @@ import { extractArticle } from '../../../lib/articleExtract.js';
 import { writeNodeCore } from './resolvers.mutation.node.js';
 import { attestedAuthoring, type AuthoredWith } from '../../../lib/authoringAttestation.js';
 import { assertManualRunAllowed, mintManualRun } from './resolvers.appRun.js';
+import { assertNoReservedJsonKey } from '../../../lib/jsonKeyReserved.js';
 import { publishRunRequested } from '../../../jobs/appRuns.js';
 import { lockInstallAuthorityFirst } from './installMemory.js';
 import { type Context, requireMemoryWriteAccess, concealUnreadableDenial, withoutRequestCaches } from './resolvers.helpers.js';
@@ -184,6 +185,8 @@ export const importNodeMutations = {
       // write (it needs the stored node's URN) via mintManualRun — WITHOUT
       // re-running the gate. mintAppRun's dynamic quota check stays at mint time.
       const app = await assertManualRunAllowed(ctx, { entryNodeUrn, appRef: runAppRef, runAsSelf, agentRef: input.agentRef });
+      // #5733: after the run gate and before the fetch and the write, so a refusal leaves no imported node behind.
+      assertNoReservedJsonKey({ taskArgs: input.taskArgs });
       taskRun = { entryNodeUrn, app, runAsSelf, importedMemoryUrn: importedMemory.urn };
     }
 

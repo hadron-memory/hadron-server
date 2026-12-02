@@ -66,6 +66,7 @@ import { chatHomeAgentIfReachable, refuseUnreachableChatHomeAgent, resolveChatHo
 import { canManageAgentSystemMemory } from '../../../lib/auth/managedSystemMemory.js';
 import { participantAppWhere } from '../../../lib/auth/appParticipation.js';
 import { GraphQLError } from 'graphql';
+import { assertNoReservedJsonKey } from '../../../lib/jsonKeyReserved.js';
 import { agentHasNoSystemMemory } from '../../../lib/agentSystemMemory.js';
 import { type InputJsonValue } from '../../../generated/prisma/runtime/library.js';
 import { type Prisma } from '../../../generated/prisma/index.js';
@@ -1641,6 +1642,9 @@ export const chatMutations = {
       }
       const message = toolResponse.message;
       const data = toolResponse.data as Record<string, unknown> | undefined;
+      // #5733: the extracted data is merged into the chat's stored data; a `__proto__` key would be dropped by the Json
+      // writer (and set a prototype in the merge). After the write gate, before the assistant turn is written.
+      assertNoReservedJsonKey({ 'toolResponse.data': data });
       const onTrack = toolResponse.onTrack as boolean | undefined;
       const offTrackReason = toolResponse.offTrackReason as string | undefined;
 

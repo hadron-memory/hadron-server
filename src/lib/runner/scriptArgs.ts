@@ -1,9 +1,10 @@
 /**
  * #670 / cor:agt:010:04 rule 3 — arguments of a script node's declared call are rendered against the run's
- * merged view BEFORE the call. A placeholder with no value refuses the hop (nothing is sent with an empty
- * field). Same `{{name}}` / `{{a.b}}` syntax as the run's prompt templating, with one deliberate difference:
- * the value is inserted as-is, never HTML-escaped (an argument is data for a tool, not markup), and an argument
- * that is exactly one placeholder keeps the value's own type (a number stays a number).
+ * merged view BEFORE the call. Same `{{name}}` / `{{a.b}}` syntax as the run's prompt templating
+ * (`templateArgs.ts`), with deliberate differences: a placeholder with no value refuses the hop (nothing is
+ * sent with an empty field), where a prompt renders it empty; the value is inserted as-is, never HTML-escaped
+ * (an argument is data for a tool, not markup); and an argument that is exactly one placeholder keeps the
+ * value's own type (a number stays a number).
  */
 
 /** A `{{variable}}` in a script call's args has no value in the merged view. */

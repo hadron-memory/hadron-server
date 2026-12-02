@@ -29,7 +29,7 @@ async function snapshot(id: string) {
     row: await db.memory.findUniqueOrThrow({ where: { id } }),
     aliases: await db.urnAlias.findMany({ orderBy: { id: 'asc' } }),
     links: await db.agentMemoryItem.findMany({ orderBy: { id: 'asc' } }),
-    grants: await db.appMemoryWriteGrant.findMany({ orderBy: { id: 'asc' } }),
+    grants: await db.grant.findMany({ orderBy: { id: 'asc' } }),
     events: await db.agentTeamEvent.count(),
     revisions: await db.nodeRevision.count(),
   };

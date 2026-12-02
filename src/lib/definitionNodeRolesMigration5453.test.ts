@@ -37,6 +37,7 @@ const BACKFILL = read('../../prisma/definition-node-roles-backfill.sql');
 const INVARIANTS = read('../../prisma/boot-prompt-invariants.sql');
 const OLD_CHECK = read('../../prisma/migrations/20261019030000_boot_prompt_compiled_check/migration.sql');
 const POST_PUSH = read('../../prisma/post-push.sql');
+const PART_TYPE_INVARIANTS = read('../../prisma/boot-prompt-part-type-invariants.sql');
 
 const ORIGIN = 'https://sign.example.test';
 const RP = 'example.test';
@@ -46,8 +47,11 @@ async function sql(text: string) {
   await c.connect();
   try { return await c.query(text); } finally { await c.end(); }
 }
-/** The database as it was before #5453: the old CHECK (a compiled TYPE keeps a family role), and not the new one. */
-const beforeTheMigration = () => sql(`ALTER TABLE "nodes" DROP CONSTRAINT IF EXISTS "chk_nodes_compiled_boot_prompt_kind";\n${OLD_CHECK}`);
+/**
+ * The database as it was before #5453: the old CHECK (a compiled TYPE keeps a family role), and not the new one; nor
+ * #5647's later trigger, which would retype the legacy rows this file builds before the migration reads them.
+ */
+const beforeTheMigration = () => sql(`ALTER TABLE "nodes" DROP CONSTRAINT IF EXISTS "chk_nodes_compiled_boot_prompt_kind";\n${OLD_CHECK}\nDROP TRIGGER IF EXISTS boot_prompt_part_type ON "nodes";`);
 const migrate = () => sql(MIGRATION);
 
 let orgId: string;
@@ -88,7 +92,7 @@ afterEach(async () => {
   delete process.env.PASSKEY_SIGNING_ENABLED;
 });
 // Leave the worker's database in today's shape for the files that run after this one, whatever a test left behind.
-afterAll(async () => { await cleanDb(db); await sql(INVARIANTS); });
+afterAll(async () => { await cleanDb(db); await sql(INVARIANTS); await sql(PART_TYPE_INVARIANTS); });
 
 const put = (memoryId: string, loc: string, extra: Record<string, unknown> = {}) =>
   db.node.create({ data: { id: generateId(), memoryId, loc, name: loc, content: `text of ${loc}`, ...extra } });

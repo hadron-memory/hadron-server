@@ -8,6 +8,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../integrations/db/client.js';
+import type { Prisma } from '../../generated/prisma/index.js';
 import { cleanDb } from '../../test/helpers.js';
 import { generateId } from '../../lib/id.js';
 import { reloadOwnerDefaultLimitsForTests } from '../../lib/ownerLimits/defaults.js';
@@ -36,6 +37,8 @@ vi.mock('../../integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: 
 vi.mock('../../lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
+/** The transfer mutation's own input type, so a fixture that names a field the mutation does not take fails `tsc`. */
+type TransferArgs = Parameters<typeof resolvers.Mutation.transferMemoryOwnership>[1];
 const KB = 1024;
 const limits = (value: unknown) => reloadOwnerDefaultLimitsForTests({ OWNER_DEFAULT_LIMITS: JSON.stringify(value) });
 const settle = async (p: Promise<unknown>) => p.then(() => null, (e: unknown) => e as { extensions?: Record<string, unknown>; message: string });
@@ -45,14 +48,14 @@ const limitWhere = (owner: OwnerRef) => ('userId' in owner ? { ownerUserId: owne
 async function cap(owner: OwnerRef, room = 0n) {
   await db.ownerLimit.create({ data: { id: generateId(), ...limitWhere(owner), key: 'assetBytes', limitValue: (await used(owner)) + room, sourceType: 'manual', sourceId: generateId(), note: 't' } });
 }
-const asset = (memoryId: string, sizeBytes: number, over: Record<string, unknown> = {}) =>
+const asset = (memoryId: string, sizeBytes: number, over: Partial<Prisma.AssetUncheckedCreateInput> = {}) =>
   db.asset.create({
     data: {
       id: generateId(), memoryId, filename: 'f.pdf', mimeType: 'application/pdf', sizeBytes,
       storageKey: `k/${generateId()}.pdf`, scanStatus: 'CLEAN', uploadedBy: u, ...over,
-    } as never,
+    },
   });
-const mem = (data: Record<string, unknown>) => db.memory.create({ data: { id: generateId(), vectorIndexEnabled: false, ...data } as never }).then((m) => m.id);
+const mem = (data: Omit<Prisma.MemoryUncheckedCreateInput, 'id' | 'vectorIndexEnabled'>) => db.memory.create({ data: { id: generateId(), vectorIndexEnabled: false, ...data } }).then((m) => m.id);
 const begin = (memoryId: string, size: number, userId = u) =>
   beginAssetUploadV2(db, { userId }, { memoryId, filename: 'a.pdf', mimeType: 'application/pdf', sizeBytes: size, uploadIntent: 'USER' });
 const complete = (uploadId: string, size: number, userId = u) => {
@@ -84,7 +87,7 @@ beforeEach(async () => {
   agentId = (await db.agent.create({ data: { id: generateId(), name: 'A1', urn: `${orgUrn}:a1`, organizationId: orgId } })).id;
   userAgentId = (await db.agent.create({ data: { id: generateId(), name: 'UA', urn: 'ab5506-x:ua', ownerUserId: x } })).id;
   appId = (await db.app.create({ data: { id: generateId(), organizationId: orgId, name: 'App', urn: `${orgUrn}::app` } })).id;
-  userAppId = (await db.app.create({ data: { id: generateId(), ownerUserId: x, name: 'UApp', urn: 'ab5506-x::uapp' } as never })).id;
+  userAppId = (await db.app.create({ data: { id: generateId(), ownerUserId: x, name: 'UApp', urn: 'ab5506-x::uapp' } })).id;
   pm = await mem({ name: 'pm', urn: `${orgUrn}:pm`, class: 'personal', userId: u, organizationId: orgId, userMemoryOfAgentId: agentId });
   pmUserAgent = await mem({ name: 'pmua', urn: 'ab5506-x:pmua', class: 'personal', userId: u, ownerUserId: x, userMemoryOfAgentId: userAgentId });
   mU = await mem({ name: 'mu', urn: 'ab5506-u:mu', class: 'personal', userId: u, ownerUserId: u });
@@ -200,14 +203,15 @@ describe('#5506 the doors refuse the user at the user\'s limit, and never the or
 });
 
 describe('#5506 transfer: the receiving owner\'s figure is the counts-for figure, on either kind of receiver', () => {
-  const ctx = (userId: string): Context => ({ db, userId, roles: ['READER'] } as Context);
+  const ctx = (userId: string): Context => ({ db, userId, roles: ['READER'] });
+  const transfer = (args: TransferArgs, userId = u) => resolvers.Mutation.transferMemoryOwnership(null, args, ctx(userId));
 
   it('an organization receiving a memory is not charged for a user\'s per-Agent files it only stores', async () => {
     await asset(pm, 600 * KB); // stored under the organization, counts for u
     await asset(mU, 400 * KB); // the memory u moves into the organization
     // The organization's own files are 0 bytes; its limit is 500 KB. Counting u's per-Agent 600 KB against it would refuse the move.
     await db.ownerLimit.create({ data: { id: generateId(), organizationId: orgId, key: 'assetBytes', limitValue: BigInt(500 * KB), sourceType: 'manual', sourceId: generateId(), note: 't' } });
-    const r = await resolvers.Mutation.transferMemoryOwnership(null, { memoryRef: mU, orgRef: orgId, targetClass: 'knowledge' } as never, ctx(u));
+    const r = await transfer({ memoryRef: mU, orgRef: orgId, targetClass: 'knowledge' });
     expect(r).toMatchObject({ applied: true });
     expect(await used({ organizationId: orgId })).toBe(BigInt(400 * KB));
     expect(await used({ userId: u })).toBe(BigInt(600 * KB)); // the source's figure dropped by the moved bytes
@@ -218,7 +222,7 @@ describe('#5506 transfer: the receiving owner\'s figure is the counts-for figure
     await asset(src, 400 * KB);
     await asset(pm, 600 * KB); // counts for u
     await db.ownerLimit.create({ data: { id: generateId(), ownerUserId: u, key: 'assetBytes', limitValue: BigInt(800 * KB), sourceType: 'manual', sourceId: generateId(), note: 't' } });
-    const refused = await settle(resolvers.Mutation.transferMemoryOwnership(null, { memoryRef: src, userRef: u, targetClass: 'private' } as never, ctx(u)));
+    const refused = await settle(transfer({ memoryRef: src, userRef: u, targetClass: 'private' }));
     expect(refused).toMatchObject({ extensions: { code: 'OWNER_LIMIT_REACHED', limitKey: 'assetBytes', ownerType: 'user' } });
     expect((await db.memory.findUniqueOrThrow({ where: { id: src } })).organizationId).toBe(orgId);
   });
@@ -228,17 +232,17 @@ describe('#5506 transfer: the receiving owner\'s figure is the counts-for figure
     await asset(src, 400 * KB);
     await asset(pm, 600 * KB); // counts for u
     await db.ownerLimit.create({ data: { id: generateId(), ownerUserId: u, key: 'assetBytes', limitValue: BigInt(800 * KB), sourceType: 'manual', sourceId: generateId(), note: 't' } });
-    const plan = await resolvers.Mutation.transferMemoryOwnership(null, { memoryRef: src, userRef: u, targetClass: 'private', dryRun: true } as never, ctx(u)) as { blockers: Array<{ code: string }> };
+    const plan = await transfer({ memoryRef: src, userRef: u, targetClass: 'private', dryRun: true }) as { blockers: Array<{ code: string }> };
     expect(plan.blockers).toEqual([expect.objectContaining({ code: 'OWNER_LIMIT_REACHED' })]);
     expect((await db.memory.findUniqueOrThrow({ where: { id: src } })).organizationId).toBe(orgId);
   });
 
   it('dryRun: an organization destination with a personal targetClass is judged as the organization, never as a user named by its id', async () => {
-    await asset(pm, 10 * KB);
+    await asset(mO, 10 * KB); // #5542 item 2: an organization knowledge memory, which reaches the limit line with no Agent-scope blocker
     const org2 = (await db.organization.create({ data: { id: generateId(), name: 'ab5506-2', urn: 'ab5506-org2' } })).id;
     await db.orgMember.create({ data: { organizationId: org2, userId: u, role: 'ADMIN' } });
     await cap({ organizationId: org2 });
-    const plan = await resolvers.Mutation.transferMemoryOwnership(null, { memoryRef: pm, orgRef: org2, targetClass: 'personal', dryRun: true } as never, ctx(u)) as { blockers: Array<{ code: string }> };
+    const plan = await transfer({ memoryRef: mO, orgRef: org2, targetClass: 'personal', dryRun: true }) as { blockers: Array<{ code: string }> };
     expect(plan.blockers.map((b) => b.code)).toContain('MEMORY_TRANSFER_CLASS_REQUIRED'); // CONTROL: the shape is refused on apply
     expect(plan.blockers.map((b) => b.code)).toContain('OWNER_LIMIT_REACHED'); // the organization's limit, not a user's that does not exist
   });
@@ -247,7 +251,7 @@ describe('#5506 transfer: the receiving owner\'s figure is the counts-for figure
     await asset(pm, 10 * KB);
     const org2 = (await db.organization.create({ data: { id: generateId(), name: 'ab5506-2', urn: 'ab5506-org2' } })).id;
     await db.orgMember.create({ data: { organizationId: org2, userId: u, role: 'ADMIN' } });
-    const refused = await settle(resolvers.Mutation.transferMemoryOwnership(null, { memoryRef: pm, orgRef: org2, targetClass: 'knowledge' } as never, ctx(u)));
+    const refused = await settle(transfer({ memoryRef: pm, orgRef: org2, targetClass: 'knowledge' }));
     expect(refused).toMatchObject({ extensions: { code: 'MEMORY_TRANSFER_DEPENDENTS' } });
     expect(refused?.message).toMatch(/Agent scope/);
     expect((await db.memory.findUniqueOrThrow({ where: { id: pm } })).organizationId).toBe(orgId);

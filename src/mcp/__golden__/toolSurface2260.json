@@ -86,7 +86,7 @@
   ],
   [
    "hadron_list_questions",
-   "0a7381f48b05324f988b7098a76bc460678c250457ad1e206b5041ef5bc02a41"
+   "34950e0a3a9d1da66dd73355d096957ae952cca94b5d5c56f710c10e2abdebd7"
   ],
   [
    "hadron_amend_question",
@@ -107,18 +107,6 @@
   [
    "hadron_set_asset_public_link",
    "9ea3f3b840cbc88d16235c9c800062cc71a422ddf26db0e4f0922245d72dfbcc"
-  ],
-  [
-   "hadron_set_automation_read_grant",
-   "23c900b96b8590dadcf500395dffaaf9315d807e054963385d5eddd0cfdd0826"
-  ],
-  [
-   "hadron_revoke_automation_read_grant",
-   "378ab0401bb76c5dbb58321a01e706cea64699f2a2d6af0980cfec5c726e059a"
-  ],
-  [
-   "hadron_list_automation_read_grants",
-   "2862faf21b1e916be9cb8a7a38075bda08a8af09c6bbef6effc59329330a66ea"
   ],
   [
    "hadron_set_automation_team_snapshot_grant",
@@ -170,7 +158,7 @@
   ],
   [
    "hadron_get_instructions",
-   "e6d46d5e21d53f1645f4358e2dc260f76c0d4d1446265c9685aa0eb1635f252a"
+   "1271d7af73fc75f5ac0aaa3506e514ddff37c27e04fe46ffc19449896940a572"
   ],
   [
    "hadron_agent_processes",
@@ -194,7 +182,7 @@
   ],
   [
    "hadron_list_recovery_edges",
-   "4e0537a4440638ecb831a47499cf4a62a7e5c9763eca64d3ba462c5feebfc33f"
+   "a4ebfdc186aa5fbcfb82450998fbebba19364caa4df2947ddbcc87cd7a46fbfa"
   ],
   [
    "hadron_get_recovery_node",
@@ -234,11 +222,11 @@
   ],
   [
    "hadron_find_nodes",
-   "40e6b9803a0a379afafaf84981f68f6bd46f849a36bfe23a359c4b0f3fee0d53"
+   "8e8456e628d740fdf804a4a25cf4d28eda5d551306544d841f4b34b756ec30aa"
   ],
   [
    "hadron_get_node",
-   "198cc26fddae93bf9126edec940aecd5678e6641ff7154107e895d95be98847a"
+   "b3d01660a4b7910fd79bf4a69e807677b9a8200d2fcda9ef1d7d03a64f3a14ed"
   ],
   [
    "hadron_get_nodes",
@@ -310,7 +298,7 @@
   ],
   [
    "hadron_find_objects",
-   "93ab1892209c3e2843095021077bf443fe2030639517bd124aa6793db2c23afa"
+   "05ee5f8c4e3cd88213526150c457347bc1d2df66a0c77457364768959505cfc1"
   ],
   [
    "hadron_replace_text",
@@ -338,7 +326,7 @@
   ],
   [
    "hadron_run_action",
-   "a7f1672547bdfa0b541d084f7066619139d6e7008cb8d6fa82116c3b1542716b"
+   "65de7cd30599b5101c5e1c159ec661f2270a98c69465d435865764ec11d51945"
   ],
   [
    "hadron_get_run",
@@ -346,7 +334,7 @@
   ],
   [
    "hadron_run_task",
-   "768db08edcf098052ec087305a9723a847197f546f606453187556bf716b8ccc"
+   "2240becda72f259364c7d1e89b5f4d5405212d9832257d3b63131e46f4fd882b"
   ],
   [
    "hadron_start_session",
@@ -363,6 +351,10 @@
   [
    "hadron_validate",
    "b803dbc53a7f54e6a654c9e0ff4737e0f4791e3be5b015c8c4804f96d184d09f"
+  ],
+  [
+   "hadron_check_node_schema",
+   "f14334b1a531a591efb38f1f09471c10d6469a6a265b1b9f68f9dec1308dd59f"
   ],
   [
    "hadron_sync_graph",
@@ -456,7 +448,7 @@
   ],
   [
    "hadron_list_questions",
-   "0a7381f48b05324f988b7098a76bc460678c250457ad1e206b5041ef5bc02a41"
+   "34950e0a3a9d1da66dd73355d096957ae952cca94b5d5c56f710c10e2abdebd7"
   ],
   [
    "hadron_amend_question",
@@ -477,18 +469,6 @@
   [
    "hadron_set_asset_public_link",
    "9ea3f3b840cbc88d16235c9c800062cc71a422ddf26db0e4f0922245d72dfbcc"
-  ],
-  [
-   "hadron_set_automation_read_grant",
-   "23c900b96b8590dadcf500395dffaaf9315d807e054963385d5eddd0cfdd0826"
-  ],
-  [
-   "hadron_revoke_automation_read_grant",
-   "378ab0401bb76c5dbb58321a01e706cea64699f2a2d6af0980cfec5c726e059a"
-  ],
-  [
-   "hadron_list_automation_read_grants",
-   "2862faf21b1e916be9cb8a7a38075bda08a8af09c6bbef6effc59329330a66ea"
   ],
   [
    "hadron_set_automation_team_snapshot_grant",
@@ -540,7 +520,7 @@
   ],
   [
    "hadron_get_instructions",
-   "e6d46d5e21d53f1645f4358e2dc260f76c0d4d1446265c9685aa0eb1635f252a"
+   "1271d7af73fc75f5ac0aaa3506e514ddff37c27e04fe46ffc19449896940a572"
   ],
   [
    "hadron_agent_processes",
@@ -564,7 +544,7 @@
   ],
   [
    "hadron_list_recovery_edges",
-   "4e0537a4440638ecb831a47499cf4a62a7e5c9763eca64d3ba462c5feebfc33f"
+   "a4ebfdc186aa5fbcfb82450998fbebba19364caa4df2947ddbcc87cd7a46fbfa"
   ],
   [
    "hadron_get_recovery_node",
@@ -604,11 +584,11 @@
   ],
   [
    "hadron_find_nodes",
-   "40e6b9803a0a379afafaf84981f68f6bd46f849a36bfe23a359c4b0f3fee0d53"
+   "8e8456e628d740fdf804a4a25cf4d28eda5d551306544d841f4b34b756ec30aa"
   ],
   [
    "hadron_get_node",
-   "198cc26fddae93bf9126edec940aecd5678e6641ff7154107e895d95be98847a"
+   "b3d01660a4b7910fd79bf4a69e807677b9a8200d2fcda9ef1d7d03a64f3a14ed"
   ],
   [
    "hadron_get_nodes",
@@ -680,7 +660,7 @@
   ],
   [
    "hadron_find_objects",
-   "93ab1892209c3e2843095021077bf443fe2030639517bd124aa6793db2c23afa"
+   "05ee5f8c4e3cd88213526150c457347bc1d2df66a0c77457364768959505cfc1"
   ],
   [
    "hadron_replace_text",
@@ -708,7 +688,7 @@
   ],
   [
    "hadron_run_action",
-   "a7f1672547bdfa0b541d084f7066619139d6e7008cb8d6fa82116c3b1542716b"
+   "65de7cd30599b5101c5e1c159ec661f2270a98c69465d435865764ec11d51945"
   ],
   [
    "hadron_get_run",
@@ -716,7 +696,7 @@
   ],
   [
    "hadron_run_task",
-   "768db08edcf098052ec087305a9723a847197f546f606453187556bf716b8ccc"
+   "2240becda72f259364c7d1e89b5f4d5405212d9832257d3b63131e46f4fd882b"
   ],
   [
    "hadron_start_session",
@@ -733,6 +713,10 @@
   [
    "hadron_validate",
    "b803dbc53a7f54e6a654c9e0ff4737e0f4791e3be5b015c8c4804f96d184d09f"
+  ],
+  [
+   "hadron_check_node_schema",
+   "f14334b1a531a591efb38f1f09471c10d6469a6a265b1b9f68f9dec1308dd59f"
   ],
   [
    "hadron_sync_graph",
@@ -826,7 +810,7 @@
   ],
   [
    "hadron_list_questions",
-   "0a7381f48b05324f988b7098a76bc460678c250457ad1e206b5041ef5bc02a41"
+   "34950e0a3a9d1da66dd73355d096957ae952cca94b5d5c56f710c10e2abdebd7"
   ],
   [
    "hadron_amend_question",
@@ -847,18 +831,6 @@
   [
    "hadron_set_asset_public_link",
    "9ea3f3b840cbc88d16235c9c800062cc71a422ddf26db0e4f0922245d72dfbcc"
-  ],
-  [
-   "hadron_set_automation_read_grant",
-   "23c900b96b8590dadcf500395dffaaf9315d807e054963385d5eddd0cfdd0826"
-  ],
-  [
-   "hadron_revoke_automation_read_grant",
-   "378ab0401bb76c5dbb58321a01e706cea64699f2a2d6af0980cfec5c726e059a"
-  ],
-  [
-   "hadron_list_automation_read_grants",
-   "2862faf21b1e916be9cb8a7a38075bda08a8af09c6bbef6effc59329330a66ea"
   ],
   [
    "hadron_set_automation_team_snapshot_grant",
@@ -910,7 +882,7 @@
   ],
   [
    "hadron_get_instructions",
-   "e6d46d5e21d53f1645f4358e2dc260f76c0d4d1446265c9685aa0eb1635f252a"
+   "1271d7af73fc75f5ac0aaa3506e514ddff37c27e04fe46ffc19449896940a572"
   ],
   [
    "hadron_agent_processes",
@@ -934,7 +906,7 @@
   ],
   [
    "hadron_list_recovery_edges",
-   "4e0537a4440638ecb831a47499cf4a62a7e5c9763eca64d3ba462c5feebfc33f"
+   "a4ebfdc186aa5fbcfb82450998fbebba19364caa4df2947ddbcc87cd7a46fbfa"
   ],
   [
    "hadron_get_recovery_node",
@@ -974,11 +946,11 @@
   ],
   [
    "hadron_find_nodes",
-   "40e6b9803a0a379afafaf84981f68f6bd46f849a36bfe23a359c4b0f3fee0d53"
+   "8e8456e628d740fdf804a4a25cf4d28eda5d551306544d841f4b34b756ec30aa"
   ],
   [
    "hadron_get_node",
-   "198cc26fddae93bf9126edec940aecd5678e6641ff7154107e895d95be98847a"
+   "b3d01660a4b7910fd79bf4a69e807677b9a8200d2fcda9ef1d7d03a64f3a14ed"
   ],
   [
    "hadron_get_nodes",
@@ -1050,7 +1022,7 @@
   ],
   [
    "hadron_find_objects",
-   "93ab1892209c3e2843095021077bf443fe2030639517bd124aa6793db2c23afa"
+   "05ee5f8c4e3cd88213526150c457347bc1d2df66a0c77457364768959505cfc1"
   ],
   [
    "hadron_replace_text",
@@ -1078,7 +1050,7 @@
   ],
   [
    "hadron_run_action",
-   "a7f1672547bdfa0b541d084f7066619139d6e7008cb8d6fa82116c3b1542716b"
+   "65de7cd30599b5101c5e1c159ec661f2270a98c69465d435865764ec11d51945"
   ],
   [
    "hadron_get_run",
@@ -1086,7 +1058,7 @@
   ],
   [
    "hadron_run_task",
-   "768db08edcf098052ec087305a9723a847197f546f606453187556bf716b8ccc"
+   "2240becda72f259364c7d1e89b5f4d5405212d9832257d3b63131e46f4fd882b"
   ],
   [
    "hadron_start_session",
@@ -1103,6 +1075,10 @@
   [
    "hadron_validate",
    "b803dbc53a7f54e6a654c9e0ff4737e0f4791e3be5b015c8c4804f96d184d09f"
+  ],
+  [
+   "hadron_check_node_schema",
+   "f14334b1a531a591efb38f1f09471c10d6469a6a265b1b9f68f9dec1308dd59f"
   ],
   [
    "hadron_sync_graph",
@@ -1196,7 +1172,7 @@
   ],
   [
    "hadron_list_questions",
-   "0a7381f48b05324f988b7098a76bc460678c250457ad1e206b5041ef5bc02a41"
+   "34950e0a3a9d1da66dd73355d096957ae952cca94b5d5c56f710c10e2abdebd7"
   ],
   [
    "hadron_amend_question",
@@ -1217,18 +1193,6 @@
   [
    "hadron_set_asset_public_link",
    "9ea3f3b840cbc88d16235c9c800062cc71a422ddf26db0e4f0922245d72dfbcc"
-  ],
-  [
-   "hadron_set_automation_read_grant",
-   "23c900b96b8590dadcf500395dffaaf9315d807e054963385d5eddd0cfdd0826"
-  ],
-  [
-   "hadron_revoke_automation_read_grant",
-   "378ab0401bb76c5dbb58321a01e706cea64699f2a2d6af0980cfec5c726e059a"
-  ],
-  [
-   "hadron_list_automation_read_grants",
-   "2862faf21b1e916be9cb8a7a38075bda08a8af09c6bbef6effc59329330a66ea"
   ],
   [
    "hadron_set_automation_team_snapshot_grant",
@@ -1280,7 +1244,7 @@
   ],
   [
    "hadron_get_instructions",
-   "e6d46d5e21d53f1645f4358e2dc260f76c0d4d1446265c9685aa0eb1635f252a"
+   "1271d7af73fc75f5ac0aaa3506e514ddff37c27e04fe46ffc19449896940a572"
   ],
   [
    "hadron_agent_processes",
@@ -1304,7 +1268,7 @@
   ],
   [
    "hadron_list_recovery_edges",
-   "4e0537a4440638ecb831a47499cf4a62a7e5c9763eca64d3ba462c5feebfc33f"
+   "a4ebfdc186aa5fbcfb82450998fbebba19364caa4df2947ddbcc87cd7a46fbfa"
   ],
   [
    "hadron_get_recovery_node",
@@ -1344,11 +1308,11 @@
   ],
   [
    "hadron_find_nodes",
-   "40e6b9803a0a379afafaf84981f68f6bd46f849a36bfe23a359c4b0f3fee0d53"
+   "8e8456e628d740fdf804a4a25cf4d28eda5d551306544d841f4b34b756ec30aa"
   ],
   [
    "hadron_get_node",
-   "198cc26fddae93bf9126edec940aecd5678e6641ff7154107e895d95be98847a"
+   "b3d01660a4b7910fd79bf4a69e807677b9a8200d2fcda9ef1d7d03a64f3a14ed"
   ],
   [
    "hadron_get_nodes",
@@ -1420,7 +1384,7 @@
   ],
   [
    "hadron_find_objects",
-   "93ab1892209c3e2843095021077bf443fe2030639517bd124aa6793db2c23afa"
+   "05ee5f8c4e3cd88213526150c457347bc1d2df66a0c77457364768959505cfc1"
   ],
   [
    "hadron_replace_text",
@@ -1448,7 +1412,7 @@
   ],
   [
    "hadron_run_action",
-   "a7f1672547bdfa0b541d084f7066619139d6e7008cb8d6fa82116c3b1542716b"
+   "65de7cd30599b5101c5e1c159ec661f2270a98c69465d435865764ec11d51945"
   ],
   [
    "hadron_get_run",
@@ -1456,7 +1420,7 @@
   ],
   [
    "hadron_run_task",
-   "768db08edcf098052ec087305a9723a847197f546f606453187556bf716b8ccc"
+   "2240becda72f259364c7d1e89b5f4d5405212d9832257d3b63131e46f4fd882b"
   ],
   [
    "hadron_start_session",
@@ -1473,6 +1437,10 @@
   [
    "hadron_validate",
    "b803dbc53a7f54e6a654c9e0ff4737e0f4791e3be5b015c8c4804f96d184d09f"
+  ],
+  [
+   "hadron_check_node_schema",
+   "f14334b1a531a591efb38f1f09471c10d6469a6a265b1b9f68f9dec1308dd59f"
   ],
   [
    "hadron_sync_graph",

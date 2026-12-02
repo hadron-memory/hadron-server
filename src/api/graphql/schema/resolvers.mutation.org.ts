@@ -1,6 +1,7 @@
 import { transportRateIdentity } from '../../../lib/rateLimit/identity.js';
 // orgMutations — extracted from resolvers.ts Mutation (split step 2). No behavior change.
 import { GraphQLError } from 'graphql';
+import { assertNoReservedJsonKey } from '../../../lib/jsonKeyReserved.js';
 import { generateId } from '../../../lib/id.js';
 import { encryptToken } from '../../../lib/tokenCrypto.js';
 import { parsePolicyLink } from '@hadron-memory/access-control';
@@ -368,6 +369,7 @@ export const orgMutations = {
           extensions: { code: 'BAD_USER_INPUT' },
         });
       }
+      assertNoReservedJsonKey({ policy }); // #5733: after the ADMIN gate, before any write
 
       // #376: reject a malformed org URN BEFORE storing or cascading it.
       // `propagateOrgUrnRename` treats `<orgUrn>:` as an unambiguous prefix

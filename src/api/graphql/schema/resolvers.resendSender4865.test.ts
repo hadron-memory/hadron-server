@@ -13,7 +13,7 @@ import { ApolloServer } from '@apollo/server';
 import { buildSchema, type GraphQLObjectType } from 'graphql';
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 import { db } from '../../../integrations/db/client.js';
-import { encryptResendApiKey } from '../../../lib/resendSenders.js';
+import { clearResendDomainVerifiedCacheForTests, encryptResendApiKey } from '../../../lib/resendSenders.js';
 import { cleanDb } from '../../../test/helpers.js';
 import { generateId } from '../../../lib/id.js';
 import { resolvers, type Context } from './resolvers.js';
@@ -169,8 +169,9 @@ describe('#4865 SDL', () => {
     expect(description).toContain('no record of the domain');
     expect(description).toContain('not configured');
     expect(description).toContain('failed or ran past its bound of 12 seconds');
-    expect(description).toContain('never cached');
-    expect(description).toContain('one tool call per sender');
+    // #4886: no longer read live each time; the bound is stated instead (pinned in the #4886 file).
+    expect(description).toContain('kept for 60 seconds');
+    expect(description).toContain('share one tool call');
     expect(description).toContain('A null says nothing about the domain');
     expect(description).toContain('hrn:node:hadronmemory.com:specs:cor:int:030:01');
   });
@@ -277,6 +278,7 @@ describe('#4865 null: the state could not be read', () => {
       [429, 'provider_rate_limited'],
       [504, 'upstream_timeout'],
     ] as const) {
+      clearResendDomainVerifiedCacheForTests(); // #4886: an answer is kept; each status here must be a fresh lookup
       fetchMock.mockResolvedValue(jsonResponse(status, { error, message: `${error}: see the tool logs` }));
       expect(await readField(row, ctxFor(member.id)), `HTTP ${status} ${error}`).toBeNull();
     }
@@ -308,6 +310,7 @@ describe('#4865 null: the state could not be read', () => {
       new Response('<html>login</html>', { status: 200, headers: { 'content-type': 'text/html' } }),
       jsonResponse(200, { ok: 'yes', domain: DOMAIN, status: 'verified' }),
     ]) {
+      clearResendDomainVerifiedCacheForTests(); // #4886: each malformed shape must be a fresh lookup
       fetchMock.mockResolvedValue(answer);
       expect(await readField(row, ctxFor(member.id))).toBeNull();
     }
@@ -391,6 +394,7 @@ describe('#4865 what is asked, and what is kept', () => {
     expect(sentRequest().body).toEqual({ domain: DOMAIN, apiKey: API_KEY });
 
     fetchMock.mockClear();
+    clearResendDomainVerifiedCacheForTests(); // #4886: same domain and key would be answered from the kept entry
     const bare = await resolvers.Mutation.updateResendSender(
       {},
       { ref: sender.id, from: 'ops@acme.example' },
@@ -423,6 +427,7 @@ describe('#4865 what is asked, and what is kept', () => {
     expect(JSON.stringify(data)).not.toContain(API_KEY);
     expect(data.resendSender.domainVerified).toBeNull();
     // The transport's own text is not repeated either.
+    clearResendDomainVerifiedCacheForTests(); // #4886: the failed answer above is kept; this must be a fresh lookup
     fetchMock.mockRejectedValue(new Error(`connect ECONNREFUSED ${API_KEY}`));
     expect(await readField(row, ctxFor(member.id))).toBeNull();
     expect(warn).toHaveBeenCalledTimes(2);

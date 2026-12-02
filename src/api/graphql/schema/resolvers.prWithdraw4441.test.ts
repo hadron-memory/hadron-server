@@ -77,9 +77,25 @@ beforeEach(async () => {
   sam = await worker('Sam', 'server-engineer', owner.id);
   mo = await worker('Mo', 'server-engineer', manager.id); // a worker whose holder manages the App
   build = await M.createAgentTask!({}, { input: { appRef: app.id, title: 'Build', source: 'synthetic', assignee: { user: author.id }, references: [{ kind: 'PULL_REQUEST', target: 'https://github.com/example/project/pull/1' }] } }, ctx(owner.id));
+  await M.setAppRoleList!({}, { appRef: app.id, purpose: 'REVIEW_WITHDRAW', roles: ['coordinator'] }, ctx(manager.id));
 });
 
 describe('#4441 the withdraw verb: who, on what, and the record', () => {
+  it('#4921 an empty list does not let a lead withdraw another person\'s verdict', async () => {
+    await M.setAppRoleList!({}, { appRef: app.id, purpose: 'REVIEW_WITHDRAW', roles: [] }, ctx(manager.id));
+    await db.worker.update({ where: { id: sam.id }, data: { reportsToWorkerId: peter.id } });
+    const { blind } = await negativeBlind();
+    await db.agentTask.update({ where: { id: build.id }, data: { assigneeUserId: null, assigneeWorkerId: peter.id } });
+    expect(await code(asWorker(peter, (c) => withdraw(blind, c)))).toBe('REVIEW_WITHDRAW_FORBIDDEN');
+    expect(await withdrawals(blind)).toHaveLength(0);
+  });
+  it('#4921 refuses an unlisted role and accepts the listed role irrespective of case', async () => {
+    const { blind } = await negativeBlind();
+    await M.setAppRoleList!({}, { appRef: app.id, purpose: 'REVIEW_WITHDRAW', roles: ['SERVER-ENGINEER'] }, ctx(manager.id));
+    await db.worker.update({ where: { id: sam.id }, data: { role: 'Server-Engineer' } });
+    expect(await code(asWorker(peter, (c) => withdraw(blind, c)))).toBe('REVIEW_WITHDRAW_FORBIDDEN');
+    expect(await code(asWorker(sam, (c) => withdraw(blind, c)))).toBe('RESOLVED');
+  });
   it('today a finished negative seat blocks the head and cannot be superseded (the reported state)', async () => {
     const { blind } = await negativeBlind();
     const r = await readiness();

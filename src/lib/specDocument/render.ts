@@ -7,7 +7,7 @@
  * and handed in as data; see `resolvers.specDocument.ts`.
  */
 import { stepFence, type OpenFence } from './fences.js';
-import { escapeUnterminatedHtml } from './unterminatedHtml.js';
+import { escapeUnterminatedHtml, neutraliseBodyEnd } from './unterminatedHtml.js';
 
 /** The ten spec type words (cor:spc:030:02). A name starts with one of them followed by `:`. */
 export const SPEC_TYPE_WORDS = [
@@ -283,7 +283,7 @@ const heading = (p: DocPart): string => escapeUnterminatedHtml(p.name === p.loc 
 function shownBody(p: DocPart, shift: boolean, links: ReadonlyMap<string, LinkResolution>, anchors: ReadonlyMap<string, string>, assigned: ReadonlySet<string>): string | null {
   if (p.isPlaceholder || p.superseded || p.body == null) return null;
   const { body } = splitAtClosingRule(p.body);
-  const cleaned = escapeUnterminatedHtml(renderLinks(cleanBody(body, shift), links, anchors));
+  const cleaned = neutraliseBodyEnd(renderLinks(cleanBody(body, shift), links, anchors));
   return cleaned === '' ? null : cleaned;
 }
 

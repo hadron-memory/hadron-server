@@ -22,7 +22,6 @@ export const DIRECT_USER_REFERENCES: ReadonlyArray<readonly [string, string] | r
   ['exchange_connections', 'user_id'],
   ['connection_grants', 'granted_by_user_id'],
   ['principal_grants', 'principal_id'],
-  ['user_api_keys', 'user_id', 'origin_sign_in_id'],
   ['auth_codes', 'user_id', 'sign_in_id'],
   ['auth_handoff_codes', 'user_id', 'sign_in_id'],
   ['app_runs', 'user_id'],
@@ -398,6 +397,10 @@ async function assertSourceActorRowsFresh(
       SELECT 'grant:' || id FROM grants
         WHERE user_id = ${sourceUserId} OR issuer_user_id = ${sourceUserId} OR requested_by_user_id = ${sourceUserId}
            OR verified_by = ${sourceUserId} OR revoked_by = ${sourceUserId}
+      UNION ALL
+      -- #5538: issuance can commit while the merge waits for the source anchor;
+      -- retry if its serializable snapshot cannot see a key that must be revoked.
+      SELECT 'key:' || id || ':' || coalesce(revoked_at::text, '') FROM user_api_keys WHERE user_id = ${sourceUserId}
     ) AS source_actor_rows ORDER BY row_key`;
   const snapshot = await tx.$queryRaw<Array<{ row_key: string }>>(rows);
   const fresh = await db.$queryRaw<Array<{ row_key: string }>>(rows);
@@ -692,14 +695,14 @@ async function runMergeTxn(
 
     // #1897 (Bindi P2-1, #2116): what descends from a sign-in is bound to the
     // sign-in's own user by composite FKs, and a sign-in's owner never changes,
-    // so a lineage key or code cannot follow the merge. They stay on the
-    // soft-deleted source, dead: the source's sign-ins end, its lineage keys
-    // are revoked and its unspent lineage codes are dropped. Rows with no
-    // lineage (legacy, direct issuance) are retargeted below as before.
+    // so a lineage key or code cannot follow the merge. The source's sign-ins
+    // end and its unspent lineage codes are dropped. All API keys stay on the
+    // source, and every live one is revoked (#5538; cor:api:010:02), regardless
+    // of lineage or the two accounts' roles.
     await tx.$executeRaw`UPDATE sign_ins SET ended_at = (CURRENT_TIMESTAMP AT TIME ZONE 'UTC'), end_reason = 'user-merged'
       WHERE user_id = ${sourceUserId} AND ended_at IS NULL`;
     await tx.$executeRaw`UPDATE user_api_keys SET revoked_at = (CURRENT_TIMESTAMP AT TIME ZONE 'UTC')
-      WHERE user_id = ${sourceUserId} AND origin_sign_in_id IS NOT NULL AND revoked_at IS NULL`;
+      WHERE user_id = ${sourceUserId} AND revoked_at IS NULL`;
     await tx.$executeRaw`DELETE FROM auth_codes WHERE user_id = ${sourceUserId} AND sign_in_id IS NOT NULL`;
     await tx.$executeRaw`DELETE FROM auth_handoff_codes WHERE user_id = ${sourceUserId} AND sign_in_id IS NOT NULL`;
 

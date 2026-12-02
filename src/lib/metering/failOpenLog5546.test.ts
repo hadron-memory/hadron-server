@@ -7,8 +7,8 @@
  * Both arms (a Prisma known-request error with its code and meta, any other error) keep their redaction posture: the
  * same arguments as before, no amount and no owner id added. Behaviour is unchanged: the call still returns null.
  *
- * Faults are injected through a proxy over the real client: `usageEvent.create` for the usage write (the no-run path
- * uses it directly), `$transaction` for the debit (`appendForLiveOwner` opens one; the no-run usage insert does not).
+ * Faults are injected through a proxy over the real client: `usageEvent.create` for the usage write, `creditLedgerEntry.create`
+ * for the debit, on the client and on every transaction client (#5675: both writes now run in one transaction).
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../integrations/db/client.js';
@@ -35,15 +35,27 @@ afterEach(() => { vi.unstubAllEnvs(); vi.restoreAllMocks(); });
 const prismaFault = () => new Prisma.PrismaClientKnownRequestError('fault 5546', { code: 'P2034', clientVersion: 'test', meta: { m: 1 } });
 const plainFault = () => new Error('fault 5546');
 
-/** The real client with one fault: on the usage write, or on the debit's transaction. */
+/**
+ * The real client with one fault: on the usage write, or on the debit's ledger insert. #5675: the unit and its debit are one
+ * transaction now, so each fault is placed on its own write wherever it runs (the client, or a transaction client the wrapped
+ * `$transaction` hands out), not on `$transaction` itself, which now carries the usage write too. The assertions are unchanged.
+ */
 function faulty(where: 'usage' | 'debit', fault: Error): PrismaClient {
-  return new Proxy(db, {
+  const failing = (client: PrismaClient): PrismaClient => new Proxy(client, {
     get(target, prop, receiver) {
-      if (where === 'debit' && prop === '$transaction') return async () => { throw fault; };
-      if (where === 'usage' && prop === 'usageEvent') {
-        return new Proxy(target.usageEvent, {
-          get(model, method, r) { return method === 'create' ? async () => { throw fault; } : Reflect.get(model, method, r); },
+      const model = where === 'usage' ? 'usageEvent' : 'creditLedgerEntry';
+      if (prop === model) {
+        return new Proxy((target as any)[model], {
+          get(m, method, r) { return method === 'create' ? async () => { throw fault; } : Reflect.get(m, method, r); },
         });
+      }
+      return Reflect.get(target, prop, receiver);
+    },
+  }) as PrismaClient;
+  return new Proxy(failing(db), {
+    get(target, prop, receiver) {
+      if (prop === '$transaction') {
+        return (fn: (tx: PrismaClient) => Promise<unknown>, opts?: unknown) => (db.$transaction as any)((tx: PrismaClient) => fn(failing(tx)), opts);
       }
       return Reflect.get(target, prop, receiver);
     },

@@ -61,23 +61,26 @@ export async function backendPid(c: Client): Promise<number> {
 }
 
 /**
- * Bounded poll, on `observer`, for the ONE expected waiter: a backend in this database waiting on a lock, whose current
- * statement matches `expect.query` and which is blocked by at least one of `expect.blockedBy`. Any other waiter, an
- * unrelated backend or one of the test's own statements waiting on something else, never satisfies it. Throws
- * `"no backend matching <query> blocked by [<pids>] within <dl.ms> ms"` when `dl` runs out.
+ * Bounded poll, on `observer`, for the ONE expected waiter: a backend in this database waiting on a lock, which is
+ * blocked by at least one of `expect.blockedBy` and whose current statement matches `expect.query` when given. Any
+ * other waiter, an unrelated backend or one of the test's own statements waiting on something else, never satisfies
+ * it. A caller that omits `query` states the mechanism-free property — "blocked by that backend, whatever the
+ * statement" — for stagings where the holder can block exactly one kind of statement, so the pin does not couple to
+ * the lock implementation's SQL spelling. Throws `"no backend matching <query> blocked by [<pids>] within <dl.ms> ms"`
+ * when `dl` runs out.
  */
 export async function waitBlocked(
-  observer: LockObserver, dl: Deadline, expect: { query: RegExp; blockedBy: number[] },
+  observer: LockObserver, dl: Deadline, expect: { query?: RegExp; blockedBy: number[] },
 ): Promise<Waiting> {
   for (;;) {
     await rows(observer, 'SELECT 1 AS ok FROM (SELECT pg_stat_clear_snapshot()) AS s');
     const r = await rows<{ pid: number; query: string; blockers: number[] }>(observer,
       `SELECT pid, query, pg_blocking_pids(pid) AS blockers FROM pg_stat_activity
         WHERE datname = current_database() AND pid <> pg_backend_pid() AND wait_event_type = 'Lock'`);
-    const hit = r.find((x) => expect.query.test(x.query) && x.blockers.some((b) => expect.blockedBy.includes(b)));
+    const hit = r.find((x) => (!expect.query || expect.query.test(x.query)) && x.blockers.some((b) => expect.blockedBy.includes(b)));
     if (hit) return hit;
     if (dl.left() === 0) {
-      throw new Error(`no backend matching ${expect.query} blocked by [${expect.blockedBy.join(', ')}] within ${dl.ms} ms`);
+      throw new Error(`no backend matching ${expect.query ?? '<any statement>'} blocked by [${expect.blockedBy.join(', ')}] within ${dl.ms} ms`);
     }
     await new Promise((res) => setTimeout(res, Math.min(25, dl.left())));
   }

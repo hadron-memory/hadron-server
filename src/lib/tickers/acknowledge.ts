@@ -59,8 +59,15 @@ export async function acknowledgeWakes(args: {
    * It must hold the rows it reads (the holder's row, the caller's memberships).
    */
   mayReadWorker: (proof: WakeProof, tx: Prisma.TransactionClient, txCtx: Context) => Promise<boolean>;
+  /** #5735: runs once, last in the transaction, when at least one proof was accepted as new. */
+  onAccepted?: (tx: Prisma.TransactionClient, now: Date) => Promise<void>;
   /** App-key scope locks for the complete batch, before any per-worker lock. */
   prepareWorkers?: (tx: Prisma.TransactionClient, proofs: readonly WakeProof[]) => Promise<void>;
+  /**
+   * #5799: runs inside the acknowledgement's transaction once every proof is decided and before it commits, with the counts, so a
+   * record of the call commits exactly when its acknowledgements do, and a throw aborts them. Not called for an empty batch, which opens no transaction.
+   */
+  beforeCommit?: (tx: Prisma.TransactionClient, result: AcknowledgeResult) => Promise<void>;
   now?: Date;
 }): Promise<AcknowledgeResult> {
   const { ctx, requester } = args;
@@ -254,6 +261,8 @@ export async function acknowledgeWakes(args: {
           ON CONFLICT (app_id, day) DO UPDATE SET wakes = app_wake_days.wakes + 1`);
       }
     }
+    if (acknowledged > 0) await args.onAccepted?.(tx, now);
+    await args.beforeCommit?.(tx, { acknowledged, unchanged });
     return { acknowledged, unchanged };
   }
 }
@@ -308,6 +317,8 @@ export async function acknowledgeBatchProofs(args: {
    * acknowledge this worker's batches: the S1 host/scope re-derivation (slice c). Same contract as `mayReadWorker`.
    */
   mayAckBatch: (proof: BatchProof, tx: Prisma.TransactionClient, txCtx: Context) => Promise<boolean>;
+  /** #5735: runs once, last in the transaction, when at least one batch moved a mark. */
+  onAccepted?: (tx: Prisma.TransactionClient, now: Date) => Promise<void>;
   now?: Date;
 }): Promise<AcknowledgeResult> {
   const { ctx, requester } = args;
@@ -386,6 +397,7 @@ export async function acknowledgeBatchProofs(args: {
       }
       if (advanced) acknowledged++; else unchanged++;
     }
+    if (acknowledged > 0) await args.onAccepted?.(tx, now);
     return { acknowledged, unchanged };
   }
 }

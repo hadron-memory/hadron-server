@@ -249,12 +249,12 @@ describe('w09: controls for a host loss or removal that overlaps a read (no kill
       expect((r.value as any).wakes.map((x: any) => x.worker.id)).toEqual([target]);
       expect(await readRecords(w.hostKeyId)).toBe(1);
     } else {
-      expect(codeOf(r.error)).toBe('APP_KEY_SCOPE_REQUIRED');
+      expect(codeOf(r.error)).toBe(change === 'loss' ? 'HOST_NOT_REGISTERED' : 'APP_KEY_SCOPE_REQUIRED');
       expect(await readRecords(w.hostKeyId)).toBe(0);
     }
     // The change is real, and a read after it sees only the later state.
     const after = await settle(due(keyCtx(w.hostKeyId)));
-    if (change === 'loss') expect(codeOf(after.error)).toBe('APP_KEY_SCOPE_REQUIRED');
+    if (change === 'loss') expect(codeOf(after.error)).toBe('HOST_NOT_REGISTERED');
     else expect((after.value as any).wakes).toEqual([]);
   }, 30_000);
 
@@ -271,7 +271,7 @@ describe('w09: controls for a host loss or removal that overlaps a read (no kill
       expect(await sweepLostHosts(db, new Date())).toBe(1);
     } else await register(HOST, []);
     const after = await settle(due(keyCtx(w.hostKeyId)));
-    if (change === 'loss') { expect(codeOf(after.error)).toBe('APP_KEY_SCOPE_REQUIRED'); expect(await readRecords(w.hostKeyId)).toBe(1); }
+    if (change === 'loss') { expect(codeOf(after.error)).toBe('HOST_NOT_REGISTERED'); expect(await readRecords(w.hostKeyId)).toBe(1); }
     else { expect((after.value as any).wakes).toEqual([]); expect(await readRecords(w.hostKeyId)).toBe(2); }
   }, 30_000);
 });

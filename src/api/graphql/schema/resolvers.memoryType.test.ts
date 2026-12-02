@@ -242,10 +242,12 @@ describe('updateAgent syncs the derived system-memory URN on rename', () => {
     );
 
     // Re-creating an agent at the vacated slug must succeed (previously the
-    // stale `reuse-me-system` memory blocked it on the URN-reclaim check).
+    // stale `reuse-me-system` memory blocked it on the URN-reclaim check). The
+    // slug is SUPPLIED: a derived one skips an address an alias still forwards
+    // (#5609, cor:urn:030:01 rule 2), and a supplied one may reuse it.
     const fresh = await resolvers.Mutation.createAgent(
       {},
-      { orgRef: orgA.id, name: 'reuse-me' },
+      { orgRef: orgA.id, name: 'reuse-me', slug: 'reuse-me' },
       adminCtx(),
     );
     expect(fresh.systemMemoryId).toBeTruthy();

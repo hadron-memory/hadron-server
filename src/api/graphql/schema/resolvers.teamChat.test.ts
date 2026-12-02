@@ -146,6 +146,21 @@ async function workerSession(userId: string, name = 'Iris'): Promise<{ workerId:
   return { workerId: worker.id, workerName: worker.name, sessionId };
 }
 
+/**
+ * The delivery-touch isolation fixture: a session whose worker is RETIRED (the
+ * #1540 keep-alive matches only an un-retired worker), with
+ * `startedAt`/`updatedAt` backdated five minutes — a "touched nothing"
+ * assertion has its stamp to judge against, and any bump can only come from
+ * the delivery touch.
+ */
+async function retiredStaleSession(userId: string, name = 'Mave'): Promise<{ sessionId: string; stale: Date }> {
+  const { sessionId } = await workerSession(userId, name);
+  await db.worker.update({ where: { id: (await db.session.findUniqueOrThrow({ where: { id: sessionId } })).workerId! }, data: { retiredAt: new Date() } });
+  const stale = new Date(Date.now() - 5 * 60_000);
+  await db.session.update({ where: { id: sessionId }, data: { startedAt: stale, updatedAt: stale } });
+  return { sessionId, stale };
+}
+
 describe('extractMentions — the one mention format', () => {
   it('extracts @tokens, lowercased, deduped, trailing punctuation dropped', () => {
     expect(extractMentions('@Iris please review, then ping @bob-1. Thanks @iris!')).toEqual([
@@ -303,10 +318,7 @@ describe('#1061/#5606 — team chat posts are counted as usage; delivery is not'
     // A session the touch WOULD bump absent the impersonation guard: the
     // target's own, with a retired worker so the #1540 keep-alive cannot
     // touch it either — only the delivery judgment is under test.
-    const { sessionId } = await workerSession(appMember.id, 'Ivy');
-    await db.worker.update({ where: { id: (await db.session.findUniqueOrThrow({ where: { id: sessionId } })).workerId! }, data: { retiredAt: new Date() } });
-    const stale = new Date(Date.now() - 5 * 60_000);
-    await db.session.update({ where: { id: sessionId }, data: { startedAt: stale, updatedAt: stale } });
+    const { sessionId, stale } = await retiredStaleSession(appMember.id, 'Ivy');
 
     // The impersonation org MUST match the App's, so the read is genuinely
     // ALLOWED — otherwise this would only be asserting that a FORBIDDEN throw
@@ -329,6 +341,19 @@ describe('#1061/#5606 — team chat posts are counted as usage; delivery is not'
     expect(await db.usageEvent.count({ where: { type: 'read' } })).toBe(baseline);
     const row = await db.session.findUniqueOrThrow({ where: { id: sessionId } });
     expect(row.updatedAt!.getTime()).toBe(stale.getTime());
+
+    // Positive control: the SAME read un-impersonated, same session — the
+    // delivery touch fires and the heartbeat moves (the worker is retired, so
+    // the bump can only be the touch). Without this the no-bump above could
+    // pass because the session was ineligible for some unrelated reason, not
+    // because the impersonation guard refused it.
+    const control = await Q.teamChatMessages(
+      {}, { appRef: app.id },
+      { db, userId: appMember.id, sessionId, roles: [] } as unknown as Context,
+    );
+    expect(control.items).toHaveLength(1);
+    const after = await db.session.findUniqueOrThrow({ where: { id: sessionId } });
+    expect(after.updatedAt!.getTime()).toBeGreaterThan(stale.getTime());
   });
 });
 

@@ -10,6 +10,8 @@ export function isAppKeyPrincipal(ctx: Context): boolean {
  * An ALLOWLIST (#3693): a column not named here is dropped from another principal's row, so a
  * new identity-bearing column fails closed. Every SDL field must be in exactly one of these two lists; the
  * classification test in resolvers.usageEventsIdentity3688.test.ts fails until a new field is placed.
+ * A COMPUTED field such as `correctedCostMicroCents` is governed by its own resolver, not by this list: the list only decides
+ * whether the field survives the row projection, while what the field reads, and for whom, is its resolver's to judge (#5679 item 8).
  */
 export const USAGE_VOLUME_FIELDS = [
   'id', 'type', 'nodeLoc', 'memoryId', 'model', 'tokensIn', 'tokensOut', 'provider', 'keyOwnerType', 'costMicroCents', 'correctedCostMicroCents', 'createdAt',

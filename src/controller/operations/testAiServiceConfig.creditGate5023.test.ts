@@ -36,7 +36,7 @@ beforeAll(async () => {
 afterAll(async () => { await new Promise<void>((r) => server.close(() => r())); });
 
 const M = resolvers.Mutation as unknown as {
-  testAiServiceConfig: (p: unknown, a: { id: string }, c: Context) => Promise<Record<string, any>>;
+  testAiServiceConfig: (p: unknown, a: { ref: string }, c: Context) => Promise<Record<string, any>>;
 };
 let orgId: string, platformAdmin: string;
 beforeEach(async () => {
@@ -59,7 +59,7 @@ describe('pin 12: the platform\'s own configuration test is never refused for wa
       data: { name: 'cfg-cg', provider: 'glm', model: 'GLM-5.3', endpoint: `${origin}/api/paas/v4`, apiKeyEncrypted: encryptToken('sk-saved-0123456789'), apiKeyPreview: '…6789', hadronServerId: host.id } as never,
     });
     const ctx = { db, roles: ['ADMIN'], userId: platformAdmin, organizationId: orgId } as Context;
-    const r = await M.testAiServiceConfig({}, { id: cfg.id }, ctx);
+    const r = await M.testAiServiceConfig({}, { ref: cfg.id }, ctx);
     expect(r.ok).toBe(true);
     expect(r.error).toBeNull();
     expect(hits).toBe(1);

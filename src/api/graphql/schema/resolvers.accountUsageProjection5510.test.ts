@@ -24,16 +24,27 @@ let teamMemoryId: string;
 let member: { id: string };
 
 beforeAll(() => undefined);
-beforeEach(async () => {
-  await cleanDb(db);
-  const n = Math.floor(Math.random() * 1_000_000_000);
+/**
+ * #5675 item 2: every unique value of the fixture (the organization's urn, the member's githubId and username) comes from this
+ * one per-run counter, never from Math.random, so no two fixtures in a run can share a githubId (P2002, as in #3216 and #5364).
+ * Each run has its own database clone, so a counter per run is enough.
+ */
+let fixtureSeq = 5_510_000;
+/** The fixture: an organization, its member, a team App and its shared memory. */
+async function buildAccountFixture() {
+  const n = ++fixtureSeq;
   const org = await db.organization.create({ data: { id: generateId(), name: 'AU', urn: `au5510-${n}.example` } });
-  member = await db.user.create({ data: { id: generateId(), githubId: 700_000 + n, githubUsername: `au5510-${n}`, roles: ['READER'] } });
+  const member = await db.user.create({ data: { id: generateId(), githubId: 700_000 + n, githubUsername: `au5510-${n}`, roles: ['READER'] } });
   const agentId = (await db.agent.create({ data: { id: generateId(), organizationId: org.id, name: 'Team', urn: `${org.urn}:team`, visibility: 'ORGANIZATION' } })).id;
-  app = await db.app.create({ data: { id: generateId(), organizationId: org.id, name: 'Team', urn: `${org.urn}:team` }, select: { id: true } });
+  const app = await db.app.create({ data: { id: generateId(), organizationId: org.id, name: 'Team', urn: `${org.urn}:team` }, select: { id: true } });
   await db.appAgent.create({ data: { appId: app.id, agentId } });
   await db.appMember.create({ data: { appId: app.id, userId: member.id, role: 'member' } });
-  teamMemoryId = (await db.memory.create({ data: { id: generateId(), organizationId: org.id, urn: `${org.urn}:team-shared`, name: 'shared', class: 'app', appId: app.id, sharedMemoryOfAgentId: agentId } })).id;
+  const teamMemoryId = (await db.memory.create({ data: { id: generateId(), organizationId: org.id, urn: `${org.urn}:team-shared`, name: 'shared', class: 'app', appId: app.id, sharedMemoryOfAgentId: agentId } })).id;
+  return { app, member, teamMemoryId };
+}
+beforeEach(async () => {
+  await cleanDb(db);
+  ({ app, member, teamMemoryId } = await buildAccountFixture());
 });
 
 async function snapshot(label: string, minutesAgo: number, sevenPct: number, resetsInHours = 100) {
@@ -67,5 +78,19 @@ describe('#5510 accountUsageProjection reflects the #5507 rules', () => {
   it('a fall restarts the series: three snapshots after it are INSUFFICIENT_DATA, however long the history before', async () => {
     for (let m = 600; m >= 0; m -= 15) await snapshot('fell', m, m > 30 ? steady(m, 40) : steady(m, 40) - 10);
     expect(seven(await proj('fell'))).toMatchObject({ status: 'INSUFFICIENT_DATA', reason: 'TOO_FEW_SNAPSHOTS', usedPct: 30, lowPctAtReset: null, runsOutAt: null });
+  });
+});
+
+describe('#5675 item 2: the fixture never repeats a githubId within a run', () => {
+  it('two fixtures built from the same draw still get distinct githubIds (Math.random stubbed)', async () => {
+    vi.spyOn(Math, 'random').mockReturnValue(0.5);
+    try {
+      const a = await buildAccountFixture();
+      const b = await buildAccountFixture();
+      const ids = await db.user.findMany({ where: { id: { in: [a.member.id, b.member.id] } }, select: { githubId: true } });
+      expect(new Set(ids.map((u) => u.githubId)).size).toBe(2);
+    } finally {
+      vi.restoreAllMocks();
+    }
   });
 });

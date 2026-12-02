@@ -60,7 +60,9 @@ import { loadWorkersActivity } from '../../api/graphql/schema/resolvers.worker.j
 import { toNaiveUtc } from '../sessionActivity.js';
 import { loadLastGapEnd } from './stallGap.js';
 import { ASSIGNED_EVENT_TYPES, ASSIGNEE_CLEARED_EVENT_TYPES, LEAD_CADENCE_EVENT_TYPES, PASSIVE_EVENT_TYPES, appendAlarmEvent, type AlarmChain, type AlarmEventType, type TaskParty } from './events.js';
+import { heldWorkerSql } from './hostDelivery.js';
 import { markStalled } from './availability.js';
+import { ACTIVITY_ENDED_ALARM_TYPES } from './activityMarks.js';
 import { appManagerUserIds } from '../auth/appManagement.js';
 import { isSerializationFailure } from './serializationFailure.js';
 
@@ -953,8 +955,9 @@ export async function endedAlarmEpisodeInstants(
   // whose start the record does not hold (a task seeded past the resolvers, or one assigned before the events) opens at
   // the row's own assignment stamp, or the episode's start. Each stint is clamped to the episode (#4298: from the alarm's
   // raise, where given): activity before the assignee held the task, or before that instant, never counts. Activity is the session's start, its heartbeat
-  // (not an auto-expiry's maintenance write) and an attributed usage event, as the roster counts it, never after the
-  // session ended. A latest-only value cannot say when it FIRST happened; this can.
+  // (not an auto-expiry's maintenance write), an attributed usage event, as the roster counts it, and a kept chat
+  // delivery instant (#5663, activityMarks.ts), never after the session ended. A latest-only value cannot say when it
+  // FIRST happened; the other three can.
   const assignments = (await db.agentTeamEvent.findMany({
     where: { taskId: { in: [...new Set(pairs.map((a) => a.taskId))] }, type: { in: [...ASSIGNED_EVENT_TYPES, ...ASSIGNEE_CLEARED_EVENT_TYPES] } },
     select: { taskId: true, appId: true, type: true, createdAt: true, payload: true },
@@ -1009,6 +1012,11 @@ export async function endedAlarmEpisodeInstants(
         CROSS JOIN LATERAL (
           SELECT s.started_at AS t
           UNION ALL SELECT s.updated_at WHERE s.auto_expired_at IS NULL
+          -- #5663: the delivery instants kept because the heartbeat above holds only the latest one and an auto-expired
+          -- session's is not read (session_activity_marks; the primary key serves the probe).
+          UNION ALL SELECT (SELECT m.delivered_at FROM session_activity_marks m WHERE m.session_id = s.id
+            AND m.delivered_at > p.lo AND m.delivered_at <= p.hi AND (s.ended_at IS NULL OR m.delivered_at <= s.ended_at)
+            ORDER BY m.delivered_at LIMIT 1)
           -- #4492: only the EARLIEST qualifying event can be the answer, so one index probe per (window, session)
           -- (usage_events_session_activity_idx), not every event of the window: a current holder's window runs to
           -- FOREVER, and on a long, dense session the range scan read its whole history per window (30 s for 300
@@ -1044,12 +1052,14 @@ export async function endedAlarmEpisodeInstants(
       // The FIRST start from the events: a hand-back clears the row's startedAt, so the row alone would lose an earlier start.
       'stall.not-started': [f?.started ?? row.startedAt, assigned, released, f?.startByEdit, f?.finishByEdit],
       // A hand-back leaves `started`, which ends every ordinary stall episode of the task (cor:agt:050:13); a finish-by one is kept.
-      'stall.no-progress': [assigned, released, f?.note, f?.finishByEdit, firstActivity, firstChildEnd, f?.handedBack],
+      'stall.no-progress': [assigned, released, f?.note, f?.finishByEdit, firstChildEnd, f?.handedBack],
       'assignment.unassignable': [assigned, released, f?.finishByEdit],
-      'stall.owner-unreactive': [assigned, firstActivity, f?.handedBack],
+      'stall.owner-unreactive': [assigned, f?.handedBack],
       'stall.finish-by': [f?.finishByEdit],
     };
-    const moves = [...(byRule[a.type] ?? []), row.finishedAt, row.cancelledAt]
+    // #5757: the holder's first activity ends exactly the types the mark writer keeps a delivery for (one shared list).
+    const endsOnFirstActivity = (ACTIVITY_ENDED_ALARM_TYPES as readonly string[]).includes(a.type);
+    const moves = [...(byRule[a.type] ?? []), ...(endsOnFirstActivity ? [firstActivity] : []), row.finishedAt, row.cancelledAt]
       .filter((d): d is Date => !!d && d.getTime() > from.getTime());
     out.set(key, moves.length ? new Date(Math.min(...moves.map((d) => d.getTime()))) : row.updatedAt && row.updatedAt.getTime() > from.getTime() ? row.updatedAt : now);
   }
@@ -1060,7 +1070,7 @@ export async function endedAlarmEpisodeInstants(
  * #3934 (cor:agt:050:20, V77) — the instant each of these alarms' OWN episode ended, by event id: the one answer the
  * wake schedule and the event reads share, for every kind of alarm.
  *   - a task alarm: {@link endedAlarmEpisodeInstants};
- *   - a dark-worker or lead-cadence alarm (task-less): the `ended_at` of its own episode row (#2755, #2763);
+ *   - a dark-worker, lead-cadence or relaunch-stuck alarm (task-less): the `ended_at` of its own episode row (#2755, #2763, #5704);
  *   - any other alarm (a post-limit alarm, #2014): no episode condition, so never.
  * An alarm absent from the map has not had its episode end. Acknowledgement is not here: it is the reader's to
  * combine, and the wake pass has already excluded acknowledged alarms. Writers: {@link recordEndedEscalations} and {@link freezeEndedEscalation}.
@@ -1097,6 +1107,18 @@ export async function alarmEpisodeEnds(
     const over = await db.teamDarkEpisode.findMany({ where: { eventId: { in: teamDarkIds }, endedAt: { not: null } }, select: { eventId: true, endedAt: true } });
     for (const e of over) out.set(e.eventId, e.endedAt as Date);
   }
+  // #5704: a relaunch-stuck alarm's episode ends when `relaunch_stuck_episodes` says so (cor:agt:050:20, V77).
+  const relaunchIds = alarms.filter((a) => a.type === 'alarm.relaunch-stuck').map((a) => a.id);
+  if (relaunchIds.length) {
+    const over = await db.relaunchStuckEpisode.findMany({ where: { eventId: { in: relaunchIds }, endedAt: { not: null } }, select: { eventId: true, endedAt: true } });
+    for (const e of over) out.set(e.eventId as string, e.endedAt as Date);
+  }
+  // #5735: a host-delivery alarm's episode ends at the host's next accepted acknowledgement (or with its App or host).
+  const deliveryIds = alarms.filter((a) => a.type === 'alarm.host-delivery').map((a) => a.id);
+  if (deliveryIds.length) {
+    const over = await db.hostDeliveryEpisode.findMany({ where: { eventId: { in: deliveryIds }, endedAt: { not: null } }, select: { eventId: true, endedAt: true } });
+    for (const e of over) out.set(e.eventId, e.endedAt as Date);
+  }
   // #4233: a stale-sweep alarm's episode ends when the host records its next run (or the App's sweep mode goes OFF).
   const sweepIds = alarms.filter((a) => a.type === 'alarm.stale-sweep').map((a) => a.id);
   if (sweepIds.length) {
@@ -1125,7 +1147,7 @@ export async function recordEndedEscalations(db: Db, now: Date): Promise<number>
       // re-asked every pass for ever.
       where: {
         severity: 'alarm', acknowledgedAt: null, escalationEnd: { is: null }, id: { gt: after },
-        type: { in: [...STALL_ALARM_TYPES, 'alarm.dark-worker', ...LEAD_CADENCE_EVENT_TYPES, 'alarm.stale-sweep'] },
+        type: { in: [...STALL_ALARM_TYPES, 'alarm.dark-worker', ...LEAD_CADENCE_EVENT_TYPES, 'alarm.stale-sweep', 'alarm.relaunch-stuck', 'alarm.host-delivery'] },
         app: { deletedAt: null, uninstalledAt: null },
       },
       select: { id: true, appId: true, taskId: true, type: true, episodeStart: true, createdAt: true },
@@ -1182,7 +1204,7 @@ export async function freezeEndedEscalation(
 export async function wakeDueOwners(db: PrismaClient, now = new Date()): Promise<number> {
   return db.$transaction(async (tx) => {
     const due = await tx.$queryRaw<{ eventId: string; chainIndex: number; appId: string; taskId: string | null; type: string; episodeStart: Date | null; raisedAt: Date }[]>`
-      SELECT w.event_id AS "eventId", w.chain_index AS "chainIndex", e.app_id AS "appId",
+      SELECT /* wake-due-owners */ w.event_id AS "eventId", w.chain_index AS "chainIndex", e.app_id AS "appId",
              e.task_id AS "taskId", e.type, e.episode_start AS "episodeStart", e.created_at AS "raisedAt"
       FROM agent_team_alarm_schedule w
       JOIN agent_team_events e ON e.id = w.event_id
@@ -1190,6 +1212,11 @@ export async function wakeDueOwners(db: PrismaClient, now = new Date()): Promise
         AND w.ended_at IS NULL
         AND w.due_at <= ${toNaiveUtc(now)}::timestamp
         AND e.acknowledged_at IS NULL
+        -- #5735 (R7): a held dark-worker alarm wakes nobody until it is released, which restarts its chain. An episode
+        -- that ended while held falls through, so its rows are closed below.
+        AND NOT (e.type = 'alarm.dark-worker' AND EXISTS (
+          SELECT 1 FROM dark_worker_episodes d WHERE d.event_id = e.id AND d.ended_at IS NULL
+            AND (d.held_at IS NOT NULL OR ${heldWorkerSql(Prisma.sql`d.app_id`, Prisma.sql`d.worker_id`)})))
         -- #4202: an alarm of one App naming a task of another wakes nobody and is never stamped (cor:agt:050:01, :19).
         AND NOT EXISTS (SELECT 1 FROM agent_tasks ft WHERE ft.id = e.task_id AND ft.app_id <> e.app_id)
       ORDER BY w.due_at, w.event_id, w.chain_index

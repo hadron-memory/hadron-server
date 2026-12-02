@@ -334,9 +334,20 @@ describe('#4175 a request\'s terms: written as asked, or skipped without abortin
     const entry = await node(a.mem, 'processes:daily');
     const with_ = (loc: string, extra: Record<string, unknown>) =>
       request(a, loc, entry, { properties: { action: 'schedule.create', values: { entryNode: entry }, ...extra } });
+    // #5686: the clock ticks 1 ms on every read while the `equal` terms are built, the worst case a loaded runner can
+    // produce. Equal bounds must come out equal whatever the clock does, or `equal` is a valid request and is written.
+    let tick = Date.now();
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => tick++);
+    let equal: { startsAt: string; expiresAt: string };
+    try {
+      const same = later(5); // one clock read for both bounds
+      equal = { startsAt: same, expiresAt: same };
+    } finally {
+      clock.mockRestore();
+    }
     const bad = await Promise.all([
       with_('zero', { maxUses: 0 }), with_('neg', { maxUses: -1 }), with_('frac', { maxUses: 2.5 }),
-      with_('inverted', { startsAt: later(48), expiresAt: later(1) }), with_('equal', { startsAt: later(5), expiresAt: later(5) }),
+      with_('inverted', { startsAt: later(48), expiresAt: later(1) }), with_('equal', equal),
       with_('baddate', { expiresAt: 'not a date' }),
     ]);
     // The valid one names another entry node, so it is not a twin of anything above.

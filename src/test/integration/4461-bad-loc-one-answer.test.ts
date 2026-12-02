@@ -6,8 +6,8 @@
  * Before the shared helper the ten sites answered two shapes: eight threw
  * `extensions.code = 'InvalidLocError'` with `loc` + `segment` (the caller's
  * whole input back, twice), two (`setAppMemoryWriteGrant`,
- * `setAutomationReadGrant`) threw `BAD_USER_INPUT` with the underlying message
- * (echo included) in the text.
+ * `setAutomationReadGrant`, both removed by #5446) threw `BAD_USER_INPUT` with
+ * the underlying message (echo included) in the text.
  *
  * A WIRE test in the #918 style (real express app, real GraphQL), because the
  * code that matters is the one the Apollo pipeline puts on the response.
@@ -247,24 +247,6 @@ describe('#4461 — every other site answers the same', () => {
     );
     expectOneAnswer(err, 'loc', 'invalid-charset');
   });
-  // #5404: both grant doors are retired and refuse DOOR_RETIRED before reading any argument, so a bad prefix is never parsed and
-  // never echoed. (`memory.write`'s prefix is judged by createGrant as GRANT_VALUES_INVALID, with no echo of the value.)
-  function expectRetiredNoEcho(err: { message: string; extensions?: Record<string, unknown> }) {
-    expect(err.extensions?.code).toBe('DOOR_RETIRED');
-    expect(JSON.stringify(err)).not.toContain(MARK);
-  }
-  it('setAppMemoryWriteGrant (prefix): was BAD_USER_INPUT with the echo in the text; retired (#5404), no echo', async () => {
-    const err = await graphqlError(
-      `mutation($a: String!, $m: String!, $p: String!) { setAppMemoryWriteGrant(appRef: $a, memoryRef: $m, prefix: $p) { id } }`,
-      { a: 'nope', m: memoryId, p: BAD },
-    );
-    expectRetiredNoEcho(err);
-  });
-  it('setAutomationReadGrant (prefix): was BAD_USER_INPUT with the echo in the text; retired (#5404), no echo', async () => {
-    const err = await graphqlError(
-      `mutation($a: String!, $k: String!, $i: ID!, $m: String!, $p: String) { setAutomationReadGrant(appRef: $a, triggerKind: $k, triggerId: $i, memoryRef: $m, prefix: $p) { id } }`,
-      { a: 'nope', k: 'SCHEDULE', i: generateId(), m: memoryId, p: BAD },
-    );
-    expectRetiredNoEcho(err);
-  });
+  // #5404 / #5446: setAppMemoryWriteGrant and setAutomationReadGrant were retired, then removed. `memory.write`'s prefix is
+  // judged by createGrant as GRANT_VALUES_INVALID, with no echo of the value.
 });

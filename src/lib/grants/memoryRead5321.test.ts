@@ -38,7 +38,7 @@ const signer = (userId: string, values: unknown, roles: string[] = []) =>
   requireActionIssuer(ctxOf(userId, roles), 'memory.read', w.appId, values).then(() => 'OK', (e: any) => e?.extensions?.code ?? String(e));
 
 /** A knowledge memory `owner` manages and nobody else reads: in an organization `owner` alone belongs to, as OWNER (a
- * user-owned memory is no grant target since #5345, `user-owned`). */
+ * user-owned memory is a target too since #5418, pinned in its own file). */
 async function userKb(owner: string) {
   const own = await db.organization.create({ data: { id: generateId(), name: `u-${generateId().slice(-8)}`, urn: `u-${generateId().slice(-8)}` } });
   await db.orgMember.create({ data: { organizationId: own.id, userId: owner, role: 'OWNER' } });
@@ -113,17 +113,18 @@ describe('creation admits the two forms (cor:acl:140:02)', () => {
     }
   });
 
-  it('a user-owned knowledge or group memory is never a target (#5345: the record gate refuses it to a principal with no user)', async () => {
+  it('a user-owned knowledge or group memory is a target (#5418, was refused by #5345): the record gate now has a grant arm', async () => {
     const { memoryReadTargetRefusal } = await import('./readGrant.js');
     const row = { id: generateId(), appId: null, organizationId: null, userId: null, deletedAt: null, isEncrypted: false,
       isInstallMemory: false, workerOf: [], userMemoryOfAgentId: null };
     for (const cls of ['knowledge', 'group']) {
-      expect(await memoryReadTargetRefusal(db as never, w.appId, { ...row, class: cls, ownerUserId: manager })).toBe('user-owned');
-      expect(await memoryReadTargetRefusal(db as never, w.appId, { ...row, class: cls, ownerUserId: null, organizationId: w.orgId })).toBeNull(); // the control
+      expect(await memoryReadTargetRefusal(db as never, w.appId, { ...row, class: cls, ownerUserId: manager })).toBeNull();
+      expect(await memoryReadTargetRefusal(db as never, w.appId, { ...row, class: cls, ownerUserId: null, organizationId: w.orgId })).toBeNull();
     }
-    // At creation (the same refusal as any other target) and at read: a grant written around the door reaches nothing.
+    // At creation: the door takes it like any other admissible target. The read it allows is pinned in
+    // src/api/graphql/schema/resolvers.userOwnedReadGrant5418.test.ts.
     const personsOwn = await db.memory.create({ data: { id: generateId(), name: 'po', urn: `p-${generateId().slice(-8)}:kb`, class: 'knowledge', visibility: null, ownerUserId: manager } as never });
-    expect(await code(create({ memory: personsOwn.id }))).toBe('GRANT_VALUES_INVALID');
+    expect(await code(create({ memory: personsOwn.id }))).toBe('OK');
   });
 
   it('only the grant\'s own App holds it: a worker, an agent, a person and another App are refused', async () => {
@@ -158,7 +159,7 @@ describe('who signs (MEMORY_READ_APPROVER)', () => {
     expect(await signer(reader, { memory: kb.id })).toBe('FORBIDDEN');
     expect(await signer(admin, { memory: kb.id })).toBe('FORBIDDEN');
     const platform = (await db.user.create({ data: { handle: `pa-${generateId().slice(-6)}`, roles: ['ADMIN'] } })).id;
-    // A platform admin does not manage a person's user-owned memory (since #5345 no grant target either: `user-owned`). For an
+    // A platform admin does not manage a person's user-owned memory, so does not sign for it (#5418 made it a target). For an
     // organization's memory the shared `requireMemoryManageAccess` decides, as for #2883.
     const personsOwn = await db.memory.create({ data: { id: generateId(), name: 'po', urn: `p-${generateId().slice(-8)}:kb`, class: 'knowledge', visibility: null, ownerUserId: reader } as never });
     expect(await signer(platform, { memory: [personsOwn.id] }, ['ADMIN'])).not.toBe('OK');

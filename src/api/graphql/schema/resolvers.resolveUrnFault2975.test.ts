@@ -110,7 +110,7 @@ beforeAll(async () => {
   urn.memory = { mine: `hrn:mem:${memory.urn}`, unknown: `hrn:mem:${org.urn}:no-such-mem` };
   urn.org = { mine: `hrn:org:${org.urn}`, unknown: `hrn:org:no-such-org-${s}` };
   urn.agent = { mine: `hrn:agent:${agent.urn}`, unknown: `hrn:agent:${org.urn}:no-such-agent` };
-  urn.action = { mine: `hrn:action:${agent.urn}:${CODE}`, unknown: `hrn:action:${org.urn}:no-such-agent:${CODE}` };
+  urn.action = { mine: `hrn:eventcode:${agent.urn}:${CODE}`, unknown: `hrn:eventcode:${org.urn}:no-such-agent:${CODE}` };
   urn.app = { mine: `hrn:app:${app.urn}`, unknown: `hrn:app:${org.urn}:no-such-app` };
   urn.user = { mine: `hrn:user:${owner.handle}`, unknown: `hrn:user:no-such-user-${s}` };
   // Ambiguous legacy addresses: two live rows of the kind share one legacyUrn.
@@ -121,7 +121,7 @@ beforeAll(async () => {
   });
   const app2 = await db.app.create({ data: { id: generateId(), name: 'fault-app-2', urn: `${org.urn}:fault-app-2`, organizationId: org.id } });
   ambiguous.agent = `hrn:agent:${org.urn}:old-agent`;
-  ambiguous.action = `hrn:action:${org.urn}:old-agent:${CODE}`;
+  ambiguous.action = `hrn:eventcode:${org.urn}:old-agent:${CODE}`;
   ambiguous.memory = `hrn:mem:${org.urn}:old-mem`;
   ambiguous.app = `hrn:app:${org.urn}:old-app`;
   await db.agent.updateMany({ where: { id: { in: [agent.id, created2.id] } }, data: { legacyUrn: lookup(ambiguous.agent) } });
@@ -200,7 +200,7 @@ describe('#2975 resolveUrn: refusals stay byte-identical (names nothing / not yo
   it('a malformed leaf names nothing: null with no error', async () => {
     for (const u of [
       urn.action!.mine.replace(CODE, 'BAD CODE!'), // charset
-      `hrn:action:${urn.agent!.mine.slice('hrn:agent:'.length)}`, // arity: no code
+      `hrn:eventcode:${urn.agent!.mine.slice('hrn:agent:'.length)}`, // arity: no code
       'hrn:agent:no-root-only', // not fully qualified
       'hrn:org:', // empty
     ]) {
@@ -227,7 +227,7 @@ describe('#2975 resolveUrn: refusals stay byte-identical (names nothing / not yo
   });
 
   it('Rico probe shapes: NUL / lone surrogate in the root segment answer null with no error', async () => {
-    for (const u of ['hrn:mem:a\0b:c', 'hrn:org:a\0b', 'hrn:user:a\0b', 'hrn:user:\uD800x', 'hrn:agent:a\0b:c', 'hrn:app:a\uDC00b:c', 'hrn:action:a\0b:c:d']) {
+    for (const u of ['hrn:mem:a\0b:c', 'hrn:org:a\0b', 'hrn:user:a\0b', 'hrn:user:\uD800x', 'hrn:agent:a\0b:c', 'hrn:app:a\uDC00b:c', 'hrn:eventcode:a\0b:c:d']) {
       const r = await gql('outsider', u);
       expect(r, JSON.stringify(u)).toEqual({ status: 200, data: { resolveUrn: null }, errors: undefined });
     }

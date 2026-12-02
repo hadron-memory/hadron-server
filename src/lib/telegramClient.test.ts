@@ -5,11 +5,13 @@
  * is shape-validated; and the bot token never survives into an error (message or extensions).
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { GraphQLError } from 'graphql';
 import {
   createTelegramToolConnection,
   deleteTelegramToolConnection,
   runTelegramOperation,
 } from './telegramClient.js';
+import { ToolInvalidIdentityError } from './chatToolInvalidIdentity.js';
 
 const TOKEN = '123456:SECRET-bot-token';
 const identity = { id: 'tool-1', provider: 'telegram', botId: '99', botUsername: 'IrisBot', displayName: 'Iris', status: 'ACTIVE' };
@@ -97,14 +99,32 @@ describe('telegramClient', () => {
     expect(JSON.stringify(u)).not.toContain('SECRET-bot-token');
   });
 
-  it('an identity that fails the shape check is refused AND its tool row is torn down (the tool already holds the token)', async () => {
+  it('an identity that fails the shape check is refused as the typed error NAMING the tool connection id, and the client itself deletes nothing (#5618: the doors record the guaranteed teardown)', async () => {
     const fetchMock = vi.fn().mockImplementation(async (_url: string, init: { method: string }) =>
       init.method === 'POST' ? jsonResponse(200, { ...identity, botUsername: '' }) : new Response('{}', { status: 200 }),
     );
     vi.stubGlobal('fetch', fetchMock);
+    const caught = await createTelegramToolConnection('telegram', { botToken: TOKEN, appId: 'app-1' }).then(
+      () => null,
+      (e: unknown) => e,
+    );
+    expect(caught).toBeInstanceOf(ToolInvalidIdentityError);
+    expect(caught).toBeInstanceOf(GraphQLError);
+    const e = caught as InstanceType<typeof ToolInvalidIdentityError>;
+    expect(e.message).toBe('Telegram service returned an invalid connection identity.');
+    expect(e.extensions?.code).toBe('TELEGRAM_TOOL_ERROR'); // the wire error is unchanged
+    expect(e.toolConnectionId).toBe('tool-1'); // the instance field the door records the intent from — never extensions
+    expect(e.extensions).not.toHaveProperty('toolConnectionId');
+    // The teardown is the RESOLVER's guaranteed path now (intent + at-once delete + sweep retry): the client makes no
+    // delete call of its own. Pinned end to end in resolvers.chatToolInvalidIdentity5618.test.ts.
+    await new Promise((r) => setTimeout(r, 20));
+    expect(fetchMock.mock.calls.filter((c) => (c[1] as RequestInit | undefined)?.method === 'DELETE')).toEqual([]);
+  });
+
+  it('an unusable identity that names NO usable id carries a null toolConnectionId (nothing an intent could name)', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockImplementation(async () => jsonResponse(200, { ...identity, id: ' ' })));
     const e = await codeOf(createTelegramToolConnection('telegram', { botToken: TOKEN, appId: 'app-1' }));
     expect(e.code).toBe('TELEGRAM_TOOL_ERROR');
-    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining('/connections/tool-1'), expect.objectContaining({ method: 'DELETE' })));
   });
 
   it('disconnect is best effort: it never throws and reports not-confirmed, unconfigured or unreachable (#4847)', async () => {

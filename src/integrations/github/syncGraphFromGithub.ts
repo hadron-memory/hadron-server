@@ -7,7 +7,7 @@ import { OWNER_LIMIT_NO_NUMBER_MESSAGE, OwnerLimitReachedError } from '../../lib
 import { GitCommandError } from './execGit.js';
 import { syncFailureText } from './syncErrorText.js';
 import { stampEmbeddingObligation } from '../../services/embedding/obligation.js';
-import { NOT_COMPILED_BOOT_PROMPT_WHERE, RETIRED_COMPILED_BOOT_PROMPT_NODE_TYPE, assertNoBootPromptRows, isCompiledBootPrompt, isCompiledBootPromptRole } from '../../lib/bootPrompt.js';
+import { BOOT_PROMPT_NODE_TYPE, NOT_COMPILED_BOOT_PROMPT_WHERE, RETIRED_COMPILED_BOOT_PROMPT_NODE_TYPE, assertNoBootPromptRows, isBootPromptPartRole, isCompiledBootPrompt, isCompiledBootPromptRole } from '../../lib/bootPrompt.js';
 import { currentActor } from '../../lib/requestActor.js';
 import { assertIncludesWritable, prospectiveNodeId, includeRefusalCode, storedIncludeTags, syncDerivedIncludesEdges } from '../../lib/includes/writeIncludes.js';
 import { runAsSystem } from '../../lib/requestActor.js';
@@ -145,6 +145,20 @@ export interface SkippedInvalidInclude {
   loc: string;
   code: string;
   message: string;
+}
+
+/**
+ * #5640 scope guard 2 / #5798 item 2: the repo-wins cleanup's hard deletes, under the `hadron.repo_wins_cleanup`
+ * marker that tells the root-page capture trigger these are not deletions made in Hadron. SETS the marker, deletes,
+ * then CLEARS it again, so the marker covers exactly this delete and nothing later in the sync's transaction (the
+ * only node hard delete in that transaction today is this one; its other deletes touch pending edges).
+ */
+export async function runRepoWinsCleanup(tx: Prisma.TransactionClient, where: Prisma.NodeWhereInput): Promise<void> {
+  await tx.$executeRaw`SELECT set_config('hadron.repo_wins_cleanup', 'on', true)`;
+  await tx.node.deleteMany({ where });
+  // #5798 item 2: the marker covers the cleanup's own deletes and nothing after them. A root-page deletion made later
+  // in this same transaction is a deletion the flag records; the capture reads an empty value as unset.
+  await tx.$executeRaw`SELECT set_config('hadron.repo_wins_cleanup', '', true)`;
 }
 
 export function describeSkippedUndeclaredRole(s: SkippedUndeclaredRole): string {
@@ -302,6 +316,12 @@ export async function updateNodeFromGitSync(
       const { tags: _keptTags, role: _keptRole, ...rest } = update;
       update = rest;
     }
+  }
+  // #5647 (cor:agt:040:05): a boot-prompt source or rule is type `system` whatever the file says. The database makes it
+  // so (trigger boot_prompt_part_type); applied here too, BEFORE the diff, so a file type the row never takes is not
+  // recorded as a change on every sync.
+  if (isBootPromptPartRole('role' in update ? (update.role as string | null) : locked.role)) {
+    update = { ...update, nodeType: BOOT_PROMPT_NODE_TYPE };
   }
   // Compare the logical JSON value, not Prisma's persistence-only null sentinel.
   const changes = diffNodeChanges(before, update.data === Prisma.DbNull ? { ...update, data: null } : update);
@@ -1592,7 +1612,16 @@ const syncGraphFromGithubAsSystem = async (
             : 0);
           // #1606 — a pruned (hard-deleted) target takes its comment threads.
           await hardDeleteThreadsOfTargets(tx, pruned.map((n) => n.id));
-          await tx.node.deleteMany({ where: cleanupWhere });
+          // #5640 scope guard 2: the repo-wins cleanup is NOT a deletion made in Hadron, so its
+          // hard deletes — a live row whose file the author removed from the repository, and a
+          // #5204 tombstone this pass purges (cleanupWhere does not filter on deleted_at) — must
+          // not stamp memories.root_page_removed_at. The capture trigger in
+          // prisma/git-mirror-obligation-invariants.sql ignores deletes made under the marker
+          // runRepoWinsCleanup sets around this one delete (#5798: cleared right after it, so a
+          // later deletion in this transaction is recorded). The CLEAR trigger deliberately does not
+          // read it: a live node landing at the slug loc through this same import still clears the
+          // flag (the restore leg of the coordinator's condition 1).
+          await runRepoWinsCleanup(tx, cleanupWhere);
         }
       }
       // A suppressed cleanup cannot prove that an old write-branch import is

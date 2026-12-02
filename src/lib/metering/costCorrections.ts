@@ -14,6 +14,10 @@
  *   recorded row and is never selected.
  * - "Charged" is the existence of the unit's debit on the ledger, never its recorded markup (a debit can fail after the unit
  *   is inserted, leaving a markup and no entry).
+ * - The corrected charge's markup is the corrected row's own, else the unit's recorded markup, else the fleet default in force
+ *   at correction time (markupBpFor). The third arm covers only a charged unit with no recorded markup, a state no server
+ *   writer produces (the writer that records a unit's price row writes its markup in the same insert whenever it debits) but no
+ *   CHECK forbids; pin 1e (#5679 item 1).
  * - The adjustment is previous charge minus corrected charge: positive returns credit to an overcharged account. The previous
  *   charge is the newest correction's charge, else the debit's magnitude. A zero difference writes the correction and no
  *   adjustment (A1's adjustCredits refuses zero). A deleted owner gets the correction and no adjustment (#5352: the append
@@ -33,6 +37,20 @@ export const COST_CORRECTION_LOCK_CLASS = 'usage-cost-correction';
 /** One call's transaction: a 1,000-unit batch is about three statements per unit. */
 const TX_TIMEOUT_MS = 120_000;
 const TX_MAX_WAIT_MS = 30_000;
+
+/**
+ * #5675 item 1: the writer's own invariant broke. A unit with a live debit is charged, so its corrected charge is never null;
+ * the adjustment below is skipped when it is null, and that skip is right only for a unit never charged. Thrown before the
+ * correction row is written, so the whole call rolls back and nothing is skipped silently
+ * (hrn:node:hadronmemory.com:specs:cor:dmo:170:06). Unreachable while `applyMarkupBp` returns a bigint for every input; it is a
+ * tripwire for a later writer or a change to that function. Not an input fault: the GraphQL door answers it as an internal error.
+ */
+export class CostCorrectionChargeMissingError extends Error {
+  constructor() {
+    super('A charged unit has no corrected charge; nothing was written.');
+    this.name = 'CostCorrectionChargeMissingError';
+  }
+}
 
 /** An input fault, judged before any write. The GraphQL door maps it to BAD_USER_INPUT. */
 export class CostCorrectionInputError extends Error {
@@ -141,13 +159,16 @@ export async function correctUsageCosts(db: Db, params: CorrectUsageCostsParams)
     for (const unit of units) {
       const cost = computeCostMicroCents(corrected, unit.tokens_in ?? 0, unit.tokens_out ?? 0);
       const debit = debitOf.get(unit.id);
-      // Charged = a debit on the ledger. The corrected charge uses the corrected row's markup, else the unit's recorded one.
+      // Charged = a debit on the ledger. The corrected charge uses the corrected row's markup, else the unit's recorded one, else
+      // the fleet default (only for a charged unit with no recorded markup; see the money rules above).
       const correctedCharge = debit
         ? applyMarkupBp(cost, corrected.markupBasisPoints ?? unit.markup_basis_points ?? markupBpFor(corrected))
         : null;
       const previousCharge = unit.newest_correction_id != null
         ? (unit.newest_charge != null ? BigInt(unit.newest_charge) : null)
         : (debit ? -BigInt(debit.amount) : null);
+      // #5675 item 1: judged before this unit's correction is written; the throw rolls the whole call back.
+      if (debit && correctedCharge == null) throw new CostCorrectionChargeMissingError();
       const id = generateId();
       await tx.usageCostCorrection.create({
         data: {

@@ -36,7 +36,8 @@ import { isStatementTimeout, vectorSearchTimeoutMs } from '../../../services/emb
 import { emitNodeUrnV2, bestEffortFlatNodeUrn } from '../../../lib/urnEmit.js';
 import { getRetrievalProvider } from '../../../lib/retrieval/postgres.js';
 import { UNQUALIFIED_SEARCH_EXCLUDED_NODE_TYPES } from '../../../lib/retrieval/defaultNodeTypes.js';
-import { checkNodeTypesFilter, NodeTypesFilterError } from '../../../lib/retrieval/nodeTypeList.js';
+import { checkAllNodeTypesFilter, checkNodeTypesFilter, NodeTypesFilterError } from '../../../lib/retrieval/nodeTypeList.js';
+import { checkLocsFilter, LocsFilterError } from '../../../lib/retrieval/locList.js';
 import { assertRegexPatternAllowed } from '../../../lib/retrieval/regexGuard.js';
 import { readIdentifierQuery } from '../../../lib/retrieval/identifierQuery.js';
 import { ENCRYPTED_DATA_LEFT_OUT } from '../../../lib/retrieval/encryptedDataNotice.js';
@@ -80,15 +81,18 @@ import { resolveNamedScopeForQuery, scopeInfoOf, mergeDegraded as mergeDegradedC
 import { resolveAppRunRef } from '../../../lib/entityRef/appRunRef.js';
 import { resolveWorkerRef } from '../../../lib/entityRef/workerRef.js';
 import { resolveGrantRef } from '../../../lib/entityRef/grantRef.js';
+import { resolveAppKeyUrn } from '../../../lib/entityRef/appKeyRef.js';
+import { isAppKeyInventoryReader } from './appKeyManagement.js';
+import { parseAppEventUrn } from '../../../lib/entityRef/appEventRef.js';
 import { getGrantForWorker } from '../../../lib/grants/read.js';
 import { branchAdmitsLoc } from '../../../lib/grants/readGrant.js';
 import { branchAwareScopeWhere, branchesWithin, branchSqlRows, branchRestrictionWhere, NO_BRANCHES, type BranchScopes } from '../../../lib/grants/branchRead.js';
 import { resolveGrantReader } from './resolvers.grant.js';
 import { requireWorkerProfileAccess } from './resolvers.worker.js';
-import { withReadableTask } from './resolvers.agentTask.js';
+import { withReadableTask, withReadableApp } from './resolvers.agentTask.js';
 import { parseTaskHandle } from '../../../lib/agentTasks/handle.js';
 import { resolveNodeRevRef } from '../../../lib/entityRef/nodeRevRef.js';
-import { resolveMemoryRef } from '../../../lib/entityRef/memoryRef.js';
+import { resolveMemoryRef, resolveReadableMemoryRef } from '../../../lib/entityRef/memoryRef.js';
 import { MemoryNotFoundError } from '../../../lib/asset/gate.js';
 import { resolveNodeRefForCaller } from './resolvers.nodeRefAccess.js';
 import { recoveryMemoryIds } from './resolvers.recovery.js';
@@ -116,6 +120,7 @@ import {
   memoryAccessFilter,
   isMemoryReadableCached,
   loadMemoryUrn,
+  safeCanonicalUrn,
   CONTENT_RAW_DEFAULT,
   readAiServiceConfigByUrn,
   aiConfigOwnerOf,
@@ -140,14 +145,29 @@ import { canReadAppRun } from './resolvers.appRun.js';
 
 /**
  * #3113 — the validated `filter.nodeTypes` list (or null), refused as
- * BAD_USER_INPUT. Pure, so findNodes and appNodes run it before admission, scope
+ * BAD_USER_INPUT. #5637: it first judges `filter.allNodeTypes` (true together with `nodeType` or `nodeTypes` is the same
+ * refusal), so a mixed request always gets that answer; the boolean itself is read as `filter.allNodeTypes === true`. Pure, so findNodes and appNodes run it before admission, scope
  * resolution and every early return: a bad list is never silently ignored.
  */
-function nodeTypesOrRefuse(filter: Parameters<typeof checkNodeTypesFilter>[0], surface: string): string[] | null {
+function nodeTypesOrRefuse(filter: Parameters<typeof checkNodeTypesFilter>[0] & Parameters<typeof checkAllNodeTypesFilter>[0], surface: string): string[] | null {
   try {
+    checkAllNodeTypesFilter(filter, surface); // #5637: first, so a mixed request always gets the allNodeTypes answer
     return checkNodeTypesFilter(filter, surface);
   } catch (e) {
     if (e instanceof NodeTypesFilterError) throw new GraphQLError(e.message, { extensions: { code: 'BAD_USER_INPUT' } });
+    throw e;
+  }
+}
+
+/**
+ * #5556 — the validated `filter.locs` list (or null), refused as BAD_USER_INPUT. Pure, so findNodes runs it before
+ * admission, scope resolution and every early return, like {@link nodeTypesOrRefuse}.
+ */
+function locsOrRefuse(filter: Parameters<typeof checkLocsFilter>[0], surface: string): string[] | null {
+  try {
+    return checkLocsFilter(filter, surface);
+  } catch (e) {
+    if (e instanceof LocsFilterError) throw new GraphQLError(e.message, { extensions: { code: 'BAD_USER_INPUT' } });
     throw e;
   }
 }
@@ -165,6 +185,8 @@ export interface FindNodesArgs {
     nodeType?: string | null;
     /** #3113 — an explicit list of node types (a union); see `checkNodeTypesFilter`. */
     nodeTypes?: string[] | null;
+    /** #5637 — every node type; lifts only the node-type default. */
+    allNodeTypes?: boolean | null;
     /** #1608 — CONTENT (default) | COMMENTS | ALL (cor:dmo:110:08). */
     contentScope?: ContentScope | null;
     objectType?: string | null;
@@ -175,6 +197,8 @@ export interface FindNodesArgs {
     locPrefix?: string | null;
     /** #2832 — direct children of this loc only ("" = top level); null/absent = no filter. */
     childrenOf?: string | null;
+    /** #5556 — an explicit, bounded list of locs, a union of exact equality; see `checkLocsFilter`. */
+    locs?: string[] | null;
     createdBy?: string | null;
     updatedAfter?: string | null;
     updatedBefore?: string | null;
@@ -308,6 +332,8 @@ type AppNodesFilter = {
     nodeType?: string | null;
     /** #3113 */
     nodeTypes?: string[] | null;
+    /** #5637 — accepted and ignored: appNodes applies no node-type default. */
+    allNodeTypes?: boolean | null;
     objectType?: string | null;
     tags?: string[] | null;
     isRunnable?: boolean | null;
@@ -315,6 +341,8 @@ type AppNodesFilter = {
     locPrefix?: string | null;
     /** #2832 — findNodes only; rejected by both App list forms. */
     childrenOf?: string | null;
+    /** #5556 — findNodes only; rejected by both App list forms. */
+    locs?: unknown;
     /** #3427 — findNodes only; rejected by both App list forms (an empty `{}` counts as present). */
     where?: unknown;
     createdBy?: string | null;
@@ -345,6 +373,10 @@ async function appNodesRead(ctx: Context, appRef: string, filter: AppNodesFilter
   }
   if (filter?.childrenOf != null) {
     throw new GraphQLError('appNodes: filter.childrenOf is not supported. Use findNodes to read direct children.', { extensions: { code: 'BAD_USER_INPUT' } });
+  }
+  // #5556: the same kind of refusal, before the App lookup; the list is never echoed.
+  if (filter?.locs != null) {
+    throw new GraphQLError('appNodes: filter.locs is not supported. Use findNodes to read the nodes at a list of locs.', { extensions: { code: 'BAD_USER_INPUT' } });
   }
   // #3427: `where` is the same kind of refusal, before the App lookup and with a fixed message (the predicate is never echoed).
   if (filter?.where != null) {
@@ -754,13 +786,6 @@ export const nodeQueries = {
         if (await isMemoryReadableCached(ctx, edge.target!.memoryId)) visibleEdges.push(edge);
       }
 
-      // Args are typed JSON on the wire; the assembler substitutes strings.
-      const stringArgs = args
-        ? Object.fromEntries(
-            Object.entries(args).map(([k, v]) => [k, typeof v === 'string' ? v : JSON.stringify(v)]),
-          )
-        : undefined;
-
       // #1061 — a render returns the node's assembled content, so it counts as
       // a read of the run node AND of every dependency inlined into the bundle.
       // Collected from the assembler's own `onTargetInlined` hook rather than
@@ -783,12 +808,12 @@ export const nodeQueries = {
       const foreignReader = foreignIncludeReader(ctx.db, ctx);
       const bundle = await assembleRunNodePrompt(
         { ...node, outgoingEdges: visibleEdges } as never,
-        stringArgs,
+        args,
         {
           memoryUrnOf: (memoryId: string) =>
             loadMemoryUrn(ctx, memoryId).then((u: string | null) => u ?? memoryId),
           // #40: each compiled piece is served, so it counts toward the request's aggregate.
-          compileTemplate: (content: string, data: Record<string, string> | null, memoryId: string) =>
+          compileTemplate: (content: string, data: Record<string, unknown> | null, memoryId: string) =>
             compileTemplate(content, data, memoryId, ctx.db, {}, undefined, { foreignReader }).then(text => chargeRequestServed(ctx, content, text)),
           // visibleEdges was already filtered through this caller's read gate.
           includeTarget: target => !!target,
@@ -970,21 +995,25 @@ export const nodeQueries = {
           }
           return { kind: 'agent', id };
         }
-        case 'action': {
-          // #2610 — hrn:action:<root>:<agent-slug>:<code> (cor:urn:010:01,
-          // Proposed). The root + slug name the ONE Agent whose system memory
+        // #3669 (ruling 0251): the retired `hrn:action` register spelling has
+        // no arm. It falls to `default` and answers exactly as a URN that names
+        // nothing, for as long as no grant-action URN can take that shape; it is
+        // never normalized to `eventcode`.
+        case 'eventcode': {
+          // #2610 — hrn:eventcode:<root>:<agent-slug>:<code> (cor:urn:010:01; the
+          // type word renamed from `action` by #3669, ruling 0240 point 12). The root + slug name the ONE Agent whose system memory
           // holds the entry at `register:<code>`; the leaf is the code, 1:1
           // with that register node — a computed SECOND address, whose node URN
           // keeps resolving through the `node` arm above. The URN names the
           // entry in one Agent on purpose: no nearest-first fallthrough of the
           // Agent's extends chain here (a child Agent's override entry
           // addresses under its own slug; chain resolution stays with the
-          // code-lookup surface), so `hrn:action:…:child:<code>` with no entry
+          // code-lookup surface), so `hrn:eventcode:…:child:<code>` with no entry
           // in the child's own memory names nothing.
           let agentId: string;
           let code: string;
           try {
-            const parsed = parseUrnV2(baseUrn); // fixed 'action' arity: [agent-slug, code]
+            const parsed = parseUrnV2(baseUrn); // fixed 'eventcode' arity: [agent-slug, code]
             [code] = parsed.segments.slice(1);
             ({ id: agentId } = await resolveAgentRef(
               ctx.db,
@@ -1047,7 +1076,7 @@ export const nodeQueries = {
           // alias heal can cross memories, and the `node` arm reports
           // node.memoryId — parity here means a caller holding both addresses
           // sees one memory, not the system memory the ref STARTED from.
-          return { kind: 'action', id: entryId, memoryId: entry.memoryId };
+          return { kind: 'eventcode', id: entryId, memoryId: entry.memoryId };
         }
         case 'app': {
           let id: string;
@@ -1134,6 +1163,32 @@ export const nodeQueries = {
             organizationId: run.organizationId,
             ...(fragment ? { fragment } : {}),
           };
+        }
+        case 'appkey': {
+          // #4528 (cor:urn:010:01's App key row, Holger's answer A, 2026-11-26):
+          // hrn:appkey:<root>:<app-slug>:<key-id>, an identity only (it grants nothing).
+          // The App resolves BY REFERENCE (its rename alias map) and the key is looked
+          // up inside it, so another App's key id under this slug names nothing. Behind
+          // the gate `App.keys` applies — whoever manages the App, as themselves, never
+          // through a worker session (cor:dmo:050:05, cor:dmo:050:12 S6): one predicate,
+          // so the URN never resolves for a caller the key list refuses. Every refusal
+          // (unreadable, foreign, malformed, wrong arity, missing) is the one null, with
+          // no existence oracle (cor:api:140:02): resolveUrn conceals what a ref door
+          // would refuse as URN_NOT_QUALIFIED, as the grant arm does.
+          let resolved: { id: string; appId: string };
+          try {
+            resolved = await resolveAppKeyUrn(ctx.db, baseUrn);
+          } catch (error) {
+            if (!refNamesNothing(error)) throw error;
+            return null;
+          }
+          const app = await ctx.db.app.findUnique({
+            where: { id: resolved.appId },
+            select: { id: true, organizationId: true, ownerUserId: true, deletedAt: true },
+          });
+          if (!app || app.deletedAt) return null;
+          if (!(await isAppKeyInventoryReader(ctx, app))) return null;
+          return { kind: 'appkey', id: resolved.id, organizationId: app.organizationId };
         }
         case 'worker': {
           // #991: hrn:worker:<root>:<app-slug>:<worker-slug>.
@@ -1225,6 +1280,36 @@ export const nodeQueries = {
             select: { organizationId: true },
           });
           return { kind: 'grant', id: resolved.id, organizationId: app?.organizationId ?? null };
+        }
+        case 'appevent': {
+          // #3941 (hrn:node:hadronmemory.com:specs:cor:urn:010:01, App event row): hrn:appevent:<root>:<app-slug>:<event-id>,
+          // the URN AgentTeamEvent.urn emits. In this order: parse; the App BY REFERENCE (its rename alias map), inside
+          // the gate agentTeamEvents applies (withReadableApp: an App participant or the App's own key,
+          // hrn:node:hadronmemory.com:specs:cor:agt:050:21, :23); only then the event, scoped to THAT App, so another
+          // App's event id under this slug names nothing. Nothing tells events apart before the gate. Every refusal
+          // is the one null (hrn:node:hadronmemory.com:specs:cor:api:180:01).
+          let appRef: string;
+          let eventId: string;
+          try {
+            const parsed = parseAppEventUrn(baseUrn);
+            appRef = composeUrnV2('app', parsed.root, parsed.appSlug);
+            eventId = parsed.eventId;
+          } catch (error) {
+            if (!refNamesNothing(error)) throw error;
+            return null;
+          }
+          try {
+            return await withReadableApp(ctx, appRef, async (c, app) => {
+              const event = await c.db.agentTeamEvent.findFirst({ where: { id: eventId, appId: app.id }, select: { id: true } });
+              return event ? { kind: 'appevent', id: event.id, organizationId: app.organizationId } : null;
+            });
+          } catch (error) {
+            // The gate's refusal (an unknown, unreadable or ambiguous App reference answers APP_NOT_FOUND) is the
+            // uniform null; any other error, a fault included, propagates (#2975).
+            if (error instanceof GraphQLError && error.extensions?.code === 'APP_NOT_FOUND') return null;
+            if (!refNamesNothing(error, { ambiguousNamesNothing: true })) throw error;
+            return null;
+          }
         }
         case 'aiconf': {
           // #3857 (V63): hrn:aiconf:... behind the config's own read gate, the
@@ -1416,7 +1501,11 @@ export const nodeQueries = {
         // when absent: that caller may already see the memory.) `allowed` is
         // the node-content gate this resolver already computed, so the
         // concealment costs no second authorization round (@copilot, #1350).
-        const { id: scopedMemoryId } = await resolveMemoryRef(ctx.db, memoryRef);
+        // #5779 (cor:urn:030:02): an ambiguous `memory:` whose claimants this caller can read none of answers the
+        // same MEMORY_NOT_FOUND, judged under this door's own gate (a branch-only memory counts as readable here).
+        const { id: scopedMemoryId } = await resolveReadableMemoryRef(
+          ctx.db, memoryRef, async (id) => branches.has(id) || (await allowed(id)),
+        );
         const branchOnlyScope = branches.has(scopedMemoryId) && !(await allowed(scopedMemoryId));
         if (!branchOnlyScope && !(await allowed(scopedMemoryId))) throw new MemoryNotFoundError(memoryRef);
         const node = await ctx.db.node.findFirst({
@@ -1651,6 +1740,7 @@ export const nodeQueries = {
         throw new GraphQLError('findNodes `expand` must be an integer in [0, 3].', { extensions: { code: 'BAD_USER_INPUT' } });
       }
       nodeTypesOrRefuse(args.filter, 'findNodes');
+      locsOrRefuse(args.filter, 'findNodes'); // #5556: before admission, scope work and every early return
       await admitOperationRate(ctx, ctx.db, 'FAN_OUT_READS', ctx.limiterIdentity ?? transportRateIdentity(ctx));
       const { scope, appRef, ...coreArgs } = args;
 
@@ -1665,6 +1755,7 @@ export const nodeQueries = {
       }: FindNodesArgs) => {
       let f = filter ?? {};
       const nodeTypes = nodeTypesOrRefuse(f, 'findNodes'); // #3113 — already refused above; the validated list
+      const locList = locsOrRefuse(f, 'findNodes'); // #5556 — already refused above; the validated, de-duplicated list
 
       // ── (spec 049 scope handling lives in the wrapper at the end of core) ──
       const { limit: finalLimit, offset: off } = normalizeFindNodesPaging(limit, offset);
@@ -1829,7 +1920,7 @@ export const nodeQueries = {
         // orthogonal to the memory-class exclusion above).
         // #3113 — an explicit list (validated above) is explicit too: it narrows
         // to the named types and replaces the default.
-        ...(nodeTypes ? { nodeType: { in: nodeTypes } } : f.nodeType ? { nodeType: f.nodeType } : { nodeType: { notIn: [...UNQUALIFIED_SEARCH_EXCLUDED_NODE_TYPES] } }),
+        ...(nodeTypes ? { nodeType: { in: nodeTypes } } : f.nodeType ? { nodeType: f.nodeType } : f.allNodeTypes === true ? {} : { nodeType: { notIn: [...UNQUALIFIED_SEARCH_EXCLUDED_NODE_TYPES] } }), // #5637: allNodeTypes lifts this default only
         ...(f.objectType ? { objectType: f.objectType } : {}),
         ...(f.isRunnable != null ? { isRunnable: f.isRunnable } : {}),
         ...(f.role != null
@@ -1855,6 +1946,8 @@ export const nodeQueries = {
         // by default. Both ride AND so neither clobbers the nodeType key above.
         AND: [
           ...(branchWhere ? [branchWhere] : []),
+          // #5556 — exact loc equality over the list. In AND, not a top-level `loc` key, so it never replaces locPrefix.
+          ...(locList ? [{ loc: { in: locList } }] : []),
           ...(f.includeDeleted ? [{ OR: [{ deletedAt: null }, { memoryId: { in: recoverableIds }, nodeType: { not: COMMENT_NODE_TYPE } }] }] : []),
           ...(f.minted != null ? [mintedPrismaWhere(f.minted)] : []),
           ...(f.approvalState != null || f.minted != null ? [{ nodeType: { not: COMMENT_NODE_TYPE } }] : []),
@@ -1884,6 +1977,7 @@ export const nodeQueries = {
         ...(branchScope.size > 0 ? { branches: branchSqlRows(branchScope) } : {}),
         nodeType: f.nodeType ?? null,
         nodeTypes,
+        allNodeTypes: f.allNodeTypes === true, // #5637 (validated above: never with nodeType/nodeTypes)
         objectType: f.objectType ?? null,
         isRunnable: f.isRunnable ?? null,
         hasOpenThreads: f.hasOpenThreads ?? null, syntheticCommentMemoryIds,
@@ -1891,6 +1985,7 @@ export const nodeQueries = {
         tags: f.tags ?? null,
         locPrefix: f.locPrefix ?? null,
         childrenOf: f.childrenOf ?? null,
+        locs: locList,
         createdBy: f.createdBy ?? null,
         updatedAfter: f.updatedAfter ?? null,
         updatedBefore: f.updatedBefore ?? null,
@@ -1996,7 +2091,7 @@ export const nodeQueries = {
       // filters, the memory scope and the caller's exclusions run INSIDE the vector statement (provider `filter`),
       // so the ranking it returns is the true filtered, access-scoped ranking and any offset is a true page.
       const hasStructuredFilters = !!(
-        f.nodeType || nodeTypes || f.objectType || f.isRunnable != null || f.hasOpenThreads != null || f.role != null || f.tags?.length || f.locPrefix || f.childrenOf != null ||
+        f.nodeType || nodeTypes || f.objectType || f.isRunnable != null || f.hasOpenThreads != null || f.role != null || f.tags?.length || f.locPrefix || f.childrenOf != null || locList ||
         f.createdBy || f.updatedAfter || f.updatedBefore || f.includeDeleted || f.where || f.approvalState || f.minted != null
       );
       const page = off + finalLimit;
@@ -2582,7 +2677,13 @@ export const nodeQueries = {
       const run = async (a: FindNodesArgs) => {
         const r = await core(a);
         if (encryptedLeftOut.length === 0) return r;
-        return { ...r, degraded: mergeDegradedCodes(r.degraded, ENCRYPTED_DATA_LEFT_OUT), encryptedLeftOut: encryptedLeftOut.map((m) => m.urn) };
+        // #5746 (cor:urn:010:01): name each memory by its canonical emitted URN, composed exactly as `Memory.urn` does. A stored form
+        // that cannot be composed is served as stored (safeCanonicalUrn's fallback), never dropped (cor:sec:040:05).
+        return {
+          ...r,
+          degraded: mergeDegradedCodes(r.degraded, ENCRYPTED_DATA_LEFT_OUT),
+          encryptedLeftOut: encryptedLeftOut.map((m) => safeCanonicalUrn('memory', m.urn)),
+        };
       };
       if (scope == null || scope.trim() === '') return run(coreArgs);
 
@@ -2805,8 +2906,11 @@ export const nodeQueries = {
         // missing one; the FORBIDDEN it used to throw disclosed existence.
         // Gated on `access`, the node-content filter computed above, rather
         // than a second authorization round (@copilot, #1350).
-        const { id: memId } = await resolveMemoryRef(ctx.db, memory!);
         const accessibleIds = access.memoryId as { in: string[] } | undefined;
+        // #5779: an ambiguous memory ref with no claimant inside `access` answers the same MEMORY_NOT_FOUND.
+        const { id: memId } = await resolveReadableMemoryRef(
+          ctx.db, memory!, async (id) => !accessibleIds || accessibleIds.in.includes(id),
+        );
         if (accessibleIds && !accessibleIds.in.includes(memId)) throw new MemoryNotFoundError(memory!);
         // Count cap: take MAX+1 to detect overflow, then fail loud rather than
         // silently returning a truncated subtree.
@@ -3133,7 +3237,7 @@ export const nodeQueries = {
      */
     memoryLocSegments: async (
       _: unknown,
-      args: { memoryRefs: string[]; parentLoc: string; limit?: number | null; after?: string | null },
+      args: { memoryRefs: string[]; parentLoc: string; limit?: number | null; after?: string | null; nodeTypes?: string[] | null },
       ctx: Context,
     ) => {
       const refuse = (msg: string) => new GraphQLError(msg, { extensions: { code: 'BAD_USER_INPUT' } });
@@ -3147,6 +3251,14 @@ export const nodeQueries = {
       if (args.after != null && args.after !== '') {
         after = decodeLocSegmentsCursor(args.after);
         if (!after) throw refuse('memoryLocSegments: after is not a cursor this field issued.');
+      }
+      // #5639: the same validator as findNodes' `filter.nodeTypes` (cor:api:090:02), run before admission like every refusal here.
+      let nodeTypes: string[] | null;
+      try {
+        nodeTypes = checkNodeTypesFilter({ nodeTypes: args.nodeTypes }, 'memoryLocSegments');
+      } catch (e) {
+        if (e instanceof NodeTypesFilterError) throw refuse(e.message.replace('filter.nodeTypes', 'nodeTypes'));
+        throw e;
       }
       const limit = normalizeLocSegmentsLimit(args.limit);
       await admitOperationRate(ctx, ctx.db, 'FAN_OUT_READS', ctx.limiterIdentity ?? transportRateIdentity(ctx));
@@ -3162,6 +3274,7 @@ export const nodeQueries = {
         parent: args.parentLoc,
         limit,
         after,
+        nodeTypes,
       });
     },
 

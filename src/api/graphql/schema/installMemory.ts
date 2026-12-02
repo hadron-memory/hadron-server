@@ -501,7 +501,8 @@ export const INSTALL_REVIEWED_NO_LOAD_FIELDS: Readonly<Record<string, string>> =
 export const INSTALL_REVIEWED_ADDRESS_LOADS: Readonly<Record<string, string>> = {
   urn: "resolveNodeUrnField loads only the memory's urn by memory id and composes it with the carried loc; never the node row",
   portalUrl: "portalUrlForUrn over the same composed urn; the only load is the memory's urn, as for Node.urn",
-  actionUrn: "null with no query for every non-register: loc; a register:<code> loc loads only the holding Agent's urn by systemMemoryId, which no App install memory matches",
+  eventCodeUrn: "null with no query for every non-register: loc; a register:<code> loc loads only the holding Agent's urn by systemMemoryId, which no App install memory matches",
+  actionUrn: "#3669's deprecated alias of eventCodeUrn: the same resolver, so the same single address load",
 };
 
 /**

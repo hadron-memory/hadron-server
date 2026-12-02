@@ -248,10 +248,10 @@ describe('an inherited node shows its content and none of the base tenant\'s rec
     const body = sdl.slice(sdl.indexOf('\n  type Node {'), sdl.indexOf('\n  }', sdl.indexOf('\n  type Node {')));
     const fields = [...body.matchAll(/^    ([a-zA-Z]+)[:(]/gm)].map((m) => m[1]);
     const CONTENT = [
-      // actionUrn (#2610) is the node's own address class, like urn/portalUrl: it
-      // names the entry under its HOLDING (base) Agent's slug — an identifier the
+      // eventCodeUrn (#2610, #3669; actionUrn is its deprecated alias) is the node's own address class, like
+      // urn/portalUrl: it names the entry under its HOLDING (base) Agent's slug — an identifier the
       // served `urn` already discloses more of — and carries no record or person.
-      'id', 'revision', 'memoryId', 'nodeType', 'objectType', 'loc', 'urn', 'portalUrl', 'actionUrn', 'inheritedFrom',
+      'id', 'revision', 'memoryId', 'nodeType', 'objectType', 'loc', 'urn', 'portalUrl', 'eventCodeUrn', 'actionUrn', 'inheritedFrom',
       'isPlaceholder', 'isLink', 'name', 'alias', 'description', 'abstract', 'abstractOriginHash',
       'embeddingPendingAt', 'embeddingFailedAt', 'embeddingError', 'embeddingAttempts', 'indexTruncated', 'content', 'tokens',
       'tags', 'properties', 'data', 'seq', 'ownerRepo', 'isRunnable', 'role', 'llmModel', 'aiAgent',

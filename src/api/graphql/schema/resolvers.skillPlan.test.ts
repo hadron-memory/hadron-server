@@ -141,9 +141,10 @@ describe('the access gate', () => {
 
   it('REFUSES a named memory the caller cannot read rather than returning empty', async () => {
     // Silently dropping it would read as "nothing declared there", which is
-    // the same wrong answer as a short read.
+    // the same wrong answer as a short read. A stranger cannot open the record
+    // either, so the refusal is the missing memory's (#5598, cor:api:140:03).
     await expect(plan({ intent: 'LINT', memories: [mem.id] }, strangerCtx())).rejects.toMatchObject({
-      extensions: { code: 'FORBIDDEN' },
+      code: 'MEMORY_NOT_FOUND',
     });
   });
 });

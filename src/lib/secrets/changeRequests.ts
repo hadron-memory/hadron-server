@@ -155,6 +155,9 @@ const isStatementTimeout = (e: unknown): boolean => {
 const isBatchOverrun = (e: unknown): boolean => isStatementTimeout(e)
  || (e instanceof Error && (e as { code?: unknown }).code === 'P2028' && !/unable to start a transaction/i.test(e.message));
 
+/** #5490: the bounds a caller may pass the expiry drain (named so a caller's options can be checked with `satisfies`). */
+export type SecretChangeDrainBounds = { batchSize?: number; maxBatches?: number; shouldStop?: () => boolean; statementTimeoutMs?: number };
+
 /**
  * Drain expired requests in batches, each its own transaction (an earlier batch stays cleared if a later one fails). Returns the
  * number cleared. #5348: each batch runs under the time bounds above; a batch that overruns them rolls back (nothing cleared, the
@@ -164,7 +167,7 @@ const isBatchOverrun = (e: unknown): boolean => isStatementTimeout(e)
  */
 export async function drainExpiredSecretChanges(
  db: Pick<PrismaClient, '$transaction'>,
- bounds: { batchSize?: number; maxBatches?: number; shouldStop?: () => boolean; statementTimeoutMs?: number } = {},
+ bounds: SecretChangeDrainBounds = {},
 ): Promise<number> {
  let batchSize = bounds.batchSize ?? SECRET_CHANGE_SWEEP_BATCH;
  const maxBatches = bounds.maxBatches ?? SECRET_CHANGE_SWEEP_MAX_BATCHES;

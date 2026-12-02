@@ -380,10 +380,10 @@ describe('#1787 — a platform admin manages a user-owned Agent (cor:dmo:050:13,
     // over config ids). Each is the refusal — pinned per op, not assumed
     // uniform.
     await expect(resolvers.Mutation.updateAiServiceConfig(
-      null, { id: cfg.id, endpoint: 'https://attacker.example' }, admin(),
+      null, { ref: cfg.id, endpoint: 'https://attacker.example' }, admin(),
     )).rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } });
-    await expect(resolvers.Mutation.testAiServiceConfig(null, { id: cfg.id }, admin())).rejects.toMatchObject({ extensions: { code: 'AiServiceConfigNotFoundError' } });
-    await expect(resolvers.Mutation.deleteAiServiceConfig(null, { id: cfg.id }, admin())).rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } });
+    await expect(resolvers.Mutation.testAiServiceConfig(null, { ref: cfg.id }, admin())).rejects.toMatchObject({ extensions: { code: 'AiServiceConfigNotFoundError' } });
+    await expect(resolvers.Mutation.deleteAiServiceConfig(null, { ref: cfg.id }, admin())).rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } });
     // The agentAIConfig upsert has the same kept-key shape — owner-only too.
     await expect(resolvers.Mutation.updateAgentAIConfig(
       null, { agentRef: agent.id, provider: 'openai', model: 'gpt-x' }, admin(),

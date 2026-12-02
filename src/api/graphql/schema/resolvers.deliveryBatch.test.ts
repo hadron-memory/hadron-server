@@ -143,7 +143,7 @@ describe('who may read delivery batches (R4)', () => {
     await M.grantAppKeyScope({}, { id: hostKey.id, scope: 'attention:deliver' }, ctx(manager.id));
     expect((await read(hostKey)).batches).toHaveLength(1);
     await db.hostRegistration.updateMany({ where: { appId: app.id, hostId: 'orca1' }, data: { lostAt: new Date() } });
-    expect(await code(read(hostKey))).toBe('APP_KEY_SCOPE_REQUIRED');
+    expect(await code(read(hostKey))).toBe('HOST_NOT_REGISTERED');
   });
 });
 
@@ -433,9 +433,10 @@ describe('#2102 empty host acknowledgement is an audited no-op', () => {
       if (kind === 'scope') await M.revokeAppKeyScope({}, { id: hostKey.id, scope: 'attention:deliver' }, ctx(manager.id));
       else await db.hostRegistration.updateMany({ where: { appId: app.id, hostId: 'orca1' }, data: { lostAt: new Date() } });
     });
-    expect(await code(M.acknowledgeDeliveryBatches({}, { batchIds: [] }, caller))).toBe('APP_KEY_SCOPE_REQUIRED');
+    const expected = kind === 'scope' ? 'APP_KEY_SCOPE_REQUIRED' : 'HOST_NOT_REGISTERED';
+    expect(await code(M.acknowledgeDeliveryBatches({}, { batchIds: [] }, caller))).toBe(expected);
     const uses = await db.hostKeyUse.findMany({ where: { appKeyId: hostKey.id, action: 'deliver' } });
-    expect(uses).toHaveLength(1); expect(uses[0].refusedCode).toBe('APP_KEY_SCOPE_REQUIRED');
+    expect(uses).toHaveLength(1); expect(uses[0].refusedCode).toBe(expected);
   });
 
   it('cannot report accepted no-op success when the transactional use record fails', async () => {

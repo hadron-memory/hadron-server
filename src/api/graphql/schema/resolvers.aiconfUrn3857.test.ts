@@ -190,7 +190,7 @@ describe('#3857 — renames (V61)', () => {
   it('a config rename re-addresses it with NO alias', async () => {
     const who = ctx(orgAdmin.id);
     const old = (await urnOf(cfg.app, who))!;
-    await M.updateAiServiceConfig({}, { id: cfg.app.id, name: 'renamed' }, who);
+    await M.updateAiServiceConfig({}, { ref: cfg.app.id, name: 'renamed' }, who);
     expect(await urnOf(cfg.app, who)).toBe(`hrn:aiconf:${org.urn}:app:mealplan:renamed`);
     expect(await Q.resolveUrn(null, { urn: old }, who)).toBeNull();
     // …and the old URN now names whichever config of that owner holds the old name.

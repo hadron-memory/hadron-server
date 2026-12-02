@@ -106,6 +106,33 @@ export function isBootPromptItselfRole(role: string | null | undefined): boolean
 }
 
 /**
+ * #5647 (cor:agt:040:05): whether `role` is a boot-prompt PART that must be type `system` on every write: a source or a
+ * rule, today's spellings and the legacy ones {@link isBootPromptRole} recognises. The compiled role is not one: its own
+ * CHECK refuses another type and only a compile writes it. The database enforces this on every write (trigger
+ * `boot_prompt_part_type`, prisma/boot-prompt-part-type-invariants.sql, its SQL twin); a writer that diffs before it
+ * writes (the Git sync) applies it first, so a type the row never takes is not recorded as a change.
+ */
+export function isBootPromptPartRole(role: string | null | undefined): boolean {
+  return isBootPromptRole(role) && !isCompiledBootPromptRole(role);
+}
+
+/**
+ * #5647: the fields a write supplies, as the row will store them, for a writer that diffs before it writes. When the
+ * row is a boot-prompt source or rule (the role the write sets, else the row's `currentRole`), its `nodeType` is diffed
+ * as `system`, supplied or not, which is what the trigger stores: a type the row never takes is no change, and a type
+ * change a role write causes is recorded. The retired compiled type is left as given: its CHECK refuses it, and the
+ * refusal must stay loud.
+ */
+export function withBootPromptPartType<T extends Record<string, unknown>>(supplied: T, currentRole: string | null | undefined): T {
+  if (supplied.nodeType === RETIRED_COMPILED_BOOT_PROMPT_NODE_TYPE) return supplied;
+  const role = supplied.role !== undefined ? (supplied.role as string | null) : currentRole;
+  // Whether or not the write names a type: the row will store `system`, so a write that only gives an ordinary node
+  // the role records the type change the trigger makes (#5884 local and blind delta P2), and a stored `system` diffs
+  // as no change.
+  return isBootPromptPartRole(role) ? { ...supplied, nodeType: BOOT_PROMPT_NODE_TYPE } : supplied;
+}
+
+/**
  * Whether `role` is valid at a source address (cor:agt:040:12): a boot-prompt kind, not compiled and not a rule.
  * The legacy bare `boot-prompt` passes, so a mirrored source that still carries it compiles (#5453 Ask 3).
  */

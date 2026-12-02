@@ -84,44 +84,8 @@ export async function withAuthorizedTx<T>(
       }
     }
     await options.afterLock?.(tx);
-    // Re-read liveness after the advisory wait, while the exclusive revoker
-    // can no longer pass us.
-    for (const anchor of uniqueRows) {
-      switch (anchor.kind) {
-        case 'org': {
-          const row = await tx.organization.findUnique({ where: { id: anchor.id }, select: { deletedAt: true } });
-          if (!row || (row.deletedAt && !options.allowDeletedOrg)) throw authorizationDenied();
-          break;
-        }
-        case 'memory': {
-          const row = await tx.memory.findUnique({ where: { id: anchor.id }, select: { deletedAt: true } });
-          if (!row || (row.deletedAt && !options.allowDeletedMemory)) throw authorizationDenied();
-          break;
-        }
-        case 'app': {
-          const row = await tx.app.findUnique({ where: { id: anchor.id }, select: { deletedAt: true, uninstalledAt: true } });
-          if (
-            !row
-            || ((row.deletedAt || row.uninstalledAt) && !options.allowInactiveApp
-              && !(options.allowUninstalledApp && !row.deletedAt))
-          ) throw authorizationDenied();
-          break;
-        }
-        case 'user': {
-          const row = await tx.user.findUnique({ where: { id: anchor.id }, select: { deletedAt: true } });
-          if (!row || row.deletedAt) throw authorizationDenied();
-          break;
-        }
-        case 'agent': {
-          const row = await tx.agent.findUnique({ where: { id: anchor.id }, select: { deletedAt: true } });
-          if (!row || row.deletedAt) throw authorizationDenied();
-          break;
-        }
-        case 'connection':
-        case 'invitation':
-          break;
-      }
-    }
+    // Re-read liveness after the advisory wait, while revokers are fenced.
+    await assertAuthorityAnchorsLive(tx, uniqueRows, options);
 
     const txCtx = await liveTxContext(ctx, tx);
     await authorize(txCtx, tx);
@@ -130,6 +94,50 @@ export async function withAuthorizedTx<T>(
     isolationLevel: options.isolationLevel,
     timeout: options.timeout ?? 30_000,
   });
+}
+
+/** The shared liveness decision; callers choose their own locking or read-snapshot protocol. */
+export async function assertAuthorityAnchorsLive(
+  tx: Prisma.TransactionClient,
+  anchors: readonly AuthorityAnchor[],
+  options: { allowDeletedOrg?: boolean; allowDeletedMemory?: boolean; allowInactiveApp?: boolean; allowUninstalledApp?: boolean } = {},
+): Promise<void> {
+  for (const anchor of anchors) {
+    switch (anchor.kind) {
+      case 'org': {
+        const row = await tx.organization.findUnique({ where: { id: anchor.id }, select: { deletedAt: true } });
+        if (!row || (row.deletedAt && !options.allowDeletedOrg)) throw authorizationDenied();
+        break;
+      }
+      case 'memory': {
+        const row = await tx.memory.findUnique({ where: { id: anchor.id }, select: { deletedAt: true } });
+        if (!row || (row.deletedAt && !options.allowDeletedMemory)) throw authorizationDenied();
+        break;
+      }
+      case 'app': {
+        const row = await tx.app.findUnique({ where: { id: anchor.id }, select: { deletedAt: true, uninstalledAt: true } });
+        if (
+          !row
+          || ((row.deletedAt || row.uninstalledAt) && !options.allowInactiveApp
+            && !(options.allowUninstalledApp && !row.deletedAt))
+        ) throw authorizationDenied();
+        break;
+      }
+      case 'user': {
+        const row = await tx.user.findUnique({ where: { id: anchor.id }, select: { deletedAt: true } });
+        if (!row || row.deletedAt) throw authorizationDenied();
+        break;
+      }
+      case 'agent': {
+        const row = await tx.agent.findUnique({ where: { id: anchor.id }, select: { deletedAt: true } });
+        if (!row || row.deletedAt) throw authorizationDenied();
+        break;
+      }
+      case 'connection':
+      case 'invitation':
+        break;
+    }
+  }
 }
 
 class AuthorityScopeChanged extends Error {}

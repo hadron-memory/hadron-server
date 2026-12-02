@@ -118,6 +118,25 @@ describe('#5498 the in-flight slot is fleet-wide', () => {
   });
 });
 
+describe('#5569 a fleet refusal leaves the in-process one-in-flight set clean', () => {
+  const run = (identity: RateIdentity) => withRegexSearchSlot(db, identity, 5000, (takeSlot) => postgresRetrievalProvider.regexSearch({
+    db, pattern: 'foo', memoryIds: [memoryId], limit: 5, takeSlot,
+  }));
+
+  it('after the fleet refusal and the other session\'s rollback, the same identity\'s next call is admitted', async () => {
+    // A distinct identity, so no other test's leftover in-process entry can colour this one.
+    const ident: RateIdentity = { principal: `USER:${userA}:5569`, internal: false };
+    const release = await holdElsewhere(slotKey(ident.principal!));
+    await expect(run(ident)).rejects.toMatchObject({ extensions: { code: 'RATE_LIMITED', fieldClass: 'REGEX_SEARCH' } });
+    // Still held elsewhere: refused again by the fleet lock (the in-process set did not change the answer's kind).
+    await expect(run(ident)).rejects.toMatchObject({ extensions: { code: 'RATE_LIMITED', fieldClass: 'REGEX_SEARCH' } });
+    await release();
+    // The other session rolled back. A leaked in-process entry would refuse this call RATE_LIMITED without touching the lock.
+    await expect(run(ident)).resolves.toHaveLength(1);
+    expect(await isFree(slotKey(ident.principal!))).toBe(true);
+  });
+});
+
 describe('#5498 the slot is transaction-scoped: held only while the statement\'s transaction is open', () => {
   const ident = (): RateIdentity => ({ principal: `USER:${userA}`, internal: false });
 

@@ -19,8 +19,7 @@ const snapshot = async () => ({
   memories: await db.memory.findMany({ orderBy: { id: 'asc' } }),
   grants: await db.agentOrgGrant.findMany({ where: { orgId: org.id }, orderBy: { agentId: 'asc' } }),
   appGrants: await db.appGrant.findMany({ where: { appId: app.id }, orderBy: { id: 'asc' } }),
-  writeGrants: await db.appMemoryWriteGrant.findMany({ where: { appId: app.id }, orderBy: { id: 'asc' } }),
-  writeGrantEvents: await db.appMemoryWriteGrantEvent.findMany({ where: { appId: app.id }, orderBy: { id: 'asc' } }),
+  signedGrants: await db.grant.findMany({ orderBy: { id: 'asc' } }),
   events: await db.agentTeamEvent.findMany({ where: { appId: app.id }, orderBy: { id: 'asc' } }),
 });
 

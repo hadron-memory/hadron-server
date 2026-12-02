@@ -5,8 +5,8 @@
  * The write gates consume the same shared comparison as the read fold (`isAppTenantRow`, src/lib/auth/teamSpace.ts), so the
  * write gate on a row is never wider than the read gate.
  *
- * Every refusal has a same-organization control that still writes. A user-owned App matches by id (ruling B on #92, the
- * #2441 pre-transfer contract), pinned below as the stated residual.
+ * Every refusal has a same-organization control that still writes. A user-owned App is as strict (hadron-internal#98, which
+ * retired ruling B on #92 and the #2441 pre-transfer shape): a row under any organization is not its own.
  */
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, sep } from 'node:path';
@@ -241,9 +241,11 @@ describe('hadron-internal#94 the write gates bound an organization App\'s rows t
     expect(memoryWriteTargetRefusal(orgApp, own)).toBeNull();
     expect(memoryWriteTargetRefusal(orgApp, foreign)).toBe('tenancy');
     expect(memoryWriteTargetRefusal(orgApp, orgLess)).toBe('tenancy');
-    // Ruling B on #92: a user-owned App matches by id.
+    // #98: a user-owned App is strict too, so a row under an organization is refused and its own organization-less row is not.
     const uappForeign = await db.memory.findUniqueOrThrow({ where: { id: (await row(userApp, 'uapp-foreign', elsewhere.id)).id }, select: WRITE_TARGET });
-    expect(memoryWriteTargetRefusal(userApp, uappForeign)).toBeNull();
+    expect(memoryWriteTargetRefusal(userApp, uappForeign)).toBe('tenancy');
+    const uappOwn = await db.memory.findUniqueOrThrow({ where: { id: (await row(userApp, 'uapp-own', null, otto)).id }, select: WRITE_TARGET });
+    expect(memoryWriteTargetRefusal(userApp, uappOwn)).toBeNull();
   }, 30_000);
 
   it('a userless run holding a signed write grant writes its App\'s own-tenant row and nothing under another organization (creation, use, never wider than read)', async () => {
@@ -323,10 +325,13 @@ describe('hadron-internal#94 the write gate is never wider than the read gate', 
     expect(admitted).toBeGreaterThanOrEqual(principals.length + 2);
   }, 120_000);
 
-  it('a user-owned App matches by id (ruling B on #92): its owner writes the row whatever organization it carries', async () => {
+  it('#98: a user-owned App is strict: its owner neither writes nor reads a row under another organization that carries its id, and still does its own', async () => {
     const foreign = await row(userApp, 'uapp-foreign', elsewhere.id);
-    expect(await canWriteToMemory(db as never, userAuth(otto), foreign.id)).toBe(true);
-    expect(await canReadMemory(db as never, userAuth(otto), foreign.id)).toBe(true);
+    expect(await canWriteToMemory(db as never, userAuth(otto), foreign.id)).toBe(false);
+    expect(await canReadMemory(db as never, userAuth(otto), foreign.id)).toBe(false);
+    const own = await row(userApp, 'uapp-own2', null, otto);
+    expect(await canWriteToMemory(db as never, userAuth(otto), own.id)).toBe(true);
+    expect(await canReadMemory(db as never, userAuth(otto), own.id)).toBe(true);
   }, 30_000);
 });
 

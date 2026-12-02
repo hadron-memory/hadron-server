@@ -145,6 +145,9 @@ ALTER TABLE memories
   ADD CONSTRAINT chk_memory_vector_encrypted_ack
   CHECK (NOT (is_encrypted AND vector_index_enabled) OR vector_index_encrypted_ack_at IS NOT NULL);
 
+-- #5094: an encrypted memory's node_embeddings rows store no chunk_text (the insert backstop and the flip scrub).
+\ir encrypted-chunk-text-invariants.sql
+
 -- FR-003: chunk dials sanity.
 ALTER TABLE memories
   DROP CONSTRAINT IF EXISTS chk_memory_chunk_tokens_positive;
@@ -542,6 +545,13 @@ CREATE INDEX IF NOT EXISTS nodes_memory_segment_key_eligible_idx
   ON nodes (memory_id, ((replace(loc, ':', chr(1))) COLLATE "C"))
   WHERE deleted_at IS NULL AND node_type <> ALL(ARRAY['system','chat-message','comment']) AND loc <> '';
 
+-- #5639: the eligible-row partial index of the every-type default (only comment and soft-deleted rows left out).
+-- Mirrors prisma/migrations/20261201000000_nodes_segment_key_all_types_index (keep in lockstep; pinned). The WHERE
+-- clause is segmentEligibleSql() in src/lib/memoryLocSegments.ts. The #2836 index above stays until a later contraction.
+CREATE INDEX IF NOT EXISTS nodes_memory_segment_key_all_types_idx
+  ON nodes (memory_id, ((replace(loc, ':', chr(1))) COLLATE "C"))
+  WHERE deleted_at IS NULL AND node_type <> ALL(ARRAY['comment']) AND loc <> '';
+
 -- ── #719 structured/faceted query: value-cast guard functions + JSONB GIN ────
 -- Mirrors prisma/migrations/20260718120000_where_query_helpers/migration.sql
 -- (keep in lockstep). The `where` predicate compiler (src/lib/retrieval/
@@ -777,18 +787,14 @@ CREATE INDEX IF NOT EXISTS "nodes_msg_channel_seq_loc_c_idx"
 \ir derived-install-prompt-pointer-invariants.sql
 \ir compiled-prompt-revision-invariants.sql
 \ir boot-prompt-approval-invariants.sql
+-- #5647: a boot-prompt source or rule is type system on every write (calls hadron_is_boot_prompt_role, above).
+\ir boot-prompt-part-type-invariants.sql
 
 -- #1655: compiled automation versions.
 \ir automation-invariants.sql
 
 -- #2441: append-only automation adoption events.
 \ir automation-adoption-invariants.sql
-
--- #2484: an App's prefix-scoped write grant for userless runs, and its append-only events.
-\ir app-memory-write-grant-invariants.sql
-
--- #2883: an automation's read grant, keyed to its trigger row, and its append-only events.
-\ir app-automation-read-grant-invariants.sql
 
 -- #2659: the append-only record of a deleted user API key.
 \ir user-api-key-deletion-invariants.sql
@@ -1052,6 +1058,9 @@ CREATE INDEX IF NOT EXISTS "edges_source_id_idx" ON "edges"("source_id");
 -- #4531: the dark-team episodes.
 \ir team-dark-invariants.sql
 
+-- #5735: the host-delivery episodes, the acknowledgement clock and the App's host alarm window.
+\ir host-delivery-invariants.sql
+
 -- #3997 (S2 of #3991): App-owned secrets, versions, events, tombstones. One source, shared verbatim with migration
 -- 20261114120000_app_secret_versions. After worker-reference-invariants.sql: it puts the #1162 fence on its three tables.
 \ir secret-versions-invariants.sql
@@ -1185,6 +1194,14 @@ INSERT INTO memory_node_totals (memory_id, live_nodes)
 UPDATE memory_node_totals t SET live_nodes = 0
   WHERE t.live_nodes <> 0 AND NOT EXISTS (SELECT 1 FROM nodes n WHERE n.memory_id = t.memory_id);
 COMMIT;
+
+-- #5663: the fence on a session activity mark. One source, shared verbatim with migration
+-- 20261201020000_session_activity_marks. After worker-reference-invariants.sql, whose fence function it uses.
+\ir session-activity-mark-invariants.sql
+
+-- #5704: the relaunch-stuck episodes. One source, shared verbatim with migration 20261201160000_relaunch_stuck.
+-- After worker-reference-invariants.sql, whose fence function its trigger uses.
+\ir relaunch-stuck-invariants.sql
 
 -- #5096: pin every guard function's search path; LAST, after every file above that (re)creates a function.
 \ir guard-search-path-invariants.sql

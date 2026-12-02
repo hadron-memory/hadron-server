@@ -5,9 +5,13 @@
  * chat-read tools — the only real transport door left for a chat read. The
  * resolver-level pins live in `schema/resolvers.teamChatUsage5606.test.ts`.
  *
- *   RED on main: the delivered page records 0 `read` usage events, and the
- *     header-bound session's heartbeat moves on the read (on main nothing
- *     bumps `Session.updatedAt`; the read event carried the liveness).
+ *   RED on main: the delivered page records 0 `read` usage events. The
+ *     heartbeat pins are RED on main only where NO other carrier exists —
+ *     the DY-1 pin (the keep-alive refuses a no-userId principal, so on
+ *     main the read event carried the liveness and nothing bumped
+ *     `Session.updatedAt`). The user-key pins' worker is LIVE, so the #1540
+ *     keep-alive bumps the same column on main too: their heartbeat asserts
+ *     liveness parity, never delivery-touch isolation.
  *   Parity (green on both trees): `hasLiveSession` stays true — cor:agt:020:11
  *     rule 3: reading team chat is a drive of the session, whatever carries it.
  *
@@ -123,6 +127,9 @@ describe('#5606 delivery over the real /graphql door', () => {
   it('a user key with X-Hadron-Session: the page delivers, 0 read events, the session heartbeats', async () => {
     await say('one');
     await say('two');
+    // The worker is LIVE, so the #1540 keep-alive bumps `updatedAt` here too —
+    // on main no less. The bump below is liveness parity (cor:agt:020:11 rule
+    // 3), not delivery-touch isolation; the isolated shape is the DY-1 pin.
     const before = (await sessionRow()).updatedAt;
 
     const { status, body } = await readTeamChat(userKey, sessionId);

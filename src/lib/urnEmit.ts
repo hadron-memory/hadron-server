@@ -22,7 +22,7 @@
  * migrated + org-owned) round-trip cleanly.
  */
 
-import { composeActionUrnV2, composeUrnV2, normalizeUrnForLookup } from './urn.js';
+import { composeAppKeyUrnV2, composeEventCodeUrnV2, composeUrnV2, normalizeUrnForLookup } from './urn.js';
 
 /** v1/`CanonicalUrnType` type word → its v2 spelling (only `memory` renames). */
 const V2_TYPE_WORD: Record<string, string> = {
@@ -102,35 +102,51 @@ export function emitEdgeUrnV2(memBareUrn: string, loc: string): string {
 }
 
 /**
- * Emit `hrn:action:<root>:<agent-slug>:<code>` — the #2610 action-register
- * address (cor:urn:010:01, Proposed) — from the HOLDING Agent's bare urn + a
- * register-entry code. The root and slug are the Agent's own (`hrn:agent:
- * <root>:<slug>`), so a child Agent's override entry addresses under its own
- * slug; the leaf is the code, a permanent authored atom that must satisfy the
- * slug charset and the 64-character bound (`task.finish.open-children` is
- * valid). Composition REFUSES an invalid code by throwing: the caller is about
- * to write or serve an address, and an atom the grammar rejects can never
- * resolve back. Read paths that must not throw catch and null (never a
- * best-effort string — a wrong action URN is worse than none).
+ * Emit `hrn:eventcode:<root>:<agent-slug>:<code>` — the address of one entry of
+ * the event code register (#2610; the type word renamed from `action` by #3669,
+ * ruling 0240 point 12; hrn:node:hadronmemory.com:specs:cor:urn:010:01) — from
+ * the HOLDING Agent's bare urn + a register-entry code. The root and slug are the
+ * Agent's own (`hrn:agent:<root>:<slug>`), so a child Agent's override entry
+ * addresses under its own slug; the leaf is the code, a permanent authored atom
+ * that must satisfy the slug charset and the 64-character bound
+ * (`task.finish.open-children` is valid). Composition REFUSES an invalid code by
+ * throwing: the caller is about to write or serve an address, and an atom the
+ * grammar rejects can never resolve back. Read paths that must not throw catch
+ * and null (never a best-effort string — a wrong event code URN is worse than
+ * none). Nothing emits the retired `hrn:action` spelling (ruling 0251).
  */
-export function emitActionUrnV2(agentBareUrn: string, code: string): string {
+export function emitEventCodeUrnV2(agentBareUrn: string, code: string): string {
   const [root, ...segments] = bareAtoms(agentBareUrn);
   // The container is ONE slug — the grammar has no ownership chain, and an
-  // agent urn that isn't `<root>:<slug>` cannot key an action address.
+  // agent urn that isn't `<root>:<slug>` cannot key an event code address.
   if (segments.length !== 1) {
     throw new Error(`urnEmit: agent urn "${agentBareUrn}" is not a single-slug root form`);
   }
-  return composeActionUrnV2(root, segments[0]!, code);
+  return composeEventCodeUrnV2(root, segments[0]!, code);
 }
 
 /**
- * #2972 — the single-atom action-register code a `register:` loc carries, or
- * null when the loc is not an action-register entry. A NESTED `register:` loc
+ * #4528 — `hrn:appkey:<root>:<app-slug>:<key-id>` from the App's STORED bare urn and the key's id. Reads the stored
+ * urn through `bareAtoms`, exactly as `App.urn` does (`emitEntityUrnV2('app', …)`), so a key's URN names its App the
+ * way the App's own URN does (a legacy `@` sigil stripped, a canonical `::` collapsed; PR #5652 blind F1). An App
+ * urn that is not one root and one slug cannot key an App key address: a loud fault, never a made-up string.
+ */
+export function emitAppKeyUrnV2(appBareUrn: string, keyId: string): string {
+  const [root, ...segments] = bareAtoms(appBareUrn);
+  if (segments.length !== 1) {
+    throw new Error(`urnEmit: app urn "${appBareUrn}" is not a single-slug root form`);
+  }
+  return composeAppKeyUrnV2(root, segments[0]!, keyId);
+}
+
+/**
+ * #2972 — the single-atom event code register code a `register:` loc carries,
+ * or null when the loc is not a register entry. A NESTED `register:` loc
  * (`register:a:b`) is a legitimately writable namespace loc, not a broken
  * entry: it returns null QUIETLY (nothing needs repair — cor:urn:010:01,
  * reading (i), Xan's gate issue comment 6547618747). The code is returned
- * WITHOUT charset/length validation: emission (`emitActionUrnV2` → urn-lib
- * `composeActionUrnV2`) stays the one validator — no second copy — and the
+ * WITHOUT charset/length validation: emission (`emitEventCodeUrnV2` → urn-lib
+ * `composeEventCodeUrnV2`) stays the one validator — no second copy — and the
  * callers' null-and-log branch remains as drift defence for a stored
  * single-atom code the emitter refuses.
  */

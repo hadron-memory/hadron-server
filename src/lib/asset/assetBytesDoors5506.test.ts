@@ -3,18 +3,11 @@
  * counts-for function (`countsFor.ts`), so a door left on the stored owner is red here and not silently wrong. The inventory is read from
  * the code, not from the issue's list: every call site of the asset helpers and every file that asks the key with an owner it names.
  */
-import { readdirSync, readFileSync, statSync } from 'node:fs';
-import { join, sep } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { productionFiles, readCode } from '../../test/sourceScan.js';
 
-const withoutComments = (src: string): string => src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"`])\/\/.*$/gm, '$1');
-const walk = (dir: string): string[] => readdirSync(dir).flatMap((f) => {
-  const p = join(dir, f);
-  return statSync(p).isDirectory() ? (f === 'generated' ? [] : walk(p)) : [p];
-});
-const production = walk('src').map((p) => p.split(sep).join('/'))
-  .filter((p) => p.endsWith('.ts') && !p.endsWith('.test.ts') && !p.startsWith('src/test/'));
-const src = (p: string) => withoutComments(readFileSync(p, 'utf8'));
+const production = productionFiles();
+const src = readCode;
 
 /**
  * Calls (not definitions) of each helper, per file. A new call site changes these counts, so its author decides here. The inventory is
