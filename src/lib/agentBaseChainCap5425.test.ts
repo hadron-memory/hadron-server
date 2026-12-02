@@ -59,9 +59,9 @@ describe('the cap is 10', () => {
   it('the resolver accepts the 10th Agent of a chain and refuses the 11th with the existing code', async () => {
     const [bottom, ...rest] = await chain(10, 'k');
     const eleventh = await db.agent.create({ data: { organizationId: org.id, name: 'x', urn: `${org.urn}:x`, visibility: 'ORGANIZATION' } });
-    const err = await resolvers.Mutation.setAgentBase({}, { ref: eleventh.id, baseRef: bottom.id }, ctx()).then(() => null, (e) => e);
+    const err = await resolvers.Mutation.setAgentBase({}, { ref: eleventh.id, baseRef: bottom.id }, ctx()).then(() => null, (e: { extensions?: { code?: string }; message: string }) => e);
     expect(err?.extensions?.code).toBe('AGENT_BASE_CHAIN_TOO_LONG');
-    expect(err.message).toContain('at most 10');
+    expect(err?.message).toContain('at most 10');
     expect((await db.agent.findUniqueOrThrow({ where: { id: eleventh.id } })).extendsAgentId).toBeNull();
     expect(rest).toHaveLength(9);
   });

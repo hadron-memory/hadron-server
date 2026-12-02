@@ -11,8 +11,11 @@
 -- checks and together close a cycle or build a chain of 11. The lock is
 -- re-entrant, so the writer, which already holds it, doesn't wait on itself.
 
+-- The SET clause is part of the definition: CREATE OR REPLACE resets a function's configuration, and the
+-- guard search_path pin (#5096, prisma/guard-search-path-invariants.sql) must still hold after this replace.
 CREATE OR REPLACE FUNCTION agent_base_guard() RETURNS trigger
-LANGUAGE plpgsql AS $$
+LANGUAGE plpgsql
+SET search_path = public, pg_temp AS $$
 DECLARE
   above integer;
   below integer;
