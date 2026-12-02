@@ -181,6 +181,21 @@ describe('#5485 Ask 2: stage 1 of the retype, in Agent system memories and insta
     expect((await kind(target.id))[0]).toBe('system');
   });
 
+  // #5489 review (Bindi F1, Ella F2, Bob P2): step 1 never writes a comment row, so the CHECK must not judge one. A comment
+  // carrying a task-family role that is not runnable used to make ADD CONSTRAINT fail and roll the whole migration back.
+  it('a comment with a task-family role that is not runnable does not stop the migration, and is left as it was', async () => {
+    const target = await put(agentMem, 'tasks:b', { isRunnable: true });
+    const id = generateId();
+    await db.$transaction(async (tx) => {
+      await tx.node.create({ data: { id, memoryId: agentMem, loc: 'tasks:b:comment', name: 'c', nodeType: 'comment', content: 'x', role: 'task' } });
+      await tx.commentMeta.create({ data: { nodeId: id, targetNodeId: target.id, threadState: 'OPEN', authorKey: `u:${id}` } });
+      await tx.edge.create({ data: { memoryId: agentMem, sourceId: id, targetId: target.id, loc: 'tasks:b:comment-anchor', name: 'comment-anchor', governedKind: 'COMMENT_ANCHOR', anchorRevNo: 1, anchorApprovalHash: 'a'.repeat(64) } });
+    });
+    await migrate();
+    expect(await kind(id)).toEqual(['comment', 'task']);
+    expect(await kind(target.id)).toEqual(['system', 'task']);
+  });
+
   it('keeps the revision fingerprint in step: a migrated row is not read as changed outside a revisioned writer, and a drifted one still is', async () => {
     const synced = await put(agentMem, 'tasks:a', { isRunnable: true });
     const drifted = await put(agentMem, 'tasks:b', { isRunnable: true });
