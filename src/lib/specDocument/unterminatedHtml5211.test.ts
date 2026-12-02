@@ -229,9 +229,9 @@ describe('#5265 rebuild on items 2, 4 and 9: the bodies main keeps', () => {
     ['behind `</`', '>>r</§script>\n</§script>', ['commonmark.js', 'markdown-it']],
     ['on the next line', '>></§script><!\n    §script>', ['commonmark.js', 'markdown-it']],
   ]);
-  it('a lesser tag behind `<!`, a later line past a blank, and an HTML block are left as main leaves them', () => {
-    // [body, the readers that lose it, the same on main]: a line-head `<!<b>`, a raw-text element two lines on or past a blank, `<!` inside
-    // an HTML block (a browser's bogus comment is the only reading there), and a lesser tag.
+  it('a lesser tag behind `<!`, a comment past a fence, and `<!` or `</` inside an HTML block are left as main leaves them', () => {
+    // [body, the readers that lose it, the same on main]: a line-head `<!<b>` with a heading marker between, a fence opener before a `<!<xmp>`,
+    // and `<!` or `</` inside an HTML block (a browser's bogus comment is the only reading there). All of them are kept byte for byte.
     // The `</textarea>` two lines on (#5323) and the `<xmp>` behind `<div/` (#5324, not the window's) are escaped now: below.
     for (const [body, lost] of [
       ['<!<b>\n-\n<!x>~~~', []], ['<x>\n```<!<xmp>', []],

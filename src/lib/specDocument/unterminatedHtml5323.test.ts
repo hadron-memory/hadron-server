@@ -31,7 +31,10 @@ const lives = (body: string, renderer: string): boolean => {
     && (document.body.textContent ?? '').includes('Heading Z');
 };
 const losers = (body: string) => Object.keys(RENDERERS).filter((r) => !lives(body, r));
-const escaped = (template: string): string => template.replace(/§(.)/g, (_all, c: string) => (c === '~' ? '&#126;' : '&#96;'));
+const escaped = (template: string): string => template.replace(/§(.)/g, (_all, c: string) => {
+  if (c !== '~' && c !== '`') throw new Error(`a § marks a fence character (~ or \`), not ${JSON.stringify(c)}`);
+  return c === '~' ? '&#126;' : '&#96;';
+});
 
 describe('#5323 a fence that only marked opens under a line-head type 1 end tag is escaped', () => {
   it.each([
@@ -49,6 +52,15 @@ describe('#5323 a fence that only marked opens under a line-head type 1 end tag 
     ['after a heading', '</textarea>\n# h\n§~§~§~'],
     ['after a list item', '</textarea>\n- a\n§~§~§~'],
     ['after a heading above the end tag', '# h\n</textarea>\n§~§~§~'],
+    // #5465 item 4: the bogus-path-only cases (a paragraph line or a heading between the end tag and the fence, behind a bare `<!`).
+    ['behind a bare `<!`, a paragraph line under the end tag', '<!\n\n</textarea>\nx\n§~§~§~'],
+    ['behind a bare `<!`, a heading above the end tag', '<!\n\n# h\n</textarea>\n§~§~§~'],
+    // #5465 item 2: a thematic break (`*` or `_`) or a closed fence's closer above the end tag leaves no paragraph open either.
+    ['behind a bare `<!`, a `***` break above the end tag', '<!\n\n***\n</textarea>\n§~§~§~'],
+    ['behind a bare `<!`, a `___` break above the end tag', '<!\n\n___\n</textarea>\n§~§~§~'],
+    ['behind a bare `<!`, a closed fence above the end tag', '<!\n\n```\n```\n</textarea>\n§~§~§~'],
+    // #5465 item 3: a fence indented less than the list item's content column is no content of the item.
+    ['after a list item, a fence under the content column', '</textarea>\n- a\n §~§~§~'],
   ] as Array<[string, string]>)('%s', (_label, template) => {
     const body = template.replace(/§/g, '');
     const out = escapeUnterminatedHtml(body);
@@ -66,6 +78,8 @@ describe('#5323 a fence that only marked opens under a line-head type 1 end tag 
       '</textarea>\n<div>\n~~~', '> </textarea>\n> ~~~', '</xmp>\n~~~', '- </textarea>\n  ~~~',
       // A fence indented under a list item's marker line is the item's content (fuzz at 2c4cc253).
       '</textarea>\n- a\n  ~~~', '</textarea>\n* ~~~\n  ~~~',
+      // #5465 item 1: a bogus path end tag that is no type 1 name (`<\/[a-z]+` would accept it).
+      '<!\n\n</div>\n~~~',
     ]) {
       expect(losers(body), body).toEqual([]);
       expect(escapeUnterminatedHtml(body), body).toBe(body);
