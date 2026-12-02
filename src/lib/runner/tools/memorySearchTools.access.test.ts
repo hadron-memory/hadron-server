@@ -285,3 +285,46 @@ describe('#632 adapter fences, inherited-base scoping and paging (shares the mod
     } finally { spy.mockRestore(); }
   });
 });
+
+describe('#5485 a run can ask for instructions, and gets what findNodes returns for the same filter', () => {
+  it.each([
+    ['nothing', {}],
+    ['nodeType system', { nodeType: 'system' }],
+    ['nodeTypes info', { nodeTypes: ['info'] }],
+    ['isRunnable true', { isRunnable: true }],
+    ['role task', { role: 'task' }],
+    ['role process', { role: 'process' }],
+  ] as Array<[string, Record<string, unknown>]>)('%s', async (name, filter) => {
+    const attached = memories.attached.id;
+    await node(attached, 'tasks:sys-task', { nodeType: 'system', isRunnable: true, role: 'task' });
+    await node(attached, 'processes:sys-process', { nodeType: 'system', role: 'process' });
+    await node(attached, 'plain-system', { nodeType: 'system' });
+    const c = await context(true);
+    const actual = (await call(c, { memoryUrn: memories.attached.urn, ...filter, limit: 20 })).hits.map(h => h.urn).sort();
+    const engine = await Q.findNodes({}, { query: queryText, mode: 'keyword', filter: { memoryRefs: [attached], ...filter }, limit: 20, expand: 0 }, c.principal);
+    expect(actual).toEqual(engine.hits.map((h: any) => emitNodeUrnV2(h.node.memory.urn, h.node.loc)).sort());
+    if (name === 'isRunnable true' || name === 'role task') expect(actual.map(u => u.split(':').pop())).toEqual(['sys-task']);
+    if (name === 'role process') expect(actual.map(u => u.split(':').pop())).toEqual(['sys-process']);
+    if (name === 'nothing') expect(actual.join()).not.toContain('sys-');
+  });
+});
+
+// #5489 review (Bindi F5; Rook P3): a run cannot name its way into chat messages or comments through this tool, whatever its
+// prompt asks for: each type is refused as an invalid argument before any search, as a single type and inside a list.
+describe('#5489 the run tool never reaches chat-message or comment nodes by naming them', () => {
+  it.each([
+    ['nodeType chat-message', { nodeType: 'chat-message' }],
+    ['nodeTypes with chat-message', { nodeTypes: ['info', 'chat-message'] }],
+    ['nodeType comment', { nodeType: 'comment' }],
+    ['nodeTypes with comment', { nodeTypes: ['comment'] }],
+  ] as Array<[string, Record<string, unknown>]>)('%s is refused', async (_name, filter) => {
+    const attached = memories.attached.id;
+    await node(attached, 'chat:m1', { nodeType: 'chat-message' });
+    const c = await context(true);
+    const spy = vi.spyOn(Q, 'findNodes');
+    try {
+      await expect(call(c, { memoryUrn: memories.attached.urn, ...filter })).rejects.toThrow(/hadron_find_nodes: expected/);
+      expect(spy).not.toHaveBeenCalled();
+    } finally { spy.mockRestore(); }
+  });
+});
