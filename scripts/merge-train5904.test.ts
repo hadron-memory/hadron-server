@@ -13,7 +13,7 @@
  * the network, so it runs only with MERGE_TRAIN_ANCHOR=1 from a hadron-server checkout; the PR gives the command.
  */
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 // @ts-expect-error — plain .mjs script, no type declarations by design
@@ -219,6 +219,28 @@ describe('#5904 build: a conflicting PR is dropped and named, the rest continue'
     const out = build(fx, [1, 2], {}, runner(fx, { ghHead: { 2: fx.heads[5] } }));
     expect(out.merged.map((m: { number: number }) => m.number)).toEqual([1]);
     expect(out.dropped).toEqual([expect.objectContaining({ number: 2, reason: 'HEAD_MOVED' })]);
+  });
+});
+
+describe('#5904 merge outcomes', () => {
+  it('does not claim the same PR twice or an ancestor already in the base as a new merge', () => {
+    const fx = fixture();
+    const repeated = build(fx, [1, 1, 2]);
+    expect(repeated.merged.map((m: {number: number}) => m.number)).toEqual([1, 2]);
+    expect(repeated.dropped).toContainEqual(expect.objectContaining({ number: 1, reason: 'ALREADY_INCLUDED' }));
+    const inBase = build(fx, [1], { base: fx.heads[1], historical: true });
+    expect(inBase.merged).toEqual([]);
+    expect(inBase.dropped).toContainEqual(expect.objectContaining({ number: 1, reason: 'ALREADY_INCLUDED' }));
+  });
+  it('stops loudly when a clean merge fails its commit hook, rather than reporting a conflict', () => {
+    const fx = fixture();
+    const hooks = join(root, 'hooks');
+    mkdirSync(hooks);
+    const hook = join(hooks, 'commit-msg');
+    writeFileSync(hook, '#!/bin/sh\nexit 1\n');
+    chmodSync(hook, 0o755);
+    git(fx.clone, 'config', 'core.hooksPath', hooks);
+    expect(() => build(fx, [1])).toThrow(/failed without a conflict/);
   });
 });
 
