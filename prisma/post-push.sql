@@ -545,6 +545,13 @@ CREATE INDEX IF NOT EXISTS nodes_memory_segment_key_eligible_idx
   ON nodes (memory_id, ((replace(loc, ':', chr(1))) COLLATE "C"))
   WHERE deleted_at IS NULL AND node_type <> ALL(ARRAY['system','chat-message','comment']) AND loc <> '';
 
+-- #5639: the eligible-row partial index of the every-type default (only comment and soft-deleted rows left out).
+-- Mirrors prisma/migrations/20261201000000_nodes_segment_key_all_types_index (keep in lockstep; pinned). The WHERE
+-- clause is segmentEligibleSql() in src/lib/memoryLocSegments.ts. The #2836 index above stays until a later contraction.
+CREATE INDEX IF NOT EXISTS nodes_memory_segment_key_all_types_idx
+  ON nodes (memory_id, ((replace(loc, ':', chr(1))) COLLATE "C"))
+  WHERE deleted_at IS NULL AND node_type <> ALL(ARRAY['comment']) AND loc <> '';
+
 -- ── #719 structured/faceted query: value-cast guard functions + JSONB GIN ────
 -- Mirrors prisma/migrations/20260718120000_where_query_helpers/migration.sql
 -- (keep in lockstep). The `where` predicate compiler (src/lib/retrieval/

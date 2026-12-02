@@ -3230,7 +3230,7 @@ export const nodeQueries = {
      */
     memoryLocSegments: async (
       _: unknown,
-      args: { memoryRefs: string[]; parentLoc: string; limit?: number | null; after?: string | null },
+      args: { memoryRefs: string[]; parentLoc: string; limit?: number | null; after?: string | null; nodeTypes?: string[] | null },
       ctx: Context,
     ) => {
       const refuse = (msg: string) => new GraphQLError(msg, { extensions: { code: 'BAD_USER_INPUT' } });
@@ -3244,6 +3244,14 @@ export const nodeQueries = {
       if (args.after != null && args.after !== '') {
         after = decodeLocSegmentsCursor(args.after);
         if (!after) throw refuse('memoryLocSegments: after is not a cursor this field issued.');
+      }
+      // #5639: the same validator as findNodes' `filter.nodeTypes` (cor:api:090:02), run before admission like every refusal here.
+      let nodeTypes: string[] | null;
+      try {
+        nodeTypes = checkNodeTypesFilter({ nodeTypes: args.nodeTypes }, 'memoryLocSegments');
+      } catch (e) {
+        if (e instanceof NodeTypesFilterError) throw refuse(e.message.replace('filter.nodeTypes', 'nodeTypes'));
+        throw e;
       }
       const limit = normalizeLocSegmentsLimit(args.limit);
       await admitOperationRate(ctx, ctx.db, 'FAN_OUT_READS', ctx.limiterIdentity ?? transportRateIdentity(ctx));
@@ -3259,6 +3267,7 @@ export const nodeQueries = {
         parent: args.parentLoc,
         limit,
         after,
+        nodeTypes,
       });
     },
 
