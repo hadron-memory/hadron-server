@@ -9,7 +9,7 @@
 # env: DIAG_OUT (default $TMPDIR/diagnose-<project>.jsonl), DIAG_IDLE_S (default 300).
 #   DIAG_SESSION_CAP (1..1000) bakes MCP_MAX_SESSIONS_PER_PRINCIPAL into the staged stack (the held
 #   workload opens cap+1; the measured held count is the cap), DIAG_PROBE_N (held only) times tools/list
-#   round trips on a held session (#4448), DIAG_SETTLE_S (default 60) idles before the load so the
+#   round trips on a held session (#4448), DIAG_ACTIVE_RATE (calls/min/client, default 6), DIAG_ACTIVE_MEMORY (<org>:<memory>, the scale fixture memory; required) and DIAG_ACTIVE_CLIENTS (default: the cap) drive the active workload (#5841), DIAG_SETTLE_S (default 60) idles before the load so the
 #   per-session baseline is settled, not boot-flushed. The load line (counts, latencies, epoch ms) is
 #   appended to DIAG_OUT with the per-session reduction.
 #   The load generator itself runs inside the app container, never on the shared host (the #4448 host
@@ -143,7 +143,7 @@ credjs="const c=require('/fixtures/credentials.json');process.stdout.write(c.sha
 # the counts on the load line are exactly what explains an invalid run (5: acceptance failed,
 # 124: wall-budget timeout), so the line is persisted and echoed before that exit propagates.
 load_rc=0
-load_line=$(app_exec sh -c 'HADRON_DIAG_KEY=$(node -e "$1") DIAG_SESSION_CAP="${2:-}" DIAG_PROBE_N="${3:-}" exec timeout "$6" node /app/scripts/e2e/diagnose/load.mjs http://127.0.0.1:4000 "$4" "$5"' - "$credjs" "${DIAG_SESSION_CAP:-}" "${DIAG_PROBE_N:-}" "$workload" "$dur" "$((dur + 300))") || load_rc=$?
+load_line=$(app_exec sh -c 'HADRON_DIAG_KEY=$(node -e "$1") DIAG_SESSION_CAP="${2:-}" DIAG_PROBE_N="${3:-}" DIAG_ACTIVE_RATE="${7:-}" DIAG_ACTIVE_MEMORY="${8:-}" DIAG_ACTIVE_CLIENTS="${9:-}" exec timeout "$6" node /app/scripts/e2e/diagnose/load.mjs http://127.0.0.1:4000 "$4" "$5"' - "$credjs" "${DIAG_SESSION_CAP:-}" "${DIAG_PROBE_N:-}" "$workload" "$dur" "$((dur + 300))" "${DIAG_ACTIVE_RATE:-}" "${DIAG_ACTIVE_MEMORY:-}" "${DIAG_ACTIVE_CLIENTS:-}") || load_rc=$?
 if [ -n "$load_line" ]; then
   printf '%s\n' "$load_line" >&2
   printf '%s\n' "$load_line" > "$stage/load-line.json"

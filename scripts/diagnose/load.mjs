@@ -16,11 +16,27 @@ requireImportMetaMain(import.meta.main);   // first, before anything else runs
 // idle (C2), held (C3: N sessions held open). Output is counts only.
 // #4448: the held workload also probes request latency on a held session (tools/list round trips),
 // and the load line carries startAt/endAt epoch ms so the runner can align sample windows per session.
+// #5841: the active workload. Each client opens ONE session and calls tools at a fixed rate. The mix is a fixed
+// 20-slot cycle (60% hadron_get_node, 25% hadron_find_nodes, 15% hadron_update_node), so any count of calls is
+// reproducible with no randomness. Targets are the scale fixture's synthetic memory (scripts/e2e/scale-fixture.mjs:
+// memory urn <org>:<seed>-<count>, folder locs g0000..g0999); nothing else is ever addressed.
+export const ACTIVE_MIX = [...Array(12).fill('hadron_get_node'), ...Array(5).fill('hadron_find_nodes'), ...Array(3).fill('hadron_update_node')];
+export const DEFAULT_ACTIVE_RATE_PER_MIN = 6;
+export function activeToolCall(client, n, memory) {
+  const name = ACTIVE_MIX[(client + n) % ACTIVE_MIX.length];
+  const [root, mem] = memory.split(':');
+  const loc = `g${String((client * 7 + n) % 1000).padStart(4, '0')}`;
+  const urn = `hrn:node:${root}:${mem}:${loc}`;
+  if (name === 'hadron_get_node') return { name, arguments: { urn } };
+  if (name === 'hadron_find_nodes') return { name, arguments: { query: 'Synthetic', memoryUrn: `hrn:mem:${root}:${mem}`, limit: 10 } };
+  return { name, arguments: { urn, description: `active load ${client}:${n}` } };
+}
+
 const INIT = { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'diag', version: '1' } } };
 
 // `cap` is the server's per-principal session cap; held opens cap + 1 so it always probes eviction.
 export function parseWorkload(name, cap = 25) {
-  const all = { churn: { perMin: 40, close: false }, closed: { perMin: 40, close: true }, idle: { perMin: 0, close: false }, held: { perMin: 0, close: false, hold: cap + 1 } };
+  const all = { churn: { perMin: 40, close: false }, closed: { perMin: 40, close: true }, idle: { perMin: 0, close: false }, held: { perMin: 0, close: false, hold: cap + 1 }, active: { perMin: 0, close: false, active: true } };
   // #4608 LOCAL F1: own keys only, so an inherited name (constructor, toString, __proto__) is unknown, not a workload.
   const w = Object.hasOwn(all, name) ? all[name] : undefined;
   if (!w) throw new Error(`unknown workload: ${name}`);
@@ -34,8 +50,9 @@ async function initialize(base, key, fetchImpl) {
   return { status: res.status, sid: res.headers.get('mcp-session-id') };
 }
 
-export async function run({ base, key, workload, durationMs, signal, cap = 25, fetchImpl = fetch, probeN = 0, now = Date.now }) {
+export async function run({ base, key, workload, durationMs, signal, cap = 25, fetchImpl = fetch, probeN = 0, now = Date.now, clients = cap, ratePerMin = DEFAULT_ACTIVE_RATE_PER_MIN, memory, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) }) {
   const w = parseWorkload(workload, cap);
+  if (w.active) return runActive({ base, key, durationMs, signal, fetchImpl, now, clients, ratePerMin, memory, sleep });
   const counts = { ok: 0, capRefused: 0, other: 0, closeOk: 0, closeFailed: 0, missingSession: 0 };
   // ok = sessions actually opened: a 200 without a session id is missingSession, not ok (#4453 N2)
   const note = ({status, sid}) => { if (status === 200) { if (sid) counts.ok++; else { counts.missingSession++; if (w.close) counts.closeFailed++; } } else if (status === 429) counts.capRefused++; else counts.other++; };
@@ -61,6 +78,47 @@ export async function run({ base, key, workload, durationMs, signal, cap = 25, f
   }
   if (!w.perMin) await new Promise((r) => setTimeout(r, Math.max(0, end - now())));
   return { counts, probe, startAt, endAt: now() };
+}
+
+// #5841: N clients, one session each, each calling tools every 60000/ratePerMin ms (staggered across the interval so
+// the load is steady, not a burst). Every call's outcome is counted, never thrown: ok (200 with a result and not an
+// isError tool result), evicted (404 or a -32001 error: the client's own session was dropped), capRefused (429 on
+// open), other (anything else, including a transport failure or a tool error). Output: counts and percentiles only.
+export async function runActive({ base, key, durationMs, signal, fetchImpl, now, clients, ratePerMin, memory, sleep }) {
+  if (!Number.isInteger(clients) || clients < 1) throw new Error('clients must be a positive integer');
+  if (!(ratePerMin > 0)) throw new Error('ratePerMin must be positive');
+  if (!/^[^:\s]+:[^:\s]+$/.test(memory ?? '')) throw new Error('memory must be <org>:<memory> (the scale fixture memory urn)');
+  const counts = { ok: 0, capRefused: 0, other: 0, closeOk: 0, closeFailed: 0, missingSession: 0 };
+  const calls = { total: 0, ok: 0, errors: 0, evicted: 0, byTool: {} };
+  const latencies = [];
+  const startAt = now();
+  const end = startAt + durationMs;
+  const interval = 60_000 / ratePerMin;
+  const hdrs = (sid) => ({ accept: 'application/json, text/event-stream', 'content-type': 'application/json', authorization: `Bearer ${key}`, 'mcp-session-id': sid });
+  async function client(i) {
+    const r = await initialize(base, key, fetchImpl).catch(() => ({ status: 0, sid: null }));
+    if (r.status === 200 && r.sid) counts.ok++; else if (r.status === 200) counts.missingSession++; else if (r.status === 429) counts.capRefused++; else counts.other++;
+    if (!(r.status === 200 && r.sid)) return;
+    await fetchImpl(`${base}/mcp`, { method: 'POST', body: JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }), headers: hdrs(r.sid) }).then((x) => x.text()).catch(() => {});
+    await sleep((interval * i) / clients);
+    for (let n = 0; now() < end && !signal?.aborted; n++) {
+      const { name, arguments: args } = activeToolCall(i, n, memory);
+      const t0 = now();
+      calls.total++;
+      calls.byTool[name] = (calls.byTool[name] ?? 0) + 1;
+      try {
+        const res = await fetchImpl(`${base}/mcp`, { method: 'POST', headers: hdrs(r.sid),
+          body: JSON.stringify({ jsonrpc: '2.0', id: 2 + n, method: 'tools/call', params: { name, arguments: args } }) });
+        const text = await res.text();
+        if (res.status === 200 && jsonRpcResult(text) && !/"isError"\s*:\s*true/.test(text)) { calls.ok++; latencies.push(now() - t0); }
+        else if (res.status === 404 || /"code"\s*:\s*-32001/.test(text)) { calls.evicted++; counts.other++; }
+        else { calls.errors++; counts.other++; }
+      } catch { calls.errors++; counts.other++; }
+      await sleep(interval);
+    }
+  }
+  await Promise.all(Array.from({ length: clients }, (_, i) => client(i)));
+  return { counts, probe: 'not exercised', active: { clients, ratePerMin, ...calls, latency: latencyPercentiles(latencies) ?? { requests: 0 } }, startAt, endAt: now() };
 }
 
 // #4448: a simple request on a held session, timed. tools/list needs the initialized notification first
@@ -102,7 +160,10 @@ export function latencyPercentiles(samples) {
 }
 
 // A refused request is data, not evidence that a workload ran successfully.
-export function workloadValid(workload, c) {
+// #5841: an active point is valid only with zero cap refusals and zero evictions (and no other failure): otherwise it
+// measured eviction, not load. `active` is the run's calls block.
+export function workloadValid(workload, c, active) {
+  if (workload === 'active') return !!active && c.other === 0 && c.missingSession === 0 && c.capRefused === 0 && active.evicted === 0 && active.errors === 0 && c.ok === active.clients && active.total > 0;
   return c.other === 0 && c.missingSession === 0 && c.closeFailed === 0
     && (workload === 'idle' || c.ok > 0)
     && (workload !== 'closed' || (c.capRefused === 0 && c.closeOk === c.ok));
@@ -135,6 +196,12 @@ export function loadRecordOk(text, workload) {
   try { parseWorkload(workload); } catch { return false; }
   if (!COUNT_KEYS.every((k) => Number.isInteger(r[k]) && r[k] >= 0)) return false;
   if (!Number.isFinite(r.startAt) || !Number.isFinite(r.endAt)) return false;
+  if (workload === 'active') {
+    const a = r.active;
+    if (!a || typeof a !== 'object') return false;
+    if (!['clients', 'total', 'ok', 'errors', 'evicted'].every((k) => Number.isInteger(a[k]) && a[k] >= 0)) return false;
+    return workloadValid(workload, r, a);
+  }
   return workloadValid(workload, r);
 }
 
@@ -146,12 +213,16 @@ if (isMainModule(import.meta.main)) {
   // and compose.patch's ${DIAG_SESSION_CAP:-25}; scripts/ is standalone, so the constant cannot be
   // imported — computed once for run() and the line (#4453 BLIND review).
   const cap = Number(process.env.DIAG_SESSION_CAP) || 25;
-  const { counts, probe, startAt, endAt } = await run({ base, key, workload, durationMs: Number(durS) * 1000,
-    cap, probeN: Number(process.env.DIAG_PROBE_N) || 0 });
+  // #5841: the active workload runs DIAG_ACTIVE_CLIENTS clients (default: the cap) at DIAG_ACTIVE_RATE calls/min each
+  // against DIAG_ACTIVE_MEMORY (the scale fixture memory urn, <org>:<memory>).
+  const { counts, probe, startAt, endAt, active } = await run({ base, key, workload, durationMs: Number(durS) * 1000,
+    cap, probeN: Number(process.env.DIAG_PROBE_N) || 0,
+    clients: Number(process.env.DIAG_ACTIVE_CLIENTS) || cap, ratePerMin: Number(process.env.DIAG_ACTIVE_RATE) || DEFAULT_ACTIVE_RATE_PER_MIN,
+    memory: process.env.DIAG_ACTIVE_MEMORY });
   // The session id never reaches the output; the line is counts, latencies and epoch ms only.
-  const line = { kind: 'load', workload, cap, startAt, endAt, probe, ...counts };
+  const line = { kind: 'load', workload, cap, startAt, endAt, probe, ...(active ? { active } : {}), ...counts };
   const text = JSON.stringify(line);
   assertSecretFree(text);
   console.log(text);
-  if (!workloadValid(workload, counts)) { console.error('workload failed acceptance; diagnosis is invalid'); process.exit(5); }
+  if (!workloadValid(workload, counts, active)) { console.error('workload failed acceptance; diagnosis is invalid'); process.exit(5); }
 }
