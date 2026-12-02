@@ -157,6 +157,21 @@ ORDER BY n.node_id, c.recorded_at ASC;
 DROP TABLE IF EXISTS pg_temp.approval_5481_counts;
 CREATE TEMP TABLE pg_temp.approval_5481_counts (kind text NOT NULL, n integer NOT NULL);
 
+-- Writer exclusion for the two writes (#5488 BLIND delta at c824b791). The ALTER above holds `node_revisions` until
+-- commit, but a node can still move between the selection and the writes, and the row write reads its node's memory in a
+-- subquery that sees only its statement's snapshot. So every node the writes may touch is locked FOR SHARE here, in id
+-- order: a move (or any other write) of one waits until this migration commits, and the statements below, each with a
+-- snapshot taken after this lock, read the node as it now stands. The node write already locks these rows, so this adds
+-- no lock the step did not take before; it takes them earlier.
+WITH locked AS (
+  SELECT n.id FROM nodes n
+  WHERE n.id IN (SELECT t.node_id FROM pg_temp.approval_5481_rows t JOIN pg_temp.approval_5481_row_blessing b ON b.row_id = t.row_id
+                 UNION SELECT nb.node_id FROM pg_temp.approval_5481_node_blessing nb)
+  ORDER BY n.id
+  FOR SHARE OF n
+)
+SELECT count(*) AS approval_5481_locked_nodes FROM locked;
+
 -- `node_revisions.approved_by` references users; a record's approver who no longer has a row is kept as text.
 WITH written AS (
 UPDATE node_revisions r

@@ -378,6 +378,29 @@ describe('#5481 the re-anchoring step', () => {
     expect(notices.join('\n')).toContain('re-anchored 3 history row(s) and 0 live node(s)');
   });
 
+  it('#5488 BLIND delta at c824b791: a node the writes may touch cannot move until the step commits (writer exclusion)', async () => {
+    const [selection, writes] = migration.split('-- What the two writes below actually changed');
+    const lockEnd = 'SELECT count(*) AS approval_5481_locked_nodes FROM locked;';
+    const [upToLock, afterLock] = writes.split(lockEnd);
+    expect(afterLock, 'the lock statement is in the migration').toBeDefined();
+    const legacy = await history(placed, 'legacy-null', ['A', 'A', 'C'], [1]);
+    await db.nodeRevision.updateMany({ where: { nodeId: legacy }, data: { memoryId: null } }); // legacy rows: no capture memory
+    await withClient(async (c) => {
+      await c.query(selection);
+      await c.query('BEGIN');
+      await c.query('-- What the two writes below actually changed' + upToLock + lockEnd);
+      // Another connection tries to move the node while the step holds its lock: it waits, and gives up here.
+      await expect(db.$transaction(async (tx) => {
+        await tx.$executeRawUnsafe("SET LOCAL lock_timeout = '300ms'");
+        await tx.node.update({ where: { id: legacy }, data: { memoryId: ordinary } });
+      })).rejects.toThrow(/lock timeout/i);
+      await c.query(afterLock);
+      await c.query('COMMIT');
+    });
+    expect(await rowOf(legacy, 2)).toMatchObject({ memoryId: null, approvedRevNo: 1, approvalHash: hashOf('legacy-null', 'A') });
+    await db.node.update({ where: { id: legacy }, data: { memoryId: ordinary } }); // after the commit the move goes through
+  });
+
   it('runs twice to the same state, deletes nothing, and is a no-op on a database with nothing to re-anchor', async () => {
     await runMigration(); // nothing in scope yet
     expect(notices.join('\n')).toContain('re-anchored 0 history row(s) and 0 live node(s)');
