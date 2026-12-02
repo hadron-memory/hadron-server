@@ -169,6 +169,26 @@ describe('alarm.relaunch-stuck (added to main by #5704): delivered while its epi
   });
 });
 
+describe('alarm.host-delivery (added to main by #5735): delivered while its episode is open, never after it ended', () => {
+  const hostAlarm = async (endedAt: Date | null) => {
+    const ev = await db.agentTeamEvent.create({
+      data: { appId: app.id, type: 'alarm.host-delivery', severity: 'alarm', chain: [], payload: {} }, select: { id: true },
+    });
+    await db.hostDeliveryEpisode.create({ data: { appId: app.id, hostId: generateId(), eventId: ev.id, openedAt: new Date(Date.now() - 90 * MIN), endedAt } });
+    return ev;
+  };
+  it('wakes the subscriber of alarm:alarm.host-delivery while the episode is open', async () => {
+    await subscribed(['alarm:alarm.host-delivery'], { since: new Date(Date.now() - 60 * MIN) });
+    const ev = await hostAlarm(null);
+    expect(alarmReasonsOf(await dueFor(), liam.id).map((r) => r.eventId)).toEqual([ev.id]);
+  });
+  it('does not wake once the episode has ended, though the alarm is unacknowledged', async () => {
+    await subscribed(['alarm:alarm.host-delivery'], { since: new Date(Date.now() - 60 * MIN) });
+    await hostAlarm(new Date());
+    expect(alarmReasonsOf(await dueFor(), liam.id)).toEqual([]);
+  });
+});
+
 describe('what does NOT wake', () => {
   it('a ticker subscribed to a different alarm kind', async () => {
     await subscribed(['alarm:stall.no-progress']);

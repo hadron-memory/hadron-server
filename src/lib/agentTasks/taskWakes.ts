@@ -337,9 +337,11 @@ export async function pendingSubscribedAlarmWakes(
            CASE ${Prisma.join(TASKLESS_ALARMS.map((a) => Prisma.sql`WHEN e.type IN (${alarmTypes(a)}) THEN ${a.title}`), ' ')}
                 WHEN e.type = ${SATURATION_EVENT_TYPE} THEN 'Saturation: no work could be given to ' || COALESCE(e.payload ->> 'family', 'any family') || ' / '
                   || COALESCE(e.payload ->> 'tier', 'any tier') || ' / ' || COALESCE(e.payload ->> 'role', 'any role')
-                WHEN e.type = 'alarm.stale-sweep' THEN 'A host stopped reporting' END AS title,
+                WHEN e.type = 'alarm.stale-sweep' THEN 'A host stopped reporting'
+                WHEN e.type = 'alarm.host-delivery' THEN 'A host stopped delivering wakes and chat' END AS title,
            CASE ${Prisma.join(TASKLESS_ALARMS.map((a) => Prisma.sql`WHEN e.type IN (${alarmTypes(a)}) THEN ${a.handle}::text`), ' ')}
-                WHEN e.type = ${SATURATION_EVENT_TYPE} THEN 'SATURATION' WHEN e.type = 'alarm.stale-sweep' THEN 'SWEEP' END AS handle,
+                WHEN e.type = ${SATURATION_EVENT_TYPE} THEN 'SATURATION' WHEN e.type = 'alarm.stale-sweep' THEN 'SWEEP'
+                WHEN e.type = 'alarm.host-delivery' THEN 'HOSTDELIVERY' END AS handle,
            e.created_at AS at, e.episode_start AS "episodeStart"
     FROM jsonb_to_recordset(${JSON.stringify(spec)}::jsonb) AS w(worker_id text, types jsonb, since timestamp, subs jsonb)
     JOIN workers ww ON ww.id = w.worker_id AND ww.app_id = ${appId} AND ww.retired_at IS NULL
@@ -353,12 +355,14 @@ export async function pendingSubscribedAlarmWakes(
     LEFT JOIN lead_cadence_episodes c ON c.event_id = e.id
     LEFT JOIN saturation_episodes ep ON ep.event_id = e.id
     LEFT JOIN relaunch_stuck_episodes rs ON rs.event_id = e.id
+    LEFT JOIN host_delivery_episodes hd ON hd.event_id = e.id
     WHERE ${liveApp('e')}
       AND (CASE WHEN e.task_id IS NOT NULL THEN t.id IS NOT NULL AND t.status IN ${OPEN}
                 ELSE (e.type <> 'alarm.dark-worker' OR (d.id IS NOT NULL AND d.ended_at IS NULL))
                  AND (e.type NOT IN (${Prisma.join(LEAD_CADENCE_EVENT_TYPES.map((x) => Prisma.sql`${x}::text`))}) OR (c.id IS NOT NULL AND c.ended_at IS NULL))
                  AND (e.type <> ${SATURATION_EVENT_TYPE} OR (ep.id IS NOT NULL AND ep.ended_at IS NULL))
-                 AND (e.type <> 'alarm.relaunch-stuck' OR (rs.id IS NOT NULL AND rs.ended_at IS NULL)) END)
+                 AND (e.type <> 'alarm.relaunch-stuck' OR (rs.id IS NOT NULL AND rs.ended_at IS NULL))
+                 AND (e.type <> 'alarm.host-delivery' OR (hd.id IS NOT NULL AND hd.ended_at IS NULL)) END)
       AND NOT EXISTS (SELECT 1 FROM worker_delivery_task_events x WHERE x.worker_id = w.worker_id AND x.event_id = e.id AND x.delivered_at IS NOT NULL)
       AND (${after === null ? Prisma.sql`TRUE` : Prisma.sql`(e.created_at, e.id, w.worker_id) > (${toNaiveUtc(after.at)}::timestamp, ${after.eventId}, ${after.workerId})`})
     ORDER BY e.created_at, e.id, w.worker_id
