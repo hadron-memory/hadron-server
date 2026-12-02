@@ -111,8 +111,13 @@ const oauthAuth = (clientId: string) => ({ userId: user.id, roles: ['READER'], o
 const rowOf = (clientKey: string) =>
   db.mcpSessionState.findUnique({ where: { userId_clientKey: { userId: user.id, clientKey } } });
 
+type UpsertArgs = Parameters<typeof db.mcpSessionState.upsert>[0];
+/** The same upsert naming an App id that does not exist, so the database raises a real P2003 on it. */
+const withMissingApp = (args: UpsertArgs, appId: string): UpsertArgs =>
+  ({ ...args, create: { ...args.create, appId }, update: { ...args.update, appId } }) as unknown as UpsertArgs;
+
 /** Every console.warn call whose first argument names an `mcp_selection.` step. */
-const selectionWarns = (spy: ReturnType<typeof vi.spyOn>) =>
+const selectionWarns = (spy: { mock: { calls: unknown[][] } }) =>
   spy.mock.calls.filter((args) => typeof args[0] === 'string' && args[0].startsWith('mcp_selection.'));
 
 describe('#5475 item 1 — only an `oauth:` issuedVia carries an OAuth client', () => {
@@ -147,12 +152,9 @@ describe('#5475 item 3 — a swallowed save failure logs its step and the Prisma
     // not exist. The client's own row is written as normal.
     const original = db.mcpSessionState.upsert.bind(db.mcpSessionState);
     const missingApp = generateId();
-    vi.spyOn(db.mcpSessionState, 'upsert').mockImplementation(((args: Parameters<typeof original>[0]) => {
-      if (args.where.userId_clientKey?.clientKey === USER_DEFAULT_CLIENT_KEY) {
-        return original({ ...args, create: { ...args.create, appId: missingApp }, update: { ...args.update, appId: missingApp } });
-      }
-      return original(args);
-    }) as unknown as typeof original);
+    vi.spyOn(db.mcpSessionState, 'upsert').mockImplementation(((args: UpsertArgs) =>
+      original(args.where.userId_clientKey?.clientKey === USER_DEFAULT_CLIENT_KEY ? withMissingApp(args, missingApp) : args)
+    ) as unknown as typeof original);
     await expect(saveActiveApp(db, oauthAuth('dcr_desktop'), 'oauth:dcr_desktop', appA.id)).resolves.toBeUndefined();
     const lines = selectionWarns(warn);
     expect(lines).toEqual([['mcp_selection.copy_default_failed', { code: 'P2003' }]]);
@@ -168,8 +170,8 @@ describe('#5475 item 3 — a swallowed save failure logs its step and the Prisma
     const missingApp = generateId();
     // Every store write fails with a real P2003, the client's own first: its row is never written, so the copy
     // finds nothing to copy and logs nothing.
-    vi.spyOn(db.mcpSessionState, 'upsert').mockImplementation(((args: Parameters<typeof original>[0]) =>
-      original({ ...args, create: { ...args.create, appId: missingApp }, update: { ...args.update, appId: missingApp } })) as unknown as typeof original);
+    vi.spyOn(db.mcpSessionState, 'upsert').mockImplementation(((args: UpsertArgs) =>
+      original(withMissingApp(args, missingApp))) as unknown as typeof original);
     const key = await mintKey('oauth:dcr_desktop');
     expect(await select(key, appA)).toContain('Active App set to');
     const lines = selectionWarns(warn);
@@ -192,8 +194,8 @@ describe('#5475 item 5a — adoption when a copied pointer is deleted under it',
         return new Proxy(delegate, {
           get(d, p, r) {
             if (p !== 'findUnique') return Reflect.get(d, p, r);
-            return async (args: Parameters<typeof delegate.findUnique>[0]) => {
-              const found = await delegate.findUnique(args);
+            return async (...args: unknown[]) => {
+              const found = await (delegate.findUnique as (...a: unknown[]) => Promise<unknown>)(...args);
               await target.scope.delete({ where: { id: scope.id } });
               return found;
             };
