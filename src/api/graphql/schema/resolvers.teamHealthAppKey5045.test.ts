@@ -19,6 +19,9 @@ import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
 import { toNaiveUtc } from '../../../lib/sessionActivity.js';
 import { runContext } from '../../../jobs/appRunDeps.js';
 import { testRunAgentId } from '../../../test/runAgent.js';
+import { lockAuthorityAnchors } from '../../../lib/auth/authorityAnchors.js';
+import { TEAM_READ_TX_TIMEOUT_MS } from '../../../lib/agentTasks/teamReadBudget.js';
+import { Prisma } from '../../../generated/prisma/index.js';
 import { resolvers, type Context } from './resolvers.js';
 
 const Q = resolvers.Query as any;
@@ -180,4 +183,36 @@ describe('#5045 — the shared roster helper is NOT widened (gate scope)', () =>
       await expect(read(userCtx(), appX.id)).resolves.toBeDefined();
     });
   }
+});
+
+/**
+ * #5932 BLIND F1 (Dara): the key arm waits on the App's shared authority anchors BEFORE its body runs, and Prisma's
+ * interactive timeout does not cancel an in-flight lock wait. The budget must therefore be in force before the anchors:
+ * with an exclusive anchor held past the budget, the own key's read is cancelled at the budget (57014) and answered
+ * TEAM_READ_BUSY, instead of waiting for the holder.
+ */
+describe('#5045 — the own key\'s read is bounded while it waits on the App\'s authority anchors', () => {
+  const HOLD_MS = Math.ceil(TEAM_READ_TX_TIMEOUT_MS * 1.8); // 9 s
+  const REFUSED_BY = TEAM_READ_TX_TIMEOUT_MS * 1.5; // 7.5 s
+
+  it('an exclusive anchor holder (a revocation or deletion in flight) gets the read cancelled at the budget, typed TEAM_READ_BUSY', async () => {
+    let locked!: () => void;
+    const held = new Promise<void>((r) => { locked = r; });
+    const holder = db.$transaction(async (tx) => {
+      await lockAuthorityAnchors(tx, [{ kind: 'app', id: appX.id }], 'exclusive');
+      locked();
+      await new Promise((r) => setTimeout(r, HOLD_MS));
+    }, { timeout: HOLD_MS * 3 });
+    await Promise.race([held, holder]);
+    const t0 = Date.now();
+    const outcome = await health(appX.id, keyCtx()).then((v: unknown) => ({ resolved: v, thrown: undefined as any }), (e: any) => ({ resolved: undefined, thrown: e }));
+    const elapsed = Date.now() - t0;
+    await holder;
+    expect(outcome.resolved, `answered after ${elapsed} ms: the anchor wait was never cancelled`).toBeUndefined();
+    expect(elapsed, `refused after ${elapsed} ms`).toBeLessThan(REFUSED_BY);
+    expect(outcome.thrown.extensions).toMatchObject({ code: 'TEAM_READ_BUSY', retryable: true });
+    const cause = outcome.thrown.cause;
+    const sqlstate = cause instanceof Prisma.PrismaClientKnownRequestError ? String((cause.meta as { code?: unknown } | undefined)?.code) : undefined;
+    expect(sqlstate, `cause: ${String(cause)}`).toBe('57014');
+  }, 30_000);
 });
