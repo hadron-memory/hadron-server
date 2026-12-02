@@ -1083,8 +1083,8 @@ export const agentMutations = {
         for (const memoryId of lockedMemoryIds) {
           await tx.$queryRaw`SELECT id FROM memories WHERE id = ${memoryId} FOR UPDATE`;
         }
-        const [lockedRow] = await tx.$queryRaw<{ urn: string; systemMemoryId: string | null }[]>`
-          SELECT urn, system_memory_id AS "systemMemoryId" FROM agents WHERE id = ${id} FOR UPDATE
+        const [lockedRow] = await tx.$queryRaw<{ urn: string }[]>`
+          SELECT urn FROM agents WHERE id = ${id} FOR UPDATE
         `;
         predecessorUrn = lockedRow?.urn;
         // #2171: the roles edit is a read-modify-write of the policy JSON, so it
@@ -1226,7 +1226,9 @@ export const agentMutations = {
           // a collision rolls both back and the Agent is never renamed ahead of a failed system move. It was locked above
           // (memory-then-agent). An author-chosen system address never moves; a memory first attached by this same call
           // (no system memory in the snapshot) keeps the best-effort sync after the commit.
-          const sysId = lockedRow?.systemMemoryId;
+          // Read under the agent row lock taken above (the race harness of #5789 pauses on that lock's exact SELECT, so it
+          // stays as it was and the system memory is read separately).
+          const sysId = (await tx.agent.findUnique({ where: { id }, select: { systemMemoryId: true } }))?.systemMemoryId;
           if (sysId && sysId === agent.systemMemoryId) {
             const [sys] = await tx.$queryRaw<{ urn: string }[]>`SELECT urn FROM memories WHERE id = ${sysId}`;
             const oldAgentUrn = lockedRow?.urn ?? agent.urn;
