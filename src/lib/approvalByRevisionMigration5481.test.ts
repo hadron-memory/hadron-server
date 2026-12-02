@@ -343,10 +343,11 @@ describe('#5481 the re-anchoring step', () => {
     const tamperedRow = await history(placed, 'tampered-between', ['A', 'A', 'C'], [1]);
     const noteOnly = await history(placed, 'note-between', ['A', 'A', 'A'], [1]);
     const movedRow = await history(placed, 'moved-between', ['A', 'A', 'C'], [1]);
+    const movedNode = await history(placed, 'node-moved-between', ['A', 'A', 'A'], [1]);
     // An approval on the node that does not stand (its hash is not its text's), so the step selects the node.
     const stale = 'f'.repeat(64);
     await db.$executeRaw`UPDATE nodes SET approval_hash = ${stale} WHERE id = ${noteOnly}`;
-    for (const id of [restored, approvedBetween]) {
+    for (const id of [restored, approvedBetween, movedNode]) {
       await db.$executeRaw`UPDATE nodes SET approved_rev_no = NULL, approved_by = NULL, approved_by_info = NULL, approved_at = NULL, approval_hash = NULL WHERE id = ${id}`;
     }
     const personal = { approvedRevNo: 3, approvedBy: approver, approvedByInfo: null, approvedAt: at(20), approvalHash: hashOf('approved-between', 'A') };
@@ -361,6 +362,8 @@ describe('#5481 the re-anchoring step', () => {
       // #5488 BLIND delta: only the approver note of a node changes; a history row moves to another capture memory.
       await db.$executeRaw`UPDATE nodes SET approved_by = NULL, approved_by_info = 'written between' WHERE id = ${noteOnly}`;
       await db.nodeRevision.updateMany({ where: { nodeId: movedRow, revNo: 2 }, data: { memoryId: ordinary } });
+      // #5488 SEC10 delta: the node moves to another memory (a move keeps rev_seq and the approval columns).
+      await db.node.update({ where: { id: movedNode }, data: { memoryId: ordinary } });
       await c.query('-- What the two writes below actually changed' + writes);
     });
     expect(await db.node.findUniqueOrThrow({ where: { id: restored } })).toMatchObject({ revSeq: 5, approvedRevNo: null, approvalHash: null });
@@ -369,6 +372,8 @@ describe('#5481 the re-anchoring step', () => {
     expect(await rowOf(tamperedRow, 2)).toMatchObject({ approvedAt: null, approvalHash: null, approvedRevNo: null });
     expect(await db.node.findUniqueOrThrow({ where: { id: noteOnly } })).toMatchObject({ approvedBy: null, approvedByInfo: 'written between', approvedRevNo: 1, approvalHash: stale });
     expect(await rowOf(movedRow, 2)).toMatchObject({ memoryId: ordinary, approvedAt: null, approvalHash: null, approvedRevNo: null });
+    expect(await db.node.findUniqueOrThrow({ where: { id: movedNode } })).toMatchObject({ memoryId: ordinary, approvedRevNo: null, approvalHash: null });
+    expect(await rowOf(movedNode, 2)).toMatchObject({ approvedAt: null, approvalHash: null, approvedRevNo: null });
     // The rows nobody wrote are re-anchored as usual (row 2 of each untouched node), and the counts say what was written.
     expect(notices.join('\n')).toContain('re-anchored 3 history row(s) and 0 live node(s)');
   });

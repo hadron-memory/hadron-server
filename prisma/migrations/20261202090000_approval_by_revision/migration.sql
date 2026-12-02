@@ -120,7 +120,7 @@ CREATE INDEX ON pg_temp.approval_5481_records (node_id, hash);
 DROP TABLE IF EXISTS pg_temp.approval_5481_row_blessing;
 CREATE TEMP TABLE pg_temp.approval_5481_row_blessing AS
 SELECT DISTINCT ON (t.row_id) t.row_id, t.rev_no AS sel_rev_no, t.row_memory_id AS sel_row_memory_id,
-       t.capture_memory_id AS sel_capture_memory_id, c.recorded_at, c.approved_by, c.approved_by_info, c.approved_at, c.hash
+       t.capture_memory_id AS sel_capture_memory_id, t.node_memory_id AS sel_node_memory_id, c.recorded_at, c.approved_by, c.approved_by_info, c.approved_at, c.hash
 FROM pg_temp.approval_5481_rows t
 JOIN pg_temp.approval_5481_records c
   ON c.node_id = t.node_id AND c.hash = t.text_hash AND c.recorded_at <= t.rev_no
@@ -174,6 +174,8 @@ WHERE r.id = b.row_id
   AND r.rev_no = b.sel_rev_no AND pg_temp.approval_hash_5481(r.name, r.abstract, r.content) = b.hash
   AND r.memory_id IS NOT DISTINCT FROM b.sel_row_memory_id
   AND COALESCE(r.memory_id, (SELECT pn.memory_id FROM nodes pn WHERE pn.id = r.node_id)) = b.sel_capture_memory_id
+  -- and its node still in the memory the selection read (a move decides which records a row may take, #5488 SEC10 delta).
+  AND (SELECT pn.memory_id FROM nodes pn WHERE pn.id = r.node_id) = b.sel_node_memory_id
 RETURNING r.id
 )
 INSERT INTO pg_temp.approval_5481_counts SELECT 'rows', count(*) FROM written;
