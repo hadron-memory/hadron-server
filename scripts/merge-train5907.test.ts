@@ -86,6 +86,13 @@ describe('#5907 record', () => {
       expect(w.messages).toHaveLength(1);
     } finally { unlinkSync(path); unlinkSync(`${path}.push.json`); rmdirSync(dir); }
   });
+  it('recognises a previously posted receipt carrying the batch SHA', () => {
+    const w = world();
+    w.comments.get(5812)!.push(`Train batch landed on main: ${HEAD}; suite passed.`);
+    train.recordTrain(w.run, batch);
+    expect(w.comments.get(5812)).toHaveLength(1);
+    expect(w.comments.get(5832)).toHaveLength(1);
+  });
   it('resumes after a partial comment failure without duplicating the first PR', () => {
     const w = world();
     let fail = true;
