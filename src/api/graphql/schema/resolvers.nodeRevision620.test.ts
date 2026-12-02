@@ -110,7 +110,9 @@ describe('updateNode snapshot capture (#620)', () => {
     expect(v.editedBy).toBe(admin.id);
     expect(v.editedByInfo).toBeNull();
     expect(v.revLabel).toBe('tighten wording');
-    expect(v.changes).toEqual(['content', 'tags']);
+    // #5485 / #5489 review (Bindi F4): the fixture is runnable with no role (a row from before the task role family, which
+    // the migration would have given `task`), so the task door now writes `task` with the edit, and the revision says so.
+    expect(v.changes).toEqual(['content', 'tags', 'role']);
   });
 
   it('does not report an unchanged supplied field in changes', async () => {
