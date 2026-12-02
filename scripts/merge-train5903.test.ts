@@ -438,7 +438,7 @@ describe('#5954 merge-train list: a read that exits 7 is retried, at most twice'
     const { run, seen } = flaky(eligibleWorld(), '--ref', [7, 7, 7, 7, 7]);
     const { row, waits } = listWith(run);
     expect(codes(row)).toContain('DATA_UNAVAILABLE');
-    expect(row.reasons.find((r: { code: string }) => r.code === 'DATA_UNAVAILABLE').detail).toMatch(/exited 7/);
+    expect(row.reasons.find((r: { code: string }) => r.code === 'DATA_UNAVAILABLE').detail).toMatch(/exited 7 \(transport error after 3 tries; run again\)/);
     expect(seen).toHaveLength(3);
     expect(waits).toHaveLength(2);
   });
@@ -450,6 +450,7 @@ describe('#5954 merge-train list: a read that exits 7 is retried, at most twice'
       expect(codes(row), `exit ${code}`).toContain('DATA_UNAVAILABLE');
       expect(seen, `exit ${code}`).toHaveLength(1);
       expect(waits, `exit ${code}`).toEqual([]);
+      expect(row.reasons.find((r: { code: string }) => r.code === 'DATA_UNAVAILABLE').detail, `exit ${code}`).not.toMatch(/transport/);
     }
   });
 });
