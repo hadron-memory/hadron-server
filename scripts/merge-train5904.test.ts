@@ -1,0 +1,294 @@
+/**
+ * hadron-server#5904 (slice 2 of #5901): `merge-train build`.
+ *
+ * `build <n>...` makes a throwaway worktree from fresh `origin/main` under a short on-disk TMPDIR, then `git merge --no-ff`
+ * of each PR head fetched from `pull/<n>/head`, with the message `Merge pull request #<n> from <owner>/<head ref>`. A PR
+ * that conflicts is dropped and named; the rest continue. It prints the batch head and the dropped list, never touches a
+ * worktree it did not create, and refuses a TMPDIR that would push the test suite's Postgres socket path past its limit.
+ *
+ * These tests run real `git` against throwaway repositories: a bare "origin" whose `refs/pull/<n>/head` refs stand in
+ * for GitHub's, and a clone the operator runs from. Only `gh` (the head label for the merge message) is faked.
+ *
+ * The dry-run anchor (#5901 gate delta 4: train 3 batch 6, `341d38318`, #5812 #5832 #5879) needs the real repository and
+ * the network, so it runs only with MERGE_TRAIN_ANCHOR=1 from a hadron-server checkout; the PR gives the command.
+ */
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+// @ts-expect-error — plain .mjs script, no type declarations by design
+import * as train from './merge-train.mjs';
+
+const REPO = 'hadron-memory/hadron-server';
+
+const GIT_ENV: Record<string, string> = {
+  GIT_AUTHOR_NAME: 'Merge Train Test', GIT_AUTHOR_EMAIL: 'train@example.invalid',
+  GIT_COMMITTER_NAME: 'Merge Train Test', GIT_COMMITTER_EMAIL: 'train@example.invalid',
+  // The operator's own git config (signing, hooks) must not reach the fixture repos.
+  GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1',
+};
+const saved: Record<string, string | undefined> = {};
+beforeAll(() => { for (const [k, v] of Object.entries(GIT_ENV)) { saved[k] = process.env[k]; process.env[k] = v; } });
+afterAll(() => { for (const k of Object.keys(GIT_ENV)) { if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k]; } });
+
+function git(dir: string, ...args: string[]): string {
+  const r = spawnSync('git', ['-C', dir, ...args], { encoding: 'utf8' });
+  if (r.status !== 0) throw new Error(`git ${args.join(' ')}: ${r.stderr}`);
+  return r.stdout.trim();
+}
+
+/** A short, on-disk scratch root for this file (the build's TMPDIR must stay short). */
+let root: string;
+beforeEach(() => { root = mkdtempSync(join(process.env.MERGE_TRAIN_TEST_ROOT ?? tmpdir(), 'mt5904-')); });
+afterEach(() => { rmSync(root, { recursive: true, force: true }); });
+
+interface Fixture { origin: string; clone: string; tmp: string; heads: Record<number, string>; base: string }
+
+/**
+ * origin/main has a.txt; PR 1 adds b.txt, PR 2 adds c.txt, PR 3 rewrites a.txt's line (conflicts with PR 4, which
+ * rewrites the same line differently), PR 5 adds d.txt. Each PR head is published as refs/pull/<n>/head on origin.
+ */
+function fixture(): Fixture {
+  const origin = join(root, 'origin.git');
+  const seed = join(root, 'seed');
+  const clone = join(root, 'clone');
+  const tmp = join(root, 't');
+  mkdirSync(tmp);
+  spawnSync('git', ['init', '-q', '--bare', '-b', 'main', origin]);
+  spawnSync('git', ['init', '-q', '-b', 'main', seed]);
+  writeFileSync(join(seed, 'a.txt'), 'one\n');
+  git(seed, 'add', '.'); git(seed, 'commit', '-q', '-m', 'base');
+  const base = git(seed, 'rev-parse', 'HEAD');
+  git(seed, 'remote', 'add', 'origin', origin);
+  git(seed, 'push', '-q', 'origin', 'main');
+  const heads: Record<number, string> = {};
+  const pr = (n: number, file: string, text: string) => {
+    git(seed, 'switch', '-q', '-c', `pr${n}`, base);
+    writeFileSync(join(seed, file), text);
+    git(seed, 'add', '.'); git(seed, 'commit', '-q', '-m', `pr ${n}`);
+    heads[n] = git(seed, 'rev-parse', 'HEAD');
+    git(seed, 'push', '-q', 'origin', `HEAD:refs/pull/${n}/head`);
+  };
+  pr(1, 'b.txt', 'bee\n');
+  pr(2, 'c.txt', 'sea\n');
+  pr(3, 'a.txt', 'three\n');
+  pr(4, 'a.txt', 'four\n');
+  pr(5, 'd.txt', 'dee\n');
+  spawnSync('git', ['clone', '-q', origin, clone]);
+  return { origin, clone, tmp, heads, base };
+}
+
+/** Real git; `gh` answers each PR's head label (GitHub's `owner:ref`) and head SHA from the fixture. */
+function runner(fx: Fixture, opts: { ghFails?: number[]; ghHead?: Record<number, string> } = {}) {
+  const calls: { cmd: string; args: string[] }[] = [];
+  const run = (cmd: string, args: string[]) => {
+    calls.push({ cmd, args });
+    if (cmd === 'gh') {
+      const n = Number(/pulls\/(\d+)$/.exec(args[1] ?? '')?.[1]);
+      if (opts.ghFails?.includes(n)) return { code: 1, stdout: '', stderr: 'HTTP 404' };
+      return { code: 0, stdout: JSON.stringify({ label: `hadron-memory:topic/pr-${n}`, head: opts.ghHead?.[n] ?? fx.heads[n] ?? null }), stderr: '' };
+    }
+    return train.spawnRunner(cmd, args);
+  };
+  return { run, calls };
+}
+
+const build = (fx: Fixture, prs: (number | string)[], extra: Record<string, unknown> = {}, r = runner(fx)) =>
+  train.build(r.run, { repo: REPO, repoDir: fx.clone, tmpdir: fx.tmp, prs: prs.map((p) => train.parsePrSpec(String(p))), ...extra });
+
+const files = (dir: string, ref: string) => git(dir, 'ls-tree', '--name-only', ref).split('\n').sort();
+
+describe('#5904 build: a clean batch', () => {
+  it('merges each PR head --no-ff onto fresh origin/main, in the order given, with GitHub\'s merge message', () => {
+    const fx = fixture();
+    // origin/main moves after the operator's clone: the build must start from the FRESH main, not the stale ref.
+    const seed = join(root, 'seed');
+    git(seed, 'switch', '-q', 'main');
+    writeFileSync(join(seed, 'z.txt'), 'zed\n');
+    git(seed, 'add', '.'); git(seed, 'commit', '-q', '-m', 'main moved');
+    git(seed, 'push', '-q', 'origin', 'main');
+    const fresh = git(seed, 'rev-parse', 'HEAD');
+
+    const out = build(fx, [1, 2, 5]);
+    expect(out.base).toBe(fresh);
+    expect(out.merged.map((m: { number: number }) => m.number)).toEqual([1, 2, 5]);
+    expect(out.dropped).toEqual([]);
+    const wt = out.worktree;
+    expect(git(wt, 'rev-parse', 'HEAD')).toBe(out.head);
+    expect(files(wt, 'HEAD')).toEqual(['a.txt', 'b.txt', 'c.txt', 'd.txt', 'z.txt']);
+    // First-parent chain: three --no-ff merges on top of the fresh base, second parents are the PR heads.
+    const chain = git(wt, 'log', '--first-parent', '--format=%P|%s', `${fresh}..HEAD`).split('\n').reverse();
+    expect(chain.map((l) => l.split('|')[1])).toEqual([
+      'Merge pull request #1 from hadron-memory/topic/pr-1',
+      'Merge pull request #2 from hadron-memory/topic/pr-2',
+      'Merge pull request #5 from hadron-memory/topic/pr-5',
+    ]);
+    expect(chain.map((l) => l.split('|')[0].split(' ')[1])).toEqual([fx.heads[1], fx.heads[2], fx.heads[5]]);
+    expect(git(wt, 'status', '--porcelain')).toBe('');
+  });
+
+  it('prints the worktree, the base, the batch head and the dropped list (text and JSON)', () => {
+    const fx = fixture();
+    const lines: string[] = [];
+    const r = runner(fx);
+    const code = train.main(['build', '3', '4', '1', '--repo', REPO, '--no-push'], { run: r.run, out: (s: string) => lines.push(s), err: (s: string) => lines.push(s), cwd: fx.clone, env: { TMPDIR: fx.tmp } });
+    expect(code).toBe(0);
+    const text = lines.join('\n');
+    expect(text).toMatch(/^worktree /m);
+    expect(text).toMatch(/^batch head [0-9a-f]{40}$/m);
+    expect(text).toMatch(/^merged: #3 #1$/m);
+    expect(text).toMatch(/^dropped: #4 CONFLICT/m);
+
+    const json: string[] = [];
+    expect(train.main(['build', '1', '--json'], { run: r.run, out: (s: string) => json.push(s), err: (s: string) => json.push(s), cwd: fx.clone, env: { TMPDIR: fx.tmp } })).toBe(0);
+    const parsed = JSON.parse(json.join('\n'));
+    expect(parsed).toMatchObject({ base: fx.base, merged: [{ number: 1, head: fx.heads[1] }], dropped: [] });
+    expect(parsed.head).toMatch(/^[0-9a-f]{40}$/);
+  });
+
+  it('records what it built in the worktree\'s own git dir, outside the merged tree', () => {
+    const fx = fixture();
+    const out = build(fx, [1, 2]);
+    const state = JSON.parse(readFileSync(join(git(out.worktree, 'rev-parse', '--absolute-git-dir'), train.BUILD_STATE_FILE), 'utf8'));
+    expect(state).toMatchObject({ repo: REPO, base: out.base, head: out.head, worktree: out.worktree });
+    expect(state.merged.map((m: { number: number }) => m.number)).toEqual([1, 2]);
+    expect(git(out.worktree, 'status', '--porcelain')).toBe('');
+  });
+});
+
+describe('#5904 build: a conflicting PR is dropped and named, the rest continue', () => {
+  it('CONFLICT: PR 4 conflicts with PR 3 and is dropped; 1 and 5 still merge after it; the worktree is left clean', () => {
+    const fx = fixture();
+    const out = build(fx, [3, 4, 1, 5]);
+    expect(out.merged.map((m: { number: number }) => m.number)).toEqual([3, 1, 5]);
+    expect(out.dropped).toEqual([expect.objectContaining({ number: 4, reason: 'CONFLICT' })]);
+    expect(out.dropped[0].detail).toMatch(/a\.txt/);
+    expect(readFileSync(join(out.worktree, 'a.txt'), 'utf8')).toBe('three\n');
+    expect(files(out.worktree, 'HEAD')).toEqual(['a.txt', 'b.txt', 'd.txt']);
+    expect(git(out.worktree, 'status', '--porcelain')).toBe('');
+    expect(existsSync(join(git(out.worktree, 'rev-parse', '--absolute-git-dir'), 'MERGE_HEAD'))).toBe(false);
+    // No commit of PR 4 is in the batch.
+    expect(spawnSync('git', ['-C', out.worktree, 'merge-base', '--is-ancestor', fx.heads[4], 'HEAD']).status).toBe(1);
+  });
+
+  it('every PR conflicting leaves the batch head at the base', () => {
+    const fx = fixture();
+    const first = build(fx, [3]);
+    // A second build from a base that already has PR 3's line: PR 4 conflicts and nothing merges.
+    const out = build(fx, [4], { base: first.head });
+    expect(out.merged).toEqual([]);
+    expect(out.dropped.map((d: { reason: string }) => d.reason)).toEqual(['CONFLICT']);
+    expect(out.head).toBe(first.head);
+  });
+
+  it('FETCH_FAILED and PR_UNREADABLE: a PR whose head cannot be fetched or read is dropped, the rest continue', () => {
+    const fx = fixture();
+    const out = build(fx, [1, 77, 2, 5], {}, runner(fx, { ghFails: [5] }));
+    expect(out.merged.map((m: { number: number }) => m.number)).toEqual([1, 2]);
+    expect(out.dropped.map((d: { number: number; reason: string }) => [d.number, d.reason])).toEqual([[77, 'FETCH_FAILED'], [5, 'PR_UNREADABLE']]);
+  });
+
+  it('HEAD_MOVED: <n>@<sha> pins the head the operator verified; a PR whose pull head is now another commit is dropped', () => {
+    const fx = fixture();
+    const out = build(fx, [`1@${fx.heads[1]}`, `2@${fx.heads[5]}`]);
+    expect(out.merged.map((m: { number: number }) => m.number)).toEqual([1]);
+    expect(out.dropped).toEqual([expect.objectContaining({ number: 2, reason: 'HEAD_MOVED' })]);
+  });
+
+  it('HEAD_MOVED: GitHub\'s head for the PR must be the commit fetched from pull/<n>/head', () => {
+    const fx = fixture();
+    const out = build(fx, [1, 2], {}, runner(fx, { ghHead: { 2: fx.heads[5] } }));
+    expect(out.merged.map((m: { number: number }) => m.number)).toEqual([1]);
+    expect(out.dropped).toEqual([expect.objectContaining({ number: 2, reason: 'HEAD_MOVED' })]);
+  });
+});
+
+describe('#5904 build: the TMPDIR and the worktree', () => {
+  it('refuses a TMPDIR whose path would push the Postgres socket past its limit, before creating anything', () => {
+    const fx = fixture();
+    const long = join(fx.tmp, 'x'.repeat(train.TMPDIR_MAX_BYTES));
+    mkdirSync(long, { recursive: true });
+    expect(() => build(fx, [1], { tmpdir: long })).toThrow(/TMPDIR .*socket/);
+    expect(readdirSync(long)).toEqual([]);
+    expect(git(fx.clone, 'worktree', 'list', '--porcelain').match(/^worktree /gm)).toHaveLength(1);
+  });
+
+  it('accepts a TMPDIR exactly at the limit, and counts bytes, not characters', () => {
+    const fx = fixture();
+    const room = train.TMPDIR_MAX_BYTES - fx.tmp.length - 1;
+    if (room < 2) return; // the scratch root itself is too long to probe the boundary here
+    const exact = join(fx.tmp, 'y'.repeat(room));
+    mkdirSync(exact);
+    expect(Buffer.byteLength(exact)).toBe(train.TMPDIR_MAX_BYTES);
+    expect(build(fx, [1], { tmpdir: exact }).merged).toHaveLength(1);
+    const multi = join(fx.tmp, 'é'.repeat(Math.ceil(room / 2)) + 'é');
+    mkdirSync(multi);
+    expect(Buffer.byteLength(multi)).toBeGreaterThan(train.TMPDIR_MAX_BYTES);
+    expect(() => build(fx, [1], { tmpdir: multi })).toThrow(/TMPDIR/);
+  });
+
+  it('refuses an unset, relative or missing TMPDIR rather than falling back to /tmp', () => {
+    const fx = fixture();
+    expect(() => build(fx, [1], { tmpdir: undefined })).toThrow(/TMPDIR/);
+    expect(() => build(fx, [1], { tmpdir: '' })).toThrow(/TMPDIR/);
+    expect(() => build(fx, [1], { tmpdir: 'relative/dir' })).toThrow(/TMPDIR/);
+    expect(() => build(fx, [1], { tmpdir: join(fx.tmp, 'missing') })).toThrow(/TMPDIR/);
+  });
+
+  it('never touches a worktree it did not create: each build makes a new one, and an existing one is left as it was', () => {
+    const fx = fixture();
+    const a = build(fx, [1]);
+    writeFileSync(join(a.worktree, 'operator-note.txt'), 'mine\n');
+    const b = build(fx, [2]);
+    expect(b.worktree).not.toBe(a.worktree);
+    expect(b.worktree.startsWith(fx.tmp)).toBe(true);
+    expect(git(a.worktree, 'rev-parse', 'HEAD')).toBe(a.head);
+    expect(readFileSync(join(a.worktree, 'operator-note.txt'), 'utf8')).toBe('mine\n');
+  });
+
+  it('a git failure that is not a conflict stops the build loudly; nothing is reported as merged', () => {
+    const fx = fixture();
+    expect(() => build(fx, [1], { base: 'f'.repeat(40) })).toThrow(/base/);
+  });
+});
+
+describe('#5904 build: the command line', () => {
+  it('needs at least one PR, takes <n> or <n>@<40-hex sha>, accepts --no-push and refuses --push (build never pushes)', () => {
+    const err: string[] = [];
+    const io = { run: () => ({ code: 0, stdout: '', stderr: '' }), out: () => {}, err: (s: string) => err.push(s), cwd: root, env: { TMPDIR: root } };
+    expect(train.main(['build'], io)).toBe(2);
+    expect(train.main(['build', '12x'], io)).toBe(2);
+    expect(train.main(['build', '12@abc'], io)).toBe(2);
+    expect(train.main(['build', '12', '--push'], io)).toBe(2);
+    expect(train.parsePrSpec('12')).toEqual({ number: 12, head: null });
+    expect(train.parsePrSpec(`12@${'a'.repeat(40)}`)).toEqual({ number: 12, head: 'a'.repeat(40) });
+  });
+
+  it('never runs git push', () => {
+    const fx = fixture();
+    const r = runner(fx);
+    build(fx, [3, 4, 1], {}, r);
+    expect(r.calls.filter((c) => c.cmd === 'git' && c.args.includes('push'))).toEqual([]);
+  });
+});
+
+/**
+ * #5901 gate delta 4: reproduce train 3 batch 6 from its parent. Opt-in (real repository, network, gh):
+ *   MERGE_TRAIN_ANCHOR=1 TMPDIR=<short dir> pnpm -s vitest run scripts/merge-train5904.test.ts -t anchor
+ */
+describe.runIf(process.env.MERGE_TRAIN_ANCHOR === '1')('#5904 build: the dry-run anchor', () => {
+  it('anchor: #5812 #5832 #5879 from 341d38318~3 give 341d38318\'s tree', () => {
+    const cwd = process.cwd();
+    const r = (c: string, a: string[]) => train.spawnRunner(c, a);
+    const batch = git(cwd, 'rev-parse', '341d38318^{commit}');
+    const parent = git(cwd, 'rev-parse', `${batch}~3`);
+    const out = train.build(r, { repo: REPO, repoDir: cwd, tmpdir: process.env.TMPDIR, base: parent, prs: [5812, 5832, 5879].map((n) => ({ number: n, head: null })) });
+    try {
+      expect(out.dropped).toEqual([]);
+      expect(git(out.worktree, 'rev-parse', 'HEAD^{tree}')).toBe(git(cwd, 'rev-parse', `${batch}^{tree}`));
+      console.log(`anchor: base ${parent}, batch ${batch}, built ${out.head}, tree ${git(out.worktree, 'rev-parse', 'HEAD^{tree}')}`);
+    } finally {
+      spawnSync('git', ['-C', cwd, 'worktree', 'remove', '--force', out.worktree]);
+    }
+  });
+});
