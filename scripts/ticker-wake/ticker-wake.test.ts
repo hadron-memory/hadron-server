@@ -3718,6 +3718,30 @@ describe('#5579 — the needs-person escalation post', () => {
     return { c: { ...cfg(), roster, tickerEscalation: { postingDir: '/tmp/posting' } }, run };
   };
 
+  it('#5754 holds an invalid worker ID without poisoning the queue or blocking another worker', async () => {
+    const { c, run } = twoRetained();
+    const invalid = 'worker invalid';
+    c.roster[0].worker = invalid;
+    f.wakes[0].worker.id = invalid;
+    const receipts = JSON.parse(readFileSync(receiptsFile(), 'utf8'));
+    receipts[invalid] = receipts['w-0'];
+    delete receipts['w-0'];
+    writeFileSync(receiptsFile(), JSON.stringify(receipts));
+    await pass(c, run, { now: () => T0, budgetMs: 120_000, runPost: f.runPost }, (l) => lines.push(l));
+    const after = JSON.parse(readFileSync(receiptsFile(), 'utf8'));
+    expect(after[invalid]).toEqual(receipts[invalid]);
+    expect(archived().some((row) => row.workerId === invalid)).toBe(false);
+    expect(f.sent).toHaveLength(1);
+    expect(JSON.stringify(f.acked)).not.toContain(invalid);
+    expect(f.posts).toHaveLength(1);
+    expect(JSON.stringify(f.posts)).not.toContain(invalid);
+    const held = lines.find((line) => line.includes('old request could not be retained'));
+    expect(held).toContain('retained: error)');
+    expect(held).not.toContain(invalid);
+    f.wakes = [];
+    await expect(pass(c, run, { now: () => T0 + 1, budgetMs: 120_000, runPost: f.runPost }, (l) => lines.push(l))).resolves.toBeUndefined();
+  });
+
   it('#5754 retains excess pages durably and processes one per pass', async () => {
     const { c, run } = twoRetained();
     const observed: string[] = [];

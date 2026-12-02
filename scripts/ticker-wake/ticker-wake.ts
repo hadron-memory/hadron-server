@@ -344,6 +344,7 @@ export function retainNeedsPerson(
   dir: string, needsPerson: NeedsPerson, entry: Ambiguous, workerId: string, currentReceiver: string, now: number, workerName?: string, activeReceipts?: Receipts,
 ): { first: boolean; evicted: number; evictionHeld: boolean; holdCause?: string; skipped?: number } {
   if (poisonedNeedsPersonWrites.has(needsPerson)) throw new SafeError('needs-person write uncertain; stopping retention');
+  if (workerName !== undefined && !PLAIN_ID.test(workerId)) throw new SafeError('invalid worker id; stopping retention');
   const key = needsPersonKey(entry, workerId);
   if (needsPerson[key] !== undefined) {
     const skipped = (needsPersonSkips.get(key) ?? 0) + 1;

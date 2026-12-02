@@ -14,6 +14,13 @@ const entry = (at: number) => ({ state: 'ambiguous' as const, coverage: ['T:1'],
   detail: 'unconfirmed', text: 'old', handle: 'term', requestId: `r${at}` });
 
 describe('#5754 durable retention', () => {
+  it('rejects an invalid worker ID before creating a queue-bearing record', () => {
+    const state: Record<string, any> = {};
+    expect(() => retainNeedsPerson(dir, state, entry(1), 'worker invalid', 'term#inc', 100, 'Worker')).toThrow();
+    expect(state).toEqual({});
+    expect(existsSync(join(dir, 'needs-person.json'))).toBe(false);
+  });
+
   it('records pending in the same file write as a new retention', () => {
     const state: Record<string, any> = {};
     retainNeedsPerson(dir, state, entry(1), 'worker', 'term#inc', 100, 'Worker');
