@@ -52,6 +52,8 @@ describe('#5324 a raw-text start behind a line-head `<div/` is escaped', () => {
     ['a quoted `>` before it', '<div/x=">"§xmp>', ALL],
     ['inside a quoted value', '<div/x="§xmp>">', ALL],
     ['inside a quoted value, behind a bare `<!` line', '-<!<pre>\n<div/x="§xmp>">', CM],
+    // #5462 item 3: an uppercase hidden name (names are read case-blind).
+    ['an uppercase hidden name', '<div/§XMP>', ALL],
   ] as Array<[string, string, string[]]>)('%s', (_label, marked_, lose) => {
     const body = marked_.replace(/§/g, '<');
     const out = escapeUnterminatedHtml(body);
@@ -73,6 +75,25 @@ describe('#5324 a raw-text start behind a line-head `<div/` is escaped', () => {
     expect(escapeUnterminatedHtml(out)).toBe(out);
     expect(losers(body)).toEqual(ALL);
     expect(losers(out)).toEqual([]);
+  });
+
+  // #5462 items 4 and 5: a malformed hidden start and an unterminated quote. The first leaves the body as authored (the hidden start is
+  // rejected, so a narrowing of the test to the prefix would escape it); the second is escaped from the `<div` by the older rules, as on main.
+  it.each([
+    ['a malformed hidden start', '<div/<xmp">', '<div/<xmp">'],
+    ['an unterminated quote', '<div/x="<xmp>', '&lt;div/x="&lt;xmp>'],
+    // The first raw-text start only is tried: it fails closed, the later one is escaped by the older rules.
+    ['two starts, the first malformed', '<div/<xmp"><xmp>', '<div/<xmp">&lt;xmp>'],
+  ] as Array<[string, string, string]>)('#5462 %s', (_label, body, expected) => {
+    const out = escapeUnterminatedHtml(body);
+    expect(out).toBe(expected);
+    expect(escapeUnterminatedHtml(out)).toBe(out);
+    expect(losers(out)).toEqual([]);
+  });
+
+  // #5462 item 1: the prefix form of the open-tag pattern reads a tag that more text follows (a `>` inside a quoted value, then the real end).
+  it('the open-tag prefix reads a tag that more text follows', () => {
+    expect(escapeUnterminatedHtml('<div/x="<xmp>">tail')).toBe('<div/x="&lt;xmp>">tail');
   });
 
   it('over-escape check: a line-head `<div/` whose anchor survives in every reader is left byte for byte', () => {
