@@ -22,11 +22,12 @@ import { publicErrorExtensions } from '../lib/errorDiagnostics.js';
 import { runAsActor } from '../lib/requestActor.js';
 import { signingSurfacePolicy } from '../lib/signing/surface.js';
 import { mcpRequestSessionContext } from './requestSession.js';
+import { jsonObjectInput } from '../lib/jsonObjectInput.js';
 
 export const SHAPE_CREATE_GRANT = {
   app: z.string().min(1).describe('The App the grant is for: its id or fully-qualified URN. You must manage it.'),
   action: z.string().min(1).describe('A registered action\'s dotted name, such as schedule.create.'),
-  values: z.record(z.string(), z.unknown()).describe('Exactly the action\'s declared parameters, each a string or a list of distinct strings (an id, never a URN). Never put a secret here.'),
+  values: jsonObjectInput().describe('Exactly the action\'s declared parameters, each a string or a list of distinct strings (an id, never a URN). Never put a secret here.'),
   holderKind: z.enum(['WORKER', 'AGENT']).describe('WORKER (a worker of the App) or AGENT (an agent installed in it).'),
   holderRef: z.string().min(1).describe('The holder\'s id (not a URN).'),
   startsAt: z.string().optional().describe('ISO time before which the signed grant is not usable.'),

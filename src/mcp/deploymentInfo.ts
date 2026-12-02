@@ -373,8 +373,9 @@ import { serverInfoFieldPresence } from '../lib/signing/surface.js';
 // anyone else; the owner and an owner-role member read (appRun, latestAppRun, resolveUrn, hadron_get_run) and cancel that App's
 // runs; a platform admin cancels one with its content withheld. MCP `hadron_get_run` and `hadron_run_task` now pass the session's
 // impersonation to those gates, as GraphQL always did: an impersonated MCP session is bounded on an organization's run too (its
-// one organization, no own-run arm), where MCP used to judge it as the target user. (0.55.0 is #5411 and 0.56.0 is #5391,
-// both merged first.)
+// one organization, no own-run arm), where MCP used to judge it as the target user. Both tools also pass a refused session
+// binding through (`mcpRequestSessionContext`), so a caller whose X-Hadron-Session was refused neither reads nor launches on
+// a person's App, as on GraphQL. (0.55.0 is #5411 and 0.56.0 is #5391, both merged first.)
 // 0.58.0 — BREAKING (behaviour; SDL deprecations, no removal) (#5404, cor:acl:140:02, cor:agt:010:01): the two UNSIGNED App grants end.
 // (1) Ruling 0083's App write grant (#2484) and #2883's per-automation read grant authorize nothing, and the migration deletes their rows and
 // event rows at deploy (no carry, no re-sign): a userless run that wrote or read through one is refused until the memory's owner signs the
