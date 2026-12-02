@@ -340,3 +340,14 @@ describe('#5905 diagnostic isolation', () => {
     expect(io.run).not.toHaveBeenCalled();
   });
 });
+
+describe('#5905 suite slot timeout', () => {
+  it('reports explicitly when the host slot timed out before the suite ran', async () => {
+    // @ts-expect-error — plain .mjs module without declarations
+    const { runBuiltSuite } = await import('./merge-train-test.mjs');
+    const run = vi.fn().mockResolvedValueOnce({ code: 0 }).mockResolvedValueOnce({ code: 0 }).mockResolvedValueOnce({ code: 0 }).mockResolvedValueOnce({ code: 75 });
+    const result = await runBuiltSuite(batch, null, { run, tmpdir: '/disk/tmp', reportPath: '/disk/tmp/report.json', workers: 4, useTestSlot: true });
+    expect(result.status).toBe('ERROR');
+    expect(result.reason).toMatch(/slot.*no suite ran/i);
+  });
+});

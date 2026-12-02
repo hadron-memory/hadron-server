@@ -141,6 +141,9 @@ export async function runBuiltSuite(batch, files, { run, tmpdir, reportPath, wor
   const r = files === null && useTestSlot
     ? await run('test-slot', ['run', '--', 'pnpm', ...args], { ...opts, report: reportPath })
     : await run('pnpm', args, { ...opts, report: reportPath });
+  if (files === null && useTestSlot && r.code === 75 && !r.report) {
+    return { status: 'ERROR', failures: [], reason: 'test-slot timed out; no suite ran' };
+  }
   let report;
   try { report = JSON.parse(r.report); } catch { return { status: 'ERROR', failures: [], reason: 'missing or malformed Vitest report' }; }
   if (!Array.isArray(report.testResults) || !Number.isInteger(report.numTotalTests) || !Number.isInteger(report.numFailedTests) || !Number.isInteger(report.numFailedTestSuites)) {
