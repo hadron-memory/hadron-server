@@ -313,6 +313,7 @@ describe('#5904 build: the command line', () => {
     expect(train.main(['build', '12x'], io)).toBe(2);
     expect(train.main(['build', '12@abc'], io)).toBe(2);
     expect(train.main(['build', '12', '--push'], io)).toBe(2);
+    expect(train.main(['build', '12'], io)).toBe(2);
     expect(train.main(['build', '12', '--historical', '--base', 'abc'], io)).toBe(2);
     expect(train.main(['build', '12', '--historical', '--no-push'], io)).toBe(2);
     expect(train.parsePrSpec('12')).toEqual({ number: 12, head: null });

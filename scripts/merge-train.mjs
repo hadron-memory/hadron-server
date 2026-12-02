@@ -4,10 +4,11 @@
  *
  * The merge-train operator (role `merge-train-operator`) merges ready PRs into `main` in local batches. This script does
  * the mechanical steps and leaves the operator only the judgement calls: which PRs go in, and whether to push. Later
- * slices add `build` (#5904), `test` (#5905), `push` (#5906) and `record` (#5907) to the dispatch table below.
+ * slices add `test` (#5905), `push` (#5906) and `record` (#5907) to the dispatch table below.
  *
  *   node scripts/merge-train.mjs list --operator <worker name> [--pr <n>]... [--json]
- *   TMPDIR=<short on-disk dir> node scripts/merge-train.mjs build <n>[@<sha>]... [--base <commit>] [--no-push] [--json]
+ *   TMPDIR=<short on-disk dir> node scripts/merge-train.mjs build <n>[@<sha>]... --operator <worker> [--json]
+ *   TMPDIR=<short on-disk dir> node scripts/merge-train.mjs build <n>... --historical --base <commit> --no-push [--json]
  *
  * `list` reads every open non-draft PR (or the `--pr` ones), marks each ELIGIBLE or HELD with every reason, and plans
  * the next train. Never ELIGIBLE by default: a missing fact or a failed command is a HELD reason, not a pass.
@@ -84,7 +85,7 @@
  */
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdtempSync, statSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, realpathSync, statfsSync, statSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -516,6 +517,7 @@ function render(rows, plan) {
 export const DROP = Object.freeze({
   /** `git merge` stopped on a conflict; the merge was aborted and the worktree is back at the commit before it. */
   CONFLICT: 'CONFLICT',
+  NOT_READY: 'NOT_READY',
   /** `git fetch origin pull/<n>/head` failed (no such PR, or the fetch itself). */
   FETCH_FAILED: 'FETCH_FAILED',
   /** GitHub's PR record (head label and SHA, for the merge message) could not be read. */
@@ -554,9 +556,16 @@ export function checkTmpdir(dir) {
   let st;
   try { st = statSync(dir); } catch { throw new DataError(`TMPDIR ${dir} does not exist`); }
   if (!st.isDirectory()) throw new DataError(`TMPDIR ${dir} is not a directory`);
-  const bytes = Buffer.byteLength(dir);
+  let resolved;
+  try { resolved = realpathSync(dir); } catch { throw new DataError(`TMPDIR ${dir} cannot be resolved`); }
+  const bytes = Math.max(Buffer.byteLength(dir), Buffer.byteLength(resolved));
   if (bytes > TMPDIR_MAX_BYTES) {
     throw new DataError(`TMPDIR ${dir} is ${bytes} bytes; at most ${TMPDIR_MAX_BYTES} keep the test suite's Postgres socket path within ${SOCKET_PATH_MAX_BYTES} bytes`);
+  }
+  if (process.platform === 'linux') {
+    let fsType;
+    try { fsType = statfsSync(resolved).type; } catch { throw new DataError('cannot verify TMPDIR filesystem'); }
+    if (fsType === 0x01021994 || fsType === 0x858458f6) throw new DataError('TMPDIR must be on disk, not tmpfs or ramfs');
   }
 }
 
@@ -576,7 +585,9 @@ function gitOk(run, dir, args, what) {
  * any other git failure stops the build. It never pushes. Returns (and records in the worktree's git dir)
  * `{ repo, base, head, worktree, merged: [{number, head, ref, commit}], dropped: [{number, reason, detail}], builtAt }`.
  */
-export function build(run, { repo = DEFAULT_REPO, repoDir = process.cwd(), tmpdir, base = null, prs = [], now = new Date() } = {}) {
+export function build(run, { repo = DEFAULT_REPO, repoDir = process.cwd(), tmpdir, base = null, prs = [], now = new Date(), operator = null, historical = false, checkReady = (r, repoName, n, who) => list(r, { repo: repoName, prs: [n], operator: who })[0] } = {}) {
+  if (historical && !base) throw new UsageError('historical build requires an explicit base');
+  if (!historical && !operator) throw new UsageError('live build requires --operator');
   if (prs.length === 0) throw new UsageError('build needs at least one PR');
   checkTmpdir(tmpdir);
   let baseSha;
@@ -614,6 +625,14 @@ export function build(run, { repo = DEFAULT_REPO, repoDir = process.cwd(), tmpdi
     if (pinned && fetched !== pinned) { drop(n, DROP.HEAD_MOVED, `pull/${n}/head is ${short(fetched)}, not the pinned ${short(pinned)}`); continue; }
     if (info.head !== fetched) { drop(n, DROP.HEAD_MOVED, `GitHub reports head ${short(info.head)}, pull/${n}/head fetched ${short(fetched)}`); continue; }
 
+    if (!historical) {
+      let ready;
+      try { ready = checkReady(run, repo, n, operator); }
+      catch (e) { drop(n, DROP.NOT_READY, `readiness unavailable: ${e.message}`); continue; }
+      if (ready?.status !== 'ELIGIBLE') { drop(n, DROP.NOT_READY, 'PR is not eligible at build time'); continue; }
+      if (ready.head !== fetched) { drop(n, DROP.HEAD_MOVED, 'readiness was checked at a different head'); continue; }
+    }
+
     const ref = info.label.replace(':', '/');
     const before = wt(['rev-parse', 'HEAD'], 'reading HEAD');
     const m = run('git', ['-C', worktree, 'merge', '--no-ff', '--no-edit', '-m', `Merge pull request #${n} from ${ref}`, fetched]);
@@ -633,13 +652,13 @@ export function build(run, { repo = DEFAULT_REPO, repoDir = process.cwd(), tmpdi
     drop(n, DROP.CONFLICT, `conflicts in ${files.length ? files.join(', ') : '(no file listed)'}`);
   }
 
-  const result = { repo, base: baseSha, head: wt(['rev-parse', 'HEAD'], 'reading HEAD'), worktree, merged, dropped, builtAt: now.toISOString() };
+  const result = { repo, base: baseSha, head: wt(['rev-parse', 'HEAD'], 'reading HEAD'), worktree, merged, dropped, historical, builtAt: now.toISOString() };
   writeFileSync(join(wt(['rev-parse', '--absolute-git-dir'], 'reading the worktree git dir'), BUILD_STATE_FILE), `${JSON.stringify(result, null, 2)}\n`);
   return result;
 }
 
 function renderBuild(b) {
-  const lines = [`worktree ${b.worktree}`, `base ${b.base}`, `batch head ${b.head}`];
+  const lines = [`worktree ${b.worktree}`, `base ${b.base}`, `batch head ${b.head}`, `historical: ${b.historical ? "yes (dry run only)" : "no"}`];
   lines.push(`merged: ${b.merged.length ? b.merged.map((m) => `#${m.number}`).join(' ') : '(none)'}`);
   if (b.dropped.length === 0) lines.push('dropped: (none)');
   for (const d of b.dropped) lines.push(`dropped: #${d.number} ${d.reason}: ${d.detail}`);
@@ -653,7 +672,7 @@ function renderBuild(b) {
 
 export function parseArgs(argv) {
   const [command, ...rest] = argv;
-  const opts = { command, json: false, prs: [], specs: [], operator: null, repo: DEFAULT_REPO, base: null };
+  const opts = { command, json: false, prs: [], specs: [], operator: null, repo: DEFAULT_REPO, base: null, historical: false, noPush: false };
   for (let i = 0; i < rest.length; i++) {
     const a = rest[i];
     if (a === '--json') opts.json = true;
@@ -661,12 +680,15 @@ export function parseArgs(argv) {
     else if (a === '--operator') opts.operator = required(rest[++i], '--operator');
     else if (a === '--repo') opts.repo = required(rest[++i], '--repo');
     else if (command === 'build' && a === '--base') opts.base = required(rest[++i], '--base');
-    else if (command === 'build' && a === '--no-push') { /* build never pushes; accepted so the dry run reads as one */ }
+    else if (command === 'build' && a === '--no-push') opts.noPush = true;
+    else if (command === 'build' && a === '--historical') opts.historical = true;
     else if (command === 'build' && a === '--push') throw new UsageError('build never pushes: push is its own command');
     else if (command === 'build' && !a.startsWith('--')) opts.specs.push(parsePrSpec(a));
     else throw new UsageError(`unknown argument: ${a}`);
   }
   if (command === 'build' && opts.specs.length === 0) throw new UsageError('build needs at least one PR');
+  if (command === 'build' && opts.historical && (!opts.base || !opts.noPush)) throw new UsageError('--historical requires --base and --no-push');
+  if (command === 'build' && !opts.historical && !opts.operator) throw new UsageError('live build requires --operator');
   return opts;
 }
 
@@ -680,15 +702,16 @@ const COMMANDS = {
     const plan = planTrain(rows);
     return opts.json ? JSON.stringify({ rows, train: plan, blockedWindow: BLOCKED_WINDOW }, null, 2) : render(rows, plan);
   },
-  build: (run, opts, { cwd, env }) => {
-    const b = build(run, { repo: opts.repo, repoDir: cwd, tmpdir: env.TMPDIR, base: opts.base, prs: opts.specs });
+  build: (run, opts, { cwd, env, checkReady }) => {
+    const b = build(run, { repo: opts.repo, repoDir: cwd, tmpdir: env.TMPDIR, base: opts.base, prs: opts.specs, operator: opts.operator, historical: opts.historical, checkReady });
     return opts.json ? JSON.stringify(b, null, 2) : renderBuild(b);
   },
 };
 
 export const USAGE = [
   'usage: node scripts/merge-train.mjs list --operator <worker name> [--pr <n>]... [--repo <owner/name>] [--json]',
-  `       TMPDIR=<short on-disk dir, at most ${TMPDIR_MAX_BYTES} bytes> node scripts/merge-train.mjs build <n>[@<full sha>]... [--base <commit>] [--repo <owner/name>] [--no-push] [--json]`,
+  `       TMPDIR=<short on-disk dir, at most ${TMPDIR_MAX_BYTES} bytes> node scripts/merge-train.mjs build <n>[@<full sha>]... --operator <worker> [--repo <owner/name>] [--json]
+       historical: build <n>... --historical --base <commit> --no-push`,
 ].join('\n');
 
 /**
@@ -707,7 +730,7 @@ export const HELP = [
 ].join('\n');
 
 /** Run the command line; returns the exit code. */
-export function main(argv, { run = spawnRunner, out = console.log, err = console.error, cwd = process.cwd(), env = process.env } = {}) {
+export function main(argv, { run = spawnRunner, out = console.log, err = console.error, cwd = process.cwd(), env = process.env, checkReady } = {}) {
   let opts;
   try {
     opts = parseArgs(argv);
@@ -720,7 +743,7 @@ export function main(argv, { run = spawnRunner, out = console.log, err = console
   if (opts.command === '--help' || opts.command === 'help') { out(HELP); return 0; }
   if (!command) { err(USAGE); return 2; }
   try {
-    out(command(run, opts, { cwd, env }));
+    out(command(run, opts, { cwd, env, checkReady }));
     return 0;
   } catch (e) {
     if (!(e instanceof DataError)) throw e;
