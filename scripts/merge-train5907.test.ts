@@ -3,19 +3,19 @@
 import * as train from './merge-train.mjs';
 
 const HEAD = 'a'.repeat(40);
-const batch = { head: HEAD, prs: [5812, 5832], suite: 'PASS', wallSeconds: 240, dropped: [5879] };
+const batch = { head: HEAD, prs: [5812, 5832], suite: 'PASS', wallSeconds: 240, dropped: [5879], pushedAt: '2026-12-02T15:00:00Z', signature: '— Test Operator', mergeTasks: { 5812: 'AT0.1.1', 5832: 'AT0.2.1' } };
 
 describe('#5907 record', () => {
-  function world(pushed = true) {
+  function world(pushed = true, prInBatch = true) {
     const comments = new Map<number, string[]>([[5812, []], [5832, []]]);
     const messages: string[] = [];
     const calls: string[] = [];
     const run = (cmd: string, args: string[]) => {
       calls.push([cmd, ...args].join(' '));
       if (cmd === 'gh' && args[0] === 'api' && args[1].includes('/compare/'))
-        return { code: 0, stdout: JSON.stringify({ behind_by: pushed ? 0 : 1, status: pushed ? 'ahead' : 'diverged' }), stderr: '' };
+        { const ok = args[1].includes('/compare/b') ? prInBatch : pushed; return { code: 0, stdout: JSON.stringify({ behind_by: ok ? 0 : 1, status: ok ? 'ahead' : 'diverged' }), stderr: '' }; }
       if (cmd === 'gh' && args[0] === 'api' && /\/pulls\/\d+$/.test(args[1]))
-        return { code: 0, stdout: JSON.stringify({ merged: true }), stderr: '' };
+        return { code: 0, stdout: JSON.stringify({ merged: true, merge_commit_sha: 'b'.repeat(40) }), stderr: '' };
       const m = args[1]?.match(/\/issues\/(\d+)\/comments/);
       if (cmd === 'gh' && args[0] === 'api' && m) {
         const n = Number(m[1]);
@@ -23,7 +23,7 @@ describe('#5907 record', () => {
         return { code: 0, stdout: JSON.stringify(comments.get(n)!.map(body => ({ body }))), stderr: '' };
       }
       if (cmd === 'hadron' && args[0] === 'team' && args[1] === 'chat' && args[2] === 'read')
-        return { code: 0, stdout: JSON.stringify({ messages: messages.map(body => ({ body })) }), stderr: '' };
+        return { code: 0, stdout: JSON.stringify({ messages: messages.map(body => ({ body, at: '2026-12-02T15:01:00Z' })), prevBefore: null, readState: { suspectedStale: false } }), stderr: '' };
       if (cmd === 'hadron' && args[0] === 'team' && args[1] === 'chat' && args[2] === 'post') {
         messages.push(args[3]); return { code: 0, stdout: '{}', stderr: '' };
       }
@@ -33,8 +33,11 @@ describe('#5907 record', () => {
   }
   it('records each merged PR and announces the batch once, including on retry', () => {
     const w = world();
+    const result = train.recordTrain(w.run, batch);
     train.recordTrain(w.run, batch);
-    train.recordTrain(w.run, batch);
+    expect(result.finishCommands).toHaveLength(2);
+    expect(result.finishCommands[0]).toContain('AT0.1.1');
+    expect(result.finishCommands[0]).toContain(HEAD);
     for (const n of batch.prs) {
       expect(w.comments.get(n)).toHaveLength(1);
       expect(w.comments.get(n)![0]).toContain(HEAD);
@@ -43,6 +46,11 @@ describe('#5907 record', () => {
     }
     expect(w.messages).toHaveLength(1);
     expect(w.messages[0]).toContain(HEAD);
+  });
+  it('refuses a PR whose merge commit is not in the pushed batch', () => {
+    const w = world(true, false);
+    expect(() => train.recordTrain(w.run, batch)).toThrow(/batch/i);
+    expect(w.comments.get(5812)).toEqual([]);
   });
   it('refuses an unpushed batch before any comment or chat post', () => {
     const w = world(false);

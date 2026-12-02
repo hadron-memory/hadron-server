@@ -341,6 +341,63 @@ export function planTrain(rows, { cap = TRAIN_CAP } = {}) {
   return { prs: order.slice(0, cap).map((r) => r.number), rule: `by priority, then arrival, at most ${cap}`, cap };
 }
 
+/** Record one verified pushed batch. Reads the actual remote before the first write. */
+export function recordTrain(run, batch, repo = DEFAULT_REPO) {
+  const { head, prs, suite, wallSeconds, dropped, pushedAt, signature, mergeTasks } = batch ?? {};
+  if (!/^[0-9a-f]{40}$/.test(head ?? '') || !Array.isArray(prs) || !prs.length ||
+      prs.some((n) => !Number.isSafeInteger(n) || n < 1) || new Set(prs).size !== prs.length ||
+      suite !== 'PASS' || !Number.isFinite(wallSeconds) || wallSeconds < 0 || !Array.isArray(dropped) ||
+      dropped.some((n) => !Number.isSafeInteger(n) || n < 1) || !Number.isFinite(Date.parse(pushedAt ?? '')) ||
+      typeof signature !== 'string' || !signature.trim() || !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo) ||
+      !mergeTasks || prs.some((n) => !/^(?:AT\d+(?:\.\d+)+|[a-f0-9]{32})$/.test(mergeTasks[n] ?? '')))
+    throw new DataError('invalid batch result');
+  const comparison = runJson(run, 'gh', ['api', `repos/${repo}/compare/${head}...main`]).value;
+  if (comparison.behind_by !== 0 || !['ahead', 'identical'].includes(comparison.status))
+    throw new DataError('batch head is not proven pushed to main');
+  for (const n of prs) {
+    const pr = runJson(run, 'gh', ['api', `repos/${repo}/pulls/${n}`]).value;
+    if (pr.merged !== true || !/^[0-9a-f]{40}$/.test(pr.merge_commit_sha ?? '')) throw new DataError(`PR #${n} is not merged`);
+    const relation = runJson(run, 'gh', ['api', `repos/${repo}/compare/${pr.merge_commit_sha}...${head}`]).value;
+    if (relation.behind_by !== 0 || !['ahead', 'identical'].includes(relation.status))
+      throw new DataError(`PR #${n} is not in this batch`);
+  }
+  // Read every comment page before writing; an unavailable page must never look like an empty one.
+  const commentPath = (n) => `repos/${repo}/issues/${n}/comments`;
+  const prior = new Map(prs.map((n) => [n, runJsonLines(run, 'gh', ['api', commentPath(n), '--paginate', '--jq', '.[] | {body}']).flat()]));
+  const marker = `Merge train batch ${head}`;
+  // The push timestamp bounds the backwards scan. --before never changes the worker's chat read cursor.
+  let before = null;
+  let announced = false;
+  do {
+    const args = ['team', 'chat', 'read', '--limit', '200', '--json'];
+    if (before !== null) args.push('--before', String(before));
+    const page = runJson(run, 'hadron', args).value;
+    if (!Array.isArray(page.messages) || page.readState?.suspectedStale === true)
+      throw new DataError('batch chat history unavailable');
+    if (page.messages.some((m) => m.body?.startsWith(marker))) announced = true;
+    const times = page.messages.map((m) => Date.parse(m.at));
+    if (times.some((n) => !Number.isFinite(n))) throw new DataError('batch chat time unavailable');
+    const past = times.some((n) => n < Date.parse(pushedAt));
+    const next = page.prevBefore ?? null;
+    if (next !== null && (!Number.isSafeInteger(next) || next <= 0 || (before !== null && next >= before)))
+      throw new DataError('batch chat pagination failed');
+    before = announced || past ? null : next;
+  } while (before !== null);
+  const summary = `${marker}\nSuite: ${suite}; wall time: ${wallSeconds} seconds; dropped: ${dropped.length ? dropped.map((n) => `#${n}`).join(', ') : 'none'}.`;
+  for (const n of prs) {
+    if (prior.get(n).some((c) => typeof c.body === 'string' && c.body.startsWith(marker))) continue;
+    const result = run('gh', ['api', commentPath(n), '--method', 'POST', '-f', `body=${summary}\n\n${signature}`]);
+    if (result.code !== 0) throw new DataError(`comment on #${n} failed`);
+  }
+  if (!announced) {
+    const line = `${marker}: ${prs.map((n) => `#${n}`).join(' ')}; suite ${suite}; ${wallSeconds}s; dropped ${dropped.length ? dropped.map((n) => `#${n}`).join(' ') : 'none'}`;
+    if (run('hadron', ['team', 'chat', 'post', line]).code !== 0) throw new DataError('batch announcement failed');
+  }
+  const evidence = `https://github.com/${repo}/commit/${head}`;
+  const finishCommands = prs.map((n) => `hadron team task finish ${mergeTasks[n]} --outcome delivered --summary ${head} --evidence ${evidence}`);
+  return { head, prs, finishCommands };
+}
+
 // ---------------------------------------------------------------------------------------------------------------------
 // Collection: the commands, through an injectable runner
 // ---------------------------------------------------------------------------------------------------------------------
