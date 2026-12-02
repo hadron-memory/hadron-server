@@ -7,16 +7,12 @@ import { withGrantsTriggerOff } from '../../../test/secretAutoDeleteTrigger.js';
 import { generateId } from '../../../lib/id.js';
 import { upsertPlatformActions } from '../../../lib/grants/actions.js';
 import { createPendingGrant } from '../../../lib/grants/create.js';
-import { endHeldGrants } from '../../../lib/grants/departure.js';
-import { mergeUsers } from '../../../test/mergeConsent.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
 import { runAsActor } from '../../../lib/requestActor.js';
 import { insertSoftPasskey, softPasskey } from '../../../test/softPasskey.js';
 import { createGrantSigningRequestInTransaction } from '../../../lib/signing/grantRequests.js';
 import { openGrantProofCeremony, proveForGrantSigning, currentGrantSigningChallenge, completeGrantSigning } from '../../../lib/signing/grantCeremony.js';
 import { secretSweepTick } from '../../../jobs/secretSweep.js';
-import * as deletion from '../../../lib/secrets/autoDelete.js';
-import * as secretValues from '../../../lib/secrets/appSecrets.js';
 import { resolvers, type Context } from './resolvers.js';
 
 let ownerId: string, appId: string, secretId: string, workerId: string;
@@ -72,14 +68,9 @@ async function dbDeadline(seconds: number): Promise<Date> {
   const [row] = await db.$queryRaw<Array<{ deadline: Date }>>`SELECT (clock_timestamp() AT TIME ZONE 'UTC') + ${seconds} * interval '1 second' AS deadline`;
   return row.deadline;
 }
-async function expired(grantId: string) {
-  for (let i = 0; i < 600; i++) {
-    const [r] = await db.$queryRaw<Array<{ done: boolean }>>`SELECT expires_at <= (clock_timestamp() AT TIME ZONE 'UTC') AS done FROM grants WHERE id = ${grantId}`;
-    if (r.done) return;
-    await new Promise(r => setTimeout(r, 50));
-  }
-  throw new Error('test deadline never passed');
-}
+/** Makes a SIGNED grant's window already over, after signing succeeded with a generous window (no race with setup time). */
+const makeDue = (grantId: string, agoSeconds: number) => withGrantsTriggerOff('grants_guard', (tx) =>
+  tx.$executeRaw`UPDATE grants SET expires_at = (clock_timestamp() AT TIME ZONE 'UTC') - ${agoSeconds} * interval '1 second' WHERE id = ${grantId}`);
 
 describe('#4635 event attribution (cor:sec:010:05)', () => {
   it('(1) a last-read reveal: the REVEAL and the DELETE rows carry the same actor, session, worker and client', async () => {
@@ -99,12 +90,35 @@ describe('#4635 event attribution (cor:sec:010:05)', () => {
   });
 
   it('(3) a sweep DELETE names the client whose signed window made the secret due, and no actor', async () => {
-    const a = await client('delete', null, await dbDeadline(3));
-    await expired(a.grantId);
+    const a = await client('delete', null, await dbDeadline(600));
+    expect((await db.grant.findUniqueOrThrow({ where: { id: a.grantId } })).signatureId).not.toBeNull();
+    await makeDue(a.grantId, 2);
     expect(await secretSweepTick(db)).toMatchObject({ deleted: 1 });
     const [del] = await eventsOf('DELETE');
     expect(del).toMatchObject({ actorUserId: null, workerId: null, sessionId: null, runId: null, clientId: a.clientId });
   }, 30_000);
+
+  it('(3) with two due signed windows the sweep names the one that ended first', async () => {
+    const early = await client('delete', null, await dbDeadline(600));
+    const late = await client('delete', null, await dbDeadline(600));
+    await makeDue(late.grantId, 3600); await makeDue(early.grantId, 7200);
+    expect(await secretSweepTick(db)).toMatchObject({ deleted: 1 });
+    const dels = await eventsOf('DELETE');
+    expect(dels).toHaveLength(1);
+    expect(dels[0].clientId).toBe(early.clientId);
+  }, 30_000);
+
+  it('(1) a wrong holder gets the uniform not-found, and the row names the real client; an unknown client leaves no row', async () => {
+    const a = await client('keep', 5);
+    const other = (await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, appId, agentId: (await db.worker.findUniqueOrThrow({ where: { id: workerId } })).agentId, name: 'other', slug: 'other' } })).id;
+    const asOther = (id: string) => runAsActor({ workerId: other, agentId: null }, () => resolvers.Mutation.revealSecret({}, { clientId: id }, ctx()));
+    expect(await failure(asOther(a.clientId))).toBe('SECRET_READ_CLIENT_NOT_FOUND');
+    const rows = await eventsOf('REVEAL');
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ outcome: 'SECRET_READ_CLIENT_NOT_FOUND', clientId: a.clientId });
+    expect(await failure(asOther(generateId()))).toBe('SECRET_READ_CLIENT_NOT_FOUND');
+    expect(await eventsOf('REVEAL')).toHaveLength(1);
+  });
 
   it('(5) a manual delete with no read client keeps a null client, and keeps its actor', async () => {
     await client('keep', 5);
