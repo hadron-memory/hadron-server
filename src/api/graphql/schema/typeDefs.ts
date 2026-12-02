@@ -9830,7 +9830,7 @@ export const typeDefs = `#graphql
   }
 
   """
-  #1449 — one reference to a spec in a draft corpus. For kind URN, field is
+  #1449 — one reference to a spec in a memory's specs (draft rights are per node, hrn:node:hadronmemory.com:specs:cor:dmo:120:08). For kind URN, field is
   the text field it was found in and text the URN as written; for kind EDGE,
   field is 'edge' and text the edge's relationship name.
   """
