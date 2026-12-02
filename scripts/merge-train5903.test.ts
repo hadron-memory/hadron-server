@@ -23,8 +23,10 @@ type Task = Record<string, unknown>;
 
 /** The live world one PR sees: everything the fake runner answers from. */
 interface World {
-  pr: { draft: boolean; head: string; ref: string; state: string | null };
-  files: string[];
+  pr: { draft: boolean; head: string; ref: string; state: string | null; prState?: string | null };
+  /** The files endpoint's entries: the current path and, for a rename, the path it had before. */
+  files: { f: string; p?: string | null }[];
+  taskListCode?: number;
   comments: Comment[];
   tasks: Task[];
   hasMore: boolean;
@@ -52,8 +54,8 @@ function seatTask(over: Partial<Task> = {}): Task {
 
 function eligibleWorld(): World {
   return {
-    pr: { draft: false, head: HEAD, ref: 'braxton/5999-x', state: 'clean' },
-    files: ['src/lib/x.ts'],
+    pr: { draft: false, head: HEAD, ref: 'braxton/5999-x', state: 'clean', prState: 'open' },
+    files: [{ f: 'src/lib/x.ts', p: null }],
     comments: [{ id: 1, assoc: 'MEMBER', body: `**Fix head (frozen): \`${HEAD}\`**` }],
     tasks: [buildTask(), seatTask(), completionTask()],
     hasMore: false,
@@ -81,7 +83,7 @@ function runnerFor(w: World) {
       if (path === `repos/${REPO}/pulls/${N}/files?per_page=100`) return lines(w.files);
       if (path === `repos/${REPO}/issues/${N}/comments?per_page=100`) return lines(w.comments);
     }
-    if (cmd === 'hadron' && args[1] === 'task' && args[2] === 'list') return ok(JSON.stringify({ tasks: w.tasks, total: w.tasks.length, hasMore: w.hasMore }));
+    if (cmd === 'hadron' && args[1] === 'task' && args[2] === 'list') return ok(JSON.stringify({ tasks: w.tasks, total: w.tasks.length, hasMore: w.hasMore }), w.taskListCode ?? 0);
     if (cmd === 'hadron' && args[1] === 'events') {
       const task = args[args.indexOf('--task') + 1];
       const type = args[args.indexOf('--type') + 1];
@@ -204,6 +206,14 @@ describe('#5903 merge-train list: each HELD reason', () => {
     expect(codes(listOne(w).row)).toEqual(['COMPLETION_TASK_AMBIGUOUS']);
   });
 
+  it('a completion task that names the abbreviated head only in its description counts (blind P2-2)', () => {
+    const w = eligibleWorld();
+    w.tasks = [buildTask(), seatTask(), completionTask({ title: `Complete hadron-memory/hadron-server#${N}`, description: `Frozen head ${HEAD.slice(0, 8)}.` })];
+    const { row } = listOne(w);
+    expect(row.reasons).toEqual([]);
+    expect(row.completion).toBe('AT0.1.9');
+  });
+
   it('COMPLETION_NOT_OPERATOR: with --operator, the completion task must be that worker\'s', () => {
     expect(codes(listOne(eligibleWorld(), 'Xan').row)).toEqual([]);
     expect(codes(listOne(eligibleWorld(), 'Bo').row)).toEqual(['COMPLETION_NOT_OPERATOR']);
@@ -231,8 +241,39 @@ describe('#5903 merge-train list: each HELD reason', () => {
   });
 
   it('PREFLIGHT_NO_RECEIPT: a migration PR needs a receipt even unmarked', () => {
-    const w = eligibleWorld(); w.files.push('prisma/migrations/20261202000000_x/migration.sql');
+    const w = eligibleWorld(); w.files.push({ f: 'prisma/migrations/20261202000000_x/migration.sql' });
     expect(codes(listOne(w).row)).toEqual(['PREFLIGHT_NO_RECEIPT']);
+  });
+
+  it('PREFLIGHT_NO_RECEIPT: a migration renamed OUT of prisma/migrations/ still needs a receipt (blind P2-3)', () => {
+    const w = eligibleWorld(); w.files.push({ f: 'prisma/x.sql', p: 'prisma/migrations/20261202000000_x/migration.sql' });
+    const { row, calls } = listOne(w);
+    expect(codes(row)).toEqual(['PREFLIGHT_NO_RECEIPT']);
+    // the files query must ask GitHub for the previous path, or the fake world above proves nothing
+    const files = calls.find((c) => String(c[2]).includes('/files'));
+    expect(files?.join(' ')).toContain('previous_filename');
+  });
+
+  it('NOT_OPEN: a closed or merged PR named with --pr is never ELIGIBLE (blind P2-1)', () => {
+    for (const prState of ['closed', null]) {
+      const w = eligibleWorld(); w.pr.prState = prState;
+      expect(codes(listOne(w).row)).toEqual(['NOT_OPEN']);
+    }
+  });
+
+  it('DATA_UNAVAILABLE: the files list at GitHub\'s 3000-file cap may be cut short (security P3-3)', () => {
+    const w = eligibleWorld(); w.files = Array.from({ length: 3000 }, (_, i) => ({ f: `src/f${i}.ts` }));
+    expect(codes(listOne(w).row)).toEqual(['DATA_UNAVAILABLE']);
+  });
+
+  it('DATA_UNAVAILABLE: a command that exits non-zero is refused even with JSON on stdout (security P3-3, R11)', () => {
+    const w = eligibleWorld(); w.taskListCode = 1;
+    expect(codes(listOne(w).row)).toContain('DATA_UNAVAILABLE');
+  });
+
+  it('NOT_READY: a readiness answer with no ready field (security P3-3, R15)', () => {
+    const w = eligibleWorld(); w.readiness = { head: HEAD, slots: [] };
+    expect(codes(listOne(w).row)).toEqual(['NOT_READY']);
   });
 
   it('DATA_UNAVAILABLE: a failed command holds the PR, never passes it', () => {
@@ -248,7 +289,7 @@ describe('#5903 merge-train list: each HELD reason', () => {
 describe('#5903 prod-preflight receipts bind to the exact head', () => {
   const receiptWorld = (receipt: Comment, marker = `prod-preflight: receipt ${RECEIPT_URL}`) => {
     const w = eligibleWorld();
-    w.files.push('prisma/migrations/20261202000000_x/migration.sql');
+    w.files.push({ f: 'prisma/migrations/20261202000000_x/migration.sql' });
     w.tasks = [buildTask(), completionTask({ description: `Frozen head: ${HEAD}\nprod-preflight: required\n${marker}` })];
     w.comments.push(receipt);
     return w;
@@ -283,6 +324,24 @@ describe('#5903 the marker parser (exported for the push guard, #5906)', () => {
   it('reads each exact form', () => {
     const m = train.parseMarkers(['merge-window: not 15-27', '* prod-preflight: required', `prod-preflight: receipt ${RECEIPT_URL}`, 'merge-hold: release order', 'unrelated: line'].join('\n'));
     expect(m).toEqual({ dumpWindow: true, preflightRequired: true, receipts: [RECEIPT_URL], holds: ['release order'], unreadable: [] });
+  });
+
+  it('a marker in ordinary Markdown is read, not ignored (security P2-1)', () => {
+    for (const line of [
+      '`merge-hold: release order`', '**merge-hold:** release order', '**merge-hold**: release order', '> merge-hold: release order',
+      '1. merge-hold: release order', '- [ ] merge-hold: release order', '+ merge-hold: release order', '_merge-hold: release order_',
+      '> - **merge-hold:** release order',
+    ]) {
+      expect(train.parseMarkers(line)).toMatchObject({ holds: ['release order'], unreadable: [] });
+      const w = eligibleWorld(); w.comments.push({ id: 9, assoc: 'MEMBER', body: line });
+      expect(codes(listOne(w).row)).toEqual(['MERGE_HOLD']);
+    }
+    expect(train.parseMarkers('`prod-preflight: required`').preflightRequired).toBe(true);
+    expect(train.parseMarkers(`**prod-preflight:** receipt ${RECEIPT_URL}`).receipts).toEqual([RECEIPT_URL]);
+    // a decorated line that starts with a key but is no exact form is unreadable, so HELD, never ignored
+    expect(train.parseMarkers('> **merge-window:** sometime').unreadable).toHaveLength(1);
+    // prose that mentions a key mid-line stays ignored
+    expect(train.parseMarkers('We said `merge-hold: x` last week.')).toMatchObject({ holds: [], unreadable: [] });
   });
 
   it('a dump-window marker is a condition on the push, not a HELD reason', () => {
