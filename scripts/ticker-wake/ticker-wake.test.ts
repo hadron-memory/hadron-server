@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { spawn, type ChildProcess } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -9,6 +9,25 @@ import { buildSchema, parse, validate } from 'graphql';
 import { typeDefs } from '../../src/api/graphql/schema/typeDefs.js';
 import { pass, main, acquireLock, proofCoverage, nudgeText, QUERY, ACK, WORKER_CHECK, TASK_STATE, SUBSCRIBERS, SUBSCRIBERS_PAGE, CURRENT_SESSION, ALARM_EVENT, DELIVERY_POOL, SUBMIT_PROBE_S, runCommandAsync, holdOf, retainNeedsPerson, NEEDS_PERSON_CAP_PER_WORKER, needsPersonSkipTotals, resetNeedsPersonSkips } from './ticker-wake.js';
 import type { RunResult } from '../orca-attention-router/router.js';
+
+/**
+ * #5863 item 3: a directory-fsync fault armed by the next rename onto needs-person.json, so the rename commits and the
+ * directory sync that follows it fails (the uncertain-write window). Disarmed by default; every other call is the real fs.
+ */
+const fsFault = vi.hoisted(() => ({ armOnNeedsPersonRename: false, directoryFsync: false }));
+vi.mock('node:fs', async (importOriginal) => {
+  const fs = await importOriginal<typeof import('node:fs')>();
+  return { ...fs,
+    renameSync: (from: Parameters<typeof fs.renameSync>[0], to: Parameters<typeof fs.renameSync>[1]) => {
+      fs.renameSync(from, to);
+      if (fsFault.armOnNeedsPersonRename && String(to).endsWith('needs-person.json')) { fsFault.armOnNeedsPersonRename = false; fsFault.directoryFsync = true; }
+    },
+    fsyncSync: (fd: number) => {
+      if (fsFault.directoryFsync && fs.fstatSync(fd).isDirectory()) { fsFault.directoryFsync = false; throw new Error('injected directory fsync failure'); }
+      return fs.fsyncSync(fd);
+    },
+  };
+});
 
 const RULE = '─'.repeat(112);
 // A finished Claude Code 2.1.303 turn over an empty composer (shapes from the cli#907 captures): the
@@ -255,7 +274,7 @@ const log = () => lines.join('\n');
 const receiptsFile = () => join(dir, 'ticker-wake', 'receipts.json');
 
 beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'ticker-wake-')); f = fake(); lines = []; });
-afterEach(() => { resetNeedsPersonSkips(); rmSync(dir, { recursive: true, force: true }); });
+afterEach(() => { resetNeedsPersonSkips(); fsFault.armOnNeedsPersonRename = false; fsFault.directoryFsync = false; rmSync(dir, { recursive: true, force: true }); });
 
 describe('selection and delivery', () => {
   it('delivers a TICK-only wake and acks it by its own proof', async () => {
@@ -3806,11 +3825,26 @@ describe('#5579 — the needs-person escalation post', () => {
     const row = { state: 'ambiguous', coverage: ['T:1'], receiver: 'term_old#inc-old', at: T0 - 3600000,
       detail: 'accepted', text: 'old', handle: 'term_old', workerId: 'w-0', workerName: 'Worker0', postState: 'pending', enqueueSeq: 1 };
     writeFileSync(needsPersonFile(), JSON.stringify({ [JSON.stringify([row.workerId, row.receiver, row.at, null])]: row }));
-    const executable = join(dir, 'fake-hadron');
+    // #5863 item 7: a POSIX launcher, not a `#!<node path>` line, so the fixture runs when the Node executable's path
+    // contains spaces (a shebang line cannot quote one). Every path here has a space; each is single-quoted for sh.
+    const spaced = join(dir, 'fixture bin');
+    mkdirSync(spaced);
+    const node = join(spaced, 'node exe');
+    symlinkSync(process.execPath, node);
+    const shq = (v: string) => `'${v.replace(/'/g, `'\\''`)}'`;
+    const script = join(spaced, 'fake hadron.cjs');
+    const executable = join(spaced, 'fake hadron');
     const started = join(dir, `started-${leg}`);
     const late = join(dir, `late-${leg}`);
-    const source = `#!${process.execPath}\nconst fs = require('node:fs');\nconst isPost = process.argv.includes('team');\nif (isPost === ${leg === 'post'}) { fs.writeFileSync(${JSON.stringify(started)}, String(process.pid)); setTimeout(() => { fs.writeFileSync(${JSON.stringify(late)}, 'late'); process.exit(0); }, 3000); } else { console.log(JSON.stringify({data:{worker:{reportsTo:{id:'head',name:'Bruce'},reportsToRetired:false}}})); }\n`;
-    writeFileSync(executable, source, { mode: 0o700 });
+    // Explicit fixture arguments: a lookup is `<cli> api <query> …`, a post is `<cli> --app <app> team chat post …`.
+    writeFileSync(script, `const fs = require('node:fs');
+const a = process.argv.slice(2);
+const kind = a[0] === 'api' ? 'lookup' : a[0] === '--app' && a[2] === 'team' && a[3] === 'chat' && a[4] === 'post' ? 'post' : 'unknown';
+if (kind === 'unknown') process.exit(9);
+if (kind === ${JSON.stringify(leg)}) { fs.writeFileSync(${JSON.stringify(started)}, String(process.pid)); setTimeout(() => { fs.writeFileSync(${JSON.stringify(late)}, 'late'); process.exit(0); }, 3000); }
+else console.log(JSON.stringify({data:{worker:{reportsTo:{id:'head',name:'Bruce'},reportsToRetired:false}}}));
+`);
+    writeFileSync(executable, `#!/bin/sh\nexec ${shq(node)} ${shq(script)} "$@"\n`, { mode: 0o700 });
     const startedAt = performance.now();
     const hostRun: Runner = (argv) => run(argv[0] === executable ? [c.hadronCli, ...argv.slice(1)] : argv);
     await pass({ ...c, hadronCli: executable, tickerEscalation: { postingDir: dir } }, hostRun,
@@ -3822,7 +3856,7 @@ describe('#5579 — the needs-person escalation post', () => {
     expect(performance.now() - startedAt).toBeLessThan(2200);
     expect(existsSync(late)).toBe(false);
     expect(archived()[0].postState).toBe(leg === 'post' ? 'attempted' : 'pending');
-  }, 6000);
+  }, 15000);
 
   it('#5754 leaves every page pending when the remaining budget is too small', async () => {
     const { c, run } = twoRetained();
@@ -4005,6 +4039,8 @@ describe('#5579 — the needs-person escalation post', () => {
     expect(f.sent).toHaveLength(2);
     expect(archived().filter((e) => e.postState === 'capacity-skipped').map((e) => e.workerId).sort()).toEqual(['w-0', 'w-1']);
     expect(log()).toContain('needs-person escalation not queued (capacity)');
+    // #5863 item 6: exactly one eligible post per pass, the oldest pending page.
+    expect(f.posts.map((post) => post.argv.at(-1)!.match(/\((seed-\d+)\)/)?.[1])).toEqual(['seed-0']);
     const disk = JSON.parse(readFileSync(needsPersonFile(), 'utf8'));
     delete disk[Object.keys(disk).find((key) => disk[key].postState === 'attempted')!];
     writeFileSync(needsPersonFile(), JSON.stringify(disk));
@@ -4012,6 +4048,14 @@ describe('#5579 — the needs-person escalation post', () => {
     await pass(c, run, { now: () => T0 + 1, budgetMs: 120_000, runPost: f.runPost }, (l) => lines.push(l));
     expect(archived().filter((e) => e.postState === 'capacity-skipped')).toHaveLength(2);
     expect(f.posts.every((post) => !post.argv.at(-1)?.includes('Worker0') && !post.argv.at(-1)?.includes('Worker1'))).toBe(true);
+    expect(f.posts.map((post) => post.argv.at(-1)!.match(/\((seed-\d+)\)/)?.[1])).toEqual(['seed-0', 'seed-1']);
+    // #5863 item 6: with every pending page gone, the terminal skipped rows are the only rows left; a pass posts zero.
+    const rest = JSON.parse(readFileSync(needsPersonFile(), 'utf8'));
+    for (const key of Object.keys(rest)) if (rest[key].postState !== 'capacity-skipped') delete rest[key];
+    writeFileSync(needsPersonFile(), JSON.stringify(rest));
+    await pass(c, run, { now: () => T0 + 2, budgetMs: 120_000, runPost: f.runPost }, (l) => lines.push(l));
+    expect(f.posts).toHaveLength(2);
+    expect(archived().map((e) => e.postState)).toEqual(['capacity-skipped', 'capacity-skipped']);
   });
 
   it('#5754 legacy retained records are not backfilled into the post queue', async () => {
@@ -4072,10 +4116,15 @@ describe('#5579 — the needs-person escalation post', () => {
     };
     await pass(c, run, { now: () => T0, runPost }, (l) => lines.push(l));
     expect(count, log()).toBe(1);
+    expect(f.sent).toHaveLength(2); // #5863 item 6: the wake assertions stand beside the post count
     f.wakes = [];
     await pass(c, run, { now: () => T0 + 1, runPost }, (l) => lines.push(l));
     expect(count, log()).toBe(2);
     expect(max).toBe(1);
+    // #5863 item 6: both pages attempted, so a third pass posts nothing.
+    await pass(c, run, { now: () => T0 + 2, runPost }, (l) => lines.push(l));
+    expect(count, log()).toBe(2);
+    expect(archived().map((e) => e.postState)).toEqual(['attempted', 'attempted']);
   });
 
   it('#5626 tail walks use the async runner even when synchronous runner differs', async () => {
@@ -4256,5 +4305,185 @@ describe('#5579 — the needs-person escalation post', () => {
     await goEsc(at(T0 + 1_200_000));
     const holds = readFileSync(join(dir, 'ticker-wake', 'holds.log'), 'utf8').trim().split('\n');
     expect(holds.every((l) => !l.includes('escalation'))).toBe(true);
+  });
+
+  // ── #5863: characterization pins on the merged #5754 tail (test-only; each names the production mutant it kills) ──
+  describe('#5863 — escalation tail characterization', () => {
+    /** One queue-bearing needs-person row; `extra` overrides any field (an `undefined` value drops it from the file). */
+    const row = (workerId: string, enqueueSeq: number | undefined, extra: Record<string, unknown> = {}) => ({
+      state: 'ambiguous', coverage: ['T:1'], receiver: 'term_old#inc-old', at: T0 - 3600000, detail: 'accepted', text: 'old',
+      handle: 'term_old', workerId, workerName: workerId === 'w-0' ? 'Worker0' : workerId, postState: 'pending', enqueueSeq, ...extra,
+    });
+    const seed = (...rows: Array<Record<string, any>>) => writeFileSync(needsPersonFile(), JSON.stringify(Object.fromEntries(
+      rows.map((r) => [JSON.stringify([r.workerId, r.receiver, r.at, r.requestId ?? null]), r]))));
+    const only = (suffix: string) => lines.filter((l) => l.endsWith(suffix));
+
+    // Item 1. Mutant: drop the post-marker `monotonic() < expiry` guard (the post then starts after the deadline).
+    it.each([['expires after the durable marker: no post, attempted, never retried', true], ['stays unexpired (positive control): one post', false]])(
+      'item 1: the shared deadline %s', async (_label, expire) => {
+        const { c, run } = twoRetained();
+        f.wakes = [];
+        seed(row('w-0', 1));
+        // The clock reads the DISK: it passes the deadline only once the attempted write (rename + directory fsync) is
+        // complete, i.e. after the marker and before the post child can start.
+        const clock = () => (expire && archived()[0]?.postState === 'attempted' ? 1_000_000 : 0);
+        await pass(c, run, { now: () => T0, monotonicNow: clock, budgetMs: 120_000, runPost: f.runPost }, (l) => lines.push(l));
+        if (!expire) {
+          expect(f.posts).toHaveLength(1);
+          expect(only('Worker0: needs-person escalation posted to Bruce')).toHaveLength(1);
+          return;
+        }
+        expect(f.posts, log()).toHaveLength(0);
+        expect(archived()[0].postState).toBe('attempted');
+        expect(only('Worker0: needs-person escalation not posted (deadline after marker)')).toHaveLength(1);
+        // The lost page is the checked #5754 crash window, not a retry opportunity.
+        await pass(c, run, { now: () => T0 + 1, budgetMs: 120_000, runPost: f.runPost }, (l) => lines.push(l));
+        expect(f.posts).toHaveLength(0);
+        expect(archived()[0].postState).toBe('attempted');
+      });
+
+    // Item 2. Mutant: `Math.min(90_000, Math.floor(budget / 2))` → `Math.floor(budget / 2)` (the 200,000 ms rows go wrong).
+    it.each([
+      [200_000, 89_999, true], [200_000, 90_000, false], // B/2 = 100,000: the cap, 90,000, is the deadline
+      [100_000, 49_999, true], [100_000, 50_000, false], // positive control: below the cap the deadline is floor(B/2)
+    ])('item 2: budget %i ms, the first child returns at %i ms: a later child starts = %s', async (budgetMs, returnsAt, later) => {
+      const { c, run } = twoRetained();
+      f.wakes = [];
+      seed(row('w-0', 1));
+      f.heads = { 'w-0': { id: 'h-1', name: 'Retired', retired: true }, 'h-1': { id: 'h-2', name: 'Bruce' } }; // a two-read walk
+      let time = 0;
+      const children: Array<[string, number]> = [];
+      const lookup = async (argv: string[]) => { children.push(['lookup', time]); time = returnsAt; return run(argv); };
+      const post = async () => { children.push(['post', time]); return { code: 0, stdout: '{}', stderr: '' }; };
+      await pass(c, run, { now: () => T0, monotonicNow: () => time, budgetMs, runAsync: lookup, runPost: post }, (l) => lines.push(l));
+      const deadline = budgetMs === 200_000 ? 90_000 : 50_000;
+      expect(children.every(([, at]) => at < deadline)).toBe(true);
+      if (later) {
+        expect(children).toEqual([['lookup', 0], ['lookup', returnsAt], ['post', returnsAt]]);
+        expect(archived()[0].postState).toBe('attempted');
+      } else {
+        expect(children).toEqual([['lookup', 0]]); // no child begins at or after the deadline
+        expect(archived()[0]).toMatchObject({ postState: 'pending', enqueueSeq: 2 });
+        expect(only('Worker0: needs-person escalation not posted (lookup deferred)')).toHaveLength(1);
+      }
+    });
+
+    // Item 3. Mutant: drop `!poisonedNeedsPersonWrites.has(needsPerson)` from the escalation tail's condition.
+    it('item 3: a first retention whose directory fsync fails after its rename holds the same pass\'s post; the next pass reloads the durable file', async () => {
+      const { c, run } = twoRetained();
+      seed(row('w-9', 1)); // another page, already pending, with a destination available
+      f.heads['w-9'] = { id: 'head', name: 'Bruce' };
+      const active = JSON.parse(readFileSync(receiptsFile(), 'utf8'));
+      fsFault.armOnNeedsPersonRename = true;
+      await pass(c, run, { now: () => T0, budgetMs: 120_000, runPost: f.runPost }, (l) => lines.push(l));
+      expect(fsFault.directoryFsync).toBe(false); // the injected fault fired
+      expect(f.posts, log()).toHaveLength(0);
+      expect(only('needs-person escalation held (state write uncertain)')).toHaveLength(1);
+      expect(only('needs-person escalation posted to Bruce')).toHaveLength(0);
+      const after = JSON.parse(readFileSync(receiptsFile(), 'utf8'));
+      expect(after['w-0']).toEqual(active['w-0']); // the uncertain retention displaced nothing: its active receipt stays
+      expect(after['w-1']).toEqual(active['w-1']);
+      expect(archived().find((e) => e.workerId === 'w-9')).toMatchObject({ postState: 'pending', enqueueSeq: 1 });
+      // Positive recovery control: a fresh pass reloads the durable file and processes its first page.
+      f.wakes = [];
+      await pass(c, run, { now: () => T0 + 1, budgetMs: 120_000, runPost: f.runPost }, (l) => lines.push(l));
+      expect(f.posts).toHaveLength(1);
+      expect(f.posts[0].argv.at(-1)).toContain('w-9');
+    });
+
+    // Item 4. Mutants, one at a time: drop the required-sequence check (`!Number.isSafeInteger(p.enqueueSeq)`), the
+    // duplicate check (`queueSequences.has(p.enqueueSeq!)`), or the `lookupInProgress` state check (`p.postState !== 'pending'`).
+    it.each([
+      ['a queue-bearing row with no sequence', () => [row('w-0', undefined)]],
+      ['two queue-bearing rows with one sequence', () => [row('w-0', 1), row('w-1', 1)]],
+      ['lookupInProgress on an attempted row', () => [row('w-0', 1, { postState: 'attempted', lookupInProgress: true })]],
+    ])('item 4: %s stops the pass before any wake send or escalation post', async (_label, rows) => {
+      const { c, run } = twoRetained(); // two wakes are due, so a send would happen if the pass went on
+      seed(...rows());
+      await expect(pass(c, run, { now: () => T0, budgetMs: 120_000, runPost: f.runPost }, (l) => lines.push(l))).rejects.toThrow('needs-person receipts malformed');
+      expect(f.sent).toHaveLength(0);
+      expect(f.posts).toHaveLength(0);
+    });
+
+    it('item 4 positive controls: a valid pending/attempted pair posts its pending page; a legacy row is not backfilled', async () => {
+      const { c, run } = twoRetained();
+      f.wakes = [];
+      const legacy = { state: 'ambiguous', coverage: ['T:1'], receiver: 'term_old#inc-old', at: T0 - 7200000, detail: 'accepted', text: 'old', handle: 'term_old', workerId: 'w-legacy' };
+      seed(row('w-0', 1, { postState: 'attempted' }), row('w-1', 2), legacy);
+      await pass(c, run, { now: () => T0, budgetMs: 120_000, runPost: f.runPost }, (l) => lines.push(l));
+      expect(f.posts).toHaveLength(1);
+      expect(f.posts[0].argv.at(-1)).toContain('w-1');
+      expect(archived().find((e) => e.workerId === 'w-legacy').postState).toBeUndefined();
+      expect(archived().find((e) => e.workerId === 'w-legacy').enqueueSeq).toBeUndefined();
+    });
+
+    // Item 8. Mutants: check exit 4 before the string `serverCode` (the precedence swap), or put a failed post's row back
+    // to pending (a retry of an attempted row); the diagnostic or the one-attempt assertion fails.
+    it.each([
+      ['exit 4 with a string serverCode', { code: 4, stdout: JSON.stringify({ error: { serverCode: 'TEAM_CHAT_DUPLICATE', message: 'raw-private-text' } }), stderr: 'raw-private-text' }, 'not posted (refused: TEAM_CHAT_DUPLICATE)'],
+      ['exit 4 with no serverCode', { code: 4, stdout: JSON.stringify({ error: { message: 'raw-private-text' } }), stderr: 'raw-private-text' }, 'not posted (posting directory unbound)'],
+      ['exit 4 with a non-string serverCode', { code: 4, stdout: JSON.stringify({ error: { serverCode: 42, message: 'raw-private-text' } }), stderr: 'raw-private-text' }, 'not posted (posting directory unbound)'],
+      ['a non-4 failure', { code: 7, stdout: 'raw-private-text', stderr: 'raw-private-text' }, 'not posted (post failed: exit 7)'],
+      ['success (positive control)', { code: 0, stdout: '{"ok":true}', stderr: '' }, 'posted to Bruce'],
+    ])('item 8: the production tail on %s: one closed diagnostic, one attempt, attempted on disk', async (_label, reply, outcome) => {
+      const { c, run } = twoRetained();
+      f.wakes = [];
+      seed(row('w-0', 1));
+      f.postReply = () => reply;
+      await pass(c, run, { now: () => T0, budgetMs: 120_000, runPost: f.runPost }, (l) => lines.push(l));
+      expect(lines.filter((l) => l.includes('needs-person escalation') && !l.includes('earlier request needs a person'))).toEqual([`${iso(T0)} Worker0: needs-person escalation ${outcome}`]);
+      expect(f.posts).toHaveLength(1);
+      expect(archived()[0].postState).toBe('attempted');
+      expect(log()).not.toContain('raw-private-text');
+      await pass(c, run, { now: () => T0 + 1, budgetMs: 120_000, runPost: f.runPost }, (l) => lines.push(l));
+      expect(f.posts).toHaveLength(1); // sent once: an attempted row is never posted again
+    });
+
+    // (b1) Mutants: fold the org arm ahead of the App's owner-role members (the preference swap), or stop flagging an
+    // errored lookup reply as a failed lookup (the error read as an answer).
+    it('b1: a mentionable App owner wins over an available org manager, and the org arm is never read', async () => {
+      const { c, run } = twoRetained();
+      f.wakes = [];
+      seed(row('w-0', 1));
+      f.heads = {};
+      f.managers = { organizationId: 'org-1', members: [{ role: 'owner', user: { id: 'u-9', name: 'Owner', handle: 'owner' } }] };
+      f.orgManagers = [{ role: 'ADMIN', user: { id: 'u-1', name: 'Admin', handle: 'admin' } }];
+      await pass(c, run, { now: () => T0, budgetMs: 120_000, runPost: f.runPost }, (l) => lines.push(l));
+      expect(f.posts).toHaveLength(1);
+      expect(f.posts[0].argv.at(-1)!.split(' ')[0]).toBe('@owner');
+      expect(f.managerQueries).toEqual(['app']);
+    });
+
+    it('b1: an unmentionable App owner reaches the org arm, and an error there defers the pending row', async () => {
+      const { c, run } = twoRetained();
+      f.wakes = [];
+      seed(row('w-0', 1));
+      f.heads = {};
+      f.managers = { organizationId: 'org-1', members: [{ role: 'owner', user: { id: 'u-9', name: 'Owner', handle: '!!!' } }] };
+      f.orgManagers = [{ role: 'ADMIN', user: { id: 'u-1', name: 'Admin', handle: 'admin' } }];
+      f.orgManagersError = 'forbidden';
+      await pass(c, run, { now: () => T0, budgetMs: 120_000, runPost: f.runPost }, (l) => lines.push(l));
+      expect(f.managerQueries).toEqual(['app', 'org']);
+      expect(f.posts).toHaveLength(0);
+      expect(archived()[0]).toMatchObject({ postState: 'pending', enqueueSeq: 2 });
+      expect(only('Worker0: escalation lookup failed; pending')).toHaveLength(1);
+      expect(only('Worker0: needs-person escalation not posted (lookup deferred)')).toHaveLength(1);
+    });
+
+    // (b2) Mutant: consult the App managers (and so the org arm) before the configured fallback.
+    it('b2: a definitive missing line with a configured fallback posts to the fallback and never queries the failing org arm', async () => {
+      const { c, run } = twoRetained();
+      f.wakes = [];
+      seed(row('w-0', 1));
+      f.heads = {};
+      f.managers = { organizationId: 'org-1', members: [] };
+      f.orgManagersError = 'forbidden';
+      await pass({ ...c, tickerEscalation: { ...c.tickerEscalation, fallbackDestination: 'Fallback' } }, run,
+        { now: () => T0, budgetMs: 120_000, runPost: f.runPost }, (l) => lines.push(l));
+      expect(f.managerQueries).toEqual([]);
+      expect(f.posts).toHaveLength(1);
+      expect(f.posts[0].argv.at(-1)!.startsWith('@fallback ')).toBe(true);
+      expect(archived()[0].postState).toBe('attempted');
+    });
   });
 });

@@ -47,6 +47,14 @@ describe('#5754 durable retention', () => {
     expect(rows.find((row) => row.at === -1)).toMatchObject({ postState: 'pending' });
     expect(rows.length).toBeLessThan(1001);
     expect(readFileSync(join(dir, 'needs-person-evicted.log'), 'utf8')).toContain('old-3#inc');
+    // #5863 item 6: the exact split. Kept: the active receipt's row (0), the pending row (1), the current-receiver row (2),
+    // the new pending case (-1) and the newest rows up to the cap of 20 (984..999). Evicted, oldest first: 3..983.
+    const range = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => from + i);
+    expect(rows.map((row) => row.at).sort((a, b) => a - b)).toEqual([-1, 0, 1, 2, ...range(984, 999)]);
+    const archive = readFileSync(join(dir, 'needs-person-evicted.log'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+    expect(archive).toEqual(range(3, 983).map((i) => ({
+      evictedAt: new Date(200).toISOString(), workerId: 'worker', receiver: `old-${i}#inc`, at: i, requestId: `r${i}`,
+    })));
   });
 
   it('reclaims the oldest proven-safe attempted row at global capacity even below the per-worker cap', () => {
@@ -81,29 +89,45 @@ describe('#5754 durable retention', () => {
 });
 
 describe('#5754 escalation child deadline', () => {
+  /**
+   * #5863 item 7: the descendant writes its own PID at start (the started-child handshake). It must be a positive safe
+   * integer, and once the runner has returned it must answer ESRCH: the runner reaps the whole group before it resolves,
+   * so the descendant is gone, not merely late. Only this validated PID is ever signalled (probe 0), never a group.
+   */
+  const descendantPid = (started: string): number => {
+    const pid = Number(readFileSync(started, 'utf8'));
+    expect(Number.isSafeInteger(pid) && pid > 0).toBe(true);
+    return pid;
+  };
+
   it('does not leave a background descendant after the CLI parent exits', async () => {
     const marker = join(dir, 'background-ran'), started = join(dir, 'background-started');
-    const descendant = `require('fs').writeFileSync(${JSON.stringify(started)}, 'started'); setTimeout(() => require('fs').writeFileSync(${JSON.stringify(marker)}, 'late'), 1400)`;
+    const descendant = `require('fs').writeFileSync(${JSON.stringify(started)}, String(process.pid)); setTimeout(() => require('fs').writeFileSync(${JSON.stringify(marker)}, 'late'), 1400)`;
     const parent = `const fs=require('fs'); require('child_process').spawn(process.execPath, ['-e', ${JSON.stringify(descendant)}], {stdio:'ignore'}).unref(); const timer=setInterval(() => { if(fs.existsSync(${JSON.stringify(started)})) { clearInterval(timer); process.exit(0); } },10)`;
     const start = performance.now();
     const result = await runEscalationCommand([execPath, '-e', parent], dir, start + 1000, () => performance.now());
     expect(result.code).toBe(0);
     expect(existsSync(started)).toBe(true);
+    const pid = descendantPid(started);
+    expect(() => process.kill(pid, 0)).toThrow(expect.objectContaining({ code: 'ESRCH' }));
+    expect(performance.now() - start).toBeLessThan(2000); // bounded completion
     await new Promise((resolve) => setTimeout(resolve, 1500));
     expect(existsSync(marker)).toBe(false);
-  }, 6000);
+  }, 15000);
 
   it('kills the process group and reaps it before returning on timeout', async () => {
     const marker = join(dir, 'late-child-ran');
     const started = join(dir, 'descendant-started');
-    const descendant = `require('fs').writeFileSync(${JSON.stringify(started)}, 'started'); setTimeout(() => require('fs').writeFileSync(${JSON.stringify(marker)}, 'late'), 1200)`;
+    const descendant = `require('fs').writeFileSync(${JSON.stringify(started)}, String(process.pid)); setTimeout(() => require('fs').writeFileSync(${JSON.stringify(marker)}, 'late'), 1200)`;
     const parent = `require('child_process').spawn(process.execPath, ['-e', ${JSON.stringify(descendant)}], {stdio:'inherit'}); setInterval(() => {}, 1000)`;
     const start = performance.now();
     const result = await runEscalationCommand([execPath, '-e', parent], dir, start + 600, () => performance.now());
     expect(result.code).toBe(1);
     expect(performance.now() - start).toBeLessThan(2000);
     expect(existsSync(started)).toBe(true); // proves the descendant was alive before timeout
+    const pid = descendantPid(started);
+    expect(() => process.kill(pid, 0)).toThrow(expect.objectContaining({ code: 'ESRCH' }));
     await new Promise((resolve) => setTimeout(resolve, 1300));
     expect(existsSync(marker)).toBe(false);
-  }, 5000);
+  }, 15000);
 });
