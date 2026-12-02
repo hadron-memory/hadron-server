@@ -14,7 +14,7 @@
  */
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 // @ts-expect-error — plain .mjs script, no type declarations by design
 import * as train from './merge-train.mjs';
@@ -39,7 +39,18 @@ function git(dir: string, ...args: string[]): string {
 
 /** A short, on-disk scratch root for this file (the build's TMPDIR must stay short). */
 let root: string;
-beforeEach(() => { root = mkdtempSync(join(tmpdir(), 'mt5904-')); });
+beforeEach(() => {
+  // Orca's /tmp is tmpfs; choose disk-backed scratch without requiring the whole suite to set TMPDIR.
+  for (const dir of [tmpdir(), homedir()]) {
+    try {
+      train.checkTmpdir(dir);
+      if (Buffer.byteLength(dir) + 18 > train.TMPDIR_MAX_BYTES) continue;
+      root = mkdtempSync(join(dir, 'mt5904-'));
+      return;
+    } catch { /* try the next scratch root */ }
+  }
+  throw new Error('test needs a short disk-backed temporary or home directory');
+});
 afterEach(() => { rmSync(root, { recursive: true, force: true }); });
 
 interface Fixture { origin: string; clone: string; tmp: string; heads: Record<number, string>; base: string }
