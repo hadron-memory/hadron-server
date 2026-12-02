@@ -102,6 +102,7 @@ import {
 import { resolveMemoryRef } from '../../../lib/entityRef/memoryRef.js';
 import { resolveNodeRevRef } from '../../../lib/entityRef/nodeRevRef.js';
 import { MemoryNotFoundError } from '../../../lib/asset/gate.js';
+import { retryOnDeadlock } from '../../../lib/serializableRetry.js';
 import { resolveNodeRefForCaller } from './resolvers.nodeRefAccess.js';
 import { resolveEdgeRef } from '../../../lib/entityRef/edgeRef.js';
 import { GraphQLError } from 'graphql';
@@ -2645,7 +2646,10 @@ export const nodeMoveOps = {
         // #2622: a move rebases whole loc subtrees, so it is a chat-message
         // writer like any other — the #992 conflict surfaces typed here, once,
         // for every move caller (moveNode + the spec-corpus relocation).
-        const moved = await mapMoveExpiry(() => mapChatSeqConflict(() => ctx.db.$transaction(
+        // #5855: a move onto the destination's slug loc fires the #5640 root-page clear trigger, whose `UPDATE memories`
+        // can deadlock with another share holder of that row. The deadlock victim answers the typed, retryable
+        // MEMORY_WRITE_CONFLICT the node write core, mergeNodes and searchReplaceInNodes already answer, not a raw 40P01.
+        const moved = await mapMoveExpiry(() => mapDeadlockToWriteConflict(destMemoryId, () => mapChatSeqConflict(() => ctx.db.$transaction(
           async (tx) => {
             if (planOnly) await tx.$executeRaw`SET TRANSACTION READ ONLY`;
             // #2206 (#2233): an Agent definition's authority, at either end, before any loc or row lock.
@@ -2724,7 +2728,7 @@ export const nodeMoveOps = {
           // A large subtree touches many rows; the default 5s interactive-txn
           // timeout is too tight (mirrors extractParentNodeGraph / cloneMemory).
           { timeout: 120_000, ...(planOnly ? { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead } : {}) },
-        )));
+        ))));
         if (planOnly) {
           const urns = planMemoryUrns;
           const ordered = relocated.sort((a, b) => a.previousLoc < b.previousLoc ? -1 : a.previousLoc > b.previousLoc ? 1 : 0);
@@ -3845,7 +3849,15 @@ export const nodeMutations = {
         // lands under an already-deleted prefix — the tolerated create-after-
         // delete case). READ COMMITTED (the default) is required so the count
         // runs on a fresh snapshot taken after the lock is granted.
-        await ctx.db.$transaction(async (tx) => {
+        // #5798 (cor:int:010:01): deleting the root page runs the #5640 capture trigger, whose UPDATE memories
+        // upgrades this transaction's FOR SHARE on the memory row and so can deadlock with another share holder that
+        // then wants the root node's row. Postgres aborts one side with 40P01; re-run the whole transaction (every
+        // attempt re-takes its locks and re-reads under them, and an aborted attempt wrote nothing) instead of
+        // handing the caller a deadlock. The access checks above ran before it and run again inside each attempt.
+        // Nothing in the body acts outside the database (the pending-edge reconcile runs after commit). updateNode can
+        // reach the same capture (a soft delete or restore through an update) and is NOT wrapped: out of #5798's scope.
+        await retryOnDeadlock(() => ctx.db.$transaction(async (tx) => {
+          pendingSourceMemories = []; // a retried attempt starts clean
           await lockInstallAuthoritiesFirst(tx, ctx, [memoryId, ...cascadeMemories]);
           // A dead Channel releases strict descendants for cleanup, so this
           // authoritative re-check must serialize with Channel resurrection.
@@ -4015,7 +4027,7 @@ export const nodeMutations = {
         // fast at maxWait). Large recursive deletes are rare, operator-driven
         // calls, so we take that over failing every legitimate one; chunking
         // or a concurrency cap is the follow-up if it ever bites.
-        }, { timeout: 120_000 });
+        }, { timeout: 120_000 }));
       } catch (e) {
         if (e instanceof GraphQLError) throw e; // typed NODE_HAS_DESCENDANTS
         // Prisma P2025 = record not found — wrap so a missing node surfaces a

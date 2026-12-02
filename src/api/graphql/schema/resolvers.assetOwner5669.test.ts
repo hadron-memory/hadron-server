@@ -58,7 +58,8 @@ describe('#5669 asset gates preserve caller authority', () => {
     await expect(resolvers.Query.memoryAssets({}, { memoryRef: memoryId }, ctx)).rejects.toMatchObject({ code: 'NOT_FOUND' });
     await expect(resolvers.Query.assetDownloadUrl({}, { assetId }, ctx)).rejects.toMatchObject({ code: 'NOT_FOUND' });
     expect(await typeResolvers.Node.asset({ memoryId: 'other-memory', data: { asset: { id: assetId } } }, {}, ctx)).toBeNull();
-    await expect(resolvers.Mutation.beginAssetUploadV2({}, { input: { memoryRef: memoryId, filename: 'new.pdf', mimeType: 'application/pdf', sizeBytes: 123, uploadIntent: 'USER' } }, ctx)).rejects.toMatchObject({ code: 'PERMISSION_DENIED' });
+    // #5849: a caller unable to read the memory gets the same refusal as a missing memory.
+    await expect(resolvers.Mutation.beginAssetUploadV2({}, { input: { memoryRef: memoryId, filename: 'new.pdf', mimeType: 'application/pdf', sizeBytes: 123, uploadIntent: 'USER' } }, ctx)).rejects.toMatchObject({ code: 'NOT_FOUND' });
     await expect(resolvers.Mutation.createAssetReferenceNode({}, { input: { assetRef: assetId, nodeUrn: `hrn:node:${memoryUrn}:ref`, name: 'ref' } }, ctx)).rejects.toMatchObject({ code: 'NOT_FOUND' });
   });
 });

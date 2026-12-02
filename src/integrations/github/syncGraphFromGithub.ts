@@ -147,6 +147,20 @@ export interface SkippedInvalidInclude {
   message: string;
 }
 
+/**
+ * #5640 scope guard 2 / #5798 item 2: the repo-wins cleanup's hard deletes, under the `hadron.repo_wins_cleanup`
+ * marker that tells the root-page capture trigger these are not deletions made in Hadron. SETS the marker, deletes,
+ * then CLEARS it again, so the marker covers exactly this delete and nothing later in the sync's transaction (the
+ * only node hard delete in that transaction today is this one; its other deletes touch pending edges).
+ */
+export async function runRepoWinsCleanup(tx: Prisma.TransactionClient, where: Prisma.NodeWhereInput): Promise<void> {
+  await tx.$executeRaw`SELECT set_config('hadron.repo_wins_cleanup', 'on', true)`;
+  await tx.node.deleteMany({ where });
+  // #5798 item 2: the marker covers the cleanup's own deletes and nothing after them. A root-page deletion made later
+  // in this same transaction is a deletion the flag records; the capture reads an empty value as unset.
+  await tx.$executeRaw`SELECT set_config('hadron.repo_wins_cleanup', '', true)`;
+}
+
 export function describeSkippedUndeclaredRole(s: SkippedUndeclaredRole): string {
   return `${s.loc} (role "${s.role}", strict parent "${s.strictParent}")`;
 }
@@ -1596,13 +1610,12 @@ const syncGraphFromGithubAsSystem = async (
           // hard deletes — a live row whose file the author removed from the repository, and a
           // #5204 tombstone this pass purges (cleanupWhere does not filter on deleted_at) — must
           // not stamp memories.root_page_removed_at. The capture trigger in
-          // prisma/git-mirror-obligation-invariants.sql ignores deletes made under this marker;
-          // set_config's third argument makes it transaction-local, so it dies with this
-          // transaction. The CLEAR trigger deliberately does not read it: a live node landing at
-          // the slug loc through this same import still clears the flag (the restore leg of the
-          // coordinator's condition 1).
-          await tx.$executeRaw`SELECT set_config('hadron.repo_wins_cleanup', 'on', true)`;
-          await tx.node.deleteMany({ where: cleanupWhere });
+          // prisma/git-mirror-obligation-invariants.sql ignores deletes made under the marker
+          // runRepoWinsCleanup sets around this one delete (#5798: cleared right after it, so a
+          // later deletion in this transaction is recorded). The CLEAR trigger deliberately does not
+          // read it: a live node landing at the slug loc through this same import still clears the
+          // flag (the restore leg of the coordinator's condition 1).
+          await runRepoWinsCleanup(tx, cleanupWhere);
         }
       }
       // A suppressed cleanup cannot prove that an old write-branch import is

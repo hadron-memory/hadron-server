@@ -1187,5 +1187,9 @@ COMMIT;
 -- 20261201020000_session_activity_marks. After worker-reference-invariants.sql, whose fence function it uses.
 \ir session-activity-mark-invariants.sql
 
+-- #5704: the relaunch-stuck episodes. One source, shared verbatim with migration 20261201160000_relaunch_stuck.
+-- After worker-reference-invariants.sql, whose fence function its trigger uses.
+\ir relaunch-stuck-invariants.sql
+
 -- #5096: pin every guard function's search path; LAST, after every file above that (re)creates a function.
 \ir guard-search-path-invariants.sql

@@ -9,7 +9,7 @@ import { Prisma } from '../../../generated/prisma/index.js';
 import type { Context } from './resolvers.helpers.js';
 import { getAccessibleMemoryIds, memoryAccessFilter, isMemoryReadableCached, canOpenMemoryRecordById } from './resolvers.helpers.js';
 import { decryptNodesBatch } from '../../../lib/nodeCrypto.js';
-import { resolveMemoryRef } from '../../../lib/entityRef/memoryRef.js';
+import { resolveReadableMemoryRef } from '../../../lib/entityRef/memoryRef.js';
 import { MemoryNotFoundError } from '../../../lib/asset/gate.js';
 import { resolveScopeRef } from '../../../lib/entityRef/scopeRef.js';
 import { resolveNodeRef } from '../../../lib/entityRef/nodeRef.js';
@@ -621,7 +621,11 @@ async function planSkills(input: SkillPlanInput, ctx: Context, selectedRefs?: st
       const accessible = await getAccessibleMemoryIds(ctx);
       memoryIds = [];
       for (const ref of [...new Set(input.memories)]) {
-        const { id } = await resolveMemoryRef(ctx.db, ref);
+        // #5779 (cor:urn:030:02): an ambiguous ref is concealed as the same miss when no claimant passes this door's
+        // own gate below (readable, or at least openable so the door would name its denial).
+        const { id } = await resolveReadableMemoryRef(
+          ctx.db, ref, async (claimant) => accessible.includes(claimant) || (await canOpenMemoryRecordById(ctx, claimant)),
+        );
         if (!accessible.includes(id)) {
           // #5598 (cor:api:140:03): a caller who cannot open the memory's record
           // must not learn it exists, so this is the miss `resolveMemoryRef`

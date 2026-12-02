@@ -64,7 +64,7 @@ import {
   handoffSessionId,
 } from '../../../lib/workerHandoff.js';
 import { assembleRunNodePrompt } from '../../../lib/runNodeRender.js';
-import { usageActionArgs } from '../../../lib/templateArgs.js';
+import { assertTemplateArgsDepth, usageActionArgs } from '../../../lib/templateArgs.js';
 import { foreignIncludeReader } from '../../../lib/includes/foreignIncludeReader.js';
 import { deriveEdgeLoc, edgeLocDecodesAsDerived } from '../../../lib/edgeLoc.js';
 import { generateUniqueHandle } from '../../../lib/userHandle.js';
@@ -3751,6 +3751,9 @@ export const sessionMutations = {
           select: { memoryId: true, abstract: true, content: true, data: true },
         });
         if (!node) return;
+        // #5750: `args` nested past 32 levels, refused here as in the one assembly, so `appRef` refuses before the
+        // run is minted with them as `eventData` (the render path's assembly would refuse the same at the first hop).
+        assertTemplateArgsDepth(args);
         // Without a cached session key an encrypted memory's `data` stays ciphertext, which is
         // not an object, so nothing is refused: the unchanged pre-#317 behaviour, never a new
         // refusal. Every divergence between this lookup and loadAndRender's lands the same way

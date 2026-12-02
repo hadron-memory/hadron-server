@@ -288,6 +288,10 @@ async function pushMemoryToGitUnderLock(
     // reason as the tombstone leg. It is NOT set by the sync's own repo-wins cleanup — that is
     // a repository-side removal (scope guard 2), which behaves exactly as on main. No backfill:
     // a root page purged before this shipped leaves no flag (a stated limit).
+    // #5798 item 5, as built: the flag follows NODE events at the slug loc the memory has at that event; a memory
+    // URN rename fires none. So (a) a rename onto a slug loc a live node already holds leaves a set flag set until a
+    // node event at the new slug loc clears it, and (b) a root page deleted under its OLD slug after a rename without
+    // a loc rewrite never stamps. Both pinned in pushMemoryToGit.rootPageRemovedAt5640.test.ts.
     const rootPageTombstoned = !hasRootNode && rootLoc !== undefined && (await db.node.findFirst({
       where: { memoryId, loc: rootLoc, deletedAt: { not: null } },
       select: { id: true },

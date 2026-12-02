@@ -254,6 +254,7 @@ import {
   SHAPE_HADRON_RECORD_WORK,
   SHAPE_HADRON_TEAM_WORK_ITEMS,
   SHAPE_HADRON_VALIDATE,
+  SHAPE_HADRON_CHECK_NODE_SCHEMA,
   SHAPE_HADRON_SYNC_GRAPH,
 } from './toolShapes.js';
 export { EDGE_DESCRIPTION_DOC };
@@ -309,7 +310,9 @@ import {
   encryptNodeFieldsWithKey,
 } from '../lib/nodeCrypto.js';
 import { resolveSuppliedKey, MemoryUnlockError } from '../lib/memoryUnlock.js';
+import { retryOnDeadlock } from '../lib/serializableRetry.js';
 import { resolveNodeRef, isConcealedNodeRefAmbiguity } from '../lib/entityRef/nodeRef.js';
+import { isConcealedMemoryRefAmbiguity } from '../lib/entityRef/memoryRef.js';
 import { resolveChannelRefId } from '../lib/entityRef/channelRef.js';
 import { sortSiblings } from '../lib/siblingOrder.js';
 import { assembleRunNodePrompt } from '../lib/runNodeRender.js';
@@ -373,6 +376,7 @@ import { composeWorkerPrompt, describeServedWorker, loadAppWorkerActivity, loadA
 import { renderCheckStatusLong, renderCheckStatusShort, type WorkerCheckStatus } from '../lib/workerCheckStatus.js';
 import { splitNodeUrnTolerant, nodeFragmentRefusal } from '../lib/splitNodeUrnTolerant.js';
 import { safeEqual } from '../lib/constantTime.js';
+import { checkNodeSchemaForCaller } from '../api/graphql/schema/resolvers.query.memory.js';
 
 /** Keep alias ambiguity concealed from callers who cannot read any claimant. */
 async function resolveNodeRefForAuth(
@@ -1494,7 +1498,8 @@ async function resolveParentForRead(
     let resolved: { loc: string; memoryId?: string };
     if (qualified || memoryUrn) {
       const parent = qualified ? splitNodeUrn(parentRel) : { memoryUrn: memoryUrn!, loc: parentRel };
-      const mem = await resolveMemoryByUrn(parent.memoryUrn);
+      // #5779: an ambiguous memory part none of whose claimants `readable` admits answers as missing.
+      const mem = await resolveReadableMemoryByUrn(parent.memoryUrn, readable);
       if (!mem) return missing();
       resolved = { loc: parent.loc, memoryId: mem.id };
     } else {
@@ -1503,7 +1508,7 @@ async function resolveParentForRead(
     if (resolved.memoryId && !await readable(resolved.memoryId)) return missing();
     // Both references authorize before mismatch diagnostics can reveal identity.
     if (qualified && memoryUrn) {
-      const scoped = await resolveMemoryByUrn(memoryUrn);
+      const scoped = await resolveReadableMemoryByUrn(memoryUrn, readable); // #5779, as above
       if (!scoped || !await readable(scoped.id)) return missing();
       if (scoped.id !== resolved.memoryId) {
         return { ok: false, kind: 'invalid', message: 'parentRel and memoryUrn must name the same memory.' };
@@ -1652,7 +1657,9 @@ async function resolveMemoryByUrn(
     db.memory.findMany({
       where: { deletedAt: null, legacyUrn: { in: [legacyForm, canonicalForm] } },
       select: { id: true, urn: true },
-      take: 2,
+      // #5779: every live claimant (no `take: 2`), so a read door can judge whether the caller reads any of them,
+      // in a fixed order (as the alias walk's) so the fold's pins are deterministic.
+      orderBy: { id: 'asc' },
     }),
     // Through the shared PAGED walk, not the one-page primitive (PR #1080
     // third review, Codex P2). Calling `findUrnAliasTargetIds` directly took
@@ -1669,6 +1676,7 @@ async function resolveMemoryByUrn(
               where: { deletedAt: null, id: { in: ids } },
               select: { id: true, urn: true },
             }),
+            { all: true }, // #5779: every claimant, as the legacy arm above
           ),
         ),
       );
@@ -1678,8 +1686,32 @@ async function resolveMemoryByUrn(
   // Deduplicated by id before the ambiguity check: the two alias sources overlap
   // by construction, and the two URN spellings can resolve the same row twice.
   const candidates = dedupeById(legacyRows, aliasRows);
-  const aliased = resolveLegacyAlias(rawUrn, candidates);
+  let aliased: { id: string } | null;
+  try {
+    aliased = resolveLegacyAlias(rawUrn, candidates);
+  } catch (e) {
+    if (e instanceof AmbiguousLegacyUrnError) e.candidateMemoryIds = candidates.map((m) => m.id);
+    throw e;
+  }
   return aliased ? (candidates.find((m) => m.id === aliased.id) ?? null) : null;
+}
+
+/**
+ * #5779 (cor:urn:030:02, cor:api:140:03): {@link resolveMemoryByUrn} for a READ door. An ambiguous reference whose
+ * live claimants `canRead` admits none of answers null, the door's own missing branch; when any claimant is readable
+ * (the mixed case included) the ambiguity refusal propagates unchanged. `canRead` must be the predicate the door
+ * applies to a single resolved memory. Write doors keep {@link resolveMemoryByUrn} and their own refusals.
+ */
+async function resolveReadableMemoryByUrn(
+  rawUrn: string,
+  canRead: (memoryId: string) => Promise<boolean>,
+): Promise<{ id: string; urn: string } | null> {
+  try {
+    return await resolveMemoryByUrn(rawUrn);
+  } catch (e) {
+    if (await isConcealedMemoryRefAmbiguity(e, canRead)) return null;
+    throw e;
+  }
 }
 
 /**
@@ -1706,7 +1738,11 @@ async function resolveVisibleMemoryByUrn(
   rawUrn: string,
   need: 'read' | 'write',
 ): Promise<{ id: string; urn: string } | null> {
-  const memory = await resolveMemoryByUrn(rawUrn);
+  // #5779 (cor:urn:030:02): on a read, an ambiguous URN none of whose claimants this caller can read is hidden the
+  // same way. A write keeps the ambiguity refusal (write-side concealment is #4761's, not this fold's).
+  const memory = need === 'read'
+    ? await resolveReadableMemoryByUrn(rawUrn, async (id) => !(await isMemoryHiddenFrom(auth, id, 'read')))
+    : await resolveMemoryByUrn(rawUrn);
   if (!memory) return null;
   return (await isMemoryHiddenFrom(auth, memory.id, need)) ? null : memory;
 }
@@ -4926,7 +4962,7 @@ export function createMcpServerInstance(
           if (e instanceof UrnNotQualifiedError) return refusalResult(refusalText(e));
           throw e;
         }
-        const mem = await resolveMemoryByUrn(memoryUrn);
+        const mem = await resolveReadableMemoryByUrn(memoryUrn, readableOrBranch);
         if (
           !mem ||
           !(await readableOrBranch(mem.id))
@@ -4952,7 +4988,7 @@ export function createMcpServerInstance(
               if (e instanceof UrnNotQualifiedError) return { error: refusalText(e) };
               throw e;
             }
-            const mem = await resolveMemoryByUrn(urn);
+            const mem = await resolveReadableMemoryByUrn(urn, readableOrBranch);
             if (
               !mem ||
               !(await readableOrBranch(mem.id))
@@ -5789,7 +5825,9 @@ export function createMcpServerInstance(
 
       if (hasPrefix) {
         // ── Prefix subtree (one memory, gated once) ──────────────────────────
-        const mem = await resolveMemoryByUrn(memoryUrn!);
+        const mem = await resolveReadableMemoryByUrn(
+          memoryUrn!, async (id) => branches.has(id) || (await canReadMemory(db, auth, id, EXPLICIT_REF)),
+        );
         const memBranch = mem ? branches.get(mem.id) : undefined;
         if (mem && memBranch) {
           // #5412: a branch-only memory's subtree is the prefix intersected with the branch, in the statement; no inheritance.
@@ -6320,7 +6358,8 @@ export function createMcpServerInstance(
       }
 
       const { memoryUrn, loc: parentLoc } = splitNodeUrn(rawParent);
-      const memory = await resolveMemoryByUrn(memoryUrn);
+      // #5779: an ambiguous memory part none of whose claimants the gate below admits answers the same missing text.
+      const memory = await resolveReadableMemoryByUrn(memoryUrn, (id) => canReadMemory(db, auth, id, EXPLICIT_REF));
       if (!memory) {
         return refusalResult('Memory not found.');
       }
@@ -6470,7 +6509,9 @@ export function createMcpServerInstance(
             if (e instanceof UrnNotQualifiedError) return refusalResult(refusalText(e));
             throw e;
           }
-          const mem = await resolveMemoryByUrn(memoryUrn);
+          const mem = await resolveReadableMemoryByUrn(
+            memoryUrn, async (id) => branches.has(id) || (await canReadMemory(db, auth, id, EXPLICIT_REF)),
+          );
           if (!mem) {
             return textResult(
               `Memory not found or invalid. Use hadron_list_memories to see what is available.`,
@@ -7242,7 +7283,12 @@ export function createMcpServerInstance(
 
       let upserted;
       try {
-        upserted = await db.$transaction(async (tx) => {
+        // #5855: reviving a tombstone at the memory's slug loc fires the #5640 root-page clear trigger, whose `UPDATE
+        // memories` can deadlock with another share holder of the row this transaction holds FOR SHARE
+        // (assertMemoryEncryptionStateForWrite). A 40P01 aborts the whole transaction, so the whole transaction is re-run,
+        // as hadron_delete_node does (#5798): every gate and lock below is taken again, and nothing in it writes outside
+        // the database. Past DEADLOCK_RETRIES the 40P01 surfaces unchanged, as the internal error it was before.
+        upserted = await retryOnDeadlock(() => db.$transaction(async (tx) => {
           // #443: a second root allocation in one transaction is refused before ANY lock of its own is taken.
           if (seq === undefined && !loc.includes(':')) await assertRootAllocationAllowed(tx, memoryId);
           // #2206 (Xan's parity ruling on #2233): an Agent definition's authority before any memory/node/loc lock.
@@ -7377,7 +7423,7 @@ export function createMcpServerInstance(
           await applyIncludesInTransaction(tx, written, content ?? null, auth, null);
           written.embeddingWorkToken = await stampEmbeddingObligation(tx, written.id, written.memoryId);
           return written;
-        });
+        }));
       } catch (e) {
         // #2622: this tool writes through its own inline Prisma calls (not
         // writeNodeCore), so the #992 per-chat seq conflict must be typed HERE
@@ -8701,7 +8747,13 @@ Refuses if the node has descendants under its URN prefix unless \`recursive: tru
 
       // #449 — source memories whose pending-edge count a hard delete changed.
       let pendingSourceMemories: string[] = [];
-      const result: DeleteResult = await db.$transaction(async (tx) => {
+      // #5798 (cor:int:010:01): a root-page delete runs the #5640 capture trigger, whose UPDATE memories upgrades the
+      // FOR SHARE below and can deadlock with another share holder that then wants the root node's row. Re-run the
+      // whole transaction on 40P01 (each attempt re-takes its locks, re-checks write access and re-reads; an aborted
+      // attempt wrote nothing) instead of surfacing the deadlock as an internal error. Nothing in the body acts outside
+      // the database (the pending-edge reconcile runs after commit). hadron_update_node is NOT wrapped (out of #5798's scope).
+      const result: DeleteResult = await retryOnDeadlock(() => db.$transaction(async (tx) => {
+        pendingSourceMemories = []; // a retried attempt starts clean
         // Keep the dead-Channel cleanup verdict stable through the delete.
         // Channel resurrection takes this same key before any loc key.
         await lockMemoryForChannelChange(tx, memory.id);
@@ -8848,7 +8900,7 @@ Refuses if the node has descendants under its URN prefix unless \`recursive: tru
         return { ok: true, descendantCount };
       // #1619 — the 5 s default expires on a large cascade. Same accepted pool/lock
       // trade-off as GraphQL deleteNode (see the comment there).
-      }, { timeout: 120_000 });
+      }, { timeout: 120_000 }));
       await reconcilePendingEdgeCounts(db, pendingSourceMemories).catch((err) =>
         console.warn('[hadron_delete_node] pending-edge count reconcile failed (the periodic repair will fix it):', err),
       );
@@ -9020,7 +9072,12 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
       let linkWarnings: MoveNodeSubtreeResult['linkWarnings'] = [];
       let edgeUrnChanges: MoveNodeSubtreeResult['edgeUrnChanges'] = [];
       try {
-        const completed = await mapMoveExpiry(() => withArchivePlanRetries(async (timeout) => {
+        // #5855: overwriting the root page soft-deletes it (the #5640 capture trigger) and a move onto the slug loc fires the
+        // clear trigger; either trigger's `UPDATE memories` can deadlock with another share holder of that row. A 40P01
+        // aborts the whole transaction, so each deadlock attempt re-runs the archive-plan loop from scratch, with its own
+        // per-attempt state and transaction budget, as hadron_delete_node does (#5798). Past DEADLOCK_RETRIES the 40P01
+        // surfaces unchanged, as the internal error it was before.
+        const completed = await mapMoveExpiry(() => retryOnDeadlock(() => withArchivePlanRetries(async (timeout) => {
           let relocated: MoveNodeSubtreeResult['moved'] = [];
           let linkWarnings: MoveNodeSubtreeResult['linkWarnings'] = [];
           let edgeUrnChanges: MoveNodeSubtreeResult['edgeUrnChanges'] = [];
@@ -9262,7 +9319,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
           // here (mirrors extractParentNodeGraph / cloneMemory).
           { timeout });
           return { result: attemptResult, relocated, linkWarnings, edgeUrnChanges };
-        }));
+        })));
         result = completed.result;
         relocated = completed.relocated;
         linkWarnings = completed.linkWarnings;
@@ -9455,7 +9512,8 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
     const { memoryUrn, loc, fragment } = splitNodeUrn(rawUrn);
     const actionFragRefusal = nodeFragmentRefusal(rawUrn, fragment);
     if (actionFragRefusal) return { error: actionFragRefusal };
-    const memory = await resolveMemoryByUrn(memoryUrn);
+    // #5779: an ambiguous memory part none of whose claimants the gate below admits answers the same missing text.
+    const memory = await resolveReadableMemoryByUrn(memoryUrn, (id) => canReadMemory(db, auth, id));
     if (!memory || !(await canReadMemory(db, auth, memory.id))) {
       return { error: 'Memory not found.' };
     }
@@ -12625,6 +12683,38 @@ function ageOf(at: Date, now: Date = new Date()): string {
         lines.push(formatFindingLine(f, await nodeUrn(f.nodeLoc, memory.id, memoryUrnOf)));
       }
       return textResult(formatValidationProse(report, issues, informational));
+    },
+  );
+
+  // ── hadron_check_node_schema (#5736) ──────────────────────────────────────────
+
+  server.tool(
+    'hadron_check_node_schema',
+    'Check ONE node against its memory\'s declared property schema, without scanning the memory (hadron_validate caps its findings, so a node\'s own violation can be cut off there). Answers one of: `Schema check: conforms. <urn>`; `[schema] <urn> — <violation>` (the same sentence hadron_validate reports for the node); or `Schema check did not apply: <this memory has no schema | this node has no object type>. This is not a conformance result.` A check that did not apply is NOT conformance. The node URN MUST be fully qualified. A missing, deleted or unreadable node answers `Node not found.`',
+    SHAPE_HADRON_CHECK_NODE_SCHEMA,
+    async ({ nodeUrn }) => {
+      try {
+        assertFullyQualifiedUrn(nodeUrn, 'node');
+      } catch (e) {
+        if (e instanceof UrnNotQualifiedError) return refusalResult(refusalText(e));
+        throw e;
+      }
+      // One function with the GraphQL `checkNodeSchema` (the node-content gate, one NODE_NOT_FOUND), so the surfaces cannot drift.
+      let result: Awaited<ReturnType<typeof checkNodeSchemaForCaller>>;
+      try {
+        result = await checkNodeSchemaForCaller(
+          { ...scopeCtx(), appKeyId: auth.appKeyId ?? undefined, impersonation: auth.impersonation ?? undefined },
+          nodeUrn,
+        );
+      } catch (e) {
+        if (e instanceof NodeNotFoundError) return refusalResult('Node not found.');
+        throw e;
+      }
+      const urn = result.nodeUrn ?? nodeUrn;
+      if (result.status === 'CONFORMS') return textResult(`Schema check: conforms. ${urn}`);
+      if (result.status === 'VIOLATES') return textResult(`[schema] ${urn} — ${result.violation}`);
+      const why = result.notApplicableReason === 'NO_MEMORY_SCHEMA' ? 'this memory has no schema' : 'this node has no object type';
+      return textResult(`Schema check did not apply: ${why}. This is not a conformance result.`);
     },
   );
 

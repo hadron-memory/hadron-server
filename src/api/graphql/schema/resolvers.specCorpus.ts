@@ -29,7 +29,7 @@ import {
   mintLintSelects,
   parseOpenQuestions,
 } from '../../../lib/specMint.js';
-import { resolveMemoryRef } from '../../../lib/entityRef/memoryRef.js';
+import { resolveMemoryRef, resolveReadableMemoryRef } from '../../../lib/entityRef/memoryRef.js';
 import { legacyMemoryUrnToCanonical, normalizeUrnForLookup, parseUrnInput, UrnNotQualifiedError, UrnParseError } from '../../../lib/urn.js';
 import { emitNodeUrnV2, safeNodeUrnV2 } from '../../../lib/urnEmit.js';
 import {
@@ -429,7 +429,9 @@ const storedMemoryUrnSpellings = (urn: string): string[] => [urn, legacyMemoryUr
  * not add.
  */
 async function loadScannableCorpus(ctx: Context, memoryRef: string): Promise<ScannableCorpus> {
-  const { id } = await resolveMemoryRef(ctx.db, memoryRef);
+  const { id } = await resolveReadableMemoryRef(
+    ctx.db, memoryRef, (id) => isMemoryReadableCached(ctx, id), // #5779: fold an ambiguity no claimant of which is readable
+  );
   if (!(await isMemoryReadableCached(ctx, id))) throw new MemoryNotFoundError(memoryRef);
   const memory = await ctx.db.memory.findUniqueOrThrow({
     where: { id },

@@ -22,6 +22,7 @@ import type { PrismaClient } from '../../generated/prisma/index.js';
 import { isId as isIdFunc } from './shape.js';
 import { parseUrnInput, assertFullyQualifiedUrn, normalizeUrnForLookup, legacyMemoryUrnToCanonical, UrnNotQualifiedError } from '../urn.js';
 import { MemoryNotFoundError } from '../asset/gate.js';
+import { AmbiguousLegacyUrnError } from './errors.js';
 import { refHasUnstorableChars } from './refNamesNothing.js';
 import { resolveLegacyAlias } from './legacyAlias.js';
 import { findLiveUrnAliasTargets, dedupeById } from '../urnAlias.js';
@@ -94,16 +95,68 @@ export async function resolveMemoryRef(
         where: { id: { in: ids }, ...deletedFilter },
         select: { id: true },
       });
+    // #5779 (cor:urn:030:02): every live claimant, not the first two. A read door folds the ambiguity into its
+    // missing answer only when the caller can read NONE of them, so a fold that saw two unreadable claimants and
+    // missed a readable third would answer not-found where the rule says ambiguous.
     const [legacyRows, aliasRows] = await Promise.all([
       db.memory.findMany({
         where: { legacyUrn: lookupUrn, ...deletedFilter },
         select: { id: true },
-        take: 2,
+        orderBy: { id: 'asc' }, // a fixed claimant order, as the alias walk's, so the fold's pins are deterministic
       }),
-      findLiveUrnAliasTargets(db, 'MEMORY', lookupUrn, live),
+      findLiveUrnAliasTargets(db, 'MEMORY', lookupUrn, live, { all: true }),
     ]);
-    const aliased = resolveLegacyAlias(ref, dedupeById(legacyRows, aliasRows));
-    if (aliased) return aliased;
+    const claimants = dedupeById(legacyRows, aliasRows);
+    try {
+      const aliased = resolveLegacyAlias(ref, claimants);
+      if (aliased) return aliased;
+    } catch (e) {
+      if (e instanceof AmbiguousLegacyUrnError) e.candidateMemoryIds = claimants.map((c) => c.id);
+      throw e;
+    }
   }
   throw new MemoryNotFoundError(ref);
+}
+
+/**
+ * #5779 (cor:urn:030:02, cor:api:140:03): the shared read-side fold for an ambiguous memory reference.
+ *
+ * Resolves `ref` as {@link resolveMemoryRef} does. When the reference is ambiguous and the caller can read NONE of
+ * its live claimants, it throws {@link MemoryNotFoundError} instead, so the door answers exactly as for a missing
+ * memory (its own missing form: `MEMORY_NOT_FOUND`, `null`, an empty page). When the caller can read ANY claimant
+ * (the mixed case included), the ambiguity refusal stands unchanged: same code, same shape, no claimant id or
+ * count, and never a silent resolve to the readable one (ruling 0221).
+ *
+ * `canReadMemoryId` MUST be the predicate the door applies to a single resolved memory, so the fold judges
+ * readability under exactly the door's own gate. Claimants are counted after liveness and before visibility.
+ * Every other outcome (a malformed ref, a database fault) propagates untouched. Write doors keep their own
+ * refusals and do not call this.
+ */
+export async function resolveReadableMemoryRef(
+  db: Pick<PrismaClient, 'memory' | 'urnAlias'>,
+  ref: string,
+  canReadMemoryId: (memoryId: string) => Promise<boolean>,
+  options?: { includeDeleted?: boolean },
+): Promise<{ id: string }> {
+  try {
+    return await resolveMemoryRef(db, ref, options);
+  } catch (e) {
+    if (await isConcealedMemoryRefAmbiguity(e, canReadMemoryId)) throw new MemoryNotFoundError(ref);
+    throw e;
+  }
+}
+
+/**
+ * #5779: true when `error` is a memory-reference ambiguity none of whose claimants `canReadMemoryId` admits.
+ * The judgment `resolveReadableMemoryRef` makes, for a door that must catch the ambiguity itself.
+ */
+export async function isConcealedMemoryRefAmbiguity(
+  error: unknown,
+  canReadMemoryId: (memoryId: string) => Promise<boolean>,
+): Promise<boolean> {
+  if (!(error instanceof AmbiguousLegacyUrnError) || !error.candidateMemoryIds) return false;
+  for (const memoryId of error.candidateMemoryIds) {
+    if (await canReadMemoryId(memoryId)) return false;
+  }
+  return true;
 }

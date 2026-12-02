@@ -43,10 +43,16 @@ export async function isAppKeyManager(ctx: Context, app: KeyApp): Promise<boolea
  * user, an impersonation, a run principal, an ambiguous actor, a refused `X-Hadron-Session` binding) or an App key id
  * is refused before anything else (PR #5652 SEC10 P3-1), except a plain user-backed run, which `appKeysPage` keeps
  * (`requireInstructedActKeepingRuns`, Xanthos ruling #71252) and which is then judged by `managesApp` as before (PR
- * #5652 SEC10 delta P2-1).
+ * #5652 SEC10 delta P2-1). #5695: it also refuses, as `requireInstructedAct` does, an actor that carries an agent and
+ * no worker (a bound non-worker agent session): the only non-person arm to an App's keys is an instructed worker
+ * (hrn:node:hadronmemory.com:specs:cor:dmo:050:12 S6), which this shape is not. A plain run keeps `appKeysPage`'s answer here too.
  */
 export async function isAppKeyInventoryReader(ctx: Context, app: KeyApp): Promise<boolean> {
-  if (!isLegacyRunPrincipal(ctx) && (isRefusedPrincipal(ctx) || ctx.appKeyId)) return false;
+  if (!isLegacyRunPrincipal(ctx)) {
+    if (isRefusedPrincipal(ctx) || ctx.appKeyId) return false;
+    const actor = currentActor();
+    if (actor.agentId && !actor.workerId) return false;
+  }
   if (await callerIsWorkerSession(ctx)) return false;
   return isAppKeyManager(ctx, app);
 }

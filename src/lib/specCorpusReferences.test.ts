@@ -63,7 +63,7 @@ beforeEach(async () => {
   await db.edge.create({ data: { memoryId: draft.id, sourceId: other.id, targetId: feature.id, loc: 'pas:020:depends-on:pas:010', name: 'depends-on' } });
 });
 
-describe('specBacklinks (#1449)', () => {
+describe('specBacklinksPage, every page (#1449)', () => {
   it('unions URN references in the text (inside URLs) with real edges, for the exact citation', async () => {
     const refs = await allBacklinks(null, { memoryRef: draft.id, loc: 'pas:010' }, as());
     expect(refs.map((r) => [r.kind, r.sourceLoc, r.field])).toEqual([
@@ -95,7 +95,7 @@ describe('specBacklinks (#1449)', () => {
   });
 });
 
-describe('specUnresolvedReferences (#1449)', () => {
+describe('specUnresolvedReferencesPage, every page (#1449)', () => {
   it('reports a URN to a missing spec and one to a placeholder, and nothing that resolves', async () => {
     const refs = await allUnresolved(null, { memoryRef: draft.id }, as());
     expect(refs.map((r) => [r.sourceLoc, r.targetLoc, r.reason])).toEqual([

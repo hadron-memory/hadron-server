@@ -269,6 +269,8 @@ const EVIDENCE_KEYS: Record<string, readonly string[]> = {
   // #2763: when the lead last assigned and how many workers under it were free describe the team's internals.
   [LEAD_CADENCE_EVENT_TYPE]: ['lastAssignedAt', 'freeWorkerCount'],
   [LEGACY_LEAD_CADENCE_EVENT_TYPE]: ['lastAssignedAt', 'freeWorkerCount'],
+  // #5704: what the host reported it could not do, and why, describes the worker's internals; the limit is for everyone.
+  'alarm.relaunch-stuck': ['repair', 'repairReason'],
 };
 
 /**

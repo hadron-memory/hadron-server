@@ -34,7 +34,7 @@ export function composeAppEventUrn(appUrn: string, eventId: string): string {
  * counts it as a reference that names nothing, so `resolveUrn` conceals it as the one null.
  */
 export function parseAppEventUrn(ref: string): { root: string; appSlug: string; eventId: string } {
-  const trimmed = (ref ?? '').trim();
+  const trimmed = ref.trim();
   let p: ReturnType<typeof parseUrnV2>;
   try {
     p = parseUrnV2(trimmed);
