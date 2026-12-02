@@ -37,6 +37,16 @@ import { darkAlarmChain } from './alarmChain.js';
 import { EXEMPT_PENDING, partyJson } from './darkWorker.js';
 import { isSerializationFailure } from './serializationFailure.js';
 
+/** SQLSTATEs of a failure that is not about the episode row: a serialization conflict, a deadlock, a lock or statement timeout. */
+const TRANSIENT_SQLSTATES: ReadonlySet<string> = new Set(['40001', '40P01', '55P03', '57014']);
+
+/** A failure the caller's own retry or abort policy must see (#5933 BLIND F1): never swallowed by the episode write's savepoint. */
+function isTransientFailure(err: unknown): boolean {
+  if (isSerializationFailure(err)) return true;
+  const e = err as { code?: unknown; meta?: { code?: unknown } } | null;
+  return e?.code === 'P2028' || (e?.code === 'P2010' && typeof e.meta?.code === 'string' && TRANSIENT_SQLSTATES.has(e.meta.code));
+}
+
 type Db = PrismaClient | Prisma.TransactionClient;
 
 export { RELAUNCH_STUCK_EVENT_TYPE };
@@ -79,8 +89,12 @@ export async function noteRelaunchReport(
     await recordRelaunchReport(tx, args);
     await tx.$executeRawUnsafe(`RELEASE SAVEPOINT ${savepoint}`);
   } catch (err) {
+    // A serialization conflict, a deadlock or a timeout is not the episode row's fault: it propagates, so the door's own
+    // retry or abort decides (the whole report is retried by the host), exactly as before the savepoint existed.
+    if (isTransientFailure(err)) throw err;
     await tx.$executeRawUnsafe(`ROLLBACK TO SAVEPOINT ${savepoint}`);
-    console.warn(JSON.stringify({ event: 'relaunch_stuck.note_failed', appId: args.appId, workerId: args.workerId, code: (err as { code?: unknown })?.code ?? null }));
+    const e = err as { name?: unknown; code?: unknown };
+    console.warn(JSON.stringify({ event: 'relaunch_stuck.note_failed', appId: args.appId, workerId: args.workerId, error: typeof e?.name === 'string' ? e.name : null, code: e?.code ?? null }));
   }
 }
 
@@ -177,7 +191,6 @@ async function raise(
 ): Promise<string | null> {
   let chainEmpty = false;
   let workerId = '';
-  let limitMinutes = 0;
   try {
     const eventId = await db.$transaction(async (tx) => {
       // #3774's fence: an uninstall or delete in flight holds `apps FOR UPDATE`; after it commits nothing is raised.
@@ -189,9 +202,10 @@ async function raise(
         WHERE id = ${episodeId} AND app_id = ${app.id} AND ended_at IS NULL AND event_id IS NULL
         FOR UPDATE`;
       if (!ep) return null;
-      // #5867: the limit is read HERE, under the episode's lock, so a change made after the pass read it is the limit the
+      // #5867: the limit is read HERE, inside the raise's transaction (the episode row is locked; the schedule row is not, so
+      // a change committing after this read is the next pass's), so a change made after the pass read it is the limit the
       // alarm is judged against, carries in its payload and steps its wake schedule with.
-      limitMinutes = await relaunchAlarmMinutes(tx, app.id);
+      const limitMinutes = await relaunchAlarmMinutes(tx, app.id);
       if (now.getTime() - ep.openedAt.getTime() <= limitMinutes * 60_000) return null;
       workerId = ep.workerId;
       const chain = await darkAlarmChain(tx, app, ep.workerId);

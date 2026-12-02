@@ -403,7 +403,7 @@ describe('acceptance 8: the per-App limit', () => {
 
   it('a participant who does not manage the App, and a host key, are refused with nothing written', async () => {
     expect(await code(set(5, ctx(member.id)))).toBe('APP_MANAGER_REQUIRED');
-    expect(await code(set(5, keyCtx()))).toBe('APP_NOT_FOUND') // a host key is no participant: the App answers as one it cannot see (the exact code, #5867);
+    expect(await code(set(5, keyCtx()))).toBe('APP_NOT_FOUND'); // a host key is no participant: the App answers as one it cannot see (the exact code, #5867);
     expect((await read()).relaunchAlarmMinutes).toBe(60);
     expect(await db.agentTaskStallSchedule.count({ where: { appId: app.id } })).toBe(0);
   });
@@ -500,10 +500,25 @@ describe('#5867 pins: raise() re-judges under its lock', () => {
   });
 });
 
+describe('#5867 pins: the limit raised after the pass read it', () => {
+  it('a limit raised after the pass read it, so the episode is no longer past it, raises nothing this pass', async () => {
+    await send(0, [refused(0)]);
+    const seam = withSeam('agentTaskStallSchedule', 'findUnique', async () => {
+      await db.agentTaskStallSchedule.upsert({ where: { appId: app.id }, create: { appId: app.id, relaunchAlarmMinutes: 120 }, update: { relaunchAlarmMinutes: 120 } });
+    });
+    expect(await evaluateRelaunchStuck(seam, at(90))).toEqual([]);
+    expect(await alarms()).toEqual([]);
+    // The next pass reads 120, and raises past it, with that limit.
+    expect(await evaluateRelaunchStuck(db, at(121))).toHaveLength(1);
+    expect((await alarms())[0].payload).toMatchObject({ limitMinutes: 120 });
+  });
+});
+
 describe('#5867 pins: the episode write never costs the host its report', () => {
-  const FN = 'zz_relaunch_stuck_forced_failure_5867';
-  const failTheWrite = async () => {
-    await db.$executeRawUnsafe(`CREATE OR REPLACE FUNCTION ${FN}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'forced'; END $$`);
+  // Per-run names: parallel test runs each have their own database, but a leftover from a crashed run must never collide.
+  const FN = `zz_relaunch_stuck_failure_${randomBytes(4).toString('hex')}`;
+  const failTheWrite = async (sqlstate?: string) => {
+    await db.$executeRawUnsafe(`CREATE OR REPLACE FUNCTION ${FN}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'forced'${sqlstate ? ` USING ERRCODE = '${sqlstate}'` : ''}; END $$`);
     await db.$executeRawUnsafe(`CREATE TRIGGER ${FN} BEFORE INSERT ON relaunch_stuck_episodes FOR EACH ROW EXECUTE FUNCTION ${FN}()`);
   };
   const restore = async () => {
@@ -511,13 +526,33 @@ describe('#5867 pins: the episode write never costs the host its report', () => 
     await db.$executeRawUnsafe(`DROP FUNCTION IF EXISTS ${FN}()`);
   };
 
-  it('a failing episode write leaves the terminal report stored and answered OK, and opens no episode', async () => {
+  it('a failing episode write leaves the terminal report stored and answered OK, opens no episode, and says so (ids and the error class only)', async () => {
     await failTheWrite();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     try {
       const r = await send(0, [refused(0), { worker: boss.id, status: 'busy', prompt: 'not_empty', reason: null, lastTurnAt: at(0), checkedAt: at(0) }]);
       expect(r.refused).toEqual([]);
       expect(r.stored.map((x: { id: string }) => x.id).sort()).toEqual([kit.id, boss.id].sort());
       expect((await db.worker.findUniqueOrThrow({ where: { id: kit.id } })).terminal).toMatchObject({ repair: 'RELAUNCH_REFUSED' });
+      expect(await db.relaunchStuckEpisode.count()).toBe(0);
+      const lines = warn.mock.calls.map((c) => String(c[0])).filter((l) => l.includes('relaunch_stuck.note_failed'));
+      expect(lines).toHaveLength(1);
+      const logged = JSON.parse(lines[0]);
+      expect(logged).toMatchObject({ event: 'relaunch_stuck.note_failed', appId: app.id, workerId: kit.id });
+      expect(Object.keys(logged).sort()).toEqual(['appId', 'code', 'error', 'event', 'workerId']); // never the message, which can carry row values
+    } finally {
+      warn.mockRestore();
+      await restore();
+    }
+  });
+
+  // A serialization conflict (or a deadlock, or a timeout) is not the episode row's fault: the savepoint must not swallow it,
+  // or nothing retries and the episode is never opened (#5933 BLIND F1). It propagates, and the host's report is retried whole.
+  it.each([['40001'], ['40P01'], ['57014']])('a transient failure (SQLSTATE %s) in the episode write is NOT swallowed: the report is not stored, no episode', async (sqlstate) => {
+    await failTheWrite(sqlstate);
+    try {
+      await expect(send(0, [refused(0)])).rejects.toBeTruthy();
+      expect((await db.worker.findUniqueOrThrow({ where: { id: kit.id } })).terminal).toBeNull();
       expect(await db.relaunchStuckEpisode.count()).toBe(0);
     } finally {
       await restore();
