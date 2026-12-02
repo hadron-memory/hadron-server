@@ -325,12 +325,30 @@ describe('#5459: hidden raw-text starts split over lines', () => {
   it.each([
     ['bogus comment', '</ <xmp\nfoo>', '</ &lt;xmp\nfoo>'],
     ['line-head block name', '<div/<xmp\nfoo>', '<div/&lt;xmp\nfoo>'],
+    ['ordinary paragraph before the comment', 'abc\n</ <xmp\nfoo>', 'abc\n</ &lt;xmp\nfoo>'],
+    ['CRLF inside the hidden tag', '</ <xmp\r\nfoo>', '</ &lt;xmp\r\nfoo>'],
+    ['bogus comment followed by balanced inline markup', '</ <xmp\nfoo>\n<b>text</b>', '</ &lt;xmp\nfoo>\n<b>text</b>'],
+    ['line-head block followed by balanced inline markup', '<div/<xmp\nfoo>\n<b>text</b>', '<div/&lt;xmp\nfoo>\n<b>text</b>'],
   ])('%s keeps the following anchor in all readers', (_name, body, expected) => {
     expect(losers(body)).toEqual(ALL);
     const out = escapeUnterminatedHtml(body);
     expect(out).toBe(expected);
     expect(losers(out)).toEqual([]);
     expect(escapeUnterminatedHtml(out)).toBe(out);
+  });
+
+  it('does not expose a later raw element when marked already keeps the anchor', () => {
+    const body = '<div/<script\no></<style></script\no>';
+    expect(losers(body)).toEqual(['commonmark.js', 'markdown-it']);
+    const out = escapeUnterminatedHtml(body);
+    expect(out).toBe(body);
+    expect(losers(out)).toEqual(losers(body));
+  });
+
+  it('does not escape a multiline tag when every reader already keeps the anchor', () => {
+    const body = '<!\n<p></<title\no>';
+    expect(losers(body)).toEqual([]);
+    expect(escapeUnterminatedHtml(body)).toBe(body);
   });
 
   it.each([

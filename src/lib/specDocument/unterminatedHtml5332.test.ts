@@ -109,8 +109,8 @@ describe('#5332: what the rule leaves to main', () => {
     ['<!x- a\n\n<!T><!\r<plaintext>\r<script><!<<style>', '<!x- a\n\n<!T><!\r<plaintext>\r&lt;script><!<<style>', ['marked']],
     // Before the tag, something Markdown could read another way (a backtick, a backslash), or more than one line break.
     ['x<!` <script>', 'x<!` <script>', ALL], ['x<!\\ <script>', 'x<!\\ <script>', ALL], ['x<! a\nb\nc <script>', 'x<! a\nb\nc <script>', ALL],
-    // A tag broken across lines (escaping it measured more bodies over-escaped than fixed, #5332's harness).
-    ['x<!<script\na>', 'x<!<script\na>', ALL],
+    // #5459: the conservative multiline case now keeps the anchor in every reader.
+    ['x<!<script\na>', 'x<!&lt;script\na>', []],
   ] as Array<[string, string, string[]]>)('%j', (body, out, lose) => {
     expect(escapeUnterminatedHtml(body)).toBe(out);
     expect(losers(out)).toEqual(lose);
