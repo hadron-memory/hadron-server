@@ -39,7 +39,7 @@ function git(dir: string, ...args: string[]): string {
 
 /** A short, on-disk scratch root for this file (the build's TMPDIR must stay short). */
 let root: string;
-beforeEach(() => { root = mkdtempSync(join(process.env.MERGE_TRAIN_TEST_ROOT ?? tmpdir(), 'mt5904-')); });
+beforeEach(() => { root = mkdtempSync(join(tmpdir(), 'mt5904-')); });
 afterEach(() => { rmSync(root, { recursive: true, force: true }); });
 
 interface Fixture { origin: string; clone: string; tmp: string; heads: Record<number, string>; base: string }
@@ -146,6 +146,14 @@ describe('#5904 build: a clean batch', () => {
     expect(parsed.head).toMatch(/^[0-9a-f]{40}$/);
   });
 
+  it('--no-ff: a PR whose head descends from the base still gets a merge commit, never a fast-forward', () => {
+    const fx = fixture();
+    const out = build(fx, [1]);
+    expect(out.base).toBe(fx.base);
+    expect(out.head).not.toBe(fx.heads[1]);
+    expect(git(out.worktree, 'log', '-1', '--format=%P')).toBe(`${fx.base} ${fx.heads[1]}`);
+  });
+
   it('records what it built in the worktree\'s own git dir, outside the merged tree', () => {
     const fx = fixture();
     const out = build(fx, [1, 2]);
@@ -249,6 +257,16 @@ describe('#5904 build: the TMPDIR and the worktree', () => {
   it('a git failure that is not a conflict stops the build loudly; nothing is reported as merged', () => {
     const fx = fixture();
     expect(() => build(fx, [1], { base: 'f'.repeat(40) })).toThrow(/base/);
+  });
+
+  it('a merge that fails WITHOUT a conflict (no MERGE_HEAD) is not dropped as one: the build stops and says so', () => {
+    const fx = fixture();
+    const r = runner(fx);
+    const failing = (cmd: string, args: string[]) =>
+      cmd === 'git' && args.includes('merge') && args.includes(fx.heads[2])
+        ? { code: 128, stdout: '', stderr: 'fatal: refusing to merge for a reason that is not a conflict' }
+        : r.run(cmd, args);
+    expect(() => build(fx, [1, 2, 5], {}, { run: failing, calls: r.calls })).toThrow(/#2 failed without a conflict/);
   });
 });
 
