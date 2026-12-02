@@ -38,9 +38,11 @@
  *   which only the build task's assignee may call, at the frozen head, once readiness is READY). A coordinator's ready
  *   call is a different act and is not read as one (#5903, Xenophon's CHECKED condition; confirmed on AT0.12170.1,
  *   hadron-server#5860, whose `pr.ready` actor is the build assignee).
- * - The completion tasks: the OPEN (PENDING or STARTED) children of the build task, from
- *   `hadron team task list --parent <build> --limit 200 --json`. No title is read.
- * - The merge task: an OPEN task carrying the PR (above) whose parent is one of those open children, assigned to the
+ * - The completion tasks: the OPEN (PENDING or STARTED) children of the build task that are not seats (a seat carries
+ *   `properties["review.slot"]`), from `hadron team task list --parent <build> --limit 200 --json`. No title is read.
+ * - The merge task (#5901: "created by the completion manager and assigned to a merge-train-operator"): an OPEN task
+ *   carrying the PR (above) whose parent is one of those completion tasks, created by that completion task's assignee
+ *   (compared by worker id; a missing id never matches), and assigned to the
  *   operator (`--operator <worker name>`, compared without case; without it every PR is HELD, never passed unchecked).
  *   No title is read.
  * - The priority: the merge task's `properties.priority`, exactly `P1`, `P2`, `P3` or `P4`; absent or null is P4. Any
@@ -49,13 +51,15 @@
  * - A migration PR's preflight receipt (`judgePreflight`, shared with the #5906 push guard; Xenophon's ruling on #5903,
  *   runbook `hrn:node:hadronmemory.com:dev:ops:alpha:prod-preflight-receipts` §5 and §6): a comment on this PR by a
  *   repository member (author association OWNER, MEMBER or COLLABORATOR) whose first line is
- *   `PROD PREFLIGHT RECEIPT — PASS`, with a line `PR: <repo name>#<n> at <full SHA>` and one `<dir> sha256 <hash>` per
+ *   exactly `PROD PREFLIGHT RECEIPT — PASS`, with a line `PR: <repo name>#<n> at <full SHA>` and one `<dir> sha256 <hash>` per
  *   migration. It is bound to the migrations, not the head: it holds at a later head while every listed hash equals
  *   the sha256 of that `migration.sql` at the PR head (`gh api repos/<repo>/contents/<path>?ref=<head>`, base64), and
  *   it lists every migration the PR adds or changes. HELD when: no such receipt (a FAIL one, one for another PR, or a
  *   non-member's is none); a hash changed or a migration is not listed; the receipt is over 72 hours old; or main has
- *   gained a migration since the receipt (a directory in main's `prisma/migrations` that is neither in the tree at the
- *   receipt's SHA nor the PR's own; `gh api repos/<repo>/git/trees/<ref>:prisma/migrations`). Whether that newer
+ *   gained a migration since the receipt (a directory in main's `prisma/migrations` now that was not there at the
+ *   receipt SHA's merge base with main, `gh api repos/<repo>/compare/main...<sha>` then
+ *   `gh api repos/<repo>/git/trees/<ref>:prisma/migrations`; a directory with the PR's own name counts too). Only this
+ *   PR's member receipts are looked up, and one whose lookup fails holds only itself. Whether that newer
  *   migration touches the same tables is the operator's call; the script never passes it. A change under
  *   `prisma/migrations/` that is not a present `migration.sql` (a removed or renamed-away migration, a lock file) has no
  *   hash to check and is HELD on its own.
@@ -148,7 +152,7 @@ export function mergePriority(task) {
 export function parseReceipt(body) {
   const lines = String(body ?? '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
   const first = (lines[0] ?? '').replace(/^[*_#\s]+|[*_\s]+$/g, '');
-  if (!/^PROD PREFLIGHT RECEIPT\s*[—–-]+\s*PASS\b/.test(first)) return null;
+  if (!/^PROD PREFLIGHT RECEIPT\s*[—–-]+\s*PASS$/.test(first)) return null;
   let pr = null;
   for (const l of lines) {
     const m = /^PR:\s*(\S+)#(\d+)\s+at\s+`?([0-9a-f]+)`?(?:\s|$)/.exec(l);
@@ -163,7 +167,9 @@ export function parseReceipt(body) {
 /**
  * The preflight verdict for a migration PR (runbook §6, Xenophon's ruling on #5903); the #5906 push guard calls it too.
  * `p` is `{ repo, number, migrations: Map<dir, sha256 at the PR head>, unverifiable: [path], comments: [{id, url, assoc,
- * body, createdAt}], trees: Map<sha, Set<dir>> (migration dirs at each receipt's SHA), mainMigrations: Set<dir>, now }`.
+ * body, createdAt}], trees: Map<receipt sha, Set<dir>> (main's migration dirs at that SHA's merge base with main),
+ * mainMigrations: Set<dir> (main's now), now }`. Main's newer migrations are those on main now and not at the merge
+ * base: the PR's own directories are not excused, so a same-named directory main gained since is HELD (#5908 LOCAL F2).
  * Returns `{ migration, receipt, reasons: [{code, detail}] }`; no reasons means the receipt holds.
  */
 export function judgePreflight(p) {
@@ -197,9 +203,9 @@ export function judgePreflight(p) {
     if (!Number.isFinite(at)) out.push({ code: HELD.PREFLIGHT_RECEIPT_STALE, detail: 'the receipt has no readable time' });
     else if (p.now - at > RECEIPT_MAX_AGE_MS) out.push({ code: HELD.PREFLIGHT_RECEIPT_STALE, detail: `the receipt is ${Math.floor((p.now - at) / 3600000)} h old (over 72 h)` });
     const then = p.trees.get(r.sha);
-    if (!then) out.push({ code: HELD.DATA_UNAVAILABLE, detail: `migrations at the receipt's ${short(r.sha)} were not read` });
+    if (!then) out.push({ code: HELD.DATA_UNAVAILABLE, detail: `main's migrations at the merge base of the receipt's ${short(r.sha)} were not read` });
     else {
-      const newer = [...p.mainMigrations].filter((d) => !then.has(d) && !p.migrations.has(d)).sort();
+      const newer = [...p.mainMigrations].filter((d) => !then.has(d)).sort();
       if (newer.length) out.push({ code: HELD.PREFLIGHT_MAIN_MIGRATION, detail: `main gained ${newer.join(', ')} since the receipt: same tables is the operator's call` });
     }
     return out;
@@ -244,13 +250,17 @@ export function classify(facts) {
     if (!head || !(facts.readyCalls ?? []).includes(head)) held(HELD.NO_READY_CALL, `no pr.ready (the build assignee's ready call) at ${short(head)}`);
   }
 
-  // The merge task: open, carrying the PR, a child of an open child (the completion task) of the build task.
-  const completions = build ? (facts.children ?? []).filter((t) => t.parentTaskId === build.id && OPEN.has(t.status)) : [];
-  const completionIds = new Set(completions.map((t) => t.id));
-  const candidates = (facts.tasks ?? []).filter((t) => OPEN.has(t.status) && completionIds.has(t.parentTaskId));
+  // The merge task (#5901): open, carrying the PR, a child of an open child of the build task that is not a seat (the
+  // completion task), and created by that completion task's assignee (the completion manager). No title is read.
+  const completions = build ? (facts.children ?? []).filter((t) => t.parentTaskId === build.id && OPEN.has(t.status) && !isSeat(t)) : [];
+  const completionById = new Map(completions.map((t) => [t.id, t]));
+  const candidates = (facts.tasks ?? []).filter((t) => {
+    const c = OPEN.has(t.status) ? completionById.get(t.parentTaskId) : undefined;
+    return c !== undefined && sameWorker(t.createdBy, c.assignee);
+  });
   let merge = null;
   if (build && candidates.length === 0) {
-    held(HELD.NO_MERGE_TASK, `no open merge task carrying this PR under an open child of ${build.handle}`);
+    held(HELD.NO_MERGE_TASK, `no open merge task carrying this PR under an open non-seat child of ${build.handle}, created by that child's assignee`);
   } else if (candidates.length > 0 && !facts.operator) {
     held(HELD.MERGE_TASK_NOT_OPERATOR, `no --operator given: the merge task's assignee (${names(candidates)}) is not checked`);
   } else if (candidates.length > 0) {
@@ -291,6 +301,9 @@ export function classify(facts) {
   };
 }
 
+const isSeat = (t) => t.properties !== null && typeof t.properties === 'object' && t.properties['review.slot'] !== undefined;
+/** Same worker by id; a missing id is never a match. */
+const sameWorker = (a, b) => typeof a?.id === 'string' && a.id !== '' && a.id === b?.id;
 const names = (tasks) => [...new Set(tasks.map((t) => t.assignee?.name ?? 'nobody'))].join(', ');
 
 function describeReadiness(r) {
@@ -441,13 +454,21 @@ function collectMigrations(run, repo, facts, entries, step) {
     return new Set(r.dirs);
   };
   facts.mainMigrations = step('migrations on main', () => dirs('main'));
+  // Main as it stood at each of THIS PR's member receipts: the receipt SHA's merge base with main. A lookup that fails
+  // holds only its own receipt (judgePreflight reports it if no other receipt holds), never the whole PR.
   facts.receiptTrees = new Map();
+  const name = repo.split('/')[1];
   for (const c of facts.comments ?? []) {
     if (!TRUSTED_ASSOCIATIONS.has(c.assoc)) continue;
     const r = parseReceipt(c.body);
-    if (!r || facts.receiptTrees.has(r.sha)) continue;
-    const t = step(`migrations at ${short(r.sha)}`, () => dirs(r.sha));
-    if (t) facts.receiptTrees.set(r.sha, t);
+    if (!r || r.repoName !== name || r.number !== facts.number || facts.receiptTrees.has(r.sha)) continue;
+    try {
+      const base = runJson(run, 'gh', ['api', `repos/${repo}/compare/main...${r.sha}`, '--jq', '.merge_base_commit.sha']).value;
+      if (typeof base !== 'string' || !/^[0-9a-f]{40}$/.test(base)) throw new DataError(`no merge base for ${short(r.sha)}`);
+      facts.receiptTrees.set(r.sha, dirs(base));
+    } catch (e) {
+      if (!(e instanceof DataError)) throw e;
+    }
   }
 }
 
