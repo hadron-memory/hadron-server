@@ -8,15 +8,30 @@
  *  4. The #3945 gate is inherited through URN input: an unreadable task's exact URN is indistinguishable from a nonexistent
  *     one in hits and `total`, and no userless caller gets a task hit. MCP `hadron_search` still returns no task.
  */
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { db } from '../../../integrations/db/client.js';
 import { cleanDb } from '../../../test/helpers.js';
 import { generateId } from '../../../lib/id.js';
 import { resolvers, type Context } from './resolvers.js';
 import { createTestableMcpServer } from '../../../mcp/server.js';
+import { runAsActor } from '../../../lib/requestActor.js';
+import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
+import { taskSearchLimits } from '../../../lib/global-search/entities.js';
 
 vi.mock('../../../integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../../../integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));
+// A fault inside the task URN compose (only a compose refusal may read as null, #2975), switchable per test.
+const composeFault = vi.hoisted(() => ({ error: null as Error | null }));
+vi.mock('../../../lib/urn.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../lib/urn.js')>();
+  return {
+    ...actual,
+    composeAgentTaskUrnV2: (...args: Parameters<typeof actual.composeAgentTaskUrnV2>) => {
+      if (composeFault.error) throw composeFault.error;
+      return actual.composeAgentTaskUrnV2(...args);
+    },
+  };
+});
 
 const M = resolvers.Mutation as any;
 const Q = resolvers.Query as any;
@@ -175,6 +190,24 @@ describe('#3950 item 4: the #3945 gate holds through URN input', () => {
     }
   });
 
+  it('a worker bound to Y, held by an org admin who reads X as a person, does not find X\'s task by its exact URN', async () => {
+    const agent = await M.createAgent({}, { orgRef: orgId, name: 'Role 3950' }, userCtx(orgAdmin));
+    const wy = await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, id: generateId(), appId: appY.id, agentId: agent.id, name: 'Wy', slug: 'wy3950' }, select: { id: true } });
+    const urnX = await served(taskX, userCtx(orgAdmin));
+    expect(ids(await search(userCtx(orgAdmin), urnX))).toEqual([taskX.id]); // control: the person reads X
+    const asY = await runAsActor({ workerId: wy.id, agentId: agent.id }, () => search(userCtx(orgAdmin), urnX));
+    expect(asY.hits).toEqual([]);
+    expect(asY.total).toBe(0);
+    // A worker bound to X itself: found while live, nothing once retired (the scope still names X; the gate refuses).
+    const wx = await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, id: generateId(), appId: appX.id, agentId: agent.id, name: 'Wx', slug: 'wx3950' }, select: { id: true } });
+    const asX = () => runAsActor({ workerId: wx.id, agentId: agent.id }, () => search(userCtx(participant), urnX));
+    expect(ids(await asX())).toEqual([taskX.id]);
+    await db.worker.update({ where: { id: wx.id }, data: { retiredAt: new Date() } });
+    const gone = await asX();
+    expect(gone.hits).toEqual([]);
+    expect(gone.total).toBe(0);
+  });
+
   it('MCP hadron_search returns no task for the full URN, though GraphQL does for the same caller', async () => {
     const urnX = await served(taskX, userCtx(participant));
     expect(ids(await Q.globalSearch({}, { query: urnX }, userCtx(participant)))).toContain(taskX.id);
@@ -197,6 +230,16 @@ describe('#3950: an App whose urn cannot compose the task URN', () => {
   });
 });
 
+describe('#3950: a fault while composing the served URN', () => {
+  afterEach(() => { composeFault.error = null; });
+  it('propagates from the search instead of dropping the hit or reading as a null urn', async () => {
+    const c = userCtx(participant);
+    expect(ids(await search(c, 'zebra keys'))).toEqual([taskX.id]); // positive control: the real compose
+    composeFault.error = new Error('3950 compose fault');
+    await expect(search(c, 'zebra keys')).rejects.toThrow('3950 compose fault');
+  });
+});
+
 describe('#3950: matches on the App urn alone never crowd out a direct hit (candidate budget)', () => {
   it('more than the per-entity cap of tasks in an App whose urn holds the term do not starve a title match elsewhere', async () => {
     const c = userCtx(orgAdmin);
@@ -207,5 +250,36 @@ describe('#3950: matches on the App urn alone never crowd out a direct hit (cand
     const target = await mkTask(orgAdmin, appX.id, 'the capneedle title');
     const r = await search(c, 'capneedle', { limit: 200 });
     expect(ids(r)).toContain(target.id);
+  });
+
+  it('the App part anchors the boundary pre-filter: another readable App\'s handles cannot fill the budget first', async () => {
+    const c = userCtx(orgAdmin);
+    const org = await db.organization.findUniqueOrThrow({ where: { id: orgId } });
+    const other = await db.app.create({ data: { id: generateId(), organizationId: orgId, name: 'O', urn: `${org.urn}:other` } });
+    // Lower task ids than taskX, so an unanchored `handle startsWith 'at'` fetch (ordered by id) is all theirs.
+    await db.agentTask.createMany({
+      data: Array.from({ length: 210 }, (_, i) => ({ id: `00000000${String(i).padStart(4, '0')}${generateId()}`.slice(0, 32), appId: other.id, title: `filler ${i}`, ownerUserId: orgAdmin.id })) as any,
+    });
+    const r = await search(c, 'xapp:at', { limit: 200 });
+    // App X's tasks only (taskX and X's implicit AT0 project), none of the other App's fillers.
+    expect(ids(r)).toContain(taskX.id);
+    expect(r.hits.every((h: any) => h.urn.includes(':xapp:'))).toBe(true);
+  });
+
+  it('with only [name] searched, Apps matching on urn alone take no admitted-App slot from a name match', async () => {
+    const saved = { ...taskSearchLimits };
+    Object.assign(taskSearchLimits, { page: 1, admittedApps: 1, maxScanned: 4 });
+    try {
+      const org = await db.organization.findUniqueOrThrow({ where: { id: orgId } });
+      // Sorts before X in the walk; its urn holds the term, none of its titles or handles do.
+      const early = await db.app.create({ data: { id: `00000000${generateId()}`.slice(0, 32), organizationId: orgId, name: 'E', urn: `${org.urn}:zebrakeys` } });
+      await mkTask(orgAdmin, early.id, 'unrelated');
+      const r = await search(userCtx(orgAdmin), 'zebrakeys', { fields: ['name'] });
+      expect(ids(r)).toEqual([]);
+      const r2 = await search(userCtx(orgAdmin), 'zebra', { fields: ['name'] });
+      expect(ids(r2)).toContain(taskX.id);
+    } finally {
+      Object.assign(taskSearchLimits, saved);
+    }
   });
 });
