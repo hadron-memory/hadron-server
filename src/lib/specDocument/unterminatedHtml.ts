@@ -1394,24 +1394,29 @@ export function closeFenceAtEnd(text: string): string {
   const bare = (c: string): string => c.repeat(k);
   const inert = (c: string): string => (c === '`' ? `${bare(c)}~` : `${bare(c)}x`);
   // A candidate's closing lines, and (#5852) the lines CommonMark's walk judges in their place when the walk does not model them.
-  const candidates: { lines: string[]; cm?: string[] }[] = hiddenCm && hiddenMk
-    ? [[bare('`')], [bare('~')], [bare('`'), bare('~')], [bare('~'), bare('`')]].map((lines) => ({ lines }))
+  const candidates: { closingLines: string[]; commonmarkProbeLines?: string[] }[] = hiddenCm && hiddenMk
+    ? [[bare('`')], [bare('~')], [bare('`'), bare('~')], [bare('~'), bare('`')]].map((closingLines) => ({ closingLines }))
     : hiddenCm
-      ? [[inert('`'), bare('`')], [inert('~'), bare('~')]].map((lines) => ({ lines }))
+      ? [[inert('`'), bare('`')], [inert('~'), bare('~')]].map((closingLines) => ({ closingLines }))
       : [
-        { lines: [`${bare('`')}~\``] },
+        { closingLines: [`${bare('`')}~\``] },
         // #5852: a tilde fence only marked holds open (CommonMark closed it on the run then a tab) has no line of its own: a tilde run opens a
         // fence in CommonMark whatever follows it. Inside a list item the run closes marked's fence (the marker line is code to marked, and the
-        // run is indented two spaces), while in CommonMark it opens a fence in the item, which ends with the item at the blank line before the
-        // next anchor. The blank line first ends a paragraph, which would read the marker as a heading underline. The walk does not place a
-        // fence opened on an item's continuation line in the item, so CommonMark is judged on the item's one-line form, `- ~~~`: after a blank
-        // line the two are the same item holding the same empty fence (CommonMark 5.2, an item that starts with a blank line).
-        { lines: ['', '-', `  ${bare('~')}`], cm: ['', `- ${bare('~')}`] },
+        // run is indented two spaces), while in CommonMark it opens a fence in the item. That fence and the item end at the first non-blank line
+        // indented less than two spaces, which is the anchor `render.ts` writes at column 0 after a blank line. The blank line before the marker
+        // ends a paragraph, which would read the marker as a heading underline. The walk does not place a fence opened on an item's
+        // continuation line in the item, so CommonMark is judged on the item's one-line form, `- ~~~`: after a blank line the two are the same
+        // item holding the same empty fence (CommonMark 5.2, an item that starts with a blank line; fenceCloser5557.test.ts parses both).
+        // Only a tilde fence reaches this candidate: a backtick fence marked holds open is closed by the one above (pinned there too).
+        // The lines are seen, as the inert lines above are: marked shows a blank line and `-` at the end of the author's code block, and
+        // CommonMark and markdown-it an empty bullet holding an empty code block. A visible stray is the price of a live anchor.
+        { closingLines: ['', '-', `  ${bare('~')}`], commonmarkProbeLines: ['', `- ${bare('~')}`] },
       ];
   const sep = text.endsWith('\n') ? '' : '\n';
-  for (const { lines, cm } of candidates.slice(0, MAX_CLOSE_CANDIDATES)) {
-    const t = `${text}${sep}${lines.join('\n')}`;
-    if (!hidden(cm ? `${text}${sep}${cm.join('\n')}` : t, 'commonmark') && !hidden(t, 'marked')) return t;
+  for (const { closingLines, commonmarkProbeLines } of candidates.slice(0, MAX_CLOSE_CANDIDATES)) {
+    const t = `${text}${sep}${closingLines.join('\n')}`;
+    const probe = commonmarkProbeLines ? `${text}${sep}${commonmarkProbeLines.join('\n')}` : t;
+    if (!hidden(probe, 'commonmark') && !hidden(t, 'marked')) return t;
   }
   // The anchor stays swallowed in a reader, as it was before this pass; the text is unchanged. Fixed text: no body, no length.
   console.warn('spec_document_fence_close_failed: no closing lines leave the next anchor live; the body is shown as authored');
