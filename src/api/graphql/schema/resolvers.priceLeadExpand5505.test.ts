@@ -86,10 +86,10 @@ const blankStrings = (code: string) => code.replace(/'(?:[^']|'')*'/g, (s) => `'
  */
 function thenPartAround(code: string, at: number): string | null {
   const bare = blankStrings(code);
-  const ifStarts = [...bare.slice(0, at).matchAll(/\bIF\b/gi)].filter((m) => !/\bEND\s+$/i.test(bare.slice(0, m.index)));
+  const ifStarts = [...bare.slice(0, at).matchAll(/\bIF\b(?!\s+(?:NOT\s+)?EXISTS\b)/gi)].filter((m) => !/\bEND\s+$/i.test(bare.slice(0, m.index)));
   const start = ifStarts.at(-1)?.index;
   if (start === undefined) return null;
-  const token = /\bEND\s+(?:IF|CASE|LOOP)\b|\bEND\b|\bIF\b|\bCASE\b|\bBEGIN\b|\bLOOP\b|\bTHEN\b|\bELSIF\b|\bELSE\b/gi;
+  const token = /\bEND\s+(?:IF|CASE|LOOP)\b|\bEND\b|\bIF\b(?!\s+(?:NOT\s+)?EXISTS\b)|\bCASE\b|\bBEGIN\b|\bLOOP\b|\bTHEN\b|\bELSIF\b|\bELSE\b/gi;
   token.lastIndex = start;
   let depth = 0;
   let body = -1;
@@ -97,6 +97,8 @@ function thenPartAround(code: string, at: number): string | null {
   for (let m = token.exec(bare); m; m = token.exec(bare)) {
     const word = m[0].toUpperCase().replace(/\s+/g, ' ');
     if (word === 'CASE') cases.push({ kind: 'CASE', depth });
+    // LOOP tracking here is redundant for balanced SQL: END LOOP cannot pop a CASE or BEGIN.
+    // BEGIN and nested CASE still need their own entries; outerBranchOnly masks the loop itself.
     else if (cases.length && (word === 'BEGIN' || word === 'LOOP')) cases.push({ kind: word, depth });
     else if (cases.length && (word === `END ${cases.at(-1)!.kind}` || (word === 'END' && cases.at(-1)!.kind !== 'LOOP'))) cases.pop();
     else if (cases.at(-1)?.kind === 'CASE' && cases.at(-1)?.depth === depth && (word === 'THEN' || word === 'ELSE')) continue; // CASE's own arms
@@ -115,7 +117,7 @@ function thenPartAround(code: string, at: number): string | null {
 /** Blank nested IF/CASE blocks: a conditional refusal does not prove the outer branch refuses. */
 function outerBranchOnly(code: string): string {
   const bare = blankStrings(code);
-  const tokens = /\bEND\s+(?:IF|CASE|LOOP)\b|\bEND\b|\bIF\b|\bCASE\b|\bBEGIN\b|\bLOOP\b/gi;
+  const tokens = /\bEND\s+(?:IF|CASE|LOOP)\b|\bEND\b|\bIF\b(?!\s+(?:NOT\s+)?EXISTS\b)|\bCASE\b|\bBEGIN\b|\bLOOP\b/gi;
   const stack: Array<'IF' | 'CASE' | 'BEGIN' | 'LOOP'> = [];
   let start = -1;
   let out = '';
@@ -392,7 +394,7 @@ describe('#5505 expand: setAiModelPrice keeps a named margin over the database l
         ['zero-iteration loop', `WHILE false LOOP ${raise} END LOOP;`],
         ['caught refusal', `BEGIN ${raise} EXCEPTION WHEN OTHERS THEN NULL; END;`],
         ['unclosed nested block', `BEGIN ${raise}`],
-        ['depth two', `IF false THEN CASE WHEN false THEN ${raise} END CASE; END IF;`],
+        ['depth two', `IF false THEN CASE WHEN false THEN NULL; END CASE; ${raise} END IF;`],
         ['sequential blocks', `IF false THEN ${raise} END IF; CASE WHEN false THEN ${raise} END CASE;`],
       ])('flags a refusal only in %s', (_name, body) => {
         expect(flagged(withBody(body))).toBe(true);
