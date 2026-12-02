@@ -115,6 +115,16 @@ export function memoryWriteTargetRefusal(app: WriteGrantApp, memory: WriteGrantT
   return 'tenancy';
 }
 
+/**
+ * The one SQL spelling of "this grant's `memory` value names `memoryId`": the single-id form (a string) or a list holding it. The
+ * write judge and the config-warnings reach query both use it, so they cannot drift (#5455 P3-7). It is a pre-filter only: the write
+ * judge re-parses the whole value ({@link parseWriteGrantValues}) before it counts. `alias` is a literal, never input.
+ */
+export function grantNamesMemorySql(alias: string, memoryId: string): Prisma.Sql {
+  const a = Prisma.raw(`"${alias.replace(/"/g, '')}"`);
+  return Prisma.sql`(${a}.action_values -> 'memory' = to_jsonb(${memoryId}::text) OR ${a}.action_values -> 'memory' @> jsonb_build_array(${memoryId}::text))`;
+}
+
 interface WriteGrantRow { id: string; action_values: unknown; issuer_user_id: string | null }
 
 /**
@@ -144,7 +154,7 @@ export async function userlessRunHoldsMemoryWriteGrant(
     SELECT g.id, g.action_values, g.issuer_user_id FROM grants g
     WHERE g.app_id = ${appId} AND g.grantee_app_id = ${appId} AND g.user_id IS NULL AND g.agent_id IS NULL AND g.worker_id IS NULL
       AND g.action = ${MEMORY_WRITE_ACTION} AND ${grantLiveSql('g')}
-      AND (g.action_values -> 'memory' = to_jsonb(${memoryId}::text) OR g.action_values -> 'memory' @> jsonb_build_array(${memoryId}::text))
+      AND ${grantNamesMemorySql('g', memoryId)}
     ORDER BY g.created_at ASC, g.id ASC
     FOR SHARE OF g`;
   const covering = rows.filter((r) => {
