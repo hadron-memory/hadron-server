@@ -392,6 +392,8 @@ describe('#5505 expand: setAiModelPrice keeps a named margin over the database l
 
       it.each([
         ['zero-iteration loop', `WHILE false LOOP ${raise} END LOOP;`],
+        ['IF EXISTS subquery', `IF EXISTS (SELECT 1 FROM pg_class) THEN ${raise} END IF;`],
+        ['IF NOT EXISTS subquery', `IF NOT EXISTS (SELECT 1 FROM pg_class) THEN ${raise} END IF;`],
         ['caught refusal', `BEGIN ${raise} EXCEPTION WHEN OTHERS THEN NULL; END;`],
         ['unclosed nested block', `BEGIN ${raise}`],
         ['depth two', `IF false THEN CASE WHEN false THEN NULL; END CASE; ${raise} END IF;`],
