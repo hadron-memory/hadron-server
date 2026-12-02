@@ -138,10 +138,10 @@ type Db = PrismaClient | Prisma.TransactionClient;
 const TASK_SELECT = {
   id: true, appId: true, status: true, matchFailedAt: true, parentTaskId: true, blocked: true, releasedAt: true,
   ownerWorkerId: true, ownerUserId: true, assigneeWorkerId: true, assigneeUserId: true,
-  startBy: true, finishBy: true, assignedAt: true, startedAt: true, createdAt: true,
+  startBy: true, finishBy: true, assignedAt: true, startedAt: true, createdAt: true, isProject: true,
 } as const;
 type SelectedTaskState = Prisma.AgentTaskGetPayload<{ select: typeof TASK_SELECT }>;
-type TaskState = Omit<SelectedTaskState, 'blocked' | 'releasedAt' | 'finishBy' | 'matchFailedAt'> & Partial<Pick<SelectedTaskState, 'blocked' | 'releasedAt' | 'finishBy' | 'matchFailedAt'>>;
+type TaskState = Omit<SelectedTaskState, 'blocked' | 'releasedAt' | 'finishBy' | 'matchFailedAt' | 'isProject'> & Partial<Pick<SelectedTaskState, 'blocked' | 'releasedAt' | 'finishBy' | 'matchFailedAt' | 'isProject'>>;
 
 /** Everything one task's rules read. */
 export type StallInputs = {
@@ -521,8 +521,11 @@ function candidatesFor(inputs: StallInputs, windows: StallWindows, now: Date, ru
     add('not-started', latest(assignedAt, inputs.startByEditedAt) as Date, countedDueAt(assignedAt, deadline.getTime() - assignedAt.getTime(), stopped), {}, stopped);
   }
 
-  // cor:agt:050:15 — started, not waiting on children, no assignee activity.
-  if (task.status === 'started' && inputs.openChildCount === 0 && task.startedAt) {
+  // cor:agt:050:15 — started, not waiting on children, no assignee activity. #5915 (Holger, QBZ answer A, 2026-12-02):
+  // a project, the task carrying the `isProject` marker of cor:agt:050:01 (not a task inside a project), raises NO
+  // no-progress alarm, so its assignee is never marked for it (cor:agt:060:07). Only this alarm: the not-started,
+  // finish-by and owner-unreactive alarms above and below still apply to a project, and its children raise their own.
+  if (task.status === 'started' && inputs.openChildCount === 0 && task.startedAt && !task.isProject) {
     const since = latest(
       task.startedAt, task.assignedAt, inputs.lastChildEndedAt, inputs.lastProgressAt, inputs.assigneeActivityAt, task.releasedAt,
       inputs.finishByEditedAt, gapEnd,
