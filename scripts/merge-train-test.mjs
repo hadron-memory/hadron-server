@@ -33,7 +33,7 @@ const sameFailures = (a, b) => {
  * from batch.base, and reject dropped or moved PRs. It must also accept [] to test the base alone.
  * Nothing here signals processes: the suite runner owns and waits for its own children.
  */
-export async function testTrain(batch, { runSuite, rebuild, now = Date.now }) {
+export async function testTrain(batch, { runSuite, rebuild, now = () => performance.now() }) {
   const started = now();
   const result = {
     version: 1, repo: batch.repo, baseMain: batch.base, batchHead: batch.head,
