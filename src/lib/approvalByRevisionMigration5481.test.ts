@@ -1,5 +1,5 @@
 /**
- * #5481 — the one-time re-anchoring of 20261130120000_approval_by_revision, and the read-only pre-deploy census
+ * #5481 — the one-time re-anchoring of 20261202090000_approval_by_revision, and the read-only pre-deploy census
  * (scripts/db/approval-by-revision-predeploy-5481.sql), run as the real SQL against a fixture in the shape the OLD
  * server left: history rows carry an approval only at the revision it was recorded at.
  *
@@ -26,7 +26,7 @@ import { completeSigningRequestInTransaction, createSigningRequestInTransaction 
 import { resolveServedBootPrompt } from './bootPrompt/serve.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 
-const migration = readFileSync(new URL('../../prisma/migrations/20261130120000_approval_by_revision/migration.sql', import.meta.url), 'utf8');
+const migration = readFileSync(new URL('../../prisma/migrations/20261202090000_approval_by_revision/migration.sql', import.meta.url), 'utf8');
 const census = readFileSync(new URL('../../scripts/db/approval-by-revision-predeploy-5481.sql', import.meta.url), 'utf8');
 
 const ORIGIN = 'https://sign.example.test';
