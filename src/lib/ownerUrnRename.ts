@@ -41,6 +41,7 @@
 
 import type { Prisma } from '../generated/prisma/index.js';
 import { assertNoMintedCorpusCascade } from './mintedSpecPermanence.js';
+import { lockUserRootedMemories } from './userRootedMemories.js';
 
 /**
  * Rewrite the caller's owner-owned URNs onto the `@<newHandle>` namespace.
@@ -140,6 +141,26 @@ export async function renameOwnerNamespacedUrns(
       AND NOT starts_with(ap.urn, ${newColon})
     ON CONFLICT (urn, entity_type, entity_id)
       DO UPDATE SET replaced_by_urn = EXCLUDED.replaced_by_urn
+  `;
+
+  // #5683 (D-2026-12-01-R3): a promoted private memory rooted under the old handle is organization-owned, so the
+  // `owner_user_id` statements miss it. Decide and lock its set once; the alias and the rewrite both name these ids.
+  const promoted = (await lockUserRootedMemories(tx, userId, oldHandle)).filter((m) => !m.urn.startsWith(newColon));
+  const promotedIds = promoted.map((m) => m.id);
+  await tx.$executeRaw`
+    INSERT INTO urn_aliases (id, urn, entity_type, entity_id, reason, replaced_by_urn, created_at)
+    SELECT gen_random_uuid()::text, replace(m.urn, '::', ':'), 'MEMORY'::"UrnAliasEntityType", m.id,
+           'RENAME'::"UrnAliasReason", replace(${newPrefix} || substr(m.urn, strpos(m.urn, ':')), '::', ':'),
+           (CURRENT_TIMESTAMP AT TIME ZONE 'UTC')::timestamp(3)
+    FROM memories m
+    WHERE m.id = ANY(${promotedIds}::text[])
+    ON CONFLICT (urn, entity_type, entity_id)
+      DO UPDATE SET replaced_by_urn = EXCLUDED.replaced_by_urn
+  `;
+  await tx.$executeRaw`
+    UPDATE memories
+    SET urn = ${newPrefix} || substr(urn, strpos(urn, ':'))
+    WHERE id = ANY(${promotedIds}::text[])
   `;
 
   // `strpos(urn, ':')` is the 1-based index of the handle→slug colon;

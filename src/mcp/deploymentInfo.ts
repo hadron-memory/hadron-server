@@ -507,12 +507,16 @@ import { serverInfoFieldPresence } from '../lib/signing/surface.js';
 // `host.delivery-recovered`; the App delivery setting `hostAlarmWindowSeconds` (default 600, 300..86400) on `AppDeliverySettings`, its
 // input and the MCP settings patch. Behaviour: while every host listing a worker has an open host alarm, that worker's dark-worker
 // alarm is recorded with no team-chat post and no owner woken; a still-dark worker is told after the release. (0.81.0 is main's #5584; 0.82.0 and up were not claimed by another open PR when this was written.)
-// 0.83.0 — ADDITIVE (GraphQL) (#5637, cor:api:090:02, Proposed): `NodeFilter.allNodeTypes: Boolean` asks for every node type. true lifts ONLY
+// 0.84.0 — BEHAVIOUR (no SDL shape change) (#5746, cor:urn:010:01; cor:sec:040:05): `encryptedLeftOut` on `findNodes` and `findObjects`, and the
+// `hadron_find_nodes` note and `hadron_find_objects` output that carry it, name each left-out memory by its canonical emitted URN (`hrn:mem:…`,
+// equal to `Memory.urn`) instead of the stored bare identifier (`<root>:<slug>`). A stored form that cannot be composed is named as stored, never
+// dropped. Which memories are named and when the notice fires are unchanged. No migration. (0.78.0 and 0.80.0 are claimed by open PRs; 0.79.0 is on main.)
+// 0.85.0 — ADDITIVE (GraphQL) (#5637, cor:api:090:02, Proposed): `NodeFilter.allNodeTypes: Boolean` asks for every node type. true lifts ONLY
 // the node-type default (the one that leaves out system and chat-message nodes) in every findNodes mode; the memory-class default, access, deleted
 // rows, the comment default and every other filter are unchanged, and a memory the caller cannot read answers the same empty result. false and null
 // are omitted. True together with `nodeType` (empty string counts as set) or `nodeTypes` (empty list counts as set) is BAD_USER_INPUT naming the
-// fields, no value echoed. `appNodes` accepts it and ignores it (it applies no node-type default), with the same refusal. MCP is unchanged. (Renumbered from 0.81.0 when main took it for #5584, then from 0.82.0, which main took for #5735.)
-export const HADRON_SERVER_VERSION = '0.83.0';
+// fields, no value echoed. `appNodes` accepts it and ignores it (it applies no node-type default), with the same refusal. MCP is unchanged. (Renumbered from 0.81.0 when main took it for #5584, then from 0.82.0, which main took for #5735, then from 0.83.0, which main took too; 0.84.0 is also main's.)
+export const HADRON_SERVER_VERSION = '0.85.0';
 
 /**
  * #1006 — the MCP surface's CAPABILITY tokens: what this build can actually do,
