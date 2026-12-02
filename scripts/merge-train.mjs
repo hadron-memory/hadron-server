@@ -361,8 +361,35 @@ export function recordInputs(result, receipt, signature) {
     throw new DataError('push receipt PRs do not match test result');
   return { repo: result.repo, head: result.batchHead, suite: result.suite, wallSeconds: result.wallSeconds,
     prs: result.prs.map((p) => p.number), prHeads: Object.fromEntries(result.prs.map((p) => [p.number, p.head])),
-    mergeTasks: Object.fromEntries(result.prs.map((p) => [p.number, p.mergeTask])),
     dropped: result.dropped.map((p) => p.number), pushedAt: receipt.pushedAt, signature };
+}
+
+/** Find the one open merge task using the same build/completion/creator invariant as list. */
+export function resolveRecordTask(run, repo, number, expectedHead, operator) {
+  const url = `https://github.com/${repo}/pull/${number}`;
+  const page = (args) => {
+    const v = runJson(run, 'hadron', ['team', 'task', 'list', ...args, '--limit', '200', '--json']).value;
+    if (!Array.isArray(v?.tasks) || v.hasMore !== false) throw new DataError(`task list for #${number} incomplete`);
+    return v.tasks;
+  };
+  const byId = new Map();
+  for (const t of [...page(['--ref', url, '--ref-kind', 'pull-request']), ...page(['--source', url])]) {
+    if (typeof t?.id !== 'string' || !t.id) throw new DataError(`task identity for #${number} unavailable`);
+    byId.set(t.id, t);
+  }
+  const builds = [];
+  for (const t of [...byId.values()].filter((x) => !byId.has(x.parentTaskId))) {
+    const ev = runJson(run, 'hadron', ['team', 'events', '--task', t.id, '--type', 'pr.frozen', '--newest', '--limit', '1', '--json']).value;
+    if (!Array.isArray(ev?.events)) throw new DataError(`frozen event for #${number} unavailable`);
+    const payload = ev.events[0]?.payload;
+    if (payload?.pullRequest === url) builds.push({ id: t.id, handle: t.handle, frozenHead: payload.head });
+  }
+  if (builds.length !== 1 || builds[0].frozenHead !== expectedHead)
+    throw new DataError(`build task or frozen head for #${number} is ambiguous`);
+  const children = page(['--parent', builds[0].id]);
+  const row = classify({ repo, number, operator, buildTasks: builds, children, tasks: [...byId.values()] });
+  if (!row.merge) throw new DataError(`open merge task for #${number} cannot be identified`);
+  return row.merge;
 }
 
 /** Record one verified pushed batch. Reads the actual remote before the first write. */
@@ -622,6 +649,11 @@ const COMMANDS = {
     } catch { throw new DataError('cannot read test result and push receipt'); }
     const batch = recordInputs(result, receipt, opts.signature);
     if (batch.repo !== opts.repo) throw new DataError('result repository does not match --repo');
+    const session = runJson(run, 'hadron', ['team', 'session', 'whoami', '--json']).value;
+    if (typeof session?.workerName !== 'string' || !session.workerName.trim() ||
+        (opts.operator && opts.operator.toLowerCase() !== session.workerName.toLowerCase()))
+      throw new DataError('bound operator session unavailable or mismatched');
+    batch.mergeTasks = Object.fromEntries(batch.prs.map((n) => [n, resolveRecordTask(run, batch.repo, n, batch.prHeads[n], session.workerName)]));
     return recordTrain(run, batch, batch.repo).finishCommands.join('\n');
   },
   list: (run, opts) => {

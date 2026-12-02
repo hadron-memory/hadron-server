@@ -15,6 +15,22 @@ describe('#5907 record', () => {
     const calls: string[] = [];
     const run = (cmd: string, args: string[]) => {
       calls.push([cmd, ...args].join(' '));
+      if (cmd === 'hadron' && args[0] === 'team' && args[1] === 'session' && args[2] === 'whoami')
+        return { code: 0, stdout: JSON.stringify({ workerName: 'Maren' }), stderr: '' };
+      if (cmd === 'hadron' && args[0] === 'team' && args[1] === 'events') {
+        const id = args[args.indexOf('--task') + 1];
+        const number = id === 'build5812' ? 5812 : 5832;
+        return { code: 0, stdout: JSON.stringify({ events: [{ payload: { head: batch.prHeads[number as 5812 | 5832], pullRequest: `https://github.com/hadron-memory/hadron-server/pull/${number}` } }] }), stderr: '' };
+      }
+      if (cmd === 'hadron' && args[0] === 'team' && args[1] === 'task' && args[2] === 'list') {
+        const parent = args.includes('--parent') ? args[args.indexOf('--parent') + 1] : '';
+        const url = args.includes('--ref') ? args[args.indexOf('--ref') + 1] : args[args.indexOf('--source') + 1];
+        const number = parent ? Number(parent.slice(5)) : Number(url.split('/').at(-1));
+        const build = { id: `build${number}`, handle: `AT0.${number}`, parentTaskId: 'external', status: 'STARTED' };
+        const completion = { id: `completion${number}`, handle: `AT0.${number}.1`, parentTaskId: build.id, status: 'STARTED', assignee: { id: 'manager' }, properties: {} };
+        const merge = { id: `merge${number}`, handle: batch.mergeTasks[number as 5812 | 5832], parentTaskId: completion.id, status: 'STARTED', assignee: { name: 'Maren' }, createdBy: { id: 'manager' }, properties: {} };
+        return { code: 0, stdout: JSON.stringify({ tasks: parent ? [completion] : [build, completion, merge], hasMore: false }), stderr: '' };
+      }
       if (cmd === 'gh' && args[0] === 'api' && args[1].includes('/compare/'))
         { const ok = args[1].includes('/compare/b') ? prInBatch : pushed; return { code: 0, stdout: JSON.stringify({ behind_by: ok ? 0 : 1, status: ok ? 'ahead' : 'diverged' }), stderr: '' }; }
       if (cmd === 'gh' && args[0] === 'api' && /\/pulls\/\d+$/.test(args[1]))
@@ -55,7 +71,7 @@ describe('#5907 record', () => {
     const dir = mkdtempSync(join(tmpdir(), 'record5907-'));
     const path = join(dir, 'result.json');
     const result = { version: 1, repo: 'hadron-memory/hadron-server', batchHead: HEAD, suite: 'PASS', wallSeconds: 240,
-      historical: false, prs: batch.prs.map((number, i) => ({ number, head: (i ? 'e' : 'c').repeat(40), mergeTask: batch.mergeTasks[number as 5812 | 5832] })), dropped: [{ number: 5879 }] };
+      historical: false, prs: batch.prs.map((number, i) => ({ number, head: (i ? 'e' : 'c').repeat(40) })), dropped: [{ number: 5879 }] };
     const receipt = { version: 1, repo: result.repo, batchHead: HEAD, baseMain: 'd'.repeat(40), pushedAt: batch.pushedAt,
       prs: result.prs.map(({ number, head }) => ({ number, head })) };
     try {
@@ -101,6 +117,22 @@ describe('#5907 record', () => {
     expect(w.messages).toEqual([]);
     expect(w.comments.get(5812)).toHaveLength(1);
   });
+  it('refuses ambiguous or incomplete merge-task lookup before writing', () => {
+    const w = world();
+    const run = (cmd: string, args: string[]) => {
+      const r = w.run(cmd, args);
+      if (cmd === 'hadron' && args[2] === 'list' && args.includes('--ref')) {
+        const page = JSON.parse(r.stdout);
+        const merge = page.tasks.find((t: { id: string }) => t.id.startsWith('merge'));
+        page.tasks.push({ ...merge, id: 'another-merge', handle: 'AT0.3.1' });
+        return { ...r, stdout: JSON.stringify(page) };
+      }
+      return r;
+    };
+    expect(() => train.resolveRecordTask(run, 'hadron-memory/hadron-server', 5812, batch.prHeads[5812], 'Maren')).toThrow(/merge task/i);
+    expect(w.comments.get(5812)).toEqual([]);
+    expect(w.messages).toEqual([]);
+  });
   it('refuses a PR whose current head does not match the recorded batch', () => {
     const w = world();
     const run = (cmd: string, args: string[]) => {
@@ -144,7 +176,7 @@ describe('#5907 result and push receipt', () => {
   const result = {
     version: 1, repo: 'hadron-memory/hadron-server', batchHead: HEAD, suite: 'PASS', wallSeconds: 240,
     historical: false,
-    prs: [{ number: 5812, head: 'c'.repeat(40), mergeTask: 'AT0.1.1' }], dropped: [{ number: 5879, reason: 'conflict' }],
+    prs: [{ number: 5812, head: 'c'.repeat(40) }], dropped: [{ number: 5879, reason: 'conflict' }],
   };
   const receipt = {
     version: 1, repo: result.repo, batchHead: HEAD, baseMain: 'd'.repeat(40), pushedAt: '2026-12-02T15:00:00Z',
@@ -154,7 +186,6 @@ describe('#5907 result and push receipt', () => {
     const b = train.recordInputs(result, receipt, '— Test Operator');
     expect(b.head).toBe(HEAD);
     expect(b.prs).toEqual([5812]);
-    expect(b.mergeTasks[5812]).toBe('AT0.1.1');
     expect(b.dropped).toEqual([5879]);
   });
   it('refuses mismatched heads, PR sets and historical test results', () => {
