@@ -13,7 +13,7 @@
  * the network, so it runs only with MERGE_TRAIN_ANCHOR=1 from a hadron-server checkout; the PR gives the command.
  */
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 // @ts-expect-error — plain .mjs script, no type declarations by design
@@ -131,7 +131,7 @@ describe('#5904 build: a clean batch', () => {
     const fx = fixture();
     const lines: string[] = [];
     const r = runner(fx);
-    const code = train.main(['build', '3', '4', '1', '--repo', REPO, '--no-push'], { run: r.run, out: (s: string) => lines.push(s), err: (s: string) => lines.push(s), cwd: fx.clone, env: { TMPDIR: fx.tmp }, checkReady: (_r: unknown, _repo: string, n: number) => ({ status: 'ELIGIBLE', head: fx.heads[n] }) });
+    const code = train.main(['build', '3', '4', '1', '--repo', REPO, '--operator', 'test', '--no-push'], { run: r.run, out: (s: string) => lines.push(s), err: (s: string) => lines.push(s), cwd: fx.clone, env: { TMPDIR: fx.tmp }, checkReady: (_r: unknown, _repo: string, n: number) => ({ status: 'ELIGIBLE', head: fx.heads[n] }) });
     expect(code).toBe(0);
     const text = lines.join('\n');
     expect(text).toMatch(/^worktree /m);
@@ -140,7 +140,7 @@ describe('#5904 build: a clean batch', () => {
     expect(text).toMatch(/^dropped: #4 CONFLICT/m);
 
     const json: string[] = [];
-    expect(train.main(['build', '1', '--json'], { run: r.run, out: (s: string) => json.push(s), err: (s: string) => json.push(s), cwd: fx.clone, env: { TMPDIR: fx.tmp }, checkReady: (_r: unknown, _repo: string, n: number) => ({ status: 'ELIGIBLE', head: fx.heads[n] }) })).toBe(0);
+    expect(train.main(['build', '1', '--operator', 'test', '--json'], { run: r.run, out: (s: string) => json.push(s), err: (s: string) => json.push(s), cwd: fx.clone, env: { TMPDIR: fx.tmp }, checkReady: (_r: unknown, _repo: string, n: number) => ({ status: 'ELIGIBLE', head: fx.heads[n] }) })).toBe(0);
     const parsed = JSON.parse(json.join('\n'));
     expect(parsed).toMatchObject({ base: fx.base, merged: [{ number: 1, head: fx.heads[1] }], dropped: [] });
     expect(parsed.head).toMatch(/^[0-9a-f]{40}$/);
@@ -270,6 +270,20 @@ describe('#5904 build: the TMPDIR and the worktree', () => {
   });
 });
 
+describe('#5904 scratch path safety', () => {
+  it('refuses a short symlink whose resolved path exceeds the socket budget', () => {
+    const parent = mkdtempSync(join(root, 'long-'));
+    const longDir = join(parent, 'x'.repeat(70));
+    mkdirSync(longDir);
+    const alias = join(root, 'alias');
+    symlinkSync(longDir, alias);
+    expect(() => train.checkTmpdir(alias)).toThrow(/bytes/);
+  });
+  it.skipIf(!existsSync('/dev/shm'))('refuses a tmpfs scratch root', () => {
+    expect(() => train.checkTmpdir('/dev/shm')).toThrow(/disk/);
+  });
+});
+
 describe('#5904 current-head readiness', () => {
   it('drops held, unavailable and changed-head PRs and continues only eligible ones', () => {
     const fx = fixture();
@@ -299,6 +313,8 @@ describe('#5904 build: the command line', () => {
     expect(train.main(['build', '12x'], io)).toBe(2);
     expect(train.main(['build', '12@abc'], io)).toBe(2);
     expect(train.main(['build', '12', '--push'], io)).toBe(2);
+    expect(train.main(['build', '12', '--historical', '--base', 'abc'], io)).toBe(2);
+    expect(train.main(['build', '12', '--historical', '--no-push'], io)).toBe(2);
     expect(train.parsePrSpec('12')).toEqual({ number: 12, head: null });
     expect(train.parsePrSpec(`12@${'a'.repeat(40)}`)).toEqual({ number: 12, head: 'a'.repeat(40) });
   });
@@ -324,6 +340,7 @@ describe.runIf(process.env.MERGE_TRAIN_ANCHOR === '1')('#5904 build: the dry-run
     const out = train.build(r, { repo: REPO, repoDir: cwd, tmpdir: process.env.TMPDIR, base: parent, historical: true, prs: [5812, 5832, 5879].map((n) => ({ number: n, head: null })) });
     try {
       expect(out.dropped).toEqual([]);
+      expect(out.historical).toBe(true);
       expect(git(out.worktree, 'rev-parse', 'HEAD^{tree}')).toBe(git(cwd, 'rev-parse', `${batch}^{tree}`));
       console.log(`anchor: base ${parent}, batch ${batch}, built ${out.head}, tree ${git(out.worktree, 'rev-parse', 'HEAD^{tree}')}`);
     } finally {
