@@ -484,6 +484,8 @@ describe('#5481 the read-only pre-deploy census', () => {
       ] } as never,
     } });
     await db.node.create({ data: { id: generateId(), memoryId: placed, loc: 'boot:source', name: 'source', role: 'boot-prompt', content: 'Intro\n{{> table rev=1 approved}}\n{{> same approved}}' } });
+    // #5488 LOCAL F1: the current role is read too, not only the legacy one.
+    await db.node.create({ data: { id: generateId(), memoryId: placed, loc: 'boot:current', name: 'current', role: 'prompt.boot.source', content: '{{> table rev=3 approved}}' } });
 
     const before = { rows: await db.nodeRevision.findMany({ orderBy: { id: 'asc' } }), nodes: await db.node.findMany({ orderBy: { id: 'asc' } }) };
     const findings = await runCensus();
@@ -506,7 +508,7 @@ describe('#5481 the read-only pre-deploy census', () => {
     expect(pins[0]).toMatchObject({ node_id: compiledNode.id, today_rev: 4, new_rule_rev: 2 });
     expect(pins[0].detail).toContain('pins revision 1 of mig5481:sys table (approved)');
     const tags = findings.filter((f) => f.finding === 'pinned-tag');
-    expect(tags.map((f) => [f.loc, f.detail])).toEqual([['boot:source', '{{> table rev=1 approved}}']]);
+    expect(tags.map((f) => [f.loc, f.detail])).toEqual([['boot:current', '{{> table rev=3 approved}}'], ['boot:source', '{{> table rev=1 approved}}']]);
 
     await runMigration();
     const after = await runCensus();

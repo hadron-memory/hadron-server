@@ -25,7 +25,8 @@
 --                       approved and signed, which may be another. Read the node's signing state before calling it one.
 --   pinned-include      an include of the newest compile of a compiled boot prompt that PINS a revision (`rev=N`) older
 --                       than its target's newest approved revision, or one that reads approved today and would not.
---   pinned-tag          a boot-prompt node whose text holds a pinned include tag (`{{> … rev=N …}}`), shown as written:
+--   pinned-tag          a boot-prompt node (a `prompt.boot.*` role, or a legacy `boot-prompt*` one) whose text holds a
+--                       pinned include tag (`{{> … rev=N …}}`), shown as written:
 --                       the target is not resolved here, so read it with the compile's own lint.
 --
 -- `re_anchored` says whether the migration's one-time step records the approval AT that revision, so the answer
@@ -203,7 +204,7 @@ FROM (
          (SELECT string_agg(tag[1], ' ') FROM regexp_matches(n.content, '(\{\{>[^}]*\mrev=[0-9]+[^}]*\}\})', 'g') AS tag)
   FROM nodes n JOIN memories m ON m.id = n.memory_id
   WHERE NOT m.is_encrypted AND n.deleted_at IS NULL
-    AND (n.role = 'boot-prompt' OR n.role LIKE 'boot-prompt.%' OR n.role = 'boot-prompt-rule')
+    AND (n.role LIKE 'prompt.boot.%' OR n.role = 'boot-prompt' OR n.role LIKE 'boot-prompt.%' OR n.role = 'boot-prompt-rule')
     AND n.content ~ '\{\{>[^}]*\mrev=[0-9]+[^}]*\}\}'
 ) findings
 ORDER BY finding, memory_urn, loc;
