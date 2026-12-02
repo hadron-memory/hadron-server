@@ -507,7 +507,11 @@ import { serverInfoFieldPresence } from '../lib/signing/surface.js';
 // `host.delivery-recovered`; the App delivery setting `hostAlarmWindowSeconds` (default 600, 300..86400) on `AppDeliverySettings`, its
 // input and the MCP settings patch. Behaviour: while every host listing a worker has an open host alarm, that worker's dark-worker
 // alarm is recorded with no team-chat post and no owner woken; a still-dark worker is told after the release. (0.81.0 is main's #5584; 0.82.0 and up were not claimed by another open PR when this was written.)
-export const HADRON_SERVER_VERSION = '0.82.0';
+// 0.84.0 — BEHAVIOUR (no SDL shape change) (#5746, cor:urn:010:01; cor:sec:040:05): `encryptedLeftOut` on `findNodes` and `findObjects`, and the
+// `hadron_find_nodes` note and `hadron_find_objects` output that carry it, name each left-out memory by its canonical emitted URN (`hrn:mem:…`,
+// equal to `Memory.urn`) instead of the stored bare identifier (`<root>:<slug>`). A stored form that cannot be composed is named as stored, never
+// dropped. Which memories are named and when the notice fires are unchanged. No migration. (0.78.0 and 0.80.0 are claimed by open PRs; 0.79.0 is on main.)
+export const HADRON_SERVER_VERSION = '0.84.0';
 
 /**
  * #1006 — the MCP surface's CAPABILITY tokens: what this build can actually do,
