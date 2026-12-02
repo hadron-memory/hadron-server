@@ -334,6 +334,23 @@ describe('#5459: hidden raw-text starts split over lines', () => {
     const out = escapeUnterminatedHtml(body);
     expect(out).toBe(expected);
     expect(losers(out)).toEqual([]);
+    for (const render of Object.values(RENDERERS)) {
+      const page = `<!doctype html><html><body>${render(`${out}\n\n<a id="srv-a"></a>\n\n## Heading Z\nstate`)}</body></html>`;
+      const { document } = parseHTML(page);
+      const anchor = document.getElementById('srv-a');
+      expect(anchor?.parentElement?.tagName).toBe('P');
+      expect(anchor?.parentElement?.parentElement?.tagName).toBe('BODY');
+      expect(anchor?.parentElement?.children.length).toBe(1);
+      expect(anchor?.parentElement?.textContent?.trim()).toBe('');
+      const findParent = (node: TreeNode): TreeNode | null => {
+        if (node.childNodes?.some((c) => c.attrs?.some((a) => a.name === 'id' && a.value === 'srv-a'))) return node;
+        for (const child of node.childNodes ?? []) { const found = findParent(child); if (found) return found; }
+        return null;
+      };
+      const parent = findParent(parse(page) as unknown as TreeNode);
+      expect(parent?.tagName).toBe('p');
+      expect(parent?.childNodes).toHaveLength(1);
+    }
     expect(escapeUnterminatedHtml(out)).toBe(out);
   });
 
