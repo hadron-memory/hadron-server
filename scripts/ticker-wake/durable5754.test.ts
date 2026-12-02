@@ -93,11 +93,11 @@ describe('#5754 escalation child deadline', () => {
    * #5863 item 7: the descendant publishes its own PID at start (the started-child handshake) ATOMICALLY: it writes
    * `<pid> <starttime>` to a temporary name and renames it into place, so the parent and the test never see an empty or
    * half-written file. The PID must be a positive safe integer. Once the runner has returned, the descendant must be
-   * gone. A single probe cannot show that on its own: a killed grandchild stays a zombie until its adoptive parent reaps
-   * it, and the PID can be reused. So `descendantGone` accepts ESRCH, a zombie (state Z: it can no longer run), or a
-   * different process at that PID (another start time in /proc), polling briefly for the reaper; only a live process with
-   * the recorded start time fails it. Without /proc only ESRCH counts. Only this validated PID is ever probed (signal 0),
-   * never a group.
+   * gone, ESRCH at once: the runner releases only after `kill(-pgid, 0)` answers ESRCH, and a zombie keeps its process
+   * group until it is reaped, so a correct runner has already waited out the reaper. A zombie is therefore NOT accepted
+   * (that would let a kill-without-reap runner pass) and nothing is polled. The one residual is PID reuse: if the PID
+   * answers but /proc shows another start time, the number names a different process and the descendant is gone.
+   * Without /proc only ESRCH counts. Only this validated PID is ever probed (signal 0), never a group.
    */
   const handshake = (started: string): string => {
     const tmp = `${started}.tmp`;
@@ -110,19 +110,11 @@ describe('#5754 escalation child deadline', () => {
     expect(Number.isSafeInteger(pid) && pid > 0).toBe(true);
     return { pid, startTime };
   };
-  const descendantGone = async ({ pid, startTime }: { pid: number; startTime: string }): Promise<boolean> => {
-    for (let i = 0; i < 50; i++) {
-      try { process.kill(pid, 0); } catch (e: any) { if (e?.code === 'ESRCH') return true; throw e; }
-      let stat: string | null = null;
-      try { stat = readFileSync(`/proc/${pid}/stat`, 'utf8'); } catch { /* no /proc: only ESRCH counts */ }
-      if (stat !== null) {
-        const fields = stat.slice(stat.lastIndexOf(')') + 2).split(' ');
-        if (fields[0] === 'Z') return true; // killed, awaiting its reaper: it cannot run again
-        if (startTime && fields[19] !== startTime) return true; // the PID now names another process
-      }
-      await new Promise((resolve) => setTimeout(resolve, 20));
-    }
-    return false;
+  const descendantGone = ({ pid, startTime }: { pid: number; startTime: string }): boolean => {
+    try { process.kill(pid, 0); } catch (e: any) { if (e?.code === 'ESRCH') return true; throw e; }
+    let stat: string;
+    try { stat = readFileSync(`/proc/${pid}/stat`, 'utf8'); } catch { return false; } // no /proc: only ESRCH counts
+    return Boolean(startTime) && stat.slice(stat.lastIndexOf(')') + 2).split(' ')[19] !== startTime; // reused PID
   };
 
   it('does not leave a background descendant after the CLI parent exits', async () => {
@@ -133,7 +125,7 @@ describe('#5754 escalation child deadline', () => {
     const result = await runEscalationCommand([execPath, '-e', parent], dir, start + 1000, () => performance.now());
     expect(result.code).toBe(0);
     expect(existsSync(started)).toBe(true);
-    expect(await descendantGone(descendantOf(started))).toBe(true);
+    expect(descendantGone(descendantOf(started))).toBe(true);
     expect(performance.now() - start).toBeLessThan(2000); // bounded completion
     await new Promise((resolve) => setTimeout(resolve, 1500));
     expect(existsSync(marker)).toBe(false);
@@ -149,7 +141,7 @@ describe('#5754 escalation child deadline', () => {
     expect(result.code).toBe(1);
     expect(performance.now() - start).toBeLessThan(2000);
     expect(existsSync(started)).toBe(true); // proves the descendant was alive before timeout
-    expect(await descendantGone(descendantOf(started))).toBe(true);
+    expect(descendantGone(descendantOf(started))).toBe(true);
     await new Promise((resolve) => setTimeout(resolve, 1300));
     expect(existsSync(marker)).toBe(false);
   }, 15000);
