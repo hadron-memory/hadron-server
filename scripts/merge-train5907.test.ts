@@ -41,7 +41,7 @@ describe('#5907 record', () => {
       if (cmd === 'gh' && args[0] === 'api' && m) {
         const n = Number(m[1]);
         if (args.includes('POST')) { comments.get(n)!.push(args[args.indexOf('-f') + 1].slice(5)); return { code: 0, stdout: '{}', stderr: '' }; }
-        return { code: 0, stdout: JSON.stringify(comments.get(n)!.map(body => ({ body }))), stderr: '' };
+        return { code: 0, stdout: JSON.stringify(comments.get(n)!.map(body => ({ body, assoc: 'MEMBER' }))), stderr: '' };
       }
       if (cmd === 'hadron' && args[0] === 'team' && args[1] === 'chat' && args[2] === 'read')
         return { code: 0, stdout: JSON.stringify({ messages: messages.map(body => ({ body, at: '2026-12-02T15:01:00Z' })), prevBefore: null, readState: { suspectedStale: false } }), stderr: '' };
@@ -92,6 +92,17 @@ describe('#5907 record', () => {
     train.recordTrain(w.run, batch);
     expect(w.comments.get(5812)).toHaveLength(1);
     expect(w.comments.get(5832)).toHaveLength(1);
+  });
+  it('does not let an outsider comment suppress a signed batch receipt', () => {
+    const w = world();
+    const run = (cmd: string, args: string[]) => {
+      if (cmd === 'gh' && args[1].includes('/issues/5812/comments') && !args.includes('POST'))
+        return { code: 0, stdout: JSON.stringify({ body: `batch ${HEAD}`, assoc: 'NONE' }), stderr: '' };
+      return w.run(cmd, args);
+    };
+    train.recordTrain(run, batch);
+    expect(w.comments.get(5812)).toHaveLength(1);
+    expect(w.comments.get(5812)![0]).toContain(batch.signature);
   });
   it('resumes after a partial comment failure without duplicating the first PR', () => {
     const w = world();

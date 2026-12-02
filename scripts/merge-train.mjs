@@ -420,8 +420,8 @@ export function recordTrain(run, batch, repo = DEFAULT_REPO) {
   }
   // Read every comment page before writing; an unavailable page must never look like an empty one.
   const commentPath = (n) => `repos/${repo}/issues/${n}/comments`;
-  const prior = new Map(prs.map((n) => [n, runJsonLines(run, 'gh', ['api', commentPath(n), '--paginate', '--jq', '.[] | {body}']).flat()]));
-  if ([...prior.values()].some((comments) => comments.some((c) => !c || typeof c.body !== 'string')))
+  const prior = new Map(prs.map((n) => [n, runJsonLines(run, 'gh', ['api', commentPath(n), '--paginate', '--jq', '.[] | {body, assoc: .author_association}']).flat()]));
+  if ([...prior.values()].some((comments) => comments.some((c) => !c || typeof c.body !== 'string' || typeof c.assoc !== 'string')))
     throw new DataError('batch comment history malformed');
   const marker = `Merge train batch ${head}`;
   // The push timestamp bounds the backwards scan. --before never changes the worker's chat read cursor.
@@ -445,7 +445,7 @@ export function recordTrain(run, batch, repo = DEFAULT_REPO) {
   } while (before !== null);
   const summary = `${marker}\nSuite: ${suite}; wall time: ${wallSeconds} seconds; dropped: ${dropped.length ? dropped.map((n) => `#${n}`).join(', ') : 'none'}.`;
   for (const n of prs) {
-    if (prior.get(n).some((c) => typeof c.body === 'string' && c.body.includes(head))) continue;
+    if (prior.get(n).some((c) => ['OWNER', 'MEMBER', 'COLLABORATOR'].includes(c.assoc) && c.body.includes(head))) continue;
     const result = run('gh', ['api', commentPath(n), '--method', 'POST', '-f', `body=${summary}\n\n${signature}`]);
     if (result.code !== 0) throw new DataError(`comment on #${n} failed`);
   }
