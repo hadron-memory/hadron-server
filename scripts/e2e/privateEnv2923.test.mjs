@@ -212,3 +212,20 @@ test('compose.yaml: OWNER_DEFAULT_MONTHLY_GRANT is mapped from E2E_OWNER_DEFAULT
   const compose = readFileSync(new URL('./compose.yaml', import.meta.url), 'utf8');
   assert.match(compose, /^\s+OWNER_DEFAULT_MONTHLY_GRANT: \$\{E2E_OWNER_DEFAULT_MONTHLY_GRANT:-\}$/m);
 });
+
+test('provider settings: relay only host-set values so private-file overrides remain effective', t => {
+  const names = ['E2E_MICROSOFT_CLIENT_ID', 'E2E_GMAIL_CLIENT_ID', 'E2E_GOOGLE_CAL_CLIENT_ID', 'E2E_GOOGLE_DRIVE_CLIENT_ID',
+    'E2E_MS_EXCHANGE_TOOL_URL', 'E2E_GMAIL_TOOL_URL', 'E2E_GOOGLE_CAL_TOOL_URL', 'E2E_GOOGLE_DRIVE_TOOL_URL',
+    'E2E_MS_EXCHANGE_TOOL_TOKEN', 'E2E_GMAIL_TOOL_TOKEN', 'E2E_GOOGLE_CAL_TOOL_TOKEN', 'E2E_GOOGLE_DRIVE_TOOL_TOKEN'];
+  const unset = Object.fromEntries(names.map(name => [name, undefined]));
+  const absent = setup(t);
+  absent.run('up', 'priv', { E2E_PRIVATE_ENV_FILE: absent.envFile, ...unset });
+  const absentCalls = composeCalls(absent.calls());
+  assert(absentCalls.length > 0);
+  for (const call of absentCalls) for (const name of names) assert(!call.includes(`${name}=`));
+  const set = setup(t);
+  set.run('up', 'priv', { E2E_PRIVATE_ENV_FILE: set.envFile, ...Object.fromEntries(names.map(name => [name, 'fixture'])) });
+  const calls = composeCalls(set.calls());
+  assert(calls.length > 0);
+  for (const call of calls) for (const name of names) assert(call.includes(`${name}=fixture `));
+});

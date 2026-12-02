@@ -41,6 +41,12 @@ services:
     depends_on:
       s3:
         condition: service_healthy
+  # Internal synthetic provider; no published port, credentials, database or server access.
+  provider-mock:
+    image: node:22.22.0-bookworm-slim
+    command: [node, /mock/provider-mock.mjs]
+    volumes:
+      - ./provider-mock.mjs:/mock/provider-mock.mjs:ro
   app:
     build:
       context: ../..
@@ -53,6 +59,19 @@ services:
       FRONTEND_URL: http://localhost:${E2E_PORTAL_PORT:?set E2E_PORTAL_PORT}
       DEV_LOGIN_ENABLED: 'true'
       E2E_SEED: 'true'
+      # Disposable stack only. Override through E2E_* or the Incus private env file.
+      MICROSOFT_CLIENT_ID: ${E2E_MICROSOFT_CLIENT_ID:-e2e-microsoft}
+      GMAIL_CLIENT_ID: ${E2E_GMAIL_CLIENT_ID:-e2e-gmail}
+      GOOGLE_CAL_CLIENT_ID: ${E2E_GOOGLE_CAL_CLIENT_ID:-e2e-google-cal}
+      GOOGLE_DRIVE_CLIENT_ID: ${E2E_GOOGLE_DRIVE_CLIENT_ID:-e2e-google-drive}
+      MS_EXCHANGE_TOOL_URL: ${E2E_MS_EXCHANGE_TOOL_URL:-http://provider-mock:8080/ms-exchange}
+      GMAIL_TOOL_URL: ${E2E_GMAIL_TOOL_URL:-http://provider-mock:8080/gmail}
+      GOOGLE_CAL_TOOL_URL: ${E2E_GOOGLE_CAL_TOOL_URL:-http://provider-mock:8080/google-cal}
+      GOOGLE_DRIVE_TOOL_URL: ${E2E_GOOGLE_DRIVE_TOOL_URL:-http://provider-mock:8080/google-drive}
+      MS_EXCHANGE_TOOL_TOKEN: ${E2E_MS_EXCHANGE_TOOL_TOKEN:-}
+      GMAIL_TOOL_TOKEN: ${E2E_GMAIL_TOOL_TOKEN:-}
+      GOOGLE_CAL_TOOL_TOKEN: ${E2E_GOOGLE_CAL_TOOL_TOKEN:-}
+      GOOGLE_DRIVE_TOOL_TOKEN: ${E2E_GOOGLE_DRIVE_TOOL_TOKEN:-}
       RATE_LIMIT_KEYRING: ${E2E_RATE_LIMIT_KEYRING:-}
       # #5134: the deployment's default owner limits (JSON, see CLAUDE.md); empty counts as unset, so a stack is unlimited unless
       # `stack.sh up` ran with E2E_OWNER_DEFAULT_LIMITS='{"user":{"nodes":2000}}'. Read once at boot.
