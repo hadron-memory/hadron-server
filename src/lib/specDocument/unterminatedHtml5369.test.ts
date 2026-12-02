@@ -329,6 +329,8 @@ describe('#5459: hidden raw-text starts split over lines', () => {
     ['CRLF inside the hidden tag', '</ <xmp\r\nfoo>', '</ &lt;xmp\r\nfoo>'],
     ['bogus comment followed by balanced inline markup', '</ <xmp\nfoo>\n<b>text</b>', '</ &lt;xmp\nfoo>\n<b>text</b>'],
     ['line-head block followed by balanced inline markup', '<div/<xmp\nfoo>\n<b>text</b>', '<div/&lt;xmp\nfoo>\n<b>text</b>'],
+    ['nested balanced inline tail', '</ <xmp\nfoo><span><em>x</em></span>', '</ &lt;xmp\nfoo><span><em>x</em></span>'],
+    ['ordinary numbered paragraph', '1. item\n</ <xmp\nfoo>', '1. item\n</ &lt;xmp\nfoo>'],
   ])('%s keeps the following anchor in all readers', (_name, body, expected) => {
     expect(losers(body)).toEqual(ALL);
     const out = escapeUnterminatedHtml(body);
