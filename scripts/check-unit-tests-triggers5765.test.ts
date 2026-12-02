@@ -22,7 +22,9 @@ const NOT_A_DRAFT_PR = "github.event_name != 'pull_request' || github.event.pull
 /** The aggregator keeps `always()`, so a failed or cancelled shard makes it report red instead of being skipped. */
 const GUARDS: Record<string, string> = {
   'node-regressions': NOT_A_DRAFT_PR,
-  'test-shard': NOT_A_DRAFT_PR,
+  scope: NOT_A_DRAFT_PR,
+  'test-shard': "github.event_name != 'pull_request' || (github.event.pull_request.draft != true && needs.scope.outputs.mode == 'full')",
+  'test-related': "github.event_name == 'pull_request' && github.event.pull_request.draft != true && needs.scope.outputs.mode == 'related'",
   test: `always() && (${NOT_A_DRAFT_PR})`,
 };
 
@@ -39,7 +41,7 @@ describe('Unit Tests triggers (#5765)', () => {
     expect(wf.on.merge_group).toBeNull();
   });
 
-  it('has exactly the three jobs these pins cover', () => {
+  it('has exactly the five jobs these pins cover', () => {
     expect(Object.keys(wf.jobs).sort()).toEqual(Object.keys(GUARDS).sort());
   });
 
