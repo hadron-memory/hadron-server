@@ -2071,10 +2071,16 @@ export async function requireAppRead(
   app: { id: string; organizationId: string | null; ownerUserId: string | null; deletedAt?: Date | null },
 ): Promise<void> {
   if (app.ownerUserId !== null && ctx.userId !== app.ownerUserId && (await isUserOwnedAppMember(ctx, app))) return;
+  if (app.ownerUserId !== null) return requireOwnerOrOrgRole(ctx, app, 'READER');
   // #5761 (R1, cor:dmo:050:04): a member of an organization's App reads it whether or not they are in the organization.
-  // The organization's own arms stay below, unchanged, so every caller they admit is admitted as before.
-  if (app.ownerUserId === null && (await isOrgAppMember(ctx, app))) return;
-  return requireOwnerOrOrgRole(ctx, app, 'READER');
+  // The organization's own arm decides FIRST, unchanged, so every caller it admits is admitted as before at no extra
+  // statement (the #3459 ceilings). Only ITS typed denial falls through to the member arm; a caller that arm refuses too
+  // gets that same denial, rethrown byte-identical ({@link isAuthorizationDenial}), and any other error propagates untouched.
+  try {
+    await requireOwnerOrOrgRole(ctx, app, 'READER');
+  } catch (denied) {
+    if (!isAuthorizationDenial(denied) || !(await isOrgAppMember(ctx, app))) throw denied;
+  }
 }
 
 /** Boolean form of {@link requireAppRead}. Mirrors {@link isOwnerOrOrgMember} plus the member arms (#5636, #5761). */
