@@ -53,3 +53,46 @@ describe.each(['personal', 'private'] as const)('#5669 App-created %s memory', (
     expect(outsiderList).not.toContain(mb.urn);
   });
 });
+
+// #5885 row 9: `hadron_update_node_data` delegates to GraphQL `updateNodeData` with `...mcpDelegatedPrincipal(auth)`, which
+// carries the CURRENT request binding. Removing that spread must reopen the direct-owner arm for a revoked, request-bound
+// caller. Same node, App, user and credential in every case; only the request binding and the subscription change.
+describe('#5885 hadron_update_node_data carries the request binding', () => {
+  const setup = async () => {
+    const mem = await (resolvers.Mutation.createMemoryInApp as any)(null, { appRef: app.id, agentRef: agent.id, memoryClass: 'personal' }, ctx(a.id));
+    const node = await db.node.create({ data: { id: generateId(), memoryId: mem.id, loc: 'bound', name: 'bound', content: 'c', data: { k: 'before' } } });
+    const subscription = await db.agentSubscription.create({ data: { userId: a.id, agentId: agent.id, activatedAt: new Date(), revokedAt: new Date() } });
+    const session = await db.session.create({ data: { id: generateId(), appId: app.id, userId: a.id, agentId: agent.id, memoryId: mem.id } });
+    return { mem, node, session, urn: `hrn:node:${mem.urn}:bound`, subscription };
+  };
+  const owner = (extra: Record<string, unknown> = {}) =>
+    // an `hdr_user` key: apiKeyId is a field the tool sets itself, so the owner stays a verified direct owner even without the spread
+    createTestableMcpServer({ userId: a.id, appId: app.id, apiKeyId: generateId(), roles: ['READER'], clientId: `user:${a.id}`, ...extra } as any);
+  const state = async (nodeId: string) => ({
+    data: (await db.node.findUniqueOrThrow({ where: { id: nodeId } })).data,
+    revisions: await db.nodeRevision.count({ where: { nodeId } }),
+  });
+  const update = (mcp: ReturnType<typeof owner>, urn: string, v: string) => mcp.callToolText('hadron_update_node_data', { nodeUrn: urn, data: { k: v } });
+
+  it('direct-owner control (no binding), subscription revoked: the update is allowed', async () => {
+    const { node, urn } = await setup();
+    expect(await update(owner(), urn, 'direct')).toContain('Node data merged');
+    expect((await state(node.id)).data).toEqual({ k: 'direct' });
+  });
+
+  it.each(['request-only bound session', 'request-refused'] as const)('%s, subscription revoked: refused, node data and revision unchanged', async (kind) => {
+    const { node, urn, session } = await setup();
+    const before = await state(node.id);
+    const requestSession = kind === 'request-refused' ? { refused: true } : { sessionId: session.id, refused: false };
+    const text = await update(owner({ requestSession }), urn, 'bound');
+    expect(text).not.toContain('Node data merged');
+    expect(await state(node.id)).toEqual(before);
+  });
+
+  it('request-only bound session, subscription LIVE: the same update is allowed (the refusal above is the subscription gate)', async () => {
+    const { node, urn, session, subscription } = await setup();
+    await db.agentSubscription.update({ where: { userId_agentId: { userId: subscription.userId, agentId: subscription.agentId } }, data: { revokedAt: null } });
+    expect(await update(owner({ requestSession: { sessionId: session.id, refused: false } }), urn, 'live')).toContain('Node data merged');
+    expect((await state(node.id)).data).toEqual({ k: 'live' });
+  });
+});
