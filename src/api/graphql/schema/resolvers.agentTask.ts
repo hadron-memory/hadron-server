@@ -2947,7 +2947,9 @@ export async function finishParentsWithChildren(
       throw e;
     }
     const note = `${FINISHED_BY_CHILDREN_NOTE}: the last to finish was ${last.handle ?? last.id}.`;
-    const summary = (last.resultSummary ? `${note}\n\n${last.resultSummary}` : note).slice(0, TASK_SUMMARY_MAX);
+    // The child's summary is copied whole, never cut: TASK_SUMMARY_MAX bounds what a caller sends, and this text is the
+    // platform's (the note plus a summary that already passed it), so each level adds only the note's length.
+    const summary = last.resultSummary ? `${note}\n\n${last.resultSummary}` : note;
     const n = await tx.agentTask.updateMany({
       where: { id: parent.id, status: 'started', finishWithChild: true },
       data: {

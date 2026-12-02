@@ -295,5 +295,8 @@ describe('#5910: setting the flag', () => {
     expect((await row(copy.id)).finishWithChild).toBe(true);
     const off = await M.cloneAgentTask({}, { taskRef: p.id, input: { finishWithChild: false } }, ctx(mia.id));
     expect((await row(off.id)).finishWithChild).toBe(false);
+    // Explicit null keeps the source's flag, as omission does (the documented clone rule; blind P3 at d5c9fc54).
+    const nul = await M.cloneAgentTask({}, { taskRef: p.id, input: { finishWithChild: null } }, ctx(mia.id));
+    expect((await row(nul.id)).finishWithChild).toBe(true);
   });
 });

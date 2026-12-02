@@ -19122,9 +19122,12 @@ export const typeDefs = `#graphql
     #5910 (hrn:node:hadronmemory.com:specs:cor:agt:050:08, an exception to who finishes a task): when true, the platform
     finishes this task, if it is started, in the same transaction as the finish of its last direct child, once every
     direct child is finished (a cancelled, pending, started or backlog child blocks it). It takes that child's outcome,
-    summary and evidence, with the note "Finished by its children" first in its summary, and its task.finished event has
-    no actor. Per level: its own parent is finished in turn only if that parent is marked too. A parent finished this way
-    asks no session end. False unless set.
+    summary and evidence, with the note "Finished by its children" first in its summary (the child's summary is copied
+    whole, so the result may exceed the summary input limit by the note), and its task.finished event has no actor. Per
+    level: its own parent is finished in turn only if that parent is marked too. A parent finished this way asks no
+    session end. Not finished, and left started for its owner to finish by hand (who is woken as today), when the
+    copied outcome is outside the team's outcome set or the task is a review seat with no verdict at its head. A
+    cancelled child blocks it for good; clearing the flag returns the task to a finish by hand. False unless set.
     """
     finishWithChild: Boolean!
     """
@@ -20689,7 +20692,7 @@ export const typeDefs = `#graphql
     tags: [String!]
     references: [AgentTaskReferenceInput!]
     closeSessionWhenDone: Boolean
-    "#5910: left out, the clone keeps the source's flag. See AgentTask.finishWithChild."
+    "#5910: left out or null, the clone keeps the source's flag; true or false sets it. See AgentTask.finishWithChild."
     finishWithChild: Boolean
     "A priority you name and may not set is refused, as on a create; a copied one you may not set is left out."
     priority: Int
