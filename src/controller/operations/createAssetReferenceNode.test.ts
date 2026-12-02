@@ -200,9 +200,10 @@ describe('createAssetReferenceNode', () => {
     ).rejects.toMatchObject({ code: 'NOT_FOUND' });
   });
 
-  it('rejects when the TARGET memory is not writable', async () => {
-    // Readable asset, unwritable destination: a second memory in
-    // another org the caller has no role in.
+  it('rejects NOT_FOUND when the TARGET memory is neither readable nor writable (#5849: unreadable answers as missing)', async () => {
+    // Readable asset, unreadable destination: a second memory in
+    // another org the caller has no role in. A reader who cannot write keeps PERMISSION_DENIED
+    // (assetMemoryOracle5849.test.ts).
     const otherOrg = await db.organization.create({
       data: { id: generateId(), name: 'other-org', urn: 'other-org' },
     });
@@ -223,7 +224,7 @@ describe('createAssetReferenceNode', () => {
         assetRef: assetId,
         nodeUrn: `hrn:node:${otherOrg.urn}:vault:files:plan`,
       }),
-    ).rejects.toMatchObject({ code: 'PERMISSION_DENIED' });
+    ).rejects.toMatchObject({ code: 'NOT_FOUND', message: 'target memory not found' });
   });
 
   it('rejects an unknown target memory with NOT_FOUND', async () => {

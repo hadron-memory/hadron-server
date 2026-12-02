@@ -124,6 +124,11 @@ export async function createAssetReferenceNode(
     throw new AssetUploadError('NOT_FOUND', 'target memory not found');
   }
   if (!(await canWriteToMemory(db, callerAuth, targetMemoryId))) {
+    // #5849 (cor:api:140:03): a target memory the caller cannot open answers exactly as a missing one (fixed text, nothing
+    // the caller sent). Judged only after a write refusal; a caller who can open it keeps the ordinary denial.
+    if (!(await canReadMemory(db, callerAuth, targetMemoryId))) {
+      throw new AssetUploadError('NOT_FOUND', 'target memory not found');
+    }
     throw new AssetUploadError(
       'PERMISSION_DENIED',
       `memory not writable for "${input.nodeUrn}"`,

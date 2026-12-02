@@ -27,6 +27,8 @@
  *      episode and one `team.recovered` when it clears (cor:agt:050:34, Proposed).
  *  11. (#5704) end the relaunch-stuck episodes whose condition is gone and raise one `alarm.relaunch-stuck` for each
  *      episode open longer than its App's `relaunchAlarmMinutes` (cor:agt:070:01, Holger QAI answer A).
+ *  12. (#5735) raise the host-delivery alarm for each host with an overdue wake that acknowledged nothing inside the
+ *      App's window, once per episode; it runs before step 7, which holds that host's dark-worker notices.
  *
  * No claim race, unlike the scheduler: every write is idempotent on its own
  * key (the episode's unique index, a conditional wake stamp, a conditional
@@ -53,18 +55,25 @@ import { evaluateStaleSweeps, postPendingSweepSummaries } from '../lib/agentTask
 import { evaluateSaturation } from '../lib/agentTasks/saturation.js';
 import { evaluateTeamDark } from '../lib/agentTasks/teamDark.js';
 import { evaluateRelaunchStuck } from '../lib/agentTasks/relaunchStuck.js';
+import { evaluateHostDelivery } from '../lib/agentTasks/hostDelivery.js';
 
-export type TaskStallTickResult = { raised: number; woken: number; cleared: number; undeliverable: number; sessionEnds: number; hostOperationsSettled: number; contextResetsEnded: number; darkRaised: number; cadenceRaised: number; staleSweepRaised: number; sweepSummariesPosted: number; saturationRaised: number; teamDarkRaised: number; relaunchStuckRaised: number };
+export type TaskStallTickResult = { raised: number; woken: number; cleared: number; undeliverable: number; sessionEnds: number; hostOperationsSettled: number; contextResetsEnded: number; darkRaised: number; cadenceRaised: number; staleSweepRaised: number; sweepSummariesPosted: number; saturationRaised: number; teamDarkRaised: number; relaunchStuckRaised: number; hostDeliveryRaised: number };
 
 /** One pass at `now`. Each step runs even when an earlier one failed. */
 export async function taskStallTick(db: PrismaClient, now = new Date()): Promise<TaskStallTickResult> {
-  const result: TaskStallTickResult = { raised: 0, woken: 0, cleared: 0, undeliverable: 0, sessionEnds: 0, hostOperationsSettled: 0, contextResetsEnded: 0, darkRaised: 0, cadenceRaised: 0, staleSweepRaised: 0, sweepSummariesPosted: 0, saturationRaised: 0, teamDarkRaised: 0, relaunchStuckRaised: 0 };
+  const result: TaskStallTickResult = { raised: 0, woken: 0, cleared: 0, undeliverable: 0, sessionEnds: 0, hostOperationsSettled: 0, contextResetsEnded: 0, darkRaised: 0, cadenceRaised: 0, staleSweepRaised: 0, sweepSummariesPosted: 0, saturationRaised: 0, teamDarkRaised: 0, relaunchStuckRaised: 0, hostDeliveryRaised: 0 };
   // #2022: the monotonic half of `now`'s sample, so a raise decides at its own moment (stall.ts raiseStallAlarm).
   const anchor = anchorNow();
   try {
     result.raised = (await evaluateStalls(db, now, anchor)).length;
   } catch (err) {
     console.error('[task-stall] evaluation failed:', err);
+  }
+  // #5735: before the dark-worker pass, so a dark alarm raised in this pass is already held.
+  try {
+    result.hostDeliveryRaised = (await evaluateHostDelivery(db, now)).length;
+  } catch (err) {
+    console.error('[task-stall] host-delivery evaluation failed:', err);
   }
   // #2755: before the escalation below, so an episode whose conditions cleared is ended first and its next owner is not
   // woken on a stale schedule (the task alarms re-derive that inside wakeDueOwners; the dark alarm settles it here).
@@ -166,7 +175,7 @@ export async function taskStallPass(db: PrismaClient, now = new Date()): Promise
     await recordStallPass(db, now);
   } catch (err) {
     console.error('[task-stall] recording the pass failed; skipping this pass:', err);
-    return { raised: 0, woken: 0, cleared: 0, undeliverable: 0, sessionEnds: 0, hostOperationsSettled: 0, contextResetsEnded: 0, darkRaised: 0, cadenceRaised: 0, staleSweepRaised: 0, sweepSummariesPosted: 0, saturationRaised: 0, teamDarkRaised: 0, relaunchStuckRaised: 0 };
+    return { raised: 0, woken: 0, cleared: 0, undeliverable: 0, sessionEnds: 0, hostOperationsSettled: 0, contextResetsEnded: 0, darkRaised: 0, cadenceRaised: 0, staleSweepRaised: 0, sweepSummariesPosted: 0, saturationRaised: 0, teamDarkRaised: 0, relaunchStuckRaised: 0, hostDeliveryRaised: 0 };
   }
   return taskStallTick(db, now);
 }

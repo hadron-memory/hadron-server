@@ -59,6 +59,62 @@ export interface ValidationReport {
   skippedChecks: SkippedCheck[];
 }
 
+/** Why a per-node schema check did not run (#5736). `NO_MEMORY_SCHEMA` wins when both hold. */
+export type NodeSchemaNotApplicableReason = 'NO_MEMORY_SCHEMA' | 'NO_OBJECT_TYPE';
+
+export type NodeSchemaVerdict =
+  | { status: 'CONFORMS' }
+  | { status: 'VIOLATES'; violation: string }
+  | { status: 'NOT_APPLICABLE'; reason: NodeSchemaNotApplicableReason };
+
+/**
+ * The ONE per-node schema decision (#5736, cor:api:280:01 "one verdict"): `validateMemoryNodes` records a `SCHEMA` finding
+ * from it and `checkNodeSchema` / `hadron_check_node_schema` answer from it, so the memory report and the per-node read
+ * cannot disagree. A check that did not run is named, not folded into conformance: no memory schema, or a node with no
+ * object type (blank counts as none, #725 `normalizeObjectType`). Only a schema violation is caught; any other fault
+ * propagates.
+ */
+export function judgeNodeSchema(
+  schema: MemorySchema | null | undefined,
+  rawObjectType: string | null | undefined,
+  properties: Record<string, unknown> | null,
+): NodeSchemaVerdict {
+  if (schema == null) return { status: 'NOT_APPLICABLE', reason: 'NO_MEMORY_SCHEMA' };
+  const objectType = normalizeObjectType(rawObjectType);
+  if (objectType == null) return { status: 'NOT_APPLICABLE', reason: 'NO_OBJECT_TYPE' };
+  try {
+    validateNodeAgainstSchema(schema, objectType, properties);
+  } catch (e) {
+    if (e instanceof NodeSchemaViolation) return { status: 'VIOLATES', violation: e.message };
+    throw e;
+  }
+  return { status: 'CONFORMS' };
+}
+
+/**
+ * One node against its memory's schema (#5736): loads that node and its memory's schema and nothing else, so the
+ * memory-wide scan and its 1000-finding cap are out of the picture. `mayRead` is the caller's node-content gate on the
+ * node's memory; it runs BEFORE any schema work, and a refusal answers null exactly as a gone or deleted node does, so
+ * the two cannot be told apart from the result. Null when the node is gone, deleted or not readable.
+ */
+export async function checkNodeSchemaById(
+  db: PrismaClient,
+  nodeId: string,
+  mayRead: (memoryId: string) => Promise<boolean>,
+): Promise<{ nodeId: string; nodeLoc: string; memoryId: string; memoryUrn: string | null; verdict: NodeSchemaVerdict } | null> {
+  const node = await db.node.findFirst({
+    where: { id: nodeId, deletedAt: null },
+    select: { id: true, loc: true, memoryId: true, objectType: true, properties: true, memory: { select: { schema: true, urn: true } } },
+  });
+  if (!node || !(await mayRead(node.memoryId))) return null;
+  const verdict = judgeNodeSchema(
+    node.memory?.schema as unknown as MemorySchema | null,
+    node.objectType,
+    (node.properties ?? null) as Record<string, unknown> | null,
+  );
+  return { nodeId: node.id, nodeLoc: node.loc, memoryId: node.memoryId, memoryUrn: node.memory?.urn ?? null, verdict };
+}
+
 /**
  * Run every applicable check over a memory's nodes.
  *
@@ -223,23 +279,18 @@ export async function validateMemoryNodes(
         detail: node.embeddingError?.trim() || 'unknown',
       });
     }
-    if (conformanceSchema != null && auditObjectType != null) {
-      try {
-        validateNodeAgainstSchema(
-          conformanceSchema,
-          auditObjectType,
-          (node.properties ?? null) as Record<string, unknown> | null,
-        );
-      } catch (e) {
-        if (e instanceof NodeSchemaViolation) {
-          record({
-            kind: 'SCHEMA',
-            nodeId: node.id,
-            nodeLoc: node.loc,
-            detail: e.message,
-          });
-        } else throw e;
-      }
+    const schemaVerdict = judgeNodeSchema(
+      conformanceSchema,
+      node.objectType,
+      (node.properties ?? null) as Record<string, unknown> | null,
+    );
+    if (schemaVerdict.status === 'VIOLATES') {
+      record({
+        kind: 'SCHEMA',
+        nodeId: node.id,
+        nodeLoc: node.loc,
+        detail: schemaVerdict.violation,
+      });
     }
   }
 
