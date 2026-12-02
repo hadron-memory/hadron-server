@@ -104,3 +104,16 @@ it.each(['scope', 'test-shard'])('#5947 %s leaves file-count headroom for the in
   const shards = job === 'scope' ? shardList(count, total, publicMaximum).length : publicMaximum;
   expect(Math.ceil(count / shards)).toBeLessThanOrEqual(250);
 });
+
+it('#5947 never gives a related shard more files than a full shard', () => {
+  const workflow = parse(readFileSync('.github/workflows/test.yml', 'utf8'));
+  const fullMaximum = workflow.jobs['test-shard'].strategy.matrix.shard.length;
+  const relatedMaximum = Number(workflow.jobs.scope.env.SHARD_TOTAL);
+  for (const total of [17, 2400, 2455]) {
+    const fullCeiling = Math.ceil(total / fullMaximum);
+    for (let count = 1; count <= total; count++) {
+      const shards = shardList(count, total, relatedMaximum).length;
+      expect(Math.ceil(count / shards), `${count}/${total} selected over ${shards} shards`).toBeLessThanOrEqual(fullCeiling);
+    }
+  }
+});
