@@ -683,11 +683,12 @@ async function writeNodeCoreRaw(
       // #5485 (Ask 1) — the task doors give a runnable node the role `task` when it has none, and a task retired
       // through its door leaves no task-family role behind (the database refuses one on a row that is not runnable).
       // Before the governed gate, so that gate and every later check judge the role that will be written.
-      // #5489 review (Bindi F4): every door gives a runnable roleless result the role `task`, create and update alike; only a
-      // task door clears the role of a task it retires. A task-family role left on a result that is not runnable is refused
-      // later, on the locked row and after the access and authoring gates (`assertTaskRoleRunnable`, Ella F1, Bob P2).
-      {
-        const role = taskDoorRole(mode === 'update' ? 'update' : 'create', existing, input, { ownsTask: opts?.ownsKind === 'task' });
+      // #5485 / #5489 review (Bindi F4): a task door gives a runnable roleless result the role `task`, create and update
+      // alike, and clears the role of a task it retires. Generic doors are left alone: they never produce a runnable node
+      // (the governed gate below refuses one). A task-family role left on a result that is not runnable is refused later, on
+      // the locked row and after the access and authoring gates (`assertTaskRoleRunnable`, Ella F1, Bob P2), on every door.
+      if (opts?.ownsKind === 'task') {
+        const role = taskDoorRole(mode === 'update' ? 'update' : 'create', existing, input);
         if (role !== undefined) input = { ...input, role };
       }
 

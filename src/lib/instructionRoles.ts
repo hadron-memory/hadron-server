@@ -83,14 +83,14 @@ export function modernTaskKind<T extends { nodeType?: string | null; role?: stri
 }
 
 /**
- * #5485 Ask 1 — the role a write leaves on a node, judged on the RESULTING state (the input over the existing row).
+ * #5485 Ask 1 — the role a TASK DOOR writes, judged on the RESULTING state (the input over the existing row).
  *
- * - A runnable result with no role gets `task`, on every door that reaches it (create OR update, task door or generic),
- *   so what the doors write matches what the migration made of the rows before it (#5489 review, Bindi F4): no later pass
- *   gives a runnable node its role.
- * - A task retired through a task door (`ownsTask`, `isRunnable` cleared, no role named) leaves no task-family role
- *   behind. A generic door does NOT clear it: that write is refused (`assertTaskRoleRunnable`), because a governed role
- *   must never disappear as a side effect of a write that did not name it.
+ * - A runnable result with no role gets `task`, create OR update (#5489 review, Bindi F4: a node promoted, or one already
+ *   runnable and roleless), so what the doors write matches what the migration made of the rows before it. Generic doors
+ *   never produce a runnable node (the governed gate refuses one), so this is the task doors' rule only.
+ * - A task retired through its door (`isRunnable` cleared, no role named) leaves no task-family role behind. A generic
+ *   door does NOT clear it: that write is refused (`assertTaskRoleRunnable`), because a governed role must never disappear
+ *   as a side effect of a write that did not name it.
  *
  * `undefined` means "leave the input's role as it is". A role the caller names is never replaced.
  */
@@ -98,13 +98,12 @@ export function taskDoorRole(
   mode: 'create' | 'update',
   existing: { role?: string | null; isRunnable?: boolean | null } | null | undefined,
   input: { role?: string | null; isRunnable?: boolean | null },
-  opts: { ownsTask?: boolean } = { ownsTask: true },
 ): string | null | undefined {
   void mode; // both modes judge the same resulting state: a create over a tombstone keeps the tombstone's omitted fields
   const runnable = (input.isRunnable === undefined ? existing?.isRunnable : input.isRunnable) === true;
   const role = input.role === undefined ? (existing?.role ?? null) : input.role;
   if (runnable) return role == null ? TASK_ROLE : undefined;
-  return opts.ownsTask && input.role === undefined && isTaskRole(role) ? null : undefined;
+  return input.role === undefined && isTaskRole(role) ? null : undefined;
 }
 
 /** #5489 review (Ella F1, Bob P2): the one refusal for a task-family role on a node that is not runnable. */
