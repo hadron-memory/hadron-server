@@ -22,21 +22,25 @@ const SAFE_LABEL = /^[A-Za-z_$][\w$]{0,60}$/;
 /**
  * The top frame of `error`'s stack that lies inside this checkout and outside `node_modules`, or undefined.
  *
- * Only the lines AFTER the message are read: a message can span lines and carry a line shaped like a frame, so the
- * message is located in the stack and skipped. When it cannot be located (a stack replaced by other code) no frame is
- * logged: provenance that cannot be established is omitted.
+ * The stack's header (its name and message) is skipped as ONE exact prefix: the stack must start with
+ * `<name>: <message>` for the error's current name, its class name or the default `Error`, and only the lines after
+ * that header are read. A message or name can span lines and carry a line shaped like a frame, and a stack formatted
+ * before the message or name was changed no longer starts with the current header; in every such case provenance
+ * cannot be established and no frame is logged (nothing searches the text for the message).
  */
 export function sourceFrame(error: unknown, root: string = process.cwd()): string | undefined {
   if (!(error instanceof Error) || typeof error.stack !== 'string') return undefined;
   const message = typeof error.message === 'string' ? error.message : '';
-  let body = error.stack;
-  if (message) {
-    const at = body.indexOf(message);
-    if (at < 0 || at > 200) return undefined;
-    body = body.slice(at + message.length);
-  } else if (!body.split('\n', 1)[0].includes(':') && !/^\s+at /.test(body.split('\n', 1)[0])) {
-    return undefined;
+  const names = new Set<string>(['Error']);
+  if (typeof error.name === 'string') names.add(error.name);
+  if (typeof error.constructor?.name === 'string') names.add(error.constructor.name);
+  const stack = error.stack;
+  let body: string | undefined;
+  for (const name of names) {
+    const header = message ? `${name}: ${message}` : name;
+    if (stack.startsWith(header) && (stack.length === header.length || stack[header.length] === '\n')) { body = stack.slice(header.length); break; }
   }
+  if (body === undefined) return undefined;
   for (const line of body.split('\n')) {
     const m = FRAME_LINE.exec(line);
     if (!m) continue;

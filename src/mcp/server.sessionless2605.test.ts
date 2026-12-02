@@ -684,6 +684,19 @@ describe('#5480 fix head: provenance of the fingerprint (blind P1, SEC10 P3), an
     expect(JSON.stringify(sessionlessFaultFields(forged))).not.toContain(SENTINEL);
   });
 
+  it('a stack formatted before the message was trimmed yields no frame, and a name that carries the forged line cannot place one', () => {
+    const stale = new TypeError(`${SENTINEL}\n    at evil (${process.cwd()}/src/mcp/${SENTINEL}.ts:1:1)`);
+    void stale.stack; // format the stack with the full message first
+    stale.message = SENTINEL.slice(0, 13);
+    expect(sourceFrame(stale)).toBeUndefined();
+    expect(JSON.stringify(sessionlessFaultFields(stale))).not.toContain(SENTINEL);
+
+    const named = new TypeError('m');
+    named.stack = `${SENTINEL}\n    at evil (${process.cwd()}/src/mcp/${SENTINEL}.ts:1:1): m\n    at real (${process.cwd()}/src/mcp/x.ts:1:1)`;
+    expect(sourceFrame(named)).toBeUndefined();
+    expect(JSON.stringify(sessionlessFaultFields(named))).not.toContain(SENTINEL);
+  });
+
   it('a stack the message cannot be located in yields no frame', () => {
     const e = new TypeError('real message');
     e.stack = `TypeError: something else entirely\n    at f (${process.cwd()}/src/mcp/x.ts:1:1)`;
