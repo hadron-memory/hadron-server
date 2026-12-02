@@ -6,6 +6,8 @@ import { tmpdir } from 'node:os';
 import * as train from './merge-train.mjs';
 
 const HEAD = 'a'.repeat(40);
+const TASK1 = '1'.repeat(32);
+const TASK2 = '2'.repeat(32);
 const batch = { head: HEAD, prs: [5812, 5832], suite: 'PASS', wallSeconds: 240, dropped: [5879], pushedAt: '2026-12-02T15:00:00Z', signature: '— Test Operator', prHeads: { 5812: 'c'.repeat(40), 5832: 'e'.repeat(40) }, mergeTasks: { 5812: 'AT0.1.1', 5832: 'AT0.2.1' } };
 
 describe('#5907 record', () => {
@@ -28,7 +30,7 @@ describe('#5907 record', () => {
         const number = parent ? Number(parent.slice(5)) : Number(url.split('/').at(-1));
         const build = { id: `build${number}`, handle: `AT0.${number}`, parentTaskId: 'external', status: 'STARTED' };
         const completion = { id: `completion${number}`, handle: `AT0.${number}.1`, parentTaskId: build.id, status: 'STARTED', assignee: { id: 'manager' }, properties: {} };
-        const merge = { id: `merge${number}`, handle: batch.mergeTasks[number as 5812 | 5832], parentTaskId: completion.id, status: 'STARTED', assignee: { name: 'Maren' }, createdBy: { id: 'manager' }, properties: {} };
+        const merge = { id: number === 5812 ? TASK1 : TASK2, handle: batch.mergeTasks[number as 5812 | 5832], parentTaskId: completion.id, status: 'STARTED', assignee: { name: 'Maren' }, createdBy: { id: 'manager' }, properties: {} };
         return { code: 0, stdout: JSON.stringify({ tasks: parent ? [completion] : [build, completion, merge], hasMore: false }), stderr: '' };
       }
       if (cmd === 'gh' && args[0] === 'api' && args[1].includes('/compare/'))
@@ -80,7 +82,7 @@ describe('#5907 record', () => {
       const output: string[] = [], errors: string[] = [];
       expect(train.main(['record', '--result', path, '--signature', batch.signature], { run: w.run, out: (s: string) => output.push(s), err: (s: string) => errors.push(s) })).toBe(0);
       expect(errors).toEqual([]);
-      expect(output.join('\n')).toContain('hadron team task finish AT0.1.1');
+      expect(output.join('\n')).toContain(`hadron team task finish ${TASK1}`);
       expect(w.messages).toHaveLength(1);
     } finally { unlinkSync(path); unlinkSync(`${path}.push.json`); rmdirSync(dir); }
   });
@@ -123,7 +125,7 @@ describe('#5907 record', () => {
       const r = w.run(cmd, args);
       if (cmd === 'hadron' && args[2] === 'list' && args.includes('--ref')) {
         const page = JSON.parse(r.stdout);
-        const merge = page.tasks.find((t: { id: string }) => t.id.startsWith('merge'));
+        const merge = page.tasks.find((t: { id: string }) => t.id === TASK1);
         page.tasks.push({ ...merge, id: 'another-merge', handle: 'AT0.3.1' });
         return { ...r, stdout: JSON.stringify(page) };
       }

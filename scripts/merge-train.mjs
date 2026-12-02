@@ -389,7 +389,10 @@ export function resolveRecordTask(run, repo, number, expectedHead, operator) {
   const children = page(['--parent', builds[0].id]);
   const row = classify({ repo, number, operator, buildTasks: builds, children, tasks: [...byId.values()] });
   if (!row.merge) throw new DataError(`open merge task for #${number} cannot be identified`);
-  return row.merge;
+  const matches = [...byId.values()].filter((t) => t.handle === row.merge);
+  if (matches.length !== 1 || !/^[0-9a-f]{32}$/.test(matches[0].id))
+    throw new DataError(`merge task ID for #${number} unavailable`);
+  return matches[0].id;
 }
 
 /** Record one verified pushed batch. Reads the actual remote before the first write. */
