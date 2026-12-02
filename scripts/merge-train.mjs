@@ -46,10 +46,19 @@
  * - The priority: the merge task's `properties.priority`, exactly `P1`, `P2`, `P3` or `P4`; absent or null is P4. Any
  *   other value is unreadable and HELD. (Only a coordinator may ask for P1 or P2; who wrote the property is not
  *   recorded on the task, so the script cannot check it, and the operator does.)
- * - A migration PR's preflight receipt: a comment on this PR by a repository member (author association OWNER, MEMBER
- *   or COLLABORATOR) in the receipt format of `hrn:node:hadronmemory.com:dev:ops:alpha:prod-preflight-receipts` §5: its
- *   first line is `PROD PREFLIGHT RECEIPT — PASS` and one line is `PR: <repo name>#<n> at <full head SHA>`. A FAIL
- *   receipt, one for another PR or head, an abbreviated SHA, or a comment that only names the head is no receipt.
+ * - A migration PR's preflight receipt (`judgePreflight`, shared with the #5906 push guard; Xenophon's ruling on #5903,
+ *   runbook `hrn:node:hadronmemory.com:dev:ops:alpha:prod-preflight-receipts` §5 and §6): a comment on this PR by a
+ *   repository member (author association OWNER, MEMBER or COLLABORATOR) whose first line is
+ *   `PROD PREFLIGHT RECEIPT — PASS`, with a line `PR: <repo name>#<n> at <full SHA>` and one `<dir> sha256 <hash>` per
+ *   migration. It is bound to the migrations, not the head: it holds at a later head while every listed hash equals
+ *   the sha256 of that `migration.sql` at the PR head (`gh api repos/<repo>/contents/<path>?ref=<head>`, base64), and
+ *   it lists every migration the PR adds or changes. HELD when: no such receipt (a FAIL one, one for another PR, or a
+ *   non-member's is none); a hash changed or a migration is not listed; the receipt is over 72 hours old; or main has
+ *   gained a migration since the receipt (a directory in main's `prisma/migrations` that is neither in the tree at the
+ *   receipt's SHA nor the PR's own; `gh api repos/<repo>/git/trees/<ref>:prisma/migrations`). Whether that newer
+ *   migration touches the same tables is the operator's call; the script never passes it. A change under
+ *   `prisma/migrations/` that is not a present `migration.sql` (a removed or renamed-away migration, a lock file) has no
+ *   hash to check and is HELD on its own.
  *
  * ## The train (#5903; Holger's rulings 5 and 6)
  *
@@ -63,6 +72,7 @@
  * holds, reads and stores no credential.
  */
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 
 export const DEFAULT_REPO = 'hadron-memory/hadron-server';
@@ -84,6 +94,10 @@ export const HELD = Object.freeze({
   MERGE_TASK_NOT_OPERATOR: 'MERGE_TASK_NOT_OPERATOR',
   MERGE_TASK_UNREADABLE: 'MERGE_TASK_UNREADABLE',
   PREFLIGHT_NO_RECEIPT: 'PREFLIGHT_NO_RECEIPT',
+  PREFLIGHT_HASH_CHANGED: 'PREFLIGHT_HASH_CHANGED',
+  PREFLIGHT_RECEIPT_STALE: 'PREFLIGHT_RECEIPT_STALE',
+  PREFLIGHT_MAIN_MIGRATION: 'PREFLIGHT_MAIN_MIGRATION',
+  MIGRATION_UNVERIFIABLE: 'MIGRATION_UNVERIFIABLE',
   DATA_UNAVAILABLE: 'DATA_UNAVAILABLE',
 });
 
@@ -105,6 +119,9 @@ const DEFAULT_PRIORITY = 'P4';
 const FILES_CAP = 3000;
 const TRUSTED_ASSOCIATIONS = new Set(['OWNER', 'MEMBER', 'COLLABORATOR']);
 const OPEN = new Set(['PENDING', 'STARTED']);
+/** A receipt older than this at merge is HELD (runbook §6). */
+export const RECEIPT_MAX_AGE_MS = 72 * 60 * 60 * 1000;
+const MIGRATION_SQL = /^prisma\/migrations\/([^/]+)\/migration\.sql$/;
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Facts read from a task or a comment
@@ -122,23 +139,77 @@ export function mergePriority(task) {
 }
 
 /**
- * Whether one comment body is a PASSING preflight receipt for PR `number` of `repo` at `head`, in the runbook's format
- * (ops:alpha:prod-preflight-receipts §5): first line `PROD PREFLIGHT RECEIPT — PASS` (bold allowed), and a line
- * `PR: <repo name>#<n> at <full head SHA>` (the SHA may be in backticks). A quoted receipt is not one.
+ * Parse one comment body as a PASSING preflight receipt in the runbook's format (§5), or return null. First line
+ * `PROD PREFLIGHT RECEIPT — PASS` (bold allowed); a line `PR: <repo name>#<n> at <40-hex SHA>` (the SHA may be in
+ * backticks); each `<migration dir> sha256 <64-hex>` pair anywhere in the body (a `prisma/migrations/…/migration.sql`
+ * path and backticks allowed). A quoted receipt is not one: the first line must be the header.
+ * Returns `{ repoName, number, sha, hashes: Map<dir, sha256> }`.
  */
-export function isReceiptAt(body, { repo, number, head }) {
-  if (!/^[0-9a-f]{40}$/.test(head ?? '')) return false;
+export function parseReceipt(body) {
   const lines = String(body ?? '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
   const first = (lines[0] ?? '').replace(/^[*_#\s]+|[*_\s]+$/g, '');
-  if (!/^PROD PREFLIGHT RECEIPT\s*[—–-]+\s*PASS\b/.test(first)) return false;
-  const name = repo.split('/')[1];
-  return lines.some((l) => {
+  if (!/^PROD PREFLIGHT RECEIPT\s*[—–-]+\s*PASS\b/.test(first)) return null;
+  let pr = null;
+  for (const l of lines) {
     const m = /^PR:\s*(\S+)#(\d+)\s+at\s+`?([0-9a-f]+)`?(?:\s|$)/.exec(l);
-    return Boolean(m && m[1] === name && Number(m[2]) === number && m[3] === head);
-  });
+    if (m) { pr = m; break; }
+  }
+  if (!pr || !/^[0-9a-f]{40}$/.test(pr[3])) return null;
+  const hashes = new Map();
+  for (const m of String(body).matchAll(/`?(?:prisma\/migrations\/)?(\d{14}_[A-Za-z0-9_-]+)(?:\/migration\.sql)?`?\s+sha256\s+`?([0-9a-f]{64})\b/g)) hashes.set(m[1], m[2]);
+  return { repoName: pr[1], number: Number(pr[2]), sha: pr[3], hashes };
 }
 
-const isMigration = (path) => path.startsWith('prisma/migrations/');
+/**
+ * The preflight verdict for a migration PR (runbook §6, Xenophon's ruling on #5903); the #5906 push guard calls it too.
+ * `p` is `{ repo, number, migrations: Map<dir, sha256 at the PR head>, unverifiable: [path], comments: [{id, url, assoc,
+ * body, createdAt}], trees: Map<sha, Set<dir>> (migration dirs at each receipt's SHA), mainMigrations: Set<dir>, now }`.
+ * Returns `{ migration, receipt, reasons: [{code, detail}] }`; no reasons means the receipt holds.
+ */
+export function judgePreflight(p) {
+  const reasons = [];
+  const held = (code, detail) => reasons.push({ code, detail });
+  const migration = p.migrations.size > 0 || p.unverifiable.length > 0;
+  if (!migration) return { migration, receipt: null, reasons };
+  for (const path of p.unverifiable) held(HELD.MIGRATION_UNVERIFIABLE, `${path} changes under prisma/migrations/ with no migration.sql at the head to hash: the operator decides`);
+  if (p.migrations.size === 0) return { migration, receipt: null, reasons };
+
+  const name = p.repo.split('/')[1];
+  const receipts = p.comments
+    .filter((c) => TRUSTED_ASSOCIATIONS.has(c.assoc))
+    .map((c) => ({ c, r: parseReceipt(c.body) }))
+    .filter(({ r }) => r && r.repoName === name && r.number === p.number)
+    .sort((a, b) => b.c.id - a.c.id);
+  if (receipts.length === 0) {
+    held(HELD.PREFLIGHT_NO_RECEIPT, 'a migration PR with no member PASS preflight receipt for this PR');
+    return { migration, receipt: null, reasons };
+  }
+
+  const problems = ({ c, r }) => {
+    const out = [];
+    for (const [dir, hash] of p.migrations) {
+      const listed = r.hashes.get(dir);
+      if (!listed) out.push({ code: HELD.PREFLIGHT_HASH_CHANGED, detail: `${dir} is not listed in the receipt` });
+      else if (listed !== hash) out.push({ code: HELD.PREFLIGHT_HASH_CHANGED, detail: `${dir} sha256 is ${hash.slice(0, 12)} at the head, ${listed.slice(0, 12)} in the receipt` });
+    }
+    for (const dir of r.hashes.keys()) if (!p.migrations.has(dir)) out.push({ code: HELD.PREFLIGHT_HASH_CHANGED, detail: `the receipt lists ${dir}, which the PR no longer adds or changes` });
+    const at = Date.parse(c.createdAt ?? '');
+    if (!Number.isFinite(at)) out.push({ code: HELD.PREFLIGHT_RECEIPT_STALE, detail: 'the receipt has no readable time' });
+    else if (p.now - at > RECEIPT_MAX_AGE_MS) out.push({ code: HELD.PREFLIGHT_RECEIPT_STALE, detail: `the receipt is ${Math.floor((p.now - at) / 3600000)} h old (over 72 h)` });
+    const then = p.trees.get(r.sha);
+    if (!then) out.push({ code: HELD.DATA_UNAVAILABLE, detail: `migrations at the receipt's ${short(r.sha)} were not read` });
+    else {
+      const newer = [...p.mainMigrations].filter((d) => !then.has(d) && !p.migrations.has(d)).sort();
+      if (newer.length) out.push({ code: HELD.PREFLIGHT_MAIN_MIGRATION, detail: `main gained ${newer.join(', ')} since the receipt: same tables is the operator's call` });
+    }
+    return out;
+  };
+  const good = receipts.find((x) => problems(x).length === 0);
+  if (good) return { migration, receipt: good.c.url, reasons };
+  reasons.push(...problems(receipts[0]));
+  return { migration, receipt: null, reasons };
+}
+
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Classification: pure, over the facts `collect` gathers
@@ -197,15 +268,13 @@ export function classify(facts) {
   }
 
   if ((facts.fileEntries ?? 0) >= FILES_CAP) held(HELD.DATA_UNAVAILABLE, `files: ${facts.fileEntries} entries, at GitHub's ${FILES_CAP}-file cap, so the list may be cut short`);
-  const migration = (facts.files ?? []).some(isMigration);
-  let receipt = null;
-  if (migration) {
-    const found = (facts.comments ?? [])
-      .filter((c) => TRUSTED_ASSOCIATIONS.has(c.assoc) && isReceiptAt(c.body, { repo: facts.repo, number: facts.number, head }))
-      .sort((a, b) => b.id - a.id)[0];
-    receipt = found?.url ?? null;
-    if (!found) held(HELD.PREFLIGHT_NO_RECEIPT, `a migration PR with no PASS preflight receipt at ${short(head)}`);
-  }
+  const pre = judgePreflight({
+    repo: facts.repo, number: facts.number, comments: facts.comments ?? [], now: facts.now,
+    migrations: facts.migrations ?? new Map(), unverifiable: facts.unverifiable ?? [],
+    trees: facts.receiptTrees ?? new Map(), mainMigrations: facts.mainMigrations ?? new Set(),
+  });
+  for (const r of pre.reasons) held(r.code, r.detail);
+  const { migration, receipt } = pre;
 
   const seats = (facts.readiness?.slots ?? []).map((x) => ({ slot: x.slot, verdict: x.verdict ?? null, state: x.state ?? null, task: x.currentTaskId ?? null, head: x.head ?? null, counts: x.counts === true }));
   return {
@@ -291,9 +360,9 @@ export function openPulls(run, repo) {
 }
 
 /** Gather the facts for one PR. A failed command becomes an error in `facts.errors`, never a silent pass. */
-export function collect(run, repo, number, operator) {
+export function collect(run, repo, number, operator, now = Date.now()) {
   const url = `https://github.com/${repo}/pull/${number}`;
-  const facts = { repo, number, url, operator: operator ?? null, errors: [] };
+  const facts = { repo, number, url, operator: operator ?? null, now, errors: [] };
   const step = (what, fn) => {
     try { return fn(); } catch (e) {
       if (!(e instanceof DataError)) throw e;
@@ -308,10 +377,10 @@ export function collect(run, repo, number, operator) {
   };
 
   facts.pr = step('pull', () => runJson(run, 'gh', ['api', `repos/${repo}/pulls/${number}`, '--jq', '{draft, head: .head.sha, ref: .head.ref, state: .mergeable_state, prState: .state}']).value);
-  const entries = step('files', () => runJsonLines(run, 'gh', ['api', `repos/${repo}/pulls/${number}/files?per_page=100`, '--paginate', '--jq', '.[] | {f: .filename, p: .previous_filename}']));
+  const entries = step('files', () => runJsonLines(run, 'gh', ['api', `repos/${repo}/pulls/${number}/files?per_page=100`, '--paginate', '--jq', '.[] | {f: .filename, p: .previous_filename, s: .status}']));
   facts.fileEntries = entries?.length;
-  facts.files = entries?.flatMap((e) => [e.f, e.p].filter((x) => typeof x === 'string'));
-  facts.comments = step('comments', () => runJsonLines(run, 'gh', ['api', `repos/${repo}/issues/${number}/comments?per_page=100`, '--paginate', '--jq', '.[] | {id, url: .html_url, assoc: .author_association, body}']));
+  facts.comments = step('comments', () => runJsonLines(run, 'gh', ['api', `repos/${repo}/issues/${number}/comments?per_page=100`, '--paginate', '--jq', '.[] | {id, url: .html_url, assoc: .author_association, createdAt: .created_at, body}']));
+  collectMigrations(run, repo, facts, entries ?? [], step);
 
   const byId = new Map();
   for (const t of [...page('tasks by reference', ['--ref', url, '--ref-kind', 'pull-request']), ...page('tasks by source', ['--source', url])]) byId.set(t.id, t);
@@ -339,12 +408,55 @@ export function collect(run, repo, number, operator) {
   return facts;
 }
 
+/**
+ * The migration facts `judgePreflight` needs: the sha256 of each present `migration.sql` the PR adds or changes, at the
+ * PR head; the other paths under `prisma/migrations/` (unverifiable); and, when there is a migration, the migration
+ * directories on main now and at each member receipt's SHA.
+ */
+function collectMigrations(run, repo, facts, entries, step) {
+  facts.migrations = new Map();
+  facts.unverifiable = [];
+  for (const e of entries) {
+    for (const path of [e.f, e.p]) {
+      if (typeof path !== 'string' || !path.startsWith('prisma/migrations/')) continue;
+      const m = MIGRATION_SQL.exec(path);
+      if (m && path === e.f && e.s !== 'removed') facts.migrations.set(m[1], null);
+      else if (!facts.unverifiable.includes(path)) facts.unverifiable.push(path);
+    }
+  }
+  if (facts.migrations.size === 0) return;
+  const head = facts.pr?.head;
+  for (const dir of [...facts.migrations.keys()]) {
+    const hash = head ? step(`sha256 of ${dir}`, () => {
+      const r = runJson(run, 'gh', ['api', `repos/${repo}/contents/prisma/migrations/${dir}/migration.sql?ref=${head}`, '--jq', '{encoding, content}']).value;
+      if (r?.encoding !== 'base64' || typeof r.content !== 'string') throw new DataError(`gh api contents of ${dir} gave no base64 content`);
+      return createHash('sha256').update(Buffer.from(r.content.replace(/\s/g, ''), 'base64')).digest('hex');
+    }) : undefined;
+    if (hash) facts.migrations.set(dir, hash);
+    else { facts.migrations.delete(dir); if (!head) facts.errors.push(`sha256 of ${dir}: no PR head`); }
+  }
+  const dirs = (ref) => {
+    const r = runJson(run, 'gh', ['api', `repos/${repo}/git/trees/${ref}:prisma/migrations`, '--jq', '{truncated, dirs: [.tree[] | select(.type == "tree") | .path]}']).value;
+    if (r?.truncated !== false || !Array.isArray(r.dirs)) throw new DataError(`gh api trees of ${ref} is truncated or unreadable`);
+    return new Set(r.dirs);
+  };
+  facts.mainMigrations = step('migrations on main', () => dirs('main'));
+  facts.receiptTrees = new Map();
+  for (const c of facts.comments ?? []) {
+    if (!TRUSTED_ASSOCIATIONS.has(c.assoc)) continue;
+    const r = parseReceipt(c.body);
+    if (!r || facts.receiptTrees.has(r.sha)) continue;
+    const t = step(`migrations at ${short(r.sha)}`, () => dirs(r.sha));
+    if (t) facts.receiptTrees.set(r.sha, t);
+  }
+}
+
 /** `list`: one row per PR. */
-export function list(run, { repo = DEFAULT_REPO, prs = [], operator = null } = {}) {
+export function list(run, { repo = DEFAULT_REPO, prs = [], operator = null, now = Date.now() } = {}) {
   let numbers = prs;
   if (numbers.length === 0) numbers = openPulls(run, repo).filter((p) => !p.draft).map((p) => p.number);
   return numbers.map((n) => {
-    const facts = collect(run, repo, n, operator);
+    const facts = collect(run, repo, n, operator, now);
     return { number: n, head: facts.pr?.head ?? null, mergeableState: facts.pr?.state ?? null, ...classify(facts) };
   });
 }
