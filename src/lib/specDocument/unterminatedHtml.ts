@@ -42,6 +42,9 @@
  * The markers are read past and never changed. A raw reader takes a quote marker for a `>`, so a construct inside a quote may not cross a line.
  * Limits, pinned in unterminatedHtmlRender5151.test.ts: a tag whose attribute Markdown does not accept, a type 1 end tag alone on a line,
  * `<!-->` at the head of a line, and a four-space continuation of a list item.
+ * #5459: a hidden raw-text start split across lines is handled only with a plain prefix and no later tag, or a balanced
+ * plain inline tail. Other contexts stay as main left them: for example `</ <xmp\nfoo>\n<div>text</div>` still loses
+ * the next anchor in all three tested Markdown readers. Broader coverage is #5966.
  *
  * Cost: one linear scan per escape, each from the start of the escaped text (an open construct may hide another, and an open
  * `<template>` stays open after a later construct is escaped), at most {@link MAX_RESTARTS} times; a text that needs more has
@@ -69,6 +72,27 @@ const BARE_DECL_BRACKET_HIDES_RAW_START =
  * #5324 — the same test serves a line-head `<div/` (`at` is its `<`), where a browser reads the hidden tag as an attribute of the tag that
  * ends at `close`: what lies between `at + 2` and the hidden tag is the rest of the block name and its `/`, which rule nothing out.
  */
+/** A deliberately narrow suffix that cannot leave HTML raw text or markup containers open after an escape. */
+function balancedPlainInlineTail(text: string, from: number): boolean {
+  const tags: string[] = [];
+  const tag = /<\/?(?:a|b|i|em|strong|span)>/iy;
+  for (let i = from; i < text.length;) {
+    if (text[i] !== '<') {
+      if (!/[A-Za-z0-9 .,!?:;\t\n]/.test(text[i])) return false;
+      i += 1;
+      continue;
+    }
+    tag.lastIndex = i;
+    const m = tag.exec(text);
+    if (m === null) return false;
+    const end = m[0][1] === '/';
+    const name = m[0].slice(end ? 2 : 1, -1).toLowerCase();
+    if (end) { if (tags.pop() !== name) return false; } else tags.push(name);
+    i = tag.lastIndex;
+  }
+  return tags.length === 0;
+}
+
 function bogusHiddenTag(text: string, at: number, close: number, ctx: () => HiddenContext): number {
   const body = text.slice(at + 2, close + 1);
   const raw = RAW_TEXT_START.exec(body);
@@ -83,7 +107,11 @@ function bogusHiddenTag(text: string, at: number, close: number, ctx: () => Hidd
   // the stricter test stands there too.
   const strict = /[<`\\]/.test(before);
   const ruledOut = at < ctx().escapedFrom || before.includes('\r') ? strict : maskedRuledOut(text, ctx(), at, close, before);
-  if (ruledOut || before.split('\n').length > 2 || !CM_OPEN_TAG.test(body.slice(raw.index)) || body.includes('\n', raw.index)) return -1;
+  const rawTag = body.slice(raw.index);
+  if (ruledOut || before.split('\n').length > 2 || !CM_OPEN_TAG.test(rawTag) || /\n[ \t]*>/.test(rawTag)) return -1;
+  // Limit multiline starts to a plain prefix and either no later tags or a balanced, plain inline tail. In other contexts
+  // keep main's one-line rule: escaping here can otherwise uncover a raw element or alter a reader's block structure.
+  if (rawTag.includes('\n') && (ctx().plainPrefixEnd < at || (ctx().lastLt > close && !balancedPlainInlineTail(text, close + 1)))) return -1;
   // At the head of a line the tag may start an HTML block in one reader and continue a paragraph in another (markdown-it's lazy lines), so
   // escaping it can move what follows into another block: only when nothing after it holds a tag. A block starts there only for a type 1 or 6
   // name, or a tag alone on its line (type 7); any other tag with more on its line is inline in every reader (#5388 QA).
@@ -119,6 +147,9 @@ function maskedRuledOut(text: string, ctx: HiddenContext, at: number, close: num
 interface HiddenContext {
   /** The earliest offset from which an end tag has a fence-like line or a link destination, title or reference definition before it. */
   readonly codeFrom: number;
+  /** First non-plain prefix byte and last `<`, computed once for the conservative multiline guard. */
+  readonly plainPrefixEnd: number;
+  readonly lastLt: number;
   /** Per raw-text name, the end tags of that name (see {@link endTagIndex}). */
   readonly endTags: Map<string, EndTagIndex>;
   /** Per closer string, where its last occurrence starts (-1 for none), filled on first use. */
@@ -155,7 +186,9 @@ function hiddenContext(text: string): HiddenContext {
   const lineStarts = [0];
   for (const m of text.matchAll(LINE_END)) lineStarts.push(m.index + m[0].length);
   const escaped = /<[!/]&lt;(?:script|style|textarea|title|xmp|iframe|noembed|noframes|noscript|plaintext)(?=[\s/>]|$)/i.exec(text);
-  return { codeFrom, endTags: new Map(), lastOf: new Map(), escapedFrom: escaped === null ? Infinity : escaped.index, lineStarts, steps, states };
+  const plainPrefixEnd = /[^A-Za-z0-9 .,!?:;\t\n]/.exec(text)?.index ?? Infinity;
+  const lastLt = text.lastIndexOf('<');
+  return { codeFrom, plainPrefixEnd, lastLt, endTags: new Map(), lastOf: new Map(), escapedFrom: escaped === null ? Infinity : escaped.index, lineStarts, steps, states };
 }
 
 /** The offset just past the next line end at or after `k` (-1 for none), and that line end (the text's length for none). */

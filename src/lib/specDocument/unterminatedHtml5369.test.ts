@@ -337,6 +337,12 @@ describe('#5459: hidden raw-text starts split over lines', () => {
     expect(escapeUnterminatedHtml(out)).toBe(out);
   });
 
+  it('documents the remaining non-inline-tail loss (#5966)', () => {
+    const body = '</ <xmp\nfoo>\n<div>text</div>';
+    expect(losers(body)).toEqual(ALL);
+    expect(escapeUnterminatedHtml(body)).toBe(body);
+  });
+
   it('does not expose a later raw element when marked already keeps the anchor', () => {
     const body = '<div/<script\no></<style></script\no>';
     expect(losers(body)).toEqual(['commonmark.js', 'markdown-it']);
