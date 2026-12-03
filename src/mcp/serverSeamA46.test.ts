@@ -75,6 +75,19 @@ describe('hadron-server#46 seam A', () => {
       });
     });
 
+    it('a computed specifier that begins with a quoted string is reported even when it is the file\'s only import call (#6092 BLIND P2)', () => {
+      withFixture({
+        'a.ts': "import './b.js';\nimport './c.js';\nexport const a = 1;\n",
+        'b.ts': "const name = 'server.js';\nexport const load = () => import('./' + name);\n",
+        'c.ts': "const name = 'server.js';\nexport const load = () => require(\"./\" + name);\n",
+        'server.ts': 'export const s = 1;\n',
+      }, (dir) => {
+        const walk = chainTo(resolve(dir, 'a.ts'), resolve(dir, 'server.ts'));
+        expect(walk.chain).toBeNull();
+        expect(walk.computed).toEqual(["b.ts:2: import('./' + name)", 'c.ts:2: require("./" + name)']);
+      });
+    });
+
     it('the walk resolves by the project tsconfig (a .mjs specifier reaches its .mts source) and reports an unresolved import', () => {
       withFixture({
         'a.ts': "import { b } from './bridge.mjs';\nimport { gone } from './missing.js';\nexport const a = [b, gone];\n",

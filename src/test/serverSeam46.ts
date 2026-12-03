@@ -32,9 +32,10 @@ export type Walk = { chain: string[] | null; visited: number; unresolved: string
 
 /** Every import() or require() in `source` whose specifier is not a string literal: a target the walk cannot know. */
 export function computedImports(source: string, fileName: string): string[] {
-  // A cheap textual prefilter: only a file with an import( or require( not directly followed by a quote can hold a
-  // computed specifier (a backtick passes, since a template with ${} is computed). The AST decides for those files only.
-  if (!/\b(?:import|require)\s*\(\s*(?!['"])/.test(source)) return [];
+  // A cheap textual prefilter on the call alone: a file with no import( or require( holds no computed specifier. It never
+  // looks at the argument (a specifier that begins with a quoted string, './' + name, is computed too: #6092 BLIND P2);
+  // the AST classifies every argument.
+  if (!/\b(?:import|require)\s*\(/.test(source)) return [];
   const sf = ts.createSourceFile(fileName, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
   const out: string[] = [];
   const visit = (node: ts.Node): void => {
