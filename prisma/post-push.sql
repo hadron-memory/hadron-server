@@ -552,6 +552,12 @@ CREATE INDEX IF NOT EXISTS nodes_memory_segment_key_all_types_idx
   ON nodes (memory_id, ((replace(loc, ':', chr(1))) COLLATE "C"))
   WHERE deleted_at IS NULL AND node_type <> ALL(ARRAY['comment']) AND loc <> '';
 
+-- #6026: the system-only partial index for a memoryLocSegments read narrowed to node type 'system'.
+-- Mirrors prisma/migrations/20261203090000_nodes_segment_key_system_index (keep in lockstep; pinned).
+CREATE INDEX IF NOT EXISTS nodes_memory_segment_key_system_idx
+  ON nodes (memory_id, ((replace(loc, ':', chr(1))) COLLATE "C"))
+  WHERE deleted_at IS NULL AND node_type = 'system' AND loc <> '';
+
 -- ── #719 structured/faceted query: value-cast guard functions + JSONB GIN ────
 -- Mirrors prisma/migrations/20260718120000_where_query_helpers/migration.sql
 -- (keep in lockstep). The `where` predicate compiler (src/lib/retrieval/
