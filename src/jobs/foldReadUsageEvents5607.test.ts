@@ -697,8 +697,8 @@ describe('#6010 usageActivity guards left unpinned by #5951', () => {
   it('a drifted cell holding fewer reads than are still raw never shows a negative folded count', async () => {
     await insert([2, 3, 4].map((m) => ({ userId: alice.id, memoryId: memX.id, createdAt: old(m), tokensIn: 5 }))); // metered: stay raw
     // No read here is foldable (metered), so a run raises no boundary: set it, as a fold of other reads would have.
-    await db.$executeRaw`UPDATE usage_read_fold_state SET folded_before = ${naive(new Date(Date.now() - 90 * DAY))}::timestamp WHERE id = 1`;
-    await db.$executeRaw`UPDATE usage_activity_cells SET reads = 1 WHERE scope_kind = 'user' AND scope_id = ${alice.id}`;
+    expect(await db.$executeRaw`UPDATE usage_read_fold_state SET folded_before = ${naive(new Date(Date.now() - 90 * DAY))}::timestamp WHERE id = 1`).toBe(1);
+    expect(await db.$executeRaw`UPDATE usage_activity_cells SET reads = 1 WHERE scope_kind = 'user' AND scope_id = ${alice.id}`).toBe(1); // the cell exists: a no-op here would make the pin vacuous
     const got = await getUsageActivity(db, { from: old(1), to: old(67), bucket: 'DAY', timeZone: 'UTC', userId: alice.id });
     expect(got).toEqual([{ date: expect.any(String), reads: 3, writes: 0 }]); // the three raw reads, and no negative remainder
   });
@@ -706,11 +706,11 @@ describe('#6010 usageActivity guards left unpinned by #5951', () => {
   // SEC10 F2 (M6: drop the ROLLUP_MIN_MS floor on the first whole cell) and LOCAL AT0.12390.1.9 F1 (MF: drop it from wholeBeforeFold).
   describe('a cell before 1990 is never answered from the cells', () => {
     const PRE = Math.floor(Date.UTC(1985, 5, 1, 12) / ROLLUP_CELL_MS) * ROLLUP_CELL_MS;
-    expect(PRE).toBeLessThan(ROLLUP_MIN_MS);
+    it('the cell used is before the trusted floor', () => expect(PRE).toBeLessThan(ROLLUP_MIN_MS));
     const drift = async (userId: string) => {
       await insert([{ userId, memoryId: memX.id, createdAt: new Date(PRE + 2 * MIN) }]);
-      await db.$executeRaw`UPDATE usage_read_fold_state SET folded_before = ${naive(new Date(Date.now() - 90 * DAY))}::timestamp WHERE id = 1`;
-      await db.$executeRaw`UPDATE usage_activity_cells SET reads = reads + 5 WHERE scope_kind = 'user' AND scope_id = ${userId}`;
+      expect(await db.$executeRaw`UPDATE usage_read_fold_state SET folded_before = ${naive(new Date(Date.now() - 90 * DAY))}::timestamp WHERE id = 1`).toBe(1);
+      expect(await db.$executeRaw`UPDATE usage_activity_cells SET reads = reads + 5 WHERE scope_kind = 'user' AND scope_id = ${userId}`).toBe(1); // the pre-1990 cell exists and drifts
     };
     it('a window cutting the cell counts the raw read, not the drifted cell (MF)', async () => {
       await drift(alice.id);
