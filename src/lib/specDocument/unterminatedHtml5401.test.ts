@@ -134,6 +134,9 @@ describe('#5401 item 4: markdown-it\'s link-label backtick cache', () => {
     ['a `[` that a `]` closes', '[a](```<textarea>```</style>```'],
     ['no tag in the span', 'x [```b```'],
     ['no `[`', '```<textarea>```</style>``` '],
+    // Blind F1: every run pairs, so markdown-it's scan finds no unpaired one and the span is a code span (the visible text is unchanged).
+    ['a stray `[` and every run paired', '[```<textarea>``` ``x``'],
+    ['a stray `[` and two paired spans', '[`<b>` `<i>`'],
   ])('left as written, %s: %j', (_label, body) => {
     expect(escapeUnterminatedHtml(body)).toBe(body);
   });

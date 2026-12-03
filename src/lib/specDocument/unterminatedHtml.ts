@@ -502,6 +502,19 @@ const LIST_CLOSING_LINE = new RegExp(
   `^ {0,3}(?:#{1,6}(?:[ \\t]|$)|>|\`{3,}|~{3,}|(?:-[ \\t]*){3,}$|(?:\\*[ \\t]*){3,}$|(?:_[ \\t]*){3,}$|<(?:script|pre|style|textarea)(?:[\\s>]|$)|<!--|<\\?|<![A-Za-z]|<!\\[CDATA\\[|<\\/?(?:${BLOCK6})(?:[\\s/>]|$))`,
   'i',
 );
+/** #5401 item 4 — whether `text` between `from` and `to` holds a backtick run of a length that occurs an odd number of times (one such run pairs with none). */
+function hasUnpairedRun(text: string, from: number, to: number): boolean {
+  const counts = new Map<number, number>();
+  for (let j = text.indexOf('`', from); j !== -1 && j < to; ) {
+    let m = 1;
+    while (text[j + m] === '`') m += 1;
+    counts.set(m, (counts.get(m) ?? 0) + 1);
+    j = text.indexOf('`', j + m);
+  }
+  for (const c of counts.values()) if (c % 2 === 1) return true;
+  return false;
+}
+
 /** #5401 item 1 — what a `<?>` before it makes a difference to: a `?>`, or the start of a comment, CDATA section, declaration or processing instruction. */
 const SPECIAL_AFTER = /\?>|<!--|<!\[CDATA\[|<![A-Za-z]|<\?/g;
 function paragraphEnd(text: string, i: number): number {
@@ -720,8 +733,9 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
   };
   // #5401 item 4 — the last `[` of the current run with no `]` after it, and where that run ends (-1 for none).
   let unclosedBracketAt = -1;
+  let bracketRunUntil = -1;
   let nextClose = -2;
-  let unclosedBracketTo = -1;
+  let unclosedBracketUntil = -1;
   let blankFrom = -1;
   let blankTo = -1;
   const blankBound = (j: number): number => {
@@ -919,10 +933,17 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
     if (c === '[' && i >= rawUntil) {
       // #5401 item 4 — see the backtick rule below: where the run's last `[` has no `]` after it.
       const bound = inlineBound(i);
+      // Stated limit (#5401, blind F2): any `]` closes a `[` here, a backslash-escaped one, one inside a code span and the closer of a nested `[`
+      // included, so those bodies keep main's reading (the anchor is not made worse, only not fixed).
       // The first `]` after `i`, found once for every `[` before it (no `]` lies between them), so a text of brackets costs one search per `]`.
       if (nextClose !== -1 && nextClose <= i) nextClose = text.indexOf(']', i + 1);
       const closeAt = nextClose;
-      if (closeAt === -1 || closeAt >= bound) { unclosedBracketAt = i; unclosedBracketTo = bound; }
+      // Only a run holding a backtick run that nothing pairs can mark the paragraph scanned (blind F1): runs of one length pair off in order,
+      // so a length with an odd count leaves one unpaired. A run is judged once, at its first unclosed `[`.
+      if ((closeAt === -1 || closeAt >= bound) && bracketRunUntil !== bound) {
+        bracketRunUntil = bound;
+        if (hasUnpairedRun(text, i + 1, bound)) { unclosedBracketAt = i; unclosedBracketUntil = bound; }
+      }
       i += 1;
       continue;
     }
@@ -936,7 +957,7 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
       // closes marks the rest of the paragraph "scanned": every run after it with no closer cached reads as literal text, an earlier matched
       // pair included. So where a `[` in this run is never closed by a `]`, a pair of runs is no code span to it, and what sits between them is
       // judged as written (more `<` are judged: the safe side).
-      if (unclosedBracketAt !== -1 && i > unclosedBracketAt && i < unclosedBracketTo) { i += len; continue; }
+      if (unclosedBracketAt !== -1 && i > unclosedBracketAt && i < unclosedBracketUntil) { i += len; continue; }
       if ((noCloser.get(len) ?? -1) >= paraEnd) { i += len; continue; }
       let k = i + len;
       let closed = -1;
