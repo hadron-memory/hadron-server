@@ -308,8 +308,9 @@ export function registerTickerTools(server: McpServer, deps: { db: PrismaClient;
       }),
   );
 
-  const subscribeText = (verb: string, r: { subscription: Row; announcement: string | null }) =>
+  const subscribeText = (verb: string, r: { subscription: Row; optedOut?: boolean; announcement: string | null }) =>
     `${verb}.` +
+    (r.optedOut ? '\nThe worker is opted out of this ticker (its role Agent\'s list included) until it subscribes again.' : '') +
     (r.announcement === 'POSTED' ? '\nThe use of the may-subscribe-workers grant was announced to the team chat.' : '') +
     (r.announcement === 'FAILED'
       ? '\nThe subscription stands, but the team-chat announcement of this grant use FAILED to post. Tell the worker\'s holder yourself.'
@@ -318,9 +319,10 @@ export function registerTickerTools(server: McpServer, deps: { db: PrismaClient;
   off(
     'hadron_ticker_subscribe',
     'Subscribe a worker to a ticker (cor:agt:080:20). Its holder and whoever manages the App, to any ticker. The worker ' +
-      'itself only to a ticker at or slower than the App\'s self-subscription cadence (600s by default); faster is refused ' +
-      'SUBSCRIBE_CADENCE_NEEDS_HOLDER. A worker holding the may-subscribe-workers grant, with a person behind the call, ' +
-      'for OTHER workers (never itself); that use is announced to the team chat. A worker nobody holds: only a manager or the grant.',
+      'itself, to any ticker of its own App with no cadence limit (the App\'s wake-rate ceiling and daily budget are the ' +
+      'brake); a worker nobody holds only by a manager or the grant. A successful subscribe also clears the worker\'s own ' +
+      'opt-out from that ticker. A worker holding the may-subscribe-workers grant, with a person behind the call, ' +
+      'for OTHER workers (never itself); that use is announced to the team chat.',
     SHAPE_HADRON_TICKER_SUBSCRIBE,
     async ({ session, ref: r, workerRef: w }) =>
       write('hadron_ticker_subscribe', session, async (ctx) =>
@@ -330,7 +332,9 @@ export function registerTickerTools(server: McpServer, deps: { db: PrismaClient;
   off(
     'hadron_ticker_unsubscribe',
     'End a worker\'s subscription to a ticker (cor:agt:080:20): the same callers as hadron_ticker_subscribe, and a worker ' +
-      'may always unsubscribe itself.',
+      'may always unsubscribe itself. A worker ending its OWN subscription opts itself out of that ticker, including one ' +
+      'its role Agent\'s list supplies: it is no longer woken by it, the Agent\'s list and other workers are untouched, ' +
+      'and a list refresh does not undo it; subscribing again does.',
     SHAPE_HADRON_TICKER_UNSUBSCRIBE,
     async ({ session, ref: r, workerRef: w }) =>
       write('hadron_ticker_unsubscribe', session, async (ctx) =>

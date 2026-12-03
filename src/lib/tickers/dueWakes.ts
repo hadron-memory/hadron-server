@@ -425,14 +425,22 @@ export async function computeDueWakes(args: {
     db.workerWakeAck.groupBy({ by: ['workerId'], where: { workerId: { in: ids } }, _max: { ackedAt: true } }),
   ]);
   const roleSubs = await resolveRoleAgentTickers(db, app.id, workers);
+  // #5899 (cor:agt:080:20): a worker's own end of a ticker suppresses BOTH sources for that worker and ticker, the list
+  // included. Read here, after the subscriptions, so a committed end is seen by this evaluation and a committed
+  // subscribe (which ends the exclusion in its own transaction) is not suppressed by a stale read of it.
+  const excluded = new Set(
+    (await db.workerTickerExclusion.findMany({ where: { workerId: { in: ids }, endedAt: null }, select: { workerId: true, tickerId: true } }))
+      .map(e => `${e.workerId}:${e.tickerId}`),
+  );
   const taskDeliveredOf = new Map(deliveryTasks.map((d) => [d.workerId, d._max.deliveredAt?.getTime() ?? 0]));
   const wakeAckedOf = new Map(wakeAcks.map((d) => [d.workerId, d._max.ackedAt?.getTime() ?? 0]));
   const settingsOf = new Map(wakeSettings.map((s) => [s.workerId, s]));
   const availabilityOf = new Map(availability.map((a) => [a.workerId, a]));
   type WakeSubscription = { workerId: string; tickerId: string; ticker: (typeof subs)[number]['ticker']; createdAt: Date };
   const subsOf = new Map<string, WakeSubscription[]>();
-  const tickersForAnnotations = new Map([...subs, ...roleSubs].map(s => [s.tickerId, s.ticker]));
-  for (const s of [...subs, ...roleSubs]) {
+  const effectiveSubs = [...subs, ...roleSubs].filter(s => !excluded.has(`${s.workerId}:${s.tickerId}`));
+  const tickersForAnnotations = new Map(effectiveSubs.map(s => [s.tickerId, s.ticker]));
+  for (const s of effectiveSubs) {
     const current = subsOf.get(s.workerId) ?? [];
     const existing = current.find(entry => entry.tickerId === s.tickerId);
     if (!existing) current.push({ ...s });

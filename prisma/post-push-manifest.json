@@ -1048,6 +1048,12 @@
       "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
     },
     {
+      "name": "chk_worker_ticker_exclusions_shape",
+      "kind": "check-constraint",
+      "file": "worker-ticker-exclusion-invariants.sql",
+      "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
+    },
+    {
       "name": "chk_worker_wake_settings_shape",
       "kind": "check-constraint",
       "file": "ticker-invariants.sql",
@@ -3865,6 +3871,12 @@
       "name": "users_handle_lower_uniq",
       "kind": "unique-index",
       "file": "post-push.sql",
+      "why": "Unique index declared in the raw-SQL corpus; its exact shape is retained there, including idempotent declarations of Prisma-modeled indexes."
+    },
+    {
+      "name": "worker_ticker_exclusions_live_uniq",
+      "kind": "unique-index",
+      "file": "worker-ticker-exclusion-invariants.sql",
       "why": "Unique index declared in the raw-SQL corpus; its exact shape is retained there, including idempotent declarations of Prisma-modeled indexes."
     },
     {
