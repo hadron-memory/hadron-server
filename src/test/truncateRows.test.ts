@@ -12,11 +12,11 @@ import { db } from '../integrations/db/client.js';
 import { cleanDb, createPriceRowForTest, truncateRowsSql } from './helpers.js';
 import { waitForLockWaiters } from './lockWait.js';
 
-const SCRATCH = ['zz_trunc_g', 'zz_trunc_c', 'zz_trunc_p', 'zz_trunc_b', 'zz_trunc_a'];
+const SCRATCH = ['zz_trunc_g', 'zz_trunc_c', 'zz_trunc_p', 'zz_trunc_b', 'zz_trunc_a', 'zz_trunc_s', 'zz_trunc_x', 'zz_trunc_y'];
 
-/** Drop the scratch tables, children first. */
+/** Drop the scratch tables, children first (CASCADE for the pair that reference each other). */
 async function dropScratch(): Promise<void> {
-  for (const t of SCRATCH) await db.$executeRawUnsafe(`DROP TABLE IF EXISTS public.${t}`);
+  for (const t of SCRATCH) await db.$executeRawUnsafe(`DROP TABLE IF EXISTS public.${t} CASCADE`);
 }
 
 /** The file a table currently lives in: TRUNCATE gives the table a new one, a skipped table keeps its own. */
@@ -45,6 +45,11 @@ beforeAll(async () => {
   await db.$executeRawUnsafe('CREATE TABLE public.zz_trunc_p (id int PRIMARY KEY)');
   await db.$executeRawUnsafe('CREATE TABLE public.zz_trunc_c (id int PRIMARY KEY, p_id int REFERENCES public.zz_trunc_p(id))');
   await db.$executeRawUnsafe('CREATE TABLE public.zz_trunc_g (id int PRIMARY KEY, c_id int NOT NULL REFERENCES public.zz_trunc_c(id))');
+  // s references itself; x and y reference each other.
+  await db.$executeRawUnsafe('CREATE TABLE public.zz_trunc_s (id int PRIMARY KEY, parent_id int REFERENCES public.zz_trunc_s(id))');
+  await db.$executeRawUnsafe('CREATE TABLE public.zz_trunc_x (id int PRIMARY KEY, y_id int)');
+  await db.$executeRawUnsafe('CREATE TABLE public.zz_trunc_y (id int PRIMARY KEY, x_id int REFERENCES public.zz_trunc_x(id))');
+  await db.$executeRawUnsafe('ALTER TABLE public.zz_trunc_x ADD FOREIGN KEY (y_id) REFERENCES public.zz_trunc_y(id)');
 });
 
 afterAll(async () => {
@@ -52,7 +57,9 @@ afterAll(async () => {
 });
 
 beforeEach(async () => {
-  await db.$executeRawUnsafe('TRUNCATE public.zz_trunc_a, public.zz_trunc_b, public.zz_trunc_p, public.zz_trunc_c, public.zz_trunc_g');
+  await db.$executeRawUnsafe(
+    'TRUNCATE public.zz_trunc_a, public.zz_trunc_b, public.zz_trunc_p, public.zz_trunc_c, public.zz_trunc_g, public.zz_trunc_s, public.zz_trunc_x, public.zz_trunc_y',
+  );
 });
 
 describe('truncateRowsSql', () => {
@@ -150,6 +157,76 @@ describe('truncateRowsSql', () => {
       await c.end();
     }
     expect(await countOf('zz_trunc_a')).toBe(1);
+  });
+
+  it('refuses to run under REPEATABLE READ or SERIALIZABLE, where its look for rows could miss a late writer', async () => {
+    // Under those levels the snapshot predates the lock wait, so a row a writer committed while the block waited would
+    // be read as absent and left behind; a bare TRUNCATE removes it. The block refuses instead of running wrong.
+    await db.$executeRawUnsafe('INSERT INTO public.zz_trunc_a VALUES (1)');
+    const c = new Client({ connectionString: process.env.DATABASE_URL });
+    await c.connect();
+    try {
+      for (const level of ['REPEATABLE READ', 'SERIALIZABLE']) {
+        await c.query(`BEGIN ISOLATION LEVEL ${level}`);
+        const err = await c.query(truncateRowsSql(['zz_trunc_a'])).then(() => null, (e: unknown) => e);
+        await c.query('ROLLBACK');
+        expect((err as { code?: string } | null)?.code, level).toBe('25000');
+        expect(String((err as Error).message), level).toContain('READ COMMITTED');
+      }
+      expect(await countOf('zz_trunc_a')).toBe(1);
+      // The control: the same statement on the same connection, at the level cleanDb runs at.
+      await c.query('BEGIN ISOLATION LEVEL READ COMMITTED');
+      await c.query(truncateRowsSql(['zz_trunc_a']));
+      await c.query('COMMIT');
+      expect(await countOf('zz_trunc_a')).toBe(0);
+    } finally {
+      await c.end();
+    }
+  });
+
+  it('turns the commit wait off for its own transaction only', async () => {
+    const c = new Client({ connectionString: process.env.DATABASE_URL });
+    await c.connect();
+    const setting = async () => (await c.query<{ v: string }>("SELECT current_setting('synchronous_commit') AS v")).rows[0].v;
+    try {
+      // Start from a known value: a CI cluster runs with the setting off for everything.
+      await c.query("SET synchronous_commit = 'on'");
+      await c.query(truncateRowsSql(['zz_trunc_a']));
+      expect(await setting()).toBe('on');
+      await c.query('BEGIN');
+      await c.query(truncateRowsSql(['zz_trunc_a']));
+      expect(await setting()).toBe('off');
+      await c.query('COMMIT');
+      expect(await setting()).toBe('on');
+    } finally {
+      await c.end();
+    }
+  });
+
+  it('treats a table that references itself, and two that reference each other, as TRUNCATE does', async () => {
+    // A self-reference is inside the list, so it is no reason to refuse.
+    await db.$executeRawUnsafe('INSERT INTO public.zz_trunc_s VALUES (1, NULL), (2, 1)');
+    await db.$executeRawUnsafe(truncateRowsSql(['zz_trunc_s']));
+    expect(await countOf('zz_trunc_s')).toBe(0);
+
+    // x <-> y: one alone is refused (the control is the bare statement), both together or one with cascade empty both.
+    const seed = async () => {
+      await db.$executeRawUnsafe('INSERT INTO public.zz_trunc_x VALUES (1, NULL)');
+      await db.$executeRawUnsafe('INSERT INTO public.zz_trunc_y VALUES (1, 1)');
+    };
+    await seed();
+    const bare = await db.$executeRawUnsafe('TRUNCATE public.zz_trunc_x').then(() => null, (e: unknown) => e);
+    expect(sqlStateOf(bare)).toBe('0A000');
+    const alone = await db.$executeRawUnsafe(truncateRowsSql(['zz_trunc_x'])).then(() => null, (e: unknown) => e);
+    expect(sqlStateOf(alone)).toBe('0A000');
+    expect([await countOf('zz_trunc_x'), await countOf('zz_trunc_y')]).toEqual([1, 1]);
+
+    await db.$executeRawUnsafe(truncateRowsSql(['zz_trunc_x', 'zz_trunc_y']));
+    expect([await countOf('zz_trunc_x'), await countOf('zz_trunc_y')]).toEqual([0, 0]);
+
+    await seed();
+    await db.$executeRawUnsafe(truncateRowsSql(['zz_trunc_x'], { cascade: true }));
+    expect([await countOf('zz_trunc_x'), await countOf('zz_trunc_y')]).toEqual([0, 0]);
   });
 
   it('refuses a missing table, as TRUNCATE does', async () => {

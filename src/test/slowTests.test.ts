@@ -4,7 +4,7 @@
  */
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { afterAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeEach, describe, expect, it, test as baseTest } from 'vitest';
 import { parse } from 'yaml';
 import { commandNamesFiles } from './slowTestCommand.js';
 import { SLOW_TESTS } from './slowTestList.js';
@@ -12,6 +12,7 @@ import {
   SLOW_TEST_MODE_ENV,
   collectedTestNames,
   fullTestName,
+  listPath,
   resolveSlowTestMode,
   skipsTest,
   slowTestCount,
@@ -73,9 +74,16 @@ describe('commandNamesFiles', () => {
     expect(commandNamesFiles(argv('run', 'src/a.test.ts', '-t', 'one test'))).toBe(true);
   });
 
+  it('counts the ways of narrowing a run that name no file as a whole-suite run', () => {
+    // Stated in CLAUDE.md: only positional files or directories switch the slow tests on.
+    expect(commandNamesFiles(argv('run', '--dir', 'src/lib/rateLimit'))).toBe(false);
+    expect(commandNamesFiles(argv('run', '--changed', 'HEAD^1'))).toBe(false);
+  });
+
   it('counts a command line it cannot read as naming none', () => {
     expect(commandNamesFiles([])).toBe(false);
-    expect(commandNamesFiles(argv('run', '--no-such-vitest-option-xyz'))).toBe(false);
+    // vitest's parser throws on this one (--silent takes no file as its value), and so does the real CLI.
+    expect(commandNamesFiles(argv('run', '--silent', 'src/a.test.ts'))).toBe(false);
   });
 });
 
@@ -167,6 +175,11 @@ describe('names', () => {
     expect(staleSlowTests('src/unlisted.test.ts', [])).toEqual([]);
   });
 
+  it('listPath spells a file relative to a root, with forward slashes', () => {
+    expect(listPath('/repo/src/lib/a.test.ts', '/repo')).toBe('src/lib/a.test.ts');
+    expect(listPath('/repo/scripts/ci/b.test.mjs', '/repo/')).toBe('scripts/ci/b.test.mjs');
+  });
+
   describe('against the running vitest', () => {
     it('fullTestName of a live task is its describe chain and title', (ctx) => {
       expect(fullTestName(ctx.task as unknown as NamedTask)).toBe(
@@ -176,6 +189,31 @@ describe('names', () => {
         'names against the running vitest fullTestName of a live task is its describe chain and title',
       );
     });
+
+    it('listPath of this file, from the worker\'s working directory, is its repository-relative path', (ctx) => {
+      // What the setup file computes for every test. A worker started in another directory would match no list entry.
+      expect(listPath(ctx.task.file.filepath)).toBe('src/test/slowTests.test.ts');
+    });
+  });
+});
+
+// slowTestsSetup.ts's hooks run for this file like any other. vitest parses a hook's first parameter to find
+// fixtures once a file uses `test.extend`, and refuses a hook written `(ctx) =>` for every test of that file: these
+// tests would fail with FixtureParseError if the setup hooks were spelled that way.
+describe('a file that uses test.extend', () => {
+  const withFixture = baseTest.extend<{ answer: number }>({
+    // eslint-disable-next-line no-empty-pattern
+    answer: async ({}, use) => {
+      await use(42);
+    },
+  });
+
+  withFixture('runs a fixture test under the setup hooks', ({ answer }) => {
+    expect(answer).toBe(42);
+  });
+
+  it('and a plain test beside it', () => {
+    expect(true).toBe(true);
   });
 });
 

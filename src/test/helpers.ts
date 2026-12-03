@@ -108,11 +108,15 @@ const CLEAN_TABLE_NAME = /^[a-z_][a-z0-9_]*$/;
  * - Without `cascade`, a table outside the list that references a listed one is REFUSED with
  *   Postgres's own SQLSTATE (0A000), as TRUNCATE refuses it: a new foreign key still fails every
  *   cleanDb until its table joins the list, whether or not anything holds rows.
- * - A late writer from the previous test cannot slip a row past it: the block takes the same
- *   ACCESS EXCLUSIVE locks TRUNCATE takes, in the same order (the list's order, then the
- *   referencing tables), BEFORE it looks for rows. A writer that committed first is seen and
- *   truncated; one that has not is blocked until the block commits. Looking without the lock
- *   would miss an uncommitted row and leak it into the next test.
+ * - A late writer from the previous test cannot slip a row past it: the block takes ACCESS
+ *   EXCLUSIVE locks on the same set of tables TRUNCATE locks (the listed tables in the list's
+ *   order, then the referencing tables by name), BEFORE it looks for rows. A writer that
+ *   committed first is seen and truncated; one that has not is blocked until the block commits.
+ *   Looking without the lock would miss an uncommitted row and leak it into the next test.
+ *   This holds under READ COMMITTED only, where the look takes a fresh snapshot after the lock
+ *   wait. Under REPEATABLE READ or SERIALIZABLE the snapshot predates the wait and a row the
+ *   writer committed meanwhile would be read as absent, so the block REFUSES to run there
+ *   (25000) rather than leave a row a bare TRUNCATE would have removed.
  *
  * The tables actually truncated are the ones with rows plus the tables that reference them
  * (Postgres refuses to truncate a referenced table alone), named explicitly rather than by
@@ -151,6 +155,10 @@ DECLARE
   one oid;
   has_row boolean;
 BEGIN
+  IF current_setting('transaction_isolation') <> 'read committed' THEN
+    RAISE EXCEPTION 'cleanDb: must run under READ COMMITTED, not %: an older snapshot would miss a row a late writer committed while this waited for its locks', current_setting('transaction_isolation')
+      USING ERRCODE = '25000';
+  END IF;
   PERFORM set_config('synchronous_commit', 'off', true);
   ${referencing('listed')}
   SELECT listed || coalesce(array_agg(rel ORDER BY rel::regclass::text), '{}'::oid[]),

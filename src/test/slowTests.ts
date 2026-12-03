@@ -14,6 +14,7 @@
  * The list is `slowTestList.ts`. This module holds the rules; `slowTestsSetup.ts` applies them in each worker and
  * `vitest.config.ts` resolves the mode once, in the main process (`slowTestCommand.ts` reads the command line there).
  */
+import path from 'node:path';
 import { SLOW_TESTS } from './slowTestList.js';
 
 /** `skip`: leave the listed tests out. `all`: run everything. `only`: run nothing but the listed tests. */
@@ -46,6 +47,15 @@ export function resolveSlowTestMode(raw: string | undefined, namedFiles: boolean
 export function workerSlowTestMode(env: NodeJS.ProcessEnv = process.env): SlowTestMode {
   const mode = env[SLOW_TEST_MODE_ENV];
   return mode === 'skip' || mode === 'only' ? mode : 'all';
+}
+
+/**
+ * A test file's path as the list spells it: relative to `root`, forward slashes. `root` is the worker's working
+ * directory, which vitest sets to the project root (slowTests.test.ts pins that for the running vitest: with another
+ * working directory no path would match, and the skip and the stale-entry check would both go quiet).
+ */
+export function listPath(filepath: string, root: string = process.cwd()): string {
+  return path.relative(root, filepath).split(path.sep).join('/');
 }
 
 /** The files the list names, relative to the repository root. */
