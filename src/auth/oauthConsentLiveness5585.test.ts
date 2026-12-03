@@ -55,7 +55,7 @@ function hookLivenessRead(userId: string, behaviour: { after?: () => Promise<voi
   let fired = false;
   let seen = 0; // counted across both methods: one request reads the cookie's user more than once
   for (const method of ['findFirst', 'findUnique'] as const) {
-    const original = db.user[method].bind(db.user) as (args: { where?: { id?: string }; select?: Record<string, boolean> }) => Promise<unknown>;
+    const original = db.user[method].bind(db.user) as unknown as (args: { where?: { id?: string }; select?: Record<string, boolean> }) => Promise<unknown>;
     vi.spyOn(db.user, method).mockImplementation(((args: { where?: { id?: string }; select?: Record<string, boolean> }) => {
       // The liveness read selects the id alone; the billing read selects roles, so it is not the one hooked.
       if (fired || args?.where?.id !== userId || args.select?.roles) return original(args);
