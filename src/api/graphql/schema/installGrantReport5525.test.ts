@@ -27,4 +27,15 @@ describe('#5525 install report GraphQL contract', () => {
       expect(String(type.getFields().appId?.type)).toBe('ID!');
     }
   });
+  it.each([
+    ['createApp', 'createAppWithGrantReport'],
+    ['addAgentToApp', 'addAgentToAppWithGrantReport'],
+    ['publishAgentImport', 'publishAgentImportWithGrantReport'],
+    ['createAgentOrgGrant', 'createAgentOrgGrantWithGrantReport'],
+    ['cloneAgent', 'cloneAgentWithGrantReport'],
+  ])('%s and %s accept identical arguments', (legacy, successor) => {
+    const fields = buildSchema(typeDefs).getMutationType()!.getFields();
+    const args = (name: string) => fields[name]!.args.map((a) => [a.name, String(a.type), a.defaultValue]);
+    expect(args(successor)).toEqual(args(legacy));
+  });
 });

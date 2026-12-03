@@ -29,6 +29,7 @@ import { AgentUrnTakenError } from '../../api/graphql/schema/resolvers.mutation.
 import { cloneMemoryGraphInTx, reconcileStampedSourceNodes } from '../../controller/operations/cloneMemory.js';
 import { ensureAgentOrgGrant } from '../../controller/operations/ensureAgentOrgGrant.js';
 import { subscribeOrgToPublicAgentInTx } from '../../controller/operations/subscribeOrgToPublicAgent.js';
+import { clearInstallGrantReport } from '../grants/installRequests.js';
 import { backfillMemoryEmbeddings } from '../../services/embedding/enqueue.js';
 import { writeAgentBase, lockAgentBaseGraph } from '../agentBase.js';
 import { type AuthorityAnchor } from '../auth/authorityAnchors.js';
@@ -186,6 +187,7 @@ async function cloneAttempts(
 ) {
   const derived = !(input.slug ?? '').trim();
   for (let attempt = 0; attempt < CLONE_MAX_ATTEMPTS; attempt++) {
+    clearInstallGrantReport(ctx.installGrantReportCollector);
     const plan = await readPlan(ctx.db, sourceId, input.source);
     const anchors: AuthorityAnchor[] = [
       { kind: 'org', id: target.orgId },

@@ -3,7 +3,7 @@ import { softDeleteChatToolConnections, dispatchChatToolTeardown, type ChatToolT
 import { requireOwnerHeadroom } from '../../../lib/ownerLimits/gate.js';
 import { endHeldGrants } from '../../../lib/grants/departure.js';
 import { markNewInstallPayload } from './installationPayload.js';
-import { writeInstallGrantRequests } from '../../../lib/grants/installRequests.js';
+import { clearInstallGrantReport, collectInstallGrantReport, writeInstallGrantRequests } from '../../../lib/grants/installRequests.js';
 import { requireInstructedAct, sameActPrincipal, type StaffActAdmission, type ActInstruction, type ActAdmission } from '../../../lib/auth/instructedAct.js';
 import { readActInstruction } from './resolvers.instruction.js';
 import { lockStaffingAct } from '../../../lib/auth/staffingAct.js';
@@ -689,6 +689,7 @@ export const appMutations = {
         )).then((xs) => xs.reduce<bigint>((a, b) => a + b, 0n))
         : 0n;
       const createdApp = await retryDerivedSlugRace(derived, (e) => isUrnUniqueViolationOf(e, ['App']), async () => {
+      clearInstallGrantReport(ctx.installGrantReportCollector);
       if (derived) appUrn = await mintAppUrn();
       return withAuthorizedTx(
         ctx,
@@ -717,7 +718,7 @@ export const appMutations = {
             await requirePersonalAppAgentInstall(txCtx,current,agentRef,ctx.userId ?? null);
           }
         },
-        async (tx) => {
+        async (tx, txCtx) => {
           for (const id of new Set(txAutoGrantIds)) {
             await ensureAgentOrgGrant(tx, resolvedOrgId!, id);
           }
@@ -750,10 +751,11 @@ export const appMutations = {
           // #4175 (cor:acl:140:01): the new App's install turns the Agent's grant requests, and those of every import it derives
           // (a new App has no earlier install, so all of them are new), into pending grants, in this transaction. App! carries no report:
           // a stated limit of #4175, follow-up #5525.
-          await writeInstallGrantRequests(tx, {
+          const requests = await writeInstallGrantRequests(tx, {
             appId: app.id, triggeredByUserId: ctx.userId ?? null,
             agentIds: [resolvedAgentId, ...(await tx.agentImport.findMany({ where: { parentAgentId: resolvedAgentId }, select: { importedAgentId: true }, orderBy: { position: 'asc' } })).map((i) => i.importedAgentId)],
           });
+          await collectInstallGrantReport(txCtx, requests);
           // 009-install-agent-flow T015: the installer is auto-added as an
           // AppMember with role 'owner' when the Agent's installationPolicy
           // permits it, routed through ensureAppMember so the memberRoles +
@@ -894,7 +896,7 @@ export const appMutations = {
               await requireOrgRole(txCtx, resolvedOrgId, 'ADMIN');
               depAutoGrant = await planOrgAgentInstallGrant(txCtx.db, resolvedOrgId, imp.importedAgentId, agentRef, true);
             },
-            async (tx) => {
+            async (tx, txCtx) => {
               if (depAutoGrant) await ensureAgentOrgGrant(tx, resolvedOrgId, imp.importedAgentId);
               await requireOwnerHeadroom(tx, { owner: { organizationId: resolvedOrgId }, key: 'apps', caller: ctx.userId ? { userId: ctx.userId } : null });
               const cascaded = await tx.app.create({
@@ -913,7 +915,8 @@ export const appMutations = {
               // #2553: the cascaded App's reserved project AT0, in the same transaction.
               await ensureProjectZero(tx, cascaded.id, { userId: ctx.userId ?? null });
               // #4175: the cascaded dependency App is an install like any other (no report on App!: #5525).
-              await writeInstallGrantRequests(tx, { appId: cascaded.id, agentIds: [imp.importedAgentId], triggeredByUserId: ctx.userId ?? null });
+              const requests = await writeInstallGrantRequests(tx, { appId: cascaded.id, agentIds: [imp.importedAgentId], triggeredByUserId: ctx.userId ?? null });
+              await collectInstallGrantReport(txCtx, requests);
               return cascaded;
             },
           );

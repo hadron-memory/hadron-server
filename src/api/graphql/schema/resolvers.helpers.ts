@@ -24,7 +24,7 @@ import type { SnapshotSourceNode } from '../../../lib/nodeRevisionSnapshot.js';
 import { sharedUrnAgentSlug } from '../../../lib/sharedMemoryLegacyKey.js';
 // Spec 049 Phase 5 — the install-created register row (D2) and its removal on uninstall.
 import { ensureInstallRegisterRows, removeRegisterRowsForUninstall } from '../../../lib/registerInstall.js';
-import { emptyInstallGrantReport, newlyDerivedImports, writeInstallGrantRequests, type InstallGrantRequestsReport } from '../../../lib/grants/installRequests.js';
+import { collectInstallGrantReport, emptyInstallGrantReport, newlyDerivedImports, writeInstallGrantRequests, type InstallGrantRequestsReport } from '../../../lib/grants/installRequests.js';
 import { runEmailOperation, type ToolCalendarEvent, type ToolDriveFile } from '../../../lib/emailClient.js';
 import { scopeForOperation } from '../../../lib/emailOperationScopes.js';
 import {
@@ -132,6 +132,8 @@ import { conversationStageOrder } from '../../../lib/chatRouting/nextStage.js';
 export const CONTENT_RAW_DEFAULT: unique symbol = Symbol('contentRawDefault');
 
 export interface Context {
+  /** #5525: private per-mutation collection; never supplied by a client. */
+  installGrantReportCollector?: import('../../../lib/grants/installRequests.js').InstallGrantRequestsReport;
   /**
    * #3532 (cor:aut:010:05): what this request's own credential came to, set ONLY by the /graphql context builder.
    * Read by `Query.authenticationStatus` alone; absent everywhere else (MCP, tests, internal callers).
@@ -3881,7 +3883,7 @@ export async function installAgentIntoAppCore(
         );
       }
     },
-    async (tx) => {
+    async (tx, txCtx) => {
       if (app.organizationId && autoProvisionOrgGrant) {
         await ensureAgentOrgGrant(tx, app.organizationId, resolvedAgentId);
       } else if (app.ownerUserId && currentAgentOwnerUserId !== app.ownerUserId) {
@@ -3922,6 +3924,7 @@ export async function installAgentIntoAppCore(
         // An agent already installed here by derivation (prior) is not newly installed by its row: it writes nothing (Byron).
         appId: resolvedAppId, agentIds: [...(prior ? [] : [resolvedAgentId]), ...derivedImports], triggeredByUserId: ctx.userId ?? null,
       });
+      await collectInstallGrantReport(txCtx, grantRequests);
       return installed;
     },
     { afterLock: async (tx) => {
