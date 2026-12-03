@@ -52,7 +52,7 @@ import { resolveAppRef } from '../../../lib/entityRef/appRef.js';
 import { isAppRefResolutionFailure } from '../../../lib/auth/workerRead.js';
 import { currentActor } from '../../../lib/requestActor.js';
 import { generateId } from '../../../lib/id.js';
-import { keyEverHeldHostOperate, keyHostId, recordHostKeyUse, recordHostKeyUseApart, type HostKey, type HostKeyAction } from '../../../lib/hostOperations/hostKey.js';
+import { keyEverHeldHostOperate, keyHostId, recordHostKeyUse, recordHostKeyUseApart, runAsSelfRecordedKeyCall, type HostKey, type HostKeyAction } from '../../../lib/hostOperations/hostKey.js';
 import {
   HOST_FAILURE_REASON_MAX,
   HostOperationArgsError,
@@ -199,7 +199,8 @@ function refusalCode(e: unknown): string | null {
  */
 export async function recordingRefusal<T>(ctx: Context, action: HostKeyAction, operationId: unknown, fn: () => Promise<T>): Promise<T> {
   try {
-    return await fn();
+    // #5810: this door records for itself, so the shared read wrappers beneath it record nothing (one call, one row).
+    return await runAsSelfRecordedKeyCall(fn);
   } catch (e) {
     const key = appKeyCaller(ctx);
     const code = refusalCode(e);
