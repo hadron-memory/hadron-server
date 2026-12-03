@@ -501,8 +501,11 @@ describe('#5607 day-row keys and the summary snapshot (blind P2)', () => {
       { userId: alice.id, memoryId: memX.id, nodeLoc: '', createdAt: old(2) },
     ]);
     expect((await apply()).rows).toBe(3);
+    // A later run's null loc on the same memory and day adds to the null row (nulls equal), never a second row.
+    await insert([{ userId: alice.id, memoryId: memX.id, nodeLoc: null, createdAt: old(3) }]);
+    expect((await apply()).rows).toBe(1);
     const rows = await db.usageNodeReadDay.findMany({ where: { memoryId: memX.id }, orderBy: { reads: 'asc' } });
-    expect(rows.map((r) => [r.nodeLoc, Number(r.reads)])).toEqual([[null, 1], ['', 2]]);
+    expect(rows.map((r) => `${r.nodeLoc === null ? 'NULL' : `'${r.nodeLoc}'`}=${r.reads}`).sort()).toEqual(["''=2", 'NULL=2']);
   });
 
   it('memoryUsageSummary counts each read once when a fold commits while it reads', async () => {
