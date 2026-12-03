@@ -71,10 +71,41 @@ that can still dangle; appending through it fails with `Directory nonexistent`).
 If the write fails it says so on stderr, and the run stops with `DNS not
 answering` unless a later probe succeeds. Only the disposable instance is touched.
 
-The first slice includes server, DB and an object store (see "Object store" below). Run a local portal as described
-below; NATS, external-provider mocks, git-source fixtures and automated browser suites are not part of this slice. Mail and LLM spend are off, and so are the headless workers unless you opt in (see
+The stack includes server, DB, an object store and a synthetic provider tool. Run a local portal as described
+below; NATS, git-source fixtures and automated browser suites are not part of this stack. Real mail and LLM spend are off, and so are the headless workers unless you opt in (see
 "Run worker and the script-node fixture" below).
 No CI wiring or production snapshots are used.
+
+## Synthetic provider connections
+
+The private `provider-mock` service implements the tool-side connection exchange for Gmail,
+Google Calendar, Google Drive and Microsoft Exchange. It stores only synthetic, in-memory
+state; it never reads the stack database or calls Hadron, and it makes no authorization
+choices. Each code is single-use and bound to the provider that issued it. Unknown or
+explicitly failing codes are refused. No real provider tokens are returned or stored.
+
+Run the full link → mock code → callback → connection-row walk from the app container:
+
+```sh
+# Incus backend; for Docker, omit `incus exec ... --`.
+incus exec hadron-e2e-NAME -- docker exec -i hadron-e2e-NAME-app-1 node --input-type=module < scripts/e2e/provider-walk.mjs
+```
+
+The walk opens the real Hadron consent link and obtains the state from the real provider
+redirect, but does **not** visit the external provider. It asks the internal mock's
+`POST /__test/issue` for a synthetic code and sends it to the real callback. To exercise a
+provider failure, request a code with `{ "provider": "gmail", "fail": true }` instead.
+Issue codes from within the stack network; the mock has no published host port. Use a fresh
+stack for independent runs. The walk uses the stack's synthetic admin credential without
+printing it.
+
+The Compose defaults are synthetic client IDs and internal tool URLs. Override them using
+`E2E_MICROSOFT_CLIENT_ID`, `E2E_GMAIL_CLIENT_ID`, `E2E_GOOGLE_CAL_CLIENT_ID`,
+`E2E_GOOGLE_DRIVE_CLIENT_ID`, `E2E_MS_EXCHANGE_TOOL_URL`, `E2E_GMAIL_TOOL_URL`,
+`E2E_GOOGLE_CAL_TOOL_URL`, `E2E_GOOGLE_DRIVE_TOOL_URL` and matching `E2E_*_TOOL_TOKEN`
+variables. For Incus these may be host exports or entries in `E2E_PRIVATE_ENV_FILE`;
+host-set values take precedence. Use only synthetic values and stack-local tools. These
+settings and defaults are limited to this disposable Compose stack.
 
 ## Object store
 
@@ -109,7 +140,7 @@ E2E_RUN_WORKER=true ./scripts/e2e/stack.sh up <worker> <api-port> <portal-port>
 ```
 
 Only the exact value `true` counts; every other value leaves the default. It switches the run worker only: the scheduler
-stays off, so no schedule fires and cadence is out of scope. The stack still holds no LLM key, mail or tool URL, so an LLM
+stays off, so no schedule fires and cadence is out of scope. The stack still holds no LLM key or real mail provider, so an LLM
 node fails for want of an AI config instead of spending. The flag applies from first boot, like the passkey switches.
 
 The script-node fixture flows (the `<org>:flows` memory and the App's one write grant, #4624) are seeded only on that stack: the seed,
