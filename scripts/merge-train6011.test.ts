@@ -27,7 +27,7 @@ function checkout(a: string, b: string) {
 function realRunner(dir: string, onRerun?: () => void) {
   return async (_command: string, args: string[], opts: Record<string, unknown>) => {
     if (!opts.report) return { code: 0 };
-    if (args.length > 6 && onRerun) onRerun();
+    if (args.some((a) => a.endsWith('.test.ts')) && onRerun) onRerun(); // a focused retry names its file
     // `pnpm vitest` needs a package manifest and a dependency check; run the same Vitest binary directly.
     return execSuiteCommand(process.execPath, [join(process.cwd(), 'node_modules/vitest/vitest.mjs'), ...args.slice(1)], opts);
   };
