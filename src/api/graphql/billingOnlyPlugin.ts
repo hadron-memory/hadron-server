@@ -1,7 +1,8 @@
 /**
  * #5097 (hrn:node:hadronmemory.com:specs:cor:api:010:01, Decided: "Refuse"): the ONE GraphQL chokepoint for a
  * principal whose only platform role is BILLING. Every operation it sends (query, mutation or subscription) must
- * select only the two ledger writes (`grantCredits`, `adjustCredits`) and `__typename` at its root; anything else is
+ * select only the fields in `BILLING_ONLY_FIELDS` at its root (the two ledger writes, `grantCredits` and `adjustCredits`;
+ * the three owner-limit calls, #5114; and `__typename`); anything else is
  * refused whole, before any resolver runs, with the ordinary authorization answer (`Forbidden`, FORBIDDEN, HTTP 200 as
  * a resolver's refusal). A per-resolver check would miss every role-less door (`createUserApiKey`, `acceptInvitation`,
  * `me`, ...) and drift as doors are added; an allow-list here cannot.

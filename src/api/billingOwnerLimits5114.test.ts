@@ -93,7 +93,7 @@ describe('#5114 a BILLING-only key reads, sets and clears any owner\'s limits (t
     const u = await http(SET, billingKey, { input: { ...src, userRef: person, limits: [{ key: 'nodes', limit: '20' }] } });
     expect(u.errors).toBeUndefined();
     expect(await db.ownerLimit.count({ where: { organizationId: orgId, key: 'nodes' } })).toBe(1);
-    expect((await db.ownerLimit.findFirstOrThrow({ where: { userId: person, key: 'nodes' } })).updatedBy).toBe(billingUser);
+    expect((await db.ownerLimit.findFirstOrThrow({ where: { ownerUserId: person, key: 'nodes' } })).updatedBy).toBe(billingUser);
   });
 
   it('clears limits, and the rows are gone', async () => {

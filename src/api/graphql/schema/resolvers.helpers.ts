@@ -1604,14 +1604,32 @@ export function isPlatformAdmin(ctx: Context): boolean {
  * line). BILLING admits these two writes and nothing else: it is not in `ROLE_ORDER` (so it fails every
  * `requireRole` / `requireOrgRole` threshold) and `isPlatformAdmin` does not name it.
  *
- * The BILLING branch needs an ordinary user principal: never an impersonated session (whose roles are the target's,
- * and are `[]` by construction anyway) and never an App key (which carries no platform roles). Use it on those two
- * mutations only; every other admin surface keeps `isPlatformAdmin`.
+ * The BILLING branch needs an ordinary user principal ({@link holdsBillingRole}). Use it on those two mutations only;
+ * every other admin surface keeps `isPlatformAdmin` (the owner-limit calls use {@link mayAdministerOwnerLimits}).
  */
 export function mayWriteLedger(ctx: Context): boolean {
-  if (isPlatformAdmin(ctx)) return true;
+  return isPlatformAdmin(ctx) || holdsBillingRole(ctx);
+}
+
+/**
+ * Does this caller hold the BILLING platform role in its own session? An ordinary user principal only: never an
+ * impersonated session (whose roles are the target's, and are `[]` by construction anyway) and never an App key or
+ * an App's own principal (which carry no platform roles). The one definition both BILLING surfaces share.
+ */
+export function holdsBillingRole(ctx: Context): boolean {
   if (!ctx.userId || ctx.impersonation || ctx.appId || ctx.appKeyId) return false;
   return ctx.roles?.includes('BILLING') === true;
+}
+
+/**
+ * May this caller read any owner's limits, and set and clear them (`ownerLimits`, `setOwnerLimits`,
+ * `clearOwnerLimits`)? A platform ADMIN or OWNER, or the BILLING role in its own session and not as a run acting for
+ * its user (#5114, Billing A7e; hrn:node:hadronmemory.com:specs:cor:acl:150:06, Proposed, which this builds before
+ * Holger confirms the read; the writes are also in the role's own line, hrn:node:hadronmemory.com:specs:cor:api:010:01).
+ * 150:06 What Stays Fixed: an impersonated session and an App key never read a person's limits or write any.
+ */
+export function mayAdministerOwnerLimits(ctx: Context): boolean {
+  return isPlatformAdmin(ctx) || (holdsBillingRole(ctx) && !isRunPrincipal(ctx));
 }
 
 /**
