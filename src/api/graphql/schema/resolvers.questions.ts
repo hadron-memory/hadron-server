@@ -1340,8 +1340,8 @@ async function assigneeWriteId(db: Parameters<typeof resolveUserRef>[0], ref: st
  */
 async function assigneeFilterId(ctx: Context, ref: string): Promise<FilterId> {
   // #5887 (cor:api:140:00): a bare handle is no user ref; the shape is judged first, as for `askedByWorkerRef`.
-  assertUserRefShape(ref);
-  try { return (await resolveUserRef(ctx.db, ref, { includeDeleted: true })).id; } catch (e) { return foldFilterMiss(e); }
+  const trimmed = assertUserRefShape(ref);
+  try { return (await resolveUserRef(ctx.db, trimmed, { includeDeleted: true })).id; } catch (e) { return foldFilterMiss(e); }
 }
 
 /**

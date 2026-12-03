@@ -130,7 +130,7 @@ describe('#5887 questions(assigneeRef:) read side', () => {
   it('refuses a bare handle; an id and a user URN still filter', async () => {
     const id = (await ask(decider.id)).row.id as string;
     expect((await outcome(Q.questions(null, { logRef: logId, assigneeRef: 'ar-decider' }, as()))).code).toBe('URN_NOT_QUALIFIED');
-    for (const ref of [decider.id, urn('ar-decider')]) {
+    for (const ref of [decider.id, urn('ar-decider'), ` ${decider.id} `, ` ${urn('ar-decider')} `]) {
       const page = await Q.questions(null, { logRef: logId, assigneeRef: ref }, as());
       expect(JSON.stringify(page)).toContain(id);
     }
