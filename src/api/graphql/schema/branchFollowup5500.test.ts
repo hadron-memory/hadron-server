@@ -1,5 +1,5 @@
 /**
- * #5500 (the #5412 optional-findings follow-up), GraphQL and SQL side.
+ * #5500 (the #5412 optional-findings follow-up: optional findings of PR #5484's review seats), GraphQL and SQL side.
  *
  *   item 2/3 - the per-field guard pins compare the SERVED Node resolver, for a branch-only caller, with a literal table written
  *              here (not the guard's own), over a node that carries real values; a whole-memory grantee reads the same row through the
@@ -13,6 +13,8 @@ import { db } from '../../../integrations/db/client.js';
 import { cleanDb, createDbOrgAndGraph } from '../../../test/helpers.js';
 import { generateId } from '../../../lib/id.js';
 import { resolvers, type Context } from './resolvers.js';
+import { isBranchOnlyMemory } from './resolvers.helpers.js';
+import { isPureAppKeyShape } from '../../../lib/appMemoryLinks.js';
 import { BRANCH_GUARDED_FIELDS, withBranchNodeGuard } from './branchNodeFields.js';
 import type { AuthContext } from '../../../middleware/auth.js';
 import { upsertPlatformActions } from '../../../lib/grants/actions.js';
@@ -135,9 +137,8 @@ describe('items 2 and 3: every guarded field, against literals and a whole-memor
 
   it('content: a branch-only caller gets the raw stored text; a whole-memory grantee gets the include resolved', async () => {
     const m = await alicesMemory();
-    const secret = await db.node.create({ data: { id: generateId(), memoryId: m.id, loc: 'other:secret', name: 's', content: 'SECRET BODY' } as never });
+    await db.node.create({ data: { id: generateId(), memoryId: m.id, loc: 'other:secret', name: 's', content: 'SECRET BODY' } as never });
     const row = await richNode(m.id);
-    expect(secret.content).toBe('SECRET BODY');
     await activeGrant({ memory: m.id, branch: 'docs' });
     expect(await read('content', row, keyCtx())).toBe(row.content);
     const m2 = await alicesMemory();
@@ -160,9 +161,9 @@ describe('item 4: the SQL arm\'s `:` boundary, on its own (the Prisma re-judge i
     const clause = branchSqlClause(rows, bind);
     const scopeParam = '$' + String(values.length + 1);
     const out = await db.$queryRawUnsafe<Array<{ loc: string }>>(
-      `SELECT loc FROM nodes WHERE memory_id = ANY(${scopeParam}::text[]) AND ${clause} ORDER BY loc`, ...values, [memoryId],
+      `SELECT loc FROM nodes WHERE memory_id = ANY(${scopeParam}::text[]) AND ${clause}`, ...values, [memoryId],
     );
-    return out.map((r) => r.loc);
+    return out.map((r) => r.loc).sort(); // sorted here, not by the database: its collation must not matter
   }
 
   it('a prefix admits itself and what is under it on a `:`, never a sibling that merely starts with it', async () => {
@@ -180,6 +181,15 @@ describe('item 4: the SQL arm\'s `:` boundary, on its own (the Prisma re-judge i
     }
     expect(await admitted(m.id, [{ memoryId: m.id, prefixes: ['a_b'] }])).toEqual(['a_b', 'a_b:c']);
     expect(await admitted(m.id, [{ memoryId: m.id, prefixes: ['a%b'] }])).toEqual(['a%b', 'a%b:c']);
+  });
+
+  it('a quote or backslash in a prefix is data, never SQL', async () => {
+    const m = await alicesMemory();
+    for (const loc of ["q'x", "q'x:c", 'q\\x', 'q\\x:c', 'qxx', 'qxx:c']) {
+      await db.node.create({ data: { id: generateId(), memoryId: m.id, loc, name: loc } as never });
+    }
+    expect(await admitted(m.id, [{ memoryId: m.id, prefixes: ["q'x"] }])).toEqual(["q'x", "q'x:c"]);
+    expect(await admitted(m.id, [{ memoryId: m.id, prefixes: ['q\\x'] }])).toEqual(['q\\x', 'q\\x:c']);
   });
 
   it('several prefixes are a union, and a memory with no branch row is untouched', async () => {
@@ -200,7 +210,12 @@ describe('item 4: the SQL arm\'s `:` boundary, on its own (the Prisma re-judge i
 // ── items 8 and 9 ────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 /** A database handle that fails the test on any use: proves a path never reached the database. */
-const tripwireDb = new Proxy({}, { get: (_t, k) => { throw new Error(`database touched: ${String(k)}`); } });
+const tripwireDb = new Proxy({}, {
+  get: (_t, k) => {
+    if (k === 'then' || typeof k === 'symbol') return undefined; // inspection and thenable probes are not database use
+    throw new Error(`database touched: ${String(k)}`);
+  },
+});
 
 describe('item 8: a direct call with no caller context (the stated contract)', () => {
   it('answers the original resolver, synchronously: the guard speaks for a caller, and there is none', () => {
@@ -231,6 +246,60 @@ describe('item 9: a caller that cannot hold a branch grant never reaches the bra
   });
 
   it('a pure App key still consults the branch map (the control: the short-circuit is not a blanket bypass)', async () => {
-    await expect(Promise.resolve(guarded().outgoingEdges!(row, {}, { db: tripwireDb, appId: 'a1', appKeyId: 'k1' }, undefined))).rejects.toThrow(/database touched/);
+    // Async wrapper: a synchronous throw from the guard also counts as reaching the database.
+    await expect((async () => guarded().outgoingEdges!(row, {}, { db: tripwireDb, appId: 'a1', appKeyId: 'k1' }, undefined))()).rejects.toThrow(/database touched/);
   });
+});
+
+// ── BLIND F1: the short-circuit equals the branch map, shape by shape ────────────────────────────────────────────────────────
+
+describe('the item-9 short-circuit decides exactly as isBranchOnlyMemory does, for every caller shape', () => {
+  const shapes: Array<{ name: string; ctx: () => Record<string, unknown>; canHoldBranch: boolean }> = [
+    { name: 'pure App key', ctx: () => ({ ...keyAuth() }), canHoldBranch: true },
+    { name: 'userless run of the App', ctx: () => ({ appId: app.id, roles: [], clientId: `run:${generateId()}` }), canHoldBranch: true },
+    { name: 'key with a session', ctx: () => ({ ...keyAuth(), sessionId: generateId() }), canHoldBranch: false },
+    { name: 'key with a user', ctx: () => ({ ...keyAuth(), userId: alice }), canHoldBranch: false },
+    { name: 'impersonated key', ctx: () => ({ ...keyAuth(), impersonation: { by: alice } }), canHoldBranch: false },
+    { name: 'a person with no App', ctx: () => ({ userId: alice, roles: [] }), canHoldBranch: false },
+  ];
+  for (const sh of shapes) {
+    it(sh.name, async () => {
+      const m = await alicesMemory();
+      await activeGrant({ memory: m.id, branch: 'docs' });
+      const fresh = () => ({ db, ...sh.ctx() }) as unknown as Context;
+      expect(isPureAppKeyShape(fresh() as never)).toBe(sh.canHoldBranch);
+      // The invariant the short-circuit rests on: a caller it skips is never branch-only, so skipping cannot change the answer.
+      const branchOnly = await isBranchOnlyMemory(fresh(), m.id);
+      if (!sh.canHoldBranch) expect(branchOnly).toBe(false);
+      // And the served field agrees: a skipped caller gets the field's own answer, a branch-only one the empty value.
+      const row = await db.node.create({ data: { id: generateId(), memoryId: m.id, loc: 'docs:x', name: 'x', content: 'c' } as never });
+      const guarded = withBranchNodeGuard({ outgoingEdges: (p: { outgoingEdges: unknown }) => p.outgoingEdges }) as unknown as NodeResolvers;
+      const got = await guarded.outgoingEdges!({ ...row, outgoingEdges: [{ marker: 'own' }] }, {}, fresh(), undefined);
+      expect(got).toEqual(branchOnly ? [] : [{ marker: 'own' }]);
+    });
+  }
+});
+
+// ── BLIND F2: the guard acts on every guarded field, whatever the fixture holds ──────────────────────────────────────────────
+
+describe('items 2 and 3, fixture-independent: each guarded field is empty for a branch-only node and its own resolver for a whole reader', () => {
+  it('with sentinel original resolvers, branch-only gets the literal empty value and a whole reader the sentinel, field by field', async () => {
+    const SENTINEL = { sentinel: true };
+    const originals = Object.fromEntries(BRANCH_GUARDED_FIELDS.map((f) => [f, () => SENTINEL]));
+    const wrapped = withBranchNodeGuard(originals) as unknown as NodeResolvers;
+    const branchMem = await alicesMemory();
+    const wholeMem = await alicesMemory();
+    await activeGrant({ memory: branchMem.id, branch: 'docs' });
+    await activeGrant({ memory: wholeMem.id });
+    const wrong: string[] = [];
+    const ctx = keyCtx(); // one context: the branch map is memoized per request, as in a real query
+    for (const field of BRANCH_GUARDED_FIELDS) {
+      const args = field === 'signingRequestsPage' ? {} : undefined;
+      const b = await wrapped[field]!({ memoryId: branchMem.id, content: EMPTY.content }, args, ctx, undefined);
+      const w = await wrapped[field]!({ memoryId: wholeMem.id, content: EMPTY.content }, args, ctx, undefined);
+      if (b === SENTINEL || JSON.stringify(b) !== JSON.stringify(EMPTY[field])) wrong.push(`${field}: branch-only answered ${JSON.stringify(b)}`);
+      if (w !== SENTINEL) wrong.push(`${field}: a whole reader did not reach the original resolver`);
+    }
+    expect(wrong).toEqual([]);
+  }, 60_000);
 });

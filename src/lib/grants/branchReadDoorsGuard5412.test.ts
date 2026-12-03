@@ -152,7 +152,7 @@ const describeCalls = (byName: Record<string, number>): string =>
   Object.entries(byName).sort(([x], [y]) => (x < y ? -1 : 1)).map(([k, n]) => `${k} x${n}`).join(', ') || 'none';
 
 describe('#5412 condition 5, part 2: only the admitted surfaces call the branch helpers', () => {
-  // #5500 item 5 (Bob): the intent is unchanged (a new caller of the helpers fails here until it is classified), but a failing
+  // #5500 item 5: the intent is unchanged (a new caller of the helpers fails here until it is classified), but a failing
   // count now NAMES its caller: the file, how many calls were expected and found, and which helpers they are, so the next person
   // sees which file to classify instead of diffing an object of counts.
   it('callers by file and count; a mismatch names the file and its helper calls', () => {

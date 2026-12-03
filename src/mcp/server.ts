@@ -2454,7 +2454,7 @@ async function renderNodeReadProjection(
     .filter(Boolean)
     .join('\n');
 
-  return applyReadResponseMatrix(meta, scope, node, { hasAbstract, hasContent, isFallback });
+  return applyReadResponseMatrix(meta, scope, node);
 }
 
 /**
@@ -2468,16 +2468,19 @@ function applyReadResponseMatrix(
   meta: string,
   scope: 'content' | 'abstract' | 'all',
   node: { abstract: string | null; content: string | null },
-  flags: { hasAbstract: boolean; hasContent: boolean; isFallback: boolean },
 ): string {
-  if (scope === 'abstract') return flags.hasAbstract ? `${meta}\n\n${node.abstract}` : meta;
+  // Derived here from the node and the scope (#5500 BLIND F9), never passed in, so a caller cannot disagree with the matrix.
+  const hasContent = !!(node.content && node.content.length > 0);
+  const hasAbstract = !!(node.abstract && node.abstract.length > 0);
+  const isFallback = scope === 'content' && !hasContent && hasAbstract;
+  if (scope === 'abstract') return hasAbstract ? `${meta}\n\n${node.abstract}` : meta;
   if (scope === 'all') {
     const parts: string[] = [meta];
-    if (flags.hasAbstract) parts.push(node.abstract!);
-    if (flags.hasContent) parts.push(`---\n\n${node.content}`);
+    if (hasAbstract) parts.push(node.abstract!);
+    if (hasContent) parts.push(`---\n\n${node.content}`);
     return parts.join('\n\n');
   }
-  const body = flags.hasContent ? node.content! : flags.isFallback ? node.abstract! : '';
+  const body = hasContent ? node.content! : isFallback ? node.abstract! : '';
   return meta + '\n\n---\n\n' + body;
 }
 
@@ -2519,7 +2522,7 @@ async function renderBranchOnlyProjection(
     node.properties ? `Properties: ${JSON.stringify(node.properties)}` : '',
     node.data ? `Data: ${JSON.stringify(node.data)}` : '',
   ].filter(Boolean).join('\n');
-  return applyReadResponseMatrix(meta, scope, node, { hasAbstract, hasContent, isFallback });
+  return applyReadResponseMatrix(meta, scope, node);
 }
 
 // ---------------------------------------------------------------------------
@@ -6630,7 +6633,7 @@ export function createMcpServerInstance(
       // relative-to-prefix is the number of segments BEYOND the prefix
       // (1 = direct child).
       const prefixDepth = prefix ? prefix.split(':').length : 0;
-      // #5500 item 7 (Babaya P3-1): a whole-memory listing of a memory read only under a branch counts depth from the branch
+      // #5500 item 7: a whole-memory listing of a memory read only under a branch counts depth from the branch
       // root's PARENT, so the branch root is the first level (as a top-level node is in a whole memory). Counted from the
       // memory's top, a root two levels deep (`docs:api`) sat past the default depth and the list read "No child nodes found".
       // With an explicit prefix the caller named the parent, so its depth stands.
