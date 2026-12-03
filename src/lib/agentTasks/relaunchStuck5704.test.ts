@@ -733,6 +733,29 @@ describe('#5893 the raise accounts for the worker session activity committed bef
     expect(fn[0].src).toMatch(/INSERT INTO worker_reference_fences\(subject_id\) VALUES \(worker_ref\)\s+ON CONFLICT \(subject_id\) DO UPDATE SET version/);
   });
 
+  it('the guard the raise relies on, by behaviour: a new session, a usage event naming the session and the raised alarm each bump the SAME fence row, the worker\'s', async () => {
+    // #6036 BLIND delta: the catalog pin above shows the trigger exists; this shows what it does. Each write is one
+    // committed statement; the row is keyed by the worker id the raise's alarm names as its subject.
+    const version = async () =>
+      (await db.$queryRaw<{ v: bigint | number }[]>`SELECT version AS v FROM worker_reference_fences WHERE subject_id = ${kit.id}`)[0]?.v;
+    await send(0, [refused(0)]);
+    const v0 = Number((await version()) ?? 0);
+    const other = await db.session.create({ data: { id: generateId(), userId: holder.id, workerId: kit.id, type: 'DEVELOPER', startedAt: at(1), updatedAt: at(1) }, select: { id: true } });
+    const v1 = Number(await version());
+    expect(v1).toBeGreaterThan(v0); // a new session of the worker
+    await db.usageEvent.create({ data: { id: generateId(), type: 'node_read', sessionId: other.id, userId: holder.id, countsAsActivity: false, createdAt: at(1) } as never });
+    const v2 = Number(await version());
+    expect(v2).toBeGreaterThan(v1); // a usage event resolves its session to the worker
+    await db.session.update({ where: { id: other.id }, data: { endedAt: at(2) } }); // end it, so the raise is not stopped by it
+    expect(Number(await version())).toBe(v2); // an UPDATE that changes no reference takes no fence: hence the final session lock
+    await db.session.update({ where: { id: kitSession.id }, data: { updatedAt: at(0) } });
+    expect(Number(await version())).toBe(v2); // the heartbeat shape, likewise
+    const raised = await evaluateRelaunchStuck(db, at(61));
+    expect(raised).toHaveLength(1);
+    expect((await alarms()).find((a) => a.id === raised[0])?.subjectWorkerId).toBe(kit.id);
+    expect(Number(await version())).toBeGreaterThan(v2); // the alarm insert fences the same row
+  });
+
   it('concurrent, writer committed during the raise: a heartbeat that commits after the raise began, before it decides, stops the raise', async () => {
     await send(0, [refused(0)]);
     const ep = await openEpisode();
