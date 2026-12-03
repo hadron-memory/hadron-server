@@ -32,13 +32,28 @@ import { generateId } from '../id.js';
 import { loadLastEventBySession, sessionActivityAt, toNaiveUtc } from '../sessionActivity.js';
 import { loadPendingReasons } from '../tickers/checkPending.js';
 import { AGENT_PRESENT_STATUSES } from '../workerTerminal.js';
-import type { AlarmChain } from './events.js';
+import { RELAUNCH_STUCK_EVENT_TYPE } from './events.js';
 import { darkAlarmChain } from './alarmChain.js';
+import { EXEMPT_PENDING, partyJson } from './darkWorker.js';
 import { isSerializationFailure } from './serializationFailure.js';
+
+/** SQLSTATEs of a failure that is not about the episode row: a serialization conflict, a deadlock, a lock or statement timeout. */
+const TRANSIENT_SQLSTATES: ReadonlySet<string> = new Set(['40001', '40P01', '55P03', '57014']);
+
+/**
+ * A failure the caller's own retry or abort policy must see (#5933 BLIND F1): never swallowed by the episode write's savepoint.
+ * Prisma's P2034 is a transaction conflict or deadlock, P2028 a transaction that expired, closed or timed out (all the
+ * transaction's, never the row's); a raw statement reports the SQLSTATE under P2010.
+ */
+function isTransientFailure(err: unknown): boolean {
+  if (isSerializationFailure(err)) return true;
+  const e = err as { code?: unknown; meta?: { code?: unknown } } | null;
+  return e?.code === 'P2028' || (e?.code === 'P2010' && typeof e.meta?.code === 'string' && TRANSIENT_SQLSTATES.has(e.meta.code));
+}
 
 type Db = PrismaClient | Prisma.TransactionClient;
 
-export const RELAUNCH_STUCK_EVENT_TYPE = 'alarm.relaunch-stuck';
+export { RELAUNCH_STUCK_EVENT_TYPE };
 
 /** The App's limit in minutes (`AgentTaskStallSchedule.relaunchAlarmMinutes`): 1 to 10080, null is the default. */
 export const RELAUNCH_ALARM_DEFAULT_MINUTES = 60;
@@ -49,8 +64,6 @@ export const RELAUNCH_ALARM_MAX_MINUTES = 10_080;
 export const STAY_DOWN_REPAIRS: ReadonlySet<string> = new Set(['RELAUNCH_REFUSED', 'RELAUNCH_FAILED', 'CAP_REACHED', 'NO_SNAPSHOT']);
 /** The refusal reasons that open no episode: someone chose that state. */
 export const CHOSEN_STATE_REASONS: ReadonlySet<string> = new Set(['PAUSED', 'HALTED', 'LEAVE_ALONE']);
-/** The PENDING reasons that open no episode and end an open one (the dark-worker alarm's `EXEMPT_PENDING`). */
-const EXEMPT_PENDING: ReadonlySet<string> = new Set(['TEAM_PAUSED', 'PAUSED', 'STOPPED']);
 
 /** The App's limit, in minutes. */
 export async function relaunchAlarmMinutes(db: Db, appId: string): Promise<number> {
@@ -67,6 +80,31 @@ export type StoredRelaunchReport = { status: string; repair: string | null; repa
  * reports for one worker take turns. `now` is the server's store time.
  */
 export async function noteRelaunchReport(
+  tx: Prisma.TransactionClient,
+  args: { appId: string; workerId: string; report: StoredRelaunchReport; now: Date },
+): Promise<void> {
+  // #5867 (cor:agt:070:01, as Proposed): the alarm's bookkeeping is best-effort and never costs the host its report. A
+  // failure in the episode write would otherwise abort the whole terminal-report transaction (every worker of the batch).
+  // A savepoint confines it: the episode write is undone, the report stays stored and answered, and one line says so
+  // (ids only; never the error text, which can carry row values).
+  const savepoint = 'relaunch_stuck_note';
+  await tx.$executeRawUnsafe(`SAVEPOINT ${savepoint}`);
+  try {
+    await recordRelaunchReport(tx, args);
+    await tx.$executeRawUnsafe(`RELEASE SAVEPOINT ${savepoint}`);
+  } catch (err) {
+    // A serialization conflict, a deadlock or a timeout is not the episode row's fault: it propagates, so the door's own
+    // retry or abort decides (the whole report is retried by the host), exactly as before the savepoint existed. The
+    // savepoint is rolled back first either way, so this function leaves the transaction usable whatever its caller does
+    // with the error (its one caller, the host's terminal report, lets it abort the whole transaction).
+    await tx.$executeRawUnsafe(`ROLLBACK TO SAVEPOINT ${savepoint}`).catch(() => undefined); // a dead transaction fails again below, with the original error
+    if (isTransientFailure(err)) throw err;
+    const e = err as { name?: unknown; code?: unknown };
+    console.warn(JSON.stringify({ event: 'relaunch_stuck.note_failed', appId: args.appId, workerId: args.workerId, error: typeof e?.name === 'string' ? e.name : null, code: e?.code ?? null }));
+  }
+}
+
+async function recordRelaunchReport(
   tx: Prisma.TransactionClient,
   args: { appId: string; workerId: string; report: StoredRelaunchReport; now: Date },
 ): Promise<void> {
@@ -103,9 +141,6 @@ async function mayOpen(tx: Prisma.TransactionClient, appId: string, workerId: st
   return !(pending && EXEMPT_PENDING.has(pending));
 }
 
-const partyJson = (p: AlarmChain[number]): Prisma.InputJsonObject =>
-  p.workerId ? { workerId: p.workerId } : { userId: p.userId as string, ...(p.via ? { via: p.via } : {}) };
-
 type OpenEpisode = { id: string; appId: string; workerId: string; openedAt: Date; eventId: string | null };
 
 /**
@@ -126,7 +161,7 @@ async function endCleared(db: PrismaClient, appId: string, open: OpenEpisode[], 
     loadPendingReasons(db, appId, workerIds, now),
   ]);
   const retired = new Set(workers.filter((w) => w.retiredAt).map((w) => w.id));
-  const lastEvents = await loadLastEventBySession(db as never, sessions.map((s) => s.id));
+  const lastEvents = await loadLastEventBySession(db, sessions.map((s) => s.id));
   const latestActivity = new Map<string, number>();
   for (const s of sessions) {
     if (!s.workerId) continue;
@@ -158,7 +193,6 @@ async function raise(
   db: PrismaClient,
   app: { id: string; organizationId: string | null; ownerUserId: string | null },
   episodeId: string,
-  limitMinutes: number,
   now: Date,
 ): Promise<string | null> {
   let chainEmpty = false;
@@ -174,6 +208,10 @@ async function raise(
         WHERE id = ${episodeId} AND app_id = ${app.id} AND ended_at IS NULL AND event_id IS NULL
         FOR UPDATE`;
       if (!ep) return null;
+      // #5867: the limit is read HERE, inside the raise's transaction (the episode row is locked; the schedule row is not, so
+      // a change committing after this read is the next pass's), so a change made after the pass read it is the limit the
+      // alarm is judged against, carries in its payload and steps its wake schedule with.
+      const limitMinutes = await relaunchAlarmMinutes(tx, app.id);
       if (now.getTime() - ep.openedAt.getTime() <= limitMinutes * 60_000) return null;
       workerId = ep.workerId;
       const chain = await darkAlarmChain(tx, app, ep.workerId);
@@ -222,7 +260,11 @@ export async function evaluateRelaunchStuck(db: PrismaClient, now = new Date()):
     orderBy: { openedAt: 'asc' },
   });
   const byApp = new Map<string, OpenEpisode[]>();
-  for (const e of open) byApp.set(e.appId, [...(byApp.get(e.appId) ?? []), e]);
+  for (const e of open) {
+    const list = byApp.get(e.appId);
+    if (list) list.push(e);
+    else byApp.set(e.appId, [e]);
+  }
   for (const [appId, episodes] of byApp) {
     // One App's failure must not stop the others.
     try {
@@ -236,7 +278,7 @@ export async function evaluateRelaunchStuck(db: PrismaClient, now = new Date()):
       for (const e of due) {
         if (now.getTime() - e.openedAt.getTime() <= limitMinutes * 60_000) continue;
         try {
-          const id = await raise(db, app, e.id, limitMinutes, now);
+          const id = await raise(db, app, e.id, now);
           if (id) raised.push(id);
         } catch (err) {
           console.error(`[relaunch-stuck] raising the alarm for episode ${e.id} failed:`, err);

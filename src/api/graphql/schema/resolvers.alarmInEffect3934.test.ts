@@ -15,6 +15,7 @@ import { ApolloServer } from '@apollo/server';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../integrations/db/client.js';
 import { cleanDb } from '../../../test/helpers.js';
+import { umbrellaProjectOf } from '../../../test/umbrellaProject.js';
 import { generateId } from '../../../lib/id.js';
 import { taskStallTick } from '../../../jobs/taskStallEvaluator.js';
 import { recordEndedEscalations } from '../../../lib/agentTasks/stall.js';
@@ -71,10 +72,20 @@ async function events(args = '', recordAt: string | null = '12:30'): Promise<Ev[
   return (s.data as any).agentTeamEvents;
 }
 
-const task = (data: Record<string, unknown>) =>
-  db.agentTask.create({ data: { appId: app.id, title: 'T', createdAt: at('09:00'), ...data }, select: { id: true } });
+// #5915: a top-level task is a project and raises no no-progress alarm. A task that is or becomes STARTED here is ordinary
+// work, so it sits under one umbrella project (backlog, never evaluated).
+let umbrella: string | null = null;
+beforeEach(() => { umbrella = null; });
+const umbrellaOf = async () => (umbrella ??= await umbrellaProjectOf(db, app.id, ada.id, at('08:00')));
+const task = async (data: Record<string, unknown>) => {
+  const { nest, ...rest } = data;
+  return db.agentTask.create({
+    data: { appId: app.id, title: 'T', createdAt: at('09:00'), ...((nest || rest.status === 'started') && rest.parentTaskId === undefined ? { parentTaskId: await umbrellaOf() } : {}), ...rest } as never,
+    select: { id: true },
+  });
+};
 const assignedToAnne = (assignedAt: string) =>
-  task({ ownerWorkerId: ada.id, assigneeWorkerId: anne.id, assignedAt: at(assignedAt), createdAt: at(assignedAt) });
+  task({ ownerWorkerId: ada.id, assigneeWorkerId: anne.id, assignedAt: at(assignedAt), createdAt: at(assignedAt), nest: true });
 const tick = (t: string) => taskStallTick(db, at(t));
 const alarms = (type?: string) =>
   db.agentTeamEvent.findMany({ where: { severity: 'alarm', ...(type ? { type } : {}) }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] });

@@ -276,16 +276,22 @@ describe('#965 — App.sharedMemory', () => {
     expect(await A.sharedMemory(app, {}, ctx(member.id))).toBeNull();
   });
 
-  it('an App-only member (not an org member) reads the shared memory (#982 review, Codex P1)', async () => {
+  it('an App-only owner-role member (not an org member) reads the shared memory (#982 review, Codex P1; #5761 manager view)', async () => {
     // The external/B2C shape: an AppMember with no OrgMember row. They
     // participate in the App's shared memory (team chat + worklog admit
-    // them), and the CLI defaulting this field exists for serves them too —
-    // the record gate must not send them the org-membership way.
+    // them) — the record gate must not send them the org-membership way.
+    // #5761: an outside member holding the owner role manages the App (cor:dmo:050:12) and reads this field as an org ADMIN does.
     const app = await createApp('External Member App');
-    await db.appMember.create({ data: { appId: app.id, userId: outsider.id, role: 'member' } });
+    await db.appMember.create({ data: { appId: app.id, userId: outsider.id, role: 'owner' } });
     const mem = await A.sharedMemory(app, {}, ctx(outsider.id));
     expect(mem).not.toBeNull();
     expect(mem.appId).toBe(app.id);
+  });
+
+  it('a plain App-only member reads null: the team space is not in the member projection (#5761, as #5636 for a user-owned App)', async () => {
+    const app = await createApp('External Plain Member App');
+    await db.appMember.create({ data: { appId: app.id, userId: outsider.id, role: 'member' } });
+    expect(await A.sharedMemory(app, {}, ctx(outsider.id))).toBeNull();
   });
 
   it('a worker memory carrying a hand-created worklog node never wins (#982 review, Copilot)', async () => {

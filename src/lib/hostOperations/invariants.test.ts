@@ -63,6 +63,8 @@ describe('the invariants file', () => {
     // The new migration widens only the CHECK; all other canonical DDL still matches the old migration.
     // #4225: the terminal-shape CHECK is the file's last block and was widened by 20261115120000_worker_terminal_context, so
     // the old migration is compared with everything before that block, and the block with the new migration.
+    const TASK_WRITE_LINES = "  -- #5810: a task write is recorded only when it is REFUSED (no host key is admitted at those doors), so it carries a code and no count.\n  (action <> 'task_write' OR (refused_code IS NOT NULL AND count IS NULL)) AND\n";
+    const asBefore5810 = (t: string) => t.replace(TASK_WRITE_LINES, '').replaceAll(", 'task_write'", '');
     const block = "-- #2771 (proposed cor:agt:070:09) — a worker's stored terminal report";
     const head = source.slice(0, source.indexOf(block));
     expect(source.indexOf(block)).toBeGreaterThan(0);
@@ -84,7 +86,7 @@ describe('the invariants file', () => {
     const S1B_MODEL_FN = head.slice(head.indexOf('-- #4230 (S1b; #4251 blind P2, Peter #108855)'), head.indexOf('-- cor:agt:070:03 — the closed set of typed operations'));
     expect(S1B_MODEL_FN).toContain('CREATE OR REPLACE FUNCTION host_launcher_model_ok');
     const pre4230 = head.replace(S1B_MODEL_FN, '').replace(S1B_KEYS, '').replace(", 'model', 'effort', 'accountProfile', 'lifecycle']", ']').replace(S1B_CHECK, '');
-    expect(migration.endsWith(`\n${withTheCapWideningUndone(pre4230 + migration.slice(migration.indexOf(block))).replaceAll(", 'wake_ack'", '').replaceAll(", 'checkpoint', 'sweep'", '').replaceAll(", 'checkpoint'", '')}`)).toBe(true);
+    expect(migration.endsWith(`\n${asBefore5810(withTheCapWideningUndone(pre4230 + migration.slice(migration.indexOf(block)))).replaceAll(", 'wake_ack'", '').replaceAll(", 'checkpoint', 'sweep'", '').replaceAll(", 'checkpoint'", '')}`)).toBe(true);
     const fnStart = source.indexOf('-- #4230 (S1b; #4251 blind P2, Peter #108855)');
     const fn = source.slice(fnStart, source.indexOf('$$;\n', source.indexOf('-- cor:agt:070:03 — the closed set of typed operations')) + 4);
     const s1b = readFileSync(new URL('../../../prisma/migrations/20261115230000_host_launcher_profiles/migration.sql', import.meta.url), 'utf8');
@@ -118,12 +120,15 @@ describe('the invariants file', () => {
     const check = source.slice(source.indexOf('ALTER TABLE host_key_uses DROP CONSTRAINT'),source.indexOf('CREATE OR REPLACE FUNCTION host_key_use_append_only')).trim();
     // #4233: the checkpoint migration's copy predates 'sweep'; the sweep migration carries the current CHECK.
     // #5799: the wake_ack migration carries the current CHECK; the older copies are compared with it as it was.
-    const beforeWakeAck = check.replaceAll(", 'sweep', 'wake_ack'", ", 'sweep'");
+    const beforeWakeAck = asBefore5810(check).replaceAll(", 'sweep', 'wake_ack'", ", 'sweep'");
     expect(checkpoint.trim().endsWith(beforeWakeAck.replaceAll(", 'checkpoint', 'sweep'", ", 'checkpoint'"))).toBe(true);
     const sweep = readFileSync(new URL('../../../prisma/migrations/20261115190000_host_sweep_runs/migration.sql', import.meta.url), 'utf8');
     expect(sweep.trim().endsWith(beforeWakeAck)).toBe(true);
     const wakeAck = readFileSync(new URL('../../../prisma/migrations/20261201160000_host_key_use_wake_ack/migration.sql', import.meta.url), 'utf8');
-    expect(wakeAck.trim().endsWith(check)).toBe(true);
+    expect(wakeAck.trim().endsWith(asBefore5810(check))).toBe(true);
+    // #5810: the task_write migration carries the current CHECK.
+    const taskWrite = readFileSync(new URL('../../../prisma/migrations/20261202140000_host_key_use_task_write/migration.sql', import.meta.url), 'utf8');
+    expect(taskWrite.trim().endsWith(check)).toBe(true);
     const post = readFileSync(new URL('../../../prisma/post-push.sql', import.meta.url), 'utf8');
     const at = post.indexOf('\\ir host-operation-invariants.sql');
     expect(at).toBeGreaterThan(post.indexOf('\\ir agent-task-matching-invariants.sql'));
