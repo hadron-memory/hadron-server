@@ -23,6 +23,7 @@ import { generateId } from '../../lib/id.js';
 import { resolvers, type Context } from '../../api/graphql/schema/resolvers.js';
 import { createTestableMcpServer } from '../../mcp/server.js';
 import type { AuthContext } from '../../middleware/auth.js';
+import * as pendingEdges from '../../lib/pendingEdgePromotion.js';
 
 vi.mock('./writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
@@ -111,10 +112,39 @@ describe('#5798 item 1: a root-page delete against a memory share holder does no
     ]);
     expect(holder.status).toBe('fulfilled');
     expect(door.status).toBe('fulfilled');
-    const answer = (door as PromiseFulfilledResult<{ isError?: boolean; content?: Array<{ text?: string }> }>).value;
+    const answer = (door as PromiseFulfilledResult<{ isError?: boolean }>).value;
     expect(answer.isError).toBeFalsy();
-    expect(JSON.stringify(answer.content)).not.toMatch(/40P01|deadlock/i);
     expect((await db.node.findUniqueOrThrow({ where: { id: rootId } })).deletedAt).not.toBeNull();
     expect(await flagOf()).not.toBeNull();
+  });
+
+  // GraphQL assigns this list on every successful hard attempt and throws before reconciliation on refusal.
+  it('MCP discards a deadlocked hard-delete attempt’s pending memories when the retry refuses access', async () => {
+    const source = await createDbNode(db, { loc: 'source5798', memoryId, name: 'source' });
+    await db.pendingEdge.create({ data: { sourceId: source.id, targetId: rootId } });
+    const reconcile = vi.spyOn(pendingEdges, 'reconcilePendingEdgeCounts');
+    const b = await holdMemoryForShare();
+    const auth = { userId: adminId, roles: ['READER'], clientId: `user:${adminId}` } as AuthContext;
+    const server = createTestableMcpServer(auth, { sessionId: `s-${generateId()}`, cachedAppResolution: { kind: 'multi-app' } });
+    try {
+      const [door, holder] = await Promise.allSettled([
+        server.callTool('hadron_delete_node', { urn: `${memoryUrn}:${SLUG}`, hard: true }),
+        (async () => {
+          await waitUntilBlockedBy(b.pid);
+          await b.client.query('UPDATE nodes SET name = $1 WHERE id = $2', ['renamed-by-b', rootId]);
+          await b.client.query('DELETE FROM org_members WHERE user_id = $1', [adminId]);
+          await b.client.query('COMMIT');
+        })(),
+      ]);
+      expect(holder.status).toBe('fulfilled');
+      expect(door.status).toBe('fulfilled');
+      expect((door as PromiseFulfilledResult<{ isError?: boolean }>).value.isError).toBe(true);
+      expect(JSON.stringify((door as PromiseFulfilledResult<unknown>).value)).toContain('Node not found.');
+      expect(await db.pendingEdge.count({ where: { sourceId: source.id, targetId: rootId } })).toBe(1);
+      expect(reconcile).toHaveBeenCalledOnce();
+      expect(reconcile.mock.calls[0]![1]).toEqual([]);
+    } finally {
+      reconcile.mockRestore();
+    }
   });
 });

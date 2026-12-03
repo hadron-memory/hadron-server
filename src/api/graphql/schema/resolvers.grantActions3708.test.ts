@@ -103,6 +103,28 @@ describe('admitted callers read exactly the registry', () => {
     expect((await post(personKey, null, LIST, { a: app.urn })).data.grantActions.items).toEqual(expected());
   });
 
+  // #5500 item 6: `expected()` derives `optional` from the registry constant, so it cannot say which parameters ARE optional.
+  // This pin states it as literals, over the served GraphQL answer, in both the list and the single read.
+  it('GrantActionParameter.optional is true for exactly memory.read\'s branch and automation, and false for every other parameter', async () => {
+    const list = await post(personKey, null, LIST, { a: w.appId });
+    expect(list.errors).toBeUndefined();
+    const flat: Array<{ action: string; name: string; optional: boolean }> = list.data.grantActions.items.flatMap(
+      (a: { name: string; parameters: Array<{ name: string; optional: boolean }> }) =>
+        a.parameters.map((p) => ({ action: a.name, name: p.name, optional: p.optional })),
+    );
+    expect(flat.filter((p) => p.optional).map((p) => `${p.action}.${p.name}`).sort()).toEqual(['memory.read.automation', 'memory.read.branch']);
+    const declared = PLATFORM_ACTIONS.reduce((n, a) => n + a.parameters.length, 0);
+    expect(flat).toHaveLength(declared);
+    expect(flat.filter((p) => !p.optional)).toHaveLength(declared - 2);
+    const one = await post(personKey, null, ONE, { a: w.appId, r: 'memory.read' });
+    expect(one.errors).toBeUndefined();
+    expect(one.data.action.parameters).toEqual([
+      { name: 'memory', type: 'memory-ref', refusesWildcard: true, optional: false },
+      { name: 'branch', type: 'loc-prefix', refusesWildcard: true, optional: true },
+      { name: 'automation', type: 'automation-ref', refusesWildcard: true, optional: true },
+    ]);
+  });
+
   it('a bound worker of the App lists the same rows', async () => {
     const r = await post(workerKey, workerSession, LIST, { a: w.appId });
     expect(r.errors).toBeUndefined();

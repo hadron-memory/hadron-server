@@ -310,7 +310,7 @@ describe('#2608 register role candidates', () => {
 
   // Axel M11: `agentBaseChains` carries its own MAX_WALK, and no fixture held a
   // chain AT the cap, so drift between the batched and singular walks was
-  // unobserved. A full 4-Agent chain (the cap counts the Agent itself) with the
+  // unobserved. A 4-Agent chain (the cap was 4 when this was written, 10 since #5425; agentBaseChainCap5425.test.ts walks a full 10) with the
   // task at the farthest base pins parity with the singular walk and the depth
   // it reports through the resolver.
   it('walks a full-cap chain identically to the singular walk: the farthest base still contributes at depth 3', async () => {
@@ -374,8 +374,8 @@ describe('#2608 register role candidates', () => {
   // AGENT_BASE_CHAIN_CAP bound (effectiveSystemMemory.ts:260) survives a widening
   // mutant because a chain past the cap is unreachable state, not because a pin is
   // missing — prisma/agent-base-invariants.sql REFUSES the row itself ("a chain would
-  // hold % Agents, more than 4", a 23514 even on a raw agent.update), so no fixture
-  // can hold a 5-Agent chain without disabling a database invariant (#943 class: a
+  // hold % Agents, more than 10", a 23514 even on a raw agent.update), so no fixture
+  // can hold an 11-Agent chain without disabling a database invariant (#943 class: a
   // pin on state nothing can write proves nothing). The narrowing direction is
   // already pinned: the full-cap test above sees the depth-3 base contribute.
 

@@ -373,8 +373,9 @@ import { serverInfoFieldPresence } from '../lib/signing/surface.js';
 // anyone else; the owner and an owner-role member read (appRun, latestAppRun, resolveUrn, hadron_get_run) and cancel that App's
 // runs; a platform admin cancels one with its content withheld. MCP `hadron_get_run` and `hadron_run_task` now pass the session's
 // impersonation to those gates, as GraphQL always did: an impersonated MCP session is bounded on an organization's run too (its
-// one organization, no own-run arm), where MCP used to judge it as the target user. (0.55.0 is #5411 and 0.56.0 is #5391,
-// both merged first.)
+// one organization, no own-run arm), where MCP used to judge it as the target user. Both tools also pass a refused session
+// binding through (`mcpRequestSessionContext`), so a caller whose X-Hadron-Session was refused neither reads nor launches on
+// a person's App, as on GraphQL. (0.55.0 is #5411 and 0.56.0 is #5391, both merged first.)
 // 0.58.0 — BREAKING (behaviour; SDL deprecations, no removal) (#5404, cor:acl:140:02, cor:agt:010:01): the two UNSIGNED App grants end.
 // (1) Ruling 0083's App write grant (#2484) and #2883's per-automation read grant authorize nothing, and the migration deletes their rows and
 // event rows at deploy (no carry, no re-sign): a userless run that wrote or read through one is refused until the memory's owner signs the
@@ -539,7 +540,11 @@ import { serverInfoFieldPresence } from '../lib/signing/surface.js';
 // as an explicit ask, exactly as naming a nodeType is (chat-message nodes and the memory-class default stay excluded; `allNodeTypes`
 // (0.85.0) still lifts both). The in-run tool gains nodeType, nodeTypes, isRunnable and role. (Renumbered from 0.63.0, then from 0.86.0 when main took it for #5481;
 // the `includeSystemNodes` surface of the closed #5460 is not part of this change.)
-export const HADRON_SERVER_VERSION = '0.87.0';
+// 0.88.0 — BEHAVIOUR (audit rows, no SDL shape change) (#4635, cor:sec:010:05): an App secret's audit events name the read client and the
+// reader. The `REVEAL` row (a refused read of a known client included) carries the client id; the auto-delete `DELETE` row at a last read
+// carries the same actor, worker, session and client as the read's own row (a last `secret.use`: the client and the run); a sweep `DELETE`
+// carries the client whose signed window made the secret due and no actor; a manual delete keeps a null client. No value is ever recorded.
+export const HADRON_SERVER_VERSION = '0.88.0';
 
 /**
  * #1006 — the MCP surface's CAPABILITY tokens: what this build can actually do,

@@ -122,8 +122,16 @@ describe.each(doors)('#5700 %s: structured args in a prompt', (_name, door) => {
     expect(await body(door, '{{#f}}F{{/f}}{{#z}}Z{{/z}}{{#o.f}}O{{/o.f}}', { f: false, z: 0, o: { f: false } })).toBe('FZO');
   });
 
-  it('a top-level __proto__ argument is dropped, never a source of other names', async () => {
+  it('a top-level __proto__ argument is never a source of other names', async () => {
     const args = JSON.parse('{"__proto__":{"ghost":"from-proto"},"s":"str"}') as Args;
+    if (_name.startsWith('hadron_')) {
+      // #5751: the MCP run tools refuse the key itself, after the read gate and before the render (gate ruling,
+      // issuecomment-7346424529); the GraphQL doors, out of that issue's scope, drop it at the render.
+      const loc = `tasks:t-${generateId()}`;
+      await task(loc, '[{{ghost}}][{{s}}]');
+      expect(await door(loc, args)).toBe('[json_key_reserved] args.__proto__: the key __proto__ cannot be stored. Nothing was changed.');
+      return;
+    }
     expect(await body(door, '[{{ghost}}][{{s}}]', args)).toBe('[][str]');
   });
 
@@ -169,7 +177,7 @@ describe('#5700 runTask: what is recorded and executed', () => {
     await drainNodeUsage(db);
     await vi.waitFor(async () => {
       const event = await db.usageEvent.findFirstOrThrow({ where: { type: 'action-run' } });
-      expect(event.actionArgs).toEqual({ a: '[object Object]', n: '3', nil: '' });
+      expect(event.actionArgs).toEqual({ a: '{"b":"x"}', n: '3', nil: '' });
     });
   });
 
@@ -178,7 +186,7 @@ describe('#5700 runTask: what is recorded and executed', () => {
     await viaMcp(tool)('tasks:rec', { a: { b: 'x' }, n: 3, nil: null });
     await vi.waitFor(async () => {
       const event = await db.usageEvent.findFirstOrThrow({ where: { type: 'action-run' } });
-      expect(event.actionArgs).toEqual({ a: '[object Object]', n: '3', nil: '' });
+      expect(event.actionArgs).toEqual({ a: '{"b":"x"}', n: '3', nil: '' });
     });
   });
 

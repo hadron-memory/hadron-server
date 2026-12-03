@@ -32,6 +32,7 @@
 
 import type { Prisma, PrismaClient } from '../generated/prisma/index.js';
 import { generateId } from './id.js';
+import { AGENT_BASE_WALK_BOUND } from './agentBase.js';
 import { findEffectiveNodeIdByLoc } from './effectiveSystemMemory.js';
 import { DEFINITION_PARENT_NODE_TYPE, seedChatbotContainers } from './chatbotAncestors.js';
 
@@ -124,7 +125,7 @@ export async function retrofitAgentSkeletons(db: PrismaClient, opts: { dryRun?: 
       SELECT a.id, a.extends_agent_id, 0 FROM agents a WHERE a.deleted_at IS NULL
       UNION ALL
       SELECT up.root, a.extends_agent_id, up.depth + 1 FROM agents a JOIN up ON a.id = up.id
-      WHERE up.depth < 8
+      WHERE up.depth < ${AGENT_BASE_WALK_BOUND}
     )
     SELECT a.id, a.urn, a.system_memory_id AS memory_id,
            (SELECT count(*) FROM up WHERE up.root = a.id AND up.id IS NOT NULL)::int AS depth

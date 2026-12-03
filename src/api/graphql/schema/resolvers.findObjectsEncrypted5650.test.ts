@@ -16,6 +16,12 @@ import { resolvers, type Context } from './resolvers.js';
 
 vi.mock('../../../integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
+/** The emitted value from the Memory.urn field resolver, including its stored-form fallback. */
+async function memoryUrnFieldOf(memoryId: string): Promise<string> {
+  const row = await db.memory.findUniqueOrThrow({ where: { id: memoryId } });
+  return (resolvers.Memory as any).urn(row);
+}
+
 const Q = (): any => resolvers.Query as any;
 const schema = { objectTypes: { rec: { fields: { k: { type: 'number' }, label: { type: 'text' } } } } };
 const dataWhere = { field: 'data', path: ['tools'], contains: 'web_search' };
@@ -70,20 +76,20 @@ describe('#5650 findObjects (GraphQL)', () => {
     expect(r.objects).toEqual([]);
     expect(r.total).toBe(0);
     expect((r.degraded ?? '').split(',')).toContain('encrypted_data_left_out');
-    expect(r.encryptedLeftOut).toEqual([`hrn:mem:${enc.urn}`]);
+    expect(r.encryptedLeftOut).toEqual([await memoryUrnFieldOf(enc.id)]);
   });
 
   it('a data leaf nested deep, beside a properties leaf, or with a match, still names the memory', async () => {
     const props = { path: ['k'], as: 'number', eq: 1 };
     const deep = { and: [props, { or: [{ not: dataWhere }] }] };
-    expect((await find(enc.id, { where: deep })).encryptedLeftOut).toEqual([`hrn:mem:${enc.urn}`]);
-    expect((await find(enc.id, { where: dataWhere, match: { k: 1 } })).encryptedLeftOut).toEqual([`hrn:mem:${enc.urn}`]);
+    expect((await find(enc.id, { where: deep })).encryptedLeftOut).toEqual([await memoryUrnFieldOf(enc.id)]);
+    expect((await find(enc.id, { where: dataWhere, match: { k: 1 } })).encryptedLeftOut).toEqual([await memoryUrnFieldOf(enc.id)]);
   });
 
   it('the data leaf under and/or/not triggers it too', async () => {
     for (const where of [{ and: [dataWhere] }, { or: [dataWhere] }, { not: dataWhere }]) {
       const r = await find(enc.id, { where });
-      expect(r.encryptedLeftOut).toEqual([`hrn:mem:${enc.urn}`]);
+      expect(r.encryptedLeftOut).toEqual([await memoryUrnFieldOf(enc.id)]);
     }
   });
 
@@ -125,12 +131,12 @@ describe('#5650 hadron_find_objects (MCP)', () => {
     expect(out.objects).toEqual([]);
     expect(out.total).toBe(0);
     expect(out.degraded.split(',')).toContain('encrypted_data_left_out');
-    expect(out.encryptedLeftOut).toEqual([`hrn:mem:${enc.urn}`]);
+    expect(out.encryptedLeftOut).toEqual([await memoryUrnFieldOf(enc.id)]);
   });
 
   it('#5676: the live notice text is byte-identical: same keys, same order, same text', async () => {
     const text = await createTestableMcpServer(auth()).callToolText('hadron_find_objects', { memoryUrn: enc.urn, type: 'rec', where: dataWhere });
-    expect(text).toBe(JSON.stringify({ objects: [], total: 0, degraded: 'encrypted_data_left_out', encryptedLeftOut: [`hrn:mem:${enc.urn}`] }, null, 2));
+    expect(text).toBe(JSON.stringify({ objects: [], total: 0, degraded: 'encrypted_data_left_out', encryptedLeftOut: [await memoryUrnFieldOf(enc.id)] }, null, 2));
   });
 
   it('a tool error is not read as a notice', async () => {

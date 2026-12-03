@@ -3107,6 +3107,7 @@ export async function resolveReadableNodeByLoc(
 // myOrganizations / organization 500 that took down every memory-listing page).
 // Fall back to the raw stored value so the row still renders; the corrupted
 // data is repaired separately and can't hold the rest of the response hostage.
+// Never throws: a value it cannot compose is returned as stored.
 export function safeCanonicalUrn(type: CanonicalUrnType, raw: string): string {
   // #697 Stage 2: EMIT flat grammar-v2 for the root entity types (`memory`
   // renames to `mem`; single colon; no `@` sigil). Delegated to the shared
