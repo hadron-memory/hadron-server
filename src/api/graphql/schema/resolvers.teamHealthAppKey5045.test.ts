@@ -43,6 +43,7 @@ import { Prisma } from '../../../generated/prisma/index.js';
 import { withReadableApp } from './resolvers.agentTask.js';
 import { applyTeamReadStatementBudget } from '../../../lib/agentTasks/teamReadBudget.js';
 import { resolvers, type Context } from './resolvers.js';
+import { joinHostForKey } from '../../../test/agentTeamHost.js';
 
 const Q = resolvers.Query as any;
 const M = resolvers.Mutation as any;
@@ -234,6 +235,32 @@ describe('#5045 — the own key\'s read is bounded while it waits on the App\'s 
     const cause = outcome.thrown.cause;
     const sqlstate = cause instanceof Prisma.PrismaClientKnownRequestError ? String((cause.meta as { code?: unknown } | undefined)?.code) : undefined;
     expect(sqlstate, `cause: ${String(cause)}`).toBe('57014');
+  }, 30_000);
+
+  /**
+   * #5932 LOCAL F1 (Baloo, at 549d969e): with #5810 on main, a host key's read records one HostKeyUse. The busy refusal
+   * the client sees (TEAM_READ_BUSY) must be the code the use row records, not INTERNAL_SERVER_ERROR: the mapping of the
+   * cancel to TEAM_READ_BUSY happens inside the recorded call. Still one row, and the read still bounded.
+   */
+  it('a HOST key refused busy records TEAM_READ_BUSY as its use, one row', async () => {
+    await joinHostForKey(db, keyX.id, 'orca1');
+    await M.grantAppKeyScope({}, { id: keyX.id, scope: 'host:operate', hostId: 'orca1' }, userCtx());
+    let locked!: () => void;
+    const held = new Promise<void>((r) => { locked = r; });
+    const holder = db.$transaction(async (tx) => {
+      await lockAuthorityAnchors(tx, [{ kind: 'app', id: appX.id }], 'exclusive');
+      locked();
+      await new Promise((r) => setTimeout(r, HOLD_MS));
+    }, { timeout: HOLD_MS * 3 });
+    await Promise.race([held, holder]);
+    const t0 = Date.now();
+    const thrown = await health(appX.id, keyCtx()).then(() => undefined, (e: any) => e);
+    const elapsed = Date.now() - t0;
+    await holder;
+    expect(thrown?.extensions, `refused after ${elapsed} ms`).toMatchObject({ code: 'TEAM_READ_BUSY' });
+    expect(elapsed).toBeLessThan(REFUSED_BY);
+    const rows = await db.hostKeyUse.findMany({ where: { appKeyId: keyX.id } });
+    expect(rows.map((r) => [r.action, r.refusedCode])).toEqual([['read', 'TEAM_READ_BUSY']]);
   }, 30_000);
 });
 
