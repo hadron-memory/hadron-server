@@ -14,7 +14,7 @@ import {
   type SigningRequester,
 } from '../../../lib/signing/requests.js';
 import { signingCeremonyUrl } from '../../../lib/signing/ceremonyUrl.js';
-import { signingReadCall, signingWriteCall } from './signingKeyUse5815.js';
+import { signingFieldReadCall, signingReadCall, signingWriteCall } from './signingKeyUse5815.js';
 import { loadSignatureStatuses, type NodeSignatureStatusView, type SignatureView } from '../../../lib/signing/status.js';
 
 /**
@@ -228,7 +228,7 @@ async function loadSigningRequestsPage(n: { id: string }, args: ListPageArgs & {
   return { rows, window, total };
 }
 function signingRequestsPage(n: { id: string }, args: ListPageArgs & { state?: string | null }, ctx: Context) {
-  return signingReadCall(ctx, async () => {
+  return signingFieldReadCall(ctx, async () => {
     const { rows, window, total } = await loadSigningRequestsPage(n, args, ctx);
     return listPage(rows, window, total, row => ({ id: row.id, createdAt: row.createdAt.toISOString() }));
   });
@@ -237,17 +237,17 @@ function signingRequestsPage(n: { id: string }, args: ListPageArgs & { state?: s
 export const signingFieldResolvers = {
   Node: {
     /** #1632 / cor:dmo:130:06 — the node's signatures and their derived states. */
-    signatureStatus: (n: { id: string }, _: unknown, ctx: Context) => signingReadCall(ctx, () => loadSignatureStatus(ctx, n.id)),
+    signatureStatus: (n: { id: string }, _: unknown, ctx: Context) => signingFieldReadCall(ctx, () => loadSignatureStatus(ctx, n.id)),
     signingRequestsPage,
     /** #1632 — the node's signing requests, newest first; the same readers as its signatures (#10019). */
-    signingRequests: (n: { id: string }, { state, first }: { state?: string | null; first?: number | null }, ctx: Context) => signingReadCall(ctx, async () => {
+    signingRequests: (n: { id: string }, { state, first }: { state?: string | null; first?: number | null }, ctx: Context) => signingFieldReadCall(ctx, async () => {
       const { where, window } = signingRequestsWindow(n, { state, first });
       // The legacy array has no total: one bounded read, no transaction or discarded count per parent.
       return ctx.db.signingRequest.findMany({ where, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: window.take });
     }),
   },
   SigningRequest: {
-    nodeUrn: (r: SigningRequestRow, _: unknown, ctx: Context) => signingReadCall(ctx, async () => {
+    nodeUrn: (r: SigningRequestRow, _: unknown, ctx: Context) => signingFieldReadCall(ctx, async () => {
       const node = await ctx.db.node.findUnique({ where: { id: r.nodeId }, select: { id: true, loc: true, memoryId: true } });
       return node ? resolveNodeUrnField(node, ctx) : null;
     }),
@@ -261,7 +261,7 @@ export const signingFieldResolvers = {
     requestedBy: (r: SigningRequestRow) => ({
       userId: r.requesterUserId, appId: r.requesterAppId, workerId: r.requesterWorkerId, sessionId: r.requesterSessionId,
     }),
-    signature: (r: SigningRequestRow, _: unknown, ctx: Context) => signingReadCall(ctx, async () => {
+    signature: (r: SigningRequestRow, _: unknown, ctx: Context) => signingFieldReadCall(ctx, async () => {
       if (r.state !== 'completed') return null;
       const status = await loadSignatureStatus(ctx, r.nodeId);
       return status.signatures.find((s) => s.signingRequestId === r.id) ?? null;

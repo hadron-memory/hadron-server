@@ -9,7 +9,8 @@
  * Stop condition (Xabat's gate, Victor's FIT): a host key ADMITTED on a signing WRITE door is the specs engineer's to rule on.
  * The per-door outcome table below is that evidence, pinned.
  */
-import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ApolloServer } from '@apollo/server';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { randomBytes } from 'node:crypto';
 import { db } from '../../../integrations/db/client.js';
 import { cleanDb } from '../../../test/helpers.js';
@@ -18,6 +19,8 @@ import { APP_KEY_PREFIX, hashAppKey } from '../../../middleware/auth.js';
 import { joinHostForKey } from '../../../test/agentTeamHost.js';
 import { dropTestActions, insertGrant, seedWorld, type World } from '../../../lib/grants/grantFixtures3668.js';
 import { resolvers, type Context } from './resolvers.js';
+import { deploymentSchema } from './deploymentSchema.js';
+import { formatGraphQLError } from '../formatError.js';
 
 vi.mock('../../../integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../../../lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
@@ -28,6 +31,14 @@ const NodeR = (resolvers as any).Node as Record<string, (n: any, a: unknown, c: 
 const SigningRequestR = (resolvers as any).SigningRequest as Record<string, (r: any, a: unknown, c: Context) => any>;
 const GrantSigningRequestR = (resolvers as any).GrantSigningRequest as Record<string, (r: any, a: unknown, c: Context) => any>;
 const GrantSigningSelectionR = (resolvers as any).GrantSigningSelection as Record<string, (r: any, a: unknown, c: Context) => any>;
+
+let direct: ApolloServer<Context>;
+beforeAll(async () => {
+  vi.stubEnv('PASSKEY_SIGNING_ENABLED', 'true');
+  const schema = deploymentSchema();
+  direct = new ApolloServer<Context>({ typeDefs: schema.typeDefs, resolvers: schema.resolvers, formatError: formatGraphQLError, includeStacktraceInErrorResponses: false });
+  await direct.start();
+});
 
 let w: World;
 let manager: { id: string };
@@ -105,9 +116,9 @@ const DOORS: Door[] = [
 async function outcomeOf(p: Promise<unknown>): Promise<string> {
   try { const a = await p; return a === null || a === undefined ? 'NULL' : 'ADMITTED'; } catch (e) { return String((e as { extensions?: { code?: string } }).extensions?.code ?? `ERROR:${(e as Error).message}`); }
 }
-const OUTCOME = new Map<string, string>();
 afterAll(async () => {
-  console.log(`#5815 outcomes (host key, own App):\n${[...OUTCOME].map(([k, v]) => `  ${k}: ${v}`).join('\n')}`);
+  await direct?.stop();
+  vi.unstubAllEnvs();
   await cleanDb(db);
   await dropTestActions();
 });
@@ -124,7 +135,6 @@ describe('#5815 a host key calling a signing door leaves exactly one HostKeyUse 
         ownReqId = await openOwnRequest();
       }
       const outcome = await outcomeOf(d.call(keyCtx(hostKey)));
-      OUTCOME.set(d.name, outcome);
       // What the door does with a host key is evidence for the specs engineer (the stop condition), pinned so a change is seen.
       expect(outcome).toBe(d.expect.outcome);
       const rows = await uses(hostKey.id);
@@ -158,4 +168,35 @@ describe('#5815 the CHECK: a signing use is never counted', () => {
   it('an admitted signing row (no code, no count) is accepted', async () => { await expect(row({})).resolves.toBeTruthy(); });
   it('a refused signing row is accepted', async () => { await expect(row({ refusedCode: 'GRANT_NOT_FOUND' })).resolves.toBeTruthy(); });
   it('a signing row carrying a count is rejected', async () => { await expect(row({ count: 1 })).rejects.toThrow(/chk_host_key_uses_shape/); });
+});
+
+/**
+ * One row per OPERATION (Bradley's blind P2): fields of a signing object run outside their parent's async context, so they are
+ * exercised here through a real GraphQL execution, on a query and on a mutation, with several parents.
+ */
+describe('#5815 a whole operation leaves one row, not one per parent per field (real GraphQL execution)', () => {
+  const run = (query: string, variables: Record<string, unknown> = {}, ctx: Context = keyCtx(hostKey)) =>
+    direct.executeOperation({ query, variables }, { contextValue: ctx });
+  const rowsOf = async () => (await uses(hostKey.id)).map((r) => [r.action, r.refusedCode]);
+
+  it('signingRequest(id) { nodeUrn signature } is ONE row (the door), not three', async () => {
+    const r = await run('query($id:ID!){signingRequest(id:$id){id nodeUrn signature{id}}}', { id: signingReqId });
+    expect(r.body.kind === 'single' && r.body.singleResult.errors).toBeUndefined();
+    expect(await rowsOf()).toEqual([['read', null]]);
+  });
+  it('a node with several signing requests selecting every field is ONE row', async () => {
+    await M.requestNodeSignature(null, { nodeRef: nodeId }, { db, userId: manager.id, roles: [] } as Context).catch(() => undefined);
+    const r = await run('query($n:ID!){node(ref:$n){id signatureStatus{state} signingRequests{id nodeUrn signature{id}} signingRequestsPage{items{id nodeUrn}}}}', { n: nodeId });
+    expect(r.body.kind === 'single' && r.body.singleResult.errors).toBeUndefined();
+    expect(await rowsOf()).toHaveLength(1);
+  });
+  it('a mutation selecting nodeUrn and signature is ONE signing row and no read rows', async () => {
+    const r = await run('mutation($n:ID!){requestNodeSignature(nodeRef:$n){id nodeUrn signature{id}}}', { n: nodeId });
+    expect(r.body.kind === 'single' && r.body.singleResult.errors).toBeUndefined();
+    expect(await rowsOf()).toEqual([['signing', null]]);
+  });
+  it('a key that never held host:operate records nothing for the same operations', async () => {
+    await run('query($n:ID!){node(ref:$n){signatureStatus{state} signingRequests{id nodeUrn}}}', { n: nodeId }, keyCtx(plainKey));
+    expect(await uses(plainKey.id)).toEqual([]);
+  });
 });
