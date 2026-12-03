@@ -13,10 +13,24 @@ export function execSuiteCommand(command, args, { cwd, env, report }) {
   if (report) {
     try { contents = readFileSync(report, 'utf8'); } catch { /* missing reports fail closed */ }
   }
-  return { code: child.status ?? 1, report: contents, stderr: child.stderr ?? '', error: child.error?.message };
+  // An exit status of null (signal, spawn error) is passed on as null: it is unknown, never a test failure's exit 1.
+  return { code: child.status, signal: child.signal ?? undefined, report: contents, stderr: child.stderr ?? '', error: child.error?.message };
 }
 
 const valid = (r) => r && ['PASS', 'FAIL', 'ERROR'].includes(r.status) && Array.isArray(r.failures);
+/** The rerun must say what it ran: one record per requested file, each with a tests array (empty for a collection failure). */
+const validExecuted = (executed, requested) => Array.isArray(executed) &&
+  executed.every((x) => x && typeof x.file === 'string' && x.file && Array.isArray(x.tests) && x.tests.every((t) => typeof t === 'string')) &&
+  new Set(executed.map((x) => x.file)).size === executed.length &&
+  requested.every((file) => executed.some((x) => x.file === file));
+/** What `a` fails that `b` does not (per test, or per file for a collection failure). */
+const withoutFailures = (a, b) => a.flatMap((f) => {
+  const other = b.find((x) => x.file === f.file);
+  if (!other) return [f];
+  if (!(f.tests ?? []).length) return (other.tests ?? []).length ? [f] : [];
+  const tests = f.tests.filter((name) => !(other.tests ?? []).includes(name));
+  return tests.length ? [{ file: f.file, tests }] : [];
+});
 const sameFailures = (a, b) => {
   return a.flatMap((f) => {
     const other = b.find((x) => x.file === f.file);
@@ -51,10 +65,12 @@ export async function testTrain(batch, { runSuite, rebuild, now = () => performa
     }
     const rerun = await runSuite(b, [...new Set(first.failures.map((f) => f.file))]);
     if (!valid(rerun) || rerun.status === 'ERROR') return { status: 'ERROR', reason: 'failure rerun did not complete' };
-    if (rerun.executed && first.failures.some((f) => {
+    const requested = [...new Set(first.failures.map((f) => f.file))];
+    if (!validExecuted(rerun.executed, requested)) return { status: 'ERROR', reason: 'rerun report of executed tests is missing or malformed' };
+    if (first.failures.some((f) => {
       const ran = rerun.executed.find((x) => x.file === f.file);
       const fileFailedAgain = rerun.failures.some((x) => x.file === f.file && !(x.tests ?? []).length);
-      return !ran || (!(f.tests ?? []).length && !ran.tests?.length && !fileFailedAgain) || (f.tests ?? []).some((name) => ran.tests.filter((x) => x === name).length !== 1);
+      return (!(f.tests ?? []).length && !ran.tests.length && !fileFailedAgain) || (f.tests ?? []).some((name) => ran.tests.filter((x) => x === name).length !== 1);
     })) return { status: 'ERROR', reason: 'rerun did not run every originally failing test' };
     if (rerun.status === 'PASS') {
       return { status: 'PASS', flaky: first.failures };
@@ -83,6 +99,7 @@ export async function testTrain(batch, { runSuite, rebuild, now = () => performa
     result.failures = initial.failures;
     const target = initial.failures;
     let candidates = batch.merged;
+    let reproducedFailures = target; // the part of the batch failure the selected subset reproduces
     while (candidates.length > 1) {
       const middle = Math.ceil(candidates.length / 2);
       let reproduced = null;
@@ -90,22 +107,26 @@ export async function testTrain(batch, { runSuite, rebuild, now = () => performa
         const built = await rebuild(half, batch);
         const outcome = await evaluate(built);
         if (outcome.status === 'ERROR') { result.reason = outcome.reason ?? 'bisect suite failed to run'; return finish(); }
-        if (outcome.status === 'FAIL' && sameFailures(target, outcome.failures).length) { reproduced = half; break; }
+        if (outcome.status === 'FAIL' && sameFailures(target, outcome.failures).length) { reproduced = half; reproducedFailures = sameFailures(target, outcome.failures); break; }
       }
       if (!reproduced) { result.reason = 'No half reproduced the original failure: possible interaction or flake'; return finish(); }
       candidates = reproduced;
     }
     const baseline = await evaluate(await rebuild([], batch));
     if (baseline.status === 'ERROR') { result.reason = baseline.reason ?? 'base suite failed to run'; return finish(); }
-    if (baseline.flaky?.length && sameFailures(target, baseline.flaky).length) {
+    if (baseline.flaky?.length && sameFailures(reproducedFailures, baseline.flaky).length) {
       result.reason = 'The original failure is flaky on the base, so no PR can be blamed';
       return finish();
     }
-    if (baseline.status === 'FAIL' && sameFailures(target, baseline.failures).length) {
-      result.reason = 'The original failure also reproduces on the base';
-      return finish();
+    if (baseline.status === 'FAIL') {
+      // A failure the base already has is not the PR's: keep only what the base does not reproduce.
+      reproducedFailures = withoutFailures(reproducedFailures, baseline.failures);
+      if (!reproducedFailures.length) {
+        result.reason = 'The original failure also reproduces on the base';
+        return finish();
+      }
     }
-    if (candidates.length === 1) result.culprit = { number: candidates[0].number, head: candidates[0].head, failures: target };
+    if (candidates.length === 1) result.culprit = { number: candidates[0].number, head: candidates[0].head, failures: reproducedFailures };
     else result.reason = 'No PR in the batch';
     return finish();
   } catch (e) {
@@ -144,6 +165,7 @@ export async function runBuiltSuite(batch, files, { run, tmpdir, reportPath, wor
   const r = useTestSlot
     ? await run('test-slot', ['run', '--', 'pnpm', ...args], { ...opts, report: reportPath })
     : await run('pnpm', args, { ...opts, report: reportPath });
+  if (!Number.isInteger(r.code)) return { status: 'ERROR', failures: [], reason: 'suite command exit status unknown' };
   if (useTestSlot && r.code === 75 && !r.report) {
     return { status: 'ERROR', failures: [], reason: 'test-slot timed out; no suite ran' };
   }
