@@ -253,8 +253,8 @@ describe('#5607 reruns and a killed run (acceptance 3)', () => {
   });
 });
 
-describe('#5607 the boundary moves only when nothing foldable is left (concurrent runs)', () => {
-  it('a read locked by another run is skipped and keeps folded_before where it was; the next run moves it', async () => {
+describe('#5607 concurrent runs take disjoint rows', () => {
+  it('a read locked by another run is skipped and folded by the next run; the boundary is already at the cutoff', async () => {
     const [lockedId] = await insert([{ userId: alice.id, memoryId: memX.id, createdAt: old(0) }]);
     await insert([{ userId: alice.id, memoryId: memX.id, createdAt: old(1) }, { userId: bob.id, memoryId: memY.id, createdAt: old(2) }]);
     let release!: () => void;
@@ -271,7 +271,8 @@ describe('#5607 the boundary moves only when nothing foldable is left (concurren
     try {
       const r = await apply();
       expect(r.rows).toBe(2);
-      expect(r.foldedBefore).toBeNull();
+      // Raised in the batch that folded the two (blind P1): every committed fold lies below it.
+      expect(r.foldedBefore).toBe(r.cutoff);
       expect(await db.usageEvent.count({ where: { id: lockedId } })).toBe(1);
     } finally {
       release();
@@ -432,5 +433,99 @@ describe('#5607 erasure and merge of a user with folded reads (scope addendum)',
     expect(total(await getUsageActivity(db, { ...w, userId: alice.id }))).toEqual(sum);
     expect(await count`SELECT count(*) AS n FROM usage_activity_cells WHERE reads < 0 OR writes < 0`).toBe(0);
     expect(await db.usageActivityCell.count({ where: { scopeKind: 'user', scopeId: dave.id } })).toBe(0);
+  });
+});
+
+/**
+ * Blind seat at f1bf3951 (PR #5951, Dara): the boundary lagged committed folds. A run that stopped before draining (its
+ * batch cap, a failure, a skipped locked row) left folded reads ABOVE folded_before, where the merge did not move them,
+ * the backfill recounted them away and the drift check reported them. The boundary now rises in every batch's own
+ * transaction, so every committed fold lies below it.
+ */
+describe('#5607 a fold that stops before draining (blind P1, P2)', () => {
+  const capped = () => foldReadUsageEvents(db, { apply: true, batchSize: 3, maxBatches: 1 });
+
+  it('a capped run already holds the boundary at the cutoff: each committed fold lies below it', async () => {
+    await seed();
+    const r = await capped();
+    expect(r.rows).toBe(3);
+    expect(r.foldedBefore).toBe(r.cutoff);
+  });
+
+  it('a merge after a capped run moves every folded read of the merged account', async () => {
+    const dave = await db.user.create({ data: { id: generateId(), githubId: 560706, githubUsername: 'fold-dave2', roles: ['READER'] } });
+    // Six folded-to-be reads in three cells; the cap folds only the first three.
+    await insert([0, 1, 16, 17, 32, 33].map((m) => ({ userId: dave.id, memoryId: memX.id, createdAt: old(m) })));
+    await insert([{ userId: alice.id, memoryId: memX.id, createdAt: old(50) }]);
+    const w = { from: new Date(OLD - DAY), to: new Date(Date.now()), bucket: 'MONTH' as const, timeZone: 'UTC' };
+    const total = async (id: string) => (await getUsageActivity(db, { ...w, userId: id })).reduce((a, r) => a + r.reads, 0);
+    const r = await capped();
+    expect(r.rows).toBe(3);
+    expect((await total(dave.id)) + (await total(alice.id))).toBe(7);
+    await mergeUsers(db, { sourceUserId: dave.id, targetUserId: alice.id });
+    expect(await total(alice.id)).toBe(7);
+    expect(await db.usageActivityCell.count({ where: { scopeKind: 'user', scopeId: dave.id } })).toBe(0);
+    expect(await count`SELECT count(*) AS n FROM usage_activity_cells WHERE reads < 0 OR writes < 0`).toBe(0);
+  });
+
+  it('after a capped run the drift check reports nothing and a backfill rebuilds no folded cell', async () => {
+    await seed();
+    await capped();
+    expect((await findUsageActivityRollupDrift(db, { from: new Date(0), limit: 5 })).total).toBe(0);
+    const before = await cells();
+    await db.$executeRaw`UPDATE usage_activity_rollup_state SET complete = false, applies_from = ${naive(new Date(RECENT))}::timestamp WHERE id = 1`;
+    await backfillUsageActivityRollup(db);
+    expect(await cells()).toEqual(before);
+  });
+
+  it('while a backfill is pending after a fold, usageActivity still answers the folded reads', async () => {
+    await seed();
+    const before = await activity();
+    await apply();
+    await db.$executeRaw`UPDATE usage_activity_rollup_state SET complete = false, applies_from = ${naive(new Date(RECENT))}::timestamp WHERE id = 1`;
+    expect(await activity()).toEqual(before);
+  });
+
+  it('a read older than the cells the reader trusts (before 1990) is never folded', async () => {
+    const [id] = await insert([{ userId: alice.id, memoryId: memX.id, createdAt: new Date(Date.UTC(1985, 5, 1, 12)) }]);
+    await apply();
+    expect(await db.usageEvent.count({ where: { id } })).toBe(1);
+  });
+});
+
+describe('#5607 day-row keys and the summary snapshot (blind P2)', () => {
+  it('a null and an empty node loc on the same memory and day fold into two rows in one batch', async () => {
+    await insert([
+      { userId: alice.id, memoryId: memX.id, nodeLoc: null, createdAt: old(0) },
+      { userId: alice.id, memoryId: memX.id, nodeLoc: '', createdAt: old(1) },
+      { userId: alice.id, memoryId: memX.id, nodeLoc: '', createdAt: old(2) },
+    ]);
+    expect((await apply()).rows).toBe(3);
+    const rows = await db.usageNodeReadDay.findMany({ where: { memoryId: memX.id }, orderBy: { reads: 'asc' } });
+    expect(rows.map((r) => [r.nodeLoc, Number(r.reads)])).toEqual([[null, 1], ['', 2]]);
+  });
+
+  it('memoryUsageSummary counts each read once when a fold commits while it reads', async () => {
+    await insert([{ userId: alice.id, memoryId: memX.id, createdAt: old(0) }, { userId: alice.id, memoryId: memX.id, createdAt: old(1) }]);
+    // A fold that commits right after the raw rows were counted, as a concurrent run would.
+    const racing = new Proxy(db, {
+      get(target, prop, receiver) {
+        const v = Reflect.get(target, prop, receiver);
+        if (prop !== 'usageEvent') return v;
+        return new Proxy(v as object, {
+          get(t, p, r) {
+            const f = Reflect.get(t, p, r);
+            if (p !== 'groupBy') return f;
+            return async (...args: unknown[]) => {
+              const out = await (f as (...a: unknown[]) => Promise<unknown>).apply(t, args);
+              await apply();
+              return out;
+            };
+          },
+        });
+      },
+    });
+    const rows = await resolvers.Query.memoryUsageSummary(null, { memoryRef: memX.id }, { db: racing, userId: alice.id, roles: ['READER'] } as unknown as Context) as Array<{ nodeLoc: string; type: string; count: number }>;
+    expect(rows).toEqual([{ nodeLoc: 'guide', type: 'read', count: 2 }]);
   });
 });
