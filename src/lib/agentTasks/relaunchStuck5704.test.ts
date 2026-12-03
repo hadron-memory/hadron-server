@@ -681,6 +681,58 @@ describe('#5893 the raise accounts for the worker session activity committed bef
     expect((await openEpisode()).endedAt).toEqual(at(62));
   });
 
+  it('concurrent, heartbeat in flight: a heartbeat UPDATE (no fence) holding the session row when the raise takes its last lock stops the raise quietly (55P03); the next pass ends the episode', async () => {
+    await send(0, [refused(0)]);
+    const release = gate();
+    const updated = gate();
+    let writer: Promise<unknown> | undefined;
+    const seam = withSeam('agentTaskStallSchedule', 'findUnique', async () => {
+      vi.setSystemTime(at(60));
+      writer = db.$transaction(async (tx) => {
+        expect(await touchLiveSession(tx as never, kitSession.id)).toEqual(at(60));
+        updated.open();
+        await release.opened; // uncommitted until the raise has decided
+      }, { timeout: 20_000 });
+      await updated.opened;
+    });
+    const error = vi.spyOn(console, 'error');
+    let raised: string[];
+    try {
+      raised = await evaluateRelaunchStuck(seam, at(61)).finally(() => release.open());
+      await writer;
+      expect(error).not.toHaveBeenCalled(); // a refused lock is a quiet "not this pass", never a failed raise
+    } finally {
+      error.mockRestore();
+    }
+    expect(raised).toEqual([]);
+    expect(await alarms()).toEqual([]);
+    expect((await openEpisode()).eventId).toBeNull();
+    await tick(62); // the committed heartbeat ends the episode in the next pass
+    await tick(200);
+    expect(await alarms()).toEqual([]);
+    expect((await openEpisode()).endedAt).toEqual(at(62));
+  });
+
+  it('the guard the raise relies on: the #1162 worker fence fires on every INSERT of a session (by worker) and of a usage event (by session)', async () => {
+    // #6036 BLIND: the new-row half of the #5893 guard is not in relaunchStuck.ts but in this trigger, which upserts the
+    // worker's worker_reference_fences tuple the raise's alarm insert also upserts. It is on the TABLE, so it covers every
+    // writer; an UPDATE fences only a reference it changes, which is why a heartbeat needs the final session lock.
+    const rows = await db.$queryRaw<{ table: string; def: string }[]>`
+      SELECT c.relname AS "table", pg_get_triggerdef(t.oid) AS def
+      FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid
+      WHERE t.tgname = 'worker_reference_fence_1162' AND c.relname IN ('sessions', 'usage_events', 'agent_team_events') AND NOT t.tgisinternal
+      ORDER BY 1`;
+    const def = (table: string) => rows.find((r) => r.table === table)?.def ?? '';
+    for (const table of ['sessions', 'usage_events', 'agent_team_events']) {
+      expect(def(table), table).toMatch(/AFTER INSERT OR UPDATE ON public\.\w+ FOR EACH ROW EXECUTE FUNCTION worker_reference_fence_1162\(/);
+    }
+    expect(def('sessions')).toContain("'w:$.worker_id'");
+    expect(def('usage_events')).toContain("'s:$.session_id'");
+    expect(def('agent_team_events')).toContain("'w:$.subject_worker_id'");
+    const fn = await db.$queryRaw<{ src: string }[]>`SELECT prosrc AS src FROM pg_proc WHERE proname = 'worker_reference_fence_1162'`;
+    expect(fn[0].src).toMatch(/INSERT INTO worker_reference_fences\(subject_id\) VALUES \(worker_ref\)\s+ON CONFLICT \(subject_id\) DO UPDATE SET version/);
+  });
+
   it('concurrent, writer committed during the raise: a heartbeat that commits after the raise began, before it decides, stops the raise', async () => {
     await send(0, [refused(0)]);
     const ep = await openEpisode();
