@@ -185,10 +185,13 @@ describe('#5815 a whole operation leaves one row, not one per parent per field (
     expect(await rowsOf()).toEqual([['read', null]]);
   });
   it('a node with several signing requests selecting every field is ONE row', async () => {
-    await M.requestNodeSignature(null, { nodeRef: nodeId }, { db, userId: manager.id, roles: [] } as Context).catch(() => undefined);
+    await M.requestNodeSignature(null, { nodeRef: nodeId }, { db, userId: manager.id, roles: [] } as Context);
     const r = await run('query($n:ID!){node(ref:$n){id signatureStatus{state} signingRequests{id nodeUrn signature{id}} signingRequestsPage{items{id nodeUrn}}}}', { n: nodeId });
     expect(r.body.kind === 'single' && r.body.singleResult.errors).toBeUndefined();
-    expect(await rowsOf()).toHaveLength(1);
+    // The precondition: the node really has several parents for the nested fields to run under.
+    const node = r.body.kind === 'single' ? (r.body.singleResult.data as { node: { signingRequests: unknown[] } }).node : null;
+    expect(node!.signingRequests.length).toBeGreaterThanOrEqual(2);
+    expect(await rowsOf()).toEqual([['read', null]]);
     // The row stands for the operation, so it carries no count (one parent's field count would be a misleading figure).
     expect((await uses(hostKey.id)).map((r) => r.count)).toEqual([null]);
   });
