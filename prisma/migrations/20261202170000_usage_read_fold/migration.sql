@@ -67,8 +67,9 @@ BEGIN
   RETURN NULL;
 END $$;
 
--- Erasure (#5607 scope addendum, Xenophon 2026-12-02): a folded read has no usage_events row left for the user-delete
--- foreign-key action (SET NULL) to net, so the deleted user's per-user cells would keep their id and timeline. This
+-- A hard delete of a user row (#5607 scope addendum, Xenophon 2026-12-02; product account deletion soft-deletes and
+-- keeps the row, so it does not reach this): a folded read has no usage_events row left for the foreign-key action
+-- (SET NULL) to net, so the deleted user's per-user cells would keep their id and timeline. This
 -- statement trigger deletes every user-scope cell of the deleted ids. It runs after the FK actions of the same
 -- statement have netted the live rows, so the end state is no cell for an erased user, folded or not, by whatever path
 -- the user row was deleted.

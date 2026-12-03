@@ -2113,7 +2113,8 @@ export const typeDefs = `#graphql
 
     #5607 (hrn:node:hadronmemory.com:specs:cor:dmo:080:02): read events older than 90 days are folded into daily
     per-node counts and their rows deleted, so they are not listed here, also not in the caller's own activity:
-    a folded count carries no user and is never attributed to anyone.
+    the per-node daily counts carry no user. A person's own usageActivity keeps counting their folded
+    reads, as 15-minute counts.
     The newest activity event of a session that is still open is kept, so its last activity is unchanged.
     """
     events: [UsageEvent!]!
@@ -11139,7 +11140,8 @@ export const typeDefs = `#graphql
 
     #5607 (hrn:node:hadronmemory.com:specs:cor:dmo:080:02): read events older than 90 days are folded into daily
     per-node counts and their rows deleted, so they are not listed here, also not in the caller's own activity:
-    a folded count carries no user and is never attributed to anyone.
+    the per-node daily counts carry no user. A person's own usageActivity keeps counting their folded
+    reads, as 15-minute counts.
     """
     nodeUsage(loc: String!, limit: Int): [UsageEvent!]!
       @deprecated(reason: "Use usageEvents(loc: <loc>) — identical exact-match loc semantics and access scoping, plus PK/URN refs via nodeRef, type filtering, memoryRef scoping and paging (#802).")
@@ -11199,7 +11201,8 @@ export const typeDefs = `#graphql
 
     #5607 (hrn:node:hadronmemory.com:specs:cor:dmo:080:02): read events older than 90 days are folded into daily
     per-node counts and their rows deleted, so they are not listed here, also not in the caller's own activity:
-    a folded count carries no user and is never attributed to anyone.
+    the per-node daily counts carry no user. A person's own usageActivity keeps counting their folded
+    reads, as 15-minute counts.
     """
     usageEvents(type: String, memoryRef: ID, nodeRef: ID, loc: String, since: DateTime, until: DateTime, appKey: ID, limit: Int, offset: Int): [UsageEvent!]!
     """

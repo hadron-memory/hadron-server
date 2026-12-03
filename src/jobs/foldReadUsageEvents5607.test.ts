@@ -532,3 +532,35 @@ describe('#5607 day-row keys and the summary snapshot (blind P2)', () => {
     expect(rows).toEqual([{ nodeLoc: 'guide', type: 'read', count: 2 }]);
   });
 });
+
+describe('#5607 the predicate guards the local seat found unpinned (P3-1 to P3-3)', () => {
+  it('a soft-deleted old read is never folded', async () => {
+    const [id] = await insert([{ userId: alice.id, memoryId: memX.id, createdAt: old(0) }]);
+    await db.$executeRaw`UPDATE usage_events SET deleted_at = now() WHERE id = ${id}`;
+    await apply();
+    expect(await db.usageEvent.count({ where: { id } })).toBe(1);
+  });
+
+  it('a newer row that is not activity does not let an open session\'s newest activity row be folded', async () => {
+    const open = await db.session.create({ data: { id: generateId(), userId: alice.id } });
+    const [activityId] = await insert([{ userId: alice.id, memoryId: memX.id, sessionId: open.id, countsAsActivity: true, createdAt: old(0) }]);
+    await insert([{ userId: alice.id, memoryId: memX.id, sessionId: open.id, countsAsActivity: false, createdAt: old(1) }]);
+    await apply();
+    expect(await db.usageEvent.count({ where: { id: activityId } })).toBe(1);
+  });
+
+  it('a merge with a soft-deleted read in a folded cell moves the folded reads whole and leaves the source no cell', async () => {
+    const erin = await db.user.create({ data: { id: generateId(), githubId: 560707, githubUsername: 'fold-erin', roles: ['READER'] } });
+    await insert([0, 1].map((m) => ({ userId: erin.id, memoryId: memX.id, createdAt: old(m) })));
+    await apply();
+    // A soft-deleted read in the same, now folded, cell: the rollup never counted it, so the recount must not either.
+    const [gone] = await insert([{ userId: erin.id, memoryId: memX.id, createdAt: old(2) }]);
+    await db.$executeRaw`UPDATE usage_events SET deleted_at = now() WHERE id = ${gone}`;
+    const w = { from: new Date(OLD - DAY), to: new Date(Date.now()), bucket: 'MONTH' as const, timeZone: 'UTC' };
+    const total = async (id: string) => (await getUsageActivity(db, { ...w, userId: id })).reduce((a, r) => a + r.reads, 0);
+    const before = (await total(erin.id)) + (await total(alice.id));
+    await mergeUsers(db, { sourceUserId: erin.id, targetUserId: alice.id });
+    expect(await total(alice.id)).toBe(before);
+    expect(await db.usageActivityCell.count({ where: { scopeKind: 'user', scopeId: erin.id } })).toBe(0);
+  });
+});
