@@ -167,6 +167,45 @@ describe('#5114 BILLING outside its own session reads and writes nothing', () =>
     expect((await gql(SET, billing({}), { input: { ...src, userRef: person, limits: [{ key: 'nodes', limit: '7' }] } })).errors).toBeUndefined();
   });
 
+  it('a BILLING user demoted since sign-in sets and clears nothing (the transaction re-reads the role)', async () => {
+    await db.user.update({ where: { id: billingUser }, data: { roles: ['READER'] } });
+    for (const [q, v] of [
+      [SET, { input: { ...src, userRef: person, limits: [{ key: 'nodes', limit: '7' }] } }],
+      [CLEAR, { input: { ...src, orgRef: orgId } }],
+    ] as const) {
+      const r = await gql(q, billing({}), v as Record<string, unknown>);
+      expect(r.errors?.[0]?.extensions?.code, q.slice(0, 30)).toBe('FORBIDDEN');
+    }
+    expect(await db.ownerLimit.count()).toBe(0);
+  });
+
+  it('a BILLING key revoked since sign-in sets and clears nothing (the transaction re-validates the key)', async () => {
+    const keyRow = await db.userApiKey.findFirstOrThrow({ where: { userId: billingUser } });
+    const ctx = billing({ apiKeyId: keyRow.id });
+    expect((await gql(SET, ctx, { input: { ...src, userRef: person, limits: [{ key: 'nodes', limit: '7' }] } })).errors).toBeUndefined();
+    await db.ownerLimit.deleteMany({});
+    await db.userApiKey.update({ where: { id: keyRow.id }, data: { revokedAt: new Date() } });
+    for (const [q, v] of [
+      [SET, { input: { ...src, userRef: person, limits: [{ key: 'nodes', limit: '7' }] } }],
+      [CLEAR, { input: { ...src, orgRef: orgId } }],
+    ] as const) {
+      const r = await gql(q, ctx, v as Record<string, unknown>);
+      expect(r.errors?.[0]?.extensions?.code, q.slice(0, 30)).toBe('FORBIDDEN');
+    }
+    expect(await db.ownerLimit.count()).toBe(0);
+  });
+
+  it('an unknown orgRef answers BILLING exactly as it answers a platform admin', async () => {
+    const admin = { userId: generateId(), roles: ['ADMIN'] } as unknown as Partial<Context>;
+    for (const orgRef of ['b5114-no-such-org', generateId()]) {
+      const asBilling = await gql(READ, billing({}), { orgRef });
+      const asAdmin = await gql(READ, admin, { orgRef });
+      expect(asAdmin.errors?.[0]?.extensions?.code).not.toBe('FORBIDDEN');
+      expect(asBilling.errors?.[0]?.message).toBe(asAdmin.errors?.[0]?.message);
+      expect(asBilling.errors?.[0]?.extensions?.code).toBe(asAdmin.errors?.[0]?.extensions?.code);
+    }
+  });
+
   for (const [label, extra] of cases) {
     it(`${label}: read (person and organization), set and clear are each refused FORBIDDEN and nothing is written`, async () => {
       for (const [q, v] of [
