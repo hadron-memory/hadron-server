@@ -9,8 +9,11 @@
  * selected it, not a call of its own: it runs outside its parent's async context, so `recordedKeyCall`'s nested
  * suppression cannot see it, and recording it per parent would write one row per parent per field (a 50-node page selecting
  * `signatureStatus` would write 50). So an operation (the request context) records AT MOST ONE row for its signing fields,
- * and none when a signing door of the same operation already recorded the call. Whether a nested read is a use of its own is
- * the open question of hadron-server#5989 (held on Holger's ruling); this is the interim, one row per operation.
+ * and none when a signing door of the same operation already recorded the call. That row stands for the OPERATION, so it carries
+ * NO count (a field's own row count is one parent's, not the operation's, and which field runs first is not stable). Whether a
+ * nested read is a use of its own is the open question of hadron-server#5989 (held on Holger's ruling); this is the interim,
+ * one row per operation. It assumes one context object per operation (the server builds a fresh one per request): a context
+ * shared by several operations (an HTTP batch) records the first of them only.
  */
 import type { PrismaClient } from '../../../generated/prisma/index.js';
 import { appKeyCaller } from '../../../lib/appKeyScopes/scopes.js';
@@ -36,10 +39,10 @@ export function signingReadCall<T>(ctx: Context, fn: () => Promise<T>): Promise<
   return recordedKeyCall(ctx.db as PrismaClient, key, 'read', fn, useCountOf);
 }
 
-/** A FIELD of a signing object: recorded once per operation, and not at all when a signing door of it already recorded. */
+/** A FIELD of a signing object: recorded once per operation with a null count, and not at all when a signing door of it already recorded. */
 export function signingFieldReadCall<T>(ctx: Context, fn: () => Promise<T>): Promise<T> {
   const key = appKeyCaller(ctx);
   if (!key || recordedInOperation.has(ctx)) return fn();
   recordedInOperation.add(ctx);
-  return recordedKeyCall(ctx.db as PrismaClient, key, 'read', fn, useCountOf);
+  return recordedKeyCall(ctx.db as PrismaClient, key, 'read', fn, () => null);
 }

@@ -100,11 +100,11 @@ const DOORS: Door[] = [
   { name: 'withdrawSigningRequest (a request a person opened)', at: 'resolvers.signing.ts:142', expect: refused('SIGNING_REQUEST_NOT_REQUESTER'), call: (c) => M.withdrawSigningRequest(null, { id: signingReqId }, c) },
   { name: 'withdrawSigningRequest (a request its App opened)', at: 'resolvers.signing.ts:142', expect: ok('signing'), call: (c) => M.withdrawSigningRequest(null, { id: ownReqId }, c) },
   { name: 'signingRequest', at: 'resolvers.signing.ts (Query)', expect: ok('read', 1), call: (c) => Q.signingRequest(null, { id: signingReqId }, c) },
-  { name: 'Node.signingRequests', at: 'resolvers.signing.ts (Node field)', expect: ok('read', 1), call: (c) => NodeR.signingRequests({ id: nodeId }, {}, c) },
-  { name: 'Node.signingRequestsPage', at: 'resolvers.signing.ts (Node field)', expect: ok('read', 1), call: (c) => NodeR.signingRequestsPage({ id: nodeId }, {}, c) },
-  { name: 'Node.signatureStatus', at: 'resolvers.signing.ts (Node field)', expect: ok('read', 1), call: (c) => NodeR.signatureStatus({ id: nodeId }, {}, c) },
-  { name: 'SigningRequest.nodeUrn', at: 'resolvers.signing.ts (field)', expect: ok('read', 1), call: async (c) => SigningRequestR.nodeUrn({ nodeId }, {}, c) },
-  { name: 'SigningRequest.signature', at: 'resolvers.signing.ts (field)', expect: empty, call: async (c) => SigningRequestR.signature({ nodeId, id: signingReqId, state: 'open' }, {}, c) },
+  { name: 'Node.signingRequests', at: 'resolvers.signing.ts (Node field)', expect: ok('read'), call: (c) => NodeR.signingRequests({ id: nodeId }, {}, c) },
+  { name: 'Node.signingRequestsPage', at: 'resolvers.signing.ts (Node field)', expect: ok('read'), call: (c) => NodeR.signingRequestsPage({ id: nodeId }, {}, c) },
+  { name: 'Node.signatureStatus', at: 'resolvers.signing.ts (Node field)', expect: ok('read'), call: (c) => NodeR.signatureStatus({ id: nodeId }, {}, c) },
+  { name: 'SigningRequest.nodeUrn', at: 'resolvers.signing.ts (field)', expect: ok('read'), call: async (c) => SigningRequestR.nodeUrn({ nodeId }, {}, c) },
+  { name: 'SigningRequest.signature', at: 'resolvers.signing.ts (field)', expect: { outcome: 'NULL', action: 'read', count: null }, call: async (c) => SigningRequestR.signature({ nodeId, id: signingReqId, state: 'open' }, {}, c) },
   { name: 'requestGrantSignature', at: 'resolvers.grantSigning.ts', expect: refused('GRANT_NOT_FOUND'), call: (c) => M.requestGrantSignature(null, { grantRef: grantId }, c) },
   { name: 'withdrawGrantSigningRequest', at: 'resolvers.grantSigning.ts', expect: refused('SIGNING_REQUEST_NOT_FOUND'), call: (c) => M.withdrawGrantSigningRequest(null, { id: generateId() }, c) },
   { name: 'requestGrantSelectionSignature', at: 'resolvers.grantSigning.ts', expect: refused('GRANT_NOT_FOUND'), call: (c) => M.requestGrantSelectionSignature(null, { grantRefs: [grantId] }, c) },
@@ -189,6 +189,8 @@ describe('#5815 a whole operation leaves one row, not one per parent per field (
     const r = await run('query($n:ID!){node(ref:$n){id signatureStatus{state} signingRequests{id nodeUrn signature{id}} signingRequestsPage{items{id nodeUrn}}}}', { n: nodeId });
     expect(r.body.kind === 'single' && r.body.singleResult.errors).toBeUndefined();
     expect(await rowsOf()).toHaveLength(1);
+    // The row stands for the operation, so it carries no count (one parent's field count would be a misleading figure).
+    expect((await uses(hostKey.id)).map((r) => r.count)).toEqual([null]);
   });
   it('a mutation selecting nodeUrn and signature is ONE signing row and no read rows', async () => {
     const r = await run('mutation($n:ID!){requestNodeSignature(nodeRef:$n){id nodeUrn signature{id}}}', { n: nodeId });
