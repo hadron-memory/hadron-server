@@ -162,9 +162,14 @@ describe('pin 2 role-and-worker-end', () => {
     const t = await mkTicker(appId, 'Pulse');
     await addToList('Pulse');
     await M.subscribeWorker({}, { tickerRef: t.id, workerRef: liam.id }, userCtx(admin.id));
-    await M.unsubscribeWorker({}, { tickerRef: t.id, workerRef: liam.id }, userCtx(admin.id)); // a manager's end: no opt-out
-    const first = await unsub(liam, t, selfCtx(holderA.id));
-    const second = await unsub(liam, t, selfCtx(holderA.id));
+    // Both ends carry the SAME instant (Date frozen), the case a timestamp match would confuse.
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date() });
+    let first: any, second: any;
+    try {
+      await M.unsubscribeWorker({}, { tickerRef: t.id, workerRef: liam.id }, userCtx(admin.id)); // a manager's end: no opt-out
+      first = await unsub(liam, t, selfCtx(holderA.id));
+      second = await unsub(liam, t, selfCtx(holderA.id));
+    } finally { vi.useRealTimers(); }
     expect(first.subscription).toBeNull();
     expect(second.subscription).toBeNull();
     expect(await db.tickerSubscription.count({ where: { tickerId: t.id, workerId: liam.id } })).toBe(1);
@@ -276,17 +281,29 @@ describe('pin 6 end-subscribe-wake-race', () => {
     expect(await wokenWorkers()).toContain(liam.id);
   });
 
-  /** A transaction held open on its own connection until `release()`; `ready` resolves once `body` has taken its locks. */
+  /**
+   * A transaction held open on its own connection until `release()`; `ready` resolves once `body` has taken its locks.
+   * `pid` is that connection's backend id: a waiter counts only when THIS holder is what blocks it.
+   */
   function holdTx(body: (tx: any) => Promise<void>) {
     let release!: () => void;
     const gate = new Promise<void>(r => { release = r; });
     let ready!: () => void;
     const readyP = new Promise<void>(r => { ready = r; });
-    const done = db.$transaction(async (tx: any) => { await body(tx); ready(); await gate; }, { timeout: 60_000, maxWait: 60_000 });
-    return { release, ready: readyP, done };
+    const holder = { pid: 0 };
+    const done = db.$transaction(async (tx: any) => {
+      holder.pid = Number((await tx.$queryRaw`SELECT pg_backend_pid() AS pid`)[0].pid);
+      await body(tx);
+      ready();
+      await gate;
+    }, { timeout: 60_000, maxWait: 60_000 });
+    return { release, ready: readyP, done, holder };
   }
-  const waiting = async () =>
-    Number((await db.$queryRaw<Array<{ n: bigint }>>`SELECT count(*) AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`)[0]!.n);
+  /** Backends in this database that are waiting on a lock the given holder transaction holds (not any unrelated waiter). */
+  const waitingOn = async (h: { holder: { pid: number } }) =>
+    Number((await db.$queryRaw<Array<{ n: bigint }>>`
+      SELECT count(*) AS n FROM pg_stat_activity
+      WHERE datname = current_database() AND wait_event_type = 'Lock' AND ${h.holder.pid} = ANY (pg_blocking_pids(pid))`)[0]!.n);
   async function until(cond: () => Promise<boolean>) {
     for (let i = 0; i < 400; i++) { if (await cond()) return; await new Promise(r => setTimeout(r, 25)); }
     throw new Error('timed out waiting for the interleave');
@@ -304,7 +321,7 @@ describe('pin 6 end-subscribe-wake-race', () => {
     const settled: string[] = [];
     void end.then(() => settled.push('end'), () => settled.push('end'));
     void again.then(() => settled.push('sub'), () => settled.push('sub'));
-    await until(async () => (await waiting()) >= 2);
+    await until(async () => (await waitingOn(h)) >= 2);
     expect(settled).toEqual([]); // neither has completed: they are queued behind the held locks
     h.release();
     await h.done;
@@ -323,7 +340,7 @@ describe('pin 6 end-subscribe-wake-race', () => {
     const issuing = holdTx(budgetLock);
     await issuing.ready;
     const end = unsub(liam, t, selfCtx(holderA.id));
-    await until(async () => (await waiting()) >= 1);
+    await until(async () => (await waitingOn(issuing)) >= 1);
     // The issuing side now asks for the worker row the way the wake issuance does. If the self-end already held it
     // (FOR SHARE), this would wait on the self-end while the self-end waits on the budget lock: a deadlock cycle.
     await db.$transaction(async (tx: any) => { await tx.$queryRaw`SELECT id FROM workers WHERE id = ${liam.id} FOR NO KEY UPDATE NOWAIT`; });
@@ -339,7 +356,7 @@ describe('pin 6 end-subscribe-wake-race', () => {
     await h.ready;
     let done = false;
     const end = unsub(liam, t, selfCtx(holderA.id)).then(r => { done = true; return r; });
-    await until(async () => (await waiting()) >= 1);
+    await until(async () => (await waitingOn(h)) >= 1);
     expect(done).toBe(false);
     h.release();
     await h.done;
@@ -353,7 +370,7 @@ describe('pin 6 end-subscribe-wake-race', () => {
     await h.ready;
     let finished = false;
     const issued = Q.dueWakes({}, { appRef: appId }, ctx).then((r: any) => { finished = true; return r; });
-    await until(async () => (await waiting()) >= 1);
+    await until(async () => (await waitingOn(h)) >= 1);
     expect(finished).toBe(false); // the evaluation has read its sets and waits for the budget lock
     await db.workerTickerExclusion.create({ data: { workerId: liam.id, tickerId: t.id } });
     h.release();
