@@ -29,9 +29,18 @@ async function promotedFor(handle: string) {
   return { user, memory };
 }
 
-/** Try to take the row lock from a second connection; the error message on refusal, null when the lock was free. */
-const probe = (memoryId: string) =>
-  db.$queryRaw`SELECT id FROM memories WHERE id = ${memoryId} FOR UPDATE NOWAIT`.then(() => null, (e: Error) => e.message);
+/**
+ * Try to take the row lock from a second connection: 'locked' when Postgres refuses with 55P03 (lock_not_available),
+ * 'free' when the lock was taken. Any other error is rethrown, so a connection or query failure keeps its diagnostics.
+ */
+const tryLockFromAnotherConnection = (memoryId: string): Promise<'locked' | 'free'> =>
+  db.$queryRaw`SELECT id FROM memories WHERE id = ${memoryId} FOR UPDATE NOWAIT`.then(
+    () => 'free' as const,
+    (e: unknown) => {
+      if (String((e as Error)?.message).includes('55P03')) return 'locked' as const;
+      throw e;
+    },
+  );
 
 const urnOf = async (id: string) => (await db.memory.findUniqueOrThrow({ where: { id } })).urn;
 
@@ -39,7 +48,8 @@ describe('#5890 the promoted memories stay locked from the decision to the rewri
   it('a handle rename: the row is locked after its alias is written and before its URN is rewritten', async () => {
     const { user, memory } = await promotedFor('before5890');
     let aliasWritten = false;
-    let refusal: string | null | undefined;
+    let beforeAlias: 'locked' | 'free' | undefined;
+    let beforeRewrite: 'locked' | 'free' | undefined;
     await db.$transaction(async (tx) => {
       const paused = new Proxy(tx, {
         get(target, property) {
@@ -47,10 +57,15 @@ describe('#5890 the promoted memories stay locked from the decision to the rewri
           return async (strings: TemplateStringsArray, ...values: unknown[]) => {
             const sql = strings.join('?');
             const promotedSet = values.some((v) => Array.isArray(v) && v.includes(memory.id));
-            // The rewrite of the promoted set: probe once, after its alias write and before the UPDATE runs.
-            if (promotedSet && /^\s*UPDATE memories/.test(sql) && refusal === undefined) {
+            // The first write that consumes the locked set (its alias INSERT): the row is already locked here, so the
+            // lock covers the decision and the alias write, not only the rewrite (blind seat on PR #6006, F1).
+            if (promotedSet && sql.includes('INSERT INTO urn_aliases') && beforeAlias === undefined) {
+              beforeAlias = await tryLockFromAnotherConnection(memory.id);
+            }
+            // The rewrite of the promoted set: probe again, after its alias write and before the UPDATE runs.
+            if (promotedSet && /^\s*UPDATE memories/.test(sql) && beforeRewrite === undefined) {
               expect(aliasWritten).toBe(true);
-              refusal = await probe(memory.id);
+              beforeRewrite = await tryLockFromAnotherConnection(memory.id);
             }
             const written = await target.$executeRaw(strings, ...values);
             if (promotedSet && sql.includes('INSERT INTO urn_aliases')) aliasWritten = true;
@@ -60,15 +75,18 @@ describe('#5890 the promoted memories stay locked from the decision to the rewri
       });
       await renameOwnerNamespacedUrns(paused, user.id, 'before5890', 'after5890');
     }, { timeout: 30_000 });
-    // 55P03 lock_not_available: a concurrent writer of this row waits for the rename instead of slipping in between.
-    expect(String(refusal)).toContain('55P03');
+    // 55P03 lock_not_available at both points: a concurrent writer of this row waits for the rename instead of slipping in.
+    expect({ beforeAlias, beforeRewrite }).toEqual({ beforeAlias: 'locked', beforeRewrite: 'locked' });
     expect(await urnOf(memory.id)).toBe('after5890:diary');
+    // The alias the cascade wrote maps the old address to the new one.
+    expect(await db.urnAlias.findMany({ where: { entityId: memory.id }, select: { urn: true, replacedByUrn: true } }))
+      .toEqual([{ urn: 'before5890:diary', replacedByUrn: 'after5890:diary' }]);
   }, 60_000);
 
   it('an account merge: the row is locked when the merge re-roots it', async () => {
     const { user: source, memory } = await promotedFor('source5890');
     const target = await db.user.create({ data: { id: generateId(), handle: 'target5890' } });
-    let refusal: string | null | undefined;
+    let refusal: 'locked' | 'free' | undefined;
     await db.$transaction(async (tx) => {
       const paused = new Proxy(tx, {
         get(txTarget, property) {
@@ -78,8 +96,9 @@ describe('#5890 the promoted memories stay locked from the decision to the rewri
             get(delegate, method) {
               if (method !== 'update') return Reflect.get(delegate, method);
               return async (args: { where: { id?: string } }) => {
-                // The promoted row's re-root: probe once, before the UPDATE runs.
-                if (args.where.id === memory.id && refusal === undefined) refusal = await probe(memory.id);
+                // The promoted row's re-root, the merge's first write that consumes the locked set (its alias follows the
+                // update): probe once, before the UPDATE runs.
+                if (args.where.id === memory.id && refusal === undefined) refusal = await tryLockFromAnotherConnection(memory.id);
                 return delegate.update(args as never);
               };
             },
@@ -89,7 +108,7 @@ describe('#5890 the promoted memories stay locked from the decision to the rewri
       await mergeOwnerNamespacedUrns(paused, { sourceUserId: source.id, targetUserId: target.id, targetHandle: 'target5890', sourceHandle: 'source5890' });
     }, { timeout: 30_000 });
     // 55P03 lock_not_available.
-    expect(String(refusal)).toContain('55P03');
+    expect(refusal).toBe('locked');
     expect(await urnOf(memory.id)).toBe('target5890:diary');
   }, 60_000);
 });
