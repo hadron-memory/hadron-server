@@ -1,6 +1,6 @@
 /** #5976 slice A: attribution, rerun boundary and runner integrity of the merge-train test step. */
 import { describe, expect, it, vi } from 'vitest';
-import { mkdtempSync, readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 // @ts-expect-error — plain .mjs module without declarations
@@ -52,6 +52,36 @@ describe('#5976 item 1: multiple culprits and reproduced failures', () => {
     // B is on the base and A is not, so PR 1 owns A alone.
     expect(result.culprit).toEqual({ number: 1, head: '1'.repeat(40), failures: [A] });
   });
+  it('finds a regression in the second half when the base fails B and both halves reproduce B', async () => {
+    const runSuite = suiteBy((n) => [B, ...(n.includes(3) ? [A] : [])]);
+    const result = await testTrain(batch, { runSuite, rebuild });
+    expect(result.culprit).toEqual({ number: 3, head: '3'.repeat(40), failures: [A] });
+  });
+  it('keeps a stable failure that sits beside a flaky one on the base', async () => {
+    // B flakes on the base only; PR 2 consistently fails A and B.
+    let baseRuns = 0;
+    const runSuite = async (b: { merged: Pr[] }, files: string[] | null) => {
+      if (!b.merged.length) {
+        baseRuns += 1;
+        if (!files) return fail(B);
+        return pass(...files.map((f) => T(f, B.tests[0])));
+      }
+      const fs = (b.merged.some((p) => p.number === 2) ? [A, B] : []).filter((f) => !files || files.includes(f.file));
+      return fs.length ? fail(...fs) : pass(...(files ?? []).map((f) => T(f, 'ran')));
+    };
+    const result = await testTrain(batch, { runSuite, rebuild });
+    expect(baseRuns).toBe(2);
+    expect(result.culprit).toEqual({ number: 2, head: '2'.repeat(40), failures: [A] });
+  });
+  it('names the flake reason when everything the batch failed flakes on the base', async () => {
+    const runSuite = async (b: { merged: Pr[] }, files: string[] | null) => {
+      if (!b.merged.length) return files ? pass(...files.map((f) => T(f, 'a breaks'))) : fail(A);
+      return files ? fail(...[A].filter((f) => files.includes(f.file))) : fail(A);
+    };
+    const result = await testTrain(batch, { runSuite, rebuild });
+    expect(result.culprit).toBeNull();
+    expect(result.reason).toMatch(/flaky on the base/);
+  });
   it('reports a FAIL with no culprit as an ordinary result', async () => {
     const result = await testTrain(batch, { runSuite: suiteBy((n) => (n.includes(1) && n.includes(3) ? [A] : [])), rebuild });
     expect(result).toMatchObject({ suite: 'FAIL', culprit: null, failures: [A] });
@@ -76,6 +106,18 @@ describe('#5976 item 2: rerun boundary', () => {
     for (const executed of ['x', {}, [null], [{ file: 'src/a.test.ts' }], [{ file: 'src/a.test.ts', tests: 'a breaks' }], [{ file: 'src/a.test.ts', tests: [1] }], [{ tests: ['a breaks'] }]]) {
       await refused({ status: 'PASS', failures: [], executed });
     }
+  });
+  it('refuses a contradictory rerun that says PASS and lists the failure', async () => {
+    await refused({ status: 'PASS', failures: [A], executed: [A] }, /rerun did not complete/);
+  });
+  it('refuses malformed failure records, in the first run and in the rerun', async () => {
+    for (const failures of [[null], ['x'], [{ file: 'src/a.test.ts', tests: 'a breaks' }], [{ file: 'src/a.test.ts', tests: [1] }]]) {
+      await refused({ status: 'FAIL', failures, executed: [A] }, /rerun did not complete|did not identify/);
+    }
+    const bad = await testTrain(batch, { runSuite: vi.fn().mockResolvedValueOnce({ status: 'FAIL', failures: [{ file: 'src/a.test.ts', tests: [1] }] }), rebuild });
+    expect(bad.suite).toBe('ERROR');
+    const noFile = await run({ status: 'FAIL', failures: [{ tests: ['a breaks'] }], executed: [A] });
+    expect(noFile.suite).toBe('ERROR');
   });
   it('refuses a duplicate record for a requested file', async () => {
     await refused({ status: 'PASS', failures: [], executed: [T('src/a.test.ts', 'a breaks'), T('src/a.test.ts', 'a breaks')] });
@@ -118,6 +160,17 @@ describe('#5976 item 3: runner failures', () => {
       expect(r.failures).toEqual([]);
     }
   });
+  it('names the signal or spawn error that left the exit status unknown', async () => {
+    const run = async () => ({ code: null, signal: 'SIGTERM', error: 'spawn pnpm ENOENT', report: JSON.stringify(report) });
+    const r = await runBuiltSuite(batch, ['src/a.test.ts'], { run, ...opts });
+    expect(r.reason).toMatch(/signal SIGTERM, error: spawn pnpm ENOENT/);
+  });
+  it('a real vitest-shaped report passes through runBuiltSuite, skipped tests excluded from executed', async () => {
+    const real = { ...report, numTotalTests: 2, testResults: [{ name: '/disk/train/src/a.test.ts', status: 'passed', assertionResults: [{ status: 'passed', fullName: 'ok' }, { status: 'skipped', fullName: 'later' }] }] };
+    const run = async (_c: string, _a: string[], o: { report?: string }) => ({ code: 0, report: o.report ? JSON.stringify(real) : undefined });
+    const r = await runBuiltSuite(batch, ['src/a.test.ts'], { run, ...opts });
+    expect(r).toEqual({ status: 'PASS', failures: [], executed: [{ file: 'src/a.test.ts', tests: ['ok'] }] });
+  });
   it('a child killed by a signal reports no exit code, not exit 1', () => {
     const r = execSuiteCommand(process.execPath, ['-e', 'process.kill(process.pid, "SIGKILL")'], { cwd: tmpdir(), env: process.env });
     expect(r.code).toBeNull();
@@ -130,15 +183,17 @@ describe('#5976 item 3: runner failures', () => {
   });
   it('forwards command, arguments, cwd and environment to the child unchanged', () => {
     const dir = mkdtempSync(join(tmpdir(), 'mt5976-'));
-    const out = join(dir, 'seen.json');
-    const odd = ['--flag=a b', '-x', "it's", '$HOME', 'ünï code', ''];
-    const script = `require('fs').writeFileSync(process.argv[1], JSON.stringify({ argv: process.argv.slice(2), cwd: process.cwd(), v: process.env.MT5976 }))`;
-    const r = execSuiteCommand(process.execPath, ['-e', script, out, ...odd], { cwd: dir, env: { ...process.env, MT5976: 'yes' } });
-    expect(r.code).toBe(0);
-    const seen = JSON.parse(readFileSync(out, 'utf8'));
-    expect(seen.v).toBe('yes');
-    expect(seen.cwd).toMatch(/mt5976-/);
-    expect(seen.argv).toEqual(odd);
+    try {
+      const out = join(dir, 'seen.json');
+      const odd = ['--flag=a b', '-x', "it's", '$HOME', 'ünï code', ''];
+      const script = `require('fs').writeFileSync(process.argv[1], JSON.stringify({ argv: process.argv.slice(2), cwd: process.cwd(), v: process.env.MT5976 }))`;
+      const r = execSuiteCommand(process.execPath, ['-e', script, out, ...odd], { cwd: dir, env: { ...process.env, MT5976: 'yes' } });
+      expect(r.code).toBe(0);
+      const seen = JSON.parse(readFileSync(out, 'utf8'));
+      expect(seen.v).toBe('yes');
+      expect(seen.cwd).toMatch(/mt5976-/);
+      expect(seen.argv).toEqual(odd);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
   });
   it('runBuiltSuite hands the requested files, in order, after the fixed reporter arguments', async () => {
     const calls: string[][] = [];
@@ -146,7 +201,8 @@ describe('#5976 item 3: runner failures', () => {
       calls.push(a);
       return { code: 0, report: o.report ? JSON.stringify({ ...report, testResults: [{ name: '/disk/train/src/a b.test.ts', status: 'passed', assertionResults: [{ status: 'passed', fullName: 'ok' }] }, { name: '/disk/train/src/c.test.ts', status: 'passed', assertionResults: [{ status: 'passed', fullName: 'ok' }] }] }) : undefined };
     };
-    await runBuiltSuite(batch, ['src/a b.test.ts', 'src/c.test.ts'], { run, ...opts });
+    const r = await runBuiltSuite(batch, ['src/a b.test.ts', 'src/c.test.ts'], { run, ...opts });
+    expect(r.status).toBe('PASS');
     expect(calls).toEqual([['vitest', 'run', '--reporter=json', '--outputFile', '/disk/tmp/r.json', 'src/a b.test.ts', 'src/c.test.ts']]);
   });
   it('refuses an option-like or traversing file argument before running anything', async () => {
