@@ -17,7 +17,7 @@ function noticeText(value: string): string {
 }
 
 async function change(ctx: Context, ref: string, rawName: string, op: AgentManagementOp, add: boolean) {
-  const agent: AgentGate = await absentAsWorkerRefusal(op, () => resolveReadableAgentRef(ctx, ref), absent);
+  const agent: AgentGate = await absentAsWorkerRefusal(ctx, op, () => resolveReadableAgentRef(ctx, ref), absent);
   await requireAgentAccess(ctx, agent, 'ADMIN');
   const name = typeof rawName === 'string' ? rawName.trim() : '';
   const changed = await withAuthorizedTx(ctx, [
@@ -29,7 +29,7 @@ async function change(ctx: Context, ref: string, rawName: string, op: AgentManag
     if (!current || current.deletedAt) throw new AgentNotFoundError(agent.id);
     if (current.organizationId !== agent.organizationId || current.ownerUserId !== agent.ownerUserId) throw new Error('Agent ownership changed; retry');
     await requireAgentAccess(txCtx, current, 'ADMIN');
-    assertNoWorkerSessionAgentManagement(op);
+    assertNoWorkerSessionAgentManagement(txCtx, op);
   }, async (tx: Prisma.TransactionClient) => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${'agent-ticker-subscriptions:' + agent.id}, 0))`;
     cleanName(name);

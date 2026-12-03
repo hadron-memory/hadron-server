@@ -95,7 +95,7 @@ async function writeAsAgentManager<T>(
         );
       }
       await requireAgentAccess(txCtx, current, 'ADMIN');
-      assertNoWorkerSessionAgentManagement(op);
+      assertNoWorkerSessionAgentManagement(txCtx, op);
     },
     async (tx, txCtx) => {
       await lockOwnerGroups(tx, agent.id);
@@ -138,7 +138,7 @@ export const modelGroupMutations = {
   ) => {
     const group = cleanName(name);
     const list = cleanPatterns(patterns);
-    const agent = await absentAsWorkerRefusal('setAgentModelGroup', () => resolveReadableAgentRef(ctx, agentRef), (e) => e instanceof AgentNotFoundError);
+    const agent = await absentAsWorkerRefusal(ctx, 'setAgentModelGroup', () => resolveReadableAgentRef(ctx, agentRef), (e) => e instanceof AgentNotFoundError);
     await requireAgentAccess(ctx, agent, 'ADMIN');
     return writeAsAgentManager(ctx, agent, 'setAgentModelGroup', async (tx, txCtx) => {
       const existing = await tx.modelGroup.findUnique({ where: { agentId_name: { agentId: agent.id, name: group } } });
@@ -153,7 +153,7 @@ export const modelGroupMutations = {
 
   deleteAgentModelGroup: async (_: unknown, { agentRef, name }: { agentRef: string; name: string }, ctx: Context) => {
     const group = cleanName(name);
-    const agent = await absentAsWorkerRefusal('deleteAgentModelGroup', () => resolveReadableAgentRef(ctx, agentRef), (e) => e instanceof AgentNotFoundError);
+    const agent = await absentAsWorkerRefusal(ctx, 'deleteAgentModelGroup', () => resolveReadableAgentRef(ctx, agentRef), (e) => e instanceof AgentNotFoundError);
     await requireAgentAccess(ctx, agent, 'ADMIN');
     return writeAsAgentManager(ctx, agent, 'deleteAgentModelGroup', async (tx) => {
       const { count } = await tx.modelGroup.deleteMany({ where: { agentId: agent.id, name: group } });
