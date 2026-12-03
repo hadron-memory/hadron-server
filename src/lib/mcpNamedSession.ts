@@ -92,7 +92,7 @@ export async function namedSessionOfRequest(
   if (!header && args.length > 0 && unnamedCalls > 0) return { name: null, conflict: true };
   // The SAME resolver binding uses (id first, then handle), so the conflict check and the bind agree on every name.
   const canonical = async (raw: string): Promise<string> =>
-    (await resolveNamedSessionBinding(db, auth as AuthContext, raw, false))?.sessionId ?? raw;
+    (await resolveNamedSessionBinding(db, auth, raw, { typedSupersededRefusal: false }))?.sessionId ?? raw;
   const first = await canonical(names[0]);
   for (const other of [...names.slice(1), ...endIds]) {
     if ((await canonical(other)) !== first) return { name: null, conflict: true };

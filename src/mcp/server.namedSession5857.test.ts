@@ -375,13 +375,18 @@ describe('#5857 H1: the header and the argument (cor:aut:020:02, cor:acl:020:01)
     const key = await mintKey();
     const a = await mkSession({ id: 'amber-lynx-31' });
     const b = await mkSession({ handle: 'amber-lynx-31' });
-    // header names A by id, the argument names B by id: two sessions, so a conflict, never a silent bind to A
-    const r = await post(call('hadron_list_memories', { session: b.id }), { key, headers: { 'x-hadron-session': a.id } });
+    // header names A by id, the argument names B by id: two sessions, so a conflict, and the write lands on neither
+    const r = await post(call('hadron_set_active_app', { app: appB.urn, session: b.id }), { key, headers: { 'x-hadron-session': a.id } });
     expect(r.status).toBe(400);
     expect(r.text).toMatch(/SESSION_NAME_CONFLICT/);
-    // the same string everywhere still names one session
-    const same = await post(call('hadron_list_memories', { session: a.id }), { key, headers: { 'x-hadron-session': a.id } });
+    expect((await db.session.findUniqueOrThrow({ where: { id: a.id } })).appId).toBe(appA.id);
+    expect((await db.session.findUniqueOrThrow({ where: { id: b.id } })).appId).toBe(appA.id);
+    // the same string everywhere names one session: the write lands on A alone
+    const same = await post(call('hadron_set_active_app', { app: appB.urn, session: a.id }), { key, headers: { 'x-hadron-session': a.id } });
     expect(same.status).toBe(200);
+    expect(isToolError(same)).toBe(false);
+    expect((await db.session.findUniqueOrThrow({ where: { id: a.id } })).appId).toBe(appB.id);
+    expect((await db.session.findUniqueOrThrow({ where: { id: b.id } })).appId).toBe(appA.id);
   });
 
   it('another user\'s handle and its own session id conflict exactly like two unknown names (Rook F2)', async () => {
@@ -393,6 +398,7 @@ describe('#5857 H1: the header and the argument (cor:aut:020:02, cor:acl:020:01)
     expect(asForeign.status).toBe(400);
     expect(asUnknown.status).toBe(400);
     expect(asForeign.text).toMatch(/SESSION_NAME_CONFLICT/);
+    expect(asForeign.json?.error).toEqual(asUnknown.json?.error);
   });
 
   it('an empty header names nothing', async () => {
