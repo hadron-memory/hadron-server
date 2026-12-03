@@ -74,7 +74,7 @@ async function seedMixed() {
   await seed({ nodeId: 'n-tie-a', kind: 'REMOVE', removeLoc: 'a/old', state: 'PENDING', attempts: 1, ago: 30 });
   await seed({ nodeId: 'n-tie-a', kind: 'WRITE', removeLoc: '', state: 'PENDING', attempts: 1, ago: 30 });
 }
-const EXPECTED = ['n-pending-old/WRITE/', 'n-failed/WRITE/', 'n-tie-a/REMOVE/a/old', 'n-tie-a/REMOVE/z/old', 'n-tie-a/WRITE/', 'n-tie-b/WRITE/'];
+const EXPECTED = ['n-pending-old/WRITE/', 'n-failed/WRITE/', 'n-tie-a/WRITE/', 'n-tie-a/REMOVE/a/old', 'n-tie-a/REMOVE/z/old', 'n-tie-b/WRITE/'];
 
 describe('#5068 the in-lock re-read keeps the sweep order', () => {
   // beforeGit answering false settles the debt, so each physical order seeds its own rows.
@@ -82,11 +82,18 @@ describe('#5068 the in-lock re-read keeps the sweep order', () => {
     await seedMixed();
     expect(await handed(physical)).toEqual(EXPECTED);
   });
+  it('ranks kind as the database does (the enum declaration order), not by label', async () => {
+    await seedMixed();
+    const rows = await db.$queryRaw<{ kind: string }[]>`SELECT DISTINCT kind FROM git_mirror_obligations WHERE memory_id = ${memoryId} ORDER BY kind`;
+    expect(rows.map(r => r.kind)).toEqual(['WRITE', 'REMOVE']);
+    const row = (kind: string) => ({ nodeId: 'n', kind, removeLoc: '', branch: 'b', state: 'PENDING', attempts: 1, lastAttemptAt: at(10) });
+    expect(compareMirrorObligations(row('WRITE'), row('REMOVE'))).toBeLessThan(0);
+  });
   it('the comparator is a total order: due time first, then nodeId, kind, removeLoc, branch, by code unit', () => {
     const row = (nodeId: string, kind: string, removeLoc: string, branch: string, ago: number) => ({ nodeId, kind, removeLoc, branch, state: 'PENDING', attempts: 1, lastAttemptAt: at(ago) });
     const rows = [row('b', 'WRITE', '', 'x', 10), row('a', 'WRITE', '', 'y', 10), row('a', 'WRITE', '', 'x', 10), row('c', 'WRITE', '', 'x', 20), row('a', 'REMOVE', 'q', 'x', 10)];
     const sorted = [...rows].sort(compareMirrorObligations).map(r => `${r.nodeId}/${r.kind}/${r.removeLoc}/${r.branch}`);
-    expect(sorted).toEqual(['c/WRITE//x', 'a/REMOVE/q/x', 'a/WRITE//x', 'a/WRITE//y', 'b/WRITE//x']);
+    expect(sorted).toEqual(['c/WRITE//x', 'a/WRITE//x', 'a/WRITE//y', 'a/REMOVE/q/x', 'b/WRITE//x']);
     expect([...rows].reverse().sort(compareMirrorObligations).map(r => `${r.nodeId}/${r.kind}/${r.removeLoc}/${r.branch}`)).toEqual(sorted);
   });
 });

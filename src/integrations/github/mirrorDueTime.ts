@@ -27,17 +27,19 @@ export function mirrorDueAtMs(row: { state: string; lastAttemptAt: Date; attempt
 }
 
 type OrderedMirrorRow = { state: string; lastAttemptAt: Date; attempts: number; nodeId: string; kind: string; removeLoc: string; branch: string };
+// The database orders the kind enum by declaration (WRITE, then REMOVE), not by label.
+const KIND_RANK: Record<string, number> = { WRITE: 0, REMOVE: 1 };
 const codeUnits = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
 /**
  * #5068: the order the sweep selects a branch batch in (`ORDER BY <due-at>, node_id, kind, remove_loc, branch`), for rows
  * that have been re-read. Due time first, then the sweep's tiebreak columns. The database compares text in its collation and
- * this compares code units: `nodeId` and `kind` agree, so what is guaranteed is a fixed, repeatable order, not byte parity for
+ * this compares code units for the text columns, and `kind` is ranked by the enum's declaration order (WRITE before REMOVE) as the database does, so what is guaranteed is a fixed, repeatable order, not byte parity for
  * an exotic `removeLoc` or `branch`.
  */
 export function compareMirrorObligations(a: OrderedMirrorRow, b: OrderedMirrorRow): number {
   return mirrorDueAtMs(a) - mirrorDueAtMs(b)
-    || codeUnits(a.nodeId, b.nodeId) || codeUnits(a.kind, b.kind) || codeUnits(a.removeLoc, b.removeLoc) || codeUnits(a.branch, b.branch);
+    || codeUnits(a.nodeId, b.nodeId) || ((KIND_RANK[a.kind] ?? 2) - (KIND_RANK[b.kind] ?? 2)) || codeUnits(a.removeLoc, b.removeLoc) || codeUnits(a.branch, b.branch);
 }
 
 /**
