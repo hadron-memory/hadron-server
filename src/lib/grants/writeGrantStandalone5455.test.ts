@@ -2,7 +2,9 @@
  * #5455 P3-2: the `memory.write` giver check no longer depends on the GraphQL layer having been imported. It was registered as an
  * import side effect of resolvers.helpers.ts, so a process that loaded only the write judge (a job, a script, a worker) answered
  * false for every live grant whose giver is not erased: an availability trap that failed closed. This file imports nothing from
- * src/api/graphql, and asserts the module graph stays that way.
+ * src/api/graphql. It was red on main (the registration was never made in this file), which is the proof that nothing here loads
+ * resolvers.helpers.ts first. The guarantee is narrow: no caller needs prior GraphQL initialization (the judge loads memoryManager
+ * itself, on first use, which does reach the GraphQL memory gate).
  */
 import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../integrations/db/client.js';
@@ -39,7 +41,7 @@ async function fixture() {
 
 beforeEach(async () => { await cleanDb(db); await upsertPlatformActions(db); });
 
-describe('#5455 P3-2: the write judge stands alone', () => {
+describe('#5455 P3-2: the write judge needs no GraphQL initialization', () => {
   it('a live grant whose giver still manages the memory is honoured with no GraphQL layer loaded', async () => {
     const f = await fixture();
     await activeMemoryWriteGrant(f.app.id, f.dest.id, { issuerUserId: f.mgr.id });
@@ -52,9 +54,17 @@ describe('#5455 P3-2: the write judge stands alone', () => {
     expect(await userlessRunHoldsMemoryWriteGrant(db as never, f.auth, f.dest.id, { loc: 'a:b' } as never)).toBe(false);
   });
 
-  it('an erased giver still counts', async () => {
+  it('a giver with no user id (erased: issuer null) still counts', async () => {
     const f = await fixture();
     await activeMemoryWriteGrant(f.app.id, f.dest.id, { issuerUserId: null });
+    expect(await userlessRunHoldsMemoryWriteGrant(db as never, f.auth, f.dest.id, { loc: 'a:b' } as never)).toBe(true);
+  });
+
+  it('a giver whose user row is soft-deleted still counts (cor:acl:140:08), whatever they managed', async () => {
+    const f = await fixture();
+    await activeMemoryWriteGrant(f.app.id, f.dest.id, { issuerUserId: f.member.id });
+    expect(await userlessRunHoldsMemoryWriteGrant(db as never, f.auth, f.dest.id, { loc: 'a:b' } as never)).toBe(false);
+    await db.user.update({ where: { id: f.member.id }, data: { deletedAt: new Date() } });
     expect(await userlessRunHoldsMemoryWriteGrant(db as never, f.auth, f.dest.id, { loc: 'a:b' } as never)).toBe(true);
   });
 });

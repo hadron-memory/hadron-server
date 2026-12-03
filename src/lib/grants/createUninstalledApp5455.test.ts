@@ -42,15 +42,16 @@ describe('#5455 P3-5: an uninstalled App signs nothing', () => {
     for (const [action, values] of forms(f)) expect(await outcome(create(f, action, values))).toBe('OK');
   });
 
-  it('an uninstalled App is refused with the refusal a deleted App gets, for each form', async () => {
+  it('an uninstalled App is refused with the refusal a deleted App gets, form by form', async () => {
     const f = await fixture();
     const g = await fixture();
     await db.app.update({ where: { id: g.app.id }, data: { deletedAt: new Date() } });
     await db.app.update({ where: { id: f.app.id }, data: { uninstalledAt: new Date() } });
-    for (const [action, values] of forms(f)) {
-      const deleted = await outcome(create(g, action, forms(g).find(([a]) => a === action)![1]));
-      expect(deleted).not.toBe('OK');
-      expect(await outcome(create(f, action, values))).toBe(deleted);
+    const deletedForms = forms(g);
+    for (const [i, [action, values]] of forms(f).entries()) {
+      // Paired by index: the same grant form for the deleted App and the uninstalled one, each with the named refusal.
+      expect(await outcome(create(g, deletedForms[i]![0], deletedForms[i]![1]))).toBe('GRANT_HOLDER_NOT_ALLOWED');
+      expect(await outcome(create(f, action, values))).toBe('GRANT_HOLDER_NOT_ALLOWED');
     }
   });
 });
