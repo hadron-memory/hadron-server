@@ -8,11 +8,14 @@
 --
 -- It takes the same transaction-scoped graph lock as the writer
 -- (`agent-extends-base`), so two changes on disjoint rows can't each pass the
--- checks and together close a cycle or build a chain of 5. The lock is
+-- checks and together close a cycle or build a chain of 11. The lock is
 -- re-entrant, so the writer, which already holds it, doesn't wait on itself.
 
+-- The SET clause is part of the definition: CREATE OR REPLACE resets a function's configuration, and the
+-- guard search_path pin (#5096, prisma/guard-search-path-invariants.sql) must still hold after this replace.
 CREATE OR REPLACE FUNCTION agent_base_guard() RETURNS trigger
-LANGUAGE plpgsql AS $$
+LANGUAGE plpgsql
+SET search_path = public, pg_temp AS $$
 DECLARE
   above integer;
   below integer;
@@ -33,12 +36,12 @@ BEGIN
   END IF;
 
   -- The new base and every Agent above it. The depth bound only stops a walk
-  -- through an already-corrupt chain; a valid one is at most 3 long.
+  -- through an already-corrupt chain; a valid one is at most 9 long; the bound is the cap (10) plus 4, above it so an 11th Agent is refused and never truncated.
   WITH RECURSIVE up(id, depth) AS (
     SELECT NEW.extends_agent_id, 1
     UNION ALL
     SELECT a.extends_agent_id, up.depth + 1 FROM agents a JOIN up ON a.id = up.id
-    WHERE a.extends_agent_id IS NOT NULL AND up.depth < 8
+    WHERE a.extends_agent_id IS NOT NULL AND up.depth < 14
   )
   SELECT count(*), coalesce(bool_or(id = NEW.id), false) INTO above, is_cycle FROM up;
   IF is_cycle THEN
@@ -53,11 +56,11 @@ BEGIN
     SELECT id, 1 FROM agents WHERE extends_agent_id = NEW.id AND deleted_at IS NULL
     UNION ALL
     SELECT a.id, down.depth + 1 FROM agents a JOIN down ON a.extends_agent_id = down.id
-    WHERE a.deleted_at IS NULL AND down.depth < 8
+    WHERE a.deleted_at IS NULL AND down.depth < 14
   )
   SELECT coalesce(max(depth), 0) INTO below FROM down;
-  IF below + 1 + above > 4 THEN
-    RAISE EXCEPTION 'agent % cannot extend agent %: a chain would hold % Agents, more than 4', NEW.id, NEW.extends_agent_id, below + 1 + above
+  IF below + 1 + above > 10 THEN
+    RAISE EXCEPTION 'agent % cannot extend agent %: a chain would hold % Agents, more than 10', NEW.id, NEW.extends_agent_id, below + 1 + above
       USING ERRCODE = 'check_violation', CONSTRAINT = 'agent_base_chain_cap';
   END IF;
   RETURN NEW;

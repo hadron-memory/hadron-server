@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { parse } from 'yaml';
 import { classify, shardList } from './unit-test-scope.mjs';
 
 describe('unit test scope (#5787)', () => {
@@ -88,4 +90,30 @@ it('explains why a merge-group runs the full suite', async () => {
     expect(output).toContain('scope: full, 0 selected');
     expect(output).toContain('full suite reason: merge_group event');
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+// #5947: read the actual public-repository setting, including the old privacy conditional,
+// so the regression fails on the 4-way workflow for capacity, not an expression spelling.
+it.each(['scope', 'test-shard'])('#5947 %s leaves file-count headroom for the incident load', (job) => {
+  const workflow = parse(readFileSync('.github/workflows/test.yml', 'utf8'));
+  const setting = String(workflow.jobs[job].env.SHARD_TOTAL);
+  const publicMaximum = /^\d+$/.test(setting) ? Number(setting) : Number(setting.match(/\|\|\s*'(\d+)'/)?.[1]);
+  expect(Number.isInteger(publicMaximum)).toBe(true);
+  const total = 2400; // representative whole-suite size; incident selected 1646 files
+  const count = job === 'scope' ? 1646 : total;
+  const shards = job === 'scope' ? shardList(count, total, publicMaximum).length : publicMaximum;
+  expect(Math.ceil(count / shards)).toBeLessThanOrEqual(250);
+});
+
+it('#5947 never gives a related shard more files than a full shard', () => {
+  const workflow = parse(readFileSync('.github/workflows/test.yml', 'utf8'));
+  const fullMaximum = workflow.jobs['test-shard'].strategy.matrix.shard.length;
+  const relatedMaximum = Number(workflow.jobs.scope.env.SHARD_TOTAL);
+  for (const total of [17, 2400, 2455]) {
+    const fullCeiling = Math.ceil(total / fullMaximum);
+    for (let count = 1; count <= total; count++) {
+      const shards = shardList(count, total, relatedMaximum).length;
+      expect(Math.ceil(count / shards), `${count}/${total} selected over ${shards} shards`).toBeLessThanOrEqual(fullCeiling);
+    }
+  }
 });
