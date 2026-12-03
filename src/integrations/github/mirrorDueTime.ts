@@ -26,6 +26,20 @@ export function mirrorDueAtMs(row: { state: string; lastAttemptAt: Date; attempt
   return row.state === 'PENDING' ? row.lastAttemptAt.getTime() : row.lastAttemptAt.getTime() + mirrorRetryBackoffMs(row.attempts);
 }
 
+type OrderedMirrorRow = { state: string; lastAttemptAt: Date; attempts: number; nodeId: string; kind: string; removeLoc: string; branch: string };
+const codeUnits = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+
+/**
+ * #5068: the order the sweep selects a branch batch in (`ORDER BY <due-at>, node_id, kind, remove_loc, branch`), for rows
+ * that have been re-read. Due time first, then the sweep's tiebreak columns. The database compares text in its collation and
+ * this compares code units: `nodeId` and `kind` agree, so what is guaranteed is a fixed, repeatable order, not byte parity for
+ * an exotic `removeLoc` or `branch`.
+ */
+export function compareMirrorObligations(a: OrderedMirrorRow, b: OrderedMirrorRow): number {
+  return mirrorDueAtMs(a) - mirrorDueAtMs(b)
+    || codeUnits(a.nodeId, b.nodeId) || codeUnits(a.kind, b.kind) || codeUnits(a.removeLoc, b.removeLoc) || codeUnits(a.branch, b.branch);
+}
+
 /**
  * SQL fragment for the due time, over the given `state`, `last_attempt_at` and `attempts` expressions. Built from the
  * constants above, so editing one moves both spellings. (The exponent cap only bounds `power()`: the multiple cap binds
