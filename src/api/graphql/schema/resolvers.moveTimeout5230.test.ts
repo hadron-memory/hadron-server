@@ -13,6 +13,7 @@ import { resolvers, type Context } from './resolvers.js';
 import { createTestableMcpServer } from '../../../mcp/server.js';
 import type { AuthContext } from '../../../middleware/auth.js';
 import { findLiveNodesByLoc, findHeldEdgeLocs } from '../../../lib/nodeSubtreeMove.js';
+import { withLongTransactionGate } from '../../../test/teamEventHorizon.js';
 
 vi.mock('../../../integrations/github/writeNodeToGit.js', () => ({
   writeNodeToGit: vi.fn().mockResolvedValue(undefined),
@@ -75,9 +76,11 @@ describe('the content-link target lookup at any size', () => {
     const root = await createDbNode(db, { memoryId: src.id, loc: 'linker' });
     await db.node.update({ where: { id: root.id }, data: { content: locs.map((l) => `[[${l}]]`).join(' ') } });
     const args = { sourceRef: root.id, targetUrn: nodeUrn(dest, 'linker') };
-    const plan = await M.planNodeMove(null, args, ctx());
+    // #6101: each of these holds one transaction open for up to a minute on a CI runner; the gate keeps it out of
+    // every other worker's horizon wait (src/test/teamEventHorizon.ts).
+    const plan: any = await withLongTransactionGate(() => M.planNodeMove(null, args, ctx()));
     expect(plan.linkWarnings).toHaveLength(33_000);
-    const moved = await M.moveNode(null, args, ctx());
+    const moved: any = await withLongTransactionGate(() => M.moveNode(null, args, ctx()));
     expect(moved.moveLinkWarnings).toHaveLength(33_000);
     expect(new Set(moved.moveLinkWarnings.map((w: { status: string }) => w.status))).toEqual(new Set(['RETARGETED']));
     expect((await db.node.findUniqueOrThrow({ where: { id: root.id } })).memoryId).toBe(dest.id);
@@ -122,7 +125,8 @@ describe('the edge-slot lookup at any size', () => {
     // A soft-deleted edge already holds one landing slot in the LAST chunk: its mover takes the numbered suffix.
     const heldBase = deriveEdgeLoc('moved', 'n16499', 'moved:c');
     await db.edge.create({ data: { id: generateId(), memoryId: src.id, sourceId: child.id, targetId: root.id, loc: heldBase, name: 'held', deletedAt: new Date() } });
-    await M.moveNode(null, { sourceRef: root.id, targetUrn: nodeUrn(src, 'moved') }, ctx());
+    // #6101: one move transaction of about a minute on a CI runner; see the gate in src/test/teamEventHorizon.ts.
+    await withLongTransactionGate(() => M.moveNode(null, { sourceRef: root.id, targetUrn: nodeUrn(src, 'moved') }, ctx()));
     const rows = await db.edge.findMany({ where: { sourceId: root.id }, select: { name: true, loc: true } });
     expect(rows).toHaveLength(16_500);
     const wrong = rows.filter((r) => r.loc !== deriveEdgeLoc('moved', r.name!, 'moved:c') + (r.name === 'n16499' ? ':2' : ''));
