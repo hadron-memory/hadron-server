@@ -79,8 +79,8 @@
  * Default no-push checks every guard without publishing. Explicit --push publishes the exact green 12-worker batch
  * to origin/main without force; it rechecks ready heads, current main and UTC :15-:27, then verifies remote main, PR
  * merges and closing issues. A verified atomic merge-train-push.json receipt is written only on complete success.
- * A new attempt invalidates stale receipts under the shared test/push lock. An unverified post-push outcome exits
- * nonzero and tells the operator to inspect remote main. No credentials or ruleset changes. Until #5914 fixes list's
+ * An actual push invalidates old receipts at its irreversible boundary under the shared test/push lock; dry-runs preserve them. --verify-only recovers missing receipts without another push, using GitHub merged_at as the publication timestamp. An unverified post-push outcome exits
+ * nonzero and names --verify-only recovery; bounded backoff allows pending GitHub state to settle. Ambiguous nonzero git exits are checked against remote main and reported explicitly. No credentials or ruleset changes. Until #5914 fixes list's
  * manual migration baseline, automated migration pushes fail closed. No App schedule shape has been agreed: fixed UTC
  * :15-:27 remains the fallback. Historical/diagnostic test results and reduced-worker runs cannot be published.
  *
@@ -743,8 +743,10 @@ export function parseArgs(argv) {
     else if (a === '--operator') opts.operator = required(rest[++i], '--operator');
     else if (a === '--repo' && !['test', 'push'].includes(command)) opts.repo = required(rest[++i], '--repo');
     else if (['test', 'push'].includes(command) && a === '--worktree') opts.worktree = required(rest[++i], '--worktree');
-    else if (command === 'push' && a === '--push') opts.push = true;
-    else if (command === 'push' && a === '--no-push') opts.push = false;
+    else if (command === 'push' && ['--push', '--no-push', '--verify-only'].includes(a)) {
+      if (opts.pushMode && opts.pushMode !== a) throw new UsageError('push modes are mutually exclusive');
+      opts.pushMode = a;
+    }
     else if (command === 'test' && a === '--workers') opts.workers = positiveInt(rest[++i], '--workers');
     else if (command === 'test' && a === '--test-slot') opts.testSlot = true;
     else if (command === 'build' && a === '--base') opts.base = required(rest[++i], '--base');
@@ -779,8 +781,8 @@ const COMMANDS = {
 };
 
 export const USAGE = [
-  '       node scripts/merge-train.mjs push --worktree <absolute path> --operator <worker> [--push|--no-push]',
   'usage: node scripts/merge-train.mjs list --operator <worker name> [--pr <n>]... [--repo <owner/name>] [--json]',
+  '       node scripts/merge-train.mjs push --worktree <absolute path> --operator <worker> [--push|--no-push|--verify-only]',
   `       TMPDIR=<short on-disk dir, at most ${TMPDIR_MAX_BYTES} bytes> node scripts/merge-train.mjs build <n>[@<full sha>]... --operator <worker> [--repo <owner/name>] [--json]
        historical: build <n>... --historical --base <commit> --no-push`,
   '       node scripts/merge-train.mjs test --worktree <absolute path> [--operator <worker>] [--workers <1-12>] [--test-slot]',
@@ -816,7 +818,7 @@ export function main(argv, { run = spawnRunner, out = console.log, err = console
   if (opts.command === 'push') {
     const args = [fileURLToPath(new URL('./merge-train-push.mjs', import.meta.url)), '--worktree', opts.worktree];
     if (opts.operator) args.push('--operator', opts.operator);
-    args.push(opts.push ? '--push' : '--no-push');
+    args.push(opts.pushMode ?? '--no-push');
     const result = run(process.execPath, args);
     if (result.stdout) out(result.stdout.trimEnd());
     if (result.stderr) err(result.stderr.trimEnd());
