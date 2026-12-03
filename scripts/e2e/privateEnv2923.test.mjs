@@ -227,5 +227,19 @@ test('provider settings: relay only host-set values so private-file overrides re
   set.run('up', 'priv', { E2E_PRIVATE_ENV_FILE: set.envFile, ...Object.fromEntries(names.map(name => [name, 'fixture'])) });
   const calls = composeCalls(set.calls());
   assert(calls.length > 0);
-  for (const call of calls) for (const name of names) assert(call.includes(`${name}=fixture `));
+  for (const call of calls) for (const name of names) assert(call.split(' ').includes(`${name}=fixture`));
+  const compose = readFileSync(new URL('./compose.yaml', import.meta.url), 'utf8');
+  for (const name of names) {
+    const field = name.slice(4);
+    assert(compose.split('\n').some(line => line.trim().startsWith(`${field}: \${${name}:-`)), `${field} mapping`);
+  }
+  const mixed = setup(t);
+  writeFileSync(mixed.envFile, 'E2E_GMAIL_CLIENT_ID=private-id\nE2E_GOOGLE_CAL_CLIENT_ID=private-cal\n');
+  mixed.run('up', 'priv', { E2E_PRIVATE_ENV_FILE: mixed.envFile, ...unset, E2E_GMAIL_CLIENT_ID: 'host-id' });
+  for (const call of composeCalls(mixed.calls())) {
+    const args = call.split(' ');
+    assert(args.includes(`--env-file`) && args.includes(PRIVATE_FILE));
+    assert(args.includes('E2E_GMAIL_CLIENT_ID=host-id'));
+    assert(!args.some(arg => arg.startsWith('E2E_GOOGLE_CAL_CLIENT_ID=')));
+  }
 });

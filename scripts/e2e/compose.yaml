@@ -47,6 +47,11 @@ services:
     command: [node, /mock/provider-mock.mjs]
     volumes:
       - ./provider-mock.mjs:/mock/provider-mock.mjs:ro
+    healthcheck:
+      test: [CMD-SHELL, "node -e \"fetch('http://127.0.0.1:8080/__test/status').then(r => process.exit(r.status === 404 ? 0 : 1)).catch(() => process.exit(1))\""]
+      interval: 2s
+      timeout: 5s
+      retries: 30
   app:
     build:
       context: ../..
@@ -111,6 +116,8 @@ services:
       - credentials:/fixtures
     depends_on:
       db:
+        condition: service_healthy
+      provider-mock:
         condition: service_healthy
       s3-init:
         condition: service_completed_successfully

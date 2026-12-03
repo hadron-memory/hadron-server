@@ -13,6 +13,8 @@ async function graphql(query, variables = {}) {
   return body.data;
 }
 for (const [provider, route, tool] of [['GMAIL','gmail','gmail'], ['GOOGLE_CAL','google-cal','google-cal'], ['GOOGLE_DRIVE','google-drive','google-drive'], ['MS_EXCHANGE','microsoft','ms-exchange']]) {
+ for (const fail of [true, false]) {
+  const { exchangeConnections: before } = await graphql('query($org: ID!) { exchangeConnections(orgRef: $org) { id provider mailboxEmail } }', { org: orgRef });
   const { startConnection: start } = await graphql('mutation($provider: ConnectionProvider!, $org: ID!) { startConnection(provider: $provider, orgRef: $org) { flowId authorizeUrl } }', { provider, org: orgRef });
   const link = new URL(start.authorizeUrl);
   const page = await fetch(base + link.pathname + link.search, { redirect: 'manual' });
@@ -26,15 +28,23 @@ for (const [provider, route, tool] of [['GMAIL','gmail','gmail'], ['GOOGLE_CAL',
   assert.equal(consent.status, 302);
   const state = new URL(consent.headers.get('location')).searchParams.get('state');
   assert(state);
-  const issued = await fetch('http://provider-mock:8080/__test/issue', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ provider: tool }) });
+  const issued = await fetch('http://provider-mock:8080/__test/issue', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ provider: tool, fail }) });
   assert.equal(issued.status, 200);
   const { code } = await issued.json();
   const callback = await fetch(`${base}/auth/${route}/callback?${new URLSearchParams({ state, code })}`);
   assert.equal(callback.status, 200);
   const { connectionFlow: flow } = await graphql('query($id: ID!) { connectionFlow(flowId: $id) { status connectionId failureCode } }', { id: start.flowId });
-  assert.equal(flow.status, 'CONNECTED');
-  assert(flow.connectionId);
   const { exchangeConnections } = await graphql('query($org: ID!) { exchangeConnections(orgRef: $org) { id provider mailboxEmail } }', { org: orgRef });
-  assert(exchangeConnections.some(row => row.id === flow.connectionId && row.mailboxEmail === `${tool}@e2e.test`));
-  console.log(`${provider}: link, synthetic provider, callback and connection PASS`);
+  if (fail) {
+    assert.equal(flow.status, 'FAILED');
+    assert(flow.failureCode);
+    assert.equal(flow.connectionId, null);
+    assert.deepEqual(exchangeConnections.map(row => row.id).sort(), before.map(row => row.id).sort());
+  } else {
+    assert.equal(flow.status, 'CONNECTED');
+    assert(flow.connectionId);
+    assert(exchangeConnections.some(row => row.id === flow.connectionId && row.mailboxEmail === `${tool}@e2e.test`));
+  }
+  console.log(`${provider}: ${fail ? 'failure' : 'connection'} PASS`);
+ }
 }
