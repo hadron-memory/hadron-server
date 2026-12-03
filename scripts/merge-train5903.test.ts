@@ -587,6 +587,15 @@ describe('#5903 a migration PR\'s preflight receipt is bound to its migrations, 
     }
   });
 
+  it('an unreadable migration hash keeps the observed migration fact on the row (#5908 LOCAL F2)', () => {
+    const w = migrationWorld(hugo()); w.fail.add('/contents/');
+    const { row } = listOne(w);
+    expect(codes(row)).toContain('DATA_UNAVAILABLE');
+    expect(row.migration).toBe(true);
+    const big = migrationWorld(hugo()); big.bigFile = true;
+    expect(listOne(big).row.migration).toBe(true);
+  });
+
   it('DATA_UNAVAILABLE: an unreadable hash or tree holds, never passes', () => {
     for (const fail of ['/contents/', ':prisma/migrations', '/compare/']) {
       const w = migrationWorld(hugo()); w.fail.add(fail);
@@ -673,25 +682,19 @@ describe('#5903 the command line', () => {
     expect(train.main(['list', '--bogus'], { run, out: () => {}, err: (s: string) => err.push(s) })).toBe(2);
   });
 
-  it('states the merge-base residual: --help says it, and every migration row asks for a manual main-migration check (Xenophon Q2 (b) on #5908, until #5914)', () => {
+  it('carries no merge-base residual: --help and the rows ask for no manual main-migration check (#5914; #5908 BLIND F1, LOCAL F1)', () => {
     const out: string[] = [];
     expect(train.main(['--help'], { run: () => { throw new Error('no command runs'); }, out: (s: string) => out.push(s), err: () => {} })).toBe(0);
     expect(out.join('\n')).toContain(train.USAGE);
-    expect(out.join('\n')).toContain('#5914');
-    expect(out.join('\n')).toMatch(/merge base/);
-    expect(out.join('\n')).toMatch(/by hand/);
-    // a migration row, text and JSON
+    expect(out.join('\n')).not.toMatch(/#5914|merge base|by hand/i);
+    expect(train.MAIN_MIGRATION_MANUAL).toBeUndefined();
     const w = eligibleWorld(); w.files.push({ f: MIGRATION, s: 'added' }); w.comments.push({ id: RECEIPT_ID, assoc: 'MEMBER', body: receipt(RECEIPT_SHA), createdAt: '2026-12-01T20:00:00Z' });
     const text: string[] = [];
     expect(train.main(['list', '--pr', String(N), '--operator', 'Xan'], { run: runnerFor(w).run, out: (s: string) => text.push(s), err: () => {} })).toBe(0);
-    expect(text.join('\n')).toMatch(/main-migration check: by hand until #5914/);
+    expect(text.join('\n')).not.toMatch(/main-migration check|by hand/);
     const json: string[] = [];
     train.main(['list', '--pr', String(N), '--operator', 'Xan', '--json'], { run: runnerFor(w).run, out: (s: string) => json.push(s), err: () => {} });
-    expect(JSON.parse(json[0]).rows[0].manualCheck).toMatch(/#5914/);
-    // a PR with no migration asks for none
-    const plain: string[] = [];
-    train.main(['list', '--pr', String(N), '--operator', 'Xan', '--json'], { run: runnerFor(eligibleWorld()).run, out: (s: string) => plain.push(s), err: () => {} });
-    expect(JSON.parse(plain[0]).rows[0].manualCheck).toBeNull();
+    expect(JSON.parse(json[0]).rows[0]).not.toHaveProperty('manualCheck');
   });
 
   it('runs only gh and hadron, never git or a shell', () => {
