@@ -357,6 +357,33 @@ describe('#5459: hidden raw-text starts split over lines', () => {
     expect(escapeUnterminatedHtml(out)).toBe(out);
   });
 
+  it.each([
+    ['mismatched nesting', '<b><i>x</b></i>'],
+    ['unclosed inline tag', '<b>x'],
+    ['stray closing tag', '</b>'],
+    ['attribute on inline tag', '<b x=y>x</b>'],
+    ['ampersand', '<b>x & y</b>'],
+    ['emphasis marker', '<b>x * y</b>'],
+    ['backtick', '<b>x ` y</b>'],
+    ['hyphen', '<b>x - y</b>'],
+  ])('keeps main’s multiline result for an unsafe tail: %s', (_name, tail) => {
+    const body = '</ <xmp\nfoo>' + tail;
+    expect(escapeUnterminatedHtml(body)).toBe(body);
+  });
+
+  it.each([
+    ['uppercase inline tags', '<B>x</B>'],
+    ['blank line inside balanced inline tags', '<b>x\n\ny</b>'],
+  ])('escapes a multiline start with a balanced plain tail: %s', (_name, tail) => {
+    const body = '</ <xmp\nfoo>' + tail;
+    expect(escapeUnterminatedHtml(body)).toBe('</ &lt;xmp\nfoo>' + tail);
+  });
+
+  it('keeps main’s result when a non-plain prefix precedes a multiline start', () => {
+    const body = '<!\n<p>text</<xmp\no>';
+    expect(escapeUnterminatedHtml(body)).toBe(body);
+  });
+
   it('documents the remaining non-inline-tail loss (#5966)', () => {
     const body = '</ <xmp\nfoo>\n<div>text</div>';
     expect(losers(body)).toEqual(ALL);
@@ -375,6 +402,14 @@ describe('#5459: hidden raw-text starts split over lines', () => {
     const body = '<!\n<p></<title\no>';
     expect(losers(body)).toEqual([]);
     expect(escapeUnterminatedHtml(body)).toBe(body);
+  });
+
+  it.each([
+    ['<div/<xmp\n> foo>', '<div/<xmp\n> foo>'],
+    ['</ <xmp\n  > foo>', '&lt;/ &lt;xmp\n  > foo>'],
+  ])('keeps main’s result when a multiline start meets a container marker: %s', (body, expected) => {
+    expect(losers(body)).toEqual([]);
+    expect(escapeUnterminatedHtml(body)).toBe(expected);
   });
 
   it.each([
