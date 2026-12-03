@@ -89,6 +89,53 @@ describe('recordedMcpToolCall', () => {
     expect(await shape(hostKey)).toEqual([['mcp', 'FORBIDDEN', null]]);
   });
 
+  it('rolled back, then ANSWERED (blind P2): the call is still a use, one mcp row, because the in-transaction row never committed', async () => {
+    await recordedMcpToolCall(db, hostKey, async () => {
+      await db.$transaction(async (tx) => {
+        await recordHostKeyUse(tx, { ...hostKey, hostId: 'orca1' }, 'deliver', { count: 1 });
+        throw new Error('roll back');
+      }).catch(() => undefined);
+      return ok;
+    });
+    expect(await shape(hostKey)).toEqual([['mcp', null, null]]);
+  });
+
+  it('a door recorded its ADMITTED row, then the tool refused (blind P2 1; local P3 1): the refusal is recorded too, never lost', async () => {
+    await recordedMcpToolCall(db, hostKey, async () => {
+      await recordedKeyCall(db, hostKey, 'read', async () => [1]);
+      return { isError: true, content: [{ type: 'text', text: '[forbidden] later step refused' }] };
+    });
+    await recordedMcpToolCall(db, hostKey, async () => {
+      await db.$transaction((tx) => recordHostKeyUse(tx, { ...hostKey, hostId: 'orca1' }, 'deliver', { count: 1 }));
+      return { isError: true, content: [{ type: 'text', text: '[forbidden] after commit' }] };
+    });
+    expect(await shape(hostKey)).toEqual([['read', null, 1], ['mcp', 'FORBIDDEN', null], ['deliver', null, 1], ['mcp', 'FORBIDDEN', null]]);
+  });
+
+  it('a refusal row a door recorded (separately or committed in the transaction) is the call\'s refusal: no second row', async () => {
+    await recordedMcpToolCall(db, hostKey, async () => {
+      await db.$transaction((tx) => recordHostKeyUse(tx, { ...hostKey, hostId: 'orca1' }, 'session', { refusedCode: 'FORBIDDEN' }));
+      return { isError: true, content: [{ type: 'text', text: '[forbidden] x' }] };
+    });
+    expect(await shape(hostKey)).toEqual([['session', 'FORBIDDEN', null]]);
+  });
+
+  it('an internal fault result is recorded under the structured INTERNAL_SERVER_ERROR code, not TOOL_REFUSED', async () => {
+    const fault = { isError: true, content: [{ type: 'text', text: 'Internal server error. Request id: abc' }], structuredContent: { error: { code: 'INTERNAL_SERVER_ERROR' } } };
+    expect(mcpRefusalCodeOf(fault)).toBe('INTERNAL_SERVER_ERROR');
+    await recordedMcpToolCall(db, hostKey, async () => fault);
+    expect(await shape(hostKey)).toEqual([['mcp', 'INTERNAL_SERVER_ERROR', null]]);
+  });
+
+  it('a failed INSERT (not only a failed host lookup) is logged and the answer stands', async () => {
+    const err = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const broken = new Proxy(db, { get: (t, k) => (k === 'hostKeyUse' ? { create: async () => { throw new Error('insert failed'); }, findMany: async () => [] } : (t as any)[k]) }) as never;
+    await expect(recordedMcpToolCall(broken, hostKey, async () => ok)).resolves.toBe(ok);
+    expect(err).toHaveBeenCalled();
+    err.mockRestore();
+    expect(await rows(hostKey)).toHaveLength(0);
+  });
+
   it('a key that never held host:operate records nothing, answered or refused', async () => {
     await recordedMcpToolCall(db, plainKey, async () => ok);
     await recordedMcpToolCall(db, plainKey, async () => ({ isError: true, content: [{ type: 'text', text: '[x] y' }] }));
@@ -104,11 +151,14 @@ describe('recordedMcpToolCall', () => {
     err.mockRestore();
   });
 
-  it('concurrent calls do not share a cover: each of two parallel calls records its own row', async () => {
-    await Promise.all([
-      recordedMcpToolCall(db, hostKey, () => recordedKeyCall(db, hostKey, 'read', async () => [1])),
-      recordedMcpToolCall(db, hostKey, async () => ok),
-    ]);
+  it('concurrent calls do not share a cover: the call that recorded a read separately does not hide its sibling, forced to overlap', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    let siblingRunning!: () => void;
+    const started = new Promise<void>((r) => { siblingRunning = r; });
+    const recorded = recordedMcpToolCall(db, hostKey, async () => { await started; await recordedKeyCall(db, hostKey, 'read', async () => [1]); release(); return ok; });
+    const sibling = recordedMcpToolCall(db, hostKey, async () => { siblingRunning(); await gate; return ok; });
+    await Promise.all([recorded, sibling]);
     expect((await rows(hostKey)).map((r) => r.action).sort()).toEqual(['mcp', 'read']);
   });
 });

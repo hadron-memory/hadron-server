@@ -164,6 +164,17 @@ describe('#5814 inventory: the doors an App key calls on /mcp', () => {
     expect(await uses(plainKey.id)).toHaveLength(0);
   });
 
+  it('UNKNOWN TOOL (blind P2, #171884): a tools/call naming no registered tool is refused by the SDK as a JSON-RPC error; one row, mcp, INVALID_PARAMS', async () => {
+    const m = await open(hostKey.raw);
+    const res = await post({ jsonrpc: '2.0', id: rpc++, method: 'tools/call', params: { name: 'hadron_no_such_tool', arguments: {} } }, { key: hostKey.raw, mcpSession: m });
+    const raw = await res.text();
+    expect(raw).toMatch(/not found|error/i);
+    expect((await uses(hostKey.id)).map((x) => [x.action, x.refusedCode, x.count])).toEqual([['mcp', 'INVALID_PARAMS', null]]);
+    const p = await open(plainKey.raw);
+    await post({ jsonrpc: '2.0', id: rpc++, method: 'tools/call', params: { name: 'hadron_no_such_tool', arguments: {} } }, { key: plainKey.raw, mcpSession: p });
+    expect(await uses(plainKey.id)).toHaveLength(0);
+  });
+
   it('a request refused before the key authenticates is not a key use', async () => {
     const res = await post(initializeBody, { key: `${APP_KEY_PREFIX}${'0'.repeat(64)}` });
     expect(res.status).toBeGreaterThanOrEqual(400);

@@ -54,12 +54,14 @@ export async function keyEverHeldHostOperate(db: Db, appKeyId: string): Promise<
 }
 
 /**
- * #5814: what the recorders wrote during ONE MCP tool call. `recordedMcpToolCall` opens it; every recorder below marks it, so
+ * #5814: what the recorders wrote during ONE MCP tool call. `recordedMcpToolCall` opens it; the recorders below mark it, so
  * a tool that delegates to a door that already records (a #5810 wrapper, a `recordingRefusal` door, a wake ack) is not
- * recorded a second time at the dispatch boundary. `apart` is a write of its own (survives a rollback); `tx` is a row in the
- * call's own transaction (commits, or rolls back, with the call).
+ * recorded a second time at the dispatch boundary. `separate` rows are writes of their own (they survive a rollback; marked
+ * only once written, or when the key is no host key and nothing will ever be written); `inCallTx` rows are written in the
+ * call's own transaction and count only if they COMMITTED, which the boundary checks by id. `refusal` in each says the row
+ * carries a refusal code.
  */
-type McpCallCover = { apart: boolean; tx: boolean };
+type McpCallCover = { separate: { admitted: boolean; refusal: boolean }; inCallTx: Array<{ id: string; refusal: boolean }> };
 const mcpCallCover = new AsyncLocalStorage<McpCallCover>();
 
 /** Record one use of a host key, in the caller's transaction, so it commits exactly when the use does. */
@@ -69,11 +71,11 @@ export async function recordHostKeyUse(
   action: HostKeyAction,
   detail: { operationId?: string; count?: number; refusedCode?: string } = {},
 ): Promise<void> {
-  const cover = mcpCallCover.getStore();
-  if (cover) cover.tx = true;
+  const id = generateId();
+  mcpCallCover.getStore()?.inCallTx.push({ id, refusal: detail.refusedCode != null });
   await tx.hostKeyUse.create({
     data: {
-      id: generateId(),
+      id,
       appKeyId: key.appKeyId,
       appId: key.appId,
       hostId: key.hostId,
@@ -127,11 +129,14 @@ export async function recordHostKeyUseApart(
   action: HostKeyAction,
   detail: { operationId?: string | null; count?: number; refusedCode?: string | null } = {},
 ): Promise<void> {
-  const cover = mcpCallCover.getStore();
-  if (cover) cover.apart = true;
+  const mark = () => {
+    const cover = mcpCallCover.getStore();
+    if (!cover) return;
+    if (detail.refusedCode != null) cover.separate.refusal = true; else cover.separate.admitted = true;
+  };
   try {
     const hostId = await hostOfKeyForRecord(db, key);
-    if (!hostId) return;
+    if (!hostId) return mark(); // no host key: nothing is ever written for this call
     await db.hostKeyUse.create({
       data: {
         id: generateId(),
@@ -144,6 +149,7 @@ export async function recordHostKeyUseApart(
         refusedCode: detail.refusedCode ?? null,
       },
     });
+    mark();
   } catch (err) {
     console.error('[host-key] recording a use failed:', action, err);
   }
@@ -211,9 +217,12 @@ export async function recordedKeyCall<T>(
   return answer;
 }
 
-/** The refusal code of an MCP tool result: its leading `[code]` (`[bad_user_input] ...`) upper-cased, else the fixed `TOOL_REFUSED`. */
+/** The refusal code of an MCP tool result: the structured error code the fault and rate-limit results carry, else its leading `[code]` (`[bad_user_input] ...`) upper-cased, else the fixed `TOOL_REFUSED`. */
 export function mcpRefusalCodeOf(result: unknown): string {
-  const text = (result as { content?: Array<{ text?: unknown }> } | null)?.content?.[0]?.text;
+  const r = result as { structuredContent?: { error?: { code?: unknown } }; content?: Array<{ text?: unknown }> } | null;
+  const structured = r?.structuredContent?.error?.code;
+  if (typeof structured === 'string' && /^[A-Z][A-Z0-9_]{0,63}$/.test(structured)) return structured;
+  const text = r?.content?.[0]?.text;
   const m = typeof text === 'string' ? /^\[([A-Za-z][A-Za-z0-9_]{0,63})\]/.exec(text) : null;
   return m ? m[1]!.toUpperCase() : 'TOOL_REFUSED';
 }
@@ -224,28 +233,35 @@ export function mcpRefusalCodeOf(result: unknown): string {
  * returned, never inside the call's transaction. A tool that answers `isError`, or throws, records its refusal code; an
  * answered call records no code. Count is null (a tool's answer has no uniform row count).
  *
- * One call, one row: when a door inside the call already recorded it in a write of its own (a #5810 read wrapper, a
- * `recordingRefusal` door) nothing more is written; when it recorded in the call's own transaction and the call was admitted
- * that row stands for it. A refused call whose only record was in-transaction records its refusal here, since that
- * transaction rolled back with the refusal. A key that never held `host:operate` records nothing. A failed record is logged
- * and the call's answer stands.
+ * One call, one row, judged on what actually committed: a row a door wrote in a write of its own, or in the call's
+ * transaction and COMMITTED (checked by id: a rolled-back row is not there), stands for an admitted call. A REFUSED call
+ * needs a refusal row: when the only rows are admitted ones (a door recorded its read, then the tool refused) the refusal is
+ * recorded here too, because cor:agt:070:07 records a refusal in a write of its own. A key that never held `host:operate`
+ * records nothing. A failed record is logged and the call's answer stands.
  */
 export async function recordedMcpToolCall<T>(
   db: PrismaClient,
   key: { appKeyId: string; appId: string },
   fn: () => Promise<T>,
 ): Promise<T> {
-  const cover: McpCallCover = { apart: false, tx: false };
+  const cover: McpCallCover = { separate: { admitted: false, refusal: false }, inCallTx: [] };
   let result: T;
+  const settle = async (refusedCode: string | null): Promise<void> => {
+    const ids = cover.inCallTx.map((r) => r.id);
+    const committed = ids.length === 0 ? new Set<string>() : new Set((await db.hostKeyUse.findMany({ where: { id: { in: ids } }, select: { id: true } }).catch(() => [])).map((r) => r.id));
+    const rows = cover.inCallTx.filter((r) => committed.has(r.id));
+    const hasRefusal = cover.separate.refusal || rows.some((r) => r.refusal);
+    const hasAdmitted = cover.separate.admitted || rows.some((r) => !r.refusal);
+    if (refusedCode !== null ? hasRefusal : hasAdmitted || hasRefusal) return;
+    await recordHostKeyUseApart(db, key, 'mcp', refusedCode !== null ? { refusedCode } : {});
+  };
   try {
     result = await mcpCallCover.run(cover, fn);
   } catch (e) {
-    if (!cover.apart) await recordHostKeyUseApart(db, key, 'mcp', { refusedCode: refusalCodeOf(e) ?? 'INTERNAL_SERVER_ERROR' });
+    await settle(refusalCodeOf(e) ?? 'INTERNAL_SERVER_ERROR');
     throw e;
   }
-  if (cover.apart) return result;
   const refused = (result as { isError?: unknown } | null)?.isError === true;
-  if (!refused && cover.tx) return result;
-  await recordHostKeyUseApart(db, key, 'mcp', refused ? { refusedCode: mcpRefusalCodeOf(result) } : {});
+  await settle(refused ? mcpRefusalCodeOf(result) : null);
   return result;
 }

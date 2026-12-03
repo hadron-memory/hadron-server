@@ -1147,9 +1147,9 @@ export function createMcpServerInstance(
       // #5814 (cor:agt:070:07): every tool call an App key makes is a use of it, answered or refused. This is the one
       // dispatch boundary, outside the error boundary, so a refusal result and a thrown fault both reach it.
       // Read per call: `auth` is the connection's, refreshed per request.
-      args[cbIndex] = (input: unknown, extra: unknown) => auth.appKeyId && auth.appId
-        ? recordedMcpToolCall(db, { appKeyId: auth.appKeyId, appId: auth.appId }, async () => guarded(input, extra))
-        : guarded(input, extra);
+      args[cbIndex] = (...callArgs: [unknown, unknown]) => auth.appKeyId && auth.appId
+        ? recordedMcpToolCall(db, { appKeyId: auth.appKeyId, appId: auth.appId }, async () => guarded(...callArgs))
+        : guarded(...callArgs);
       return sdkRegisterTool(...args);
     };
     (server as unknown as { tool: (...args: unknown[]) => unknown }).tool = (...args: unknown[]) => {
@@ -1242,20 +1242,46 @@ export function createMcpServerInstance(
     };
   }
 
-  // #5814 (cor:agt:070:07, specs FIT #171583): a call the SDK refuses for invalid arguments never reaches a tool handler, so the
-  // boundary above cannot see it; it is still a call the platform refused after the key authenticated. The SDK validates in
-  // one method; record there, with the fixed code of JSON-RPC's invalid-params, and rethrow so the client's answer is unchanged.
+  // #5814 (cor:agt:070:07, specs FIT #171583): two refusals never reach a tool handler, so the boundary above cannot see them, yet
+  // each is a call the platform refused after the key authenticated. (1) The SDK refuses invalid arguments in `validateToolInput`
+  // (the client reads an `Input validation error` result). (2) It throws a JSON-RPC invalid-params error from `tools/call` itself
+  // for an unknown or disabled tool. Both record `mcp` / `INVALID_PARAMS` (the JSON-RPC code the client reads) and rethrow, so the
+  // client's answer is unchanged. The SDK methods are patched through casts and checked here, so a rename fails at once, loudly.
   {
-    const sdk = server as unknown as { validateToolInput: (tool: unknown, args: unknown, name: string) => Promise<unknown> };
+    const INVALID_PARAMS_CODE = -32602; // JSON-RPC invalid params (the SDK's ProtocolErrorCode.InvalidParams)
+    const refusedBeforeAnyHandler = async () => {
+      if (auth.appKeyId && auth.appId) await recordHostKeyUseApart(db, { appKeyId: auth.appKeyId, appId: auth.appId }, 'mcp', { refusedCode: 'INVALID_PARAMS' });
+    };
+    const sdk = server as unknown as { validateToolInput?: (tool: unknown, args: unknown, name: string) => Promise<unknown> };
+    if (typeof sdk.validateToolInput !== 'function') throw new Error('#5814: the MCP SDK no longer has validateToolInput; the invalid-arguments use record must be re-pointed');
     const validate = sdk.validateToolInput.bind(sdk);
     sdk.validateToolInput = async (tool, args, name) => {
       try {
         return await validate(tool, args, name);
       } catch (e) {
-        if (auth.appKeyId && auth.appId) await recordHostKeyUseApart(db, { appKeyId: auth.appKeyId, appId: auth.appId }, 'mcp', { refusedCode: 'INVALID_PARAMS' });
+        await refusedBeforeAnyHandler();
         throw e;
       }
     };
+    // The SDK installed its `tools/call` handler when the server was built (capabilities.tools), before any patch could see it:
+    // wrap setRequestHandler, then ask the SDK to install its handlers again so the wrapped one is the one that serves.
+    const mcp = server as unknown as { server: { setRequestHandler: (method: string, handler: (request: unknown, ctx: unknown) => Promise<unknown>) => unknown; removeRequestHandler?: (method: string) => void }; _toolHandlersInitialized?: boolean; setToolRequestHandlers?: () => void };
+    if (typeof mcp.setToolRequestHandlers !== 'function' || typeof mcp.server?.setRequestHandler !== 'function' || typeof mcp.server.removeRequestHandler !== 'function') throw new Error('#5814: the MCP SDK no longer exposes setToolRequestHandlers; the unknown-tool use record must be re-pointed');
+    const setHandler = mcp.server.setRequestHandler.bind(mcp.server);
+    mcp.server.setRequestHandler = (method, handler) => setHandler(method, method !== 'tools/call' ? handler : async (request, ctx) => {
+      try {
+        return await handler(request, ctx);
+      } catch (e) {
+        // Only a thrown protocol error reaches here (the SDK answers handler faults as results): an unknown or disabled tool.
+        // A URL-elicitation request is no refusal.
+        if ((e as { code?: unknown } | null)?.code === INVALID_PARAMS_CODE) await refusedBeforeAnyHandler();
+        throw e;
+      }
+    });
+    mcp.server.removeRequestHandler('tools/list');
+    mcp.server.removeRequestHandler('tools/call');
+    mcp._toolHandlersInitialized = false;
+    mcp.setToolRequestHandlers();
   }
 
   /** #3082: the 25 disabled team tools of this file register through `off` (see ./disabledTools.ts). */
