@@ -98,6 +98,18 @@ describe('#5887 amendQuestion assignee ref', () => {
   });
 });
 
+describe('#5887 soft-deleted assignee', () => {
+  it('a URN naming a soft-deleted user who IS a decider is still refused (the lookup excludes deleted users)', async () => {
+    const log2 = (await M.createQuestionLog(null, { memoryRef: memory.id, loc: 'questions-two', defaultDeciders: [decider.id, gone.id] }, as())).row.id as string;
+    const id = (await M.askQuestion(null, { logRef: log2, input: base }, as(writer.id))).row.id as string;
+    await db.user.update({ where: { id: gone.id }, data: { deletedAt: new Date() } });
+    const unknownId = await outcome(amend(id, generateId()));
+    expect(unknownId.code).toBe('QUESTION_ASSIGNEE_NOT_DECIDER');
+    expect(await outcome(amend(id, urn('ar-gone')))).toEqual(unknownId);
+    expect((await dataOf(id)).assignee ?? null).toBeNull();
+  });
+});
+
 describe('#5887 order: the log write gate answers before the assignee is resolved', () => {
   it('a caller the log refuses gets the log refusal whatever the assignee is, on ask and on amend', async () => {
     const id = await askPlain();
