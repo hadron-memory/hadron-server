@@ -36,7 +36,12 @@ describe('#6027 disabled MCP task endConditions', () => {
     const t = await M.createAgentTask!({}, { input: tools.mcpTaskCreateInput(parsed) }, ctx(owner.id));
     expect((await db.agentTask.findUniqueOrThrow({ where: { id: t.id } })).endConditions).toEqual(['pr_frozen', 'seats_started']);
     expect(await tools.renderTask(t, ctx(owner.id))).toContain('endConditions: PR_FROZEN, SEATS_STARTED');
-    const none = await M.createAgentTask!({}, { input: createShape().parse({ appRef: app.id, title: 'No conditions' }) }, ctx(owner.id));
+    const omitted = createShape().parse({ appRef: app.id, title: 'No conditions' });
+    expect(omitted).not.toHaveProperty('endConditions');
+    expect(() => createShape().parse({ appRef: app.id, title: 'Bad', endConditions: ['UNKNOWN'] })).toThrow();
+    const duplicate = createShape().parse({ appRef: app.id, title: 'Duplicate', endConditions: ['PR_FROZEN', 'PR_FROZEN'] });
+    expect(await code(M.createAgentTask!({}, { input: tools.mcpTaskCreateInput(duplicate) }, ctx(owner.id)))).toBe('BAD_USER_INPUT');
+    const none = await M.createAgentTask!({}, { input: omitted }, ctx(owner.id));
     expect(await tools.renderTask(none, ctx(owner.id))).toContain('endConditions: none');
   });
 
@@ -47,7 +52,7 @@ describe('#6027 disabled MCP task endConditions', () => {
     await M.updateAgentTask!({}, { taskRef: t.id, input: input({ title: 'Updated' }) }, ctx(owner.id));
     expect((await db.agentTask.findUniqueOrThrow({ where: { id: t.id } })).endConditions).toEqual(['pr_frozen']);
     expect(await code(M.updateAgentTask!({}, { taskRef: t.id, input: input({ endConditions: ['PR_FROZEN', 'PR_FROZEN'] }) }, ctx(owner.id)))).toBe('BAD_USER_INPUT');
-    expect(await code(M.updateAgentTask!({}, { taskRef: t.id, input: input({ endConditions: [] }) }, ctx(assignee.id)))).toBe('TASK_NOT_OWNER');
+    expect(await code(M.updateAgentTask!({}, { taskRef: t.id, input: input({ properties: { note: 'allowed alone' }, endConditions: [] }) }, ctx(assignee.id)))).toBe('TASK_NOT_OWNER');
     expect((await db.agentTask.findUniqueOrThrow({ where: { id: t.id } })).endConditions).toEqual(['pr_frozen']);
     await M.updateAgentTask!({}, { taskRef: t.id, input: input({ endConditions: null }) }, ctx(owner.id));
     expect((await db.agentTask.findUniqueOrThrow({ where: { id: t.id } })).endConditions).toEqual([]);
