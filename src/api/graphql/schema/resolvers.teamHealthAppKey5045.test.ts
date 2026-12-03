@@ -256,3 +256,47 @@ describe('#5045 — withReadableApp\'s beforeAnchors changes no caller that does
     expect(await withReadableApp(keyCtx(), appX.id, (c) => timeoutIn(c))).toBe(baseline);
   });
 });
+
+/**
+ * #5932 SEC10 F1 (Rook): a key revoked while its read waits on the App's anchors. The read's repeatable-read snapshot
+ * starts at its first statement (the budget, before the anchors), so the snapshot still sees the key live; the key's own
+ * `app_keys ... FOR SHARE` after the anchors is what turns the committed revocation into a serialization failure, and the
+ * retry's fresh gate refuses. The answer is the missing-App refusal, never the view.
+ */
+describe('#5045 — a key revoked while its teamHealth read waits on the anchors reads nothing', () => {
+  async function raceWith(mutate: (tx: Prisma.TransactionClient) => Promise<unknown>) {
+    let locked!: () => void;
+    const held = new Promise<void>((r) => { locked = r; });
+    let release!: () => void;
+    const go = new Promise<void>((r) => { release = r; });
+    const holder = db.$transaction(async (tx) => {
+      await lockAuthorityAnchors(tx, [{ kind: 'app', id: appX.id }], 'exclusive');
+      locked();
+      await go;
+      await mutate(tx);
+    }, { timeout: 20_000 });
+    await Promise.race([held, holder]);
+    const read = health(appX.id, keyCtx()).then((v: unknown) => ({ v }), (e: unknown) => ({ e }));
+    // The read is waiting on the App anchor (an advisory lock wait) before the holder changes anything.
+    for (let i = 0; i < 50; i++) {
+      const [{ n }] = await db.$queryRaw<Array<{ n: number }>>`SELECT count(*)::int AS n FROM pg_locks WHERE locktype = 'advisory' AND NOT granted`;
+      if (n > 0) break;
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    release();
+    await holder;
+    return read;
+  }
+
+  it('revoked mid-wait: the missing-App refusal', async () => {
+    const outcome: any = await raceWith((tx) => tx.appKey.update({ where: { id: keyX.id }, data: { revokedAt: new Date() } }));
+    expect(outcome.v, 'the read answered with a key revoked while it waited').toBeUndefined();
+    expect(await refusal(Promise.reject(outcome.e))).toBe(await missing(keyCtx()));
+  }, 30_000);
+
+  it('control: an unrelated change mid-wait, the key still reads', async () => {
+    const outcome: any = await raceWith((tx) => tx.app.update({ where: { id: appY.id }, data: { name: 'Y2' } }));
+    expect(outcome.e).toBeUndefined();
+    expect(outcome.v.appId).toBe(appX.id);
+  }, 30_000);
+});
