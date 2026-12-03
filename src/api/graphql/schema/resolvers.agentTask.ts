@@ -1,5 +1,5 @@
 import { refuseSeatFinishWithoutVerdict } from '../../../lib/agentTasks/seatVerdictGate.js';
-import { TASK_END_CONDITIONS, endConditionName, endConditionUnmet, type TaskEndCondition } from '../../../lib/agentTasks/endConditions.js';
+import { TASK_END_CONDITIONS, endConditionName, endConditionUnmet, storedEndConditions, type TaskEndCondition } from '../../../lib/agentTasks/endConditions.js';
 import { unmetEndConditions } from './resolvers.prProtocol.js';
 import { hasUnstorableJsonText } from '../../../lib/agentTasks/references.js';
 import { appendAppActionEvent } from '../../../lib/agentTasks/events.js';
@@ -2347,6 +2347,11 @@ export const agentTaskMutations = {
     if (src.handle === PROJECT_ZERO_HANDLE) throw badInput('AT0 is the reserved "No project" project and cannot be cloned.');
     const ov: CloneInput = input ?? {};
     const named = <K extends keyof CloneInput>(k: K): boolean => ov[k] !== undefined;
+    // #4856 (gate ruling, issue comment 7353940207): only the source's owner chain sets or changes the stated end
+    // conditions on a clone, as on update; anyone else who may clone (its assignee, say) keeps the source's by omission.
+    if (ov.endConditions != null && !(await mayDirectTask(ctx.db as unknown as Prisma.TransactionClient, ctx, readable.app, readable.actor, src))) {
+      throw taskError('TASK_NOT_OWNER', "Only the task's owner, a worker the owner reports to, or whoever manages the App, sets the end conditions of its clone; leave endConditions out to keep the source's.", { taskId });
+    }
     // The parent: a parent the call names; else, when the call names none (parentTaskRef: null), a root; else the
     // source's own. A project stays a project, and a task under AT0 or under an ended parent goes under AT0.
     let parentTaskId: string | null = null;
@@ -2379,7 +2384,7 @@ export const agentTaskMutations = {
       closeSessionWhenDone: ov.closeSessionWhenDone ?? src.closeSessionWhenDone,
       finishWithChild: ov.finishWithChild ?? src.finishWithChild,
       // #4856: left out or null keeps the source's conditions; a list (even empty) sets them.
-      endConditions: ov.endConditions ?? (src.endConditions ?? []).map((c) => c.toUpperCase()),
+      endConditions: ov.endConditions ?? storedEndConditions(src.endConditions).map(endConditionName),
       priority: ov.priority ?? src.priority,
       properties: named('properties') ? ov.properties : (src.properties ?? undefined),
       requirements: named('requirements') ? ov.requirements : undefined,
@@ -2934,8 +2939,7 @@ const AUTO_FINISH_REFUSALS: ReadonlySet<string> = new Set(['TASK_OUTCOME_NOT_IN_
  * finishes as before. Read-only; the caller holds the task row and the App task graph. Cancel and hand-back never call it.
  */
 async function refuseUnmetEndConditions(tx: Prisma.TransactionClient, task: Pick<TaskRow, 'id' | 'appId' | 'endConditions'>): Promise<void> {
-  const stated = (task.endConditions ?? []).filter((c): c is TaskEndCondition => (TASK_END_CONDITIONS as readonly string[]).includes(c));
-  const unmet = await unmetEndConditions(tx, task, stated);
+  const unmet = await unmetEndConditions(tx, task, storedEndConditions(task.endConditions));
   if (unmet.length) throw endConditionUnmet(task.id, unmet);
 }
 
@@ -4121,7 +4125,7 @@ export const agentTaskFieldResolvers = {
       return readableTask(ctx, t.id).then((task) => (task ? view(task) : null));
     },
     /** #4856: the stated end conditions as TaskEndCondition names, in the closed set's order; [] states none. */
-    endConditions: (t: TaskRow) => (t.endConditions ?? []).filter((c): c is TaskEndCondition => (TASK_END_CONDITIONS as readonly string[]).includes(c)).map(endConditionName),
+    endConditions: (t: TaskRow) => storedEndConditions(t.endConditions).map(endConditionName),
     /** #2651 (cor:agt:050:29, :01): the latest hand-back, readable as the task is; null when never handed back. */
     handBack: (t: TaskRow) =>
       t.handBackReasonCode && t.handedBackAt

@@ -20744,7 +20744,7 @@ export const typeDefs = `#graphql
     closeSessionWhenDone: Boolean
     "#5910: left out or null, the clone keeps the source's flag; true or false sets it. See AgentTask.finishWithChild."
     finishWithChild: Boolean
-    "#4856: left out or null, the clone keeps the source's end conditions; a list (an empty one included) sets them. See AgentTask.endConditions."
+    "#4856: left out or null, the clone keeps the source's end conditions; a list (an empty one included) sets them, and only the source's owner, a worker the owner reports to, or whoever manages the App may name one (anyone else is refused TASK_NOT_OWNER). See AgentTask.endConditions."
     endConditions: [TaskEndCondition!]
     "A priority you name and may not set is refused, as on a create; a copied one you may not set is left out."
     priority: Int

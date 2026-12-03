@@ -15,6 +15,15 @@ import { GraphQLError } from 'graphql';
 export const TASK_END_CONDITIONS = ['pr_frozen', 'seats_started'] as const;
 export type TaskEndCondition = (typeof TASK_END_CONDITIONS)[number];
 
+/**
+ * #4856: a row's stored conditions as the canonical list: each known word once, in the closed set's order; NULL and
+ * unknown words state nothing. The write doors store this form, but the CHECK admits a reordered or repeated list (a
+ * CHECK cannot compare elements), so every reader (the field, a clone, the finish judge) goes through here.
+ */
+export function storedEndConditions(stored: readonly string[] | null | undefined): TaskEndCondition[] {
+  return TASK_END_CONDITIONS.filter((c) => (stored ?? []).includes(c));
+}
+
 /** The GraphQL enum name (`PR_FROZEN`) of a stored word. */
 export const endConditionName = (c: TaskEndCondition): string => c.toUpperCase();
 

@@ -101,6 +101,30 @@ describe('#4856 the stated end condition is stored and read', () => {
     const set = await M.cloneAgentTask!({}, { taskRef: t.id, input: { endConditions: ['SEATS_STARTED'] } }, ctx(owner.id));
     expect((await row(set)).endConditions).toEqual(['seats_started']);
   });
+
+  it('on a clone only the source\'s owner chain names conditions: its assignee is refused TASK_NOT_OWNER and keeps them by omission (LOCAL F1)', async () => {
+    const t = await build(['PR_FROZEN']);
+    const before = await db.agentTask.count();
+    for (const endConditions of [[], ['SEATS_STARTED'], ['PR_FROZEN']]) {
+      expect((await err(M.cloneAgentTask!({}, { taskRef: t.id, input: { endConditions } }, ctx(author.id))))?.extensions?.code).toBe('TASK_NOT_OWNER');
+    }
+    expect(await db.agentTask.count()).toBe(before);
+    for (const input of [{}, { endConditions: null }]) {
+      const kept = await M.cloneAgentTask!({}, { taskRef: t.id, input }, ctx(author.id));
+      expect((await row(kept)).endConditions).toEqual(['pr_frozen']);
+    }
+    expect((await row(t)).endConditions).toEqual(['pr_frozen']);
+  });
+
+  it('a stored list the CHECK admits reordered or repeated reads, clones and refuses in the canonical form (blind P2)', async () => {
+    const t = await build(['PR_FROZEN']);
+    // The write doors store the canonical list; only raw SQL can store this, and the CHECK admits it.
+    await db.$executeRawUnsafe(`UPDATE agent_tasks SET end_conditions = ARRAY['seats_started','pr_frozen','seats_started'] WHERE id = $1`, t.id);
+    expect(T.endConditions!(await row(t))).toEqual(['PR_FROZEN', 'SEATS_STARTED']);
+    const kept = await M.cloneAgentTask!({}, { taskRef: t.id, input: {} }, ctx(owner.id));
+    expect((await row(kept)).endConditions).toEqual(['pr_frozen', 'seats_started']);
+    expect((await err(finish(t)))?.extensions?.conditions).toEqual(['PR_FROZEN', 'SEATS_STARTED']);
+  });
 });
 
 describe('#4856 PR_FROZEN', () => {
@@ -143,11 +167,18 @@ describe('#4856 PR_FROZEN', () => {
 });
 
 describe('#4856 SEATS_STARTED', () => {
-  it('no frozen head or no schedule: refused naming SEATS_STARTED', async () => {
+  it('no frozen head (with or without a schedule): refused naming SEATS_STARTED', async () => {
     const t = await build(['SEATS_STARTED']);
     expect((await err(finish(t)))?.extensions?.conditions).toEqual(['SEATS_STARTED']);
     await schedule(t);
     expect((await err(finish(t)))?.extensions?.conditions).toEqual(['SEATS_STARTED']);
+  });
+
+  it('a frozen head with no schedule: refused naming SEATS_STARTED (blind P3, QA F1)', async () => {
+    const t = await build(['SEATS_STARTED']);
+    await freeze(t);
+    expect((await err(finish(t)))?.extensions?.conditions).toEqual(['SEATS_STARTED']);
+    expect((await row(t)).status).toBe('started');
   });
 
   it('a scheduled slot with no seat, or a seat not started, is refused; every seat started or finished succeeds', async () => {
