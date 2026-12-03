@@ -27,8 +27,9 @@ import { APP_KEY_PREFIX, hashAppKey } from '../../../middleware/auth.js';
 import { joinHostForKey } from '../../../test/agentTeamHost.js';
 import { requireInstructedAct } from '../../../lib/auth/instructedAct.js';
 import { AppNotFoundError } from '../../../lib/entityRef/errors.js';
-import { EntityNotFoundError } from '../../../lib/entityRef/entityNotFound.js';
 import { recordedKeyCall } from '../../../lib/hostOperations/hostKey.js';
+import { GraphQLError } from 'graphql';
+import { formatGraphQLError } from '../formatError.js';
 import { resolvers, type Context } from './resolvers.js';
 
 vi.mock('../../../integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
@@ -52,11 +53,14 @@ const keyCtx = (k: { id: string }, extra: Partial<Context> = {}): Context => ({ 
 const uses = (keyId: string) => db.hostKeyUse.findMany({ where: { appKeyId: keyId }, orderBy: { usedAt: 'asc' } });
 const shape = async (keyId: string) => (await uses(keyId)).map((r) => [r.action, r.count, r.refusedCode]);
 /** The code the CLIENT sees: a GraphQLError's own, or, for a not-found class, the code formatError maps it to (#1174). */
+/** The code the client sees: the thrown error as Apollo hands it to server.ts's formatGraphQLError (blind P3 at 9a6c581c). */
+const clientCodeOf = (e: unknown): string => {
+  const error = e instanceof GraphQLError ? e : new GraphQLError((e as Error).message, { originalError: e as Error });
+  const formatted = { message: error.message, extensions: { code: String(error.extensions?.code ?? 'INTERNAL_SERVER_ERROR') } };
+  return String(formatGraphQLError(formatted, error).extensions?.code);
+};
 const codeOf = async (p: Promise<unknown>): Promise<string> => {
-  try { await p; return 'ADMITTED'; } catch (e) {
-    if (e instanceof EntityNotFoundError) return e.code;
-    return String((e as { extensions?: { code?: string } }).extensions?.code ?? 'ERROR');
-  }
+  try { await p; return 'ADMITTED'; } catch (e) { return clientCodeOf(e); }
 };
 const appRow = (id: string) => db.app.findUniqueOrThrow({ where: { id }, select: { name: true, description: true, updatedAt: true } });
 
@@ -107,8 +111,9 @@ describe('#5817 updateApp (appUpdateAccess.ts mayReach -> mayReadAppTasks): a ho
   it('a key whose host:operate was revoked is still a host key for the record (its last host)', async () => {
     await M.revokeAppKeyScope({}, { id: hostKey.id, scope: 'host:operate' }, { db, userId: manager.id, roles: ['READER'] } as Context);
     await db.hostKeyUse.deleteMany({});
-    const outcome = await codeOf(update(app.id, keyCtx(hostKey)));
-    expect((await uses(hostKey.id)).map((r) => [r.action, r.hostId, r.refusedCode])).toEqual([['app_write', 'orca1', outcome]]);
+    // The refusal is stated here, not taken from the call (blind P3 at 9a6c581c).
+    expect(await codeOf(update(app.id, keyCtx(hostKey)))).toBe('FORBIDDEN');
+    expect((await uses(hostKey.id)).map((r) => [r.action, r.hostId, r.refusedCode])).toEqual([['app_write', 'orca1', 'FORBIDDEN']]);
   });
 
   it('a revoked key is refused not-found, and recorded', async () => {
@@ -148,7 +153,8 @@ describe('#5817 the record carries the code the client sees, for a not-found cla
   it('an AppNotFoundError (no extensions; formatError maps it to APP_NOT_FOUND) is recorded as APP_NOT_FOUND, not INTERNAL_SERVER_ERROR, and rethrown unchanged', async () => {
     const miss = new AppNotFoundError('nope');
     await expect(recordedKeyCall(db, { appKeyId: hostKey.id, appId: app.id }, 'app_write', () => Promise.reject(miss), null)).rejects.toBe(miss);
-    expect(await shape(hostKey.id)).toEqual([['app_write', null, 'APP_NOT_FOUND']]);
+    expect(clientCodeOf(miss)).toBe('APP_NOT_FOUND');
+    expect(await shape(hostKey.id)).toEqual([['app_write', null, clientCodeOf(miss)]]);
   });
 });
 
