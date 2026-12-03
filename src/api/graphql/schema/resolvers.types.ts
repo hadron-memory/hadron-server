@@ -539,13 +539,14 @@ export async function filterReadableAppRows<T extends {
     ? await getMemberOrgIds(ctx.db, ctx.userId, ctx.impersonation?.orgId)
     : [];
   const readableOrgIds = new Set(orgIds);
-  const platformAdmin = ctx.roles?.includes('ADMIN') || ctx.roles?.includes('OWNER');
+  const platformAdmin = isPlatformAdmin(ctx);
   // #2089, widened by #5636: the user-owned Apps the caller is a CURRENT member of, read in ONE query for the whole list (no per-row lookup).
   const candidateIds = ctx.userId && !ctx.impersonation
     ? apps.filter((a) => !a.deletedAt && a.ownerUserId !== null && a.ownerUserId !== ctx.userId).map((a) => a.id)
     : [];
   // #5761: and the organization's Apps the caller reaches only as a CURRENT member (any role), in the same one query.
-  const orgCandidateIds = ctx.userId && !platformAdmin // the impersonation refusal is the filter's own, below
+  // An impersonated session is refused on this arm below, so it reads no member rows for it either (as the user-owned arm).
+  const orgCandidateIds = ctx.userId && !ctx.impersonation && !platformAdmin
     ? apps.filter((a) => !a.deletedAt && a.ownerUserId === null && a.organizationId !== null && !readableOrgIds.has(a.organizationId)).map((a) => a.id)
     : [];
   const memberIds = [...candidateIds, ...orgCandidateIds];
@@ -578,19 +579,23 @@ export async function filterReadableAppRows<T extends {
  * (`Agent.apps`, `Agent.appAgents`) answer "this App runs this Agent", which a plain member of a USER-owned App is withheld
  * (#5636's projection answers `App.agents` / `App.appAgents` null for them). So after {@link filterReadableAppRows}, keep a
  * user-owned App only for its owning user or a CURRENT owner-role member, decided in ONE point query for the whole list
- * (live App and current role in the same statement, never a cached role). Organization-owned rows pass unchanged. Scoped to
+ * (live App and current role in the same statement, never a cached role). #5761: an organization's App passes unchanged for
+ * a caller who reads its organization (or a platform ADMIN/OWNER, or a caller with no user, whom the row filter decides), and
+ * otherwise (an outside member, admitted by the row filter) only for a CURRENT owner-role member, the same one query. Scoped to
  * these two resolvers on purpose: the shared row filter keeps admitting a member of any role for its other callers.
  */
 export async function keepInstallListAudience<T extends { id: string; ownerUserId: string | null; organizationId: string | null }>(ctx: Context, apps: T[]): Promise<T[]> {
   // #5761: an organization's App reached without reading the organization (an outside member, admitted by the row filter) is
   // kept only for an owner-role member, as for a user-owned App: a plain outside member is withheld the install fact.
-  const platformAdmin = !!ctx.roles?.includes('ADMIN') || !!ctx.roles?.includes('OWNER');
+  const platformAdmin = isPlatformAdmin(ctx);
   const readableOrgIds = new Set(
     ctx.userId && !platformAdmin && apps.some((a) => a.ownerUserId === null)
       ? await getMemberOrgIds(ctx.db, ctx.userId, ctx.impersonation?.orgId)
       : [],
   );
-  const outsideOrgApp = (a: T) => a.ownerUserId === null && !platformAdmin && (a.organizationId === null || !readableOrgIds.has(a.organizationId));
+  // No user on the context (an App key): the row filter decided these rows, and an organization's row passes as before #5761.
+  const outsideOrgApp = (a: T) => !!ctx.userId && a.ownerUserId === null && !platformAdmin
+    && (a.organizationId === null || !readableOrgIds.has(a.organizationId));
   const candidateIds = ctx.userId && !ctx.impersonation
     ? apps.filter((a) => (a.ownerUserId !== null && a.ownerUserId !== ctx.userId) || outsideOrgApp(a)).map((a) => a.id)
     : [];

@@ -1994,7 +1994,7 @@ export async function isUserOwnedAppMember(
  */
 export async function appViewIsMemberOnly(
   ctx: Context,
-  app: { id: string; organizationId?: string | null; ownerUserId: string | null; deletedAt?: Date | null },
+  app: { id: string; organizationId: string | null; ownerUserId: string | null; deletedAt?: Date | null },
 ): Promise<boolean> {
   if (!ctx.userId || ctx.impersonation) return false;
   if (app.ownerUserId === null) return orgAppViewIsMemberOnly(ctx, app);
@@ -2009,18 +2009,16 @@ export async function appViewIsMemberOnly(
  * organization) and without managing it as an owner-role member gets the member projection. Everyone who read the App before
  * #5761 reached it through the organization (or the platform role) and is not narrowed; an outside owner-role member keeps
  * the manager's view (cor:dmo:050:12). The organization's role is read with {@link isOrgMemberOrAdmin}, the read gate's own
- * predicate. A deleted App fails closed (withheld). An App row whose organization is not loaded is decided from a fresh read.
+ * predicate. A deleted App fails closed (withheld). The caller passes the App row's `organizationId` (required, so no
+ * fresh read is ever hidden here); an App with neither owner, which `chk_app_owner_xor` makes impossible, fails closed too.
  */
 async function orgAppViewIsMemberOnly(
   ctx: Context,
-  app: { id: string; organizationId?: string | null; deletedAt?: Date | null },
+  app: { id: string; organizationId: string | null; deletedAt?: Date | null },
 ): Promise<boolean> {
-  const organizationId = app.organizationId !== undefined
-    ? app.organizationId
-    : (await ctx.db.app.findUnique({ where: { id: app.id }, select: { organizationId: true } }))?.organizationId ?? null;
-  if (organizationId === null) return false; // no owner at all: no projection to apply (the read gates refuse it)
-  if (isPlatformAdmin(ctx)) return false;
-  if (await isOrgMemberOrAdmin(ctx, organizationId)) return false;
+  if (isPlatformAdmin(ctx)) return false; // a short-circuit only: isOrgMemberOrAdmin below admits a platform admin too
+  if (app.organizationId === null) return true; // no owner at all (unreachable under chk_app_owner_xor): withheld
+  if (await isOrgMemberOrAdmin(ctx, app.organizationId)) return false;
   if (app.deletedAt) return true;
   return !(await isOrgAppOwnerMember(ctx, { id: app.id, ownerUserId: null, deletedAt: app.deletedAt }));
 }

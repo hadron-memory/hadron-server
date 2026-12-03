@@ -335,3 +335,102 @@ describe('#5761 the team memory is the App\'s (fixture check)', () => {
     expect((r.data as any).app.attachedMemories).toHaveLength(1);
   });
 });
+
+/** The App fields that need no argument, each as a selection (a composite field selects `__typename`). */
+async function everyAppFieldSelection(): Promise<{ name: string; sel: string }[]> {
+  const { buildSchema, isCompositeType, isNonNullType, getNamedType } = await import('graphql');
+  const App_ = (buildSchema(typeDefs as string) as any).getType('App');
+  return (Object.values(App_.getFields()) as any[])
+    .filter((f) => !f.args.some((a: any) => isNonNullType(a.type) && a.defaultValue === undefined))
+    .map((f) => ({ name: f.name, sel: isCompositeType(getNamedType(f.type)) ? `${f.name} { __typename }` : f.name }));
+}
+
+describe('#5761 blind F1: a platform ADMIN or OWNER with no organization or App row keeps the full view', () => {
+  for (const role of ['ADMIN', 'OWNER'] as const) {
+    it(`${role}: every manager-populated field answers a value, and the row filter and the install lists keep the App`, async () => {
+      const ctx = as(stranger.id, { roles: [role] });
+      const r = await readApp(FULL.replace('keys { id }', ''), ctx);
+      expect(r.errors?.map((e) => e.message)).toBeUndefined();
+      const a = (r.data as any).app;
+      for (const f of ['availableMemberRoles', 'policy', 'agentId', 'trainingMode', 'surfaces', 'memberCount', 'aiProvider', 'aiModel',
+        'hasAiApiKey', 'chatbotAiConfigId', 'expiresAt', 'teamPausedAt', 'sessionTimeoutSeconds', 'agents', 'appAgents', 'members']) {
+        expect(a[f], `${role}: ${f}`).not.toBeNull();
+      }
+      const { filterReadableAppRows, keepInstallListAudience } = await import('./resolvers.types.js');
+      const row = await db.app.findUniqueOrThrow({ where: { id: app.id } });
+      expect((await filterReadableAppRows(ctx, [row])).map((x) => x.id)).toEqual([app.id]);
+      expect((await keepInstallListAudience(ctx, [row])).map((x) => x.id)).toEqual([app.id]);
+    });
+  }
+});
+
+describe('#5761 blind F11: the projection follows the organization membership as it is now', () => {
+  it('an org member whose organization membership was revoked, keeping a plain member row, drops to the projection', async () => {
+    expect((await readApp('policy', as(readerCook.id))).data).toEqual({ app: { policy: { rules: [] } } });
+    await db.orgMember.updateMany({ where: { organizationId: orgId, userId: readerCook.id }, data: { deletedAt: new Date() } as never });
+    const r = await readApp('id policy organizationId', as(readerCook.id));
+    expect(r.errors).toBeUndefined();
+    expect((r.data as any).app).toEqual({ id: app.id, policy: null, organizationId: orgId });
+  });
+  it('a member of ANOTHER organization holding a plain member row is an outside member (the projection)', async () => {
+    const other = await user('oaother');
+    const otherOrg = await db.organization.create({ data: { id: generateId(), name: 'OaOther', urn: `oaother-${generateId().slice(-6)}` } });
+    await db.orgMember.create({ data: { organizationId: otherOrg.id, userId: other.id, role: 'ADMIN' } as never });
+    expect((await readApp('id', as(other.id))).data).toEqual({ app: null }); // no row yet: refused
+    await createDbAppMember(db, app.id, other.id, 'cook');
+    const r = await readApp('id policy aiModel', as(other.id));
+    expect(r.errors).toBeUndefined();
+    expect((r.data as any).app).toEqual({ id: app.id, policy: null, aiModel: null });
+  });
+  it('a caller with no user (an App key) is left to the row filter: the install lists keep an organization\'s row as before', async () => {
+    const { keepInstallListAudience } = await import('./resolvers.types.js');
+    const row = await db.app.findUniqueOrThrow({ where: { id: app.id } });
+    const keyCtx = { db, roles: [], appId: app.id, appKeyId: keyId } as unknown as Context;
+    expect((await keepInstallListAudience(keyCtx, [row])).map((x) => x.id)).toEqual([app.id]);
+  });
+});
+
+describe('#5761 blind F3: the member-only verdict is decided once per App per request, not once per withheld field', () => {
+  /** A context whose database counts the membership statements the read issues. */
+  function counted(userId: string) {
+    const calls: string[] = [];
+    const watch = new Set(['orgMember', 'appMember', 'app']);
+    const proxied = new Proxy(db as any, {
+      get(target, prop, recv) {
+        const v = Reflect.get(target, prop, recv);
+        if (typeof prop !== 'string' || !watch.has(prop)) return v;
+        return new Proxy(v, { get(t, m, r) {
+          const fn = Reflect.get(t, m, r);
+          return typeof fn === 'function' ? (...args: unknown[]) => { calls.push(`${prop}.${String(m)}`); return fn.apply(t, args); } : fn;
+        } });
+      },
+    });
+    return { ctx: { db: proxied, userId, roles: ['READER'] } as Context, calls };
+  }
+  const ALL_WITHHELD = 'agentTools createUserPermission identifyUserMethod expiresAt sessionTimeoutSeconds sessionDormancyDays agentSessionsExpire anonymousTtlDays trainingMode surfaces policy sweepMode teamPausedAt';
+  for (const [label, who] of [['org member', () => reader], ['outside member', () => cook]] as const) {
+    it(`${label}: all 13 withheld columns cost the same statements as one`, async () => {
+      const one = counted(who().id);
+      expect((await readApp('id policy', one.ctx)).errors).toBeUndefined();
+      const all = counted(who().id);
+      expect((await readApp(`id ${ALL_WITHHELD}`, all.ctx)).errors).toBeUndefined();
+      expect(all.calls.length).toBeGreaterThan(0);
+      expect(all.calls).toEqual(one.calls);
+    });
+  }
+});
+
+describe('#5761 blind F10: the outside owner-role member reads every App field as the org ADMIN does, but the stated gates', () => {
+  it('the exhaustive walk compares each field (not only the FULL selection)', async () => {
+    const OWN_GATE = new Set(['organization', 'canDelete', 'selfJoin', 'viewerAppUserMemoryClasses']);
+    const fields = await everyAppFieldSelection();
+    expect(fields.length).toBeGreaterThan(40);
+    const differ: string[] = [];
+    for (const { name, sel } of fields) {
+      if (OWN_GATE.has(name)) continue;
+      const [mine, theirs] = await Promise.all([readApp(sel, as(boss.id)), readApp(sel, as(admin.id))]);
+      if (JSON.stringify(mine) !== JSON.stringify(theirs)) differ.push(name);
+    }
+    expect(differ).toEqual([]);
+  });
+});
