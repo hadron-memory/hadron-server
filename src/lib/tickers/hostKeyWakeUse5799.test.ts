@@ -327,7 +327,27 @@ describe('#5799 the historical host grant and the plain key (blind P3)', () => {
     ]);
   });
 
-  it('a plain key acknowledging a nonempty batch records nothing', async () => {
+  it('#5895: a plain key successfully acknowledging a nonempty batch records no host-key use', async () => {
+    // Plain keys may reach only workers registered on no host.
+    await registerHost(db, { appId: w.appId, hostId: HOST, label: HOST, pollIntervalSeconds: 600, workers: [] });
+    await mention('w1');
+    const wakes = (await due(keyCtx(w.plainKeyId))).wakes;
+    expect(wakes).toHaveLength(1);
+    expect(wakes[0].worker.id).toBe(w.workers[1].id);
+    const proof = wakes[0].proof as string;
+    // Issuing the proof records its ordinary App-key read; acknowledging it must add no read audit.
+    expect(await reads(w.plainKeyId)).toBe(1);
+
+    await expect(ack(keyCtx(w.plainKeyId), [proof])).resolves.toEqual({ acknowledged: 1, unchanged: 0 });
+    const receipts = await db.workerWakeAck.findMany({ where: { workerId: w.workers[1].id } });
+    expect(receipts).toHaveLength(1);
+    expect(receipts[0]).toMatchObject({ ackedByAppKeyId: w.plainKeyId });
+    expect(await ack(keyCtx(w.plainKeyId), [proof])).toEqual({ acknowledged: 0, unchanged: 1 });
+    expect(await reads(w.plainKeyId)).toBe(1);
+    expect(await db.hostKeyUse.count()).toBe(0);
+  });
+
+  it('a plain key with an invalid nonempty proof is refused and records no host-key use', async () => {
     await mention('w1');
     const proof = (await due(keyCtx(w.plainKeyId))).wakes;
     // a plain key reads the workers registered on no host; the two workers are on HOST, so it has none to acknowledge
