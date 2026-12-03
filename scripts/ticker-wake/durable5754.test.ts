@@ -17,11 +17,11 @@ type Descendant = { pid: number; startTime: string };
 const DECIMAL = /^\d+$/;
 /**
  * #5863 item 7: is the validated descendant PID gone? ESRCH says gone. A PID that still answers is the descendant
- * unless /proc shows another start time (a reused PID). EPERM also means the PID answers, from a process we may not
- * signal: with a recorded start time its identity is checked the same way, and an unreadable record is reported as
+ * unless /proc shows another start time (a reused PID). EPERM says the PID exists but the caller lacks permission to
+ * signal it: with a recorded start time its identity is checked the same way, and an unreadable record is reported as
  * identity not established. If the reused process exits between the probe and the /proc read (ENOENT), the probe runs
- * again, a bounded number of times; when every read vanished, one last signal-0 probe decides (ESRCH is gone) and
- * anything else is reported as inconclusive, never as a false failure or a false pass. Without a recorded start time
+ * again, a bounded number of times; when every read vanished, one last signal-0 probe decides: ESRCH is gone, success or
+ * EPERM is reported as inconclusive, and any other error is rethrown as it came, never as a false failure or a false pass. Without a recorded start time
  * only ESRCH counts. A stat record whose start time is not a decimal string is reported as malformed, never read as
  * reuse. Any other error is thrown. `signalZero` must be an existence check only (signal 0): it leaves the process running.
  */
@@ -34,7 +34,7 @@ const probeDescendantGone = ({ pid, startTime }: Descendant,
     try { io.signalZero(pid); } catch (e: any) {
       if (e?.code === 'ESRCH') return true;
       if (e?.code !== 'EPERM') throw e;
-      denied = true; // another owner's process holds the PID: check its identity below
+      denied = true; // the PID exists but we may not signal it: check its identity below
     }
     if (!startTime) { if (denied) throw unestablished('no start time was recorded'); return false; } // only ESRCH counts
     let stat: string;
@@ -48,8 +48,9 @@ const probeDescendantGone = ({ pid, startTime }: Descendant,
     if (now === undefined || !DECIMAL.test(now)) throw new Error(`malformed /proc/${pid}/stat record`);
     return now !== startTime; // another start time: a reused PID, so the descendant is gone
   }
-  // Every /proc read vanished: one last probe. ESRCH is gone; a PID that still answers is inconclusive.
-  try { io.signalZero(pid); } catch (e: any) { if (e?.code === 'ESRCH') return true; }
+  // Every /proc read vanished: one last probe. ESRCH is gone; success or EPERM (the PID exists) is inconclusive;
+  // any other error is the original failure and propagates.
+  try { io.signalZero(pid); } catch (e: any) { if (e?.code === 'ESRCH') return true; if (e?.code !== 'EPERM') throw e; }
   throw new Error(`PID ${pid} kept answering while its /proc record vanished ${attempts} times: inconclusive`);
 };
 
@@ -221,6 +222,16 @@ describe('#5863 descendant probe (deterministic)', () => {
     const io = { signalZero: (pid: number) => { probes.push(pid); }, readStat: () => { throw err('ENOENT'); } };
     expect(() => probeDescendantGone(d, io)).toThrow(/inconclusive/);
     expect(probes).toHaveLength(4);
+  });
+
+  it('on the last probe after every read vanished, EPERM is inconclusive and any other error propagates unchanged', () => {
+    const vanished = () => { throw err('ENOENT'); };
+    const lastThrows = (e: Error) => { let n = 0; return (pid: number) => { if (++n > 3) throw e; void pid; }; };
+    expect(() => probeDescendantGone(d, { signalZero: lastThrows(err('EPERM')), readStat: vanished })).toThrow(/inconclusive/);
+    const sentinel = err('EINVAL');
+    let thrown: unknown;
+    try { probeDescendantGone(d, { signalZero: lastThrows(sentinel), readStat: vanished }); } catch (e) { thrown = e; }
+    expect(thrown).toBe(sentinel);
   });
 
   it('accepts another start time as a reused PID, and the same start time is the descendant still alive', () => {
