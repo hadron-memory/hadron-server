@@ -434,3 +434,65 @@ describe('#5761 blind F10: the outside owner-role member reads every App field a
     expect(differ).toEqual([]);
   });
 });
+
+describe('#5761 SEC10 P2-1: a deleted organization\'s App is refused to its member rows, as to a stranger', () => {
+  /** Each surface's answer, with the thrown code in place of a value, so a member compares to a stranger byte for byte. */
+  async function surfaces(id: string) {
+    const { filterReadableAppRows, keepInstallListAudience } = await import('./resolvers.types.js');
+    const row = await db.app.findUniqueOrThrow({ where: { id: app.id } });
+    const code = (p: Promise<unknown>) => p.then((v: any) => ({ value: v?.id ?? v ?? null }), (e: any) => ({ code: e?.extensions?.code ?? String(e) }));
+    const full = await readApp(FULL, as(id));
+    return {
+      app: await code(Q.app({}, { ref: app.id }, as(id))),
+      full: { data: full.data ?? null, codes: full.errors?.map((e) => e.extensions?.code) ?? null },
+      resolveUrn: await Q.resolveUrn(null, { urn: `hrn:app:${app.urn}` }, as(id)),
+      apps: (await Q.apps({}, {}, as(id))).items.map((a: any) => a.id),
+      total: (await Q.apps({}, { limit: 0 }, as(id))).total,
+      worker: await code((resolvers as any).Worker.app({ appId: app.id }, {}, as(id))),
+      run: await code((resolvers as any).AppRun.app({ appId: app.id }, {}, as(id))),
+      member: await code((resolvers as any).AppMember.app({ appId: app.id }, {}, as(id))),
+      properties: await code((resolvers as any).App.properties({ id: app.id, organizationId: orgId, ownerUserId: null }, {}, as(id))),
+      rowFilter: (await filterReadableAppRows(as(id), [row])).map((a) => a.id),
+      installAudience: (await keepInstallListAudience(as(id), await filterReadableAppRows(as(id), [row]))).map((a) => a.id),
+      agentApps: (await (resolvers as any).Agent.apps({ id: agentId }, {}, as(id))).map((a: any) => a.id),
+      agentAppAgents: (await (resolvers as any).Agent.appAgents({ id: agentId }, {}, as(id))).map((r: any) => r.appId),
+    };
+  }
+  for (const [label, who] of [['plain outside member', () => cook], ['outside owner-role member', () => boss], ['org READER with a member row', () => readerCook]] as const) {
+    it(`${label}: admitted while the organization is live, refused like a stranger once it is deleted`, async () => {
+      expect((await surfaces(who().id)).rowFilter).toEqual([app.id]); // the fixture admits them first, so the refusal can fail
+      await db.organization.update({ where: { id: orgId }, data: { deletedAt: new Date() } });
+      const theirs = await surfaces(who().id);
+      expect(theirs.rowFilter).toEqual([]);
+      expect(theirs.apps).not.toContain(app.id);
+      const strangers = await surfaces(stranger.id);
+      if (who() === boss) {
+        // App.properties also admits whoever manages the App (managesApp), whose owner-role arm predates #5761 and does not
+        // test a live organization: hadron-server#5978. Every surface of this PR's member arm is pinned; that one is not.
+        const { properties: _theirs, ...rest } = theirs;
+        const { properties: _strangers, ...strangerRest } = strangers;
+        expect(rest).toEqual(strangerRest);
+      } else {
+        expect(theirs).toEqual(strangers);
+      }
+    });
+  }
+  it('the list prefilters refuse on their own (not only behind the row filter)', async () => {
+    const { orgAppMemberWhere, orgAppOwnerMemberWhere } = await import('./resolvers.helpers.js');
+    const ids = async (where: object) => (await db.app.findMany({ where, select: { id: true } })).map((a) => a.id);
+    expect(await ids(orgAppMemberWhere(cook.id))).toEqual([app.id]);
+    expect(await ids(orgAppOwnerMemberWhere(boss.id))).toEqual([app.id]);
+    await db.organization.update({ where: { id: orgId }, data: { deletedAt: new Date() } });
+    expect(await ids(orgAppMemberWhere(cook.id))).toEqual([]);
+    expect(await ids(orgAppOwnerMemberWhere(boss.id))).toEqual([]);
+  });
+  it('the point query refuses on its own, for a row read before the deletion', async () => {
+    const { isOrgAppMember, isOrgAppOwnerMember } = await import('./resolvers.helpers.js');
+    const live = { id: app.id, ownerUserId: null, deletedAt: null };
+    expect(await isOrgAppMember(as(cook.id), live)).toBe(true);
+    expect(await isOrgAppOwnerMember(as(boss.id), live)).toBe(true);
+    await db.organization.update({ where: { id: orgId }, data: { deletedAt: new Date() } });
+    expect(await isOrgAppMember(as(cook.id), live)).toBe(false);
+    expect(await isOrgAppOwnerMember(as(boss.id), live)).toBe(false);
+  });
+});
