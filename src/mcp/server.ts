@@ -183,7 +183,8 @@ import {
   mcpPrincipalKey,
   releaseOnceOnResponseEnd,
 } from './transportBounds.js';
-import { ownerLimitResult, unstorableTextRefusal, reservedJsonKeyRefusal, refusalResult, toolErrorResult, withToolErrorBoundary } from './toolError.js';
+import { ownerLimitResult, unstorableTextRefusal, reservedJsonKeyRefusal, refusalResult, toolErrorResult, withToolErrorBoundary, urnRefusalResult } from './toolError.js';
+import { federationRefusalOf, isFederationRefusal } from '../lib/federationRefusal.js';
 import { edgeTextFields, findUnstorableText, unstorableTextMessage, unstorableTextText } from '../lib/unstorableTextInput.js';
 import { refNamesNothing } from '../lib/entityRef/refNamesNothing.js';
 import { textResult } from './textResult.js';
@@ -5635,6 +5636,9 @@ export function createMcpServerInstance(
       // projection — one projection for both of a node's addresses, so the
       // surfaces cannot drift.
       if (RETIRED_ACTION_REF_RE.test(rawUrn)) return refusalResult('Node not found.');
+      // #700: ahead of every shape test, so `<urn>@<instance>` is never answered as a miss (the event code form was).
+      const federated = federationRefusalOf(rawUrn);
+      if (federated) return urnRefusalResult(federated);
       if (EVENT_CODE_REF_RE.test(rawUrn)) {
         const entry = await resolveEventCodeEntryRef(rawUrn);
         if (!entry) return refusalResult('Node not found.');
@@ -5645,7 +5649,7 @@ export function createMcpServerInstance(
       try {
         assertFullyQualifiedUrn(rawUrn, 'node');
       } catch (e) {
-        if (e instanceof UrnNotQualifiedError) return refusalResult(refusalText(e));
+        if (e instanceof UrnNotQualifiedError) return urnRefusalResult(e);
         throw e;
       }
 
@@ -5956,7 +5960,9 @@ export function createMcpServerInstance(
             const { memoryUrn: mu, loc, fragment, literalLoc } = splitNodeUrnTolerant(raw);
             if (fragment) fragmentByRef.set(raw, fragment);
             urnRefs.push({ raw, memoryUrn: mu, loc, literalLoc });
-          } catch {
+          } catch (e) {
+            // #700: a federated URN has its own typed refusal, and quotes nothing.
+            if (isFederationRefusal(e)) return urnRefusalResult(e);
             return textResult(
               `hadron_get_nodes: "${raw}" is neither a node id nor a fully-qualified node URN (hrn:node:<root>:<memory>:<loc>). A relative or malformed ref is a caller error, not an access outcome, so it is reported here rather than in the Unavailable list.`,
             );

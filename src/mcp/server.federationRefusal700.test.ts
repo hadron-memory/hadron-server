@@ -6,6 +6,8 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../integrations/db/client.js';
 import { cleanDb } from '../test/helpers.js';
 import { createTestableMcpServer } from './server.js';
+import { toolErrorResult, withToolErrorBoundary } from './toolError.js';
+import { assertFullyQualifiedUrn } from '../lib/urn.js';
 import { generateId } from '../lib/id.js';
 
 let userId: string;
@@ -52,5 +54,27 @@ describe('hadron_get_node on a federated URN (#700)', () => {
   ])('control: %s does not get the federation code', async (urn) => {
     const result = await call('hadron_get_node', { urn });
     expect(result.content[0]!.text).not.toContain('federation');
+  });
+});
+
+describe('the shared MCP error boundary codes a delegated federation refusal (#700)', () => {
+  const refusal = (): unknown => {
+    try {
+      assertFullyQualifiedUrn('hrn:mem:acme.test:mem@other.example', 'memory');
+    } catch (e) {
+      return e;
+    }
+    throw new Error('expected a refusal');
+  };
+  const expected = { isError: true, content: [{ text: expect.stringMatching(/^\[federation_not_supported\] (?!.*other\.example)/) }] };
+
+  it('toolErrorResult', () => {
+    const error = refusal();
+    expect(toolErrorResult(error, () => 'domain text')).toMatchObject(expected);
+  });
+
+  it('withToolErrorBoundary', async () => {
+    const error = refusal();
+    await expect(withToolErrorBoundary('t', async () => { throw error; })({}, {})).resolves.toMatchObject(expected);
   });
 });
