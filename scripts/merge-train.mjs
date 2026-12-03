@@ -96,8 +96,8 @@
  */
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdtempSync, realpathSync, statfsSync, statSync, writeFileSync } from 'node:fs';
-import { isAbsolute, join } from 'node:path';
+import { mkdtempSync, readFileSync, realpathSync, statfsSync, statSync, writeFileSync } from 'node:fs';
+import { dirname, isAbsolute, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 export const DEFAULT_REPO = 'hadron-memory/hadron-server';
@@ -376,6 +376,122 @@ export function planTrain(rows, { cap = TRAIN_CAP } = {}) {
   const rank = (r) => PRIORITIES.indexOf(r.priority ?? DEFAULT_PRIORITY);
   const order = [...eligible].sort((a, b) => rank(a) - rank(b) || byArrival(a, b));
   return { prs: order.slice(0, cap).map((r) => r.number), rule: `by priority, then arrival, at most ${cap}`, cap };
+}
+
+/** Match the tested result against the push receipt before the recorder can do any writes. */
+export function recordInputs(result, receipt, signature) {
+  const validSha = (v) => typeof v === 'string' && /^[0-9a-f]{40}$/.test(v);
+  const validPr = (p) => p && Number.isSafeInteger(p.number) && p.number > 0 && validSha(p.head);
+  if (result?.version !== 1 || receipt?.version !== 1 || receipt.verified !== true || result.repo !== receipt.repo ||
+      !validSha(result.batchHead) || result.batchHead !== receipt.batchHead || !validSha(result.baseMain) ||
+      result.baseMain !== receipt.baseMain ||
+      result.suite !== 'PASS' || result.historical !== false || result.diagnostic !== false || !Array.isArray(result.prs) || !result.prs.length ||
+      !Array.isArray(receipt.prs) || result.prs.some((p) => !validPr(p)) || receipt.prs.some((p) => !validPr(p)) ||
+      !Array.isArray(result.dropped) || result.dropped.some((p) => !p || !Number.isSafeInteger(p.number) || p.number < 1))
+    throw new DataError('invalid test result or push receipt');
+  const key = (p) => `${p.number}:${p.head}`;
+  const left = result.prs.map(key).sort();
+  const right = receipt.prs.map(key).sort();
+  if (new Set(result.prs.map((p) => p.number)).size !== result.prs.length ||
+      new Set(receipt.prs.map((p) => p.number)).size !== receipt.prs.length ||
+      left.length !== right.length || left.some((v, i) => v !== right[i]))
+    throw new DataError('push receipt PRs do not match test result');
+  return { repo: result.repo, head: result.batchHead, suite: result.suite, wallSeconds: result.wallSeconds,
+    prs: result.prs.map((p) => p.number), prHeads: Object.fromEntries(result.prs.map((p) => [p.number, p.head])),
+    dropped: result.dropped.map((p) => p.number), pushedAt: receipt.pushedAt, signature };
+}
+
+/** Find the one open merge task using the same build/completion/creator invariant as list. */
+export function resolveRecordTask(run, repo, number, expectedHead, operator) {
+  const url = `https://github.com/${repo}/pull/${number}`;
+  const page = (args) => {
+    const v = runJson(run, 'hadron', ['team', 'task', 'list', ...args, '--limit', '200', '--json']).value;
+    if (!Array.isArray(v?.tasks) || v.hasMore !== false) throw new DataError(`task list for #${number} incomplete`);
+    return v.tasks;
+  };
+  const byId = new Map();
+  for (const t of [...page(['--ref', url, '--ref-kind', 'pull-request']), ...page(['--source', url])]) {
+    if (typeof t?.id !== 'string' || !t.id) throw new DataError(`task identity for #${number} unavailable`);
+    byId.set(t.id, t);
+  }
+  const builds = [];
+  for (const t of [...byId.values()].filter((x) => !byId.has(x.parentTaskId))) {
+    const ev = runJson(run, 'hadron', ['team', 'events', '--task', t.id, '--type', 'pr.frozen', '--newest', '--limit', '1', '--json']).value;
+    if (!Array.isArray(ev?.events)) throw new DataError(`frozen event for #${number} unavailable`);
+    const payload = ev.events[0]?.payload;
+    if (payload?.pullRequest === url) builds.push({ id: t.id, handle: t.handle, frozenHead: payload.head });
+  }
+  if (builds.length !== 1 || builds[0].frozenHead !== expectedHead)
+    throw new DataError(`build task or frozen head for #${number} is ambiguous`);
+  const children = page(['--parent', builds[0].id]);
+  const row = classify({ repo, number, operator, buildTasks: builds, children, tasks: [...byId.values()] });
+  if (!row.merge) throw new DataError(`open merge task for #${number} cannot be identified`);
+  const matches = [...byId.values()].filter((t) => t.handle === row.merge);
+  if (matches.length !== 1 || !/^[0-9a-f]{32}$/.test(matches[0].id))
+    throw new DataError(`merge task ID for #${number} unavailable`);
+  return matches[0].id;
+}
+
+/** Record one verified pushed batch. Reads the actual remote before the first write. */
+export function recordTrain(run, batch, repo = DEFAULT_REPO) {
+  const { head, prs, suite, wallSeconds, dropped, pushedAt, signature, mergeTasks, prHeads } = batch ?? {};
+  if (!/^[0-9a-f]{40}$/.test(head ?? '') || !Array.isArray(prs) || !prs.length ||
+      prs.some((n) => !Number.isSafeInteger(n) || n < 1) || new Set(prs).size !== prs.length ||
+      suite !== 'PASS' || !Number.isFinite(wallSeconds) || wallSeconds < 0 || !Array.isArray(dropped) ||
+      dropped.some((n) => !Number.isSafeInteger(n) || n < 1) || (!Number.isFinite(Date.parse(pushedAt ?? '')) || Date.parse(pushedAt) > Date.now()) ||
+      typeof signature !== 'string' || !/^— \S[^\n]*$/.test(signature) || !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo) ||
+      !mergeTasks || prs.some((n) => !/^(?:AT\d+(?:\.\d+)+|[a-f0-9]{32})$/.test(mergeTasks[n] ?? '')) ||
+      !prHeads || prs.some((n) => !/^[0-9a-f]{40}$/.test(prHeads[n] ?? '')))
+    throw new DataError('invalid batch result');
+  const comparison = runJson(run, 'gh', ['api', `repos/${repo}/compare/${head}...main`]).value;
+  if (comparison.behind_by !== 0 || !['ahead', 'identical'].includes(comparison.status))
+    throw new DataError('batch head is not proven pushed to main');
+  for (const n of prs) {
+    const pr = runJson(run, 'gh', ['api', `repos/${repo}/pulls/${n}`]).value;
+    if (pr.head?.sha !== prHeads[n]) throw new DataError(`PR #${n} head does not match the batch`);
+    if (pr.merged !== true || !/^[0-9a-f]{40}$/.test(pr.merge_commit_sha ?? '')) throw new DataError(`PR #${n} is not merged`);
+    const relation = runJson(run, 'gh', ['api', `repos/${repo}/compare/${pr.merge_commit_sha}...${head}`]).value;
+    if (relation.behind_by !== 0 || !['ahead', 'identical'].includes(relation.status))
+      throw new DataError(`PR #${n} is not in this batch`);
+  }
+  // Read every comment page before writing; an unavailable page must never look like an empty one.
+  const commentPath = (n) => `repos/${repo}/issues/${n}/comments`;
+  const prior = new Map(prs.map((n) => [n, runJsonLines(run, 'gh', ['api', commentPath(n), '--paginate', '--jq', '.[] | {body, assoc: .author_association}']).flat()]));
+  if ([...prior.values()].some((comments) => comments.some((c) => !c || typeof c.body !== 'string' || typeof c.assoc !== 'string')))
+    throw new DataError('batch comment history malformed');
+  const marker = `Merge train batch ${head}`;
+  // The push timestamp bounds the backwards scan. --before never changes the worker's chat read cursor.
+  let before = null;
+  let announced = false;
+  do {
+    const args = ['team', 'chat', 'read', '--limit', '200', '--json'];
+    if (before !== null) args.push('--before', String(before));
+    const page = runJson(run, 'hadron', args).value;
+    if (!Array.isArray(page.messages) || page.readState?.suspectedStale !== false || !Object.hasOwn(page, 'prevBefore') ||
+        page.messages.some((m) => !m || typeof m.body !== 'string'))
+      throw new DataError('batch chat history unavailable');
+    if (page.messages.some((m) => m.body?.startsWith(marker))) announced = true;
+    const times = page.messages.map((m) => Date.parse(m.at));
+    if (times.some((n) => !Number.isFinite(n))) throw new DataError('batch chat time unavailable');
+    const past = times.some((n) => n < Date.parse(pushedAt));
+    const next = page.prevBefore ?? null;
+    if (next !== null && (!Number.isSafeInteger(next) || next <= 0 || (before !== null && next >= before)))
+      throw new DataError('batch chat pagination failed');
+    before = announced || past ? null : next;
+  } while (before !== null);
+  const summary = `${marker}\nSuite: ${suite}; wall time: ${wallSeconds} seconds; dropped: ${dropped.length ? dropped.map((n) => `#${n}`).join(', ') : 'none'}.`;
+  for (const n of prs) {
+    if (prior.get(n).some((c) => ['OWNER', 'MEMBER', 'COLLABORATOR'].includes(c.assoc) && c.body.startsWith(`${marker}\n`) && /\n\n— \S[^\n]*$/.test(c.body))) continue;
+    const result = run('gh', ['api', commentPath(n), '--method', 'POST', '-f', `body=${summary}\n\n${signature}`]);
+    if (result.code !== 0) throw new DataError(`comment on #${n} failed`);
+  }
+  if (!announced) {
+    const line = `${marker}: ${prs.map((n) => `#${n}`).join(' ')}; suite ${suite}; ${wallSeconds}s; dropped ${dropped.length ? dropped.map((n) => `#${n}`).join(' ') : 'none'}`;
+    if (run('hadron', ['team', 'chat', 'post', line]).code !== 0) throw new DataError('batch announcement failed');
+  }
+  const evidence = `https://github.com/${repo}/commit/${head}`;
+  const finishCommands = prs.map((n) => `hadron team task finish ${mergeTasks[n]} --outcome delivered --summary ${head} --evidence ${evidence} --worked-from hrn:node:hadronmemory.com:merge-train-operator-system:tasks:run-a-merge-train`);
+  return { head, prs, finishCommands };
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -774,6 +890,8 @@ export function parseArgs(argv) {
     else if (a === '--pr' && command === 'list') opts.prs.push(positiveInt(rest[++i], '--pr'));
     else if (a === '--operator') opts.operator = required(rest[++i], '--operator');
     else if (a === '--repo' && !['test', 'push'].includes(command)) opts.repo = required(rest[++i], '--repo');
+    else if (command === 'record' && a === '--result') opts.result = required(rest[++i], '--result');
+    else if (command === 'record' && a === '--signature') opts.signature = required(rest[++i], '--signature');
     else if (['test', 'push'].includes(command) && a === '--worktree') opts.worktree = required(rest[++i], '--worktree');
     else if (command === 'push' && ['--push', '--no-push', '--verify-only'].includes(a)) {
       if (opts.pushMode && opts.pushMode !== a) throw new UsageError('push modes are mutually exclusive');
@@ -801,6 +919,22 @@ const required = (v, flag) => { if (!v || v.startsWith('--')) throw new UsageErr
 const positiveInt = (v, flag) => { if (!/^[1-9]\d*$/.test(v ?? '')) throw new UsageError(`${flag} needs a PR number`); return Number(v); };
 
 const COMMANDS = {
+  record: (run, opts) => {
+    if (!opts.result || !opts.signature) throw new DataError('record requires --result and --signature');
+    let result, receipt;
+    try {
+      result = JSON.parse(readFileSync(opts.result, 'utf8'));
+      receipt = JSON.parse(readFileSync(join(dirname(opts.result), 'merge-train-push.json'), 'utf8'));
+    } catch { throw new DataError('cannot read test result and push receipt'); }
+    const batch = recordInputs(result, receipt, opts.signature);
+    if (batch.repo !== opts.repo) throw new DataError('result repository does not match --repo');
+    const session = runJson(run, 'hadron', ['team', 'session', 'whoami', '--json']).value;
+    if (typeof session?.workerName !== 'string' || !session.workerName.trim() ||
+        (opts.operator && opts.operator.toLowerCase() !== session.workerName.toLowerCase()))
+      throw new DataError('bound operator session unavailable or mismatched');
+    batch.mergeTasks = Object.fromEntries(batch.prs.map((n) => [n, resolveRecordTask(run, batch.repo, n, batch.prHeads[n], session.workerName)]));
+    return recordTrain(run, batch, batch.repo).finishCommands.join('\n');
+  },
   list: (run, opts) => {
     const rows = list(run, opts);
     const plan = planTrain(rows);
@@ -815,13 +949,16 @@ const COMMANDS = {
 export const USAGE = [
   'usage: node scripts/merge-train.mjs list --operator <worker name> [--pr <n>]... [--repo <owner/name>] [--json]',
   '       node scripts/merge-train.mjs push --worktree <absolute path> --operator <worker> [--push|--no-push|--verify-only]',
-  `       TMPDIR=<short on-disk dir, at most ${TMPDIR_MAX_BYTES} bytes> node scripts/merge-train.mjs build <n>[@<full sha>]... --operator <worker> [--repo <owner/name>] [--json]
-       historical: build <n>... --historical --base <commit> --no-push`,
+  `       TMPDIR=<short on-disk dir, at most ${TMPDIR_MAX_BYTES} bytes> node scripts/merge-train.mjs build <n>[@<full sha>]... --operator <worker> [--repo <owner/name>] [--json]\n       historical: build <n>... --historical --base <commit> --no-push`,
   '       node scripts/merge-train.mjs test --worktree <absolute path> [--operator <worker>] [--workers <1-12>] [--test-slot]',
+  '       node scripts/merge-train.mjs record --result <path> --signature <signed operator> [--repo <owner/name>]',
 ].join('\n');
 
 export const HELP = [
   USAGE,
+  '',
+  'record reads the test result and merge-train-push.json in the same git directory, verifies the batch on main, posts the',
+  'per-PR receipts and one batch message, then prints task-finish commands. --signature is the operator’s signed line.',
   '',
   'Operator preconditions: origin names the batch repository; the local checkout/test receipts are operator-controlled.',
   'Invoke the canonical script path. --verify-only checks an already-published batch and reconstructs its receipt without pushing.',
@@ -832,6 +969,7 @@ export const HELP = [
   '(PREFLIGHT_MAIN_SHA_INVALID), and so is one whose SHA was committed after the receipt was posted. Whether a newer',
   'migration on main touches the same tables is the operator\'s call. Residual: the Main: line is what the receipt',
   'says; an edit that moves it to another main commit made before the receipt was posted is not detected.',
+
 ].join('\n');
 
 /** Run the command line; returns the exit code. */
