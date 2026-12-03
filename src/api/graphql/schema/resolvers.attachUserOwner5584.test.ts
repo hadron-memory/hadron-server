@@ -153,10 +153,31 @@ describe('#5584: judged again on the App re-read under its anchor', () => {
       held();
       await gate;
     }, { timeout: 20_000 });
-    await isHeld;
-    // The pre-transaction check reads the committed row (still user-owned) and admits; the re-read under the anchor must not.
-    const racing = attach(asUser(owner.id), ownerMem.urn, app.id);
-    try { await waitForLockWaitersOfType(db, 'advisory', 1); } finally { release(); await done; }
+    // #5894: the holder's rejection is observed at once. `holderFailed` never settles while the holder lives and rejects with
+    // the holder's own error if it throws, so each staging step below races it instead of waiting out the test timeout.
+    const holderFailed = done.then(() => new Promise<never>(() => {}));
+    holderFailed.catch(() => {}); // observed by `await done` below; this only keeps a late rejection from going unhandled
+    const staging = new AbortController();
+    const bound = setTimeout(() => staging.abort(), 10_000);
+    const deadline = new Promise<never>((_, reject) => {
+      staging.signal.addEventListener('abort', () => reject(new Error('#5894: the race was not staged within 10 s')));
+    });
+    deadline.catch(() => {});
+    let racing: ReturnType<typeof attach> | undefined;
+    try {
+      await Promise.race([isHeld, holderFailed, deadline]);
+      // The pre-transaction check reads the committed row (still user-owned) and admits; the re-read under the anchor must not.
+      racing = attach(asUser(owner.id), ownerMem.urn, app.id);
+      const waiting = waitForLockWaitersOfType(db, 'advisory', 1, 10_000, staging.signal);
+      waiting.catch(() => {}); // a poll the race left behind stops on the abort below
+      await Promise.race([waiting, holderFailed, deadline]);
+    } finally {
+      clearTimeout(bound);
+      staging.abort();
+      release();
+      await Promise.allSettled([done, racing]);
+    }
+    await done;
     expect(await racing).toEqual({ refused: { code: 'FORBIDDEN', message: 'Forbidden' } });
     expect(await linked(app.id, ownerMem.id)).toBe(0);
   });
