@@ -40,10 +40,16 @@ type Tx = Prisma.TransactionClient;
 type Db = Pick<PrismaClient, '$queryRaw'> | Tx;
 
 /** At most this many Agents in a chain, counting the Agent itself (cor:dmo:050:14). */
-export const AGENT_BASE_CHAIN_CAP = 4;
+export const AGENT_BASE_CHAIN_CAP = 10;
 
-/** Stops a walk through an already-corrupt chain; a valid chain is far shorter. */
-const MAX_WALK = 8;
+/**
+ * Stops a walk through an already-corrupt chain. It must stay ABOVE the cap, never equal to it
+ * (cap + 4): to refuse an 11th Agent the walk has to see past depth 10, and a bound equal to the
+ * cap would truncate the chain and let the 11th through. `agent_base_guard` bounds its own walks
+ * at the same number (prisma/agent-base-invariants.sql), and the skeleton retrofit uses this one.
+ */
+export const AGENT_BASE_WALK_BOUND = AGENT_BASE_CHAIN_CAP + 4;
+const MAX_WALK = AGENT_BASE_WALK_BOUND;
 
 function refusal(code: string, message: string): GraphQLError {
   return new GraphQLError(message, { extensions: { code } });

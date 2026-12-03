@@ -122,6 +122,29 @@ describe('the gate\'s catch arm (#3972 item 2)', () => {
     expect(r.total).toBe(1);
   });
 
+  // #3950 (§10 F1 on PR #5973): the App-only URN fetch carries the admitted-App filter. A refused App that the
+  // candidate scope admits beside an admitted one must stay out of hits and total; the URN matrix cannot see this,
+  // because with no App admitted the search returns before any fetch.
+  it('URN: an App-only URN match next to an admitted App leaves the refused App out of hits and total', async () => {
+    const ok = await mkOrgApp(orgA, 'ok');
+    const refused = await mkOrgApp(orgA, 'refused');
+    await mkTask(ok.id, target.id, 'x ok');
+    await mkTask(refused.id, target.id, 'x refused');
+    const okIds = (await db.agentTask.findMany({ where: { appId: ok.id }, select: { id: true } })).map((t) => t.id).sort();
+    const root = ok.urn.slice(0, ok.urn.lastIndexOf(':'));
+    expect(refused.urn.includes(root)).toBe(true);
+    const gate = vi.fn(async (appId: string) => {
+      if (appId === refused.id) throw new GraphQLError('refused', { extensions: { code: 'FORBIDDEN' } });
+      return true;
+    });
+    for (const q of [root + ':', root]) {
+      const r = await globalSearch(db, { query: q, entityTypes: ['agentTask'], fields: ['urn'] }, gateOnly(gate));
+      expect(gate).toHaveBeenCalledWith(refused.id);
+      expect(ids(r), q).toEqual(okIds);
+      expect(r.total, q).toBe(okIds.length);
+    }
+  });
+
   it('any other error propagates and fails the search; it is never read as "denied"', async () => {
     const a = await mkOrgApp(orgA, 'a');
     await mkTask(a.id, target.id, 'catchzebra');

@@ -12,7 +12,7 @@
  * an unknown id).
  */
 
-import { composeAgentTaskUrnV2, UrnParseError } from '../urn.js';
+import { composeAgentTaskUrnV2, UrnNotQualifiedError, UrnParseError } from '../urn.js';
 
 /** The largest number a segment can carry: the Postgres bigint ceiling. A longer or larger number is not a handle. */
 const MAX_TASK_NUMBER = 9223372036854775807n;
@@ -72,4 +72,19 @@ export function agentTaskUrn(appUrn: string, handle: string): string {
   const firstColon = appUrn.indexOf(':');
   if (firstColon === -1) throw new UrnParseError(appUrn, 'invalid-segment-shape');
   return composeAgentTaskUrnV2(appUrn.slice(0, firstColon), appUrn.slice(firstColon + 1), handle.toLowerCase());
+}
+
+/**
+ * #3950: the task URN as it is SERVED, the one rule `AgentTask.urn` and global search both apply: {@link agentTaskUrn}
+ * over the App's current stored urn, null when that urn is missing or cannot compose the fixed-arity URN (a wrong
+ * address is worse than none). Only the compose refusal is null; any other fault propagates (#2975, cor:api:260:01).
+ */
+export function servedAgentTaskUrn(appUrn: string | null, handle: string): string | null {
+  if (appUrn === null) return null;
+  try {
+    return agentTaskUrn(appUrn, handle);
+  } catch (error) {
+    if (!(error instanceof UrnParseError || error instanceof UrnNotQualifiedError)) throw error;
+    return null;
+  }
 }
