@@ -2,6 +2,9 @@
  * #5457 (cor:spc:030:02 (b)): a tab after an HTML block's tag name starts no block in marked (it needs a space, `>` or the line's end), so
  * marked reads `<div\t<xmp>` as paragraph text and leaves the raw-text start live, where CommonMark and markdown-it start a type 6 block
  * and keep the anchor. The start is escaped (`§` marks each escaped `<`). The control: a space keeps the body byte for byte.
+ *
+ * The pins read third-party renderers (`losers(body)` equals `['marked']` is marked's behavior at the pinned version); the escaper's own
+ * output is the contract. The tab clause is scoped to marked's walk: CommonMark starts a block there, and the walk's other reader keeps its result.
  */
 import * as commonmark from 'commonmark';
 import { parseHTML } from 'linkedom';
@@ -27,9 +30,6 @@ const lives = (body: string, renderer: string): boolean => {
     && (document.body.textContent ?? '').includes('Heading Z');
 };
 const losers = (body: string) => Object.keys(RENDERERS).filter((r) => !lives(body, r));
-const ALL = ['commonmark.js', 'markdown-it', 'marked'];
-const CM = ['commonmark.js', 'markdown-it'];
-
 
 describe('#5457 a raw-text start behind a line-head block name and a tab is escaped', () => {
   it.each([
@@ -38,10 +38,10 @@ describe('#5457 a raw-text start behind a line-head block name and a tab is esca
     ['a script start after a p', 'a\n<p\t§script>'],
     ['a script start after a div', 'a\n<div\t§script>'],
     ['a style start after a table', 'a\n<table\t§style>'],
-  ] as Array<[string, string]>)('%s', (_label, marked_) => {
-    const body = marked_.replace(/§/g, '<');
+  ] as Array<[string, string]>)('%s', (_label, withMarks) => {
+    const body = withMarks.replace(/§/g, '<');
     const out = escapeUnterminatedHtml(body);
-    expect(out).toBe(marked_.replace(/§/g, '&lt;'));
+    expect(out).toBe(withMarks.replace(/§/g, '&lt;'));
     expect(escapeUnterminatedHtml(out)).toBe(out);
     expect(losers(body)).toEqual(['marked']);
     expect(losers(out)).toEqual([]);
@@ -53,5 +53,26 @@ describe('#5457 a raw-text start behind a line-head block name and a tab is esca
   ])('over-escape control: %s stays as written', (_label, body) => {
     expect(escapeUnterminatedHtml(body)).toBe(body);
     expect(losers(body)).toEqual([]);
+  });
+
+  // BLIND F1 (at 4a86edae): other tab shapes, pinned on the scanner's output (escaped, idempotent, no reader loses the anchor).
+  it.each([
+    ['a non-block name', 'a\n<span\t§xmp>'],
+    ['not at the line start', 'a <div\t§xmp>'],
+    ['in a quote', '> <div\t§xmp>'],
+    ['an end tag', '</div\t§xmp>'],
+    ['a raw-text start in a quoted value', '<div\tx="§xmp>">'],
+  ] as Array<[string, string]>)('other shape: %s', (_label, withMarks) => {
+    const body = withMarks.replace(/§/g, '<');
+    const out = escapeUnterminatedHtml(body);
+    expect(out).toBe(withMarks.replace(/§/g, '&lt;'));
+    expect(escapeUnterminatedHtml(out)).toBe(out);
+    expect(losers(out)).toEqual([]);
+  });
+
+  it.each([
+    ['a tab then the tag end', '<div\t>'],
+  ])('stays as written: %s', (_label, body) => {
+    expect(escapeUnterminatedHtml(body)).toBe(body);
   });
 });

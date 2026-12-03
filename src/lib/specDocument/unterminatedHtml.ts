@@ -1168,9 +1168,11 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
     // start after it, which a browser reading the raw string takes for an attribute: that start is escaped, as behind a bogus comment
     // (#5332). The rest of the line keeps the reading below, so no body whose anchor already survives changes. (`<div/>` ends at its `/>`
     // and hides nothing, so the test needs no exception for it.)
-    // #5457 — the same holds for a tab after the name in marked alone (it needs a space, `>` or the line's end; CommonMark starts the block).
+    // #5457 — the same holds for a tab after the name in marked alone (it needs a space, `>` or the line's end; CommonMark starts the block, so
+    // `afterNameHides` is true for a tab in marked's walk only). The reasoning below (the hidden tag ends at its own `>`) applies to the tab case too.
     // The hidden tag ends at its own `>`, which a quoted value of the `<div/` can hold (`<div/x="<xmp>">`): Markdown reads the quote as text.
-    if (i >= rawUntil && startsLine(i) && opensBlock && (text[nameEnd] === '/' || (model === 'marked' && text[nameEnd] === '\t'))) {
+    const afterNameHides = text[nameEnd] === '/' || (model === 'marked' && text[nameEnd] === '\t');
+    if (i >= rawUntil && startsLine(i) && opensBlock && afterNameHides) {
       // The first raw-text start only (#5462): a later one is never tried, which fails closed (`<div/<xmp"><xmp>` keeps its first `<`
       // and escapes the second, as main does, and no reader loses the anchor).
       const start = RAW_TEXT_START.exec(text.slice(i + 2, tagEnd));
