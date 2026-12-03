@@ -32,11 +32,11 @@ export type Walk = { chain: string[] | null; visited: number; unresolved: string
 
 /** Every import() or require() in `source` whose specifier is not a string literal: a target the walk cannot know. */
 export function computedImports(source: string, fileName: string): string[] {
-  // A cheap textual prefilter on the call alone: a file with no import( or require( holds no computed specifier. It never
-  // looks at the argument (a specifier that begins with a quoted string, './' + name, is computed too: #6092 BLIND P2);
-  // the AST classifies every argument.
-  if (!/\b(?:import|require)\s*\(/.test(source)) return [];
-  const sf = ts.createSourceFile(fileName, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+  // No textual prefilter: every file is parsed and the AST classifies every call. Each regex tried let a valid computed
+  // call through ('./' + name, a comment between the keyword and the paren, an escaped identifier: #6092 BLIND P2 and
+  // its delta), and a guard that can be bypassed proves nothing.
+  // No parent pointers (the visit passes `sf` wherever position or text is read): parsing every walked file is the cost.
+  const sf = ts.createSourceFile(fileName, source, ts.ScriptTarget.Latest, false, ts.ScriptKind.TS);
   const out: string[] = [];
   const visit = (node: ts.Node): void => {
     if (ts.isCallExpression(node)) {
@@ -53,6 +53,9 @@ export function computedImports(source: string, fileName: string): string[] {
   return out;
 }
 
+/** Per absolute path: the file's computed specifiers, so the walks of one test file parse each module once. */
+const computedCache = new Map<string, { label: string; source: string; found: string[] }>();
+
 /**
  * Breadth-first over every relative import of `start`, resolved with `options`: the import chain to `target` (null when
  * none reaches it) and every relative specifier that resolved to nothing. Package imports are not followed: a package
@@ -65,9 +68,17 @@ export function chainTo(start: string, target: string = SERVER, options: ts.Comp
   const queue = [start];
   while (queue.length) {
     const file = queue.shift()!;
-    computed.push(...computedImports(readFileSync(file, 'utf8'), relative(dirname(target), file)));
+    const label = relative(dirname(target), file);
+    const source = readFileSync(file, 'utf8');
+    let parsed = computedCache.get(file);
+    // Reused only for the same bytes under the same label: a fixture rewritten in place is parsed again.
+    if (!parsed || parsed.label !== label || parsed.source !== source) {
+      parsed = { label, source, found: computedImports(source, label) };
+      computedCache.set(file, parsed);
+    }
+    computed.push(...parsed.found);
     // preProcessFile lists import/export-from declarations (side-effect and type-only included), dynamic import() and require().
-    for (const { fileName: spec } of ts.preProcessFile(readFileSync(file, 'utf8'), true, true).importedFiles) {
+    for (const { fileName: spec } of ts.preProcessFile(source, true, true).importedFiles) {
       if (!spec.startsWith('.')) continue;
       const hit = ts.resolveModuleName(spec, file, options, ts.sys).resolvedModule;
       if (!hit) {

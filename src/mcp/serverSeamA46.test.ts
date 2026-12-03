@@ -47,7 +47,7 @@ describe('hadron-server#46 seam A', () => {
       expect(unresolved, 'relative imports the walk could not resolve (an unresolved edge could hide a chain)').toEqual([]);
       expect(computed, 'dynamic imports with a computed specifier (their target cannot be known, so it could be server.ts)').toEqual([]);
       expect(chain, `dependency chain: ${chain?.join(' -> ')}`).toBeNull();
-    }, 30_000); // the walk reads every file the module reaches (about 1 s each on a loaded host)
+    }, 120_000); // the first walk parses every module it reaches (about 8 s of CPU, far longer on a loaded host); later walks reuse it
 
     it('the walk follows a type-only import, a dynamic import() and a side-effect import to an indirect chain', () => {
       withFixture({
@@ -85,6 +85,20 @@ describe('hadron-server#46 seam A', () => {
         const walk = chainTo(resolve(dir, 'a.ts'), resolve(dir, 'server.ts'));
         expect(walk.chain).toBeNull();
         expect(walk.computed).toEqual(["b.ts:2: import('./' + name)", 'c.ts:2: require("./" + name)']);
+      });
+    });
+
+    it('a computed specifier is reported when a comment or a line break sits between the keyword and the call, or the identifier is escaped (#6092 BLIND delta P2)', () => {
+      withFixture({
+        'a.ts': "import './b.js';\nimport './c.js';\nimport './d.js';\nexport const a = 1;\n",
+        'b.ts': "const name = 'server.js';\nexport const load = () => import /* lazy */ (name);\n",
+        'c.ts': "const name = 'server.js';\nexport const load = () => require // why\n  (name);\n",
+        'd.ts': "const name = 'server.js';\nexport const load = () => req\\u0075ire(name);\n",
+        'server.ts': 'export const s = 1;\n',
+      }, (dir) => {
+        const walk = chainTo(resolve(dir, 'a.ts'), resolve(dir, 'server.ts'));
+        expect(walk.chain).toBeNull();
+        expect(walk.computed).toEqual(['b.ts:2: import /* lazy */ (name)', 'c.ts:2: require // why\n  (name)', 'd.ts:2: req\\u0075ire(name)']);
       });
     });
 

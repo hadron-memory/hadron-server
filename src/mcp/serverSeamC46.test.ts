@@ -72,7 +72,7 @@ describe('hadron-server#46 seam C', () => {
     expect(unresolved, 'relative imports the walk could not resolve (an unresolved edge could hide a chain)').toEqual([]);
     expect(computed, 'dynamic imports with a computed specifier (their target cannot be known, so it could be server.ts)').toEqual([]);
     expect(chain, `dependency chain: ${chain?.join(' -> ')}`).toBeNull();
-  }, 30_000); // the walk reads every file the module reaches
+  }, 120_000); // the walk parses every module it reaches (about 8 s of CPU, far longer on a loaded host)
 
   it('server.ts still exports every transport/session name it exported before the move, as the same bindings', () => {
     const fromServer = server as unknown as Record<string, unknown>;
