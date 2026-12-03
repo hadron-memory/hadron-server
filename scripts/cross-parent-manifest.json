@@ -1293,6 +1293,36 @@
       "evidence": "private follow-up (hadron-internal#30); details withheld",
       "target": "Node"
     },
+    "CreateAppWithGrantReportPayload.app": {
+      "class": "parent-implies-child",
+      "audience": "callers authorized by the existing createApp mutation; the payload returns that same mutation result",
+      "resolver": "src/api/graphql/schema/resolvers.installGrantReport5525.ts::createApp",
+      "target": "App"
+    },
+    "AddAgentToAppWithGrantReportPayload.app": {
+      "class": "parent-implies-child",
+      "audience": "callers authorized by the existing addAgentToApp mutation; the payload returns that same mutation result",
+      "resolver": "src/api/graphql/schema/resolvers.installGrantReport5525.ts::addAgentToApp",
+      "target": "App"
+    },
+    "PublishAgentImportWithGrantReportPayload.agentImport": {
+      "class": "parent-implies-child",
+      "audience": "callers authorized by the existing publishAgentImport mutation; the payload returns that same mutation result",
+      "resolver": "src/api/graphql/schema/resolvers.installGrantReport5525.ts::publishAgentImport",
+      "target": "AgentImport"
+    },
+    "CreateAgentOrgGrantWithGrantReportPayload.agentOrgGrant": {
+      "class": "parent-implies-child",
+      "audience": "callers authorized by the existing createAgentOrgGrant mutation; the payload returns that same mutation result",
+      "resolver": "src/api/graphql/schema/resolvers.installGrantReport5525.ts::createAgentOrgGrant",
+      "target": "AgentOrgGrant"
+    },
+    "CloneAgentWithGrantReportPayload.agent": {
+      "class": "parent-implies-child",
+      "audience": "callers authorized by the existing cloneAgent mutation; the payload returns that same mutation result",
+      "resolver": "src/api/graphql/schema/resolvers.installGrantReport5525.ts::cloneAgent",
+      "target": "Agent"
+    },
     "InstallAgentIntoAppPayload.appAgent": {
       "class": "parent-implies-child",
       "audience": "callers who passed requireOwnerOrOrgRole CONTRIBUTOR on the App, a superset of the App readers; AppAgent.agent/app/bootPromptRef re-gate per caller",

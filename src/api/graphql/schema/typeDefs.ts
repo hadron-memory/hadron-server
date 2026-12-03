@@ -3966,6 +3966,12 @@ export const typeDefs = `#graphql
   """#3435 — how an App installs an Agent: by an AppAgent row, or derived from a direct import of an installed Agent."""
   enum InstallMethod { ROW DERIVED }
 
+  type CreateAppWithGrantReportPayload { app: App!, grantRequests: InstallGrantRequestsReport! }
+  type AddAgentToAppWithGrantReportPayload { app: App!, grantRequests: InstallGrantRequestsReport! }
+  type PublishAgentImportWithGrantReportPayload { agentImport: AgentImport!, grantRequests: InstallGrantRequestsReport! }
+  type CreateAgentOrgGrantWithGrantReportPayload { agentOrgGrant: AgentOrgGrant!, grantRequests: InstallGrantRequestsReport! }
+  type CloneAgentWithGrantReportPayload { agent: Agent!, grantRequests: InstallGrantRequestsReport! }
+
   """
   Return shape for the installAgentIntoApp mutation. Wraps the new
   AppAgent row so callers can read its audit fields without re-querying.
@@ -3988,12 +3994,16 @@ export const typeDefs = `#graphql
 
   """A request node and the pending grant it produced (or found already pending)."""
   type InstallGrantWritten {
+    "The App in which this request was evaluated."
+    appId: ID!
     requestNodeId: ID!
     grantId: ID!
   }
 
   """A request that got no grant, and why. The request node stays as it was."""
   type InstallGrantSkipped {
+    "The App in which this request was evaluated."
+    appId: ID!
     requestNodeId: ID!
     reason: InstallGrantSkipReason!
   }
@@ -15589,6 +15599,8 @@ export const typeDefs = `#graphql
     refuses the clone: it skips a reserved word and any taken slug, a deleted holder's included, and an address a URN alias still forwards (#5609), as base, base-2, base-3.
     """
     cloneAgent(source: ID!, target: ID!, name: String, slug: String): Agent!
+    "Clone an Agent and report visible install grant requests (#5525)."
+    cloneAgentWithGrantReport(source: ID!, target: ID!, name: String, slug: String): CloneAgentWithGrantReportPayload!
 
     """
     Update an Agent.
@@ -15713,6 +15725,8 @@ export const typeDefs = `#graphql
     Accepts the entity's ID or URN.
     """
     createAgentOrgGrant(agentRef: ID!, orgRef: ID!): AgentOrgGrant!
+    "Subscribe an organization and report visible install grant requests (#5525)."
+    createAgentOrgGrantWithGrantReport(agentRef: ID!, orgRef: ID!): CreateAgentOrgGrantWithGrantReportPayload!
 
     """
     Revoke an organization's Agent subscription without deleting install state.
@@ -16671,6 +16685,58 @@ export const typeDefs = `#graphql
       policy: JSON
     ): App!
 
+    "Create an App and return the grant requests visible to its caller (#5525)."
+    createAppWithGrantReport(
+      """
+      Provide to create an ORG-owned App (requires org ADMIN). OMIT to create a
+      USER-OWNED App owned by the caller — rooted on the caller's bare handle
+      (hrn:app:<handle>:<slug>, grammar v2 — no @ sigil), owner-only. Accepts the
+      org's ID or URN.
+      """
+      orgRef: ID
+      """
+      The initial Agent installed into this new App. Required as of
+      009-install-agent-flow: every new App starts with an installed Agent.
+      For an org-owned App, the server auto-provisions a grant only for an
+      Agent owned by that org; any cross-org Agent needs an existing active
+      AgentOrgGrant. A personal App accepts only
+      a PUBLIC Agent or one owned by the caller, and licenses a foreign PUBLIC
+      Agent through the owner's AgentSubscription.
+      """
+      agentRef: ID!
+      name: String!
+      """
+      #5203: the App's slug, when the caller chose one; a taken one is refused CONFLICT. Omitted: the slug is derived
+      from name and never refuses the create: it skips a reserved word and any taken slug, a deleted holder's included, and an address a URN alias still forwards (#5609),
+      as base, base-2, base-3 (an empty or blank name is BAD_USER_INPUT; a name that yields no slug uses the base untitled).
+      """
+      urn: String
+      appType: AppType
+      role: AppMembershipRole @deprecated(reason: "${APP_ROLE_DEPRECATION_NOTICE}")
+      description: String
+      agentTools: [String!]
+      aiProvider: String
+      aiModel: String
+      "036 legacy shim over the App's 'default' AI config; held to createAiServiceConfig's key rule (#1389)."
+      aiApiKey: String
+      expiresAt: String
+      surfaces: [String!]
+      trainingMode: Boolean
+      """
+      008-agent-installation: optional dep Agent ids to cascade-install.
+      Required imports of the parent Agent always cascade; optional imports
+      install only when their id appears here. Pass [] (or omit) to skip
+      all optional deps. v1 accepts ID or URN.
+      """
+      installOptional: [ID!]
+      createUserPermission: CreateUserPermission
+      identifyUserMethod: IdentifyUserMethod
+      sessionTimeoutSeconds: Int
+      anonymousTtlDays: Int
+      "App-layer action-policy link (hrn:node:hadronmemory.com:specs:cor:acl:040:02, #510). Null or omitted = no restriction."
+      policy: JSON
+    ): CreateAppWithGrantReportPayload!
+
     """
     Update an App.
 
@@ -17340,6 +17406,9 @@ export const typeDefs = `#graphql
       agentRef: ID!
     ): UninstallAgentFromAppPayload!
 
+    "Install an Agent and report visible install grant requests (#5525)."
+    addAgentToAppWithGrantReport(appRef: ID!, agentRef: ID!, trainingMode: Boolean): AddAgentToAppWithGrantReportPayload!
+
     """
     DEPRECATED: use installAgentIntoApp. Carried for source-compat with
     pre-023 portal callers.
@@ -17643,6 +17712,9 @@ export const typeDefs = `#graphql
       position: Int!
       required: Boolean = true
     ): AgentImport!
+
+    "Publish an import and report visible install grant requests (#5525)."
+    publishAgentImportWithGrantReport(parentAgentRef: ID!, importedAgentRef: ID!, position: Int!, required: Boolean = true): PublishAgentImportWithGrantReportPayload!
 
     """
     Delete a dependency edge between two Agents. Idempotent (no-op when
