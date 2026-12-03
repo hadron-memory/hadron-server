@@ -452,9 +452,17 @@ describe('#5857 H1: the header and the argument (cor:aut:020:02, cor:acl:020:01)
     const conflict = await post(call('hadron_list_memories', { session: live.id }), { key, headers: { 'x-hadron-session': sup.id } });
     expect(conflict.status).toBe(400);
     expect(conflict.text).toMatch(/SESSION_NAME_CONFLICT/);
-    // named alone, the same superseded id still answers its typed refusal
+    // the reverse order is the same conflict
+    const reverse = await post(call('hadron_list_memories', { session: sup.id }), { key, headers: { 'x-hadron-session': live.id } });
+    expect(reverse.status).toBe(400);
+    expect(reverse.text).toMatch(/SESSION_NAME_CONFLICT/);
+    // named alone, the same superseded id still answers its typed refusal; agreeing selectors are not a conflict
     const alone = await post(call('hadron_list_memories', {}), { key, headers: { 'x-hadron-session': sup.id } });
     expect(alone.status).toBe(409);
+    expect(alone.json?.code).toBe('SESSION_SUPERSEDED');
+    const agree = await post(call('hadron_list_memories', { session: sup.id }), { key, headers: { 'x-hadron-session': sup.id } });
+    expect(agree.status).toBe(409);
+    expect(agree.json?.code).toBe('SESSION_SUPERSEDED');
   });
 
   it('a name that resolved to no session at the check is not looked up again at the bind (Joost F2)', async () => {
@@ -467,7 +475,7 @@ describe('#5857 H1: the header and the argument (cor:aut:020:02, cor:acl:020:01)
     expect(await bindNamedSession(db, auth(), checked.name!)).toBe(late.id);
   });
 
-  it('the dispatcher binds a resolved name by id only and refuses an unresolved one (Rook F1)', async () => {
+  it('bindResolutionOf maps a resolved name to \'id\' and an unresolved one to \'none\', fed by the check (Rook F1)', async () => {
     expect(bindResolutionOf({ resolvedId: true })).toBe('id');
     expect(bindResolutionOf({ resolvedId: false })).toBe('none');
     // and the check's own outcome feeds it: a handle resolves to its id, an unknown name resolves to nothing
@@ -477,6 +485,28 @@ describe('#5857 H1: the header and the argument (cor:aut:020:02, cor:acl:020:01)
     expect([known.name, bindResolutionOf(known)]).toEqual([s1.id, 'id']);
     const unknown = await namedSessionOfRequest(db, auth, undefined, call('hadron_list_memories', { session: 'nobody-home-00' }));
     expect(bindResolutionOf(unknown)).toBe('none');
+  });
+
+  it('the check resolves each name once: an unresolved name costs one resolution and no second pass (Beckett P2)', async () => {
+    const auth = { userId: user.id, roles: ['READER'] } as never;
+    const findUnique = vi.spyOn(db.session, 'findUnique');
+    const findFirst = vi.spyOn(db.session, 'findFirst');
+    try {
+      await namedSessionOfRequest(db, auth, undefined, call('hadron_list_memories', { session: 'no-such-name-1' }));
+      // one resolution = the binding read, the ownership read and the handle read; a second pass would double them
+      expect(findUnique.mock.calls.length).toBe(2);
+      expect(findFirst.mock.calls.length).toBe(1);
+    } finally {
+      findUnique.mockRestore();
+      findFirst.mockRestore();
+    }
+  });
+
+  it('a superseded refusal comes from the one resolution: a conflict-free own superseded id raises it from the check', async () => {
+    const auth = { userId: user.id, roles: ['READER'] } as never;
+    const sup = await mkSession({ endedAt: new Date(), endReason: 'superseded' });
+    await expect(namedSessionOfRequest(db, auth, undefined, call('hadron_list_memories', { session: sup.id })))
+      .rejects.toMatchObject({ extensions: { code: 'SESSION_SUPERSEDED' } });
   });
 
   it('an empty header names nothing', async () => {
