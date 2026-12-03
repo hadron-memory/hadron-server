@@ -2,7 +2,8 @@
  * #1329 — Xan's ruling 6661007376: on MCP, READABLE only where MCP loads the task.
  * Every principal shape against every memory shape, after Rico's residual matrix
  * (17 of 126 cells told READABLE while `hadron_get_node` refused). GraphQL keeps
- * its gate, so those 17 are the declared surface difference (hadron-server#3519).
+ * its gate, so those cells are the declared surface difference (hadron-server#3519); #5669
+ * aligned four direct-owner reads, leaving the 13 named in the last assertion.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../integrations/db/client.js';
@@ -94,7 +95,7 @@ describe('#1329 the MCP refusal and the MCP read', () => {
 
   it('READABLE on MCP exactly where the MCP read gate admits, on every principal and memory', async () => {
     const differ: string[] = [];
-    let surfaceDifference = 0;
+    const surface: string[] = [];
     for (const [principal, auth] of Object.entries(principals)) {
       for (const [shape, id] of Object.entries(memories)) {
         const loads = await canReadMemory(db, auth, id, EXPLICIT_REF);
@@ -102,11 +103,19 @@ describe('#1329 the MCP refusal and the MCP read', () => {
         const readable = onMcp.refused ? onMcp.recovery?.taskAccess === 'READABLE' : false;
         if (readable !== loads) differ.push(`${principal}/${shape}`);
         const onGraphql = await verdictOn({ ...auth, db } as unknown as Context, id);
-        if (onGraphql.refused && onGraphql.recovery?.taskAccess === 'READABLE' && !loads) surfaceDifference += 1;
+        if (onGraphql.refused && onGraphql.recovery?.taskAccess === 'READABLE' && !loads) surface.push(`${principal}/${shape}`);
       }
     }
     expect(differ).toEqual([]);
-    expect(surfaceDifference).toBe(13); // #5669 aligns four direct-owner reads.
+    // The declared surface difference, by name (#5807; measured at main fa4f8d2f19, the 13 of #5807's acceptance 1): where
+    // GraphQL tells READABLE and the MCP read gate refuses. #5669 aligns four direct-owner reads. A pair added or dropped
+    // fails here BY NAME instead of moving a bare count.
+    expect(surface.sort()).toEqual([
+      'hybridA/holdingB', 'hybridA/holdingC', 'hybridA/sharedV',
+      'hybridASess/holdingB', 'hybridASess/holdingC', 'hybridASess/personalA', 'hybridASess/personalB',
+      'hybridASess/personalC', 'hybridASess/privateB', 'hybridASess/sharedV',
+      'user/holdingB', 'user/holdingC', 'user/sharedV',
+    ]);
   }, 120_000);
 
   it('asks as an explicit reference, as hadron_get_node does: an own memory in another App they belong to', async () => {

@@ -5,8 +5,8 @@
  * lands on #1886's shared predicate.
  *
  * Pinned here: the base is set, changed and cleared only by whoever manages
- * the child; one base; no cycle (S4); at most 4 Agents in a chain, for the
- * child and for every Agent that already extends it (S5, Vera's build note);
+ * the child; one base; no cycle (S4); at most 10 Agents in a chain (S5, pinned in
+ * agentBaseChainCap5425.test.ts);
  * the grant a cross-organisation include needs (S6); and the database
  * backstop, which refuses the same shapes for a write that bypasses the
  * resolver, and serializes two changes that would together close a cycle.
@@ -194,49 +194,7 @@ describe('S4 — no cycles', () => {
   });
 });
 
-describe('S5 — at most 4 Agents in a chain, counting every Agent that already extends the child', () => {
-  let a: string, b: string, c: string, d: string;
-  beforeEach(async () => {
-    // A → B → C → D: A extends B, and so on.
-    [a, b, c, d] = await Promise.all(['a', 'b', 'c', 'd'].map((s) => orgAgent(orgA, s)));
-    await link(c, d);
-    await link(b, c);
-    await link(a, b);
-  });
-
-  it('refuses a base for D, the top of a full chain', async () => {
-    const e = await orgAgent(orgA, 'e');
-    await expectCode(setBase(d, e, ctxOf(adminA)), 'AGENT_BASE_CHAIN_TOO_LONG');
-    expect(await baseOf(d)).toBeNull();
-  });
-
-  it('refuses a new Agent E extending A, the bottom of a full chain', async () => {
-    const e = await orgAgent(orgA, 'e');
-    await expectCode(setBase(e, a, ctxOf(adminA)), 'AGENT_BASE_CHAIN_TOO_LONG');
-    expect(await baseOf(e)).toBeNull();
-  });
-
-  it('refuses giving a middle Agent a base when a descendant\'s chain would exceed 4, though its own would not', async () => {
-    // K → L → M already; M gaining N → O makes K's chain K, L, M, N, O: 5.
-    const [k, l, m, nn, o] = await Promise.all(['k', 'l', 'm', 'n', 'o'].map((s) => orgAgent(orgA, s)));
-    await link(nn, o);
-    await link(l, m);
-    await link(k, l);
-    await expectCode(setBase(m, nn, ctxOf(adminA)), 'AGENT_BASE_CHAIN_TOO_LONG');
-    expect(await baseOf(m)).toBeNull();
-    // A retired descendant no longer counts: with K retired, L, M, N, O is 4.
-    await db.agent.update({ where: { id: k }, data: { deletedAt: new Date() } });
-    await setBase(m, nn, ctxOf(adminA));
-    expect(await baseOf(m)).toBe(nn);
-  });
-
-  it('allows exactly 4, and moving within the cap', async () => {
-    const e = await orgAgent(orgA, 'e');
-    // Re-basing B from C onto E shortens A's chain to A, B, E: allowed.
-    await setBase(b, e, ctxOf(adminA));
-    expect(await baseOf(b)).toBe(e);
-  });
-});
+// S5 (the chain cap) is pinned in src/lib/agentBaseChainCap5425.test.ts since #5425 raised it from 4 to 10.
 
 describe('S6 — extending needs the grant a cross-organisation include needs', () => {
   it('conceals another org\'s non-public Agent from an org with no grant', async () => {
@@ -327,29 +285,16 @@ describe('a user-owned child', () => {
 });
 
 describe('the database backstop (agent_base_guard)', () => {
-  it('refuses a cycle, a chain of 5 and a retired base written around the resolver', async () => {
-    const [a, b, c, d, e] = await Promise.all(['a', 'b', 'c', 'd', 'e'].map((s) => orgAgent(orgA, s)));
+  it('refuses a cycle and a retired base written around the resolver', async () => {
+    const [a, b, c, e] = await Promise.all(['a', 'b', 'c', 'e'].map((s) => orgAgent(orgA, s)));
     await expect(link(a, a)).rejects.toThrow(/agent_base_no_cycle|cycle/);
     await link(a, b);
     await expect(link(b, a)).rejects.toThrow(/cycle/);
     await link(b, c);
-    await link(c, d);
-    await expect(link(d, e)).rejects.toThrow(/more than 4/);
     await db.agent.update({ where: { id: e }, data: { deletedAt: new Date() } });
     const f = await orgAgent(orgA, 'f');
     await expect(link(f, e)).rejects.toThrow(/retired/);
-    expect(await baseOf(d)).toBeNull();
     expect(await baseOf(f)).toBeNull();
-  });
-
-  it('an insert is checked too', async () => {
-    const [a, b, c, d] = await Promise.all(['a', 'b', 'c', 'd'].map((s) => orgAgent(orgA, s)));
-    await link(a, b);
-    await link(b, c);
-    await link(c, d);
-    await expect(
-      db.agent.create({ data: { organizationId: orgA.id, name: 'x', urn: `${orgA.urn}:x`, extendsAgentId: a } }),
-    ).rejects.toThrow(/more than 4/);
   });
 
   it('serializes two changes that would together close a cycle: exactly one commits', async () => {
@@ -384,10 +329,7 @@ describe('the database backstop (agent_base_guard)', () => {
     expect(await baseOf(b)).toBeNull();
   });
 
-  it('the migration carries a byte-identical copy of the invariants file, and post-push includes it', () => {
-    const source = readFileSync(new URL('../../../../prisma/agent-base-invariants.sql', import.meta.url), 'utf8');
-    const migration = readFileSync(new URL('../../../../prisma/migrations/20261014120000_agent_base/migration.sql', import.meta.url), 'utf8');
-    expect(migration.endsWith(`\n${source}`)).toBe(true);
+  it('post-push includes the invariants file; the migration copy is pinned in agentBaseChainCap5425.test.ts', () => {
     const post = readFileSync(new URL('../../../../prisma/post-push.sql', import.meta.url), 'utf8');
     expect(post).toContain('\\ir agent-base-invariants.sql');
   });

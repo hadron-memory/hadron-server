@@ -2590,7 +2590,7 @@ model Agent {
   personaRole           String?         @map("persona_role")
   /// #1885 (hrn:node:hadronmemory.com:specs:cor:dmo:050:14) — the one base Agent this Agent extends, or null.
   /// The child inherits its base chain's system-memory nodes (except boot
-  /// prompts). One base, no cycles, at most 4 Agents in a chain counting this
+  /// prompts). One base, no cycles, at most 10 Agents in a chain counting this
   /// one: enforced by `src/lib/agentBase.ts`, the only writer, and backstopped
   /// by `agent_base_guard` (prisma/agent-base-invariants.sql). `Restrict`, as
   /// for an imported Agent: a live child keeps its base from being removed.
@@ -9218,7 +9218,10 @@ model HostKeyUse {
   /// `session` (#1969: a refused session write, always with a refusedCode; #4292: also
   /// endAgentlessSession, accepted with refusedCode null and `count` 1 when it ended the session, else 0) |
   /// `wake_ack` (#5799: `acknowledgeWakes`, `count` the proofs newly acknowledged, never the unchanged ones; `read` also
-  /// records `dueWakes`, `count` the distinct workers shown, null when refused).
+  /// records `dueWakes`, `count` the distinct workers shown, null when refused) |
+  /// `read` (#5810: also the App's task, event, roster, usage and grant reads and `globalSearch`, `count` the rows returned, 0 for an
+  /// empty or absent answer) | `task_write` (#5810: a task write a host key is REFUSED, createAgentTask, a task mutation or
+  /// linkDefectToPullRequest; always with a refusedCode, `count` null: no key is admitted at those doors).
   action      String
   operationId String?  @map("operation_id")
   count       Int?
