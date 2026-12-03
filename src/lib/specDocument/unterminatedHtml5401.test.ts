@@ -119,6 +119,19 @@ describe('#5401 item 3: a hidden tag behind text the walk once turned down', () 
     } else check(marked_, lose);
   });
 
+  // The boundary of the raw-start test (blind re-rate at f6b5f07d): a raw-text start AT the comment (`firstRawStart == at`, a line-head
+  // `<script/` is both the `<div/`-style candidate and the first raw start) is not "before" it, so the precise test runs and escapes the hidden tag.
+  // Reading the boundary as `<=` would take the strict test there and leave the `<xmp>` live: every reader then loses the anchor.
+  it.each([
+    ['a script end tag after it', '<script/<!<xmp>\n</script>', '<script/<!&lt;xmp>\n</script>'],
+    ['a style start, an xmp end tag after it', '<style/<!<xmp></xmp>', '&lt;style/<!&lt;xmp></xmp>'],
+    ['after a paragraph', 'x\n\n<script/<!<xmp>\n</script>', 'x\n\n<script/<!&lt;xmp>\n</script>'],
+  ])('a raw start that is the candidate itself, %s: %j', (_label, body, expected) => {
+    expect(escapeUnterminatedHtml(body)).toBe(expected);
+    expect(escapeUnterminatedHtml(expected)).toBe(expected);
+    expect(losers(expected)).toEqual([]);
+  });
+
   it.each([
     // A construct Markdown closes around the tag hides it; an element already open before it masks it.
     '<!<!--x<title>-->', '<!<textarea><!<<title></textarea>', '<!<style><!</<iframe></style>', 'x<!`<title>`',
