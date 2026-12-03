@@ -13,7 +13,7 @@ import { cleanDb } from '../../../test/helpers.js';
 import { generateId } from '../../../lib/id.js';
 import { runAsActor } from '../../../lib/requestActor.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
-import { taskSearchLimits } from '../../../lib/global-search/entities.js';
+import { ADAPTERS, taskSearchLimits, taskUrnTerm, type AdapterCtx } from '../../../lib/global-search/entities.js';
 import { globalSearch } from '../../../lib/global-search/index.js';
 import type { SearchPrincipal } from '../../../lib/global-search/types.js';
 import { resolvers, type Context } from './resolvers.js';
@@ -133,11 +133,16 @@ describe('the gate\'s catch arm (#3972 item 2)', () => {
     const okIds = (await db.agentTask.findMany({ where: { appId: ok.id }, select: { id: true } })).map((t) => t.id).sort();
     const root = ok.urn.slice(0, ok.urn.lastIndexOf(':'));
     expect(refused.urn.includes(root)).toBe(true);
+    // The two URNs share the root and differ in the tail, so a match on the root alone cannot tell them apart (#5977 blind F1).
+    expect(refused.urn).not.toBe(ok.urn);
+    expect(refused.urn.slice(root.length)).not.toBe(ok.urn.slice(root.length));
     const gate = vi.fn(async (appId: string) => {
       if (appId === refused.id) throw new GraphQLError('refused', { extensions: { code: 'FORBIDDEN' } });
       return true;
     });
     for (const q of [root + ':', root]) {
+      // A mock keeps its calls across iterations: clear it so each query proves the gate ran for ITS search (#5977 blind F2).
+      gate.mockClear();
       const r = await globalSearch(db, { query: q, entityTypes: ['agentTask'], fields: ['urn'] }, gateOnly(gate));
       expect(gate).toHaveBeenCalledWith(refused.id);
       expect(ids(r), q).toEqual(okIds);
@@ -224,3 +229,116 @@ async function ownerOf(org: { id: string }): Promise<{ id: string }> {
   await db.orgMember.create({ data: { id: generateId(), organizationId: org.id, userId: u.id, role: 'ADMIN' } });
   return u;
 }
+
+
+// ---- #5977: the pins the #5973 seats found missing ----------------------------------------------------------------
+
+const adapterCtx = (db0: AdapterCtx['db'], gate: (appId: string) => Promise<boolean>, q: string, fields: string[], cap: number): AdapterCtx =>
+  ({ db: db0, principal: gateOnly(gate), q, urnTerm: q, fields: new Set(fields), cap, degraded: [] }) as unknown as AdapterCtx;
+/** A db whose `agentTask.findMany` calls are recorded; everything else is the real client. */
+function recordingDb(calls: Array<Record<string, any>>): AdapterCtx['db'] {
+  return new Proxy(db, {
+    get(target, prop, receiver) {
+      if (prop !== 'agentTask') return Reflect.get(target, prop, receiver);
+      return new Proxy(target.agentTask, {
+        get(t, p, r) {
+          if (p !== 'findMany') return Reflect.get(t, p, r);
+          return (args: Record<string, any>) => {
+            calls.push(args);
+            return (t as any).findMany(args);
+          };
+        },
+      });
+    },
+  }) as AdapterCtx['db'];
+}
+const allow = async () => true;
+const mkHandled = (appId: string, id: string, handle: string, title: string) =>
+  db.agentTask.create({ data: { id, appId, title, handle, taskNumber: Number(handle.slice(2)), createdBy: target.id, ownerUserId: target.id } as any, select: { id: true } });
+
+describe('taskUrnTerm: which prefix is stripped (#5977 F3, F1; cor:api:050 names only the hrn:/urn: scheme prefix)', () => {
+  it('strips the hrn:/urn: scheme with the agenttask type, in any case and with doubled colons, and collapses separators', () => {
+    expect(taskUrnTerm('hrn:agenttask:acme.com:app:at3.4')).toBe('acme.com:app:at3.4');
+    expect(taskUrnTerm('URN::AgentTask::acme.com::app::AT3.4')).toBe('acme.com:app:AT3.4');
+  });
+
+  it('a bare agenttask: term is NOT stripped: it is searched as the text it is', () => {
+    expect(taskUrnTerm('agenttask:acme.com:app:at3.4')).toBe('agenttask:acme.com:app:at3.4');
+  });
+
+  it('keeps the case of the term: case-insensitivity belongs to the matchers, and an upper-case query still finds the task', async () => {
+    const app = await mkOrgApp(orgA, 'casezebra');
+    const t = await mkHandled(app.id, generateId(), 'AT51', 'plain');
+    const r = await globalSearch(db, { query: `HRN:AGENTTASK:${app.urn.toUpperCase()}:AT51`, entityTypes: ['agentTask'], fields: ['urn'] }, gateOnly(allow));
+    expect(ids(r)).toEqual([t.id]);
+  });
+
+  it('a bare agenttask: query matches nothing, since no served URN contains the type text', async () => {
+    const app = await mkOrgApp(orgA, 'barezebra');
+    await mkHandled(app.id, generateId(), 'AT52', 'plain');
+    const r = await globalSearch(db, { query: `agenttask:${app.urn}:AT52`, entityTypes: ['agentTask'], fields: ['urn'] }, gateOnly(allow));
+    expect(r.hits).toEqual([]);
+    expect(r.total).toBe(0);
+  });
+});
+
+describe('the App-only URN fetch is bounded by the room the direct candidates leave (#5977 local F2)', () => {
+  it('cap direct rows leave no room: no App-only fetch is made, and the candidates are the direct ones', async () => {
+    const direct = await mkOrgApp(orgA, 'roomdirect');
+    const wide = await mkOrgApp(orgA, 'roomzebra');
+    for (let i = 0; i < 3; i++) await mkTask(direct.id, target.id, `roomzebra direct ${i}`);
+    for (let i = 0; i < 5; i++) await mkTask(wide.id, target.id, `unrelated ${i}`);
+    const calls: Array<Record<string, any>> = [];
+    const hits = await ADAPTERS.agentTask(adapterCtx(recordingDb(calls), allow, 'roomzebra', ['name', 'urn'], 3));
+    expect(hits).toHaveLength(3);
+    expect(hits.every((h) => h.name!.startsWith('roomzebra direct'))).toBe(true);
+    // Admitted-App page, exact, direct: no fourth, App-only, task query.
+    expect(calls.filter((c) => c.where?.AND?.some((w: any) => w.OR?.some((o: any) => o.app)))).toEqual([]);
+  });
+
+  it('with one slot left, the App-only fetch takes exactly that one', async () => {
+    const direct = await mkOrgApp(orgA, 'roomdirect');
+    const wide = await mkOrgApp(orgA, 'roomzebra');
+    for (let i = 0; i < 3; i++) await mkTask(direct.id, target.id, `roomzebra direct ${i}`);
+    for (let i = 0; i < 5; i++) await mkTask(wide.id, target.id, `unrelated ${i}`);
+    const calls: Array<Record<string, any>> = [];
+    const hits = await ADAPTERS.agentTask(adapterCtx(recordingDb(calls), allow, 'roomzebra', ['name', 'urn'], 4));
+    const broadCalls = calls.filter((c) => c.where?.AND?.some((w: any) => w.id?.notIn));
+    expect(broadCalls).toHaveLength(1);
+    expect(broadCalls[0]!.take).toBe(1);
+    expect(hits).toHaveLength(4);
+  });
+});
+
+describe('fields name + urn: App-only URN matches rank against name hits (#5977 F7)', () => {
+  it('a title PREFIX hit (tier 2 x 0.9) outranks App-only substring matches (tier 1 x 1.0), which all stay; fields [urn] drops the title hit', async () => {
+    const wide = await mkOrgApp(orgA, 'mixzebra');
+    const other = await mkOrgApp(orgA, 'elsewhere');
+    const w1 = await mkTask(wide.id, target.id, 'plain one');
+    const w2 = await mkTask(wide.id, target.id, 'plain two');
+    const named = await mkTask(other.id, target.id, 'mixzebra named');
+    const both = await globalSearch(db, { query: 'mixzebra', entityTypes: ['agentTask'], fields: ['name', 'urn'] }, gateOnly(allow));
+    expect(ids(both)).toEqual([w1.id, w2.id, named.id].sort());
+    expect(both.hits.map((h) => h.matchedField)).toEqual(['name', 'urn', 'urn']);
+    expect(both.hits[0]!.id).toBe(named.id);
+    expect(both.total).toBe(3);
+    const urnOnly = await globalSearch(db, { query: 'mixzebra', entityTypes: ['agentTask'], fields: ['urn'] }, gateOnly(allow));
+    expect(ids(urnOnly)).toEqual([w1.id, w2.id].sort());
+  });
+});
+
+describe('the candidate budget when exact and direct fetches each take up to cap (#5977 F8)', () => {
+  it('fetched can reach 2 x cap: hits stop at cap, never repeat a task, and the exact handle stays first', async () => {
+    const app = await mkOrgApp(orgA, 'capapp');
+    // Direct rows (handle contains the query) take the lowest ids; the exact-handle task has the highest id, so only
+    // the exact fetch can reach it and only its position ahead of the direct rows keeps it inside the cap.
+    for (let i = 0; i < 4; i++) await mkHandled(app.id, `0000000${i}`.padEnd(32, '0'), `AT8${i}`, `plain ${i}`);
+    const exact = await mkHandled(app.id, 'f'.repeat(32), 'AT8', 'plain exact');
+    const hits = await ADAPTERS.agentTask(adapterCtx(db, allow, 'at8', ['name'], 3));
+    expect(hits).toHaveLength(3);
+    expect(new Set(hits.map((h) => h.id)).size).toBe(3);
+    expect(hits[0]!.id).toBe(exact.id);
+    const sorted = [...hits].sort((a, b) => b.score - a.score);
+    expect(sorted[0]!.id).toBe(exact.id);
+  });
+});
