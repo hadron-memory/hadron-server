@@ -65,9 +65,12 @@ describe('the invariants file', () => {
     // the old migration is compared with everything before that block, and the block with the new migration.
     const TASK_WRITE_LINES = "  -- #5810: a task write is recorded only when it is REFUSED (no host key is admitted at those doors), so it carries a code and no count.\n  (action <> 'task_write' OR (refused_code IS NOT NULL AND count IS NULL)) AND\n";
     // #5817: app_write widened the CHECK once more; every copy older than its migration is compared with it taken out.
-    const APP_WRITE_LINES = "  -- #5817: so is an App write (updateApp admits no key).\n  (action <> 'app_write' OR (refused_code IS NOT NULL AND count IS NULL)) AND\n";
+    const APP_WRITE_LINES = "  -- #5817: an App write is recorded only when it is REFUSED too (updateApp admits no key), so it carries a code and no count.\n  (action <> 'app_write' OR (refused_code IS NOT NULL AND count IS NULL)) AND\n";
     const asBefore5817 = (t: string) => t.replace(APP_WRITE_LINES, '').replaceAll(", 'app_write'", '');
-    const asBefore5810 = (t: string) => asBefore5817(t).replace(TASK_WRITE_LINES, '').replaceAll(", 'task_write'", '');
+    // #5815 (hadron-server#6089): the signing kind is carried by the app_write migration too, applied after #6089's, it keeps both.
+    const SIGNING_LINES = "  -- #5815: a signing use (a request or withdrawal of a node, grant or selection signature), admitted or refused, is never counted.\n  (action <> 'signing' OR count IS NULL) AND\n";
+    const asBefore5815 = (t: string) => asBefore5817(t).replace(SIGNING_LINES, '').replaceAll(", 'signing'", '');
+    const asBefore5810 = (t: string) => asBefore5815(t).replace(TASK_WRITE_LINES, '').replaceAll(", 'task_write'", '');
     const block = "-- #2771 (proposed cor:agt:070:09) — a worker's stored terminal report";
     const head = source.slice(0, source.indexOf(block));
     expect(source.indexOf(block)).toBeGreaterThan(0);
@@ -129,10 +132,11 @@ describe('the invariants file', () => {
     expect(sweep.trim().endsWith(beforeWakeAck)).toBe(true);
     const wakeAck = readFileSync(new URL('../../../prisma/migrations/20261201160000_host_key_use_wake_ack/migration.sql', import.meta.url), 'utf8');
     expect(wakeAck.trim().endsWith(asBefore5810(check))).toBe(true);
-    // #5810: the task_write migration carries the CHECK as it was before #5817.
+    // #5810: the task_write migration carries the CHECK as it was before #5815 and #5817.
     const taskWrite = readFileSync(new URL('../../../prisma/migrations/20261202140000_host_key_use_task_write/migration.sql', import.meta.url), 'utf8');
     expect(check.includes(APP_WRITE_LINES) && check.includes(", 'app_write'")).toBe(true);
-    expect(taskWrite.trim().endsWith(asBefore5817(check))).toBe(true);
+    expect(check.includes(SIGNING_LINES) && check.includes(", 'signing'")).toBe(true);
+    expect(taskWrite.trim().endsWith(asBefore5815(check))).toBe(true);
     // #5817: the app_write migration carries the current CHECK.
     const appWrite = readFileSync(new URL('../../../prisma/migrations/20261203220000_host_key_use_app_write/migration.sql', import.meta.url), 'utf8');
     expect(appWrite.trim().endsWith(check)).toBe(true);
