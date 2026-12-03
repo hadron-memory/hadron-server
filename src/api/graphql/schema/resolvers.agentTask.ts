@@ -2740,13 +2740,24 @@ export const agentTaskMutations = {
     ctx: Context,
     info?: GraphQLResolveInfo,
   ) => {
-    const outcome = (result?.outcome ?? '').trim();
-    if (!TASK_OUTCOME_PATTERN.test(outcome)) {
-      throw badInput('outcome is one word (letters, digits, "_", "-" or "."; up to 64 characters), e.g. succeeded or failed.');
-    }
-    const summary = optionalText(result?.summary, TASK_SUMMARY_MAX, 'summary');
-    const evidence = optionalText(result?.evidence, TASK_EVIDENCE_MAX, 'evidence');
-    const findings = finishFindings(result?.findings);
+    // #5990 (cor:agt:070:07): these input refusals come before `mutateTask`, where a host key's refused write is recorded,
+    // so they are recorded here. A refusal never reaches `mutateTask`, so one call stays one row.
+    const judgeInput = async () => {
+      const outcome = (result?.outcome ?? '').trim();
+      if (!TASK_OUTCOME_PATTERN.test(outcome)) {
+        throw badInput('outcome is one word (letters, digits, "_", "-" or "."; up to 64 characters), e.g. succeeded or failed.');
+      }
+      return {
+        outcome,
+        summary: optionalText(result?.summary, TASK_SUMMARY_MAX, 'summary'),
+        evidence: optionalText(result?.evidence, TASK_EVIDENCE_MAX, 'evidence'),
+        findings: finishFindings(result?.findings),
+      };
+    };
+    const key = appKeyCaller(ctx);
+    const { outcome, summary, evidence, findings } = key
+      ? await recordedKeyCall(ctx.db as PrismaClient, key, 'task_write', judgeInput, null)
+      : await judgeInput();
     const warn: TaskWarningCode[] = [];
     const finished = await mutateTask(ctx, taskId, async (tx, task, actor, app, txCtx) => {
       if (!isAssignee(actor, task)) {
