@@ -1384,8 +1384,8 @@ enum NodeContentValidationReporterKind {
 ///   - `abstract`: agent-generated summaries (chat summaries, topic abstracts); retrieval flows search them first.
 ///   - `chat`: chat sessions and messages.
 ///   - `data`: the structured payload is the artifact; there is no human-written body.
-///   - `info` (the default): reference content such as articles, guides and extracted facts.
-///   - `record`: stored data that is mostly appended to, such as user profiles and event logs.
+///   - `info` (the default): content whose value is what it says, such as articles, guides and extracted facts.
+///   - `record`: an artifact whose value is that it happened (an audit trail), such as event logs (#909).
 ///   - `reference`: pointers to external sources or to other memories, such as papers, URLs and asset references.
 ///   - `system`: an agent's internal configuration, such as conversation designs, stages and topics; usually in
 ///     an Agent's system memory and hidden from end-user search. Every node that defines an Agent is `system`,
