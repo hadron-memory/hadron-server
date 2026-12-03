@@ -808,7 +808,7 @@ function settleFailedAdd(run, repoDir, worktree) {
 /**
  * The worktree paths in `git worktree list --porcelain -z` output, or null when the output is not that format (#6098
  * blind delta): records of NUL-terminated fields, each record ended by an empty field, each first field
- * `worktree <absolute path>`, at least one record (the main worktree). A listing git could only have truncated or
+ * `worktree <absolute path>` and no later field a `worktree` one (#6098 blind delta 2), at least one record (the main worktree). A listing git could only have truncated or
  * garbled is never read as "not registered"; the caller then keeps the directory.
  */
 export function parseWorktreeListZ(out) {
@@ -816,8 +816,10 @@ export function parseWorktreeListZ(out) {
   const records = out.slice(0, -2).split('\0\0');
   const paths = [];
   for (const rec of records) {
-    const first = rec.split('\0')[0];
+    const [first, ...rest] = rec.split('\0');
     if (!first.startsWith('worktree /') || first.length <= 'worktree /'.length) return null;
+    // A later `worktree` field is a lost record separator: the record it starts would be read as part of this one.
+    if (rest.some((f) => f === '' || f.startsWith('worktree'))) return null;
     paths.push(first.slice('worktree '.length));
   }
   return paths;

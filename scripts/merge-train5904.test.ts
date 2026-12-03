@@ -663,6 +663,29 @@ describe('#5958 item 1: a failed worktree add', () => {
     expect(e.message).toMatch(/unreadable listing/);
   });
 
+  it('keeps an empty REGISTERED directory whose record lost its separator: a later worktree field is unreadable (#6098 blind delta 2)', () => {
+    const fx = fixture();
+    const r = runner(fx);
+    let made = '';
+    const run: Run = (cmd, args) => {
+      if (isGit(cmd, args, 'worktree', 'add')) { made = gitArgs(args)[4]; return { code: 1, stdout: '', stderr: 'fatal: injected add failure' }; }
+      if (isGit(cmd, args, 'worktree', 'list')) {
+        const real = r.run(cmd, args);
+        return { ...real, stdout: `${real.stdout.slice(0, -1)}worktree ${made}\0HEAD ${'0'.repeat(40)}\0detached\0\0` };
+      }
+      return r.run(cmd, args);
+    };
+    const e = thrown(() => build(fx, [1], {}, { run, calls: r.calls }));
+    expect(scratch(fx)).toEqual([made]);
+    expect(readdirSync(made)).toEqual([]);
+    expect(e.message).toMatch(/unreadable listing/);
+  });
+
+  it('parseWorktreeListZ refuses a worktree field anywhere but the start of a record', () => {
+    expect(train.parseWorktreeListZ('worktree /repo\0HEAD abc\0detached\0worktree /scratch\0HEAD def\0detached\0\0')).toBeNull();
+    expect(train.parseWorktreeListZ('worktree /repo\0HEAD abc\0branch refs/heads/main\0\0worktree /scratch\0HEAD def\0detached\0\0')).toEqual(['/repo', '/scratch']);
+  });
+
   it('parseWorktreeListZ reads every record of a real -z listing', () => {
     const fx = fixture();
     const a = build(fx, [1]);
