@@ -85,6 +85,99 @@ async function restoreChatSeqUniqueness(): Promise<void> {
   }
 }
 
+/** A table name cleanDb may splice into SQL: lower-case snake_case, as every table of the schema is. */
+const CLEAN_TABLE_NAME = /^[a-z_][a-z0-9_]*$/;
+
+/**
+ * Build the statement cleanDb runs in place of a bare `TRUNCATE <tables>`: one DO block that
+ * leaves every listed table empty, and rewrites only the ones that held rows.
+ *
+ * Why: TRUNCATE gives a table and each of its indexes a new file whether or not the table held a
+ * row. cleanDb truncates more than forty tables before every test, and most tests write to few,
+ * so under parallel workers the suite spent most of its time creating and unlinking files for
+ * tables that were already empty (measured 2026-12-03: about 10 of 13 workers inside these
+ * statements at any instant; findings:cleandb-truncates-dominate-suite-time-2026-12-03).
+ *
+ * What a bare TRUNCATE guaranteed, and how the block keeps each part:
+ * - Every listed table is empty afterwards: a table with a row is truncated; one without is
+ *   already empty.
+ * - With `cascade`, so is every table that references a listed table from outside the list,
+ *   however far down the chain, even when the table it references is empty (a nullable or
+ *   detached reference): the block follows the foreign keys in the catalog and treats those
+ *   tables as listed.
+ * - Without `cascade`, a table outside the list that references a listed one is REFUSED with
+ *   Postgres's own SQLSTATE (0A000), as TRUNCATE refuses it: a new foreign key still fails every
+ *   cleanDb until its table joins the list, whether or not anything holds rows.
+ * - A late writer from the previous test cannot slip a row past it: the block takes the same
+ *   ACCESS EXCLUSIVE locks TRUNCATE takes, in the same order (the list's order, then the
+ *   referencing tables), BEFORE it looks for rows. A writer that committed first is seen and
+ *   truncated; one that has not is blocked until the block commits. Looking without the lock
+ *   would miss an uncommitted row and leak it into the next test.
+ *
+ * The tables actually truncated are the ones with rows plus the tables that reference them
+ * (Postgres refuses to truncate a referenced table alone), named explicitly rather than by
+ * CASCADE, so a mistake in the catalog walk is an error and never a silent wider truncate.
+ *
+ * Limits: a TRUNCATE statement trigger fires only when its table is truncated, so nothing may
+ * rely on one firing here while its table is empty, and a list must not name a table that a
+ * listed table's trigger truncates (Postgres refuses the nested truncate, 55006). The schema has
+ * three: `usage_events` empties `usage_activity_cells` (so cleanDb truncates the cells itself, in
+ * a statement of their own), `nodes` resets its totals and is in no list or cascade, and
+ * `served_prompts` refuses. truncateRows.test.ts fails on a fourth, so its author reads this. Inheritance children are not followed (the schema has
+ * none). The commit skips its WAL flush wait when nothing was truncated; Postgres forces the
+ * flush itself when a file is dropped.
+ */
+export function truncateRowsSql(tables: readonly string[], opts: { cascade?: boolean } = {}): string {
+  if (tables.length === 0) throw new Error('truncateRowsSql: no tables');
+  for (const t of tables) {
+    if (!CLEAN_TABLE_NAME.test(t)) throw new Error(`truncateRowsSql: not a plain table name: ${JSON.stringify(t)}`);
+  }
+  if (new Set(tables).size !== tables.length) throw new Error('truncateRowsSql: a table is listed twice');
+  const listed = tables.map((t) => `'public.${t}'::regclass`).join(', ');
+  // Tables that reference `seed` through foreign keys, transitively, `seed` included.
+  const referencing = (seed: string) => `WITH RECURSIVE ref(rel) AS (
+      SELECT unnest(${seed})
+      UNION
+      SELECT con.conrelid FROM pg_constraint con JOIN ref ON con.confrelid = ref.rel WHERE con.contype = 'f'
+    )`;
+  return `DO $clean_db$
+DECLARE
+  listed CONSTANT oid[] := ARRAY[${listed}]::oid[];
+  cascade_ok CONSTANT boolean := ${opts.cascade ? 'true' : 'false'};
+  target oid[];
+  outside text;
+  busy oid[] := '{}';
+  doomed text;
+  one oid;
+  has_row boolean;
+BEGIN
+  PERFORM set_config('synchronous_commit', 'off', true);
+  ${referencing('listed')}
+  SELECT listed || coalesce(array_agg(rel ORDER BY rel::regclass::text), '{}'::oid[]),
+         string_agg(rel::regclass::text, ', ' ORDER BY rel::regclass::text)
+    INTO target, outside
+    FROM ref WHERE rel <> ALL (listed);
+  IF outside IS NOT NULL AND NOT cascade_ok THEN
+    RAISE EXCEPTION 'cleanDb: cannot truncate a table referenced in a foreign key constraint: % references a listed table and is not in the list', outside
+      USING ERRCODE = '0A000', HINT = 'Add the table to this TRUNCATE list in src/test/helpers.ts cleanDb.';
+  END IF;
+  EXECUTE 'LOCK TABLE '
+    || (SELECT string_agg(u.rel::regclass::text, ', ' ORDER BY u.ord) FROM unnest(target) WITH ORDINALITY AS u(rel, ord))
+    || ' IN ACCESS EXCLUSIVE MODE';
+  FOREACH one IN ARRAY target LOOP
+    EXECUTE 'SELECT EXISTS (SELECT 1 FROM ' || one::regclass::text || ')' INTO has_row;
+    IF has_row THEN busy := busy || one; END IF;
+  END LOOP;
+  IF cardinality(busy) = 0 THEN RETURN; END IF;
+  ${referencing('busy')}
+  SELECT string_agg(u.rel::regclass::text, ', ' ORDER BY u.ord) INTO doomed
+    FROM unnest(target) WITH ORDINALITY AS u(rel, ord)
+    WHERE u.rel IN (SELECT ref.rel FROM ref);
+  EXECUTE 'TRUNCATE TABLE ' || doomed;
+END
+$clean_db$`;
+}
+
 /**
  * #3835: wait until no other backend of THIS database is mid-statement or
  * holding an open transaction. cleanDb's TRUNCATEs take AccessExclusive one
@@ -153,7 +246,7 @@ export async function cleanDb(db: PrismaClient): Promise<void> {
   // nothing cascades it away — key generations would leak between tests otherwise.
   // #3835: no leftover writer may overlap this TRUNCATE (quiesce, then lock `nodes` first).
   // #3997: secret_events and secret_owner_tombstones are FK-free and append-only by trigger (a row DELETE is refused), so test cleanup truncates them.
-  await truncateAfterQuiescence('TRUNCATE TABLE node_signatures, stamp_signing_keys, signing_requests, passkey_credentials, worker_reference_fences, user_deletion_audits, agent_clone_audits, user_api_key_deletions, secret_events, secret_owner_tombstones CASCADE');
+  await truncateAfterQuiescence(truncateRowsSql(['node_signatures', 'stamp_signing_keys', 'signing_requests', 'passkey_credentials', 'worker_reference_fences', 'user_deletion_audits', 'agent_clone_audits', 'user_api_key_deletions', 'secret_events', 'secret_owner_tombstones'], { cascade: true }));
   // Pending first-party login states (FK-free; keyed on the OAuth state).
   await db.pendingLoginState.deleteMany();
   // #1079 — the URN alias map. Deliberately FK-FREE: it must outlive the row it
@@ -173,7 +266,7 @@ export async function cleanDb(db: PrismaClient): Promise<void> {
   await db.hadronServer.deleteMany();
   // Spec 046 — usage metering. Price rows are cleared LAST, with the usage events that reference them (#5021).
   // #5010: the ledger is append-only by trigger (a row DELETE is refused); TRUNCATE fires no row trigger.
-  await db.$executeRawUnsafe('TRUNCATE credit_ledger_entries');
+  await db.$executeRawUnsafe(truncateRowsSql(['credit_ledger_entries']));
   // Spec 043 — Slack integration (receipts have no FK; connections FK org + app).
   await db.slackEventReceipt.deleteMany();
   await db.slackConnection.deleteMany();
@@ -218,7 +311,12 @@ export async function cleanDb(db: PrismaClient): Promise<void> {
   // fires no row triggers. #1706: agent_team_alarm_schedule references the events, so it is
   // truncated with them. #1708: so is worker_delivery_task_events, for the same reason.
   // #2022: a task's stop holds go with it.
-  await db.$executeRawUnsafe('TRUNCATE alarm_escalation_ends, dark_worker_episodes, lead_cadence_episodes, lead_cadence_clocks, post_limit_episodes, host_sweep_episodes, saturation_episodes, team_dark_episodes, host_delivery_episodes, host_delivery_acks, host_sweep_runs, start_failing_episodes, relaunch_stuck_episodes, worker_delivery_task_events, agent_team_alarm_schedule, agent_team_events, automation_adoption_events, secret_read_clients, grant_events, grant_signatures, grant_selection_signatures, grant_signing_selections, grant_signing_requests, grants, agent_task_stop_holds, agent_match_outcomes, agent_task_counters, agent_task_blockers, agent_tasks');
+  await db.$executeRawUnsafe(truncateRowsSql([
+    'alarm_escalation_ends', 'dark_worker_episodes', 'lead_cadence_episodes', 'lead_cadence_clocks', 'post_limit_episodes', 'host_sweep_episodes', 'saturation_episodes',
+    'team_dark_episodes', 'host_delivery_episodes', 'host_delivery_acks', 'host_sweep_runs', 'start_failing_episodes', 'relaunch_stuck_episodes',
+    'worker_delivery_task_events', 'agent_team_alarm_schedule', 'agent_team_events', 'automation_adoption_events', 'secret_read_clients', 'grant_events', 'grant_signatures', 'grant_selection_signatures',
+    'grant_signing_selections', 'grant_signing_requests', 'grants', 'agent_task_stop_holds', 'agent_match_outcomes', 'agent_task_counters', 'agent_task_blockers', 'agent_tasks',
+  ]));
   // #974 Workers before agents: workers_agent_id_fkey is RESTRICT.
   await db.worker.deleteMany();
   await db.node.deleteMany();
@@ -297,14 +395,20 @@ export async function cleanDb(db: PrismaClient): Promise<void> {
   // RESTRICTs, which is why price rows are cleared here and not earlier.
   // #5024: cost corrections restrict the deletion of the units and price rows they name, and a trigger refuses a row DELETE;
   // TRUNCATE (a referencing table may be truncated alone) clears them first.
-  await db.$executeRawUnsafe('TRUNCATE usage_cost_corrections');
+  await db.$executeRawUnsafe(truncateRowsSql(['usage_cost_corrections']));
   await db.usageEvent.deleteMany();
   // #5021: price rows are kept by trigger (a row DELETE is refused); TRUNCATE fires no row trigger. Postgres
   // refuses to truncate a table another table references unless both are truncated, so usage_events joins it
   // (already empty: the deleteMany above ran its rollup triggers). The order is usage_cost_corrections (already
   // emptied above), then usage_events before ai_model_prices, the order a late usage insert takes those two, so
   // they cannot deadlock (#5679 item 2).
-  await db.$executeRawUnsafe('TRUNCATE usage_cost_corrections, usage_events, ai_model_prices');
+  await db.$executeRawUnsafe(truncateRowsSql(['usage_cost_corrections', 'usage_events', 'ai_model_prices']));
+  // usage_activity_cells: the rollup's cells were only ever emptied by usage_events' AFTER TRUNCATE trigger, which a
+  // bare TRUNCATE fired on every cleanDb. truncateRowsSql leaves an empty usage_events alone, so the trigger no longer
+  // fires then, and cells can outlive their events (a cell kept above zero, one a test wrote itself). A statement of
+  // its own, after the events: in the list above, a truncate of both would have the trigger truncate the cells a
+  // second time inside the statement that holds them open, which Postgres refuses (55006).
+  await db.$executeRawUnsafe(truncateRowsSql(['usage_activity_cells']));
   // The price cache describes rows that no longer exist: a cached row's id would make the next unit's insert
   // fail its price-row key (#5021), so the cache is reset with the table.
   clearPriceCache();
