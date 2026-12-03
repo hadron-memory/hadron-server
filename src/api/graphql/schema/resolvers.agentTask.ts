@@ -2349,8 +2349,10 @@ export const agentTaskMutations = {
     const named = <K extends keyof CloneInput>(k: K): boolean => ov[k] !== undefined;
     // #4856 (gate ruling, issue comment 7353940207): only the source's owner chain sets or changes the stated end
     // conditions on a clone, as on update; anyone else who may clone (its assignee, say) keeps the source's by omission.
+    // Asked here to refuse early, and again inside the write transaction (below), which decides.
+    const cloneOverrideRefused = () => taskError('TASK_NOT_OWNER', "Only the task's owner, a worker the owner reports to, or whoever manages the App, sets the end conditions of its clone; leave endConditions out to keep the source's.", { taskId });
     if (ov.endConditions != null && !(await mayDirectTask(ctx.db as unknown as Prisma.TransactionClient, ctx, readable.app, readable.actor, src))) {
-      throw taskError('TASK_NOT_OWNER', "Only the task's owner, a worker the owner reports to, or whoever manages the App, sets the end conditions of its clone; leave endConditions out to keep the source's.", { taskId });
+      throw cloneOverrideRefused();
     }
     // The parent: a parent the call names; else, when the call names none (parentTaskRef: null), a root; else the
     // source's own. A project stays a project, and a task under AT0 or under an ended parent goes under AT0.
@@ -2397,8 +2399,16 @@ export const agentTaskMutations = {
       propertiesCopied: !named('properties'),
       requirements: named('requirements') ? undefined : ((src.requirements as Prisma.JsonValue | null) ?? null),
     };
-    const made = await inTaskWriteTx(ctx, p.app, p.actor, p.refused, (tx, txCtx, app) => applyTaskCreate(tx, txCtx, app, p),
-      { lockWorkerIds: [p.lockedAssignee], taskGraph: 'shared' });
+    const made = await inTaskWriteTx(ctx, p.app, p.actor, p.refused, async (tx, txCtx, app) => {
+      // #4856 (LOCAL delta F1): the override's authority is judged under the transaction's authority anchors and the
+      // reportsTo graph lock, on the source's owner as it stands now, so a demotion or a chain change that lands after
+      // the early check above refuses here instead of writing the clone.
+      if (ov.endConditions != null) {
+        const owner = await tx.agentTask.findUnique({ where: { id: src.id }, select: { ownerWorkerId: true, ownerUserId: true } });
+        if (!owner || !(await mayDirectTask(tx, txCtx, app, readable.actor, owner))) throw cloneOverrideRefused();
+      }
+      return applyTaskCreate(tx, txCtx, app, p);
+    }, { lockWorkerIds: [p.lockedAssignee], taskGraph: 'shared' });
     if (made.queued) await matchAfterChange(ctx.db, p.app.id);
     const created = await afterTaskCreate(ctx, info, made.id, p.warn, made.row.assigneeWorkerId != null);
     if (p.actor.kind === 'worker' && ctx.sessionId) await touchSessionIfLive(ctx.db as never, ctx.sessionId, p.actor.workerId);
