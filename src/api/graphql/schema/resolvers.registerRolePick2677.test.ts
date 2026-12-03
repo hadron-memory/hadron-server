@@ -117,7 +117,7 @@ describe('#2677 matchable and named-retired pins', () => {
   });
 });
 
-describe('#2677 routing order: named, role holder, coordinator, managers, empty', () => {
+describe('#2677 routing order: named, role holder, subscriber, managers, empty', () => {
   it('a named worker wins over the least-recently-assigned holder only when it is a candidate AND free (cor:agt:110:05)', async () => {
     const holder = await worker('Holder'); const named = await worker('Named', teamAgentId, 'engineer'); await bind(holder); await bind(named);
     await lastAssigned(named, 9); // the pick would choose Holder

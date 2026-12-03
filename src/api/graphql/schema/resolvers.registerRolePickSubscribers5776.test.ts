@@ -99,7 +99,7 @@ describe('#5776 step 3: the subscriber route', () => {
     expect((await pick(admin.id)).entries.every((e: any) => e.kind === 'USER')).toBe(true);
   });
 
-  it('2b. a ticker that does not carry the code, or is disabled, deleted or in another App, subscribes nobody', async () => {
+  it('2b. a ticker that does not carry the code, or is disabled or deleted, or exists only in another App, subscribes nobody', async () => {
     await db.ticker.deleteMany({ where: { appId: app.id } });
     const s = await subscriber('Sue');
     for (const t of [
@@ -107,6 +107,11 @@ describe('#5776 step 3: the subscriber route', () => {
       () => mkTicker(app.id, TICKER, ['alarm:stall.no-progress']),
       () => mkTicker(app.id, TICKER, [`alarm:${CODE}`], { enabled: false }),
       () => mkTicker(app.id, TICKER, [`alarm:${CODE}`], { deletedAt: new Date() }),
+      async () => { // the only ticker of that name is another App's: it never resolves here
+        const o = await db.organization.create({ data: { id: generateId(), name: 'O3', urn: `o3-${generateId().toLowerCase()}.example` } });
+        const oa = await db.app.create({ data: { id: generateId(), organizationId: o.id, name: 'Elsewhere', urn: `${o.urn}:team` } });
+        await mkTicker(oa.id);
+      },
     ]) {
       await db.ticker.deleteMany({ where: { appId: app.id } });
       await t();
@@ -182,7 +187,11 @@ describe('#5776 step 3: the subscriber route', () => {
   it('does not consult the deprecated registerPickRoles list', async () => {
     const coordAgent = await roleAgent('Listed'); await installAgent(coordAgent);
     const w = await worker('Cora', coordAgent, 'coordinator'); await bind(w, coordAgent, 'coordinator');
-    await db.app.update({ where: { id: app.id }, data: { registerPickRoles: ['coordinator'] } as any }).catch(() => undefined);
-    expect(ids(await pick(admin.id))).not.toContain(`WORKER:${w.id}`);
+    // The list names the worker's own role and holds it on the App; step 3 still must not read it.
+    await db.agentTaskStallSchedule.upsert({ where: { appId: app.id }, create: { appId: app.id, registerPickRoles: ['coordinator'] }, update: { registerPickRoles: ['coordinator'] } });
+    expect((await db.agentTaskStallSchedule.findUniqueOrThrow({ where: { appId: app.id } })).registerPickRoles).toEqual(['coordinator']);
+    const r = await pick(admin.id);
+    expect(ids(r)).not.toContain(`WORKER:${w.id}`);
+    expect(r.entries.every((e: any) => e.kind === 'USER')).toBe(true);
   });
 });

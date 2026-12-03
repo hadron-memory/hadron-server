@@ -29,6 +29,7 @@ function reasonNamesCode(reason: string, code: string): boolean {
 async function subscribedWorkerIds(
   tx: Prisma.TransactionClient, appId: string, states: Array<{ id: string }>, agentOf: Map<string, string>, code: string,
 ): Promise<string[]> {
+  // createdAt is not on the matcher's state; the subscription's effective time needs it (#5793).
   const rows = await tx.worker.findMany({ where: { id: { in: states.map((w) => w.id) }, appId }, select: { id: true, createdAt: true } });
   const workers = rows.flatMap((w) => { const agentId = agentOf.get(w.id); return agentId ? [{ id: w.id, agentId, createdAt: w.createdAt }] : []; });
   const subs = await resolveRoleAgentTickers(tx, appId, workers);
