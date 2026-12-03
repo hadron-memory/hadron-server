@@ -11341,11 +11341,11 @@ export const typeDefs = `#graphql
     than 366 days is clamped by moving from forward.
 
     #5607 (hrn:node:hadronmemory.com:specs:cor:dmo:080:02): reads older than 90 days are folded and kept as
-    15-minute counts, so counts are exact for whole 15-minute cells. A window edge that falls inside a
-    15-minute cell lying wholly before the fold boundary counts that whole cell, reads and writes (on from and
-    on to alike, at most 15 minutes each side), so two adjacent windows split inside such a cell both count it:
-    the tiling above holds only for windows inside the last 90 days or split on 15-minute edges. A window inside
-    the last 90 days is exact as before.
+    15-minute counts with no time inside the cell. Writes, and reads that are still kept, are always counted
+    exactly. A window edge that falls inside a 15-minute cell lying wholly before the fold boundary counts that
+    cell's folded reads whole (on from and on to alike, at most 15 minutes each side), so two adjacent windows
+    split inside such a cell both count its folded reads: for folded reads the tiling above holds only for
+    windows split on 15-minute edges. A window inside the last 90 days is exact as before.
     """
     usageActivity(
       "Window start, inclusive. Default: to minus 7 days."

@@ -191,14 +191,23 @@ export function startUsageReadFoldLoop(
 }
 
 if (isProcessEntry(import.meta.url)) {
-  const { db } = await import('../integrations/db/client.js');
-  try {
-    console.log(JSON.stringify(await foldReadUsageEvents(db, { apply: process.argv.includes('--apply') })));
-  } catch (err) {
-    // The loop's policy for a hand run too: the class only, never a message that can carry connection or query text.
+  // The loop's policy for a hand run too: the class only, never a message that can carry connection or query text.
+  // Loading the client, the fold and the disconnect all sit under it, so no failure reaches Node's default output.
+  const fail = (err: unknown) => {
     console.error(`usage_read_fold.failed error=${errorClass(err)}`);
     process.exitCode = 1;
-  } finally {
-    await db.$disconnect();
+  };
+  let client: { $disconnect(): Promise<void> } | null = null;
+  try {
+    const { db } = await import('../integrations/db/client.js');
+    client = db;
+    console.log(JSON.stringify(await foldReadUsageEvents(db, { apply: process.argv.includes('--apply') })));
+  } catch (err) {
+    fail(err);
+  }
+  try {
+    await client?.$disconnect();
+  } catch (err) {
+    fail(err);
   }
 }

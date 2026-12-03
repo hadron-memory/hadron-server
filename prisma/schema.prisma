@@ -2456,9 +2456,9 @@ model UsageNodeReadDay {
 /// not yet reached) can lie below it, and no folded read lies above it. Null until a batch first commits. Always the
 /// start of a UTC day.
 ///
-/// Readers use it to know where the cells alone hold the reads: the usage-activity reader counts a 15-minute edge cell
-/// wholly before it as a whole cell, and the rollup's drift check, backfill and the account merge leave cells before it
-/// to the cells.
+/// Readers use it to know where the cells alone hold the reads: in a 15-minute edge cell wholly before it, the
+/// usage-activity reader counts the folded reads (the cell's reads minus those still raw) whole and the rest exactly,
+/// and the rollup's drift check, backfill and the account merge leave cells before it to the cells.
 model UsageReadFoldState {
   id           Int       @id @default(1)
   foldedBefore DateTime? @map("folded_before")
