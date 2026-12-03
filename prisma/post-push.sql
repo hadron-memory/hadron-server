@@ -1119,12 +1119,6 @@ CREATE OR REPLACE FUNCTION hadron_secret_change_revision() RETURNS trigger LANGU
 BEGIN NEW.change_revision := OLD.change_revision + 1; RETURN NEW; END $$;
 DROP TRIGGER IF EXISTS secret_change_revision ON secrets;
 CREATE TRIGGER secret_change_revision BEFORE UPDATE ON secrets FOR EACH ROW EXECUTE FUNCTION hadron_secret_change_revision();
--- #3689 (#3910 F1): app_runs.agent_id is NOT NULL in the database but optional in schema.prisma, so a build serving the
--- old nullable column after an HDPRF-refused migration (#3770) can still read the retained agentless runs. `db push`
--- therefore leaves it nullable; this restores the guarantee the 20261117500000_app_run_agent_required migration states.
--- app-run-agent-pre-push.sql has already filled or deleted every agentless run before the push.
-ALTER TABLE app_runs ALTER COLUMN agent_id SET NOT NULL;
-
 -- #3998 (S3 of #3991): secret read clients (after grants and secrets exist). Verbatim with migration 20261118100100_secret_read_clients.
 \ir secret-read-clients-invariants.sql
 
