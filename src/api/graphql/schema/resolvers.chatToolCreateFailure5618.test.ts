@@ -503,4 +503,15 @@ describe('a refused create whose tool id a TERMINAL intent already names records
     await db.chatToolTeardownIntent.deleteMany({ where: { kind: 'telegram', toolConnectionId: 'tool-rq-tg', state: 'PENDING' } });
     expect(await requeueCappedChatToolTeardowns(db, { id: capped.id })).toBe(1);
   });
+
+  it('requeue-all with two CAPPED rows for one key requeues only the newest and does not fault (LOCAL P2, #6078)', async () => {
+    const older = await seedTerminalIntent('telegram', 'tool-two-tg', 'CAPPED');
+    await db.chatToolTeardownIntent.update({ where: { id: older.id }, data: { createdAt: new Date(Date.now() - 60_000) } });
+    const newer = await seedTerminalIntent('telegram', 'tool-two-tg', 'CAPPED');
+    const unrelated = await seedTerminalIntent('slack', 'tool-other-sl', 'CAPPED'); // an unrelated key in the same batch must still requeue
+    expect(await requeueCappedChatToolTeardowns(db, { all: true })).toBe(2);
+    expect((await db.chatToolTeardownIntent.findUniqueOrThrow({ where: { id: unrelated.id } })).state).toBe('PENDING');
+    expect((await db.chatToolTeardownIntent.findUniqueOrThrow({ where: { id: newer.id } })).state).toBe('PENDING');
+    expect((await db.chatToolTeardownIntent.findUniqueOrThrow({ where: { id: older.id } })).state).toBe('CAPPED');
+  });
 });

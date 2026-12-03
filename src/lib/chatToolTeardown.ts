@@ -398,16 +398,21 @@ export async function chatToolTeardownSweepTick(
 /**
  * The operator's lever: put CAPPED intents back in the retry from a clean count (one by id, or every one). Returns how many. A capped
  * intent whose registration a fresh PENDING intent already names (#5629) is left capped: that one is already being retried, and a
- * second PENDING row for the key would break the PENDING-only unique index.
+ * second PENDING row for the key would break the PENDING-only unique index. When several CAPPED rows share a key, only the newest
+ * is requeued (the others stay capped as history).
  */
 export async function requeueCappedChatToolTeardowns(db: PrismaClient, opts: { id: string } | { all: true }): Promise<number> {
-  const where = 'id' in opts ? Prisma.sql`id = ${opts.id} AND` : Prisma.empty;
+  const where = 'id' in opts ? Prisma.sql`c.id = ${opts.id} AND` : Prisma.empty;
+  // ONE row per (kind, tool id): the newest capped one. Two capped rows for a key (an old one and a fresh intent that capped too,
+  // #5629) must not both go PENDING in one statement, or the PENDING-only unique index raises 23505 and rolls the batch back.
   const rows = await db.$queryRaw<Array<{ id: string }>>`
     UPDATE chat_tool_teardown_intents SET state = 'PENDING', attempts = 0, last_attempt_at = NULL, capped_at = NULL
-    WHERE ${where} state = 'CAPPED'
-      AND NOT EXISTS (SELECT 1 FROM chat_tool_teardown_intents p
-                      WHERE p.kind = chat_tool_teardown_intents.kind AND p.tool_connection_id = chat_tool_teardown_intents.tool_connection_id
-                        AND p.state = 'PENDING')
+    WHERE state = 'CAPPED' AND id IN (
+      SELECT DISTINCT ON (c.kind, c.tool_connection_id) c.id FROM chat_tool_teardown_intents c
+      WHERE ${where} c.state = 'CAPPED'
+        AND NOT EXISTS (SELECT 1 FROM chat_tool_teardown_intents p
+                        WHERE p.kind = c.kind AND p.tool_connection_id = c.tool_connection_id AND p.state = 'PENDING')
+      ORDER BY c.kind, c.tool_connection_id, c.created_at DESC, c.id DESC)
     RETURNING id`;
   return rows.length;
 }
