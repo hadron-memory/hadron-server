@@ -85,22 +85,24 @@ export async function namedSessionOfRequest(
   auth: AuthContext,
   headerValue: string | string[] | undefined,
   body: unknown,
-): Promise<{ name: string | null; conflict: boolean }> {
+): Promise<{ name: string | null; resolvedId: boolean; conflict: boolean }> {
   const { header, args, unnamedCalls, endIds } = sessionNamesOfRequest(headerValue, body);
   const names = [...new Set([...(header ? [header] : []), ...args])];
-  if (names.length === 0) return { name: null, conflict: false };
-  if (!header && args.length > 0 && unnamedCalls > 0) return { name: null, conflict: true };
+  if (names.length === 0) return { name: null, resolvedId: false, conflict: false };
+  if (!header && args.length > 0 && unnamedCalls > 0) return { name: null, resolvedId: false, conflict: true };
   // The SAME resolver binding uses (id first, then handle), so the conflict check and the bind agree on every name.
-  const canonical = async (raw: string): Promise<string> =>
-    (await resolveNamedSessionBinding(db, auth, raw, { typedSupersededRefusal: false }))?.sessionId ?? raw;
-  const first = await canonical(names[0]);
+  // Each name is resolved ONCE here; `null` means it resolved to no session of the caller's, so it stands for itself.
+  const resolve = async (raw: string): Promise<string | null> =>
+    (await resolveNamedSessionBinding(db, auth, raw, { typedSupersededRefusal: false }))?.sessionId ?? null;
+  const firstId = await resolve(names[0]);
+  const first = firstId ?? names[0];
   for (const other of [...names.slice(1), ...endIds]) {
-    if ((await canonical(other)) !== first) return { name: null, conflict: true };
+    if (((await resolve(other)) ?? other) !== first) return { name: null, resolvedId: false, conflict: true };
   }
-  // Hand the dispatcher the session id this check resolved (the raw name when it resolved to none), so the name is
-  // resolved ONCE per request: a handle freed or re-minted between this check and the bind can no longer send the bind
-  // to a different session than the one the check agreed on.
-  return { name: first, conflict: false };
+  // Hand the dispatcher the session id this check resolved, so a name is resolved ONCE per request, and tell it so
+  // (`resolvedId`): the bind then takes that id ONLY. A session that ended since is refused, never retried as a handle,
+  // or a handle equal to that id would send the call to another of the caller's sessions.
+  return { name: first, resolvedId: firstId !== null, conflict: false };
 }
 
 /**

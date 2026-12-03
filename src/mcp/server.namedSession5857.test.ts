@@ -18,6 +18,7 @@ import { generateId } from '../lib/id.js';
 import { mintUserApiKey } from '../middleware/auth.js';
 import { closeServerIfStarted, createServerOnCleanDb } from '../test/startServerFixture.js';
 import { SESSIONLESS_NO_SESSION_ARGUMENT_TOOLS } from './server.js';
+import { bindNamedSession } from '../middleware/auth.js';
 import { deriveSessionSelection, namedSessionOfRequest, saveSessionSelection } from '../lib/mcpNamedSession.js';
 
 let server: Server;
@@ -405,10 +406,22 @@ describe('#5857 H1: the header and the argument (cor:aut:020:02, cor:acl:020:01)
     const auth = { userId: user.id, roles: ['READER'] } as never;
     const s1 = await mkSession({ handle: 'solid-marmot-61' });
     const body = call('hadron_list_memories', { session: 'solid-marmot-61' });
-    expect(await namedSessionOfRequest(db, auth, undefined, body)).toEqual({ name: s1.id, conflict: false });
+    expect(await namedSessionOfRequest(db, auth, undefined, body)).toEqual({ name: s1.id, resolvedId: true, conflict: false });
     // a name that resolves to none stands for itself
     expect(await namedSessionOfRequest(db, auth, undefined, call('hadron_list_memories', { session: 'no-such-name' })))
-      .toEqual({ name: 'no-such-name', conflict: false });
+      .toEqual({ name: 'no-such-name', resolvedId: false, conflict: false });
+  });
+
+  it('a session that ends after the check is refused, never retried as a handle that equals its id (Joost D1)', async () => {
+    const auth = (): never => ({ userId: user.id, roles: ['READER'] } as never);
+    const a = await mkSession({ id: 'ember-wolf-77' });
+    const b = await mkSession({ handle: 'ember-wolf-77' });
+    const checked = await namedSessionOfRequest(db, auth(), undefined, call('hadron_list_memories', { session: a.id }));
+    expect(checked).toEqual({ name: a.id, resolvedId: true, conflict: false });
+    await db.session.update({ where: { id: a.id }, data: { endedAt: new Date() } }); // A ends between the check and the bind
+    expect(await bindNamedSession(db, auth(), checked.name!, { idOnly: checked.resolvedId })).toBeNull();
+    // without idOnly the same name WOULD fall back to B: the guard is what refuses it
+    expect(await bindNamedSession(db, auth(), checked.name!)).toBe(b.id);
   });
 
   it('an empty header names nothing', async () => {

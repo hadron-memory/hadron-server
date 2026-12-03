@@ -337,10 +337,12 @@ async function validateNamedSession(
  */
 export async function resolveNamedSessionBinding(
   db: PrismaClient, ctx: AuthContext, name: string,
-  { typedSupersededRefusal = true }: { typedSupersededRefusal?: boolean } = {},
+  { typedSupersededRefusal = true, idOnly = false }: { typedSupersededRefusal?: boolean; idOnly?: boolean } = {},
 ): Promise<SessionBinding | null> {
   const byId = await validateNamedSession(db, ctx, name, typedSupersededRefusal);
-  if (byId || !ctx.userId) return byId;
+  // `idOnly`: the name is already a session id this request resolved. If that session has since ended it is REFUSED,
+  // never retried as a handle, or a handle equal to that id would hand the call to another of the caller's sessions.
+  if (byId || idOnly || !ctx.userId) return byId;
   const row = await db.session.findFirst({
     where: { userId: ctx.userId, handle: normalizeSessionHandle(name), endedAt: null, deletedAt: null },
     select: { id: true },
@@ -348,8 +350,10 @@ export async function resolveNamedSessionBinding(
   return row ? validateNamedSession(db, ctx, row.id, typedSupersededRefusal) : null;
 }
 
-export async function bindNamedSession(db: PrismaClient, ctx: AuthContext, name: string): Promise<string | null> {
-  const binding = await resolveNamedSessionBinding(db, ctx, name);
+export async function bindNamedSession(
+  db: PrismaClient, ctx: AuthContext, name: string, { idOnly = false }: { idOnly?: boolean } = {},
+): Promise<string | null> {
+  const binding = await resolveNamedSessionBinding(db, ctx, name, { idOnly });
   publishUser(ctx.userId ?? null);
   if (!binding) {
     ctx.sessionBindingRefused = true;
