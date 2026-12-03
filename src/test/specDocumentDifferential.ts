@@ -60,6 +60,7 @@ export const losers = (body: string): string[] => READERS.filter((r) => !lives(b
  * tokenizer fragments, block starts at a line head, and, per findings:fuzz-alphabet-must-hold-the-new-rules-triggers, each trigger of the
  * shape under study joined to what it can uncover (`<!` and `</` before every raw-text name, a bare CR before each block start).
  */
+// `'\r'` is listed twice on purpose (weighting toward the shape under study); removing it changes every seed's corpus.
 export const ALPHABET: readonly string[] = [
   '<!', '</', '<!-', '<!--', '-->', '<![CDATA[', ']]>', '<?', '?>', '<?>', '<!x', '<!DOCTYPE html>', '<', '>', '/>',
   '<script>', '</script>', '<style>', '</style>', '<textarea>', '</textarea>', '<title>', '</title>', '<xmp>', '</xmp>',
@@ -69,6 +70,13 @@ export const ALPHABET: readonly string[] = [
   '\r<script>', '\r<style>', '\r<div>', '\r<!--', '\r<![CDATA[', '\r<?', '\r<!x', '\r    ',
   '<!<script>', '<!<style>', '<!<title>', '<!<textarea>', '</<script>', '</<style>',
 ];
+
+/** A short hash of an alphabet (FNV-1a over its JSON), stored in each fixture so a changed alphabet is caught, not silently re-seeded. */
+export function alphabetHash(alphabet: readonly string[] = ALPHABET): string {
+  let h = 0x811c9dc5;
+  for (const ch of JSON.stringify(alphabet)) h = Math.imul(h ^ ch.charCodeAt(0), 0x01000193) >>> 0;
+  return h.toString(16).padStart(8, '0');
+}
 
 /** A seeded corpus: `count` bodies of 1 to `maxLen` fragments. */
 export function* corpus(seed: number, count: number, maxLen = 8, alphabet: readonly string[] = ALPHABET): Generator<string> {
@@ -158,19 +166,34 @@ export const bareCrAsLfWhenEscapeMeetsCrLedType1: Escaper = (body) => {
 };
 
 /**
- * Union variant: escape every character either main or the bare-CR reading escapes (more escaping, never less), then run main's pass to a
- * fixed point on the result, so whatever the extra escapes uncover is judged too.
+ * The offsets of `input` that the pass escaped in `output` (each such character written as its reference, every other character as it was).
+ * A parallel walk like {@link reapply}, so a literal `&lt;` already in `input` is read as four characters, never as an escape.
+ */
+export function escapedOffsets(input: string, output: string): Set<number> {
+  const at = new Set<number>();
+  let j = 0;
+  for (let i = 0; i < input.length; i += 1) {
+    const ref = REFS[input[i]];
+    if (ref !== undefined && output.startsWith(ref, j) && !output.startsWith(input[i], j)) { at.add(i); j += ref.length; continue; }
+    if (output[j] !== input[i]) throw new Error(`escapedOffsets: the pass changed more than an escapable character at ${i} of ${JSON.stringify(input)}`);
+    j += 1;
+  }
+  if (j !== output.length) throw new Error('escapedOffsets: output longer than the input');
+  return at;
+}
+
+/**
+ * Union variant: escape, in the body as written, every character that main's pass or the bare-CR reading escapes (more escaping, never
+ * less), then run main's pass once more on the result, so whatever the extra escapes uncover is judged too. That last call is itself a fixed
+ * point (`escapeUnterminatedHtml` rescans until nothing is left: its own contract), so the union's output is stable under main's pass; it is
+ * not iterated against the bare-CR reading again.
  */
 export const unionWithBareCrAsLf: Escaper = (body) => {
   const a = escapeUnterminatedHtml(body);
   const b = bareCrAsLf(body);
   if (a === b) return a;
-  const twinA = a.replace(/&lt;|&#96;|&#126;/g, (m) => ({ '&lt;': '\u0001', '&#96;': '\u0002', '&#126;': '\u0003' })[m]!);
-  const twinB = b.replace(/&lt;|&#96;|&#126;/g, (m) => ({ '&lt;': '\u0001', '&#96;': '\u0002', '&#126;': '\u0003' })[m]!);
+  const at = new Set([...escapedOffsets(body, a), ...escapedOffsets(body, b)]);
   let merged = '';
-  for (let i = 0; i < body.length; i += 1) {
-    const c = twinA[i] < ' ' ? twinA[i] : twinB[i] < ' ' && twinB[i] !== '\r' && twinB[i] !== '\n' && twinB[i] !== '\t' ? twinB[i] : body[i];
-    merged += c === '\u0001' ? '&lt;' : c === '\u0002' ? '&#96;' : c === '\u0003' ? '&#126;' : c;
-  }
+  for (let i = 0; i < body.length; i += 1) merged += at.has(i) ? REFS[body[i]] : body[i];
   return escapeUnterminatedHtml(merged);
 };

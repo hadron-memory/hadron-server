@@ -1,6 +1,7 @@
 {
   "command": "pnpm tsx scripts/spec-document-differential.ts --variant narrow-type1 --seeds 1,2,3 --count 8000 --max-len 8 --fixture <path>",
   "variant": "narrow-type1",
+  "alphabet": "3f3566e2",
   "seeds": [
     1,
     2,

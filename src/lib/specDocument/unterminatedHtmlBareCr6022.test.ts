@@ -10,13 +10,19 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {
-  bareCrAsLf, bareCrAsLfWhenEscapeMeetsCrLedType1, corpus, differential, losers, READERS, reapply, unionWithBareCrAsLf, type Escaper,
+  alphabetHash, bareCrAsLf, bareCrAsLfWhenEscapeMeetsCrLedType1, corpus, differential, escapedOffsets, losers, READERS, reapply, unionWithBareCrAsLf,
+  type Escaper,
 } from '../../test/specDocumentDifferential.js';
 import { escapeUnterminatedHtml } from './unterminatedHtml.js';
 
-interface Fixture { command: string; variant: string; regressions: { body: string; reader: string; lfTwin: string }[] }
+interface Fixture { command: string; variant: string; alphabet: string; seeds: number[]; count: number; maxLen: number; regressions: { body: string; reader: string; lfTwin: string }[] }
 const load = (name: string): Fixture => JSON.parse(readFileSync(new URL(`./__fixtures__/${name}`, import.meta.url), 'utf8')) as Fixture;
-const VARIANTS: Record<string, Escaper> = { 'bare-cr-as-lf': bareCrAsLf, 'narrow-type1': bareCrAsLfWhenEscapeMeetsCrLedType1 };
+const VARIANTS: Record<string, Escaper> = { 'bare-cr-as-lf': bareCrAsLf, 'narrow-type1': bareCrAsLfWhenEscapeMeetsCrLedType1, union: unionWithBareCrAsLf };
+const variantOf = (fx: Fixture): Escaper => {
+  if (!Object.hasOwn(VARIANTS, fx.variant)) throw new Error(`fixture names an unknown variant ${JSON.stringify(fx.variant)}`);
+  return VARIANTS[fx.variant];
+};
+const regenerate = (fx: Fixture): string => `regenerate it: ${fx.command.replace('<path>', 'src/lib/specDocument/__fixtures__/<this file>')}`;
 
 describe('#6022: the shape (a stated limit on main)', () => {
   const body = '<!<style><!\r<script><!--</style>';
@@ -31,6 +37,12 @@ describe('#6022: the shape (a stated limit on main)', () => {
     expect(losers(bareCrAsLf(body))).toEqual([]);
     expect(bareCrAsLfWhenEscapeMeetsCrLedType1(body)).toBe(bareCrAsLf(body));
   });
+  it('the union variant (main\'s escapes plus the bare-CR reading\'s, then main\'s pass) keeps it too, and is stable under main\'s pass', () => {
+    const out = unionWithBareCrAsLf(body);
+    expect(out).toBe('<!&lt;style>&lt;!\r&lt;script>&lt;!--</style>');
+    expect(losers(out)).toEqual([]);
+    expect(escapeUnterminatedHtml(out)).toBe(out);
+  });
 });
 
 describe('#6022: the variants are built without touching the walk', () => {
@@ -42,6 +54,20 @@ describe('#6022: the variants are built without touching the walk', () => {
       expect(unionWithBareCrAsLf(lf)).toBe(escapeUnterminatedHtml(lf));
     }
   });
+  it('the union of a bare-CR corpus is stable under main\'s pass and escapes at least what each side escapes', () => {
+    for (const b of corpus(5, 300)) {
+      const out = unionWithBareCrAsLf(b);
+      expect(escapeUnterminatedHtml(out)).toBe(out);
+      if (out === escapeUnterminatedHtml(b)) continue;
+      const tail = (x: string): number => (x.match(/&lt;|&#96;|&#126;/g) ?? []).length;
+      expect(tail(out)).toBeGreaterThanOrEqual(Math.max(tail(escapeUnterminatedHtml(b)), tail(bareCrAsLf(b))));
+    }
+  });
+  it('escapedOffsets reads a literal `&lt;` in the input as text, not as an escape', () => {
+    expect([...escapedOffsets('&lt;<b', '&lt;&lt;b')]).toEqual([4]);
+    expect([...escapedOffsets('a`b', 'a&#96;b')]).toEqual([1]);
+    expect(() => escapedOffsets('ab', 'ac')).toThrow(/changed more than an escapable character/);
+  });
   it('reapply carries the twin\'s escapes (`&lt;`, `&#96;`, `&#126;`) back onto the CRs as written, and refuses any other change', () => {
     expect(reapply('a\r<b\r```', 'a\n<b\n```', 'a\n&lt;b\n&#96;&#96;&#96;')).toBe('a\r&lt;b\r&#96;&#96;&#96;');
     expect(() => reapply('a\rb', 'a\nb', 'a\nc')).toThrow(/changed more than an escapable character/);
@@ -51,13 +77,21 @@ describe('#6022: the variants are built without touching the walk', () => {
 describe.each([
   ['bareCr6022.bareCrAsLf.json', 57],
   ['bareCr6022.narrow.json', 12],
+  ['bareCr6022.union.json', 2],
 ] as Array<[string, number]>)('#6022: the regressing pairs of %s', (name, size) => {
   const fx = load(name);
-  const variant = VARIANTS[fx.variant];
-  it('holds the regenerated corpus\'s pairs', () => {
+  const variant = variantOf(fx);
+  it('was generated from this alphabet, and holds the corpus\'s pairs', () => {
     expect(fx.command).toMatch(/^pnpm tsx scripts\/spec-document-differential\.ts --variant /);
-    expect(fx.regressions).toHaveLength(size);
+    expect(fx.alphabet, `ALPHABET changed since the fixture was written; ${regenerate(fx)}`).toBe(alphabetHash());
+    expect(fx.regressions, regenerate(fx)).toHaveLength(size);
   });
+  // Re-runs the corpus, so a walk change that ADDS a regressing pair fails here too (the per-entry checks below only catch one that goes).
+  it('regenerating the corpus gives exactly these pairs', () => {
+    const res = differential(fx.seeds, fx.count, escapeUnterminatedHtml, variant, fx.maxLen);
+    const key = (p: { body: string; reader: string }): string => `${p.reader}\u0000${p.body}`;
+    expect(res.regressions.map(key).sort(), regenerate(fx)).toEqual(fx.regressions.map(key).sort());
+  }, 300000);
   it.each(fx.regressions.map((r) => [JSON.stringify(r.body), r.reader, r]))('%s, %s: main keeps it, the variant loses it, and main loses the LF twin', (_b, _r, r) => {
     const { body, reader, lfTwin } = r as Fixture['regressions'][number];
     expect(lfTwin).toBe(body.replace(/\r(?!\n)/g, '\n'));
@@ -72,7 +106,7 @@ describe('#6022: the LF-text losses that block the narrow variant (main, no CR; 
   // [body, the readers that lose the anchor after main's pass]. Each is lost on main as written; the narrow variant's regressions reduce to them.
   it.each([
     // A bare `<!` / `<!-` line, a blank line, then a raw-text start: the walk runs the bogus comment over the blank line to the tag's `>`
-    // (bogusHiddenTag looks on the comment's line and the next only). #5336's 11-28 re-measure: about 300 bodies, no owner.
+    // (bogusHiddenTag looks on the comment's line and the next only). #5336's 11-28 re-measure counted about 300 bodies; filed as #6033.
     ['<!-\n\n<style>', READERS],
     ['<!\n\n<script>', READERS],
     // marked: a declaration continuing a paragraph, then a blank line and a raw-text start (marked residue, #5288).

@@ -1,6 +1,7 @@
 {
   "command": "pnpm tsx scripts/spec-document-differential.ts --variant bare-cr-as-lf --seeds 1,2,3 --count 8000 --max-len 8 --fixture <path>",
   "variant": "bare-cr-as-lf",
+  "alphabet": "3f3566e2",
   "seeds": [
     1,
     2,
