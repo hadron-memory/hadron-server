@@ -1,6 +1,6 @@
 // #5841: the active workload. Injected clock, sleep and fetchImpl; no server, stack or private anything is touched.
 import { test, expect } from 'vitest';
-import { ACTIVE_MIX, activeToolCall, loadRecordOk, parseWorkload, run, workloadValid } from './load.mjs';
+import { ACTIVE_MIX, activeToolCall, envNumber, loadRecordOk, parseWorkload, rpcEnvelope, run, workloadValid } from './load.mjs';
 import { assertSecretFree } from './sampler.mjs';
 
 const memory = 'e2e-alpha:perf-2899-1000';
@@ -8,13 +8,21 @@ const ok = '{"jsonrpc":"2.0","result":{"content":[]}}';
 const reply = (status, body = '{}', sid = null) => ({ status, headers: { get: (h) => (h === 'mcp-session-id' ? sid : null) }, text: async () => body });
 
 // A fake server: initialize hands out sessions, tools/call goes to `onCall`.
-function fakeServer(onCall = () => reply(200, ok)) {
+function fakeServer(onCall = () => reply(200, ok), onNotify = () => reply(200)) {
   const calls = [];
   let sessions = 0;
   const fetchImpl = async (_u, init) => {
     const b = JSON.parse(init.body);
     if (b.method === 'initialize') return reply(200, '{}', `s${++sessions}`);
-    if (b.method === 'tools/call') { calls.push({ sid: init.headers['mcp-session-id'], name: b.params.name, args: b.params.arguments }); return onCall(b, calls.length); }
+    if (b.method === 'tools/call') {
+      calls.push({ sid: init.headers['mcp-session-id'], name: b.params.name, args: b.params.arguments });
+      const r = await onCall(b, calls.length);
+      // answer the way the server does: the envelope carries the request's id (a JSON body unless the fake already sent SSE)
+      const text = await r.text();
+      if (text.startsWith('{"jsonrpc"')) return { ...r, text: async () => JSON.stringify({ ...JSON.parse(text), id: b.id }) };
+      return { ...r, text: async () => text.replaceAll('"id":"ID"', `"id":${b.id}`) };
+    }
+    if (b.method === 'notifications/initialized') return onNotify(init.headers['mcp-session-id']);
     return reply(200, '{}');
   };
   return { fetchImpl, calls };
@@ -37,6 +45,8 @@ function clock() {
   return c;
 }
 
+const go = (c, srv, over = {}) => c.drive(run({ base: 'http://x', key: 'synthetic-key', workload: 'active', durationMs: 300_000, cap: 100, clients: 2, ratePerMin: 6, memory, fetchImpl: srv.fetchImpl, now: c.now, sleep: c.sleep, ...over }));
+
 test('active parses, and the mix is exactly 60/25/15', () => {
   expect(parseWorkload('active', 100).active).toBe(true);
   const n = (t) => ACTIVE_MIX.filter((x) => x === t).length;
@@ -54,48 +64,84 @@ test('tool calls address only the scale fixture memory', () => {
 
 test('rate and mix over a window: 100 clients at 6/min for 5 min, one call per 10 s each', async () => {
   const c = clock(); const srv = fakeServer();
-  const r = await c.drive(run({ base: 'http://x', key: 'synthetic-key', workload: 'active', durationMs: 300_000, cap: 100, clients: 100, ratePerMin: 6, memory, fetchImpl: srv.fetchImpl, now: c.now, sleep: c.sleep }));
+  const r = await go(c, srv, { clients: 100 });
   expect(r.active.clients).toBe(100);
-  // Each client's call times are offset + k*10s inside the window: 30 calls per client, give or take the stagger edge.
   expect(r.active.total).toBeGreaterThanOrEqual(100 * 29);
   expect(r.active.total).toBeLessThanOrEqual(100 * 30);
   expect(r.active.ok).toBe(r.active.total);
+  expect(r.active.missed).toBe(0);
   const share = (t) => (r.active.byTool[t] ?? 0) / r.active.total;
   expect(share('hadron_get_node')).toBeCloseTo(0.6, 1);
   expect(share('hadron_find_nodes')).toBeCloseTo(0.25, 1);
   expect(share('hadron_update_node')).toBeCloseTo(0.15, 1);
-  expect(new Set(srv.calls.map((x) => x.sid)).size).toBe(100);   // one session per client
+  expect(new Set(srv.calls.map((x) => x.sid)).size).toBe(100);
   expect(workloadValid('active', r.counts, r.active)).toBe(true);
 });
 
 test('latency is measured per call and reported as percentiles', async () => {
   const c = clock();
-  const srv = fakeServer(() => { c.t += 12; return reply(200, ok); });
-  const r = await c.drive(run({ base: 'http://x', key: 'k', workload: 'active', durationMs: 60_000, cap: 2, clients: 2, ratePerMin: 6, memory, fetchImpl: srv.fetchImpl, now: c.now, sleep: c.sleep }));
+  const r = await go(c, fakeServer(() => { c.t += 12; return reply(200, ok); }));
   expect(r.active.latency).toMatchObject({ minMs: 12, p50Ms: 12, p99Ms: 12, maxMs: 12 });
+});
+
+// BLIND P2: the schedule is absolute, so a slow answer does not lower the offered rate.
+test('a 4 s answer does not stretch the 10 s period: request START times stay on the deadlines', async () => {
+  const c = clock(); const starts = [];
+  const srv = fakeServer(() => { starts.push(c.t); c.t += 4_000; return reply(200, ok); });
+  const r = await go(c, srv, { clients: 1 });
+  expect(r.active.missed).toBe(0);
+  expect(r.active.total).toBeGreaterThanOrEqual(29);
+  for (let i = 1; i < starts.length; i++) expect(starts[i] - starts[i - 1]).toBe(10_000);
+});
+
+test('slots that fall due while a call is in flight are counted as missed, never stacked', async () => {
+  const c = clock();
+  const r = await go(c, fakeServer(() => { c.t += 25_000; return reply(200, ok); }), { clients: 1 });
+  expect(r.active.missed).toBeGreaterThan(0);
+  expect(r.active.total + r.active.missed).toBeGreaterThanOrEqual(28);   // offered = made + missed
+  expect(r.active.total).toBeLessThan(15);
 });
 
 test('an error is counted, never thrown, and is reported rather than refused', async () => {
   const c = clock();
   const srv = fakeServer((_b, i) => (i === 2 ? reply(500) : i === 3 ? (() => { throw new Error('synthetic'); })() : i === 4 ? reply(200, '{"jsonrpc":"2.0","result":{"isError":true}}') : reply(200, ok)));
-  const r = await c.drive(run({ base: 'http://x', key: 'k', workload: 'active', durationMs: 60_000, cap: 1, clients: 1, ratePerMin: 6, memory, fetchImpl: srv.fetchImpl, now: c.now, sleep: c.sleep }));
+  const r = await go(c, srv);
   expect(r.active.errors).toBe(3);
   expect(r.active.ok).toBe(r.active.total - 3);
-  // errors are the measurement past saturation: reported with their counts, not a reason to refuse the point
   expect(workloadValid('active', r.counts, r.active)).toBe(true);
-  // but a run where no call succeeded is not a measurement
-  expect(workloadValid('active', r.counts, { ...r.active, ok: 0 })).toBe(false);
 });
 
-test('an eviction (404 or -32001) is counted as evicted and invalidates the point', async () => {
+test('a principal that cannot write does not pass on reads: every tool of the mix needs a success', async () => {
+  const c = clock();
+  const srv = fakeServer((b) => (b.params.name === 'hadron_update_node'
+    ? reply(200, '{"jsonrpc":"2.0","result":{"isError":true,"content":[{"type":"text","text":"[forbidden] no"}]}}') : reply(200, ok)));
+  const r = await go(c, srv, { clients: 4 });
+  expect(r.active.okByTool.hadron_update_node ?? 0).toBe(0);
+  expect(r.active.ok).toBeGreaterThan(0);
+  expect(workloadValid('active', r.counts, r.active)).toBe(false);
+});
+
+test('an eviction (404 or an envelope error -32001) is one eviction per client, the client stops, the point is refused', async () => {
   const c = clock();
   const srv = fakeServer((_b, i) => (i === 1 ? reply(404) : i === 2 ? reply(200, '{"jsonrpc":"2.0","error":{"code":-32001}}') : reply(200, ok)));
-  const r = await c.drive(run({ base: 'http://x', key: 'k', workload: 'active', durationMs: 60_000, cap: 1, clients: 1, ratePerMin: 6, memory, fetchImpl: srv.fetchImpl, now: c.now, sleep: c.sleep }));
+  const r = await go(c, srv);
   expect(r.active.evicted).toBe(2);
   expect(workloadValid('active', r.counts, r.active)).toBe(false);
 });
 
-test('a cap refusal on open (429) is counted and invalidates the point', async () => {
+test('fields inside returned tool data are not protocol errors (nested isError / -32001), in JSON and in SSE', async () => {
+  const c = clock();
+  const nested = '{"jsonrpc":"2.0","result":{"content":[{"type":"text","text":"{\\"isError\\":true,\\"error\\":{\\"code\\":-32001}}"}],"structuredContent":{"isError":true,"code":-32001}}}';
+  const sse = 'event: message\ndata: {"result":{"content":[{"type":"text","text":"\\"code\\": -32001 \\"isError\\": true"}]},"jsonrpc":"2.0","id":"ID"}\n\n';
+  const r = await go(c, fakeServer((_b, i) => (i % 2 ? reply(200, nested) : reply(200, sse))), { durationMs: 100_000 });
+  expect(r.active.errors).toBe(0);
+  expect(r.active.evicted).toBe(0);
+  expect(r.active.ok).toBe(r.active.total);
+  expect(rpcEnvelope('data: {"id":2,"result":{}}\n', 2)).toEqual({ id: 2, result: {} });
+  expect(rpcEnvelope('{"id":3,"result":{}}', 2)).toBeNull();
+});
+
+test('a cap refusal on open (429) is counted and refuses the point', async () => {
   const c = clock();
   let n = 0;
   const fetchImpl = async (_u, init) => {
@@ -103,36 +149,75 @@ test('a cap refusal on open (429) is counted and invalidates the point', async (
     if (b.method === 'initialize') return ++n === 2 ? reply(429) : reply(200, '{}', `s${n}`);
     return reply(200, ok);
   };
-  const r = await c.drive(run({ base: 'http://x', key: 'k', workload: 'active', durationMs: 30_000, cap: 2, clients: 2, ratePerMin: 6, memory, fetchImpl, now: c.now, sleep: c.sleep }));
+  const r = await go(c, { fetchImpl });
   expect(r.counts.capRefused).toBe(1);
   expect(workloadValid('active', r.counts, r.active)).toBe(false);
 });
 
-test('bad arguments are refused loudly', async () => {
+test('a failed handshake is a startup failure: that client is not counted open and makes no calls', async () => {
+  const c = clock();
+  const srv = fakeServer(() => reply(200, ok), (sid) => (sid === 's2' ? reply(500) : reply(200)));
+  const r = await go(c, srv);
+  expect(r.counts.ok).toBe(1);
+  expect(r.counts.other).toBe(1);
+  expect(new Set(srv.calls.map((x) => x.sid))).toEqual(new Set(['s1']));
+  expect(workloadValid('active', r.counts, r.active)).toBe(false);
+  // and a transport failure of the notification is the same
+  const t = clock();
+  const srv2 = fakeServer(() => reply(200, ok), (sid) => { if (sid === 's1') throw new Error('synthetic'); return reply(200); });
+  const r2 = await go(t, srv2);
+  expect(r2.counts.ok).toBe(1);
+  expect(r2.counts.other).toBe(1);
+});
+
+test('a stalled call times out and is counted; an abort ends the run, sleeps included', async () => {
+  const c = clock();
+  const stalled = { fetchImpl: async (_u, init) => {
+    const b = JSON.parse(init.body);
+    if (b.method === 'initialize') return reply(200, '{}', 's1');
+    if (b.method !== 'tools/call') return reply(200);
+    return new Promise((_, rej) => init.signal.addEventListener('abort', () => rej(new Error('aborted'))));
+  } };
+  const r = await go(c, stalled, { clients: 1, durationMs: 100_000, callTimeoutMs: 20 });
+  expect(r.active.errors).toBeGreaterThan(0);
+  expect(r.active.errorCodes['hadron_get_node:transport']).toBeGreaterThan(0);
+  // abort during a sleep: the run ends without the virtual clock ever reaching the deadline
+  const ac = new AbortController();
+  const p = run({ base: 'http://x', key: 'k', workload: 'active', durationMs: 3_600_000, cap: 1, clients: 1, ratePerMin: 1, memory, fetchImpl: fakeServer().fetchImpl, now: Date.now, sleep: (ms) => new Promise((res) => setTimeout(res, ms)), signal: ac.signal });
+  setTimeout(() => ac.abort(), 50);
+  await expect(p).resolves.toMatchObject({ active: { clients: 1 } });
+});
+
+test('bad arguments are refused loudly, and a supplied setting never falls back to a default', async () => {
   const base = { base: 'http://x', key: 'k', workload: 'active', durationMs: 1, fetchImpl: fakeServer().fetchImpl };
   await expect(run({ ...base, clients: 0, memory })).rejects.toThrow(/clients/);
-  await expect(run({ ...base, clients: 1, ratePerMin: 0, memory })).rejects.toThrow(/ratePerMin/);
-  await expect(run({ ...base, clients: 1, memory: 'no-colon' })).rejects.toThrow(/memory/);
+  for (const bad of [0, -1, Infinity, NaN, 601]) await expect(run({ ...base, clients: 1, ratePerMin: bad, memory })).rejects.toThrow(/ratePerMin/);
+  for (const bad of ['no-colon', 'e2e-alpha:other-memory', 'acme:perf-2899-1000', 'e2e-alpha:perf-2899-1000:extra', undefined]) await expect(run({ ...base, clients: 1, memory: bad })).rejects.toThrow(/memory/);
+  expect(envNumber(undefined, 6)).toBe(6);
+  expect(envNumber('', 6)).toBe(6);
+  expect(envNumber('0', 6)).toBe(0);
+  expect(Number.isNaN(envNumber('junk', 6))).toBe(true);
+  expect(envNumber('Infinity', 6)).toBe(Infinity);
 });
 
 test('output is counts and percentiles only: no key, no session id, secret-free', async () => {
   const c = clock(); const srv = fakeServer();
-  const r = await c.drive(run({ base: 'http://x', key: 'synthetic-key', workload: 'active', durationMs: 30_000, cap: 2, clients: 2, ratePerMin: 6, memory, fetchImpl: srv.fetchImpl, now: c.now, sleep: c.sleep }));
+  const r = await go(c, srv, { durationMs: 300_000 });
   const line = JSON.stringify({ kind: 'load', workload: 'active', cap: 2, startAt: r.startAt, endAt: r.endAt, probe: r.probe, active: r.active, ...r.counts });
   expect(line).not.toContain('synthetic-key');
   expect(line).not.toMatch(/"s\d+"/);
   expect(() => assertSecretFree(line)).not.toThrow();
   expect(loadRecordOk(line, 'active')).toBe(true);
-  // a record with an eviction is not a valid active load
   expect(loadRecordOk(line.replace('"evicted":0', '"evicted":1'), 'active')).toBe(false);
-  expect(loadRecordOk(line.replace(/"active":\{[^}]*\{[^}]*\}[^}]*\}/, ''), 'active')).toBe(false);
+  expect(loadRecordOk(line.replace(/"active":\{.*"latency":\{[^}]*\}\}/, ''), 'active')).toBe(false);
 });
 
 test('a failed call is labelled by its bracketed code, never by message text', async () => {
   const c = clock();
   const srv = fakeServer(() => reply(200, '{"jsonrpc":"2.0","result":{"isError":true,"content":[{"type":"text","text":"[forbidden] secret words"}]}}'));
-  const r = await c.drive(run({ base: 'http://x', key: 'k', workload: 'active', durationMs: 20_000, cap: 1, clients: 1, ratePerMin: 6, memory, fetchImpl: srv.fetchImpl, now: c.now, sleep: c.sleep }));
-  expect(Object.keys(r.active.errorCodes).every((k) => /^hadron_\w+:forbidden$/.test(k))).toBe(true);
+  const r = await go(c, srv, { clients: 1, durationMs: 20_000 });
+  expect(r.active.errorCodes).toEqual({ 'hadron_get_node:forbidden': r.active.errors });
+  expect(r.active.errors).toBeGreaterThan(0);
   expect(JSON.stringify(r.active)).not.toContain('secret words');
 });
 

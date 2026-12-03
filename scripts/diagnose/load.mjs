@@ -50,9 +50,9 @@ async function initialize(base, key, fetchImpl) {
   return { status: res.status, sid: res.headers.get('mcp-session-id') };
 }
 
-export async function run({ base, key, workload, durationMs, signal, cap = 25, fetchImpl = fetch, probeN = 0, now = Date.now, clients = cap, ratePerMin = DEFAULT_ACTIVE_RATE_PER_MIN, memory, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) }) {
+export async function run({ base, key, workload, durationMs, signal, cap = 25, fetchImpl = fetch, probeN = 0, now = Date.now, clients = cap, ratePerMin = DEFAULT_ACTIVE_RATE_PER_MIN, memory, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), callTimeoutMs }) {
   const w = parseWorkload(workload, cap);
-  if (w.active) return runActive({ base, key, durationMs, signal, fetchImpl, now, clients, ratePerMin, memory, sleep });
+  if (w.active) return runActive({ base, key, durationMs, signal, fetchImpl, now, clients, ratePerMin, memory, sleep, callTimeoutMs });
   const counts = { ok: 0, capRefused: 0, other: 0, closeOk: 0, closeFailed: 0, missingSession: 0 };
   // ok = sessions actually opened: a 200 without a session id is missingSession, not ok (#4453 N2)
   const note = ({status, sid}) => { if (status === 200) { if (sid) counts.ok++; else { counts.missingSession++; if (w.close) counts.closeFailed++; } } else if (status === 429) counts.capRefused++; else counts.other++; };
@@ -80,44 +80,83 @@ export async function run({ base, key, workload, durationMs, signal, cap = 25, f
   return { counts, probe, startAt, endAt: now() };
 }
 
-// #5841: N clients, one session each, each calling tools every 60000/ratePerMin ms (staggered across the interval so
-// the load is steady, not a burst). Every call's outcome is counted, never thrown: ok (200 with a result and not an
-// isError tool result), evicted (404 or a -32001 error: the client's own session was dropped), capRefused (429 on
-// open), other (anything else, including a transport failure or a tool error). Output: counts and percentiles only.
-export async function runActive({ base, key, durationMs, signal, fetchImpl, now, clients, ratePerMin, memory, sleep }) {
+// #5841: a setting's default applies only when it is ABSENT (unset or empty); a supplied zero, junk or Infinity is passed on
+// and refused by runActive, never silently replaced (BLIND P2).
+export const envNumber = (raw, dflt) => (raw === undefined || raw === '' ? dflt : Number(raw));
+
+// #5841: the one JSON-RPC envelope answering request `id`, from a JSON body or SSE data lines. Only the envelope's own
+// error.code and the tool result's isError are read: fields inside returned tool data never count (BLIND P2).
+export function rpcEnvelope(text, id) {
+  const bodies = [];
+  try { bodies.push(JSON.parse(text)); } catch { /* SSE or non-JSON */ }
+  for (const m of String(text).matchAll(/^data:\s*(\{.*\})\s*$/gm)) { try { bodies.push(JSON.parse(m[1])); } catch { /* partial line */ } }
+  return bodies.find((b) => b && typeof b === 'object' && !Array.isArray(b) && b.id === id) ?? null;
+}
+
+// The active workload targets only the scale fixture's memory (scripts/e2e/scale-fixture.mjs: <org>:<seed>-<count>).
+export const ACTIVE_MEMORY_RE = /^e2e-alpha:perf-2899-[0-9]{4,7}$/;
+const MAX_CALL_TIMEOUT_MS = 120_000;
+
+// #5841: N clients, one session each, each calling tools on absolute deadlines every 60000/ratePerMin ms, staggered across
+// the interval. A client has at most one call in flight; a slot whose deadline passed while its previous call was still
+// in flight is MISSED (counted, not queued), so the record states the offered load: total + missed. Outcomes are counted,
+// never thrown: ok, evicted (a client whose own session was dropped: 404 or an envelope error -32001; the client stops),
+// errors (anything else, including a tool error, a timeout or a transport failure). Output: counts and percentiles only.
+export async function runActive({ base, key, durationMs, signal, fetchImpl, now, clients, ratePerMin, memory, sleep, callTimeoutMs = MAX_CALL_TIMEOUT_MS }) {
   if (!Number.isInteger(clients) || clients < 1) throw new Error('clients must be a positive integer');
-  if (!(ratePerMin > 0)) throw new Error('ratePerMin must be positive');
-  if (!/^[^:\s]+:[^:\s]+$/.test(memory ?? '')) throw new Error('memory must be <org>:<memory> (the scale fixture memory urn)');
+  if (!Number.isFinite(ratePerMin) || ratePerMin <= 0 || ratePerMin > 600) throw new Error('ratePerMin must be a finite number above 0 and at most 600');
+  if (!ACTIVE_MEMORY_RE.test(memory ?? '')) throw new Error('memory must be the scale fixture memory (e2e-alpha:perf-2899-<count>)');
   const counts = { ok: 0, capRefused: 0, other: 0, closeOk: 0, closeFailed: 0, missingSession: 0 };
-  const calls = { total: 0, ok: 0, errors: 0, evicted: 0, byTool: {}, errorCodes: {} };
-  // A failed call's bracketed code ([forbidden], [node_write_conflict]...) or its HTTP status / 'transport': a closed, short label, never message text.
-  const codeOf = (text, status) => { const m = /\[([a-z][a-z0-9_]{1,40})\]/.exec(text ?? ''); return m ? m[1] : status ? `http_${status}` : 'transport'; };
-  const noteErr = (name, text, status) => { const k = `${name}:${codeOf(text, status)}`; calls.errorCodes[k] = (calls.errorCodes[k] ?? 0) + 1; };
+  const calls = { total: 0, ok: 0, errors: 0, evicted: 0, missed: 0, byTool: {}, okByTool: {}, errorCodes: {} };
   const latencies = [];
   const startAt = now();
   const end = startAt + durationMs;
   const interval = 60_000 / ratePerMin;
   const hdrs = (sid) => ({ accept: 'application/json, text/event-stream', 'content-type': 'application/json', authorization: `Bearer ${key}`, 'mcp-session-id': sid });
+  const stop = () => signal?.aborted || now() >= end;
+  // a sleep never outlives the window or an abort
+  const sleepUntil = (at) => {
+    const ms = Math.min(at, end) - now();
+    if (ms <= 0) return Promise.resolve();
+    const w = sleep(ms);
+    return signal ? Promise.race([w, new Promise((r) => signal.addEventListener('abort', r, { once: true }))]) : w;
+  };
+  const timed = () => { const t = AbortSignal.timeout(callTimeoutMs); return signal ? AbortSignal.any([signal, t]) : t; };
+  // A failed call's bracketed code ([forbidden]...) or its HTTP status / 'transport': a closed, short label, never message text.
+  const codeOf = (text, status) => { const m = /\[([a-z][a-z0-9_]{1,40})\]/.exec(text ?? ''); return m ? m[1] : status ? `http_${status}` : 'transport'; };
+  const noteErr = (name, text, status) => { calls.errors++; counts.other++; const k = `${name}:${codeOf(text, status)}`; calls.errorCodes[k] = (calls.errorCodes[k] ?? 0) + 1; };
   async function client(i) {
     const r = await initialize(base, key, fetchImpl).catch(() => ({ status: 0, sid: null }));
-    if (r.status === 200 && r.sid) counts.ok++; else if (r.status === 200) counts.missingSession++; else if (r.status === 429) counts.capRefused++; else counts.other++;
-    if (!(r.status === 200 && r.sid)) return;
-    await fetchImpl(`${base}/mcp`, { method: 'POST', body: JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }), headers: hdrs(r.sid) }).then((x) => x.text()).catch(() => {});
-    await sleep((interval * i) / clients);
-    for (let n = 0; now() < end && !signal?.aborted; n++) {
-      const { name, arguments: args } = activeToolCall(i, n, memory);
-      const t0 = now();
+    if (r.status === 429) { counts.capRefused++; return; }
+    if (r.status !== 200) { counts.other++; return; }
+    if (!r.sid) { counts.missingSession++; return; }
+    // The handshake must succeed before the client counts as opened: a failed one is a startup failure, not a tool error.
+    const ready = await fetchImpl(`${base}/mcp`, { method: 'POST', body: JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }), headers: hdrs(r.sid), signal: timed() })
+      .then(async (x) => { await x.text(); return x.status >= 200 && x.status < 300; }).catch(() => false);
+    if (!ready) { counts.other++; return; }
+    counts.ok++;
+    const t0 = startAt + (interval * i) / clients;
+    for (let slot = 0; ; slot++) {
+      await sleepUntil(t0 + slot * interval);
+      if (stop()) return;
+      // slots whose deadline already passed (the previous call was slow) are missed, not stacked
+      const due = Math.floor((now() - t0) / interval);
+      if (due > slot) { calls.missed += due - slot; slot = due; }
+      const { name, arguments: args } = activeToolCall(i, slot, memory);
+      const t1 = now();
       calls.total++;
       calls.byTool[name] = (calls.byTool[name] ?? 0) + 1;
+      const id = 2 + slot;
       try {
-        const res = await fetchImpl(`${base}/mcp`, { method: 'POST', headers: hdrs(r.sid),
-          body: JSON.stringify({ jsonrpc: '2.0', id: 2 + n, method: 'tools/call', params: { name, arguments: args } }) });
+        const res = await fetchImpl(`${base}/mcp`, { method: 'POST', headers: hdrs(r.sid), signal: timed(),
+          body: JSON.stringify({ jsonrpc: '2.0', id, method: 'tools/call', params: { name, arguments: args } }) });
         const text = await res.text();
-        if (res.status === 200 && jsonRpcResult(text) && !/"isError"\s*:\s*true/.test(text)) { calls.ok++; latencies.push(now() - t0); }
-        else if (res.status === 404 || /"code"\s*:\s*-32001/.test(text)) { calls.evicted++; counts.other++; }
-        else { calls.errors++; counts.other++; noteErr(name, text, res.status); }
-      } catch { calls.errors++; counts.other++; noteErr(name, '', 0); }
-      await sleep(interval);
+        const env = rpcEnvelope(text, id);
+        if (res.status === 404 || env?.error?.code === -32001) { calls.evicted++; return; }
+        if (res.status === 200 && env && env.error === undefined && env.result !== undefined && env.result?.isError !== true) {
+          calls.ok++; calls.okByTool[name] = (calls.okByTool[name] ?? 0) + 1; latencies.push(now() - t1);
+        } else noteErr(name, text, res.status);
+      } catch { noteErr(name, '', 0); }
     }
   }
   await Promise.all(Array.from({ length: clients }, (_, i) => client(i)));
@@ -165,9 +204,9 @@ export function latencyPercentiles(samples) {
 // A refused request is data, not evidence that a workload ran successfully.
 // #5841: an active point is valid only with zero cap refusals and zero evictions (issue #5841 Ask 5): otherwise it measured
 // eviction, not load. Call errors do NOT invalidate it: past saturation they ARE the measurement (P2028 pool timeouts at 1,000
-// clients), and the report states them with their codes; a run where no call succeeded is still refused. `active` is the run's calls block.
+// clients), and the report states them with their codes; a point is also refused unless every tool of the mix had at least one successful call (a principal that cannot write must not pass on reads). `active` is the run's calls block.
 export function workloadValid(workload, c, active) {
-  if (workload === 'active') return !!active && c.missingSession === 0 && c.capRefused === 0 && active.evicted === 0 && c.ok === active.clients && active.ok > 0;
+  if (workload === 'active') return !!active && c.missingSession === 0 && c.capRefused === 0 && active.evicted === 0 && c.ok === active.clients && active.ok > 0 && Object.keys(ACTIVE_MIX.reduce((m, t) => ({ ...m, [t]: 1 }), {})).every((t) => (active.okByTool?.[t] ?? 0) > 0);
   return c.other === 0 && c.missingSession === 0 && c.closeFailed === 0
     && (workload === 'idle' || c.ok > 0)
     && (workload !== 'closed' || (c.capRefused === 0 && c.closeOk === c.ok));
@@ -221,7 +260,7 @@ if (isMainModule(import.meta.main)) {
   // against DIAG_ACTIVE_MEMORY (the scale fixture memory urn, <org>:<memory>).
   const { counts, probe, startAt, endAt, active } = await run({ base, key, workload, durationMs: Number(durS) * 1000,
     cap, probeN: Number(process.env.DIAG_PROBE_N) || 0,
-    clients: Number(process.env.DIAG_ACTIVE_CLIENTS) || cap, ratePerMin: Number(process.env.DIAG_ACTIVE_RATE) || DEFAULT_ACTIVE_RATE_PER_MIN,
+    clients: envNumber(process.env.DIAG_ACTIVE_CLIENTS, cap), ratePerMin: envNumber(process.env.DIAG_ACTIVE_RATE, DEFAULT_ACTIVE_RATE_PER_MIN),
     memory: process.env.DIAG_ACTIVE_MEMORY });
   // The session id never reaches the output; the line is counts, latencies and epoch ms only.
   const line = { kind: 'load', workload, cap, startAt, endAt, probe, ...(active ? { active } : {}), ...counts };
