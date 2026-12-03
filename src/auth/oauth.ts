@@ -790,10 +790,12 @@ async function getSessionFromCookie(req: Request): Promise<{ userId: string; sig
     return null;
   }
   // #5540: account liveness is live authority, as in `resolveJwt` (#662) and `GET /auth/me`: a soft-deleted user's
-  // still-unexpired cookie is no user here. `deleteUser` does not end sign-ins, so the sign-in check above does not
-  // cover it. Outside the try so a database failure surfaces instead of reading as "not signed in".
-  const live = await db.user.findFirst({ where: { id: session.userId, deletedAt: null }, select: { id: true } });
-  return live ? session : null;
+  // still-unexpired cookie is no user here. `deleteUser` does not end sign-ins, and a legacy cookie with no `sid` gets
+  // no sign-in check at all, so nothing above covers it. Outside the try so a database failure surfaces instead of
+  // reading as "not signed in" (pinned, #5585 item 1). The id is unique, so `findUnique`; the mint re-reads this under
+  // `FOR SHARE` (#5585 item 2), because a deletion can commit between this read and the issue.
+  const live = await db.user.findUnique({ where: { id: session.userId }, select: { id: true, deletedAt: true } });
+  return live && live.deletedAt === null ? session : null;
 }
 
 /**
@@ -1305,6 +1307,11 @@ async function handleAuthorizePost(req: Request, res: Response): Promise<void> {
     // a cancellation cannot interleave with the issue (no code is born from an ended sign-in).
     await db.$transaction(async (tx) => {
       await lockAuthorityAnchors(tx, [{ kind: 'user', id: userId }], 'shared');
+      // #5585 item 2 (cor:aut:020:03: pending auth codes of a deleted account are destroyed, so none may be born): the
+      // account is re-read after the anchor, under FOR SHARE. The mint either sees a committed deletion (the same 401)
+      // or makes the deletion wait for it.
+      const live = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM users WHERE id = ${userId} AND deleted_at IS NULL FOR SHARE`;
+      if (!live[0]) throw new SignInNotLive();
       if (session?.signInId) await lockLiveSignInRoot(tx, session.signInId, userId);
       await tx.authCode.create({
         data: {

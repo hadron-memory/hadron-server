@@ -68,11 +68,12 @@ function hookLivenessRead(userId: string, behaviour: { after?: () => Promise<voi
 }
 
 describe('#5585 item 1: a database fault on the liveness read is not "not signed in"', () => {
-  it('the consent POST does not answer the anonymous 401 and mints no code', async () => {
+  // One request reads the cookie's user twice (a middleware pass, then the handler); the fault is injected on each in turn.
+  it.each([1, 2])('the consent POST does not answer the anonymous 401 and mints no code (fault on read %i)', async (nth) => {
     const userId = await mkUser(['READER']);
     const cookie = await cookieOf(userId);
     const { post } = await openConsent(params(), cookie);
-    hookLivenessRead(userId, { fail: new Error('simulated connection fault') });
+    hookLivenessRead(userId, { nth, fail: new Error('simulated connection fault') });
     const res = await Promise.race([
       post!().then((r) => ({ status: r.status, body: r.text() })),
       new Promise<{ status: number; body: Promise<string> }>((resolve) => setTimeout(() => resolve({ status: 0, body: Promise.resolve('') }), 8000)),
