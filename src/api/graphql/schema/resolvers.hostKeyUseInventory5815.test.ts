@@ -87,7 +87,7 @@ const DOORS: Door[] = [
   { name: 'requestNodeSignature (another App\'s node)', at: 'resolvers.signing.ts:116', expect: refused('NODE_NOT_FOUND'), call: (c) => M.requestNodeSignature(null, { nodeRef: otherNodeId }, c) },
   { name: 'requestNodeSignature (stale expectedRevision, refused inside its transaction)', at: 'resolvers.signing.ts:116', expect: refused('REVISION_MISMATCH'), call: (c) => M.requestNodeSignature(null, { nodeRef: nodeId, expectedRevision: 99 }, c) },
   { name: 'withdrawSigningRequest (a request a person opened)', at: 'resolvers.signing.ts:142', expect: refused('SIGNING_REQUEST_NOT_REQUESTER'), call: (c) => M.withdrawSigningRequest(null, { id: signingReqId }, c) },
-  { name: 'withdrawSigningRequest (a request the key opened)', at: 'resolvers.signing.ts:142', expect: ok('signing'), call: (c) => M.withdrawSigningRequest(null, { id: ownReqId }, c) },
+  { name: 'withdrawSigningRequest (a request its App opened)', at: 'resolvers.signing.ts:142', expect: ok('signing'), call: (c) => M.withdrawSigningRequest(null, { id: ownReqId }, c) },
   { name: 'signingRequest', at: 'resolvers.signing.ts (Query)', expect: ok('read', 1), call: (c) => Q.signingRequest(null, { id: signingReqId }, c) },
   { name: 'Node.signingRequests', at: 'resolvers.signing.ts (Node field)', expect: ok('read', 1), call: (c) => NodeR.signingRequests({ id: nodeId }, {}, c) },
   { name: 'Node.signingRequestsPage', at: 'resolvers.signing.ts (Node field)', expect: ok('read', 1), call: (c) => NodeR.signingRequestsPage({ id: nodeId }, {}, c) },
@@ -112,21 +112,16 @@ afterAll(async () => {
   await dropTestActions();
 });
 
-/** The key opens a request of its own on the node (so that its own withdrawal is a call the key can be admitted at). */
+/** A request the App itself opened, through a key that never held host:operate (so no use is recorded for it): the requester is the App, so any key of it may withdraw it. */
 async function openOwnRequest(): Promise<string> {
-  const r = await M.requestNodeSignature(null, { nodeRef: nodeId }, keyCtx(plainKey));
-  await db.hostKeyUse.deleteMany({});
-  return r.id;
+  return (await M.requestNodeSignature(null, { nodeRef: nodeId }, keyCtx(plainKey))).id;
 }
 
 describe('#5815 a host key calling a signing door leaves exactly one HostKeyUse (cor:agt:070:07)', () => {
   for (const d of DOORS) {
     it(`${d.name} (${d.at})`, async () => {
-      if (d.name.includes('the key opened')) {
-        // The key's own request: opened by the SAME key, so the host key is the requester at the withdrawal.
-        const r = await M.requestNodeSignature(null, { nodeRef: nodeId }, keyCtx(hostKey));
-        ownReqId = r.id;
-        await db.hostKeyUse.deleteMany({});
+      if (d.name.includes('its App opened')) {
+        ownReqId = await openOwnRequest();
       }
       const outcome = await outcomeOf(d.call(keyCtx(hostKey)));
       OUTCOME.set(d.name, outcome);
