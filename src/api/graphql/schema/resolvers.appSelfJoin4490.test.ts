@@ -161,10 +161,12 @@ describe('#4490 condition 4: a member learns nothing new', () => {
     expect(await read(participant.id)).toEqual({ state: 'MEMBER', role: null }); // reveals only what the member already knows
     await expect(M.joinApp(null, { appRef: app.id }, as(participant.id))).rejects.toMatchObject({ extensions: { code: 'AppUninstalledError' } });
   });
-  it('a member who cannot read the App by app(ref:) reaches it only through their membership and learns nothing: null', async () => {
+  it('an outside member of the organization\'s App reads it by membership (#5761, R1) and learns only what they know: MEMBER', async () => {
     await setPolicy(OPEN);
     const row = await db.app.findUniqueOrThrow({ where: { id: app.id } });
-    expect(await (resolvers as any).App.selfJoin(row, {}, as(participant.id))).toBeNull();
+    expect(await (resolvers as any).App.selfJoin(row, {}, as(participant.id))).toEqual({ state: 'MEMBER', role: null });
+    await db.appMember.deleteMany({ where: { appId: app.id, userId: participant.id } });
+    expect(await (resolvers as any).App.selfJoin(row, {}, as(participant.id))).toBeNull(); // no row: no read, the one null
   });
 });
 

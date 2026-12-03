@@ -17,6 +17,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../integrations/db/client.js';
 import { cleanDb } from '../../test/helpers.js';
+import { umbrellaProjectOf } from '../../test/umbrellaProject.js';
 import { generateId } from '../id.js';
 import { resolvers, type Context } from '../../api/graphql/schema/resolvers.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../workerSignature.js';
@@ -50,8 +51,9 @@ beforeEach(async () => {
   liam = await worker('Liam');
 });
 
-const pending = (assignedAt: string, assignee = anne) =>
-  db.agentTask.create({ data: { appId, title: 'T', createdAt: at('09:00'), ownerWorkerId: ada, assigneeWorkerId: assignee, assignedAt: at(assignedAt) }, select: { id: true } });
+/** #5915: a top-level task is a project and raises no no-progress alarm; one of these gets started, so it sits under an umbrella. */
+const pending = async (assignedAt: string, assignee = anne) =>
+  db.agentTask.create({ data: { appId, title: 'T', createdAt: at('09:00'), ownerWorkerId: ada, assigneeWorkerId: assignee, assignedAt: at(assignedAt), parentTaskId: await umbrellaProjectOf(db, appId, ada, at('08:00')) }, select: { id: true } });
 
 /** How many raising transactions (`raiseStallAlarm` opens one per candidate it decides) a pass opened. */
 async function decisions(now: Date): Promise<{ raised: number; transactions: number }> {

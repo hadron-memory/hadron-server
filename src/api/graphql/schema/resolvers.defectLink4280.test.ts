@@ -80,10 +80,10 @@ beforeEach(async () => {
 
 describe('#4280: who may link a defect to a PR', () => {
   it('#4921 the shared role gate refuses retired and foreign-App workers', async () => {
-    expect(await workerHasRole(db, f.quinn.id, f.app.id, ['qa-engineer'])).toBe(false);
-    expect(await workerHasRole(db, f.quinn.id, f.otherApp.id, ['qa-engineer'])).toBe(true);
+    expect(await workerHasRole(db, f.app.id, f.quinn.id, ['qa-engineer'])).toBe(false);
+    expect(await workerHasRole(db, f.otherApp.id, f.quinn.id, ['qa-engineer'])).toBe(true);
     await db.worker.update({ where: { id: f.colin.id }, data: { retiredAt: new Date() } });
-    expect(await workerHasRole(db, f.colin.id, f.app.id, ['qa-engineer'])).toBe(false);
+    expect(await workerHasRole(db, f.app.id, f.colin.id, ['qa-engineer'])).toBe(false);
   });
   it('#4921 defaults to leads when the App list is empty', async () => {
     await M.setAppRoleList!({}, { appRef: f.app.id, purpose: 'DEFECT_LINK', roles: [] }, person(f.manager.id));

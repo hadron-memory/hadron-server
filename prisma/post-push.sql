@@ -949,9 +949,9 @@ CREATE INDEX IF NOT EXISTS "nodes_msg_channel_seq_loc_c_idx"
 -- (pinned by src/test/migrations/partialIndexes4335.test.ts and scripts/db/migration-replay.ts).
 \ir partial-index-invariants.sql
 
--- #1885: an Agent extends at most one base Agent; no cycles, at most 4 in a
--- chain. One source, shared verbatim with migration 20261014120000_agent_base
--- (pinned by src/api/graphql/schema/resolvers.agentBase1885.test.ts).
+-- #1885: an Agent extends at most one base Agent; no cycles, at most 10 in a
+-- chain (#5425; was 4). One source, shared verbatim with migration 20261202140000_agent_base_chain_cap_10
+-- (pinned by src/lib/agentBaseChainCap5425.test.ts).
 \ir agent-base-invariants.sql
 
 -- #1903: session liveness's activity probe, max(created_at) over a session's
