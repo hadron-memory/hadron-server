@@ -443,6 +443,20 @@ describe('#5857 H1: the header and the argument (cor:aut:020:02, cor:acl:020:01)
     expect((await db.session.findUniqueOrThrow({ where: { id: target2.id } })).appId).toBe(appA.id);
   });
 
+  it('a conflict is judged before an owned superseded id can raise its typed refusal (Joost F1 at d956309d)', async () => {
+    sessionless();
+    const key = await mintKey();
+    const sup = await mkSession({ id: 'opal-crane-93', endedAt: new Date(), endReason: 'superseded' });
+    const live = await mkSession();
+    // header = own superseded id, argument = another session: a CONFLICT (400), not the superseded refusal (409)
+    const conflict = await post(call('hadron_list_memories', { session: live.id }), { key, headers: { 'x-hadron-session': sup.id } });
+    expect(conflict.status).toBe(400);
+    expect(conflict.text).toMatch(/SESSION_NAME_CONFLICT/);
+    // named alone, the same superseded id still answers its typed refusal
+    const alone = await post(call('hadron_list_memories', {}), { key, headers: { 'x-hadron-session': sup.id } });
+    expect(alone.status).toBe(409);
+  });
+
   it('a name that resolved to no session at the check is not looked up again at the bind (Joost F2)', async () => {
     const auth = (): never => ({ userId: user.id, roles: ['READER'] } as never);
     const checked = await namedSessionOfRequest(db, auth(), undefined, call('hadron_list_memories', { session: 'late-bloom-90' }));
