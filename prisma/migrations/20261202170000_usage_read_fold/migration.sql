@@ -33,10 +33,11 @@ INSERT INTO "usage_read_fold_state" ("id", "folded_before") VALUES (1, NULL) ON 
 -- src/test/migrations/usageReadFold5607.test.ts); post-push.sql includes it AFTER usage-activity-rollup-invariants.sql,
 -- whose delete function it replaces.
 --
--- One row per (memory_id, node_loc, node_id, day) with nulls equal. Prisma cannot model an index on COALESCEd
--- columns, so it lives here; the fold's upsert names the same expressions in its ON CONFLICT.
+-- One row per (memory_id, node_loc, node_id, day) with nulls equal and a null kept apart from '' (NULLS NOT DISTINCT,
+-- PostgreSQL 15+; a COALESCE key made the two collide, blind seat on PR #5951). Prisma cannot model NULLS NOT DISTINCT,
+-- so it lives here; the fold's upsert names the same columns in its ON CONFLICT.
 CREATE UNIQUE INDEX IF NOT EXISTS usage_node_read_days_key
-  ON usage_node_read_days ((COALESCE(memory_id, '')), (COALESCE(node_loc, '')), (COALESCE(node_id, '')), day);
+  ON usage_node_read_days (memory_id, node_loc, node_id, day) NULLS NOT DISTINCT;
 
 -- The usage-activity rollup's delete function (usage-activity-rollup-invariants.sql, never edited), with ONE change:
 -- while the transaction-local setting hadron.usage_fold is 'on', a deleted `read` row is NOT subtracted from the cells.

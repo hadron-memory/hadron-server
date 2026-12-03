@@ -2450,12 +2450,15 @@ model UsageNodeReadDay {
   @@map("usage_node_read_days")
 }
 
-/// The single row (`id = 1`) that says how far the read fold has gone (#5607): every `read` UsageEvent created before
-/// `foldedBefore` has been folded into UsageNodeReadDay, except the newest activity row of a session that was open
-/// when it was folded. Null until the first complete run. `foldedBefore` is always the start of a UTC day.
+/// The single row (`id = 1`) that bounds the read fold (#5607): every read the fold has deleted was created before
+/// `foldedBefore`. It is an upper bound, not a drain mark: each fold batch raises it to that run's cutoff in the same
+/// transaction as its delete, so reads that are still raw (metered, soft-deleted, an open session's newest activity, or
+/// not yet reached) can lie below it, and no folded read lies above it. Null until a batch first commits. Always the
+/// start of a UTC day.
 ///
-/// Readers use it to know where raw reads end: the usage-activity reader counts a 15-minute edge cell wholly before
-/// it as a whole cell, and the rollup's drift check and backfill leave cells before it alone.
+/// Readers use it to know where the cells alone hold the reads: the usage-activity reader counts a 15-minute edge cell
+/// wholly before it as a whole cell, and the rollup's drift check, backfill and the account merge leave cells before it
+/// to the cells.
 model UsageReadFoldState {
   id           Int       @id @default(1)
   foldedBefore DateTime? @map("folded_before")

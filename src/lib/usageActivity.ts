@@ -135,7 +135,9 @@ async function rollupMiddle(
   // #5607: reads before the fold boundary are no longer in usage_events, only in the cells. An edge cell that lies
   // wholly before the boundary is therefore counted WHOLE from the cells, on both edges alike (the one direction the
   // spec FIT asked for; at most 15 minutes each side). A window inside the last 90 days is unchanged and exact.
-  const folded = state.complete && state.folded_before ? state.folded_before.getTime() : null;
+  // The cells below the boundary are trusted even while the backfill is incomplete: the backfill never rebuilds them,
+  // and the raw rows there no longer hold the folded reads (blind seat on PR #5951).
+  const folded = state.folded_before ? state.folded_before.getTime() : null;
   const wholeBeforeFold = (cellStart: number) => folded !== null && cellStart + ROLLUP_CELL_MS <= folded;
   const fromCell = Math.floor(from.getTime() / ROLLUP_CELL_MS) * ROLLUP_CELL_MS;
   const toCell = Math.floor(to.getTime() / ROLLUP_CELL_MS) * ROLLUP_CELL_MS;
@@ -145,8 +147,12 @@ async function rollupMiddle(
   const maintainedFrom = Math.ceil(state.applies_from.getTime() / ROLLUP_CELL_MS) * ROLLUP_CELL_MS;
   // Whole cells are only trusted from ROLLUP_MIN_MS on: before it some zones had offsets that are not multiples of 15
   // minutes (Amsterdam 1937, Monrovia 1972), so a cell could straddle a local midnight. Those times use the raw rows.
-  const start = Math.max(ROLLUP_MIN_MS, state.complete ? firstWhole : Math.max(firstWhole, maintainedFrom));
-  const end = toCell < to.getTime() && wholeBeforeFold(toCell) ? toCell + ROLLUP_CELL_MS : toCell;
+  // Incomplete with a fold boundary: the cells are read up to the boundary and everything from it on is raw (exact,
+  // since nothing above the boundary is folded), so the one cell range stays contiguous.
+  const foldedOnly = !state.complete && folded !== null;
+  const start = Math.max(ROLLUP_MIN_MS, state.complete || foldedOnly ? firstWhole : Math.max(firstWhole, maintainedFrom));
+  const wholeEnd = toCell < to.getTime() && wholeBeforeFold(toCell) ? toCell + ROLLUP_CELL_MS : toCell;
+  const end = foldedOnly ? Math.min(wholeEnd, folded) : wholeEnd;
   return start < end ? { from: new Date(start), to: new Date(end) } : null;
 }
 

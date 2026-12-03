@@ -14,8 +14,11 @@
  * (SET LOCAL), locks its rows (SKIP LOCKED), deletes them and adds their count to the day rows. The setting makes the
  * rollup's delete trigger leave the per-user and per-memory 15-minute cells alone (usage-read-fold-invariants.sql), so
  * `usageActivity` answers as before. A batch that fails or is killed rolls back whole: a rerun counts nothing twice.
- * Two runs at once take disjoint rows. When a run leaves no foldable row before the cutoff, it moves
- * `usage_read_fold_state.folded_before` up to the cutoff (never down).
+ * Two runs at once take disjoint rows. Each batch also raises `usage_read_fold_state.folded_before` to the cutoff
+ * (never down) in its own transaction, BEFORE its delete, so every fold that has committed lies below the boundary:
+ * the merge, the rollup's backfill and drift check, and the reader trust the cells below it (blind seat on PR #5951: a
+ * boundary moved only after a full drain lagged the folds of a capped or interrupted run). The boundary therefore says
+ * where folded reads may be, not that nothing foldable is left below it.
  *
  * Preconditions: the rollup's backfill is complete (`usage_activity_rollup_state.complete`), because the cells must
  * already hold every read the fold removes from `usage_events`. Otherwise the run folds nothing and says why.
@@ -30,6 +33,7 @@
 import { Prisma } from '../generated/prisma/index.js';
 import type { PrismaClient } from '../generated/prisma/index.js';
 import { isProcessEntry } from './isProcessEntry.js';
+import { ROLLUP_MIN_MS } from '../lib/usageActivity.js';
 
 /** Reads older than this many days are folded (the ruling's number). */
 export const READ_FOLD_AGE_DAYS = 90;
@@ -47,6 +51,8 @@ const DAY_MS = 86_400_000;
 const foldable = (cutoff: Date) => Prisma.sql`
   e.type = 'read' AND e.deleted_at IS NULL
   AND e.created_at < ${naive(cutoff)}::timestamp
+  -- Before ROLLUP_MIN_MS the reader counts raw rows, never cells, so a read folded there would vanish from usageActivity.
+  AND e.created_at >= ${naive(new Date(ROLLUP_MIN_MS))}::timestamp
   AND e.tokens_in IS NULL AND e.tokens_out IS NULL AND e.model IS NULL AND e.provider IS NULL
   AND e.key_owner_type IS NULL AND e.cost_micro_cents IS NULL AND e.price_row_id IS NULL
   AND e.markup_basis_points IS NULL AND e.app_run_id IS NULL
@@ -64,7 +70,7 @@ const foldable = (cutoff: Date) => Prisma.sql`
 const naive = (d: Date): string => d.toISOString().replace('Z', '');
 
 export interface FoldResult {
-  /** True when nothing was written: a dry run, or a refusal. */
+  /** True for a dry run or a refusal (nothing written). False is apply mode, which may still have found nothing. */
   dryRun: boolean;
   /** Why nothing was folded, when a precondition failed. */
   refused?: 'rollup_incomplete';
@@ -73,7 +79,7 @@ export interface FoldResult {
   /** Rows folded (apply) or foldable now (dry run; at most batch x batches are counted). */
   rows: number;
   batches: number;
-  /** usage_read_fold_state.folded_before after the run (null when never set). */
+  /** usage_read_fold_state.folded_before after the run (null when no batch has ever committed). */
   foldedBefore: string | null;
 }
 
@@ -112,7 +118,6 @@ export async function foldReadUsageEvents(
 
   let rows = 0;
   let batches = 0;
-  let drained = false;
   while (batches < maxBatches) {
     const folded = await db.$transaction(async (tx) => {
       // Transaction-local: the rollup's delete trigger reads it and leaves the cells alone for these reads.
@@ -125,6 +130,11 @@ export async function foldReadUsageEvents(
         FOR UPDATE OF e SKIP LOCKED`;
       if (picked.length === 0) return 0;
       const ids = picked.map((p) => p.id);
+      // The boundary first, in this same transaction: whoever sees these rows gone also sees them below the boundary.
+      // The state row's lock also orders concurrent batches; each still takes its own rows.
+      await tx.$executeRaw`
+        UPDATE usage_read_fold_state SET folded_before = ${naive(cutoff)}::timestamp
+        WHERE id = 1 AND (folded_before IS NULL OR folded_before < ${naive(cutoff)}::timestamp)`;
       // Delete and count in one statement; the day rows are upserted in key order.
       await tx.$executeRaw`
         WITH gone AS (
@@ -134,31 +144,15 @@ export async function foldReadUsageEvents(
         INSERT INTO usage_node_read_days (memory_id, node_loc, node_id, day, reads)
         SELECT memory_id, node_loc, node_id, day, count(*)::bigint FROM gone
         GROUP BY memory_id, node_loc, node_id, day
-        ORDER BY COALESCE(memory_id, ''), COALESCE(node_loc, ''), COALESCE(node_id, ''), day
-        ON CONFLICT ((COALESCE(memory_id, '')), (COALESCE(node_loc, '')), (COALESCE(node_id, '')), day)
+        ORDER BY memory_id NULLS FIRST, node_loc NULLS FIRST, node_id NULLS FIRST, day
+        ON CONFLICT (memory_id, node_loc, node_id, day)
         DO UPDATE SET reads = usage_node_read_days.reads + EXCLUDED.reads`;
       return ids.length;
     }, { timeout: 600_000, maxWait: 60_000 });
-    if (folded === 0) {
-      drained = true;
-      break;
-    }
+    if (folded === 0) break;
     rows += folded;
     batches++;
-    if (folded < batchSize) {
-      drained = true;
-      break;
-    }
-  }
-  if (drained) {
-    // Checked again: rows locked by a concurrent run were skipped above, so only an empty predicate moves the boundary.
-    const [{ left }] = await db.$queryRaw<Array<{ left: boolean }>>`
-      SELECT EXISTS (SELECT 1 FROM usage_events e WHERE ${foldable(cutoff)}) AS left`;
-    if (!left) {
-      await db.$executeRaw`
-        UPDATE usage_read_fold_state SET folded_before = ${naive(cutoff)}::timestamp
-        WHERE id = 1 AND (folded_before IS NULL OR folded_before < ${naive(cutoff)}::timestamp)`;
-    }
+    if (folded < batchSize) break;
   }
   return { dryRun: false, cutoff: naive(cutoff), rows, batches, foldedBefore: await state() };
 }
@@ -200,6 +194,10 @@ if (isProcessEntry(import.meta.url)) {
   const { db } = await import('../integrations/db/client.js');
   try {
     console.log(JSON.stringify(await foldReadUsageEvents(db, { apply: process.argv.includes('--apply') })));
+  } catch (err) {
+    // The loop's policy for a hand run too: the class only, never a message that can carry connection or query text.
+    console.error(`usage_read_fold.failed error=${errorClass(err)}`);
+    process.exitCode = 1;
   } finally {
     await db.$disconnect();
   }

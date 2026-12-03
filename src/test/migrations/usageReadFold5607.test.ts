@@ -29,7 +29,7 @@ describe('#5607 the read fold SQL', () => {
       SELECT tgname FROM pg_trigger WHERE tgrelid = 'users'::regclass AND tgname = 'users_usage_rollup_delete'`;
     expect(triggers).toHaveLength(1);
     const [idx] = await db.$queryRaw<Array<{ def: string }>>`SELECT indexdef AS def FROM pg_indexes WHERE indexname = 'usage_node_read_days_key'`;
-    expect(idx.def).toMatch(/UNIQUE INDEX/);
+    expect(idx.def).toMatch(/UNIQUE INDEX .* \(memory_id, node_loc, node_id, day\) NULLS NOT DISTINCT/);
     const [state] = await db.$queryRaw<Array<{ n: bigint }>>`SELECT count(*) AS n FROM usage_read_fold_state WHERE id = 1`;
     expect(Number(state.n)).toBe(1);
   });
