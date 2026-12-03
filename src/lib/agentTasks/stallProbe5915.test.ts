@@ -14,7 +14,7 @@ import { ensureChannelWithRoot } from '../channels.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../workerSignature.js';
 import { resolvers, type Context } from '../../api/graphql/schema/resolvers.js';
 import { taskStallTick } from '../../jobs/taskStallEvaluator.js';
-import { probeBody } from './stallProbe.js';
+import { probeBody, probeStalledWorkers } from './stallProbe.js';
 import { umbrellaProjectOf } from '../../test/umbrellaProject.js';
 
 vi.mock('../../integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
@@ -200,5 +200,25 @@ describe('#5915 the liveness probe', () => {
     const lines = await probes(A);
     expect(lines).toHaveLength(1);
     expect(lines[0].data.mentions).toEqual(['rook']);
+  });
+  it("(k) one App's probe line never counts as outstanding in another App, even with the identical text (sec10 P3)", async () => {
+    await db.app.update({ where: { id: B.app.id }, data: { properties: { stallProbe: true } as never } });
+    await stalledWork(A, A.anne, 200);
+    await stalledWork(B, B.anne, 200);
+    await driven(A, A.anne, ago(200));
+    await driven(B, B.anne, ago(200));
+    await taskStallTick(db, new Date());
+    // Both Apps have an "Anne" (slug anne): the two lines are the same text, and each chat gets its own.
+    expect(await probes(A)).toHaveLength(1);
+    expect(await probes(B)).toHaveLength(1);
+    expect((await probes(A))[0].content).toBe((await probes(B))[0].content);
+  });
+
+  it(`(l) three passes at once post one probe (sec10 P3: the claim runs under the chat append lock, so this holds even without the per-worker advisory lock; that lock is defense in depth and its removal is an equivalent mutant)`, async () => {
+    await db.workerAvailability.create({ data: { workerId: A.anne.id, state: 'unavailable', reason: 'stalled', setBy: 'stall-rule', setAt: ago(200) } });
+    const now = new Date();
+    const posted = await Promise.all([probeStalledWorkers(db, now), probeStalledWorkers(db, now), probeStalledWorkers(db, now)]);
+    expect(posted.reduce((a, b) => a + b, 0)).toBe(1);
+    expect(await probes(A)).toHaveLength(1);
   });
 });

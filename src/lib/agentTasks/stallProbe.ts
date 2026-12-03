@@ -87,6 +87,7 @@ export async function probeStalledWorkers(db: PrismaClient, now: Date): Promise<
         const ok = await postSystemNotice(
           db, r.worker.appId, body,
           async (tx: Prisma.TransactionClient) => {
+            // Defense in depth: the claim already runs under the chat's append lock, which serializes concurrent passes per chat.
             await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`stall-probe:${r.workerId}`}))`;
             // Still marked, by the stall rule: a mark that cleared or changed since the read is no reason to probe.
             const [still] = await tx.$queryRaw<{ workerId: string }[]>`
