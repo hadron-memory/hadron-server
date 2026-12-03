@@ -107,8 +107,9 @@ describe('#5332: what the rule leaves to main', () => {
     ['\n   >\t> </ \n    <textarea><!</<plaintext>', '\n   >\t> </ \n    <textarea><!</<plaintext>', ['commonmark.js', 'marked']],
     ['<!x\r<script>- - -<!\r<script><?<\r```<p- ', '<!x\r<script>- - -<!\r<script>&lt;?<\r```&lt;p- ', ['marked']],
     ['<!x- a\n\n<!T><!\r<plaintext>\r<script><!<<style>', '<!x- a\n\n<!T><!\r<plaintext>\r&lt;script><!<<style>', ['marked']],
-    // Before the tag, something Markdown could read another way (a backtick, a backslash), or more than one line break.
-    ['x<!` <script>', 'x<!` <script>', ALL], ['x<!\\ <script>', 'x<!\\ <script>', ALL], ['x<! a\nb\nc <script>', 'x<! a\nb\nc <script>', ALL],
+    // Before the tag, more than one line break (a backtick with a run of its length after the tag, or a backslash before the tag's `<`, also rules it out: #5401).
+    // #5401 item 3: a backtick with none after the tag, and a backslash that escapes nothing (not the tag's `<`), no longer rule it out.
+    ['x<!` <script>', 'x<!` &lt;script>', []], ['x<!\\ <script>', 'x<!\\ &lt;script>', []], ['x<! a\nb\nc <script>', 'x<! a\nb\nc <script>', ALL],
     // A tag broken across lines (escaping it measured more bodies over-escaped than fixed, #5332's harness).
     ['x<!<script\na>', 'x<!<script\na>', ALL],
   ] as Array<[string, string, string[]]>)('%j', (body, out, lose) => {

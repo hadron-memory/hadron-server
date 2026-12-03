@@ -12,6 +12,7 @@
  * caller also reads whole; every other node resolves exactly as before.
  */
 import { validateListPageInput } from '../../../lib/listPage.js';
+import { isPureAppKeyShape } from '../../../lib/appMemoryLinks.js';
 import { isBranchOnlyMemory, type Context } from './resolvers.helpers.js';
 
 type FieldResolver = (parent: any, args?: any, ctx?: any, info?: any) => unknown;
@@ -79,6 +80,14 @@ export const BRANCH_OWN_FIELDS: Readonly<Record<string, string>> = {
 /**
  * Wrap the merged `Node` resolvers: a guarded field answers its empty value for a branch-only node and resolves as before for any
  * other node. Applied innermost-out alongside `withInstallConcealment`.
+ *
+ * Contract for a call with no caller context (#5500 item 8): graphql-js always supplies `ctx`, so a field reached through the
+ * schema is always judged. A DIRECT call of a field resolver with no `ctx`/`ctx.db` is trusted server code that already holds the
+ * row and speaks for no caller, so it gets the original resolver (the pin in `branchRead5412.test.ts` states this). Never pass a
+ * node read for a caller through such a call.
+ *
+ * Cost (#5500 item 9): only a PURE App key (or run) can hold a `branch` grant (`grantReadReachDetailFor` answers nothing for any
+ * other shape), so every other caller short-circuits here, synchronously, before `isBranchOnlyMemory` and its promise per node.
  */
 export function withBranchNodeGuard<T extends Record<string, any>>(node: T): T {
   const out: Record<string, FieldResolver> = { ...node };
@@ -87,6 +96,7 @@ export function withBranchNodeGuard<T extends Record<string, any>>(node: T): T {
     out[field] = (parent, args, ctx: Context, info) => {
       // No caller context (a direct call) or no memory on the row: the original resolver, synchronously as it answers.
       if (!parent?.memoryId || !ctx?.db) return original(parent, args, ctx, info);
+      if (!isPureAppKeyShape(ctx)) return original(parent, args, ctx, info);
       return isBranchOnlyMemory(ctx, parent.memoryId).then((branchOnly) => (branchOnly ? empty(parent, args) : original(parent, args, ctx, info)));
     };
   }

@@ -302,11 +302,15 @@ describe('#3125 S1 read gate (PR #3131 security P2-1): App.properties reads like
     await db.ticker.create({ data: { tickCode: 'tick.props', appId, name: 'props', slug: 'props', cadenceSeconds: 600, ownerUserId: manager.id } });
   });
 
-  it('an App member who is not an org member reads null through tickers { app }', async () => {
+  // #5761 (Holger R1, R2): an App member outside the organization now reads the App like app(ref:) does, and properties are
+  // in the member projection. Their membership is what admits it: with the row removed they read null again.
+  it('an App member who is not an org member reads the value through tickers { app } (#5761), and null once removed', async () => {
     const out = await viaTickers(ctx(member.id));
     expect(out.errors).toBeUndefined();
     expect((out.data as any).tickers).toHaveLength(1);
-    expect((out.data as any).tickers[0].app).toMatchObject({ id: appId, properties: null, propertiesRevision: null });
+    expect((out.data as any).tickers[0].app).toMatchObject({ id: appId, propertiesRevision: 1, properties: { notes: 'team-only' } });
+    await db.appMember.delete({ where: { appId_userId: { appId, userId: member.id } } });
+    expect(await read(ctx(member.id))).toEqual({ properties: null, revision: null });
   });
 
   it('an App key of the App (host key or not) reads null; an outsider reads null', async () => {
