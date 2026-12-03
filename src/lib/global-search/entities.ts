@@ -703,8 +703,8 @@ const TASK_URN_PREFIX = /^(?:hrn|urn):+agenttask:+/i;
  * It is compared with the BARE served URN `<root>:<slug>:<handle>`, as every other kind's urn is.
  *
  * Not lower-cased here (#5977): `urnMatchTier` lower-cases its term and every SQL predicate is case-insensitive.
- * Only the `hrn:`/`urn:` scheme prefix is stripped, as cor:api:050 names; a bare `agenttask:<…>` term is NOT
- * (decided and pinned in #5977, F3): it is searched as the text it is and matches only a urn that contains it.
+ * Two cases (decided and pinned in #5977, F3): a scheme-qualified `hrn:agenttask:` / `urn:agenttask:` prefix is removed (cor:api:050 names the
+ * scheme prefix; the type goes with it), and a bare `agenttask:<…>` term is NOT: it is searched as the text it is and matches only a urn that contains it.
  */
 export function taskUrnTerm(urnTerm: string): string {
   return urnTerm.trim().replace(TASK_URN_PREFIX, '').replace(/:+/g, ':');

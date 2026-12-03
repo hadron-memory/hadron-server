@@ -132,10 +132,9 @@ describe('the gate\'s catch arm (#3972 item 2)', () => {
     await mkTask(refused.id, target.id, 'x refused');
     const okIds = (await db.agentTask.findMany({ where: { appId: ok.id }, select: { id: true } })).map((t) => t.id).sort();
     const root = ok.urn.slice(0, ok.urn.lastIndexOf(':'));
-    expect(refused.urn.includes(root)).toBe(true);
-    // The two URNs share the root and differ in the tail, so a match on the root alone cannot tell them apart (#5977 blind F1).
-    expect(refused.urn).not.toBe(ok.urn);
-    expect(refused.urn.slice(root.length)).not.toBe(ok.urn.slice(root.length));
+    // The two URNs share the root (the whole URN up to its last `:`) and differ in the tail, so a match on the root alone cannot tell them apart (#5977 blind F1).
+    expect(refused.urn.slice(0, refused.urn.lastIndexOf(':'))).toBe(root);
+    expect(refused.urn.slice(refused.urn.lastIndexOf(':'))).not.toBe(ok.urn.slice(ok.urn.lastIndexOf(':')));
     const gate = vi.fn(async (appId: string) => {
       if (appId === refused.id) throw new GraphQLError('refused', { extensions: { code: 'FORBIDDEN' } });
       return true;
@@ -253,6 +252,8 @@ function recordingDb(calls: Array<Record<string, any>>): AdapterCtx['db'] {
   }) as AdapterCtx['db'];
 }
 const allow = async () => true;
+/** The App-only URN fetch: the one task query that excludes the ids already fetched. */
+const isBroadFetch = (c: Record<string, any>) => c.where?.AND?.some((w: any) => w.id?.notIn) === true;
 const mkHandled = (appId: string, id: string, handle: string, title: string) =>
   db.agentTask.create({ data: { id, appId, title, handle, taskNumber: Number(handle.slice(2)), createdBy: target.id, ownerUserId: target.id } as any, select: { id: true } });
 
@@ -292,8 +293,9 @@ describe('the App-only URN fetch is bounded by the room the direct candidates le
     const hits = await ADAPTERS.agentTask(adapterCtx(recordingDb(calls), allow, 'roomzebra', ['name', 'urn'], 3));
     expect(hits).toHaveLength(3);
     expect(hits.every((h) => h.name!.startsWith('roomzebra direct'))).toBe(true);
-    // Admitted-App page, exact, direct: no fourth, App-only, task query.
-    expect(calls.filter((c) => c.where?.AND?.some((w: any) => w.OR?.some((o: any) => o.app)))).toEqual([]);
+    // Exact and direct only: no App-only (`id notIn`) fetch, whatever shape its predicate takes (#5977 blind P2).
+    expect(calls.filter(isBroadFetch)).toEqual([]);
+    expect(calls).toHaveLength(3); // the admitted-App page, exact and direct
   });
 
   it('with one slot left, the App-only fetch takes exactly that one', async () => {
@@ -303,10 +305,16 @@ describe('the App-only URN fetch is bounded by the room the direct candidates le
     for (let i = 0; i < 5; i++) await mkTask(wide.id, target.id, `unrelated ${i}`);
     const calls: Array<Record<string, any>> = [];
     const hits = await ADAPTERS.agentTask(adapterCtx(recordingDb(calls), allow, 'roomzebra', ['name', 'urn'], 4));
-    const broadCalls = calls.filter((c) => c.where?.AND?.some((w: any) => w.id?.notIn));
+    const broadCalls = calls.filter(isBroadFetch);
     expect(broadCalls).toHaveLength(1);
     expect(broadCalls[0]!.take).toBe(1);
+    expect(calls).toHaveLength(4); // the admitted-App page, exact, direct and the one App-only fetch
     expect(hits).toHaveLength(4);
+    // The one slot goes to a task of the App-only fixture, not to another direct row.
+    const wideIds = (await db.agentTask.findMany({ where: { appId: wide.id }, select: { id: true } })).map((t) => t.id);
+    const extra = hits.filter((h) => !h.name!.startsWith('roomzebra direct'));
+    expect(extra).toHaveLength(1);
+    expect(wideIds).toContain(extra[0]!.id);
   });
 });
 
@@ -328,17 +336,44 @@ describe('fields name + urn: App-only URN matches rank against name hits (#5977 
 });
 
 describe('the candidate budget when exact and direct fetches each take up to cap (#5977 F8)', () => {
-  it('fetched can reach 2 x cap: hits stop at cap, never repeat a task, and the exact handle stays first', async () => {
-    const app = await mkOrgApp(orgA, 'capapp');
-    // Direct rows (handle contains the query) take the lowest ids; the exact-handle task has the highest id, so only
-    // the exact fetch can reach it and only its position ahead of the direct rows keeps it inside the cap.
-    for (let i = 0; i < 4; i++) await mkHandled(app.id, `0000000${i}`.padEnd(32, '0'), `AT8${i}`, `plain ${i}`);
-    const exact = await mkHandled(app.id, 'f'.repeat(32), 'AT8', 'plain exact');
-    const hits = await ADAPTERS.agentTask(adapterCtx(db, allow, 'at8', ['name'], 3));
+  it('the exact and direct fetches each take cap rows and overlap: hits stop at cap, never repeat a task, and the exact handles stay first', async () => {
+    const apps = [];
+    for (let i = 0; i < 4; i++) apps.push(await mkOrgApp(orgA, `capapp${i}`));
+    // Exact handle `AT8` in four Apps: the lowest-id one (e0) is also the direct fetch's first row, the others have the highest ids.
+    const e0 = await mkHandled(apps[0]!.id, '0'.repeat(32), 'AT8', 'plain e0');
+    const e1 = await mkHandled(apps[1]!.id, 'f'.repeat(31) + '1', 'AT8', 'plain e1');
+    const e2 = await mkHandled(apps[2]!.id, 'f'.repeat(31) + '2', 'AT8', 'plain e2');
+    await mkHandled(apps[3]!.id, 'f'.repeat(31) + '3', 'AT8', 'plain e3');
+    // Direct rows (handle contains the query) with low ids, after e0: the direct fetch is e0, d1, d2.
+    for (let i = 1; i <= 3; i++) await mkHandled(apps[0]!.id, `000${i}`.padEnd(32, '0'), `AT8${i}`, `plain d${i}`);
+    const calls: Array<Record<string, any>> = [];
+    const hits = await ADAPTERS.agentTask(adapterCtx(recordingDb(calls), allow, 'at8', ['name'], 3));
+    // Both fetches ask for cap rows; between them (e0, e1, e2) + (e0, d1, d2) they hold five distinct tasks, more than cap, with e0 in both.
+    const exactCall = calls.find((c) => c.where?.AND?.some((w: any) => w.handle?.equals !== undefined));
+    const directCall = calls.find((c) => c.where?.AND?.some((w: any) => Array.isArray(w.OR) && w.OR.some((o: any) => o.handle || o.title)));
+    expect(exactCall!.take).toBe(3);
+    expect(directCall!.take).toBe(3);
     expect(hits).toHaveLength(3);
     expect(new Set(hits.map((h) => h.id)).size).toBe(3);
-    expect(hits[0]!.id).toBe(exact.id);
-    const sorted = [...hits].sort((a, b) => b.score - a.score);
-    expect(sorted[0]!.id).toBe(exact.id);
+    expect([...hits.map((h) => h.id)].sort()).toEqual([e0.id, e1.id, e2.id].sort());
+  });
+
+  it('through globalSearch, total is bounded by the cap and pages are consistent and disjoint', async () => {
+    const app = await mkOrgApp(orgA, 'pageapp');
+    const rows = Array.from({ length: 205 }, (_, i) => ({
+      id: generateId(), appId: app.id, title: `plain ${i}`, handle: `AT${7000 + i}`, taskNumber: 7000 + i, createdBy: target.id, ownerUserId: target.id,
+    }));
+    await db.agentTask.createMany({ data: rows as any });
+    const page = (offset: number) => globalSearch(db, { query: 'at7', entityTypes: ['agentTask'], fields: ['name'], limit: 100, offset }, gateOnly(allow));
+    const [p1, p2, p3] = [await page(0), await page(100), await page(200)];
+    // 205 tasks match, the fetch stops at the per-entity cap (200), and every page reports that one total.
+    expect(p1.total).toBe(200);
+    expect(p2.total).toBe(200);
+    expect(p3.total).toBe(200);
+    expect(p1.hits).toHaveLength(100);
+    expect(p2.hits).toHaveLength(100);
+    expect(p3.hits).toEqual([]);
+    const all = [...p1.hits, ...p2.hits].map((h) => h.id);
+    expect(new Set(all).size).toBe(200);
   });
 });
