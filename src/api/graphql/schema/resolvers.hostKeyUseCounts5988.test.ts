@@ -18,10 +18,16 @@ import { APP_KEY_PREFIX, hashAppKey } from '../../../middleware/auth.js';
 import { joinHostForKey } from '../../../test/agentTeamHost.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
 import { resolvers, type Context } from './resolvers.js';
-import { recordedKeyCall } from '../../../lib/hostOperations/hostKey.js';
+import { countListOrOne, recordedKeyCall } from '../../../lib/hostOperations/hostKey.js';
+import { recordedKeyRead } from './resolvers.helpers.js';
+import { settleTeamEventHorizon, useTeamEventHorizonTimeout } from '../../../test/teamEventHorizon.js';
 
 vi.mock('../../../integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../../../lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
+
+// The change-feed reads below wait on the instance-wide xmin horizon, which another database's open transaction on a
+// shared cluster can hold for a while (#5165): the shared helper's 20 s budget, the file's 60 s test timeout.
+useTeamEventHorizonTimeout();
 
 const M = resolvers.Mutation as any;
 const Q = resolvers.Query as any;
@@ -53,18 +59,7 @@ beforeEach(async () => {
   await db.hostKeyUse.deleteMany({});
 });
 
-/** Wait until every transaction older than now has ended, so the change feed's xmin horizon serves the rows just written. */
-async function settle(): Promise<void> {
-  const [{ x }] = await db.$queryRaw<{ x: string }[]>`SELECT pg_current_xact_id()::text AS x`;
-  for (let i = 0; i < 200; i++) {
-    const [{ done }] = await db.$queryRaw<{ done: boolean }[]>`SELECT pg_snapshot_xmin(pg_current_snapshot()) > ${x}::xid8 AS done`;
-    if (done) return;
-    await new Promise((r) => setTimeout(r, 50));
-  }
-  throw new Error('settle: an older transaction stayed open for 10s');
-}
-
-describe('#5988 a populated page under a name the old list did not know records its rows, not 1', { timeout: 15_000 }, () => {
+describe('#5988 a populated page under a name the old list did not know records its rows, not 1', () => {
   it('agentTaskExternalIdChanges records the number of changes it served', async () => {
     for (const x of ['EXT-1', 'EXT-2', 'EXT-3']) {
       const t = await M.createAgentTask({}, { input: { appRef: app.id, title: x, externalId: x, closeSessionWhenDone: false } }, managerCtx());
@@ -73,7 +68,7 @@ describe('#5988 a populated page under a name the old list did not know records 
         VALUES (${generateId()}, ${app.id}, 'task.cancelled', ${t.id}, ${JSON.stringify({ type: 'task.cancelled' })}::jsonb, now() AT TIME ZONE 'UTC')`;
     }
     await db.hostKeyUse.deleteMany({});
-    await settle();
+    await settleTeamEventHorizon(db);
     const page = await Q.agentTaskExternalIdChanges({}, { appRef: app.id }, keyCtx());
     expect(page.changes).toHaveLength(3);
     expect(await recorded()).toEqual([['read', 3, null]]);
@@ -102,10 +97,29 @@ describe('#5988 a populated page under a name the old list did not know records 
 });
 
 describe('#5988 the recorder counts what the door tells it, never by a property name', () => {
+  // No GraphQL answer type holds two lists under the old names (an SDL scan at this head found none of 563 types), so no
+  // door on main shows the two-array miscount; what made it possible was that a door could omit its counter and have
+  // the recorder guess. These pins are that seam, and the type-level ones fail `tsc` on main, where omission compiled.
   it('an answer holding two arrays the old list knew (items, rows) records the door\'s own count', async () => {
     const answer = { items: [1], rows: [1, 2, 3, 4] };
     await recordedKeyCall(db, { appKeyId: hostKey.id, appId: app.id }, 'read', async () => answer, (a) => a.rows.length);
     expect(await recorded()).toEqual([['read', 4, null]]);
+  });
+
+  it('the list-or-one counter never looks inside an object: two known arrays, or one, are one object', () => {
+    expect(countListOrOne({ items: [1], rows: [1, 2, 3, 4] })).toBe(1);
+    expect(countListOrOne({ rows: [1, 2, 3, 4] })).toBe(1);
+    expect([countListOrOne([1, 2, 3]), countListOrOne(null), countListOrOne(undefined)]).toEqual([3, 0, 0]);
+  });
+
+  it('a door cannot omit its counter (type-level: on main both calls compiled and the recorder inferred)', () => {
+    const typeOnly = (): void => {
+      // @ts-expect-error #5988: recordedKeyCall takes the door's counter; there is no inferring default
+      void recordedKeyCall(db, { appKeyId: hostKey.id, appId: app.id }, 'read', async () => ({ items: [1], rows: [1, 2] }));
+      // @ts-expect-error #5988: recordedKeyRead takes the door's counter; there is no inferring default
+      void recordedKeyRead(async () => ({ items: [1], rows: [1, 2] }));
+    };
+    expect(typeof typeOnly).toBe('function');
   });
 });
 
@@ -149,6 +163,7 @@ describe('#5988 populated task pages record the rows on the page', () => {
     expect(await recorded()).toEqual([['read', 2, null]]);
   });
   it('agentTeamEventsPage records the events on the page', async () => {
+    await settleTeamEventHorizon(db);
     const page = await Q.agentTeamEventsPage({}, { appRef: app.id, limit: 2 }, keyCtx());
     expect(page.events).toHaveLength(2);
     expect(await recorded()).toEqual([['read', 2, null]]);
