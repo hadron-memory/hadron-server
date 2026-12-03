@@ -13,7 +13,9 @@ import { isRunPrincipal } from '../../../lib/auth/runPrincipal.js';
 import { matchingModelGroupNames } from '../../../lib/agentTasks/modelGroups.js';
 import { type Context, withoutRequestCaches } from './resolvers.helpers.js';
 import { mayReadAppTasks, resolveParticipatedApp, withReadableApp, type TaskApp } from './resolvers.agentTask.js';
-import { Prisma } from '../../../generated/prisma/index.js';
+import { Prisma, type PrismaClient } from '../../../generated/prisma/index.js';
+import { appKeyCaller } from '../../../lib/appKeyScopes/scopes.js';
+import { recordedKeyCall } from '../../../lib/hostOperations/hostKey.js';
 import { loadRosterTaskSummaries, type RosterTaskSummary } from '../../../lib/agentTasks/rosterSummary.js';
 import { composeWorkerUrn } from '../../../lib/entityRef/workerRef.js';
 import { loadTeamRoster, type RosterEntry } from '../../../lib/agentTasks/roster.js';
@@ -28,6 +30,12 @@ const toGqlWord = (s: string): string => s.toUpperCase().replace(/-/g, '_');
 
 /** Shared projected rows. Person and run reads use RepeatableRead; run reads also hold live authority anchors through projection. */
 export async function withRosterAppRead<T>(ctx: Context, appRef: string, project: (readCtx: Context, app: TaskApp) => Promise<T>): Promise<T> {
+  // #5810 (cor:agt:070:07): an App key is refused the roster family (resolveParticipatedApp), and that refusal is a use of a host key.
+  const key = appKeyCaller(ctx);
+  return key ? recordedKeyCall(ctx.db as PrismaClient, key, 'read', () => readRosterApp(ctx, appRef, project)) : readRosterApp(ctx, appRef, project);
+}
+
+async function readRosterApp<T>(ctx: Context, appRef: string, project: (readCtx: Context, app: TaskApp) => Promise<T>): Promise<T> {
     if (isRunPrincipal(ctx) && !ctx.userId) {
       // #5387: a run's roster-family read gets the person path's statement budget (#4476), set as the first statement of
       // the body, after the run arm's authority anchors (as teamSnapshotTools.ts does, #5351). Before this the run arm ran

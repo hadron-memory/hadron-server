@@ -5,7 +5,7 @@ const at = (minutes: number) => new Date(Date.UTC(2026, 9, 29, 10, minutes));
 function input(status: string, assigned = true): StallInputs {
   return { task: { id: 'task', appId: 'app', status, parentTaskId: null, ownerWorkerId: null, ownerUserId: 'owner',
     assigneeWorkerId: assigned ? 'worker' : null, assigneeUserId: null, assignedAt: assigned ? at(0) : null,
-    startedAt: status === 'started' ? at(0) : null, createdAt: at(0), startBy: at(1), releasedAt: at(30), blocked: false },
+    startedAt: status === 'started' ? at(0) : null, createdAt: at(0), startBy: at(1), releasedAt: at(30), blocked: false, isProject: false },
     openChildCount: 0, lastChildEndedAt: null, lastProgressAt: null, assigneeActivityAt: null, queuedAt: at(0),
     endedChildren: [{ id: 'child', endedAt: at(2), ownerWorkerId: 'worker', ownerActivityAt: null }] };
 }

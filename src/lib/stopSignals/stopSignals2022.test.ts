@@ -449,8 +449,11 @@ describe('R68 — stall time under a stop signal (the Proposed cor:agt:050:13-:1
       return liftStopSignal(tx, id, { userId: max.id, actor: { userId: max.id, workerId: null, agentId: null } }, at);
     });
   }
-  const started = (w: { id: string }) =>
-    db.agentTask.create({ data: { appId: app.id, title: 'Long', ownerUserId: max.id, assigneeWorkerId: w.id, status: 'started', assignedAt: T(0), startedAt: T(0), createdAt: T(0) }, select: { id: true } });
+  // #5915: a top-level task is a project and raises no no-progress alarm; this is ordinary work, so it sits under an umbrella project.
+  const started = async (w: { id: string }) => {
+    const umbrella = await db.agentTask.create({ data: { appId: app.id, title: 'Umbrella', ownerUserId: max.id, status: 'backlog', createdAt: T(0) }, select: { id: true } });
+    return db.agentTask.create({ data: { appId: app.id, title: 'Long', ownerUserId: max.id, assigneeWorkerId: w.id, status: 'started', assignedAt: T(0), startedAt: T(0), createdAt: T(0), parentTaskId: umbrella.id }, select: { id: true } });
+  };
   const alarms = (taskId: string, type = 'stall.no-progress') => db.agentTeamEvent.count({ where: { taskId, type } });
 
   it('countedDueAt: overlapping spans counted once; an open span holds forever; none is start + window', () => {
