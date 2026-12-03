@@ -17,6 +17,8 @@ export type FenceCloser = 'commonmark' | 'marked';
  * tilde fence there, while CommonMark reads that line as code. The opener is the same in both readers.
  */
 export function stepFence(line: string, open: OpenFence | null, closer: FenceCloser = 'commonmark'): { open: OpenFence | null; fenceLine: boolean } {
+  // Line walkers split at LF, leaving the CR of a CRLF terminator on the line.
+  line = line.replace(/\r$/, '');
   if (open === null) {
     const f = /^ {0,3}(?=(`{3,}|~{3,}))\1(.*)$/.exec(line);
     if (f && !(f[1][0] === '`' && f[2].includes('`'))) return { open: { ch: f[1][0], len: f[1].length }, fenceLine: true };
