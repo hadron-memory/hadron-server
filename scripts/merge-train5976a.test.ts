@@ -82,6 +82,21 @@ describe('#5976 item 1: multiple culprits and reproduced failures', () => {
     expect(result.culprit).toBeNull();
     expect(result.reason).toMatch(/flaky on the base/);
   });
+  it('records ERROR, not FAIL, when the base run or a bisect run cannot be trusted after a failing batch', async () => {
+    const executedMissing = (files: string[] | null) => (files ? { status: 'PASS', failures: [] } : fail(A));
+    // Base: first run fails A, its rerun passes without the executed record.
+    const baseBad = await testTrain(batch, { runSuite: async (b: { merged: Pr[] }, files: string[] | null) => (b.merged.length ? (files ? fail(A) : fail(A)) : executedMissing(files)), rebuild });
+    expect(baseBad).toMatchObject({ suite: 'ERROR', culprit: null });
+    expect(baseBad.reason).toMatch(/executed tests is missing or malformed/);
+    // Bisect: the base is clean, then a half's rerun is malformed.
+    const bisectBad = await testTrain(batch, { runSuite: async (b: { merged: Pr[] }, files: string[] | null) => (!b.merged.length ? pass(...(files ?? []).map((f) => T(f, 'ran'))) : b.merged.length === 4 ? (files ? fail(A) : fail(A)) : executedMissing(files)), rebuild });
+    expect(bisectBad.suite).toBe('ERROR');
+    expect(bisectBad.culprit).toBeNull();
+    // An unknown exit on the base run is an error too.
+    const unknown = await testTrain(batch, { runSuite: async (b: { merged: Pr[] }, files: string[] | null) => (b.merged.length ? fail(A) : { status: 'ERROR', failures: [], reason: 'suite command exit status unknown' }), rebuild });
+    expect(unknown).toMatchObject({ suite: 'ERROR', culprit: null });
+    expect(unknown.reason).toMatch(/exit status unknown/);
+  });
   it('reports a FAIL with no culprit as an ordinary result', async () => {
     const result = await testTrain(batch, { runSuite: suiteBy((n) => (n.includes(1) && n.includes(3) ? [A] : [])), rebuild });
     expect(result).toMatchObject({ suite: 'FAIL', culprit: null, failures: [A] });

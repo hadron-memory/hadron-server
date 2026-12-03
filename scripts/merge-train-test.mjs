@@ -108,7 +108,7 @@ export async function testTrain(batch, { runSuite, rebuild, now = () => performa
     result.failures = initial.failures;
     // The base is judged first: what it fails, reliably or intermittently, is not a PR's failure and must not steer the search.
     const baseline = await evaluate(await rebuild([], batch));
-    if (baseline.status === 'ERROR') { result.reason = baseline.reason ?? 'base suite failed to run'; return finish(); }
+    if (baseline.status === 'ERROR') { result.suite = 'ERROR'; result.reason = baseline.reason ?? 'base suite failed to run'; return finish(); }
     const notOnBase = withoutFailures(initial.failures, baseline.status === 'FAIL' ? baseline.failures : []);
     const target = withoutFailures(notOnBase, baseline.flaky ?? []);
     if (!target.length) {
@@ -125,7 +125,7 @@ export async function testTrain(batch, { runSuite, rebuild, now = () => performa
       for (const half of [candidates.slice(0, middle), candidates.slice(middle)]) {
         const built = await rebuild(half, batch);
         const outcome = await evaluate(built);
-        if (outcome.status === 'ERROR') { result.reason = outcome.reason ?? 'bisect suite failed to run'; return finish(); }
+        if (outcome.status === 'ERROR') { result.suite = 'ERROR'; result.reason = outcome.reason ?? 'bisect suite failed to run'; return finish(); }
         if (outcome.status === 'FAIL' && sameFailures(target, outcome.failures).length) { reproduced = half; reproducedFailures = sameFailures(target, outcome.failures); break; }
       }
       if (!reproduced) { result.reason = 'No half reproduced the original failure: possible interaction or flake'; return finish(); }
