@@ -33,7 +33,7 @@ import { loadLastEventBySession, recentlyTouchedFilter, sessionActivityAt, toNai
 import { loadWorkerCheckStatuses, type WorkerCheckStatus } from '../workerCheckStatus.js';
 import type { Context } from '../../api/graphql/schema/resolvers.helpers.js';
 import { computeDueWakes, type DueWakeOut } from '../tickers/dueWakes.js';
-import { LEAD_CADENCE_EVENT_TYPE, LEGACY_LEAD_CADENCE_EVENT_TYPE, type AlarmChain } from './events.js';
+import { LEAD_CADENCE_EVENT_TYPE, LEGACY_LEAD_CADENCE_EVENT_TYPE, RELAUNCH_STUCK_EVENT_TYPE, type AlarmChain } from './events.js';
 import { darkAlarmChain } from './alarmChain.js';
 import { isSerializationFailure } from './serializationFailure.js';
 import { isWorkerHeld, markHeldDarkEpisodes, releaseHeldDarkEpisodes } from './hostDelivery.js';
@@ -161,7 +161,8 @@ export async function unackedWakeAges(
   }
 }
 
-const partyJson = (p: AlarmChain[number]): Prisma.InputJsonObject =>
+/** One party of an alarm chain as stored (#5867: shared by the alarms that copied it). */
+export const partyJson = (p: AlarmChain[number]): Prisma.InputJsonObject =>
   p.workerId ? { workerId: p.workerId } : { userId: p.userId as string, ...(p.via ? { via: p.via } : {}) };
 
 /** Open one episode and raise its alarm, in one transaction. Null when the worker already has an open episode. */
@@ -301,7 +302,7 @@ const EVIDENCE_KEYS: Record<string, readonly string[]> = {
   [LEAD_CADENCE_EVENT_TYPE]: ['lastAssignedAt', 'freeWorkerCount'],
   [LEGACY_LEAD_CADENCE_EVENT_TYPE]: ['lastAssignedAt', 'freeWorkerCount'],
   // #5704: what the host reported it could not do, and why, describes the worker's internals; the limit is for everyone.
-  'alarm.relaunch-stuck': ['repair', 'repairReason'],
+  [RELAUNCH_STUCK_EVENT_TYPE]: ['repair', 'repairReason'],
 };
 
 /**

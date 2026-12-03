@@ -96,6 +96,18 @@ const manager = () => ({ userId: admin.id, via: 'manager' });
 
 type TaskData = Record<string, unknown>;
 
+/**
+ * #5915: every top-level task is a project (the marker is set at creation, cor:agt:050:01), and a project raises no
+ * no-progress alarm. A started task a scenario means to be an ordinary task therefore sits under one umbrella project, in
+ * `backlog` (never evaluated), exactly as real work sits under its project.
+ */
+let umbrella: string | null = null;
+beforeEach(() => { umbrella = null; });
+async function umbrellaProject(): Promise<string> {
+  umbrella ??= (await db.agentTask.create({ data: { appId: app.id, title: 'Umbrella', createdAt: at('08:00'), ownerWorkerId: ada.id, status: 'backlog' }, select: { id: true } })).id;
+  return umbrella;
+}
+
 /** A task row written directly, so every timestamp is the scenario's. */
 async function task(data: TaskData) {
   return db.agentTask.create({
@@ -105,8 +117,11 @@ async function task(data: TaskData) {
 }
 
 /** Anne's assigned task, owned by Ada, assigned at `assignedAt`. */
-const assignedToAnne = (assignedAt: string, extra: TaskData = {}) =>
-  task({ ownerWorkerId: ada.id, assigneeWorkerId: anne.id, assignedAt: at(assignedAt), createdAt: at(assignedAt), ...extra });
+const assignedToAnne = async (assignedAt: string, extra: TaskData = {}) => {
+  // #5915: a STARTED task is an ordinary task here, so it sits under the umbrella project (see above).
+  const nest = extra.status === 'started' && extra.parentTaskId === undefined && extra.isProject === undefined;
+  return task({ ownerWorkerId: ada.id, assigneeWorkerId: anne.id, assignedAt: at(assignedAt), createdAt: at(assignedAt), ...(nest ? { parentTaskId: await umbrellaProject() } : {}), ...extra });
+};
 
 /** Anne's started task, owned by Ada. */
 const startedByAnne = (startedAt: string, extra: TaskData = {}) =>
@@ -542,7 +557,7 @@ describe('cor:agt:050:13 — exactly one alarm per stall episode', () => {
   it('a re-run of the same pass is a no-op', async () => {
     await assignedToAnne('10:00');
     expect((await tick('10:15')).raised).toBe(1);
-    expect(await tick('10:15')).toEqual({ raised: 0, woken: 0, cleared: 0, undeliverable: 0, sessionEnds: 0, hostOperationsSettled: 0, contextResetsEnded: 0, darkRaised: 0, cadenceRaised: 0, staleSweepRaised: 0, sweepSummariesPosted: 0, saturationRaised: 0, teamDarkRaised: 0, relaunchStuckRaised: 0, hostDeliveryRaised: 0 });
+    expect(await tick('10:15')).toEqual({ raised: 0, woken: 0, cleared: 0, undeliverable: 0, sessionEnds: 0, hostOperationsSettled: 0, contextResetsEnded: 0, darkRaised: 0, cadenceRaised: 0, staleSweepRaised: 0, sweepSummariesPosted: 0, saturationRaised: 0, teamDarkRaised: 0, relaunchStuckRaised: 0, hostDeliveryRaised: 0, stallProbesPosted: 0 });
     expect(await alarms()).toHaveLength(1);
   });
 
@@ -1150,7 +1165,7 @@ describe('#1754 — backlog and the stall rules (cor:agt:050:02, :17)', () => {
     await db.agentTask.update({ where: { id: child.id }, data: { status: 'backlog' } });
     // Row 1 fell due at 09:01; the 09:10 pass closes it (nobody is woken) and raises nothing new.
     // #2755: the fixture's worker is silent (OVERDUE), which is the dark-worker alarm's business, not this stall rule's.
-    expect(await tick('09:10')).toEqual({ raised: 0, woken: 0, cleared: 0, undeliverable: 0, sessionEnds: 0, hostOperationsSettled: 0, contextResetsEnded: 0, darkRaised: expect.any(Number), cadenceRaised: expect.any(Number), staleSweepRaised: expect.any(Number), sweepSummariesPosted: expect.any(Number), saturationRaised: expect.any(Number), teamDarkRaised: expect.any(Number), relaunchStuckRaised: expect.any(Number), hostDeliveryRaised: expect.any(Number) });
+    expect(await tick('09:10')).toEqual({ raised: 0, woken: 0, cleared: 0, undeliverable: 0, sessionEnds: 0, hostOperationsSettled: 0, contextResetsEnded: 0, darkRaised: expect.any(Number), cadenceRaised: expect.any(Number), staleSweepRaised: expect.any(Number), sweepSummariesPosted: expect.any(Number), saturationRaised: expect.any(Number), teamDarkRaised: expect.any(Number), relaunchStuckRaised: expect.any(Number), stallProbesPosted: expect.any(Number), hostDeliveryRaised: expect.any(Number) });
     expect(await alarms('assignment.unassignable')).toHaveLength(1);
     expect((await wakes(a.id))[1]).toMatchObject({ wokenAt: null, endedAt: at('09:10') });
     expect((await wakes(a.id))[2]).toMatchObject({ wokenAt: null, endedAt: at('09:10') });

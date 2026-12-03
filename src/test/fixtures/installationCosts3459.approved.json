@@ -5,8 +5,8 @@
   "metrics": [
     {
       "label": "A1/agents/partial/cold",
-      "sqlCount": 22,
-      "prismaOperations": 12,
+      "sqlCount": 23,
+      "prismaOperations": 13,
       "pagePrismaReads": 1,
       "helperEntries": [
         1,
@@ -19,8 +19,8 @@
     },
     {
       "label": "A1/agents/partial/same-context-repeat",
-      "sqlCount": 22,
-      "prismaOperations": 12,
+      "sqlCount": 23,
+      "prismaOperations": 13,
       "pagePrismaReads": 1,
       "helperEntries": [
         1,
@@ -33,8 +33,8 @@
     },
     {
       "label": "A1/agents/partial/fresh-context",
-      "sqlCount": 22,
-      "prismaOperations": 12,
+      "sqlCount": 23,
+      "prismaOperations": 13,
       "pagePrismaReads": 1,
       "helperEntries": [
         1,
@@ -89,8 +89,8 @@
     },
     {
       "label": "A1/audits/partial/cold",
-      "sqlCount": 26,
-      "prismaOperations": 16,
+      "sqlCount": 27,
+      "prismaOperations": 17,
       "pagePrismaReads": 1,
       "helperEntries": [
         1,
@@ -103,8 +103,8 @@
     },
     {
       "label": "A1/audits/partial/same-context-repeat",
-      "sqlCount": 26,
-      "prismaOperations": 16,
+      "sqlCount": 27,
+      "prismaOperations": 17,
       "pagePrismaReads": 1,
       "helperEntries": [
         1,
@@ -117,8 +117,8 @@
     },
     {
       "label": "A1/audits/partial/fresh-context",
-      "sqlCount": 26,
-      "prismaOperations": 16,
+      "sqlCount": 27,
+      "prismaOperations": 17,
       "pagePrismaReads": 1,
       "helperEntries": [
         1,
@@ -173,8 +173,8 @@
     },
     {
       "label": "A1/siblings/partial/cold",
-      "sqlCount": 40,
-      "prismaOperations": 24,
+      "sqlCount": 41,
+      "prismaOperations": 25,
       "pagePrismaReads": 2,
       "helperEntries": [
         2,
@@ -187,8 +187,8 @@
     },
     {
       "label": "A1/siblings/partial/same-context-repeat",
-      "sqlCount": 40,
-      "prismaOperations": 24,
+      "sqlCount": 41,
+      "prismaOperations": 25,
       "pagePrismaReads": 2,
       "helperEntries": [
         2,
@@ -201,8 +201,8 @@
     },
     {
       "label": "A1/siblings/partial/fresh-context",
-      "sqlCount": 40,
-      "prismaOperations": 24,
+      "sqlCount": 41,
+      "prismaOperations": 25,
       "pagePrismaReads": 2,
       "helperEntries": [
         2,
@@ -257,8 +257,8 @@
     },
     {
       "label": "A1/reverse/partial",
-      "sqlCount": 61,
-      "prismaOperations": 34,
+      "sqlCount": 62,
+      "prismaOperations": 35,
       "pagePrismaReads": 5,
       "helperEntries": [
         5,
@@ -285,8 +285,8 @@
     },
     {
       "label": "A3/agents/partial/cold",
-      "sqlCount": 66,
-      "prismaOperations": 36,
+      "sqlCount": 69,
+      "prismaOperations": 39,
       "pagePrismaReads": 3,
       "helperEntries": [
         3,
@@ -299,8 +299,8 @@
     },
     {
       "label": "A3/agents/partial/same-context-repeat",
-      "sqlCount": 66,
-      "prismaOperations": 36,
+      "sqlCount": 69,
+      "prismaOperations": 39,
       "pagePrismaReads": 3,
       "helperEntries": [
         3,
@@ -313,8 +313,8 @@
     },
     {
       "label": "A3/agents/partial/fresh-context",
-      "sqlCount": 66,
-      "prismaOperations": 36,
+      "sqlCount": 69,
+      "prismaOperations": 39,
       "pagePrismaReads": 3,
       "helperEntries": [
         3,
@@ -369,8 +369,8 @@
     },
     {
       "label": "A3/audits/partial/cold",
-      "sqlCount": 78,
-      "prismaOperations": 48,
+      "sqlCount": 81,
+      "prismaOperations": 51,
       "pagePrismaReads": 3,
       "helperEntries": [
         3,
@@ -383,8 +383,8 @@
     },
     {
       "label": "A3/audits/partial/same-context-repeat",
-      "sqlCount": 78,
-      "prismaOperations": 48,
+      "sqlCount": 81,
+      "prismaOperations": 51,
       "pagePrismaReads": 3,
       "helperEntries": [
         3,
@@ -397,8 +397,8 @@
     },
     {
       "label": "A3/audits/partial/fresh-context",
-      "sqlCount": 78,
-      "prismaOperations": 48,
+      "sqlCount": 81,
+      "prismaOperations": 51,
       "pagePrismaReads": 3,
       "helperEntries": [
         3,
@@ -453,8 +453,8 @@
     },
     {
       "label": "A3/siblings/partial/cold",
-      "sqlCount": 120,
-      "prismaOperations": 72,
+      "sqlCount": 123,
+      "prismaOperations": 75,
       "pagePrismaReads": 6,
       "helperEntries": [
         6,
@@ -467,8 +467,8 @@
     },
     {
       "label": "A3/siblings/partial/same-context-repeat",
-      "sqlCount": 120,
-      "prismaOperations": 72,
+      "sqlCount": 123,
+      "prismaOperations": 75,
       "pagePrismaReads": 6,
       "helperEntries": [
         6,
@@ -481,8 +481,8 @@
     },
     {
       "label": "A3/siblings/partial/fresh-context",
-      "sqlCount": 120,
-      "prismaOperations": 72,
+      "sqlCount": 123,
+      "prismaOperations": 75,
       "pagePrismaReads": 6,
       "helperEntries": [
         6,
@@ -537,8 +537,8 @@
     },
     {
       "label": "A3/reverse/partial",
-      "sqlCount": 147,
-      "prismaOperations": 84,
+      "sqlCount": 148,
+      "prismaOperations": 85,
       "pagePrismaReads": 13,
       "helperEntries": [
         13,
@@ -691,8 +691,8 @@
     },
     {
       "label": "grant/active/partial",
-      "sqlCount": 26,
-      "prismaOperations": 16,
+      "sqlCount": 27,
+      "prismaOperations": 17,
       "pagePrismaReads": 1,
       "helperEntries": [
         1,
@@ -705,8 +705,8 @@
     },
     {
       "label": "grant/inactive/fresh",
-      "sqlCount": 24,
-      "prismaOperations": 14,
+      "sqlCount": 25,
+      "prismaOperations": 15,
       "pagePrismaReads": 1,
       "helperEntries": [
         1,
@@ -719,8 +719,8 @@
     },
     {
       "label": "grant/revoked/fresh",
-      "sqlCount": 24,
-      "prismaOperations": 14,
+      "sqlCount": 25,
+      "prismaOperations": 15,
       "pagePrismaReads": 1,
       "helperEntries": [
         1,
@@ -733,8 +733,8 @@
     },
     {
       "label": "grant/expired/fresh",
-      "sqlCount": 24,
-      "prismaOperations": 14,
+      "sqlCount": 25,
+      "prismaOperations": 15,
       "pagePrismaReads": 1,
       "helperEntries": [
         1,

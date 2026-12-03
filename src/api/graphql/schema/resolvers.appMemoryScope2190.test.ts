@@ -530,10 +530,12 @@ describe('#2190 — over the real GraphQL HTTP boundary', () => {
   const SCOPE = 'query($a: ID!) { appMemoryScope(appRef: $a, limit: 200) { total items { memoryId description viewerCanWrite } } }';
   const NODES = 'query($a: ID!) { appNodes(appRef: $a) { memoryId } }';
 
-  it('answers an external App participant whom Query.app refuses, with appNodes\' scope', async () => {
+  it('answers an external App participant, with appNodes\' scope (since #5761 Query.app admits them too, with the member projection)', async () => {
     const key = await keyFor('external');
-    const app = await post(key, 'query($a: ID!) { app(ref: $a) { id } }', { a: appId });
-    expect(app.errors?.[0]?.extensions?.code).toBe('FORBIDDEN');
+    const app = await post(key, 'query($a: ID!) { app(ref: $a) { id sessionTimeoutSeconds } }', { a: appId });
+    // #5761 (R1): a member of an organization's App reads it outside the organization; the projection withholds the rest.
+    expect(app.errors).toBeUndefined();
+    expect(app.data.app).toEqual({ id: appId, sessionTimeoutSeconds: null });
     const scope = await post(key, SCOPE, { a: appId });
     expect(scope.errors).toBeUndefined();
     const ids = new Set<string>(scope.data.appMemoryScope.items.map((r: Row) => r.memoryId));
