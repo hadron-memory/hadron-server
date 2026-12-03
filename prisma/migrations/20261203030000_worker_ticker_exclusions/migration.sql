@@ -30,3 +30,8 @@ ALTER TABLE worker_ticker_exclusions ADD CONSTRAINT chk_worker_ticker_exclusions
   (ended_at IS NULL AND ended_reason IS NULL)
   OR (ended_at IS NOT NULL AND ended_reason IN ('RESUBSCRIBED', 'TICKER_DELETED', 'WORKER_RETIRED'))
 );
+
+-- #1162: the exclusion's worker columns are typed Worker references, under the same writer fence as every other one.
+DROP TRIGGER IF EXISTS worker_reference_fence_1162 ON "worker_ticker_exclusions";
+CREATE TRIGGER worker_reference_fence_1162 AFTER INSERT OR UPDATE ON "worker_ticker_exclusions"
+  FOR EACH ROW EXECUTE FUNCTION worker_reference_fence_1162('w:$.worker_id', 'w:$.created_by_worker_id', 'w:$.ended_by_worker_id');

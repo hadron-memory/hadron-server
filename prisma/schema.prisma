@@ -9469,7 +9469,7 @@ model TickerSubscription {
   @@map("ticker_subscriptions")
 }
 
-/// #5899 (cor:agt:080:20): one worker's own opt-out from one ticker. A worker may end its own subscription to ANY ticker of
+/// #5899 (hrn:node:hadronmemory.com:specs:cor:agt:080:20): one worker's own opt-out from one ticker. A worker may end its own subscription to ANY ticker of
 /// its App, including one its role Agent's list supplies; the list is the mold and the worker is fine-tuned. A live row
 /// suppresses BOTH sources (the worker's own subscription and the list) for that worker and ticker, in the wake
 /// resolution, and nowhere else: the Agent's list, other workers and other Apps are untouched.
