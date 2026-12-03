@@ -92,7 +92,7 @@ describe('pin 1 self-fast-own-app', () => {
   it('a worker subscribes itself to a ticker faster than the old self cadence; a manager-less peer still cannot subscribe another worker', async () => {
     const fast = await mkTicker(appId, 'Fast', 60);
     const r = await sub(liam, fast, selfCtx(holderA.id));
-    expect(r).toMatchObject({ optedOut: false });
+    expect(r).toMatchObject({ exclusion: null });
     expect(await db.tickerSubscription.count({ where: { tickerId: fast.id, workerId: liam.id, endedAt: null } })).toBe(1);
     // Other-worker authority is as before: Liam may not subscribe Ana.
     expect(await code(asWorker(liam, () => M.subscribeWorker({}, { tickerRef: fast.id, workerRef: ana.id }, selfCtx(holderA.id))))).toBe('SUBSCRIBE_FORBIDDEN');
@@ -113,7 +113,9 @@ describe('pin 2 role-and-worker-end', () => {
     await db.tickerSubscription.create({ data: { id: generateId(), workerId: liam.id, tickerId: t.id } });
     expect(await wokenWorkers()).toEqual([liam.id, ana.id].sort());
     const ended = await unsub(liam, t, selfCtx(holderA.id));
-    expect(ended).toMatchObject({ optedOut: true });
+    // Compatibility control (gate ruling): ending an individual subscription still answers a NON-null ended row.
+    expect(ended.exclusion).toMatchObject({ workerId: liam.id, tickerId: t.id, endedAt: null });
+    expect(ended.subscription).toMatchObject({ workerId: liam.id, tickerId: t.id });
     expect(ended.subscription.endedAt).toBeTruthy();
     expect(await wokenWorkers()).toEqual([ana.id]);
     expect(await live(t.id, liam.id)).toHaveLength(1);
@@ -125,8 +127,18 @@ describe('pin 2 role-and-worker-end', () => {
     const t = await mkTicker(appId, 'Pulse');
     await addToList('Pulse');
     expect(await db.tickerSubscription.count({ where: { tickerId: t.id, workerId: liam.id } })).toBe(0);
-    await expect(unsub(liam, t, selfCtx(holderA.id))).resolves.toMatchObject({ optedOut: true });
+    const r = await unsub(liam, t, selfCtx(holderA.id));
+    // Gate ruling (#5899, Xenophon): no synthetic ended subscription; the exclusion is the record.
+    expect(r.subscription).toBeNull();
+    expect(r.exclusion).toMatchObject({ workerId: liam.id, tickerId: t.id, endedAt: null });
+    expect(await db.tickerSubscription.count({ where: { tickerId: t.id, workerId: liam.id } })).toBe(0);
     expect(await wokenWorkers()).toEqual([ana.id]);
+    // The repeat is the same-shaped null and changes nothing (one exclusion row, no invented history).
+    const again = await unsub(liam, t, selfCtx(holderA.id));
+    expect(again.subscription).toBeNull();
+    expect(again.exclusion).toMatchObject({ id: r.exclusion.id });
+    expect(await allEx(t.id, liam.id)).toHaveLength(1);
+    expect(await db.tickerSubscription.count({ where: { tickerId: t.id, workerId: liam.id } })).toBe(0);
   });
 
   it('a worker the ticker never reached cannot end it (nothing to end)', async () => {
@@ -151,7 +163,8 @@ describe('pin 2 role-and-worker-end', () => {
     await addToList('Pulse');
     const first = await unsub(liam, t, selfCtx(holderA.id));
     const second = await unsub(liam, t, selfCtx(holderA.id));
-    expect(second.subscription.id).toBe(first.subscription.id);
+    expect(second.subscription).toBeNull(); // the repeat has nothing left to end, and none is invented
+    expect(second.exclusion.id).toBe(first.exclusion.id);
     expect(await live(t.id, liam.id)).toHaveLength(1);
     expect(await allEx(t.id, liam.id)).toHaveLength(1);
   });
@@ -164,7 +177,7 @@ describe('pin 3 resubscribe-clears-exclusion', () => {
     await unsub(liam, t, selfCtx(holderA.id));
     expect(await wokenWorkers()).toEqual([ana.id]);
     const back = await sub(liam, t, selfCtx(holderA.id));
-    expect(back).toMatchObject({ optedOut: false });
+    expect(back).toMatchObject({ exclusion: null });
     expect(await wokenWorkers()).toEqual([liam.id, ana.id].sort());
     expect(await live(t.id, liam.id)).toHaveLength(0);
     const history = await allEx(t.id, liam.id);
@@ -214,7 +227,7 @@ describe('pin 5 cross-app-no-change', () => {
     });
     // Valid controls first: each worker acts on its own App.
     await expect(sub(liam, own, selfCtx(holderA.id))).resolves.toBeTruthy();
-    await expect(unsub(zed, foreign, selfCtx(holderA.id))).resolves.toMatchObject({ optedOut: true });
+    await expect(unsub(zed, foreign, selfCtx(holderA.id))).resolves.toMatchObject({ exclusion: { workerId: zed.id } });
     await sub(zed, foreign, selfCtx(holderA.id));
     const before = await snapshot();
     const a = await code(asWorker(liam, () => M.subscribeWorker({}, { tickerRef: foreign.id, workerRef: liam.id }, selfCtx(holderA.id))));
@@ -236,24 +249,91 @@ describe('pin 6 end-subscribe-wake-race', () => {
     expect(await wokenWorkers()).toContain(liam.id);
   });
 
-  it('concurrent end and subscribe leave one coherent state: no duplicate live row of either kind, and the wake follows the later commit', async () => {
+  /** A transaction held open on its own connection until `release()`; `ready` resolves once `body` has taken its locks. */
+  function holdTx(body: (tx: any) => Promise<void>) {
+    let release!: () => void;
+    const gate = new Promise<void>(r => { release = r; });
+    let ready!: () => void;
+    const readyP = new Promise<void>(r => { ready = r; });
+    const done = db.$transaction(async (tx: any) => { await body(tx); ready(); await gate; }, { timeout: 60_000, maxWait: 60_000 });
+    return { release, ready: readyP, done };
+  }
+  const waiting = async () =>
+    Number((await db.$queryRaw<Array<{ n: bigint }>>`SELECT count(*) AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`)[0]!.n);
+  async function until(cond: () => Promise<boolean>) {
+    for (let i = 0; i < 400; i++) { if (await cond()) return; await new Promise(r => setTimeout(r, 25)); }
+    throw new Error('timed out waiting for the interleave');
+  }
+  const budgetLock = (tx: any) => tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${'wakebudget:' + appId}, 0))`;
+
+  it('end and subscribe in flight at the same time (both held at the locks, then released): one coherent state, the wake follows it', async () => {
     const t = await mkTicker(appId, 'Pulse');
     await addToList('Pulse');
-    const results = await Promise.allSettled([
-      unsub(liam, t, selfCtx(holderA.id)),
-      sub(liam, t, selfCtx(holderA.id)),
-      unsub(liam, t, selfCtx(holderA.id)),
-      sub(liam, t, selfCtx(holderA.id)),
-    ]);
-    for (const r of results) if (r.status === 'rejected') expect(['SUBSCRIPTION_NOT_FOUND']).toContain((r.reason as GraphQLError).extensions?.code);
+    // Hold the App's wake-budget lock and the worker row, so both calls are provably mid-flight when released.
+    const h = holdTx(async tx => { await budgetLock(tx); await tx.$queryRaw`SELECT id FROM workers WHERE id = ${liam.id} FOR UPDATE`; });
+    await h.ready;
+    const end = unsub(liam, t, selfCtx(holderA.id));
+    const again = sub(liam, t, selfCtx(holderA.id));
+    const settled: string[] = [];
+    void end.then(() => settled.push('end'), () => settled.push('end'));
+    void again.then(() => settled.push('sub'), () => settled.push('sub'));
+    await until(async () => (await waiting()) >= 2);
+    expect(settled).toEqual([]); // neither has completed: they are queued behind the held locks
+    h.release();
+    await h.done;
+    const results = await Promise.allSettled([end, again]);
+    for (const r of results) if (r.status === 'rejected') expect((r.reason as GraphQLError).extensions?.code).toBe('SUBSCRIPTION_NOT_FOUND');
     const liveEx = await live(t.id, liam.id);
     const liveSub = await db.tickerSubscription.count({ where: { tickerId: t.id, workerId: liam.id, endedAt: null } });
-    expect(liveEx.length).toBeLessThanOrEqual(1);
-    expect(liveSub).toBeLessThanOrEqual(1);
-    // The two never stand together: an exclusion and a live own subscription would be a silently lost subscribe.
+    // The two never stand together: an exclusion beside a live own subscription would be a silently lost subscribe.
     expect(liveEx.length + liveSub).toBeLessThanOrEqual(1);
-    const woken = (await wokenWorkers()).includes(liam.id);
-    expect(woken).toBe(liveEx.length === 0);
+    expect((await wokenWorkers()).includes(liam.id)).toBe(liveEx.length === 0);
+  });
+
+  it('lock order: a self-end waits on the wake-budget lock BEFORE taking the worker row, so wake issuance (budget, then worker) cannot deadlock with it', async () => {
+    const t = await mkTicker(appId, 'Pulse');
+    await addToList('Pulse');
+    const issuing = holdTx(budgetLock);
+    await issuing.ready;
+    const end = unsub(liam, t, selfCtx(holderA.id));
+    await until(async () => (await waiting()) >= 1);
+    // The issuing side now asks for the worker row the way the wake issuance does. If the self-end already held it
+    // (FOR SHARE), this would wait on the self-end while the self-end waits on the budget lock: a deadlock cycle.
+    await db.$transaction(async (tx: any) => { await tx.$queryRaw`SELECT id FROM workers WHERE id = ${liam.id} FOR NO KEY UPDATE NOWAIT`; });
+    issuing.release();
+    await issuing.done;
+    await expect(end).resolves.toMatchObject({ exclusion: { workerId: liam.id } });
+  });
+
+  it('the ticker row is locked by the end (FOR UPDATE, which a non-key row lock conflicts with, unlike the FK check): an end waits behind a held ticker lock and completes after it', async () => {
+    const t = await mkTicker(appId, 'Pulse');
+    await addToList('Pulse');
+    const h = holdTx(async tx => { await tx.$queryRaw`SELECT id FROM tickers WHERE id = ${t.id} FOR NO KEY UPDATE`; });
+    await h.ready;
+    let done = false;
+    const end = unsub(liam, t, selfCtx(holderA.id)).then(r => { done = true; return r; });
+    await until(async () => (await waiting()) >= 1);
+    expect(done).toBe(false);
+    h.release();
+    await h.done;
+    await expect(end).resolves.toMatchObject({ exclusion: { workerId: liam.id } });
+  });
+
+  it('an opt-out committed after a wake evaluation read the sets but before it takes the budget lock drops that worker\'s wake (non-preview)', async () => {
+    const t = await mkTicker(appId, 'Pulse');
+    await addToList('Pulse');
+    const h = holdTx(budgetLock);
+    await h.ready;
+    let finished = false;
+    const issued = Q.dueWakes({}, { appRef: appId }, ctx).then((r: any) => { finished = true; return r; });
+    await until(async () => (await waiting()) >= 1);
+    expect(finished).toBe(false); // the evaluation has read its sets and waits for the budget lock
+    await db.workerTickerExclusion.create({ data: { workerId: liam.id, tickerId: t.id } });
+    h.release();
+    await h.done;
+    const woken = ((await issued).wakes as any[]).map(w => w.worker.id as string);
+    expect(woken).not.toContain(liam.id);
+    expect(await db.appWakeReservation.findUnique({ where: { workerId: liam.id } })).toBeNull();
   });
 
   it('a deleted ticker and a retired worker end their exclusions with history; a new ticker of the same name inherits none', async () => {
@@ -280,6 +360,9 @@ describe('the table', () => {
     await expect(db.workerTickerExclusion.create({ data: { workerId: liam.id, tickerId: t.id } })).rejects.toThrow();
     await expect(db.workerTickerExclusion.create({ data: { workerId: ana.id, tickerId: t.id, endedAt: new Date(), endedReason: 'DORMANT' } })).rejects.toThrow();
     await expect(db.workerTickerExclusion.create({ data: { workerId: ana.id, tickerId: t.id, endedReason: 'RESUBSCRIBED' } })).rejects.toThrow();
+    // An ended row with NO reason is refused too (a NULL would make the CHECK UNKNOWN, which passes).
+    await expect(db.workerTickerExclusion.create({ data: { workerId: ana.id, tickerId: t.id, endedAt: new Date() } })).rejects.toThrow();
+    await expect(db.workerTickerExclusion.create({ data: { workerId: ana.id, tickerId: t.id, endedAt: new Date(), endedReason: 'RESUBSCRIBED' } })).resolves.toBeTruthy();
   });
   it('the database rejects an exclusion pairing a ticker with a worker of another App', async () => {
     const t = await mkTicker(appId, 'Pulse');

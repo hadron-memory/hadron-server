@@ -7,7 +7,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS worker_ticker_exclusions_live_uniq
 ALTER TABLE worker_ticker_exclusions DROP CONSTRAINT IF EXISTS chk_worker_ticker_exclusions_shape;
 ALTER TABLE worker_ticker_exclusions ADD CONSTRAINT chk_worker_ticker_exclusions_shape CHECK (
   (ended_at IS NULL AND ended_reason IS NULL)
-  OR (ended_at IS NOT NULL AND ended_reason IN ('RESUBSCRIBED', 'TICKER_DELETED', 'WORKER_RETIRED'))
+  OR (ended_at IS NOT NULL AND ended_reason IS NOT NULL AND ended_reason IN ('RESUBSCRIBED', 'TICKER_DELETED', 'WORKER_RETIRED'))
 );
 
 -- #1162: the exclusion's worker columns are typed Worker references, under the same writer fence as every other one.

@@ -474,7 +474,10 @@ describe('the may-subscribe-workers grant (N1, N2, Q13, Q14)', () => {
     expect(row).toMatchObject({ createdByWorkerId: anne.id, viaGrantPersonId: coordHolder.id });
     expect(row.viaGrantId).toBeTruthy();
     expect(await F.TickerSubscription.viaGrant(row)).toBe(true);
-    await expect(asWorker(anne, () => unsubscribe(anneCtx(), fast, liam))).resolves.toMatchObject({ announcement: 'POSTED' });
+    const viaGrant = await asWorker(anne, () => unsubscribe(anneCtx(), fast, liam));
+    expect(viaGrant).toMatchObject({ announcement: 'POSTED', exclusion: null });
+    // #5899: only the worker's OWN end is an opt-out; a grantee ending another worker leaves none.
+    expect(await db.workerTickerExclusion.count({ where: { workerId: liam.id } })).toBe(0);
     const ended = await db.tickerSubscription.findFirstOrThrow({ where: { tickerId: fast.id, workerId: liam.id } });
     expect(ended).toMatchObject({ endedReason: 'UNSUBSCRIBED', endedByWorkerId: anne.id, endedViaGrantPersonId: coordHolder.id });
   });

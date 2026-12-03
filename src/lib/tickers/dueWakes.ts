@@ -358,6 +358,14 @@ async function scanChannel(
   }
 }
 
+/**
+ * The App's wake-budget lock: wake issuance takes it and THEN the worker rows, so any writer that needs both (a worker
+ * ending its own subscription, #5899) takes it first, before the worker row, or the two can wait on each other.
+ */
+export async function lockWakeBudget(tx: Pick<Prisma.TransactionClient, '$executeRaw'>, appId: string): Promise<void> {
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${'wakebudget:' + appId}, 0))`;
+}
+
 export async function computeDueWakes(args: {
   ctx: Context;
   app: AppLike;
@@ -772,7 +780,7 @@ export async function computeDueWakes(args: {
         i.proof = signFor(i.workerId, rest);
       }
       await args.authorize?.(tx, page.map(w => w.id));
-      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${'wakebudget:' + app.id}, 0))`;
+      await lockWakeBudget(tx, app.id);
       // #5899: a self-end holds this same lock through its commit. An opt-out set that changed since the prefilter read
       // makes that worker's derived wake stale (its channel reasons too may have rested on the ended subscription), so it
       // is dropped; the next evaluation derives it afresh.

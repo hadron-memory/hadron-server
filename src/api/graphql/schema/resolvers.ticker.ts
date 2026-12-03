@@ -118,6 +118,7 @@ const workerNotFound = (_ref: string): GraphQLError => taskError('WORKER_NOT_FOU
 
 type TickerRow = Prisma.TickerGetPayload<Record<string, never>>;
 type SubscriptionRow = Prisma.TickerSubscriptionGetPayload<Record<string, never>>;
+type ExclusionRow = Prisma.WorkerTickerExclusionGetPayload<Record<string, never>>;
 
 const toPolicyActor = (a: TaskActor): PolicyActor =>
   a.kind === 'worker' ? { kind: 'worker', workerId: a.workerId, userId: a.userId } : { kind: 'user', userId: a.userId };
@@ -145,7 +146,7 @@ export async function writeInApp<T>(
   actor: TaskActor,
   refused: () => GraphQLError,
   write: (tx: Prisma.TransactionClient, txCtx: Context, fresh: TaskApp, actor: TaskActor) => Promise<T>,
-  options: { lockMode?: 'shared' | 'exclusive'; lockWorkerIds?: readonly (string | null | undefined)[] } = {},
+  options: { lockMode?: 'shared' | 'exclusive'; lockWorkerIds?: readonly (string | null | undefined)[]; wakeBudgetLock?: boolean } = {},
 ): Promise<T> {
   requireWritable(ctx, app);
   return inTaskWriteTx(ctx, app, actor, refused, (tx, txCtx, fresh) => write(tx, txCtx, fresh, actor), options);
@@ -886,11 +887,12 @@ function wakeSettingsOut(workerId: string, row: WakeSettingsRow | null) {
 // ── Subscriptions ─────────────────────────────────────────────────────────
 
 type SubscribeOutcome = {
-  subscription: SubscriptionRow;
+  /** Null only on a role-only self-end: no individual row ever existed, and none is invented (the exclusion is the record). */
+  subscription: SubscriptionRow | null;
   authority: 'manager' | 'holder' | 'self' | 'grant';
   changed: boolean;
-  /** #5899: the worker is opted out of this ticker when the call returned (its own end stands). */
-  optedOut: boolean;
+  /** #5899: the worker's live opt-out from this ticker when the call returned (null after any subscribe). */
+  exclusion: ExclusionRow | null;
   ticker: TickerRow;
   worker: { id: string; name: string; heldByUserId: string | null };
   grantee: { id: string; name: string; heldByUserId: string | null } | null;
@@ -920,10 +922,14 @@ async function changeSubscription(
   workerRef: string,
   op: 'subscribe' | 'unsubscribe',
   instruction?: ActInstruction | null,
-): Promise<{ subscription: SubscriptionRow; optedOut: boolean; announcement: 'POSTED' | 'FAILED' | null }> {
+): Promise<{ subscription: SubscriptionRow | null; exclusion: ExclusionRow | null; announcement: 'POSTED' | 'FAILED' | null }> {
   const { ticker: seen, app, actor: reached } = await loadReachableTicker(ctx, tickerRef);
   const actor = withInstruction(reached, instruction);
   const target = await loadWorkerOf(ctx, app.id, workerRef);
+  // #5899 lock order: wake issuance takes the App's wake-budget lock and THEN a worker row, so a worker ending its OWN
+  // subscription takes the budget lock before its worker row too (inTaskWriteTx takes the acting worker's row in its
+  // preamble, hence the option), and the DELETE of its outstanding wake below runs under it.
+  const selfEnd = op === 'unsubscribe' && actor.kind === 'worker' && actor.workerId === target.id;
   const outcome = await writeInApp(ctx, app, actor, () => tickerNotFound(tickerRef), async (tx, txCtx, fresh): Promise<SubscribeOutcome> => {
     const t = await lockTicker(tx, seen.id);
     if (!t || t.deletedAt) throw tickerNotFound(tickerRef);
@@ -989,7 +995,7 @@ async function changeSubscription(
       }
       if (live) {
         if (exclusion) await recordInstructedManagerAct(tx, fresh.id, actor, 'ticker.subscribe', { tickerId: t.id, workerId: w.id });
-        return { subscription: live, authority: decision.authority, changed: exclusion !== null, optedOut: false, ticker: t, worker, grantee };
+        return { subscription: live, authority: decision.authority, changed: exclusion !== null, exclusion: null, ticker: t, worker, grantee };
       }
       const created = await tx.tickerSubscription.create({
         data: {
@@ -999,13 +1005,13 @@ async function changeSubscription(
         },
       });
       await recordInstructedManagerAct(tx, fresh.id, actor, 'ticker.subscribe', { tickerId: t.id, workerId: w.id });
-      return { subscription: created, authority: decision.authority, changed: true, optedOut: false, ticker: t, worker, grantee };
+      return { subscription: created, authority: decision.authority, changed: true, exclusion: null, ticker: t, worker, grantee };
     }
     if (!selfAct) {
       if (!live) throw taskError('SUBSCRIPTION_NOT_FOUND', 'That worker is not subscribed to this ticker.');
       const ended = await endLiveSubscription(tx, live.id, s, viaGrant ? grantId : null, person);
       await recordInstructedManagerAct(tx, fresh.id, actor, 'ticker.unsubscribe', { tickerId: t.id, workerId: w.id });
-      return { subscription: ended, authority: decision.authority, changed: true, optedOut: exclusion !== null, ticker: t, worker, grantee };
+      return { subscription: ended, authority: decision.authority, changed: true, exclusion: null, ticker: t, worker, grantee };
     }
     // #5899: a worker ending its OWN subscription. What it ends may be its own row, the role Agent's list (the mold), or both.
     if (!live && !exclusion) {
@@ -1013,39 +1019,26 @@ async function changeSubscription(
         .some(r => r.tickerId === t.id);
       if (!derived) throw taskError('SUBSCRIPTION_NOT_FOUND', 'That worker is not subscribed to this ticker.');
     }
-    let row: SubscriptionRow | null = live
-      ? await endLiveSubscription(tx, live.id, s, null, null)
-      : await tx.tickerSubscription.findFirst({ where: { tickerId: t.id, workerId: w.id }, orderBy: { createdAt: 'desc' } });
-    if (!exclusion) {
-      await tx.workerTickerExclusion.create({
-        data: { workerId: w.id, tickerId: t.id, createdBy: s.by, createdByWorkerId: s.byWorkerId, createdByAgentId: s.byAgentId },
-      });
-    }
-    // An outstanding wake of this worker may carry a tick of the ticker just ended: drop it under the App's wake-budget
-    // lock (the one the issuing transaction takes), so it is not handed out again. Any other reason is re-derived.
-    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${'wakebudget:' + fresh.id}, 0))`;
+    const ended = live ? await endLiveSubscription(tx, live.id, s, null, null) : null;
+    const hadExclusion = exclusion !== null;
+    const openExclusion = exclusion ?? await tx.workerTickerExclusion.create({
+      data: { workerId: w.id, tickerId: t.id, createdBy: s.by, createdByWorkerId: s.byWorkerId, createdByAgentId: s.byAgentId },
+    });
+    // An outstanding wake of this worker may carry a tick of the ticker just ended: drop it (the budget lock is already held,
+    // the one the issuing transaction takes), so it is not handed out again. Any other reason is re-derived.
     await tx.$executeRaw`DELETE FROM app_wake_reservations WHERE app_id = ${fresh.id} AND worker_id = ${w.id}`;
-    if (!row) {
-      // The ticker came only from the list: the result still names a subscription, so a client that reads one keeps
-      // working. This one began and ended in the same act, and the exclusion row is the durable record of the end.
-      const now = new Date();
-      row = await tx.tickerSubscription.create({
-        data: {
-          tickerId: t.id, workerId: w.id, createdBy: s.by, createdByWorkerId: s.byWorkerId, createdByAgentId: s.byAgentId,
-          createdAt: now, endedAt: now, endedReason: 'UNSUBSCRIBED', endedBy: s.by, endedByWorkerId: s.byWorkerId, endedByAgentId: s.byAgentId,
-        },
-      });
-    }
-    const changed = live !== null || !exclusion;
+    // The row the call ended, or null: a role-only end (or a repeat) has no individual row and none is invented (the
+    // exclusion row is the record of the end: who, when).
+    const changed = ended !== null || !hadExclusion;
     if (changed) await recordInstructedManagerAct(tx, fresh.id, actor, 'ticker.unsubscribe', { tickerId: t.id, workerId: w.id });
-    return { subscription: row, authority: decision.authority, changed, optedOut: true, ticker: t, worker, grantee };
-  });
+    return { subscription: ended, authority: decision.authority, changed, exclusion: openExclusion, ticker: t, worker, grantee };
+  }, { wakeBudgetLock: selfEnd });
   // Q14 (cor:agt:080:25): a grant use is announced; best-effort, after commit.
   let announcement: 'POSTED' | 'FAILED' | null = null;
   if (outcome.authority === 'grant' && outcome.changed) {
     announcement = await announceGrantUse(ctx, app, op, outcome);
   }
-  return { subscription: outcome.subscription, optedOut: outcome.optedOut, announcement };
+  return { subscription: outcome.subscription, exclusion: outcome.exclusion, announcement };
 }
 
 /**
@@ -1370,6 +1363,11 @@ export const tickerFieldResolvers = {
         throw e;
       }
     },
+  },
+
+  WorkerTickerExclusion: {
+    ticker: (e: ExclusionRow, _: unknown, ctx: Context) => ctx.db.ticker.findUnique({ where: { id: e.tickerId } }),
+    worker: (e: ExclusionRow, _: unknown, ctx: Context) => ctx.db.worker.findUnique({ where: { id: e.workerId } }),
   },
 
   TickerSubscription: {

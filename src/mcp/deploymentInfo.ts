@@ -544,10 +544,10 @@ import { serverInfoFieldPresence } from '../lib/signing/surface.js';
 // reader. The `REVEAL` row (a refused read of a known client included) carries the client id; the auto-delete `DELETE` row at a last read
 // carries the same actor, worker, session and client as the read's own row (a last `secret.use`: the client and the run); a sweep `DELETE`
 // carries the client whose signed window made the secret due and no actor; a manual delete keeps a null client. No value is ever recorded.
-// 0.89.0 — WIDENING (behaviour; one additive SDL field) (#5899, cor:agt:080:20, Holger 2026-12-02): a worker may subscribe itself to any ticker of its
+// 0.89.0 — WIDENING (behaviour; an additive SDL field and one nullability change) (#5899, cor:agt:080:20, Holger 2026-12-02): a worker may subscribe itself to any ticker of its
 // own App with no cadence limit (`SUBSCRIBE_CADENCE_NEEDS_HOLDER` is no longer raised), and may end its own subscription to any ticker, a role
-// Agent's list ticker included, which opts it out of that ticker alone (`SubscribeResult.optedOut`; table `worker_ticker_exclusions`) until it
-// subscribes again. A subscribe by anyone clears the opt-out. Other-worker authority is unchanged.
+// Agent's list ticker included, which opts it out of that ticker alone (`SubscribeResult.exclusion`, a new nullable `WorkerTickerExclusion`; table `worker_ticker_exclusions`) until it
+// subscribes again. `SubscribeResult.subscription` is now NULLABLE: null only when that end had no individual row (a role-list-only end, or its repeat). A subscribe by anyone clears the opt-out. Other-worker authority is unchanged.
 export const HADRON_SERVER_VERSION = '0.89.0';
 
 /**

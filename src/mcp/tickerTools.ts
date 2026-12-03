@@ -35,9 +35,10 @@ import { refusalText } from '../lib/refEcho.js';
 
 type Row = Record<string, any>;
 /** Text of the subscribe/unsubscribe answer (#5899: names an opt-out). */
-export const subscribeText = (verb: string, r: { subscription: Row; optedOut?: boolean; announcement: string | null }) =>
+export const subscribeText = (verb: string, r: { subscription: Row | null; exclusion?: Row | null; announcement: string | null }) =>
   `${verb}.` +
-  (r.optedOut ? '\nThe worker is opted out of this ticker (its role Agent\'s list included) until it subscribes again.' : '') +
+  (r.exclusion ? '\nThe worker is opted out of this ticker (its role Agent\'s list included) until it subscribes again.' : '') +
+  (r.subscription === null ? '\nNo individual subscription existed: the ticker came from its role Agent\'s list, and the opt-out above is the record of this end.' : '') +
   (r.announcement === 'POSTED' ? '\nThe use of the may-subscribe-workers grant was announced to the team chat.' : '') +
   (r.announcement === 'FAILED'
     ? '\nThe subscription stands, but the team-chat announcement of this grant use FAILED to post. Tell the worker\'s holder yourself.'
@@ -78,8 +79,8 @@ const M = resolvers.Mutation as unknown as {
   createTicker: Resolver<{ appRef: string; input: Row }, Row>;
   updateTicker: Resolver<{ ref: string; input: Row }, Row>;
   deleteTicker: Resolver<{ ref: string }, boolean>;
-  subscribeWorker: Resolver<{ tickerRef: string; workerRef: string }, { subscription: Row; announcement: string | null }>;
-  unsubscribeWorker: Resolver<{ tickerRef: string; workerRef: string }, { subscription: Row; announcement: string | null }>;
+  subscribeWorker: Resolver<{ tickerRef: string; workerRef: string }, { subscription: Row | null; exclusion: Row | null; announcement: string | null }>;
+  unsubscribeWorker: Resolver<{ tickerRef: string; workerRef: string }, { subscription: Row | null; exclusion: Row | null; announcement: string | null }>;
   setWorkerWakeSettings: Resolver<{ workerRef: string; input: Row }, Row>;
   acknowledgeWakes: Resolver<{ proofs: string[] }, { acknowledged: number; unchanged: number }>;
   acknowledgeDeliveryBatches: Resolver<{ batchIds: string[]; through?: Array<{ channelRef: string; seq: number }> }, { acknowledged: number; unchanged: number }>;
