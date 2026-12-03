@@ -45,8 +45,12 @@ interface World {
   files: { f: string; p?: string | null; s?: string }[];
   /** migration.sql content per dir at the PR head */
   sql: Record<string, string>;
-  /** migration dirs on main, and at each merge base */
+  /** migration dirs on main now, and at each receipt's Main: SHA */
   trees: Record<string, string[]>;
+  /** the committer date of a Main: SHA, as compare's merge_base_commit gives it (default: before every receipt here) */
+  mainDates?: Record<string, string | null>;
+  /** compare's merge_base_commit.sha for a Main: SHA, when it is not that SHA itself */
+  compareBase?: Record<string, string>;
   /** how each receipt's main SHA compares to main now (`gh api repos/…/compare/main...<sha>`): behind or identical = on main */
   onMain: Record<string, string>;
   /** the contents API's answer for a file over 1 MB, and a tree listing cut short */
@@ -120,7 +124,11 @@ function runnerFor(w: World) {
       if (content && content[2] === w.pr.head && w.sql[content[1]] !== undefined) return ok(JSON.stringify({ encoding: 'base64', content: Buffer.from(w.sql[content[1]]).toString('base64').replace(/(.{60})/g, '$1\n') }));
       const compare = /^repos\/[^/]+\/[^/]+\/compare\/main\.\.\.([0-9a-f]{40})$/.exec(path);
       // as gh prints it: a --jq that yields a bare string prints it raw, unquoted (live on hadron-server#5833)
-      if (compare && w.onMain[compare[1]] !== undefined) return ok(args[3] === '{status}' ? JSON.stringify({ status: w.onMain[compare[1]] }) : w.onMain[compare[1]]);
+      if (compare && w.onMain[compare[1]] !== undefined) {
+        if (!args[3].startsWith('{status')) return ok(w.onMain[compare[1]]);
+        const date = w.mainDates && compare[1] in w.mainDates ? w.mainDates[compare[1]] : '2026-11-01T00:00:00Z';
+        return ok(JSON.stringify({ status: w.onMain[compare[1]], base: w.compareBase?.[compare[1]] ?? compare[1], date }));
+      }
       const tree = /^repos\/[^/]+\/[^/]+\/git\/trees\/([^:]+):prisma\/migrations$/.exec(path);
       if (tree && w.trees[tree[1]]) return ok(JSON.stringify({ truncated: w.treeTruncated === true, dirs: w.trees[tree[1]] }));
     }
@@ -506,7 +514,7 @@ describe('#5903 a migration PR\'s preflight receipt is bound to its migrations, 
     expect(codes(row)).toEqual(['PREFLIGHT_MAIN_MIGRATION']);
     expect(row.reasons[0].detail).toContain('20261202050000_other');
     // "since the receipt" is main at the SHA the receipt records, checked to be on main, never the PR's own tree
-    expect(calls).toContainEqual(['gh', 'api', `repos/${REPO}/compare/main...${MAIN_SHA}`, '--jq', '{status}']);
+    expect(calls).toContainEqual(['gh', 'api', `repos/${REPO}/compare/main...${MAIN_SHA}`, '--jq', '{status, base: .merge_base_commit.sha, date: .merge_base_commit.commit.committer.date}']);
     expect(calls).toContainEqual(['gh', 'api', `repos/${REPO}/git/trees/${MAIN_SHA}:prisma/migrations`, '--jq', '{truncated, dirs: [.tree[] | select(.type == "tree") | .path]}']);
   });
 
@@ -541,6 +549,46 @@ describe('#5903 a migration PR\'s preflight receipt is bound to its migrations, 
     }
     // the SHA in backticks, as receipts write SHAs
     expect(codes(listOne(migrationWorld(hugo({ body: receipt(RECEIPT_SHA, { main: `\`${MAIN_SHA}\`` }) }))).row)).toEqual([]);
+  });
+
+  it('the Main: hex is read in either case; an absent line and a malformed one are told apart (#6038 BLIND P3)', () => {
+    const HEXY = 'abcdef0123456789abcdef0123456789abcdef01';
+    const upper = migrationWorld(hugo({ body: receipt(RECEIPT_SHA, { main: HEXY.toUpperCase() }) }));
+    upper.onMain[HEXY] = 'behind'; upper.trees[HEXY] = ['20261101000000_old'];
+    expect(codes(listOne(upper).row)).toEqual([]);
+    const absent = listOne(migrationWorld(hugo({ body: receipt(RECEIPT_SHA, { main: null }) }))).row;
+    const short8 = listOne(migrationWorld(hugo({ body: receipt(RECEIPT_SHA, { main: MAIN_SHA.slice(0, 8) }) }))).row;
+    expect(absent.reasons[0].detail).toContain('no Main: line');
+    expect(short8.reasons[0].detail).toContain('not a full 40-hex SHA');
+  });
+
+  it('PREFLIGHT_MAIN_SHA_INVALID: a Main: SHA committed after the receipt was posted was not main when it ran (#6038 BLIND P2)', () => {
+    const later = migrationWorld(hugo()); later.mainDates = { [MAIN_SHA]: '2026-12-01T20:00:01Z' };
+    const { row } = listOne(later);
+    expect(codes(row)).toEqual(['PREFLIGHT_MAIN_SHA_INVALID']);
+    expect(row.reasons[0].detail).toContain('committed after the receipt');
+    const same = migrationWorld(hugo()); same.mainDates = { [MAIN_SHA]: '2026-12-01T20:00:00Z' };
+    expect(codes(listOne(same).row)).toEqual([]);
+  });
+
+  it('DATA_UNAVAILABLE: a compare with no commit date, a merge base that is not the Main: SHA, or an unknown status', () => {
+    const undated = migrationWorld(hugo()); undated.mainDates = { [MAIN_SHA]: null };
+    expect(codes(listOne(undated).row)).toEqual(['DATA_UNAVAILABLE']);
+    const elsewhere = migrationWorld(hugo()); elsewhere.compareBase = { [MAIN_SHA]: RECEIPT_SHA };
+    const e = listOne(elsewhere);
+    expect(codes(e.row)).toEqual(['DATA_UNAVAILABLE']);
+    expect(e.calls.some((x) => String(x[2]).includes(`/git/trees/${MAIN_SHA}`))).toBe(false);
+    const unknown = migrationWorld(hugo()); unknown.onMain[MAIN_SHA] = 'unknown';
+    const u = listOne(unknown);
+    expect(codes(u.row)).toEqual(['DATA_UNAVAILABLE']);
+    expect(u.calls.some((x) => String(x[2]).includes(`/git/trees/${MAIN_SHA}`))).toBe(false);
+  });
+
+  it('two receipts that record one Main: SHA look it up once', () => {
+    const { row, calls } = listOne(migrationWorld(hugo(), hugo({ id: RECEIPT_ID + 1 })));
+    expect(codes(row)).toEqual([]);
+    expect(calls.filter((x) => String(x[2]).includes(`/compare/main...${MAIN_SHA}`))).toHaveLength(1);
+    expect(calls.filter((x) => String(x[2]).includes(`/git/trees/${MAIN_SHA}`))).toHaveLength(1);
   });
 
   it('only this PR\'s member receipts are looked up, and one that cannot be looked up holds only itself', () => {
@@ -614,11 +662,19 @@ describe('#5903 a migration PR\'s preflight receipt is bound to its migrations, 
   it('judgePreflight on its own (as the #5906 push guard calls it) holds a receipt whose SHA\'s migrations were not read', () => {
     const base = {
       repo: REPO, number: N, now: NOW, unverifiable: [], mainMigrations: new Set(['20261101000000_old']),
+      notOnMain: new Map(), mainDates: new Map([[MAIN_SHA, '2026-12-01T19:00:00Z']]),
       migrations: new Map([[DIR, SQL_HASH]]),
       comments: [{ id: RECEIPT_ID, url: RECEIPT_URL, assoc: 'MEMBER', createdAt: '2026-12-01T20:00:00Z', body: receipt(RECEIPT_SHA) }],
     };
     expect(train.judgePreflight({ ...base, trees: new Map([[MAIN_SHA, new Set(['20261101000000_old'])]]) })).toMatchObject({ receipt: RECEIPT_URL, reasons: [] });
     expect(train.judgePreflight({ ...base, trees: new Map() }).reasons.map((r: { code: string }) => r.code)).toEqual(['DATA_UNAVAILABLE']);
+    // a Main: SHA the caller found off main is HELD, even with its tree read
+    const off = train.judgePreflight({ ...base, trees: new Map([[MAIN_SHA, new Set(['20261101000000_old'])]]), notOnMain: new Map([[MAIN_SHA, 'diverged']]) });
+    expect(off.reasons.map((r: { code: string }) => r.code)).toEqual(['PREFLIGHT_MAIN_SHA_INVALID']);
+    // a caller that leaves out a fact map is refused loudly, never read as on main (#6038 BLIND P2)
+    for (const k of ['trees', 'notOnMain', 'mainDates']) {
+      expect(() => train.judgePreflight({ ...base, trees: new Map(), [k]: undefined })).toThrow(new TypeError(`judgePreflight: ${k} must be a Map`));
+    }
     // a receipt with no readable time is stale, never fresh (security P3-2: now - NaN passes a 72 h check)
     const timeless = { ...base, trees: new Map([[MAIN_SHA, new Set(['20261101000000_old'])]]), comments: [{ ...base.comments[0], createdAt: 'not a time' }] };
     expect(train.judgePreflight(timeless).reasons.map((r: { code: string }) => r.code)).toEqual(['PREFLIGHT_RECEIPT_STALE']);
@@ -687,6 +743,8 @@ describe('#5903 the command line', () => {
     expect(train.main(['--help'], { run: () => { throw new Error('no command runs'); }, out: (s: string) => out.push(s), err: () => {} })).toBe(0);
     expect(out.join('\n')).toContain(train.USAGE);
     expect(out.join('\n')).not.toMatch(/#5914|merge base|by hand/i);
+    // the operator still judges whether a newer migration touches the same tables (#6038 BLIND P3)
+    expect(out.join('\n')).toContain("same tables is the operator's call");
     expect(train.MAIN_MIGRATION_MANUAL).toBeUndefined();
     const w = eligibleWorld(); w.files.push({ f: MIGRATION, s: 'added' }); w.comments.push({ id: RECEIPT_ID, assoc: 'MEMBER', body: receipt(RECEIPT_SHA), createdAt: '2026-12-01T20:00:00Z' });
     const text: string[] = [];
