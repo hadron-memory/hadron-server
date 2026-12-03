@@ -494,6 +494,7 @@ describe('#5867 pins: raise() re-judges under its lock', () => {
     });
     const [id] = await evaluateRelaunchStuck(seam, at(90));
     expect(id).toBeTruthy();
+    expect((await db.agentTaskStallSchedule.findUniqueOrThrow({ where: { appId: app.id } })).relaunchAlarmMinutes).toBe(80); // the seam fired
     const [a] = await alarms();
     expect(a.payload).toEqual({ repair: 'RELAUNCH_REFUSED', repairReason: 'NO_LAUNCHER_PROFILE', limitMinutes: 80 });
     expect((await scheduleOf(a.id)).map((r) => r.dueAt.getTime())).toEqual([at(90).getTime(), at(170).getTime()]);
@@ -507,6 +508,7 @@ describe('#5867 pins: the limit raised after the pass read it', () => {
       await db.agentTaskStallSchedule.upsert({ where: { appId: app.id }, create: { appId: app.id, relaunchAlarmMinutes: 120 }, update: { relaunchAlarmMinutes: 120 } });
     });
     expect(await evaluateRelaunchStuck(seam, at(90))).toEqual([]);
+    expect((await db.agentTaskStallSchedule.findUniqueOrThrow({ where: { appId: app.id } })).relaunchAlarmMinutes).toBe(120); // the seam fired
     expect(await alarms()).toEqual([]);
     // The next pass reads 120, and raises past it, with that limit.
     expect(await evaluateRelaunchStuck(db, at(121))).toHaveLength(1);
@@ -548,10 +550,11 @@ describe('#5867 pins: the episode write never costs the host its report', () => 
 
   // A serialization conflict (or a deadlock, or a timeout) is not the episode row's fault: the savepoint must not swallow it,
   // or nothing retries and the episode is never opened (#5933 BLIND F1). It propagates, and the host's report is retried whole.
-  it.each([['40001'], ['40P01'], ['57014']])('a transient failure (SQLSTATE %s) in the episode write is NOT swallowed: the report is not stored, no episode', async (sqlstate) => {
+  it.each([['40001'], ['40P01'], ['55P03'], ['57014']])('a transient failure (SQLSTATE %s) in the episode write is NOT swallowed: the report is not stored, no episode', async (sqlstate) => {
     await failTheWrite(sqlstate);
     try {
-      await expect(send(0, [refused(0)])).rejects.toBeTruthy();
+      // The error is the episode write's own (the trigger's message), not a different failure further on.
+      await expect(send(0, [refused(0)])).rejects.toMatchObject({ message: expect.stringMatching(/forced/) });
       expect((await db.worker.findUniqueOrThrow({ where: { id: kit.id } })).terminal).toBeNull();
       expect(await db.relaunchStuckEpisode.count()).toBe(0);
     } finally {

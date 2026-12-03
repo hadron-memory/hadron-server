@@ -40,7 +40,11 @@ import { isSerializationFailure } from './serializationFailure.js';
 /** SQLSTATEs of a failure that is not about the episode row: a serialization conflict, a deadlock, a lock or statement timeout. */
 const TRANSIENT_SQLSTATES: ReadonlySet<string> = new Set(['40001', '40P01', '55P03', '57014']);
 
-/** A failure the caller's own retry or abort policy must see (#5933 BLIND F1): never swallowed by the episode write's savepoint. */
+/**
+ * A failure the caller's own retry or abort policy must see (#5933 BLIND F1): never swallowed by the episode write's savepoint.
+ * Prisma's P2034 is a transaction conflict or deadlock, P2028 a transaction that expired, closed or timed out (all the
+ * transaction's, never the row's); a raw statement reports the SQLSTATE under P2010.
+ */
 function isTransientFailure(err: unknown): boolean {
   if (isSerializationFailure(err)) return true;
   const e = err as { code?: unknown; meta?: { code?: unknown } } | null;
@@ -90,9 +94,11 @@ export async function noteRelaunchReport(
     await tx.$executeRawUnsafe(`RELEASE SAVEPOINT ${savepoint}`);
   } catch (err) {
     // A serialization conflict, a deadlock or a timeout is not the episode row's fault: it propagates, so the door's own
-    // retry or abort decides (the whole report is retried by the host), exactly as before the savepoint existed.
+    // retry or abort decides (the whole report is retried by the host), exactly as before the savepoint existed. The
+    // savepoint is rolled back first either way, so this function leaves the transaction usable whatever its caller does
+    // with the error (its one caller, the host's terminal report, lets it abort the whole transaction).
+    await tx.$executeRawUnsafe(`ROLLBACK TO SAVEPOINT ${savepoint}`).catch(() => undefined); // a dead transaction fails again below, with the original error
     if (isTransientFailure(err)) throw err;
-    await tx.$executeRawUnsafe(`ROLLBACK TO SAVEPOINT ${savepoint}`);
     const e = err as { name?: unknown; code?: unknown };
     console.warn(JSON.stringify({ event: 'relaunch_stuck.note_failed', appId: args.appId, workerId: args.workerId, error: typeof e?.name === 'string' ? e.name : null, code: e?.code ?? null }));
   }
