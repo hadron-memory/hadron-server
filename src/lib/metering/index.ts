@@ -397,13 +397,20 @@ export async function recordLlmUsage(
         } catch (err) {
           if (progress.stage !== 'usage' || !(err instanceof Prisma.PrismaClientKnownRequestError) || err.code !== 'P2003' ||
               (err.meta?.modelName != null && err.meta.modelName !== 'UsageEvent')) throw err;
-          const field = String(err.meta?.constraint ?? err.meta?.field_name ?? '');
-          const entry = Object.entries(fields).find(([column]) => field === `usage_events_${column}_fkey` || field === column || field === `${column} (index)`);
+          // Prisma 6.19 reports constraint; older engines report field_name. Only
+          // accept recognized strings, including the legacy index suffix.
+          const names = [err.meta?.constraint, err.meta?.field_name]
+            .filter((name): name is string => typeof name === 'string')
+            .map((name) => name.replace(/ \(index\)$/, ''));
+          const entry = Object.entries(fields).find(([column]) => names.includes(`usage_events_${column}_fkey`) || names.includes(column));
           if (!entry) throw err;
           const key = entry[1] as (typeof fields)[keyof typeof fields];
           if (data[key] == null) throw err; // Each retry removes a different non-null key, so the loop is bounded.
           data[key] = null;
+          // Each missing parent is anomalous, including a payer that can no longer
+          // be charged. Do not include an ID or rate-limit individual units.
           if (key === 'appRunId') console.warn('metering.usage_run_missing');
+          else console.warn('metering.usage_parent_missing', { column: entry[0] });
           if (key === 'organizationId' || key === 'billableUserId') {
             data.markupBasisPoints = null;
             withDebit = false;

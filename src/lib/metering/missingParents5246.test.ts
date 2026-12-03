@@ -1,5 +1,6 @@
 /** #5246: a unit outlives each nullable parent that disappears before its insert. */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { Prisma } from '../../generated/prisma/index.js';
 import { db } from '../../integrations/db/client.js';
 import { cleanDb, createPriceRowForTest } from '../../test/helpers.js';
 import { generateId } from '../id.js';
@@ -61,19 +62,29 @@ describe('#5246 deleted nullable parent', () => {
     });
   }
   it('keeps spend but records no markup or debit when the organization is gone', async () => {
+    const warning = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const p = { ...base, billableAccount: { organizationId: orgId } };
     await db.organization.delete({ where: { id: orgId } });
+    const transaction = vi.spyOn(db, '$transaction');
     const event = await recordLlmUsage(db, p);
     await expectUnit(event);
     expect(event).toMatchObject({ organizationId: null, billableUserId: null, markupBasisPoints: null });
+    expect(warning).toHaveBeenCalledWith('metering.usage_parent_missing', { column: 'organization_id' });
+    expect(JSON.stringify(warning.mock.calls)).not.toContain(orgId);
+    expect(transaction).toHaveBeenCalledTimes(1); // Failed billed attempt only; the ownerless retry has no debit transaction.
     expect(await db.creditLedgerEntry.count({ where: { sourceId: event!.id } })).toBe(0);
   });
   it('keeps spend but records no markup or debit when the billable person is gone', async () => {
+    const warning = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const p = { ...base, billableAccount: { userId } };
     await db.user.delete({ where: { id: userId } });
+    const transaction = vi.spyOn(db, '$transaction');
     const event = await recordLlmUsage(db, p);
     await expectUnit(event);
     expect(event).toMatchObject({ organizationId: null, billableUserId: null, markupBasisPoints: null });
+    expect(warning).toHaveBeenCalledWith('metering.usage_parent_missing', { column: 'billable_user_id' });
+    expect(JSON.stringify(warning.mock.calls)).not.toContain(userId);
+    expect(transaction).toHaveBeenCalledTimes(1);
     expect(await db.creditLedgerEntry.count({ where: { sourceId: event!.id } })).toBe(0);
   });
   it('survives two missing parents with a bounded retry', async () => {
@@ -85,6 +96,19 @@ describe('#5246 deleted nullable parent', () => {
     await expectUnit(event);
     expect(event).toMatchObject({ appId: null, userId: null, organizationId: orgId });
     expect(transaction).toHaveBeenCalledTimes(3);
+  });
+  it('retains the unit when every supplied nullable parent is gone', async () => {
+    const p = params();
+    const warning = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    await db.organization.delete({ where: { id: orgId } }); // also removes its app, key, memory and node
+    await db.session.delete({ where: { id: sessionId } });
+    await db.user.delete({ where: { id: userId } });
+    const event = await recordLlmUsage(db, p);
+    await expectUnit(event);
+    expect(event).toMatchObject({ appId: null, appKeyId: null, nodeId: null, sessionId: null, userId: null, organizationId: null, markupBasisPoints: null });
+    const columns = warning.mock.calls.filter(([name]) => name === 'metering.usage_parent_missing').map(([, detail]) => detail.column).sort();
+    expect(columns).toEqual(['app_id', 'app_key_id', 'node_id', 'organization_id', 'session_id', 'user_id'].sort());
+    expect(await db.creditLedgerEntry.count({ where: { sourceId: event!.id } })).toBe(0);
   });
   it('keeps all present keys and inserts once', async () => {
     const transaction = vi.spyOn(db, '$transaction');
@@ -99,6 +123,41 @@ describe('#5246 deleted nullable parent', () => {
     const event = await recordLlmUsage(db, { ...base, keyOwnerType: null, billableAccount: null });
     expect(event).toBeNull();
     expect(create).toHaveBeenCalledTimes(1);
+    expect(error).toHaveBeenCalled();
+  });
+  it.each([
+    { constraint: 'usage_events_app_id_fkey (index)' },
+    { constraint: { fields: ['ignored'] }, field_name: 'app_id (index)' },
+  ])('recognizes supported string metadata when constraint metadata is $constraint', async (meta) => {
+    const create = vi.spyOn(db.usageEvent, 'create').mockRejectedValueOnce(
+      new Prisma.PrismaClientKnownRequestError('fk', { code: 'P2003', clientVersion: 'test', meta: { modelName: 'UsageEvent', ...meta } }),
+    );
+    const event = await recordLlmUsage(db, { ...base, keyOwnerType: null, appId, billableAccount: null });
+    expect(event?.appId).toBeNull();
+    expect(create).toHaveBeenCalledTimes(2);
+  });
+  it.each([
+    { modelName: 'Other', constraint: 'usage_events_app_id_fkey' },
+    { modelName: 'UsageEvent', constraint: 'usage_events_price_row_id_fkey' },
+  ])('does not retry unrelated P2003 metadata $constraint', async (meta) => {
+    const create = vi.spyOn(db.usageEvent, 'create').mockRejectedValue(
+      new Prisma.PrismaClientKnownRequestError('fk', { code: 'P2003', clientVersion: 'test', meta }),
+    );
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const event = await recordLlmUsage(db, { ...base, keyOwnerType: null, appId, billableAccount: null });
+    expect(event).toBeNull();
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(error).toHaveBeenCalled();
+  });
+  it('does not retry the same parent after its key is already null', async () => {
+    const fault = new Prisma.PrismaClientKnownRequestError('fk', { code: 'P2003', clientVersion: 'test', meta: { modelName: 'UsageEvent', constraint: 'usage_events_app_id_fkey' } });
+    const create = vi.spyOn(db.usageEvent, 'create')
+      .mockRejectedValueOnce(fault).mockRejectedValueOnce(fault).mockRejectedValueOnce(fault)
+      .mockRejectedValue(new Error('retry exceeded'));
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const event = await recordLlmUsage(db, { ...base, keyOwnerType: null, appId, billableAccount: null });
+    expect(event).toBeNull();
+    expect(create).toHaveBeenCalledTimes(2);
     expect(error).toHaveBeenCalled();
   });
 });
