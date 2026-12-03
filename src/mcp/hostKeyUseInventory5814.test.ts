@@ -153,6 +153,17 @@ describe('#5814 inventory: the doors an App key calls on /mcp', () => {
     expect(await uses(plainKey.id)).toHaveLength(0);
   });
 
+  it('SDK ARGUMENT VALIDATION (Victor FIT, #171583): a call the SDK refuses for invalid arguments before the handler runs is one row, mcp, INVALID_PARAMS; a plain key records none', async () => {
+    const m = await open(hostKey.raw);
+    const r = await call(m, hostKey.raw, 'hadron_get_node', { urn: 12345 });
+    expect(r.isError).toBe(true);
+    expect(r.text).toMatch(/Input validation error/);
+    expect((await uses(hostKey.id)).map((x) => [x.action, x.refusedCode, x.count])).toEqual([['mcp', 'INVALID_PARAMS', null]]);
+    const p = await open(plainKey.raw);
+    await call(p, plainKey.raw, 'hadron_get_node', { urn: 12345 });
+    expect(await uses(plainKey.id)).toHaveLength(0);
+  });
+
   it('a request refused before the key authenticates is not a key use', async () => {
     const res = await post(initializeBody, { key: `${APP_KEY_PREFIX}${'0'.repeat(64)}` });
     expect(res.status).toBeGreaterThanOrEqual(400);
