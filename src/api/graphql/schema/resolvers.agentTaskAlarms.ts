@@ -41,7 +41,7 @@ import {
   HOST_REPORT_TIMEOUT_MIN_MINUTES,
 } from '../../../lib/hostOperations/settle.js';
 import { GraphQLError, type GraphQLResolveInfo } from 'graphql';
-import type { Prisma } from '../../../generated/prisma/index.js';
+import type { Prisma, PrismaClient } from '../../../generated/prisma/index.js';
 import { type Context } from './resolvers.helpers.js';
 import type { ActInstruction } from '../../../lib/auth/instructedAct.js';
 import { emitTaskWarnings, type TaskWarningCode } from './resolvers.taskWarnings.js';
@@ -80,6 +80,7 @@ import { normalizeWakeRoles, SATURATION_EVENT_TYPE, SATURATION_WAKE_ROLE_MAX_LEN
 import { RELAUNCH_ALARM_DEFAULT_MINUTES, RELAUNCH_ALARM_MAX_MINUTES, RELAUNCH_ALARM_MIN_MINUTES } from '../../../lib/agentTasks/relaunchStuck.js';
 import { withRosterAppRead } from './resolvers.agentTaskMatching.js';
 import { appKeyCaller } from '../../../lib/appKeyScopes/scopes.js';
+import { recordedKeyCall } from '../../../lib/hostOperations/hostKey.js';
 import { isRunPrincipal } from '../../../lib/auth/runPrincipal.js';
 import { applyTeamReadStatementBudget, isPrismaBusyExhaustion, TeamReadBusyError } from '../../../lib/agentTasks/teamReadBudget.js';
 import {
@@ -693,17 +694,23 @@ async function stallWindowsView(ctx: Context, appId: string) {
  * statement of that transaction, before the anchor wait (`beforeAnchors`, #5932 BLIND F1): Prisma's interactive timeout
  * does not cancel an in-flight lock statement, so a budget set in the body would leave the anchor wait unbounded behind
  * a revocation or deletion in flight. A cancel (57014, or the PG17 backstop's 25P04) is answered as TEAM_READ_BUSY.
+ *
+ * #5810 (cor:agt:070:07): a host key's read is one recorded use. The record is taken HERE, around the busy mapping, so
+ * the row carries the code the client sees (TEAM_READ_BUSY, #5932 LOCAL F1) rather than INTERNAL_SERVER_ERROR; the
+ * wrapper inside `withReadableApp`'s key arm is nested in this one and records nothing, so the call is still one row.
  */
-async function readTeamHealthAsOwnKey(ctx: Context, appRef: string) {
-  try {
-    return await withReadableApp(ctx, appRef, (readCtx, app) => teamHealthView(readCtx.db as never, app), false, undefined, {
-      coherent: true,
-      beforeAnchors: (tx) => applyTeamReadStatementBudget(tx),
-    });
-  } catch (error) {
-    if (isPrismaBusyExhaustion(error)) throw new TeamReadBusyError(error);
-    throw error;
-  }
+async function readTeamHealthAsOwnKey(ctx: Context, appRef: string, key: { appKeyId: string; appId: string }) {
+  return recordedKeyCall(ctx.db as PrismaClient, key, 'read', async () => {
+    try {
+      return await withReadableApp(ctx, appRef, (readCtx, app) => teamHealthView(readCtx.db as never, app), false, undefined, {
+        coherent: true,
+        beforeAnchors: (tx) => applyTeamReadStatementBudget(tx),
+      });
+    } catch (error) {
+      if (isPrismaBusyExhaustion(error)) throw new TeamReadBusyError(error);
+      throw error;
+    }
+  });
 }
 
 export const agentTaskAlarmQueries = {
@@ -746,10 +753,12 @@ export const agentTaskAlarmQueries = {
    * the same one the roster gate gives. Only THIS door gains the key arm: the shared roster helper and its other reads
    * are unchanged (the #5045 gate's scope condition).
    */
-  teamHealth: (_: unknown, { appRef }: { appRef: string }, ctx: Context) =>
-    !isRunPrincipal(ctx) && appKeyCaller(ctx)
-      ? readTeamHealthAsOwnKey(ctx, appRef)
-      : withRosterAppRead(ctx, appRef, (readCtx, app) => teamHealthView(readCtx.db as never, app)),
+  teamHealth: (_: unknown, { appRef }: { appRef: string }, ctx: Context) => {
+    const key = isRunPrincipal(ctx) ? null : appKeyCaller(ctx);
+    return key
+      ? readTeamHealthAsOwnKey(ctx, appRef, key)
+      : withRosterAppRead(ctx, appRef, (readCtx, app) => teamHealthView(readCtx.db as never, app));
+  },
 
   /**
    * Every availability record in an App — its workers' and its model
