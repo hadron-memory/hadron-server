@@ -642,6 +642,25 @@ describe('#5958 item 1: a failed worktree add', () => {
     expect(e.message).toMatch(/\(git registered it\)/);
   });
 
+  it('keeps a REAL registered worktree that is empty, under a TMPDIR with a newline (#6098 local F1, Andi\'s reproduction)', () => {
+    const fx = fixture();
+    const odd = join(root, 'e\nl');
+    mkdirSync(odd);
+    const r = runner(fx);
+    const run: Run = (cmd, args) => {
+      if (!isGit(cmd, args, 'worktree', 'add')) return r.run(cmd, args);
+      r.run(cmd, args);
+      const dir = gitArgs(args)[4];
+      for (const f of readdirSync(dir)) rmSync(join(dir, f), { recursive: true, force: true });
+      return { code: 1, stdout: '', stderr: 'fatal: injected partial add' };
+    };
+    const e = thrown(() => build(fx, [1], { tmpdir: odd }, { run, calls: r.calls }));
+    const [left] = readdirSync(odd).filter((d) => d.startsWith('mt-')).map((d) => join(odd, d));
+    expect(left).toBeDefined();
+    expect(readdirSync(left)).toEqual([]);
+    expect(e.message).toMatch(/\(git registered it\)/);
+  });
+
   it('reads the registration NUL-delimited: a TMPDIR with a newline and a quote is still recognised (#6098 blind P2)', () => {
     const fx = fixture();
     const odd = join(root, 'n\nq\'');
