@@ -54,13 +54,15 @@ async function tokenIsShared(tx: Prisma.TransactionClient, appId: string, worker
 async function forgetEndedEpisodes(db: PrismaClient): Promise<void> {
   if (warnedEpisodes.size === 0) return;
   try {
-    const ids = [...new Set([...warnedEpisodes].map((k) => k.split(':')[0]))];
+    // Only the keys held NOW are candidates: a warning an overlapping pass adds while this read runs is never judged here.
+    const snapshot = [...warnedEpisodes];
+    const ids = [...new Set(snapshot.map((k) => k.split(':')[0]))];
     const marks = await db.workerAvailability.findMany({
       where: { workerId: { in: ids }, state: 'unavailable', reason: 'stalled', setBy: 'stall-rule' },
       select: { workerId: true, setAt: true },
     });
     const live = new Set(marks.map((m) => `${m.workerId}:${m.setAt.getTime()}:`));
-    for (const k of warnedEpisodes) if (!live.has(k.slice(0, k.lastIndexOf(':') + 1))) warnedEpisodes.delete(k);
+    for (const k of snapshot) if (!live.has(k.slice(0, k.lastIndexOf(':') + 1))) warnedEpisodes.delete(k);
   } catch {
     // keep everything: a failed read must not repeat a warning
   }

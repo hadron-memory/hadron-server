@@ -104,7 +104,7 @@ describe('#5998 item 3: a worker that cannot be addressed warns once per episode
   });
 });
 
-describe('#5998 item 3 (seat F1): the episode is remembered across a failed page and a briefly active worker', () => {
+describe('#5998 item 3 (seat F1): the episode is remembered across a failed page', () => {
   it('a successful, a failed and a successful pass over one unchanged episode log the warning once', async () => {
     await stalled(A, 'Anne', 'anne');
     await stalled(A, 'Anne!', 'anne-2'); // shares the token
@@ -117,5 +117,32 @@ describe('#5998 item 3 (seat F1): the episode is remembered across a failed page
     spy.mockImplementation(real as never);
     await probeStalledWorkers(db, new Date());
     expect(warn.mock.calls.map((c) => String(c[0])).filter((l) => l.includes('shares its mention token'))).toHaveLength(2); // once per worker
+  });
+});
+
+describe('#5998 item 3 (local delta F1): cleanup never drops a warning an overlapping pass added meanwhile', () => {
+  it('a pass whose cleanup read is held while a second pass warns about a new episode does not make a third pass repeat it', async () => {
+    await stalled(A, 'Anne', 'anne');
+    await stalled(A, 'Anne!', 'anne-2'); // shares the token: two episodes warned by the first pass
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const real = db.workerAvailability.findMany.bind(db.workerAvailability);
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    let reached!: () => void;
+    const atCleanup = new Promise<void>((r) => { reached = r; });
+    let held = false;
+    vi.spyOn(db.workerAvailability, 'findMany').mockImplementation((async (args: any) => {
+      if (args?.where?.workerId?.in && !held) { held = true; reached(); await gate; } // the cleanup read of the first pass
+      return (real as any)(args);
+    }) as never);
+    const first = probeStalledWorkers(db, new Date());
+    await atCleanup;
+    await stalled(A, 'Anne?', 'anne-3'); // a new episode (same shared token), warned by the second pass
+    await probeStalledWorkers(db, new Date());
+    release();
+    await first;
+    const before = warn.mock.calls.length;
+    await probeStalledWorkers(db, new Date());
+    expect(warn.mock.calls.length).toBe(before);
   });
 });
