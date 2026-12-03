@@ -392,7 +392,12 @@ export const typeDefs = `#graphql
     returns no hits with the same notice).
     """
     degraded: String
-    "#5198: the URNs of the encrypted memories (all ones you can read) a \`where\`/\`sortProperty\` on \`data\` left out; set with the degraded code encrypted_data_left_out, null otherwise."
+    """
+    #5198: the URNs of the encrypted memories (all ones you can read) a \`where\`/\`sortProperty\` on \`data\` left out;
+    set with the degraded code encrypted_data_left_out, null otherwise. Each entry is the memory's canonical URN
+    (\`hrn:mem:…\`, the same value as \`Memory.urn\`); a memory whose stored identifier cannot be composed into that form
+    is named as stored, never left out of the list.
+    """
     encryptedLeftOut: [String!]
     "Spec 049 (D-2026-09-13-002): what this search was produced under. Null when no scope applied (the pre-049 accessible set, optionally org-narrowed)."
     scope: SearchScopeInfo
@@ -9728,7 +9733,12 @@ export const typeDefs = `#graphql
     \`match\`, \`sort\` and a \`where\` on properties never trigger it). Null otherwise.
     """
     degraded: String
-    "#5650: the URNs of the encrypted memories (here at most the one named) a \`where\` on \`data\` left out (a memory you can read); set with the degraded code, null otherwise."
+    """
+    #5650: the URNs of the encrypted memories (here at most the one named) a \`where\` on \`data\` left out (a memory you can read);
+    set with the degraded code encrypted_data_left_out, null otherwise. Each entry is the memory's canonical URN
+    (\`hrn:mem:…\`, the same value as \`Memory.urn\`); a memory whose stored identifier cannot be composed into that form
+    is named as stored, never left out of the list.
+    """
     encryptedLeftOut: [String!]
   }
 
@@ -9820,7 +9830,7 @@ export const typeDefs = `#graphql
   }
 
   """
-  #1449 — one reference to a spec in a draft corpus. For kind URN, field is
+  #1449 — one reference to a spec in a memory's specs (draft rights are per node, hrn:node:hadronmemory.com:specs:cor:dmo:120:08). For kind URN, field is
   the text field it was found in and text the URN as written; for kind EDGE,
   field is 'edge' and text the edge's relationship name.
   """
@@ -14691,14 +14701,18 @@ export const typeDefs = `#graphql
     The kill switch manual handle: PENDING/RUNNING to CANCELLED (hrn:node:hadronmemory.com:specs:cor:agt:010:02).
     'ref' is the run's id or its hrn:apprun URN (renamed from 'id', #4141).
     A ref that cannot name a run is BAD_USER_INPUT; an unknown run answers
-    NOT_FOUND "Run not found."; a non-admin keeps FORBIDDEN.
+    NOT_FOUND "Run not found.".
+    A run of an App an organization owns is cancelled by an ADMIN of that
+    organization or a platform admin: a caller who may read the run but is
+    neither gets FORBIDDEN, and anyone who may not read it gets NOT_FOUND,
+    as for a missing run.
     A run of an App a person owns (#5077,
     hrn:node:hadronmemory.com:specs:cor:dmo:050:12) is cancelled by
     whoever manages that App as themself (its owner or an owner-role member),
     with the full run returned, and by a platform admin, who gets the run with
     its content withheld: identity, owner, status, timestamps, budgets and
-    spend are kept, every other field is null and entryNodeUrn is the empty
-    string. Anyone who may read the run but not cancel it (the App's own key,
+    spend are kept; every other field is null, except entryNodeUrn, which is
+    the empty string, and register, which is an empty list. Anyone who may read the run but not cancel it (the App's own key,
     a member for their own run) gets FORBIDDEN; anyone who may not read it
     gets NOT_FOUND, as for a missing run.
     """

@@ -1096,8 +1096,8 @@ const syncGraphFromGithubAsSystem = async (
         }
 
         // A repo file can restore a server-exported reservation, but only in
-        // the state reserveSpecCitation could have created: a blank spec in a
-        // draft corpus. Decide inside the write transaction, against the
+        // the state reserveSpecCitation could have created: a blank spec that
+        // is still a draft (draft rights are per node, cor:dmo:120:08). Decide inside the write transaction, against the
         // stored role when an older file has no role key. Invalid claims leave
         // the rest of the file syncable and are reported rather than skipped;
         // skipping could feed the destructive mirror cleanup below.
