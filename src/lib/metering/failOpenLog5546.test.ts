@@ -127,10 +127,12 @@ const MODEL_OF: Record<Write, string> = { usage: 'usageEvent', debit: 'creditLed
 const METHOD_OF: Record<Write, string> = { usage: 'create', debit: 'create', run: 'updateMany' };
 
 /**
- * #5575: the real client where each named write throws `fault` on the listed calls only (1 = its first call), counted across
- * the client and every transaction client. Every other call, before and after, is the real write.
+ * #5575: the real client where each named write throws its own fault on the listed calls only (1 = its first call), counted
+ * across the client and every transaction client. Every other call, before and after, is the real write. Each write gets
+ * its own Error, so a case with two faults can tell which one reached the log.
  */
-function faultyAt(fault: Error, at: Partial<Record<Write, number[]>>): { client: PrismaClient; calls: Record<Write, number> } {
+type FaultPlan = Partial<Record<Write, { at: number[]; fault: Error }>>;
+function faultyAt(plan: FaultPlan): { client: PrismaClient; calls: Record<Write, number> } {
   const calls: Record<Write, number> = { usage: 0, debit: 0, run: 0 };
   const failing = (client: PrismaClient): PrismaClient => new Proxy(client, {
     get(target, prop, receiver) {
@@ -142,7 +144,8 @@ function faultyAt(fault: Error, at: Partial<Record<Write, number[]>>): { client:
           if (method !== METHOD_OF[write]) return Reflect.get(m, method, r);
           return async (...args: unknown[]) => {
             calls[write] += 1;
-            if (at[write]?.includes(calls[write])) throw fault;
+            const p = plan[write];
+            if (p?.at.includes(calls[write])) throw p.fault;
             return (m as any)[method](...args);
           };
         },
@@ -169,18 +172,24 @@ async function mkRun(): Promise<string> {
   } })).id;
 }
 
-async function runAt(fault: Error, at: Partial<Record<Write, number[]>>, appRunId?: string) {
-  const { client, calls } = faultyAt(fault, at);
+async function runAt(plan: FaultPlan, appRunId?: string) {
+  const { client, calls } = faultyAt(plan);
   const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
   const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-  const returned = await recordLlmUsage(client, {
-    type: 'app-run', provider: 'anthropic', model: MODEL, tokensIn: 1000, tokensOut: 500,
-    billableAccount: { organizationId: orgId }, keyOwnerType: 'HADRON_SERVER', ...(appRunId ? { appRunId } : {}),
-  });
-  const lines = spy.mock.calls.filter((c) => String(c[0]).startsWith('recordLlmUsage failed'));
-  const warnings = warn.mock.calls.map((c) => c[0]);
-  spy.mockRestore();
-  warn.mockRestore();
+  let returned: Awaited<ReturnType<typeof recordLlmUsage>>;
+  let lines: unknown[][];
+  let warnings: unknown[];
+  try {
+    returned = await recordLlmUsage(client, {
+      type: 'app-run', provider: 'anthropic', model: MODEL, tokensIn: 1000, tokensOut: 500,
+      billableAccount: { organizationId: orgId }, keyOwnerType: 'HADRON_SERVER', ...(appRunId ? { appRunId } : {}),
+    });
+    lines = spy.mock.calls.filter((c) => String(c[0]).startsWith('recordLlmUsage failed'));
+    warnings = warn.mock.calls.map((c) => c[0]);
+  } finally {
+    spy.mockRestore();
+    warn.mockRestore();
+  }
   const units = await db.usageEvent.findMany({ where: { model: MODEL }, select: { appRunId: true, costMicroCents: true } });
   return { returned, lines, warnings, calls, units, ledgerRows: await db.creditLedgerEntry.count() };
 }
@@ -191,7 +200,7 @@ const LOST = 'recordLlmUsage failed (usage NOT recorded):';
 describe('#5575 the #5216 retry arm and the debit recovery: a unit lost on the second write is logged as lost', () => {
   it('the run row is missing (a real P2003 on app_run_id) and the retry\'s create fails: "usage NOT recorded"', async () => {
     const fault = plainFault();
-    const r = await runAt(fault, { usage: [2] }, generateId());
+    const r = await runAt({ usage: { at: [2], fault } }, generateId());
     // The first create met the real foreign key (the retry arm ran: one run-missing warning), the second was the fault.
     expect(r.calls.usage).toBe(2);
     expect(r.warnings).toEqual(['metering.usage_run_missing']);
@@ -199,12 +208,15 @@ describe('#5575 the #5216 retry arm and the debit recovery: a unit lost on the s
     expect(r.lines).toEqual([[LOST, fault]]);
   });
 
-  it('the debit fails, and the unit\'s re-record without the debit fails too: "usage NOT recorded"', async () => {
-    const fault = plainFault();
-    const r = await runAt(fault, { debit: [1], usage: [2] });
+  it('the debit fails, and the unit\'s re-record without the debit fails too: "usage NOT recorded", with the re-record\'s error', async () => {
+    // Different messages, so toEqual (which compares an Error by its message) tells them apart.
+    const debitFault = new Error('debit fault 5575');
+    const usageFault = new Error('re-record fault 5575');
+    const r = await runAt({ debit: { at: [1], fault: debitFault }, usage: { at: [2], fault: usageFault } });
     expect([r.calls.debit, r.calls.usage]).toEqual([1, 2]);
     expect([r.units, r.ledgerRows, r.returned]).toEqual([[], 0, null]);
-    expect(r.lines).toEqual([[LOST, fault]]);
+    // The logged error is the re-record's, not the debit's that started the recovery.
+    expect(r.lines).toEqual([[LOST, usageFault]]);
   });
 });
 
@@ -212,7 +224,10 @@ describe('#5575 the run-present branch (the unit, the run cost and the debit in 
   it('the debit fails: the unit is re-recorded with its run cost and without the debit, "usage kept, debit NOT recorded"', async () => {
     const runId = await mkRun();
     const fault = plainFault();
-    const r = await runAt(fault, { debit: [1] }, runId);
+    const r = await runAt({ debit: { at: [1], fault } }, runId);
+    // Both attempts incremented the run cost: the first inside the transaction the debit fault rolled back, the second in
+    // the re-record.
+    expect([r.calls.usage, r.calls.run, r.calls.debit]).toEqual([2, 2, 1]);
     expect(r.units).toHaveLength(1);
     expect(r.units[0].appRunId).toBe(runId);
     // The rolled-back first attempt left no increment; the re-record added the unit's cost once.
@@ -225,7 +240,7 @@ describe('#5575 the run-present branch (the unit, the run cost and the debit in 
   it('the usage write fails: nothing is written and the run cost is untouched, "usage NOT recorded"', async () => {
     const runId = await mkRun();
     const fault = plainFault();
-    const r = await runAt(fault, { usage: [1] }, runId);
+    const r = await runAt({ usage: { at: [1], fault } }, runId);
     expect(r.calls.usage).toBe(1);
     expect([r.units, r.ledgerRows, r.returned]).toEqual([[], 0, null]);
     expect(await runCost(runId)).toBe(0n);
@@ -235,7 +250,7 @@ describe('#5575 the run-present branch (the unit, the run cost and the debit in 
   it('the run cost increment fails: the transaction takes the unit with it, "usage NOT recorded"', async () => {
     const runId = await mkRun();
     const fault = plainFault();
-    const r = await runAt(fault, { run: [1] }, runId);
+    const r = await runAt({ run: { at: [1], fault } }, runId);
     expect([r.calls.usage, r.calls.run]).toEqual([1, 1]);
     expect([r.units, r.ledgerRows, r.returned]).toEqual([[], 0, null]);
     expect(await runCost(runId)).toBe(0n);
