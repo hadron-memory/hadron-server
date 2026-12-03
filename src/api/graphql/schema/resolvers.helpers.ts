@@ -1944,11 +1944,19 @@ export function userOwnedAppOwnerMemberWhere(userId: string): Prisma.AppWhereInp
 }
 
 /**
+ * #5980: the ONE statement of "an organization's App whose organization is live" for the member arm (#5761 SEC10 P2-1: an
+ * organization soft-delete does not cascade to its Apps). Says nothing about the App's own `deletedAt`: each caller does.
+ */
+export function liveOrgAppWhere(): Prisma.AppWhereInput {
+  return { ownerUserId: null, organizationId: { not: null }, organization: { deletedAt: null } };
+}
+
+/**
  * #5761 (R1 for an organization's App; cor:dmo:050:02, :04): the organization's-App twin of {@link userOwnedAppMemberWhere},
  * a member of ANY role. The list queries' prefilter; {@link isOrgAppMember} decides a point read.
  */
 export function orgAppMemberWhere(userId: string): Prisma.AppWhereInput {
-  return { ownerUserId: null, organizationId: { not: null }, organization: { deletedAt: null }, members: { some: { userId } } };
+  return { ...liveOrgAppWhere(), members: { some: { userId } } };
 }
 
 /**
@@ -1956,9 +1964,7 @@ export function orgAppMemberWhere(userId: string): Prisma.AppWhereInput {
  * (who manages the App, in the organization or not). The prefilter of the inverse install lists.
  */
 export function orgAppOwnerMemberWhere(userId: string): Prisma.AppWhereInput {
-  return {
-    ownerUserId: null, organizationId: { not: null }, organization: { deletedAt: null }, members: { some: { userId, role: APP_OWNER_MEMBER_ROLE } },
-  };
+  return { ...liveOrgAppWhere(), members: { some: { userId, role: APP_OWNER_MEMBER_ROLE } } };
 }
 
 /**
@@ -1980,7 +1986,7 @@ async function orgAppMemberRow(
       userId: ctx.userId,
       ...(role ? { role } : {}),
       // SEC10 P2-1: a live organization too (an org soft-delete does not cascade to its Apps; isAppParticipant refuses it).
-      app: { deletedAt: null, ownerUserId: null, organizationId: { not: null }, organization: { deletedAt: null } },
+      app: { deletedAt: null, ...liveOrgAppWhere() },
     },
     select: { appId: true },
   });
