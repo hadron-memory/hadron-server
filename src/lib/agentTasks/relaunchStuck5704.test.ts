@@ -641,33 +641,41 @@ describe('#5893 the raise accounts for the worker session activity committed bef
     expect(await alarms()).toEqual([]);
   });
 
-  it('concurrent, writer in flight: a heartbeat whose UPDATE holds the session row when the raise decides stops the raise; the next pass ends the episode', async () => {
+  it('concurrent, writer in flight: a writer holding the worker fence when the raise inserts its alarm stops the raise, and may still write the session row (no cycle)', async () => {
     await send(0, [refused(0)]);
     const release = gate();
-    const updated = gate();
+    const fenced = gate();
     let writer: Promise<unknown> | undefined;
     const seam = withSeam('agentTaskStallSchedule', 'findUnique', async () => {
       vi.setSystemTime(at(60));
       writer = db.$transaction(async (tx) => {
+        // A counted usage event takes the worker fence (#1162) first, then the same transaction writes the session row.
+        await tx.usageEvent.create({ data: { id: generateId(), type: 'node_read', sessionId: kitSession.id, userId: holder.id, countsAsActivity: true, createdAt: at(60) } as never });
+        fenced.open();
+        await release.opened; // uncommitted until the raise waits on the fence
         expect(await touchLiveSession(tx as never, kitSession.id)).toEqual(at(60));
-        updated.open();
-        await release.opened; // uncommitted until the raise has decided
       }, { timeout: 20_000 });
-      await updated.opened;
+      await fenced.opened;
     });
     const error = vi.spyOn(console, 'error');
     let raised: string[];
     try {
-      raised = await evaluateRelaunchStuck(seam, at(61)).finally(() => release.open());
-      await writer;
-      expect(error).not.toHaveBeenCalled(); // a refused lock is a quiet "not this pass", never a failed raise
+      const pass = evaluateRelaunchStuck(seam, at(61));
+      try {
+        await untilLockWait('%INSERT INTO agent_team_events%');
+      } finally {
+        release.open();
+      }
+      await writer; // the writer's own activity commits: the raise holds no session lock it could wait on
+      raised = await pass;
+      expect(error).not.toHaveBeenCalled(); // a conflict is a quiet "not this pass", never a failed raise
     } finally {
       error.mockRestore();
     }
     expect(raised).toEqual([]);
     expect(await alarms()).toEqual([]);
     expect((await openEpisode()).eventId).toBeNull();
-    await tick(62); // the committed heartbeat ends the episode in the next pass
+    await tick(62); // the committed activity ends the episode in the next pass
     await tick(200);
     expect(await alarms()).toEqual([]);
     expect((await openEpisode()).endedAt).toEqual(at(62));
@@ -716,6 +724,64 @@ describe('#5893 the raise accounts for the worker session activity committed bef
     expect(raised).toHaveLength(1);
     expect((await alarms()).map((a) => a.id)).toEqual(raised);
   });
+
+  it('ordered: a NEW session of the worker committed before the raise reads stops the raise (the recheck reads rows, not only the ones it can lock)', async () => {
+    await send(0, [refused(0)]);
+    const seam = withSeam('agentTaskStallSchedule', 'findUnique', async () => {
+      await db.session.create({ data: { id: generateId(), userId: holder.id, workerId: kit.id, type: 'DEVELOPER', startedAt: at(60), updatedAt: at(60) } });
+    });
+    expect(await evaluateRelaunchStuck(seam, at(61))).toEqual([]);
+    expect(await alarms()).toEqual([]);
+    expect((await openEpisode()).endedAt).toEqual(at(61));
+  });
+
+  it('ordered: a counted usage event of the open session committed before the raise reads stops the raise', async () => {
+    await send(0, [refused(0)]);
+    const seam = withSeam('agentTaskStallSchedule', 'findUnique', async () => {
+      await db.usageEvent.create({ data: { id: generateId(), type: 'node_read', sessionId: kitSession.id, userId: holder.id, countsAsActivity: true, createdAt: at(60) } as never });
+    });
+    expect(await evaluateRelaunchStuck(seam, at(61))).toEqual([]);
+    expect(await alarms()).toEqual([]);
+    expect((await openEpisode()).endedAt).toEqual(at(61));
+  });
+
+  for (const [what, write] of [
+    ['a new session of the worker', () => db.session.create({ data: { id: generateId(), userId: holder.id, workerId: kit.id, type: 'DEVELOPER', startedAt: at(60), updatedAt: at(60) } })],
+    ['a counted usage event of the open session', () => db.usageEvent.create({ data: { id: generateId(), type: 'node_read', sessionId: kitSession.id, userId: holder.id, countsAsActivity: true, createdAt: at(60) } as never })],
+  ] as const) {
+    it(`concurrent: ${what} committed AFTER the raise took its snapshot stops the raise (the #1162 worker fence), and the next pass ends the episode`, async () => {
+      await send(0, [refused(0)]);
+      const ep = await openEpisode();
+      const release = gate();
+      const held = gate();
+      const blocker = db.$transaction(async (tx) => {
+        await tx.$queryRaw`SELECT id FROM relaunch_stuck_episodes WHERE id = ${ep.id} FOR UPDATE`;
+        held.open();
+        await release.opened;
+      }, { timeout: 20_000 });
+      await held.opened;
+      const error = vi.spyOn(console, 'error');
+      try {
+        const pass = evaluateRelaunchStuck(db, at(61));
+        try {
+          await untilLockWait('%FROM relaunch_stuck_episodes%FOR UPDATE%');
+          await write(); // committed while the raise waits, invisible to its snapshot
+        } finally {
+          release.open();
+          await blocker;
+        }
+        expect(await pass).toEqual([]);
+        expect(error).not.toHaveBeenCalled();
+      } finally {
+        error.mockRestore();
+      }
+      expect(await alarms()).toEqual([]);
+      await tick(62);
+      await tick(200);
+      expect(await alarms()).toEqual([]);
+      expect((await openEpisode()).endedAt).toEqual(at(62));
+    });
+  }
 });
 
 describe('#5893 (folds the #5881 blind P3) two passes race to raise the first alarm', () => {
