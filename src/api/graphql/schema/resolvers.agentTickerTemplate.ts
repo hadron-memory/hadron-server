@@ -20,7 +20,7 @@ import { lockAgentTemplates, liveTemplates, type TemplateRow } from '../../../li
 import { AgentNotFoundError } from '../../../lib/entityRef/errors.js';
 import { isId } from '../../../lib/entityRef/shape.js';
 import {
-  type AgentManagementOp, absentAsWorkerRefusal, assertNoWorkerSessionAgentManagement, underWorkerSession,
+  type AgentManagementOp, absentAsWorkerRefusal, assertNoWorkerSessionAgentManagement, refuseRefusedSessionBinding, underWorkerSession,
 } from '../../../lib/auth/agentManagementWorkerSession.js';
 
 /** Most live templates one Agent declares. An Agent that wants more is describing something other than a heartbeat. */
@@ -144,6 +144,7 @@ export const agentTickerTemplateQueries = {
 
 export const agentTickerTemplateMutations = {
   createAgentTickerTemplate: async (_: unknown, { agentRef, input }: { agentRef: string; input: TemplateInput }, ctx: Context) => {
+    refuseRefusedSessionBinding(ctx, 'createAgentTickerTemplate');
     const agent = await absentAsWorkerRefusal(ctx, 'createAgentTickerTemplate', () => resolveReadableAgentRef(ctx, agentRef), isAgentAbsent);
     await requireAgentAccess(ctx, agent, 'ADMIN');
     const name = cleanName(input.name);
@@ -178,6 +179,7 @@ export const agentTickerTemplateMutations = {
   updateAgentTickerTemplate: async (
     _: unknown, { id, expectedRevision, input }: { id: string; expectedRevision: number; input: TemplatePatch }, ctx: Context,
   ) => {
+    refuseRefusedSessionBinding(ctx, 'updateAgentTickerTemplate');
     const { template: seen, agent } = await absentAsWorkerRefusal(ctx, 'updateAgentTickerTemplate', () => loadTemplate(ctx, id), isTemplateAbsent);
     await requireAgentAccess(ctx, agent, 'ADMIN');
     const data = patchFromInput(input);
@@ -207,6 +209,7 @@ export const agentTickerTemplateMutations = {
   },
 
   deleteAgentTickerTemplate: async (_: unknown, { id, expectedRevision }: { id: string; expectedRevision: number }, ctx: Context) => {
+    refuseRefusedSessionBinding(ctx, 'deleteAgentTickerTemplate');
     const { template: seen, agent } = await absentAsWorkerRefusal(ctx, 'deleteAgentTickerTemplate', () => loadTemplate(ctx, id), isTemplateAbsent);
     await requireAgentAccess(ctx, agent, 'ADMIN');
     await writeAsAgentEditor(ctx, agent, 'deleteAgentTickerTemplate', async (tx, txCtx) => {

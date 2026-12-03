@@ -29,6 +29,8 @@ let raw: string;
 let agentId: string;
 let templateId: string;
 let sessions: Record<'live' | 'ended' | 'expired' | 'dormant', string>;
+let readerKey: string;
+let readerSession: string;
 
 beforeAll(async () => {
   http = httpServer(await createServerOnCleanDb());
@@ -37,10 +39,10 @@ beforeAll(async () => {
 });
 afterAll(async () => { await closeServerIfStarted(http); });
 
-async function gql(session: string | null, query: string, variables: Record<string, unknown>): Promise<any> {
+async function gql(session: string | null, query: string, variables: Record<string, unknown>, key = raw): Promise<any> {
   const res = await fetch(`${base}/graphql`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json', authorization: `Bearer ${raw}`, ...(session ? { 'x-hadron-session': session } : {}) },
+    headers: { 'content-type': 'application/json', authorization: `Bearer ${key}`, ...(session ? { 'x-hadron-session': session } : {}) },
     body: JSON.stringify({ query, variables }),
   });
   return res.json();
@@ -70,6 +72,17 @@ beforeEach(async () => {
   await db.$executeRaw`UPDATE sessions SET updated_at = ${new Date(now - 10 * DAY)} WHERE id = ${sessions.dormant}`;
   raw = `${USER_API_KEY_PREFIX}${randomBytes(32).toString('hex')}`;
   await db.userApiKey.create({ data: { userId: user.id, oauthScopes: [], keyHash: hashUserApiKey(raw), keyPreview: raw.slice(-4) } });
+  // A second holder who reads the Agent (an org member) but does not manage it, with an ended session of its own.
+  const reader = await db.user.create({ data: { handle: 'rb6053-reader', roles: ['READER'] } });
+  await db.orgMember.create({ data: { organizationId: org.id, userId: reader.id, role: 'READER' } });
+  const readerWorker = await db.worker.create({
+    data: { ...WORKER_SIGNATURE_DEFAULTS, appId: app.id, agentId, name: 'Bea', slug: 'bea', heldByUserId: reader.id },
+  });
+  readerSession = (await db.session.create({
+    data: { id: generateId(), appId: app.id, userId: reader.id, workerId: readerWorker.id, agentId, endedAt: new Date(now - 60_000) },
+  })).id;
+  readerKey = `${USER_API_KEY_PREFIX}${randomBytes(32).toString('hex')}`;
+  await db.userApiKey.create({ data: { userId: reader.id, oauthScopes: [], keyHash: hashUserApiKey(readerKey), keyPreview: readerKey.slice(-4) } });
 
   // The targets the update, delete and remove doors act on, made by the person (no session header).
   const t = await gql(null, 'mutation($a: String!) { createAgentTickerTemplate(agentRef: $a, input: { name: "base", cadenceSeconds: 600 }) { id } }', { a: agentId });
@@ -113,17 +126,61 @@ describe.each(DOORS)('#6053 %s', (op, door) => {
   });
 });
 
-describe('#6053 no existence oracle under a refused binding', () => {
-  const missingAgent = 'rb6053http.example:no-such-agent';
-  const missingTemplate = generateId();
+/**
+ * BLIND F1-F3 on #6071: under a refused binding every door answers the one refusal FIRST, before the target lookup, the
+ * ADMIN check and input validation, so neither a present target with invalid input, nor a missing target, nor a target
+ * the holder reads but does not manage answers differently.
+ */
+const MISSING_AGENT = 'rb6053http.example:no-such-agent';
+const MISSING_TEMPLATE = generateId();
+type Shape = (target: 'present' | 'missing', input: 'valid' | 'invalid') => [string, Record<string, unknown>];
+const SHAPES: Array<[string, Shape]> = [
+  ['addAgentTickerSubscription', (t, i) => ['mutation($a: String!, $n: String!) { addAgentTickerSubscription(agentRef: $a, name: $n) { changed } }',
+    { a: t === 'present' ? agentId : MISSING_AGENT, n: i === 'valid' ? 'fresh' : '   ' }]],
+  ['removeAgentTickerSubscription', (t, i) => ['mutation($a: String!, $n: String!) { removeAgentTickerSubscription(agentRef: $a, name: $n) { changed } }',
+    { a: t === 'present' ? agentId : MISSING_AGENT, n: i === 'valid' ? 'kept' : '   ' }]],
+  ['createAgentTickerTemplate', (t, i) => ['mutation($a: String!, $c: Int!) { createAgentTickerTemplate(agentRef: $a, input: { name: "fresh", cadenceSeconds: $c }) { id } }',
+    { a: t === 'present' ? agentId : MISSING_AGENT, c: i === 'valid' ? 600 : 0 }]],
+  ['updateAgentTickerTemplate', (t, i) => [i === 'valid'
+    ? 'mutation($i: ID!) { updateAgentTickerTemplate(id: $i, expectedRevision: 1, input: { cadenceSeconds: 1200 }) { id } }'
+    : 'mutation($i: ID!) { updateAgentTickerTemplate(id: $i, expectedRevision: 1, input: {}) { id } }',
+  { i: t === 'present' ? templateId : MISSING_TEMPLATE }]],
+  ['deleteAgentTickerTemplate', (t, i) => ['mutation($i: ID!, $r: Int!) { deleteAgentTickerTemplate(id: $i, expectedRevision: $r) }',
+    { i: t === 'present' ? templateId : MISSING_TEMPLATE, r: i === 'valid' ? 1 : 99 }]],
+  ['setAgentModelGroup', (t, i) => ['mutation($a: ID!, $n: String!) { setAgentModelGroup(agentRef: $a, name: $n, patterns: ["gpt-*"]) { name } }',
+    { a: t === 'present' ? agentId : MISSING_AGENT, n: i === 'valid' ? 'fresh' : '   ' }]],
+  ['deleteAgentModelGroup', (t, i) => ['mutation($a: ID!, $n: String!) { deleteAgentModelGroup(agentRef: $a, name: $n) }',
+    { a: t === 'present' ? agentId : MISSING_AGENT, n: i === 'valid' ? 'kept' : '   ' }]],
+];
+
+describe.each(SHAPES)('#6053 %s answers one refusal under a refused binding', (op, shape) => {
   it.each([
-    ['createAgentTickerTemplate', 'mutation($a: String!) { createAgentTickerTemplate(agentRef: $a, input: { name: "x", cadenceSeconds: 600 }) { id } }', { a: missingAgent }],
-    ['addAgentTickerSubscription', 'mutation($a: String!) { addAgentTickerSubscription(agentRef: $a, name: "x") { changed } }', { a: missingAgent }],
-    ['updateAgentTickerTemplate', 'mutation($i: ID!) { updateAgentTickerTemplate(id: $i, expectedRevision: 1, input: { cadenceSeconds: 1200 }) { id } }', { i: missingTemplate }],
-    ['setAgentModelGroup', 'mutation($a: ID!) { setAgentModelGroup(agentRef: $a, name: "x", patterns: ["gpt-*"]) { name } }', { a: missingAgent }],
-  ] as Array<[string, string, Record<string, unknown>]>)('%s on a target that does not resolve answers the same refusal', async (_op, query, variables) => {
-    const res = await gql(sessions.ended, query, variables);
+    ['ended', 'present', 'invalid'], ['ended', 'missing', 'valid'], ['ended', 'missing', 'invalid'],
+    ['expired', 'missing', 'valid'], ['dormant', 'missing', 'valid'], ['unknown', 'present', 'valid'], ['unknown', 'missing', 'invalid'],
+  ] as const)('a %s session, %s target, %s input', async (state, target, input) => {
+    const before = await snapshot();
+    const [query, variables] = shape(target, input);
+    const res = await gql(state === 'unknown' ? generateId() : sessions[state], query, variables);
     expect(res.errors?.[0]?.extensions?.code).toBe(REFUSED);
+    expect(res.errors?.[0]?.extensions?.op).toBe(op);
+    expect(await snapshot()).toEqual(before);
+  });
+
+  it('the person with no header sees the input refusal on a present target (the invalid input is really invalid)', async () => {
+    const [query, variables] = shape('present', 'invalid');
+    const res = await gql(null, query, variables);
+    expect(res.errors?.[0]?.extensions?.code).toBeDefined();
+    expect(res.errors?.[0]?.extensions?.code).not.toBe(REFUSED);
+  });
+
+  it('a holder who reads but does not manage the Agent gets the refusal, not FORBIDDEN, on present and missing targets', async () => {
+    for (const target of ['present', 'missing'] as const) {
+      const [query, variables] = shape(target, 'valid');
+      const res = await gql(readerSession, query, variables, readerKey);
+      expect(res.errors?.[0]?.extensions?.code).toBe(REFUSED);
+    }
+    const [query, variables] = shape('present', 'valid');
+    expect((await gql(null, query, variables, readerKey)).errors?.[0]?.extensions?.code).toBe('FORBIDDEN');
   });
 });
 

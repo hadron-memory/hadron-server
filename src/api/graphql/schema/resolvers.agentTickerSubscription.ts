@@ -1,7 +1,7 @@
 /** #5793: Agent-owned names; App-local tickers remain the authority for wakes. */
 import { Prisma } from '../../../generated/prisma/index.js';
 import { AgentNotFoundError } from '../../../lib/entityRef/errors.js';
-import { absentAsWorkerRefusal, assertNoWorkerSessionAgentManagement, type AgentManagementOp } from '../../../lib/auth/agentManagementWorkerSession.js';
+import { absentAsWorkerRefusal, assertNoWorkerSessionAgentManagement, refuseRefusedSessionBinding, type AgentManagementOp } from '../../../lib/auth/agentManagementWorkerSession.js';
 import { withAuthorizedTx } from './authorizedTx.js';
 import { cleanName } from './resolvers.ticker.js';
 import { requireAgentAccess, resolveReadableAgentRef, type Context } from './resolvers.helpers.js';
@@ -17,6 +17,7 @@ function noticeText(value: string): string {
 }
 
 async function change(ctx: Context, ref: string, rawName: string, op: AgentManagementOp, add: boolean) {
+  refuseRefusedSessionBinding(ctx, op);
   const agent: AgentGate = await absentAsWorkerRefusal(ctx, op, () => resolveReadableAgentRef(ctx, ref), absent);
   await requireAgentAccess(ctx, agent, 'ADMIN');
   const name = typeof rawName === 'string' ? rawName.trim() : '';

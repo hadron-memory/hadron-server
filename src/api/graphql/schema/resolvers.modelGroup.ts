@@ -25,7 +25,7 @@ import { type Context, requireAgentAccess, resolveReadableAgentRef } from './res
 import { actorManagesApp, inTaskWriteTx, recordInstructedManagerAct, resolveParticipatedApp, taskError, withInstruction } from './resolvers.agentTask.js';
 import type { ActInstruction } from '../../../lib/auth/instructedAct.js';
 import { locateTeamAgent } from './resolvers.worker.js';
-import { type AgentManagementOp, absentAsWorkerRefusal, assertNoWorkerSessionAgentManagement } from '../../../lib/auth/agentManagementWorkerSession.js';
+import { type AgentManagementOp, absentAsWorkerRefusal, assertNoWorkerSessionAgentManagement, refuseRefusedSessionBinding } from '../../../lib/auth/agentManagementWorkerSession.js';
 
 const badInput = (message: string): GraphQLError => taskError('BAD_USER_INPUT', message);
 
@@ -136,6 +136,7 @@ export const modelGroupMutations = {
     { agentRef, name, patterns }: { agentRef: string; name: string; patterns: string[] },
     ctx: Context,
   ) => {
+    refuseRefusedSessionBinding(ctx, 'setAgentModelGroup');
     const group = cleanName(name);
     const list = cleanPatterns(patterns);
     const agent = await absentAsWorkerRefusal(ctx, 'setAgentModelGroup', () => resolveReadableAgentRef(ctx, agentRef), (e) => e instanceof AgentNotFoundError);
@@ -152,6 +153,7 @@ export const modelGroupMutations = {
   },
 
   deleteAgentModelGroup: async (_: unknown, { agentRef, name }: { agentRef: string; name: string }, ctx: Context) => {
+    refuseRefusedSessionBinding(ctx, 'deleteAgentModelGroup');
     const group = cleanName(name);
     const agent = await absentAsWorkerRefusal(ctx, 'deleteAgentModelGroup', () => resolveReadableAgentRef(ctx, agentRef), (e) => e instanceof AgentNotFoundError);
     await requireAgentAccess(ctx, agent, 'ADMIN');

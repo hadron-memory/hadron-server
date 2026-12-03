@@ -56,6 +56,16 @@ export function underWorkerSession(ctx: WorkerSessionContext): boolean {
   return boundWorkerId() !== null || ctx.sessionBindingRefused === true;
 }
 
+/**
+ * #6053 (BLIND F1/F2 on #6071): a request that named a refused session binding is refused FIRST, at the door's entry,
+ * before the target lookup, the ADMIN check and any input validation, so every input and every target gets the one
+ * answer. Safe outside the deciding transaction: the refusal is unconditional and the flag cannot change during the
+ * request. The live-session guard stays inside the transaction (`assertNoWorkerSessionAgentManagement`).
+ */
+export function refuseRefusedSessionBinding(ctx: WorkerSessionContext, op: AgentManagementOp): void {
+  if (ctx.sessionBindingRefused === true) throw agentManagementWorkerSessionError(op);
+}
+
 /** Refuse an Agent-management write under a bound worker session or a refused session binding, whatever its holder may do. */
 export function assertNoWorkerSessionAgentManagement(ctx: WorkerSessionContext, op: AgentManagementOp): void {
   if (underWorkerSession(ctx)) throw agentManagementWorkerSessionError(op);

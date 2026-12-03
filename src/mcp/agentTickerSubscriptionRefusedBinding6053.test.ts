@@ -8,6 +8,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../integrations/db/client.js';
 import { cleanDb } from '../test/helpers.js';
 import { createTestableMcpServer } from './server.js';
+import type { AuthContext } from '../middleware/auth.js';
 
 vi.mock('../integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
@@ -23,12 +24,12 @@ beforeEach(async () => {
   agentId = (await db.agent.create({ data: { organizationId: org.id, name: 'Coordinator role', urn: 'rb6053mcp.example:agent' } })).id;
 });
 
-const person = () => ({ userId, roles: ['READER'], clientId: `user:${userId}` });
-const add = (auth: Record<string, unknown>) =>
-  createTestableMcpServer(auth as never).callToolText('hadron_agent_ticker_subscription_add', { agentRef: agentId, name: 'fresh' });
+const person = (): AuthContext => ({ userId, roles: ['READER'], clientId: `user:${userId}` });
+const add = (auth: AuthContext) =>
+  createTestableMcpServer(auth).callToolText('hadron_agent_ticker_subscription_add', { agentRef: agentId, name: 'fresh' });
 
 describe('#6053 MCP hadron_agent_ticker_subscription_add', () => {
-  it.each([
+  it.each<[string, Partial<AuthContext>]>([
     ['the transport\'s session binding was refused', { sessionBindingRefused: true }],
     ['this request named a session that was refused', { requestSession: { sessionId: 'ended-session', refused: true } }],
   ])('is refused when %s, and writes nothing', async (_label, binding) => {
