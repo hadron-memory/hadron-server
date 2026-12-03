@@ -4,11 +4,15 @@
  *
  * The merge-train operator (role `merge-train-operator`) merges ready PRs into `main` in local batches. This script does
  * the mechanical steps and leaves the operator only the judgement calls: which PRs go in, and whether to push. Later
- * slices add `test` (#5905), `push` (#5906) and `record` (#5907) to the dispatch table below.
+ * slices add `push` (#5906) and `record` (#5907) to the dispatch table below.
  *
  *   node scripts/merge-train.mjs list --operator <worker name> [--pr <n>]... [--json]
  *   TMPDIR=<short on-disk dir> node scripts/merge-train.mjs build <n>[@<sha>]... --operator <worker> [--json]
  *   TMPDIR=<short on-disk dir> node scripts/merge-train.mjs build <n>... --historical --base <commit> --no-push [--json]
+ *   TMPDIR=<short on-disk dir> node scripts/merge-train.mjs test --worktree <absolute path> --operator <worker> [--workers <n>] [--test-slot]
+ *
+ * The test default is 12 workers for the merge-train operator's explicitly authorized train only. Other full suites
+ * on orca1 use `--workers 4 --test-slot`; the operator must confirm its current host-load grant before running 12.
  *
  * `list` reads every open non-draft PR (or the `--pr` ones), marks each ELIGIBLE or HELD with every reason, and plans
  * the next train. Never ELIGIBLE by default: a missing fact or a failed command is a HELD reason, not a pass.
@@ -87,7 +91,7 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdtempSync, realpathSync, statfsSync, statSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 export const DEFAULT_REPO = 'hadron-memory/hadron-server';
 
@@ -142,11 +146,13 @@ const MIGRATION_SQL = /^prisma\/migrations\/([^/]+)\/migration\.sql$/;
 // Facts read from a task or a comment
 // ---------------------------------------------------------------------------------------------------------------------
 
-/** The merge task's priority: `{ priority }` for P1-P4 (absent or null is P4), `{ error }` for anything else. */
+/** The merge task's priority: `{ priority }` for P1-P4 (properties or priority absent or null is P4), `{ error }` for anything else. */
 export function mergePriority(task) {
   const props = task?.properties;
-  if (props === undefined) return { priority: DEFAULT_PRIORITY };
-  if (props === null || typeof props !== 'object' || Array.isArray(props)) return { error: 'its properties are not an object' };
+  // #5954: the server serves `properties: null` for a task created without properties: no priority, so P4 ("P4 or
+  // none", handle-a-priority-merge-task). Any other non-object stays unreadable.
+  if (props === undefined || props === null) return { priority: DEFAULT_PRIORITY };
+  if (typeof props !== 'object' || Array.isArray(props)) return { error: 'its properties are not an object' };
   const p = props.priority;
   if (p === undefined || p === null) return { priority: DEFAULT_PRIORITY };
   if (typeof p === 'string' && PRIORITIES.includes(p)) return { priority: p };
@@ -358,9 +364,43 @@ export function spawnRunner(cmd, args) {
 
 class DataError extends Error {}
 
+/** #5954: what a final exit 7 adds to its DATA_UNAVAILABLE detail, so the operator knows to run again. */
+const exitNote = (code) => (code === TRANSPORT_EXIT ? ` (transport error after ${READ_TRIES} tries; run again)` : '');
+
+/** #5954: `hadron`'s transport/unavailable exit code (`hadron agentic-usage`), the one code a read is retried on. */
+export const TRANSPORT_EXIT = 7;
+/** #5954: tries in all for a read that exits {@link TRANSPORT_EXIT}: the first and at most two more. */
+export const READ_TRIES = 3;
+/** #5954: the fixed wait before each retry. */
+export const READ_RETRY_WAIT_MS = 2000;
+
+/** Block for `ms` (the script is synchronous). */
+export function sleepSync(ms) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+/**
+ * #5954 — `run`, with a command that exits {@link TRANSPORT_EXIT} run again after `wait(READ_RETRY_WAIT_MS)`, at most
+ * {@link READ_TRIES} tries in all; the last answer is returned as it is, so a third 7 still fails the read with its exit
+ * code. Every other code is returned at once. Safe only because every command `list` runs is a read (`gh api` GETs,
+ * `hadron team task list`, `team events`, `team pr readiness`): a write must never go through this. `build` runs its
+ * git commands (worktree, fetch, merge, abort) on the runner it was given, never on this wrapper; its two reads retry:
+ * the `gh api pulls/<n>` head read (wrapped where it is made) and the readiness check, which calls `list`.
+ */
+export function retryingReads(run, wait = sleepSync) {
+  return (cmd, args) => {
+    let r = run(cmd, args);
+    for (let tries = 1; r.code === TRANSPORT_EXIT && tries < READ_TRIES; tries += 1) {
+      wait(READ_RETRY_WAIT_MS);
+      r = run(cmd, args);
+    }
+    return r;
+  };
+}
+
 function runJson(run, cmd, args, { allowCodes = [0] } = {}) {
   const r = run(cmd, args);
-  if (!allowCodes.includes(r.code)) throw new DataError(`${cmd} ${args.slice(0, 4).join(' ')} exited ${r.code}`);
+  if (!allowCodes.includes(r.code)) throw new DataError(`${cmd} ${args.slice(0, 4).join(' ')} exited ${r.code}${exitNote(r.code)}`);
   try {
     return { code: r.code, value: JSON.parse(r.stdout) };
   } catch {
@@ -371,7 +411,7 @@ function runJson(run, cmd, args, { allowCodes = [0] } = {}) {
 /** `gh api … --jq '.[] | …'` prints one JSON value per line. */
 function runJsonLines(run, cmd, args) {
   const r = run(cmd, args);
-  if (r.code !== 0) throw new DataError(`${cmd} ${args.slice(0, 3).join(' ')} exited ${r.code}`);
+  if (r.code !== 0) throw new DataError(`${cmd} ${args.slice(0, 3).join(' ')} exited ${r.code}${exitNote(r.code)}`);
   try {
     return r.stdout.split('\n').filter((l) => l.trim()).map((l) => JSON.parse(l));
   } catch {
@@ -485,7 +525,8 @@ function collectMigrations(run, repo, facts, entries, step) {
 }
 
 /** `list`: one row per PR. */
-export function list(run, { repo = DEFAULT_REPO, prs = [], operator = null, now = Date.now() } = {}) {
+export function list(rawRun, { repo = DEFAULT_REPO, prs = [], operator = null, now = Date.now(), wait = sleepSync } = {}) {
+  const run = retryingReads(rawRun, wait);
   let numbers = prs;
   if (numbers.length === 0) numbers = openPulls(run, repo).filter((p) => !p.draft).map((p) => p.number);
   return numbers.map((n) => {
@@ -587,11 +628,12 @@ function gitOk(run, dir, args, what) {
  * any other git failure stops the build. It never pushes. Returns (and records in the worktree's git dir)
  * `{ repo, base, head, worktree, merged: [{number, head, ref, commit}], dropped: [{number, reason, detail}], builtAt }`.
  */
-export function build(run, { repo = DEFAULT_REPO, repoDir = process.cwd(), tmpdir, base = null, prs = [], now = new Date(), operator = null, historical = false, checkReady = (r, repoName, n, who) => list(r, { repo: repoName, prs: [n], operator: who })[0] } = {}) {
+export function build(run, { repo = DEFAULT_REPO, repoDir = process.cwd(), tmpdir, base = null, prs = [], now = new Date(), operator = null, historical = false, diagnostic = false, wait = sleepSync, checkReady = (r, repoName, n, who) => list(r, { repo: repoName, prs: [n], operator: who })[0] } = {}) {
   if (historical && !base) throw new UsageError('historical build requires an explicit base');
-  if (!historical && base) throw new UsageError('--base is only allowed for a historical build');
+  if (diagnostic && !base) throw new UsageError('diagnostic rebuild requires the original base');
+  if (!historical && !diagnostic && base) throw new UsageError('--base is only allowed for a historical build');
   if (!historical && !operator) throw new UsageError('live build requires --operator');
-  if (prs.length === 0) throw new UsageError('build needs at least one PR');
+  if (prs.length === 0 && !diagnostic) throw new UsageError('build needs at least one PR');
   checkTmpdir(tmpdir);
   let baseSha;
   if (base) {
@@ -615,7 +657,8 @@ export function build(run, { repo = DEFAULT_REPO, repoDir = process.cwd(), tmpdi
 
     let info;
     try {
-      info = runJson(run, 'gh', ['api', `repos/${repo}/pulls/${n}`, '--jq', '{label: .head.label, head: .head.sha}']).value;
+      // #5954: a read, so it retries an exit 7 like `list`'s reads (and the "after 3 tries" note is true); git never does.
+      info = runJson(retryingReads(run, wait), 'gh', ['api', `repos/${repo}/pulls/${n}`, '--jq', '{label: .head.label, head: .head.sha}']).value;
     } catch (e) {
       if (!(e instanceof DataError)) throw e;
       drop(n, DROP.PR_UNREADABLE, e.message);
@@ -664,7 +707,7 @@ export function build(run, { repo = DEFAULT_REPO, repoDir = process.cwd(), tmpdi
     drop(n, DROP.CONFLICT, `conflicts in ${files.length ? files.join(', ') : '(no file listed)'}`);
   }
 
-  const result = { repo, base: baseSha, head: wt(['rev-parse', 'HEAD'], 'reading HEAD'), worktree, merged, dropped, historical, builtAt: now.toISOString() };
+  const result = { repo, base: baseSha, head: wt(['rev-parse', 'HEAD'], 'reading HEAD'), worktree, merged, dropped, historical, diagnostic, builtAt: now.toISOString() };
   writeFileSync(join(wt(['rev-parse', '--absolute-git-dir'], 'reading the worktree git dir'), BUILD_STATE_FILE), `${JSON.stringify(result, null, 2)}\n`);
   return result;
 }
@@ -684,13 +727,16 @@ function renderBuild(b) {
 
 export function parseArgs(argv) {
   const [command, ...rest] = argv;
-  const opts = { command, json: false, prs: [], specs: [], operator: null, repo: DEFAULT_REPO, base: null, historical: false, noPush: false };
+  const opts = { command, json: false, prs: [], specs: [], operator: null, repo: DEFAULT_REPO, base: null, historical: false, noPush: false, worktree: null, workers: null, testSlot: false };
   for (let i = 0; i < rest.length; i++) {
     const a = rest[i];
     if (a === '--json') opts.json = true;
     else if (a === '--pr' && command === 'list') opts.prs.push(positiveInt(rest[++i], '--pr'));
     else if (a === '--operator') opts.operator = required(rest[++i], '--operator');
-    else if (a === '--repo') opts.repo = required(rest[++i], '--repo');
+    else if (a === '--repo' && command !== 'test') opts.repo = required(rest[++i], '--repo');
+    else if (command === 'test' && a === '--worktree') opts.worktree = required(rest[++i], '--worktree');
+    else if (command === 'test' && a === '--workers') opts.workers = positiveInt(rest[++i], '--workers');
+    else if (command === 'test' && a === '--test-slot') opts.testSlot = true;
     else if (command === 'build' && a === '--base') opts.base = required(rest[++i], '--base');
     else if (command === 'build' && a === '--no-push') opts.noPush = true;
     else if (command === 'build' && a === '--historical') opts.historical = true;
@@ -702,6 +748,7 @@ export function parseArgs(argv) {
   if (command === 'build' && opts.historical && (!opts.base || !opts.noPush)) throw new UsageError('--historical requires --base and --no-push');
   if (command === 'build' && !opts.historical && opts.base) throw new UsageError('--base is only allowed for a historical build');
   if (command === 'build' && !opts.historical && !opts.operator) throw new UsageError('live build requires --operator');
+  if (command === 'test' && !opts.worktree) throw new UsageError('test requires --worktree');
   return opts;
 }
 
@@ -725,6 +772,7 @@ export const USAGE = [
   'usage: node scripts/merge-train.mjs list --operator <worker name> [--pr <n>]... [--repo <owner/name>] [--json]',
   `       TMPDIR=<short on-disk dir, at most ${TMPDIR_MAX_BYTES} bytes> node scripts/merge-train.mjs build <n>[@<full sha>]... --operator <worker> [--repo <owner/name>] [--json]
        historical: build <n>... --historical --base <commit> --no-push`,
+  '       node scripts/merge-train.mjs test --worktree <absolute path> [--operator <worker>] [--workers <1-12>] [--test-slot]',
 ].join('\n');
 
 /**
@@ -754,6 +802,16 @@ export function main(argv, { run = spawnRunner, out = console.log, err = console
   }
   const command = COMMANDS[opts.command];
   if (opts.command === '--help' || opts.command === 'help') { out(HELP); return 0; }
+  if (opts.command === 'test') {
+    const args = [fileURLToPath(new URL('./merge-train-test.mjs', import.meta.url)), '--worktree', opts.worktree];
+    if (opts.operator) args.push('--operator', opts.operator);
+    if (opts.workers !== null) args.push('--workers', String(opts.workers));
+    if (opts.testSlot) args.push('--test-slot');
+    const result = run(process.execPath, args);
+    if (result.stdout) out(result.stdout.trimEnd());
+    if (result.stderr) err(result.stderr.trimEnd());
+    return result.code;
+  }
   if (!command) { err(USAGE); return 2; }
   try {
     out(command(run, opts, { cwd, env, checkReady }));

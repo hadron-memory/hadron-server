@@ -107,9 +107,9 @@ describe('#5332: what the rule leaves to main', () => {
     ['\n   >\t> </ \n    <textarea><!</<plaintext>', '\n   >\t> </ \n    <textarea><!</<plaintext>', ['commonmark.js', 'marked']],
     ['<!x\r<script>- - -<!\r<script><?<\r```<p- ', '<!x\r<script>- - -<!\r<script>&lt;?<\r```&lt;p- ', ['marked']],
     ['<!x- a\n\n<!T><!\r<plaintext>\r<script><!<<style>', '<!x- a\n\n<!T><!\r<plaintext>\r&lt;script><!<<style>', ['marked']],
-    // Before the tag, something Markdown could read another way (a backtick, a backslash), or more than one line break.
-    ['x<!` <script>', 'x<!` <script>', ALL], ['x<!\\ <script>', 'x<!\\ <script>', ALL], ['x<! a\nb\nc <script>', 'x<! a\nb\nc <script>', ALL],
-    // #5459: the conservative multiline case now keeps the anchor in every reader.
+    // #5401: an unmatched backtick and an unrelated backslash do not mask the hidden start.
+    ['x<!` <script>', 'x<!` &lt;script>', []], ['x<!\\ <script>', 'x<!\\ &lt;script>', []], ['x<! a\nb\nc <script>', 'x<! a\nb\nc <script>', ALL],
+    // #5459: the conservative multiline case keeps the anchor in every reader.
     ['x<!<script\na>', 'x<!&lt;script\na>', []],
   ] as Array<[string, string, string[]]>)('%j', (body, out, lose) => {
     expect(escapeUnterminatedHtml(body)).toBe(out);

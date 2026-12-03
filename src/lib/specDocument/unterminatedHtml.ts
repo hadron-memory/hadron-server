@@ -107,11 +107,11 @@ function bogusHiddenTag(text: string, at: number, close: number, ctx: () => Hidd
   // the tag's own `<`, or a backtick run with a run of its length after the tag. Before a bare CR (a line break to every reader, not to the walk)
   // the stricter test stands there too.
   const strict = /[<`\\]/.test(before);
-  const ruledOut = at < ctx().escapedFrom || before.includes('\r') ? strict : maskedRuledOut(text, ctx(), at, close, before);
+  // #5401 item 3 — use the precise test when no earlier raw-text start can mask this comment.
+  const ruledOut = before.includes('\r') ? strict : at < ctx().escapedFrom && ctx().firstRawStart < at ? strict : maskedRuledOut(text, ctx(), at, close, before);
   const rawTag = body.slice(raw.index);
   if (ruledOut || before.split('\n').length > 2 || !CM_OPEN_TAG.test(rawTag) || /\n[ \t]*>/.test(rawTag)) return -1;
-  // Limit multiline starts to a plain prefix and either no later tags or a balanced, plain inline tail. In other contexts
-  // keep main's one-line rule: escaping here can otherwise uncover a raw element or alter a reader's block structure.
+  // Limit multiline starts to a plain prefix and either no later tags or a balanced, plain inline tail.
   if (rawTag.includes('\n') && (ctx().plainPrefixEnd < at || (ctx().lastLt > close && !balancedPlainInlineTail(text, close + 1)))) return -1;
   // At the head of a line the tag may start an HTML block in one reader and continue a paragraph in another (markdown-it's lazy lines), so
   // escaping it can move what follows into another block: only when nothing after it holds a tag. A block starts there only for a type 1 or 6
@@ -159,6 +159,8 @@ interface HiddenContext {
   lastRun?: Map<number, number>;
   /** #5388 (QA) — where the first hidden raw-text start this pass escaped (`<!&lt;name`, `</&lt;name`) begins (Infinity for none). */
   readonly escapedFrom: number;
+  /** #5401 item 3 — where the first raw-text start (`<script`, `<style`...) of the text begins (Infinity for none). */
+  readonly firstRawStart: number;
   /** The raw reader's one pass over the text (see {@link rawReader}), built on first use. */
   raw?: RawWalks;
   /** Where each line starts. */
@@ -189,7 +191,8 @@ function hiddenContext(text: string): HiddenContext {
   const escaped = /<[!/]&lt;(?:script|style|textarea|title|xmp|iframe|noembed|noframes|noscript|plaintext)(?=[\s/>]|$)/i.exec(text);
   const plainPrefixEnd = /[^A-Za-z0-9 .,!?:;\t\n]/.exec(text)?.index ?? Infinity;
   const lastLt = text.lastIndexOf('<');
-  return { codeFrom, plainPrefixEnd, lastLt, endTags: new Map(), lastOf: new Map(), escapedFrom: escaped === null ? Infinity : escaped.index, lineStarts, steps, states };
+  const firstRaw = RAW_TEXT_START.exec(text);
+  return { codeFrom, plainPrefixEnd, lastLt, endTags: new Map(), lastOf: new Map(), escapedFrom: escaped === null ? Infinity : escaped.index, firstRawStart: firstRaw === null ? Infinity : firstRaw.index, lineStarts, steps, states };
 }
 
 /** The offset just past the next line end at or after `k` (-1 for none), and that line end (the text's length for none). */
@@ -520,6 +523,8 @@ const BLOCK_START = new RegExp(
   ].join('|')})|[ \\t\\r]*\\n)`,
   'gim',
 );
+/** #5401 item 2 — the same line starts after a bare CR, which every reader breaks a line at (the walk does not): a code span does not cross one. */
+const BLOCK_START_AFTER_CR = new RegExp(BLOCK_START.source.replace('\\n(?: {0,3}', '\\r(?!\\n)(?: {0,3}'), 'gim');
 /**
  * #5211, #5265 — a line that starts another block, and so closes an open list item rather than continuing it lazily: a heading, a quote, a
  * fence, a thematic break (one character repeated: `-*-` is paragraph text) or an HTML block of types 1 to 6.
@@ -528,6 +533,21 @@ const LIST_CLOSING_LINE = new RegExp(
   `^ {0,3}(?:#{1,6}(?:[ \\t]|$)|>|\`{3,}|~{3,}|(?:-[ \\t]*){3,}$|(?:\\*[ \\t]*){3,}$|(?:_[ \\t]*){3,}$|<(?:script|pre|style|textarea)(?:[\\s>]|$)|<!--|<\\?|<![A-Za-z]|<!\\[CDATA\\[|<\\/?(?:${BLOCK6})(?:[\\s/>]|$))`,
   'i',
 );
+/** #5401 item 4 — whether `text` between `from` and `to` holds a backtick run of a length that occurs an odd number of times (one such run pairs with none). */
+function hasUnpairedRun(text: string, from: number, to: number): boolean {
+  const counts = new Map<number, number>();
+  for (let j = text.indexOf('`', from); j !== -1 && j < to; ) {
+    let m = 1;
+    while (text[j + m] === '`') m += 1;
+    counts.set(m, (counts.get(m) ?? 0) + 1);
+    j = text.indexOf('`', j + m);
+  }
+  for (const c of counts.values()) if (c % 2 === 1) return true;
+  return false;
+}
+
+/** #5401 item 1 — what a `<?>` before it makes a difference to: a `?>`, or the start of a comment, CDATA section, declaration or processing instruction. */
+const SPECIAL_AFTER = /\?>|<!--|<!\[CDATA\[|<![A-Za-z]|<\?/g;
 function paragraphEnd(text: string, i: number): number {
   const lineStart = text.lastIndexOf('\n', i - 1) + 1;
   const eol = text.indexOf('\n', i);
@@ -742,6 +762,11 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
     inlineTo = paragraphEnd(text, j);
     return inlineTo;
   };
+  // #5401 item 4 — the last `[` of the current run with no `]` after it, and where that run ends (-1 for none).
+  let unclosedBracketAt = -1;
+  let bracketRunUntil = -1;
+  let nextClose = -2;
+  let unclosedBracketUntil = -1;
   let blankFrom = -1;
   let blankTo = -1;
   const blankBound = (j: number): number => {
@@ -936,12 +961,34 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
     }
     const c = text[i];
     if (c === '\\' && i >= rawUntil) { i += isAsciiPunct(text[i + 1]) ? 2 : 1; continue; }
+    if (c === '[' && i >= rawUntil) {
+      // #5401 item 4 — see the backtick rule below: where the run's last `[` has no `]` after it.
+      const bound = inlineBound(i);
+      // Stated limit (#5401, blind F2): any `]` closes a `[` here, a backslash-escaped one, one inside a code span and the closer of a nested `[`
+      // included, so those bodies keep main's reading (the anchor is not made worse, only not fixed).
+      // The first `]` after `i`, found once for every `[` before it (no `]` lies between them), so a text of brackets costs one search per `]`.
+      if (nextClose !== -1 && nextClose <= i) nextClose = text.indexOf(']', i + 1);
+      const closeAt = nextClose;
+      // Only a run holding a backtick run that nothing pairs can mark the paragraph scanned (blind F1): runs of one length pair off in order,
+      // so a length with an odd count leaves one unpaired. A run is judged once, at its first unclosed `[`.
+      if ((closeAt === -1 || closeAt >= bound) && bracketRunUntil !== bound) {
+        bracketRunUntil = bound;
+        if (hasUnpairedRun(text, i + 1, bound)) { unclosedBracketAt = i; unclosedBracketUntil = bound; }
+      }
+      i += 1;
+      continue;
+    }
     if (c === '`' && i >= rawUntil) {
       let len = 1;
       while (text[i + len] === '`') len += 1;
       // #5388 QA (at 722ea31f): marked never opens a code span with a run right after an unescaped `~` (its text rule takes the run).
       if (model === 'marked' && text[i - 1] === '~' && /(?:^|[^\\])(?:\\\\)*$/.test(text.slice(Math.max(0, i - 65), i - 1))) { i += len; continue; }
       paraEnd = inlineBound(i);
+      // #5401 item 4 — markdown-it reads a `[` label by running the code-span rule over what follows, and one run of N backticks that nothing
+      // closes marks the rest of the paragraph "scanned": every run after it with no closer cached reads as literal text, an earlier matched
+      // pair included. So where a `[` in this run is never closed by a `]`, a pair of runs is no code span to it, and what sits between them is
+      // judged as written (more `<` are judged: the safe side).
+      if (unclosedBracketAt !== -1 && i > unclosedBracketAt && i < unclosedBracketUntil) { i += len; continue; }
       if ((noCloser.get(len) ?? -1) >= paraEnd) { i += len; continue; }
       let k = i + len;
       let closed = -1;
@@ -950,6 +997,16 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
         while (text[j + m] === '`') m += 1;
         if (m === len) { closed = j + m; break; }
         k = j + m;
+      }
+      // #5401 item 2 — a bare CR inside the span breaks the line for every reader, and a line that opens a block there (CDATA, a comment...) ends
+      // the paragraph, so the span never closes to them: what it holds is judged as written.
+      if (closed !== -1 && bareCr) {
+        const span = text.slice(i, closed);
+        if (span.includes('\r')) {
+          BLOCK_START_AFTER_CR.lastIndex = 0;
+          const cut = BLOCK_START_AFTER_CR.exec(span);
+          if (cut !== null && span[cut.index + 1] !== '\n') { i += len; continue; }
+        }
       }
       if (closed === -1) noCloser.set(len, paraEnd);
       i = closed === -1 ? i + len : closed;
@@ -999,6 +1056,18 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
       continue;
     }
     if (text.startsWith('<?', i)) {
+      // #5401 item 1 — `<?>` mid-line is no complete processing instruction to a Markdown reader: its closer is searched after the `<?`, so
+      // markdown-it and CommonMark read it as text, or as the start of a run to the next `?>` (all three), and markdown-it then reads every later
+      // comment, declaration, CDATA and processing instruction of the paragraph as text (an unclosed one stops them: `skipHtmlSpecial`). A browser
+      // ends it at its own `>`. Escaped, no reader has a construct there. At a line head the block ends at once (CommonMark, markdown-it), so it
+      // stays as written there.
+      if (text[i + 2] === '>' && i >= rawUntil && !startsLine(i) && !/\r[ ]{0,3}$/.test(text.slice(Math.max(0, i - 4), i))) {
+        // Only when something a reader could read as such a construct follows in the run (a `?>` to end a run, or another comment, declaration,
+        // CDATA section or processing instruction that markdown-it would then take as text): a `<?>` alone is text to every reader.
+        SPECIAL_AFTER.lastIndex = i + 3;
+        const later = SPECIAL_AFTER.exec(text);
+        if (later !== null && later.index < inlineBound(i)) return i;
+      }
       const first = text.indexOf('>', i + 2);
       const closer = text.indexOf('?>', i + 1);
       if (first === -1 || closer === -1 || first !== closer + 1 || closer + 2 > blockLimit(i)) return i;
@@ -1410,7 +1479,8 @@ function lastFenceInContainer(text: string): boolean {
  *  - both: a bare run closes a fence in the readers that hold one open (on a run at least as long, of its own character);
  *  - CommonMark only (marked closed the fence on a line CommonMark reads as code): a run followed by a character is code to a reader
  *    with a fence open, so it brings marked's parity back, and a bare run after it closes both;
- *  - marked only: a backtick run whose info string holds a backtick is no opener in CommonMark and closes marked's fence.
+ *  - marked only: a backtick run whose info string holds a backtick is no opener in CommonMark and closes marked's fence; for a tilde fence
+ *    (#5852), a blank line, an empty list item and the tilde run indented into it.
  * At most {@link MAX_CLOSE_CANDIDATES} candidates are tried, each by two scans, so a call runs at most 2 + 2 * 8 scans however long the text is.
  * Nothing is added when the probe is live already, and a text with no fence run in it comes back as the same string. A fence still open inside a list
  * item or a quote (the last fence line carries a container marker or is indented under a list item) is left as it is: a column-0 closer there would
@@ -1432,15 +1502,30 @@ export function closeFenceAtEnd(text: string): string {
   for (const m of text.matchAll(/`{3,}|~{3,}/g)) if (m[0].length > k) k = m[0].length;
   const bare = (c: string): string => c.repeat(k);
   const inert = (c: string): string => (c === '`' ? `${bare(c)}~` : `${bare(c)}x`);
-  const candidates: string[][] = hiddenCm && hiddenMk
-    ? [[bare('`')], [bare('~')], [bare('`'), bare('~')], [bare('~'), bare('`')]]
+  // A candidate's closing lines, and (#5852) the lines CommonMark's walk judges in their place when the walk does not model them.
+  const candidates: { closingLines: string[]; commonmarkProbeLines?: string[] }[] = hiddenCm && hiddenMk
+    ? [[bare('`')], [bare('~')], [bare('`'), bare('~')], [bare('~'), bare('`')]].map((closingLines) => ({ closingLines }))
     : hiddenCm
-      ? [[inert('`'), bare('`')], [inert('~'), bare('~')]]
-      : [[`${bare('`')}~\``]];
+      ? [[inert('`'), bare('`')], [inert('~'), bare('~')]].map((closingLines) => ({ closingLines }))
+      : [
+        { closingLines: [`${bare('`')}~\``] },
+        // #5852: a tilde fence only marked holds open (CommonMark closed it on the run then a tab) has no line of its own: a tilde run opens a
+        // fence in CommonMark whatever follows it. Inside a list item the run closes marked's fence (the marker line is code to marked, and the
+        // run is indented two spaces), while in CommonMark it opens a fence in the item. That fence and the item end at the first non-blank line
+        // indented less than two spaces, which is the anchor `render.ts` writes at column 0 after a blank line. The blank line before the marker
+        // ends a paragraph, which would read the marker as a heading underline. The walk does not place a fence opened on an item's
+        // continuation line in the item, so CommonMark is judged on the item's one-line form, `- ~~~`: after a blank line the two are the same
+        // item holding the same empty fence (CommonMark 5.2, an item that starts with a blank line; fenceCloser5557.test.ts parses both).
+        // Only a tilde fence reaches this candidate: a backtick fence marked holds open is closed by the one above (pinned there too).
+        // The lines are seen, as the inert lines above are: marked shows a blank line and `-` at the end of the author's code block, and
+        // CommonMark and markdown-it an empty bullet holding an empty code block. A visible stray is the price of a live anchor.
+        { closingLines: ['', '-', `  ${bare('~')}`], commonmarkProbeLines: ['', `- ${bare('~')}`] },
+      ];
   const sep = text.endsWith('\n') ? '' : '\n';
-  for (const lines of candidates.slice(0, MAX_CLOSE_CANDIDATES)) {
-    const t = `${text}${sep}${lines.join('\n')}`;
-    if (!hidden(t, 'commonmark') && !hidden(t, 'marked')) return t;
+  for (const { closingLines, commonmarkProbeLines } of candidates.slice(0, MAX_CLOSE_CANDIDATES)) {
+    const t = `${text}${sep}${closingLines.join('\n')}`;
+    const probe = commonmarkProbeLines ? `${text}${sep}${commonmarkProbeLines.join('\n')}` : t;
+    if (!hidden(probe, 'commonmark') && !hidden(t, 'marked')) return t;
   }
   // The anchor stays swallowed in a reader, as it was before this pass; the text is unchanged. Fixed text: no body, no length.
   console.warn('spec_document_fence_close_failed: no closing lines leave the next anchor live; the body is shown as authored');

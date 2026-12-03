@@ -13,7 +13,7 @@ import { parseHTML } from 'linkedom';
 import MarkdownIt from 'markdown-it';
 import { marked } from 'marked';
 import { parse } from 'parse5';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { renderSpecDocument, type DocInput, type DocPart } from './render.js';
 import { closeFenceAtEnd, neutraliseBodyEnd } from './unterminatedHtml.js';
 
@@ -129,5 +129,128 @@ describe('#5557: marked allows only spaces after a closing run', () => {
   it('a run then a tab: the anchor is live in every reader', () => {
     const body = '```\nx\n```\t';
     expect(losers(body)).toEqual([]);
+  });
+});
+
+// #5852 — the tilde twin of the tab case above. CommonMark closes a tilde fence on the run then a tab; marked does not, so its fence swallows
+// the next part's anchor. No appended line can be a marked closer and inert in CommonMark (a tilde run opens a fence there whatever follows it),
+// so the pass closes marked's fence inside a list item: in CommonMark the indented run opens a fence in the item, and the anchor, at column 0,
+// ends both.
+const TILDE_TAB: [string, string][] = [
+  ['a tilde fence with a line of code', '~~~\nx\n~~~\t'],
+  ['an empty tilde fence', '~~~\n~~~\t'],
+  ['an indented tilde opener', ' ~~~\nx\n~~~\t'],
+  ['a tilde opener with a backtick in its info string', '~~~`\nx\n~~~\t'],
+];
+/** The list-item closing lines for a longest fence run of `k` tildes. */
+const listItemLines = (k = 3): string => `\n\n-\n  ${'~'.repeat(k)}`;
+
+describe('#5852: a tilde fence closed by a run then a tab keeps the next anchor live in every reader', () => {
+  it.each(TILDE_TAB)('%s', (_label, body) => {
+    expect(losers(body)).toEqual([]);
+  });
+
+  it.each(TILDE_TAB)('%s: the body is kept byte for byte and exactly the list-item lines follow it', (_label, body) => {
+    expect(closeFenceAtEnd(body)).toBe(`${body}${listItemLines()}`);
+  });
+
+  it.each(TILDE_TAB)('%s: the output is a fixed point', (_label, body) => {
+    const once = neutraliseBodyEnd(body);
+    expect(neutraliseBodyEnd(once)).toBe(once);
+  });
+
+  // The pass judges CommonMark on the item's one-line form (`- ~~~`) because its walk does not model a fence opened on an item's continuation
+  // line. The real parsers must read the emitted lines and that form alike, or the walk's verdict is about a text nobody renders.
+  it.each(TILDE_TAB)('%s: commonmark.js and markdown-it read the emitted lines as the one-line item the walk judged', (_label, body) => {
+    const emitted = `${body}${listItemLines()}\n\n<!-- next -->`;
+    const judged = `${body}\n\n- ~~~\n\n<!-- next -->`;
+    expect(writer.render(reader.parse(emitted))).toBe(writer.render(reader.parse(judged)));
+    expect(markdownIt.render(emitted)).toBe(markdownIt.render(judged));
+  });
+
+  // The lines are seen: marked shows a blank line and `-` at the end of the author's code block, CommonMark an empty bullet holding an
+  // empty code block. This is the accepted price of a live anchor; any other rendering is a change to look at.
+  it('what each reader shows of the closing lines', () => {
+    const out = `${closeFenceAtEnd('~~~\nx\n~~~\t')}\n\n<!-- next -->\n\nnext`;
+    const cm = '<pre><code>x\n</code></pre>\n<ul>\n<li>\n<pre><code>\n</code></pre>\n</li>\n</ul>\n<!-- next -->\n<p>next</p>\n';
+    expect(writer.render(reader.parse(out))).toBe(cm);
+    expect(markdownIt.render(out)).toBe(cm);
+    expect(marked.parse(out, { async: false })).toBe('<pre><code>x\n~~~\t\n\n-\n</code></pre>\n<!-- next -->\n\n<p>next</p>\n');
+  });
+
+  it('a paragraph after the tab closer is ended by the blank line, so the list marker is not read as a heading underline', () => {
+    const body = '~~~\nx\n~~~\t\ntext';
+    expect(closeFenceAtEnd(body)).toBe(`${body}${listItemLines()}`);
+    expect(losers(body)).toEqual([]);
+  });
+
+  it('a longer tilde opener with a shorter tab closer: the run is the opener\'s length', () => {
+    const body = '~~~~\nx\n~~~\t';
+    expect(losers(body)).toEqual([]);
+    const once = neutraliseBodyEnd(body);
+    expect(neutraliseBodyEnd(once)).toBe(once);
+  });
+
+  it.each([
+    ['in a list item', '- ~~~\n  x\n  ~~~\t'],
+    ['in a quote', '> ~~~\n> x\n> ~~~\t'],
+  ])('a tilde fence %s is left as it is', (_label, body) => {
+    expect(closeFenceAtEnd(body)).toBe(body);
+  });
+
+  it('an opener indented four spaces is code, not a fence: the tab closer opens one in both readers and gets a bare run', () => {
+    const body = '    ~~~\nx\n~~~\t';
+    expect(closeFenceAtEnd(body)).toBe(`${body}\n~~~`);
+    expect(losers(body)).toEqual([]);
+  });
+
+  it('the backtick form keeps its own closing line', () => {
+    const body = '```\nx\n```\t';
+    expect(closeFenceAtEnd(body)).toBe(`${body}\n\`\`\`~\``);
+    expect(losers(body)).toEqual([]);
+  });
+});
+
+// The issue's acceptance asks for every two-to-three-line body built from these openers, closing lines and shapes (QA ran an enumeration of
+// the same dimensions; these sets are this file's own). Every body keeps the next anchor in every reader, and the pass is a fixed point on each.
+const OPENERS = ['```', '````', '~~~', '~~~~', ' ```', '   ~~~', '```js', '~~~`', '~~~ x'];
+const CLOSERS = ['```', '````', '~~~', '~~~~', '```\t', '~~~\t', '``` ', '~~~ ', '```~', '~~~`', '````\t', '~~~~\t', '```x', '~~~x', '  ~~~\t', '  ```\t', '~~', '```` '];
+const SHAPES: ((o: string, c: string) => string)[] = [
+  (o, c) => `${o}\n${c}`,
+  (o, c) => `${o}\nx\n${c}`,
+  (o, c) => `${o}\n\n${c}`,
+  (o, c) => `${o}\nx\n${c}\n`,
+];
+const ENUMERATED = SHAPES.flatMap((s) => OPENERS.flatMap((o) => CLOSERS.map((c) => s(o, c))));
+const ENUMERATED_COUNT = SHAPES.length * OPENERS.length * CLOSERS.length;
+
+describe(`#5852: the ${ENUMERATED_COUNT}-body enumeration`, () => {
+  it('has one distinct body per opener, closing line and shape', () => {
+    expect(new Set(ENUMERATED).size).toBe(ENUMERATED_COUNT);
+  });
+
+  it('no body loses the next anchor in any reader', () => {
+    expect(ENUMERATED.filter((b) => losers(b).length > 0).map((b) => JSON.stringify(b))).toEqual([]);
+  });
+
+  it('the pass is a fixed point on every body', () => {
+    expect(ENUMERATED.filter((b) => { const once = neutraliseBodyEnd(b); return neutraliseBodyEnd(once) !== once; })).toEqual([]);
+  });
+
+  it('no closing pass fails, so the failure warning stays silent', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      for (const b of ENUMERATED) neutraliseBodyEnd(b);
+      expect(warn.mock.calls.filter((c) => String(c[0]).startsWith('spec_document_fence_close_failed'))).toEqual([]);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  // The list-item lines are for a tilde fence only marked holds open; a backtick fence there is closed by the backtick-info line first.
+  it('the list-item lines follow only a body whose fence marked holds open is a tilde fence', () => {
+    const chosen = ENUMERATED.filter((b) => /\n\n-\n {2}~{3,}$/.test(closeFenceAtEnd(b)));
+    expect(chosen.length).toBeGreaterThan(0);
+    expect(chosen.filter((b) => !/^[ ]{0,3}~/.test(b)).map((b) => JSON.stringify(b))).toEqual([]);
   });
 });

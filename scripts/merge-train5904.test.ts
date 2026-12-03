@@ -416,6 +416,74 @@ describe('#5904 build: the command line', () => {
 });
 
 /**
+ * #5954 × #5904: the exit-7 retry is for reads only. `build`'s git commands are writes (worktree, merge, abort), so a
+ * git command that exits 7 is tried once and never repeated; only the readiness check inside `build` (which goes
+ * through `list`) retries.
+ */
+describe("#5954 build: a git write that exits 7 is not retried; the gh head read retries like list's reads", () => {
+  it('a merge --no-ff that exits 7 runs once and stops loudly', () => {
+    const fx = fixture();
+    const inner = runner(fx);
+    const merges: string[][] = [];
+    const run = (cmd: string, args: string[]) => {
+      if (cmd === 'git' && args.includes('merge') && args.includes('--no-ff')) {
+        merges.push(args);
+        return { code: 7, stdout: '', stderr: 'fatal: transient' };
+      }
+      return inner.run(cmd, args);
+    };
+    expect(() => build(fx, [1], {}, { run, calls: inner.calls })).toThrow(/failed without a conflict \(exit 7\)/);
+    expect(merges).toHaveLength(1);
+  });
+
+  /** `fx`'s runner, except that the first `codes.length` `gh api pulls/<n>` head reads exit with those codes. */
+  function flakyGh(fx: Fixture, codes: number[]) {
+    const inner = runner(fx);
+    const gh: string[][] = [];
+    const run = (cmd: string, args: string[]) => {
+      if (cmd === 'gh') {
+        gh.push(args);
+        if (gh.length <= codes.length) return { code: codes[gh.length - 1], stdout: '', stderr: 'Error: unavailable (HTTP 503)' };
+      }
+      return inner.run(cmd, args);
+    };
+    return { r: { run, calls: inner.calls }, gh };
+  }
+
+  it('the gh head read is a read: exit 7 twice, then an answer, merges the PR after two waits', () => {
+    const fx = fixture();
+    const { r, gh } = flakyGh(fx, [7, 7]);
+    const waits: number[] = [];
+    const out = build(fx, [1], { wait: (ms: number) => { waits.push(ms); } }, r);
+    expect(out.dropped).toEqual([]);
+    expect(out.merged.map((m: { number: number }) => m.number)).toEqual([1]);
+    expect(gh).toHaveLength(3);
+    expect(waits).toHaveLength(2);
+  });
+
+  it('exit 7 on every try drops the PR as PR_UNREADABLE after exactly three gh calls, and the note says so truly', () => {
+    const fx = fixture();
+    const { r, gh } = flakyGh(fx, [7, 7, 7, 7]);
+    const waits: number[] = [];
+    const out = build(fx, [1], { wait: (ms: number) => { waits.push(ms); } }, r);
+    expect(out.merged).toEqual([]);
+    expect(out.dropped).toContainEqual(expect.objectContaining({ number: 1, reason: 'PR_UNREADABLE', detail: expect.stringMatching(/exited 7 \(transport error after 3 tries; run again\)/) }));
+    expect(gh).toHaveLength(3);
+    expect(waits).toHaveLength(2);
+  });
+
+  it('any other gh exit is final: one call, no wait', () => {
+    const fx = fixture();
+    const { r, gh } = flakyGh(fx, [1]);
+    const waits: number[] = [];
+    const out = build(fx, [1], { wait: (ms: number) => { waits.push(ms); } }, r);
+    expect(out.dropped).toContainEqual(expect.objectContaining({ number: 1, reason: 'PR_UNREADABLE' }));
+    expect(gh).toHaveLength(1);
+    expect(waits).toEqual([]);
+  });
+});
+
+/**
  * #5901 gate delta 4: reproduce train 3 batch 6 from its parent. Opt-in (real repository, network, gh):
  *   MERGE_TRAIN_ANCHOR=1 TMPDIR=<short dir> pnpm -s vitest run scripts/merge-train5904.test.ts -t anchor
  */
@@ -435,4 +503,79 @@ describe.runIf(process.env.MERGE_TRAIN_ANCHOR === '1')('#5904 build: the dry-run
       spawnSync('git', ['-C', cwd, 'worktree', 'remove', '--force', out.worktree]);
     }
   }, 30_000);
+});
+
+describe('#5905 diagnostic subset builds', () => {
+  it('rebuilds the pinned subset and empty baseline at the original base, marking both non-pushable', () => {
+    const fx = fixture();
+    const r = runner(fx);
+    const checkReady = vi.fn((_r: unknown, _repo: unknown, n: number) => ({ status: 'ELIGIBLE', head: fx.heads[n] }));
+    const opts = { repo: REPO, repoDir: fx.clone, tmpdir: fx.tmp, base: fx.base, operator: 'Maren', diagnostic: true, checkReady };
+    const one = train.build(r.run, { ...opts, prs: [{ number: 1, head: fx.heads[1] }] });
+    expect(one).toMatchObject({ base: fx.base, diagnostic: true, merged: [{ number: 1, head: fx.heads[1] }], dropped: [] });
+    expect(checkReady).toHaveBeenCalledOnce();
+    const empty = train.build(r.run, { ...opts, prs: [] });
+    expect(empty).toMatchObject({ base: fx.base, head: fx.base, diagnostic: true, merged: [], dropped: [] });
+  });
+  it('checks eligibility during a live diagnostic build', () => {
+    const fx = fixture();
+    const r = runner(fx);
+    const out = train.build(r.run, { repo: REPO, repoDir: fx.clone, tmpdir: fx.tmp, base: fx.base, operator: 'Maren', diagnostic: true, prs: [{ number: 1, head: fx.heads[1] }], checkReady: () => ({ status: 'HELD' }) });
+    expect(out.merged).toEqual([]);
+    expect(out.dropped).toEqual([expect.objectContaining({ number: 1, reason: 'NOT_READY' })]);
+  });
+});
+
+describe('#5905 built-worktree test handoff', () => {
+  it('tests a real built worktree with a stub suite and records its exact head', async () => {
+    const fx = fixture();
+    const r = runner(fx);
+    const built = train.build(r.run, { repo: REPO, repoDir: fx.clone, tmpdir: fx.tmp, base: fx.base, historical: true, prs: [{ number: 1, head: fx.heads[1] }] });
+    // @ts-expect-error — plain .mjs module without declarations
+    const { testCommand } = await import('./merge-train-test.mjs');
+    const trainApi = { ...train, spawnRunner: r.run };
+    const runnerStub = vi.fn(async (_command: string, _args: string[], opts: {cwd:string; report?:string}) => ({
+      code: 0,
+      report: opts.report ? JSON.stringify({ numTotalTests: 1, numFailedTests: 0, numFailedTestSuites: 0, testResults: [{ name: `${opts.cwd}/a.test.ts`, status: 'passed' }] }) : undefined,
+    }));
+    const output = vi.fn(), errors = vi.fn();
+    expect(await testCommand({ worktree: built.worktree, tmpdir: fx.tmp, train: trainApi, commandRunner: runnerStub, out: output, err: errors })).toBe(0);
+    const gitDir = git(built.worktree, 'rev-parse', '--absolute-git-dir');
+    const result = JSON.parse(readFileSync(join(gitDir, 'merge-train-test.json'), 'utf8'));
+    expect(result).toMatchObject({ batchHead: built.head, baseMain: fx.base, historical: true, diagnostic: false, suite: 'PASS' });
+    expect(existsSync(join(gitDir, 'merge-train-test.lock'))).toBe(false);
+    expect(errors).not.toHaveBeenCalled();
+  });
+});
+
+describe('#5905 real test CLI with stub executables', () => {
+  it('dispatches the test command and writes a non-pushable historical result', () => {
+    const fx = fixture();
+    const r = runner(fx);
+    const built = train.build(r.run, { repo: REPO, repoDir: fx.clone, tmpdir: fx.tmp, base: fx.base, historical: true, prs: [{ number: 1, head: fx.heads[1] }] });
+    const bin = join(root, 'bin'); mkdirSync(bin);
+    writeFileSync(join(bin, 'pnpm'), `#!/bin/sh
+if [ "$1" = vitest ]; then
+  shift
+  while [ "$#" -gt 0 ]; do
+    if [ "$1" = --outputFile ]; then shift; report="$1"; fi
+    shift
+  done
+  printf '{"numTotalTests":1,"numFailedTests":0,"numFailedTestSuites":0,"testResults":[{"name":"%s/a.test.ts","status":"passed","assertionResults":[{"status":"passed","fullName":"a"}]}]}' "$PWD" > "$report"
+fi
+exit 0
+`, { mode: 0o755 });
+    writeFileSync(join(bin, 'tsc-slot'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+    const script = join(process.cwd(), 'scripts/merge-train.mjs');
+    const child = spawnSync(process.execPath, [script, 'test', '--worktree', built.worktree, '--workers', '4'], { encoding: 'utf8', env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, TMPDIR: fx.tmp } });
+    expect(child.status, child.stderr).toBe(0);
+    expect(JSON.parse(child.stdout)).toMatchObject({ suite: 'PASS', historical: true, diagnostic: false, batchHead: built.head, maxWorkers: 4 });
+    const dir = git(built.worktree, 'rev-parse', '--absolute-git-dir');
+    expect(JSON.parse(child.stdout).resultFile).toBe(join(dir, 'merge-train-test.json'));
+    expect(JSON.parse(readFileSync(join(dir, 'merge-train-test.json'), 'utf8'))).toMatchObject({ suite: 'PASS', historical: true, diagnostic: false });
+    writeFileSync(join(dir, 'merge-train-build.json'), JSON.stringify({ ...built, head: 'f'.repeat(40) }));
+    const moved = spawnSync(process.execPath, [script, 'test', '--worktree', built.worktree, '--workers', '4'], { encoding: 'utf8', env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, TMPDIR: fx.tmp } });
+    expect(moved.status).toBe(1);
+    expect(JSON.parse(readFileSync(join(dir, 'merge-train-test.json'), 'utf8'))).toMatchObject({ suite: 'ERROR', batchHead: 'f'.repeat(40) });
+  });
 });

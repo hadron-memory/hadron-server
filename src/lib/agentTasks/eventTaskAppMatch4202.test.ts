@@ -9,6 +9,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../integrations/db/client.js';
 import { cleanDb } from '../../test/helpers.js';
+import { umbrellaProjectOf } from '../../test/umbrellaProject.js';
 import { generateId } from '../id.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../workerSignature.js';
 import { endedAlarmEpisodeInstants, effectiveWindows, loadStallInputs, STALL_EVENT_TYPE, stallCandidates, wakeDueOwners } from './stall.js';
@@ -42,10 +43,12 @@ async function makeSide(label: string): Promise<Side> {
 }
 
 /** A started task of `side`, assigned to its worker, started `startedMinutesAgo` ago. */
-function makeTask(side: Side, title: string, over: Record<string, unknown> = {}) {
+async function makeTask(side: Side, title: string, over: Record<string, unknown> = {}) {
+  // #5915: a top-level task is a project and raises no no-progress alarm; this one is ordinary work, so it sits under an umbrella.
+  const parentTaskId = over.parentTaskId ?? (await umbrellaProjectOf(db, side.app.id, side.worker.id, ago(330)));
   return db.agentTask.create({
     data: {
-      id: generateId(), appId: side.app.id, title, status: 'started',
+      id: generateId(), appId: side.app.id, title, status: 'started', parentTaskId,
       assigneeWorkerId: side.worker.id, ownerWorkerId: side.worker.id,
       assignedAt: ago(300), startedAt: ago(240), createdAt: ago(320),
       ...(over.status === 'finished' ? { resultOutcome: 'succeeded' } : {}), ...over,
