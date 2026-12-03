@@ -38,7 +38,7 @@ import { Prisma, type PrismaClient } from '../../generated/prisma/index.js';
 import type { Context } from '../../api/graphql/schema/resolvers.helpers.js';
 import { loadWorkersActivity } from '../../api/graphql/schema/resolvers.worker.js';
 import { isWorkerDormant, toNaiveUtc } from '../sessionActivity.js';
-import { ASSIGNED_EVENT_TYPES, LEAD_CADENCE_EVENT_TYPES, PASSIVE_EVENT_TYPES } from './events.js';
+import { ASSIGNED_EVENT_TYPES, LEAD_CADENCE_EVENT_TYPES, PASSIVE_EVENT_TYPES, RELAUNCH_STUCK_EVENT_TYPE } from './events.js';
 import { alarmEpisodeKey, currentAlarmEpisodes } from './stall.js';
 import { SATURATION_EVENT_TYPE } from './saturation.js';
 import { SUBSCRIBABLE_ALARM_TYPES } from '../tickers/alarmReasons.js';
@@ -90,7 +90,7 @@ const TASKLESS_ALARMS = [
     title: Prisma.sql`sw.name || '''s platform starts keep failing'` },
   // #5704: stops with its episode (a relaunch, an agent seen again, its session active or ended, and the rest of
   // relaunchStuck.ts). The title names no repair code: those are evidence, for readers of the worker's internals only.
-  { types: ['alarm.relaunch-stuck'], handle: 'RELAUNCH', openEpisodeRequired: 'r',
+  { types: [RELAUNCH_STUCK_EVENT_TYPE], handle: 'RELAUNCH', openEpisodeRequired: 'r',
     title: Prisma.sql`sw.name || '''s host still cannot bring it back'` },
 ] as const;
 
@@ -361,7 +361,7 @@ export async function pendingSubscribedAlarmWakes(
                 ELSE (e.type <> 'alarm.dark-worker' OR (d.id IS NOT NULL AND d.ended_at IS NULL))
                  AND (e.type NOT IN (${Prisma.join(LEAD_CADENCE_EVENT_TYPES.map((x) => Prisma.sql`${x}::text`))}) OR (c.id IS NOT NULL AND c.ended_at IS NULL))
                  AND (e.type <> ${SATURATION_EVENT_TYPE} OR (ep.id IS NOT NULL AND ep.ended_at IS NULL))
-                 AND (e.type <> 'alarm.relaunch-stuck' OR (rs.id IS NOT NULL AND rs.ended_at IS NULL))
+                 AND (e.type <> ${RELAUNCH_STUCK_EVENT_TYPE} OR (rs.id IS NOT NULL AND rs.ended_at IS NULL))
                  AND (e.type <> 'alarm.host-delivery' OR (hd.id IS NOT NULL AND hd.ended_at IS NULL)) END)
       AND NOT EXISTS (SELECT 1 FROM worker_delivery_task_events x WHERE x.worker_id = w.worker_id AND x.event_id = e.id AND x.delivered_at IS NOT NULL)
       AND (${after === null ? Prisma.sql`TRUE` : Prisma.sql`(e.created_at, e.id, w.worker_id) > (${toNaiveUtc(after.at)}::timestamp, ${after.eventId}, ${after.workerId})`})

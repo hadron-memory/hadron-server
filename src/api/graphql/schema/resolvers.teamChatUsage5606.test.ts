@@ -565,9 +565,11 @@ describe('#5606 what must NOT move (guards; green on main except the RED-marked 
     // delivery's own instant either way, so the 60-minute window runs from the
     // READ and the alarm raises no earlier than on main.
     const { workerId, sessionId } = await workerSession(member.id);
+    // #5915: a top-level task is a project and raises no no-progress alarm; this is ordinary work, so it sits under an umbrella.
+    const umbrella = await db.agentTask.create({ data: { id: generateId(), appId: app.id, title: 'u5606 umbrella', status: 'backlog', ownerUserId: member.id, createdBy: member.id } });
     const task = await db.agentTask.create({
       data: {
-        id: generateId(), appId: app.id, title: 'u5606 stall', status: 'started',
+        id: generateId(), appId: app.id, title: 'u5606 stall', status: 'started', parentTaskId: umbrella.id,
         ownerUserId: member.id,
         assigneeWorkerId: workerId, assignedAt: new Date(Date.now() - 80 * 60_000), startedAt: new Date(Date.now() - 80 * 60_000),
         createdBy: member.id,

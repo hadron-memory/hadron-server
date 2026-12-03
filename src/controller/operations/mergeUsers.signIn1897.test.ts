@@ -17,7 +17,7 @@ describe('mergeUsers with a sign-in lineage (#1897)', () => {
     await cleanDb(db);
   });
 
-  it('ends source sign-ins, revokes all keys, drops lineage codes, and moves legacy codes', async () => {
+  it('ends source sign-ins, revokes all keys, and drops lineage and unspent legacy codes (#5712)', async () => {
     const [source, target] = await Promise.all([
       db.user.create({ data: { handle: 'lineage-merge-source' } }),
       db.user.create({ data: { handle: 'lineage-merge-target' } }),
@@ -47,7 +47,7 @@ describe('mergeUsers with a sign-in lineage (#1897)', () => {
     expect(direct.revokedAt).not.toBeNull();
 
     expect(await db.authHandoffCode.findUnique({ where: { id: lineageHandoff.id } })).toBeNull();
-    expect((await db.authHandoffCode.findUniqueOrThrow({ where: { id: legacyHandoff.id } })).userId).toBe(target.id);
+    expect(await db.authHandoffCode.findUnique({ where: { id: legacyHandoff.id } })).toBeNull(); // #5712: was moved to the target
     expect(await db.authCode.findUnique({ where: { id: lineageCode.id } })).toBeNull();
   });
 });
