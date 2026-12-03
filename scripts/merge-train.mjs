@@ -3,8 +3,7 @@
  * hadron-server#5901 — the local merge train, scripted. Slice 1 (#5903): the skeleton and `list`. Slice 2 (#5904): `build`.
  *
  * The merge-train operator (role `merge-train-operator`) merges ready PRs into `main` in local batches. This script does
- * the mechanical steps and leaves the operator only the judgement calls: which PRs go in, and whether to push. Later
- * slices add `push` (#5906) and `record` (#5907) to the dispatch table below.
+ * the mechanical steps and leaves the operator only the judgement calls: which PRs go in, and whether to push. Slice 4 (#5906) adds guarded `push`; slice 5 (#5907) adds `record`.
  *
  *   node scripts/merge-train.mjs list --operator <worker name> [--pr <n>]... [--json]
  *   TMPDIR=<short on-disk dir> node scripts/merge-train.mjs build <n>[@<sha>]... --operator <worker> [--json]
@@ -75,6 +74,15 @@
  *   migration touches the same tables is the operator's call; the script never passes it. A change under
  *   `prisma/migrations/` that is not a present `migration.sql` (a removed or renamed-away migration, a lock file) has no
  *   hash to check and is HELD on its own.
+ *
+ * `push --worktree <path> --operator <worker> [--push|--no-push]` consumes the worktree git-dir build/test receipts.
+ * Default no-push checks every guard without publishing. Explicit --push publishes the exact green 12-worker batch
+ * to origin/main without force; it rechecks ready heads, current main and UTC :15-:27, then verifies remote main, PR
+ * merges and closing issues. A verified atomic merge-train-push.json receipt is written only on complete success.
+ * A new attempt invalidates stale receipts under the shared test/push lock. An unverified post-push outcome exits
+ * nonzero and tells the operator to inspect remote main. No credentials or ruleset changes. Until #5914 fixes list's
+ * manual migration baseline, automated migration pushes fail closed. No App schedule shape has been agreed: fixed UTC
+ * :15-:27 remains the fallback. Historical/diagnostic test results and reduced-worker runs cannot be published.
  *
  * ## The train (#5903; Holger's rulings 5 and 6)
  *
@@ -733,8 +741,10 @@ export function parseArgs(argv) {
     if (a === '--json') opts.json = true;
     else if (a === '--pr' && command === 'list') opts.prs.push(positiveInt(rest[++i], '--pr'));
     else if (a === '--operator') opts.operator = required(rest[++i], '--operator');
-    else if (a === '--repo' && command !== 'test') opts.repo = required(rest[++i], '--repo');
-    else if (command === 'test' && a === '--worktree') opts.worktree = required(rest[++i], '--worktree');
+    else if (a === '--repo' && !['test', 'push'].includes(command)) opts.repo = required(rest[++i], '--repo');
+    else if (['test', 'push'].includes(command) && a === '--worktree') opts.worktree = required(rest[++i], '--worktree');
+    else if (command === 'push' && a === '--push') opts.push = true;
+    else if (command === 'push' && a === '--no-push') opts.push = false;
     else if (command === 'test' && a === '--workers') opts.workers = positiveInt(rest[++i], '--workers');
     else if (command === 'test' && a === '--test-slot') opts.testSlot = true;
     else if (command === 'build' && a === '--base') opts.base = required(rest[++i], '--base');
@@ -748,7 +758,7 @@ export function parseArgs(argv) {
   if (command === 'build' && opts.historical && (!opts.base || !opts.noPush)) throw new UsageError('--historical requires --base and --no-push');
   if (command === 'build' && !opts.historical && opts.base) throw new UsageError('--base is only allowed for a historical build');
   if (command === 'build' && !opts.historical && !opts.operator) throw new UsageError('live build requires --operator');
-  if (command === 'test' && !opts.worktree) throw new UsageError('test requires --worktree');
+  if (['test', 'push'].includes(command) && !opts.worktree) throw new UsageError(`${command} requires --worktree`);
   return opts;
 }
 
@@ -769,6 +779,7 @@ const COMMANDS = {
 };
 
 export const USAGE = [
+  '       node scripts/merge-train.mjs push --worktree <absolute path> --operator <worker> [--push|--no-push]',
   'usage: node scripts/merge-train.mjs list --operator <worker name> [--pr <n>]... [--repo <owner/name>] [--json]',
   `       TMPDIR=<short on-disk dir, at most ${TMPDIR_MAX_BYTES} bytes> node scripts/merge-train.mjs build <n>[@<full sha>]... --operator <worker> [--repo <owner/name>] [--json]
        historical: build <n>... --historical --base <commit> --no-push`,
@@ -802,6 +813,15 @@ export function main(argv, { run = spawnRunner, out = console.log, err = console
   }
   const command = COMMANDS[opts.command];
   if (opts.command === '--help' || opts.command === 'help') { out(HELP); return 0; }
+  if (opts.command === 'push') {
+    const args = [fileURLToPath(new URL('./merge-train-push.mjs', import.meta.url)), '--worktree', opts.worktree];
+    if (opts.operator) args.push('--operator', opts.operator);
+    args.push(opts.push ? '--push' : '--no-push');
+    const result = run(process.execPath, args);
+    if (result.stdout) out(result.stdout.trimEnd());
+    if (result.stderr) err(result.stderr.trimEnd());
+    return result.code;
+  }
   if (opts.command === 'test') {
     const args = [fileURLToPath(new URL('./merge-train-test.mjs', import.meta.url)), '--worktree', opts.worktree];
     if (opts.operator) args.push('--operator', opts.operator);

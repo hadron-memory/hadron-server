@@ -30,10 +30,10 @@ function fixture() {
       if (a[0] === 'status') return ok(clean ? '' : ' M source.ts');
       if (a[0] === 'fetch') { fetched = true; return ok(); }
       if (a[0] === 'merge-base') return ok();
-      if (a[0] === 'push') return ok();
+      if (a[0] === 'push') { main = head; return ok(); }
     }
     if (cmd === 'gh') {
-      if (args[0] === 'pr') return ok(JSON.stringify({ closingIssuesReferences: [{ number: 7, url: 'https://github.com/hadron-memory/hadron-server/issues/7' }] }));
+      if (args[1] === 'graphql') return ok(JSON.stringify({ data: { repository: { pullRequest: { closingIssuesReferences: { nodes: [{ url: 'https://github.com/hadron-memory/hadron-server/issues/7' }], pageInfo: { hasNextPage: false } } } } } }));
       if (args[1]?.includes('/pulls/')) return ok(JSON.stringify({ number: 42, merged, head: { sha: prHead }, merge_commit_sha: head }));
       if (args[1]?.includes('/issues/')) return ok(JSON.stringify({ state: closed ? 'closed' : 'open' }));
     }
@@ -97,4 +97,46 @@ describe('#5906 guarded push', () => {
     await expect(pushTrain({ ...f.options, push: true })).rejects.toThrow(/verif|merged|closed/i);
     expect(pushes(f)).toHaveLength(1); expect(existsSync(join(f.dir, PUSH_STATE_FILE))).toBe(false);
   });
+});
+
+// The expensive eligibility reads must not turn the initial time/main sample into permission to push later.
+it('rechecks the clock after all remote/readiness reads', async () => {
+  const f = fixture(); let calls = 0;
+  await expect(pushTrain({ ...f.options, push: true, now: () => new Date(`2026-12-03T08:${++calls <= 2 ? '14' : '15'}:00Z`) })).rejects.toThrow(/window/i);
+  expect(pushes(f)).toHaveLength(0);
+});
+it('rechecks main after the last readiness read', async () => {
+  const f = fixture(); let calls = 0;
+  f.options.checkReady.mockImplementation(() => { if (++calls === 2) f.setMain('d'.repeat(40)); return f.row; });
+  await expect(pushTrain({ ...f.options, push: true })).rejects.toThrow(/main.*moved|rebuild/i); expect(pushes(f)).toHaveLength(0);
+});
+it('dispatches the push CLI with explicit no-push default and rejects a force flag', async () => {
+  // @ts-expect-error plain .mjs module
+  const { main } = await import('./merge-train.mjs');
+  const run = vi.fn(() => ({ code: 0, stdout: '{}', stderr: '' }));
+  expect(main(['push', '--worktree', '/disk/train', '--operator', 'Op'], { run, out: vi.fn(), err: vi.fn() })).toBe(0);
+  expect(run.mock.calls[0][1]).toEqual(expect.arrayContaining(['--worktree', '/disk/train', '--no-push']));
+  run.mockClear();
+  expect(main(['push', '--worktree', '/disk/train', '--operator', 'Op', '--force'], { run, out: vi.fn(), err: vi.fn() })).toBe(2); expect(run).not.toHaveBeenCalled();
+});
+
+it('invalidates an older success before a refused attempt', async () => {
+  const f = fixture(); writeFileSync(join(f.dir, PUSH_STATE_FILE), JSON.stringify({ verified: true, batchHead: head }));
+  f.result.suite = 'FAIL'; f.save();
+  await expect(pushTrain({ ...f.options, push: true })).rejects.toThrow(/result|suite/i);
+  expect(existsSync(join(f.dir, PUSH_STATE_FILE))).toBe(false); expect(pushes(f)).toHaveLength(0);
+});
+it('refuses while the shared test/push lock is held', async () => {
+  const f = fixture();
+  const { mkdirSync } = await import('node:fs'); mkdirSync(join(f.dir, 'merge-train-test.lock'));
+  await expect(pushTrain({ ...f.options, push: true })).rejects.toThrow(/lock|running/i);
+  expect(existsSync(join(f.dir, 'merge-train-test.lock'))).toBe(true); expect(pushes(f)).toHaveLength(0);
+});
+it('refuses a missing test result and a failed git push without a verified receipt', async () => {
+  const f = fixture(); rmSync(join(f.dir, 'merge-train-test.json'));
+  await expect(pushTrain({ ...f.options, push: true })).rejects.toThrow(/test result/i);
+  f.save(); const old = f.run.getMockImplementation()!;
+  f.run.mockImplementation((cmd, args) => cmd === 'git' && args[2] === 'push' ? { code: 1, stdout: '', stderr: 'non-fast-forward' } : old(cmd, args));
+  await expect(pushTrain({ ...f.options, push: true })).rejects.toThrow(/push/i);
+  expect(existsSync(join(f.dir, PUSH_STATE_FILE))).toBe(false);
 });
