@@ -183,3 +183,20 @@ describe('#5114 BILLING outside its own session reads and writes nothing', () =>
     });
   }
 });
+
+describe('#5114 the schema descriptions state who may call the three owner-limit fields', () => {
+  it('ownerLimits, setOwnerLimits and clearOwnerLimits name the BILLING role and its own-session restriction', async () => {
+    const { buildSchema } = await import('graphql');
+    const schema = buildSchema(typeDefs);
+    const fields = [
+      schema.getQueryType()!.getFields().ownerLimits,
+      schema.getMutationType()!.getFields().setOwnerLimits,
+      schema.getMutationType()!.getFields().clearOwnerLimits,
+    ];
+    for (const field of fields) {
+      expect(field.description, field.name).toContain('BILLING platform role in its own session');
+      expect(field.description, field.name).toContain('never an impersonated session, an App key or a run acting for its user');
+      expect(field.description, field.name).not.toContain('PLATFORM ADMIN ONLY');
+    }
+  });
+});
