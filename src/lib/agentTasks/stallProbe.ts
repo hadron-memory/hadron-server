@@ -21,6 +21,7 @@
  */
 import type { Prisma, PrismaClient } from '../../generated/prisma/index.js';
 import { mentionTokenOf } from '../mentionToken.js';
+import { lockWorkerNames } from '../workerName.js';
 import { effectiveWindows } from './stall.js';
 import { loadWorkersActivity } from '../../api/graphql/schema/resolvers.worker.js';
 import type { Context } from '../../api/graphql/schema/resolvers.helpers.js';
@@ -40,9 +41,9 @@ export function probeBody(workerName: string, workerSlug: string): string {
   return `${plainName(workerName)} (worker ${workerSlug}) was marked stalled by the stall rules. This is a liveness probe: if you are working, any Hadron call of yours (reading this message, or posting) clears the mark.`;
 }
 
-/** True when another live worker of the App maps to the same mention token. */
-async function tokenIsShared(db: PrismaClient, appId: string, workerId: string, token: string): Promise<boolean> {
-  const others = await db.worker.findMany({ where: { appId, retiredAt: null, id: { not: workerId } }, select: { name: true } });
+/** True when another live worker of the App maps to the same mention token (read on the caller's transaction). */
+async function tokenIsShared(tx: Prisma.TransactionClient, appId: string, workerId: string, token: string): Promise<boolean> {
+  const others = await tx.worker.findMany({ where: { appId, retiredAt: null, id: { not: workerId } }, select: { name: true } });
   return others.some((o) => mentionTokenOf(o.name) === token);
 }
 
@@ -78,15 +79,21 @@ export async function probeStalledWorkers(db: PrismaClient, now: Date): Promise<
         const body = probeBody(r.worker.name, r.worker.slug);
         const token = mentionTokenOf(r.worker.name);
         // The mention filter matches every worker whose name maps to a token, and the map is lossy: a name with no token
-        // cannot be addressed, and a shared token would page another worker too. Either way no probe is posted (the
-        // probe mentions only the stalled worker), and the skip is logged.
-        if (!token || (await tokenIsShared(db, r.worker.appId, r.workerId, token))) {
-          console.warn(`[stall-probe] worker ${r.workerId} has no unambiguous mention token; not probed`);
+        // cannot be addressed. A token shared with another live worker is judged in the claim, under the App's worker-name
+        // lock (the one a cast takes), so a worker cast meanwhile cannot slip in between the check and the post.
+        if (!token) {
+          console.warn(`[stall-probe] worker ${r.workerId} has no mention token; not probed`);
           continue;
         }
         const ok = await postSystemNotice(
           db, r.worker.appId, body,
           async (tx: Prisma.TransactionClient) => {
+            // Serialize with a cast (cor:agt:020:02 naming): the roster read below sees every committed cast, and a later one waits.
+            await lockWorkerNames(tx, r.worker.appId);
+            if (await tokenIsShared(tx, r.worker.appId, r.workerId, token)) {
+              console.warn(`[stall-probe] worker ${r.workerId} shares its mention token with another worker; not probed`);
+              return false;
+            }
             // Defense in depth: the claim already runs under the chat's append lock, which serializes concurrent passes per chat.
             await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`stall-probe:${r.workerId}`}))`;
             // Still marked, by the stall rule: a mark that cleared or changed since the read is no reason to probe.

@@ -15,6 +15,7 @@ import { WORKER_SIGNATURE_DEFAULTS } from '../workerSignature.js';
 import { resolvers, type Context } from '../../api/graphql/schema/resolvers.js';
 import { taskStallTick } from '../../jobs/taskStallEvaluator.js';
 import { probeBody, probeStalledWorkers } from './stallProbe.js';
+import { lockWorkerNames } from '../workerName.js';
 import { umbrellaProjectOf } from '../../test/umbrellaProject.js';
 
 vi.mock('../../integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
@@ -220,5 +221,26 @@ describe('#5915 the liveness probe', () => {
     const posted = await Promise.all([probeStalledWorkers(db, now), probeStalledWorkers(db, now), probeStalledWorkers(db, now)]);
     expect(posted.reduce((a, b) => a + b, 0)).toBe(1);
     expect(await probes(A)).toHaveLength(1);
+  });
+  it('(m) a worker cast while the probe is deciding cannot share its token: the roster is read under the name lock (local F2)', async () => {
+    await db.workerAvailability.create({ data: { workerId: A.anne.id, state: 'unavailable', reason: 'stalled', setBy: 'stall-rule', setAt: ago(200) } });
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    let held!: () => void;
+    const holding = new Promise<void>((r) => { held = r; });
+    // A cast in flight: holds the name lock with its new worker uncommitted.
+    const cast = db.$transaction(async (tx) => {
+      await lockWorkerNames(tx, A.app.id);
+      await tx.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, appId: A.app.id, agentId, name: 'Anne!', slug: 'anne-2' } });
+      held();
+      await gate;
+    });
+    await holding;
+    const probing = probeStalledWorkers(db, new Date());
+    await new Promise((r) => setTimeout(r, 400)); // the probe is now waiting at the lock
+    release();
+    await cast;
+    expect(await probing).toBe(0);
+    expect(await probes(A)).toEqual([]);
   });
 });
