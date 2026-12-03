@@ -10,7 +10,8 @@
  *  5. An open session keeps its newest activity row; an ended one is folded.
  *  6. memoryUsageSummary: a denied and a missing memory are the same MEMORY_NOT_FOUND; B's folded counts never reach A.
  *  7. The loop is not started under NODE_ENV=test; DISABLE_USAGE_READ_FOLD stops it; a run is a dry run unless applied.
- *  Plus: the fold refuses until the rollup backfill is complete; edge cells wholly before the boundary count whole;
+ *  Plus: the fold refuses until the rollup backfill is complete; in an edge cell wholly before the boundary only the
+ *  folded reads count whole;
  *  the drift check and the backfill leave folded cells alone; and the addendum's erasure and merge pins on a REAL
  *  hard-deleted user and a REAL mergeUsers, each with folded and live reads.
  */
@@ -161,6 +162,31 @@ describe('#5607 the fold changes no answer (acceptance 1)', () => {
     expect(await getUsageActivity(db, { ...w, memoryIds: [memX.id] })).toEqual([{ date: expect.any(String), reads: 4, writes: 0 }]);
   });
 
+  it('in an edge cell only the folded reads count whole: writes and raw reads stay exact, adjacent windows split them', async () => {
+    // OLD sits 7m33s into its cell: cell A is [old(-7.55), old(7.45)), cell B is [old(7.45), old(22.45)).
+    await insert([
+      { type: 'write', userId: alice.id, memoryId: memX.id, createdAt: old(1) }, // A, before the split
+      { userId: alice.id, memoryId: memX.id, createdAt: old(2), tokensIn: 5 }, // A, metered: stays raw
+      { userId: alice.id, memoryId: memX.id, createdAt: old(3) }, // A, folded
+      { type: 'write', userId: alice.id, memoryId: memX.id, createdAt: old(6) }, // A, after the split
+      { type: 'write', userId: alice.id, memoryId: memX.id, createdAt: old(10) }, // B: never holds a folded read
+      { userId: alice.id, memoryId: memX.id, createdAt: old(12), tokensIn: 5 }, // B, metered: stays raw
+    ]);
+    const r = await apply();
+    expect(r.rows).toBe(1);
+    const at = (from: number, to: number) => ({ from: old(from), to: old(to), bucket: 'DAY' as const, timeZone: 'UTC' });
+    for (const scope of [{ userId: alice.id }, { memoryIds: [memX.id] }]) {
+      // Split inside A: each side counts its own write and raw read exactly; the folded read, with no time left, counts whole on both.
+      expect(await getUsageActivity(db, { ...at(-60, 5), ...scope })).toEqual([{ date: expect.any(String), reads: 2, writes: 1 }]);
+      expect(await getUsageActivity(db, { ...at(5, 9), ...scope })).toEqual([{ date: expect.any(String), reads: 1, writes: 1 }]);
+      // Split inside B, a cell below the boundary that holds no folded read: both sides are exact and tile.
+      expect(await getUsageActivity(db, { ...at(9, 11), ...scope })).toEqual([{ date: expect.any(String), reads: 0, writes: 1 }]);
+      expect(await getUsageActivity(db, { ...at(11, 60), ...scope })).toEqual([{ date: expect.any(String), reads: 1, writes: 0 }]);
+      // A window inside one cell counts the folded read once.
+      expect(await getUsageActivity(db, { ...at(4, 5), ...scope })).toEqual([{ date: expect.any(String), reads: 1, writes: 0 }]);
+    }
+  });
+
   it('a window inside the last 90 days is exact (no whole-cell rounding)', async () => {
     const edge = Math.floor(RECENT / ROLLUP_CELL_MS) * ROLLUP_CELL_MS;
     await insert([{ userId: alice.id, memoryId: memX.id, createdAt: new Date(edge + MIN) }, { userId: alice.id, memoryId: memX.id, createdAt: new Date(edge + 9 * MIN) }]);
@@ -168,6 +194,10 @@ describe('#5607 the fold changes no answer (acceptance 1)', () => {
     await apply();
     const got = await getUsageActivity(db, { from: new Date(edge + 5 * MIN), to: new Date(edge + 20 * MIN), bucket: 'DAY', timeZone: 'UTC', userId: alice.id });
     expect(got).toEqual([{ date: expect.any(String), reads: 1, writes: 0 }]);
+    // A recent edge cell is answered from the raw rows alone, never from its cell, so even a drifted cell changes nothing.
+    await db.$executeRaw`UPDATE usage_activity_cells SET reads = reads + 5 WHERE cell = ${naive(new Date(edge))}::timestamp`;
+    expect(await getUsageActivity(db, { from: new Date(edge + 5 * MIN), to: new Date(edge + 20 * MIN), bucket: 'DAY', timeZone: 'UTC', userId: alice.id }))
+      .toEqual([{ date: expect.any(String), reads: 1, writes: 0 }]);
   });
 });
 
@@ -510,25 +540,38 @@ describe('#5607 day-row keys and the summary snapshot (blind P2)', () => {
 
   it('memoryUsageSummary counts each read once when a fold commits while it reads', async () => {
     await insert([{ userId: alice.id, memoryId: memX.id, createdAt: old(0) }, { userId: alice.id, memoryId: memX.id, createdAt: old(1) }]);
-    // A fold that commits right after the raw rows were counted, as a concurrent run would.
+    // A fold commits right after the resolver's FIRST read of usage data, by any API, as a concurrent run would. One
+    // statement reads one snapshot, so the answer is the same; a resolver that read raw rows and day rows in two
+    // statements would count the folded reads twice (the shape the blind seat found).
+    let fold: Awaited<ReturnType<typeof apply>> | null = null;
+    const foldOnce = async <T>(out: T): Promise<T> => {
+      if (!fold) fold = await apply();
+      return out;
+    };
+    const touchesUsage = (q: unknown) => /usage_events|usage_node_read_days/.test(
+      Array.isArray(q) ? q.join(' ') : String((q as { strings?: string[] } | undefined)?.strings?.join(' ') ?? q));
+    const wrapModel = (m: object) => new Proxy(m, {
+      get(t, p, r) {
+        const f = Reflect.get(t, p, r);
+        return typeof f === 'function' ? async (...args: unknown[]) => foldOnce(await f.apply(t, args)) : f;
+      },
+    });
     const racing = new Proxy(db, {
       get(target, prop, receiver) {
         const v = Reflect.get(target, prop, receiver);
-        if (prop !== 'usageEvent') return v;
-        return new Proxy(v as object, {
-          get(t, p, r) {
-            const f = Reflect.get(t, p, r);
-            if (p !== 'groupBy') return f;
-            return async (...args: unknown[]) => {
-              const out = await (f as (...a: unknown[]) => Promise<unknown>).apply(t, args);
-              await apply();
-              return out;
-            };
-          },
-        });
+        if (prop === 'usageEvent' || prop === 'usageNodeReadDay') return wrapModel(v as object);
+        if (prop === '$queryRaw' || prop === '$queryRawUnsafe') {
+          return async (q: unknown, ...rest: unknown[]) => {
+            const out = await (v as (...a: unknown[]) => Promise<unknown>).call(target, q, ...rest);
+            return touchesUsage(q) ? foldOnce(out) : out;
+          };
+        }
+        return v;
       },
     });
     const rows = await resolvers.Query.memoryUsageSummary(null, { memoryRef: memX.id }, { db: racing, userId: alice.id, roles: ['READER'] } as unknown as Context) as Array<{ nodeLoc: string; type: string; count: number }>;
+    expect(fold).toMatchObject({ dryRun: false, rows: 2 });
+    expect(await count`SELECT count(*) AS n FROM usage_events WHERE type = 'read'`).toBe(0);
     expect(rows).toEqual([{ nodeLoc: 'guide', type: 'read', count: 2 }]);
   });
 });
