@@ -25,7 +25,8 @@ export const DEFAULT_ACTIVE_RATE_PER_MIN = 6;
 export function activeToolCall(client, n, memory) {
   const name = ACTIVE_MIX[(client + n) % ACTIVE_MIX.length];
   const [root, mem] = memory.split(':');
-  const loc = `g${String((client * 7 + n) % 1000).padStart(4, '0')}`;
+  // g0000..g0989 exist at every admitted fixture size (>= 1000 rows: the last ten rows are the deep path, not folders)
+  const loc = `g${String((client * 7 + n) % 990).padStart(4, '0')}`;
   const urn = `hrn:node:${root}:${mem}:${loc}`;
   if (name === 'hadron_get_node') return { name, arguments: { urn } };
   if (name === 'hadron_find_nodes') return { name, arguments: { query: 'Synthetic', memoryUrn: `hrn:mem:${root}:${mem}`, limit: 10 } };
@@ -102,13 +103,16 @@ const MAX_CALL_TIMEOUT_MS = 120_000;
 // in flight is MISSED (counted, not queued), so the record states the offered load: total + missed. Outcomes are counted,
 // never thrown: ok, evicted (a client whose own session was dropped: 404 or an envelope error -32001; the client stops),
 // errors (anything else, including a tool error, a timeout or a transport failure). Output: counts and percentiles only.
+// `latency` covers EVERY call made (failed and timed-out ones included, so a slow error is not hidden); `okLatency` covers
+// the successful ones alone.
 export async function runActive({ base, key, durationMs, signal, fetchImpl, now, clients, ratePerMin, memory, sleep, callTimeoutMs = MAX_CALL_TIMEOUT_MS }) {
   if (!Number.isInteger(clients) || clients < 1) throw new Error('clients must be a positive integer');
   if (!Number.isFinite(ratePerMin) || ratePerMin <= 0 || ratePerMin > 600) throw new Error('ratePerMin must be a finite number above 0 and at most 600');
   if (!ACTIVE_MEMORY_RE.test(memory ?? '')) throw new Error('memory must be the scale fixture memory (e2e-alpha:perf-2899-<count>)');
   const counts = { ok: 0, capRefused: 0, other: 0, closeOk: 0, closeFailed: 0, missingSession: 0 };
   const calls = { total: 0, ok: 0, errors: 0, evicted: 0, missed: 0, byTool: {}, okByTool: {}, errorCodes: {} };
-  const latencies = [];
+  const latencies = [];        // successful calls only
+  const allLatencies = [];     // EVERY call that was made, failed or timed out included (Ask 4: each call's latency and outcome)
   const startAt = now();
   const end = startAt + durationMs;
   const interval = 60_000 / ratePerMin;
@@ -157,10 +161,11 @@ export async function runActive({ base, key, durationMs, signal, fetchImpl, now,
           calls.ok++; calls.okByTool[name] = (calls.okByTool[name] ?? 0) + 1; latencies.push(now() - t1);
         } else noteErr(name, text, res.status);
       } catch { noteErr(name, '', 0); }
+      finally { allLatencies.push(now() - t1); }
     }
   }
   await Promise.all(Array.from({ length: clients }, (_, i) => client(i)));
-  return { counts, probe: 'not exercised', active: { clients, ratePerMin, ...calls, latency: latencyPercentiles(latencies) ?? { requests: 0 } }, startAt, endAt: now() };
+  return { counts, probe: 'not exercised', active: { clients, ratePerMin, ...calls, latency: latencyPercentiles(allLatencies) ?? { requests: 0 }, okLatency: latencyPercentiles(latencies) ?? { requests: 0 } }, startAt, endAt: now() };
 }
 
 // #4448: a simple request on a held session, timed. tools/list needs the initialized notification first

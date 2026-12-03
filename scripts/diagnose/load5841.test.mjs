@@ -58,7 +58,7 @@ test('tool calls address only the scale fixture memory', () => {
   for (let c = 0; c < 30; c++) for (let n = 0; n < 40; n++) {
     const { name, arguments: a } = activeToolCall(c, n, memory);
     if (name === 'hadron_find_nodes') expect(a.memoryUrn).toBe('hrn:mem:e2e-alpha:perf-2899-1000');
-    else expect(a.urn).toMatch(/^hrn:node:e2e-alpha:perf-2899-1000:g\d{4}$/);
+    else expect(a.urn).toMatch(/^hrn:node:e2e-alpha:perf-2899-1000:g0[0-9]{3}$/);
   }
 });
 
@@ -76,6 +76,26 @@ test('rate and mix over a window: 100 clients at 6/min for 5 min, one call per 1
   expect(share('hadron_update_node')).toBeCloseTo(0.15, 1);
   expect(new Set(srv.calls.map((x) => x.sid)).size).toBe(100);
   expect(workloadValid('active', r.counts, r.active)).toBe(true);
+});
+
+// LOCAL F1: a slow error must show in the latency, labelled apart from the successes.
+test('latency covers every call, failed ones included; okLatency covers successes alone', async () => {
+  const c = clock();
+  const srv = fakeServer((_b, i) => { if (i === 1) { c.t += 9_000; return reply(200, '{"jsonrpc":"2.0","result":{"isError":true,"content":[{"type":"text","text":"[x] e"}]}}'); } c.t += 1; return reply(200, ok); });
+  const r = await go(c, srv);
+  expect(r.active.errors).toBe(1);
+  expect(r.active.latency.maxMs).toBe(9_000);
+  expect(r.active.latency.requests).toBe(r.active.total);
+  expect(r.active.okLatency.maxMs).toBe(1);
+  expect(r.active.okLatency.requests).toBe(r.active.ok);
+});
+
+// LOCAL F2: every target exists at the smallest admitted fixture (1000 rows: g0000..g0989 are folders, the last ten are the deep path).
+test('no target is past g0989, so the minimum fixture has every node', () => {
+  for (let c = 0; c < 1000; c++) for (let n = 0; n < 60; n++) {
+    const { arguments: a } = activeToolCall(c, n, memory);
+    if (a.urn) expect(Number(a.urn.slice(-4))).toBeLessThanOrEqual(989);
+  }
 });
 
 test('latency is measured per call and reported as percentiles', async () => {
@@ -209,7 +229,7 @@ test('output is counts and percentiles only: no key, no session id, secret-free'
   expect(() => assertSecretFree(line)).not.toThrow();
   expect(loadRecordOk(line, 'active')).toBe(true);
   expect(loadRecordOk(line.replace('"evicted":0', '"evicted":1'), 'active')).toBe(false);
-  expect(loadRecordOk(line.replace(/"active":\{.*"latency":\{[^}]*\}\}/, ''), 'active')).toBe(false);
+  expect(loadRecordOk(line.replace(/"active":\{.*"okLatency":\{[^}]*\}\}/, ''), 'active')).toBe(false);
 });
 
 test('a failed call is labelled by its bracketed code, never by message text', async () => {
