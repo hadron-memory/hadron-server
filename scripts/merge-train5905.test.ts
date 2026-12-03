@@ -44,6 +44,18 @@ describe('#5905 train test', () => {
     expect(result.culprit).toBeNull();
     expect(result.reason).toMatch(/interaction/i);
   });
+  it('does not follow a half that fails for a different reason', async () => {
+    const rebuild = vi.fn(async (prs: {number:number}[]) => ({ ...batch, merged: prs }));
+    const unrelated = { status: 'FAIL', failures: [{ file: 'src/other.test.ts', tests: ['unrelated'] }] };
+    const runSuite = vi.fn(async (b: typeof batch) => {
+      const ids = b.merged.map(p => p.number);
+      if (ids.length === 6 || (ids.includes(2) && ids.includes(5))) return red;
+      return ids.includes(1) ? unrelated : ok;
+    });
+    const result = await testTrain(batch, { runSuite, rebuild });
+    expect(result.culprit).toBeNull();
+    expect(result.reason).toMatch(/interaction/i);
+  });
   it('never signals processes to stop a suite', async () => {
     const kill = vi.spyOn(process, 'kill');
     try {
@@ -299,7 +311,7 @@ describe('#5905 concurrent test protection', () => {
 });
 
 describe('#5905 host-managed worker cap', () => {
-  it('uses the requested four workers through test-slot for a full suite, but not a focused rerun', async () => {
+  it('uses the requested four workers through test-slot for the suite and focused rerun', async () => {
     // @ts-expect-error — plain .mjs module without declarations
     const { runBuiltSuite } = await import('./merge-train-test.mjs');
     const report = { numTotalTests: 1, numFailedTests: 0, numFailedTestSuites: 0, testResults: [{ name: '/disk/train/src/a.test.ts', status: 'passed' }] };
@@ -310,7 +322,7 @@ describe('#5905 host-managed worker cap', () => {
     expect((run.mock.calls.at(-1)?.[2] as {env:Record<string,string>}).env.HADRON_TEST_MAX_WORKERS).toBe('4');
     run.mockClear();
     await runBuiltSuite(batch, ['src/a.test.ts'], { run, tmpdir: '/disk/tmp', reportPath: '/disk/tmp/report.json', workers: 4, useTestSlot: true });
-    expect(run.mock.calls[0][0]).toBe('pnpm');
+    expect(run.mock.calls[0][0]).toBe('test-slot');
   });
   it('refuses a request above the slot cap rather than misreporting worker count', async () => {
     // @ts-expect-error — plain .mjs module without declarations
@@ -323,6 +335,29 @@ describe('#5905 host-managed worker cap', () => {
 });
 
 describe('#5905 rerun coverage', () => {
+  it('bisects a repeated file collection failure with no collected tests', async () => {
+    const failure = { status: 'FAIL', failures: [{ file: 'src/problem.test.ts', tests: [] }], executed: [{ file: 'src/problem.test.ts', tests: [] }] };
+    const rebuild = vi.fn(async (prs: {number:number}[]) => ({ ...batch, merged: prs }));
+    const runSuite = vi.fn(async (b: typeof batch) => b.merged.some(p => p.number === 5) ? failure : ok);
+    const result = await testTrain(batch, { runSuite, rebuild });
+    expect(result.culprit).toEqual({ number: 5, head: '5'.repeat(40), failures: failure.failures });
+  });
+  it('attributes a real-runner Vitest collection-failure report', async () => {
+    // @ts-expect-error — plain .mjs module without declarations
+    const { runBuiltSuite } = await import('./merge-train-test.mjs');
+    const rebuild = vi.fn(async (prs: {number:number}[]) => ({ ...batch, merged: prs }));
+    const runSuite = async (b: typeof batch, files: string[] | null) => {
+      const failed = b.merged.some(p => p.number === 5);
+      const run = async (_c: string, _a: string[], opts: {report?: string}) => ({
+        code: opts.report && failed ? 1 : 0,
+        report: opts.report ? JSON.stringify({ numTotalTests: failed ? 0 : 1, numFailedTests: 0, numFailedTestSuites: failed ? 1 : 0,
+          testResults: [{ name: '/disk/train/src/problem.test.ts', status: failed ? 'failed' : 'passed', assertionResults: failed ? [] : [{ status: 'passed', fullName: 'recovered' }] }] }) : undefined,
+      });
+      return runBuiltSuite(b, files, { run, tmpdir: '/disk/tmp', reportPath: '/disk/tmp/report.json' });
+    };
+    const result = await testTrain(batch, { runSuite, rebuild });
+    expect(result.culprit?.number).toBe(5);
+  });
   it('does not call a skipped failed test a flake when another test passes', async () => {
     const runSuite = vi.fn().mockResolvedValueOnce(red).mockResolvedValueOnce({ status: 'PASS', failures: [], executed: [{ file: 'src/problem.test.ts', tests: ['different test'] }] });
     const result = await testTrain(batch, { runSuite, rebuild: vi.fn() });

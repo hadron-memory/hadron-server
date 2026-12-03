@@ -53,7 +53,8 @@ export async function testTrain(batch, { runSuite, rebuild, now = () => performa
     if (!valid(rerun) || rerun.status === 'ERROR') return { status: 'ERROR', reason: 'failure rerun did not complete' };
     if (rerun.executed && first.failures.some((f) => {
       const ran = rerun.executed.find((x) => x.file === f.file);
-      return !ran || !(ran.tests?.length) || (f.tests ?? []).some((name) => ran.tests.filter((x) => x === name).length !== 1);
+      const fileFailedAgain = rerun.failures.some((x) => x.file === f.file && !(x.tests ?? []).length);
+      return !ran || (!(f.tests ?? []).length && !ran.tests?.length && !fileFailedAgain) || (f.tests ?? []).some((name) => ran.tests.filter((x) => x === name).length !== 1);
     })) return { status: 'ERROR', reason: 'rerun did not run every originally failing test' };
     if (rerun.status === 'PASS') {
       return { status: 'PASS', flaky: first.failures };
@@ -138,10 +139,10 @@ export async function runBuiltSuite(batch, files, { run, tmpdir, reportPath, wor
     return { status: 'ERROR', failures: [], reason: 'unsafe failing-file path' };
   }
   const args = ['vitest', 'run', '--reporter=json', '--outputFile', reportPath, ...(files ?? [])];
-  const r = files === null && useTestSlot
+  const r = useTestSlot
     ? await run('test-slot', ['run', '--', 'pnpm', ...args], { ...opts, report: reportPath })
     : await run('pnpm', args, { ...opts, report: reportPath });
-  if (files === null && useTestSlot && r.code === 75 && !r.report) {
+  if (useTestSlot && r.code === 75 && !r.report) {
     return { status: 'ERROR', failures: [], reason: 'test-slot timed out; no suite ran' };
   }
   let report;
