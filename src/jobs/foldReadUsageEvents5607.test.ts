@@ -16,13 +16,16 @@
  *  hard-deleted user and a REAL mergeUsers, each with folded and live reads.
  */
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { GraphQLError } from 'graphql';
 import { db } from '../integrations/db/client.js';
 import { cleanDb } from '../test/helpers.js';
 import { mergeUsers } from '../test/mergeConsent.js';
 import { generateId } from '../lib/id.js';
 import { testRunAgentId } from '../test/runAgent.js';
-import { getUsageActivity, ROLLUP_CELL_MS } from '../lib/usageActivity.js';
+import { getUsageActivity, ROLLUP_CELL_MS, ROLLUP_MIN_MS } from '../lib/usageActivity.js';
 import { backfillUsageActivityRollup, findUsageActivityRollupDrift } from './usageActivityRollup.js';
 import { foldReadUsageEvents, startUsageReadFoldLoop } from './foldReadUsageEvents.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
@@ -661,5 +664,104 @@ describe('#5607 the local seat delta P3s at 25b6626e (P3-A to P3-C)', () => {
     expect(res.out).toMatch(/^usage_read_fold\.failed error=\w+$/m);
     expect(res.out).not.toContain('secretpw5607');
     expect(res.out).not.toContain('127.0.0.1');
+  }, 120_000);
+});
+
+// #6010: the guards #5951's seats found unpinned. Each pin passes on main; its proof is the named mutant (recorded on the PR).
+describe('#6010 usageActivity guards left unpinned by #5951', () => {
+  /** A window cutting the cell [old(-7.55), old(7.45)) at old(5), and reaching old(67). */
+  const w = () => ({ from: old(5), to: old(67), bucket: 'DAY' as const, timeZone: 'UTC' });
+  const reads = (rows: Array<{ reads: number }>) => rows.reduce((a, r) => a + r.reads, 0);
+
+  // SEC10 AT0.12390.1.11 F1 (M3: drop rawScope from the lateral count; M5: drop its deleted_at filter).
+  it('another scope\'s raw read and a soft-deleted read of the caller\'s own in the folded edge cell do not change the folded count', async () => {
+    await insert([1, 3].map((m) => ({ userId: alice.id, memoryId: memX.id, createdAt: old(m) })));
+    await apply(); // two folded reads of alice in memX, in the from edge cell
+    const base = { user: await getUsageActivity(db, { ...w(), userId: alice.id }), mem: await getUsageActivity(db, { ...w(), memoryIds: [memX.id] }) };
+    expect(reads(base.user)).toBe(2);
+    expect(reads(base.mem)).toBe(2);
+    // Raw reads still in that cell: bob's in memX, bob's in memY, and a soft-deleted read of alice's own. Each is before `from`.
+    await insert([
+      { userId: bob.id, memoryId: memX.id, createdAt: old(2) },
+      { userId: bob.id, memoryId: memY.id, createdAt: old(2) },
+    ]);
+    const [gone] = await insert([{ userId: alice.id, memoryId: memX.id, createdAt: old(4) }]);
+    await db.$executeRaw`UPDATE usage_events SET deleted_at = now() WHERE id = ${gone}`;
+    expect(reads(await getUsageActivity(db, { ...w(), userId: alice.id }))).toBe(2);
+    // memX: the cell also holds bob's live read, which is raw (not folded), so the folded remainder is still alice's two.
+    expect(reads(await getUsageActivity(db, { ...w(), memoryIds: [memX.id] }))).toBe(2);
+    expect(reads(await getUsageActivity(db, { ...w(), memoryIds: [memY.id] }))).toBe(0);
+  });
+
+  // SEC10 AT0.12390.1.11 F2 (M2: drop the GREATEST floor).
+  it('a drifted cell holding fewer reads than are still raw never shows a negative folded count', async () => {
+    await insert([2, 3, 4].map((m) => ({ userId: alice.id, memoryId: memX.id, createdAt: old(m), tokensIn: 5 }))); // metered: stay raw
+    // No read here is foldable (metered), so a run raises no boundary: set it, as a fold of other reads would have.
+    await db.$executeRaw`UPDATE usage_read_fold_state SET folded_before = ${naive(new Date(Date.now() - 90 * DAY))}::timestamp WHERE id = 1`;
+    await db.$executeRaw`UPDATE usage_activity_cells SET reads = 1 WHERE scope_kind = 'user' AND scope_id = ${alice.id}`;
+    const got = await getUsageActivity(db, { from: old(1), to: old(67), bucket: 'DAY', timeZone: 'UTC', userId: alice.id });
+    expect(got).toEqual([{ date: expect.any(String), reads: 3, writes: 0 }]); // the three raw reads, and no negative remainder
+  });
+
+  // SEC10 F2 (M6: drop the ROLLUP_MIN_MS floor on the first whole cell) and LOCAL AT0.12390.1.9 F1 (MF: drop it from wholeBeforeFold).
+  describe('a cell before 1990 is never answered from the cells', () => {
+    const PRE = Math.floor(Date.UTC(1985, 5, 1, 12) / ROLLUP_CELL_MS) * ROLLUP_CELL_MS;
+    expect(PRE).toBeLessThan(ROLLUP_MIN_MS);
+    const drift = async (userId: string) => {
+      await insert([{ userId, memoryId: memX.id, createdAt: new Date(PRE + 2 * MIN) }]);
+      await db.$executeRaw`UPDATE usage_read_fold_state SET folded_before = ${naive(new Date(Date.now() - 90 * DAY))}::timestamp WHERE id = 1`;
+      await db.$executeRaw`UPDATE usage_activity_cells SET reads = reads + 5 WHERE scope_kind = 'user' AND scope_id = ${userId}`;
+    };
+    it('a window cutting the cell counts the raw read, not the drifted cell (MF)', async () => {
+      await drift(alice.id);
+      const got = await getUsageActivity(db, { from: new Date(PRE + MIN), to: new Date(PRE + 5 * MIN), bucket: 'DAY', timeZone: 'UTC', userId: alice.id });
+      expect(got).toEqual([{ date: expect.any(String), reads: 1, writes: 0 }]);
+    });
+    it('a window over whole cells counts the raw read, not the drifted cell (M6)', async () => {
+      await drift(alice.id);
+      const got = await getUsageActivity(db, { from: new Date(PRE - ROLLUP_CELL_MS), to: new Date(PRE + 3 * ROLLUP_CELL_MS), bucket: 'DAY', timeZone: 'UTC', userId: alice.id });
+      expect(got).toEqual([{ date: expect.any(String), reads: 1, writes: 0 }]);
+    });
+  });
+});
+
+// BLIND AT0.12390.1.13 F1 (Dara): the hand-run CLI's three failure points, each class only and exit 1.
+describe('#6010 the hand-run CLI failure classes', () => {
+  const run = async (env: Record<string, string>, preload?: string) => {
+    const { execFile } = await import('node:child_process');
+    return new Promise<{ code: number | null; out: string }>((resolve) => {
+      const child = execFile(
+        'node_modules/.bin/tsx', [...(preload ? ['--import', preload] : []), 'src/jobs/foldReadUsageEvents.ts'],
+        { env: { ...process.env, ...env }, timeout: 90_000 },
+        (_err, stdout, stderr) => resolve({ code: child.exitCode, out: `${stdout}${stderr}` }),
+      );
+    });
+  };
+
+  it('a client import that throws logs the class only and exits 1, with no connection text', async () => {
+    // An invalid pool setting makes loading the client throw (poolDatasourceUrl), before any connection.
+    const res = await run({ DATABASE_URL: 'postgresql://fold6010:secretpw6010@127.0.0.1:1/none', DB_POOL_CONNECTION_LIMIT: 'bogus' });
+    expect(res.code).toBe(1);
+    expect(res.out.trim()).toBe('usage_read_fold.failed error=Error');
+  }, 120_000);
+
+  it('a disconnect that throws after a good run logs the class only and exits 1', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'fold6010-'));
+    try {
+      const pre = join(dir, 'pre.mjs');
+      writeFileSync(pre, [
+        "import { pathToFileURL } from 'node:url';",
+        `const { PrismaClient } = await import(pathToFileURL(${JSON.stringify(process.cwd() + '/src/generated/prisma/index.js')}).href);`,
+        "PrismaClient.prototype.$disconnect = async function () { throw new TypeError('secretpw6010 disconnect'); };",
+      ].join('\n'));
+      const res = await run({ DATABASE_URL: process.env.DATABASE_URL! }, pre);
+      expect(res.code).toBe(1);
+      const lines = res.out.trim().split('\n');
+      expect(JSON.parse(lines[0])).toMatchObject({ dryRun: true }); // the fold itself ran
+      expect(lines.slice(1)).toEqual(['usage_read_fold.failed error=TypeError']);
+      expect(res.out).not.toContain('secretpw6010');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   }, 120_000);
 });
