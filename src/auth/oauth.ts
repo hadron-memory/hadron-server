@@ -67,6 +67,7 @@ import { isAppleConfigured } from './apple.js';
 import { redirectAnchor } from './redirectAnchor.js';
 import { isLoopbackRedirect } from './loopbackRedirect.js';
 import { isLiveOAuthClient, oauthClientExpiresAt } from '../lib/oauthClientLifetime.js';
+import { oauthIssuedVia } from './oauthIssuedVia.js';
 import {
   SUPPORTED_OAUTH_SCOPES,
   USER_API_KEY_LABEL_MAX_LEN,
@@ -1920,7 +1921,7 @@ async function handleOAuthToken(req: Request, res: Response): Promise<void> {
         userId: authCode.userId,
         label,
         createdBy: authCode.userId,
-        issuedVia: `oauth:${authCode.clientId}`,
+        issuedVia: oauthIssuedVia(authCode.clientId),
         oauthScopes,
         originSignInId: authCode.signInId,
       });

@@ -86,10 +86,10 @@ const blankStrings = (code: string) => code.replace(/'(?:[^']|'')*'/g, (s) => `'
  */
 function thenPartAround(code: string, at: number): string | null {
   const bare = blankStrings(code);
-  const ifStarts = [...bare.slice(0, at).matchAll(/\bIF\b/gi)].filter((m) => !/\bEND\s+$/i.test(bare.slice(0, m.index)));
+  const ifStarts = [...bare.slice(0, at).matchAll(/\bIF\b(?!\s+(?:NOT\s+)?EXISTS\b(?!\s*\())/gi)].filter((m) => !/\bEND\s+$/i.test(bare.slice(0, m.index)));
   const start = ifStarts.at(-1)?.index;
   if (start === undefined) return null;
-  const token = /\bEND\s+(?:IF|CASE|LOOP)\b|\bEND\b|\bIF\b|\bCASE\b|\bBEGIN\b|\bLOOP\b|\bTHEN\b|\bELSIF\b|\bELSE\b/gi;
+  const token = /\bEND\s+(?:IF|CASE|LOOP)\b|\bEND\b|\bIF\b(?!\s+(?:NOT\s+)?EXISTS\b(?!\s*\())|\bCASE\b|\bBEGIN\b|\bLOOP\b|\bTHEN\b|\bELSIF\b|\bELSE\b/gi;
   token.lastIndex = start;
   let depth = 0;
   let body = -1;
@@ -97,6 +97,8 @@ function thenPartAround(code: string, at: number): string | null {
   for (let m = token.exec(bare); m; m = token.exec(bare)) {
     const word = m[0].toUpperCase().replace(/\s+/g, ' ');
     if (word === 'CASE') cases.push({ kind: 'CASE', depth });
+    // LOOP tracking here is redundant for balanced SQL: END LOOP cannot pop a CASE or BEGIN.
+    // BEGIN and nested CASE still need their own entries; outerBranchOnly masks the loop itself.
     else if (cases.length && (word === 'BEGIN' || word === 'LOOP')) cases.push({ kind: word, depth });
     else if (cases.length && (word === `END ${cases.at(-1)!.kind}` || (word === 'END' && cases.at(-1)!.kind !== 'LOOP'))) cases.pop();
     else if (cases.at(-1)?.kind === 'CASE' && cases.at(-1)?.depth === depth && (word === 'THEN' || word === 'ELSE')) continue; // CASE's own arms
@@ -115,7 +117,7 @@ function thenPartAround(code: string, at: number): string | null {
 /** Blank nested IF/CASE blocks: a conditional refusal does not prove the outer branch refuses. */
 function outerBranchOnly(code: string): string {
   const bare = blankStrings(code);
-  const tokens = /\bEND\s+(?:IF|CASE|LOOP)\b|\bEND\b|\bIF\b|\bCASE\b|\bBEGIN\b|\bLOOP\b/gi;
+  const tokens = /\bEND\s+(?:IF|CASE|LOOP)\b|\bEND\b|\bIF\b(?!\s+(?:NOT\s+)?EXISTS\b(?!\s*\())|\bCASE\b|\bBEGIN\b|\bLOOP\b/gi;
   const stack: Array<'IF' | 'CASE' | 'BEGIN' | 'LOOP'> = [];
   let start = -1;
   let out = '';
@@ -374,6 +376,50 @@ describe('#5505 expand: setAiModelPrice keeps a named margin over the database l
       const quoted = contractArmSql().replace("'hadron.allow_past_price_row'", "'hadron.allow_past_price_row end if'");
       expect(quoted).toContain("'hadron.allow_past_price_row end if'");
       expect(flagged(quoted)).toBe(false);
+    });
+
+    // The judge deliberately does not prove that both arms of a nested IF refuse.
+    // Even two raising arms remain conditional for this conservative check.
+    describe('#5859: conservative nested-block guards', () => {
+      const raise = `RAISE EXCEPTION ${CONTRACT_REFUSAL} USING ERRCODE = '23514';`;
+      const withBody = (body: string) => {
+        const source = contractArmSql();
+        expect(source.split(raise)).toHaveLength(2);
+        const sql = source.replace(raise, () => body);
+        expect(sql).toContain(body);
+        return sql;
+      };
+
+      it.each([
+        ['zero-iteration loop', `WHILE false LOOP ${raise} END LOOP;`],
+        ['IF EXISTS subquery', `IF EXISTS (SELECT 1 FROM pg_class) THEN ${raise} END IF;`],
+        ['IF NOT EXISTS subquery', `IF NOT EXISTS (SELECT 1 FROM pg_class) THEN ${raise} END IF;`],
+        ['caught refusal', `BEGIN ${raise} EXCEPTION WHEN OTHERS THEN NULL; END;`],
+        ['unclosed nested block', `BEGIN ${raise}`],
+        ['depth two', `IF false THEN CASE WHEN false THEN NULL; END CASE; ${raise} END IF;`],
+        ['sequential blocks', `IF false THEN ${raise} END IF; CASE WHEN false THEN ${raise} END CASE;`],
+      ])('flags a refusal only in %s', (_name, body) => {
+        expect(flagged(withBody(body))).toBe(true);
+      });
+
+      it.each([
+        ['loop', 'WHILE false LOOP NULL; END LOOP;'],
+        ['caught block', 'BEGIN NULL; EXCEPTION WHEN OTHERS THEN NULL; END;'],
+        ['depth two', 'IF false THEN CASE WHEN false THEN NULL; END CASE; END IF;'],
+        ['sequential blocks', 'IF false THEN NULL; END IF; CASE WHEN false THEN NULL; END CASE;'],
+        ['IF EXISTS DDL', 'DROP TABLE IF EXISTS example;'],
+        ['IF NOT EXISTS DDL', 'CREATE TABLE IF NOT EXISTS example (id int);'],
+        ['quoted CASE and LOOP', "PERFORM 'CASE LOOP END IF';"],
+      ])('accepts a branch-level refusal after %s', (_name, prefix) => {
+        expect(flagged(withBody(`${prefix}\n${raise}`))).toBe(false);
+      });
+
+      it('flags a refusal only in the outer ELSIF arm', () => {
+        expect(flagged(withBody(`PERFORM 1; ELSIF false THEN ${raise}`))).toBe(true);
+      });
+      it('accepts a branch-level refusal before the outer ELSIF', () => {
+        expect(flagged(withBody(`${raise} ELSIF false THEN PERFORM 1;`))).toBe(false);
+      });
     });
 
     it('fails closed: a lead bound outside any IF condition is flagged, whatever the file raises', () => {

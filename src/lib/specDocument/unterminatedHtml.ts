@@ -70,7 +70,8 @@ const BARE_DECL_BRACKET_HIDES_RAW_START =
  * before it in the comment that Markdown could read another way (a `<`, a backtick, a backslash), on the comment's line or the next, and
  * not closed later by its own end tag (Markdown's raw text then ends where a browser's reading resumes anyway).
  * #5324 — the same test serves a line-head `<div/` (`at` is its `<`), where a browser reads the hidden tag as an attribute of the tag that
- * ends at `close`: what lies between `at + 2` and the hidden tag is the rest of the block name and its `/`, which rule nothing out.
+ * ends at `close`. So `close` is always the hidden tag's own `>`; for a bogus comment that is the comment's `>`, and for a `<div/` it is the
+ * `>` of the hidden tag, which differs from the `div`'s own end only when a quoted value holds a `>` (`<div/x="<xmp>">`): what lies between `at + 2` and the hidden tag is the rest of the block name and its `/`, which rule nothing out.
  */
 /** A deliberately narrow suffix that cannot leave HTML raw text or markup containers open after an escape. */
 function balancedPlainInlineTail(text: string, from: number): boolean {
@@ -497,10 +498,12 @@ const AUTOLINK = /<(?:[A-Za-z][A-Za-z0-9+.-]{1,31}:[^\s<>]*|[A-Za-z0-9.!#$%&'*+/
  * #5211 — a tag CommonMark accepts as raw HTML (spec 0.31, 6.6): a name, attributes whose names and unquoted values hold none of the
  * characters it forbids, and a closing `>`. Anything else is text to Markdown, which then reads what the tag holds.
  */
-const CM_OPEN_TAG = /^<[A-Za-z][A-Za-z0-9-]*(?:\s+[A-Za-z_:][A-Za-z0-9_.:-]*(?:\s*=\s*(?:[^\s"'=<>`]+|'[^']*'|"[^"]*"))?)*\s*\/?>$/;
+// One pattern (#5462): the whole-text form and the prefix form are built from it, so neither depends on the other's last character.
+const CM_OPEN_TAG_BASE = /^<[A-Za-z][A-Za-z0-9-]*(?:\s+[A-Za-z_:][A-Za-z0-9_.:-]*(?:\s*=\s*(?:[^\s"'=<>`]+|'[^']*'|"[^"]*"))?)*\s*\/?>/;
+const CM_OPEN_TAG = new RegExp(CM_OPEN_TAG_BASE.source + '$');
 const CM_CLOSE_TAG = /^<\/[A-Za-z][A-Za-z0-9-]*\s*>$/;
 /** #5324 — {@link CM_OPEN_TAG} at the start of a text that may go on after the tag's `>`. */
-const CM_OPEN_TAG_PREFIX = new RegExp(CM_OPEN_TAG.source.slice(0, -1));
+const CM_OPEN_TAG_PREFIX = new RegExp(CM_OPEN_TAG_BASE.source);
 
 /** CommonMark HTML block type 6 (spec 0.31): the tag names that start a block (the name may be an opening or a closing tag). */
 const BLOCK6 = 'address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h1|h2|h3|h4|h5|h6|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|search|section|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul';
@@ -1098,10 +1101,14 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
     // and hides nothing, so the test needs no exception for it.)
     // The hidden tag ends at its own `>`, which a quoted value of the `<div/` can hold (`<div/x="<xmp>">`): Markdown reads the quote as text.
     if (i >= rawUntil && startsLine(i) && opensBlock && text[nameEnd] === '/') {
+      // The first raw-text start only (#5462): a later one is never tried, which fails closed (`<div/<xmp"><xmp>` keeps its first `<`
+      // and escapes the second, as main does, and no reader loses the anchor).
       const start = RAW_TEXT_START.exec(text.slice(i + 2, tagEnd));
       const own = start === null ? null : CM_OPEN_TAG_PREFIX.exec(text.slice(i + 2 + start.index, tagEnd));
-      const hidden = own === null || start === null ? -1 : bogusHiddenTag(text, i, i + 2 + start.index + own[0].length - 1, hiddenCtx);
-      if (hidden !== -1) return hidden;
+      if (start !== null && own !== null) {
+        const hidden = bogusHiddenTag(text, i, i + 2 + start.index + own[0].length - 1, hiddenCtx);
+        if (hidden !== -1) return hidden;
+      }
     }
     if (i >= rawUntil && !RAW_TEXT.has(name) && name !== 'template' && name !== 'plaintext' && !(startsLine(i) && opensBlock)
       && !(isEnd ? CM_CLOSE_TAG : CM_OPEN_TAG).test(text.slice(i, tagEnd))) { i += 1; continue; }
