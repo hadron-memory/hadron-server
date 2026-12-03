@@ -1571,7 +1571,17 @@ export const chatMutations = {
 
     processChatResponse: async (
       _: unknown,
-      { chatId, toolResponse }: { chatId: string; toolResponse: Record<string, unknown> },
+      {
+        chatId, toolResponse, onAssistantMessage,
+      }: {
+        chatId: string;
+        toolResponse: Record<string, unknown>;
+        /**
+         * #1418: internal only, for `runChatTurn`, which applies its reply through this one path and records the assistant
+         * message it wrote. Not in the SDL, so no client can pass it; called once the assistant message has committed.
+         */
+        onAssistantMessage?: (messageId: string) => void;
+      },
       ctx: Context,
     ) => {
       requireRole(ctx, 'READER');
@@ -1697,6 +1707,7 @@ export const chatMutations = {
       // attributes to `ctx`, because usage answers "whose activity caused this
       // row to exist", not "who wrote the prose". The caller's turn caused it.
       recordNodeUsage(ctx.db, 'write', assistantMsgRef ? [assistantMsgRef] : [], ctx);
+      if (assistantMsgRef) onAssistantMessage?.((assistantMsgRef as { id: string }).id);
       chatData = allocatedChatData;
 
       // Save extracted data to memory's default data node

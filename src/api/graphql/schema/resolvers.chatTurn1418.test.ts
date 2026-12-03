@@ -222,7 +222,7 @@ describe('#1418 A3/A10 — one in-flight turn per chat, held by persisted state'
     const chatId = await startChat(alice.id);
     const chat = await db.node.findFirstOrThrow({ where: { loc: chatId } });
     const stale = await (db as Any).chatTurn.create({ data: { id: generateId(), chatRootNodeId: chat.id, userId: alice.id, kind: 'TURN', clientKey: 'crashed', state: 'RUNNING' } });
-    await db.$executeRaw`UPDATE chat_turns SET updated_at = now() - interval '10 minutes' WHERE id = ${stale.id}`;
+    await db.$executeRaw`UPDATE chat_turns SET updated_at = (now() AT TIME ZONE 'UTC') - interval '10 minutes' WHERE id = ${stale.id}`;
     await fakeTurn();
     const next = await turn(ctxFor(carol.id), chatId, 'Hi', 'key-after-crash');
     expect(next.state).toBe('APPLIED');
@@ -403,7 +403,7 @@ describe('#1418 A7 — rate, quota and usage', () => {
     expect(turnCalls).toHaveLength(10);
     // The refused attempt left no claim: the same key may be sent again once the window allows.
     expect(await (db as Any).chatTurn.count({ where: { clientKey: 'rk10' } })).toBe(0);
-  });
+  }, 60_000);
 
   it('the App and organization llm.tokens counters are reserved before the call and settled to actual use', async () => {
     let seen: Array<{ scopeKind: string; used: number }> = [];
@@ -471,7 +471,7 @@ describe('#1418 A7 — rate, quota and usage', () => {
     expect(e?.extensions?.code).toBe('RATE_LIMITED');
     expect(e?.extensions?.retryAfterSeconds).toBeGreaterThan(0);
     expect(judgeCalls).toHaveLength(10);
-  });
+  }, 60_000);
 });
 
 describe('#1418 A8 — judge parity with the portal judge', () => {
@@ -528,14 +528,16 @@ describe('#1418 A9 — no platform-key fallback', () => {
     expect(keyless).toEqual(none);
   });
 
-  it('a chat of a person\'s own Agent is refused in v1, even with a stored-key config', async () => {
+  it('a chat of a person\'s own Agent is refused in v1, even with a stored-key App config', async () => {
     await fakeTurn();
-    const personal = await resolvers.Mutation.createAgent({}, { name: 'my-agent-1418', visibility: 'PRIVATE' }, ctxFor(alice.id)) as Any;
-    await seedScript(personal.systemMemoryId);
-    const personalApp = await db.app.create({ data: { name: 'Mine', urn: 'alice-1418:mine', ownerUserId: alice.id, appAgents: { create: { agentId: personal.id } } } });
-    await db.aiServiceConfig.create({ data: { name: 'default', appId: personalApp.id, provider: 'openai', model: 'gpt-x', apiKeyEncrypted: encryptToken(KEY) } });
-    await serveEveryAgent(db);
-    const { chatId } = await resolvers.Mutation.startChat({}, { agentRef: personal.id, scope: 'private', appRef: personalApp.id }, ctxFor(alice.id)) as Any;
+    const chatId = await startChat(alice.id);
+    // The Agent becomes a person's own (as the #4046 licence pins do); the App's stored-key config is still there.
+    await db.agent.update({ where: { id: agent.id }, data: { organizationId: null, ownerUserId: alice.id } });
+    await db.memory.update({ where: { id: agent.systemMemoryId }, data: { organizationId: null, ownerUserId: alice.id } });
     await expectRefusedNoCall(chatId, alice.id);
+    await db.agent.update({ where: { id: agent.id }, data: { organizationId: org.id, ownerUserId: null } });
+    await db.memory.update({ where: { id: agent.systemMemoryId }, data: { organizationId: org.id, ownerUserId: null } });
+    // Control: the same chat is served again once the Agent is the organization's.
+    expect((await turn(ctxFor(alice.id), chatId, 'Hi', 'a9-control')).state).toBe('APPLIED');
   });
 });

@@ -18,6 +18,10 @@ const CALLERS: Record<string, { calls: number; billableAccount: string }> = {
     calls: 1,
     billableAccount: 'embedding: the memory\'s organization, none for a memory a person owns (attribution unchanged until section 13 item 3 is ruled); never debited (NEVER_DEBITED_TYPES)',
   },
+  'src/controller/operations/chatTurn.ts': {
+    calls: 1,
+    billableAccount: 'the server-owned chat turn and judge (#1418): the organization that owns the chat\'s App (a person\'s App or Agent is refused before any call in v1)',
+  },
   'src/controller/operations/testAiServiceConfig.ts': {
     calls: 2,
     billableAccount: 'the two configuration tests: billableAccountOfConfig, the owner of the config (its organization, else its App\'s or Agent\'s owner, else nobody); never the caller\'s active organization',
