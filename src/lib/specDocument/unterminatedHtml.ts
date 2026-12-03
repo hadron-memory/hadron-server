@@ -73,6 +73,8 @@ const BARE_DECL_BRACKET_HIDES_RAW_START =
  * ends at `close`. So `close` is always the hidden tag's own `>`; for a bogus comment that is the comment's `>`, and for a `<div/` it is the
  * `>` of the hidden tag, which differs from the `div`'s own end only when a quoted value holds a `>` (`<div/x="<xmp>">`): what lies between `at + 2` and the hidden tag is the rest of the block name and its `/`, which rule nothing out.
  */
+/** #5966 — a line of the text before a hidden start whose leading run (blanks and list or quote markers) holds four spaces or a tab: indented code there shows the start as text. Four spaces after other text on the line indent nothing. */
+const INDENTED_LINE = /(?:^|\n)[ \t>*+\-0-9.)]*(?: {4}|\t)/;
 /** #5966 — a start or end tag of a raw-text element, `plaintext`, `template` or `pre`: what a multiline hidden start's tail may not hold (its reading differs between readers, so an escape before it can over-escape). */
 const RAW_LIKE_TAG = /<\/?(?:script|style|textarea|title|xmp|iframe|noembed|noframes|noscript|plaintext|template|pre)(?=[\s/>]|$)/i;
 /** A deliberately narrow suffix that cannot leave HTML raw text or markup containers open after an escape. */
@@ -115,11 +117,11 @@ function bogusHiddenTag(text: string, at: number, close: number, ctx: () => Hidd
   if (ruledOut || before.split('\n').length > 2 || !CM_OPEN_TAG.test(rawTag) || /\n[ \t]*>/.test(rawTag)) return -1;
   // Limit multiline starts to a plain prefix and either no later tags or a balanced, plain inline tail.
   // #5966: past #5459's own test (a balanced plain tail, or none) a multiline start is still handled when the text between the opener and the start is plain
-  // and nothing before it is indented (indented code shows it as text), and the tail holds no raw-text, `template` or `pre` tag of either kind: every reader reads such a tail as ordinary markup, so the escape moves nothing in it.
+  // and no line before it is indented (indented code shows it as text), and the tail holds no raw-text, `template` or `pre` tag of either kind: every reader reads such a tail as ordinary markup, so the escape moves nothing in it.
   if (rawTag.includes('\n')) {
     if (ctx().plainPrefixEnd < at) return -1;
-    const mainAccepts = ctx().lastLt <= close || balancedPlainInlineTail(text, close + 1);
-    if (!mainAccepts && (/[^A-Za-z0-9 .,!?:;\t\n/]/.test(before) || /(?: {4}|\t)/.test(text.slice(0, at + 2 + raw.index)) || RAW_LIKE_TAG.test(text.slice(close + 1)))) return -1;
+    const matchesPreviousTailRule = ctx().lastLt <= close || balancedPlainInlineTail(text, close + 1);
+    if (!matchesPreviousTailRule && (/[^A-Za-z0-9 .,!?:;\t\n/]/.test(before) || INDENTED_LINE.test(text.slice(0, at + 2 + raw.index)) || RAW_LIKE_TAG.test(text.slice(close + 1)))) return -1;
   }
   // At the head of a line the tag may start an HTML block in one reader and continue a paragraph in another (markdown-it's lazy lines), so
   // escaping it can move what follows into another block: only when nothing after it holds a tag. A block starts there only for a type 1 or 6

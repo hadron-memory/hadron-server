@@ -54,11 +54,24 @@ const losers = (body: string): string[] => NAMES.filter((r) => !lives(body, r));
 
 describe('#5966: the two named bodies keep the following anchor in every reader', () => {
   it.each([
-    ['bogus end tag, multiline xmp', '</ <xmp\nfoo>\n<div>text</div>'],
-    ['line-head div/ , multiline xmp', '<div/<xmp\nfoo>\n<img src=x>'],
-  ])('%s: %j', (_label, body) => {
+    ['bogus end tag, multiline xmp', '</ <xmp\nfoo>\n<div>text</div>', '</ &lt;xmp\nfoo>\n<div>text</div>'],
+    ['line-head div/ , multiline xmp', '<div/<xmp\nfoo>\n<img src=x>', '<div/&lt;xmp\nfoo>\n<img src=x>'],
+    ['four blanks between the opener and the start are not indentation', '</    <xmp\nfoo>\n<div>text</div>', '</    &lt;xmp\nfoo>\n<div>text</div>'],
+  ])('%s: %j', (_label, body, expected) => {
+    // As written every reader loses the anchor; after the pass it is escaped exactly there and every reader keeps it.
+    expect(losers(body)).toEqual(NAMES);
     const out = escapeUnterminatedHtml(body);
-    for (const r of NAMES) expect(lives(out, r), r).toBe(true);
+    expect(out).toBe(expected);
+    expect(losers(out)).toEqual([]);
+  });
+
+  it.each([
+    ['a template in the tail', '</ <xmp\nfoo>\n<template>x</template>'],
+    ['a closing raw-text tag in the tail', '</ <xmp\nfoo>\n</xmp>'],
+    ['an indented-code start after a list marker', '1.     <!<script\nx></p>'],
+    ['a start on a tab-indented line', '\t</ <xmp\nfoo>\n<div>text</div>'],
+  ])('left as main left it: %s: %j', (_label, body) => {
+    expect(escapeUnterminatedHtml(body)).toBe(body);
   });
 });
 
@@ -80,7 +93,11 @@ const N = 4000;
 it.skipIf(!process.env.H_BASELINE)('differential run against main: 0 regression pairs and 0 new over-escapes', async () => {
   const base = (await import(/* @vite-ignore */ process.env.H_BASELINE as string)) as { escapeUnterminatedHtml: (s: string) => string };
   const total = Number(process.env.H_N ?? N);
-  let s2 = Number(process.env.H_SEED ?? 5966);
+  const seed0 = Number(process.env.H_SEED ?? 5966);
+  // A bad count or seed would pass after exercising nothing, or silently change the sequence.
+  expect(Number.isSafeInteger(total) && total > 0, 'H_N must be a positive safe integer').toBe(true);
+  expect(Number.isSafeInteger(seed0), 'H_SEED must be an integer').toBe(true);
+  let s2 = seed0;
   const r2 = () => (s2 = (s2 * 1664525 + 1013904223) >>> 0) / 2 ** 32;
   const free = process.env.H_FREE !== undefined;
   const regress: string[] = [];
@@ -97,7 +114,8 @@ it.skipIf(!process.env.H_BASELINE)('differential run against main: 0 regression 
     changed += 1;
     const lose = NAMES.filter((r) => lives(before, r) && !lives(after, r));
     if (lose.length > 0) regress.push(`${JSON.stringify(body)} ${lose}`);
-    if (NAMES.every((r) => lives(body, r))) over.push(JSON.stringify(body));
+    // A new over-escape: main left the body as written, this pass changed it, and no reader loses it as written.
+    if (before === body && NAMES.every((r) => lives(body, r))) over.push(JSON.stringify(body));
   }
   console.log(`#5966 differential: ${total} bodies, ${changed} changed, ${regress.length} regression bodies, ${over.length} new over-escapes ${over.slice(0, 5).join(" ")}`);
   expect(regress).toEqual([]);
