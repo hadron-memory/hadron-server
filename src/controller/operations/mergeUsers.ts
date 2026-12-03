@@ -22,6 +22,8 @@ export const DIRECT_USER_REFERENCES: ReadonlyArray<readonly [string, string] | r
   ['exchange_connections', 'user_id'],
   ['connection_grants', 'granted_by_user_id'],
   ['principal_grants', 'principal_id'],
+  // #5712: the unspent rows of both code tables are deleted before this runs (see the DELETEs in runMergeTxn), so what is left to
+  // move here is a SPENT row with no sign-in; the `sign_in_id` clause stays as the guard for a lineaged row that is somehow still present.
   ['auth_codes', 'user_id', 'sign_in_id'],
   ['auth_handoff_codes', 'user_id', 'sign_in_id'],
   ['app_runs', 'user_id'],
@@ -401,6 +403,11 @@ async function assertSourceActorRowsFresh(
       -- #5538: issuance can commit while the merge waits for the source anchor;
       -- retry if its serializable snapshot cannot see a key that must be revoked.
       SELECT 'key:' || id || ':' || coalesce(revoked_at::text, '') FROM user_api_keys WHERE user_id = ${sourceUserId}
+      UNION ALL
+      -- #5712: the same for a code issued or redeemed while the merge waited (the DELETE below must see every unspent one).
+      SELECT 'code:' || id || ':' || coalesce(redeemed_at::text, '') FROM auth_codes WHERE user_id = ${sourceUserId}
+      UNION ALL
+      SELECT 'handoff:' || id || ':' || coalesce(redeemed_at::text, '') FROM auth_handoff_codes WHERE user_id = ${sourceUserId}
     ) AS source_actor_rows ORDER BY row_key`;
   const snapshot = await tx.$queryRaw<Array<{ row_key: string }>>(rows);
   const fresh = await db.$queryRaw<Array<{ row_key: string }>>(rows);
@@ -703,8 +710,13 @@ async function runMergeTxn(
       WHERE user_id = ${sourceUserId} AND ended_at IS NULL`;
     await tx.$executeRaw`UPDATE user_api_keys SET revoked_at = (CURRENT_TIMESTAMP AT TIME ZONE 'UTC')
       WHERE user_id = ${sourceUserId} AND revoked_at IS NULL`;
-    await tx.$executeRaw`DELETE FROM auth_codes WHERE user_id = ${sourceUserId} AND sign_in_id IS NOT NULL`;
-    await tx.$executeRaw`DELETE FROM auth_handoff_codes WHERE user_id = ${sourceUserId} AND sign_in_id IS NOT NULL`;
+    // #5712 (cor:api:010:02, ruling A extended): an unspent code is a key (or a login) not yet issued, so it is deleted whether or
+    // not it descends from a sign-in; redeemed after the merge it would mint on the target from the source's consent. A SPENT
+    // code with no sign-in keeps moving with the rest of DIRECT_USER_REFERENCES (its row is a record, not a credential).
+    // Lock order: the source anchor (exclusive), the users rows, then these code rows. A redeemer takes the anchor SHARED and
+    // then its code row, so it either finished before this merge (its key is revoked above) or finds no code after it.
+    await tx.$executeRaw`DELETE FROM auth_codes WHERE user_id = ${sourceUserId} AND (sign_in_id IS NOT NULL OR redeemed_at IS NULL)`;
+    await tx.$executeRaw`DELETE FROM auth_handoff_codes WHERE user_id = ${sourceUserId} AND (sign_in_id IS NOT NULL OR redeemed_at IS NULL)`;
 
     // #1336 (§10 P2-1/P2-2): a HUMAN authorship stamp names a person (no FK), so
     // it follows the survivor. `authored_by_human` is part of the node's state
