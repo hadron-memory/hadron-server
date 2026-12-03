@@ -206,7 +206,7 @@ describe('#2648 — a stop signal never moves the deadline (pure)', () => {
   const input = (): StallInputs => ({
     task: { id: 'task', appId: 'app', status: 'started', parentTaskId: null, ownerWorkerId: 'ada', ownerUserId: null,
       assigneeWorkerId: 'anne', assigneeUserId: null, assignedAt: t('09:30'), startedAt: t('10:00'), createdAt: t('09:00'),
-      startBy: null, finishBy: t('12:00'), blocked: false, releasedAt: null },
+      startBy: null, finishBy: t('12:00'), blocked: false, releasedAt: null, isProject: false },
     openChildCount: 0, lastChildEndedAt: null, lastProgressAt: null, assigneeActivityAt: null, queuedAt: null, endedChildren: [],
   });
 
@@ -252,7 +252,7 @@ describe('#2648 — BLIND P3: clearing floors every ordinary window at the edit 
   const base = (): StallInputs => ({
     task: { id: 'task', appId: 'app', status: 'pending', parentTaskId: null, ownerWorkerId: 'ada', ownerUserId: null,
       assigneeWorkerId: null, assigneeUserId: null, assignedAt: null, startedAt: null, createdAt: at('10:00'),
-      startBy: null, finishBy: null, blocked: false, releasedAt: null },
+      startBy: null, finishBy: null, blocked: false, releasedAt: null, isProject: false },
     openChildCount: 0, lastChildEndedAt: null, lastProgressAt: null, assigneeActivityAt: null, queuedAt: at('10:00'), endedChildren: [],
     finishByEditedAt: at('11:30'),
   });

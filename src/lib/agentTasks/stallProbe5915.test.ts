@@ -92,7 +92,7 @@ describe('#5915 the liveness probe', () => {
     await taskStallTick(db, new Date(now.getTime() + 2 * MIN));
     const lines = await probes(A);
     expect(lines).toHaveLength(1);
-    expect(lines[0].content).toBe(probeBody('Anne'));
+    expect(lines[0].content).toBe(probeBody('Anne', 'anne'));
     expect(lines[0].data).toMatchObject({ mentions: ['anne'], authorSystem: true }); // mentions only that worker, posted by the platform
   });
 
@@ -102,7 +102,7 @@ describe('#5915 the liveness probe', () => {
     await driven(A, A.anne, ago(200));
     await driven(A, A.rook, ago(200));
     await taskStallTick(db, new Date());
-    expect((await probes(A)).map((p) => p.content).sort()).toEqual([probeBody('Anne'), probeBody('Rook')].sort());
+    expect((await probes(A)).map((p) => p.content).sort()).toEqual([probeBody('Anne', 'anne'), probeBody('Rook', 'rook')].sort());
     await driven(A, A.anne, new Date(Date.now() + 1)); // Anne answers: any Hadron call
     await taskStallTick(db, new Date(Date.now() + 2 * MIN));
     expect(await stalledRow(A.anne)).toMatchObject({ state: 'available', reason: null });
@@ -146,12 +146,59 @@ describe('#5915 the liveness probe', () => {
     expect(await stalledRow(B.anne)).toMatchObject({ state: 'unavailable', reason: 'stalled' }); // marked
     expect(await probes(B)).toEqual([]); // the setting is off there
     expect(await probes(A)).toHaveLength(1);
-    expect((await probes(A))[0].content).toBe(probeBody('Anne'));
+    expect((await probes(A))[0].content).toBe(probeBody('Anne', 'anne'));
   });
 
   it('a mark set by anyone but the stall rule is never probed', async () => {
     await db.workerAvailability.create({ data: { workerId: A.anne.id, state: 'unavailable', reason: 'stalled', setBy: 'worker', setAt: ago(200) } });
     await taskStallTick(db, new Date());
     expect(await probes(A)).toEqual([]);
+  });
+  /** A worker of the App A with an exact name and slug, stalled and quiet. */
+  async function quietStalled(name: string, slug: string) {
+    const w = await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, appId: A.app.id, agentId, name, slug }, select: { id: true } });
+    await stalledWork(A, w, 200);
+    await driven(A, w, ago(200));
+    return w;
+  }
+
+  it('(g) the dedupe key is per worker: names that collide after plainName still each get their probe (blind P2)', async () => {
+    await quietStalled('A_b', 'a-b-1'); // token a_b, plain name "A b"
+    await quietStalled('A(b)', 'a-b-2'); // token a-b, plain name "A b"
+    await taskStallTick(db, new Date());
+    const lines = await probes(A);
+    expect(lines).toHaveLength(2);
+    expect(new Set(lines.map((l) => l.content)).size).toBe(2);
+  });
+
+  it('(h) a person who copies the probe text does not suppress the platform probe (local P2)', async () => {
+    await stalledWork(A, A.anne, 200);
+    await driven(A, A.anne, ago(200));
+    await taskStallTick(db, new Date());
+    const [first] = await probes(A);
+    // Turn the posted line into a person-authored copy of the same text.
+    await db.node.update({ where: { id: first.id }, data: { data: { authorUserId: admin.id, authorName: 'someone', mentions: [] } as never } });
+    await taskStallTick(db, new Date(Date.now() + MIN));
+    const lines = await probes(A);
+    expect(lines).toHaveLength(2);
+    expect(lines.filter((l) => l.data?.authorSystem === true)).toHaveLength(1);
+  });
+
+  it('(i) a shared or missing mention token is never probed, and nobody else is paged (local P2)', async () => {
+    await quietStalled('Anne!', 'anne-2'); // token "anne": shared with Anne
+    await quietStalled('!!!', 'bang'); // no token: unaddressable
+    await stalledWork(A, A.anne, 200);
+    await driven(A, A.anne, ago(200));
+    await taskStallTick(db, new Date());
+    expect(await probes(A)).toEqual([]); // Anne's token is shared with "Anne!", so she is not probed either
+  });
+
+  it('(j) an unambiguous token is probed and addresses only that worker', async () => {
+    await stalledWork(A, A.rook, 200);
+    await driven(A, A.rook, ago(200));
+    await taskStallTick(db, new Date());
+    const lines = await probes(A);
+    expect(lines).toHaveLength(1);
+    expect(lines[0].data.mentions).toEqual(['rook']);
   });
 });

@@ -467,7 +467,7 @@ describe('#2200 — stallCandidates({ episodesRunning }) is a superset of the de
     task: {
       id: 'T', appId: 'A', status: w.status, parentTaskId: null,
       ownerWorkerId: 'owner', ownerUserId: null, assigneeWorkerId: w.assignee, assigneeUserId: null,
-      startBy: null, assignedAt: w.assignedAt, startedAt: w.startedAt, createdAt: w.t0,
+      startBy: null, assignedAt: w.assignedAt, startedAt: w.startedAt, createdAt: w.t0, isProject: false,
     },
     openChildCount: w.openChildren,
     lastChildEndedAt: w.lastChildEndedAt,

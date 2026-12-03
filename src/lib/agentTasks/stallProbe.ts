@@ -11,7 +11,7 @@
  * (cor:agt:060:11), so no new liveness rule is needed and the host-only variant (a turn the host saw, with no Hadron call;
  * QBY) is NOT built.
  *
- * - ONE PROBE PER STALL EPISODE: a probe exists when a platform-authored line of exactly this text (it names the worker)
+ * - ONE PROBE PER STALL EPISODE: a probe exists when a platform-authored line of exactly this text (it names the worker and its slug)
  *   was posted after the worker's last activity. The check and the post share one transaction under an advisory lock on the
  *   worker, so two passes or two instances post once. A worker that answers is active after the probe, so its next stall is
  *   a new episode and gets a new probe; a worker that stays quiet is never probed twice.
@@ -31,9 +31,19 @@ export const STALL_PROBE_PROPERTY = 'stallProbe';
 /** A name is tenant-set and reaches a platform-authored line: markdown-significant characters are dropped. */
 const plainName = (s: string): string => s.replace(/[\[\]()<>`*_~|\\@]/g, ' ').replace(/\s+/g, ' ').trim();
 
-/** The line posted: fixed text around the worker's own name (the dedupe key is this exact text). */
-export function probeBody(workerName: string): string {
-  return `${plainName(workerName)} was marked stalled by the stall rules. This is a liveness probe: if you are working, any Hadron call of yours (reading this message, or posting) clears the mark.`;
+/**
+ * The line posted: fixed text around the worker's own name and its slug (the dedupe key is this exact text). The name is
+ * not unique in an App (the slug is, `workers_app_slug_uniq`), so the slug keeps two same-named workers, or names that
+ * collide after `plainName`, from suppressing each other's probe.
+ */
+export function probeBody(workerName: string, workerSlug: string): string {
+  return `${plainName(workerName)} (worker ${workerSlug}) was marked stalled by the stall rules. This is a liveness probe: if you are working, any Hadron call of yours (reading this message, or posting) clears the mark.`;
+}
+
+/** True when another live worker of the App maps to the same mention token. */
+async function tokenIsShared(db: PrismaClient, appId: string, workerId: string, token: string): Promise<boolean> {
+  const others = await db.worker.findMany({ where: { appId, retiredAt: null, id: { not: workerId } }, select: { name: true } });
+  return others.some((o) => mentionTokenOf(o.name) === token);
 }
 
 /** Stalled records per page. */
@@ -45,13 +55,13 @@ export async function probeStalledWorkers(db: PrismaClient, now: Date): Promise<
   let posted = 0;
   let after: string | null = null;
   for (;;) {
-    const page: { workerId: string; worker: { id: string; name: string; appId: string } }[] = await db.workerAvailability.findMany({
+    const page: { workerId: string; worker: { id: string; name: string; slug: string; appId: string } }[] = await db.workerAvailability.findMany({
       where: {
         state: 'unavailable', reason: 'stalled', setBy: 'stall-rule',
         ...(after ? { workerId: { gt: after } } : {}),
         worker: { retiredAt: null, app: { deletedAt: null, uninstalledAt: null, properties: { path: [STALL_PROBE_PROPERTY], equals: true } } },
       },
-      select: { workerId: true, worker: { select: { id: true, name: true, appId: true } } },
+      select: { workerId: true, worker: { select: { id: true, name: true, slug: true, appId: true } } },
       orderBy: { workerId: 'asc' },
       take: PROBE_PAGE,
     });
@@ -65,8 +75,15 @@ export async function probeStalledWorkers(db: PrismaClient, now: Date): Promise<
       const windowMs = (windows.get(r.worker.appId) ?? effectiveWindows(null)).noProgressMinutes * 60_000;
       if (lastActiveAt && now.getTime() - lastActiveAt.getTime() < windowMs) continue; // driven inside the window
       try {
-        const body = probeBody(r.worker.name);
+        const body = probeBody(r.worker.name, r.worker.slug);
         const token = mentionTokenOf(r.worker.name);
+        // The mention filter matches every worker whose name maps to a token, and the map is lossy: a name with no token
+        // cannot be addressed, and a shared token would page another worker too. Either way no probe is posted (the
+        // probe mentions only the stalled worker), and the skip is logged.
+        if (!token || (await tokenIsShared(db, r.worker.appId, r.workerId, token))) {
+          console.warn(`[stall-probe] worker ${r.workerId} has no unambiguous mention token; not probed`);
+          continue;
+        }
         const ok = await postSystemNotice(
           db, r.worker.appId, body,
           async (tx: Prisma.TransactionClient) => {
@@ -79,14 +96,16 @@ export async function probeStalledWorkers(db: PrismaClient, now: Date): Promise<
             // One outstanding probe per quiet period: a probe line newer than the worker's last activity.
             const outstanding = await tx.node.findFirst({
               where: {
+                // Platform-authored only: a person can post the same public text, and must not suppress the probe.
                 nodeType: 'chat-message', content: body, deletedAt: null, memory: { appId: r.worker.appId },
+                data: { path: ['authorSystem'], equals: true },
                 ...(lastActiveAt ? { createdAt: { gt: lastActiveAt } } : {}),
               },
               select: { id: true },
             });
             return !outstanding;
           },
-          token ? [token] : [],
+          [token],
         );
         if (ok) posted += 1;
       } catch (err) {
