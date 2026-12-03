@@ -8,6 +8,7 @@ import { withTestOperationKey } from '../../../test/operationKey.js';
 import { generateId } from '../../../lib/id.js';
 import { parseDataKey } from '../../../lib/crypto.js';
 import { decryptNodeFieldsWithKey, isAuthenticatedStringEnvelope } from '../../../lib/nodeCrypto.js';
+import { withLongTransactionGate } from '../../../test/teamEventHorizon.js';
 
 const dataKey = Buffer.alloc(32, 46).toString('base64');
 let memoryId: string;
@@ -237,7 +238,8 @@ describe('#1346 anonymous encrypted promotion', () => {
       finally { completionMs = Math.round(performance.now() - started); }
     });
     const started = performance.now();
-    try { await promote(); }
+    // #6101: one promotion transaction of many seconds; the gate keeps it out of other workers' horizon waits.
+    try { await withLongTransactionGate(() => promote()); }
     finally {
       completion.mockRestore();
       console.info(`#1346 ${count}-node promotion phases: ${JSON.stringify({
