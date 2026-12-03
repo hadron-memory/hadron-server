@@ -1,3 +1,5 @@
+import { appKeyCaller } from '../../../lib/appKeyScopes/scopes.js';
+import { recordedKeyCall } from '../../../lib/hostOperations/hostKey.js';
 import { registerOwnRightReader } from '../../../lib/appMemoryLinks.js';
 import { registerWriteGrantGiverCheck } from '../../../lib/grants/writeGrant.js';
 import { MANAGED_MEMORY_SELECT, managesGrantMemory } from '../../../lib/grants/memoryManager.js';
@@ -130,6 +132,17 @@ import { conversationStageOrder } from '../../../lib/chatRouting/nextStage.js';
  * text. A Symbol key is never serialized by GraphQL (#2041).
  */
 export const CONTENT_RAW_DEFAULT: unique symbol = Symbol('contentRawDefault');
+
+/**
+ * #5810 (cor:agt:070:07): a read by an App key that is or was a host key is a use of the key, recorded apart from the
+ * read (a rollback of the read cannot erase it), an empty or null answer included (count 0): "every call counts as a use:
+ * reads included". For a door that sits behind none of the shared read wrappers (`withReadableApp`, `withReadableTask`).
+ * Any other caller runs the door unchanged.
+ */
+export const recordedKeyRead = <P, A, R>(door: (p: P, a: A, ctx: Context) => Promise<R>) => (p: P, a: A, ctx: Context): Promise<R> => {
+  const key = appKeyCaller(ctx);
+  return key ? recordedKeyCall(ctx.db, key, 'read', () => door(p, a, ctx)) : door(p, a, ctx);
+};
 
 export interface Context {
   /**
