@@ -334,6 +334,12 @@ describe('#5857 deriveSessionSelection: stored pointers are re-authorized, never
     expect(dropped?.memoryUrn).toBeUndefined();
     expect(dropped?.activeScopeId).toBeUndefined();
   });
+  it('refuses a session that has ended or been deleted (Rook F1)', async () => {
+    const auth = { userId: user.id, roles: ['READER'] } as never;
+    expect(await deriveSessionSelection(db, auth, (await mkSession()).id)).not.toBeNull();
+    expect(await deriveSessionSelection(db, auth, (await mkSession({ endedAt: new Date() })).id)).toBeNull();
+    expect(await deriveSessionSelection(db, auth, (await mkSession({ deletedAt: new Date() })).id)).toBeNull();
+  });
 });
 
 describe('#5857 H1: the header and the argument (cor:aut:020:02, cor:acl:020:01)', () => {
@@ -376,6 +382,17 @@ describe('#5857 H1: the header and the argument (cor:aut:020:02, cor:acl:020:01)
     // the same string everywhere still names one session
     const same = await post(call('hadron_list_memories', { session: a.id }), { key, headers: { 'x-hadron-session': a.id } });
     expect(same.status).toBe(200);
+  });
+
+  it('another user\'s handle and its own session id conflict exactly like two unknown names (Rook F2)', async () => {
+    sessionless();
+    const key = await mintKey();
+    const foreign = await mkSession({ userId: other.id, handle: 'quiet-osprey-52' });
+    const asForeign = await post(call('hadron_list_memories', { session: foreign.id }), { key, headers: { 'x-hadron-session': 'quiet-osprey-52' } });
+    const asUnknown = await post(call('hadron_list_memories', { session: 'unknown-b-id' }), { key, headers: { 'x-hadron-session': 'unknown-a-id' } });
+    expect(asForeign.status).toBe(400);
+    expect(asUnknown.status).toBe(400);
+    expect(asForeign.text).toMatch(/SESSION_NAME_CONFLICT/);
   });
 
   it('an empty header names nothing', async () => {
