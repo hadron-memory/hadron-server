@@ -135,13 +135,10 @@ describe('G2: two concurrent reads in a new month', () => {
 });
 
 describe('G6: an impersonated read writes nothing', () => {
-  const impersonating = () => ({
-    ...ctxOf(orgAdmin),
-    impersonation: { sessionId: generateId(), actorUserId: admin, orgId, expiresAt: new Date(Date.now() + 60_000) },
-  }) as Partial<Context>;
-
-  const impersonatingUser = () => ({
-    ...ctxOf(p),
+  // One helper for both cases: they differ only in the base context (the acting principal), so the caller names it. The
+  // `impersonation` field is what the pins below depend on; leaving it out turns the person-scoped refusal pin red.
+  const impersonatedAs = (base: Partial<Context>) => ({
+    ...base,
     impersonation: { sessionId: generateId(), actorUserId: admin, orgId, expiresAt: new Date(Date.now() + 60_000) },
   }) as Partial<Context>;
 
@@ -150,7 +147,7 @@ describe('G6: an impersonated read writes nothing', () => {
   // only way left to see a due grant under impersonation is closed, and this pin keeps it closed: a refused read writes nothing.
   it('an impersonated read of a person is refused and writes nothing, so no grant is ever due through impersonation', async () => {
     reloadOwnerDefaultMonthlyGrantForTests({ OWNER_DEFAULT_MONTHLY_GRANT: '{"user":"777"}' });
-    const res = await gql(BALANCE, impersonatingUser(), { userRef: p });
+    const res = await gql(BALANCE, impersonatedAs(ctxOf(p)), { userRef: p });
     expect(res.errors?.[0]?.extensions?.code).toBe('FORBIDDEN');
     expect(await grants()).toHaveLength(0);
     expect(balanceOf(await gql(BALANCE, ctxOf(p), { userRef: p }))).toBe('777');
@@ -159,7 +156,7 @@ describe('G6: an impersonated read writes nothing', () => {
 
   it('an organization is owed nothing: an impersonated read adds nothing to its figure (cor:dmo:170:12)', async () => {
     reloadOwnerDefaultMonthlyGrantForTests({ OWNER_DEFAULT_MONTHLY_GRANT: '{"user":"777"}' });
-    const res = await gql(BALANCE, impersonating(), { orgRef: orgId });
+    const res = await gql(BALANCE, impersonatedAs(ctxOf(orgAdmin)), { orgRef: orgId });
     expect(res.errors).toBeUndefined();
     expect(await grants()).toHaveLength(0);
     expect(balanceOf(res)).toBe('0');

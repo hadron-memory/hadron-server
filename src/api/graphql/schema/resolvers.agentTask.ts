@@ -99,7 +99,7 @@ import { AppNotFoundError, WorkerNotFoundError } from '../../../lib/entityRef/er
 import { isAppRefResolutionFailure } from '../../../lib/auth/workerRead.js';
 import { isId } from '../../../lib/entityRef/shape.js';
 import { getPortalBaseUrl } from '../../../lib/portalUrl.js';
-import { parseTaskHandle, composeTaskHandle, handleDepth, MAX_HANDLE_DEPTH, MAX_HANDLE_LENGTH, agentTaskUrn } from '../../../lib/agentTasks/handle.js';
+import { parseTaskHandle, composeTaskHandle, handleDepth, MAX_HANDLE_DEPTH, MAX_HANDLE_LENGTH, servedAgentTaskUrn } from '../../../lib/agentTasks/handle.js';
 import { UrnParseError, UrnNotQualifiedError } from '../../../lib/urn.js';
 import { composeAppEventUrn } from '../../../lib/entityRef/appEventRef.js';
 import { ensureProjectZero, PROJECT_ZERO_HANDLE, rootTaskWhere } from '../../../lib/agentTasks/projectZero.js';
@@ -4054,20 +4054,13 @@ export const agentTaskFieldResolvers = {
     handle: (t: TaskRow) => t.handle!,
     /**
      * #3878 (hrn:node:hadronmemory.com:specs:cor:urn:010:01; ruling 0278): the task's URN, computed from the App's
-     * CURRENT urn and the stored handle, handle in lower case ({@link agentTaskUrn}). After an App rename only the new
+     * CURRENT urn and the stored handle, handle in lower case (agentTaskUrn, through {@link servedAgentTaskUrn}). After an App rename only the new
      * spelling is emitted; the old one still resolves through the App's alias map. Null only when the stored App urn
      * cannot compose the fixed-arity URN (a wrong address is worse than none), as Worker.urn and Grant.urn do.
      */
     urn: async (t: TaskRow, _a: unknown, ctx: Context): Promise<string | null> => {
-      const appUrn = await loadAppUrn(ctx, t.appId);
-      if (appUrn === null) return null;
-      try {
-        return agentTaskUrn(appUrn, t.handle!);
-      } catch (error) {
-        // Only the compose refusal is null; a fault propagates (#2975, cor:api:260:01).
-        if (!(error instanceof UrnParseError || error instanceof UrnNotQualifiedError)) throw error;
-        return null;
-      }
+      // #3950: one rule with global search's task hits (servedAgentTaskUrn).
+      return servedAgentTaskUrn(await loadAppUrn(ctx, t.appId), t.handle!);
     },
     taskNumber: (t: TaskRow) => String(t.taskNumber),
     status: (t: TaskRow) => t.status.toUpperCase(),
