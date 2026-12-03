@@ -57,6 +57,18 @@ describe('hadron_get_node on a federated URN (#700)', () => {
   });
 });
 
+describe('hadron_run_action on a federated URN (#700)', () => {
+  it.each([
+    'hrn:eventcode:acme.test:agent:code@other.example',
+    'hrn:node:acme.test:mem:loc@other.example',
+  ])('%s is refused [federation_not_supported]', async (urn) => {
+    const result = await call('hadron_run_action', { urn });
+    expect(result.isError).toBe(true);
+    expect(result.content[0]!.text).toMatch(/^\[federation_not_supported\] /);
+    expect(result.content[0]!.text).not.toMatch(/not found|local body|other\.example/i);
+  });
+});
+
 describe('the shared MCP error boundary codes a delegated federation refusal (#700)', () => {
   const refusal = (): unknown => {
     try {
