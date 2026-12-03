@@ -88,12 +88,28 @@ describe('#5907 record', () => {
       expect(w.messages).toHaveLength(1);
     } finally { unlinkSync(path); unlinkSync(join(dir, 'merge-train-push.json')); rmdirSync(dir); }
   });
-  it('recognises a previously posted receipt carrying the batch SHA', () => {
+  it('requires the receipt marker and signature, not just a member mention of the head', () => {
     const w = world();
     w.comments.get(5812)!.push(`Train batch landed on main: ${HEAD}; suite passed.`);
+    w.comments.get(5832)!.push(`Merge train batch ${HEAD}\nSuite: PASS; wall time: 240 seconds; dropped: #5879.\n\n${batch.signature}`);
+    train.recordTrain(w.run, batch);
+    expect(w.comments.get(5812)).toHaveLength(2);
+    expect(w.comments.get(5812)![1]).toContain(batch.signature);
+    expect(w.comments.get(5832)).toHaveLength(1);
+  });
+  it('recognises a receipt signed by a prior operator on takeover', () => {
+    const w = world();
+    w.comments.get(5812)!.push(`Merge train batch ${HEAD}\nSuite: PASS; wall time: 240 seconds; dropped: #5879.\n\n— Previous Operator`);
     train.recordTrain(w.run, batch);
     expect(w.comments.get(5812)).toHaveLength(1);
-    expect(w.comments.get(5832)).toHaveLength(1);
+  });
+  it('does not accept an unsigned or quoted marker as a receipt', () => {
+    const w = world();
+    w.comments.get(5812)!.push(`Merge train batch ${HEAD}\nAn unsigned note`);
+    w.comments.get(5832)!.push(`Discussion of Merge train batch ${HEAD}\n\n${batch.signature}`);
+    train.recordTrain(w.run, batch);
+    expect(w.comments.get(5812)).toHaveLength(2);
+    expect(w.comments.get(5832)).toHaveLength(2);
   });
   it('does not let an outsider comment suppress a signed batch receipt', () => {
     const w = world();
@@ -198,6 +214,7 @@ describe('#5907 record', () => {
   it('refuses a result missing its task or push time before calling external tools', () => {
     const w = world();
     expect(() => train.recordTrain(w.run, { ...batch, pushedAt: null })).toThrow(/invalid/);
+    expect(() => train.recordTrain(w.run, { ...batch, signature: 'unsigned' })).toThrow(/invalid/);
     expect(() => train.recordTrain(w.run, { ...batch, mergeTasks: {} })).toThrow(/invalid/);
     expect(w.calls).toEqual([]);
   });

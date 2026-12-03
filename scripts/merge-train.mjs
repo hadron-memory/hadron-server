@@ -439,7 +439,7 @@ export function recordTrain(run, batch, repo = DEFAULT_REPO) {
       prs.some((n) => !Number.isSafeInteger(n) || n < 1) || new Set(prs).size !== prs.length ||
       suite !== 'PASS' || !Number.isFinite(wallSeconds) || wallSeconds < 0 || !Array.isArray(dropped) ||
       dropped.some((n) => !Number.isSafeInteger(n) || n < 1) || (!Number.isFinite(Date.parse(pushedAt ?? '')) || Date.parse(pushedAt) > Date.now()) ||
-      typeof signature !== 'string' || !signature.trim() || !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo) ||
+      typeof signature !== 'string' || !/^— \S[^\n]*$/.test(signature) || !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo) ||
       !mergeTasks || prs.some((n) => !/^(?:AT\d+(?:\.\d+)+|[a-f0-9]{32})$/.test(mergeTasks[n] ?? '')) ||
       !prHeads || prs.some((n) => !/^[0-9a-f]{40}$/.test(prHeads[n] ?? '')))
     throw new DataError('invalid batch result');
@@ -481,7 +481,7 @@ export function recordTrain(run, batch, repo = DEFAULT_REPO) {
   } while (before !== null);
   const summary = `${marker}\nSuite: ${suite}; wall time: ${wallSeconds} seconds; dropped: ${dropped.length ? dropped.map((n) => `#${n}`).join(', ') : 'none'}.`;
   for (const n of prs) {
-    if (prior.get(n).some((c) => ['OWNER', 'MEMBER', 'COLLABORATOR'].includes(c.assoc) && c.body.includes(head))) continue;
+    if (prior.get(n).some((c) => ['OWNER', 'MEMBER', 'COLLABORATOR'].includes(c.assoc) && c.body.startsWith(`${marker}\n`) && /\n\n— \S[^\n]*$/.test(c.body))) continue;
     const result = run('gh', ['api', commentPath(n), '--method', 'POST', '-f', `body=${summary}\n\n${signature}`]);
     if (result.code !== 0) throw new DataError(`comment on #${n} failed`);
   }
