@@ -1448,7 +1448,8 @@ function lastFenceInContainer(text: string): boolean {
  *  - both: a bare run closes a fence in the readers that hold one open (on a run at least as long, of its own character);
  *  - CommonMark only (marked closed the fence on a line CommonMark reads as code): a run followed by a character is code to a reader
  *    with a fence open, so it brings marked's parity back, and a bare run after it closes both;
- *  - marked only: a backtick run whose info string holds a backtick is no opener in CommonMark and closes marked's fence.
+ *  - marked only: a backtick run whose info string holds a backtick is no opener in CommonMark and closes marked's fence; for a tilde fence
+ *    (#5852), a blank line, an empty list item and the tilde run indented into it.
  * At most {@link MAX_CLOSE_CANDIDATES} candidates are tried, each by two scans, so a call runs at most 2 + 2 * 8 scans however long the text is.
  * Nothing is added when the probe is live already, and a text with no fence run in it comes back as the same string. A fence still open inside a list
  * item or a quote (the last fence line carries a container marker or is indented under a list item) is left as it is: a column-0 closer there would
@@ -1470,15 +1471,30 @@ export function closeFenceAtEnd(text: string): string {
   for (const m of text.matchAll(/`{3,}|~{3,}/g)) if (m[0].length > k) k = m[0].length;
   const bare = (c: string): string => c.repeat(k);
   const inert = (c: string): string => (c === '`' ? `${bare(c)}~` : `${bare(c)}x`);
-  const candidates: string[][] = hiddenCm && hiddenMk
-    ? [[bare('`')], [bare('~')], [bare('`'), bare('~')], [bare('~'), bare('`')]]
+  // A candidate's closing lines, and (#5852) the lines CommonMark's walk judges in their place when the walk does not model them.
+  const candidates: { closingLines: string[]; commonmarkProbeLines?: string[] }[] = hiddenCm && hiddenMk
+    ? [[bare('`')], [bare('~')], [bare('`'), bare('~')], [bare('~'), bare('`')]].map((closingLines) => ({ closingLines }))
     : hiddenCm
-      ? [[inert('`'), bare('`')], [inert('~'), bare('~')]]
-      : [[`${bare('`')}~\``]];
+      ? [[inert('`'), bare('`')], [inert('~'), bare('~')]].map((closingLines) => ({ closingLines }))
+      : [
+        { closingLines: [`${bare('`')}~\``] },
+        // #5852: a tilde fence only marked holds open (CommonMark closed it on the run then a tab) has no line of its own: a tilde run opens a
+        // fence in CommonMark whatever follows it. Inside a list item the run closes marked's fence (the marker line is code to marked, and the
+        // run is indented two spaces), while in CommonMark it opens a fence in the item. That fence and the item end at the first non-blank line
+        // indented less than two spaces, which is the anchor `render.ts` writes at column 0 after a blank line. The blank line before the marker
+        // ends a paragraph, which would read the marker as a heading underline. The walk does not place a fence opened on an item's
+        // continuation line in the item, so CommonMark is judged on the item's one-line form, `- ~~~`: after a blank line the two are the same
+        // item holding the same empty fence (CommonMark 5.2, an item that starts with a blank line; fenceCloser5557.test.ts parses both).
+        // Only a tilde fence reaches this candidate: a backtick fence marked holds open is closed by the one above (pinned there too).
+        // The lines are seen, as the inert lines above are: marked shows a blank line and `-` at the end of the author's code block, and
+        // CommonMark and markdown-it an empty bullet holding an empty code block. A visible stray is the price of a live anchor.
+        { closingLines: ['', '-', `  ${bare('~')}`], commonmarkProbeLines: ['', `- ${bare('~')}`] },
+      ];
   const sep = text.endsWith('\n') ? '' : '\n';
-  for (const lines of candidates.slice(0, MAX_CLOSE_CANDIDATES)) {
-    const t = `${text}${sep}${lines.join('\n')}`;
-    if (!hidden(t, 'commonmark') && !hidden(t, 'marked')) return t;
+  for (const { closingLines, commonmarkProbeLines } of candidates.slice(0, MAX_CLOSE_CANDIDATES)) {
+    const t = `${text}${sep}${closingLines.join('\n')}`;
+    const probe = commonmarkProbeLines ? `${text}${sep}${commonmarkProbeLines.join('\n')}` : t;
+    if (!hidden(probe, 'commonmark') && !hidden(t, 'marked')) return t;
   }
   // The anchor stays swallowed in a reader, as it was before this pass; the text is unchanged. Fixed text: no body, no length.
   console.warn('spec_document_fence_close_failed: no closing lines leave the next anchor live; the body is shown as authored');
