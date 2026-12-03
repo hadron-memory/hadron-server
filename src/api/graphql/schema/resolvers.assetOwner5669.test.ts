@@ -65,6 +65,65 @@ describe('#5669 asset gates preserve caller authority', () => {
   });
 });
 
+// #5885 (rows 1-8): the cross-memory `Node.asset` read. The parent node sits in a separately readable memory, so the
+// asset's own memory is re-gated through `canReadMemory(projectAuthContext(ctx))`. Only the principal and the owner-Agent
+// subscription change between rows; the App, memories, owner, installation and asset are constant.
+describe('#5885 Node.asset cross-memory: subscription state per principal', () => {
+  type State = 'live' | 'revoked' | 'expired' | 'not activated';
+  const states: State[] = ['live', 'revoked', 'expired', 'not activated'];
+  const setState = async (state: State) => {
+    const memory = await db.memory.findUniqueOrThrow({ where: { id: memoryId } });
+    const data = state === 'live' ? { activatedAt: new Date(), revokedAt: null, expiresAt: null }
+      : state === 'revoked' ? { activatedAt: new Date(), revokedAt: new Date(), expiresAt: null }
+      : state === 'expired' ? { activatedAt: new Date(Date.now() - 60_000), revokedAt: null, expiresAt: new Date(Date.now() - 1000) }
+      : { activatedAt: null, revokedAt: null, expiresAt: null };
+    await db.agentSubscription.update({ where: { userId_agentId: { userId: ownerId, agentId: memory.userMemoryOfAgentId! } }, data });
+  };
+  const parentNode = async (assetRef = assetId) => {
+    const parent = await db.memory.create({ data: { id: generateId(), organizationId: (await db.memory.findUniqueOrThrow({ where: { id: memoryId } })).organizationId, urn: `asset-owner-5669:parent-${generateId().slice(-6).toLowerCase()}`, name: 'parent', class: 'knowledge' } });
+    expect(parent.id).not.toBe(memoryId); // cross-memory: the same-memory branch skips the second gate
+    return { memoryId: parent.id, data: { asset: { id: assetRef } } };
+  };
+  const principal = async (kind: 'session' | 'run'): Promise<Context> => {
+    const memory = await db.memory.findUniqueOrThrow({ where: { id: memoryId } });
+    if (kind === 'run') return { db, ...runAuthContext({ id: generateId(), appId, userId: ownerId, organizationId: memory.organizationId }) } as Context;
+    const sessionId = generateId();
+    await db.session.create({ data: { id: sessionId, appId, userId: ownerId, agentId: memory.userMemoryOfAgentId, memoryId } });
+    return context({ sessionId });
+  };
+
+  it.each(states)('direct owner (verified user key, no binding), subscription %s: asset returned', async (state) => {
+    await setState(state);
+    expect((await typeResolvers.Node.asset(await parentNode(), {}, context()))?.id).toBe(assetId);
+  });
+
+  for (const kind of ['session', 'run'] as const) {
+    it.each(states)(`${kind} principal for the owner, matching App, subscription %s`, async (state) => {
+      // the live counterpart on the same fixture first: the refusal below is the subscription's, not a missing App/memory/asset
+      await setState('live');
+      const node = await parentNode();
+      const ctx = await principal(kind);
+      expect((await typeResolvers.Node.asset(node, {}, ctx))?.id).toBe(assetId);
+      await setState(state);
+      const got = await typeResolvers.Node.asset(node, {}, ctx);
+      if (state === 'live') expect(got?.id).toBe(assetId);
+      else expect(got).toBeNull();
+    });
+  }
+
+  it('controls: another user\'s unreadable asset, a deleted asset and a missing asset all give null', async () => {
+    const memory = await db.memory.findUniqueOrThrow({ where: { id: memoryId } });
+    const other = await db.user.create({ data: { handle: 'assetother5885' } });
+    const theirs = await db.memory.create({ data: { id: generateId(), organizationId: memory.organizationId, urn: `asset-owner-5669:theirs`, name: 'theirs', class: 'personal', userId: other.id, appId, userMemoryOfAgentId: memory.userMemoryOfAgentId } });
+    const theirAsset = await db.asset.create({ data: { id: generateId(), memoryId: theirs.id, filename: 't.pdf', mimeType: 'application/pdf', sizeBytes: 1, storageKey: 't.pdf', scanStatus: 'CLEAN', uploadedBy: other.id } });
+    const gone = await db.asset.create({ data: { id: generateId(), memoryId, filename: 'g.pdf', mimeType: 'application/pdf', sizeBytes: 1, storageKey: 'g.pdf', scanStatus: 'CLEAN', uploadedBy: ownerId, deletedAt: new Date() } });
+    expect((await typeResolvers.Node.asset(await parentNode(), {}, context()))?.id).toBe(assetId); // reachable control
+    expect(await typeResolvers.Node.asset(await parentNode(theirAsset.id), {}, context())).toBeNull();
+    expect(await typeResolvers.Node.asset(await parentNode(gone.id), {}, context())).toBeNull();
+    expect(await typeResolvers.Node.asset(await parentNode(generateId()), {}, context())).toBeNull();
+  });
+});
+
 // #5807 item 3: the three write doors that judge the caller's write or manage authority keep the session binding.
 // A subscription-revoked owner is admitted only as the direct owner; a bound or refused session is not that caller.
 type BoundKind = 'session' | 'refused' | 'request-session' | 'request-refused';
