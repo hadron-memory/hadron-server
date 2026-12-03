@@ -47,6 +47,25 @@ async function tokenIsShared(tx: Prisma.TransactionClient, appId: string, worker
   return others.some((o) => mentionTokenOf(o.name) === token);
 }
 
+/**
+ * An episode is forgotten when its mark is gone or replaced, judged on the database and not on what this pass happened to read: a
+ * failed page, or a worker briefly active inside the window, must not make an unchanged episode warn again.
+ */
+async function forgetEndedEpisodes(db: PrismaClient): Promise<void> {
+  if (warnedEpisodes.size === 0) return;
+  try {
+    const ids = [...new Set([...warnedEpisodes].map((k) => k.split(':')[0]))];
+    const marks = await db.workerAvailability.findMany({
+      where: { workerId: { in: ids }, state: 'unavailable', reason: 'stalled', setBy: 'stall-rule' },
+      select: { workerId: true, setAt: true },
+    });
+    const live = new Set(marks.map((m) => `${m.workerId}:${m.setAt.getTime()}:`));
+    for (const k of warnedEpisodes) if (!live.has(k.slice(0, k.lastIndexOf(':') + 1))) warnedEpisodes.delete(k);
+  } catch {
+    // keep everything: a failed read must not repeat a warning
+  }
+}
+
 /** Stalled records per page. Mutable only so a test can exercise a page boundary with a few workers (like `CHAT_FILTER_SCAN`). */
 export const STALL_PROBE_PAGE = { size: 200 };
 
@@ -56,9 +75,8 @@ export const STALL_PROBE_PAGE = { size: 200 };
  */
 const warnedEpisodes = new Set<string>();
 
-function warnOncePerEpisode(seen: Set<string>, workerId: string, setAt: Date, kind: string, message: string): void {
+function warnOncePerEpisode(workerId: string, setAt: Date, kind: string, message: string): void {
   const key = `${workerId}:${setAt.getTime()}:${kind}`;
-  seen.add(key);
   if (warnedEpisodes.has(key)) return;
   warnedEpisodes.add(key);
   console.warn(message);
@@ -69,7 +87,6 @@ export async function probeStalledWorkers(db: PrismaClient, now: Date): Promise<
   // Dynamic on purpose: resolvers.teamChat.js imports the stall evaluator's module graph, so a static import here would be a cycle.
   const { postSystemNotice } = await import('../../api/graphql/schema/resolvers.teamChat.js');
   let posted = 0;
-  const seenWarnings = new Set<string>();
   let after: string | null = null;
   for (;;) {
     const page: { workerId: string; setAt: Date; worker: { id: string; name: string; slug: string; appId: string } }[] = await db.workerAvailability.findMany({
@@ -118,11 +135,11 @@ export async function probeStalledWorkers(db: PrismaClient, now: Date): Promise<
         // cannot be addressed. A token shared with another live worker is judged in the claim, under the App's worker-name
         // lock (the one a cast takes), so a worker cast meanwhile cannot slip in between the check and the post.
         if (!token) {
-          warnOncePerEpisode(seenWarnings, r.workerId, r.setAt, 'no-token', `[stall-probe] worker ${r.workerId} has no mention token; not probed`);
+          warnOncePerEpisode(r.workerId, r.setAt, 'no-token', `[stall-probe] worker ${r.workerId} has no mention token; not probed`);
           continue;
         }
         if ((rosters.get(r.worker.appId)?.get(token) ?? 0) > 1) {
-          warnOncePerEpisode(seenWarnings, r.workerId, r.setAt, 'shared-token', `[stall-probe] worker ${r.workerId} shares its mention token with another worker; not probed`);
+          warnOncePerEpisode(r.workerId, r.setAt, 'shared-token', `[stall-probe] worker ${r.workerId} shares its mention token with another worker; not probed`);
           continue;
         }
         const ok = await postSystemNotice(
@@ -149,7 +166,7 @@ export async function probeStalledWorkers(db: PrismaClient, now: Date): Promise<
             // Serialize with a cast (cor:agt:020:02 naming): the roster read below sees every committed cast, and a later one waits.
             await lockWorkerNames(tx, r.worker.appId);
             if (await tokenIsShared(tx, r.worker.appId, r.workerId, token)) {
-              warnOncePerEpisode(seenWarnings, r.workerId, r.setAt, 'shared-token', `[stall-probe] worker ${r.workerId} shares its mention token with another worker; not probed`);
+              warnOncePerEpisode(r.workerId, r.setAt, 'shared-token', `[stall-probe] worker ${r.workerId} shares its mention token with another worker; not probed`);
               return false;
             }
             return true;
@@ -163,6 +180,6 @@ export async function probeStalledWorkers(db: PrismaClient, now: Date): Promise<
     }
     if (page.length < STALL_PROBE_PAGE.size) break;
   }
-  for (const k of warnedEpisodes) if (!seenWarnings.has(k)) warnedEpisodes.delete(k); // an episode that ended is forgotten
+  await forgetEndedEpisodes(db);
   return posted;
 }

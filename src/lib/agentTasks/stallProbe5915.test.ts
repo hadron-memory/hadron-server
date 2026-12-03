@@ -240,9 +240,13 @@ describe('#5915 the liveness probe', () => {
     });
     await holding;
     const probing = probeStalledWorkers(db, new Date());
-    // The probe is now waiting at the name lock (a row lock on the App, held by the cast): poll pg_locks for a waiter, not a sleep.
+    // The probe is now waiting at the name lock: poll for a session blocked on exactly lockWorkerNames' statement (the App row,
+    // FOR NO KEY UPDATE), not for any waiter, and not a sleep.
     for (let i = 0; ; i++) {
-      const [{ n }] = await db.$queryRaw<{ n: bigint }[]>`SELECT count(*) AS n FROM pg_locks WHERE NOT granted AND pid <> pg_backend_pid()`;
+      const [{ n }] = await db.$queryRaw<{ n: bigint }[]>`
+        SELECT count(*) AS n FROM pg_stat_activity
+        WHERE datname = current_database() AND pid <> pg_backend_pid() AND wait_event_type = 'Lock'
+          AND query LIKE 'SELECT id FROM apps WHERE id = %FOR NO KEY UPDATE%'`;
       if (n > 0n) break;
       if (i > 200) throw new Error('the probe never reached the name lock');
       await new Promise((r) => setTimeout(r, 25));

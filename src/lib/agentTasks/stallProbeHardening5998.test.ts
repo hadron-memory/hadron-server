@@ -103,3 +103,19 @@ describe('#5998 item 3: a worker that cannot be addressed warns once per episode
     expect(await probes(A)).toEqual([]);
   });
 });
+
+describe('#5998 item 3 (seat F1): the episode is remembered across a failed page and a briefly active worker', () => {
+  it('a successful, a failed and a successful pass over one unchanged episode log the warning once', async () => {
+    await stalled(A, 'Anne', 'anne');
+    await stalled(A, 'Anne!', 'anne-2'); // shares the token
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    await probeStalledWorkers(db, new Date());
+    const real = db.agentTaskStallSchedule.findMany.bind(db.agentTaskStallSchedule);
+    const spy = vi.spyOn(db.agentTaskStallSchedule, 'findMany').mockRejectedValueOnce(new Error('boom') as never);
+    await probeStalledWorkers(db, new Date());
+    spy.mockImplementation(real as never);
+    await probeStalledWorkers(db, new Date());
+    expect(warn.mock.calls.map((c) => String(c[0])).filter((l) => l.includes('shares its mention token'))).toHaveLength(2); // once per worker
+  });
+});
