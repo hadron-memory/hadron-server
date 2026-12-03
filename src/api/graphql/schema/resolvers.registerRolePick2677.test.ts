@@ -39,6 +39,14 @@ const lastAssigned = (w: { id: string }, m: number) =>
   db.agentTeamEvent.create({ data: { appId: app.id, type: 'task.assigned', subjectWorkerId: w.id, createdAt: at(m), payload: { assignee: { workerId: w.id } } } });
 const node = (memoryId: string, loc: string, extra: Record<string, unknown> = {}) =>
   db.node.create({ data: { id: generateId(), memoryId, loc, name: loc, content: '# x', ...extra } });
+/** #5776: step 3 routes to workers whose role Agent subscribes (by ticker name) to a live ticker carrying the code. */
+let subCount = 0;
+async function subscribeAgent(agentId: string, code = CODE) {
+  const name = `Sub ${++subCount}`;
+  await db.appAgent.upsert({ where: { appId_agentId: { appId: app.id, agentId } }, create: { appId: app.id, agentId }, update: {} });
+  await db.agentTickerSubscription.create({ data: { agentId, name, normalizedName: name.toLowerCase() } });
+  await db.ticker.create({ data: { id: generateId(), appId: app.id, name, slug: `s-${generateId().slice(-8)}`, ownerUserId: admin.id, tickCode: 'tick.r2677', cadenceSeconds: 600, reasons: [code] } });
+}
 async function roleAgent(name: string, parent?: string) {
   const a = await M.createAgent({}, { orgRef: org.id, name }, ctx(admin.id));
   if (parent) await db.agent.update({ where: { id: a.id }, data: { extendsAgentId: parent } });
@@ -109,7 +117,7 @@ describe('#2677 matchable and named-retired pins', () => {
   });
 });
 
-describe('#2677 routing order: named, role holder, coordinator, managers, empty', () => {
+describe('#2677 routing order: named, role holder, subscriber, managers, empty', () => {
   it('a named worker wins over the least-recently-assigned holder only when it is a candidate AND free (cor:agt:110:05)', async () => {
     const holder = await worker('Holder'); const named = await worker('Named', teamAgentId, 'engineer'); await bind(holder); await bind(named);
     await lastAssigned(named, 9); // the pick would choose Holder
@@ -126,14 +134,15 @@ describe('#2677 routing order: named, role holder, coordinator, managers, empty'
     expect(ids(await pick(admin.id, { workerRef: outside.id }))).toEqual([`WORKER:${holder.id}`]);
   });
 
-  it('no role holder: the coordinator role holders, picked by compareRank, role read case-insensitively from the open session placement', async () => {
+  it('no role holder: the workers whose role Agent subscribes to the code, picked by compareRank, whatever their role (#5776)', async () => {
     const roleless = await roleAgent('Other'); // holds no task: never a role holder
+    await subscribeAgent(roleless.id);
     const c1 = await worker('Cora', roleless.id, 'Coordinator'); const c2 = await worker('Dina', roleless.id, 'coordinator'); const eng = await worker('Eve', roleless.id, 'engineer');
     for (const w of [c1, c2, eng]) await bind(w, roleless.id);
-    await lastAssigned(c1, 5);
+    await lastAssigned(c1, 5); await lastAssigned(eng, 3);
     expect(ids(await pick(admin.id))).toEqual([`WORKER:${c2.id}`]);
     await db.worker.update({ where: { id: c2.id }, data: { retiredAt: at(0) } });
-    expect(ids(await pick(admin.id))).toEqual([`WORKER:${c1.id}`]);
+    expect(ids(await pick(admin.id))).toEqual([`WORKER:${eng.id}`]);
   });
 
   // Gate ruling 3 (#2458): a worker with an open session is judged on that session's Agent, not the live row.
@@ -163,9 +172,10 @@ describe('#2677 routing order: named, role holder, coordinator, managers, empty'
     expect((await pick(admin.id, { workerRef: w.id })).entries.every((e: any) => e.kind === 'USER')).toBe(true);
   });
 
-  it('session placement: the coordinator read gate is applied to the session Agent, in both directions', async () => {
+  it('session placement: the subscriber read gate is applied to the session Agent, in both directions', async () => {
     const taskless = await roleAgent('Taskless');
     const foreign = await foreignAgent();
+    await subscribeAgent(taskless.id); await subscribeAgent(foreign);
     const a = await worker('Cora', teamAgentId, 'coordinator'); await bindAs(a, foreign, 'coordinator'); // session Agent unreadable
     expect((await pick(admin.id)).entries.every((e: any) => e.kind === 'USER')).toBe(true);
     await db.session.updateMany({ where: { workerId: a.id }, data: { endedAt: new Date() } });
@@ -174,14 +184,15 @@ describe('#2677 routing order: named, role holder, coordinator, managers, empty'
     expect(ids(await pick(admin.id))).toEqual([`WORKER:${b.id}`]);
   });
 
-  it('an unregistered code has no candidates but still routes to a readable coordinator, not the managers', async () => {
+  it('an unregistered code has no candidates but still routes to a readable subscriber, not the managers', async () => {
     const roleless = await roleAgent('Other');
+    await subscribeAgent(roleless.id, 'no.such.code');
     const c = await worker('Cora', roleless.id, 'coordinator'); await bindAs(c, roleless.id, 'coordinator');
     const r = await (resolvers.Query as any).registerRolePick({}, { appRef: app.id, code: 'no.such.code' }, ctx(admin.id));
     expect(ids(r)).toEqual([`WORKER:${c.id}`]);
   });
 
-  it('no coordinator either: every App manager as USER entries in the helper order, only for a manager caller', async () => {
+  it('no subscriber either: every App manager as USER entries in the helper order, only for a manager caller', async () => {
     await db.appMember.create({ data: { appId: app.id, userId: outsider.id, role: 'owner' } });
     const r = await pick(admin.id);
     expect(r.entries.every((e: any) => e.kind === 'USER')).toBe(true);

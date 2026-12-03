@@ -4,6 +4,8 @@ import { type Context, requireReadableAgent, withoutRequestCaches } from './reso
 import { loadRoleCandidates } from './resolvers.registerRoleCandidates.js';
 import { AgentNotFoundError } from '../../../lib/entityRef/errors.js';
 import { appManagerUserIds, managesApp } from '../../../lib/auth/appManagement.js';
+import { resolveRoleAgentTickers } from '../../../lib/tickers/roleAgentSubscriptions.js';
+import { SUBSCRIBABLE_ALARM_TYPES, ALARM_REASON_PREFIX } from '../../../lib/tickers/alarmReasons.js';
 import { compareRank, loadWorkerWorkStates, matchable } from '../../../lib/agentTasks/matcher.js';
 
 type Entry = { kind: 'WORKER' | 'USER'; id: string };
@@ -12,6 +14,26 @@ async function agentReadable(tx: Prisma.TransactionClient, c: Context, agentId: 
   const agent = await tx.agent.findUnique({ where: { id: agentId } });
   try { await requireReadableAgent(c, agent, agentId); return true; }
   catch (e) { if (e instanceof AgentNotFoundError) return false; throw e; }
+}
+
+const CLOSED_REASONS = ['read-team-channel', 'every-tick', 'live-check'];
+
+/** Whether a ticker's stored reason names this code: the code itself, or its alarm spelling (a retired alarm kind never matches). */
+function reasonNamesCode(reason: string, code: string): boolean {
+  if (CLOSED_REASONS.includes(reason)) return false;
+  if (reason === `${ALARM_REASON_PREFIX}${code}`) return SUBSCRIBABLE_ALARM_TYPES.includes(code);
+  return reason === code;
+}
+
+/** The workers (ids) whose Agent chain selects, by name, a live ticker of this App that carries `code` (#5793's resolution). */
+async function subscribedWorkerIds(
+  tx: Prisma.TransactionClient, appId: string, states: Array<{ id: string }>, agentOf: Map<string, string>, code: string,
+): Promise<string[]> {
+  // createdAt is not on the matcher's state; the subscription's effective time needs it (#5793).
+  const rows = await tx.worker.findMany({ where: { id: { in: states.map((w) => w.id) }, appId }, select: { id: true, createdAt: true } });
+  const workers = rows.flatMap((w) => { const agentId = agentOf.get(w.id); return agentId ? [{ id: w.id, agentId, createdAt: w.createdAt }] : []; });
+  const subs = await resolveRoleAgentTickers(tx, appId, workers);
+  return [...new Set(subs.filter((s) => s.ticker.reasons.some((r) => reasonNamesCode(r, code))).map((s) => s.workerId))];
 }
 
 export const registerRolePickQueries = {
@@ -39,15 +61,21 @@ export const registerRolePickQueries = {
         const hit = pickOne(candidates.filter((x) => x.depth === depth).map((x) => x.worker.id));
         if (hit.length) return result(hit);
       }
-      // 3. The coordinator role holders (placement role, case-insensitive), picked the same way.
-      const coordinators: string[] = [];
-      for (const w of states) {
-        if ((w.role ?? '').toLowerCase() !== 'coordinator') continue;
-        const agentId = agentOf.get(w.id);
-        if (agentId && await agentReadable(tx, c, agentId)) coordinators.push(w.id);
+      // 3. One worker whose role Agent subscribes to this code (cor:agt:110:05 step 3, #5776): a ticker of this App
+      //    carries the code as a reason and the worker's Agent chain selects that ticker by name (#5793). No role is
+      //    searched by its name and the reporting line is never used. Eligibility is the matcher's (above); the Agent
+      //    must be readable to the caller, so a subscription never grants a read and never perturbs the pick.
+      //    Deliberate (Holger, 2026-11-22, ruling 0270; Decided in cor:agt:110:05): the literal `coordinator`
+      //    fallback is gone. Until a role Agent selects a ticker carrying the code, a code with no step 1 or 2
+      //    candidate falls to the App's managers (step 4). Not a regression; there is no migration and no flag.
+      const subscribers = await subscribedWorkerIds(tx, appId, states, agentOf, args.code);
+      const readable: string[] = [];
+      for (const id of subscribers) {
+        const agentId = agentOf.get(id);
+        if (agentId && await agentReadable(tx, c, agentId)) readable.push(id);
       }
-      const coord = pickOne(coordinators);
-      if (coord.length) return result(coord);
+      const subscriber = pickOne(readable);
+      if (subscriber.length) return result(subscriber);
       // 4. The App's managers, users, in the helper's order; only a manager caller sees them.
       if (await managesApp({ ...c, db: tx } as never, app as never)) {
         return result((await appManagerUserIds(tx, app as never)).map((id) => ({ kind: 'USER' as const, id })));

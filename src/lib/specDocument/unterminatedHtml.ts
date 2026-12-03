@@ -1184,11 +1184,12 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
     // A block-level tag at the head of a line (type 6), or a complete tag alone on its line that does not interrupt a paragraph (type 7),
     // starts an HTML block that runs to the next blank line.
     if (startsLine(i)) {
+      // The tag is complete on one line and nothing but blanks follows it there (#5465: one condition for both type 7 branches).
+      const aloneOnItsLine = !text.slice(i, tagEnd).includes('\n') && text.slice(tagEnd, lineEndAt(tagEnd)).trim() === '';
       if (BLOCK6_NAMES.has(name)) raw(containerEnd(i, true));
-      else if ((!TYPE1_NAMES.has(name) || (isEnd && model === 'commonmark')) && !text.slice(i, tagEnd).includes('\n') && text.slice(tagEnd, lineEndAt(tagEnd)).trim() === '' && !interrupts()) {
+      else if ((!TYPE1_NAMES.has(name) || (isEnd && model === 'commonmark')) && aloneOnItsLine && !interrupts()) {
         raw(containerEnd(i, true));
-      } else if (isEnd && model === 'marked' && i >= rawUntil && lineContainers.length === 0
-        && !text.slice(i, tagEnd).includes('\n') && text.slice(tagEnd, lineEndAt(tagEnd)).trim() === '' && !interrupts()) {
+      } else if (isEnd && model === 'marked' && i >= rawUntil && lineContainers.length === 0 && aloneOnItsLine && !interrupts()) {
         // #5323 — reached for a type 1 end tag alone on its line (any other name took the branch above): it starts a type 7 block in
         // CommonMark and markdown-it, and none in marked, which reads the block's later lines as markup: a fence opener there that nothing
         // closes takes the anchor in marked alone. It is written as character references, which the other readers' block passes on raw and
@@ -1344,15 +1345,25 @@ function markedClosedFenceEnd(text: string, from: number): number {
  * side for bytes; the over-escape check pins it).
  */
 function markedFenceUnder(text: string, from: number, to: number): number {
-  // After a list item's marker line, an indented fence is the item's content, which the item ends: only a fence at the line head counts.
-  let listed = false;
+  // After a list item's marker line, a fence indented to the item's content column is the item's content, which the item ends (#5465: a fence
+  // indented less than that column is not): `listedCol` is that column, or 0 before any marker line.
+  let listedCol = 0;
   for (let s = from + 1; s < to;) {
     const f = markedUnclosedFenceAfter(text, s);
-    if (f !== -1) return fenceRunBefore(text, f, text.lastIndexOf('\n', from - 1) + 1) || (listed && f > s) ? -1 : f;
+    if (f !== -1) return (fenceRunBeforeMayClose(text, f, text.lastIndexOf('\n', from - 1) + 1) || (listedCol > 0 && f - s >= listedCol)) ? -1 : f;
     const e = text.indexOf('\n', s);
     const line = text.slice(s, e === -1 ? text.length : e);
     if (/^ {0,3}(?:`{3,}|~{3,}|<)/.test(line)) return -1;
-    if (/^ {0,3}(?:[-*+]|\d{1,9}[.)])(?:[ \t]|\r?$)/.test(line)) listed = true;
+    const item = /^( {0,3})([-*+]|\d{1,9}[.)])([ \t]*)/.exec(line);
+    if (item !== null && /^(?:[ \t]|\r?$)/.test(line.slice(item[1].length + item[2].length))) {
+      // Content starts after the marker and the blanks that follow it (one to four columns; five or more is indented code, so the column is one past
+      // the marker). A tab advances to the next multiple of four (CommonMark), so the blanks are measured in columns, not characters.
+      const markerEnd = item[1].length + item[2].length;
+      let col = markerEnd;
+      for (const ch of item[3]) col = ch === '\t' ? col + 4 - (col % 4) : col + 1;
+      const gap = col - markerEnd;
+      listedCol = markerEnd + (gap >= 1 && gap <= 4 ? gap : 1);
+    }
     if (e === -1) return -1;
     s = e + 1;
   }
@@ -1362,15 +1373,25 @@ function markedFenceUnder(text: string, from: number, to: number): number {
 /**
  * #5323 (fuzz at 2c4cc253) — whether the text before `before` holds a run of the fence character at `at` no longer than the run there: a fence
  * that run opened (at the head of a line, or after a declaration's `>` in marked) would be closed by the line at `at`, which is then a closer and
- * must stay. The walk does not follow every such fence (a construct may run across its opener), so any run counts.
+ * must stay. The walk does not follow every such fence (a construct may run across its opener), so any run counts. It scans the whole prefix
+ * for each candidate, so it is called only for a fence the caller is about to escape.
  */
-function fenceRunBefore(text: string, at: number, before: number): boolean {
+function fenceRunBeforeMayClose(text: string, at: number, before: number): boolean {
   const c = text[at]!;
   let len = 0;
   while (text[at + len] === c) len += 1;
   const runs = text.slice(0, before).match(c === '~' ? /~{3,}/g : /`{3,}/g) ?? [];
   return runs.some((r) => r.length <= len);
 }
+
+/** #5323 — a line that is a type 1 end tag alone (up to three spaces before it), built from {@link TYPE1_NAMES} so the two cannot drift (#5465). */
+const TYPE1_END_TAG_LINE = new RegExp(`^ {0,3}<\\/(?:${[...TYPE1_NAMES].join('|')})[ \\t]*>$`, 'i');
+/**
+ * #5323 — a line above a type 1 end tag that leaves no paragraph open: a setext underline, an ATX heading, a thematic break (`*` or `_`, #5465) or
+ * a fence's own line (a closed fence's closer, #5465).
+ */
+const LEAVES_NO_PARAGRAPH_OPEN =
+  /^ {0,3}(?:(?:=+|-+)[ \t]*|#{1,6}(?:[ \t].*)?|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,}|(?:`{3,}|~{3,})[ \t]*)\r?$/;
 
 /**
  * #5323 — {@link markedFenceUnder} for a type 1 end tag that ends a bogus comment (`<!` at `at`, its `>` at `close`) on a later line: the tag
@@ -1384,12 +1405,17 @@ function markedFenceBehindBogus(text: string, at: number, close: number): number
   while (brk > at && text[brk] !== '\n') brk -= 1;
   if (brk === at) return -1;
   const ls = brk + 1;
-  if (!/^ {0,3}<\/(?:script|style|textarea|pre)[ \t]*>$/i.test(text.slice(ls, close + 1))) return -1;
+  if (!TYPE1_END_TAG_LINE.test(text.slice(ls, close + 1))) return -1;
   const nl = text.indexOf('\n', close);
   const le = nl === -1 ? text.length : nl;
   if (text.slice(close + 1, le).trim() !== '') return -1;
   const above = text.slice(text.lastIndexOf('\n', ls - 2) + 1, ls - 1);
-  if (!(above.trim() === '' || /^ {0,3}(?:=+|-+)[ \t]*\r?$/.test(above) || /^ {0,3}#{1,6}(?:[ \t]|\r?$)/.test(above))) return -1;
+  const aboveStart = text.lastIndexOf('\n', ls - 2) + 1;
+  if (!(above.trim() === '' || LEAVES_NO_PARAGRAPH_OPEN.test(above))) return -1;
+  // A fence line above counts only as a closer (#5465): one that a run of its character no longer than it, earlier, can have opened. An opener
+  // there takes the end tag and everything after it as code in every reader, so nothing diverges and nothing is escaped.
+  const fenceAt = /^ {0,3}(?:`{3,}|~{3,})[ \t]*\r?$/.test(above) ? aboveStart + above.search(/[`~]/) : -1;
+  if (fenceAt !== -1 && !fenceRunBeforeMayClose(text, fenceAt, aboveStart)) return -1;
   const blank = /\n[ \t\r]*\n/g;
   blank.lastIndex = ls;
   const m = blank.exec(text);
