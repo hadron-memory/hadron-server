@@ -1,3 +1,4 @@
+import { GraphQLError } from 'graphql';
 import { findUnstorableText, unstorableTextMessage } from '../lib/unstorableTextInput.js';
 import { isTaskRoleRunnableViolation, TASK_ROLE_NOT_RUNNABLE_MESSAGE } from '../lib/instructionRoles.js';
 import { jsonKeyReservedMessage, reservedJsonKeyArgPath } from '../lib/jsonKeyReserved.js';
@@ -66,6 +67,17 @@ export function reservedJsonKeyRefusal(args: Record<string, unknown>): ReturnTyp
   // #5733 PR 2 (BLIND F5): judged directly, with no try/catch, so no unrelated exception can be relabelled as this refusal.
   const path = reservedJsonKeyArgPath(args);
   return path === null ? null : refusalResult(`[json_key_reserved] ${jsonKeyReservedMessage(path)}`);
+}
+
+/**
+ * #5751: a delegated resolver's JSON_KEY_RESERVED refusal, answered in the same `[json_key_reserved] <path>: …` form as the
+ * inline node writers ({@link reservedJsonKeyRefusal}), so an MCP caller reads one code whichever door refused the key.
+ * The text is rebuilt from `extensions.path`, never copied from the error, so it names the path and never a value.
+ */
+function delegatedJsonKeyReservedResult(error: unknown): ReturnType<typeof refusalResult> | null {
+  if (!(error instanceof GraphQLError) || error.extensions?.code !== 'JSON_KEY_RESERVED') return null;
+  const path = error.extensions.path;
+  return typeof path === 'string' ? refusalResult(`[json_key_reserved] ${jsonKeyReservedMessage(path)}`) : null;
 }
 
 /**
@@ -152,6 +164,8 @@ export function toolErrorResult(
   if (error instanceof NodeContentTooLargeError) return nodeContentLimitResult(error);
   if (error instanceof TemplateArgsTooDeepError) return templateArgsDepthResult(error);
   if (error instanceof FieldNotDeclaredError) return fieldNotDeclaredResult(error);
+  const reservedKey = delegatedJsonKeyReservedResult(error);
+  if (reservedKey) return reservedKey;
   const attestation = attestationRefusalResult(error);
   if (attestation) return attestation;
   // #5489 review: the task-role CHECK's refusal answers typed, never as a fault carrying the driver's text.
