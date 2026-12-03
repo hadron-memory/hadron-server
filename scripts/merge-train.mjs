@@ -378,8 +378,10 @@ export function sleepSync(ms) {
 /**
  * #5954 — `run`, with a command that exits {@link TRANSPORT_EXIT} run again after `wait(READ_RETRY_WAIT_MS)`, at most
  * {@link READ_TRIES} tries in all; the last answer is returned as it is, so a third 7 still fails the read with its exit
- * code. Every other code is returned at once. Safe only because every command this script runs is a read (`gh api`
- * GETs, `hadron team task list`, `team events`, `team pr readiness`): a write must never go through this.
+ * code. Every other code is returned at once. Safe only because every command `list` runs is a read (`gh api` GETs,
+ * `hadron team task list`, `team events`, `team pr readiness`): a write must never go through this. `build` runs its
+ * git commands (worktree, fetch, merge, abort) on the runner it was given, never on this wrapper; only its readiness
+ * check, which calls `list`, retries.
  */
 export function retryingReads(run, wait = sleepSync) {
   return (cmd, args) => {

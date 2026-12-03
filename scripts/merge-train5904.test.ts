@@ -416,6 +416,28 @@ describe('#5904 build: the command line', () => {
 });
 
 /**
+ * #5954 × #5904: the exit-7 retry is for reads only. `build`'s git commands are writes (worktree, merge, abort), so a
+ * git command that exits 7 is tried once and never repeated; only the readiness check inside `build` (which goes
+ * through `list`) retries.
+ */
+describe('#5954 build: a git write that exits 7 is not retried', () => {
+  it('a merge --no-ff that exits 7 runs once and stops loudly', () => {
+    const fx = fixture();
+    const inner = runner(fx);
+    const merges: string[][] = [];
+    const run = (cmd: string, args: string[]) => {
+      if (cmd === 'git' && args.includes('merge') && args.includes('--no-ff')) {
+        merges.push(args);
+        return { code: 7, stdout: '', stderr: 'fatal: transient' };
+      }
+      return inner.run(cmd, args);
+    };
+    expect(() => build(fx, [1], {}, { run, calls: inner.calls })).toThrow(/failed without a conflict \(exit 7\)/);
+    expect(merges).toHaveLength(1);
+  });
+});
+
+/**
  * #5901 gate delta 4: reproduce train 3 batch 6 from its parent. Opt-in (real repository, network, gh):
  *   MERGE_TRAIN_ANCHOR=1 TMPDIR=<short dir> pnpm -s vitest run scripts/merge-train5904.test.ts -t anchor
  */
