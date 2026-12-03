@@ -9,7 +9,25 @@
  * teamMetrics) keep refusing an own key, pinned below so a widening of the shared helper cannot pass silently.
  */
 
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
+
+/**
+ * #5932 BLIND (Dara): the revocation race must see THE READ UNDER TEST waiting, not any backend. teamHealth's key arm runs
+ * `applyTeamReadStatementBudget` as its first statement, before the anchors (`beforeAnchors`), on the read's own
+ * connection; this transparent wrapper records that backend's pid and then applies the real budget unchanged.
+ */
+const budgetPids = vi.hoisted(() => [] as number[]);
+vi.mock('../../../lib/agentTasks/teamReadBudget.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../lib/agentTasks/teamReadBudget.js')>();
+  return {
+    ...actual,
+    applyTeamReadStatementBudget: async (tx: Parameters<typeof actual.applyTeamReadStatementBudget>[0]) => {
+      const [{ pid }] = await (tx as any).$queryRaw`SELECT pg_backend_pid() AS pid` as Array<{ pid: number }>;
+      budgetPids.push(pid);
+      return actual.applyTeamReadStatementBudget(tx);
+    },
+  };
+});
 import { GraphQLError } from 'graphql';
 import { db } from '../../../integrations/db/client.js';
 import { cleanDb } from '../../../test/helpers.js';
@@ -277,24 +295,32 @@ describe('#5045 — a key revoked while its teamHealth read waits on the anchors
       await mutate(tx);
     }, { timeout: 20_000 });
     let read: Promise<{ v?: unknown; e?: unknown }> | undefined;
+    let pollFailed = false;
     let pollFailure: unknown;
     try {
       const holderPid = await Promise.race([held, holder.then(() => { throw new Error('holder ended before locking'); })]);
+      const seen = budgetPids.length;
       read = health(appX.id, keyCtx()).then((v: unknown) => ({ v }), (e: unknown) => ({ e }));
-      // The read must be observed WAITING on this holder's own App anchor (same advisory key, another backend) before
-      // the holder changes anything; otherwise the race was not exercised and the test fails.
+      // The read under test must be observed WAITING on this holder's own App anchor before the holder changes
+      // anything: its backend (recorded by its budget statement, which runs before the anchors) is the waiter.
+      let readPid: number | undefined;
       let observed = false;
       for (let i = 0; i < 100 && !observed; i++) {
-        const [{ n }] = await db.$queryRaw<Array<{ n: number }>>`
-          SELECT count(*)::int AS n FROM pg_locks w JOIN pg_locks h
-            ON h.locktype = 'advisory' AND h.granted AND h.pid = ${holderPid}
-           AND w.database = h.database AND w.classid = h.classid AND w.objid = h.objid AND w.objsubid = h.objsubid
-          WHERE w.locktype = 'advisory' AND NOT w.granted AND w.pid <> ${holderPid}`;
-        observed = n > 0;
+        readPid ??= budgetPids[seen];
+        if (readPid !== undefined) {
+          const [{ n }] = await db.$queryRaw<Array<{ n: number }>>`
+            SELECT count(*)::int AS n FROM pg_locks w JOIN pg_locks h
+              ON h.locktype = 'advisory' AND h.granted AND h.pid = ${holderPid}
+             AND w.database = h.database AND w.classid = h.classid AND w.objid = h.objid AND w.objsubid = h.objsubid
+            WHERE w.locktype = 'advisory' AND NOT w.granted AND w.pid = ${readPid}`;
+          observed = n > 0;
+        }
         if (!observed) await new Promise((r) => setTimeout(r, 50));
       }
-      expect(observed, 'the read never waited on the held App anchor').toBe(true);
+      expect(readPid, 'the read under test never ran its budget statement').toBeDefined();
+      expect(observed, 'the read under test never waited on the held App anchor').toBe(true);
     } catch (e) {
+      pollFailed = true;
       pollFailure = e;
     } finally {
       release();
@@ -304,9 +330,9 @@ describe('#5045 — a key revoked while its teamHealth read waits on the anchors
     try {
       await holder;
     } catch (e) {
-      if (pollFailure === undefined) throw e;
+      if (!pollFailed) throw e;
     }
-    if (pollFailure !== undefined) throw pollFailure;
+    if (pollFailed) throw pollFailure;
     return read!;
   }
 
