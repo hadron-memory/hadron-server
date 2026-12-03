@@ -309,7 +309,7 @@ describe('#2608 register role candidates', () => {
   });
 
   // Axel M11: `agentBaseChains` carries its own walk bound, and no fixture held a
-  // chain AT the cap, so drift between the batched and singular walks was
+  // multi-Agent chain, so drift between the batched and singular walks was
   // unobserved. A 4-Agent chain (the cap was 4 when this was written, 10 since #5425; agentBaseChainCap5425.test.ts walks a full 10) with the
   // task at the farthest base pins parity with the singular walk and the depth
   // it reports through the resolver.

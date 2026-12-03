@@ -60,7 +60,7 @@ describe('the cap is 10', () => {
     expect(AGENT_BASE_WALK_BOUND).toBe(14);
   });
 
-  it('the resolver accepts the 10th Agent of a chain and refuses the 11th with the existing code', async () => {
+  it('the resolver refuses a base that would make an 11th Agent, with the existing code', async () => {
     const [bottom] = await chain(10, 'k');
     const eleventh = await db.agent.create({ data: { organizationId: org.id, name: 'x', urn: `${org.urn}:x`, visibility: 'ORGANIZATION' } });
     const err = await resolvers.Mutation.setAgentBase({}, { ref: eleventh.id, baseRef: bottom.id }, ctx()).then(() => null, (e: { extensions?: { code?: string }; message: string }) => e);
@@ -150,11 +150,25 @@ describe('every walk reaches the root of a 10-chain', () => {
 
 describe('descendantMemoriesInheriting bounds its walk at the cap (SEC10, #5979)', () => {
   // The function has no production caller yet; this pins its depth bound so a caller added later inherits a tested one.
-  it('from the root of a 10-chain it reaches all 9 descendants', async () => {
+  it('reaches all 9 descendants of the root of a 10-chain', async () => {
     const c = await chain(10, 'v');
-    const root = c[9];
-    const row = await db.node.create({ data: { memoryId: root.mem, loc: 'notes:x', name: 'x', content: 'x' } });
-    const got = await descendantMemoriesInheriting(db, { id: row.id, memoryId: root.mem, loc: 'notes:x', role: null });
+    const row = await db.node.create({ data: { memoryId: c[9].mem, loc: 'notes:x', name: 'x', content: 'x' } });
+    const got = await descendantMemoriesInheriting(db, { id: row.id, memoryId: c[9].mem, loc: 'notes:x', role: null });
     expect(got.sort()).toEqual(c.slice(0, 9).map((a) => a.mem).sort());
+  });
+
+  // A chain past the cap cannot exist through the guard, so the trigger is switched off to build one (the worker's own
+  // test database; re-enabled in `finally`). The walk must stop at depth AGENT_BASE_CHAIN_CAP: with no bound it reaches 11.
+  it('stops at depth 10 on a corrupt 12-chain: no bound would return 11, a bound of 9 would return 9', async () => {
+    await db.$executeRawUnsafe('ALTER TABLE agents DISABLE TRIGGER agent_base_guard');
+    try {
+      const c = await chain(12, 'u');
+      const row = await db.node.create({ data: { memoryId: c[11].mem, loc: 'notes:y', name: 'y', content: 'y' } });
+      const got = await descendantMemoriesInheriting(db, { id: row.id, memoryId: c[11].mem, loc: 'notes:y', role: null });
+      expect(got).toHaveLength(AGENT_BASE_CHAIN_CAP);
+      expect(got.sort()).toEqual(c.slice(1, 11).map((a) => a.mem).sort());
+    } finally {
+      await db.$executeRawUnsafe('ALTER TABLE agents ENABLE TRIGGER agent_base_guard');
+    }
   });
 });
