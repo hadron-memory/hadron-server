@@ -25,6 +25,7 @@ import { readFileSync } from 'node:fs';
 import { RELAUNCH_FAILED_REASONS, RELAUNCH_REFUSED_REASONS } from '../workerTerminal.js';
 import { CHOSEN_STATE_REASONS, evaluateRelaunchStuck } from './relaunchStuck.js';
 import { pendingTaskWakes } from './taskWakes.js';
+import { touchLiveSession } from '../sessionActivity.js';
 
 vi.mock('../../integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../../lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
@@ -596,6 +597,290 @@ describe('#5867 pins: the rest of the review list', () => {
     const [ep] = await db.relaunchStuckEpisode.findMany({ where: { workerId: kit.id } });
     expect(ep.openedAt).toEqual(at(0));
     expect(ep.endedAt).toBeNull();
+  });
+});
+
+/** A promise and its resolver, so a test can hold a transaction open until it says so. */
+const gate = () => {
+  let open!: () => void;
+  const opened = new Promise<void>((r) => { open = r; });
+  return { open, opened };
+};
+/** Wait until a backend of this test database is blocked on a row lock in a statement that matches `like`. */
+const untilLockWait = async (like: string) => {
+  for (let i = 0; i < 400; i++) {
+    const rows = await db.$queryRaw<{ n: number }[]>`
+      SELECT count(*)::int AS n FROM pg_stat_activity
+      WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE ${like}`;
+    if (rows[0].n > 0) return;
+    await new Promise((r) => setTimeout(r, 10));
+  }
+  throw new Error(`no backend waited on a lock for ${like}`);
+};
+const openEpisode = () => db.relaunchStuckEpisode.findFirstOrThrow({ where: { workerId: kit.id }, orderBy: { openedAt: 'desc' } });
+
+describe('#5893 the raise accounts for the worker session activity committed before it decides', () => {
+  it('ordered: a heartbeat that commits after the pass scanned activity and before the raise stops the raise, ends the episode and schedules no wake', async () => {
+    await send(0, [refused(0)]);
+    let fired = false;
+    // The pass's first schedule read follows endCleared's activity scan and precedes raise().
+    const seam = withSeam('agentTaskStallSchedule', 'findUnique', async () => {
+      vi.setSystemTime(at(60));
+      expect(await touchLiveSession(db, kitSession.id)).toEqual(at(60)); // the real writer, committed
+      fired = true;
+    });
+    const raised = await evaluateRelaunchStuck(seam, at(61));
+    expect(fired).toBe(true);
+    expect(raised).toEqual([]);
+    expect(await alarms()).toEqual([]);
+    expect(await db.agentTeamAlarmSchedule.count({ where: { event: { appId: app.id } } })).toBe(0);
+    const ep = await openEpisode();
+    expect(ep.endedAt).toEqual(at(61)); // ended by the raise that saw the activity, so no later pass can raise for it
+    expect(ep.eventId).toBeNull();
+    await tick(200);
+    expect(await alarms()).toEqual([]);
+  });
+
+  it('concurrent, writer in flight: a writer holding the worker fence when the raise inserts its alarm stops the raise, and may still write the session row (no cycle)', async () => {
+    await send(0, [refused(0)]);
+    const release = gate();
+    const fenced = gate();
+    let writer: Promise<unknown> | undefined;
+    const seam = withSeam('agentTaskStallSchedule', 'findUnique', async () => {
+      vi.setSystemTime(at(60));
+      writer = db.$transaction(async (tx) => {
+        // A counted usage event takes the worker fence (#1162) first, then the same transaction writes the session row.
+        await tx.usageEvent.create({ data: { id: generateId(), type: 'node_read', sessionId: kitSession.id, userId: holder.id, countsAsActivity: true, createdAt: at(60) } as never });
+        fenced.open();
+        await release.opened; // uncommitted until the raise waits on the fence
+        expect(await touchLiveSession(tx as never, kitSession.id)).toEqual(at(60));
+      }, { timeout: 20_000 });
+      await fenced.opened;
+    });
+    const error = vi.spyOn(console, 'error');
+    let raised: string[];
+    try {
+      const pass = evaluateRelaunchStuck(seam, at(61));
+      try {
+        await untilLockWait('%INSERT INTO agent_team_events%');
+      } finally {
+        release.open();
+      }
+      await writer; // the writer's own activity commits: the raise holds no session lock it could wait on
+      raised = await pass;
+      expect(error).not.toHaveBeenCalled(); // a conflict is a quiet "not this pass", never a failed raise
+    } finally {
+      error.mockRestore();
+    }
+    expect(raised).toEqual([]);
+    expect(await alarms()).toEqual([]);
+    expect((await openEpisode()).eventId).toBeNull();
+    await tick(62); // the committed activity ends the episode in the next pass
+    await tick(200);
+    expect(await alarms()).toEqual([]);
+    expect((await openEpisode()).endedAt).toEqual(at(62));
+  });
+
+  it('concurrent, heartbeat in flight: a heartbeat UPDATE (no fence) holding the session row when the raise takes its last lock stops the raise quietly (55P03); the next pass ends the episode', async () => {
+    await send(0, [refused(0)]);
+    const release = gate();
+    const updated = gate();
+    let writer: Promise<unknown> | undefined;
+    const seam = withSeam('agentTaskStallSchedule', 'findUnique', async () => {
+      vi.setSystemTime(at(60));
+      writer = db.$transaction(async (tx) => {
+        expect(await touchLiveSession(tx as never, kitSession.id)).toEqual(at(60));
+        updated.open();
+        await release.opened; // uncommitted until the raise has decided
+      }, { timeout: 20_000 });
+      await updated.opened;
+    });
+    const error = vi.spyOn(console, 'error');
+    let raised: string[];
+    try {
+      raised = await evaluateRelaunchStuck(seam, at(61)).finally(() => release.open());
+      await writer;
+      expect(error).not.toHaveBeenCalled(); // a refused lock is a quiet "not this pass", never a failed raise
+    } finally {
+      error.mockRestore();
+    }
+    expect(raised).toEqual([]);
+    expect(await alarms()).toEqual([]);
+    expect((await openEpisode()).eventId).toBeNull();
+    await tick(62); // the committed heartbeat ends the episode in the next pass
+    await tick(200);
+    expect(await alarms()).toEqual([]);
+    expect((await openEpisode()).endedAt).toEqual(at(62));
+  });
+
+  it('the guard the raise relies on: the #1162 worker fence fires on every INSERT of a session (by worker) and of a usage event (by session)', async () => {
+    // #6036 BLIND: the new-row half of the #5893 guard is not in relaunchStuck.ts but in this trigger, which upserts the
+    // worker's worker_reference_fences tuple the raise's alarm insert also upserts. It is on the TABLE, so it covers every
+    // writer; an UPDATE fences only a reference it changes, which is why a heartbeat needs the final session lock.
+    const rows = await db.$queryRaw<{ table: string; def: string }[]>`
+      SELECT c.relname AS "table", pg_get_triggerdef(t.oid) AS def
+      FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid
+      WHERE t.tgname = 'worker_reference_fence_1162' AND c.relname IN ('sessions', 'usage_events', 'agent_team_events') AND NOT t.tgisinternal
+      ORDER BY 1`;
+    const def = (table: string) => rows.find((r) => r.table === table)?.def ?? '';
+    for (const table of ['sessions', 'usage_events', 'agent_team_events']) {
+      expect(def(table), table).toMatch(/AFTER INSERT OR UPDATE ON public\.\w+ FOR EACH ROW EXECUTE FUNCTION worker_reference_fence_1162\(/);
+    }
+    expect(def('sessions')).toContain("'w:$.worker_id'");
+    expect(def('usage_events')).toContain("'s:$.session_id'");
+    expect(def('agent_team_events')).toContain("'w:$.subject_worker_id'");
+    const fn = await db.$queryRaw<{ src: string }[]>`SELECT prosrc AS src FROM pg_proc WHERE proname = 'worker_reference_fence_1162'`;
+    expect(fn[0].src).toMatch(/INSERT INTO worker_reference_fences\(subject_id\) VALUES \(worker_ref\)\s+ON CONFLICT \(subject_id\) DO UPDATE SET version/);
+  });
+
+  it('the guard the raise relies on, by behaviour: a new session, a usage event naming the session and the raised alarm each bump the SAME fence row, the worker\'s', async () => {
+    // #6036 BLIND delta: the catalog pin above shows the trigger exists; this shows what it does. Each write is one
+    // committed statement; the row is keyed by the worker id the raise's alarm names as its subject.
+    const version = async () =>
+      (await db.$queryRaw<{ v: bigint | number }[]>`SELECT version AS v FROM worker_reference_fences WHERE subject_id = ${kit.id}`)[0]?.v;
+    await send(0, [refused(0)]);
+    const v0 = Number((await version()) ?? 0);
+    const other = await db.session.create({ data: { id: generateId(), userId: holder.id, workerId: kit.id, type: 'DEVELOPER', startedAt: at(1), updatedAt: at(1) }, select: { id: true } });
+    const v1 = Number(await version());
+    expect(v1).toBeGreaterThan(v0); // a new session of the worker
+    await db.usageEvent.create({ data: { id: generateId(), type: 'node_read', sessionId: other.id, userId: holder.id, countsAsActivity: false, createdAt: at(1) } as never });
+    const v2 = Number(await version());
+    expect(v2).toBeGreaterThan(v1); // a usage event resolves its session to the worker
+    await db.session.update({ where: { id: other.id }, data: { endedAt: at(2) } }); // end it, so the raise is not stopped by it
+    expect(Number(await version())).toBe(v2); // an UPDATE that changes no reference takes no fence: hence the final session lock
+    await db.session.update({ where: { id: kitSession.id }, data: { updatedAt: at(0) } });
+    expect(Number(await version())).toBe(v2); // the heartbeat shape, likewise
+    const raised = await evaluateRelaunchStuck(db, at(61));
+    expect(raised).toHaveLength(1);
+    expect((await alarms()).find((a) => a.id === raised[0])?.subjectWorkerId).toBe(kit.id);
+    expect(Number(await version())).toBeGreaterThan(v2); // the alarm insert fences the same row
+  });
+
+  it('concurrent, writer committed during the raise: a heartbeat that commits after the raise began, before it decides, stops the raise', async () => {
+    await send(0, [refused(0)]);
+    const ep = await openEpisode();
+    // A blocker holds the episode row, so the raise has taken its snapshot (the App's FOR SHARE) and waits on the row.
+    const release = gate();
+    const held = gate();
+    const blocker = db.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM relaunch_stuck_episodes WHERE id = ${ep.id} FOR UPDATE`;
+      held.open();
+      await release.opened;
+    }, { timeout: 20_000 });
+    await held.opened;
+    const error = vi.spyOn(console, 'error');
+    try {
+      const pass = evaluateRelaunchStuck(db, at(61));
+      try {
+        await untilLockWait('%FROM relaunch_stuck_episodes%FOR UPDATE%');
+        vi.setSystemTime(at(60));
+        expect(await touchLiveSession(db, kitSession.id)).toEqual(at(60)); // committed while the raise waits
+      } finally {
+        release.open();
+        await blocker;
+      }
+      expect(await pass).toEqual([]);
+      expect(error).not.toHaveBeenCalled();
+    } finally {
+      error.mockRestore();
+    }
+    expect(await alarms()).toEqual([]);
+    await tick(62);
+    await tick(200);
+    expect(await alarms()).toEqual([]);
+  });
+
+  it('activity no later than the episode start does not stop the raise', async () => {
+    await send(0, [refused(0)]);
+    const seam = withSeam('agentTaskStallSchedule', 'findUnique', async () => {
+      await db.session.update({ where: { id: kitSession.id }, data: { updatedAt: at(0) } });
+    });
+    const raised = await evaluateRelaunchStuck(seam, at(61));
+    expect(raised).toHaveLength(1);
+    expect((await alarms()).map((a) => a.id)).toEqual(raised);
+  });
+
+  it('ordered: a NEW session of the worker committed before the raise reads stops the raise (the recheck reads rows, not only the ones it can lock)', async () => {
+    await send(0, [refused(0)]);
+    const seam = withSeam('agentTaskStallSchedule', 'findUnique', async () => {
+      await db.session.create({ data: { id: generateId(), userId: holder.id, workerId: kit.id, type: 'DEVELOPER', startedAt: at(60), updatedAt: at(60) } });
+    });
+    expect(await evaluateRelaunchStuck(seam, at(61))).toEqual([]);
+    expect(await alarms()).toEqual([]);
+    expect((await openEpisode()).endedAt).toEqual(at(61));
+  });
+
+  it('ordered: a counted usage event of the open session committed before the raise reads stops the raise', async () => {
+    await send(0, [refused(0)]);
+    const seam = withSeam('agentTaskStallSchedule', 'findUnique', async () => {
+      await db.usageEvent.create({ data: { id: generateId(), type: 'node_read', sessionId: kitSession.id, userId: holder.id, countsAsActivity: true, createdAt: at(60) } as never });
+    });
+    expect(await evaluateRelaunchStuck(seam, at(61))).toEqual([]);
+    expect(await alarms()).toEqual([]);
+    expect((await openEpisode()).endedAt).toEqual(at(61));
+  });
+
+  for (const [what, write] of [
+    ['a new session of the worker', () => db.session.create({ data: { id: generateId(), userId: holder.id, workerId: kit.id, type: 'DEVELOPER', startedAt: at(60), updatedAt: at(60) } })],
+    ['a counted usage event of the open session', () => db.usageEvent.create({ data: { id: generateId(), type: 'node_read', sessionId: kitSession.id, userId: holder.id, countsAsActivity: true, createdAt: at(60) } as never })],
+  ] as const) {
+    it(`concurrent: ${what} committed AFTER the raise took its snapshot stops the raise (the #1162 worker fence), and the next pass ends the episode`, async () => {
+      await send(0, [refused(0)]);
+      const ep = await openEpisode();
+      const release = gate();
+      const held = gate();
+      const blocker = db.$transaction(async (tx) => {
+        await tx.$queryRaw`SELECT id FROM relaunch_stuck_episodes WHERE id = ${ep.id} FOR UPDATE`;
+        held.open();
+        await release.opened;
+      }, { timeout: 20_000 });
+      await held.opened;
+      const error = vi.spyOn(console, 'error');
+      try {
+        const pass = evaluateRelaunchStuck(db, at(61));
+        try {
+          await untilLockWait('%FROM relaunch_stuck_episodes%FOR UPDATE%');
+          await write(); // committed while the raise waits, invisible to its snapshot
+        } finally {
+          release.open();
+          await blocker;
+        }
+        expect(await pass).toEqual([]);
+        expect(error).not.toHaveBeenCalled();
+      } finally {
+        error.mockRestore();
+      }
+      expect(await alarms()).toEqual([]);
+      await tick(62);
+      await tick(200);
+      expect(await alarms()).toEqual([]);
+      expect((await openEpisode()).endedAt).toEqual(at(62));
+    });
+  }
+});
+
+describe('#5893 (folds the #5881 blind P3) two passes race to raise the first alarm', () => {
+  it('both reach the raise for an overdue episode with no alarm: one event, one wake schedule', async () => {
+    await send(0, [refused(0)]);
+    const both = gate();
+    let arrived = 0;
+    const barrier = async () => {
+      arrived += 1;
+      if (arrived === 2) both.open();
+      await both.opened;
+    };
+    const [a, b] = await Promise.all([
+      evaluateRelaunchStuck(withSeam('agentTaskStallSchedule', 'findUnique', barrier), at(61)),
+      evaluateRelaunchStuck(withSeam('agentTaskStallSchedule', 'findUnique', barrier), at(61)),
+    ]);
+    expect(arrived).toBe(2);
+    const raised = [...a, ...b];
+    expect(raised).toHaveLength(1);
+    const all = await alarms();
+    expect(all.map((x) => x.id)).toEqual(raised);
+    expect((await scheduleOf(raised[0])).map((r) => r.chainIndex)).toEqual([0, 1]);
+    expect(await db.agentTeamAlarmSchedule.count({ where: { event: { appId: app.id } } })).toBe(2);
+    expect((await openEpisode()).eventId).toBe(raised[0]);
   });
 });
 
