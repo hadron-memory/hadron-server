@@ -420,7 +420,7 @@ describe('#5904 build: the command line', () => {
  * git command that exits 7 is tried once and never repeated; only the readiness check inside `build` (which goes
  * through `list`) retries.
  */
-describe('#5954 build: a git write that exits 7 is not retried', () => {
+describe("#5954 build: a git write that exits 7 is not retried; the gh head read retries like list's reads", () => {
   it('a merge --no-ff that exits 7 runs once and stops loudly', () => {
     const fx = fixture();
     const inner = runner(fx);
@@ -434,6 +434,52 @@ describe('#5954 build: a git write that exits 7 is not retried', () => {
     };
     expect(() => build(fx, [1], {}, { run, calls: inner.calls })).toThrow(/failed without a conflict \(exit 7\)/);
     expect(merges).toHaveLength(1);
+  });
+
+  /** `fx`'s runner, except that the first `codes.length` `gh api pulls/<n>` head reads exit with those codes. */
+  function flakyGh(fx: Fixture, codes: number[]) {
+    const inner = runner(fx);
+    const gh: string[][] = [];
+    const run = (cmd: string, args: string[]) => {
+      if (cmd === 'gh') {
+        gh.push(args);
+        if (gh.length <= codes.length) return { code: codes[gh.length - 1], stdout: '', stderr: 'Error: unavailable (HTTP 503)' };
+      }
+      return inner.run(cmd, args);
+    };
+    return { r: { run, calls: inner.calls }, gh };
+  }
+
+  it('the gh head read is a read: exit 7 twice, then an answer, merges the PR after two waits', () => {
+    const fx = fixture();
+    const { r, gh } = flakyGh(fx, [7, 7]);
+    const waits: number[] = [];
+    const out = build(fx, [1], { wait: (ms: number) => { waits.push(ms); } }, r);
+    expect(out.dropped).toEqual([]);
+    expect(out.merged.map((m: { number: number }) => m.number)).toEqual([1]);
+    expect(gh).toHaveLength(3);
+    expect(waits).toHaveLength(2);
+  });
+
+  it('exit 7 on every try drops the PR as PR_UNREADABLE after exactly three gh calls, and the note says so truly', () => {
+    const fx = fixture();
+    const { r, gh } = flakyGh(fx, [7, 7, 7, 7]);
+    const waits: number[] = [];
+    const out = build(fx, [1], { wait: (ms: number) => { waits.push(ms); } }, r);
+    expect(out.merged).toEqual([]);
+    expect(out.dropped).toContainEqual(expect.objectContaining({ number: 1, reason: 'PR_UNREADABLE', detail: expect.stringMatching(/exited 7 \(transport error after 3 tries; run again\)/) }));
+    expect(gh).toHaveLength(3);
+    expect(waits).toHaveLength(2);
+  });
+
+  it('any other gh exit is final: one call, no wait', () => {
+    const fx = fixture();
+    const { r, gh } = flakyGh(fx, [1]);
+    const waits: number[] = [];
+    const out = build(fx, [1], { wait: (ms: number) => { waits.push(ms); } }, r);
+    expect(out.dropped).toContainEqual(expect.objectContaining({ number: 1, reason: 'PR_UNREADABLE' }));
+    expect(gh).toHaveLength(1);
+    expect(waits).toEqual([]);
   });
 });
 

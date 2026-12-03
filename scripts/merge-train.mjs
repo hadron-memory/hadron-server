@@ -380,8 +380,8 @@ export function sleepSync(ms) {
  * {@link READ_TRIES} tries in all; the last answer is returned as it is, so a third 7 still fails the read with its exit
  * code. Every other code is returned at once. Safe only because every command `list` runs is a read (`gh api` GETs,
  * `hadron team task list`, `team events`, `team pr readiness`): a write must never go through this. `build` runs its
- * git commands (worktree, fetch, merge, abort) on the runner it was given, never on this wrapper; only its readiness
- * check, which calls `list`, retries.
+ * git commands (worktree, fetch, merge, abort) on the runner it was given, never on this wrapper; its two reads retry:
+ * the `gh api pulls/<n>` head read (wrapped where it is made) and the readiness check, which calls `list`.
  */
 export function retryingReads(run, wait = sleepSync) {
   return (cmd, args) => {
@@ -624,7 +624,7 @@ function gitOk(run, dir, args, what) {
  * any other git failure stops the build. It never pushes. Returns (and records in the worktree's git dir)
  * `{ repo, base, head, worktree, merged: [{number, head, ref, commit}], dropped: [{number, reason, detail}], builtAt }`.
  */
-export function build(run, { repo = DEFAULT_REPO, repoDir = process.cwd(), tmpdir, base = null, prs = [], now = new Date(), operator = null, historical = false, checkReady = (r, repoName, n, who) => list(r, { repo: repoName, prs: [n], operator: who })[0] } = {}) {
+export function build(run, { repo = DEFAULT_REPO, repoDir = process.cwd(), tmpdir, base = null, prs = [], now = new Date(), operator = null, historical = false, wait = sleepSync, checkReady = (r, repoName, n, who) => list(r, { repo: repoName, prs: [n], operator: who })[0] } = {}) {
   if (historical && !base) throw new UsageError('historical build requires an explicit base');
   if (!historical && base) throw new UsageError('--base is only allowed for a historical build');
   if (!historical && !operator) throw new UsageError('live build requires --operator');
@@ -652,7 +652,8 @@ export function build(run, { repo = DEFAULT_REPO, repoDir = process.cwd(), tmpdi
 
     let info;
     try {
-      info = runJson(run, 'gh', ['api', `repos/${repo}/pulls/${n}`, '--jq', '{label: .head.label, head: .head.sha}']).value;
+      // #5954: a read, so it retries an exit 7 like `list`'s reads (and the "after 3 tries" note is true); git never does.
+      info = runJson(retryingReads(run, wait), 'gh', ['api', `repos/${repo}/pulls/${n}`, '--jq', '{label: .head.label, head: .head.sha}']).value;
     } catch (e) {
       if (!(e instanceof DataError)) throw e;
       drop(n, DROP.PR_UNREADABLE, e.message);
