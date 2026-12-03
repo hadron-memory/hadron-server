@@ -155,6 +155,8 @@ export const AUDIT_USER_COLUMNS: Readonly<Record<string, readonly string[]>> = {
   // #2024 — who declared, changed and removed an Agent ticker template.
   agent_ticker_templates: ['created_by', 'updated_by', 'deleted_by'],
   ticker_subscriptions: ['created_by', 'ended_by', 'via_grant_person_id', 'ended_via_grant_person_id'],
+  // #5899 — who made and who ended a worker's own ticker opt-out.
+  worker_ticker_exclusions: ['created_by', 'ended_by'],
   worker_wake_settings: ['updated_by'],
   app_grants: ['granted_by', 'revoked_by'],
   // #3668 (S1a): who ended a grant follows the survivor (the row guard allows it along the recorded merge).

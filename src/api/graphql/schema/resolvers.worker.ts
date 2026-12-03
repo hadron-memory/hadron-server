@@ -1280,6 +1280,14 @@ export const workerMutations = {
               endedBy: ctx.userId ?? null, endedByWorkerId: actor.workerId, endedByAgentId: actor.agentId,
             },
           });
+          // #5899: its own opt-outs end with it, history kept.
+          await tx.workerTickerExclusion.updateMany({
+            where: { workerId: worker.id, endedAt: null },
+            data: {
+              endedAt: new Date(), endedReason: 'WORKER_RETIRED',
+              endedBy: ctx.userId ?? null, endedByWorkerId: actor.workerId, endedByAgentId: actor.agentId,
+            },
+          });
           // #2024 (S8): the tickers generated for this worker end with it (and the subscriptions others hold to
           // them). Nothing else is touched.
           await endGeneratedTickersForWorker(tx, { workerId: worker.id, deletedBy: ctx.userId ?? null, at: retiredAt });

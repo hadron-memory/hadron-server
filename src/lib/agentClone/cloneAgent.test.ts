@@ -124,6 +124,24 @@ describe('cloneAgent: success', () => {
     const grant = await db.agentOrgGrant.findUnique({ where: { orgId_agentId: { orgId: orgB.id, agentId: dep.id } } });
     expect(grant).toBeTruthy();
   });
+
+  it('#5525 reports requests caused by the clone subscribe-licence path', async () => {
+    const src = await sourceAgent(orgA, 'PUBLIC');
+    const parent = await sourceAgent(orgA, 'PUBLIC', 'parent');
+    const dep = await sourceAgent(orgA, 'PUBLIC', 'dep');
+    await db.agentOrgGrant.create({ data: { orgId: orgA.id, agentId: dep.id, activatedAt: new Date(Date.now() - 1000) } });
+    await db.agentOrgGrant.create({ data: { orgId: orgB.id, agentId: parent.id, activatedAt: new Date(Date.now() - 1000) } });
+    await db.agentImport.createMany({ data: [
+      { parentAgentId: src.id, importedAgentId: dep.id, position: 100, agentOrgGrantOrgId: orgA.id, agentOrgGrantAgentId: dep.id },
+      { parentAgentId: parent.id, importedAgentId: dep.id, position: 100, agentOrgGrantOrgId: orgA.id, agentOrgGrantAgentId: dep.id },
+    ] });
+    const app = await db.app.create({ data: { id: generateId(), organizationId: orgB.id, name: 'Installed', urn: 'cl-b:installed' } });
+    await db.appAgent.create({ data: { appId: app.id, agentId: parent.id } });
+    const req = await db.node.create({ data: { id: generateId(), memoryId: dep.memId, loc: 'grant-requests:free', name: 'free', objectType: 'grant-request', content: 'Please', properties: {} } });
+    const result = await (resolvers.Mutation as any).cloneAgentWithGrantReport(null, { source: src.urn, target: orgB.urn }, ctxFor(adminB));
+    expect(result.agent.organizationId).toBe(orgB.id);
+    expect(result.grantRequests.skipped).toEqual([{ appId: app.id, requestNodeId: req.id, reason: 'NO_ACTION' }]);
+  });
 });
 
 describe('cloneAgent: refusals leave nothing behind', () => {

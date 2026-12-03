@@ -21,7 +21,7 @@ export type SubscribeAuthority = 'manager' | 'holder' | 'self' | 'grant';
 
 export type SubscribeDecision =
   | { allow: true; authority: SubscribeAuthority }
-  | { allow: false; code: 'SUBSCRIBE_FORBIDDEN' | 'SUBSCRIBE_CADENCE_NEEDS_HOLDER' };
+  | { allow: false; code: 'SUBSCRIBE_FORBIDDEN' };
 
 /** cor:agt:080:20 — who may subscribe or unsubscribe a worker. */
 export function decideSubscribe(i: {
@@ -29,8 +29,6 @@ export function decideSubscribe(i: {
   manages: boolean;
   op: 'subscribe' | 'unsubscribe';
   target: { id: string; heldByUserId: string | null };
-  tickerCadenceSeconds: number;
-  selfSubscribeCadenceSeconds: number;
   /** The actor is a worker holding a live grant, read FOR SHARE in this transaction. */
   hasGrant: boolean;
   /** The acting worker's holder, when the actor is a worker (its row, read in the same transaction). */
@@ -42,16 +40,15 @@ export function decideSubscribe(i: {
     return { allow: true, authority: 'holder' };
   }
   if (actor.kind === 'worker' && actor.workerId === target.id) {
-    // R3: a worker spends its own tokens only at or below the self-subscription
-    // cadence. It may always unsubscribe itself. The grant never reaches the
-    // grantee itself (N1), so it cannot be used to beat this limit.
+    // #5899 (cor:agt:080:20, Holger 2026-12-02): a worker may subscribe itself to, and end its own subscription to, any
+    // ticker of its own App, with no cadence limit (the App's wake-rate ceiling and daily budget are the brake). It may
+    // always unsubscribe itself. The grant never reaches the grantee itself (N1): the self arm is the only way.
     if (i.op === 'unsubscribe') return { allow: true, authority: 'self' };
     // An unheld worker is subscribed only by a manager or the grant (cor:agt:080:20).
     // Its session can outlive its hold (release does not end the session), so
     // "I am the worker" is not enough: a holder must stand behind the spend.
     if (target.heldByUserId === null) return { allow: false, code: 'SUBSCRIBE_FORBIDDEN' };
-    if (i.tickerCadenceSeconds >= i.selfSubscribeCadenceSeconds) return { allow: true, authority: 'self' };
-    return { allow: false, code: 'SUBSCRIBE_CADENCE_NEEDS_HOLDER' };
+    return { allow: true, authority: 'self' };
   }
   // N2: a person must be behind the call; a bare App key never reaches here
   // (the actor gate refuses it), and a worker actor with no person is refused.

@@ -1,5 +1,5 @@
 import { refuseSeatFinishWithoutVerdict } from '../../../lib/agentTasks/seatVerdictGate.js';
-import { TASK_END_CONDITIONS, endConditionName, endConditionUnmet, storedEndConditions, type TaskEndCondition } from '../../../lib/agentTasks/endConditions.js';
+import { TASK_END_CONDITIONS, endConditionName, endConditionFromName, endConditionUnmet, storedEndConditions, type StoredTaskEndCondition } from '../../../lib/agentTasks/endConditions.js';
 import { unmetEndConditions } from './resolvers.prProtocol.js';
 import { hasUnstorableJsonText } from '../../../lib/agentTasks/references.js';
 import { appendAppActionEvent } from '../../../lib/agentTasks/events.js';
@@ -94,6 +94,7 @@ import {
 } from '../../../lib/agentTasks/runSettings.js';
 import { GraphQLError } from 'graphql';
 import { Prisma, type PrismaClient } from '../../../generated/prisma/index.js';
+import { lockWakeBudget } from '../../../lib/tickers/dueWakes.js';
 import { tickBatch } from './tickBatch.js';
 import { type Context, isAppParticipant, clampListTake, LIST_PAGE_MAX, withoutRequestCaches, pageArgs, pageEnvelope, loadAppUrn } from './resolvers.helpers.js';
 import { resolveAppRef } from '../../../lib/entityRef/appRef.js';
@@ -1229,6 +1230,8 @@ export async function inTaskWriteTx<T>(
      * other task write keeps the liveness check.
      */
     allowUninstalledApp?: boolean;
+    /** #5899: take the App's wake-budget lock before the worker rows (wake issuance's order: budget, then worker). */
+    wakeBudgetLock?: boolean;
   } = {},
 ): Promise<T> {
   const anchors: AuthorityAnchor[] = [
@@ -1283,6 +1286,7 @@ export async function inTaskWriteTx<T>(
           if (ctx.userId) {
             await tx.$queryRaw`SELECT 1 FROM app_members WHERE app_id = ${app.id} AND user_id = ${ctx.userId} FOR SHARE`;
           }
+          if (options.wakeBudgetLock) await lockWakeBudget(tx, app.id);
           if (workerId) await tx.$queryRaw`SELECT 1 FROM workers WHERE id = ${workerId} FOR SHARE`;
         },
       },
@@ -1455,7 +1459,7 @@ async function insertTask(
     /** #5910: validated by the caller ({@link finishWithChildInput}); default false. */
     finishWithChild?: boolean;
     /** #4856: validated by the caller ({@link endConditionsInput}); default none. */
-    endConditions?: TaskEndCondition[];
+    endConditions?: StoredTaskEndCondition[];
     requirements: Prisma.InputJsonObject | null; owner: TaskParty; assignee: TaskParty | null;
     /** #4291: already validated against `requirements` by the caller; set only here, at creation. */
     runSettings?: TaskRunSettings | null;
@@ -1720,7 +1724,7 @@ type PreparedCreate = {
   /** #5910: the finishWithChild flag this create sets. */
   finishWithChild: boolean;
   /** #4856: the end conditions this create states. */
-  endConditions: TaskEndCondition[];
+  endConditions: StoredTaskEndCondition[];
   status: 'backlog' | 'pending';
   /** #2198: advice decided inside the write transaction, filed after it commits. */
   warn: TaskWarningCode[];
@@ -2954,15 +2958,15 @@ function finishWithChildInput(value: unknown): boolean {
  * #4856: the endConditions input as stored words. Omitted, null or [] states none (how an update clears them); a list
  * of TaskEndCondition names, each at most once; anything else is refused before any write.
  */
-function endConditionsInput(value: unknown): TaskEndCondition[] {
+function endConditionsInput(value: unknown): StoredTaskEndCondition[] {
   if (value == null) return [];
   if (!Array.isArray(value)) throw badInput('endConditions must be a list.');
   const words = value.map((v) => {
-    const word = typeof v === 'string' && /^[A-Z_]+$/.test(v) ? v.toLowerCase() : null;
-    if (!word || !(TASK_END_CONDITIONS as readonly string[]).includes(word)) {
+    const word = endConditionFromName(v);
+    if (!word) {
       throw badInput(`endConditions items must be one of ${TASK_END_CONDITIONS.map(endConditionName).join(', ')}.`);
     }
-    return word as TaskEndCondition;
+    return word;
   });
   if (new Set(words).size !== words.length) throw badInput('endConditions must not repeat a condition.');
   return TASK_END_CONDITIONS.filter((c) => words.includes(c));

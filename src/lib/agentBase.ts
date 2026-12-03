@@ -49,7 +49,6 @@ export const AGENT_BASE_CHAIN_CAP = 10;
  * at the same number (prisma/agent-base-invariants.sql), and the skeleton retrofit uses this one.
  */
 export const AGENT_BASE_WALK_BOUND = AGENT_BASE_CHAIN_CAP + 4;
-const MAX_WALK = AGENT_BASE_WALK_BOUND;
 
 function refusal(code: string, message: string): GraphQLError {
   return new GraphQLError(message, { extensions: { code } });
@@ -70,7 +69,7 @@ export async function agentBaseChain(db: Db, agentId: string): Promise<string[]>
       SELECT extends_agent_id, 1 FROM agents WHERE id = ${agentId} AND extends_agent_id IS NOT NULL
       UNION ALL
       SELECT a.extends_agent_id, up.depth + 1 FROM agents a JOIN up ON a.id = up.id
-      WHERE a.extends_agent_id IS NOT NULL AND up.depth < ${MAX_WALK}
+      WHERE a.extends_agent_id IS NOT NULL AND up.depth < ${AGENT_BASE_WALK_BOUND}
     )
     SELECT id FROM up ORDER BY depth`;
   return rows.map((r) => r.id);
@@ -79,7 +78,7 @@ export async function agentBaseChain(db: Db, agentId: string): Promise<string[]>
 /**
  * `agentBaseChain` for many roots at once (#2608, Atilla's BLIND P2): one
  * recursive walk seeded with every root, chains kept apart by the root column.
- * Same edges, same MAX_WALK, same nearest-first order per root as the
+ * Same edges, same AGENT_BASE_WALK_BOUND, same nearest-first order per root as the
  * singular — a roster's worth of per-agent walks becomes one statement.
  */
 export async function agentBaseChains(db: Db, agentIds: string[]): Promise<Map<string, string[]>> {
@@ -91,7 +90,7 @@ export async function agentBaseChains(db: Db, agentIds: string[]): Promise<Map<s
       WHERE a.id = ANY(${agentIds}::text[]) AND a.extends_agent_id IS NOT NULL
       UNION ALL
       SELECT up.root, a.extends_agent_id, up.depth + 1 FROM agents a JOIN up ON a.id = up.id
-      WHERE a.extends_agent_id IS NOT NULL AND up.depth < ${MAX_WALK}
+      WHERE a.extends_agent_id IS NOT NULL AND up.depth < ${AGENT_BASE_WALK_BOUND}
     )
     SELECT root, id FROM up ORDER BY root, depth`;
   for (const r of rows) {
@@ -111,7 +110,7 @@ export async function agentBaseHeightBelow(db: Db, agentId: string): Promise<num
       SELECT id, 1 FROM agents WHERE extends_agent_id = ${agentId} AND deleted_at IS NULL
       UNION ALL
       SELECT a.id, down.depth + 1 FROM agents a JOIN down ON a.extends_agent_id = down.id
-      WHERE a.deleted_at IS NULL AND down.depth < ${MAX_WALK}
+      WHERE a.deleted_at IS NULL AND down.depth < ${AGENT_BASE_WALK_BOUND}
     )
     SELECT coalesce(max(depth), 0)::int AS below FROM down`;
   return rows[0]?.below ?? 0;
