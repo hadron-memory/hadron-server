@@ -18,7 +18,7 @@ import { generateId } from '../lib/id.js';
 import { mintUserApiKey } from '../middleware/auth.js';
 import { closeServerIfStarted, createServerOnCleanDb } from '../test/startServerFixture.js';
 import { SESSIONLESS_NO_SESSION_ARGUMENT_TOOLS } from './server.js';
-import { bindNamedSession } from '../middleware/auth.js';
+import { bindNamedSession, resolveNamedSessionOutcome } from '../middleware/auth.js';
 import { bindResolutionOf, deriveSessionSelection, namedSessionOfRequest, saveSessionSelection } from '../lib/mcpNamedSession.js';
 
 let server: Server;
@@ -494,6 +494,72 @@ describe('#5857 H1: the header and the argument (cor:aut:020:02, cor:acl:020:01)
     try {
       await namedSessionOfRequest(db, auth, undefined, call('hadron_list_memories', { session: 'no-such-name-1' }));
       // one resolution = the binding read, the ownership read and the handle read; a second pass would double them
+      expect(findUnique.mock.calls.length).toBe(2);
+      expect(findFirst.mock.calls.length).toBe(1);
+    } finally {
+      findUnique.mockRestore();
+      findFirst.mockRestore();
+    }
+  });
+
+  it('the refusal is decided by the first resolution: no read after it can change the answer (Beckett F1, F3)', async () => {
+    const auth = { userId: user.id, roles: ['READER'] } as never;
+    const sup = await mkSession({ endedAt: new Date(), endReason: 'superseded' });
+    const body = call('hadron_list_memories', { session: sup.id });
+    let count = 0;
+    let limit = Number.POSITIVE_INFINITY;
+    const wrap = (name: 'findUnique' | 'findFirst') => {
+      const original = (db.session[name] as unknown as (...a: unknown[]) => unknown).bind(db.session);
+      return vi.spyOn(db.session as any, name).mockImplementation(((...a: unknown[]) => {
+        count += 1;
+        if (count > limit) throw new Error('late read');
+        return original(...a);
+      }) as never);
+    };
+    const spies = [wrap('findUnique'), wrap('findFirst')];
+    try {
+      // the budget is what ONE resolution of the name reads, measured on the resolver alone
+      const outcome = await resolveNamedSessionOutcome(db, auth as never, sup.id);
+      expect(outcome.supersededRefusal).not.toBeNull();
+      limit = count;
+      count = 0;
+      // the whole check (resolve, compare, raise) may read no more than that: any read after the resolution fails
+      await expect(namedSessionOfRequest(db, auth, undefined, body)).rejects.toMatchObject({ extensions: { code: 'SESSION_SUPERSEDED' } });
+    } finally {
+      spies.forEach((spy) => spy.mockRestore());
+    }
+  });
+
+  it('a session that is superseded between the handle read and its binding load still owes its typed refusal (Beckett F2)', async () => {
+    const auth = { userId: user.id, roles: ['READER'] } as never;
+    const s1 = await mkSession({ handle: 'tawny-heron-55' });
+    const original = db.session.findFirst.bind(db.session) as (...a: unknown[]) => Promise<unknown>;
+    let ended = false;
+    const spy = vi.spyOn(db.session as any, 'findFirst').mockImplementation((async (...a: unknown[]) => {
+      const out = await original(...a);
+      const where = (a[0] as { where?: { handle?: unknown } } | undefined)?.where;
+      if (!ended && where && where.handle !== undefined && out) {
+        ended = true; // the transition lands after the open-handle read, before the binding load
+        await db.session.update({ where: { id: s1.id }, data: { endedAt: new Date(), endReason: 'superseded' } });
+      }
+      return out;
+    }) as never);
+    try {
+      await expect(namedSessionOfRequest(db, auth, undefined, call('hadron_list_memories', { session: 'tawny-heron-55' })))
+        .rejects.toMatchObject({ extensions: { code: 'SESSION_SUPERSEDED' } });
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('a name repeated as the selector and as the end_session id is resolved once (Jane P3)', async () => {
+    const auth = { userId: user.id, roles: ['READER'] } as never;
+    const findUnique = vi.spyOn(db.session as any, 'findUnique');
+    const findFirst = vi.spyOn(db.session as any, 'findFirst');
+    try {
+      const body = call('hadron_end_session', { session: 'repeat-name-1', id: 'repeat-name-1' });
+      const result = await namedSessionOfRequest(db, auth, undefined, body);
+      expect(result).toEqual({ name: 'repeat-name-1', resolvedId: false, conflict: false });
       expect(findUnique.mock.calls.length).toBe(2);
       expect(findFirst.mock.calls.length).toBe(1);
     } finally {

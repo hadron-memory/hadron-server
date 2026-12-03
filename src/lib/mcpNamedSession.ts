@@ -18,7 +18,7 @@
  * narrows it to is applied by `canReadMemory` / `canReadScope` off `auth.sessionId`, which the caller binds first.
  */
 import type { PrismaClient } from '../generated/prisma/index.js';
-import { raiseOwnSupersededRefusal, resolveNamedSessionOutcome, type AuthContext } from '../middleware/auth.js';
+import { resolveNamedSessionOutcome, type AuthContext, type NamedSessionOutcome } from '../middleware/auth.js';
 import type { Context } from '../api/graphql/schema/resolvers.js';
 import { isAppParticipant } from '../api/graphql/schema/resolvers.helpers.js';
 import { canReadMemory } from '../mcp/access-control.js';
@@ -92,18 +92,27 @@ export async function namedSessionOfRequest(
   if (!header && args.length > 0 && unnamedCalls > 0) return { name: null, resolvedId: false, conflict: true };
   // The SAME resolver binding uses (id first, then handle), so the conflict check and the bind agree on every name.
   // Each name is resolved ONCE here and never again: `binding` null means it resolved to no session of the caller's, so
-  // it stands for itself, and `ownEnded` carries the one refusal this name owes, to be raised after the comparison.
-  const first = await resolveNamedSessionOutcome(db, auth, names[0]);
+  // it stands for itself, and `supersededRefusal` carries the one refusal this name owes, already built, to be raised after the comparison.
+  // One resolution per RAW name, even when a selector and a `hadron_end_session` id repeat it.
+  const seen = new Map<string, NamedSessionOutcome>();
+  const resolveOnce = async (raw: string): Promise<NamedSessionOutcome> => {
+    const known = seen.get(raw);
+    if (known) return known;
+    const outcome = await resolveNamedSessionOutcome(db, auth, raw);
+    seen.set(raw, outcome);
+    return outcome;
+  };
+  const first = await resolveOnce(names[0]);
   const firstId = first.binding?.sessionId ?? null;
   const firstKey = firstId ?? names[0];
   for (const other of [...names.slice(1), ...endIds]) {
-    if (((await resolveNamedSessionOutcome(db, auth, other)).binding?.sessionId ?? other) !== firstKey) {
+    if (((await resolveOnce(other)).binding?.sessionId ?? other) !== firstKey) {
       return { name: null, resolvedId: false, conflict: true };
     }
   }
   // No conflict: now the typed refusal the chosen name owes (it never masks a conflict above), raised from the outcome
   // captured by the one resolution, not from a second lookup of the name.
-  if (first.ownEnded) await raiseOwnSupersededRefusal(db, auth, names[0]);
+  if (first.supersededRefusal) throw first.supersededRefusal;
   // Hand the dispatcher the session id this check resolved, so a name is resolved ONCE per request, and tell it so
   // (`resolvedId`): the bind then takes that id ONLY (a session that ended since is refused, never retried as a handle),
   // and a name that resolved to NO session is refused without being looked up again.

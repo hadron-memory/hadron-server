@@ -1,4 +1,5 @@
-import { refuseSupersededSession } from '../lib/sessionSuperseded.js';
+import type { GraphQLError } from 'graphql';
+import { refuseSupersededSession, supersededRefusalOf } from '../lib/sessionSuperseded.js';
 import { AuthStoreBusyError, authStoreBusyReason } from '../lib/authStoreBusy.js';
 import { transportRateIdentity, type RateIdentity } from '../lib/rateLimit/identity.js';
 import { loadSessionBinding, type SessionBinding } from '../lib/sessionBinding.js';
@@ -314,55 +315,57 @@ export async function bindPresentedSession(req: Request, db: PrismaClient, ctx: 
  * refusal says nothing about which it was (cor:api:140:02). Never creates a row. Publishes the validated user like
  * `bindPresentedSession`. Returns the bound session's id, or null.
  */
-/** The typed #3818 superseded refusal for a session the caller owns: it throws only when that session was superseded. */
-export async function raiseOwnSupersededRefusal(db: PrismaClient, ctx: AuthContext, id: string): Promise<void> {
-  await refuseSupersededSession({ ...ctx, db }, id);
-}
-
 async function validateNamedSession(db: PrismaClient, ctx: AuthContext, id: string): Promise<SessionBinding | null> {
   const { binding, ended } = await loadSessionBinding(db, ctx, id);
   if (ended) {
     // The typed superseded refusal is judged only for a session the caller owns: a foreign ended session answers
     // exactly like an unknown name (cor:api:140:02), never a 409 that discloses its existence or state.
     const row = await db.session.findUnique({ where: { id }, select: { appId: true, userId: true, launchOperationId: true } });
-    if (row && ownsSession(ctx, row)) await raiseOwnSupersededRefusal(db, ctx, id);
+    if (row && ownsSession(ctx, row)) await refuseSupersededSession({ ...ctx, db }, id);
   }
   return binding;
 }
 
-/** What resolving a session name found: the binding (or none), and whether the name is the id of one of the caller's OWN ended sessions. */
-export type NamedSessionOutcome = { binding: SessionBinding | null; ownEnded: boolean };
+/**
+ * What resolving a session name found. `binding` is the session the name binds (null = not one of the caller's open
+ * sessions). `supersededRefusal` is the typed #3818 refusal the name owes when it is the id of one of the caller's OWN
+ * superseded sessions, already BUILT (null when none is owed): the caller raises it when it chooses, from this captured
+ * value, so no later read can change the answer.
+ */
+export type NamedSessionOutcome = { binding: SessionBinding | null; supersededRefusal: GraphQLError | null };
 
 /**
  * The ONE resolver of a session name, shared by binding and by the request's conflict check so the two can never
- * resolve a name differently. It NEVER raises a refusal: it reports one, in `ownEnded`, so the caller decides when to
- * raise it (the conflict check must compare names BEFORE any refusal can mask a conflict, and must not look the name up again
- * to raise it). The name is tried as an id first; then, for a caller with a user, as that user's handle among their OPEN
- * sessions. A null binding = the name is not one of the caller's open sessions.
+ * resolve a name differently. It NEVER raises a refusal: it hands it back in `supersededRefusal`, so the conflict check
+ * can compare names BEFORE any refusal can mask a conflict, and raise it afterwards without looking anything up again. The
+ * name is tried as an id first; then, for a caller with a user, as that user's handle among their OPEN sessions.
  *
  * An id of one of the caller's OWN sessions that cannot bind (ended, expired, dormant) is REFUSED, never retried as a
  * handle: a handle equal to that id would otherwise hand the call to another of the caller's sessions. A session that is
  * not the caller's (or no session at all) leaves the name free to be read as a handle, so it discloses nothing.
  */
 export async function resolveNamedSessionOutcome(db: PrismaClient, ctx: AuthContext, name: string): Promise<NamedSessionOutcome> {
+  const refusalOf = (id: string) => supersededRefusalOf({ ...ctx, db }, id);
   const { binding, ended } = await loadSessionBinding(db, ctx, name);
-  if (binding) return { binding, ownEnded: false };
-  if (!ended && !ctx.userId) return { binding: null, ownEnded: false };
+  if (binding) return { binding, supersededRefusal: null };
+  if (!ended && !ctx.userId) return { binding: null, supersededRefusal: null };
   const own = await db.session.findUnique({ where: { id: name }, select: { appId: true, userId: true, launchOperationId: true } });
-  if (own && ownsSession(ctx, own)) return { binding: null, ownEnded: ended };
-  if (!ctx.userId) return { binding: null, ownEnded: false };
+  if (own && ownsSession(ctx, own)) return { binding: null, supersededRefusal: ended ? await refusalOf(name) : null };
+  if (!ctx.userId) return { binding: null, supersededRefusal: null };
   const row = await db.session.findFirst({
     where: { userId: ctx.userId, handle: normalizeSessionHandle(name), endedAt: null, deletedAt: null },
     select: { id: true },
   });
-  if (!row) return { binding: null, ownEnded: false };
-  return { binding: (await loadSessionBinding(db, ctx, row.id)).binding, ownEnded: false };
+  if (!row) return { binding: null, supersededRefusal: null };
+  const byHandle = await loadSessionBinding(db, ctx, row.id);
+  // The handle query matched one of THIS user's sessions, so it is owned: if it ended since, its refusal is owed too.
+  return { binding: byHandle.binding, supersededRefusal: byHandle.ended ? await refusalOf(row.id) : null };
 }
 
 /** {@link resolveNamedSessionOutcome}, raising the typed superseded refusal for the caller's own superseded session. */
 export async function resolveNamedSessionBinding(db: PrismaClient, ctx: AuthContext, name: string): Promise<SessionBinding | null> {
-  const { binding, ownEnded } = await resolveNamedSessionOutcome(db, ctx, name);
-  if (ownEnded) await raiseOwnSupersededRefusal(db, ctx, name);
+  const { binding, supersededRefusal } = await resolveNamedSessionOutcome(db, ctx, name);
+  if (supersededRefusal) throw supersededRefusal;
   return binding;
 }
 
