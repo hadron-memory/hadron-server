@@ -47,30 +47,66 @@ async function tokenIsShared(tx: Prisma.TransactionClient, appId: string, worker
   return others.some((o) => mentionTokenOf(o.name) === token);
 }
 
-/** Stalled records per page. */
-const PROBE_PAGE = 200;
+/** Stalled records per page. Mutable only so a test can exercise a page boundary with a few workers (like `CHAT_FILTER_SCAN`). */
+export const STALL_PROBE_PAGE = { size: 200 };
+
+/**
+ * Warnings already logged for a stall episode (#5998 item 3): `<worker>:<mark time>:<kind>`. An episode is one mark by the stall
+ * rule, so a worker that stays unaddressable logs once per episode, not once per tick. Held per process; a restart logs once more.
+ */
+const warnedEpisodes = new Set<string>();
+
+function warnOncePerEpisode(seen: Set<string>, workerId: string, setAt: Date, kind: string, message: string): void {
+  const key = `${workerId}:${setAt.getTime()}:${kind}`;
+  seen.add(key);
+  if (warnedEpisodes.has(key)) return;
+  warnedEpisodes.add(key);
+  console.warn(message);
+}
 
 /** Post the probe for each stalled worker of an App with the setting on that has none outstanding. Returns how many were posted. */
 export async function probeStalledWorkers(db: PrismaClient, now: Date): Promise<number> {
+  // Dynamic on purpose: resolvers.teamChat.js imports the stall evaluator's module graph, so a static import here would be a cycle.
   const { postSystemNotice } = await import('../../api/graphql/schema/resolvers.teamChat.js');
   let posted = 0;
+  const seenWarnings = new Set<string>();
   let after: string | null = null;
   for (;;) {
-    const page: { workerId: string; worker: { id: string; name: string; slug: string; appId: string } }[] = await db.workerAvailability.findMany({
+    const page: { workerId: string; setAt: Date; worker: { id: string; name: string; slug: string; appId: string } }[] = await db.workerAvailability.findMany({
       where: {
         state: 'unavailable', reason: 'stalled', setBy: 'stall-rule',
         ...(after ? { workerId: { gt: after } } : {}),
         worker: { retiredAt: null, app: { deletedAt: null, uninstalledAt: null, properties: { path: [STALL_PROBE_PROPERTY], equals: true } } },
       },
-      select: { workerId: true, worker: { select: { id: true, name: true, slug: true, appId: true } } },
+      select: { workerId: true, setAt: true, worker: { select: { id: true, name: true, slug: true, appId: true } } },
       orderBy: { workerId: 'asc' },
-      take: PROBE_PAGE,
+      take: STALL_PROBE_PAGE.size,
     });
     if (page.length === 0) break;
     after = page[page.length - 1].workerId;
-    const activity = await loadWorkersActivity({ db } as unknown as Context, page.map((r) => r.workerId), now);
-    const appIds = [...new Set(page.map((r) => r.worker.appId))];
-    const windows = new Map((await db.agentTaskStallSchedule.findMany({ where: { appId: { in: appIds } } })).map((r) => [r.appId, effectiveWindows(r)]));
+    // A read that fails loses this page only (#5998 item 1): the cursor has moved, so the next page, and every other App on it, still runs.
+    let activity: Awaited<ReturnType<typeof loadWorkersActivity>>;
+    let windows: Map<string, ReturnType<typeof effectiveWindows>>;
+    let rosters: Map<string, Map<string, number>>; // appId -> mention token -> live workers holding it
+    try {
+      activity = await loadWorkersActivity({ db } as unknown as Context, page.map((r) => r.workerId), now);
+      const appIds = [...new Set(page.map((r) => r.worker.appId))];
+      windows = new Map((await db.agentTaskStallSchedule.findMany({ where: { appId: { in: appIds } } })).map((r) => [r.appId, effectiveWindows(r)]));
+      // The roster once per page (#5998 item 2): a worker whose token is plainly shared is skipped here, with no lock and no
+      // transaction. The claim re-reads it under the name lock, but only for a worker that is about to be posted.
+      rosters = new Map();
+      for (const w of await db.worker.findMany({ where: { appId: { in: appIds }, retiredAt: null }, select: { appId: true, name: true } })) {
+        const t = mentionTokenOf(w.name);
+        if (!t) continue;
+        const byToken = rosters.get(w.appId) ?? new Map<string, number>();
+        byToken.set(t, (byToken.get(t) ?? 0) + 1);
+        rosters.set(w.appId, byToken);
+      }
+    } catch (err) {
+      console.error('[stall-probe] reading a page failed; its workers are skipped this pass:', err);
+      if (page.length < STALL_PROBE_PAGE.size) break;
+      continue;
+    }
     for (const r of page) {
       const lastActiveAt = activity.get(r.workerId)?.lastActiveAt ?? null;
       const windowMs = (windows.get(r.worker.appId) ?? effectiveWindows(null)).noProgressMinutes * 60_000;
@@ -82,18 +118,16 @@ export async function probeStalledWorkers(db: PrismaClient, now: Date): Promise<
         // cannot be addressed. A token shared with another live worker is judged in the claim, under the App's worker-name
         // lock (the one a cast takes), so a worker cast meanwhile cannot slip in between the check and the post.
         if (!token) {
-          console.warn(`[stall-probe] worker ${r.workerId} has no mention token; not probed`);
+          warnOncePerEpisode(seenWarnings, r.workerId, r.setAt, 'no-token', `[stall-probe] worker ${r.workerId} has no mention token; not probed`);
+          continue;
+        }
+        if ((rosters.get(r.worker.appId)?.get(token) ?? 0) > 1) {
+          warnOncePerEpisode(seenWarnings, r.workerId, r.setAt, 'shared-token', `[stall-probe] worker ${r.workerId} shares its mention token with another worker; not probed`);
           continue;
         }
         const ok = await postSystemNotice(
           db, r.worker.appId, body,
           async (tx: Prisma.TransactionClient) => {
-            // Serialize with a cast (cor:agt:020:02 naming): the roster read below sees every committed cast, and a later one waits.
-            await lockWorkerNames(tx, r.worker.appId);
-            if (await tokenIsShared(tx, r.worker.appId, r.workerId, token)) {
-              console.warn(`[stall-probe] worker ${r.workerId} shares its mention token with another worker; not probed`);
-              return false;
-            }
             // Defense in depth: the claim already runs under the chat's append lock, which serializes concurrent passes per chat.
             await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`stall-probe:${r.workerId}`}))`;
             // Still marked, by the stall rule: a mark that cleared or changed since the read is no reason to probe.
@@ -111,7 +145,14 @@ export async function probeStalledWorkers(db: PrismaClient, now: Date): Promise<
               },
               select: { id: true },
             });
-            return !outstanding;
+            if (outstanding) return false; // the steady state of a quiet worker: no roster read, no name lock
+            // Serialize with a cast (cor:agt:020:02 naming): the roster read below sees every committed cast, and a later one waits.
+            await lockWorkerNames(tx, r.worker.appId);
+            if (await tokenIsShared(tx, r.worker.appId, r.workerId, token)) {
+              warnOncePerEpisode(seenWarnings, r.workerId, r.setAt, 'shared-token', `[stall-probe] worker ${r.workerId} shares its mention token with another worker; not probed`);
+              return false;
+            }
+            return true;
           },
           [token],
         );
@@ -120,7 +161,8 @@ export async function probeStalledWorkers(db: PrismaClient, now: Date): Promise<
         console.error(`[stall-probe] posting for worker ${r.workerId} failed:`, err);
       }
     }
-    if (page.length < PROBE_PAGE) break;
+    if (page.length < STALL_PROBE_PAGE.size) break;
   }
+  for (const k of warnedEpisodes) if (!seenWarnings.has(k)) warnedEpisodes.delete(k); // an episode that ended is forgotten
   return posted;
 }
