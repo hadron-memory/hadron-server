@@ -136,16 +136,23 @@ export const DERIVED_SLUG_RACE_ATTEMPTS = 32;
  * Only `isSlugClash` errors are retried; anything else is thrown at once. A SUPPLIED slug is never retried (the caller
  * passes `derived: false`): it keeps each door's own refusal. Losing {@link DERIVED_SLUG_RACE_ATTEMPTS} races in a row
  * is not an answer for the user: it is logged and thrown as an internal error, with no typed code (as for the cap).
+ *
+ * #6081 (hrn:node:hadronmemory.com:specs:cor:urn:010:01, "a slug the caller supplies is never retried and keeps its door's own
+ * refusal"): a supplied slug whose holder committed after the door's pre-check read loses at the unique instead. When the
+ * door passes `suppliedClashRefusal`, that clash throws the refusal it returns (the pre-check's own error, so the two answers
+ * are byte-equal whatever the timing); without it, or for any other error, the error is thrown as it came.
  */
 export async function retryDerivedSlugRace<T>(
   derived: boolean,
   isSlugClash: (err: unknown) => boolean,
   run: (attempt: number) => Promise<T>,
+  suppliedClashRefusal?: () => Error,
 ): Promise<T> {
   for (let attempt = 1; ; attempt++) {
     try {
       return await run(attempt);
     } catch (err) {
+      if (!derived && suppliedClashRefusal && isSlugClash(err)) throw suppliedClashRefusal();
       if (!derived || !isSlugClash(err)) throw err;
       if (attempt >= DERIVED_SLUG_RACE_ATTEMPTS) {
         console.error(`[derivedSlug] lost the race for a derived slug ${attempt} times in a row`);
