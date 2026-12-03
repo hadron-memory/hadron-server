@@ -624,6 +624,22 @@ describe('#5958 item 1: a failed worktree add', () => {
     expect(e.message).toContain(`git worktree remove --force ${left}`);
   });
 
+  it('recognises its registration through a symlinked TMPDIR (git lists the resolved path)', () => {
+    const fx = fixture();
+    const link = join(root, 'tl');
+    symlinkSync(fx.tmp, link);
+    const r = runner(fx);
+    const run: Run = (cmd, args) => {
+      if (!isGit(cmd, args, 'worktree', 'add')) return r.run(cmd, args);
+      r.run(cmd, args);
+      return { code: 1, stdout: '', stderr: 'fatal: injected late failure' };
+    };
+    const e = thrown(() => build(fx, [1], { tmpdir: link }, { run, calls: r.calls }));
+    const [left] = scratch(fx);
+    expect(existsSync(join(left, 'a.txt'))).toBe(true);
+    expect(e.message).toMatch(/\(git registered it\)/);
+  });
+
   it('preserves an unregistered directory that is NOT empty', () => {
     const fx = fixture();
     const r = runner(fx);

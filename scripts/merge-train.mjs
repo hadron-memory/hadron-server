@@ -96,7 +96,7 @@
  */
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdtempSync, readFileSync, realpathSync, statfsSync, statSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, realpathSync, rmdirSync, statfsSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -770,11 +770,35 @@ export function checkTmpdir(dir) {
 
 const firstLine = (s) => String(s ?? '').trim().split('\n')[0] || '(no output)';
 
-/** Run git in `dir`; throw a DataError naming `what` on a non-zero exit. Returns trimmed stdout. */
-function gitOk(run, dir, args, what) {
+/**
+ * Run git in `dir`; throw a DataError naming `what` on a non-zero exit. Returns trimmed stdout. `where`, when given, is
+ * appended as `; <where>` (#5958: a failure inside the scratch worktree names its path, as the merge errors already do).
+ */
+function gitOk(run, dir, args, what, where = null) {
   const r = run('git', ['-C', dir, ...args]);
-  if (r.code !== 0) throw new DataError(`${what}: git ${args[0]} exited ${r.code}: ${firstLine(r.stderr)}`);
+  if (r.code !== 0) throw new DataError(`${what}: git ${args[0]} exited ${r.code}: ${firstLine(r.stderr)}${where ? `; ${where}` : ''}`);
   return r.stdout.trim();
+}
+
+/**
+ * #5958: after a failed `git worktree add` of `worktree` (a directory this invocation just made with mkdtemp), remove it
+ * only when that is provably safe: git does not list it as a worktree of `repoDir` AND it is empty, removed with
+ * `rmdir`, which itself refuses a directory that is not empty. Anything else is preserved: a registered worktree, a
+ * directory with content, or a state that could not be read. Returns the sentence the build's error carries.
+ */
+function settleFailedAdd(run, repoDir, worktree) {
+  const keep = (why, how) => `left ${worktree} in place (${why}); this build created it and nothing else will remove it: ${how}`;
+  const list = run('git', ['-C', repoDir, 'worktree', 'list', '--porcelain']);
+  if (list.code !== 0) return keep(`could not check whether git registered it: git worktree list exited ${list.code}`, `check \`git worktree list\`, then \`git worktree remove --force ${worktree}\` or remove the directory`);
+  let real = worktree;
+  try { real = realpathSync(worktree); } catch { /* compare the path as given */ }
+  const listed = list.stdout.split('\n').filter((l) => l.startsWith('worktree ')).map((l) => l.slice('worktree '.length));
+  if (listed.includes(worktree) || listed.includes(real)) return keep('git registered it', `git worktree remove --force ${worktree}`);
+  let entries;
+  try { entries = readdirSync(worktree); } catch (e) { return keep(`could not read it: ${e.code ?? 'error'}`, 'remove the directory'); }
+  if (entries.length !== 0) return keep('not empty', 'inspect it, then remove the directory');
+  try { rmdirSync(worktree); } catch (e) { return keep(`could not remove it: ${e.code ?? 'error'}`, 'remove the directory'); }
+  return `removed the empty scratch directory ${worktree}`;
 }
 
 /**
@@ -800,8 +824,11 @@ export function build(run, { repo = DEFAULT_REPO, repoDir = process.cwd(), tmpdi
   }
 
   const worktree = mkdtempSync(join(tmpdir, 'mt-'));
-  gitOk(run, repoDir, ['worktree', 'add', '--detach', '--quiet', worktree, baseSha], `adding the worktree ${worktree}`);
-  const wt = (args, what) => gitOk(run, worktree, args, what);
+  const add = run('git', ['-C', repoDir, 'worktree', 'add', '--detach', '--quiet', worktree, baseSha]);
+  if (add.code !== 0) {
+    throw new DataError(`adding the worktree ${worktree}: git worktree exited ${add.code}: ${firstLine(add.stderr)}; ${settleFailedAdd(run, repoDir, worktree)}`);
+  }
+  const wt = (args, what) => gitOk(run, worktree, args, what, `worktree ${worktree}`);
 
   const merged = [];
   const dropped = [];
