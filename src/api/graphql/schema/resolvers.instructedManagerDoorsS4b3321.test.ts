@@ -397,12 +397,10 @@ describe('#3321 other arms are unchanged and write no record (acceptance 5)', ()
     await noRecord(() => asWorker(() => M.subscribeWorker({}, { tickerRef: t.id, workerRef: f.worker.id }, bound())));
   });
 
-  it('a worker past the self-subscribe cadence needs the manager arm: an instruction admits it, with one record', async () => {
+  it('#5899: a worker past the old self-subscribe cadence subscribes itself with no instruction and no manager-act record', async () => {
     await db.app.update({ where: { id: f.app.id }, data: { tickerSelfSubscribeCadenceSeconds: 3600 } });
-    const plain = await answer(() => asWorker(() => M.subscribeWorker({}, { tickerRef: f.ticker.id, workerRef: f.worker.id }, bound())));
-    expect(plain.code).toBe('SUBSCRIBE_CADENCE_NEEDS_HOLDER');
-    expect(await answer(() => asWorker(() => M.subscribeWorker({}, { tickerRef: f.ticker.id, workerRef: f.worker.id, instruction: live }, bound())))).toEqual({ code: 'RESOLVED' });
-    expect((await managerActs())[0]!.payload).toMatchObject({ act: 'ticker.subscribe', workerId: f.worker.id });
+    expect(await answer(() => asWorker(() => M.subscribeWorker({}, { tickerRef: f.ticker.id, workerRef: f.worker.id }, bound())))).toEqual({ code: 'RESOLVED' });
+    expect(await managerActs()).toHaveLength(0);
   });
 
   it('a grant holder subscribes another worker on its grant, instruction or not, with no record', async () => {

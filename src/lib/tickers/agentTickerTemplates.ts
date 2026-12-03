@@ -268,6 +268,14 @@ export async function endGeneratedTickersForWorker(
       endedBy: args.deletedBy, endedByWorkerId: actor.workerId, endedByAgentId: actor.agentId,
     },
   });
+  // #5899: other workers' opt-outs from a ticker that no longer exists end with it, history kept.
+  await tx.workerTickerExclusion.updateMany({
+    where: { tickerId: { in: ids }, endedAt: null },
+    data: {
+      endedAt: now, endedReason: 'TICKER_DELETED',
+      endedBy: args.deletedBy, endedByWorkerId: actor.workerId, endedByAgentId: actor.agentId,
+    },
+  });
   await tx.ticker.updateMany({
     where: { id: { in: ids }, deletedAt: null },
     data: { deletedAt: now, deletedBy: args.deletedBy, deletedByWorkerId: actor.workerId, deletedByAgentId: actor.agentId },

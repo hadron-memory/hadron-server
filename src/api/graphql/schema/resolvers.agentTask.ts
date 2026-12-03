@@ -94,6 +94,7 @@ import {
 } from '../../../lib/agentTasks/runSettings.js';
 import { GraphQLError } from 'graphql';
 import { Prisma, type PrismaClient } from '../../../generated/prisma/index.js';
+import { lockWakeBudget } from '../../../lib/tickers/dueWakes.js';
 import { tickBatch } from './tickBatch.js';
 import { type Context, isAppParticipant, clampListTake, LIST_PAGE_MAX, withoutRequestCaches, pageArgs, pageEnvelope, loadAppUrn } from './resolvers.helpers.js';
 import { resolveAppRef } from '../../../lib/entityRef/appRef.js';
@@ -1229,6 +1230,8 @@ export async function inTaskWriteTx<T>(
      * other task write keeps the liveness check.
      */
     allowUninstalledApp?: boolean;
+    /** #5899: take the App's wake-budget lock before the worker rows (wake issuance's order: budget, then worker). */
+    wakeBudgetLock?: boolean;
   } = {},
 ): Promise<T> {
   const anchors: AuthorityAnchor[] = [
@@ -1283,6 +1286,7 @@ export async function inTaskWriteTx<T>(
           if (ctx.userId) {
             await tx.$queryRaw`SELECT 1 FROM app_members WHERE app_id = ${app.id} AND user_id = ${ctx.userId} FOR SHARE`;
           }
+          if (options.wakeBudgetLock) await lockWakeBudget(tx, app.id);
           if (workerId) await tx.$queryRaw`SELECT 1 FROM workers WHERE id = ${workerId} FOR SHARE`;
         },
       },
