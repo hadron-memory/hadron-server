@@ -165,8 +165,14 @@ inode limit is tight; never clear another run's files based on local PID absence
 ## Common commands
 
 ```bash
-# Run the test suite (always against hadron_test)
+# Run the test suite (always against hadron_test). A WHOLE-SUITE `pnpm test`
+# leaves out the slow tests listed in src/test/slowTestList.ts and reports them
+# as skipped, so a green whole-suite run does not cover them. Naming files or
+# directories as arguments runs every test in them; `pnpm test:all`
+# (HADRON_TEST_SLOW=1, what CI and the merge train use) runs everything;
+# `pnpm test:slow` runs only the listed tests. Rules: src/test/slowTests.ts.
 pnpm test
+pnpm test:all
 
 # Typecheck
 pnpm tsc --noEmit
