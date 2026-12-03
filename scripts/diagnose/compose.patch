@@ -1,11 +1,11 @@
 diff --git a/scripts/e2e/compose.yaml b/scripts/e2e/compose.yaml
-index abf39c1c7..6107bec3f 100644
+index 34fa6ab75a..5751d97601 100644
 --- a/scripts/e2e/compose.yaml
 +++ b/scripts/e2e/compose.yaml
-@@ -12,6 +12,14 @@ services:
-       interval: 2s
-       timeout: 5s
-       retries: 30
+@@ -41,6 +41,14 @@ services:
+     depends_on:
+       s3:
+         condition: service_healthy
 +  embedstub:
 +    build:
 +      context: ../..
@@ -17,14 +17,21 @@ index abf39c1c7..6107bec3f 100644
    app:
      build:
        context: ../..
-@@ -27,6 +35,12 @@ services:
-       DISABLE_RUN_WORKER: 'true'
+@@ -76,6 +84,10 @@ services:
+       DISABLE_RUN_WORKER: ${E2E_DISABLE_RUN_WORKER:-true}
        DISABLE_SCHEDULER: 'true'
        GRAPHS_PATH: /var/lib/hadron/graphs
 +      NODE_OPTIONS: --import /app/scripts/e2e/diagnose/preload.mjs ${DIAG_NODE_OPTIONS:-}
 +      MCP_MAX_SESSIONS_PER_PRINCIPAL: ${DIAG_SESSION_CAP:-25}
 +      DIAG_SAMPLES_PATH: /var/lib/hadron/graphs/diagnose-samples.jsonl
 +      DIAG_SNAPSHOT_DIR: /var/lib/hadron/graphs
+       # #5167: asset bytes go to the stack's own SeaweedFS (dev-only credentials, scripts/objectstore/seaweedfs-s3.json).
+       ASSET_STORAGE_ENDPOINT: http://s3:8333
+       ASSET_STORAGE_REGION: us-east-1
+@@ -85,6 +97,8 @@ services:
+       # The stack has no scanner (SCAN_TOOL_URL unset), so an upload is born CLEAN through the dev/test hatch (CLAUDE.md,
+       # HADRON_ASSET_SCAN_AUTO_CLEAN); without it every upload would stay PENDING and never download.
+       HADRON_ASSET_SCAN_AUTO_CLEAN: 'true'
 +    mem_limit: 6g
 +    memswap_limit: 6g
      ports:

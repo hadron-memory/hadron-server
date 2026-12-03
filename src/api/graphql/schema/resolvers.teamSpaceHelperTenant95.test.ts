@@ -113,6 +113,9 @@ describe('hadron-internal#95 each consumer', () => {
 
   it('App.sharedMemory resolves the App\'s own row, never the older foreign one', async () => {
     const App = (resolvers as any).App;
+    // #5761: `member` holds a plain App row outside the organization, whose member projection withholds sharedMemory, so
+    // the tenancy check reads as a member of the organization (this pin is about WHICH row resolves, not who may read it).
+    await db.orgMember.create({ data: { organizationId: org.id, userId: member.id, role: 'READER' } });
     const got = await App.sharedMemory({ id: app.id }, {}, ctxOf(member.id));
     expect(got?.id).toBe(own);
   }, 30_000);
