@@ -1137,7 +1137,7 @@ export const typeDefs = `#graphql
     app
     aiServiceConfig
     user
-    "GraphQL only (hrn:node:hadronmemory.com:specs:cor:api:050): MCP hadron_search stays at seven types. Hits only for a person or worker session the task read gate admits."
+    "GraphQL only (hrn:node:hadronmemory.com:specs:cor:api:050): MCP hadron_search stays at seven types. Hits only for a person or worker session the task read gate admits. Matched on the title and handle (name) and on the served task URN (urn, #3950)."
     agentTask
   }
 
@@ -1165,6 +1165,7 @@ export const typeDefs = `#graphql
   type GlobalSearchHit {
     entityType: SearchEntityType!
     id: ID!
+    "#3950: for an agentTask, the URN AgentTask.urn serves (hrn:agenttask:<root>:<app-slug>:<handle>, handle in lower case), null only when its App's urn cannot compose one; matched as a case-insensitive, separator-agnostic substring (hrn:node:hadronmemory.com:specs:cor:api:050:01)."
     urn: String
     name: String
     description: String
