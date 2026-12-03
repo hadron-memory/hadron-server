@@ -65,10 +65,12 @@
  *   it lists every migration the PR adds or changes. HELD when: no such receipt (a FAIL one, one for another PR, or a
  *   non-member's is none); a hash changed or a migration is not listed; the receipt is over 72 hours old; or main has
  *   gained a migration since the receipt (a directory in main's `prisma/migrations` now that was not there at the
- *   SHA the receipt's `Main: <40-hex>` line records, which must be on main now: `gh api repos/<repo>/compare/main...<sha>
- *   --jq {status}` is `behind` or `identical`, then `gh api repos/<repo>/git/trees/<sha>:prisma/migrations`; a directory
- *   with the PR's own name counts too). A receipt with no full `Main:` SHA, or one not on main, is HELD
- *   (PREFLIGHT_MAIN_SHA_INVALID): a merge base is not main at the receipt (#5908 gate Q2). Only this PR's member
+ *   SHA the receipt's `Main: <40-hex>` line records, which must be on main now: `gh api repos/<repo>/compare/main...<sha>`
+ *   is `behind` or `identical`, then `gh api repos/<repo>/git/trees/<sha>:prisma/migrations`; a directory
+ *   with the PR's own name counts too). A receipt with no full `Main:` SHA, one not on main, or one committed after
+ *   the receipt was posted is HELD (PREFLIGHT_MAIN_SHA_INVALID): a merge base is not main at the receipt (#5908 gate
+ *   Q2). The `Main:` line is the receipt's own word: an edit moving it to another main commit made before the receipt
+ *   was posted is not detected (members write receipts; who may is out of #5914's scope). Only this PR's member
  *   receipts are looked up, and one whose lookup fails holds only itself. Whether that newer
  *   migration touches the same tables is the operator's call; the script never passes it. A change under
  *   `prisma/migrations/` that is not a present `migration.sql` (a removed or renamed-away migration, a lock file) has no
@@ -163,7 +165,8 @@ export function mergePriority(task) {
  * `PROD PREFLIGHT RECEIPT — PASS` (bold allowed); a line `PR: <repo name>#<n> at <40-hex SHA>` (the SHA may be in
  * backticks); each `<migration dir> sha256 <64-hex>` pair anywhere in the body (a `prisma/migrations/…/migration.sql`
  * path and backticks allowed). A quoted receipt is not one: the first line must be the header.
- * Returns `{ repoName, number, sha, hashes: Map<dir, sha256> }`.
+ * A line `Main: <40-hex SHA>` gives `main` (null when there is no such line, '' when it holds no full SHA).
+ * Returns `{ repoName, number, sha, main, hashes: Map<dir, sha256> }`.
  */
 export function parseReceipt(body) {
   const lines = String(body ?? '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
@@ -175,11 +178,12 @@ export function parseReceipt(body) {
     if (m) { pr = m; break; }
   }
   if (!pr || !/^[0-9a-f]{40}$/.test(pr[3])) return null;
-  // `Main: <SHA of origin/main when the preflight ran>`: null when absent, '' when not a full SHA
+  // `Main: <SHA of origin/main when the preflight ran>`: null when absent, '' when not a full SHA. Hex in either case
+  // is read lower-case; any other spelling of the line (bold, a list marker) is absent, and so HELD, never guessed.
   let main = null;
   for (const l of lines) {
     const m = /^Main:\s*`?([^`\s]*)`?(?:\s|$)/.exec(l);
-    if (m) { main = /^[0-9a-f]{40}$/.test(m[1]) ? m[1] : ''; break; }
+    if (m) { main = /^[0-9a-f]{40}$/i.test(m[1]) ? m[1].toLowerCase() : ''; break; }
   }
   const hashes = new Map();
   for (const m of String(body).matchAll(/`?(?:prisma\/migrations\/)?(\d{14}_[A-Za-z0-9_-]+)(?:\/migration\.sql)?`?\s+sha256\s+`?([0-9a-f]{64})\b/g)) hashes.set(m[1], m[2]);
@@ -190,12 +194,15 @@ export function parseReceipt(body) {
  * The preflight verdict for a migration PR (runbook §6, Xenophon's ruling on #5903); the #5906 push guard calls it too.
  * `p` is `{ repo, number, migrations: Map<dir, sha256 at the PR head>, unverifiable: [path], comments: [{id, url, assoc,
  * body, createdAt}], trees: Map<Main sha, Set<dir>> (main's migration dirs at each receipt's `Main:` SHA),
- * notOnMain: Map<Main sha, compare status> (a `Main:` SHA that is not on main), mainMigrations: Set<dir> (main's now),
- * now }`. Main's newer migrations are those on main now and not at the receipt's `Main:` SHA: the PR's own directories
+ * notOnMain: Map<Main sha, compare status> (a `Main:` SHA that is not on main), mainDates: Map<Main sha, committer
+ * date> (of a `Main:` SHA on main), mainMigrations: Set<dir> (main's now), now }`. `trees`, `notOnMain` and `mainDates`
+ * are required Maps: a caller that leaves one out is refused with a TypeError, never read as "on main" (#6038 BLIND).
+ * A `Main:` SHA committed after the receipt was posted is not main when the preflight ran, and is HELD. Main's newer migrations are those on main now and not at the receipt's `Main:` SHA: the PR's own directories
  * are not excused, so a same-named directory main gained since is HELD (#5908 LOCAL F2).
  * Returns `{ migration, receipt, reasons: [{code, detail}] }`; no reasons means the receipt holds.
  */
 export function judgePreflight(p) {
+  for (const k of ['trees', 'notOnMain', 'mainDates']) if (!(p[k] instanceof Map)) throw new TypeError(`judgePreflight: ${k} must be a Map`);
   const reasons = [];
   const held = (code, detail) => reasons.push({ code, detail });
   const migration = p.migrations.size > 0 || p.unverifiable.length > 0;
@@ -225,11 +232,14 @@ export function judgePreflight(p) {
     const at = Date.parse(c.createdAt ?? '');
     if (!Number.isFinite(at)) out.push({ code: HELD.PREFLIGHT_RECEIPT_STALE, detail: 'the receipt has no readable time' });
     else if (p.now - at > RECEIPT_MAX_AGE_MS) out.push({ code: HELD.PREFLIGHT_RECEIPT_STALE, detail: `the receipt is ${Math.floor((p.now - at) / 3600000)} h old (over 72 h)` });
-    const off = r.main ? p.notOnMain?.get(r.main) : undefined;
+    const off = r.main ? p.notOnMain.get(r.main) : undefined;
     const then = r.main ? p.trees.get(r.main) : undefined;
-    if (!r.main) out.push({ code: HELD.PREFLIGHT_MAIN_SHA_INVALID, detail: 'the receipt records no full Main: SHA (main when the preflight ran)' });
+    const committed = r.main ? Date.parse(p.mainDates.get(r.main) ?? '') : NaN;
+    if (r.main === null) out.push({ code: HELD.PREFLIGHT_MAIN_SHA_INVALID, detail: 'the receipt has no Main: line (main when the preflight ran)' });
+    else if (!r.main) out.push({ code: HELD.PREFLIGHT_MAIN_SHA_INVALID, detail: "the receipt's Main: line is not a full 40-hex SHA" });
     else if (off) out.push({ code: HELD.PREFLIGHT_MAIN_SHA_INVALID, detail: `the receipt's Main: ${short(r.main)} is not on main (compare: ${off})` });
-    else if (!then) out.push({ code: HELD.DATA_UNAVAILABLE, detail: `main's migrations at the receipt's Main: ${short(r.main)} were not read` });
+    else if (!then || !Number.isFinite(committed)) out.push({ code: HELD.DATA_UNAVAILABLE, detail: `main's migrations or commit date at the receipt's Main: ${short(r.main)} were not read` });
+    else if (Number.isFinite(at) && committed > at) out.push({ code: HELD.PREFLIGHT_MAIN_SHA_INVALID, detail: `the receipt's Main: ${short(r.main)} was committed after the receipt was posted` });
     else {
       const newer = [...p.mainMigrations].filter((d) => !then.has(d)).sort();
       if (newer.length) out.push({ code: HELD.PREFLIGHT_MAIN_MIGRATION, detail: `main gained ${newer.join(', ')} since the receipt: same tables is the operator's call` });
@@ -307,7 +317,7 @@ export function classify(facts) {
   const pre = judgePreflight({
     repo: facts.repo, number: facts.number, comments: facts.comments ?? [], now: facts.now,
     migrations: facts.migrations ?? new Map(), unverifiable: facts.unverifiable ?? [],
-    trees: facts.receiptTrees ?? new Map(), notOnMain: facts.notOnMain ?? new Map(), mainMigrations: facts.mainMigrations ?? new Set(),
+    trees: facts.receiptTrees ?? new Map(), notOnMain: facts.notOnMain ?? new Map(), mainDates: facts.mainDates ?? new Map(), mainMigrations: facts.mainMigrations ?? new Set(),
   });
   for (const r of pre.reasons) held(r.code, r.detail);
   const { receipt } = pre;
@@ -526,6 +536,7 @@ function collectMigrations(run, repo, facts, entries, step) {
   // no other receipt holds), never the whole PR.
   facts.receiptTrees = new Map();
   facts.notOnMain = new Map();
+  facts.mainDates = new Map();
   const name = repo.split('/')[1];
   for (const c of facts.comments ?? []) {
     if (!TRUSTED_ASSOCIATIONS.has(c.assoc)) continue;
@@ -533,9 +544,14 @@ function collectMigrations(run, repo, facts, entries, step) {
     if (!r || r.repoName !== name || r.number !== facts.number || !r.main) continue;
     if (facts.receiptTrees.has(r.main) || facts.notOnMain.has(r.main)) continue;
     try {
-      const status = runJson(run, 'gh', ['api', `repos/${repo}/compare/main...${r.main}`, '--jq', '{status}']).value?.status;
+      // behind or identical: the merge base IS the `Main:` commit, so its committer date comes with the same read
+      const cmp = runJson(run, 'gh', ['api', `repos/${repo}/compare/main...${r.main}`, '--jq', '{status, base: .merge_base_commit.sha, date: .merge_base_commit.commit.committer.date}']).value;
+      const status = cmp?.status;
       if (status === 'ahead' || status === 'diverged') facts.notOnMain.set(r.main, status);
-      else if (status === 'behind' || status === 'identical') facts.receiptTrees.set(r.main, dirs(r.main));
+      else if ((status === 'behind' || status === 'identical') && cmp.base === r.main) {
+        facts.receiptTrees.set(r.main, dirs(r.main));
+        if (typeof cmp.date === 'string') facts.mainDates.set(r.main, cmp.date);
+      }
     } catch (e) {
       if (!(e instanceof DataError)) throw e;
     }
@@ -798,7 +814,9 @@ export const HELP = [
   'A migration PR boards only on a member PASS receipt for it whose hashes match the head. Main at the receipt is the',
   'SHA its "Main:" line records, which must be a full SHA on main now; a migration on main now and not at that SHA is',
   'HELD (PREFLIGHT_MAIN_MIGRATION). A receipt with no such line, or one whose SHA is not on main, is HELD',
-  '(PREFLIGHT_MAIN_SHA_INVALID).',
+  '(PREFLIGHT_MAIN_SHA_INVALID), and so is one whose SHA was committed after the receipt was posted. Whether a newer',
+  'migration on main touches the same tables is the operator\'s call. Residual: the Main: line is what the receipt',
+  'says; an edit that moves it to another main commit made before the receipt was posted is not detected.',
 ].join('\n');
 
 /** Run the command line; returns the exit code. */
