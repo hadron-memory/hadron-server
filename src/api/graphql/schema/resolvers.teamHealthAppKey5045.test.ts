@@ -43,7 +43,7 @@ const userCtx = (userId = member.id): Context => ({ db, userId, roles: ['READER'
 const keyCtx = (extra: Partial<Context> = {}): Context => ({ db, appId: appX.id, appKeyId: keyX.id, roles: [], ...extra });
 const keyYCtx = (): Context => ({ db, appId: appY.id, appKeyId: keyY.id, roles: [] });
 
-/** The whole refusal as a client sees it: message and every extension. */
+/** The resolver's refusal as thrown: its message and every extension (not the HTTP response after formatting). */
 async function refusal(p: Promise<unknown>): Promise<string> {
   try {
     await p;
@@ -265,27 +265,39 @@ describe('#5045 — withReadableApp\'s beforeAnchors changes no caller that does
  */
 describe('#5045 — a key revoked while its teamHealth read waits on the anchors reads nothing', () => {
   async function raceWith(mutate: (tx: Prisma.TransactionClient) => Promise<unknown>) {
-    let locked!: () => void;
-    const held = new Promise<void>((r) => { locked = r; });
+    let locked!: (pid: number) => void;
+    const held = new Promise<number>((r) => { locked = r; });
     let release!: () => void;
     const go = new Promise<void>((r) => { release = r; });
     const holder = db.$transaction(async (tx) => {
       await lockAuthorityAnchors(tx, [{ kind: 'app', id: appX.id }], 'exclusive');
-      locked();
+      const [{ pid }] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid() AS pid`;
+      locked(pid);
       await go;
       await mutate(tx);
     }, { timeout: 20_000 });
-    await Promise.race([held, holder]);
-    const read = health(appX.id, keyCtx()).then((v: unknown) => ({ v }), (e: unknown) => ({ e }));
-    // The read is waiting on the App anchor (an advisory lock wait) before the holder changes anything.
-    for (let i = 0; i < 50; i++) {
-      const [{ n }] = await db.$queryRaw<Array<{ n: number }>>`SELECT count(*)::int AS n FROM pg_locks WHERE locktype = 'advisory' AND NOT granted`;
-      if (n > 0) break;
-      await new Promise((r) => setTimeout(r, 50));
+    let read: Promise<{ v?: unknown; e?: unknown }> | undefined;
+    try {
+      const holderPid = await Promise.race([held, holder.then(() => { throw new Error('holder ended before locking'); })]);
+      read = health(appX.id, keyCtx()).then((v: unknown) => ({ v }), (e: unknown) => ({ e }));
+      // The read must be observed WAITING on this holder's own App anchor (same advisory key, another backend) before
+      // the holder changes anything; otherwise the race was not exercised and the test fails.
+      let observed = false;
+      for (let i = 0; i < 100 && !observed; i++) {
+        const [{ n }] = await db.$queryRaw<Array<{ n: number }>>`
+          SELECT count(*)::int AS n FROM pg_locks w JOIN pg_locks h
+            ON h.locktype = 'advisory' AND h.granted AND h.pid = ${holderPid}
+           AND w.database = h.database AND w.classid = h.classid AND w.objid = h.objid AND w.objsubid = h.objsubid
+          WHERE w.locktype = 'advisory' AND NOT w.granted AND w.pid <> ${holderPid}`;
+        observed = n > 0;
+        if (!observed) await new Promise((r) => setTimeout(r, 50));
+      }
+      expect(observed, 'the read never waited on the held App anchor').toBe(true);
+    } finally {
+      release();
+      await holder.catch(() => {});
     }
-    release();
-    await holder;
-    return read;
+    return read!;
   }
 
   it('revoked mid-wait: the missing-App refusal', async () => {
