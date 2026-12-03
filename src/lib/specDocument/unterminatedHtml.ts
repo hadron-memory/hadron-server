@@ -67,7 +67,8 @@ const BARE_DECL_BRACKET_HIDES_RAW_START =
  * before it in the comment that Markdown could read another way (a `<`, a backtick, a backslash), on the comment's line or the next, and
  * not closed later by its own end tag (Markdown's raw text then ends where a browser's reading resumes anyway).
  * #5324 — the same test serves a line-head `<div/` (`at` is its `<`), where a browser reads the hidden tag as an attribute of the tag that
- * ends at `close`: what lies between `at + 2` and the hidden tag is the rest of the block name and its `/`, which rule nothing out.
+ * ends at `close`. So `close` is always the hidden tag's own `>`; for a bogus comment that is the comment's `>`, and for a `<div/` it is the
+ * `>` of the hidden tag, which differs from the `div`'s own end only when a quoted value holds a `>` (`<div/x="<xmp>">`): what lies between `at + 2` and the hidden tag is the rest of the block name and its `/`, which rule nothing out.
  */
 function bogusHiddenTag(text: string, at: number, close: number, ctx: () => HiddenContext): number {
   const body = text.slice(at + 2, close + 1);
@@ -464,10 +465,12 @@ const AUTOLINK = /<(?:[A-Za-z][A-Za-z0-9+.-]{1,31}:[^\s<>]*|[A-Za-z0-9.!#$%&'*+/
  * #5211 — a tag CommonMark accepts as raw HTML (spec 0.31, 6.6): a name, attributes whose names and unquoted values hold none of the
  * characters it forbids, and a closing `>`. Anything else is text to Markdown, which then reads what the tag holds.
  */
-const CM_OPEN_TAG = /^<[A-Za-z][A-Za-z0-9-]*(?:\s+[A-Za-z_:][A-Za-z0-9_.:-]*(?:\s*=\s*(?:[^\s"'=<>`]+|'[^']*'|"[^"]*"))?)*\s*\/?>$/;
+// One pattern (#5462): the whole-text form and the prefix form are built from it, so neither depends on the other's last character.
+const CM_OPEN_TAG_BASE = /^<[A-Za-z][A-Za-z0-9-]*(?:\s+[A-Za-z_:][A-Za-z0-9_.:-]*(?:\s*=\s*(?:[^\s"'=<>`]+|'[^']*'|"[^"]*"))?)*\s*\/?>/;
+const CM_OPEN_TAG = new RegExp(CM_OPEN_TAG_BASE.source + '$');
 const CM_CLOSE_TAG = /^<\/[A-Za-z][A-Za-z0-9-]*\s*>$/;
 /** #5324 — {@link CM_OPEN_TAG} at the start of a text that may go on after the tag's `>`. */
-const CM_OPEN_TAG_PREFIX = new RegExp(CM_OPEN_TAG.source.slice(0, -1));
+const CM_OPEN_TAG_PREFIX = new RegExp(CM_OPEN_TAG_BASE.source);
 
 /** CommonMark HTML block type 6 (spec 0.31): the tag names that start a block (the name may be an opening or a closing tag). */
 const BLOCK6 = 'address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h1|h2|h3|h4|h5|h6|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|search|section|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul';
@@ -1065,10 +1068,14 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
     // and hides nothing, so the test needs no exception for it.)
     // The hidden tag ends at its own `>`, which a quoted value of the `<div/` can hold (`<div/x="<xmp>">`): Markdown reads the quote as text.
     if (i >= rawUntil && startsLine(i) && opensBlock && text[nameEnd] === '/') {
+      // The first raw-text start only (#5462): a later one is never tried, which fails closed (`<div/<xmp"><xmp>` keeps its first `<`
+      // and escapes the second, as main does, and no reader loses the anchor).
       const start = RAW_TEXT_START.exec(text.slice(i + 2, tagEnd));
       const own = start === null ? null : CM_OPEN_TAG_PREFIX.exec(text.slice(i + 2 + start.index, tagEnd));
-      const hidden = own === null || start === null ? -1 : bogusHiddenTag(text, i, i + 2 + start.index + own[0].length - 1, hiddenCtx);
-      if (hidden !== -1) return hidden;
+      if (start !== null && own !== null) {
+        const hidden = bogusHiddenTag(text, i, i + 2 + start.index + own[0].length - 1, hiddenCtx);
+        if (hidden !== -1) return hidden;
+      }
     }
     if (i >= rawUntil && !RAW_TEXT.has(name) && name !== 'template' && name !== 'plaintext' && !(startsLine(i) && opensBlock)
       && !(isEnd ? CM_CLOSE_TAG : CM_OPEN_TAG).test(text.slice(i, tagEnd))) { i += 1; continue; }
@@ -1370,7 +1377,8 @@ function lastFenceInContainer(text: string): boolean {
  *  - both: a bare run closes a fence in the readers that hold one open (on a run at least as long, of its own character);
  *  - CommonMark only (marked closed the fence on a line CommonMark reads as code): a run followed by a character is code to a reader
  *    with a fence open, so it brings marked's parity back, and a bare run after it closes both;
- *  - marked only: a backtick run whose info string holds a backtick is no opener in CommonMark and closes marked's fence.
+ *  - marked only: a backtick run whose info string holds a backtick is no opener in CommonMark and closes marked's fence; for a tilde fence
+ *    (#5852), a blank line, an empty list item and the tilde run indented into it.
  * At most {@link MAX_CLOSE_CANDIDATES} candidates are tried, each by two scans, so a call runs at most 2 + 2 * 8 scans however long the text is.
  * Nothing is added when the probe is live already, and a text with no fence run in it comes back as the same string. A fence still open inside a list
  * item or a quote (the last fence line carries a container marker or is indented under a list item) is left as it is: a column-0 closer there would
@@ -1392,15 +1400,30 @@ export function closeFenceAtEnd(text: string): string {
   for (const m of text.matchAll(/`{3,}|~{3,}/g)) if (m[0].length > k) k = m[0].length;
   const bare = (c: string): string => c.repeat(k);
   const inert = (c: string): string => (c === '`' ? `${bare(c)}~` : `${bare(c)}x`);
-  const candidates: string[][] = hiddenCm && hiddenMk
-    ? [[bare('`')], [bare('~')], [bare('`'), bare('~')], [bare('~'), bare('`')]]
+  // A candidate's closing lines, and (#5852) the lines CommonMark's walk judges in their place when the walk does not model them.
+  const candidates: { closingLines: string[]; commonmarkProbeLines?: string[] }[] = hiddenCm && hiddenMk
+    ? [[bare('`')], [bare('~')], [bare('`'), bare('~')], [bare('~'), bare('`')]].map((closingLines) => ({ closingLines }))
     : hiddenCm
-      ? [[inert('`'), bare('`')], [inert('~'), bare('~')]]
-      : [[`${bare('`')}~\``]];
+      ? [[inert('`'), bare('`')], [inert('~'), bare('~')]].map((closingLines) => ({ closingLines }))
+      : [
+        { closingLines: [`${bare('`')}~\``] },
+        // #5852: a tilde fence only marked holds open (CommonMark closed it on the run then a tab) has no line of its own: a tilde run opens a
+        // fence in CommonMark whatever follows it. Inside a list item the run closes marked's fence (the marker line is code to marked, and the
+        // run is indented two spaces), while in CommonMark it opens a fence in the item. That fence and the item end at the first non-blank line
+        // indented less than two spaces, which is the anchor `render.ts` writes at column 0 after a blank line. The blank line before the marker
+        // ends a paragraph, which would read the marker as a heading underline. The walk does not place a fence opened on an item's
+        // continuation line in the item, so CommonMark is judged on the item's one-line form, `- ~~~`: after a blank line the two are the same
+        // item holding the same empty fence (CommonMark 5.2, an item that starts with a blank line; fenceCloser5557.test.ts parses both).
+        // Only a tilde fence reaches this candidate: a backtick fence marked holds open is closed by the one above (pinned there too).
+        // The lines are seen, as the inert lines above are: marked shows a blank line and `-` at the end of the author's code block, and
+        // CommonMark and markdown-it an empty bullet holding an empty code block. A visible stray is the price of a live anchor.
+        { closingLines: ['', '-', `  ${bare('~')}`], commonmarkProbeLines: ['', `- ${bare('~')}`] },
+      ];
   const sep = text.endsWith('\n') ? '' : '\n';
-  for (const lines of candidates.slice(0, MAX_CLOSE_CANDIDATES)) {
-    const t = `${text}${sep}${lines.join('\n')}`;
-    if (!hidden(t, 'commonmark') && !hidden(t, 'marked')) return t;
+  for (const { closingLines, commonmarkProbeLines } of candidates.slice(0, MAX_CLOSE_CANDIDATES)) {
+    const t = `${text}${sep}${closingLines.join('\n')}`;
+    const probe = commonmarkProbeLines ? `${text}${sep}${commonmarkProbeLines.join('\n')}` : t;
+    if (!hidden(probe, 'commonmark') && !hidden(t, 'marked')) return t;
   }
   // The anchor stays swallowed in a reader, as it was before this pass; the text is unchanged. Fixed text: no body, no length.
   console.warn('spec_document_fence_close_failed: no closing lines leave the next anchor live; the body is shown as authored');

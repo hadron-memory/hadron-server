@@ -24,6 +24,7 @@ import {
   requireOwnerOrOrgRole,
   requireAppRead,
   userOwnedAppMemberWhere,
+  orgAppMemberWhere,
   resolveOrgScope,
   APP_INCLUDE,
 } from './resolvers.helpers.js';
@@ -180,6 +181,9 @@ export const appQueries = {
             // Not under an agent filter: that would answer the install question
             // App.agents WITHHOLDS from this reader (Riana's P3).
             if (f.agentRef == null) ownerClauses.push(userOwnedAppMemberWhere(ctx.userId));
+            // #5761 (R1, cor:dmo:050:04): an organization's App the caller is a member of, in the organization or not. The
+            // same exclusion under an agent filter, for the same reason.
+            if (f.agentRef == null) ownerClauses.push(orgAppMemberWhere(ctx.userId));
           }
           where = { deletedAt: null, OR: ownerClauses, ...agentClause };
         }

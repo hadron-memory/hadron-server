@@ -1,6 +1,7 @@
 import type { SyncNotAttemptedReason } from './syncNotAttempted.js';
 import { acquireSyncRunLock } from './syncRunLock.js';
 import { committedSyncReport, failedSyncReport, type SyncReportEntry } from './syncReport.js';
+import { reservedJsonKeyPath } from '../../lib/jsonKeyReserved.js';
 import { exceedsNodeContentLimit, resultingNodeContent } from '../../lib/nodeContentLimit.js';
 import { requireNodeHeadroom } from '../../lib/ownerLimits/nodes.js';
 import { OWNER_LIMIT_NO_NUMBER_MESSAGE, OwnerLimitReachedError } from '../../lib/ownerLimits/errors.js';
@@ -177,6 +178,8 @@ export function describeSyncOutcome(result: {
   skippedInvalidIncludes?: SkippedInvalidInclude[];
   /** #5019 — locs NOT synced because the node would pass `NODE_CONTENT_MAX_BYTES`; each row is kept. */
   skippedOversize?: string[];
+  /** #5753 — locs NOT synced because their node data or an outgoing edge's data or condition holds a `__proto__` key. */
+  skippedReservedKey?: string[];
   deferredLateRows?: string[];
   heldMoves?: string[];
 }): string {
@@ -199,6 +202,10 @@ export function describeSyncOutcome(result: {
     section(
       result.skippedOversize,
       (n) => `Skipped ${n} file(s), NODE_CONTENT_TOO_LARGE (the node would be over this server's size ceiling; shorten the file; the stored node was kept as it was):`,
+    ) +
+    section(
+      result.skippedReservedKey,
+      (n) => `Skipped ${n} file(s), JSON_KEY_RESERVED (a data or condition holds a "__proto__" key, which cannot be stored; rename the key; the stored node and its edges were kept as they were):`,
     ) +
     section(
       result.deferredLateRows,
@@ -403,6 +410,8 @@ const syncGraphFromGithubAsSystem = async (
   skippedInvalidIncludes?: SkippedInvalidInclude[];
   /** #5019 — locs NOT synced because the node would pass `NODE_CONTENT_MAX_BYTES`; each row is kept. */
   skippedOversize?: string[];
+  /** #5753 — locs NOT synced because a `__proto__` key sits in the node's data or an outgoing edge's data or condition; each row is kept. */
+  skippedReservedKey?: string[];
   /**
    * #1330 — files left for the next sync because the node they would write
    * arrived after this sync locked its rows (`loc (node <id>)`). Only while
@@ -517,6 +526,15 @@ const syncGraphFromGithubAsSystem = async (
     // #3516: source identity is distinct from its derived loc. Census every
     // parsed claim (including unusable-path claims) BEFORE first-claim moves.
     const sourceOf = new Map(sources.map(source => [source.node, source.source]));
+    // #5753 — locs whose node data, or an outgoing edge's data or condition, holds a `__proto__` key at any depth. Decided
+    // once from the parsed files, before anything is written; `properties` is not read by the sync, so it is not judged.
+    const reservedKeyLocs = new Set<string>();
+    for (const node of fsGraph.nodes) {
+      if (node.loc != null && reservedJsonKeyPath(node.data) !== null) reservedKeyLocs.add(node.loc);
+    }
+    for (const edge of edges) {
+      if (reservedJsonKeyPath(edge.data) !== null || reservedJsonKeyPath(edge.condition) !== null) reservedKeyLocs.add(edge.sourceLoc);
+    }
     const idOccurrences = new Map<string, number>();
     for (const id of [...fsGraph.nodes.map(node => node.id), ...skippedInvalidLoc.map(file => file.nodeId)]) {
       if (id) idOccurrences.set(id, (idOccurrences.get(id) ?? 0) + 1);
@@ -539,6 +557,7 @@ const syncGraphFromGithubAsSystem = async (
     const skippedAttestations: SkippedAttestation[] = [];
     const skippedInvalidIncludes: SkippedInvalidInclude[] = [];
     const skippedOversize: string[] = [];
+    const skippedReservedKey: string[] = [];
     const deferredLateRows: string[] = [];
     const heldMoves: string[] = [];
     const reportEntries: SyncReportEntry[] = [];
@@ -614,7 +633,7 @@ const syncGraphFromGithubAsSystem = async (
     // Every accumulator restarts with the attempt: a rolled-back attempt
     // wrote nothing, so nothing it reported is true.
     embeddingWakeNeeded = false;
-    for (const acc of [writtenNodes, skippedProtected, skippedObjectTypes, skippedUndeclaredRoles, skippedAttestations, skippedInvalidIncludes, skippedOversize, deferredLateRows, heldMoves, reportEntries]) {
+    for (const acc of [writtenNodes, skippedProtected, skippedObjectTypes, skippedUndeclaredRoles, skippedAttestations, skippedInvalidIncludes, skippedOversize, skippedReservedKey, deferredLateRows, heldMoves, reportEntries]) {
       acc.length = 0;
     }
     pendingSourceMemories = [];
@@ -1096,8 +1115,8 @@ const syncGraphFromGithubAsSystem = async (
         }
 
         // A repo file can restore a server-exported reservation, but only in
-        // the state reserveSpecCitation could have created: a blank spec in a
-        // draft corpus. Decide inside the write transaction, against the
+        // the state reserveSpecCitation could have created: a blank spec that
+        // is still a draft (draft rights are per node, cor:dmo:120:08). Decide inside the write transaction, against the
         // stored role when an older file has no role key. Invalid claims leave
         // the rest of the file syncable and are reported rather than skipped;
         // skipping could feed the destructive mirror cleanup below.
@@ -1282,8 +1301,19 @@ const syncGraphFromGithubAsSystem = async (
           refusedRoleLocs.add(loc);
           return true;
         };
+        // #5753 (cor:int:020:01) — Prisma's Json writer drops an own `__proto__` key, so a file holding one in the node's data
+        // or in an outgoing edge's data or condition would sync as something other than the file. The unit is the source node's
+        // file: skipped and named by loc (never the key path), its row and its stored edges kept, like the size case above.
+        const refusesReservedKey = (prior: Node | null): boolean => {
+          if (!reservedKeyLocs.has(loc)) return false;
+          skippedReservedKey.push(loc);
+          reportEntries.push({ kind: 'reserved_key', loc, code: 'JSON_KEY_RESERVED' });
+          if (prior) protectedRowIds.add(prior.id);
+          refusedRoleLocs.add(loc);
+          return true;
+        };
         const refusesRole = async (prior: Node | null): Promise<boolean> =>
-          (await refusesGovernance(prior)) || (await refusesAttestation(prior)) || refusesSize(prior);
+          refusesReservedKey(prior) || (await refusesGovernance(prior)) || (await refusesAttestation(prior)) || refusesSize(prior);
 
         const fileId = node.id && !claimedFileIds.has(node.id) ? node.id : null;
         const byId = fileId
@@ -1953,6 +1983,9 @@ const syncGraphFromGithubAsSystem = async (
         `Sync of "${graphName}": skipped ${skippedInvalidIncludes.length} file(s) with an invalid include tag: ${skippedInvalidIncludes.map((i) => `${i.loc} (${i.code})`).join('; ')}`,
       );
     }
+    if (skippedReservedKey.length > 0) {
+      console.warn(`Sync of "${graphName}": skipped ${skippedReservedKey.length} file(s) with a reserved JSON key (JSON_KEY_RESERVED): ${skippedReservedKey.join('; ')}`);
+    }
     if (skippedOversize.length > 0) {
       console.warn(`Sync of "${graphName}": skipped ${skippedOversize.length} file(s) over the node size ceiling (NODE_CONTENT_TOO_LARGE): ${skippedOversize.join('; ')}`);
     }
@@ -1961,7 +1994,7 @@ const syncGraphFromGithubAsSystem = async (
         `Sync of "${graphName}": held ${heldMoves.length} move(s) whose destination's occupant could not be moved out of the way this sync: ${heldMoves.join('; ')}`,
       );
     }
-    return { nodeCount: fsGraph.nodes.length, writtenNodes, skippedProtected, skippedObjectTypes, skippedUndeclaredRoles, skippedAttestations, skippedInvalidIncludes, skippedOversize, deferredLateRows, heldMoves };
+    return { nodeCount: fsGraph.nodes.length, writtenNodes, skippedProtected, skippedObjectTypes, skippedUndeclaredRoles, skippedAttestations, skippedInvalidIncludes, skippedOversize, skippedReservedKey, deferredLateRows, heldMoves };
   } catch (error) {
     // #5015 — an owner-limit refusal is recorded with its code and in the form that names no owner and no number,
     // whoever started the sync: every reader of the memory reads these fields. The caller's own form is returned.

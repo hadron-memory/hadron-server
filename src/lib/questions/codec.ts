@@ -11,6 +11,7 @@
  */
 import { z } from 'zod';
 import { questionError } from './index.js';
+import { jsonObjectInput } from '../jsonObjectInput.js';
 
 export const QUESTION_CODEC = 'hadron.dev/question/v1';
 /** The pre-#4426 stored codec: never written again; read only to purge a stranded node. */
@@ -200,7 +201,7 @@ export const askInputSchema = z.strictObject({
   priority: priorityEnum.nullish(),
   tier: tierEnum.nullish(),
   authorizes: z.boolean().nullish(),
-  grant: z.record(z.string(), z.unknown()).nullish(),
+  grant: jsonObjectInput().nullish(),
   /** Narrows the log's default deciders; never widens past its eligible set (Q6). */
   deciders: z.array(z.string()).min(1).max(MAX_DECIDERS).nullish(),
   assignee: z.string().nullish(),

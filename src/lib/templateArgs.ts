@@ -74,17 +74,47 @@ function templateValue(value: unknown): unknown {
 }
 
 /**
+ * #5749 (ruling QAP A): how much of the JSON form of an object or array argument the `action-run` event keeps: a prefix of
+ * this many UTF-16 code units, after which {@link USAGE_ACTION_ARG_CUT_MARKER} is appended (so a cut value is a little
+ * longer than this). A cut never splits a surrogate pair, so it may keep one unit fewer.
+ */
+export const USAGE_ACTION_ARG_JSON_MAX = 1000;
+/** Appended to a JSON form that was cut at {@link USAGE_ACTION_ARG_JSON_MAX}, so a reader can see it is not whole. */
+export const USAGE_ACTION_ARG_CUT_MARKER = '…[cut]';
+
+/**
  * The `args` an `action-run` usage event stores: one string per argument (#5700 A7: the column stays a string map).
+ * #5749 (cor:dmo:080:02, Holger's ruling QAP A): an object or array is stored as compact JSON, cut at
+ * USAGE_ACTION_ARG_JSON_MAX characters with a visible marker. Any other value records as its text, and a plain string
+ * is not bounded here (the ruling bounds the JSON form; the string cut, QBN, is a separate question).
  * A caller's own key may be named `toString`, which leaves a value with no text form of its own; that is recorded as
- * any other object is, never a reason to fail the render.
+ * its JSON like any other object, never a reason to fail the render.
  */
 export function usageActionArgs(args: Record<string, unknown> | undefined): Record<string, string> | undefined {
   return args && Object.fromEntries(Object.entries(args).map(([key, value]) => [key, usageText(value)]));
 }
 
 function usageText(value: unknown): string {
+  if (value !== null && typeof value === 'object') {
+    const json = jsonText(value);
+    if (json.length <= USAGE_ACTION_ARG_JSON_MAX) return json;
+    // A lone surrogate is not valid in the jsonb column (Postgres refuses it) and the recorder swallows that failure, so
+    // the whole event would be lost: do not cut between the two halves of a pair.
+    let end = USAGE_ACTION_ARG_JSON_MAX;
+    const last = json.charCodeAt(end - 1);
+    if (last >= 0xd800 && last <= 0xdbff) end -= 1;
+    return json.slice(0, end) + USAGE_ACTION_ARG_CUT_MARKER;
+  }
+  return String(value ?? '');
+}
+
+/**
+ * JSON of an object or array argument. The caller's `args` is parsed JSON, so it has no cycle and no BigInt; a value that
+ * still has no JSON form (a throwing `toJSON`, or `undefined`) records the placeholder `[object Object]`, never a failure.
+ */
+function jsonText(value: object): string {
   try {
-    return String(value ?? '');
+    return JSON.stringify(value) ?? '[object Object]';
   } catch {
     return '[object Object]';
   }

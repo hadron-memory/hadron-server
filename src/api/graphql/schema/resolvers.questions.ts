@@ -115,6 +115,7 @@ import {
 } from '../../../lib/questions/render.js';
 import { evaluateQuestion, type QuestionEvaluation, type QuestionNodeRow, type QuestionState } from '../../../lib/questions/evaluate.js';
 import { DEFAULT_QUESTION_PREFIX, QUESTION_PREFIX_RE, questionCode, questionLoc, parseQuestionCitation } from '../../../lib/questions/codes.js';
+import { assertNoReservedJsonKey } from '../../../lib/jsonKeyReserved.js';
 
 type Tx = Prisma.TransactionClient;
 
@@ -851,6 +852,8 @@ export const questionMutations = {
     const input = parseOrRefuse(askInputSchema, lowerEnums(rawInput));
     const log = await resolveGovernedNode(ctx, args.logRef, QUESTION_LOG_ROLE, logMissing);
     await requireQuestionWrite(ctx, log.memoryId);
+    // #5751: `grant` keeps a top-level `__proto__` through the parse (jsonObjectInput); refused after the write gate.
+    assertNoReservedJsonKey({ grant: input.grant });
     const authorizes = input.authorizes ?? false;
     const tier = input.tier ?? (authorizes ? 'signed' : 'answered');
     if (authorizes && tier !== 'signed') {
