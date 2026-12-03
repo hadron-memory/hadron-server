@@ -51,13 +51,15 @@ describe('#5887 askQuestion assignee ref', () => {
   it('a user URN naming a decider is stored as that user\'s id; the id path is unchanged', async () => {
     expect((await dataOf((await ask(urn('ar-decider'))).row.id)).assignee).toBe(decider.id);
     expect((await dataOf((await ask(decider.id)).row.id)).assignee).toBe(decider.id);
+    expect((await dataOf((await ask(` ${decider.id} `)).row.id)).assignee).toBe(decider.id);
+    expect((await dataOf((await ask(` ${urn('ar-decider')} `)).row.id)).assignee).toBe(decider.id);
   });
 
   it('every miss on a well-formed ref is the one decider refusal, byte-identical, with no user id or ref in it', async () => {
     await db.user.update({ where: { id: gone.id }, data: { deletedAt: new Date() } });
     const unknownId = await outcome(ask(generateId()));
     expect(unknownId.code).toBe('QUESTION_ASSIGNEE_NOT_DECIDER');
-    for (const ref of [urn('ar-nobody'), urn('ar-gone'), urn('ar-stranger'), stranger.id]) {
+    for (const ref of [urn('ar-nobody'), urn('ar-gone'), urn('ar-stranger'), stranger.id, gone.id, ` ${gone.id} `, ` ${urn('ar-nobody')} `]) {
       const got = await outcome(ask(ref));
       expect(got.code).toBe('QUESTION_ASSIGNEE_NOT_DECIDER');
       expect(got.message).toBe(unknownId.message);
@@ -67,7 +69,7 @@ describe('#5887 askQuestion assignee ref', () => {
   });
 
   it('a bare handle (even one naming a decider), a malformed user URN, a relative URN and a non-user URN are URN_NOT_QUALIFIED', async () => {
-    for (const ref of ['ar-decider', 'hrn:user:', 'hrn:user', 'user:ar-decider', `hrn:node:assref.example:team-shared:questions`]) {
+    for (const ref of ['', '   ', 'ar-decider', 'hrn:user:', 'hrn:user', 'user:ar-decider', `hrn:node:assref.example:team-shared:questions`]) {
       expect((await outcome(ask(ref))).code, ref).toBe('URN_NOT_QUALIFIED');
     }
   });
@@ -100,12 +102,12 @@ describe('#5887 order: the log write gate answers before the assignee is resolve
   it('a caller the log refuses gets the log refusal whatever the assignee is, on ask and on amend', async () => {
     const id = await askPlain();
     const refused = await outcome(M.askQuestion(null, { logRef: logId, input: { ...base } }, as(outsider.id)));
-    expect(refused.code).not.toBe('NO_ERROR');
+    expect(refused.code).toBe('QUESTION_LOG_NOT_FOUND');
     for (const ref of ['ar-decider', urn('ar-nobody')]) {
       expect(await outcome(M.askQuestion(null, { logRef: logId, input: { ...base, assignee: ref } }, as(outsider.id)))).toEqual(refused);
     }
     const amendRefused = await outcome(M.amendQuestion(null, { ref: id, input: { title: 'x' }, expectedRevision: (await rowOf(id)).revSeq, reason: 'r' }, as(outsider.id)));
-    expect(amendRefused.code).not.toBe('NO_ERROR');
+    expect(amendRefused.code).toBe('QUESTION_NOT_FOUND');
     for (const ref of ['ar-decider', urn('ar-nobody')]) {
       expect(await outcome(M.amendQuestion(null, { ref: id, input: { assignee: ref }, expectedRevision: (await rowOf(id)).revSeq, reason: 'r' }, as(outsider.id)))).toEqual(amendRefused);
     }
@@ -124,15 +126,22 @@ describe('#5887 questions(assigneeRef:) read side', () => {
 });
 
 describe('#5887 MCP twin passes the ref through', () => {
-  it('hadron_ask_question and hadron_amend_question accept an hrn:user: URN', async () => {
+  it('hadron_ask_question and hadron_amend_question accept an hrn:user: URN and refuse a bare handle', async () => {
     const mcp = createTestableMcpServer({ userId: writer.id, roles: [] as never, clientId: `user:${writer.id}` });
-    const logRow = await rowOf(logId);
-    const text = await mcp.callToolText('hadron_ask_question', { logRef: logId, title: 'Via MCP?', yesno: true, recommendation: { key: 'yes', reason: 'r' }, assignee: urn('ar-decider') });
-    expect(text).not.toMatch(/URN_NOT_QUALIFIED|assignee_not_decider/i);
-    expect(logRow.id).toBe(logId);
-    const asked = await db.node.findMany({ where: { memoryId: memory.id, loc: { startsWith: 'questions:' } } });
-    expect(asked.some((r) => (r.data as any)?.assignee === decider.id)).toBe(true);
-    const bare = await mcp.callToolText('hadron_ask_question', { logRef: logId, title: 'Bare?', yesno: true, recommendation: { key: 'yes', reason: 'r' }, assignee: 'ar-decider' });
+    const args = { logRef: logId, yesno: true, recommendation: { key: 'yes', reason: 'r' } };
+    await mcp.callToolText('hadron_ask_question', { ...args, title: 'Via MCP?', assignee: urn('ar-decider') });
+    const viaMcp = await db.node.findMany({ where: { memoryId: memory.id, loc: { startsWith: 'questions:' } } });
+    expect(viaMcp.map((r) => (r.data as any)?.assignee)).toEqual([decider.id]);
+    const bare = await mcp.callToolText('hadron_ask_question', { ...args, title: 'Bare?', assignee: 'ar-decider' });
     expect(bare).toMatch(/not a fully qualified URN/);
+    expect(await db.node.count({ where: { memoryId: memory.id, loc: { startsWith: 'questions:' } } })).toBe(1);
+
+    const id = await askPlain();
+    const rev = (await rowOf(id)).revSeq;
+    await mcp.callToolText('hadron_amend_question', { ref: id, expectedRevision: rev, reason: 'reassign', assignee: urn('ar-decider') });
+    expect((await dataOf(id)).assignee).toBe(decider.id);
+    const bareAmend = await mcp.callToolText('hadron_amend_question', { ref: id, expectedRevision: (await rowOf(id)).revSeq, reason: 'x', assignee: 'ar-stranger' });
+    expect(bareAmend).toMatch(/not a fully qualified URN/);
+    expect((await dataOf(id)).assignee).toBe(decider.id);
   });
 });

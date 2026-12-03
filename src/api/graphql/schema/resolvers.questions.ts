@@ -48,6 +48,7 @@ import { resolveNodeRefForCaller } from './resolvers.nodeRefAccess.js';
 import { resolveNodeUrnField } from './resolvers.types.js';
 import { withAuthorizedMemoryTx } from './authorizedTx.js';
 import { identitiesOf, mergeLinksFrom, survivorOf, survivorsOf } from '../../../lib/userMerges.js';
+import { generateId } from '../../../lib/id.js';
 import { writeNodeCore } from './resolvers.mutation.node.js';
 import { loadCommentActor, type CommentActorRef } from './resolvers.comments.js';
 import { NodeNotFoundError } from '../../../lib/entityRef/errors.js';
@@ -1304,23 +1305,30 @@ function foldFilterMiss(error: unknown): typeof NOTHING {
   throw error;
 }
 
+/** #5887 (cor:api:140:00): a user ref is an id or an `hrn:user:` URN; anything else (a bare handle included) is URN_NOT_QUALIFIED. */
+function assertUserRefShape(ref: string): string {
+  const trimmed = ref.trim();
+  if (isIdShape(trimmed)) return trimmed;
+  let user = false;
+  try { user = parseUrnV2(trimmed).type === 'user'; } catch { /* not a URN: refused below */ }
+  if (!user) throw new UrnNotQualifiedError(ref);
+  return trimmed;
+}
+
 /**
  * #5887 (cor:api:140:00, :01, :02): the assignee an `askQuestion` / `amendQuestion` names, an id or `hrn:user:<handle>`.
- * The shape is judged first, as `askerWorkerFilterId` does: anything that is neither an id nor a user URN (a bare handle
- * included) is URN_NOT_QUALIFIED. A well-formed ref that names no live user is passed on unresolved and fails the decider
- * check exactly as an unknown id does, so an absent user, a soft-deleted one and a non-decider answer alike (no existence
- * oracle); the refusal never quotes the ref. Soft-deleted users are excluded by default. Runs after the log write gate and
- * before the decider check.
+ * The shape is judged first (`assertUserRefShape`, as `askerWorkerFilterId` does). A well-formed ref that names no live
+ * user (absent, soft-deleted) becomes a fresh random id, so it fails the decider check exactly as an unknown id does and
+ * the ref is never carried further; the refusal never quotes it. The answers carry the same code, message and extensions
+ * for every miss; the response time of a lookup against a skipped one is not equalised. Runs after the log write gate and
+ * before the decider check. Soft-deleted users are excluded by default.
  */
 async function assigneeWriteId(db: Parameters<typeof resolveUserRef>[0], ref: string): Promise<string> {
-  const trimmed = ref.trim();
-  if (isIdShape(trimmed)) return ref;
-  let user = false;
-  try { user = parseUrnV2(trimmed).type === 'user'; } catch { /* judged below */ }
-  if (!user) throw new UrnNotQualifiedError(ref);
+  const trimmed = assertUserRefShape(ref);
+  if (isIdShape(trimmed)) return trimmed;
   try { return (await resolveUserRef(db, trimmed)).id; } catch (e) {
     if (e instanceof UrnNotQualifiedError || e instanceof UrnParseError) throw e;
-    if (refNamesNothing(e, { ambiguousNamesNothing: true })) return ref;
+    if (refNamesNothing(e, { ambiguousNamesNothing: true })) return generateId();
     throw e;
   }
 }
@@ -1332,12 +1340,7 @@ async function assigneeWriteId(db: Parameters<typeof resolveUserRef>[0], ref: st
  */
 async function assigneeFilterId(ctx: Context, ref: string): Promise<FilterId> {
   // #5887 (cor:api:140:00): a bare handle is no user ref; the shape is judged first, as for `askedByWorkerRef`.
-  const trimmed = ref.trim();
-  if (!isIdShape(trimmed)) {
-    let user = false;
-    try { user = parseUrnV2(trimmed).type === 'user'; } catch { /* judged below */ }
-    if (!user) throw new UrnNotQualifiedError(ref);
-  }
+  assertUserRefShape(ref);
   try { return (await resolveUserRef(ctx.db, ref, { includeDeleted: true })).id; } catch (e) { return foldFilterMiss(e); }
 }
 
