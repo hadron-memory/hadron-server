@@ -18,8 +18,8 @@ type Db = PrismaClient | Prisma.TransactionClient;
 /** An App key operating as one host of its App. */
 export type HostKey = { appKeyId: string; appId: string; hostId: string };
 
-/** What a host key did, for the use record (cor:agt:070:07). #2162: `reset` is a context reset's protocol step. #5799: `wake_ack` is `acknowledgeWakes`. #5810: `task_write` is a task write a host key is REFUSED (no key is admitted at those doors), recorded with its refusal code. */
-export type HostKeyAction = 'register' | 'collect' | 'report' | 'availability' | 'read' | 'session' | 'issue' | 'deliver' | 'stop' | 'reset' | 'terminal' | 'checkpoint' | 'sweep' | 'wake_ack' | 'task_write';
+/** What a host key did, for the use record (cor:agt:070:07). #2162: `reset` is a context reset's protocol step. #5799: `wake_ack` is `acknowledgeWakes`. #5810: `task_write` is a task write a host key is REFUSED (no key is admitted at those doors), recorded with its refusal code. #5814: `mcp` is an MCP tool call no door of its own recorded (answered or refused), count null. */
+export type HostKeyAction = 'register' | 'collect' | 'report' | 'availability' | 'read' | 'session' | 'issue' | 'deliver' | 'stop' | 'reset' | 'terminal' | 'checkpoint' | 'sweep' | 'wake_ack' | 'task_write' | 'mcp';
 
 /**
  * The host this key operates as RIGHT NOW: the host id on its live
@@ -53,6 +53,15 @@ export async function keyEverHeldHostOperate(db: Db, appKeyId: string): Promise<
   return row !== null;
 }
 
+/**
+ * #5814: what the recorders wrote during ONE MCP tool call. `recordedMcpToolCall` opens it; every recorder below marks it, so
+ * a tool that delegates to a door that already records (a #5810 wrapper, a `recordingRefusal` door, a wake ack) is not
+ * recorded a second time at the dispatch boundary. `apart` is a write of its own (survives a rollback); `tx` is a row in the
+ * call's own transaction (commits, or rolls back, with the call).
+ */
+type McpCallCover = { apart: boolean; tx: boolean };
+const mcpCallCover = new AsyncLocalStorage<McpCallCover>();
+
 /** Record one use of a host key, in the caller's transaction, so it commits exactly when the use does. */
 export async function recordHostKeyUse(
   tx: Prisma.TransactionClient,
@@ -60,6 +69,8 @@ export async function recordHostKeyUse(
   action: HostKeyAction,
   detail: { operationId?: string; count?: number; refusedCode?: string } = {},
 ): Promise<void> {
+  const cover = mcpCallCover.getStore();
+  if (cover) cover.tx = true;
   await tx.hostKeyUse.create({
     data: {
       id: generateId(),
@@ -116,6 +127,8 @@ export async function recordHostKeyUseApart(
   action: HostKeyAction,
   detail: { operationId?: string | null; count?: number; refusedCode?: string | null } = {},
 ): Promise<void> {
+  const cover = mcpCallCover.getStore();
+  if (cover) cover.apart = true;
   try {
     const hostId = await hostOfKeyForRecord(db, key);
     if (!hostId) return;
@@ -196,4 +209,43 @@ export async function recordedKeyCall<T>(
   }
   if (countOf) await recordHostKeyUseApart(db, key, action, { count: countOf(answer) });
   return answer;
+}
+
+/** The refusal code of an MCP tool result: its leading `[code]` (`[bad_user_input] ...`) upper-cased, else the fixed `TOOL_REFUSED`. */
+export function mcpRefusalCodeOf(result: unknown): string {
+  const text = (result as { content?: Array<{ text?: unknown }> } | null)?.content?.[0]?.text;
+  const m = typeof text === 'string' ? /^\[([A-Za-z][A-Za-z0-9_]{0,63})\]/.exec(text) : null;
+  return m ? m[1]!.toUpperCase() : 'TOOL_REFUSED';
+}
+
+/**
+ * #5814 (cor:agt:070:07: "every call counts as a use ... calls the platform refuses"): record ONE use of an App key for the
+ * MCP tool call `fn` makes, at the one dispatch boundary every tool registers through. From the OUTER client, after the call
+ * returned, never inside the call's transaction. A tool that answers `isError`, or throws, records its refusal code; an
+ * answered call records no code. Count is null (a tool's answer has no uniform row count).
+ *
+ * One call, one row: when a door inside the call already recorded it in a write of its own (a #5810 read wrapper, a
+ * `recordingRefusal` door) nothing more is written; when it recorded in the call's own transaction and the call was admitted
+ * that row stands for it. A refused call whose only record was in-transaction records its refusal here, since that
+ * transaction rolled back with the refusal. A key that never held `host:operate` records nothing. A failed record is logged
+ * and the call's answer stands.
+ */
+export async function recordedMcpToolCall<T>(
+  db: PrismaClient,
+  key: { appKeyId: string; appId: string },
+  fn: () => Promise<T>,
+): Promise<T> {
+  const cover: McpCallCover = { apart: false, tx: false };
+  let result: T;
+  try {
+    result = await mcpCallCover.run(cover, fn);
+  } catch (e) {
+    if (!cover.apart) await recordHostKeyUseApart(db, key, 'mcp', { refusedCode: refusalCodeOf(e) ?? 'INTERNAL_SERVER_ERROR' });
+    throw e;
+  }
+  if (cover.apart) return result;
+  const refused = (result as { isError?: unknown } | null)?.isError === true;
+  if (!refused && cover.tx) return result;
+  await recordHostKeyUseApart(db, key, 'mcp', refused ? { refusedCode: mcpRefusalCodeOf(result) } : {});
+  return result;
 }

@@ -50,6 +50,7 @@ import { currentRequestId } from '../lib/requestContext.js';
 import { McpServer, createMcpHandler, isInitializeRequest } from '@modelcontextprotocol/server';
 import { registerLegacyTool, type HadronMcpServer } from './hadronMcpServer.js';
 import { generateId } from '../lib/id.js';
+import { recordedMcpToolCall } from '../lib/hostOperations/hostKey.js';
 import {
   type UsageNodeRef,
   recordNodeRead,
@@ -1142,7 +1143,13 @@ export function createMcpServerInstance(
     // gets this outer boundary before the SDK can stringify a database fault.
     const registerTool = (...args: unknown[]) => {
       const cbIndex = args.length - 1;
-      args[cbIndex] = withToolErrorBoundary(args[0] as string, args[cbIndex] as ToolCallback);
+      const guarded = withToolErrorBoundary(args[0] as string, args[cbIndex] as ToolCallback);
+      // #5814 (cor:agt:070:07): every tool call an App key makes is a use of it, answered or refused. This is the one
+      // dispatch boundary, outside the error boundary, so a refusal result and a thrown fault both reach it.
+      // Read per call: `auth` is the connection's, refreshed per request.
+      args[cbIndex] = (input: unknown, extra: unknown) => auth.appKeyId && auth.appId
+        ? recordedMcpToolCall(db, { appKeyId: auth.appKeyId, appId: auth.appId }, async () => guarded(input, extra))
+        : guarded(input, extra);
       return sdkRegisterTool(...args);
     };
     (server as unknown as { tool: (...args: unknown[]) => unknown }).tool = (...args: unknown[]) => {
