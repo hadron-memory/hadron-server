@@ -8,19 +8,24 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 const UNHANDLED_REPORTER = fileURLToPath(new URL('./merge-train-unhandled-reporter.mjs', import.meta.url));
 
 /** A command owns only its direct child and never signals any other process. */
-export function execSuiteCommand(command, args, { cwd, env, report, unhandled }) {
-  if (report) rmSync(report, { force: true }); // do not accept a report left by an earlier invocation
-  if (unhandled) rmSync(unhandled, { force: true });
+export function execSuiteCommand(command, args, { cwd, env, report, unhandledReportPath }) {
+  // Do not accept a report or sidecar left by an earlier invocation. A cleanup failure (permissions, a directory at the
+  // path) is a structured runner error, not an exception, and nothing runs after it (#6011 blind F1).
+  for (const path of [report, unhandledReportPath]) {
+    if (!path) continue;
+    try { rmSync(path, { force: true }); }
+    catch (e) { return { code: 1, cleanupError: `cannot clear ${path}: ${e instanceof Error ? e.message : String(e)}`, stderr: '' }; }
+  }
   const child = spawnSync(command, args, { cwd, env, encoding: 'utf8', maxBuffer: 128 * 1024 * 1024 });
   let contents;
   if (report) {
     try { contents = readFileSync(report, 'utf8'); } catch { /* missing reports fail closed */ }
   }
-  let unhandledContents;
-  if (unhandled) {
-    try { unhandledContents = readFileSync(unhandled, 'utf8'); } catch { /* a missing file fails closed */ }
+  let unhandledReport;
+  if (unhandledReportPath) {
+    try { unhandledReport = readFileSync(unhandledReportPath, 'utf8'); } catch { /* a missing file fails closed */ }
   }
-  return { code: child.status ?? 1, report: contents, unhandled: unhandledContents, stderr: child.stderr ?? '', error: child.error?.message };
+  return { code: child.status ?? 1, report: contents, unhandledReport, stderr: child.stderr ?? '', error: child.error?.message };
 }
 
 const valid = (r) => r && ['PASS', 'FAIL', 'ERROR'].includes(r.status) && Array.isArray(r.failures);
@@ -150,11 +155,12 @@ export async function runBuiltSuite(batch, files, { run, tmpdir, reportPath, wor
   }
   const args = ['vitest', 'run', '--reporter=json', `--reporter=${UNHANDLED_REPORTER}`, '--outputFile', reportPath, ...(files ?? [])];
   const r = useTestSlot
-    ? await run('test-slot', ['run', '--', 'pnpm', ...args], { ...opts, report: reportPath, unhandled: unhandledPath })
-    : await run('pnpm', args, { ...opts, report: reportPath, unhandled: unhandledPath });
+    ? await run('test-slot', ['run', '--', 'pnpm', ...args], { ...opts, report: reportPath, unhandledReportPath: unhandledPath })
+    : await run('pnpm', args, { ...opts, report: reportPath, unhandledReportPath: unhandledPath });
   if (useTestSlot && r.code === 75 && !r.report) {
     return { status: 'ERROR', failures: [], reason: 'test-slot timed out; no suite ran' };
   }
+  if (typeof r.cleanupError === 'string') return { status: 'ERROR', failures: [], reason: r.cleanupError };
   let report;
   try { report = JSON.parse(r.report); } catch { return { status: 'ERROR', failures: [], reason: 'missing or malformed Vitest report' }; }
   if (!Array.isArray(report.testResults) || !Number.isInteger(report.numTotalTests) || !Number.isInteger(report.numFailedTests) || !Number.isInteger(report.numFailedTestSuites)) {
@@ -163,7 +169,7 @@ export async function runBuiltSuite(batch, files, { run, tmpdir, reportPath, wor
   // Vitest's JSON report cannot tell an unhandled error from an assertion failure (#6011), so the side reporter's count
   // decides: anything but a readable zero is an error, and a first-run unhandled error is never rerun into a flake.
   let unhandled;
-  try { unhandled = JSON.parse(r.unhandled); } catch { /* handled below */ }
+  try { unhandled = JSON.parse(r.unhandledReport); } catch { /* handled below */ }
   if (unhandled?.version !== 1 || !Number.isSafeInteger(unhandled.unhandledErrors) || unhandled.unhandledErrors < 0) {
     return { status: 'ERROR', failures: [], reason: 'Vitest unhandled-error record missing or unreadable' };
   }

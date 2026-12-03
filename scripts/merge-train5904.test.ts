@@ -536,7 +536,7 @@ describe('#5905 built-worktree test handoff', () => {
     const trainApi = { ...train, spawnRunner: r.run };
     const runnerStub = vi.fn(async (_command: string, _args: string[], opts: {cwd:string; report?:string}) => ({
       code: 0,
-      unhandled: opts.report ? '{"version":1,"unhandledErrors":0}' : undefined,
+      unhandledReport: opts.report ? '{"version":1,"unhandledErrors":0}' : undefined,
       report: opts.report ? JSON.stringify({ numTotalTests: 1, numFailedTests: 0, numFailedTestSuites: 0, testResults: [{ name: `${opts.cwd}/a.test.ts`, status: 'passed' }] }) : undefined,
     }));
     const output = vi.fn(), errors = vi.fn();
