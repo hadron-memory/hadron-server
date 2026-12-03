@@ -162,7 +162,7 @@ import {
   type AuthContext,
 } from '../middleware/auth.js';
 import { bindNamedSession } from '../middleware/auth.js';
-import { namedSessionOfRequest, rewriteNamedSessionArguments, deriveSessionSelection, saveSessionSelection, type SessionSelectionPatch } from '../lib/mcpNamedSession.js';
+import { bindResolutionOf, namedSessionOfRequest, rewriteNamedSessionArguments, deriveSessionSelection, saveSessionSelection, type SessionSelectionPatch } from '../lib/mcpNamedSession.js';
 import {
   resolveAppForRequest,
   resolveAppIdentifier,
@@ -14000,7 +14000,7 @@ async function dispatchMcpSessionlessRequest(req: Request, res: Response): Promi
     let namedSelection: RestoredMcpSelection | null = null;
     let namedSessionRefused = false;
     if (named.name) {
-      const boundId = await bindNamedSession(db, auth, named.name, { resolution: named.resolvedId ? 'id' : 'none' });
+      const boundId = await bindNamedSession(db, auth, named.name, { resolution: bindResolutionOf(named) });
       const selection = boundId ? await deriveSessionSelection(db, auth, boundId) : null;
       if (boundId && selection) {
         namedSessionId = boundId;

@@ -19,7 +19,7 @@ import { mintUserApiKey } from '../middleware/auth.js';
 import { closeServerIfStarted, createServerOnCleanDb } from '../test/startServerFixture.js';
 import { SESSIONLESS_NO_SESSION_ARGUMENT_TOOLS } from './server.js';
 import { bindNamedSession } from '../middleware/auth.js';
-import { deriveSessionSelection, namedSessionOfRequest, saveSessionSelection } from '../lib/mcpNamedSession.js';
+import { bindResolutionOf, deriveSessionSelection, namedSessionOfRequest, saveSessionSelection } from '../lib/mcpNamedSession.js';
 
 let server: Server;
 let baseUrl: string;
@@ -465,6 +465,18 @@ describe('#5857 H1: the header and the argument (cor:aut:020:02, cor:acl:020:01)
     expect(await bindNamedSession(db, auth(), checked.name!, { resolution: 'none' })).toBeNull();
     // looked up again it WOULD be adopted: the carried outcome is what refuses it
     expect(await bindNamedSession(db, auth(), checked.name!)).toBe(late.id);
+  });
+
+  it('the dispatcher binds a resolved name by id only and refuses an unresolved one (Rook F1)', async () => {
+    expect(bindResolutionOf({ resolvedId: true })).toBe('id');
+    expect(bindResolutionOf({ resolvedId: false })).toBe('none');
+    // and the check's own outcome feeds it: a handle resolves to its id, an unknown name resolves to nothing
+    const auth = { userId: user.id, roles: ['READER'] } as never;
+    const s1 = await mkSession({ handle: 'mellow-ibis-44' });
+    const known = await namedSessionOfRequest(db, auth, undefined, call('hadron_list_memories', { session: 'mellow-ibis-44' }));
+    expect([known.name, bindResolutionOf(known)]).toEqual([s1.id, 'id']);
+    const unknown = await namedSessionOfRequest(db, auth, undefined, call('hadron_list_memories', { session: 'nobody-home-00' }));
+    expect(bindResolutionOf(unknown)).toBe('none');
   });
 
   it('an empty header names nothing', async () => {

@@ -109,6 +109,15 @@ export async function namedSessionOfRequest(
 }
 
 /**
+ * How the dispatcher binds what {@link namedSessionOfRequest} resolved: a name the check resolved to a session is bound
+ * by that id ONLY ('id'), and a name it resolved to nothing is refused without a second lookup ('none'), so neither a
+ * session that ended since nor one created since can be adopted. One mapping, used by the dispatcher and pinned directly.
+ */
+export function bindResolutionOf(named: { resolvedId: boolean }): 'id' | 'none' {
+  return named.resolvedId ? 'id' : 'none';
+}
+
+/**
  * Put the RESOLVED session id where a tool call named one by handle, so the tools that validate `session` themselves
  * (they accept ids) see what the request layer resolved. Mutates the parsed body in place.
  */
