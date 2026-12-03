@@ -795,13 +795,32 @@ function settleFailedAdd(run, repoDir, worktree) {
   if (list.code !== 0) return keep(`could not check whether git registered it: git worktree list exited ${list.code}`, `check \`git -C ${shellQuote(repoDir)} worktree list\`, then \`${removeWt}\` or \`rmdir ${q}\``);
   let real = worktree;
   try { real = realpathSync(worktree); } catch { /* compare the path as given */ }
-  const listed = list.stdout.split('\0').filter((f) => f.startsWith('worktree ')).map((f) => f.slice('worktree '.length));
+  const listed = parseWorktreeListZ(list.stdout);
+  if (listed === null) return keep('could not check whether git registered it: git worktree list gave an unreadable listing', `check \`git -C ${shellQuote(repoDir)} worktree list\`, then \`${removeWt}\` or \`rmdir ${q}\``);
   if (listed.includes(worktree) || listed.includes(real)) return keep('git registered it', `\`${removeWt}\``);
   let entries;
   try { entries = readdirSync(worktree); } catch (e) { return keep(`could not read it: ${e.code ?? 'error'}`, `\`rmdir ${q}\` once it is safe`); }
   if (entries.length !== 0) return keep('not empty', `inspect it, then \`rm -r ${q}\``);
   try { rmdirSync(worktree); } catch (e) { return keep(`could not remove it: ${e.code ?? 'error'}`, `\`rmdir ${q}\``); }
   return `removed the empty scratch directory ${worktree}`;
+}
+
+/**
+ * The worktree paths in `git worktree list --porcelain -z` output, or null when the output is not that format (#6098
+ * blind delta): records of NUL-terminated fields, each record ended by an empty field, each first field
+ * `worktree <absolute path>`, at least one record (the main worktree). A listing git could only have truncated or
+ * garbled is never read as "not registered"; the caller then keeps the directory.
+ */
+export function parseWorktreeListZ(out) {
+  if (typeof out !== 'string' || !out.endsWith('\0\0')) return null;
+  const records = out.slice(0, -2).split('\0\0');
+  const paths = [];
+  for (const rec of records) {
+    const first = rec.split('\0')[0];
+    if (!first.startsWith('worktree /') || first.length <= 'worktree /'.length) return null;
+    paths.push(first.slice('worktree '.length));
+  }
+  return paths;
 }
 
 /** A POSIX shell word for `s`: single-quoted, each `'` written as `'\\''`, so a printed command can be pasted as is. */

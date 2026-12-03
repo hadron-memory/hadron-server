@@ -642,6 +642,34 @@ describe('#5958 item 1: a failed worktree add', () => {
     expect(e.message).toMatch(/\(git registered it\)/);
   });
 
+  it.each([
+    ['empty', () => ''],
+    ['newline-delimited (no -z)', (real: string) => real.replaceAll('\0', '\n')],
+    ['truncated mid-record', (real: string) => real.slice(0, real.length - 5)],
+    ['a record that is not a worktree', () => 'bare\0\0'],
+    ['a relative worktree path', () => 'worktree rel\0HEAD x\0\0'],
+  ])('keeps an empty directory when git exits 0 with an unreadable listing: %s (#6098 blind delta)', (_n, garble) => {
+    const fx = fixture();
+    const r = runner(fx);
+    const run: Run = (cmd, args) => {
+      if (isGit(cmd, args, 'worktree', 'add')) return { code: 1, stdout: '', stderr: 'fatal: injected add failure' };
+      if (isGit(cmd, args, 'worktree', 'list')) { const real = r.run(cmd, args); return { ...real, stdout: garble(real.stdout) }; }
+      return r.run(cmd, args);
+    };
+    const e = thrown(() => build(fx, [1], {}, { run, calls: r.calls }));
+    const [left] = scratch(fx);
+    expect(left).toBeDefined();
+    expect(readdirSync(left)).toEqual([]);
+    expect(e.message).toMatch(/unreadable listing/);
+  });
+
+  it('parseWorktreeListZ reads every record of a real -z listing', () => {
+    const fx = fixture();
+    const a = build(fx, [1]);
+    const out = spawnSync('git', ['-C', fx.clone, 'worktree', 'list', '--porcelain', '-z'], { encoding: 'utf8' }).stdout;
+    expect(train.parseWorktreeListZ(out)).toEqual([git(fx.clone, 'rev-parse', '--show-toplevel'), a.worktree]);
+  });
+
   it('keeps a REAL registered worktree that is empty, under a TMPDIR with a newline (#6098 local F1, Andi\'s reproduction)', () => {
     const fx = fixture();
     const odd = join(root, 'e\nl');
