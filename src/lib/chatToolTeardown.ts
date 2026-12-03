@@ -18,7 +18,7 @@
  * RECONCILIATION covers the live rows of an owner that is already deleted, and only those, and queues them through the same intent.
  * A create that will never complete — refused at the authority re-judge (#5610/#5616), its core-row write failed, or its identity
  * unusable (#5618) — records its intent through {@link recordRefusedCreateTeardown}, composed by {@link teardownRefusedCreate}; an id
- * a TERMINAL intent already names records nothing and alarms instead (#5629's gap, made loud by the #5654 fix head).
+ * a TERMINAL intent already names records a FRESH intent beside it (#5629: the unique key is per PENDING row, the terminal row stays as history).
  * LIMITS, stated: a connection deleted BEFORE this existed has no intent and is not swept (the node: "from now on only"); a
  * registration whose core row was hard-deleted earlier has no row to reconcile from (needs a tool-side listing, out of scope).
  * No admin door reaches a deleted connection: a caller's repeat delete still does nothing (cor:dmo:080:04); the retry is the system's own.
@@ -43,13 +43,6 @@ export const CHAT_TOOL_TEARDOWN_MAX_ATTEMPTS = 10;
 export const CHAT_TOOL_TEARDOWN_CAPPED_TAG = 'chat_tool_teardown.capped';
 /** #5616: a refused create whose teardown intent could not be recorded — the one unrecoverable leak this file has. */
 export const CHAT_TOOL_TEARDOWN_UNRECORDED_TAG = 'chat_tool_teardown.refused_create_unrecorded';
-/**
- * #5654 fix head (Juniper's blind re-rate F1): a refused create whose tool id a TERMINAL intent already names
- * (CONFIRMED/CAPPED — a re-issued id) records nothing and the sweep never retries a terminal row, so the fresh
- * registration would sit at the tool unobserved. The fresh-intent fix is #5629; until it lands, the skip alarms.
- */
-export const CHAT_TOOL_TEARDOWN_TERMINAL_INTENT_TAG = 'chat_tool_teardown.refused_create_terminal_intent';
-
 /** The core table each kind's registrations are rows of. Exhaustive on purpose: a widened ChatToolKind fails to compile here
  * instead of silently routing to the telegram table (the ternary fallthrough #5616's blind review flagged). */
 const CHAT_TOOL_TABLE: Record<ChatToolKind, Prisma.Sql> = {
@@ -74,8 +67,8 @@ const dueAt = (nowUtc: string) => Prisma.sql`(last_attempt_at IS NULL OR last_at
 
 /**
  * `WITH gone AS (<the soft-delete, RETURNING id, provider, tool_connection_id>) INSERT <one intent per row>`: the soft-delete and its
- * intents are ONE statement, so they commit together or not at all. A repeat meets the (kind, tool_connection_id) unique key and
- * records nothing. The key is safe for THIS helper's intents because a tool connection id is never reused: every registration mints
+ * intents are ONE statement, so they commit together or not at all. A repeat meets the PENDING-only unique key (kind, tool_connection_id) and
+ * records nothing; a terminal intent for the id does not block it (#5629). The key is safe for THIS helper's intents because a tool connection id is never reused: every registration mints
  * a fresh one, and both connection tables hold a UNIQUE tool_connection_id over live AND soft-deleted rows, so an id a delete-time
  * intent names (its connection_id) can never be minted into a second core row (pinned in chatToolTeardown4847.test.ts). A
  * refused-create intent (#5616/#5618) carries connection_id NULL and names an id NO core row ever held: a later create can win that
@@ -94,7 +87,7 @@ function recordIntents(kind: ChatToolKind, softDelete: Prisma.Sql): Prisma.Sql {
     INSERT INTO chat_tool_teardown_intents (id, kind, provider, tool_connection_id, connection_id, state, attempts, created_at)
     SELECT replace(gen_random_uuid()::text, '-', ''), ${kind}, gone.provider, gone.tool_connection_id, gone.id, 'PENDING', 0, ${NOW_UTC}
     FROM gone
-    ON CONFLICT (kind, tool_connection_id) DO NOTHING
+    ON CONFLICT (kind, tool_connection_id) WHERE state = 'PENDING' DO NOTHING
     RETURNING id, kind, provider, tool_connection_id`;
 }
 const telegramRows = (where: Prisma.Sql, deletedBy: string | null) => Prisma.sql`
@@ -131,7 +124,7 @@ export async function recordChatToolTeardown(
   const rows = await tx.$queryRaw<IntentRow[]>(Prisma.sql`
     INSERT INTO chat_tool_teardown_intents (id, kind, provider, tool_connection_id, connection_id, state, attempts, created_at)
     VALUES (replace(gen_random_uuid()::text, '-', ''), ${row.kind}, ${row.provider}, ${row.toolConnectionId}, ${row.id}, 'PENDING', 0, ${NOW_UTC})
-    ON CONFLICT (kind, tool_connection_id) DO NOTHING
+    ON CONFLICT (kind, tool_connection_id) WHERE state = 'PENDING' DO NOTHING
     RETURNING id, kind, provider, tool_connection_id`);
   return rows[0] ? asTeardown(rows[0]) : null;
 }
@@ -146,9 +139,8 @@ export async function recordChatToolTeardown(
  * liveness judgment over COMMITTED rows (a create still between its tool call and its write is invisible to it: the
  * accepted #5616 residual): the intent is recorded only while NO live core row holds the tool connection id, so the winner
  * of a concurrent or repeated registration keeps its registration (#4829 idempotency can hand one id to two callers).
- * ON CONFLICT keeps a repeat refusal from doubling the intent. A TERMINAL conflicting intent (CONFIRMED/CAPPED) means
- * nothing will ever retry the registration — the fresh-intent fix is #5629, and the composer alarms on this case
- * ({@link reportIfTerminalIntentBlocks}) so the skip is loud, not silent.
+ * ON CONFLICT (against PENDING rows only, #5629) keeps a repeat refusal from doubling the intent; a TERMINAL (CONFIRMED/CAPPED)
+ * intent for the id stays as history and a fresh intent is recorded beside it (never an in-place reset, cor:int:030:03 clause 4).
  */
 export async function recordRefusedCreateTeardown(
   db: PrismaClient,
@@ -159,7 +151,7 @@ export async function recordRefusedCreateTeardown(
     INSERT INTO chat_tool_teardown_intents (id, kind, provider, tool_connection_id, connection_id, state, attempts, created_at)
     SELECT replace(gen_random_uuid()::text, '-', ''), ${registration.kind}, ${registration.provider}, ${registration.toolConnectionId}, NULL, 'PENDING', 0, ${NOW_UTC}
     WHERE NOT EXISTS (SELECT 1 FROM ${table} WHERE tool_connection_id = ${registration.toolConnectionId} AND deleted_at IS NULL)
-    ON CONFLICT (kind, tool_connection_id) DO NOTHING
+    ON CONFLICT (kind, tool_connection_id) WHERE state = 'PENDING' DO NOTHING
     RETURNING id, kind, provider, tool_connection_id`);
   return rows[0] ? asTeardown(rows[0]) : null;
 }
@@ -177,10 +169,8 @@ export async function recordRefusedCreateTeardown(
  * could name. A failure to RECORD never masks the caller's
  * original error, but it is no longer silent ({@link reportUnrecordedRefusedCreate}): without the alarm, the
  * registration would sit at the tool holding tokens with no intent, no row and no sweep — an orphan nobody could see
- * (#5616 review). The two no-intent outcomes that follow a CLEAN insert are distinguished by
- * {@link reportIfTerminalIntentBlocks}: a live core row holding the id is the winner's protection (quiet, #4829), a
- * PENDING conflict is the sweep's (quiet), and a TERMINAL one is the #5629 gap — nothing will ever retry it, so it
- * alarms (#5654 fix head, Juniper's blind re-rate) instead of skipping silently. The arms this serves: the authority
+ * (#5616 review). The two quiet no-intent outcomes after a CLEAN insert: a live core row
+ * holding the id is the winner's protection (#4829), a PENDING conflict is the sweep's. A TERMINAL intent blocks nothing (#5629). The arms this serves: the authority
  * re-judge's refusal ({@link rejudgeAuthorityAfterToolCall}, #5610/#5616), the create doors' write-failure catches and
  * the clients' invalid-identity arms (#5618).
  */
@@ -196,12 +186,10 @@ export async function teardownRefusedCreate(
   });
   if (torn) {
     dispatchChatToolTeardown([torn]);
-  } else {
-    // No new intent: the insert conflicted or a live row holds the id (live-held is the winner's protection, PENDING is
-    // the sweep's, TERMINAL is #5629's gap — nothing will ever retry it, so it is made loud), OR the record faulted (the
-    // .catch above returns null too and has already alarmed; this diagnosis may then add a second log or alarm).
-    await reportIfTerminalIntentBlocks(db, { kind, provider, toolConnectionId });
   }
+  // No new intent: a live row holds the id (the winner's protection, #4829), a PENDING intent already names it (the sweep retries
+  // it), or the record faulted (the .catch above has already alarmed). A terminal (CONFIRMED/CAPPED) intent never blocks: the
+  // key is per PENDING row (#5629), so a refused create over a re-issued id records a fresh intent.
 }
 
 /**
@@ -260,57 +248,6 @@ function reportUnrecordedRefusedCreate(r: { kind: ChatToolKind; provider: string
       extra: { kind: r.kind, provider: r.provider, toolConnectionId: r.toolConnectionId },
     });
   } catch { /* an alarm must not break the refusal */ }
-}
-
-/**
- * #5654 fix head — the alarm for a refused create whose tool id a TERMINAL intent already names (CONFIRMED: the tool
- * answered this delete once; CAPPED: the retries were exhausted). The insert recorded nothing, the sweep never retries
- * a terminal row, and #5629's fresh-intent fix has not landed, so the failed create's registration would sit at the
- * tool holding tokens with nothing observing it — Juniper's blind re-rate of #5654 made the skip loud instead of
- * silent. A PENDING conflict stays quiet (the sweep covers it) and a live core row stays quiet (the winner keeps its
- * registration; that silence is #4829's contract). Ids only, never a token. The fingerprint (tag, kind, tool id: the
- * intents' unique key is the (kind, tool id) pair) GROUPS repeats of one registration in Sentry; it does not dedupe them,
- * so every refused create over a terminal intent still sends an event.
- */
-function reportTerminalIntentBlocked(r: { kind: ChatToolKind; provider: string; toolConnectionId: string }, intentState: string): void {
-  console.error(`[chatToolTeardown] ${r.kind} refused-create teardown BLOCKED by a ${intentState} intent for ${r.provider}/${r.toolConnectionId}: no active intent can retry it; if the registration survives at the tool, an operator must clean it (a CAPPED intent can be requeued; a CONFIRMED one waits for #5629's fresh intent)`);
-  try {
-    Sentry.captureMessage('Chat tool refused-create teardown blocked by a terminal intent: the tool may hold a registration no active intent can drop', {
-      level: 'error',
-      tags: { [CHAT_TOOL_TEARDOWN_TERMINAL_INTENT_TAG]: 'true', kind: r.kind },
-      fingerprint: [CHAT_TOOL_TEARDOWN_TERMINAL_INTENT_TAG, r.kind, r.toolConnectionId],
-      extra: { kind: r.kind, provider: r.provider, toolConnectionId: r.toolConnectionId, intentState },
-    });
-  } catch { /* an alarm must not break the refusal */ }
-}
-
-/**
- * The composer's null arm, diagnosed — ONE statement reading whether a LIVE core row holds the id and, when not, the
- * state of the intent the insert just conflicted with. Live row: silence (the winner keeps its registration). PENDING:
- * silence (the sweep retries it). CONFIRMED or CAPPED: {@link reportTerminalIntentBlocked} — the one #5629 case
- * nothing can retry. The judgment sees COMMITTED rows (the #5616 limit): a winner landing concurrently makes the alarm
- * spurious (no attempt is dispatched on this path, so nothing withdraws). The insert has just conflicted, so the intent row existed a moment ago; a state read of null (a
- * concurrent winner-cancel removing it) has nothing nameable to alarm about and stays quiet. Never throws: this runs
- * on the refusal path and must not mask the caller's original error.
- */
-async function reportIfTerminalIntentBlocks(
-  db: PrismaClient,
-  registration: { kind: ChatToolKind; provider: string; toolConnectionId: string },
-): Promise<void> {
-  try {
-    const rows = await db.$queryRaw<Array<{ live: boolean; intent_state: string | null }>>(Prisma.sql`
-      SELECT EXISTS (SELECT 1 FROM ${CHAT_TOOL_TABLE[registration.kind]}
-                     WHERE tool_connection_id = ${registration.toolConnectionId} AND deleted_at IS NULL) AS live,
-             (SELECT state FROM chat_tool_teardown_intents
-              WHERE kind = ${registration.kind} AND tool_connection_id = ${registration.toolConnectionId}) AS intent_state`);
-    const diagnosis = rows[0];
-    if (diagnosis && !diagnosis.live && (diagnosis.intent_state === 'CONFIRMED' || diagnosis.intent_state === 'CAPPED')) {
-      reportTerminalIntentBlocked(registration, diagnosis.intent_state);
-    }
-  } catch (error) {
-    // The insert already succeeded or faulted loudly above; a fault here changes nothing about the caller's outcome.
-    console.error(`[chatToolTeardown] ${registration.kind} refused-create teardown conflict diagnosis failed for ${registration.provider}/${registration.toolConnectionId}:`, error);
-  }
 }
 
 /**
@@ -458,12 +395,20 @@ export async function chatToolTeardownSweepTick(
   return { reconciled, capped, attempted, confirmed };
 }
 
-/** The operator's lever: put CAPPED intents back in the retry from a clean count (one by id, or every one). Returns how many. */
+/**
+ * The operator's lever: put CAPPED intents back in the retry from a clean count (one by id, or every one). Returns how many. A capped
+ * intent whose registration a fresh PENDING intent already names (#5629) is left capped: that one is already being retried, and a
+ * second PENDING row for the key would break the PENDING-only unique index.
+ */
 export async function requeueCappedChatToolTeardowns(db: PrismaClient, opts: { id: string } | { all: true }): Promise<number> {
   const where = 'id' in opts ? Prisma.sql`id = ${opts.id} AND` : Prisma.empty;
   const rows = await db.$queryRaw<Array<{ id: string }>>`
     UPDATE chat_tool_teardown_intents SET state = 'PENDING', attempts = 0, last_attempt_at = NULL, capped_at = NULL
-    WHERE ${where} state = 'CAPPED' RETURNING id`;
+    WHERE ${where} state = 'CAPPED'
+      AND NOT EXISTS (SELECT 1 FROM chat_tool_teardown_intents p
+                      WHERE p.kind = chat_tool_teardown_intents.kind AND p.tool_connection_id = chat_tool_teardown_intents.tool_connection_id
+                        AND p.state = 'PENDING')
+    RETURNING id`;
   return rows.length;
 }
 

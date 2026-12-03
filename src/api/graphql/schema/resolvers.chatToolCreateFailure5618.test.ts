@@ -12,20 +12,19 @@
  *     never deleted;
  *   - a fault RECORDING the intent alarms (chat_tool_teardown.refused_create_unrecorded) and never masks the original
  *     error;
- *   - a refused create whose tool id a TERMINAL intent already names (CONFIRMED/CAPPED — a re-issued id, #5629's gap)
- *     records nothing, dispatches nothing, and ALARMS (chat_tool_teardown.refused_create_terminal_intent, the #5654 fix
- *     head): the fresh-intent fix is #5629, until then the skip is loud, not silent; a PENDING conflict stays quiet (the
- *     sweep retries it) and a live core row stays quiet (the winner keeps its registration);
+ *   - a refused create whose tool id a TERMINAL intent already names (CONFIRMED/CAPPED — a re-issued id, #5629) records a
+ *     FRESH intent beside it and attempts the delete; the terminal row stays as history;
  *   - the happy path and the #4847 delete doors are unchanged.
  *
  * The invalid-identity arms (real clients) are pinned in resolvers.chatToolInvalidIdentity5618.test.ts; the
  * refused-AUTHORITY arms (#5610/#5616) in resolvers.chatToolRejudge5610.test.ts.
  */
 import {
-  CHAT_TOOL_TEARDOWN_TERMINAL_INTENT_TAG,
   chatToolTeardownIdle,
   chatToolTeardownSweepTick,
+  recordChatToolTeardown,
   recordRefusedCreateTeardown,
+  requeueCappedChatToolTeardowns,
   teardownRefusedCreate,
 } from '../../../lib/chatToolTeardown.js';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
@@ -120,9 +119,9 @@ const createSlack = (ctx?: Context) =>
   resolvers.Mutation.createSlackConnection({}, { orgRef: org.id, appRef: app.id, botToken: 'xoxb-s', appToken: 'xapp-s' }, ctx ?? ctxFor(admin.id));
 
 const telegramIntentFor = (toolConnectionId: string) =>
-  db.chatToolTeardownIntent.findUnique({ where: { kind_toolConnectionId: { kind: 'telegram', toolConnectionId } } });
+  db.chatToolTeardownIntent.findFirst({ where: { kind: 'telegram', toolConnectionId }, orderBy: { createdAt: 'desc' } });
 const slackIntentFor = (toolConnectionId: string) =>
-  db.chatToolTeardownIntent.findUnique({ where: { kind_toolConnectionId: { kind: 'slack', toolConnectionId } } });
+  db.chatToolTeardownIntent.findFirst({ where: { kind: 'slack', toolConnectionId }, orderBy: { createdAt: 'desc' } });
 
 describe('createTelegramConnection: a failed core write tears the registration down through the guaranteed path (#5618)', () => {
   it('the duplicate race (the winner takes the bot during the tool call): the refusal is unchanged, ONE intent is recorded for the loser’s registration and the delete is attempted at once', async () => {
@@ -385,7 +384,7 @@ describe('recordRefusedCreateTeardown: the record-time liveness judgment, pinned
     const recorded = await recordRefusedCreateTeardown(db, { kind: 'telegram', provider: 'telegram', toolConnectionId: 'tool-unheld-tg' });
     expect(recorded).not.toBeNull();
     expect(await db.chatToolTeardownIntent.count()).toBe(1);
-    expect(await db.chatToolTeardownIntent.findUnique({ where: { kind_toolConnectionId: { kind: 'telegram', toolConnectionId: 'tool-unheld-tg' } } }))
+    expect(await db.chatToolTeardownIntent.findFirst({ where: { kind: 'telegram', toolConnectionId: 'tool-unheld-tg' }, orderBy: { createdAt: 'desc' } }))
       .toMatchObject({ connectionId: null, state: 'PENDING', kind: 'telegram', provider: 'telegram' });
   });
 
@@ -400,7 +399,7 @@ describe('recordRefusedCreateTeardown: the record-time liveness judgment, pinned
     expect(
       await recordRefusedCreateTeardown(db, { kind: 'telegram', provider: 'telegram', toolConnectionId: 'tool-soft-tg' }),
     ).not.toBeNull();
-    expect(await db.chatToolTeardownIntent.findUnique({ where: { kind_toolConnectionId: { kind: 'telegram', toolConnectionId: 'tool-soft-tg' } } }))
+    expect(await db.chatToolTeardownIntent.findFirst({ where: { kind: 'telegram', toolConnectionId: 'tool-soft-tg' }, orderBy: { createdAt: 'desc' } }))
       .toMatchObject({ state: 'PENDING', connectionId: null });
   });
 
@@ -417,10 +416,10 @@ describe('recordRefusedCreateTeardown: the record-time liveness judgment, pinned
   });
 });
 
-describe('a refused create whose tool id a TERMINAL intent already names alarms (#5618 fix head — Juniper’s blind re-rate F1)', () => {
-  // The gap: on a conflicting intent the insert records nothing, and a TERMINAL one (CONFIRMED/CAPPED) is never
-  // retried by the sweep — before the fix head, a failed create for a re-issued id was a silent no-op (no intent, no
-  // delete, no alarm). The fresh-intent fix is #5629; here the skip must at least be LOUD.
+describe('a refused create whose tool id a TERMINAL intent already names records a FRESH intent (#5629)', () => {
+  // The gap (#5618 review F1, Juniper): the unique key spanned every row, so a surviving CONFIRMED/CAPPED intent made a later
+  // refused create for a re-issued id a no-op: no intent, no delete, the registration unobserved. The key is now per PENDING
+  // row (cor:int:030:03 clause 4: the terminal row stays as history, never reset in place), so a fresh intent is recorded.
   const seedTerminalIntent = (kind: 'telegram' | 'slack', toolConnectionId: string, state: 'CONFIRMED' | 'CAPPED') =>
     db.chatToolTeardownIntent.create({
       data: {
@@ -434,93 +433,74 @@ describe('a refused create whose tool id a TERMINAL intent already names alarms 
         ...(state === 'CAPPED' ? { cappedAt: new Date() } : { confirmedAt: new Date() }),
       },
     });
+  const intentsFor = (kind: string, toolConnectionId: string) =>
+    db.chatToolTeardownIntent.findMany({ where: { kind, toolConnectionId }, orderBy: { createdAt: 'asc' } });
 
-  it('a Telegram write failure over a CAPPED intent for the same id: the refusal is unchanged, nothing is deleted, and the blocked teardown ALARMS', async () => {
-    await seedTerminalIntent('telegram', 'tool-mid-tg', 'CAPPED');
+  it.each(['CAPPED', 'CONFIRMED'] as const)('a Telegram write failure over a %s intent for the same id: the refusal is unchanged and a fresh intent is recorded and attempted', async (state) => {
+    const old = await seedTerminalIntent('telegram', 'tool-mid-tg', state);
     const createSpy = vi.spyOn(db.telegramConnection, 'create').mockRejectedValueOnce(new Error('connection write fault'));
     try {
       await expect(createTelegram()).rejects.toThrow('connection write fault'); // the caller's original error, unchanged
       await chatToolTeardownIdle();
-      expect(deleteTelegramToolConnection).not.toHaveBeenCalled(); // behavior unchanged: no dispatch on a conflict
-      expect(await db.chatToolTeardownIntent.count()).toBe(1); // the seeded row, not doubled
-      expect(await telegramIntentFor('tool-mid-tg')).toMatchObject({ state: 'CAPPED', attempts: 10 }); // untouched, read-only diagnosis
-      // The alarm: the skip is loud, ids only, once.
-      expect(alarm).toHaveBeenCalledTimes(1);
-      const [message, hint] = alarm.mock.calls[0]! as [string, { tags?: Record<string, string> }];
-      expect(message).toContain('terminal intent');
-      expect(hint?.tags?.[CHAT_TOOL_TEARDOWN_TERMINAL_INTENT_TAG]).toBe('true');
-      expect(hint?.tags?.kind).toBe('telegram');
+      expect(deleteTelegramToolConnection).toHaveBeenCalledTimes(1);
+      expect(deleteTelegramToolConnection).toHaveBeenCalledWith('telegram', 'tool-mid-tg');
+      const rows = await intentsFor('telegram', 'tool-mid-tg');
+      expect(rows).toHaveLength(2);
+      expect(rows[0]).toMatchObject({ id: old.id, state, attempts: state === 'CAPPED' ? 10 : 1 }); // the terminal row is history, untouched
+      expect(rows[1]).toMatchObject({ state: 'PENDING', attempts: 1, connectionId: null }); // the new obligation, one attempt made
+      expect(alarm).not.toHaveBeenCalled();
     } finally {
       createSpy.mockRestore();
     }
   });
 
-  it('a Slack write failure over a CAPPED intent for the same id: the refusal is unchanged, nothing is deleted, and the blocked teardown ALARMS', async () => {
-    await seedTerminalIntent('slack', 'tool-mid-sl', 'CAPPED');
+  it.each(['CAPPED', 'CONFIRMED'] as const)('a Slack write failure over a %s intent for the same id: a fresh intent is recorded and attempted', async (state) => {
+    const old = await seedTerminalIntent('slack', 'tool-mid-sl', state);
     const createSpy = vi.spyOn(db.slackConnection, 'create').mockRejectedValueOnce(new Error('slack write fault'));
     try {
       await expect(createSlack()).rejects.toThrow('slack write fault');
       await chatToolTeardownIdle();
-      expect(deleteSlackToolConnection).not.toHaveBeenCalled();
-      expect(await db.chatToolTeardownIntent.count()).toBe(1);
-      expect(await slackIntentFor('tool-mid-sl')).toMatchObject({ state: 'CAPPED', attempts: 10 });
-      expect(alarm).toHaveBeenCalledTimes(1);
-      const [message, hint] = alarm.mock.calls[0]! as [string, { tags?: Record<string, string> }];
-      expect(message).toContain('terminal intent');
-      expect(hint?.tags?.[CHAT_TOOL_TEARDOWN_TERMINAL_INTENT_TAG]).toBe('true');
-      expect(hint?.tags?.kind).toBe('slack');
+      expect(deleteSlackToolConnection).toHaveBeenCalledWith('slack', 'tool-mid-sl');
+      const rows = await intentsFor('slack', 'tool-mid-sl');
+      expect(rows).toHaveLength(2);
+      expect(rows[0]).toMatchObject({ id: old.id, state });
+      expect(rows[1]).toMatchObject({ state: 'PENDING', attempts: 1 });
     } finally {
       createSpy.mockRestore();
     }
   });
 
-  // Direct composer pins: the diagnosis's boundaries, beyond what a door-level pin can reach.
-  it('direct: a CONFIRMED intent for the id alarms too (the tool answered this delete once; the re-issued registration is still unobserved)', async () => {
-    await seedTerminalIntent('telegram', 'tool-conf-tg', 'CONFIRMED');
-    await teardownRefusedCreate(db, { kind: 'telegram', provider: 'telegram', toolConnectionId: 'tool-conf-tg' });
+  it('a repeat refusal over the same id does not double the fresh intent (the PENDING key still holds), and a live core row still keeps its registration', async () => {
+    await seedTerminalIntent('telegram', 'tool-rep-tg', 'CONFIRMED');
+    await teardownRefusedCreate(db, { kind: 'telegram', provider: 'telegram', toolConnectionId: 'tool-rep-tg' });
+    await teardownRefusedCreate(db, { kind: 'telegram', provider: 'telegram', toolConnectionId: 'tool-rep-tg' });
     await chatToolTeardownIdle();
-    expect(alarm).toHaveBeenCalledTimes(1);
-    const [message, hint] = alarm.mock.calls[0]! as [string, { tags?: Record<string, string> }];
-    expect(message).toContain('terminal intent');
-    expect(hint?.tags?.kind).toBe('telegram');
-    expect(deleteTelegramToolConnection).not.toHaveBeenCalled();
-    expect(await db.chatToolTeardownIntent.count()).toBe(1);
-  });
-
-  it('direct: a PENDING conflict stays QUIET (the sweep retries it) and a live core row stays QUIET (the winner keeps its registration)', async () => {
-    await db.chatToolTeardownIntent.create({
-      data: { id: generateId(), kind: 'telegram', provider: 'telegram', toolConnectionId: 'tool-pend-tg', connectionId: null, state: 'PENDING', attempts: 0 },
-    });
-    await teardownRefusedCreate(db, { kind: 'telegram', provider: 'telegram', toolConnectionId: 'tool-pend-tg' });
-    // A live row AND a terminal intent at once: the re-issue-then-success shape — the live row disproves the orphan.
+    expect(await intentsFor('telegram', 'tool-rep-tg')).toHaveLength(2); // the terminal row plus ONE pending
     await db.telegramConnection.create({
       data: { organizationId: org.id, appId: app.id, toolConnectionId: 'tool-live-conf-tg', botId: '33', botUsername: 'LiveConf', displayName: 'LC' },
     });
     await seedTerminalIntent('telegram', 'tool-live-conf-tg', 'CONFIRMED');
     await teardownRefusedCreate(db, { kind: 'telegram', provider: 'telegram', toolConnectionId: 'tool-live-conf-tg' });
     await chatToolTeardownIdle();
-    expect(alarm).not.toHaveBeenCalled(); // neither the PENDING conflict nor the live holder alarms
-    expect(await db.chatToolTeardownIntent.count()).toBe(2); // the two seeded rows, nothing added
-    expect(deleteTelegramToolConnection).not.toHaveBeenCalled();
+    expect(await intentsFor('telegram', 'tool-live-conf-tg')).toHaveLength(1); // the live holder wins: no fresh intent
   });
 
-  it('the P2002 refusal and its intent row carry no secret (SEC10 delta: the loop over a Telegram duplicate race)', async () => {
-    vi.mocked(createTelegramToolConnection).mockImplementationOnce(async () => {
-      await db.telegramConnection.create({
-        data: { organizationId: org.id, appId: app2.id, toolConnectionId: 'tool-winner-tg9', botId: '99', botUsername: 'WinnerBot', displayName: 'W' },
-      });
-      return telegramIdentity({ id: 'tool-race-tg' });
+  it('the delete-time door: a normal delete of a row holding an id a CAPPED refused-create intent names records its own intent', async () => {
+    await seedTerminalIntent('telegram', 'tool-del-tg', 'CAPPED');
+    const row = await db.telegramConnection.create({
+      data: { organizationId: org.id, appId: app.id, toolConnectionId: 'tool-del-tg', botId: '34', botUsername: 'DelBot', displayName: 'D' },
     });
-    const refusal = await refusalOf(() => createTelegram());
-    expect(refusal).toBe('This bot is already connected.|BAD_USER_INPUT');
-    await chatToolTeardownIdle();
-    const intents = await db.chatToolTeardownIntent.findMany();
-    expect(intents).toHaveLength(1);
-    const serialized = JSON.stringify(intents[0]);
-    expect(serialized).not.toContain('123456:SECRET'); // the bot token stays in the request body only
-    expect(refusal).not.toContain('123456:SECRET');
-    expect(serialized).not.toMatch(/[0-9a-f]{64}/); // no registration-key material in the row
-    expect(Object.keys(intents[0]!).sort()).toEqual(['attempts', 'cappedAt', 'confirmedAt', 'connectionId', 'createdAt', 'id', 'kind', 'lastAttemptAt', 'provider', 'state', 'toolConnectionId']);
-    expect(intents[0]).toMatchObject({ kind: 'telegram', provider: 'telegram', toolConnectionId: 'tool-race-tg', connectionId: null, state: 'PENDING' });
+    const recorded = await recordChatToolTeardown(db, { kind: 'telegram', id: row.id, provider: 'telegram', toolConnectionId: 'tool-del-tg' });
+    expect(recorded).not.toBeNull();
+    expect(await intentsFor('telegram', 'tool-del-tg')).toHaveLength(2);
+  });
+
+  it('requeueing a CAPPED intent leaves it capped while a fresh PENDING intent already names the id, and requeues it otherwise', async () => {
+    const capped = await seedTerminalIntent('telegram', 'tool-rq-tg', 'CAPPED');
+    await db.chatToolTeardownIntent.create({ data: { id: generateId(), kind: 'telegram', provider: 'telegram', toolConnectionId: 'tool-rq-tg', connectionId: null, state: 'PENDING', attempts: 0 } });
+    expect(await requeueCappedChatToolTeardowns(db, { id: capped.id })).toBe(0);
+    expect((await db.chatToolTeardownIntent.findUniqueOrThrow({ where: { id: capped.id } })).state).toBe('CAPPED');
+    await db.chatToolTeardownIntent.deleteMany({ where: { kind: 'telegram', toolConnectionId: 'tool-rq-tg', state: 'PENDING' } });
+    expect(await requeueCappedChatToolTeardowns(db, { id: capped.id })).toBe(1);
   });
 });

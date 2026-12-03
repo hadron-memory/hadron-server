@@ -3847,7 +3847,8 @@ model ChatToolTeardownIntent {
   cappedAt         DateTime? @map("capped_at")
   createdAt        DateTime  @default(now()) @map("created_at")
 
-  @@unique([kind, toolConnectionId])
+  // #5629: uniqueness is per PENDING row only (chat_tool_teardown_intents_pending_uniq, a partial unique index Prisma cannot model:
+  // post-push.sql and the migration carry it), so a terminal row never blocks a fresh intent for a re-issued tool id.
   @@index([state, lastAttemptAt])
   @@map("chat_tool_teardown_intents")
 }
