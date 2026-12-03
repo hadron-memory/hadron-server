@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../integrations/db/client.js';
 import { cleanDb } from '../../../test/helpers.js';
 import { generateId } from '../../../lib/id.js';
-import * as endConditions from '../../../lib/agentTasks/endConditions.js';
+import { endConditionFromName } from '../../../lib/agentTasks/endConditions.js';
 import { resolvers, type Context } from './resolvers.js';
 import { typeDefs } from './typeDefs.js';
 
@@ -66,7 +66,7 @@ describe('#5981 GraphQL input and storage', () => {
 
 describe('#5981 explicit enum-to-storage boundary', () => {
   it('converts only the public enum names to stored words', () => {
-    const convert = (endConditions as unknown as { endConditionFromName: (value: unknown) => string | null }).endConditionFromName;
+    const convert = endConditionFromName;
     expect(convert('PR_FROZEN')).toBe('pr_frozen');
     expect(convert('SEATS_STARTED')).toBe('seats_started');
     expect(convert('pr_frozen')).toBeNull();
