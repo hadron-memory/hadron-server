@@ -365,7 +365,7 @@ export async function createPendingGrant(tx: Prisma.TransactionClient, args: Cre
       const id = vals.automation as string;
       const live = { id, appId, deletedAt: null };
       const [schedules, webhooks] = await Promise.all([tx.agentSchedule.count({ where: live }), tx.agentWebhook.count({ where: live })]);
-      if (schedules + webhooks !== 1) throw new GrantCreateRefusal('GRANT_VALUES_INVALID', 'automation is not a automation-ref');
+      if (schedules + webhooks !== 1) throw new GrantCreateRefusal('GRANT_VALUES_INVALID', 'automation is not an automation-ref');
     }
   }
   const writes = action.name === MEMORY_WRITE_ACTION;
