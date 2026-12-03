@@ -9496,6 +9496,9 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
       // ONE message naming nothing (cor:api:140:03): other tenant, unreadable
       // memory, unknown Agent, missing or malformed code all read alike.
       if (RETIRED_ACTION_REF_RE.test(rawUrn)) return refusalResult('Node not found.');
+      // #700: as hadron_get_node, ahead of both address forms, so `<urn>@<instance>` is never answered as a miss.
+      const federated = federationRefusalOf(rawUrn);
+      if (federated) return urnRefusalResult(federated);
       if (EVENT_CODE_REF_RE.test(rawUrn)) {
         const unreadable = () => refusalResult('Node not found.');
         const entry = await resolveEventCodeEntryRef(rawUrn, { agentGate: false });
