@@ -2160,6 +2160,17 @@ model Session {
   pendingCheckpointNodeId String?     @map("pending_checkpoint_node_id")
   /// #5532: when a checkpoint was last handed over (for troubleshooting; the node itself is never touched).
   checkpointTakenAt DateTime?         @map("checkpoint_taken_at")
+  /// #5857 (H1, plans:mcp-scale): the friendly name a chat can pass as `session` instead of the id. Minted by the SERVER in
+  /// the call that opens the session (never chosen by a client, never minted by a lookup), unique per user among OPEN
+  /// sessions (partial unique index `sessions_user_handle_open_uniq`, raw SQL). Resolved as (user, handle), so it is
+  /// never a credential and a pure App key (no user) cannot name a session by it. Null for a session with no user and
+  /// for every row from before this column.
+  handle            String?
+  /// #5857: the organization / scope this session selected through `hadron_set_active_org` / `_scope` on the sessionless
+  /// path (the session's App and memory are `appId` / `memoryId`). Plain pointers, re-authorized on every load like
+  /// a stored client selection: a storage row is never a grant. Null when none was selected.
+  selectedOrganizationId String?      @map("selected_organization_id")
+  selectedScopeId   String?           @map("selected_scope_id")
   /// First end wins. NULL on legacy ended rows is exposed as unknown, never backfilled.
   endReason         SessionEndReason? @map("end_reason")
   /// #3818 V25: immediate successor stamped by the same bind transaction; disclosure is independently gated on read.
