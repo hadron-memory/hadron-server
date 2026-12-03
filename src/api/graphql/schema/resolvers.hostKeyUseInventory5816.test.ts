@@ -58,7 +58,7 @@ beforeEach(async () => {
 
 /** `admittedCount` is the rows each door returns for the seeded data (usageEventsPage is asked for one row, see its test). */
 type Door = { name: string; call: (c: Context, extra?: Record<string, unknown>) => Promise<unknown>; admittedCount: number };
-const DOORS: Door[] = [
+const READ_QUERIES: Door[] = [
   { name: 'usageEvents', admittedCount: 2, call: (c, e) => Q.usageEvents({}, { appKey: hostKey.id, ...e }, c) },
   { name: 'usageEventsPage', admittedCount: 2, call: (c, e) => Q.usageEventsPage({}, { appKey: hostKey.id, limit: 1, ...e }, c) },
   { name: 'sessions', admittedCount: 1, call: (c) => Q.sessions({}, {}, c) },
@@ -69,7 +69,7 @@ const DOORS: Door[] = [
 afterEach(() => vi.restoreAllMocks());
 
 describe('#5816 a host key on the usage and session reads leaves exactly one HostKeyUse (cor:agt:070:07)', () => {
-  for (const d of DOORS) {
+  for (const d of READ_QUERIES) {
     it(`${d.name}: admitted call records a read`, async () => {
       // usageEventsPage asks for one row of two: count is the rows RETURNED (1), never the page total (2).
       const expected = d.name === 'usageEventsPage' ? 1 : d.admittedCount;
@@ -90,7 +90,7 @@ describe('#5816 a host key on the usage and session reads leaves exactly one Hos
   });
 
   for (const name of ['usageEvents', 'usageEventsPage'] as const) {
-    const door = DOORS.find((x) => x.name === name)!;
+    const door = READ_QUERIES.find((x) => x.name === name)!;
     it(`${name}: another key's filter is refused APP_KEY_NOT_FOUND and records that code; an unknown key records the same`, async () => {
       await expect(door.call(keyCtx(hostKey), { appKey: otherKey.id })).rejects.toMatchObject({ extensions: { code: 'APP_KEY_NOT_FOUND' } });
       await expect(door.call(keyCtx(hostKey), { appKey: generateId() })).rejects.toMatchObject({ extensions: { code: 'APP_KEY_NOT_FOUND' } });
@@ -121,12 +121,24 @@ describe('#5816 a host key on the usage and session reads leaves exactly one Hos
     });
   }
 
-  it('a key that never held host:operate records nothing on any door (not a host key); the same calls by the host key do record', async () => {
-    for (const d of DOORS) await d.call(keyCtx(plainKey)).catch(() => undefined);
-    await Q.usageEvents({}, { appKey: otherKey.id }, keyCtx(plainKey)).catch(() => undefined);
-    expect(await uses(plainKey.id)).toEqual([]);
-    for (const d of DOORS) await d.call(keyCtx(hostKey)).catch(() => undefined);
-    expect((await uses(hostKey.id)).length, 'control: the same doors record for a host key').toBe(DOORS.length);
+  describe('a key that never held host:operate records nothing (it is not a host key); the same calls by the host key do record', () => {
+    // Admitted calls: each read succeeds and answers; refusals are asserted by their exact code, in their own cases.
+    for (const d of READ_QUERIES) {
+      it(`${d.name}: admitted for a plain key, no row; the host key's identical call records one`, async () => {
+        const plainAnswer = await d.call(keyCtx(plainKey), { appKey: plainKey.id });
+        expect(plainAnswer, 'the plain key call is admitted and answers').not.toBeUndefined();
+        expect(await uses(plainKey.id)).toEqual([]);
+        await d.call(keyCtx(hostKey));
+        expect((await uses(hostKey.id)).length, 'control: the same door records for a host key').toBe(1);
+      });
+    }
+    for (const name of ['usageEvents', 'usageEventsPage'] as const) {
+      it(`${name}: a plain key filtering another key is refused APP_KEY_NOT_FOUND and records nothing`, async () => {
+        const door = READ_QUERIES.find((x) => x.name === name)!;
+        await expect(door.call(keyCtx(plainKey), { appKey: otherKey.id })).rejects.toMatchObject({ extensions: { code: 'APP_KEY_NOT_FOUND' } });
+        expect(await uses(plainKey.id)).toEqual([]);
+      });
+    }
   });
 
   it('a key whose host:operate was revoked is still a host key for the record (cor:agt:070:07)', async () => {
@@ -150,20 +162,29 @@ describe('#5816 a host key on the usage and session reads leaves exactly one Hos
   });
 
   describe('failure policy (recordedKeyCall): a call that fails unexpectedly is a use too; a failed record never changes the answer', () => {
-    const FAILING: Array<[string, () => void, (c: Context) => Promise<unknown>]> = [
-      ['usageEvents', () => void vi.spyOn(db.usageEvent, 'findMany').mockRejectedValueOnce(new Error('db down')), (c) => Q.usageEvents({}, {}, c)],
-      ['usageEventsPage', () => void vi.spyOn(db, '$transaction').mockRejectedValueOnce(new Error('db down')), (c) => Q.usageEventsPage({}, {}, c)],
-      ['sessions', () => void vi.spyOn(db.session, 'findMany').mockRejectedValueOnce(new Error('db down')), (c) => Q.sessions({}, {}, c)],
-      ['sessionsPage', () => void vi.spyOn(db, '$transaction').mockRejectedValueOnce(new Error('db down')), (c) => Q.sessionsPage({}, {}, c)],
-      ['session', () => void vi.spyOn(db.session, 'findFirst').mockRejectedValueOnce(new Error('db down')), (c) => Q.session({}, { id: sessionId }, c)],
+    const FAILING: Array<[string, (e: Error) => void, (c: Context) => Promise<unknown>]> = [
+      ['usageEvents', (e) => void vi.spyOn(db.usageEvent, 'findMany').mockRejectedValueOnce(e), (c) => Q.usageEvents({}, {}, c)],
+      ['usageEventsPage', (e) => void vi.spyOn(db, '$transaction').mockRejectedValueOnce(e), (c) => Q.usageEventsPage({}, {}, c)],
+      ['sessions', (e) => void vi.spyOn(db.session, 'findMany').mockRejectedValueOnce(e), (c) => Q.sessions({}, {}, c)],
+      ['sessionsPage', (e) => void vi.spyOn(db, '$transaction').mockRejectedValueOnce(e), (c) => Q.sessionsPage({}, {}, c)],
+      ['session', (e) => void vi.spyOn(db.session, 'findFirst').mockRejectedValueOnce(e), (c) => Q.session({}, { id: sessionId }, c)],
     ];
     for (const [name, arm, call] of FAILING) {
       it(`${name}: a plain database error is rethrown unchanged and recorded as INTERNAL_SERVER_ERROR`, async () => {
-        arm();
-        await expect(call(keyCtx(hostKey))).rejects.toThrow('db down');
+        const failure = new Error('db down');
+        arm(failure);
+        await expect(call(keyCtx(hostKey))).rejects.toBe(failure);
         expect(await shape(hostKey.id)).toEqual([['read', null, 'INTERNAL_SERVER_ERROR']]);
       });
     }
+
+    it('a record that fails during a real refusal is logged and the refusal itself still reaches the caller', async () => {
+      const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      vi.spyOn(db.hostKeyUse, 'create').mockRejectedValueOnce(new Error('record failed'));
+      await expect(Q.usageEvents({}, { appKey: otherKey.id }, keyCtx(hostKey))).rejects.toMatchObject({ extensions: { code: 'APP_KEY_NOT_FOUND' } });
+      expect(await uses(hostKey.id)).toEqual([]);
+      expect(log).toHaveBeenCalled();
+    });
 
     it('a record that fails is logged and the call still answers (no row, no throw)', async () => {
       const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
