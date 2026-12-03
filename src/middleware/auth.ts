@@ -314,9 +314,11 @@ export async function bindPresentedSession(req: Request, db: PrismaClient, ctx: 
  * refusal says nothing about which it was (cor:api:140:02). Never creates a row. Publishes the validated user like
  * `bindPresentedSession`. Returns the bound session's id, or null.
  */
-async function validateNamedSession(db: PrismaClient, ctx: AuthContext, id: string): Promise<SessionBinding | null> {
+async function validateNamedSession(
+  db: PrismaClient, ctx: AuthContext, id: string, judgeSuperseded: boolean,
+): Promise<SessionBinding | null> {
   const { binding, ended } = await loadSessionBinding(db, ctx, id);
-  if (ended) {
+  if (ended && judgeSuperseded) {
     // The typed superseded refusal is judged only for a session the caller owns: a foreign ended session answers
     // exactly like an unknown name (cor:api:140:02), never a 409 that discloses its existence or state.
     const row = await db.session.findUnique({ where: { id }, select: { appId: true, userId: true, launchOperationId: true } });
@@ -325,15 +327,25 @@ async function validateNamedSession(db: PrismaClient, ctx: AuthContext, id: stri
   return binding;
 }
 
+/**
+ * The ONE resolver of a session name, shared by binding and by the request's conflict check so the two can never
+ * resolve a name differently: the name is tried as an id first (the caller's own, valid session), then, for a caller
+ * with a user, as that user's handle among their OPEN sessions. Null = the name is not one of the caller's open sessions.
+ */
+export async function resolveNamedSessionBinding(
+  db: PrismaClient, ctx: AuthContext, name: string, judgeSuperseded = true,
+): Promise<SessionBinding | null> {
+  const byId = await validateNamedSession(db, ctx, name, judgeSuperseded);
+  if (byId || !ctx.userId) return byId;
+  const row = await db.session.findFirst({
+    where: { userId: ctx.userId, handle: normalizeSessionHandle(name), endedAt: null, deletedAt: null },
+    select: { id: true },
+  });
+  return row ? validateNamedSession(db, ctx, row.id, judgeSuperseded) : null;
+}
+
 export async function bindNamedSession(db: PrismaClient, ctx: AuthContext, name: string): Promise<string | null> {
-  let binding = await validateNamedSession(db, ctx, name);
-  if (!binding && ctx.userId) {
-    const row = await db.session.findFirst({
-      where: { userId: ctx.userId, handle: normalizeSessionHandle(name), endedAt: null, deletedAt: null },
-      select: { id: true },
-    });
-    if (row) binding = await validateNamedSession(db, ctx, row.id);
-  }
+  const binding = await resolveNamedSessionBinding(db, ctx, name);
   publishUser(ctx.userId ?? null);
   if (!binding) {
     ctx.sessionBindingRefused = true;

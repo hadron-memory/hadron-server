@@ -18,14 +18,13 @@
  * narrows it to is applied by `canReadMemory` / `canReadScope` off `auth.sessionId`, which the caller binds first.
  */
 import type { PrismaClient } from '../generated/prisma/index.js';
-import type { AuthContext } from '../middleware/auth.js';
+import { resolveNamedSessionBinding, type AuthContext } from '../middleware/auth.js';
 import type { Context } from '../api/graphql/schema/resolvers.js';
 import { isAppParticipant } from '../api/graphql/schema/resolvers.helpers.js';
 import { canReadMemory } from '../mcp/access-control.js';
 import { getMemberOrgIds } from './auth/memberOrgIds.js';
 import { canReadScope } from './scopes.js';
 import type { RestoredMcpSelection } from './mcpSessionState.js';
-import { normalizeSessionHandle } from './sessionHandle.js';
 
 /** The header that names a session on a request (any spelling `bindPresentedSession` acts on). */
 export const SESSION_HEADER = 'x-hadron-session';
@@ -83,7 +82,7 @@ export function sessionNamesOfRequest(headerValue: string | string[] | undefined
  */
 export async function namedSessionOfRequest(
   db: PrismaClient,
-  auth: Pick<AuthContext, 'userId'>,
+  auth: AuthContext,
   headerValue: string | string[] | undefined,
   body: unknown,
 ): Promise<{ name: string | null; conflict: boolean }> {
@@ -91,14 +90,9 @@ export async function namedSessionOfRequest(
   const names = [...new Set([...(header ? [header] : []), ...args])];
   if (names.length === 0) return { name: null, conflict: false };
   if (!header && args.length > 0 && unnamedCalls > 0) return { name: null, conflict: true };
-  const canonical = async (raw: string): Promise<string> => {
-    if (!auth.userId) return raw;
-    const row = await db.session.findFirst({
-      where: { userId: auth.userId, handle: normalizeSessionHandle(raw), endedAt: null, deletedAt: null },
-      select: { id: true },
-    });
-    return row ? row.id : raw;
-  };
+  // The SAME resolver binding uses (id first, then handle), so the conflict check and the bind agree on every name.
+  const canonical = async (raw: string): Promise<string> =>
+    (await resolveNamedSessionBinding(db, auth as AuthContext, raw, false))?.sessionId ?? raw;
   const first = await canonical(names[0]);
   for (const other of [...names.slice(1), ...endIds]) {
     if ((await canonical(other)) !== first) return { name: null, conflict: true };

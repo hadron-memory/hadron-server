@@ -13976,7 +13976,7 @@ async function dispatchMcpSessionlessRequest(req: Request, res: Response): Promi
     if (named.conflict) {
       res.status(400).json({
         jsonrpc: '2.0',
-        error: { code: -32600, message: `This request names more than one session (the ${MCP_SESSION_HEADER_NAME} header, the session argument and a hadron_end_session id must agree; a batch may name only one, and its calls must all name it or none). Nothing was read or written.`, data: { code: 'SESSION_NAME_CONFLICT', header: MCP_SESSION_HEADER_NAME } },
+        error: { code: -32600, message: `This request does not name one session consistently: the ${MCP_SESSION_HEADER_NAME} header, the session argument of its calls and a hadron_end_session id must all name the same session. A call that names none runs on your stored selection, so in a batch either every call names the session or one ${MCP_SESSION_HEADER_NAME} header names it for all. Nothing was read or written.`, data: { code: 'SESSION_NAME_CONFLICT', header: MCP_SESSION_HEADER_NAME } },
         id: singleRequestId(req.body),
       });
       return;

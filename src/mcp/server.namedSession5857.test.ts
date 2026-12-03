@@ -364,6 +364,20 @@ describe('#5857 H1: the header and the argument (cor:aut:020:02, cor:acl:020:01)
     expect(batch.json.id).toBeNull();
   });
 
+  it('an owned id that equals another session\'s handle resolves id-first in the conflict check too (Joost D1)', async () => {
+    sessionless();
+    const key = await mintKey();
+    const a = await mkSession({ id: 'amber-lynx-31' });
+    const b = await mkSession({ handle: 'amber-lynx-31' });
+    // header names A by id, the argument names B by id: two sessions, so a conflict, never a silent bind to A
+    const r = await post(call('hadron_list_memories', { session: b.id }), { key, headers: { 'x-hadron-session': a.id } });
+    expect(r.status).toBe(400);
+    expect(r.text).toMatch(/SESSION_NAME_CONFLICT/);
+    // the same string everywhere still names one session
+    const same = await post(call('hadron_list_memories', { session: a.id }), { key, headers: { 'x-hadron-session': a.id } });
+    expect(same.status).toBe(200);
+  });
+
   it('an empty header names nothing', async () => {
     sessionless();
     const key = await mintKey();
