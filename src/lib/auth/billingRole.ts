@@ -1,8 +1,10 @@
 /**
  * The BILLING platform role's two refusals (#5012, Billing A5).
  *
- * BILLING is a platform role for a payment service: it may write credit grants and adjustments and nothing else
- * (`mayWriteLedger` in `resolvers.helpers.ts`). It is never an organization member's, a memory subscription's or an
+ * BILLING is a platform role for a payment service: it may write credit grants and adjustments (`mayWriteLedger` in
+ * `resolvers.helpers.ts`), and read, set and clear any owner's limits (`ownerLimits`, `setOwnerLimits`,
+ * `clearOwnerLimits`; `mayAdministerOwnerLimits`, #5114, hrn:node:hadronmemory.com:specs:cor:acl:150:06), and nothing
+ * else. It is never an organization member's, a memory subscription's or an
  * invitation's role, and never combined with another platform role on one user, because the role exists to bound
  * what a leaked key of that user can reach (gate ruling 10.1). Spec:
  * hrn:node:hadronmemory.com:specs:cor:api:010:01 (Proposed line).
@@ -50,7 +52,8 @@ export function thresholdRoles(roles: readonly string[] | undefined): ThresholdR
 
 /**
  * #5097 (hrn:node:hadronmemory.com:specs:cor:api:010:01, Decided by Holger 2026-11-24, "Refuse"): is this a principal
- * whose ONLY platform role is BILLING? Such a principal does the ledger writes and nothing else: it is refused on every
+ * whose ONLY platform role is BILLING? Such a principal does the ledger writes and the owner-limit calls (#5114) and nothing
+ * else: it is refused on every
  * authenticated surface that checks no role (GraphQL outside {@link BILLING_ONLY_FIELDS}, `/graphql/schema`, the
  * session-outcome route, `/mcp`), so a leaked billing key cannot mint a successor key, create an organization, accept
  * an invitation or open MCP.
@@ -67,5 +70,12 @@ export function isBillingOnlyPrincipal(auth: { userId?: string; roles?: readonly
   return roles.length > 0 && roles.every((r) => r === 'BILLING');
 }
 
-/** #5097: the GraphQL root fields a billing-only principal may select: the two ledger writes, and `__typename`. */
-export const BILLING_ONLY_FIELDS: ReadonlySet<string> = new Set(['grantCredits', 'adjustCredits', '__typename']);
+/**
+ * #5097: the GraphQL root fields a billing-only principal may select: the two ledger writes, the three owner-limit calls
+ * (#5114, hrn:node:hadronmemory.com:specs:cor:acl:150:06: each checks the role itself, through
+ * `mayAdministerOwnerLimits`), and `__typename`. A field added here must judge the role in its own resolver: this list
+ * only lets the operation reach it.
+ */
+export const BILLING_ONLY_FIELDS: ReadonlySet<string> = new Set([
+  'grantCredits', 'adjustCredits', 'ownerLimits', 'setOwnerLimits', 'clearOwnerLimits', '__typename',
+]);
