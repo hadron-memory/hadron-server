@@ -93,15 +93,15 @@ export async function namedSessionOfRequest(
   // The SAME resolver binding uses (id first, then handle), so the conflict check and the bind agree on every name.
   // Each name is resolved ONCE here; `null` means it resolved to no session of the caller's, so it stands for itself.
   const resolve = async (raw: string): Promise<string | null> =>
-    (await resolveNamedSessionBinding(db, auth, raw, { typedSupersededRefusal: false }))?.sessionId ?? null;
+    (await resolveNamedSessionBinding(db, auth, raw))?.sessionId ?? null;
   const firstId = await resolve(names[0]);
   const first = firstId ?? names[0];
   for (const other of [...names.slice(1), ...endIds]) {
     if (((await resolve(other)) ?? other) !== first) return { name: null, resolvedId: false, conflict: true };
   }
   // Hand the dispatcher the session id this check resolved, so a name is resolved ONCE per request, and tell it so
-  // (`resolvedId`): the bind then takes that id ONLY. A session that ended since is refused, never retried as a handle,
-  // or a handle equal to that id would send the call to another of the caller's sessions.
+  // (`resolvedId`): the bind then takes that id ONLY (a session that ended since is refused, never retried as a handle),
+  // and a name that resolved to NO session is refused without being looked up again.
   return { name: first, resolvedId: firstId !== null, conflict: false };
 }
 

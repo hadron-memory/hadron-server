@@ -419,9 +419,38 @@ describe('#5857 H1: the header and the argument (cor:aut:020:02, cor:acl:020:01)
     const checked = await namedSessionOfRequest(db, auth(), undefined, call('hadron_list_memories', { session: a.id }));
     expect(checked).toEqual({ name: a.id, resolvedId: true, conflict: false });
     await db.session.update({ where: { id: a.id }, data: { endedAt: new Date() } }); // A ends between the check and the bind
-    expect(await bindNamedSession(db, auth(), checked.name!, { idOnly: checked.resolvedId })).toBeNull();
-    // without idOnly the same name WOULD fall back to B: the guard is what refuses it
-    expect(await bindNamedSession(db, auth(), checked.name!)).toBe(b.id);
+    expect(await bindNamedSession(db, auth(), checked.name!, { resolution: 'id' })).toBeNull();
+    // and even resolved as a name, the id of one of the caller's own sessions is never read as B's handle
+    expect(await bindNamedSession(db, auth(), checked.name!)).toBeNull();
+    expect(b.id).toBeTruthy();
+  });
+
+  it('an owned ended or superseded id that equals another session\'s handle is refused, never resolved to that session (Joost F1)', async () => {
+    sessionless();
+    const key = await mintKey();
+    const ended = await mkSession({ id: 'gilded-newt-81', endedAt: new Date() });
+    const target = await mkSession({ handle: 'gilded-newt-81' });
+    expect(await namedSessionOfRequest(db, { userId: user.id, roles: ['READER'] } as never, undefined, call('hadron_list_memories', { session: ended.id })))
+      .toEqual({ name: ended.id, resolvedId: false, conflict: false });
+    const r = await post(call('hadron_set_active_app', { app: appB.urn }), { key, headers: { 'x-hadron-session': ended.id } });
+    expect(toolText(r)).toMatch(/^\[session_not_bound\]/);
+    expect((await db.session.findUniqueOrThrow({ where: { id: target.id } })).appId).toBe(appA.id);
+    // superseded: the caller's own session keeps its typed refusal, and the shadowed session is untouched
+    const sup = await mkSession({ id: 'jade-finch-82', endedAt: new Date(), endReason: 'superseded' });
+    const target2 = await mkSession({ handle: 'jade-finch-82' });
+    const r2 = await post(call('hadron_set_active_app', { app: appB.urn }), { key, headers: { 'x-hadron-session': sup.id } });
+    expect(r2.status).toBe(409);
+    expect((await db.session.findUniqueOrThrow({ where: { id: target2.id } })).appId).toBe(appA.id);
+  });
+
+  it('a name that resolved to no session at the check is not looked up again at the bind (Joost F2)', async () => {
+    const auth = (): never => ({ userId: user.id, roles: ['READER'] } as never);
+    const checked = await namedSessionOfRequest(db, auth(), undefined, call('hadron_list_memories', { session: 'late-bloom-90' }));
+    expect(checked).toEqual({ name: 'late-bloom-90', resolvedId: false, conflict: false });
+    const late = await mkSession({ handle: 'late-bloom-90' }); // created after the check
+    expect(await bindNamedSession(db, auth(), checked.name!, { resolution: 'none' })).toBeNull();
+    // looked up again it WOULD be adopted: the carried outcome is what refuses it
+    expect(await bindNamedSession(db, auth(), checked.name!)).toBe(late.id);
   });
 
   it('an empty header names nothing', async () => {
