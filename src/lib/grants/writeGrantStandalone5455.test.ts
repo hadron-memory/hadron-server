@@ -42,7 +42,7 @@ async function fixture() {
 beforeEach(async () => { await cleanDb(db); await upsertPlatformActions(db); });
 
 describe('#5455 P3-2: the write judge needs no GraphQL initialization', () => {
-  it('a live grant whose giver still manages the memory is honoured with no GraphQL layer loaded', async () => {
+  it('a live grant whose giver still manages the memory is honoured with no prior GraphQL initialization', async () => {
     const f = await fixture();
     await activeMemoryWriteGrant(f.app.id, f.dest.id, { issuerUserId: f.mgr.id });
     expect(await userlessRunHoldsMemoryWriteGrant(db as never, f.auth, f.dest.id, { loc: 'a:b' } as never)).toBe(true);

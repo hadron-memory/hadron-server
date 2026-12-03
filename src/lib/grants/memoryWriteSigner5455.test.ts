@@ -1,8 +1,8 @@
 /**
  * #5455 coverage pins (Notes 10 and 11 of #5447's blind review), for the SIGNER of a `memory.write` grant
  * (`requireActionIssuer`, rule MEMORY_WRITE_APPROVER):
- *  - an organization value is refused at signing, for an ADMIN of that organization too (creation refuses it as well, pinned in
- *    src/api/graphql/schema/resolvers.memoryWriteGrant5404.test.ts); `memory.read` admits that form, so the control is the same ADMIN on it;
+ *  - an organization value is refused at signing, for an OWNER of that organization too (creation refuses it as well, pinned in
+ *    src/api/graphql/schema/resolvers.memoryWriteGrant5404.test.ts); `memory.read` admits that form, so the control is the same OWNER on it;
  *  - a worker (request actor or session row), a headless run and an App key cannot sign, however much authority their user id carries.
  */
 import { beforeEach, describe, expect, it } from 'vitest';

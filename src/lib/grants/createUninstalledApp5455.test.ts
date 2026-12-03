@@ -3,7 +3,7 @@
  * a deleted App gets. Enforcement already re-checks `uninstalledAt` at every use, so this is consistency: nothing is signed that the
  * judge would refuse.
  */
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../integrations/db/client.js';
 import { cleanDb } from '../../test/helpers.js';
 import { generateId } from '../id.js';
@@ -28,13 +28,15 @@ const create = (f: Awaited<ReturnType<typeof fixture>>, action: string, values: 
 } as never));
 const outcome = (p: Promise<unknown>) => p.then(() => 'OK', (e) => (e instanceof GrantCreateRefusal ? e.code : String(e)));
 
-beforeEach(async () => { await cleanDb(db); await upsertPlatformActions(db); });
+beforeEach(async () => { await cleanDb(db); await upsertPlatformActions(db); process.env.MEMORY_READ_GRANT_OPTIONS_ENABLED = 'true'; });
+afterEach(() => { delete process.env.MEMORY_READ_GRANT_OPTIONS_ENABLED; });
 
 describe('#5455 P3-5: an uninstalled App signs nothing', () => {
   const forms = (f: Awaited<ReturnType<typeof fixture>>) => [
     ['memory.write', { memory: f.memory.id, prefix: '*' }],
     ['memory.read', { memory: f.memory.id }],
     ['memory.read', { memory: f.org.id }],
+    ['memory.read', { memory: f.memory.id, branch: 'docs' }],
   ] as const;
 
   it('a live, installed App is accepted for each form (control)', async () => {
@@ -53,5 +55,23 @@ describe('#5455 P3-5: an uninstalled App signs nothing', () => {
       expect(await outcome(create(g, deletedForms[i]![0], deletedForms[i]![1]))).toBe('GRANT_HOLDER_NOT_ALLOWED');
       expect(await outcome(create(f, action, values))).toBe('GRANT_HOLDER_NOT_ALLOWED');
     }
+  });
+
+  // The lock that makes the holder gate's answer hold through the insert: an uninstall (an UPDATE of the apps row) waits for it.
+  it('an uninstall cannot commit while a grant creation for the App is open (the App row is held FOR SHARE)', async () => {
+    const f = await fixture();
+    let uninstallOutcome = 'pending';
+    await db.$transaction(async (tx) => {
+      await createPendingGrant(tx, {
+        appId: f.app.id, requester: { userId: f.mgr.id, workerId: null, sessionId: null }, holder: { kind: 'app', id: f.app.id },
+        action: 'memory.write', values: { memory: f.memory.id, prefix: '*' }, reason: 'r', canReadMemory: async () => true,
+      } as never);
+      uninstallOutcome = await db.$transaction(async (other) => {
+        await other.$executeRawUnsafe("SET LOCAL lock_timeout = '300ms'");
+        return other.$executeRawUnsafe('UPDATE apps SET uninstalled_at = now() WHERE id = $1', f.app.id).then(() => 'committed', (e) => String(e.message ?? e));
+      });
+    });
+    expect(uninstallOutcome).not.toBe('committed');
+    expect(uninstallOutcome).toMatch(/lock|timeout/i);
   });
 });
