@@ -42,9 +42,9 @@
  * The markers are read past and never changed. A raw reader takes a quote marker for a `>`, so a construct inside a quote may not cross a line.
  * Limits, pinned in unterminatedHtmlRender5151.test.ts: a tag whose attribute Markdown does not accept, a type 1 end tag alone on a line,
  * `<!-->` at the head of a line, and a four-space continuation of a list item.
- * #5459: a hidden raw-text start split across lines is handled only with a plain prefix and no later tag, or a balanced
- * plain inline tail. Other contexts stay as main left them: for example `</ <xmp\nfoo>\n<div>text</div>` still loses
- * the next anchor in all three tested Markdown readers. Broader coverage is #5966.
+ * #5459, #5966: a hidden raw-text start split across lines is handled only with a plain prefix (before the opener and between it and the start) and a tail that is either a balanced
+ * plain inline run or holds no raw-text, `template` or `pre` tag (`</ <xmp\nfoo>\n<div>text</div>` keeps the next anchor). A prefix that is not plain,
+ * or a tail with such a tag, stays as main left it.
  *
  * Cost: one linear scan per escape, each from the start of the escaped text (an open construct may hide another, and an open
  * `<template>` stays open after a later construct is escaped), at most {@link MAX_RESTARTS} times; a text that needs more has
@@ -73,6 +73,8 @@ const BARE_DECL_BRACKET_HIDES_RAW_START =
  * ends at `close`. So `close` is always the hidden tag's own `>`; for a bogus comment that is the comment's `>`, and for a `<div/` it is the
  * `>` of the hidden tag, which differs from the `div`'s own end only when a quoted value holds a `>` (`<div/x="<xmp>">`): what lies between `at + 2` and the hidden tag is the rest of the block name and its `/`, which rule nothing out.
  */
+/** #5966 — a start or end tag of a raw-text element, `plaintext`, `template` or `pre`: what a multiline hidden start's tail may not hold (its reading differs between readers, so an escape before it can over-escape). */
+const RAW_LIKE_TAG = /<\/?(?:script|style|textarea|title|xmp|iframe|noembed|noframes|noscript|plaintext|template|pre)(?=[\s/>]|$)/i;
 /** A deliberately narrow suffix that cannot leave HTML raw text or markup containers open after an escape. */
 function balancedPlainInlineTail(text: string, from: number): boolean {
   const tags: string[] = [];
@@ -112,7 +114,13 @@ function bogusHiddenTag(text: string, at: number, close: number, ctx: () => Hidd
   const rawTag = body.slice(raw.index);
   if (ruledOut || before.split('\n').length > 2 || !CM_OPEN_TAG.test(rawTag) || /\n[ \t]*>/.test(rawTag)) return -1;
   // Limit multiline starts to a plain prefix and either no later tags or a balanced, plain inline tail.
-  if (rawTag.includes('\n') && (ctx().plainPrefixEnd < at || (ctx().lastLt > close && !balancedPlainInlineTail(text, close + 1)))) return -1;
+  // #5966: past #5459's own test (a balanced plain tail, or none) a multiline start is still handled when the text between the opener and the start is plain
+  // and nothing before it is indented (indented code shows it as text), and the tail holds no raw-text, `template` or `pre` tag of either kind: every reader reads such a tail as ordinary markup, so the escape moves nothing in it.
+  if (rawTag.includes('\n')) {
+    if (ctx().plainPrefixEnd < at) return -1;
+    const mainAccepts = ctx().lastLt <= close || balancedPlainInlineTail(text, close + 1);
+    if (!mainAccepts && (/[^A-Za-z0-9 .,!?:;\t\n/]/.test(before) || /(?: {4}|\t)/.test(text.slice(0, at + 2 + raw.index)) || RAW_LIKE_TAG.test(text.slice(close + 1)))) return -1;
+  }
   // At the head of a line the tag may start an HTML block in one reader and continue a paragraph in another (markdown-it's lazy lines), so
   // escaping it can move what follows into another block: only when nothing after it holds a tag. A block starts there only for a type 1 or 6
   // name, or a tag alone on its line (type 7); any other tag with more on its line is inline in every reader (#5388 QA).

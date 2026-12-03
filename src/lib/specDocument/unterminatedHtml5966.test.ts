@@ -61,3 +61,56 @@ describe('#5966: the two named bodies keep the following anchor in every reader'
     for (const r of NAMES) expect(lives(out, r), r).toBe(true);
   });
 });
+
+// The alphabet joins multiline starts to malformed openers, end tags, container markers, exposed raw elements and ordinary markup.
+const START = ['</ <xmp\nfoo>', '<div/<xmp\nfoo>', '<!<script\nx>', '</ <iframe\n>', '</ <title\nq>', '<div/<style\n a>', '</ <textarea\nz>'];
+const OPEN = ['<', '</ ', '<!', '<div/', '<!-', '<![', '<?', '<p/', '</'];
+const END = ['</div>', '</xmp>', '</p>', '</script>', '</title>', '</style>', '</textarea>'];
+const CONT = ['> ', '- ', '1. ', '  ', '    ', '```\n', '> > '];
+const RAWEL = ['<script>', '<style>', '<textarea>', '<title>', '<xmp>', '<iframe>', '<noscript>', '<plaintext>', '<template>'];
+const MISC = ['&', '*', '`', '-', '<i>', '</i>', '<b x=y>', '_', '\\', '&lt;', '# ', '---', '[a](b)', '<div>', '<img src=x>', 'text', 'foo>', '\n', '\n\n', ' ', '<a>', '</a>', '<b>', '<!-- c -->', '>'];
+const ALPHA = [...START, ...START, ...OPEN, ...END, ...CONT, ...RAWEL, ...MISC];
+const N = 4000;
+
+/**
+ * The differential run the issue asks for, off unless H_BASELINE names a copy of main's `unterminatedHtml.ts` (`git show origin/main:src/lib/specDocument/unterminatedHtml.ts > /tmp/baseMain.ts`):
+ * H_N bodies (default 4000) from the alphabet above, seeded by H_SEED. A regression pair is a reader that keeps the anchor on main's output and loses it on this one;
+ * an over-escape is a body this pass changes (and main did not) that no reader loses as written. Pass: 0 and 0.
+ */
+it.skipIf(!process.env.H_BASELINE)('differential run against main: 0 regression pairs and 0 new over-escapes', async () => {
+  const base = (await import(/* @vite-ignore */ process.env.H_BASELINE as string)) as { escapeUnterminatedHtml: (s: string) => string };
+  const total = Number(process.env.H_N ?? N);
+  let s2 = Number(process.env.H_SEED ?? 5966);
+  const r2 = () => (s2 = (s2 * 1664525 + 1013904223) >>> 0) / 2 ** 32;
+  const free = process.env.H_FREE !== undefined;
+  const regress: string[] = [];
+  const over: string[] = [];
+  let changed = 0;
+  for (let n = 0; n < total; n += 1) {
+    let body = free ? '' : START[Math.floor(r2() * START.length)];
+    const k = free ? 2 + Math.floor(r2() * 8) : Math.floor(r2() * 5);
+    for (let j = 0; j < k; j += 1) body += ALPHA[Math.floor(r2() * ALPHA.length)];
+    if (r2() < 0.3) body = ALPHA[Math.floor(r2() * ALPHA.length)] + body;
+    const before = base.escapeUnterminatedHtml(body);
+    const after = escapeUnterminatedHtml(body);
+    if (before === after) continue;
+    changed += 1;
+    const lose = NAMES.filter((r) => lives(before, r) && !lives(after, r));
+    if (lose.length > 0) regress.push(`${JSON.stringify(body)} ${lose}`);
+    if (NAMES.every((r) => lives(body, r))) over.push(JSON.stringify(body));
+  }
+  console.log(`#5966 differential: ${total} bodies, ${changed} changed, ${regress.length} regression bodies, ${over.length} new over-escapes ${over.slice(0, 5).join(" ")}`);
+  expect(regress).toEqual([]);
+  expect(over).toEqual([]);
+}, 3_600_000);
+
+describe('#5966: a body no reader loses is returned byte for byte (and a raw-like tail keeps main\'s result)', () => {
+  it.each([
+    ['inert end tag after a plain line', 'plain\n</div>'],
+    ['multiline start inside an HTML block', '<div>\n</ <xmp\nfoo>\n</div>'],
+    ['non-plain prefix keeps main', '<!\n<p>text</<xmp\no>'],
+  ])('%s: %j', (_label, body) => {
+    expect(NAMES.every((r) => lives(body, r))).toBe(true);
+    expect(escapeUnterminatedHtml(body)).toBe(body);
+  });
+});
