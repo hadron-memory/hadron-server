@@ -905,11 +905,12 @@ async function endLiveSubscription(
   s: { by: string | null; byWorkerId: string | null; byAgentId: string | null },
   viaGrantId: string | null,
   viaGrantPersonId: string | null,
+  at: Date = new Date(),
 ): Promise<SubscriptionRow> {
   return tx.tickerSubscription.update({
     where: { id },
     data: {
-      endedAt: new Date(), endedReason: 'UNSUBSCRIBED',
+      endedAt: at, endedReason: 'UNSUBSCRIBED',
       endedBy: s.by, endedByWorkerId: s.byWorkerId, endedByAgentId: s.byAgentId,
       endedViaGrantId: viaGrantId, endedViaGrantPersonId: viaGrantPersonId,
     },
@@ -1019,19 +1020,25 @@ async function changeSubscription(
         .some(r => r.tickerId === t.id);
       if (!derived) throw taskError('SUBSCRIPTION_NOT_FOUND', 'That worker is not subscribed to this ticker.');
     }
-    const ended = live ? await endLiveSubscription(tx, live.id, s, null, null) : null;
+    // One instant stamps the subscription's end AND the exclusion's creation, so a repeat can find the row this end
+    // ended (the one whose endedAt equals the exclusion's createdAt) and answer it again, with no new column.
+    const at = new Date();
+    const ended = live ? await endLiveSubscription(tx, live.id, s, null, null, at) : null;
     const hadExclusion = exclusion !== null;
     const openExclusion = exclusion ?? await tx.workerTickerExclusion.create({
-      data: { workerId: w.id, tickerId: t.id, createdBy: s.by, createdByWorkerId: s.byWorkerId, createdByAgentId: s.byAgentId },
+      data: { workerId: w.id, tickerId: t.id, createdAt: at, createdBy: s.by, createdByWorkerId: s.byWorkerId, createdByAgentId: s.byAgentId },
     });
+    const answered = ended ?? (hadExclusion
+      ? await tx.tickerSubscription.findFirst({ where: { tickerId: t.id, workerId: w.id, endedAt: openExclusion.createdAt } })
+      : null);
     // An outstanding wake of this worker may carry a tick of the ticker just ended: drop it (the budget lock is already held,
     // the one the issuing transaction takes), so it is not handed out again. Any other reason is re-derived.
     await tx.$executeRaw`DELETE FROM app_wake_reservations WHERE app_id = ${fresh.id} AND worker_id = ${w.id}`;
-    // The row the call ended, or null: a role-only end (or a repeat) has no individual row and none is invented (the
-    // exclusion row is the record of the end: who, when).
+    // The row this end ended (again, on a repeat), or null: a role-only end has no individual row and none is invented
+    // (the exclusion row is the record of the end: who, when).
     const changed = ended !== null || !hadExclusion;
     if (changed) await recordInstructedManagerAct(tx, fresh.id, actor, 'ticker.unsubscribe', { tickerId: t.id, workerId: w.id });
-    return { subscription: ended, authority: decision.authority, changed, exclusion: openExclusion, ticker: t, worker, grantee };
+    return { subscription: answered, authority: decision.authority, changed, exclusion: openExclusion, ticker: t, worker, grantee };
   }, { wakeBudgetLock: selfEnd });
   // Q14 (cor:agt:080:25): a grant use is announced; best-effort, after commit.
   let announcement: 'POSTED' | 'FAILED' | null = null;

@@ -38,7 +38,7 @@ type Row = Record<string, any>;
 export const subscribeText = (verb: string, r: { subscription: Row | null; exclusion?: Row | null; announcement: string | null }) =>
   `${verb}.` +
   (r.exclusion ? '\nThe worker is opted out of this ticker (its role Agent\'s list included) until it subscribes again.' : '') +
-  (r.subscription === null ? '\nNo individual subscription existed: the ticker came from its role Agent\'s list, and the opt-out above is the record of this end.' : '') +
+  (r.subscription === null ? '\nNo individual subscription existed: the ticker came from its role Agent\'s list, and the opt-out above is the record of the end.' : '') +
   (r.announcement === 'POSTED' ? '\nThe use of the may-subscribe-workers grant was announced to the team chat.' : '') +
   (r.announcement === 'FAILED'
     ? '\nThe subscription stands, but the team-chat announcement of this grant use FAILED to post. Tell the worker\'s holder yourself.'

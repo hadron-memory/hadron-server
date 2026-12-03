@@ -158,12 +158,27 @@ describe('pin 2 role-and-worker-end', () => {
     expect(await allEx(t.id, liam.id)).toHaveLength(0);
   });
 
+  it('an ordinary (individually subscribed, unlisted) end repeated answers the same ended row, nothing new created', async () => {
+    const t = await mkTicker(appId, 'Solo');
+    await sub(liam, t, selfCtx(holderA.id));
+    const first = await unsub(liam, t, selfCtx(holderA.id));
+    const second = await unsub(liam, t, selfCtx(holderA.id));
+    expect(first.subscription).toMatchObject({ workerId: liam.id, tickerId: t.id });
+    expect(second.subscription.id).toBe(first.subscription.id);
+    expect(second.exclusion.id).toBe(first.exclusion.id);
+    expect(await db.tickerSubscription.count({ where: { tickerId: t.id, workerId: liam.id } })).toBe(1);
+    expect(await allEx(t.id, liam.id)).toHaveLength(1);
+  });
+
   it('is idempotent: ending twice keeps one live exclusion and the same answer', async () => {
     const t = await mkTicker(appId, 'Pulse');
     await addToList('Pulse');
     const first = await unsub(liam, t, selfCtx(holderA.id));
     const second = await unsub(liam, t, selfCtx(holderA.id));
-    expect(second.subscription).toBeNull(); // the repeat has nothing left to end, and none is invented
+    // A role-only end: no individual row ever existed, so the repeat is the same-shaped null and invents none.
+    expect(first.subscription).toBeNull();
+    expect(second.subscription).toBeNull();
+    expect(await db.tickerSubscription.count({ where: { tickerId: t.id, workerId: liam.id } })).toBe(0);
     expect(second.exclusion.id).toBe(first.exclusion.id);
     expect(await live(t.id, liam.id)).toHaveLength(1);
     expect(await allEx(t.id, liam.id)).toHaveLength(1);
