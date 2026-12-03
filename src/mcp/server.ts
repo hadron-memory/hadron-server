@@ -3869,7 +3869,7 @@ export function createMcpServerInstance(
         locked: lockState === 'locked',
         encryptedMemory: lockState !== 'plaintext',
         auth,
-        branchOnly: !!o.branch,
+        viaBranch: !!o.branch,
         // The rules are the base memory's, and a report is recorded against the base node.
         validationTasks: o.inheritedFrom || o.branch ? undefined : (await validationTaskSetsForNodes(validationReadCtx(), [current.id])).get(current.id),
       });
@@ -4575,7 +4575,7 @@ export function createMcpServerInstance(
           auth,
           batch: provenance,
           memoryUrnOf,
-          branchOnly: byBranch,
+          viaBranch: byBranch,
           // Gated on this copy, as the single read is: the map is keyed by node id, and an inherited
           // copy carries the base node's id (BLIND 6704825426).
           validationTasks: inheritedFrom ? undefined : validationTaskSets.get(n.id),
@@ -4927,7 +4927,20 @@ export function createMcpServerInstance(
       // relative-to-prefix is the number of segments BEYOND the prefix
       // (1 = direct child).
       const prefixDepth = prefix ? prefix.split(':').length : 0;
-      const depthRelative = (loc: string) => loc.split(':').length - prefixDepth;
+      // #5500 item 7: a whole-memory listing of a memory read only under a branch counts depth from the branch
+      // root's PARENT, so the branch root is the first level (as a top-level node is in a whole memory). Counted from the
+      // memory's top, a root two levels deep (`docs:api`) sat past the default depth and the list read "No child nodes found".
+      // With an explicit prefix the caller named the parent, so its depth stands.
+      const depthRelative = (loc: string): number => {
+        if (branchPrefixes && !prefix) {
+          const roots = branchPrefixes.filter((p) => loc === p || loc.startsWith(p + ':'));
+          if (roots.length > 0) {
+            const outermost = Math.min(...roots.map((p) => p.split(':').length));
+            return loc.split(':').length - (outermost - 1);
+          }
+        }
+        return loc.split(':').length - prefixDepth;
+      };
       const isWithinScope = (loc: string) =>
         !prefix || loc === prefix || loc.startsWith(prefix + ':');
 

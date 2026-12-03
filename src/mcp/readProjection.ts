@@ -478,10 +478,10 @@ export async function renderNodeReadProjection(
      * #5412 section 5: the node's memory is read only through a `branch` grant. Nothing outside the node is served: no edges
      * (Related / Referenced by), no action address, no attribution, validation, approval, mint, signature or feedback records.
      */
-    branchOnly?: boolean;
+    viaBranch?: boolean;
   } = {},
 ): Promise<string> {
-  if (opts.branchOnly) return renderBranchOnlyProjection(node, scope, opts);
+  if (opts.viaBranch) return renderBranchOnlyProjection(node, scope, opts);
   // #1885 (cor:dmo:050:14) — a node read through a child's effective system
   // memory is the base tenant's: its content is served, its edges and the
   // people and records behind it are not (resolvers.inheritedNode.ts has the
@@ -732,23 +732,32 @@ export async function renderNodeReadProjection(
     .filter(Boolean)
     .join('\n');
 
-  // Response matrix: spec cor:api:020:03.
-  if (scope === 'abstract') {
-    // meta + abstract (no `---`, no body). Meta alone when abstract null.
-    return hasAbstract ? `${meta}\n\n${node.abstract}` : meta;
-  }
+  return applyReadResponseMatrix(meta, scope, node);
+}
+
+/**
+ * Response matrix: spec cor:api:020:03. The ONE place the body of a node read is laid out under `scope`, shared by the full
+ * projection and {@link renderBranchOnlyProjection} (#5500 item 13), so the two cannot drift apart.
+ *   - `abstract`: meta + abstract (no `---`, no body); meta alone when the abstract is null.
+ *   - `all`: meta + abstract + `---` + content; each part only when present (only abstract: no `---`; neither: meta alone).
+ *   - `content` (default): body is content, else the abstract (fallback), else empty (byte-identical pre-spec when both are null).
+ */
+function applyReadResponseMatrix(
+  meta: string,
+  scope: 'content' | 'abstract' | 'all',
+  node: { abstract: string | null; content: string | null },
+): string {
+  // Derived here from the node and the scope (#5500 BLIND F9), never passed in, so a caller cannot disagree with the matrix.
+  const hasContent = !!(node.content && node.content.length > 0);
+  const hasAbstract = !!(node.abstract && node.abstract.length > 0);
+  const isFallback = scope === 'content' && !hasContent && hasAbstract;
+  if (scope === 'abstract') return hasAbstract ? `${meta}\n\n${node.abstract}` : meta;
   if (scope === 'all') {
-    //   both present  → meta + abstract + --- + content
-    //   only abstract → meta + abstract  (no `---`)
-    //   only content  → meta + --- + content
-    //   both null     → meta alone
     const parts: string[] = [meta];
     if (hasAbstract) parts.push(node.abstract!);
     if (hasContent) parts.push(`---\n\n${node.content}`);
     return parts.join('\n\n');
   }
-  // scope === 'content' (default) — body is content, else abstract (fallback),
-  // else empty (byte-identical pre-spec when content AND abstract are null).
   const body = hasContent ? node.content! : isFallback ? node.abstract! : '';
   return meta + '\n\n---\n\n' + body;
 }
@@ -791,13 +800,5 @@ export async function renderBranchOnlyProjection(
     node.properties ? `Properties: ${JSON.stringify(node.properties)}` : '',
     node.data ? `Data: ${JSON.stringify(node.data)}` : '',
   ].filter(Boolean).join('\n');
-  if (scope === 'abstract') return hasAbstract ? `${meta}\n\n${node.abstract}` : meta;
-  if (scope === 'all') {
-    const parts: string[] = [meta];
-    if (hasAbstract) parts.push(node.abstract!);
-    if (hasContent) parts.push(`---\n\n${node.content}`);
-    return parts.join('\n\n');
-  }
-  const body = hasContent ? node.content! : isFallback ? node.abstract! : '';
-  return meta + '\n\n---\n\n' + body;
+  return applyReadResponseMatrix(meta, scope, node);
 }
