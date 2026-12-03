@@ -151,19 +151,16 @@ function refusalCodeOf(e: unknown): string | null {
 }
 
 /**
- * #5810 (cor:agt:070:07, "every call counts as a use: reads included, and calls the platform refuses"): how many rows an
- * answer carries, for the use record. An absent answer is 0, a list its length, a page the length of its list
- * (`items`, `rows`, `events`, `tasks`, `entries`, `nodes`, `results`, `grants`, `hits`), and anything else is one object.
+ * #5810 (cor:agt:070:07, "every call counts as a use: reads included, and calls the platform refuses") and #5988: how
+ * many rows an answer that is a LIST or ONE OBJECT carries, for the use record (the `HostKeyUse.count` SDL description):
+ * an absent answer is 0, a list its length, anything else one object. It never looks inside an object: a door whose
+ * answer is a page or holds several lists passes its own counter (`recordedKeyCall`'s `countOf`, `withReadableApp`'s
+ * `opts.countOf`, `withReadableTask`'s `countOf`), because only the door knows which of its fields are the rows. Before
+ * #5988 this guessed from a fixed list of array names, so a page under any other name counted as 1.
  */
-export function useCountOf(answer: unknown): number {
+export function countListOrOne(answer: unknown): number {
   if (answer === null || answer === undefined) return 0;
   if (Array.isArray(answer)) return answer.length;
-  if (typeof answer === 'object') {
-    for (const k of ['items', 'rows', 'events', 'tasks', 'entries', 'nodes', 'results', 'grants', 'hits'] as const) {
-      const v = (answer as Record<string, unknown>)[k];
-      if (Array.isArray(v)) return v.length;
-    }
-  }
   return 1;
 }
 
@@ -174,15 +171,16 @@ export function useCountOf(answer: unknown): number {
  * "absent" (null) is a use of count 0. A key that never held `host:operate` records nothing (it is not a host key,
  * `recordHostKeyUseApart`). A failed record is logged and the call's answer stands. Inside a call that is already
  * being recorded (an outer wrapper, or a `recordingRefusal` door that records for itself) it records nothing, so one
- * call is one row. `countOf` null records refusals only (a door that admits no key: an admitting door must record its
- * admitted call too).
+ * call is one row. `countOf` is the door's own counter of the rows its answer carried (#5988: required, never inferred;
+ * {@link countListOrOne} for a list or a single object); null records refusals only (a door that admits no key: an
+ * admitting door must record its admitted call too).
  */
 export async function recordedKeyCall<T>(
   db: PrismaClient,
   key: { appKeyId: string; appId: string },
   action: HostKeyAction,
   fn: () => Promise<T>,
-  countOf: ((answer: T) => number) | null = useCountOf,
+  countOf: ((answer: T) => number) | null,
 ): Promise<T> {
   if (suppressNestedUseRecording.getStore()) return fn();
   let answer: T;

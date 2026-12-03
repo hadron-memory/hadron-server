@@ -108,3 +108,49 @@ describe('#5988 the recorder counts what the door tells it, never by a property 
     expect(await recorded()).toEqual([['read', 4, null]]);
   });
 });
+
+/**
+ * Every door that passes its own counter, on an App with nothing to serve: the answer is an envelope holding an empty
+ * list, so the recorded count is 0. A door that lost its counter would count the envelope as one object (1), so each
+ * row here kills that mutant for its door.
+ */
+const EMPTY_PAGE_DOORS: { name: string; rows: (out: any) => unknown[]; call: (c: Context) => Promise<any> }[] = [
+  { name: 'agentTasksPage', rows: (o) => o.items, call: (c) => Q.agentTasksPage({}, { appRef: app.id }, c) },
+  { name: 'agentTeamEventsPage', rows: (o) => o.events, call: (c) => Q.agentTeamEventsPage({}, { appRef: app.id, types: ['no.such-type'] }, c) },
+  { name: 'agentTaskExternalIdChanges', rows: (o) => o.changes, call: (c) => Q.agentTaskExternalIdChanges({}, { appRef: app.id }, c) },
+  { name: 'teamAvailability', rows: (o) => [...o.workers, ...o.families], call: (c) => Q.teamAvailability({}, { appRef: app.id }, c) },
+  { name: 'accountUsageAccounts', rows: (o) => o.accounts, call: (c) => Q.accountUsageAccounts({}, { appRef: app.id }, c) },
+  { name: 'reviewQualityReport', rows: (o) => o.rows, call: (c) => Q.reviewQualityReport({}, { appRef: app.id, month: '2026-11' }, c) },
+  { name: 'grants', rows: (o) => o.items, call: (c) => Q.grants({}, {}, c) },
+  { name: 'myGrants', rows: (o) => o.items, call: (c) => Q.myGrants({}, {}, c) },
+  { name: 'globalSearch', rows: (o) => o.hits, call: (c) => Q.globalSearch({}, { query: 'nothing-here', entityTypes: ['agentTask'], orgRef: org.id }, c) },
+];
+
+describe('#5988 a page door with nothing to serve records 0, not 1 for its envelope', () => {
+  for (const d of EMPTY_PAGE_DOORS) {
+    it(d.name, async () => {
+      const out = await d.call(keyCtx());
+      expect(d.rows(out)).toHaveLength(0);
+      expect(await recorded()).toEqual([['read', 0, null]]);
+    });
+  }
+});
+
+describe('#5988 populated task pages record the rows on the page', () => {
+  beforeEach(async () => {
+    for (const title of ['one', 'two', 'three']) {
+      await M.createAgentTask({}, { input: { appRef: app.id, title, closeSessionWhenDone: false } }, managerCtx());
+    }
+    await db.hostKeyUse.deleteMany({});
+  });
+  it('agentTasksPage records the items on the page, not the total', async () => {
+    const page = await Q.agentTasksPage({}, { appRef: app.id, limit: 2 }, keyCtx());
+    expect([page.items.length, page.total]).toEqual([2, 3]);
+    expect(await recorded()).toEqual([['read', 2, null]]);
+  });
+  it('agentTeamEventsPage records the events on the page', async () => {
+    const page = await Q.agentTeamEventsPage({}, { appRef: app.id, limit: 2 }, keyCtx());
+    expect(page.events).toHaveLength(2);
+    expect(await recorded()).toEqual([['read', 2, null]]);
+  });
+});

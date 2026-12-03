@@ -82,7 +82,8 @@ export const accountUsageQueries = {
   // #3853 (cor:agt:140:05): the accounts the projection would find history for. Same gate as the projection (no allowRun), no
   // arguments to judge, `c.db` so the key arm's read transaction is the one read.
   accountUsageAccounts: async (_: unknown, { appRef }: { appRef: string }, ctx: Context) =>
-    withReadableApp(ctx, appRef, async (c, app) => listUsageAccounts(c.db, app.id, new Date()), false, ACCOUNT_LIST_KEY_TX_TIMEOUT_MS),
+    // #5988: a host key's use counts the accounts listed.
+    withReadableApp(ctx, appRef, async (c, app) => listUsageAccounts(c.db, app.id, new Date()), false, ACCOUNT_LIST_KEY_TX_TIMEOUT_MS, { countOf: (out) => out.accounts.length }),
 
   accountUsageProjection: async (
     _: unknown,

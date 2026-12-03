@@ -135,12 +135,14 @@ export const CONTENT_RAW_DEFAULT: unique symbol = Symbol('contentRawDefault');
  * #5810 (cor:agt:070:07): a read by an App key that is or was a host key is a use of the key, recorded apart from the
  * read (a rollback of the read cannot erase it), an empty or null answer included (count 0): "every call counts as a use:
  * reads included". For a door that sits behind none of the shared read wrappers (`withReadableApp`, `withReadableTask`).
- * Any other caller runs the door unchanged.
+ * Any other caller runs the door unchanged. #5988: `countOf` is the door's own count of the rows its answer carried
+ * (`countListOrOne` for a list or one object; a page names its list), never inferred from the answer's field names.
  */
-export const recordedKeyRead = <P, A, R>(door: (p: P, a: A, ctx: Context) => Promise<R>) => (p: P, a: A, ctx: Context): Promise<R> => {
-  const key = appKeyCaller(ctx);
-  return key ? recordedKeyCall(ctx.db, key, 'read', () => door(p, a, ctx)) : door(p, a, ctx);
-};
+export const recordedKeyRead = <P, A, R>(door: (p: P, a: A, ctx: Context) => Promise<R>, countOf: (answer: R) => number) =>
+  (p: P, a: A, ctx: Context): Promise<R> => {
+    const key = appKeyCaller(ctx);
+    return key ? recordedKeyCall(ctx.db, key, 'read', () => door(p, a, ctx), countOf) : door(p, a, ctx);
+  };
 
 export interface Context {
   /** #5525: private per-mutation collection; never supplied by a client. */

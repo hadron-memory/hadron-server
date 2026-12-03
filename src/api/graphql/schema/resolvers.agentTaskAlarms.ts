@@ -80,7 +80,7 @@ import { normalizeWakeRoles, SATURATION_EVENT_TYPE, SATURATION_WAKE_ROLE_MAX_LEN
 import { RELAUNCH_ALARM_DEFAULT_MINUTES, RELAUNCH_ALARM_MAX_MINUTES, RELAUNCH_ALARM_MIN_MINUTES } from '../../../lib/agentTasks/relaunchStuck.js';
 import { withRosterAppRead } from './resolvers.agentTaskMatching.js';
 import { appKeyCaller } from '../../../lib/appKeyScopes/scopes.js';
-import { recordedKeyCall } from '../../../lib/hostOperations/hostKey.js';
+import { countListOrOne, recordedKeyCall } from '../../../lib/hostOperations/hostKey.js';
 import { isRunPrincipal } from '../../../lib/auth/runPrincipal.js';
 import { applyTeamReadStatementBudget, isPrismaBusyExhaustion, TeamReadBusyError } from '../../../lib/agentTasks/teamReadBudget.js';
 import {
@@ -710,7 +710,8 @@ async function readTeamHealthAsOwnKey(ctx: Context, appRef: string, key: { appKe
       if (isPrismaBusyExhaustion(error)) throw new TeamReadBusyError(error);
       throw error;
     }
-  });
+    // #5988: the health view is one object (its `workers` are part of the one report).
+  }, countListOrOne);
 }
 
 export const agentTaskAlarmQueries = {
@@ -781,7 +782,8 @@ export const agentTaskAlarmQueries = {
         })),
         families: families.map((f) => ({ ...f, __inEffect: recordInEffect(f, now) })),
       };
-    }),
+      // #5988: a host key's use counts the worker records and the family records it was served, together.
+    }, false, undefined, { countOf: (view) => view.workers.length + view.families.length }),
 };
 
 // ── Field resolvers ───────────────────────────────────────────────────────
