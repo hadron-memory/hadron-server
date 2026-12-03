@@ -183,7 +183,8 @@ import {
   mcpPrincipalKey,
   releaseOnceOnResponseEnd,
 } from './transportBounds.js';
-import { ownerLimitResult, unstorableTextRefusal, reservedJsonKeyRefusal, refusalResult, toolErrorResult, withToolErrorBoundary } from './toolError.js';
+import { ownerLimitResult, unstorableTextRefusal, reservedJsonKeyRefusal, refusalResult, toolErrorResult, withToolErrorBoundary, urnRefusalResult } from './toolError.js';
+import { federationRefusalOf, isFederationRefusal } from '../lib/federationRefusal.js';
 import { edgeTextFields, findUnstorableText, unstorableTextMessage, unstorableTextText } from '../lib/unstorableTextInput.js';
 import { refNamesNothing } from '../lib/entityRef/refNamesNothing.js';
 import { textResult } from './textResult.js';
@@ -5636,6 +5637,9 @@ export function createMcpServerInstance(
       // projection — one projection for both of a node's addresses, so the
       // surfaces cannot drift.
       if (RETIRED_ACTION_REF_RE.test(rawUrn)) return refusalResult('Node not found.');
+      // #700: ahead of every shape test, so `<urn>@<instance>` is never answered as a miss (the event code form was).
+      const federated = federationRefusalOf(rawUrn);
+      if (federated) return urnRefusalResult(federated);
       if (EVENT_CODE_REF_RE.test(rawUrn)) {
         const entry = await resolveEventCodeEntryRef(rawUrn);
         if (!entry) return refusalResult('Node not found.');
@@ -5646,7 +5650,7 @@ export function createMcpServerInstance(
       try {
         assertFullyQualifiedUrn(rawUrn, 'node');
       } catch (e) {
-        if (e instanceof UrnNotQualifiedError) return refusalResult(refusalText(e));
+        if (e instanceof UrnNotQualifiedError) return urnRefusalResult(e);
         throw e;
       }
 
@@ -5656,13 +5660,14 @@ export function createMcpServerInstance(
       // 0.0.14 → 0.0.15 bump). `#data` still decomposes normally and is
       // reported below rather than silently serving the parent.
       const { memoryUrn, loc, fragment, literalLoc } = splitNodeUrnTolerant(rawUrn);
-      // A historical memory prefix may itself have several holders. For a
-      // NODE read, defer that ambiguity to resolveNodeRefForAuth, which checks
-      // the current node claimants before exposing any error.
-      const memory = await resolveMemoryByUrn(memoryUrn).catch((error) => {
-        if (error instanceof AmbiguousLegacyUrnError) return null;
-        throw error;
-      });
+      // #5891 (cor:urn:030:02, ruling 0221; cor:api:140:03): a memory prefix held by several live memories refuses as
+      // ambiguous when this caller reads ANY claimant, the same refusal as hadron_list_nodes / hadron_find_nodes. Only
+      // when it reads none is the ambiguity concealed (null): the node reference below then answers exactly as before,
+      // 'Memory not found.' unless a moved node's alias names a node it reads. "Reads" is this door's own predicate for
+      // one memory: whole-memory read, or a `branch` grant (#5412 section 5), since this door serves a node inside one.
+      const readsClaimant = async (id: string) =>
+        await canReadMemory(db, auth, id, EXPLICIT_REF) || !!(await mcpBranchPrefixesFor(db, auth, id));
+      const memory = await resolveReadableMemoryByUrn(memoryUrn, readsClaimant);
       const sourceReadable = !!memory && await canReadMemory(db, auth, memory.id, EXPLICIT_REF);
       // #5412 section 5: a memory read only through a `branch` grant answers inside the branch; everything else in it answers
       // exactly like a missing node, and the memory itself is named (the grant names it), so the text is 'Node not found.'.
@@ -5957,7 +5962,9 @@ export function createMcpServerInstance(
             const { memoryUrn: mu, loc, fragment, literalLoc } = splitNodeUrnTolerant(raw);
             if (fragment) fragmentByRef.set(raw, fragment);
             urnRefs.push({ raw, memoryUrn: mu, loc, literalLoc });
-          } catch {
+          } catch (e) {
+            // #700: a federated URN has its own typed refusal, and quotes nothing.
+            if (isFederationRefusal(e)) return urnRefusalResult(e);
             return textResult(
               `hadron_get_nodes: "${raw}" is neither a node id nor a fully-qualified node URN (hrn:node:<root>:<memory>:<loc>). A relative or malformed ref is a caller error, not an access outcome, so it is reported here rather than in the Unavailable list.`,
             );
@@ -8574,7 +8581,7 @@ export function createMcpServerInstance(
           guidance.push('Selected nodes were skipped before text scanning; 0 scanned does not mean those selected nodes were not found.');
         }
         if (result.skipCounts.governed > 0) {
-          guidance.push('Governed nodes require their own update door: tasks use hadron_update_task; reviews use hadron_update_review; specs use the CLI hadron spec commands (no MCP spec door). Other governed kinds require their owning operation. Generic full-content node updates are not a workaround.');
+          guidance.push('Governed nodes require their own update door: tasks use hadron_update_task; reviews use hadron_update_review; specs use the CLI hadron spec commands (no MCP spec door). Other governed kinds require their owning operation. From the CLI, `hadron node update <urn>` routes a node of one governed kind (task, review or spec) through its own door by itself.');
         }
         // #2048: lint warnings of each boot-prompt source this call changed (a dry run changed nothing).
         const lintLines: string[] = [];
@@ -9490,6 +9497,9 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
       // ONE message naming nothing (cor:api:140:03): other tenant, unreadable
       // memory, unknown Agent, missing or malformed code all read alike.
       if (RETIRED_ACTION_REF_RE.test(rawUrn)) return refusalResult('Node not found.');
+      // #700: as hadron_get_node, ahead of both address forms, so `<urn>@<instance>` is never answered as a miss.
+      const federated = federationRefusalOf(rawUrn);
+      if (federated) return urnRefusalResult(federated);
       if (EVENT_CODE_REF_RE.test(rawUrn)) {
         const unreadable = () => refusalResult('Node not found.');
         const entry = await resolveEventCodeEntryRef(rawUrn, { agentGate: false });

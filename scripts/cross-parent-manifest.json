@@ -2058,6 +2058,12 @@
       "resolver": "src/api/graphql/schema/resolvers.stopSignal.ts::listSignals",
       "target": "StopSignal"
     },
+    "SubscribeResult.exclusion": {
+      "class": "parent-implies-child",
+      "audience": "callers who reached the ticker (loadReachableTicker, an App participant) and passed decideSubscribe for a worker of the same App; only the worker's own end returns one",
+      "resolver": "src/api/graphql/schema/resolvers.ticker.ts::loadReachableTicker",
+      "target": "WorkerTickerExclusion"
+    },
     "SubscribeResult.subscription": {
       "class": "parent-implies-child",
       "audience": "callers who reached the ticker (loadReachableTicker, an App participant) and passed decideSubscribe for a worker of the same App",
@@ -2165,6 +2171,18 @@
       "audience": "App participants (resolveParticipatedApp), the gate of Query.ticker, or a host key limited to tickers its host's workers subscribe to",
       "resolver": "src/api/graphql/schema/resolvers.ticker.ts::resolveParticipatedApp",
       "target": "Ticker"
+    },
+    "WorkerTickerExclusion.ticker": {
+      "class": "parent-implies-child",
+      "audience": "reached only through SubscribeResult.exclusion, returned to a caller who reached the ticker (an App participant) and ended their own subscription; no other field returns an exclusion",
+      "resolver": "src/api/graphql/schema/resolvers.ticker.ts::loadReachableTicker",
+      "target": "Ticker"
+    },
+    "WorkerTickerExclusion.worker": {
+      "class": "parent-implies-child",
+      "audience": "reached only through SubscribeResult.exclusion, which names the calling worker itself (a self-end makes it); no other field returns an exclusion",
+      "resolver": "src/api/graphql/schema/resolvers.ticker.ts::loadReachableTicker",
+      "target": "Worker"
     },
     "TickerSubscription.createdBy": {
       "class": "open",

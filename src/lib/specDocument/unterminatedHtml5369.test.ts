@@ -320,3 +320,105 @@ describe('#5369 (#5388 QA at 722ea31f): an escape never uncovers what a hidden t
     expect(losers(body)).toEqual([]);
   });
 });
+
+describe('#5459: hidden raw-text starts split over lines', () => {
+  it.each([
+    ['bogus comment', '</ <xmp\nfoo>', '</ &lt;xmp\nfoo>'],
+    ['line-head block name', '<div/<xmp\nfoo>', '<div/&lt;xmp\nfoo>'],
+    ['ordinary paragraph before the comment', 'abc\n</ <xmp\nfoo>', 'abc\n</ &lt;xmp\nfoo>'],
+    ['CRLF inside the hidden tag', '</ <xmp\r\nfoo>', '</ &lt;xmp\r\nfoo>'],
+    ['bogus comment followed by balanced inline markup', '</ <xmp\nfoo>\n<b>text</b>', '</ &lt;xmp\nfoo>\n<b>text</b>'],
+    ['line-head block followed by balanced inline markup', '<div/<xmp\nfoo>\n<b>text</b>', '<div/&lt;xmp\nfoo>\n<b>text</b>'],
+    ['nested balanced inline tail', '</ <xmp\nfoo><span><em>x</em></span>', '</ &lt;xmp\nfoo><span><em>x</em></span>'],
+    ['ordinary numbered paragraph', '1. item\n</ <xmp\nfoo>', '1. item\n</ &lt;xmp\nfoo>'],
+  ])('%s keeps the following anchor in all readers', (_name, body, expected) => {
+    expect(losers(body)).toEqual(ALL);
+    const out = escapeUnterminatedHtml(body);
+    expect(out).toBe(expected);
+    expect(losers(out)).toEqual([]);
+    for (const render of Object.values(RENDERERS)) {
+      const page = `<!doctype html><html><body>${render(`${out}\n\n<a id="srv-a"></a>\n\n## Heading Z\nstate`)}</body></html>`;
+      const { document } = parseHTML(page);
+      const anchor = document.getElementById('srv-a');
+      expect(anchor?.parentElement?.tagName).toBe('P');
+      expect(anchor?.parentElement?.parentElement?.tagName).toBe('BODY');
+      expect(anchor?.parentElement?.children.length).toBe(1);
+      expect(anchor?.parentElement?.textContent?.trim()).toBe('');
+      const findParent = (node: TreeNode, outer: TreeNode | null = null): { node: TreeNode; outer: TreeNode | null } | null => {
+        if (node.childNodes?.some((c) => c.attrs?.some((a) => a.name === 'id' && a.value === 'srv-a'))) return { node, outer };
+        for (const child of node.childNodes ?? []) { const found = findParent(child, node); if (found) return found; }
+        return null;
+      };
+      const parent = findParent(parse(page) as unknown as TreeNode);
+      expect(parent?.node.tagName).toBe('p');
+      expect(parent?.outer?.tagName).toBe('body');
+      expect(parent?.node.childNodes).toHaveLength(1);
+    }
+    expect(escapeUnterminatedHtml(out)).toBe(out);
+  });
+
+  it.each([
+    ['mismatched nesting', '<b><i>x</b></i>'],
+    ['unclosed inline tag', '<b>x'],
+    ['stray closing tag', '</b>'],
+    ['attribute on inline tag', '<b x=y>x</b>'],
+    ['ampersand', '<b>x & y</b>'],
+    ['emphasis marker', '<b>x * y</b>'],
+    ['backtick', '<b>x ` y</b>'],
+    ['hyphen', '<b>x - y</b>'],
+  ])('keeps main’s multiline result for an unsafe tail: %s', (_name, tail) => {
+    const body = '</ <xmp\nfoo>' + tail;
+    expect(escapeUnterminatedHtml(body)).toBe(body);
+  });
+
+  it.each([
+    ['uppercase inline tags', '<B>x</B>'],
+    ['blank line inside balanced inline tags', '<b>x\n\ny</b>'],
+  ])('escapes a multiline start with a balanced plain tail: %s', (_name, tail) => {
+    const body = '</ <xmp\nfoo>' + tail;
+    expect(losers(body)).toEqual(ALL);
+    const out = escapeUnterminatedHtml(body);
+    expect(out).toBe('</ &lt;xmp\nfoo>' + tail);
+    expect(losers(out)).toEqual([]);
+  });
+
+  it('keeps main’s result when a non-plain prefix precedes a multiline start', () => {
+    const body = '<!\n<p>text</<xmp\no>';
+    expect(escapeUnterminatedHtml(body)).toBe(body);
+  });
+
+  it('documents the remaining non-inline-tail loss (#5966)', () => {
+    const body = '</ <xmp\nfoo>\n<div>text</div>';
+    expect(losers(body)).toEqual(ALL);
+    expect(escapeUnterminatedHtml(body)).toBe(body);
+  });
+
+  it('does not expose a later raw element when marked already keeps the anchor', () => {
+    const body = '<div/<script\no></<style></script\no>';
+    expect(losers(body)).toEqual(['commonmark.js', 'markdown-it']);
+    const out = escapeUnterminatedHtml(body);
+    expect(out).toBe(body);
+    expect(losers(out)).toEqual(losers(body));
+  });
+
+  it('does not escape a multiline tag when every reader already keeps the anchor', () => {
+    const body = '<!\n<p></<title\no>';
+    expect(losers(body)).toEqual([]);
+    expect(escapeUnterminatedHtml(body)).toBe(body);
+  });
+
+  it.each([
+    ['<div/<xmp\n> foo>', '<div/<xmp\n> foo>'],
+    ['</ <xmp\n  > foo>', '&lt;/ &lt;xmp\n  > foo>'],
+  ])('keeps main’s result when a multiline start meets a container marker: %s', (body, expected) => {
+    expect(losers(body)).toEqual([]);
+    expect(escapeUnterminatedHtml(body)).toBe(expected);
+  });
+
+  it.each([
+    ['> </ <xmp\n> foo>', '> &lt;/ &lt;xmp\n> foo>'],
+    ['> <div/<xmp\n> foo>', '> &lt;div/&lt;xmp\n> foo>'],
+  ])('keeps main’s result across a following quote marker: %s', (body, expected) => {
+    expect(escapeUnterminatedHtml(body)).toBe(expected);
+  });
+});

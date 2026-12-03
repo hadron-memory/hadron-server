@@ -373,6 +373,9 @@ const WARN = (role: string, field: 'authorTask' | 'validationTask', taskUrn: str
 // automation read grant) grants; the warning counts every live one naming the target, or a `memory.read` naming its organization.
 describe('#1327 — a live memory.write or memory.read grant on the target is an audience not provable here', () => {
   const mkApp = (urn: string) => db.app.create({ data: { name: urn, urn, organizationId: org.id } as never });
+  const mkOrgMemory = (slug: string) => db.memory.create({
+    data: { name: slug, urn: `acme.com:${slug}`, class: 'knowledge', visibility: 'ORGANIZATION', organizationId: org.id } as never,
+  });
   const ended = async (id: string, revoked: boolean) => { if (revoked) await revokeGrantRow(id, admin); };
   const writeGrant = async (appId: string, memoryId: string, revokedAt: Date | null = null) =>
     ended(await activeMemoryWriteGrant(appId, memoryId, { issuerUserId: admin, prefix: 'notes' }), revokedAt !== null);
@@ -389,6 +392,23 @@ describe('#1327 — a live memory.write or memory.read grant on the target is an
     await writeGrant(app.id, kb.id);
     const live = await gql(as(admin), CREATE, { m: kb.id, i: { role: 'live', authorTaskRef: tKb2.urn } });
     expect(warned(live, 'createNodeRoleRule')).toEqual([WARN('live', 'authorTask', tKb2.urn, 'OK')]);
+  });
+
+  // #5455 (Note 9 of #5447's blind review): the LIST form of `memory.write` is the `@>` arm of the shared matcher.
+  it('#5455: a live memory.write grant naming the target in a LIST warns; a list that does not name it, or a revoked one, does not', async () => {
+    const app = await mkApp('acme.com:wl');
+    const [a, b, c] = [await mkOrgMemory('wl-a'), await mkOrgMemory('wl-b'), await mkOrgMemory('wl-c')];
+    await ended(await activeMemoryWriteGrant(app.id, [a.id, b.id], { issuerUserId: admin }), false);
+    const elsewhere = await gql(as(admin), CREATE, { m: c.id, i: { role: 'none', authorTaskRef: tKb2.urn } });
+    expect(warned(elsewhere, 'createNodeRoleRule')).toEqual([]);
+    for (const m of [a, b]) {
+      const live = await gql(as(admin), CREATE, { m: m.id, i: { role: `live-${m.id.slice(-4)}`, authorTaskRef: tKb2.urn } });
+      expect(warned(live, 'createNodeRoleRule').map((x) => x.code)).toEqual(['TASK_LESS_VISIBLE']);
+    }
+    const revokedId = await activeMemoryWriteGrant(app.id, [c.id, a.id], { issuerUserId: admin });
+    await revokeGrantRow(revokedId, admin);
+    const revoked = await gql(as(admin), CREATE, { m: c.id, i: { role: 'rev', authorTaskRef: tKb2.urn } });
+    expect(warned(revoked, 'createNodeRoleRule')).toEqual([]);
   });
 
   it('org knowledge target: a live memory.read grant warns; a revoked one does not', async () => {

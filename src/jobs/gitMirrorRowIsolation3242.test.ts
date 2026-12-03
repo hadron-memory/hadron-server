@@ -249,8 +249,9 @@ describe('#3242 row-local file operation failures', () => {
   writeFileSync(join(localPath(),'unpublished.txt'),'must survive repair');
   git(localPath(),'add','-A'); git(localPath(),'commit','-m','unpublished local history');
   const unpublishedHead = git(localPath(),'rev-parse','HEAD');
-  const healthyDebt = await debt(healthy.id,'WRITE');
-  await debt(bad.id,'WRITE','',1);
+  // #5068: the in-lock re-read is ordered by due time, so the healthy debt (1 attempt against 2, so due earlier) is written before the bad one.
+  const healthyDebt = await debt(healthy.id,'WRITE','',1);
+  await debt(bad.id,'WRITE','',2);
   const write = files.writeNodeFile, copy = fs.cpSync;
   const writeFault = vi.spyOn(files,'writeNodeFile').mockImplementation((...args) => {
    const result = write(...args);

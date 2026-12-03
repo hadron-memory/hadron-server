@@ -94,6 +94,7 @@ import {
 } from '../../../lib/agentTasks/runSettings.js';
 import { GraphQLError } from 'graphql';
 import { Prisma, type PrismaClient } from '../../../generated/prisma/index.js';
+import { lockWakeBudget } from '../../../lib/tickers/dueWakes.js';
 import { tickBatch } from './tickBatch.js';
 import { type Context, isAppParticipant, clampListTake, LIST_PAGE_MAX, withoutRequestCaches, pageArgs, pageEnvelope, loadAppUrn } from './resolvers.helpers.js';
 import { resolveAppRef } from '../../../lib/entityRef/appRef.js';
@@ -420,8 +421,10 @@ async function inKeyReadTx<T>(
   timeoutMs?: number,
   /** #4224: one repeatable-read snapshot for the whole read (see `withReadableApp`'s `coherent`). */
   coherent = false,
+  /** #5045: run first in the transaction, before the anchors (see `withReadableApp`'s `beforeAnchors`). */
+  beforeAnchors?: (tx: Prisma.TransactionClient) => Promise<void>,
 ): Promise<T> {
-  const run = () => inAnchoredAppTx(ctx, appId, onGone, async (txCtx, app) => ((await keyMayReadApp(txCtx, app)) ? body(txCtx, app) : onGone()), coherent, timeoutMs);
+  const run = () => inAnchoredAppTx(ctx, appId, onGone, async (txCtx, app) => ((await keyMayReadApp(txCtx, app)) ? body(txCtx, app) : onGone()), coherent, timeoutMs, beforeAnchors);
   return coherent ? retryOnSerializationFailure(run) : run();
 }
 
@@ -433,10 +436,12 @@ async function inAnchoredAppTx<T>(
   body: (txCtx: Context, app: TaskApp) => Promise<T>,
   coherentRunRead = false,
   timeoutMs?: number,
+  beforeAnchors?: (tx: Prisma.TransactionClient) => Promise<void>,
 ): Promise<T> {
   const head = await loadApp(ctx, appId);
   if (!head) return onGone();
   return ctx.db.$transaction(async (tx) => {
+    if (beforeAnchors) await beforeAnchors(tx);
     await lockAuthorityAnchors(tx, [
       { kind: 'app', id: head.id },
       ...(head.organizationId ? [{ kind: 'org' as const, id: head.organizationId }] : []),
@@ -540,7 +545,15 @@ export async function withReadableApp<T>(
    * repeatable-read transaction; a key's runs in the anchored coherent transaction the run read uses, with the key's
    * own rows locked too. Either retries a serialization failure with a fresh gate. Not for the run arm.
    */
-  opts: { coherent?: boolean } = {},
+  opts: {
+    coherent?: boolean;
+    /**
+     * #5045 (#5932 BLIND F1): the KEY arm only — run as the first statement of the key's transaction, before it waits
+     * on the App's authority anchors, so a transaction-local statement budget covers that wait too (Prisma's interactive
+     * timeout does not cancel an in-flight lock statement). Unset (every caller but teamHealth's key arm) changes nothing.
+     */
+    beforeAnchors?: (tx: Prisma.TransactionClient) => Promise<void>;
+  } = {},
 ): Promise<T> {
   if (isRunPrincipal(ctx) && !ctx.userId && allowRun) {
     let id: string;
@@ -567,7 +580,7 @@ export async function withReadableApp<T>(
       throw e;
     }
     if (appId !== key.appId) throw appNotFound(appRef);
-    return inKeyReadTx(ctx, appId, () => { throw appNotFound(appRef); }, body, keyTxTimeoutMs, opts.coherent === true);
+    return inKeyReadTx(ctx, appId, () => { throw appNotFound(appRef); }, body, keyTxTimeoutMs, opts.coherent === true, opts.beforeAnchors);
   });
 }
 
@@ -1217,6 +1230,8 @@ export async function inTaskWriteTx<T>(
      * other task write keeps the liveness check.
      */
     allowUninstalledApp?: boolean;
+    /** #5899: take the App's wake-budget lock before the worker rows (wake issuance's order: budget, then worker). */
+    wakeBudgetLock?: boolean;
   } = {},
 ): Promise<T> {
   const anchors: AuthorityAnchor[] = [
@@ -1271,6 +1286,7 @@ export async function inTaskWriteTx<T>(
           if (ctx.userId) {
             await tx.$queryRaw`SELECT 1 FROM app_members WHERE app_id = ${app.id} AND user_id = ${ctx.userId} FOR SHARE`;
           }
+          if (options.wakeBudgetLock) await lockWakeBudget(tx, app.id);
           if (workerId) await tx.$queryRaw`SELECT 1 FROM workers WHERE id = ${workerId} FOR SHARE`;
         },
       },
