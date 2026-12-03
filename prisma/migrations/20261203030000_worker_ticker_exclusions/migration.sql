@@ -35,3 +35,23 @@ ALTER TABLE worker_ticker_exclusions ADD CONSTRAINT chk_worker_ticker_exclusions
 DROP TRIGGER IF EXISTS worker_reference_fence_1162 ON "worker_ticker_exclusions";
 CREATE TRIGGER worker_reference_fence_1162 AFTER INSERT OR UPDATE ON "worker_ticker_exclusions"
   FOR EACH ROW EXECUTE FUNCTION worker_reference_fence_1162('w:$.worker_id', 'w:$.created_by_worker_id', 'w:$.ended_by_worker_id');
+
+-- A ticker and the worker that opts out of it belong to ONE App: the writer checks it under both row locks, and this keeps a
+-- stray writer from pairing them across Apps.
+CREATE OR REPLACE FUNCTION worker_ticker_exclusion_same_app() RETURNS trigger AS $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM tickers t JOIN workers w ON w.app_id = t.app_id
+    WHERE t.id = NEW.ticker_id AND w.id = NEW.worker_id
+  ) THEN
+    RAISE EXCEPTION 'worker ticker exclusion requires one App'
+      USING ERRCODE = 'check_violation', CONSTRAINT = 'chk_worker_ticker_exclusions_same_app';
+  END IF;
+  RETURN NEW;
+END;
+$$ LANGUAGE plpgsql SET search_path = public, pg_temp;
+
+DROP TRIGGER IF EXISTS trg_worker_ticker_exclusions_same_app ON worker_ticker_exclusions;
+CREATE TRIGGER trg_worker_ticker_exclusions_same_app
+  BEFORE INSERT OR UPDATE OF worker_id, ticker_id ON worker_ticker_exclusions
+  FOR EACH ROW EXECUTE FUNCTION worker_ticker_exclusion_same_app();

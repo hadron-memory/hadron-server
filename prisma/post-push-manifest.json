@@ -2008,6 +2008,12 @@
       "why": "Function created and owned by the raw-SQL corpus; lives outside the Prisma schema entirely."
     },
     {
+      "name": "worker_ticker_exclusion_same_app",
+      "kind": "function",
+      "file": "worker-ticker-exclusion-invariants.sql",
+      "why": "Function created and owned by the raw-SQL corpus; lives outside the Prisma schema entirely."
+    },
+    {
       "name": "app_runs.duration_ms",
       "kind": "generated-column",
       "file": "post-push.sql",
@@ -3427,6 +3433,18 @@
       "name": "worker_delivery_ticks.worker_reference_fence_1162",
       "kind": "trigger",
       "file": "worker-reference-invariants.sql",
+      "why": "Trigger wiring an invariant to its table; lives outside the Prisma schema entirely."
+    },
+    {
+      "name": "worker_ticker_exclusions.trg_worker_ticker_exclusions_same_app",
+      "kind": "trigger",
+      "file": "worker-ticker-exclusion-invariants.sql",
+      "why": "Trigger wiring an invariant to its table; lives outside the Prisma schema entirely."
+    },
+    {
+      "name": "worker_ticker_exclusions.worker_reference_fence_1162",
+      "kind": "trigger",
+      "file": "worker-ticker-exclusion-invariants.sql",
       "why": "Trigger wiring an invariant to its table; lives outside the Prisma schema entirely."
     },
     {

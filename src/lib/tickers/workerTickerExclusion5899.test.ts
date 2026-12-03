@@ -281,6 +281,33 @@ describe('the table', () => {
     await expect(db.workerTickerExclusion.create({ data: { workerId: ana.id, tickerId: t.id, endedAt: new Date(), endedReason: 'DORMANT' } })).rejects.toThrow();
     await expect(db.workerTickerExclusion.create({ data: { workerId: ana.id, tickerId: t.id, endedReason: 'RESUBSCRIBED' } })).rejects.toThrow();
   });
+  it('the database rejects an exclusion pairing a ticker with a worker of another App', async () => {
+    const t = await mkTicker(appId, 'Pulse');
+    await expect(db.workerTickerExclusion.create({ data: { workerId: zed.id, tickerId: t.id } })).rejects.toThrow();
+    expect(await db.workerTickerExclusion.count()).toBe(0);
+  });
+  it('can end a disabled role-list ticker, and it stays ended for that worker only after re-enabling', async () => {
+    const t = await mkTicker(appId, 'Pulse');
+    await addToList('Pulse');
+    await db.ticker.update({ where: { id: t.id }, data: { enabled: false } });
+    await unsub(liam, t, selfCtx(holderA.id));
+    await db.ticker.update({ where: { id: t.id }, data: { enabled: true } });
+    const woken = await wokenWorkers();
+    expect(woken).not.toContain(liam.id);
+    expect(woken).toContain(ana.id);
+  });
+  it('a self-end drops an outstanding wake reservation for that ticker, so the old wake is not issued', async () => {
+    const t = await mkTicker(appId, 'Pulse');
+    await addToList('Pulse');
+    await db.appWakeReservation.create({ data: {
+      appId, workerId: liam.id, reservedAt: new Date(), wakeKey: 'old',
+      wake: { reasons: [{ kind: 'TICK', tickerId: t.id, k: 1 }], channels: [], unread: 0, unreadMentions: 0, exempt: false },
+    } });
+    await unsub(liam, t, selfCtx(holderA.id));
+    expect(await wokenWorkers()).not.toContain(liam.id);
+    const left = await db.appWakeReservation.findUnique({ where: { workerId: liam.id } });
+    expect(left).toBeNull();
+  });
   it('list removal leaves orgId unused (QBW stays unasserted)', () => {
     expect(orgId).toBeTruthy();
     expect(removeFromList).toBeTypeOf('function');

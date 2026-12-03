@@ -1009,7 +1009,7 @@ async function changeSubscription(
     }
     // #5899: a worker ending its OWN subscription. What it ends may be its own row, the role Agent's list (the mold), or both.
     if (!live && !exclusion) {
-      const derived = (await resolveRoleAgentTickers(tx, fresh.id, [{ id: w.id, agentId: w.agentId, createdAt: w.createdAt }]))
+      const derived = (await resolveRoleAgentTickers(tx, fresh.id, [{ id: w.id, agentId: w.agentId, createdAt: w.createdAt }], { includeDisabled: true }))
         .some(r => r.tickerId === t.id);
       if (!derived) throw taskError('SUBSCRIPTION_NOT_FOUND', 'That worker is not subscribed to this ticker.');
     }
@@ -1021,6 +1021,10 @@ async function changeSubscription(
         data: { workerId: w.id, tickerId: t.id, createdBy: s.by, createdByWorkerId: s.byWorkerId, createdByAgentId: s.byAgentId },
       });
     }
+    // An outstanding wake of this worker may carry a tick of the ticker just ended: drop it under the App's wake-budget
+    // lock (the one the issuing transaction takes), so it is not handed out again. Any other reason is re-derived.
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${'wakebudget:' + fresh.id}, 0))`;
+    await tx.$executeRaw`DELETE FROM app_wake_reservations WHERE app_id = ${fresh.id} AND worker_id = ${w.id}`;
     if (!row) {
       // The ticker came only from the list: the result still names a subscription, so a client that reads one keeps
       // working. This one began and ended in the same act, and the exclusion row is the durable record of the end.

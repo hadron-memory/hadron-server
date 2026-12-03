@@ -34,6 +34,15 @@ import { isTrustedRefusal } from '../api/graphql/formatError.js';
 import { refusalText } from '../lib/refEcho.js';
 
 type Row = Record<string, any>;
+/** Text of the subscribe/unsubscribe answer (#5899: names an opt-out). */
+export const subscribeText = (verb: string, r: { subscription: Row; optedOut?: boolean; announcement: string | null }) =>
+  `${verb}.` +
+  (r.optedOut ? '\nThe worker is opted out of this ticker (its role Agent\'s list included) until it subscribes again.' : '') +
+  (r.announcement === 'POSTED' ? '\nThe use of the may-subscribe-workers grant was announced to the team chat.' : '') +
+  (r.announcement === 'FAILED'
+    ? '\nThe subscription stands, but the team-chat announcement of this grant use FAILED to post. Tell the worker\'s holder yourself.'
+    : '');
+
 type Resolver<A, R> = (parent: unknown, args: A, ctx: Context) => Promise<R>;
 const Q = resolvers.Query as unknown as {
   appDeliverySettings: Resolver<{ appRef: string }, Row>;
@@ -307,14 +316,6 @@ export function registerTickerTools(server: McpServer, deps: { db: PrismaClient;
         return `Deleted ${r}.`;
       }),
   );
-
-  const subscribeText = (verb: string, r: { subscription: Row; optedOut?: boolean; announcement: string | null }) =>
-    `${verb}.` +
-    (r.optedOut ? '\nThe worker is opted out of this ticker (its role Agent\'s list included) until it subscribes again.' : '') +
-    (r.announcement === 'POSTED' ? '\nThe use of the may-subscribe-workers grant was announced to the team chat.' : '') +
-    (r.announcement === 'FAILED'
-      ? '\nThe subscription stands, but the team-chat announcement of this grant use FAILED to post. Tell the worker\'s holder yourself.'
-      : '');
 
   off(
     'hadron_ticker_subscribe',

@@ -773,6 +773,15 @@ export async function computeDueWakes(args: {
       }
       await args.authorize?.(tx, page.map(w => w.id));
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${'wakebudget:' + app.id}, 0))`;
+      // #5899: a self-end holds this same lock through its commit. An opt-out set that changed since the prefilter read
+      // makes that worker's derived wake stale (its channel reasons too may have rested on the ended subscription), so it
+      // is dropped; the next evaluation derives it afresh.
+      const nowExcluded = new Set(
+        (await tx.workerTickerExclusion.findMany({ where: { workerId: { in: ids }, endedAt: null }, select: { workerId: true, tickerId: true } }))
+          .map(e => `${e.workerId}:${e.tickerId}`),
+      );
+      const changedWorkers = new Set([...excluded].filter(k => !nowExcluded.has(k)).concat([...nowExcluded].filter(k => !excluded.has(k))).map(k => k.split(':')[0]!));
+      for (let n = issued.length - 1; n >= 0; n--) if (changedWorkers.has(issued[n]!.workerId)) issued.splice(n, 1);
       const used = (await tx.appWakeDay.findUnique({ where: { appId_day: { appId: app.id, day } } }))?.wakes ?? 0;
       const cutoff = toNaiveUtc(new Date(now.getTime() - WAKE_PROOF_MAX_AGE_MS));
       const rows = await tx.$queryRaw<Array<{ worker_id: string; wake_key: string; wake: WorkerWake; absorbed_keys: string[] }>>(Prisma.sql`
