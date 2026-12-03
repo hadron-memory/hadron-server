@@ -277,6 +277,7 @@ describe('#5045 — a key revoked while its teamHealth read waits on the anchors
       await mutate(tx);
     }, { timeout: 20_000 });
     let read: Promise<{ v?: unknown; e?: unknown }> | undefined;
+    let pollFailure: unknown;
     try {
       const holderPid = await Promise.race([held, holder.then(() => { throw new Error('holder ended before locking'); })]);
       read = health(appX.id, keyCtx()).then((v: unknown) => ({ v }), (e: unknown) => ({ e }));
@@ -293,10 +294,19 @@ describe('#5045 — a key revoked while its teamHealth read waits on the anchors
         if (!observed) await new Promise((r) => setTimeout(r, 50));
       }
       expect(observed, 'the read never waited on the held App anchor').toBe(true);
+    } catch (e) {
+      pollFailure = e;
     } finally {
       release();
-      await holder.catch(() => {});
     }
+    // The holder's mutation and commit must succeed, or the read is judged against a change that never landed. A
+    // polling failure stays the reported one; a holder failure after a good poll is reported as itself.
+    try {
+      await holder;
+    } catch (e) {
+      if (pollFailure === undefined) throw e;
+    }
+    if (pollFailure !== undefined) throw pollFailure;
     return read!;
   }
 
