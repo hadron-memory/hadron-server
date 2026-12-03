@@ -168,9 +168,16 @@ describe('#5584: judged again on the App re-read under its anchor', () => {
       await Promise.race([isHeld, holderFailed, deadline]);
       // The pre-transaction check reads the committed row (still user-owned) and admits; the re-read under the anchor must not.
       racing = attach(asUser(owner.id), ownerMem.urn, app.id);
+      // #5894: the racer is observed at once too. It must queue on the App anchor, so settling before the waiter appears
+      // (a rejection, or an answer that never waited) fails the staging with that outcome instead of waiting out the bound.
+      const racerSettled = racing.then(
+        (r) => { throw new Error(`#5894: attach settled before it queued on the App anchor: ${JSON.stringify(r)}`); },
+        (e: unknown) => { throw e; },
+      );
+      racerSettled.catch(() => {}); // observed by the race below, or by `await racing` after a successful staging
       const waiting = waitForLockWaitersOfType(db, 'advisory', 1, 10_000, staging.signal);
       waiting.catch(() => {}); // a poll the race left behind stops on the abort below
-      await Promise.race([waiting, holderFailed, deadline]);
+      await Promise.race([waiting, holderFailed, racerSettled, deadline]);
     } finally {
       clearTimeout(bound);
       staging.abort();
@@ -180,5 +187,7 @@ describe('#5584: judged again on the App re-read under its anchor', () => {
     await done;
     expect(await racing).toEqual({ refused: { code: 'FORBIDDEN', message: 'Forbidden' } });
     expect(await linked(app.id, ownerMem.id)).toBe(0);
-  });
+    // #5894: the test's own timeout sits above the 10 s staging bound plus the drain in `finally`, so the bound always fires
+    // first and names the failure, and the drain completes before the runner gives up.
+  }, 30_000);
 });
