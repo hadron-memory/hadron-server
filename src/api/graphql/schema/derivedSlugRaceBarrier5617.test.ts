@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { makeProbeBarrier } from './derivedSlugRaceBarrier5617.js';
+import { makeProbeBarrier, racePoolParties } from './derivedSlugRaceBarrier5617.js';
 
 afterEach(() => vi.useRealTimers());
 
@@ -26,5 +26,23 @@ describe('#5617 probe barrier', () => {
     expect(barrier.arrived).toBe(2);
     expect(barrier.timedOut).toBe(true);
     expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
+
+describe('#5617 fan-out pool budget', () => {
+  it('keeps at least the original four-party barrier and one spare connection', () => {
+    expect(racePoolParties('postgresql://test@localhost/test?connection_limit=5', {}, 12)).toBe(4);
+    expect(racePoolParties('postgresql://test@localhost/test?connection_limit=20', {}, 12)).toBe(12);
+  });
+
+  it('honors the datasource pool override only when the URL has no limit', () => {
+    expect(racePoolParties('postgresql://test@localhost/test', { DB_POOL_CONNECTION_LIMIT: '6' }, 12)).toBe(5);
+    expect(racePoolParties('postgresql://test@localhost/test?connection_limit=5', { DB_POOL_CONNECTION_LIMIT: '9' }, 12)).toBe(4);
+  });
+
+  it('refuses unknown or too-small pools rather than weakening the race pin', () => {
+    expect(() => racePoolParties('postgresql://test@localhost/test', {}, 12)).toThrow(/connection_limit/);
+    expect(() => racePoolParties('postgresql://test@localhost/test?connection_limit=3', {}, 12)).toThrow(/at least 5/);
   });
 });
