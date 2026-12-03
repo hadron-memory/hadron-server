@@ -1,3 +1,4 @@
+import { personalAppKeyReadIds } from '../lib/auth/personalAppKeyRead.js';
 import { isPureAppKeyShape } from '../lib/appMemoryLinks.js';
 import { mayBeOwnAppMemory, ownAppMemoryIds } from '../lib/appOwnMemory.js';
 import { grantReadReachFor } from '../lib/grants/readGrant.js';
@@ -926,10 +927,9 @@ export async function getMemoryAccess(
   // A user-owned memory (ownerUserId === caller) grants READ_WRITE to its owner.
   // The narrow Worker-holder exception was folded above. Only NON-personal
   // classes go in this map
-  // — the map is personal-free by design (hadron_list_memories folds the
-  // caller's own personal/private rows in separately, and getAccessibleMemoryIds
-  // consumers rely on it staying personal-free). App-Key callers (no userId)
-  // never match, preserving per-App isolation. canReadMemory / canWriteToMemory
+  // — the map is personal-free by design; listing and #6055's personal-key
+  // read reach are folded separately. App-key callers never match this write
+  // arm. canReadMemory / canWriteToMemory
   // remain the canonical per-memory gates (no role-only admin bypass).
   if (auth.userId) {
     const owned = await db.memory.findMany({
@@ -1309,6 +1309,8 @@ interface MemoryReadRowOptions extends MemoryGateOptions {
   grantReachIds?: ReadonlySet<string>;
   /** #5423: as `grantReachIds`, for `ownAppMemoryIds` over the batch's own-shaped candidates. */
   ownAppMemoryIds?: ReadonlySet<string>;
+  /** #6055: the same personal-key judge, loaded once for a batch. */
+  personalAppKeyIds?: ReadonlySet<string>;
 }
 
 /**
@@ -1354,6 +1356,7 @@ async function canReadMemoryRow(
     if (auth.appId && auth.sessionId && !auth.userId && !auth.impersonation) {
       return (opts.access ?? await getMemoryAccess(db, auth)).has(memory.id);
     }
+    if (memory.class === 'personal' && (opts.personalAppKeyIds ?? new Set(await personalAppKeyReadIds(db, auth, memory.id))).has(memory.id)) return true;
     if (auth.userId !== memory.userId || auth.impersonation) return false;
 
     if (opts.explicitRef && directMemoryOwner(auth, memory.userId)) return true;
@@ -1534,6 +1537,8 @@ export async function filterReadableMemoryIds(
   // function over the same candidate ids, so a row is admitted exactly when the per-row call would have admitted it.
   const grantReachIds = memories.length > 0 && isPureAppKeyShape(auth)
     ? await grantReadReachFor(db, auth, memories.map((memory) => memory.id)) : undefined;
+  const personalAppKeyIds = memories.some(memory => memory.class === 'personal')
+    ? new Set(await personalAppKeyReadIds(db, auth)) : undefined;
   const ownCandidates = memories.filter((memory) => mayBeOwnAppMemory(auth, memory));
   const ownAppIds = ownCandidates.length
     ? await ownAppMemoryIds(db, auth, ownCandidates.map((memory) => memory.id)) : undefined;
@@ -1592,6 +1597,7 @@ export async function filterReadableMemoryIds(
         publicKnowledgeIds,
         grantReachIds,
         ownAppMemoryIds: ownAppIds,
+        personalAppKeyIds,
       })
     ) {
       readable.add(memory.id);
@@ -1618,7 +1624,7 @@ export async function getAccessibleMemoryIds(
   // all the user's accessible Apps. Returns [] for unauthenticated callers
   // and for users with no App memberships.
   const access = await getMemoryAccess(db, auth);
-  return [...access.keys()];
+  return [...new Set([...access.keys(), ...await personalAppKeyReadIds(db, auth)])];
 }
 
 /**

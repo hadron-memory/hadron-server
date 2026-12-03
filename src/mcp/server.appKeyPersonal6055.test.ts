@@ -10,8 +10,9 @@ vi.mock('../integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.
 const Q = resolvers.Query as any;
 const M = resolvers.Mutation as any;
 let owner: { id: string }, member: { id: string }, other: { id: string };
+let orgId: string;
 let app: { id: string }, agent: { id: string }, otherApp: { id: string }, orgApp: { id: string };
-let own: { id: string; urn: string }, privateMem: { id: string; urn: string }, memberMem: { id: string; urn: string }, memberPrivate: { id: string; urn: string }, shared: { id: string; urn: string };
+let own: { id: string; urn: string }, privateMem: { id: string; urn: string }, memberMem: { id: string; urn: string }, memberPrivate: { id: string; urn: string }, unshared: { id: string; urn: string }, shared: { id: string; urn: string };
 const userCtx = (userId: string): Context => ({ db, userId, roles: [] });
 const keyCtx = (appId: string): Context => ({ db, appId, appKeyId: generateId(), roles: ['READER'] });
 const client = (appId: string) => createTestableMcpServer({ appId, appKeyId: generateId(), roles: ['READER'], clientId: `app:${appId}` });
@@ -25,6 +26,7 @@ beforeEach(async () => {
   app = await db.app.create({ data: { id: generateId(), name: 'app', urn: 'owner6055:app', ownerUserId: owner.id } });
   otherApp = await db.app.create({ data: { id: generateId(), name: 'other', urn: 'other6055:app', ownerUserId: other.id } });
   const org = await db.organization.create({ data: { id: generateId(), name: 'org', urn: 'org6055.example' } });
+  orgId = org.id;
   orgApp = await db.app.create({ data: { id: generateId(), name: 'org app', urn: 'org6055.example:app', organizationId: org.id } });
   await createDbAppAgent(db, app.id, agent.id);
   await createDbAppMember(db, app.id, member.id, 'member');
@@ -32,9 +34,10 @@ beforeEach(async () => {
   privateMem = await make(owner.id, 'private');
   memberMem = await make(member.id, 'personal');
   memberPrivate = await make(member.id, 'private');
+  unshared = await db.memory.create({ data: { id: generateId(), urn: 'other6055:unshared', name: 'unshared', class: 'personal', userId: other.id, ownerUserId: other.id } });
   shared = await db.memory.create({ data: { id: generateId(), urn: 'member6055:shared', name: 'shared', class: 'personal', userId: member.id, ownerUserId: member.id } });
   await db.memoryShare.create({ data: { memoryId: shared.id, grantorId: member.id, granteeId: owner.id, role: 'reader' } });
-  for (const mem of [own, shared]) await db.node.create({ data: { id: generateId(), memoryId: mem.id, loc: 'probe', name: 'probe', content: 'sentinel6055' } });
+  for (const mem of [own, shared, privateMem, memberMem, memberPrivate]) await db.node.create({ data: { id: generateId(), memoryId: mem.id, loc: 'probe', name: 'probe', content: 'sentinel6055' } });
 });
 describe('#6055 personal App key reads', () => {
   it('GraphQL reads owner personal by id', async () => expect((await Q.memory(null, { ref: own.id }, keyCtx(app.id)))?.id).toBe(own.id));
@@ -47,6 +50,7 @@ describe('#6055 personal App key reads', () => {
     expect(await Q.memory(null, { ref: privateMem.id }, keyCtx(app.id))).toBeNull();
     expect(await Q.memory(null, { ref: memberMem.id }, keyCtx(app.id))).toBeNull();
     expect(await Q.memory(null, { ref: memberPrivate.id }, keyCtx(app.id))).toBeNull();
+    expect(await Q.memory(null, { ref: unshared.id }, keyCtx(app.id))).toBeNull();
     expect(await Q.memory(null, { ref: own.id }, keyCtx(orgApp.id))).toBeNull();
     expect(await Q.memory(null, { ref: own.id }, keyCtx(otherApp.id))).toBeNull();
   });
@@ -62,7 +66,64 @@ describe('#6055 personal App key reads', () => {
     expect(listed).not.toContain(privateMem.urn);
     expect(listed).not.toContain(memberMem.urn);
     expect(listed).not.toContain(memberPrivate.urn);
+    expect(listed).not.toContain(unshared.urn);
     expect(await client(orgApp.id).callToolText('hadron_list_memories', {})).not.toContain(own.urn);
     expect(await client(otherApp.id).callToolText('hadron_list_memories', {})).not.toContain(own.urn);
   });
+  it('the read-only reach never permits writing', async () => {
+    const result = await client(app.id).callToolText('hadron_create_node', { urn: `hrn:node:${own.urn}:intrusion`, name: 'intrusion' });
+    expect(result).not.toContain('Node saved:');
+    expect(await db.node.count({ where: { memoryId: own.id, loc: 'intrusion' } })).toBe(0);
+  });
+  it('a refused session binding does not fall back to the owner', async () => {
+    expect(await Q.memory(null, { ref: own.id }, { ...keyCtx(app.id), sessionBindingRefused: true })).toBeNull();
+  });
+  it('revoking the share removes its read reach', async () => {
+    await db.memoryShare.delete({ where: { memoryId_granteeId: { memoryId: shared.id, granteeId: owner.id } } });
+    expect(await Q.memory(null, { ref: shared.id }, keyCtx(app.id))).toBeNull();
+    expect(await client(app.id).callToolText('hadron_list_memories', {})).not.toContain(shared.urn);
+  });
+
+  it('MCP can list and find nodes in both readable personal memories', async () => {
+    const mcp = client(app.id);
+    for (const mem of [own, shared]) {
+      expect(await mcp.callToolText('hadron_list_nodes', { memoryUrn: `hrn:mem:${mem.urn}` })).toContain('probe');
+      expect(await mcp.callToolText('hadron_find_nodes', { memoryUrn: `hrn:mem:${mem.urn}`, query: 'probe' })).toContain('probe');
+    }
+  });
+
+  it('other keys and member/private nodes remain hidden through MCP', async () => {
+    for (const [appId, mem] of [[app.id, privateMem], [app.id, memberMem], [app.id, memberPrivate], [otherApp.id, own], [orgApp.id, own]] as const) {
+      const mcp = client(appId);
+      expect(await mcp.callToolText('hadron_get_node', { urn: `hrn:node:${mem.urn}:probe` })).not.toContain('sentinel6055');
+      expect(await mcp.callToolText('hadron_list_memories', {})).not.toContain(mem.urn);
+    }
+  });
+
+  it('an org-set share requires the App owner to remain an active org member', async () => {
+    const mem = await db.memory.create({ data: { id: generateId(), urn: 'org6055.example:shared', name: 'org shared', class: 'personal', userId: member.id, organizationId: orgId } });
+    await db.memoryShare.create({ data: { memoryId: mem.id, grantorId: member.id, granteeId: owner.id, role: 'reader' } });
+    expect(await Q.memory(null, { ref: mem.id }, keyCtx(app.id))).toBeNull();
+    await db.orgMember.create({ data: { organizationId: orgId, userId: owner.id, role: 'READER' } });
+    expect((await Q.memory(null, { ref: mem.id }, keyCtx(app.id)))?.id).toBe(mem.id);
+    await db.orgMember.update({ where: { organizationId_userId: { organizationId: orgId, userId: owner.id } }, data: { deletedAt: new Date() } });
+    expect(await Q.memory(null, { ref: mem.id }, keyCtx(app.id))).toBeNull();
+  });
+
+  it('a third person’s unshared personal memory stays hidden on both surfaces', async () => {
+    expect(await Q.memory(null, { ref: unshared.id }, keyCtx(app.id))).toBeNull();
+    expect(await client(app.id).callToolText('hadron_list_memories', {})).not.toContain(unshared.urn);
+  });
+
+  it('a key bound to a member session cannot inherit the owner personal reach', async () => {
+    const session = await db.session.create({ data: { id: generateId(), appId: app.id, agentId: agent.id, userId: member.id, memoryId: memberMem.id } });
+    const bound = { ...keyCtx(app.id), sessionId: session.id };
+    expect(await Q.memory(null, { ref: own.id }, bound)).toBeNull();
+    expect(await Q.memory(null, { ref: shared.id }, bound)).toBeNull();
+  });
+
+  it('an appId without an authenticated App key does not gain owner reach', async () => {
+    expect(await Q.memory(null, { ref: own.id }, { db, appId: app.id, roles: [] })).toBeNull();
+  });
+
 });

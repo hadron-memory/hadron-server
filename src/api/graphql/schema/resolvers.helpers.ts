@@ -1,3 +1,4 @@
+import { personalAppKeyReadIds } from '../../../lib/auth/personalAppKeyRead.js';
 import { appKeyCaller } from '../../../lib/appKeyScopes/scopes.js';
 import { recordedKeyCall } from '../../../lib/hostOperations/hostKey.js';
 import { registerOwnRightReader } from '../../../lib/appMemoryLinks.js';
@@ -1265,6 +1266,7 @@ export function nodeNotFoundError(ref: string): GraphQLError {
 export type MemoryRecordReadBatch = {
   memberOrgIds?: Promise<string[]>;
   accessibleIds?: Promise<string[]>;
+  personalAppKeyIds?: Promise<string[]>;
   /** #1813: the caller's system-record grant lookups, built from THIS list's ctx so it cannot span principals. */
   systemGrants?: SystemMemoryGrantBatch;
   /**
@@ -1384,10 +1386,11 @@ export async function canReadMemoryRecord(
     if (ctx.impersonation) return false;
     if (memory.class === 'private' && isRunPrincipal(ctx) && !await canReadMemory(ctx.db, ctx, memory.id)) return false;
     if (isStrictOwner(ctx, memory.userId)) return true;
+    if (memory.class === 'personal' && (await (batch ? (batch.personalAppKeyIds ??= personalAppKeyReadIds(ctx.db, ctx)) : personalAppKeyReadIds(ctx.db, ctx, memory.id))).includes(memory.id)) return true;
     // No `as never`: the cast is what let a caller omit the fields this reads.
     if (ctx.userId && (await granteeShareAccess(ctx.db, ctx.userId, memory))) return true;
-    // #5321: an attachment gives no access (cor:dmo:060:22), and no read grant names a personal or private memory
-    // (src/lib/grants/readGrant.ts memoryReadTargetRefusal), so a pure App key or a userless run reads none here.
+    // #5321: an attachment and an App read grant give no personal/private access. The #6055 personal-key arm above is read-only;
+    // a userless run and all other callers still receive no access here.
     return false;
   }
   // System records follow the installed/licensed Agent or manager audience,
@@ -2920,6 +2923,7 @@ export async function getAccessibleMemoryIds(
     // run read, judged at use by the one judge MCP shares. An attachment adds nothing (cor:dmo:060:22).
     const derived = [...new Set([
       ...await appDerivedMemoryIds(ctx, onlyMemoryId),
+      ...await personalAppKeyReadIds(ctx.db, ctx, onlyMemoryId),
       ...await grantReadReachFor(ctx.db, ctx, onlyMemoryId ? [onlyMemoryId] : undefined),
     ])];
     // #3306 / ruling 0104: a pure App key or userless run also reads PUBLIC knowledge (App-less, ownerless, live),
