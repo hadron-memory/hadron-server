@@ -15589,7 +15589,7 @@ export const typeDefs = `#graphql
     extending someone else's needs its owner's active AgentSubscription.
     Refused, changing nothing, with AGENT_BASE_CYCLE when the base is this
     Agent or extends it, and AGENT_BASE_CHAIN_TOO_LONG when a chain through
-    this Agent, its own or any Agent's that extends it, would hold more than 4.
+    this Agent, its own or any Agent's that extends it, would hold more than 10.
 
     Accepts each Agent's ID or URN.
     """
