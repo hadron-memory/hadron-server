@@ -1917,7 +1917,7 @@ export function userOwnedAppOwnerMemberWhere(userId: string): Prisma.AppWhereInp
  * a member of ANY role. The list queries' prefilter; {@link isOrgAppMember} decides a point read.
  */
 export function orgAppMemberWhere(userId: string): Prisma.AppWhereInput {
-  return { ownerUserId: null, organizationId: { not: null }, members: { some: { userId } } };
+  return { ownerUserId: null, organizationId: { not: null }, organization: { deletedAt: null }, members: { some: { userId } } };
 }
 
 /**
@@ -1925,12 +1925,15 @@ export function orgAppMemberWhere(userId: string): Prisma.AppWhereInput {
  * (who manages the App, in the organization or not). The prefilter of the inverse install lists.
  */
 export function orgAppOwnerMemberWhere(userId: string): Prisma.AppWhereInput {
-  return { ownerUserId: null, organizationId: { not: null }, members: { some: { userId, role: APP_OWNER_MEMBER_ROLE } } };
+  return {
+    ownerUserId: null, organizationId: { not: null }, organization: { deletedAt: null }, members: { some: { userId, role: APP_OWNER_MEMBER_ROLE } },
+  };
 }
 
 /**
  * #5761: does a real, non-impersonated user hold a CURRENT AppMember row (of `role`, or of any role) on this live
- * ORGANIZATION's App? ONE statement decides the live App, its ownership class and the membership together (the #2089 shape),
+ * ORGANIZATION's App of a live organization? ONE statement decides the live App, its live organization, its ownership class and
+ * the membership together (the #2089 shape),
  * never a cached or token-carried role, so a deletion, demotion or removal committed before it refuses.
  */
 async function orgAppMemberRow(
@@ -1945,7 +1948,8 @@ async function orgAppMemberRow(
       appId: app.id,
       userId: ctx.userId,
       ...(role ? { role } : {}),
-      app: { deletedAt: null, ownerUserId: null, organizationId: { not: null } },
+      // SEC10 P2-1: a live organization too (an org soft-delete does not cascade to its Apps; isAppParticipant refuses it).
+      app: { deletedAt: null, ownerUserId: null, organizationId: { not: null }, organization: { deletedAt: null } },
     },
     select: { appId: true },
   });

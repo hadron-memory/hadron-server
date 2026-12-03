@@ -557,7 +557,9 @@ export async function filterReadableAppRows<T extends {
           where: {
             userId: ctx.userId!,
             appId: { in: memberIds }, // #5636, #5761: a member of ANY role (the projection withholds what a plain member may not see)
-            app: { deletedAt: null }, // live-App and current-member decided in the same statement
+            // live-App and current-member decided in the same statement; an organization's App also needs a live organization
+            // (SEC10 P2-1: an org soft-delete does not cascade to its Apps). A user-owned App has no organization to test.
+            app: { deletedAt: null, OR: [{ ownerUserId: { not: null } }, { organization: { deletedAt: null } }] },
           },
           select: { appId: true },
         })).map((m) => m.appId),
