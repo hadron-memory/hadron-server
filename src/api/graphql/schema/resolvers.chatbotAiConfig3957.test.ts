@@ -53,7 +53,15 @@ describe('App.chatbotAiConfigId and setAppChatbotAiConfig', () => {
     expect(set.chatbotAiConfigId).toBe(glm.id);
     expect((await db.app.findUniqueOrThrow({ where: { id: app.id } })).chatbotAiConfigId).toBe(glm.id);
     const A = (resolvers as any).App;
+    // #5761 (QAY A, Holger 2026-12-02): `member` holds a plain App row and is not in the organization, so the AI
+    // configuration is withheld from them. A member of the organization reads it, and so does an owner-role member
+    // from outside it (the manager's view, cor:dmo:050:12).
+    expect(await A.chatbotAiConfigId({ id: app.id }, {}, ctx(member))).toBeNull();
+    await db.orgMember.create({ data: { organizationId: org.id, userId: member.id, role: 'READER' } });
     expect(await A.chatbotAiConfigId({ id: app.id }, {}, ctx(member))).toBe(glm.id);
+    await db.appMember.create({ data: { appId: app.id, userId: outsider.id, role: 'owner' } });
+    expect(await A.chatbotAiConfigId({ id: app.id }, {}, ctx(outsider))).toBe(glm.id);
+    await db.appMember.delete({ where: { appId_userId: { appId: app.id, userId: outsider.id } } });
     expect(await A.chatbotAiConfigId({ id: app.id }, {}, ctx(outsider))).toBeNull();
     await M.setAppChatbotAiConfig(null, { appRef: app.id, configRef: null }, ctx(admin));
     expect((await db.app.findUniqueOrThrow({ where: { id: app.id } })).chatbotAiConfigId).toBeNull();

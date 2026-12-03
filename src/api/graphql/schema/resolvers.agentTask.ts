@@ -119,7 +119,7 @@ import { withAuthorizedTx } from './authorizedTx.js';
 import { currentActor } from '../../../lib/requestActor.js';
 import { touchSessionIfLive } from '../../../lib/sessionActivity.js';
 import { appKeyCaller, refuseSessionBound } from '../../../lib/appKeyScopes/scopes.js';
-import { keyHostId } from '../../../lib/hostOperations/hostKey.js';
+import { keyHostId, recordedKeyCall } from '../../../lib/hostOperations/hostKey.js';
 import { launchForAssignment } from '../../../lib/hostOperations/launch.js';
 import { requestSessionEnd } from '../../../lib/hostOperations/sessionEnd.js';
 import { lockWorkersForAssignment } from '../../../lib/agentTasks/workerLock.js';
@@ -567,15 +567,18 @@ export async function withReadableApp<T>(
       { timeout: 20_000, isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
     ));
   }
-  let appId: string;
-  try {
-    ({ id: appId } = await resolveAppRef(ctx.db, appRef));
-  } catch (e) {
-    if (isAppRefResolutionFailure(e)) throw appNotFound(appRef);
-    throw e;
-  }
-  if (appId !== key.appId) throw appNotFound(appRef);
-  return inKeyReadTx(ctx, appId, () => { throw appNotFound(appRef); }, body, keyTxTimeoutMs, opts.coherent === true, opts.beforeAnchors);
+  // #5810 (cor:agt:070:07): a host key's read is a use, admitted or refused, recorded apart from this transaction.
+  return recordedKeyCall(ctx.db as PrismaClient, key, 'read', async () => {
+    let appId: string;
+    try {
+      ({ id: appId } = await resolveAppRef(ctx.db, appRef));
+    } catch (e) {
+      if (isAppRefResolutionFailure(e)) throw appNotFound(appRef);
+      throw e;
+    }
+    if (appId !== key.appId) throw appNotFound(appRef);
+    return inKeyReadTx(ctx, appId, () => { throw appNotFound(appRef); }, body, keyTxTimeoutMs, opts.coherent === true, opts.beforeAnchors);
+  });
 }
 
 /**
@@ -713,13 +716,16 @@ export async function withReadableTask<T>(
     const readable = await loadReadableTask(ctx, taskRef);
     return readable ? body(ctx, readable) : null;
   }
-  const taskId = await resolveTaskRef(ctx, taskRef);
-  if (!taskId) return null;
-  const head = await ctx.db.agentTask.findUnique({ where: { id: taskId }, select: { appId: true } });
-  if (!head || head.appId !== key.appId) return null;
-  return inKeyReadTx<T | null>(ctx, head.appId, () => null, async (txCtx, app) => {
-    const task = await txCtx.db.agentTask.findUnique({ where: { id: taskId } });
-    return task && task.appId === app.id ? body(txCtx, { task, app }) : null;
+  // #5810 (cor:agt:070:07): a host key's task read is a use, an answer of "no such task" included (count 0).
+  return recordedKeyCall<T | null>(ctx.db as PrismaClient, key, 'read', async () => {
+    const taskId = await resolveTaskRef(ctx, taskRef);
+    if (!taskId) return null;
+    const head = await ctx.db.agentTask.findUnique({ where: { id: taskId }, select: { appId: true } });
+    if (!head || head.appId !== key.appId) return null;
+    return inKeyReadTx<T | null>(ctx, head.appId, () => null, async (txCtx, app) => {
+      const task = await txCtx.db.agentTask.findUnique({ where: { id: taskId } });
+      return task && task.appId === app.id ? body(txCtx, { task, app }) : null;
+    });
   });
 }
 
@@ -1297,6 +1303,13 @@ export async function inTaskWriteTx<T>(
  * TRANSACTION context, so the authorization and state checks inside `act` see
  * exactly the row and the authority they depend on.
  */
+/** #5810: the refusal `refusal` of a task write, recorded first when the caller is a host key (`task_write`, with its code); returned for the caller to throw. */
+async function keyTaskWriteRefusal(ctx: Context, refusal: Error): Promise<Error> {
+  const key = appKeyCaller(ctx);
+  if (key) await recordedKeyCall(ctx.db as PrismaClient, key, 'task_write', () => Promise.reject(refusal), null).catch(() => undefined);
+  return refusal;
+}
+
 export async function mutateTask(
   ctx: Context,
   taskRef: string,
@@ -1312,7 +1325,9 @@ export async function mutateTask(
   instruction?: ActInstruction | null,
 ): Promise<TaskRow> {
   const readable = await loadReadableTask(ctx, taskRef);
-  if (!readable) throw notFound(taskRef);
+  // #5810 (cor:agt:070:07): no App key is admitted to a task write (resolveTaskActor needs a user and a key has none), so
+  // the key's whole call is this refusal, and a host key's refusal is recorded as a use, in a write of its own.
+  if (!readable) throw await keyTaskWriteRefusal(ctx, notFound(taskRef));
   // #2553: AT0 is the platform's own row; no operation changes it, and it reads as a task for every other purpose.
   if (readable.task.handle === PROJECT_ZERO_HANDLE) {
     throw taskError('TASK_PROJECT_ZERO_FIXED', 'AT0 ("No project") is the platform\'s reserved project; no operation changes it.', { taskId: taskRef });
@@ -2172,7 +2187,11 @@ export const agentTaskMutations = {
    * interim).
    */
   createAgentTask: async (_: unknown, { input, instruction }: { input: CreateInput; instruction?: ActInstruction | null }, ctx: Context, info?: GraphQLResolveInfo) => {
-    const p = await prepareTaskCreate(ctx, input);
+    // #5810 (cor:agt:070:07): an App key is never admitted here (the actor needs a user), so its call is a refusal, recorded as a `task_write` use.
+    const createKey = appKeyCaller(ctx);
+    const p = createKey
+      ? await recordedKeyCall(ctx.db as PrismaClient, createKey, 'task_write', () => prepareTaskCreate(ctx, input), null)
+      : await prepareTaskCreate(ctx, input);
     // #3323: the direction arm a create may need (naming its priority, blockers or properties for another owner).
     p.actor = withInstruction(p.actor, instruction);
     const made = await inTaskWriteTx(ctx, p.app, p.actor, p.refused, async (tx, txCtx, app) => {

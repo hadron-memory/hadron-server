@@ -9,6 +9,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../integrations/db/client.js';
 import { cleanDb } from '../../test/helpers.js';
+import { umbrellaProjectOf } from '../../test/umbrellaProject.js';
 import { generateId } from '../id.js';
 import { resolvers, type Context } from '../../api/graphql/schema/resolvers.js';
 import { taskStallTick } from '../../jobs/taskStallEvaluator.js';
@@ -42,11 +43,15 @@ beforeEach(async () => {
   anne = await worker('Anne');
 });
 
+let umbrella: string | null = null;
+beforeEach(() => { umbrella = null; });
+/** #5915: a top-level task is a project and raises no no-progress alarm, so an ordinary task that gets started sits under an umbrella. */
+const umbrellaOf = async () => (umbrella ??= await umbrellaProjectOf(db, app.id, ada.id, at('08:00')));
 type TaskData = Record<string, unknown>;
 const task = (data: TaskData) =>
   db.agentTask.create({ data: { appId: app.id, title: 'T', createdAt: at('09:00'), ...data }, select: { id: true } });
-const assignedToAnne = (assignedAt: string, extra: TaskData = {}) =>
-  task({ ownerWorkerId: ada.id, assigneeWorkerId: anne.id, assignedAt: at(assignedAt), createdAt: at(assignedAt), ...extra });
+const assignedToAnne = async (assignedAt: string, extra: TaskData = {}) =>
+  task({ ownerWorkerId: ada.id, assigneeWorkerId: anne.id, assignedAt: at(assignedAt), createdAt: at(assignedAt), ...(extra.status === 'started' && extra.parentTaskId === undefined ? { parentTaskId: await umbrellaOf() } : {}), ...extra });
 const startedByAnne = (extra: TaskData = {}) =>
   assignedToAnne('09:30', { status: 'started', startedAt: at('10:00'), ...extra });
 const drive = (t: string) =>
@@ -201,7 +206,7 @@ describe('#2648 — a stop signal never moves the deadline (pure)', () => {
   const input = (): StallInputs => ({
     task: { id: 'task', appId: 'app', status: 'started', parentTaskId: null, ownerWorkerId: 'ada', ownerUserId: null,
       assigneeWorkerId: 'anne', assigneeUserId: null, assignedAt: t('09:30'), startedAt: t('10:00'), createdAt: t('09:00'),
-      startBy: null, finishBy: t('12:00'), blocked: false, releasedAt: null },
+      startBy: null, finishBy: t('12:00'), blocked: false, releasedAt: null, isProject: false },
     openChildCount: 0, lastChildEndedAt: null, lastProgressAt: null, assigneeActivityAt: null, queuedAt: null, endedChildren: [],
   });
 
@@ -247,7 +252,7 @@ describe('#2648 — BLIND P3: clearing floors every ordinary window at the edit 
   const base = (): StallInputs => ({
     task: { id: 'task', appId: 'app', status: 'pending', parentTaskId: null, ownerWorkerId: 'ada', ownerUserId: null,
       assigneeWorkerId: null, assigneeUserId: null, assignedAt: null, startedAt: null, createdAt: at('10:00'),
-      startBy: null, finishBy: null, blocked: false, releasedAt: null },
+      startBy: null, finishBy: null, blocked: false, releasedAt: null, isProject: false },
     openChildCount: 0, lastChildEndedAt: null, lastProgressAt: null, assigneeActivityAt: null, queuedAt: at('10:00'), endedChildren: [],
     finishByEditedAt: at('11:30'),
   });
