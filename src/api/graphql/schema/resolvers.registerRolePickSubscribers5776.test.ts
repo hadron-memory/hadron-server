@@ -122,6 +122,22 @@ describe('#5776 step 3: the subscriber route', () => {
     expect(ids(await pick(admin.id))).toEqual([`WORKER:${s.w.id}`]);
   });
 
+  it('2c. a retired alarm kind never matches, and a closed reason is never read as a code (SEC10 P3s)', async () => {
+    await db.ticker.deleteMany({ where: { appId: app.id } });
+    const s = await subscriber('Sue');
+    // `alarm:retired.kind` is stored but not a writable alarm type: the code of that name finds no subscriber.
+    await mkTicker(app.id, TICKER, ['alarm:retired.kind']);
+    expect((await pick(admin.id, {}, app.id, 'retired.kind')).entries.every((e: any) => e.kind === 'USER')).toBe(true);
+    // A code spelled like a closed reason matches no ticker that merely carries that reason.
+    await db.ticker.deleteMany({ where: { appId: app.id } });
+    await mkTicker(app.id, TICKER, ['every-tick']);
+    expect((await pick(admin.id, {}, app.id, 'every-tick')).entries.every((e: any) => e.kind === 'USER')).toBe(true);
+    // Control: the writable alarm kind does route.
+    await db.ticker.deleteMany({ where: { appId: app.id } });
+    await mkTicker(app.id);
+    expect(ids(await pick(admin.id))).toEqual([`WORKER:${s.w.id}`]);
+  });
+
   it('3. two eligible subscribers are ordered by least recent assignment, then name', async () => {
     const [a, b, c] = [await subscriber('Anne'), await subscriber('Beth'), await subscriber('Cleo')];
     await lastAssigned(a.w, 5); await lastAssigned(b.w, 1);
