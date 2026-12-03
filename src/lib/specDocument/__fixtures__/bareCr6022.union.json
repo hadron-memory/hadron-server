@@ -1,0 +1,27 @@
+{
+  "command": "pnpm tsx scripts/spec-document-differential.ts --variant union --seeds 1,2,3 --count 8000 --max-len 8 --fixture <path>",
+  "variant": "union",
+  "alphabet": "3f3566e2",
+  "seeds": [
+    1,
+    2,
+    3
+  ],
+  "count": 8000,
+  "maxLen": 8,
+  "bodies": 24000,
+  "fixedPairs": 669,
+  "newOverEscapes": 63,
+  "regressions": [
+    {
+      "body": "x--><!-[\r<?<!<template><!<style>",
+      "reader": "commonmark.js",
+      "lfTwin": "x--><!-[\n<?<!<template><!<style>"
+    },
+    {
+      "body": "x--><!-[\r<?<!<template><!<style>",
+      "reader": "markdown-it",
+      "lfTwin": "x--><!-[\n<?<!<template><!<style>"
+    }
+  ]
+}

@@ -80,6 +80,7 @@ describe('mergeUsers audit actor registry', () => {
           OR (table_name = 'agent_tasks' AND column_name = 'assigned_by')
           OR (table_name = 'workers' AND column_name = 'retired_by')
           OR (table_name = 'ticker_subscriptions' AND column_name IN ('ended_by', 'via_grant_person_id', 'ended_via_grant_person_id'))
+          OR (table_name = 'worker_ticker_exclusions' AND column_name = 'ended_by')
           OR (table_name = 'app_grants' AND column_name = 'granted_by')
           OR (table_name = 'app_key_scopes' AND column_name IN ('granted_by_user_id', 'revoked_by_user_id'))
           OR (table_name = 'agent_team_hosts' AND column_name IN ('created_by_user_id', 'removed_by_user_id'))

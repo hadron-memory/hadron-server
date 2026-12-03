@@ -1384,8 +1384,8 @@ enum NodeContentValidationReporterKind {
 ///   - `abstract`: agent-generated summaries (chat summaries, topic abstracts); retrieval flows search them first.
 ///   - `chat`: chat sessions and messages.
 ///   - `data`: the structured payload is the artifact; there is no human-written body.
-///   - `info` (the default): reference content such as articles, guides and extracted facts.
-///   - `record`: stored data that is mostly appended to, such as user profiles and event logs.
+///   - `info` (the default): content whose value is what it says, such as articles, guides and extracted facts.
+///   - `record`: an artifact whose value is that it happened (an audit trail), such as event logs (#909).
 ///   - `reference`: pointers to external sources or to other memories, such as papers, URLs and asset references.
 ///   - `system`: an agent's internal configuration, such as conversation designs, stages and topics; usually in
 ///     an Agent's system memory and hidden from end-user search. Every node that defines an Agent is `system`,
@@ -2160,6 +2160,17 @@ model Session {
   pendingCheckpointNodeId String?     @map("pending_checkpoint_node_id")
   /// #5532: when a checkpoint was last handed over (for troubleshooting; the node itself is never touched).
   checkpointTakenAt DateTime?         @map("checkpoint_taken_at")
+  /// #5857 (H1, plans:mcp-scale): the friendly name a chat can pass as `session` instead of the id. Minted by the SERVER in
+  /// the call that opens the session (never chosen by a client, never minted by a lookup), unique per user among OPEN
+  /// sessions (partial unique index `sessions_user_handle_open_uniq`, raw SQL). Resolved as (user, handle), so it is
+  /// never a credential and a pure App key (no user) cannot name a session by it. Null for a session with no user and
+  /// for every row from before this column.
+  handle            String?
+  /// #5857: the organization / scope this session selected through `hadron_set_active_org` / `_scope` on the sessionless
+  /// path (the session's App and memory are `appId` / `memoryId`). Plain pointers, re-authorized on every load like
+  /// a stored client selection: a storage row is never a grant. Null when none was selected.
+  selectedOrganizationId String?      @map("selected_organization_id")
+  selectedScopeId   String?           @map("selected_scope_id")
   /// First end wins. NULL on legacy ended rows is exposed as unknown, never backfilled.
   endReason         SessionEndReason? @map("end_reason")
   /// #3818 V25: immediate successor stamped by the same bind transaction; disclosure is independently gated on read.
@@ -4962,6 +4973,8 @@ model Worker {
   availability         WorkerAvailability?
   /// #1747 — ticker subscriptions, wake settings, delivery record, grants held.
   tickerSubscriptions  TickerSubscription[]
+  /// #5899 — tickers this worker ended for itself (a durable opt-out that outlives a role-list refresh).
+  tickerExclusions     WorkerTickerExclusion[]
   wakeSettings         WorkerWakeSettings?
   deliveryChannels     WorkerDeliveryChannel[]
   deliveryTicks        WorkerDeliveryTick[]
@@ -9392,6 +9405,7 @@ model Ticker {
 
   app           App                  @relation(fields: [appId], references: [id], onDelete: Cascade)
   subscriptions TickerSubscription[]
+  exclusions    WorkerTickerExclusion[]
   deliveryTicks WorkerDeliveryTick[]
 
   @@unique([appId, slug], map: "tickers_app_slug_uniq")
@@ -9511,6 +9525,45 @@ model TickerSubscription {
   @@index([workerId])
   @@index([tickerId])
   @@map("ticker_subscriptions")
+}
+
+/// #5899 (hrn:node:hadronmemory.com:specs:cor:agt:080:20): one worker's own opt-out from one ticker. A worker may end its own subscription to ANY ticker of
+/// its App, including one its role Agent's list supplies; the list is the mold and the worker is fine-tuned. A live row
+/// suppresses BOTH sources (the worker's own subscription and the list) for that worker and ticker, in the wake
+/// resolution, and nowhere else: the Agent's list, other workers and other Apps are untouched.
+///
+/// Relationships: belongs to a Worker and a Ticker of the SAME App (the writer checks it under both row locks), deleted with
+/// either. At most one LIVE row per (worker, ticker) (partial unique index). Ended rows stay as history: who ended it, when,
+/// and why (`RESUBSCRIBED` when a later subscribe cleared it, `TICKER_DELETED`, `WORKER_RETIRED`).
+///
+/// Behaviour: made only by the worker itself ending its own subscription (never by a holder, a manager or the grant: other
+/// workers' authority is unchanged). Cleared by any successful subscribe of that worker to that ticker. A list refresh, a
+/// session restart and a worker's re-cast never clear it. Whether removing the ticker from the list and adding it back keeps
+/// it is open (QBW) and not decided here.
+///
+/// Raw SQL (prisma/worker-ticker-exclusion-invariants.sql): the live-unique index and the shape CHECK.
+model WorkerTickerExclusion {
+  id               String    @id @default(cuid())
+  workerId         String    @map("worker_id")
+  tickerId         String    @map("ticker_id")
+  createdAt        DateTime  @default(now()) @map("created_at")
+  createdBy        String?   @map("created_by")
+  createdByWorkerId String?  @map("created_by_worker_id")
+  createdByAgentId String?   @map("created_by_agent_id")
+  endedAt          DateTime? @map("ended_at")
+  endedReason      String?   @map("ended_reason")
+  endedBy          String?   @map("ended_by")
+  endedByWorkerId  String?   @map("ended_by_worker_id")
+  endedByAgentId   String?   @map("ended_by_agent_id")
+  /// The individual subscription the opting-out end ended in the same act, when there was one (a plain id, like the `…By` columns; null for a role-list-only end). A repeat of the end answers that row.
+  endedSubscriptionId String? @map("ended_subscription_id")
+
+  worker Worker @relation(fields: [workerId], references: [id], onDelete: Cascade)
+  ticker Ticker @relation(fields: [tickerId], references: [id], onDelete: Cascade)
+
+  @@index([workerId])
+  @@index([tickerId])
+  @@map("worker_ticker_exclusions")
 }
 
 /// One worker's own wake settings: whether a mention wakes it at once, and an optional pause during which
