@@ -14,6 +14,7 @@ import { WORKER_SIGNATURE_DEFAULTS } from '../workerSignature.js';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../integrations/db/client.js';
 import { cleanDb } from '../../test/helpers.js';
+import { umbrellaProjectOf } from '../../test/umbrellaProject.js';
 import { generateId } from '../id.js';
 import { resolvers, type Context } from '../../api/graphql/schema/resolvers.js';
 import { taskStallTick } from '../../jobs/taskStallEvaluator.js';
@@ -57,11 +58,17 @@ beforeEach(async () => {
 
 // ── Fixtures ───────────────────────────────────────────────────────────────
 
+let umbrella: string | null = null;
+beforeEach(() => { umbrella = null; });
+/** #5915: a top-level task is a project and raises no no-progress alarm, so an ordinary task that gets started sits under an umbrella. */
+const umbrellaOf = async () => (umbrella ??= await umbrellaProjectOf(db, app.id, ada.id, at('08:00')));
 type TaskData = Record<string, unknown>;
 const task = (data: TaskData) =>
   db.agentTask.create({ data: { appId: app.id, title: 'T', createdAt: at('09:00'), ...data }, select: { id: true } });
-const assignedToAnne = (assignedAt: string, extra: TaskData = {}) =>
-  task({ ownerWorkerId: ada.id, assigneeWorkerId: anne.id, assignedAt: at(assignedAt), createdAt: at(assignedAt), ...extra });
+const assignedToAnne = async (assignedAt: string, extra: TaskData = {}) => {
+  const { nest, ...rest } = extra;
+  return task({ ownerWorkerId: ada.id, assigneeWorkerId: anne.id, assignedAt: at(assignedAt), createdAt: at(assignedAt), ...((nest || rest.status === 'started') && rest.parentTaskId === undefined ? { parentTaskId: await umbrellaOf() } : {}), ...rest });
+};
 const startedByAnne = (startedAt: string, extra: TaskData = {}) =>
   assignedToAnne('09:30', { status: 'started', startedAt: at(startedAt), ...extra });
 const drive = (w: { id: string }, t: string) =>
@@ -86,7 +93,7 @@ const roster = async (t: string) => new Map((await loadTeamRoster(db, app.id, at
 
 /** A not-started alarm on Anne's root task (assigned 10:00): chain [Ada, manager], row 1 due 10:30. */
 async function notStartedAlarm() {
-  const t = await assignedToAnne('10:00');
+  const t = await assignedToAnne('10:00', { nest: true }); // it gets started later (#5915)
   await tick('10:15');
   const [alarm] = await alarms('stall.not-started');
   expect(await rows(alarm.id)).toHaveLength(2);
@@ -460,7 +467,7 @@ describe('#2200 — stallCandidates({ episodesRunning }) is a superset of the de
     task: {
       id: 'T', appId: 'A', status: w.status, parentTaskId: null,
       ownerWorkerId: 'owner', ownerUserId: null, assigneeWorkerId: w.assignee, assigneeUserId: null,
-      startBy: null, assignedAt: w.assignedAt, startedAt: w.startedAt, createdAt: w.t0,
+      startBy: null, assignedAt: w.assignedAt, startedAt: w.startedAt, createdAt: w.t0, isProject: false,
     },
     openChildCount: w.openChildren,
     lastChildEndedAt: w.lastChildEndedAt,

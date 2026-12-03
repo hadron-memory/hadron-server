@@ -23,7 +23,7 @@ import { settleRepairNotices } from './hostRepairNotice.js';
 import { taskStallTick } from '../../jobs/taskStallEvaluator.js';
 import { readFileSync } from 'node:fs';
 import { RELAUNCH_FAILED_REASONS, RELAUNCH_REFUSED_REASONS } from '../workerTerminal.js';
-import { CHOSEN_STATE_REASONS } from './relaunchStuck.js';
+import { CHOSEN_STATE_REASONS, evaluateRelaunchStuck } from './relaunchStuck.js';
 import { pendingTaskWakes } from './taskWakes.js';
 
 vi.mock('../../integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
@@ -83,6 +83,36 @@ const code = async (p: Promise<unknown>) => {
 const posts = async () =>
   (await db.node.findMany({ where: { messageChannelId: channel.id, nodeType: 'chat-message' }, orderBy: { seq: 'asc' } })) as any[];
 const readEvents = (c: Context) => Q.agentTeamEvents({}, { appRef: app.id, types: [TYPE] }, c);
+/**
+ * A client whose FIRST call of `model.method` is followed by `then`, so a change can land between two reads of one pass
+ * (#5867: between the pass's read and `raise()`). Everything else passes through to the real client.
+ */
+const withSeam = (model: string, method: string, then: () => Promise<void>) => {
+  let fired = false;
+  const bound = (target: any, prop: string | symbol) => {
+    const value = Reflect.get(target, prop, target);
+    return typeof value === 'function' ? value.bind(target) : value;
+  };
+  return new Proxy(db, {
+    get(target, prop) {
+      if (prop !== model) return bound(target, prop);
+      const delegate = Reflect.get(target, prop, target) as any;
+      return new Proxy(delegate, {
+        get(d, name) {
+          if (name !== method) return bound(d, name);
+          return async (...args: unknown[]) => {
+            const result = await d[name](...args);
+            if (!fired) {
+              fired = true;
+              await then();
+            }
+            return result;
+          };
+        },
+      });
+    },
+  }) as typeof db;
+};
 
 beforeEach(async () => {
   vi.useFakeTimers({ toFake: ['Date'], now: at(-10) });
@@ -373,7 +403,7 @@ describe('acceptance 8: the per-App limit', () => {
 
   it('a participant who does not manage the App, and a host key, are refused with nothing written', async () => {
     expect(await code(set(5, ctx(member.id)))).toBe('APP_MANAGER_REQUIRED');
-    expect(await code(set(5, keyCtx()))).not.toBe('OK');
+    expect(await code(set(5, keyCtx()))).toBe('APP_NOT_FOUND'); // a host key is no participant: the App answers as one it cannot see (the exact code, #5867);
     expect((await read()).relaunchAlarmMinutes).toBe(60);
     expect(await db.agentTaskStallSchedule.count({ where: { appId: app.id } })).toBe(0);
   });
@@ -425,6 +455,147 @@ describe('acceptance 10 (hold): the #4247 notice is unchanged, and the alarm pos
     const all = await posts();
     expect(all).toHaveLength(1);
     expect(all[0].content).toMatch(/^Kit is dark on Orca One and was not relaunched \(attempt 1\): .+\.$/);
+  });
+});
+
+describe('#5867 pins: the limit boundary', () => {
+  it('an episode open exactly `limit` minutes raises nothing; one millisecond more raises it', async () => {
+    await send(0, [refused(0)]);
+    await taskStallTick(db, at(60));
+    expect(await alarms()).toEqual([]);
+    await taskStallTick(db, new Date(at(60).getTime() + 1));
+    expect(await alarms()).toHaveLength(1);
+  });
+});
+
+describe('#5867 pins: raise() re-judges under its lock', () => {
+  it('an episode ended after the pass read it raises nothing', async () => {
+    await send(0, [refused(0)]);
+    const seam = withSeam('relaunchStuckEpisode', 'findMany', async () => {
+      await db.relaunchStuckEpisode.updateMany({ where: { workerId: kit.id, endedAt: null }, data: { endedAt: at(30) } });
+    });
+    expect(await evaluateRelaunchStuck(seam, at(61))).toEqual([]);
+    expect(await alarms()).toEqual([]);
+  });
+
+  it('an App uninstalled after the pass read its episodes raises nothing', async () => {
+    await send(0, [refused(0)]);
+    const seam = withSeam('relaunchStuckEpisode', 'findMany', async () => {
+      await db.app.update({ where: { id: app.id }, data: { uninstalledAt: at(30) } });
+    });
+    expect(await evaluateRelaunchStuck(seam, at(61))).toEqual([]);
+    expect(await alarms()).toEqual([]);
+  });
+
+  it('a limit changed after the pass read it is the limit the alarm and its wake step carry', async () => {
+    await send(0, [refused(0)]);
+    const seam = withSeam('agentTaskStallSchedule', 'findUnique', async () => {
+      await db.agentTaskStallSchedule.upsert({ where: { appId: app.id }, create: { appId: app.id, relaunchAlarmMinutes: 80 }, update: { relaunchAlarmMinutes: 80 } });
+    });
+    const [id] = await evaluateRelaunchStuck(seam, at(90));
+    expect(id).toBeTruthy();
+    expect((await db.agentTaskStallSchedule.findUniqueOrThrow({ where: { appId: app.id } })).relaunchAlarmMinutes).toBe(80); // the seam fired
+    const [a] = await alarms();
+    expect(a.payload).toEqual({ repair: 'RELAUNCH_REFUSED', repairReason: 'NO_LAUNCHER_PROFILE', limitMinutes: 80 });
+    expect((await scheduleOf(a.id)).map((r) => r.dueAt.getTime())).toEqual([at(90).getTime(), at(170).getTime()]);
+  });
+});
+
+describe('#5867 pins: the limit raised after the pass read it', () => {
+  it('a limit raised after the pass read it, so the episode is no longer past it, raises nothing this pass', async () => {
+    await send(0, [refused(0)]);
+    const seam = withSeam('agentTaskStallSchedule', 'findUnique', async () => {
+      await db.agentTaskStallSchedule.upsert({ where: { appId: app.id }, create: { appId: app.id, relaunchAlarmMinutes: 120 }, update: { relaunchAlarmMinutes: 120 } });
+    });
+    expect(await evaluateRelaunchStuck(seam, at(90))).toEqual([]);
+    expect((await db.agentTaskStallSchedule.findUniqueOrThrow({ where: { appId: app.id } })).relaunchAlarmMinutes).toBe(120); // the seam fired
+    expect(await alarms()).toEqual([]);
+    // The next pass reads 120, and raises past it, with that limit.
+    expect(await evaluateRelaunchStuck(db, at(121))).toHaveLength(1);
+    expect((await alarms())[0].payload).toMatchObject({ limitMinutes: 120 });
+  });
+});
+
+describe('#5867 pins: the episode write never costs the host its report', () => {
+  // Per-run names: parallel test runs each have their own database, but a leftover from a crashed run must never collide.
+  const FN = `zz_relaunch_stuck_failure_${randomBytes(4).toString('hex')}`;
+  const failTheWrite = async (sqlstate?: string) => {
+    await db.$executeRawUnsafe(`CREATE OR REPLACE FUNCTION ${FN}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'forced'${sqlstate ? ` USING ERRCODE = '${sqlstate}'` : ''}; END $$`);
+    await db.$executeRawUnsafe(`CREATE TRIGGER ${FN} BEFORE INSERT ON relaunch_stuck_episodes FOR EACH ROW EXECUTE FUNCTION ${FN}()`);
+  };
+  const restore = async () => {
+    await db.$executeRawUnsafe(`DROP TRIGGER IF EXISTS ${FN} ON relaunch_stuck_episodes`);
+    await db.$executeRawUnsafe(`DROP FUNCTION IF EXISTS ${FN}()`);
+  };
+
+  it('a failing episode write leaves the terminal report stored and answered OK, opens no episode, and says so (ids and the error class only)', async () => {
+    await failTheWrite();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      const r = await send(0, [refused(0), { worker: boss.id, status: 'busy', prompt: 'not_empty', reason: null, lastTurnAt: at(0), checkedAt: at(0) }]);
+      expect(r.refused).toEqual([]);
+      expect(r.stored.map((x: { id: string }) => x.id).sort()).toEqual([kit.id, boss.id].sort());
+      expect((await db.worker.findUniqueOrThrow({ where: { id: kit.id } })).terminal).toMatchObject({ repair: 'RELAUNCH_REFUSED' });
+      expect(await db.relaunchStuckEpisode.count()).toBe(0);
+      const lines = warn.mock.calls.map((c) => String(c[0])).filter((l) => l.includes('relaunch_stuck.note_failed'));
+      expect(lines).toHaveLength(1);
+      const logged = JSON.parse(lines[0]);
+      expect(logged).toMatchObject({ event: 'relaunch_stuck.note_failed', appId: app.id, workerId: kit.id });
+      expect(Object.keys(logged).sort()).toEqual(['appId', 'code', 'error', 'event', 'workerId']); // never the message, which can carry row values
+    } finally {
+      warn.mockRestore();
+      await restore();
+    }
+  });
+
+  // A serialization conflict (or a deadlock, or a timeout) is not the episode row's fault: the savepoint must not swallow it,
+  // or nothing retries and the episode is never opened (#5933 BLIND F1). It propagates, and the host's report is retried whole.
+  it.each([['40001'], ['40P01'], ['55P03'], ['57014']])('a transient failure (SQLSTATE %s) in the episode write is NOT swallowed: the report is not stored, no episode', async (sqlstate) => {
+    await failTheWrite(sqlstate);
+    try {
+      // The error is the episode write's own (the trigger's message), not a different failure further on.
+      await expect(send(0, [refused(0)])).rejects.toMatchObject({ message: expect.stringMatching(/forced/) });
+      expect((await db.worker.findUniqueOrThrow({ where: { id: kit.id } })).terminal).toBeNull();
+      expect(await db.relaunchStuckEpisode.count()).toBe(0);
+    } finally {
+      await restore();
+    }
+  });
+});
+
+describe('#5867 pins: the rest of the review list', () => {
+  it('an empty chain raises the alarm with the warning, and wakes no one', async () => {
+    await db.worker.update({ where: { id: kit.id }, data: { reportsToWorkerId: null } });
+    await db.orgMember.deleteMany({ where: { organizationId: org.id } });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      await send(0, [refused(0)]);
+      await tick(61);
+      const [a, ...rest] = await alarms();
+      expect(rest).toEqual([]);
+      expect(a.chain).toEqual([]);
+      expect(await scheduleOf(a.id)).toEqual([]);
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(JSON.parse(String(warn.mock.calls[0][0]))).toEqual({ event: 'relaunch_stuck.chain_empty', appId: app.id, workerId: kit.id, eventId: a.id });
+      for (const w of [mara, boss]) expect((await pendingTaskWakes(db, [w.id], at(62))).get(w.id)).toBeUndefined();
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('a stay-down report after the raise neither moves the episode clock nor raises a second alarm', async () => {
+    await send(0, [refused(0)]);
+    await tick(61);
+    const [first] = await alarms();
+    await send(90, [failed(90, 'LAUNCH_EXIT_NONZERO', 2)]);
+    await tick(91);
+    await tick(300);
+    const all = await alarms();
+    expect(all.map((a) => a.id)).toEqual([first.id]);
+    expect(all[0].payload).toEqual({ repair: 'RELAUNCH_REFUSED', repairReason: 'NO_LAUNCHER_PROFILE', limitMinutes: 60 }); // as raised
+    const [ep] = await db.relaunchStuckEpisode.findMany({ where: { workerId: kit.id } });
+    expect(ep.openedAt).toEqual(at(0));
+    expect(ep.endedAt).toBeNull();
   });
 });
 

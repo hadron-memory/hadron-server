@@ -13,7 +13,7 @@ import { refNamesNothing } from '../../../lib/entityRef/refNamesNothing.js';
 import { UrnNotQualifiedError, UrnParseError } from '../../../lib/urn.js';
 import { currentActor } from '../../../lib/requestActor.js';
 import { loadGrantSignatureStatuses, type GrantSignatureStatusView, type GrantSignatureView } from '../../../lib/signing/grantStatus.js';
-import { clampListTake, type Context } from './resolvers.helpers.js';
+import { clampListTake, recordedKeyRead, type Context } from './resolvers.helpers.js';
 import { loadApp, resolveTaskActor } from './resolvers.agentTask.js';
 import { resolveRevisionEditor } from './resolvers.types.js';
 
@@ -55,7 +55,7 @@ export async function resolveGrantPerson(ctx: Context): Promise<string | null> {
 }
 
 export const grantQueries = {
-  grant: async (_p: unknown, { ref }: { ref: string }, ctx: Context) => {
+  grant: recordedKeyRead(async (_p: unknown, { ref }: { ref: string }, ctx: Context) => {
     const reader = await resolveGrantReader(ctx);
     if (!reader) return null;
     // #3709: the ref is a bare id or an `hrn:grant:<root>:<app-slug>:<grant-id>` URN —
@@ -76,17 +76,17 @@ export const grantQueries = {
       return null;
     }
     return getGrantForWorker(ctx.db, reader, id);
-  },
-  grants: async (_p: unknown, { limit, offset }: { limit?: number | null; offset?: number | null }, ctx: Context) => {
+  }),
+  grants: recordedKeyRead(async (_p: unknown, { limit, offset }: { limit?: number | null; offset?: number | null }, ctx: Context) => {
     const reader = await resolveGrantReader(ctx);
     if (!reader) return { items: [], total: 0 };
     return listGrantsForWorker(ctx.db, reader, { take: clampListTake(limit), skip: Math.max(0, offset ?? 0) });
-  },
-  myGrants: async (_p: unknown, { limit, offset }: { limit?: number | null; offset?: number | null }, ctx: Context) => {
+  }),
+  myGrants: recordedKeyRead(async (_p: unknown, { limit, offset }: { limit?: number | null; offset?: number | null }, ctx: Context) => {
     const userId = await resolveGrantPerson(ctx);
     if (!userId) return { items: [], total: 0 };
     return listGrantsForPerson(ctx.db, userId, { take: clampListTake(limit), skip: Math.max(0, offset ?? 0) });
-  },
+  }),
 };
 
 type StatusBatch = { pending: Map<string, Array<(v: GrantSignatureStatusView) => void>>; failures: Array<(e: unknown) => void> };
