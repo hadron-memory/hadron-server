@@ -1325,9 +1325,13 @@ function markedFenceUnder(text: string, from: number, to: number): number {
     if (/^ {0,3}(?:`{3,}|~{3,}|<)/.test(line)) return -1;
     const item = /^( {0,3})([-*+]|\d{1,9}[.)])([ \t]*)/.exec(line);
     if (item !== null && /^(?:[ \t]|\r?$)/.test(line.slice(item[1].length + item[2].length))) {
-      // Content starts after the marker and the blanks that follow it (one to four; five or more is indented code, so the column is one past the marker).
-      const gap = item[3].length;
-      listedCol = item[1].length + item[2].length + (gap >= 1 && gap <= 4 ? gap : 1);
+      // Content starts after the marker and the blanks that follow it (one to four columns; five or more is indented code, so the column is one past
+      // the marker). A tab advances to the next multiple of four (CommonMark), so the blanks are measured in columns, not characters.
+      const markerEnd = item[1].length + item[2].length;
+      let col = markerEnd;
+      for (const ch of item[3]) col = ch === '\t' ? col + 4 - (col % 4) : col + 1;
+      const gap = col - markerEnd;
+      listedCol = markerEnd + (gap >= 1 && gap <= 4 ? gap : 1);
     }
     if (e === -1) return -1;
     s = e + 1;

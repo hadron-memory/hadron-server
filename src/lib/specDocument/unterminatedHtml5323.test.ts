@@ -61,6 +61,10 @@ describe('#5323 a fence that only marked opens under a line-head type 1 end tag 
     ['behind a bare `<!`, a closed fence above the end tag', '<!\n\n```\n```\n</textarea>\n§~§~§~'],
     // #5465 item 3: a fence indented less than the list item's content column is no content of the item.
     ['after a list item, a fence under the content column', '</textarea>\n- a\n §~§~§~'],
+    // #5465 (Jamir F1): a tab after the marker advances to a tab stop, so the content column is 4 and a fence indented less is not the item's content.
+    ['after a tabbed list item, a fence under the content column', '</textarea>\n-\ta\n  §~§~§~'],
+    ['after a tabbed ordered item, a fence under the content column', '</textarea>\n1.\ta\n   §~§~§~'],
+    ['after a space-then-tab list item, a fence under the content column', '</textarea>\n- \ta\n   §~§~§~'],
   ] as Array<[string, string]>)('%s', (_label, template) => {
     const body = template.replace(/§/g, '');
     const out = escapeUnterminatedHtml(body);
