@@ -13,6 +13,7 @@ import type { HadronJwtPayload } from '../auth/jwt.js';
 import { canImpersonate, type ImpersonationContext } from '../lib/auth/impersonation.js';
 import { LIVE_ORG_MEMBERSHIP } from '../lib/auth/liveOrgMembership.js';
 import { publishActor, publishUser } from '../lib/requestActor.js';
+import { oauthClientIdFromIssuedVia } from '../auth/oauthIssuedVia.js';
 
 export interface AuthContext {
   /** Server-owned, captured before active-App/session selection; never read from request arguments. */
@@ -494,6 +495,7 @@ async function resolveUserApiKey(
   // absent — App resolution for user credentials happens at the MCP
   // boundary per FR-020, not in auth middleware.
   const validatedRoles = validatedUserRoles(user.roles);
+  const oauthClientId = oauthClientIdOf(userApiKey);
 
   return {
     userId: user.id,
@@ -508,7 +510,7 @@ async function resolveUserApiKey(
     ...(userApiKey.oauthScopes.length > 0
       ? { oauthScopes: userApiKey.oauthScopes }
       : {}),
-    ...(oauthClientIdOf(userApiKey) ? { oauthClientId: oauthClientIdOf(userApiKey) } : {}),
+    ...(oauthClientId ? { oauthClientId } : {}),
   };
 }
 
@@ -517,10 +519,8 @@ async function resolveUserApiKey(
  * undefined for any other key, including one minted by an OAuth-issued key (see `AuthContext.oauthClientId`).
  */
 function oauthClientIdOf(key: { issuedVia: string | null; mintedByKeyId: string | null }): string | undefined {
-  const { issuedVia } = key;
-  if (key.mintedByKeyId !== null || !issuedVia?.startsWith('oauth:')) return undefined;
-  const clientId = issuedVia.slice('oauth:'.length);
-  return clientId.length > 0 ? clientId : undefined;
+  // #5475 item 7: the prefix and its parse live in one place, shared with the OAuth exchange that writes it.
+  return key.mintedByKeyId !== null ? undefined : oauthClientIdFromIssuedVia(key.issuedVia);
 }
 
 /**
