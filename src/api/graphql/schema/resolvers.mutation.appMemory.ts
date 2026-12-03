@@ -658,7 +658,7 @@ export const appMemoryMutations = {
           where: { id: app.id }, select: { id: true, organizationId: true, ownerUserId: true, deletedAt: true, uninstalledAt: true },
         });
         if (!liveApp || liveApp.deletedAt) throw authorizationDenied();
-        await requireAttachMembership(txCtx, liveApp);
+        await requireAttachAccess(txCtx, liveApp);
         if (liveApp.uninstalledAt) {
           throw new GraphQLError('This App has been uninstalled and cannot be written to.', { extensions: { code: 'APP_UNINSTALLED' } });
         }
@@ -847,7 +847,7 @@ async function resolveAttachApp(ctx: Context, appRef: string) {
     where: { id: appId }, select: { id: true, organizationId: true, ownerUserId: true, deletedAt: true, uninstalledAt: true },
   });
   if (app.deletedAt) throw authorizationDenied();
-  await requireAttachMembership(ctx, app);
+  await requireAttachAccess(ctx, app);
   if (app.uninstalledAt) {
     throw new GraphQLError('This App has been uninstalled and cannot be written to.', { extensions: { code: 'APP_UNINSTALLED' } });
   }
@@ -860,7 +860,7 @@ async function resolveAttachApp(ctx: Context, appRef: string) {
  * (`isUserOwnerOfApp`, cor:dmo:060:20). An organization's App admits members only. No platform-admin bypass. The picker
  * door reaches this through `resolveAttachApp`, so both doors keep one admit set.
  */
-async function requireAttachMembership(
+async function requireAttachAccess(
   ctx: Context,
   app: { id: string; organizationId: string | null; ownerUserId: string | null },
 ): Promise<void> {
