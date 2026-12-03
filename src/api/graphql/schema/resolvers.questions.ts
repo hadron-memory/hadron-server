@@ -48,6 +48,7 @@ import { resolveNodeRefForCaller } from './resolvers.nodeRefAccess.js';
 import { resolveNodeUrnField } from './resolvers.types.js';
 import { withAuthorizedMemoryTx } from './authorizedTx.js';
 import { identitiesOf, mergeLinksFrom, survivorOf, survivorsOf } from '../../../lib/userMerges.js';
+import { generateId } from '../../../lib/id.js';
 import { writeNodeCore } from './resolvers.mutation.node.js';
 import { loadCommentActor, type CommentActorRef } from './resolvers.comments.js';
 import { NodeNotFoundError } from '../../../lib/entityRef/errors.js';
@@ -876,7 +877,7 @@ export const questionMutations = {
       }
       await assertDecidersEligible(tx, log.memoryId, deciders);
 
-      const assignee = input.assignee == null ? null : (await survivors(tx, [input.assignee]))[0];
+      const assignee = input.assignee == null ? null : (await survivors(tx, [await assigneeWriteId(tx, input.assignee)]))[0];
       const n = (await highWaterN(tx, logRow, logData)) + 1;
       const code = questionCode(logData.prefix, n);
       const loc = questionLoc(logRow.loc, code);
@@ -970,7 +971,7 @@ export const questionMutations = {
       if (patch.neededBy !== undefined) next.neededBy = patch.neededBy ?? null;
       if (patch.defaultAction !== undefined) next.defaultAction = patch.defaultAction ?? null;
       if (patch.assignee !== undefined) {
-        next.assignee = patch.assignee == null ? null : (await survivors(tx, [patch.assignee]))[0];
+        next.assignee = patch.assignee == null ? null : (await survivors(tx, [await assigneeWriteId(tx, patch.assignee)]))[0];
       }
       if (patch.blocks != null) next.blocks = patch.blocks;
       if (patch.sources != null) next.sources = patch.sources;
@@ -1307,13 +1308,43 @@ function foldFilterMiss(error: unknown): typeof NOTHING {
   throw error;
 }
 
+/** #5887 (cor:api:140:00): a user ref is an id or an `hrn:user:` URN; anything else (a bare handle included) is URN_NOT_QUALIFIED. */
+function assertUserRefShape(ref: string): string {
+  const trimmed = ref.trim();
+  if (isIdShape(trimmed)) return trimmed;
+  let user = false;
+  try { user = parseUrnV2(trimmed).type === 'user'; } catch { /* not a URN: refused below */ }
+  if (!user) throw new UrnNotQualifiedError(ref);
+  return trimmed;
+}
+
+/**
+ * #5887 (cor:api:140:00, :01, :02): the assignee an `askQuestion` / `amendQuestion` names, an id or `hrn:user:<handle>`.
+ * The shape is judged first (`assertUserRefShape`, as `askerWorkerFilterId` does). A well-formed ref that names no live
+ * user (absent, soft-deleted) becomes a fresh random id, so it fails the decider check exactly as an unknown id does and
+ * the ref is never carried further; the refusal never quotes it. The answers carry the same code, message and extensions
+ * for every miss; the response time of a lookup against a skipped one is not equalised. Runs after the log write gate and
+ * before the decider check. Soft-deleted users are excluded by default.
+ */
+async function assigneeWriteId(db: Parameters<typeof resolveUserRef>[0], ref: string): Promise<string> {
+  const trimmed = assertUserRefShape(ref);
+  if (isIdShape(trimmed)) return trimmed;
+  try { return (await resolveUserRef(db, trimmed)).id; } catch (e) {
+    if (e instanceof UrnNotQualifiedError || e instanceof UrnParseError) throw e;
+    if (refNamesNothing(e, { ambiguousNamesNothing: true })) return generateId();
+    throw e;
+  }
+}
+
 /**
  * #5280: `assigneeRef`, a user by PK or `hrn:user:<handle>`. Identity only, soft-deleted rows included, as the PK compare it
  * replaces: the answer is computed over the questions the caller can already read, so a user the caller shares nothing with
  * answers exactly as one that does not exist (an empty match).
  */
 async function assigneeFilterId(ctx: Context, ref: string): Promise<FilterId> {
-  try { return (await resolveUserRef(ctx.db, ref, { includeDeleted: true })).id; } catch (e) { return foldFilterMiss(e); }
+  // #5887 (cor:api:140:00): a bare handle is no user ref; the shape is judged first, as for `askedByWorkerRef`.
+  const trimmed = assertUserRefShape(ref);
+  try { return (await resolveUserRef(ctx.db, trimmed, { includeDeleted: true })).id; } catch (e) { return foldFilterMiss(e); }
 }
 
 /**

@@ -324,7 +324,7 @@ const QUESTION_FIELDS = {
   whyNow: z.string().optional().describe('Why this needs an answer now.'),
   priority: PRIORITY.optional().describe('How urgent it is. Default NORMAL.'),
   tier: TIER.optional().describe('How settled an answer must be: ANSWERED, APPROVED or SIGNED.'),
-  assignee: z.string().optional().describe('Optional; a user id among the question\'s deciders; leave empty and the question goes to your holder.'),
+  assignee: z.string().optional().describe('Optional; a user id or an hrn:user: URN among the question\'s deciders; leave empty and the question goes to your holder.'),
   neededBy: z.string().optional().describe('When an answer is needed, as an ISO date-time.'),
   defaultAction: z.string().optional().describe('What happens if no one answers in time.'),
   blocks: refs('What this question blocks'),

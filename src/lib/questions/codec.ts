@@ -343,7 +343,6 @@ export function checkQuestion(
     throw questionError(
       'QUESTION_ASSIGNEE_NOT_DECIDER',
       `The assignee must be one of the question's deciders: only a decider can answer it.`,
-      { userId: d.assignee },
     );
   }
   for (const [i, entry] of d.answers.entries()) {

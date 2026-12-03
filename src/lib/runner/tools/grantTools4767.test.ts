@@ -141,7 +141,8 @@ describe('hadron_withdraw_grant (#4767)', () => {
     const app2Run = await mintRun(w.app2Id, w.agentId);
     const wrongApp = { ...ctxOf(run), principal: runContext(db, app2Run) };
     expect(await refused(hadronWithdrawGrant.execute(wrongApp, { grantId: id }))).toBe('APP_NOT_FOUND');
-    const noAgent = { ...ctxOf(run), run: { ...run, agentId: null } as AppRun };
+    // #3919: AppRun.agentId is required, so an agentless run can only be built by hand; the guard is kept for such a context.
+    const noAgent = { ...ctxOf(run), run: { ...run, agentId: null } as unknown as AppRun };
     expect(await refused(hadronWithdrawGrant.execute(noAgent, { grantId: id }))).toBe('APP_NOT_FOUND');
     const notRun = { ...ctxOf(run), principal: { ...runContext(db, run), clientId: 'other' } };
     expect(await refused(hadronWithdrawGrant.execute(notRun as never, { grantId: id }))).toBe('APP_NOT_FOUND');
