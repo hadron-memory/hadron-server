@@ -655,9 +655,15 @@ describe('#5893 the raise accounts for the worker session activity committed bef
       }, { timeout: 20_000 });
       await updated.opened;
     });
-    const raised = await evaluateRelaunchStuck(seam, at(61));
-    release.open();
-    await writer;
+    const error = vi.spyOn(console, 'error');
+    let raised: string[];
+    try {
+      raised = await evaluateRelaunchStuck(seam, at(61)).finally(() => release.open());
+      await writer;
+      expect(error).not.toHaveBeenCalled(); // a refused lock is a quiet "not this pass", never a failed raise
+    } finally {
+      error.mockRestore();
+    }
     expect(raised).toEqual([]);
     expect(await alarms()).toEqual([]);
     expect((await openEpisode()).eventId).toBeNull();
@@ -679,13 +685,22 @@ describe('#5893 the raise accounts for the worker session activity committed bef
       await release.opened;
     }, { timeout: 20_000 });
     await held.opened;
-    const pass = evaluateRelaunchStuck(db, at(61));
-    await untilLockWait('%FROM relaunch_stuck_episodes%FOR UPDATE%');
-    vi.setSystemTime(at(60));
-    expect(await touchLiveSession(db, kitSession.id)).toEqual(at(60)); // committed while the raise waits
-    release.open();
-    await blocker;
-    expect(await pass).toEqual([]);
+    const error = vi.spyOn(console, 'error');
+    try {
+      const pass = evaluateRelaunchStuck(db, at(61));
+      try {
+        await untilLockWait('%FROM relaunch_stuck_episodes%FOR UPDATE%');
+        vi.setSystemTime(at(60));
+        expect(await touchLiveSession(db, kitSession.id)).toEqual(at(60)); // committed while the raise waits
+      } finally {
+        release.open();
+        await blocker;
+      }
+      expect(await pass).toEqual([]);
+      expect(error).not.toHaveBeenCalled();
+    } finally {
+      error.mockRestore();
+    }
     expect(await alarms()).toEqual([]);
     await tick(62);
     await tick(200);

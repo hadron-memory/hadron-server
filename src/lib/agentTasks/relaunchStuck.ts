@@ -21,7 +21,9 @@
  *   uninstalled.
  * - RAISE in the pass: ONE task-less `alarm.relaunch-stuck` once the episode has been open LONGER than the App's limit, with
  *   the V83 chain (`darkAlarmChain`) and a wake schedule whose step is the limit it was raised with. The episode row is
- *   locked and its `event_id` set in the raise's transaction, so two passes or instances raise once.
+ *   locked and its `event_id` set in the raise's transaction, so two passes or instances raise once. The raise re-reads
+ *   the worker's session activity under a NOWAIT lock (#5893) and ends the episode instead when the worker has done work
+ *   since it began.
  *
  * "Open session" means a session with no `ended_at` (and not soft-deleted), never the 24-hour liveness: a dead agent's
  * session goes quiet, and silence ends nothing (#1114).
@@ -49,6 +51,13 @@ function isTransientFailure(err: unknown): boolean {
   if (isSerializationFailure(err)) return true;
   const e = err as { code?: unknown; meta?: { code?: unknown } } | null;
   return e?.code === 'P2028' || (e?.code === 'P2010' && typeof e.meta?.code === 'string' && TRANSIENT_SQLSTATES.has(e.meta.code));
+}
+
+/** #5893: the NOWAIT session lock found the row locked by a writer still in flight (SQLSTATE 55P03 under P2010). */
+function isLockNotAvailable(err: unknown): boolean {
+  if (!(err instanceof Prisma.PrismaClientKnownRequestError)) return false;
+  const meta = err.meta as { code?: unknown } | undefined;
+  return err.code === 'P2010' && meta?.code === '55P03';
 }
 
 type Db = PrismaClient | Prisma.TransactionClient;
@@ -213,6 +222,32 @@ async function raise(
       // alarm is judged against, carries in its payload and steps its wake schedule with.
       const limitMinutes = await relaunchAlarmMinutes(tx, app.id);
       if (now.getTime() - ep.openedAt.getTime() <= limitMinutes * 60_000) return null;
+      // #5893 (draft point 4 of the relaunch-stuck rule, cor:agt:050:12's activity): the pass's activity scan (endCleared)
+      // ran outside this transaction, so a heartbeat may have committed since. Re-read the worker's open sessions HERE,
+      // locked FOR SHARE NOWAIT, and decide on that. The lock is the shared serialization with the session writers
+      // (touchLiveSession and every other UPDATE of the row):
+      // - a writer that committed before this transaction's snapshot is read, and ends the episode below;
+      // - a writer that committed after the snapshot makes the lock fail with 40001, and a writer still in flight makes
+      //   it fail with 55P03: either way nothing is raised, and the next pass decides on the committed activity;
+      // - a writer that comes after the lock waits for this commit, so its activity is after the raise, which keeps the
+      //   alarm (cor:agt:050:20: activity after a raise never undoes it).
+      // NOWAIT never waits, so this lock adds no wait edge and cannot close a lock-order cycle with any writer, whatever
+      // locks that writer holds. Its cost: an unrelated in-flight write of the session row delays the raise by one pass.
+      const sessions = await tx.$queryRaw<{ id: string; startedAt: Date; updatedAt: Date | null; autoExpiredAt: Date | null; endedAt: Date | null }[]>`
+        SELECT id, started_at AS "startedAt", updated_at AS "updatedAt", auto_expired_at AS "autoExpiredAt", ended_at AS "endedAt"
+        FROM sessions
+        WHERE worker_id = ${ep.workerId} AND ended_at IS NULL AND deleted_at IS NULL
+        ORDER BY id
+        FOR SHARE NOWAIT`;
+      const lastEvents = await loadLastEventBySession(tx, sessions.map((s) => s.id));
+      const recovered = sessions.some((s) => sessionActivityAt(s, lastEvents.get(s.id)).getTime() > ep.openedAt.getTime());
+      if (recovered) {
+        // Ended here, so no later pass can raise for a period the worker's own activity has already ended.
+        await tx.$executeRaw`
+          UPDATE relaunch_stuck_episodes SET ended_at = GREATEST(opened_at, ${toNaiveUtc(now)}::timestamp)
+          WHERE id = ${episodeId} AND ended_at IS NULL`;
+        return null;
+      }
       workerId = ep.workerId;
       const chain = await darkAlarmChain(tx, app, ep.workerId);
       chainEmpty = chain.length === 0;
@@ -238,7 +273,9 @@ async function raise(
     if (eventId && chainEmpty) console.warn(JSON.stringify({ event: 'relaunch_stuck.chain_empty', appId: app.id, workerId, eventId }));
     return eventId;
   } catch (err) {
-    if (isSerializationFailure(err)) return null; // a concurrent pass: the next pass decides again
+    // A concurrent pass, or (#5893) a session write that committed after this snapshot (40001) or is still in flight
+    // (55P03, the NOWAIT session lock): the next pass decides again.
+    if (isSerializationFailure(err) || isLockNotAvailable(err)) return null;
     throw err;
   }
 }
