@@ -65,7 +65,7 @@ describe('#5797 Memory.canSeeShares', () => {
     expect(await M.canSeeShares({ id: personal.id }, {}, ctx({ userId: admin.id }))).toBe(false);
     expect(await M.canSeeShares({ id: generateId() }, {}, c)).toBe(false);
   });
-  it('the field and Memory.shares agree on every row (one predicate)', async () => {
+  it('on a SHARED personal memory, canSeeShares is true exactly when shares is non-empty, for every caller and parent shape (the unshared owner row is pinned in #5858)', async () => {
     const callers = [ctx({ userId: owner.id }), ctx({ userId: owner.id, impersonation: { actorUserId: admin.id } as any }), ctx({ userId: admin.id, roles: ['ADMIN'] }), ctx({ userId: grantee.id }), ctx()];
     for (const c of callers) {
       for (const parent of [personal, { id: personal.id }, knowledge]) {

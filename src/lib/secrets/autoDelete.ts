@@ -39,9 +39,11 @@ export function autoDeleteLimitRefusal(autoDelete: boolean, expiresAt: Date | nu
 export async function deleteLockedAppSecret(
   tx: Prisma.TransactionClient, secret: { id: string; ownerId: string; name: string },
   actor: SecretActor = { userId: null, workerId: null, sessionId: null },
+  /** #4635 (cor:sec:010:05): the read client (and run) whose read or signed window caused this deletion; absent for a manual delete. */
+  cause: { clientId?: string | null; runId?: string | null } = {},
 ): Promise<void> {
   const newest = await tx.secretVersion.findFirst({ where: { secretId: secret.id }, orderBy: { versionNo: 'desc' }, select: { versionNo: true } });
-  await recordSecretEvent(tx, { ownerId: secret.ownerId, secretId: secret.id, secretName: secret.name, kind: 'DELETE', versionNo: newest?.versionNo ?? null, actor });
+  await recordSecretEvent(tx, { ownerId: secret.ownerId, secretId: secret.id, secretName: secret.name, kind: 'DELETE', versionNo: newest?.versionNo ?? null, actor, clientId: cause.clientId ?? null, runId: cause.runId ?? null });
   await tx.secret.delete({ where: { id: secret.id } });
 }
 
@@ -66,10 +68,10 @@ export async function sweepSecretAutoDelete(db: PrismaClient, batchSize = 500): 
       ORDER BY s.id LIMIT ${batchSize} FOR UPDATE OF s SKIP LOCKED`;
     let deleted = 0;
     for (const s of secrets) {
-      const [due] = await tx.$queryRaw<Array<{ id: string }>>`
-        SELECT g.id FROM secrets s JOIN secret_read_clients c ON c.secret_id = s.id JOIN grants g ON g.id = c.grant_id
+      const [due] = await tx.$queryRaw<Array<{ id: string; client_id: string }>>`
+        SELECT g.id, c.id AS client_id FROM secrets s JOIN secret_read_clients c ON c.secret_id = s.id JOIN grants g ON g.id = c.grant_id
         WHERE s.id = ${s.id} AND ${SECRET_ARMED} AND c.app_id = ${s.owner_id} AND g.app_id = c.app_id
-          AND g.action_values->>'secret' = ${s.id} AND ${SIGNED_DELETE_MARK_DUE} LIMIT 1`;
+          AND g.action_values->>'secret' = ${s.id} AND ${SIGNED_DELETE_MARK_DUE} ORDER BY g.expires_at, c.id LIMIT 1`;
       if (!due) continue;
       // #4635: one secret whose deletion fails must not roll back, or block, the others in its batch. Its own writes
       // (the DELETE event, the secret, the version and client cascade) are undone by the savepoint; the row stays due
@@ -77,7 +79,7 @@ export async function sweepSecretAutoDelete(db: PrismaClient, batchSize = 500): 
       await tx.$executeRaw`SAVEPOINT secret_auto_delete_one`;
       let ok = false;
       try {
-        await deleteLockedAppSecret(tx, { id: s.id, ownerId: s.owner_id, name: s.name });
+        await deleteLockedAppSecret(tx, { id: s.id, ownerId: s.owner_id, name: s.name }, undefined, { clientId: due.client_id });
         ok = true;
       } catch (err) {
         await tx.$executeRaw`ROLLBACK TO SAVEPOINT secret_auto_delete_one`;

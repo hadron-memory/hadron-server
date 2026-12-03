@@ -132,6 +132,7 @@ import {
 // version line, 2.1.2 is its newest release (#5474), and its peer range (@modelcontextprotocol/server ^2.4.0) accepts 2.4.0.
 import { NodeStreamableHTTPServerTransport as StreamableHTTPServerTransport, toNodeHandler } from '@modelcontextprotocol/node';
 import { z } from 'zod';
+import { jsonObjectInput } from '../lib/jsonObjectInput.js';
 import type { Request, Response } from 'express';
 import { db } from '../integrations/db/client.js';
 import { foreignEdgeMemoryIds } from '../lib/foreignEdgeMemories.js';
@@ -9576,6 +9577,10 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
    * with nothing partial returned and nothing recorded; every other fault stays a fault.
    */
   async function runBundleResult(node: RunNode, loc: string, args?: Record<string, unknown>) {
+    // #5751: the render records `args` as the action-run usage event's actionArgs, so a `__proto__` key is refused here,
+    // after both callers' read gate (loadNodeForRun / loadRunNodeById) and before the render or any write.
+    const reservedArgs = reservedJsonKeyRefusal({ args });
+    if (reservedArgs) return reservedArgs;
     try {
       return textResult(await renderRunNode(node, loc, args));
     } catch (e) {
@@ -14039,8 +14044,8 @@ const governedDoorArgs = {
   tags: tagsInputSchema.optional().describe('Tags'),
   nodeType: z.string().optional().describe('Node classification. Distinct from the governed kind — see Node.role.'),
   seq: z.number().optional().describe('Sort order among siblings (lower values first)'),
-  properties: z.record(z.string(), z.unknown()).optional().describe('Structured key-value properties'),
-  data: z.record(z.string(), z.unknown()).optional().describe('Runtime data bag'),
+  properties: jsonObjectInput().optional().describe('Structured key-value properties'),
+  data: jsonObjectInput().optional().describe('Runtime data bag'),
 };
 
 /** #4864: the CREATE door's own arguments, beside the shared ones. Absent from the update door: an edit never lists a task. */

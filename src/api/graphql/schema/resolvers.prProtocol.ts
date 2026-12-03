@@ -14,6 +14,7 @@ import { appKeyCaller } from '../../../lib/appKeyScopes/scopes.js';
 import { isRunPrincipal } from '../../../lib/auth/runPrincipal.js';
 import { workerHasRole } from '../../../lib/agentTasks/workerRole.js';
 import { isLeadWorker } from '../../../lib/agentTasks/leads.js';
+import type { AppRolePurpose } from '../../../lib/agentTasks/appRoleLists.js';
 import { appendTaskEvent, eventActor } from '../../../lib/agentTasks/events.js';
 import { PR_EVENT_TYPES, REVIEW_VERDICTS, type ReviewVerdict, type PrProtocolEvent } from '../../../lib/agentTasks/prProtocol.js';
 import { normalizeTaskReferences, storedTaskReferences, TaskReferenceError } from '../../../lib/agentTasks/references.js';
@@ -93,6 +94,19 @@ async function negativeAtHead(tx: Prisma.TransactionClient, appId: string, taskI
 function sameEventActor(event: Pick<Event, 'actorWorkerId' | 'actorUserId'>, actor: { workerId: string | null; userId: string | null }): boolean {
   return event.actorWorkerId ? event.actorWorkerId === actor.workerId
     : !actor.workerId && !!event.actorUserId && event.actorUserId === actor.userId;
+}
+
+/**
+ * #5804 (follow-up of #4921 slice B): the one read of an App's DEFECT_LINK or REVIEW_WITHDRAW role list, for the two doors
+ * that judge a worker against it. It selects only that purpose's column and answers [] where the App has no row or the
+ * list was never set, so an App that set no list falls to the door's own default (a lead links; the recorder or a manager
+ * withdraws). REGISTER_PICK is not read here (#5776).
+ */
+export async function appProtocolRoleList(tx: Prisma.TransactionClient, appId: string, purpose: Extract<AppRolePurpose, 'DEFECT_LINK' | 'REVIEW_WITHDRAW'>): Promise<string[]> {
+  if (purpose === 'DEFECT_LINK') {
+    return (await tx.agentTaskStallSchedule.findUnique({ where: { appId }, select: { defectLinkRoles: true } }))?.defectLinkRoles ?? [];
+  }
+  return (await tx.agentTaskStallSchedule.findUnique({ where: { appId }, select: { reviewWithdrawRoles: true } }))?.reviewWithdrawRoles ?? [];
 }
 
 /** Who froze this exact head anywhere in the App. A named function so a test can EXPLAIN the very statement the gate runs (#3473). */
@@ -303,9 +317,9 @@ export const prProtocolMutations = {
     let out: ReturnType<typeof defectLink> | undefined;
     // mutateTask answers a caller who may not read the App's tasks as for a task that does not exist.
     await mutateTask(ctx, args.prTaskRef, async (tx, row, actor, app, c) => {
-      const roles = (await tx.agentTaskStallSchedule.findUnique({ where: { appId: app.id }, select: { defectLinkRoles: true } }))?.defectLinkRoles ?? [];
+      const roles = await appProtocolRoleList(tx, app.id, 'DEFECT_LINK');
       const allowed = (actor.kind === 'worker' && (roles.length
-        ? await workerHasRole(tx, actor.workerId, app.id, roles)
+        ? await workerHasRole(tx, app.id, actor.workerId, roles)
         : await isLeadWorker(tx, app.id, actor.workerId)))
         || await actorManagesApp(c, app, actor, actor.instructed);
       if (!allowed) throw defectLinkForbidden();
@@ -425,8 +439,9 @@ export const prProtocolMutations = {
       if (!prior || !isNegative(data(prior).verdict)) throw taskError('REVIEW_VERDICT_NOT_NEGATIVE', 'Only a CHANGES_REQUESTED, FAIL or REFUSED verdict can be withdrawn.');
       if (await withdrawalOf(tx, app.id, row.id, prior.id)) throw taskError('REVIEW_VERDICT_ALREADY_WITHDRAWN', 'This verdict is already withdrawn.');
       const holder = sameEventActor(prior, { workerId: currentActor().workerId, userId: c.userId ?? null });
-      const roles = (await tx.agentTaskStallSchedule.findUnique({ where: { appId: app.id }, select: { reviewWithdrawRoles: true } }))?.reviewWithdrawRoles ?? [];
-      const listed = !holder && actor.kind === 'worker' && await workerHasRole(tx, actor.workerId, app.id, roles);
+      // An empty list lists nobody (workerHasRole answers false for it), so that read is skipped.
+      const roles = await appProtocolRoleList(tx, app.id, 'REVIEW_WITHDRAW');
+      const listed = !holder && actor.kind === 'worker' && roles.length > 0 && await workerHasRole(tx, app.id, actor.workerId, roles);
       const manager = !holder && !listed && await actorManagesApp(c, app, actor, actor.instructed);
       if (!holder && !listed && !manager) {
         throw taskError('REVIEW_WITHDRAW_FORBIDDEN', 'Only the reviewer who recorded the negative verdict, a worker authorized by the App, or whoever manages the App (a worker whose holder does, with an instruction) withdraws it. Nothing was written.');

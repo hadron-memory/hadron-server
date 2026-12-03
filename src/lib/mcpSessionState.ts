@@ -92,6 +92,12 @@ export function normalizeClientKey(raw: unknown): string | null {
  * store is keyed on (userId, clientKey) and the userId comes from the credential), so that is a user pointing one of
  * their clients at another's selection, not a boundary. For the same reason an OAuth client shared by many users
  * never carries a selection between them.
+ *
+ * #5475 item 4 — a derived key longer than {@link MAX_CLIENT_KEY_LEN} is refused like an over-long header, not
+ * hashed or truncated: that caller is not persisted and keeps its selection for the connection only, which is safe.
+ * Kept on purpose: every client this server registers is `dcr_` plus 32 hex characters (`src/auth/oauth.ts`,
+ * dynamic client registration), so its derived key is 42 characters; only a hand-made `OAuthClient` row with an id
+ * over 194 characters reaches the cap. A built-as limit of cor:acl:020:01 (spec FIT on #5475).
  */
 export function selectionClientKey(header: unknown, auth: Pick<AuthContext, 'oauthClientId'>): string | null {
   return normalizeClientKey(header) ?? (auth.oauthClientId ? normalizeClientKey(`oauth:${auth.oauthClientId}`) : null);
@@ -282,15 +288,20 @@ const SELECTION_POINTERS = { appId: true, memoryId: true, organizationId: true, 
  * #2605 (ruling 7) — give a client that has no record a copy of the user's own record, if there is one. Returns
  * whether the client may now have a record worth reading: true after a copy, and after losing the race to a
  * concurrent open of the same client (the unique (userId, clientKey) kept the other copy). False when the user has
- * no record, or a copied pointer was deleted between the read and the copy; the client then has no record, which is
- * what it had. Any other failure propagates, and the caller's restore answers "nothing usable stored".
+ * no record, when that record holds no selection at all (#5475 item 6), or when a copied pointer was deleted between
+ * the read and the copy; the client then has no record, which is what it had. Any other failure propagates, and the
+ * caller's restore answers "nothing usable stored".
+ *
+ * A record whose four pointers are all null (a scope cleared on a fresh client, then copied) is no selection: copying
+ * it would give the new client an empty record of its own, and it would then never start from the user's next real
+ * selection. So it is not adopted, and nothing is written. Exported for its direct pins (#5475 item 5a).
  */
-async function adoptUserDefault(db: PrismaClient, userId: string, clientKey: string): Promise<boolean> {
+export async function adoptUserDefault(db: PrismaClient, userId: string, clientKey: string): Promise<boolean> {
   const own = await db.mcpSessionState.findUnique({
     where: { userId_clientKey: { userId, clientKey: USER_DEFAULT_CLIENT_KEY } },
     select: SELECTION_POINTERS,
   });
-  if (!own) return false;
+  if (!own || Object.values(own).every((pointer) => pointer === null)) return false;
   try {
     await db.mcpSessionState.create({ data: { userId, clientKey, ...own } });
     return true;
@@ -310,7 +321,12 @@ async function upsertSelection(
   patch: { appId?: string; memoryId?: string; organizationId?: string | null; scopeId?: string | null },
 ): Promise<void> {
   if (!clientKey || !auth.userId) return;
-  await upsertOne(db, auth.userId, clientKey, patch);
+  try {
+    await upsertOne(db, auth.userId, clientKey, patch);
+  } catch (err) {
+    // Best-effort (see saveActiveApp): never fail the caller's actual operation, but say so (#5475 item 3).
+    logSelectionFailure('mcp_selection.save_failed', err);
+  }
   // #2605 (ruling 7): an OAuth caller's explicit selection is also the user's last one, which a client of theirs
   // with no record of its own starts from. An API-key caller's selection stays in its own record only.
   if (auth.oauthClientId) await copyToUserDefault(db, auth.userId, clientKey);
@@ -330,24 +346,33 @@ async function copyToUserDefault(db: PrismaClient, userId: string, clientKey: st
     });
     if (!current) return;
     await upsertOne(db, userId, USER_DEFAULT_CLIENT_KEY, current);
-  } catch {
-    // See the doc comment: never fail the caller's actual operation.
+  } catch (err) {
+    // See the doc comment: never fail the caller's actual operation, but say so (#5475 item 3).
+    logSelectionFailure('mcp_selection.copy_default_failed', err);
   }
 }
 
+/**
+ * #5475 item 3 — one warn line for a swallowed store failure: the step, and the Prisma error code when there is one.
+ * Never the user id, the client key or a row value: a client key can be a caller's own instance id, and the line is
+ * there to show that writes fail, not whose.
+ */
+function logSelectionFailure(step: 'mcp_selection.save_failed' | 'mcp_selection.copy_default_failed', err: unknown): void {
+  const raw = (err as { code?: unknown } | null)?.code;
+  const code = typeof raw === 'string' && /^P\d{4}$/.test(raw) ? raw : 'none';
+  console.warn(step, { code });
+}
+
+/** One row's upsert. Throws on failure: each caller logs its own step. */
 async function upsertOne(
   db: PrismaClient,
   userId: string,
   clientKey: string,
   patch: { appId?: string | null; memoryId?: string | null; organizationId?: string | null; scopeId?: string | null },
 ): Promise<void> {
-  try {
-    await db.mcpSessionState.upsert({
-      where: { userId_clientKey: { userId, clientKey } },
-      create: { userId, clientKey, ...patch },
-      update: patch,
-    });
-  } catch {
-    // See the doc comment: never fail the caller's actual operation.
-  }
+  await db.mcpSessionState.upsert({
+    where: { userId_clientKey: { userId, clientKey } },
+    create: { userId, clientKey, ...patch },
+    update: patch,
+  });
 }
