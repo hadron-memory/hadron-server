@@ -6,7 +6,7 @@
  * Red on main: there is no script, so every run exits 127 and the clean and real-tree pins fail with the rest.
  */
 import { spawnSync } from 'node:child_process';
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, symlinkSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -84,11 +84,22 @@ describe('#4921 / #5804 the PR protocol role-literal guard, run for real', () =>
     expect(r.stderr).toContain('nothing was judged');
   });
 
+  it('a symlink standing where the tracked protocol file was is not judged clean: exit 2, even to a readable file holding a literal (D1)', () => {
+    const d = repo({ [PROTOCOL]: 'const ok = 1;\n', 'elsewhere.ts': "const x = 'coordinator';\n" });
+    rmSync(join(d, PROTOCOL));
+    symlinkSync(join(d, 'elsewhere.ts'), join(d, PROTOCOL));
+    const r = run(d);
+    expect(r.status).toBe(2);
+    expect(r.stderr).toContain('nothing was judged');
+  });
+
   it('a git grep that errors is not judged clean: exit 2, with the reason on stderr (F1)', () => {
     const d = repo({ [PROTOCOL]: 'const ok = 1;\n' });
     const found = spawnSync('bash', ['-c', 'command -v git'], { encoding: 'utf8' });
-    const real = found.stdout.trim();
+    expect(found.error, 'bash started').toBeUndefined();
     expect(found.status, 'git is on the PATH').toBe(0);
+    const real = String(found.stdout).trim();
+    expect(real, 'the resolved git path').not.toBe('');
     const bin = mkdtempSync(join(tmpdir(), 'rg5804-bin-'));
     dirs.push(bin);
     writeFileSync(join(bin, 'git'), '#!/bin/sh\nif [ "$1" = grep ]; then exit 128; fi\nexec "$REAL_GIT" "$@"\n');
