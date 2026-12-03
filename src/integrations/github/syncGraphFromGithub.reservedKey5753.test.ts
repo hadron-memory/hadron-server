@@ -4,6 +4,7 @@ import { join } from 'path';
 import { mkdirSync, writeFileSync } from 'fs';
 import { db } from '../db/client.js';
 import { cleanDb, createDbOrgAndGraph, makeTmpDir } from '../../test/helpers.js';
+import { committedSyncReport, type SyncReportEntry } from './syncReport.js';
 import { describeSyncOutcome, syncGraphFromGithub, type MemoryWithOrg } from './syncGraphFromGithub.js';
 
 vi.mock('child_process', () => ({ execFile: vi.fn((...args: unknown[]) => {
@@ -82,7 +83,7 @@ describe('#5753 git sync, reserved JSON key', () => {
     });
   }
 
-  it('a run with no such file still writes the version it wrote before', async () => {
+  it('a clean run with no such file writes no report', async () => {
     file('a', 'x', 'data:\n  k: 1\n');
     file('b', 'y');
     const clean = await syncGraphFromGithub(graph);
@@ -94,5 +95,17 @@ describe('#5753 git sync, reserved JSON key', () => {
     file('a', 'x', 'data:\n  note: __proto__\n  proto: 1\n');
     await syncGraphFromGithub(graph);
     expect((await at('a'))!.data).toEqual({ note: '__proto__', proto: 1 });
+  });
+
+  describe('report version (older-only runs keep the version they wrote before)', () => {
+    const v = (...entries: SyncReportEntry[]) => JSON.parse(committedSyncReport(entries)!).version;
+    const V1: SyncReportEntry = { kind: 'protected', loc: 'p', code: 'PROTECTED_LOC' };
+    const V3: SyncReportEntry = { kind: 'oversize', loc: 'o', code: 'NODE_CONTENT_TOO_LARGE' };
+    const V4: SyncReportEntry = { kind: 'reserved_key', loc: 'r', code: 'JSON_KEY_RESERVED' };
+    it('v1-only entries report 1', () => expect(v(V1)).toBe(1));
+    it('v3-only entries report 3', () => expect(v(V3)).toBe(3));
+    it('v1 + v3 entries report 3', () => expect(v(V1, V3)).toBe(3));
+    it('reserved-key only reports 4', () => expect(v(V4)).toBe(4));
+    it('a mix of v1, v3 and reserved-key reports 4', () => expect(v(V1, V3, V4)).toBe(4));
   });
 });
