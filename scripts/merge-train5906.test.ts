@@ -78,10 +78,6 @@ describe('#5906 guarded push', () => {
     f.row.head = prHead; f.row.status = 'HELD'; f.row.reasons = [{ code: 'PREFLIGHT_NO_RECEIPT' }]; f.row.migration = true;
     await expect(pushTrain({ ...f.options, push: true })).rejects.toThrow(/receipt|HELD|ready/i); expect(pushes(f)).toHaveLength(0);
   });
-  it('fails closed on the unresolved manual main-migration baseline', async () => {
-    const f = fixture(); f.row.migration = true; f.row.receipt = 'https://github.com/example/receipt'; f.row.manualCheck = 'main-migration check: by hand until #5914';
-    await expect(pushTrain({ ...f.options, push: true })).rejects.toThrow(/migration|5914|manual/i); expect(pushes(f)).toHaveLength(0);
-  });
   it('requires an operator and refuses force options or positive refspecs', async () => {
     const f = fixture(); await expect(pushTrain({ ...f.options, operator: null, push: true })).rejects.toThrow(/operator/i);
     expect(guardedPushArgs(head)).toEqual(['push', 'origin', `${head}:refs/heads/main`]);
@@ -295,4 +291,55 @@ it('reports an unreadable post-push clock with recovery guidance and no receipt'
 it.each(['../..', './repo', 'owner/..'])('rejects path components in the repository: %s', async repo => {
   const f = fixture(); f.state.repo = repo; f.result.repo = repo; f.save();
   await expect(pushTrain({ ...f.options, push: true })).rejects.toThrow(/repository/i); expect(pushes(f)).toHaveLength(0);
+});
+
+describe('#5906 composed with #5914 receipt/Main-SHA collector', () => {
+  // Use the production default list->collect->classify->judgePreflight chain, not an injected ELIGIBLE row.
+  function migrationWorld(kind = 'valid') {
+    const f = fixture(); const old = f.run.getMockImplementation()!;
+    const repo = f.state.repo, url = `https://github.com/${repo}/pull/42`;
+    const dir = '20261201000000_composition', sql = 'SELECT 1;\n';
+    const build = { id: 'build', handle: 'AT1', parentTaskId: 'root', status: 'STARTED', properties: {} };
+    const completion = { id: 'completion', handle: 'AT1.1', parentTaskId: build.id, status: 'STARTED', assignee: { id: 'cm', name: 'Manager' }, properties: {} };
+    const merge = { id: 'merge', handle: 'AT1.1.1', parentTaskId: completion.id, status: 'PENDING', createdBy: completion.assignee, assignee: { name: 'Operator' }, properties: {} };
+    const ok = (x: unknown) => ({ code: 0, stdout: JSON.stringify(x), stderr: '' });
+    f.run.mockImplementation((cmd, args) => {
+      if (cmd === 'gh') {
+        const path = args[1];
+        if (path === `repos/${repo}/pulls/42` && args.includes('--jq')) return ok({ draft: false, head: prHead, ref: 'worker/feature', state: 'clean', prState: 'open' });
+        if (path === `repos/${repo}/pulls/42/files?per_page=100`) return ok({ f: `prisma/migrations/${dir}/migration.sql` });
+        if (path === `repos/${repo}/issues/42/comments?per_page=100`) return ok({ id: 1, assoc: 'MEMBER', url: `${url}#issuecomment-1`, createdAt: kind === 'stale' ? '2026-11-29T08:00:00Z' : '2026-12-03T08:00:00Z', body: `PROD PREFLIGHT RECEIPT — PASS\nPR: hadron-server#42 at ${prHead}\n${kind === 'missing Main' ? '' : `Main: ${kind === 'invalid Main' ? 'abcd' : base}\n`}Migrations: ${dir} sha256 ${kind === 'changed hash' ? 'f'.repeat(64) : 'b4e0497804e46e0a0b0b8c31975b062152d551bac49c3c2e80932567b4085dcd'}` });
+        if (path?.startsWith(`repos/${repo}/contents/`)) return kind === 'unreadable hash' ? { code: 1, stdout: '', stderr: 'unreadable' } : ok({ encoding: 'base64', content: Buffer.from(sql).toString('base64') });
+        if (path === `repos/${repo}/compare/main...${base}`) return ok({ status: kind === 'off main' ? 'ahead' : 'behind', base, date: kind === 'postdated Main' ? '2026-12-03T08:10:00Z' : '2026-11-28T07:00:00Z' });
+        if (path === `repos/${repo}/git/trees/main:prisma/migrations`) return ok({ truncated: false, dirs: kind === 'new migration' ? ['old', 'new'] : ['old'] });
+        if (path === `repos/${repo}/git/trees/${base}:prisma/migrations`) return ok({ truncated: false, dirs: ['old'] });
+      }
+      if (cmd === 'hadron') {
+        if (args[1] === 'task' && args[2] === 'list') return ok({ tasks: args.includes('--parent') ? [completion] : args.includes('--source') ? [] : [build, completion, merge], hasMore: false });
+        if (args[1] === 'events') {
+          const type = args[args.indexOf('--type') + 1];
+          return ok({ events: [{ type, payload: { head: prHead, pullRequest: url } }], hasMore: false });
+        }
+        if (args[1] === 'pr') return ok({ ready: kind !== 'not ready', head: prHead, slots: [] });
+      }
+      return old(cmd, args);
+    });
+    return f;
+  }
+  it('accepts a migration through the real collector with a valid Main receipt and no manualCheck field', async () => {
+    const f = migrationWorld();
+    const r = await pushTrain({ ...f.options, checkReady: undefined, push: true });
+    expect(r.verified).toBe(true); expect(pushes(f)).toHaveLength(1);
+    expect(f.run.mock.calls.some(([cmd, args]) => cmd === 'gh' && args[1].includes('/compare/main...'))).toBe(true);
+  });
+  it.each([
+    ['missing Main', 'PREFLIGHT_MAIN_SHA_INVALID'], ['invalid Main', 'PREFLIGHT_MAIN_SHA_INVALID'],
+    ['off main', 'PREFLIGHT_MAIN_SHA_INVALID'], ['postdated Main', 'PREFLIGHT_MAIN_SHA_INVALID'],
+    ['new migration', 'PREFLIGHT_MAIN_MIGRATION'], ['changed hash', 'PREFLIGHT_HASH_CHANGED'],
+    ['stale', 'PREFLIGHT_RECEIPT_STALE'], ['unreadable hash', 'DATA_UNAVAILABLE'], ['not ready', 'NOT_READY'],
+  ])('refuses %s through real list/collector before push', async (kind, reason) => {
+    const f = migrationWorld(kind);
+    await expect(pushTrain({ ...f.options, checkReady: undefined, push: true })).rejects.toThrow(reason);
+    expect(pushes(f)).toHaveLength(0);
+  });
 });

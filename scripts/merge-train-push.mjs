@@ -136,7 +136,7 @@ export async function pushTrain({ worktree, operator, push = false, verifyOnly =
       for (const p of batch.merged) {
         const row = await checkReady(run, batch.repo, p.number, operator, at.getTime());
         if (row?.status !== 'ELIGIBLE' || row.head !== p.head) fail(`#${p.number} is not ready at its tested head: ${safeDiagnostic(JSON.stringify(row?.reasons ?? []))}`);
-        if (row.migration && (!row.receipt || row.manualCheck)) fail(`#${p.number} migration receipt/main baseline requires manual verification until #5914; refusing automated push`);
+        if (row.migration && !row.receipt) fail(`#${p.number} migration preflight receipt is missing`);
       }
       const current = remoteHead(run, batch, 'fresh');
       if (current !== batch.base) fail('main moved since the tested base; rebuild and retest, or use --verify-only if the batch was already published');
