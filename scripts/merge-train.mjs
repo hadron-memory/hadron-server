@@ -796,6 +796,9 @@ export const MAIN_MIGRATION_MANUAL = 'main-migration check: by hand until #5914 
 export const HELP = [
   USAGE,
   '',
+  'Operator preconditions: origin names the batch repository; the local checkout/test receipts are operator-controlled.',
+  'Invoke the canonical script path. --verify-only checks an already-published batch and reconstructs its receipt without pushing.',
+  '',
   'Residual until #5914: "main gained a migration since the receipt" is judged against the receipt SHA\'s merge base with',
   'main now, because the receipt does not record main\'s SHA. That base can be older than the preflight (a migration main',
   'had by then is held), and it can already hold a migration that reached main AFTER the receipt through a commit the PR',
