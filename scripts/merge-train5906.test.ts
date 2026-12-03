@@ -140,3 +140,12 @@ it('refuses a missing test result and a failed git push without a verified recei
   await expect(pushTrain({ ...f.options, push: true })).rejects.toThrow(/push/i);
   expect(existsSync(join(f.dir, PUSH_STATE_FILE))).toBe(false);
 });
+it('independently rejects an ELIGIBLE migration row without a receipt', async () => {
+  const f = fixture(); f.row.migration = true; f.row.receipt = null;
+  await expect(pushTrain({ ...f.options, push: true })).rejects.toThrow(/receipt/i); expect(pushes(f)).toHaveLength(0);
+});
+it('rejects unreadable/truncated closing references before any push', async () => {
+  const f = fixture(); const old = f.run.getMockImplementation()!;
+  f.run.mockImplementation((cmd, args) => cmd === 'gh' && args[1] === 'graphql' ? { code: 0, stdout: JSON.stringify({ data: { repository: { pullRequest: { closingIssuesReferences: { nodes: [], pageInfo: { hasNextPage: true } } } } } }), stderr: '' } : old(cmd, args));
+  await expect(pushTrain({ ...f.options, push: true })).rejects.toThrow(/truncated/i); expect(pushes(f)).toHaveLength(0);
+});
