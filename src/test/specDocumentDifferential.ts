@@ -45,7 +45,7 @@ export function lives(body: string, renderer: string): boolean {
   const page = `<!doctype html><html><body>${html}</body></html>`;
   const { document } = parseHTML(page);
   const el = document.getElementById('srv-a');
-  const linkedomLives = el !== null && el.tagName === 'A' && [...el.attributes].length === 1 && el.closest(RAW_SELECTOR) === null
+  const linkedomLives = el !== null && el.tagName === 'A' && el.attributes.length === 1 && el.closest(RAW_SELECTOR) === null
     && (document.body.textContent ?? '').includes('Heading Z');
   const tree = parse(page) as unknown as TreeNode;
   const found = locate(tree, false, false);
