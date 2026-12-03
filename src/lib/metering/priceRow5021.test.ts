@@ -184,13 +184,13 @@ describe('#5216 a unit survives what would drop it', () => {
     expect((await db.usageEvent.findUniqueOrThrow({ where: { id: event!.id } })).tokensIn).toBe(1000);
   });
 
-  it('C2 (guard): a foreign-key violation on another key still drops the unit, with no retry', async () => {
+  it('C2 (#5246): a missing app keeps the unit with its app ID null', async () => {
     await mkPrice(new Date('2026-01-01T00:00:00Z'));
     const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
     const event = await recordLlmUsage(db, { ...BASE, billableAccount: { organizationId: orgId }, appId: generateId() });
     spy.mockRestore();
-    expect(event).toBeNull();
-    expect((await pg.query('SELECT count(*)::int AS n FROM usage_events')).rows[0].n).toBe(0);
+    expect(event).toMatchObject({ appId: null, organizationId: orgId, costMicroCents: COST });
+    expect((await pg.query('SELECT count(*)::int AS n FROM usage_events')).rows[0].n).toBe(1);
   });
 
   it('D1: an env markup past the column is not a dropped unit: it records markup 0, debits the cost, and warns once', async () => {
@@ -248,7 +248,7 @@ describe('#5444 metering follow-ups from the #5440 reviews', () => {
     expect(JSON.stringify(calls)).not.toContain(runId);
   });
 
-  it('item 2 (guard): a live run with a bogus appId is dropped with no retry: no run-gone line, no unit, run total unmoved', async () => {
+  it('item 2 (#5246): a live run with a missing app keeps the unit and increments the run without a run-gone line', async () => {
     await mkPrice(new Date('2026-01-01T00:00:00Z'));
     const { runId } = await liveRun();
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
@@ -257,10 +257,10 @@ describe('#5444 metering follow-ups from the #5440 reviews', () => {
     const warns = warn.mock.calls;
     warn.mockRestore();
     err.mockRestore();
-    expect(event).toBeNull();
+    expect(event).toMatchObject({ appId: null, appRunId: runId, costMicroCents: COST });
     expect(warns.filter((c) => c[0] === RUN_GONE)).toHaveLength(0);
-    expect((await pg.query('SELECT count(*)::int AS n FROM usage_events')).rows[0].n).toBe(0);
-    expect(BigInt((await pg.query('SELECT cost_micro_cents FROM app_runs WHERE id = $1', [runId])).rows[0].cost_micro_cents)).toBe(0n);
+    expect((await pg.query('SELECT count(*)::int AS n FROM usage_events')).rows[0].n).toBe(1);
+    expect(BigInt((await pg.query('SELECT cost_micro_cents FROM app_runs WHERE id = $1', [runId])).rows[0].cost_micro_cents)).toBe(COST);
   });
 
   it('item 3: the reset hook re-arms the once-per-process line, so each test that counts it sees its own', async () => {
