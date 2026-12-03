@@ -11,6 +11,7 @@ import { generateId } from '../lib/id.js';
 import { upsertPlatformActions } from '../lib/grants/actions.js';
 import { dropTestActions, seedWorld, type World } from '../lib/grants/grantFixtures3668.js';
 import { createTestableMcpServer } from './server.js';
+import { SHAPE_CREATE_GRANT } from './grantTools.js';
 import type { AuthContext } from '../middleware/auth.js';
 
 vi.mock('../integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
@@ -52,6 +53,12 @@ beforeEach(async () => {
 afterAll(async () => { await cleanDb(db); await dropTestActions(); vi.unstubAllEnvs(); });
 
 describe('hadron_create_grant with an App holder (#5595)', () => {
+  it('the input schema (checked before the handler, on a real connection) admits APP and still refuses USER and junk', () => {
+    const kind = SHAPE_CREATE_GRANT.holderKind;
+    for (const k of ['WORKER', 'AGENT', 'APP']) expect(kind.safeParse(k).success).toBe(true);
+    for (const k of ['USER', 'app', '']) expect(kind.safeParse(k).success).toBe(false);
+  });
+
   it('memory.read form (b), form (a) and memory.write: accepted, and the row equals the one GraphQL makes, field for field', async () => {
     const cases = [
       input(),
