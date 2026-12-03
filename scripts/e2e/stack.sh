@@ -64,6 +64,13 @@ compose() {
     # (quoted array: a keyring is JSON and may contain spaces).
     local relay=()
     [[ -z "${E2E_RATE_LIMIT_KEYRING+x}" ]] || relay=("E2E_RATE_LIMIT_KEYRING=$E2E_RATE_LIMIT_KEYRING")
+    # Only export explicitly set values; unset names must not shadow --env-file.
+    local var
+    for var in E2E_MICROSOFT_CLIENT_ID E2E_GMAIL_CLIENT_ID E2E_GOOGLE_CAL_CLIENT_ID E2E_GOOGLE_DRIVE_CLIENT_ID \
+      E2E_MS_EXCHANGE_TOOL_URL E2E_GMAIL_TOOL_URL E2E_GOOGLE_CAL_TOOL_URL E2E_GOOGLE_DRIVE_TOOL_URL \
+      E2E_MS_EXCHANGE_TOOL_TOKEN E2E_GMAIL_TOOL_TOKEN E2E_GOOGLE_CAL_TOOL_TOKEN E2E_GOOGLE_DRIVE_TOOL_TOKEN; do
+      [[ -z "${!var+x}" ]] || relay+=("$var=${!var}")
+    done
     incus exec "$project" -- env E2E_PORT="$E2E_PORT" E2E_PORTAL_PORT="$E2E_PORTAL_PORT" E2E_BIND=0.0.0.0 "${relay[@]}" \
       E2E_PASSKEY_SIGNING_ENABLED="${E2E_PASSKEY_SIGNING_ENABLED:-}" \
       E2E_SIGNING_CEREMONY_ORIGINS="${E2E_SIGNING_CEREMONY_ORIGINS:-}" \

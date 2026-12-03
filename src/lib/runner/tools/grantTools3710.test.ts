@@ -200,7 +200,8 @@ describe('hadron_list_grants (#3710)', () => {
     await agentGrant(w.agentId, w.appId);
     await insertGrant(w, { user_id: null, worker_id: w.workerId });
     const run = await mintRun(w.appId, w.agentId);
-    const agentless = { ...run, agentId: null } as AppRun;
+    // #3919: AppRun.agentId is required, so an agentless run can only be built by hand; the guard is kept for such a context.
+    const agentless = { ...run, agentId: null } as unknown as AppRun;
     await expect(call(agentless)).rejects.toMatchObject({ extensions: { code: 'GRANT_READ_NO_AGENT' } });
   });
 

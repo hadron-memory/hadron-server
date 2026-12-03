@@ -5,7 +5,8 @@
  * any task row. This serializes protocol changes with one another and with existing task lifecycle
  * writes. Reads hold the graph shared and the contributing task rows shared for one coherent answer.
  */
-import { Prisma } from '../../../generated/prisma/index.js';
+import { Prisma, type PrismaClient } from '../../../generated/prisma/index.js';
+import { recordedKeyCall } from '../../../lib/hostOperations/hostKey.js';
 import type { Context } from './resolvers.helpers.js';
 import { mutateTask, mayDirectTask, isAssignee, notAssignee, refuseEnded, SEAT_RECEIPT_REMEDY, withReadableTask, resolveTaskRef, taskError, taskNotFound, actorManagesApp, recordInstructedManagerAct, type TaskRow, type TaskActor, type TaskApp } from './resolvers.agentTask.js';
 import type { ActInstruction } from '../../../lib/auth/instructedAct.js';
@@ -13,6 +14,7 @@ import { appKeyCaller } from '../../../lib/appKeyScopes/scopes.js';
 import { isRunPrincipal } from '../../../lib/auth/runPrincipal.js';
 import { workerHasRole } from '../../../lib/agentTasks/workerRole.js';
 import { isLeadWorker } from '../../../lib/agentTasks/leads.js';
+import type { AppRolePurpose } from '../../../lib/agentTasks/appRoleLists.js';
 import { appendTaskEvent, eventActor } from '../../../lib/agentTasks/events.js';
 import { PR_EVENT_TYPES, REVIEW_VERDICTS, type ReviewVerdict, type PrProtocolEvent } from '../../../lib/agentTasks/prProtocol.js';
 import { normalizeTaskReferences, storedTaskReferences, TaskReferenceError } from '../../../lib/agentTasks/references.js';
@@ -21,6 +23,7 @@ import { lockTaskGraph } from '../../../lib/agentTasks/blockers.js';
 import { currentActor } from '../../../lib/requestActor.js';
 import { resolveActionAnswer } from '../../../lib/actionRegister/answer.js';
 import type { PublicTickAction } from '../../../lib/tickers/tickActions.js';
+import type { TaskEndCondition } from '../../../lib/agentTasks/endConditions.js';
 
 const RECEIPT_IF_UNBINDABLE = 'post the verdict as a signed PR receipt at the exact head, which is then the record.';
 const badInput = (text: string) => taskError('BAD_USER_INPUT', text);
@@ -92,6 +95,19 @@ async function negativeAtHead(tx: Prisma.TransactionClient, appId: string, taskI
 function sameEventActor(event: Pick<Event, 'actorWorkerId' | 'actorUserId'>, actor: { workerId: string | null; userId: string | null }): boolean {
   return event.actorWorkerId ? event.actorWorkerId === actor.workerId
     : !actor.workerId && !!event.actorUserId && event.actorUserId === actor.userId;
+}
+
+/**
+ * #5804 (follow-up of #4921 slice B): the one read of an App's DEFECT_LINK or REVIEW_WITHDRAW role list, for the two doors
+ * that judge a worker against it. It selects only that purpose's column and answers [] where the App has no row or the
+ * list was never set, so an App that set no list falls to the door's own default (a lead links; the recorder or a manager
+ * withdraws). REGISTER_PICK is not read here (#5776).
+ */
+export async function appProtocolRoleList(tx: Prisma.TransactionClient, appId: string, purpose: Extract<AppRolePurpose, 'DEFECT_LINK' | 'REVIEW_WITHDRAW'>): Promise<string[]> {
+  if (purpose === 'DEFECT_LINK') {
+    return (await tx.agentTaskStallSchedule.findUnique({ where: { appId }, select: { defectLinkRoles: true } }))?.defectLinkRoles ?? [];
+  }
+  return (await tx.agentTaskStallSchedule.findUnique({ where: { appId }, select: { reviewWithdrawRoles: true } }))?.reviewWithdrawRoles ?? [];
 }
 
 /** Who froze this exact head anywhere in the App. A named function so a test can EXPLAIN the very statement the gate runs (#3473). */
@@ -222,6 +238,41 @@ async function readinessInTx(tx: Prisma.TransactionClient, buildId: string, appI
   return { ready: answers.every(s => s.counts), head, slots: answers };
 }
 
+/**
+ * #4856: which of `conditions` (the task's stated end conditions) do not hold, in the order given; empty when all do.
+ * Read from the same protocol facts readiness reads, within the task's OWN App (#4202), never from a property:
+ * - `pr_frozen` holds when the task has a `pr.frozen` fact, at any head.
+ * - `seats_started` holds when the task has a frozen head and a review schedule, and every scheduled slot has a current
+ *   (not superseded) seat bound at the LATEST frozen head whose task is STARTED or FINISHED. No head or no schedule
+ *   means it does not hold.
+ * Read-only. The caller holds the App task graph (any finish does, through inTaskWriteTx), so a seat bind or supersede,
+ * which takes it exclusive, cannot interleave with this read.
+ */
+export async function unmetEndConditions(
+  tx: Prisma.TransactionClient,
+  task: { id: string; appId: string },
+  conditions: readonly TaskEndCondition[],
+): Promise<TaskEndCondition[]> {
+  if (!conditions.length) return [];
+  const own = await taskEvents(tx, [task.id]);
+  const head = data(latest(own, 'pr.frozen', task.id)).head;
+  const frozenHead = typeof head === 'string' ? head : null;
+  let seatsStarted = false;
+  if (conditions.includes('seats_started') && frozenHead) {
+    const slots = data(latest(own, 'review.scheduled', task.id)).slots;
+    if (Array.isArray(slots) && slots.length && slots.every(validSlot)) {
+      const children = await tx.agentTask.findMany({ where: { appId: task.appId, parentTaskId: task.id }, select: { id: true, status: true } });
+      const childEvents = await taskEvents(tx, children.map(t => t.id));
+      seatsStarted = (slots as string[]).every((slot) => {
+        const assignment = currentAssignment(childEvents, slot);
+        const seat = assignment ? children.find(t => t.id === assignment.taskId) : undefined;
+        return !!seat && data(assignment).head === frozenHead && (seat.status === 'started' || seat.status === 'finished');
+      });
+    }
+  }
+  return conditions.filter((c) => (c === 'pr_frozen' ? !frozenHead : !seatsStarted));
+}
+
 export const prProtocolQueries = {
   pullRequestReadiness: async (_: unknown, { taskRef, head: raw }: { taskRef: string; head: string }, ctx: Context) => {
     // The same task read gate, including the App's live key; conceal an unreadable task as null.
@@ -291,15 +342,20 @@ export const prProtocolMutations = {
     // The App's key and a run never link (rule 1), even a run a manager started: one that may read the task is refused
     // DEFECT_LINK_FORBIDDEN, one that may not is answered as for a task that does not exist (cor:agt:050:21).
     if (isRunPrincipal(ctx) || appKeyCaller(ctx)) {
-      const readable = await withReadableTask(ctx, args.prTaskRef, async () => true, true);
-      throw readable ? defectLinkForbidden() : taskNotFound(args.prTaskRef);
+      const refuse = async (): Promise<never> => {
+        const readable = await withReadableTask(ctx, args.prTaskRef, async () => true, true);
+        throw readable ? defectLinkForbidden() : taskNotFound(args.prTaskRef);
+      };
+      // #5810 (cor:agt:070:07): the key is never admitted, so its call is this refusal, recorded once as a `task_write` use (the read inside it records nothing).
+      const key = appKeyCaller(ctx);
+      return key ? recordedKeyCall(ctx.db as PrismaClient, key, 'task_write', refuse, null) : refuse();
     }
     let out: ReturnType<typeof defectLink> | undefined;
     // mutateTask answers a caller who may not read the App's tasks as for a task that does not exist.
     await mutateTask(ctx, args.prTaskRef, async (tx, row, actor, app, c) => {
-      const roles = (await tx.agentTaskStallSchedule.findUnique({ where: { appId: app.id }, select: { defectLinkRoles: true } }))?.defectLinkRoles ?? [];
+      const roles = await appProtocolRoleList(tx, app.id, 'DEFECT_LINK');
       const allowed = (actor.kind === 'worker' && (roles.length
-        ? await workerHasRole(tx, actor.workerId, app.id, roles)
+        ? await workerHasRole(tx, app.id, actor.workerId, roles)
         : await isLeadWorker(tx, app.id, actor.workerId)))
         || await actorManagesApp(c, app, actor, actor.instructed);
       if (!allowed) throw defectLinkForbidden();
@@ -419,8 +475,9 @@ export const prProtocolMutations = {
       if (!prior || !isNegative(data(prior).verdict)) throw taskError('REVIEW_VERDICT_NOT_NEGATIVE', 'Only a CHANGES_REQUESTED, FAIL or REFUSED verdict can be withdrawn.');
       if (await withdrawalOf(tx, app.id, row.id, prior.id)) throw taskError('REVIEW_VERDICT_ALREADY_WITHDRAWN', 'This verdict is already withdrawn.');
       const holder = sameEventActor(prior, { workerId: currentActor().workerId, userId: c.userId ?? null });
-      const roles = (await tx.agentTaskStallSchedule.findUnique({ where: { appId: app.id }, select: { reviewWithdrawRoles: true } }))?.reviewWithdrawRoles ?? [];
-      const listed = !holder && actor.kind === 'worker' && await workerHasRole(tx, actor.workerId, app.id, roles);
+      // An empty list lists nobody (workerHasRole answers false for it), so that read is skipped.
+      const roles = await appProtocolRoleList(tx, app.id, 'REVIEW_WITHDRAW');
+      const listed = !holder && actor.kind === 'worker' && roles.length > 0 && await workerHasRole(tx, app.id, actor.workerId, roles);
       const manager = !holder && !listed && await actorManagesApp(c, app, actor, actor.instructed);
       if (!holder && !listed && !manager) {
         throw taskError('REVIEW_WITHDRAW_FORBIDDEN', 'Only the reviewer who recorded the negative verdict, a worker authorized by the App, or whoever manages the App (a worker whose holder does, with an instruction) withdraws it. Nothing was written.');

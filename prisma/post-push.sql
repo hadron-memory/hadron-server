@@ -843,6 +843,10 @@ CREATE INDEX IF NOT EXISTS "nodes_msg_channel_seq_loc_c_idx"
 -- 20261101090000_agent_task_hand_back (pinned by src/lib/agentTasks/invariants.test.ts).
 \ir agent-task-hand-back-invariants.sql
 
+-- #4856: a task's stated end conditions are words of the closed set. One source, shared verbatim with migration
+-- 20261202190000_agent_task_end_conditions (pinned by src/lib/agentTasks/invariants.test.ts).
+\ir agent-task-end-conditions-invariants.sql
+
 -- #2649: a task's references are one JSON array of at most 20 items. One source, shared verbatim with migration
 -- 20261101120000_agent_task_references (pinned by src/lib/agentTasks/invariants.test.ts).
 \ir agent-task-references-invariants.sql
@@ -949,9 +953,9 @@ CREATE INDEX IF NOT EXISTS "nodes_msg_channel_seq_loc_c_idx"
 -- (pinned by src/test/migrations/partialIndexes4335.test.ts and scripts/db/migration-replay.ts).
 \ir partial-index-invariants.sql
 
--- #1885: an Agent extends at most one base Agent; no cycles, at most 4 in a
--- chain. One source, shared verbatim with migration 20261014120000_agent_base
--- (pinned by src/api/graphql/schema/resolvers.agentBase1885.test.ts).
+-- #1885: an Agent extends at most one base Agent; no cycles, at most 10 in a
+-- chain (#5425; was 4). One source, shared verbatim with migration 20261202140000_agent_base_chain_cap_10
+-- (pinned by src/lib/agentBaseChainCap5425.test.ts).
 \ir agent-base-invariants.sql
 
 -- #1903: session liveness's activity probe, max(created_at) over a session's
@@ -1078,6 +1082,12 @@ INSERT INTO usage_activity_rollup_state (id, applies_from, complete)
 VALUES (1, hadron_usage_cell((now() AT TIME ZONE 'UTC')::timestamp) + interval '15 minutes', false)
 ON CONFLICT (id) DO NOTHING;
 
+-- #5607: the read fold's unique index and the rollup delete function that skips folded reads. One source, shared verbatim
+-- with migration 20261202170000_usage_read_fold (pinned by src/test/migrations/usageReadFold5607.test.ts). AFTER
+-- usage-activity-rollup-invariants.sql, whose delete function it replaces.
+\ir usage-read-fold-invariants.sql
+INSERT INTO usage_read_fold_state (id, folded_before) VALUES (1, NULL) ON CONFLICT (id) DO NOTHING;
+
 -- #2479: per-trigger run budget limits.
 \ir trigger-run-budget-invariants.sql
 
@@ -1119,12 +1129,6 @@ CREATE OR REPLACE FUNCTION hadron_secret_change_revision() RETURNS trigger LANGU
 BEGIN NEW.change_revision := OLD.change_revision + 1; RETURN NEW; END $$;
 DROP TRIGGER IF EXISTS secret_change_revision ON secrets;
 CREATE TRIGGER secret_change_revision BEFORE UPDATE ON secrets FOR EACH ROW EXECUTE FUNCTION hadron_secret_change_revision();
--- #3689 (#3910 F1): app_runs.agent_id is NOT NULL in the database but optional in schema.prisma, so a build serving the
--- old nullable column after an HDPRF-refused migration (#3770) can still read the retained agentless runs. `db push`
--- therefore leaves it nullable; this restores the guarantee the 20261117500000_app_run_agent_required migration states.
--- app-run-agent-pre-push.sql has already filled or deleted every agentless run before the push.
-ALTER TABLE app_runs ALTER COLUMN agent_id SET NOT NULL;
-
 -- #3998 (S3 of #3991): secret read clients (after grants and secrets exist). Verbatim with migration 20261118100100_secret_read_clients.
 \ir secret-read-clients-invariants.sql
 

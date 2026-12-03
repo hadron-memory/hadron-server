@@ -36,6 +36,15 @@ import { isProcessEntry } from './isProcessEntry.js';
 const naive = (d: Date): string => d.toISOString().replace('Z', '');
 const floorCell = (ms: number): number => Math.floor(ms / ROLLUP_CELL_MS) * ROLLUP_CELL_MS;
 
+/**
+ * #5607: `usage_read_fold_state.folded_before` in ms (a UTC day start, so cell aligned), or null when nothing is folded.
+ */
+async function readFoldedBefore(db: Pick<PrismaClient, '$queryRaw'>): Promise<number | null> {
+  const [row] = await db.$queryRaw<Array<{ folded_before: Date | null }>>`
+    SELECT folded_before FROM usage_read_fold_state WHERE id = 1`;
+  return row?.folded_before ? row.folded_before.getTime() : null;
+}
+
 /** Default chunk: one day of cells (96). Always a whole number of cells. */
 const DEFAULT_CHUNK_CELLS = 96;
 
@@ -70,8 +79,11 @@ export async function backfillUsageActivityRollup(
       (SELECT MIN(cell) FROM usage_activity_cells WHERE cell < ${naive(new Date(end))}::timestamp)) AS first`;
   let chunks = 0;
   let cellsWritten = 0;
+  // #5607: cells before the read fold's boundary hold reads that are no longer in usage_events, so a recount there
+  // would erase them. They are never rebuilt; the fold only runs once this backfill is complete.
+  const foldedBefore = await readFoldedBefore(db);
   if (first) {
-    for (let start = floorCell(first.getTime()); start < end; start += chunkMs) {
+    for (let start = Math.max(floorCell(first.getTime()), foldedBefore ?? -Infinity); start < end; start += chunkMs) {
       const a = naive(new Date(start));
       const b = naive(new Date(Math.min(start + chunkMs, end)));
       const inserted = await db.$transaction(async (tx) => {
@@ -132,7 +144,12 @@ export async function findUsageActivityRollupDrift(
   if (!state) return { total: 0, rows: [] };
   const now = options.now ?? new Date();
   const to = new Date(floorCell(options.to?.getTime() ?? now.getTime() - (options.closedAfterMs ?? 3_600_000)));
-  const lowest = state.complete ? 0 : Math.ceil(state.applies_from.getTime() / ROLLUP_CELL_MS) * ROLLUP_CELL_MS;
+  const lowest = Math.max(
+    state.complete ? 0 : Math.ceil(state.applies_from.getTime() / ROLLUP_CELL_MS) * ROLLUP_CELL_MS,
+    // #5607: before the read fold's boundary the cells keep reads usage_events no longer holds, so every such cell
+    // would read as drift. The check starts at the boundary.
+    (await readFoldedBefore(db)) ?? 0,
+  );
   const from = new Date(Math.max(floorCell(options.from?.getTime() ?? 0), lowest));
   const limit = Math.max(1, Math.trunc(options.limit ?? 100));
   const found = await db.$queryRaw<Array<{

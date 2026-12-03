@@ -84,7 +84,7 @@ async function revealAs(ctx: Context, clientId: string, holder: Holder): Promise
   // A refused read on a KNOWN client is recorded (cor:sec:060:02, cor:sec:010:05), a wrong holder's included: the answer to the caller
   // stays the one uniform not-found, but the secret's owner sees that someone presented a real client id. An unknown id names no
   // secret, so it leaves nothing. The refusal rolls its transaction back, so the record is written afterwards in its own.
-  let known: { ownerId: string; secretId: string; secretName: string } | null = null;
+  let known: { ownerId: string; secretId: string; secretName: string; clientId: string } | null = null;
   try {
   return await withAuthorizedTx(ctx, anchors, async () => undefined, async (tx, txCtx) => {
     // Lock order: secret row, then grant row (the same as issuing and deleting).
@@ -101,7 +101,7 @@ async function revealAs(ctx: Context, clientId: string, holder: Holder): Promise
         || await grantReachesWorker(tx, client.grantId, holder.workerId)
       : grant.userId === holder.userId && grant.workerId === null && grant.agentId === null;
     // From here the client is a real one in this App for this action: every refusal below, a wrong holder's too, is recorded.
-    known = { ownerId: client.appId, secretId: client.secretId, secretName: client.secretName };
+    known = { ownerId: client.appId, secretId: client.secretId, secretName: client.secretName, clientId: client.id };
     if (!heldBy) throw notFound();
     // A person holder must still be an App participant at every read (R5).
     if (holder.kind === 'person' && !(await isAppParticipant({ ...txCtx, db: tx } as Context, app))) throw notFound();
@@ -136,20 +136,20 @@ async function revealAs(ctx: Context, clientId: string, holder: Holder): Promise
     if (spent !== 1) throw notFound();
     await tx.grantEvent.create({ data: { grantId: client.grantId, appId: client.appId, action: 'USE', ...(holder.kind === 'worker' ? { workerId: holder.workerId } : { actorUserId: holder.userId }) } });
     const newest = await tx.secretVersion.findFirst({ where: { secretId: secret.id }, orderBy: { versionNo: 'desc' }, select: { versionNo: true } });
-    await recordSecretEvent(tx, { ownerId: secret.ownerId, secretId: secret.id, secretName: secret.name, kind: 'REVEAL', versionNo: newest?.versionNo ?? null, actor });
+    await recordSecretEvent(tx, { ownerId: secret.ownerId, secretId: secret.id, secretName: secret.name, kind: 'REVEAL', versionNo: newest?.versionNo ?? null, actor, clientId });
     const value = await currentAppSecretValue(tx, { id: secret.id, ownerId: secret.ownerId });
     const after = await tx.grant.findUniqueOrThrow({ where: { id: client.grantId }, select: { maxUses: true, useCount: true } });
     const terms = await tx.grant.findUniqueOrThrow({ where: { id: client.grantId }, select: { values: true, signatureId: true } });
     // #5335: and only when the secret is armed (a protected secret needs `deleteAfterUse`), judged now, under the secret lock.
     if (terms.signatureId && (terms.values as Record<string, unknown>)['auto-delete'] === 'delete'
         && after.maxUses !== null && after.useCount >= after.maxUses && await secretArmedForAutoDelete(tx, secret.id)) {
-      await deleteLockedAppSecret(tx, secret);
+      await deleteLockedAppSecret(tx, secret, actor, { clientId });
     }
     return { value: JSON.stringify(value), secretName: secret.name, readsLeft: after.maxUses === null ? null : after.maxUses - after.useCount };
   });
   } catch (e) {
     const code = e instanceof GraphQLError ? String(e.extensions?.code ?? '') : '';
-    const k = known as { ownerId: string; secretId: string; secretName: string } | null;
+    const k = known as { ownerId: string; secretId: string; secretName: string; clientId: string } | null;
     if (k && code) {
       // The caller still gets the uniform refusal, but a lost audit row is an operational fault the owner cannot see: log it (ids and a
       // recognized error code only: never the message or arguments, which a database error can fill with values) so it is not silent.
@@ -308,7 +308,7 @@ async function prepareSecretUseOnce(
     if (terms['auto-delete'] === 'delete' && grant.signatureId) {
       const after = await tx.grant.findUniqueOrThrow({ where: { id: grant.id }, select: { maxUses: true, useCount: true } });
       // #5335: a protected secret is deleted only when armed by `deleteAfterUse`, judged now, under the secret lock.
-      if (after.maxUses !== null && after.useCount >= after.maxUses && await secretArmedForAutoDelete(tx, secret.id)) await deleteLockedAppSecret(tx, secret);
+      if (after.maxUses !== null && after.useCount >= after.maxUses && await secretArmedForAutoDelete(tx, secret.id)) await deleteLockedAppSecret(tx, secret, undefined, { clientId: client.id, runId: run.id });
     }
     return { url, auth };
   }, { afterLock: (tx) => lockAppManagerMemberships(tx, issuer ?? undefined, app) });

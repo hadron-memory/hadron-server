@@ -84,8 +84,8 @@ export const PASSIVE_EVENT_TYPES = ['task.warning', 'task.edited', 'task.propert
 export const RECORDED_TASK_WARNING_CODES = ['task.create.no-source', 'task.finish.open-children'] as const;
 export type RecordedTaskWarningCode = (typeof RECORDED_TASK_WARNING_CODES)[number];
 
-// #5910: finishWithChild is an edit like closeSessionWhenDone (cor:agt:050:09), never an assignee's properties write (:28).
-export const TASK_EDIT_FIELDS = ['title', 'description', 'tags', 'requirements', 'startBy', 'finishBy', 'closeSessionWhenDone', 'references', 'finishWithChild'] as const;
+// #4856: endConditions too. #5910: finishWithChild is an edit like closeSessionWhenDone (cor:agt:050:09), never an assignee's properties write (:28).
+export const TASK_EDIT_FIELDS = ['title', 'description', 'tags', 'requirements', 'startBy', 'finishBy', 'closeSessionWhenDone', 'references', 'finishWithChild', 'endConditions'] as const;
 export type TaskEditField = typeof TASK_EDIT_FIELDS[number];
 
 /**
@@ -301,6 +301,9 @@ export const LEGACY_LEAD_CADENCE_EVENT_TYPE = 'alarm.coordinator-cadence';
 /** Both spellings of the cadence alarm's type: read both, emit only {@link LEAD_CADENCE_EVENT_TYPE}. */
 export const LEAD_CADENCE_EVENT_TYPES = [LEAD_CADENCE_EVENT_TYPE, LEGACY_LEAD_CADENCE_EVENT_TYPE] as const;
 
+/** #5704 / #5867: the relaunch-stuck alarm's type, defined once here (no imports, so every reader of an alarm type can take it). */
+export const RELAUNCH_STUCK_EVENT_TYPE = 'alarm.relaunch-stuck' as const;
+
 export const ALARM_EVENT_TYPES = [
   'stall.not-started',
   'stall.no-progress',
@@ -320,7 +323,7 @@ export const ALARM_EVENT_TYPES = [
   'alarm.start-failing',
   // #5704 (Holger QAI, answer A): a host has reported for longer than the App's `relaunchAlarmMinutes` that it cannot bring
   // a worker back. Task-less; its episode lives in `relaunch_stuck_episodes`.
-  'alarm.relaunch-stuck',
+  RELAUNCH_STUCK_EVENT_TYPE,
   // #4233: a host whose sweep stopped reporting (S10 of #4229). Task-less and workerless; its episode lives in `host_sweep_episodes`.
   'alarm.stale-sweep',
   // #5735: a host that stopped delivering wakes and chat. Task-less and workerless; its episode lives in

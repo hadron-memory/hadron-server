@@ -41,7 +41,7 @@ async function mkMemory(urn: string, extra: Record<string, unknown>) {
 }
 
 /** What `memory(ref:) { urn }` answers for this memory: the Query.memory row through the Memory.urn field resolver. */
-async function graphqlUrnOf(memoryId: string): Promise<string> {
+async function memoryUrnFieldOf(memoryId: string): Promise<string> {
   const row = await Q().memory(null, { ref: memoryId }, ctx());
   return M().urn(row);
 }
@@ -66,7 +66,19 @@ describe('#5746 findNodes names left-out memories by the canonical emitted URN',
     const r = await Q().findNodes({}, { filter: { memoryRefs: [short.id, v1.id, personal.id], where: dataWhere } }, ctx());
     expect((r.degraded ?? '').split(',')).toContain('encrypted_data_left_out');
     expect(sorted(r.encryptedLeftOut)).toEqual(sorted([`hrn:mem:${org.urn}:short`, `hrn:mem:${org.urn}:legacy`, `hrn:mem:${handle}:notes`]));
-    expect(sorted(r.encryptedLeftOut)).toEqual(sorted(await Promise.all([short.id, v1.id, personal.id].map(graphqlUrnOf))));
+    expect(sorted(r.encryptedLeftOut)).toEqual(sorted(await Promise.all([short.id, v1.id, personal.id].map(memoryUrnFieldOf))));
+  });
+
+  it('a named scope reports short and v1 memories in canonical form as an org member', async () => {
+    await db.orgMember.updateMany({ where: { organizationId: org.id, userId }, data: { role: 'CONTRIBUTOR' } });
+    const scope = await (resolvers.Mutation as any).createScope({}, {
+      input: { name: 'left-out', organizationRef: org.id, memoryRefs: [short.id, v1.id] },
+    }, ctx());
+    await db.orgMember.updateMany({ where: { organizationId: org.id, userId }, data: { role: 'READER' } });
+    const r = await Q().findNodes({}, { scope: scope.id, filter: { where: dataWhere } }, ctx());
+    expect((r.degraded ?? '').split(',')).toContain('encrypted_data_left_out');
+    expect(sorted(r.encryptedLeftOut)).toEqual(sorted([`hrn:mem:${org.urn}:short`, `hrn:mem:${org.urn}:legacy`]));
+    expect(sorted(r.encryptedLeftOut)).toEqual(sorted(await Promise.all([short.id, v1.id].map(memoryUrnFieldOf))));
   });
 
   it('a data sort: the same canonical form, for a short and a v1 stored identifier', async () => {
@@ -77,8 +89,12 @@ describe('#5746 findNodes names left-out memories by the canonical emitted URN',
 
   it('a memory whose stored identifier cannot be composed is still named, as stored, beside the canonical ones', async () => {
     const r = await Q().findNodes({}, { filter: { memoryRefs: [short.id, broken.id], where: dataWhere } }, ctx());
-    expect(sorted(r.encryptedLeftOut)).toEqual(sorted([`hrn:mem:${org.urn}:short`, broken.urn]));
-    expect(r.encryptedLeftOut).toContain(await graphqlUrnOf(broken.id)); // Memory.urn serves the same stored fallback
+    const canonicalShort = await memoryUrnFieldOf(short.id);
+    const fallback = r.encryptedLeftOut.find((urn: string) => urn !== canonicalShort);
+    expect(fallback).not.toMatch(/^hrn:mem:/);
+    expect(fallback).toBe(broken.urn);
+    expect(fallback).toBe(await memoryUrnFieldOf(broken.id));
+    expect(sorted(r.encryptedLeftOut)).toEqual(sorted([canonicalShort, broken.urn]));
   });
 
   it('unchanged: a properties where names nothing, and an unreadable memory is never named', async () => {
@@ -98,13 +114,15 @@ describe('#5746 findObjects names the memory by the canonical emitted URN', () =
       expect(r.objects).toEqual([]);
       expect((r.degraded ?? '').split(',')).toContain('encrypted_data_left_out');
       expect(r.encryptedLeftOut).toEqual([want]);
-      expect(r.encryptedLeftOut).toEqual([await graphqlUrnOf(m.id)]);
+      expect(r.encryptedLeftOut).toEqual([await memoryUrnFieldOf(m.id)]);
     }
   });
 
   it('an uncomposable stored identifier is still named, as stored', async () => {
     const r = await Q().findObjects(null, { memoryRef: broken.id, type: 'rec', where: dataWhere }, ctx());
+    expect(r.encryptedLeftOut[0]).not.toMatch(/^hrn:mem:/);
     expect(r.encryptedLeftOut).toEqual([broken.urn]);
+    expect(r.encryptedLeftOut[0]).toBe(await memoryUrnFieldOf(broken.id));
   });
 
   it('control: a properties-only where returns the object with no notice', async () => {

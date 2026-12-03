@@ -4,6 +4,8 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 // @ts-expect-error — plain .mjs module without declarations
 import * as train from './merge-train.mjs';
+// @ts-expect-error — plain .mjs module without declarations
+import { testTrain } from './merge-train-test.mjs';
 
 const HEAD = 'a'.repeat(40);
 const TASK1 = '1'.repeat(32);
@@ -217,6 +219,12 @@ describe('#5907 result and push receipt', () => {
     version: 1, repo: result.repo, batchHead: HEAD, baseMain: 'd'.repeat(40), pushedAt: '2026-12-02T15:00:00Z',
     prs: [{ number: 5812, head: 'c'.repeat(40) }],
   };
+  it('accepts the real test slice result shape', async () => {
+    const built = { repo: result.repo, base: result.baseMain, head: HEAD, historical: false, diagnostic: false,
+      merged: [{ number: 5812, head: 'c'.repeat(40) }], dropped: [{ number: 5879, reason: 'conflict' }] };
+    const tested = await testTrain(built, { runSuite: async () => ({ status: 'PASS', failures: [] }), rebuild: async () => { throw new Error('unexpected rebuild'); } });
+    expect(train.recordInputs(tested, receipt, '— Test Operator')).toMatchObject({ head: HEAD, prs: [5812], dropped: [5879] });
+  });
   it('accepts a matching tested result and push receipt', () => {
     const b = train.recordInputs(result, receipt, '— Test Operator');
     expect(b.head).toBe(HEAD);

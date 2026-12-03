@@ -1,3 +1,5 @@
+import { appKeyCaller } from '../../../lib/appKeyScopes/scopes.js';
+import { recordedKeyCall } from '../../../lib/hostOperations/hostKey.js';
 import { registerOwnRightReader } from '../../../lib/appMemoryLinks.js';
 import { registerWriteGrantGiverCheck } from '../../../lib/grants/writeGrant.js';
 import { MANAGED_MEMORY_SELECT, managesGrantMemory } from '../../../lib/grants/memoryManager.js';
@@ -130,6 +132,17 @@ import { conversationStageOrder } from '../../../lib/chatRouting/nextStage.js';
  * text. A Symbol key is never serialized by GraphQL (#2041).
  */
 export const CONTENT_RAW_DEFAULT: unique symbol = Symbol('contentRawDefault');
+
+/**
+ * #5810 (cor:agt:070:07): a read by an App key that is or was a host key is a use of the key, recorded apart from the
+ * read (a rollback of the read cannot erase it), an empty or null answer included (count 0): "every call counts as a use:
+ * reads included". For a door that sits behind none of the shared read wrappers (`withReadableApp`, `withReadableTask`).
+ * Any other caller runs the door unchanged.
+ */
+export const recordedKeyRead = <P, A, R>(door: (p: P, a: A, ctx: Context) => Promise<R>) => (p: P, a: A, ctx: Context): Promise<R> => {
+  const key = appKeyCaller(ctx);
+  return key ? recordedKeyCall(ctx.db, key, 'read', () => door(p, a, ctx)) : door(p, a, ctx);
+};
 
 export interface Context {
   /**
@@ -1604,14 +1617,32 @@ export function isPlatformAdmin(ctx: Context): boolean {
  * line). BILLING admits these two writes and nothing else: it is not in `ROLE_ORDER` (so it fails every
  * `requireRole` / `requireOrgRole` threshold) and `isPlatformAdmin` does not name it.
  *
- * The BILLING branch needs an ordinary user principal: never an impersonated session (whose roles are the target's,
- * and are `[]` by construction anyway) and never an App key (which carries no platform roles). Use it on those two
- * mutations only; every other admin surface keeps `isPlatformAdmin`.
+ * The BILLING branch needs an ordinary user principal ({@link holdsBillingRole}). Use it on those two mutations only;
+ * every other admin surface keeps `isPlatformAdmin` (the owner-limit calls use {@link mayAdministerOwnerLimits}).
  */
 export function mayWriteLedger(ctx: Context): boolean {
-  if (isPlatformAdmin(ctx)) return true;
+  return isPlatformAdmin(ctx) || holdsBillingRole(ctx);
+}
+
+/**
+ * Does this caller hold the BILLING platform role in its own session? An ordinary user principal only: never an
+ * impersonated session (whose roles are the target's, and are `[]` by construction anyway) and never an App key or
+ * an App's own principal (which carry no platform roles). The one definition both BILLING surfaces share.
+ */
+export function holdsBillingRole(ctx: Context): boolean {
   if (!ctx.userId || ctx.impersonation || ctx.appId || ctx.appKeyId) return false;
   return ctx.roles?.includes('BILLING') === true;
+}
+
+/**
+ * May this caller read any owner's limits, and set and clear them (`ownerLimits`, `setOwnerLimits`,
+ * `clearOwnerLimits`)? A platform ADMIN or OWNER, or the BILLING role in its own session and not as a run acting for
+ * its user (#5114, Billing A7e; hrn:node:hadronmemory.com:specs:cor:acl:150:06, Proposed, which this builds before
+ * Holger confirms the read; the writes are also in the role's own line, hrn:node:hadronmemory.com:specs:cor:api:010:01).
+ * 150:06 What Stays Fixed: an impersonated session and an App key never read a person's limits or write any.
+ */
+export function mayAdministerOwnerLimits(ctx: Context): boolean {
+  return isPlatformAdmin(ctx) || (holdsBillingRole(ctx) && !isRunPrincipal(ctx));
 }
 
 /**
@@ -1913,6 +1944,63 @@ export function userOwnedAppOwnerMemberWhere(userId: string): Prisma.AppWhereInp
 }
 
 /**
+ * #5761 (R1 for an organization's App; cor:dmo:050:02, :04): the organization's-App twin of {@link userOwnedAppMemberWhere},
+ * a member of ANY role. The list queries' prefilter; {@link isOrgAppMember} decides a point read.
+ */
+export function orgAppMemberWhere(userId: string): Prisma.AppWhereInput {
+  return { ownerUserId: null, organizationId: { not: null }, organization: { deletedAt: null }, members: { some: { userId } } };
+}
+
+/**
+ * #5761 (cor:dmo:050:12): the organization's-App twin of {@link userOwnedAppOwnerMemberWhere}, a member holding the OWNER role
+ * (who manages the App, in the organization or not). The prefilter of the inverse install lists.
+ */
+export function orgAppOwnerMemberWhere(userId: string): Prisma.AppWhereInput {
+  return {
+    ownerUserId: null, organizationId: { not: null }, organization: { deletedAt: null }, members: { some: { userId, role: APP_OWNER_MEMBER_ROLE } },
+  };
+}
+
+/**
+ * #5761: does a real, non-impersonated user hold a CURRENT AppMember row (of `role`, or of any role) on this live
+ * ORGANIZATION's App of a live organization? ONE statement decides the live App, its live organization, its ownership class and
+ * the membership together (the #2089 shape),
+ * never a cached or token-carried role, so a deletion, demotion or removal committed before it refuses.
+ */
+async function orgAppMemberRow(
+  ctx: Context,
+  app: { id: string; ownerUserId: string | null; deletedAt?: Date | null },
+  role?: string,
+): Promise<boolean> {
+  if (app.ownerUserId !== null || app.deletedAt) return false;
+  if (ctx.impersonation || !ctx.userId) return false;
+  const member = await ctx.db.appMember.findFirst({
+    where: {
+      appId: app.id,
+      userId: ctx.userId,
+      ...(role ? { role } : {}),
+      // SEC10 P2-1: a live organization too (an org soft-delete does not cascade to its Apps; isAppParticipant refuses it).
+      app: { deletedAt: null, ownerUserId: null, organizationId: { not: null }, organization: { deletedAt: null } },
+    },
+    select: { appId: true },
+  });
+  return member !== null;
+}
+
+/**
+ * #5761 (Holger R1, 2026-11-30; cor:dmo:050:02, :04): is the caller a member (any role) of this live organization's App?
+ * Admits to the App RECORD only; what an outside member then sees is {@link appViewIsMemberOnly}'s projection.
+ */
+export function isOrgAppMember(ctx: Context, app: { id: string; ownerUserId: string | null; deletedAt?: Date | null }): Promise<boolean> {
+  return orgAppMemberRow(ctx, app);
+}
+
+/** #5761 (cor:dmo:050:12): is the caller an OWNER-role member of this live organization's App (a manager, in the organization or not)? */
+export function isOrgAppOwnerMember(ctx: Context, app: { id: string; ownerUserId: string | null; deletedAt?: Date | null }): Promise<boolean> {
+  return orgAppMemberRow(ctx, app, APP_OWNER_MEMBER_ROLE);
+}
+
+/**
  * #5636 (Holger R1, 2026-11-30): is the caller a real, non-impersonated user holding a CURRENT AppMember row, of any role, on
  * this live USER-owned App? Same point query as {@link isUserOwnedAppOwnerMember} minus the role. Admits to the App RECORD
  * only; what a plain member then sees is {@link appViewIsMemberOnly}'s projection.
@@ -1941,12 +2029,33 @@ export async function isUserOwnedAppMember(
  */
 export async function appViewIsMemberOnly(
   ctx: Context,
-  app: { id: string; ownerUserId: string | null; deletedAt?: Date | null },
+  app: { id: string; organizationId: string | null; ownerUserId: string | null; deletedAt?: Date | null },
 ): Promise<boolean> {
-  if (app.ownerUserId === null) return false;
-  if (!ctx.userId || ctx.impersonation || ctx.userId === app.ownerUserId) return false;
+  if (!ctx.userId || ctx.impersonation) return false;
+  if (app.ownerUserId === null) return orgAppViewIsMemberOnly(ctx, app);
+  if (ctx.userId === app.ownerUserId) return false;
   if (app.deletedAt) return true;
   return !(await isUserOwnedAppOwnerMember(ctx, app));
+}
+
+/**
+ * #5761 (R1, R2, QAX A, QAY A): the organization's-App half of {@link appViewIsMemberOnly}. A real, non-impersonated user
+ * who reads an organization's App without reading its organization (not a platform ADMIN, not a live member of the owning
+ * organization) and without managing it as an owner-role member gets the member projection. Everyone who read the App before
+ * #5761 reached it through the organization (or the platform role) and is not narrowed; an outside owner-role member keeps
+ * the manager's view (cor:dmo:050:12). The organization's role is read with {@link isOrgMemberOrAdmin}, the read gate's own
+ * predicate. A deleted App fails closed (withheld). The caller passes the App row's `organizationId` (required, so no
+ * fresh read is ever hidden here); an App with neither owner, which `chk_app_owner_xor` makes impossible, fails closed too.
+ */
+async function orgAppViewIsMemberOnly(
+  ctx: Context,
+  app: { id: string; organizationId: string | null; deletedAt?: Date | null },
+): Promise<boolean> {
+  if (isPlatformAdmin(ctx)) return false; // a short-circuit only: isOrgMemberOrAdmin below admits a platform admin too
+  if (app.organizationId === null) return true; // no owner at all (unreachable under chk_app_owner_xor): withheld
+  if (await isOrgMemberOrAdmin(ctx, app.organizationId)) return false;
+  if (app.deletedAt) return true;
+  return !(await isOrgAppOwnerMember(ctx, { id: app.id, ownerUserId: null, deletedAt: app.deletedAt }));
 }
 
 /**
@@ -1985,8 +2094,8 @@ export async function isUserOwnedAppOwnerMember(
 }
 
 /**
- * The App READ gate (#2089, widened by #5636): {@link requireOwnerOrOrgRole} plus exactly one new
- * arm, a member (any role) of a user-owned App. App-specific on purpose: the
+ * The App READ gate (#2089, widened by #5636 and #5761): {@link requireOwnerOrOrgRole} plus the member arms, a member
+ * (any role) of a user-owned App and a member (any role) of an organization's App. App-specific on purpose: the
  * generic helper also guards Agents, memories and the App's AI credentials,
  * which must stay owner-only.
  */
@@ -1995,15 +2104,24 @@ export async function requireAppRead(
   app: { id: string; organizationId: string | null; ownerUserId: string | null; deletedAt?: Date | null },
 ): Promise<void> {
   if (app.ownerUserId !== null && ctx.userId !== app.ownerUserId && (await isUserOwnedAppMember(ctx, app))) return;
-  return requireOwnerOrOrgRole(ctx, app, 'READER');
+  if (app.ownerUserId !== null) return requireOwnerOrOrgRole(ctx, app, 'READER');
+  // #5761 (R1, cor:dmo:050:04): a member of an organization's App reads it whether or not they are in the organization.
+  // The organization's own arm decides FIRST, unchanged, so every caller it admits is admitted as before at no extra
+  // statement (the #3459 ceilings). Only ITS typed denial falls through to the member arm; a caller that arm refuses too
+  // gets that same denial, rethrown byte-identical ({@link isAuthorizationDenial}), and any other error propagates untouched.
+  try {
+    await requireOwnerOrOrgRole(ctx, app, 'READER');
+  } catch (denied) {
+    if (!isAuthorizationDenial(denied) || !(await isOrgAppMember(ctx, app))) throw denied;
+  }
 }
 
-/** Boolean form of {@link requireAppRead}. Mirrors {@link isOwnerOrOrgMember} plus the new arm. */
+/** Boolean form of {@link requireAppRead}. Mirrors {@link isOwnerOrOrgMember} plus the member arms (#5636, #5761). */
 export async function canReadApp(
   ctx: Context,
   app: { id: string; organizationId: string | null; ownerUserId: string | null; deletedAt?: Date | null },
 ): Promise<boolean> {
-  return (await isOwnerOrOrgMember(ctx, app)) || (await isUserOwnedAppMember(ctx, app));
+  return (await isOwnerOrOrgMember(ctx, app)) || (await isUserOwnedAppMember(ctx, app)) || (await isOrgAppMember(ctx, app));
 }
 
 /**
@@ -3107,6 +3225,7 @@ export async function resolveReadableNodeByLoc(
 // myOrganizations / organization 500 that took down every memory-listing page).
 // Fall back to the raw stored value so the row still renders; the corrupted
 // data is repaired separately and can't hold the rest of the response hostage.
+// Never throws: a value it cannot compose is returned as stored.
 export function safeCanonicalUrn(type: CanonicalUrnType, raw: string): string {
   // #697 Stage 2: EMIT flat grammar-v2 for the root entity types (`memory`
   // renames to `mem`; single colon; no `@` sigil). Delegated to the shared
