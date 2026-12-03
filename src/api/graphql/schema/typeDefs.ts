@@ -1137,7 +1137,7 @@ export const typeDefs = `#graphql
     app
     aiServiceConfig
     user
-    "GraphQL only (hrn:node:hadronmemory.com:specs:cor:api:050): MCP hadron_search stays at seven types. Hits only for a person or worker session the task read gate admits."
+    "GraphQL only (hrn:node:hadronmemory.com:specs:cor:api:050): MCP hadron_search stays at seven types. Hits only for a person or worker session the task read gate admits. Matched on the title and handle (name) and on the served task URN (urn, #3950)."
     agentTask
   }
 
@@ -1165,6 +1165,7 @@ export const typeDefs = `#graphql
   type GlobalSearchHit {
     entityType: SearchEntityType!
     id: ID!
+    "#3950: for an agentTask, the URN AgentTask.urn serves (hrn:agenttask:<root>:<app-slug>:<handle>, handle in lower case), null only when its App's urn cannot compose one; matched as a case-insensitive, separator-agnostic substring (hrn:node:hadronmemory.com:specs:cor:api:050:01)."
     urn: String
     name: String
     description: String
@@ -4482,11 +4483,11 @@ export const typeDefs = `#graphql
   type HostKeyUse {
     id: ID!
     hostId: String!
-    "register, collect, report, availability, read, (#1969) session: a refused session write (updateSession, endSession), or (#4292) an endAgentlessSession, accepted or refused, or (#1981) issue: a refused issueHostOperation; checkpoint: registerContextResetRecovery with checkpoint input (including replay/refusal)."
+    "register, collect, report, availability, read (also, #5810, a read of the App's tasks, events, roster, usage or grants, or a search), (#1969) session: a refused session write (updateSession, endSession), or (#4292) an endAgentlessSession, accepted or refused, or (#1981) issue: a refused issueHostOperation; checkpoint: registerContextResetRecovery with checkpoint input (including replay/refusal); (#5810) task_write: a task write the key was refused (createAgentTask, a task mutation, linkDefectToPullRequest), always with a refusedCode."
     action: String!
     "The operation a report was about."
     operationId: ID
-    "How many operations a collection returned, or workers a registration listed."
+    "How many operations a collection returned, or workers a registration listed; (#5810) for a read, the rows it returned (a list or page its length, a single object 1, an empty or absent answer 0). Null for a refused task_write."
     count: Int
     "#1881 — the refusal code when the server refused this use (e.g. APP_KEY_SCOPE_REQUIRED); null for a use that succeeded. A refused use is recorded too (hrn:node:hadronmemory.com:specs:cor:agt:070:07: every use)."
     refusedCode: String
@@ -15589,7 +15590,7 @@ export const typeDefs = `#graphql
     extending someone else's needs its owner's active AgentSubscription.
     Refused, changing nothing, with AGENT_BASE_CYCLE when the base is this
     Agent or extends it, and AGENT_BASE_CHAIN_TOO_LONG when a chain through
-    this Agent, its own or any Agent's that extends it, would hold more than 4.
+    this Agent, its own or any Agent's that extends it, would hold more than 10.
 
     Accepts each Agent's ID or URN.
     """

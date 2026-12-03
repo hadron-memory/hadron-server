@@ -53,19 +53,38 @@ beforeEach(async () => {
 
 const nested = `query($ref: ID!) { memory(ref: $ref) { id app { id description keys { keyPreview } members { userId } } } }`;
 const direct = `query($ref: ID!) { app(ref: $ref) { id keys { keyPreview } members { userId } } }`;
+const nestedNoKeys = `query($ref: ID!) { memory(ref: $ref) { id app { id members { userId } memberCount } } }`;
+
+/**
+ * #5761 (Holger R1, R2): `holder` holds a plain App row on the organization's App and is not in the organization, so they now
+ * read the App's member projection. What stays masked is the rest: the credential inventory refuses at its own path (a
+ * non-null list, so the refusal nulls its parent App in that response), the roster is withheld, and no response carries the key.
+ */
+function expectOnlyKeysRefused(result: { errors?: ReadonlyArray<{ path?: ReadonlyArray<string | number>; extensions?: Record<string, unknown> }> }, keysPath: Array<string | number>) {
+  expect(result.errors?.length).toBeGreaterThan(0);
+  for (const e of result.errors ?? []) {
+    expect(e.path).toEqual(keysPath);
+    expect(e.extensions?.code).toBe('FORBIDDEN');
+  }
+  expect(JSON.stringify(result)).not.toContain('SYNTHETIC-KEY-PREVIEW');
+}
 
 describe('nested App read gates', () => {
-  it('masks the linked App from an org-external Worker holder without hiding working memory', async () => {
+  it('an org-external Worker holder who is an App member reads the linked App projection, never its keys or roster (#5761)', async () => {
     const appResult = await gql(holder.id, direct, app.id);
     expect(appResult.data?.app).toBeNull();
-    expect(appResult.errors?.length).toBeGreaterThan(0);
+    expectOnlyKeysRefused(appResult, ['app', 'keys']);
     const workerResult = await gql(holder.id, `query($ref: ID!) { worker(ref: $ref) { id app { id } } }`, worker.id);
-    expect(workerResult.data?.worker?.app).toBeNull();
+    expect(workerResult.errors).toBeUndefined();
+    expect(workerResult.data?.worker?.app?.id).toBe(app.id);
 
     const result = await gql(holder.id, nested, workerMemory.id);
-    expect(result.errors).toBeUndefined();
     expect(result.data?.memory?.id).toBe(workerMemory.id);
     expect(result.data?.memory?.app).toBeNull();
+    expectOnlyKeysRefused(result, ['memory', 'app', 'keys']);
+    const noKeys = await gql(holder.id, nestedNoKeys, workerMemory.id);
+    expect(noKeys.errors).toBeUndefined();
+    expect(noKeys.data?.memory?.app).toEqual({ id: app.id, members: null, memberCount: null });
 
     const directOrg = await gql(holder.id, `query($ref: ID!) { organization(ref: $ref) { id policy } }`, orgId);
     expect(directOrg.data?.organization).toBeNull();
@@ -76,10 +95,18 @@ describe('nested App read gates', () => {
 
     // An eager relation must not bypass the App's own gate either.
     const eagerApp = await db.app.findUniqueOrThrow({ where: { id: app.id } });
+    // #5761: the holder's own App row admits the record (the projection is decided per field, below).
     expect(await resolvers.Memory.app(
       { id: workerMemory.id, appId: app.id, app: eagerApp } as { appId: string },
       {},
       { db, userId: holder.id, roles: ['READER'] } as Context,
+    )).toMatchObject({ id: app.id });
+    // A non-member outside the organization still reads null through the same eager relation.
+    const stranger = await db.user.create({ data: { githubId: 910003, githubUsername: 'synthetic-stranger', roles: ['READER'] } });
+    expect(await resolvers.Memory.app(
+      { id: workerMemory.id, appId: app.id, app: eagerApp } as { appId: string },
+      {},
+      { db, userId: stranger.id, roles: ['READER'] } as Context,
     )).toBeNull();
     const holderCtx = { db, userId: holder.id, roles: ['READER'] } as Context;
     const eagerOrg = await db.organization.findUniqueOrThrow({ where: { id: orgId } });
@@ -90,9 +117,12 @@ describe('nested App read gates', () => {
     // #1744: credential inventory now refuses at its own manager gate.
     await expect(resolvers.App.keys({ id: app.id, keys: [{ keyPreview: 'SYNTHETIC-KEY-PREVIEW' }] }, {}, holderCtx))
       .rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } });
-    expect(await resolvers.App.members({ id: app.id }, {}, holderCtx)).toEqual([]);
-    expect(await resolvers.App.memberCount({ id: app.id }, {}, holderCtx)).toBe(0);
-    expect(await resolvers.Organization.apps({ id: orgId, apps: [eagerApp] }, {}, holderCtx)).toEqual([]);
+    expect(await resolvers.App.members({ id: app.id }, {}, holderCtx)).toBeNull(); // #5761: withheld from the projection
+    expect(await resolvers.App.memberCount({ id: app.id }, {}, holderCtx)).toBeNull();
+    // #5761: the shared row filter admits the App to its current member, as app(ref:) does (the Organization itself stays
+    // null for them, above, and every App field still applies the projection); a stranger is still filtered out.
+    expect((await resolvers.Organization.apps({ id: orgId, apps: [eagerApp] }, {}, holderCtx)).map((a: { id: string }) => a.id)).toEqual([app.id]);
+    expect(await resolvers.Organization.apps({ id: orgId, apps: [eagerApp] }, {}, { db, userId: stranger.id, roles: ['READER'] } as Context)).toEqual([]);
     // Eager rows can bypass the normal deletedAt SQL predicate.
     const ownerCtx = { db, userId: owner.id, roles: ['READER'] } as Context;
     expect(await resolvers.Organization.apps({
@@ -110,21 +140,28 @@ describe('nested App read gates', () => {
     expect(result.data?.memory).toBeNull();
   });
 
-  it('masks the linked App from an org-external member reading App-scoped knowledge', async () => {
+  it('an org-external App member reading App-scoped knowledge reads the linked App projection, never its keys (#5761)', async () => {
     const appResult = await gql(holder.id, direct, app.id);
     expect(appResult.data?.app).toBeNull();
+    expectOnlyKeysRefused(appResult, ['app', 'keys']);
 
     const result = await gql(holder.id, nested, publicMemory.id);
-    expect(result.errors).toBeUndefined();
     expect(result.data?.memory?.id).toBe(publicMemory.id);
     expect(result.data?.memory?.app).toBeNull();
+    expectOnlyKeysRefused(result, ['memory', 'app', 'keys']);
+    const noKeys = await gql(holder.id, nestedNoKeys, publicMemory.id);
+    expect(noKeys.errors).toBeUndefined();
+    expect(noKeys.data?.memory?.app).toEqual({ id: app.id, members: null, memberCount: null });
   });
 
-  it('masks the App on an org-external member’s own membership row', async () => {
+  it('an org-external member reads the App projection on their own membership row, never its keys or roster (#5761)', async () => {
     const result = await gql(holder.id, `query { me { appMemberships { app { keys { keyPreview } members { userId } } } } }`, app.id);
-    expect(result.errors).toBeUndefined();
     expect(result.data?.me?.appMemberships).toHaveLength(1);
     expect(result.data?.me?.appMemberships?.[0]?.app).toBeNull();
+    expectOnlyKeysRefused(result, ['me', 'appMemberships', 0, 'app', 'keys']);
+    const noKeys = await gql(holder.id, `query { me { appMemberships { app { id members { userId } } } } }`, app.id);
+    expect(noKeys.errors).toBeUndefined();
+    expect(noKeys.data?.me?.appMemberships?.[0]?.app).toEqual({ id: app.id, members: null });
   });
 
   it('preserves App fields for the owning-org member through both paths', async () => {
