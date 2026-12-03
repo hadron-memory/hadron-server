@@ -12,6 +12,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import type { Prisma, PrismaClient } from '../../generated/prisma/index.js';
 import { generateId } from '../id.js';
+import { EntityNotFoundError } from '../entityRef/entityNotFound.js';
 
 type Db = PrismaClient | Prisma.TransactionClient;
 
@@ -144,9 +145,14 @@ export function runAsSelfRecordedKeyCall<T>(fn: () => Promise<T>): Promise<T> {
   return suppressNestedUseRecording.run(true, fn);
 }
 
-/** A refusal's code, when it carries one the use record can hold. */
+/**
+ * A refusal's code, when it carries one the use record can hold: the code the client sees. #5817: an
+ * {@link EntityNotFoundError} (`AppNotFoundError`, ...) is not a GraphQLError; `formatError` maps its class to its own
+ * `code` on the wire, so the record reads the same `code` (it would otherwise record INTERNAL_SERVER_ERROR for a
+ * not-found the client receives as, e.g., APP_NOT_FOUND).
+ */
 function refusalCodeOf(e: unknown): string | null {
-  const code = (e as { extensions?: { code?: unknown } } | null)?.extensions?.code;
+  const code = e instanceof EntityNotFoundError ? e.code : (e as { extensions?: { code?: unknown } } | null)?.extensions?.code;
   return typeof code === 'string' && /^[A-Z][A-Z0-9_]{0,63}$/.test(code) ? code : null;
 }
 

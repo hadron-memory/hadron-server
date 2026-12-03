@@ -26,6 +26,9 @@ import { generateId } from '../../../lib/id.js';
 import { APP_KEY_PREFIX, hashAppKey } from '../../../middleware/auth.js';
 import { joinHostForKey } from '../../../test/agentTeamHost.js';
 import { requireInstructedAct } from '../../../lib/auth/instructedAct.js';
+import { AppNotFoundError } from '../../../lib/entityRef/errors.js';
+import { EntityNotFoundError } from '../../../lib/entityRef/entityNotFound.js';
+import { recordedKeyCall } from '../../../lib/hostOperations/hostKey.js';
 import { resolvers, type Context } from './resolvers.js';
 
 vi.mock('../../../integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
@@ -48,8 +51,12 @@ async function mkKey(appId: string, label: string) {
 const keyCtx = (k: { id: string }, extra: Partial<Context> = {}): Context => ({ db, appId: app.id, appKeyId: k.id, organizationId: org.id, roles: [], ...extra }) as Context;
 const uses = (keyId: string) => db.hostKeyUse.findMany({ where: { appKeyId: keyId }, orderBy: { usedAt: 'asc' } });
 const shape = async (keyId: string) => (await uses(keyId)).map((r) => [r.action, r.count, r.refusedCode]);
+/** The code the CLIENT sees: a GraphQLError's own, or, for a not-found class, the code formatError maps it to (#1174). */
 const codeOf = async (p: Promise<unknown>): Promise<string> => {
-  try { await p; return 'ADMITTED'; } catch (e) { return String((e as { extensions?: { code?: string } }).extensions?.code ?? 'ERROR'); }
+  try { await p; return 'ADMITTED'; } catch (e) {
+    if (e instanceof EntityNotFoundError) return e.code;
+    return String((e as { extensions?: { code?: string } }).extensions?.code ?? 'ERROR');
+  }
 };
 const appRow = (id: string) => db.app.findUniqueOrThrow({ where: { id }, select: { name: true, description: true, updatedAt: true } });
 
@@ -134,6 +141,14 @@ describe('#5817 updateApp (appUpdateAccess.ts mayReach -> mayReadAppTasks): a ho
     });
     await expect(update(app.id, keyCtx(hostKey, { db: failing as typeof db }))).rejects.toBe(boom);
     expect(await shape(hostKey.id)).toEqual([['app_write', null, 'INTERNAL_SERVER_ERROR']]);
+  });
+});
+
+describe('#5817 the record carries the code the client sees, for a not-found class too (recordedKeyCall)', () => {
+  it('an AppNotFoundError (no extensions; formatError maps it to APP_NOT_FOUND) is recorded as APP_NOT_FOUND, not INTERNAL_SERVER_ERROR, and rethrown unchanged', async () => {
+    const miss = new AppNotFoundError('nope');
+    await expect(recordedKeyCall(db, { appKeyId: hostKey.id, appId: app.id }, 'app_write', () => Promise.reject(miss), null)).rejects.toBe(miss);
+    expect(await shape(hostKey.id)).toEqual([['app_write', null, 'APP_NOT_FOUND']]);
   });
 });
 
