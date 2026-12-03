@@ -82,9 +82,13 @@ describe('#5905 suite runner', () => {
     expect(run.mock.calls.map((c: unknown[]) => c[0])).toEqual(['pnpm', 'pnpm', 'tsc-slot', 'pnpm']);
     expect((run.mock.calls[2][2] as {env: Record<string,string>}).env.NODE_OPTIONS).toContain('--max-old-space-size=8192');
     expect(run.mock.calls.every((c: unknown[]) => (c[2] as {env: Record<string,string>}).env.HADRON_TEST_MAX_WORKERS === '12' && (c[2] as {env: Record<string,string>}).env.HADRON_TEST_PARALLEL === '1' && (c[2] as {env: Record<string,string>}).env.TMPDIR === '/disk/tmp')).toBe(true);
+    // The train is a merge gate: its whole-suite run includes the slow tests a plain local run leaves out
+    // (src/test/slowTests.ts), whatever the operator's own environment says.
+    expect(run.mock.calls.every((c: unknown[]) => (c[2] as {env: Record<string,string>}).env.HADRON_TEST_SLOW === '1')).toBe(true);
     run.mockClear();
     await runBuiltSuite(batch, ['src/a.test.ts'], { run, tmpdir: '/disk/tmp', reportPath: '/disk/tmp/report.json' });
     expect(run.mock.calls.map((c: unknown[]) => c[1])).toEqual([['vitest', 'run', '--reporter=json', '--outputFile', '/disk/tmp/report.json', 'src/a.test.ts']]);
+    expect((run.mock.calls[0][2] as {env: Record<string,string>}).env.HADRON_TEST_SLOW).toBe('1');
   });
   it('fails closed if a runner fails before a trustworthy report', async () => {
     // @ts-expect-error — plain .mjs module without declarations

@@ -28,6 +28,7 @@ import { isRunPrincipal } from '../auth/runPrincipal.js';
 import { isAppTenantRow } from '../auth/teamSpace.js';
 import { isUserHolding } from '../auth/userHolding.js';
 import { grantLiveSql } from './live.js';
+import type { Context } from '../../api/graphql/schema/resolvers.helpers.js';
 
 export const MEMORY_WRITE_ACTION = 'memory.write';
 /** The `prefix` value that opens the whole of every named memory. */
@@ -115,13 +116,13 @@ export function memoryWriteTargetRefusal(app: WriteGrantApp, memory: WriteGrantT
 }
 
 /**
- * Does the giver still manage this memory? Injected by the GraphQL layer (src/api/graphql/schema/resolvers.helpers.ts), whose memory
- * manage gate this module cannot import without a cycle through the MCP access layer. Unregistered, it answers false: fail closed.
+ * The one SQL spelling of "this grant's `memory` value names `memoryId`": the single-id form (a string) or a list holding it. The
+ * write judge and the config-warnings reach query both use it, so they cannot drift (#5455 P3-7). It is a pre-filter only: the write
+ * judge re-parses the whole value ({@link parseWriteGrantValues}) before it counts. `alias` is a literal, never input.
  */
-type GiverManages = (db: PrismaClient, giver: { id: string; roles: unknown }, memoryId: string) => Promise<boolean>;
-let giverManages: GiverManages | null = null;
-export function registerWriteGrantGiverCheck(check: GiverManages | null): void {
-  giverManages = check;
+export function grantNamesMemorySql(alias: string, memoryId: string): Prisma.Sql {
+  const a = Prisma.raw(`"${alias.replace(/"/g, '')}"`);
+  return Prisma.sql`(${a}.action_values -> 'memory' = to_jsonb(${memoryId}::text) OR ${a}.action_values -> 'memory' @> jsonb_build_array(${memoryId}::text))`;
 }
 
 interface WriteGrantRow { id: string; action_values: unknown; issuer_user_id: string | null }
@@ -153,7 +154,7 @@ export async function userlessRunHoldsMemoryWriteGrant(
     SELECT g.id, g.action_values, g.issuer_user_id FROM grants g
     WHERE g.app_id = ${appId} AND g.grantee_app_id = ${appId} AND g.user_id IS NULL AND g.agent_id IS NULL AND g.worker_id IS NULL
       AND g.action = ${MEMORY_WRITE_ACTION} AND ${grantLiveSql('g')}
-      AND (g.action_values -> 'memory' = to_jsonb(${memoryId}::text) OR g.action_values -> 'memory' @> jsonb_build_array(${memoryId}::text))
+      AND ${grantNamesMemorySql('g', memoryId)}
     ORDER BY g.created_at ASC, g.id ASC
     FOR SHARE OF g`;
   const covering = rows.filter((r) => {
@@ -182,7 +183,9 @@ async function giverStillCounts(db: PrismaClient, issuerUserId: string | null, m
   await db.$queryRaw`SELECT user_id FROM org_members WHERE user_id = ${issuerUserId} FOR SHARE`;
   const user = await db.user.findUnique({ where: { id: issuerUserId }, select: { roles: true, deletedAt: true } });
   if (!user || user.deletedAt) return true;
-  const check = giverManages;
-  if (check === null) return false;
-  return check(db, { id: issuerUserId, roles: user.roles }, memoryId);
+  // Loaded here, not at the top: memoryManager reaches the GraphQL memory gate, which reaches back to this module through the MCP
+  // access layer. A static import would be a cycle; a dynamic one makes the dependency explicit and needs no registration (#5455).
+  const { MANAGED_MEMORY_SELECT, managesGrantMemory } = await import('./memoryManager.js');
+  const memory = await db.memory.findFirst({ where: { id: memoryId, deletedAt: null }, select: MANAGED_MEMORY_SELECT });
+  return memory !== null && managesGrantMemory({ db, userId: issuerUserId, roles: user.roles } as unknown as Context, memory);
 }

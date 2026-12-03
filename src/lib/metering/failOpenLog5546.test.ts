@@ -74,6 +74,17 @@ async function run(where: 'usage' | 'debit', fault: Error) {
 }
 
 describe('#5546 the fail-open log says which half failed', () => {
+  it('#5246 does not treat a debit-stage P2003 as a missing usage parent', async () => {
+    const fault = new Prisma.PrismaClientKnownRequestError('fault', {
+      code: 'P2003', clientVersion: 'test', meta: { modelName: 'UsageEvent', constraint: 'usage_events_organization_id_fkey' },
+    });
+    const warning = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const r = await run('debit', fault);
+    expect([r.usageRows, r.ledgerRows, r.returned]).toEqual([1, 0, null]);
+    expect(warning.mock.calls.some((c) => c[0] === 'metering.usage_parent_missing')).toBe(false);
+    const event = await db.usageEvent.findFirstOrThrow({ where: { model: MODEL } });
+    expect(event.organizationId).toBe(orgId);
+  });
   it('debit fails after the usage write (Prisma error): one "usage kept, debit NOT recorded" line with code and meta', async () => {
     const fault = prismaFault();
     const r = await run('debit', fault);

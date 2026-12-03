@@ -47,6 +47,8 @@ const GENERIC_PARSE_MESSAGE = 'The value is not a valid URN.';
  * own `offendingValue`, so a value that itself contains `is not fully qualified` cannot shift the cut.
  */
 function unqualifiedMessage(err: UrnNotQualifiedError): string {
+  // #700: the library words a federated URN as itself, not as unqualified; keep that, without the value.
+  if (err.parseCause?.reason === 'federation-not-supported') return PARSE_MESSAGES['federation-not-supported'];
   const prefix = `URN "${err.offendingValue}" is not fully qualified. `;
   const hint = err.message.startsWith(prefix) ? err.message.slice(prefix.length) : '';
   const kind = err.expectedType ? `${err.expectedType} ` : '';

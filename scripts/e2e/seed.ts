@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { createHash, randomBytes } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { PrismaClient } from '../../src/generated/prisma/index.js';
+import { grantLiveSql } from '../../src/lib/grants/live.js';
+import { MEMORY_WRITE_ACTION, parseWriteGrantValues } from '../../src/lib/grants/writeGrant.js';
 import { computeApprovalHash } from '../../src/lib/approvalHash.js';
 import { ensureCurrentNodeRevisionInTransaction } from '../../src/lib/nodeRevisionSnapshot.js';
 import { resolveServedBootPrompt } from '../../src/lib/bootPrompt/serve.js';
@@ -184,8 +186,12 @@ async function check() {
     // #4624: on a worker stack both script entry flows exist and the App holds exactly one live write grant, on the one
     // prefix the write flow targets. #4753: on the default stack there is no flows memory and no write grant at all.
     // #5404: the write grant is a signed `memory.write` grant held by the App (ruling 0083's unsigned rows are retired).
-    const grants = (await db.grant.findMany({ where: { granteeAppId: id(`${org}:team`), action: 'memory.write', revokedAt: null } }))
-      .map((g) => ({ prefix: (g.values as { prefix?: string }).prefix }));
+    // #5455: judged by the gate's own liveness (grantLiveSql: activated, unrevoked, unexpired, holder and App alive), not by
+    // `revokedAt` alone, and read through the write grant's own parser so the prefix is typed, not cast.
+    const grants = (await db.$queryRaw<Array<{ action_values: unknown }>>`
+      SELECT g.action_values FROM grants g
+      WHERE g.grantee_app_id = ${id(`${org}:team`)} AND g.action = ${MEMORY_WRITE_ACTION} AND ${grantLiveSql('g')}`)
+      .map((g) => ({ prefix: parseWriteGrantValues(g.action_values)?.prefix }));
     if (e2eFlowFixturesEnabled()) {
       for (const entry of [E2E_SCRIPT_WRITE_ENTRY, E2E_SCRIPT_REFUSED_ENTRY]) {
         const flow = await db.node.findFirstOrThrow({ where: { memoryId: id(`${org}:flows`), loc: entry } });
