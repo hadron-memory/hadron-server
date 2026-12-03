@@ -747,6 +747,14 @@ async function runMergeTxn(
     // #5009: the survivor's owner limits stay and the source's are deleted (never re-owned: one row per owner and key).
     limitChanges.push(...(await deleteOwnerLimits(tx, { userId: sourceUserId }, 'account-merge')));
 
+    // #5607: the source's FOLDED reads. Reads older than 90 days are folded out of usage_events, but the source's
+    // per-user 15-minute cells still count them, and no row is left for the usage_events reassignment below to net.
+    // So, BEFORE that reassignment, each source cell before the fold boundary gives the target what the rows cannot
+    // carry: the cell's reads minus a recount of the source's live reads in it. The reassignment then nets the live
+    // rows as before, the source's cells reach zero and are dropped (usage_activity_cells_drop_zero), and the
+    // target's history equals the sum of both. Writes are never folded, so only reads move here.
+    await moveFoldedUserReads(tx, sourceUserId, targetUserId);
+
     // Non-conflicting ownership, attribution, credential, and history links.
     // An optional third element names a lineage column: rows that carry one stay
     // put (see the #1897 note above).
@@ -774,4 +782,32 @@ async function runMergeTxn(
     maxWait: 15_000,
     isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
   });
+}
+
+/**
+ * #5607: move a merged account's folded reads from its per-user rollup cells to the survivor's (see the call in
+ * mergeUsers). Only cells before `usage_read_fold_state.folded_before` can hold folded reads; nothing moves while
+ * nothing is folded. Must run before usage_events.user_id is reassigned, because the remainder is computed against the
+ * source's live rows. The two upserts write in key order, one statement each; the target's row first.
+ */
+export async function moveFoldedUserReads(tx: Prisma.TransactionClient, sourceUserId: string, targetUserId: string): Promise<void> {
+  await tx.$executeRaw`
+    WITH boundary AS (SELECT folded_before FROM usage_read_fold_state WHERE id = 1 AND folded_before IS NOT NULL),
+    remainder AS (
+      SELECT c.cell, c.reads - COALESCE((
+        SELECT count(*) FROM usage_events e
+        WHERE e.user_id = ${sourceUserId} AND e.type = 'read' AND e.deleted_at IS NULL
+          AND e.created_at >= c.cell AND e.created_at < c.cell + interval '15 minutes'
+      ), 0) AS reads
+      FROM usage_activity_cells c, boundary b
+      WHERE c.scope_kind = 'user' AND c.scope_id = ${sourceUserId} AND c.cell < b.folded_before
+    ), moved AS (
+      INSERT INTO usage_activity_cells (scope_kind, scope_id, cell, reads, writes)
+      SELECT 'user', ${targetUserId}, r.cell, r.reads, 0 FROM remainder r WHERE r.reads <> 0 ORDER BY r.cell
+      ON CONFLICT (scope_kind, scope_id, cell) DO UPDATE SET reads = usage_activity_cells.reads + EXCLUDED.reads
+      RETURNING cell
+    )
+    UPDATE usage_activity_cells c SET reads = c.reads - r.reads
+    FROM remainder r
+    WHERE c.scope_kind = 'user' AND c.scope_id = ${sourceUserId} AND c.cell = r.cell AND r.reads <> 0`;
 }
