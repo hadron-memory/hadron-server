@@ -24,17 +24,19 @@ let keyId: string;
 const keyAuth = (): AuthContext => ({ appId: app.id, appKeyId: keyId, roles: [], clientId: `app:${app.id}` } as AuthContext);
 const call = (tool: string, args: Record<string, unknown>) => createTestableMcpServer(keyAuth()).callToolText(tool, args);
 
-async function branchMemory(branch: string, locs: string[]) {
+async function branchMemory(branch: string | string[], locs: string[]) {
   const own = await db.organization.create({ data: { id: generateId(), name: `alice-${generateId().slice(-8)}`, urn: `alice-${generateId().slice(-8)}` } });
   await db.orgMember.create({ data: { organizationId: own.id, userId: alice, role: 'OWNER' } });
   const m = await db.memory.create({
     data: { id: generateId(), name: 'a', urn: `${own.urn}:kb`, class: 'knowledge', visibility: 'ORGANIZATION', organizationId: own.id } as never,
   });
   for (const loc of locs) await db.node.create({ data: { id: generateId(), memoryId: m.id, loc, name: `n-${loc}`, content: 'x' } as never });
-  await insertGrantUnguarded({ appId: app.id, userId: alice } as World, {
-    user_id: null, grantee_app_id: app.id, issuer_user_id: alice, action: 'memory.read', action_values: { memory: m.id, branch },
-    activated_at: raw(DB_NOW), verification_kind: 'PASSKEY', verified_by: alice,
-  } as never);
+  for (const b of Array.isArray(branch) ? branch : [branch]) {
+    await insertGrantUnguarded({ appId: app.id, userId: alice } as World, {
+      user_id: null, grantee_app_id: app.id, issuer_user_id: alice, action: 'memory.read', action_values: { memory: m.id, branch: b },
+      activated_at: raw(DB_NOW), verification_kind: 'PASSKEY', verified_by: alice,
+    } as never);
+  }
   return { m, memUrn: `hrn:mem:${m.urn}` };
 }
 
@@ -89,6 +91,12 @@ describe('hadron_list_nodes: a branch root two levels deep', () => {
     const { memUrn } = await branchMemory('docs', LOCS);
     expect(listed(await call('hadron_list_nodes', { memoryUrn: memUrn }), memUrn)).toEqual(['docs']);
     expect(listed(await call('hadron_list_nodes', { memoryUrn: memUrn, parentRel: 'docs' }), memUrn)).toEqual(['docs:api', 'docs:guide']);
+  });
+
+  it('branch roots of different depths each list as a first level (depth counts from each root)', async () => {
+    const { memUrn } = await branchMemory(['docs:api', 'guide:a:b'], ['docs', 'docs:api', 'docs:api:v1', 'guide', 'guide:a', 'guide:a:b', 'guide:a:b:c', 'other']);
+    expect(listed(await call('hadron_list_nodes', { memoryUrn: memUrn }), memUrn).sort()).toEqual(['docs:api', 'guide:a:b']);
+    expect(listed(await call('hadron_list_nodes', { memoryUrn: memUrn, depth: 2 }), memUrn).sort()).toEqual(['docs:api', 'docs:api:v1', 'guide:a:b', 'guide:a:b:c']);
   });
 
   it('an empty branch still says so', async () => {
