@@ -19,112 +19,17 @@
  *     module-scoped), so comments and indentation cannot fool it (#5986 BLIND F2, deltas F2, F3).
  * Behaviour is pinned by the existing MCP suites and the tool-surface golden, which this move leaves unchanged.
  */
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { dirname, relative, resolve } from 'node:path';
+import { readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 import * as server from './server.js';
 import * as edgeWriters from './edgeWriters.js';
+import { chainTo, topLevelBindings, withFixture } from '../test/serverSeam46.js';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const SERVER = resolve(HERE, 'server.ts');
 const read = (f: string): string => readFileSync(resolve(HERE, f), 'utf8');
 
-/** This project's compiler options, as tsc reads them, so the walk resolves exactly as the build does. */
-function projectOptions(): ts.CompilerOptions {
-  const configPath = ts.findConfigFile(HERE, ts.sys.fileExists, 'tsconfig.json');
-  if (!configPath) throw new Error('tsconfig.json not found above src/mcp');
-  const { config, error } = ts.readConfigFile(configPath, ts.sys.readFile);
-  if (error) throw new Error(ts.flattenDiagnosticMessageText(error.messageText, '\n'));
-  const parsed = ts.parseJsonConfigFileContent(config, ts.sys, dirname(configPath));
-  if (parsed.errors.length) throw new Error(parsed.errors.map((d) => ts.flattenDiagnosticMessageText(d.messageText, '\n')).join('\n'));
-  return parsed.options;
-}
-const OPTIONS = projectOptions();
-
-type Walk = { chain: string[] | null; visited: number; unresolved: string[]; computed: string[] };
-
-/** Every import() or require() in `source` whose specifier is not a string literal: a target the walk cannot know. */
-function computedImports(source: string, fileName: string): string[] {
-  // A cheap textual prefilter: only a file with an import( or require( not directly followed by a quote can hold a
-  // computed specifier (a backtick passes, since a template with ${} is computed). The AST decides for those files only.
-  if (!/\b(?:import|require)\s*\(\s*(?!['"])/.test(source)) return [];
-  const sf = ts.createSourceFile(fileName, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
-  const out: string[] = [];
-  const visit = (node: ts.Node): void => {
-    if (ts.isCallExpression(node)) {
-      const isImport = node.expression.kind === ts.SyntaxKind.ImportKeyword;
-      const isRequire = ts.isIdentifier(node.expression) && node.expression.text === 'require';
-      const arg = node.arguments[0];
-      if ((isImport || isRequire) && arg && !ts.isStringLiteralLike(arg)) {
-        out.push(`${fileName}:${sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1}: ${node.getText(sf)}`);
-      }
-    }
-    ts.forEachChild(node, visit);
-  };
-  visit(sf);
-  return out;
-}
-
-/**
- * Breadth-first over every relative import of `start`, resolved with `options`: the import chain to `target` (null when
- * none reaches it) and every relative specifier that resolved to nothing. Package imports are not followed: a package
- * cannot import a file of this repository.
- */
-function chainTo(start: string, target: string = SERVER, options: ts.CompilerOptions = OPTIONS): Walk {
-  const parent = new Map<string, string | null>([[start, null]]);
-  const unresolved: string[] = [];
-  const computed: string[] = [];
-  const queue = [start];
-  while (queue.length) {
-    const file = queue.shift()!;
-    computed.push(...computedImports(readFileSync(file, 'utf8'), relative(dirname(target), file)));
-    // preProcessFile lists import/export-from declarations (side-effect and type-only included), dynamic import() and require().
-    for (const { fileName: spec } of ts.preProcessFile(readFileSync(file, 'utf8'), true, true).importedFiles) {
-      if (!spec.startsWith('.')) continue;
-      const hit = ts.resolveModuleName(spec, file, options, ts.sys).resolvedModule;
-      if (!hit) {
-        unresolved.push(`${relative(dirname(target), file)}: '${spec}'`);
-        continue;
-      }
-      const next = resolve(hit.resolvedFileName);
-      if (parent.has(next)) continue;
-      parent.set(next, file);
-      if (next === target) {
-        const chain: string[] = [];
-        for (let n: string | null = next; n; n = parent.get(n) ?? null) chain.unshift(relative(dirname(target), n));
-        return { chain, visited: parent.size, unresolved, computed };
-      }
-      queue.push(next);
-    }
-  }
-  return { chain: null, visited: parent.size, unresolved, computed };
-}
-
-/** Every top-level value binding a module declares, from the AST: what a second definition of a helper would add. */
-function topLevelBindings(source: string, fileName: string): Set<string> {
-  const sf = ts.createSourceFile(fileName, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
-  const out = new Set<string>();
-  const addBinding = (name: ts.BindingName): void => {
-    if (ts.isIdentifier(name)) out.add(name.text);
-    else for (const el of name.elements) if (!ts.isOmittedExpression(el)) addBinding(el.name);
-  };
-  // `var` is function-scoped: one inside a module-level block (if, for, try, a bare block) binds at module scope.
-  const varsInBlocks = (node: ts.Node): void => {
-    if (ts.isFunctionLike(node) || ts.isClassLike(node) || ts.isModuleDeclaration(node)) return;
-    if (ts.isVariableDeclarationList(node) && !(node.flags & ts.NodeFlags.BlockScoped)) for (const d of node.declarations) addBinding(d.name);
-    ts.forEachChild(node, varsInBlocks);
-  };
-  for (const stmt of sf.statements) {
-    if ((ts.isFunctionDeclaration(stmt) || ts.isClassDeclaration(stmt) || ts.isEnumDeclaration(stmt)) && stmt.name) out.add(stmt.name.text);
-    else if (ts.isModuleDeclaration(stmt) && ts.isIdentifier(stmt.name)) out.add(stmt.name.text);
-    else if (ts.isVariableStatement(stmt)) for (const d of stmt.declarationList.declarations) addBinding(d.name);
-    else ts.forEachChild(stmt, varsInBlocks);
-  }
-  return out;
-}
 
 const SEAM_A = ['urnResolution.ts', 'edgeWriters.ts', 'readProjection.ts'];
 
@@ -134,17 +39,6 @@ const MOVED: Record<string, string[]> = {
   'edgeWriters.ts': ['resolveEdgeRefs', 'addEdge', 'replaceOutgoingEdges', 'replaceOutgoingEdgesInTransaction', 'addOutgoingEdgesInTransaction', 'describeEdgeUpdate'],
   'readProjection.ts': ['loadCurrentReadProjection', 'renderNodeReadProjection', 'renderBranchOnlyProjection', 'concealUnreadableEdgeEnds', 'noteFragment'],
 };
-
-/** A scratch directory of fixture modules, removed after `fn`. */
-function withFixture(files: Record<string, string>, fn: (dir: string) => void): void {
-  const dir = mkdtempSync(resolve(tmpdir(), 'seamA46-'));
-  try {
-    for (const [name, body] of Object.entries(files)) writeFileSync(resolve(dir, name), body);
-    fn(dir);
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
-}
 
 describe('hadron-server#46 seam A', () => {
   describe('source-dependency rule: no seam-A module depends on server.ts, type-only imports included', () => {
