@@ -18,7 +18,7 @@
  * narrows it to is applied by `canReadMemory` / `canReadScope` off `auth.sessionId`, which the caller binds first.
  */
 import type { PrismaClient } from '../generated/prisma/index.js';
-import { resolveNamedSessionOutcome, type AuthContext, type NamedSessionOutcome } from '../middleware/auth.js';
+import { raiseNamedSessionOutcome, resolveNamedSessionOutcome, type AuthContext, type NamedSessionOutcome } from '../middleware/auth.js';
 import type { Context } from '../api/graphql/schema/resolvers.js';
 import { isAppParticipant } from '../api/graphql/schema/resolvers.helpers.js';
 import { canReadMemory } from '../mcp/access-control.js';
@@ -112,7 +112,7 @@ export async function namedSessionOfRequest(
   }
   // No conflict: now the typed refusal the chosen name owes (it never masks a conflict above), raised from the outcome
   // captured by the one resolution, not from a second lookup of the name.
-  if (first.supersededRefusal) throw first.supersededRefusal;
+  raiseNamedSessionOutcome(first);
   // Hand the dispatcher the session id this check resolved, so a name is resolved ONCE per request, and tell it so
   // (`resolvedId`): the bind then takes that id ONLY (a session that ended since is refused, never retried as a handle),
   // and a name that resolved to NO session is refused without being looked up again.

@@ -502,7 +502,7 @@ describe('#5857 H1: the header and the argument (cor:aut:020:02, cor:acl:020:01)
     }
   });
 
-  it('the refusal is decided by the first resolution: no read after it can change the answer (Beckett F1, F3)', async () => {
+  it('the refusal is decided by the first resolution: no read after it can change the answer, for a single selector (Beckett F1, F3)', async () => {
     const auth = { userId: user.id, roles: ['READER'] } as never;
     const sup = await mkSession({ endedAt: new Date(), endReason: 'superseded' });
     const body = call('hadron_list_memories', { session: sup.id });
@@ -547,6 +547,50 @@ describe('#5857 H1: the header and the argument (cor:aut:020:02, cor:acl:020:01)
     try {
       await expect(namedSessionOfRequest(db, auth, undefined, call('hadron_list_memories', { session: 'tawny-heron-55' })))
         .rejects.toMatchObject({ extensions: { code: 'SESSION_SUPERSEDED' } });
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('a handle-matched session that changes hands and is superseded before its binding load answers uniformly, never a typed 409 (Jane F1 at 5ef0432a)', async () => {
+    const auth = { userId: user.id, roles: ['READER'] } as never;
+    const s1 = await mkSession({ handle: 'slate-wren-31' });
+    const original = db.session.findFirst.bind(db.session) as (...a: unknown[]) => Promise<unknown>;
+    let moved = false;
+    const spy = vi.spyOn(db.session as any, 'findFirst').mockImplementation((async (...a: unknown[]) => {
+      const out = await original(...a);
+      const where = (a[0] as { where?: { handle?: unknown } } | undefined)?.where;
+      if (!moved && where && where.handle !== undefined && out) {
+        moved = true; // the session changes hands and is superseded after the handle read
+        await db.session.update({ where: { id: s1.id }, data: { userId: other.id, endedAt: new Date(), endReason: 'superseded' } });
+      }
+      return out;
+    }) as never);
+    try {
+      const outcome = await resolveNamedSessionOutcome(db, auth, 'slate-wren-31');
+      expect(moved).toBe(true);
+      expect(outcome.binding).toBeNull();
+      expect(outcome.supersededRefusal).toBeNull();
+      expect(outcome.refusalFault).toBeUndefined();
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('a refusal that cannot be built does not mask a conflict: the conflict is still answered (Beckett F2 at 5ef0432a)', async () => {
+    const auth = { userId: user.id, roles: ['READER'] } as never;
+    const sup = await mkSession({ endedAt: new Date(), endReason: 'superseded' });
+    const live = await mkSession();
+    const original = db.session.findUnique.bind(db.session) as (...a: unknown[]) => Promise<unknown>;
+    const spy = vi.spyOn(db.session as any, 'findUnique').mockImplementation((async (...a: unknown[]) => {
+      const select = (a[0] as { select?: { endReason?: unknown } } | undefined)?.select;
+      if (select && select.endReason !== undefined) throw new Error('refusal read failed');
+      return original(...a);
+    }) as never);
+    try {
+      // header = own superseded id (its refusal cannot be built), argument = another session: the conflict wins
+      const checked = await namedSessionOfRequest(db, auth, sup.id, call('hadron_list_memories', { session: live.id }));
+      expect(checked.conflict).toBe(true);
     } finally {
       spy.mockRestore();
     }
