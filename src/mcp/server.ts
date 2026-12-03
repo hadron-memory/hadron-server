@@ -50,7 +50,7 @@ import { currentRequestId } from '../lib/requestContext.js';
 import { McpServer, createMcpHandler, isInitializeRequest } from '@modelcontextprotocol/server';
 import { registerLegacyTool, type HadronMcpServer } from './hadronMcpServer.js';
 import { generateId } from '../lib/id.js';
-import { recordedMcpToolCall } from '../lib/hostOperations/hostKey.js';
+import { recordedMcpToolCall, recordHostKeyUseApart } from '../lib/hostOperations/hostKey.js';
 import {
   type UsageNodeRef,
   recordNodeRead,
@@ -1239,6 +1239,22 @@ export function createMcpServerInstance(
           });
         });
       return registerTool(...args);
+    };
+  }
+
+  // #5814 (cor:agt:070:07, specs FIT #171583): a call the SDK refuses for invalid arguments never reaches a tool handler, so the
+  // boundary above cannot see it; it is still a call the platform refused after the key authenticated. The SDK validates in
+  // one method; record there, with the fixed code of JSON-RPC's invalid-params, and rethrow so the client's answer is unchanged.
+  {
+    const sdk = server as unknown as { validateToolInput: (tool: unknown, args: unknown, name: string) => Promise<unknown> };
+    const validate = sdk.validateToolInput.bind(sdk);
+    sdk.validateToolInput = async (tool, args, name) => {
+      try {
+        return await validate(tool, args, name);
+      } catch (e) {
+        if (auth.appKeyId && auth.appId) await recordHostKeyUseApart(db, { appKeyId: auth.appKeyId, appId: auth.appId }, 'mcp', { refusedCode: 'INVALID_PARAMS' });
+        throw e;
+      }
     };
   }
 
