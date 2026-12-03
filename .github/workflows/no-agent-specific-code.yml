@@ -80,9 +80,4 @@ jobs:
           echo "OK — no agent-specific references in src/."
 
       - name: Reject team role literals in PR protocol
-        run: |
-          if git grep -niP '\b(coordinator|qa-engineer)\b' -- src/api/graphql/schema/resolvers.prProtocol.ts; then
-            echo '::error::PR protocol must use App role lists, not team role names.'
-            exit 1
-          fi
-          echo 'OK — no team role literals in PR protocol.'
+        run: bash scripts/check-pr-protocol-role-literals.sh
