@@ -372,7 +372,8 @@ const GATE_CALLS: Record<string, number> = {
   'src/lib/signing/signingCeremony.ts': 1,
   'src/mcp/access-control.ts': 1,
   // hadron-server#46 moved some of server.ts's fourteen calls, unchanged, into its seam-A modules; the total is still 14.
-  'src/mcp/server.ts': 13,
+  'src/mcp/edgeWriters.ts': 3, // addEdge (twice), assertLockedMemoryWriteAccess
+  'src/mcp/server.ts': 10,
   'src/mcp/urnResolution.ts': 1, // isMemoryHiddenFrom
 };
 const CALL = /(?<!\bfunction\s+)\b(?:canWriteToMemory|requireMemoryWriteAccess)\s*\(/g;
