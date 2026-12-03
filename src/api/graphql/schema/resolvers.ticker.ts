@@ -1020,16 +1020,15 @@ async function changeSubscription(
         .some(r => r.tickerId === t.id);
       if (!derived) throw taskError('SUBSCRIPTION_NOT_FOUND', 'That worker is not subscribed to this ticker.');
     }
-    // One instant stamps the subscription's end AND the exclusion's creation, so a repeat can find the row this end
-    // ended (the one whose endedAt equals the exclusion's createdAt) and answer it again, with no new column.
+    // The exclusion records the subscription row this end ended (endedSubscriptionId), so a repeat answers that same row.
     const at = new Date();
     const ended = live ? await endLiveSubscription(tx, live.id, s, null, null, at) : null;
     const hadExclusion = exclusion !== null;
     const openExclusion = exclusion ?? await tx.workerTickerExclusion.create({
-      data: { workerId: w.id, tickerId: t.id, createdAt: at, createdBy: s.by, createdByWorkerId: s.byWorkerId, createdByAgentId: s.byAgentId },
+      data: { workerId: w.id, tickerId: t.id, createdAt: at, endedSubscriptionId: ended?.id ?? null, createdBy: s.by, createdByWorkerId: s.byWorkerId, createdByAgentId: s.byAgentId },
     });
     const answered = ended ?? (hadExclusion
-      ? await tx.tickerSubscription.findFirst({ where: { tickerId: t.id, workerId: w.id, endedAt: openExclusion.createdAt } })
+      ? (openExclusion.endedSubscriptionId ? await tx.tickerSubscription.findUnique({ where: { id: openExclusion.endedSubscriptionId } }) : null)
       : null);
     // An outstanding wake of this worker may carry a tick of the ticker just ended: drop it (the budget lock is already held,
     // the one the issuing transaction takes), so it is not handed out again. Any other reason is re-derived.

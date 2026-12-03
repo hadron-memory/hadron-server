@@ -158,6 +158,18 @@ describe('pin 2 role-and-worker-end', () => {
     expect(await allEx(t.id, liam.id)).toHaveLength(0);
   });
 
+  it('a role-only self-end after an earlier subscription ended by someone else answers null, and so does its repeat (no unrelated row)', async () => {
+    const t = await mkTicker(appId, 'Pulse');
+    await addToList('Pulse');
+    await M.subscribeWorker({}, { tickerRef: t.id, workerRef: liam.id }, userCtx(admin.id));
+    await M.unsubscribeWorker({}, { tickerRef: t.id, workerRef: liam.id }, userCtx(admin.id)); // a manager's end: no opt-out
+    const first = await unsub(liam, t, selfCtx(holderA.id));
+    const second = await unsub(liam, t, selfCtx(holderA.id));
+    expect(first.subscription).toBeNull();
+    expect(second.subscription).toBeNull();
+    expect(await db.tickerSubscription.count({ where: { tickerId: t.id, workerId: liam.id } })).toBe(1);
+  });
+
   it('an ordinary (individually subscribed, unlisted) end repeated answers the same ended row, nothing new created', async () => {
     const t = await mkTicker(appId, 'Solo');
     await sub(liam, t, selfCtx(holderA.id));

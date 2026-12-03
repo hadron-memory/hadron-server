@@ -12,6 +12,7 @@ CREATE TABLE "worker_ticker_exclusions" (
   "ended_by" TEXT,
   "ended_by_worker_id" TEXT,
   "ended_by_agent_id" TEXT,
+  "ended_subscription_id" TEXT,
   CONSTRAINT "worker_ticker_exclusions_pkey" PRIMARY KEY ("id")
 );
 CREATE INDEX "worker_ticker_exclusions_worker_id_idx" ON "worker_ticker_exclusions"("worker_id");

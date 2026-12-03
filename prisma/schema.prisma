@@ -9497,6 +9497,8 @@ model WorkerTickerExclusion {
   endedBy          String?   @map("ended_by")
   endedByWorkerId  String?   @map("ended_by_worker_id")
   endedByAgentId   String?   @map("ended_by_agent_id")
+  /// The individual subscription the opting-out end ended in the same act, when there was one (a plain id, like the `…By` columns; null for a role-list-only end). A repeat of the end answers that row.
+  endedSubscriptionId String? @map("ended_subscription_id")
 
   worker Worker @relation(fields: [workerId], references: [id], onDelete: Cascade)
   ticker Ticker @relation(fields: [tickerId], references: [id], onDelete: Cascade)
