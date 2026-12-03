@@ -1,6 +1,7 @@
 // #5841: the active workload. Injected clock, sleep and fetchImpl; no server, stack or private anything is touched.
-import { test, expect } from 'vitest';
-import { ACTIVE_MIX, activeToolCall, envNumber, loadRecordOk, parseWorkload, rpcEnvelope, run, workloadValid } from './load.mjs';
+import { test, expect, vi } from 'vitest';
+import { spawnSync } from 'node:child_process';
+import { abortableSleep, ACTIVE_MIX, activeToolCall, envNumber, loadRecordOk, parseWorkload, rpcEnvelope, run, workloadValid } from './load.mjs';
 import { assertSecretFree } from './sampler.mjs';
 
 const memory = 'e2e-alpha:perf-2899-1000';
@@ -179,7 +180,12 @@ test('a failed handshake is a startup failure: that client is not counted open a
   const srv = fakeServer(() => reply(200, ok), (sid) => (sid === 's2' ? reply(500) : reply(200)));
   const r = await go(c, srv);
   expect(r.counts.ok).toBe(1);
-  expect(r.counts.other).toBe(1);
+  expect(r.active.startupFailed).toBe(1);
+  expect(r.counts.other).toBe(0);          // a startup failure is not a tool error
+  expect(r.active.errors).toBe(0);
+  expect(r.active.okByTool.hadron_get_node).toBeGreaterThan(0);   // the healthy client succeeded on every tool
+  expect(r.active.okByTool.hadron_find_nodes).toBeGreaterThan(0);
+  expect(r.active.okByTool.hadron_update_node).toBeGreaterThan(0);
   expect(new Set(srv.calls.map((x) => x.sid))).toEqual(new Set(['s1']));
   expect(workloadValid('active', r.counts, r.active)).toBe(false);
   // and a transport failure of the notification is the same
@@ -187,7 +193,7 @@ test('a failed handshake is a startup failure: that client is not counted open a
   const srv2 = fakeServer(() => reply(200, ok), (sid) => { if (sid === 's1') throw new Error('synthetic'); return reply(200); });
   const r2 = await go(t, srv2);
   expect(r2.counts.ok).toBe(1);
-  expect(r2.counts.other).toBe(1);
+  expect(r2.active.startupFailed).toBe(1);
 });
 
 test('a stalled call times out and is counted; an abort ends the run, sleeps included', async () => {
@@ -203,15 +209,83 @@ test('a stalled call times out and is counted; an abort ends the run, sleeps inc
   expect(r.active.errorCodes['hadron_get_node:transport']).toBeGreaterThan(0);
   // abort during a sleep: the run ends without the virtual clock ever reaching the deadline
   const ac = new AbortController();
-  const p = run({ base: 'http://x', key: 'k', workload: 'active', durationMs: 3_600_000, cap: 1, clients: 1, ratePerMin: 1, memory, fetchImpl: fakeServer().fetchImpl, now: Date.now, sleep: (ms) => new Promise((res) => setTimeout(res, ms)), signal: ac.signal });
+  const p = run({ base: 'http://x', key: 'k', workload: 'active', durationMs: 3_600_000, cap: 1, clients: 1, ratePerMin: 1, memory, fetchImpl: fakeServer().fetchImpl, now: Date.now, sleep: abortableSleep, signal: ac.signal });
   setTimeout(() => ac.abort(), 50);
   await expect(p).resolves.toMatchObject({ active: { clients: 1 } });
 });
 
+// BLIND delta P2: slot accounting is exact, including the slots that fall due during a call that overruns the window.
+test('offered load is exact: calls made + slots missed = every slot inside the window, also when a call overruns it', async () => {
+  const c = clock();
+  const r = await go(c, fakeServer(() => { c.t += 25_000; return reply(200, ok); }), { clients: 1 });   // 300 s window, 10 s period: 30 slots
+  expect(r.active.total + r.active.missed).toBe(30);
+  const c2 = clock();
+  const r2 = await go(c2, fakeServer(() => { c2.t += 4_000; return reply(200, ok); }), { clients: 1 });
+  expect(r2.active.total).toBe(30);
+  expect(r2.active.missed).toBe(0);
+  // a call that starts inside the window and runs far past it: nothing is sent after the window closes
+  const c3 = clock(); let started = 0;
+  const r3 = await go(c3, fakeServer(() => { started++; c3.t += 400_000; return reply(200, ok); }), { clients: 1 });
+  expect(started).toBe(1);
+  expect(r3.active.total + r3.active.missed).toBe(30);
+});
+
+// BLIND delta P2: SSE is parsed by event: consecutive data: lines are joined, and an unrelated event may come first.
+test('SSE: a response split over data lines, and an unrelated event before it, are found by id', () => {
+  const split = 'event: message\ndata: {"jsonrpc":"2.0","id":5,\ndata: "result":{"content":[]}}\n\n';
+  expect(rpcEnvelope(split, 5)).toEqual({ jsonrpc: '2.0', id: 5, result: { content: [] } });
+  const two = 'event: message\ndata: {"jsonrpc":"2.0","method":"notifications/message","params":{}}\n\nevent: message\ndata: {"jsonrpc":"2.0","id":6,"result":{}}\r\n\r\n';
+  expect(rpcEnvelope(two, 6)).toEqual({ jsonrpc: '2.0', id: 6, result: {} });
+  expect(rpcEnvelope(two, 7)).toBeNull();
+});
+
+// BLIND delta P2: initialization and body reads are bounded too; the run never hangs past its window.
+test('a stalled initialization, handshake and body read end at the timeout, each counted, the run still returns', async () => {
+  const c = clock();
+  const hang = (init) => new Promise((_, rej) => init.signal.addEventListener('abort', () => rej(new Error('aborted'))));
+  const r = await go(c, { fetchImpl: async (_u, init) => { const b = JSON.parse(init.body); if (b.method === 'initialize') return hang(init); return reply(200); } }, { clients: 2, durationMs: 50_000, callTimeoutMs: 20 });
+  expect(r.active.startupFailed).toBe(2);
+  expect(r.counts.ok).toBe(0);
+  expect(workloadValid('active', r.counts, r.active)).toBe(false);
+  const c2 = clock();
+  const body = { fetchImpl: async (_u, init) => {
+    const b = JSON.parse(init.body);
+    if (b.method === 'initialize') return reply(200, '{}', 's1');
+    if (b.method !== 'tools/call') return reply(200);
+    return { status: 200, headers: { get: () => null }, text: () => hang(init) };
+  } };
+  const r2 = await go(c2, body, { clients: 1, durationMs: 100_000, callTimeoutMs: 20 });
+  expect(r2.active.errors).toBeGreaterThan(0);
+});
+
+test('abortableSleep ends at once on abort and leaves no timer or listener behind', async () => {
+  const clear = vi.spyOn(globalThis, 'clearTimeout');
+  const ac = new AbortController();
+  const p = abortableSleep(3_600_000, ac.signal);
+  ac.abort();
+  await p;
+  expect(clear).toHaveBeenCalled();
+  await abortableSleep(5);   // and a plain sleep still resolves
+  clear.mockRestore();
+  expect((await abortableSleep(5, AbortSignal.abort()), true)).toBe(true);
+});
+
+// BLIND delta P2: the CLI path applies the same bounds; a supplied bad value never becomes a default.
+test('the CLI refuses a supplied bad rate or client count, and a non-fixture memory', () => {
+  const here = new URL('./load.mjs', import.meta.url).pathname;
+  const run1 = (env) => spawnSync(process.execPath, [here, 'http://127.0.0.1:1', 'active', '1'], { env: { ...process.env, HADRON_DIAG_KEY: 'synthetic-key', DIAG_ACTIVE_MEMORY: memory, ...env }, encoding: 'utf8' });
+  for (const [env, re] of [[{ DIAG_ACTIVE_RATE: '0' }, /ratePerMin/], [{ DIAG_ACTIVE_RATE: 'junk' }, /ratePerMin/], [{ DIAG_ACTIVE_RATE: '0.01' }, /ratePerMin/], [{ DIAG_ACTIVE_CLIENTS: '1000000000' }, /clients/], [{ DIAG_ACTIVE_CLIENTS: '0' }, /clients/], [{ DIAG_ACTIVE_MEMORY: 'acme:perf-2899-1000' }, /memory/]]) {
+    const r = run1(env);
+    expect(r.status, JSON.stringify(env)).not.toBe(0);
+    expect(r.stderr).toMatch(re);
+    expect(r.stderr).not.toContain('synthetic-key');
+  }
+});
+
 test('bad arguments are refused loudly, and a supplied setting never falls back to a default', async () => {
   const base = { base: 'http://x', key: 'k', workload: 'active', durationMs: 1, fetchImpl: fakeServer().fetchImpl };
-  await expect(run({ ...base, clients: 0, memory })).rejects.toThrow(/clients/);
-  for (const bad of [0, -1, Infinity, NaN, 601]) await expect(run({ ...base, clients: 1, ratePerMin: bad, memory })).rejects.toThrow(/ratePerMin/);
+  for (const bad of [0, 1.5, 1001, 1e9, Infinity]) await expect(run({ ...base, clients: bad, memory })).rejects.toThrow(/clients/);
+  for (const bad of [0, -1, Infinity, NaN, 601, 0.05]) await expect(run({ ...base, clients: 1, ratePerMin: bad, memory })).rejects.toThrow(/ratePerMin/);
   for (const bad of ['no-colon', 'e2e-alpha:other-memory', 'acme:perf-2899-1000', 'e2e-alpha:perf-2899-1000:extra', undefined]) await expect(run({ ...base, clients: 1, memory: bad })).rejects.toThrow(/memory/);
   expect(envNumber(undefined, 6)).toBe(6);
   expect(envNumber('', 6)).toBe(6);
