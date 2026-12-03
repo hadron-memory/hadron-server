@@ -239,10 +239,10 @@ export async function createPendingGrant(tx: Prisma.TransactionClient, args: Cre
     if (agents.length === 0 || !(await isAgentInstalledAndLicensed(tx, appId, holder.id))) throw new GrantCreateRefusal('GRANT_HOLDER_NOT_ALLOWED');
   } else if (holder.kind === 'app' && (args.action === 'secret.use' || APP_READ_ACTIONS.has(args.action)) && !me && holder.id === appId) {
     // Only this App's run may consume an App-held use grant; keep the holder alive until insertion.
-    // #5455: a read or write grant also needs an INSTALLED App (an uninstalled App's runs read and write nothing); `secret.use` keeps
-    // its earlier rule (deleted only), so this adds no refusal to it.
-    const useGrant = args.action === 'secret.use';
-    const apps = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM apps WHERE id = ${holder.id} AND deleted_at IS NULL AND (uninstalled_at IS NULL OR ${useGrant}) FOR SHARE`;
+    // #5455: a memory.read or memory.write grant also needs an INSTALLED App (an uninstalled App's runs read and write nothing).
+    // `secret.use`, the other action this branch serves, keeps the rule it has on main (deleted only), so this adds it no refusal.
+    const isSecretUse = args.action === 'secret.use';
+    const apps = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM apps WHERE id = ${holder.id} AND deleted_at IS NULL AND (uninstalled_at IS NULL OR ${isSecretUse}) FOR SHARE`;
     if (apps.length === 0) throw new GrantCreateRefusal('GRANT_HOLDER_NOT_ALLOWED');
   } else if (holder.kind === 'user' && args.action === SECRET_REVEAL_ACTION) {
     // #3998: a PERSON holds a secret.reveal grant (the one action that reads its secret on a server-hosted passkey page). Live,

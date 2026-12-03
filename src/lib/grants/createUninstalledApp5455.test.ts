@@ -3,7 +3,7 @@
  * a deleted App gets. Enforcement already re-checks `uninstalledAt` at every use, so this is consistency: nothing is signed that the
  * judge would refuse.
  */
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../integrations/db/client.js';
 import { cleanDb } from '../../test/helpers.js';
 import { generateId } from '../id.js';
@@ -28,8 +28,8 @@ const create = (f: Awaited<ReturnType<typeof fixture>>, action: string, values: 
 } as never));
 const outcome = (p: Promise<unknown>) => p.then(() => 'OK', (e) => (e instanceof GrantCreateRefusal ? e.code : String(e)));
 
-beforeEach(async () => { await cleanDb(db); await upsertPlatformActions(db); process.env.MEMORY_READ_GRANT_OPTIONS_ENABLED = 'true'; });
-afterEach(() => { delete process.env.MEMORY_READ_GRANT_OPTIONS_ENABLED; });
+beforeEach(async () => { await cleanDb(db); await upsertPlatformActions(db); vi.stubEnv('MEMORY_READ_GRANT_OPTIONS_ENABLED', 'true'); });
+afterEach(() => { vi.unstubAllEnvs(); });
 
 describe('#5455 P3-5: an uninstalled App signs nothing', () => {
   const forms = (f: Awaited<ReturnType<typeof fixture>>) => [
@@ -58,7 +58,7 @@ describe('#5455 P3-5: an uninstalled App signs nothing', () => {
   });
 
   // The lock that makes the holder gate's answer hold through the insert: an uninstall (an UPDATE of the apps row) waits for it.
-  it('an uninstall cannot commit while a grant creation for the App is open (the App row is held FOR SHARE)', async () => {
+  it('an uninstall cannot commit while a grant creation for the App is open (the App row is held FOR SHARE; the UPDATE is tried after the lookup and before the insert commits)', async () => {
     const f = await fixture();
     let uninstallOutcome = 'pending';
     await db.$transaction(async (tx) => {
@@ -68,10 +68,10 @@ describe('#5455 P3-5: an uninstalled App signs nothing', () => {
       } as never);
       uninstallOutcome = await db.$transaction(async (other) => {
         await other.$executeRawUnsafe("SET LOCAL lock_timeout = '300ms'");
-        return other.$executeRawUnsafe('UPDATE apps SET uninstalled_at = now() WHERE id = $1', f.app.id).then(() => 'committed', (e) => String(e.message ?? e));
+        return other.$executeRawUnsafe('UPDATE apps SET uninstalled_at = now() WHERE id = $1', f.app.id).then(() => 'committed', (e) => `${e?.meta?.code ?? ''} ${String(e?.message ?? e)}`);
       });
     });
     expect(uninstallOutcome).not.toBe('committed');
-    expect(uninstallOutcome).toMatch(/lock|timeout/i);
+    expect(uninstallOutcome).toContain('55P03'); // lock_not_available: the competing UPDATE waited on the creation's lock and gave up
   });
 });
