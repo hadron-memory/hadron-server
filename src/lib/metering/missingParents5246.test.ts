@@ -44,9 +44,14 @@ describe('#5246 deleted nullable parent', () => {
     ['app key', () => db.appKey.delete({ where: { id: appKeyId } }), 'appKeyId'],
   ] as const) {
     it(`records a unit after the ${label} is hard-deleted`, async () => {
-      const p = params();
       // App deletion cascades its key; this pin isolates the App FK.
-      if (field === 'appId') p.appKeyId = null as unknown as string;
+      const p = { ...params(), appKeyId: field === 'appId' ? null : appKeyId };
+      // The key was not previously an input to this writer: prove the same call shape
+      // records it while it exists before checking its deletion fallback.
+      if (field === 'appKeyId') {
+        const live = await recordLlmUsage(db, p);
+        expect(live?.appKeyId).toBe(appKeyId);
+      }
       await remove();
       const event = await recordLlmUsage(db, p);
       await expectUnit(event);
@@ -75,14 +80,18 @@ describe('#5246 deleted nullable parent', () => {
     const p = { ...base, appId, userId, billableAccount: { organizationId: orgId } };
     await db.app.delete({ where: { id: appId } });
     await db.user.delete({ where: { id: userId } });
+    const transaction = vi.spyOn(db, '$transaction');
     const event = await recordLlmUsage(db, p);
     await expectUnit(event);
     expect(event).toMatchObject({ appId: null, userId: null, organizationId: orgId });
+    expect(transaction).toHaveBeenCalledTimes(3);
   });
   it('keeps all present keys and inserts once', async () => {
+    const transaction = vi.spyOn(db, '$transaction');
     const event = await recordLlmUsage(db, params());
     await expectUnit(event);
     expect(event).toMatchObject({ appId, sessionId, userId, nodeId, appKeyId, organizationId: orgId, markupBasisPoints: 2500 });
+    expect(transaction).toHaveBeenCalledTimes(1);
   });
   it('does not retry unrelated failures', async () => {
     const create = vi.spyOn(db.usageEvent, 'create').mockRejectedValue(new Error('unrelated'));
