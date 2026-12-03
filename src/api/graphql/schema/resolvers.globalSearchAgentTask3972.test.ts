@@ -390,9 +390,12 @@ describe('the candidate budget when exact and direct fetches each take up to cap
       id: generateId(), appId: app.id, title: `plain ${i}`, handle: `AT${7000 + i}`, taskNumber: 7000 + i, createdBy: target.id, ownerUserId: target.id,
     }));
     await db.agentTask.createMany({ data: rows as any });
+    // One exact-handle task (`AT7`) in another App with the highest id: only the exact fetch reaches it, so exact and direct candidates together exceed the cap.
+    const other = await mkOrgApp(orgA, 'pageapp2');
+    const exact = await mkHandled(other.id, 'f'.repeat(32), 'AT7', 'plain exact');
     const page = (offset: number) => globalSearch(db, { query: 'at7', entityTypes: ['agentTask'], fields: ['name'], limit: 100, offset }, gateOnly(allow));
     const [p1, p2, p3] = [await page(0), await page(100), await page(200)];
-    // 205 tasks match, the fetch stops at the per-entity cap (200), and every page reports that one total.
+    // 206 tasks match (205 direct, one exact), the fetch stops at the per-entity cap (200), and every page reports that one total.
     expect(p1.total).toBe(200);
     expect(p2.total).toBe(200);
     expect(p3.total).toBe(200);
@@ -401,5 +404,8 @@ describe('the candidate budget when exact and direct fetches each take up to cap
     expect(p3.hits).toEqual([]);
     const all = [...p1.hits, ...p2.hits].map((h) => h.id);
     expect(new Set(all).size).toBe(200);
+    // The exact handle is first on the first page and appears once across the pages.
+    expect(p1.hits[0]!.id).toBe(exact.id);
+    expect(all.filter((id) => id === exact.id)).toHaveLength(1);
   });
 });
