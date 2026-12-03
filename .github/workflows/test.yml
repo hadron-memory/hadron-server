@@ -118,6 +118,10 @@ jobs:
       # #4487 (LOCAL P2): the PG17 lanes EXPECT the transaction_timeout GUC, so a PG17-only pin that would skip there
       # (an engine without the GUC) fails resolvers.teamReadStatementTimeout4476.test.ts's top-level check instead.
       TEST_EXPECT_TX_TIMEOUT: ${{ matrix.pg == 17 && '1' || '' }}
+      # The gate runs every test. A plain whole-suite `pnpm test` leaves out the slow tests listed in
+      # src/test/slowTestList.ts (a developer-machine default, src/test/slowTests.ts); 1 runs them all.
+      # Pinned by src/test/slowTests.test.ts.
+      HADRON_TEST_SLOW: '1'
       # Used by `prisma db push` below. The vitest config reads
       # `TEST_DATABASE_URL` (also set below) for the test runner's
       # own connection.
@@ -299,6 +303,8 @@ jobs:
       # #4487 (LOCAL P2): the PG17 lanes EXPECT the transaction_timeout GUC, so a PG17-only pin that would skip there
       # (an engine without the GUC) fails resolvers.teamReadStatementTimeout4476.test.ts's top-level check instead.
       TEST_EXPECT_TX_TIMEOUT: '1'
+      # The gate runs every test of a selected file, the slow ones included (see the full-suite job above).
+      HADRON_TEST_SLOW: '1'
       # Used by `prisma db push` below. The vitest config reads
       # `TEST_DATABASE_URL` (also set below) for the test runner's
       # own connection.

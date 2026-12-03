@@ -142,7 +142,7 @@ describe('creation admits the two forms (cor:acl:140:02)', () => {
       .rejects.toMatchObject({ extensions: { code: 'GRANT_VALUES_INVALID' } });
   });
 
-  it('MCP hadron_create_grant names only a worker or an agent holder, so it cannot ask for a memory.read grant (as for secret.use)', async () => {
+  it('MCP hadron_create_grant: a worker holder cannot ask for a memory.read grant (the App holder is pinned in server.createGrantAppHolder5595.test.ts, #5595)', async () => {
     await db.orgMember.updateMany({ where: { organizationId: w.orgId, userId: manager }, data: { role: 'ADMIN' } });
     const auth = { userId: manager, roles: [], clientId: `user:${manager}`, appId: w.appId, organizationId: w.orgId } as AuthContext;
     const s = createTestableMcpServer(auth, { sessionId: `g-${generateId()}`, cachedAppResolution: { kind: 'multi-app' } });

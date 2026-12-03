@@ -1,8 +1,6 @@
 import { appKeyCaller } from '../../../lib/appKeyScopes/scopes.js';
 import { recordedKeyCall } from '../../../lib/hostOperations/hostKey.js';
 import { registerOwnRightReader } from '../../../lib/appMemoryLinks.js';
-import { registerWriteGrantGiverCheck } from '../../../lib/grants/writeGrant.js';
-import { MANAGED_MEMORY_SELECT, managesGrantMemory } from '../../../lib/grants/memoryManager.js';
 import { grantReadReachFor, grantReadReachDetailFor } from '../../../lib/grants/readGrant.js';
 import { type BranchScopes, NO_BRANCHES, branchOnly } from '../../../lib/grants/branchRead.js';
 import { currentAgentOrgMember } from '../../../lib/auth/personalOrgAgentInstall.js';
@@ -26,7 +24,7 @@ import type { SnapshotSourceNode } from '../../../lib/nodeRevisionSnapshot.js';
 import { sharedUrnAgentSlug } from '../../../lib/sharedMemoryLegacyKey.js';
 // Spec 049 Phase 5 — the install-created register row (D2) and its removal on uninstall.
 import { ensureInstallRegisterRows, removeRegisterRowsForUninstall } from '../../../lib/registerInstall.js';
-import { emptyInstallGrantReport, newlyDerivedImports, writeInstallGrantRequests, type InstallGrantRequestsReport } from '../../../lib/grants/installRequests.js';
+import { collectInstallGrantReport, emptyInstallGrantReport, newlyDerivedImports, writeInstallGrantRequests, type InstallGrantRequestsReport } from '../../../lib/grants/installRequests.js';
 import { runEmailOperation, type ToolCalendarEvent, type ToolDriveFile } from '../../../lib/emailClient.js';
 import { scopeForOperation } from '../../../lib/emailOperationScopes.js';
 import {
@@ -145,6 +143,8 @@ export const recordedKeyRead = <P, A, R>(door: (p: P, a: A, ctx: Context) => Pro
 };
 
 export interface Context {
+  /** #5525: private per-mutation collection; never supplied by a client. */
+  installGrantReportCollector?: import('../../../lib/grants/installRequests.js').InstallGrantRequestsReport;
   /**
    * #3532 (cor:aut:010:05): what this request's own credential came to, set ONLY by the /graphql context builder.
    * Read by `Query.authenticationStatus` alone; absent everywhere else (MCP, tests, internal callers).
@@ -851,12 +851,6 @@ export function memoryIdsHeldIndependently(ctx: Context, onlyMemoryId?: string):
 
 // #5185: the link judge (src/lib/appMemoryLinks.ts) asks this question for each attacher; registered here so it imports no resolver.
 registerOwnRightReader(holdsContentReadIndependently as never);
-// #5404: the `memory.write` judge (src/lib/grants/writeGrant.ts) asks whether a grant's giver still manages the memory, by the same
-// rule its signer faced (`managesGrantMemory`); registered here for the same reason.
-registerWriteGrantGiverCheck(async (db, giver, memoryId) => {
-  const memory = await db.memory.findFirst({ where: { id: memoryId, deletedAt: null }, select: MANAGED_MEMORY_SELECT });
-  return memory !== null && managesGrantMemory({ db, userId: giver.id, roles: giver.roles } as Context, memory);
-});
 
 /**
  * The same-App attach (#1357; Holger's ruling, 2026-09-26): an appropriately
@@ -3999,7 +3993,7 @@ export async function installAgentIntoAppCore(
         );
       }
     },
-    async (tx) => {
+    async (tx, txCtx) => {
       if (app.organizationId && autoProvisionOrgGrant) {
         await ensureAgentOrgGrant(tx, app.organizationId, resolvedAgentId);
       } else if (app.ownerUserId && currentAgentOwnerUserId !== app.ownerUserId) {
@@ -4040,6 +4034,7 @@ export async function installAgentIntoAppCore(
         // An agent already installed here by derivation (prior) is not newly installed by its row: it writes nothing (Byron).
         appId: resolvedAppId, agentIds: [...(prior ? [] : [resolvedAgentId]), ...derivedImports], triggeredByUserId: ctx.userId ?? null,
       });
+      await collectInstallGrantReport(txCtx, grantRequests);
       return installed;
     },
     { afterLock: async (tx) => {

@@ -140,6 +140,10 @@ sign-in routes you have not configured simply refuse requests.
 pnpm test
 ```
 
+A whole-suite `pnpm test` leaves out a short list of slow tests (`src/test/slowTestList.ts`) and reports
+them as skipped. `pnpm test <file or directory>` runs every test in what you name, `pnpm test:all` runs
+everything (CI does), and `pnpm test:slow` runs only the listed tests.
+
 You need a local PostgreSQL with pgvector installed and a superuser role (the test run creates the `vector` extension in its template database, which an ordinary role cannot do). No setup
 step is needed: the test run builds a template database from an empty one for the schema in
 your checkout and clones it for each worker, and it never touches the database named in

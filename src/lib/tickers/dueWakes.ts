@@ -358,6 +358,14 @@ async function scanChannel(
   }
 }
 
+/**
+ * The App's wake-budget lock: wake issuance takes it and THEN the worker rows, so any writer that needs both (a worker
+ * ending its own subscription, #5899) takes it first, before the worker row, or the two can wait on each other.
+ */
+export async function lockWakeBudget(tx: Pick<Prisma.TransactionClient, '$executeRaw'>, appId: string): Promise<void> {
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${'wakebudget:' + appId}, 0))`;
+}
+
 export async function computeDueWakes(args: {
   ctx: Context;
   app: AppLike;
@@ -425,14 +433,22 @@ export async function computeDueWakes(args: {
     db.workerWakeAck.groupBy({ by: ['workerId'], where: { workerId: { in: ids } }, _max: { ackedAt: true } }),
   ]);
   const roleSubs = await resolveRoleAgentTickers(db, app.id, workers);
+  // #5899 (cor:agt:080:20): a worker's own end of a ticker suppresses BOTH sources for that worker and ticker, the list
+  // included. Read here, after the subscriptions, so a committed end is seen by this evaluation and a committed
+  // subscribe (which ends the exclusion in its own transaction) is not suppressed by a stale read of it.
+  const excluded = new Set(
+    (await db.workerTickerExclusion.findMany({ where: { workerId: { in: ids }, endedAt: null }, select: { workerId: true, tickerId: true } }))
+      .map(e => `${e.workerId}:${e.tickerId}`),
+  );
   const taskDeliveredOf = new Map(deliveryTasks.map((d) => [d.workerId, d._max.deliveredAt?.getTime() ?? 0]));
   const wakeAckedOf = new Map(wakeAcks.map((d) => [d.workerId, d._max.ackedAt?.getTime() ?? 0]));
   const settingsOf = new Map(wakeSettings.map((s) => [s.workerId, s]));
   const availabilityOf = new Map(availability.map((a) => [a.workerId, a]));
   type WakeSubscription = { workerId: string; tickerId: string; ticker: (typeof subs)[number]['ticker']; createdAt: Date };
   const subsOf = new Map<string, WakeSubscription[]>();
-  const tickersForAnnotations = new Map([...subs, ...roleSubs].map(s => [s.tickerId, s.ticker]));
-  for (const s of [...subs, ...roleSubs]) {
+  const effectiveSubs = [...subs, ...roleSubs].filter(s => !excluded.has(`${s.workerId}:${s.tickerId}`));
+  const tickersForAnnotations = new Map(effectiveSubs.map(s => [s.tickerId, s.ticker]));
+  for (const s of effectiveSubs) {
     const current = subsOf.get(s.workerId) ?? [];
     const existing = current.find(entry => entry.tickerId === s.tickerId);
     if (!existing) current.push({ ...s });
@@ -764,7 +780,16 @@ export async function computeDueWakes(args: {
         i.proof = signFor(i.workerId, rest);
       }
       await args.authorize?.(tx, page.map(w => w.id));
-      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${'wakebudget:' + app.id}, 0))`;
+      await lockWakeBudget(tx, app.id);
+      // #5899: a self-end holds this same lock through its commit. An opt-out set that changed since the prefilter read
+      // makes that worker's derived wake stale (its channel reasons too may have rested on the ended subscription), so it
+      // is dropped; the next evaluation derives it afresh.
+      const nowExcluded = new Set(
+        (await tx.workerTickerExclusion.findMany({ where: { workerId: { in: ids }, endedAt: null }, select: { workerId: true, tickerId: true } }))
+          .map(e => `${e.workerId}:${e.tickerId}`),
+      );
+      const changedWorkers = new Set([...excluded].filter(k => !nowExcluded.has(k)).concat([...nowExcluded].filter(k => !excluded.has(k))).map(k => k.split(':')[0]!));
+      for (let n = issued.length - 1; n >= 0; n--) if (changedWorkers.has(issued[n]!.workerId)) issued.splice(n, 1);
       const used = (await tx.appWakeDay.findUnique({ where: { appId_day: { appId: app.id, day } } }))?.wakes ?? 0;
       const cutoff = toNaiveUtc(new Date(now.getTime() - WAKE_PROOF_MAX_AGE_MS));
       const rows = await tx.$queryRaw<Array<{ worker_id: string; wake_key: string; wake: WorkerWake; absorbed_keys: string[] }>>(Prisma.sql`

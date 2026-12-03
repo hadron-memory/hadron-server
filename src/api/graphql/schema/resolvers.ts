@@ -77,6 +77,7 @@ import { appMemoryMutations } from './resolvers.mutation.appMemory.js';
 import { orgMutations } from './resolvers.mutation.org.js';
 import { agentMutations } from './resolvers.mutation.agent.js';
 import { agentCloneMutations } from './resolvers.mutation.agentClone.js';
+import { installGrantReportMutations } from './resolvers.installGrantReport5525.js';
 import { workerMutations, workerQueries, workerFieldResolvers } from './resolvers.worker.js';
 import { agentServedBootPromptQueries, bootPromptPointerFieldResolvers } from './resolvers.bootPromptPointer.js';
 import { bootPromptPointerMutations } from './resolvers.mutation.bootPromptPointer.js';
@@ -318,6 +319,7 @@ export const resolvers = {
     ...orgMutations,
     ...agentMutations,
     ...agentCloneMutations,
+    ...installGrantReportMutations,
     ...workerMutations,
     ...bootPromptPointerMutations,
     ...orgBootPromptSigningMutations,

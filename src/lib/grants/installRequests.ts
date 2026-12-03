@@ -43,11 +43,42 @@ const MAX_CHAIN = 32;
 
 export type SkippedReason = 'NO_ACTION' | 'ACTION_NOT_REGISTERED' | 'VALUES_INVALID' | 'TERMS_INVALID' | 'NOT_ALLOWED' | 'REQUEST_UNREADABLE';
 export interface InstallGrantRequestsReport {
-  written: Array<{ requestNodeId: string; grantId: string }>;
-  alreadyPending: Array<{ requestNodeId: string; grantId: string }>;
-  skipped: Array<{ requestNodeId: string; reason: SkippedReason }>;
+  written: Array<{ appId: string; requestNodeId: string; grantId: string }>;
+  alreadyPending: Array<{ appId: string; requestNodeId: string; grantId: string }>;
+  skipped: Array<{ appId: string; requestNodeId: string; reason: SkippedReason }>;
 }
 export const emptyInstallGrantReport = (): InstallGrantRequestsReport => ({ written: [], alreadyPending: [], skipped: [] });
+
+/** #5525: collect only Apps whose grants this principal may list, on the transaction's fresh context. */
+export async function collectInstallGrantReport(
+  ctx: import('../../api/graphql/schema/resolvers.helpers.js').Context,
+  report: InstallGrantRequestsReport,
+): Promise<void> {
+  const out = ctx.installGrantReportCollector;
+  if (!out) return;
+  const { resolveGrantManager } = await import('../../api/graphql/schema/resolvers.grantManage.js');
+  const ids = new Set([...report.written, ...report.alreadyPending, ...report.skipped].map((r) => r.appId));
+  const allowed = new Set<string>();
+  for (const id of [...ids].sort()) {
+    // Keep ownership and the membership used by the shared manager gate stable through this transaction.
+    const apps = await ctx.db.$queryRaw<Array<{ organization_id: string | null }>>`
+      SELECT organization_id FROM apps WHERE id = ${id} FOR SHARE`;
+    if (ctx.userId) {
+      const orgId = apps[0]?.organization_id;
+      if (orgId) await ctx.db.$queryRaw`SELECT user_id FROM org_members WHERE organization_id = ${orgId} AND user_id = ${ctx.userId} FOR SHARE`;
+      await ctx.db.$queryRaw`SELECT user_id FROM app_members WHERE app_id = ${id} AND user_id = ${ctx.userId} FOR SHARE`;
+    }
+    if (await resolveGrantManager(ctx, id)) allowed.add(id);
+  }
+  out.written.push(...report.written.filter((r) => allowed.has(r.appId)));
+  out.alreadyPending.push(...report.alreadyPending.filter((r) => allowed.has(r.appId)));
+  out.skipped.push(...report.skipped.filter((r) => allowed.has(r.appId)));
+}
+
+export function clearInstallGrantReport(report: InstallGrantRequestsReport | undefined): void {
+  if (!report) return;
+  report.written.length = report.alreadyPending.length = report.skipped.length = 0;
+}
 
 interface ChainAgent { id: string; systemMemoryId: string | null }
 
@@ -111,7 +142,7 @@ export async function writeInstallGrantRequests(
       for (const n of nodes) if (n.memoryId === c.systemMemoryId && !nearest.has(n.loc)) nearest.set(n.loc, { ...n, requester: c.id });
     }
     for (const n of nearest.values()) {
-      const skip = (reason: SkippedReason) => report.skipped.push({ requestNodeId: n.id, reason });
+      const skip = (reason: SkippedReason) => report.skipped.push({ appId: args.appId, requestNodeId: n.id, reason });
       if (encrypted.has(n.memoryId)) { skip('REQUEST_UNREADABLE'); continue; }
       const p = n.properties && typeof n.properties === 'object' && !Array.isArray(n.properties) ? (n.properties as Record<string, unknown>) : {};
       if (typeof p.action !== 'string' || p.action === '') { skip('NO_ACTION'); continue; }
@@ -132,7 +163,7 @@ export async function writeInstallGrantRequests(
           -- a pending grant past its expiry reads EXPIRED (cor:acl:140:03), so it is not the standing twin
           AND (expires_at IS NULL OR expires_at > (clock_timestamp() AT TIME ZONE 'UTC'))
           ORDER BY id LIMIT 1`;
-      if (pending[0]) { report.alreadyPending.push({ requestNodeId: n.id, grantId: pending[0].id }); continue; }
+      if (pending[0]) { report.alreadyPending.push({ appId: args.appId, requestNodeId: n.id, grantId: pending[0].id }); continue; }
 
       // A request names nodes the agent's own chain holds: its readable system memories, never another tenant's, and never an
       // encrypted one, whose requests are unreadable too (Belinda P3-7).
@@ -153,7 +184,7 @@ export async function writeInstallGrantRequests(
         // actor_user_id holds a person only: an install no person triggered (an App or client credential) records no actor (Belinda P3-10).
         await tx.grantEvent.create({ data: { grantId, appId: args.appId, action: 'CREATE', actorUserId: args.triggeredByUserId } });
         await tx.$executeRawUnsafe('RELEASE SAVEPOINT install_grant_request');
-        report.written.push({ requestNodeId: n.id, grantId });
+        report.written.push({ appId: args.appId, requestNodeId: n.id, grantId });
       } catch (e) {
         await tx.$executeRawUnsafe('ROLLBACK TO SAVEPOINT install_grant_request');
         await tx.$executeRawUnsafe('RELEASE SAVEPOINT install_grant_request');

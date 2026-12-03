@@ -180,7 +180,26 @@ dev DB or `hadron_test`. Use distinct names and ports for concurrent stacks.
 # On a shared host, cap the forks (each holds its own Postgres clone) with
 # HADRON_TEST_MAX_WORKERS=<positive int>. Unset keeps vitest's default; an
 # invalid value warns and keeps it too (src/test/dbWorkers.ts testMaxWorkers).
+#
+# A WHOLE-SUITE `pnpm test` LEAVES OUT THE SLOW TESTS listed in
+# src/test/slowTestList.ts (70 tests of 5-120 s each: rate windows, statement
+# timeouts, large fixtures, migration replays; rules in src/test/slowTests.ts).
+# They are reported as skipped, so a green whole-suite run on your machine does
+# not cover them. They run:
+# - when the command names files or directories AS ARGUMENTS (`pnpm test
+#   src/lib/rateLimit` runs every test in there), so run the files your change
+#   touches by name. `--dir`, `-t`, `--changed`, `vitest related` and watch mode
+#   name no file this way and still leave the slow tests out;
+# - with `pnpm test:all` (HADRON_TEST_SLOW=1): everything. CI sets it on every
+#   suite job and the local merge train (scripts/merge-train-test.mjs) on its
+#   runs, so the merge gate is unchanged;
+# - with `pnpm test:slow` (HADRON_TEST_SLOW=only): just the listed tests.
+# HADRON_TEST_SLOW=0 leaves them out even of a run that names files; any other
+# value refuses to start. Renaming or deleting a listed test fails its file
+# until the list entry is fixed.
 pnpm test
+pnpm test:all
+pnpm test:slow
 
 # Drop pre-#1091 `hadron_test_<n>` clones (from a checkout older than run-scoped
 # names). The automated sweep leaves these alone on purpose — it can prove a

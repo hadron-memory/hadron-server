@@ -25,6 +25,8 @@ for(const selector of ['id','urn','prefix'])for(const dryRun of [true,false]){
   expect(text).toContain('Selected nodes were skipped before text scanning');
   expect(text).toContain('not found');
   expect(text).toContain('hadron_update_task');expect(text).toContain('hadron_update_review');expect(text).toContain('CLI hadron spec');
+  expect(text).toContain('From the CLI, `hadron node update <urn>` routes a node of one governed kind (task, review or spec) through its own door by itself.');
+  expect(text).not.toContain('are not a workaround');
   expect(text).not.toContain('--content-file');
   expect(text).not.toContain('updateSpecNode');
   expect((await db.node.findUniqueOrThrow({where:{id:node.id}})).content).toBe('cat stays');
