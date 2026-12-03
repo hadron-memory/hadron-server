@@ -84,8 +84,8 @@ export const PASSIVE_EVENT_TYPES = ['task.warning', 'task.edited', 'task.propert
 export const RECORDED_TASK_WARNING_CODES = ['task.create.no-source', 'task.finish.open-children'] as const;
 export type RecordedTaskWarningCode = (typeof RECORDED_TASK_WARNING_CODES)[number];
 
-// #5910: finishWithChild is an edit like closeSessionWhenDone (cor:agt:050:09), never an assignee's properties write (:28).
-export const TASK_EDIT_FIELDS = ['title', 'description', 'tags', 'requirements', 'startBy', 'finishBy', 'closeSessionWhenDone', 'references', 'finishWithChild'] as const;
+// #4856: endConditions too. #5910: finishWithChild is an edit like closeSessionWhenDone (cor:agt:050:09), never an assignee's properties write (:28).
+export const TASK_EDIT_FIELDS = ['title', 'description', 'tags', 'requirements', 'startBy', 'finishBy', 'closeSessionWhenDone', 'references', 'finishWithChild', 'endConditions'] as const;
 export type TaskEditField = typeof TASK_EDIT_FIELDS[number];
 
 /**

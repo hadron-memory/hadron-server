@@ -84,6 +84,12 @@
       "kind": "unique-index",
       "why": "#2047: the unique index the sessions owner-consistency foreign key targets; same rationale as app_runs_served_prompt_owner_uniq.",
       "line": "DROP INDEX \"sessions_served_prompt_owner_uniq\";"
+    },
+    {
+      "name": "usage_node_read_days_key",
+      "kind": "unique-index",
+      "why": "#5607: the read fold's day-row key, UNIQUE (memory_id, node_loc, node_id, day) NULLS NOT DISTINCT; Prisma cannot model NULLS NOT DISTINCT, so the diff wants to DROP it; the fold's ON CONFLICT needs it.",
+      "line": "DROP INDEX \"usage_node_read_days_key\";"
     }
   ],
   "post-push-owned": [
@@ -139,6 +145,12 @@
       "name": "chk_agent_tasks_at0_unmarked",
       "kind": "check-constraint",
       "file": "agent-task-project-marker-invariants.sql",
+      "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
+    },
+    {
+      "name": "chk_agent_tasks_end_conditions",
+      "kind": "check-constraint",
+      "file": "agent-task-end-conditions-invariants.sql",
       "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
     },
     {
@@ -1882,6 +1894,12 @@
       "why": "Function created and owned by the raw-SQL corpus; lives outside the Prisma schema entirely."
     },
     {
+      "name": "hadron_usage_rollup_after_user_delete",
+      "kind": "function",
+      "file": "usage-read-fold-invariants.sql",
+      "why": "Function created and owned by the raw-SQL corpus; lives outside the Prisma schema entirely."
+    },
+    {
       "name": "hadron_usage_rollup_drop_zero",
       "kind": "function",
       "file": "usage-activity-rollup-invariants.sql",
@@ -3400,6 +3418,12 @@
       "why": "Trigger wiring an invariant to its table; lives outside the Prisma schema entirely."
     },
     {
+      "name": "users.users_usage_rollup_delete",
+      "kind": "trigger",
+      "file": "usage-read-fold-invariants.sql",
+      "why": "Trigger wiring an invariant to its table; lives outside the Prisma schema entirely."
+    },
+    {
       "name": "worker_availability.worker_reference_fence_1162",
       "kind": "trigger",
       "file": "worker-reference-invariants.sql",
@@ -3853,6 +3877,12 @@
       "name": "tickers_generated_live_uniq",
       "kind": "unique-index",
       "file": "ticker-generated-live-unique.sql",
+      "why": "Unique index declared in the raw-SQL corpus; its exact shape is retained there, including idempotent declarations of Prisma-modeled indexes."
+    },
+    {
+      "name": "usage_node_read_days_key",
+      "kind": "unique-index",
+      "file": "usage-read-fold-invariants.sql",
       "why": "Unique index declared in the raw-SQL corpus; its exact shape is retained there, including idempotent declarations of Prisma-modeled indexes."
     },
     {
