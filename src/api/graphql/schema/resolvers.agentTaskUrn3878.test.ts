@@ -21,14 +21,16 @@ vi.mock('../../../integrations/github/syncGraphFromGithub.js', () => ({ syncGrap
 const runGrant = vi.hoisted(() => ({ value: false }));
 vi.mock('../../../lib/auth/runTeamRead.js', () => ({ runMayReadTeam: vi.fn(async () => runGrant.value) }));
 // A fault inside the urn field's compose step (#2975: only a compose refusal may read as null), switchable per test.
+// #3950: injected at the URN composer the served-URN helper reaches across a module boundary (servedAgentTaskUrn ->
+// agentTaskUrn -> composeAgentTaskUrnV2), so the real field path is what is faulted.
 const composeFault = vi.hoisted(() => ({ error: null as Error | null }));
-vi.mock('../../../lib/agentTasks/handle.js', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../../../lib/agentTasks/handle.js')>();
+vi.mock('../../../lib/urn.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../lib/urn.js')>();
   return {
     ...actual,
-    agentTaskUrn: (...args: Parameters<typeof actual.agentTaskUrn>) => {
+    composeAgentTaskUrnV2: (...args: Parameters<typeof actual.composeAgentTaskUrnV2>) => {
       if (composeFault.error) throw composeFault.error;
-      return actual.agentTaskUrn(...args);
+      return actual.composeAgentTaskUrnV2(...args);
     },
   };
 });

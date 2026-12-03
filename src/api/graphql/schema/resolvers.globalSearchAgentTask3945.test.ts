@@ -84,7 +84,8 @@ describe('agentTask global search (#3945)', () => {
       expect(h.description).toBeNull();
       expect(h.handle).toBe(taskX.handle);
       expect(h.name).toBe('Rotate the zebra keys');
-      expect(h.urn).toBeNull();
+      // #3950: the served task URN (was null until #3878 served it).
+      expect(h.urn).toBe(`hrn:agenttask:${appX.urn}:${taskX.handle.toLowerCase()}`);
       expect(h.memoryId).toBeNull();
       expect(h.organizationId).toBe(orgId);
     }
@@ -280,18 +281,20 @@ describe('agentTask global search (#3945)', () => {
     expect(r.total).toBe(0);
   });
 
-  it('explicit fields: [name] searches title and handle; [urn] and [pk] return no task', async () => {
+  it('explicit fields: [name] searches title and handle; [urn] matches the served URN (#3950); [pk] returns no task', async () => {
     expect(agentTaskHits(await search(userCtx(participant), taskX.handle, { fields: ['name'] })).map((h: any) => h.id)).toEqual([taskX.id]);
-    for (const f of ['urn', 'pk']) {
-      const r = await search(userCtx(participant), taskX.handle, { fields: [f] });
-      expect(r.hits).toEqual([]);
-      expect(r.total).toBe(0);
-    }
+    // #3950: the handle is a substring of the served URN, so [urn] now finds the task, on urn.
+    const byUrn = await search(userCtx(participant), taskX.handle, { fields: ['urn'] });
+    expect(byUrn.hits.map((h: any) => [h.id, h.matchedField])).toEqual([[taskX.id, 'urn']]);
+    expect(byUrn.total).toBe(1);
+    const r = await search(userCtx(participant), taskX.handle, { fields: ['pk'] });
+    expect(r.hits).toEqual([]);
+    expect(r.total).toBe(0);
   });
 
-  it('a task id (PK-sniffed) and a task URN (URN-sniffed) return no task in this slice', async () => {
+  it('a task id (PK-sniffed) returns no task; a task URN (URN-sniffed) returns it since #3950', async () => {
     expect((await search(userCtx(participant), taskX.id)).hits).toEqual([]);
-    expect((await search(userCtx(participant), `hrn:agenttask:${appX.urn}:${taskX.handle}`)).hits).toEqual([]);
+    expect((await search(userCtx(participant), `hrn:agenttask:${appX.urn}:${taskX.handle}`)).hits.map((h: any) => h.id)).toEqual([taskX.id]);
   });
 
   it('unrestricted search includes the type and an org narrowing never widens it', async () => {
