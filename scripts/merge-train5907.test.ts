@@ -76,17 +76,17 @@ describe('#5907 record', () => {
     const path = join(dir, 'result.json');
     const result = { version: 1, repo: 'hadron-memory/hadron-server', batchHead: HEAD, baseMain: 'd'.repeat(40), suite: 'PASS', wallSeconds: 240,
       historical: false, diagnostic: false, prs: batch.prs.map((number, i) => ({ number, head: (i ? 'e' : 'c').repeat(40) })), dropped: [{ number: 5879 }] };
-    const receipt = { version: 1, repo: result.repo, batchHead: HEAD, baseMain: 'd'.repeat(40), pushedAt: batch.pushedAt,
+    const receipt = { version: 1, verified: true, repo: result.repo, batchHead: HEAD, baseMain: 'd'.repeat(40), pushedAt: batch.pushedAt,
       prs: result.prs.map(({ number, head }) => ({ number, head })) };
     try {
       writeFileSync(path, JSON.stringify(result));
-      writeFileSync(`${path}.push.json`, JSON.stringify(receipt));
+      writeFileSync(join(dir, 'merge-train-push.json'), JSON.stringify(receipt));
       const output: string[] = [], errors: string[] = [];
       expect(train.main(['record', '--result', path, '--signature', batch.signature], { run: w.run, out: (s: string) => output.push(s), err: (s: string) => errors.push(s) })).toBe(0);
       expect(errors).toEqual([]);
       expect(output.join('\n')).toContain(`hadron team task finish ${TASK1}`);
       expect(w.messages).toHaveLength(1);
-    } finally { unlinkSync(path); unlinkSync(`${path}.push.json`); rmdirSync(dir); }
+    } finally { unlinkSync(path); unlinkSync(join(dir, 'merge-train-push.json')); rmdirSync(dir); }
   });
   it('recognises a previously posted receipt carrying the batch SHA', () => {
     const w = world();
@@ -216,7 +216,7 @@ describe('#5907 result and push receipt', () => {
     prs: [{ number: 5812, head: 'c'.repeat(40) }], dropped: [{ number: 5879, reason: 'conflict' }],
   };
   const receipt = {
-    version: 1, repo: result.repo, batchHead: HEAD, baseMain: 'd'.repeat(40), pushedAt: '2026-12-02T15:00:00Z',
+    version: 1, verified: true, repo: result.repo, batchHead: HEAD, baseMain: 'd'.repeat(40), pushedAt: '2026-12-02T15:00:00Z',
     prs: [{ number: 5812, head: 'c'.repeat(40) }],
   };
   it('accepts the real test slice result shape', async () => {
@@ -232,6 +232,8 @@ describe('#5907 result and push receipt', () => {
     expect(b.dropped).toEqual([5879]);
   });
   it('refuses mismatched heads, PR sets and historical test results', () => {
+    expect(() => train.recordInputs(result, { ...receipt, verified: false }, 'sig')).toThrow();
+    expect(() => train.recordInputs(result, { ...receipt, verified: undefined }, 'sig')).toThrow();
     expect(() => train.recordInputs(result, { ...receipt, batchHead: 'e'.repeat(40) }, 'sig')).toThrow();
     expect(() => train.recordInputs(result, { ...receipt, baseMain: 'f'.repeat(40) }, 'sig')).toThrow();
     expect(() => train.recordInputs(result, { ...receipt, prs: [{ number: 5812, head: 'f'.repeat(40) }] }, 'sig')).toThrow();

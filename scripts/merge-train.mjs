@@ -90,7 +90,7 @@
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdtempSync, readFileSync, realpathSync, statfsSync, statSync, writeFileSync } from 'node:fs';
-import { isAbsolute, join } from 'node:path';
+import { dirname, isAbsolute, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 export const DEFAULT_REPO = 'hadron-memory/hadron-server';
@@ -356,7 +356,7 @@ export function planTrain(rows, { cap = TRAIN_CAP } = {}) {
 export function recordInputs(result, receipt, signature) {
   const validSha = (v) => typeof v === 'string' && /^[0-9a-f]{40}$/.test(v);
   const validPr = (p) => p && Number.isSafeInteger(p.number) && p.number > 0 && validSha(p.head);
-  if (result?.version !== 1 || receipt?.version !== 1 || result.repo !== receipt.repo ||
+  if (result?.version !== 1 || receipt?.version !== 1 || receipt.verified !== true || result.repo !== receipt.repo ||
       !validSha(result.batchHead) || result.batchHead !== receipt.batchHead || !validSha(result.baseMain) ||
       result.baseMain !== receipt.baseMain ||
       result.suite !== 'PASS' || result.historical !== false || result.diagnostic !== false || !Array.isArray(result.prs) || !result.prs.length ||
@@ -880,7 +880,7 @@ const COMMANDS = {
     let result, receipt;
     try {
       result = JSON.parse(readFileSync(opts.result, 'utf8'));
-      receipt = JSON.parse(readFileSync(`${opts.result}.push.json`, 'utf8'));
+      receipt = JSON.parse(readFileSync(join(dirname(opts.result), 'merge-train-push.json'), 'utf8'));
     } catch { throw new DataError('cannot read test result and push receipt'); }
     const batch = recordInputs(result, receipt, opts.signature);
     if (batch.repo !== opts.repo) throw new DataError('result repository does not match --repo');
@@ -917,7 +917,7 @@ export const MAIN_MIGRATION_MANUAL = 'main-migration check: by hand until #5914 
 export const HELP = [
   USAGE,
   '',
-  'record reads the test result and its adjacent <result>.push.json receipt, verifies the batch on main, posts the',
+  'record reads the test result and merge-train-push.json in the same git directory, verifies the batch on main, posts the',
   'per-PR receipts and one batch message, then prints task-finish commands. --signature is the operator’s signed line.',
   '',
   'Residual until #5914: "main gained a migration since the receipt" is judged against the receipt SHA\'s merge base with',
