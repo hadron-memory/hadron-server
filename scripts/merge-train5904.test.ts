@@ -621,7 +621,45 @@ describe('#5958 item 1: a failed worktree add', () => {
     expect(registered(fx)).toBe(2);
     expect(e.message).toContain(`left ${left} in place`);
     expect(e.message).toMatch(/registered/);
-    expect(e.message).toContain(`git worktree remove --force ${left}`);
+    expect(e.message).toContain(`\`git -C '${fx.clone}' worktree remove --force '${left}'\``);
+  });
+
+  it('preserves an EMPTY directory git lists as registered: registration alone protects it (#6098 blind P3)', () => {
+    const fx = fixture();
+    const r = runner(fx);
+    let made = '';
+    const run: Run = (cmd, args) => {
+      if (isGit(cmd, args, 'worktree', 'add')) { made = gitArgs(args)[4]; return { code: 1, stdout: '', stderr: 'fatal: injected add failure' }; }
+      if (isGit(cmd, args, 'worktree', 'list')) {
+        const real = r.run(cmd, args);
+        return { ...real, stdout: `${real.stdout}worktree ${made}\0HEAD ${'0'.repeat(40)}\0detached\0\0` };
+      }
+      return r.run(cmd, args);
+    };
+    const e = thrown(() => build(fx, [1], {}, { run, calls: r.calls }));
+    expect(scratch(fx)).toEqual([made]);
+    expect(readdirSync(made)).toEqual([]);
+    expect(e.message).toMatch(/\(git registered it\)/);
+  });
+
+  it('reads the registration NUL-delimited: a TMPDIR with a newline and a quote is still recognised (#6098 blind P2)', () => {
+    const fx = fixture();
+    const odd = join(root, 'n\nq\'');
+    mkdirSync(odd);
+    const r = runner(fx);
+    const run: Run = (cmd, args) => {
+      if (!isGit(cmd, args, 'worktree', 'add')) return r.run(cmd, args);
+      r.run(cmd, args);
+      return { code: 1, stdout: '', stderr: 'fatal: injected late failure' };
+    };
+    const e = thrown(() => build(fx, [1], { tmpdir: odd }, { run, calls: r.calls }));
+    const [left] = readdirSync(odd).filter((d) => d.startsWith('mt-')).map((d) => join(odd, d));
+    expect(existsSync(join(left, 'a.txt'))).toBe(true);
+    expect(e.message).toMatch(/\(git registered it\)/);
+    // The printed command is one pasteable shell word per path, the quote escaped.
+    expect(e.message).toContain(`worktree remove --force '${left.replaceAll("'", "'\\''")}'`);
+    const sh = spawnSync('sh', ['-c', `printf %s ${train.shellQuote(left)}`], { encoding: 'utf8' });
+    expect(sh.stdout).toBe(left);
   });
 
   it('recognises its registration through a symlinked TMPDIR (git lists the resolved path)', () => {

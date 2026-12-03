@@ -787,18 +787,26 @@ function gitOk(run, dir, args, what, where = null) {
  * directory with content, or a state that could not be read. Returns the sentence the build's error carries.
  */
 function settleFailedAdd(run, repoDir, worktree) {
+  const q = shellQuote(worktree);
+  const removeWt = `git -C ${shellQuote(repoDir)} worktree remove --force ${q}`;
   const keep = (why, how) => `left ${worktree} in place (${why}); this build created it and nothing else will remove it: ${how}`;
-  const list = run('git', ['-C', repoDir, 'worktree', 'list', '--porcelain']);
-  if (list.code !== 0) return keep(`could not check whether git registered it: git worktree list exited ${list.code}`, `check \`git worktree list\`, then \`git worktree remove --force ${worktree}\` or remove the directory`);
+  // NUL-delimited (#6098 blind P2): a path with a newline, or one git would C-quote, still compares byte for byte.
+  const list = run('git', ['-C', repoDir, 'worktree', 'list', '--porcelain', '-z']);
+  if (list.code !== 0) return keep(`could not check whether git registered it: git worktree list exited ${list.code}`, `check \`git -C ${shellQuote(repoDir)} worktree list\`, then \`${removeWt}\` or \`rmdir ${q}\``);
   let real = worktree;
   try { real = realpathSync(worktree); } catch { /* compare the path as given */ }
-  const listed = list.stdout.split('\n').filter((l) => l.startsWith('worktree ')).map((l) => l.slice('worktree '.length));
-  if (listed.includes(worktree) || listed.includes(real)) return keep('git registered it', `git worktree remove --force ${worktree}`);
+  const listed = list.stdout.split('\0').filter((f) => f.startsWith('worktree ')).map((f) => f.slice('worktree '.length));
+  if (listed.includes(worktree) || listed.includes(real)) return keep('git registered it', `\`${removeWt}\``);
   let entries;
-  try { entries = readdirSync(worktree); } catch (e) { return keep(`could not read it: ${e.code ?? 'error'}`, 'remove the directory'); }
-  if (entries.length !== 0) return keep('not empty', 'inspect it, then remove the directory');
-  try { rmdirSync(worktree); } catch (e) { return keep(`could not remove it: ${e.code ?? 'error'}`, 'remove the directory'); }
+  try { entries = readdirSync(worktree); } catch (e) { return keep(`could not read it: ${e.code ?? 'error'}`, `\`rmdir ${q}\` once it is safe`); }
+  if (entries.length !== 0) return keep('not empty', `inspect it, then \`rm -r ${q}\``);
+  try { rmdirSync(worktree); } catch (e) { return keep(`could not remove it: ${e.code ?? 'error'}`, `\`rmdir ${q}\``); }
   return `removed the empty scratch directory ${worktree}`;
+}
+
+/** A POSIX shell word for `s`: single-quoted, each `'` written as `'\\''`, so a printed command can be pasted as is. */
+export function shellQuote(s) {
+  return `'${String(s).replaceAll("'", "'\\''")}'`;
 }
 
 /**
