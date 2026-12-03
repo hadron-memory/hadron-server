@@ -1,9 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { makeProbeBarrier, racePoolParties } from './derivedSlugRaceBarrier5617.js';
+import { makeProbeBarrier, racePoolParties } from '../../../test/derivedSlugRaceBarrier5617.js';
 
 afterEach(() => vi.useRealTimers());
 
 describe('#5617 probe barrier', () => {
+  it('refuses an invalid or vacuous party count', () => {
+    for (const n of [0, 1, -1, 1.5]) expect(() => makeProbeBarrier(n, 5_000)).toThrow(/at least two/);
+  });
   it('releases all parties without timing out once the last probe arrives', async () => {
     vi.useFakeTimers();
     const barrier = makeProbeBarrier(2, 5_000);

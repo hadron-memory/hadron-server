@@ -24,7 +24,7 @@ import { generateId } from '../../../lib/id.js';
 import { cleanDb, createDbAppAgent, createDbAppMember, createDbAppWithKey } from '../../../test/helpers.js';
 import { resolvers, type Context } from './resolvers.js';
 import { typeDefs } from './typeDefs.js';
-import { makeProbeBarrier } from './derivedSlugRaceBarrier5617.js';
+import { makeProbeBarrier, racePoolParties } from '../../../test/derivedSlugRaceBarrier5617.js';
 
 /** The probe hooks: `afterProbe` runs once after the next probe returns; `barrier` holds the next `parties` probes until all arrived. */
 const hooks = vi.hoisted(() => ({
@@ -156,6 +156,21 @@ describe('#5300 item 1: a derived create that loses the race for its slug takes 
     });
   }
 
+  it('createAppMemory survives five consecutive post-probe winners, requiring a sixth attempt', async () => {
+    const winners: string[] = [];
+    const insertWinner = async (urn: string) => {
+      winners.push(urn);
+      await writeWinner('memory', urn);
+      if (winners.length < 5) hooks.afterProbe = insertWinner;
+    };
+    hooks.afterProbe = insertWinner;
+    const created = await doors.find((d) => d.door === 'createAppMemory')!.create('Five Winners');
+    expect(winners).toHaveLength(5);
+    expect(new Set(winners).size).toBe(5);
+    expect(hooks.probes).toBeGreaterThanOrEqual(6);
+    expect(winners).not.toContain(await urnOf('memory', created.id));
+  }, 30_000);
+
   const concurrent: { door: string; kind: Kind; a: () => Promise<{ id: string }>; b: () => Promise<{ id: string }> }[] = [
     ...doors.filter((d) => d.door !== 'cloneAgent').map((d) => ({ door: d.door, kind: d.kind, a: () => d.create('Twin'), b: () => d.create('Twin') })),
     {
@@ -167,7 +182,7 @@ describe('#5300 item 1: a derived create that loses the race for its slug takes 
   ];
   for (const c of concurrent) {
     it(`${c.door}: two concurrent creates under one name, both probing before either inserts, both succeed`, async () => {
-      hooks.barrier = makeProbeBarrier(2, 5_000);
+      hooks.barrier = makeProbeBarrier(2, 3_000);
       const results = await Promise.allSettled([c.a(), c.b()]);
       // Both probes read the same free candidate before either inserted: the race this pin is about happened.
       expect(hooks.barrier.arrived).toBe(2);
@@ -187,17 +202,12 @@ describe('#5300 item 1: a derived create that loses the race for its slug takes 
   // limit the barrier to the configured pool minus one connection; the remaining creates still race them. A barrier
   // larger than the pool measures exhaustion, 'Unable to start a transaction', rather than the retry.
   const FAN_OUT = 12;
-  // One connection remains free for work outside the held interactive transactions.
-  // Without an explicit limit Prisma defaults to 2 × physical CPUs + 1, at least three.
-  const poolLimit = Number(new URL(process.env.DATABASE_URL!).searchParams.get('connection_limit') || 3);
-  const partiesFor = (d: Door) => {
-    if (d.door !== 'createAppMemory') return FAN_OUT;
-    if (!Number.isInteger(poolLimit) || poolLimit < 3) throw new Error('createAppMemory race needs a configured pool of at least 3 connections');
-    return Math.min(FAN_OUT, poolLimit - 1);
-  };
+  const partiesFor = (d: Door) => d.door === 'createAppMemory'
+    ? racePoolParties(process.env.DATABASE_URL, process.env, FAN_OUT)
+    : FAN_OUT;
   for (const d of doors.filter((x) => x.door !== 'cloneAgent')) {
     it(`${d.door}: ${FAN_OUT} concurrent creates under one name all succeed, each at its own URN`, async () => {
-      hooks.barrier = makeProbeBarrier(partiesFor(d), 5_000);
+      hooks.barrier = makeProbeBarrier(partiesFor(d), 3_000);
       const results = await Promise.allSettled(Array.from({ length: FAN_OUT }, () => d.create('Crowd')));
       expect(hooks.barrier.arrived).toBe(partiesFor(d));
       expect(hooks.barrier.timedOut).toBe(false);
@@ -242,12 +252,13 @@ describe('#5300 item 2: what each probe counts as a holder (Abigail LOCAL F2 on 
 describe('#5300 item 1: a SUPPLIED slug is never retried and keeps the door\'s own refusal', () => {
   it('createAppMemory exposes only name-derived identifiers', () => {
     const args = buildSchema(typeDefs).getMutationType()!.getFields().createAppMemory!.args.map((arg) => arg.name);
-    expect(args).not.toContain('slug');
-    expect(args).not.toContain('urn');
+    expect(args).toEqual(['appRef', 'name', 'shortDescription', 'description', 'tags']);
+    const inAppArgs = buildSchema(typeDefs).getMutationType()!.getFields().createMemoryInApp!.args.map((arg) => arg.name);
+    expect(inAppArgs).toEqual(['appRef', 'agentRef', 'memoryClass', 'name', 'shortDescription', 'description', 'data', 'tags', 'vectorIndexEnabled', 'embeddingSource', 'maxRevCount']);
   });
   // A holder committed in the pre-check/insert gap currently escapes the resolver as P2002; #6081 tracks
   // whether the public refusal should match the pre-check's CONFLICT. These pins preserve today's race answer.
-  it('createMemory with a supplied slug taken after its pre-check refuses without minting a suffix', async () => {
+  it('createMemory current #6081 race answer: supplied slug taken after its pre-check is refused without a suffix', async () => {
     const findUnique = db.memory.findUnique.bind(db.memory);
     let injected = false;
     vi.spyOn(db.memory, 'findUnique').mockImplementation((async (args: any) => {
@@ -264,7 +275,7 @@ describe('#5300 item 1: a SUPPLIED slug is never retried and keeps the door\'s o
     expect(await db.memory.count({ where: { urn: { startsWith: `${org.urn}:taken-memory-` } } })).toBe(0);
   });
 
-  it('createApp with a supplied URN taken after its pre-check refuses without minting a suffix', async () => {
+  it('createApp current #6081 race answer: supplied URN taken after its pre-check is refused without a suffix', async () => {
     const findFirst = db.app.findFirst.bind(db.app);
     let injected = false;
     vi.spyOn(db.app, 'findFirst').mockImplementation((async (args: any) => {
