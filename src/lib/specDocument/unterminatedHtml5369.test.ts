@@ -376,7 +376,10 @@ describe('#5459: hidden raw-text starts split over lines', () => {
     ['blank line inside balanced inline tags', '<b>x\n\ny</b>'],
   ])('escapes a multiline start with a balanced plain tail: %s', (_name, tail) => {
     const body = '</ <xmp\nfoo>' + tail;
-    expect(escapeUnterminatedHtml(body)).toBe('</ &lt;xmp\nfoo>' + tail);
+    expect(losers(body)).toEqual(ALL);
+    const out = escapeUnterminatedHtml(body);
+    expect(out).toBe('</ &lt;xmp\nfoo>' + tail);
+    expect(losers(out)).toEqual([]);
   });
 
   it('keeps main’s result when a non-plain prefix precedes a multiline start', () => {
