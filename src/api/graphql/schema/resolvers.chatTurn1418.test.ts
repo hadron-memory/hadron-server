@@ -6,7 +6,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../integrations/db/client.js';
-import { cleanDb } from '../../../test/helpers.js';
+import { chatNodeByLocOrThrow, cleanDb } from '../../../test/helpers.js';
 import { resolvers, type Context } from './resolvers.js';
 import { generateId } from '../../../lib/id.js';
 import { encryptToken } from '../../../lib/tokenCrypto.js';
@@ -136,7 +136,7 @@ describe('#1418 A1/A2 — idempotency: a replay returns the stored result and ne
     expect(again.response.displayMessage).toBe('hello from the fake');
     expect(again.assistantMessageId).toBe(first.assistantMessageId);
     // One user turn and one assistant turn, not two of each.
-    const chat = await db.node.findFirstOrThrow({ where: { loc: chatId } });
+    const chat = await chatNodeByLocOrThrow(db, chatId);
     expect(await db.node.count({ where: { memoryId: chat.memoryId, loc: { startsWith: `${chatId}:messages:` } } })).toBe(2);
   });
 
@@ -207,7 +207,7 @@ describe('#1418 A3/A10 — one in-flight turn per chat, held by persisted state'
 
   it('a busy refusal writes nothing for the refused caller (no row, no user message)', async () => {
     const chatId = await startChat(alice.id);
-    const chat = await db.node.findFirstOrThrow({ where: { loc: chatId } });
+    const chat = await chatNodeByLocOrThrow(db, chatId);
     await (db as Any).chatTurn.create({ data: { id: generateId(), chatRootNodeId: chat.id, userId: alice.id, kind: 'TURN', clientKey: 'live', state: 'RUNNING' } });
     await fakeTurn();
     const before = await db.node.count({ where: { memoryId: chat.memoryId, loc: { startsWith: `${chatId}:messages:` } } });
@@ -220,7 +220,7 @@ describe('#1418 A3/A10 — one in-flight turn per chat, held by persisted state'
 
   it('a turn left RUNNING past the request deadline no longer holds the chat; it reads as UNKNOWN', async () => {
     const chatId = await startChat(alice.id);
-    const chat = await db.node.findFirstOrThrow({ where: { loc: chatId } });
+    const chat = await chatNodeByLocOrThrow(db, chatId);
     const stale = await (db as Any).chatTurn.create({ data: { id: generateId(), chatRootNodeId: chat.id, userId: alice.id, kind: 'TURN', clientKey: 'crashed', state: 'RUNNING' } });
     await db.$executeRaw`UPDATE chat_turns SET updated_at = (now() AT TIME ZONE 'UTC') - interval '10 minutes' WHERE id = ${stale.id}`;
     await fakeTurn();
@@ -338,7 +338,7 @@ describe('#1418 A6 — limits', () => {
 
   it('history is the newest 50 messages and at most 32,000 characters, and always ends with this turn\'s message', async () => {
     const chatId = await startChat(alice.id);
-    const chat = await db.node.findFirstOrThrow({ where: { loc: chatId } });
+    const chat = await chatNodeByLocOrThrow(db, chatId);
     // 60 earlier messages of 1,000 characters each, written directly with their seq.
     for (let i = 1; i <= 60; i++) {
       await db.node.create({ data: {
@@ -382,7 +382,7 @@ describe('#1418 A6 — limits', () => {
     const missing = await refusal(() => judge(ctxFor(admin.id), 'chats:does-not-exist-1418', t1.assistantMessageId, 'ok', 'jl0'));
     const otherChat = await refusal(() => judge(ctxFor(admin.id), chatId, tOther.assistantMessageId, 'ok', 'jl3'));
     expect(otherChat).toEqual(missing);
-    const chat = await db.node.findFirstOrThrow({ where: { loc: chatId } });
+    const chat = await chatNodeByLocOrThrow(db, chatId);
     const userMsg = await db.node.findFirstOrThrow({ where: { memoryId: chat.memoryId, loc: { startsWith: `${chatId}:messages:` }, name: { endsWith: '-user' } } });
     const notAssistant = await refusal(() => judge(ctxFor(admin.id), chatId, userMsg.id, 'ok', 'jl4'));
     expect(notAssistant).toEqual(missing);
@@ -425,7 +425,7 @@ describe('#1418 A7 — rate, quota and usage', () => {
   it('a spent App counter is refused QUOTA_EXCEEDED before the call and before any write', async () => {
     await fakeTurn();
     const chatId = await startChat(alice.id);
-    const chat = await db.node.findFirstOrThrow({ where: { loc: chatId } });
+    const chat = await chatNodeByLocOrThrow(db, chatId);
     await db.quotaCounter.create({ data: { id: generateId(), scopeKind: 'app', scopeId: app.id, action: 'llm.tokens', window: 'day', used: 0, limit: 10, resetAt: new Date(Date.now() + 3_600_000) } });
     const before = await db.node.count({ where: { memoryId: chat.memoryId, loc: { startsWith: `${chatId}:messages:` } } });
     const e = await refusal(() => turn(ctxFor(alice.id), chatId, 'Hi', 'qk2'));
