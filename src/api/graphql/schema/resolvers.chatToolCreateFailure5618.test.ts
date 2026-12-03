@@ -434,7 +434,7 @@ describe('a refused create whose tool id a TERMINAL intent already names records
       },
     });
   const intentsFor = (kind: string, toolConnectionId: string) =>
-    db.chatToolTeardownIntent.findMany({ where: { kind, toolConnectionId }, orderBy: { createdAt: 'asc' } });
+    db.chatToolTeardownIntent.findMany({ where: { kind, toolConnectionId }, orderBy: { state: 'asc' } });
 
   it.each(['CAPPED', 'CONFIRMED'] as const)('a Telegram write failure over a %s intent for the same id: the refusal is unchanged and a fresh intent is recorded and attempted', async (state) => {
     const old = await seedTerminalIntent('telegram', 'tool-mid-tg', state);
@@ -475,6 +475,13 @@ describe('a refused create whose tool id a TERMINAL intent already names records
     await teardownRefusedCreate(db, { kind: 'telegram', provider: 'telegram', toolConnectionId: 'tool-rep-tg' });
     await teardownRefusedCreate(db, { kind: 'telegram', provider: 'telegram', toolConnectionId: 'tool-rep-tg' });
     await chatToolTeardownIdle();
+    expect(deleteTelegramToolConnection).toHaveBeenCalledTimes(1); // the second refusal found the PENDING intent: no second dispatch
+    await seedTerminalIntent('slack', 'tool-rep-sl', 'CONFIRMED');
+    await teardownRefusedCreate(db, { kind: 'slack', provider: 'slack', toolConnectionId: 'tool-rep-sl' });
+    await teardownRefusedCreate(db, { kind: 'slack', provider: 'slack', toolConnectionId: 'tool-rep-sl' });
+    await chatToolTeardownIdle();
+    expect(deleteSlackToolConnection).toHaveBeenCalledTimes(1);
+    expect(await intentsFor('slack', 'tool-rep-sl')).toHaveLength(2);
     expect(await intentsFor('telegram', 'tool-rep-tg')).toHaveLength(2); // the terminal row plus ONE pending
     await db.telegramConnection.create({
       data: { organizationId: org.id, appId: app.id, toolConnectionId: 'tool-live-conf-tg', botId: '33', botUsername: 'LiveConf', displayName: 'LC' },
@@ -485,7 +492,7 @@ describe('a refused create whose tool id a TERMINAL intent already names records
     expect(await intentsFor('telegram', 'tool-live-conf-tg')).toHaveLength(1); // the live holder wins: no fresh intent
   });
 
-  it('the delete-time door: a normal delete of a row holding an id a CAPPED refused-create intent names records its own intent', async () => {
+  it('the delete-time recorder (recordChatToolTeardown, the door helper): a row holding an id a CAPPED refused-create intent names records its own intent', async () => {
     await seedTerminalIntent('telegram', 'tool-del-tg', 'CAPPED');
     const row = await db.telegramConnection.create({
       data: { organizationId: org.id, appId: app.id, toolConnectionId: 'tool-del-tg', botId: '34', botUsername: 'DelBot', displayName: 'D' },
@@ -513,5 +520,28 @@ describe('a refused create whose tool id a TERMINAL intent already names records
     expect((await db.chatToolTeardownIntent.findUniqueOrThrow({ where: { id: unrelated.id } })).state).toBe('PENDING');
     expect((await db.chatToolTeardownIntent.findUniqueOrThrow({ where: { id: newer.id } })).state).toBe('PENDING');
     expect((await db.chatToolTeardownIntent.findUniqueOrThrow({ where: { id: older.id } })).state).toBe('CAPPED');
+  });
+});
+
+// SEC10 delta pin (restored from main; it lived in the terminal-alarm describe this change replaced).
+describe('the intent row and the refusal carry no secret', () => {
+  it('the P2002 refusal and its intent row carry no secret (SEC10 delta: the loop over a Telegram duplicate race)', async () => {
+    vi.mocked(createTelegramToolConnection).mockImplementationOnce(async () => {
+      await db.telegramConnection.create({
+        data: { organizationId: org.id, appId: app2.id, toolConnectionId: 'tool-winner-tg9', botId: '99', botUsername: 'WinnerBot', displayName: 'W' },
+      });
+      return telegramIdentity({ id: 'tool-race-tg' });
+    });
+    const refusal = await refusalOf(() => createTelegram());
+    expect(refusal).toBe('This bot is already connected.|BAD_USER_INPUT');
+    await chatToolTeardownIdle();
+    const intents = await db.chatToolTeardownIntent.findMany();
+    expect(intents).toHaveLength(1);
+    const serialized = JSON.stringify(intents[0]);
+    expect(serialized).not.toContain('123456:SECRET'); // the bot token stays in the request body only
+    expect(refusal).not.toContain('123456:SECRET');
+    expect(serialized).not.toMatch(/[0-9a-f]{64}/); // no registration-key material in the row
+    expect(Object.keys(intents[0]!).sort()).toEqual(['attempts', 'cappedAt', 'confirmedAt', 'connectionId', 'createdAt', 'id', 'kind', 'lastAttemptAt', 'provider', 'state', 'toolConnectionId']);
+    expect(intents[0]).toMatchObject({ kind: 'telegram', provider: 'telegram', toolConnectionId: 'tool-race-tg', connectionId: null, state: 'PENDING' });
   });
 });

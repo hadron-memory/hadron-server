@@ -140,7 +140,8 @@ export async function recordChatToolTeardown(
  * accepted #5616 residual): the intent is recorded only while NO live core row holds the tool connection id, so the winner
  * of a concurrent or repeated registration keeps its registration (#4829 idempotency can hand one id to two callers).
  * ON CONFLICT (against PENDING rows only, #5629) keeps a repeat refusal from doubling the intent; a TERMINAL (CONFIRMED/CAPPED)
- * intent for the id stays as history and a fresh intent is recorded beside it (never an in-place reset, cor:int:030:03 clause 4).
+ * intent for the id stays as history and a fresh intent is recorded beside it (never an in-place reset, cor:int:030:03 clause 4). The dispatch that follows carries the accepted #5616 residual (a winner row
+ * committing between the cancel re-check and the tool's delete) to re-issued ids too.
  */
 export async function recordRefusedCreateTeardown(
   db: PrismaClient,
