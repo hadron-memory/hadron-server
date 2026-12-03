@@ -358,6 +358,32 @@ describe('the candidate budget when exact and direct fetches each take up to cap
     expect([...hits.map((h) => h.id)].sort()).toEqual([e0.id, e1.id, e2.id].sort());
   });
 
+  it('an exact handle outside the capped direct fetch still comes first, with the top score (original F8 case)', async () => {
+    const app = await mkOrgApp(orgA, 'capapp');
+    // Direct rows (handle contains the query) take the lowest ids; the exact-handle task has the highest id, so only
+    // the exact fetch can reach it and only its position ahead of the direct rows keeps it inside the cap.
+    for (let i = 0; i < 4; i++) await mkHandled(app.id, `0000000${i}`.padEnd(32, '0'), `AT8${i}`, `plain ${i}`);
+    const exact = await mkHandled(app.id, 'f'.repeat(32), 'AT8', 'plain exact');
+    const hits = await ADAPTERS.agentTask(adapterCtx(db, allow, 'at8', ['name'], 3));
+    expect(hits).toHaveLength(3);
+    expect(new Set(hits.map((h) => h.id)).size).toBe(3);
+    expect(hits[0]!.id).toBe(exact.id);
+    const sorted = [...hits].sort((a, b) => b.score - a.score);
+    expect(sorted[0]!.id).toBe(exact.id);
+  });
+
+  it('a task both fetches return appears once, inside the capped output window', async () => {
+    const a1 = await mkOrgApp(orgA, 'dedupeapp1');
+    const a2 = await mkOrgApp(orgA, 'dedupeapp2');
+    // Exact fetch: e0, e1. Direct fetch (lowest ids): e0, d1, d2. Exact rows come first, so without deduplication the list is e0, e1, e0, d1, d2.
+    const e0 = await mkHandled(a1.id, '0'.repeat(32), 'AT6', 'plain e0');
+    const e1 = await mkHandled(a2.id, 'f'.repeat(32), 'AT6', 'plain e1');
+    const d1 = await mkHandled(a1.id, '0001'.padEnd(32, '0'), 'AT61', 'plain d1');
+    await mkHandled(a1.id, '0002'.padEnd(32, '0'), 'AT62', 'plain d2');
+    const hits = await ADAPTERS.agentTask(adapterCtx(db, allow, 'at6', ['name'], 3));
+    expect(hits.map((h) => h.id)).toEqual([e0.id, e1.id, d1.id]);
+  });
+
   it('through globalSearch, total is bounded by the cap and pages are consistent and disjoint', async () => {
     const app = await mkOrgApp(orgA, 'pageapp');
     const rows = Array.from({ length: 205 }, (_, i) => ({
