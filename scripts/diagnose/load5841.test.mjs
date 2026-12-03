@@ -158,7 +158,7 @@ test('fields inside returned tool data are not protocol errors (nested isError /
   expect(r.active.errors).toBe(0);
   expect(r.active.evicted).toBe(0);
   expect(r.active.ok).toBe(r.active.total);
-  expect(rpcEnvelope('data: {"id":2,"result":{}}\n', 2)).toEqual({ id: 2, result: {} });
+  expect(rpcEnvelope('data: {"id":2,"result":{}}\n\n', 2)).toEqual({ id: 2, result: {} });
   expect(rpcEnvelope('{"id":3,"result":{}}', 2)).toBeNull();
 });
 
@@ -237,6 +237,11 @@ test('SSE: a response split over data lines, and an unrelated event before it, a
   const two = 'event: message\ndata: {"jsonrpc":"2.0","method":"notifications/message","params":{}}\n\nevent: message\ndata: {"jsonrpc":"2.0","id":6,"result":{}}\r\n\r\n';
   expect(rpcEnvelope(two, 6)).toEqual({ jsonrpc: '2.0', id: 6, result: {} });
   expect(rpcEnvelope(two, 7)).toBeNull();
+  // CR-only and CRLF framing are valid SSE; an event with no terminating blank line was never dispatched
+  expect(rpcEnvelope('event: message\rdata: {"jsonrpc":"2.0","id":8,"result":{}}\r\r', 8)).toEqual({ jsonrpc: '2.0', id: 8, result: {} });
+  expect(rpcEnvelope('event: message\r\ndata: {"id":9,\r\ndata: "result":{}}\r\n\r\n', 9)).toEqual({ id: 9, result: {} });
+  expect(rpcEnvelope('data: {"id":10,"result":{}}', 10)).toBeNull();
+  expect(rpcEnvelope('data: {"id":11,"result":{}}\n\ndata: {"id":12,"result":{}}\n', 12)).toBeNull();
 });
 
 // BLIND delta P2: initialization and body reads are bounded too; the run never hangs past its window.
@@ -258,16 +263,62 @@ test('a stalled initialization, handshake and body read end at the timeout, each
   expect(r2.active.errors).toBeGreaterThan(0);
 });
 
-test('abortableSleep ends at once on abort and leaves no timer or listener behind', async () => {
-  const clear = vi.spyOn(globalThis, 'clearTimeout');
-  const ac = new AbortController();
-  const p = abortableSleep(3_600_000, ac.signal);
-  ac.abort();
-  await p;
-  expect(clear).toHaveBeenCalled();
-  await abortableSleep(5);   // and a plain sleep still resolves
-  clear.mockRestore();
-  expect((await abortableSleep(5, AbortSignal.abort()), true)).toBe(true);
+// BLIND delta-2 P2: a client that never starts still has offered slots, so total + missed is the offered total of ALL clients.
+test('a client that fails to start counts all its slots as missed: the offered total stays exact', async () => {
+  const c = clock();
+  const srv = fakeServer(() => reply(200, ok), (sid) => (sid === 's2' ? reply(500) : reply(200)));
+  const r = await go(c, srv);   // 2 clients, 300 s window, 10 s period: 30 slots each
+  expect(r.active.startupFailed).toBe(1);
+  expect(r.active.total + r.active.missed).toBe(60);
+  const c2 = clock(); let n = 0;
+  const r2 = await go(c2, { fetchImpl: async (_u, init) => { const b = JSON.parse(init.body); if (b.method === 'initialize') return ++n === 1 ? reply(200, '{}', null) : reply(200, '{}', `s${n}`); return reply(200, ok); } });
+  expect(r2.counts.missingSession).toBe(1);
+  expect(r2.active.total + r2.active.missed).toBe(60);
+  const c3 = clock(); let m = 0;
+  const r3 = await go(c3, { fetchImpl: async (_u, init) => { const b = JSON.parse(init.body); if (b.method === 'initialize') return ++m === 1 ? reply(429) : reply(200, '{}', `s${m}`); return reply(200, ok); } });
+  expect(r3.counts.capRefused).toBe(1);
+  expect(r3.active.total + r3.active.missed).toBe(60);
+});
+
+// BLIND delta-2 P2: the run deadline, not the call timeout, ends a stalled startup; nothing is counted open after the window.
+test('a stalled initialization or handshake is cut at the window end, not after the call timeout', async () => {
+  const hang = (init) => new Promise((_, rej) => init.signal.addEventListener('abort', () => rej(new Error('aborted'))));
+  for (const stallAt of ['initialize', 'notifications/initialized']) {
+    const c = clock(); const t0 = Date.now();
+    const r = await go(c, { fetchImpl: async (_u, init) => {
+      const b = JSON.parse(init.body);
+      if (b.method === 'initialize') return stallAt === 'initialize' ? hang(init) : reply(200, '{}', 's1');
+      if (b.method === stallAt) return hang(init);
+      return reply(200, ok);
+    } }, { clients: 1, durationMs: 40, ratePerMin: 600 });   // the 120 s call timeout would be 3,000x the window
+    expect(Date.now() - t0).toBeLessThan(2_000);
+    expect(r.counts.ok).toBe(0);
+    expect(r.active.startupFailed).toBe(1);
+    expect(r.active.total + r.active.missed).toBe(1);
+  }
+});
+
+test('abortableSleep: abort or completion leaves no timer and no abort listener behind', async () => {
+  vi.useFakeTimers();
+  try {
+    const track = () => { let n = 0; const sig = new AbortController().signal; const add = sig.addEventListener.bind(sig), rm = sig.removeEventListener.bind(sig);
+      sig.addEventListener = (...a) => { n++; return add(...a); }; sig.removeEventListener = (...a) => { n--; return rm(...a); }; return { sig, live: () => n }; };
+    // normal completion
+    const a = track(); const pa = abortableSleep(1000, a.sig);
+    expect(vi.getTimerCount()).toBe(1); expect(a.live()).toBe(1);
+    vi.advanceTimersByTime(1000); await pa;
+    expect(vi.getTimerCount()).toBe(0); expect(a.live()).toBe(0);
+    // abort
+    const ac = new AbortController(); const b = (() => { const sig = ac.signal; let n = 0; const add = sig.addEventListener.bind(sig), rm = sig.removeEventListener.bind(sig);
+      sig.addEventListener = (...x) => { n++; return add(...x); }; sig.removeEventListener = (...x) => { n--; return rm(...x); }; return { live: () => n }; })();
+    const pb = abortableSleep(3_600_000, ac.signal);
+    expect(vi.getTimerCount()).toBe(1);
+    ac.abort(); await pb;
+    expect(vi.getTimerCount()).toBe(0); expect(b.live()).toBe(0);
+    // already aborted: no timer is ever created
+    await abortableSleep(1000, AbortSignal.abort());
+    expect(vi.getTimerCount()).toBe(0);
+  } finally { vi.useRealTimers(); }
 });
 
 // BLIND delta P2: the CLI path applies the same bounds; a supplied bad value never becomes a default.

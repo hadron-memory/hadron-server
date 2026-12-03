@@ -90,12 +90,13 @@ export const envNumber = (raw, dflt) => (raw === undefined || raw === '' ? dflt 
 export function rpcEnvelope(text, id) {
   const bodies = [];
   try { bodies.push(JSON.parse(text)); } catch { /* SSE or non-JSON */ }
-  // Server-sent events: an event ends at a blank line and its consecutive data: lines are JOINED with \n before parsing.
-  for (const ev of String(text).split(/\r?\n\r?\n/)) {
-    const data = ev.split(/\r?\n/).filter((l) => l.startsWith('data:')).map((l) => l.slice(5).replace(/^ /, '')).join('\n');
-    if (!data) continue;
-    try { bodies.push(JSON.parse(data)); } catch { /* partial or non-JSON event */ }
-  }
+  // Server-sent events: lines end in CRLF, LF or CR; an event is dispatched only at a blank line (an unterminated final event
+  // never was), and its consecutive data: lines are JOINED with \n before parsing.
+  const lines = String(text).replace(/\r\n?/g, '\n').split('\n');
+  lines.pop();   // the last element is an unterminated line, or the artifact after the final line ending: neither dispatches anything
+  let data = [];
+  const dispatch = () => { if (data.length) { try { bodies.push(JSON.parse(data.join('\n'))); } catch { /* partial or non-JSON event */ } } data = []; };
+  for (const l of lines) { if (l === '') dispatch(); else if (l.startsWith('data:')) data.push(l.slice(5).replace(/^ /, '')); }
   return bodies.find((b) => b && typeof b === 'object' && !Array.isArray(b) && b.id === id) ?? null;
 }
 
@@ -138,25 +139,28 @@ export async function runActive({ base, key, durationMs, signal, fetchImpl, now,
   const sleepUntil = (at) => { const ms = Math.min(at, end) - now(); return ms > 0 ? sleep(ms, signal) : Promise.resolve(); };
   // Every request (open, handshake, call, body read) is bounded by the run's abort and by the time left in the window plus a
   // short grace for a call already in flight, never by the full per-call timeout alone.
-  const timed = () => {
-    const t = AbortSignal.timeout(Math.max(1, Math.min(callTimeoutMs, end - now() + GRACE_MS)));
+  const timed = (grace = GRACE_MS) => {
+    const t = AbortSignal.timeout(Math.max(1, Math.min(callTimeoutMs, end - now() + grace)));
     return signal ? AbortSignal.any([signal, t]) : t;
   };
   // A failed call's bracketed code ([forbidden]...) or its HTTP status / 'transport': a closed, short label, never message text.
   const codeOf = (text, status) => { const m = /\[([a-z][a-z0-9_]{1,40})\]/.exec(text ?? ''); return m ? m[1] : status ? `http_${status}` : 'transport'; };
   const noteErr = (name, text, status) => { calls.errors++; counts.other++; const k = `${name}:${codeOf(text, status)}`; calls.errorCodes[k] = (calls.errorCodes[k] ?? 0) + 1; };
   async function client(i) {
-    const r = await initialize(base, key, fetchImpl, timed()).catch(() => ({ status: 0, sid: null }));
-    if (r.status === 429) { counts.capRefused++; return; }
-    if (r.status !== 200) { calls.startupFailed++; return; }
-    if (!r.sid) { counts.missingSession++; return; }
-    // The handshake must succeed before the client counts as opened: a failed one is a startup failure (its own counter), not a tool error.
-    const ready = await fetchImpl(`${base}/mcp`, { method: 'POST', body: JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }), headers: hdrs(r.sid), signal: timed() })
-      .then(async (x) => { await x.text(); return x.status >= 200 && x.status < 300; }).catch(() => false);
-    if (!ready) { calls.startupFailed++; return; }
-    counts.ok++;
     const t0 = startAt + (interval * i) / clients;
     const slots = Math.max(0, Math.ceil((end - t0) / interval));   // this client's slots inside the window: t0 + k*interval < end
+    // A client that never starts sends nothing: every one of its slots is missed, so calls made + missed is always the offered total.
+    const failStartup = () => { calls.startupFailed++; calls.missed += slots; };
+    // Startup has no grace: it ends with the window (a client that is not ready by then is not counted open).
+    const r = await initialize(base, key, fetchImpl, timed(0)).catch(() => ({ status: 0, sid: null }));
+    if (r.status === 429) { counts.capRefused++; calls.missed += slots; return; }
+    if (r.status !== 200) return failStartup();
+    if (!r.sid) { counts.missingSession++; calls.missed += slots; return; }
+    // The handshake must succeed before the client counts as opened: a failed one is a startup failure (its own counter), not a tool error.
+    const ready = now() < end && await fetchImpl(`${base}/mcp`, { method: 'POST', body: JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }), headers: hdrs(r.sid), signal: timed(0) })
+      .then(async (x) => { await x.text(); return x.status >= 200 && x.status < 300; }).catch(() => false);
+    if (!ready || now() >= end) return failStartup();
+    counts.ok++;
     let slot = 0;
     while (slot < slots) {
       await sleepUntil(t0 + slot * interval);
