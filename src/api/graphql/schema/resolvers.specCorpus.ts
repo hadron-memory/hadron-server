@@ -1114,8 +1114,9 @@ function planRewrite(
 
 export const specCorpusRenumberMutations = {
   /**
-   * #1449 — renumber a spec in a DRAFT corpus: move it and its subtree from
-   * `fromLoc` to `toLoc` (no URN alias, since it is a draft), then rewrite
+   * #1449 — renumber a spec whose nodes are still drafts (draft rights are
+   * per node, cor:dmo:120:08): move it and its subtree from
+   * `fromLoc` to `toLoc` (no URN alias, since they are drafts), then rewrite
    * every node URN in the corpus that cites the moved specs, each as a normal
    * edit with revision history. A former memory name is replaced by the
    * corpus's current name so the new loc cannot resolve to a reused holder;
