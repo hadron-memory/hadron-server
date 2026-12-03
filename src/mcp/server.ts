@@ -5660,13 +5660,14 @@ export function createMcpServerInstance(
       // 0.0.14 → 0.0.15 bump). `#data` still decomposes normally and is
       // reported below rather than silently serving the parent.
       const { memoryUrn, loc, fragment, literalLoc } = splitNodeUrnTolerant(rawUrn);
-      // A historical memory prefix may itself have several holders. For a
-      // NODE read, defer that ambiguity to resolveNodeRefForAuth, which checks
-      // the current node claimants before exposing any error.
-      const memory = await resolveMemoryByUrn(memoryUrn).catch((error) => {
-        if (error instanceof AmbiguousLegacyUrnError) return null;
-        throw error;
-      });
+      // #5891 (cor:urn:030:02, ruling 0221; cor:api:140:03): a memory prefix held by several live memories refuses as
+      // ambiguous when this caller reads ANY claimant, the same refusal as hadron_list_nodes / hadron_find_nodes. Only
+      // when it reads none is the ambiguity concealed (null): the node reference below then answers exactly as before,
+      // 'Memory not found.' unless a moved node's alias names a node it reads. "Reads" is this door's own predicate for
+      // one memory: whole-memory read, or a `branch` grant (#5412 section 5), since this door serves a node inside one.
+      const readsClaimant = async (id: string) =>
+        await canReadMemory(db, auth, id, EXPLICIT_REF) || !!(await mcpBranchPrefixesFor(db, auth, id));
+      const memory = await resolveReadableMemoryByUrn(memoryUrn, readsClaimant);
       const sourceReadable = !!memory && await canReadMemory(db, auth, memory.id, EXPLICIT_REF);
       // #5412 section 5: a memory read only through a `branch` grant answers inside the branch; everything else in it answers
       // exactly like a missing node, and the memory itself is named (the grant names it), so the text is 'Node not found.'.
