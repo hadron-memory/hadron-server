@@ -14,8 +14,8 @@ import { db } from '../integrations/db/client.js';
 import { cleanDb } from '../test/helpers.js';
 import { generateId } from './id.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
-import { AGENT_BASE_CHAIN_CAP, agentBaseChain, agentBaseChains, agentBaseHeightBelow } from './agentBase.js';
-import { systemMemoryChain } from './effectiveSystemMemory.js';
+import { AGENT_BASE_CHAIN_CAP, AGENT_BASE_WALK_BOUND, agentBaseChain, agentBaseChains, agentBaseHeightBelow } from './agentBase.js';
+import { descendantMemoriesInheriting, systemMemoryChain } from './effectiveSystemMemory.js';
 import { retrofitAgentSkeletons } from './agentSkeleton.js';
 
 vi.mock('../integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
@@ -28,8 +28,9 @@ const ctx = (): Context => ({ db, userId: admin, roles: ['READER'] });
 
 /**
  * `len` Agents with system memories, index 0 the bottom (extends index 1, ...), the last the root.
- * URNs sort OPPOSITE to chain depth (the root's is alphabetically first among the deepest), so an
- * ordering that ties on depth would show.
+ * Slugs ascend with the index, so the root's URN is alphabetically LAST and the bottom's first: the
+ * opposite of the base-first order the retrofit must give. An ordering that ties on depth and falls
+ * back to the URN would put the bottom first, and the test would show it.
  */
 async function chain(len: number, prefix = 'c'): Promise<Array<{ id: string; urn: string; mem: string }>> {
   const out: Array<{ id: string; urn: string; mem: string }> = [];
@@ -54,16 +55,18 @@ beforeEach(async () => {
 });
 
 describe('the cap is 10', () => {
-  it('is 10', () => expect(AGENT_BASE_CHAIN_CAP).toBe(10));
+  it('is 10, and the walk bound is 14: above the cap, so an 11th Agent is refused and never truncated', () => {
+    expect(AGENT_BASE_CHAIN_CAP).toBe(10);
+    expect(AGENT_BASE_WALK_BOUND).toBe(14);
+  });
 
   it('the resolver accepts the 10th Agent of a chain and refuses the 11th with the existing code', async () => {
-    const [bottom, ...rest] = await chain(10, 'k');
+    const [bottom] = await chain(10, 'k');
     const eleventh = await db.agent.create({ data: { organizationId: org.id, name: 'x', urn: `${org.urn}:x`, visibility: 'ORGANIZATION' } });
     const err = await resolvers.Mutation.setAgentBase({}, { ref: eleventh.id, baseRef: bottom.id }, ctx()).then(() => null, (e: { extensions?: { code?: string }; message: string }) => e);
     expect(err?.extensions?.code).toBe('AGENT_BASE_CHAIN_TOO_LONG');
     expect(err?.message).toContain('at most 10');
     expect((await db.agent.findUniqueOrThrow({ where: { id: eleventh.id } })).extendsAgentId).toBeNull();
-    expect(rest).toHaveLength(9);
   });
 
   it('the resolver builds a 10-chain link by link', async () => {
@@ -73,6 +76,15 @@ describe('the cap is 10', () => {
     }
     for (let i = 0; i < 9; i++) await resolvers.Mutation.setAgentBase({}, { ref: ids[i], baseRef: ids[i + 1] }, ctx());
     expect((await agentBaseChain(db, ids[0])).length).toBe(9);
+  });
+
+  it('accepts re-basing an Agent when the joined chain is exactly 10, refuses it at 11', async () => {
+    const x = await chain(6, 'p'); // x[0] extends ... x[5], 6 Agents
+    const y = await chain(4, 'q'); // 4 Agents: 6 + 4 = 10
+    await resolvers.Mutation.setAgentBase({}, { ref: x[5].id, baseRef: y[0].id }, ctx());
+    expect((await agentBaseChain(db, x[0].id)).length).toBe(9);
+    const z = await db.agent.create({ data: { organizationId: org.id, name: 'z', urn: `${org.urn}:z`, visibility: 'ORGANIZATION' } });
+    await expect(resolvers.Mutation.setAgentBase({}, { ref: z.id, baseRef: x[0].id }, ctx())).rejects.toMatchObject({ extensions: { code: 'AGENT_BASE_CHAIN_TOO_LONG' } });
   });
 
   it('refuses re-basing a middle Agent when a descendant chain would reach 11, though its own would not', async () => {
@@ -102,6 +114,20 @@ describe('the database backstop', () => {
     const migration = readFileSync(new URL('../../prisma/migrations/20261202140000_agent_base_chain_cap_10/migration.sql', import.meta.url), 'utf8');
     expect(migration.endsWith(`\n${source}`)).toBe(true);
   });
+
+  it('the invariants file bounds its walks at the TypeScript constants, not at copies of the numbers', () => {
+    const source = readFileSync(new URL('../../prisma/agent-base-invariants.sql', import.meta.url), 'utf8');
+    expect([...source.matchAll(/depth < (\d+)/g)].map((m) => Number(m[1]))).toEqual([AGENT_BASE_WALK_BOUND, AGENT_BASE_WALK_BOUND]);
+    expect(source).toContain(`below + 1 + above > ${AGENT_BASE_CHAIN_CAP}`);
+    expect(source).toContain(`more than ${AGENT_BASE_CHAIN_CAP}'`);
+  });
+
+  it('agent_base_guard keeps its pinned search_path after the replace (#5096)', async () => {
+    const rows = await db.$queryRaw<Array<{ proconfig: string[] | null }>>`
+      SELECT proconfig FROM pg_proc WHERE proname = 'agent_base_guard' AND pronamespace = 'public'::regnamespace`;
+    expect(rows).toHaveLength(1);
+    expect(rows[0].proconfig ?? []).toContain('search_path=public, pg_temp');
+  });
 });
 
 describe('every walk reaches the root of a 10-chain', () => {
@@ -119,5 +145,16 @@ describe('every walk reaches the root of a 10-chain', () => {
     const rows = await retrofitAgentSkeletons(db, { dryRun: true });
     const order = rows.map((r) => r.agentUrn).filter((u) => c.some((a) => a.urn === u));
     expect(order).toEqual([...c].reverse().map((a) => a.urn));
+  });
+});
+
+describe('descendantMemoriesInheriting bounds its walk at the cap (SEC10, #5979)', () => {
+  // The function has no production caller yet; this pins its depth bound so a caller added later inherits a tested one.
+  it('from the root of a 10-chain it reaches all 9 descendants', async () => {
+    const c = await chain(10, 'v');
+    const root = c[9];
+    const row = await db.node.create({ data: { memoryId: root.mem, loc: 'notes:x', name: 'x', content: 'x' } });
+    const got = await descendantMemoriesInheriting(db, { id: row.id, memoryId: root.mem, loc: 'notes:x', role: null });
+    expect(got.sort()).toEqual(c.slice(0, 9).map((a) => a.mem).sort());
   });
 });
