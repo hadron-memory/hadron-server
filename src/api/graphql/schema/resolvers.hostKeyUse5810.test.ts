@@ -69,7 +69,8 @@ const DOORS: Door[] = [
   { name: 'saturationAlarmWakeRoles', at: 'resolvers.agentTaskAlarms.ts:686 (withRosterAppRead)', expect: 'APP_NOT_FOUND', call: (r, c) => Q.saturationAlarmWakeRoles({}, { appRef: r }, c) },
   { name: 'externalTasksReport', at: 'resolvers.agentTaskAlarms.ts:693 (withRosterAppRead)', expect: 'APP_NOT_FOUND', call: (r, c) => Q.externalTasksReport({}, { appRef: r }, c) },
   { name: 'appRoleLists', at: 'resolvers.agentTaskAlarms.ts:700 (withRosterAppRead)', expect: 'APP_NOT_FOUND', call: (r, c) => Q.appRoleLists({}, { appRef: r }, c) },
-  { name: 'teamHealth', at: 'resolvers.agentTaskAlarms.ts:708 (withRosterAppRead)', expect: 'APP_NOT_FOUND', call: (r, c) => Q.teamHealth({}, { appRef: r }, c) },
+  // #5045: teamHealth admits the App's own key (its key arm reads through withReadableApp), so its answer is ADMITTED.
+  { name: 'teamHealth', at: 'resolvers.agentTaskAlarms.ts:749 (key arm: withReadableApp, #5045)', expect: 'ADMITTED', call: (r, c) => Q.teamHealth({}, { appRef: r }, c) },
   { name: 'teamMetrics', at: 'resolvers.teamMetrics.ts:32 (withRosterAppRead)', expect: 'APP_NOT_FOUND', call: (r, c) => Q.teamMetrics({}, { appRef: r }, c) },
   { name: 'teamUtilization', at: 'resolvers.utilization.ts:23 (withRosterAppRead)', expect: 'APP_NOT_FOUND', call: (r, c) => Q.teamUtilization({}, { appRef: r }, c) },
   { name: 'accountUsageAccounts', at: 'resolvers.accountUsage.ts:85', call: (r, c) => Q.accountUsageAccounts({}, { appRef: r }, c) },

@@ -23,6 +23,7 @@ import { lockTaskGraph } from '../../../lib/agentTasks/blockers.js';
 import { currentActor } from '../../../lib/requestActor.js';
 import { resolveActionAnswer } from '../../../lib/actionRegister/answer.js';
 import type { PublicTickAction } from '../../../lib/tickers/tickActions.js';
+import type { TaskEndCondition } from '../../../lib/agentTasks/endConditions.js';
 
 const RECEIPT_IF_UNBINDABLE = 'post the verdict as a signed PR receipt at the exact head, which is then the record.';
 const badInput = (text: string) => taskError('BAD_USER_INPUT', text);
@@ -235,6 +236,41 @@ async function readinessInTx(tx: Prisma.TransactionClient, buildId: string, appI
       head: typeof payload.head === 'string' ? payload.head : typeof data(assignment).head === 'string' ? data(assignment).head as string : null, counts };
   });
   return { ready: answers.every(s => s.counts), head, slots: answers };
+}
+
+/**
+ * #4856: which of `conditions` (the task's stated end conditions) do not hold, in the order given; empty when all do.
+ * Read from the same protocol facts readiness reads, within the task's OWN App (#4202), never from a property:
+ * - `pr_frozen` holds when the task has a `pr.frozen` fact, at any head.
+ * - `seats_started` holds when the task has a frozen head and a review schedule, and every scheduled slot has a current
+ *   (not superseded) seat bound at the LATEST frozen head whose task is STARTED or FINISHED. No head or no schedule
+ *   means it does not hold.
+ * Read-only. The caller holds the App task graph (any finish does, through inTaskWriteTx), so a seat bind or supersede,
+ * which takes it exclusive, cannot interleave with this read.
+ */
+export async function unmetEndConditions(
+  tx: Prisma.TransactionClient,
+  task: { id: string; appId: string },
+  conditions: readonly TaskEndCondition[],
+): Promise<TaskEndCondition[]> {
+  if (!conditions.length) return [];
+  const own = await taskEvents(tx, [task.id]);
+  const head = data(latest(own, 'pr.frozen', task.id)).head;
+  const frozenHead = typeof head === 'string' ? head : null;
+  let seatsStarted = false;
+  if (conditions.includes('seats_started') && frozenHead) {
+    const slots = data(latest(own, 'review.scheduled', task.id)).slots;
+    if (Array.isArray(slots) && slots.length && slots.every(validSlot)) {
+      const children = await tx.agentTask.findMany({ where: { appId: task.appId, parentTaskId: task.id }, select: { id: true, status: true } });
+      const childEvents = await taskEvents(tx, children.map(t => t.id));
+      seatsStarted = (slots as string[]).every((slot) => {
+        const assignment = currentAssignment(childEvents, slot);
+        const seat = assignment ? children.find(t => t.id === assignment.taskId) : undefined;
+        return !!seat && data(assignment).head === frozenHead && (seat.status === 'started' || seat.status === 'finished');
+      });
+    }
+  }
+  return conditions.filter((c) => (c === 'pr_frozen' ? !frozenHead : !seatsStarted));
 }
 
 export const prProtocolQueries = {

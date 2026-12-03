@@ -36,7 +36,8 @@ not a bare `pnpm db:push`, which drops the vector index.
    you cannot test something, say why in the pull request.
 4. Run the checks listed in the README before you push: `pnpm tsc --noEmit`, `pnpm test`
    (or the test files you touched, if the full suite is too heavy for your machine) and the
-   `check:` scripts.
+   `check:` scripts. A whole-suite `pnpm test` skips a short list of slow tests; name the test
+   files your change touches to run theirs, or use `pnpm test:all` for everything (see the README).
 5. Open a pull request against `main` and fill in the template.
 
 ### Things that need extra care

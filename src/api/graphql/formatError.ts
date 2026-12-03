@@ -28,6 +28,7 @@ import { publicErrorExtensions } from '../../lib/errorDiagnostics.js';
 import { faultRequestId, INTERNAL_ERROR_CODE, INTERNAL_ERROR_MESSAGE, logInternalFault } from '../../lib/internalFault.js';
 import { UrnNotQualifiedError, UrnParseError } from '../../lib/urn.js';
 import { concealRefEcho } from '../../lib/refEcho.js';
+import { FEDERATION_CODE, FEDERATION_REASON, isFederationRefusal } from '../../lib/federationRefusal.js';
 import { AmbiguousLegacyUrnError, EncryptedVectorIndexNotAcknowledgedError, InvalidChunkConfigError } from '../../lib/entityRef/errors.js';
 import { EntityNotFoundError } from '../../lib/entityRef/entityNotFound.js';
 import { AssetUploadError } from '../../controller/operations/beginAssetUpload.js';
@@ -149,6 +150,9 @@ const CLIENT_ERROR_MAPPINGS: readonly ClientErrorMapping[] = [
     () => ({}),
     { silenceInSentry: true },
   ),
+  // #700 (cor:urn:010:02): a federated `<urn>@<instance>` has its own code. Ahead of the two library mappings below,
+  // which would otherwise answer it as unqualified or as bad input.
+  mapping(isFederationRefusal, () => ({ code: FEDERATION_CODE, reason: FEDERATION_REASON }), { silenceInSentry: true }),
   // Spec 022: surface UrnNotQualifiedError with a stable error code so external
   // callers can branch on it programmatically. #5168: never the value the caller typed (no `offendingValue`, and the
   // message is concealed by `concealRefEcho` in `formatGraphQLError`): a token pasted into a ref came back verbatim.

@@ -233,6 +233,8 @@ export interface LlmUsageParams {
   memoryId?: string | null;
   sessionId?: string | null;
   appId?: string | null;
+  /** App key that authenticated the request, when this usage is attributed to one. */
+  appKeyId?: string | null;
   /** On-behalf-of user (FR-001); null for pure-App service runs. */
   userId?: string | null;
   /**
@@ -316,6 +318,7 @@ export async function recordLlmUsage(
         countsAsActivity,
         createdAt: at,
         appId: params.appId ?? null,
+        appKeyId: params.appKeyId ?? null,
         userId: params.userId ?? null,
         // #5020: exactly one of the two columns, or neither (chk_usage_event_one_billable). `ownerColumns` refuses an owner
         // that names both or neither before the insert.
@@ -381,22 +384,38 @@ export async function recordLlmUsage(
         return created;
       });
     };
-    /** One write, with #5216's missing-run retry (only the unit's insert names `app_run_id`; the ledger has no such key). */
+    /** #5246 (cor:dmo:080:02, cor:dmo:170:05): keep the unit when a SET NULL parent vanished.
+     * Only the usage insert's named nullable FK can retry, at most once per key. */
     const writeKeepingUnit = async (withDebit: boolean) => {
-      try {
-        return await write(withDebit);
-      } catch (err) {
-        // #5216 (item 1): the run row was hard-deleted, so its foreign key refuses the insert. The unit is still real spend
-        // (cor:dmo:170:05/:06): record it once more without the run, which is the state the run's SET NULL key would give it.
-        // Only a violation on `app_run_id` retries; any other key still drops the unit as before (known gap, #5246).
-        const field = err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2003' ? String(err.meta?.field_name ?? err.meta?.constraint ?? '') : '';
-        if (!data.appRunId || !/app_run_id/.test(field)) throw err;
-        // #5444 (item 1): the run row is missing (usually hard-deleted; a caller-supplied id that never existed reads the same),
-        // an anomaly, so the retry is not silent. One line per unit, no value echoed. Deliberately not once-per-process: each
-        // line is one unit recorded without its run.
-        console.warn('metering.usage_run_missing');
-        data.appRunId = null;
-        return write(withDebit);
+      const fields = {
+        app_run_id: 'appRunId', app_id: 'appId', session_id: 'sessionId', user_id: 'userId',
+        organization_id: 'organizationId', billable_user_id: 'billableUserId', node_id: 'nodeId', app_key_id: 'appKeyId',
+      } as const;
+      for (;;) {
+        try {
+          return await write(withDebit);
+        } catch (err) {
+          if (progress.stage !== 'usage' || !(err instanceof Prisma.PrismaClientKnownRequestError) || err.code !== 'P2003' ||
+              (err.meta?.modelName != null && err.meta.modelName !== 'UsageEvent')) throw err;
+          // Prisma 6.19 reports constraint; older engines report field_name. Only
+          // accept recognized strings, including the legacy index suffix.
+          const names = [err.meta?.constraint, err.meta?.field_name]
+            .filter((name): name is string => typeof name === 'string')
+            .map((name) => name.replace(/ \(index\)$/, ''));
+          const entry = Object.entries(fields).find(([column]) => names.includes(`usage_events_${column}_fkey`) || names.includes(column));
+          if (!entry) throw err;
+          const key = entry[1] as (typeof fields)[keyof typeof fields];
+          if (data[key] == null) throw err; // Each retry removes a different non-null key, so the loop is bounded.
+          data[key] = null;
+          // Each missing parent is anomalous, including a payer that can no longer
+          // be charged. Do not include an ID or rate-limit individual units.
+          if (key === 'appRunId') console.warn('metering.usage_run_missing');
+          else console.warn('metering.usage_parent_missing', { column: entry[0] });
+          if (key === 'organizationId' || key === 'billableUserId') {
+            data.markupBasisPoints = null;
+            withDebit = false;
+          }
+        }
       }
     };
     let event: UsageEvent;

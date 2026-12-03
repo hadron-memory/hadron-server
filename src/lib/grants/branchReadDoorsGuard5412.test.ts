@@ -134,7 +134,7 @@ const HELPER_CALLERS: Record<string, { n: number; because: string }> = {
   'src/api/graphql/schema/resolvers.query.node.ts': { n: 8, because: 'ADMITTED: node(ref) and findNodes' },
   'src/api/graphql/schema/branchNodeFields.ts': { n: 1, because: 'NARROWS only: empties the derived Node fields of a branch-only node' },
   'src/mcp/branchRead.ts': { n: 4, because: 'defines the MCP branch map' },
-  'src/mcp/server.ts': { n: 13, because: 'ADMITTED: hadron_get_node, hadron_get_nodes, hadron_list_nodes, hadron_find_nodes' },
+  'src/mcp/server.ts': { n: 14, because: 'ADMITTED: hadron_get_node (incl. #5891: a branch-only claimant of an ambiguous prefix counts as read), hadron_get_nodes, hadron_list_nodes, hadron_find_nodes' },
   'src/mcp/readProjection.ts': { n: 1, because: 'ADMITTED: the branch-read admission of loadCurrentReadProjection, which those tools share, moved unchanged from server.ts by hadron-server#46' },
 };
 const walk = (dir: string): string[] => readdirSync(dir).flatMap((f) => {

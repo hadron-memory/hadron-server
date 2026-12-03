@@ -133,8 +133,8 @@ describe('#3689 the data transition (migration + pre-push)', () => {
     expect(block).toBeTruthy();
     expect(blockOf(read(MIGRATION_FILE))).toBe(block);
     expect(read('pre-push.sql')).toMatch(new RegExp(`^\\\\ir ${BLOCK_FILE.replace('.', '\\.')}$`, 'm'));
-    // #3920 item 10: the line that restores the guarantee on a push-synced database.
-    expect(read('post-push.sql')).toMatch(/^ALTER TABLE app_runs ALTER COLUMN agent_id SET NOT NULL;$/m);
+    // #3920 item 10's post-push line is gone since #3919: the push of the required field creates NOT NULL itself, and
+    // 3919-apprun-agent-required-contract.test.ts pins that post-push.sql no longer carries it.
   });
 
   it('fills a single-install run, deletes every other agentless or dangling run with its children, is idempotent, then the migration constrains', async () => {
@@ -235,32 +235,11 @@ describe('#3689 the data transition (migration + pre-push)', () => {
     });
   });
 
-  it('after an HDPRF refusal, the server reading the old schema can still read the retained agentless runs', async () => {
-    // Boot (#3770) marks a refused migration rolled back and serves the schema that exists, under THIS build's generated
-    // client. So the client must read a NULL-agent run: the Prisma field stays optional until the migration has applied
-    // everywhere (the database column is what guarantees the Agent once it has).
-    const appTwo = await app('refused-read', [{ live: true }, { live: true }]);
-    const appOne = await app('refused-read-one', [{ live: true }]);
-    const ids = await withPg(async (c) => {
-      await c.query(RELAX);
-      const retained = await insertRun(c, appTwo.id, null);
-      const control = await insertRun(c, appOne.id, appOne.agentIds[0]);
-      await c.query(`INSERT INTO manual_automation_pins (run_id, pin) VALUES ($1, '{}'::jsonb)`, [retained]);
-      // The migration's own transaction: a child refuses, HDPRF, and boot rolls the whole migration back.
-      await c.query('BEGIN');
-      try {
-        await c.query(`CREATE FUNCTION pg_temp.ra_refuse() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'append-only'; END $$`);
-        await c.query(`CREATE TRIGGER ra_refuse BEFORE DELETE ON manual_automation_pins FOR EACH ROW EXECUTE FUNCTION pg_temp.ra_refuse()`);
-        expect((await sqlError(c, read(MIGRATION_FILE)))?.code).toBe('HDPRF');
-      } finally {
-        await c.query('ROLLBACK');
-      }
-      return { retained, control };
-    });
-    expect(await db.appRun.findUnique({ where: { id: ids.control } })).toMatchObject({ agentId: appOne.agentIds[0] });
-    expect(await db.appRun.findUnique({ where: { id: ids.retained } })).toMatchObject({ id: ids.retained, agentId: null });
-    expect((await db.appRun.findMany({ where: { appId: { in: [appTwo.id, appOne.id] } } })).map(r => r.id).sort()).toEqual([ids.retained, ids.control].sort());
-  });
+  // #3919 retired #3910's HDPRF read pin ("after an HDPRF refusal, the server reading the old schema can still read the
+  // retained agentless runs"). It held the Prisma field optional for a build serving the nullable column after a refused
+  // migration. That state no longer occurs: 20261117500000_app_run_agent_required applied in production (ledger:
+  // finished_at 2026-11-19 05:34:43, rolled_back_at NULL; #3919 comment 7203450058), so the field is required and an
+  // agentless row is an error to this build, pinned in 3919-apprun-agent-required-contract.test.ts.
 
   // #3920 item 8: only raise_exception / restrict_violation / foreign_key_violation become a data refusal (boot then serves
   // the old schema). Anything else is a fault that must stop boot, so it passes through as itself. 57014 (a statement

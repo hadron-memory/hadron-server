@@ -231,6 +231,8 @@ async function transferPreview(
   add('Memory configuration', await tx.memoryConfig.count({ where: { memoryId: id } }), 'CARRY');
   add('Log history', await tx.memoryLogEntry.count({ where: { memoryId: id } }), 'CARRY');
   add('Usage history', await tx.usageEvent.count({ where: { memoryId: id } }), 'CARRY');
+  // #5607: reads older than 90 days are folded into daily per-node counts, keyed by the same memory id.
+  add('Folded read counts', await tx.usageNodeReadDay.count({ where: { memoryId: id } }), 'CARRY');
   add('Server log history', await tx.serverLogEntry.count({ where: { memoryId: id } }), 'CARRY');
   add('App log history', await tx.appLogEntry.count({ where: { memoryId: id } }), 'CARRY');
   // #5077: a person's memory counts its owner's active runs too (a run of a person's App), by both owner columns.

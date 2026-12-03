@@ -275,18 +275,25 @@ export const memoryQueries = {
       // `nodeLoc: { not: null }` still guards the schema: the result feeds
       // UsageSummaryEntry.nodeLoc (String!), and an event can carry a memoryId
       // with a null nodeLoc.
-      const rows = await ctx.db.usageEvent.groupBy({
-        by: ['nodeLoc', 'type'],
-        where: { memoryId: resolvedMemoryId, nodeLoc: { not: null } },
-        _count: { id: true },
-      });
-      return rows.map((r: { nodeLoc: string | null; type: string; _count: { id: number } }) => ({
-        // nodeLoc is non-null here (guarded in the where above); Prisma's
-        // groupBy result type still widens it to string | null.
-        nodeLoc: r.nodeLoc as string,
-        type: r.type,
-        count: r._count.id,
-      }));
+      //
+      // #5607: reads older than 90 days are folded into daily per-node counts and their raw rows deleted, so a node's
+      // `read` total is its raw reads plus its folded ones, scoped by the same memory column (another memory's counts
+      // never reach this one; the gate above already ran). ONE statement, so both sides read one snapshot: a fold that
+      // commits meanwhile is counted once, on one side (blind seat on PR #5951).
+      const rows = await ctx.db.$queryRaw<Array<{ node_loc: string; type: string; n: bigint }>>`
+        SELECT u.node_loc, u.type, sum(u.n)::bigint AS n FROM (
+          SELECT e.node_loc, e.type, count(*)::bigint AS n FROM usage_events e
+          WHERE e.memory_id = ${resolvedMemoryId} AND e.node_loc IS NOT NULL
+          GROUP BY e.node_loc, e.type
+          UNION ALL
+          SELECT d.node_loc, 'read', sum(d.reads)::bigint FROM usage_node_read_days d
+          WHERE d.memory_id = ${resolvedMemoryId} AND d.node_loc IS NOT NULL
+          GROUP BY d.node_loc
+        ) u
+        GROUP BY u.node_loc, u.type
+        HAVING sum(u.n) <> 0
+        ORDER BY u.node_loc, u.type`;
+      return rows.map((r) => ({ nodeLoc: r.node_loc, type: r.type, count: Number(r.n) }));
     },
 
     // #2044 (cor:agt:040:06): the App's install memory for an Agent. Creates nothing; a

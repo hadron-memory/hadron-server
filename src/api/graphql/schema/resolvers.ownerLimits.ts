@@ -1,7 +1,7 @@
-// Owner limits (#5009, Billing A7a): what an owner may hold, how much of it is used, and the two platform-admin writes. The types are
+// Owner limits (#5009, Billing A7a): what an owner may hold, how much of it is used, and the two writes (a platform admin or, #5114, the billing role). The types are
 // scalars only: `used` is a total over memories the reader may not be able to read, so no name and no id of one may join it.
 import { GraphQLError } from 'graphql';
-import { type Context, isPlatformAdmin, requireOrgRole } from './resolvers.helpers.js';
+import { type Context, mayAdministerOwnerLimits, requireOrgRole } from './resolvers.helpers.js';
 import { withAuthorizedTx } from './authorizedTx.js';
 import { authorizationDenied } from '../../../lib/auth/authorizationDenied.js';
 import { isRunPrincipal } from '../../../lib/auth/runPrincipal.js';
@@ -48,12 +48,12 @@ async function ownerUsage(ctx: Context, owner: OwnerRef) {
 }
 
 /**
- * The person a `userRef` read is about. A platform admin may name anyone. Anyone else may name only themself, in their own session: not an
+ * The person a `userRef` read is about. A platform admin or the billing role (`mayAdministerOwnerLimits`, #5114) may name anyone. Anyone else may name only themself, in their own session: not an
  * App key, not an impersonated session (an identity-scoped read, hrn:node:hadronmemory.com:specs:cor:acl:100:03) and not a run acting on
  * their behalf. Every other answer is the same refusal, whether or not the ref names someone.
  */
 async function readableUser(ctx: Context, userRef: string): Promise<OwnerRef> {
-  if (isPlatformAdmin(ctx)) return { userId: (await resolveUserRef(ctx.db, userRef)).id };
+  if (mayAdministerOwnerLimits(ctx)) return { userId: (await resolveUserRef(ctx.db, userRef)).id };
   if (!ctx.userId || ctx.impersonation || ctx.appKeyId || isRunPrincipal(ctx)) throw authorizationDenied();
   let id: string | null = null;
   try {
@@ -66,8 +66,9 @@ async function readableUser(ctx: Context, userRef: string): Promise<OwnerRef> {
 }
 
 /**
- * The organization an `orgRef` read is about: its live ADMIN or OWNER, or a platform admin. Anyone else gets the same refusal whether the
- * ref names an organization, none, or (an old address) more than one; only a platform admin is told which. Unlike `readableUser` this
+ * The organization an `orgRef` read is about: its live ADMIN or OWNER, or a platform admin or the billing role (#5114). Anyone else gets the
+ * same refusal whether the ref names an organization, none, or (an old address) more than one; only a platform admin or the billing role
+ * is told which. Unlike `readableUser` this
  * admits a run acting for an ADMIN, as `creditBalance` does: the organization's totals are the role's to read, a person's are their own.
  */
 async function readableOrg(ctx: Context, orgRef: string): Promise<OwnerRef> {
@@ -75,16 +76,17 @@ async function readableOrg(ctx: Context, orgRef: string): Promise<OwnerRef> {
   try {
     ({ id } = await resolveOrgRef(ctx.db, orgRef));
   } catch (error) {
-    if (!isPlatformAdmin(ctx) && refNamesNothing(error, { ambiguousNamesNothing: true })) throw authorizationDenied();
+    if (!mayAdministerOwnerLimits(ctx) && refNamesNothing(error, { ambiguousNamesNothing: true })) throw authorizationDenied();
     throw error;
   }
-  await requireOrgRole(ctx, id, 'ADMIN');
+  // The billing role is in no organization and below every role threshold, so it is admitted here, not by requireOrgRole.
+  if (!mayAdministerOwnerLimits(ctx)) await requireOrgRole(ctx, id, 'ADMIN');
   return { organizationId: id };
 }
 
-/** Who may write limits. One predicate, judged on the request and again in the transaction (#5012 widens it to the billing role). */
+/** Who may write limits: a platform admin or the billing role (#5114). One predicate, judged on the request and again in the transaction. */
 function requireLimitWriter(ctx: Context): void {
-  if (!isPlatformAdmin(ctx)) throw authorizationDenied();
+  if (!mayAdministerOwnerLimits(ctx)) throw authorizationDenied();
 }
 
 function assertSource(input: SourceArgs): void {

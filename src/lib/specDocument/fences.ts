@@ -15,8 +15,12 @@ export type FenceCloser = 'commonmark' | 'marked';
  * with nothing after it but spaces or tabs (`closer` `commonmark`, the default). A shorter or different delimiter inside is body text.
  * With `closer` `marked` (#5557) the run may be followed by any backticks and tildes, then spaces (no tab): `~~~` then backticks closes a
  * tilde fence there, while CommonMark reads that line as code. The opener is the same in both readers.
+ * A line's trailing `\r` (a CRLF line end, #5964) is dropped before any of this, so a CRLF body is read as its LF twin.
  */
-export function stepFence(line: string, open: OpenFence | null, closer: FenceCloser = 'commonmark'): { open: OpenFence | null; fenceLine: boolean } {
+export function stepFence(rawLine: string, open: OpenFence | null, closer: FenceCloser = 'commonmark'): { open: OpenFence | null; fenceLine: boolean } {
+  // #5964: a `\r` that ends the line is part of a CRLF line end, so the line is its LF twin. `.` and the closers' `$` would not take it.
+  // Only that one trailing `\r` goes; a bare `\r` inside a line is out of scope (#5336, #5401).
+  const line = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine;
   if (open === null) {
     const f = /^ {0,3}(?=(`{3,}|~{3,}))\1(.*)$/.exec(line);
     if (f && !(f[1][0] === '`' && f[2].includes('`'))) return { open: { ch: f[1][0], len: f[1].length }, fenceLine: true };
