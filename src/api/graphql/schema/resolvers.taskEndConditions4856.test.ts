@@ -116,6 +116,29 @@ describe('#4856 the stated end condition is stored and read', () => {
     expect((await row(t)).endConditions).toEqual(['pr_frozen']);
   });
 
+  it('the clone override is judged again under the write transaction: a manager demoted after the first check is refused (LOCAL delta F1)', async () => {
+    const t = await build(['PR_FROZEN']);
+    await db.orgMember.create({ data: { organizationId: app.organizationId, userId: other.id, role: 'ADMIN' } });
+    // Control: the org ADMIN manages the App, so it may set a clone's conditions.
+    const ok = await M.cloneAgentTask!({}, { taskRef: t.id, input: { endConditions: [] } }, ctx(other.id));
+    expect((await row(ok)).endConditions).toEqual([]);
+    // Demote it after the unlocked check and before the write transaction opens (a controlled interleaving).
+    const original = db.$transaction.bind(db);
+    const spy = vi.spyOn(db, '$transaction').mockImplementationOnce((async (...args: unknown[]) => {
+      await db.orgMember.updateMany({ where: { organizationId: app.organizationId, userId: other.id }, data: { role: 'READER' } });
+      return (original as (...a: unknown[]) => unknown)(...args);
+    }) as never);
+    try {
+      const before = await db.agentTask.count();
+      expect((await err(M.cloneAgentTask!({}, { taskRef: t.id, input: { endConditions: [] } }, ctx(other.id))))?.extensions?.code).toBe('TASK_NOT_OWNER');
+      expect(spy).toHaveBeenCalled();
+      expect(await db.agentTask.count()).toBe(before);
+    } finally {
+      spy.mockRestore();
+    }
+    expect((await row(t)).endConditions).toEqual(['pr_frozen']);
+  });
+
   it('a stored list the CHECK admits reordered or repeated reads, clones and refuses in the canonical form (blind P2)', async () => {
     const t = await build(['PR_FROZEN']);
     // The write doors store the canonical list; only raw SQL can store this, and the CHECK admits it.
