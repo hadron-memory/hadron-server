@@ -607,3 +607,59 @@ describe('#5607 the predicate guards the local seat found unpinned (P3-1 to P3-3
     expect(await db.usageActivityCell.count({ where: { scopeKind: 'user', scopeId: erin.id } })).toBe(0);
   });
 });
+
+describe('#5607 the local seat delta P3s at 25b6626e (P3-A to P3-C)', () => {
+  it('while a backfill is pending, the cells are read only up to the boundary: reads above it stay raw', async () => {
+    await insert([{ userId: alice.id, memoryId: memX.id, createdAt: old(0) }]);
+    await apply();
+    // Above the boundary and below applies_from: a span the pending backfill has not rebuilt yet, so its cell is absent.
+    const mid = new Date(Date.now() - 30 * DAY);
+    await insert([{ userId: alice.id, memoryId: memX.id, createdAt: mid }]);
+    await db.$executeRaw`DELETE FROM usage_activity_cells WHERE cell = hadron_usage_cell(${naive(mid)}::timestamp)`;
+    await db.$executeRaw`UPDATE usage_activity_rollup_state SET complete = false, applies_from = ${naive(new Date(RECENT))}::timestamp WHERE id = 1`;
+    const got = await getUsageActivity(db, { from: new Date(OLD - DAY), to: new Date(), bucket: 'MONTH', timeZone: 'UTC', userId: alice.id });
+    expect(got.reduce((a, r) => a + r.reads, 0)).toBe(2);
+  });
+
+  it('a fold that raises the boundary while usageActivity reads leaves no folded read uncounted', async () => {
+    await insert([1, 6, 30, 62, 67.2].map((m) => ({ userId: alice.id, memoryId: memX.id, createdAt: old(m) })));
+    // The fold commits right after the reader has read the boundary (still null), before it counts.
+    let folded = false;
+    const racing = new Proxy(db, {
+      get(target, prop, receiver) {
+        const v = Reflect.get(target, prop, receiver);
+        if (prop !== '$queryRaw') return v;
+        return async (q: TemplateStringsArray | { strings?: string[] }, ...rest: unknown[]) => {
+          const out = await (v as (...a: unknown[]) => Promise<unknown>).call(target, q, ...rest);
+          const text = Array.isArray(q) ? q.join(' ') : (q as { strings?: string[] }).strings?.join(' ') ?? '';
+          if (!folded && text.includes('usage_read_fold_state')) {
+            folded = true;
+            expect((await apply()).rows).toBe(5);
+          }
+          return out;
+        };
+      },
+    });
+    const w = { from: old(5), to: old(67), bucket: 'DAY' as const, timeZone: 'UTC', userId: alice.id };
+    const got = await getUsageActivity(racing as typeof db, w);
+    expect(folded).toBe(true);
+    // The answer a reader gives after the fold, never the short one the stale boundary would give.
+    expect(got).toEqual(await getUsageActivity(db, w));
+    expect(got).toEqual([{ date: expect.any(String), reads: 5, writes: 0 }]);
+  });
+
+  it('the hand-run CLI logs the error class only and exits 1', async () => {
+    const { execFile } = await import('node:child_process');
+    const res = await new Promise<{ code: number | null; out: string }>((resolve) => {
+      const child = execFile(
+        'node_modules/.bin/tsx', ['src/jobs/foldReadUsageEvents.ts'],
+        { env: { ...process.env, DATABASE_URL: 'postgresql://fold5607:secretpw5607@127.0.0.1:1/none' }, timeout: 90_000 },
+        (_err, stdout, stderr) => resolve({ code: child.exitCode, out: `${stdout}${stderr}` }),
+      );
+    });
+    expect(res.code).toBe(1);
+    expect(res.out).toMatch(/^usage_read_fold\.failed error=\w+$/m);
+    expect(res.out).not.toContain('secretpw5607');
+    expect(res.out).not.toContain('127.0.0.1');
+  }, 120_000);
+});
