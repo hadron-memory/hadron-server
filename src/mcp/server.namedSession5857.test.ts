@@ -18,7 +18,7 @@ import { generateId } from '../lib/id.js';
 import { mintUserApiKey } from '../middleware/auth.js';
 import { closeServerIfStarted, createServerOnCleanDb } from '../test/startServerFixture.js';
 import { SESSIONLESS_NO_SESSION_ARGUMENT_TOOLS } from './server.js';
-import { deriveSessionSelection, saveSessionSelection } from '../lib/mcpNamedSession.js';
+import { deriveSessionSelection, namedSessionOfRequest, saveSessionSelection } from '../lib/mcpNamedSession.js';
 
 let server: Server;
 let baseUrl: string;
@@ -399,6 +399,16 @@ describe('#5857 H1: the header and the argument (cor:aut:020:02, cor:acl:020:01)
     expect(asUnknown.status).toBe(400);
     expect(asForeign.text).toMatch(/SESSION_NAME_CONFLICT/);
     expect(asForeign.json?.error).toEqual(asUnknown.json?.error);
+  });
+
+  it('the conflict check hands the dispatcher the session id it resolved, so a name is resolved once (Joost D1)', async () => {
+    const auth = { userId: user.id, roles: ['READER'] } as never;
+    const s1 = await mkSession({ handle: 'solid-marmot-61' });
+    const body = call('hadron_list_memories', { session: 'solid-marmot-61' });
+    expect(await namedSessionOfRequest(db, auth, undefined, body)).toEqual({ name: s1.id, conflict: false });
+    // a name that resolves to none stands for itself
+    expect(await namedSessionOfRequest(db, auth, undefined, call('hadron_list_memories', { session: 'no-such-name' })))
+      .toEqual({ name: 'no-such-name', conflict: false });
   });
 
   it('an empty header names nothing', async () => {

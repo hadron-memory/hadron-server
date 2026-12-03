@@ -97,7 +97,10 @@ export async function namedSessionOfRequest(
   for (const other of [...names.slice(1), ...endIds]) {
     if ((await canonical(other)) !== first) return { name: null, conflict: true };
   }
-  return { name: names[0], conflict: false };
+  // Hand the dispatcher the session id this check resolved (the raw name when it resolved to none), so the name is
+  // resolved ONCE per request: a handle freed or re-minted between this check and the bind can no longer send the bind
+  // to a different session than the one the check agreed on.
+  return { name: first, conflict: false };
 }
 
 /**
