@@ -22,6 +22,8 @@ export const DIRECT_USER_REFERENCES: ReadonlyArray<readonly [string, string] | r
   ['exchange_connections', 'user_id'],
   ['connection_grants', 'granted_by_user_id'],
   ['principal_grants', 'principal_id'],
+  // #5712: the unspent rows of both code tables are deleted before this runs (see the DELETEs in runMergeTxn), so what is left to
+  // move here is a SPENT row with no sign-in; the `sign_in_id` clause stays as the guard for a lineaged row that is somehow still present.
   ['auth_codes', 'user_id', 'sign_in_id'],
   ['auth_handoff_codes', 'user_id', 'sign_in_id'],
   ['app_runs', 'user_id'],
@@ -403,6 +405,11 @@ async function assertSourceActorRowsFresh(
       -- #5538: issuance can commit while the merge waits for the source anchor;
       -- retry if its serializable snapshot cannot see a key that must be revoked.
       SELECT 'key:' || id || ':' || coalesce(revoked_at::text, '') FROM user_api_keys WHERE user_id = ${sourceUserId}
+      UNION ALL
+      -- #5712: the same for a code issued or redeemed while the merge waited (the DELETE below must see every unspent one).
+      SELECT 'code:' || id || ':' || coalesce(redeemed_at::text, '') FROM auth_codes WHERE user_id = ${sourceUserId}
+      UNION ALL
+      SELECT 'handoff:' || id || ':' || coalesce(redeemed_at::text, '') FROM auth_handoff_codes WHERE user_id = ${sourceUserId}
     ) AS source_actor_rows ORDER BY row_key`;
   const snapshot = await tx.$queryRaw<Array<{ row_key: string }>>(rows);
   const fresh = await db.$queryRaw<Array<{ row_key: string }>>(rows);
@@ -705,8 +712,13 @@ async function runMergeTxn(
       WHERE user_id = ${sourceUserId} AND ended_at IS NULL`;
     await tx.$executeRaw`UPDATE user_api_keys SET revoked_at = (CURRENT_TIMESTAMP AT TIME ZONE 'UTC')
       WHERE user_id = ${sourceUserId} AND revoked_at IS NULL`;
-    await tx.$executeRaw`DELETE FROM auth_codes WHERE user_id = ${sourceUserId} AND sign_in_id IS NOT NULL`;
-    await tx.$executeRaw`DELETE FROM auth_handoff_codes WHERE user_id = ${sourceUserId} AND sign_in_id IS NOT NULL`;
+    // #5712 (cor:api:010:02, ruling A extended): an unspent code is a key (or a login) not yet issued, so it is deleted whether or
+    // not it descends from a sign-in; redeemed after the merge it would mint on the target from the source's consent. A SPENT
+    // code with no sign-in keeps moving with the rest of DIRECT_USER_REFERENCES (its row is a record, not a credential).
+    // Lock order: the source anchor (exclusive), the users rows, then these code rows. A redeemer takes the anchor SHARED and
+    // then its code row, so it either finished before this merge (its key is revoked above) or finds no code after it.
+    await tx.$executeRaw`DELETE FROM auth_codes WHERE user_id = ${sourceUserId} AND (sign_in_id IS NOT NULL OR redeemed_at IS NULL)`;
+    await tx.$executeRaw`DELETE FROM auth_handoff_codes WHERE user_id = ${sourceUserId} AND (sign_in_id IS NOT NULL OR redeemed_at IS NULL)`;
 
     // #1336 (§10 P2-1/P2-2): a HUMAN authorship stamp names a person (no FK), so
     // it follows the survivor. `authored_by_human` is part of the node's state
@@ -737,6 +749,14 @@ async function runMergeTxn(
     // #5009: the survivor's owner limits stay and the source's are deleted (never re-owned: one row per owner and key).
     limitChanges.push(...(await deleteOwnerLimits(tx, { userId: sourceUserId }, 'account-merge')));
 
+    // #5607: the source's FOLDED reads. Reads older than 90 days are folded out of usage_events, but the source's
+    // per-user 15-minute cells still count them, and no row is left for the usage_events reassignment below to net.
+    // So, BEFORE that reassignment, each source cell before the fold boundary gives the target what the rows cannot
+    // carry: the cell's reads minus a recount of the source's live reads in it. The reassignment then nets the live
+    // rows as before, the source's cells reach zero and are dropped (usage_activity_cells_drop_zero), and the
+    // target's history equals the sum of both. Writes are never folded, so only reads move here.
+    await moveFoldedUserReads(tx, sourceUserId, targetUserId);
+
     // Non-conflicting ownership, attribution, credential, and history links.
     // An optional third element names a lineage column: rows that carry one stay
     // put (see the #1897 note above).
@@ -764,4 +784,32 @@ async function runMergeTxn(
     maxWait: 15_000,
     isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
   });
+}
+
+/**
+ * #5607: move a merged account's folded reads from its per-user rollup cells to the survivor's (see the call in
+ * mergeUsers). Only cells before `usage_read_fold_state.folded_before` can hold folded reads; nothing moves while
+ * nothing is folded. Must run before usage_events.user_id is reassigned, because the remainder is computed against the
+ * source's live rows. The two upserts write in key order, one statement each; the target's row first.
+ */
+export async function moveFoldedUserReads(tx: Prisma.TransactionClient, sourceUserId: string, targetUserId: string): Promise<void> {
+  await tx.$executeRaw`
+    WITH boundary AS (SELECT folded_before FROM usage_read_fold_state WHERE id = 1 AND folded_before IS NOT NULL),
+    remainder AS (
+      SELECT c.cell, c.reads - COALESCE((
+        SELECT count(*) FROM usage_events e
+        WHERE e.user_id = ${sourceUserId} AND e.type = 'read' AND e.deleted_at IS NULL
+          AND e.created_at >= c.cell AND e.created_at < c.cell + interval '15 minutes'
+      ), 0) AS reads
+      FROM usage_activity_cells c, boundary b
+      WHERE c.scope_kind = 'user' AND c.scope_id = ${sourceUserId} AND c.cell < b.folded_before
+    ), moved AS (
+      INSERT INTO usage_activity_cells (scope_kind, scope_id, cell, reads, writes)
+      SELECT 'user', ${targetUserId}, r.cell, r.reads, 0 FROM remainder r WHERE r.reads <> 0 ORDER BY r.cell
+      ON CONFLICT (scope_kind, scope_id, cell) DO UPDATE SET reads = usage_activity_cells.reads + EXCLUDED.reads
+      RETURNING cell
+    )
+    UPDATE usage_activity_cells c SET reads = c.reads - r.reads
+    FROM remainder r
+    WHERE c.scope_kind = 'user' AND c.scope_id = ${sourceUserId} AND c.cell = r.cell AND r.reads <> 0`;
 }

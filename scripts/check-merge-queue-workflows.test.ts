@@ -217,7 +217,12 @@ describe('Unit Tests PR and queue split (#5787)', () => {
     const jobs = load('test.yml').jobs as Record<string, any>;
     expect(jobs['test-shard'].if).toBe("github.event_name != 'pull_request' || (github.event.pull_request.draft != true && needs.scope.outputs.mode == 'full')");
     expect(jobs['test-related'].if).toBe("github.event_name == 'pull_request' && github.event.pull_request.draft != true && needs.scope.outputs.mode == 'related'");
-    expect(jobs['test-shard'].strategy.matrix.shard).toBe("${{ fromJSON(github.event.repository.private && '[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]' || '[1, 2, 3, 4]') }}");
+    expect(jobs['test-shard'].strategy.matrix.shard).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+    expect(jobs.scope.env.SHARD_TOTAL).toBe('12');
+    expect(jobs['test-shard'].env.SHARD_TOTAL).toBe('12');
+    expect(jobs['test-related'].env.SHARD_TOTAL).toBe('${{ needs.scope.outputs.shard_count }}');
+    expect(jobs['test-shard'].steps.find((s: any) => s.name === 'The shard list and SHARD_TOTAL agree').run).toContain('SHARD_TOTAL + 1');
+    expect(jobs['test-related'].steps.find((s: any) => s.name === 'The related shard count matches the matrix').run).toContain('$SHARD_TOTAL');
     expect(jobs['test-shard'].strategy.matrix.include).toEqual([{shard: 1, pg: 16}]);
     expect(jobs.test.needs).toEqual(['scope', 'test-shard', 'test-related', 'node-regressions']);
     expect(JSON.stringify(jobs.scope.steps)).toContain('github.event_name');
@@ -231,6 +236,8 @@ it('related shard keeps the full shard watchdog limits and worker settings', () 
   const step = (name: string) => jobs[name].steps.find((s: any) => String(s.name).startsWith('Run vitest suite'));
   const full = step('test-shard');
   const related = step('test-related');
+  expect(full['timeout-minutes']).toBe(45);
+  expect(full.env.WATCHDOG_MINUTES).toBe('40');
   expect(related['timeout-minutes']).toBe(full['timeout-minutes']);
   for (const key of ['HADRON_TEST_MAX_WORKERS', 'VITEST_TIMEOUT_ARGS', 'WATCHDOG_MINUTES', 'WATCHDOG_STEP_TIMEOUT_MINUTES']) expect(related.env[key]).toBe(full.env[key]);
   expect(related.run).toContain('node scripts/ci/run-related-tests.mjs');

@@ -108,14 +108,20 @@ describe('#5384 a raw-text start behind a bare `<![` is escaped', () => {
     // plain text, the body as written loses the same readers (and main's own escape of it loses more), so those losses belong to other classes,
     // not to this one.
     for (const [body, lost] of [
-      // A `<?` on the next line (a processing instruction to CommonMark and markdown-it), and no raw-text start at a line head.
-      ['<![\n<?<<!>\t> q\n</ ``<title>\n\n<script><b</script>', ['marked']],
       // A start indented four columns in a list item: not a line-head start.
       ['\n\n\n1.    --<![\n    <script></<\n\t- - -    <title>', ['commonmark.js']],
     ] as Array<[string, string[]]>) {
       expect(losers(body), body).toEqual(lost);
       expect(escapeUnterminatedHtml(body), body).toBe(body);
     }
+  });
+
+  it('#5401 item 3: a hidden tag behind a backtick with no closer is escaped (it was left as main left it, and marked lost the anchor)', () => {
+    // A `<?` on the next line (a processing instruction to CommonMark and markdown-it), and no raw-text start at a line head.
+    const body = '<![\n<?<<!>\t> q\n</ ``<title>\n\n<script><b</script>';
+    expect(losers(body)).toEqual(['marked']);
+    expect(escapeUnterminatedHtml(body)).toBe('<![\n<?<<!>\t> q\n</ ``&lt;title>\n\n<script><b</script>');
+    expect(losers(escapeUnterminatedHtml(body))).toEqual([]);
   });
 
   it('over-escape check: a body whose anchor survives in every reader is left byte for byte', () => {

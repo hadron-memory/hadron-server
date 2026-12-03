@@ -843,6 +843,10 @@ CREATE INDEX IF NOT EXISTS "nodes_msg_channel_seq_loc_c_idx"
 -- 20261101090000_agent_task_hand_back (pinned by src/lib/agentTasks/invariants.test.ts).
 \ir agent-task-hand-back-invariants.sql
 
+-- #4856: a task's stated end conditions are words of the closed set. One source, shared verbatim with migration
+-- 20261202190000_agent_task_end_conditions (pinned by src/lib/agentTasks/invariants.test.ts).
+\ir agent-task-end-conditions-invariants.sql
+
 -- #2649: a task's references are one JSON array of at most 20 items. One source, shared verbatim with migration
 -- 20261101120000_agent_task_references (pinned by src/lib/agentTasks/invariants.test.ts).
 \ir agent-task-references-invariants.sql
@@ -1077,6 +1081,12 @@ CREATE INDEX IF NOT EXISTS "edges_source_id_idx" ON "edges"("source_id");
 INSERT INTO usage_activity_rollup_state (id, applies_from, complete)
 VALUES (1, hadron_usage_cell((now() AT TIME ZONE 'UTC')::timestamp) + interval '15 minutes', false)
 ON CONFLICT (id) DO NOTHING;
+
+-- #5607: the read fold's unique index and the rollup delete function that skips folded reads. One source, shared verbatim
+-- with migration 20261202170000_usage_read_fold (pinned by src/test/migrations/usageReadFold5607.test.ts). AFTER
+-- usage-activity-rollup-invariants.sql, whose delete function it replaces.
+\ir usage-read-fold-invariants.sql
+INSERT INTO usage_read_fold_state (id, folded_before) VALUES (1, NULL) ON CONFLICT (id) DO NOTHING;
 
 -- #2479: per-trigger run budget limits.
 \ir trigger-run-budget-invariants.sql

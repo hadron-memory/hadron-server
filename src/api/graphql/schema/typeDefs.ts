@@ -2116,6 +2116,12 @@ export const typeDefs = `#graphql
     only: userId, organizationId and actionArgs are null, appId is kept only when
     it is the calling App's own, and sessionId is this session's id. Admins get the
     same, and an impersonated read is not the target's own session.
+
+    #5607 (hrn:node:hadronmemory.com:specs:cor:dmo:080:02): read events older than 90 days are folded into daily
+    per-node counts and their rows deleted, so they are not listed here, also not in the caller's own activity:
+    the per-node daily counts carry no user. A person's own usageActivity keeps counting their folded
+    reads, as 15-minute counts.
+    The newest activity event of a session that is still open is kept, so its last activity is unchanged.
     """
     events: [UsageEvent!]!
     """
@@ -4483,11 +4489,11 @@ export const typeDefs = `#graphql
   type HostKeyUse {
     id: ID!
     hostId: String!
-    "register, collect, report, availability, read, (#1969) session: a refused session write (updateSession, endSession), or (#4292) an endAgentlessSession, accepted or refused, or (#1981) issue: a refused issueHostOperation; checkpoint: registerContextResetRecovery with checkpoint input (including replay/refusal)."
+    "register, collect, report, availability, read (also, #5810, a read of the App's tasks, events, roster, usage or grants, or a search), (#1969) session: a refused session write (updateSession, endSession), or (#4292) an endAgentlessSession, accepted or refused, or (#1981) issue: a refused issueHostOperation; checkpoint: registerContextResetRecovery with checkpoint input (including replay/refusal); (#5810) task_write: a task write the key was refused (createAgentTask, a task mutation, linkDefectToPullRequest), always with a refusedCode."
     action: String!
     "The operation a report was about."
     operationId: ID
-    "How many operations a collection returned, or workers a registration listed."
+    "How many operations a collection returned, or workers a registration listed; (#5810) for a read, the rows it returned (a list or page its length, a single object 1, an empty or absent answer 0). Null for a refused task_write."
     count: Int
     "#1881 — the refusal code when the server refused this use (e.g. APP_KEY_SCOPE_REQUIRED); null for a use that succeeded. A refused use is recorded too (hrn:node:hadronmemory.com:specs:cor:agt:070:07: every use)."
     refusedCode: String
@@ -11142,6 +11148,11 @@ export const typeDefs = `#graphql
 
     Access control is identical and unchanged (#802) — see usageEvents below.
     Deprecated for redundancy, NOT because this field is unsafe.
+
+    #5607 (hrn:node:hadronmemory.com:specs:cor:dmo:080:02): read events older than 90 days are folded into daily
+    per-node counts and their rows deleted, so they are not listed here, also not in the caller's own activity:
+    the per-node daily counts carry no user. A person's own usageActivity keeps counting their folded
+    reads, as 15-minute counts.
     """
     nodeUsage(loc: String!, limit: Int): [UsageEvent!]!
       @deprecated(reason: "Use usageEvents(loc: <loc>) — identical exact-match loc semantics and access scoping, plus PK/URN refs via nodeRef, type filtering, memoryRef scoping and paging (#802).")
@@ -11198,6 +11209,11 @@ export const typeDefs = `#graphql
     it can read now, plus its events attributed to no memory (ruling 0254); naming a node, loc or memory, it sees
     only its own events there, in memories it can read. It composes with the window, type and resource filters.
     Rows stay volume-only as above.
+
+    #5607 (hrn:node:hadronmemory.com:specs:cor:dmo:080:02): read events older than 90 days are folded into daily
+    per-node counts and their rows deleted, so they are not listed here, also not in the caller's own activity:
+    the per-node daily counts carry no user. A person's own usageActivity keeps counting their folded
+    reads, as 15-minute counts.
     """
     usageEvents(type: String, memoryRef: ID, nodeRef: ID, loc: String, since: DateTime, until: DateTime, appKey: ID, limit: Int, offset: Int): [UsageEvent!]!
     """
@@ -11306,6 +11322,10 @@ export const typeDefs = `#graphql
     Aggregated usage counts per node and type for a memory.
 
     Accepts the entity's ID or URN.
+
+    #5607 (hrn:node:hadronmemory.com:specs:cor:dmo:080:02): a node's read count includes its reads older than 90
+    days, which are kept as daily per-node counts after their events are deleted. The totals do not change when
+    reads are folded.
     """
     memoryUsageSummary(memoryRef: ID!): [UsageSummaryEntry!]!
 
@@ -11330,6 +11350,13 @@ export const typeDefs = `#graphql
     strings: from is INCLUSIVE, to is EXCLUSIVE, so adjacent windows tile
     without double-counting. Defaults to the 7 days ending now; a span longer
     than 366 days is clamped by moving from forward.
+
+    #5607 (hrn:node:hadronmemory.com:specs:cor:dmo:080:02): reads older than 90 days are folded and kept as
+    15-minute counts with no time inside the cell. Writes, and reads that are still kept, are always counted
+    exactly. A window edge that falls inside a 15-minute cell lying wholly before the fold boundary counts that
+    cell's folded reads whole (on from and on to alike, at most 15 minutes each side), so two adjacent windows
+    split inside such a cell both count its folded reads: for folded reads the tiling above holds only for
+    windows split on 15-minute edges. A window inside the last 90 days is exact as before.
     """
     usageActivity(
       "Window start, inclusive. Default: to minus 7 days."
@@ -18074,6 +18101,18 @@ export const typeDefs = `#graphql
   }
 
   """
+  #4856 (Holger's ruling (a), 2026-11-30): an end condition a task's owner states, which must hold before the task
+  finishes (AgentTask.endConditions). PR_FROZEN: the task has a frozen PR head (pr.frozen), judged at its latest
+  freeze. SEATS_STARTED: the task has a frozen head and a review schedule, and every scheduled slot has a current, not
+  superseded seat bound at the latest frozen head whose task is STARTED or FINISHED. A closed set; a new condition is a
+  later change.
+  """
+  enum TaskEndCondition {
+    PR_FROZEN
+    SEATS_STARTED
+  }
+
+  """
   #2651: why an assignee handed a started task back, a closed set (hrn:node:hadronmemory.com:specs:cor:agt:050:29,
   Proposed details). MISSING_INPUT: something the work needs is not there. CANNOT_DO: the worker lacks the
   capability. REFUSED: a policy or safety refusal. OUT_OF_SCOPE: the work is not what this task's role does.
@@ -19186,6 +19225,15 @@ export const typeDefs = `#graphql
     cancelled child blocks it for good; clearing the flag returns the task to a finish by hand. False unless set.
     """
     finishWithChild: Boolean!
+    """
+    #4856 (Holger's ruling (a), 2026-11-30; refines hrn:node:hadronmemory.com:specs:cor:agt:050:08 and
+    hrn:node:hadronmemory.com:specs:cor:agt:050:02): the end conditions the task's owner states for it, in the order of
+    TaskEndCondition. While one does not hold, finishing the task is refused TASK_END_CONDITION_UNMET (judged after the
+    assignee, ended and started checks, before any write; extensions.conditions lists the unmet stated conditions and
+    nothing else), and the platform's finishWithChild finish leaves it started for its owner. Cancel and hand-back are
+    not affected. Set by whoever may edit the task, never by its assignee alone. Empty states none.
+    """
+    endConditions: [TaskEndCondition!]!
     """
     #1709 — the request this task's finish or cancellation made that its worker assignee end its session
     (hrn:node:hadronmemory.com:specs:cor:agt:050:10); null when none was made (closeSessionWhenDone false, a person
@@ -20725,6 +20773,8 @@ export const typeDefs = `#graphql
     closeSessionWhenDone: Boolean
     "#5910 (hrn:node:hadronmemory.com:specs:cor:agt:050:09): set by whoever may edit the task, never by an assignee's properties-only write (TASK_NOT_OWNER). Null clears to false; omission preserves it. See AgentTask.finishWithChild."
     finishWithChild: Boolean
+    "#4856 (hrn:node:hadronmemory.com:specs:cor:agt:050:09): set by whoever may edit the task, never by an assignee's properties-only write (TASK_NOT_OWNER). A list replaces the stated conditions; null or an empty list clears them; omission preserves them. A repeated condition is refused BAD_USER_INPUT. See AgentTask.endConditions."
+    endConditions: [TaskEndCondition!]
     "#2649 (hrn:node:hadronmemory.com:specs:cor:agt:050:09): a list replaces the whole list, order kept; null or an empty list clears it; omission leaves it. The task.edited event names references, never the values."
     references: [AgentTaskReferenceInput!]
   }
@@ -20750,6 +20800,8 @@ export const typeDefs = `#graphql
     closeSessionWhenDone: Boolean
     "#5910: left out or null, the clone keeps the source's flag; true or false sets it. See AgentTask.finishWithChild."
     finishWithChild: Boolean
+    "#4856: left out or null, the clone keeps the source's end conditions; a list (an empty one included) sets them, and only the source's owner, a worker the owner reports to, or whoever manages the App may name one (anyone else is refused TASK_NOT_OWNER). See AgentTask.endConditions."
+    endConditions: [TaskEndCondition!]
     "A priority you name and may not set is refused, as on a create; a copied one you may not set is left out."
     priority: Int
     properties: JSON
@@ -20837,6 +20889,8 @@ export const typeDefs = `#graphql
     closeSessionWhenDone: Boolean
     "#5910 (hrn:node:hadronmemory.com:specs:cor:agt:050:08): defaults to false. Whoever creates the task may set it. See AgentTask.finishWithChild."
     finishWithChild: Boolean
+    "#4856 (hrn:node:hadronmemory.com:specs:cor:agt:050:08): defaults to none. Whoever creates the task states them; a repeated condition is refused BAD_USER_INPUT. See AgentTask.endConditions."
+    endConditions: [TaskEndCondition!]
     """
     #1754 — PENDING (the default) or BACKLOG
     (hrn:node:hadronmemory.com:specs:cor:agt:050:02). A BACKLOG task is parked: it takes no assignee (BAD_USER_INPUT),

@@ -1,4 +1,6 @@
 import { refuseSeatFinishWithoutVerdict } from '../../../lib/agentTasks/seatVerdictGate.js';
+import { TASK_END_CONDITIONS, endConditionName, endConditionUnmet, storedEndConditions, type TaskEndCondition } from '../../../lib/agentTasks/endConditions.js';
+import { unmetEndConditions } from './resolvers.prProtocol.js';
 import { hasUnstorableJsonText } from '../../../lib/agentTasks/references.js';
 import { appendAppActionEvent } from '../../../lib/agentTasks/events.js';
 import { escapePrismaLikePattern } from '../../../lib/literalLocPrefix.js';
@@ -120,7 +122,7 @@ import { withAuthorizedTx } from './authorizedTx.js';
 import { currentActor } from '../../../lib/requestActor.js';
 import { touchSessionIfLive } from '../../../lib/sessionActivity.js';
 import { appKeyCaller, refuseSessionBound } from '../../../lib/appKeyScopes/scopes.js';
-import { keyHostId } from '../../../lib/hostOperations/hostKey.js';
+import { keyHostId, recordedKeyCall } from '../../../lib/hostOperations/hostKey.js';
 import { launchForAssignment } from '../../../lib/hostOperations/launch.js';
 import { requestSessionEnd } from '../../../lib/hostOperations/sessionEnd.js';
 import { lockWorkersForAssignment } from '../../../lib/agentTasks/workerLock.js';
@@ -556,15 +558,18 @@ export async function withReadableApp<T>(
       { timeout: 20_000, isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
     ));
   }
-  let appId: string;
-  try {
-    ({ id: appId } = await resolveAppRef(ctx.db, appRef));
-  } catch (e) {
-    if (isAppRefResolutionFailure(e)) throw appNotFound(appRef);
-    throw e;
-  }
-  if (appId !== key.appId) throw appNotFound(appRef);
-  return inKeyReadTx(ctx, appId, () => { throw appNotFound(appRef); }, body, keyTxTimeoutMs, opts.coherent === true);
+  // #5810 (cor:agt:070:07): a host key's read is a use, admitted or refused, recorded apart from this transaction.
+  return recordedKeyCall(ctx.db as PrismaClient, key, 'read', async () => {
+    let appId: string;
+    try {
+      ({ id: appId } = await resolveAppRef(ctx.db, appRef));
+    } catch (e) {
+      if (isAppRefResolutionFailure(e)) throw appNotFound(appRef);
+      throw e;
+    }
+    if (appId !== key.appId) throw appNotFound(appRef);
+    return inKeyReadTx(ctx, appId, () => { throw appNotFound(appRef); }, body, keyTxTimeoutMs, opts.coherent === true);
+  });
 }
 
 /**
@@ -702,13 +707,16 @@ export async function withReadableTask<T>(
     const readable = await loadReadableTask(ctx, taskRef);
     return readable ? body(ctx, readable) : null;
   }
-  const taskId = await resolveTaskRef(ctx, taskRef);
-  if (!taskId) return null;
-  const head = await ctx.db.agentTask.findUnique({ where: { id: taskId }, select: { appId: true } });
-  if (!head || head.appId !== key.appId) return null;
-  return inKeyReadTx<T | null>(ctx, head.appId, () => null, async (txCtx, app) => {
-    const task = await txCtx.db.agentTask.findUnique({ where: { id: taskId } });
-    return task && task.appId === app.id ? body(txCtx, { task, app }) : null;
+  // #5810 (cor:agt:070:07): a host key's task read is a use, an answer of "no such task" included (count 0).
+  return recordedKeyCall<T | null>(ctx.db as PrismaClient, key, 'read', async () => {
+    const taskId = await resolveTaskRef(ctx, taskRef);
+    if (!taskId) return null;
+    const head = await ctx.db.agentTask.findUnique({ where: { id: taskId }, select: { appId: true } });
+    if (!head || head.appId !== key.appId) return null;
+    return inKeyReadTx<T | null>(ctx, head.appId, () => null, async (txCtx, app) => {
+      const task = await txCtx.db.agentTask.findUnique({ where: { id: taskId } });
+      return task && task.appId === app.id ? body(txCtx, { task, app }) : null;
+    });
   });
 }
 
@@ -1289,6 +1297,13 @@ export async function inTaskWriteTx<T>(
  * TRANSACTION context, so the authorization and state checks inside `act` see
  * exactly the row and the authority they depend on.
  */
+/** #5810: the refusal `refusal` of a task write, recorded first when the caller is a host key (`task_write`, with its code); returned for the caller to throw. */
+async function keyTaskWriteRefusal(ctx: Context, refusal: Error): Promise<Error> {
+  const key = appKeyCaller(ctx);
+  if (key) await recordedKeyCall(ctx.db as PrismaClient, key, 'task_write', () => Promise.reject(refusal), null).catch(() => undefined);
+  return refusal;
+}
+
 export async function mutateTask(
   ctx: Context,
   taskRef: string,
@@ -1304,7 +1319,9 @@ export async function mutateTask(
   instruction?: ActInstruction | null,
 ): Promise<TaskRow> {
   const readable = await loadReadableTask(ctx, taskRef);
-  if (!readable) throw notFound(taskRef);
+  // #5810 (cor:agt:070:07): no App key is admitted to a task write (resolveTaskActor needs a user and a key has none), so
+  // the key's whole call is this refusal, and a host key's refusal is recorded as a use, in a write of its own.
+  if (!readable) throw await keyTaskWriteRefusal(ctx, notFound(taskRef));
   // #2553: AT0 is the platform's own row; no operation changes it, and it reads as a task for every other purpose.
   if (readable.task.handle === PROJECT_ZERO_HANDLE) {
     throw taskError('TASK_PROJECT_ZERO_FIXED', 'AT0 ("No project") is the platform\'s reserved project; no operation changes it.', { taskId: taskRef });
@@ -1379,7 +1396,7 @@ export function refuseEnded(task: TaskRow, remedy?: string): void {
 // ── Mutations ─────────────────────────────────────────────────────────────
 
 /** #2646: the overrides of a clone; every field is optional, and a field left out keeps the source's value. */
-type CloneInput = Partial<Pick<CreateInput, 'title' | 'description' | 'source' | 'tags' | 'references' | 'closeSessionWhenDone' | 'finishWithChild' | 'priority' | 'properties' | 'requirements' | 'owner' | 'assignee' | 'status' | 'startBy' | 'finishBy' | 'project' | 'isProject' | 'parentTaskRef'>>;
+type CloneInput = Partial<Pick<CreateInput, 'title' | 'description' | 'source' | 'tags' | 'references' | 'closeSessionWhenDone' | 'finishWithChild' | 'endConditions' | 'priority' | 'properties' | 'requirements' | 'owner' | 'assignee' | 'status' | 'startBy' | 'finishBy' | 'project' | 'isProject' | 'parentTaskRef'>>;
 
 type CreateInput = {
   match?: boolean | null;
@@ -1404,6 +1421,8 @@ type CreateInput = {
   closeSessionWhenDone?: boolean | null;
   /** #5910: the platform finishes the task once every direct child is finished (cor:agt:050:08 exception). Default false. */
   finishWithChild?: boolean | null;
+  /** #4856: the end conditions a finish must meet (TaskEndCondition names). Default none. */
+  endConditions?: unknown;
   status?: string | null;
   /** #2553: make a top-level PROJECT (AT1, AT2, ...) instead of a task under AT0. Not with a parentTaskRef. #4997: also sets the project marker. */
   project?: boolean | null;
@@ -1427,6 +1446,8 @@ async function insertTask(
     tags: string[]; references?: TaskReference[]; startBy: Date | null; finishBy?: Date | null; closeSessionWhenDone: boolean; priority?: number;
     /** #5910: validated by the caller ({@link finishWithChildInput}); default false. */
     finishWithChild?: boolean;
+    /** #4856: validated by the caller ({@link endConditionsInput}); default none. */
+    endConditions?: TaskEndCondition[];
     requirements: Prisma.InputJsonObject | null; owner: TaskParty; assignee: TaskParty | null;
     /** #4291: already validated against `requirements` by the caller; set only here, at creation. */
     runSettings?: TaskRunSettings | null;
@@ -1497,6 +1518,7 @@ async function insertTask(
       finishBy: a.finishBy ?? null,
       closeSessionWhenDone: a.closeSessionWhenDone,
       finishWithChild: a.finishWithChild ?? false,
+      endConditions: a.endConditions ?? [],
       priority: a.priority ?? 1,
       status: a.status ?? 'pending',
       parentTaskId: parentId,
@@ -1579,6 +1601,7 @@ export async function createRootTaskForRun(
   const finishBy = parseFinishBy(input.finishBy);
   const closeSessionWhenDone = input.closeSessionWhenDone ?? false;
   const finishWithChild = finishWithChildInput(input.finishWithChild);
+  const endConditions = endConditionsInput(input.endConditions);
   const now = new Date();
   const evActor: EventActor = { userId: null, workerId: null, agentId: null, runId: run.id };
   const lockedAssignee = await partyWorkerForLock(principal, app.id, input.assignee);
@@ -1595,7 +1618,7 @@ export async function createRootTaskForRun(
     // #2162 (cor:agt:050:27 §4): never onto a worker that is resetting.
     await refuseResettingAssignee(tx, fresh.id, assignee?.workerId);
     const inserted = await insertTask(tx, {
-      app: fresh, parentId: null, title, description, source, tags, startBy, finishBy, closeSessionWhenDone, finishWithChild, requirements, owner, assignee,
+      app: fresh, parentId: null, title, description, source, tags, startBy, finishBy, closeSessionWhenDone, finishWithChild, endConditions, requirements, owner, assignee,
       created: { createdBy: null, createdByWorkerId: null, createdByAgentId: null, createdByRunId: run.id, updatedBy: null, updatedByWorkerId: null, updatedByAgentId: null },
       assigned: { assignedAt: now, assignedBy: null, assignedByWorkerId: null, assignedByAgentId: null },
       evActor,
@@ -1688,6 +1711,8 @@ type PreparedCreate = {
   startBy: Date | null; finishBy: Date | null; closeSessionWhenDone: boolean;
   /** #5910: the finishWithChild flag this create sets. */
   finishWithChild: boolean;
+  /** #4856: the end conditions this create states. */
+  endConditions: TaskEndCondition[];
   status: 'backlog' | 'pending';
   /** #2198: advice decided inside the write transaction, filed after it commits. */
   warn: TaskWarningCode[];
@@ -1769,6 +1794,7 @@ async function prepareTaskCreate(
   const finishBy = parseFinishBy(input.finishBy);
   const closeSessionWhenDone = input.closeSessionWhenDone ?? false;
   const finishWithChild = finishWithChildInput(input.finishWithChild);
+  const endConditions = endConditionsInput(input.endConditions);
   // #1754: backlog or pending — and a backlog task carries no assignee.
   const status = normalizeCreateStatus(input.status);
   if (input.match != null && typeof input.match !== 'boolean') throw badInput('match must be a boolean.');
@@ -1783,7 +1809,7 @@ async function prepareTaskCreate(
   const lockedAssignee = await partyWorkerForLock(ctx, app.id, input.assignee);
   return {
     input, parentRef, parentTaskId, app, actor, priority, title, description, source, tags, references, externalId, isProject,
-    startBy, finishBy, closeSessionWhenDone, finishWithChild, status, warn, lockedAssignee, refused,
+    startBy, finishBy, closeSessionWhenDone, finishWithChild, endConditions, status, warn, lockedAssignee, refused,
   };
 }
 
@@ -1924,7 +1950,7 @@ async function applyTaskCreate(
   const made = await insertTask(tx, {
     app, parentId: parentTaskId, project: input.project === true, isProject: p.isProject, title: p.title, description: p.description, source: p.source,
     externalId: p.externalId, tags: p.tags, references: p.references, startBy: p.startBy, finishBy: p.finishBy,
-    closeSessionWhenDone: p.closeSessionWhenDone, finishWithChild: p.finishWithChild, requirements, runSettings, properties, owner, assignee, status: p.status, priority: keepPriority ? p.priority : undefined, clonedFromId: p.clone?.sourceId ?? null,
+    closeSessionWhenDone: p.closeSessionWhenDone, finishWithChild: p.finishWithChild, endConditions: p.endConditions, requirements, runSettings, properties, owner, assignee, status: p.status, priority: keepPriority ? p.priority : undefined, clonedFromId: p.clone?.sourceId ?? null,
     created: createdStamp(txCtx), assigned: assignedStamp(txCtx, new Date()), evActor: eventActor(txCtx.userId), matchPending: input.match === true,
   });
   const row = await tx.agentTask.findUniqueOrThrow({ where: { id: made.id } });
@@ -2094,6 +2120,8 @@ export const agentTaskMutations = {
             value = input.closeSessionWhenDone ?? false; break;
           // #5910: an edit through the cor:agt:050:09 gate above; never part of an assignee's properties-only write.
           case 'finishWithChild': value = finishWithChildInput(input.finishWithChild); break;
+          // #4856: an edit through the same gate; the assignee alone never states its own end condition.
+          case 'endConditions': value = endConditionsInput(input.endConditions); break;
           // #2649 (cor:agt:050:09): a named list replaces the whole list, order kept; null or [] clears it.
           case 'references': value = taskReferencesInput(input.references); break;
         }
@@ -2164,7 +2192,11 @@ export const agentTaskMutations = {
    * interim).
    */
   createAgentTask: async (_: unknown, { input, instruction }: { input: CreateInput; instruction?: ActInstruction | null }, ctx: Context, info?: GraphQLResolveInfo) => {
-    const p = await prepareTaskCreate(ctx, input);
+    // #5810 (cor:agt:070:07): an App key is never admitted here (the actor needs a user), so its call is a refusal, recorded as a `task_write` use.
+    const createKey = appKeyCaller(ctx);
+    const p = createKey
+      ? await recordedKeyCall(ctx.db as PrismaClient, createKey, 'task_write', () => prepareTaskCreate(ctx, input), null)
+      : await prepareTaskCreate(ctx, input);
     // #3323: the direction arm a create may need (naming its priority, blockers or properties for another owner).
     p.actor = withInstruction(p.actor, instruction);
     const made = await inTaskWriteTx(ctx, p.app, p.actor, p.refused, async (tx, txCtx, app) => {
@@ -2338,6 +2370,13 @@ export const agentTaskMutations = {
     if (src.handle === PROJECT_ZERO_HANDLE) throw badInput('AT0 is the reserved "No project" project and cannot be cloned.');
     const ov: CloneInput = input ?? {};
     const named = <K extends keyof CloneInput>(k: K): boolean => ov[k] !== undefined;
+    // #4856 (gate ruling, issue comment 7353940207): only the source's owner chain sets or changes the stated end
+    // conditions on a clone, as on update; anyone else who may clone (its assignee, say) keeps the source's by omission.
+    // Asked here to refuse early, and again inside the write transaction (below), which decides.
+    const cloneOverrideRefused = () => taskError('TASK_NOT_OWNER', "Only the task's owner, a worker the owner reports to, or whoever manages the App, sets the end conditions of its clone; leave endConditions out to keep the source's.", { taskId });
+    if (ov.endConditions != null && !(await mayDirectTask(ctx.db as unknown as Prisma.TransactionClient, ctx, readable.app, readable.actor, src))) {
+      throw cloneOverrideRefused();
+    }
     // The parent: a parent the call names; else, when the call names none (parentTaskRef: null), a root; else the
     // source's own. A project stays a project, and a task under AT0 or under an ended parent goes under AT0.
     let parentTaskId: string | null = null;
@@ -2369,6 +2408,8 @@ export const agentTaskMutations = {
       references: named('references') ? ov.references : stored,
       closeSessionWhenDone: ov.closeSessionWhenDone ?? src.closeSessionWhenDone,
       finishWithChild: ov.finishWithChild ?? src.finishWithChild,
+      // #4856: left out or null keeps the source's conditions; a list (even empty) sets them.
+      endConditions: ov.endConditions ?? storedEndConditions(src.endConditions).map(endConditionName),
       priority: ov.priority ?? src.priority,
       properties: named('properties') ? ov.properties : (src.properties ?? undefined),
       requirements: named('requirements') ? ov.requirements : undefined,
@@ -2381,8 +2422,16 @@ export const agentTaskMutations = {
       propertiesCopied: !named('properties'),
       requirements: named('requirements') ? undefined : ((src.requirements as Prisma.JsonValue | null) ?? null),
     };
-    const made = await inTaskWriteTx(ctx, p.app, p.actor, p.refused, (tx, txCtx, app) => applyTaskCreate(tx, txCtx, app, p),
-      { lockWorkerIds: [p.lockedAssignee], taskGraph: 'shared' });
+    const made = await inTaskWriteTx(ctx, p.app, p.actor, p.refused, async (tx, txCtx, app) => {
+      // #4856 (LOCAL delta F1): the override's authority is judged under the transaction's authority anchors and the
+      // reportsTo graph lock, on the source's owner as it stands now, so a demotion or a chain change that lands after
+      // the early check above refuses here instead of writing the clone.
+      if (ov.endConditions != null) {
+        const owner = await tx.agentTask.findUnique({ where: { id: src.id }, select: { ownerWorkerId: true, ownerUserId: true } });
+        if (!owner || !(await mayDirectTask(tx, txCtx, app, readable.actor, owner))) throw cloneOverrideRefused();
+      }
+      return applyTaskCreate(tx, txCtx, app, p);
+    }, { lockWorkerIds: [p.lockedAssignee], taskGraph: 'shared' });
     if (made.queued) await matchAfterChange(ctx.db, p.app.id);
     const created = await afterTaskCreate(ctx, info, made.id, p.warn, made.row.assigneeWorkerId != null);
     if (p.actor.kind === 'worker' && ctx.sessionId) await touchSessionIfLive(ctx.db as never, ctx.sessionId, p.actor.workerId);
@@ -2711,6 +2760,9 @@ export const agentTaskMutations = {
       if (task.status !== 'started') {
         throw taskError('TASK_INVALID_TRANSITION', 'Start the task before finishing it.', { taskId, status: task.status });
       }
+      // #4856: the end conditions the task's owner stated must hold; judged after the assignee, ended and started checks
+      // and before any write, so a refusal leaves the task started and asks no session end.
+      await refuseUnmetEndConditions(tx, task);
       // #5036: a PR review seat with no verdict at its assigned head is not finished; judged before any write.
       await refuseSeatFinishWithoutVerdict(tx, task, outcome);
       // #2652 (cor:agt:050:30): the team's closed outcome set, read now, before any write; no set keeps any one word.
@@ -2890,11 +2942,39 @@ function finishWithChildInput(value: unknown): boolean {
   return value ?? false;
 }
 
+/**
+ * #4856: the endConditions input as stored words. Omitted, null or [] states none (how an update clears them); a list
+ * of TaskEndCondition names, each at most once; anything else is refused before any write.
+ */
+function endConditionsInput(value: unknown): TaskEndCondition[] {
+  if (value == null) return [];
+  if (!Array.isArray(value)) throw badInput('endConditions must be a list.');
+  const words = value.map((v) => {
+    const word = typeof v === 'string' && /^[A-Z_]+$/.test(v) ? v.toLowerCase() : null;
+    if (!word || !(TASK_END_CONDITIONS as readonly string[]).includes(word)) {
+      throw badInput(`endConditions items must be one of ${TASK_END_CONDITIONS.map(endConditionName).join(', ')}.`);
+    }
+    return word as TaskEndCondition;
+  });
+  if (new Set(words).size !== words.length) throw badInput('endConditions must not repeat a condition.');
+  return TASK_END_CONDITIONS.filter((c) => words.includes(c));
+}
+
 /** #5910: the first line of the summary of a task the platform finished for its children. */
 export const FINISHED_BY_CHILDREN_NOTE = 'Finished by its children';
 
 /** #5910: the outcome-set and review-seat refusals that leave a finishWithChild parent to its owner, never bypassed. */
-const AUTO_FINISH_REFUSALS: ReadonlySet<string> = new Set(['TASK_OUTCOME_NOT_IN_SET', 'TASK_OUTCOME_SET_UNUSABLE', 'SEAT_VERDICT_REQUIRED']);
+const AUTO_FINISH_REFUSALS: ReadonlySet<string> = new Set(['TASK_OUTCOME_NOT_IN_SET', 'TASK_OUTCOME_SET_UNUSABLE', 'SEAT_VERDICT_REQUIRED', 'TASK_END_CONDITION_UNMET']);
+
+/**
+ * #4856 (Holger's ruling (a); refusal shape Proposed, issue comment 7281346597): refuse a finish while a stated end
+ * condition does not hold, with TASK_END_CONDITION_UNMET naming only the unmet stated conditions. A task stating none
+ * finishes as before. Read-only; the caller holds the task row and the App task graph. Cancel and hand-back never call it.
+ */
+async function refuseUnmetEndConditions(tx: Prisma.TransactionClient, task: Pick<TaskRow, 'id' | 'appId' | 'endConditions'>): Promise<void> {
+  const unmet = await unmetEndConditions(tx, task, storedEndConditions(task.endConditions));
+  if (unmet.length) throw endConditionUnmet(task.id, unmet);
+}
 
 /**
  * #5910 (hrn:node:hadronmemory.com:specs:cor:agt:050:08, a second exception beside the carried finish; Holger's rulings
@@ -2943,6 +3023,8 @@ export async function finishParentsWithChildren(
     ]);
     if (children === 0 || unfinished > 0) break;
     try {
+      // #4856 (gate ruling Q4): a parent whose stated end condition does not hold is left started for its owner.
+      await refuseUnmetEndConditions(tx, parent);
       await refuseSeatFinishWithoutVerdict(tx, parent, outcome);
       await checkOutcomeInTeamSet(tx, args.txCtx, args.appId, outcome, (w) => TASK_OUTCOME_PATTERN.test(w));
     } catch (e) {
@@ -4068,6 +4150,8 @@ export const agentTaskFieldResolvers = {
       // #3867: the recheck of one request's rows is decided together (readableTasks), not once per row.
       return readableTask(ctx, t.id).then((task) => (task ? view(task) : null));
     },
+    /** #4856: the stated end conditions as TaskEndCondition names, in the closed set's order; [] states none. */
+    endConditions: (t: TaskRow) => storedEndConditions(t.endConditions).map(endConditionName),
     /** #2651 (cor:agt:050:29, :01): the latest hand-back, readable as the task is; null when never handed back. */
     handBack: (t: TaskRow) =>
       t.handBackReasonCode && t.handedBackAt

@@ -406,6 +406,28 @@ describe('task-number SQL parity (#2666)', () => {
   });
 });
 
+// #4856: the end-conditions CHECK, one expression shared by post-push (validated) and the migrations, which add it NOT
+// VALID and validate it alone so no scan of agent_tasks blocks writes (#2944, #5077 precedent).
+describe('task end-conditions SQL parity (#4856)', () => {
+  const read = (path: string) => readFileSync(new URL(`../../../prisma/${path}`, import.meta.url), 'utf8');
+  const checkOf = (sql: string) => /ADD CONSTRAINT chk_agent_tasks_end_conditions CHECK \(([\s\S]*?)\n\)/.exec(sql)?.[1];
+  it('the migration adds the invariants file\'s CHECK expression NOT VALID, and post-push includes the file', () => {
+    const source = read('agent-task-end-conditions-invariants.sql');
+    const migration = read('migrations/20261202190000_agent_task_end_conditions/migration.sql');
+    expect(checkOf(source)).toBeTruthy();
+    expect(checkOf(migration)).toBe(checkOf(source));
+    expect(migration).toMatch(/\n\) NOT VALID;\n$/);
+    expect(source).not.toContain('NOT VALID');
+    expect(read('post-push.sql')).toContain('\\ir agent-task-end-conditions-invariants.sql');
+  });
+  it('the next migration validates it, alone', () => {
+    const validate = read('migrations/20261202190100_agent_task_end_conditions_validate/migration.sql');
+    expect(validate.split('\n').filter((l) => l.trim() && !l.startsWith('--'))).toEqual([
+      'ALTER TABLE "agent_tasks" VALIDATE CONSTRAINT "chk_agent_tasks_end_conditions";',
+    ]);
+  });
+});
+
 // #2651: the hand-back columns' CHECK, one source shared with its migration.
 describe('task hand-back SQL parity (#2651)', () => {
   it('the hand-back migration carries a byte-identical copy of the invariants file', () => {
