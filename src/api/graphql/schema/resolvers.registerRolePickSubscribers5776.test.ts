@@ -110,7 +110,7 @@ describe('#5776 step 3: the subscriber route', () => {
       async () => { // the only ticker of that name is another App's: it never resolves here
         const o = await db.organization.create({ data: { id: generateId(), name: 'O3', urn: `o3-${generateId().toLowerCase()}.example` } });
         const oa = await db.app.create({ data: { id: generateId(), organizationId: o.id, name: 'Elsewhere', urn: `${o.urn}:team` } });
-        await mkTicker(oa.id);
+        await mkTicker(oa.id); // defaults: the same name and the code's alarm reason, so only the App differs
       },
     ]) {
       await db.ticker.deleteMany({ where: { appId: app.id } });

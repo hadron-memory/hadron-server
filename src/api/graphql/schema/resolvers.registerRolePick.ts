@@ -65,6 +65,9 @@ export const registerRolePickQueries = {
       //    carries the code as a reason and the worker's Agent chain selects that ticker by name (#5793). No role is
       //    searched by its name and the reporting line is never used. Eligibility is the matcher's (above); the Agent
       //    must be readable to the caller, so a subscription never grants a read and never perturbs the pick.
+      //    Deliberate (Holger, 2026-11-22, ruling 0270; Decided in cor:agt:110:05): the literal `coordinator`
+      //    fallback is gone. Until a role Agent selects a ticker carrying the code, a code with no step 1 or 2
+      //    candidate falls to the App's managers (step 4). Not a regression; there is no migration and no flag.
       const subscribers = await subscribedWorkerIds(tx, appId, states, agentOf, args.code);
       const readable: string[] = [];
       for (const id of subscribers) {
