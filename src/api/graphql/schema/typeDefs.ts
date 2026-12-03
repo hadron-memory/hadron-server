@@ -10757,7 +10757,7 @@ export const typeDefs = `#graphql
     teamComposition(appRef: ID!): TeamComposition!
     "Experimental register role picker: all readable workers tied at the nearest task depth, paged. Never assigns or routes."
     registerRoleCandidates(appRef: ID!, code: String!, limit: Int = 20, offset: Int = 0): RegisterRoleCandidatePage!
-    "Experimental: the routed pick for a register code: the named worker, else one role holder (matcher least-recently-assigned), else one coordinator-role holder, else the App's managers (shown only to a manager). Empty when nothing matches. Never assigns or delivers."
+    "Experimental: the routed pick for a register code: the named worker, else one role holder (matcher least-recently-assigned), else one worker whose role Agent subscribes to the code (least-recently-assigned), else the App's managers (shown only to a manager). Empty when nothing matches. Never assigns or delivers."
     registerRolePick(appRef: ID!, code: String!, workerRef: ID): RegisterRolePick!
     """
     #3287 — an App's event code register index, computed at read: every code the App's Team Agent's
