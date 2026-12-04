@@ -3,7 +3,11 @@
  * and, because the horizon is instance-wide, stalled other workers' horizon waits past their 20 s budget. These pins
  * hold the gate's contract without depending on the instance being quiet: they assert lock ordering and the guarded
  * transaction's commit status, never the horizon itself.
+ *
+ * Each pin runs the gate's code on a key of its own (`pinGate`): on the real key, the horizon files running in
+ * parallel hold the gate shared for 25-30 s each, and a pin's short exclusive wait lost to them (Babaya on #6119).
  */
+import { randomUUID } from 'node:crypto';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -17,6 +21,25 @@ import {
 } from './teamEventHorizon.js';
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+/** A lock of this test's own, on the same instance-wide `postgres` database as the real gate. */
+const pinGate = () => ({ key: `hadron-test:team-event-horizon-gate-pin:${randomUUID()}` });
+
+/** Requests for the gate under `key` that wait in Postgres's lock queue (a bigint advisory key, objsubid 1). */
+async function queuedRequests(key: string): Promise<number> {
+  const pg = new Client({ connectionString: process.env.DATABASE_URL });
+  await pg.connect();
+  try {
+    const { rows } = await pg.query<{ n: number }>(
+      `SELECT count(*)::int AS n FROM pg_locks l, (SELECT hashtextextended($1, 0) AS h) k
+        WHERE l.locktype = 'advisory' AND NOT l.granted AND l.objsubid = 1
+          AND l.classid::bigint = ((k.h >> 32) & 4294967295) AND l.objid::bigint = (k.h & 4294967295)`,
+      [key],
+    );
+    return rows[0].n;
+  } finally {
+    await pg.end();
+  }
+}
 
 /** A transaction in this worker's database that stays open for `holdMs`, as the large moves' does. */
 async function longTransaction(events: string[], holdMs: number, opened?: () => void): Promise<string> {
@@ -41,10 +64,11 @@ describe('#6101 the horizon gate', () => {
     const events: string[] = [];
     let opened!: () => void;
     const isOpen = new Promise<void>((resolve) => { opened = resolve; });
-    const mover = withLongTransactionGate(() => longTransaction(events, 1500, opened));
+    const pin = pinGate();
+    const mover = withLongTransactionGate(() => longTransaction(events, 1500, opened), undefined, pin);
     // A mover that fails before it opens ends the wait with its own error, not the test timeout.
     await Promise.race([isOpen, mover]);
-    const gate = await acquireTeamEventHorizonGate('shared', HORIZON_GATE_WAIT_MS);
+    const gate = await acquireTeamEventHorizonGate('shared', HORIZON_GATE_WAIT_MS, undefined, pin);
     try {
       events.push('horizon file in');
       const xid = await mover;
@@ -64,10 +88,11 @@ describe('#6101 the horizon gate', () => {
 
   it('a long transaction does not start while a horizon file holds the gate', async () => {
     const events: string[] = [];
-    const gate = await acquireTeamEventHorizonGate('shared', HORIZON_GATE_WAIT_MS);
+    const pin = pinGate();
+    const gate = await acquireTeamEventHorizonGate('shared', HORIZON_GATE_WAIT_MS, undefined, pin);
     let mover: Promise<string>;
     try {
-      mover = withLongTransactionGate(() => longTransaction(events, 10));
+      mover = withLongTransactionGate(() => longTransaction(events, 10), undefined, pin);
       // A negative timing check: it can only catch a gate granted too early, which is what it pins.
       await sleep(500);
       expect(events).toEqual([]);
@@ -80,13 +105,14 @@ describe('#6101 the horizon gate', () => {
   }, HORIZON_GATE_WAIT_MS);
 
   it('a wait that runs past its budget ends with the gate error, and the request leaves the queue', async () => {
-    const gate = await acquireTeamEventHorizonGate('shared', HORIZON_GATE_WAIT_MS);
+    const pin = pinGate();
+    const gate = await acquireTeamEventHorizonGate('shared', HORIZON_GATE_WAIT_MS, undefined, pin);
     try {
       const started = Date.now();
-      await expect(acquireTeamEventHorizonGate('exclusive', 300)).rejects.toThrow(/no exclusive hold within/);
+      await expect(acquireTeamEventHorizonGate('exclusive', 300, undefined, pin)).rejects.toThrow(/no exclusive hold within/);
       expect(Date.now() - started).toBeLessThan(LONG_TRANSACTION_GATE_WAIT_MS);
       // Had the timed-out request stayed queued, this second shared request would queue behind it.
-      const second = await acquireTeamEventHorizonGate('shared', 5_000);
+      const second = await acquireTeamEventHorizonGate('shared', 5_000, undefined, pin);
       await second.release();
     } finally {
       await gate.release();
@@ -94,29 +120,34 @@ describe('#6101 the horizon gate', () => {
   }, HORIZON_GATE_WAIT_MS);
 
   it('a test that times out while it waits leaves the queue, and its work never starts after the gate frees (LOCAL P2 at 8bdc128b)', async () => {
-    const gate = await acquireTeamEventHorizonGate('shared', HORIZON_GATE_WAIT_MS);
+    const pin = pinGate();
+    const gate = await acquireTeamEventHorizonGate('shared', HORIZON_GATE_WAIT_MS, undefined, pin);
     let ran = false;
     const aborted = new AbortController();
     let outcome: Promise<string>;
     try {
-      outcome = withLongTransactionGate(async () => { ran = true; }, aborted.signal).then(() => 'ran', (e: Error) => e.message);
+      outcome = withLongTransactionGate(async () => { ran = true; }, aborted.signal, pin).then(() => 'ran', (e: Error) => e.message);
       await sleep(300);
       const abortedAt = Date.now();
       aborted.abort();
       expect(await outcome).toMatch(/exclusive request was aborted while it waited/);
       // The abort itself ends the wait, not the wait budget running out later.
       expect(Date.now() - abortedAt).toBeLessThan(5_000);
+      // And it takes the request off the lock while the gate is still held: a backend blocked on a lock does not
+      // read its client's goodbye, so a request left queued would hold every later shared request behind it until
+      // its lock_timeout (Gravitus, blind delta at 848be183).
+      expect(await queuedRequests(pin.key)).toBe(0);
     } finally {
       await gate.release();
     }
     await sleep(500);
     expect(ran).toBe(false);
-    const second = await acquireTeamEventHorizonGate('exclusive', 5_000);
+    const second = await acquireTeamEventHorizonGate('exclusive', 5_000, undefined, pin);
     await second.release();
   }, HORIZON_GATE_WAIT_MS);
 
   it('a gate session lost while held fails its release instead of passing silently', async () => {
-    const gate = await acquireTeamEventHorizonGate('shared', HORIZON_GATE_WAIT_MS);
+    const gate = await acquireTeamEventHorizonGate('shared', HORIZON_GATE_WAIT_MS, undefined, pinGate());
     const killer = new Client({ connectionString: process.env.DATABASE_URL });
     await killer.connect();
     try {
