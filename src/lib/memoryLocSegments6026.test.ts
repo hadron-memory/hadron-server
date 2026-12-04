@@ -65,23 +65,39 @@ describe('#6026 narrowed to system: rows visited', () => {
     await db.$executeRawUnsafe('ANALYZE nodes');
   });
 
-  const explain = async (nodeTypes: string[]) => {
+  // Reachability, independent of density (as memoryLocSegments2836.test.ts): which index the planner PREFERS follows the
+  // indexes' page density and the table statistics, and earlier files in a worker leave both differently (a mostly empty
+  // partial index is priced above the full one whatever the query says). So the older indexes that could also serve the
+  // read are dropped inside a transaction that is rolled back, and sequential and bitmap scans are off: a predicate the
+  // planner cannot prove implies the partial index's WHERE clause then leaves no index scan of it, and the pin fails.
+  class Rollback extends Error {}
+  const explain = async (nodeTypes: string[], drop: string[]) => {
     const q = locSegmentsWalkSql({ memoryIds: [memoryId], excludeNodeIds: [], parent: 'chat', limit: 20, after: null, nodeTypes });
-    const rows = await db.$queryRaw<Array<{ 'QUERY PLAN': Array<{ Plan: PlanNode }> }>>(
-      Prisma.sql`EXPLAIN (ANALYZE, FORMAT JSON) ${q}`);
-    return flatten(rows[0]['QUERY PLAN'][0].Plan).filter((n) => n['Relation Name'] === 'nodes' && (n['Actual Loops'] ?? 0) > 0);
+    let scans: PlanNode[] = [];
+    await db.$transaction(async (tx) => {
+      for (const idx of drop) await tx.$executeRawUnsafe(`DROP INDEX IF EXISTS ${idx}`);
+      await tx.$executeRawUnsafe('SET LOCAL enable_seqscan = off');
+      await tx.$executeRawUnsafe('SET LOCAL enable_bitmapscan = off');
+      await tx.$executeRawUnsafe('SET LOCAL enable_sort = off');
+      const rows = await tx.$queryRaw<Array<{ 'QUERY PLAN': Array<{ Plan: PlanNode }> }>>(
+        Prisma.sql`EXPLAIN (ANALYZE, FORMAT JSON) ${q}`);
+      scans = flatten(rows[0]['QUERY PLAN'][0].Plan).filter((n) => n['Relation Name'] === 'nodes' && (n['Actual Loops'] ?? 0) > 0);
+      throw new Rollback();
+    }, { timeout: 30_000 }).catch((e) => { if (!(e instanceof Rollback)) throw e; });
+    return scans;
   };
 
   it('a system-only read scans the system index on every executed leg and filters out no chat row', async () => {
-    const scans = await explain(['system']);
+    // Only the system index may serve a read narrowed to system: the all-types and full indexes are out of the planner's choice.
+    const scans = await explain(['system'], ['nodes_memory_segment_key_all_types_idx', 'nodes_memory_segment_key_idx']);
     expect(scans.length).toBeGreaterThan(0);
     for (const s of scans) expect(s['Index Name']).toBe(INDEX);
     const removed = scans.reduce((sum, s) => sum + (s['Rows Removed by Filter'] ?? 0) * (s['Actual Loops'] ?? 1), 0);
     expect(removed).toBeLessThanOrEqual(20);
   });
 
-  it('control: another type keeps its older index, and the answer is right', async () => {
-    const scans = await explain(['task']);
+  it('control: another type is still served by its older index, and the answer is right', async () => {
+    const scans = await explain(['task'], ['nodes_memory_segment_key_all_types_idx', 'nodes_memory_segment_key_idx', INDEX]);
     expect(scans.length).toBeGreaterThan(0);
     for (const s of scans) expect(s['Index Name']).toBe('nodes_memory_segment_key_eligible_idx');
     const page = await readLocSegments(db, { memoryIds: [memoryId], excludeNodeIds: [], parent: 'chat', limit: 50, after: null, nodeTypes: ['task'] });
