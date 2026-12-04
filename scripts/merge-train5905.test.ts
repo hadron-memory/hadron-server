@@ -12,8 +12,8 @@ const batch = {
 };
 const CLEAN = JSON.stringify({ version: 1, unhandledErrors: 0 });
 const REPORTER = fileURLToPath(new URL('./merge-train-unhandled-reporter.mjs', import.meta.url));
-const ok = { status: 'PASS', failures: [] };
-const red = { status: 'FAIL', failures: [{ file: 'src/problem.test.ts', tests: ['breaks'] }] };
+const ok = { status: 'PASS', failures: [], executed: [{ file: 'src/problem.test.ts', tests: ['breaks'] }] };
+const red = { status: 'FAIL', failures: [{ file: 'src/problem.test.ts', tests: ['breaks'] }], executed: [{ file: 'src/problem.test.ts', tests: ['breaks'] }] };
 
 describe('#5905 train test', () => {
   it('records a passing batch with its tested head and wall time', async () => {
@@ -49,7 +49,7 @@ describe('#5905 train test', () => {
   });
   it('does not follow a half that fails for a different reason', async () => {
     const rebuild = vi.fn(async (prs: {number:number}[]) => ({ ...batch, merged: prs }));
-    const unrelated = { status: 'FAIL', failures: [{ file: 'src/other.test.ts', tests: ['unrelated'] }] };
+    const unrelated = { status: 'FAIL', failures: [{ file: 'src/other.test.ts', tests: ['unrelated'] }], executed: [{ file: 'src/other.test.ts', tests: ['unrelated'] }] };
     const runSuite = vi.fn(async (b: typeof batch) => {
       const ids = b.merged.map(p => p.number);
       if (ids.length === 6 || (ids.includes(2) && ids.includes(5))) return red;
@@ -112,8 +112,8 @@ describe('#5905 failure attribution', () => {
     expect(result.reason).toMatch(/base/);
   });
   it('preserves persistent test names when another failure in the same file flakes', async () => {
-    const first = { status: 'FAIL', failures: [{ file: 'src/problem.test.ts', tests: ['breaks', 'flakes'] }] };
-    const runSuite = vi.fn().mockResolvedValueOnce(first).mockResolvedValueOnce(red).mockResolvedValue(ok);
+    const first = { status: 'FAIL', failures: [{ file: 'src/problem.test.ts', tests: ['breaks', 'flakes'] }], executed: [{ file: 'src/problem.test.ts', tests: ['breaks', 'flakes'] }] };
+    const runSuite = vi.fn().mockResolvedValueOnce(first).mockResolvedValueOnce({ ...red, executed: first.executed }).mockResolvedValue(ok);
     const rebuild = vi.fn(async (prs: {number:number}[]) => ({ ...batch, merged: prs }));
     const result = await testTrain(batch, { runSuite, rebuild });
     expect(result.failures).toEqual(red.failures);
