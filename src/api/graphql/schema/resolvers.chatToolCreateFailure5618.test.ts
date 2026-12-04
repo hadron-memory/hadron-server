@@ -30,6 +30,7 @@ import {
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import * as Sentry from '@sentry/node';
 import { db } from '../../../integrations/db/client.js';
+import { Prisma } from '../../../generated/prisma/index.js';
 import { cleanDb } from '../../../test/helpers.js';
 import { generateId } from '../../../lib/id.js';
 import { createTelegramToolConnection, deleteTelegramToolConnection } from '../../../lib/telegramClient.js';
@@ -520,6 +521,51 @@ describe('a refused create whose tool id a TERMINAL intent already names records
     expect((await db.chatToolTeardownIntent.findUniqueOrThrow({ where: { id: unrelated.id } })).state).toBe('PENDING');
     expect((await db.chatToolTeardownIntent.findUniqueOrThrow({ where: { id: newer.id } })).state).toBe('PENDING');
     expect((await db.chatToolTeardownIntent.findUniqueOrThrow({ where: { id: older.id } })).state).toBe('CAPPED');
+  });
+
+  it('a PENDING intent committing for one key between the candidate read and its update skips that key; every other key still requeues (LOCAL delta P2, #6078)', async () => {
+    const racing = await seedTerminalIntent('telegram', 'tool-race2-tg', 'CAPPED');
+    const other = await seedTerminalIntent('slack', 'tool-race2-sl', 'CAPPED');
+    const original = db.$queryRaw.bind(db) as (...args: unknown[]) => Promise<unknown>;
+    let reads = 0;
+    const spy = vi.spyOn(db, '$queryRaw').mockImplementation((async (...args: unknown[]) => {
+      const out = await original(...args);
+      if (++reads === 1) { // right after the candidate read: a refused create's fresh PENDING intent commits for the telegram key
+        await db.chatToolTeardownIntent.create({ data: { id: generateId(), kind: 'telegram', provider: 'telegram', toolConnectionId: 'tool-race2-tg', connectionId: null, state: 'PENDING', attempts: 0 } });
+      }
+      return out;
+    }) as never);
+    try {
+      expect(await requeueCappedChatToolTeardowns(db, { all: true })).toBe(1);
+    } finally {
+      spy.mockRestore();
+    }
+    expect((await db.chatToolTeardownIntent.findUniqueOrThrow({ where: { id: racing.id } })).state).toBe('CAPPED');
+    expect((await db.chatToolTeardownIntent.findUniqueOrThrow({ where: { id: other.id } })).state).toBe('PENDING');
+  });
+
+  it('the unique violation of the PENDING key skips ONLY that row (a concurrent uncommitted insert surfaces it at the update), any other fault is rethrown', async () => {
+    const a = await seedTerminalIntent('telegram', 'tool-viol-tg', 'CAPPED');
+    const b = await seedTerminalIntent('slack', 'tool-viol-sl', 'CAPPED');
+    const original = db.$queryRaw.bind(db) as (...args: unknown[]) => Promise<unknown>;
+    const failWith = (error: Error) => {
+      let calls = 0;
+      return vi.spyOn(db, '$queryRaw').mockImplementation((async (...args: unknown[]) => {
+        if (++calls === 2) throw error; // the first per-row UPDATE (call 1 is the candidate read)
+        return original(...args);
+      }) as never);
+    };
+    const violation = new Prisma.PrismaClientKnownRequestError('unique', { code: 'P2010', clientVersion: 'test', meta: { code: '23505' } });
+    const spy = failWith(violation);
+    try {
+      expect(await requeueCappedChatToolTeardowns(db, { all: true })).toBe(1); // one key skipped, the other requeued
+    } finally { spy.mockRestore(); }
+    const states = [(await db.chatToolTeardownIntent.findUniqueOrThrow({ where: { id: a.id } })).state, (await db.chatToolTeardownIntent.findUniqueOrThrow({ where: { id: b.id } })).state].sort();
+    expect(states).toEqual(['CAPPED', 'PENDING']);
+    const other = failWith(new Error('some other database fault'));
+    try {
+      await expect(requeueCappedChatToolTeardowns(db, { all: true })).rejects.toThrow('some other database fault');
+    } finally { other.mockRestore(); }
   });
 });
 

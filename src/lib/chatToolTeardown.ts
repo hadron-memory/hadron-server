@@ -404,18 +404,41 @@ export async function chatToolTeardownSweepTick(
  */
 export async function requeueCappedChatToolTeardowns(db: PrismaClient, opts: { id: string } | { all: true }): Promise<number> {
   const where = 'id' in opts ? Prisma.sql`c.id = ${opts.id} AND` : Prisma.empty;
-  // ONE row per (kind, tool id): the newest capped one. Two capped rows for a key (an old one and a fresh intent that capped too,
-  // #5629) must not both go PENDING in one statement, or the PENDING-only unique index raises 23505 and rolls the batch back.
-  const rows = await db.$queryRaw<Array<{ id: string }>>`
-    UPDATE chat_tool_teardown_intents SET state = 'PENDING', attempts = 0, last_attempt_at = NULL, capped_at = NULL
-    WHERE state = 'CAPPED' AND id IN (
-      SELECT DISTINCT ON (c.kind, c.tool_connection_id) c.id FROM chat_tool_teardown_intents c
-      WHERE ${where} c.state = 'CAPPED'
-        AND NOT EXISTS (SELECT 1 FROM chat_tool_teardown_intents p
-                        WHERE p.kind = c.kind AND p.tool_connection_id = c.tool_connection_id AND p.state = 'PENDING')
-      ORDER BY c.kind, c.tool_connection_id, c.created_at DESC, c.id DESC)
-    RETURNING id`;
-  return rows.length;
+  // ONE candidate per (kind, tool id): the newest capped one, for a key with no PENDING row. Two capped rows for a key (an old
+  // one and a fresh intent that capped too, #5629) must not both go PENDING.
+  const candidates = await db.$queryRaw<Array<{ id: string }>>`
+    SELECT DISTINCT ON (c.kind, c.tool_connection_id) c.id FROM chat_tool_teardown_intents c
+    WHERE ${where} c.state = 'CAPPED'
+      AND NOT EXISTS (SELECT 1 FROM chat_tool_teardown_intents p
+                      WHERE p.kind = c.kind AND p.tool_connection_id = c.tool_connection_id AND p.state = 'PENDING')
+    ORDER BY c.kind, c.tool_connection_id, c.created_at DESC, c.id DESC`;
+  // One statement per row: a fresh PENDING intent committing for a key between the read and its update (a refused create, #5629)
+  // makes THAT row's update raise 23505 on the PENDING-only unique index, and the key is already being retried, so it is skipped;
+  // every other key still requeues (a single bulk UPDATE would roll the whole batch back, LOCAL delta P2 at 3a9b0bd9).
+  let requeued = 0;
+  for (const { id } of candidates) {
+    try {
+      const rows = await db.$queryRaw<Array<{ id: string }>>`
+        UPDATE chat_tool_teardown_intents SET state = 'PENDING', attempts = 0, last_attempt_at = NULL, capped_at = NULL
+        WHERE id = ${id} AND state = 'CAPPED'
+          AND NOT EXISTS (SELECT 1 FROM chat_tool_teardown_intents p
+                          WHERE p.kind = chat_tool_teardown_intents.kind AND p.tool_connection_id = chat_tool_teardown_intents.tool_connection_id
+                            AND p.state = 'PENDING')
+        RETURNING id`;
+      requeued += rows.length;
+    } catch (error) {
+      if (!isPendingKeyViolation(error)) throw error;
+    }
+  }
+  return requeued;
+}
+
+/** The unique violation of the PENDING-only key (a raw statement surfaces it as P2010 with SQLSTATE 23505, or as P2002). Nothing else. */
+function isPendingKeyViolation(error: unknown): boolean {
+  if (!(error instanceof Prisma.PrismaClientKnownRequestError)) return false;
+  if (error.code === 'P2002') return true;
+  const meta = error.meta as { code?: unknown; message?: unknown } | undefined;
+  return error.code === 'P2010' && meta?.code === '23505';
 }
 
 /** The capped intents (or just the one named by `id`, when it is capped), for an operator: ids and handles only (never a token), oldest cap first. */
