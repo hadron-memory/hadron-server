@@ -5,6 +5,9 @@
  * by `bindPresentedSession` (src/middleware/auth.ts), carried on that request as `requestSession.refused`, and folded by
  * `mcpRequestSessionContext` into the flag the person's-run gates refuse (cor:dmo:050:12). The same owner on the same
  * transport with no header, or with their own session, reads and launches.
+ *
+ * #5955 F7: `call()` fails on a JSON-RPC error instead of reading a missing result as '', the `initialized` notification's
+ * status is asserted, and a second refusal cause (a session id that names nothing) is exercised beside another user's.
  */
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from 'vitest';
 import { createServer as createHttpServer, type Server } from 'node:http';
@@ -87,7 +90,10 @@ async function open(): Promise<string> {
   expect(res.status).toBe(200);
   const id = res.headers.get('mcp-session-id')!;
   await res.text();
-  await post({ jsonrpc: '2.0', method: 'notifications/initialized' }, { mcpSession: id });
+  const initialized = await post({ jsonrpc: '2.0', method: 'notifications/initialized' }, { mcpSession: id });
+  // A notification has no response body: the transport accepts it with 202.
+  expect(initialized.status).toBe(202);
+  await initialized.text();
   return id;
 }
 let rpc = 10;
@@ -96,14 +102,24 @@ async function call(mcpSession: string, name: string, args: Record<string, unkno
   expect(res.status).toBe(200);
   const raw = await res.text();
   const data = raw.split('\n').find((l) => l.startsWith('data:'))?.slice(5) ?? raw;
-  return (JSON.parse(data).result?.content?.[0]?.text ?? '') as string;
+  const message = JSON.parse(data) as { error?: { code: number; message: string }; result?: { content?: Array<{ text?: string }> } };
+  // A protocol failure must read as one, not as an empty answer that fails a string comparison later.
+  if (message.error) throw new Error(`JSON-RPC error ${message.error.code}: ${message.error.message}`);
+  const text = message.result?.content?.[0]?.text;
+  if (typeof text !== 'string') throw new Error(`tools/call ${name} returned no text content: ${data}`);
+  return text;
 }
 
+/** The two causes `bindPresentedSession` refuses that this file exercises: another user's session, and an id naming none. */
+const refusedCauses = (): Array<[string, string]> => [['another user\'s session', foreignSession], ['a session id that names nothing', generateId()]];
+
 describe('#5454 item 5: real MCP auth refuses a session binding, and the person\'s-run gates see it', () => {
-  it('hadron_get_run: the owner reads the run, and with another user\'s session header on that request reads nothing', async () => {
+  it('hadron_get_run: the owner reads the run, and with a refused session header on that request reads nothing', async () => {
     const m = await open();
     expect(await call(m, 'hadron_get_run', { ref: runId })).toContain(`Run ${runId}`);
-    expect(await call(m, 'hadron_get_run', { ref: runId }, foreignSession)).toBe('Run not found.');
+    for (const [cause, header] of refusedCauses()) {
+      expect(await call(m, 'hadron_get_run', { ref: runId }, header), cause).toBe('Run not found.');
+    }
     // The refusal is request-local: the next request without the header reads again, and the owner's own session binds.
     expect(await call(m, 'hadron_get_run', { ref: runId })).toContain(`Run ${runId}`);
     expect(await call(m, 'hadron_get_run', { ref: runId }, ownSession)).toContain(`Run ${runId}`);
@@ -111,7 +127,9 @@ describe('#5454 item 5: real MCP auth refuses a session binding, and the person\
 
   it('hadron_run_task: the refused binding starts no run; the owner\'s own session launches', async () => {
     const m = await open();
-    expect(await call(m, 'hadron_run_task', { urn: entryUrn, appRef: appId }, foreignSession)).toBe('Could not start run: Forbidden');
+    for (const [cause, header] of refusedCauses()) {
+      expect(await call(m, 'hadron_run_task', { urn: entryUrn, appRef: appId }, header), cause).toBe('Could not start run: Forbidden');
+    }
     expect(await db.appRun.count()).toBe(1);
     expect(await call(m, 'hadron_run_task', { urn: entryUrn, appRef: appId }, ownSession)).toMatch(/^Run started: /);
     expect(await db.appRun.count()).toBe(2);

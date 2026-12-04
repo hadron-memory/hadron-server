@@ -32,7 +32,7 @@ import { fetchWebPage } from '../../../lib/webFetch.js';
 import { db } from '../../../integrations/db/client.js';
 import { cleanDb } from '../../../test/helpers.js';
 import { generateId } from '../../../lib/id.js';
-import { serveAgentBootPrompt } from '../../../test/servedBootPrompt.js';
+import { personalApp, type PersonalApp } from '../../../test/personalAppFixture.js';
 import { mintAppRun } from '../../../jobs/appRuns.js';
 import { composeAppRunUrn } from '../../../lib/entityRef/appRunRef.js';
 import { isOwnedBy } from '../../../lib/owner.js';
@@ -59,20 +59,8 @@ afterEach(() => {
 const Q = resolvers.Query as Record<string, (...a: unknown[]) => Promise<any>>;
 const M = resolvers.Mutation as Record<string, (...a: unknown[]) => Promise<any>>;
 
-type Person = { user: { id: string }; app: { id: string }; agent: { id: string }; memory: { id: string }; entryUrn: string; entryId: string; handle: string };
-
-/** A person with their own App, Agent and the App's own memory (class app, owned by them), and a runnable entry in it. */
-async function person(handle: string): Promise<Person> {
-  const user = await db.user.create({ data: { handle } });
-  const app = await db.app.create({ data: { name: `${handle} app`, urn: `${handle}:app`, ownerUserId: user.id } });
-  const agent = await db.agent.create({ data: { name: `${handle} agent`, urn: `${handle}:agent`, ownerUserId: user.id } });
-  await db.appAgent.create({ data: { appId: app.id, agentId: agent.id } });
-  await serveAgentBootPrompt(db, agent.id, 'Test boot prompt.');
-  const memory = await db.memory.create({ data: { name: `${handle} flow`, urn: `${handle}:flow`, class: 'app', appId: app.id, ownerUserId: user.id } });
-  await db.agentMemoryItem.create({ data: { agentId: agent.id, memoryId: memory.id, role: 'read-write' } });
-  const entry = await db.node.create({ data: { id: generateId(), memoryId: memory.id, loc: 'entry', name: 'Entry', isRunnable: true, nodeType: 'task', content: 'Say ok.' } });
-  return { user, app, agent, memory, entryUrn: `hrn:node:${handle}:flow:entry`, entryId: entry.id, handle };
-}
+type Person = PersonalApp;
+const person = (handle: string): Promise<Person> => personalApp(db, handle);
 
 const as = (userId: string, extra: Record<string, unknown> = {}) => ({ db, userId, roles: [], clientId: `user:${userId}`, ...extra }) as unknown as Context;
 const appKey = (p: Person) => ({ db, appId: p.app.id, roles: [], clientId: `app:${p.app.id}` }) as unknown as Context;
