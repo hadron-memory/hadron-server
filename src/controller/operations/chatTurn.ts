@@ -78,7 +78,10 @@ export const chatTurnDeps: {
   generateJudge: (resolved: ResolvedAiConfig, req: { system: string; prompt: string; maxTokens: number; timeoutMs: number }) => Promise<LlmResult>;
   preflight: (resolved: ResolvedAiConfig) => void;
   now: () => number;
+  /** How often a turn still being served renews its claim, well inside the expiry bound. */
+  heartbeatMs: number;
 } = {
+  heartbeatMs: 15_000,
   generateTurn: generateChatTurn,
   generateJudge: generateJudgeText,
   preflight: assertModelBuildable,
@@ -284,6 +287,57 @@ function openResult(stored: unknown, enc: MemoryEncryptionInfo): Record<string, 
   return (holder.data as Record<string, unknown> | null) ?? null;
 }
 
+/**
+ * Store a finished row. The result is sealed under the memory's encryption state NOW, not the one read before the model
+ * call: the memory row is held FOR SHARE, so an encryption either committed already (we seal, or drop the text when its
+ * key is not in this request) or waits for this write and then clears it.
+ */
+async function storeOutcome(
+  db: Context['db'],
+  memoryId: string,
+  rowId: string,
+  data: { state: State; errorCode: string | null; messageId: string | null; result: Record<string, unknown> | null },
+): Promise<ChatTurn> {
+  const { result, ...fields } = data;
+  return db.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM memories WHERE id = ${memoryId} FOR SHARE`;
+    const enc = await getMemoryEncryptionInfo(tx, memoryId);
+    let sealed: Prisma.InputJsonValue | undefined;
+    if (result) {
+      try {
+        sealed = sealResult(result, enc);
+      } catch (e) {
+        if (!(e instanceof GraphQLError)) throw e;
+      }
+    }
+    // Fenced: a row already expired (or otherwise finished) is never written back.
+    await tx.chatTurn.updateMany({
+      where: { id: rowId, state: { in: ['PENDING', 'RUNNING'] } },
+      data: { ...fields, ...(sealed !== undefined ? { result: sealed } : {}) },
+    });
+    return tx.chatTurn.findUniqueOrThrow({ where: { id: rowId } });
+  }, { timeout: 15_000 });
+}
+
+/** Renew an in-flight claim on the DB clock. False: the row is no longer in flight. */
+async function renewClaim(db: Context['db'], id: string): Promise<boolean> {
+  return (await db.$executeRaw`UPDATE chat_turns SET updated_at = now() AT TIME ZONE 'UTC' WHERE id = ${id} AND state IN ('PENDING', 'RUNNING')`) === 1;
+}
+
+/**
+ * Renew the claim while `serve` runs: applying the reply has no deadline of its own, so age alone must only expire a
+ * turn whose process stopped serving it.
+ */
+async function keepingClaim<T>(db: Context['db'], id: string, serve: () => Promise<T>): Promise<T> {
+  const beat = setInterval(() => { void renewClaim(db, id).catch(() => undefined); }, chatTurnDeps.heartbeatMs);
+  beat.unref();
+  try {
+    return await serve();
+  } finally {
+    clearInterval(beat);
+  }
+}
+
 /** A row in flight past the deadline can no longer be running: it becomes UNKNOWN (never re-sent), judged on the DB clock. */
 async function expireStale(db: Prisma.TransactionClient | Context['db'], where: { rootId: string; kind?: ChatTurnKind; id?: string }): Promise<void> {
   const secs = CHAT_TURN_LIMITS.staleAfterSeconds;
@@ -339,9 +393,16 @@ interface Holding { kind: 'app' | 'org'; id: string; at: { resetAt: string }; am
 async function reserveTokens(db: Context['db'], appId: string, orgId: string, amount: number): Promise<Holding[] | null> {
   const appRes = await reserveQuota(db, 'app', appId, 'llm.tokens', defaultQuotaLimit('app', 'llm.tokens'), amount);
   if (!appRes) return null;
-  const orgRes = await reserveQuota(db, 'org', orgId, 'llm.tokens', defaultQuotaLimit('org', 'llm.tokens'), amount);
+  const giveAppBack = () => settleReservation(db, 'app', appId, 'llm.tokens', -amount, appRes);
+  let orgRes: Awaited<ReturnType<typeof reserveQuota>>;
+  try {
+    orgRes = await reserveQuota(db, 'org', orgId, 'llm.tokens', defaultQuotaLimit('org', 'llm.tokens'), amount);
+  } catch (e) {
+    await giveAppBack();
+    throw e;
+  }
   if (!orgRes) {
-    await settleReservation(db, 'app', appId, 'llm.tokens', -amount, appRes);
+    await giveAppBack();
     return null;
   }
   return [{ kind: 'app', id: appId, at: appRes, amount }, { kind: 'org', id: orgId, at: orgRes, amount }];
@@ -426,33 +487,45 @@ export async function runChatTurn(
   const { row, claimed } = await claim(ctx.db, chat.root.id, userId, 'TURN', clientKey);
   if (!claimed) return replayTurn(ctx, row, chat.enc);
 
+  return keepingClaim(ctx.db, row.id, () => serveTurn(ctx, { chatId, userMessage }, { chat, resolved, userId, appId, orgId, row, started }));
+}
+
+/** The claimed turn, from the rate check to the stored outcome. */
+async function serveTurn(
+  ctx: Context,
+  { chatId, userMessage }: { chatId: string; userMessage: string },
+  { chat, resolved, userId, appId, orgId, row, started }: {
+    chat: LocatedChat; resolved: Awaited<ReturnType<typeof resolveTurnConfig>>; userId: string; appId: string; orgId: string; row: ChatTurn; started: number;
+  },
+): Promise<ChatTurnOutcome> {
   // Before the user message: a refusal here gives the key back and writes nothing.
   let held: Holding[] | null = null;
+  let userMessageWritten = false;
   const reserved = CHAT_TURN_LIMITS.outputTokens + estimateTokens(userMessage.length + CHAT_TURN_LIMITS.historyChars);
   let compiled: { systemMessage: string; tools: ChatTurnRequest['tools']; messageHistory: ChatTurnMessage[] };
   try {
     await admitChatTurnRate(ctx.db, CHAT_TURN_CLASS, { userId, appId });
     held = await reserveTokens(ctx.db, appId, orgId, reserved);
     if (!held) throw quotaExceeded();
-    compiled = await chatMutations.sendChatMessage({}, { chatId, userMessage }, ctx) as typeof compiled;
+    compiled = await chatMutations.sendChatMessage({}, { chatId, userMessage, onUserMessageWritten: () => { userMessageWritten = true; } }, ctx) as typeof compiled;
   } catch (e) {
     if (held) await settleTokens(ctx.db, held, 0);
-    await releaseClaim(ctx.db, row.id);
+    // Once the user message exists the key is spent: releasing it would let the same send write it again.
+    if (userMessageWritten) {
+      await storeOutcome(ctx.db, chat.root.memoryId, row.id, { state: 'FAILED', errorCode: 'INTERNAL_ERROR', messageId: null, result: null });
+    } else {
+      await releaseClaim(ctx.db, row.id);
+    }
     throw e;
   }
   const holdings: Holding[] = held!;
 
   const finish = async (state: State, data: { errorCode?: string | null; result?: Record<string, unknown> | null; messageId?: string | null }) => {
-    const updated = await ctx.db.chatTurn.update({
-      where: { id: row.id },
-      data: {
-        state,
-        errorCode: data.errorCode ?? null,
-        messageId: data.messageId ?? null,
-        ...(data.result ? { result: sealResult(data.result, chat.enc) } : {}),
-      },
-    });
-    return turnOutcome(updated, chat.enc, false);
+    const result = data.result ?? null;
+    const stored = await storeOutcome(ctx.db, chat.root.memoryId, row.id, { state, errorCode: data.errorCode ?? null, messageId: data.messageId ?? null, result });
+    // The caller who ran the turn gets its answer even when none could be kept.
+    const response = state === 'APPLIED' && stored.state === 'APPLIED' ? result : null;
+    return { turnId: stored.id, state: stored.state, replayed: false, response, assistantMessageId: stored.messageId, errorCode: stored.errorCode };
   };
 
   const toolsOffered = !!compiled.tools && providerSupportsTools(resolved.config);
@@ -465,7 +538,15 @@ export async function runChatTurn(
   const estimate = CHAT_TURN_LIMITS.outputTokens +
     estimateTokens(system.length + messages.reduce((n, m) => n + m.content.length, 0) + (tools ? JSON.stringify(tools).length : 0));
   if (estimate > reserved) {
-    const extra = await reserveTokens(ctx.db, appId, orgId, estimate - reserved);
+    let extra: Holding[] | null;
+    try {
+      extra = await reserveTokens(ctx.db, appId, orgId, estimate - reserved);
+    } catch (e) {
+      // The user message is written: the turn ends here rather than staying in flight with tokens held.
+      await settleTokens(ctx.db, holdings, 0);
+      await finish('FAILED', { errorCode: 'INTERNAL_ERROR' });
+      throw e;
+    }
     if (!extra) {
       await settleTokens(ctx.db, holdings, 0);
       return finish('FAILED', { errorCode: 'QUOTA_EXCEEDED' });
@@ -516,6 +597,9 @@ export async function runChatTurn(
   const toolResponse = redact(input, keySecrets(resolved)) as Record<string, unknown>;
 
   let assistantMessageId: string | null = null;
+  // Expired while the model answered (this process stalled past the bound): another turn may hold the chat now.
+  if (!(await renewClaim(ctx.db, row.id))) return replayTurn(ctx, row, chat.enc);
+
   try {
     const response = await chatMutations.processChatResponse(
       {}, { chatId, toolResponse, onAssistantMessage: (id) => { assistantMessageId = id; } }, ctx,
@@ -595,7 +679,10 @@ function firstJsonObject(text: string): string | null {
 }
 
 function judgeOutcome(row: ChatTurn, enc: MemoryEncryptionInfo, replayed: boolean): ChatJudgeOutcome {
-  const verdict = row.state === 'APPLIED' ? openResult(row.result, enc) : null;
+  return verdictOutcome(row, row.state === 'APPLIED' ? openResult(row.result, enc) : null, replayed);
+}
+
+function verdictOutcome(row: ChatTurn, verdict: Record<string, unknown> | null, replayed: boolean): ChatJudgeOutcome {
   const score = typeof verdict?.score === 'number' ? verdict.score : null;
   return {
     judgeId: row.id,
@@ -672,11 +759,9 @@ export async function judgeChatReply(
   const holdings: Holding[] = held!;
 
   const finish = async (state: State, data: { errorCode?: string | null; result?: Record<string, unknown> | null }) => {
-    const updated = await ctx.db.chatTurn.update({
-      where: { id: row.id },
-      data: { state, errorCode: data.errorCode ?? null, messageId, ...(data.result ? { result: sealResult(data.result, chat.enc) } : {}) },
-    });
-    return judgeOutcome(updated, chat.enc, false);
+    const result = data.result ?? null;
+    const stored = await storeOutcome(ctx.db, chat.root.memoryId, row.id, { state, errorCode: data.errorCode ?? null, messageId, result });
+    return verdictOutcome(stored, state === 'APPLIED' && stored.state === 'APPLIED' ? result : null, false);
   };
 
   const timeoutMs = Math.min(CHAT_TURN_LIMITS.modelCallMs, CHAT_TURN_LIMITS.requestMs - (chatTurnDeps.now() - started));

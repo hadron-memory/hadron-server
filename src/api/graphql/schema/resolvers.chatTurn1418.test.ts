@@ -13,11 +13,37 @@ import { encryptToken } from '../../../lib/tokenCrypto.js';
 import { serveEveryAgent } from '../../../test/servedBootPrompt.js';
 import { typeDefs } from './typeDefs.js';
 import { memoryMutations } from './resolvers.mutation.memory.js';
+import { chatMutations } from './resolvers.mutation.chat.js';
 import { generateDataKey } from '../../../lib/crypto.js';
 import { encryptNodeFieldsWithKey } from '../../../lib/nodeCrypto.js';
 import { encryptWithSecret } from '../../../test/encryptMemoryWithSecret.js';
 import { withTestOperationKey } from '../../../test/operationKey.js';
 
+/** Set by a pin to make the Nth organization quota reservation of a request throw (0: never). */
+const orgReserve = vi.hoisted(() => ({ throwOnCall: 0, calls: 0 }));
+vi.mock('../../../jobs/appRuns.js', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../../../jobs/appRuns.js')>();
+  return {
+    ...real,
+    reserveQuota: async (...args: Parameters<typeof real.reserveQuota>) => {
+      if (args[1] === 'org' && ++orgReserve.calls === orgReserve.throwOnCall) throw new Error('synthetic counter fault');
+      return real.reserveQuota(...args);
+    },
+  };
+});
+/** Set by a pin to make the chat's write gate refuse. */
+const writeGate = vi.hoisted(() => ({ deny: false }));
+vi.mock('./resolvers.helpers.js', async (importOriginal) => {
+  const real = await importOriginal<typeof import('./resolvers.helpers.js')>();
+  const { GraphQLError } = await import('graphql');
+  return {
+    ...real,
+    requireMemoryWriteAccess: async (...args: Parameters<typeof real.requireMemoryWriteAccess>) => {
+      if (writeGate.deny) throw new GraphQLError('read only', { extensions: { code: 'FORBIDDEN' } });
+      return real.requireMemoryWriteAccess(...args);
+    },
+  };
+});
 vi.mock('../../../integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../../../integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));
 
@@ -93,6 +119,9 @@ beforeEach(async () => {
   turnCalls = [];
   judgeCalls = [];
   restore = [];
+  orgReserve.throwOnCall = 0;
+  orgReserve.calls = 0;
+  writeGate.deny = false;
   await cleanDb(db);
   org = await db.organization.create({ data: { id: generateId(), name: 'org-1418', urn: 'org-1418' } });
   admin = await db.user.create({ data: { githubId: 14180, githubUsername: 'admin-1418', roles: ['READER'] } });
@@ -644,5 +673,210 @@ describe('#1418 A5 — encrypting a memory leaves no plaintext stored answer beh
     expect(completion).toHaveBeenCalled();
     expect((await db.memory.findUniqueOrThrow({ where: { id: memory.id } })).isEncrypted).toBe(true);
     expect((await db.chatTurn.findUniqueOrThrow({ where: { id: plain.id } })).result).toBeNull();
+  });
+});
+
+describe('#1418 a result is sealed under the memory\'s encryption state at the time it is stored', () => {
+  const PLAIN = 'SYNTHETIC-LATE-ANSWER';
+  /** Encryption commits while the request is in flight: it holds the memory row, as encryptMemory's flip does. */
+  async function encryptWhileHeld(chatId: string): Promise<{ done: Promise<unknown> }> {
+    const { memoryId } = await chatNodeByLocOrThrow(db, chatId);
+    let locked!: () => void;
+    const isLocked = new Promise<void>((r) => { locked = r; });
+    const done = db.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM memories WHERE id = ${memoryId} FOR UPDATE`;
+      await tx.memory.update({ where: { id: memoryId }, data: { isEncrypted: true } });
+      locked();
+      await new Promise((r) => setTimeout(r, 750));
+    }, { timeout: 10_000 });
+    await isLocked;
+    // Wrapped: returning the promise itself would make this function wait for the commit.
+    return { done };
+  }
+
+  it('judge: encryption that commits during the call leaves no plaintext verdict', async () => {
+    await fakeTurn();
+    const chatId = await startChat(admin.id);
+    const t = await turn(ctxFor(admin.id), chatId, 'Hi', 'late-t');
+    let encrypting!: Promise<unknown>;
+    await fakeJudge(async () => {
+      encrypting = (await encryptWhileHeld(chatId)).done;
+      return { text: `{"score": 1, "rationale": "${PLAIN}"}`, tokensIn: 1, tokensOut: 1, provider: 'openai', model: 'gpt-x' };
+    });
+    await judge(ctxFor(admin.id), chatId, t.assistantMessageId, 'ok', 'late-j');
+    await encrypting;
+    const row = await db.chatTurn.findFirstOrThrow({ where: { clientKey: 'late-j' } });
+    expect(row.state).toBe('APPLIED');
+    expect(JSON.stringify(row.result)).not.toContain(PLAIN);
+  });
+
+  it('turn: encryption that commits after the reply is applied leaves no plaintext answer', async () => {
+    await fakeTurn(() => respondCall(PLAIN));
+    const chatId = await startChat(alice.id);
+    const real = chatMutations.processChatResponse;
+    let encrypting!: Promise<unknown>;
+    vi.spyOn(chatMutations, 'processChatResponse').mockImplementation(async (...args) => {
+      const out = await real(...args);
+      encrypting = (await encryptWhileHeld(chatId)).done;
+      return out;
+    });
+    await turn(ctxFor(alice.id), chatId, 'Hi', 'late-turn');
+    await encrypting;
+    const row = await db.chatTurn.findFirstOrThrow({ where: { clientKey: 'late-turn' } });
+    expect(row.state).toBe('APPLIED');
+    expect(JSON.stringify(row.result)).not.toContain(PLAIN);
+  });
+});
+
+describe('#1418 A7 — a thrown reservation holds nothing', () => {
+  const used = async () => (await db.quotaCounter.findMany({ where: { action: 'llm.tokens' } })).reduce((n, r) => n + r.used, 0);
+
+  it('turn: the organization reservation throws before any write: the App\'s tokens and the key are given back', async () => {
+    await fakeTurn();
+    const chatId = await startChat(alice.id);
+    orgReserve.throwOnCall = 1;
+    await expect(turn(ctxFor(alice.id), chatId, 'Hi', 'throw-1')).rejects.toThrow('synthetic counter fault');
+    expect(await used()).toBe(0);
+    expect(await db.chatTurn.count()).toBe(0);
+    expect(turnCalls).toHaveLength(0);
+  });
+
+  it('turn: the organization reservation throws on the top-up: nothing stays held and the turn does not stay in flight', async () => {
+    await fakeTurn();
+    const chatId = await startChat(alice.id);
+    // A system prompt far over the pre-write estimate forces the top-up.
+    await db.node.update({ where: { loc_memoryId: { loc: 'prompts:intake:scope', memoryId: agent.systemMemoryId } }, data: { content: 'p'.repeat(200_000) } });
+    orgReserve.throwOnCall = 2;
+    await expect(turn(ctxFor(alice.id), chatId, 'Hi', 'throw-2')).rejects.toThrow('synthetic counter fault');
+    expect(orgReserve.calls).toBe(2);
+    expect(await used()).toBe(0);
+    expect((await db.chatTurn.findFirstOrThrow({ where: { clientKey: 'throw-2' } })).state).toBe('FAILED');
+    expect(turnCalls).toHaveLength(0);
+  });
+
+  it('judge: the organization reservation throws: the App\'s tokens and the key are given back', async () => {
+    await fakeTurn();
+    await fakeJudge();
+    const chatId = await startChat(admin.id);
+    const t = await turn(ctxFor(admin.id), chatId, 'Hi', 'throw-j0');
+    const before = await used();
+    orgReserve.calls = 0;
+    orgReserve.throwOnCall = 1;
+    await expect(judge(ctxFor(admin.id), chatId, t.assistantMessageId, 'ok', 'throw-j')).rejects.toThrow('synthetic counter fault');
+    expect(await used()).toBe(before);
+    expect(await db.chatTurn.count({ where: { kind: 'JUDGE' } })).toBe(0);
+  });
+});
+
+describe('#1418 A4 — each arm of the spending principal and the chat gate', () => {
+  it('an impersonating, a run and an App-key principal that carry a participant\'s userId and roles are each refused', async () => {
+    await fakeTurn();
+    const chatId = await startChat(alice.id);
+    const missing = await refusal(() => turn(ctxFor(alice.id), 'chats:does-not-exist-1418', 'Hi', 'arm-0'));
+    const arms: Array<[string, Context]> = [
+      ['impersonation', { ...ctxFor(alice.id), impersonation: { actorUserId: admin.id, orgId: org.id } as never }],
+      ['run principal', { ...ctxFor(alice.id), clientId: 'run:1418' } as Context],
+      ['app key id', { ...ctxFor(alice.id), appKeyId: 'appkey-1418' }],
+      ['app id', { ...ctxFor(alice.id), appId: app.id }],
+    ];
+    for (const [label, ctx] of arms) {
+      expect({ label, e: await refusal(() => turn(ctx, chatId, 'Hi', `arm-${label}`)) }).toEqual({ label, e: missing });
+    }
+    expect(turnCalls).toHaveLength(0);
+  });
+
+  it('a caller refused the chat\'s write gate gets the missing-chat answer on both mutations', async () => {
+    await fakeTurn();
+    await fakeJudge();
+    const chatId = await startChat(admin.id);
+    const t = await turn(ctxFor(admin.id), chatId, 'Hi', 'wg-setup');
+    writeGate.deny = true;
+    const a = await refusal(() => turn(ctxFor(admin.id), chatId, 'Hi', 'wg-turn'));
+    const b = await refusal(() => judge(ctxFor(admin.id), chatId, t.assistantMessageId, 'ok', 'wg-judge'));
+    expect(a?.extensions?.code).toBe('CHAT_NOT_FOUND');
+    expect(b?.extensions?.code).toBe('CHAT_NOT_FOUND');
+    expect(judgeCalls).toHaveLength(0);
+  });
+
+  it('the judge does not load a message from another memory, even at a loc under this chat', async () => {
+    await fakeTurn();
+    await fakeJudge();
+    const chatId = await startChat(admin.id);
+    const other = await db.memory.create({ data: { id: generateId(), organizationId: org.id, urn: `org-1418:other-${generateId()}`, name: 'other', class: 'knowledge' } });
+    const foreign = await db.node.create({ data: { id: generateId(), memoryId: other.id, loc: `${chatId}:messages:1-aaaaaaaa-assistant`, name: '1-assistant', nodeType: 'record', content: 'SYNTHETIC-FOREIGN', data: { role: 'assistant' } } });
+    const e = await refusal(() => judge(ctxFor(admin.id), chatId, foreign.id, 'ok', 'foreign'));
+    expect(e?.extensions?.code).toBe('CHAT_NOT_FOUND');
+    expect(judgeCalls).toHaveLength(0);
+  });
+});
+
+describe('#1418 A1/A3 — a turn keeps its key and its place until it is finished', () => {
+  const userMessages = async (chatId: string) => {
+    const chat = await chatNodeByLocOrThrow(db, chatId);
+    return db.node.count({ where: { memoryId: chat.memoryId, loc: { startsWith: `${chatId}:messages:` } } });
+  };
+  const ageRow = (clientKey: string) => db.$executeRaw`UPDATE chat_turns SET updated_at = (now() AT TIME ZONE 'UTC') - interval '10 minutes' WHERE client_key = ${clientKey}`;
+
+  it('a send that fails after the user message is written keeps the key: the same key never writes it twice', async () => {
+    await fakeTurn();
+    const chatId = await startChat(alice.id);
+    const real = db.node.findMany.bind(db.node);
+    const spy = vi.spyOn(db.node, 'findMany').mockImplementation(((args: Any) => {
+      if (args?.take === 50) return Promise.reject(new Error('synthetic history fault'));
+      return real(args);
+    }) as never);
+    await expect(turn(ctxFor(alice.id), chatId, 'Hi', 'pc-1')).rejects.toThrow('synthetic history fault');
+    spy.mockRestore();
+    expect(await userMessages(chatId)).toBe(1);
+    const again = await turn(ctxFor(alice.id), chatId, 'Hi', 'pc-1');
+    expect(again).toMatchObject({ state: 'FAILED', replayed: true });
+    expect(await userMessages(chatId)).toBe(1);
+    expect(turnCalls).toHaveLength(0);
+  });
+
+  it('a turn still applying its reply is not expired by age: a second turn stays BUSY', async () => {
+    const deps = await seam();
+    const prev = deps.heartbeatMs;
+    deps.heartbeatMs = 50;
+    restore.push(() => { deps.heartbeatMs = prev; });
+    await fakeTurn();
+    const chatId = await startChat(alice.id);
+    const real = chatMutations.processChatResponse;
+    let second: Any = null;
+    vi.spyOn(chatMutations, 'processChatResponse').mockImplementationOnce(async (...args) => {
+      await ageRow('slow-1');
+      await new Promise((r) => setTimeout(r, 400));
+      second = await refusal(() => turn(ctxFor(carol.id), chatId, 'Me too', 'slow-2'));
+      return real(...args);
+    });
+    expect((await turn(ctxFor(alice.id), chatId, 'Hi', 'slow-1')).state).toBe('APPLIED');
+    expect(second?.extensions?.code).toBe('CHAT_TURN_BUSY');
+  });
+
+  it('a turn already expired when the reply arrives applies nothing and stays UNKNOWN', async () => {
+    await fakeTurn(async () => {
+      await db.chatTurn.updateMany({ where: { clientKey: 'fence-1' }, data: { state: 'UNKNOWN', errorCode: 'TURN_ABANDONED' } });
+      return respondCall('late');
+    });
+    const chatId = await startChat(alice.id);
+    const apply = vi.spyOn(chatMutations, 'processChatResponse');
+    const out = await turn(ctxFor(alice.id), chatId, 'Hi', 'fence-1');
+    expect(out.state).toBe('UNKNOWN');
+    expect(apply).not.toHaveBeenCalled();
+    expect(await userMessages(chatId)).toBe(1);
+  });
+
+  it('a turn expired while applying is not written back to APPLIED', async () => {
+    await fakeTurn();
+    const chatId = await startChat(alice.id);
+    const real = chatMutations.processChatResponse;
+    vi.spyOn(chatMutations, 'processChatResponse').mockImplementationOnce(async (...args) => {
+      const out = await real(...args);
+      await db.chatTurn.updateMany({ where: { clientKey: 'fence-2' }, data: { state: 'UNKNOWN', errorCode: 'TURN_ABANDONED' } });
+      return out;
+    });
+    const out = await turn(ctxFor(alice.id), chatId, 'Hi', 'fence-2');
+    expect(out).toMatchObject({ state: 'UNKNOWN', response: null });
+    expect((await db.chatTurn.findFirstOrThrow({ where: { clientKey: 'fence-2' } })).state).toBe('UNKNOWN');
   });
 });

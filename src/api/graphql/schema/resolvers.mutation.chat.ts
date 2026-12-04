@@ -1109,7 +1109,11 @@ export const chatMutations = {
 
     sendChatMessage: async (
       _: unknown,
-      { chatId, userMessage, llmModel, aiConfigChoice }: { chatId: string; userMessage: string; llmModel?: string | null; aiConfigChoice?: string | null },
+      { chatId, userMessage, llmModel, aiConfigChoice, onUserMessageWritten }: {
+        chatId: string; userMessage: string; llmModel?: string | null; aiConfigChoice?: string | null;
+        // #1418: internal (not in the SDL). Called once the user message has committed, so a later throw is not a no-op.
+        onUserMessageWritten?: () => void;
+      },
       ctx: Context,
     ) => {
       requireRole(ctx, 'READER');
@@ -1345,6 +1349,7 @@ export const chatMutations = {
         },
         { inTx },
       );
+      onUserMessageWritten?.();
       // A chat turn IS a node write on the chat's memory.
       recordNodeUsage(ctx.db, 'write', userMsgRef ? [userMsgRef] : [], ctx);
       // Everything downstream reads the copy the allocation committed, not the
