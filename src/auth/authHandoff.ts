@@ -241,22 +241,39 @@ export async function redeemExchangeStartNonce(
   const codeHash = sha256(code);
   // Both origins redeem at the same provider-bound authorize route; the kind tells them apart afterwards.
   const kinds = [exchangeStartKind(provider, 'portal'), exchangeStartKind(provider, 'graphql')];
-  const claim = await db.authHandoffCode.updateMany({
-    where: { codeHash, kind: { in: kinds }, redeemedAt: null, expiresAt: { gt: new Date() } },
-    data: { redeemedAt: new Date() },
-  });
-  if (claim.count !== 1) return null;
 
-  const row = await db.authHandoffCode.findUnique({ where: { codeHash } });
-  if (!row || !row.orgId) return null;
-  return {
-    userId: row.userId,
-    orgId: row.orgId,
-    redirect: row.redirect ?? '/',
-    origin: row.kind === kinds[1] ? 'graphql' : 'portal',
-    flowId: row.flowId,
-    loginHint: row.loginHint,
-  };
+  // #6005 (cor:api:010:02): the minting user's authority anchor orders this claim against an account merge, as it does for
+  // redeemLoginCode. The owner is read unlocked only to know which anchor to take; the claim re-checks everything under it.
+  const probe = await db.authHandoffCode.findUnique({ where: { codeHash }, select: { userId: true } });
+  if (!probe) return null;
+
+  // One statement claims the row AND returns it, so the user handed back is the one that minted the nonce as of the claim: a
+  // merge cannot make a later read see the target. A merge that ran first deleted the unspent row (#5712), so this finds none.
+  // The `user_id` guard refuses a row that changed owner between the probe and the lock (unreachable while the anchor holds:
+  // only a merge moves a row, and it deletes the unspent ones under the exclusive anchor; kept so a moved row can never match).
+  return db.$transaction(async (tx) => {
+    await lockAuthorityAnchors(tx, [{ kind: 'user', id: probe.userId }], 'shared');
+    // The row lock is its own earlier statement, as in redeemLoginCode: an UPDATE that waits on a lock whose holder changed
+    // nothing keeps the qualification it evaluated before waiting. Database clock after the lock is held.
+    await tx.$queryRaw`SELECT id FROM auth_handoff_codes WHERE code_hash = ${codeHash} FOR UPDATE`;
+    const claimed = await tx.$queryRaw<Array<{
+      user_id: string; org_id: string | null; redirect: string | null; kind: string; flow_id: string | null; login_hint: string | null;
+    }>>`
+      UPDATE auth_handoff_codes SET redeemed_at = (clock_timestamp() AT TIME ZONE 'UTC')
+      WHERE code_hash = ${codeHash} AND kind = ANY(${kinds}::text[]) AND user_id = ${probe.userId}
+        AND redeemed_at IS NULL AND expires_at > (clock_timestamp() AT TIME ZONE 'UTC')
+      RETURNING user_id, org_id, redirect, kind, flow_id, login_hint`;
+    const row = claimed[0];
+    if (!row || !row.org_id) return null;
+    return {
+      userId: row.user_id,
+      orgId: row.org_id,
+      redirect: row.redirect ?? '/',
+      origin: row.kind === kinds[1] ? 'graphql' as const : 'portal' as const,
+      flowId: row.flow_id,
+      loginHint: row.login_hint,
+    };
+  });
 }
 
 /**

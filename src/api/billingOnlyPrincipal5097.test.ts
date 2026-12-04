@@ -25,6 +25,7 @@ import { mintUserApiKey } from '../middleware/auth.js';
 import { signJwt } from '../auth/jwt.js';
 import { isBillingOnlyPrincipal } from '../lib/auth/billingRole.js';
 import { closeServerIfStarted, createServerOnCleanDb } from '../test/startServerFixture.js';
+import { authorizeUrl as authorizeUrlOf, openConsent, type ConsentParams } from '../test/oauthConsentFixture.js';
 
 vi.mock('../integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
@@ -216,10 +217,8 @@ describe('#5097 the JWT and cookie routes', () => {
   const REDIRECT = 'https://client.example.com/callback';
   const RESOURCE = 'https://hadron.example/mcp';
   const clientId = `dcr_${'c'.repeat(32)}`;
-  const authorizeUrl = () => `${base}/oauth/authorize?${new URLSearchParams({
-    response_type: 'code', client_id: clientId, redirect_uri: REDIRECT, code_challenge: 'a'.repeat(43),
-    code_challenge_method: 'S256', resource: RESOURCE, state: 's5097',
-  })}`;
+  const params = (): ConsentParams => ({ base, clientId, redirect: REDIRECT, resource: RESOURCE, state: 's5097' });
+  const authorizeUrl = () => authorizeUrlOf(params());
   const cookieOf = async (userId: string) => `hadron_token=${await signJwt({ sub: userId, roles: [] })}`;
   const denied = (r: Response) => {
     expect(r.status).toBe(302);
@@ -251,33 +250,23 @@ describe('#5097 the JWT and cookie routes', () => {
     const reader = await fetch(url, { redirect: 'manual', headers: { cookie: await cookieOf(readerUser) } });
     expect(reader.status).toBe(400);
     expect(reader.headers.get('location')).toBeNull();
-    expect(await reader.text()).toBe(await res.text());
+    // Compared as parsed fields, not bytes (#5585 item 5): the rule is the same refusal, not the same serialization.
+    const [readerBody, billingBody] = [await reader.json() as Record<string, unknown>, await res.json() as Record<string, unknown>];
+    expect({ error: readerBody.error, description: readerBody.error_description }).toEqual({ error: billingBody.error, description: billingBody.error_description });
     expect(await db.authCode.count()).toBe(0);
   });
 
   it('the consent approve is refused when the user became BILLING-only after the page: access_denied, no code minted', async () => {
     await db.oAuthClient.create({ data: { clientId, clientName: 'B5097 Client', redirectUris: [REDIRECT] } });
     const cookie = await cookieOf(readerUser);
-    const page = await fetch(authorizeUrl(), { redirect: 'manual', headers: { cookie } });
+    const { page, post } = await openConsent(params(), cookie);
     expect(page.status).toBe(200);
-    const html = await page.text();
-    const fields: Record<string, string> = {
-      _csrf: html.match(/name="_csrf"\s+value="([^"]+)"/)![1], decision: 'approve', client_id: clientId, redirect_uri: REDIRECT,
-      code_challenge: 'a'.repeat(43), code_challenge_method: 'S256', resource: RESOURCE, scope: 'mcp', state: 's5097',
-      grant_proof: html.match(/name="grant_proof"\s+value="([^"]+)"/)![1],
-    };
-    const csrfCookie = page.headers.get('set-cookie')!.match(/_hadron_csrf=([^;]+)/)![1];
-    const post = () => fetch(`${base}/oauth/authorize`, {
-      method: 'POST', redirect: 'manual',
-      headers: { 'content-type': 'application/x-www-form-urlencoded', cookie: `${cookie}; _hadron_csrf=${csrfCookie}` },
-      body: new URLSearchParams(fields).toString(),
-    });
     await db.user.update({ where: { id: readerUser }, data: { roles: ['BILLING'] } });
-    denied(await post());
+    denied(await post!());
     expect(await db.authCode.count()).toBe(0);
     // Control: the same form approves once the user is a READER again.
     await db.user.update({ where: { id: readerUser }, data: { roles: ['READER'] } });
-    const ok = await post();
+    const ok = await post!();
     expect(ok.status).toBe(302);
     expect(new URL(ok.headers.get('location')!).searchParams.get('code')).toMatch(/^[0-9a-f]{64}$/);
     expect(await db.authCode.count()).toBe(1);
@@ -403,24 +392,9 @@ describe('#5097 every user credential path fills roles from the stored row', () 
     const approve = async () => {
       const verifier = randomBytes(32).toString('base64url');
       const challenge = createHash('sha256').update(verifier).digest('base64url');
-      const page = await fetch(`${base}/oauth/authorize?${new URLSearchParams({
-        response_type: 'code', client_id: clientId, redirect_uri: REDIRECT, code_challenge: challenge,
-        code_challenge_method: 'S256', resource, scope,
-      })}`, { redirect: 'manual', headers: { cookie } });
+      const { page, post: submit } = await openConsent({ base, clientId, redirect: REDIRECT, resource, scope, challenge, noState: true }, cookie);
       expect(page.status).toBe(200);
-      const html = await page.text();
-      const post = await fetch(`${base}/oauth/authorize`, {
-        method: 'POST', redirect: 'manual',
-        headers: {
-          'content-type': 'application/x-www-form-urlencoded',
-          cookie: `${cookie}; _hadron_csrf=${page.headers.get('set-cookie')!.match(/_hadron_csrf=([^;]+)/)![1]}`,
-        },
-        body: new URLSearchParams({
-          _csrf: html.match(/name="_csrf"\s+value="([^"]+)"/)![1], decision: 'approve', client_id: clientId,
-          redirect_uri: REDIRECT, code_challenge: challenge, code_challenge_method: 'S256', resource, scope,
-          grant_proof: html.match(/name="grant_proof"\s+value="([^"]+)"/)![1],
-        }).toString(),
-      });
+      const post = await submit!();
       expect(post.status).toBe(302);
       return { code: new URL(post.headers.get('location')!).searchParams.get('code')!, verifier };
     };

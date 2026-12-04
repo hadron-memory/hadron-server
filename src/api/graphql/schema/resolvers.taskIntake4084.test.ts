@@ -24,6 +24,7 @@ import { TASK_EXTERNAL_IDS_MAX } from './resolvers.agentTask.js';
 import { PASSIVE_EVENT_TYPES } from '../../../lib/agentTasks/events.js';
 import { resolvers, type Context } from './resolvers.js';
 import { typeDefs } from './typeDefs.js';
+import { settleTeamEventHorizon, useTeamEventHorizonTimeout } from '../../../test/teamEventHorizon.js';
 
 vi.mock('../../../integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../../../lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
@@ -45,20 +46,11 @@ const create = (input: Record<string, unknown>, userId: string = owner.id, appRe
 const list = (args: Record<string, unknown>, userId: string = owner.id, appRef: string = app.id) =>
   Q.agentTasks(null, { appRef, ...args }, ctx(userId));
 /**
- * Wait until every transaction that began before this call has ended: take a fresh transaction id, then poll until the
- * snapshot's xmin is past it. The changed-since read serves a change only once its transaction, and every older one, is
- * final; xmin is cluster-wide, so another vitest worker's open transaction on its own clone can hold it back briefly.
+ * Wait until every transaction that began before this call has ended (#6127: the shared helper, so the wait holds the
+ * #6101 gate, keeps its 20 s budget and names the holder when it runs out; xmin is instance-wide).
  */
-async function settle(): Promise<void> {
-  const [{ x }] = await db.$queryRaw<{ x: string }[]>`SELECT pg_current_xact_id()::text AS x`;
-  for (let i = 0; i < 200; i++) {
-    const [{ done }] = await db.$queryRaw<{ done: boolean }[]>`
-      SELECT pg_snapshot_xmin(pg_current_snapshot()) > ${x}::xid8 AS done`;
-    if (done) return;
-    await new Promise((r) => setTimeout(r, 50));
-  }
-  throw new Error('settle: an older transaction stayed open for 10s');
-}
+const settle = () => settleTeamEventHorizon(db);
+useTeamEventHorizonTimeout(); // 60 s per test, and the #6101 gate held for the file
 const changes = async (args: Record<string, unknown> = {}, userId: string = owner.id, appRef: string = app.id) => {
   await settle();
   return Q.agentTaskExternalIdChanges(null, { appRef, ...args }, ctx(userId));
@@ -149,8 +141,7 @@ describe('#4084 (1): agentTasks(externalIds:) — a bounded batch lookup inside 
   });
 });
 
-// settle() may wait up to 10s for another transaction on the cluster to end, so the tests here get room for it.
-describe('#4084 (2): agentTaskExternalIdChanges — what changed on tasks with an external id', { timeout: 15_000 }, () => {
+describe('#4084 (2): agentTaskExternalIdChanges — what changed on tasks with an external id', () => {
   it('reports assign, reassign, hand-back, cancel, finish and release, oldest first; a task without an id never appears', async () => {
     const a = await create({ externalId: X });
     const b = await create({ externalId: Y });

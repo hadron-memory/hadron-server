@@ -1,5 +1,6 @@
 import { isUndeletableSystemMemory, requireMemoryDeleteAccess } from './resolvers.memoryDeleteAccess.js';
 import { encryptChatEngineStateWithKey, buildEngineStateIncompleteError } from '../../../lib/chatRootEngineState.js';
+import { clearChatTurnResults } from '../../../lib/chatTurnResults.js';
 // memoryMutations — extracted from resolvers.ts Mutation (split step 2). No behavior change.
 import { requireOwnerHeadroom } from '../../../lib/ownerLimits/gate.js';
 import { ownerLimitCaller } from '../../../lib/ownerLimits/nodes.js';
@@ -761,10 +762,14 @@ export const memoryMutations = {
       // a deleted holder is reclaimed, a live one refused CONFLICT. #5300: the probe is one query per batch of
       // candidates, and the create runs again when it loses the race for a derived slug (retryDerivedSlugRace below).
       const derived = slug == null;
-      const mintMemoryUrn = async () => derived
-        ? `${memRoot}:${await nextFreeDerivedSlug(memorySlug, memoryTakenAmong(ctx.db, memRoot))}`
-        : `${memRoot}:${memorySlug}`;
-      const suppliedUrn = derived ? null : await mintMemoryUrn();
+      const mintDerivedMemoryUrn = async () =>
+        `${memRoot}:${await nextFreeDerivedSlug(memorySlug, memoryTakenAmong(ctx.db, memRoot))}`;
+      const suppliedUrn = derived ? null : `${memRoot}:${memorySlug}`;
+      // The one refusal of a supplied URN that is taken, from the pre-check below or (#6081) from the insert when the holder
+      // committed after that read: one builder, so the two answers are byte-equal.
+      const suppliedUrnConflict = () => new GraphQLError(`A memory with URN "${suppliedUrn}" already exists`, {
+        extensions: { code: 'CONFLICT' },
+      });
       // Check for existing memory with the same URN (a supplied slug only: a derived one was minted free above)
       const existing = suppliedUrn != null ? await ctx.db.memory.findUnique({ where: { urn: suppliedUrn } }) : null;
       if (existing) {
@@ -775,9 +780,7 @@ export const memoryMutations = {
           await ctx.db.$transaction((tx) => reclaimTombstonedMemory(tx, existing.id, [ctx.userId]));
         } else {
           // A live holder, or a personal/private memory of another user (hadron-internal#70): one answer.
-          throw new GraphQLError(`A memory with URN "${suppliedUrn}" already exists`, {
-            extensions: { code: 'CONFLICT' },
-          });
+          throw suppliedUrnConflict();
         }
       }
 
@@ -786,7 +789,7 @@ export const memoryMutations = {
       // Memory is never persisted in a zero-owner state (which would
       // be effectively unreachable to anyone, including the creator).
       const memory = await retryDerivedSlugRace(derived, (e) => isUrnUniqueViolationOf(e, ['Memory']), async () => {
-      const memoryUrn = suppliedUrn ?? await mintMemoryUrn();
+      const memoryUrn = suppliedUrn ?? await mintDerivedMemoryUrn();
       return withFsProjectionRollback(() => ctx.db.$transaction(async (tx) => {
         // #5016: every class this door creates is free-standing and counts; the owner is the row's own, the caller already authorized.
         await requireOwnerHeadroom(tx, { owner: userOwned ? { userId: ctx.userId! } : { organizationId: resolvedOrgId! }, key: 'memories', caller: ctx.userId ? { userId: ctx.userId } : null });
@@ -885,7 +888,7 @@ export const memoryMutations = {
         }
         return created;
       }));
-      });
+      }, suppliedUrnConflict);
 
       return memory;
     },
@@ -2450,6 +2453,10 @@ export const memoryMutations = {
             if (!owner || owner.memoryId !== resolvedMemoryId) continue;
             if ((await encryptChatEngineStateWithKey(tx, engine.chatRootNodeId, key)) === 'blocked') blockedRoots.add(engine.chatRootNodeId);
           }
+          // #1418: a server-owned turn's stored answer was written in plaintext; promotion clears it (every turn of this memory).
+          for (const turnRoot of await tx.chatTurn.findMany({ where: { chatRoot: { memoryId: resolvedMemoryId } }, distinct: ['chatRootNodeId'], select: { chatRootNodeId: true } })) {
+            await clearChatTurnResults(tx, turnRoot.chatRootNodeId, key);
+          }
           if (blockedRoots.size) {
             throw buildEngineStateIncompleteError({
               memoryId: resolvedMemoryId, operation: 'PROMOTE_ANONYMOUS_MEMORY', blockedRootIds: blockedRoots,
@@ -2839,7 +2846,9 @@ export const memoryMutations = {
 
               const engineResult = await encryptChatEngineStateWithKey(tx, current.id, key);
               if (engineResult === 'blocked') blockedThisPass.add(current.id);
-              const engineConverted = engineResult === 'converted';
+              // #1418: the plaintext answers of this chat's server-owned turns are cleared as the root is converted.
+              const turnsCleared = (await clearChatTurnResults(tx, current.id, key)) > 0;
+              const engineConverted = engineResult === 'converted' || turnsCleared;
               const plaintextContent = current.content != null && !isAuthenticatedStringEnvelope(current.content, key);
               const plaintextAbstract = current.abstract != null && !isAuthenticatedStringEnvelope(current.abstract, key);
               const plaintextData = current.data != null && !isAuthenticatedDataEnvelope(current.data, key);

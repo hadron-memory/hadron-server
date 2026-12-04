@@ -15,6 +15,7 @@ import { db } from '../../../integrations/db/client.js';
 import { cleanDb } from '../../../test/helpers.js';
 import { generateId } from '../../../lib/id.js';
 import { resolvers, type Context } from './resolvers.js';
+import { settleTeamEventHorizon, useTeamEventHorizonTimeout } from '../../../test/teamEventHorizon.js';
 
 vi.mock('../../../integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../../../lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
@@ -26,17 +27,12 @@ let app: any, owner: any;
 const ctx = (): Context => ({ db, userId: owner.id, roles: ['READER'] }) as Context;
 const X = 'https://github.com/hadron-memory/hadron-server/issues/1999';
 
-/** Wait until every transaction that began before this call has ended (see the #4084 tests: xmin is cluster-wide). */
-async function settle(): Promise<void> {
-  const [{ x }] = await db.$queryRaw<{ x: string }[]>`SELECT pg_current_xact_id()::text AS x`;
-  for (let i = 0; i < 200; i++) {
-    const [{ done }] = await db.$queryRaw<{ done: boolean }[]>`
-      SELECT pg_snapshot_xmin(pg_current_snapshot()) > ${x}::xid8 AS done`;
-    if (done) return;
-    await new Promise((r) => setTimeout(r, 50));
-  }
-  throw new Error('settle: an older transaction stayed open for 10s');
-}
+/**
+ * Wait until every transaction that began before this call has ended (#6127: the shared helper, so the wait holds the
+ * #6101 gate, keeps its 20 s budget and names the holder when it runs out; xmin is instance-wide).
+ */
+const settle = () => settleTeamEventHorizon(db);
+useTeamEventHorizonTimeout(); // 60 s per test, and the #6101 gate held for the file
 const changes = async (args: Record<string, unknown> = {}) => {
   await settle();
   return Q.agentTaskExternalIdChanges(null, { appRef: app.id, ...args }, ctx());
@@ -65,7 +61,7 @@ beforeEach(async () => {
   await db.appMember.create({ data: { appId: app.id, userId: owner.id, role: 'member' } });
 });
 
-describe('#4107: the release boundary is judged on the serving key (tx_id, created_at, id)', { timeout: 15_000 }, () => {
+describe('#4107: the release boundary is judged on the serving key (tx_id, created_at, id)', () => {
   it('a change written after the release with an older stamp carries no id, so nothing with X follows RELEASED (N1)', async () => {
     const t = await create();
     await release(t.id);

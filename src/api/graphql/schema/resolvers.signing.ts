@@ -14,6 +14,7 @@ import {
   type SigningRequester,
 } from '../../../lib/signing/requests.js';
 import { signingCeremonyUrl } from '../../../lib/signing/ceremonyUrl.js';
+import { signingFieldReadCall, signingReadCall, signingWriteCall } from './signingKeyUse5815.js';
 import { loadSignatureStatuses, type NodeSignatureStatusView, type SignatureView } from '../../../lib/signing/status.js';
 
 /**
@@ -117,7 +118,7 @@ export const signingMutations = {
     _: unknown,
     { nodeRef, expectedRevision, signerRef }: { nodeRef: string; expectedRevision?: number | null; signerRef?: string | null },
     ctx: Context,
-  ) => {
+  ) => signingWriteCall(ctx, async () => {
     requireCallerIdentity(ctx);
     refuseImpersonation(ctx);
     const { id, memoryId } = await resolveReadableNode(ctx, nodeRef);
@@ -136,10 +137,10 @@ export const signingMutations = {
       }
       throw error;
     }
-  },
+  }),
 
   /** #1632 — withdraw an open request: only the account that asked (#10024, #10397). */
-  withdrawSigningRequest: async (_: unknown, { id }: { id: string }, ctx: Context) => {
+  withdrawSigningRequest: (_: unknown, { id }: { id: string }, ctx: Context) => signingWriteCall(ctx, async () => {
     refuseImpersonation(ctx);
     const row = await readableRequest(ctx, id);
     if (!row) throw requestNotFound(id);
@@ -156,12 +157,12 @@ export const signingMutations = {
       }
       throw error;
     }
-  },
+  }),
 };
 
 export const signingQueries = {
   /** #1632 — one request by id; null when unknown or not readable (one shape). */
-  signingRequest: (_: unknown, { id }: { id: string }, ctx: Context) => readableRequest(ctx, id),
+  signingRequest: (_: unknown, { id }: { id: string }, ctx: Context) => signingReadCall(ctx, () => readableRequest(ctx, id)),
 };
 
 type StatusBatch = { pending: Map<string, Array<(v: NodeSignatureStatusView) => void>>; failures: Array<(e: unknown) => void> };
@@ -226,28 +227,30 @@ async function loadSigningRequestsPage(n: { id: string }, args: ListPageArgs & {
   }), { isolationLevel: 'RepeatableRead' });
   return { rows, window, total };
 }
-async function signingRequestsPage(n: { id: string }, args: ListPageArgs & { state?: string | null }, ctx: Context) {
-  const { rows, window, total } = await loadSigningRequestsPage(n, args, ctx);
-  return listPage(rows, window, total, row => ({ id: row.id, createdAt: row.createdAt.toISOString() }));
+function signingRequestsPage(n: { id: string }, args: ListPageArgs & { state?: string | null }, ctx: Context) {
+  return signingFieldReadCall(ctx, async () => {
+    const { rows, window, total } = await loadSigningRequestsPage(n, args, ctx);
+    return listPage(rows, window, total, row => ({ id: row.id, createdAt: row.createdAt.toISOString() }));
+  });
 }
 
 export const signingFieldResolvers = {
   Node: {
     /** #1632 / cor:dmo:130:06 — the node's signatures and their derived states. */
-    signatureStatus: (n: { id: string }, _: unknown, ctx: Context) => loadSignatureStatus(ctx, n.id),
+    signatureStatus: (n: { id: string }, _: unknown, ctx: Context) => signingFieldReadCall(ctx, () => loadSignatureStatus(ctx, n.id)),
     signingRequestsPage,
     /** #1632 — the node's signing requests, newest first; the same readers as its signatures (#10019). */
-    signingRequests: async (n: { id: string }, { state, first }: { state?: string | null; first?: number | null }, ctx: Context) => {
+    signingRequests: (n: { id: string }, { state, first }: { state?: string | null; first?: number | null }, ctx: Context) => signingFieldReadCall(ctx, async () => {
       const { where, window } = signingRequestsWindow(n, { state, first });
       // The legacy array has no total: one bounded read, no transaction or discarded count per parent.
       return ctx.db.signingRequest.findMany({ where, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: window.take });
-    },
+    }),
   },
   SigningRequest: {
-    nodeUrn: async (r: SigningRequestRow, _: unknown, ctx: Context) => {
+    nodeUrn: (r: SigningRequestRow, _: unknown, ctx: Context) => signingFieldReadCall(ctx, async () => {
       const node = await ctx.db.node.findUnique({ where: { id: r.nodeId }, select: { id: true, loc: true, memoryId: true } });
       return node ? resolveNodeUrnField(node, ctx) : null;
-    },
+    }),
     state: (r: SigningRequestRow) => effectiveRequestState(r, new Date()).toUpperCase(),
     /** cor:dmo:130:08: the server-hosted page's link; the id is its only parameter. */
     ceremonyUrl: (r: SigningRequestRow) => signingCeremonyUrl(r.id),
@@ -258,11 +261,11 @@ export const signingFieldResolvers = {
     requestedBy: (r: SigningRequestRow) => ({
       userId: r.requesterUserId, appId: r.requesterAppId, workerId: r.requesterWorkerId, sessionId: r.requesterSessionId,
     }),
-    signature: async (r: SigningRequestRow, _: unknown, ctx: Context) => {
+    signature: (r: SigningRequestRow, _: unknown, ctx: Context) => signingFieldReadCall(ctx, async () => {
       if (r.state !== 'completed') return null;
       const status = await loadSignatureStatus(ctx, r.nodeId);
       return status.signatures.find((s) => s.signingRequestId === r.id) ?? null;
-    },
+    }),
   },
   NodeSignature: {
     signer: (s: SignatureView, _: unknown, ctx: Context) => resolveRevisionEditor(ctx, [s.signerId]),

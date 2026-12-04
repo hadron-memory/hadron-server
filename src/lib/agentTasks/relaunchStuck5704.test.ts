@@ -23,7 +23,7 @@ import { settleRepairNotices } from './hostRepairNotice.js';
 import { taskStallTick } from '../../jobs/taskStallEvaluator.js';
 import { readFileSync } from 'node:fs';
 import { RELAUNCH_FAILED_REASONS, RELAUNCH_REFUSED_REASONS } from '../workerTerminal.js';
-import { CHOSEN_STATE_REASONS, evaluateRelaunchStuck } from './relaunchStuck.js';
+import { CHOSEN_STATE_REASONS, evaluateRelaunchStuck, noteRelaunchReport } from './relaunchStuck.js';
 import { pendingTaskWakes } from './taskWakes.js';
 import { touchLiveSession } from '../sessionActivity.js';
 
@@ -558,6 +558,59 @@ describe('#5867 pins: the episode write never costs the host its report', () => 
       await expect(send(0, [refused(0)])).rejects.toMatchObject({ message: expect.stringMatching(/forced/) });
       expect((await db.worker.findUniqueOrThrow({ where: { id: kit.id } })).terminal).toBeNull();
       expect(await db.relaunchStuckEpisode.count()).toBe(0);
+    } finally {
+      await restore();
+    }
+  });
+
+  // #6002. noteRelaunchReport has one caller, which lets any error abort the whole transaction, so these pins call it
+  // directly inside their own transaction.
+  const report = { status: 'dark', repair: 'RELAUNCH_REFUSED', repairReason: 'NO_LAUNCHER_PROFILE' };
+  const note = (tx: any) => noteRelaunchReport(tx, { appId: app.id, workerId: kit.id, report, now: at(0) });
+  /** Wrap the transaction so the savepoint rollback fails (the way resolvers.startChatRacePins4108.test.ts does). */
+  const failingRollback = (tx: any, rollbackError: Error) => new Proxy(tx, { get(target, prop, receiver) {
+    if (prop === '$executeRawUnsafe') return (query: string, ...params: any[]) => {
+      if (query === 'ROLLBACK TO SAVEPOINT relaunch_stuck_note') return Promise.reject(rollbackError);
+      return target.$executeRawUnsafe(query, ...params);
+    };
+    const value = Reflect.get(target, prop, receiver);
+    return typeof value === 'function' ? value.bind(target) : value;
+  } });
+
+  // Green on main by design (it pins existing behaviour); its proof is the mutant: moving the rollback after the throw, or
+  // deleting it, leaves the transaction aborted and the follow-up statement fails (25P02).
+  it.each([['40001'], ['40P01']])('a transient failure (SQLSTATE %s): the rolled-back savepoint leaves the transaction usable for the caller', async (sqlstate) => {
+    await failTheWrite(sqlstate);
+    try {
+      await db.$transaction(async (tx) => {
+        await expect(note(tx)).rejects.toMatchObject({ message: expect.stringMatching(/forced/) });
+        await expect(tx.$queryRawUnsafe('SELECT 1 AS one')).resolves.toEqual([{ one: 1 }]);
+      });
+    } finally {
+      await restore();
+    }
+  });
+
+  // (a) red on main (swallowed there). The rollback itself fails on a non-transient failure: the savepoint confined
+  // nothing, so the ORIGINAL error propagates and no `note_failed` line says the report was kept.
+  it('a non-transient failure whose rollback also fails propagates the ORIGINAL error and logs no note_failed line', async () => {
+    await failTheWrite();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      await expect(db.$transaction((tx) => note(failingRollback(tx, new Error('rollback failed'))))).rejects.toMatchObject({ message: expect.stringMatching(/forced/) });
+      expect(warn.mock.calls.map((c) => String(c[0])).filter((l) => l.includes('relaunch_stuck.note_failed'))).toEqual([]);
+    } finally {
+      warn.mockRestore();
+      await restore();
+    }
+  });
+
+  // (b) a transient failure whose rollback also fails: the original transient error still reaches the caller (the
+  // rollback failure is swallowed there). Mutant: dropping the catch makes the rollback's own error win.
+  it('a transient failure whose rollback also fails still delivers the ORIGINAL transient error', async () => {
+    await failTheWrite('40001');
+    try {
+      await expect(db.$transaction((tx) => note(failingRollback(tx, new Error('rollback failed'))))).rejects.toMatchObject({ message: expect.stringMatching(/forced/) });
     } finally {
       await restore();
     }

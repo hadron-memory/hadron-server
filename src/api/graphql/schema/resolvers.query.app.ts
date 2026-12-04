@@ -23,8 +23,11 @@ import {
   requireOrgRole,
   requireOwnerOrOrgRole,
   requireAppRead,
+  recordAppAdmission,
+  APP_OWNER_MEMBER_ROLE,
   userOwnedAppMemberWhere,
   orgAppMemberWhere,
+  liveOrgAppWhere,
   resolveOrgScope,
   APP_INCLUDE,
 } from './resolvers.helpers.js';
@@ -74,6 +77,43 @@ export function userApiKeyInventoryScope(ctx: Context, includeHidden: boolean | 
     // regardless of millisecond ties.
     orderBy: [{ createdAt: 'desc' as const }, { id: 'desc' as const }],
   };
+}
+
+/**
+ * #5965: `apps` admits its rows in the `where` itself (the caller's organizations, the platform role, or an App the caller is a
+ * member of), so each organization's App on the page is recorded with the arm that admitted it: the organization or platform
+ * arm from what the scope read already knows, and a member arm from ONE role read for the whole page (never one per App). A
+ * row no arm names (none is expected) carries no record, and its fields decide as before.
+ */
+async function recordListAppAdmissions(
+  ctx: Context,
+  items: Array<{ id: string; organizationId: string | null; ownerUserId: string | null; deletedAt?: Date | null }>,
+  platformAdmin: boolean,
+  memberOrgIds: string[],
+): Promise<void> {
+  if (!ctx.userId || ctx.impersonation) return; // the member-only decision is false for these before any record is consulted
+  const memberOrgIdSet = new Set(memberOrgIds);
+  const rest: typeof items = [];
+  for (const app of items) {
+    if (app.ownerUserId !== null || app.organizationId === null || app.deletedAt) continue;
+    if (platformAdmin) recordAppAdmission(ctx, app, { via: 'platform', ownerRoleMember: false });
+    else if (memberOrgIdSet.has(app.organizationId)) recordAppAdmission(ctx, app, { via: 'organization', ownerRoleMember: false });
+    else rest.push(app);
+  }
+  if (rest.length === 0) return;
+  const rows = await ctx.db.appMember.findMany({
+    where: {
+      userId: ctx.userId,
+      appId: { in: rest.map((a) => a.id) },
+      app: { deletedAt: null, ...liveOrgAppWhere() },
+    },
+    select: { appId: true, role: true },
+  });
+  const roleOf = new Map(rows.map((m) => [m.appId, m.role] as const));
+  for (const app of rest) {
+    const role = roleOf.get(app.id);
+    if (role !== undefined) recordAppAdmission(ctx, app, { via: 'member', ownerRoleMember: role === APP_OWNER_MEMBER_ROLE });
+  }
 }
 
 export const appQueries = {
@@ -133,6 +173,8 @@ export const appQueries = {
         agentClause = appInstallationWhere(target.id);
       }
       let where: Record<string, unknown>;
+      let callerIsPlatformAdmin = false; // #5965: the caller's platform role; set for an org-scoped list too, where it only means "not member-only" (an admin is never withheld)
+      let memberOrgIdsOfList: string[] = [];
       if (f.ownedByMe) {
         // #782 — the caller's OWN user-owned (org-less) Apps only, for ALL
         // callers INCLUDING platform ADMIN/OWNER: owner scope is never an
@@ -151,8 +193,10 @@ export const appQueries = {
         const isPlatformAdmin =
           !!ctx.roles?.includes('ADMIN') || !!ctx.roles?.includes('OWNER');
         const scopedToOrg = scope.scopedOrgId != null;
+        memberOrgIdsOfList = scope.memberOrgIds;
         // Admin unscoped reach applies only WITHOUT an orgRef — the active-org
         // selection is a membership concept (cor:api:100:01).
+        callerIsPlatformAdmin = isPlatformAdmin;
         if (isPlatformAdmin && !scopedToOrg) {
           // Every live App EXCEPT another user's user-owned App — spec 047
           // strict ownership (a user-owned App is owner-only; an admin sees
@@ -200,6 +244,7 @@ export const appQueries = {
               take,
             }),
       ]);
+      await recordListAppAdmissions(ctx, items, callerIsPlatformAdmin, memberOrgIdsOfList);
       return { items, total };
     },
 
@@ -223,8 +268,10 @@ export const appQueries = {
       // decrypted AI config) keeps its own gates (appKeys / appAIConfig).
       // #2089: the App-specific read gate (org arms unchanged, plus a current
       // owner-role member of a user-owned App). Children stay gated per field.
-      await requireAppRead(ctx, app);
-      return app;
+      const admission = await requireAppRead(ctx, app);
+      // #5965: the member-only decision is taken from the statement that admitted the App, and carried on the object this read
+      // returns: a fresh shallow copy per resolution, so two aliases or two operations never share a record. Not a role cache.
+      return admission ? recordAppAdmission(ctx, { ...app }, admission) : app;
     },
 
     myApp: async (_: unknown, __: unknown, ctx: Context) => {

@@ -155,6 +155,23 @@ async function chatWriteTx(
   );
 }
 
+/** #1418: what a server-owned turn passes so each write transaction commits only while the turn holds its claim. */
+export type ChatTurnFence = (tx: Prisma.TransactionClient) => Promise<void>;
+
+/**
+ * #1418: every write transaction of a server-owned turn ENDS by proving the turn still holds its claim, so the proof
+ * commits with the write or the write rolls back. Last, after the memory and node locks (the order the turn's own
+ * finishing write and the encryption passes take them).
+ */
+function fencedChatTx(inTx: ChatTxRunner, fence?: ChatTurnFence): ChatTxRunner {
+  if (!fence) return inTx;
+  return (fn) => inTx(async (tx) => {
+    const out = await fn(tx);
+    await fence(tx);
+    return out;
+  });
+}
+
 /**
  * #2047 (S10) — what a chat is served: the compiled boot prompt (approved revision, as-is), its platform
  * variables bound to the Agent (a chat binds no worker). Resolved BEFORE the chat is created or answered, so a refusal
@@ -1109,7 +1126,11 @@ export const chatMutations = {
 
     sendChatMessage: async (
       _: unknown,
-      { chatId, userMessage, llmModel, aiConfigChoice }: { chatId: string; userMessage: string; llmModel?: string | null; aiConfigChoice?: string | null },
+      { chatId, userMessage, llmModel, aiConfigChoice, turnFence }: {
+        chatId: string; userMessage: string; llmModel?: string | null; aiConfigChoice?: string | null;
+        // #1418: internal (not in the SDL), for `runChatTurn`: run at the end of every write transaction of this send.
+        turnFence?: ChatTurnFence;
+      },
       ctx: Context,
     ) => {
       requireRole(ctx, 'READER');
@@ -1136,7 +1157,7 @@ export const chatMutations = {
       // lookup's author and memory-creator arms only narrow candidates; they
       // outlive membership, so they must never be the grant.
       await requireMemoryWriteAccess(ctx, chatNode.memoryId);
-      const inTx = await chatWriteTx(ctx, chatNode.memoryId);
+      const inTx = fencedChatTx(await chatWriteTx(ctx, chatNode.memoryId), turnFence);
 
       // Decrypt the chat node's metadata (`data`; the engine names live in the state row, #3557) if the memory is encrypted.
       const memEncInfo = await getMemoryEncryptionInfo(ctx.db, chatNode.memoryId);
@@ -1571,7 +1592,19 @@ export const chatMutations = {
 
     processChatResponse: async (
       _: unknown,
-      { chatId, toolResponse }: { chatId: string; toolResponse: Record<string, unknown> },
+      {
+        chatId, toolResponse, onAssistantMessage, turnFence,
+      }: {
+        chatId: string;
+        toolResponse: Record<string, unknown>;
+        /** #1418: internal only (not in the SDL), as on `sendChatMessage`: run at the end of every write transaction. */
+        turnFence?: ChatTurnFence;
+        /**
+         * #1418: internal only, for `runChatTurn`, which applies its reply through this one path and records the assistant
+         * message it wrote. Not in the SDL, so no client can pass it; called once the assistant message has committed.
+         */
+        onAssistantMessage?: (messageId: string) => void;
+      },
       ctx: Context,
     ) => {
       requireRole(ctx, 'READER');
@@ -1595,7 +1628,7 @@ export const chatMutations = {
       // lookup's author and memory-creator arms only narrow candidates; they
       // outlive membership, so they must never be the grant.
       await requireMemoryWriteAccess(ctx, chatNode.memoryId);
-      const inTx = await chatWriteTx(ctx, chatNode.memoryId);
+      const inTx = fencedChatTx(await chatWriteTx(ctx, chatNode.memoryId), turnFence);
 
       const memEncInfo = await getMemoryEncryptionInfo(ctx.db, chatNode.memoryId);
       if (memEncInfo.isEncrypted) translateSessionExpired(memEncInfo.id, () => decryptNodeFields(chatNode, memEncInfo));
@@ -1697,6 +1730,7 @@ export const chatMutations = {
       // attributes to `ctx`, because usage answers "whose activity caused this
       // row to exist", not "who wrote the prose". The caller's turn caused it.
       recordNodeUsage(ctx.db, 'write', assistantMsgRef ? [assistantMsgRef] : [], ctx);
+      if (assistantMsgRef) onAssistantMessage?.((assistantMsgRef as { id: string }).id);
       chatData = allocatedChatData;
 
       // Save extracted data to memory's default data node

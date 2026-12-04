@@ -136,12 +136,14 @@ export const CONTENT_RAW_DEFAULT: unique symbol = Symbol('contentRawDefault');
  * #5810 (cor:agt:070:07): a read by an App key that is or was a host key is a use of the key, recorded apart from the
  * read (a rollback of the read cannot erase it), an empty or null answer included (count 0): "every call counts as a use:
  * reads included". For a door that sits behind none of the shared read wrappers (`withReadableApp`, `withReadableTask`).
- * Any other caller runs the door unchanged.
+ * Any other caller runs the door unchanged. #5988: `countOf` is the door's own count of the rows its answer carried
+ * (`countListOrOne` for a list or one object; a page names its list), never inferred from the answer's field names.
  */
-export const recordedKeyRead = <P, A, R>(door: (p: P, a: A, ctx: Context) => Promise<R>) => (p: P, a: A, ctx: Context): Promise<R> => {
-  const key = appKeyCaller(ctx);
-  return key ? recordedKeyCall(ctx.db, key, 'read', () => door(p, a, ctx)) : door(p, a, ctx);
-};
+export const recordedKeyRead = <P, A, R>(door: (p: P, a: A, ctx: Context) => Promise<R>, countOf: (answer: R) => number) =>
+  (p: P, a: A, ctx: Context): Promise<R> => {
+    const key = appKeyCaller(ctx);
+    return key ? recordedKeyCall(ctx.db, key, 'read', () => door(p, a, ctx), countOf) : door(p, a, ctx);
+  };
 
 export interface Context {
   /** #5525: private per-mutation collection; never supplied by a client. */
@@ -1941,11 +1943,19 @@ export function userOwnedAppOwnerMemberWhere(userId: string): Prisma.AppWhereInp
 }
 
 /**
+ * #5980: the ONE statement of "an organization's App whose organization is live" for the member arm (#5761 SEC10 P2-1: an
+ * organization soft-delete does not cascade to its Apps). Says nothing about the App's own `deletedAt`: each caller does.
+ */
+export function liveOrgAppWhere(): Prisma.AppWhereInput {
+  return { ownerUserId: null, organizationId: { not: null }, organization: { deletedAt: null } };
+}
+
+/**
  * #5761 (R1 for an organization's App; cor:dmo:050:02, :04): the organization's-App twin of {@link userOwnedAppMemberWhere},
  * a member of ANY role. The list queries' prefilter; {@link isOrgAppMember} decides a point read.
  */
 export function orgAppMemberWhere(userId: string): Prisma.AppWhereInput {
-  return { ownerUserId: null, organizationId: { not: null }, organization: { deletedAt: null }, members: { some: { userId } } };
+  return { ...liveOrgAppWhere(), members: { some: { userId } } };
 }
 
 /**
@@ -1953,9 +1963,7 @@ export function orgAppMemberWhere(userId: string): Prisma.AppWhereInput {
  * (who manages the App, in the organization or not). The prefilter of the inverse install lists.
  */
 export function orgAppOwnerMemberWhere(userId: string): Prisma.AppWhereInput {
-  return {
-    ownerUserId: null, organizationId: { not: null }, organization: { deletedAt: null }, members: { some: { userId, role: APP_OWNER_MEMBER_ROLE } },
-  };
+  return { ...liveOrgAppWhere(), members: { some: { userId, role: APP_OWNER_MEMBER_ROLE } } };
 }
 
 /**
@@ -1969,19 +1977,28 @@ async function orgAppMemberRow(
   app: { id: string; ownerUserId: string | null; deletedAt?: Date | null },
   role?: string,
 ): Promise<boolean> {
-  if (app.ownerUserId !== null || app.deletedAt) return false;
-  if (ctx.impersonation || !ctx.userId) return false;
+  return (await orgAppMemberRoleRow(ctx, app, role)) !== null;
+}
+
+/** #5965: {@link orgAppMemberRow}'s one statement, answering the member row's role (`null` = not a current member). */
+async function orgAppMemberRoleRow(
+  ctx: Context,
+  app: { id: string; ownerUserId: string | null; deletedAt?: Date | null },
+  role?: string,
+): Promise<string | null> {
+  if (app.ownerUserId !== null || app.deletedAt) return null;
+  if (ctx.impersonation || !ctx.userId) return null;
   const member = await ctx.db.appMember.findFirst({
     where: {
       appId: app.id,
       userId: ctx.userId,
       ...(role ? { role } : {}),
       // SEC10 P2-1: a live organization too (an org soft-delete does not cascade to its Apps; isAppParticipant refuses it).
-      app: { deletedAt: null, ownerUserId: null, organizationId: { not: null }, organization: { deletedAt: null } },
+      app: { deletedAt: null, ...liveOrgAppWhere() },
     },
-    select: { appId: true },
+    select: { role: true },
   });
-  return member !== null;
+  return member === null ? null : member.role;
 }
 
 /**
@@ -1990,6 +2007,11 @@ async function orgAppMemberRow(
  */
 export function isOrgAppMember(ctx: Context, app: { id: string; ownerUserId: string | null; deletedAt?: Date | null }): Promise<boolean> {
   return orgAppMemberRow(ctx, app);
+}
+
+/** #5965: the caller's role on this live organization's App (`null` = not a current member), in the one statement {@link isOrgAppMember} runs. */
+function orgAppMemberRole(ctx: Context, app: { id: string; ownerUserId: string | null; deletedAt?: Date | null }): Promise<string | null> {
+  return orgAppMemberRoleRow(ctx, app);
 }
 
 /** #5761 (cor:dmo:050:12): is the caller an OWNER-role member of this live organization's App (a manager, in the organization or not)? */
@@ -2091,6 +2113,48 @@ export async function isUserOwnedAppOwnerMember(
 }
 
 /**
+ * #5965: how ONE read admitted an organization's App. The outcome of one admission statement for one returned object,
+ * never a role to reuse: it is keyed on the App OBJECT that read returned (see {@link recordAppAdmission}), and it dies with it.
+ */
+export interface AppAdmission {
+  /** The arm that admitted: the platform role, the owning organization, or a member row of the App itself. */
+  via: 'platform' | 'organization' | 'member';
+  /** Only for `member`: the admitting member row holds the App's owner role (a manager, cor:dmo:050:12). */
+  ownerRoleMember: boolean;
+}
+
+/** An admission and the request context whose read wrote it: a record is honoured only for that same context. */
+interface AppAdmissionRecord extends AppAdmission { ctx: object }
+const appAdmissions = new WeakMap<object, AppAdmissionRecord>();
+
+/**
+ * #5965: record on `app` (an object one read returned) how that read admitted it. Only an organization's App is recorded;
+ * a user-owned App keeps today's decision. The record names the context so a field resolver of another operation or caller
+ * can never read it; one read's objects are fresh per resolution (a `findUnique` row, a `findMany` row, a shallow copy).
+ */
+export function recordAppAdmission<T extends object>(ctx: Context, app: T, admission: AppAdmission): T {
+  appAdmissions.set(app, { ...admission, ctx });
+  return app;
+}
+
+/** #5965: the admission one read recorded on this very object for this very context, or `undefined` (then today's path decides). */
+export function appAdmissionOf(ctx: Context, app: object | null | undefined): AppAdmission | undefined {
+  const record = app ? appAdmissions.get(app) : undefined;
+  return record && record.ctx === ctx ? { via: record.via, ownerRoleMember: record.ownerRoleMember } : undefined;
+}
+
+/**
+ * #5965: {@link appViewIsMemberOnly}'s organization-App answer, decided from the admission with NO statement. The same four
+ * outcomes as {@link orgAppViewIsMemberOnly}: a platform or organization admission is never member-only; a member admission
+ * is member-only unless the admitting row holds the owner role. The credential short-circuit comes first, as there.
+ */
+export function memberOnlyFromAdmission(ctx: Context, admission: AppAdmission): boolean {
+  if (!ctx.userId || ctx.impersonation) return false;
+  if (admission.via === 'member') return !admission.ownerRoleMember;
+  return false;
+}
+
+/**
  * The App READ gate (#2089, widened by #5636 and #5761): {@link requireOwnerOrOrgRole} plus the member arms, a member
  * (any role) of a user-owned App and a member (any role) of an organization's App. App-specific on purpose: the
  * generic helper also guards Agents, memories and the App's AI credentials,
@@ -2099,17 +2163,23 @@ export async function isUserOwnedAppOwnerMember(
 export async function requireAppRead(
   ctx: Context,
   app: { id: string; organizationId: string | null; ownerUserId: string | null; deletedAt?: Date | null },
-): Promise<void> {
-  if (app.ownerUserId !== null && ctx.userId !== app.ownerUserId && (await isUserOwnedAppMember(ctx, app))) return;
-  if (app.ownerUserId !== null) return requireOwnerOrOrgRole(ctx, app, 'READER');
+): Promise<AppAdmission | undefined> {
+  if (app.ownerUserId !== null && ctx.userId !== app.ownerUserId && (await isUserOwnedAppMember(ctx, app))) return undefined;
+  if (app.ownerUserId !== null) return requireOwnerOrOrgRole(ctx, app, 'READER').then(() => undefined);
   // #5761 (R1, cor:dmo:050:04): a member of an organization's App reads it whether or not they are in the organization.
   // The organization's own arm decides FIRST, unchanged, so every caller it admits is admitted as before at no extra
   // statement (the #3459 ceilings). Only ITS typed denial falls through to the member arm; a caller that arm refuses too
   // gets that same denial, rethrown byte-identical ({@link isAuthorizationDenial}), and any other error propagates untouched.
   try {
     await requireOwnerOrOrgRole(ctx, app, 'READER');
+    // #5965: admitted by the organization's own arm (the platform role, or a live member of the organization): never member-only.
+    return { via: isPlatformAdmin(ctx) ? 'platform' : 'organization', ownerRoleMember: false };
   } catch (denied) {
-    if (!isAuthorizationDenial(denied) || !(await isOrgAppMember(ctx, app))) throw denied;
+    if (!isAuthorizationDenial(denied)) throw denied;
+    // #5965: the member arm's own statement also says whether the admitting row holds the owner role (no extra read).
+    const role = await orgAppMemberRole(ctx, app);
+    if (role === null) throw denied;
+    return { via: 'member', ownerRoleMember: role === APP_OWNER_MEMBER_ROLE };
   }
 }
 

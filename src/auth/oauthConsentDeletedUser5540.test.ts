@@ -19,6 +19,7 @@ import { generateId } from '../lib/id.js';
 import { signJwt } from './jwt.js';
 import { createSignIn } from './signIn.js';
 import { closeServerIfStarted, createServerOnCleanDb } from '../test/startServerFixture.js';
+import { authorizeUrl as authorizeUrlOf, openConsent, type ConsentParams } from '../test/oauthConsentFixture.js';
 
 vi.mock('../integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
@@ -27,12 +28,12 @@ let server: Server;
 let base: string;
 
 const REDIRECT = 'https://client.example.com/callback';
+// Not `${base}/mcp` (#5585 item 6): a resource naming this server turns the anonymous authorize GET into a 200 page instead
+// of the sign-in bounce these pins compare against, so the fixed foreign resource stays.
 const RESOURCE = 'https://hadron.example/mcp';
 const clientId = `dcr_${'e'.repeat(32)}`;
-const authorizeUrl = () => `${base}/oauth/authorize?${new URLSearchParams({
-  response_type: 'code', client_id: clientId, redirect_uri: REDIRECT, code_challenge: 'a'.repeat(43),
-  code_challenge_method: 'S256', resource: RESOURCE, scope: 'mcp', state: 's5540',
-})}`;
+const params = (): ConsentParams => ({ base, clientId, redirect: REDIRECT, resource: RESOURCE, state: 's5540' });
+const authorizeUrl = () => authorizeUrlOf(params());
 
 beforeAll(async () => {
   server = createHttpServer(await createServerOnCleanDb());
@@ -86,21 +87,10 @@ describe('#5540 OAuth consent: a soft-deleted user is not signed in', () => {
   it.each(CASES.filter((c) => !c.roles.includes('BILLING')))('consent POST of a form fetched while live answers 401 and mints no code once the user is deleted ($name)', async ({ roles, withSid }) => {
     const userId = await mkUser(roles);
     const cookie = await cookieOf(userId, withSid);
-    const page = await fetch(authorizeUrl(), { redirect: 'manual', headers: { cookie } });
+    const { page, post } = await openConsent(params(), cookie);
     expect(page.status).toBe(200);
-    const html = await page.text();
-    const csrfCookie = page.headers.get('set-cookie')!.match(/_hadron_csrf=([^;]+)/)![1];
-    const post = () => fetch(`${base}/oauth/authorize`, {
-      method: 'POST', redirect: 'manual',
-      headers: { 'content-type': 'application/x-www-form-urlencoded', cookie: `${cookie}; _hadron_csrf=${csrfCookie}` },
-      body: new URLSearchParams({
-        _csrf: html.match(/name="_csrf"\s+value="([^"]+)"/)![1], decision: 'approve', client_id: clientId, redirect_uri: REDIRECT,
-        code_challenge: 'a'.repeat(43), code_challenge_method: 'S256', resource: RESOURCE, scope: 'mcp', state: 's5540',
-        grant_proof: html.match(/name="grant_proof"\s+value="([^"]+)"/)![1],
-      }).toString(),
-    });
     await softDelete(userId);
-    const res = await post();
+    const res = await post!();
     expect(res.status).toBe(401);
     expect(await res.json()).toEqual({ error: 'unauthorized', error_description: 'Not signed in' });
     expect(res.headers.get('location')).toBeNull();

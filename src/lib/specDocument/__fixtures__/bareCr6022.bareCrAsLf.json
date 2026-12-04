@@ -69,21 +69,6 @@
       "lfTwin": "</script>\n<?><?<script><div/<!x<!<textarea>"
     },
     {
-      "body": "</template></title>\n<!-\r\r<style>",
-      "reader": "commonmark.js",
-      "lfTwin": "</template></title>\n<!-\n\n<style>"
-    },
-    {
-      "body": "</template></title>\n<!-\r\r<style>",
-      "reader": "markdown-it",
-      "lfTwin": "</template></title>\n<!-\n\n<style>"
-    },
-    {
-      "body": "</template></title>\n<!-\r\r<style>",
-      "reader": "marked",
-      "lfTwin": "</template></title>\n<!-\n\n<style>"
-    },
-    {
       "body": "\r<??><template></<script>",
       "reader": "marked",
       "lfTwin": "\n<??><template></<script>"
@@ -124,21 +109,6 @@
       "lfTwin": " \n<?<?>x<plaintext><!<title>\n\n["
     },
     {
-      "body": "<!-\r    \r<style>",
-      "reader": "commonmark.js",
-      "lfTwin": "<!-\n    \n<style>"
-    },
-    {
-      "body": "<!-\r    \r<style>",
-      "reader": "markdown-it",
-      "lfTwin": "<!-\n    \n<style>"
-    },
-    {
-      "body": "<!-\r    \r<style>",
-      "reader": "marked",
-      "lfTwin": "<!-\n    \n<style>"
-    },
-    {
       "body": "=\r    </div></<style><p><!<script>\r<!x<!DOCTYPE html>",
       "reader": "commonmark.js",
       "lfTwin": "=\n    </div></<style><p><!<script>\n<!x<!DOCTYPE html>"
@@ -162,36 +132,6 @@
       "body": "<noscript></title><p>\r<!x\n\n<template>\r<!--</pre>",
       "reader": "marked",
       "lfTwin": "<noscript></title><p>\n<!x\n\n<template>\n<!--</pre>"
-    },
-    {
-      "body": "<!-    \n\r<style>",
-      "reader": "commonmark.js",
-      "lfTwin": "<!-    \n\n<style>"
-    },
-    {
-      "body": "<!-    \n\r<style>",
-      "reader": "markdown-it",
-      "lfTwin": "<!-    \n\n<style>"
-    },
-    {
-      "body": "<!-    \n\r<style>",
-      "reader": "marked",
-      "lfTwin": "<!-    \n\n<style>"
-    },
-    {
-      "body": "<!-\r\r\n<script>\r<?<template>",
-      "reader": "commonmark.js",
-      "lfTwin": "<!-\n\r\n<script>\n<?<template>"
-    },
-    {
-      "body": "<!-\r\r\n<script>\r<?<template>",
-      "reader": "markdown-it",
-      "lfTwin": "<!-\n\r\n<script>\n<?<template>"
-    },
-    {
-      "body": "<!-\r\r\n<script>\r<?<template>",
-      "reader": "marked",
-      "lfTwin": "<!-\n\r\n<script>\n<?<template>"
     },
     {
       "body": "<div/- \r<!x    \n\n<plaintext>- ",

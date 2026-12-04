@@ -1,7 +1,8 @@
 import type { AuthContext } from '../../middleware/auth.js';
 
-// Exhaustive review fence: an added AuthContext field must be deliberately
-// considered here rather than entering an authorization boundary by object spread.
+// Review allowlist for the fields considered by the explicit projection below.
+// This type-checked fence makes an added AuthContext field a deliberate choice;
+// the list itself does not copy fields or permit an object-spread passthrough.
 const AUTH_CONTEXT_KEYS = [
   'limiterIdentity', 'login', 'clientId', 'userId', 'appId', 'appKeyId',
   'sessionId', 'sessionBindingRefused', 'requestSession', 'roles', 'organizationId',

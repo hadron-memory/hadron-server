@@ -9,7 +9,9 @@ import { readActInstruction } from './resolvers.instruction.js';
 import { lockStaffingAct } from '../../../lib/auth/staffingAct.js';
 import { assertPositiveSessionTimeout } from '../../../lib/sessionTimeout.js';
 import { appendMemberRemovedEvent, appendMemberSetEvent, appendStaffingInstructionClaim, staffingActActor, staffingInstruction, eventActor } from '../../../lib/agentTasks/events.js';
-import type { Prisma } from '../../../generated/prisma/index.js';
+import type { Prisma, PrismaClient } from '../../../generated/prisma/index.js';
+import { appKeyCaller } from '../../../lib/appKeyScopes/scopes.js';
+import { recordedKeyCall } from '../../../lib/hostOperations/hostKey.js';
 import { loadOfferedMemberRoles } from '../../../lib/memberRoles.js';
 import { requireAppKeyIssuer, lockAppKeyManagerMemberships, newAppKeyMaterial, createAppKeyRow } from './appKeyManagement.js';
 import { detachAppOwnerMemories } from '../../../controller/operations/detachAppOwnerMemories.js';
@@ -539,6 +541,11 @@ export const appMutations = {
         ? await nextFreeDerivedSlug(derivedSlugBase(name), appTakenAmong(ctx.db, namespace))
         : deriveSlugFromName(urn!)}`;
       let appUrn = derived ? '' : await mintAppUrn();
+      // The one refusal of a supplied URN an active App holds, from the pre-check below or (#6081) from the insert when the
+      // holder committed after that read: one builder, so the two answers are byte-equal. A supplied URN is never re-minted.
+      const suppliedUrnConflict = () => new GraphQLError(`An app with URN "${appUrn}" already exists`, {
+        extensions: { code: 'CONFLICT' },
+      });
 
       // 009-install-agent-flow: agentRef is required (typeDef gate). Resolve the
       // Agent (resolveAgentRef rejects soft-deleted Agents).
@@ -664,9 +671,7 @@ export const appMutations = {
           // #2785: typed, like the memory collision (#2819); a plain Error is
           // masked as INTERNAL_SERVER_ERROR (cor:api:260:01). Names only the
           // URN the caller sent, never a holder field.
-          throw new GraphQLError(`An app with URN "${appUrn}" already exists`, {
-            extensions: { code: 'CONFLICT' },
-          });
+          throw suppliedUrnConflict();
         }
       }
       // 023-app-shape Phase 2b: App↔Agent moved from `App.agentId` to the
@@ -773,7 +778,7 @@ export const appMutations = {
           return app;
         },
       );
-      });
+      }, suppliedUrnConflict);
 
       // #951 — provision the App's own class='app' shared memory NOW, the way
       // an Agent's system memory is provisioned at Agent-create time. Until
@@ -980,7 +985,14 @@ export const appMutations = {
       ctx: Context,
     ) => {
       // 007-entity-id-or-urn: ref may be ID, bare URN, or prefixed URN.
-      const app = await requireUpdateAppTarget(ctx, ref);
+      // #5817 (hrn:node:hadronmemory.com:specs:cor:agt:070:07): an App key is never admitted here (`mayManage` needs a
+      // user), so a key's whole call is this gate's refusal: recorded once as an `app_write` use with the refusal's code,
+      // from the outer client, apart from the call. `countOf` null: an admitted call would record nothing, which the
+      // #5817 pins rule out by asserting every key call is refused.
+      const key = appKeyCaller(ctx);
+      const app = key
+        ? await recordedKeyCall(ctx.db as PrismaClient, key, 'app_write', () => requireUpdateAppTarget(ctx, ref), null)
+        : await requireUpdateAppTarget(ctx, ref);
       const resolvedId = app.id;
       // #3982: only an admitted caller learns the retained row's deleted state.
       if (app.deletedAt) {

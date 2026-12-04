@@ -366,9 +366,12 @@ describe('#5459: hidden raw-text starts split over lines', () => {
     ['emphasis marker', '<b>x * y</b>'],
     ['backtick', '<b>x ` y</b>'],
     ['hyphen', '<b>x - y</b>'],
-  ])('keeps main’s multiline result for an unsafe tail: %s', (_name, tail) => {
+  ])('escapes a multiline start whose tail holds no raw-text tag (#5966): %s', (_name, tail) => {
     const body = '</ <xmp\nfoo>' + tail;
-    expect(escapeUnterminatedHtml(body)).toBe(body);
+    expect(losers(body)).toEqual(ALL);
+    const out = escapeUnterminatedHtml(body);
+    expect(out).toBe('</ &lt;xmp\nfoo>' + tail);
+    expect(losers(out)).toEqual([]);
   });
 
   it.each([
@@ -387,9 +390,10 @@ describe('#5459: hidden raw-text starts split over lines', () => {
     expect(escapeUnterminatedHtml(body)).toBe(body);
   });
 
-  it('documents the remaining non-inline-tail loss (#5966)', () => {
-    const body = '</ <xmp\nfoo>\n<div>text</div>';
-    expect(losers(body)).toEqual(ALL);
+  it.each([
+    ['a raw-text element in the tail', '</ <xmp\nfoo><xmp>x</xmp>'],
+    ['a pre in the tail', '</ <xmp\nfoo><pre>\nx'],
+  ])('keeps main’s result when the tail holds a raw-text, template or pre tag (#5966): %s', (_name, body) => {
     expect(escapeUnterminatedHtml(body)).toBe(body);
   });
 

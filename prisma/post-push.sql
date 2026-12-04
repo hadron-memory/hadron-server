@@ -558,6 +558,12 @@ CREATE INDEX IF NOT EXISTS nodes_memory_segment_key_all_types_idx
   ON nodes (memory_id, ((replace(loc, ':', chr(1))) COLLATE "C"))
   WHERE deleted_at IS NULL AND node_type <> ALL(ARRAY['comment']) AND loc <> '';
 
+-- #6026: the system-only partial index for a memoryLocSegments read narrowed to node type 'system'.
+-- Mirrors prisma/migrations/20261203090000_nodes_segment_key_system_index (keep in lockstep; pinned).
+CREATE INDEX IF NOT EXISTS nodes_memory_segment_key_system_idx
+  ON nodes (memory_id, ((replace(loc, ':', chr(1))) COLLATE "C"))
+  WHERE deleted_at IS NULL AND node_type = 'system' AND loc <> '';
+
 -- ── #719 structured/faceted query: value-cast guard functions + JSONB GIN ────
 -- Mirrors prisma/migrations/20260718120000_where_query_helpers/migration.sql
 -- (keep in lockstep). The `where` predicate compiler (src/lib/retrieval/
@@ -1192,6 +1198,13 @@ ALTER TABLE user_api_keys ALTER COLUMN oauth_scopes SET NOT NULL;
 ALTER TABLE chat_tool_teardown_intents DROP CONSTRAINT IF EXISTS chk_chat_tool_teardown_state;
 ALTER TABLE chat_tool_teardown_intents ADD CONSTRAINT chk_chat_tool_teardown_state
   CHECK (state IN ('PENDING', 'CONFIRMED', 'CAPPED'));
+
+-- #5629: one PENDING teardown intent per (kind, tool connection id); terminal rows are history and do not block a fresh one.
+-- Prisma cannot model the partial unique index; migration 20261203080000 carries the same statement. The old full unique key
+-- is dropped here too, in case a push built it.
+CREATE UNIQUE INDEX IF NOT EXISTS chat_tool_teardown_intents_pending_uniq
+  ON chat_tool_teardown_intents (kind, tool_connection_id) WHERE state = 'PENDING';
+DROP INDEX IF EXISTS chat_tool_teardown_intents_kind_tool_connection_id_key;
 
 -- #5009 (Billing A7a): the owner-limit rows.
 \ir owner-limit-invariants.sql

@@ -1,4 +1,4 @@
-import { settledTeamEventQueries, useTeamEventHorizonTimeout } from '../../../test/teamEventHorizon.js';
+import { settledTeamEventQueries, settleTeamEventHorizon, useTeamEventHorizonTimeout } from '../../../test/teamEventHorizon.js';
 /**
  * #2553 (epic #1704, T12, rev 6): every AgentTask has a hierarchical, immutable handle `AT<n>(.<n>)*`: a project is
  * numbered per App (AT3), a task within its parent (AT3.405, AT3.405.16). `AT0` is the reserved project "No project",
@@ -457,19 +457,47 @@ describe('resolution (item 3, 4, 5)', () => {
     expect((await Q.agentTask({}, { ref: t.id }, as(bob)))?.id).toBe(t.id);
   });
 
-  it('every task operation takes the handle', async () => {
+  /**
+   * #6138: every operation that takes a task handle, in one body so the pin below can run the SAME operations while another
+   * transaction holds the horizon. The events read is `newestFirst`: that read is the plain history read and does not wait on the
+   * commit-safe horizon, while the handle in `taskRef` is resolved before the read splits into the two orders (the forward read's
+   * `taskRef` by handle is pinned in resolvers.agentTaskRef4148.test.ts, which does wait on the horizon on purpose).
+   */
+  const everyOperationTakesTheHandle = async () => {
     // Only the parent's assignee creates its children, so the parent is assigned to bob.
     const t: any = await M.createAgentTask({}, { input: { appRef: appX.id, title: 'ops', assignee: { user: bob.id } } }, as(bob));
     expect((await Q.agentTaskTree({}, { root: 'AT0.1' }, as(bob)))?.map((r: any) => r.id)).toEqual([t.id]);
     const child: any = await M.createAgentTask({}, { input: { parentTaskRef: 'AT0.1', title: 'child' } }, as(bob));
     expect(child.parentTaskId).toBe(t.id);
     expect((await Q.agentTasks({}, { appRef: appX.id, parentTaskRef: 'AT0.1' }, as(bob))).map((r: any) => r.id)).toEqual([child.id]);
-    const events = await Q.agentTeamEvents({}, { appRef: appX.id, taskRef: 'AT0.1.1' }, as(bob));
+    const events = await Q.agentTeamEvents({}, { appRef: appX.id, taskRef: 'AT0.1.1', newestFirst: true }, as(bob));
     expect(events.length).toBeGreaterThan(0);
     expect(events.every((e: any) => e.taskId === child.id)).toBe(true);
     const cancelled = await M.cancelAgentTask({}, { taskRef: 'AT0.1.1' }, as(bob));
     expect(cancelled.id).toBe(child.id);
     expect(cancelled.status).toBe('cancelled');
+  };
+
+  it('every task operation takes the handle', everyOperationTakesTheHandle);
+
+  it('#6138: the same operations answer while another transaction holds the horizon open (the cause of the flake)', async () => {
+    // The horizon (xmin) is instance-wide: a transaction ANY test file holds open, in any database of the cluster, keeps the
+    // forward events read from serving a row committed after it began. Before the fix this test read the forward feed, so it
+    // waited up to 20 s for such a transaction and failed with "team event horizon: an older transaction stayed open".
+    const holder = new pg.Client({ connectionString: process.env.DATABASE_URL });
+    await holder.connect();
+    try {
+      await holder.query('BEGIN');
+      await holder.query('SELECT pg_current_xact_id()'); // takes an xid: this is what holds xmin back
+      // Control: the holder really does hold the horizon (a forward-feed settle cannot complete under it).
+      await expect(settleTeamEventHorizon(db, { budgetMs: 300 })).rejects.toThrow(/older transaction stayed open/);
+      const started = Date.now();
+      await everyOperationTakesTheHandle();
+      expect(Date.now() - started).toBeLessThan(10_000); // no 20 s horizon wait anywhere in the handle operations
+    } finally {
+      await holder.query('ROLLBACK').catch(() => undefined);
+      await holder.end();
+    }
   });
 
   it('an App key reads by bare handle within its own App only', async () => {
