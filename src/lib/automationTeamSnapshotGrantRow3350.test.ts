@@ -3,6 +3,7 @@ import { Client } from 'pg';
 import { beforeEach, expect, it } from 'vitest';
 import { db } from '../integrations/db/client.js';
 import { cleanDb } from '../test/helpers.js';
+import { unpinnedFunctions } from '../test/restoreGuardSearchPath5096.js';
 
 let appId: string;
 beforeEach(async () => {
@@ -45,4 +46,6 @@ it('migration of a populated legacy flag-on App drops the flag and infers no gra
     expect(await db.appAutomationTeamSnapshotGrantEvent.count()).toBe(0);
     expect(await db.app.findUnique({ where: { id: appId } })).not.toBeNull();
   } finally { await pg.end(); }
+  // #6135: the replay re-created this file's functions without their pinned search_path; leave the worker database pinned.
+  expect(await unpinnedFunctions(db)).toEqual([]);
 });
