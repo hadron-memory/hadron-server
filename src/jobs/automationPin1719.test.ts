@@ -14,6 +14,9 @@ import { makeProdRunDeps } from './appRunDeps.js';
 import { serveAgentBootPrompt } from '../test/servedBootPrompt.js';
 vi.mock('../lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 vi.mock('../integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn() }));
+// #6125: each row builds a full automation (fixture, adoption, runs); under a loaded batch the 5 s default timed them
+// out (train-20261204-1). The CI budget, for this file only. Time only, no assertion changes.
+vi.setConfig({ testTimeout: 30_000 });
 beforeEach(async () => { await cleanDb(db); });
 // #6125: the slowest rows here (fixture, two adoptions, two runs) take 2-4 s alone and passed 5 s under a loaded batch.
 it('#6125 runs every test of this file with a 30 s budget, not the 5 s default', ({ task }) => {
