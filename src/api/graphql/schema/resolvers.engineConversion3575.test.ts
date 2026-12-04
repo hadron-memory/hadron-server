@@ -147,7 +147,9 @@ describe('#3575 encryptMemory continues past an unauthenticated engine envelope,
     expect(ids).toHaveLength(100);
     expect(ids).toEqual([...blocked.map(n => n.id)].sort().slice(0, 100));
     expect(new Set(ids).size).toBe(100);
-  });
+    // #6126: 105 roots cost two conversion passes of one transaction per node (~2.2 s idle). A loaded 12-fork batch run
+    // took 5332 ms against vitest's 5 s default (train 8, 2026-12-03), so this test states its own budget. The assertions are unchanged.
+  }, 60_000);
 
   it('a root moved out of the memory is not scanned and its state is untouched', async () => {
     const { blocked } = await privateMemory({ blocked: 1 });
