@@ -12,7 +12,7 @@
  * This sweep only ever acts on a tombstone — a row whose `deletedAt` has
  * aged out. Objects with NO row at all (cascaded deletes, encrypted
  * memories, abandoned uploads) are the orphan reaper's job:
- * `src/jobs/reapOrphanAssetObjects.ts` (#889).
+ * `src/modules/core/jobs/reapOrphanAssetObjects.ts` (#889).
  */
 
 import type { PrismaClient } from '../../../generated/prisma/index.js';

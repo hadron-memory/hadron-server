@@ -308,11 +308,11 @@ describe('subtree move (#2043, Jane P2-1)', () => {
 describe('the invariants file is copied verbatim into its migration (#2043)', () => {
   it('migration carries prisma/boot-prompt-invariants.sql and post-push includes it', () => {
     const read = (rel: string) => readFileSync(fileURLToPath(new URL(rel, import.meta.url)), 'utf8');
-    const invariants = read('../../../../prisma/boot-prompt-invariants.sql');
+    const invariants = read('../../../../../../prisma/boot-prompt-invariants.sql');
     const dir = fileURLToPath(new URL('../../../../../../prisma/migrations/', import.meta.url));
     // #5453: the newest migration to carry it is the definition-node one (the 2043 migration holds the text of its time).
     const migration = readdirSync(dir).filter((d) => /_boot_prompt_compiled_check$|_definition_node_roles$/.test(d)).sort().at(-1)!;
-    expect(read(`../../../../prisma/migrations/${migration}/migration.sql`)).toContain(invariants);
-    expect(read('../../../../prisma/post-push.sql')).toContain('\\ir boot-prompt-invariants.sql');
+    expect(read(`../../../../../../prisma/migrations/${migration}/migration.sql`)).toContain(invariants);
+    expect(read('../../../../../../prisma/post-push.sql')).toContain('\\ir boot-prompt-invariants.sql');
   });
 });

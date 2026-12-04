@@ -68,7 +68,7 @@ describe('commandNamesFiles', () => {
   });
 
   it('is true when the command names a file or a directory', () => {
-    expect(commandNamesFiles(argv('run', 'src/lib/rateLimit'))).toBe(true);
+    expect(commandNamesFiles(argv('run', 'src/modules/auth/lib/rateLimit'))).toBe(true);
     expect(commandNamesFiles(argv('run', '--shard=1/2', 'src/a.test.ts', 'src/b.test.ts'))).toBe(true);
     expect(commandNamesFiles(argv('src/a.test.ts'))).toBe(true);
     expect(commandNamesFiles(argv('run', 'src/a.test.ts', '-t', 'one test'))).toBe(true);
@@ -76,7 +76,7 @@ describe('commandNamesFiles', () => {
 
   it('counts the ways of narrowing a run that name no file as a whole-suite run', () => {
     // Stated in CLAUDE.md: only positional files or directories switch the slow tests on.
-    expect(commandNamesFiles(argv('run', '--dir', 'src/lib/rateLimit'))).toBe(false);
+    expect(commandNamesFiles(argv('run', '--dir', 'src/modules/auth/lib/rateLimit'))).toBe(false);
     expect(commandNamesFiles(argv('run', '--changed', 'HEAD^1'))).toBe(false);
   });
 
@@ -122,8 +122,8 @@ describe('the list', () => {
   });
 
   it('does not list this file or the truncate pins, which every run must keep', () => {
-    expect(slowTestsOf('src/test/slowTests.test.ts')).toEqual([]);
-    expect(slowTestsOf('src/test/truncateRows.test.ts')).toEqual([]);
+    expect(slowTestsOf('src/shared/test/slowTests.test.ts')).toEqual([]);
+    expect(slowTestsOf('src/composition/test/truncateRows.test.ts')).toEqual([]);
   });
 });
 
@@ -192,7 +192,7 @@ describe('names', () => {
 
     it('listPath of this file, from the worker\'s working directory, is its repository-relative path', (ctx) => {
       // What the setup file computes for every test. A worker started in another directory would match no list entry.
-      expect(listPath(ctx.task.file.filepath)).toBe('src/test/slowTests.test.ts');
+      expect(listPath(ctx.task.file.filepath)).toBe('src/shared/test/slowTests.test.ts');
     });
   });
 });

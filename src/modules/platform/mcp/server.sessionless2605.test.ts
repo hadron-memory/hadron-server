@@ -450,7 +450,7 @@ const inRequest = <T>(requestId: string, fn: () => Promise<T>) =>
   new Promise<T>((resolve, reject) => bindRequestId({} as Request, { locals: { requestId } } as unknown as Response, () => { fn().then(resolve, reject); }));
 
 describe('#5480 item 1: a redacted fingerprint in the sessionless error logs (cor:api:260:01)', () => {
-  const FRAME = /^src\/mcp\/server\.sessionless2605\.test\.ts:\d+/;
+  const FRAME = /^src\/modules\/platform\/mcp\/server\.sessionless2605\.test\.ts:\d+/;
 
   it('handler error: name, frame and the response\'s request id, and no sentinel anywhere', async () => {
     sessionless();
@@ -675,7 +675,7 @@ describe('#5480 item 6: tool text for a request-only selection', () => {
 
 
 describe('#5480 fix head: provenance of the fingerprint (blind P1, SEC10 P3), and the destroyed-response catch (blind P2)', () => {
-  const FRAME = /^src\/mcp\/server\.sessionless2605\.test\.ts:\d+/;
+  const FRAME = /^src\/modules\/platform\/mcp\/server\.sessionless2605\.test\.ts:\d+/;
 
   it('a message line shaped like an in-checkout frame is never logged as the frame', () => {
     const forged = new TypeError(`${SENTINEL}\n    at evil (${process.cwd()}/src/mcp/${SENTINEL}.ts:1:1)`);

@@ -12,7 +12,7 @@
  *
  * This is a WIRE test in the #918 style: it boots the real express app and
  * posts real GraphQL, because the defect lived entirely in the Apollo
- * pipeline — the unit pins in `src/api/graphql/formatError.test.ts` prove the
+ * pipeline — the unit pins in `src/composition/api/graphql/formatError.test.ts` prove the
  * mapping; these prove the code survives the real server (the finding
  * `findings:resolver-level-test-cannot-see-the-wire-code`).
  *

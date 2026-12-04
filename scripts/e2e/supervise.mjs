@@ -14,7 +14,7 @@ function stop(code) {
     ? Promise.resolve() : new Promise(resolve => child.once('exit', resolve))))
     .then(() => process.exit(code));
 }
-for (const args of [['scripts/e2e/proxy.mjs'], ['--import', 'tsx', 'src/index.ts']]) {
+for (const args of [['scripts/e2e/proxy.mjs'], ['--import', 'tsx', 'src/composition/index.ts']]) {
   const child = spawn(process.execPath, args, { stdio: 'inherit' });
   children.push(child);
   child.on('error', error => { console.error(error); stop(1); });

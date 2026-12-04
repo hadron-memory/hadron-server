@@ -25,7 +25,7 @@
  * (#5699). The day lives in the process, so each server process alarms on its own, and a restart alarms again.
  * `DISABLE_USAGE_GROWTH_REPORT=true` disables the loop; it is skipped under `NODE_ENV=test`.
  *
- * Run one report by hand (Sentry is initialised only through `src/instrument.ts`, so a bare hand run logs the line
+ * Run one report by hand (Sentry is initialised only through `src/composition/instrument.ts`, so a bare hand run logs the line
  * and sends no alarm):
  *   tsx src/jobs/usageGrowthReport.ts
  */

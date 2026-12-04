@@ -21,9 +21,10 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync, readdirSync } from 'fs';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
+import { absDirsOf } from '../../../../../shared/test/layout.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
-const ROOTS = [here, join(here, '..', '..', '..', 'mcp')];
+const ROOTS = [...absDirsOf('api/graphql/schema'), ...absDirsOf('mcp')];
 
 function sourceFiles(dir: string): string[] {
   return readdirSync(dir)

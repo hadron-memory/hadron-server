@@ -81,8 +81,8 @@ import { respondInternalFault, respondOAuthServerError } from '../../../shared/l
  * for direct unit testing. Returns the validated string when valid,
  * `null` when unset, throws on malformed input.
  *
- * Note: `BASE_URL` is also consumed by `src/auth/email.ts`,
- * `src/auth/github.ts`, and `src/integrations/exchange/auth.ts`, where
+ * Note: `BASE_URL` is also consumed by `src/modules/auth/auth/email.ts`,
+ * `src/modules/auth/auth/github.ts`, and `src/modules/platform/integrations/exchange/auth.ts`, where
  * it's read without validation (default `http://localhost:${PORT}` on
  * unset; raw concat into URLs). This OAuth-side validation is stricter
  * because the value flows into RFC 8414's `issuer` field, which is
@@ -140,8 +140,8 @@ export function validateBaseUrl(raw: string | undefined): string | null {
  * URLs, which are advertised once at discovery time and must be stable.
  *
  * `BASE_URL` is the project-wide canonical-origin env var, also used
- * by `src/auth/email.ts`, `src/auth/github.ts`, and
- * `src/integrations/exchange/auth.ts`. Same value here so all server-
+ * by `src/modules/auth/auth/email.ts`, `src/modules/auth/auth/github.ts`, and
+ * `src/modules/platform/integrations/exchange/auth.ts`. Same value here so all server-
  * emitted absolute URLs agree on the same origin.
  *
  * Production deployments behind any TLS-terminating proxy (Cloudflare,
@@ -154,11 +154,11 @@ export function validateBaseUrl(raw: string | undefined): string | null {
  * (so the listener's random port is reflected naturally; setting a
  * fixed value would break `127.0.0.1:<port>`-bound tests). The other
  * `BASE_URL` consumers have inconsistent unset-defaults:
- * `src/auth/email.ts`, `src/auth/github.ts`, and
- * `src/mcp/server.ts:getDeploymentInfo` all use
+ * `src/modules/auth/auth/email.ts`, `src/modules/auth/auth/github.ts`, and
+ * `src/composition/mcp/server.ts:getDeploymentInfo` all use
  * `http://localhost:${process.env.PORT || 4000}` (with `||` so empty
  * strings fall back — PR-194 review aligned the three);
- * `src/integrations/exchange/auth.ts` hardcodes
+ * `src/modules/platform/integrations/exchange/auth.ts` hardcodes
  * `http://localhost:4000` regardless of `PORT`. This consumer takes
  * a fourth path: per-request derivation, because OAuth metadata needs
  * to reflect the request's actual host during local-dev cloudflared-
@@ -2080,7 +2080,7 @@ export function buildOAuthRouter(opts: OAuthRouteOptions = {}): Router {
 
 /**
  * Mount the OAuth Authorization Server's HTTP surface on the given
- * Express app. Called from `src/server.ts:createServer()`.
+ * Express app. Called from `src/composition/server.ts:createServer()`.
  */
 export function mountOAuthRoutes(app: Express, opts: OAuthRouteOptions = {}): void {
   app.use(buildOAuthRouter(opts));

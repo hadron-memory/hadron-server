@@ -67,7 +67,7 @@ const PROVIDER_APOSTROPHE_SHIFT_REF = `/* ' */ import { value } from '${PROVIDER
 // delta P3).
 const RETIRED_NONCANONICAL_SPEC = ['src', 'integrations', '.', 'r2'].join('/');
 
-const REPO_ROOT = resolve(dirname(new URL(import.meta.url).pathname), '../../..');
+const REPO_ROOT = resolve(dirname(new URL(import.meta.url).pathname), '../../../../..');
 const SCRIPT = join(REPO_ROOT, 'scripts', 'check-objectstore-boundary.mjs');
 
 function makeTree(): string {
@@ -98,7 +98,7 @@ describe('object-store import boundary guard (#905)', () => {
       // Provider-internal files may reference the provider and its SDK.
       write(
         tree,
-        'integrations/objectstore/s3/client.ts',
+        'modules/core/integrations/objectstore/s3/client.ts',
         `${SDK_S3_IMPORT}\n${SDK_PRESIGN_IMPORT}\n${PROVIDER_REF}`,
       );
       const res = runGuard(tree);
@@ -139,7 +139,7 @@ describe('object-store import boundary guard (#905)', () => {
     try {
       // The intermediate directory exists in the fixture, as it would beside
       // a real import: the hop is valid filesystem resolution, not a typo.
-      write(tree, 'integrations/objectstore/extra/placeholder.ts', 'export {};');
+      write(tree, 'modules/core/integrations/objectstore/extra/placeholder.ts', 'export {};');
       write(tree, 'lib/asset/traversal.ts', PROVIDER_TRAVERSAL_REF);
       const res = runGuard(tree);
       expect(res.status).toBe(1);
@@ -167,8 +167,8 @@ describe('object-store import boundary guard (#905)', () => {
       // The intermediate directory and provider module exist, as they would
       // beside a real import: Beckett's probe ran this line under Node and
       // the import resolved (the guard returned OK before the fix).
-      write(tree, 'integrations/objectstore/extra/placeholder.ts', 'export {};');
-      write(tree, 'integrations/objectstore/s3/client.js', 'export const value = 42;');
+      write(tree, 'modules/core/integrations/objectstore/extra/placeholder.ts', 'export {};');
+      write(tree, 'modules/core/integrations/objectstore/s3/client.js', 'export const value = 42;');
       write(tree, 'lib/asset/apostropheShift.ts', PROVIDER_APOSTROPHE_SHIFT_REF);
       const res = runGuard(tree);
       expect(res.status).toBe(1);

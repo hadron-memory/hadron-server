@@ -71,7 +71,7 @@ echo "unexpected pnpm call: $*" >&2; exit 99
   chmodSync(join(shim, 'pnpm'), 0o700);
   // #3021: the server is exec'd as `node --import tsx src/index.ts` (no pnpm/tsx wrapper to swallow SIGTERM).
   writeFileSync(join(shim, 'node'), `#!/bin/sh
-if [ "$*" = "--import tsx src/index.ts" ]; then echo "started $HADRON_MIGRATIONS_REFUSED" >> "${serverLog}"; exit 0; fi
+if [ "$*" = "--import tsx src/composition/index.ts" ]; then echo "started $HADRON_MIGRATIONS_REFUSED" >> "${serverLog}"; exit 0; fi
 exec ${process.execPath} "$@"
 `);
   chmodSync(join(shim, 'node'), 0o700);

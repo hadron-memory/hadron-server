@@ -13,7 +13,7 @@
  * stopped decomposing and threw out of the tool — so the one row you most need
  * to look at became the one row you cannot read, and therefore cannot fix. That
  * is a read surface losing a capability to a dependency bump
- * (`src/lib/urn.test.ts` and `src/mcp/server.portalUrl.test.ts` both caught it).
+ * (`src/modules/core/lib/urn.test.ts` and `src/modules/core/mcp/server.portalUrl.test.ts` both caught it).
  *
  * So: try the library first, always. Only when it refuses a fragment do we
  * retry on the text before the `#` and put the remainder back on the loc,

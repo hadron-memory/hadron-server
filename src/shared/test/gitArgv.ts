@@ -1,7 +1,7 @@
 /**
  * Test-side helper for the #561 git transport guard.
  *
- * Deliberately NOT in `src/test/helpers.ts`: that module is imported by nearly
+ * Deliberately NOT in `src/shared/test/helpers.ts`: that module is imported by nearly
  * every test file in the suite, and putting a git-specific helper there would
  * pull `child_process` into all of their import graphs to serve two of them.
  * A helper's blast radius should match its audience.

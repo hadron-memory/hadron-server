@@ -11,6 +11,7 @@ import { WORKER_SIGNATURE_DEFAULTS } from '../lib/workerSignature.js';
  * residual #1868 hardens). The test drives that layer directly.
  */
 import { readdirSync, readFileSync } from 'node:fs';
+import { dirsOf } from '../../../shared/test/layout.js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
@@ -130,14 +131,14 @@ describe('#1868: no MCP GraphQL context drops the presented key (source audit)',
   // transaction's key re-check (Anne's #1872 sweep found ten that did).
   it('every `userId: auth.userId ?? undefined` context in src/mcp also sets apiKeyId', () => {
     const missing: string[] = [];
-    for (const file of readdirSync('src/mcp').filter((f) => f.endsWith('.ts') && !f.endsWith('.test.ts'))) {
-      const lines = readFileSync(`src/mcp/${file}`, 'utf8').split('\n');
+    for (const dir of dirsOf('mcp')) for (const file of readdirSync(dir).filter((f) => f.endsWith('.ts') && !f.endsWith('.test.ts'))) {
+      const lines = readFileSync(`${dir}/${file}`, 'utf8').split('\n');
       lines.forEach((line, i) => {
         if (!/^\s*userId: auth\.userId \?\? undefined,/.test(line)) return;
         // The literal's own lines: up to its closing brace.
         const end = lines.findIndex((l, j) => j > i && /^\s*}\)?[,;)]*\s*$/.test(l));
         const body = lines.slice(Math.max(0, i - 8), end === -1 ? i + 20 : end + 1).join('\n');
-        if (!/apiKeyId: auth\.apiKeyId/.test(body)) missing.push(`src/mcp/${file}:${i + 1}`);
+        if (!/apiKeyId: auth\.apiKeyId/.test(body)) missing.push(`${dir}/${file}:${i + 1}`);
       });
     }
     expect(missing).toEqual([]);

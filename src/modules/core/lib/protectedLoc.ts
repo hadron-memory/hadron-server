@@ -6,7 +6,7 @@
  * added `Memory.protectedLocs` as a second source so a corpus could declare its
  * own addresses; #1201 removed it, because governing AUTHORED KINDS by address
  * was the wrong axis — a task node is dangerous because it is RUNNABLE, not
- * because of where it sits. That job moved to `src/lib/governedRole.ts`, which
+ * because of where it sits. That job moved to `src/modules/core/lib/governedRole.ts`, which
  * keys on what a write PRODUCES.
  *
  * Keep the two apart. A Channel's protection is a SECURITY BOUNDARY about an

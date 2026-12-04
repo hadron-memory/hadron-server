@@ -2839,7 +2839,7 @@ export async function granteeShareAccess(
  *
  * The filter is also what keeps this gate's own contract: `getAccessibleMemoryIds`
  * admits personal/private ONLY through its identity-scoped clauses (owner,
- * holdings, share grantee). Nothing App-derived may add to that set, EXCEPT the App's links for a pure key (#5185), which `getAccessibleMemoryIds` unions in after this filter through `src/lib/appMemoryLinks.ts`, the one judge of them.
+ * holdings, share grantee). Nothing App-derived may add to that set, EXCEPT the App's links for a pure key (#5185), which `getAccessibleMemoryIds` unions in after this filter through `src/modules/platform/lib/appMemoryLinks.ts`, the one judge of them.
  *
  * Both strict-owner axes live upstream as well (PR #1102 and #1260 reviews):
  * a map carrying rows the canonical point gate hard-denies is wrong for every
@@ -2873,7 +2873,7 @@ async function appDerivedMemoryIds(ctx: Context, onlyMemoryId?: string): Promise
  * `string[] | null` once #3916 retired the operator principal, the last `return null`. A caller must not treat an
  * empty list or a missing value as read-all.
  *
- * This is NOT `getAccessibleMemoryIds` in `src/mcp/access-control.ts`: that same-named function keeps its live
+ * This is NOT `getAccessibleMemoryIds` in `src/modules/core/mcp/access-control.ts`: that same-named function keeps its live
  * ADMIN/OWNER -> null contract and is not narrowed.
  *
  * - Clients: memories from agent subscriptions only

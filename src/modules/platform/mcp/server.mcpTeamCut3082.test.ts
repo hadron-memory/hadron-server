@@ -320,7 +320,7 @@ describe('#3082 text: nothing that stays points at a disabled tool', () => {
   });
 
   it('the delivery footer, the stop-signal refusal and the protected-loc refusal name no disabled tool', () => {
-    for (const f of ['../lib/tickers/deliveryPending.ts', '../lib/stopSignals/enforce.ts', '../lib/protectedLoc.ts']) {
+    for (const f of ['../../team/lib/tickers/deliveryPending.ts', '../../team/lib/stopSignals/enforce.ts', '../../core/lib/protectedLoc.ts']) {
       const src = fs.readFileSync(new URL(f, import.meta.url), 'utf8')
         .split('\n').filter((l) => !/^\s*(\/\/|\*|\/\*)/.test(l)).join('\n');
       expect(mentions(src), f).toEqual([]);

@@ -364,7 +364,7 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
   // `hadron_token` cookie and redirects to `returnTo` instead of
   // bouncing the JWT through the frontend.
   //
-  // The state store is DB-backed (`src/auth/pendingLoginState.ts`,
+  // The state store is DB-backed (`src/modules/auth/auth/pendingLoginState.ts`,
   // `pending_login_states`) — the former per-provider in-process Maps lost
   // every in-flight login on deploy/restart (the callback then 400d), which
   // is the failure mode behind the Apple App Review login rejection. The
@@ -1555,7 +1555,7 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
 
       // #556: single-flight lives on the OPERATION (controller/startup.ts),
       // not here. A guard in this handler covered reloads and nothing else,
-      // while `src/index.ts` calls `startup()` directly at boot — so a CI
+      // while `src/composition/index.ts` calls `startup()` directly at boot — so a CI
       // trigger arriving during the initial sync, which is the likeliest
       // moment for one, started a second sync over the same checkouts
       // (@codex, PR #1250).

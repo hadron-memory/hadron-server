@@ -11,7 +11,7 @@ import { cleanDb } from '../../../shared/test/helpers.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { CHK_MEMORY_CLASS_APP_ID_SQL, restoreChkMemoryClassAppId } from './memoryClassCheck.js';
 
-const FIXTURES = ['src/test/integration/008-personal-memory.test.ts', 'src/test/migrations/agent-subscription-backfill.test.ts'];
+const FIXTURES = ['src/modules/platform/test/integration/008-personal-memory.test.ts', 'src/modules/platform/test/migrations/agent-subscription-backfill.test.ts'];
 
 describe('restoring chk_memory_class_app_id in tests', () => {
   beforeEach(async () => { await cleanDb(db); });

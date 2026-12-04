@@ -14,11 +14,11 @@ const src = readCode;
  * deliberate: if this fails after a refactor that only moved or reformatted a call, update the map.
  */
 const HELPER_CALLS: Record<string, Record<string, number>> = {
-  'src/controller/operations/beginAssetUpload.ts': { checkAssetBytesHeadroom: 2 },
-  'src/controller/operations/completeAssetUpload.ts': { requireAssetBytesHeadroom: 1 },
-  'src/controller/operations/restoreAsset.ts': { requireAssetBytesHeadroom: 1 },
-  'src/lib/runner/tools/storeTools.ts': { checkAssetBytesHeadroom: 1, lockMemoryOwner: 1, requireAssetBytesHeadroom: 1 },
-  'src/lib/asset/ownerBytes.ts': { lockMemoryOwner: 1, requireAssetBytesHeadroom: 1 },
+  'src/modules/core/controller/operations/beginAssetUpload.ts': { checkAssetBytesHeadroom: 2 },
+  'src/modules/core/controller/operations/completeAssetUpload.ts': { requireAssetBytesHeadroom: 1 },
+  'src/modules/core/controller/operations/restoreAsset.ts': { requireAssetBytesHeadroom: 1 },
+  'src/modules/platform/lib/runner/tools/storeTools.ts': { checkAssetBytesHeadroom: 1, lockMemoryOwner: 1, requireAssetBytesHeadroom: 1 },
+  'src/modules/core/lib/asset/ownerBytes.ts': { lockMemoryOwner: 1, requireAssetBytesHeadroom: 1 },
 };
 const HELPERS = ['checkAssetBytesHeadroom', 'requireAssetBytesHeadroom', 'lockMemoryOwner'];
 
@@ -45,8 +45,8 @@ describe('#5506 every door judges assetBytes through the counts-for owner', () =
     }
     expect(calls).toBe(4); // CONTROL: the scan reaches every call
     // Where the argument is `owner`, it is the one lockMemoryOwner returned in that function.
-    expect(src('src/lib/runner/tools/storeTools.ts')).toMatch(/const \{ found, owner \} = await lockMemoryOwner\(/);
-    expect(src('src/lib/asset/ownerBytes.ts')).toMatch(/const \{ found, owner \} = await lockMemoryOwner\(/);
+    expect(src('src/modules/platform/lib/runner/tools/storeTools.ts')).toMatch(/const \{ found, owner \} = await lockMemoryOwner\(/);
+    expect(src('src/modules/core/lib/asset/ownerBytes.ts')).toMatch(/const \{ found, owner \} = await lockMemoryOwner\(/);
   });
 
   it('no file builds a stored-owner ref for the limit: memoryOwnerRef is gone and the doors call no ownerRefOf', () => {
@@ -55,24 +55,24 @@ describe('#5506 every door judges assetBytes through the counts-for owner', () =
   });
 
   it('lockMemoryOwner and the asset write gate select both per-Agent columns, and lockMemoryOwner decides through countsForOwnerOf', () => {
-    const owner = src('src/lib/asset/ownerBytes.ts');
+    const owner = src('src/modules/core/lib/asset/ownerBytes.ts');
     expect(owner).toMatch(/SELECT organization_id, owner_user_id, user_id, user_memory_of_agent_id FROM memories/);
     expect(owner).toMatch(/countsForOwnerOf\(\{/);
-    const gate = src('src/controller/operations/assetMemoryWriteGate.ts');
+    const gate = src('src/modules/core/controller/operations/assetMemoryWriteGate.ts');
     expect(gate).toMatch(/user_id, user_memory_of_agent_id FROM memories/);
     expect(gate).toMatch(/userMemoryOfAgentId: memory\.user_memory_of_agent_id/);
   });
 
   it('only the listed files ask the assetBytes key with an owner they name themselves, and the transfer names the counts-for receiver', () => {
     const asks = production.filter((p) => /key:\s*'assetBytes'/.test(src(p))).sort();
-    expect(asks).toEqual(['src/api/graphql/schema/resolvers.mutation.memoryTransfer.ts', 'src/lib/asset/ownerBytes.ts']);
-    const transfer = src('src/api/graphql/schema/resolvers.mutation.memoryTransfer.ts');
+    expect(asks).toEqual(['src/modules/core/api/graphql/schema/resolvers.mutation.memoryTransfer.ts', 'src/modules/core/lib/asset/ownerBytes.ts']);
+    const transfer = src('src/modules/core/api/graphql/schema/resolvers.mutation.memoryTransfer.ts');
     expect(transfer.match(/owner: receivingCountsForOwner\(/g)).toHaveLength(2); // the dry run's advisory read and the apply
     expect(transfer).toMatch(/countsForOwnerOf\(\{/);
   });
 
   it('the count uses the SQL form of the same rule on the `memories o` alias; nodeBytes alone stays on the stored owner', () => {
-    const keys = src('src/lib/ownerLimits/keys.ts');
+    const keys = src('src/modules/auth/lib/ownerLimits/keys.ts');
     expect(keys.match(/\$\{countedFor\(owner\)\}/g)).toHaveLength(3); // nodes on-demand, nodes totals, assetBytes
     const assetBytes = keys.slice(keys.indexOf('assetBytes: {'), keys.indexOf('nodeBytes: {'));
     expect(assetBytes).toMatch(/JOIN memories o ON o\.id = a\.memory_id\s+WHERE \$\{countedFor\(owner\)\}/);

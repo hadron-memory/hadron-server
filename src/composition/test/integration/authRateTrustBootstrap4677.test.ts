@@ -44,7 +44,7 @@ async function bootAndProbe(ipv4: string[]) {
   const address = api.address();
   if (!address || typeof address === 'string') throw new Error('missing synthetic API port');
   const program = `
-    import { createServer } from ${JSON.stringify(resolve('src/server.ts'))};
+    import { createServer } from ${JSON.stringify(resolve('src/composition/server.ts'))};
     const app = await createServer();
     const server = app.listen(0, '127.0.0.1', () => process.send({ port: server.address().port, trust: app.get('trust proxy') }));
   `;

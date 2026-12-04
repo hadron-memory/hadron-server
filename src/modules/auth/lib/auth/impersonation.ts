@@ -2,7 +2,7 @@
  * Admin impersonation — shared types + config for the read-only,
  * shared-org-scoped support sessions (start/stop surface:
  * `resolvers.mutation.impersonation.ts`; token resolution:
- * `src/middleware/auth.ts` resolveJwt).
+ * `src/modules/auth/middleware/auth.ts` resolveJwt).
  *
  * Contract (Holger, 2026-08-04):
  *   - a live org ADMIN/OWNER (or platform admin) may impersonate another

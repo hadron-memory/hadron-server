@@ -4,6 +4,8 @@
  * (cor:sec:020:02). The five FIT conditions (Victor, #4154) are pinned below.
  */
 import { readdirSync, readFileSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
+import { absDirsOf } from '../../../../shared/test/layout.js';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
@@ -195,14 +197,14 @@ describe('App-shape secret URN (#4154)', () => {
       e.isDirectory() ? (e.name === 'generated' || e.name === 'node_modules' ? [] : walk(new URL(`${e.name}/`, u)))
         : e.name.endsWith('.ts') && !/\.test\.ts$/.test(e.name) ? [new URL(e.name, u).pathname] : []);
     const users = walk(root).filter((f) => /\bresolveSecretRef\b/.test(readFileSync(f, 'utf8'))).map((f) => f.split('/src/')[1]).sort();
-    expect(users).toEqual(['api/graphql/schema/resolvers.secret.ts', 'lib/entityRef/errors.ts', 'lib/entityRef/secretRef.ts']);
+    expect(users).toEqual(['modules/platform/api/graphql/schema/resolvers.secret.ts', 'modules/platform/lib/entityRef/secretRef.ts', 'shared/lib/entityRef/errors.ts']);
   });
 
   it('no run path reaches the resolver: no runner tool imports resolveSecretRef or parseSecretUrn', () => {
-    const dir = new URL('../runner/', import.meta.url);
+    const dirs = absDirsOf('lib/runner').map((d) => pathToFileURL(`${d}/`));
     const walk = (u: URL): string[] => readdirSync(u, { withFileTypes: true }).flatMap((e) =>
       e.isDirectory() ? walk(new URL(`${e.name}/`, u)) : e.name.endsWith('.ts') && !e.name.endsWith('.test.ts') ? [new URL(e.name, u).pathname] : []);
-    const offenders = walk(dir).filter((f) => /resolveSecretRef|parseSecretUrn/.test(readFileSync(f, 'utf8')));
+    const offenders = dirs.flatMap(walk).filter((f) => /resolveSecretRef|parseSecretUrn/.test(readFileSync(f, 'utf8')));
     expect(offenders).toEqual([]);
   });
 });

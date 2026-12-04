@@ -6,8 +6,8 @@
  * Extracted so the two memory-access surfaces compute an **identical** set and
  * cannot re-diverge:
  *   - the GraphQL portal gate (`getAccessibleMemoryIds` in
- *     `src/api/graphql/schema/resolvers.ts`), and
- *   - the MCP gate (`getMemoryAccess` in `src/mcp/access-control.ts`).
+ *     `src/composition/api/graphql/schema/resolvers.ts`), and
+ *   - the MCP gate (`getMemoryAccess` in `src/modules/core/mcp/access-control.ts`).
  *
  * Before this helper, the portal granted org members read on org `knowledge`
  * memories (via `OrgMember`), while MCP keyed *solely* off `AppMember` rows

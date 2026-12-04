@@ -8,7 +8,7 @@
  * Hand-run: never scheduled, never part of a migration, no GraphQL / MCP / CLI / portal surface. Running it against production
  * needs its own recorded grant per run (S2 the measure, S3 the cleanup); this file's merge permits neither.
  *
- * WHAT IS RAW: the landed guard's own predicate, `NOT embeddingEligibleSql('n')` (`src/services/embedding/rawChat.ts`), never a second
+ * WHAT IS RAW: the landed guard's own predicate, `NOT embeddingEligibleSql('n')` (`src/modules/platform/services/embedding/rawChat.ts`), never a second
  * definition, so the tool and the guard cannot drift. It reads node type and loc only, which stay plaintext on an encrypted memory
  * (`cor:sec:040:03`): the tool loads no key and never reads `content`, `abstract`, `data`, `name` or the vector.
  *

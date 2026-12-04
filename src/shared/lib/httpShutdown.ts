@@ -3,7 +3,7 @@ import { closeMcpTransportsForShutdown } from '../../composition/mcp/server.js';
 import { errorToken, type StepOutcome } from './shutdownSteps.js';
 
 /**
- * #3797: the listener-close step of the graceful stop (`src/index.ts`, after the #3021 stopping drain window).
+ * #3797: the listener-close step of the graceful stop (`src/composition/index.ts`, after the #3021 stopping drain window).
  * Resolves true when `close()` completed without error, i.e. every connection ended.
  */
 export async function closeHttpListenerForShutdown(httpServer: Server): Promise<boolean> {

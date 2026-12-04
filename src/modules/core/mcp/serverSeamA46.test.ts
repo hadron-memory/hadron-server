@@ -53,7 +53,7 @@ describe('hadron-server#46 seam A', () => {
       withFixture({
         'a.ts': "import type { B } from './b.js';\nexport const a = 1 as unknown as B;\n",
         'b.ts': "import './c.js';\nexport type B = number;\n",
-        'c.ts': "export const load = () => import('../../../composition/mcp/server.js');\n",
+        'c.ts': "export const load = () => import('./server.js');\n",
         'server.ts': 'export const s = 1;\n',
         'leaf.ts': 'export const leaf = 1;\n',
       }, (dir) => {
@@ -105,7 +105,7 @@ describe('hadron-server#46 seam A', () => {
     it('the walk resolves by the project tsconfig (a .mjs specifier reaches its .mts source) and reports an unresolved import', () => {
       withFixture({
         'a.ts': "import { b } from './bridge.mjs';\nimport { gone } from './missing.js';\nexport const a = [b, gone];\n",
-        'bridge.mts': "export { s as b } from '../../../composition/mcp/server.js';\n",
+        'bridge.mts': "export { s as b } from './server.js';\n",
         'server.ts': 'export const s = 1;\n',
       }, (dir) => {
         const walk = chainTo(resolve(dir, 'a.ts'), resolve(dir, 'server.ts'));
@@ -123,7 +123,7 @@ describe('hadron-server#46 seam A', () => {
   });
 
   describe('presence and absence: each moved helper is bound in its destination module and not in server.ts', () => {
-    const serverBindings = topLevelBindings(read('server.ts'), 'server.ts');
+    const serverBindings = topLevelBindings(read('../../../composition/mcp/server.ts'), 'server.ts');
     it.each(Object.entries(MOVED))('helpers moved to %s', (module, names) => {
       const moduleBindings = topLevelBindings(read(module), module);
       for (const name of names) {

@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""#5412: generate src/lib/grantSignature.optional5412.fixture.json from cor:acl:140:09's grammar alone.
+"""#5412: generate src/modules/platform/lib/grantSignature.optional5412.fixture.json from cor:acl:140:09's grammar alone.
 
 The absent-key form of `memory.read`'s optional `branch` and `automation`: an optional parameter with no value has NO key in
 `values`, so the terms document of a grant without either is byte-identical to an S1 grant's. Independent of the TypeScript
-builder under test (src/lib/grants/terms.ts, src/lib/signing/grantPayload.ts) and of the v1 generator: Python hashlib plus a
+builder under test (src/modules/platform/lib/grants/terms.ts, src/modules/platform/lib/signing/grantPayload.ts) and of the v1 generator: Python hashlib plus a
 hand-written RFC 8785 subset (string values, visible-ASCII keys). Run with
-`python3 -I scripts/generate-grant-optional-fixture.py > src/lib/grantSignature.optional5412.fixture.json`; the test pins the
-output. src/lib/grantSignature.fixture.json and src/lib/grantSelectionSignature.fixture.json are not touched.
+`python3 -I scripts/generate-grant-optional-fixture.py > src/modules/platform/lib/grantSignature.optional5412.fixture.json`; the test pins the
+output. src/modules/platform/lib/grantSignature.fixture.json and src/modules/platform/lib/grantSelectionSignature.fixture.json are not touched.
 """
 import base64
 import hashlib

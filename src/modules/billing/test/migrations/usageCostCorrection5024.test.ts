@@ -12,7 +12,7 @@ import { cleanDb, createPriceRowForTest } from '../../../../shared/test/helpers.
 import { generateId } from '../../../../shared/lib/id.js';
 import { mergeUsers } from '../../../../shared/test/mergeConsent.js';
 
-const read = (p: string) => readFileSync(new URL(`../../../prisma/${p}`, import.meta.url), 'utf8');
+const read = (p: string) => readFileSync(new URL(`../../../../../prisma/${p}`, import.meta.url), 'utf8');
 const SOURCE = read('usage-cost-correction-invariants.sql');
 const MIGRATION = read('migrations/20261129140000_usage_cost_corrections/migration.sql');
 

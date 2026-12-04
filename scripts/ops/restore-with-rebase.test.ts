@@ -522,7 +522,7 @@ describe.skipIf(!enabled)('#4111 restore-with-rebase on private clusters', { tim
   const boot = async (databaseUrl: string, port: number) => {
     const { spawn } = await import('node:child_process');
     const env = { ...process.env, NODE_ENV: 'development', DATABASE_URL: databaseUrl, PORT: String(port), MIGRATE_DATABASE_URL: '', BASE_URL: `http://127.0.0.1:${port}` };
-    const child = spawn('node_modules/.bin/tsx', ['src/index.ts'], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn('node_modules/.bin/tsx', ['src/composition/index.ts'], { env, stdio: ['ignore', 'pipe', 'pipe'] });
     let out = '';
     child.stdout.on('data', (d) => (out += d));
     child.stderr.on('data', (d) => (out += d));

@@ -6,7 +6,7 @@
  *   - **cuid** (Prisma `@default(cuid())`) — 25 chars, starts with `c`,
  *     remaining 24 are lowercase alphanumeric. Used by Organization,
  *     Memory, Agent, App, Node, Edge, OrgMember, Session, etc.
- *   - **UUIDv7 hex** (`generateId()` from `src/lib/id.ts`) — 32 lowercase
+ *   - **UUIDv7 hex** (`generateId()` from `src/shared/lib/id.ts`) — 32 lowercase
  *     hex characters. Used where the spec calls for time-sortable IDs
  *     (assets, sessions in some places, anywhere `generateId()` is
  *     called explicitly).
@@ -15,7 +15,7 @@
  * (`org-foo:family-recipes`), domain-shaped org URNs
  * (`hadronmemory.com`), and short slug-shaped org URNs (`org-a`).
  * After upstream prefix-normalization (see `parseUrnInput` in
- * `src/lib/urn.ts`) any `urn:<type>:` prefix is stripped before this
+ * `src/modules/core/lib/urn.ts`) any `urn:<type>:` prefix is stripped before this
  * function sees the input.
  *
  * Why this heuristic instead of "contains `:`"?

@@ -167,7 +167,7 @@ BEGIN
     FROM ref WHERE rel <> ALL (listed);
   IF outside IS NOT NULL AND NOT cascade_ok THEN
     RAISE EXCEPTION 'cleanDb: cannot truncate a table referenced in a foreign key constraint: % references a listed table and is not in the list', outside
-      USING ERRCODE = '0A000', HINT = 'Add the table to this TRUNCATE list in src/test/helpers.ts cleanDb.';
+      USING ERRCODE = '0A000', HINT = 'Add the table to this TRUNCATE list in src/shared/test/helpers.ts cleanDb.';
   END IF;
   EXECUTE 'LOCK TABLE '
     || (SELECT string_agg(u.rel::regclass::text, ', ' ORDER BY u.ord) FROM unnest(target) WITH ORDINALITY AS u(rel, ord))

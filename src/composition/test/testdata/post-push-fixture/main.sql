@@ -1,4 +1,4 @@
--- Fixture for src/test/postPushManifest.test.ts: pins the post-push parser's
+-- Fixture for src/composition/test/postPushManifest.test.ts: pins the post-push parser's
 -- per-kind extraction (the mutant control — a parser that skips a kind fails
 -- here) and its decoy handling: nothing inside dollar-quoted bodies, line
 -- comments, or strings may reach the inventory, and guard drops are not

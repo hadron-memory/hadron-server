@@ -1,6 +1,6 @@
 /**
  * #3748: the lock observer and the one deadline shared by the #3737 lock-order pins
- * (`src/lib/signing/ceremonyLockOrder3737.test.ts`, `src/api/signingCeremonyLockOrder3737.test.ts`).
+ * (`src/modules/core/lib/signing/ceremonyLockOrder3737.test.ts`, `src/modules/core/api/signingCeremonyLockOrder3737.test.ts`).
  *
  * Two hardenings over the helpers those files used to carry inline:
  *

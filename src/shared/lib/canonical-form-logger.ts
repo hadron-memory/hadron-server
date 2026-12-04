@@ -63,7 +63,7 @@ if (!Number.isFinite(SAMPLE_RATE) || SAMPLE_RATE < 0 || SAMPLE_RATE > 1) {
  *
  * Otherwise emits one structured JSON line per category at INFO level
  * via `console.log` (matching the existing audit pattern in
- * `src/lib/asset/audit.ts`). The shape matches
+ * `src/modules/core/lib/asset/audit.ts`). The shape matches
  * `contracts/canonical-form.md`'s contract:
  *
  *   { level, event, alias_category, input_urn, canonical_urn,

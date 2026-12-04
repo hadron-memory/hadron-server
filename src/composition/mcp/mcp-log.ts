@@ -3,7 +3,7 @@
  * App-identification resolver paths (research §R-5).
  *
  * Format matches the existing `[mcp] multiple_apps_resolved` precedent at
- * `src/mcp/server.ts` (the spec-025 multi-App warning that uses
+ * `src/composition/mcp/server.ts` (the spec-025 multi-App warning that uses
  * `console.warn` with a free-text suffix). This helper adds:
  *   - Consistent event name (parseable in grep / log aggregators).
  *   - A payload object so structured-logger migration is one-line

@@ -260,14 +260,14 @@ describe('the real schema and the committed manifest', () => {
     for (const [coord, title] of rows) {
       const e = manifest().entries[coord];
       expect(e.class, coord).toBe('child-gated');
-      expect(e.test, coord).toBe(`src/api/graphql/schema/resolvers.crossParentRows3238.test.ts::${title}`);
+      expect(e.test, coord).toBe(`src/modules/core/api/graphql/schema/resolvers.crossParentRows3238.test.ts::${title}`);
     }
   });
   it('#3238: CompiledBootPrompt.node stays open for #1734 and names the known-gap test', () => {
     const e = manifest().entries['CompiledBootPrompt.node'];
     expect(e.class).toBe('open');
     expect(e.evidence).toContain('#1734');
-    expect(e.evidence).toContain('src/api/graphql/schema/resolvers.compiledBootPrompt3238.test.ts::#1734 known gap: a platform admin receives the user-owned Agent compiled node while the direct read refuses');
+    expect(e.evidence).toContain('src/modules/platform/api/graphql/schema/resolvers.compiledBootPrompt3238.test.ts::#1734 known gap: a platform admin receives the user-owned Agent compiled node while the direct read refuses');
     expect(e.evidence).not.toMatch(/private follow-up/);
   });
   it('#3387: the open compiled-node evidence names a test declaration that exists', () => {

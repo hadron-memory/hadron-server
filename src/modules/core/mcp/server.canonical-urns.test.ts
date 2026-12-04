@@ -39,9 +39,9 @@ import {
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
-const SERVER_TS = join(__dirname, 'server.ts');
+const SERVER_TS = join(__dirname, '..', '..', '..', 'composition', 'mcp', 'server.ts');
 // #236: the tool input shapes moved to toolShapes.ts; the audit scans both files so no text escapes it.
-const TOOL_SHAPES_TS = join(__dirname, 'toolShapes.ts');
+const TOOL_SHAPES_TS = join(__dirname, '..', '..', '..', 'composition', 'mcp', 'toolShapes.ts');
 const readServerSources = (): string => readFileSync(SERVER_TS, 'utf8') + '\n' + readFileSync(TOOL_SHAPES_TS, 'utf8');
 
 /**

@@ -6,7 +6,7 @@
  * **Why this exists.** Every other asset leak is a special case; this is
  * the catch-all. An object outlives its row through at least five routes:
  * a hard-deleted memory (`Asset.memoryId` is `onDelete: Cascade`, and
- * `src/lib/asset/purge.ts` only covers the call sites that know to
+ * `src/modules/core/lib/asset/purge.ts` only covers the call sites that know to
  * collect keys first); an encrypted memory, whose `storageKey` a deletion
  * path usually cannot decrypt; an abandoned upload, whose bytes were PUT
  * but never completed; a failed best-effort compensation in

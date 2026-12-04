@@ -1,5 +1,6 @@
 /** #4348 item 2: "is this file the process entry" must hold for a relative path and for a symlink to the file. */
-import { mkdtempSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
+import { absDirsOf } from '../test/layout.js';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -60,7 +61,7 @@ describe('isProcessEntry with no argv[1] (#4619)', () => {
 describe('the seven jobs name the helper, not the inline comparison (#4348 item 2)', () => {
   const jobs = ['gcOauthClients', 'reapOrphanAssetObjects', 'scanPendingAssets', 'reapSessions', 'usageActivityRollup', 'sweepMergeConsents', 'promotePendingEdges'];
   it.each(jobs)('%s', (job) => {
-    const src = readFileSync(new URL(`./${job}.ts`, import.meta.url), 'utf8');
+    const src = readFileSync(absDirsOf('jobs').map((dir) => join(dir, `${job}.ts`)).find((file) => existsSync(file))!, 'utf8');
     expect(src).toContain('if (isProcessEntry(import.meta.url)) {');
     expect(src).not.toContain('process.argv[1]');
   });

@@ -2,7 +2,7 @@
  * The org-role ordering, in a module BOTH authorization layers can import.
  *
  * It was declared in `resolvers.helpers.ts`, which imports from
- * `src/mcp/access-control.ts` — so the MCP layer could not import it back
+ * `src/modules/core/mcp/access-control.ts` — so the MCP layer could not import it back
  * without a cycle, and any rule it needed there had to be written out a second
  * time. A second copy of a role threshold is how gates drift, which is the
  * defect class #1196 exists to remove rather than add to.

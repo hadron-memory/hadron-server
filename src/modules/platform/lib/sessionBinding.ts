@@ -13,7 +13,7 @@ export type SessionBinding = { sessionId: string; actor: { workerId: string | nu
 
 /**
  * The body of the ONE session-binding check (#934), with no GraphQL reach: `validateSessionBinding` in
- * `src/middleware/auth.ts` is this plus its typed #3818 supersession refusal for an ended session, and the shared
+ * `src/modules/auth/middleware/auth.ts` is this plus its typed #3818 supersession refusal for an ended session, and the shared
  * App-key session predicate (`sessionScopedMemoryIds`, #3401 D1) calls this directly, because that predicate sits
  * under bounded import leaves (`instructedActImportGraph3332.test.ts`) that must not reach resolver modules.
  *

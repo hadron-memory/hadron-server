@@ -29,7 +29,7 @@
  *        is refused too — because six attempts at telling those apart all
  *        failed; that function's header records the sequence and the ruling.
  * 2. THE SDL PARSES. Imports `typeDefs` from
- *    `src/api/graphql/schema/typeDefs.ts` (the single SDL source) and runs
+ *    `src/composition/api/graphql/schema/typeDefs.ts` (the single SDL source) and runs
  *    `graphql.parse()` on it.
  *
  *    Catches the class of bug from PR #136: a `"""docstring"""` block
@@ -65,7 +65,7 @@ import { join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
-export const DEFAULT_SDL_DIR = join(ROOT, 'src', 'api', 'graphql', 'schema');
+export const DEFAULT_SDL_DIR = join(ROOT, 'src', 'composition', 'api', 'graphql', 'schema');
 
 /** The marker that makes a template literal in this repo an SDL document. */
 const SDL_MARKER = '#graphql';

@@ -384,18 +384,18 @@ describe('call-site pin #443', () => {
     };
     walk(join(process.cwd(), 'src'));
     expect(hits.sort()).toEqual([
-      'src/api/graphql/schema/resolvers.mutation.node.ts:lockRootSiblings',
-      'src/api/graphql/schema/resolvers.specCorpus.ts:reserveRootSeqLock',
-      'src/mcp/server.ts:lockRootSiblings',
+      'src/composition/mcp/server.ts:lockRootSiblings',
+      'src/modules/core/api/graphql/schema/resolvers.mutation.node.ts:lockRootSiblings',
+      'src/modules/specs/api/graphql/schema/resolvers.specCorpus.ts:reserveRootSeqLock',
     ]);
     // The refusal check runs BEFORE the seam's first own lock, on both write surfaces.
-    for (const f of ['src/api/graphql/schema/resolvers.mutation.node.ts', 'src/mcp/server.ts']) {
+    for (const f of ['src/modules/core/api/graphql/schema/resolvers.mutation.node.ts', 'src/composition/mcp/server.ts']) {
       const text = readFileSync(join(process.cwd(), f), 'utf8');
       expect(text.split('assertRootAllocationAllowed(tx').length - 1).toBe(1);
     }
     // K keys on the AUTHORITATIVE read, not the pre-transaction probe.
-    const gql = readFileSync(join(process.cwd(), 'src/api/graphql/schema/resolvers.mutation.node.ts'), 'utf8');
-    const mcp = readFileSync(join(process.cwd(), 'src/mcp/server.ts'), 'utf8');
+    const gql = readFileSync(join(process.cwd(), 'src/modules/core/api/graphql/schema/resolvers.mutation.node.ts'), 'utf8');
+    const mcp = readFileSync(join(process.cwd(), 'src/composition/mcp/server.ts'), 'utf8');
     expect(gql).toContain('const autoSeq = authoritative == null && input.seq == null;');
     expect(mcp).toContain('const autoSeq = seq === undefined && pre == null;');
   });

@@ -16,9 +16,9 @@ import { ensureCurrentNodeRevisionInTransaction } from './nodeRevisionSnapshot.j
 vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
 const read = (rel: string) => readFileSync(new URL(rel, import.meta.url), 'utf8');
-const MIGRATION = read('../../prisma/migrations/20261202120000_task_role_family/migration.sql');
-const SOURCE = read('../../prisma/task-role-family.sql');
-const POST_PUSH = read('../../prisma/post-push.sql');
+const MIGRATION = read('../../../../prisma/migrations/20261202120000_task_role_family/migration.sql');
+const SOURCE = read('../../../../prisma/task-role-family.sql');
+const POST_PUSH = read('../../../../prisma/post-push.sql');
 
 async function sql(text: string) {
   const c = new pg.Client({ connectionString: process.env.DATABASE_URL });

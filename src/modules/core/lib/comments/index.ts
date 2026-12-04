@@ -152,7 +152,7 @@ export function commentDataOf(data: unknown): Partial<CommentNodeData> {
 /**
  * The `ROLE_GOVERNED` refusal for a generic write that would produce, remove
  * or edit a comment (`cor:dmo:110:04`), in the shape the governed-kind gate
- * uses (`src/lib/governedRole.ts`) so clients handle it as one code. Comments
+ * uses (`src/modules/core/lib/governedRole.ts`) so clients handle it as one code. Comments
  * are not a `GOVERNED_KINDS` entry: that register generates create/update
  * door mutations, and the comment path's doors are its own §4 operations.
  */

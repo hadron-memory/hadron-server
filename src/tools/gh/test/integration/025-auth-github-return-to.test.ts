@@ -8,7 +8,7 @@
  * cookie-set path because the callback exchanges with GitHub's API
  * (would require mocking out an external dependency to test
  * end-to-end). The predicate exhaustive unit tests live alongside
- * the predicate at `src/auth/server-local-path.test.ts`.
+ * the predicate at `src/modules/auth/auth/server-local-path.test.ts`.
  *
  * Task: T019 per tasks.md.
  */

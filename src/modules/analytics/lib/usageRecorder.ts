@@ -3,7 +3,7 @@
  *
  * Counterpart to {@link ./usageActivity.ts}, which aggregates what this module
  * records. Before #1061 there were exactly four emitters, all inline in
- * `src/mcp/server.ts` (`hadron_get_node`, `hadron_get_nodes`,
+ * `src/composition/mcp/server.ts` (`hadron_get_node`, `hadron_get_nodes`,
  * `hadron_create_node`, `hadron_update_node`), so the Usage Activity chart
  * under-reported by roughly an order of magnitude: every search, list, portal
  * read, CLI read, chat post, worklog record, delete, move and edge write was

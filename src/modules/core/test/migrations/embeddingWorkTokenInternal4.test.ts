@@ -91,7 +91,7 @@ it.skipIf(!PARALLEL_DBS)('internal#4 deploy, post-push and replay preserve legac
     const child = (crash: boolean) => `
       import { PrismaClient } from ${JSON.stringify(resolve('src/generated/prisma/index.js'))};
       import { embedNode, embeddingDispatcher, assertEmbeddingObligationsReconciled }
-        from ${JSON.stringify(resolve('src/jobs/embedNodes.ts'))};
+        from ${JSON.stringify(resolve('src/modules/core/jobs/embedNodes.ts'))};
       const db = new PrismaClient();
       void (async () => {
         try {

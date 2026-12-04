@@ -44,7 +44,7 @@ import { mintAppRun } from '../../jobs/appRuns.js';
 import { schedulerTick } from '../../jobs/scheduler.js';
 import { generateWebhookSecret, mintWebhookPlatformToken, mountWebhookRoutes } from '../../api/webhooks.js';
 
-const read = (path: string) => readFileSync(new URL(`../../../prisma/${path}`, import.meta.url), 'utf8');
+const read = (path: string) => readFileSync(new URL(`../../../../../prisma/${path}`, import.meta.url), 'utf8');
 const BLOCK_FILE = 'app-run-agent-pre-push.sql';
 const MIGRATION_FILE = 'migrations/20261117500000_app_run_agent_required/migration.sql';
 const blockOf = (sql: string) => sql.match(/^DO \$\$[\s\S]*?^END \$\$;/m)?.[0];

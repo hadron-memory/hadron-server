@@ -136,7 +136,7 @@ describe('withSweepLock (#445)', () => {
     const name = 'test-two-process';
     const dir = mkdtempSync(join(tmpdir(), 'sweeplock-'));
     const latchFile = join(dir, 'release');
-    const child = spawn(process.execPath, ['--import', 'tsx', 'src/lib/sweepLock.child.fixture.ts', name, latchFile], {
+    const child = spawn(process.execPath, ['--import', 'tsx', 'src/shared/lib/sweepLock.child.fixture.ts', name, latchFile], {
       env: process.env, stdio: ['ignore', 'pipe', 'inherit'],
     });
     let out = '';

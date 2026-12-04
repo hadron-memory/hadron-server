@@ -33,9 +33,9 @@
 
 import { describe, it, expect } from 'vitest';
 import { readFileSync, readdirSync } from 'fs';
+import { absDirsOf } from '../../../../../shared/test/layout.js';
 import { join } from 'path';
 
-const SCHEMA_DIR = join(import.meta.dirname, '.');
 
 /**
  * Predicates that authorize/filter on the caller's identity as an owner or
@@ -78,14 +78,16 @@ const ALLOWLIST: Record<string, string> = {
 };
 
 describe('#876 — identity-keyed resolver modules must consider impersonation', () => {
-  const files = readdirSync(SCHEMA_DIR).filter(
+  const dirOf: Record<string, string> = {};
+  for (const dir of absDirsOf('api/graphql/schema')) for (const f of readdirSync(dir)) dirOf[f] = dir;
+  const files = Object.keys(dirOf).sort().filter(
     (f) => f.endsWith('.ts') && !f.endsWith('.test.ts') && !MUTATION_MODULE.test(f),
   );
 
   const offenders: { file: string; predicate: string }[] = [];
   for (const file of files) {
     if (file in ALLOWLIST) continue;
-    const source = readFileSync(join(SCHEMA_DIR, file), 'utf8');
+    const source = readFileSync(join(dirOf[file], file), 'utf8');
     const hit = IDENTITY_PREDICATES.find((re) => re.test(source));
     if (hit && !source.includes('ctx.impersonation')) {
       offenders.push({ file, predicate: String(hit) });

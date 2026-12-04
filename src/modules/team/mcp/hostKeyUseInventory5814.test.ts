@@ -4,7 +4,7 @@
  * transport (`handleMcpRequest`), which `createTestableMcpServer.callTool` bypasses, and reads `host_key_uses` after the
  * call from the outer client.
  *
- * Doors (all in `src/mcp/server.ts` and the `*Tools.ts` files beside it; every one registers through the single
+ * Doors (all in `src/composition/mcp/server.ts` and the `*Tools.ts` files beside it; every one registers through the single
  * `registerTool` gate in `createMcpServerInstance`, whose `withToolErrorBoundary` is the one dispatch boundary):
  *   - ADMITTED:        a tool answers (hadron_whoami, hadron_list_memories).
  *   - REFUSED BY TOOL: a tool answers `isError` (hadron_end_session on an unknown session; hadron_get_node on an unknown urn).

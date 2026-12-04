@@ -2,7 +2,7 @@
  * #1667 — the per-asset public-link switch on the MCP surface (cor:dmo:060:15).
  *
  * A thin call into the SAME core GraphQL `setAssetPublicLink` serves
- * (`src/lib/asset/publicLink.ts`): the manager gate, the authority recheck under
+ * (`src/modules/core/lib/asset/publicLink.ts`): the manager gate, the authority recheck under
  * locks and the audit row are decided once, so the two surfaces cannot drift.
  */
 import { z } from 'zod';

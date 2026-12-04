@@ -111,7 +111,7 @@ describe('#4717 item 3: a protected create of a taken name refuses at staging', 
 });
 
 describe('#4717 item 4: the change-request objects apply by either path, in either order, twice', () => {
-  const read = (p: string) => readFileSync(new URL(`../../../prisma/${p}`, import.meta.url), 'utf8');
+  const read = (p: string) => readFileSync(new URL(`../../../../../prisma/${p}`, import.meta.url), 'utf8');
   // #5392 item 5 (Brooks BLIND P3-7/F8): find the newest carrier the way resolvers.appSecrets3997.test.ts does, instead of a
   // name updated by hand whenever the carrier moves (#5335 had to repoint this pin at its own migration; a hand-pointed name
   // keeps testing the OLD migration's file after the source moves, silently). Called INSIDE the tests (#5406 blind F6), so a

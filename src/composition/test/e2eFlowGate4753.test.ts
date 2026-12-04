@@ -67,7 +67,7 @@ describe('#4753 the verifier catalog expects the flows memory exactly when the f
     try {
       vi.resetModules();
       // A variable specifier on purpose: scripts/ is outside tsconfig's rootDir (src), so a literal import fails tsc (TS6059).
-      const catalogPath = '../../scripts/e2e/catalog.ts';
+      const catalogPath = '../../../scripts/e2e/catalog.ts';
       const { users } = (await import(/* @vite-ignore */ catalogPath)) as { users: Record<string, { memories: string[] }> };
       return Object.fromEntries(Object.entries(users).map(([h, u]) => [h, u.memories.filter((m) => m.endsWith(':flows'))]));
     } finally { if (saved === undefined) delete process.env.DISABLE_RUN_WORKER; else process.env.DISABLE_RUN_WORKER = saved; }

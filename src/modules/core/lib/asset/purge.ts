@@ -30,7 +30,7 @@
  * hold. Those keys are reported separately rather than silently
  * dropped, so the caller can log them as known-orphaned. Their bytes
  * are reclaimed by the bucket-side sweep in
- * `src/jobs/reapOrphanAssetObjects.ts` (#889), which matches plaintext
+ * `src/modules/core/jobs/reapOrphanAssetObjects.ts` (#889), which matches plaintext
  * object keys against asset PKs and so never needs to decrypt anything
  * — the catch-all for every leak path at once, this one included.
  */

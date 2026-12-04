@@ -3,7 +3,7 @@
  * `multiple_terminals` (more than one agent terminal bound to the worker), for hadron-cli#2677.
  *
  * The closed list lives in FOUR places and all four change in one PR: the SDL enum, `TERMINAL_REASONS`
- * (`src/lib/workerTerminal.ts`), the CHECK on `workers.terminal` (its canonical copy for test databases is
+ * (`src/modules/team/lib/workerTerminal.ts`), the CHECK on `workers.terminal` (its canonical copy for test databases is
  * `prisma/host-operation-invariants.sql`, which `prisma/post-push.sql` applies to every test template; the
  * migration re-adds the same CHECK for production), and the CLI contract (downstream, hadron-cli#2677).
  *

@@ -1,7 +1,7 @@
 /**
  * #3797 — the end of the stopping drain window must not wait on a held `GET /mcp` stream.
  * Real Express server + real SDK transport over localhost, synthetic principals only. The shutdown step under test is
- * `closeHttpListenerForShutdown`, the exact function `src/index.ts` runs at window end.
+ * `closeHttpListenerForShutdown`, the exact function `src/composition/index.ts` runs at window end.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createServer as createHttpServer, request as httpRequest, Agent, type Server } from 'node:http';

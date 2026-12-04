@@ -131,15 +131,15 @@ const HELPER_CALL = /\b(nodeBranchScopes|isBranchOnlyMemory|mcpNodeBranchScopes|
  * Definitions are not excluded by syntax: the defining modules are listed with their own internal uses.
  */
 const HELPER_CALLERS: Record<string, { calls: Record<string, number>; because: string }> = {
-  'src/lib/grants/readGrant.ts': { calls: { appReadGrantReachDetail: 3, branchAdmitsLoc: 1, grantReadReachDetailFor: 2 }, because: 'defines the detail judge; grantReadReachFor (every per-memory gate) reads `.whole` only' },
-  'src/lib/grants/branchRead.ts': { calls: { branchNodeWhereArms: 3, branchRestrictionWhere: 1, branchAwareScopeWhere: 1, branchSqlClause: 1, branchSqlRows: 1 }, because: 'defines the shared arm (JS, Prisma, SQL)' },
-  'src/lib/retrieval/postgres.ts': { calls: { branchSqlClause: 1 }, because: 'every retrieval leg carries NodeSqlFilter.branches (search, browse, totals, vector)' },
-  'src/api/graphql/schema/resolvers.helpers.ts': { calls: { nodeBranchScopes: 2, grantReadReachDetailFor: 1, isBranchOnlyMemory: 1 }, because: 'defines nodeBranchScopes / isBranchOnlyMemory' },
-  'src/api/graphql/schema/resolvers.query.node.ts': { calls: { nodeBranchScopes: 3, branchAdmitsLoc: 2, branchAwareScopeWhere: 1, branchRestrictionWhere: 1, branchSqlRows: 1 }, because: 'ADMITTED: node(ref) and findNodes' },
-  'src/api/graphql/schema/branchNodeFields.ts': { calls: { isBranchOnlyMemory: 1 }, because: 'NARROWS only: empties the derived Node fields of a branch-only node' },
-  'src/mcp/branchRead.ts': { calls: { mcpNodeBranchScopes: 1, grantReadReachDetailFor: 2, mcpBranchPrefixesFor: 1 }, because: 'defines the MCP branch map' },
-  'src/mcp/server.ts': { calls: { mcpNodeBranchScopes: 3, branchAdmitsLoc: 5, mcpBranchPrefixesFor: 4, branchNodeWhereArms: 2 }, because: 'ADMITTED: hadron_get_node (incl. #5891: a branch-only claimant of an ambiguous prefix counts as read), hadron_get_nodes, hadron_list_nodes, hadron_find_nodes' },
-  'src/mcp/readProjection.ts': { calls: { mcpBranchPrefixesFor: 1 }, because: 'ADMITTED: the branch-read admission of loadCurrentReadProjection, which those tools share, moved unchanged from server.ts by hadron-server#46' },
+  'src/modules/platform/lib/grants/readGrant.ts': { calls: { appReadGrantReachDetail: 3, branchAdmitsLoc: 1, grantReadReachDetailFor: 2 }, because: 'defines the detail judge; grantReadReachFor (every per-memory gate) reads `.whole` only' },
+  'src/modules/platform/lib/grants/branchRead.ts': { calls: { branchNodeWhereArms: 3, branchRestrictionWhere: 1, branchAwareScopeWhere: 1, branchSqlClause: 1, branchSqlRows: 1 }, because: 'defines the shared arm (JS, Prisma, SQL)' },
+  'src/modules/core/lib/retrieval/postgres.ts': { calls: { branchSqlClause: 1 }, because: 'every retrieval leg carries NodeSqlFilter.branches (search, browse, totals, vector)' },
+  'src/modules/core/api/graphql/schema/resolvers.helpers.ts': { calls: { nodeBranchScopes: 2, grantReadReachDetailFor: 1, isBranchOnlyMemory: 1 }, because: 'defines nodeBranchScopes / isBranchOnlyMemory' },
+  'src/modules/core/api/graphql/schema/resolvers.query.node.ts': { calls: { nodeBranchScopes: 3, branchAdmitsLoc: 2, branchAwareScopeWhere: 1, branchRestrictionWhere: 1, branchSqlRows: 1 }, because: 'ADMITTED: node(ref) and findNodes' },
+  'src/modules/core/api/graphql/schema/branchNodeFields.ts': { calls: { isBranchOnlyMemory: 1 }, because: 'NARROWS only: empties the derived Node fields of a branch-only node' },
+  'src/modules/platform/mcp/branchRead.ts': { calls: { mcpNodeBranchScopes: 1, grantReadReachDetailFor: 2, mcpBranchPrefixesFor: 1 }, because: 'defines the MCP branch map' },
+  'src/composition/mcp/server.ts': { calls: { mcpNodeBranchScopes: 3, branchAdmitsLoc: 5, mcpBranchPrefixesFor: 4, branchNodeWhereArms: 2 }, because: 'ADMITTED: hadron_get_node (incl. #5891: a branch-only claimant of an ambiguous prefix counts as read), hadron_get_nodes, hadron_list_nodes, hadron_find_nodes' },
+  'src/modules/core/mcp/readProjection.ts': { calls: { mcpBranchPrefixesFor: 1 }, because: 'ADMITTED: the branch-read admission of loadCurrentReadProjection, which those tools share, moved unchanged from server.ts by hadron-server#46' },
 };
 const walk = (dir: string): string[] => readdirSync(dir).flatMap((f) => {
   const p = join(dir, f);
@@ -163,7 +163,7 @@ describe('#5412 condition 5, part 2: only the admitted surfaces call the branch 
   it('callers by file and count; a mismatch names the file and its helper calls', () => {
     const found: Record<string, Record<string, number>> = {};
     for (const p of walk('src')) {
-      if (!p.endsWith('.ts') || p.endsWith('.test.ts') || p.startsWith('src/test/')) continue;
+      if (!p.endsWith('.ts') || p.endsWith('.test.ts') || /^src\/(?:modules\/[^/]+|shared|composition|tools\/gh)\/test\//.test(p)) continue;
       const byName = helperCallsByName(readFileSync(p, 'utf8'));
       if (Object.keys(byName).length) found[p] = byName;
     }

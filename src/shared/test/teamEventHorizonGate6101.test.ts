@@ -176,7 +176,7 @@ describe('#6101 the horizon gate', () => {
 });
 
 describe('#6101 every file that waits on the horizon holds the gate', () => {
-  const root = join(import.meta.dirname, '..');
+  const root = join(import.meta.dirname, '..', '..');
   const files: string[] = [];
   const walk = (dir: string) => {
     for (const name of readdirSync(dir)) {
@@ -191,7 +191,7 @@ describe('#6101 every file that waits on the horizon holds the gate', () => {
    * would satisfy it), and it cannot find a long transaction that nobody wrapped in withLongTransactionGate.
    * Stub clients and a zero budget: teamEventHorizon5165 never waits on the instance's horizon (its header says why).
    */
-  const EXEMPT = new Set(['test/teamEventHorizon5165.test.ts', 'test/teamEventHorizonGate6101.test.ts']);
+  const EXEMPT = new Set(['shared/test/teamEventHorizon5165.test.ts', 'shared/test/teamEventHorizonGate6101.test.ts']);
   const read = (path: string) => readFileSync(path, 'utf8');
   const waits = (text: string) => /\b(settleTeamEventHorizon|settledTeamEventQueries)\(/.test(text);
 

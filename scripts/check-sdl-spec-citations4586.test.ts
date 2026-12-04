@@ -99,7 +99,7 @@ describe('#4586 — range tails', () => {
 function sandbox(files: { snapshot?: string | null; baseline?: string | null } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'sdl4586-'));
   mkdirSync(join(dir, 'scripts'));
-  mkdirSync(join(dir, 'src/api/graphql/schema'), { recursive: true });
+  mkdirSync(join(dir, 'src/composition/api/graphql/schema'), { recursive: true });
   for (const f of ['check-sdl-spec-citations.mjs', 'refresh-sdl-spec-citation-snapshot.mjs']) {
     copyFileSync(join(root, 'scripts', f), join(dir, 'scripts', f));
   }
@@ -109,7 +109,7 @@ function sandbox(files: { snapshot?: string | null; baseline?: string | null } =
   };
   put('sdl-spec-citations-snapshot.txt', files.snapshot, 'cor:agt:130:04\n');
   put('sdl-spec-citations-baseline.txt', files.baseline, '');
-  writeFileSync(join(dir, 'src/api/graphql/schema/typeDefs.ts'), '// clean\n');
+  writeFileSync(join(dir, 'src/composition/api/graphql/schema/typeDefs.ts'), '// clean\n');
   const git = (...a: string[]) => {
     const r = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', ...a], { cwd: dir, encoding: 'utf8' });
     expect(r.status, `git ${a.join(' ')}: ${r.stderr}`).toBe(0);
@@ -160,7 +160,7 @@ describe('#4586 F6 — main() failure branches', () => {
   it('an unparseable range tail fails the gate', () => {
     const s = sandbox();
     try {
-      writeFileSync(join(s.dir, 'src/api/graphql/schema/typeDefs.ts'), `// ${P}cor:agt:130:04–:170\n`);
+      writeFileSync(join(s.dir, 'src/composition/api/graphql/schema/typeDefs.ts'), `// ${P}cor:agt:130:04–:170\n`);
       const r = check(s.dir);
       expect(r.status).toBe(1);
       expect(r.stderr).toContain('range tail');

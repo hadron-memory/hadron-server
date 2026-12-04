@@ -42,7 +42,7 @@ import { isChatSeqUniqueViolation } from '../../../shared/lib/prismaErrors.js';
 const M = resolvers.Mutation as any;
 
 const read = (rel: string) => readFileSync(fileURLToPath(new URL(rel, import.meta.url)), 'utf8');
-const INVARIANTS_SQL = read('../../prisma/chat-seq-invariants.sql');
+const INVARIANTS_SQL = read('../../../../prisma/chat-seq-invariants.sql');
 const INDEX_NAME = 'nodes_chat_message_seq_unique_idx';
 
 function ctx(userId?: string): Context {
@@ -504,8 +504,8 @@ describe('#992 — prisma/chat-seq-invariants.sql (the preflight + index)', () =
       .at(-1);
     expect(migration).toBeDefined();
     expect(migration).toMatch(/chat_seq_preflight_detail$/);
-    expect(read(`../../prisma/migrations/${migration}/migration.sql`)).toContain(INVARIANTS_SQL);
-    expect(read('../../prisma/post-push.sql')).toContain('\\ir chat-seq-invariants.sql');
+    expect(read(`../../../../prisma/migrations/${migration}/migration.sql`)).toContain(INVARIANTS_SQL);
+    expect(read('../../../../prisma/post-push.sql')).toContain('\\ir chat-seq-invariants.sql');
   });
 
   it('refuses a colliding set safely, reporting the collision, and installs after repair', async () => {

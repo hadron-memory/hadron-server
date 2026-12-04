@@ -4,7 +4,7 @@
  * `updateMemory(data:)` answered success and stored something other than what was sent (a schema whose only field was
  * `__proto__` even stored `"fields":{}`, a shape validation refuses when sent directly).
  *
- * The fix refuses instead, as `setAppProperties` does (`src/lib/appProperties.ts`, PROPERTIES_KEY_RESERVED): the code is
+ * The fix refuses instead, as `setAppProperties` does (`src/modules/platform/lib/appProperties.ts`, PROPERTIES_KEY_RESERVED): the code is
  * JSON_KEY_RESERVED, `extensions.path` is the JSON path from the argument (`schema.…`, `data.…`), the message names the
  * path and never a value, the refusal comes AFTER the caller's access check (an unauthorised caller keeps today's
  * answer), and nothing is written.

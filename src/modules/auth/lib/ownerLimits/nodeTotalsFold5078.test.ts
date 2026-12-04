@@ -245,7 +245,7 @@ describe('#5078 the fold at commit', () => {
 });
 
 describe('#5078 the migration and post-push', () => {
-  const sql = (p: string) => readFileSync(new URL(`../../../prisma/${p}`, import.meta.url), 'utf8');
+  const sql = (p: string) => readFileSync(new URL(`../../../../../prisma/${p}`, import.meta.url), 'utf8');
   const migration = sql('migrations/20261124210000_memory_node_totals/migration.sql');
   const invariants = sql('memory-node-total-invariants.sql');
   const postPush = sql('post-push.sql');

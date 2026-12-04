@@ -108,7 +108,7 @@ describe('source audit — no hardcoded version literal in createMcpServerInstan
     // McpServer constructor that consumes it) — the version moved to its
     // own module to break a GraphQL-resolver import cycle, but the audit
     // must still cover the constructor's emission site.
-    const files = ['./deploymentInfo.ts', './server.ts'] as const;
+    const files = ['../../../composition/mcp/deploymentInfo.ts', '../../../composition/mcp/server.ts'] as const;
     const offenders: Array<{ file: string; line: number; text: string }> = [];
     for (const file of files) {
       const src = readFileSync(new URL(file, import.meta.url), 'utf8');
@@ -123,7 +123,7 @@ describe('source audit — no hardcoded version literal in createMcpServerInstan
         if (/version:\s*['"`]\d+\.\d+\.\d+['"`]/.test(line)) {
           // Allow only the constant declaration site.
           if (/HADRON_SERVER_VERSION\s*=\s*['"`]/.test(line)) continue;
-          offenders.push({ file: `src/mcp/${file.slice(2)}`, line: i + 1, text: line.trim() });
+          offenders.push({ file: `src/composition/mcp/${file.slice(file.lastIndexOf('/') + 1)}`, line: i + 1, text: line.trim() });
         }
       }
     }

@@ -370,7 +370,7 @@ export async function addEdge(args: {
  * endpoint snapshots are revalidated under the Channel-reuse memory keys
  * before replacement. Each row gets an explicit
  * UUIDv7 from `generateId()` because the Prisma client extension at
- * `src/integrations/db/client.ts` only auto-injects IDs on `create`
+ * `src/shared/integrations/db/client.ts` only auto-injects IDs on `create`
  * and `upsert`, not on `createMany`.
  */
 export async function replaceOutgoingEdges(args: {

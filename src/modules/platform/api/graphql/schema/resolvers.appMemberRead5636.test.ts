@@ -287,18 +287,18 @@ describe('#5636 call-site inventory of requireAppRead / canReadApp / loadReadabl
     const got = out.trim().split('\n').map((l) => l.trim().replace(/\s+/g, ' ')).sort();
     expect(got).toEqual([
       // admission points: the App record the member may read (identity + properties only; children are guarded per field)
-      '1 src/api/graphql/schema/resolvers.appProperties.ts requireAppRead(', // properties: R2, a member reads them
-      '1 src/api/graphql/schema/resolvers.helpers.ts requireAppRead(', // the definition
-      '1 src/api/graphql/schema/resolvers.helpers.ts canReadApp(', // the definition
-      '1 src/api/graphql/schema/resolvers.query.app.ts requireAppRead(', // app(ref:)
-      '1 src/api/graphql/schema/resolvers.query.node.ts canReadApp(', // resolveUrn
-      '1 src/api/graphql/schema/resolvers.query.org.ts requireAppRead(', // resolveUrn (the same gate)
-      '1 src/api/graphql/schema/resolvers.questions.ts canReadApp(', // #5280 questions(askedByAppRef:): only narrows the list (each question keeps its own memory read gate), and names an App the member may already read
-      '1 src/api/graphql/schema/resolvers.worker.ts requireAppRead(', // Worker.app: a nested App, projection applies
+      '1 src/modules/platform/api/graphql/schema/resolvers.appProperties.ts requireAppRead(', // properties: R2, a member reads them
+      '1 src/modules/core/api/graphql/schema/resolvers.helpers.ts requireAppRead(', // the definition
+      '1 src/modules/core/api/graphql/schema/resolvers.helpers.ts canReadApp(', // the definition
+      '1 src/modules/platform/api/graphql/schema/resolvers.query.app.ts requireAppRead(', // app(ref:)
+      '1 src/modules/core/api/graphql/schema/resolvers.query.node.ts canReadApp(', // resolveUrn
+      '1 src/modules/auth/api/graphql/schema/resolvers.query.org.ts requireAppRead(', // resolveUrn (the same gate)
+      '1 src/modules/platform/api/graphql/schema/resolvers.questions.ts canReadApp(', // #5280 questions(askedByAppRef:): only narrows the list (each question keeps its own memory read gate), and names an App the member may already read
+      '1 src/modules/platform/api/graphql/schema/resolvers.worker.ts requireAppRead(', // Worker.app: a nested App, projection applies
       // nested App objects: each returns the App, whose own fields are then projected per field
-      '2 src/api/graphql/schema/resolvers.types.ts canReadApp(', // App.selfJoin and App.canDelete independently recheck App read access
-      '7 src/api/graphql/schema/resolvers.types.ts loadReadableNestedApp(', // the definition + AppGrant.app, App.attachedMemories (then withheld from a member), App.members and memberCount (roster guard decides first), AppMember.app, one more nested app
-      '2 src/api/graphql/schema/resolvers.types.ts requireAppRead(', // the nested loader + the run's app
+      '2 src/composition/api/graphql/schema/resolvers.types.ts canReadApp(', // App.selfJoin and App.canDelete independently recheck App read access
+      '7 src/composition/api/graphql/schema/resolvers.types.ts loadReadableNestedApp(', // the definition + AppGrant.app, App.attachedMemories (then withheld from a member), App.members and memberCount (roster guard decides first), AppMember.app, one more nested app
+      '2 src/composition/api/graphql/schema/resolvers.types.ts requireAppRead(', // the nested loader + the run's app
     ].sort());
   });
 });

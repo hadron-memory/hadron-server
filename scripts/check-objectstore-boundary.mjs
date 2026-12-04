@@ -3,7 +3,7 @@
 //
 // Call sites may import ONLY the provider-neutral scaffold
 // `src/integrations/objectstore/index.js`. The provider implementation under
-// `src/integrations/objectstore/s3/` — and the S3-family AWS SDK it wraps
+// `src/modules/core/integrations/objectstore/s3/` — and the S3-family AWS SDK it wraps
 // (@aws-sdk/client-s3, @aws-sdk/s3-request-presigner) — is an internal detail
 // of the scaffold, and the retired `src/integrations/r2/` path must not come
 // back.
@@ -35,8 +35,8 @@ import { join, relative, resolve, sep } from 'node:path';
 const TREE = resolve(process.argv[2] ?? 'src');
 const FWD = (p) => p.split(sep).join('/');
 
-const PROVIDER_EXEMPT = 'integrations/objectstore/'; // may reference its own provider dir
-const SDK_EXEMPT = 'integrations/objectstore/s3/'; // may import the SDK it wraps
+const PROVIDER_EXEMPT = 'modules/core/integrations/objectstore/'; // may reference its own provider dir
+const SDK_EXEMPT = 'modules/core/integrations/objectstore/s3/'; // may import the SDK it wraps
 const BANNED_SDK_PACKAGES = new Set(['@aws-sdk/client-s3', '@aws-sdk/s3-request-presigner']);
 
 // Canonical spellings, checked against the raw line (comments included).

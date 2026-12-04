@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""#3649 slice A: generate src/lib/grantSignature.fixture.json from cor:acl:140:09's grammar alone.
+"""#3649 slice A: generate src/modules/platform/lib/grantSignature.fixture.json from cor:acl:140:09's grammar alone.
 
-Independent of the TypeScript builder under test (src/lib/grants/terms.ts, src/lib/signing/grantPayload.ts): Python
+Independent of the TypeScript builder under test (src/modules/platform/lib/grants/terms.ts, src/modules/platform/lib/signing/grantPayload.ts): Python
 hashlib plus a hand-written RFC 8785 subset (string-valued objects and lists, visible-ASCII keys). Run with
-`python3 -I scripts/generate-grant-signature-fixture.py > src/lib/grantSignature.fixture.json`; the test pins the
+`python3 -I scripts/generate-grant-signature-fixture.py > src/modules/platform/lib/grantSignature.fixture.json`; the test pins the
 output, so a change here that moves a byte fails it.
 """
 import base64

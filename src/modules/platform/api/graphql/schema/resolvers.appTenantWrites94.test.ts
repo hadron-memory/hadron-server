@@ -339,43 +339,43 @@ describe('hadron-internal#94 the write gate is never wider than the read gate', 
 // author decides here whether it inherits the bound by calling a gate. It cannot see a door that writes WITHOUT calling either
 // gate (that stays a review question), nor a gate passed by reference or under an alias. Definitions are not counted.
 const GATE_CALLS: Record<string, number> = {
-  'src/api/graphql/schema/chatHome.ts': 1,
+  'src/modules/platform/api/graphql/schema/chatHome.ts': 1,
   // #5453 Ask 5: compiling a boot prompt from a worker session needs the write gate of the memory that holds the compiled node, so
   // the compile inherits the #94 bound; no person, an App key or no memory refuses before the gate (assertSessionMayWrite).
-  'src/api/graphql/schema/compileBootPrompt.ts': 1,
-  'src/api/graphql/schema/resolvers.appMemoryScope.ts': 1,
-  'src/api/graphql/schema/resolvers.channel.ts': 3,
-  'src/api/graphql/schema/resolvers.comments.ts': 3,
-  'src/api/graphql/schema/resolvers.contentValidationReport.ts': 2,
-  'src/api/graphql/schema/resolvers.helpers.ts': 7,
-  'src/api/graphql/schema/resolvers.mutation.agent.ts': 1,
-  'src/api/graphql/schema/resolvers.mutation.chat.ts': 6,
-  'src/api/graphql/schema/resolvers.mutation.importNode.ts': 1,
-  'src/api/graphql/schema/resolvers.mutation.memory.ts': 4,
-  'src/api/graphql/schema/resolvers.mutation.node.ts': 29,
-  'src/api/graphql/schema/resolvers.mutation.retireSpec.ts': 2,
-  'src/api/graphql/schema/resolvers.nodeApproval.ts': 2,
-  'src/api/graphql/schema/resolvers.questions.ts': 3,
-  'src/api/graphql/schema/resolvers.recovery.ts': 1,
-  'src/api/graphql/schema/resolvers.searchReplaceSpec.ts': 2,
-  'src/api/graphql/schema/resolvers.signing.ts': 1,
-  'src/api/graphql/schema/resolvers.specCorpus.ts': 6,
-  'src/api/graphql/schema/resolvers.teamChat.ts': 2,
-  'src/api/graphql/schema/resolvers.teamRole.ts': 2,
-  'src/api/graphql/schema/resolvers.validationTaskSet.ts': 1,
-  'src/controller/operations/assetMemoryWriteGate.ts': 1,
-  'src/controller/operations/beginAssetUpload.ts': 1,
-  'src/controller/operations/chatTurn.ts': 1, // #1418: the chat's host memory, as sendChatMessage gates it
-  'src/controller/operations/createAssetReferenceNode.ts': 1,
-  'src/jobs/appRunDeps.ts': 1,
-  'src/lib/resolveRegister.ts': 1,
-  'src/lib/runner/tools/storeTools.ts': 1,
-  'src/lib/signing/signingCeremony.ts': 1,
-  'src/mcp/access-control.ts': 1,
+  'src/modules/platform/api/graphql/schema/compileBootPrompt.ts': 1,
+  'src/modules/platform/api/graphql/schema/resolvers.appMemoryScope.ts': 1,
+  'src/modules/platform/api/graphql/schema/resolvers.channel.ts': 3,
+  'src/modules/core/api/graphql/schema/resolvers.comments.ts': 3,
+  'src/modules/core/api/graphql/schema/resolvers.contentValidationReport.ts': 2,
+  'src/modules/core/api/graphql/schema/resolvers.helpers.ts': 7,
+  'src/modules/platform/api/graphql/schema/resolvers.mutation.agent.ts': 1,
+  'src/modules/platform/api/graphql/schema/resolvers.mutation.chat.ts': 6,
+  'src/modules/platform/api/graphql/schema/resolvers.mutation.importNode.ts': 1,
+  'src/modules/core/api/graphql/schema/resolvers.mutation.memory.ts': 4,
+  'src/modules/core/api/graphql/schema/resolvers.mutation.node.ts': 29,
+  'src/modules/specs/api/graphql/schema/resolvers.mutation.retireSpec.ts': 2,
+  'src/modules/core/api/graphql/schema/resolvers.nodeApproval.ts': 2,
+  'src/modules/platform/api/graphql/schema/resolvers.questions.ts': 3,
+  'src/modules/core/api/graphql/schema/resolvers.recovery.ts': 1,
+  'src/modules/specs/api/graphql/schema/resolvers.searchReplaceSpec.ts': 2,
+  'src/modules/core/api/graphql/schema/resolvers.signing.ts': 1,
+  'src/modules/specs/api/graphql/schema/resolvers.specCorpus.ts': 6,
+  'src/modules/platform/api/graphql/schema/resolvers.teamChat.ts': 2,
+  'src/modules/team/api/graphql/schema/resolvers.teamRole.ts': 2,
+  'src/modules/core/api/graphql/schema/resolvers.validationTaskSet.ts': 1,
+  'src/modules/core/controller/operations/assetMemoryWriteGate.ts': 1,
+  'src/modules/core/controller/operations/beginAssetUpload.ts': 1,
+  'src/modules/platform/controller/operations/chatTurn.ts': 1, // #1418: the chat's host memory, as sendChatMessage gates it
+  'src/modules/core/controller/operations/createAssetReferenceNode.ts': 1,
+  'src/modules/platform/jobs/appRunDeps.ts': 1,
+  'src/modules/team/lib/resolveRegister.ts': 1,
+  'src/modules/platform/lib/runner/tools/storeTools.ts': 1,
+  'src/modules/auth/lib/signing/signingCeremony.ts': 1,
+  'src/modules/core/mcp/access-control.ts': 1,
   // hadron-server#46 moved some of server.ts's fourteen calls, unchanged, into its seam-A modules; the total is still 14.
-  'src/mcp/edgeWriters.ts': 3, // addEdge (twice), assertLockedMemoryWriteAccess
-  'src/mcp/server.ts': 10,
-  'src/mcp/urnResolution.ts': 1, // isMemoryHiddenFrom
+  'src/modules/core/mcp/edgeWriters.ts': 3, // addEdge (twice), assertLockedMemoryWriteAccess
+  'src/composition/mcp/server.ts': 10,
+  'src/modules/core/mcp/urnResolution.ts': 1, // isMemoryHiddenFrom
 };
 const CALL = /(?<!\bfunction\s+)\b(?:canWriteToMemory|requireMemoryWriteAccess)\s*\(/g;
 const withoutComments = (src: string): string => src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"`])\/\/.*$/gm, '$1');
@@ -388,7 +388,7 @@ describe('hadron-internal#94 every caller of the write gates is listed', () => {
   it('the list and the source agree, by file and count', () => {
     const found: Record<string, number> = {};
     for (const p of walk('src')) {
-      if (!p.endsWith('.ts') || p.endsWith('.test.ts') || p.startsWith('src/test/')) continue;
+      if (!p.endsWith('.ts') || p.endsWith('.test.ts') || /^src\/(?:modules\/[^/]+|shared|composition|tools\/gh)\/test\//.test(p)) continue;
       const n = (withoutComments(readFileSync(p, 'utf8')).match(CALL) ?? []).length;
       if (n) found[p.split(sep).join('/')] = n;
     }

@@ -19,8 +19,8 @@ import { db } from '../../../../shared/integrations/db/client.js';
 import { generateId } from '../../../../shared/lib/id.js';
 
 const MIGRATION = '20261125030000_drop_memory_corpus_columns';
-const migrationPath = new URL(`../../../prisma/migrations/${MIGRATION}/migration.sql`, import.meta.url);
-const historical = (name: string) => readFileSync(new URL(`../../../prisma/migrations/${name}/migration.sql`, import.meta.url), 'utf8');
+const migrationPath = new URL(`../../../../../prisma/migrations/${MIGRATION}/migration.sql`, import.meta.url);
+const historical = (name: string) => readFileSync(new URL(`../../../../../prisma/migrations/${name}/migration.sql`, import.meta.url), 'utf8');
 const statements = (sql: string) => sql.replace(/^\s*--.*$/gm, '').split(';').map(s => s.trim()).filter(Boolean);
 
 const DROPPED = ['corpus_draft', 'corpus_minted_at', 'corpus_minted_by'] as const;

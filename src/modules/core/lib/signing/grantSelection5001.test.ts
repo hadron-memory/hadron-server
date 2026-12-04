@@ -88,7 +88,7 @@ const stateOf = async (table: string, id: string) => (await query<{ state: strin
 
 describe('parity', () => {
   it('the new migration ends with the selection invariants file and holds the two others whole, each exactly once, after the DDL they guard, in the order the dependency needs', () => {
-    const read = (p: string) => readFileSync(new URL(`../../../${p}`, import.meta.url), 'utf8');
+    const read = (p: string) => readFileSync(new URL(`../../../../../${p}`, import.meta.url), 'utf8');
     const migration = read('prisma/migrations/20261125130000_grant_selection_signing/migration.sql');
     const signing = read('prisma/grant-signing-invariants.sql');
     const registration = read('prisma/passkey-registration-invariants.sql');

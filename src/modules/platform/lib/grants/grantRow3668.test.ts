@@ -27,7 +27,7 @@ describe('prisma/grant-invariants.sql parity', () => {
     const dir = readdirSync(migrations).sort().reverse()
       .find((d) => { try { return readFileSync(new URL(`${d}/migration.sql`, migrations), 'utf8').includes(first); } catch { return false; } });
     expect(dir).toBeTruthy();
-    expect(readFileSync(new URL(`../../../prisma/migrations/${dir}/migration.sql`, import.meta.url), 'utf8').endsWith(sql)).toBe(true);
+    expect(readFileSync(new URL(`../../../../../prisma/migrations/${dir}/migration.sql`, import.meta.url), 'utf8').endsWith(sql)).toBe(true);
     expect(readFileSync(new URL('../../../../../prisma/post-push.sql', import.meta.url), 'utf8')).toContain('\\ir grant-invariants.sql');
   });
 });

@@ -1,5 +1,5 @@
 /**
- * #5360 B6 — direct unit pins for the no-match floor's env form (`src/lib/taskMatch/floor.ts`, #5284):
+ * #5360 B6 — direct unit pins for the no-match floor's env form (`src/modules/platform/lib/taskMatch/floor.ts`, #5284):
  * the decimal forms `TASK_MATCH_MIN_SCORE` accepts and rejects, and the `score === floor` boundary's
  * default. The boundary itself (a task at exactly the floor is MATCHED, `>=` not `>`) is pinned at the
  * resolver level in `resolvers.agentInstructions5284.test.ts` (#5360 "the floor boundary").

@@ -10,7 +10,7 @@
  * R4). The behavior the acceptance is about lives in the resolver those
  * handlers delegate to (`readChannelRoot`, no separate MCP recording), and is
  * pinned there by `resolvers.teamChatUsage5606.test.ts` plus the real `/graphql`
- * transport pin in `src/api/graphql/teamChatDelivery5606.http.test.ts` — the
+ * transport pin in `src/modules/platform/api/graphql/teamChatDelivery5606.http.test.ts` — the
  * CLI's production read path. Findings:
  * hrn:node:hadronmemory.com:hadron-server:findings:mcp-acceptance-for-off-team-tool-pins-at-resolver
  *

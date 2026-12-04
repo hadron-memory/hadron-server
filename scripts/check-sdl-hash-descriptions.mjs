@@ -65,7 +65,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { dirname, join } from 'node:path';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const TYPEDEFS = join(HERE, '../src/api/graphql/schema/typeDefs.ts');
+const TYPEDEFS = join(HERE, '../src/composition/api/graphql/schema/typeDefs.ts');
 const ALLOWLIST = join(HERE, 'sdl-hash-descriptions-allowed.txt');
 
 const TYPE_DECL = /^\s*(?:extend\s+)?(type|input|enum|interface|union|scalar)\s+([A-Za-z_][A-Za-z0-9_]*)/;

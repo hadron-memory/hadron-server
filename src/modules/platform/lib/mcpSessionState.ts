@@ -95,7 +95,7 @@ export function normalizeClientKey(raw: unknown): string | null {
  *
  * #5475 item 4 — a derived key longer than {@link MAX_CLIENT_KEY_LEN} is refused like an over-long header, not
  * hashed or truncated: that caller is not persisted and keeps its selection for the connection only, which is safe.
- * Kept on purpose: every client this server registers is `dcr_` plus 32 hex characters (`src/auth/oauth.ts`,
+ * Kept on purpose: every client this server registers is `dcr_` plus 32 hex characters (`src/modules/auth/auth/oauth.ts`,
  * dynamic client registration), so its derived key is 42 characters; only a hand-made `OAuthClient` row with an id
  * over 194 characters reaches the cap. A built-as limit of cor:acl:020:01 (spec FIT on #5475).
  */

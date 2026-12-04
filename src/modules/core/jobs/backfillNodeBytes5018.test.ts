@@ -289,7 +289,7 @@ describe('#5740 --after refuses an option where the cursor belongs', () => {
 
   it('the command line exits 2 with the usage line, before any batch runs', () => {
     const root = fileURLToPath(new URL('../../../..', import.meta.url)).replace(/\/$/, '');
-    const r = spawnSync(join(root, 'node_modules/.bin/tsx'), ['src/jobs/backfillNodeBytes.ts', '--apply', '--after', '--batch', '5'],
+    const r = spawnSync(join(root, 'node_modules/.bin/tsx'), ['src/modules/core/jobs/backfillNodeBytes.ts', '--apply', '--after', '--batch', '5'],
       { cwd: root, env: process.env, encoding: 'utf8', timeout: 50_000 });
     expect(r.status, r.stderr).toBe(2);
     expect(r.stderr).toContain('--after needs a node id');

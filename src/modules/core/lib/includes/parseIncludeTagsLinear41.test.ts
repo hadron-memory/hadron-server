@@ -156,7 +156,7 @@ describe('a paragraph of very many lines parses (X1, not a size policy)', () => 
  * the new code differ by orders of magnitude: old work at these sizes is many seconds to hours,
  * new work is milliseconds. Each runs the write-side parse and the read-side literal scan.
  */
-const PARSER = './src/lib/includes/parseIncludeTags.ts';
+const PARSER = './src/modules/core/lib/includes/parseIncludeTags.ts';
 const INCLUDE_BUDGET_MS = 1000;
 /*
  * The laziness pin is judged by the 96 MB child heap (a materialized scanner crashes there), not by
@@ -250,7 +250,7 @@ function regexLiterals(file: string): string[] {
 
 describe('regex inventory (hadron-internal#41)', () => {
   it('parseIncludeTags.ts holds only the reviewed literals', () => {
-    expect(regexLiterals('src/lib/includes/parseIncludeTags.ts')).toEqual([
+    expect(regexLiterals('src/modules/core/lib/includes/parseIncludeTags.ts')).toEqual([
       '/^ {0,3}(?=(`{3,}|~{3,}))\\1(.*)$/',
       '/^(?: {4}|\\t)/',
       '/[^\\n]/g',
@@ -259,6 +259,6 @@ describe('regex inventory (hadron-internal#41)', () => {
     ]);
   });
   it('template.ts holds no include-tag literal', () => {
-    expect(regexLiterals('src/lib/template.ts')).toEqual(['/\\{\\{[#^/]?([a-zA-Z0-9_-]+)\\./g']);
+    expect(regexLiterals('src/modules/platform/lib/template.ts')).toEqual(['/\\{\\{[#^/]?([a-zA-Z0-9_-]+)\\./g']);
   });
 });

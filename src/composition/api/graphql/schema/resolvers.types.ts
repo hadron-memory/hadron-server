@@ -2360,7 +2360,7 @@ export const typeResolvers = {
     },
     /**
      * #5185: this App's memory links. Only entries whose memory the viewer reads in their OWN right (not through any App) are
-     * listed; the rest are absent and not counted. `active` is the shared at-use judgement of `src/lib/appMemoryLinks.ts`.
+     * listed; the rest are absent and not counted. `active` is the shared at-use judgement of `src/modules/platform/lib/appMemoryLinks.ts`.
      */
     attachedMemories: async (a: { id: string }, _: unknown, ctx: Context) => {
       if (!(await loadReadableNestedApp(ctx, a.id))) return [];

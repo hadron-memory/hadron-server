@@ -12,9 +12,9 @@ import { generateId } from '../../../shared/lib/id.js';
 import { isBootPromptPartRole } from './bootPrompt.js';
 
 const read = (rel: string) => readFileSync(new URL(rel, import.meta.url), 'utf8');
-const MIGRATION = read('../../prisma/migrations/20261201180000_boot_prompt_part_type/migration.sql');
-const INVARIANTS = read('../../prisma/boot-prompt-part-type-invariants.sql');
-const POST_PUSH = read('../../prisma/post-push.sql');
+const MIGRATION = read('../../../../prisma/migrations/20261201180000_boot_prompt_part_type/migration.sql');
+const INVARIANTS = read('../../../../prisma/boot-prompt-part-type-invariants.sql');
+const POST_PUSH = read('../../../../prisma/post-push.sql');
 
 const client = new pg.Client({ connectionString: process.env.DATABASE_URL });
 let connected = false;

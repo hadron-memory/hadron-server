@@ -17,7 +17,7 @@ import { describe, expect, it } from 'vitest';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 
-const root = join(import.meta.dirname, '..');
+const root = join(import.meta.dirname, '..', '..');
 const files: string[] = [];
 const walk = (dir: string) => {
   for (const name of readdirSync(dir)) {
@@ -37,7 +37,7 @@ const holdsGate = (text: string) => /\buseTeamEventHorizon(Timeout|Gate)\(\)/.te
  * - eventTaskAppMatch4202: its wait takes an injected visibility predicate and a bounded attempt count, and #4315
  *   item 7 pins that a miss throws its own descriptive error; the shared helper has neither seam.
  */
-const OWN_WAIT = new Set(['lib/agentTasks/eventTaskAppMatch4202.test.ts']);
+const OWN_WAIT = new Set(['modules/proj/lib/agentTasks/eventTaskAppMatch4202.test.ts']);
 
 describe('#6127 a test file that waits on the horizon by hand', () => {
   const byHand = files.filter((f) => handWritten(read(f))).map((f) => relative(root, f)).sort();

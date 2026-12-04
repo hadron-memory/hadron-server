@@ -121,7 +121,7 @@ describe('#5168 fix head: the wrapper edge and the source-wide class (BLIND P2-1
 
   /**
    * A line-regex tripwire over the source, not a proof (#5225 item 7): the patterns and the named exceptions live in
-   * `src/test/refEchoGuard.ts`, which says what it can and cannot catch. The door probe stays the proof for GraphQL.
+   * `src/shared/test/refEchoGuard.ts`, which says what it can and cannot catch. The door probe stays the proof for GraphQL.
    * `src/lib/runner` is excluded (its errors go to the run's model, not a caller's terminal).
    */
   it('no not-found or no-match refusal in src quotes an interpolated value', async () => {

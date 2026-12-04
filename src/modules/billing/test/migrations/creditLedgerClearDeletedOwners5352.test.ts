@@ -13,7 +13,7 @@ import { mergeUsers } from '../../../../shared/test/mergeConsent.js';
 import { generateId } from '../../../../shared/lib/id.js';
 
 const MIGRATION = '20261127120000_credit_ledger_clear_deleted_owner_links';
-const sql = () => readFileSync(new URL(`../../../prisma/migrations/${MIGRATION}/migration.sql`, import.meta.url), 'utf8');
+const sql = () => readFileSync(new URL(`../../../../../prisma/migrations/${MIGRATION}/migration.sql`, import.meta.url), 'utf8');
 
 let pg: Client;
 beforeAll(async () => { pg = new Client({ connectionString: process.env.DATABASE_URL }); await pg.connect(); });

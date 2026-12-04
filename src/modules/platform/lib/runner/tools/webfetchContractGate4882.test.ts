@@ -208,13 +208,13 @@ describe('#4882 no other path of the run tools can attach a credential (blind P2
     for (const [input] of vi.mocked(httpRequest).mock.calls) expect(input).not.toHaveProperty('auth');
   });
   it('only webTools.ts calls httpRequest/fetchUrl/checkUrl outside the client, and only its gated call site passes auth', () => {
-    const root = join(__dirname, '..', '..', '..');
+    const root = join(__dirname, '..', '..', '..', '..', '..');
     const files: string[] = [];
     const walk = (d: string) => { for (const n of readdirSync(d)) { const f = join(d, n); if (statSync(f).isDirectory()) walk(f); else if (/\.ts$/.test(n) && !/\.test\.ts$/.test(n)) files.push(f); } };
     walk(root);
-    const callers = files.filter((f) => /\b(httpRequest|fetchUrl|checkUrl)\(/.test(readFileSync(f, 'utf8')) && !f.endsWith('lib/webfetchClient.ts'));
-    expect(callers.map((f) => f.slice(root.length + 1)).sort()).toEqual(['lib/runner/tools/webTools.ts']);
-    const src = readFileSync(join(root, 'lib/runner/tools/webTools.ts'), 'utf8');
+    const callers = files.filter((f) => /\b(httpRequest|fetchUrl|checkUrl)\(/.test(readFileSync(f, 'utf8')) && !f.endsWith('modules/platform/lib/webfetchClient.ts'));
+    expect(callers.map((f) => f.slice(root.length + 1)).sort()).toEqual(['modules/platform/lib/runner/tools/webTools.ts']);
+    const src = readFileSync(join(root, 'modules/platform/lib/runner/tools/webTools.ts'), 'utf8');
     const authSites = src.split('\n').filter((l) => /\b(httpRequest|fetchUrl|checkUrl)\(.*\bauth\b/.test(l));
     expect(authSites).toHaveLength(1);
     expect(src.indexOf('await assertWebfetchRedirectSafe()')).toBeGreaterThan(-1);

@@ -21,7 +21,7 @@ import { Prisma } from '../../../../generated/prisma/index.js';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { generateId } from '../../../../shared/lib/id.js';
 
-const read = (path: string) => readFileSync(new URL(`../../../prisma/${path}`, import.meta.url), 'utf8');
+const read = (path: string) => readFileSync(new URL(`../../../../../prisma/${path}`, import.meta.url), 'utf8');
 
 interface WhitelistRow { name: string; kind: string; why: string; line: string }
 const whitelist = (): WhitelistRow[] => (JSON.parse(read('post-push-manifest.json')) as { 'diff-whitelist': WhitelistRow[] })['diff-whitelist'];

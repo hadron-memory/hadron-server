@@ -246,7 +246,7 @@ describe('rewrapSecretRootKeys (the root re-wrap)', () => {
 });
 
 describe('deployment files (#4003)', () => {
-  const file = (rel: string) => readFileSync(new URL(`../../../${rel}`, import.meta.url), 'utf8');
+  const file = (rel: string) => readFileSync(new URL(`../../../../../${rel}`, import.meta.url), 'utf8');
   it('the migration and post-push carry the root-check invariants verbatim', () => {
     const inv = file('prisma/secret-rotation-invariants.sql');
     expect(file('prisma/migrations/20261120090000_secret_root_check/migration.sql')).toContain(inv);

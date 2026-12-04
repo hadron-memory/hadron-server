@@ -4,7 +4,7 @@
  * Prisma's Json writer drops an OWN `__proto__` key (the shape JSON.parse and graphql-js's inline-literal parser both
  * produce), so the row would silently hold something other than what was sent
  * (hrn:node:hadronmemory.com:hadron-server:findings:prisma-json-drops-own-proto-key). The writer cannot store the key, so
- * the write is refused instead, as `setAppProperties` refuses it (`src/lib/appProperties.ts`, PROPERTIES_KEY_RESERVED,
+ * the write is refused instead, as `setAppProperties` refuses it (`src/modules/platform/lib/appProperties.ts`, PROPERTIES_KEY_RESERVED,
  * which stays the code for App properties, cor:dmo:050:20).
  *
  * The refusal: code JSON_KEY_RESERVED, `extensions.path` the JSON path starting at the argument (`schema.objectTypes.x`,

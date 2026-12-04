@@ -4,7 +4,7 @@
  * cor:acl:140:02) a link gives NO access: a pure App key and a userless run read a linked memory only through an ACTIVE
  * `memory.read` grant (a key only while it holds the `grant:read` scope), which the reach describes below pin beside each link.
  *
- * The reach is judged by ONE module (`src/lib/appMemoryLinks.ts`) for both surfaces, so each reach case runs through the MCP
+ * The reach is judged by ONE module (`src/modules/platform/lib/appMemoryLinks.ts`) for both surfaces, so each reach case runs through the MCP
  * gate (`canReadMemory`, `hadron_get_node`) AND the GraphQL gate (`getAccessibleMemoryIds`).
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';

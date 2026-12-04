@@ -90,7 +90,7 @@ export function compareLockKeys(a: LockKey, b: LockKey): number {
  * three review rounds, each from a locally-correct repair of the last — the
  * signature of a missing global invariant rather than of three bugs.
  *
- * **Scope note.** `lockMemoryForChannelChange` (`src/lib/channels.ts`) keys the
+ * **Scope note.** `lockMemoryForChannelChange` (`src/modules/platform/lib/channels.ts`) keys the
  * ONE-ARGUMENT advisory space, which Postgres keeps disjoint from this
  * two-argument one, so it can never contend with a key here. It is still
  * ordered against them by convention: **memory-scope keys before loc-scope

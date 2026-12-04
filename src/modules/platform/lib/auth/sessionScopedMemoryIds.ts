@@ -8,7 +8,7 @@ import { personalOrgAgentTextAllowed } from './personalOrgAgentInstall.js';
  * read-only (0114 B); that exception never enters this discovery set or permits a write.
  * Two surfaces historically implemented the session confinement —
  * the GraphQL gate (`getAccessibleMemoryIds` in `resolvers.helpers.ts`) and the
- * MCP node-search scope (`src/mcp/server.ts`) — and until #945 each carried its
+ * MCP node-search scope (`src/composition/mcp/server.ts`) — and until #945 each carried its
  * own copy of the rule, the second one annotated "mirrors the resolver's
  * app+session branch". A rule that is written down twice is a rule that will be
  * fixed once (`findings:public-read-predicate-has-two-copies`), so it lives here
@@ -71,7 +71,7 @@ export interface SessionScopeCaller {
  * @param db      Prisma client.
  * @param appId   The AUTHENTICATED App (a credential, never a selection — the
  *                caller must have established that `sessionId` belongs to this
- *                App, which `src/middleware/auth.ts` does at bind time).
+ *                App, which `src/modules/auth/middleware/auth.ts` does at bind time).
  * @param sessionId The session the caller is bound to. It is re-validated on every call (#3401 D1).
  * @param caller  The rest of the principal (see {@link SessionScopeCaller}).
  * @returns The admissible ids — possibly empty, never null.
@@ -216,7 +216,7 @@ async function liveBinding(db: PrismaClient, appId: string, sessionId: string): 
  * user; a legacy knowledge/group holding belongs to its creator. Both are
  * licensed by that user's AgentSubscription for the memory's agent —
  * the same pair `canReadMemory` requires on the user path
- * (`src/mcp/access-control.ts`), which an App-key principal never reaches
+ * (`src/modules/core/mcp/access-control.ts`), which an App-key principal never reaches
  * (`auth.userId !== memory.userId` denies it outright), so without this the
  * session branch would be the one place a revoked subscription still reads.
  *

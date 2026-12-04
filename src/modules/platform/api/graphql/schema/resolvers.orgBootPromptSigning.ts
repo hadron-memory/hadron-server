@@ -5,7 +5,7 @@
  *
  * Every refusal of the audience is the one FORBIDDEN, and the organisation is never reported missing: a principal that
  * can never be the audience is refused before the organisation reference is looked at, and an unresolvable reference
- * answers the same denial. The logic lives in `src/lib/bootPrompt/signingSwitch.ts`.
+ * answers the same denial. The logic lives in `src/modules/platform/lib/bootPrompt/signingSwitch.ts`.
  *
  * CONCURRENCY (the gate's clause: the org lock alone is not evidence that the writes which change the preview share it).
  * Approvals, signatures, pointer moves, installs and revisions do NOT take the organisation row, so the switch-on is NOT

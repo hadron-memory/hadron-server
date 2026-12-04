@@ -166,11 +166,11 @@ describe('#4339 the other providers, switches ON', () => {
     // guards against a new caller appearing, nothing more.
     const walk = (dir: string): string[] => readdirSync(dir).flatMap((f) => {
       const p = join(dir, f);
-      if (p.endsWith('/src/test')) return []; // test helpers may start a flow directly (src/test/beginPendingSignIn.ts)
+      if (/\/src\/(?:modules\/[^/]+|shared|composition|tools\/gh)\/test$/.test(p)) return []; // test helpers may start a flow directly (src/test/beginPendingSignIn.ts)
       return statSync(p).isDirectory() ? walk(p) : p.endsWith('.ts') && !p.endsWith('.test.ts') ? [p] : [];
     });
     const users = walk(join(process.cwd(), 'src')).filter((p) => /beginPasskeySignIn|createPendingEmailSignIn/.test(readFileSync(p, 'utf8')))
       .map((p) => p.slice(process.cwd().length + 1)).sort();
-    expect(users).toEqual(['src/api/passkeySignInRoutes.ts', 'src/auth/pendingEmailSignIn.ts']);
+    expect(users).toEqual(['src/modules/auth/api/passkeySignInRoutes.ts', 'src/modules/auth/auth/pendingEmailSignIn.ts']);
   });
 });

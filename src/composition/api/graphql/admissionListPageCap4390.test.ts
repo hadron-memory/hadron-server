@@ -3,6 +3,8 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createServer as createHttpServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { readdirSync, readFileSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
+import { absDirsOf } from '../../../shared/test/layout.js';
 import { buildSchema, getNullableType, isListType, parse, type GraphQLObjectType } from 'graphql';
 import { getComplexity, simpleEstimator } from 'graphql-query-complexity';
 import { createServerOnCleanDb } from '../../../shared/test/startServerFixture.js';
@@ -46,9 +48,8 @@ describe('LIST_PAGE_ARGS_FIELDS cannot drift from the resolvers (#4390 blind P2-
     }
   });
   it('every listPageArgs/validateListPageInput call site is audited: a new file OR a new call inside an audited file fails here until its fields are registered', () => {
-    const dir = new URL('./schema/', import.meta.url);
     const sites: Record<string, number> = {};
-    for (const f of readdirSync(dir).filter(f => f.endsWith('.ts') && !f.endsWith('.test.ts')).sort()) {
+    for (const dir of absDirsOf('api/graphql/schema').map((d) => pathToFileURL(`${d}/`))) for (const f of readdirSync(dir).filter(f => f.endsWith('.ts') && !f.endsWith('.test.ts')).sort()) {
       const n = (readFileSync(new URL(f, dir), 'utf8').match(/\b(listPageArgs|validateListPageInput)\(/g) ?? []).length;
       if (n) sites[f] = n;
     }

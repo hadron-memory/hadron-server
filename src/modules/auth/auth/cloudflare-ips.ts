@@ -172,7 +172,7 @@ async function writeCache(path: string, value: CloudflareIps): Promise<void> {
  * fallback. Daily refresh still makes one attempt.
  * Throws if all boot attempts AND the cache read
  * fail — in that case `createServer` MUST refuse to boot in
- * `NODE_ENV=production` (the caller enforces this; see `src/server.ts`).
+ * `NODE_ENV=production` (the caller enforces this; see `src/composition/server.ts`).
  */
 export async function initCloudflareIps(opts: InitOptions = {}): Promise<CloudflareIps> {
   // Resolution order: explicit option > env var > built-in default.

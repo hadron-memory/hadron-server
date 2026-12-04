@@ -12,6 +12,8 @@ import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs
 import { resolveRunSecret } from '../../../lib/runner/secrets.js';
 import { currentAppSecretValue, lockSecretRow, MAX_SECRETS_PER_APP, MAX_SECRET_VERSIONS } from '../../../lib/secrets/appSecrets.js';
 import { readdirSync, readFileSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
+import { absDirsOf } from '../../../../../shared/test/layout.js';
 import { inFreshRolledBackSession, shadowTable } from '../../../test/freshSession5089.js';
 
 let ownerId: string;
@@ -266,8 +268,7 @@ describe('App secrets S2 public acceptance', () => {
     await expect(resolveRunSecret(runCtx, { name: 'only-in-app' })).resolves.toBeNull();
     await expect(resolveRunSecret(runCtx, { name: 'only-in-app', scope: 'app' as never })).resolves.toBeNull();
     // Every run tool, not one file: none may derive an enum or a check from the owner list, which now names 'app'.
-    const toolsDir = new URL('../../../lib/runner/tools/', import.meta.url);
-    for (const f of readdirSync(toolsDir).filter((n) => n.endsWith('.ts') && !n.endsWith('.test.ts'))) {
+    for (const toolsDir of absDirsOf('lib/runner/tools').map((dir) => pathToFileURL(`${dir}/`))) for (const f of readdirSync(toolsDir).filter((n) => n.endsWith('.ts') && !n.endsWith('.test.ts'))) {
       const src = readFileSync(new URL(f, toolsDir), 'utf8');
       expect(src, f).not.toMatch(/SECRET_OWNER_TYPES|isSecretOwnerType/);
     }

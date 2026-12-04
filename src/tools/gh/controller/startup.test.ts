@@ -2,7 +2,7 @@
  * #556 — a graph sync is single-flight, whichever caller starts it.
  *
  * The guard first lived in the `/reload` handler, which covered reloads and
- * nothing else. `src/index.ts` calls `startup()` directly at boot, so a CI
+ * nothing else. `src/composition/index.ts` calls `startup()` directly at boot, so a CI
  * trigger arriving during the initial sync — the likeliest moment for one,
  * immediately after a deploy — saw a false flag and started a second sync over
  * the same git checkouts (@codex, PR #1250).

@@ -23,7 +23,7 @@
  * - **Signer eligibility (C1, Q-E): the ceremony stamp** — judged WHEN THE SIGNATURE WAS MADE, never re-checked now.
  *   The completed request (pins node/revision/hash) is necessary but not sufficient: a seeded row copies any static
  *   column, so the durable verdict is the `ceremony_stamp` HMAC under a retained registry key
- *   (`src/lib/signing/stampKeys.ts`), written only by the real completion after its locked authority checks. A stamp
+ *   (`src/modules/core/lib/signing/stampKeys.ts`), written only by the real completion after its locked authority checks. A stamp
  *   absent (the pre-watermark rows) or unverified — unknown key id, tampered columns — fails closed and never counts.
  *   A signer who has since left still counts (their stamp still verifies): Q-E keeps eligibility an at-signing fact.
  * - **Requirement + memory binding (the #92963 fence)**: for `compiled-boot-prompt` the stamp must carry the MANAGER

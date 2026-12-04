@@ -114,7 +114,7 @@ describe('#4528 AppKey.urn', () => {
   });
 
   it('no production file spells the hrn:appkey: prefix itself', () => {
-    const roots = ['src/api/graphql/schema/resolvers.types.ts', 'src/api/graphql/schema/resolvers.query.node.ts', 'src/lib/entityRef/appKeyRef.ts'];
+    const roots = ['src/composition/api/graphql/schema/resolvers.types.ts', 'src/modules/core/api/graphql/schema/resolvers.query.node.ts', 'src/modules/platform/lib/entityRef/appKeyRef.ts'];
     for (const file of roots) expect(readFileSync(file, 'utf8'), file).not.toMatch(/hrn:appkey:\$\{|['"`]hrn:appkey:['"`]/);
   });
 });

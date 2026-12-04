@@ -19,7 +19,7 @@ import { buildTestSchema } from '../../../../shared/test/schemaTemplate.js';
 
 const execFileAsync = promisify(execFile);
 const root = new URL('../../../../../', import.meta.url).pathname;
-const read = (p: string) => readFileSync(new URL(`../../../prisma/${p}`, import.meta.url), 'utf8');
+const read = (p: string) => readFileSync(new URL(`../../../../../prisma/${p}`, import.meta.url), 'utf8');
 
 const scratch = `hadron_test_dur855_${process.pid}_${randomBytes(4).toString('hex')}`;
 let admin: Client;

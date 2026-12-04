@@ -19,7 +19,7 @@ import { generateId } from '../../../shared/lib/id.js';
 
 vi.mock('../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
-const read = (path: string) => readFileSync(new URL(`../../../prisma/${path}`, import.meta.url), 'utf8');
+const read = (path: string) => readFileSync(new URL(`../../../../prisma/${path}`, import.meta.url), 'utf8');
 const BLOCK_FILE = 'agent-team-event-tx-id-pre-push.sql';
 const MIGRATION = read('migrations/20261113180000_agent_team_event_tx_id_not_null/migration.sql');
 

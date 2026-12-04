@@ -21,7 +21,7 @@ import { listAppInstallations, loadAppInstallationPage } from '../../platform/li
  *     is the long-term home for these decisions. The retrofit that delegates
  *     `canReadMemory` / `canWriteToMemory` to the predicate is a separate
  *     follow-up; this module keeps its own logic for now but uses the
- *     AppAgent helpers from `src/lib/appAgent.ts`.
+ *     AppAgent helpers from `src/modules/platform/lib/appAgent.ts`.
  *
  * Carried forward from 008-agent-installation:
  *   - System memory is universally read-only from any App context
@@ -596,7 +596,7 @@ export async function getPrincipalAppMemoryAccess(
   // reach. An attachment adds nothing (cor:dmo:060:22).
   for (const id of await grantReadReachFor(db, principal)) if (!access.has(id)) access.set(id, 'READ_ONLY');
   // #5398 (cor:api:120:03): a pure App key reads its own App's shared app-class memories, READ only. The one predicate
-  // (`src/lib/appOwnMemory.ts`); for an org App it repeats the team-space fold, for a user-owned App it is the read that
+  // (`src/modules/platform/lib/appOwnMemory.ts`); for an org App it repeats the team-space fold, for a user-owned App it is the read that
   // `admissibleFoldRows` rule 2 withholds from a credential-only principal.
   for (const id of await ownAppMemoryIds(db, principal)) if (!access.has(id)) access.set(id, 'READ_ONLY');
   return access;

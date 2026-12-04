@@ -2,7 +2,7 @@
  * #5439 (the #3746/#2973 clock seam vs #5096): `CREATE OR REPLACE FUNCTION` with no SET clause RESETS `proconfig`, so the
  * clock-seam tests that replace `public.hadron_passkey_clock_offset()` inside COMMITTING transactions (the inserted passkey
  * row must survive, so the replacement cannot roll back) were leaving the shared per-worker test database with the #5096
- * `search_path = public, pg_temp` pin wiped; `src/lib/guardSearchPath5096.test.ts` then failed order-dependently in whichever
+ * `search_path = public, pg_temp` pin wiped; `src/modules/platform/lib/guardSearchPath5096.test.ts` then failed order-dependently in whichever
  * worker had run a seam file (pinned by src/test/passkeyClockSeam5439.test.ts).
  *
  * Every create through this helper carries the pin as literal text (the #5439 pin scans sources for it), and the restore

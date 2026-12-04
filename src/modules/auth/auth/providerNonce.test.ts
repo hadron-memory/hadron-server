@@ -134,7 +134,7 @@ describe('the pending row', () => {
 
 describe('comparison', () => {
   it('uses the shared constant-time compare, not ===/== (behaviourally invisible, so pinned in source)', () => {
-    const src = readFileSync('src/auth/providerNonce.ts', 'utf8');
+    const src = readFileSync('src/modules/auth/auth/providerNonce.ts', 'utf8');
     expect(src).toContain("import { safeEqual } from '../../../shared/lib/constantTime.js'");
     expect(src).toMatch(/safeEqual\(hashProviderNonce\(claim\), expected\.bound\)/);
     expect(src).not.toMatch(/(===|==|!==)\s*expected\.bound/);
@@ -147,7 +147,7 @@ describe('the guard has one source', () => {
     expect(readFileSync('prisma/migrations/20261023120000_pending_login_provider_nonce/migration.sql', 'utf8').endsWith(guard)).toBe(true);
     expect(readFileSync('prisma/post-push.sql', 'utf8')).toContain('\\ir login-nonce-invariants.sql');
     // #434: post-push.sql (above) is the test template's only path; the vitest global setup no longer re-applies it.
-    expect(readFileSync('src/test/globalSetup.ts', 'utf8')).not.toContain('login-nonce-invariants.sql');
+    expect(readFileSync('src/shared/test/globalSetup.ts', 'utf8')).not.toContain('login-nonce-invariants.sql');
     expect(guard).toContain('NOT VALID');
   });
 });

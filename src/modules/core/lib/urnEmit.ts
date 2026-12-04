@@ -205,7 +205,7 @@ export interface SafeUrnEmission {
 /**
  * A memory's ROOT node carries `loc === ''`. That is a SUPPORTED shape, not
  * corruption: git-sync maps it to the repo-root `README.md`
- * (`src/integrations/github/nodeFrontmatter.ts` — "the empty-loc root node maps
+ * (`src/tools/gh/integrations/github/nodeFrontmatter.ts` — "the empty-loc root node maps
  * to the repo-root README.md"), and every memory has one.
  *
  * The v2 grammar has no URN for it — `''.split(':')` is a single EMPTY atom, and

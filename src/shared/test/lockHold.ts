@@ -1,6 +1,6 @@
 /**
  * #4751: the one "hold a lock until released" latch shared by the #3558 edge-only revision pins
- * (`src/api/graphql/schema/resolvers.edgeOnlyRevision3497.test.ts`, `src/mcp/server.edgeOnlyRevision3497.test.ts`), which
+ * (`src/modules/core/api/graphql/schema/resolvers.edgeOnlyRevision3497.test.ts`, `src/modules/core/mcp/server.edgeOnlyRevision3497.test.ts`), which
  * used to carry three copies of it between them.
  *
  * `holdInTransaction(db, lock)` opens a Prisma interactive transaction, runs `lock(tx)` (take the row or advisory lock the

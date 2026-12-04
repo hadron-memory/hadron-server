@@ -208,7 +208,7 @@ describe('mention scan budgets in a killed child (hadron-internal#41)', () => {
     ['a token of 64,000 dashes between two letters', `'@a' + '-'.repeat(64000) + 'b c'`],
   ])('%s', async (_name, build) => {
     const r = await runKilledChild(`
-      const { extractMentions } = await import('./src/lib/teamChatMentions.ts');
+      const { extractMentions } = await import('./src/modules/platform/lib/teamChatMentions.ts');
       const s = ${build};
       if (s.length > 65536) throw new Error('over the chat cap');
       ready();
@@ -223,7 +223,7 @@ describe('regex inventory (hadron-internal#41)', () => {
   it('teamChatMentions.ts holds only the reviewed literals', async () => {
     const { readFileSync } = await import('node:fs');
     const ts = (await import('typescript')).default;
-    const file = 'src/lib/teamChatMentions.ts';
+    const file = 'src/modules/platform/lib/teamChatMentions.ts';
     const src = ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true);
     const found: string[] = [];
     const visit = (n: import('typescript').Node) => {

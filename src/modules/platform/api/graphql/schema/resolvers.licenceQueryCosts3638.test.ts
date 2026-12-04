@@ -85,7 +85,7 @@ describe.skipIf(process.env.HADRON_3638_RUN !== '1')('opt-in licence query diagn
             }[]> `SELECT current_database() AS name`;
             expect(rows[0]?.name).toBe(expected);
         }
-        const support = ['../../../test/diagnostics/queryCount3638.ts', '../../../test/diagnostics/fixtureGuard3638.ts', '../../../test/servedBootPrompt.ts', '../../../test/helpers.ts', '../../../test/dbWorkers.ts'];
+        const support = ['../../../../../shared/test/diagnostics/queryCount3638.ts', '../../../../../shared/test/diagnostics/fixtureGuard3638.ts', '../../../test/servedBootPrompt.ts', '../../../../../shared/test/helpers.ts', '../../../../../shared/test/dbWorkers.ts'];
         const hash = createHash('sha256').update(readFileSync(new URL(import.meta.url)));
         for (const file of support)
             hash.update(readFileSync(new URL(file, import.meta.url)));

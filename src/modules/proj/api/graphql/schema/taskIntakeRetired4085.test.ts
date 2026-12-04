@@ -36,7 +36,7 @@ describe('#4085 retired intake surfaces', () => {
 
   it('the retired source files are gone', () => {
     for (const f of ['src/lib/taskIntegrations/untracked.ts', 'src/api/graphql/schema/resolvers.untrackedTaskItems.ts']) {
-      expect(existsSync(new URL(`../../../../${f}`, import.meta.url)), f).toBe(false);
+      expect(existsSync(new URL(`../../../../../../${f}`, import.meta.url)), f).toBe(false);
     }
   });
 });

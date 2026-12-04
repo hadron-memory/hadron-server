@@ -9,9 +9,9 @@ import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const HELPER = 'src/test/sourceScan.ts';
+const HELPER = 'src/shared/test/sourceScan.ts';
 /** The repository root: this file is `<root>/src/test/sourceScan.ts`. */
-const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 
 /** `src` with line and block comments removed, so a comment that names a helper is not a call of it. */
 export const withoutComments = (src: string): string => src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"`])\/\/.*$/gm, '$1');
@@ -34,7 +34,7 @@ export function productionFiles(): string[] {
     throw new Error(`${HELPER}: cannot scan ${dir}: ${(err as Error).message}`);
   }
   const files = all.map((p) => relative(ROOT, p).split(sep).join('/'))
-    .filter((p) => p.endsWith('.ts') && !p.endsWith('.test.ts') && !p.startsWith('src/test/'));
+    .filter((p) => p.endsWith('.ts') && !p.endsWith('.test.ts') && !/^src\/(?:modules\/[^/]+|shared|composition|tools\/gh)\/test\//.test(p));
   if (files.length === 0) throw new Error(`${HELPER}: no production files under ${dir}; the scan is not reading the source tree`);
   return files;
 }

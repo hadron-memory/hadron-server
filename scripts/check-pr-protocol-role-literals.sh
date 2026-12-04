@@ -2,7 +2,7 @@
 # CI gate (hadron-server#4921, run as a script by #5804): the PR protocol names no team role. Who may link a defect or
 # withdraw a verdict is the App's role list (appProtocolRoleList), never a role name in code, comments or refusal text.
 #
-# Coverage is ONE file, src/api/graphql/schema/resolvers.prProtocol.ts. A word (case-insensitive) of `coordinator` or
+# Coverage is ONE file, src/modules/proj/api/graphql/schema/resolvers.prProtocol.ts. A word (case-insensitive) of `coordinator` or
 # `qa-engineer` in it fails the gate. Helpers and SDL descriptions are not covered.
 #
 # usage: check-pr-protocol-role-literals.sh   (from anywhere inside the work tree)
@@ -12,7 +12,7 @@
 #         passes by default: a file that moved would otherwise read as clean.
 set -euo pipefail
 
-FILE='src/api/graphql/schema/resolvers.prProtocol.ts'
+FILE='src/modules/proj/api/graphql/schema/resolvers.prProtocol.ts'
 
 root=$(git rev-parse --show-toplevel) || {
   echo "check-pr-protocol-role-literals: not inside a git work tree, so nothing was judged" >&2

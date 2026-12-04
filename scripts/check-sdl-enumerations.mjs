@@ -93,14 +93,14 @@ import { SERVER_WRITTEN_SOURCE_TYPES } from '../src/modules/billing/lib/metering
  */
 const WATCHED_SETS = [
   {
-    name: 'RESERVED_OBJECT_KEYS', source: 'src/lib/objectStore.ts',
+    name: 'RESERVED_OBJECT_KEYS', source: 'src/modules/core/lib/objectStore.ts',
     members: RESERVED_OBJECT_KEYS,
     coordinates: ['Mutation.createObject'],
     enumerationPattern: /reserved object field names:\s*([^;]+);/i,
   },
   {
     // #2304: ordinary class names are checked only in this promised list.
-    name: 'COMMENTABLE_CLASSES', source: 'src/lib/comments/index.ts',
+    name: 'COMMENTABLE_CLASSES', source: 'src/modules/core/lib/comments/index.ts',
     members: [...COMMENTABLE_CLASSES],
     coordinates: ['Mutation.createComment'],
     enumerationPattern: /commentable classes:\s*([^;]+);/i,
@@ -108,7 +108,7 @@ const WATCHED_SETS = [
   {
     // #2303: names come from the live host registry; one surviving host is
     // still a promised supported-host list, not an incidental mention.
-    name: 'SKILL_HOSTS', source: 'src/lib/skilldoc/hosts.ts',
+    name: 'SKILL_HOSTS', source: 'src/modules/platform/lib/skilldoc/hosts.ts',
     members: SKILL_HOSTS.map(host => host.key),
     coordinates: ['SkillPlanInput.host'],
     enumerationPattern: /supported hosts:\s*([^.;]+)/i,
@@ -123,7 +123,7 @@ const WATCHED_SETS = [
   {
     // #2305: derive this conditional subset from the actual runtime predicate,
     // not a copied provider list. Provider words elsewhere are not evidence.
-    name: 'PROCESS_CREDENTIAL_PROVIDERS', source: 'src/lib/aiEndpoint.ts',
+    name: 'PROCESS_CREDENTIAL_PROVIDERS', source: 'src/modules/platform/lib/aiEndpoint.ts',
     members: Object.keys(AI_PROVIDER_ENDPOINTS).filter(provider =>
       usesProcessCredential({ provider, endpoint: null }, 'HADRON_SERVER')),
     coordinates: ['Mutation.createAiServiceConfig'],
@@ -132,24 +132,24 @@ const WATCHED_SETS = [
   {
     // #2301: dotted host operation identifiers, imported from the dispatch table.
     name: 'HOST_OPERATION_TYPES',
-    source: 'src/lib/hostOperations/types.ts',
+    source: 'src/modules/team/lib/hostOperations/types.ts',
     members: HOST_OPERATION_TYPES,
   },
   {
     // #2301: dotted warning identifiers are distinctive, not ordinary prose.
     // This checks completeness only; it cannot verify the warning's authority or timing.
     name: 'TASK_WARNING_CODES',
-    source: 'src/api/graphql/schema/resolvers.taskWarnings.ts',
+    source: 'src/modules/proj/api/graphql/schema/resolvers.taskWarnings.ts',
     members: TASK_WARNING_CODES,
   },
   {
     // #2302: ordinary words are admissible only at explicitly enumerating
     // coordinates. Never scan unrelated prose for review/spec/issue/branch.
-    name: 'GOVERNED_ROLES', source: 'src/lib/governedRole.ts', members: GOVERNED_ROLES,
+    name: 'GOVERNED_ROLES', source: 'src/modules/core/lib/governedRole.ts', members: GOVERNED_ROLES,
     coordinates: ['Node.role', 'CreateNodeInput.role'],
   },
   {
-    name: 'WORK_KINDS', source: 'src/lib/workRef.ts', members: WORK_KINDS,
+    name: 'WORK_KINDS', source: 'src/modules/team/lib/workRef.ts', members: WORK_KINDS,
     coordinates: ['Query.teamWorkItems', 'Mutation.recordTeamWork'],
     // The canonical-ref examples also contain 'repo'; only the promised kind
     // list supplies membership evidence, not unrelated words in the same block.
@@ -162,12 +162,12 @@ const WATCHED_SETS = [
     // adjustCredits mutations refuse. Hyphenated identifiers, never ordinary
     // words, so admissible by this file's criterion.
     name: 'SERVER_WRITTEN_SOURCE_TYPES',
-    source: 'src/lib/metering/index.ts',
+    source: 'src/modules/billing/lib/metering/index.ts',
     members: SERVER_WRITTEN_SOURCE_TYPES,
   },
   {
     name: 'CONNECTION_GRANT_SCOPES',
-    source: 'src/lib/emailOperationScopes.ts',
+    source: 'src/modules/platform/lib/emailOperationScopes.ts',
     members: CONNECTION_GRANT_SCOPES,
   },
   {
@@ -185,7 +185,7 @@ const WATCHED_SETS = [
     // `group`, ordinary words that would produce exactly the false positives
     // this registry is curated to avoid).
     name: 'EMAIL_PROVIDER_KEYS',
-    source: 'src/lib/emailClient.ts',
+    source: 'src/modules/platform/lib/emailClient.ts',
     members: EMAIL_PROVIDER_KEYS,
   },
   {
@@ -201,7 +201,7 @@ const WATCHED_SETS = [
     // description was wrong — merging them here would encode the conflation
     // this entry exists to catch.
     name: 'VALID_SCOPE_PREFIXES',
-    source: 'src/lib/edge-conditions/operators.ts',
+    source: 'src/modules/core/lib/edge-conditions/operators.ts',
     members: VALID_SCOPE_PREFIXES,
     // The phrase the count attaches to. Declaring it turns on the count check
     // for THIS set only — "the five variable scopes" over a set of four is the
@@ -210,7 +210,7 @@ const WATCHED_SETS = [
   },
   {
     name: 'VALID_BUILTINS',
-    source: 'src/lib/edge-conditions/operators.ts',
+    source: 'src/modules/core/lib/edge-conditions/operators.ts',
     members: VALID_BUILTINS,
   },
 ];

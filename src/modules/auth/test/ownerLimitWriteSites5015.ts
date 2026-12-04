@@ -1,5 +1,5 @@
 /**
- * #5015: the inventory the node write-door guard (`src/lib/ownerLimits/writeDoorsGuard5016.test.ts`) compares with its
+ * #5015: the inventory the node write-door guard (`src/modules/auth/lib/ownerLimits/writeDoorsGuard5016.test.ts`) compares with its
  * table. Every node insert (`.node.create|createMany|createManyAndReturn|upsert(`) and every `writeNodeCore(` call under
  * `src`, keyed by file and ENCLOSING FUNCTION (never by line, so drift does not fail the guard), parsed with the
  * TypeScript compiler so a comment or a string that names a writer is not a site. Fixtures are excluded by place:
@@ -36,7 +36,7 @@ function walk(dir: string, out: string[] = []): string[] {
 }
 
 export const isFixturePath = (rel: string): boolean =>
-  rel.startsWith('src/test/') || /^src\/lib\/grants\/[^/]*Fixtures[^/]*\.ts$/.test(rel);
+  /^src\/(?:modules\/[^/]+|shared|composition|tools\/gh)\/test\//.test(rel) || /^src\/modules\/platform\/lib\/grants\/[^/]*Fixtures[^/]*\.ts$/.test(rel);
 
 function nameOf(node: ts.Node): string | null {
   if ((ts.isFunctionDeclaration(node) || ts.isMethodDeclaration(node)) && node.name) return node.name.getText();

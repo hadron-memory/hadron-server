@@ -8,7 +8,7 @@
  * of being recoverable only by parsing the message. Adding a not-found here
  * needs nothing in formatError — that is the point of mapping the base class.
  *
- * MemoryNotFoundError lives in `src/lib/asset/gate.ts` from spec 006
+ * MemoryNotFoundError lives in `src/modules/core/lib/asset/gate.ts` from spec 006
  * and is re-exported from here for callers that import from one
  * place.
  */

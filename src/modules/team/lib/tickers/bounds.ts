@@ -19,7 +19,7 @@ export const SUBSCRIPTION_END_REASONS = ['UNSUBSCRIBED', 'WORKER_RETIRED', 'TICK
 /**
  * The closed grant-name list (cor:agt:080:24); #3308 stages staffing/member grants before enforcement.
  *
- * It is written in four places that must agree, and `src/lib/tickers/grantNames3341.test.ts` pins them:
+ * It is written in four places that must agree, and `src/modules/team/lib/tickers/grantNames3341.test.ts` pins them:
  * this list, the GraphQL `AppGrantName` enum (+ the two maps below), `prisma/ticker-invariants.sql` (a fresh
  * database) and the newest migration that rewrites `chk_app_grants_shape` (a migrated database). To add a name,
  * change all four and add a NEW migration; never edit an applied one.

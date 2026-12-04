@@ -10,7 +10,7 @@
  * `review:sort-imports`); rejecting those would break the existing
  * authoring convention. Reserved-word rejection happens at
  * **entity-create boundaries** (createMemory, createAgent, createApp)
- * via `validateUserSlug` in `src/lib/urn.ts`, which validates the slug
+ * via `validateUserSlug` in `src/modules/core/lib/urn.ts`, which validates the slug
  * as a stand-alone identifier rather than as a loc atom.
  *
  * Throws `InvalidLocError` (typed; the GraphQL resolver layer wraps it

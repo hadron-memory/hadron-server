@@ -128,7 +128,7 @@ s3 curl -sS "<download url>"                                                    
 
 Between them, `completeAssetUpload(input: { uploadId })` promotes the staging object (server-side copy, then delete) and
 returns the asset CLEAN. Real-store checks of the client itself live in
-`src/integrations/objectstore/s3/realStore.test.ts`.
+`src/modules/core/integrations/objectstore/s3/realStore.test.ts`.
 
 ## Run worker and the script-node fixture
 
@@ -158,7 +158,7 @@ and the write is authorized by the App's write grant on the `runs` prefix, not b
 | `hrn:node:<org>:flows:flows:script-refused` | run `FAILED` with `TOOL_FAILED` (`no write access to this memory`), nothing written under `denied:` |
 
 With no bus the sweep executes pending runs every 60 seconds, so allow about a minute plus the run itself after `triggerAppRun`.
-With the flag unset the same trigger leaves the run `PENDING` and nothing is written. `src/test/e2eScriptFlow.test.ts`
+With the flag unset the same trigger leaves the run `PENDING` and nothing is written. `src/shared/test/e2eScriptFlow.test.ts`
 runs these two flows through the real executor.
 
 ## Fixture inventory

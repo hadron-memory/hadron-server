@@ -22,7 +22,7 @@ import { generateId } from '../../../../shared/lib/id.js';
 
 const MIGRATION = join(
   import.meta.dirname,
-  '../../../prisma/migrations/20260919170000_backfill_node_role/migration.sql',
+  '../../../../../prisma/migrations/20260919170000_backfill_node_role/migration.sql',
 );
 
 /**

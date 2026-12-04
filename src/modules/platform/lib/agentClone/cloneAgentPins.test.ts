@@ -23,7 +23,7 @@ function inOrder(text: string, needles: string[]) {
 }
 
 describe('cloneAgent lock order', () => {
-  const text = read('src/lib/agentClone/cloneAgent.ts');
+  const text = read('src/modules/platform/lib/agentClone/cloneAgent.ts');
   it('takes the anchors exclusively, then the advisory key and graph lock, then memory rows, agent rows', () => {
     expect(text).toContain("lockMode: 'exclusive'");
     inOrder(text, [
@@ -95,7 +95,7 @@ describe('the single writer of extends_agent_id', () => {
       visit(sf);
       if (writes) writers.push(file);
     }
-    expect(writers).toEqual(['src/lib/agentBase.ts']);
+    expect(writers).toEqual(['src/modules/platform/lib/agentBase.ts']);
   });
 });
 

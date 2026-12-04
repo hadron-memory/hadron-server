@@ -2,7 +2,7 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 
-const read = (rel: string) => readFileSync(new URL(`../../../prisma/${rel}`, import.meta.url), 'utf8');
+const read = (rel: string) => readFileSync(new URL(`../../../../../prisma/${rel}`, import.meta.url), 'utf8');
 
 describe('agent-ticker-template-invariants.sql (#2024, #5794)', () => {
   it('the migration is plain SQL that ends with a byte-identical copy of the invariants file', () => {

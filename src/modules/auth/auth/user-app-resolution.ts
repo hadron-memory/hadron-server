@@ -33,7 +33,7 @@
  *
  * All resolvers in this module are pure (DB reads only; no side effects);
  * HTTP-shaped errors and the in-memory selection map live in
- * `src/mcp/server.ts`.
+ * `src/composition/mcp/server.ts`.
  */
 
 import type { PrismaClient } from '../../../generated/prisma/index.js';

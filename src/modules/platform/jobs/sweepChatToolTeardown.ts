@@ -2,7 +2,7 @@
  * #4847 (cor:int:030:03 clauses 2 and 4): the recurring pass over the chat tool teardown intents. Each pass reconciles the live
  * connections of an owner that is already deleted, caps what a crash left exhausted, and attempts every intent that is due: PENDING,
  * under the ten-attempt cap, its wait (5 minutes doubling to 6 hours) passed. The logic and every guard live in
- * `src/lib/chatToolTeardown.ts`; this file only schedules it. Nothing here is a second path: a pass with nothing to do does nothing.
+ * `src/modules/platform/lib/chatToolTeardown.ts`; this file only schedules it. Nothing here is a second path: a pass with nothing to do does nothing.
  *
  * Skipped under NODE_ENV=test (the tests drive `chatToolTeardownSweepTick(db, now)` with a controllable clock) and when
  * DISABLE_CHAT_TOOL_TEARDOWN_SWEEP=true. Hand-run: `pnpm tsx src/jobs/sweepChatToolTeardown.ts`.

@@ -1,6 +1,6 @@
 /**
  * The billing deployment switches, each parsed in exactly one place and read per call. This module imports nothing, so the
- * AI configuration walk (`src/lib/aiConfig.ts`) and the run wrapper (`src/lib/runner/runAiConfig.ts`) can read the same
+ * AI configuration walk (`src/modules/platform/lib/aiConfig.ts`) and the run wrapper (`src/modules/platform/lib/runner/runAiConfig.ts`) can read the same
  * predicate the credit gate reads without importing the gate itself (#5025, Billing A8): the gate (`./gate.ts`) stays callable
  * from the launch, the hop and the configuration test only (#5023 pin 13), and there is still one parse of each variable.
  * `./index.ts` re-exports {@link debitEnabled}, `./gate.ts` re-exports {@link creditGateEnabled} and {@link creditGateActive}.

@@ -346,7 +346,7 @@ describe('#4231: the fences re-decide under the locks what changed since the pas
 
 describe('#4231: the migration carries the invariants file verbatim (#4257 local P3)', () => {
   it('migration.sql ends with prisma/desired-start-invariants.sql', () => {
-    const read = (f: string) => readFileSync(new URL(`../../../prisma/${f}`, import.meta.url), 'utf8').trimEnd();
+    const read = (f: string) => readFileSync(new URL(`../../../../../prisma/${f}`, import.meta.url), 'utf8').trimEnd();
     expect(read('migrations/20261115210000_desired_start/migration.sql').endsWith(read('desired-start-invariants.sql'))).toBe(true);
   });
 });

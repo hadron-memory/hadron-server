@@ -32,12 +32,12 @@ import { approvalRecordOf, approvalStateOf } from './nodeApproval.js';
 vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
 const read = (rel: string) => readFileSync(new URL(rel, import.meta.url), 'utf8');
-const MIGRATION = read('../../prisma/migrations/20261129130000_definition_node_roles/migration.sql');
-const BACKFILL = read('../../prisma/definition-node-roles-backfill.sql');
-const INVARIANTS = read('../../prisma/boot-prompt-invariants.sql');
-const OLD_CHECK = read('../../prisma/migrations/20261019030000_boot_prompt_compiled_check/migration.sql');
-const POST_PUSH = read('../../prisma/post-push.sql');
-const PART_TYPE_INVARIANTS = read('../../prisma/boot-prompt-part-type-invariants.sql');
+const MIGRATION = read('../../../../prisma/migrations/20261129130000_definition_node_roles/migration.sql');
+const BACKFILL = read('../../../../prisma/definition-node-roles-backfill.sql');
+const INVARIANTS = read('../../../../prisma/boot-prompt-invariants.sql');
+const OLD_CHECK = read('../../../../prisma/migrations/20261019030000_boot_prompt_compiled_check/migration.sql');
+const POST_PUSH = read('../../../../prisma/post-push.sql');
+const PART_TYPE_INVARIANTS = read('../../../../prisma/boot-prompt-part-type-invariants.sql');
 
 const ORIGIN = 'https://sign.example.test';
 const RP = 'example.test';

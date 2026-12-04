@@ -484,7 +484,7 @@ describe('#2719 backfill and the watermark', () => {
 describe('#2719 deployment shape', () => {
   it('the migration carries the invariants file byte for byte, and post-push includes it', async () => {
     const { readFileSync } = await import('node:fs');
-    const read = (rel: string) => readFileSync(new URL(`../../${rel}`, import.meta.url), 'utf8');
+    const read = (rel: string) => readFileSync(new URL(`../../../../${rel}`, import.meta.url), 'utf8');
     const invariants = read('prisma/usage-activity-rollup-invariants.sql');
     expect(read('prisma/migrations/20261117300000_usage_activity_rollup/migration.sql')).toContain(invariants);
     expect(read('prisma/post-push.sql')).toContain('\\ir usage-activity-rollup-invariants.sql');

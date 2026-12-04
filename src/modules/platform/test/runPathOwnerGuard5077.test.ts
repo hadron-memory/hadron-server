@@ -11,8 +11,9 @@
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { dirsOf } from '../../../shared/test/layout.js';
 
-const ROOT = join(__dirname, '..', '..');
+const ROOT = join(__dirname, '..', '..', '..', '..');
 
 function walk(dir: string): string[] {
   return readdirSync(join(ROOT, dir)).flatMap((name) => {
@@ -24,14 +25,14 @@ function walk(dir: string): string[] {
 
 /** The run path: mint and the hop loop, the runner's dependencies and helpers, the consent capture, includes, secret use, the run principal. */
 const FILES = [
-  'src/jobs/appRuns.ts',
-  'src/jobs/appRunDeps.ts',
-  ...walk('src/lib/runner'),
-  ...walk('src/lib/automation'),
-  ...walk('src/lib/includes'),
-  'src/lib/secrets/readClientReveal.ts',
-  'src/lib/auth/runPrincipal.ts',
-  'src/lib/auth/runTeamRead.ts',
+  'src/modules/platform/jobs/appRuns.ts',
+  'src/modules/platform/jobs/appRunDeps.ts',
+  ...dirsOf('lib/runner').flatMap(walk),
+  ...walk('src/modules/platform/lib/automation'),
+  ...walk('src/modules/core/lib/includes'),
+  'src/modules/platform/lib/secrets/readClientReveal.ts',
+  'src/modules/platform/lib/auth/runPrincipal.ts',
+  'src/modules/proj/lib/auth/runTeamRead.ts',
 ];
 
 /** A read of a run's, mint argument's or parent run's nullable organization id. */
@@ -42,17 +43,17 @@ const NULLABLE_COMPARE = /organization(Id|_id)\s*(===|!==)\s*[\w.!?()]*organizat
 /** Each entry: the file, a substring of the one line it allows, and why it is safe. */
 const ALLOW: Array<{ file: string; line: string; reason: string }> = [
   {
-    file: 'src/lib/auth/runPrincipal.ts',
+    file: 'src/modules/platform/lib/auth/runPrincipal.ts',
     line: 'organizationId: run.organizationId ?? undefined',
     reason: 'The run principal carries no organization for a person\'s run (undefined, as that App\'s key has), never null; no memory gate filters by it.',
   },
   {
-    file: 'src/lib/automation/versions.ts',
+    file: 'src/modules/platform/lib/automation/versions.ts',
     line: 'current.organizationId !== observed.organizationId || current.ownerUserId !== observed.ownerUserId',
     reason: 'A re-read of the SAME App row compared with itself on both owner columns (change detection, not a match across two owners); the owner XOR CHECK rules out a row with neither.',
   },
   {
-    file: 'src/lib/auth/runTeamRead.ts',
+    file: 'src/modules/proj/lib/auth/runTeamRead.ts',
     line: "app.organizationId === run!.organization_id) && run!.organization_id === ctx.organizationId",
     reason: 'Unchanged and pinned (issue Q6, a follow-up): the line before refuses a principal with no organization, so a person\'s run never reaches this comparison.',
   },

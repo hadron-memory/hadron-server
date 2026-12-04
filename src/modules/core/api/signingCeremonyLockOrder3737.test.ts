@@ -2,7 +2,7 @@
  * #3737 — the same proof-vs-completion lock-order race, through the real HTTP routes (`POST /signing/:id/proof` and
  * `POST /signing/:id/complete`) against a real database and a software passkey. The assertion verification is the
  * real WebAuthn verifier over a SOFTWARE authenticator (`softPasskey`): no hardware or production authenticator is
- * claimed. Each interleave is staged exactly as in `src/lib/signing/ceremonyLockOrder3737.test.ts`: a raw "gate"
+ * claimed. Each interleave is staged exactly as in `src/modules/core/lib/signing/ceremonyLockOrder3737.test.ts`: a raw "gate"
  * connection holds one row, the second request is observed blocked through `pg_blocking_pids`, then the gate releases.
  *
  * Contract: the loser gets the route's existing handled refusal (403 `{"error":"forbidden"}`), never a 5xx; the winner

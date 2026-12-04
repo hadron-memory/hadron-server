@@ -146,7 +146,7 @@ describe('guard', () => {
     expect(readFileSync('prisma/migrations/20261125130000_grant_selection_signing/migration.sql', 'utf8').includes(guard)).toBe(true);
     expect(readFileSync('prisma/post-push.sql', 'utf8')).toContain('\\ir passkey-registration-invariants.sql');
     // #434: post-push.sql (above) is the test template's only path; the vitest global setup no longer re-applies it.
-    expect(readFileSync('src/test/globalSetup.ts', 'utf8')).not.toContain('passkey-registration-invariants.sql');
+    expect(readFileSync('src/shared/test/globalSetup.ts', 'utf8')).not.toContain('passkey-registration-invariants.sql');
   });
   it('a token is never deleted, spent once, and its identity is immutable', async () => {
     const { id } = await db.passkeyCancelToken.findUniqueOrThrow({ where: { passkeyId: first } });

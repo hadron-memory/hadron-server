@@ -42,7 +42,7 @@ it('sweeping a later REGISTER preserves the vouching credential byte for byte',a
  expect(await db.passkeyCredential.findUniqueOrThrow({where:{id}})).toEqual(before);
 });
 it('default and smallest retention strictly exceed every production ceremony TTL (including SIGN/PROOF)',()=>{
- const sources=['src/api/passkeyCeremonyRoutes.ts','src/api/passkeySignInRoutes.ts','src/lib/signing/signingCeremony.ts'];
+ const sources=['src/modules/auth/api/passkeyCeremonyRoutes.ts','src/modules/auth/api/passkeySignInRoutes.ts','src/modules/auth/lib/signing/signingCeremony.ts'];
  const ttls=sources.flatMap(p=>[...readFileSync(p,'utf8').matchAll(/(?:CEREMONY|SIGN_PROOF|SIGN)_TTL_SECONDS = (\d+);/g)].map(m=>Number(m[1])));
  expect(ttls.sort((a,b)=>a-b)).toEqual([300,300,300,600]);
  expect(passkeyCeremonyRetentionSeconds()).toBeGreaterThan(Math.max(...ttls));

@@ -3,6 +3,7 @@
  * Real Postgres: the guarantees live in locks, FKs and triggers, not in application branches.
  */
 import { readFileSync, readdirSync } from 'node:fs';
+import { dirsOf } from '../../../shared/test/layout.js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Request } from 'express';
 import { db } from '../../../shared/integrations/db/client.js';
@@ -199,7 +200,7 @@ describe('database invariants', () => {
     expect(readFileSync(`prisma/migrations/${dir}/migration.sql`, 'utf8').endsWith(guard)).toBe(true);
     expect(readFileSync('prisma/post-push.sql', 'utf8')).toContain('\\ir signin-invariants.sql');
     // #434: post-push.sql (above) is the test template's only path; the vitest global setup no longer re-applies it.
-    expect(readFileSync('src/test/globalSetup.ts', 'utf8')).not.toContain('signin-invariants.sql');
+    expect(readFileSync('src/shared/test/globalSetup.ts', 'utf8')).not.toContain('signin-invariants.sql');
   });
 });
 
@@ -207,7 +208,7 @@ describe('every authentication consumer is DB-aware (static inventory)', () => {
   it('no source file outside the allowlist authenticates with the crypto-only verifyJwt', () => {
     const files = readdirSync('src', { recursive: true, encoding: 'utf8' })
       .filter((f) => f.endsWith('.ts') && !f.endsWith('.test.ts') && !f.startsWith('generated/'));
-    const allowed = new Set(['auth/jwt.ts', 'auth/signIn.ts', 'auth/index.ts']);
+    const allowed = new Set(['modules/auth/auth/jwt.ts', 'modules/auth/auth/signIn.ts', 'modules/auth/auth/index.ts']);
     const offenders = files.filter((f) => !allowed.has(f) && /\bverifyJwt\s*\(/.test(readFileSync(`src/${f}`, 'utf8')));
     expect(offenders).toEqual([]);
   });
@@ -216,9 +217,7 @@ void vi;
 
 describe('MCP delegation keeps the sign-in root (Rodolfo, #2116)', () => {
   it('every MCP bridge that forwards the presented key also forwards the sign-in root', () => {
-    const dir = 'src/mcp';
-    const files = readdirSync(dir).filter((f) => f.endsWith('.ts') && !f.endsWith('.test.ts'));
-    for (const f of files) {
+    for (const dir of dirsOf('mcp')) for (const f of readdirSync(dir).filter((f) => f.endsWith('.ts') && !f.endsWith('.test.ts'))) {
       const src = readFileSync(`${dir}/${f}`, 'utf8');
       const keys = (src.match(/apiKeyId: auth\.apiKeyId/g) ?? []).length;
       const roots = (src.match(/signInId: auth\.signInId/g) ?? []).length;

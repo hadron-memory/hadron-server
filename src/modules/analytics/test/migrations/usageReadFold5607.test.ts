@@ -8,7 +8,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
 
-const read = (p: string) => readFileSync(new URL(`../../../prisma/${p}`, import.meta.url), 'utf8');
+const read = (p: string) => readFileSync(new URL(`../../../../../prisma/${p}`, import.meta.url), 'utf8');
 const SOURCE = read('usage-read-fold-invariants.sql');
 const MIGRATION = read('migrations/20261202170000_usage_read_fold/migration.sql');
 

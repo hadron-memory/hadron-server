@@ -2,7 +2,7 @@
 
 Sources: https://www.unicode.org/Public/security/16.0.0/confusables.txt
          https://www.unicode.org/Public/16.0.0/ucd/CaseFolding.txt
-License: src/lib/unicode/LICENSE.txt. No runtime download or third-party package.
+License: src/modules/platform/lib/unicode/LICENSE.txt. No runtime download or third-party package.
 """
 import hashlib
 import json
@@ -36,6 +36,6 @@ for (name, digest), arg in zip(SOURCES, sys.argv[1:], strict=True):
                f'export const {name}: ReadonlyMap<number, string> = new Map([']
     output += [f'  [0x{cp:X}, {json.dumps(value, ensure_ascii=True)}],' for cp, value in sorted(rows.items())]
     output += [']);', '']
-destination = Path(__file__).resolve().parents[1] / 'src/lib/unicode/workerNameData.ts'
+destination = Path(__file__).resolve().parents[1] / 'src/modules/platform/lib/unicode/workerNameData.ts'
 destination.parent.mkdir(parents=True, exist_ok=True)
 destination.write_text('\n'.join(output), encoding='utf-8')

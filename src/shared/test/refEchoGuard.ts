@@ -4,7 +4,7 @@
  * **This is a line-regex tripwire, not a proof** (#5225 item 7, Belinda N4). It reads one source line at a time, so a
  * refusal built across lines, through a helper, or from a variable with another name passes it. The proof for every
  * GraphQL field with a reference argument (top-level `ref`/`*Ref`/`urn`/`*Urn`/`id`/`*Id`, and the same names one
- * level inside an input object) is the door probe, `src/api/graphql/schema/resolvers.refEcho5168.test.ts`, which
+ * level inside an input object) is the door probe, `src/composition/api/graphql/schema/resolvers.refEcho5168.test.ts`, which
  * calls each door and reads what comes back. This guard catches the shapes the probe cannot reach: MCP handlers, and
  * doors whose refusal sits behind an earlier gate the probe's caller does not pass.
  *

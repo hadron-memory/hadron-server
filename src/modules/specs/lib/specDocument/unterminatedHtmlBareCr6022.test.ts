@@ -22,7 +22,7 @@ const variantOf = (fx: Fixture): Escaper => {
   if (!Object.hasOwn(VARIANTS, fx.variant)) throw new Error(`fixture names an unknown variant ${JSON.stringify(fx.variant)}`);
   return VARIANTS[fx.variant];
 };
-const regenerate = (fx: Fixture): string => `regenerate it: ${fx.command.replace('<path>', 'src/lib/specDocument/__fixtures__/<this file>')}`;
+const regenerate = (fx: Fixture): string => `regenerate it: ${fx.command.replace('<path>', 'src/modules/specs/lib/specDocument/__fixtures__/<this file>')}`;
 
 describe('#6022: the shape (a stated limit on main)', () => {
   const body = '<!<style><!\r<script><!--</style>';

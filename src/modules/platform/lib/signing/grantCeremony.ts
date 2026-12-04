@@ -2,7 +2,7 @@ import { requireProtectedSecretHolder } from '../secrets/protection.js';
 import { lockSecretRow } from '../secrets/appSecrets.js';
 /**
  * #3649 slice C (hrn:node:hadronmemory.com:specs:cor:acl:140:07, :04, :03; ruling 0257) — the grant signing ceremony's
- * logic, below the HTTP routes (`src/api/grantSigningCeremonyRoutes.ts`). It mirrors node signing's
+ * logic, below the HTTP routes (`src/modules/platform/api/grantSigningCeremonyRoutes.ts`). It mirrors node signing's
  * (`signingCeremony.ts`) with its own purposes, its own proof prefix and its own cookie path, so neither ceremony ever
  * stands in for the other.
  *

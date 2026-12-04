@@ -60,7 +60,7 @@ async function authRateIdentity(req: Request, db: PrismaClient, source: Credenti
 }
 
 /** #419 auth-route adoption of #1793 ("Rate-limit API fields across the GraphQL and MCP surface", the shared
- * rate-admission core in `src/lib/rateLimit/`): one committed admission BEFORE handler effects; never
+ * rate-admission core in `src/modules/auth/lib/rateLimit/`): one committed admission BEFORE handler effects; never
  * refund an admitted attempt when a provider fails or the client disconnects. The shared core
  * owns policy modes, windows, HMAC subjects, atomic counters and store-outage decisions.
  * This adapter changes no policy and grants no permission to activate ENFORCING.

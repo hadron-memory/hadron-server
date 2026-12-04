@@ -14,7 +14,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 const ROOT = fileURLToPath(new URL('../../../../../', import.meta.url));
 const SCRIPT = join(ROOT, 'scripts/check-pr-protocol-role-literals.sh');
-const PROTOCOL = 'src/api/graphql/schema/resolvers.prProtocol.ts';
+const PROTOCOL = 'src/modules/proj/api/graphql/schema/resolvers.prProtocol.ts';
 
 const dirs: string[] = [];
 afterEach(() => { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });

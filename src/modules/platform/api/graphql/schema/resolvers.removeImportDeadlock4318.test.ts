@@ -263,7 +263,7 @@ describe('#4318 crossed removeAgentImport fences', () => {
      * during #4354's BLIND review, and the live bounded-wait test above still asserts that diagnostic end-to-end, so a
      * Prisma upgrade that changes the format turns THAT test red. The NOWAIT case is fixture-only: nothing live issues
      * NOWAIT — the harness's bounded wait is `lock_timeout`, and the runtime fences lock with plain waits (`FOR NO KEY
-     * UPDATE` and `FOR UPDATE`, `src/lib/governedRemoval.ts`; no runtime code spells NOWAIT — only the 20261025030000
+     * UPDATE` and `FOR UPDATE`, `src/modules/core/lib/governedRemoval.ts`; no runtime code spells NOWAIT — only the 20261025030000
      * migration and some test-side probes ever did) — so its spelling is hand-written from Postgres's 55P03 wording,
      * and the classifier is deliberately insensitive to it (it matches the deadline text; every other 55P03 is named
      * neutrally).

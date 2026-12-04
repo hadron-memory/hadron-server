@@ -6,7 +6,7 @@ import { syncGraphFromGithub } from '../integrations/github/syncGraphFromGithub.
  *
  * #556 — the guard lives on the OPERATION, not on the route that triggers it
  * (@codex, PR #1250). It was first written into the `/reload` handler, which
- * covered reloads and nothing else: `src/index.ts` calls `startup()` directly
+ * covered reloads and nothing else: `src/composition/index.ts` calls `startup()` directly
  * at boot, so a CI trigger arriving during the initial sync — the single most
  * likely moment for one, right after a deploy — saw a false flag and started a
  * second sync over the same checkouts. A guard that only knows about one of an

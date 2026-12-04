@@ -215,8 +215,8 @@ describe('the real repository', () => {
     // gains an import, update this list together with `pnpm sdl:manifest --write`.
     expect(files).toEqual([
       'scripts/export-graphql-sdl.mjs',
-      'src/api/graphql/schema/typeDefs.ts',
-      'src/lib/agentTasks/teamMetricsCaps.ts',
+      'src/composition/api/graphql/schema/typeDefs.ts',
+      'src/modules/team/lib/agentTasks/teamMetricsCaps.ts',
     ]);
     expect(readFileSync(join(REPO, 'scripts/sdl-export-files.txt'), 'utf8')).toBe(renderManifest(files));
     expect(spawnSync('node', [SCRIPT], { encoding: 'utf8' }).status).toBe(0);

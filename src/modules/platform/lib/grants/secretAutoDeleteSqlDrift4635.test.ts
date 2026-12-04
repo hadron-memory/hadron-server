@@ -19,7 +19,7 @@ import { describe, expect, it } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
 
 // Resolved from this file, not the working directory, so the test runs from any cwd.
-const PRISMA = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'prisma');
+const PRISMA = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', '..', '..', 'prisma');
 const FUNCTION = 'hadron_guard_secret_auto_delete_limit';
 const MIGRATION = '20261120210000_secret_auto_delete';
 

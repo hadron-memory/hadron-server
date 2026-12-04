@@ -41,7 +41,7 @@ EXPOSE 10300
 # 75 s, takes the replica out of rotation: clients get Traefik's 404 instead of the app's 503). Docker Swarm would
 # instead REPLACE an unhealthy task, the restart loop ruled out above, so this service must not run under Swarm's health
 # handling. Plain Docker Compose or a single container only records the status.
-# The probe reads the port the server actually bound from a file the server writes at listen time (src/lib/portFile.ts),
+# The probe reads the port the server actually bound from a file the server writes at listen time (src/shared/lib/portFile.ts),
 # because PORT may be a Doppler secret that the probe's own environment does not carry; PORT, then the server's default
 # 4000, are only the fallback while no file exists. Anything but a 200, including no connection, is not ready. The
 # boot-time generate/migrate/transpile runs before the port opens, hence the generous start period.

@@ -17,7 +17,7 @@
  * the "rank" lets alphabetical order drive the fused ordering. The caller
  * is responsible for re-ranking the keyword list (distinct-query-terms-matched
  * desc, then total-term-frequency desc, ties broken by loc) BEFORE handing
- * it to RRF. See `keywordRelevanceRank` in `src/mcp/server.ts`.
+ * it to RRF. See `keywordRelevanceRank` in `src/composition/mcp/server.ts`.
  */
 
 export const RRF_K = 60;

@@ -231,7 +231,7 @@ describe('blind review F12 and F13: the refusal order, and the GraphQL launch do
 
 describe('blind review F2: what the gate checks is what the hop debits', () => {
   it('the launch gate, the hop gate and the hop\'s usage record all name the run\'s account through billableAccountOfRun', () => {
-    const src = readFileSync(join(__dirname, 'appRuns.ts'), 'utf8');
+    const src = readFileSync(join(__dirname, '..', '..', 'platform', 'jobs', 'appRuns.ts'), 'utf8');
     expect((src.match(/billableAccountOfRun\(/g) ?? []).length).toBe(3);
   });
 });
@@ -373,7 +373,7 @@ describe('ruling 7 (Holger, option b): the 5 s positive-balance memo', () => {
 
 describe('pin 13: embedding and every other path is outside the gate', () => {
   it('the gate is called from the launch, the hop and the configuration test only', () => {
-    const root = join(__dirname, '..');
+    const root = join(__dirname, '..', '..', '..');
     const users: string[] = [];
     const walk = (dir: string) => {
       for (const name of readdirSync(dir)) {
@@ -383,7 +383,7 @@ describe('pin 13: embedding and every other path is outside the gate', () => {
       }
     };
     walk(root);
-    expect(users.sort()).toEqual(['controller/operations/testAiServiceConfig.ts', 'jobs/appRuns.ts']);
+    expect(users.sort()).toEqual(['modules/platform/controller/operations/testAiServiceConfig.ts', 'modules/platform/jobs/appRuns.ts']);
   });
 });
 

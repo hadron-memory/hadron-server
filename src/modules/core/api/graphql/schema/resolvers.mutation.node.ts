@@ -365,7 +365,7 @@ async function writeNodeCoreRaw(
     /**
      * #1328 — what this writer is doing, in the terms of the authoring
      * attestation check. REQUIRED, so a new call site cannot skip the check by
-     * omission (`src/lib/authoringAttestation.ts`).
+     * omission (`src/modules/core/lib/authoringAttestation.ts`).
      */
     authoring: AuthoringContext;
     /**

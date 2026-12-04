@@ -500,7 +500,7 @@ describe('the team-space narrowing applies to EVERY site that classifies one (@c
    * classifying a team space as `class='app' + appId` — the trap
    * `cor:acl:010:01` names — so the same misclassification stayed reachable by
    * a different route each time. All four now share ONE predicate
-   * (`src/lib/auth/teamSpace.ts`); these pin the routes.
+   * (`src/modules/platform/lib/auth/teamSpace.ts`); these pin the routes.
    */
   /**
    * The reachable shape, and the first draft of these tests got it wrong: a

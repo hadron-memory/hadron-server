@@ -3,7 +3,7 @@ name: TypeScript Type Check
 # Runs `tsc --noEmit` on every PR + every push to main.
 #
 # Catches type regressions that bypass author-side checks — e.g., the
-# pre-023 `App.urn` partial-unique drift in `src/lib/entityRef/appRef.ts`
+# pre-023 `App.urn` partial-unique drift in `src/modules/platform/lib/entityRef/appRef.ts`
 # that survived multiple PRs before being noticed. Prisma's `include`
 # typing is loose, so runtime-only crashes (App.agent on a dropped
 # relation) can also slip past local `tsc` runs that were stale on the

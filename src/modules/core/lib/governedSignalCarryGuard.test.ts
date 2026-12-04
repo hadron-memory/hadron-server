@@ -27,7 +27,7 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync, readdirSync, statSync } from 'fs';
 import { join } from 'path';
 
-const SRC = join(import.meta.dirname, '..');
+const SRC = join(import.meta.dirname, '..', '..', '..');
 
 /**
  * Files that create node rows in bulk and deliberately do NOT carry the
@@ -37,14 +37,14 @@ const SRC = join(import.meta.dirname, '..');
  */
 const UNGOVERNED_BULK_WRITERS: ReadonlyArray<{ file: string; why: string }> = [
   {
-    file: 'api/graphql/schema/resolvers.mutation.session.ts',
+    file: 'modules/platform/api/graphql/schema/resolvers.mutation.session.ts',
     why:
       "#3587 D5: its one createMany inserts the bare `revisions` container row with ON CONFLICT DO NOTHING " +
       "(the only way to ensure a parent inside a transaction without aborting it). It copies no node, so there " +
       "is no source row whose role or isRunnable could be carried; it mints a plain nodeType 'system' container.",
   },
   {
-    file: 'lib/chatbotAncestors.ts',
+    file: 'modules/chatbot/lib/chatbotAncestors.ts',
     why:
       "#5390: its one createMany inserts the missing chatbot container parents (`conversations`, `prompts`, " +
       "`prompts:<name>`) as empty nodeType 'system' rows (#5453) with ON CONFLICT DO NOTHING, so a concurrent keyless insert of " +
@@ -54,8 +54,8 @@ const UNGOVERNED_BULK_WRITERS: ReadonlyArray<{ file: string; why: string }> = [
 
 /** The sites we know must be found — the positive control. */
 const KNOWN_CARRIERS = [
-  'controller/operations/cloneMemory.ts',
-  'controller/operations/extractParentNode.ts',
+  'modules/core/controller/operations/cloneMemory.ts',
+  'modules/core/controller/operations/extractParentNode.ts',
 ];
 
 function walk(dir: string, out: string[] = []): string[] {

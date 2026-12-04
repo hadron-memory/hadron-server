@@ -17,7 +17,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 
-const REPO_ROOT = join(import.meta.dirname, '..', '..', '..');
+const REPO_ROOT = join(import.meta.dirname, '..', '..', '..', '..');
 
 interface SpawnResult {
   code: number | null;
@@ -44,7 +44,7 @@ async function spawnServer(env: Record<string, string>, timeoutMs = 25_000): Pro
   // sidesteps both problems.
   const tsxBin = join(REPO_ROOT, 'node_modules', '.bin', 'tsx');
   return new Promise((resolve) => {
-    const child = spawn(tsxBin, ['src/index.ts'], {
+    const child = spawn(tsxBin, ['src/composition/index.ts'], {
       cwd: REPO_ROOT,
       env: {
         // Inherit shell essentials so node/pnpm/tsx can resolve.

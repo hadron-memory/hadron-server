@@ -51,7 +51,7 @@ export function prismaAuthDeps(db: PrismaClient): AuthDeps {
 
     // `evaluateKnowledgeAccess` is left undefined here. Phase 2b will
     // wire it to the existing visibility logic from
-    // `src/mcp/access-control.ts`. Until then, the predicate's
+    // `src/modules/core/mcp/access-control.ts`. Until then, the predicate's
     // conservative default (`allowed: true`) applies — callers that
     // need stricter knowledge-class gating should pass their own hook.
   };

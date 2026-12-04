@@ -8,7 +8,7 @@ const MARKER = 'k3Wmarker';
 describe('#5022 boot', () => {
   const boot = (value: string) => new Promise<{ code: number | null; out: string }>((done, fail) => {
     const child = spawn(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', `
-      import { createServer } from ${JSON.stringify(resolve('src/server.ts'))};
+      import { createServer } from ${JSON.stringify(resolve('src/composition/server.ts'))};
       await createServer();
       console.log('BOOTED');
       process.exit(0);

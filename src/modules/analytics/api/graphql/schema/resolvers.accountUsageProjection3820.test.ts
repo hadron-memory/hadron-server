@@ -1,6 +1,6 @@
 /**
  * #3820 — Query.accountUsageProjection over the real schema. The projection arithmetic is pinned in
- * `src/lib/accountUsage/projection3820.test.ts`; this file pins what only the resolver decides:
+ * `src/modules/analytics/lib/accountUsage/projection3820.test.ts`; this file pins what only the resolver decides:
  *  - the read gate is the one the team's tasks and events are read through (cor:agt:140:03, V27, V36): participants and the App's
  *    own key, and anyone else is refused APP_NOT_FOUND exactly as for an App that does not exist;
  *  - the history comes ONLY from `account-usage` objects in the App's own team-space memory (V9): not another App's, not a

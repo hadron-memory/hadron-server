@@ -11,9 +11,11 @@ on:
     paths:
       - 'scripts/e2e/**'
       - '.github/workflows/e2e-seed.yml'
-      - 'src/lib/signing/**'
-      - 'src/auth/**'
-      - 'src/server.ts'
+      - 'src/modules/auth/lib/signing/**'
+      - 'src/modules/core/lib/signing/**'
+      - 'src/modules/platform/lib/signing/**'
+      - 'src/modules/auth/auth/**'
+      - 'src/composition/server.ts'
       - 'prisma/schema.prisma'
   merge_group:
   push:
@@ -21,9 +23,11 @@ on:
     paths:
       - 'scripts/e2e/**'
       - '.github/workflows/e2e-seed.yml'
-      - 'src/lib/signing/**'
-      - 'src/auth/**'
-      - 'src/server.ts'
+      - 'src/modules/auth/lib/signing/**'
+      - 'src/modules/core/lib/signing/**'
+      - 'src/modules/platform/lib/signing/**'
+      - 'src/modules/auth/auth/**'
+      - 'src/composition/server.ts'
       - 'prisma/schema.prisma'
 
 permissions:

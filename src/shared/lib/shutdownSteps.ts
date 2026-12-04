@@ -1,5 +1,5 @@
 /**
- * #3845: the graceful stop (`src/index.ts`) folds every step into one exit code. When that code is 1, these helpers let
+ * #3845: the graceful stop (`src/composition/index.ts`) folds every step into one exit code. When that code is 1, these helpers let
  * it say WHICH step failed and how, in one `shutdown.step_failed` line per step. Exit codes, graces and timings are not
  * touched here. A line carries only the step name and an outcome token: never an error message, which can carry content,
  * URLs or secrets.

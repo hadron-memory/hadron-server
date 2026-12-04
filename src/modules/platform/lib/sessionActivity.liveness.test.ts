@@ -147,7 +147,7 @@ describe('every open-session scan pairs the filter with the cap (#1120 review)',
   it('no scan takes the cap without the filter', async () => {
     const { readFileSync } = await import('node:fs');
     const files = [
-      '../mcp/server.ts',
+      '../../../composition/mcp/server.ts',
       '../api/graphql/schema/resolvers.mutation.session.ts',
     ];
     for (const rel of files) {

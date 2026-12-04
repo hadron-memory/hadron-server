@@ -3,7 +3,7 @@
  *
  * Each App gets a random 32-byte data key, stored wrapped (AES-256-GCM) under a platform root key in
  * `secret_app_keys` (versioned: one active key per App, retired keys still unwrap). This copies the stamp-key
- * registry (`src/lib/signing/stampKeys.ts`): wrapped keys, AAD binding, a transaction-scoped advisory lock for the
+ * registry (`src/modules/core/lib/signing/stampKeys.ts`): wrapped keys, AAD binding, a transaction-scoped advisory lock for the
  * one creation leg, and fail-closed unwrap.
  *
  * Security shape (plan #3991, R17-R19):

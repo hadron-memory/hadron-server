@@ -23,7 +23,7 @@ interface V3Case {
   name: string; nodeId: string; approvalHash: string; requestId: string;
   payloadUtf8: string; canonical: string; challengeHex: string; challengeBase64url: string;
 }
-const fixture = JSON.parse(readFileSync('src/lib/signaturePayload.v3.fixture.draft.json', 'utf8')) as { cases: V3Case[] };
+const fixture = JSON.parse(readFileSync('src/modules/platform/lib/signaturePayload.v3.fixture.draft.json', 'utf8')) as { cases: V3Case[] };
 
 describe('v3 payload bytes match the draft conformance fixture byte for byte (R80)', () => {
   for (const c of fixture.cases) {

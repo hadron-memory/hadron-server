@@ -4,10 +4,10 @@ import { fileURLToPath } from 'node:url';
 import { expect, it } from 'vitest';
 const root = new URL('../../../../../', import.meta.url);
 const read = (path: string) => readFileSync(new URL(path, root), 'utf8');
-const current = 'src/api/graphql/schema/resolvers.questions.ts';
+const current = 'src/modules/platform/api/graphql/schema/resolvers.questions.ts';
 const former = 'src/api/graphql/schema/resolvers.decisions.ts';
 it('keeps the include-history JSON census keyed to the real question resolver', () => {
-  const census = JSON.parse(read('src/lib/includes/includeHistoryCallerInventory2063.json'));
+  const census = JSON.parse(read('src/modules/core/lib/includes/includeHistoryCallerInventory2063.json'));
   expect(existsSync(fileURLToPath(new URL(current, root)))).toBe(true);
   expect(census[`${current} :: ensureCurrentNodeRevisionInTransaction`]).toBe(2);
   expect(Object.keys(census).some((key) => key.startsWith(`${former} ::`))).toBe(false);

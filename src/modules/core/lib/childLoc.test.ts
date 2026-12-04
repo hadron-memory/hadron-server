@@ -19,6 +19,6 @@ describe('#2832 parent-loc expression index stays in lockstep', () => {
   });
 
   it('the filter compares the same expression', () => {
-    expect(readFileSync('src/lib/retrieval/postgres.ts', 'utf8')).toContain('${PARENT_LOC_SQL} = ${bind(flt.childrenOf)}');
+    expect(readFileSync('src/modules/core/lib/retrieval/postgres.ts', 'utf8')).toContain('${PARENT_LOC_SQL} = ${bind(flt.childrenOf)}');
   });
 });

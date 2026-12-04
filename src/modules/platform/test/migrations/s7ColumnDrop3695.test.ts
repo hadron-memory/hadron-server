@@ -6,8 +6,8 @@ import { db } from '../../../../shared/integrations/db/client.js';
 import { generateId } from '../../../../shared/lib/id.js';
 
 const MIGRATION = '20261107170000_drop_retired_s7_columns';
-const migrationPath = new URL(`../../../prisma/migrations/${MIGRATION}/migration.sql`, import.meta.url);
-const historical = (name: string) => readFileSync(new URL(`../../../prisma/migrations/${name}/migration.sql`, import.meta.url), 'utf8');
+const migrationPath = new URL(`../../../../../prisma/migrations/${MIGRATION}/migration.sql`, import.meta.url);
+const historical = (name: string) => readFileSync(new URL(`../../../../../prisma/migrations/${name}/migration.sql`, import.meta.url), 'utf8');
 const statements = (sql: string) => sql.replace(/^\s*--.*$/gm, '').split(';').map(s => s.trim()).filter(Boolean);
 
 const DROPPED = {

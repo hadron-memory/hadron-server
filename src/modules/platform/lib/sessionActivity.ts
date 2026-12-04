@@ -14,7 +14,7 @@ import { ownsSession } from './sessionOwnership.js';
  *
  * Extracted (#487) because a THIRD caller was about to spell it out a fourth
  * way. It already lived twice — the reaper's candidate query
- * (`src/jobs/reapSessions.ts`, in SQL because the liveness test must be IN the
+ * (`src/modules/platform/jobs/reapSessions.ts`, in SQL because the liveness test must be IN the
  * query, #930) and the takeover prompt's `lastSeenAt`
  * (`resolvers.mutation.session.ts`) — and two copies of a definition disagree
  * eventually. The SQL one cannot share this code; the TypeScript ones now do,

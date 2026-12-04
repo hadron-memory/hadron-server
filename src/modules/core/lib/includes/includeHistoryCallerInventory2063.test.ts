@@ -17,7 +17,7 @@ it('requires explicit classification when a snapshot/reconcile/history-delete AP
       const file = join(dir, entry.name);
       const name = relative(root, file);
       if (entry.isDirectory()) {
-        if (entry.name !== 'generated' && name !== 'src/test') walk(file);
+        if (entry.name !== 'generated' && !/^src\/(?:modules\/[^/]+|shared|composition|tools\/gh)\/test$/.test(name)) walk(file);
       } else if (name.endsWith('.ts') && !name.endsWith('.test.ts')) {
         const text = readFileSync(file, 'utf8');
         if (!/createNodeRevision|ensureCurrentNodeRevisionInTransaction|reconcileNodeWithIncludeHistory|withReconciledNodeRead|nodeRevision/.test(text)) continue;

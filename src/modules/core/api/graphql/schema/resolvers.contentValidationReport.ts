@@ -2,7 +2,7 @@
  * #1332 — `recordNodeContentValidationReport`: the one write path for content-validation
  * reports (hrn:node:hadronmemory.com:specs:cor:dmo:160:01). The MCP tool and the run tool
  * `hadron_record_content_validation` delegate here; the rules live in
- * `src/lib/contentValidationReport.ts`.
+ * `src/modules/core/lib/contentValidationReport.ts`.
  *
  * Refusals 1–2 are judged here, before anything about the report is looked at: a caller who
  * cannot read the memory gets NODE_NOT_FOUND (cor:api:140:03), one who reads but does not write

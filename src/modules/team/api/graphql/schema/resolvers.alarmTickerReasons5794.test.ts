@@ -210,7 +210,7 @@ describe('Agent ticker templates', () => {
 });
 
 describe('the SQL carriers stay one source with the TypeScript set', () => {
-  const read = (rel: string) => readFileSync(new URL(`../../../../prisma/${rel}`, import.meta.url), 'utf8');
+  const read = (rel: string) => readFileSync(new URL(`../../../../../../prisma/${rel}`, import.meta.url), 'utf8');
   it('the template invariants list every writable alarm reason, and no other', () => {
     const sql = read('agent-ticker-template-invariants.sql');
     const listed = [...sql.matchAll(/'alarm:([a-z.\-]+)'/g)].map((m) => m[1]).sort();

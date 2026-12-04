@@ -1,6 +1,6 @@
 /**
  * #1632 S2b-2 (hrn:node:hadronmemory.com:specs:cor:dmo:130:08, :02, :03; cor:aut:040:06) — the server-hosted signing
- * ceremony's logic, below the HTTP routes (`src/api/signingCeremonyRoutes.ts`).
+ * ceremony's logic, below the HTTP routes (`src/modules/auth/api/signingCeremonyRoutes.ts`).
  *
  * Two passkey assertions, two single-use DB ceremonies (never a JWT):
  *

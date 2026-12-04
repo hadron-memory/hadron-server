@@ -34,10 +34,10 @@ const production = productionFiles();
 
 /** The files that ask the `nodes` key with an owner they name themselves (not through the memory-id helpers), and why each is safe. */
 const NAMES_OWNER_ITSELF: Record<string, string> = {
-  'src/lib/ownerLimits/nodes.ts': 'the memory-id helpers: requireNodeHeadroom reads the owner through memoryOwnerInTx, which is countsForOwnerOf',
-  'src/api/graphql/schema/resolvers.mutation.memoryTransfer.ts': 'the RECEIVING owner of a transfer; an Agent-scoped memory is refused by the preview, so no per-Agent memory\'s nodes reach it',
-  'src/controller/operations/cloneMemory.ts': 'the target organization of a NEW memory; a clone is created without userMemoryOfAgentId, so it counts for its stored owner',
-  'src/controller/operations/extractParentNode.ts': 'the target organization of a NEW memory; whether a move adds nodes compares memoryOwnerInTx(source), the counts-for owner, with it',
+  'src/modules/auth/lib/ownerLimits/nodes.ts': 'the memory-id helpers: requireNodeHeadroom reads the owner through memoryOwnerInTx, which is countsForOwnerOf',
+  'src/modules/core/api/graphql/schema/resolvers.mutation.memoryTransfer.ts': 'the RECEIVING owner of a transfer; an Agent-scoped memory is refused by the preview, so no per-Agent memory\'s nodes reach it',
+  'src/modules/core/controller/operations/cloneMemory.ts': 'the target organization of a NEW memory; a clone is created without userMemoryOfAgentId, so it counts for its stored owner',
+  'src/modules/core/controller/operations/extractParentNode.ts': 'the target organization of a NEW memory; whether a move adds nodes compares memoryOwnerInTx(source), the counts-for owner, with it',
 };
 
 describe('#5434 every door judges the nodes limit through the counts-for owner', () => {
@@ -65,16 +65,16 @@ describe('#5434 every door judges the nodes limit through the counts-for owner',
   });
 
   it('no file that uses the memory-id helpers reads a memory\'s stored owner for the limit itself', () => {
-    const users = production.filter((p) => p !== 'src/lib/ownerLimits/nodes.ts' && /ownerLimits\/nodes\.js'/.test(readSource(p)));
+    const users = production.filter((p) => p !== 'src/modules/auth/lib/ownerLimits/nodes.ts' && /ownerLimits\/nodes\.js'/.test(readSource(p)));
     expect(users.length).toBeGreaterThan(5); // CONTROL: the scan finds the doors
     for (const p of users) expect(withoutComments(readSource(p)), p).not.toMatch(/\bownerRefOf\(/);
   });
 
   it('the helpers read the per-Agent columns and decide through countsForOwnerOf; both count paths use the SQL form of the same rule', () => {
-    const nodes = readCode('src/lib/ownerLimits/nodes.ts');
+    const nodes = readCode('src/modules/auth/lib/ownerLimits/nodes.ts');
     expect(nodes).toMatch(/userMemoryOfAgentId: true/);
     expect(nodes).toMatch(/countsForOwnerOf\(row\)/);
-    const keys = readCode('src/lib/ownerLimits/keys.ts');
+    const keys = readCode('src/modules/auth/lib/ownerLimits/keys.ts');
     // on-demand and totals; #5506 adds assetBytes, which follows the same rule (assetBytesDoors5506.test.ts pins it)
     expect(keys.match(/countedFor\(owner\)/g)).toHaveLength(3);
     // the other keys keep the stored owner (memories, agents, apps, nodeBytes)

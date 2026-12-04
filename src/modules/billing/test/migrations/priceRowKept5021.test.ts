@@ -9,7 +9,7 @@ import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
 
-const read = (p: string) => readFileSync(new URL(`../../../prisma/${p}`, import.meta.url), 'utf8');
+const read = (p: string) => readFileSync(new URL(`../../../../../prisma/${p}`, import.meta.url), 'utf8');
 const MIGRATION = read('migrations/20261126080400_ai_model_prices_kept/migration.sql');
 const SOURCE = read('ai-model-price-invariants.sql');
 const MIGRATION_5213 = read('migrations/20261127230000_ai_model_prices_not_past_dated/migration.sql');

@@ -136,7 +136,7 @@ describe('no surface writes an action, or a grant (S1a has no writer)', () => {
       for (const name of readdirSync(dir)) {
         const p = join(dir, name);
         if (statSync(p).isDirectory()) { if (name !== 'generated' && name !== 'node_modules') walk(p); continue; }
-        if (!/\.(ts|mjs|js)$/.test(name) || /\.test\.ts$/.test(name) || p.includes(join('src', 'lib', 'grants') + '/')) continue;
+        if (!/\.(ts|mjs|js)$/.test(name) || /\.test\.ts$/.test(name) || p.includes(join('src', 'modules', 'platform', 'lib', 'grants') + '/')) continue;
         if (/\b(?:db|tx|prisma|client)\.action\.|\b(?:FROM|INTO|UPDATE|JOIN)\s+"?actions\b/i.test(readFileSync(p, 'utf8'))) offenders.push(p);
       }
     };

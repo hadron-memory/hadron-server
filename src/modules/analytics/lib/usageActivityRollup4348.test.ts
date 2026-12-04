@@ -59,7 +59,7 @@ describe('backfillUsageActivityRollup alreadyComplete (#4348 item 1)', () => {
 
 describe('usageActivityRollup.ts as a command (#4348 items 2 and 3)', () => {
   it('`drift` started by a RELATIVE path prints its JSON line', () => {
-    const r = run(['src/jobs/usageActivityRollup.ts', 'drift']);
+    const r = run(['src/modules/analytics/jobs/usageActivityRollup.ts', 'drift']);
     expect(r.stderr).toBe('');
     expect(JSON.parse(r.stdout.trim())).toMatchObject({ total: expect.any(Number), rows: expect.any(Array) });
     expect(r.status).toBe(0);
@@ -68,21 +68,21 @@ describe('usageActivityRollup.ts as a command (#4348 items 2 and 3)', () => {
     const dir = mkdtempSync(join(tmpdir(), 'rollup4348-'));
     try {
       const link = join(dir, 'rollup.ts');
-      symlinkSync(join(ROOT, 'src/jobs/usageActivityRollup.ts'), link);
+      symlinkSync(join(ROOT, 'src/modules/analytics/jobs/usageActivityRollup.ts'), link);
       const r = run([link, 'drift']);
       expect(JSON.parse(r.stdout.trim())).toMatchObject({ total: expect.any(Number) });
       expect(r.status).toBe(0);
     } finally { rmSync(dir, { recursive: true, force: true }); }
   });
   it('an unknown command exits non-zero with the usage line on stderr', () => {
-    const r = run(['src/jobs/usageActivityRollup.ts', 'nope']);
+    const r = run(['src/modules/analytics/jobs/usageActivityRollup.ts', 'nope']);
     expect(r.status).not.toBe(0);
-    expect(r.stderr).toContain('usage: tsx src/jobs/usageActivityRollup.ts backfill|drift');
+    expect(r.stderr).toContain('usage: tsx src/modules/analytics/jobs/usageActivityRollup.ts backfill|drift');
     expect(r.stdout).toBe('');
   });
   it('no command exits non-zero with the usage line on stderr', () => {
-    const r = run(['src/jobs/usageActivityRollup.ts']);
+    const r = run(['src/modules/analytics/jobs/usageActivityRollup.ts']);
     expect(r.status).not.toBe(0);
-    expect(r.stderr).toContain('usage: tsx src/jobs/usageActivityRollup.ts backfill|drift');
+    expect(r.stderr).toContain('usage: tsx src/modules/analytics/jobs/usageActivityRollup.ts backfill|drift');
   });
 });

@@ -81,7 +81,7 @@ describe('#3332 instructed-act runtime import graph', () => {
 
   it('has no direct runtime cycle among worker, instruction and teamChat', () => {
     const src = fileURLToPath(new URL('../../../../', import.meta.url));
-    const roots = ['worker', 'instruction', 'teamChat'].map(name => resolve(src, 'api/graphql/schema/resolvers.' + name + '.ts'));
+    const roots = ['worker', 'instruction', 'teamChat'].map(name => resolve(src, 'modules/platform/api/graphql/schema/resolvers.' + name + '.ts'));
     const graph = new Map<string, string[]>();
     // Gate scope (6670200398): the induced graph of these three modules, not arbitrary
     // transitive cycles in the server. Literal dynamic imports still count as direct edges.

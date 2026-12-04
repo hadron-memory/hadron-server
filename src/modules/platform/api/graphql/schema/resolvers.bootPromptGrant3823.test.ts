@@ -477,7 +477,7 @@ describe('the library, called directly (no door calls it since #5453): spendEdit
 describe('no door asks for the edit grant or spends it (#5453 Ask 5; was "the MCP door judges the call\'s REAL arguments", Andi P2)', () => {
   it('neither node write door reads, lifts by or spends an edit grant, and the lift is not in the library either', () => {
     const read = (rel: string) => readFileSync(fileURLToPath(new URL(rel, import.meta.url)), 'utf8');
-    for (const door of ['../../../mcp/server.ts', './resolvers.mutation.node.ts']) {
+    for (const door of ['../../../../../composition/mcp/server.ts', '../../../../core/api/graphql/schema/resolvers.mutation.node.ts']) {
       const text = read(door);
       for (const gone of ['bootPromptGrant', 'spendEditGrant', 'hasUsableEditGrant', 'isGrantableEdit', 'suppliedNonTextFields', 'assertBootPromptWriteAllowedOrGranted', 'BOOT_PROMPT_WORKER_SESSION_REFUSED']) {
         expect([door, gone, text.includes(gone)]).toEqual([door, gone, false]);

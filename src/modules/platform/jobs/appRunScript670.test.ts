@@ -349,6 +349,6 @@ describe('script node (#670, cor:agt:010:04)', () => {
       }
     };
     walk(root);
-    expect(hits).toEqual(['lib/runner/toolAdmission.ts']);
+    expect(hits).toEqual(['modules/platform/lib/runner/toolAdmission.ts']);
   });
 });

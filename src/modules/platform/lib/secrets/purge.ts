@@ -1,6 +1,6 @@
 /**
  * #4003 (S8 of #3991) — the two retention purges of the App secret store. Both run in the secret sweep loop
- * (`src/jobs/secretSweep.ts`, hourly) under the serve role, in bounded batches, each batch its own transaction.
+ * (`src/modules/platform/jobs/secretSweep.ts`, hourly) under the serve role, in bounded batches, each batch its own transaction.
  *
  * - {@link purgeSupersededVersions} (open question 10, ruled R5, Holger 2026-11-12): a version superseded longer than
  *   `SECRET_VERSION_RETENTION_DAYS` (default 30) is hard-deleted, and the kept-versions cap (R24,

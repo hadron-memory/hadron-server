@@ -12,7 +12,7 @@
  * `deletedAt: null` by hand. Gates and lists must move together, or the
  * list-vs-gate drift of #362 comes back. Reads that manage or clean up rows
  * (member management behind `requireOrgRole`, `deleteUser`) intentionally see
- * dead orgs' rows too; `src/lib/auth/liveOrgMembership.test.ts` keeps the list
+ * dead orgs' rows too; `src/modules/auth/lib/auth/liveOrgMembership.test.ts` keeps the list
  * of those exceptions explicit, so a new authorizing read cannot forget this.
  *
  * Membership revocation (the row's own `deletedAt`) keeps working exactly as

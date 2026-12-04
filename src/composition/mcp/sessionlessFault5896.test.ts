@@ -1,5 +1,5 @@
 /**
- * #5896 — pins for the two charset guards of the sessionless error fingerprint (`src/mcp/sessionlessFault.ts`).
+ * #5896 — pins for the two charset guards of the sessionless error fingerprint (`src/composition/mcp/sessionlessFault.ts`).
  *
  * Coverage pins, not red-first: both guards exist on main and these tests pass there. What they add is that each
  * guard is now load-bearing in a test. Before them, removing or widening `SAFE_PATH` (mutant M7), removing
@@ -91,7 +91,7 @@ describe('#5896 SAFE_LABEL: an error class whose name is not an identifier logs 
     expect(fields).not.toHaveProperty('name');
     expect(JSON.stringify(fields)).not.toContain(SENTINEL);
     // The rest of the fingerprint survives: only the label is withheld.
-    expect(fields.frame).toMatch(/^src\/mcp\/sessionlessFault5896\.test\.ts:\d+/);
+    expect(fields.frame).toMatch(/^src\/composition\/mcp\/sessionlessFault5896\.test\.ts:\d+/);
   });
 
   it('an identifier of exactly 61 characters (the bound) is logged', () => {

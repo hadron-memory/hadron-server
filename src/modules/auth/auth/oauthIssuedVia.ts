@@ -2,8 +2,8 @@
  * #5475 item 7 — the one home of the `oauth:` issuance prefix.
  *
  * The OAuth token exchange records the client a key was issued to as `UserApiKey.issuedVia = 'oauth:<client_id>'`
- * (`src/auth/oauth.ts`), and the auth middleware reads that client back as `AuthContext.oauthClientId`
- * (`src/middleware/auth.ts`), which keys a caller's stored MCP selections (#2605,
+ * (`src/modules/auth/auth/oauth.ts`), and the auth middleware reads that client back as `AuthContext.oauthClientId`
+ * (`src/modules/auth/middleware/auth.ts`), which keys a caller's stored MCP selections (#2605,
  * hrn:node:hadronmemory.com:specs:cor:acl:020:01). Both sides use these two functions, so the written form and its
  * parse cannot drift apart.
  */

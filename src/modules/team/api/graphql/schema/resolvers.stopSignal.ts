@@ -1,6 +1,6 @@
 /**
  * #2022 (S6) — stop signals on the wire (cor:agt:090): `setTeamStopSignal`, `liftTeamStopSignal`, `teamStopSignals`.
- * The MCP twins (`src/mcp/stopSignalTools.ts`) call these resolvers, so the gates and refusals are one.
+ * The MCP twins (`src/modules/team/mcp/stopSignalTools.ts`) call these resolvers, so the gates and refusals are one.
  *
  * Who may (cor:agt:090:06, Holger plan r2 R1; Vera's receipt §2):
  * - **Whoever manages the App** (`managesApp`, through `actorManagesApp`): any level at any scope (WORKER, TEAM, APP, HOST), and lift any signal.

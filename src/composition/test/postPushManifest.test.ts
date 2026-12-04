@@ -42,8 +42,8 @@ const repoRoot = fileURLToPath(new URL('../../../', import.meta.url));
 const MANIFEST_PATH = join(repoRoot, 'prisma/post-push-manifest.json');
 const ENTRY = join(repoRoot, 'prisma/post-push.sql');
 const WORKFLOW = join(repoRoot, '.github/workflows/migration-smoke-test.yml');
-const FIXTURE = join(repoRoot, 'src/test/testdata/post-push-fixture/main.sql');
-const I_ENTRY = join(repoRoot, 'src/test/testdata/post-push-fixture/i-entry.sql');
+const FIXTURE = join(repoRoot, 'src/composition/test/testdata/post-push-fixture/main.sql');
+const I_ENTRY = join(repoRoot, 'src/composition/test/testdata/post-push-fixture/i-entry.sql');
 
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 

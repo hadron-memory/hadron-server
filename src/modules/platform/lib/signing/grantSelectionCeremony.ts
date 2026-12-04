@@ -1,6 +1,6 @@
 /**
  * #5001 slice 3 (hrn:node:hadronmemory.com:specs:cor:acl:140:07, :09, :04; ruling 0255 item 19; ruling 0257): the SELECTION signing
- * ceremony's logic, below the HTTP routes (`src/api/grantSelectionSigningCeremonyRoutes.ts`). It mirrors the one-grant ceremony
+ * ceremony's logic, below the HTTP routes (`src/modules/platform/api/grantSelectionSigningCeremonyRoutes.ts`). It mirrors the one-grant ceremony
  * (`grantCeremony.ts`) with its own purposes, its own proof prefix and its own cookie path, so no ceremony stands in for another.
  *
  *  1. PROOF (`GRANT_SELECTION_SIGN_PROOF`), bound to the selection id and the ceremony id. The assertion names the viewer. For EACH item

@@ -1,7 +1,7 @@
 /**
  * #4003 (S8 of #3991) — the App secret sweep loop (plan #3991, "Version purge": "same loop, hourly").
  *
- * One tick runs the two retention purges in `src/lib/secrets/purge.ts`: superseded versions past
+ * One tick runs the two retention purges in `src/modules/platform/lib/secrets/purge.ts`: superseded versions past
  * `SECRET_VERSION_RETENTION_DAYS` or beyond the kept-versions cap, then the events of owners whose App has been gone
  * for a year (tombstone last). Each is bounded per tick; a backlog drains over later ticks. S6 (#4001, window-end
  * sweep) runs its own 60-second leg in this loop rather than starting another (Bill, chat #104737).

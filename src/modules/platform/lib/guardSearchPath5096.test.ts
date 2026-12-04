@@ -11,7 +11,7 @@ import { cleanDb } from '../../../shared/test/helpers.js';
 import { inFreshRolledBackSession, shadowTable } from '../test/freshSession5089.js';
 import { DB_NOW, dropTestActions, insertGrantUnguarded, raw, seedWorld, type World } from './grants/grantFixtures3668.js';
 
-const prisma = (p: string) => readFileSync(new URL(`../../prisma/${p}`, import.meta.url), 'utf8');
+const prisma = (p: string) => readFileSync(new URL(`../../../../prisma/${p}`, import.meta.url), 'utf8');
 const MARKER = '$guard_search_path$';
 const EXTENSION_OWNED = `EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = p.oid AND d.deptype = 'e')`;
 

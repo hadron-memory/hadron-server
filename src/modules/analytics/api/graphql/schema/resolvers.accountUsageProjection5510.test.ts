@@ -1,6 +1,6 @@
 /**
  * #5510 (F6, Charles) — Query.accountUsageProjection reflects the #5507 rules end to end: a jump is used and not burned, and a fall
- * restarts the series. The arithmetic is pinned in `src/lib/accountUsage/projection5507.test.ts` and `projection5510.test.ts`; the
+ * restarts the series. The arithmetic is pinned in `src/modules/analytics/lib/accountUsage/projection5507.test.ts` and `projection5510.test.ts`; the
  * resolver path (history read, parse, project) had only the confidence downgrade covered.
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';

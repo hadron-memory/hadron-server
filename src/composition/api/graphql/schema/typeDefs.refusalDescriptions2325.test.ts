@@ -27,9 +27,9 @@ describe('#2325 owner directives name the reporting-worker audience as the chain
     });
   }
   it('the chain walk is real, and worktree authority stays direct-only', () => {
-    expect(src('resolvers.agentTask.ts')).toMatch(/actorCoordinatesOwner[\s\S]*for \(let hops/);
+    expect(src('../../../../modules/proj/api/graphql/schema/resolvers.agentTask.ts')).toMatch(/actorCoordinatesOwner[\s\S]*for \(let hops/);
     expect(description('issueHostOperation')).toMatch(/the worker it reports to directly \(not further up the chain\)/);
-    expect(src('resolvers.hostOperation.ts')).toMatch(/target\.reportsToWorkerId === actor\.workerId/);
+    expect(src('../../../../modules/team/api/graphql/schema/resolvers.hostOperation.ts')).toMatch(/target\.reportsToWorkerId === actor\.workerId/);
   });
   it('availability keeps its direct-report exception', () => {
     expect(description('setWorkerAvailability')).toMatch(/A worker another reports to directly may also clear only a stall-rule/);
@@ -48,5 +48,5 @@ describe('#3590 cloneAgent names the public refusal codes', () => {
 
 
 it('task writes retain the impersonation refusal independently of removed isolation doors', () => {
-  expect(src('resolvers.agentTask.ts')).toMatch(/Impersonation sessions are read-only/);
+  expect(src('../../../../modules/proj/api/graphql/schema/resolvers.agentTask.ts')).toMatch(/Impersonation sessions are read-only/);
 });

@@ -122,7 +122,7 @@ describe('#5446 3. the four tables, their functions and their Prisma delegates a
       return statSync(p).isDirectory() ? (f === 'generated' ? [] : walk(p)) : [p];
     });
     const production = walk('src').map((p) => p.split(sep).join('/'))
-      .filter((p) => p.endsWith('.ts') && !p.endsWith('.test.ts') && !p.startsWith('src/test/'));
+      .filter((p) => p.endsWith('.ts') && !p.endsWith('.test.ts') && !/^src\/(?:modules\/[^/]+|shared|composition|tools\/gh)\/test\//.test(p));
     expect(production.length).toBeGreaterThan(500); // CONTROL
     for (const p of production) {
       // Code only: the version notes in deploymentInfo.ts keep their history in comments.

@@ -3,7 +3,7 @@
  * unrestricted `null` (cor:acl:120:01, "A lens never grants"). After #3916 retired the operator principal it
  * had no null path left; this pins that the type says so and that no caller reads null as read-all.
  *
- * The MCP function of the same name (`src/mcp/access-control.ts`) is a different export whose ADMIN/OWNER -> null
+ * The MCP function of the same name (`src/modules/core/mcp/access-control.ts`) is a different export whose ADMIN/OWNER -> null
  * is a live contract and is NOT narrowed here; the last test pins that it stays.
  */
 import { beforeEach, describe, expect, expectTypeOf, it } from 'vitest';
@@ -20,7 +20,7 @@ import { ensureChannelWithRoot } from '../../../lib/channels.js';
 import { resolvers } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { getAccessibleMemoryIds, type Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 
-const HELPERS = resolve('src/api/graphql/schema/resolvers.helpers.ts');
+const HELPERS = resolve('src/modules/core/api/graphql/schema/resolvers.helpers.ts');
 
 /** The exported GraphQL function's declaration, parsed from source so a regression is red at runtime, not only in tsc. */
 function declaration(): ts.FunctionDeclaration {
@@ -145,7 +145,7 @@ describe('#3921 callers keep filtering by the materialised list', () => {
 
 describe('#3921 the narrowToAccessible sentinel is gone (cor:acl:120:01)', () => {
   it('accepts only a materialised set', () => {
-    const source = readFileSync(resolve('src/lib/auth/narrowToAccessible.ts'), 'utf8');
+    const source = readFileSync(resolve('src/modules/core/lib/auth/narrowToAccessible.ts'), 'utf8');
     const code = source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
     expect(code).not.toMatch(/unrestricted/);
   });

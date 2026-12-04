@@ -2,7 +2,7 @@
  * hadron-server#46: the source checks the seam pins share (serverSeamA46.test.ts, serverSeamC46.test.ts), moved here
  * unchanged from the seam A pin so each later seam reuses one reviewed walker instead of a copy.
  *
- * - `chainTo`: the relative-import chain from a module to `src/mcp/server.ts`, every import form followed, resolved by
+ * - `chainTo`: the relative-import chain from a module to `src/composition/mcp/server.ts`, every import form followed, resolved by
  *   this project's tsconfig; unresolved and computed specifiers are reported, never skipped (#5986 BLIND F1).
  * - `topLevelBindings`: a module's top-level value bindings, read from the AST (#5986 BLIND F2, deltas F2, F3).
  * - `withFixture`: a scratch directory of fixture modules for the walker's own checks.
@@ -13,7 +13,7 @@ import { dirname, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 
-const HERE = resolve(dirname(fileURLToPath(import.meta.url)), '../mcp');
+const HERE = resolve(dirname(fileURLToPath(import.meta.url)), '../../composition/mcp');
 const SERVER = resolve(HERE, 'server.ts');
 
 /** This project's compiler options, as tsc reads them, so the walk resolves exactly as the build does. */

@@ -39,7 +39,7 @@ beforeAll(({}, file) => {
   const stale = staleSlowTests(rel, collectedTestNames(file as unknown as NamedTask));
   if (stale.length > 0) {
     throw new Error(
-      `src/test/slowTestList.ts names ${stale.length} test(s) that ${rel} no longer has: ${stale.map((n) => JSON.stringify(n)).join(', ')}. ` +
+      `src/shared/test/slowTestList.ts names ${stale.length} test(s) that ${rel} no longer has: ${stale.map((n) => JSON.stringify(n)).join(', ')}. ` +
         'Rename or remove the entry (a full test name is its describe titles and its own, joined by spaces).',
     );
   }

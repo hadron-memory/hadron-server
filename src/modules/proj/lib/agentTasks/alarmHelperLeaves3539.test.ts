@@ -21,7 +21,7 @@ const here = (name: string) => fileURLToPath(new URL(name, import.meta.url));
 const SRC = fileURLToPath(new URL('../../../../', import.meta.url));
 const POST_LIMIT = here('postLimit.ts');
 const ALARM_CHAIN = here('alarmChain.ts');
-const SERIALIZATION_FAILURE = here('serializationFailure.ts');
+const SERIALIZATION_FAILURE = here('../../../../shared/lib/agentTasks/serializationFailure.ts');
 
 type Edges = { runtime: string[]; nonliteral: number };
 
@@ -139,12 +139,12 @@ describe('#3539 oracle controls (the real closure behind a reintroduced edge; no
 
   it('re-adding the darkAlarmChain import from darkWorker fails the oracle with a real path', () => {
     const path = pathFrom(withLine("import { darkAlarmChain as reAdded } from '../../../team/lib/agentTasks/darkWorker.js'; void reAdded;"));
-    expect(show(path)).toMatch(/^lib\/agentTasks\/postLimit\.ts -> lib\/agentTasks\/darkWorker\.ts -> .*api\/graphql\/schema\/resolvers\./);
+    expect(show(path)).toMatch(/^modules\/proj\/lib\/agentTasks\/postLimit\.ts -> modules\/team\/lib\/agentTasks\/darkWorker\.ts -> .*api\/graphql\/schema\/resolvers\./);
   });
 
   it('re-adding the serialization predicate import from stall fails the oracle with a real path', () => {
     const path = pathFrom(withLine("import { isSerializationFailure as reAdded } from './stall.js'; void reAdded;"));
-    expect(show(path)).toMatch(/^lib\/agentTasks\/postLimit\.ts -> lib\/agentTasks\/stall\.ts -> .*api\/graphql\/schema\/resolvers\./);
+    expect(show(path)).toMatch(/^modules\/proj\/lib\/agentTasks\/postLimit\.ts -> modules\/proj\/lib\/agentTasks\/stall\.ts -> .*api\/graphql\/schema\/resolvers\./);
   });
 
   const via = here('launderVia3539.ts');
@@ -157,7 +157,7 @@ describe('#3539 oracle controls (the real closure behind a reintroduced edge; no
       [POST_LIMIT]: line + '\n' + postLimit,
       [via]: "import { darkAlarmChain } from '../../../team/lib/agentTasks/darkWorker.js'; export const x = darkAlarmChain;",
     });
-    expect(show(pathFrom(io))).toContain('launderVia3539.ts -> lib/agentTasks/darkWorker.ts');
+    expect(show(pathFrom(io))).toContain('launderVia3539.ts -> modules/team/lib/agentTasks/darkWorker.ts');
   });
 
   it.each([
@@ -169,7 +169,7 @@ describe('#3539 oracle controls (the real closure behind a reintroduced edge; no
   });
 
   it('stripping dynamic-import handling would fail the oracle itself (a dynamic-only edge is still an edge)', () => {
-    expect(edgesOf("void import('../../../team/lib/agentTasks/darkWorker.js');").runtime).toEqual(['./darkWorker.js']);
+    expect(edgesOf("void import('../../../team/lib/agentTasks/darkWorker.js');").runtime).toEqual(['../../../team/lib/agentTasks/darkWorker.js']);
     expect(edgesOf('void import(name);')).toEqual({ runtime: [], nonliteral: 1 });
   });
 

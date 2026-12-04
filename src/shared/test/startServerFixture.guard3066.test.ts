@@ -110,7 +110,7 @@ describe('startServerFixture guard (#3066)', () => {
   });
 
   it('no test file starts the app before cleaning the database', () => {
-    const offenders = testFiles(join(import.meta.dirname, '..'))
+    const offenders = testFiles(join(import.meta.dirname, '..', '..'))
       .filter((file) => !EXEMPT.some((e) => file.endsWith(e)))
       .map((file) => ({ file, lines: uncleanedStarts(readFileSync(file, 'utf8')) }))
       .filter((o) => o.lines.length > 0)

@@ -1,6 +1,7 @@
 /** #1551 source ratchet: every named authority writer enters the anchor helper. */
 import { describe, expect, it } from 'vitest';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
+import { dirsOf } from '../../../../shared/test/layout.js';
 import { execFileSync } from 'node:child_process';
 import * as ts from 'typescript';
 
@@ -59,7 +60,7 @@ const APP_MEMORY_DELEGATED = ['createMemoryInApp'] as const;
 const APP_MEMORY_LINK_DOORS = ['attachMemoryToApp', 'detachMemoryFromApp'] as const;
 
 function mutationBody(file: string, name: string): ts.Node {
-  const path = `src/api/graphql/schema/${file}`;
+  const path = dirsOf('api/graphql/schema').map((dir) => `${dir}/${file}`).find((candidate) => existsSync(candidate)) ?? `src/api/graphql/schema/${file}`;
   const source = ts.createSourceFile(path, readFileSync(path, 'utf8'), ts.ScriptTarget.Latest, true);
   let found: ts.Node | undefined;
   function visit(node: ts.Node): void {
@@ -103,7 +104,7 @@ describe('#1551 authority writer ratchet', () => {
   it('delegated install mutations retain the one anchored implementation', () => {
     const missing = DELEGATED.filter(([file, name, core]) => !calls(mutationBody(file, name), core));
     expect(missing).toEqual([]);
-    const helper = readFileSync('src/api/graphql/schema/resolvers.helpers.ts', 'utf8');
+    const helper = readFileSync('src/modules/core/api/graphql/schema/resolvers.helpers.ts', 'utf8');
     expect(helper.slice(helper.indexOf('export async function installAgentIntoAppCore'),
       helper.indexOf('export async function uninstallAgentFromAppCore'))).toContain('withAuthorizedTx(');
   });
@@ -114,7 +115,7 @@ describe('#1551 authority writer ratchet', () => {
     expect(missing).toEqual([]);
     expect(APP_MEMORY_LINK_DOORS.filter((name) =>
       !calls(mutationBody('resolvers.mutation.appMemory.ts', name), 'withAuthorizedTx'))).toEqual([]);
-    const src = readFileSync('src/api/graphql/schema/resolvers.mutation.appMemory.ts', 'utf8');
+    const src = readFileSync('src/modules/platform/api/graphql/schema/resolvers.mutation.appMemory.ts', 'utf8');
     const helper = src.slice(src.indexOf('async function withAppMemoryAuthorityTx'), src.indexOf('export const appMemoryMutations'));
     expect(helper).toContain('withAuthorizedTx(');
   });
@@ -132,7 +133,7 @@ describe('#1551 authority writer ratchet', () => {
       ['resolvers.helpers.ts', 2],
       ['resolvers.worker.ts', 2], // #2906 castWorker + #2917 changeWorkerAgent, via provisionCastGrants (changeWorkerAgent is in DIRECT)
     ]);
-    const files = execFileSync('git', ['ls-files', 'src/api/graphql/schema/resolvers*.ts'], { encoding: 'utf8' })
+    const files = execFileSync('git', ['ls-files', ...dirsOf('api/graphql/schema').map((dir) => `${dir}/resolvers*.ts`)], { encoding: 'utf8' })
       .split('\n').filter((file) => file && !file.endsWith('.test.ts'));
     const actual = new Map<string, number>();
     for (const file of files) {

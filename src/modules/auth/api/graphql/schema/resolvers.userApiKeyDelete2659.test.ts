@@ -143,7 +143,7 @@ describe('deleteUserApiKey: the record of the deletion (ruling 0007)', () => {
     const sql = readFileSync(new URL('../../../../../../prisma/user-api-key-deletion-invariants.sql', import.meta.url), 'utf8');
     const dir = readdirSync(new URL('../../../../../../prisma/migrations', import.meta.url)).find((d) => d.endsWith('_user_api_key_deletions'));
     expect(dir).toBeTruthy();
-    expect(readFileSync(new URL(`../../../../prisma/migrations/${dir}/migration.sql`, import.meta.url), 'utf8').endsWith(sql)).toBe(true);
+    expect(readFileSync(new URL(`../../../../../../prisma/migrations/${dir}/migration.sql`, import.meta.url), 'utf8').endsWith(sql)).toBe(true);
   });
 
   it('the record is append-only: never updated, and never deleted while its user exists', async () => {

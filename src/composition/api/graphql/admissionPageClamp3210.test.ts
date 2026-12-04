@@ -3,6 +3,8 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createServer as createHttpServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { readFileSync, readdirSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
+import { absDirsOf } from '../../../shared/test/layout.js';
 import ts from 'typescript';
 import { buildSchema, getNullableType, isListType, parse, type GraphQLObjectType } from 'graphql';
 import { getComplexity, simpleEstimator } from 'graphql-query-complexity';
@@ -110,10 +112,9 @@ it('legacy appNodes omitted/null costs its real 20 default, but stated sizes rem
 });
 
 it('current Query/AgentTask/AgentTaskResult direct or local-helper pageArgs resolvers are registered', () => {
-  const folder = new URL('./schema/', import.meta.url);
   const types = ['Query', 'AgentTask', 'AgentTaskResult'].map(name => [name, (schema.getType(name) as GraphQLObjectType).getFields()] as const);
   const discovered = new Set<string>();
-  for (const file of readdirSync(folder).filter(f => f.startsWith('resolvers.') && f.endsWith('.ts') && !f.endsWith('.test.ts'))) {
+  for (const folder of absDirsOf('api/graphql/schema').map((d) => pathToFileURL(`${d}/`))) for (const file of readdirSync(folder).filter(f => f.startsWith('resolvers.') && f.endsWith('.ts') && !f.endsWith('.test.ts'))) {
     const source = ts.createSourceFile(file, readFileSync(new URL(file, folder), 'utf8'), ts.ScriptTarget.Latest, true);
     const functions = new Map<string, ts.Node>();
     const candidates: Array<[string, ts.Node]> = [];

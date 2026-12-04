@@ -188,7 +188,7 @@ if (isProcessEntry(import.meta.url)) {
   if (command === 'backfill') console.log(JSON.stringify(await backfillUsageActivityRollup(db)));
   else if (command === 'drift') console.log(JSON.stringify(await findUsageActivityRollupDrift(db)));
   else {
-    console.error('usage: tsx src/jobs/usageActivityRollup.ts backfill|drift');
+    console.error('usage: tsx src/modules/analytics/jobs/usageActivityRollup.ts backfill|drift');
     process.exitCode = 1;
   }
   await db.$disconnect();

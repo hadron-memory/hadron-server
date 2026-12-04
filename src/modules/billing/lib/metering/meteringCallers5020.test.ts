@@ -10,25 +10,25 @@ import { describe, expect, it } from 'vitest';
 
 /** The call sites under `src` (not tests, not the definition), and how each names the billable account. */
 const CALLERS: Record<string, { calls: number; billableAccount: string }> = {
-  'src/jobs/appRuns.ts': {
+  'src/modules/platform/jobs/appRuns.ts': {
     calls: 1,
     billableAccount: 'the run hop: the owner of the App the run is in, which is the run\'s own organization (spec S3: never the Agent\'s owner)',
   },
-  'src/jobs/embedNodes.ts': {
+  'src/modules/core/jobs/embedNodes.ts': {
     calls: 1,
     billableAccount: 'embedding: the memory\'s organization, none for a memory a person owns (attribution unchanged until section 13 item 3 is ruled); never debited (NEVER_DEBITED_TYPES)',
   },
-  'src/controller/operations/chatTurn.ts': {
+  'src/modules/platform/controller/operations/chatTurn.ts': {
     calls: 1,
     billableAccount: 'the server-owned chat turn and judge (#1418): the organization that owns the chat\'s App (a person\'s App or Agent is refused before any call in v1)',
   },
-  'src/controller/operations/testAiServiceConfig.ts': {
+  'src/modules/platform/controller/operations/testAiServiceConfig.ts': {
     calls: 2,
     billableAccount: 'the two configuration tests: billableAccountOfConfig, the owner of the config (its organization, else its App\'s or Agent\'s owner, else nobody); never the caller\'s active organization',
   },
 };
 
-const SRC = join(__dirname, '..', '..');
+const SRC = join(__dirname, '..', '..', '..', '..');
 function sources(dir: string, out: string[] = []): string[] {
   for (const name of readdirSync(dir)) {
     const p = join(dir, name);
@@ -44,7 +44,7 @@ const rel = (p: string) => p.slice(join(SRC, '..').length + 1);
 describe('#5020 pin 11: every caller of recordLlmUsage names its billable account', () => {
   const found = new Map<string, number>();
   for (const file of sources(SRC)) {
-    if (rel(file) === 'src/lib/metering/index.ts') continue; // the definition
+    if (rel(file) === 'src/modules/billing/lib/metering/index.ts') continue; // the definition
     const n = (stripComments(readFileSync(file, 'utf8')).match(/\brecordLlmUsage\s*\(/g) ?? []).length;
     if (n > 0) found.set(rel(file), n);
   }

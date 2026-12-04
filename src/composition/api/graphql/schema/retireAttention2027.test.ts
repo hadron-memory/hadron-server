@@ -78,7 +78,7 @@ describe('#2027 S11: the attention API is retired', () => {
 
   it('the paged-attention scan codec and the poll entry points are deleted', () => {
     expect(fs.existsSync(new URL('../../../lib/teamAttentionPage.ts', import.meta.url))).toBe(false);
-    const lib = sourceWithoutComments('../../../lib/ownWorkerSessions.ts');
+    const lib = sourceWithoutComments('../../../../modules/platform/lib/ownWorkerSessions.ts');
     for (const gone of [
       'getTeamAttention',
       'teamAttentionPage',

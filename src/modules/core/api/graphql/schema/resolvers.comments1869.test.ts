@@ -22,8 +22,8 @@ vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => (
 }));
 
 const read = (path: string) => readFileSync(fileURLToPath(new URL(path, import.meta.url)), 'utf8');
-const MIGRATION = read('../../../../prisma/migrations/20261013180000_encrypted_anchor_hash_scrub/migration.sql');
-const INVARIANTS = read('../../../../prisma/comment-invariants.sql');
+const MIGRATION = read('../../../../../../prisma/migrations/20261013180000_encrypted_anchor_hash_scrub/migration.sql');
+const INVARIANTS = read('../../../../../../prisma/comment-invariants.sql');
 
 let admin: { id: string };
 let orgId: string;
@@ -164,7 +164,7 @@ describe('the #1869 scrub migration', () => {
     expect(scrubBranch).toContain('RETURN NEW;');
     // The guard as it stood when this migration was written: the newest copy of
     // the invariants before #2040 widened the kinds (an applied migration never changes).
-    const guardAtScrub = read('../../../../prisma/migrations/20261015100000_system_memories_commentable/migration.sql');
+    const guardAtScrub = read('../../../../../../prisma/migrations/20261015100000_system_memories_commentable/migration.sql');
     expect(temporary.replace(scrubBranch, '')).toBe(fn(guardAtScrub));
     // Step 3 re-applies the canonical text after the scrub and before COMMIT:
     // the file as it stood then, since an applied migration never changes
@@ -173,7 +173,7 @@ describe('the #1869 scrub migration', () => {
     expect(MIGRATION.indexOf(header)).toBeGreaterThan(MIGRATION.indexOf('UPDATE "edges"'));
     expect(MIGRATION.trimEnd().endsWith('COMMIT;')).toBe(true);
     // A re-run on every schema sync would sweep memories encrypted later.
-    expect(read('../../../../prisma/post-push.sql')).not.toContain('encrypted_anchor_hash_scrub');
+    expect(read('../../../../../../prisma/post-push.sql')).not.toContain('encrypted_anchor_hash_scrub');
   });
 });
 

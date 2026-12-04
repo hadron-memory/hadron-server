@@ -130,14 +130,14 @@ describe('keyVerifier writer inventory (#1275 unreachability premise)', () => {
       .filter((l) => prismaWrite.test(l) || sqlWrite.test(l))
       .map((l) => `${p}: ${l.trim().replace(/\s+/g, ' ')}`));
     expect(hits.sort()).toEqual([
-      'src/api/graphql/schema/resolvers.mutation.memory.ts: keyVerifier: makeKeyVerifier(key),',
-      'src/api/graphql/schema/resolvers.mutation.memory.ts: key_verifier = ${makeKeyVerifier(key)}, class = \'private\', user_id = ${user.id},',
-      'src/api/graphql/schema/resolvers.mutation.session.ts: keyVerifier: parsedKey ? makeKeyVerifier(parsedKey) : null,',
+      'src/modules/core/api/graphql/schema/resolvers.mutation.memory.ts: keyVerifier: makeKeyVerifier(key),',
+      'src/modules/core/api/graphql/schema/resolvers.mutation.memory.ts: key_verifier = ${makeKeyVerifier(key)}, class = \'private\', user_id = ${user.id},',
+      'src/modules/platform/api/graphql/schema/resolvers.mutation.session.ts: keyVerifier: parsedKey ? makeKeyVerifier(parsedKey) : null,',
     ]);
   });
 
   it('the raw-SQL promotion writer is set-once: its claim requires no existing verifier and no encryption', () => {
-    const text = readFileSync('src/api/graphql/schema/resolvers.mutation.memory.ts', 'utf8');
+    const text = readFileSync('src/modules/core/api/graphql/schema/resolvers.mutation.memory.ts', 'utf8');
     const start = text.indexOf('key_verifier = ${makeKeyVerifier(key)}');
     expect(start).toBeGreaterThan(0);
     const stmt = text.slice(start, text.indexOf('`;', start));

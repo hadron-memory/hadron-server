@@ -276,15 +276,15 @@ describe('every principal writer runs the check', () => {
       "git grep -l \"operations/createNode\" -- 'src/**/*.ts' ':!src/**/*.test.ts'", { encoding: 'utf8' },
     ).trim().split('\n').sort();
     expect(importers).toEqual([
-      'src/controller/controller.ts',
+      'src/composition/controller/controller.ts',
     ]);
     const systemCallers = execSync(
       "git grep -l \"includeSystemWrite\" -- 'src/**/*.ts' ':!src/**/*.test.ts'", { encoding: 'utf8' },
     ).trim().split('\n').sort();
     expect(systemCallers).toEqual([
-      'src/controller/operations/createNode.ts',
-      'src/integrations/github/syncGraphFromGithub.ts',
-      'src/lib/includes/writeIncludes.ts',
+      'src/modules/core/controller/operations/createNode.ts',
+      'src/modules/core/lib/includes/writeIncludes.ts',
+      'src/tools/gh/integrations/github/syncGraphFromGithub.ts',
     ]);
   });
 });

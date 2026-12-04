@@ -500,7 +500,7 @@ describe('#1585 review: admission and anchor coverage come from one carrier read
   });
 
   it('startChat\'s in-transaction gate passes its verified carrier set to canChatWithAgent', () => {
-    const src = readFileSync('src/api/graphql/schema/resolvers.mutation.chat.ts', 'utf8');
+    const src = readFileSync('src/modules/platform/api/graphql/schema/resolvers.mutation.chat.ts', 'utf8');
     const start = src.indexOf('await withAuthorizedTx(ctx, chatAnchors, async (txCtx) => {');
     const gate = src.slice(start, src.indexOf('}, async (tx) => {', start));
     expect(gate.match(/chatCarrierApps\(/g)).toHaveLength(1);

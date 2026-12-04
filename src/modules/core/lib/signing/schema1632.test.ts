@@ -273,6 +273,6 @@ describe('one source of signing SQL', () => {
     expect(readFileSync('prisma/migrations/20261109213000_signature_ceremony_stamp/migration.sql', 'utf8').endsWith(source)).toBe(true);
     expect(readFileSync('prisma/post-push.sql', 'utf8')).toContain('\\ir signing-invariants.sql');
     // #434: post-push.sql (above) is the test template's only path; the vitest global setup no longer re-applies it.
-    expect(readFileSync('src/test/globalSetup.ts', 'utf8')).not.toContain('signing-invariants.sql');
+    expect(readFileSync('src/shared/test/globalSetup.ts', 'utf8')).not.toContain('signing-invariants.sql');
   });
 });

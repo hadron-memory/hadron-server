@@ -73,7 +73,7 @@ describe('reserved App event code namespace', () => {
   it('walks every production source and keeps exactly the legacy App event types', () => {
     const { found, rawPaths } = census(true);
     expect(found).toEqual(legacy);
-    expect(rawPaths).toEqual(['src/lib/agentTasks/leadCadence.ts', 'src/lib/agentTasks/darkWorker.ts', 'src/lib/agentTasks/events.ts', 'src/lib/agentTasks/postLimit.ts', 'src/lib/agentTasks/relaunchStuck.ts', 'src/lib/agentTasks/saturation.ts', 'src/lib/agentTasks/sweepRuns.ts', 'src/lib/agentTasks/teamDark.ts', 'src/lib/desiredState/desiredStart.ts', 'src/lib/agentTasks/hostDelivery.ts'].sort());
+    expect(rawPaths).toEqual(['src/modules/proj/lib/agentTasks/leadCadence.ts', 'src/modules/team/lib/agentTasks/darkWorker.ts', 'src/modules/proj/lib/agentTasks/events.ts', 'src/modules/proj/lib/agentTasks/postLimit.ts', 'src/modules/team/lib/agentTasks/relaunchStuck.ts', 'src/modules/proj/lib/agentTasks/saturation.ts', 'src/modules/team/lib/agentTasks/sweepRuns.ts', 'src/modules/team/lib/agentTasks/teamDark.ts', 'src/modules/team/lib/desiredState/desiredStart.ts', 'src/modules/team/lib/agentTasks/hostDelivery.ts'].sort());
     expect(TICK_CODE_PREFIX).toBe('tick.');
   });
   it('#4458 the pre-filter skips nothing the full walk would see (differential against the unfiltered census)', { timeout: 60_000 }, () => {
@@ -87,6 +87,6 @@ describe('reserved App event code namespace', () => {
       tx.agentTeamEvent.create({data:{type:'app.team.orm',payload:{act:'app.payload.allowed'}}});
       tx.$executeRaw\`INSERT INTO agent_team_events(type) VALUES ('app.team.sql')\`;
       type ManagerAct = 'app.model-group.set'; const grant='app.members';`;
-    expect(codes('src/lib/agentTasks/events.ts', fake).found.sort()).toEqual(['app.team.bad', 'app.team.backtick', 'app.team.union', 'app.team.orm', 'app.team.sql'].sort());
+    expect(codes('src/modules/proj/lib/agentTasks/events.ts', fake).found.sort()).toEqual(['app.team.bad', 'app.team.backtick', 'app.team.union', 'app.team.orm', 'app.team.sql'].sort());
   });
 });

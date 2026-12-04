@@ -77,7 +77,7 @@ export interface Readiness extends ReadinessSource {
 
 /**
  * #2998: the readiness state for one server process. The entry point
- * (`src/index.ts`) creates it, hands it to `createServer`, tracks the first
+ * (`src/composition/index.ts`) creates it, hands it to `createServer`, tracks the first
  * `controller.startup()` and marks the shutdown signal. A closure rather than
  * module state, so each server (and each test) owns its own.
  */

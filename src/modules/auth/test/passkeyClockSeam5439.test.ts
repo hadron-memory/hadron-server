@@ -2,7 +2,7 @@
  * #5439: the #3746/#2973 passkey clock seam replaces `public.hadron_passkey_clock_offset()` inside COMMITTING transactions
  * (the inserted passkey row must survive). `CREATE OR REPLACE FUNCTION` with no SET clause RESETS `proconfig`, so the seam's
  * bare replace-and-restore left the shared per-worker test database with the #5096 `search_path = public, pg_temp` pin wiped,
- * and `src/lib/guardSearchPath5096.test.ts` then failed order-dependently in whichever worker had run a seam file first
+ * and `src/modules/platform/lib/guardSearchPath5096.test.ts` then failed order-dependently in whichever worker had run a seam file first
  * (the issue's repro: the seam file then the guard file, one worker, two failures both naming this function).
  *
  * This file holds the deterministic side of that pin; the guard test itself is untouched (gate condition 2).
@@ -31,7 +31,7 @@ describe('source level: nothing replaces the clock-seam function without its #50
   it('every CREATE of public.hadron_passkey_clock_offset in src/ carries SET search_path = public, pg_temp', () => {
     const offenders: string[] = [];
     for (const rel of srcFiles(new URL('../../../', import.meta.url), '')) {
-      const text = readFileSync(fileURLToPath(new URL(`../${rel}`, import.meta.url)), 'utf8');
+      const text = readFileSync(fileURLToPath(new URL(`../../../${rel}`, import.meta.url)), 'utf8');
       CREATE_OFFSET.lastIndex = 0;
       for (let m = CREATE_OFFSET.exec(text); m; m = CREATE_OFFSET.exec(text)) {
         // The statement header runs from the CREATE to the body (`AS $$`); the pin must sit inside it, as in prisma sources.

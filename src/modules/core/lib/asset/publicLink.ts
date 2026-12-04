@@ -9,7 +9,7 @@ import { projectAuthContext } from '../../../auth/lib/auth/principalProjection.j
  *   - the STORED opt-in (`Asset.publicLinkEnabled`): policy, never proof of publication;
  *   - WHO MAY SWITCH IT ({@link canManageAssetPublicLink}): the memory's manager, never a
  *     mere writer; strictly the owner in personal/private memory;
- *   - whether the anonymous route WOULD SERVE it: decided in `src/api/assetPublic.ts` (route) and the
+ *   - whether the anonymous route WOULD SERVE it: decided in `src/modules/core/api/assetPublic.ts` (route) and the
  *     Asset.publicUrl field: the stored opt-in AND the deployment gate AND the existing live/CLEAN/
  *     unencrypted checks.
  *

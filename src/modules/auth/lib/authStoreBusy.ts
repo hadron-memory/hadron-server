@@ -31,7 +31,7 @@
  * middleware/auth.test.ts: the stamp's own rejection is swallowed, never surfacing as this fault).
  *
  * Scope, deliberately narrow — the mapping point is `resolveAuthContextInner`'s two API-key
- * resolvers only (`src/middleware/auth.ts`):
+ * resolvers only (`src/modules/auth/middleware/auth.ts`):
  *   - the JWT path keeps its own ruled catch (#3532, rulings 0192–0194): a fault there marks the
  *     context `unavailable` and the request proceeds; changing that is a behavior change beyond
  *     this issue;

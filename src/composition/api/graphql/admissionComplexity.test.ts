@@ -553,8 +553,8 @@ describe('plugin branches the stack cannot reach', () => {
   it('under NODE_ENV=production a schema from a second graphql copy is still an error (graphql only throws in development)', () => {
     const script = `
       import { createRequire } from 'node:module';
-      import { complexityAdmissionPlugin } from './src/api/graphql/admissionComplexity.ts';
-      import { typeDefs } from './src/api/graphql/schema/typeDefs.ts';
+      import { complexityAdmissionPlugin } from './src/composition/api/graphql/admissionComplexity.ts';
+      import { typeDefs } from './src/composition/api/graphql/schema/typeDefs.ts';
       const require = createRequire(import.meta.url);
       const esm = await import('graphql/index.mjs');
       const foreign = esm.buildSchema(typeDefs);

@@ -2,7 +2,7 @@
  * #5398 (hrn:node:hadronmemory.com:specs:cor:api:120:03, App-key line, Decided 2026-11-27 "Add an own-memory read"): a pure
  * App key (no user, no session, no impersonation, not a run) READS its own App's shared `app`-class memories (`app_id` = the
  * key's App, `userMemoryOfAgentId` null, no Worker on it) and so lists them, on every surface, through one predicate
- * (`src/lib/appOwnMemory.ts`). Any key of the App, no scope (Holger, "Any key of the App"); per-user anonymous rows out
+ * (`src/modules/platform/lib/appOwnMemory.ts`). Any key of the App, no scope (Holger, "Any key of the App"); per-user anonymous rows out
  * (Holger, "Out"); read only; encrypted memories unchanged.
  *
  * What is red on main (20d6b9ad):
