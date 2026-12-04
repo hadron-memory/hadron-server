@@ -18,8 +18,8 @@ type Db = PrismaClient | Prisma.TransactionClient;
 /** An App key operating as one host of its App. */
 export type HostKey = { appKeyId: string; appId: string; hostId: string };
 
-/** What a host key did, for the use record (cor:agt:070:07). #2162: `reset` is a context reset's protocol step. #5799: `wake_ack` is `acknowledgeWakes`. #5810: `task_write` is a task write a host key is REFUSED (no key is admitted at those doors), recorded with its refusal code. */
-export type HostKeyAction = 'register' | 'collect' | 'report' | 'availability' | 'read' | 'session' | 'issue' | 'deliver' | 'stop' | 'reset' | 'terminal' | 'checkpoint' | 'sweep' | 'wake_ack' | 'task_write';
+/** What a host key did, for the use record (cor:agt:070:07). #2162: `reset` is a context reset's protocol step. #5799: `wake_ack` is `acknowledgeWakes`. #5810: `task_write` is a task write a host key is REFUSED (no key is admitted at those doors), recorded with its refusal code. #5815: `signing` is a call of a signing WRITE door (request or withdraw of a node, grant or selection signature), admitted (no count) or refused (its code). */
+export type HostKeyAction = 'register' | 'collect' | 'report' | 'availability' | 'read' | 'session' | 'issue' | 'deliver' | 'stop' | 'reset' | 'terminal' | 'checkpoint' | 'sweep' | 'wake_ack' | 'task_write' | 'signing';
 
 /**
  * The host this key operates as RIGHT NOW: the host id on its live
@@ -114,7 +114,7 @@ export async function recordHostKeyUseApart(
   db: PrismaClient,
   key: { appKeyId: string; appId: string },
   action: HostKeyAction,
-  detail: { operationId?: string | null; count?: number; refusedCode?: string | null } = {},
+  detail: { operationId?: string | null; count?: number | null; refusedCode?: string | null } = {},
 ): Promise<void> {
   try {
     const hostId = await hostOfKeyForRecord(db, key);
@@ -175,14 +175,14 @@ export function useCountOf(answer: unknown): number {
  * `recordHostKeyUseApart`). A failed record is logged and the call's answer stands. Inside a call that is already
  * being recorded (an outer wrapper, or a `recordingRefusal` door that records for itself) it records nothing, so one
  * call is one row. `countOf` null records refusals only (a door that admits no key: an admitting door must record its
- * admitted call too).
+ * admitted call too). #5815: `countOf` may answer null, for a write whose admitted call carries no count (`signing`).
  */
 export async function recordedKeyCall<T>(
   db: PrismaClient,
   key: { appKeyId: string; appId: string },
   action: HostKeyAction,
   fn: () => Promise<T>,
-  countOf: ((answer: T) => number) | null = useCountOf,
+  countOf: ((answer: T) => number | null) | null = useCountOf,
 ): Promise<T> {
   if (suppressNestedUseRecording.getStore()) return fn();
   let answer: T;

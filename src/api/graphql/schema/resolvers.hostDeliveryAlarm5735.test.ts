@@ -29,6 +29,11 @@ import { resolvers, type Context } from './resolvers.js';
 vi.mock('../../../integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../../../lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
+// #6139: this file's slowest tests (dark notices held while the host alarm is open) run several stall passes after a heavy fixture and take
+// about 3 s on an idle host; on a loaded merge train (12 workers) they crossed vitest's 5 s default and failed at about 6 s, then passed on the
+// rerun. The assertions are unchanged; only the budget is.
+vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
+
 const M = resolvers.Mutation as any;
 const Q = resolvers.Query as any;
 const F = resolvers as any;
@@ -762,5 +767,12 @@ describe('pins from the local review', () => {
     expect(await alarms()).toEqual([]);
     await tick(19);
     expect(await alarms()).toHaveLength(1);
+  });
+});
+
+describe('load tolerance (#6139)', () => {
+  // Behavioural: vitest's default 5 s test timeout fails this test; the raised one lets it finish. (The config is not readable at run time.)
+  it('has a test budget above vitest\'s 5 s default: the three slowest tests take 3 s idle and crossed it on a loaded merge train', async () => {
+    await new Promise((resolve) => setTimeout(resolve, 5_500));
   });
 });

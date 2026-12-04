@@ -5,50 +5,23 @@
  * top-level node as depth 1; for a branch-only memory the branch root is that first level.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { db } from '../integrations/db/client.js';
-import { cleanDb, createDbOrgAndGraph } from '../test/helpers.js';
-import { generateId } from '../lib/id.js';
-import type { AuthContext } from '../middleware/auth.js';
-import { upsertPlatformActions } from '../lib/grants/actions.js';
-import { DB_NOW, raw, insertGrantUnguarded, type World } from '../lib/grants/grantFixtures3668.js';
+import { seedBranchRig, keyAuth, alicesMemory, activeGrant, node } from '../lib/grants/branchReadFixtures5982.js';
 import { createTestableMcpServer } from './server.js';
 
 vi.mock('../integrations/github/writeNodeToGit.js', () => ({
   writeNodeToGit: vi.fn().mockResolvedValue(undefined),
 }));
 
-let alice: string;
-let app: { id: string; urn: string };
-let keyId: string;
-
-const keyAuth = (): AuthContext => ({ appId: app.id, appKeyId: keyId, roles: [], clientId: `app:${app.id}` } as AuthContext);
 const call = (tool: string, args: Record<string, unknown>) => createTestableMcpServer(keyAuth()).callToolText(tool, args);
 
 async function branchMemory(branch: string | string[], locs: string[]) {
-  const own = await db.organization.create({ data: { id: generateId(), name: `alice-${generateId().slice(-8)}`, urn: `alice-${generateId().slice(-8)}` } });
-  await db.orgMember.create({ data: { organizationId: own.id, userId: alice, role: 'OWNER' } });
-  const m = await db.memory.create({
-    data: { id: generateId(), name: 'a', urn: `${own.urn}:kb`, class: 'knowledge', visibility: 'ORGANIZATION', organizationId: own.id } as never,
-  });
-  for (const loc of locs) await db.node.create({ data: { id: generateId(), memoryId: m.id, loc, name: `n-${loc}`, content: 'x' } as never });
-  for (const b of Array.isArray(branch) ? branch : [branch]) {
-    await insertGrantUnguarded({ appId: app.id, userId: alice } as World, {
-      user_id: null, grantee_app_id: app.id, issuer_user_id: alice, action: 'memory.read', action_values: { memory: m.id, branch: b },
-      activated_at: raw(DB_NOW), verification_kind: 'PASSKEY', verified_by: alice,
-    } as never);
-  }
+  const m = await alicesMemory();
+  for (const loc of locs) await node(m.id, loc, 'x', `n-${loc}`);
+  for (const b of Array.isArray(branch) ? branch : [branch]) await activeGrant({ memory: m.id, branch: b });
   return { m, memUrn: `hrn:mem:${m.urn}` };
 }
 
-beforeEach(async () => {
-  await cleanDb(db);
-  await upsertPlatformActions(db);
-  const org = (await createDbOrgAndGraph(db, { orgName: 'bl5500', graphName: 'base' })).org;
-  alice = (await db.user.create({ data: { id: generateId(), handle: `alice-${generateId().slice(-6)}` } as never })).id;
-  app = await db.app.create({ data: { id: generateId(), organizationId: org.id, name: 'App', urn: `${org.urn}:app` } as never });
-  keyId = (await db.appKey.create({ data: { appId: app.id, keyHash: generateId(), keyPreview: 'k1' } })).id;
-  await db.$executeRawUnsafe(`INSERT INTO app_key_scopes (id, app_key_id, scope, granted_by_user_id) VALUES ($1, $2, 'grant:read', $3)`, generateId(), keyId, alice);
-});
+beforeEach(() => seedBranchRig('bl5500'));
 
 const LOCS = ['docs', 'docs:api', 'docs:api:v1', 'docs:api:v1:intro', 'docs:guide', 'docsx', 'other', 'other:secret'];
 
@@ -59,10 +32,16 @@ function rowsOf(out: string): Array<{ urn: string; name: string }> {
     return { urn: urn!, name: rest.join(' — ') };
   });
 }
-/** The listed locs, from the fixture's `n-<loc>` names; a synthesized gap is reported as `gap:<urn tail>`. */
+/** A node row's loc, read once from its URN: `hrn:node:<memory urn>:<loc>`, so the loc is what follows the memory's own prefix. */
+const locOfUrn = (urn: string, memUrn: string): string => {
+  const prefix = `hrn:node:${memUrn.slice('hrn:mem:'.length)}:`;
+  if (!urn.startsWith(prefix)) throw new Error(`row ${urn} is not under ${prefix}`);
+  return urn.slice(prefix.length);
+};
+/** The listed locs, from the fixture's `n-<loc>` names; a synthesized gap is reported as `gap:<loc>`. */
 const listed = (out: string, memUrn: string): string[] => rowsOf(out).map((r) => {
   const m = /^n-(\S+) \[/.exec(r.name);
-  return m ? m[1]! : `gap:${r.urn.slice(r.urn.lastIndexOf(memUrn.replace('hrn:mem:', '')) + memUrn.length - 'hrn:mem:'.length + 1)}`;
+  return m ? m[1]! : `gap:${locOfUrn(r.urn, memUrn)}`;
 });
 
 describe('hadron_list_nodes: a branch root two levels deep', () => {
@@ -84,7 +63,7 @@ describe('hadron_list_nodes: a branch root two levels deep', () => {
     const rows = rowsOf(await call('hadron_list_nodes', { memoryUrn: memUrn }));
     expect(rows).toHaveLength(1);
     expect(rows[0]!.name).toContain('(missing');
-    expect(rows[0]!.urn.endsWith('docs:api')).toBe(true);
+    expect(locOfUrn(rows[0]!.urn, memUrn)).toBe('docs:api');
   });
 
   it('a top-level branch root lists as before; an explicit parentRel keeps its own depth', async () => {

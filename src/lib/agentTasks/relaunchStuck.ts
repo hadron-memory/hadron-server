@@ -106,8 +106,12 @@ export async function noteRelaunchReport(
     // retry or abort decides (the whole report is retried by the host), exactly as before the savepoint existed. The
     // savepoint is rolled back first either way, so this function leaves the transaction usable whatever its caller does
     // with the error (its one caller, the host's terminal report, lets it abort the whole transaction).
-    await tx.$executeRawUnsafe(`ROLLBACK TO SAVEPOINT ${savepoint}`).catch(() => undefined); // a dead transaction fails again below, with the original error
-    if (isTransientFailure(err)) throw err;
+    // #6002: a rollback that itself fails means the savepoint confined nothing (the transaction is already dead), so
+    // "the episode write was undone, the report stays stored" is not true. The ORIGINAL error then propagates on both paths
+    // and no `note_failed` line is written (that line says the episode was undone and the report kept).
+    let rolledBack = true;
+    await tx.$executeRawUnsafe(`ROLLBACK TO SAVEPOINT ${savepoint}`).catch(() => { rolledBack = false; });
+    if (!rolledBack || isTransientFailure(err)) throw err;
     const e = err as { name?: unknown; code?: unknown };
     console.warn(JSON.stringify({ event: 'relaunch_stuck.note_failed', appId: args.appId, workerId: args.workerId, error: typeof e?.name === 'string' ? e.name : null, code: e?.code ?? null }));
   }

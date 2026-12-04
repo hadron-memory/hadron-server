@@ -21,6 +21,7 @@
 import { GraphQLError } from 'graphql';
 import type { Context } from './resolvers.helpers.js';
 import { withAuthorizedTx } from './authorizedTx.js';
+import { signingReadCall, signingWriteCall } from './signingKeyUse5815.js';
 import { resolveGrantPerson, resolveGrantReader } from './resolvers.grant.js';
 import { loadApp } from './resolvers.agentTask.js';
 import { lockAppManagerMemberships, managesApp } from '../../../lib/auth/appManagement.js';
@@ -160,7 +161,7 @@ export const grantSigningMutations = {
    * must be readable by the caller through the same gate as `requestGrantSignature`; the first one that is not (in ascending id
    * order) is GRANT_NOT_FOUND, the same answer as an unknown id. GraphQL only (the one-grant request has no MCP tool).
    */
-  requestGrantSelectionSignature: async (_: unknown, { grantRefs }: { grantRefs: string[] }, ctx: Context) => {
+  requestGrantSelectionSignature: (_: unknown, { grantRefs }: { grantRefs: string[] }, ctx: Context) => signingWriteCall(ctx, async () => {
     refuseImpersonation(ctx);
     let ids: string[];
     try { ids = normalizeSelectionRefs(grantRefs); } catch (error) {
@@ -194,10 +195,10 @@ export const grantSigningMutations = {
       if (isDenial(error)) throw grantNotFound();
       throw error;
     }
-  },
+  }),
 
   /** #5001: withdraw an open grant signing selection; only the account that asked. Its open items end with it. */
-  withdrawGrantSigningSelection: async (_: unknown, { id }: { id: string }, ctx: Context) => {
+  withdrawGrantSigningSelection: (_: unknown, { id }: { id: string }, ctx: Context) => signingWriteCall(ctx, async () => {
     refuseImpersonation(ctx);
     const row = await readableSelection(ctx, id);
     if (!row) throw requestNotFound(id);
@@ -218,10 +219,10 @@ export const grantSigningMutations = {
       if (isDenial(error)) throw requestNotFound(id);
       throw error;
     }
-  },
+  }),
 
   /** #3649 slice B: open a signing request on one pending grant the caller may read (cor:acl:140:07). */
-  requestGrantSignature: async (_: unknown, { grantRef }: { grantRef: string }, ctx: Context) => {
+  requestGrantSignature: (_: unknown, { grantRef }: { grantRef: string }, ctx: Context) => signingWriteCall(ctx, async () => {
     refuseImpersonation(ctx);
     const reach = await readableGrantReach(ctx, grantRef);
     if (!reach) throw grantNotFound();
@@ -239,10 +240,10 @@ export const grantSigningMutations = {
       if (isDenial(error)) throw grantNotFound();
       throw error;
     }
-  },
+  }),
 
   /** #3649 slice B: withdraw an open grant signing request; only the account that asked. */
-  withdrawGrantSigningRequest: async (_: unknown, { id }: { id: string }, ctx: Context) => {
+  withdrawGrantSigningRequest: (_: unknown, { id }: { id: string }, ctx: Context) => signingWriteCall(ctx, async () => {
     refuseImpersonation(ctx);
     const row = await ctx.db.grantSigningRequest.findUnique({ where: { id } });
     const reach = row && !row.selectionId ? await readableGrantReach(ctx, row.grantId) : null;
@@ -261,18 +262,18 @@ export const grantSigningMutations = {
       if (isDenial(error)) throw requestNotFound(id);
       throw error;
     }
-  },
+  }),
 };
 
 export const grantSigningQueries = {
   /** #3649 slice B: one grant signing request by id; null when unknown or its grant is not readable (one shape). */
-  grantSigningRequest: async (_: unknown, { id }: { id: string }, ctx: Context) => {
+  grantSigningRequest: (_: unknown, { id }: { id: string }, ctx: Context) => signingReadCall(ctx, async () => {
     const row = await readableRequest(ctx, id);
     // #5001: an item of a selection is read through its selection only; the one-grant read answers as for an unknown id.
     return row && !row.selectionId ? row : null;
-  },
+  }),
   /** #5001: one grant signing selection by id; null when unknown or any of its grants is not readable (one shape). */
-  grantSigningSelection: (_: unknown, { id }: { id: string }, ctx: Context) => readableSelection(ctx, id),
+  grantSigningSelection: (_: unknown, { id }: { id: string }, ctx: Context) => signingReadCall(ctx, () => readableSelection(ctx, id)),
 };
 
 /**

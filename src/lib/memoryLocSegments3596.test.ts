@@ -3,6 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Prisma, type PrismaClient } from '../generated/prisma/index.js';
 import { db } from '../integrations/db/client.js';
 import { cleanDb, createDbOrgAndGraph } from '../test/helpers.js';
+import { LONG_TRANSACTION_GATE_WAIT_MS, withLongTransactionGate } from '../test/teamEventHorizon.js';
 import { readLocSegments, decodeLocSegmentsCursor } from './memoryLocSegments.js';
 
 let memoryId: string;
@@ -99,12 +100,15 @@ const observed = {
 const wideExclusions = ['shadow3596', 'wide-shadow3596'];
 const read = (parent: string) => readLocSegments(observed, { memoryIds: [memoryId], excludeNodeIds: wideExclusions, parent, limit: 20, after: null });
 
+// #6101: the 100k-row insert holds one transaction open for about 30 s, which stalls every horizon wait on the
+// instance, so it runs under the horizon gate. A hook that times out while waiting leaves the queue at afterAll.
+const setupAbort = new AbortController();
 beforeAll(async () => {
   await cleanDb(db);
   memoryId = (await createDbOrgAndGraph(db, { orgName: 'hybrid3596', graphName: 'hybrid3596' })).graph.id;
-  await db.$executeRaw`INSERT INTO nodes (id, memory_id, loc, name, node_type, seq, created_at, updated_at)
+  await withLongTransactionGate(() => db.$executeRaw`INSERT INTO nodes (id, memory_id, loc, name, node_type, seq, created_at, updated_at)
     SELECT 'flat3596-' || i, ${memoryId}, 'wide:n' || lpad(i::text, 6, '0'), 'flat', 'info', CASE WHEN i = 99999 THEN -10 END, now(), now()
-    FROM generate_series(1, 100000) AS i`;
+    FROM generate_series(1, 100000) AS i`, setupAbort.signal);
   await db.$executeRaw`INSERT INTO nodes (id, memory_id, loc, name, node_type, created_at, updated_at)
     SELECT 'deep3596-' || branch || '-' || i, ${memoryId}, 'deep:' || branch || ':leaf' || i, 'deep', 'info', now(), now()
     FROM unnest(ARRAY['alpha','beta']) AS branch CROSS JOIN generate_series(1, 8000) AS i`;
@@ -129,8 +133,8 @@ beforeAll(async () => {
   await db.node.create({ data:{ id:'foreign3596', memoryId:other.id, loc:'filtered:foreign', name:'foreign' } });
   await db.node.create({ data:{ id:'wide-foreign3596', memoryId:other.id, loc:'wide:n000500-foreign', name:'foreign', seq:-20 } });
   await db.$executeRaw`ANALYZE nodes`;
-}, 120_000);
-afterAll(async () => { await cleanDb(db); }, 120_000);
+}, LONG_TRANSACTION_GATE_WAIT_MS + 120_000);
+afterAll(async () => { setupAbort.abort(); await cleanDb(db); }, 120_000);
 
 describe('#3596 sibling-bounded hybrid', () => {
   it('counts repeated filtered and index-rechecked tuple visits, including zero-loop nodes', () => {

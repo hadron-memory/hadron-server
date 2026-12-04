@@ -765,6 +765,11 @@ export const memoryMutations = {
         ? `${memRoot}:${await nextFreeDerivedSlug(memorySlug, memoryTakenAmong(ctx.db, memRoot))}`
         : `${memRoot}:${memorySlug}`;
       const suppliedUrn = derived ? null : await mintMemoryUrn();
+      // The one refusal of a supplied URN that is taken, from the pre-check below or (#6081) from the insert when the holder
+      // committed after that read: one builder, so the two answers are byte-equal.
+      const suppliedUrnConflict = () => new GraphQLError(`A memory with URN "${suppliedUrn}" already exists`, {
+        extensions: { code: 'CONFLICT' },
+      });
       // Check for existing memory with the same URN (a supplied slug only: a derived one was minted free above)
       const existing = suppliedUrn != null ? await ctx.db.memory.findUnique({ where: { urn: suppliedUrn } }) : null;
       if (existing) {
@@ -775,9 +780,7 @@ export const memoryMutations = {
           await ctx.db.$transaction((tx) => reclaimTombstonedMemory(tx, existing.id, [ctx.userId]));
         } else {
           // A live holder, or a personal/private memory of another user (hadron-internal#70): one answer.
-          throw new GraphQLError(`A memory with URN "${suppliedUrn}" already exists`, {
-            extensions: { code: 'CONFLICT' },
-          });
+          throw suppliedUrnConflict();
         }
       }
 
@@ -885,7 +888,7 @@ export const memoryMutations = {
         }
         return created;
       }));
-      });
+      }, suppliedUrnConflict);
 
       return memory;
     },

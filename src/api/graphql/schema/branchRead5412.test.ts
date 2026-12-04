@@ -10,27 +10,23 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApolloServer } from '@apollo/server';
 import { db } from '../../../integrations/db/client.js';
-import { cleanDb, createDbOrgAndGraph } from '../../../test/helpers.js';
+import { seedBranchRig, keyAuth, alicesMemory, activeGrant, node } from '../../../lib/grants/branchReadFixtures5982.js';
 import { generateId } from '../../../lib/id.js';
 import { typeDefs } from './typeDefs.js';
 import { resolvers, type Context } from './resolvers.js';
 import { getAccessibleMemoryIds, memoryAccessFilter, nodeBranchScopes } from './resolvers.helpers.js';
 import { BRANCH_GUARDED_FIELDS, branchGuardedValue } from './branchNodeFields.js';
-import type { AuthContext } from '../../../middleware/auth.js';
-import { upsertPlatformActions } from '../../../lib/grants/actions.js';
-import { DB_NOW, raw, insertGrantUnguarded, type World } from '../../../lib/grants/grantFixtures3668.js';
 
 vi.mock('../../../integrations/github/writeNodeToGit.js', () => ({
   writeNodeToGit: vi.fn().mockResolvedValue(undefined),
 }));
 
-const server = new ApolloServer<Context>({ typeDefs, resolvers });
-let org: { id: string; urn: string };
-let alice: string;
-let app: { id: string; urn: string };
-let keyId: string;
+// #5982 item 3 (SEC10 F1, PR #5967): these pins ran tight against the 5 s default on a loaded host and timed out on main too. The heavy
+// cases are the ones that build two or three memories with grants, edges and a listing each (about 1.1 s on a quiet host, several
+// times that under load), so the whole file gets explicit headroom rather than a per-case number that drifts as cases are added.
+vi.setConfig({ testTimeout: 30_000 });
 
-const keyAuth = (): AuthContext => ({ appId: app.id, appKeyId: keyId, roles: [], clientId: `app:${app.id}` } as AuthContext);
+const server = new ApolloServer<Context>({ typeDefs, resolvers });
 const keyCtx = (): Context => ({ db, ...keyAuth() } as unknown as Context);
 
 async function gql(query: string, variables: Record<string, unknown> = {}) {
@@ -39,21 +35,6 @@ async function gql(query: string, variables: Record<string, unknown> = {}) {
   return res.body.singleResult as { data?: Record<string, any> | null; errors?: Array<{ message: string; extensions?: Record<string, unknown> }> };
 }
 
-async function alicesMemory() {
-  const own = await db.organization.create({ data: { id: generateId(), name: `alice-${generateId().slice(-8)}`, urn: `alice-${generateId().slice(-8)}` } });
-  await db.orgMember.create({ data: { organizationId: own.id, userId: alice, role: 'OWNER' } });
-  return db.memory.create({
-    data: { id: generateId(), name: 'a', urn: `${own.urn}:kb`, class: 'knowledge', visibility: 'ORGANIZATION', organizationId: own.id } as never,
-  });
-}
-async function activeGrant(values: Record<string, unknown>) {
-  return insertGrantUnguarded({ appId: app.id, userId: alice } as World, {
-    user_id: null, grantee_app_id: app.id, issuer_user_id: alice, action: 'memory.read', action_values: values,
-    activated_at: raw(DB_NOW), verification_kind: 'PASSKEY', verified_by: alice,
-  } as never);
-}
-const node = (memoryId: string, loc: string, content = 'zebrafish marker') =>
-  db.node.create({ data: { id: generateId(), memoryId, loc, name: loc, content } as never });
 
 /** A memory with nodes inside `docs` (the branch), beside it (`docsx`, the boundary), and elsewhere; an edge out of the branch. */
 async function branchWorld() {
@@ -66,15 +47,7 @@ async function branchWorld() {
   return { m, inside, outside };
 }
 
-beforeEach(async () => {
-  await cleanDb(db);
-  await upsertPlatformActions(db);
-  org = (await createDbOrgAndGraph(db, { orgName: 'br5412', graphName: 'base' })).org;
-  alice = (await db.user.create({ data: { id: generateId(), handle: `alice-${generateId().slice(-6)}` } as never })).id;
-  app = await db.app.create({ data: { id: generateId(), organizationId: org.id, name: 'App', urn: `${org.urn}:app` } as never });
-  keyId = (await db.appKey.create({ data: { appId: app.id, keyHash: generateId(), keyPreview: 'k1' } })).id;
-  await db.$executeRawUnsafe(`INSERT INTO app_key_scopes (id, app_key_id, scope, granted_by_user_id) VALUES ($1, $2, 'grant:read', $3)`, generateId(), keyId, alice);
-});
+beforeEach(() => seedBranchRig('br5412'));
 
 const POINT = `query($ref: ID!, $mem: ID) { node(ref: $ref, memoryRef: $mem) { id loc } }`;
 
