@@ -15,6 +15,10 @@ import { serveAgentBootPrompt } from '../test/servedBootPrompt.js';
 vi.mock('../lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 vi.mock('../integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn() }));
 beforeEach(async () => { await cleanDb(db); });
+// #6125: the slowest rows here (fixture, two adoptions, two runs) take 2-4 s alone and passed 5 s under a loaded batch.
+it('#6125 runs every test of this file with a 30 s budget, not the 5 s default', ({ task }) => {
+  expect(task.timeout).toBeGreaterThanOrEqual(30_000);
+});
 async function fixture() {
   const user = await db.user.create({ data: { handle: 'pin-owner' } });
   const org = await db.organization.create({ data: { name: 'Pin', urn: 'pin.test' } });
