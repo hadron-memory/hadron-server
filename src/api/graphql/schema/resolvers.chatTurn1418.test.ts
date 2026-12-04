@@ -31,6 +31,33 @@ vi.mock('../../../jobs/appRuns.js', async (importOriginal) => {
     },
   };
 });
+/**
+ * Set by a pin: `lostAck` makes the Nth message append of a request commit and then lose its acknowledgement;
+ * `rollBack` makes the Nth fail inside its transaction; `beforeRootUpdate` runs once before the next chat-root update.
+ */
+const chatRootFault = vi.hoisted(() => ({ lostAck: 0, rollBack: 0, appends: 0, beforeRootUpdate: null as null | (() => Promise<void>) }));
+vi.mock('../../../lib/chatRoot.js', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../../../lib/chatRoot.js')>();
+  return {
+    ...real,
+    appendChatMessage: (async (db, chat, enc, insert, opts) => {
+      const n = ++chatRootFault.appends;
+      const out = await real.appendChatMessage(db, chat, enc, async (args) => {
+        const inserted = await insert(args);
+        if (n === chatRootFault.rollBack) throw new Error('synthetic fault inside the message transaction');
+        return inserted;
+      }, opts);
+      if (n === chatRootFault.lostAck) throw new Error('synthetic lost acknowledgement');
+      return out;
+    }) as typeof real.appendChatMessage,
+    updateChatRootData: (async (...args) => {
+      const hook = chatRootFault.beforeRootUpdate;
+      chatRootFault.beforeRootUpdate = null;
+      if (hook) await hook();
+      return real.updateChatRootData(...args);
+    }) as typeof real.updateChatRootData,
+  };
+});
 /** Set by a pin to make the chat's write gate refuse. */
 const writeGate = vi.hoisted(() => ({ deny: false }));
 vi.mock('./resolvers.helpers.js', async (importOriginal) => {
@@ -122,6 +149,7 @@ beforeEach(async () => {
   orgReserve.throwOnCall = 0;
   orgReserve.calls = 0;
   writeGate.deny = false;
+  Object.assign(chatRootFault, { lostAck: 0, rollBack: 0, appends: 0, beforeRootUpdate: null });
   await cleanDb(db);
   org = await db.organization.create({ data: { id: generateId(), name: 'org-1418', urn: 'org-1418' } });
   admin = await db.user.create({ data: { githubId: 14180, githubUsername: 'admin-1418', roles: ['READER'] } });
@@ -878,5 +906,76 @@ describe('#1418 A1/A3 — a turn keeps its key and its place until it is finishe
     const out = await turn(ctxFor(alice.id), chatId, 'Hi', 'fence-2');
     expect(out).toMatchObject({ state: 'UNKNOWN', response: null });
     expect((await db.chatTurn.findFirstOrThrow({ where: { clientKey: 'fence-2' } })).state).toBe('UNKNOWN');
+  });
+
+  it('a user message that commits but whose acknowledgement is lost keeps the key: the same key never writes it twice', async () => {
+    await fakeTurn();
+    const chatId = await startChat(alice.id);
+    Object.assign(chatRootFault, { appends: 0, lostAck: 1 });
+    await expect(turn(ctxFor(alice.id), chatId, 'Hi', 'ack-1')).rejects.toThrow('synthetic lost acknowledgement');
+    chatRootFault.lostAck = 0;
+    expect(await userMessages(chatId)).toBe(1);
+    const again = await turn(ctxFor(alice.id), chatId, 'Hi', 'ack-1');
+    expect(again).toMatchObject({ state: 'FAILED', replayed: true });
+    expect(await userMessages(chatId)).toBe(1);
+    expect(turnCalls).toHaveLength(0);
+  });
+
+  it('a user message whose transaction rolled back gives the key back: the same key then runs once', async () => {
+    await fakeTurn();
+    const chatId = await startChat(alice.id);
+    Object.assign(chatRootFault, { appends: 0, rollBack: 1 });
+    await expect(turn(ctxFor(alice.id), chatId, 'Hi', 'rb-1')).rejects.toThrow('synthetic fault inside the message transaction');
+    chatRootFault.rollBack = 0;
+    expect(await userMessages(chatId)).toBe(0);
+    expect(await db.chatTurn.count({ where: { clientKey: 'rb-1' } })).toBe(0);
+    const again = await turn(ctxFor(alice.id), chatId, 'Hi', 'rb-1');
+    expect(again).toMatchObject({ state: 'APPLIED', replayed: false });
+    expect(await userMessages(chatId)).toBe(2);
+  });
+
+  it('a turn whose claim expired while its reply waited applies nothing, though its renewals had stopped', async () => {
+    await fakeTurn();
+    const chatId = await startChat(alice.id);
+    const real = chatMutations.processChatResponse;
+    let second: Any = null;
+    // The default heartbeat (15 s) never fires here: the first turn's claim ages out as it would with failing renewals.
+    vi.spyOn(chatMutations, 'processChatResponse').mockImplementationOnce(async (...args) => {
+      await ageRow('lease-1');
+      second = await turn(ctxFor(carol.id), chatId, 'Me too', 'lease-2');
+      return real(...args);
+    });
+    const first = await turn(ctxFor(alice.id), chatId, 'Hi', 'lease-1');
+    expect(second).toMatchObject({ state: 'APPLIED' });
+    expect(first).toMatchObject({ state: 'UNKNOWN', response: null, assistantMessageId: null });
+    // Two user messages and the second turn's reply: the first turn's reply was not written.
+    expect(await userMessages(chatId)).toBe(3);
+  });
+
+  it('a claim lost between two writes of one reply stops the later write', async () => {
+    await fakeTurn(() => respondCall('drifting', { onTrack: false, offTrackReason: 'lost-claim-probe' }));
+    const chatId = await startChat(alice.id);
+    const chat = await chatNodeByLocOrThrow(db, chatId);
+    const real = chatMutations.processChatResponse;
+    vi.spyOn(chatMutations, 'processChatResponse').mockImplementationOnce(async (...args) => {
+      chatRootFault.beforeRootUpdate = async () => {
+        await db.chatTurn.updateMany({ where: { clientKey: 'lease-3' }, data: { state: 'UNKNOWN', errorCode: 'TURN_ABANDONED' } });
+      };
+      return real(...args);
+    });
+    const out = await turn(ctxFor(alice.id), chatId, 'Hi', 'lease-3');
+    expect(out).toMatchObject({ state: 'UNKNOWN', response: null });
+    // The reply's off-track reason is kept with the chat's engine state: the fenced update must not have landed.
+    const engine = await db.chatRootEngineState.findUnique({ where: { chatRootNodeId: chat.id } });
+    expect(JSON.stringify(engine?.state ?? null)).not.toContain('lost-claim-probe');
+  });
+
+  it('control: a reply applied under a held claim does record its off-track reason', async () => {
+    await fakeTurn(() => respondCall('drifting', { onTrack: false, offTrackReason: 'held-claim-probe' }));
+    const chatId = await startChat(alice.id);
+    const chat = await chatNodeByLocOrThrow(db, chatId);
+    expect((await turn(ctxFor(alice.id), chatId, 'Hi', 'lease-4')).state).toBe('APPLIED');
+    const engine = await db.chatRootEngineState.findUnique({ where: { chatRootNodeId: chat.id } });
+    expect(JSON.stringify(engine?.state ?? null)).toContain('held-claim-probe');
   });
 });
