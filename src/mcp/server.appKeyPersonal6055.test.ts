@@ -112,6 +112,12 @@ describe('#6055 personal App key reads', () => {
     }
   });
 
+  it.each(['deletedAt', 'uninstalledAt'] as const)('a %s App cannot grant owner reach', async (field) => {
+    await db.app.update({ where: { id: app.id }, data: { [field]: new Date() } });
+    expect(await personalAppKeyReadIds(db, keyCtx(app.id), own.id)).toEqual([]);
+    expect(await Q.memory(null, { ref: own.id }, keyCtx(app.id))).toBeNull();
+  });
+
   it('revoking the share removes its read reach', async () => {
     await db.memoryShare.delete({ where: { memoryId_granteeId: { memoryId: shared.id, granteeId: owner.id } } });
     expect(await Q.memory(null, { ref: shared.id }, keyCtx(app.id))).toBeNull();

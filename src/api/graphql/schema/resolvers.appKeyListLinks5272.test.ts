@@ -12,7 +12,8 @@ import { db } from '../../../integrations/db/client.js';
 import { cleanDb, createDbOrgAndGraph } from '../../../test/helpers.js';
 import { generateId } from '../../../lib/id.js';
 import { resolvers, type Context } from './resolvers.js';
-import { getMemoryAccess, getAccessibleMemoryIds as mcpAccessibleMemoryIds } from '../../../mcp/access-control.js';
+import { getMemoryAccess } from '../../../mcp/access-control.js';
+import { createTestableMcpServer } from '../../../mcp/server.js';
 import type { Prisma } from '../../../generated/prisma/index.js';
 import type { AuthContext } from '../../../middleware/auth.js';
 import { DB_NOW, raw, insertGrantUnguarded, type World } from '../../../lib/grants/grantFixtures3668.js';
@@ -56,7 +57,11 @@ const list = async (c: Context, args: MemoriesArgs = {}) => {
   const page = await Q.memories(null, { limit: 100, ...args }, c);
   return { ids: page.items.map((m) => m.id).sort(), total: page.total };
 };
-const mcpList = async (appId: string) => (await mcpAccessibleMemoryIds(db, keyAuth(appId)) ?? []).sort();
+const mcpList = async (appId: string) => {
+  const text = await createTestableMcpServer(keyAuth(appId)).callToolText('hadron_list_memories', {});
+  const rows = await db.memory.findMany({ select: { id: true, urn: true } });
+  return rows.filter(row => text.includes(`**hrn:mem:${row.urn.replace(/^hrn:mem:/, '')}**`)).map(row => row.id).sort();
+};
 const sorted = (...ids: string[]) => [...ids].sort();
 const setMembership = (userId: string, live: boolean) =>
   db.orgMember.updateMany({ where: { organizationId: org.id, userId }, data: { deletedAt: live ? null : new Date() } });
