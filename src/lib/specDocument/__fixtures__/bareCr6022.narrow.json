@@ -1,0 +1,32 @@
+{
+  "command": "pnpm tsx scripts/spec-document-differential.ts --variant narrow-type1 --seeds 1,2,3 --count 8000 --max-len 8 --fixture <path>",
+  "variant": "narrow-type1",
+  "alphabet": "3f3566e2",
+  "seeds": [
+    1,
+    2,
+    3
+  ],
+  "count": 8000,
+  "maxLen": 8,
+  "bodies": 24000,
+  "fixedPairs": 161,
+  "newOverEscapes": 0,
+  "regressions": [
+    {
+      "body": "</style></pre></<style><!<title>\r<script>\r<!x\n\n<xmp>",
+      "reader": "marked",
+      "lfTwin": "</style></pre></<style><!<title>\n<script>\n<!x\n\n<xmp>"
+    },
+    {
+      "body": "\"<style><!<textarea><b>\r<!x\n\n\r<style></<style>",
+      "reader": "marked",
+      "lfTwin": "\"<style><!<textarea><b>\n<!x\n\n\n<style></<style>"
+    },
+    {
+      "body": "\r<script>\r<?></textarea></b></<script>\r<script>\r",
+      "reader": "marked",
+      "lfTwin": "\n<script>\n<?></textarea></b></<script>\n<script>\n"
+    }
+  ]
+}

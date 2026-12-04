@@ -74,6 +74,9 @@ export function agentTaskUrn(appUrn: string, handle: string): string {
   return composeAgentTaskUrnV2(appUrn.slice(0, firstColon), appUrn.slice(firstColon + 1), handle.toLowerCase());
 }
 
+/** The scheme and type every served task URN starts with (`hrn:agenttask:`); the composer's own output prefix (#5977). */
+export const AGENT_TASK_URN_PREFIX = 'hrn:agenttask:';
+
 /**
  * #3950: the task URN as it is SERVED, the one rule `AgentTask.urn` and global search both apply: {@link agentTaskUrn}
  * over the App's current stored urn, null when that urn is missing or cannot compose the fixed-arity URN (a wrong

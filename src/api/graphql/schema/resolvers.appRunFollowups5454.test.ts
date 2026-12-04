@@ -15,6 +15,11 @@
  *   platform admin masked).
  * Item 5 (real MCP auth produces the refused flag) is src/mcp/server.refusedBindingRun5454.test.ts; item 6 is the
  * 0.57.0 note in src/mcp/deploymentInfo.ts.
+ *
+ * #5955 strengthens these pins (the #5939 blind P3s): F1 the masked cancel's resolved `register` is `[]` while the
+ * owner's is not; F2 every inactive subscription state (pending, expired, revoked, removed) and a second subscriber's run;
+ * F3 "nothing is written" covers every run row, the event tables and a bus spy; F4 the comments on item 8; F5 typed
+ * fixtures and the shared `personalApp` fixture; F8 the clause-level description pins.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -29,8 +34,10 @@ import { buildSchema } from 'graphql';
 import { db } from '../../../integrations/db/client.js';
 import { cleanDb } from '../../../test/helpers.js';
 import { generateId } from '../../../lib/id.js';
-import { serveAgentBootPrompt } from '../../../test/servedBootPrompt.js';
+import { personalApp, type PersonalApp } from '../../../test/personalAppFixture.js';
 import { mintAppRun } from '../../../jobs/appRuns.js';
+import { getBusClient, type BusClient } from '../../../lib/bus/index.js';
+import { Prisma, Role } from '../../../generated/prisma/index.js';
 import { createTestableMcpServer } from '../../../mcp/server.js';
 import { typeDefs } from './typeDefs.js';
 import { resolvers, type Context } from './resolvers.js';
@@ -47,33 +54,25 @@ beforeEach(async () => {
 afterEach(() => {
   if (saved === undefined) delete process.env[ON]; else process.env[ON] = saved;
   vi.restoreAllMocks();
+  // Item 9 swaps in a bus spy; every other test runs with no bus (vitest 4's restoreAllMocks leaves vi.fn mocks alone).
+  vi.mocked(getBusClient).mockImplementation(async () => null);
 });
 
-const Q = resolvers.Query as Record<string, (...a: unknown[]) => Promise<any>>;
-const M = resolvers.Mutation as Record<string, (...a: unknown[]) => Promise<any>>;
+const query = resolvers.Query as Record<string, (...a: unknown[]) => Promise<any>>;
+const mutation = resolvers.Mutation as Record<string, (...a: unknown[]) => Promise<any>>;
 
-type Person = { user: { id: string }; app: { id: string }; agent: { id: string }; memory: { id: string }; entryUrn: string; entryId: string };
+type Person = PersonalApp;
+/** A person with their own App, Agent and the App's own memory, and a runnable entry in it (the shared #5077 fixture). */
+const person = (handle: string): Promise<Person> => personalApp(db, handle);
 
-/** A person with their own App, Agent and the App's own memory, and a runnable entry in it (personalDoor5077's fixture). */
-async function person(handle: string): Promise<Person> {
-  const user = await db.user.create({ data: { handle } });
-  const app = await db.app.create({ data: { name: `${handle} app`, urn: `${handle}:app`, ownerUserId: user.id } });
-  const agent = await db.agent.create({ data: { name: `${handle} agent`, urn: `${handle}:agent`, ownerUserId: user.id } });
-  await db.appAgent.create({ data: { appId: app.id, agentId: agent.id } });
-  await serveAgentBootPrompt(db, agent.id, 'Test boot prompt.');
-  const memory = await db.memory.create({ data: { name: `${handle} flow`, urn: `${handle}:flow`, class: 'app', appId: app.id, ownerUserId: user.id } });
-  await db.agentMemoryItem.create({ data: { agentId: agent.id, memoryId: memory.id, role: 'read-write' } });
-  const entry = await db.node.create({ data: { id: generateId(), memoryId: memory.id, loc: 'entry', name: 'Entry', isRunnable: true, nodeType: 'task', content: 'Say ok.' } });
-  return { user, app, agent, memory, entryUrn: `hrn:node:${handle}:flow:entry`, entryId: entry.id };
-}
-
-const as = (userId: string, extra: Record<string, unknown> = {}) => ({ db, userId, roles: [], clientId: `user:${userId}`, ...extra }) as unknown as Context;
+/** A GraphQL context for `userId` as themself. */
+const ctxFor = (userId: string, extra: Record<string, unknown> = {}) => ({ db, userId, roles: [], clientId: `user:${userId}`, ...extra }) as unknown as Context;
 const admin = async () => {
-  const u = await db.user.create({ data: { handle: `adm${generateId().slice(-6).toLowerCase()}`, roles: ['ADMIN'] as never } });
-  return { ...as(u.id), roles: ['ADMIN'] } as unknown as Context;
+  const u = await db.user.create({ data: { handle: `adm${generateId().slice(-6).toLowerCase()}`, roles: [Role.ADMIN] } });
+  return { ...ctxFor(u.id), roles: ['ADMIN'] } as unknown as Context;
 };
 const code = (e: unknown) => (e as { extensions?: { code?: string } }).extensions?.code;
-const mint = (p: Person, extra: Partial<Parameters<typeof mintAppRun>[1]> = {}) => mintAppRun(db, {
+const mintRun = (p: Person, extra: Partial<Parameters<typeof mintAppRun>[1]> = {}) => mintAppRun(db, {
   owner: { userId: p.user.id }, appId: p.app.id, agentId: p.agent.id, triggerKind: 'MANUAL', entryNodeUrn: p.entryUrn, publish: false, ...extra,
 });
 const mcpAs = (auth: Record<string, unknown>) => createTestableMcpServer(auth as unknown as AuthContext);
@@ -82,6 +81,8 @@ describe('#5454 items 1 and 2: cancelAppRun\'s description says what is returned
   const description = () =>
     (buildSchema(typeDefs as string).getMutationType()!.getFields().cancelAppRun!.description ?? '').replace(/\s+/g, ' ');
 
+  // #5955 F8: each pin names the clause it holds, not the whole sentence around it, so a reflow or a rewording elsewhere
+  // in the description leaves it green.
   it('item 1: a masked cancel returns register as an empty list and entryNodeUrn as the empty string, not "every other field is null"', () => {
     const d = description();
     expect(d).toMatch(/every other field is null, except entryNodeUrn, which is the empty string, and register, which is an empty list/);
@@ -91,7 +92,19 @@ describe('#5454 items 1 and 2: cancelAppRun\'s description says what is returned
   it('item 2: FORBIDDEN is stated for an organization\'s run, not as a general rule', () => {
     const d = description();
     expect(d).not.toMatch(/a non-admin keeps FORBIDDEN/);
-    expect(d).toMatch(/A run of an App an organization owns is cancelled by an ADMIN of that organization or a platform admin: a caller who may read the run but is neither gets FORBIDDEN, and anyone who may not read it gets NOT_FOUND/);
+    expect(d).toMatch(/A run of an App an organization owns is cancelled by an ADMIN of that organization or a platform admin/);
+    expect(d).toMatch(/who may read the run but is neither gets FORBIDDEN/);
+  });
+
+  it('#5955 F8: every clause the gate condition lists is still stated, and "as for a missing run" once, for both arms', () => {
+    const d = description();
+    expect(d).toMatch(/A ref that cannot name a run is BAD_USER_INPUT/);
+    expect(d).toMatch(/An unknown run answers NOT_FOUND "Run not found\."/);
+    expect(d).toMatch(/A run of an App a person owns .* is cancelled by whoever manages that App as themself \(its owner or an owner-role member\), with the full run returned/);
+    expect(d).toMatch(/a platform admin, who gets the run with its content withheld: identity, owner, status, timestamps, budgets and spend are kept/);
+    expect(d).toMatch(/who may read the run but not cancel it \(the App's own key, a member for their own run\) gets FORBIDDEN/);
+    expect(d.match(/as for a missing run/g)).toHaveLength(1);
+    expect(d).toMatch(/On either kind of App, any other caller who may not read the run gets NOT_FOUND, as for a missing run\./);
   });
 });
 
@@ -143,46 +156,70 @@ describe('#5454 item 3: hadron_run_task hands runTask the request session mcpReq
 describe('#5454 item 7: a subscriber of the App\'s Agent reads only their own run of a person\'s App', () => {
   async function subscriber(p: Person, handle: string) {
     const u = await db.user.create({ data: { handle } });
-    await db.agentSubscription.create({ data: { userId: u.id, agentId: p.agent.id, activatedAt: new Date() } as never });
+    const data: Prisma.AgentSubscriptionUncheckedCreateInput = { userId: u.id, agentId: p.agent.id, activatedAt: new Date() };
+    await db.agentSubscription.create({ data });
     return u;
   }
+  const readsOnMcp = (userId: string, runId: string) =>
+    mcpAs({ userId, roles: ['READER'], clientId: `user:${userId}` }).callToolText('hadron_get_run', { ref: runId });
 
   it('reads a run on their behalf and a MANUAL run they started, never another\'s, on appRun(ref:) and hadron_get_run', async () => {
     const a = await person('rs5454');
     const s = await subscriber(a, 'sub5454');
-    const mine = await mint(a, { userId: s.id });
-    const started = await mint(a, { createdBy: s.id });
-    const other = await mint(a);
-    const mcp = mcpAs({ userId: s.id, roles: ['READER'], clientId: `user:${s.id}` });
+    // #5955 F2: a second subscriber's runs, on their behalf and started by them, are as closed to s as the owner's.
+    const s2 = await subscriber(a, 'subb5454');
+    const mine = await mintRun(a, { userId: s.id });
+    const started = await mintRun(a, { createdBy: s.id });
+    const ownersRun = await mintRun(a);
+    const s2OnBehalf = await mintRun(a, { userId: s2.id });
+    const s2Started = await mintRun(a, { createdBy: s2.id });
     for (const run of [mine, started]) {
-      expect(await Q.appRun({}, { ref: run.id }, as(s.id))).toMatchObject({ id: run.id });
-      expect(await mcp.callToolText('hadron_get_run', { ref: run.id })).toContain(`Run ${run.id}`);
+      expect(await query.appRun({}, { ref: run.id }, ctxFor(s.id))).toMatchObject({ id: run.id });
+      expect(await readsOnMcp(s.id, run.id)).toContain(`Run ${run.id}`);
     }
-    expect(await Q.appRun({}, { ref: other.id }, as(s.id))).toBeNull();
-    expect(await mcp.callToolText('hadron_get_run', { ref: other.id })).toBe('Run not found.');
+    for (const run of [ownersRun, s2OnBehalf, s2Started]) {
+      expect(await query.appRun({}, { ref: run.id }, ctxFor(s.id))).toBeNull();
+      expect(await readsOnMcp(s.id, run.id)).toBe('Run not found.');
+    }
+    // The second subscriber reads their own two, so the refusals above are about whose run it is, not a broken fixture.
+    for (const run of [s2OnBehalf, s2Started]) {
+      expect(await query.appRun({}, { ref: run.id }, ctxFor(s2.id))).toMatchObject({ id: run.id });
+    }
   });
 
   it('a scheduled run whose trigger the subscriber made is not "started" by them: createdBy counts on MANUAL runs only', async () => {
     const a = await person('rs5454');
     const s = await subscriber(a, 'sub5454');
     // Minted MANUAL, then re-kinded: a scheduled run copies its trigger's creator into createdBy (scheduler.ts).
-    const run = await mint(a, { createdBy: s.id });
+    const run = await mintRun(a, { createdBy: s.id });
     await db.appRun.update({ where: { id: run.id }, data: { triggerKind: 'SCHEDULE' } });
-    expect(await Q.appRun({}, { ref: run.id }, as(s.id))).toBeNull();
+    expect(await query.appRun({}, { ref: run.id }, ctxFor(s.id))).toBeNull();
     await db.appRun.update({ where: { id: run.id }, data: { triggerKind: 'MANUAL' } });
-    expect(await Q.appRun({}, { ref: run.id }, as(s.id))).toMatchObject({ id: run.id });
+    expect(await query.appRun({}, { ref: run.id }, ctxFor(s.id))).toMatchObject({ id: run.id });
   });
 
-  it('a subscription that is no longer active reads nothing, even of their own run', async () => {
-    const a = await person('rs5454');
-    const s = await subscriber(a, 'sub5454');
-    const mine = await mint(a, { userId: s.id, createdBy: s.id });
-    expect(await Q.appRun({}, { ref: mine.id }, as(s.id))).toMatchObject({ id: mine.id });
-    await db.agentSubscription.deleteMany({ where: { userId: s.id, agentId: a.agent.id } });
-    expect(await Q.appRun({}, { ref: mine.id }, as(s.id))).toBeNull();
-    expect(await mcpAs({ userId: s.id, roles: ['READER'], clientId: `user:${s.id}` }).callToolText('hadron_get_run', { ref: mine.id }))
-      .toBe('Run not found.');
-  });
+  // #5955 F2: "no longer active" is each state the relationship check refuses (hasAppRelationship: activated, not revoked,
+  // not expired), not only a deleted row. Each case reads the run first, so the change of state is what closes it.
+  const inactive: Array<[string, (userId: string, agentId: string) => Promise<unknown>]> = [
+    ['pending (never activated)', (userId, agentId) =>
+      db.agentSubscription.update({ where: { userId_agentId: { userId, agentId } }, data: { activatedAt: null } })],
+    ['expired', (userId, agentId) =>
+      db.agentSubscription.update({ where: { userId_agentId: { userId, agentId } }, data: { expiresAt: new Date(Date.now() - 60_000) } })],
+    ['revoked', (userId, agentId) =>
+      db.agentSubscription.update({ where: { userId_agentId: { userId, agentId } }, data: { revokedAt: new Date(), revokedBy: userId } })],
+    ['removed', (userId, agentId) => db.agentSubscription.deleteMany({ where: { userId, agentId } })],
+  ];
+  for (const [state, end] of inactive) {
+    it(`a subscription that is ${state} reads nothing, even of their own run`, async () => {
+      const a = await person('rs5454');
+      const s = await subscriber(a, 'sub5454');
+      const mine = await mintRun(a, { userId: s.id, createdBy: s.id });
+      expect(await query.appRun({}, { ref: mine.id }, ctxFor(s.id))).toMatchObject({ id: mine.id });
+      await end(s.id, a.agent.id);
+      expect(await query.appRun({}, { ref: mine.id }, ctxFor(s.id))).toBeNull();
+      expect(await readsOnMcp(s.id, mine.id)).toBe('Run not found.');
+    });
+  }
 });
 
 describe('#5454 item 8: importNode(taskRef:) on a person\'s App with the switch off', () => {
@@ -192,7 +229,7 @@ describe('#5454 item 8: importNode(taskRef:) on a person\'s App with the switch 
     if (uid && uid !== p.user.id) {
       memoryRef = (await db.memory.create({ data: { name: `clips ${uid}`, urn: `imp${generateId().slice(-12).toLowerCase()}:clips`, class: 'knowledge', ownerUserId: uid } })).id;
     }
-    return M.importNode({}, { input: {
+    return mutation.importNode({}, { input: {
       memoryRef, loc: `clips:${generateId()}`, content: '# Imported', contentType: 'text/markdown', taskRef: p.entryId, appRef: p.app.id,
     } }, ctx);
   }
@@ -201,48 +238,79 @@ describe('#5454 item 8: importNode(taskRef:) on a person\'s App with the switch 
     const a = await person('rs5454');
     const outsider = await db.user.create({ data: { handle: 'out5454' } });
     const nodesBefore = await db.node.count();
+    // The switch is strict on purpose: only the exact value `true` turns it on (CLAUDE.md, PERSONAL_APP_RUNS_ENABLED; the
+    // same parsing as the other deploy-window switches). `TRUE`, `1` and ` true` therefore read as off, like unset, and
+    // this loop pins that, so a lenient parse cannot open the door early on an instance whose operator wrote one of them.
     for (const value of [undefined, 'TRUE', '1', ' true']) {
       if (value === undefined) delete process.env[ON]; else process.env[ON] = value;
-      const err = await importTask(a, as(a.user.id)).catch((e: unknown) => e) as { message: string; extensions: { code: string } };
+      const err = await importTask(a, ctxFor(a.user.id)).catch((e: unknown) => e) as { message: string; extensions: { code: string } };
       expect(err.message, `off=${String(value)}`).toBe('Manual runs are not supported for user-owned Apps yet.');
       expect(err.extensions.code).toBe('BAD_USER_INPUT');
-      expect(code(await importTask(a, as(outsider.id)).catch((e: unknown) => e)), `off=${String(value)}`).toBe('FORBIDDEN');
+      expect(code(await importTask(a, ctxFor(outsider.id)).catch((e: unknown) => e)), `off=${String(value)}`).toBe('FORBIDDEN');
     }
     expect(await db.appRun.count()).toBe(0);
-    // The outsider's own clips memory is the only new row; no node was imported anywhere.
+    // importTask makes a fresh clips memory for the outsider on each call (four here), and nothing else: no node was
+    // imported anywhere, and no run was started.
     expect(await db.node.count()).toBe(nodesBefore);
   });
 
   it('with the switch on, the owner launches and the outsider is still FORBIDDEN (the two arms side by side)', async () => {
     const a = await person('rs5454');
     const outsider = await db.user.create({ data: { handle: 'out5454' } });
-    const imported = await importTask(a, as(a.user.id));
+    const imported = await importTask(a, ctxFor(a.user.id));
     expect(await db.appRun.findUniqueOrThrow({ where: { id: imported.jobId } })).toMatchObject({ organizationId: null, ownerUserId: a.user.id });
-    expect(code(await importTask(a, as(outsider.id)).catch((e: unknown) => e))).toBe('FORBIDDEN');
+    expect(code(await importTask(a, ctxFor(outsider.id)).catch((e: unknown) => e))).toBe('FORBIDDEN');
     expect(await db.appRun.count()).toBe(1);
   });
 });
 
 describe('#5454 item 9: cancelling a run that already finished', () => {
+  /** Every row a cancel could write: every run (a spawn callback mints one), and the event tables. */
+  const written = async () => ({
+    runs: await db.appRun.findMany({ orderBy: { id: 'asc' } }),
+    usageEvents: await db.usageEvent.count(),
+    teamEvents: await db.agentTeamEvent.count(),
+  });
+
   for (const status of ['COMPLETED', 'FAILED', 'CANCELLED'] as const) {
     it(`${status}: the owner gets the run as it stands and a platform admin gets it masked; nothing is written`, async () => {
       const a = await person('rs5454');
-      const run = await mint(a, { eventData: { k: 'v' } });
+      // #5955 F3: the bus is a spy, so a publish (a spawn callback's run.requested) is seen instead of vanishing into null.
+      const publish = vi.fn<BusClient['publish']>(async () => undefined);
+      vi.mocked(getBusClient).mockImplementation(async () => ({ publish }) as unknown as BusClient);
+      // The finished run is a spawn child whose parent waits on a callback: were the cancel to treat it as just cancelled,
+      // handleSpawnCompletion would mint and publish the callback run and stamp the parent.
+      const parent = await mintRun(a);
+      await db.appRun.update({ where: { id: parent.id }, data: { status: 'RUNNING', spawn: { processItem: a.entryUrn, callback: a.entryUrn } } });
+      const run = await mintRun(a, { eventData: { k: 'v' }, parentRunId: parent.id });
+      // #5955 F1: a register snapshot the owner resolves to one row, so the admin's empty list is the withholding.
+      const root = await db.node.create({ data: { id: generateId(), memoryId: a.memory.id, loc: 'chats:team', name: 'Team', nodeType: 'chat' } });
+      const channel = await db.channel.create({ data: { memoryId: a.memory.id, loc: 'chats:team', name: 'Team', chatRootNodeId: root.id } });
       const finishedAt = new Date('2026-11-01T00:00:00.000Z');
       const failure = status === 'COMPLETED' ? undefined : { code: status === 'CANCELLED' ? 'CANCELLED' : 'BOOM' };
-      await db.appRun.update({ where: { id: run.id }, data: { status, finishedAt, ...(failure ? { failure } : {}) } as never });
-      const before = await db.appRun.findUniqueOrThrow({ where: { id: run.id } });
+      const finished: Prisma.AppRunUncheckedUpdateInput = {
+        status, finishedAt, ...(failure ? { failure } : {}),
+        registerSnapshot: { attendee: { agentId: a.agent.id, appId: a.app.id }, rows: [{ channelId: channel.id, role: 'WATCH', mentionOnly: false }] },
+      };
+      await db.appRun.update({ where: { id: run.id }, data: finished });
+      const before = await written();
+      const register = (resolvers as unknown as { AppRun: { register: (r: unknown, x: unknown, c: Context) => Promise<unknown[]> } }).AppRun.register;
 
-      const owner = await M.cancelAppRun({}, { ref: run.id }, as(a.user.id)) as Record<string, unknown>;
+      const ownerCtx = ctxFor(a.user.id);
+      const owner = await mutation.cancelAppRun({}, { ref: run.id }, ownerCtx) as Record<string, unknown>;
       expect(owner).toMatchObject({ id: run.id, status, finishedAt, entryNodeUrn: a.entryUrn, eventData: { k: 'v' } });
       expect(owner.failure ?? null).toEqual(failure ?? null);
+      expect(await register(owner, {}, ownerCtx)).toHaveLength(1);
 
-      const masked = await M.cancelAppRun({}, { ref: run.id }, await admin()) as Record<string, unknown>;
+      const adminCtx = await admin();
+      const masked = await mutation.cancelAppRun({}, { ref: run.id }, adminCtx) as Record<string, unknown>;
       expect(masked).toMatchObject({ id: run.id, status, finishedAt, entryNodeUrn: '' });
       expect(masked.eventData ?? null).toBeNull();
       expect(masked.failure ?? null).toBeNull();
+      expect(await register(masked, {}, adminCtx)).toEqual([]);
 
-      expect(await db.appRun.findUniqueOrThrow({ where: { id: run.id } })).toEqual(before);
+      expect(await written()).toEqual(before);
+      expect(publish).not.toHaveBeenCalled();
     });
   }
 });

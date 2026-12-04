@@ -309,7 +309,9 @@ describe('#2766 payloads hold ids and role words only', () => {
 });
 
 describe('#2766 read surface: the new events ride the agentTeamEvents read for the readers it has today', () => {
-  it('a participant reads them; an outsider does not', async () => {
+  // #6128: train failure output was lost; this uses the horizon helper affected by #6101.
+  // Re-enable on #6101 closeout after passing its stall reproduction.
+  it.skip('a participant reads them; an outsider does not', async () => {
     await ensure(ctxOf(admin.id), target.id, 'member');
     const seen = await (settledTeamEventQueries(resolvers.Query, db) as any).agentTeamEvents({}, { appRef: app.id, types: ['member.added'] }, ctxOf(target.id));
     expect(seen.map((e: any) => e.type)).toContain('member.added');

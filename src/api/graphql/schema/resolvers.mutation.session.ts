@@ -153,6 +153,7 @@ import {
   issueConnectStart,
 } from '../../../integrations/mailboxConnect.js';
 import { refusalText } from '../../../lib/refEcho.js';
+import { mintSessionHandle } from '../../../lib/sessionHandle.js';
 
 /** `ConnectionProvider` enum value -> the emailClient provider key a connect flow is mounted under (#2897). */
 const CONNECTION_PROVIDER_KEYS: Record<string, string> = {
@@ -289,6 +290,84 @@ export function startSessionAppRefRefusal(
     });
   }
   return null;
+}
+
+/**
+ * #6070 — the ONE judge of an App reference on a session start, shared by `startSession(appRef)` and the MCP
+ * `hadron_start_session(app)` argument so the two doors cannot drift (cor:acl:020:01 step 0: a reference in the call
+ * outranks connection state, re-authorized through the participation gate as the caller stands now). Resolves the ref,
+ * judges standing, then state (#4836), and returns the App's id; every refusal is thrown before anything is written.
+ * A ref the caller cannot reach (missing, deleted, unreachable, malformed, another App than an App key's own) is the
+ * one `appNotFound()` answer.
+ */
+export async function resolveStartSessionAppRef(ctx: Context, appRef: string): Promise<string> {
+  let resolvedAppId: string;
+  try {
+    ({ id: resolvedAppId } = await resolveAppRef(ctx.db, appRef));
+  } catch (e) {
+    // #4836: the ref-RESOLUTION failures fold into the one unknown-App
+    // answer (appNotFound()). Two reasons their own typed errors must
+    // not reach the wire on this door: their messages ECHO the caller's
+    // value (a token pasted into appRef by mistake would print into a
+    // terminal, CI log or error tracker), and a "malformed" vs "missing"
+    // distinction would confirm which App URNs resolve. NARROW catch
+    // (review:narrow-catch-blocks): a database failure inside the lookup
+    // propagates — an outage reported as a missing App is the one thing
+    // this fold must never hide. The shared parser is untouched;
+    // memory/node not-found keeps its echo (cor:api:140:03). This fold
+    // is App refs on this door only (#4837 tracks the other doors).
+    if (
+      e instanceof AppNotFoundError ||
+      e instanceof AmbiguousLegacyUrnError ||
+      e instanceof UrnNotQualifiedError ||
+      // Defensive (SEC10 P3-1): no input reaches UrnParseError through
+      // resolveAppRef today — the qualification boundary throws
+      // UrnNotQualifiedError, parseUrnInput never throws (it falls
+      // through to type 'unknown'), and normalizeUrnForLookup is a pure
+      // string transform. Listed so the fold names the whole
+      // ref-resolution family: a future parser change that starts
+      // throwing it lands on the right side of this catch.
+      e instanceof UrnParseError
+    ) {
+      throw appNotFound();
+    }
+    throw e;
+  }
+  const app = await ctx.db.app.findUniqueOrThrow({
+    where: { id: resolvedAppId },
+    select: { id: true, organizationId: true, ownerUserId: true, deletedAt: true, uninstalledAt: true },
+  });
+  // #4836 (cor:dmo:070:05, the Proposed clause; V58): REACH first, state
+  // after — cor:api:140:02's partition, the same one updateApp runs, so
+  // only a caller who can reach the App is told its state. A caller
+  // without standing gets the one unknown-App answer whatever the App's
+  // state and whatever the ref's form, byte-identical across a missing,
+  // deleted, uninstalled and existing-but-inaccessible App: no ref
+  // echoed, no appId in extensions. (resolveAppRef already excludes
+  // soft-deleted rows on both paths, so the judge's deletedAt arm closes
+  // only the resolve-then-read race; an uninstalled App is unreachable
+  // by URN at resolution — the #944 asymmetry the judge keeps, so a
+  // MEMBER naming one by PK still earns the specific APP_UNINSTALLED.)
+  //
+  // Standing is #943's predicate unchanged — the same one the team-chat
+  // gate uses: a participant (AppMember at any role, org CONTRIBUTOR+,
+  // a user-owned App's owner — isAppParticipant) — or a pure App-key
+  // CREDENTIAL, which IS its App and reaches exactly it
+  // (findings:auth-appid-credential-vs-selection). A HYBRID principal
+  // (userId + the MCP active-App SELECTION) is judged on the USER: the
+  // selection is a convenience, not a credential (#1037). #4836
+  // amendment 1: a pure App key naming any OTHER App — existing or not —
+  // gets the unknown-App answer too (the old typed SESSION_APP_MISMATCH
+  // told an existing App from a missing one to a caller holding a key;
+  // a key reaches only its own App). A member keeps every specific
+  // refusal, and the precedence below is unchanged.
+  const standing =
+    ctx.appId && !ctx.userId
+      ? ctx.appId === resolvedAppId
+      : await isAppParticipant(ctx, app);
+  const refusal = startSessionAppRefRefusal(standing, app);
+  if (refusal) throw refusal;
+  return resolvedAppId;
 }
 
 /**
@@ -932,73 +1011,8 @@ export const sessionMutations = {
         ctx.appId ? (ctx.userId ? 'selection' : 'credential') : null;
       const appRef = input.appRef?.trim();
       if (appRef) {
-        let resolvedAppId: string;
-        try {
-          ({ id: resolvedAppId } = await resolveAppRef(ctx.db, appRef));
-        } catch (e) {
-          // #4836: the ref-RESOLUTION failures fold into the one unknown-App
-          // answer (appNotFound()). Two reasons their own typed errors must
-          // not reach the wire on this door: their messages ECHO the caller's
-          // value (a token pasted into appRef by mistake would print into a
-          // terminal, CI log or error tracker), and a "malformed" vs "missing"
-          // distinction would confirm which App URNs resolve. NARROW catch
-          // (review:narrow-catch-blocks): a database failure inside the lookup
-          // propagates — an outage reported as a missing App is the one thing
-          // this fold must never hide. The shared parser is untouched;
-          // memory/node not-found keeps its echo (cor:api:140:03). This fold
-          // is App refs on this door only (#4837 tracks the other doors).
-          if (
-            e instanceof AppNotFoundError ||
-            e instanceof AmbiguousLegacyUrnError ||
-            e instanceof UrnNotQualifiedError ||
-            // Defensive (SEC10 P3-1): no input reaches UrnParseError through
-            // resolveAppRef today — the qualification boundary throws
-            // UrnNotQualifiedError, parseUrnInput never throws (it falls
-            // through to type 'unknown'), and normalizeUrnForLookup is a pure
-            // string transform. Listed so the fold names the whole
-            // ref-resolution family: a future parser change that starts
-            // throwing it lands on the right side of this catch.
-            e instanceof UrnParseError
-          ) {
-            throw appNotFound();
-          }
-          throw e;
-        }
-        const app = await ctx.db.app.findUniqueOrThrow({
-          where: { id: resolvedAppId },
-          select: { id: true, organizationId: true, ownerUserId: true, deletedAt: true, uninstalledAt: true },
-        });
-        // #4836 (cor:dmo:070:05, the Proposed clause; V58): REACH first, state
-        // after — cor:api:140:02's partition, the same one updateApp runs, so
-        // only a caller who can reach the App is told its state. A caller
-        // without standing gets the one unknown-App answer whatever the App's
-        // state and whatever the ref's form, byte-identical across a missing,
-        // deleted, uninstalled and existing-but-inaccessible App: no ref
-        // echoed, no appId in extensions. (resolveAppRef already excludes
-        // soft-deleted rows on both paths, so the judge's deletedAt arm closes
-        // only the resolve-then-read race; an uninstalled App is unreachable
-        // by URN at resolution — the #944 asymmetry the judge keeps, so a
-        // MEMBER naming one by PK still earns the specific APP_UNINSTALLED.)
-        //
-        // Standing is #943's predicate unchanged — the same one the team-chat
-        // gate uses: a participant (AppMember at any role, org CONTRIBUTOR+,
-        // a user-owned App's owner — isAppParticipant) — or a pure App-key
-        // CREDENTIAL, which IS its App and reaches exactly it
-        // (findings:auth-appid-credential-vs-selection). A HYBRID principal
-        // (userId + the MCP active-App SELECTION) is judged on the USER: the
-        // selection is a convenience, not a credential (#1037). #4836
-        // amendment 1: a pure App key naming any OTHER App — existing or not —
-        // gets the unknown-App answer too (the old typed SESSION_APP_MISMATCH
-        // told an existing App from a missing one to a caller holding a key;
-        // a key reaches only its own App). A member keeps every specific
-        // refusal, and the precedence below is unchanged.
-        const standing =
-          ctx.appId && !ctx.userId
-            ? ctx.appId === resolvedAppId
-            : await isAppParticipant(ctx, app);
-        const refusal = startSessionAppRefRefusal(standing, app);
-        if (refusal) throw refusal;
-        appId = resolvedAppId;
+        // #6070: the shared judge; the MCP door's `app` argument runs the same one.
+        appId = await resolveStartSessionAppRef(ctx, appRef);
         // An explicit argument outranks a selection but not a credential — a
         // credential's ref was just judged on exactly that: a disagreeing one
         // has no standing and never reaches here.
@@ -1789,9 +1803,13 @@ export const sessionMutations = {
               select: { id: true },
             })
           : [];
+        // #5857: the server mints the handle in the call that opens the session; a person's session only (a handle is
+        // looked up as (user, handle), so a session with no user has none).
+        const handle = ctx.userId ? await mintSessionHandle(tx, ctx.userId) : null;
         const created = await tx.session.create({
         data: {
           id: input.id,
+          handle,
           type: (input.type as any) ?? 'DEVELOPER',
           appId,
           agentId,
@@ -2589,9 +2607,11 @@ export const sessionMutations = {
               app.sessionTimeoutSeconds,
             ) * 1000);
 
+        const handle = userId ? await mintSessionHandle(tx, userId) : null;
         const session = await tx.session.create({
           data: {
             id: generateId(),
+            handle,
             type: 'CHATBOT',
             appId,
             userId: userId ?? null,

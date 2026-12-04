@@ -74,6 +74,7 @@ async function assertUserGrantSnapshotFresh(
       UNION ALL SELECT 'connection:' || id FROM exchange_connections WHERE user_id = ${userId}
       UNION ALL SELECT 'connection-grant:' || id FROM connection_grants WHERE granted_by_user_id = ${userId}
       UNION ALL SELECT 'grant:' || id FROM grants WHERE user_id = ${userId}
+      UNION ALL SELECT 'code:' || id FROM auth_codes WHERE user_id = ${userId}
     ) AS user_grants ORDER BY grant_key`;
   const snapshot = await tx.$queryRaw<Array<{ grant_key: string }>>(grants);
   const fresh = await db.$queryRaw<Array<{ grant_key: string }>>(grants);

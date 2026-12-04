@@ -308,12 +308,12 @@ describe('#2608 register role candidates', () => {
     expect(r.candidates.map((x: any) => x.worker.id)).toEqual([cw.id]);
   });
 
-  // Axel M11: `agentBaseChains` carries its own MAX_WALK, and no fixture held a
-  // chain AT the cap, so drift between the batched and singular walks was
+  // Axel M11: `agentBaseChains` carries its own walk bound, and no fixture held a
+  // multi-Agent chain, so drift between the batched and singular walks was
   // unobserved. A 4-Agent chain (the cap was 4 when this was written, 10 since #5425; agentBaseChainCap5425.test.ts walks a full 10) with the
   // task at the farthest base pins parity with the singular walk and the depth
   // it reports through the resolver.
-  it('walks a full-cap chain identically to the singular walk: the farthest base still contributes at depth 3', async () => {
+  it('walks a 4-Agent chain identically to the singular walk: the farthest base still contributes at depth 3', async () => {
     await mapTask();
     const base = await roleAgent('Cap base'); await node(base.memoryId, 'tasks:finish', { isRunnable: true });
     const m1 = await roleAgent('Cap m1', base.id);

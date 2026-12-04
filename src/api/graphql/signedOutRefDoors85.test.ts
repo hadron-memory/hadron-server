@@ -14,6 +14,7 @@ import { signedOutRefDoors } from './signedOutRefDoorsPlugin.js';
 
 const PINNED_DOORS = [
   'addAgentToApp',
+  'addAgentToAppWithGrantReport',
   'addOrgMember',
   'adjustCredits',
   'advanceChannelReadState',
@@ -29,6 +30,7 @@ const PINNED_DOORS = [
   'compileAppAgentBootPrompt',
   'createAgent',
   'createAgentOrgGrant',
+  'createAgentOrgGrantWithGrantReport',
   'createAgentSchedule',
   'createAgentTask',
   'createAgentTasks',
@@ -36,6 +38,7 @@ const PINNED_DOORS = [
   'createApp',
   'createAppKey',
   'createAppMemory',
+  'createAppWithGrantReport',
   'createConnectionGrant',
   'createGrant',
   'createHomeAssistantInstance',

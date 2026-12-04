@@ -1,6 +1,4 @@
 import { assertMoveWithinSizeLimit, mapMoveExpiry, SubtreeMoveTimedOutError, SubtreeMoveTooLargeError } from '../lib/moveSizeLimit.js';
-import { isBillingOnlyPrincipal } from '../lib/auth/billingRole.js';
-import { respondSessionSuperseded } from '../lib/sessionSuperseded.js';
 import { SYNC_NOT_ATTEMPTED, syncNotAttemptedMessage } from '../integrations/github/syncNotAttempted.js';
 import { MCP_WORKER_BINDING_UNSUPPORTED, offTeamTool } from './disabledTools.js';
 import { registerAutomationTeamSnapshotGrantTools } from './automationTeamSnapshotGrantTools.js';
@@ -8,11 +6,9 @@ import { appendDeliveryPending } from '../lib/tickers/deliveryPending.js';
 import { isChatSeqUniqueViolation, CHAT_SEQ_CONFLICT_MESSAGE } from '../lib/prismaErrors.js';
 import { assertTaskRoleRunnable, isTaskRoleNotRunnableRefusal, TASK_ROLE_NOT_RUNNABLE_MESSAGE } from '../lib/instructionRoles.js';
 import { mcpDelegatedPrincipal, mcpRequestSessionContext } from './requestSession.js';
-import { liveTxContext, liveReadSnapshotContext } from '../api/graphql/schema/authorizedTx.js';
-import { withReconciledNodeRead } from '../lib/includes/reconciledNodeRead.js';
 import { mcpBranchPrefixesFor, mcpNodeBranchScopes } from './branchRead.js';
 import { branchAdmitsLoc } from '../lib/grants/readGrant.js';
-import { NO_BRANCHES, branchNodeWhereArms, type BranchScopes } from '../lib/grants/branchRead.js';
+import { branchNodeWhereArms } from '../lib/grants/branchRead.js';
 import { stampEmbeddingObligation } from '../services/embedding/obligation.js';
 import { assertBootPromptWriteAllowed, assertNoBootPromptRows, isBootPromptRole } from '../lib/bootPrompt.js';
 import { sessionEndReason } from '../lib/sessionEndReason.js';
@@ -26,7 +22,7 @@ import { chatByline } from './chatByline.js';
 import { boundSessionPrivacyFilter } from '../lib/auth/sessionPrivacy.js';
 import { whoamiSessionFilter } from './whoamiSessionFilter.js';
 import { appPrincipalSessionWriteAllowed } from '../lib/sessionOwnership.js';
-import { createHmac, randomUUID } from 'crypto';
+import { createHmac } from 'crypto';
 // Spec 049 S4 — the protected-loc gate on hadron_update_node (no lock on that path).
 import { COMMENT_NODE_TYPE, assertNotCommentWrite, commentGovernedError, isCommentGovernedError } from '../lib/comments/index.js';
 import { commentHitInfo, commentHitLabel } from '../lib/comments/hitLabel.js';
@@ -45,13 +41,11 @@ import {
   RoleGovernedError,
   GOVERNED_KINDS,
 } from '../lib/governedRole.js';
-import { assertEdgeSourceWritersById, assertRoleWritersForNodes, assertRoleWritersForWrite, roleWriterRefusalText } from '../lib/nodeRoleWriters.js';
-import { sessionlessFaultFields, sessionlessFaultKind } from './sessionlessFault.js';
-import { INTERNAL_ERROR_CODE } from '../lib/internalFault.js';
-import { currentRequestId } from '../lib/requestContext.js';
-import { McpServer, createMcpHandler, isInitializeRequest } from '@modelcontextprotocol/server';
+import { assertRoleWritersForNodes, assertRoleWritersForWrite, roleWriterRefusalText } from '../lib/nodeRoleWriters.js';
+import { McpServer } from '@modelcontextprotocol/server';
 import { registerLegacyTool, type HadronMcpServer } from './hadronMcpServer.js';
 import { generateId } from '../lib/id.js';
+import { recordedMcpToolCall, recordHostKeyUseApart } from '../lib/hostOperations/hostKey.js';
 import {
   type UsageNodeRef,
   recordNodeRead,
@@ -84,20 +78,14 @@ import {
   UrnNotQualifiedError,
 } from '../lib/urn.js';
 import { composeWorkerUrn } from '../lib/entityRef/workerRef.js';
-import { currentActorAmbiguity, publishActor, publishAmbiguousActor, publishUser, runInChildActorScope } from '../lib/requestActor.js';
+import { currentActorAmbiguity, publishActor, publishUser, runInChildActorScope } from '../lib/requestActor.js';
 import {
   emitEntityUrnV2,
   emitNodeUrnV2,
-  emitEventCodeUrnV2,
-  registerEntryCode,
   nodeUrnRoundTrips,
   safeNodeUrnV2,
-  safeNodeUrnV2Result,
-  safeEdgeUrnV2,
-  type SafeUrnEmission,
 } from '../lib/urnEmit.js';
 import { portalUrlForUrn } from '../lib/portalUrl.js';
-import { userUrn } from '../lib/userHandle.js';
 import { registerCommentTools } from './commentTools.js';
 import { registerQuestionTools } from './questionTools.js';
 import { registerAssetTools } from './assetTools.js';
@@ -106,34 +94,28 @@ import { registerSigningTools } from './signingTools.js';
 import { registerAgentTaskTools } from './agentTaskTools.js';
 import { registerTickerTools } from './tickerTools.js';
 import { registerStopSignalTools } from './stopSignalTools.js';
+import { registerScopeTools } from './scopeTools.js';
 import { registerWebPollTools } from './webPollTools.js';
 import { registerGrantTools } from './grantTools.js';
 import { registerSecretTools } from './secretTools.js';
-import { openThreadCounts, type CommentCounts } from '../lib/comments/summary.js';
+import { openThreadCounts } from '../lib/comments/summary.js';
 import { loadSignatureStatuses, type NodeSignatureStatusView } from '../lib/signing/status.js';
-import { nodeContentValidationState } from '../lib/nodeContentValidation.js';
 import { findLiveUrnAliasTargets, dedupeById } from '../lib/urnAlias.js';
 import { validateParentRel, InvalidParentRelError } from '../lib/parentRel.js';
 import type { NodeWhere } from '../lib/retrieval/nodeWhere.js';
 import { NodeSchemaViolation } from '../lib/validateNodeAgainstSchema.js';
 import { normalizeObjectType, normalizeRole, validateNodeSchemaOnWrite } from '../lib/enforceNodeSchema.js';
 import { validateLoc, InvalidLocError } from '../lib/validateLoc.js';
-import { deriveEdgeLoc, isAuthoredLoc, normalizeAuthoredEdgeLoc } from '../lib/edgeLoc.js';
-import { validateLocOrThrow } from '../lib/validateLocOrThrow.js';
 import { retireSpecDoor } from '../api/graphql/schema/resolvers.mutation.retireSpec.js';
 import { archiveTombstone, discoverArchivePlan, validateArchivePlan, withArchivePlanRetries, ArchivePlanExhaustedError } from '../lib/tombstoneArchive.js';
 import { deletePendingEdgesTargetingNodes, promotePendingEdgeForTarget, reconcilePendingEdgeCounts } from '../lib/pendingEdgePromotion.js';
 import {
-  liveEdgeEndpointSet,
   lockEdgeEndpointMemories,
-  lockLiveEdgeEndpoints,
 } from '../lib/edgeEndpointLock.js';
 // @modelcontextprotocol/node is pinned at 2.1.2 beside client and server at 2.4.0 on purpose: it is released on its own
 // version line, 2.1.2 is its newest release (#5474), and its peer range (@modelcontextprotocol/server ^2.4.0) accepts 2.4.0.
-import { NodeStreamableHTTPServerTransport as StreamableHTTPServerTransport, toNodeHandler } from '@modelcontextprotocol/node';
 import { z } from 'zod';
 import { jsonObjectInput } from '../lib/jsonObjectInput.js';
-import type { Request, Response } from 'express';
 import { db } from '../integrations/db/client.js';
 import { foreignEdgeMemoryIds } from '../lib/foreignEdgeMemories.js';
 import { acquireLockSet, ancestorLocs, lockAncestorsForCreate, lockLocForWrite, lockNodeForDelete } from '../lib/nodeSubtreeLock.js';
@@ -152,40 +134,25 @@ import {
   type MoveNodeSubtreeResult,
 } from '../lib/nodeSubtreeMove.js';
 import { mirrorNodeMoveToGit } from '../integrations/github/mirrorNodeMove.js';
-import { mirrorEdgeSourceAfterCommit } from '../integrations/github/mirrorEdgeSource.js';
 import {
-  oauthSurfaceRefusal,
-  oauthSurfaceRefusalMessage,
-  getCurrentUserRoles,
-  resolveCredentialContextWithStatus,
-  bindPresentedSession,
   validateSessionBinding,
   type AuthContext,
 } from '../middleware/auth.js';
+import { saveSessionSelection, type SessionSelectionPatch } from '../lib/mcpNamedSession.js';
 import {
-  resolveAppForRequest,
   resolveAppIdentifier,
   resolveUserAppsWithMeta,
   type AppResolution,
 } from '../auth/user-app-resolution.js';
-import { getServerOrigin } from '../auth/oauth.js';
 import {
   APP_SELECTION_ERROR_CODES,
   appSelectionError,
   type AppSelectionErrorEnvelope,
 } from './app-selection-errors.js';
 import { mcpLog } from './mcp-log.js';
-import {
-  CAP_RETRY_AFTER_SECONDS,
-  SWEEP_INTERVAL_MS,
-  idleTtlMs,
-  maxSessionsPerPrincipal,
-  mcpPrincipalKey,
-  releaseOnceOnResponseEnd,
-} from './transportBounds.js';
 import { ownerLimitResult, unstorableTextRefusal, reservedJsonKeyRefusal, refusalResult, toolErrorResult, withToolErrorBoundary, urnRefusalResult } from './toolError.js';
 import { federationRefusalOf, isFederationRefusal } from '../lib/federationRefusal.js';
-import { edgeTextFields, findUnstorableText, unstorableTextMessage, unstorableTextText } from '../lib/unstorableTextInput.js';
+import { edgeTextFields, unstorableTextText } from '../lib/unstorableTextInput.js';
 import { refNamesNothing } from '../lib/entityRef/refNamesNothing.js';
 import { textResult } from './textResult.js';
 import { publicErrorExtensions } from '../lib/errorDiagnostics.js';
@@ -273,6 +240,12 @@ import { foreignIdentityScopedMemoryFilter } from '../lib/auth/memoryOwnership.j
 // page doesn't exist yet (T056 in Polish phase); the URL is
 // env-overrideable so docs reorganization doesn't require a code
 // change.
+/**
+ * #6070: `hadron_start_session`'s refusal when its `app` argument and the session the request names (X-Hadron-Session,
+ * sessionless) are in different Apps (cor:acl:020:01: two references that disagree are refused with both named).
+ */
+export const SESSION_APP_CONFLICT = 'session_app_conflict';
+
 const MULTIPLE_APPS_DOCS_URL =
   process.env.HADRON_MULTIPLE_APPS_DOCS_URL ??
   'https://hadronmemory.com/docs/auth/multiple-apps-resolved';
@@ -317,8 +290,6 @@ import {
 } from '../lib/nodeCrypto.js';
 import { resolveSuppliedKey, MemoryUnlockError } from '../lib/memoryUnlock.js';
 import { retryOnDeadlock } from '../lib/serializableRetry.js';
-import { resolveNodeRef, isConcealedNodeRefAmbiguity } from '../lib/entityRef/nodeRef.js';
-import { isConcealedMemoryRefAmbiguity } from '../lib/entityRef/memoryRef.js';
 import { resolveChannelRefId } from '../lib/entityRef/channelRef.js';
 import { sortSiblings } from '../lib/siblingOrder.js';
 import { assembleRunNodePrompt } from '../lib/runNodeRender.js';
@@ -333,7 +304,6 @@ import {
   InvalidContentScopeError,
 } from '../lib/entityRef/errors.js';
 import { isId } from '../lib/entityRef/shape.js';
-import { resolveLegacyAlias } from '../lib/entityRef/legacyAlias.js';
 import { resolveAppRef } from '../lib/entityRef/appRef.js';
 import { resolveEdgeRef } from '../lib/entityRef/edgeRef.js';
 import { resolveAgentRef } from '../lib/entityRef/agentRef.js';
@@ -352,6 +322,7 @@ import {
 import {
   writeSessionHandoff,
   endSessionFirstWins,
+  resolveStartSessionAppRef,
 } from '../api/graphql/schema/resolvers.mutation.session.js';
 import { HADRON_SERVER_VERSION, MCP_SURFACE_CAPABILITIES, getDeploymentInfo } from './deploymentInfo.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
@@ -359,7 +330,6 @@ import { encryptedNoticeOf } from '../lib/retrieval/encryptedDataNotice.js';
 import { deleteEdgeInDoorTx, nodeDoorTxContext } from '../api/graphql/schema/resolvers.mutation.node.js';
 import { lockInstallAuthoritiesFirst } from '../api/graphql/schema/installMemory.js';
 import { validationTaskSetsForNodes } from '../api/graphql/schema/resolvers.validationTaskSet.js';
-import type { ValidationTaskSet } from '../lib/contentValidationReport.js';
 import { locateTeamChatChannel } from '../api/graphql/schema/resolvers.teamChat.js';
 // #1005: the SHARED App-participation predicate (#943) — reused here so
 // reconnect recovery admits exactly whom startSession admitted, rather than a
@@ -376,56 +346,19 @@ import { lintWarningPageForNodeId, renderLintWarnings } from '../lib/bootPromptL
 /** Most changed nodes whose lint one hadron_replace_text result checks; the rest are disclosed, never silently dropped. */
 const REPLACE_LINT_MAX_NODES = 100;
 import { safePlainPinWarnings, renderIncludePinWarnings, includePinWarningsFor } from '../lib/includes/plainPinWarnings.js';
-import { assertIncludesWritable, includeRefusalText, syncDerivedIncludesEdges } from '../lib/includes/writeIncludes.js';
-import { isAppParticipant, getAccessibleMemoryIds as gqlAccessibleMemoryIds, safeCanonicalUrn, isOwnerOrOrgMember, throwOnInvalidEntryCondition } from '../api/graphql/schema/resolvers.helpers.js';
+import { includeRefusalText } from '../lib/includes/writeIncludes.js';
+import { isAppParticipant, getAccessibleMemoryIds as gqlAccessibleMemoryIds, isOwnerOrOrgMember, throwOnInvalidEntryCondition } from '../api/graphql/schema/resolvers.helpers.js';
 import { composeWorkerPrompt, describeServedWorker, loadAppWorkerActivity, loadAppWorkerCheckStatuses, maySeeWorkerInternals } from '../api/graphql/schema/resolvers.worker.js';
 import { renderCheckStatusLong, renderCheckStatusShort, type WorkerCheckStatus } from '../lib/workerCheckStatus.js';
 import { splitNodeUrnTolerant, nodeFragmentRefusal } from '../lib/splitNodeUrnTolerant.js';
 import { safeEqual } from '../lib/constantTime.js';
 import { checkNodeSchemaForCaller } from '../api/graphql/schema/resolvers.query.memory.js';
-
-/** Keep alias ambiguity concealed from callers who cannot read any claimant. */
-async function resolveNodeRefForAuth(
-  ref: string,
-  auth: AuthContext,
-  contextMemoryId?: string,
-): Promise<{ id: string }> {
-  try {
-    return await resolveNodeRef(db, ref, contextMemoryId);
-  } catch (error) {
-    if (await isConcealedNodeRefAmbiguity(db, error,
-      (memoryId) => canReadMemory(db, auth, memoryId))) {
-      throw new NodeNotFoundError(ref);
-    }
-    throw error;
-  }
-}
-
-/**
- * Annotate a node projection that was reached through a `#<fragment>` URN.
- *
- * #696: the fragment addresses a resource OF the node, and neither read tool
- * projects one separately — so returning the parent's projection unannotated
- * answers a question the caller did not ask (hadron-server#994's harm on a read
- * surface). ONE spelling, shared by hadron_get_node and hadron_get_nodes,
- * because cor:api:040:01 makes their per-node output the same thing and two
- * copies of a notice drift (PR #1088 review, Codex P2 — the batch dropped it).
- */
-function noteFragment(projection: string, fragment: string | undefined): string {
-  return fragment
-    ? `Note: "#${fragment}" addresses this node's ${fragment}, which this tool does not project separately — showing the node itself.\n\n${projection}`
-    : projection;
-}
 // #1012 — durable per-client MCP selections (active App / active memory).
 import {
-  CLIENT_KEY_HEADER,
-  selectionClientKey,
-  loadMcpSessionState,
   saveActiveApp,
   saveActiveMemory,
   saveActiveOrg,
   saveActiveScope,
-  type RestoredMcpSelection,
 } from '../lib/mcpSessionState.js';
 // Spec 049 Phase 1 — the active-organization ladder (D-2026-09-13-003).
 import { resolveActiveOrg, type ActiveOrgResolution } from '../lib/auth/activeOrg.js';
@@ -447,11 +380,84 @@ import {
 } from '../lib/ownWorkerSessions.js';
 import { resolveOrgRef } from '../lib/entityRef/orgRef.js';
 import { edgeDisplayOrder, edgeRunOrder } from '../lib/edgeOrder.js';
-import { Prisma, type PrismaClient, type SessionType, type NodeContentValidationOutcome } from '../generated/prisma/index.js';
+import { Prisma, type PrismaClient, type SessionType } from '../generated/prisma/index.js';
 import { memoryIsVectorIndexed } from '../lib/embedding/indexing.js';
 import { ownerLimitCaller, requireNodeHeadroom } from '../lib/ownerLimits/nodes.js';
 import { assertNodeContentSize, resultingNodeContent } from '../lib/nodeContentLimit.js';
 import { refusalText } from '../lib/refEcho.js';
+import {
+  resolveNodeRefForAuth,
+  safeEmitEntityUrnV2,
+  loadMemoryUrn,
+  memoizedMemoryUrnLookup,
+  nodeUrn,
+  nodeUrnResult,
+  edgeUrn,
+  resolveParentForRead,
+  resolveMemoryByUrn,
+  resolveReadableMemoryByUrn,
+  resolveVisibleMemoryByUrn,
+} from './urnResolution.js';
+import {
+  type ResolvedEdge,
+  resolveEdgeRefs,
+  addEdge,
+  InlineEdgeEndpointError,
+  EdgeLocConflictError,
+  NodeMovedDuringWriteError,
+  MemoryEncryptionChangedDuringWriteError,
+  MemoryWriteAccessChangedDuringWriteError,
+  MoveSourceBeyondReadError,
+  assertLockedMemoryWriteAccess,
+  assertMemoryEncryptionStateForWrite,
+  lockOutgoingEdgeMemories,
+  applyIncludesInTransaction,
+  replaceOutgoingEdgesInTransaction,
+  addOutgoingEdgesInTransaction,
+  type EdgeUpdateReadback,
+  describeEdgeUpdate,
+} from './edgeWriters.js';
+import {
+  noteFragment,
+  type ReadProjectionNode,
+  readProjectionInclude,
+  loadCurrentReadProjection,
+  mcpDecryptOrMark,
+  batchValidationReports,
+  batchReadableTaskRefs,
+  batchHumanNames,
+  concealUnreadableEdgeEnds,
+  batchEventCodeUrns,
+  renderNodeReadProjection,
+} from './readProjection.js';
+export { resolveEdgeRefs, addEdge, replaceOutgoingEdges, describeEdgeUpdate } from './edgeWriters.js';
+export type { ResolvedEdge, AddEdgeResult, EdgeUpdateReadback } from './edgeWriters.js';
+import {
+  activeAppByMcpSession,
+  rememberConnectionBinding,
+  liveConnectionBindings,
+  connectionIsAmbiguous,
+  registerMcpServerFactory,
+  type McpServerInstanceOptions,
+} from './transportRegistry.js';
+export {
+  closeMcpTransportsForShutdown,
+  sweepIdleMcpTransports,
+  reserveMcpSession,
+  startMcpTransportSweepLoop,
+  stopMcpTransportSweepLoop,
+  sweepIdleMcpTransportsForTests,
+  mcpTransportStateForTests,
+  __resetReconnectCorrelationForTests,
+  authenticateBoundMcpSession,
+  handleMcpRequest,
+  MCP_SERVING_MODE_SESSIONLESS,
+  mcpServingMode,
+  handleMcpSessionlessRequest,
+  runSessionlessAdapter,
+  handleMcpDelete,
+} from './transportRegistry.js';
+export type { McpSessionReservation } from './transportRegistry.js';
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -796,545 +802,6 @@ export function createTestableMcpServer(
   };
 }
 
-/** A single resolved edge ready to be written to the database (spec 037). */
-export type ResolvedEdge = {
-  targetNodeId: string;
-  /** Target node's loc — used to derive the edge loc when none is authored. */
-  targetLoc: string;
-  /** Target memory participates in the Channel-reuse lock set. */
-  targetMemoryId: string;
-  name: string | null;
-  /** Author-supplied loc, or null to derive from endpoints + name at write. */
-  loc: string | null;
-  description: string | null;
-  isRunnable: boolean | null;
-};
-
-/**
- * Resolve every edge `targetId` through `resolveNodeRef` (spec 007)
- * so all four supported reference shapes — bare ID, full `urn:node:`
- * URN, memory-prefixed loc, and short loc within `sourceMemoryId` —
- * work uniformly.
- *
- * Pure read; writes nothing. Returns the resolved edges on success,
- * or `{ error: <user-facing string> }` when any ref doesn't resolve or an
- * authored loc is invalid (#4813: whitespace-only or padded locs are refused
- * with the GraphQL door's own `validateLocOrThrow` message, so both doors
- * refuse byte-identically before any write).
- * Callers run this BEFORE mutating the source node, so an unresolvable
- * target or an invalid loc aborts the mutation cleanly without committing
- * the source upsert/update.
- *
- * Issue #107: prior inline logic in hadron_create_node / hadron_update_node used a
- * `targetId.includes(':')` heuristic plus `findFirst({loc})` (no
- * memory scope), which silently no-op'd memory-prefixed/URN forms and
- * FK-errored on single-segment short locs.
- *
- * Security (#755): target-memory read access is checked with `canReadMemory`,
- * exactly as the single-edge `addEdge` path does. `resolveNodeRef` is a pure
- * DB lookup with no auth context, so without this gate `hadron_create_node` /
- * `hadron_update_node` could point an edge at a node in a memory the caller
- * cannot read — both a foreign-memory existence oracle and, once the edge is
- * hydrated through `Edge.target`, a cross-tenant content read. The
- * unauthorized-target branch reuses the genuine-miss wording to keep that
- * channel closed.
- */
-export async function resolveEdgeRefs(
-  edges: Array<{
-    targetId: string;
-    name?: string | null;
-    loc?: string | null;
-    description?: string | null;
-    isRunnable?: boolean | null;
-  }>,
-  sourceMemoryId: string,
-  auth: AuthContext,
-): Promise<{ resolved: ResolvedEdge[] } | { error: string }> {
-  const resolved: ResolvedEdge[] = [];
-  for (const edge of edges) {
-    // #4813: the same coercion + validation the GraphQL inline-edge door applies, in the same
-    // order (loc validated before target resolution). A whitespace-only or padded loc ('  ',
-    // ' a', 'a ') is REFUSED here with the GraphQL door's own message text, BEFORE any write —
-    // previously this path stored all three as AUTHORED locs (the standalone hadron_create_edge
-    // already validated; the inline path did not). '' is no authored loc, it derives (#4738).
-    const loc = normalizeAuthoredEdgeLoc(edge.loc);
-    if (loc !== null) {
-      try {
-        validateLocOrThrow(loc, 'loc');
-      } catch (e) {
-        if (e instanceof GraphQLError && e.extensions.code === 'BAD_USER_INPUT') return { error: e.message };
-        throw e;
-      }
-    }
-    try {
-      const { id: targetNodeId } = await resolveNodeRefForAuth(edge.targetId, auth, sourceMemoryId);
-      // Fetch the target's loc so the edge loc can be derived at write time.
-      const tgt = await db.node.findUnique({
-        where: { id: targetNodeId },
-        select: { loc: true, memoryId: true },
-      });
-      if (!tgt || !(await canReadMemory(db, auth, tgt.memoryId, EXPLICIT_REF))) {
-        return { error: 'Edge target not found' };
-      }
-      resolved.push({
-        targetNodeId,
-        targetLoc: tgt.loc,
-        targetMemoryId: tgt.memoryId,
-        name: edge.name ?? null,
-        loc, // #4738/#4813: '' is no authored loc, it derives
-        description: edge.description ?? null,
-        isRunnable: edge.isRunnable ?? null,
-      });
-    } catch (err) {
-      if (err instanceof NodeNotFoundError) {
-        return { error: 'Edge target not found' };
-      }
-      throw err;
-    }
-  }
-  return { resolved };
-}
-
-/**
- * Add a single outgoing edge from `sourceUrn` to `targetUrn`, non-
- * destructively (other edges on the source are left alone) and
- * idempotently (re-running the same edge at the same loc is a no-op;
- * an occupied loc with different endpoints or payload is refused). Backs the
- * `hadron_create_edge` MCP tool — extracted so the auth-gated flow (resolve
- * source → check write → resolve target → check read → insert/verify) is
- * directly testable without wiring a full MCP transport handshake.
- *
- * Returns either a `{ urn }`-shaped success carrying the canonical
- * URNs of both endpoints (useful for cross-memory edges where the
- * target's memory differs from the source's), or a `{ error }`-shaped
- * miss with a caller-facing message. Errors use the same wording the
- * tool surface emits, so the helper IS the contract for the MCP
- * response text.
- *
- * Security: target-memory read access is checked explicitly with
- * `canReadMemory` — `resolveNodeRef` is a pure DB lookup with no
- * auth context, so without this gate a caller could probe foreign-
- * memory node existence via the `Edge target not found` vs success
- * distinction. The unauthorized-target branch returns the same
- * `Edge target not found` wording as the genuine miss to keep the
- * channel closed.
- */
-export type AddEdgeResult =
-  | { error: string }
-  | { sourceUrn: string; targetUrn: string; edgeUrn: string; name: string | null; loc: string };
-
-export async function addEdge(args: {
-  sourceUrn: string;
-  targetUrn: string;
-  name?: string | null;
-  loc?: string | null;
-  description?: string | null;
-  isRunnable?: boolean | null;
-  auth: AuthContext;
-}): Promise<AddEdgeResult> {
-  const {
-    sourceUrn: rawSource,
-    targetUrn: rawTarget,
-    name = null,
-    loc: authoredLoc = null,
-    description = null,
-    isRunnable = null,
-    auth,
-  } = args;
-
-  // #322: the source may be an ID-shape PK *or* a fully-qualified URN.
-  // PKs are immutable across move/rename, so referencing the source by id
-  // survives a URN change (the incident in #322); a URN is the fallback.
-  // A URN must be fully qualified (we recover the memory from it for the
-  // write check); a bare PK is unambiguous, needs no qualification, and
-  // can't reintroduce the spec-022 silent-routing hazard (that only
-  // applies to context-relative locs, never to a PK lookup). The target
-  // likewise accepts a PK or a fully-qualified URN — the gate below
-  // enforces qualification for any non-ID target (no short-loc dispatch).
-  try {
-    if (!isId(rawTarget)) {
-      assertFullyQualifiedUrn(rawTarget, 'node');
-    }
-  } catch (e) {
-    if (e instanceof UrnNotQualifiedError) return { error: `Target: ${refusalText(e)}` };
-    throw e;
-  }
-
-  // Resolve source strictly — hadron_create_edge never auto-creates the
-  // source (use hadron_create_node for that). Both branches yield the
-  // node's id + loc + memoryId; downstream is identifier-agnostic.
-  let sourceNode: { id: string; loc: string; memoryId: string };
-  if (isId(rawSource)) {
-    const found = await db.node.findUnique({
-      where: { id: rawSource },
-      select: { id: true, loc: true, memoryId: true, deletedAt: true },
-    });
-    // #1316: a node in a memory hidden from this caller answers as a missing one.
-    if (!found || found.deletedAt || (await isMemoryHiddenFrom(auth, found.memoryId, 'write'))) {
-      return { error: 'Source node not found.' };
-    }
-    sourceNode = { id: found.id, loc: found.loc, memoryId: found.memoryId };
-  } else {
-    try {
-      assertFullyQualifiedUrn(rawSource, 'node');
-    } catch (e) {
-      if (e instanceof UrnNotQualifiedError) return { error: `Source: ${refusalText(e)}` };
-      throw e;
-    }
-    const { memoryUrn: sourceMemoryUrn, loc: sourceLoc, fragment: sourceFrag } =
-      splitNodeUrn(rawSource);
-    // An edge is drawn between NODES: a fragment source would silently anchor
-    // it to the parent and bake that into a derived edge loc.
-    const sourceFragRefusal = nodeFragmentRefusal(rawSource, sourceFrag);
-    if (sourceFragRefusal) return { error: `Source: ${sourceFragRefusal}` };
-    // #1316: hidden from this caller ⇒ the missing branch, BEFORE the node
-    // lookup — otherwise a missing loc answers "Source node not found" and so
-    // confirms the memory exists.
-    const sourceMem = await resolveVisibleMemoryByUrn(auth, sourceMemoryUrn, 'write');
-    if (!sourceMem) {
-      return { error: 'Source memory not found.' };
-    }
-    const found = await db.node.findUnique({
-      where: { loc_memoryId: { loc: sourceLoc, memoryId: sourceMem.id } },
-      select: { id: true, loc: true, memoryId: true, deletedAt: true },
-    });
-    if (!found || found.deletedAt) {
-      return { error: 'Source node not found.' };
-    }
-    sourceNode = { id: found.id, loc: found.loc, memoryId: found.memoryId };
-  }
-
-  if (!(await canWriteToMemory(db, auth, sourceNode.memoryId, EXPLICIT_REF))) {
-    return { error: `Write access denied for source memory.${await explainWriteRefusal(db, auth, sourceNode.memoryId)}` };
-  }
-
-  let targetNodeId: string;
-  try {
-    ({ id: targetNodeId } = await resolveNodeRefForAuth(rawTarget, auth, sourceNode.memoryId));
-  } catch (e) {
-    if (e instanceof NodeNotFoundError) {
-      return { error: 'Edge target not found' };
-    }
-    throw e;
-  }
-
-  // Fetch the target's memory + loc once; reused for the
-  // canReadMemory gate AND the success-message URN rendering.
-  const target = await db.node.findUnique({
-    where: { id: targetNodeId },
-    select: { loc: true, memoryId: true },
-  });
-  if (!target || !(await canReadMemory(db, auth, target.memoryId, EXPLICIT_REF))) {
-    return { error: 'Edge target not found' };
-  }
-
-  // Spec 037: the edge's identity is its loc within the source memory.
-  // Author-supplied loc is validated; otherwise derive it deterministically
-  // so re-running with the same endpoints + name stays idempotent.
-  // #4106: caller text Postgres would reject (NUL, lone surrogate) is refused typed, after the gates above and before
-  // the loc derives from `name`; `loc` itself is validated just below.
-  const unstorable = findUnstorableText({ name, loc: authoredLoc, description });
-  if (unstorable) return { error: `[bad_user_input] ${unstorableTextMessage(unstorable)}` };
-  const edgeLoc =
-    authoredLoc != null && authoredLoc !== '' ? authoredLoc : deriveEdgeLoc(sourceNode.loc, name, target.loc);
-  try {
-    validateLoc(edgeLoc);
-  } catch (e) {
-    if (e instanceof InvalidLocError) return { error: `Invalid edge loc: ${e.message}` };
-    throw e;
-  }
-
-  const writeError = await db.$transaction(async (tx): Promise<string | null> => {
-    const locked = await lockLiveEdgeEndpoints(
-      tx,
-      sourceNode,
-      { id: targetNodeId, loc: target.loc, memoryId: target.memoryId },
-    );
-    if (!locked.source) return 'Source node not found.';
-    if (!locked.target) return 'Edge target not found';
-
-    // Ownership may transfer after preflight while this transaction waits on
-    // the endpoint keys. Fence both Memories through the insert, then rerun
-    // the same source-write and target-read gates on the transaction client.
-    for (const memoryId of [...new Set([sourceNode.memoryId, target.memoryId])].sort()) {
-      await tx.$queryRaw`SELECT id FROM memories WHERE id = ${memoryId} FOR SHARE`;
-    }
-    if (!(await canReadMemory(tx as typeof db, auth, sourceNode.memoryId, EXPLICIT_REF))) {
-      return 'Source node not found.';
-    }
-    if (!(await canWriteToMemory(tx as typeof db, auth, sourceNode.memoryId, EXPLICIT_REF))) {
-      return `Write access denied for source memory.${await explainWriteRefusal(tx as typeof db, auth, sourceNode.memoryId)}`;
-    }
-    if (!(await canReadMemory(tx as typeof db, auth, target.memoryId, EXPLICIT_REF))) {
-      return 'Edge target not found';
-    }
-    // Writer level of the source node, on the locked source.
-    try {
-      await assertEdgeSourceWritersById(tx, auth, locked.source.id);
-    } catch (e) {
-      const text = roleWriterRefusalText(e);
-      if (text) return text;
-      throw e;
-    }
-
-    // ON CONFLICT DO NOTHING is race-safe for simultaneous first creates.
-    // A skipped insert proves only that the ADDRESS exists, not that the
-    // requested relation was saved (#1469). Verify the occupying row before
-    // issuing a success receipt; a tombstone cannot satisfy the request.
-    const { count } = await tx.edge.createMany({
-      data: [{
-        id: generateId(),
-        memoryId: locked.source.memoryId,
-        sourceId: locked.source.id,
-        targetId: locked.target.id,
-        loc: edgeLoc,
-        // #2947: authored iff the caller supplied the loc (even one equal to the derivation).
-        locAuthored: isAuthoredLoc(authoredLoc),
-        name,
-        description,
-        isRunnable,
-        createdBy: auth.clientId ?? null,
-      }],
-      skipDuplicates: true,
-    });
-    if (count === 0) {
-      const occupant = await tx.edge.findUnique({
-        where: { loc_memoryId: { loc: edgeLoc, memoryId: locked.source.memoryId } },
-      });
-      // condition/priority/data are not accepted by this MCP tool, so a new
-      // edge gets the database defaults. An existing edge with different
-      // behavior is not an idempotent replay, even if its endpoints match.
-      if (!occupant || occupant.deletedAt || occupant.sourceId !== locked.source.id ||
-          occupant.targetId !== locked.target.id || occupant.name !== name ||
-          occupant.description !== description || occupant.isRunnable !== isRunnable ||
-          occupant.condition !== null || occupant.priority !== 0 || occupant.data !== null) {
-        return `[edge_loc_conflict] Edge loc "${edgeLoc}" is occupied; choose another loc.`;
-      }
-    }
-    return null;
-  });
-  if (writeError) return { error: writeError };
-
-  // #1061 — an edge write is a graph write, attributed to the SOURCE node (the
-  // edge lives in the source's memory and UsageEvent has no edge dimension —
-  // same rule as the GraphQL createEdge). This helper also backs the edge set
-  // hadron_update_node replaces, but that path already records its own write on
-  // the node, so it is called only from hadron_create_edge.
-  recordNodeWrite(db, sourceNode, auth);
-  await mirrorEdgeSourceAfterCommit(db, sourceNode, auth.clientId);
-
-  const savedSourceUrn = await nodeUrn(sourceNode.loc, sourceNode.memoryId);
-  const savedTargetUrn = await nodeUrn(target.loc, target.memoryId);
-  const savedEdgeUrn = await edgeUrn(edgeLoc, sourceNode.memoryId);
-  return { sourceUrn: savedSourceUrn, targetUrn: savedTargetUrn, edgeUrn: savedEdgeUrn, name, loc: edgeLoc };
-}
-
-/**
- * Replace the outgoing edges of `sourceNodeId` with `resolved`, in a
- * single `$transaction` so we never observe a state where the
- * existing edges are gone but the new ones are missing.
- *
- * Caller must have already validated targets via `resolveEdgeRefs`. The
- * endpoint snapshots are revalidated under the Channel-reuse memory keys
- * before replacement. Each row gets an explicit
- * UUIDv7 from `generateId()` because the Prisma client extension at
- * `src/integrations/db/client.ts` only auto-injects IDs on `create`
- * and `upsert`, not on `createMany`.
- */
-export async function replaceOutgoingEdges(args: {
-  sourceNodeId: string;
-  sourceLoc: string;
-  sourceMemoryId: string;
-  resolved: ResolvedEdge[];
-  createdBy: string | null;
-}): Promise<string | null> {
-  try {
-    return await db.$transaction(async (tx) => {
-      await lockOutgoingEdgeMemories(tx, args.sourceMemoryId, args.resolved);
-      return replaceOutgoingEdgesInTransaction(tx, args);
-    });
-  } catch (e) {
-    if (e instanceof EdgeLocConflictError) return e.message;
-    throw e;
-  }
-}
-
-class InlineEdgeEndpointError extends Error {}
-class EdgeLocConflictError extends Error {}
-/** The target moved, was deleted or changed memory while this write waited for its row lock (PR #1339 review). */
-class NodeMovedDuringWriteError extends Error {}
-class MemoryEncryptionChangedDuringWriteError extends Error {}
-class MemoryWriteAccessChangedDuringWriteError extends Error {}
-/** #3052: the move's source stopped being readable between the preflight and the deciding transaction. */
-class MoveSourceBeyondReadError extends Error {}
-
-async function assertLockedMemoryWriteAccess(
-  tx: Prisma.TransactionClient,
-  auth: AuthContext,
-  memoryId: string,
-): Promise<void> {
-  if (!(await canWriteToMemory(tx as typeof db, auth, memoryId, EXPLICIT_REF))) {
-    throw new MemoryWriteAccessChangedDuringWriteError(
-      '[node_write_conflict] Memory write access changed while this write waited — re-read and retry.',
-    );
-  }
-}
-
-/** Serialize the memory's encryption and write authority with a prepared node write. */
-async function assertMemoryEncryptionStateForWrite(
-  tx: Prisma.TransactionClient,
-  memoryId: string,
-  expectedEncrypted: boolean,
-  auth: AuthContext,
-): Promise<void> {
-  await tx.$queryRaw`SELECT "id" FROM "memories" WHERE "id" = ${memoryId} FOR SHARE`;
-  const current = await tx.memory.findUniqueOrThrow({
-    where: { id: memoryId }, select: { isEncrypted: true },
-  });
-  if (current.isEncrypted !== expectedEncrypted) {
-    throw new MemoryEncryptionChangedDuringWriteError(
-      '[node_write_conflict] Memory encryption changed while this write waited — re-read and retry.',
-    );
-  }
-  // A transfer may have committed after the preflight gate. Re-read through
-  // the transaction client while the Memory row is held, then keep that lock
-  // through commit so the destination tenant cannot inherit a late write.
-  await assertLockedMemoryWriteAccess(tx, auth, memoryId);
-}
-
-async function lockOutgoingEdgeMemories(
-  tx: Prisma.TransactionClient,
-  sourceMemoryId: string,
-  resolved: readonly ResolvedEdge[],
-): Promise<void> {
-  await lockEdgeEndpointMemories(tx, [
-    sourceMemoryId,
-    ...resolved.map((edge) => edge.targetMemoryId),
-  ]);
-}
-
-/**
- * #2040 — include tags: refuse a bad one and sync the derived INCLUDE edges, in
- * the writer's own transaction on the plaintext it holds, so a refusal rolls
- * back the content, revision and edges together.
- */
-async function applyIncludesInTransaction(
-  tx: Prisma.TransactionClient,
-  node: { id: string; loc: string; memoryId: string },
-  plaintextContent: string | null,
-  auth: AuthContext,
-  storedPlaintext: string | null,
-): Promise<void> {
-  // #2041 S2b — `storedPlaintext` is the node's plaintext from the row this
-  // write locked and revalidated, before its update (null for a create).
-  const readable = plaintextContent?.includes('{{>') ? await getAccessibleMemoryIds(db, auth) : null;
-  const stored = { storedPlaintext };
-  const tags = await assertIncludesWritable(tx, node, plaintextContent, readable, undefined, stored);
-  await syncDerivedIncludesEdges(tx, node, tags, readable, stored);
-}
-
-async function replaceOutgoingEdgesInTransaction(
-  tx: Prisma.TransactionClient,
-  args: {
-    sourceNodeId: string;
-    sourceLoc: string;
-    sourceMemoryId: string;
-    resolved: ResolvedEdge[];
-    createdBy: string | null;
-  },
-): Promise<string | null> {
-  const source = {
-    id: args.sourceNodeId,
-    loc: args.sourceLoc,
-    memoryId: args.sourceMemoryId,
-  };
-  const targets = args.resolved.map((edge) => ({
-    id: edge.targetNodeId,
-    loc: edge.targetLoc,
-    memoryId: edge.targetMemoryId,
-  }));
-  const live = await liveEdgeEndpointSet(tx, [source, ...targets]);
-  if (!live.has(source.id)) return 'Source node not found.';
-  const missing = args.resolved.find((edge) => !live.has(edge.targetNodeId));
-  if (missing) return 'Edge target not found';
-
-  // Derived INCLUDE edges (#2040) belong to the content writer.
-  await tx.edge.deleteMany({ where: { sourceId: args.sourceNodeId, governedKind: null } });
-  await tx.pendingEdge.deleteMany({ where: { sourceId: args.sourceNodeId } });
-  if (args.resolved.length > 0) {
-    const { count } = await tx.edge.createMany({
-      data: args.resolved.map((e) => ({
-        id: generateId(),
-        memoryId: args.sourceMemoryId,
-        sourceId: args.sourceNodeId,
-        targetId: e.targetNodeId,
-        loc: e.loc ?? deriveEdgeLoc(args.sourceLoc, e.name, e.targetLoc),
-        locAuthored: isAuthoredLoc(e.loc), // #2947
-        name: e.name,
-        description: e.description,
-        isRunnable: e.isRunnable,
-        createdBy: args.createdBy,
-      })),
-      skipDuplicates: true,
-    });
-    // createMany's skipped rows may belong to another source or be duplicate
-    // locs in this request. Abort the enclosing node+edge transaction so the
-    // old outgoing set and any node edit remain intact.
-    if (count !== args.resolved.length) {
-      throw new EdgeLocConflictError('[edge_loc_conflict] An edge loc is already occupied; choose unique edge locs.');
-    }
-  }
-  return null;
-}
-
-/**
- * #860: ADD outgoing edges to `sourceNodeId` without touching any other edge, in the caller's transaction. Each item is
- * exactly what the replace path writes per edge (same locs, same authored flag), and re-adding an edge that already
- * exists is the idempotent case `addEdge` documents: the occupant of the loc must be the same live edge (same source,
- * target and fields) to count as `unchanged`; any other occupant is an `edge_loc_conflict` and aborts the whole call.
- * Caller has already validated targets via `resolveEdgeRefs`.
- */
-async function addOutgoingEdgesInTransaction(
-  tx: Prisma.TransactionClient,
-  args: { sourceNodeId: string; sourceLoc: string; sourceMemoryId: string; resolved: ResolvedEdge[]; createdBy: string | null },
-): Promise<{ error: string } | { added: number; unchanged: number }> {
-  const source = { id: args.sourceNodeId, loc: args.sourceLoc, memoryId: args.sourceMemoryId };
-  const targets = args.resolved.map((edge) => ({ id: edge.targetNodeId, loc: edge.targetLoc, memoryId: edge.targetMemoryId }));
-  const live = await liveEdgeEndpointSet(tx, [source, ...targets]);
-  if (!live.has(source.id)) return { error: 'Source node not found.' };
-  const missing = args.resolved.find((edge) => !live.has(edge.targetNodeId));
-  if (missing) return { error: 'Edge target not found' };
-  let added = 0;
-  let unchanged = 0;
-  for (const e of args.resolved) {
-    const loc = e.loc ?? deriveEdgeLoc(args.sourceLoc, e.name, e.targetLoc);
-    const { count } = await tx.edge.createMany({
-      data: [{
-        id: generateId(),
-        memoryId: args.sourceMemoryId,
-        sourceId: args.sourceNodeId,
-        targetId: e.targetNodeId,
-        loc,
-        locAuthored: isAuthoredLoc(e.loc), // #2947
-        name: e.name,
-        description: e.description,
-        isRunnable: e.isRunnable,
-        createdBy: args.createdBy,
-      }],
-      skipDuplicates: true,
-    });
-    if (count === 1) { added += 1; continue; }
-    const occupant = await tx.edge.findUnique({ where: { loc_memoryId: { loc, memoryId: args.sourceMemoryId } } });
-    if (!occupant || occupant.deletedAt || occupant.sourceId !== args.sourceNodeId || occupant.targetId !== e.targetNodeId ||
-        occupant.name !== e.name || occupant.description !== e.description || occupant.isRunnable !== e.isRunnable ||
-        occupant.condition !== null || occupant.priority !== 0 || occupant.data !== null) {
-      throw new EdgeLocConflictError('[edge_loc_conflict] An edge loc is already occupied; choose unique edge locs.');
-    }
-    unchanged += 1;
-  }
-  return { added, unchanged };
-}
-
 /**
  * v2 entity URN for user-facing MCP tool text (#697 emission flip). Falls back
  * to the raw stored bare urn if a row can't compose to v2 — display strings must
@@ -1362,14 +829,6 @@ function entryConditionRefusal(loc: string, data: unknown) {
   } catch (e) {
     if (e instanceof GraphQLError) return refusalResult(codedRefusalText(e));
     throw e;
-  }
-}
-
-function safeEmitEntityUrnV2(type: 'memory' | 'app' | 'agent' | 'org', bareUrn: string): string {
-  try {
-    return emitEntityUrnV2(type, bareUrn);
-  } catch {
-    return bareUrn;
   }
 }
 
@@ -1413,1177 +872,11 @@ function workerPortalUrl(urn: string | null | undefined): string | null {
   return urn ? portalUrlForUrn(urn) : null;
 }
 
-/** Read the current stored Memory URN; a rename may come through GraphQL or another process. */
-async function loadMemoryUrn(memoryId: string): Promise<string> {
-  const mem = await db.memory.findUnique({ where: { id: memoryId }, select: { urn: true } });
-  return mem?.urn ?? memoryId;
-}
-
-/** Share one Memory lookup only among projections within the same render. */
-function memoizedMemoryUrnLookup(): (memoryId: string) => Promise<string> {
-  const pending = new Map<string, Promise<string>>();
-  return (memoryId) => {
-    let lookup = pending.get(memoryId);
-    if (!lookup) {
-      lookup = loadMemoryUrn(memoryId);
-      pending.set(memoryId, lookup);
-    }
-    return lookup;
-  };
-}
-
-/** Build a full urn:node: URN from a loc and the current Memory URN. */
-async function nodeUrn(
-  loc: string, memoryId: string, memoryUrnOf = loadMemoryUrn,
-): Promise<string> {
-  const memUrn = await memoryUrnOf(memoryId);
-  // Grammar-v2 node URN (#697 emission flip). Shared with the global-search
-  // node adapter via urnEmit (src/lib/urnEmit.ts) so the two surfaces can't
-  // drift on node-URN shape. The SAFE variant is load-bearing here: this is
-  // called once per rendered node AND once per edge neighbour, so a single
-  // corrupt stored loc would otherwise fail the entire tool response.
-  return safeNodeUrnV2(memUrn, loc);
-}
-
-/**
- * {@link nodeUrn} for the SUBJECT of a projection, reporting whether the URN is
- * the unvalidated best-effort fallback. Only needed where the URN becomes a
- * portal LINK — a fallback URN can carry `/`, `?`, or `#` straight out of a
- * corrupt stored loc, and `portalUrlForUrn` interpolates the URN raw, so the
- * emitted href could point somewhere other than the node being displayed.
- * Edge-neighbour URNs are display-only and use the plain string form.
- */
-async function nodeUrnResult(
-  loc: string, memoryId: string, memoryUrnOf = loadMemoryUrn,
-): Promise<SafeUrnEmission> {
-  const memUrn = await memoryUrnOf(memoryId);
-  return safeNodeUrnV2Result(memUrn, loc);
-}
-
-/** Build a full hrn:edge: URN from an edge loc and its memoryId (spec 037). */
-async function edgeUrn(loc: string, memoryId: string): Promise<string> {
-  const memUrn = await loadMemoryUrn(memoryId);
-  return safeEdgeUrnV2(memUrn, loc);
-}
-
-// The `hadron_find_nodes` tool delegates retrieval to resolvers.Query.findNodes
-// (PR2 #403), so the keyword/expand search helpers are no longer imported here;
-// they live in src/lib/search.ts, consumed by the findNodes resolver.
-
-// Loc validation moved to src/lib/validateLoc.ts so the GraphQL
-// upsertNode resolver and the MCP tool surface share the same rule
-// and produce the same typed InvalidLocError.
-
-/**
- * Resolve subtree selectors for both tree tools (#2512/#2526).
- * Explicit references identify a memory independently of discovery, then pass
- * the shared read gate (cor:acl:010:02). Missing/unreadable references share a
- * result kind so each tool preserves its envelope (cor:api:140:03).
- * Bare unscoped locs remain discovery; they never acquire explicit authority.
- */
-async function resolveParentForRead(
-  parentRel: string,
-  memoryUrn: string | undefined,
-  accessibleMemoryIds: string[] | null,
-  auth: AuthContext,
-  /** #5412: memories the caller reads only under a branch (the listing restricts to it); never consulted for a bare loc. */
-  branches: BranchScopes = NO_BRANCHES,
-): Promise<
-  | { ok: true; loc: string; memoryId?: string }
-  | { ok: false; kind: 'invalid' | 'notFound'; message: string }
-> {
-  const missing = () => ({ ok: false as const, kind: 'notFound' as const, message: 'Node not found.' });
-  const readable = async (id: string) =>
-    branches.has(id) || await canReadMemory(db, auth, id, EXPLICIT_REF);
-  try {
-    const qualified = parseUrnInput(parentRel).type === 'node';
-    if (hasSchemePrefix(parentRel) && !qualified) {
-      return { ok: false, kind: 'invalid', message: 'parentRel must be a node URN or a bare loc.' };
-    }
-    if (memoryUrn) assertFullyQualifiedUrn(memoryUrn, 'memory');
-    let resolved: { loc: string; memoryId?: string };
-    if (qualified || memoryUrn) {
-      const parent = qualified ? splitNodeUrn(parentRel) : { memoryUrn: memoryUrn!, loc: parentRel };
-      // #5779: an ambiguous memory part none of whose claimants `readable` admits answers as missing.
-      const mem = await resolveReadableMemoryByUrn(parent.memoryUrn, readable);
-      if (!mem) return missing();
-      resolved = { loc: parent.loc, memoryId: mem.id };
-    } else {
-      resolved = await resolveLocFromUrn(parentRel, accessibleMemoryIds);
-    }
-    if (resolved.memoryId && !await readable(resolved.memoryId)) return missing();
-    // Both references authorize before mismatch diagnostics can reveal identity.
-    if (qualified && memoryUrn) {
-      const scoped = await resolveReadableMemoryByUrn(memoryUrn, readable); // #5779, as above
-      if (!scoped || !await readable(scoped.id)) return missing();
-      if (scoped.id !== resolved.memoryId) {
-        return { ok: false, kind: 'invalid', message: 'parentRel and memoryUrn must name the same memory.' };
-      }
-    }
-    return { ok: true, ...resolved };
-  } catch (e) {
-    if (e instanceof UrnNotQualifiedError) return { ok: false, kind: 'invalid', message: refusalText(e) };
-    throw e;
-  }
-}
-
-/**
- * If the user passes a full URN (e.g. "hadronmemory.com:dev:architecture"),
- * try to strip the memory URN prefix and return just the loc.
- * Also returns the matched memoryId for scoping.
- */
-async function resolveLocFromUrn(
-  rawInput: string,
-  accessibleMemoryIds: string[] | null,
-): Promise<{ loc: string; memoryId?: string }> {
-  // For an explicit `urn:node:<org>::<memory>::<loc>` input (canonical
-  // OR legacy hierarchy), route through splitNodeUrn so the memory/loc
-  // boundary is recovered correctly. The fallback prefix-strip below
-  // uses `mem.urn + ':'` to detect the boundary, which mis-parses
-  // canonical inputs in two ways:
-  //   - If Memory.urn is legacy (`acme.com:dev`), the input
-  //     `acme.com::dev::loc` doesn't start with `acme.com:dev:` and
-  //     never matches.
-  //   - If Memory.urn is canonical (`acme.com::dev`), the input
-  //     starts with `acme.com::dev:` (one trailing colon, not two),
-  //     so the strip leaves a leading `:` in the returned loc.
-  // Either way, callers (hadron_list_nodes / hadron_find_nodes) end up with a
-  // bogus prefix that breaks depth math and `startsWith(prefix + ':')`
-  // scoping. splitNodeUrn handles both grammars uniformly.
-  const parsed = parseUrnInput(rawInput);
-  if (parsed.type === 'node') {
-    try {
-      const { memoryUrn, loc } = splitNodeUrn(rawInput);
-      const mem = await resolveMemoryByUrn(memoryUrn);
-      if (mem && (!accessibleMemoryIds || accessibleMemoryIds.includes(mem.id))) {
-        return { loc, memoryId: mem.id };
-      }
-      // Memory unknown / inaccessible — fall through to the legacy
-      // best-effort path below so behavior degrades gracefully for the
-      // (rare) caller passing a stale or out-of-scope URN.
-    } catch (err) {
-      // ONLY splitNodeUrn's malformed-input rejection degrades to the
-      // best-effort path below. Anything else — an AmbiguousLegacyUrnError from
-      // the #697 alias fallback in resolveMemoryByUrn, a DB failure — must
-      // escape: silently falling through would answer a genuinely ambiguous
-      // reference with unrelated best-effort loc matches instead of failing
-      // loudly, which is the one outcome the alias map is designed to prevent
-      // (PR #963 review).
-      if (!(err instanceof UrnNotQualifiedError)) throw err;
-    }
-  }
-
-  const input = parsed.value;
-
-  // First, try as-is — it might already be a valid loc
-  const directWhere: Record<string, unknown> = { loc: input };
-  if (accessibleMemoryIds) directWhere.memoryId = { in: accessibleMemoryIds };
-  const direct = await db.node.findFirst({ where: directWhere, select: { id: true } });
-  if (direct) return { loc: input };
-
-  // Try stripping known memory URN prefixes
-  // Load accessible memories and check if input starts with any URN
-  const memoryFilter = accessibleMemoryIds ? { id: { in: accessibleMemoryIds } } : {};
-  const memories = await db.memory.findMany({ where: memoryFilter, select: { id: true, urn: true } });
-  for (const mem of memories) {
-    const prefix = mem.urn + ':';
-    if (input.startsWith(prefix)) {
-      const loc = input.slice(prefix.length);
-      return { loc, memoryId: mem.id };
-    }
-  }
-
-  // No match — return as-is
-  return { loc: input };
-}
-
-/**
- * Look up a Memory by a user-supplied URN that may be canonical
- * (`urn:memory:foo:bar`) or bare (`foo:bar`). Memory.urn is stored bare,
- * so a prefixed input must be stripped before the DB lookup. A wrong-type
- * URN prefix (`urn:agent:`, `urn:org:`, etc.) returns null so the caller
- * can surface a clean error rather than silently coerce — see #100 #3
- * (the memory-scoped read-after-write asymmetry traced to this exact
- * normalization gap).
- *
- * Soft-deleted memories are treated as not found, matching the convention
- * in `resolveMemoryRef` and the entity-ref helpers under `src/lib/entityRef/`.
- *
- * #697 STORED ALIAS MAP: after the primary `urn` lookup misses, a URN that
- * addressed this row BEFORE the grammar-v2 migration re-minted it is redirected
- * via `legacyUrn` — the same fallback `resolveMemoryRef` already had, and the
- * whole reason the migration records the old value instead of rewriting
- * references. Every MCP memory-scope path (all 22 call sites: the `memoryUrn` /
- * `memoryUrns` scopes, node reads that split a node URN, edge endpoints, move,
- * sync) funnels through here, so its absence made a re-minted memory
- * unreachable by any stored reference to its old URN — which is exactly what a
- * user hits after #723 flattens their team memory (found running the prod
- * backfill: `hadron_find_nodes memoryUrn:'<old compound urn>'` answered "Memory
- * not found" the moment the row was re-minted).
- *
- * Ambiguity (two live rows claiming the same `legacyUrn`) throws
- * `AmbiguousLegacyUrnError` rather than picking one — the #697 rule is fail
- * loudly, never silently resolve to the wrong tenant's row.
- */
-async function resolveMemoryByUrn(
-  rawUrn: string,
-): Promise<{ id: string; urn: string } | null> {
-  const parsed = parseUrnInput(rawUrn.trim());
-  if (parsed.type !== 'memory' && parsed.type !== 'unknown') return null;
-  if (!parsed.value) return null;
-  // Spec 021 migration window: Memory.urn rows may be stored in either
-  // legacy (`acme.com:dev`) or canonical (`acme.com::dev`) form. Match
-  // BOTH so a canonical-form input doesn't miss a legacy-stored row and
-  // vice versa. Previously this normalized to legacy only and used an
-  // equality lookup — that broke for the canonical-stored case, which
-  // the resolveNodeRef tests in this PR already exercise (and the
-  // hadron_create_edge source path inherits the same hazard via splitNodeUrn).
-  const legacyForm = normalizeUrnForLookup(parsed.value);
-  const canonicalForm = legacyForm.includes(':')
-    ? legacyForm.split(':').join('::')
-    : legacyForm;
-  const direct = await db.memory.findFirst({
-    where: {
-      deletedAt: null,
-      OR: [{ urn: legacyForm }, { urn: canonicalForm }],
-    },
-    select: { id: true, urn: true },
-  });
-  if (direct) return direct;
-  // Alias fallback, from BOTH sources: the #697 `legacy_urn` column and the
-  // #1079 rename map.
-  //
-  // The rename map arm is not optional here (PR #1080 review, Copilot P2).
-  // Every MCP memory / node / edge scope funnels through this one function
-  // rather than through `resolveMemoryRef`, so without it a memory renamed
-  // through #1079 — and every node and edge URN beneath it — still answered
-  // "not found" over MCP while resolving fine over GraphQL. Two surfaces, two
-  // answers, which is the drift #1079 exists to remove.
-  const [legacyRows, aliasRows] = await Promise.all([
-    db.memory.findMany({
-      where: { deletedAt: null, legacyUrn: { in: [legacyForm, canonicalForm] } },
-      select: { id: true, urn: true },
-      // #5779: every live claimant (no `take: 2`), so a read door can judge whether the caller reads any of them,
-      // in a fixed order (as the alias walk's) so the fold's pins are deterministic.
-      orderBy: { id: 'asc' },
-    }),
-    // Through the shared PAGED walk, not the one-page primitive (PR #1080
-    // third review, Codex P2). Calling `findUrnAliasTargetIds` directly took
-    // only its first page before liveness, so a live claimant sitting past
-    // page one resolved over GraphQL and 404'd over MCP — reintroducing, on
-    // this surface alone, the very drift wiring MCP up was meant to remove.
-    // Liveness is re-applied inside the walk and never read off the alias
-    // (cor:urn:030:02).
-    (async () => {
-      const perForm = await Promise.all(
-        [legacyForm, canonicalForm].map((u) =>
-          findLiveUrnAliasTargets(db, 'MEMORY', u, (ids) =>
-            db.memory.findMany({
-              where: { deletedAt: null, id: { in: ids } },
-              select: { id: true, urn: true },
-            }),
-            { all: true }, // #5779: every claimant, as the legacy arm above
-          ),
-        ),
-      );
-      return perForm.flat();
-    })(),
-  ]);
-  // Deduplicated by id before the ambiguity check: the two alias sources overlap
-  // by construction, and the two URN spellings can resolve the same row twice.
-  const candidates = dedupeById(legacyRows, aliasRows);
-  let aliased: { id: string } | null;
-  try {
-    aliased = resolveLegacyAlias(rawUrn, candidates);
-  } catch (e) {
-    if (e instanceof AmbiguousLegacyUrnError) e.candidateMemoryIds = candidates.map((m) => m.id);
-    throw e;
-  }
-  return aliased ? (candidates.find((m) => m.id === aliased.id) ?? null) : null;
-}
-
-/**
- * #5779 (cor:urn:030:02, cor:api:140:03): {@link resolveMemoryByUrn} for a READ door. An ambiguous reference whose
- * live claimants `canRead` admits none of answers null, the door's own missing branch; when any claimant is readable
- * (the mixed case included) the ambiguity refusal propagates unchanged. `canRead` must be the predicate the door
- * applies to a single resolved memory. Write doors keep {@link resolveMemoryByUrn} and their own refusals.
- */
-async function resolveReadableMemoryByUrn(
-  rawUrn: string,
-  canRead: (memoryId: string) => Promise<boolean>,
-): Promise<{ id: string; urn: string } | null> {
-  try {
-    return await resolveMemoryByUrn(rawUrn);
-  } catch (e) {
-    if (await isConcealedMemoryRefAmbiguity(e, canRead)) return null;
-    throw e;
-  }
-}
-
-/**
- * Resolve a memory URN exactly as a tool's MISSING branch sees it (#1316):
- * null when no such memory exists, and ALSO null when it exists but is hidden
- * from this caller — so the tool's own `if (!memory) return <missing text>`
- * answers both, byte for byte, from the same line.
- *
- * Folding the check into resolution, rather than refusing later, is the
- * point. Each tool used to resolve first (only a missing memory refused
- * there) and deny afterwards with its own text, so "exists but not yours"
- * differed from "no such memory" — and memory URNs are guessable. A refusal
- * placed any later than the missing branch leaks through whatever runs in
- * between: loc validation, a node lookup, the other end of a move.
- *
- * Hidden means:
- *   - `'read'`  — the caller cannot read the memory (`canReadMemory`).
- *   - `'write'` — the caller can neither write NOR read it. A caller who may
- *     read it already knows it exists and keeps the tool's actionable write
- *     denial; a caller who may write is never narrowed, even without read.
- */
-async function resolveVisibleMemoryByUrn(
-  auth: AuthContext,
-  rawUrn: string,
-  need: 'read' | 'write',
-): Promise<{ id: string; urn: string } | null> {
-  // #5779 (cor:urn:030:02): on a read, an ambiguous URN none of whose claimants this caller can read is hidden the
-  // same way. A write keeps the ambiguity refusal (write-side concealment is #4761's, not this fold's).
-  const memory = need === 'read'
-    ? await resolveReadableMemoryByUrn(rawUrn, async (id) => !(await isMemoryHiddenFrom(auth, id, 'read')))
-    : await resolveMemoryByUrn(rawUrn);
-  if (!memory) return null;
-  return (await isMemoryHiddenFrom(auth, memory.id, need)) ? null : memory;
-}
-
-/**
- * The predicate behind {@link resolveVisibleMemoryByUrn}, for a tool whose
- * missing branch answers after a lookup by some other key (a node PK): true
- * when this memory must be treated as absent for this caller (#1316).
- */
-async function isMemoryHiddenFrom(
-  auth: AuthContext,
-  memoryId: string,
-  need: 'read' | 'write',
-): Promise<boolean> {
-  // A no-op TODAY, and deliberately kept: every branch of the MCP gates has
-  // write ⇒ read, so a writer is also a reader and the read check alone would
-  // admit them. This makes "never narrow a writer" hold by construction instead
-  // of by that implication, which lives in another file and nothing pins. A
-  // mutant deleting this line therefore survives — that is expected, not a gap.
-  // Both callers hand in a memory the request named (a URN, or a node looked up
-  // by a caller-supplied key), so this is an explicit reference (#1503).
-  if (need === 'write' && (await canWriteToMemory(db, auth, memoryId, EXPLICIT_REF))) return false;
-  return !(await canReadMemory(db, auth, memoryId, EXPLICIT_REF));
-}
-
-// Access control lives in ./access-control.ts.
-
-/**
- * Shared single-node read projection — the meta block + contentScope-driven
- * body that `hadron_get_node` returns. Extracted so `hadron_get_nodes` (batch) emits
- * the *identical* per-node projection (spec cor:api:040:01 — "the per-node
- * projection is identical to the single-node read"); the two surfaces share
- * one renderer and cannot drift. Pure formatting — the caller fetches the
- * node (with outgoing/incoming edges + `memory.isEncrypted`), validates
- * `contentScope`, and fires any usage event; this only renders. Response
- * matrix: spec cor:api:020:03 (harvested from specs 031 + 032).
- */
-type ReadProjectionNode = {
-  id: string;
-  revSeq: number;
-  // #1610 agent attribution.
-  createdByWorkerId: string | null;
-  createdByAgentId: string | null;
-  updatedByWorkerId: string | null;
-  updatedByAgentId: string | null;
-  authorshipKind: 'TASK' | 'HUMAN' | null;
-  authoredByTask: string | null;
-  authoredByRevision: number | null;
-  authoredByHuman: string | null;
-  authoredAt: Date | null;
-  /** #1591 — the latest approval on record. */
-  approvedRevNo: number | null;
-  /** #1611 — the revision the approval-hashed fields last changed at. */
-  contentRevSeq: number;
-  approvedBy: string | null;
-  approvedByInfo: string | null;
-  approvedAt: Date | null;
-  /** #1838 — null once the approval ended on encrypted entry; a hashless record authorizes nothing. */
-  approvalHash?: string | null;
-  /** #1591 — the mint record. */
-  mintedAt: Date | null;
-  mintedBy: string | null;
-  mintedByInfo: string | null;
-  mintedRevNo: number | null;
-  name: string;
-  loc: string;
-  memoryId: string;
-  description: string | null;
-  nodeType: string;
-  /** #1201 — governed kind markers, rendered so a reader can tell which door applies. */
-  role: string | null;
-  isRunnable: boolean | null;
-  tags: string[];
-  seq: number | null;
-  properties: unknown;
-  data: unknown;
-  content: string | null;
-  /** Only plaintext, raw abstract reads without an origin fingerprint use this. */
-  contentPresent?: boolean;
-  abstract: string | null;
-  abstractOriginHash: string | null;
-  memory: { isEncrypted: boolean };
-  outgoingEdges: Array<{ name: string | null; loc: string; memoryId: string; governedKind?: unknown; target: { id: string; loc: string; memoryId: string; name: string } }>;
-  incomingEdges: Array<{ name: string | null; loc: string; memoryId: string; governedKind?: unknown; source: { id: string; loc: string; memoryId: string; name: string } }>;
-};
-
-const readProjectionInclude = {
-  outgoingEdges: { include: { target: { select: { id: true, loc: true, memoryId: true, name: true } } }, where: { target: { deletedAt: null } }, orderBy: edgeDisplayOrder() },
-  incomingEdges: { include: { source: { select: { id: true, loc: true, memoryId: true, name: true } } }, where: { source: { deletedAt: null } }, orderBy: edgeDisplayOrder() },
-  memory: { select: { isEncrypted: true } },
-} as const;
-
-/** Fetch one authorized projection snapshot; unchanged reads use read-only REPEATABLE READ, drift alone takes the exclusive history fence. */
-async function loadCurrentReadProjection(
-  nodeId: string,
-  authorizedMemoryId: string,
-  auth: AuthContext,
-  readViaMemoryId: string = authorizedMemoryId,
-  mode: 'body' | 'metadata' | 'abstract-raw' | 'abstract-expanded' = 'body',
-  /** #5412: the memory is read only by branch; admitted here by the branch map judged in the transaction, the loc by the caller. */
-  byBranch = false,
-): Promise<ReadProjectionNode | null> {
-  return withReconciledNodeRead(db, nodeId, authorizedMemoryId, async (tx, mayReconcile) => {
-    let fresh: Context;
-    try {
-      fresh = await (mayReconcile ? liveTxContext : liveReadSnapshotContext)({ ...auth, db }, tx);
-    } catch (error) {
-      // Credential/actor refusal is concealed like an unreadable memory. DB
-      // faults and transaction-mode errors remain errors, never "not found".
-      if (error instanceof GraphQLError && error.extensions.code === 'FORBIDDEN') return false;
-      throw error;
-    }
-    const txAuth = { ...auth, roles: fresh.roles };
-    if (byBranch) return (await mcpBranchPrefixesFor(tx as unknown as typeof db, txAuth, readViaMemoryId)) !== undefined;
-    return canReadMemory(tx as unknown as typeof db, txAuth, readViaMemoryId, EXPLICIT_REF);
-  }, async (tx) => {
-    const args = { where: { id: nodeId, deletedAt: null }, include: readProjectionInclude };
-    // The batch provenance pass retains only metadata. Its render pass reads
-    // one current body under the same reconciliation and authorization gate.
-    if (mode === 'body') return tx.node.findFirst(args) as Promise<ReadProjectionNode | null>;
-    const row = await tx.node.findFirst({ ...args, omit: { content: true } });
-    if (!row) return null;
-    if (mode === 'metadata' || !row.abstract) return { ...row, content: null };
-    if (mode === 'abstract-raw' && !row.memory.isEncrypted && row.abstractOriginHash == null) {
-      // Presence is enough for the existing missing-fingerprint marker. Read
-      // it in this authorized snapshot, never from earlier metadata. Unchanged
-      // reads are read-only REPEATABLE READ; only drift takes the exclusive history fence.
-      const presence = await tx.$queryRaw<Array<{ present: boolean }>>`
-        SELECT (content IS NOT NULL AND octet_length(content) > 0) AS present
-        FROM nodes WHERE id = ${nodeId} AND memory_id = ${authorizedMemoryId} AND deleted_at IS NULL`;
-      return presence[0] ? { ...row, content: null, contentPresent: presence[0].present } : null;
-    }
-    // Fingerprinted, encrypted and expanded abstracts retain their exact
-    // plaintext predicate. Only one such body survives to the next render.
-    return tx.node.findFirst(args) as Promise<ReadProjectionNode | null>;
-  }, { timeoutMs: 5_000, maxWaitMs: 2_000 });
-}
-
-/**
- * Spec 041 (PR-2, #206): decrypt a fetched node in place when this process
- * holds the memory's key (MCP session unlock / any live session), or mark
- * it locked. On 'unlocked' the projection is plaintext and downstream logic
- * (staleness hash, fallbacks) behaves exactly like a plaintext memory — the
- * helper flips the projection's isEncrypted flag to say so. On 'locked' the
- * encrypted fields are BLANKED (a `Locked:` meta line replaces enc:v1 noise).
- */
-function mcpDecryptOrMark(
-  node: Pick<ReadProjectionNode, 'memoryId' | 'content' | 'abstract' | 'data' | 'memory'>,
-): 'plaintext' | 'unlocked' | 'locked' {
-  if (!node.memory.isEncrypted) return 'plaintext';
-  const key = sessionKeyCache.getByMemoryId(node.memoryId);
-  if (key) {
-    decryptNodeFieldsWithKey(node, key);
-    node.memory = { isEncrypted: false }; // projection-local: it IS plaintext now
-    return 'unlocked';
-  }
-  node.content = null;
-  node.abstract = null;
-  node.data = null;
-  return 'locked';
-}
-
-type ReadValidationReport = {
-  nodeId: string;
-  nodeRevSeq: number;
-  validationTaskId: string;
-  validationTaskRevSeq: number;
-  outcome: NodeContentValidationOutcome;
-};
-
-/**
- * One report lookup for an MCP batch, with each node's OWN current revision
- * and memory. DISTINCT ON over all reports would pick a future revision for
- * some nodes; the lateral index lookup keeps single-node selection semantics.
- */
-async function batchValidationReports(nodes: readonly ReadProjectionNode[]): Promise<Map<string, ReadValidationReport>> {
-  if (nodes.length === 0) return new Map();
-  const values = Prisma.join(nodes.map((n) => Prisma.sql`(${n.id}::text, ${n.memoryId}::text, ${n.revSeq}::integer)`));
-  const rows = await db.$queryRaw<ReadValidationReport[]>(Prisma.sql`
-    WITH wanted(node_id, memory_id, rev_seq) AS (VALUES ${values})
-    SELECT w.node_id AS "nodeId", r.node_rev_seq AS "nodeRevSeq",
-           r.validation_task_id AS "validationTaskId",
-           r.validation_task_rev_seq AS "validationTaskRevSeq", r.outcome
-    FROM wanted w
-    JOIN LATERAL (
-      SELECT node_rev_seq, validation_task_id, validation_task_rev_seq, outcome
-      FROM node_content_validation_reports
-      WHERE node_id = w.node_id AND memory_id = w.memory_id AND node_rev_seq <= w.rev_seq
-      ORDER BY node_rev_seq DESC, reported_at DESC, id DESC
-      LIMIT 1
-    ) r ON TRUE
-  `);
-  return new Map(rows.map((row) => [row.nodeId, row]));
-}
-
-async function batchReadableTaskRefs(
-  nodes: readonly ReadProjectionNode[],
-  reports: ReadonlyMap<string, ReadValidationReport>,
-  auth: AuthContext,
-  memoryUrnOf: (memoryId: string) => Promise<string>,
-): Promise<Map<string, string | null>> {
-  const ids = [...new Set([
-    ...nodes.map((n) => n.authoredByTask),
-    ...[...reports.values()].map((r) => r.validationTaskId),
-  ].filter((id): id is string => !!id))];
-  if (ids.length === 0) return new Map();
-  const tasks = await db.node.findMany({
-    where: { id: { in: ids }, deletedAt: null },
-    select: { id: true, loc: true, memoryId: true },
-  });
-  // Resolve all referenced memories through the shared bulk gate. Calling
-  // canReadMemory once per task memory rebuilds the caller's access map for
-  // every distinct memory in a large batch.
-  const readable = await filterReadableMemoryIds(db, auth, tasks.map((task) => task.memoryId));
-  const refs = await Promise.all(tasks.map(async (task) => [
-    task.id,
-    readable.has(task.memoryId) ? await nodeUrn(task.loc, task.memoryId, memoryUrnOf) : null,
-  ] as const));
-  return new Map(refs);
-}
-
-async function batchHumanNames(nodes: readonly ReadProjectionNode[], extraUserIds: readonly string[] = []): Promise<Map<string, string>> {
-  // #1591: approvers render by handle too, from the same lookup; #1632 signers too.
-  const ids = [...new Set([...nodes.flatMap((n) => [n.authoredByHuman, n.approvedBy, n.mintedBy]), ...extraUserIds].filter((id): id is string => !!id))];
-  if (ids.length === 0) return new Map();
-  const users = await db.user.findMany({ where: { id: { in: ids }, deletedAt: null }, select: { id: true, handle: true } });
-  return new Map(users.filter((user) => !!user.handle).map((user) => [user.id, user.handle!]));
-}
-
-const SIGNATURE_LINE_ORDER = ['CURRENT', 'PENDING', 'EARLIER', 'CANCELLED'] as const;
-
-/**
- * #1632 (cor:dmo:130:06) — `Signatures:` for an MCP node read. Current and
- * pending signers are named (user URN by handle, the revision, the passkey
- * label only, JSON-escaped so a label can never forge another line); earlier
- * and cancelled ones are counted. Integrity problems are reported, never shown
- * as signatures (#9853).
- */
-async function renderSignatureLine(status: NodeSignatureStatusView, names?: ReadonlyMap<string, string>): Promise<string> {
-  if (status.signatures.length === 0 && status.integrityProblems === 0) return 'Signatures: none';
-  const missing = status.signatures.map((sig) => sig.signerId).filter((id) => !names?.has(id));
-  const looked = missing.length
-    ? new Map((await db.user.findMany({ where: { id: { in: missing }, deletedAt: null }, select: { id: true, handle: true } }))
-      .filter((u) => !!u.handle).map((u) => [u.id, u.handle!]))
-    : new Map<string, string>();
-  const who = (id: string) => {
-    const handle = names?.get(id) ?? looked.get(id);
-    return (handle ? userUrn(handle) : null) ?? 'a former user';
-  };
-  const parts: string[] = [];
-  for (const state of SIGNATURE_LINE_ORDER) {
-    const sigs = status.signatures.filter((sig) => sig.state === state);
-    if (sigs.length === 0) continue;
-    const label = state.toLowerCase();
-    parts.push(state === 'CURRENT' || state === 'PENDING'
-      ? `${sigs.length} ${label} — ${sigs.map((sig) => `${who(sig.signerId)} (r${sig.revision}, ${JSON.stringify(sig.passkeyLabel)}${state === 'PENDING' ? ', first passkey in its window' : ''})`).join(', ')}`
-      : `${sigs.length} ${label}`);
-  }
-  const problems = status.integrityProblems
-    ? `${status.integrityProblems} integrity problem${status.integrityProblems === 1 ? '' : 's'} (a signature record failed verification)`
-    : '';
-  return `Signatures: ${[parts.join('; '), problems].filter(Boolean).join(' · ')}`;
-}
-
-// #1610: one name/URN lookup per actor per batch read.
-const actorLabelCaches = new WeakMap<object, Map<string, Promise<string | null>>>();
-
-/** The Worker (else Agent) behind a write, as `name (urn)`; '' when none. */
-async function actorMetaLine(
-  client: typeof db,
-  label: string,
-  workerId: string | null,
-  agentId: string | null,
-  batch?: object,
-): Promise<string> {
-  const kind = workerId ? 'worker' : agentId ? 'agent' : null;
-  const id = workerId ?? agentId;
-  if (!kind || !id) return '';
-  const lookup = async (): Promise<string | null> => {
-    if (kind === 'worker') {
-      const w = await client.worker.findUnique({
-        where: { id }, select: { name: true, slug: true, app: { select: { urn: true } } },
-      });
-      if (!w) return null;
-      let urn: string | null = null;
-      try { urn = composeWorkerUrn(normalizeUrnForLookup(w.app.urn), w.slug); } catch { urn = null; }
-      return urn ? `${w.name} (${urn})` : w.name;
-    }
-    const a = await client.agent.findUnique({ where: { id }, select: { name: true, urn: true } });
-    return a ? `${a.name} (${safeCanonicalUrn('agent', a.urn)})` : null;
-  };
-  let pending: Promise<string | null>;
-  if (batch) {
-    let cache = actorLabelCaches.get(batch);
-    if (!cache) { cache = new Map(); actorLabelCaches.set(batch, cache); }
-    pending = cache.get(`${kind}:${id}`) ?? lookup();
-    cache.set(`${kind}:${id}`, pending);
-  } else {
-    pending = lookup();
-  }
-  const name = await pending;
-  return name ? `${label}: ${kind} ${name}` : '';
-}
-
-/** #1885 — an inherited node's read row: its content, without its edges or the people behind it. */
-function inheritedReadRow<T extends ReadProjectionNode>(node: T): T {
-  return {
-    ...node,
-    outgoingEdges: [],
-    incomingEdges: [],
-    createdByWorkerId: null,
-    createdByAgentId: null,
-    updatedByWorkerId: null,
-    updatedByAgentId: null,
-    authorshipKind: null,
-    authoredByTask: null,
-    authoredByRevision: null,
-    authoredByHuman: null,
-    authoredAt: null,
-    approvedBy: null,
-    approvedByInfo: null,
-    mintedBy: null,
-    mintedByInfo: null,
-  };
-}
-
-/**
- * #1647 (cor:api:140:03, concealment): a readable near endpoint does not authorize returning an unreadable far
- * endpoint's metadata. Drops edges whose far node lives in another memory the caller cannot read, as if absent, so the
- * far URN, id and name never reach the projection. Same-memory edges ride the near node's own gate.
- * hadron-internal#79: the memory that holds the edge is asked the same way.
- */
-async function concealUnreadableEdgeEnds<N extends {
-  memoryId: string;
-  outgoingEdges: Array<{ memoryId: string; target: { memoryId: string } }>;
-  incomingEdges: Array<{ memoryId: string; source: { memoryId: string } }>;
-}>(auth: AuthContext | undefined, node: N): Promise<N> {
-  const foreign = new Set<string>();
-  for (const e of node.outgoingEdges) for (const id of [e.memoryId, e.target.memoryId]) if (id !== node.memoryId) foreign.add(id);
-  for (const e of node.incomingEdges) for (const id of [e.memoryId, e.source.memoryId]) if (id !== node.memoryId) foreign.add(id);
-  if (foreign.size === 0) return node;
-  const readable = new Set<string>();
-  if (auth) {
-    for (const id of foreign) if (await canReadMemory(db, auth, id, EXPLICIT_REF)) readable.add(id);
-  }
-  const ok = (memoryId: string) => memoryId === node.memoryId || readable.has(memoryId);
-  return {
-    ...node,
-    outgoingEdges: node.outgoingEdges.filter((e) => ok(e.memoryId) && ok(e.target.memoryId)),
-    incomingEdges: node.incomingEdges.filter((e) => ok(e.memoryId) && ok(e.source.memoryId)),
-  };
-}
-
-/**
- * #2610 / #3669 — the register entry's event code address
- * (`hrn:eventcode:<root>:<agent-slug>:<code>`) for the read projection's
- * `Event code URN:` line. Non-null only for a `register:<code>`
- * node in a LIVE Agent's system memory — the MCP spelling of Node.eventCodeUrn
- * (resolvers.types.ts), computed the same way so the two surfaces cannot drift:
- * null, never a throw, on an unemittable stored code atom; a `register:` loc in a
- * memory no live Agent holds names no entry.
- *
- * #2972 — entry-hood is `registerEntryCode`'s call: a NESTED `register:a:b` loc
- * is a writable namespace loc, not an entry, and nulls QUIETLY (no repair warn);
- * the null-and-log below is reachable only for a single-atom code the emitter
- * refuses.
- */
-async function eventCodeUrnForRegisterLoc(loc: string, memoryId: string): Promise<string | null> {
-  const code = registerEntryCode(loc);
-  if (code === null) return null;
-  const agent = await db.agent.findFirst({
-    where: { systemMemoryId: memoryId, deletedAt: null },
-    select: { urn: true },
-  });
-  if (!agent) return null;
-  try {
-    return emitEventCodeUrnV2(agent.urn, code);
-  } catch (err) {
-    console.warn(
-      `[Event code URN:] register code ${JSON.stringify(code)} in memory ${memoryId} is not ` +
-        'emittable as an event code URN; omitting the line. The STORED loc needs repair — this is ' +
-        'not a malformed caller request:',
-      err,
-    );
-    return null;
-  }
-}
-
-/**
- * The batch's event code addresses in ONE grouped agent lookup (the per-node
- * `Event code URN:` line needs the holding Agent's urn, and cor:api:040:01 makes the
- * batch projection the same thing as the single read's). Absent from the map —
- * like a null from the single-node path — means no line. #2972: only
- * single-atom `register:` locs are entries (`registerEntryCode`); a nested
- * `register:a:b` loc never reaches the emitter, so it can neither warn nor
- * render a line.
- */
-async function batchEventCodeUrns(nodes: ReadProjectionNode[]): Promise<Map<string, string | null>> {
-  const out = new Map<string, string | null>();
-  const entries = nodes.filter((n) => registerEntryCode(n.loc) !== null);
-  if (!entries.length) return out;
-  const agents = await db.agent.findMany({
-    where: { systemMemoryId: { in: [...new Set(entries.map((n) => n.memoryId))] }, deletedAt: null },
-    select: { systemMemoryId: true, urn: true },
-  });
-  const urnByMemory = new Map(agents.map((a) => [a.systemMemoryId as string, a.urn]));
-  for (const n of entries) {
-    const agentUrn = urnByMemory.get(n.memoryId);
-    if (!agentUrn) continue; // no live Agent holds this memory — no line
-    const code = registerEntryCode(n.loc) as string; // non-null: the filter kept only entries
-    try {
-      out.set(n.id, emitEventCodeUrnV2(agentUrn, code));
-    } catch {
-      out.set(n.id, null); // unemittable stored code — same posture as the single read
-    }
-  }
-  return out;
-}
-
-/** #3659: Node.validationTasks as a read line. No line when the set does not apply to this node. */
-function validationTasksLine(set: ValidationTaskSet | undefined): string {
-  if (!set) return '';
-  if (set.state === 'NOT_CONFIGURED') return 'Validation tasks: none configured';
-  if (set.state === 'READY') return `Validation tasks: ${set.tasks.map((t) => `${t.taskRef} @ revision ${t.revision}`).join(', ')}`;
-  return `Validation tasks: ${set.state.toLowerCase()}`;
-}
-
-async function renderNodeReadProjection(
-  node: ReadProjectionNode,
-  scope: 'content' | 'abstract' | 'all',
-  opts: {
-    locked?: boolean;
-    encryptedMemory?: boolean;
-    auth?: AuthContext;
-    batch?: {
-      reports: ReadonlyMap<string, ReadValidationReport>;
-      taskRefs: ReadonlyMap<string, string | null>;
-      humanNames: ReadonlyMap<string, string>;
-      /** #1609 — comment counts per node, one grouped query for the batch. */
-      feedback: ReadonlyMap<string, CommentCounts>;
-      /** #1632 — signature status per node, one batched load. */
-      signatures?: ReadonlyMap<string, NodeSignatureStatusView>;
-      /** #2610 / #3669 — event code addresses per node, one batched agent lookup; absent = no line. */
-      eventCodeUrns?: ReadonlyMap<string, string | null>;
-    };
-    memoryUrnOf?: (memoryId: string) => Promise<string>;
-    /** #3659: this node's validation task set; absent means no line. Never set for an inherited read. */
-    validationTasks?: ValidationTaskSet;
-    /**
-     * #5412 section 5: the node's memory is read only through a `branch` grant. Nothing outside the node is served: no edges
-     * (Related / Referenced by), no action address, no attribution, validation, approval, mint, signature or feedback records.
-     */
-    viaBranch?: boolean;
-  } = {},
-): Promise<string> {
-  if (opts.viaBranch) return renderBranchOnlyProjection(node, scope, opts);
-  // #1885 (cor:dmo:050:14) — a node read through a child's effective system
-  // memory is the base tenant's: its content is served, its edges and the
-  // people and records behind it are not (resolvers.inheritedNode.ts has the
-  // GraphQL side and the reasons). Stripped here, once, before any line reads them.
-  const inheritedFrom = (node as { inheritedFrom?: InheritedFrom }).inheritedFrom;
-  if (inheritedFrom) {
-    // #1893 — its edges come through the child it was read through, resolved
-    // like bare-loc links; never the base's raw edges.
-    const via = inheritedFrom.via;
-    const canRead = (memoryId: string) =>
-      opts.auth ? canReadMemory(db, opts.auth, memoryId, EXPLICIT_REF) : Promise.resolve(false);
-    const resolve = (direction: 'out' | 'in') => via
-      ? resolveInheritedEdges(db, { nodeId: node.id, via, direction, canReadMemory: canRead, endpointMetadataOnly: true })
-      : Promise.resolve([]);
-    const [outgoing, incoming] = await Promise.all([resolve('out'), resolve('in')]);
-    node = {
-      ...inheritedReadRow(node),
-      outgoingEdges: outgoing.map(({ edge, endpoint }) => ({ ...edge, target: endpoint })),
-      incomingEdges: incoming.map(({ edge, endpoint }) => ({ ...edge, source: endpoint })),
-    } as typeof node;
-  }
-  node = await concealUnreadableEdgeEnds(opts.auth, node);
-  const revision = node.revSeq;
-  const memoryUrnOf = opts.memoryUrnOf ?? memoizedMemoryUrnLookup();
-  const { urn, fellBack: urnFellBack } = await nodeUrnResult(node.loc, node.memoryId, memoryUrnOf);
-  const outgoingLines = await Promise.all(
-    node.outgoingEdges.map(async (e) => {
-      const targetUrn = await nodeUrn(e.target.loc, e.target.memoryId, memoryUrnOf);
-      // #322: surface the target's stable PK alongside the URN so callers can
-      // reference it by id (immutable across move/rename) instead of the URN.
-      return `  - ${targetUrn} (id: ${e.target.id}) (${e.target.name}) — ${e.name ?? e.loc}${governedKindAnnotation(e.governedKind)}`;
-    }),
-  );
-  const incomingLines = await Promise.all(
-    node.incomingEdges.map(async (e) => {
-      const sourceUrn = await nodeUrn(e.source.loc, e.source.memoryId, memoryUrnOf);
-      return `  - ${sourceUrn} (id: ${e.source.id}) (${e.source.name}) — ${e.name ?? e.loc}${governedKindAnnotation(e.governedKind)}`;
-    }),
-  );
-
-  const hasContent = !!(node.content && node.content.length > 0);
-  const hasAbstract = !!(node.abstract && node.abstract.length > 0);
-  const isFallback = scope === 'content' && !hasContent && hasAbstract;
-
-  // Spec 032 FR-010 — `Source: abstract-stale` marker. Encryption gate:
-  // since spec 041 PR-2 the MCP read path decrypts when the session holds
-  // the key — mcpDecryptOrMark flips the projection's isEncrypted to false
-  // on success, so the predicate below runs on PLAINTEXT for unlocked
-  // memories and is (correctly) skipped only while locked. Scope gate:
-  // the marker only fires under scopes that surface the abstract (`abstract` /
-  // `all`); the default `content` scope omits it (the abstract isn't in the
-  // response).
-  //
-  // #1128 removed the `abstractOriginHash != null` guard this comment used to
-  // describe as load-bearing. It WAS, when every row predated spec 032; it had
-  // since become the reason a never-fingerprinted abstract could not be
-  // flagged. The predicate now lives in isAbstractUnverified — ONE home for
-  // all four surfaces — and arms on a missing fingerprint as well as a
-  // disagreeing one. The encryption and scope gates stay here: they are
-  // properties of this call, not of the node.
-  const shouldCheckStale = scope === 'abstract' || scope === 'all';
-  const includeStaleMarker =
-    shouldCheckStale && !node.memory.isEncrypted && isAbstractUnverified(node, node.contentPresent === undefined ? undefined : { contentPresent: node.contentPresent });
-
-  // #881: the node's portal URL, ready to hand a human. Emitted so no agent
-  // ever *constructs* one — constructing means guessing which URN spelling
-  // /app/u/<urn> resolves, and an agent that has been reading `::` forms all
-  // session guesses wrong (see src/lib/portalUrl.ts). Omitted when no portal
-  // origin is configured — and when the URN is the best-effort fallback for a
-  // corrupt stored loc, since that string is unvalidated and could carry URL
-  // structure (`/`, `?`, `#`) into the href. Same rule as a malformed base
-  // URL: a link that points somewhere other than the node is worse than none.
-  const portalUrl = urnFellBack ? null : portalUrlForUrn(urn);
-
-  // #2610 / #3669 — the entry's event code address (`hrn:eventcode:<root>:<agent-slug>:<code>`),
-  // when this row IS one: a `register:<code>` node in a live Agent's system
-  // memory. Address-class like the URL line (#1885 pin: content, served on an
-  // inherited read too, keyed on the row's own — the holding base Agent's —
-  // memory). Batched callers hand it in one grouped lookup (cor:api:040:01).
-  const eventCodeUrn = opts.batch
-    ? (opts.batch.eventCodeUrns?.get(node.id) ?? null)
-    : await eventCodeUrnForRegisterLoc(node.loc, node.memoryId);
-
-  // #1326: a source node may be readable while its author/validator task
-  // lives in another tenant's memory. Resolve task addresses only after that
-  // memory's own content gate; never print the stored task id as a fallback.
-  const readableTask = async (id: string | null): Promise<string | null> => {
-    if (!id || !opts.auth) return null;
-    if (opts.batch) return opts.batch.taskRefs.get(id) ?? null;
-    const task = await db.node.findUnique({
-      where: { id }, select: { loc: true, memoryId: true, deletedAt: true },
-    });
-    if (!task || task.deletedAt || !(await canReadMemory(db, opts.auth, task.memoryId))) return null;
-    return nodeUrn(task.loc, task.memoryId, memoryUrnOf);
-  };
-  let authorshipLine = '';
-  if (node.authorshipKind === 'TASK') {
-    const taskRef = await readableTask(node.authoredByTask);
-    authorshipLine = taskRef && node.authoredByRevision != null
-      ? `Authored by task: ${taskRef} @ revision ${node.authoredByRevision}`
-      : 'Authored by task: restricted';
-  } else if (node.authorshipKind === 'HUMAN' && node.authoredByHuman) {
-    const handle = opts.batch
-      ? opts.batch.humanNames.get(node.authoredByHuman)
-      : (await db.user.findFirst({
-          where: { id: node.authoredByHuman, deletedAt: null }, select: { handle: true },
-        }))?.handle;
-    authorshipLine = handle ? `Authored by human: ${userUrn(handle)}` : 'Authored by human';
-  }
-  const report = opts.batch
-    ? (opts.batch.reports.get(node.id) ?? null)
-    : await db.nodeContentValidationReport.findFirst({
-        where: { nodeId: node.id, memoryId: node.memoryId, nodeRevSeq: { lte: revision } },
-        orderBy: [{ nodeRevSeq: 'desc' }, { reportedAt: 'desc' }, { id: 'desc' }],
-      });
-  const validationState = nodeContentValidationState(revision, report);
-  const validatorRef = report ? await readableTask(report.validationTaskId) : null;
-  const validationLine = inheritedFrom
-    // The base's report names its validator and records: state only (P2-2).
-    ? `Validation: ${validationState.toLowerCase()}`
-    : report
-    ? `Validation: ${validationState.toLowerCase()} (node revision ${report.nodeRevSeq}; validator ${validatorRef ? `${validatorRef} @ revision ${report.validationTaskRevSeq}` : 'restricted'})`
-    : 'Validation: unvalidated';
-
-  // #1591: the approval line. Approver by handle when a user is known, else
-  // the stored principal info.
-  let approvalLine = opts.encryptedMemory ? 'Approval: not applicable (encrypted memory)' : `Approval: not approved (r${revision})`;
-  if (!opts.encryptedMemory && node.approvedRevNo != null && node.approvedAt && node.approvalHash !== null) {
-    const handle = node.approvedBy
-      ? (opts.batch
-        ? opts.batch.humanNames.get(node.approvedBy)
-        : (await db.user.findFirst({ where: { id: node.approvedBy, deletedAt: null }, select: { handle: true } }))?.handle)
-      : null;
-    // userUrn is null for a grandfathered, non-URN-legal handle (@copilot, PR #1592).
-    const approver = (handle ? userUrn(handle) : null) ?? node.approvedByInfo ?? 'a former user';
-    const record = `r${node.approvedRevNo} by ${approver} at ${node.approvedAt.toISOString()}`;
-    // #1611: valid until the hashed text changes; metadata-only revisions keep it.
-    approvalLine = node.contentRevSeq <= node.approvedRevNo
-      ? `Approval: approved ${record}${node.approvedRevNo === revision ? '' : ` (text unchanged through r${revision})`}`
-      : `Approval: not approved (r${revision}; last approved ${record})`;
-  }
-
-  if (inheritedFrom) {
-    approvalLine = node.approvedRevNo != null && node.approvalHash !== null && node.contentRevSeq <= node.approvedRevNo
-      ? `Approval: approved r${node.approvedRevNo}`
-      : `Approval: not approved (r${revision})`;
-  }
-
-  // #1591: the mint line. A node backfilled as minted has no minted revision.
-  let mintLine = opts.encryptedMemory ? 'Minted: not applicable (encrypted memory)' : 'Minted: no';
-  if (!opts.encryptedMemory && node.mintedAt) {
-    const at = node.mintedAt.toISOString();
-    if (node.mintedRevNo == null) {
-      mintLine = `Minted: at ${at} (backfilled)`;
-    } else {
-      const handle = node.mintedBy
-        ? (opts.batch
-          ? opts.batch.humanNames.get(node.mintedBy)
-          : (await db.user.findFirst({ where: { id: node.mintedBy, deletedAt: null }, select: { handle: true } }))?.handle)
-        : null;
-      const minter = (handle ? userUrn(handle) : null) ?? node.mintedByInfo ?? 'a former user';
-      mintLine = `Minted: r${node.mintedRevNo} at ${at} by ${minter}`;
-    }
-  }
-  if (inheritedFrom) mintLine = node.mintedAt ? (node.mintedRevNo == null ? 'Minted: yes' : `Minted: r${node.mintedRevNo}`) : 'Minted: no';
-
-  // #1632 (cor:dmo:130:06): the signatures line, beside Approval. An encrypted
-  // node loads nothing (no hash-dependent work there).
-  const signatureLine = inheritedFrom || !signingSurfacePolicy().signing
-    ? ''
-    : opts.encryptedMemory
-    ? 'Signatures: not applicable (encrypted memory)'
-    : renderSignatureLine(
-      opts.batch?.signatures?.get(node.id) ?? (await loadSignatureStatuses(db, [node.id])).get(node.id)!,
-      opts.batch?.humanNames,
-    );
-
-  // #1609: the unresolved-feedback cue (cor:dmo:110:07), so an agent reading a
-  // node knows a discussion exists beside it without being told to look. The
-  // counts are metadata (no comment text), and only live comments count — the
-  // same predicate as Node.commentSummary. Omitted when there are none. A
-  // comment read through the generic node tools says what it is instead.
-  let feedbackLine = '';
-  if (inheritedFrom) {
-    // The base's comment threads are the base tenant's; none are shown.
-  } else if (node.nodeType === COMMENT_NODE_TYPE) {
-    feedbackLine = 'Feedback: this node is a comment — reader feedback on another node, not authoritative content (read it with hadron_get_comment)';
-  } else {
-    const counts = opts.batch ? opts.batch.feedback.get(node.id) : (await openThreadCounts(db, [node.id])).get(node.id);
-    if (counts && counts.comments > 0) {
-      feedbackLine = `Feedback: ${counts.openThreads} open thread${counts.openThreads === 1 ? '' : 's'}, `
-        + `${counts.resolvedThreads} resolved, ${counts.comments} comment${counts.comments === 1 ? '' : 's'} — `
-        + 'reader feedback beside this node, not part of its content (read with hadron_list_comments)';
-    }
-  }
-
-  // #1610: the Worker (else the Agent) behind the node's creation and its
-  // last authored edit. Omitted when none was; the user is not repeated here.
-  const createdByLine = await actorMetaLine(db, 'Created by', node.createdByWorkerId, node.createdByAgentId, opts.batch);
-  const updatedByLine = await actorMetaLine(db, 'Last edited by', node.updatedByWorkerId, node.updatedByAgentId, opts.batch);
-
-  // #186: surface nodeType so callers can tell `parent` from `info`.
-  const meta = [
-    `**${node.name}**`,
-    urn,
-    // #322: the node's stable PK. URNs are mutable (move/rename changes the
-    // loc), so edges/replies created against a URN break when it changes;
-    // the id never does. Surfaced so callers can prefer it as the reference.
-    `ID: ${node.id}`,
-    `Revision: ${revision}`,
-    portalUrl ? `URL: ${portalUrl}` : '',
-    // #3669 gate decision 4: user-facing text says event code.
-    eventCodeUrn ? `Event code URN: ${eventCodeUrn}` : '',
-    inheritedFrom
-      ? `Inherited from: ${emitEntityUrnV2('agent', inheritedFrom.agentUrn)} (a base of the Agent read; its edges and records are not shown)`
-      : '',
-    authorshipLine,
-    validationLine,
-    validationTasksLine(opts.validationTasks),
-    approvalLine,
-    await signatureLine,
-    mintLine,
-    feedbackLine,
-    createdByLine,
-    updatedByLine,
-    node.description ? `> ${node.description}` : '',
-    `Type: ${node.nodeType}`,
-    // #1201 (@codex P2, PR #1203). Without these a governed node reads as an
-    // ordinary one, so a caller cannot tell which door applies until a write
-    // fails — the field would not round-trip through the primary agent API it
-    // is written from. Omitted when unset, like every other optional meta line;
-    // `Runnable:` only when true, matching the frontmatter convention that
-    // false and null are one state.
-    node.role ? `Role: ${node.role}` : '',
-    node.isRunnable ? 'Runnable: true' : '',
-    opts.locked
-      ? 'Locked: encrypted memory — call hadron_unlock_memory to read/write its content (spec 041)'
-      : '',
-    isFallback ? 'Source: abstract-fallback' : '',
-    includeStaleMarker ? 'Source: abstract-stale' : '',
-    node.tags.length ? `Tags: ${node.tags.join(', ')}` : '',
-    node.seq !== null ? `Seq: ${node.seq}` : '',
-    node.properties ? `Properties: ${JSON.stringify(node.properties)}` : '',
-    node.data ? `Data: ${JSON.stringify(node.data)}` : '',
-    outgoingLines.length ? `Related:\n${outgoingLines.join('\n')}` : '',
-    incomingLines.length ? `Referenced by:\n${incomingLines.join('\n')}` : '',
-  ]
-    .filter(Boolean)
-    .join('\n');
-
-  return applyReadResponseMatrix(meta, scope, node);
-}
-
-/**
- * Response matrix: spec cor:api:020:03. The ONE place the body of a node read is laid out under `scope`, shared by the full
- * projection and {@link renderBranchOnlyProjection} (#5500 item 13), so the two cannot drift apart.
- *   - `abstract`: meta + abstract (no `---`, no body); meta alone when the abstract is null.
- *   - `all`: meta + abstract + `---` + content; each part only when present (only abstract: no `---`; neither: meta alone).
- *   - `content` (default): body is content, else the abstract (fallback), else empty (byte-identical pre-spec when both are null).
- */
-function applyReadResponseMatrix(
-  meta: string,
-  scope: 'content' | 'abstract' | 'all',
-  node: { abstract: string | null; content: string | null },
-): string {
-  // Derived here from the node and the scope (#5500 BLIND F9), never passed in, so a caller cannot disagree with the matrix.
-  const hasContent = !!(node.content && node.content.length > 0);
-  const hasAbstract = !!(node.abstract && node.abstract.length > 0);
-  const isFallback = scope === 'content' && !hasContent && hasAbstract;
-  if (scope === 'abstract') return hasAbstract ? `${meta}\n\n${node.abstract}` : meta;
-  if (scope === 'all') {
-    const parts: string[] = [meta];
-    if (hasAbstract) parts.push(node.abstract!);
-    if (hasContent) parts.push(`---\n\n${node.content}`);
-    return parts.join('\n\n');
-  }
-  const body = hasContent ? node.content! : isFallback ? node.abstract! : '';
-  return meta + '\n\n---\n\n' + body;
-}
-
-/**
- * #5412 section 5: the projection of a node read only through a `branch` grant. The node's own columns and its address, nothing
- * else: no Related / Referenced by (edges reach nodes outside the branch), no action address, and none of the records kept about
- * the memory's revisions and people (authorship, validation, approval, mint, signatures, feedback, created/edited by). The body
- * matrix (cor:api:020:03) and the abstract markers are the full projection's, so a reader sees the same shape minus those lines.
- */
-async function renderBranchOnlyProjection(
-  node: ReadProjectionNode,
-  scope: 'content' | 'abstract' | 'all',
-  opts: { locked?: boolean; memoryUrnOf?: (memoryId: string) => Promise<string> },
-): Promise<string> {
-  const memoryUrnOf = opts.memoryUrnOf ?? memoizedMemoryUrnLookup();
-  const { urn, fellBack } = await nodeUrnResult(node.loc, node.memoryId, memoryUrnOf);
-  const portalUrl = fellBack ? null : portalUrlForUrn(urn);
-  const hasContent = !!(node.content && node.content.length > 0);
-  const hasAbstract = !!(node.abstract && node.abstract.length > 0);
-  const isFallback = scope === 'content' && !hasContent && hasAbstract;
-  const includeStaleMarker = (scope === 'abstract' || scope === 'all') && !node.memory.isEncrypted
-    && isAbstractUnverified(node, node.contentPresent === undefined ? undefined : { contentPresent: node.contentPresent });
-  const meta = [
-    `**${node.name}**`,
-    urn,
-    `ID: ${node.id}`,
-    `Revision: ${node.revSeq}`,
-    portalUrl ? `URL: ${portalUrl}` : '',
-    'Read through: a branch of this memory (its links, records and the rest of the memory are not shown)',
-    node.description ? `> ${node.description}` : '',
-    `Type: ${node.nodeType}`,
-    node.role ? `Role: ${node.role}` : '',
-    node.isRunnable ? 'Runnable: true' : '',
-    opts.locked ? 'Locked: encrypted memory — call hadron_unlock_memory to read/write its content (spec 041)' : '',
-    isFallback ? 'Source: abstract-fallback' : '',
-    includeStaleMarker ? 'Source: abstract-stale' : '',
-    node.tags.length ? `Tags: ${node.tags.join(', ')}` : '',
-    node.seq !== null ? `Seq: ${node.seq}` : '',
-    node.properties ? `Properties: ${JSON.stringify(node.properties)}` : '',
-    node.data ? `Data: ${JSON.stringify(node.data)}` : '',
-  ].filter(Boolean).join('\n');
-  return applyReadResponseMatrix(meta, scope, node);
-}
-
-// ---------------------------------------------------------------------------
-// MCP Server factory — one McpServer per transport session
-// ---------------------------------------------------------------------------
-
-
-
-/** The stored fields an edge-update receipt reports. */
-export interface EdgeUpdateReadback {
-  loc: string;
-  name: string | null;
-  description?: string | null;
-  isRunnable?: boolean | null;
-  priority?: number | null;
-  condition?: unknown;
-  data?: unknown;
-}
-
-const clip = (text: string, max = 80): string => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
-
-/**
- * #1057 — describe what an edge update changed: one entry per field the
- * caller PASSED (undefined means left alone), each showing the value the
- * store now holds. Structured fields report set or cleared rather than
- * their contents.
- */
-export function describeEdgeUpdate(
-  passed: { name?: unknown; loc?: unknown; description?: unknown; isRunnable?: unknown; priority?: unknown; condition?: unknown; data?: unknown },
-  e: EdgeUpdateReadback,
-): string {
-  const parts: string[] = [];
-  const text = (field: string, value: string | null | undefined) =>
-    parts.push(value == null ? `${field} cleared` : `${field} → "${clip(value)}"`);
-  if (passed.name !== undefined) text('name', e.name);
-  if (passed.loc !== undefined) text('loc', e.loc);
-  if (passed.description !== undefined) text('description', e.description);
-  if (passed.isRunnable !== undefined) parts.push(`isRunnable → ${e.isRunnable ?? false}`);
-  if (passed.priority !== undefined) parts.push(`priority → ${e.priority ?? 'unset'}`);
-  if (passed.condition !== undefined) parts.push(e.condition == null ? 'condition cleared' : 'condition set');
-  if (passed.data !== undefined) parts.push(e.data == null ? 'data cleared' : 'data set');
-  return parts.length ? parts.join('; ') : 'no fields were passed, so nothing changed';
-}
-
 export function createMcpServerInstance(
   auth: AuthContext,
   getSessionId: () => string | undefined,
   cachedAppResolution: AppResolution | null,
-  opts: {
-    isReconnect?: boolean;
-    clientKey?: string | null;
-    /** #1012 — an already-re-authorized active-memory URN to start from. */
-    restoredMemoryUrn?: string;
-    /** Spec 049 Phase 1 — an already-re-authorized explicit active-org selection to start from. */
-    restoredOrgId?: string;
-    /** Spec 049 Phase 3 — an already-re-authorized active-scope selection to start from. */
-    restoredScopeId?: string;
-    /** #2605 — built for ONE sessionless request: nothing is held between requests, and no server-to-client request can be serviced. */
-    sessionless?: boolean;
-  } = {},
+  opts: McpServerInstanceOptions = {},
 ): McpServer {
   /**
    * #1012 — this client instance's stable id (`X-Hadron-Client-Id`), or null
@@ -2596,7 +889,9 @@ export function createMcpServerInstance(
    * #2605: under sessionless serving a caller with no stored-selection key keeps nothing from one request to the next,
    * so a successful `hadron_set_active_*` must not read as durable. Empty everywhere else.
    */
-  const requestOnlyNote = sessionless && clientKey === null
+  const namedSessionId = opts.namedSessionId;
+  const namedSessionRefused = opts.namedSessionRefused === true;
+  const requestOnlyNote = sessionless && clientKey === null && !namedSessionId
     ? ' This selection applies to this request only: the connection holds no state between requests, and this caller has no stored selection (an OAuth login, or the X-Hadron-Client-Id header, gives one).'
     : '';
 
@@ -2727,6 +1022,38 @@ export function createMcpServerInstance(
     // #1956 — recovering a binding is binding: it is how a fresh context says who it is.
     'hadron_resume_session',
   ]);
+  /**
+   * #5857 (H2): the actor-neutral tools that do NOT take `session` on the sessionless path, and why. Everything else in
+   * the neutral list takes it; a test walks the registered tools, so a tool added without the argument and not listed
+   * here fails (the rule is fail-closed, like the writer gate above).
+   */
+  const SESSIONLESS_NO_SESSION_ARGUMENT = SESSIONLESS_NO_SESSION_ARGUMENT_TOOLS;
+  /** The answer to every tool call of a request that named a session that is not one of the caller's open sessions. */
+  const namedSessionRefusal = (toolName: string) => ({
+    isError: true as const,
+    content: [{
+      type: 'text' as const,
+      text:
+        `[session_not_bound] ${toolName}: the named session is not one of your open sessions (it may have ended, gone dormant, ` +
+        'or belong to someone else). Nothing was read or written. hadron_whoami lists your open sessions and their handles.',
+    }],
+  });
+  /**
+   * #5857: write a selection onto the named session, or answer a tool error. The selection already applies to THIS
+   * request, but it vanishes with it, so a write that did not land must not read as success: the next call naming the
+   * session would run in the old selection while the caller believes the new one.
+   */
+  const persistNamed = async (patch: SessionSelectionPatch) => {
+    if (!namedSessionId) return null;
+    const outcome = await saveSessionSelection(db, namedSessionId, patch);
+    if (outcome === 'stored') return null;
+    if (outcome === 'failed') mcpLog('warn', 'named_session_selection_write_failed', { userId: auth.userId });
+    return refusalResult(
+      '[selection_not_stored] The selection was NOT stored on your named session ' +
+        (outcome === 'gone' ? '(it has ended or been deleted since this request began)' : '(the database refused the write)') +
+        '. It applied to this request only, so your next call naming the session runs in the selection it had before. Nothing else was changed.',
+    );
+  };
   /** Tools whose own required argument names the caller's session under another name. */
   const SESSION_ARGUMENT: Record<string, string> = { hadron_end_session: 'id' };
   /**
@@ -2808,7 +1135,13 @@ export function createMcpServerInstance(
     // gets this outer boundary before the SDK can stringify a database fault.
     const registerTool = (...args: unknown[]) => {
       const cbIndex = args.length - 1;
-      args[cbIndex] = withToolErrorBoundary(args[0] as string, args[cbIndex] as ToolCallback);
+      const guarded = withToolErrorBoundary(args[0] as string, args[cbIndex] as ToolCallback);
+      // #5814 (cor:agt:070:07): every tool call an App key makes is a use of it, answered or refused. This is the one
+      // dispatch boundary, outside the error boundary, so a refusal result and a thrown fault both reach it.
+      // Read per call: `auth` is the connection's, refreshed per request.
+      args[cbIndex] = (...callArgs: [unknown, unknown]) => auth.appKeyId && auth.appId
+        ? recordedMcpToolCall(db, { appKeyId: auth.appKeyId, appId: auth.appId }, async () => guarded(...callArgs))
+        : guarded(...callArgs);
       return sdkRegisterTool(...args);
     };
     (server as unknown as { tool: (...args: unknown[]) => unknown }).tool = (...args: unknown[]) => {
@@ -2816,8 +1149,23 @@ export function createMcpServerInstance(
       if (ACTOR_NEUTRAL_TOOLS.has(name)) {
         const index = args.length - 1;
         const callback = args[index] as ToolCallback;
-        const shape = args.find((a, i) => i > 0 && i < index && typeof a === 'object' && a !== null) as Record<string, unknown> | undefined;
+        const shapeIndexNeutral = args.findIndex((a, i) => i > 0 && i < index && typeof a === 'object' && a !== null);
+        let shape = shapeIndexNeutral >= 0 ? args[shapeIndexNeutral] as Record<string, unknown> : undefined;
+        // #5857 (H2): on the sessionless path every read tool that resolves a selection takes the `session` argument, the
+        // way the writers do through the gate below. The request layer has already resolved it (and refused a name that
+        // is not one of the caller's open sessions) before this call runs; the argument is spent here so the tool never
+        // sees a field it did not declare. Sessionful serving keeps its tool shapes exactly as they were.
+        const addsSession = sessionless && shape !== undefined && !('session' in shape) && !SESSIONLESS_NO_SESSION_ARGUMENT.has(name);
+        if (addsSession) {
+          shape = withReadSessionField(shape!);
+          args[shapeIndexNeutral] = shape;
+        }
         args[index] = async (input: unknown, extra: unknown) => {
+          if (namedSessionRefused) return namedSessionRefusal(name);
+          if (addsSession && input && typeof input === 'object') {
+            const { session: _named, ...rest } = input as Record<string, unknown>;
+            input = rest;
+          }
           // Preserve the neutral callback's original actor scope. Only the optional finalizer gets a child scope.
           const result = await callback(input, extra);
           const named = shape && 'session' in shape ? (input as Record<string, unknown> | undefined)?.session : undefined;
@@ -2851,6 +1199,8 @@ export function createMcpServerInstance(
       // an unnamed sibling was about to be refused on.
       args[cbIndex] = (input: unknown, extra: unknown) =>
         runInChildActorScope(async () => {
+          // #5857: a named session that did not validate is refused before the gate reads or writes anything.
+          if (namedSessionRefused) return namedSessionRefusal(name);
           // #2176: this tool call's own validated user (auth is the connection's, refreshed per request),
           // published in the call's own scope like its Worker, so a batch sibling cannot overwrite it.
           publishUser(auth.userId ?? null);
@@ -2882,6 +1232,48 @@ export function createMcpServerInstance(
         });
       return registerTool(...args);
     };
+  }
+
+  // #5814 (cor:agt:070:07, specs FIT #171583): two refusals never reach a tool handler, so the boundary above cannot see them, yet
+  // each is a call the platform refused after the key authenticated. (1) The SDK refuses invalid arguments in `validateToolInput`
+  // (the client reads an `Input validation error` result). (2) It throws a JSON-RPC invalid-params error from `tools/call` itself
+  // for an unknown or disabled tool. Both record `mcp` / `INVALID_PARAMS` (the JSON-RPC code the client reads) and rethrow, so the
+  // client's answer is unchanged. The SDK methods are patched through casts and checked here, so a rename fails at once, loudly.
+  {
+    const INVALID_PARAMS_CODE = -32602; // JSON-RPC invalid params (the SDK's ProtocolErrorCode.InvalidParams)
+    const refusedBeforeAnyHandler = async () => {
+      if (auth.appKeyId && auth.appId) await recordHostKeyUseApart(db, { appKeyId: auth.appKeyId, appId: auth.appId }, 'mcp', { refusedCode: 'INVALID_PARAMS' });
+    };
+    const sdk = server as unknown as { validateToolInput?: (tool: unknown, args: unknown, name: string) => Promise<unknown> };
+    if (typeof sdk.validateToolInput !== 'function') throw new Error('#5814: the MCP SDK no longer has validateToolInput; the invalid-arguments use record must be re-pointed');
+    const validate = sdk.validateToolInput.bind(sdk);
+    sdk.validateToolInput = async (tool, args, name) => {
+      try {
+        return await validate(tool, args, name);
+      } catch (e) {
+        await refusedBeforeAnyHandler();
+        throw e;
+      }
+    };
+    // The SDK installed its `tools/call` handler when the server was built (capabilities.tools), before any patch could see it:
+    // wrap setRequestHandler, then ask the SDK to install its handlers again so the wrapped one is the one that serves.
+    const mcp = server as unknown as { server: { setRequestHandler: (method: string, handler: (request: unknown, ctx: unknown) => Promise<unknown>) => unknown; removeRequestHandler?: (method: string) => void }; _toolHandlersInitialized?: boolean; setToolRequestHandlers?: () => void };
+    if (typeof mcp.setToolRequestHandlers !== 'function' || typeof mcp.server?.setRequestHandler !== 'function' || typeof mcp.server.removeRequestHandler !== 'function') throw new Error('#5814: the MCP SDK no longer exposes setToolRequestHandlers; the unknown-tool use record must be re-pointed');
+    const setHandler = mcp.server.setRequestHandler.bind(mcp.server);
+    mcp.server.setRequestHandler = (method, handler) => setHandler(method, method !== 'tools/call' ? handler : async (request, ctx) => {
+      try {
+        return await handler(request, ctx);
+      } catch (e) {
+        // Only a thrown protocol error reaches here (the SDK answers handler faults as results): an unknown or disabled tool.
+        // A URL-elicitation request is no refusal.
+        if ((e as { code?: unknown } | null)?.code === INVALID_PARAMS_CODE) await refusedBeforeAnyHandler();
+        throw e;
+      }
+    });
+    mcp.server.removeRequestHandler('tools/list');
+    mcp.server.removeRequestHandler('tools/call');
+    mcp._toolHandlersInitialized = false;
+    mcp.setToolRequestHandlers();
   }
 
   /** #3082: the 25 disabled team tools of this file register through `off` (see ./disabledTools.ts). */
@@ -3696,6 +2088,7 @@ export function createMcpServerInstance(
       // active-memory has no Hadron session to recover from (#1009), so before
       // this a reconnect meant re-selecting, every restart, forever.
       await saveActiveMemory(db, auth, clientKey, mem.id);
+      if (namedSessionId) { const notStored = await persistNamed({ memoryId: mem.id }); if (notStored) return notStored; }
 
       // #187 / #190 — include the bound deployment URL + server version
       // in the success message so an agent (or a transcript reader) can
@@ -4003,10 +2396,19 @@ export function createMcpServerInstance(
 
       switch (r.kind) {
         case 'resolved': {
+          // #5857: a worker-bound session's App is part of what it was bound as (the worker belongs to that App), so a
+          // selection never moves it. Judged before anything is pinned or written.
+          if (namedSessionId && await db.session.findFirst({ where: { id: namedSessionId, workerId: { not: null } }, select: { id: true } })) {
+            return appSelectionError(
+              APP_SELECTION_ERROR_CODES.APP_UNAVAILABLE,
+              'A worker session\'s App is fixed by the worker it is bound to; hadron_set_active_app does not move it. Nothing was changed.',
+            );
+          }
           pinActiveApp(r.app.id, r.app.organizationId, 'selection');
           // #1012: remember it for this client instance, so the next reconnect
           // restores it instead of silently dropping it.
           await saveActiveApp(db, auth, clientKey, r.app.id);
+          if (namedSessionId) { const notStored = await persistNamed({ appId: r.app.id }); if (notStored) return notStored; }
           mcpLog('info', 'regime_c_selection_set', {
             userId: auth.userId,
             mcpSessionId: sid,
@@ -4079,6 +2481,7 @@ export function createMcpServerInstance(
         if (clear) {
           activeOrgId = undefined;
           await saveActiveOrg(db, auth, clientKey, null);
+          if (namedSessionId) { const notStored = await persistNamed({ selectedOrganizationId: null }); if (notStored) return notStored; }
           mcpLog('info', 'active_org_cleared', { userId: auth.userId, mcpSessionId: sid });
           const now = await currentActiveOrg();
           return textResult(
@@ -4124,6 +2527,7 @@ export function createMcpServerInstance(
 
       activeOrgId = r.organizationId;
       await saveActiveOrg(db, auth, clientKey, r.organizationId);
+      if (namedSessionId) { const notStored = await persistNamed({ selectedOrganizationId: r.organizationId }); if (notStored) return notStored; }
       mcpLog('info', 'active_org_set', { userId: auth.userId, mcpSessionId: sid, organizationId: r.organizationId });
 
       // Say when the selection is NOT what decides — an org-owned active App
@@ -4135,7 +2539,7 @@ export function createMcpServerInstance(
           ? ` Note: your active App is owned by ${await renderOrgLine(effective.organizationId)}, which outranks this selection while it is active — the ladder resolves to that organization until you switch or clear the App.`
           : '';
       return textResult(
-        `Active organization set to ${await renderOrgLine(r.organizationId)}${requestOnlyNote ? ' for this request.' : ' and stored for this client.'} It is the ladder's third rung: a call that names an organization, or an org-owned active App, outranks it. hadron_server_info reports what currently resolves; the scope ladder (spec 049 Phase 3) is the read surface that consumes it.${outranked}${requestOnlyNote}`,
+        `Active organization set to ${await renderOrgLine(r.organizationId)}${requestOnlyNote ? ' for this request.' : namedSessionId ? ' and stored on your named session.' : ' and stored for this client.'} It is the ladder's third rung: a call that names an organization, or an org-owned active App, outranks it. hadron_server_info reports what currently resolves; the scope ladder (spec 049 Phase 3) is the read surface that consumes it.${outranked}${requestOnlyNote}`,
       );
     },
   );
@@ -4248,152 +2652,7 @@ export function createMcpServerInstance(
     throw e;
   };
 
-  type ScopeRow = { id: string; name: string; description: string | null; organizationId: string | null; agentId: string | null; appId: string | null };
-
-  /**
-   * A PAGE of scopes rendered for the caller — owner, id, readable memories in
-   * order, hidden count — in a fixed number of queries whatever the page size:
-   * one for the join rows (live memories only), one for their memories, one per
-   * owner kind, and the accessible set computed ONCE (Copilot on PR #1160: the
-   * per-scope field resolvers recomputed it twice per row, ~5 queries × 200).
-   */
-  async function renderScopes(ctx: Context, scopes: ScopeRow[]): Promise<string[]> {
-    if (scopes.length === 0) return [];
-    const ids = scopes.map((s) => s.id);
-    const [joins, accessible, orgs, agents, apps] = await Promise.all([
-      db.scopeMemory.findMany({
-        where: { scopeId: { in: ids }, memory: { deletedAt: null } },
-        orderBy: { position: 'asc' },
-        select: { scopeId: true, memoryId: true, position: true, memory: { select: { urn: true } } },
-      }),
-      // The GraphQL gate, not the MCP one: the Scope field resolvers project
-      // through it, and the two surfaces must render one list (the MCP gate
-      // still denies an owner's app-scoped personal memory — the known parity
-      // gap, `feedback:memory-access-gate-parity`).
-      gqlAccessibleMemoryIds(ctx),
-      db.organization.findMany({ where: { id: { in: scopes.map((s) => s.organizationId).filter((x): x is string => !!x) } }, select: { id: true, urn: true } }),
-      db.agent.findMany({ where: { id: { in: scopes.map((s) => s.agentId).filter((x): x is string => !!x) } }, select: { id: true, urn: true } }),
-      db.app.findMany({ where: { id: { in: scopes.map((s) => s.appId).filter((x): x is string => !!x) } }, select: { id: true, urn: true } }),
-    ]);
-    const readable = new Set(accessible);
-    const urnOf = { org: new Map(orgs.map((o) => [o.id, o.urn])), agent: new Map(agents.map((a) => [a.id, a.urn])), app: new Map(apps.map((a) => [a.id, a.urn])) };
-    return scopes.map((s) => {
-      const kind = s.appId ? 'app' : s.agentId ? 'agent' : 'org';
-      const ownerId = (s.appId ?? s.agentId ?? s.organizationId) as string;
-      const ownerUrn = urnOf[kind].get(ownerId);
-      const ownerLabel = ownerUrn ? safeEmitEntityUrnV2(kind, ownerUrn) : ownerId;
-      const mine = joins.filter((j) => j.scopeId === s.id);
-      const shown = mine.filter((j) => readable.has(j.memoryId));
-      const hidden = mine.length - shown.length;
-      const lines = [
-        `**${s.name}** — ${kind === 'org' ? 'organization' : kind}-owned by ${ownerLabel} · id ${s.id}` + (s.description ? ` — ${s.description}` : ''),
-        ...shown.map((j) => `  ${j.position + 1}. ${safeEmitEntityUrnV2('memory', j.memory.urn)}`),
-      ];
-      if (hidden > 0) lines.push(`  (+${hidden} ${hidden === 1 ? 'memory' : 'memories'} you cannot read)`);
-      return lines.join('\n');
-    });
-  }
-  const renderScope = async (ctx: Context, s: ScopeRow): Promise<string> => (await renderScopes(ctx, [s]))[0];
-
-  server.tool(
-    'hadron_list_scopes',
-    'List the named search scopes ("lenses", spec 049) you may read — an ORDERED memory list with exactly one owner (organization | Agent | App). With no filter, lists the active App\'s resolution CONTEXT: the App\'s own scopes, its installed Agents\', and its organization\'s — what a bare scope name resolves against there (App › Agent › organization, never unioned). A scope never grants: each shows only the memories YOU may read, plus a count of the rest. Names `global` and `app` are the ladder\'s built-in views, not scopes.',
-    SHAPE_HADRON_LIST_SCOPES,
-    async ({ app, ownerType, ownerRef, name, limit, offset }) => {
-      if (!auth.userId && !auth.appId) return refusalResult('Not authenticated.');
-      const ctx = scopeCtx();
-      const appRef = app ?? (ownerRef ? undefined : auth.appId);
-      try {
-        const page = await resolvers.Query.scopes({}, { filter: { appRef, ownerType, ownerRef, name }, limit, offset }, ctx);
-        if (page.items.length === 0) {
-          return textResult(
-            page.total === 0
-              ? `No scopes${appRef ? ' in this App\'s context' : ''}. Create one with hadron_create_scope; \`app\` and \`global\` are always available as the ladder\'s built-in views.`
-              : `${page.total} scope(s), none on this page.`,
-          );
-        }
-        const rendered = await renderScopes(ctx, page.items);
-        return textResult(`${page.total} scope(s)${appRef ? ' in this App\'s context' : ''}:\n\n${rendered.join('\n\n')}`);
-      } catch (e) {
-        return scopeErrorText(e);
-      }
-    },
-  );
-
-  server.tool(
-    'hadron_create_scope',
-    'Create a named search scope (spec 049): an ORDERED list of memories owned by exactly one of an organization, an Agent, or an App. Pass one owner ref, or none to own it by the active App. Every memory must be one you can read (an unreadable one reads as "no match"). Names: 1–64 of [a-z0-9_-], unique per owner; `global` and `app` are reserved. Auth: organization CONTRIBUTOR+; App / Agent ADMIN of the owning org or the owner of a user-owned one.',
-    SHAPE_HADRON_CREATE_SCOPE,
-    async ({ name, memoryUrns, description, organizationRef, agentRef, appRef }) => {
-      if (!auth.userId) return refusalResult('Not authenticated — scopes are created by a user, not an App key.');
-      const ctx = scopeCtx();
-      const owner = { organizationRef, agentRef, appRef: appRef ?? (organizationRef || agentRef ? undefined : auth.appId) };
-      if (!owner.organizationRef && !owner.agentRef && !owner.appRef) {
-        return refusalResult('[bad_user_input] No owner: pass organizationRef, agentRef or appRef, or select an App with hadron_set_active_app first.');
-      }
-      try {
-        const scope = await resolvers.Mutation.createScope({}, { input: { name, description, ...owner, memoryRefs: memoryUrns } }, ctx);
-        return textResult(`Created.\n\n${await renderScope(ctx, scope)}\n\nSelect it for searches with hadron_set_active_scope (spec 049 Phase 3) or name it per call once that lands.`);
-      } catch (e) {
-        return scopeErrorText(e);
-      }
-    },
-  );
-
-  server.tool(
-    'hadron_update_scope',
-    'Update a scope you may write (auth as hadron_create_scope): rename, re-describe, or REPLACE its ordered memory list.',
-    SHAPE_HADRON_UPDATE_SCOPE,
-    async ({ scope, name, description, memoryUrns }) => {
-      if (!auth.userId) return refusalResult('Not authenticated.');
-      const ctx = scopeCtx();
-      try {
-        const updated = await resolvers.Mutation.updateScope({}, { ref: scope, input: { name, description, memoryRefs: memoryUrns } }, ctx);
-        return textResult(`Updated.\n\n${await renderScope(ctx, updated)}`);
-      } catch (e) {
-        return scopeErrorText(e);
-      }
-    },
-  );
-
-  server.tool(
-    'hadron_delete_scope',
-    'Soft-delete a scope you may write; its name is free again at once. Deleting a scope attaches or detaches nothing — it was only ever a lens.',
-    SHAPE_HADRON_DELETE_SCOPE,
-    async ({ scope }) => {
-      if (!auth.userId) return refusalResult('Not authenticated.');
-      try {
-        await resolvers.Mutation.deleteScope({}, { ref: scope }, scopeCtx());
-        return textResult(`Scope ${scope} deleted.`);
-      } catch (e) {
-        return scopeErrorText(e);
-      }
-    },
-  );
-
-  server.tool(
-    'hadron_scope_explain',
-    'Explain what a scope resolves to FOR YOU (spec 049): the readable memories in scope order, how many were dropped for access (a count — a lens never grants and never names what you cannot read), which owner tier won when resolved by NAME in an App\'s context (App › Agent › organization, never unioned; two installed Agents each owning the name is ambiguous and you choose by id), the scopes it shadowed, and — with `loc` — which memory would win for that address.',
-    SHAPE_HADRON_SCOPE_EXPLAIN,
-    async ({ scope, name, app, loc }) => {
-      if (!auth.userId && !auth.appId) return refusalResult('Not authenticated.');
-      const ctx = scopeCtx();
-      try {
-        const ex = await resolvers.Query.scopeExplain({}, { scopeRef: scope, name, appRef: app ?? auth.appId, loc }, ctx);
-        if (!ex) return textResult(`No readable scope matches${name ? ` "${name}" in this App's context` : ''}.`);
-        const lines = [
-          `**${ex.scope.name}** resolved via ${ex.resolvedVia.toLowerCase()} owner · id ${ex.scope.id}`,
-          ...ex.memories.map((m, i) => `  ${i + 1}. ${safeEmitEntityUrnV2('memory', m.urn)}`),
-        ];
-        if (ex.droppedCount > 0) lines.push(`  (${ex.droppedCount} ${ex.droppedCount === 1 ? 'memory' : 'memories'} dropped — not readable by you)`);
-        if (ex.shadowed.length) lines.push(`shadowed: ${ex.shadowed.map((s) => `${s.id} (${resolvers.Scope.ownerType(s).toLowerCase()})`).join(', ')}`);
-        if (loc) lines.push(ex.winner ? `winner for "${loc}": ${safeEmitEntityUrnV2('memory', ex.winner.urn)}` : `winner for "${loc}": none — no readable memory in this scope holds that address`);
-        return textResult(lines.join('\n'));
-      } catch (e) {
-        return scopeErrorText(e);
-      }
-    },
-  );
+  registerScopeTools(server, { db, auth, scopeCtx, scopeErrorText });
 
   // ── Channels (spec 049 Phase 4, D-2026-09-13-006) ───────────────────────────
 
@@ -4585,6 +2844,7 @@ export function createMcpServerInstance(
         if (!clear) return refusalResult('[bad_user_input] Pass scope (an id or a name), or clear: true.');
         activeScopeId = undefined;
         await saveActiveScope(db, auth, clientKey, null);
+        if (namedSessionId) { const notStored = await persistNamed({ selectedScopeId: null }); if (notStored) return notStored; }
         const now = await mcpSearchScope(undefined, false).catch(() => null);
         return textResult(`Active scope cleared.${now ? ` Searches now run under: ${scopeNoteLine(now)}` : ''}`);
       }
@@ -4601,9 +2861,10 @@ export function createMcpServerInstance(
       }
       activeScopeId = row.id;
       await saveActiveScope(db, auth, clientKey, row.id);
+      if (namedSessionId) { const notStored = await persistNamed({ selectedScopeId: row.id }); if (notStored) return notStored; }
       mcpLog('info', 'active_scope_set', { userId: auth.userId, mcpSessionId: getSessionId(), scopeId: row.id });
       const now = await mcpSearchScope(undefined, false);
-      return textResult(`Active scope set to "${row.name}" (id ${row.id})${requestOnlyNote ? ' for this request.' : ' and stored for this client.'}${now ? `\n${scopeNoteLine(now)}` : ''}${requestOnlyNote}`);
+      return textResult(`Active scope set to "${row.name}" (id ${row.id})${requestOnlyNote ? ' for this request.' : namedSessionId ? ' and stored on your named session.' : ' and stored for this client.'}${now ? `\n${scopeNoteLine(now)}` : ''}${requestOnlyNote}`);
     },
   );
 
@@ -5965,8 +4226,8 @@ export function createMcpServerInstance(
           } catch (e) {
             // #700: a federated URN has its own typed refusal, and quotes nothing.
             if (isFederationRefusal(e)) return urnRefusalResult(e);
-            return textResult(
-              `hadron_get_nodes: "${raw}" is neither a node id nor a fully-qualified node URN (hrn:node:<root>:<memory>:<loc>). A relative or malformed ref is a caller error, not an access outcome, so it is reported here rather than in the Unavailable list.`,
+            return refusalResult(
+              'hadron_get_nodes: the ref is neither a node id nor a fully-qualified node URN (hrn:node:<root>:<memory>:<loc>). A relative or malformed ref is a caller error, not an access outcome, so it is reported here rather than in the Unavailable list.',
             );
           }
         }
@@ -10413,9 +8674,9 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
 
   server.tool(
     'hadron_start_session',
-    'Start a plain session: a record of this stint that later tool calls can name for attribution. Your CHAT SESSION (the Claude Desktop window, the Claude Code session, the IDE chat) is not this session; ending the chat does not end it, so end it with hadron_end_session. Starting a session PINS its App as the active App for this session, so no hadron_set_active_app is needed afterwards. A WORKER SESSION (a named teammate casting) is NOT started here: MCP does not bind workers (#3082, cor:agt:020:03). Passing workerRef or launchGrant is refused with MCP_WORKER_BINDING_UNSUPPORTED before anything is read or written; start the worker with the CLI (`hadron team session start --as <name> --tool <tool>`). A worker session the CLI started may still attribute your core tool calls here: pass its id as `session` on a write, or send it in the X-Hadron-Session header.',
+    'Start a plain session: a record of this stint that later tool calls can name for attribution. Your CHAT SESSION (the Claude Desktop window, the Claude Code session, the IDE chat) is not this session; ending the chat does not end it, so end it with hadron_end_session. Starting a session PINS its App as the active App for this session, so no hadron_set_active_app is needed afterwards. Pass `app` (an App id or qualified URN) to name the App in this call (#6070): it outranks a selection, which on a sessionless connection lasts only for the request that made it. A WORKER SESSION (a named teammate casting) is NOT started here: MCP does not bind workers (#3082, cor:agt:020:03). Passing workerRef or launchGrant is refused with MCP_WORKER_BINDING_UNSUPPORTED before anything is read or written; start the worker with the CLI (`hadron team session start --as <name> --tool <tool>`). A worker session the CLI started may still attribute your core tool calls here: pass its id as `session` on a write, or send it in the X-Hadron-Session header.',
     SHAPE_HADRON_START_SESSION,
-    async ({ description, type, repo, branch, prNumber, customerId, language, llmModel, family, parentSessionId, prevSessionId, workerRef: givenWorkerRef, reportsTo, force, launchGrant }) => {
+    async ({ description, app: givenApp, type, repo, branch, prNumber, customerId, language, llmModel, family, parentSessionId, prevSessionId, workerRef: givenWorkerRef, reportsTo, force, launchGrant }) => {
       // #3082 (V7 R2, cor:agt:020:03): MCP does not bind workers. This is the FIRST statement: judged before the App
       // selection is restored, before any worker or grant lookup and before startSession, so it is identical whether the
       // worker or the grant exists (no oracle) and writes no session, hold, supersede, claim or consumed grant. It covers
@@ -10447,10 +8708,25 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
       // id/URN forms retain their own shape dispatch. Plain sessions still need
       // the existing App-selection behavior.
       restoreSelectedApp();
-      // #3082: every session started here is plain, so the App must be selected (the self-describing workerRef
-      // exemption of #1005 and #1597 went with the worker binding).
-      const appScopeError = requireAppScope();
-      if (appScopeError) return appScopeError;
+      // #6070 (cor:acl:020:01 step 0): an App named in the call needs no selection, and outranks one. It is judged by the
+      // resolver's appRef gate below (the participation gate as the caller stands now; an App key only its own App), so
+      // skipping the selection check here admits nothing the GraphQL door does not. A blank argument reads as absent.
+      const appArg = givenApp != null && givenApp.trim() !== '' ? givenApp.trim() : undefined;
+      // #3082: every session started here is plain, so without `app` the App must be selected (the self-describing
+      // workerRef exemption of #1005 and #1597 went with the worker binding).
+      if (!appArg) {
+        const appScopeError = requireAppScope();
+        // #6070: the ambiguity refusal says the in-call argument exists, so a caller whose selection cannot outlive its
+        // request (sessionless, no stored selection) is not left with only the route that cannot work for it.
+        if (appScopeError) {
+          return {
+            ...appScopeError,
+            content: appScopeError.content.map((c, i) => (i === 0
+              ? { ...c, text: `${c.text} hadron_start_session also takes \`app\` (an App id or URN) to name the App in this call.` }
+              : c)),
+          };
+        }
+      }
 
       // #940: delegate to the GraphQL resolver (findings:node-write-surface-
       // invariants — MCP tools delegate, never re-implement), so the worker
@@ -10474,11 +8750,33 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
         organizationId: auth.organizationId ?? undefined,
       };
       try {
+        // #6070 (cor:acl:020:01: two references that disagree are refused with both named, never silently picked): a
+        // session this sessionless request NAMES (X-Hadron-Session) is a reference that carries its App. An `app`
+        // naming another App is refused before anything is written. Judged AFTER the argument's own gate, so an App the
+        // caller cannot reach answers the one unknown-App refusal and is never named back.
+        if (appArg && namedSessionId) {
+          const argAppId = await resolveStartSessionAppRef(mcpCtx, appArg);
+          const named = await db.session.findUnique({ where: { id: namedSessionId }, select: { id: true, handle: true, appId: true } });
+          if (named?.appId && named.appId !== argAppId) {
+            const apps = await db.app.findMany({ where: { id: { in: [argAppId, named.appId] } }, select: { id: true, urn: true } });
+            const urnOf = (id: string) => apps.find((a) => a.id === id)?.urn ?? id;
+            const namedLabel = named.handle ? `${named.id} (${named.handle})` : named.id;
+            return {
+              ...refusalResult(
+                `[${SESSION_APP_CONFLICT}] The app argument names ${urnOf(argAppId)}, but this request also names session ` +
+                  `${namedLabel}, which is in ${urnOf(named.appId)}. Name one App: drop \`app\` to start in the named session's App, ` +
+                  'or send this call without the session name to start in the App you named. Nothing was written.',
+              ),
+              structuredContent: { error: { code: SESSION_APP_CONFLICT, message: 'The app argument and the named session name different Apps.' } },
+            };
+          }
+        }
         const session = await resolvers.Mutation.startSession(
           {},
           {
             input: {
               id: generateId(),
+              appRef: appArg,
               type: type ?? undefined,
               plan: description,
               repo: repo ?? undefined,
@@ -10498,7 +8796,12 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
         );
 
         const receipt = await bindReceipt(session, mcpCtx);
-        return textResult(`Session started: ${session.id}\n> ${description}${receipt}`);
+        // #5857: the friendly handle the server minted, so a chat on a sessionless connection can name this session
+        // (`session`, or the X-Hadron-Session header) without carrying the id.
+        const handleLine = (session as { handle?: string | null }).handle
+          ? `\nHandle: ${(session as { handle?: string | null }).handle} (the id or this handle names the session in \`session\`)`
+          : '';
+        return textResult(`Session started: ${session.id}${handleLine}\n> ${description}${receipt}`);
       } catch (e) {
         return toolErrorResult(e, () => `Error: ${e instanceof Error ? e.message : 'session start failed'}`, 'hadron_start_session');
       }
@@ -10832,7 +9135,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
               appId: true, workerId: true,
               // #1617: the liveness inputs, so each open row can say whether it
               // is live and when it lapses — before a post is refused, not after.
-              updatedAt: true, autoExpiredAt: true, expiresAt: true,
+              updatedAt: true, autoExpiredAt: true, handle: true, expiresAt: true,
             },
           });
           const count = await tx.session.count({ where });
@@ -10956,6 +9259,8 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
         return (
           `- session ${s.id}${s.endedAt ? ' [ENDED]' : ''}${s.workerId ? ' (worker session id; pass as `session` on a write to attribute it)' : ' (session id)'}\n` +
           (s.endedAt ? `    ended: ${s.endedAt.toISOString()} · end reason: ${sessionEndReason(s)}\n` : '') +
+          // #5857: the server-minted handle that names this session on a sessionless connection (open sessions only).
+          (!s.endedAt && s.handle ? `    handle: ${s.handle} (the id or this handle names the session in \`session\`)\n` : '') +
           // The un-bound case is the one worth calling out: it is the shape in
           // which a team-chat post silently lands under the human's name.
           (worker
@@ -12807,1215 +11112,9 @@ function ageOf(at: Date, now: Date = new Date()): string {
   return server;
 }
 
-// ---------------------------------------------------------------------------
-// Transport management — one transport per MCP session
-// ---------------------------------------------------------------------------
-
-type ActiveMcpTransport = {
-  transport: StreamableHTTPServerTransport;
-  /** Mutated only while holding this transport's request lock. */
-  auth: AuthContext;
-  /**
-   * Settled by the previous POST after BOTH role refresh and dispatch.
-   * Auth is captured by every tool closure, so those two steps are one
-   * authorization critical section rather than independent operations.
-   */
-  requestTail: Promise<void>;
-  /** #2261: tagged key of the credential that opened this transport (`mcpPrincipalKey`). */
-  principalKey: string;
-  /**
-   * #2261: requests holding this transport right now, counted off the Node response (arrival to `close`/`finish`),
-   * so a GET/SSE stream, a POST queued behind `requestTail` and a still-open response all pin it.
-   */
-  inFlight: number;
-  /**
-   * #3797: the held `GET /mcp` SSE responses on this transport (added when the stream opens, dropped when it
-   * ends). A held stream pins `inFlight` for its whole life, so shutdown must end these first and only then wait
-   * for the POSTs that are genuinely in flight.
-   */
-  streams: Set<Response>;
-  /** #2261: arrival or completion time of the latest request (epoch ms). */
-  lastActivityAt: number;
-};
-
-const transports = new Map<string, ActiveMcpTransport>();
-
-/**
- * #2261: new-session capacity reserved by initializes that have authenticated but not yet registered, per
- * principal key. A reservation is taken synchronously (no await between the cap check and the increment),
- * so concurrent initializes cannot jointly exceed the cap, and is released exactly once: on conversion to a
- * registered entry, on any exit of the handler, or when the response ends, whichever comes first.
- */
-const mcpSessionReservations = new Map<string, number>();
-
-/** Marks one more request in flight on `active`; the returned function releases it (idempotent). */
-function holdMcpTransport(active: ActiveMcpTransport, res: Response): () => void {
-  active.inFlight += 1;
-  active.lastActivityAt = Date.now();
-  return releaseOnceOnResponseEnd(res, () => {
-    active.inFlight -= 1;
-    active.lastActivityAt = Date.now();
-  });
-}
-
-/**
- * Drops a transport from the registry synchronously (so its capacity frees at once), then closes it.
- * Same cleanup as `onclose`/DELETE via `unregisterMcpTransport`; connection-local state only, never the durable
- * worker Session or its hold.
- */
-function evictMcpTransport(sessionId: string, active: ActiveMcpTransport, reason: 'idle' | 'cap'): void {
-  if (transports.get(sessionId) !== active) return;
-  unregisterMcpTransport(sessionId, active.transport);
-  mcpLog('info', 'mcp_transport_evicted', { mcpSessionId: sessionId, reason, principalKey: active.principalKey });
-  void active.transport.close().catch(() => undefined);
-}
-
-/**
- * #3797: at the end of the stopping drain window, close every registered MCP transport so a held `GET /mcp` stream
- * cannot keep `httpServer.close()` (and so the process) open to the hard deadline.
- *
- * Order matters. A held GET stream pins `inFlight` for its whole life, so waiting for `inFlight` to reach 0 first
- * would never finish: the held GET streams are ended FIRST, then each transport waits for the requests genuinely in
- * flight on it (a POST is never cut, bounded by the caller's hard deadline), and only then is it unregistered and
- * closed (`transport.close()` ends every response on it). Connection-local state only, the same cleanup as
- * `evictMcpTransport`: the durable worker Session and its hold are never touched (cor:agt:020:03; clients re-attribute
- * through `X-Hadron-Session`). The synchronous part (ending the streams) runs before the first await.
- */
-export async function closeMcpTransportsForShutdown(): Promise<number> {
-  const entries = [...transports];
-  for (const [, active] of entries) {
-    for (const res of [...active.streams]) {
-      if (!res.writableEnded) res.end();
-    }
-  }
-  await Promise.all(entries.map(async ([sid, active]) => {
-    while (active.inFlight > 0) {
-      // A GET still authenticating when the first pass ran registers its stream afterwards and pins `inFlight`
-      // until the client leaves; end whatever has registered since, every tick.
-      for (const res of [...active.streams]) {
-        if (!res.writableEnded) res.end();
-      }
-      await new Promise<void>((resolve) => setTimeout(resolve, 25));
-    }
-    if (transports.get(sid) === active) {
-      unregisterMcpTransport(sid, active.transport);
-      mcpLog('info', 'mcp_transport_evicted', { mcpSessionId: sid, reason: 'shutdown', principalKey: active.principalKey });
-    }
-    await active.transport.close().catch(() => undefined);
-  }));
-  return entries.length;
-}
-
-/**
- * Idle rule (distinct from the cap rule): a transport is evicted when it has NO request in flight AND has been
- * quiet longer than the TTL. Re-checked per entry immediately before eviction, synchronously, so a request that
- * arrives between the scan and the close wins.
- */
-export function sweepIdleMcpTransports(now: number = Date.now()): number {
-  const ttl = idleTtlMs();
-  let evicted = 0;
-  for (const [sid, active] of [...transports]) {
-    if (active.inFlight === 0 && now - active.lastActivityAt > ttl) {
-      evictMcpTransport(sid, active, 'idle');
-      evicted += 1;
-    }
-  }
-  return evicted;
-}
-
-/**
- * #2261 cap rule (distinct from the idle rule): reserve one new-session slot for `principalKey`, evicting that
- * principal's least-recently-active transport WITH NOTHING IN FLIGHT to make room, without waiting for the TTL.
- * Nothing awaits between the count and the reservation, so concurrent initializes cannot jointly exceed the cap.
- * When every live transport of the principal is in flight (or reserved), answers 429 and returns null: no live
- * request is ever evicted. Release the returned function on conversion; it also fires when the response ends.
- */
-/** Whether the response ended or died BEFORE this handler started to answer it (nothing legitimate ends first). */
-function isResponseTerminal(res: Response): boolean {
-  return res.destroyed || res.writableEnded;
-}
-
-/** Whether the client went away: the socket is gone and the response never finished normally. */
-function isResponseAborted(res: Response): boolean {
-  return res.destroyed && !res.writableFinished;
-}
-
-/** A held new-session slot; see `reserveMcpSession`. */
-export type McpSessionReservation = {
-  /** Registers the slot: true once, false if it was cancelled or the response is already terminal. */
-  convert(): boolean;
-  /** Gives the slot back on a failure path; idempotent, and a later convert() is refused. */
-  cancel(): void;
-};
-
-export function reserveMcpSession(principalKey: string, res: Response): McpSessionReservation | null {
-  // `close`/`finish` events do not replay: a response that ended while authentication was awaited has already
-  // fired them, so listeners attached below would never run. Check the terminal state directly (review, Andi P2).
-  if (isResponseTerminal(res)) return null;
-  const cap = maxSessionsPerPrincipal();
-  const live = (): number => {
-    let n = mcpSessionReservations.get(principalKey) ?? 0;
-    for (const a of transports.values()) if (a.principalKey === principalKey) n += 1;
-    return n;
-  };
-  while (live() >= cap) {
-    let oldest: [string, ActiveMcpTransport] | null = null;
-    for (const entry of transports) {
-      const [, a] = entry;
-      if (a.principalKey !== principalKey || a.inFlight > 0) continue;
-      if (!oldest || a.lastActivityAt < oldest[1].lastActivityAt) oldest = entry;
-    }
-    if (!oldest) {
-      res.setHeader('Retry-After', String(CAP_RETRY_AFTER_SECONDS));
-      res.status(429).json({
-        jsonrpc: '2.0',
-        error: { code: -32000, message: `Too many open MCP sessions for this credential (limit ${cap}). Close one and retry.` },
-        id: null,
-      });
-      return null;
-    }
-    evictMcpTransport(oldest[0], oldest[1], 'cap');
-  }
-  mcpSessionReservations.set(principalKey, (mcpSessionReservations.get(principalKey) ?? 0) + 1);
-  // Terminal state: `held` ends exactly once, as `converted` (registered) or `cancelled` (the response ended first).
-  // A suspended initialize whose response already ended must NOT register afterwards: its slot was freed.
-  let state: 'held' | 'converted' | 'cancelled' = 'held';
-  const free = (): void => {
-    const left = (mcpSessionReservations.get(principalKey) ?? 1) - 1;
-    if (left <= 0) mcpSessionReservations.delete(principalKey);
-    else mcpSessionReservations.set(principalKey, left);
-  };
-  const cancel = (): void => {
-    if (state !== 'held') return;
-    state = 'cancelled';
-    free();
-  };
-  // A normal `finish` is NOT a cancellation: the initialize response is written before the handler converts.
-  res.once('close', () => {
-    if (isResponseAborted(res)) cancel();
-  });
-  return {
-    convert(): boolean {
-      // A terminal response whose event was missed must not convert either (belt and braces with the listeners).
-      if (state === 'held' && isResponseAborted(res)) cancel();
-      if (state !== 'held') return false;
-      state = 'converted';
-      free();
-      return true;
-    },
-    cancel,
-  };
-}
-
-let mcpTransportSweepTimer: NodeJS.Timeout | null = null;
-
-/** Starts the idle-transport sweep on its OWN timer (not the session reaper's, so one flag cannot disable both). */
-export function startMcpTransportSweepLoop(): void {
-  if (mcpTransportSweepTimer) return;
-  mcpTransportSweepTimer = setInterval(() => {
-    try {
-      sweepIdleMcpTransports();
-    } catch (err) {
-      mcpLog('error', 'mcp_transport_sweep_failed', { message: err instanceof Error ? err.message : String(err) });
-    }
-  }, SWEEP_INTERVAL_MS);
-  mcpTransportSweepTimer.unref?.();
-}
-
-/** Stops the sweep (server shutdown). */
-export function stopMcpTransportSweepLoop(): void {
-  if (mcpTransportSweepTimer) clearInterval(mcpTransportSweepTimer);
-  mcpTransportSweepTimer = null;
-}
-
-/** Test seam: sweep as of `now`. */
-export async function sweepIdleMcpTransportsForTests(now: number): Promise<number> {
-  const n = sweepIdleMcpTransports(now);
-  await new Promise((r) => setTimeout(r, 25)); // let the closes settle
-  return n;
-}
-
-/** Test seam: a snapshot of the registry and the per-session side maps. */
-export function mcpTransportStateForTests(): {
-  sessionIds: string[];
-  entries: Record<string, { inFlight: number; lastActivityAt: number; principalKey: string }>;
-  reservations: number;
-  sweepTimerRunning: boolean;
-  sideMapKeys: { activeApp: string[]; workerSessions: string[]; sharedConnections: string[]; actorsSeen: string[] };
-} {
-  const entries: Record<string, { inFlight: number; lastActivityAt: number; principalKey: string }> = {};
-  for (const [sid, a] of transports) entries[sid] = { inFlight: a.inFlight, lastActivityAt: a.lastActivityAt, principalKey: a.principalKey };
-  let reservations = 0;
-  for (const n of mcpSessionReservations.values()) reservations += n;
-  return {
-    sessionIds: [...transports.keys()],
-    entries,
-    reservations,
-    sweepTimerRunning: mcpTransportSweepTimer !== null,
-    sideMapKeys: {
-      activeApp: [...activeAppByMcpSession.keys()],
-      workerSessions: [...workerSessionsByMcpSession.keys()],
-      sharedConnections: [...sharedMcpConnections.keys()],
-      actorsSeen: [...actorsSeenByMcpSession.keys()],
-    },
-  };
-}
-
-/**
- * Spec 026 — per-MCP-session active App, used by both regime (b)
- * (directory-aware, seeded from `initialize` capability parameter) and
- * regime (c) (session-scoped, set by the `hadron_set_active_app` tool).
- * Keyed by transport `sessionId`. Cleaned up in `transport.onclose`
- * alongside `transports.delete(sid)`. Single-replica only per spec 026
- * §Clarifications Q3; horizontal scale-out requires either sticky
- * sessions or persistent `McpSessionState` first.
- */
-/**
- * #1009 — when this process last answered a stale `Mcp-Session-Id` with the
- * recovery 404, or `null` if it never has.
- *
- * The reconnect that matters is a two-request exchange with nothing linking its
- * halves: the stale call carries a session id we reject, and the client's
- * re-`initialize` deliberately carries NO session header. The 404 is answered
- * before auth is resolved (by design — learning "session not found" needs no
- * credential), so there is no principal to correlate on either.
- *
- * So the correlation is at PROCESS level: if this server has recently had to
- * tell someone their session is gone, it is serving clients that had sessions
- * before — the post-restart state — and a session opened inside that window is
- * very likely a revival.
- *
- * A HEURISTIC, and deliberately biased toward false POSITIVES: the cost of
- * wrongly mentioning a reconnect is one extra sentence to a caller who had no
- * selection to lose, while the cost of missing one is the original bug, where
- * the agent concludes its client is broken. The reconnect note is worded to
- * stay true under a false positive ("if you had selected…"), which is what
- * makes that trade safe.
- */
-let lastStaleSessionAt: number | null = null;
-
-/** How long after a stale-session 404 a new session still reads as a revival. */
-const RECONNECT_CORRELATION_WINDOW_MS = 5 * 60 * 1000;
-
-/** Whether a session opening right now plausibly replaces one this process lost. */
-function isLikelyReconnect(presentedStaleSessionId: string | undefined): boolean {
-  // A client that re-initialized while still sending its old session id is
-  // certain, not heuristic — a known session returned long before this point.
-  if (presentedStaleSessionId) return true;
-  if (lastStaleSessionAt === null) return false;
-  return Date.now() - lastStaleSessionAt <= RECONNECT_CORRELATION_WINDOW_MS;
-}
-
-/** Test seam: forget any observed stale-session 404 (see the heuristic above). */
-export function __resetReconnectCorrelationForTests(): void {
-  lastStaleSessionAt = null;
-}
-
-const activeAppByMcpSession = new Map<
-  string,
-  { appId: string; organizationId: string | null }
->();
-
-/**
- * DAC (Holger, 2026-10-05; #1610 follow-on): the Hadron sessions
- * `hadron_start_session` bound on this MCP connection, oldest first. Later
- * requests on the connection write as the bound Worker / Agent, re-validated
- * every time through the same ownership check as the X-Hadron-Session header,
- * so a session that has since ended or changed hands stops attributing at
- * once. An explicit header, or a tool call's own `session` argument, wins. Per
- * transport, like the active App: a reconnect starts unbound until the client
- * starts or names a session again.
- *
- * A LIST, not one id (#1701): a desktop host can carry several chat sessions
- * over ONE MCP connection, each binding its own worker. Keeping only the last
- * bind credited every chat session's writes to whoever bound last (Gil's node
- * read "Created by: worker Cody"). With every binding kept, a connection whose
- * live bindings name more than one actor is AMBIGUOUS, and a write that does
- * not say which caller it is gets refused rather than guessed at.
- */
-const workerSessionsByMcpSession = new Map<string, string[]>();
-
-/**
- * Connections that may be shared: ones on which two different actors have
- * EVER been bound, overlapping or not (PR #1702 reviews, Codex P1 twice).
- * Sticky until the transport goes away.
- *
- * Ending a Hadron session does not end the chat session that drove it, so
- * the live-binding list proves nothing about who is still calling. Chat A
- * binds Iris and ends it, chat B binds Dara, and A's next unnamed write looks
- * EXACTLY like one chat session that switched from Iris to Dara: the server
- * cannot tell the two apart, so it must not pick one. On a connection in this
- * set, a caller whose session has ended is one more possible caller, its
- * actor nobody, so an unnamed write is refused while any worker or agent
- * binding is live, and the caller must name its session. The price is that a
- * single chat session that switches workers names its session too. Re-binding
- * the SAME worker (a rotation) never marks a connection.
- */
-const sharedMcpConnections = new Set<string>();
-
-/** Every actor ever bound on a connection, keyed by {@link actorKey}. */
-const actorsSeenByMcpSession = new Map<string, Set<string>>();
-
-/**
- * Record a session bound on this connection (#1701: appended, never
- * replacing). A plain session is recorded too: its actor is nobody, and it
- * counts as one more candidate when the connection's bindings are compared.
- *
- * UNCAPPED on purpose (PR #1702 review, Codex P2): a cap that dropped the
- * oldest entry could drop a LIVE binding — bind A, then supersede B's session
- * 32 times — and hand A's chat session's writes to B, the very failure this
- * list exists to prevent. The list stays short without one: each bind runs
- * liveConnectionBindings for its receipt, and every header-less request runs
- * it before dispatch, and both prune the entries that no longer validate. So
- * the list holds the connection's live bindings plus at most the one being
- * added. A superseded session is ended, so it validates no longer.
- */
-function rememberConnectionBinding(
-  mcpSessionId: string,
-  hadronSessionId: string,
-  actor: { workerId: string | null; agentId: string | null },
-): void {
-  const list = (workerSessionsByMcpSession.get(mcpSessionId) ?? []).filter((id) => id !== hadronSessionId);
-  list.push(hadronSessionId);
-  workerSessionsByMcpSession.set(mcpSessionId, list);
-  const seen = actorsSeenByMcpSession.get(mcpSessionId) ?? new Set<string>();
-  seen.add(actorKey(actor));
-  actorsSeenByMcpSession.set(mcpSessionId, seen);
-  if (seen.size > 1) sharedMcpConnections.add(mcpSessionId);
-}
-
-/**
- * The connection's bindings that still validate, oldest first, pruning the
- * rest from the map. One validation per remembered session, each through the
- * shared {@link validateSessionBinding} gate.
- */
-async function liveConnectionBindings(
-  mcpSessionId: string,
-  principal: AuthContext,
-): Promise<Array<{ sessionId: string; actor: { workerId: string | null; agentId: string | null } }>> {
-  const remembered = workerSessionsByMcpSession.get(mcpSessionId);
-  if (!remembered?.length) return [];
-  const live = [];
-  for (const id of remembered) {
-    const valid = await validateSessionBinding(db, principal, id);
-    if (valid) live.push(valid);
-  }
-  if (live.length) workerSessionsByMcpSession.set(mcpSessionId, live.map((b) => b.sessionId));
-  else workerSessionsByMcpSession.delete(mcpSessionId);
-  return live;
-}
-
-/**
- * Is the next unnamed write on this connection ambiguous? It is when its live
- * bindings name more than one actor, or when the connection is known shared
- * and any live binding names a worker or agent, since "a caller whose session
- * ended" (nobody) is then a candidate too. Never ambiguous with no live
- * binding: every candidate is nobody.
- */
-function connectionIsAmbiguous(
-  mcpSessionId: string,
-  live: Array<{ actor: { workerId: string | null; agentId: string | null } }>,
-): boolean {
-  if (!live.length) return false;
-  if (distinctActorCount(live) > 1) return true;
-  return sharedMcpConnections.has(mcpSessionId) && live.some((b) => b.actor.workerId || b.actor.agentId);
-}
-
-/** One actor's identity for comparison: its Worker and Agent ids ("/" for nobody). */
-function actorKey(actor: { workerId: string | null; agentId: string | null }): string {
-  return `${actor.workerId ?? ''}/${actor.agentId ?? ''}`;
-}
-
-/** The distinct Worker / Agent identities among a set of bindings. */
-function distinctActorCount(bindings: Array<{ actor: { workerId: string | null; agentId: string | null } }>): number {
-  return new Set(bindings.map((b) => actorKey(b.actor))).size;
-}
-
-/**
- * Publish the connection's bound actor for this request (DAC). A request that
- * NAMES a session in X-Hadron-Session has spoken for itself even when that
- * header failed validation: it then writes as nobody, never as the
- * connection's worker (#1665 review).
- *
- * #1701: when the live bindings name more than one actor, nothing here can
- * tell which chat session sent the request, so it publishes an AMBIGUOUS
- * actor (nobody, with the candidates) and the per-tool gate in
- * createMcpServerInstance decides: a call naming its `session` proceeds as
- * that session, a writing call without one is refused SESSION_AMBIGUOUS.
- */
-async function publishConnectionActor(mcpSessionId: string, presented: AuthContext, headerPresented: boolean): Promise<void> {
-  if (headerPresented || presented.sessionId) return;
-  const live = await liveConnectionBindings(mcpSessionId, presented);
-  if (!live.length) return;
-  if (connectionIsAmbiguous(mcpSessionId, live)) {
-    publishAmbiguousActor(live.map((b) => b.sessionId));
-    return;
-  }
-  publishActor(live[live.length - 1].actor);
-}
-
-function respondMcpSessionNotFound(res: Response): void {
-  res.status(404).json({
-    jsonrpc: '2.0',
-    error: { code: -32001, message: 'Session not found' },
-    id: null,
-  });
-}
-
-/** A transport session belongs to the principal that authenticated its initialize request. */
-function sameMcpPrincipal(bound: AuthContext, presented: AuthContext): boolean {
-  if (bound.userId) return presented.userId === bound.userId && !presented.impersonation;
-  // An App key's scopes distinguish keys of one App (#1749): a transport belongs to the EXACT key that opened it, so a
-  // returning request signed with another key of the same App can borrow neither its scope, its proof identity nor its audit.
-  if (bound.appKeyId) return presented.appKeyId === bound.appKeyId && !presented.userId;
-  if (bound.appId) return presented.appId === bound.appId && !presented.userId;
-  return !!bound.clientId && presented.clientId === bound.clientId;
-}
-
-/** Reuse the initialization 401 challenge for every known-session request. */
-function respondMcpAuthenticationRequired(req: Request, res: Response): void {
-  const origin = getServerOrigin(req);
-  if (!origin) {
-    res.status(400).json({ error: 'Missing Host header' });
-    return;
-  }
-  const prmUrl = `${origin}/.well-known/oauth-protected-resource`;
-  res.setHeader(
-    'WWW-Authenticate',
-    `Bearer realm="hadron", error="invalid_token", resource_metadata="${prmUrl}"`,
-  );
-  res.status(401).json({ error: 'Authentication required' });
-}
-
-/**
- * #5097 (hrn:node:hadronmemory.com:specs:cor:api:010:01, Decided: "Refuse"): a principal whose only platform role is
- * BILLING does the two ledger writes on GraphQL and nothing else, so `/mcp` refuses it with the ordinary 403 on every
- * path that resolves a credential: a new connection, each request on an open one, and sessionless serving. Answers
- * and returns true when it refused.
- */
-function refuseBillingOnlyMcp(auth: AuthContext, res: Response): boolean {
-  if (!isBillingOnlyPrincipal(auth)) return false;
-  res.status(403).json({ error: 'Forbidden', code: 'FORBIDDEN' });
-  return true;
-}
-
-/**
- * A session ID routes to a transport; it never authenticates its bearer. The
- * bearer must still be live, MCP-scoped, and bound to this transport's principal.
- * Recheck the exact transport after credential resolution, which may await DB.
- *
- * Exported for the #4471 pin (mcp/authStoreBusy4471.test.ts). The catch below is an
- * UNTYPED catch-all that predates #4471 and swallows every rejection identically —
- * so a busy store answers the fixed 503 whether the middleware threw the typed
- * AuthStoreBusyError or the raw driver error; that surface is unchanged by construction.
- */
-export async function authenticateBoundMcpSession(
-  req: Request,
-  res: Response,
-  sessionId: string,
-  active: ActiveMcpTransport,
-): Promise<AuthContext | null> {
-  let presented: AuthContext;
-  try {
-    presented = (await resolveCredentialContextWithStatus(req, db)).auth;
-  } catch {
-    res.status(503).json({ error: 'Authentication temporarily unavailable' });
-    return null;
-  }
-  if (transports.get(sessionId) !== active) {
-    respondMcpSessionNotFound(res);
-    return null;
-  }
-  if (presented.impersonation || (!presented.userId && !presented.appId && !presented.clientId)) {
-    respondMcpAuthenticationRequired(req, res);
-    return null;
-  }
-  const surfaceRefusal = oauthSurfaceRefusal(presented, 'mcp');
-  if (surfaceRefusal) {
-    res.setHeader('WWW-Authenticate', 'Bearer error="insufficient_scope", scope="mcp"');
-    res.status(403).json({
-      error: oauthSurfaceRefusalMessage(surfaceRefusal, 'This OAuth credential does not grant MCP access'),
-      code: 'FORBIDDEN',
-      ...surfaceRefusal,
-    });
-    return null;
-  }
-  if (!sameMcpPrincipal(active.auth, presented)) {
-    // A foreign principal's session ID is indistinguishable from a missing one.
-    respondMcpSessionNotFound(res);
-    return null;
-  }
-  // #5097: judged on the PRESENTED credential's current roles, so a connection opened before its user became
-  // billing-only is refused on its next request. After the principal check, so a billing-only key learns nothing
-  // about another principal's live session id (it gets the same 404 as an unknown one).
-  if (refuseBillingOnlyMcp(presented, res)) return null;
-  try {
-    await bindPresentedSession(req, db, presented);
-  } catch (error) {
-    if (!respondSessionSuperseded(res, error)) res.status(503).json({ error: 'Authentication temporarily unavailable' });
-    return null;
-  }
-  return presented;
-}
-
-/**
- * Remove state owned by one concrete transport. Session IDs can be reused by
- * a reconnecting initialize request while an older transport is still closing;
- * cleanup from the old instance must never erase that replacement's state.
- */
-function unregisterMcpTransport(
-  sessionId: string,
-  transport: StreamableHTTPServerTransport,
-): boolean {
-  const registered = transports.get(sessionId);
-  if (registered && registered.transport !== transport) return false;
-  transports.delete(sessionId);
-  activeAppByMcpSession.delete(sessionId);
-  workerSessionsByMcpSession.delete(sessionId);
-  sharedMcpConnections.delete(sessionId);
-  actorsSeenByMcpSession.delete(sessionId);
-  sessionKeyCache.evict(`mcp:${sessionId}`);
-  return true;
-}
-
-/**
- * Handle MCP requests on the Express /mcp endpoint.
- * Authenticates via Bearer token, creates or reuses transport sessions.
- */
-export async function handleMcpRequest(req: Request, res: Response): Promise<void> {
-  try { await dispatchMcpRequest(req, res); }
-  catch (error) { if (!respondSessionSuperseded(res, error)) throw error; }
-}
-
-async function dispatchMcpRequest(req: Request, res: Response): Promise<void> {
-  // Recheck the presented credential for each request on an existing transport.
-  // Its principal was captured at initialization, while platform roles must
-  // still be refreshed before every tool-dispatch POST (#1251).
-  const sessionId = req.headers['mcp-session-id'] as string | undefined;
-
-  if (sessionId && transports.has(sessionId)) {
-    const active = transports.get(sessionId)!;
-    // #2261: from ARRIVAL (before any queueing) until the response ends. A handler returning is not the release
-    // signal: an SSE stream outlives it. Only a throw needs the explicit release (no response may ever end then).
-    const releaseHold = holdMcpTransport(active, res);
-    try {
-      await handleKnownMcpSession(req, res, sessionId, active);
-    } catch (err) {
-      releaseHold();
-      throw err;
-    }
-    return;
-  }
-  return handleUnknownOrNewMcpSession(req, res, sessionId);
-}
-
-async function handleKnownMcpSession(
-  req: Request,
-  res: Response,
-  sessionId: string,
-  active: ActiveMcpTransport,
-): Promise<void> {
-  // Streamable HTTP GET opens the transport's long-lived SSE channel. Its
-  // handleRequest promise lasts for the stream lifetime, so putting it in
-  // the POST queue would prevent every later tool call from ever reaching
-  // role refresh or dispatch. GET does not dispatch role-gated tools and
-  // therefore does not mutate the shared authorization snapshot.
-  if (req.method === 'GET') {
-    if (!(await authenticateBoundMcpSession(req, res, sessionId, active))) return;
-    // #3797: tracked so the end of the stopping drain window can end it (closeMcpTransportsForShutdown).
-    active.streams.add(res);
-    releaseOnceOnResponseEnd(res, () => active.streams.delete(res));
-    await active.transport.handleRequest(req, res, req.body);
-    return;
-  }
-
-  const previousRequest = active.requestTail;
-  let releaseRequest!: () => void;
-  active.requestTail = new Promise<void>((resolve) => {
-    releaseRequest = resolve;
-  });
-  await previousRequest;
-  try {
-    // A request may have queued before another request invalidated and
-    // closed this transport. It must not dispatch through the stale object.
-    if (transports.get(sessionId) !== active) {
-      respondMcpSessionNotFound(res);
-      return;
-    }
-    let roles: Awaited<ReturnType<typeof getCurrentUserRoles>>;
-    try {
-      roles = await getCurrentUserRoles(db, active.auth);
-    } catch {
-      // Express 4 does not forward a rejected async handler. Fail this request
-      // closed and explicitly rather than either dispatching with cached roles
-      // or leaving the client hanging on a database failure.
-      mcpLog('error', 'mcp_role_refresh_failed', {
-        mcpSessionId: sessionId,
-        userId: active.auth.userId,
-      });
-      res.status(503).json({ error: 'Authentication temporarily unavailable' });
-      return;
-    }
-
-    // DELETE and transport.onclose do not enter this POST queue. Either can
-    // unregister the session while the database lookup above is in flight,
-    // so revalidate the exact transport after that await and immediately
-    // before mutating its captured auth or dispatching through it.
-    if (transports.get(sessionId) !== active) {
-      respondMcpSessionNotFound(res);
-      return;
-    }
-
-    if (roles === null) {
-      // Account deletion revokes self-contained JWTs per request. Apply the
-      // same liveness contract to an already-open MCP transport: zero roles
-      // is a valid ordinary user, while a missing live user is no principal.
-      unregisterMcpTransport(sessionId, active.transport);
-      await active.transport.close();
-      res.status(401).json({ error: 'Authentication required' });
-      return;
-    }
-
-    // Credential validation shares this lock with role refresh and dispatch:
-    // a queued request may never borrow the prior request's bearer.
-    const presented = await authenticateBoundMcpSession(req, res, sessionId, active);
-    if (!presented) return;
-    // Credential resolution re-reads the live user after the liveness check
-    // above. A demotion between those reads must win before tool dispatch.
-    active.auth.roles = presented.roles ?? [];
-    active.auth.limiterIdentity = presented.limiterIdentity;
-    // #2123: every principal's session-sensitive consumers receive THIS
-    // request's binding result, under the same credential/request lock through
-    // dispatch. Keep initialization refusal and retained actor state intact.
-    active.auth.requestSession = { sessionId: presented.sessionId, refused: presented.sessionBindingRefused === true };
-    await publishConnectionActor(sessionId, presented, req.headers['x-hadron-session'] !== undefined);
-    await active.transport.handleRequest(req, res, req.body);
-  } finally {
-    releaseRequest();
-  }
-}
-
-/** An unknown or absent session id: answer the stale-id 404, or authenticate and open a new session. */
-async function handleUnknownOrNewMcpSession(req: Request, res: Response, sessionId: string | undefined): Promise<void> {
-  const held: { reservation?: McpSessionReservation } = {};
-  try {
-    await openOrRejectMcpSession(req, res, sessionId, held);
-  } finally {
-    // Every exit gives an unconverted slot back: a throw (Express 4 never answers a rejected async handler, so the
-    // response may stay open long after) or any early return. A converted reservation ignores this.
-    held.reservation?.cancel();
-  }
-}
-
-/**
- * #2605: what a request needs settled about its principal before a server instance is built for it: the App the
- * credential resolves to, the key its selections are stored under, and its re-authorized stored selections applied to
- * `auth`. ONE function for both serving modes (a connection being opened, and a sessionless request), so the
- * precedence below cannot drift between them. Mutates `auth` in place.
- *
- * `opened` is the connection being opened, or null for a sessionless request. Its two log lines record an event that
- * happens once per connection; per request they would repeat on every call and say nothing.
- */
-async function prepareMcpPrincipal(
-  req: Request,
-  auth: AuthContext,
-  opened: { isReconnect: boolean } | null,
-): Promise<{ cachedAppResolution: AppResolution | null; clientKey: string | null; restored: RestoredMcpSelection }> {
-  // Spec 025 / 026 — App-identification resolution at the MCP boundary for
-  // user-credential callers (userId set, appId not set; JWT or
-  // hdr_user_<…> Bearer). App-key callers already have appId populated by
-  // the middleware and skip this block.
-  //
-  // **Spec-026 change** (relative to spec-025):
-  // - The legacy `multiple_apps_resolved` HTTP 409 NO LONGER fires here at
-  //   session-init time. Spec 026 requires multi-App sessions to OPEN so
-  //   the user can call `hadron_list_apps` + `hadron_set_active_app` to pick an App.
-  // - For multi-App users, `auth.appId` is left unset at session-init and
-  //   the resolution is cached for per-tool-call dispatch.
-  // - Single-App users continue to get `auth.appId` populated here (regime
-  //   `a` unchanged from spec 025).
-  // - The legacy 409 text survives as the FR-016 fall-through tool-error
-  //   envelope: an App-scoped tool call from a multi-App user who has NOT
-  //   touched the new selection surface gets that text in a tool error
-  //   instead of an HTTP 409.
-  //
-  // **`auth` is mutated in place** on the resolved path. Today this is
-  // safe — `auth` is local to handleMcpRequest and the closure inside
-  // `createMcpServerInstance` reads the post-mutation state.
-  let cachedAppResolution: AppResolution | null = null;
-  /** #1012 — did `auth.appId` come from the single-App default rather than a credential? */
-  let appIdFromSingleAppDefault = false;
-  if (auth.userId && !auth.appId) {
-    cachedAppResolution = await resolveAppForRequest(auth.userId, db);
-    if (cachedAppResolution.kind === 'resolved') {
-      auth.appId = cachedAppResolution.appId;
-      auth.organizationId = cachedAppResolution.organizationId ?? undefined;
-      // #1012 (PR #1013 review, Codex P1): remember that this came from the
-      // regime-a DEFAULT, not from a credential — a stored explicit selection
-      // is allowed to override it below, but must never re-point an App key.
-      appIdFromSingleAppDefault = true;
-    }
-    if (cachedAppResolution.kind === 'multi-app' && opened) {
-      mcpLog('warn', 'multi_app_session_opened_without_selection', {
-        userId: auth.userId,
-      });
-    }
-    // 'no-app': continue without setting appId; downstream tool calls
-    // fail with their existing errors (zero-App fall-through unchanged
-    // from spec 025).
-  }
-
-  // #1012: the client's stable instance id, if it opted in. Read here — at
-  // session construction — because that is the one moment a restore is useful:
-  // the selections must be in place before the first tool call, not after one
-  // has already been refused.
-  const clientKey = selectionClientKey(req.headers[CLIENT_KEY_HEADER], auth);
-
-  // Restore this client's durable selections, re-authorized (see
-  // loadMcpSessionState — a stored selection is a cache of a choice, never a
-  // grant). Applied to `auth` before the server instance closes over it, so
-  // every downstream `if (!auth.appId)` sees the restored value with no
-  // per-tool plumbing — the same shape requireAppScope already relies on.
-  const restored = await loadMcpSessionState(db, auth, clientKey);
-  // Precedence, strongest first (PR #1013 review, Codex P1):
-  //
-  //   1. an App-KEY credential — App identity IS the credential and a stored
-  //      selection must never re-point it (`appIdFromSingleAppDefault` is false
-  //      there, and `loadMcpSessionState` returns nothing for a userId-less
-  //      principal anyway);
-  //   2. this client's EXPLICIT stored selection, re-authorized above;
-  //   3. the regime-a single-App default.
-  //
-  // 2 outranking 3 is the fix: a user who explicitly chose App A can later drop
-  // to exactly one AppMember row (say App B) while remaining a valid
-  // participant in A by org CONTRIBUTOR or ownership. `resolveAppForRequest`
-  // then resolves B as "their only App", and taking that over the choice they
-  // actually made would silently retarget the next App-scoped write. A stated
-  // preference outranks an inferred default whenever it still authorizes.
-  if (restored.appId && (!auth.appId || appIdFromSingleAppDefault)) {
-    const overrodeDefault = auth.appId !== undefined && auth.appId !== restored.appId;
-    auth.appId = restored.appId;
-    auth.organizationId = restored.organizationId ?? undefined;
-    if (opened) {
-      mcpLog('info', 'mcp_session_state_restored', {
-        userId: auth.userId,
-        appId: restored.appId,
-        restoredMemory: Boolean(restored.memoryUrn),
-        overrodeSingleAppDefault: overrodeDefault,
-        reconnect: opened.isReconnect,
-      });
-    }
-  }
-  return { cachedAppResolution, clientKey, restored };
-}
-
-async function openOrRejectMcpSession(
-  req: Request,
-  res: Response,
-  sessionId: string | undefined,
-  held: { reservation?: McpSessionReservation },
-): Promise<void> {
-  // Stale session — the client presented a session ID we don't know
-  // (typically: the server restarted and the in-memory registry was wiped).
-  // Per the MCP streamable-HTTP spec the recoverable signal is HTTP 404
-  // ("Session not found"): on a 404 the client MUST transparently start a
-  // new session with a fresh InitializeRequest, and work resumes. Anything
-  // else — in particular the 400 "Server not initialized" the SDK emits if
-  // we feed a non-initialize request to a brand-new transport — is a
-  // generic protocol error the client gives up on, permanently severing
-  // the connection until the client itself restarts.
-  //
-  // Initialize requests fall through: the block below builds a fresh
-  // transport for them (reusing the presented session ID, so a client that
-  // re-inits with a stale ID keeps working). No auth is required to learn
-  // "session not found" — session IDs are server-generated UUIDs and the
-  // DELETE handler already answers 404 pre-auth for unknown sessions.
-  if (sessionId) {
-    const body: unknown = req.body;
-    const hasInitialize = Array.isArray(body)
-      ? body.some((m) => isInitializeRequest(m))
-      : isInitializeRequest(body);
-    if (!hasInitialize) {
-      // #1009 (PR #1011 review, Codex P1 + Copilot): remember that THIS PROCESS
-      // has just told a client its session is gone. A spec-compliant client
-      // reacts to this 404 by re-initializing WITHOUT a session header
-      // (server.session-revival.test.ts), so the next request carries nothing
-      // to correlate on — `Boolean(sessionId)` alone catches only the minority
-      // of clients that re-init while still sending the stale id, which would
-      // have left the primary post-restart path reporting a fresh connection.
-      // This timestamp is the only signal that survives the gap.
-      lastStaleSessionAt = Date.now();
-      mcpLog('info', 'stale_mcp_session_404', { mcpSessionId: sessionId, method: req.method });
-      respondMcpSessionNotFound(res);
-      return;
-    }
-  }
-
-  // New session — authenticate. Accept JWT users (userId/clientId set by
-  // resolveAuthContext) OR App Keys (appId set) OR User API Keys (userId
-  // set without appId, per spec 025-oauth-for-mcp). App Keys are the
-  // canonical way for hadron-client / Claude Code MCP / Cursor / etc. to
-  // authenticate; user-credential MCP arrives via OAuth or portal-minted
-  // hdr_user_<…> bearer tokens.
-  const { auth } = await resolveCredentialContextWithStatus(req, db);
-  // Admin impersonation: impersonation tokens are not accepted on /mcp (v1).
-  // MCP binds credential identity at session init. Ordinary-user roles are
-  // refreshed per request below, but the impersonation SESSION row's full
-  // stop/expiry/membership contract is not, so the revalidation that makes
-  // impersonation safe on /graphql cannot hold here. Rejecting at init is
-  // sufficient — an established session was never minted from one.
-  if (auth.impersonation) {
-    res.status(401).json({ error: 'Impersonation tokens are not accepted on /mcp' });
-    return;
-  }
-  const surfaceRefusal = oauthSurfaceRefusal(auth, 'mcp');
-  if (surfaceRefusal) {
-    res.setHeader('WWW-Authenticate', 'Bearer error="insufficient_scope", scope="mcp"');
-    // #1303: the same matchable fields as the account surfaces (@copilot, PR
-    // #1306); prose and status unchanged.
-    res.status(403).json({ error: oauthSurfaceRefusalMessage(surfaceRefusal, 'This OAuth credential does not grant MCP access'), code: 'FORBIDDEN', ...surfaceRefusal });
-    return;
-  }
-  // #5097: a billing-only principal does the ledger writes on GraphQL and opens no MCP connection.
-  if (refuseBillingOnlyMcp(auth, res)) return;
-  if (!auth.appId && !auth.userId && !auth.clientId) {
-    // Advertise the protected-resource metadata URL per RFC 9728 §5.1 so
-    // MCP-spec-compliant clients (Claude Desktop, MCP Inspector) can
-    // discover the OAuth authorization server and walk the OAuth dance.
-    //
-    // Origin resolution is delegated to `getServerOrigin` so this path
-    // shares the same precedence as the discovery endpoints (the
-    // `BASE_URL` env var when set, else
-    // `req.protocol + req.get('host')`). Without that consolidation,
-    // a misconfigured deployment could emit an `https://` issuer in
-    // the AS metadata but an `http://` URL in this WWW-Authenticate
-    // header (or vice versa) — same root cause as the original
-    // catch-all "everything is http://" production bug.
-    respondMcpAuthenticationRequired(req, res);
-    return;
-  }
-
-  await bindPresentedSession(req, db, auth);
-
-  // #2261: reserve capacity NOW, before the first await below, so concurrent initializes cannot jointly exceed
-  // the per-principal cap. The key is read before `auth.appId` is filled in from a default or a restored selection.
-  const principalKey = mcpPrincipalKey(auth);
-  const reservation = reserveMcpSession(principalKey, res);
-  if (!reservation) {
-    // Either refused with a 429, or the response had already ended and there is nothing to answer.
-    return;
-  }
-  held.reservation = reservation;
-
-  // #1009: is this session replacing one the client had already been using?
-  // Two shapes — a re-initialize still carrying the stale id (certain), or a
-  // headerless re-initialize shortly after this process 404'd someone's session
-  // (the spec-compliant path, correlated at process level). See
-  // `isLikelyReconnect`. Everything per-session was just reset underneath a
-  // client that will not mention it, so the tools need to be able to say so.
-  const isReconnect = isLikelyReconnect(sessionId);
-
-  const { cachedAppResolution, clientKey, restored } = await prepareMcpPrincipal(req, auth, { isReconnect });
-
-  // Session not found or no session — create a new one.
-  // This handles both first-time connections and reconnections after server restart.
-  const transport = new StreamableHTTPServerTransport({
-    sessionIdGenerator: sessionId
-      ? () => sessionId  // Reuse the client's session ID so it doesn't need to re-init
-      : () => randomUUID(),
-  });
-
-  const mcpServer = createMcpServerInstance(
-    auth,
-    () => transport.sessionId,
-    cachedAppResolution,
-    {
-      isReconnect,
-      clientKey,
-      restoredMemoryUrn: restored.memoryUrn,
-      restoredOrgId: restored.activeOrgId,
-      restoredScopeId: restored.activeScopeId,
-    },
-  );
-
-  transport.onclose = () => {
-    const sid = transport.sessionId;
-    if (sid) unregisterMcpTransport(sid, transport);
-  };
-
-  await mcpServer.connect(transport);
-
-  // Handle the request with the new transport
-  await transport.handleRequest(req, res, req.body);
-
-  const sid = transport.sessionId;
-  if (sid) {
-    // Convert the reservation into the registered entry with nothing awaited between the two. If the response
-    // ended while this handler was suspended, the reservation is already cancelled and its slot freed: do not
-    // register, or a burst of aborted initializes would exceed the cap (#2261 review, Dara/Colin P2).
-    if (reservation.convert()) {
-      transports.set(sid, { transport, auth, requestTail: Promise.resolve(), principalKey, inFlight: 0, streams: new Set(), lastActivityAt: Date.now() });
-    } else {
-      unregisterMcpTransport(sid, transport);
-      await transport.close().catch(() => undefined);
-    }
-  } else {
-    reservation.convert();
-  }
-}
-
-// ── #2605: sessionless serving, behind MCP_SERVING_MODE (off by default) ─────────────────────────────────────────────
-//
-// The ruled end state of /mcp (Holger, 2026-11-20): the server keeps nothing about a connection, so any request can be
-// served by any process. This path exists beside the sessionful one so it can merge without serving anyone and be
-// tested first (ruling 8); the setting and the sessionful code are removed together once it has replaced them.
-//
-// One server instance is built per request by the SDK's per-request handler, which serves both protocol eras on one
-// endpoint: a 2025-era client's `initialize` gets no `Mcp-Session-Id` and its later requests are served without one,
-// and a 2026-07-28 client is served natively. GET and DELETE answer 405: there is no stream to open and no session to
-// end.
-//
-// What a request gets instead of connection state:
-//   - its credential, resolved on every request (so a revoked credential or a changed role takes effect at once);
-//   - the `X-Hadron-Session` header is REFUSED (400, `SESSION_HEADER_UNSUPPORTED`), not bound and not dropped: it narrows a
-//     pure App key, so dropping it would widen the key; honouring it is plan H1/H2;
-//   - its stored selections (`prepareMcpPrincipal`, keyed by client id header or OAuth client).
-// Nothing is remembered between two requests of one client: a selection made by a caller with no stored-selection key
-// lasts for that one request. A named session supplying the App and memory is the next slice (plan H1/H2).
-//
-// Known limits, and why the mode is off (each must be settled before it is turned on):
-//   - The stored selection is read on EVERY request, so two chats that present one credential (two conversations in
-//     one connector) move each other's App and memory between calls, with no warning. Sessionful serving reads it only
-//     when a connection is opened. Pinned in server.sessionless2605.test.ts; the session handle (H1/H2) fixes it.
-//   - No bound on requests in flight (plan Q6). That includes `subscriptions/listen`, a long-lived SSE response over
-//     POST, which the 405 does not stop and the stopping-drain shutdown close (#3797) does not track. The SDK's own cap
-//     on listen streams (1024) is one pool for every principal, so one caller can fill it for all.
-//   - Encrypted memories cannot be unlocked: `hadron_unlock_memory` and `hadron_lock_memory` hold the key per
-//     connection and answer "No active MCP session." here.
-//   - Turning the mode back off strands connected clients: they send no `Mcp-Session-Id`, and the sessionful path
-//     answers a non-initialize request without one with the SDK's 400 "Server not initialized", which clients treat
-//     as fatal until they restart.
-
-/** The exact value that selects sessionless serving. Anything else, including unset, is today's sessionful serving. */
-export const MCP_SERVING_MODE_SESSIONLESS = 'sessionless';
-
-/** Read per request, so the mode changes with a restart and no redeploy. */
-export function mcpServingMode(): 'sessionful' | 'sessionless' {
-  return process.env.MCP_SERVING_MODE === MCP_SERVING_MODE_SESSIONLESS ? 'sessionless' : 'sessionful';
-}
-
-/** The `id` of a body that is ONE JSON-RPC request carrying one; null for a notification, a batch or anything else. */
-function singleRequestId(body: unknown): string | number | null {
-  if (typeof body !== 'object' || body === null || Array.isArray(body)) return null;
-  const id = (body as { id?: unknown }).id;
-  return typeof id === 'string' || typeof id === 'number' ? id : null;
-}
-
-/** The JSON-RPC messages of a request body (one, or a batch), tolerating any other shape. */
-function jsonRpcMessages(body: unknown): Array<{ method?: unknown; id?: unknown }> {
-  const items = Array.isArray(body) ? body : [body];
-  return items.filter((m): m is { method?: unknown; id?: unknown } => typeof m === 'object' && m !== null);
-}
-
-const MCP_SESSION_HEADER_NAME = 'X-Hadron-Session';
-
-/** True when the request names a worker session in the header, in any spelling bindPresentedSession would act on. */
-function hasSessionHeader(req: Request): boolean {
-  const header = req.headers['x-hadron-session'];
-  return (Array.isArray(header) ? header[0] : header) ? true : false;
-}
-
-/** What `handleMcpSessionlessRequest` settled about the principal, handed to the per-request factory. */
-interface SessionlessPrincipal {
-  auth: AuthContext;
-  cachedAppResolution: AppResolution | null;
-  clientKey: string | null;
-  restored: RestoredMcpSelection;
-}
-
-/** The key under the SDK's pass-through `authInfo.extra` that carries the {@link SessionlessPrincipal}. */
-const SESSIONLESS_PRINCIPAL_KEY = 'hadronPrincipal';
-
-const sessionlessMcpHandler = createMcpHandler(
-  ({ authInfo }) => {
-    const principal = authInfo?.extra?.[SESSIONLESS_PRINCIPAL_KEY] as SessionlessPrincipal | undefined;
-    // Only handleMcpSessionlessRequest calls this handler, and it always passes one. Building an instance for nobody
-    // would be an unauthenticated tool surface, so refuse instead.
-    if (!principal) throw new Error('sessionless MCP request reached the server factory without a principal');
-    return createMcpServerInstance(principal.auth, () => undefined, principal.cachedAppResolution, {
-      isReconnect: false,
-      sessionless: true,
-      clientKey: principal.clientKey,
-      restoredMemoryUrn: principal.restored.memoryUrn,
-      restoredOrgId: principal.restored.activeOrgId,
-      restoredScopeId: principal.restored.activeScopeId,
-    });
-  },
-  {
-    // Fixed text only: an SDK error can quote request content.
-    onerror: (error) => mcpLog('error', 'mcp_sessionless_handler_error', sessionlessFaultFields(error)),
-  },
-);
-const sessionlessMcpExpressAdapter = toNodeHandler(sessionlessMcpHandler, {
-  onerror: (error) => mcpLog('error', 'mcp_sessionless_adapter_error', sessionlessFaultFields(error)),
-});
-
-/** Serve one /mcp request with no session (see the section comment above). */
-export async function handleMcpSessionlessRequest(req: Request, res: Response): Promise<void> {
-  try { await dispatchMcpSessionlessRequest(req, res); }
-  catch (error) { if (!respondSessionSuperseded(res, error)) throw error; }
-}
-
-async function dispatchMcpSessionlessRequest(req: Request, res: Response): Promise<void> {
-  // Before authentication, like the unknown-session 404 of the sessionful path: the answer is the same for everyone
-  // and says nothing about any principal.
-  if (req.method !== 'POST') {
-    res.setHeader('Allow', 'POST');
-    res.status(405).json({ jsonrpc: '2.0', error: { code: -32000, message: 'Method not allowed.' }, id: null });
-    return;
-  }
-
-  // The same refusals, in the same order, as a connection being opened (openOrRejectMcpSession), with one difference:
-  // a database failure answers 503 here (the credential lookup, and below the session binding and the principal's
-  // App and stored selections), where the sessionful open lets the error propagate. That path meets it once per
-  // connection and answers 503 on an open one (authenticateBoundMcpSession); this path meets it on every request, and
-  // Express 4 never answers a rejected async handler.
-  let auth: AuthContext;
-  try {
-    auth = (await resolveCredentialContextWithStatus(req, db)).auth;
-  } catch (error) {
-    mcpLog('error', 'mcp_sessionless_auth_failed', sessionlessFaultFields(error, { kind: sessionlessFaultKind(error) }));
-    res.status(503).json({ error: 'Authentication temporarily unavailable' });
-    return;
-  }
-  if (auth.impersonation) {
-    res.status(401).json({ error: 'Impersonation tokens are not accepted on /mcp' });
-    return;
-  }
-  const surfaceRefusal = oauthSurfaceRefusal(auth, 'mcp');
-  if (surfaceRefusal) {
-    res.setHeader('WWW-Authenticate', 'Bearer error="insufficient_scope", scope="mcp"');
-    res.status(403).json({ error: oauthSurfaceRefusalMessage(surfaceRefusal, 'This OAuth credential does not grant MCP access'), code: 'FORBIDDEN', ...surfaceRefusal });
-    return;
-  }
-  // #5097: a billing-only principal does the ledger writes on GraphQL and opens no MCP connection.
-  if (refuseBillingOnlyMcp(auth, res)) return;
-  if (!auth.appId && !auth.userId && !auth.clientId) {
-    respondMcpAuthenticationRequired(req, res);
-    return;
-  }
-
-  let principal: SessionlessPrincipal;
-  try {
-    // The header is REFUSED, never dropped: on a pure App key it narrows the key's reach to the session's scope
-    // (cor:aut:020:02, cor:agt:020:03, cor:acl:010:04), so ignoring it would widen the key, and honouring it is the
-    // H1/H2 slice. Checked before the principal's stored selections are read, so a refused request touches nothing.
-    if (hasSessionHeader(req)) {
-      res.status(400).json({
-        jsonrpc: '2.0',
-        error: { code: -32600, message: `The ${MCP_SESSION_HEADER_NAME} header is not supported by sessionless MCP serving. Send the request without it.`, data: { code: 'SESSION_HEADER_UNSUPPORTED', header: MCP_SESSION_HEADER_NAME } },
-        id: singleRequestId(req.body),
-      });
-      return;
-    }
-    // `subscriptions/listen` is a long-lived SSE response over POST, which nothing here bounds or drains (plan Q6, T3):
-    // answered with a typed refusal, never a stream that holds the request open or an answer that drops it silently.
-    const listen = jsonRpcMessages(req.body).find((m) => m.method === 'subscriptions/listen');
-    if (listen) {
-      res.status(400).json({
-        jsonrpc: '2.0',
-        error: { code: -32601, message: 'subscriptions/listen is not supported by sessionless MCP serving.', data: { code: 'SUBSCRIPTIONS_LISTEN_UNSUPPORTED' } },
-        // A batch is refused whole and no single request id stands for it (JSON-RPC 2.0 §5).
-        id: singleRequestId(req.body),
-      });
-      return;
-    }
-    // Nothing is bound, so this only publishes the validated user behind the request's writes (#2176).
-    await bindPresentedSession(req, db, auth);
-    // #2123: session-sensitive consumers read THIS request's binding result.
-    auth.requestSession = { sessionId: auth.sessionId, refused: auth.sessionBindingRefused === true };
-    const { cachedAppResolution, clientKey, restored } = await prepareMcpPrincipal(req, auth, null);
-    principal = { auth, cachedAppResolution, clientKey, restored };
-  } catch (error) {
-    // A superseded session keeps its own refusal; anything else here is the database (see above).
-    if (respondSessionSuperseded(res, error)) return;
-    const kind = sessionlessFaultKind(error);
-    mcpLog('error', 'mcp_sessionless_prepare_failed', sessionlessFaultFields(error, { kind }));
-    // An outage keeps the 503 body. A bug is an unexpected error (cor:api:260:01): same status, plus the generic code
-    // and the request id, so a caller can quote it and the log line finds it. Nothing says which it was.
-    const requestId = typeof res.locals?.requestId === 'string' ? res.locals.requestId : currentRequestId();
-    res.status(503).json(kind === 'bug' && requestId
-      ? { error: 'Authentication temporarily unavailable', code: INTERNAL_ERROR_CODE, requestId }
-      : { error: 'Authentication temporarily unavailable' });
-    return;
-  }
-  // The SDK forwards `req.auth` to the factory untouched and verifies nothing itself. No credential goes in it.
-  (req as Request & { auth?: unknown }).auth = { token: '', clientId: '', scopes: [], extra: { [SESSIONLESS_PRINCIPAL_KEY]: principal } };
-  await runSessionlessAdapter(req, res);
-}
-
-/**
- * The ONE place the sessionless adapter is called. The SDK's node adapter is typed against Node's own request and
- * response, and Express's extend them, so the call needs a cast; it is typed against the adapter's own signature here
- * (and nowhere else), so a change in that signature fails to compile at this line and not at a call site.
- */
-type SessionlessAdapterCall = Parameters<typeof sessionlessMcpExpressAdapter>;
-function callSessionlessAdapter(req: Request, res: Response): ReturnType<typeof sessionlessMcpExpressAdapter> {
-  return sessionlessMcpExpressAdapter(req as SessionlessAdapterCall[0], res as SessionlessAdapterCall[1], req.body);
-}
-
-/**
- * The adapter answers a conversion or handler failure itself (a 500 through its onerror fallback); the catch is for
- * what is left (a write to a response whose client went away), because Express 4 never answers a rejected async
- * handler and an unhandled rejection is process-fatal on current Node. Exported for the tests, which drive it with a
- * response whose writes throw.
- */
-export async function runSessionlessAdapter(req: Request, res: Response): Promise<void> {
-  try {
-    await callSessionlessAdapter(req, res);
-  } catch (error) {
-    mcpLog('error', 'mcp_sessionless_adapter_threw', sessionlessFaultFields(error));
-    if (!res.headersSent && !res.writableEnded && !res.destroyed) {
-      const requestId = typeof res.locals?.requestId === 'string' ? res.locals.requestId : currentRequestId();
-      try {
-        res.status(500).json({
-          jsonrpc: '2.0',
-          error: { code: -32603, message: 'Internal error', ...(requestId ? { data: { code: INTERNAL_ERROR_CODE, requestId } } : {}) },
-          id: null,
-        });
-      } catch {
-        // The fallback write failed too (the client went away between the checks and the write): nothing is left to answer.
-        res.destroy();
-      }
-    } else res.destroy();
-  }
-}
-
-/**
- * Handle DELETE requests to close an MCP session.
- */
-export async function handleMcpDelete(req: Request, res: Response): Promise<void> {
-  const sessionId = req.headers['mcp-session-id'] as string | undefined;
-  if (!sessionId || !transports.has(sessionId)) {
-    res.status(404).json({ error: 'Session not found' });
-    return;
-  }
-
-  const active = transports.get(sessionId)!;
-  if (!(await authenticateBoundMcpSession(req, res, sessionId, active))) return;
-  const { transport } = active;
-  // Another close/reconnect may have replaced the transport during auth.
-  if (transports.get(sessionId) !== active) {
-    respondMcpSessionNotFound(res);
-    return;
-  }
-  await transport.close();
-  // close() normally triggers onclose first. Keep this fallback for SDK paths
-  // that do not, but make it identity-aware in case a same-ID replacement was
-  // registered between onclose and close() settling.
-  unregisterMcpTransport(sessionId, transport);
-  res.status(200).json({ ok: true });
-}
+// #46 seam C: the transport and session registry lives in transportRegistry.ts; it builds each session's tool surface
+// with this module's createMcpServerInstance, handed over here at load.
+registerMcpServerFactory(createMcpServerInstance);
 
 // ── #2260: the caller-session gate's `session` field, also built once ─────────
 // The #1701 gate adds an optional `session` field to every writing tool's shape. Rebuilding that spread per
@@ -14027,8 +11126,36 @@ const SESSION_PARAM_DESCRIPTION =
   'session\'s worker. Optional on a connection bound to one worker; REQUIRED when the connection carries ' +
   'more than one worker\'s session (several chat sessions on one host), where a write without it is ' +
   'refused SESSION_AMBIGUOUS (#1701).';
+/**
+ * #5857: the actor-neutral tools that take no `session` argument on the sessionless path.
+ *   - starting and resuming bind a session, they do not run inside one;
+ *   - lock/unlock hold a key per connection and are unavailable sessionless anyway;
+ *   - `hadron_create_grant` acts as the person and clears any binding itself (no session argument, #3711).
+ */
+export const SESSIONLESS_NO_SESSION_ARGUMENT_TOOLS: ReadonlySet<string> = new Set([
+  'hadron_start_session', 'hadron_resume_session', 'hadron_unlock_memory', 'hadron_lock_memory', 'hadron_create_grant',
+]);
 const SESSION_FIELD_SCHEMA = z.string().optional().describe(SESSION_PARAM_DESCRIPTION);
 const shapeWithSession = new WeakMap<object, Record<string, unknown>>();
+/**
+ * #5857 (H2): the `session` argument of a READ tool on the sessionless path. The request layer resolves it (an id, or the
+ * handle the server minted when the session opened) before the tool runs; a name that is not one of the caller's open
+ * sessions answers `[session_not_bound]` and reads nothing.
+ */
+const READ_SESSION_FIELD_SCHEMA = z.string().optional().describe(
+  'Your session, by id or by the handle hadron_start_session returned (hadron_whoami lists both). This call then runs in that ' +
+  'session\'s App, memory, organization and scope instead of the ones this connection last stored, which another chat on the ' +
+  'same client may have changed. A name that is not one of your open sessions is refused [session_not_bound] and nothing is read.',
+);
+const shapeWithReadSession = new WeakMap<object, Record<string, unknown>>();
+function withReadSessionField(shape: Record<string, unknown>): Record<string, unknown> {
+  let widened = shapeWithReadSession.get(shape);
+  if (!widened) {
+    widened = { ...shape, session: READ_SESSION_FIELD_SCHEMA };
+    shapeWithReadSession.set(shape, widened);
+  }
+  return widened;
+}
 function withSessionField(shape: Record<string, unknown>): Record<string, unknown> {
   let widened = shapeWithSession.get(shape);
   if (!widened) {

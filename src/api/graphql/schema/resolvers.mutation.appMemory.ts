@@ -336,6 +336,7 @@ export const appMemoryMutations = {
     assertStorableText({ shortDescription, description, tags }); // #4106: caller text, refused typed before any write
     // #5300 item 1: the slug is derived from the name, so a create that loses the race for it (P2002 on memories.urn)
     // runs again in a fresh transaction, whose mint sees the winner and aliases past it (cor:urn:010:01: never refuses).
+    // The GraphQL argument contract has no supplied slug; derivedSlugRace5300.test.ts pins that assumption.
     return retryDerivedSlugRace(true, (e) => isUrnUniqueViolationOf(e, ['Memory']), () => withFsProjectionRollback(() => withAuthorizedTx(ctx, [
       ...(observed.organizationId ? [{ kind: 'org' as const, id: observed.organizationId }] : []),
       ...(observed.ownerUserId ? [{ kind: 'user' as const, id: observed.ownerUserId }] : []),
@@ -658,7 +659,7 @@ export const appMemoryMutations = {
           where: { id: app.id }, select: { id: true, organizationId: true, ownerUserId: true, deletedAt: true, uninstalledAt: true },
         });
         if (!liveApp || liveApp.deletedAt) throw authorizationDenied();
-        await requireAttachMembership(txCtx, liveApp);
+        await requireAttachAccess(txCtx, liveApp);
         if (liveApp.uninstalledAt) {
           throw new GraphQLError('This App has been uninstalled and cannot be written to.', { extensions: { code: 'APP_UNINSTALLED' } });
         }
@@ -847,7 +848,7 @@ async function resolveAttachApp(ctx: Context, appRef: string) {
     where: { id: appId }, select: { id: true, organizationId: true, ownerUserId: true, deletedAt: true, uninstalledAt: true },
   });
   if (app.deletedAt) throw authorizationDenied();
-  await requireAttachMembership(ctx, app);
+  await requireAttachAccess(ctx, app);
   if (app.uninstalledAt) {
     throw new GraphQLError('This App has been uninstalled and cannot be written to.', { extensions: { code: 'APP_UNINSTALLED' } });
   }
@@ -860,7 +861,7 @@ async function resolveAttachApp(ctx: Context, appRef: string) {
  * (`isUserOwnerOfApp`, cor:dmo:060:20). An organization's App admits members only. No platform-admin bypass. The picker
  * door reaches this through `resolveAttachApp`, so both doors keep one admit set.
  */
-async function requireAttachMembership(
+async function requireAttachAccess(
   ctx: Context,
   app: { id: string; organizationId: string | null; ownerUserId: string | null },
 ): Promise<void> {

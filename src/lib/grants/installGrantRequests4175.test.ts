@@ -93,7 +93,7 @@ describe('#4175 an install writes the agent\'s grant requests as new pending gra
     const res = await install(a);
     expect((await grantsOf(a.id)).map((r) => r.action)).toEqual(['schedule.create']);
     expect(res.grantRequests.skipped).toEqual(expect.arrayContaining([
-      { requestNodeId: free, reason: 'NO_ACTION' }, { requestNodeId: gone, reason: 'ACTION_NOT_REGISTERED' },
+      { appId, requestNodeId: free, reason: 'NO_ACTION' }, { appId, requestNodeId: gone, reason: 'ACTION_NOT_REGISTERED' },
     ]));
     expect(res.grantRequests.skipped).toHaveLength(2);
     expect(res.grantRequests.written.map((w: { requestNodeId: string }) => w.requestNodeId)).toEqual([ok]);
@@ -105,7 +105,7 @@ describe('#4175 an install writes the agent\'s grant requests as new pending gra
     const bad = await request(a, 'bad', 'x', { properties: { action: 'schedule.create', values: { wrongKey: 'y' } } });
     const res = await install(a);
     expect(await grantsOf(a.id)).toEqual([]);
-    expect(res.grantRequests.skipped).toEqual([{ requestNodeId: bad, reason: 'VALUES_INVALID' }]);
+    expect(res.grantRequests.skipped).toEqual([{ appId, requestNodeId: bad, reason: 'VALUES_INVALID' }]);
   });
 
   it('(4) at most one pending grant per holder, action and values: a duplicate request adds none', async () => {
@@ -239,7 +239,7 @@ describe('#4175 only a new installation writes; unreadable and expired cases (By
     const req = await request(a, 'daily', await node(a.mem, 'processes:daily'));
     await db.memory.update({ where: { id: a.mem }, data: { isEncrypted: true } });
     const res = await install(a);
-    expect(res.grantRequests).toEqual({ written: [], alreadyPending: [], skipped: [{ requestNodeId: req, reason: 'REQUEST_UNREADABLE' }] });
+    expect(res.grantRequests).toEqual({ written: [], alreadyPending: [], skipped: [{ appId, requestNodeId: req, reason: 'REQUEST_UNREADABLE' }] });
     expect(await grantsOf(a.id)).toEqual([]);
   });
 
@@ -301,6 +301,21 @@ describe('#4175 the licence doors and App reinstall (Byron)', () => {
     expect(rows[0]).toMatchObject({ app_id: appId, agent_id: child.id, requested_by_agent_id: child.id, activated_at: null });
     const events = await db.grantEvent.findMany({ where: { grantId: rows[0].id } });
     expect(events).toMatchObject([{ action: 'CREATE', actorUserId: admin }]);
+  });
+
+  it('#5525 createAgentOrgGrant successor reports the deriving App', async () => {
+    const other = await db.organization.create({ data: { id: generateId(), name: 'foreign', urn: `foreign-${generateId()}.example` } });
+    const parent = await foreignAgent('report-parent', other.id, other.urn);
+    const child = await foreignAgent('report-child', other.id, other.urn);
+    await createDbAgentOrgGrant(db, other.id, child.id);
+    await createDbAgentImport(db, parent.id, child.id);
+    await createDbAgentOrgGrant(db, orgId, parent.id);
+    await db.appAgent.create({ data: { appId, agentId: parent.id } });
+    const req = await request(child, 'daily', await node(child.mem, 'processes:daily'));
+    const result = await M.createAgentOrgGrantWithGrantReport(null, { agentRef: child.id, orgRef: orgId }, ctxOf(admin));
+    expect(result.agentOrgGrant.agentId).toBe(child.id);
+    expect(result.grantRequests.written).toEqual([expect.objectContaining({ appId, requestNodeId: req })]);
+    expect(await grantsOf(child.id)).toHaveLength(1);
   });
 
   it('(18) reinstallApp writes nothing: an App\'s uninstall ended no agent grant, so the standing grant keeps standing and gets no twin', async () => {
@@ -387,7 +402,7 @@ describe('#4175 the backstop: a grants shape CHECK the writer did not pre-judge 
       report = await writeInstallGrantRequests(tx, { appId, agentIds: [a.id], triggeredByUserId: admin });
       throw marker;
     })).rejects.toBe(marker);
-    expect(report.skipped).toEqual([{ requestNodeId: poison, reason: 'TERMS_INVALID' }]);
+    expect(report.skipped).toEqual([{ appId, requestNodeId: poison, reason: 'TERMS_INVALID' }]);
     expect(report.written.map((w: { requestNodeId: string }) => w.requestNodeId)).toEqual([ok]);
   });
 });
@@ -399,7 +414,7 @@ describe('#4175 Rook §10 P3 pins', () => {
     const foreignNode = await node(stranger.mem, 'processes:theirs');
     const req = await request(a, 'daily', foreignNode);
     const res = await install(a);
-    expect(res.grantRequests).toEqual({ written: [], alreadyPending: [], skipped: [{ requestNodeId: req, reason: 'VALUES_INVALID' }] });
+    expect(res.grantRequests).toEqual({ written: [], alreadyPending: [], skipped: [{ appId, requestNodeId: req, reason: 'VALUES_INVALID' }] });
     expect(await grantsOf(a.id)).toEqual([]);
   });
 
@@ -448,5 +463,120 @@ describe('#4175 Rook §10 P3 pins', () => {
     });
     expect(report).toEqual({ written: [], alreadyPending: [], skipped: [] });
     expect(await grantsOf(child.id)).toEqual([]);
+  });
+});
+
+describe('#5525 successor install reports', () => {
+  it('the GraphQL endpoint exposes the successor and its App-tagged report', async () => {
+    const { ApolloServer } = await import('@apollo/server');
+    const { typeDefs } = await import('../../api/graphql/schema/typeDefs.js');
+    const a = await agent('report-graphql');
+    const req = await request(a, 'free', 'unused', { properties: { text: 'free' } });
+    const server = new ApolloServer<Context>({ typeDefs, resolvers });
+    try {
+      const response = await server.executeOperation({
+        query: 'mutation($app: ID!, $agent: ID!) { addAgentToAppWithGrantReport(appRef: $app, agentRef: $agent) { app { id } grantRequests { written { appId } alreadyPending { appId } skipped { appId requestNodeId reason } } } }',
+        variables: { app: appId, agent: a.id },
+      }, { contextValue: ctxOf(admin) });
+      expect(response.body.kind).toBe('single');
+      if (response.body.kind !== 'single') throw new Error('unexpected incremental result');
+      expect(response.body.singleResult.errors).toBeUndefined();
+      expect(response.body.singleResult.data).toMatchObject({ addAgentToAppWithGrantReport: { app: { id: appId }, grantRequests: { skipped: [{ appId, requestNodeId: req, reason: 'NO_ACTION' }] } } });
+    } finally { await server.stop(); }
+  });
+  it('addAgentToApp successor returns the written, already-pending and skipped entries with the App', async () => {
+    const a = await agent('report-add');
+    const entry = await node(a.mem, 'processes:daily');
+    const first = await request(a, 'a', entry);
+    const duplicate = await request(a, 'b', entry);
+    const free = await request(a, 'free', entry, { properties: { text: 'free' } });
+    const unknown = await request(a, 'unknown', entry, { properties: { action: 'no.such.action', values: {} } });
+    const before = await db.node.findMany({ where: { id: { in: [free, unknown] } }, orderBy: { id: 'asc' } });
+    const result = await M.addAgentToAppWithGrantReport(null, { appRef: appId, agentRef: a.id }, ctxOf(admin));
+    expect(result.app.id).toBe(appId);
+    expect(result.grantRequests.written).toEqual([expect.objectContaining({ appId, requestNodeId: first })]);
+    expect(result.grantRequests.alreadyPending).toEqual([expect.objectContaining({ appId, requestNodeId: duplicate })]);
+    expect(result.grantRequests.skipped).toEqual(expect.arrayContaining([
+      { appId, requestNodeId: free, reason: 'NO_ACTION' }, { appId, requestNodeId: unknown, reason: 'ACTION_NOT_REGISTERED' },
+    ]));
+    expect(await db.node.findMany({ where: { id: { in: [free, unknown] } }, orderBy: { id: 'asc' } })).toEqual(before);
+    expect(await grantsOf(a.id)).toHaveLength(1);
+  });
+
+  it('createApp successor reports the grant for the newly created App', async () => {
+    const a = await agent('report-create');
+    const req = await request(a, 'daily', await node(a.mem, 'processes:daily'));
+    const result = await M.createAppWithGrantReport(null, { orgRef: orgId, agentRef: a.id, name: 'Report App' }, ctxOf(admin));
+    expect(result.grantRequests.written).toEqual([expect.objectContaining({ appId: result.app.id, requestNodeId: req })]);
+    expect(await db.grant.count({ where: { appId: result.app.id, agentId: a.id } })).toBe(1);
+  });
+
+  it('createApp reports both the primary and cascaded dependency App', async () => {
+    const parent = await agent('report-bundle');
+    const child = await agent('report-dependency');
+    await createDbAgentImport(db, parent.id, child.id);
+    const req = await request(child, 'daily', await node(child.mem, 'processes:daily'));
+    const result = await M.createAppWithGrantReport(null, { orgRef: orgId, agentRef: parent.id, name: 'Report bundle' }, ctxOf(admin));
+    const rows = await grantsOf(child.id);
+    expect(rows).toHaveLength(2);
+    expect(new Set(result.grantRequests.written.map((r: any) => r.appId))).toEqual(new Set(rows.map((r) => r.app_id)));
+    expect(result.grantRequests.written.every((r: any) => r.requestNodeId === req)).toBe(true);
+    expect(rows.some((r) => r.app_id === result.app.id)).toBe(true);
+  });
+
+  it('a contributor may install but receives no report for an App they do not manage', async () => {
+    const contributor = await db.user.create({ data: { id: generateId(), handle: `contributor-${generateId()}`, roles: ['READER'] } });
+    await db.orgMember.create({ data: { organizationId: orgId, userId: contributor.id, role: 'CONTRIBUTOR' } });
+    const a = await agent('report-contributor');
+    await request(a, 'daily', await node(a.mem, 'processes:daily'));
+    const result = await M.addAgentToAppWithGrantReport(null, { appRef: appId, agentRef: a.id }, ctxOf(contributor.id));
+    expect(result.grantRequests).toEqual({ written: [], alreadyPending: [], skipped: [] });
+    expect(await grantsOf(a.id)).toHaveLength(1);
+  });
+
+  it('report authorization holds the deciding membership until the transaction commits', async () => {
+    const { collectInstallGrantReport, emptyInstallGrantReport } = await import('./installRequests.js');
+    const { waitForLockWaitersBlockedBy } = await import('../../test/lockWait.js');
+    const collected = emptyInstallGrantReport();
+    let ready!: (pid: number) => void;
+    let release!: () => void;
+    const locked = new Promise<number>((resolve) => { ready = resolve; });
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const holding = db.$transaction(async (tx) => {
+      const [{ pid }] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid() AS pid`;
+      await collectInstallGrantReport({ ...ctxOf(admin), db: tx as never, installGrantReportCollector: collected }, {
+        written: [{ appId, requestNodeId: 'request', grantId: 'grant' }], alreadyPending: [], skipped: [],
+      });
+      ready(pid!);
+      await gate;
+    }, { timeout: 20_000 });
+    let demotion: Promise<unknown> | undefined;
+    try {
+      const pid = await locked;
+      demotion = db.orgMember.update({ where: { organizationId_userId: { organizationId: orgId, userId: admin } }, data: { role: 'READER' } }).then((row) => row);
+      await waitForLockWaitersBlockedBy(db, pid, 1, 1500);
+      expect(collected.written).toHaveLength(1);
+    } finally {
+      release();
+      await Promise.all([holding, ...(demotion ? [demotion] : [])]);
+    }
+    expect((await db.orgMember.findUniqueOrThrow({ where: { organizationId_userId: { organizationId: orgId, userId: admin } } })).role).toBe('READER');
+  }, 15_000);
+
+  it('import reports only managed Apps while writing requests into both tenants', async () => {
+    const parent = await agent('report-parent');
+    const child = await agent('report-child');
+    await db.agent.update({ where: { id: parent.id }, data: { visibility: 'PUBLIC' } });
+    const other = await db.organization.create({ data: { id: generateId(), name: 'Other', urn: `other-${generateId()}.example` } });
+    const foreign = await db.app.create({ data: { id: generateId(), organizationId: other.id, name: 'Foreign', urn: `${other.urn}:app` } });
+    await createDbAgentOrgGrant(db, other.id, parent.id);
+    await createDbAgentOrgGrant(db, other.id, child.id);
+    await db.appAgent.createMany({ data: [{ appId, agentId: parent.id }, { appId: foreign.id, agentId: parent.id }] });
+    const req = await request(child, 'daily', await node(child.mem, 'processes:daily'));
+    const result = await M.publishAgentImportWithGrantReport(null, { parentAgentRef: parent.id, importedAgentRef: child.id, position: 0 }, ctxOf(admin));
+    expect(result.grantRequests.written).toEqual([expect.objectContaining({ appId, requestNodeId: req })]);
+    expect(result.grantRequests.skipped).toEqual([]);
+    expect(result.grantRequests.alreadyPending).toEqual([]);
+    expect((await grantsOf(child.id)).map((r) => r.app_id).sort()).toEqual([appId, foreign.id].sort());
   });
 });

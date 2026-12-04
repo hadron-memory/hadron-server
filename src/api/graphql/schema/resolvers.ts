@@ -77,6 +77,7 @@ import { appMemoryMutations } from './resolvers.mutation.appMemory.js';
 import { orgMutations } from './resolvers.mutation.org.js';
 import { agentMutations } from './resolvers.mutation.agent.js';
 import { agentCloneMutations } from './resolvers.mutation.agentClone.js';
+import { installGrantReportMutations } from './resolvers.installGrantReport5525.js';
 import { workerMutations, workerQueries, workerFieldResolvers } from './resolvers.worker.js';
 import { agentServedBootPromptQueries, bootPromptPointerFieldResolvers } from './resolvers.bootPromptPointer.js';
 import { bootPromptPointerMutations } from './resolvers.mutation.bootPromptPointer.js';
@@ -142,6 +143,7 @@ import { channelMutations, channelQueries, channelFieldResolvers } from './resol
 import { registerMutations, registerQueries, registerFieldResolvers, readStateQueries, readStateMutations } from './resolvers.register.js';
 import { appMutations } from './resolvers.mutation.app.js';
 import { chatMutations } from './resolvers.mutation.chat.js';
+import { judgeChatReply, runChatTurn } from '../../../controller/operations/chatTurn.js';
 import { sessionMutations } from './resolvers.mutation.session.js';
 import { slackMutations } from './resolvers.mutation.slack.js';
 import { telegramMutations } from './resolvers.mutation.telegram.js';
@@ -318,6 +320,7 @@ export const resolvers = {
     ...orgMutations,
     ...agentMutations,
     ...agentCloneMutations,
+    ...installGrantReportMutations,
     ...workerMutations,
     ...bootPromptPointerMutations,
     ...orgBootPromptSigningMutations,
@@ -368,6 +371,9 @@ export const resolvers = {
     ...readStateMutations,
     ...appMutations,
     ...chatMutations,
+    // #1418: the server-owned chat turn and judge (src/controller/operations/chatTurn.ts).
+    runChatTurn: (_: unknown, args: { chatId: string; userMessage: string; clientKey: string }, ctx: Context) => runChatTurn(ctx, args),
+    judgeChatReply: (_: unknown, args: { chatId: string; messageId: string; criterion: string; clientKey: string }, ctx: Context) => judgeChatReply(ctx, args),
     ...sessionMutations,
     ...sessionRecoveryMutations,
     ...slackMutations,

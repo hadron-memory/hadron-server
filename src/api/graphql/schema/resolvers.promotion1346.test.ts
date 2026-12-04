@@ -8,6 +8,7 @@ import { withTestOperationKey } from '../../../test/operationKey.js';
 import { generateId } from '../../../lib/id.js';
 import { parseDataKey } from '../../../lib/crypto.js';
 import { decryptNodeFieldsWithKey, isAuthenticatedStringEnvelope } from '../../../lib/nodeCrypto.js';
+import { LONG_TRANSACTION_GATE_WAIT_MS, withLongTransactionGate } from '../../../test/teamEventHorizon.js';
 
 const dataKey = Buffer.alloc(32, 46).toString('base64');
 let memoryId: string;
@@ -222,7 +223,7 @@ describe('#1346 anonymous encrypted promotion', () => {
   });
 
 
-  it.each([1500, 3000])('promotes %s live nodes without the default five-second transaction ceiling', async count => {
+  it.for([1500, 3000])('promotes %s live nodes without the default five-second transaction ceiling', { timeout: 180_000 + LONG_TRANSACTION_GATE_WAIT_MS }, async (count, { signal }) => {
     const fixtureStarted = performance.now();
     await db.node.createMany({ data: Array.from({ length: count - 1 }, (_, index) => ({
       id: generateId(), memoryId, loc: `capacity:${index}`, name: `Node ${index}`,
@@ -236,8 +237,10 @@ describe('#1346 anonymous encrypted promotion', () => {
       try { return await complete(...args); }
       finally { completionMs = Math.round(performance.now() - started); }
     });
-    const started = performance.now();
-    try { await promote(); }
+    let started = performance.now();
+    // #6101: one promotion transaction of many seconds; the gate keeps it out of other workers' horizon waits. The
+    // timer starts once the gate is held, so the logged phases do not include the wait for it.
+    try { await withLongTransactionGate(() => { started = performance.now(); return promote(); }, signal); }
     finally {
       completion.mockRestore();
       console.info(`#1346 ${count}-node promotion phases: ${JSON.stringify({
@@ -266,6 +269,7 @@ describe('#1346 anonymous encrypted promotion', () => {
   // 90s outer test deadline could abort valid work before the transaction's
   // own ceiling. Keep both real sizes and every assertion; allow 60s more for
   // completion/fixture/checks on the shared CI runner. This is not a latency SLO.
-  }, 180_000);
+  // #6101: plus the most the horizon gate may make it wait (the timeout above).
+  });
 
 });

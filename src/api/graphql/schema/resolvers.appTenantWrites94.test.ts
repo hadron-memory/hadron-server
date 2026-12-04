@@ -365,13 +365,17 @@ const GATE_CALLS: Record<string, number> = {
   'src/api/graphql/schema/resolvers.validationTaskSet.ts': 1,
   'src/controller/operations/assetMemoryWriteGate.ts': 1,
   'src/controller/operations/beginAssetUpload.ts': 1,
+  'src/controller/operations/chatTurn.ts': 1, // #1418: the chat's host memory, as sendChatMessage gates it
   'src/controller/operations/createAssetReferenceNode.ts': 1,
   'src/jobs/appRunDeps.ts': 1,
   'src/lib/resolveRegister.ts': 1,
   'src/lib/runner/tools/storeTools.ts': 1,
   'src/lib/signing/signingCeremony.ts': 1,
   'src/mcp/access-control.ts': 1,
-  'src/mcp/server.ts': 14,
+  // hadron-server#46 moved some of server.ts's fourteen calls, unchanged, into its seam-A modules; the total is still 14.
+  'src/mcp/edgeWriters.ts': 3, // addEdge (twice), assertLockedMemoryWriteAccess
+  'src/mcp/server.ts': 10,
+  'src/mcp/urnResolution.ts': 1, // isMemoryHiddenFrom
 };
 const CALL = /(?<!\bfunction\s+)\b(?:canWriteToMemory|requireMemoryWriteAccess)\s*\(/g;
 const withoutComments = (src: string): string => src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"`])\/\/.*$/gm, '$1');
