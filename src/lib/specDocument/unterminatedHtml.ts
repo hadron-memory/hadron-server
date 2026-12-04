@@ -70,7 +70,8 @@ const BARE_DECL_BRACKET_HIDES_RAW_START =
  */
 function lineIsIndented(line: string): boolean {
   // Four blanks or a tab at the head of the line (or after a quote marker, below) is indented code, whatever follows.
-  if (/^(?: {4}|\t)/.test(line)) return true;
+  // A tab among the leading blanks moves the text to a tab stop, so it is read as indentation (stricter than CommonMark, which only makes the escape rarer).
+  if (/^ {0,3}\t|^ {4}/.test(line)) return true;
   let rest = line.replace(/^ {1,3}/, '');
   for (;;) {
     const quote = /^>[ ]?/.exec(rest);
@@ -95,7 +96,7 @@ function lineIsIndented(line: string): boolean {
   }
   return false;
 }
-/** #5966 — the text before a hidden start holds an indented line (see {@link lineIsIndented}). */
+/** #5966 — the opener's line, up to the hidden start, holds an indented line (see {@link lineIsIndented}). Earlier lines are no context: an indented code block ends at the first line that is not indented, and in a paragraph four blanks indent nothing. */
 const hasIndentedLine = (prefix: string): boolean => prefix.split('\n').some(lineIsIndented);
 /** #5966 — a start or end tag of a raw-text element, `plaintext`, `template` or `pre`: what a multiline hidden start's tail may not hold (its reading differs between readers, so an escape before it can over-escape). */
 const RAW_LIKE_TAG = /<\/?(?:script|style|textarea|title|xmp|iframe|noembed|noframes|noscript|plaintext|template|pre)(?=[\s/>]|$)/i;
@@ -153,7 +154,7 @@ function bogusHiddenTag(text: string, at: number, close: number, ctx: () => Hidd
   if (rawTag.includes('\n')) {
     if (ctx().plainPrefixEnd < at) return -1;
     const matchesPreviousTailRule = ctx().lastLt <= close || balancedPlainInlineTail(text, close + 1);
-    if (!matchesPreviousTailRule && (/[^A-Za-z0-9 .,!?:;\t\n/]/.test(before) || hasIndentedLine(text.slice(0, at + 2 + raw.index)) || RAW_LIKE_TAG.test(text.slice(close + 1)))) return -1;
+    if (!matchesPreviousTailRule && (/[^A-Za-z0-9 .,!?:;\t\n/]/.test(before) || hasIndentedLine(text.slice(text.lastIndexOf('\n', at - 1) + 1, at + 2 + raw.index)) || RAW_LIKE_TAG.test(text.slice(close + 1)))) return -1;
   }
   // At the head of a line the tag may start an HTML block in one reader and continue a paragraph in another (markdown-it's lazy lines), so
   // escaping it can move what follows into another block: only when nothing after it holds a tag. A block starts there only for a type 1 or 6

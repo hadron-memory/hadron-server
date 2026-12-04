@@ -57,6 +57,7 @@ describe('#5966: the two named bodies keep the following anchor in every reader'
     ['bogus end tag, multiline xmp', '</ <xmp\nfoo>\n<div>text</div>', '</ &lt;xmp\nfoo>\n<div>text</div>'],
     ['line-head div/ , multiline xmp', '<div/<xmp\nfoo>\n<img src=x>', '<div/&lt;xmp\nfoo>\n<img src=x>'],
     ['a numeric text prefix is no list marker, so four blanks after it indent nothing', '2024    </ <xmp\nfoo>\n<div>text</div>', '2024    </ &lt;xmp\nfoo>\n<div>text</div>'],
+    ['an indented line before the opener is no context for it', '    text\n</ <xmp\nfoo>\n<div>text</div>', '    text\n</ &lt;xmp\nfoo>\n<div>text</div>'],
     ['four blanks of list padding are not indentation', '1.    </ <xmp\nfoo>\n<div>text</div>', '1.    </ &lt;xmp\nfoo>\n<div>text</div>'],
     ['four blanks between the opener and the start are not indentation', '</    <xmp\nfoo>\n<div>text</div>', '</    &lt;xmp\nfoo>\n<div>text</div>'],
   ])('%s: %j', (_label, body, expected) => {
@@ -74,7 +75,8 @@ describe('#5966: the two named bodies keep the following anchor in every reader'
     ['five blanks after a list marker: the content is indented code', '1.     </ <xmp\nfoo>\n<div>text</div>'],
     ['a non-plain list marker keeps the earlier prefix rule', '-    </ <xmp\nfoo>\n<div>text</div>'],
     ['a start on a line indented by four blanks', '    </ <xmp\nfoo>\n<div>text</div>'],
-    ['a tab in a list marker\'s padding is indentation', '1.\t    </ <xmp\nfoo>\n<div>text</div>'],
+    ['a blank and a tab at the head of the line', ' \t</ <xmp\nfoo>\n<div>text</div>'],
+    ['a tab in a list marker\'s padding is indentation (a limit: main\'s result stays)', '1.\t    </ <xmp\nfoo>\n<div>text</div>'],
     ['a start on a tab-indented line', '\t</ <xmp\nfoo>\n<div>text</div>'],
   ])('left as main left it: %s: %j', (_label, body) => {
     expect(escapeUnterminatedHtml(body)).toBe(body);
