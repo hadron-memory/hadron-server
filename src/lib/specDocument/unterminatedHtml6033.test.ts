@@ -69,11 +69,18 @@ describe('#6033 a raw-text start after a blank line behind a bare `<!-` or `<!` 
   });
 });
 
+describe('#6033 a bare CR fails closed (the #6022 limit: it is a line break to the readers, not to the walk)', () => {
+  it('a bare CR above a blank run on three lines is left as main left it', () => {
+    expect(escapeUnterminatedHtml('<!-\rx\n\n<style>')).toBe('<!-\rx\n\n<style>');
+  });
+});
+
 describe('#6033 the blank-line test is linear', () => {
-  it('a body of 50000 blank lines is judged in well under a second', () => {
-    const body = `<!-${'\n'.repeat(50000)}<style>`;
+  // The old regex took 21 s on 64000 blank lines followed by text (80 ms on main); the linear test takes milliseconds.
+  it('a blank run, a non-blank line and more text is judged in well under the bound', () => {
+    const body = `<!-${'\n'.repeat(64000)}x\n<style>`;
     const t0 = Date.now();
     escapeUnterminatedHtml(body);
-    expect(Date.now() - t0).toBeLessThan(2000);
-  });
+    expect(Date.now() - t0).toBeLessThan(3000);
+  }, 60000);
 });
