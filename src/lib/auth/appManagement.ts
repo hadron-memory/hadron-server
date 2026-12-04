@@ -4,7 +4,8 @@
  * Holger's ruling of 2026-10-10 (team chat #7790, re-routed in #7821; #1731):
  *
  *   - the App's user-owner;
- *   - any `owner`-role AppMember, with the same rights as `App.ownerUserId`
+ *   - any `owner`-role AppMember (#5978: of a user-owned App, or an org-owned App
+ *     whose organization is live), with the same rights as `App.ownerUserId`
  *     ("a company may have turn-over and needs to maintain multiple owners");
  *   - a live ADMIN / OWNER of an org-owned App's org;
  *   - a platform ADMIN / OWNER, for an org-owned App.
@@ -42,6 +43,20 @@ export type AppManagerCaller = {
 /** The caller fields the identity-only part of the predicate reads. */
 type ManagerIdentity = Pick<AppManagerCaller, 'userId' | 'impersonation' | 'roles'>;
 type ManagedApp = { id: string; organizationId: string | null; ownerUserId: string | null };
+
+/**
+ * #5978 — the owner-role AppMember arm counts only while the App's owner is live: a USER-owned App has no organization
+ * to delete, and an ORGANIZATION-owned App needs its organization not soft-deleted, the condition the org-admin arm
+ * already carries through `LIVE_ORG_MEMBERSHIP`. Read from the App row in the same query, never from the caller's
+ * projection. Without it, a deleted organization's own admins lost management of its App while an owner-role member
+ * outside the organization kept it (hrn:node:hadronmemory.com:specs:cor:dmo:050:12; neighbours cor:api:290:01,
+ * cor:dmo:010:04). Reversible: restoring the organization restores the member's management. Spread into the `where`
+ * of both member-arm reads so {@link managesApp} and {@link managesAppBatch} cannot drift.
+ */
+const OWNER_MEMBER_OF_LIVE_APP_OWNER: Prisma.AppMemberWhereInput = {
+  role: 'owner',
+  app: { OR: [{ ownerUserId: { not: null } }, { organization: { deletedAt: null } }] },
+};
 
 /**
  * The decision a caller's identity and the App's ownership class settle without
@@ -82,11 +97,11 @@ export async function managesApp(ctx: AppManagerCaller, app: ManagedApp): Promis
     });
     if (admin) return true;
   }
-  const owner = await ctx.db.appMember.findUnique({
-    where: { appId_userId: { appId: app.id, userId: ctx.userId! } },
-    select: { role: true },
+  const owner = await ctx.db.appMember.findFirst({
+    where: { appId: app.id, userId: ctx.userId!, ...OWNER_MEMBER_OF_LIVE_APP_OWNER },
+    select: { userId: true },
   });
-  return owner?.role === 'owner';
+  return owner !== null;
 }
 
 /**
@@ -113,7 +128,7 @@ export async function managesAppBatch(ctx: AppManagerCaller, apps: readonly Mana
           select: { organizationId: true },
         }),
     ctx.db.appMember.findMany({
-      where: { appId: { in: pending.map((p) => p.app.id) }, userId: ctx.userId!, role: 'owner' },
+      where: { appId: { in: pending.map((p) => p.app.id) }, userId: ctx.userId!, ...OWNER_MEMBER_OF_LIVE_APP_OWNER },
       select: { appId: true },
     }),
   ]);
