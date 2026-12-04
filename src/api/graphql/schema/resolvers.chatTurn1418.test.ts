@@ -952,6 +952,38 @@ describe('#1418 A1/A3 — a turn keeps its key and its place until it is finishe
     expect(await userMessages(chatId)).toBe(3);
   });
 
+  it('a turn expired before its user message is written writes nothing and answers UNKNOWN', async () => {
+    await fakeTurn();
+    const chatId = await startChat(alice.id);
+    const real = chatMutations.sendChatMessage;
+    vi.spyOn(chatMutations, 'sendChatMessage').mockImplementationOnce(async (...args) => {
+      await db.chatTurn.updateMany({ where: { clientKey: 'lease-0' }, data: { state: 'UNKNOWN', errorCode: 'TURN_ABANDONED' } });
+      return real(...args);
+    });
+    const out = await turn(ctxFor(alice.id), chatId, 'Hi', 'lease-0');
+    expect(out).toMatchObject({ state: 'UNKNOWN', replayed: true, response: null });
+    expect(await userMessages(chatId)).toBe(0);
+    expect(turnCalls).toHaveLength(0);
+    expect(await db.chatTurn.count({ where: { clientKey: 'lease-0' } })).toBe(1);
+  });
+
+  it('a turn expired between its user message and the model call makes no call and holds no tokens', async () => {
+    await fakeTurn();
+    const chatId = await startChat(alice.id);
+    const real = chatMutations.sendChatMessage;
+    vi.spyOn(chatMutations, 'sendChatMessage').mockImplementationOnce(async (...args) => {
+      const out = await real(...args);
+      await db.chatTurn.updateMany({ where: { clientKey: 'lease-5' }, data: { state: 'UNKNOWN', errorCode: 'TURN_ABANDONED' } });
+      return out;
+    });
+    const out = await turn(ctxFor(alice.id), chatId, 'Hi', 'lease-5');
+    expect(out).toMatchObject({ state: 'UNKNOWN', response: null });
+    expect(turnCalls).toHaveLength(0);
+    const counters = await db.quotaCounter.findMany({ where: { action: 'llm.tokens' } });
+    expect(counters.length).toBeGreaterThan(0);
+    for (const c of counters) expect(c.used).toBe(0);
+  });
+
   it('a claim lost between two writes of one reply stops the later write', async () => {
     await fakeTurn(() => respondCall('drifting', { onTrack: false, offTrackReason: 'lost-claim-probe' }));
     const chatId = await startChat(alice.id);

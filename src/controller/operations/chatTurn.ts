@@ -22,7 +22,7 @@
  */
 import { GraphQLError } from 'graphql';
 import { requireMemoryWriteAccess, type Context } from '../../api/graphql/schema/resolvers.helpers.js';
-import { chatMutations } from '../../api/graphql/schema/resolvers.mutation.chat.js';
+import { chatMutations, type ChatTurnFence } from '../../api/graphql/schema/resolvers.mutation.chat.js';
 import { chatLocFilter, pickChatNode } from '../../lib/chatLoc.js';
 import { chatNotFoundError } from '../../lib/chatNotFound.js';
 import { resolveChatHomeAgent } from '../../lib/chatHomeAgent.js';
@@ -324,9 +324,28 @@ async function renewClaim(db: Context['db'], id: string): Promise<boolean> {
   return (await db.$executeRaw`UPDATE chat_turns SET updated_at = now() AT TIME ZONE 'UTC' WHERE id = ${id} AND state IN ('PENDING', 'RUNNING')`) === 1;
 }
 
+/** A write of a turn that no longer holds its claim (it expired). Thrown inside the write's transaction, which rolls back. */
+class TurnClaimLostError extends Error {
+  constructor() { super('chat turn claim lost'); }
+}
+
+/**
+ * The fence every write transaction of a turn ends with (`sendChatMessage`, `processChatResponse`): the row is still
+ * in flight, and from the first write on it is RUNNING. It commits with the write, so a key whose user message exists
+ * is never PENDING (and so never given back), and a turn whose claim expired, renewed or not, writes nothing more.
+ * The row lock orders it against the expiry: whichever commits first decides.
+ */
+function turnFence(rowId: string): ChatTurnFence {
+  return async (tx) => {
+    const held = await tx.$executeRaw`UPDATE chat_turns SET state = 'RUNNING', updated_at = (clock_timestamp() AT TIME ZONE 'UTC')
+      WHERE id = ${rowId} AND state IN ('PENDING', 'RUNNING')`;
+    if (held !== 1) throw new TurnClaimLostError();
+  };
+}
+
 /**
  * Renew the claim while `serve` runs: applying the reply has no deadline of its own, so age alone must only expire a
- * turn whose process stopped serving it.
+ * turn whose process stopped serving it. A renewal that fails is not retried here: the fence above is the guard.
  */
 async function keepingClaim<T>(db: Context['db'], id: string, serve: () => Promise<T>): Promise<T> {
   const beat = setInterval(() => { void renewClaim(db, id).catch(() => undefined); }, chatTurnDeps.heartbeatMs);
@@ -374,9 +393,12 @@ async function claim(db: Context['db'], rootId: string, userId: string, kind: Ch
   });
 }
 
-/** A refusal judged after the claim and before any write gives the key back, so the same key may be sent again. */
-async function releaseClaim(db: Context['db'], id: string): Promise<void> {
-  await db.chatTurn.deleteMany({ where: { id, state: 'PENDING' } });
+/**
+ * A refusal judged after the claim and before any write gives the key back, so the same key may be sent again. False:
+ * the row is no longer PENDING (a write committed under it, or it expired), so the key stays spent.
+ */
+async function releaseClaim(db: Context['db'], id: string): Promise<boolean> {
+  return (await db.chatTurn.deleteMany({ where: { id, state: 'PENDING' } })).count === 1;
 }
 
 async function markRunning(db: Context['db'], id: string): Promise<boolean> {
@@ -460,9 +482,9 @@ function respondInput(out: ChatProbeResult, toolsOffered: boolean): Record<strin
 
 /**
  * `runChatTurn` (A1-A7, A9, A10). Order: who may spend; the key; the chat and its gate; a replay; the input; the config and
- * its preflight; the claim (busy); the rate; the token reservation; the user message (`sendChatMessage`); RUNNING; the
- * one call; its usage event; the settlement; the reply through `processChatResponse`; APPLIED. A refusal before the user
- * message gives the claim back; FAILED and UNKNOWN are returned with the turn id, never thrown.
+ * its preflight; the claim (busy); the rate; the token reservation; the user message (`sendChatMessage`), RUNNING in
+ * the same transaction; the one call; its usage event; the settlement; the reply through `processChatResponse`; APPLIED.
+ * A refusal before the user message gives the claim back; FAILED and UNKNOWN are returned with the turn id, never thrown.
  */
 export async function runChatTurn(
   ctx: Context,
@@ -498,23 +520,24 @@ async function serveTurn(
     chat: LocatedChat; resolved: Awaited<ReturnType<typeof resolveTurnConfig>>; userId: string; appId: string; orgId: string; row: ChatTurn; started: number;
   },
 ): Promise<ChatTurnOutcome> {
+  const fence = turnFence(row.id);
   // Before the user message: a refusal here gives the key back and writes nothing.
   let held: Holding[] | null = null;
-  let userMessageWritten = false;
   const reserved = CHAT_TURN_LIMITS.outputTokens + estimateTokens(userMessage.length + CHAT_TURN_LIMITS.historyChars);
   let compiled: { systemMessage: string; tools: ChatTurnRequest['tools']; messageHistory: ChatTurnMessage[] };
   try {
     await admitChatTurnRate(ctx.db, CHAT_TURN_CLASS, { userId, appId });
     held = await reserveTokens(ctx.db, appId, orgId, reserved);
     if (!held) throw quotaExceeded();
-    compiled = await chatMutations.sendChatMessage({}, { chatId, userMessage, onUserMessageWritten: () => { userMessageWritten = true; } }, ctx) as typeof compiled;
+    compiled = await chatMutations.sendChatMessage({}, { chatId, userMessage, turnFence: fence }, ctx) as typeof compiled;
   } catch (e) {
     if (held) await settleTokens(ctx.db, held, 0);
-    // Once the user message exists the key is spent: releasing it would let the same send write it again.
-    if (userMessageWritten) {
+    // The row is PENDING exactly while no write of this send has committed (the fence), whatever this process was told
+    // about the commit. Released then; otherwise the key is spent, and the same send never writes its message again.
+    if (!(await releaseClaim(ctx.db, row.id))) {
+      // Expired before a write of this send could commit: that write rolled back, and the row keeps the expiry's outcome.
+      if (e instanceof TurnClaimLostError) return replayTurn(ctx, row, chat.enc);
       await storeOutcome(ctx.db, chat.root.memoryId, row.id, { state: 'FAILED', errorCode: 'INTERNAL_ERROR', messageId: null, result: null });
-    } else {
-      await releaseClaim(ctx.db, row.id);
     }
     throw e;
   }
@@ -559,7 +582,8 @@ async function serveTurn(
     await settleTokens(ctx.db, holdings, 0);
     return finish('FAILED', { errorCode: 'DEADLINE_EXCEEDED' });
   }
-  if (!(await markRunning(ctx.db, row.id))) {
+  // RUNNING since the user message committed. Expired since: no call is made for it.
+  if (!(await renewClaim(ctx.db, row.id))) {
     await settleTokens(ctx.db, holdings, 0);
     return replayTurn(ctx, row, chat.enc);
   }
@@ -602,10 +626,12 @@ async function serveTurn(
 
   try {
     const response = await chatMutations.processChatResponse(
-      {}, { chatId, toolResponse, onAssistantMessage: (id) => { assistantMessageId = id; } }, ctx,
+      {}, { chatId, toolResponse, turnFence: fence, onAssistantMessage: (id) => { assistantMessageId = id; } }, ctx,
     ) as Record<string, unknown>;
     return finish('APPLIED', { result: response, messageId: assistantMessageId });
   } catch (e) {
+    // The claim expired under the reply: the write that met it rolled back, and the row keeps the expiry's outcome.
+    if (e instanceof TurnClaimLostError) return replayTurn(ctx, row, chat.enc);
     // The reply was refused or only partly applied (#3514): the turn is recorded FAILED with the code, never re-sent.
     if (!(e instanceof GraphQLError)) {
       await finish('FAILED', { errorCode: 'INTERNAL_ERROR', messageId: assistantMessageId });
