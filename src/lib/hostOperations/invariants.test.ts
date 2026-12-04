@@ -64,11 +64,13 @@ describe('the invariants file', () => {
     // #4225: the terminal-shape CHECK is the file's last block and was widened by 20261115120000_worker_terminal_context, so
     // the old migration is compared with everything before that block, and the block with the new migration.
     const TASK_WRITE_LINES = "  -- #5810: a task write is recorded only when it is REFUSED (no host key is admitted at those doors), so it carries a code and no count.\n  (action <> 'task_write' OR (refused_code IS NOT NULL AND count IS NULL)) AND\n";
-    // #5817: app_write widened the CHECK once more; every copy older than its migration is compared with it taken out.
-    const APP_WRITE_LINES = "  -- #5817: an App write is recorded only when it is REFUSED too (updateApp admits no key), so it carries a code and no count.\n  (action <> 'app_write' OR (refused_code IS NOT NULL AND count IS NULL)) AND\n";
-    const asBefore5817 = (t: string) => t.replace(APP_WRITE_LINES, '').replaceAll(", 'app_write'", '');
-    // #5815: the signing migration widened the same CHECK before #5817 ('signing', and its null-count line); every older copy is compared without it.
+    // #5815 / #5817 / #5814: three kinds were added after 'task_write', each with its own lines and its own migration: signing
+    // (210000), app_write (220000) and mcp (230000). Every older copy is compared with the newer ones taken out.
     const SIGNING_LINES = "  -- #5815: a signing use (a request or withdrawal of a node, grant or selection signature), admitted or refused, is never counted.\n  (action <> 'signing' OR count IS NULL) AND\n";
+    const APP_WRITE_LINES = "  -- #5817: an App write is recorded only when it is REFUSED too (updateApp admits no key), so it carries a code and no count.\n  (action <> 'app_write' OR (refused_code IS NOT NULL AND count IS NULL)) AND\n";
+    const MCP_LINES = "  -- #5814: an MCP tool call by an App key, answered or refused, is never counted (a tool's answer has no uniform row count).\n  (action <> 'mcp' OR count IS NULL) AND\n";
+    const asBefore5814 = (t: string) => t.replace(MCP_LINES, '').replaceAll(", 'mcp'", '');
+    const asBefore5817 = (t: string) => asBefore5814(t).replace(APP_WRITE_LINES, '').replaceAll(", 'app_write'", '');
     const asBefore5815 = (t: string) => asBefore5817(t).replace(SIGNING_LINES, '').replaceAll(", 'signing'", '');
     const asBefore5810 = (t: string) => asBefore5815(t).replace(TASK_WRITE_LINES, '').replaceAll(", 'task_write'", '');
     const block = "-- #2771 (proposed cor:agt:070:09) — a worker's stored terminal report";
@@ -134,15 +136,17 @@ describe('the invariants file', () => {
     expect(wakeAck.trim().endsWith(asBefore5810(check))).toBe(true);
     // #5810: the task_write migration carries the CHECK as it was before #5815 and #5817.
     const taskWrite = readFileSync(new URL('../../../prisma/migrations/20261202140000_host_key_use_task_write/migration.sql', import.meta.url), 'utf8');
-    expect(check.includes(APP_WRITE_LINES) && check.includes(", 'app_write'")).toBe(true);
-    expect(check.includes(SIGNING_LINES) && check.includes(", 'signing'")).toBe(true);
+    expect([SIGNING_LINES, APP_WRITE_LINES, MCP_LINES].every((l) => check.includes(l))).toBe(true);
     expect(taskWrite.trim().endsWith(asBefore5815(check))).toBe(true);
-    // #5815: the signing migration carries the CHECK as it was before #5817.
+    // #5815: the signing migration carries the CHECK as it was before app_write and mcp.
     const signing = readFileSync(new URL('../../../prisma/migrations/20261203210000_host_key_use_signing_action/migration.sql', import.meta.url), 'utf8');
     expect(signing.trim().endsWith(asBefore5817(check))).toBe(true);
-    // #5817: the app_write migration carries the current CHECK.
+    // #5817: the app_write migration carries the CHECK as it was before mcp.
     const appWrite = readFileSync(new URL('../../../prisma/migrations/20261203220000_host_key_use_app_write/migration.sql', import.meta.url), 'utf8');
-    expect(appWrite.trim().endsWith(check)).toBe(true);
+    expect(appWrite.trim().endsWith(asBefore5814(check))).toBe(true);
+    // #5814: the mcp migration carries the current CHECK.
+    const mcp = readFileSync(new URL('../../../prisma/migrations/20261203230000_host_key_use_mcp/migration.sql', import.meta.url), 'utf8');
+    expect(mcp.trim().endsWith(check)).toBe(true);
     const post = readFileSync(new URL('../../../prisma/post-push.sql', import.meta.url), 'utf8');
     const at = post.indexOf('\\ir host-operation-invariants.sql');
     expect(at).toBeGreaterThan(post.indexOf('\\ir agent-task-matching-invariants.sql'));

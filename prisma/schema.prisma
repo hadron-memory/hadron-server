@@ -9283,6 +9283,7 @@ model HostKeyUse {
   /// empty or absent answer) | `task_write` (#5810: a task write a host key is REFUSED, createAgentTask, a task mutation or
   /// linkDefectToPullRequest; always with a refusedCode, `count` null: no key is admitted at those doors) | `app_write`
   /// (#5817: an App write a host key is REFUSED, updateApp; always with a refusedCode, `count` null: no key is admitted there).
+  /// `mcp` (#5814: an MCP tool call by an App key that no door of its own recorded, answered with refusedCode null or refused with its code; `count` null).
   action      String
   operationId String?  @map("operation_id")
   count       Int?
