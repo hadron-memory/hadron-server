@@ -27,6 +27,7 @@ import {
   APP_OWNER_MEMBER_ROLE,
   userOwnedAppMemberWhere,
   orgAppMemberWhere,
+  liveOrgAppWhere,
   resolveOrgScope,
   APP_INCLUDE,
 } from './resolvers.helpers.js';
@@ -104,7 +105,7 @@ async function recordListAppAdmissions(
     where: {
       userId: ctx.userId,
       appId: { in: rest.map((a) => a.id) },
-      app: { deletedAt: null, ownerUserId: null, organizationId: { not: null }, organization: { deletedAt: null } },
+      app: { deletedAt: null, ...liveOrgAppWhere() },
     },
     select: { appId: true, role: true },
   });

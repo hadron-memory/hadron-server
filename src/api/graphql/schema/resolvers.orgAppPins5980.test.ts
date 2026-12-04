@@ -65,7 +65,7 @@ const faultingOrgArm = (fault: Error) => new Proxy(db, {
 
 describe('#5980 item 2 (mutant M1/G4): requireAppRead falls through to the member arm on a denial only', () => {
   it('a fault in the organization arm propagates for a member who the member arm would admit', async () => {
-    await expect(requireAppRead(as(cook.id), app)).resolves.toBeUndefined(); // the member arm admits them
+    await expect(requireAppRead(as(cook.id), app)).resolves.toMatchObject({ via: 'member' }); // the member arm admits them
     const fault = new Error('p5980: connection lost');
     await expect(requireAppRead(as(cook.id, { db: faultingOrgArm(fault) }), app)).rejects.toBe(fault);
   });
@@ -95,4 +95,25 @@ describe('#5980 item 3 (mutant M12): the install lists\' prefilter drops the own
       expect(imp.wheres[0].OR).toEqual([{ organizationId: { in: [otherOrgId] } }]);
     });
   }
+});
+
+describe('#5980 item 4, the fifth site (#5965\'s list admission record): its role read needs a live organization', () => {
+  it('the apps list\'s one member-role read carries the live-organization predicate', async () => {
+    const wheres: any[] = [];
+    const client = new Proxy(db, {
+      get(target, key) {
+        if (key !== 'appMember') return Reflect.get(target, key);
+        return new Proxy(db.appMember, {
+          get(members, op) {
+            if (op !== 'findMany') return Reflect.get(members, op);
+            return (args: any) => { wheres.push(args.where); return db.appMember.findMany(args); };
+          },
+        });
+      },
+    }) as typeof db;
+    expect((await Q.apps({}, {}, as(cook.id, { db: client }))).items.map((a: any) => a.id)).toEqual([app.id]);
+    expect(wheres.filter((w) => w.appId?.in).map((w) => w.app)).toEqual([
+      { deletedAt: null, ownerUserId: null, organizationId: { not: null }, organization: { deletedAt: null } },
+    ]);
+  });
 });
