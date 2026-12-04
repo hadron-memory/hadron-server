@@ -26,6 +26,7 @@
     "schema:export": "tsx scripts/export-graphql-sdl.mjs",
     "sdl:manifest": "node scripts/check-sdl-export-manifest.mjs",
     "modules:report": "node scripts/modules/report-boundaries.mjs",
+    "modules:transactions": "node scripts/modules/report-transactions.mjs",
     "check:loc-scope": "node scripts/check-loc-scope.mjs",
     "check:workflow-triggers": "node scripts/check-workflow-triggers.mjs",
     "admin:mint-token": "tsx scripts/admin-mint-token.ts",
