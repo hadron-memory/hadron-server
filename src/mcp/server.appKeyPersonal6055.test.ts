@@ -122,6 +122,9 @@ describe('#6055 personal App key reads', () => {
     await db.app.update({ where: { id: app.id }, data: { [field]: new Date() } });
     expect(await personalAppKeyReadIds(db, keyCtx(app.id), own.id)).toEqual([]);
     expect(await Q.memory(null, { ref: own.id }, keyCtx(app.id))).toBeNull();
+    const mcp = client(app.id);
+    expect(await mcp.callToolText('hadron_list_memories', {})).not.toContain(own.urn);
+    expect(await mcp.callToolText('hadron_get_node', { urn: `hrn:node:${own.urn}:probe` })).not.toContain('sentinel6055');
   });
 
   it('the share arm never adds a non-personal memory to the accessible ids', async () => {
@@ -174,6 +177,14 @@ describe('#6055 personal App key reads', () => {
     expect((await Q.memory(null, { ref: mem.id }, keyCtx(app.id)))?.id).toBe(mem.id);
     await db.orgMember.update({ where: { organizationId_userId: { organizationId: orgId, userId: owner.id } }, data: { deletedAt: new Date() } });
     expect(await Q.memory(null, { ref: mem.id }, keyCtx(app.id))).toBeNull();
+  });
+
+  it.each(['refused', 'bound'] as const)('MCP request-local %s session never inherits owner reach', async (kind) => {
+    const session = await db.session.create({ data: { id: generateId(), appId: app.id, agentId: agent.id, userId: member.id, memoryId: memberMem.id } });
+    const requestSession = kind === 'refused' ? { refused: true } : { refused: false, sessionId: session.id };
+    const mcp = createTestableMcpServer({ appId: app.id, appKeyId: generateId(), roles: ['READER'], clientId: `app:${app.id}`, requestSession });
+    expect(await mcp.callToolText('hadron_list_memories', {})).not.toContain(own.urn);
+    expect(await mcp.callToolText('hadron_get_node', { urn: `hrn:node:${own.urn}:probe` })).not.toContain('sentinel6055');
   });
 
   it('a third person’s unshared personal memory stays hidden on both surfaces', async () => {
