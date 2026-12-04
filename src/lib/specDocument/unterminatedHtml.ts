@@ -42,9 +42,9 @@
  * The markers are read past and never changed. A raw reader takes a quote marker for a `>`, so a construct inside a quote may not cross a line.
  * Limits, pinned in unterminatedHtmlRender5151.test.ts: a tag whose attribute Markdown does not accept, a type 1 end tag alone on a line,
  * `<!-->` at the head of a line, and a four-space continuation of a list item.
- * #5459: a hidden raw-text start split across lines is handled only with a plain prefix and no later tag, or a balanced
- * plain inline tail. Other contexts stay as main left them: for example `</ <xmp\nfoo>\n<div>text</div>` still loses
- * the next anchor in all three tested Markdown readers. Broader coverage is #5966.
+ * #5459, #5966: a hidden raw-text start split across lines is handled only with a plain prefix (before the opener and between it and the start) and a tail that is either a balanced
+ * plain inline run or holds no raw-text, `template` or `pre` tag (`</ <xmp\nfoo>\n<div>text</div>` keeps the next anchor). A prefix that is not plain,
+ * or a tail with such a tag, stays as main left it.
  *
  * Cost: one linear scan per escape, each from the start of the escaped text (an open construct may hide another, and an open
  * `<template>` stays open after a later construct is escaped), at most {@link MAX_RESTARTS} times; a text that needs more has
@@ -64,15 +64,42 @@ const RAW_TEXT_START = /<(script|style|textarea|title|xmp|iframe|noembed|noframe
 const BARE_DECL_BRACKET_HIDES_RAW_START =
   /\n {0,3}<(?:script|style|textarea|title|xmp|iframe|noembed|noframes|noscript|plaintext|template)(?=[\s/]|$)[^<]*$/i;
 /**
- * #5332 — where a bogus comment (`<!` or `</` with no letter after it, at `at`, running to the `>` at `close`) hides a raw-text start that
- * Markdown emits, or -1. Markdown reads the `<!` or `</` as text and the tag before the `>` as a tag (`<!<script>` emits the `<script>` raw);
- * a browser reading the raw string ends a bogus comment at that `>`. Only a start tag Markdown accepts, on one line and ending at that `>`, with nothing
- * before it in the comment that Markdown could read another way (a `<`, a backtick, a backslash), on the comment's line or the next, and
- * not closed later by its own end tag (Markdown's raw text then ends where a browser's reading resumes anyway).
- * #5324 — the same test serves a line-head `<div/` (`at` is its `<`), where a browser reads the hidden tag as an attribute of the tag that
- * ends at `close`. So `close` is always the hidden tag's own `>`; for a bogus comment that is the comment's `>`, and for a `<div/` it is the
- * `>` of the hidden tag, which differs from the `div`'s own end only when a quoted value holds a `>` (`<div/x="<xmp>">`): what lies between `at + 2` and the hidden tag is the rest of the block name and its `/`, which rule nothing out.
+ * #5966 — whether a line of the text before a hidden start is indented code: after the line's quote and list markers (`>` and an optional blank; `-`, `*`, `+` or up to
+ * nine digits and `.` or `)`, each followed by a blank) are read, four more blanks or a tab remain. A list marker takes one to four blanks as its padding; with five or more,
+ * only the first is padding and the rest is the item's content, so four of them make code. Four blanks after other text on the line indent nothing.
  */
+function lineIsIndented(line: string): boolean {
+  // Four blanks or a tab at the head of the line (or after a quote marker, below) is indented code, whatever follows.
+  // A tab among the leading blanks moves the text to a tab stop, so it is read as indentation (stricter than CommonMark, which only makes the escape rarer).
+  if (/^ {0,3}\t|^ {4}/.test(line)) return true;
+  let rest = line.replace(/^ {1,3}/, '');
+  for (;;) {
+    const quote = /^>[ ]?/.exec(rest);
+    if (quote !== null) {
+      rest = rest.slice(quote[0].length);
+      if (/^(?: {4}|\t)/.test(rest)) return true;
+      rest = rest.replace(/^ {1,3}/, '');
+      continue;
+    }
+    const marker = /^(?:[-*+]|\d{1,9}[.)])([ \t]+)(?=\S)/.exec(rest);
+    if (marker !== null) {
+      // A tab in the padding moves the content to the next tab stop: read as indentation (stricter than CommonMark, which only makes the escape rarer).
+      if (marker[1].includes('\t')) return true;
+      const padding = marker[1].length;
+      // Five blanks or more after the marker: one is the padding, the rest is the content's own indentation.
+      rest = rest.slice(marker[0].length - (padding >= 5 ? padding - 1 : 0));
+      if (/^(?: {4}|\t)/.test(rest)) return true;
+      rest = rest.replace(/^ {1,3}/, '');
+      continue;
+    }
+    break;
+  }
+  return false;
+}
+/** #5966 — the opener's line, up to the hidden start, holds an indented line (see {@link lineIsIndented}). Earlier lines are no context: an indented code block ends at the first line that is not indented, and in a paragraph four blanks indent nothing. */
+const hasIndentedLine = (prefix: string): boolean => prefix.split('\n').some(lineIsIndented);
+/** #5966 — a start or end tag of a raw-text element, `plaintext`, `template` or `pre`: what a multiline hidden start's tail may not hold (its reading differs between readers, so an escape before it can over-escape). */
+const RAW_LIKE_TAG = /<\/?(?:script|style|textarea|title|xmp|iframe|noembed|noframes|noscript|plaintext|template|pre)(?=[\s/>]|$)/i;
 /** A deliberately narrow suffix that cannot leave HTML raw text or markup containers open after an escape. */
 function balancedPlainInlineTail(text: string, from: number): boolean {
   const tags: string[] = [];
@@ -113,6 +140,16 @@ function beforeReachesStart(before: string): boolean {
   return startsLine && lineAboveIsBlank;
 }
 
+/**
+ * #5332 — where a bogus comment (`<!` or `</` with no letter after it, at `at`, running to the `>` at `close`) hides a raw-text start that
+ * Markdown emits, or -1. Markdown reads the `<!` or `</` as text and the tag before the `>` as a tag (`<!<script>` emits the `<script>` raw);
+ * a browser reading the raw string ends a bogus comment at that `>`. Only a start tag Markdown accepts, on one line and ending at that `>`, with nothing
+ * before it in the comment that Markdown could read another way (a `<`, a backtick, a backslash), on the comment's line or the next, and
+ * not closed later by its own end tag (Markdown's raw text then ends where a browser's reading resumes anyway).
+ * #5324 — the same test serves a line-head `<div/` (`at` is its `<`), where a browser reads the hidden tag as an attribute of the tag that
+ * ends at `close`. So `close` is always the hidden tag's own `>`; for a bogus comment that is the comment's `>`, and for a `<div/` it is the
+ * `>` of the hidden tag, which differs from the `div`'s own end only when a quoted value holds a `>` (`<div/x="<xmp>">`): what lies between `at + 2` and the hidden tag is the rest of the block name and its `/`, which rule nothing out.
+ */
 function bogusHiddenTag(text: string, at: number, close: number, ctx: () => HiddenContext): number {
   const body = text.slice(at + 2, close + 1);
   const raw = RAW_TEXT_START.exec(body);
@@ -131,7 +168,13 @@ function bogusHiddenTag(text: string, at: number, close: number, ctx: () => Hidd
   const rawTag = body.slice(raw.index);
   if (ruledOut || !beforeReachesStart(before) || !CM_OPEN_TAG.test(rawTag) || /\n[ \t]*>/.test(rawTag)) return -1;
   // Limit multiline starts to a plain prefix and either no later tags or a balanced, plain inline tail.
-  if (rawTag.includes('\n') && (ctx().plainPrefixEnd < at || (ctx().lastLt > close && !balancedPlainInlineTail(text, close + 1)))) return -1;
+  // #5966: past #5459's own test (a balanced plain tail, or none) a multiline start is still handled when the text between the opener and the start is plain
+  // and no line before it is indented (indented code shows it as text), and the tail holds no raw-text, `template` or `pre` tag of either kind: every reader reads such a tail as ordinary markup, so the escape moves nothing in it.
+  if (rawTag.includes('\n')) {
+    if (ctx().plainPrefixEnd < at) return -1;
+    const matchesPreviousTailRule = ctx().lastLt <= close || balancedPlainInlineTail(text, close + 1);
+    if (!matchesPreviousTailRule && (/[^A-Za-z0-9 .,!?:;\t\n/]/.test(before) || hasIndentedLine(text.slice(text.lastIndexOf('\n', at - 1) + 1, at + 2 + raw.index)) || RAW_LIKE_TAG.test(text.slice(close + 1)))) return -1;
+  }
   // At the head of a line the tag may start an HTML block in one reader and continue a paragraph in another (markdown-it's lazy lines), so
   // escaping it can move what follows into another block: only when nothing after it holds a tag. A block starts there only for a type 1 or 6
   // name, or a tag alone on its line (type 7); any other tag with more on its line is inline in every reader (#5388 QA).
