@@ -18,6 +18,12 @@
 // What the answer reveals is therefore bounded by the holder's READ access: a target on an Agent the holder cannot read
 // answers like an absent one, and FORBIDDEN (holder reads but does not manage the Agent) is only seen on a target the
 // same worker can already read. Outside a worker session the not-found answer is unchanged.
+//
+// #6053: a request that NAMED a session whose binding was refused (`ctx.sessionBindingRefused`: ended, hard-expired,
+// dormant, someone else's or unknown; `bindSession` publishes no actor for it) is judged as a worker too, never served
+// as the holder. Without this, a stale bound worktree whose session had ended still wrote Agent definitions with its
+// holder's right. Read from the request context, which both the HTTP header binding and the MCP request projection
+// (`mcpRequestSessionContext`) fill; the deciding transaction's context carries it unchanged.
 
 import { GraphQLError } from 'graphql';
 import { boundWorkerId } from '../bootPrompt.js';
@@ -40,25 +46,45 @@ export function agentManagementWorkerSessionError(op: AgentManagementOp): GraphQ
   );
 }
 
-/** Whether this request runs under a bound worker session. */
-export function underWorkerSession(): boolean {
-  return boundWorkerId() !== null;
+/** The slice of the request context the guard reads. */
+export interface WorkerSessionContext {
+  sessionBindingRefused?: unknown;
 }
 
-/** Refuse an Agent-management write under a bound worker session, whatever its holder may do. */
-export function assertNoWorkerSessionAgentManagement(op: AgentManagementOp): void {
-  if (underWorkerSession()) throw agentManagementWorkerSessionError(op);
+/** Whether this request runs under a bound worker session, or named one whose binding was refused (#6053). */
+export function underWorkerSession(ctx: WorkerSessionContext): boolean {
+  return boundWorkerId() !== null || ctx.sessionBindingRefused === true;
+}
+
+/**
+ * #6053 (BLIND F1/F2 on #6071): a request that named a refused session binding is refused FIRST, at the door's entry,
+ * before the target lookup, the ADMIN check and any input validation, so every input and every target gets the one
+ * answer. Safe outside the deciding transaction: the refusal is unconditional and the flag cannot change during the
+ * request. The live-session guard stays inside the transaction (`assertNoWorkerSessionAgentManagement`).
+ */
+export function refuseRefusedSessionBinding(ctx: WorkerSessionContext, op: AgentManagementOp): void {
+  if (ctx.sessionBindingRefused === true) throw agentManagementWorkerSessionError(op);
+}
+
+/** Refuse an Agent-management write under a bound worker session or a refused session binding, whatever its holder may do. */
+export function assertNoWorkerSessionAgentManagement(ctx: WorkerSessionContext, op: AgentManagementOp): void {
+  if (underWorkerSession(ctx)) throw agentManagementWorkerSessionError(op);
 }
 
 /**
  * Load a write's target; under a worker session, a target that does not resolve answers with the worker refusal
  * instead of its not-found, so the answer does not depend on whether the row exists. Anything else is rethrown.
  */
-export async function absentAsWorkerRefusal<T>(op: AgentManagementOp, load: () => Promise<T>, isAbsent: (e: unknown) => boolean): Promise<T> {
+export async function absentAsWorkerRefusal<T>(
+  ctx: WorkerSessionContext,
+  op: AgentManagementOp,
+  load: () => Promise<T>,
+  isAbsent: (e: unknown) => boolean,
+): Promise<T> {
   try {
     return await load();
   } catch (e) {
-    if (underWorkerSession() && isAbsent(e)) throw agentManagementWorkerSessionError(op);
+    if (underWorkerSession(ctx) && isAbsent(e)) throw agentManagementWorkerSessionError(op);
     throw e;
   }
 }
