@@ -9,7 +9,7 @@ import { cleanDb } from '../../test/helpers.js';
 import { generateId } from '../id.js';
 import { APP_KEY_PREFIX, hashAppKey } from '../../middleware/auth.js';
 import { joinHostForKey } from '../../test/agentTeamHost.js';
-import { mcpRefusalCodeOf, recordedKeyCall, recordedMcpToolCall, recordHostKeyUse, recordHostKeyUseApart } from './hostKey.js';
+import { countListOrOne, mcpRefusalCodeOf, recordedKeyCall, recordedMcpToolCall, recordHostKeyUse, recordHostKeyUseApart } from './hostKey.js';
 import { GraphQLError } from 'graphql';
 
 let appId: string;
@@ -65,7 +65,7 @@ describe('recordedMcpToolCall', () => {
   });
 
   it('one call, one row: a door that recorded in a write of its own (recordedKeyCall, recordHostKeyUseApart) adds no mcp row', async () => {
-    await recordedMcpToolCall(db, hostKey, () => recordedKeyCall(db, hostKey, 'read', async () => [1, 2, 3]));
+    await recordedMcpToolCall(db, hostKey, () => recordedKeyCall(db, hostKey, 'read', async () => [1, 2, 3], countListOrOne));
     await recordedMcpToolCall(db, hostKey, async () => { await recordHostKeyUseApart(db, hostKey, 'session', { refusedCode: 'FORBIDDEN' }); return { isError: true, content: [] }; });
     expect(await shape(hostKey)).toEqual([['read', null, 3], ['session', 'FORBIDDEN', null]]);
   });
@@ -102,7 +102,7 @@ describe('recordedMcpToolCall', () => {
 
   it('a door recorded its ADMITTED row, then the tool refused (blind P2 1; local P3 1): the refusal is recorded too, never lost', async () => {
     await recordedMcpToolCall(db, hostKey, async () => {
-      await recordedKeyCall(db, hostKey, 'read', async () => [1]);
+      await recordedKeyCall(db, hostKey, 'read', async () => [1], countListOrOne);
       return { isError: true, content: [{ type: 'text', text: '[forbidden] later step refused' }] };
     });
     await recordedMcpToolCall(db, hostKey, async () => {
@@ -161,7 +161,7 @@ describe('recordedMcpToolCall', () => {
     const gate = new Promise<void>((r) => { release = r; });
     let siblingRunning!: () => void;
     const started = new Promise<void>((r) => { siblingRunning = r; });
-    const recorded = recordedMcpToolCall(db, hostKey, async () => { await started; await recordedKeyCall(db, hostKey, 'read', async () => [1]); release(); return ok; });
+    const recorded = recordedMcpToolCall(db, hostKey, async () => { await started; await recordedKeyCall(db, hostKey, 'read', async () => [1], countListOrOne); release(); return ok; });
     const sibling = recordedMcpToolCall(db, hostKey, async () => { siblingRunning(); await gate; return ok; });
     await Promise.all([recorded, sibling]);
     expect((await rows(hostKey)).map((r) => r.action).sort()).toEqual(['mcp', 'read']);
