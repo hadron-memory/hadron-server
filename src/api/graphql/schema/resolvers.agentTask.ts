@@ -122,7 +122,7 @@ import { withAuthorizedTx } from './authorizedTx.js';
 import { currentActor } from '../../../lib/requestActor.js';
 import { touchSessionIfLive } from '../../../lib/sessionActivity.js';
 import { appKeyCaller, refuseSessionBound } from '../../../lib/appKeyScopes/scopes.js';
-import { keyHostId, recordedKeyCall } from '../../../lib/hostOperations/hostKey.js';
+import { countListOrOne, keyHostId, recordedKeyCall } from '../../../lib/hostOperations/hostKey.js';
 import { launchForAssignment } from '../../../lib/hostOperations/launch.js';
 import { requestSessionEnd } from '../../../lib/hostOperations/sessionEnd.js';
 import { lockWorkersForAssignment } from '../../../lib/agentTasks/workerLock.js';
@@ -564,6 +564,12 @@ export async function withReadableApp<T>(
      * nothing.
      */
     beforeAnchors?: (tx: Prisma.TransactionClient) => Promise<void>;
+    /**
+     * #5988 (cor:agt:070:07, the `HostKeyUse.count` SDL description): the KEY arm only — how many rows `body`'s answer
+     * carried, for the host-key use record. Unset is {@link countListOrOne} (a list its length, one object 1, absent 0);
+     * a door whose answer is a page or holds several lists MUST pass its own, because only the door knows its rows.
+     */
+    countOf?: (answer: T) => number;
   } = {},
 ): Promise<T> {
   if (isRunPrincipal(ctx) && !ctx.userId && allowRun) {
@@ -592,7 +598,7 @@ export async function withReadableApp<T>(
     }
     if (appId !== key.appId) throw appNotFound(appRef);
     return inKeyReadTx(ctx, appId, () => { throw appNotFound(appRef); }, body, keyTxTimeoutMs, opts.coherent === true, opts.beforeAnchors);
-  });
+  }, opts.countOf ?? countListOrOne);
 }
 
 /**
@@ -715,6 +721,8 @@ export async function withReadableTask<T>(
   taskRef: string,
   body: (c: Context, r: { task: TaskRow; app: TaskApp }) => Promise<T>,
   allowRun = false,
+  /** #5988: the key arm's count of the rows the answer carried (see `withReadableApp`'s `opts.countOf`); unset is {@link countListOrOne}. */
+  countOf: (answer: T | null) => number = countListOrOne,
 ): Promise<T | null> {
   if (isRunPrincipal(ctx) && !ctx.userId) {
     if (!allowRun || !ctx.appId) return null;
@@ -740,7 +748,7 @@ export async function withReadableTask<T>(
       const task = await txCtx.db.agentTask.findUnique({ where: { id: taskId } });
       return task && task.appId === app.id ? body(txCtx, { task, app }) : null;
     });
-  });
+  }, countOf);
 }
 
 /** Is the actor this party? A person never matches a worker party, nor the reverse. */
@@ -3432,7 +3440,7 @@ export const agentTaskQueries = {
     const items = take === 0 ? [] : await c.db.agentTask.findMany({ omit: { resultFindings: true }, where, orderBy: AGENT_TASK_LIST_ORDER, take, skip });
     const total = await c.db.agentTask.count({ where });
     return pageEnvelope(items, total, skip);
-    }, true, undefined, { coherent: true }),
+    }, true, undefined, { coherent: true, countOf: (page) => page.items.length }),
 
   /**
    * A task and every task below it, root first then by creation. Null when the
@@ -3486,7 +3494,7 @@ export const agentTaskQueries = {
       const events = rows.slice(0, take);
       const hasMore = rows.length > take;
       return { events, hasMore, nextCursor: hasMore ? events[events.length - 1]!.id : null };
-    }),
+    }, false, undefined, { countOf: (page) => page.events.length }),
 
   /**
    * #4084 (hrn:node:hadronmemory.com:specs:cor:agt:120, minimal write-back): what changed on the App's tasks that carry
@@ -3577,7 +3585,7 @@ export const agentTaskQueries = {
         task: byId.get(r.taskId)!,
       }));
       return { changes, hasMore, nextCursor: hasMore ? rows[take - 1]!.id : null };
-    }),
+    }, false, undefined, { countOf: (page) => page.changes.length }),
 };
 
 /** #4316 item 4: exported so the parity pin (resolvers.teamEventCursor4098.test.ts) can tie its filter cases to these keys. */

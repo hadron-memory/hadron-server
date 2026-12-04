@@ -17,7 +17,7 @@
  */
 import type { PrismaClient } from '../../../generated/prisma/index.js';
 import { appKeyCaller } from '../../../lib/appKeyScopes/scopes.js';
-import { recordedKeyCall, useCountOf } from '../../../lib/hostOperations/hostKey.js';
+import { countListOrOne, recordedKeyCall } from '../../../lib/hostOperations/hostKey.js';
 import type { Context } from './resolvers.helpers.js';
 
 /** The operations (request contexts) that already recorded a signing call or a signing field read. */
@@ -36,7 +36,7 @@ export function signingReadCall<T>(ctx: Context, fn: () => Promise<T>): Promise<
   const key = appKeyCaller(ctx);
   if (!key) return fn();
   recordedInOperation.add(ctx);
-  return recordedKeyCall(ctx.db as PrismaClient, key, 'read', fn, useCountOf);
+  return recordedKeyCall(ctx.db as PrismaClient, key, 'read', fn, countListOrOne);
 }
 
 /** A FIELD of a signing object: recorded once per operation with a null count, and not at all when a signing door of it already recorded. */

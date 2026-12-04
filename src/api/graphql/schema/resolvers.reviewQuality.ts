@@ -130,5 +130,6 @@ export const reviewQualityQueries = {
         || plain(a.family ?? '', b.family ?? '') || plain(a.model ?? '', b.model ?? '')
         || Number(b.modelReported) - Number(a.modelReported));
       return { month, asOf: counted[0]!.asOf, rows };
-    }),
+      // #5988: a host key's use counts the report's rows.
+    }, false, undefined, { countOf: (report) => report.rows.length }),
 };
