@@ -234,8 +234,10 @@ describe('#5965 unchanged behaviours (green on main and at the head)', () => {
     expect((res.data as any).a0).toBeNull();
     // nested path: a Memory of the deleted App must not hand out the roster either
     const mem = await db.memory.create({ data: { id: generateId(), name: 'Gone', urn: `${orgUrn}:argone`, class: 'app', appId: apps[0].id, organizationId: orgId } as never });
-    const nested = await run(`query{memory(ref:"${mem.id}"){id app{id agents{id}}}}`, as(reader.id));
-    expect((nested.data as any)?.memory?.app?.agents ?? null).toBeNull();
+    const nested = await run(`query{memory(ref:"${mem.id}"){id app{id agents{id}}}}`, as(platform.id, { roles: ["ADMIN"] }));
+    expect(nested.errors, JSON.stringify(nested.errors)).toBeUndefined();
+    expect((nested.data as any)?.memory?.id, 'the parent Memory resolved, so the nested read ran').toBe(mem.id);
+    expect((nested.data as any).memory.app?.agents ?? null).toBeNull();
   });
 
   it('10. an App reached through a nested path with no record still withholds from an outside plain member', async () => {
