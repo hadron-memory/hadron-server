@@ -57,13 +57,19 @@ beforeEach(async () => {
 });
 
 /** `admittedCount` is the rows each door returns for the seeded data (usageEventsPage is asked for one row, see its test). */
-type Door = { name: string; call: (c: Context, extra?: Record<string, unknown>) => Promise<unknown>; admittedCount: number };
+type Door = {
+  name: string;
+  call: (c: Context, extra?: Record<string, unknown>) => Promise<unknown>;
+  admittedCount: number;
+  /** What the door answers a PLAIN key filtering by itself (no events of its own) or listing its App's one session. */
+  plainAnswer: (a: any) => void;
+};
 const READ_QUERIES: Door[] = [
-  { name: 'usageEvents', admittedCount: 2, call: (c, e) => Q.usageEvents({}, { appKey: hostKey.id, ...e }, c) },
-  { name: 'usageEventsPage', admittedCount: 2, call: (c, e) => Q.usageEventsPage({}, { appKey: hostKey.id, limit: 1, ...e }, c) },
-  { name: 'sessions', admittedCount: 1, call: (c) => Q.sessions({}, {}, c) },
-  { name: 'sessionsPage', admittedCount: 1, call: (c) => Q.sessionsPage({}, {}, c) },
-  { name: 'session', admittedCount: 1, call: (c) => Q.session({}, { id: sessionId }, c) },
+  { name: 'usageEvents', admittedCount: 2, plainAnswer: (a) => expect(a).toEqual([]), call: (c, e) => Q.usageEvents({}, { appKey: hostKey.id, ...e }, c) },
+  { name: 'usageEventsPage', admittedCount: 2, plainAnswer: (a) => expect([a.items.length, a.total]).toEqual([0, 0]), call: (c, e) => Q.usageEventsPage({}, { appKey: hostKey.id, limit: 1, ...e }, c) },
+  { name: 'sessions', admittedCount: 1, plainAnswer: (a) => expect(a.map((r: { id: string }) => r.id)).toEqual([sessionId]), call: (c) => Q.sessions({}, {}, c) },
+  { name: 'sessionsPage', admittedCount: 1, plainAnswer: (a) => expect([a.items.map((r: { id: string }) => r.id), a.total]).toEqual([[sessionId], 1]), call: (c) => Q.sessionsPage({}, {}, c) },
+  { name: 'session', admittedCount: 1, plainAnswer: (a) => expect(a?.id).toBe(sessionId), call: (c) => Q.session({}, { id: sessionId }, c) },
 ];
 
 afterEach(() => vi.restoreAllMocks());
@@ -124,9 +130,9 @@ describe('#5816 a host key on the usage and session reads leaves exactly one Hos
   describe('a key that never held host:operate records nothing (it is not a host key); the same calls by the host key do record', () => {
     // Admitted calls: each read succeeds and answers; refusals are asserted by their exact code, in their own cases.
     for (const d of READ_QUERIES) {
-      it(`${d.name}: admitted for a plain key, no row; the host key's identical call records one`, async () => {
+      it(`${d.name}: admitted for a plain key, no row; the host key's call on the same query (its own key filter) records one`, async () => {
         const plainAnswer = await d.call(keyCtx(plainKey), { appKey: plainKey.id });
-        expect(plainAnswer, 'the plain key call is admitted and answers').not.toBeUndefined();
+        d.plainAnswer(plainAnswer);
         expect(await uses(plainKey.id)).toEqual([]);
         await d.call(keyCtx(hostKey));
         expect((await uses(hostKey.id)).length, 'control: the same door records for a host key').toBe(1);
