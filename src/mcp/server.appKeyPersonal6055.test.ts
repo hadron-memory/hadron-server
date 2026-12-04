@@ -84,13 +84,19 @@ describe('#6055 personal App key reads', () => {
       () => M.updateNode(null, { input: { ref: node.id, content: 'changed' } }, ctx),
       () => M.deleteNode(null, { nodeRef: node.id }, ctx),
       () => M.updateMemory(null, { ref: own.id, name: 'changed' }, ctx),
+      () => M.createMemoryShare(null, { memoryRef: own.id, granteeRef: other.id, role: 'reader' }, ctx),
+      () => M.attachMemoryToApp(null, { memoryRef: own.id, appRef: app.id }, ctx),
     ]) await expect(action()).rejects.toThrow();
     const mcp = client(app.id);
     await mcp.callToolText('hadron_update_node', { urn: `hrn:node:${own.urn}:probe`, content: 'changed' });
     await mcp.callToolText('hadron_delete_node', { urn: `hrn:node:${own.urn}:probe` });
+    await mcp.callToolText('hadron_move_node', { urn: `hrn:node:${own.urn}:probe`, targetUrn: `hrn:node:${own.urn}:moved` });
     const after = await db.node.findUniqueOrThrow({ where: { id: node.id } });
     expect(after.content).toBe('sentinel6055');
     expect(after.deletedAt).toBeNull();
+    expect(after.loc).toBe('probe');
+    expect(await db.memoryShare.count({ where: { memoryId: own.id } })).toBe(0);
+    expect(await db.appMemoryLink.count({ where: { memoryId: own.id, appId: app.id } })).toBe(0);
     expect(await db.node.count({ where: { memoryId: own.id, loc: 'forbidden' } })).toBe(0);
     expect((await db.memory.findUniqueOrThrow({ where: { id: own.id } })).name).not.toBe('changed');
   });
