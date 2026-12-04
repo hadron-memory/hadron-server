@@ -256,9 +256,8 @@ describe('#5300 item 1: a SUPPLIED slug is never retried and keeps the door\'s o
     const inAppArgs = buildSchema(typeDefs).getMutationType()!.getFields().createMemoryInApp!.args.map((arg) => arg.name);
     expect(inAppArgs).toEqual(['appRef', 'agentRef', 'memoryClass', 'name', 'shortDescription', 'description', 'data', 'tags', 'vectorIndexEnabled', 'embeddingSource', 'maxRevCount']);
   });
-  // A holder committed in the pre-check/insert gap currently escapes the resolver as P2002; #6081 tracks
-  // whether the public refusal should match the pre-check's CONFLICT. These pins preserve today's race answer.
-  it('createMemory current #6081 race answer: supplied slug taken after its pre-check is refused without a suffix', async () => {
+  // #6081: a holder committed in the pre-check/insert gap gets the same CONFLICT as an already-present holder.
+  it('createMemory #6081: supplied slug taken after its pre-check is refused without a suffix', async () => {
     const findUnique = db.memory.findUnique.bind(db.memory);
     let injected = false;
     vi.spyOn(db.memory, 'findUnique').mockImplementation((async (args: any) => {
@@ -270,12 +269,12 @@ describe('#5300 item 1: a SUPPLIED slug is never retried and keeps the door\'s o
       return result;
     }) as any);
     await expect(M.createMemory({}, { orgRef: org.id, name: 'Anything', slug: 'taken-memory' }, ctx(admin.id)))
-      .rejects.toMatchObject({ code: 'P2002' });
+      .rejects.toMatchObject({ extensions: { code: 'CONFLICT' } });
     expect(injected).toBe(true);
     expect(await db.memory.count({ where: { urn: { startsWith: `${org.urn}:taken-memory-` } } })).toBe(0);
   });
 
-  it('createApp current #6081 race answer: supplied URN taken after its pre-check is refused without a suffix', async () => {
+  it('createApp #6081: supplied URN taken after its pre-check is refused without a suffix', async () => {
     const findFirst = db.app.findFirst.bind(db.app);
     let injected = false;
     vi.spyOn(db.app, 'findFirst').mockImplementation((async (args: any) => {
@@ -287,7 +286,7 @@ describe('#5300 item 1: a SUPPLIED slug is never retried and keeps the door\'s o
       return result;
     }) as any);
     await expect(M.createApp({}, { orgRef: org.id, agentRef: source.id, name: 'Anything', urn: 'taken-app' }, ctx(admin.id)))
-      .rejects.toMatchObject({ code: 'P2002' });
+      .rejects.toMatchObject({ extensions: { code: 'CONFLICT' } });
     expect(injected).toBe(true);
     expect(await db.app.count({ where: { urn: { startsWith: `${org.urn}:taken-app-` } } })).toBe(0);
   });

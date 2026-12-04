@@ -146,6 +146,25 @@ describe('#5475 item 3 — a swallowed save failure logs its step and the Prisma
     for (const secret of [user.id, 'dcr_desktop', missingApp]) expect(text).not.toContain(secret);
   });
 
+  it.each([
+    ['client save', 'ECONNREFUSED', 'mcp_selection.save_failed'],
+    ['default copy', 'client-key-secret-5949', 'mcp_selection.copy_default_failed'],
+  ] as const)('redacts a non-Prisma code from the %s failure log (#5949)', async (step, rawCode, expectedStep) => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const original = db.mcpSessionState.upsert.bind(db.mcpSessionState);
+    vi.spyOn(db.mcpSessionState, 'upsert').mockImplementation(((args: UpsertArgs) => {
+      const isDefault = args.where.userId_clientKey?.clientKey === USER_DEFAULT_CLIENT_KEY;
+      if ((step === 'default copy') === isDefault) {
+        return Promise.reject(Object.assign(new Error('private row data'), { code: rawCode }));
+      }
+      return original(args);
+    }) as unknown as typeof original);
+    await expect(saveActiveApp(db, oauthAuth('dcr_desktop'), 'oauth:dcr_desktop', appA.id)).resolves.toBeUndefined();
+    expect(selectionWarns(warn)).toEqual([[expectedStep, { code: 'none' }]]);
+    expect(JSON.stringify(warn.mock.calls)).not.toContain(rawCode);
+    if (step === 'default copy') expect((await rowOf('oauth:dcr_desktop'))?.appId).toBe(appA.id);
+  });
+
   it("the copy to the user's record: one `mcp_selection.copy_default_failed` line, and the client's own save stands", async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     // Fail only the per-user record's write, with a real P2003: the write is replayed against an App id that does

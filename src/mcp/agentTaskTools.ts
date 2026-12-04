@@ -262,6 +262,8 @@ export async function renderTask(t: TaskRow, ctx: Context, dependencies: { limit
   ].filter(Boolean);
   lines.push(`  created ${t.createdAt.toISOString()}${times.length ? ` · ${times.join(' · ')}` : ''}`);
   lines.push(`  closeSessionWhenDone: ${t.closeSessionWhenDone ? 'yes' : 'no'}`);
+  const endConditions = T.endConditions(t as never);
+  lines.push(`  endConditions: ${endConditions.length ? endConditions.join(', ') : 'none'}`);
   // #1709 (cor:agt:050:10): the ask, in the words the asked worker acts on.
   const end = (await T.sessionEndRequest(t as never, {}, ctx)) as { sessionId: string; dueAt: Date; resolution: string | null } | null;
   if (end) {
@@ -788,12 +790,18 @@ const PROPERTIES_ARG = z.unknown().optional().describe(
     'Writable by the owner, whoever the owner reports to, App managers and the task\'s assignee (the assignee may name no other field).',
 );
 
+const END_CONDITIONS = z.array(z.enum(['PR_FROZEN', 'SEATS_STARTED']));
+
 const SHAPE_HADRON_TASK_UPDATE = { taskId, input: z.object({
       title: z.string().nullable().optional(), description: z.string().nullable().optional(),
       tags: z.array(z.string()).nullable().optional(),
       requirements: z.object({role:z.string().nullable().optional(),familyIn:z.array(z.string()).nullable().optional(),familyNotIn:z.array(z.string()).nullable().optional(),excludeWorkers:z.array(z.string()).nullable().optional(),minTier:z.enum(['low','mid','high']).nullable().optional(),modelGroupIn:z.array(z.string()).nullable().optional(),modelGroupNotIn:z.array(z.string()).nullable().optional()}).strict().nullable().optional(),
       startBy: z.string().nullable().optional(), closeSessionWhenDone: z.boolean().nullable().optional(),
       properties: PROPERTIES_ARG,
+      endConditions: END_CONDITIONS.nullable().optional().describe(
+        'cor:agt:050:09: A list replaces the conditions; null or [] clears them; omission preserves them. ' +
+        'Only whoever may edit the task may set them (an assignee properties-only write is refused TASK_NOT_OWNER); duplicates are refused BAD_USER_INPUT.',
+      ),
     }).strict().optional(), session: SESSION_WRITE };
 
 const SHAPE_HADRON_TASK_CREATE = {
@@ -820,6 +828,9 @@ const SHAPE_HADRON_TASK_CREATE = {
   startBy: z.string().optional().describe('ISO date-time by which it should have started.'),
   tags: z.array(z.string()).optional(),
   properties: PROPERTIES_ARG,
+  endConditions: END_CONDITIONS.optional().describe(
+    'cor:agt:050:08: Conditions the creator states that must hold before finish; defaults to none. Duplicates are refused BAD_USER_INPUT.',
+  ),
   closeSessionWhenDone: z.boolean().optional().describe('Default false: the assignee\'s session ends only when you ask (cor:agt:050:10).'),
   status: z.enum(['PENDING', 'BACKLOG']).optional().describe(
     '#1754 (cor:agt:050:02): PENDING (default) or BACKLOG — parked, unassigned, never queued. A BACKLOG task takes no assignee.',
