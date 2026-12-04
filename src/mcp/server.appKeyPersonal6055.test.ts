@@ -140,6 +140,13 @@ describe('#6055 personal App key reads', () => {
     }
   });
 
+  it('an owner retains their own org-set personal memory without org membership', async () => {
+    const mem = await db.memory.create({ data: { id: generateId(), urn: 'org6055.example:owner-personal', name: 'owner personal', class: 'personal', userId: owner.id, organizationId: orgId } });
+    expect((await Q.memory(null, { ref: mem.id }, userCtx(owner.id)))?.id).toBe(mem.id);
+    expect((await Q.memory(null, { ref: mem.id }, keyCtx(app.id)))?.id).toBe(mem.id);
+    expect(await client(app.id).callToolText('hadron_list_memories', {})).toContain(mem.urn);
+  });
+
   it('an org-set share requires the App owner to remain an active org member', async () => {
     const mem = await db.memory.create({ data: { id: generateId(), urn: 'org6055.example:shared', name: 'org shared', class: 'personal', userId: member.id, organizationId: orgId } });
     await db.memoryShare.create({ data: { memoryId: mem.id, grantorId: member.id, granteeId: owner.id, role: 'reader' } });
