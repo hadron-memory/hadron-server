@@ -23,7 +23,7 @@ import { lockTaskGraph } from '../../../lib/agentTasks/blockers.js';
 import { currentActor } from '../../../lib/requestActor.js';
 import { resolveActionAnswer } from '../../../lib/actionRegister/answer.js';
 import type { PublicTickAction } from '../../../lib/tickers/tickActions.js';
-import type { TaskEndCondition } from '../../../lib/agentTasks/endConditions.js';
+import type { StoredTaskEndCondition } from '../../../lib/agentTasks/endConditions.js';
 
 const RECEIPT_IF_UNBINDABLE = 'post the verdict as a signed PR receipt at the exact head, which is then the record.';
 const badInput = (text: string) => taskError('BAD_USER_INPUT', text);
@@ -251,8 +251,8 @@ async function readinessInTx(tx: Prisma.TransactionClient, buildId: string, appI
 export async function unmetEndConditions(
   tx: Prisma.TransactionClient,
   task: { id: string; appId: string },
-  conditions: readonly TaskEndCondition[],
-): Promise<TaskEndCondition[]> {
+  conditions: readonly StoredTaskEndCondition[],
+): Promise<StoredTaskEndCondition[]> {
   if (!conditions.length) return [];
   const own = await taskEvents(tx, [task.id]);
   const head = data(latest(own, 'pr.frozen', task.id)).head;

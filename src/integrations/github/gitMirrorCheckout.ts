@@ -26,7 +26,7 @@ import { getInstallationToken, toHttpsUrl } from './githubApp.js';
 import { prepareWriteBranch, unpublishedCommitCount, quarantineUnpublishedCommits } from './gitBranch.js';
 import { hasIncompleteMirrorMutation } from './mirrorFileMutation.js';
 import { mirrorFailureMetadata } from './mirrorFailureMetadata.js';
-import { mirrorRetryDue } from './mirrorDueTime.js';
+import { compareMirrorObligations, mirrorRetryDue } from './mirrorDueTime.js';
 import { execGit } from './execGit.js';
 import { sourceNamesRepo, validateMemorySource, GitSourceError } from '../../lib/gitSource.js';
 import { validateGitBranch } from '../../lib/gitRef.js';
@@ -262,7 +262,8 @@ export async function withMirrorCheckout(
           OR: obligations.map(r => ({ nodeId: r.nodeId, kind: r.kind, removeLoc: r.removeLoc ?? '', branch: r.branch ?? capturedBranch })),
         } });
         const now = opts.retry.now.getTime();
-        obligations = rows.filter(r => mirrorRetryDue(r, now))
+        // #5068: no ORDER BY on this read, so the rows come back in physical order; the batch keeps the sweep's order.
+        obligations = rows.filter(r => mirrorRetryDue(r, now)).sort(compareMirrorObligations)
           .map(r => ({ nodeId: r.nodeId, kind: r.kind, removeLoc: r.removeLoc, branch: r.branch }));
         if (!obligations.length) return 'skipped';
         attemptSeq = retryAttemptSeq = await tryTakeAttemptSeq(db);

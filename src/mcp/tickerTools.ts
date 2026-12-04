@@ -34,6 +34,16 @@ import { isTrustedRefusal } from '../api/graphql/formatError.js';
 import { refusalText } from '../lib/refEcho.js';
 
 type Row = Record<string, any>;
+/** Text of the subscribe/unsubscribe answer (#5899: names an opt-out). */
+export const subscribeText = (verb: string, r: { subscription: Row | null; exclusion?: Row | null; announcement: string | null }) =>
+  `${verb}.` +
+  (r.exclusion ? '\nThe worker is opted out of this ticker (its role Agent\'s list included) until it subscribes again.' : '') +
+  (r.subscription === null ? '\nNo individual subscription existed: the ticker came from its role Agent\'s list, and the opt-out above is the record of the end.' : '') +
+  (r.announcement === 'POSTED' ? '\nThe use of the may-subscribe-workers grant was announced to the team chat.' : '') +
+  (r.announcement === 'FAILED'
+    ? '\nThe subscription stands, but the team-chat announcement of this grant use FAILED to post. Tell the worker\'s holder yourself.'
+    : '');
+
 type Resolver<A, R> = (parent: unknown, args: A, ctx: Context) => Promise<R>;
 const Q = resolvers.Query as unknown as {
   appDeliverySettings: Resolver<{ appRef: string }, Row>;
@@ -69,8 +79,8 @@ const M = resolvers.Mutation as unknown as {
   createTicker: Resolver<{ appRef: string; input: Row }, Row>;
   updateTicker: Resolver<{ ref: string; input: Row }, Row>;
   deleteTicker: Resolver<{ ref: string }, boolean>;
-  subscribeWorker: Resolver<{ tickerRef: string; workerRef: string }, { subscription: Row; announcement: string | null }>;
-  unsubscribeWorker: Resolver<{ tickerRef: string; workerRef: string }, { subscription: Row; announcement: string | null }>;
+  subscribeWorker: Resolver<{ tickerRef: string; workerRef: string }, { subscription: Row | null; exclusion: Row | null; announcement: string | null }>;
+  unsubscribeWorker: Resolver<{ tickerRef: string; workerRef: string }, { subscription: Row | null; exclusion: Row | null; announcement: string | null }>;
   setWorkerWakeSettings: Resolver<{ workerRef: string; input: Row }, Row>;
   acknowledgeWakes: Resolver<{ proofs: string[] }, { acknowledged: number; unchanged: number }>;
   acknowledgeDeliveryBatches: Resolver<{ batchIds: string[]; through?: Array<{ channelRef: string; seq: number }> }, { acknowledged: number; unchanged: number }>;
@@ -308,19 +318,13 @@ export function registerTickerTools(server: McpServer, deps: { db: PrismaClient;
       }),
   );
 
-  const subscribeText = (verb: string, r: { subscription: Row; announcement: string | null }) =>
-    `${verb}.` +
-    (r.announcement === 'POSTED' ? '\nThe use of the may-subscribe-workers grant was announced to the team chat.' : '') +
-    (r.announcement === 'FAILED'
-      ? '\nThe subscription stands, but the team-chat announcement of this grant use FAILED to post. Tell the worker\'s holder yourself.'
-      : '');
-
   off(
     'hadron_ticker_subscribe',
     'Subscribe a worker to a ticker (cor:agt:080:20). Its holder and whoever manages the App, to any ticker. The worker ' +
-      'itself only to a ticker at or slower than the App\'s self-subscription cadence (600s by default); faster is refused ' +
-      'SUBSCRIBE_CADENCE_NEEDS_HOLDER. A worker holding the may-subscribe-workers grant, with a person behind the call, ' +
-      'for OTHER workers (never itself); that use is announced to the team chat. A worker nobody holds: only a manager or the grant.',
+      'itself, to any ticker of its own App with no cadence limit (the App\'s wake-rate ceiling and daily budget are the ' +
+      'brake); a worker nobody holds only by a manager or the grant. A successful subscribe also clears the worker\'s own ' +
+      'opt-out from that ticker. A worker holding the may-subscribe-workers grant, with a person behind the call, ' +
+      'for OTHER workers (never itself); that use is announced to the team chat.',
     SHAPE_HADRON_TICKER_SUBSCRIBE,
     async ({ session, ref: r, workerRef: w }) =>
       write('hadron_ticker_subscribe', session, async (ctx) =>
@@ -330,7 +334,9 @@ export function registerTickerTools(server: McpServer, deps: { db: PrismaClient;
   off(
     'hadron_ticker_unsubscribe',
     'End a worker\'s subscription to a ticker (cor:agt:080:20): the same callers as hadron_ticker_subscribe, and a worker ' +
-      'may always unsubscribe itself.',
+      'may always unsubscribe itself. A worker ending its OWN subscription opts itself out of that ticker, including one ' +
+      'its role Agent\'s list supplies: it is no longer woken by it, the Agent\'s list and other workers are untouched, ' +
+      'and a list refresh does not undo it; subscribing again does.',
     SHAPE_HADRON_TICKER_UNSUBSCRIBE,
     async ({ session, ref: r, workerRef: w }) =>
       write('hadron_ticker_unsubscribe', session, async (ctx) =>

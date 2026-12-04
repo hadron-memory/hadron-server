@@ -184,16 +184,11 @@ describe('#5779: an ambiguous memory reference on a read door', () => {
 
       it('every claimant readable: keeps the ambiguity answer (not the missing one, no claimant named)', async () => {
         const all = await call(ALL);
-        if (door === 'MCP hadron_get_node') {
-          // This door defers a memory-prefix ambiguity to the node reference, which reads a prefix's former holders
-          // from the URN alias map only, never `legacy_urn`: a legacy-only prefix names no node claimant (every claimant
-          // here holds a node at `x`), so even the all-readable case reads as missing. The alias cases below are this
-          // door's ambiguity pins.
-          expect(all).toBe(await call(MISSING));
-        } else {
-          expect(all).not.toBe(await call(MISSING));
-          expect(all).toMatch(/AMBIGUOUS_LEGACY_URN|AmbiguousLegacyUrn/);
-        }
+        // #5891: hadron_get_node included. It used to defer a memory-prefix ambiguity to the node reference, which reads
+        // a prefix's former holders from the URN alias map only, so a legacy-only prefix read as missing even to a
+        // caller who reads every claimant.
+        expect(all).not.toBe(await call(MISSING));
+        expect(all).toMatch(/AMBIGUOUS_LEGACY_URN|AmbiguousLegacyUrn/);
         for (const name of claimantNames) expect(all).not.toContain(name);
       });
 
@@ -212,17 +207,14 @@ describe('#5779: an ambiguous memory reference on a read door', () => {
         const three = await call(ALIAS_THREE);
         expect(three).toMatch(/AMBIGUOUS_LEGACY_URN|AmbiguousLegacyUrn/);
         for (const name of claimantNames) expect(three).not.toContain(name);
-        if (door !== 'MCP hadron_get_node') expect(three).toBe(await call(ALL));
+        expect(three).toBe(await call(ALL));
       });
 
       it('a soft-deleted claimant the caller could read does not count: answers as missing', async () => {
         expect(await call(DELETED)).toBe(await call(MISSING));
       });
 
-      it('claimants from both sources (legacy and alias), one readable: keeps the ambiguity, either way round', async (ctx) => {
-        // hadron_get_node resolves a node reference's memory prefix from the URN alias map only (see the all-readable
-        // case above), so it never sees the legacy claimant here: not a memory-reference door for this case.
-        if (door === 'MCP hadron_get_node') return ctx.skip();
+      it('claimants from both sources (legacy and alias), one readable: keeps the ambiguity, either way round', async () => {
         for (const ref of [SOURCES_LEGACY_U, SOURCES_ALIAS_U]) {
           const out = await call(ref);
           expect(out).toMatch(/AMBIGUOUS_LEGACY_URN|AmbiguousLegacyUrn/);
@@ -311,6 +303,7 @@ describe('#5779: an App key, with a branch-only claimant', () => {
     'MCP hadron_list_nodes parentRel': (r) => ktool('hadron_list_nodes', { memoryUrn: r, parentRel: 'docs' }),
     'MCP hadron_list_nodes qualified parentRel': (r) => ktool('hadron_list_nodes', { parentRel: `hrn:node:${bare(r)}:docs` }),
     'MCP hadron_find_nodes parentRel': (r) => ktool('hadron_find_nodes', { query: 'marker5779', mode: 'keyword', memoryUrn: r, parentRel: 'docs' }),
+    'MCP hadron_get_node': (r) => ktool('hadron_get_node', { urn: `hrn:node:${bare(r)}:docs:api` }),
     'MCP hadron_get_next_node': (r) => ktool('hadron_get_next_node', { parent: `${bare(r)}:docs` }),
     'MCP hadron_run_action': (r) => ktool('hadron_run_action', { urn: `${bare(r)}:docs:api` }),
     'MCP hadron_validate': (r) => ktool('hadron_validate', { memoryUrn: r }),
@@ -321,6 +314,9 @@ describe('#5779: an App key, with a branch-only claimant', () => {
     'GraphQL node(ref:, memoryRef:)',
     'MCP hadron_find_nodes memoryUrn', 'MCP hadron_find_nodes memoryUrns', 'MCP hadron_get_nodes memoryUrn', 'MCP hadron_list_nodes',
     'MCP hadron_list_nodes parentRel', 'MCP hadron_list_nodes qualified parentRel', 'MCP hadron_find_nodes parentRel',
+    // #5891 (FIT condition c): hadron_get_node reads a node inside a branch grant (#5412 section 5), so a claimant read
+    // only through a branch counts as read on this door (cor:api:140:03: the door's own predicate for one memory).
+    'MCP hadron_get_node',
   ];
 
   beforeEach(async () => {
@@ -390,4 +386,31 @@ describe('#5779: an App key, with a branch-only claimant', () => {
       });
     });
   }
+});
+
+/**
+ * #5891 (cor:urn:030:02, ruling 0221): hadron_get_node answers a claimant-reader with the SAME ambiguity refusal the
+ * other MCP read doors give for the same memory reference: the same code and the same text, naming no claimant and
+ * giving no count. A caller who reads no claimant keeps 'Memory not found.'.
+ */
+describe('#5891: hadron_get_node refuses an ambiguous memory prefix exactly as the other MCP read doors do', () => {
+  for (const ref of [ALL, MIXED, THREE, ALIAS_THREE]) {
+    it(`${ref}: the same refusal as hadron_list_nodes and hadron_find_nodes`, async () => {
+      const out = await doors['MCP hadron_get_node']!(ref);
+      expect(out).toMatch(/AMBIGUOUS_LEGACY_URN|AmbiguousLegacyUrn/);
+      expect(out).toBe(await doors['MCP hadron_list_nodes']!(ref));
+      expect(out).toBe(await doors['MCP hadron_find_nodes memoryUrn']!(ref));
+      for (const name of claimantNames) expect(out).not.toContain(name);
+      // No count of claimants: the text is the same for two claimants (ALL) and three (THREE).
+      expect(out).toBe(await doors['MCP hadron_get_node']!(ALL));
+    });
+  }
+
+  it('no claimant readable: Memory not found., unchanged', async () => {
+    for (const ref of [NONE, ALIAS_NONE, DELETED]) {
+      const out = await doors['MCP hadron_get_node']!(ref);
+      expect(out).toContain('Memory not found.');
+      expect(out).toBe(await doors['MCP hadron_get_node']!(MISSING));
+    }
+  });
 });

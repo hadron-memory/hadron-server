@@ -31,7 +31,7 @@
   "src/lib/nodeSubtreeMove.ts :: createNodeRevision": 1,
   "src/lib/nodeSubtreeMove.ts :: ensureCurrentNodeRevisionInTransaction": 1,
   "src/lib/signing/requests.ts :: ensureCurrentNodeRevisionInTransaction": 1,
+  "src/mcp/readProjection.ts :: withReconciledNodeRead": 1,
   "src/mcp/server.ts :: createNodeRevision": 4,
-  "src/mcp/server.ts :: ensureCurrentNodeRevisionInTransaction": 4,
-  "src/mcp/server.ts :: withReconciledNodeRead": 1
+  "src/mcp/server.ts :: ensureCurrentNodeRevisionInTransaction": 4
 }

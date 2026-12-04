@@ -13,7 +13,8 @@ import { isContentResolutionLimitError, type ContentResolutionLimitError } from 
 import { OwnerLimitReachedError } from '../lib/ownerLimits/errors.js';
 import { NodeContentTooLargeError } from '../lib/nodeContentLimit.js';
 import { TemplateArgsTooDeepError } from '../lib/templateArgs.js';
-import { concealRefEcho } from '../lib/refEcho.js';
+import { concealRefEcho, refusalText } from '../lib/refEcho.js';
+import { isFederationRefusal } from '../lib/federationRefusal.js';
 import { FieldNotDeclaredError } from '../lib/objectStore.js';
 
 // Backstop for wrappers that copied the diagnostic and discarded its class.
@@ -45,6 +46,15 @@ function containsDatabaseDiagnostic(error: unknown): boolean {
     }
   }
   return false;
+}
+
+/**
+ * A caught URN library refusal as a tool result. #700: a federated `<urn>@<instance>` is led by its code,
+ * `[federation_not_supported]`; any other refusal keeps its text.
+ */
+export function urnRefusalResult(error: unknown) {
+  const text = refusalText(error);
+  return refusalResult(isFederationRefusal(error) ? `[federation_not_supported] ${text}` : text);
 }
 
 /** A refusal is a tool failure, not a success that happens to say "no": isError is set on every one (#1789). */
@@ -159,6 +169,7 @@ export function toolErrorResult(
   concealRefEcho(error);
   if (isSessionSupersededError(error)) return supersededResult(error);
   if (error instanceof RateLimited) return rateLimitedResult(error);
+  if (isFederationRefusal(error)) return urnRefusalResult(error);
   if (isContentResolutionLimitError(error)) return resolutionLimitResult(error);
   if (error instanceof OwnerLimitReachedError) return ownerLimitResult(error);
   if (error instanceof NodeContentTooLargeError) return nodeContentLimitResult(error);
@@ -186,6 +197,7 @@ export function withToolErrorBoundary(
       concealRefEcho(error); // #5168, as in toolErrorResult: the rethrown refusal is serialized by its message.
       if (isSessionSupersededError(error)) return supersededResult(error);
       if (error instanceof RateLimited) return rateLimitedResult(error);
+      if (isFederationRefusal(error)) return urnRefusalResult(error);
       if (isContentResolutionLimitError(error)) return resolutionLimitResult(error);
       if (error instanceof OwnerLimitReachedError) return ownerLimitResult(error);
       if (error instanceof NodeContentTooLargeError) return nodeContentLimitResult(error);

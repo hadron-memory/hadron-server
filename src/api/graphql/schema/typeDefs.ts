@@ -3338,7 +3338,7 @@ export const typeDefs = `#graphql
     grant: JSON
     "Narrows the log\'s default deciders; never widens past its eligible set."
     deciders: [ID!]
-    "Who the question is routed to; must be one of its deciders (QUESTION_ASSIGNEE_NOT_DECIDER)."
+    "Who the question is routed to: a user id or an hrn:user: URN (anything else is URN_NOT_QUALIFIED); must be one of its deciders (QUESTION_ASSIGNEE_NOT_DECIDER, which names no user)."
     assignee: ID
     neededBy: DateTime
     "Needs neededBy."
@@ -3363,6 +3363,7 @@ export const typeDefs = `#graphql
     whyNow: String
     priority: QuestionPriority
     tier: QuestionTier
+    "#5887 — a user id or an hrn:user: URN, as on askQuestion; null clears it."
     assignee: ID
     neededBy: DateTime
     defaultAction: String
@@ -3965,6 +3966,12 @@ export const typeDefs = `#graphql
   """#3435 — how an App installs an Agent: by an AppAgent row, or derived from a direct import of an installed Agent."""
   enum InstallMethod { ROW DERIVED }
 
+  type CreateAppWithGrantReportPayload { app: App!, grantRequests: InstallGrantRequestsReport! }
+  type AddAgentToAppWithGrantReportPayload { app: App!, grantRequests: InstallGrantRequestsReport! }
+  type PublishAgentImportWithGrantReportPayload { agentImport: AgentImport!, grantRequests: InstallGrantRequestsReport! }
+  type CreateAgentOrgGrantWithGrantReportPayload { agentOrgGrant: AgentOrgGrant!, grantRequests: InstallGrantRequestsReport! }
+  type CloneAgentWithGrantReportPayload { agent: Agent!, grantRequests: InstallGrantRequestsReport! }
+
   """
   Return shape for the installAgentIntoApp mutation. Wraps the new
   AppAgent row so callers can read its audit fields without re-querying.
@@ -3987,12 +3994,16 @@ export const typeDefs = `#graphql
 
   """A request node and the pending grant it produced (or found already pending)."""
   type InstallGrantWritten {
+    "The App in which this request was evaluated."
+    appId: ID!
     requestNodeId: ID!
     grantId: ID!
   }
 
   """A request that got no grant, and why. The request node stays as it was."""
   type InstallGrantSkipped {
+    "The App in which this request was evaluated."
+    appId: ID!
     requestNodeId: ID!
     reason: InstallGrantSkipReason!
   }
@@ -10756,7 +10767,7 @@ export const typeDefs = `#graphql
     teamComposition(appRef: ID!): TeamComposition!
     "Experimental register role picker: all readable workers tied at the nearest task depth, paged. Never assigns or routes."
     registerRoleCandidates(appRef: ID!, code: String!, limit: Int = 20, offset: Int = 0): RegisterRoleCandidatePage!
-    "Experimental: the routed pick for a register code: the named worker, else one role holder (matcher least-recently-assigned), else one coordinator-role holder, else the App's managers (shown only to a manager). Empty when nothing matches. Never assigns or delivers."
+    "Experimental: the routed pick for a register code: the named worker, else one role holder (matcher least-recently-assigned), else one worker whose role Agent subscribes to the code (least-recently-assigned), else the App's managers (shown only to a manager). Empty when nothing matches. Never assigns or delivers."
     registerRolePick(appRef: ID!, code: String!, workerRef: ID): RegisterRolePick!
     """
     #3287 — an App's event code register index, computed at read: every code the App's Team Agent's
@@ -11284,7 +11295,7 @@ export const typeDefs = `#graphql
       authorizes: Boolean
       "#4428 — true: answered (ANSWERED_UNCONFIRMED, DECIDED or STALE); false: OPEN."
       answered: Boolean
-      "#4428 — the question\'s effective assignee is this user (an account merged into theirs matches). #5280: a user id or hrn:user:<handle>; one that names nothing matches no question."
+      "#4428 — the question\'s effective assignee is this user (an account merged into theirs matches). #5280: a user id or hrn:user:<handle>; one that names nothing matches no question. #5887: a bare handle or any other non-user ref is URN_NOT_QUALIFIED."
       assigneeRef: ID
       "#4428 — true: no effective assignee. With assigneeRef, either match is kept; false alone: has one."
       unassigned: Boolean
@@ -13168,7 +13179,7 @@ export const typeDefs = `#graphql
     session writes none, and its figure includes the grant still due. A failed grant write never fails the read.
     """
     creditBalance(orgRef: String, userRef: ID): CreditBalance!
-    "The owner limits of an organization or a person, one row per measure (hadron-server issue 5009). Give exactly one ref. An organization's: its ADMIN or OWNER. A person's: that person in their own session. A platform admin reads any."
+    "The owner limits of an organization or a person, one row per measure (hadron-server issue 5009). Give exactly one ref. An organization's: its ADMIN or OWNER. A person's: that person in their own session. A platform admin reads any, and so does the BILLING platform role in its own session (never an impersonated session, an App key or a run acting for its user; hadron-server issue 5114, hrn:node:hadronmemory.com:specs:cor:acl:150:06)."
     ownerLimits(orgRef: String, userRef: ID): [OwnerLimitUsage!]!
     """
     One organization's or one person's AI spend for [from, to), grouped one way (#5008, hrn:node:hadronmemory.com:specs:cor:dmo:170:04). Give exactly one of orgRef and userRef, else BAD_USER_INPUT, answered before anything is read. An organization's: its ADMIN or OWNER, the gate of creditBalance, answered before the range is read. A person's (#5020, hrn:node:hadronmemory.com:specs:cor:dmo:170:05): that person in their own session, or a platform admin; an App key and an impersonated session are refused, and so is anyone else, with the same FORBIDDEN whether or not the user exists. A person's figures are the units billed to them as the owner of the work, never the units of an organization's App done for them, and never the token counts a client reports itself (those are not spend). from is inclusive and to exclusive; both are ISO 8601 dates or date-times, a value with no offset is UTC and a date alone is midnight UTC. The range is at most 366 days. At most 500 rows are returned, largest charge first; truncated says more groups exist and totalGroups is the exact number of groups. Only token-bearing units of that account count, soft-deleted ones are left out.
@@ -13484,9 +13495,11 @@ export const typeDefs = `#graphql
 
     """
     #1747 — subscribe a worker to a ticker (hrn:node:hadronmemory.com:specs:cor:agt:080:20, :25). Its holder and whoever manages
-    the App, to any ticker; the worker itself only at or slower than the App self-subscription cadence
-    (SUBSCRIBE_CADENCE_NEEDS_HOLDER); a worker holding the may-subscribe-workers grant, with a person
-    behind the call, for OTHER workers only. Idempotent for a live subscription. A grant use is announced
+    the App, to any ticker; the worker itself, to any ticker of its own App with no cadence limit (#5899: the App's
+    wake-rate ceiling and daily budget are the brake; a worker nobody holds is still subscribed only by a manager or the grant);
+    a worker holding the may-subscribe-workers grant, with a person
+    behind the call, for OTHER workers only. Idempotent for a live subscription.
+    #5899: a successful subscribe also clears the worker's opt-out from the ticker (exclusion null; the ended opt-out stays as history). A grant use is announced
     to the team chat, best-effort: announcement says POSTED or FAILED, and the subscription stands either way.
     #3321: the App-manager arm also admits the manager's held worker on an instruction (hrn:node:hadronmemory.com:specs:cor:dmo:050:12), recorded as one app.manager-act event, ids only.
     #4234: a worker of a SHORT_LIVED Agent is refused TICKER_ON_SHORT_LIVED, after authorization and before anything is
@@ -13508,7 +13521,16 @@ export const typeDefs = `#graphql
     """
     applyAgentTickerTemplates(workerRef: String!, instruction: ActInstructionInput): ApplyAgentTickerTemplatesResult!
 
-    "#1747 — end a worker subscription. The same callers as subscribeWorker, and the worker itself, always. #3321: the App-manager arm also admits the manager's held worker on an instruction (hrn:node:hadronmemory.com:specs:cor:dmo:050:12), recorded as one app.manager-act event, ids only."
+    """
+    #1747 — end a worker subscription. The same callers as subscribeWorker, and the worker itself, always.
+    #5899 (hrn:node:hadronmemory.com:specs:cor:agt:080:20): the worker ending its OWN subscription also opts itself out of the ticker
+    (the result names the exclusion), whether the subscription was its own row, its role Agent's list (the call needs no individual row then;
+    it is refused SUBSCRIPTION_NOT_FOUND only when neither the worker nor the list subscribes it) or both. The opt-out suppresses
+    both sources for that worker alone, in its own App, and survives a list refresh and a session restart; subscribing again
+    clears it. A holder, a manager or the grant ending a worker's subscription ends that row only and makes no opt-out.
+    Ending again is answered with the same subscription and changes nothing.
+    #3321: the App-manager arm also admits the manager's held worker on an instruction (hrn:node:hadronmemory.com:specs:cor:dmo:050:12), recorded as one app.manager-act event, ids only.
+    """
     unsubscribeWorker(tickerRef: String!, workerRef: String!, instruction: ActInstructionInput): SubscribeResult!
 
     """
@@ -14786,9 +14808,9 @@ export const typeDefs = `#graphql
     correctUsageCosts(input: CorrectUsageCostsInput!): CorrectUsageCostsResult!
     "Mint credits for an organization or a person (give exactly one of orgRef and userRef) - a positive grant ledger row (spec 046). PLATFORM ADMIN or the BILLING platform role only (self-grant risk; #5012); processor top-ups land here."
     grantCredits(input: GrantCreditsInput!): CreditLedgerEntry!
-    "Set an owner's limits (hadron-server issue 5009). PLATFORM ADMIN ONLY. Returns the owner's limits after the change."
+    "Set an owner's limits (hadron-server issue 5009). PLATFORM ADMIN, or the BILLING platform role in its own session (never an impersonated session, an App key or a run acting for its user; hadron-server issue 5114). Returns the owner's limits after the change."
     setOwnerLimits(input: SetOwnerLimitsInput!): [OwnerLimitUsage!]!
-    "Delete an owner's limits, so the deployment default applies again (hadron-server issue 5009). PLATFORM ADMIN ONLY. Returns the owner's limits after the change."
+    "Delete an owner's limits, so the deployment default applies again (hadron-server issue 5009). PLATFORM ADMIN, or the BILLING platform role in its own session (never an impersonated session, an App key or a run acting for its user; hadron-server issue 5114). Returns the owner's limits after the change."
     clearOwnerLimits(input: ClearOwnerLimitsInput!): [OwnerLimitUsage!]!
     "Write a signed adjustment entry on an organization's or a person's credit ledger (give exactly one of orgRef and userRef), e.g. a refund (hrn:node:hadronmemory.com:specs:cor:dmo:170:03; a correction is a new entry, hrn:node:hadronmemory.com:specs:cor:dmo:170:08). PLATFORM ADMIN or the BILLING platform role only (#5012). Idempotent on (sourceType, sourceId); a different account, amount or kind on that pair is IDEMPOTENCY_CONFLICT."
     adjustCredits(input: AdjustCreditsInput!): CreditLedgerEntry!
@@ -15577,6 +15599,8 @@ export const typeDefs = `#graphql
     refuses the clone: it skips a reserved word and any taken slug, a deleted holder's included, and an address a URN alias still forwards (#5609), as base, base-2, base-3.
     """
     cloneAgent(source: ID!, target: ID!, name: String, slug: String): Agent!
+    "Clone an Agent and report visible install grant requests (#5525)."
+    cloneAgentWithGrantReport(source: ID!, target: ID!, name: String, slug: String): CloneAgentWithGrantReportPayload!
 
     """
     Update an Agent.
@@ -15701,6 +15725,8 @@ export const typeDefs = `#graphql
     Accepts the entity's ID or URN.
     """
     createAgentOrgGrant(agentRef: ID!, orgRef: ID!): AgentOrgGrant!
+    "Subscribe an organization and report visible install grant requests (#5525)."
+    createAgentOrgGrantWithGrantReport(agentRef: ID!, orgRef: ID!): CreateAgentOrgGrantWithGrantReportPayload!
 
     """
     Revoke an organization's Agent subscription without deleting install state.
@@ -16659,6 +16685,58 @@ export const typeDefs = `#graphql
       policy: JSON
     ): App!
 
+    "Create an App and return the grant requests visible to its caller (#5525)."
+    createAppWithGrantReport(
+      """
+      Provide to create an ORG-owned App (requires org ADMIN). OMIT to create a
+      USER-OWNED App owned by the caller — rooted on the caller's bare handle
+      (hrn:app:<handle>:<slug>, grammar v2 — no @ sigil), owner-only. Accepts the
+      org's ID or URN.
+      """
+      orgRef: ID
+      """
+      The initial Agent installed into this new App. Required as of
+      009-install-agent-flow: every new App starts with an installed Agent.
+      For an org-owned App, the server auto-provisions a grant only for an
+      Agent owned by that org; any cross-org Agent needs an existing active
+      AgentOrgGrant. A personal App accepts only
+      a PUBLIC Agent or one owned by the caller, and licenses a foreign PUBLIC
+      Agent through the owner's AgentSubscription.
+      """
+      agentRef: ID!
+      name: String!
+      """
+      #5203: the App's slug, when the caller chose one; a taken one is refused CONFLICT. Omitted: the slug is derived
+      from name and never refuses the create: it skips a reserved word and any taken slug, a deleted holder's included, and an address a URN alias still forwards (#5609),
+      as base, base-2, base-3 (an empty or blank name is BAD_USER_INPUT; a name that yields no slug uses the base untitled).
+      """
+      urn: String
+      appType: AppType
+      role: AppMembershipRole @deprecated(reason: "${APP_ROLE_DEPRECATION_NOTICE}")
+      description: String
+      agentTools: [String!]
+      aiProvider: String
+      aiModel: String
+      "036 legacy shim over the App's 'default' AI config; held to createAiServiceConfig's key rule (#1389)."
+      aiApiKey: String
+      expiresAt: String
+      surfaces: [String!]
+      trainingMode: Boolean
+      """
+      008-agent-installation: optional dep Agent ids to cascade-install.
+      Required imports of the parent Agent always cascade; optional imports
+      install only when their id appears here. Pass [] (or omit) to skip
+      all optional deps. v1 accepts ID or URN.
+      """
+      installOptional: [ID!]
+      createUserPermission: CreateUserPermission
+      identifyUserMethod: IdentifyUserMethod
+      sessionTimeoutSeconds: Int
+      anonymousTtlDays: Int
+      "App-layer action-policy link (hrn:node:hadronmemory.com:specs:cor:acl:040:02, #510). Null or omitted = no restriction."
+      policy: JSON
+    ): CreateAppWithGrantReportPayload!
+
     """
     Update an App.
 
@@ -17328,6 +17406,9 @@ export const typeDefs = `#graphql
       agentRef: ID!
     ): UninstallAgentFromAppPayload!
 
+    "Install an Agent and report visible install grant requests (#5525)."
+    addAgentToAppWithGrantReport(appRef: ID!, agentRef: ID!, trainingMode: Boolean): AddAgentToAppWithGrantReportPayload!
+
     """
     DEPRECATED: use installAgentIntoApp. Carried for source-compat with
     pre-023 portal callers.
@@ -17631,6 +17712,9 @@ export const typeDefs = `#graphql
       position: Int!
       required: Boolean = true
     ): AgentImport!
+
+    "Publish an import and report visible install grant requests (#5525)."
+    publishAgentImportWithGrantReport(parentAgentRef: ID!, importedAgentRef: ID!, position: Int!, required: Boolean = true): PublishAgentImportWithGrantReportPayload!
 
     """
     Delete a dependency edge between two Agents. Idempotent (no-op when
@@ -18717,8 +18801,21 @@ export const typeDefs = `#graphql
     alreadyPresent: [AppliedTickerTemplate!]!
   }
 
+  "#5899 — a worker's own opt-out from a ticker. An ended one stays as history."
+  type WorkerTickerExclusion {
+    id: ID!
+    ticker: Ticker!
+    worker: Worker!
+    createdAt: DateTime!
+    endedAt: DateTime
+    endedReason: String
+  }
+
   type SubscribeResult {
-    subscription: TickerSubscription!
+    "The individual subscription the call returned. Null only when a worker ended its OWN role-list-only subscription (or repeated that end): no individual row exists then, and none is invented (#5899)."
+    subscription: TickerSubscription
+    "#5899 (hrn:node:hadronmemory.com:specs:cor:agt:080:20): the worker's live opt-out from this ticker after a self-end; null after any subscribe and after another caller's end."
+    exclusion: WorkerTickerExclusion
     "Set only when the call used the grant: whether the team-chat post went out."
     announcement: GrantAnnouncement
   }

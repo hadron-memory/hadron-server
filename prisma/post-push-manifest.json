@@ -44,16 +44,10 @@
       "line": "ALTER COLUMN \"handle\" DROP NOT NULL;"
     },
     {
-      "name": "app_runs.agent_id",
-      "kind": "not-null-invariant",
-      "why": "#3689 (#3910 F1): agent_id is NOT NULL in the DB (the migration; post-push.sql for push-synced DBs) but optional in schema.prisma, so a build serving the old nullable column after an HDPRF-refused migration can still read retained agentless runs. The diff wants to DROP NOT NULL; whitelisted so the invariant stays.",
-      "line": "ALTER TABLE \"app_runs\" ALTER COLUMN \"agent_id\" DROP NOT NULL,"
-    },
-    {
       "name": "app_runs.duration_ms",
       "kind": "generated-column",
-      "why": "#855: duration_ms is a STORED GENERATED column (the migration; post-push.sql for push-synced DBs) that schema.prisma models as a plain nullable BigInt, because Prisma cannot express GENERATED. Prisma reads the generation expression as a column default, so the diff wants to DROP DEFAULT (continuation line of the same ALTER as app_runs.agent_id). Whitelisted so the column stays generated.",
-      "line": "ALTER COLUMN \"duration_ms\" DROP DEFAULT;"
+      "why": "#855: duration_ms is a STORED GENERATED column (the migration; post-push.sql for push-synced DBs) that schema.prisma models as a plain nullable BigInt, because Prisma cannot express GENERATED. Prisma reads the generation expression as a column default, so the diff wants to DROP DEFAULT. Whitelisted so the column stays generated.",
+      "line": "ALTER TABLE \"app_runs\" ALTER COLUMN \"duration_ms\" DROP DEFAULT;"
     },
     {
       "name": "served_prompts_chat_fkey",
@@ -1060,6 +1054,12 @@
       "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
     },
     {
+      "name": "chk_worker_ticker_exclusions_shape",
+      "kind": "check-constraint",
+      "file": "worker-ticker-exclusion-invariants.sql",
+      "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
+    },
+    {
       "name": "chk_worker_wake_settings_shape",
       "kind": "check-constraint",
       "file": "ticker-invariants.sql",
@@ -2017,6 +2017,12 @@
       "name": "worker_reference_targets_1162",
       "kind": "function",
       "file": "worker-reference-invariants.sql",
+      "why": "Function created and owned by the raw-SQL corpus; lives outside the Prisma schema entirely."
+    },
+    {
+      "name": "worker_ticker_exclusion_same_app",
+      "kind": "function",
+      "file": "worker-ticker-exclusion-invariants.sql",
       "why": "Function created and owned by the raw-SQL corpus; lives outside the Prisma schema entirely."
     },
     {
@@ -3454,6 +3460,18 @@
       "why": "Trigger wiring an invariant to its table; lives outside the Prisma schema entirely."
     },
     {
+      "name": "worker_ticker_exclusions.trg_worker_ticker_exclusions_same_app",
+      "kind": "trigger",
+      "file": "worker-ticker-exclusion-invariants.sql",
+      "why": "Trigger wiring an invariant to its table; lives outside the Prisma schema entirely."
+    },
+    {
+      "name": "worker_ticker_exclusions.worker_reference_fence_1162",
+      "kind": "trigger",
+      "file": "worker-ticker-exclusion-invariants.sql",
+      "why": "Trigger wiring an invariant to its table; lives outside the Prisma schema entirely."
+    },
+    {
       "name": "worker_wake_acks.worker_reference_fence_1162",
       "kind": "trigger",
       "file": "worker-reference-invariants.sql",
@@ -3820,6 +3838,12 @@
       "why": "Unique index declared in the raw-SQL corpus; its exact shape is retained there, including idempotent declarations of Prisma-modeled indexes."
     },
     {
+      "name": "sessions_user_handle_open_uniq",
+      "kind": "unique-index",
+      "file": "post-push.sql",
+      "why": "Unique index declared in the raw-SQL corpus; its exact shape is retained there, including idempotent declarations of Prisma-modeled indexes."
+    },
+    {
       "name": "slack_connections_org_team_active_uniq",
       "kind": "unique-index",
       "file": "post-push.sql",
@@ -3901,6 +3925,12 @@
       "name": "users_handle_lower_uniq",
       "kind": "unique-index",
       "file": "post-push.sql",
+      "why": "Unique index declared in the raw-SQL corpus; its exact shape is retained there, including idempotent declarations of Prisma-modeled indexes."
+    },
+    {
+      "name": "worker_ticker_exclusions_live_uniq",
+      "kind": "unique-index",
+      "file": "worker-ticker-exclusion-invariants.sql",
       "why": "Unique index declared in the raw-SQL corpus; its exact shape is retained there, including idempotent declarations of Prisma-modeled indexes."
     },
     {

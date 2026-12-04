@@ -13,10 +13,32 @@ export function execSuiteCommand(command, args, { cwd, env, report }) {
   if (report) {
     try { contents = readFileSync(report, 'utf8'); } catch { /* missing reports fail closed */ }
   }
-  return { code: child.status ?? 1, report: contents, stderr: child.stderr ?? '', error: child.error?.message };
+  // An exit status of null (signal, spawn error) is passed on as null: it is unknown, never a test failure's exit 1.
+  return { code: child.status, signal: child.signal ?? undefined, report: contents, stderr: child.stderr ?? '', error: child.error?.message };
 }
 
-const valid = (r) => r && ['PASS', 'FAIL', 'ERROR'].includes(r.status) && Array.isArray(r.failures);
+const wellFormedFailure = (f) => f && typeof f === 'object' && (f.tests === undefined || (Array.isArray(f.tests) && f.tests.every((t) => typeof t === 'string')));
+/** A report is consistent: a PASS lists no failure, and every failure record is an object whose tests, if any, are strings. */
+const valid = (r) => r && ['PASS', 'FAIL', 'ERROR'].includes(r.status) && Array.isArray(r.failures) &&
+  r.failures.every(wellFormedFailure) && (r.status !== 'PASS' || r.failures.length === 0);
+const namesFiles = (failures) => failures.length > 0 && failures.every((f) => typeof f.file === 'string' && f.file);
+/**
+ * The rerun must say what it ran: exactly one record per file, each with a tests array (empty for a collection
+ * failure), and a record for every requested file. Extra files are allowed (a reporter may list more); skipped and
+ * pending tests are left out of `tests` by runBuiltSuite, so only tests that ran count as executed.
+ */
+const hasRerunCoverage = (executed, requested) => Array.isArray(executed) &&
+  executed.every((x) => x && typeof x.file === 'string' && x.file && Array.isArray(x.tests) && x.tests.every((t) => typeof t === 'string')) &&
+  new Set(executed.map((x) => x.file)).size === executed.length &&
+  requested.every((file) => executed.some((x) => x.file === file));
+/** What `a` fails that `b` does not (per test, or per file for a collection failure). */
+const withoutFailures = (a, b) => a.flatMap((f) => {
+  const other = b.find((x) => x.file === f.file);
+  if (!other) return [f];
+  if (!(f.tests ?? []).length) return (other.tests ?? []).length ? [f] : [];
+  const tests = f.tests.filter((name) => !(other.tests ?? []).includes(name));
+  return tests.length ? [{ file: f.file, tests }] : [];
+});
 const sameFailures = (a, b) => {
   return a.flatMap((f) => {
     const other = b.find((x) => x.file === f.file);
@@ -46,15 +68,18 @@ export async function testTrain(batch, { runSuite, rebuild, now = () => performa
     const first = await runSuite(b, null);
     if (!valid(first)) return { status: 'ERROR', reason: 'suite returned an unreadable result' };
     if (first.status !== 'FAIL') return first;
-    if (!first.failures.length || first.failures.some((f) => typeof f.file !== 'string' || !f.file)) {
+    if (!namesFiles(first.failures)) {
       return { status: 'ERROR', reason: 'failed suite did not identify failing files' };
     }
     const rerun = await runSuite(b, [...new Set(first.failures.map((f) => f.file))]);
     if (!valid(rerun) || rerun.status === 'ERROR') return { status: 'ERROR', reason: 'failure rerun did not complete' };
-    if (rerun.executed && first.failures.some((f) => {
+    if (rerun.status === 'FAIL' && !namesFiles(rerun.failures)) return { status: 'ERROR', reason: 'failure rerun did not identify failing files' };
+    const requested = [...new Set(first.failures.map((f) => f.file))];
+    if (!hasRerunCoverage(rerun.executed, requested)) return { status: 'ERROR', reason: 'rerun report of executed tests is missing or malformed' };
+    if (first.failures.some((f) => {
       const ran = rerun.executed.find((x) => x.file === f.file);
       const fileFailedAgain = rerun.failures.some((x) => x.file === f.file && !(x.tests ?? []).length);
-      return !ran || (!(f.tests ?? []).length && !ran.tests?.length && !fileFailedAgain) || (f.tests ?? []).some((name) => ran.tests.filter((x) => x === name).length !== 1);
+      return (!(f.tests ?? []).length && !ran.tests.length && !fileFailedAgain) || (f.tests ?? []).some((name) => ran.tests.filter((x) => x === name).length !== 1);
     })) return { status: 'ERROR', reason: 'rerun did not run every originally failing test' };
     if (rerun.status === 'PASS') {
       return { status: 'PASS', flaky: first.failures };
@@ -81,31 +106,32 @@ export async function testTrain(batch, { runSuite, rebuild, now = () => performa
     if (initial.status === 'PASS') { result.suite = 'PASS'; return finish(); }
     result.suite = 'FAIL';
     result.failures = initial.failures;
-    const target = initial.failures;
+    // The base is judged first: what it fails, reliably or intermittently, is not a PR's failure and must not steer the search.
+    const baseline = await evaluate(await rebuild([], batch));
+    if (baseline.status === 'ERROR') { result.suite = 'ERROR'; result.reason = baseline.reason ?? 'base suite failed to run'; return finish(); }
+    const notOnBase = withoutFailures(initial.failures, baseline.status === 'FAIL' ? baseline.failures : []);
+    const target = withoutFailures(notOnBase, baseline.flaky ?? []);
+    if (!target.length) {
+      result.reason = notOnBase.length
+        ? 'The original failure is flaky on the base, so no PR can be blamed'
+        : 'The original failure also reproduces on the base';
+      return finish();
+    }
     let candidates = batch.merged;
+    let reproducedFailures = target; // the part of the batch failure the selected subset reproduces
     while (candidates.length > 1) {
       const middle = Math.ceil(candidates.length / 2);
       let reproduced = null;
       for (const half of [candidates.slice(0, middle), candidates.slice(middle)]) {
         const built = await rebuild(half, batch);
         const outcome = await evaluate(built);
-        if (outcome.status === 'ERROR') { result.reason = outcome.reason ?? 'bisect suite failed to run'; return finish(); }
-        if (outcome.status === 'FAIL' && sameFailures(target, outcome.failures).length) { reproduced = half; break; }
+        if (outcome.status === 'ERROR') { result.suite = 'ERROR'; result.reason = outcome.reason ?? 'bisect suite failed to run'; return finish(); }
+        if (outcome.status === 'FAIL' && sameFailures(target, outcome.failures).length) { reproduced = half; reproducedFailures = sameFailures(target, outcome.failures); break; }
       }
       if (!reproduced) { result.reason = 'No half reproduced the original failure: possible interaction or flake'; return finish(); }
       candidates = reproduced;
     }
-    const baseline = await evaluate(await rebuild([], batch));
-    if (baseline.status === 'ERROR') { result.reason = baseline.reason ?? 'base suite failed to run'; return finish(); }
-    if (baseline.flaky?.length && sameFailures(target, baseline.flaky).length) {
-      result.reason = 'The original failure is flaky on the base, so no PR can be blamed';
-      return finish();
-    }
-    if (baseline.status === 'FAIL' && sameFailures(target, baseline.failures).length) {
-      result.reason = 'The original failure also reproduces on the base';
-      return finish();
-    }
-    if (candidates.length === 1) result.culprit = { number: candidates[0].number, head: candidates[0].head, failures: target };
+    if (candidates.length === 1) result.culprit = { number: candidates[0].number, head: candidates[0].head, failures: reproducedFailures };
     else result.reason = 'No PR in the batch';
     return finish();
   } catch (e) {
@@ -121,7 +147,9 @@ export async function runBuiltSuite(batch, files, { run, tmpdir, reportPath, wor
   if (!Number.isInteger(workers) || workers < 1 || workers > 12 || (useTestSlot && workers > 4)) {
     return { status: 'ERROR', failures: [], reason: 'workers must be 1–12, or 1–4 with test-slot' };
   }
-  const env = { ...process.env, DATABASE_URL: process.env.TEST_DATABASE_URL ?? 'postgresql://holger@localhost:5432/hadron_test', TMPDIR: tmpdir, HADRON_TEST_PARALLEL: '1', HADRON_TEST_MAX_WORKERS: String(workers) };
+  // HADRON_TEST_SLOW=1: the train is a merge gate, so its whole-suite run includes the slow tests a plain local
+  // `pnpm test` leaves out (src/test/slowTests.ts), and the failing-file rerun runs in the same mode as the suite.
+  const env = { ...process.env, DATABASE_URL: process.env.TEST_DATABASE_URL ?? 'postgresql://holger@localhost:5432/hadron_test', TMPDIR: tmpdir, HADRON_TEST_PARALLEL: '1', HADRON_TEST_MAX_WORKERS: String(workers), HADRON_TEST_SLOW: '1' };
   const opts = { cwd: batch.worktree, env };
   if (files === null) {
     for (const [command, args] of [
@@ -142,6 +170,10 @@ export async function runBuiltSuite(batch, files, { run, tmpdir, reportPath, wor
   const r = useTestSlot
     ? await run('test-slot', ['run', '--', 'pnpm', ...args], { ...opts, report: reportPath })
     : await run('pnpm', args, { ...opts, report: reportPath });
+  if (!Number.isInteger(r.code)) {
+    const why = [r.signal && `signal ${r.signal}`, r.error && `error: ${r.error}`].filter(Boolean).join(', ');
+    return { status: 'ERROR', failures: [], reason: `suite command exit status unknown${why ? ` (${why})` : ''}` };
+  }
   if (useTestSlot && r.code === 75 && !r.report) {
     return { status: 'ERROR', failures: [], reason: 'test-slot timed out; no suite ran' };
   }

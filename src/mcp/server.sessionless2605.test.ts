@@ -268,11 +268,11 @@ describe('#2605 sessionless serving', () => {
     expect(next.json.result.content[0].text).toContain('no active App');
   });
 
-  // KNOWN LIMIT, pinned so the session-handle slice (plan H1/H2) changes it on purpose. Two chats in one connector
-  // present the same credential, so they share one stored selection, and here it is read on EVERY request: chat 1's
-  // next call lands in the App chat 2 picked, with no warning. Sessionful serving reads it only when a connection is
-  // opened. This is why the mode must stay off until a session handle carries each chat's context.
-  it('KNOWN LIMIT: two chats on one OAuth client move each other\'s selection, request by request', async () => {
+  // KNOWN LIMIT, still true for a call that names NO session (#5857 lifts it for one that does; see
+  // server.namedSession5857.test.ts). Two chats in one connector present the same credential, so they share one stored
+  // selection, and here it is read on EVERY request: chat 1's next call lands in the App chat 2 picked, with no warning.
+  // Sessionful serving reads it only when a connection is opened. A chat that names its session is not affected.
+  it('KNOWN LIMIT (no session named): two chats on one OAuth client move each other\'s selection, request by request', async () => {
     sessionless();
     const connector = await mintKey('oauth:dcr_claude_ai');
     await post(call('hadron_set_active_app', { app: appA.urn }), { key: connector }); // chat 1
@@ -283,30 +283,29 @@ describe('#2605 sessionless serving', () => {
   });
 
   // cor:aut:020:02, cor:agt:020:03, cor:acl:010:04: the header narrows a pure App key, so DROPPING it would widen the key.
-  describe('X-Hadron-Session is refused, never dropped', () => {
+  // #5857 (H1) honours it: a session it names that is not one of the caller's open sessions is refused per tool call
+  // (`[session_not_bound]`, the pins are in server.namedSession5857.test.ts), never dropped.
+  describe('X-Hadron-Session is honoured, never dropped (#5857)', () => {
     const HEADER = { 'x-hadron-session': 'a-session-id' };
 
-    it('refuses a user credential that sends it, with a typed error naming the header, and serves the same request without it', async () => {
+    it('a user credential naming a session that is not its own gets [session_not_bound] from every tool call, and the same request without it is served', async () => {
       sessionless();
       const key = await mintKey('portal');
       const refused = await post(call('hadron_list_memories'), { key, headers: HEADER });
-      expect(refused.status).toBe(400);
-      expect(refused.json.error.data).toEqual({ code: 'SESSION_HEADER_UNSUPPORTED', header: 'X-Hadron-Session' });
-      expect(refused.json.error.message).toContain('X-Hadron-Session');
-      expect(refused.sessionHeader).toBeNull();
-      expect((await post(call('hadron_list_memories'), { key })).status).toBe(200);
+      expect(refused.status).toBe(200);
+      expect(refused.json.result.isError).toBe(true);
+      expect(refused.json.result.content[0].text).toMatch(/^\[session_not_bound\]/);
+      expect((await post(call('hadron_list_memories'), { key })).json.result.isError).not.toBe(true);
     });
 
-    it('refuses a pure App key that sends it, so a narrowing it asked for is never bypassed, and serves it without', async () => {
+    it('a pure App key naming a session that is not its App\'s gets [session_not_bound] too, so a narrowing it asked for is never bypassed', async () => {
       sessionless();
       const org = await db.organization.findFirstOrThrow();
       const { rawKey } = await createDbAppWithKey(db, `slkey-${generateId().slice(-6)}`, org.id);
-      for (const body of [initializeBody, rpc('tools/list'), call('hadron_list_memories')]) {
-        const refused = await post(body, { key: rawKey, headers: HEADER });
-        expect(refused.status).toBe(400);
-        expect(refused.json.error.data.code).toBe('SESSION_HEADER_UNSUPPORTED');
-      }
-      expect((await post(rpc('tools/list'), { key: rawKey })).status).toBe(200);
+      const refused = await post(call('hadron_list_memories'), { key: rawKey, headers: HEADER });
+      expect(refused.json.result.content[0].text).toMatch(/^\[session_not_bound\]/);
+      // A request that is not a tool call reads no selection, so it is served.
+      for (const body of [initializeBody, rpc('tools/list')]) expect((await post(body, { key: rawKey, headers: HEADER })).status).toBe(200);
     });
 
     it('answers a request with no credential the way it always does, header or not (authentication comes first)', async () => {
@@ -569,12 +568,14 @@ describe('#5480 item 3: one JSON-RPC shape for the two refusals', () => {
   const HEADER = { 'x-hadron-session': 'a-session-id' };
   const listen = { jsonrpc: '2.0', id: 9, method: 'subscriptions/listen', params: { notifications: { toolsListChanged: true } } };
 
-  it('the header refusal echoes a single request\'s id, and answers null for a notification and for any batch', async () => {
+  it('the conflicting-names refusal echoes a single request\'s id, and answers null for any batch', async () => {
     sessionless();
     const key = await mintKey('portal');
-    expect((await post(rpc('tools/list', undefined, 5), { key, headers: HEADER })).json.id).toBe(5);
-    expect((await post({ jsonrpc: '2.0', method: 'notifications/initialized' }, { key, headers: HEADER })).json.id).toBeNull();
-    const batch = await post([rpc('tools/list', undefined, 5), rpc('tools/list', undefined, 6)], { key, headers: HEADER });
+    const single = await post(call('hadron_list_memories', { session: 'other-name' }), { key, headers: HEADER });
+    expect(single.status).toBe(400);
+    expect(single.json.error.data.code).toBe('SESSION_NAME_CONFLICT');
+    expect(single.json.id).toBe(7);
+    const batch = await post([call('hadron_list_memories', { session: 'x' }), call('hadron_list_memories', { session: 'y' })], { key });
     expect(batch.status).toBe(400);
     expect(Array.isArray(batch.json)).toBe(false);
     expect(batch.json.id).toBeNull();

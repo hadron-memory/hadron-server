@@ -230,20 +230,21 @@ describe('recordLlmUsage', () => {
     expect(await db.creditLedgerEntry.count()).toBe(0);
   });
 
-  it('never debits without a billable org, and never throws on FK failure', async () => {
+  it('never debits without a billable org, including a missing organization', async () => {
     vi.stubEnv('BILLING_DEBIT_ENABLED', 'true');
     await mkPrice('anthropic', 'claude-m', new Date('2026-01-01'));
     // No organizationId: event recorded, no debit.
     const noOrg = await recordLlmUsage(db, { ...base, billableAccount: null, keyOwnerType: 'HADRON_SERVER' });
     expect(noOrg).not.toBeNull();
     expect(await db.creditLedgerEntry.count()).toBe(0);
-    // Nonexistent org: FK violation is swallowed (throw-safe), returns null.
+    // #5246: a missing org keeps the unit with no account, markup or debit.
     const bad = await recordLlmUsage(db, {
       ...base,
       billableAccount: { organizationId: 'no-such-org' },
       keyOwnerType: 'HADRON_SERVER',
     });
-    expect(bad).toBeNull();
+    expect(bad).toMatchObject({ organizationId: null, markupBasisPoints: null });
+    expect(await db.creditLedgerEntry.count()).toBe(0);
   });
 });
 

@@ -1,7 +1,10 @@
-import { refuseSupersededSession } from '../lib/sessionSuperseded.js';
+import type { GraphQLError } from 'graphql';
+import { refuseSupersededSession, supersededRefusalOf } from '../lib/sessionSuperseded.js';
 import { AuthStoreBusyError, authStoreBusyReason } from '../lib/authStoreBusy.js';
 import { transportRateIdentity, type RateIdentity } from '../lib/rateLimit/identity.js';
 import { loadSessionBinding, type SessionBinding } from '../lib/sessionBinding.js';
+import { ownsSession } from '../lib/sessionOwnership.js';
+import { normalizeSessionHandle } from '../lib/sessionHandle.js';
 import { createHash, randomBytes } from 'crypto';
 import type { Request } from 'express';
 import { Role, type Prisma, type PrismaClient, type UserApiKey } from '../generated/prisma/index.js';
@@ -302,6 +305,112 @@ export async function bindPresentedSession(req: Request, db: PrismaClient, ctx: 
   // #2176: the validated user behind this request's writes, from the SAME resolved context
   // `editorFromAuth` reads for the revision, never from anything the client asserts.
   publishUser(ctx.userId ?? null);
+}
+
+/**
+ * #5857 (H1): bind the session a sessionless `/mcp` request NAMES, by id or by handle, to the resolved principal.
+ * ONE check behind both spellings: the name is tried as an id through `validateSessionBinding` (a pure App key's own
+ * App's session, or a user's own), and, for a caller with a user, as that user's handle among their OPEN sessions.
+ * A pure App key has no user, so a handle never resolves for it. An unknown name, another caller's session, another
+ * App's session and an ended, dormant or expired one all end the same way (null, `sessionBindingRefused`), so the
+ * refusal says nothing about which it was (cor:api:140:02). Never creates a row. Publishes the validated user like
+ * `bindPresentedSession`. Returns the bound session's id, or null.
+ */
+async function validateNamedSession(db: PrismaClient, ctx: AuthContext, id: string): Promise<SessionBinding | null> {
+  const { binding, ended } = await loadSessionBinding(db, ctx, id);
+  // The typed superseded refusal is judged only for a session the caller owns, on the same read as its lifecycle state:
+  // a foreign ended session answers exactly like an unknown name (cor:api:140:02), never a 409 that discloses its state.
+  if (ended) await refuseSupersededSession({ ...ctx, db }, id, (row) => ownsSession(ctx, row));
+  return binding;
+}
+
+/**
+ * What resolving a session name found. `binding` is the session the name binds (null = not one of the caller's open
+ * sessions). `supersededRefusal` is the typed #3818 refusal the name owes when it is the id of one of the caller's OWN
+ * superseded sessions, or a handle that matched one of the caller's open sessions which then ended before its binding
+ * load: in both paths the session is the caller's own (checked with `ownsSession`), the refusal is already BUILT, and
+ * the caller raises it when it chooses, so no later read can change the answer. `refusalFault` holds a failure of
+ * BUILDING that refusal (a database or successor-read error); it is surfaced only if this outcome is the one chosen,
+ * so it can never pre-empt a conflict that a later name would establish.
+ */
+export type NamedSessionOutcome = {
+  binding: SessionBinding | null;
+  supersededRefusal: GraphQLError | null;
+  refusalFault?: { error: unknown };
+};
+
+/** Raise what an outcome owes: its typed refusal, or the failure of building it. */
+export function raiseNamedSessionOutcome(outcome: NamedSessionOutcome): void {
+  if (outcome.supersededRefusal) throw outcome.supersededRefusal;
+  if (outcome.refusalFault) throw outcome.refusalFault.error;
+}
+
+/**
+ * The ONE resolver of a session name, shared by binding and by the request's conflict check so the two can never
+ * resolve a name differently. It NEVER raises a refusal: it hands it back in the outcome, so the conflict check can
+ * compare names BEFORE any refusal (or failure to build one) can mask a conflict, and raise it afterwards without
+ * looking anything up again. The name is tried as an id first; then, for a caller with a user, as that user's handle
+ * among their OPEN sessions.
+ *
+ * An id of one of the caller's OWN sessions that cannot bind (ended, expired, dormant) is REFUSED, never retried as a
+ * handle: a handle equal to that id would otherwise hand the call to another of the caller's sessions. A session that is
+ * not the caller's (or no session at all) leaves the name free to be read as a handle, so it discloses nothing.
+ */
+export async function resolveNamedSessionOutcome(db: PrismaClient, ctx: AuthContext, name: string): Promise<NamedSessionOutcome> {
+  const refusalOf = async (id: string): Promise<Pick<NamedSessionOutcome, 'supersededRefusal' | 'refusalFault'>> => {
+    try {
+      // ownership is judged on the same read as the lifecycle state (see supersededRefusalOf)
+      return { supersededRefusal: await supersededRefusalOf({ ...ctx, db }, id, (row) => ownsSession(ctx, row)) };
+    } catch (error) {
+      return { supersededRefusal: null, refusalFault: { error } };
+    }
+  };
+  const { binding, ended } = await loadSessionBinding(db, ctx, name);
+  if (binding) return { binding, supersededRefusal: null };
+  if (!ended && !ctx.userId) return { binding: null, supersededRefusal: null };
+  const own = await db.session.findUnique({ where: { id: name }, select: { appId: true, userId: true, launchOperationId: true } });
+  if (own && ownsSession(ctx, own)) return { binding: null, ...(ended ? await refusalOf(name) : { supersededRefusal: null }) };
+  if (!ctx.userId) return { binding: null, supersededRefusal: null };
+  const row = await db.session.findFirst({
+    where: { userId: ctx.userId, handle: normalizeSessionHandle(name), endedAt: null, deletedAt: null },
+    select: { id: true },
+  });
+  if (!row) return { binding: null, supersededRefusal: null };
+  const byHandle = await loadSessionBinding(db, ctx, row.id);
+  // The refusal is built only if the matched session is STILL the caller's on the read that classifies it as superseded.
+  return { binding: byHandle.binding, ...(byHandle.ended ? await refusalOf(row.id) : { supersededRefusal: null }) };
+}
+
+/** {@link resolveNamedSessionOutcome}, raising the typed superseded refusal for the caller's own superseded session. */
+export async function resolveNamedSessionBinding(db: PrismaClient, ctx: AuthContext, name: string): Promise<SessionBinding | null> {
+  const outcome = await resolveNamedSessionOutcome(db, ctx, name);
+  raiseNamedSessionOutcome(outcome);
+  return outcome.binding;
+}
+
+/**
+ * Bind the session a sessionless `/mcp` request names. `resolution` says how much of the name is still open:
+ * `'name'` (default) resolves it as an id or handle; `'id'` takes it as a session id the request's conflict check already
+ * resolved, so a session that has ended since is refused, never retried as a handle; `'none'` means the check resolved
+ * the name to NO session, so nothing is looked up again (a session created since cannot be adopted): the request is refused.
+ */
+export async function bindNamedSession(
+  db: PrismaClient, ctx: AuthContext, name: string,
+  { resolution = 'name' }: { resolution?: 'name' | 'id' | 'none' } = {},
+): Promise<string | null> {
+  const binding = resolution === 'none'
+    ? null
+    : resolution === 'id'
+      ? await validateNamedSession(db, ctx, name)
+      : await resolveNamedSessionBinding(db, ctx, name);
+  publishUser(ctx.userId ?? null);
+  if (!binding) {
+    ctx.sessionBindingRefused = true;
+    return null;
+  }
+  ctx.sessionId = binding.sessionId;
+  publishActor(binding.actor);
+  return binding.sessionId;
 }
 
 /**

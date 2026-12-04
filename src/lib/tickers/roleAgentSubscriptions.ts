@@ -4,7 +4,8 @@ import type { Prisma } from '../../generated/prisma/index.js';
 type Db = Prisma.TransactionClient;
 type Worker = { id: string; agentId: string; createdAt: Date };
 
-export async function resolveRoleAgentTickers(db: Db, appId: string, workers: Worker[]) {
+/** `includeDisabled`: a worker may end a disabled ticker its list supplies (#5899); the wake path never passes it. */
+export async function resolveRoleAgentTickers(db: Db, appId: string, workers: Worker[], opts: { includeDisabled?: boolean } = {}) {
   const agentIds = [...new Set(workers.map(w => w.agentId))];
   if (!agentIds.length) return [];
   // Workers can survive an uninstall; a subscription is effective only while their own Agent is installed.
@@ -21,11 +22,11 @@ export async function resolveRoleAgentTickers(db: Db, appId: string, workers: Wo
   if (!entries.length) return [];
   const namesByAgent = new Map<string, Array<{ name: string; createdAt: Date }>>();
   for (const e of entries) namesByAgent.set(e.agentId, [...(namesByAgent.get(e.agentId) ?? []), { name: e.normalizedName, createdAt: e.createdAt }]);
-  const tickers = await db.ticker.findMany({ where: { appId, deletedAt: null, enabled: true } });
+  const tickers = await db.ticker.findMany({ where: { appId, deletedAt: null, ...(opts.includeDisabled ? {} : { enabled: true }) } });
   // Use Postgres's case folding, the same collation used when names are stored.
   const folded = await db.$queryRaw<Array<{ id: string; normalizedName: string }>>`
     SELECT id, lower(name) AS "normalizedName" FROM tickers
-    WHERE app_id = ${appId} AND deleted_at IS NULL AND enabled = TRUE`;
+    WHERE app_id = ${appId} AND deleted_at IS NULL AND (${opts.includeDisabled ?? false} OR enabled = TRUE)`;
   const tickerById = new Map(tickers.map(t => [t.id, t]));
   const tickerByName = new Map(folded.flatMap(row => {
     const ticker = tickerById.get(row.id);

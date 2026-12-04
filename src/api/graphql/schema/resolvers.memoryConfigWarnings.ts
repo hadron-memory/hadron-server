@@ -65,7 +65,7 @@ import { getAccessibleMemoryIds, type Context } from './resolvers.helpers.js';
 import { refViewOnce, type RuleRefRow } from './resolvers.memoryConfig.js';
 import { grantLiveSql } from '../../../lib/grants/live.js';
 import { MEMORY_READ_ACTION } from '../../../lib/grants/readGrant.js';
-import { MEMORY_WRITE_ACTION } from '../../../lib/grants/writeGrant.js';
+import { MEMORY_WRITE_ACTION, grantNamesMemorySql } from '../../../lib/grants/writeGrant.js';
 
 export const TASK_LESS_VISIBLE = 'TASK_LESS_VISIBLE';
 
@@ -194,8 +194,7 @@ async function grantReachesTarget(db: PrismaClient, memoryId: string, organizati
   const rows = await db.$queryRaw<Array<{ id: string }>>`
     SELECT g.id FROM grants g
     WHERE g.action IN (${MEMORY_READ_ACTION}, ${MEMORY_WRITE_ACTION}) AND ${grantLiveSql('g')}
-      AND (g.action_values -> 'memory' = to_jsonb(${memoryId}::text)
-        OR g.action_values -> 'memory' @> jsonb_build_array(${memoryId}::text)
+      AND (${grantNamesMemorySql('g', memoryId)}
         OR (g.action = ${MEMORY_READ_ACTION} AND ${organizationId}::text IS NOT NULL
             AND g.action_values -> 'memory' = to_jsonb(${organizationId}::text)))
     LIMIT 1`;
