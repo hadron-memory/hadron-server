@@ -16,49 +16,53 @@ The withheld-audience guard of #2089 reads the App row once per distinct project
 
 #5761 lets an outside member of an organization's App read it with the member projection, so every roster and install-list read of an organization's App must tell an organization member from an outside member. The App read gate (`requireAppRead`) asks the organization's own arm first and costs an organization member nothing extra. The roster and audit withholds (`appRosterWithheld`, `appProjectionWithheld` through `appViewIsMemberOnly`) add one `OrgMember.findFirst` per projected App, and the inverse install lists (`keepInstallListAudience`) add one organization-membership read per list. That moves 24 of the 55 shapes, all partial (organization member, not a platform ADMIN): every A1 agents/audits/siblings row and A1/reverse (+1 SQL, +1 Prisma operation), every A3 row of those families (+3, one per App), A3/reverse (+1) and the four grant rows (+1). Full (platform ADMIN) rows and every other column are unchanged. The member-only verdict is memoized per App per request (`appMemberOnlyView`, #5636), so every withheld field of one App shares one decision (pinned in `resolvers.orgAppMemberRead5761.test.ts`, blind F3); what is not shared is the organization-membership read across the Apps of one list, which #5965 takes up. No memo outlives the request: a role reused across requests would outlive a revocation committed between them. Approved by the change manager (re-ruling https://github.com/hadron-memory/hadron-server/pull/5952#issuecomment-7353702416) at the observed values exactly, no headroom, with a follow-up to read the organization membership once per list; `installationCosts3459.approved.json` and `installationCosts3459.observed.json` are edited together because the test pins them equal.
 
+## Re-approval for #5965 (follow-up of #5761)
+
+#5965 takes the member-only decision at admission: the App read gate and the list row filters record which arm admitted each organization's App on the object that read returns (`appAdmissionOf`, `src/api/graphql/schema/resolvers.helpers.ts`), and the roster, audit and AI withholds read that record instead of asking again. It lowers 42 of the 55 shapes, in SQL and Prisma operations only, by the figures below; page reads, helper entries, GraphQL operations, projected rows and response bytes are unchanged. Partial (organization member) rows lose the `OrgMember.findFirst` #5761 added per projected App and the `loadApp` App read #2089 added per distinct App: A1 agents, audits and siblings -2/-2, A1/reverse -2/-2, A3 agents, audits and siblings -6/-6 (three Apps), A3/reverse -2/-2 and the four grant rows -2/-2. Full (platform ADMIN) rows lose the `loadApp` read alone, because a recorded App needs no row load for its withhold: A1 -1/-1 and A3 -3/-3. The 13 rows with no withhold in their path (the importedBy, role, marker and single-install shapes) are unchanged; this includes the two full (platform ADMIN) reverse rows. The A1/reverse and A3/reverse savings come from the organization-membership read the install list no longer repeats; the per-App rows' savings come from dropping the per-App projection reads. The record lives on the objects one read returned and dies with them: no organization role is cached across reads. `installationCosts3459.approved.json` and `installationCosts3459.observed.json` were rewritten together, by script, from the artifact the harness wrote (`HADRON_3459_ARTIFACT`), changing only `sqlCount` and `prismaOperations` of the 42 rows (84 values); nothing was tuned by hand.
+
 ## Observed table
 
 | Shape | SQL | Prisma ops | Page ops | Helper entries (list/load/resolve) | GraphQL ops | Projected rows | Response bytes |
 |---|---:|---:|---:|---|---:|---:|---:|
-| A1/agents/partial/cold | 23 | 13 | 1 | [1, 0, 0] | 1 | 2 | 112 |
-| A1/agents/partial/same-context-repeat | 23 | 13 | 1 | [1, 0, 0] | 1 | 2 | 112 |
-| A1/agents/partial/fresh-context | 23 | 13 | 1 | [1, 0, 0] | 1 | 2 | 112 |
-| A1/agents/full/cold | 17 | 7 | 1 | [1, 0, 0] | 1 | 4 | 196 |
-| A1/agents/full/same-context-repeat | 17 | 7 | 1 | [1, 0, 0] | 1 | 4 | 196 |
-| A1/agents/full/fresh-context | 17 | 7 | 1 | [1, 0, 0] | 1 | 4 | 196 |
-| A1/audits/partial/cold | 27 | 17 | 1 | [1, 0, 0] | 1 | 4 | 525 |
-| A1/audits/partial/same-context-repeat | 27 | 17 | 1 | [1, 0, 0] | 1 | 4 | 525 |
-| A1/audits/partial/fresh-context | 27 | 17 | 1 | [1, 0, 0] | 1 | 4 | 525 |
-| A1/audits/full/cold | 17 | 7 | 1 | [1, 0, 0] | 1 | 4 | 763 |
-| A1/audits/full/same-context-repeat | 17 | 7 | 1 | [1, 0, 0] | 1 | 4 | 763 |
-| A1/audits/full/fresh-context | 17 | 7 | 1 | [1, 0, 0] | 1 | 4 | 763 |
-| A1/siblings/partial/cold | 41 | 25 | 2 | [2, 0, 0] | 1 | 6 | 620 |
-| A1/siblings/partial/same-context-repeat | 41 | 25 | 2 | [2, 0, 0] | 1 | 6 | 620 |
-| A1/siblings/partial/fresh-context | 41 | 25 | 2 | [2, 0, 0] | 1 | 6 | 620 |
-| A1/siblings/full/cold | 27 | 11 | 2 | [2, 0, 0] | 1 | 8 | 942 |
-| A1/siblings/full/same-context-repeat | 27 | 11 | 2 | [2, 0, 0] | 1 | 8 | 942 |
-| A1/siblings/full/fresh-context | 27 | 11 | 2 | [2, 0, 0] | 1 | 8 | 942 |
-| A1/reverse/partial | 62 | 35 | 5 | [5, 0, 0] | 1 | 1 | 224 |
+| A1/agents/partial/cold | 21 | 11 | 1 | [1, 0, 0] | 1 | 2 | 112 |
+| A1/agents/partial/same-context-repeat | 21 | 11 | 1 | [1, 0, 0] | 1 | 2 | 112 |
+| A1/agents/partial/fresh-context | 21 | 11 | 1 | [1, 0, 0] | 1 | 2 | 112 |
+| A1/agents/full/cold | 16 | 6 | 1 | [1, 0, 0] | 1 | 4 | 196 |
+| A1/agents/full/same-context-repeat | 16 | 6 | 1 | [1, 0, 0] | 1 | 4 | 196 |
+| A1/agents/full/fresh-context | 16 | 6 | 1 | [1, 0, 0] | 1 | 4 | 196 |
+| A1/audits/partial/cold | 25 | 15 | 1 | [1, 0, 0] | 1 | 4 | 525 |
+| A1/audits/partial/same-context-repeat | 25 | 15 | 1 | [1, 0, 0] | 1 | 4 | 525 |
+| A1/audits/partial/fresh-context | 25 | 15 | 1 | [1, 0, 0] | 1 | 4 | 525 |
+| A1/audits/full/cold | 16 | 6 | 1 | [1, 0, 0] | 1 | 4 | 763 |
+| A1/audits/full/same-context-repeat | 16 | 6 | 1 | [1, 0, 0] | 1 | 4 | 763 |
+| A1/audits/full/fresh-context | 16 | 6 | 1 | [1, 0, 0] | 1 | 4 | 763 |
+| A1/siblings/partial/cold | 39 | 23 | 2 | [2, 0, 0] | 1 | 6 | 620 |
+| A1/siblings/partial/same-context-repeat | 39 | 23 | 2 | [2, 0, 0] | 1 | 6 | 620 |
+| A1/siblings/partial/fresh-context | 39 | 23 | 2 | [2, 0, 0] | 1 | 6 | 620 |
+| A1/siblings/full/cold | 26 | 10 | 2 | [2, 0, 0] | 1 | 8 | 942 |
+| A1/siblings/full/same-context-repeat | 26 | 10 | 2 | [2, 0, 0] | 1 | 8 | 942 |
+| A1/siblings/full/fresh-context | 26 | 10 | 2 | [2, 0, 0] | 1 | 8 | 942 |
+| A1/reverse/partial | 60 | 33 | 5 | [5, 0, 0] | 1 | 1 | 224 |
 | A1/reverse/full | 48 | 21 | 5 | [5, 0, 0] | 1 | 1 | 224 |
-| A3/agents/partial/cold | 69 | 39 | 3 | [3, 0, 0] | 1 | 6 | 316 |
-| A3/agents/partial/same-context-repeat | 69 | 39 | 3 | [3, 0, 0] | 1 | 6 | 316 |
-| A3/agents/partial/fresh-context | 69 | 39 | 3 | [3, 0, 0] | 1 | 6 | 316 |
-| A3/agents/full/cold | 51 | 21 | 3 | [3, 0, 0] | 1 | 12 | 568 |
-| A3/agents/full/same-context-repeat | 51 | 21 | 3 | [3, 0, 0] | 1 | 12 | 568 |
-| A3/agents/full/fresh-context | 51 | 21 | 3 | [3, 0, 0] | 1 | 12 | 568 |
-| A3/audits/partial/cold | 81 | 51 | 3 | [3, 0, 0] | 1 | 12 | 1555 |
-| A3/audits/partial/same-context-repeat | 81 | 51 | 3 | [3, 0, 0] | 1 | 12 | 1555 |
-| A3/audits/partial/fresh-context | 81 | 51 | 3 | [3, 0, 0] | 1 | 12 | 1555 |
-| A3/audits/full/cold | 51 | 21 | 3 | [3, 0, 0] | 1 | 12 | 2269 |
-| A3/audits/full/same-context-repeat | 51 | 21 | 3 | [3, 0, 0] | 1 | 12 | 2269 |
-| A3/audits/full/fresh-context | 51 | 21 | 3 | [3, 0, 0] | 1 | 12 | 2269 |
-| A3/siblings/partial/cold | 123 | 75 | 6 | [6, 0, 0] | 1 | 18 | 1840 |
-| A3/siblings/partial/same-context-repeat | 123 | 75 | 6 | [6, 0, 0] | 1 | 18 | 1840 |
-| A3/siblings/partial/fresh-context | 123 | 75 | 6 | [6, 0, 0] | 1 | 18 | 1840 |
-| A3/siblings/full/cold | 81 | 33 | 6 | [6, 0, 0] | 1 | 24 | 2806 |
-| A3/siblings/full/same-context-repeat | 81 | 33 | 6 | [6, 0, 0] | 1 | 24 | 2806 |
-| A3/siblings/full/fresh-context | 81 | 33 | 6 | [6, 0, 0] | 1 | 24 | 2806 |
-| A3/reverse/partial | 148 | 85 | 13 | [13, 0, 0] | 1 | 3 | 604 |
+| A3/agents/partial/cold | 63 | 33 | 3 | [3, 0, 0] | 1 | 6 | 316 |
+| A3/agents/partial/same-context-repeat | 63 | 33 | 3 | [3, 0, 0] | 1 | 6 | 316 |
+| A3/agents/partial/fresh-context | 63 | 33 | 3 | [3, 0, 0] | 1 | 6 | 316 |
+| A3/agents/full/cold | 48 | 18 | 3 | [3, 0, 0] | 1 | 12 | 568 |
+| A3/agents/full/same-context-repeat | 48 | 18 | 3 | [3, 0, 0] | 1 | 12 | 568 |
+| A3/agents/full/fresh-context | 48 | 18 | 3 | [3, 0, 0] | 1 | 12 | 568 |
+| A3/audits/partial/cold | 75 | 45 | 3 | [3, 0, 0] | 1 | 12 | 1555 |
+| A3/audits/partial/same-context-repeat | 75 | 45 | 3 | [3, 0, 0] | 1 | 12 | 1555 |
+| A3/audits/partial/fresh-context | 75 | 45 | 3 | [3, 0, 0] | 1 | 12 | 1555 |
+| A3/audits/full/cold | 48 | 18 | 3 | [3, 0, 0] | 1 | 12 | 2269 |
+| A3/audits/full/same-context-repeat | 48 | 18 | 3 | [3, 0, 0] | 1 | 12 | 2269 |
+| A3/audits/full/fresh-context | 48 | 18 | 3 | [3, 0, 0] | 1 | 12 | 2269 |
+| A3/siblings/partial/cold | 117 | 69 | 6 | [6, 0, 0] | 1 | 18 | 1840 |
+| A3/siblings/partial/same-context-repeat | 117 | 69 | 6 | [6, 0, 0] | 1 | 18 | 1840 |
+| A3/siblings/partial/fresh-context | 117 | 69 | 6 | [6, 0, 0] | 1 | 18 | 1840 |
+| A3/siblings/full/cold | 78 | 30 | 6 | [6, 0, 0] | 1 | 24 | 2806 |
+| A3/siblings/full/same-context-repeat | 78 | 30 | 6 | [6, 0, 0] | 1 | 24 | 2806 |
+| A3/siblings/full/fresh-context | 78 | 30 | 6 | [6, 0, 0] | 1 | 24 | 2806 |
+| A3/reverse/partial | 146 | 83 | 13 | [13, 0, 0] | 1 | 3 | 604 |
 | A3/reverse/full | 112 | 49 | 13 | [13, 0, 0] | 1 | 3 | 604 |
 | importedBy/1-parents | 17 | 12 | 1 | [1, 0, 0] | 1 | 2 | 213 |
 | importedBy/3-parents | 51 | 36 | 3 | [3, 0, 0] | 1 | 6 | 619 |
@@ -69,10 +73,10 @@ The withheld-audience guard of #2089 reads the App row once per distinct project
 | single/ROW | 2 | 1 | 0 | [0, 0, 1] | 0 | 1 | None |
 | single/DERIVED | 9 | 4 | 1 | [0, 0, 1] | 0 | 1 | None |
 | single/absent | 6 | 2 | 1 | [0, 0, 1] | 0 | 0 | None |
-| grant/active/partial | 27 | 17 | 1 | [1, 0, 0] | 1 | 4 | 525 |
-| grant/inactive/fresh | 25 | 15 | 1 | [1, 0, 0] | 1 | 3 | 420 |
-| grant/revoked/fresh | 25 | 15 | 1 | [1, 0, 0] | 1 | 3 | 420 |
-| grant/expired/fresh | 25 | 15 | 1 | [1, 0, 0] | 1 | 3 | 420 |
+| grant/active/partial | 25 | 15 | 1 | [1, 0, 0] | 1 | 4 | 525 |
+| grant/inactive/fresh | 23 | 13 | 1 | [1, 0, 0] | 1 | 3 | 420 |
+| grant/revoked/fresh | 23 | 13 | 1 | [1, 0, 0] | 1 | 3 | 420 |
+| grant/expired/fresh | 23 | 13 | 1 | [1, 0, 0] | 1 | 3 | 420 |
 
 ## Interpretation and limits
 

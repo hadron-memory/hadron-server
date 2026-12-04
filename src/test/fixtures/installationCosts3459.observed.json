@@ -4,8 +4,8 @@
   "metrics": [
     {
       "label": "A1/agents/partial/cold",
-      "sqlCount": 23,
-      "prismaOperations": 13,
+      "sqlCount": 21,
+      "prismaOperations": 11,
       "pagePrismaReads": 1,
       "helperEntries": [
         1,
@@ -18,8 +18,8 @@
     },
     {
       "label": "A1/agents/partial/same-context-repeat",
-      "sqlCount": 23,
-      "prismaOperations": 13,
+      "sqlCount": 21,
+      "prismaOperations": 11,
       "pagePrismaReads": 1,
       "helperEntries": [
         1,
@@ -32,8 +32,8 @@
     },
     {
       "label": "A1/agents/partial/fresh-context",
-      "sqlCount": 23,
-      "prismaOperations": 13,
+      "sqlCount": 21,
+      "prismaOperations": 11,
       "pagePrismaReads": 1,
       "helperEntries": [
         1,
@@ -46,8 +46,8 @@
     },
     {
       "label": "A1/agents/full/cold",
-      "sqlCount": 17,
-      "prismaOperations": 7,
+      "sqlCount": 16,
+      "prismaOperations": 6,
       "pagePrismaReads": 1,
       "helperEntries": [
         1,
@@ -60,8 +60,8 @@
     },
     {
       "label": "A1/agents/full/same-context-repeat",
-      "sqlCount": 17,
-      "prismaOperations": 7,
+      "sqlCount": 16,
+      "prismaOperations": 6,
       "pagePrismaReads": 1,
       "helperEntries": [
         1,
@@ -74,8 +74,8 @@
     },
     {
       "label": "A1/agents/full/fresh-context",
-      "sqlCount": 17,
-      "prismaOperations": 7,
+      "sqlCount": 16,
+      "prismaOperations": 6,
       "pagePrismaReads": 1,
       "helperEntries": [
         1,
@@ -88,8 +88,8 @@
     },
     {
       "label": "A1/audits/partial/cold",
-      "sqlCount": 27,
-      "prismaOperations": 17,
+      "sqlCount": 25,
+      "prismaOperations": 15,
       "pagePrismaReads": 1,
       "helperEntries": [
         1,
@@ -102,8 +102,8 @@
     },
     {
       "label": "A1/audits/partial/same-context-repeat",
-      "sqlCount": 27,
-      "prismaOperations": 17,
+      "sqlCount": 25,
+      "prismaOperations": 15,
       "pagePrismaReads": 1,
       "helperEntries": [
         1,
@@ -116,8 +116,8 @@
     },
     {
       "label": "A1/audits/partial/fresh-context",
-      "sqlCount": 27,
-      "prismaOperations": 17,
+      "sqlCount": 25,
+      "prismaOperations": 15,
       "pagePrismaReads": 1,
       "helperEntries": [
         1,
@@ -130,8 +130,8 @@
     },
     {
       "label": "A1/audits/full/cold",
-      "sqlCount": 17,
-      "prismaOperations": 7,
+      "sqlCount": 16,
+      "prismaOperations": 6,
       "pagePrismaReads": 1,
       "helperEntries": [
         1,
@@ -144,8 +144,8 @@
     },
     {
       "label": "A1/audits/full/same-context-repeat",
-      "sqlCount": 17,
-      "prismaOperations": 7,
+      "sqlCount": 16,
+      "prismaOperations": 6,
       "pagePrismaReads": 1,
       "helperEntries": [
         1,
@@ -158,8 +158,8 @@
     },
     {
       "label": "A1/audits/full/fresh-context",
-      "sqlCount": 17,
-      "prismaOperations": 7,
+      "sqlCount": 16,
+      "prismaOperations": 6,
       "pagePrismaReads": 1,
       "helperEntries": [
         1,
@@ -172,8 +172,8 @@
     },
     {
       "label": "A1/siblings/partial/cold",
-      "sqlCount": 41,
-      "prismaOperations": 25,
+      "sqlCount": 39,
+      "prismaOperations": 23,
       "pagePrismaReads": 2,
       "helperEntries": [
         2,
@@ -186,8 +186,8 @@
     },
     {
       "label": "A1/siblings/partial/same-context-repeat",
-      "sqlCount": 41,
-      "prismaOperations": 25,
+      "sqlCount": 39,
+      "prismaOperations": 23,
       "pagePrismaReads": 2,
       "helperEntries": [
         2,
@@ -200,8 +200,8 @@
     },
     {
       "label": "A1/siblings/partial/fresh-context",
-      "sqlCount": 41,
-      "prismaOperations": 25,
+      "sqlCount": 39,
+      "prismaOperations": 23,
       "pagePrismaReads": 2,
       "helperEntries": [
         2,
@@ -214,8 +214,8 @@
     },
     {
       "label": "A1/siblings/full/cold",
-      "sqlCount": 27,
-      "prismaOperations": 11,
+      "sqlCount": 26,
+      "prismaOperations": 10,
       "pagePrismaReads": 2,
       "helperEntries": [
         2,
@@ -228,8 +228,8 @@
     },
     {
       "label": "A1/siblings/full/same-context-repeat",
-      "sqlCount": 27,
-      "prismaOperations": 11,
+      "sqlCount": 26,
+      "prismaOperations": 10,
       "pagePrismaReads": 2,
       "helperEntries": [
         2,
@@ -242,8 +242,8 @@
     },
     {
       "label": "A1/siblings/full/fresh-context",
-      "sqlCount": 27,
-      "prismaOperations": 11,
+      "sqlCount": 26,
+      "prismaOperations": 10,
       "pagePrismaReads": 2,
       "helperEntries": [
         2,
@@ -256,8 +256,8 @@
     },
     {
       "label": "A1/reverse/partial",
-      "sqlCount": 62,
-      "prismaOperations": 35,
+      "sqlCount": 60,
+      "prismaOperations": 33,
       "pagePrismaReads": 5,
       "helperEntries": [
         5,
@@ -284,8 +284,8 @@
     },
     {
       "label": "A3/agents/partial/cold",
-      "sqlCount": 69,
-      "prismaOperations": 39,
+      "sqlCount": 63,
+      "prismaOperations": 33,
       "pagePrismaReads": 3,
       "helperEntries": [
         3,
@@ -298,8 +298,8 @@
     },
     {
       "label": "A3/agents/partial/same-context-repeat",
-      "sqlCount": 69,
-      "prismaOperations": 39,
+      "sqlCount": 63,
+      "prismaOperations": 33,
       "pagePrismaReads": 3,
       "helperEntries": [
         3,
@@ -312,8 +312,8 @@
     },
     {
       "label": "A3/agents/partial/fresh-context",
-      "sqlCount": 69,
-      "prismaOperations": 39,
+      "sqlCount": 63,
+      "prismaOperations": 33,
       "pagePrismaReads": 3,
       "helperEntries": [
         3,
@@ -326,8 +326,8 @@
     },
     {
       "label": "A3/agents/full/cold",
-      "sqlCount": 51,
-      "prismaOperations": 21,
+      "sqlCount": 48,
+      "prismaOperations": 18,
       "pagePrismaReads": 3,
       "helperEntries": [
         3,
@@ -340,8 +340,8 @@
     },
     {
       "label": "A3/agents/full/same-context-repeat",
-      "sqlCount": 51,
-      "prismaOperations": 21,
+      "sqlCount": 48,
+      "prismaOperations": 18,
       "pagePrismaReads": 3,
       "helperEntries": [
         3,
@@ -354,8 +354,8 @@
     },
     {
       "label": "A3/agents/full/fresh-context",
-      "sqlCount": 51,
-      "prismaOperations": 21,
+      "sqlCount": 48,
+      "prismaOperations": 18,
       "pagePrismaReads": 3,
       "helperEntries": [
         3,
@@ -368,8 +368,8 @@
     },
     {
       "label": "A3/audits/partial/cold",
-      "sqlCount": 81,
-      "prismaOperations": 51,
+      "sqlCount": 75,
+      "prismaOperations": 45,
       "pagePrismaReads": 3,
       "helperEntries": [
         3,
@@ -382,8 +382,8 @@
     },
     {
       "label": "A3/audits/partial/same-context-repeat",
-      "sqlCount": 81,
-      "prismaOperations": 51,
+      "sqlCount": 75,
+      "prismaOperations": 45,
       "pagePrismaReads": 3,
       "helperEntries": [
         3,
@@ -396,8 +396,8 @@
     },
     {
       "label": "A3/audits/partial/fresh-context",
-      "sqlCount": 81,
-      "prismaOperations": 51,
+      "sqlCount": 75,
+      "prismaOperations": 45,
       "pagePrismaReads": 3,
       "helperEntries": [
         3,
@@ -410,8 +410,8 @@
     },
     {
       "label": "A3/audits/full/cold",
-      "sqlCount": 51,
-      "prismaOperations": 21,
+      "sqlCount": 48,
+      "prismaOperations": 18,
       "pagePrismaReads": 3,
       "helperEntries": [
         3,
@@ -424,8 +424,8 @@
     },
     {
       "label": "A3/audits/full/same-context-repeat",
-      "sqlCount": 51,
-      "prismaOperations": 21,
+      "sqlCount": 48,
+      "prismaOperations": 18,
       "pagePrismaReads": 3,
       "helperEntries": [
         3,
@@ -438,8 +438,8 @@
     },
     {
       "label": "A3/audits/full/fresh-context",
-      "sqlCount": 51,
-      "prismaOperations": 21,
+      "sqlCount": 48,
+      "prismaOperations": 18,
       "pagePrismaReads": 3,
       "helperEntries": [
         3,
@@ -452,8 +452,8 @@
     },
     {
       "label": "A3/siblings/partial/cold",
-      "sqlCount": 123,
-      "prismaOperations": 75,
+      "sqlCount": 117,
+      "prismaOperations": 69,
       "pagePrismaReads": 6,
       "helperEntries": [
         6,
@@ -466,8 +466,8 @@
     },
     {
       "label": "A3/siblings/partial/same-context-repeat",
-      "sqlCount": 123,
-      "prismaOperations": 75,
+      "sqlCount": 117,
+      "prismaOperations": 69,
       "pagePrismaReads": 6,
       "helperEntries": [
         6,
@@ -480,8 +480,8 @@
     },
     {
       "label": "A3/siblings/partial/fresh-context",
-      "sqlCount": 123,
-      "prismaOperations": 75,
+      "sqlCount": 117,
+      "prismaOperations": 69,
       "pagePrismaReads": 6,
       "helperEntries": [
         6,
@@ -494,8 +494,8 @@
     },
     {
       "label": "A3/siblings/full/cold",
-      "sqlCount": 81,
-      "prismaOperations": 33,
+      "sqlCount": 78,
+      "prismaOperations": 30,
       "pagePrismaReads": 6,
       "helperEntries": [
         6,
@@ -508,8 +508,8 @@
     },
     {
       "label": "A3/siblings/full/same-context-repeat",
-      "sqlCount": 81,
-      "prismaOperations": 33,
+      "sqlCount": 78,
+      "prismaOperations": 30,
       "pagePrismaReads": 6,
       "helperEntries": [
         6,
@@ -522,8 +522,8 @@
     },
     {
       "label": "A3/siblings/full/fresh-context",
-      "sqlCount": 81,
-      "prismaOperations": 33,
+      "sqlCount": 78,
+      "prismaOperations": 30,
       "pagePrismaReads": 6,
       "helperEntries": [
         6,
@@ -536,8 +536,8 @@
     },
     {
       "label": "A3/reverse/partial",
-      "sqlCount": 148,
-      "prismaOperations": 85,
+      "sqlCount": 146,
+      "prismaOperations": 83,
       "pagePrismaReads": 13,
       "helperEntries": [
         13,
@@ -690,8 +690,8 @@
     },
     {
       "label": "grant/active/partial",
-      "sqlCount": 27,
-      "prismaOperations": 17,
+      "sqlCount": 25,
+      "prismaOperations": 15,
       "pagePrismaReads": 1,
       "helperEntries": [
         1,
@@ -704,8 +704,8 @@
     },
     {
       "label": "grant/inactive/fresh",
-      "sqlCount": 25,
-      "prismaOperations": 15,
+      "sqlCount": 23,
+      "prismaOperations": 13,
       "pagePrismaReads": 1,
       "helperEntries": [
         1,
@@ -718,8 +718,8 @@
     },
     {
       "label": "grant/revoked/fresh",
-      "sqlCount": 25,
-      "prismaOperations": 15,
+      "sqlCount": 23,
+      "prismaOperations": 13,
       "pagePrismaReads": 1,
       "helperEntries": [
         1,
@@ -732,8 +732,8 @@
     },
     {
       "label": "grant/expired/fresh",
-      "sqlCount": 25,
-      "prismaOperations": 15,
+      "sqlCount": 23,
+      "prismaOperations": 13,
       "pagePrismaReads": 1,
       "helperEntries": [
         1,
