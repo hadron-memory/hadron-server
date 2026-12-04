@@ -368,8 +368,10 @@ describe('the candidate budget when exact and direct fetches each take up to cap
     expect(hits).toHaveLength(3);
     expect(new Set(hits.map((h) => h.id)).size).toBe(3);
     expect(hits[0]!.id).toBe(exact.id);
-    const sorted = [...hits].sort((a, b) => b.score - a.score);
-    expect(sorted[0]!.id).toBe(exact.id);
+    // The exact handle's score is strictly above every other hit's: a tie would also leave it first under a stable sort.
+    const others = hits.filter((h) => h.id !== exact.id);
+    expect(others).toHaveLength(2);
+    for (const h of others) expect(hits[0]!.score).toBeGreaterThan(h.score);
   });
 
   it('a task both fetches return appears once, inside the capped output window', async () => {
