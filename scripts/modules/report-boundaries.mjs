@@ -6,7 +6,9 @@
 //
 //   1. imports between folders, and how many break the allowed order (ALLOWED below);
 //   2. source and test files per folder;
-//   3. where the map and the tree disagree (a file with no row, a row with no file, a row naming another folder).
+//   3. where the map and the tree disagree (a file with no row, a row with no file, a row naming another folder);
+//   4. table access: which folder's source reads and writes the tables another folder owns, by
+//      `scripts/modules/table-owners.tsv` (one PROPOSED owner per Prisma model until each row is ruled).
 //
 // A file's folder is taken from its path. The map is compared against that, never used in its place, so a file added
 // after the move is counted even when its author forgot the row.
@@ -17,6 +19,12 @@
 //
 // Text scanning, not the TypeScript compiler, so the workflow needs no install. `report-boundaries.test.ts` holds this
 // scanner against the compiler's own parser on every source file of the real tree, so a form it misreads fails there.
+//
+// Table access is counted from text as well: a Prisma client call (`<client>.<model>.<method>(`) and a table name after
+// an upper-case SQL keyword (`INSERT INTO`, `UPDATE`, `DELETE FROM`, `FROM`, `JOIN`). Comment lines are left out, and so
+// are test files and files under a `test`, `testdata`, `fixtures` or `__fixtures__` directory (seeds and factories
+// write every table). Not seen: access through a helper another folder exports, a related table reached inside one
+// call (`include`, `select`, a nested write), a table a database trigger writes, and a table name built at run time.
 //
 // Usage: node scripts/modules/report-boundaries.mjs [--json] [--root <dir>]
 //   --json   print the numbers as one JSON object in place of the Markdown report
@@ -121,6 +129,147 @@ function readMap(root) {
   return rows;
 }
 
+export const WRITE_METHODS = ['create', 'createMany', 'createManyAndReturn', 'update', 'updateMany', 'updateManyAndReturn', 'upsert', 'delete', 'deleteMany'];
+export const READ_METHODS = ['findMany', 'findFirst', 'findUnique', 'findFirstOrThrow', 'findUniqueOrThrow', 'count', 'aggregate', 'groupBy'];
+export const OWNER_BASES = ['listed', 'follows', 'open'];
+const HELPER_DIR_RE = /\/(?:test|testdata|fixtures|__fixtures__)\//;
+
+/** The models of a Prisma schema text: `[{ model, table }]` in schema order. `table` is the `@@map` name, else the model's. */
+export function modelsOf(schemaText) {
+  const models = [];
+  for (const m of schemaText.matchAll(/^model\s+(\w+)\s*\{([\s\S]*?)^\}/gm)) {
+    const mapped = /^\s*@@map\("([^"]+)"\)/m.exec(m[2]);
+    models.push({ model: m[1], table: mapped ? mapped[1] : m[1] });
+  }
+  return models;
+}
+
+/** Blank out comment lines (`// …` and blocks that open at the start of a line), keeping every line break. */
+export function withoutCommentLines(text) {
+  const blank = (s) => s.replace(/[^\n]/g, ' ');
+  return text.replace(/^[ \t]*\/\*[\s\S]*?\*\//gm, blank).replace(/^[ \t]*\/\/[^\n]*/gm, blank);
+}
+
+/** Build the scanner for a model list: `(text) => [{ model, kind }]`, one entry per model and kind (`read` | `write`). */
+export function tableAccessScanner(models) {
+  const byClientName = new Map(models.map(({ model }) => [model[0].toLowerCase() + model.slice(1), model]));
+  const byTable = new Map(models.map(({ model, table }) => [table, model]));
+  if (!models.length) return () => [];
+  const writes = new Set(WRITE_METHODS);
+  const callRe = new RegExp(`\\.\\s*(${[...byClientName.keys()].join('|')})\\s*\\.\\s*(${[...WRITE_METHODS, ...READ_METHODS].join('|')})\\s*\\(`, 'g');
+  const sqlWriteRe = /\b(?:INSERT\s+INTO|UPDATE|DELETE\s+FROM)\s+(?:ONLY\s+)?(?:public\.)?"?([A-Za-z_][A-Za-z0-9_]*)"?/g;
+  const sqlReadRe = /\b(?:FROM|JOIN)\s+(?:ONLY\s+)?(?:public\.)?"?([A-Za-z_][A-Za-z0-9_]*)"?/g;
+  return (raw) => {
+    const text = withoutCommentLines(raw);
+    const seen = new Set();
+    for (const m of text.matchAll(callRe)) seen.add(`${byClientName.get(m[1])}\t${writes.has(m[2]) ? 'write' : 'read'}`);
+    // `DELETE FROM x` is a write: take the writes first and do not count the same position as a read
+    const writeAt = new Set();
+    for (const m of text.matchAll(sqlWriteRe)) {
+      if (!byTable.has(m[1])) continue;
+      seen.add(`${byTable.get(m[1])}\twrite`);
+      writeAt.add(m.index + m[0].length);
+    }
+    for (const m of text.matchAll(sqlReadRe)) if (byTable.has(m[1]) && !writeAt.has(m.index + m[0].length)) seen.add(`${byTable.get(m[1])}\tread`);
+    return [...seen].sort().map((k) => ({ model: k.split('\t')[0], kind: k.split('\t')[1] }));
+  };
+}
+
+function readOwners(root) {
+  const path = join(root, 'scripts', 'modules', 'table-owners.tsv');
+  if (!existsSync(path)) return null;
+  const rows = new Map();
+  for (const line of readFileSync(path, 'utf8').split('\n').slice(1)) {
+    if (!line.trim()) continue;
+    const [model, table, owner, basis] = line.split('\t');
+    rows.set(model, { table, owner, basis });
+  }
+  return rows;
+}
+
+/** Table access by folder against the owner list. `null` when the tree has no Prisma schema. */
+function buildTableReport(root, sourceFiles) {
+  const schemaPath = join(root, 'prisma', 'schema.prisma');
+  if (!existsSync(schemaPath)) return null;
+  const models = modelsOf(readFileSync(schemaPath, 'utf8'));
+  const owners = readOwners(root);
+  const t = {
+    models: models.length,
+    ownersPresent: owners !== null,
+    byBasis: Object.fromEntries(OWNER_BASES.map((b) => [b, 0])),
+    perOwner: {},
+    noOwnerRow: [],
+    noModel: [],
+    otherTable: [],
+    unknownOwner: [],
+    unknownBasis: [],
+    access: {},
+    crossWritePairs: 0,
+    crossReadPairs: 0,
+    writingFiles: 0,
+    filesWritingSeveralOwners: 0,
+    widest: [],
+  };
+  const ownerOf = new Map();
+  if (owners) {
+    const known = new Set(models.map((m) => m.model));
+    for (const { model, table } of models) {
+      const row = owners.get(model);
+      if (!row) {
+        t.noOwnerRow.push(model);
+        continue;
+      }
+      if (row.table !== table) t.otherTable.push({ model, list: row.table, schema: table });
+      if (!FOLDERS.includes(row.owner)) {
+        t.unknownOwner.push({ model, owner: row.owner });
+        continue;
+      }
+      if (OWNER_BASES.includes(row.basis)) t.byBasis[row.basis]++;
+      else t.unknownBasis.push({ model, basis: row.basis ?? '' });
+      ownerOf.set(model, row.owner);
+      t.perOwner[row.owner] = (t.perOwner[row.owner] ?? 0) + 1;
+    }
+    for (const model of owners.keys()) if (!known.has(model)) t.noModel.push(model);
+  }
+
+  const scan = tableAccessScanner(models);
+  const cells = new Map(); // `${folder}|${owner}|${kind}` -> { files: Set, models: Set }
+  const writersOf = new Map(); // model -> Set of writing folders
+  for (const path of sourceFiles) {
+    if (HELPER_DIR_RE.test(path)) continue;
+    const folder = folderOf(path);
+    const found = scan(readFileSync(join(root, path), 'utf8'));
+    const ownersWritten = new Set();
+    let writes = false;
+    for (const { model, kind } of found) {
+      if (kind === 'write') {
+        writes = true;
+        (writersOf.get(model) ?? writersOf.set(model, new Set()).get(model)).add(folder);
+      }
+      const owner = ownerOf.get(model);
+      if (!owner) continue;
+      if (kind === 'write') ownersWritten.add(owner);
+      const key = `${folder}|${owner}|${kind}`;
+      const cell = cells.get(key) ?? cells.set(key, { files: new Set(), models: new Set() }).get(key);
+      cell.files.add(path);
+      cell.models.add(model);
+      if (owner !== folder) t[kind === 'write' ? 'crossWritePairs' : 'crossReadPairs']++;
+    }
+    if (writes) t.writingFiles++;
+    if (ownersWritten.size > 1) t.filesWritingSeveralOwners++;
+  }
+  for (const [key, cell] of cells) {
+    const [folder, owner, kind] = key.split('|');
+    const entry = (t.access[`${folder}|${owner}`] ??= { own: folder === owner, write: { files: 0, models: 0 }, read: { files: 0, models: 0 } });
+    entry[kind] = { files: cell.files.size, models: cell.models.size };
+  }
+  t.widest = [...writersOf]
+    .map(([model, folders]) => ({ model, owner: ownerOf.get(model) ?? null, writingFolders: [...folders].sort() }))
+    .filter((x) => x.writingFolders.length > 1)
+    .sort((x, y) => y.writingFolders.length - x.writingFolders.length || (x.model < y.model ? -1 : 1));
+  return t;
+}
+
 /** Read the tree under `root` and return the numbers. Throws when `src/` cannot be read. */
 export function buildReport(root) {
   if (!existsSync(join(root, 'src')) || !statSync(join(root, 'src')).isDirectory()) throw new Error('no src directory');
@@ -189,7 +338,9 @@ export function buildReport(root) {
     for (const path of map.keys()) if (!files.has(path)) drift.noFile.push(path);
   }
 
-  return { files: all.length, perFolder, unplaced, crossFolder, notAllowed, notAllowedTypeOnly, matrix, topTargets, drift };
+  const tables = buildTableReport(root, all.filter((p) => isSourceTs(p) && folderOf(p) && perFolder[folderOf(p)]));
+
+  return { files: all.length, perFolder, unplaced, crossFolder, notAllowed, notAllowedTypeOnly, matrix, topTargets, drift, tables };
 }
 
 const code = (s) => `\`${s}\``;
@@ -243,7 +394,55 @@ export function renderMarkdown(r) {
     if (r.drift.noFile.length) out.push(`**${r.drift.noFile.length} map row(s) name a file that does not exist:**`, list(r.drift.noFile), '');
     if (r.drift.otherFolder.length) out.push(`**${r.drift.otherFolder.length} map row(s) name another folder than the file's path:**`, list(r.drift.otherFolder), '');
   }
+  if (r.tables) out.push(...renderTables(r.tables));
   return out.join('\n') + '\n';
+}
+
+const n = (x) => x.toLocaleString('en-US');
+
+function renderTables(t) {
+  const out = ['### Table access', ''];
+  if (!t.ownersPresent) {
+    out.push(`\`scripts/modules/table-owners.tsv\` is missing, so no table has an owner (${t.models} models).`, '');
+    return out;
+  }
+  const open = t.byBasis.open;
+  out.push(
+    `${t.models} models. **Owners are proposed, not ruled:** ${t.byBasis.listed} follow the module list of #6153, ${t.byBasis.follows} follow the code that writes them, ${open} wait for a choice (\`basis\` in \`scripts/modules/table-owners.tsv\`).`,
+    '',
+    `${n(t.writingFiles)} source files write a table; **${n(t.filesWritingSeveralOwners)} write tables of two or more owners**. A file and a model another folder owns: ${n(t.crossWritePairs)} such pairs write, ${n(t.crossReadPairs)} read. Counted from text (Prisma client calls and upper-case SQL); test files and test helpers are left out.`,
+    '',
+  );
+  const cross = Object.entries(t.access)
+    .filter(([, c]) => !c.own)
+    .map(([k, c]) => ({ folder: k.split('|')[0], owner: k.split('|')[1], ...c }));
+  const rows = (kind) =>
+    cross
+      .filter((c) => c[kind].files)
+      .sort((x, y) => y[kind].files - x[kind].files || y[kind].models - x[kind].models || (`${x.folder}|${x.owner}` < `${y.folder}|${y.owner}` ? -1 : 1))
+      .slice(0, 15);
+  for (const [kind, verb] of [
+    ['write', 'Writes'],
+    ['read', 'Reads'],
+  ]) {
+    const list = rows(kind);
+    if (!list.length) continue;
+    out.push(`| ${verb} a table another folder owns | Owner | Files | Models |`, '|---|---|---|---|');
+    for (const c of list) out.push(`| ${code(c.folder)} | ${code(c.owner)} | ${c[kind].files} | ${c[kind].models} |`);
+    out.push('');
+  }
+  if (t.widest.length) {
+    out.push(`${t.widest.length} models are written from more than one folder. The widest:`, '', '| Model | Owner | Written from |', '|---|---|---|');
+    for (const x of t.widest.slice(0, 10)) out.push(`| ${code(x.model)} | ${x.owner ? code(x.owner) : 'none'} | ${x.writingFolders.map(code).join(', ')} |`);
+    out.push('');
+  }
+  const names = (items, f) => items.slice(0, 20).map(f).join(', ') + (items.length > 20 ? `, … and ${items.length - 20} more` : '');
+  if (t.noOwnerRow.length) out.push(`**${t.noOwnerRow.length} model(s) have no row in the owner list:** ${names(t.noOwnerRow, code)}`, '');
+  if (t.noModel.length) out.push(`**${t.noModel.length} owner row(s) name a model the schema does not have:** ${names(t.noModel, code)}`, '');
+  if (t.otherTable.length) out.push(`**${t.otherTable.length} owner row(s) name another table than the schema:** ${names(t.otherTable, (x) => `${code(x.model)} (list: ${x.list}, schema: ${x.schema})`)}`, '');
+  if (t.unknownOwner.length) out.push(`**${t.unknownOwner.length} owner row(s) name a folder that does not exist:** ${names(t.unknownOwner, (x) => `${code(x.model)} (${x.owner})`)}`, '');
+  if (t.unknownBasis.length) out.push(`**${t.unknownBasis.length} owner row(s) have an unknown basis:** ${names(t.unknownBasis, (x) => `${code(x.model)} (${x.basis})`)}`, '');
+  return out;
 }
 
 function main(argv) {

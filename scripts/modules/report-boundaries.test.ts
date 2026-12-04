@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
-import { ALLOWED, FOLDERS, buildReport, folderOf, importsOf, isTest, renderMarkdown, resolveImport } from './report-boundaries.mjs';
+import { ALLOWED, FOLDERS, OWNER_BASES, READ_METHODS, WRITE_METHODS, buildReport, folderOf, importsOf, isTest, modelsOf, renderMarkdown, resolveImport, tableAccessScanner, withoutCommentLines } from './report-boundaries.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = join(HERE, '..', '..');
@@ -238,5 +238,238 @@ describe('#6153 module boundary report', () => {
     }
     expect(differing).toEqual([]);
     expect(statements).toBeGreaterThan(5000);
+  }, 120_000);
+});
+
+const SCHEMA = `
+model User {
+  id String @id
+  @@map("users")
+}
+
+/// A node.
+model Node {
+  id String @id
+  // @@map("not_this")
+  @@map("nodes")
+}
+
+model AppRun {
+  id String @id
+  @@map("app_runs")
+}
+
+model Unmapped {
+  id String @id
+}
+`;
+
+const OWNERS_HEADER = 'model\ttable\towner\tbasis\tnote\n';
+const OWNERS = `${OWNERS_HEADER}User\tusers\tauth\tlisted\t\nNode\tnodes\tcore\tlisted\t\nAppRun\tapp_runs\tplatform\topen\ta note\nUnmapped\tUnmapped\tcore\tfollows\t\n`;
+
+const TABLE_TREE = {
+  'prisma/schema.prisma': SCHEMA,
+  // core reads and writes its own table, reads auth's, and writes platform's through SQL
+  'src/modules/core/lib/node.ts':
+    'export const a = (db: any) => db.node.findMany({});\nexport const b = (tx: any) => tx.node.update({});\nexport const c = (db: any) => db.user.findUnique({});\nexport const d = (db: any) => db.$executeRaw`UPDATE app_runs SET x = 1`;\n',
+  // platform writes tables of two other owners in one file
+  'src/modules/platform/lib/run.ts':
+    'export const a = (tx: any) => tx.appRun.create({});\nexport const b = (tx: any) => tx.node.create({});\nexport const c = (tx: any) => tx.user.deleteMany({});\nexport const d = (db: any) => db.$queryRaw`SELECT 1 FROM users u JOIN "nodes" n ON true`;\n',
+  // a second platform file writing the same core table: one more file, the same model
+  'src/modules/platform/lib/other.ts': 'export const a = (tx: any) => tx.node.upsert({});\n',
+  // left out: a test, a test helper, and a file outside every folder
+  'src/modules/auth/lib/user.test.ts': 'export const a = (db: any) => db.node.deleteMany({});\n',
+  'src/modules/auth/test/factory.ts': 'export const a = (db: any) => db.node.create({});\n',
+  'src/modules/auth/lib/__fixtures__/seed.ts': 'export const a = (db: any) => db.appRun.create({});\n',
+  'src/loose.ts': 'export const a = (db: any) => db.node.create({});\n',
+};
+
+describe('#6153 module boundary report: table access', () => {
+  it('reads the models and their table names from the schema', () => {
+    expect(modelsOf(SCHEMA)).toEqual([
+      { model: 'User', table: 'users' },
+      { model: 'Node', table: 'nodes' },
+      { model: 'AppRun', table: 'app_runs' },
+      { model: 'Unmapped', table: 'Unmapped' },
+    ]);
+  });
+
+  it('finds client calls and SQL table names, and skips look-alikes', () => {
+    const scan = tableAccessScanner(modelsOf(SCHEMA));
+    const found = (text: string): string[] => (scan(text) as Array<{ model: string; kind: string }>).map((x) => `${x.model}:${x.kind}`);
+    for (const method of WRITE_METHODS) expect(found(`await tx.appRun.${method}({})`)).toEqual(['AppRun:write']);
+    for (const method of READ_METHODS) expect(found(`await db.appRun.${method}({})`)).toEqual(['AppRun:read']);
+    // any receiver, optional whitespace and line breaks
+    expect(found('await (client as PrismaClient)\n  .node\n  .findFirst ({})')).toEqual(['Node:read']);
+    // one entry per model and kind, however often it is named
+    expect(found('db.node.create({}); db.node.update({}); db.node.count()')).toEqual(['Node:read', 'Node:write']);
+    // not a call, not a client method, not a model
+    expect(found('const x = db.node.update;')).toEqual([]);
+    expect(found('db.node.fields.id; db.node.findManyish(); db.nodes.findMany(); db.unknownModel.create({})')).toEqual([]);
+    // SQL: a write keyword, a read keyword, quoted and schema-qualified names, ONLY
+    expect(found('sql`INSERT INTO nodes (id) SELECT id FROM users`')).toEqual(['Node:write', 'User:read']);
+    expect(found('sql`UPDATE ONLY public."app_runs" SET x = 1`')).toEqual(['AppRun:write']);
+    expect(found('sql`SELECT 1 FROM "Unmapped" u LEFT JOIN public.nodes n ON true`')).toEqual(['Node:read', 'Unmapped:read']);
+    // DELETE FROM is a write and not also a read
+    expect(found('sql`DELETE FROM nodes WHERE id = 1`')).toEqual(['Node:write']);
+    expect(found('sql`DELETE FROM nodes WHERE id IN (SELECT id FROM nodes)`')).toEqual(['Node:read', 'Node:write']);
+    // an unknown table, a lower-case keyword (prose), a longer name that starts with a table name
+    expect(found('sql`SELECT 1 FROM pg_class`; // gone from nodes')).toEqual([]);
+    expect(found('const s = "update nodes later"; sql`SELECT 1 FROM nodes_archive`')).toEqual([]);
+    // comment lines are not read; a statement that only follows code on its line is
+    expect(found('// db.node.create({})\n/**\n * UPDATE nodes SET x\n * db.user.delete({})\n */\n  /* FROM users */\n')).toEqual([]);
+    expect(found('const q = sql`SELECT a\n  * 2 FROM nodes`;\n')).toEqual(['Node:read']);
+    expect(tableAccessScanner([])('db.node.create({})')).toEqual([]);
+  });
+
+  it('blanks comment lines and keeps every line break', () => {
+    const text = 'a();\n  // b\n/* c\n d */ e();\nf(); // g\n';
+    const out = withoutCommentLines(text);
+    expect(out.length).toBe(text.length);
+    expect(out.split('\n').length).toBe(text.split('\n').length);
+    expect(out.replace(/ +/g, ' ')).toBe('a();\n \n \n e();\nf(); // g\n');
+  });
+
+  it('counts access by folder against the owner list', () => {
+    const root = fixture({ ...TABLE_TREE, 'scripts/modules/table-owners.tsv': OWNERS });
+    try {
+      const t = buildReport(root).tables;
+      expect(t.models).toBe(4);
+      expect(t.byBasis).toEqual({ listed: 2, follows: 1, open: 1 });
+      expect(t.perOwner).toEqual({ auth: 1, core: 2, platform: 1 });
+      expect(t.access).toEqual({
+        'core|core': { own: true, write: { files: 1, models: 1 }, read: { files: 1, models: 1 } },
+        'core|auth': { own: false, write: { files: 0, models: 0 }, read: { files: 1, models: 1 } },
+        'core|platform': { own: false, write: { files: 1, models: 1 }, read: { files: 0, models: 0 } },
+        'platform|platform': { own: true, write: { files: 1, models: 1 }, read: { files: 0, models: 0 } },
+        'platform|core': { own: false, write: { files: 2, models: 1 }, read: { files: 1, models: 1 } },
+        'platform|auth': { own: false, write: { files: 1, models: 1 }, read: { files: 1, models: 1 } },
+      });
+      // (file, model) pairs on a table another folder owns
+      expect([t.crossWritePairs, t.crossReadPairs]).toEqual([4, 3]);
+      // three files write; run.ts writes tables of three owners, node.ts of two, other.ts of one
+      expect([t.writingFiles, t.filesWritingSeveralOwners]).toEqual([3, 2]);
+      expect(t.widest).toEqual([
+        { model: 'AppRun', owner: 'platform', writingFolders: ['core', 'platform'] },
+        { model: 'Node', owner: 'core', writingFolders: ['core', 'platform'] },
+      ]);
+      expect([t.noOwnerRow, t.noModel, t.otherTable, t.unknownOwner, t.unknownBasis]).toEqual([[], [], [], [], []]);
+
+      const md = renderMarkdown(buildReport(root));
+      expect(md).toContain('4 models. **Owners are proposed, not ruled:** 2 follow the module list of #6153, 1 follow the code that writes them, 1 wait for a choice');
+      expect(md).toContain('3 source files write a table; **2 write tables of two or more owners**');
+      expect(md).toContain('4 such pairs write, 3 read');
+      expect(md).toContain('| `platform` | `core` | 2 | 1 |');
+      expect(md).toContain('| `AppRun` | `platform` | `core`, `platform` |');
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('reports where the owner list and the schema disagree, and counts nothing for a model with no owner', () => {
+    const owners = `${OWNERS_HEADER}User\tusers\tauth\tlisted\t\nNode\tnode_rows\tnowhere\tlisted\t\nAppRun\tapp_runs\tplatform\tguessed\t\nGone\tgone\tcore\tlisted\t\n`;
+    const root = fixture({ ...TABLE_TREE, 'scripts/modules/table-owners.tsv': owners });
+    try {
+      const t = buildReport(root).tables;
+      expect(t.noOwnerRow).toEqual(['Unmapped']);
+      expect(t.noModel).toEqual(['Gone']);
+      expect(t.otherTable).toEqual([{ model: 'Node', list: 'node_rows', schema: 'nodes' }]);
+      expect(t.unknownOwner).toEqual([{ model: 'Node', owner: 'nowhere' }]);
+      expect(t.unknownBasis).toEqual([{ model: 'AppRun', basis: 'guessed' }]);
+      // Node has no usable owner, so no cell names it; it is still listed as written from two folders
+      expect(Object.keys(t.access).sort()).toEqual(['core|auth', 'core|platform', 'platform|auth', 'platform|platform']);
+      expect(t.widest.find((x: { model: string }) => x.model === 'Node')).toEqual({ model: 'Node', owner: null, writingFolders: ['core', 'platform'] });
+      const md = renderMarkdown(buildReport(root));
+      expect(md).toContain('**1 model(s) have no row in the owner list:** `Unmapped`');
+      expect(md).toContain('**1 owner row(s) name a model the schema does not have:** `Gone`');
+      expect(md).toContain('**1 owner row(s) name another table than the schema:** `Node` (list: node_rows, schema: nodes)');
+      expect(md).toContain('**1 owner row(s) name a folder that does not exist:** `Node` (nowhere)');
+      expect(md).toContain('**1 owner row(s) have an unknown basis:** `AppRun` (guessed)');
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('says so when the owner list is missing, and prints no table section for a tree with no schema', () => {
+    const noOwners = fixture(TABLE_TREE);
+    const noSchema = fixture(TREE);
+    try {
+      const t = buildReport(noOwners).tables;
+      expect(t.ownersPresent).toBe(false);
+      expect(t.access).toEqual({});
+      expect(t.widest.map((x: { model: string }) => x.model)).toEqual(['AppRun', 'Node']);
+      expect(renderMarkdown(buildReport(noOwners))).toContain('`scripts/modules/table-owners.tsv` is missing, so no table has an owner (4 models).');
+      expect(buildReport(noSchema).tables).toBeNull();
+      expect(renderMarkdown(buildReport(noSchema))).not.toContain('### Table access');
+    } finally {
+      rmSync(noOwners, { recursive: true, force: true });
+      rmSync(noSchema, { recursive: true, force: true });
+    }
+  });
+
+  it('every owner in the list of this repository is a known folder with a known basis', () => {
+    const rows = readFileSync(join(REPO_ROOT, 'scripts', 'modules', 'table-owners.tsv'), 'utf8').split('\n').slice(1).filter((l) => l.trim());
+    expect(rows.length).toBeGreaterThan(150);
+    for (const row of rows) {
+      const [model, table, owner, basis] = row.split('\t');
+      expect(model && table, row).toBeTruthy();
+      expect(FOLDERS, row).toContain(owner);
+      expect(OWNER_BASES, row).toContain(basis);
+      // a row that waits for a choice says what the choice is
+      if (basis === 'open') expect(row.split('\t')[4]?.length ?? 0, row).toBeGreaterThan(20);
+    }
+    expect(new Set(rows.map((r) => r.split('\t')[0])).size).toBe(rows.length);
+  });
+
+  it('the text scanner finds the same table access as the TypeScript parser in every source file of this repository', () => {
+    const models = modelsOf(readFileSync(join(REPO_ROOT, 'prisma', 'schema.prisma'), 'utf8')) as Array<{ model: string; table: string }>;
+    expect(models.length).toBeGreaterThan(150);
+    const scan = tableAccessScanner(models);
+    const byClientName = new Map(models.map(({ model }) => [model[0]!.toLowerCase() + model.slice(1), model]));
+    const methods = new Map<string, string>([...WRITE_METHODS.map((m: string) => [m, 'write'] as const), ...READ_METHODS.map((m: string) => [m, 'read'] as const)]);
+
+    const files: string[] = [];
+    const walk = (rel: string): void => {
+      for (const e of readdirSync(join(REPO_ROOT, rel), { withFileTypes: true })) {
+        if (e.isDirectory()) {
+          if (e.name !== 'generated' && e.name !== 'node_modules') walk(`${rel}/${e.name}`);
+        } else if (e.name.endsWith('.ts') && !e.name.endsWith('.d.ts') && !isTest(e.name)) files.push(`${rel}/${e.name}`);
+      }
+    };
+    walk('src');
+
+    // The parser's reading: a call `<anything>.<model>.<method>(…)`, and SQL only inside a string or template literal.
+    const viaCompiler = (path: string, text: string): string[] => {
+      const found = new Set<string>();
+      const sf = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true);
+      const visit = (node: ts.Node): void => {
+        if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && ts.isPropertyAccessExpression(node.expression.expression)) {
+          const model = byClientName.get(node.expression.expression.name.text);
+          const kind = methods.get(node.expression.name.text);
+          if (model && kind) found.add(`${model}:${kind}`);
+        }
+        if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node) || ts.isTemplateExpression(node)) {
+          for (const x of scan(node.getText(sf).replace(/\n/g, ' ')) as Array<{ model: string; kind: string }>) found.add(`${x.model}:${x.kind}`);
+        }
+        ts.forEachChild(node, visit);
+      };
+      visit(sf);
+      return [...found].sort();
+    };
+
+    const differing: string[] = [];
+    let pairs = 0;
+    for (const path of files) {
+      const text = readFileSync(join(REPO_ROOT, path), 'utf8');
+      const mine = (scan(text) as Array<{ model: string; kind: string }>).map((x) => `${x.model}:${x.kind}`).sort();
+      const theirs = viaCompiler(path, text);
+      pairs += theirs.length;
+      if (JSON.stringify(mine) !== JSON.stringify(theirs)) {
+        const only = (a: string[], b: string[]): string[] => a.filter((x) => !b.includes(x));
+        differing.push(`${path}: scanner only [${only(mine, theirs).join(', ')}], parser only [${only(theirs, mine).join(', ')}]`);
+      }
+    }
+    expect(differing).toEqual([]);
+    expect(pairs).toBeGreaterThan(2000);
   }, 120_000);
 });
