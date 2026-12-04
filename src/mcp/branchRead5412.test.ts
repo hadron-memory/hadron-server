@@ -7,11 +7,8 @@
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../integrations/db/client.js';
-import { cleanDb, createDbOrgAndGraph } from '../test/helpers.js';
+import { seedBranchRig, keyAuth, alicesMemory, activeGrant, node as fixtureNode } from '../lib/grants/branchReadFixtures5982.js';
 import { generateId } from '../lib/id.js';
-import type { AuthContext } from '../middleware/auth.js';
-import { upsertPlatformActions } from '../lib/grants/actions.js';
-import { DB_NOW, raw, insertGrantUnguarded, type World } from '../lib/grants/grantFixtures3668.js';
 import { createTestableMcpServer } from './server.js';
 import { EXPLICIT_REF, canReadMemory } from './access-control.js';
 import { mcpNodeBranchScopes } from './branchRead.js';
@@ -21,28 +18,9 @@ vi.mock('../integrations/github/writeNodeToGit.js', () => ({
   writeNodeToGit: vi.fn().mockResolvedValue(undefined),
 }));
 
-let alice: string;
-let app: { id: string; urn: string };
-let keyId: string;
-
-const keyAuth = (): AuthContext => ({ appId: app.id, appKeyId: keyId, roles: [], clientId: `app:${app.id}` } as AuthContext);
 const call = (tool: string, args: Record<string, unknown>) => createTestableMcpServer(keyAuth()).callToolText(tool, args);
 
-async function alicesMemory() {
-  const own = await db.organization.create({ data: { id: generateId(), name: `alice-${generateId().slice(-8)}`, urn: `alice-${generateId().slice(-8)}` } });
-  await db.orgMember.create({ data: { organizationId: own.id, userId: alice, role: 'OWNER' } });
-  return db.memory.create({
-    data: { id: generateId(), name: 'a', urn: `${own.urn}:kb`, class: 'knowledge', visibility: 'ORGANIZATION', organizationId: own.id } as never,
-  });
-}
-async function activeGrant(values: Record<string, unknown>) {
-  return insertGrantUnguarded({ appId: app.id, userId: alice } as World, {
-    user_id: null, grantee_app_id: app.id, issuer_user_id: alice, action: 'memory.read', action_values: values,
-    activated_at: raw(DB_NOW), verification_kind: 'PASSKEY', verified_by: alice,
-  } as never);
-}
-const node = (memoryId: string, loc: string, content = 'zebrafish marker') =>
-  db.node.create({ data: { id: generateId(), memoryId, loc, name: `n-${loc}`, content } as never });
+const node = (memoryId: string, loc: string, content?: string) => fixtureNode(memoryId, loc, content, `n-${loc}`);
 
 async function branchWorld() {
   const m = await alicesMemory();
@@ -67,15 +45,12 @@ function expectNoOutside(text: string, w: Awaited<ReturnType<typeof branchWorld>
   expect(text).not.toContain('Referenced by:');
 }
 
-beforeEach(async () => {
-  await cleanDb(db);
-  await upsertPlatformActions(db);
-  const org = (await createDbOrgAndGraph(db, { orgName: 'br5412m', graphName: 'base' })).org;
-  alice = (await db.user.create({ data: { id: generateId(), handle: `alice-${generateId().slice(-6)}` } as never })).id;
-  app = await db.app.create({ data: { id: generateId(), organizationId: org.id, name: 'App', urn: `${org.urn}:app` } as never });
-  keyId = (await db.appKey.create({ data: { appId: app.id, keyHash: generateId(), keyPreview: 'k1' } })).id;
-  await db.$executeRawUnsafe(`INSERT INTO app_key_scopes (id, app_key_id, scope, granted_by_user_id) VALUES ($1, $2, 'grant:read', $3)`, generateId(), keyId, alice);
-});
+// #5982 item 3 (SEC10 F1, PR #5967): these pins ran tight against the 5 s default on a loaded host and timed out on main too. The heavy
+// cases are the ones that build two or three memories with grants, edges and a listing each (about 1.1 s on a quiet host, several
+// times that under load), so the whole file gets explicit headroom rather than a per-case number that drifts as cases are added.
+vi.setConfig({ testTimeout: 30_000 });
+
+beforeEach(() => seedBranchRig('br5412m'));
 
 describe('condition 1: every other MCP door still refuses a branch-only memory', () => {
   it('canReadMemory is false for it; the branch map carries it', async () => {
