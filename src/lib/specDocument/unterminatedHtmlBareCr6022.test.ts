@@ -75,7 +75,7 @@ describe('#6022: the variants are built without touching the walk', () => {
 });
 
 describe.each([
-  ['bareCr6022.bareCrAsLf.json', 48],
+  ['bareCr6022.bareCrAsLf.json', 45],
   ['bareCr6022.narrow.json', 3],
   ['bareCr6022.union.json', 2],
 ] as Array<[string, number]>)('#6022: the regressing pairs of %s', (name, size) => {

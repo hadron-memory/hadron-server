@@ -134,21 +134,6 @@
       "lfTwin": "<noscript></title><p>\n<!x\n\n<template>\n<!--</pre>"
     },
     {
-      "body": "<!-\r\r\n<script>\r<?<template>",
-      "reader": "commonmark.js",
-      "lfTwin": "<!-\n\r\n<script>\n<?<template>"
-    },
-    {
-      "body": "<!-\r\r\n<script>\r<?<template>",
-      "reader": "markdown-it",
-      "lfTwin": "<!-\n\r\n<script>\n<?<template>"
-    },
-    {
-      "body": "<!-\r\r\n<script>\r<?<template>",
-      "reader": "marked",
-      "lfTwin": "<!-\n\r\n<script>\n<?<template>"
-    },
-    {
       "body": "<div/- \r<!x    \n\n<plaintext>- ",
       "reader": "marked",
       "lfTwin": "<div/- \n<!x    \n\n<plaintext>- "

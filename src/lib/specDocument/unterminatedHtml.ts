@@ -96,12 +96,19 @@ function balancedPlainInlineTail(text: string, from: number): boolean {
 
 /**
  * #6033 — whether the text between a bogus comment's `<!` or `</` and the raw-text start (`before`) lets the start count as hidden: the start is
- * on the comment's line or the next (as #5332 had it), or it opens a line (up to three spaces in) behind a blank-line run, which ends the bogus
+ * on the comment's line or the next (as #5332 had it), or it opens a line (up to three spaces in; a tab is four columns, so code) behind a blank-line run, which ends the bogus
  * comment's paragraph so that every reader starts a type 1 block there. What lies before the blank run is not limited: the other tests of
  * {@link bogusHiddenTag} judge it, and the #5369 differential found no regression or over-escape without a bound.
  */
 function beforeReachesStart(before: string): boolean {
-  return before.split('\n').length <= 2 || /\n[ \t]*\n[ \t]*(?:\n[ \t]*)*$/.test(before) && /\n[ \t]{0,3}$/.test(before);
+  if (before.split('\n').length <= 2) return true;
+  // Linear: only the last two lines are looked at. The start sits at a line head (up to three spaces in; a tab is four columns, so code), and the line above it is blank
+  // (a CR before its line feed is the CRLF form of the same blank line; a bare CR is not one).
+  // A bare CR is a line break to the readers and not to the walk (#6022): it fails closed.
+  if (/\r(?!\n)/.test(before)) return false;
+  const last = before.lastIndexOf('\n');
+  const above = before.lastIndexOf('\n', last - 1);
+  return /^ {0,3}$/.test(before.slice(last + 1)) && /^[ \t]*\r?$/.test(before.slice(above + 1, last));
 }
 
 function bogusHiddenTag(text: string, at: number, close: number, ctx: () => HiddenContext): number {

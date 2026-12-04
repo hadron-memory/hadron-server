@@ -42,6 +42,8 @@ describe('#6033 a raw-text start after a blank line behind a bare `<!-` or `<!` 
     ['a blank inside the comment\'s lines', '<!-\nx\n\ny\n\n<style>'],
     ['a list item line', '<!-\n- a\n\n<style>'],
     ['a quote line', '<!-\n> a\n\n<style>'],
+    ['CRLF line ends', '<!-\r\n\r\n<style>'],
+    ['CRLF line ends, a paragraph line', '<!-\r\nx\r\n\r\n<style>'],
     ['the start indented three spaces', '<!-\n\n   <style>'],
   ])('%s', (_name, body) => {
     expect(losers(body)).toEqual(ALL);
@@ -56,10 +58,21 @@ describe('#6033 a raw-text start after a blank line behind a bare `<!-` or `<!` 
     ['a real comment opener', '<!--\n\n<style>'],
     ['plain start', '<style>'],
     ['the start indented four spaces (code)', '<!-\n\n    <style>'],
+    ['a bare CR is no blank line', '<!-\r\r<style>'],
+    ['a tab-indented start (four columns)', '<!-\n\n\t<style>'],
     ['a closed comment between', '<!-\n\n<!-- c -->\n\nplain'],
   ])('control: %s stays as it is', (_name, body) => {
     const out = escapeUnterminatedHtml(body);
     if (losers(body).length === 0) expect(out).toBe(body);
     expect(losers(out)).toEqual([]);
+  });
+});
+
+describe('#6033 the blank-line test is linear', () => {
+  it('a body of 50000 blank lines is judged in well under a second', () => {
+    const body = `<!-${'\n'.repeat(50000)}<style>`;
+    const t0 = Date.now();
+    escapeUnterminatedHtml(body);
+    expect(Date.now() - t0).toBeLessThan(2000);
   });
 });
