@@ -136,6 +136,11 @@ describe('recordedMcpToolCall', () => {
     expect(await rows(hostKey)).toHaveLength(0);
   });
 
+  it('the CHECK refuses an mcp row that carries a count (blind P3), and accepts the one the boundary writes', async () => {
+    await expect(db.hostKeyUse.create({ data: { id: generateId(), appKeyId: hostKey.appKeyId, appId, hostId: 'orca1', action: 'mcp', count: 3 } })).rejects.toThrow();
+    await expect(db.hostKeyUse.create({ data: { id: generateId(), appKeyId: hostKey.appKeyId, appId, hostId: 'orca1', action: 'mcp', refusedCode: 'FORBIDDEN' } })).resolves.toBeTruthy();
+  });
+
   it('a key that never held host:operate records nothing, answered or refused', async () => {
     await recordedMcpToolCall(db, plainKey, async () => ok);
     await recordedMcpToolCall(db, plainKey, async () => ({ isError: true, content: [{ type: 'text', text: '[x] y' }] }));
