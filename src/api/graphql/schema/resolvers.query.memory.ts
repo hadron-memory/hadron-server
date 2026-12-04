@@ -28,6 +28,7 @@ import {
   MEMORY_INCLUDE,
 } from './resolvers.helpers.js';
 import { getMemberOrgIds } from '../../../lib/auth/memberOrgIds.js';
+import { subscribedMemoryWhere } from '../../../lib/auth/memorySubscriptionAccess.js';
 import { validateMemoryNodes, checkNodeSchemaById } from '../../../lib/memoryValidation.js';
 import { NodeNotFoundError } from '../../../lib/entityRef/errors.js';
 import { resolveNodeRefForCaller } from './resolvers.nodeRefAccess.js';
@@ -732,7 +733,8 @@ export const memoryQueries = {
             // GROUP excluded (#3781): a group-subscription row is API-invalid
             // state (createMemorySubscription admits PUBLIC only; group
             // visibility is CHECK-forced to GROUP) — never a listing grant.
-            { class: { notIn: ['personal', 'private', 'group', 'app'] as any }, userMemoryOfAgentId: null, subscriptions: { some: { organizationId: { in: orgIds } } } },
+            // The read gate's own subscription arm, so the list and the record gate share one predicate.
+            subscribedMemoryWhere(orgIds),
             // Admin impersonation: the identity-scoped clauses are dropped —
             // the shared-org session never lists the target's personal/private
             // or user-owned memories (matches getAccessibleMemoryIds).

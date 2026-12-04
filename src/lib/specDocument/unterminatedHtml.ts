@@ -122,6 +122,25 @@ function balancedPlainInlineTail(text: string, from: number): boolean {
 }
 
 /**
+ * #6033 — whether the text between a bogus comment's `<!` or `</` and the raw-text start (`before`) lets the start count as hidden: the start is
+ * on the comment's line or the next (as #5332 had it), or it opens a line (up to three spaces in; a tab is four columns, so code) behind a blank-line run, which ends the bogus
+ * comment's paragraph so that every reader starts a type 1 block there. What lies before the blank run is not limited, except that a bare CR anywhere in it leaves the start unescaped, as on main: the other tests of
+ * {@link bogusHiddenTag} judge it, and the #5369 differential found no regression or over-escape without a bound.
+ */
+function beforeReachesStart(before: string): boolean {
+  if (before.split('\n').length <= 2) return true;
+  // Linear: only the last two lines are looked at. The start sits at a line head (up to three spaces in; a tab is four columns, so code), and the line above it is blank
+  // (a CR before its line feed is the CRLF form of the same blank line; a bare CR is not one).
+  // A bare CR is a line break to the readers and not to the walk (#6022): the hidden start is then not escaped, as on main.
+  if (/\r(?!\n)/.test(before)) return false;
+  const last = before.lastIndexOf('\n');
+  const above = before.lastIndexOf('\n', last - 1);
+  const startsLine = /^ {0,3}$/.test(before.slice(last + 1));
+  const lineAboveIsBlank = /^[ \t]*\r?$/.test(before.slice(above + 1, last));
+  return startsLine && lineAboveIsBlank;
+}
+
+/**
  * #5332 — where a bogus comment (`<!` or `</` with no letter after it, at `at`, running to the `>` at `close`) hides a raw-text start that
  * Markdown emits, or -1. Markdown reads the `<!` or `</` as text and the tag before the `>` as a tag (`<!<script>` emits the `<script>` raw);
  * a browser reading the raw string ends a bogus comment at that `>`. Only a start tag Markdown accepts, on one line and ending at that `>`, with nothing
@@ -147,7 +166,7 @@ function bogusHiddenTag(text: string, at: number, close: number, ctx: () => Hidd
   // #5401 item 3 — use the precise test when no earlier raw-text start can mask this comment.
   const ruledOut = before.includes('\r') ? strict : at < ctx().escapedFrom && ctx().firstRawStart < at ? strict : maskedRuledOut(text, ctx(), at, close, before);
   const rawTag = body.slice(raw.index);
-  if (ruledOut || before.split('\n').length > 2 || !CM_OPEN_TAG.test(rawTag) || /\n[ \t]*>/.test(rawTag)) return -1;
+  if (ruledOut || !beforeReachesStart(before) || !CM_OPEN_TAG.test(rawTag) || /\n[ \t]*>/.test(rawTag)) return -1;
   // Limit multiline starts to a plain prefix and either no later tags or a balanced, plain inline tail.
   // #5966: past #5459's own test (a balanced plain tail, or none) a multiline start is still handled when the text between the opener and the start is plain
   // and no line before it is indented (indented code shows it as text), and the tail holds no raw-text, `template` or `pre` tag of either kind: every reader reads such a tail as ordinary markup, so the escape moves nothing in it.
@@ -1211,8 +1230,11 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
     // start after it, which a browser reading the raw string takes for an attribute: that start is escaped, as behind a bogus comment
     // (#5332). The rest of the line keeps the reading below, so no body whose anchor already survives changes. (`<div/>` ends at its `/>`
     // and hides nothing, so the test needs no exception for it.)
+    // #5457 — the same holds for a tab after the name in marked alone (it needs a space, `>` or the line's end; CommonMark starts the block, so
+    // `afterNameHides` is true for a tab in marked's walk only). The reasoning below (the hidden tag ends at its own `>`) applies to the tab case too.
     // The hidden tag ends at its own `>`, which a quoted value of the `<div/` can hold (`<div/x="<xmp>">`): Markdown reads the quote as text.
-    if (i >= rawUntil && startsLine(i) && opensBlock && text[nameEnd] === '/') {
+    const afterNameHides = text[nameEnd] === '/' || (model === 'marked' && text[nameEnd] === '\t');
+    if (i >= rawUntil && startsLine(i) && opensBlock && afterNameHides) {
       // The first raw-text start only (#5462): a later one is never tried, which fails closed (`<div/<xmp"><xmp>` keeps its first `<`
       // and escapes the second, as main does, and no reader loses the anchor).
       const start = RAW_TEXT_START.exec(text.slice(i + 2, tagEnd));
