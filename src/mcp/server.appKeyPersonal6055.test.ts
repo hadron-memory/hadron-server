@@ -5,6 +5,7 @@ import { cleanDb, createDbAppAgent, createDbAppMember } from '../test/helpers.js
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 import { generateId } from '../lib/id.js';
 import { createTestableMcpServer } from './server.js';
+import { personalAppKeyReadIds } from '../lib/auth/personalAppKeyRead.js';
 
 vi.mock('../integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 const Q = resolvers.Query as any;
@@ -75,9 +76,42 @@ describe('#6055 personal App key reads', () => {
     expect(result).not.toContain('Node saved:');
     expect(await db.node.count({ where: { memoryId: own.id, loc: 'intrusion' } })).toBe(0);
   });
+  it('GraphQL and MCP write doors refuse the new personal read reach', async () => {
+    const node = await db.node.findFirstOrThrow({ where: { memoryId: own.id, loc: 'probe' } });
+    const ctx = keyCtx(app.id);
+    for (const action of [
+      () => M.createNode(null, { input: { memoryRef: own.id, loc: 'forbidden', name: 'forbidden' } }, ctx),
+      () => M.updateNode(null, { input: { ref: node.id, content: 'changed' } }, ctx),
+      () => M.deleteNode(null, { nodeRef: node.id }, ctx),
+      () => M.updateMemory(null, { ref: own.id, name: 'changed' }, ctx),
+    ]) await expect(action()).rejects.toThrow();
+    const mcp = client(app.id);
+    await mcp.callToolText('hadron_update_node', { urn: `hrn:node:${own.urn}:probe`, content: 'changed' });
+    await mcp.callToolText('hadron_delete_node', { urn: `hrn:node:${own.urn}:probe` });
+    const after = await db.node.findUniqueOrThrow({ where: { id: node.id } });
+    expect(after.content).toBe('sentinel6055');
+    expect(after.deletedAt).toBeNull();
+    expect(await db.node.count({ where: { memoryId: own.id, loc: 'forbidden' } })).toBe(0);
+    expect((await db.memory.findUniqueOrThrow({ where: { id: own.id } })).name).not.toBe('changed');
+  });
+
   it('a refused session binding does not fall back to the owner', async () => {
     expect(await Q.memory(null, { ref: own.id }, { ...keyCtx(app.id), sessionBindingRefused: true })).toBeNull();
   });
+  it('the personal-key judge rejects real session and impersonation shapes', async () => {
+    const key = keyCtx(app.id);
+    expect(await personalAppKeyReadIds(db, key, own.id)).toContain(own.id);
+    for (const extra of [
+      { sessionBindingRefused: true },
+      { sessionId: 'bound-session' },
+      { requestSession: { refused: true } },
+      { requestSession: { refused: false, sessionId: 'bound-session' } },
+      { impersonation: { orgId: 'org' } as never },
+    ]) {
+      expect(await personalAppKeyReadIds(db, { ...key, ...extra }, own.id)).toEqual([]);
+    }
+  });
+
   it('revoking the share removes its read reach', async () => {
     await db.memoryShare.delete({ where: { memoryId_granteeId: { memoryId: shared.id, granteeId: owner.id } } });
     expect(await Q.memory(null, { ref: shared.id }, keyCtx(app.id))).toBeNull();
