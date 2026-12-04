@@ -14750,21 +14750,22 @@ export const typeDefs = `#graphql
     """
     The kill switch manual handle: PENDING/RUNNING to CANCELLED (hrn:node:hadronmemory.com:specs:cor:agt:010:02).
     'ref' is the run's id or its hrn:apprun URN (renamed from 'id', #4141).
-    A ref that cannot name a run is BAD_USER_INPUT; an unknown run answers
+    A ref that cannot name a run is BAD_USER_INPUT. An unknown run answers
     NOT_FOUND "Run not found.".
     A run of an App an organization owns is cancelled by an ADMIN of that
     organization or a platform admin: a caller who may read the run but is
-    neither gets FORBIDDEN, and anyone who may not read it gets NOT_FOUND,
-    as for a missing run.
+    neither gets FORBIDDEN.
     A run of an App a person owns (#5077,
     hrn:node:hadronmemory.com:specs:cor:dmo:050:12) is cancelled by
     whoever manages that App as themself (its owner or an owner-role member),
     with the full run returned, and by a platform admin, who gets the run with
     its content withheld: identity, owner, status, timestamps, budgets and
     spend are kept; every other field is null, except entryNodeUrn, which is
-    the empty string, and register, which is an empty list. Anyone who may read the run but not cancel it (the App's own key,
-    a member for their own run) gets FORBIDDEN; anyone who may not read it
-    gets NOT_FOUND, as for a missing run.
+    the empty string, and register, which is an empty list. A caller who may
+    read the run but not cancel it (the App's own key, a member for their own
+    run) gets FORBIDDEN.
+    On either kind of App, any other caller who may not read the run gets
+    NOT_FOUND, as for a missing run.
     """
     cancelAppRun(ref: ID!): AppRun!
 
