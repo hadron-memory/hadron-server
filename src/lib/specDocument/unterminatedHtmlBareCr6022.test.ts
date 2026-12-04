@@ -75,8 +75,8 @@ describe('#6022: the variants are built without touching the walk', () => {
 });
 
 describe.each([
-  ['bareCr6022.bareCrAsLf.json', 57],
-  ['bareCr6022.narrow.json', 12],
+  ['bareCr6022.bareCrAsLf.json', 48],
+  ['bareCr6022.narrow.json', 3],
   ['bareCr6022.union.json', 2],
 ] as Array<[string, number]>)('#6022: the regressing pairs of %s', (name, size) => {
   const fx = load(name);
@@ -105,10 +105,7 @@ describe.each([
 describe('#6022: the LF-text losses that block the narrow variant (main, no CR; limits owned elsewhere)', () => {
   // [body, the readers that lose the anchor after main's pass]. Each is lost on main as written; the narrow variant's regressions reduce to them.
   it.each([
-    // A bare `<!` / `<!-` line, a blank line, then a raw-text start: the walk runs the bogus comment over the blank line to the tag's `>`
-    // (bogusHiddenTag looks on the comment's line and the next only). #5336's 11-28 re-measure counted about 300 bodies; filed as #6033.
-    ['<!-\n\n<style>', READERS],
-    ['<!\n\n<script>', READERS],
+    // (`<!-` / `<!`, a blank line, then a raw-text start was pinned here as a loss until #6033 fixed it; pinned in unterminatedHtml6033.test.ts.)
     // marked: a declaration continuing a paragraph, then a blank line and a raw-text start (marked residue, #5288).
     ['x\n<!x\n\n<script>', ['marked']],
     // marked: a mid-line `<?>` after a paragraph line (the marked-after-`<?>` class of #5336's re-measure).
