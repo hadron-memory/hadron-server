@@ -1,5 +1,6 @@
 import { isUndeletableSystemMemory, requireMemoryDeleteAccess } from './resolvers.memoryDeleteAccess.js';
 import { encryptChatEngineStateWithKey, buildEngineStateIncompleteError } from '../../../lib/chatRootEngineState.js';
+import { clearChatTurnResults } from '../../../lib/chatTurnResults.js';
 // memoryMutations — extracted from resolvers.ts Mutation (split step 2). No behavior change.
 import { requireOwnerHeadroom } from '../../../lib/ownerLimits/gate.js';
 import { ownerLimitCaller } from '../../../lib/ownerLimits/nodes.js';
@@ -2452,6 +2453,10 @@ export const memoryMutations = {
             if (!owner || owner.memoryId !== resolvedMemoryId) continue;
             if ((await encryptChatEngineStateWithKey(tx, engine.chatRootNodeId, key)) === 'blocked') blockedRoots.add(engine.chatRootNodeId);
           }
+          // #1418: a server-owned turn's stored answer was written in plaintext; promotion clears it (every turn of this memory).
+          for (const turnRoot of await tx.chatTurn.findMany({ where: { chatRoot: { memoryId: resolvedMemoryId } }, distinct: ['chatRootNodeId'], select: { chatRootNodeId: true } })) {
+            await clearChatTurnResults(tx, turnRoot.chatRootNodeId, key);
+          }
           if (blockedRoots.size) {
             throw buildEngineStateIncompleteError({
               memoryId: resolvedMemoryId, operation: 'PROMOTE_ANONYMOUS_MEMORY', blockedRootIds: blockedRoots,
@@ -2841,7 +2846,9 @@ export const memoryMutations = {
 
               const engineResult = await encryptChatEngineStateWithKey(tx, current.id, key);
               if (engineResult === 'blocked') blockedThisPass.add(current.id);
-              const engineConverted = engineResult === 'converted';
+              // #1418: the plaintext answers of this chat's server-owned turns are cleared as the root is converted.
+              const turnsCleared = (await clearChatTurnResults(tx, current.id, key)) > 0;
+              const engineConverted = engineResult === 'converted' || turnsCleared;
               const plaintextContent = current.content != null && !isAuthenticatedStringEnvelope(current.content, key);
               const plaintextAbstract = current.abstract != null && !isAuthenticatedStringEnvelope(current.abstract, key);
               const plaintextData = current.data != null && !isAuthenticatedDataEnvelope(current.data, key);

@@ -16227,6 +16227,51 @@ export const typeDefs = `#graphql
     """
     processChatResponse(chatId: String!, toolResponse: JSON!): ChatResponseResult!
     """
+    #1418: run one chat turn on the server (hrn:node:hadronmemory.com:specs:cor:cht:020:01). The turn compiles the
+    chat's input as sendChatMessage does (which stores the user message), makes ONE call to the chat's AI config, and
+    applies the reply as processChatResponse does. The config's key never leaves the server.
+
+    Who: a signed-in chat participant acting as themself. An App key, an impersonated or anonymous caller, a person
+    without current write access to the chat's memory, and a missing chat all get the same CHAT_NOT_FOUND. The config is
+    the chat's own (its stored choice, else the App's chatbot config, else default walked in the chat's App and Agent,
+    hrn:node:hadronmemory.com:specs:cor:dmo:050:10) and must be an App, Agent or organization config with a stored key:
+    a chat with none, one that reaches the platform's own config, and a chat of a person's own Agent or App are refused
+    NoAiConfigAvailableError alike, before anything is written.
+
+    clientKey: 1 to 200 characters, chosen by the client per turn. The same key from the same caller on the same chat
+    returns the stored turn (replayed: true) and never calls the model again; an UNKNOWN turn is never re-sent. A
+    deliberate retry uses a new key and is a new spend.
+
+    Limits: userMessage at most 8,000 characters (BAD_USER_INPUT); the model sees the newest 50 messages within 32,000
+    characters; at most 2,048 output tokens; a 45 s model call inside a 60 s request.
+
+    Refusals, judged before the user message is written, so the same key may be sent again:
+    - CHAT_TURN_BUSY with extensions.retryable: true: another turn of this chat is in flight (one at a time per chat).
+    - RATE_LIMITED with extensions.retryAfterSeconds: more than 10 turns in a minute by this user in this App
+      (hrn:node:hadronmemory.com:specs:cor:api:260:02).
+    - QUOTA_EXCEEDED: the App's or the organization's daily llm.tokens counter has no room for this turn
+      (hrn:node:hadronmemory.com:specs:cor:acl:050:04); tokens are reserved before the call and settled to actual use.
+    After the user message is written, a failure is returned, not thrown: state FAILED (the provider refused, or the reply
+    could not be applied; errorCode says which) or UNKNOWN (the call timed out: it may have been answered and is never
+    re-sent). Every model attempt records one chat-turn usage event naming the App's organization and the user.
+    Retrieval from knowledge memories is not run yet (#3951).
+    """
+    runChatTurn(chatId: String!, userMessage: String!, clientKey: String!): ChatTurnResult!
+    """
+    #1418: judge one assistant reply of a chat against a criterion on the server, with the chat's AI config: the tester's
+    judge, the same instructions and parsing as the portal's. Only the Agent's author or admin who may also use the chat;
+    anyone else, a message that is not an assistant message of this chat, and a missing chat get the same CHAT_NOT_FOUND.
+    No free-form prompt: the reply is loaded by messageId. criterion at most 2,000 characters and the reply at most 8,000
+    (BAD_USER_INPUT); at most 256 output tokens. A judge answer with no numeric score is evaluated: false (unevaluated),
+    never a fail.
+
+    clientKey: as runChatTurn (a replay returns the stored verdict and never calls the model again).
+    Refusals before the call: RATE_LIMITED with extensions.retryAfterSeconds (more than 10 judges in a minute by this user
+    in this App) and QUOTA_EXCEEDED (the App's or organization's daily llm.tokens). The config rules and the
+    NoAiConfigAvailableError refusal are runChatTurn's. One chat-judge usage event per model attempt.
+    """
+    judgeChatReply(chatId: String!, messageId: ID!, criterion: String!, clientKey: String!): ChatJudgeResult!
+    """
     Persist a caller-produced chat summary.
 
     #1115 — READ THIS BEFORE CALLING. The summary is STORED and nothing reads
@@ -17954,6 +17999,49 @@ export const typeDefs = `#graphql
   type SummarizationRequest {
     messageCount: Int!
     prompt: String!
+  }
+
+  "#1418: where a server-owned chat turn or judge stands; persisted before the model call."
+  enum ChatTurnState {
+    "Claimed; the model has not been called yet."
+    PENDING
+    "The model call is in flight."
+    RUNNING
+    "The call answered and the reply was applied (a turn) or judged (a judge)."
+    APPLIED
+    "The provider refused the call, or its answer could not be applied; errorCode says why."
+    FAILED
+    "The call timed out or the request was lost after it was sent: it may have been answered, and it is never sent again."
+    UNKNOWN
+  }
+
+  "#1418: the result of runChatTurn."
+  type ChatTurnResult {
+    "The persisted turn; a lost response is recovered by sending the same clientKey again."
+    turnId: ID!
+    state: ChatTurnState!
+    "True when this answer is the stored turn for a clientKey already used, and no model call was made."
+    replayed: Boolean!
+    "The applied reply, as processChatResponse returns it. Null unless APPLIED, and null on a replay after the chat's memory was encrypted."
+    response: ChatResponseResult
+    "The assistant message the turn wrote, the messageId judgeChatReply takes."
+    assistantMessageId: ID
+    "Why the turn is FAILED or UNKNOWN: LLM_CALL_FAILED, LLM_OUTCOME_UNKNOWN, INVALID_MODEL_RESPONSE, QUOTA_EXCEEDED, DEADLINE_EXCEEDED, TURN_ABANDONED, or the code processChatResponse refused the reply with."
+    errorCode: String
+  }
+
+  "#1418: the result of judgeChatReply."
+  type ChatJudgeResult {
+    judgeId: ID!
+    state: ChatTurnState!
+    replayed: Boolean!
+    "False when the judge gave no numeric score (unevaluated, never a fail) or did not answer."
+    evaluated: Boolean!
+    "0 to 1; null when not evaluated."
+    score: Float
+    rationale: String
+    "As ChatTurnResult.errorCode."
+    errorCode: String
   }
 
   type ChatResponseResult {
