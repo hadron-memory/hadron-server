@@ -497,6 +497,7 @@ export const SHAPE_HADRON_RUN_TASK = {
 
 export const SHAPE_HADRON_START_SESSION = {
   description: z.string().describe("What this session is about"),
+  app: z.string().optional().describe('#6070: the App (id or qualified App URN) to start the session in, named in this call. It outranks an active-App selection (cor:acl:020:01 step 0), so a key that reaches several Apps can start a session without hadron_set_active_app, which on a sessionless connection lasts only for its own request. Admitted only if you take part in that App now; an App you cannot reach answers exactly like one that does not exist. On an App key only its own App is accepted. Refused when the request also names a session of another App (X-Hadron-Session). Omit to use the selected App, or the one App you have.'),
   type: z.string().optional().describe('Session type: DEVELOPER, CHATBOT, AUTOMATION, EDGE'),
   repo: z.string().optional().describe('Repository being worked on (e.g. org/repo)'),
   branch: z.string().optional().describe('Git branch'),

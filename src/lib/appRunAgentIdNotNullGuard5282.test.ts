@@ -1,6 +1,6 @@
-// #5282 (split from #3919, D1): while `AppRun.agentId` stays optional in schema.prisma, a `migrate dev`
-// for an unrelated change would offer `ALTER TABLE "app_runs" ALTER COLUMN "agent_id" DROP NOT NULL;`, and
-// the smoke-test whitelist keeps drift CI silent about it. This guard fails if any migration carries it.
+// #5282 (split from #3919, D1): `AppRun.agentId` is now required in schema.prisma, so an unrelated
+// `migrate dev` no longer offers to drop its NOT NULL constraint. The smoke-test whitelist still keeps
+// drift CI silent about that drop; this guard catches it if any migration carries it in the future.
 // Plain vitest, no database.
 import { describe, expect, it } from 'vitest';
 import { readdirSync, readFileSync } from 'node:fs';
@@ -23,7 +23,7 @@ export function findAgentIdDropNotNull(files: ReadonlyArray<{ file: string; sql:
       if (OFFENDING.test(`${statement} `)) {
         findings.push(
           `${file}: "${statement.replace(/\s+/g, ' ').trim()}" drops NOT NULL on app_runs.agent_id; `
-          + 'the database keeps NOT NULL + FK until the contract half of #3919 lands (see #3919, #5282).',
+          + 'app_runs.agent_id must retain NOT NULL + FK after the contract half of #3919 (see #3919, #5282).',
         );
       }
     }

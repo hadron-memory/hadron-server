@@ -541,6 +541,11 @@ export const appMutations = {
         ? await nextFreeDerivedSlug(derivedSlugBase(name), appTakenAmong(ctx.db, namespace))
         : deriveSlugFromName(urn!)}`;
       let appUrn = derived ? '' : await mintAppUrn();
+      // The one refusal of a supplied URN an active App holds, from the pre-check below or (#6081) from the insert when the
+      // holder committed after that read: one builder, so the two answers are byte-equal. A supplied URN is never re-minted.
+      const suppliedUrnConflict = () => new GraphQLError(`An app with URN "${appUrn}" already exists`, {
+        extensions: { code: 'CONFLICT' },
+      });
 
       // 009-install-agent-flow: agentRef is required (typeDef gate). Resolve the
       // Agent (resolveAgentRef rejects soft-deleted Agents).
@@ -666,9 +671,7 @@ export const appMutations = {
           // #2785: typed, like the memory collision (#2819); a plain Error is
           // masked as INTERNAL_SERVER_ERROR (cor:api:260:01). Names only the
           // URN the caller sent, never a holder field.
-          throw new GraphQLError(`An app with URN "${appUrn}" already exists`, {
-            extensions: { code: 'CONFLICT' },
-          });
+          throw suppliedUrnConflict();
         }
       }
       // 023-app-shape Phase 2b: App↔Agent moved from `App.agentId` to the
@@ -775,7 +778,7 @@ export const appMutations = {
           return app;
         },
       );
-      });
+      }, suppliedUrnConflict);
 
       // #951 — provision the App's own class='app' shared memory NOW, the way
       // an Agent's system memory is provisioned at Agent-create time. Until
