@@ -39,6 +39,13 @@ export const HORIZON_GATE_WAIT_MS = 540_000;
 export const LONG_TRANSACTION_GATE_WAIT_MS = 120_000;
 let gateHeldShared = false;
 
+/**
+ * The #6101 pins only: run the gate's code on a lock of their own, so the real horizon files running in parallel
+ * (about 28, each holding the real gate shared for 25-30 s) cannot make a pin's short exclusive wait run out. Every
+ * real caller leaves it out and gets the one shared gate.
+ */
+export interface GateKeyOption { readonly key?: string }
+
 /** A held gate. `release` ends the session, which releases the lock, and throws if the session was lost while held. */
 export interface TeamEventHorizonGate { readonly pid: number; release(): Promise<void> }
 
@@ -51,7 +58,9 @@ export async function acquireTeamEventHorizonGate(
   mode: 'shared' | 'exclusive',
   waitMs: number,
   signal?: AbortSignal,
+  options: GateKeyOption = {},
 ): Promise<TeamEventHorizonGate> {
+  const key = options.key ?? GATE_KEY;
   if (signal?.aborted) throw new Error(`team event horizon gate: the ${mode} request was aborted before it queued`);
   const client = new Client({ connectionString: maintenanceUrl() });
   // A gate session that drops releases the lock with it, so the exclusion is gone: record it and fail on release,
@@ -60,23 +69,29 @@ export async function acquireTeamEventHorizonGate(
   client.on('error', (error) => { lost ??= error; });
   const end = () => client.end().catch(() => undefined);
   let pid = 0;
-  // An aborted caller (a test past its timeout) ends the session, which takes its queued request off the lock.
-  const onAbort = () => { void end(); };
+  // An aborted caller (a test past its timeout) cancels its queued request, then ends the session. Ending alone is
+  // not enough: a backend blocked on a lock does not read its client's goodbye, so the request would stay queued
+  // (holding every later shared request behind it) until its lock_timeout.
+  let cancelling: Promise<void> | null = null;
+  const onAbort = () => {
+    cancelling = (pid ? cancelBackend(pid) : Promise.resolve()).then(end);
+  };
   signal?.addEventListener('abort', onAbort, { once: true });
   try {
     await client.connect();
     await client.query(`SET lock_timeout = ${Math.max(1, Math.floor(waitMs))}`);
+    pid = (await client.query<{ pid: number }>('SELECT pg_backend_pid() AS pid')).rows[0].pid;
+    if (signal?.aborted) throw new Error('aborted');
     await client.query(
       mode === 'shared'
         ? 'SELECT pg_advisory_lock_shared(hashtextextended($1, 0))'
         : 'SELECT pg_advisory_lock(hashtextextended($1, 0))',
-      [GATE_KEY],
+      [key],
     );
-    const { rows } = await client.query<{ pid: number }>('SELECT pg_backend_pid() AS pid');
-    pid = rows[0].pid;
     if (signal?.aborted) throw new Error('aborted');
   } catch (error) {
     signal?.removeEventListener('abort', onAbort);
+    await cancelling;
     await end();
     if (signal?.aborted) throw new Error(`team event horizon gate: the ${mode} request was aborted while it waited`);
     if ((error as { code?: string }).code === '55P03') {
@@ -92,6 +107,19 @@ export async function acquireTeamEventHorizonGate(
       if (lost) throw new Error(`team event horizon gate: the ${mode} session was lost while held (${lost.message})`);
     },
   };
+}
+
+/** Cancel the gate session's running statement (its lock wait) from a session of its own. */
+async function cancelBackend(pid: number): Promise<void> {
+  const canceller = new Client({ connectionString: maintenanceUrl() });
+  try {
+    await canceller.connect();
+    await canceller.query('SELECT pg_cancel_backend($1)', [pid]);
+  } catch {
+    // Ending the gate session (next) still frees the lock at its lock_timeout at the latest.
+  } finally {
+    await canceller.end().catch(() => undefined);
+  }
 }
 
 /**
@@ -121,9 +149,13 @@ export function useTeamEventHorizonGate(): void {
  * while waiting then leaves the queue, and its work never starts after the test has ended. Never call it from a file that waits on the horizon: that file already
  * holds the gate shared, and the wait would never end.
  */
-export async function withLongTransactionGate<T>(work: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+export async function withLongTransactionGate<T>(
+  work: () => Promise<T>,
+  signal?: AbortSignal,
+  options: GateKeyOption = {},
+): Promise<T> {
   if (gateHeldShared) throw new Error('withLongTransactionGate: this file holds the horizon gate shared; a long transaction here would wait on itself');
-  const gate = await acquireTeamEventHorizonGate('exclusive', LONG_TRANSACTION_GATE_WAIT_MS, signal);
+  const gate = await acquireTeamEventHorizonGate('exclusive', LONG_TRANSACTION_GATE_WAIT_MS, signal, options);
   let result: T;
   try {
     result = await work();
