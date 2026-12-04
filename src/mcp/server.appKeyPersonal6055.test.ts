@@ -213,6 +213,8 @@ describe('#6055 personal App key reads', () => {
       await expect(Q.node(null, { ref: 'scope-probe', memoryRef: mem.id }, ctx)).rejects.toThrow('MEMORY_NOT_FOUND');
       expect(listed).not.toContain(mem.urn);
       expect(await mcp.callToolText('hadron_get_node', { urn: `hrn:node:${mem.urn}:scope-probe` })).not.toContain('scope-sentinel');
+      expect(await mcp.callToolText('hadron_list_nodes', { memoryUrn: `hrn:mem:${mem.urn}` })).not.toContain('scope-probe');
+      expect(await mcp.callToolText('hadron_find_nodes', { memoryUrn: `hrn:mem:${mem.urn}`, query: 'scope-probe' })).not.toContain('scope-sentinel');
     }
     for (const mem of [own, memberMem, shared, freeOwned, legacyInstalled]) {
       expect((await Q.memory(null, { ref: mem.id }, ctx))?.id).toBe(mem.id);
