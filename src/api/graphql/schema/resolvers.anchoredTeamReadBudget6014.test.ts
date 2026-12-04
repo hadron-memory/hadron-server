@@ -18,7 +18,12 @@
  * ticker reads, the run task reads). `resolvers.teamHealthAppKey5045.test.ts` pins that a caller passing no hook keeps
  * the session default.
  *
- * Red on main (cc619a9b20): each read waits for the holder (HOLD_MS) and then answers.
+ * Red on main (cc619a9b20): each read waits for the holder and answers once it lets go.
+ *
+ * No wall-clock bound (#6117 send-back, Holger's rule on timing-sensitive tests): the holder keeps the anchor until the
+ * read has settled, so the only clock that decides the outcome is Postgres's own budget timer. With the fix the read is
+ * refused, typed, while the anchor is still held; on main nothing cancels the wait and the read answers only after the
+ * holder's safety cap (HOLD_CAP_MS) lets go. Neither depends on how loaded the host is.
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApolloServer } from '@apollo/server';
@@ -45,10 +50,13 @@ beforeAll(() => server.start());
 afterAll(() => server.stop());
 
 const BUDGET_MS = TEAM_READ_TX_TIMEOUT_MS; // 5 s
-/** The holder keeps the exclusive anchor this long: "cancelled at the budget" and "waited for the holder" are 4 s apart. */
-const HOLD_MS = Math.ceil(BUDGET_MS * 1.8); // 9 s
-/** Postgres's cancel (~BUDGET_MS) plus slack; main answers after HOLD_MS. */
-const REFUSED_BY = BUDGET_MS * 1.5; // 7.5 s
+/**
+ * The holder lets go when the read settles, or at this cap, whichever comes first. The cap is only reached on main (the
+ * wait is never cancelled), where it ends the test with the read's answer instead of a test timeout; with the fix
+ * Postgres cancels the wait at the budget, far inside it.
+ */
+const HOLD_CAP_MS = BUDGET_MS * 5; // 25 s
+const TEST_TIMEOUT_MS = HOLD_CAP_MS + 20_000;
 const WINDOW = { since: '2026-10-20T00:00:00Z', until: '2026-10-21T00:00:00Z' };
 
 let orgId: string, appId: string, manager: string, triggerId: string;
@@ -80,28 +88,37 @@ async function mintRun(): Promise<AppRun> {
 }
 
 /**
- * Another transaction holds the App's authority anchor EXCLUSIVE (as a key revocation or a deletion does) for `ms` while
- * `act` runs. `act` starts only once the holder has the anchor. A holder that fails before locking fails the test with
- * its own error; `act`'s outcome is what the test sees, and a later holder failure is reported only when `act` succeeded.
+ * Another transaction holds the App's authority anchor EXCLUSIVE (as a key revocation or a deletion does) while `act`
+ * runs, and lets go only once `act` has settled (or at HOLD_CAP_MS). `act` starts only once the holder has the anchor.
+ * `heldAtSettle` says whether the holder still held it when `act` settled: no timing is read, only the order of events.
+ * A holder that fails before locking fails the test with its own error; a later holder failure is reported after `act`.
  */
-async function withAnchorHeld<T>(act: () => Promise<T>, ms = HOLD_MS): Promise<T> {
+async function withAnchorHeld<T>(act: () => Promise<T>): Promise<{ result: T; heldAtSettle: boolean }> {
   let locked!: () => void;
   const lockHeld = new Promise<void>((r) => { locked = r; });
+  let release!: () => void;
+  const released = new Promise<void>((r) => { release = r; });
+  let holding = false;
   const holder = db.$transaction(async (tx) => {
     await lockAuthorityAnchors(tx, [{ kind: 'app', id: appId }], 'exclusive');
+    holding = true;
     locked();
-    await new Promise((r) => setTimeout(r, ms));
-  }, { timeout: ms * 3 });
+    let cap: NodeJS.Timeout | undefined;
+    await Promise.race([released, new Promise<void>((r) => { cap = setTimeout(r, HOLD_CAP_MS); })]);
+    clearTimeout(cap);
+    holding = false;
+  }, { timeout: HOLD_CAP_MS * 2 });
   await Promise.race([lockHeld, holder]);
   let result: T;
+  let heldAtSettle: boolean;
   try {
     result = await act();
-  } catch (e) {
-    await holder.catch(() => {});
-    throw e;
+  } finally {
+    heldAtSettle = holding;
+    release();
   }
   await holder;
-  return result;
+  return { result, heldAtSettle };
 }
 
 const Q = resolvers.Query as any;
@@ -110,13 +127,12 @@ function snapshotTool() {
   expect(found.unknown).toEqual([]);
   return found.tools.find(t => t.name === 'hadron_team_snapshot')!;
 }
+/** Each read takes its run, minted before the anchor is held (the mint itself never waits on the anchor). */
 const reads = {
-  teamRoster: async () => Q.teamRoster({}, { appRef: appId }, runContext(db, await mintRun())),
-  teamUtilization: async () => Q.teamUtilization({}, { appRef: appId }, runContext(db, await mintRun())),
-  hadron_team_snapshot: async () => {
-    const run = await mintRun();
-    return snapshotTool().execute({ db, run, principal: runContext(db, run), log: vi.fn() } as any, { ...WINDOW });
-  },
+  teamRoster: async (run: AppRun) => Q.teamRoster({}, { appRef: appId }, runContext(db, run)),
+  teamUtilization: async (run: AppRun) => Q.teamUtilization({}, { appRef: appId }, runContext(db, run)),
+  hadron_team_snapshot: async (run: AppRun) =>
+    snapshotTool().execute({ db, run, principal: runContext(db, run), log: vi.fn() } as any, { ...WINDOW }),
 } as const;
 type Read = keyof typeof reads;
 
@@ -126,54 +142,43 @@ function sqlstateOf(cause: unknown): string | undefined {
     : (cause as Error | undefined)?.message.match(/PostgresError \{ code: "(\w+)"/)?.[1];
 }
 
-/** The read under an exclusive anchor held past the budget: its settled outcome and how long it took. */
+/** The read under an exclusive anchor that is held until the read settles: its refusal. */
 async function underHeldAnchor(read: Read) {
-  let elapsed = -1;
-  const outcome: { resolved?: unknown; thrown?: any } = await withAnchorHeld(async () => {
-    const t0 = Date.now();
-    const settled = await reads[read]().then((v: unknown) => ({ resolved: v }), (e: unknown) => ({ thrown: e }));
-    elapsed = Date.now() - t0;
-    return settled;
-  });
-  expect(outcome.resolved, `${read} answered after ${elapsed} ms: the anchor wait was never cancelled`).toBeUndefined();
-  expect(elapsed, `${read} refused after ${elapsed} ms; the anchor wait must be cancelled at the ${BUDGET_MS} ms budget`).toBeLessThan(REFUSED_BY);
-  // The statement cap fired on the anchor wait (57014, non-fatal), not only the PG17 backstop's FATAL 25P04.
-  expect(sqlstateOf(outcome.thrown.cause), `cause: ${String(outcome.thrown.cause)}`).toBe('57014');
+  const run = await mintRun();
+  const { result: outcome, heldAtSettle } = await withAnchorHeld(
+    () => reads[read](run).then((v: unknown) => ({ resolved: v, thrown: undefined as any }), (e: unknown) => ({ resolved: undefined, thrown: e as any })));
+  expect(outcome.resolved, `${read} answered: the anchor wait was never cancelled, so it waited the holder out`).toBeUndefined();
+  // The read settled while the exclusive anchor was still held: its own budget ended the anchor wait, not the holder.
+  expect(heldAtSettle, `${read} settled only after the holder let go: ${String(outcome.thrown)}`).toBe(true);
+  // A budget cancel: the statement cap (57014, non-fatal) or, where Postgres has it, the PG17 backstop (FATAL 25P04),
+  // which a slow host could let fire first. Main sets neither before the anchors, so neither can end the wait there.
+  expect(['57014', '25P04'], `cause: ${String(outcome.thrown.cause)}`).toContain(sqlstateOf(outcome.thrown.cause));
   return outcome.thrown;
 }
 
-describe('#6014 red: a run\'s roster-family read is bounded while it waits on the App\'s authority anchors', () => {
+describe('#6014: a run\'s roster-family read is bounded while it waits on the App\'s authority anchors', () => {
   for (const read of ['teamRoster', 'teamUtilization'] as const) {
     it(`${read}: an exclusive anchor holder gets the read cancelled at the budget, typed TEAM_READ_BUSY`, async () => {
       const thrown = await underHeldAnchor(read);
       expect(thrown.extensions).toMatchObject({ code: 'TEAM_READ_BUSY', retryable: true, reason: 'TRANSACTION_BUDGET', budgetMs: BUDGET_MS });
-    }, 30_000);
+    }, TEST_TIMEOUT_MS);
   }
 });
 
-describe('#6014 red: the run team snapshot is bounded while it waits on the App\'s authority anchors', () => {
+describe('#6014: the run team snapshot is bounded while it waits on the App\'s authority anchors', () => {
   it('an exclusive anchor holder gets the snapshot cancelled at the budget, typed TEAM_SNAPSHOT_SOURCE_FAILED as before', async () => {
     const thrown = await underHeldAnchor('hadron_team_snapshot');
     expect(thrown.extensions).toMatchObject({ code: 'TEAM_SNAPSHOT_SOURCE_FAILED' });
     expect(thrown.message).toBe('The required team snapshot source could not be read. Fail the report and save nothing.');
-  }, 30_000);
-});
-
-describe('#6014: the bound is the budget, not tighter', () => {
-  for (const read of ['teamRoster', 'hadron_team_snapshot'] as const) {
-    it(`${read}: an anchor held for less than the budget is waited out and the read answers`, async () => {
-      const answer = await withAnchorHeld(() => reads[read](), Math.floor(BUDGET_MS * 0.4));
-      expect(answer).toBeDefined();
-    }, 30_000);
-  }
+  }, TEST_TIMEOUT_MS);
 });
 
 describe('#6014: the budget stays transaction-local', () => {
   it('after a run read, a plain transaction on the pool has the session default again', async () => {
     const timeoutNow = () => db.$transaction((tx) => tx.$queryRaw<Array<{ t: string }>>`SELECT current_setting('statement_timeout') AS t`).then((r) => r[0]!.t);
     const before = await timeoutNow();
-    await reads.teamRoster();
-    await reads.hadron_team_snapshot();
+    await reads.teamRoster(await mintRun());
+    await reads.hadron_team_snapshot(await mintRun());
     expect(await timeoutNow()).toBe(before);
   });
 });
