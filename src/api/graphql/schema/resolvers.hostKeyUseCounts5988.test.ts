@@ -20,14 +20,14 @@ import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
 import { resolvers, type Context } from './resolvers.js';
 import { countListOrOne, recordedKeyCall } from '../../../lib/hostOperations/hostKey.js';
 import { recordedKeyRead } from './resolvers.helpers.js';
-import { settleTeamEventHorizon, useTeamEventHorizonTimeout } from '../../../test/teamEventHorizon.js';
 
 vi.mock('../../../integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../../../lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
-// The change-feed reads below wait on the instance-wide xmin horizon, which another database's open transaction on a
-// shared cluster can hold for a while (#5165): the shared helper's 20 s budget, the file's 60 s test timeout.
-useTeamEventHorizonTimeout();
+// No read below waits on the instance-wide xmin horizon (#5165), which another session's open transaction on a shared
+// cluster can hold past any budget (the merge train's 1-in-20 failure, team chat #172263). The forward feeds serve only
+// rows whose tx_id is below the snapshot xmin, so the change-feed fixture stamps its own rows tx_id 0 (the historic
+// sealed value the feed already orders, #4098), and the events page is read newest first, which has no horizon gate.
 
 const M = resolvers.Mutation as any;
 const Q = resolvers.Query as any;
@@ -64,11 +64,10 @@ describe('#5988 a populated page under a name the old list did not know records 
     for (const x of ['EXT-1', 'EXT-2', 'EXT-3']) {
       const t = await M.createAgentTask({}, { input: { appRef: app.id, title: x, externalId: x, closeSessionWhenDone: false } }, managerCtx());
       await db.$executeRaw`
-        INSERT INTO agent_team_events (id, app_id, type, task_id, payload, created_at)
-        VALUES (${generateId()}, ${app.id}, 'task.cancelled', ${t.id}, ${JSON.stringify({ type: 'task.cancelled' })}::jsonb, now() AT TIME ZONE 'UTC')`;
+        INSERT INTO agent_team_events (id, app_id, type, task_id, payload, created_at, tx_id)
+        VALUES (${generateId()}, ${app.id}, 'task.cancelled', ${t.id}, ${JSON.stringify({ type: 'task.cancelled' })}::jsonb, now() AT TIME ZONE 'UTC', '0'::xid8)`;
     }
     await db.hostKeyUse.deleteMany({});
-    await settleTeamEventHorizon(db);
     const page = await Q.agentTaskExternalIdChanges({}, { appRef: app.id }, keyCtx());
     expect(page.changes).toHaveLength(3);
     expect(await recorded()).toEqual([['read', 3, null]]);
@@ -163,8 +162,7 @@ describe('#5988 populated task pages record the rows on the page', () => {
     expect(await recorded()).toEqual([['read', 2, null]]);
   });
   it('agentTeamEventsPage records the events on the page', async () => {
-    await settleTeamEventHorizon(db);
-    const page = await Q.agentTeamEventsPage({}, { appRef: app.id, limit: 2 }, keyCtx());
+    const page = await Q.agentTeamEventsPage({}, { appRef: app.id, limit: 2, newestFirst: true }, keyCtx());
     expect(page.events).toHaveLength(2);
     expect(await recorded()).toEqual([['read', 2, null]]);
   });
