@@ -3,7 +3,7 @@ import { Client } from 'pg';
 import { beforeEach, expect, it } from 'vitest';
 import { db } from '../integrations/db/client.js';
 import { cleanDb } from '../test/helpers.js';
-import { unpinnedFunctions } from '../test/restoreGuardSearchPath5096.js';
+import { restoreGuardSearchPath, unpinnedFunctions } from '../test/restoreGuardSearchPath5096.js';
 
 let appId: string;
 beforeEach(async () => {
@@ -41,6 +41,7 @@ it('migration of a populated legacy flag-on App drops the flag and infers no gra
     await pg.query('UPDATE apps SET run_team_snapshot_enabled=true WHERE id=$1', [appId]);
     expect((await pg.query('SELECT run_team_snapshot_enabled FROM apps WHERE id=$1', [appId])).rows[0].run_team_snapshot_enabled).toBe(true);
     await pg.query(readFileSync('prisma/migrations/20261103210000_automation_team_snapshot_grants/migration.sql', 'utf8'));
+    await restoreGuardSearchPath(pg); // #6135: and the pinned search_path the replay reset
     expect((await pg.query("SELECT count(*)::int AS n FROM information_schema.columns WHERE table_schema='public' AND table_name='apps' AND column_name='run_team_snapshot_enabled'")).rows[0].n).toBe(0);
     expect(await db.appAutomationTeamSnapshotGrant.count()).toBe(0);
     expect(await db.appAutomationTeamSnapshotGrantEvent.count()).toBe(0);
