@@ -69,9 +69,15 @@ describe('#6033 a raw-text start after a blank line behind a bare `<!-` or `<!` 
   });
 });
 
-describe('#6033 a bare CR fails closed (the #6022 limit: it is a line break to the readers, not to the walk)', () => {
-  it('a bare CR above a blank run on three lines is left as main left it', () => {
-    expect(escapeUnterminatedHtml('<!-\rx\n\n<style>')).toBe('<!-\rx\n\n<style>');
+describe('#6033 the line above the start must be blank (a known loss that stays, as on main)', () => {
+  it.each(['<!-\n\nx\n<style>', '<!-\nx\ny\n<style>'])('a non-blank line above the start is left as main left it: %j', (body) => {
+    expect(escapeUnterminatedHtml(body)).toBe(body);
+  });
+});
+
+describe('#6033 a bare CR is not escaped through (a known loss that stays, as on main) (the #6022 limit: it is a line break to the readers, not to the walk)', () => {
+  it.each(['<!-\rx\n\n<style>', '<!-\r\rx\n\n<style>'])('a bare CR above a blank run is left as main left it: %j', (body) => {
+    expect(escapeUnterminatedHtml(body)).toBe(body);
   });
 });
 
