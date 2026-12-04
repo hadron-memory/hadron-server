@@ -14,7 +14,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { db } from '../../integrations/db/client.js';
 import { cleanDb } from '../helpers.js';
 import { mergeUsers } from '../mergeConsent.js';
-import { redeemLoginCode } from '../../auth/authHandoff.js';
+import { issueExchangeStartNonce, redeemExchangeStartNonce, redeemLoginCode } from '../../auth/authHandoff.js';
 import { createSignIn } from '../../auth/signIn.js';
 import { lockAuthorityAnchors } from '../../lib/auth/authorityAnchors.js';
 import { waitForLockWaitersOfType } from '../lockWait.js';
@@ -49,11 +49,11 @@ async function seedAuthCode(userId: string, extra: { signInId?: string | null; r
   return { id: row.id, rawCode, verifier };
 }
 
-async function seedHandoff(userId: string, extra: { signInId?: string | null; redeemedAt?: Date | null } = {}) {
+async function seedHandoff(userId: string, extra: { signInId?: string | null; redeemedAt?: Date | null; expiresAt?: Date } = {}) {
   const rawCode = randomBytes(32).toString('hex');
   const row = await db.authHandoffCode.create({ data: {
     codeHash: sha(rawCode), kind: 'login', userId, signInId: extra.signInId ?? null, redeemedAt: extra.redeemedAt ?? null,
-    expiresAt: new Date(Date.now() + 600_000),
+    expiresAt: extra.expiresAt ?? new Date(Date.now() + 600_000),
   } });
   return { id: row.id, rawCode };
 }
@@ -80,7 +80,6 @@ describe('mergeUsers deletes the source\'s unspent codes (#5712)', () => {
     // Positive control: before the merge the code is real, so the refusal below is the merge's doing.
     const control = await seedAuthCode(sourceId);
     expect((await redeem(control)).status).toBe(200);
-    await db.userApiKey.updateMany({ where: { userId: sourceId }, data: { revokedAt: new Date() } });
 
     await mergeUsers(db, { sourceUserId: sourceId, targetUserId: targetId });
 
@@ -169,7 +168,12 @@ describe('redemption concurrent with the merge (#5712 pin 2, both orderings)', (
     expect(await db.userApiKey.count({ where: { userId: { in: [sourceId, targetId] } } })).toBe(0);
   });
 
-  it('issuance first: a code committed while the merge waits for the source anchor is deleted too (freshness arms)', async () => {
+  // #6005 item 1: one case per freshness arm. The other table stays empty for the source, so a merge that drops only the
+  // `code:` arm (or only the `handoff:` arm) of the freshness set cannot be rescued by the other table's row.
+  it.each([
+    ['code', { code: true, handoff: false }],
+    ['handoff', { code: false, handoff: true }],
+  ] as const)('issuance first (%s only): a row committed while the merge waits for the source anchor is deleted too', async (_arm, which) => {
     let release!: () => void;
     let ready!: () => void;
     const gate = new Promise<void>((r) => { release = r; });
@@ -178,13 +182,17 @@ describe('redemption concurrent with the merge (#5712 pin 2, both orderings)', (
     let handoffId = '';
     const holder = db.$transaction(async (tx) => {
       await lockAuthorityAnchors(tx, [{ kind: 'user', id: sourceId }], 'shared');
-      codeId = (await tx.authCode.create({ data: {
-        codeHash: sha(randomBytes(8).toString('hex')), clientId: CLIENT_ID, userId: sourceId, redirectUri: REDIRECT,
-        codeChallenge: 'x', resource: [RESOURCE], oauthScopes: ['mcp'], expiresAt: new Date(Date.now() + 600_000), createdBy: sourceId,
-      } })).id;
-      handoffId = (await tx.authHandoffCode.create({ data: {
-        codeHash: sha(randomBytes(8).toString('hex')), kind: 'login', userId: sourceId, expiresAt: new Date(Date.now() + 600_000),
-      } })).id;
+      if (which.code) {
+        codeId = (await tx.authCode.create({ data: {
+          codeHash: sha(randomBytes(8).toString('hex')), clientId: CLIENT_ID, userId: sourceId, redirectUri: REDIRECT,
+          codeChallenge: 'x', resource: [RESOURCE], oauthScopes: ['mcp'], expiresAt: new Date(Date.now() + 600_000), createdBy: sourceId,
+        } })).id;
+      }
+      if (which.handoff) {
+        handoffId = (await tx.authHandoffCode.create({ data: {
+          codeHash: sha(randomBytes(8).toString('hex')), kind: 'login', userId: sourceId, expiresAt: new Date(Date.now() + 600_000),
+        } })).id;
+      }
       ready();
       await gate;
     }, { timeout: 30_000 });
@@ -200,8 +208,8 @@ describe('redemption concurrent with the merge (#5712 pin 2, both orderings)', (
       await Promise.allSettled([holder, merging]);
     }
     await merging;
-    expect(await db.authCode.findUnique({ where: { id: codeId } })).toBeNull();
-    expect(await db.authHandoffCode.findUnique({ where: { id: handoffId } })).toBeNull();
+    if (which.code) expect(await db.authCode.findUnique({ where: { id: codeId } })).toBeNull();
+    if (which.handoff) expect(await db.authHandoffCode.findUnique({ where: { id: handoffId } })).toBeNull();
     expect(await db.authCode.count({ where: { userId: targetId } })).toBe(0);
     expect(await db.authHandoffCode.count({ where: { userId: targetId } })).toBe(0);
   });
@@ -220,15 +228,108 @@ describe('redemption concurrent with the merge (#5712 pin 2, both orderings)', (
       const src = await db.user.create({ data: { githubUsername: `race-src-${i}`, githubId: 5712100 + i, roles: ['CONTRIBUTOR'] } });
       const code = await seedAuthCode(src.id);
       const handoff = await seedHandoff(src.id);
-      const [, , login] = await Promise.all([
+      const [res, , login] = await Promise.all([
         redeem(code), mergeUsers(db, { sourceUserId: src.id, targetUserId: targetId }), redeemLoginCode(handoff.rawCode),
       ]);
+      // #6005 item 3a: the redeem either won (200) or found no code (400 invalid_grant); nothing else.
+      if (res.status === 400) expect((await res.json() as { error: string }).error).toBe('invalid_grant');
+      else expect(res.status).toBe(200);
       expect(await liveKeys(src.id)).toBe(0);
       expect(await liveKeys(targetId)).toBe(0);
       // A login redeemed before the merge named the source (a session, not a key); one after it is refused.
       if (login) expect(login.userId).toBe(src.id);
       expect(await db.authCode.count({ where: { userId: src.id, redeemedAt: null } })).toBe(0);
       expect(await db.authHandoffCode.count({ where: { userId: src.id, redeemedAt: null } })).toBe(0);
+    }
+  }, 60_000);
+});
+
+describe('the merge\'s DELETE predicate, one arm each (#6005 item 3c)', () => {
+  it('an EXPIRED unredeemed unlineaged code and handoff code are deleted (the redeemed_at IS NULL arm)', async () => {
+    const past = new Date(Date.now() - 3_600_000);
+    const code = await seedAuthCode(sourceId, { expiresAt: past });
+    const handoff = await seedHandoff(sourceId, { expiresAt: past });
+    await mergeUsers(db, { sourceUserId: sourceId, targetUserId: targetId });
+    expect(await db.authCode.findUnique({ where: { id: code.id } })).toBeNull();
+    expect(await db.authHandoffCode.findUnique({ where: { id: handoff.id } })).toBeNull();
+  });
+
+  it('a SPENT lineaged code and handoff code are deleted (the sign_in_id IS NOT NULL arm)', async () => {
+    const si = await db.$transaction((tx) => createSignIn(tx, { userId: sourceId, method: 'email', passkeyId: null }));
+    const spentAt = new Date('2020-01-01T00:00:00Z');
+    const code = await seedAuthCode(sourceId, { signInId: si.id, redeemedAt: spentAt });
+    const handoff = await seedHandoff(sourceId, { signInId: si.id, redeemedAt: spentAt });
+    await mergeUsers(db, { sourceUserId: sourceId, targetUserId: targetId });
+    expect(await db.authCode.findUnique({ where: { id: code.id } })).toBeNull();
+    expect(await db.authHandoffCode.findUnique({ where: { id: handoff.id } })).toBeNull();
+  });
+});
+
+// #6005 item 2 (cor:api:010:02, Victor's fit: refuse, never carry). redeemExchangeStartNonce takes the minting user's
+// anchor SHARED (as redeemLoginCode does) and claims and reads in one statement, so the user it returns is the one that
+// minted the nonce as of the claim, or null; a merge that commits afterwards cannot make it return the target.
+describe('redeemExchangeStartNonce against a merge (#6005 item 2)', () => {
+  const ORG = 'org-6005';
+  const start = (userId: string, provider = 'gmail') => issueExchangeStartNonce({ userId, orgId: ORG, redirect: '/x', provider });
+
+  it('control: before any merge the nonce redeems to the minting user, once, and only at its provider', async () => {
+    const nonce = await start(sourceId);
+    expect(await redeemExchangeStartNonce(nonce, 'ms-exchange')).toBeNull(); // wrong provider: refused, not spent
+    const [a, b] = await Promise.all([redeemExchangeStartNonce(nonce, 'gmail'), redeemExchangeStartNonce(nonce, 'gmail')]);
+    expect([a, b].filter(Boolean)).toHaveLength(1);
+    expect((a ?? b)).toMatchObject({ userId: sourceId, orgId: ORG, origin: 'portal' });
+    expect(await db.authHandoffCode.count({ where: { userId: sourceId, redeemedAt: { not: null } } })).toBe(1);
+    expect(await redeemExchangeStartNonce(nonce, 'gmail')).toBeNull();
+  });
+
+  it('merge first: a redeem parked on the source anchor finds the nonce deleted and answers null', async () => {
+    const nonce = await start(sourceId);
+    let release!: () => void;
+    let ready!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    const held = new Promise<void>((r) => { ready = r; });
+    const holder = db.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM users WHERE id = ${targetId} FOR NO KEY UPDATE`;
+      ready();
+      await gate;
+    }, { timeout: 30_000 });
+    holder.catch(() => {});
+    let merging: Promise<unknown> | undefined;
+    let redeeming: Promise<unknown> | undefined;
+    try {
+      await held;
+      merging = mergeUsers(db, { sourceUserId: sourceId, targetUserId: targetId });
+      merging.catch(() => {});
+      await waitForLockWaitersOfType(db, 'transactionid', 1, 10_000);
+      redeeming = redeemExchangeStartNonce(nonce, 'gmail');
+      redeeming.catch(() => {});
+      await waitForLockWaitersOfType(db, 'advisory', 1, 10_000);
+    } finally {
+      release();
+      await Promise.allSettled([holder, merging, redeeming]);
+    }
+    await merging;
+    expect(await redeeming).toBeNull();
+    expect(await db.authHandoffCode.count({ where: { userId: { in: [sourceId, targetId] } } })).toBe(0);
+  }, 30_000);
+
+  it('redeem first, merge after: the redeemer got the minting user, never the target; the spent row moves as a record', async () => {
+    const nonce = await start(sourceId);
+    const got = await redeemExchangeStartNonce(nonce, 'gmail');
+    expect(got?.userId).toBe(sourceId);
+    await mergeUsers(db, { sourceUserId: sourceId, targetUserId: targetId });
+    expect(await redeemExchangeStartNonce(nonce, 'gmail')).toBeNull();
+    const row = await db.authHandoffCode.findFirstOrThrow({ where: { kind: 'exchange_start:gmail' } });
+    expect(row.redeemedAt).not.toBeNull();
+  });
+
+  it('a redeem and the merge racing freely never return the target and never double-spend', async () => {
+    for (let i = 0; i < 10; i++) {
+      const src = await db.user.create({ data: { githubUsername: `xrace-src-${i}`, githubId: 6005100 + i, roles: ['CONTRIBUTOR'] } });
+      const nonce = await start(src.id);
+      const [got] = await Promise.all([redeemExchangeStartNonce(nonce, 'gmail'), mergeUsers(db, { sourceUserId: src.id, targetUserId: targetId })]);
+      if (got) expect(got.userId).toBe(src.id);
+      expect(await db.authHandoffCode.count({ where: { userId: targetId, kind: 'exchange_start:gmail', redeemedAt: null } })).toBe(0);
     }
   }, 60_000);
 });
