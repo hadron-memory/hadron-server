@@ -174,6 +174,13 @@ describe('#5965 the record belongs to one read of one context', () => {
     // the outside plain member is withheld there too, and an organization reader is not
     const viaOther = await run(rootReads(1, 'agents{id}'), as(cook.id));
     expect((viaOther.data as any).a0.agents).toBeNull();
+    // the recorded parent itself, handed to the real field resolver with another context
+    const rec = { ...apps[0] } as any;
+    recordAppAdmission(mine, rec, { via: 'organization', ownerRoleMember: false });
+    const other = as(cook.id);
+    expect(appAdmissionOf(other, rec)).toBeUndefined();
+    const agentsOf = (resolvers as any).App.agents as (a: unknown, args: unknown, c: Context) => Promise<unknown>;
+    expect(await agentsOf(rec, {}, other), 'the outside plain member is withheld by a fresh decision, not the foreign record').toBeNull();
   });
 });
 
@@ -225,6 +232,10 @@ describe('#5965 unchanged behaviours (green on main and at the head)', () => {
     await db.app.update({ where: { id: apps[0].id }, data: { deletedAt: new Date() } });
     const res = await run(rootReads(1, 'id agents{id}'), as(reader.id));
     expect((res.data as any).a0).toBeNull();
+    // nested path: a Memory of the deleted App must not hand out the roster either
+    const mem = await db.memory.create({ data: { id: generateId(), name: 'Gone', urn: `${orgUrn}:argone`, class: 'app', appId: apps[0].id, organizationId: orgId } as never });
+    const nested = await run(`query{memory(ref:"${mem.id}"){id app{id agents{id}}}}`, as(reader.id));
+    expect((nested.data as any)?.memory?.app?.agents ?? null).toBeNull();
   });
 
   it('10. an App reached through a nested path with no record still withholds from an outside plain member', async () => {
@@ -232,7 +243,9 @@ describe('#5965 unchanged behaviours (green on main and at the head)', () => {
     expect(worker ?? null).toBeNull(); // no worker fixture here: the no-record fallback is pinned through the memory path below
     const mem = await db.memory.create({ data: { id: generateId(), name: 'Team', urn: `${orgUrn}:arteam`, class: 'app', appId: apps[0].id, organizationId: orgId } as never });
     const res = await run(`query{memory(ref:"${mem.id}"){id app{id agents{id}}}}`, as(cook.id));
+    expect(res.errors, JSON.stringify(res.errors)).toBeUndefined();
     const memory = (res.data as any)?.memory;
-    if (memory?.app) expect(memory.app.agents).toBeNull();
+    expect(memory?.app?.id, 'the App resolves through the Memory').toBe(apps[0].id);
+    expect(memory.app.agents).toBeNull();
   });
 });

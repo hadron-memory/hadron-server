@@ -91,12 +91,12 @@ async function recordListAppAdmissions(
   memberOrgIds: string[],
 ): Promise<void> {
   if (!ctx.userId || ctx.impersonation) return; // the member-only decision is false for these before any record is consulted
-  const orgOrgs = new Set(memberOrgIds);
+  const memberOrgIdSet = new Set(memberOrgIds);
   const rest: typeof items = [];
   for (const app of items) {
     if (app.ownerUserId !== null || app.organizationId === null || app.deletedAt) continue;
     if (platformAdmin) recordAppAdmission(ctx, app, { via: 'platform', ownerRoleMember: false });
-    else if (orgOrgs.has(app.organizationId)) recordAppAdmission(ctx, app, { via: 'organization', ownerRoleMember: false });
+    else if (memberOrgIdSet.has(app.organizationId)) recordAppAdmission(ctx, app, { via: 'organization', ownerRoleMember: false });
     else rest.push(app);
   }
   if (rest.length === 0) return;
@@ -172,7 +172,7 @@ export const appQueries = {
         agentClause = appInstallationWhere(target.id);
       }
       let where: Record<string, unknown>;
-      let platformAdminList = false; // #5965: which arm admits an organization's App on this page
+      let callerIsPlatformAdmin = false; // #5965: the caller's platform role; set for an org-scoped list too, where it only means "not member-only" (an admin is never withheld)
       let memberOrgIdsOfList: string[] = [];
       if (f.ownedByMe) {
         // #782 — the caller's OWN user-owned (org-less) Apps only, for ALL
@@ -195,7 +195,7 @@ export const appQueries = {
         memberOrgIdsOfList = scope.memberOrgIds;
         // Admin unscoped reach applies only WITHOUT an orgRef — the active-org
         // selection is a membership concept (cor:api:100:01).
-        platformAdminList = isPlatformAdmin;
+        callerIsPlatformAdmin = isPlatformAdmin;
         if (isPlatformAdmin && !scopedToOrg) {
           // Every live App EXCEPT another user's user-owned App — spec 047
           // strict ownership (a user-owned App is owner-only; an admin sees
@@ -243,7 +243,7 @@ export const appQueries = {
               take,
             }),
       ]);
-      await recordListAppAdmissions(ctx, items, platformAdminList, memberOrgIdsOfList);
+      await recordListAppAdmissions(ctx, items, callerIsPlatformAdmin, memberOrgIdsOfList);
       return { items, total };
     },
 
