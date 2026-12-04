@@ -57,10 +57,11 @@ describe('#5966: the two named bodies keep the following anchor in every reader'
     ['bogus end tag, multiline xmp', '</ <xmp\nfoo>\n<div>text</div>', '</ &lt;xmp\nfoo>\n<div>text</div>'],
     ['line-head div/ , multiline xmp', '<div/<xmp\nfoo>\n<img src=x>', '<div/&lt;xmp\nfoo>\n<img src=x>'],
     ['a numeric text prefix is no list marker, so four blanks after it indent nothing', '2024    </ <xmp\nfoo>\n<div>text</div>', '2024    </ &lt;xmp\nfoo>\n<div>text</div>'],
+    ['four blanks of list padding are not indentation', '1.    </ <xmp\nfoo>\n<div>text</div>', '1.    </ &lt;xmp\nfoo>\n<div>text</div>'],
     ['four blanks between the opener and the start are not indentation', '</    <xmp\nfoo>\n<div>text</div>', '</    &lt;xmp\nfoo>\n<div>text</div>'],
   ])('%s: %j', (_label, body, expected) => {
-    // As written every reader loses the anchor; after the pass it is escaped exactly there and every reader keeps it.
-    expect(losers(body)).toEqual(NAMES);
+    // As written the readers that lose the anchor are the ones named; after the pass it is escaped exactly there and every reader keeps it.
+    expect(losers(body)).toEqual(body.startsWith('1.') ? ['commonmark.js', 'markdown-it'] : NAMES);
     const out = escapeUnterminatedHtml(body);
     expect(out).toBe(expected);
     expect(losers(out)).toEqual([]);
@@ -70,6 +71,8 @@ describe('#5966: the two named bodies keep the following anchor in every reader'
     ['a template in the tail', '</ <xmp\nfoo>\n<template>x</template>'],
     ['a closing raw-text tag in the tail', '</ <xmp\nfoo>\n</xmp>'],
     ['an indented-code start after a list marker', '1.     <!<script\nx></p>'],
+    ['five blanks after a list marker: the content is indented code', '1.     </ <xmp\nfoo>\n<div>text</div>'],
+    ['a non-plain list marker keeps the earlier prefix rule', '-    </ <xmp\nfoo>\n<div>text</div>'],
     ['a start on a tab-indented line', '\t</ <xmp\nfoo>\n<div>text</div>'],
   ])('left as main left it: %s: %j', (_label, body) => {
     expect(escapeUnterminatedHtml(body)).toBe(body);
