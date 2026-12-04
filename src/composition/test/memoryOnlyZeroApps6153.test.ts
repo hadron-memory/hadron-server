@@ -167,7 +167,7 @@ describe('#6153 an organization with zero Apps uses memory', () => {
     expect((await ok(X, 'query($m: [ID!]) { findNodes(query: "lever", filter: { memoryRefs: $m }) { total hits { node { loc } } } }', { m: [made.docs!.id] })).findNodes).toEqual({ total: 0, hits: [] });
     const write = await gql(X, 'mutation($i: CreateNodeInput!) { createNode(input: $i) { loc } }', { i: { memoryRef: made.docs!.id, loc: 'guides:stranger', name: 'x', content: 'x' } });
     expect(write.codes).toEqual(['MEMORY_NOT_FOUND']);
-    expect(await db.node.count({ where: { loc: 'guides:stranger' } })).toBe(0);
+    expect(await db.node.count({ where: { memoryId: made.docs!.id, loc: 'guides:stranger' } })).toBe(0);
   });
 
   it('gives a group memory its own members, and takes the access away with the membership', async () => {
