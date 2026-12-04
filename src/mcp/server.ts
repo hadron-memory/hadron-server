@@ -1,3 +1,4 @@
+import { personalAppKeyReadIds } from '../lib/auth/personalAppKeyRead.js';
 import { assertMoveWithinSizeLimit, mapMoveExpiry, SubtreeMoveTimedOutError, SubtreeMoveTooLargeError } from '../lib/moveSizeLimit.js';
 import { SYNC_NOT_ATTEMPTED, syncNotAttemptedMessage } from '../integrations/github/syncNotAttempted.js';
 import { MCP_WORKER_BINDING_UNSUPPORTED, offTeamTool } from './disabledTools.js';
@@ -1939,16 +1940,16 @@ export function createMcpServerInstance(
       if (!auth.clientId && !auth.appId && !auth.userId) return refusalResult('Not authenticated.');
 
       // Effective access level per memory. The App/org access map is
-      // personal-free by design (it also backs getAccessibleMemoryIds, which
-      // other tools rely on staying personal-free), so we start from it and
-      // then fold in the caller's own personal/private memories below.
+      // personal-free by design, so fold in personal-key reads and the
+      // caller's own personal/private memories separately below.
       const levels = new Map<string, string>(await getMemoryAccess(db, auth));
+      for (const id of await personalAppKeyReadIds(db, auth)) levels.set(id, 'READ_ONLY');
 
       // #282: a user's own personal/private memories are reachable per-node via
       // canReadMemory but absent from the access map — so without this they
       // can't be *discovered* over MCP, the CLI-vs-MCP asymmetry #282 reported.
-      // Fold them in here, gated on auth.userId: App-Key callers (no userId)
-      // get none, preserving per-App isolation. canReadMemory / canWriteToMemory
+      // Fold them in here for a user. The personal-key read-only fold above is separate.
+      // canReadMemory / canWriteToMemory
       // are the canonical gates, so the listing can never disagree with what
       // hadron_get_node allows — including per-App isolation for app-scoped personal
       // rows and the spec-034 free-standing owner-only case.
@@ -1984,7 +1985,7 @@ export function createMcpServerInstance(
         const who = app ? safeEmitEntityUrnV2('app', app.urn) : auth.appId;
         scope = auth.userId
           ? `Scope: user · active App ${who} — this App's agent memories + org-readable memories + your personal memories scoped to this App.`
-          : `Scope: App key · ${who} (App-scoped) — this App's agent memories and the memories linked to it only; personal and org-readable memories require user authentication and are not shown to an App key, except a memory the App's owner linked.`;
+          : `Scope: App key · ${who} (App-scoped) — this App's accessible memories; a user-owned App key also reads its owner's personal memories and personal shares in this App or free-standing. Private and organization-owned memory access remains restricted.`;
       } else if (auth.userId) {
         scope = `Scope: user · no active App — the union across your Apps + org-readable memories + all your personal memories. Select one with hadron_set_active_app to narrow the view.`;
       } else {

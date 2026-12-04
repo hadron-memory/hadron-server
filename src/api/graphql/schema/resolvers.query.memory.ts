@@ -1,3 +1,4 @@
+import { personalAppKeyReadIds } from '../../../lib/auth/personalAppKeyRead.js';
 import { listAppInstallations } from '../../../lib/appInstallations.js';
 // memoryQueries — extracted from resolvers.ts Query (split step 3). No behavior change.
 import { graphViewDisabled } from '../../../lib/graphView.js';
@@ -637,6 +638,17 @@ export const memoryQueries = {
         if (ownIds.length > 0) {
           const ownRows = await ctx.db.memory.findMany({ where: { id: { in: ownIds }, deletedAt: null }, include: MEMORY_INCLUDE });
           for (const memory of ownRows) {
+            if (classSet && !classSet.has(memory.class)) continue;
+            if (f.visibility && memory.visibility !== f.visibility) continue;
+            if (!inScopedOrg(memory)) continue;
+            if (!(await canReadMemoryRecord(ctx, memory, recordBatch))) continue;
+            memoryMap.set(memory.id, memory);
+          }
+        }
+        const personalIds = await personalAppKeyReadIds(ctx.db, ctx);
+        if (personalIds.length) {
+          const rows = await ctx.db.memory.findMany({ where: { id: { in: personalIds }, deletedAt: null }, include: MEMORY_INCLUDE });
+          for (const memory of rows) {
             if (classSet && !classSet.has(memory.class)) continue;
             if (f.visibility && memory.visibility !== f.visibility) continue;
             if (!inScopedOrg(memory)) continue;

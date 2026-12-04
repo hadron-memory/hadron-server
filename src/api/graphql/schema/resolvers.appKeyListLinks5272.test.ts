@@ -13,6 +13,7 @@ import { cleanDb, createDbOrgAndGraph } from '../../../test/helpers.js';
 import { generateId } from '../../../lib/id.js';
 import { resolvers, type Context } from './resolvers.js';
 import { getMemoryAccess } from '../../../mcp/access-control.js';
+import { createTestableMcpServer } from '../../../mcp/server.js';
 import type { Prisma } from '../../../generated/prisma/index.js';
 import type { AuthContext } from '../../../middleware/auth.js';
 import { DB_NOW, raw, insertGrantUnguarded, type World } from '../../../lib/grants/grantFixtures3668.js';
@@ -56,7 +57,11 @@ const list = async (c: Context, args: MemoriesArgs = {}) => {
   const page = await Q.memories(null, { limit: 100, ...args }, c);
   return { ids: page.items.map((m) => m.id).sort(), total: page.total };
 };
-const mcpList = async (appId: string) => [...(await getMemoryAccess(db, keyAuth(appId))).keys()].sort();
+const mcpList = async (appId: string) => {
+  const text = await createTestableMcpServer(keyAuth(appId)).callToolText('hadron_list_memories', {});
+  const rows = await db.memory.findMany({ select: { id: true, urn: true } });
+  return rows.filter(row => text.includes(`**hrn:mem:${row.urn.replace(/^hrn:mem:/, '')}**`)).map(row => row.id).sort();
+};
 const sorted = (...ids: string[]) => [...ids].sort();
 const setMembership = (userId: string, live: boolean) =>
   db.orgMember.updateMany({ where: { organizationId: org.id, userId }, data: { deletedAt: live ? null : new Date() } });
@@ -142,16 +147,16 @@ describe('#5272 GraphQL memories for a pure App key lists what its grants let it
     expect((await list(keyCtx(app.id))).ids).toContain(linked.id);
   });
 
-  it('an App with grants and no installed Agent lists what they grant, as MCP does; a personal memory its owner linked is not listed', async () => {
+  it('an App with grants and no installed Agent lists its grants and its owner’s personal memories', async () => {
     const own = await personal(otto);
     const other = await personal(otto);
     await attach(asUser(otto), own.id, userApp.id);
     await grantRead(userApp.id, own.id, otto); // written around the door: a personal memory is no grant target (cor:agt:010:01)
     await grantRead(userApp.id, unlinked.id, alice);
     const out = await list(keyCtx(userApp.id));
-    expect(out).toEqual({ ids: [unlinked.id], total: 1 });
-    expect(out.ids).not.toContain(own.id); // #5321: listed under the #5258 interim
-    expect(out.ids).not.toContain(other.id);
+    expect(out).toEqual({ ids: sorted(unlinked.id, own.id, other.id), total: 3 });
+    expect(out.ids).toContain(own.id); // #6055: owner's personal reach, not a link or grant
+    expect(out.ids).toContain(other.id); // unlinked owner personal memory is reachable too
     expect(out.ids).toEqual(await mcpList(userApp.id));
   });
 
@@ -178,7 +183,7 @@ describe('#5272 GraphQL memories for a pure App key lists what its grants let it
     expect((await list(keyCtx(app.id), { filter: { visibility: 'GROUP' } })).ids).toEqual([]);
     expect((await list(keyCtx(app.id), { filter: { visibility: 'ORGANIZATION' } })).ids).toEqual([linked.id]);
     expect((await list(keyCtx(userApp.id), { filter: { memoryClasses: ['knowledge'] } })).ids).toEqual([]);
-    expect((await list(keyCtx(userApp.id), { filter: { memoryClasses: ['personal'] } })).ids).toEqual([]); // #5321: was [own]
+    expect((await list(keyCtx(userApp.id), { filter: { memoryClasses: ['personal'] } })).ids).toEqual([own.id]); // #6055: owner reach
   });
 
   it('a user with the App selected, a session-bound key and a deleted App get no link reach in the list', async () => {
@@ -252,10 +257,10 @@ describe('#5272 GraphQL memories for a pure App key lists what its grants let it
   // so the list never shows what the key cannot open. Fixtures: an org App's Agent item and link, and a personal memory the
   // owner linked to a user-owned App (not an `app`-class memory: #5398 changes what a key reads of its own App's app-class memories).
   it('every id the list returns is readable through memory(ref:) by the same key', async () => {
-    // #5321: a personal memory is never a grant target, so its link gives the user-owned App's key nothing
+    // #6055: owner personal memory is readable independently of the link or an App grant
     const own = await personal(otto);
     await attach(asUser(otto), own.id, userApp.id);
-    expect((await list(keyCtx(userApp.id))).ids).not.toContain(own.id);
+    expect((await list(keyCtx(userApp.id))).ids).toContain(own.id);
     // a user-owned non-personal memory linked to the same App is refused by the record gate, so it is neither listed nor readable
     const refused = await db.memory.create({
       data: { id: generateId(), name: 'parity-uk', urn: `hrn-test-${generateId().slice(-8)}`, class: 'knowledge', visibility: 'ORGANIZATION', ownerUserId: otto, organizationId: null } satisfies Prisma.MemoryUncheckedCreateInput,

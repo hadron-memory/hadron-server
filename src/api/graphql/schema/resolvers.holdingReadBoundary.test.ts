@@ -113,13 +113,16 @@ describe('creator holdings preserve the current read boundary', () => {
     expect(await list({ ...key })).not.toContain(node.id);
   });
 
-  it('uses actual app/run principal shapes and denies a platform administrator another owner’s strict row', async () => {
+  it('admits a personal App key for its owner while denying runs and a platform administrator another owner’s strict row', async () => {
     const { memory, node } = await transferred('personal');
     const keyRow = await db.appKey.create({ data: { appId: app.id, keyHash: 'a'.repeat(64), keyPreview: 'test' } });
     const key: Context = { db, appId: app.id, appKeyId: keyRow.id, roles: [] };
     const run = (userId: string | null): Context => ({ db, ...runAuthContext({ id: generateId(), appId: app.id, userId, organizationId: org.id }) });
     const administrator = await db.user.create({ data: { githubId: 508303, githubUsername: 'holding-admin', handle: 'holding-admin', roles: ['ADMIN'] } });
-    for (const ctx of [key, run(null), run(a.id), { ...user(administrator.id), roles: ['ADMIN'] } as Context]) {
+    expect(await point(node.id, key)).toMatchObject({ id: node.id });
+    expect(await list(key)).toContain(node.id);
+    expect(await canReadMemory(db, key, memory.id)).toBe(true);
+    for (const ctx of [run(null), run(a.id), { ...user(administrator.id), roles: ['ADMIN'] } as Context]) {
       expect.soft(await point(node.id, ctx)).toBeNull();
       expect.soft(await list({ ...ctx })).not.toContain(node.id);
       expect(await canReadMemory(db, ctx, memory.id)).toBe(false);
