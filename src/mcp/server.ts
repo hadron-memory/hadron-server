@@ -1985,7 +1985,7 @@ export function createMcpServerInstance(
         const who = app ? safeEmitEntityUrnV2('app', app.urn) : auth.appId;
         scope = auth.userId
           ? `Scope: user · active App ${who} — this App's agent memories + org-readable memories + your personal memories scoped to this App.`
-          : `Scope: App key · ${who} (App-scoped) — this App's accessible memories; a user-owned App key also reads its owner's personal memories and personal shares. Private and organization-owned memory access remains restricted.`;
+          : `Scope: App key · ${who} (App-scoped) — this App's accessible memories; a user-owned App key also reads its owner's personal memories and personal shares in this App or free-standing. Private and organization-owned memory access remains restricted.`;
       } else if (auth.userId) {
         scope = `Scope: user · no active App — the union across your Apps + org-readable memories + all your personal memories. Select one with hadron_set_active_app to narrow the view.`;
       } else {

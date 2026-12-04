@@ -196,20 +196,25 @@ describe('#6055 personal App key reads', () => {
     const sharedInSecond = await makeInSecond(member.id);
     await db.memoryShare.create({ data: { memoryId: sharedInSecond.id, grantorId: member.id, granteeId: owner.id, role: 'reader' } });
     const freeOwned = await db.memory.create({ data: { id: generateId(), urn: 'owner6055:free-personal', name: 'free personal', class: 'personal', userId: owner.id, ownerUserId: owner.id } });
-    for (const mem of [ownerInSecond, sharedInSecond, freeOwned]) await db.node.create({ data: { id: generateId(), memoryId: mem.id, loc: 'scope-probe', name: 'scope-probe', content: 'scope-sentinel' } });
+    await db.memoryShare.create({ data: { memoryId: memberMem.id, grantorId: member.id, granteeId: owner.id, role: 'reader' } });
+    const otherAgent = await db.agent.create({ data: { id: generateId(), name: 'uninstalled', urn: 'owner6055:uninstalled', ownerUserId: owner.id } });
+    const legacy = (agentId: string, slug: string) => db.memory.create({ data: { id: generateId(), urn: `owner6055:${slug}`, name: slug, class: 'personal', userId: owner.id, ownerUserId: owner.id, userMemoryOfAgentId: agentId } });
+    const legacyInstalled = await legacy(agent.id, 'legacy-installed');
+    const legacyOther = await legacy(otherAgent.id, 'legacy-other');
+    for (const mem of [ownerInSecond, sharedInSecond, freeOwned, legacyInstalled, legacyOther]) await db.node.create({ data: { id: generateId(), memoryId: mem.id, loc: 'scope-probe', name: 'scope-probe', content: 'scope-sentinel' } });
     const ctx = keyCtx(app.id);
     const mcp = client(app.id);
     const gqlIds = (await Q.memories(null, {}, ctx)).items.map((m: { id: string }) => m.id);
     const listed = await mcp.callToolText('hadron_list_memories', {});
-    for (const mem of [ownerInSecond, sharedInSecond]) {
+    for (const mem of [ownerInSecond, sharedInSecond, legacyOther]) {
       expect(await Q.memory(null, { ref: mem.id }, ctx)).toBeNull();
       expect(await Q.memory(null, { ref: `hrn:mem:${mem.urn}` }, ctx)).toBeNull();
       expect(gqlIds).not.toContain(mem.id);
-      expect(await Q.node(null, { ref: 'scope-probe', memoryRef: mem.id }, ctx)).toBeNull();
+      await expect(Q.node(null, { ref: 'scope-probe', memoryRef: mem.id }, ctx)).rejects.toThrow('MEMORY_NOT_FOUND');
       expect(listed).not.toContain(mem.urn);
       expect(await mcp.callToolText('hadron_get_node', { urn: `hrn:node:${mem.urn}:scope-probe` })).not.toContain('scope-sentinel');
     }
-    for (const mem of [own, shared, freeOwned]) {
+    for (const mem of [own, memberMem, shared, freeOwned, legacyInstalled]) {
       expect((await Q.memory(null, { ref: mem.id }, ctx))?.id).toBe(mem.id);
       expect(gqlIds).toContain(mem.id);
       expect(listed).toContain(mem.urn);
