@@ -14,59 +14,14 @@
   "newOverEscapes": 0,
   "regressions": [
     {
-      "body": "</template></title>\n<!-\r\r<style>",
-      "reader": "commonmark.js",
-      "lfTwin": "</template></title>\n<!-\n\n<style>"
-    },
-    {
-      "body": "</template></title>\n<!-\r\r<style>",
-      "reader": "markdown-it",
-      "lfTwin": "</template></title>\n<!-\n\n<style>"
-    },
-    {
-      "body": "</template></title>\n<!-\r\r<style>",
-      "reader": "marked",
-      "lfTwin": "</template></title>\n<!-\n\n<style>"
-    },
-    {
       "body": "</style></pre></<style><!<title>\r<script>\r<!x\n\n<xmp>",
       "reader": "marked",
       "lfTwin": "</style></pre></<style><!<title>\n<script>\n<!x\n\n<xmp>"
     },
     {
-      "body": "<!-\r    \r<style>",
-      "reader": "commonmark.js",
-      "lfTwin": "<!-\n    \n<style>"
-    },
-    {
-      "body": "<!-\r    \r<style>",
-      "reader": "markdown-it",
-      "lfTwin": "<!-\n    \n<style>"
-    },
-    {
-      "body": "<!-\r    \r<style>",
-      "reader": "marked",
-      "lfTwin": "<!-\n    \n<style>"
-    },
-    {
       "body": "\"<style><!<textarea><b>\r<!x\n\n\r<style></<style>",
       "reader": "marked",
       "lfTwin": "\"<style><!<textarea><b>\n<!x\n\n\n<style></<style>"
-    },
-    {
-      "body": "<!-    \n\r<style>",
-      "reader": "commonmark.js",
-      "lfTwin": "<!-    \n\n<style>"
-    },
-    {
-      "body": "<!-    \n\r<style>",
-      "reader": "markdown-it",
-      "lfTwin": "<!-    \n\n<style>"
-    },
-    {
-      "body": "<!-    \n\r<style>",
-      "reader": "marked",
-      "lfTwin": "<!-    \n\n<style>"
     },
     {
       "body": "\r<script>\r<?></textarea></b></<script>\r<script>\r",
