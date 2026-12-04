@@ -1,4 +1,5 @@
 // sessionQueries — extracted from resolvers.ts Query (split step 3). No behavior change.
+import { countListOrOne } from '../../../lib/hostOperations/hostKey.js';
 import {
   assertFullyQualifiedUrn,
   hasSchemePrefix,
@@ -349,7 +350,7 @@ export const sessionQueries = {
         skip: offset ?? 0,
         include: SESSION_INCLUDE,
       });
-    }),
+    }, countListOrOne),
 
     /** #2212 A1 — `sessions` as a page: the same audience and filters (one shared `where`), a stable `id` tiebreak, the real total. */
     sessionsPage: recordedKeyRead(async (
@@ -365,7 +366,7 @@ export const sessionQueries = {
         ctx.db.session.findMany({ where, orderBy: [{ startedAt: 'desc' }, { id: 'desc' }], take, skip, include: SESSION_INCLUDE }),
       ], { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
       return pageEnvelope(items, total, skip);
-    }),
+    }, (page) => page.items.length),
 
     session: recordedKeyRead(async (_: unknown, { id }: { id: string }, ctx: Context) => {
       // One predicate for point/list reads; denied and missing are both null.
@@ -373,7 +374,7 @@ export const sessionQueries = {
         where: { AND: [{ id }, await sessionScopeFilter(ctx)] },
         include: SESSION_INCLUDE,
       });
-    }),
+    }, countListOrOne),
 
     usageEvents: recordedKeyRead(async (
       _: unknown,
@@ -390,7 +391,7 @@ export const sessionQueries = {
         take,
         skip,
       }));
-    }),
+    }, countListOrOne),
 
     /** #2212 A1 — `usageEvents` as a page: the same gate and scope (one shared `where`), a stable `id` tiebreak, the real total. */
     usageEventsPage: recordedKeyRead(async (
@@ -405,7 +406,7 @@ export const sessionQueries = {
         ctx.db.usageEvent.findMany({ where, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take, skip }),
       ], { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
       return pageEnvelope(projectUsageRowsFor(ctx, items), total, skip);
-    }),
+    }, (page) => page.items.length),
 
     /**
      * #2913 — where one connect flow is (cor:dmo:080:04 "Finding the connection a flow made"). Only the user who
