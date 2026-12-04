@@ -63,6 +63,10 @@ const RAW_TEXT_START = /<(script|style|textarea|title|xmp|iframe|noembed|noframe
 // `template`'s) at a line head, up to three spaces in.
 const BARE_DECL_BRACKET_HIDES_RAW_START =
   /\n {0,3}<(?:script|style|textarea|title|xmp|iframe|noembed|noframes|noscript|plaintext|template)(?=[\s/]|$)[^<]*$/i;
+/** #5966 — a line of the text before a hidden start whose leading run (blanks, after any valid quote or list markers: `>`, `-`, `*`, `+`, or up to nine digits and `.` or `)`, each followed by a blank) holds four spaces or a tab: indented code there shows the start as text. Four spaces after other text on the line indent nothing. */
+const INDENTED_LINE = /(?:^|\n)(?:[ \t]*(?:>|[-*+]|\d{1,9}[.)])(?=[ \t]))*[ \t]*(?: {4}|\t)/;
+/** #5966 — a start or end tag of a raw-text element, `plaintext`, `template` or `pre`: what a multiline hidden start's tail may not hold (its reading differs between readers, so an escape before it can over-escape). */
+const RAW_LIKE_TAG = /<\/?(?:script|style|textarea|title|xmp|iframe|noembed|noframes|noscript|plaintext|template|pre)(?=[\s/>]|$)/i;
 /**
  * #5332 — where a bogus comment (`<!` or `</` with no letter after it, at `at`, running to the `>` at `close`) hides a raw-text start that
  * Markdown emits, or -1. Markdown reads the `<!` or `</` as text and the tag before the `>` as a tag (`<!<script>` emits the `<script>` raw);
@@ -73,10 +77,6 @@ const BARE_DECL_BRACKET_HIDES_RAW_START =
  * ends at `close`. So `close` is always the hidden tag's own `>`; for a bogus comment that is the comment's `>`, and for a `<div/` it is the
  * `>` of the hidden tag, which differs from the `div`'s own end only when a quoted value holds a `>` (`<div/x="<xmp>">`): what lies between `at + 2` and the hidden tag is the rest of the block name and its `/`, which rule nothing out.
  */
-/** #5966 — a line of the text before a hidden start whose leading run (blanks and list or quote markers) holds four spaces or a tab: indented code there shows the start as text. Four spaces after other text on the line indent nothing. */
-const INDENTED_LINE = /(?:^|\n)[ \t>*+\-0-9.)]*(?: {4}|\t)/;
-/** #5966 — a start or end tag of a raw-text element, `plaintext`, `template` or `pre`: what a multiline hidden start's tail may not hold (its reading differs between readers, so an escape before it can over-escape). */
-const RAW_LIKE_TAG = /<\/?(?:script|style|textarea|title|xmp|iframe|noembed|noframes|noscript|plaintext|template|pre)(?=[\s/>]|$)/i;
 /** A deliberately narrow suffix that cannot leave HTML raw text or markup containers open after an escape. */
 function balancedPlainInlineTail(text: string, from: number): boolean {
   const tags: string[] = [];
