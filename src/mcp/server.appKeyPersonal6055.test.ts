@@ -37,7 +37,7 @@ beforeEach(async () => {
   unshared = await db.memory.create({ data: { id: generateId(), urn: 'other6055:unshared', name: 'unshared', class: 'personal', userId: other.id, ownerUserId: other.id } });
   shared = await db.memory.create({ data: { id: generateId(), urn: 'member6055:shared', name: 'shared', class: 'personal', userId: member.id, ownerUserId: member.id } });
   await db.memoryShare.create({ data: { memoryId: shared.id, grantorId: member.id, granteeId: owner.id, role: 'reader' } });
-  for (const mem of [own, shared, privateMem, memberMem, memberPrivate]) await db.node.create({ data: { id: generateId(), memoryId: mem.id, loc: 'probe', name: 'probe', content: 'sentinel6055' } });
+  for (const mem of [own, shared, privateMem, memberMem, memberPrivate, unshared]) await db.node.create({ data: { id: generateId(), memoryId: mem.id, loc: 'probe', name: 'probe', content: 'sentinel6055' } });
 });
 describe('#6055 personal App key reads', () => {
   it('GraphQL reads owner personal by id', async () => expect((await Q.memory(null, { ref: own.id }, keyCtx(app.id)))?.id).toBe(own.id));
@@ -124,6 +124,33 @@ describe('#6055 personal App key reads', () => {
 
   it('an appId without an authenticated App key does not gain owner reach', async () => {
     expect(await Q.memory(null, { ref: own.id }, { db, appId: app.id, roles: [] })).toBeNull();
+  });
+
+  it.each(['org App', 'member personal', 'member private', 'owner private', 'unshared personal', 'different user key'] as const)(
+    '%s is concealed on GraphQL and MCP point, list, and node reads', async (scenario) => {
+      const [appId, mem]: [string, { id: string; urn: string }] = scenario === 'org App' ? [orgApp.id, own]
+        : scenario === 'member personal' ? [app.id, memberMem]
+        : scenario === 'member private' ? [app.id, memberPrivate]
+        : scenario === 'owner private' ? [app.id, privateMem]
+        : scenario === 'unshared personal' ? [app.id, unshared] : [otherApp.id, own];
+      const ctx = keyCtx(appId);
+      expect(await Q.memory(null, { ref: mem.id }, ctx)).toBeNull();
+      expect(await Q.memory(null, { ref: `hrn:mem:${mem.urn}` }, ctx)).toBeNull();
+      expect((await Q.memories(null, {}, ctx)).items.map((m: { id: string }) => m.id)).not.toContain(mem.id);
+      const node = await db.node.findFirstOrThrow({ where: { memoryId: mem.id, loc: 'probe' }, select: { id: true } });
+      expect(await Q.node(null, { ref: node.id }, ctx)).toBeNull();
+      const mcp = client(appId);
+      expect(await mcp.callToolText('hadron_list_memories', {})).not.toContain(mem.urn);
+      expect(await mcp.callToolText('hadron_get_node', { urn: `hrn:node:${mem.urn}:probe` })).not.toContain('sentinel6055');
+      expect(await mcp.callToolText('hadron_list_nodes', { memoryUrn: `hrn:mem:${mem.urn}` })).not.toContain('probe');
+      expect(await mcp.callToolText('hadron_find_nodes', { memoryUrn: `hrn:mem:${mem.urn}`, query: 'probe' })).not.toContain('sentinel6055');
+    },
+  );
+
+  it('a share to the App owner is reachable by GraphQL URN and appears in the list', async () => {
+    const ctx = keyCtx(app.id);
+    expect((await Q.memory(null, { ref: `hrn:mem:${shared.urn}` }, ctx))?.id).toBe(shared.id);
+    expect((await Q.memories(null, {}, ctx)).items.map((m: { id: string }) => m.id)).toContain(shared.id);
   });
 
 });

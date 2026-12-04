@@ -345,35 +345,35 @@ describe('the reach of a link, on both surfaces', () => {
     expect(await createTestableMcpServer(key).callToolText('hadron_get_node', { urn })).toContain('linked-body-5185');
   });
 
-  it('personal and private: a link reaches no key or run, whoever links it, and no grant can name one', async () => {
+  it('personal and private: links grant nothing; owner personal reach is independent and runs and private stay denied', async () => {
     // (a) a member's own private memory linked into an organization's App: attach succeeds, the key gets nothing.
     const mine = await personal(alice, 'org', 'private');
     await attach(asUser(alice), mine.id, orgApp.id);
     expect(await links(mine.id)).toHaveLength(1);
     expect(await reachFor(await scopedKey(orgApp.id), mine.id)).toEqual({ mcp: false, graphql: false });
-    // (b) the same link made by the owner of a user-owned App: under #5258 the key read both; since #5321 neither, and a run
-    // reads neither.
+    // (b) #6055: the key reads its owner's personal memory independently of the link; private and runs stay denied.
     const ottos = await personal(otto, 'user');
     const ottosPrivate = await personal(otto, 'user', 'private');
     await attach(asUser(otto), ottos.id, userApp.id);
     await attach(asUser(otto), ottosPrivate.id, userApp.id);
     const ukey = await scopedKey(userApp.id);
-    expect(await reachFor(ukey, ottos.id)).toEqual({ mcp: false, graphql: false });
+    expect(await reachFor(ukey, ottos.id)).toEqual({ mcp: true, graphql: true });
     expect(await reachFor(ukey, ottosPrivate.id)).toEqual({ mcp: false, graphql: false });
+    expect(await reachFor(runAuth(userApp.id), ottos.id)).toEqual({ mcp: false, graphql: false });
     expect((await reachFor(runAuth(userApp.id), ottosPrivate.id)).mcp).toBe(false);
-    // ...and an ACTIVE grant written around the door for them still reaches nothing (cor:agt:010:01: no personal reach).
+    // An ACTIVE grant written around the door adds nothing to that owner reach and does not open private memory.
     await grantRead(userApp.id, ottos.id, otto);
     await grantRead(userApp.id, ottosPrivate.id, otto);
-    expect(await reachFor(ukey, ottos.id)).toEqual({ mcp: false, graphql: false });
+    expect(await reachFor(ukey, ottos.id)).toEqual({ mcp: true, graphql: true });
     expect(await reachFor(runAuth(userApp.id), ottosPrivate.id)).toEqual({ mcp: false, graphql: false });
-    // (b2) the owner's memory attached by someone else who may read it (a grantee), then by the owner too: still nothing.
+    // (b2) the owner's personal memory is reachable whether a grantee or the owner attached it.
     const shared = await personal(otto, 'user');
     await db.memoryShare.create({ data: { memoryId: shared.id, granteeId: alice, grantorId: otto, role: 'reader' } });
     await attach(asUser(alice), shared.id, userApp.id);
     expect(await links(shared.id)).toHaveLength(1);
-    expect(await reachFor(ukey, shared.id)).toEqual({ mcp: false, graphql: false });
+    expect(await reachFor(ukey, shared.id)).toEqual({ mcp: true, graphql: true });
     await attach(asUser(otto), shared.id, userApp.id);
-    expect(await reachFor(ukey, shared.id)).toEqual({ mcp: false, graphql: false }); // #5321: was true under the #5258 interim
+    expect(await reachFor(ukey, shared.id)).toEqual({ mcp: true, graphql: true }); // #6055: owner reach, not link reach
     // (c) another person's personal memory shared with the attacher grants the key nothing.
     const theirs = await personal(carol, 'user');
     await db.memoryShare.create({ data: { memoryId: theirs.id, granteeId: alice, grantorId: carol, role: 'reader' } });
@@ -633,16 +633,16 @@ describe('GraphQL memory(ref:) for a linked knowledge memory of another tenant',
 });
 
 describe('GraphQL memory(ref:) for a linked personal memory of the App owner', () => {
-  it('neither the key nor a run reads the record of a linked personal or private memory, and an unlinked one stays missing', async () => {
+  it('the key reads owner personal with or without a link, while private and run reads remain denied', async () => {
     const ottos = await personal(otto, 'user');
     const ottosPrivate = await personal(otto, 'user', 'private');
     const keyCtx = { db, ...(await scopedKey(userApp.id)) } as unknown as Context;
     const runCtx = { db, appId: userApp.id, roles: [], clientId: 'run:r1' } as unknown as Context;
     const get = (c: Context, id: string) => (resolvers.Query as any).memory(null, { ref: id }, c).then((r: any) => r?.id ?? null, () => null);
-    expect(await get(keyCtx, ottos.id)).toBeNull();
+    expect(await get(keyCtx, ottos.id)).toBe(ottos.id);
     await attach(asUser(otto), ottos.id, userApp.id);
     await attach(asUser(otto), ottosPrivate.id, userApp.id);
-    expect(await get(keyCtx, ottos.id)).toBeNull(); // #5321: was the record under the #5258 interim
+    expect(await get(keyCtx, ottos.id)).toBe(ottos.id); // #6055: owner reach, not link reach
     expect(await get(keyCtx, ottosPrivate.id)).toBeNull(); // #5321: was the record under the #5258 interim
     expect(await get(runCtx, ottosPrivate.id)).toBeNull();
   });
