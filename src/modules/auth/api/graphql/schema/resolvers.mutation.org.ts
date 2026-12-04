@@ -12,8 +12,7 @@ import {
   normalizeHandleOrNull,
   generateUniqueHandle,
 } from '../../../lib/userHandle.js';
-import { propagateOrgUrnRename } from '../../../lib/org/propagateOrgUrnRename.js';
-import { renameOwnerNamespacedUrns } from '../../../lib/ownerUrnRename.js';
+import { runOwnerRootRenamed } from '../../../lib/hooks/ownerRoot.js';
 import { mergeUsers } from '../../../controller/operations/mergeUsers.js';
 import { beginUserMergeConsent, approveUserMergeConsent } from '../../../lib/userMergeConsent.js';
 import {
@@ -45,7 +44,6 @@ import {
   resolveRequiredUserRef,
   ORG_INCLUDE,
 } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
-import { recordUrnRename } from '../../../../core/lib/urnAlias.js';
 import { isUniqueViolationOn, HANDLE_TARGETS } from '../../../auth/userProvision.js';
 import { withAuthorizedTx } from './authorizedTx.js';
 import { AuthoritySnapshotStale } from '../../../lib/auth/authorityAnchors.js';
@@ -148,7 +146,7 @@ export const orgMutations = {
           // Propagate only when the handle actually changed — the rewrite is
           // FK-scoped + idempotent, so this guard is just churn avoidance.
           if (renaming) {
-            await renameOwnerNamespacedUrns(tx, userId, oldHandle, newHandle);
+            await runOwnerRootRenamed(tx, { owner: { kind: 'user', id: userId }, oldRoot: oldHandle, newRoot: newHandle });
           }
           return updated;
         })
@@ -430,20 +428,13 @@ export const orgMutations = {
             include: ORG_INCLUDE,
           });
           if (renaming) {
-            // #1079 — record the org's OWN alias before cascading. Organization
-            // is the one renameable entity with no `legacy_urn` column (it was
-            // outside the #697 migration), so until the alias map it had no
-            // aliasing at all: an org rename made every published URN in the
-            // tenancy unresolvable, its own included.
-            await recordUrnRename(tx, {
-              entityType: 'ORGANIZATION',
-              entityId: resolvedId,
-              oldUrn: oldUrn as string,
-              newUrn: urn,
-              createdBy: ctx.userId ?? ctx.clientId ?? null,
-            });
-            await propagateOrgUrnRename(tx, resolvedId, oldUrn as string, urn, {
-              createdBy: ctx.userId ?? ctx.clientId ?? null,
+            // The organization's own alias (#1079) and the cascade over its memories, Agents and Apps are recorded by
+            // the hook's handlers, in this transaction; with none registered the hook refuses and the rename rolls back.
+            await runOwnerRootRenamed(tx, {
+              owner: { kind: 'organization', id: resolvedId },
+              oldRoot: oldUrn as string,
+              newRoot: urn,
+              actor: ctx.userId ?? ctx.clientId ?? null,
             });
           }
           return updated;

@@ -55,6 +55,7 @@ src/composition/api/health.test.ts	composition
 src/composition/api/health.ts	composition
 src/composition/api/readyE2eContract3021.test.ts	composition
 src/composition/controller/controller.ts	composition
+src/composition/hooks.ts	composition
 src/composition/index.d.ts	composition
 src/composition/index.drain3021.test.ts	composition
 src/composition/index.httpTimeouts851.test.ts	composition
@@ -104,9 +105,11 @@ src/composition/test/namespace1137.test.ts	composition
 src/composition/test/noLiteralNulBytes.test.ts	composition
 src/composition/test/nullContext3705.test.ts	composition
 src/composition/test/nullContext3923.test.ts	composition
+src/composition/test/ownerRootHookDoors6153.test.ts	composition
 src/composition/test/partialIndexes4334.test.ts	composition
 src/composition/test/postPushManifest.test.ts	composition
 src/composition/test/postPushTextArrayNotNull4336.test.ts	composition
+src/composition/test/registerHooks.ts	composition
 src/composition/test/testdata/post-push-fixture/i-entry.sql	composition
 src/composition/test/testdata/post-push-fixture/i-included.sql	composition
 src/composition/test/testdata/post-push-fixture/include.sql	composition
@@ -359,12 +362,12 @@ src/modules/auth/lib/entityRef/orgRef.test.ts	auth
 src/modules/auth/lib/entityRef/orgRef.ts	auth
 src/modules/auth/lib/entityRef/userRef.test.ts	auth
 src/modules/auth/lib/entityRef/userRef.ts	auth
+src/modules/auth/lib/hooks/ownerRoot.ts	auth
+src/modules/auth/lib/hooks/ownerRoot6153.test.ts	auth
 src/modules/auth/lib/invitationLimits.ts	auth
 src/modules/auth/lib/memberRoles.ts	auth
-src/modules/auth/lib/mergeOwnerNamespacedUrns.ts	auth
 src/modules/auth/lib/oauthClientLifetime.ts	auth
 src/modules/auth/lib/org/orgRoot.ts	auth
-src/modules/auth/lib/org/propagateOrgUrnRename.ts	auth
 src/modules/auth/lib/orgDiscoverability.ts	auth
 src/modules/auth/lib/owner.ts	auth
 src/modules/auth/lib/owner5075.test.ts	auth
@@ -386,7 +389,6 @@ src/modules/auth/lib/ownerLimits/nodeTotalsDoors5078.test.ts	auth
 src/modules/auth/lib/ownerLimits/nodeTotalsFold5078.test.ts	auth
 src/modules/auth/lib/ownerLimits/nodes.ts	auth
 src/modules/auth/lib/ownerLimits/writeDoorsGuard5016.test.ts	auth
-src/modules/auth/lib/ownerUrnRename.ts	auth
 src/modules/auth/lib/passkeys/cancel.ts	auth
 src/modules/auth/lib/passkeys/cancel1631.test.ts	auth
 src/modules/auth/lib/passkeys/cancelUsedAtUtc3195.test.ts	auth
@@ -2431,9 +2433,13 @@ src/modules/platform/lib/mentionReach.test.ts	platform
 src/modules/platform/lib/mentionReach.ts	platform
 src/modules/platform/lib/mentionToken.ts	platform
 src/modules/platform/lib/mentionsReadResolution.ts	platform
+src/modules/platform/lib/mergeOwnerNamespacedUrns.ts	platform
+src/modules/platform/lib/org/propagateOrgUrnRename.ts	platform
 src/modules/platform/lib/ownWorkerSessions.test.ts	platform
 src/modules/platform/lib/ownWorkerSessions.ts	platform
 src/modules/platform/lib/ownWorkerSessionsSecret4989.test.ts	platform
+src/modules/platform/lib/ownerRootHandlers.ts	platform
+src/modules/platform/lib/ownerUrnRename.ts	platform
 src/modules/platform/lib/pdfClient.ts	platform
 src/modules/platform/lib/personaDescription.ts	platform
 src/modules/platform/lib/personaDescription1772.test.ts	platform

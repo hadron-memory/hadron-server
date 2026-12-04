@@ -10,8 +10,8 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
 import { generateId } from '../../../shared/lib/id.js';
-import { renameOwnerNamespacedUrns } from '../../auth/lib/ownerUrnRename.js';
-import { mergeOwnerNamespacedUrns } from '../../auth/lib/mergeOwnerNamespacedUrns.js';
+import { renameOwnerNamespacedUrns } from '../../platform/lib/ownerUrnRename.js';
+import { mergeOwnerNamespacedUrns } from '../../platform/lib/mergeOwnerNamespacedUrns.js';
 
 const ORG = 'lock5890.test';
 let orgId: string;

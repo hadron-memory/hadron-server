@@ -1,3 +1,5 @@
+// The hooks between modules are registered with the resolver map, the one way a request reaches a door that runs one (#6153).
+import '../../../hooks.js';
 import { utilizationQueries } from '../../../../modules/team/api/graphql/schema/resolvers.utilization.js';
 import { teamMetricsQueries } from '../../../../modules/team/api/graphql/schema/resolvers.teamMetrics.js';
 import { runTeamSnapshotMutations, runTeamSnapshotQueries } from '../../../../modules/proj/api/graphql/schema/resolvers.runTeamSnapshot.js';

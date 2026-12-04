@@ -11,7 +11,7 @@ import { cleanDb, createDbAppWithKey, createDbAppAgent } from '../../../shared/t
 import { generateId } from '../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
 import { repairAgentSystemMemoryOwner } from './agentSystemMemory.js';
-import { mergeOwnerNamespacedUrns } from '../../auth/lib/mergeOwnerNamespacedUrns.js';
+import { mergeOwnerNamespacedUrns } from './mergeOwnerNamespacedUrns.js';
 
 vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
