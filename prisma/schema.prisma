@@ -396,6 +396,7 @@ enum AssetScanStatus {
 /// Entity spec: hrn:node:hadronmemory.com:specs:cor:dmo:040:01.
 model User {
   secretChangeRequests SecretChangeRequest[]
+  chatTurns ChatTurn[]
   id               String            @id @default(cuid())
   /// Unique username, e.g. "holger"; displayed as `@holger` in UI and node
   /// frontmatter `author` field, and the owner namespace of a user-owned
@@ -1417,6 +1418,7 @@ enum NodeContentValidationReporterKind {
 /// Specs: hrn:node:hadronmemory.com:specs:cor:dmo:060:02, hrn:node:hadronmemory.com:specs:cor:dmo:020:04.
 model Node {
   chatRootCounter ChatRootCounter?
+  chatTurns ChatTurn[]
   chatRootEngineState ChatRootEngineState?
   /// UUIDv7 from `node.yaml` when supplied by the importer (stable across
   /// moves); falls back to `cuid()` for inserts that omit `id`.
@@ -3847,7 +3849,8 @@ model ChatToolTeardownIntent {
   cappedAt         DateTime? @map("capped_at")
   createdAt        DateTime  @default(now()) @map("created_at")
 
-  @@unique([kind, toolConnectionId])
+  // #5629: uniqueness is per PENDING row only (chat_tool_teardown_intents_pending_uniq, a partial unique index Prisma cannot model:
+  // post-push.sql and the migration carry it), so a terminal row never blocks a fresh intent for a re-issued tool id.
   @@index([state, lastAttemptAt])
   @@map("chat_tool_teardown_intents")
 }
@@ -9278,7 +9281,8 @@ model HostKeyUse {
   /// records `dueWakes`, `count` the distinct workers shown, null when refused) |
   /// `read` (#5810: also the App's task, event, roster, usage and grant reads and `globalSearch`, `count` the rows returned, 0 for an
   /// empty or absent answer) | `task_write` (#5810: a task write a host key is REFUSED, createAgentTask, a task mutation or
-  /// linkDefectToPullRequest; always with a refusedCode, `count` null: no key is admitted at those doors) |
+  /// linkDefectToPullRequest; always with a refusedCode, `count` null: no key is admitted at those doors) | `app_write`
+  /// (#5817: an App write a host key is REFUSED, updateApp; always with a refusedCode, `count` null: no key is admitted there).
   /// `mcp` (#5814: an MCP tool call by an App key that no door of its own recorded, answered with refusedCode null or refused with its code; `count` null).
   action      String
   operationId String?  @map("operation_id")
@@ -11211,4 +11215,56 @@ model SecretChangeRequest {
   requester User @relation(fields: [requesterId], references: [id], onDelete: Cascade)
   @@index([appId, secretName, state], map: "secret_change_requests_secret_open")
   @@map("secret_change_requests")
+}
+
+/// #1418: whether a `ChatTurn` row is a chat turn or a judge.
+enum ChatTurnKind {
+  TURN
+  JUDGE
+}
+
+/// #1418: where a `ChatTurn` stands; see `ChatTurn`.
+enum ChatTurnState {
+  PENDING
+  RUNNING
+  APPLIED
+  FAILED
+  UNKNOWN
+}
+
+/// #1418: what a server-owned chat turn (`runChatTurn`) or judge (`judgeChatReply`) is doing, persisted BEFORE the model
+/// call (Holger's rulings of 2026-11-11, rows 2 and 3). `kind` says which of the two it is.
+///
+/// Relationships:
+/// - `chatRoot` is the chat's root node; deleting the chat's node deletes its turns.
+/// - `user` is the signed-in caller who sent it. The client key is per (chat, caller, kind): a replay with the same key
+///   returns this row and never calls the model again.
+///
+/// Behaviour:
+/// - `state` moves PENDING -> RUNNING -> APPLIED / FAILED / UNKNOWN. UNKNOWN (a call that timed out, or a row left in
+///   flight past the request deadline) is never re-sent; a deliberate retry uses a new key.
+/// - At most one TURN per chat is in flight (PENDING or RUNNING), judged under a per-chat advisory lock when the row is
+///   claimed; no transaction spans the model call.
+/// - `result` holds the answer a replay returns, encrypted under the memory's key when the chat's memory is encrypted, and
+///   cleared when a memory is encrypted later. It never holds the config's key.
+/// - `messageId` is the assistant message the turn wrote, or the message a judge judged.
+model ChatTurn {
+  id             String        @id
+  chatRootNodeId String        @map("chat_root_node_id")
+  userId         String        @map("user_id")
+  kind           ChatTurnKind
+  clientKey      String        @map("client_key")
+  state          ChatTurnState @default(PENDING)
+  result         Json?
+  messageId      String?       @map("message_id")
+  errorCode      String?       @map("error_code")
+  createdAt      DateTime      @default(now()) @map("created_at")
+  updatedAt      DateTime      @default(now()) @updatedAt @map("updated_at")
+  chatRoot       Node          @relation(fields: [chatRootNodeId], references: [id], onDelete: Cascade)
+  user           User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([chatRootNodeId, userId, kind, clientKey], map: "chat_turns_client_key")
+  @@index([chatRootNodeId, kind, state], map: "chat_turns_in_flight")
+  @@index([userId])
+  @@map("chat_turns")
 }

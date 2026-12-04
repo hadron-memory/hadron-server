@@ -131,7 +131,7 @@ describe('createTelegramConnection: authority re-judged after the tool call (#56
     await chatToolTeardownIdle(); // the at-once attempt is claimed in the database before the tool is asked
     expect(deleteTelegramToolConnection).toHaveBeenCalledWith('telegram', 'tool-mid-tg');
     // One intent for the registration, no core row to name (connection_id NULL), confirmed by the at-once attempt.
-    const intent = await db.chatToolTeardownIntent.findUnique({ where: { kind_toolConnectionId: { kind: 'telegram', toolConnectionId: 'tool-mid-tg' } } });
+    const intent = await db.chatToolTeardownIntent.findFirst({ where: { kind: 'telegram', toolConnectionId: 'tool-mid-tg' }, orderBy: { createdAt: 'desc' } });
     expect(intent).toMatchObject({ state: 'CONFIRMED', connectionId: null });
     expect(await db.chatToolTeardownIntent.count()).toBe(1);
   });
@@ -146,7 +146,7 @@ describe('createTelegramConnection: authority re-judged after the tool call (#56
     await chatToolTeardownIdle();
     expect(deleteTelegramToolConnection).toHaveBeenCalledWith('telegram', 'tool-mid-tg2');
     // The tool did not confirm (the mock resolves false, as beforeEach sets): the intent stays PENDING, claimed once, for the sweep to retry.
-    const intent = await db.chatToolTeardownIntent.findUnique({ where: { kind_toolConnectionId: { kind: 'telegram', toolConnectionId: 'tool-mid-tg2' } } });
+    const intent = await db.chatToolTeardownIntent.findFirst({ where: { kind: 'telegram', toolConnectionId: 'tool-mid-tg2' }, orderBy: { createdAt: 'desc' } });
     expect(intent).toMatchObject({ state: 'PENDING', attempts: 1, connectionId: null });
   });
 
@@ -180,7 +180,7 @@ describe('createSlackConnection: authority re-judged after the tool call (#5610)
     expect(await db.slackConnection.count()).toBe(0);
     await chatToolTeardownIdle();
     expect(deleteSlackToolConnection).toHaveBeenCalledWith('slack', 'tool-mid-sl');
-    const intent = await db.chatToolTeardownIntent.findUnique({ where: { kind_toolConnectionId: { kind: 'slack', toolConnectionId: 'tool-mid-sl' } } });
+    const intent = await db.chatToolTeardownIntent.findFirst({ where: { kind: 'slack', toolConnectionId: 'tool-mid-sl' }, orderBy: { createdAt: 'desc' } });
     expect(intent).toMatchObject({ state: 'CONFIRMED', connectionId: null });
     expect(await db.chatToolTeardownIntent.count()).toBe(1);
   });
@@ -194,7 +194,7 @@ describe('createSlackConnection: authority re-judged after the tool call (#5610)
     expect(await db.slackConnection.count()).toBe(0);
     await chatToolTeardownIdle();
     expect(deleteSlackToolConnection).toHaveBeenCalledWith('slack', 'tool-mid-sl2');
-    const intent = await db.chatToolTeardownIntent.findUnique({ where: { kind_toolConnectionId: { kind: 'slack', toolConnectionId: 'tool-mid-sl2' } } });
+    const intent = await db.chatToolTeardownIntent.findFirst({ where: { kind: 'slack', toolConnectionId: 'tool-mid-sl2' }, orderBy: { createdAt: 'desc' } });
     expect(intent).toMatchObject({ state: 'PENDING', attempts: 1, connectionId: null });
   });
 
@@ -221,7 +221,7 @@ describe('createSlackConnection: authority re-judged after the tool call (#5610)
     await expect(createSlack()).rejects.toThrow('Forbidden'); // step 1: refused, intent PENDING, one unconfirmed attempt
     await chatToolTeardownIdle();
     expect(deleteSlackToolConnection).toHaveBeenCalledTimes(1);
-    const intent = await db.chatToolTeardownIntent.findUnique({ where: { kind_toolConnectionId: { kind: 'slack', toolConnectionId: 'tool-later-sl' } } });
+    const intent = await db.chatToolTeardownIntent.findFirst({ where: { kind: 'slack', toolConnectionId: 'tool-later-sl' }, orderBy: { createdAt: 'desc' } });
     expect(intent).toMatchObject({ state: 'PENDING' });
     // Step 2: the membership is restored and a later create gets the SAME id back (#4829 registrationKey idempotency);
     // this admin's authority holds, so the row is WRITTEN under that id.
@@ -261,7 +261,7 @@ describe('createTelegramConnection: the fault and repeat arms (#5616 review pins
       expect(await db.telegramConnection.count()).toBe(0);
       await chatToolTeardownIdle();
       expect(deleteTelegramToolConnection).toHaveBeenCalledWith('telegram', 'tool-fault-tg');
-      const intent = await db.chatToolTeardownIntent.findUnique({ where: { kind_toolConnectionId: { kind: 'telegram', toolConnectionId: 'tool-fault-tg' } } });
+      const intent = await db.chatToolTeardownIntent.findFirst({ where: { kind: 'telegram', toolConnectionId: 'tool-fault-tg' }, orderBy: { createdAt: 'desc' } });
       expect(intent).toMatchObject({ state: 'CONFIRMED', connectionId: null });
     } finally {
       memberRead?.mockRestore();
@@ -302,7 +302,7 @@ describe('createTelegramConnection: the fault and repeat arms (#5616 review pins
     await expect(createTelegram()).rejects.toThrow('Forbidden'); // step 1: refused, intent PENDING, one unconfirmed attempt
     await chatToolTeardownIdle();
     expect(deleteTelegramToolConnection).toHaveBeenCalledTimes(1);
-    const intent = await db.chatToolTeardownIntent.findUnique({ where: { kind_toolConnectionId: { kind: 'telegram', toolConnectionId: 'tool-later-tg' } } });
+    const intent = await db.chatToolTeardownIntent.findFirst({ where: { kind: 'telegram', toolConnectionId: 'tool-later-tg' }, orderBy: { createdAt: 'desc' } });
     expect(intent).toMatchObject({ state: 'PENDING' });
     // Step 2: the membership is restored and a later create of the same App and token gets the SAME id back
     // (#4829 registrationKey idempotency) — this admin's authority holds, so the row is WRITTEN under that id.
@@ -337,7 +337,7 @@ describe('createTelegramConnection: the fault and repeat arms (#5616 review pins
     await chatToolTeardownIdle();
     // ON CONFLICT DO NOTHING: the second insert records nothing and dispatches nothing — ONE intent, still one attempt.
     expect(await db.chatToolTeardownIntent.count()).toBe(1);
-    const intent = await db.chatToolTeardownIntent.findUnique({ where: { kind_toolConnectionId: { kind: 'telegram', toolConnectionId: 'tool-repeat-tg' } } });
+    const intent = await db.chatToolTeardownIntent.findFirst({ where: { kind: 'telegram', toolConnectionId: 'tool-repeat-tg' }, orderBy: { createdAt: 'desc' } });
     expect(intent).toMatchObject({ state: 'PENDING', attempts: 1, connectionId: null });
     expect(deleteTelegramToolConnection).toHaveBeenCalledTimes(1);
   });

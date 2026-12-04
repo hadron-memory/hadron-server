@@ -35,6 +35,7 @@ import {
   pageEnvelope,
   getAccessibleMemoryIds,
   sessionScopeFilter,
+  recordedKeyRead,
   SESSION_INCLUDE,
   mapToolCalendarEvent,
   mapToolDriveFile,
@@ -334,7 +335,7 @@ async function usageEventsWhere(
 }
 
 export const sessionQueries = {
-    sessions: async (
+    sessions: recordedKeyRead(async (
       _: unknown,
       { type, repo, customerId, workerRef, limit, offset }: { type?: string; repo?: string; customerId?: string; workerRef?: string; limit?: number; offset?: number },
       ctx: Context,
@@ -348,10 +349,10 @@ export const sessionQueries = {
         skip: offset ?? 0,
         include: SESSION_INCLUDE,
       });
-    },
+    }),
 
     /** #2212 A1 — `sessions` as a page: the same audience and filters (one shared `where`), a stable `id` tiebreak, the real total. */
-    sessionsPage: async (
+    sessionsPage: recordedKeyRead(async (
       _: unknown,
       args: { type?: string; repo?: string; customerId?: string; workerRef?: string; limit?: number | null; offset?: number | null },
       ctx: Context,
@@ -364,17 +365,17 @@ export const sessionQueries = {
         ctx.db.session.findMany({ where, orderBy: [{ startedAt: 'desc' }, { id: 'desc' }], take, skip, include: SESSION_INCLUDE }),
       ], { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
       return pageEnvelope(items, total, skip);
-    },
+    }),
 
-    session: async (_: unknown, { id }: { id: string }, ctx: Context) => {
+    session: recordedKeyRead(async (_: unknown, { id }: { id: string }, ctx: Context) => {
       // One predicate for point/list reads; denied and missing are both null.
       return ctx.db.session.findFirst({
         where: { AND: [{ id }, await sessionScopeFilter(ctx)] },
         include: SESSION_INCLUDE,
       });
-    },
+    }),
 
-    usageEvents: async (
+    usageEvents: recordedKeyRead(async (
       _: unknown,
       args: { type?: string; memoryRef?: string; nodeRef?: string; loc?: string; since?: string | null; until?: string | null; appKey?: string | null; limit?: number; offset?: number },
       ctx: Context,
@@ -389,10 +390,10 @@ export const sessionQueries = {
         take,
         skip,
       }));
-    },
+    }),
 
     /** #2212 A1 — `usageEvents` as a page: the same gate and scope (one shared `where`), a stable `id` tiebreak, the real total. */
-    usageEventsPage: async (
+    usageEventsPage: recordedKeyRead(async (
       _: unknown,
       args: { type?: string; memoryRef?: string; nodeRef?: string; loc?: string; since?: string | null; until?: string | null; appKey?: string | null; limit?: number | null; offset?: number | null },
       ctx: Context,
@@ -404,7 +405,7 @@ export const sessionQueries = {
         ctx.db.usageEvent.findMany({ where, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take, skip }),
       ], { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
       return pageEnvelope(projectUsageRowsFor(ctx, items), total, skip);
-    },
+    }),
 
     /**
      * #2913 — where one connect flow is (cor:dmo:080:04 "Finding the connection a flow made"). Only the user who

@@ -10,6 +10,8 @@ import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url));
+// One run.sh run is capped at this many ms by spawnSync; a test that makes N runs needs N times this, not vitest's 5 s default.
+const RUN_CAP_MS = 20_000;
 const LOAD_LINE = '{"kind":"load","workload":"held","cap":100,"startAt":0,"endAt":0,"ok":101,"capRefused":0,"other":0,"closeOk":0,"closeFailed":0,"missingSession":0,"probe":{"method":"tools/list","requests":7,"errors":0,"minMs":1,"p50Ms":1,"p95Ms":1,"p99Ms":1,"maxMs":1}}';
 
 function fixture(mode) {
@@ -73,7 +75,7 @@ esac\n`, { mode: 0o755 });
     TMPDIR: dir, XDG_STATE_HOME: join(dir, 'state'), DIAG_OUT: join(dir, 'samples'), DIAG_IDLE_S: '0.01', DIAG_SETTLE_S: '0.01', E2E_BACKEND: 'incus',
     DIAG_SESSION_CAP: mode === 'range' ? '1001' : '100', DIAG_PROBE_N: '7' };
   const args = [join(here, 'run.sh'), 'fixture', '41001', '41002', 'held', '1'];
-  return { dir, env, args, run: () => spawnSync('bash', args, { env, encoding: 'utf8', timeout: 20_000 }), clean: () => rmSync(dir, { recursive: true, force: true }) };
+  return { dir, env, args, run: () => spawnSync('bash', args, { env, encoding: 'utf8', timeout: RUN_CAP_MS }), clean: () => rmSync(dir, { recursive: true, force: true }) };
 }
 
 test('a requested cap is baked into the staged compose as a literal and reaches the run record', () => {
@@ -121,7 +123,7 @@ test.each(['0', '1001', '-5', 'abc'])('a cap of %j is refused before any reserva
   const f = fixture('range');
   try {
     f.env.DIAG_SESSION_CAP = cap;
-    const r = spawnSync('bash', f.args, { env: f.env, encoding: 'utf8', timeout: 20_000 });
+    const r = spawnSync('bash', f.args, { env: f.env, encoding: 'utf8', timeout: RUN_CAP_MS });
     expect(r.status).toBe(2);
     expect(r.stderr).toContain('DIAG_SESSION_CAP must be an integer 1..1000');
     expect(existsSync(join(f.dir, 'state'))).toBe(false);
@@ -288,7 +290,7 @@ test('the freshness slack derives from the recorded sampling interval, with stal
   const unsupported = runWith({ FIXTURE_SAMPLE_MS: '50000' });
   expect(unsupported.status).toBe(5);
   expect(unsupported.stderr).toContain('diagnosis samples carry no supported sampling interval');
-});
+}, 5 * RUN_CAP_MS);   // #6136: five runs here take ~3 s idle, so the 5 s default timed out under host load; the clock is fixed and was never the cause
 
 // #4609 BLIND F1: the interval that judges freshness is the one in the file that is published. Here the first read of
 // the container's samples records 2500 ms and every later one 1000 ms; a sample 4000 ms old is fresh only at 2500 ms.

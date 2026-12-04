@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildSchema, defaultFieldResolver, graphql } from 'graphql';
 import { db } from '../../../integrations/db/client.js';
 import { cleanDb } from '../../../test/helpers.js';
+import { restoreGuardSearchPath, unpinnedFunctions } from '../../../test/restoreGuardSearchPath5096.js';
 import { generateId } from '../../../lib/id.js';
 import { runAsActor } from '../../../lib/requestActor.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
@@ -195,8 +196,10 @@ it('post-push backfills pre-existing findings and preserves their current dispos
   await client.query(sql);
   expect((await snapshot()).rows).toEqual(before);
  } finally {
-  try {await client.query(sql);} finally {await client.end();}
+  try {await client.query(sql);await restoreGuardSearchPath(client);} finally {await client.end();} // #6135: and the pinned search_path the re-run reset
  }
+ // #6135: re-running the invariants file re-created its function without the pinned search_path; leave the worker database pinned.
+ expect(await unpinnedFunctions(db)).toEqual([]);
 });
 
 // #3252 ruling0086: use the existing normalizer through this new writer, never a parallel validator.

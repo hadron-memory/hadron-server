@@ -105,9 +105,18 @@ export class RateLimited extends GraphQLError {
  * its numbers are constants here (Holger 2026-11-28: 10 per minute per caller, plus one in flight) read per call.
  */
 export const REGEX_SEARCH_CLASS = 'REGEX_SEARCH' as const;
-export type EnforcedClass = FieldClass | typeof REGEX_SEARCH_CLASS;
+/**
+ * #1418 (Holger's ruling 6, 2026-11-11): the server-owned chat turn and judge, 10 each per minute per user and App, in
+ * the same constant-window buckets as the regex throttle (no policy row, for the same reason).
+ */
+export const CHAT_TURN_CLASS = 'CHAT_TURN' as const;
+export const CHAT_JUDGE_CLASS = 'CHAT_JUDGE' as const;
+type ConstantWindowClass = typeof REGEX_SEARCH_CLASS | typeof CHAT_TURN_CLASS | typeof CHAT_JUDGE_CLASS;
+export type EnforcedClass = FieldClass | ConstantWindowClass;
 export const REGEX_SEARCH_WINDOW_SECONDS = 60;
 export const REGEX_SEARCH_PER_WINDOW = 10;
+export const CHAT_TURN_WINDOW_SECONDS = 60;
+export const CHAT_TURN_PER_WINDOW = 10;
 /** Privacy-bounded metrics only. No subject, token, proof, IP or request text can enter here. */
 function observe(fieldClass: EnforcedClass, dimension: 'principal'|'key'|'ip'|'store', mode: string) {
   console.info('rate-limit-observation', { fieldClass, dimension, mode });
@@ -238,6 +247,25 @@ export async function cleanupRateBuckets(db: PrismaClient, take = 200) {
  * admits (a read class, as FAN_OUT_READS); a bad keyring or manifest refuses like every other admission.
  */
 export async function admitRegexSearchRate(db: PrismaClient, identity: RateIdentity): Promise<void> {
+  await admitConstantWindow(db, REGEX_SEARCH_CLASS, REGEX_SEARCH_PER_WINDOW, REGEX_SEARCH_WINDOW_SECONDS, identity);
+}
+
+/**
+ * #1418: admit one server-owned chat turn (`CHAT_TURN`) or judge (`CHAT_JUDGE`) for a signed-in user in one App: at most
+ * {@link CHAT_TURN_PER_WINDOW} per {@link CHAT_TURN_WINDOW_SECONDS} s, counted per (user, App), never per anything the
+ * request carries (cor:api:260:02). A refused attempt is not counted; refused with `RATE_LIMITED` and `retryAfterSeconds`.
+ */
+export async function admitChatTurnRate(
+  db: PrismaClient,
+  kind: typeof CHAT_TURN_CLASS | typeof CHAT_JUDGE_CLASS,
+  who: { userId: string; appId: string | null },
+): Promise<void> {
+  const identity: RateIdentity = { principal: `USER:${who.userId}|APP:${who.appId ?? '-'}`, internal: false };
+  await admitConstantWindow(db, kind, CHAT_TURN_PER_WINDOW, CHAT_TURN_WINDOW_SECONDS, identity);
+}
+
+/** The constant-window admission the regex throttle and the chat turn share: keyed, aliased, locked buckets. */
+async function admitConstantWindow(db: PrismaClient, fieldClass: ConstantWindowClass, perWindow: number, windowSeconds: number, identity: RateIdentity): Promise<void> {
   readRateKeys();
   validateIdentity(identity);
   const dim = identity.principal ? 'principal' as const : 'ip' as const;
@@ -248,23 +276,23 @@ export async function admitRegexSearchRate(db: PrismaClient, identity: RateIdent
       if (!manifest) await seedRateConfig(tx);
       await configFence(tx);
       const { manifest: m, keys } = validateManifest(await tx.rateLimitManifest.findUnique({ where: { id: 'global' } }));
-      const aliases = m.keyIds.map(id => `${id}:${createHmac('sha256', keys.get(id)!).update(JSON.stringify(['v1',REGEX_SEARCH_CLASS,dim,subject])).digest('hex')}`);
-      await subjectLocks(tx, aliases.map(s => `${REGEX_SEARCH_CLASS}:${dim}:${s}`));
+      const aliases = m.keyIds.map(id => `${id}:${createHmac('sha256', keys.get(id)!).update(JSON.stringify(['v1',fieldClass,dim,subject])).digest('hex')}`);
+      await subjectLocks(tx, aliases.map(s => `${fieldClass}:${dim}:${s}`));
       const [{ now }] = await tx.$queryRaw<Array<{now: Date}>>`SELECT clock_timestamp() AT TIME ZONE 'UTC' AS now`;
-      const windowMs = REGEX_SEARCH_WINDOW_SECONDS * 1000;
+      const windowMs = windowSeconds * 1000;
       const windowStart = new Date(Math.floor(now.getTime() / windowMs) * windowMs);
       const retry = Math.max(1, Math.ceil((windowStart.getTime() + windowMs - now.getTime()) / 1000));
-      const rows = await tx.rateLimitBucket.findMany({ where: { fieldClass: REGEX_SEARCH_CLASS, dimension: dim, subject: { in: aliases }, windowStart }, select: { used: true } });
+      const rows = await tx.rateLimitBucket.findMany({ where: { fieldClass: fieldClass, dimension: dim, subject: { in: aliases }, windowStart }, select: { used: true } });
       const used = rows.reduce((mx, r) => r.used > mx ? r.used : mx, 0n);
-      if (used >= BigInt(REGEX_SEARCH_PER_WINDOW)) { observe(REGEX_SEARCH_CLASS, dim, 'ENFORCING'); throw new RateLimited(REGEX_SEARCH_CLASS, retry); }
+      if (used >= BigInt(perWindow)) { observe(fieldClass, dim, 'ENFORCING'); throw new RateLimited(fieldClass, retry); }
       for (const subj of aliases) await tx.rateLimitBucket.upsert({
-        where: { fieldClass_dimension_subject_windowStart: { fieldClass: REGEX_SEARCH_CLASS, dimension: dim, subject: subj, windowStart } },
-        create: { id: generateId(), fieldClass: REGEX_SEARCH_CLASS, dimension: dim, subject: subj, windowStart, used: used + 1n, expiresAt: new Date(windowStart.getTime() + windowMs + RETENTION_MS) },
+        where: { fieldClass_dimension_subject_windowStart: { fieldClass: fieldClass, dimension: dim, subject: subj, windowStart } },
+        create: { id: generateId(), fieldClass: fieldClass, dimension: dim, subject: subj, windowStart, used: used + 1n, expiresAt: new Date(windowStart.getTime() + windowMs + RETENTION_MS) },
         update: { used: used + 1n } });
     });
   } catch (error) {
     if (error instanceof RateLimited || error instanceof RateConfigurationError || !storeUnavailable(error)) throw error;
-    observe(REGEX_SEARCH_CLASS, 'store', 'ENFORCING');
+    observe(fieldClass, 'store', 'ENFORCING');
   }
 }
 

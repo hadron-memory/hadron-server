@@ -365,6 +365,7 @@ const GATE_CALLS: Record<string, number> = {
   'src/api/graphql/schema/resolvers.validationTaskSet.ts': 1,
   'src/controller/operations/assetMemoryWriteGate.ts': 1,
   'src/controller/operations/beginAssetUpload.ts': 1,
+  'src/controller/operations/chatTurn.ts': 1, // #1418: the chat's host memory, as sendChatMessage gates it
   'src/controller/operations/createAssetReferenceNode.ts': 1,
   'src/jobs/appRunDeps.ts': 1,
   'src/lib/resolveRegister.ts': 1,

@@ -87,13 +87,13 @@ export const hadronTeamSnapshot: RunToolDef = {
   execute: async (ctx, args) => {
     if (!isRunPrincipal(ctx.principal) || ctx.principal.appId !== ctx.run.appId || ctx.principal.clientId !== `run:${ctx.run.id}`) throw absent();
     // Derive authority from the principal; cursor/app-like data never grants reach.
+    // #5351: the roster read's budget (#4476) on every statement of the read. A Prisma transaction timeout does not
+    // cancel a running statement; this makes Postgres cancel it (57014, or the PG17 backstop's 25P04). The cancel fails
+    // the whole snapshot through the catch below (TEAM_SNAPSHOT_SOURCE_FAILED, nothing partial), and neither SQLSTATE is
+    // a serialization failure, so inRunTeamReadTx's retry does not run the cancelled read again. #6014: it is the
+    // transaction's first statement (`beforeAnchors`), so it also bounds the wait on the App's authority anchors.
     try { const result = await inRunTeamReadTx(ctx.principal, ctx.run.appId, () => { throw absent(); }, async (c, app) => {
       const p = parse(args, app.id);
-      // #5351: the roster read's budget (#4476) on every statement after the gate. A Prisma transaction timeout does not
-      // cancel a running statement; this makes Postgres cancel it (57014, or the PG17 backstop's 25P04). The cancel fails
-      // the whole snapshot through the catch below (TEAM_SNAPSHOT_SOURCE_FAILED, nothing partial), and neither SQLSTATE is
-      // a serialization failure, so inRunTeamReadTx's retry does not run the cancelled read again.
-      await applyTeamReadStatementBudget(c.db);
       const acquiredAt = new Date().toISOString();
       const count = await c.db.worker.count({ where: { appId: app.id, retiredAt: null } });
       // loadTeamRoster derives from the shared platform predicates, but enumerates the current roster. Bound it first.
@@ -151,7 +151,7 @@ export const hadronTeamSnapshot: RunToolDef = {
         result = page();
       }
       return result;
-    });
+    }, (tx) => applyTeamReadStatementBudget(tx));
       ctx.log(`hadron_team_snapshot: ${result.roster.length} roster rows, ${result.tasks.length} tasks${result.incompleteReason ? `, incomplete (${result.incompleteReason})` : ''}`);
       return result;
     } catch (e) {
