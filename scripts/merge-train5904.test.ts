@@ -536,6 +536,7 @@ describe('#5905 built-worktree test handoff', () => {
     const trainApi = { ...train, spawnRunner: r.run };
     const runnerStub = vi.fn(async (_command: string, _args: string[], opts: {cwd:string; report?:string}) => ({
       code: 0,
+      unhandledReport: opts.report ? '{"version":1,"unhandledErrors":0}' : undefined,
       report: opts.report ? JSON.stringify({ numTotalTests: 1, numFailedTests: 0, numFailedTestSuites: 0, testResults: [{ name: `${opts.cwd}/a.test.ts`, status: 'passed' }] }) : undefined,
     }));
     const output = vi.fn(), errors = vi.fn();
@@ -562,6 +563,7 @@ if [ "$1" = vitest ]; then
     shift
   done
   printf '{"numTotalTests":1,"numFailedTests":0,"numFailedTestSuites":0,"testResults":[{"name":"%s/a.test.ts","status":"passed","assertionResults":[{"status":"passed","fullName":"a"}]}]}' "$PWD" > "$report"
+  printf '{"version":1,"unhandledErrors":0}' > "$HADRON_TRAIN_UNHANDLED_FILE"
 fi
 exit 0
 `, { mode: 0o755 });
