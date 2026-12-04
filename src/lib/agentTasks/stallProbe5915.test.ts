@@ -185,13 +185,16 @@ describe('#5915 the liveness probe', () => {
     expect(lines.filter((l) => l.data?.authorSystem === true)).toHaveLength(1);
   });
 
-  it('(i) a shared or missing mention token is never probed, and nobody else is paged (local P2)', async () => {
+  it('(i) a shared or missing mention token is never probed, and nothing is posted that could page anyone (local P2)', async () => {
     await quietStalled('Anne!', 'anne-2'); // token "anne": shared with Anne
     await quietStalled('!!!', 'bang'); // no token: unaddressable
     await stalledWork(A, A.anne, 200);
     await driven(A, A.anne, ago(200));
     await taskStallTick(db, new Date());
     expect(await probes(A)).toEqual([]); // Anne's token is shared with "Anne!", so she is not probed either
+    // Nobody is paged: the chat holds no platform-authored line that mentions anyone.
+    const mentioning = (await db.node.findMany({ where: { messageChannelId: A.channel.id, nodeType: 'chat-message' } })).filter((n: any) => n.data?.authorSystem === true && (n.data?.mentions ?? []).length > 0);
+    expect(mentioning).toEqual([]);
   });
 
   it('(j) an unambiguous token is probed and addresses only that worker', async () => {
@@ -215,7 +218,7 @@ describe('#5915 the liveness probe', () => {
     expect((await probes(A))[0].content).toBe((await probes(B))[0].content);
   });
 
-  it(`(l) three passes at once post one probe (sec10 P3: the claim runs under the chat append lock, so this holds even without the per-worker advisory lock; that lock is defense in depth and its removal is an equivalent mutant)`, async () => {
+  it(`(l) three passes at once post one probe (sec10 P3: the CHAT APPEND LOCK, taken by postToChannelRoot around the claim, is what enforces one probe; the per-worker advisory lock is defense in depth and its removal is an equivalent mutant)`, async () => {
     await db.workerAvailability.create({ data: { workerId: A.anne.id, state: 'unavailable', reason: 'stalled', setBy: 'stall-rule', setAt: ago(200) } });
     const now = new Date();
     const posted = await Promise.all([probeStalledWorkers(db, now), probeStalledWorkers(db, now), probeStalledWorkers(db, now)]);
@@ -237,7 +240,17 @@ describe('#5915 the liveness probe', () => {
     });
     await holding;
     const probing = probeStalledWorkers(db, new Date());
-    await new Promise((r) => setTimeout(r, 400)); // the probe is now waiting at the lock
+    // The probe is now waiting at the name lock: poll for a session blocked on exactly lockWorkerNames' statement (the App row,
+    // FOR NO KEY UPDATE), not for any waiter, and not a sleep.
+    for (let i = 0; ; i++) {
+      const [{ n }] = await db.$queryRaw<{ n: bigint }[]>`
+        SELECT count(*) AS n FROM pg_stat_activity
+        WHERE datname = current_database() AND pid <> pg_backend_pid() AND wait_event_type = 'Lock'
+          AND query LIKE 'SELECT id FROM apps WHERE id = %FOR NO KEY UPDATE%'`;
+      if (n > 0n) break;
+      if (i > 200) throw new Error('the probe never reached the name lock');
+      await new Promise((r) => setTimeout(r, 25));
+    }
     release();
     await cast;
     expect(await probing).toBe(0);

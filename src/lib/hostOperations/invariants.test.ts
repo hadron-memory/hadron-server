@@ -64,7 +64,10 @@ describe('the invariants file', () => {
     // #4225: the terminal-shape CHECK is the file's last block and was widened by 20261115120000_worker_terminal_context, so
     // the old migration is compared with everything before that block, and the block with the new migration.
     const TASK_WRITE_LINES = "  -- #5810: a task write is recorded only when it is REFUSED (no host key is admitted at those doors), so it carries a code and no count.\n  (action <> 'task_write' OR (refused_code IS NOT NULL AND count IS NULL)) AND\n";
-    const asBefore5810 = (t: string) => t.replace(TASK_WRITE_LINES, '').replaceAll(", 'task_write'", '');
+    // #5815: the signing migration widens the same CHECK once more ('signing', and its null-count line); every older copy is compared without it.
+    const SIGNING_LINES = "  -- #5815: a signing use (a request or withdrawal of a node, grant or selection signature), admitted or refused, is never counted.\n  (action <> 'signing' OR count IS NULL) AND\n";
+    const asBefore5815 = (t: string) => t.replace(SIGNING_LINES, '').replaceAll(", 'signing'", '');
+    const asBefore5810 = (t: string) => asBefore5815(t).replace(TASK_WRITE_LINES, '').replaceAll(", 'task_write'", '');
     const block = "-- #2771 (proposed cor:agt:070:09) — a worker's stored terminal report";
     const head = source.slice(0, source.indexOf(block));
     expect(source.indexOf(block)).toBeGreaterThan(0);
@@ -128,7 +131,10 @@ describe('the invariants file', () => {
     expect(wakeAck.trim().endsWith(asBefore5810(check))).toBe(true);
     // #5810: the task_write migration carries the current CHECK.
     const taskWrite = readFileSync(new URL('../../../prisma/migrations/20261202140000_host_key_use_task_write/migration.sql', import.meta.url), 'utf8');
-    expect(taskWrite.trim().endsWith(check)).toBe(true);
+    expect(taskWrite.trim().endsWith(asBefore5815(check))).toBe(true);
+    // #5815: the signing migration carries the current CHECK.
+    const signing = readFileSync(new URL('../../../prisma/migrations/20261203210000_host_key_use_signing_action/migration.sql', import.meta.url), 'utf8');
+    expect(signing.trim().endsWith(check)).toBe(true);
     const post = readFileSync(new URL('../../../prisma/post-push.sql', import.meta.url), 'utf8');
     const at = post.indexOf('\\ir host-operation-invariants.sql');
     expect(at).toBeGreaterThan(post.indexOf('\\ir agent-task-matching-invariants.sql'));

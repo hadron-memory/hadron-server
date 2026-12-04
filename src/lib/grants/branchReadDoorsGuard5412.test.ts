@@ -125,17 +125,21 @@ describe('#5412 condition 5, part 1: every Query field and MCP tool is classifie
 // ── 2. Callers of the branch helpers ─────────────────────────────────────────────────────────────────────────────────────
 
 const HELPER_CALL = /\b(nodeBranchScopes|isBranchOnlyMemory|mcpNodeBranchScopes|mcpBranchPrefixesFor|grantReadReachDetailFor|appReadGrantReachDetail|branchNodeWhereArms|branchRestrictionWhere|branchAwareScopeWhere|branchSqlRows|branchSqlClause|branchAdmitsLoc)\s*\(/g;
-/** File → calls (definitions excluded by place: the defining modules are listed with their own internal uses). */
-const HELPER_CALLERS: Record<string, { n: number; because: string }> = {
-  'src/lib/grants/readGrant.ts': { n: 6, because: 'defines the detail judge; grantReadReachFor (every per-memory gate) reads `.whole` only' },
-  'src/lib/grants/branchRead.ts': { n: 7, because: 'defines the shared arm (JS, Prisma, SQL)' },
-  'src/lib/retrieval/postgres.ts': { n: 1, because: 'every retrieval leg carries NodeSqlFilter.branches (search, browse, totals, vector)' },
-  'src/api/graphql/schema/resolvers.helpers.ts': { n: 4, because: 'defines nodeBranchScopes / isBranchOnlyMemory' },
-  'src/api/graphql/schema/resolvers.query.node.ts': { n: 8, because: 'ADMITTED: node(ref) and findNodes' },
-  'src/api/graphql/schema/branchNodeFields.ts': { n: 1, because: 'NARROWS only: empties the derived Node fields of a branch-only node' },
-  'src/mcp/branchRead.ts': { n: 4, because: 'defines the MCP branch map' },
-  'src/mcp/server.ts': { n: 14, because: 'ADMITTED: hadron_get_node (incl. #5891: a branch-only claimant of an ambiguous prefix counts as read), hadron_get_nodes, hadron_list_nodes, hadron_find_nodes' },
-  'src/mcp/readProjection.ts': { n: 1, because: 'ADMITTED: the branch-read admission of loadCurrentReadProjection, which those tools share, moved unchanged from server.ts by hadron-server#46' },
+/**
+ * File → the calls it makes, PER HELPER (#5982 item 1: one total per file hid a door swapped for another helper, or a helper gaining
+ * one door while another lost one). A change to any helper's count in any file fails here until someone classifies it.
+ * Definitions are not excluded by syntax: the defining modules are listed with their own internal uses.
+ */
+const HELPER_CALLERS: Record<string, { calls: Record<string, number>; because: string }> = {
+  'src/lib/grants/readGrant.ts': { calls: { appReadGrantReachDetail: 3, branchAdmitsLoc: 1, grantReadReachDetailFor: 2 }, because: 'defines the detail judge; grantReadReachFor (every per-memory gate) reads `.whole` only' },
+  'src/lib/grants/branchRead.ts': { calls: { branchNodeWhereArms: 3, branchRestrictionWhere: 1, branchAwareScopeWhere: 1, branchSqlClause: 1, branchSqlRows: 1 }, because: 'defines the shared arm (JS, Prisma, SQL)' },
+  'src/lib/retrieval/postgres.ts': { calls: { branchSqlClause: 1 }, because: 'every retrieval leg carries NodeSqlFilter.branches (search, browse, totals, vector)' },
+  'src/api/graphql/schema/resolvers.helpers.ts': { calls: { nodeBranchScopes: 2, grantReadReachDetailFor: 1, isBranchOnlyMemory: 1 }, because: 'defines nodeBranchScopes / isBranchOnlyMemory' },
+  'src/api/graphql/schema/resolvers.query.node.ts': { calls: { nodeBranchScopes: 3, branchAdmitsLoc: 2, branchAwareScopeWhere: 1, branchRestrictionWhere: 1, branchSqlRows: 1 }, because: 'ADMITTED: node(ref) and findNodes' },
+  'src/api/graphql/schema/branchNodeFields.ts': { calls: { isBranchOnlyMemory: 1 }, because: 'NARROWS only: empties the derived Node fields of a branch-only node' },
+  'src/mcp/branchRead.ts': { calls: { mcpNodeBranchScopes: 1, grantReadReachDetailFor: 2, mcpBranchPrefixesFor: 1 }, because: 'defines the MCP branch map' },
+  'src/mcp/server.ts': { calls: { mcpNodeBranchScopes: 3, branchAdmitsLoc: 5, mcpBranchPrefixesFor: 4, branchNodeWhereArms: 2 }, because: 'ADMITTED: hadron_get_node (incl. #5891: a branch-only claimant of an ambiguous prefix counts as read), hadron_get_nodes, hadron_list_nodes, hadron_find_nodes' },
+  'src/mcp/readProjection.ts': { calls: { mcpBranchPrefixesFor: 1 }, because: 'ADMITTED: the branch-read admission of loadCurrentReadProjection, which those tools share, moved unchanged from server.ts by hadron-server#46' },
 };
 const walk = (dir: string): string[] => readdirSync(dir).flatMap((f) => {
   const p = join(dir, f);
@@ -163,7 +167,6 @@ describe('#5412 condition 5, part 2: only the admitted surfaces call the branch 
       const byName = helperCallsByName(readFileSync(p, 'utf8'));
       if (Object.keys(byName).length) found[p] = byName;
     }
-    const total = (byName: Record<string, number>) => Object.values(byName).reduce((x, y) => x + y, 0);
     const problems: string[] = [];
     for (const file of sorted([...Object.keys(found), ...Object.keys(HELPER_CALLERS)])) {
       const expected = HELPER_CALLERS[file];
@@ -171,12 +174,18 @@ describe('#5412 condition 5, part 2: only the admitted surfaces call the branch 
       if (!expected) {
         problems.push(`${file}: NEW caller of the branch helpers (${describeCalls(actual!)}); classify it in HELPER_CALLERS with the reason it may call them`);
       } else if (!actual) {
-        problems.push(`${file}: listed with ${expected.n} call(s) (${expected.because}) but now makes none; remove or update its HELPER_CALLERS entry`);
-      } else if (total(actual) !== expected.n) {
-        problems.push(`${file}: expected ${expected.n} call(s), found ${total(actual)} (${describeCalls(actual)}); ${expected.because}`);
+        problems.push(`${file}: listed with ${describeCalls(expected.calls)} (${expected.because}) but now makes none; remove or update its HELPER_CALLERS entry`);
+      } else if (describeCalls(actual) !== describeCalls(expected.calls)) {
+        problems.push(`${file}: expected ${describeCalls(expected.calls)}, found ${describeCalls(actual)}; ${expected.because}`);
       }
     }
     expect(problems, `branch-helper callers changed:\n${problems.join('\n')}`).toEqual([]);
+  });
+
+  it('a door swapped for another helper keeps the file total but changes the per-helper figure, so it is reported (#5982 item 1)', () => {
+    const was = describeCalls({ nodeBranchScopes: 2, branchAdmitsLoc: 1 });
+    expect(describeCalls(helperCallsByName('nodeBranchScopes(a); nodeBranchScopes(b); isBranchOnlyMemory(c);'))).not.toBe(was);
+    expect(describeCalls(helperCallsByName('nodeBranchScopes(a); nodeBranchScopes(b); branchAdmitsLoc(c);'))).toBe(was);
   });
 
   it('the report names the file: a synthetic extra call is attributed to its file and helper', () => {

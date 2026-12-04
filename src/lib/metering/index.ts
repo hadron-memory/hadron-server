@@ -431,6 +431,9 @@ export async function recordLlmUsage(
       usageKept = true;
       throw err;
     }
+    // `usageKept` means the create RESOLVED, not that the row is verified absent otherwise: a create that throws after its
+    // row committed (a connection lost after the commit) leaves it false, so the log says "usage NOT recorded" for a row
+    // that exists (#5575). The run is never failed either way (cor:dmo:170:09).
     usageKept = true;
     return event;
   } catch (err) {
