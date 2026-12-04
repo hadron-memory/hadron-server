@@ -4500,11 +4500,11 @@ export const typeDefs = `#graphql
   type HostKeyUse {
     id: ID!
     hostId: String!
-    "register, collect, report, availability, read (also, #5810, a read of the App's tasks, events, roster, usage or grants, or a search), (#1969) session: a refused session write (updateSession, endSession), or (#4292) an endAgentlessSession, accepted or refused, or (#1981) issue: a refused issueHostOperation; checkpoint: registerContextResetRecovery with checkpoint input (including replay/refusal); (#5810) task_write: a task write the key was refused (createAgentTask, a task mutation, linkDefectToPullRequest), always with a refusedCode; (#5814) mcp: an MCP tool call by an App key that no door of its own recorded, answered or refused, count null."
+    "register, collect, report, availability, read (also, #5810, a read of the App's tasks, events, roster, usage or grants, or a search), (#1969) session: a refused session write (updateSession, endSession), or (#4292) an endAgentlessSession, accepted or refused, or (#1981) issue: a refused issueHostOperation; checkpoint: registerContextResetRecovery with checkpoint input (including replay/refusal); (#5810) task_write: a task write the key was refused (createAgentTask, a task mutation, linkDefectToPullRequest), always with a refusedCode; (#5815) signing: a call of a signing write door (asking for or withdrawing a signature on a node, a grant or a selection), admitted or refused; a read of a signing request or its signature status is a read; the signing fields an operation selects (signature status, signing requests, a request's nodeUrn or signature) leave at most one read row for the whole operation, and none when a signing door of the same operation already recorded; (#5814) mcp: an MCP tool call by an App key that no door of its own recorded, answered or refused (its code, count null), including a call the SDK refused for invalid arguments or an unknown tool."
     action: String!
     "The operation a report was about."
     operationId: ID
-    "How many operations a collection returned, or workers a registration listed; (#5810) for a read, the rows it returned (a list or page its length, a single object 1, an empty or absent answer 0). Null for a refused task_write and for an mcp call."
+    "How many operations a collection returned, or workers a registration listed; (#5810) for a read, the rows it returned (a list or page its length, a single object 1, an empty or absent answer 0). Null for a refused task_write, for a signing use (admitted or refused), for an mcp call, and for the one read row an operation leaves for the signing fields it selected (the operation is the use; the row carries no count and must not be summed)."
     count: Int
     "#1881 — the refusal code when the server refused this use (e.g. APP_KEY_SCOPE_REQUIRED); null for a use that succeeded. A refused use is recorded too (hrn:node:hadronmemory.com:specs:cor:agt:070:07: every use)."
     refusedCode: String
@@ -14750,21 +14750,22 @@ export const typeDefs = `#graphql
     """
     The kill switch manual handle: PENDING/RUNNING to CANCELLED (hrn:node:hadronmemory.com:specs:cor:agt:010:02).
     'ref' is the run's id or its hrn:apprun URN (renamed from 'id', #4141).
-    A ref that cannot name a run is BAD_USER_INPUT; an unknown run answers
+    A ref that cannot name a run is BAD_USER_INPUT. An unknown run answers
     NOT_FOUND "Run not found.".
     A run of an App an organization owns is cancelled by an ADMIN of that
     organization or a platform admin: a caller who may read the run but is
-    neither gets FORBIDDEN, and anyone who may not read it gets NOT_FOUND,
-    as for a missing run.
+    neither gets FORBIDDEN.
     A run of an App a person owns (#5077,
     hrn:node:hadronmemory.com:specs:cor:dmo:050:12) is cancelled by
     whoever manages that App as themself (its owner or an owner-role member),
     with the full run returned, and by a platform admin, who gets the run with
     its content withheld: identity, owner, status, timestamps, budgets and
     spend are kept; every other field is null, except entryNodeUrn, which is
-    the empty string, and register, which is an empty list. Anyone who may read the run but not cancel it (the App's own key,
-    a member for their own run) gets FORBIDDEN; anyone who may not read it
-    gets NOT_FOUND, as for a missing run.
+    the empty string, and register, which is an empty list. A caller who may
+    read the run but not cancel it (the App's own key, a member for their own
+    run) gets FORBIDDEN.
+    On either kind of App, any other caller who may not read the run gets
+    NOT_FOUND, as for a missing run.
     """
     cancelAppRun(ref: ID!): AppRun!
 

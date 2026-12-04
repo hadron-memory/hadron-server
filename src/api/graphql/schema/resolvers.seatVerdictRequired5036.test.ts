@@ -16,6 +16,7 @@ vi.mock('../../../integrations/github/writeNodeToGit.js', () => ({ writeNodeToGi
 
 const M = resolvers.Mutation as Record<string, (...args: any[]) => Promise<any>>;
 const Q = settledTeamEventQueries(resolvers.Query, db) as Record<string, (...args: any[]) => Promise<any>>;
+useTeamEventHorizonTimeout(); // #6101: this file waits on the horizon, so it holds the horizon gate shared like the others.
 const H = 'a'.repeat(40), H2 = 'b'.repeat(40);
 const RECEIPT = 'https://example.test/pull/1#issuecomment-1';
 let owner: any, author: any, reviewer: any, other: any, manager: any, outsider: any, app: any, build: any, peter: any, sam: any, mo: any, agentId: string;
