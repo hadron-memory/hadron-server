@@ -113,6 +113,7 @@ import {
   isUserOwnedAppOwnerMember,
   userOwnedAppOwnerMemberWhere,
   orgAppOwnerMemberWhere,
+  liveOrgAppWhere,
   APP_OWNER_MEMBER_ROLE,
   safeCanonicalUrn,
   AGENT_INCLUDE,
@@ -576,7 +577,7 @@ export async function filterReadableAppRows<T extends {
             appId: { in: memberIds }, // #5636, #5761: a member of ANY role (the projection withholds what a plain member may not see)
             // live-App and current-member decided in the same statement; an organization's App also needs a live organization
             // (SEC10 P2-1: an org soft-delete does not cascade to its Apps). A user-owned App has no organization to test.
-            app: { deletedAt: null, OR: [{ ownerUserId: { not: null } }, { organization: { deletedAt: null } }] },
+            app: { deletedAt: null, OR: [{ ownerUserId: { not: null } }, liveOrgAppWhere()] },
           },
           select: { appId: true, role: true }, // #5965: the role says whether the admitting row is the App's owner role
         })).map((m) => [m.appId, m.role] as [string, string]),
