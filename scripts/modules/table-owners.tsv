@@ -100,7 +100,7 @@ MemoryNodeTotal	memory_node_totals	core	listed	ruling: each module counts its ow
 MemoryNodePending	memory_node_pending	core	listed	ruling: each module counts its own rows; the code that reads them sits in auth today
 AgentWebhook	agent_webhooks	platform	listed	
 McpSessionState	mcp_session_state	platform	ruled	one MCP client's selected App, memory, organization and scope, per user. A memory-only deployment needs the memory and organization selection
-UrnAlias	urn_aliases	platform	ruled	old URNs of organizations, memories, Agents, Apps and nodes in one table. auth and core code write it today and core resolves aliases, so both reach it through platform or a hook
+UrnAlias	urn_aliases	core	ruled	old URNs of organizations, memories, Agents, Apps and nodes in one table; core resolves them. auth writes a row when an organization or a user is renamed, and auth may not import core, so that write needs a hook core registers
 Scope	scopes	core	follows	
 ScopeMemory	scope_memories	core	follows	
 Channel	channels	platform	listed	
