@@ -64,9 +64,12 @@ describe('the invariants file', () => {
     // #4225: the terminal-shape CHECK is the file's last block and was widened by 20261115120000_worker_terminal_context, so
     // the old migration is compared with everything before that block, and the block with the new migration.
     const TASK_WRITE_LINES = "  -- #5810: a task write is recorded only when it is REFUSED (no host key is admitted at those doors), so it carries a code and no count.\n  (action <> 'task_write' OR (refused_code IS NOT NULL AND count IS NULL)) AND\n";
-    // #5815: the signing migration widens the same CHECK once more ('signing', and its null-count line); every older copy is compared without it.
+    // #5817: app_write widened the CHECK once more; every copy older than its migration is compared with it taken out.
+    const APP_WRITE_LINES = "  -- #5817: an App write is recorded only when it is REFUSED too (updateApp admits no key), so it carries a code and no count.\n  (action <> 'app_write' OR (refused_code IS NOT NULL AND count IS NULL)) AND\n";
+    const asBefore5817 = (t: string) => t.replace(APP_WRITE_LINES, '').replaceAll(", 'app_write'", '');
+    // #5815: the signing migration widened the same CHECK before #5817 ('signing', and its null-count line); every older copy is compared without it.
     const SIGNING_LINES = "  -- #5815: a signing use (a request or withdrawal of a node, grant or selection signature), admitted or refused, is never counted.\n  (action <> 'signing' OR count IS NULL) AND\n";
-    const asBefore5815 = (t: string) => t.replace(SIGNING_LINES, '').replaceAll(", 'signing'", '');
+    const asBefore5815 = (t: string) => asBefore5817(t).replace(SIGNING_LINES, '').replaceAll(", 'signing'", '');
     const asBefore5810 = (t: string) => asBefore5815(t).replace(TASK_WRITE_LINES, '').replaceAll(", 'task_write'", '');
     const block = "-- #2771 (proposed cor:agt:070:09) — a worker's stored terminal report";
     const head = source.slice(0, source.indexOf(block));
@@ -129,12 +132,17 @@ describe('the invariants file', () => {
     expect(sweep.trim().endsWith(beforeWakeAck)).toBe(true);
     const wakeAck = readFileSync(new URL('../../../prisma/migrations/20261201160000_host_key_use_wake_ack/migration.sql', import.meta.url), 'utf8');
     expect(wakeAck.trim().endsWith(asBefore5810(check))).toBe(true);
-    // #5810: the task_write migration carries the current CHECK.
+    // #5810: the task_write migration carries the CHECK as it was before #5815 and #5817.
     const taskWrite = readFileSync(new URL('../../../prisma/migrations/20261202140000_host_key_use_task_write/migration.sql', import.meta.url), 'utf8');
+    expect(check.includes(APP_WRITE_LINES) && check.includes(", 'app_write'")).toBe(true);
+    expect(check.includes(SIGNING_LINES) && check.includes(", 'signing'")).toBe(true);
     expect(taskWrite.trim().endsWith(asBefore5815(check))).toBe(true);
-    // #5815: the signing migration carries the current CHECK.
+    // #5815: the signing migration carries the CHECK as it was before #5817.
     const signing = readFileSync(new URL('../../../prisma/migrations/20261203210000_host_key_use_signing_action/migration.sql', import.meta.url), 'utf8');
-    expect(signing.trim().endsWith(check)).toBe(true);
+    expect(signing.trim().endsWith(asBefore5817(check))).toBe(true);
+    // #5817: the app_write migration carries the current CHECK.
+    const appWrite = readFileSync(new URL('../../../prisma/migrations/20261203220000_host_key_use_app_write/migration.sql', import.meta.url), 'utf8');
+    expect(appWrite.trim().endsWith(check)).toBe(true);
     const post = readFileSync(new URL('../../../prisma/post-push.sql', import.meta.url), 'utf8');
     const at = post.indexOf('\\ir host-operation-invariants.sql');
     expect(at).toBeGreaterThan(post.indexOf('\\ir agent-task-matching-invariants.sql'));

@@ -20,7 +20,7 @@ import { lockAgentTemplates, liveTemplates, type TemplateRow } from '../../../li
 import { AgentNotFoundError } from '../../../lib/entityRef/errors.js';
 import { isId } from '../../../lib/entityRef/shape.js';
 import {
-  type AgentManagementOp, absentAsWorkerRefusal, assertNoWorkerSessionAgentManagement, underWorkerSession,
+  type AgentManagementOp, absentAsWorkerRefusal, assertNoWorkerSessionAgentManagement, refuseRefusedSessionBinding, underWorkerSession,
 } from '../../../lib/auth/agentManagementWorkerSession.js';
 
 /** Most live templates one Agent declares. An Agent that wants more is describing something other than a heartbeat. */
@@ -96,7 +96,7 @@ async function writeAsAgentEditor<T>(
         throw new Error('Agent ownership changed; retry the template change');
       }
       await requireAgentAccess(txCtx, current, 'ADMIN');
-      assertNoWorkerSessionAgentManagement(op);
+      assertNoWorkerSessionAgentManagement(txCtx, op);
     },
     async (tx, txCtx) => {
       await lockAgentTemplates(tx, agent.id, 'exclusive');
@@ -144,7 +144,8 @@ export const agentTickerTemplateQueries = {
 
 export const agentTickerTemplateMutations = {
   createAgentTickerTemplate: async (_: unknown, { agentRef, input }: { agentRef: string; input: TemplateInput }, ctx: Context) => {
-    const agent = await absentAsWorkerRefusal('createAgentTickerTemplate', () => resolveReadableAgentRef(ctx, agentRef), isAgentAbsent);
+    refuseRefusedSessionBinding(ctx, 'createAgentTickerTemplate');
+    const agent = await absentAsWorkerRefusal(ctx, 'createAgentTickerTemplate', () => resolveReadableAgentRef(ctx, agentRef), isAgentAbsent);
     await requireAgentAccess(ctx, agent, 'ADMIN');
     const name = cleanName(input.name);
     const cadenceSeconds = checkCadence(input.cadenceSeconds);
@@ -178,7 +179,8 @@ export const agentTickerTemplateMutations = {
   updateAgentTickerTemplate: async (
     _: unknown, { id, expectedRevision, input }: { id: string; expectedRevision: number; input: TemplatePatch }, ctx: Context,
   ) => {
-    const { template: seen, agent } = await absentAsWorkerRefusal('updateAgentTickerTemplate', () => loadTemplate(ctx, id), isTemplateAbsent);
+    refuseRefusedSessionBinding(ctx, 'updateAgentTickerTemplate');
+    const { template: seen, agent } = await absentAsWorkerRefusal(ctx, 'updateAgentTickerTemplate', () => loadTemplate(ctx, id), isTemplateAbsent);
     await requireAgentAccess(ctx, agent, 'ADMIN');
     const data = patchFromInput(input);
     const reasonsGiven = input.reasons != null || input.alarmReasons != null;
@@ -207,7 +209,8 @@ export const agentTickerTemplateMutations = {
   },
 
   deleteAgentTickerTemplate: async (_: unknown, { id, expectedRevision }: { id: string; expectedRevision: number }, ctx: Context) => {
-    const { template: seen, agent } = await absentAsWorkerRefusal('deleteAgentTickerTemplate', () => loadTemplate(ctx, id), isTemplateAbsent);
+    refuseRefusedSessionBinding(ctx, 'deleteAgentTickerTemplate');
+    const { template: seen, agent } = await absentAsWorkerRefusal(ctx, 'deleteAgentTickerTemplate', () => loadTemplate(ctx, id), isTemplateAbsent);
     await requireAgentAccess(ctx, agent, 'ADMIN');
     await writeAsAgentEditor(ctx, agent, 'deleteAgentTickerTemplate', async (tx, txCtx) => {
       await tx.$queryRaw`SELECT id FROM agent_ticker_templates WHERE id = ${seen.id} FOR UPDATE`;
@@ -238,7 +241,7 @@ export const agentTickerTemplateFieldResolvers = {
     },
     /** False under a worker session, whose writes refuse whatever its holder may do (#3030), so no surface offers them. */
     viewerMayEditTickerTemplates: async (agent: AgentGate, _: unknown, ctx: Context) => {
-      if (underWorkerSession()) return false;
+      if (underWorkerSession(ctx)) return false;
       try {
         await requireAgentAccess(ctx, agent, 'ADMIN');
         return true;

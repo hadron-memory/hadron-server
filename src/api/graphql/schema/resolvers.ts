@@ -143,6 +143,7 @@ import { channelMutations, channelQueries, channelFieldResolvers } from './resol
 import { registerMutations, registerQueries, registerFieldResolvers, readStateQueries, readStateMutations } from './resolvers.register.js';
 import { appMutations } from './resolvers.mutation.app.js';
 import { chatMutations } from './resolvers.mutation.chat.js';
+import { judgeChatReply, runChatTurn } from '../../../controller/operations/chatTurn.js';
 import { sessionMutations } from './resolvers.mutation.session.js';
 import { slackMutations } from './resolvers.mutation.slack.js';
 import { telegramMutations } from './resolvers.mutation.telegram.js';
@@ -370,6 +371,9 @@ export const resolvers = {
     ...readStateMutations,
     ...appMutations,
     ...chatMutations,
+    // #1418: the server-owned chat turn and judge (src/controller/operations/chatTurn.ts).
+    runChatTurn: (_: unknown, args: { chatId: string; userMessage: string; clientKey: string }, ctx: Context) => runChatTurn(ctx, args),
+    judgeChatReply: (_: unknown, args: { chatId: string; messageId: string; criterion: string; clientKey: string }, ctx: Context) => judgeChatReply(ctx, args),
     ...sessionMutations,
     ...sessionRecoveryMutations,
     ...slackMutations,

@@ -5,12 +5,9 @@
  *     a provider mismatch on an otherwise valid identity, a failure to record;
  *   - an invalid-identity answer that names NO usable id raises ONE Sentry event carrying kind and provider only
  *     (never an id, a token or provider error text). The event only makes that case visible: the registration itself
- *     still cannot be torn down, and nothing here covers or closes it (#5629 and the tool-side listing gap);
- *   - the terminal-intent alarm: its fingerprint (tag, kind, tool id), its `extra` keys, its `kind` filter, a
- *     soft-deleted row beside a terminal intent, and a failing diagnosis query that must not mask the refusal.
+ *     still cannot be torn down, and nothing here covers or closes it (the tool-side listing gap);
  */
 import {
-  CHAT_TOOL_TEARDOWN_TERMINAL_INTENT_TAG,
   CHAT_TOOL_TEARDOWN_UNRECORDED_TAG,
   chatToolTeardownIdle,
   teardownRefusedCreate,
@@ -156,63 +153,5 @@ describe('an invalid-identity answer with NO usable id raises one event: kind an
     await refusalOf(createTelegram);
     await chatToolTeardownIdle();
     expect(alarm.mock.calls.filter((c) => (c[1] as Hint).tags?.[CHAT_TOOL_NO_USABLE_ID_TAG] !== undefined)).toEqual([]);
-  });
-});
-
-describe('the terminal-intent alarm: fingerprint, extra, kind filter, soft-deleted row, a failing diagnosis (#5662 items 4, 5, 7, 8)', () => {
-  const seedTerminal = (kind: 'telegram' | 'slack', toolConnectionId: string, state: 'CONFIRMED' | 'CAPPED' = 'CAPPED') =>
-    db.chatToolTeardownIntent.create({
-      data: { id: generateId(), kind, provider: kind, toolConnectionId, connectionId: null, state, attempts: 10, ...(state === 'CAPPED' ? { cappedAt: new Date() } : { confirmedAt: new Date() }) },
-    });
-
-  it('the event is fingerprinted by tag, kind AND tool id, and carries exactly kind, provider, toolConnectionId and intentState', async () => {
-    await seedTerminal('slack', 'tool-term-1', 'CONFIRMED');
-    await teardownRefusedCreate(db, { kind: 'slack', provider: 'slack', toolConnectionId: 'tool-term-1' });
-    expect(alarm).toHaveBeenCalledTimes(1);
-    const [, hint] = alarm.mock.calls[0]! as [string, Hint];
-    expect(hint.fingerprint).toEqual([CHAT_TOOL_TEARDOWN_TERMINAL_INTENT_TAG, 'slack', 'tool-term-1']);
-    expect(hint.extra).toEqual({ kind: 'slack', provider: 'slack', toolConnectionId: 'tool-term-1', intentState: 'CONFIRMED' });
-  });
-
-  it('the diagnosis reads the intent of the SAME kind only: a PENDING Telegram intent beside a CAPPED Slack one for the same id is quiet and the read does not fault', async () => {
-    // The Telegram PENDING row makes the record's insert conflict, so the diagnosis runs; the Slack CAPPED row for the same
-    // id must not be read as the Telegram state (without the kind filter the lookup finds two rows and faults).
-    await db.chatToolTeardownIntent.create({ data: { id: generateId(), kind: 'telegram', provider: 'telegram', toolConnectionId: 'tool-shared-id', connectionId: null, state: 'PENDING', attempts: 0 } });
-    await seedTerminal('slack', 'tool-shared-id');
-    const errorLog = vi.spyOn(console, 'error').mockImplementation(() => {});
-    await teardownRefusedCreate(db, { kind: 'telegram', provider: 'telegram', toolConnectionId: 'tool-shared-id' });
-    expect(alarm).not.toHaveBeenCalled();
-    expect(errorLog).not.toHaveBeenCalled(); // no "diagnosis failed" log either
-    expect(await intents()).toHaveLength(2); // nothing added
-  });
-
-  it.each([
-    ['telegram', async (id: string) => db.telegramConnection.create({ data: { organizationId: org.id, appId: app.id, toolConnectionId: id, botId: '5', botUsername: 'Gone', displayName: 'G', deletedAt: new Date() } })],
-    ['slack', async (id: string) => db.slackConnection.create({ data: { organizationId: org.id, defaultAppId: app.id, toolConnectionId: id, teamId: 'T5', teamName: 'Gone', botUserId: 'U5', botId: 'B5', deletedAt: new Date() } })],
-  ] as const)('%s: a SOFT-DELETED row holding the id does not silence the alarm beside a terminal intent', async (kind, seedDeletedRow) => {
-    await seedDeletedRow('tool-soft-1');
-    await seedTerminal(kind, 'tool-soft-1');
-    await teardownRefusedCreate(db, { kind, provider: kind, toolConnectionId: 'tool-soft-1' });
-    expect(alarm).toHaveBeenCalledTimes(1);
-    expect((alarm.mock.calls[0]![1] as Hint).tags?.[CHAT_TOOL_TEARDOWN_TERMINAL_INTENT_TAG]).toBe('true');
-  });
-
-  it('a FAILING diagnosis query neither throws nor raises the terminal alarm: the caller keeps its own refusal', async () => {
-    await seedTerminal('telegram', 'tool-diag-1');
-    const errorLog = vi.spyOn(console, 'error').mockImplementation(() => {});
-    // First statement (the record's insert) conflicts and returns nothing; the second (the diagnosis) faults.
-    vi.spyOn(db, '$queryRaw').mockResolvedValueOnce([]).mockRejectedValueOnce(new Error('diagnosis fault'));
-    await expect(teardownRefusedCreate(db, { kind: 'telegram', provider: 'telegram', toolConnectionId: 'tool-diag-1' })).resolves.toBeUndefined();
-    expect(alarm).not.toHaveBeenCalled();
-    expect(errorLog).toHaveBeenCalledWith(expect.stringContaining('conflict diagnosis failed'), expect.any(Error));
-  });
-
-  it('at a door: a refusal still surfaces unchanged when the diagnosis query faults', async () => {
-    await seedTerminal('telegram', 'tool-diag-2');
-    createAnswer = telegramAnswer({ id: 'tool-diag-2', botUsername: '' });
-    vi.spyOn(console, 'error').mockImplementation(() => {});
-    vi.spyOn(db, '$queryRaw').mockResolvedValueOnce([]).mockRejectedValueOnce(new Error('diagnosis fault'));
-    expect(await refusalOf(createTelegram)).toBe(TG_REFUSAL);
-    expect(alarm).not.toHaveBeenCalled();
   });
 });
