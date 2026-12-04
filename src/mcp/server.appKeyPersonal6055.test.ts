@@ -194,6 +194,23 @@ describe('#6055 personal App key reads', () => {
     },
   );
 
+  it('GraphQL list filters and pagination constrain the personal-key fold', async () => {
+    const ctx = keyCtx(app.id);
+    const ids = (page: { items: Array<{ id: string }> }) => page.items.map(m => m.id);
+    for (const filter of [{ memoryClasses: ['knowledge'] }, { visibility: 'PUBLIC' }, { sharedWithMe: true }, { ownedByMe: true }]) {
+      const page = await Q.memories(null, { filter }, ctx);
+      expect(ids(page)).not.toContain(own.id);
+      expect(ids(page)).not.toContain(shared.id);
+    }
+    const all = await Q.memories(null, { filter: { memoryClasses: ['personal'] } }, ctx);
+    expect(ids(all)).toEqual(expect.arrayContaining([own.id, shared.id]));
+    const first = await Q.memories(null, { filter: { memoryClasses: ['personal'] }, limit: 1, offset: 0 }, ctx);
+    const second = await Q.memories(null, { filter: { memoryClasses: ['personal'] }, limit: 1, offset: 1 }, ctx);
+    expect(first.total).toBe(all.total);
+    expect(second.total).toBe(all.total);
+    expect([...ids(first), ...ids(second)]).toEqual(ids(all).slice(0, 2));
+  });
+
   it('a share to the App owner is reachable by GraphQL URN and appears in the list', async () => {
     const ctx = keyCtx(app.id);
     expect((await Q.memory(null, { ref: `hrn:mem:${shared.urn}` }, ctx))?.id).toBe(shared.id);
