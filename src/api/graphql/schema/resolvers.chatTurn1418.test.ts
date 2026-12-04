@@ -12,6 +12,11 @@ import { generateId } from '../../../lib/id.js';
 import { encryptToken } from '../../../lib/tokenCrypto.js';
 import { serveEveryAgent } from '../../../test/servedBootPrompt.js';
 import { typeDefs } from './typeDefs.js';
+import { memoryMutations } from './resolvers.mutation.memory.js';
+import { generateDataKey } from '../../../lib/crypto.js';
+import { encryptNodeFieldsWithKey } from '../../../lib/nodeCrypto.js';
+import { encryptWithSecret } from '../../../test/encryptMemoryWithSecret.js';
+import { withTestOperationKey } from '../../../test/operationKey.js';
 
 vi.mock('../../../integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../../../integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));
@@ -605,5 +610,39 @@ describe('#1418 A9 — no platform-key fallback', () => {
     await db.memory.update({ where: { id: agent.systemMemoryId }, data: { organizationId: org.id, ownerUserId: null } });
     // Control: the same chat is served again once the Agent is the organization's.
     expect((await turn(ctxFor(alice.id), chatId, 'Hi', 'a9-control')).state).toBe('APPLIED');
+  });
+});
+
+describe('#1418 A5 — encrypting a memory leaves no plaintext stored answer behind', () => {
+  const PLAIN = { displayMessage: 'SYNTHETIC-PLAIN-ANSWER' };
+  const row = (chatRootNodeId: string, clientKey: string, result: unknown) => db.chatTurn.create({ data: {
+    id: generateId(), chatRootNodeId, userId: alice.id, kind: 'TURN', clientKey, state: 'APPLIED', result: result as never,
+  } });
+  const rootIn = (memoryId: string) => db.node.create({ data: { id: generateId(), memoryId, loc: 'chats:enc', name: 'enc', nodeType: 'record', content: 'x', data: {} } });
+
+  it('encryptMemory clears a plaintext answer, keeps one already sealed under the key, and keeps both rows', async () => {
+    const key = generateDataKey();
+    const memory = await db.memory.create({ data: { id: generateId(), organizationId: org.id, urn: `org-1418:enc-${generateId()}`, name: 'enc', class: 'private', userId: alice.id, createdBy: alice.id, userMemoryOfAgentId: agent.id } });
+    const root = await rootIn(memory.id);
+    const sealed = encryptNodeFieldsWithKey({ data: { displayMessage: 'already sealed' } }, key).data;
+    const plain = await row(root.id, 'plain', PLAIN);
+    const kept = await row(root.id, 'sealed', sealed);
+    await encryptWithSecret({}, { memoryRef: memory.id, dataKey: key.raw.toString('base64') }, { db, userId: alice.id, roles: ['ADMIN'], portalHumanUserId: alice.id } as Context);
+    expect(await db.chatTurn.findUniqueOrThrow({ where: { id: plain.id } })).toMatchObject({ result: null, state: 'APPLIED' });
+    expect((await db.chatTurn.findUniqueOrThrow({ where: { id: kept.id } })).result).toEqual(sealed);
+  });
+
+  it('anonymous promotion clears a plaintext answer in its own transaction, before the completion pass', async () => {
+    const key = generateDataKey();
+    const anonApp = await db.app.create({ data: { id: generateId(), name: 'promo1418', urn: `org-1418:promo-${generateId()}`, organizationId: org.id, identifyUserMethod: 'SECRET', createUserPermission: 'IMPLICIT', appAgents: { create: { agentId: agent.id } } } });
+    const memory = await db.memory.create({ data: { id: generateId(), organizationId: org.id, appId: anonApp.id, userMemoryOfAgentId: agent.id, userId: null, createdBy: null, class: 'app', anonymousExpiresAt: new Date(Date.now() + 86_400_000), urn: `org-1418:anon-${generateId()}`, name: 'anon' } });
+    const root = await rootIn(memory.id);
+    const plain = await row(root.id, 'plain', PLAIN);
+    // The completion pass that follows the promotion would clear it too: stub it, so only the promotion's own commit counts.
+    const completion = vi.spyOn(memoryMutations, 'encryptMemory').mockResolvedValue(undefined as never);
+    await withTestOperationKey(key.raw.toString('base64'), anonApp.id, () => resolvers.Mutation.linkMemoryToUser({}, { memoryRef: memory.id, externalUserId: 'promo-1418' } as never, { db, appId: anonApp.id, roles: [] } as Context));
+    expect(completion).toHaveBeenCalled();
+    expect((await db.memory.findUniqueOrThrow({ where: { id: memory.id } })).isEncrypted).toBe(true);
+    expect((await db.chatTurn.findUniqueOrThrow({ where: { id: plain.id } })).result).toBeNull();
   });
 });
