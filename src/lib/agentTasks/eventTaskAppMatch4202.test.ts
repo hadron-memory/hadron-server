@@ -16,8 +16,12 @@ import { endedAlarmEpisodeInstants, effectiveWindows, loadStallInputs, STALL_EVE
 import { pendingTaskWakes } from './taskWakes.js';
 import { loadTeamRoster } from './roster.js';
 import { resolvers, type Context } from '../../api/graphql/schema/resolvers.js';
+import { useTeamEventHorizonGate } from '../../test/teamEventHorizon.js';
 
 vi.mock('../../lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
+// #6127: the feed helper below waits on the horizon by hand, so the file holds the #6101 gate (no long transaction
+// anywhere on the instance while it runs).
+useTeamEventHorizonGate();
 
 const MIN = 60_000;
 const now = new Date();

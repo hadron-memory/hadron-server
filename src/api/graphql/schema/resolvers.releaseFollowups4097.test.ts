@@ -29,6 +29,7 @@ import { db } from '../../../integrations/db/client.js';
 import { cleanDb } from '../../../test/helpers.js';
 import { generateId } from '../../../lib/id.js';
 import { resolvers, type Context } from './resolvers.js';
+import { settleTeamEventHorizon, useTeamEventHorizonTimeout } from '../../../test/teamEventHorizon.js';
 
 vi.mock('../../../integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../../../lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
@@ -53,20 +54,11 @@ const stored = (id: string) => db.agentTask.findUniqueOrThrow({ where: { id } })
 const releaseEvents = (taskId: string) => db.agentTeamEvent.findMany({ where: { taskId, type: 'task.external-id-released' } });
 
 /**
- * Wait until every transaction that began before this call has ended: take a fresh transaction id, then poll until the
- * snapshot's xmin is past it. The changed-since read serves a change only once its transaction, and every older one,
- * is final; xmin is cluster-wide, so another vitest worker's open transaction on its own clone can hold it back briefly.
+ * Wait until every transaction that began before this call has ended (#6127: the shared helper, so the wait holds the
+ * #6101 gate, keeps its 20 s budget and names the holder when it runs out; xmin is instance-wide).
  */
-async function settle(): Promise<void> {
-  const [{ x }] = await db.$queryRaw<{ x: string }[]>`SELECT pg_current_xact_id()::text AS x`;
-  for (let i = 0; i < 200; i++) {
-    const [{ done }] = await db.$queryRaw<{ done: boolean }[]>`
-      SELECT pg_snapshot_xmin(pg_current_snapshot()) > ${x}::xid8 AS done`;
-    if (done) return;
-    await new Promise((r) => setTimeout(r, 50));
-  }
-  throw new Error('settle: an older transaction stayed open for 10s');
-}
+const settle = () => settleTeamEventHorizon(db);
+useTeamEventHorizonTimeout(); // 60 s per test, and the #6101 gate held for the file
 const changes = async (args: Record<string, unknown> = {}) => {
   await settle();
   return Q.agentTaskExternalIdChanges(null, { appRef: app.id, ...args }, ctx());
@@ -104,8 +96,7 @@ beforeEach(async () => {
   await db.appMember.create({ data: { appId: other.id, userId: owner.id, role: 'member' } });
 });
 
-// settle() may wait up to 10s for another transaction on the cluster to end, so the tests here get room for it.
-describe('#4097 (1): the id tiebreaker decides only within one transaction (Axel\'s deferred #4109 cases)', { timeout: 15_000 }, () => {
+describe('#4097 (1): the id tiebreaker decides only within one transaction (Axel\'s deferred #4109 cases)', () => {
   it('equal tx_id and equal created_at: a change whose id sorts before the release\'s id carries the released id', async () => {
     const t = await create({ externalId: X });
     const { low, high } = tieIds();
@@ -154,7 +145,7 @@ describe('#4097 (1): the id tiebreaker decides only within one transaction (Axel
 });
 
 describe('#4097 (2): two concurrent releases of one task (rides Proposed V87)', () => {
-  it('exactly one wins; the loser refuses TASK_EXTERNAL_ID_NONE with nothing written; one event, no id left', { timeout: 15_000 }, async () => {
+  it('exactly one wins; the loser refuses TASK_EXTERNAL_ID_NONE with nothing written; one event, no id left', async () => {
     const t = await create({ externalId: X });
     // Determinism (the #4194 LOCAL P2 fold): the task row is held FOR UPDATE on a connection of the test's own,
     // OUTSIDE the Prisma pool, before either call starts. Both calls then run their unlocked pre-reads and park
@@ -215,7 +206,7 @@ describe('#4097 (3): the batch read windows on an explicit offset like any list 
 });
 
 // settle() again: the changes read serves only committed-below-xmin rows.
-describe('#4097 (4): the changes read joins events to tasks App-tight (N14)', { timeout: 15_000 }, () => {
+describe('#4097 (4): the changes read joins events to tasks App-tight (N14)', () => {
   it('an event naming another App\'s task never enters this App\'s feed and never breaks the page', async () => {
     const mine = await create({ externalId: X });
     const foreign = await create({ externalId: Y }, other.id); // another App's task, holding Y
