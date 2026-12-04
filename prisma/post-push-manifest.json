@@ -88,6 +88,12 @@
   ],
   "post-push-owned": [
     {
+      "name": "chat_tool_teardown_intents_pending_uniq",
+      "kind": "unique-index",
+      "file": "post-push.sql",
+      "why": "Unique index declared in the raw-SQL corpus; its exact shape is retained there, including idempotent declarations of Prisma-modeled indexes."
+    },
+    {
       "name": "chk_actions_shape",
       "kind": "check-constraint",
       "file": "grant-invariants.sql",

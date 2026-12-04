@@ -106,14 +106,14 @@ describe('createTelegramConnection: the invalid-identity arm (#5618)', () => {
     expect(await db.telegramConnection.count()).toBe(0);
     await chatToolTeardownIdle();
     expect(deleteCalls('http://telegram-tool.test:8080')).toEqual(['http://telegram-tool.test:8080/connections/tool-inv-tg']);
-    const intent = await db.chatToolTeardownIntent.findUnique({ where: { kind_toolConnectionId: { kind: 'telegram', toolConnectionId: 'tool-inv-tg' } } });
+    const intent = await db.chatToolTeardownIntent.findFirst({ where: { kind: 'telegram', toolConnectionId: 'tool-inv-tg' }, orderBy: { createdAt: 'desc' } });
     expect(intent).toMatchObject({ state: 'PENDING', attempts: 1, connectionId: null, kind: 'telegram', provider: 'telegram' });
     // The sweep retries (clock past the first wait) once the tool answers success — the acceptance's retry path.
     plan.deleteStatus = 200;
     plan.deleteAnswer = '{"deleted":true}';
     const tick = await chatToolTeardownSweepTick(db, new Date(Date.now() + 6 * 60_000));
     expect(tick.confirmed).toBe(1);
-    expect((await db.chatToolTeardownIntent.findUnique({ where: { kind_toolConnectionId: { kind: 'telegram', toolConnectionId: 'tool-inv-tg' } } }))!).toMatchObject({ state: 'CONFIRMED' });
+    expect((await db.chatToolTeardownIntent.findFirst({ where: { kind: 'telegram', toolConnectionId: 'tool-inv-tg' }, orderBy: { createdAt: 'desc' } }))!).toMatchObject({ state: 'CONFIRMED' });
   });
 
   it('an unusable identity with NO usable id names no intent: the client logs it loudly, the refusal is unchanged, nothing is deleted', async () => {
@@ -155,13 +155,13 @@ describe('createSlackConnection: the invalid-identity arm (#5618)', () => {
     expect(await db.slackConnection.count()).toBe(0);
     await chatToolTeardownIdle();
     expect(deleteCalls('http://slack-tool.test:8080')).toEqual(['http://slack-tool.test:8080/connections/tool-inv-sl']);
-    const intent = await db.chatToolTeardownIntent.findUnique({ where: { kind_toolConnectionId: { kind: 'slack', toolConnectionId: 'tool-inv-sl' } } });
+    const intent = await db.chatToolTeardownIntent.findFirst({ where: { kind: 'slack', toolConnectionId: 'tool-inv-sl' }, orderBy: { createdAt: 'desc' } });
     expect(intent).toMatchObject({ state: 'PENDING', attempts: 1, connectionId: null, kind: 'slack', provider: 'slack' });
     plan.deleteStatus = 200;
     plan.deleteAnswer = '{"deleted":true}';
     const tick = await chatToolTeardownSweepTick(db, new Date(Date.now() + 6 * 60_000));
     expect(tick.confirmed).toBe(1);
-    expect((await db.chatToolTeardownIntent.findUnique({ where: { kind_toolConnectionId: { kind: 'slack', toolConnectionId: 'tool-inv-sl' } } }))!).toMatchObject({ state: 'CONFIRMED' });
+    expect((await db.chatToolTeardownIntent.findFirst({ where: { kind: 'slack', toolConnectionId: 'tool-inv-sl' }, orderBy: { createdAt: 'desc' } }))!).toMatchObject({ state: 'CONFIRMED' });
   });
 
   it('an unusable identity with NO usable id names no intent: the client logs it loudly, the refusal is unchanged, nothing is deleted', async () => {
