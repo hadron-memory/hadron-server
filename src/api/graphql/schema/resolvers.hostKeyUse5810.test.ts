@@ -16,7 +16,7 @@ import { APP_KEY_PREFIX, hashAppKey } from '../../../middleware/auth.js';
 import { joinHostForKey } from '../../../test/agentTeamHost.js';
 import { composeAppEventUrn } from '../../../lib/entityRef/appEventRef.js';
 import { resolvers, type Context } from './resolvers.js';
-import { recordedKeyCall, useCountOf } from '../../../lib/hostOperations/hostKey.js';
+import { countListOrOne, recordedKeyCall } from '../../../lib/hostOperations/hostKey.js';
 
 vi.mock('../../../integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../../../lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
@@ -242,9 +242,19 @@ describe('#5810 globalSearch records the number of hits it returned (0 for an em
     await Q.globalSearch({}, { query: 'T', entityTypes: ['agentTask'], orgRef: other.id }, keyCtx(hostKey));
     expect((await uses(hostKey.id)).map((r) => [r.action, r.count])).toEqual([['read', 0]]);
   });
-  it('a non-empty answer records its hit count, not 1 (useCountOf counts hits)', () => {
-    expect(useCountOf({ hits: [{}, {}, {}], total: 3 })).toBe(3);
-    expect(useCountOf({ hits: [], total: 0 })).toBe(0);
+  // #5988: the old pin here checked the removed property-name inference on a hand-made `{ hits }` object. A host key's
+  // task hits are dropped (#5803 F1), so through the door the key is served 0 hits even where tasks match: the door's
+  // own counter (`hits.length`) records the 0 it served, not 1 for the envelope.
+  it('matching tasks the key may not see: the 0 hits served are recorded as 0 (#5988: globalSearch\'s own counter counts hits)', async () => {
+    for (const title of ['Tidewater alpha', 'Tidewater beta', 'Tidewater gamma']) {
+      await M.createAgentTask({}, { input: { appRef: app.id, title, closeSessionWhenDone: false } }, { db, userId: manager.id, roles: ['READER'] } as Context);
+    }
+    await db.hostKeyUse.deleteMany({});
+    const out = await Q.globalSearch({}, { query: 'Tidewater', entityTypes: ['agentTask'], orgRef: org.id }, keyCtx(hostKey));
+    expect(await Q.globalSearch({}, { query: 'Tidewater', entityTypes: ['agentTask'], orgRef: org.id }, { db, userId: manager.id, roles: ['READER'] } as Context))
+      .toMatchObject({ hits: expect.arrayContaining([expect.anything()]) });
+    expect(out.hits.length).toBe(0);
+    expect((await uses(hostKey.id)).map((r) => [r.action, r.count, r.refusedCode])).toEqual([['read', 0, null]]);
   });
 });
 
@@ -304,7 +314,7 @@ describe('#5810 a refusal inside the call\'s own transaction keeps its record (t
   });
   it('a call that throws a plain Error (no code) still leaves one row with INTERNAL_SERVER_ERROR, and the Error is rethrown unchanged', async () => {
     const boom = new Error('database went away');
-    await expect(recordedKeyCall(db, { appKeyId: hostKey.id, appId: app.id }, 'read', () => Promise.reject(boom))).rejects.toBe(boom);
+    await expect(recordedKeyCall(db, { appKeyId: hostKey.id, appId: app.id }, 'read', () => Promise.reject(boom), countListOrOne)).rejects.toBe(boom);
     expect((await uses(hostKey.id)).map((r) => [r.action, r.count, r.refusedCode])).toEqual([['read', null, 'INTERNAL_SERVER_ERROR']]);
   });
 });

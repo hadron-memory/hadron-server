@@ -370,19 +370,14 @@ describe('subscribe / unsubscribe — the §5 matrix', () => {
     expect(await liveSubs(slow.id)).toHaveLength(0);
   });
 
-  it('R3: a worker subscribes itself only at or below the self-subscription cadence', async () => {
+  it('R3 (replaced by #5899, cor:agt:080:20): a worker subscribes itself at any cadence; an unheld worker is still closed to the self arm', async () => {
     const own = ctx(liamHolder.id);
-    await expectCode(asWorker(liam, () => subscribe(own, fast, liam)), 'SUBSCRIBE_CADENCE_NEEDS_HOLDER');
+    await expect(asWorker(liam, () => subscribe(own, fast, liam))).resolves.toBeTruthy();
     await expect(asWorker(liam, () => subscribe(own, slow, liam))).resolves.toBeTruthy();
-    // Its holder, as a person, may put it on the fast one.
-    await expect(subscribe(ctx(liamHolder.id), fast, liam)).resolves.toBeTruthy();
-    // A manager lowers the self-subscription cadence to 300 and the worker's own 300 s subscription succeeds.
     const mid = await createTicker(ctx(member.id), { name: 'Mid', cadenceSeconds: 300 });
-    await expectCode(asWorker(liam, () => subscribe(own, mid, liam)), 'SUBSCRIBE_CADENCE_NEEDS_HOLDER');
+    await expect(asWorker(liam, () => subscribe(own, mid, liam))).resolves.toBeTruthy();
     // An unheld worker has no holder behind its spend, so the self arm is closed to it altogether.
     await expectCode(asWorker(rook, () => subscribe(ctx(admin.id), mid, rook)), 'SUBSCRIBE_FORBIDDEN');
-    await setSettings(ctx(admin.id), { selfSubscribeCadenceSeconds: 300 });
-    await expect(asWorker(liam, () => subscribe(own, mid, liam))).resolves.toBeTruthy();
   });
 
   it('a worker may always unsubscribe itself, even from a ticker faster than its self limit', async () => {
@@ -479,14 +474,18 @@ describe('the may-subscribe-workers grant (N1, N2, Q13, Q14)', () => {
     expect(row).toMatchObject({ createdByWorkerId: anne.id, viaGrantPersonId: coordHolder.id });
     expect(row.viaGrantId).toBeTruthy();
     expect(await F.TickerSubscription.viaGrant(row)).toBe(true);
-    await expect(asWorker(anne, () => unsubscribe(anneCtx(), fast, liam))).resolves.toMatchObject({ announcement: 'POSTED' });
+    const viaGrant = await asWorker(anne, () => unsubscribe(anneCtx(), fast, liam));
+    expect(viaGrant).toMatchObject({ announcement: 'POSTED', exclusion: null });
+    // #5899: only the worker's OWN end is an opt-out; a grantee ending another worker leaves none.
+    expect(await db.workerTickerExclusion.count({ where: { workerId: liam.id } })).toBe(0);
     const ended = await db.tickerSubscription.findFirstOrThrow({ where: { tickerId: fast.id, workerId: liam.id } });
     expect(ended).toMatchObject({ endedReason: 'UNSUBSCRIBED', endedByWorkerId: anne.id, endedViaGrantPersonId: coordHolder.id });
   });
 
-  it('N1: it never reaches the grantee itself', async () => {
-    await expectCode(asWorker(anne, () => subscribe(anneCtx(), fast, anne)), 'SUBSCRIBE_CADENCE_NEEDS_HOLDER');
-    expect(await liveSubs(fast.id)).toHaveLength(0);
+  it('N1: it never reaches the grantee itself (#5899: the self arm admits it, never the grant, so no announcement)', async () => {
+    const r = await asWorker(anne, () => subscribe(anneCtx(), fast, anne));
+    expect(r.announcement).toBeNull();
+    expect(r.subscription).toMatchObject({ viaGrantId: null });
   });
 
   it('N1: it never changes wake settings, reportsTo or someone else\'s ticker', async () => {
@@ -705,12 +704,12 @@ describe('over the wire (SDL and resolvers agree)', () => {
 // ── Cycle 1: the reviews of 0ba6ede5 (Rook §10, Diego, the local seat) ────────
 
 describe('cycle 1 — a cadence or relevance edit re-runs the subscribe rule (R3)', () => {
-  it('a worker cannot speed up a ticker it subscribed itself to', async () => {
+  it('#5899 (replaces: a worker cannot speed up a ticker it subscribed itself to): a worker has no cadence limit on its own subscription, so it may', async () => {
     const own = ctx(liamHolder.id);
     const t = await asWorker(liam, () => createTicker(own, { name: 'Mine', cadenceSeconds: 600 }));
     await asWorker(liam, () => subscribe(own, t, liam));
-    await expectCode(asWorker(liam, () => M.updateTicker({}, { ref: t.id, input: { cadenceSeconds: 120 } }, own)), 'TICKER_CADENCE_NEEDS_CONSENT');
-    expect((await db.ticker.findUniqueOrThrow({ where: { id: t.id } })).cadenceSeconds).toBe(600);
+    await asWorker(liam, () => M.updateTicker({}, { ref: t.id, input: { cadenceSeconds: 120 } }, own));
+    expect((await db.ticker.findUniqueOrThrow({ where: { id: t.id } })).cadenceSeconds).toBe(120);
   });
 
   it('an owner cannot speed up a ticker past another worker\'s holder, and the refusal names the worker', async () => {

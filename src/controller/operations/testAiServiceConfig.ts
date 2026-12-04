@@ -281,7 +281,7 @@ export function aiConfigTestLimiterSize(): number {
 // ── Secrets never leave ──────────────────────────────────────────────────
 
 /** Every secret string a key may appear as in provider error text. */
-function secretsOf(rawKey: string | null): string[] {
+export function secretsOf(rawKey: string | null): string[] {
   if (!rawKey) return [];
   const out = [rawKey];
   try {

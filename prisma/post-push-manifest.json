@@ -88,6 +88,12 @@
   ],
   "post-push-owned": [
     {
+      "name": "chat_tool_teardown_intents_pending_uniq",
+      "kind": "unique-index",
+      "file": "post-push.sql",
+      "why": "Unique index declared in the raw-SQL corpus; its exact shape is retained there, including idempotent declarations of Prisma-modeled indexes."
+    },
+    {
       "name": "chk_actions_shape",
       "kind": "check-constraint",
       "file": "grant-invariants.sql",
@@ -1054,6 +1060,12 @@
       "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
     },
     {
+      "name": "chk_worker_ticker_exclusions_shape",
+      "kind": "check-constraint",
+      "file": "worker-ticker-exclusion-invariants.sql",
+      "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
+    },
+    {
       "name": "chk_worker_wake_settings_shape",
       "kind": "check-constraint",
       "file": "ticker-invariants.sql",
@@ -2011,6 +2023,12 @@
       "name": "worker_reference_targets_1162",
       "kind": "function",
       "file": "worker-reference-invariants.sql",
+      "why": "Function created and owned by the raw-SQL corpus; lives outside the Prisma schema entirely."
+    },
+    {
+      "name": "worker_ticker_exclusion_same_app",
+      "kind": "function",
+      "file": "worker-ticker-exclusion-invariants.sql",
       "why": "Function created and owned by the raw-SQL corpus; lives outside the Prisma schema entirely."
     },
     {
@@ -3442,6 +3460,18 @@
       "why": "Trigger wiring an invariant to its table; lives outside the Prisma schema entirely."
     },
     {
+      "name": "worker_ticker_exclusions.trg_worker_ticker_exclusions_same_app",
+      "kind": "trigger",
+      "file": "worker-ticker-exclusion-invariants.sql",
+      "why": "Trigger wiring an invariant to its table; lives outside the Prisma schema entirely."
+    },
+    {
+      "name": "worker_ticker_exclusions.worker_reference_fence_1162",
+      "kind": "trigger",
+      "file": "worker-ticker-exclusion-invariants.sql",
+      "why": "Trigger wiring an invariant to its table; lives outside the Prisma schema entirely."
+    },
+    {
       "name": "worker_wake_acks.worker_reference_fence_1162",
       "kind": "trigger",
       "file": "worker-reference-invariants.sql",
@@ -3808,6 +3838,12 @@
       "why": "Unique index declared in the raw-SQL corpus; its exact shape is retained there, including idempotent declarations of Prisma-modeled indexes."
     },
     {
+      "name": "sessions_user_handle_open_uniq",
+      "kind": "unique-index",
+      "file": "post-push.sql",
+      "why": "Unique index declared in the raw-SQL corpus; its exact shape is retained there, including idempotent declarations of Prisma-modeled indexes."
+    },
+    {
       "name": "slack_connections_org_team_active_uniq",
       "kind": "unique-index",
       "file": "post-push.sql",
@@ -3889,6 +3925,12 @@
       "name": "users_handle_lower_uniq",
       "kind": "unique-index",
       "file": "post-push.sql",
+      "why": "Unique index declared in the raw-SQL corpus; its exact shape is retained there, including idempotent declarations of Prisma-modeled indexes."
+    },
+    {
+      "name": "worker_ticker_exclusions_live_uniq",
+      "kind": "unique-index",
+      "file": "worker-ticker-exclusion-invariants.sql",
       "why": "Unique index declared in the raw-SQL corpus; its exact shape is retained there, including idempotent declarations of Prisma-modeled indexes."
     },
     {

@@ -1,5 +1,5 @@
 import { refuseSeatFinishWithoutVerdict } from '../../../lib/agentTasks/seatVerdictGate.js';
-import { TASK_END_CONDITIONS, endConditionName, endConditionUnmet, storedEndConditions, type TaskEndCondition } from '../../../lib/agentTasks/endConditions.js';
+import { TASK_END_CONDITIONS, endConditionName, endConditionFromName, endConditionUnmet, storedEndConditions, type StoredTaskEndCondition } from '../../../lib/agentTasks/endConditions.js';
 import { unmetEndConditions } from './resolvers.prProtocol.js';
 import { hasUnstorableJsonText } from '../../../lib/agentTasks/references.js';
 import { appendAppActionEvent } from '../../../lib/agentTasks/events.js';
@@ -94,6 +94,7 @@ import {
 } from '../../../lib/agentTasks/runSettings.js';
 import { GraphQLError } from 'graphql';
 import { Prisma, type PrismaClient } from '../../../generated/prisma/index.js';
+import { lockWakeBudget } from '../../../lib/tickers/dueWakes.js';
 import { tickBatch } from './tickBatch.js';
 import { type Context, isAppParticipant, clampListTake, LIST_PAGE_MAX, withoutRequestCaches, pageArgs, pageEnvelope, loadAppUrn } from './resolvers.helpers.js';
 import { resolveAppRef } from '../../../lib/entityRef/appRef.js';
@@ -121,7 +122,7 @@ import { withAuthorizedTx } from './authorizedTx.js';
 import { currentActor } from '../../../lib/requestActor.js';
 import { touchSessionIfLive } from '../../../lib/sessionActivity.js';
 import { appKeyCaller, refuseSessionBound } from '../../../lib/appKeyScopes/scopes.js';
-import { keyHostId, recordedKeyCall } from '../../../lib/hostOperations/hostKey.js';
+import { countListOrOne, keyHostId, recordedKeyCall } from '../../../lib/hostOperations/hostKey.js';
 import { launchForAssignment } from '../../../lib/hostOperations/launch.js';
 import { requestSessionEnd } from '../../../lib/hostOperations/sessionEnd.js';
 import { lockWorkersForAssignment } from '../../../lib/agentTasks/workerLock.js';
@@ -401,8 +402,17 @@ async function keyMayReadApp(ctx: Context, app: TaskApp): Promise<boolean> {
 export { runMayReadTeam };
 
 /** The callback projection stays under shared authority anchors in one coherent view; later GraphQL fields re-gate separately. */
-export async function inRunTeamReadTx<T>(ctx: Context, appId: string, onGone: () => T, body: (c: Context, app: TaskApp) => Promise<T>): Promise<T> {
-  return retryOnSerializationFailure(() => inAnchoredAppTx(ctx, appId, onGone, async (c, app) => await runMayReadTeam(c, app) ? body(c, app) : onGone(), true));
+export async function inRunTeamReadTx<T>(
+  ctx: Context, appId: string, onGone: () => T, body: (c: Context, app: TaskApp) => Promise<T>,
+  /**
+   * #6014: run as the first statement of the transaction, before it waits on the App's authority anchors (as
+   * `withReadableApp`'s `beforeAnchors`, #5045). The budgeted run reads (`withRosterAppRead`'s run arm,
+   * `hadron_team_snapshot`) pass `applyTeamReadStatementBudget` here, so the budget also bounds the anchor wait: Prisma's
+   * interactive timeout does not cancel an in-flight lock statement. Unset changes nothing.
+   */
+  beforeAnchors?: (tx: Prisma.TransactionClient) => Promise<void>,
+): Promise<T> {
+  return retryOnSerializationFailure(() => inAnchoredAppTx(ctx, appId, onGone, async (c, app) => await runMayReadTeam(c, app) ? body(c, app) : onGone(), true, undefined, beforeAnchors));
 }
 
 /**
@@ -547,18 +557,26 @@ export async function withReadableApp<T>(
   opts: {
     coherent?: boolean;
     /**
-     * #5045 (#5932 BLIND F1): the KEY arm only — run as the first statement of the key's transaction, before it waits
-     * on the App's authority anchors, so a transaction-local statement budget covers that wait too (Prisma's interactive
-     * timeout does not cancel an in-flight lock statement). Unset (every caller but teamHealth's key arm) changes nothing.
+     * #5045 (#5932 BLIND F1), #6014: the KEY arm and the RUN arm — run as the first statement of the arm's anchored
+     * transaction, before it waits on the App's authority anchors, so a transaction-local statement budget covers that
+     * wait too (Prisma's interactive timeout does not cancel an in-flight lock statement). The person arm takes no
+     * anchors and ignores it. Unset (every caller but teamHealth's key arm and `withRosterAppRead`'s run arm) changes
+     * nothing.
      */
     beforeAnchors?: (tx: Prisma.TransactionClient) => Promise<void>;
+    /**
+     * #5988 (cor:agt:070:07, the `HostKeyUse.count` SDL description): the KEY arm only — how many rows `body`'s answer
+     * carried, for the host-key use record. Unset is {@link countListOrOne} (a list its length, one object 1, absent 0);
+     * a door whose answer is a page or holds several lists MUST pass its own, because only the door knows its rows.
+     */
+    countOf?: (answer: T) => number;
   } = {},
 ): Promise<T> {
   if (isRunPrincipal(ctx) && !ctx.userId && allowRun) {
     let id: string;
     try { ({ id } = await resolveAppRef(ctx.db, appRef)); } catch (e) { if (isAppRefResolutionFailure(e)) throw appNotFound(appRef); throw e; }
     if (id !== ctx.appId) throw appNotFound(appRef);
-    return inRunTeamReadTx(ctx, id, () => { throw appNotFound(appRef); }, body);
+    return inRunTeamReadTx(ctx, id, () => { throw appNotFound(appRef); }, body, opts.beforeAnchors);
   }
   const key = appKeyCaller(ctx);
   if (!key) {
@@ -580,7 +598,7 @@ export async function withReadableApp<T>(
     }
     if (appId !== key.appId) throw appNotFound(appRef);
     return inKeyReadTx(ctx, appId, () => { throw appNotFound(appRef); }, body, keyTxTimeoutMs, opts.coherent === true, opts.beforeAnchors);
-  });
+  }, opts.countOf ?? countListOrOne);
 }
 
 /**
@@ -703,6 +721,8 @@ export async function withReadableTask<T>(
   taskRef: string,
   body: (c: Context, r: { task: TaskRow; app: TaskApp }) => Promise<T>,
   allowRun = false,
+  /** #5988: the key arm's count of the rows the answer carried (see `withReadableApp`'s `opts.countOf`); unset is {@link countListOrOne}. */
+  countOf: (answer: T | null) => number = countListOrOne,
 ): Promise<T | null> {
   if (isRunPrincipal(ctx) && !ctx.userId) {
     if (!allowRun || !ctx.appId) return null;
@@ -728,7 +748,7 @@ export async function withReadableTask<T>(
       const task = await txCtx.db.agentTask.findUnique({ where: { id: taskId } });
       return task && task.appId === app.id ? body(txCtx, { task, app }) : null;
     });
-  });
+  }, countOf);
 }
 
 /** Is the actor this party? A person never matches a worker party, nor the reverse. */
@@ -1229,6 +1249,8 @@ export async function inTaskWriteTx<T>(
      * other task write keeps the liveness check.
      */
     allowUninstalledApp?: boolean;
+    /** #5899: take the App's wake-budget lock before the worker rows (wake issuance's order: budget, then worker). */
+    wakeBudgetLock?: boolean;
   } = {},
 ): Promise<T> {
   const anchors: AuthorityAnchor[] = [
@@ -1283,6 +1305,7 @@ export async function inTaskWriteTx<T>(
           if (ctx.userId) {
             await tx.$queryRaw`SELECT 1 FROM app_members WHERE app_id = ${app.id} AND user_id = ${ctx.userId} FOR SHARE`;
           }
+          if (options.wakeBudgetLock) await lockWakeBudget(tx, app.id);
           if (workerId) await tx.$queryRaw`SELECT 1 FROM workers WHERE id = ${workerId} FOR SHARE`;
         },
       },
@@ -1455,7 +1478,7 @@ async function insertTask(
     /** #5910: validated by the caller ({@link finishWithChildInput}); default false. */
     finishWithChild?: boolean;
     /** #4856: validated by the caller ({@link endConditionsInput}); default none. */
-    endConditions?: TaskEndCondition[];
+    endConditions?: StoredTaskEndCondition[];
     requirements: Prisma.InputJsonObject | null; owner: TaskParty; assignee: TaskParty | null;
     /** #4291: already validated against `requirements` by the caller; set only here, at creation. */
     runSettings?: TaskRunSettings | null;
@@ -1720,7 +1743,7 @@ type PreparedCreate = {
   /** #5910: the finishWithChild flag this create sets. */
   finishWithChild: boolean;
   /** #4856: the end conditions this create states. */
-  endConditions: TaskEndCondition[];
+  endConditions: StoredTaskEndCondition[];
   status: 'backlog' | 'pending';
   /** #2198: advice decided inside the write transaction, filed after it commits. */
   warn: TaskWarningCode[];
@@ -2954,15 +2977,15 @@ function finishWithChildInput(value: unknown): boolean {
  * #4856: the endConditions input as stored words. Omitted, null or [] states none (how an update clears them); a list
  * of TaskEndCondition names, each at most once; anything else is refused before any write.
  */
-function endConditionsInput(value: unknown): TaskEndCondition[] {
+function endConditionsInput(value: unknown): StoredTaskEndCondition[] {
   if (value == null) return [];
   if (!Array.isArray(value)) throw badInput('endConditions must be a list.');
   const words = value.map((v) => {
-    const word = typeof v === 'string' && /^[A-Z_]+$/.test(v) ? v.toLowerCase() : null;
-    if (!word || !(TASK_END_CONDITIONS as readonly string[]).includes(word)) {
+    const word = endConditionFromName(v);
+    if (!word) {
       throw badInput(`endConditions items must be one of ${TASK_END_CONDITIONS.map(endConditionName).join(', ')}.`);
     }
-    return word as TaskEndCondition;
+    return word;
   });
   if (new Set(words).size !== words.length) throw badInput('endConditions must not repeat a condition.');
   return TASK_END_CONDITIONS.filter((c) => words.includes(c));
@@ -3417,7 +3440,7 @@ export const agentTaskQueries = {
     const items = take === 0 ? [] : await c.db.agentTask.findMany({ omit: { resultFindings: true }, where, orderBy: AGENT_TASK_LIST_ORDER, take, skip });
     const total = await c.db.agentTask.count({ where });
     return pageEnvelope(items, total, skip);
-    }, true, undefined, { coherent: true }),
+    }, true, undefined, { coherent: true, countOf: (page) => page.items.length }),
 
   /**
    * A task and every task below it, root first then by creation. Null when the
@@ -3471,7 +3494,7 @@ export const agentTaskQueries = {
       const events = rows.slice(0, take);
       const hasMore = rows.length > take;
       return { events, hasMore, nextCursor: hasMore ? events[events.length - 1]!.id : null };
-    }),
+    }, false, undefined, { countOf: (page) => page.events.length }),
 
   /**
    * #4084 (hrn:node:hadronmemory.com:specs:cor:agt:120, minimal write-back): what changed on the App's tasks that carry
@@ -3562,7 +3585,7 @@ export const agentTaskQueries = {
         task: byId.get(r.taskId)!,
       }));
       return { changes, hasMore, nextCursor: hasMore ? rows[take - 1]!.id : null };
-    }),
+    }, false, undefined, { countOf: (page) => page.changes.length }),
 };
 
 /** #4316 item 4: exported so the parity pin (resolvers.teamEventCursor4098.test.ts) can tie its filter cases to these keys. */

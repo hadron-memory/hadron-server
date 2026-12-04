@@ -55,7 +55,7 @@ const telegram = (organizationId: string, appId: string, tool: string) => db.tel
   data: { organizationId, appId, toolConnectionId: tool, botId: `bot-${tool}`, botUsername: `bot_${tool}`, displayName: tool } });
 const slack = (organizationId: string, defaultAppId: string, tool: string) => db.slackConnection.create({
   data: { organizationId, defaultAppId, toolConnectionId: tool, teamId: `T-${tool}`, teamName: tool, botUserId: `U-${tool}`, botId: `B-${tool}` } });
-const intentOf = (kind: 'telegram' | 'slack', tool: string) => db.chatToolTeardownIntent.findUniqueOrThrow({ where: { kind_toolConnectionId: { kind, toolConnectionId: tool } } });
+const intentOf = (kind: 'telegram' | 'slack', tool: string) => db.chatToolTeardownIntent.findFirstOrThrow({ where: { kind, toolConnectionId: tool }, orderBy: { createdAt: 'desc' } });
 const intentCount = () => db.chatToolTeardownIntent.count();
 /** The teardown is fire-and-forget after commit: let the microtask queue run before reading the calls. */
 const settle = () => chatToolTeardownIdle();

@@ -76,6 +76,19 @@ export class LlmInvocationError extends Error {
 }
 
 /**
+ * #1418 (Holger's ruling 2, 2026-11-11): the call left the server and its outcome is not known: it timed out, was
+ * aborted, or the connection failed with no HTTP status. The provider may have answered and charged, so the caller
+ * records the attempt as UNKNOWN and never sends it again. A provider answer that carries a status is an ordinary
+ * {@link LlmInvocationError}; a local refusal before any request is one too.
+ */
+export class LlmOutcomeUnknownError extends LlmInvocationError {
+  constructor(provider: string, options?: ErrorOptions) {
+    super('The model call ended without a known outcome (it timed out or the connection was lost).', provider, true, options);
+    this.name = 'LlmOutcomeUnknownError';
+  }
+}
+
+/**
  * Build the model a call would use, WITHOUT calling it: every local refusal
  * `modelFor` makes (a malformed Bedrock key, a keyless config it won't run, an
  * unknown provider) surfaces here as the same LlmInvocationError, with no
@@ -682,4 +695,108 @@ export async function generateText(
       { cause: err },
     );
   }
+}
+
+/** #1418: one message of a server-owned chat turn's history, oldest first. */
+export interface ChatTurnMessage {
+  role: 'user' | 'assistant';
+  content: string;
+}
+
+export interface ChatTurnRequest {
+  system: string;
+  messages: ChatTurnMessage[];
+  maxTokens: number;
+  timeoutMs: number;
+  /** The respond tool, or null when the turn offers none (no stage, or a provider that cannot be offered tools). */
+  tools: ReadonlyArray<{ name: string; description: string; parameters: unknown }> | null;
+  toolChoice: 'auto' | { type: 'tool'; toolName: string } | null;
+}
+
+/**
+ * #1418 — the server-owned chat turn's ONE model call: system text, the bounded history and at most the one `respond`
+ * tool, through the same model construction, endpoint guard and call settings as every other call (`modelFor`,
+ * `callSettingsFor`). No tool is executed and there is no loop; zero retries and a hard deadline.
+ *
+ * Errors: a local refusal (no key, a malformed key, an unknown provider) and a provider answer with an HTTP status are an
+ * {@link LlmInvocationError}; a timeout, an abort or a failure with no status is {@link LlmOutcomeUnknownError}, because
+ * the request may have reached the provider.
+ */
+export async function generateChatTurn(resolved: ResolvedAiConfig, req: ChatTurnRequest): Promise<ChatProbeResult> {
+  const { provider, model } = resolved.config;
+  const { settings } = callSettingsFor(resolved.config, req.maxTokens);
+  // Built before the call, outside the classification below: a local refusal sent nothing, so it is never UNKNOWN.
+  const languageModel = modelFor(resolved);
+  const sdkTools = req.tools
+    ? Object.fromEntries(req.tools.map((def) => [
+        def.name,
+        aiTool({ description: def.description, inputSchema: jsonSchema<Record<string, unknown>>(def.parameters as never) }),
+      ]))
+    : null;
+  try {
+    const out = await aiGenerateText({
+      model: languageModel,
+      ...(req.system ? { system: req.system } : {}),
+      messages: req.messages.map((m) => ({ role: m.role, content: m.content })),
+      ...(sdkTools ? { tools: sdkTools, ...(req.toolChoice ? { toolChoice: req.toolChoice } : {}) } : {}),
+      ...settings,
+      abortSignal: AbortSignal.timeout(req.timeoutMs),
+      maxRetries: 0,
+    });
+    return {
+      text: out.text,
+      calls: out.toolCalls.map((c) => ({
+        name: c.toolName,
+        input: (c as { input?: unknown }).input,
+        invalid: (c as { invalid?: boolean }).invalid === true,
+      })),
+      tokensIn: out.usage?.inputTokens ?? 0,
+      tokensOut: out.usage?.outputTokens ?? 0,
+      outputLimitReached: out.finishReason === 'length',
+    };
+  } catch (err) {
+    if (err instanceof LlmInvocationError) throw err;
+    throw classifyCallFailure(err, provider, model);
+  }
+}
+
+/** #1418: the judge's call, as {@link generateText} but with the turn's outcome classification. */
+export async function generateJudgeText(resolved: ResolvedAiConfig, req: LlmRequest & { timeoutMs: number }): Promise<LlmResult> {
+  const { provider, model } = resolved.config;
+  const { settings, knobs } = callSettingsFor(resolved.config, req.maxTokens);
+  const languageModel = modelFor(resolved);
+  try {
+    const out = await aiGenerateText({
+      model: languageModel,
+      ...(req.system ? { system: req.system } : {}),
+      prompt: req.prompt,
+      ...settings,
+      abortSignal: AbortSignal.timeout(req.timeoutMs),
+      maxRetries: 0,
+    });
+    return {
+      text: out.text,
+      tokensIn: out.usage?.inputTokens ?? 0,
+      tokensOut: out.usage?.outputTokens ?? 0,
+      provider,
+      model,
+      knobs: withAdapterWarnings(knobs, out.warnings),
+    };
+  } catch (err) {
+    if (err instanceof LlmInvocationError) throw err;
+    throw classifyCallFailure(err, provider, model);
+  }
+}
+
+/**
+ * #1418: a failure with an HTTP status is the provider's answer (FAILED); anything else (a timeout, an abort, a dropped
+ * connection) may have reached the provider, so its outcome is unknown. The provider's text is kept only as the cause,
+ * for the caller to drop: it can carry an echoed key.
+ */
+function classifyCallFailure(err: unknown, provider: string, model: string): LlmInvocationError {
+  const status = (err as { statusCode?: unknown; status?: unknown } | null)?.statusCode ?? (err as { status?: unknown } | null)?.status;
+  if (typeof status === 'number') {
+    return new LlmInvocationError(`LLM call failed (${provider}/${model}) with status ${status}.`, provider, status === 429 || status >= 500, { cause: err });
+  }
+  return new LlmOutcomeUnknownError(provider, { cause: err });
 }

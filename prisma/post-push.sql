@@ -184,6 +184,12 @@ CREATE UNIQUE INDEX IF NOT EXISTS telegram_connections_app_active_uniq
 CREATE UNIQUE INDEX IF NOT EXISTS telegram_connections_bot_active_uniq
   ON telegram_connections (bot_id) WHERE deleted_at IS NULL;
 
+-- ─── #5857 session handle ────────────────────────────────────────────────
+-- One friendly handle per user among OPEN sessions (Prisma cannot model the WHERE clause). Synced with the
+-- 20261202140000_session_handle_selections migration.
+CREATE UNIQUE INDEX IF NOT EXISTS sessions_user_handle_open_uniq
+  ON sessions (user_id, handle) WHERE handle IS NOT NULL AND ended_at IS NULL AND deleted_at IS NULL;
+
 -- ─── 036-ai-service-config ──────────────────────────────────────────────
 -- A config belongs to exactly one owner (HadronServer / Organization /
 -- App / Agent). Synced with the 036 migration and src/test/globalSetup.ts.
@@ -1187,6 +1193,13 @@ ALTER TABLE chat_tool_teardown_intents DROP CONSTRAINT IF EXISTS chk_chat_tool_t
 ALTER TABLE chat_tool_teardown_intents ADD CONSTRAINT chk_chat_tool_teardown_state
   CHECK (state IN ('PENDING', 'CONFIRMED', 'CAPPED'));
 
+-- #5629: one PENDING teardown intent per (kind, tool connection id); terminal rows are history and do not block a fresh one.
+-- Prisma cannot model the partial unique index; migration 20261203080000 carries the same statement. The old full unique key
+-- is dropped here too, in case a push built it.
+CREATE UNIQUE INDEX IF NOT EXISTS chat_tool_teardown_intents_pending_uniq
+  ON chat_tool_teardown_intents (kind, tool_connection_id) WHERE state = 'PENDING';
+DROP INDEX IF EXISTS chat_tool_teardown_intents_kind_tool_connection_id_key;
+
 -- #5009 (Billing A7a): the owner-limit rows.
 \ir owner-limit-invariants.sql
 
@@ -1212,6 +1225,9 @@ COMMIT;
 -- #5704: the relaunch-stuck episodes. One source, shared verbatim with migration 20261201160000_relaunch_stuck.
 -- After worker-reference-invariants.sql, whose fence function its trigger uses.
 \ir relaunch-stuck-invariants.sql
+
+-- #5899: a worker's own ticker opt-out. One source, shared verbatim with migration 20261203030000_worker_ticker_exclusions.
+\ir worker-ticker-exclusion-invariants.sql
 
 -- #5096: pin every guard function's search path; LAST, after every file above that (re)creates a function.
 \ir guard-search-path-invariants.sql

@@ -472,7 +472,7 @@ export const orgQueries = {
         scope: await scopeInfoOf(ctx, scopeRes),
         degraded: scopeRes.droppedCount > 0 ? [...res.degraded, SCOPE_NARROWED] : res.degraded,
       };
-    }),
+    }, (out) => out.hits.length),
 
     me: async (_: unknown, __: unknown, ctx: Context) => {
       if (!ctx.userId) return null;

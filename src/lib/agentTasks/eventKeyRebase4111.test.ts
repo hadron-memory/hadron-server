@@ -27,6 +27,7 @@ import {
   streamDigest,
   withAppendOnlyTriggerOff,
 } from './eventKeyRebase.js';
+import { settleTeamEventHorizon, useTeamEventHorizonTimeout } from '../../test/teamEventHorizon.js';
 
 vi.mock('../../integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
@@ -38,17 +39,12 @@ let owner: any;
 let apps: any[];
 const ctx = (): Context => ({ db, userId: owner.id, roles: ['READER'] }) as Context;
 
-/** Wait until every transaction that began before this call has ended (xmin is cluster-wide; see #4084's tests). */
-async function settle(): Promise<void> {
-  const [{ x }] = await db.$queryRaw<{ x: string }[]>`SELECT pg_current_xact_id()::text AS x`;
-  for (let i = 0; i < 200; i++) {
-    const [{ done }] = await db.$queryRaw<{ done: boolean }[]>`
-      SELECT pg_snapshot_xmin(pg_current_snapshot()) > ${x}::xid8 AS done`;
-    if (done) return;
-    await new Promise((r) => setTimeout(r, 50));
-  }
-  throw new Error('settle: an older transaction stayed open for 10s');
-}
+/**
+ * Wait until every transaction that began before this call has ended (#6127: the shared helper, so the wait holds the
+ * #6101 gate, keeps its 20 s budget and names the holder when it runs out; xmin is instance-wide).
+ */
+const settle = () => settleTeamEventHorizon(db);
+useTeamEventHorizonTimeout(); // 60 s per test, and the #6101 gate held for the file
 
 type Served = { cursor: string; kind: string; externalId: string };
 /** Every change the read serves for an App, paging with `limit`, from `after`. */
@@ -299,7 +295,7 @@ describe('#4111: the event-key rebase preserves the served order across a logica
   });
 });
 
-describe('#4111: the boot check refuses foreign event keys and writes nothing', { timeout: 30_000 }, () => {
+describe('#4111: the boot check refuses foreign event keys and writes nothing', () => {
   it('passes on local keys, refuses a key at or above xmax, and leaves the table as it was', async () => {
     const threshold = await buildHistory();
     await expect(assertEventKeysLocal(db)).resolves.toBeUndefined();

@@ -106,6 +106,10 @@ import {
   canReadApp,
   appChildrenWithheld,
   appViewIsMemberOnly,
+  appAdmissionOf,
+  memberOnlyFromAdmission,
+  recordAppAdmission,
+  type AppAdmission,
   isUserOwnedAppOwnerMember,
   userOwnedAppOwnerMemberWhere,
   orgAppOwnerMemberWhere,
@@ -465,11 +469,14 @@ async function loadReadableNestedApp(ctx: Context, appId: string) {
  * or first-Agent id cannot override it. `false` when the App is unknown (the
  * pre-existing behavior of each field then applies).
  */
-async function appProjectionWithheld(ctx: Context, appId: string): Promise<boolean> {
-  const app = await loadApp(ctx, appId);
+async function appProjectionWithheld(ctx: Context, parent: { id: string }): Promise<boolean> {
+  // #5965: an organization's App the read that returned it recorded: decided from the admission, no statement.
+  const admission = appAdmissionOf(ctx, parent);
+  if (admission) return memberOnlyFromAdmission(ctx, admission);
+  const app = await loadApp(ctx, parent.id);
   if (!app) return false;
   // #5761 (QAY A): an organization's App withholds it from a plain outside member (appChildrenWithheld is user-owned only).
-  return appChildrenWithheld(ctx, app) || (await appMemberOnlyView(ctx, appId));
+  return appChildrenWithheld(ctx, app) || (await appMemberOnlyView(ctx, parent));
 }
 
 /**
@@ -480,11 +487,14 @@ async function appProjectionWithheld(ctx: Context, appId: string): Promise<boole
  * a CURRENT owner-role row on a live user-owned App), never from a cached or token-carried role. The AI configuration fields keep
  * {@link appProjectionWithheld}, so this arm cannot loosen them.
  */
-async function appRosterWithheld(ctx: Context, appId: string): Promise<boolean> {
-  const app = await loadApp(ctx, appId);
+async function appRosterWithheld(ctx: Context, parent: { id: string }): Promise<boolean> {
+  // #5965: an organization's App the read that returned it recorded: decided from the admission, no statement.
+  const admission = appAdmissionOf(ctx, parent);
+  if (admission) return memberOnlyFromAdmission(ctx, admission);
+  const app = await loadApp(ctx, parent.id);
   if (!app) return false;
   // #5761 (R1): an organization's App withholds its roster and installs from a plain outside member.
-  if (!appChildrenWithheld(ctx, app)) return appMemberOnlyView(ctx, appId);
+  if (!appChildrenWithheld(ctx, app)) return appMemberOnlyView(ctx, parent);
   return !(await isUserOwnedAppOwnerMember(ctx, app));
 }
 
@@ -496,8 +506,13 @@ const memberOnlyVerdicts = new WeakMap<object, Map<string, Promise<boolean>>>();
  * App row (request-memoized by `loadApp`) and a current-membership point query, never from the parent object; the verdict is
  * memoized per request context, so a removal committed mid-request is judged on the next request (as `appProperties` does).
  */
-async function appMemberOnlyView(ctx: Context, appId: string | undefined): Promise<boolean> {
+async function appMemberOnlyView(ctx: Context, parent: { id?: string } | undefined): Promise<boolean> {
+  const appId = parent?.id;
   if (!appId) return true; // fail closed: a parent with no id is withheld
+  // #5965: the read that returned this very object recorded how it admitted it (an organization's App): no statement, and the
+  // per-context verdict memo below is neither consulted nor fed. An object with no record keeps today's path.
+  const admission = appAdmissionOf(ctx, parent);
+  if (admission) return memberOnlyFromAdmission(ctx, admission);
   let perCtx = memberOnlyVerdicts.get(ctx);
   if (!perCtx) memberOnlyVerdicts.set(ctx, (perCtx = new Map()));
   let verdict = perCtx.get(appId);
@@ -523,7 +538,7 @@ export const memberWithheldAppColumns = Object.fromEntries(
   MEMBER_WITHHELD_APP_COLUMNS.map((field) => [
     field,
     async (a: { id: string } & Record<string, unknown>, _: unknown, ctx: Context) =>
-      (await appMemberOnlyView(ctx, a.id)) ? null : (a[field] ?? null),
+      (await appMemberOnlyView(ctx, a)) ? null : (a[field] ?? null),
   ]),
 ) as Record<(typeof MEMBER_WITHHELD_APP_COLUMNS)[number], (a: { id: string } & Record<string, unknown>, _: unknown, ctx: Context) => Promise<unknown>>;
 
@@ -532,14 +547,15 @@ export async function filterReadableAppRows<T extends {
   organizationId: string | null;
   ownerUserId: string | null;
   deletedAt: Date | null;
-}>(ctx: Context, apps: T[]): Promise<T[]> {
+}>(ctx: Context, apps: T[], knownOrgIds?: string[]): Promise<T[]> {
   if (apps.length === 0) return apps;
   // These callers already fetched the App rows. Use the same live-membership
   // scope as requireOrgRole once for the whole list, rather than reloading
-  // each App and issuing one membership lookup per row.
-  const orgIds = ctx.userId
+  // each App and issuing one membership lookup per row. #5965: a caller that has just read the very same set (the install
+  // lists' prefilter) passes it down instead of reading it again.
+  const orgIds = knownOrgIds ?? (ctx.userId
     ? await getMemberOrgIds(ctx.db, ctx.userId, ctx.impersonation?.orgId)
-    : [];
+    : []);
   const readableOrgIds = new Set(orgIds);
   const platformAdmin = isPlatformAdmin(ctx);
   // #2089, widened by #5636: the user-owned Apps the caller is a CURRENT member of, read in ONE query for the whole list (no per-row lookup).
@@ -552,7 +568,7 @@ export async function filterReadableAppRows<T extends {
     ? apps.filter((a) => !a.deletedAt && a.ownerUserId === null && a.organizationId !== null && !readableOrgIds.has(a.organizationId)).map((a) => a.id)
     : [];
   const memberIds = [...candidateIds, ...orgCandidateIds];
-  const ownerMemberOf = new Set(
+  const memberRoleOf = new Map<string, string>(
     memberIds.length === 0
       ? []
       : (await ctx.db.appMember.findMany({
@@ -563,18 +579,22 @@ export async function filterReadableAppRows<T extends {
             // (SEC10 P2-1: an org soft-delete does not cascade to its Apps). A user-owned App has no organization to test.
             app: { deletedAt: null, OR: [{ ownerUserId: { not: null } }, liveOrgAppWhere()] },
           },
-          select: { appId: true },
-        })).map((m) => m.appId),
+          select: { appId: true, role: true }, // #5965: the role says whether the admitting row is the App's owner role
+        })).map((m) => [m.appId, m.role] as [string, string]),
   );
   return apps.filter((app) => {
     if (app.deletedAt) return false;
     if (app.ownerUserId !== null) {
       if (ctx.impersonation || !ctx.userId) return false;
-      return app.ownerUserId === ctx.userId || ownerMemberOf.has(app.id);
+      return app.ownerUserId === ctx.userId || memberRoleOf.has(app.id);
     }
     if (app.organizationId === null) return false;
-    if (platformAdmin || readableOrgIds.has(app.organizationId)) return true;
-    return !ctx.impersonation && !!ctx.userId && ownerMemberOf.has(app.id); // #5761
+    // #5965: record the arm that admitted this row (one list resolution's own object), so its fields decide without a statement.
+    if (platformAdmin) { recordAppAdmission(ctx, app, { via: 'platform', ownerRoleMember: false }); return true; }
+    if (readableOrgIds.has(app.organizationId)) { recordAppAdmission(ctx, app, { via: 'organization', ownerRoleMember: false }); return true; }
+    if (ctx.impersonation || !ctx.userId || !memberRoleOf.has(app.id)) return false; // #5761
+    recordAppAdmission(ctx, app, { via: 'member', ownerRoleMember: memberRoleOf.get(app.id) === APP_OWNER_MEMBER_ROLE });
+    return true;
   });
 }
 
@@ -592,14 +612,21 @@ export async function keepInstallListAudience<T extends { id: string; ownerUserI
   // #5761: an organization's App reached without reading the organization (an outside member, admitted by the row filter) is
   // kept only for an owner-role member, as for a user-owned App: a plain outside member is withheld the install fact.
   const platformAdmin = isPlatformAdmin(ctx);
+  // #5965: the row filter recorded how it admitted each organization's App, so the audience is read from that record and the
+  // caller's organizations are read again only for a row with no record (a caller that did not go through the row filter).
+  const unrecorded = (a: T) => a.ownerUserId === null && !appAdmissionOf(ctx, a);
   const readableOrgIds = new Set(
-    ctx.userId && !platformAdmin && apps.some((a) => a.ownerUserId === null)
+    ctx.userId && !platformAdmin && apps.some(unrecorded)
       ? await getMemberOrgIds(ctx.db, ctx.userId, ctx.impersonation?.orgId)
       : [],
   );
   // No user on the context (an App key): the row filter decided these rows, and an organization's row passes as before #5761.
-  const outsideOrgApp = (a: T) => !!ctx.userId && a.ownerUserId === null && !platformAdmin
-    && (a.organizationId === null || !readableOrgIds.has(a.organizationId));
+  const outsideOrgApp = (a: T) => {
+    if (!ctx.userId || a.ownerUserId !== null || platformAdmin) return false;
+    const admission = appAdmissionOf(ctx, a);
+    if (admission) return admission.via === 'member';
+    return a.organizationId === null || !readableOrgIds.has(a.organizationId);
+  };
   const candidateIds = ctx.userId && !ctx.impersonation
     ? apps.filter((a) => (a.ownerUserId !== null && a.ownerUserId !== ctx.userId) || outsideOrgApp(a)).map((a) => a.id)
     : [];
@@ -2157,7 +2184,7 @@ export const typeResolvers = {
       try {
         const app = await ctx.db.app.findUnique({ where: { id: a.id } });
         // myApp exposes the current live App to its App principal even when app(ref:) does not.
-        if (!app || (!(await canReadApp(ctx, app)) && !(ctx.appId === app.id && !app.deletedAt)) || await appMemberOnlyView(ctx, a.id)) return null;
+        if (!app || (!(await canReadApp(ctx, app)) && !(ctx.appId === app.id && !app.deletedAt)) || await appMemberOnlyView(ctx, a)) return null;
         if (isReadOnlyImpersonation(ctx)) return false;
         try {
           await requireAppDeleteAccess(ctx, app);
@@ -2182,7 +2209,7 @@ export const typeResolvers = {
     role: () => 'READER',
     /** #2171 (R211): the union reader every admission decides with. */
     availableMemberRoles: async (a: { id: string }, _: unknown, ctx: Context) =>
-      (await appMemberOnlyView(ctx, a.id)) ? null : (await loadOfferedMemberRoles(ctx.db, a.id)).roles,
+      (await appMemberOnlyView(ctx, a)) ? null : (await loadOfferedMemberRoles(ctx.db, a.id)).roles,
     ...memberWithheldAppColumns,
     /**
      * #4490 — would joinApp accept the caller? The decision is joinApp's own `resolveSelfJoinRole`, never a copy. The same
@@ -2223,7 +2250,7 @@ export const typeResolvers = {
      */
     defaultChannel: async (a: { id: string; defaultChannelId: string | null }, _: unknown, ctx: Context) => {
       if (!a.defaultChannelId) return null;
-      if (await appMemberOnlyView(ctx, a.id)) return null; // #5636
+      if (await appMemberOnlyView(ctx, a)) return null; // #5636
       const row = await ctx.db.channel.findFirst({
         where: { id: a.defaultChannelId, deletedAt: null },
         // #1172: `Channel.chatRootUrn` reads the host memory's urn; hydrate it
@@ -2240,15 +2267,15 @@ export const typeResolvers = {
     // this caller for a user-owned App it only reaches as an owner-role member
     // (only the owning user holds the AI configuration, cor:dmo:050:12).
     aiProvider: async (a: { id: string }, _: unknown, ctx: Context) => {
-      if (await appProjectionWithheld(ctx, a.id)) return null;
+      if (await appProjectionWithheld(ctx, a)) return null;
       return (await defaultAiConfigOf(a, 'appId', ctx))?.provider ?? null;
     },
     aiModel: async (a: { id: string }, _: unknown, ctx: Context) => {
-      if (await appProjectionWithheld(ctx, a.id)) return null;
+      if (await appProjectionWithheld(ctx, a)) return null;
       return (await defaultAiConfigOf(a, 'appId', ctx))?.model ?? null;
     },
     hasAiApiKey: async (a: { id: string }, _: unknown, ctx: Context) => {
-      if (await appProjectionWithheld(ctx, a.id)) return null;
+      if (await appProjectionWithheld(ctx, a)) return null;
       return !!(await defaultAiConfigOf(a, 'appId', ctx))?.apiKeyEncrypted;
     },
     // #2557: App participation does not authorize the owning Organization's
@@ -2265,7 +2292,7 @@ export const typeResolvers = {
       _: unknown,
       ctx: Context,
     ) => {
-      if (await appRosterWithheld(ctx, a.id)) return null;
+      if (await appRosterWithheld(ctx, a)) return null;
       // #2640: the URN names the primary Agent, so it answers as that Agent's own read does.
       const agentUrn = (await readablePrimaryAgent(ctx, a))?.urn;
       if (!agentUrn) return null;
@@ -2300,7 +2327,7 @@ export const typeResolvers = {
       _: unknown,
       ctx: Context,
     ): Promise<string | null> => {
-      if (await appRosterWithheld(ctx, a.id)) return null;
+      if (await appRosterWithheld(ctx, a)) return null;
       return (await readablePrimaryAgent(ctx, a))?.id ?? null;
     },
     agent: async (
@@ -2308,7 +2335,7 @@ export const typeResolvers = {
       _: unknown,
       ctx: Context,
     ) => {
-      if (await appRosterWithheld(ctx, a.id)) return null;
+      if (await appRosterWithheld(ctx, a)) return null;
       const eager = readPrimaryAgentRecordFromEager(a) as (NestedAgentRow & Record<string, unknown>) | null | undefined;
       if (eager !== undefined) return readableNestedAgent(ctx, eager);
       const agent = await getPrimaryAgent(ctx.db, a.id, { include: AGENT_INCLUDE });
@@ -2319,7 +2346,7 @@ export const typeResolvers = {
       _: unknown,
       ctx: Context,
     ) => {
-      if (await appRosterWithheld(ctx, a.id)) return null;
+      if (await appRosterWithheld(ctx, a)) return null;
       const installs = await listAppInstallations(ctx.db,a.id);
       const agents = await ctx.db.agent.findMany({where:{id:{in:installs.map(r=>r.agentId)}},include:AGENT_INCLUDE});
       const byId = new Map(agents.map(agent=>[agent.id,agent]));
@@ -2337,9 +2364,9 @@ export const typeResolvers = {
      */
     attachedMemories: async (a: { id: string }, _: unknown, ctx: Context) => {
       if (!(await loadReadableNestedApp(ctx, a.id))) return [];
-      if (await appMemberOnlyView(ctx, a.id)) return null; // #5636: withheld, not an empty list
+      if (await appMemberOnlyView(ctx, a)) return null; // #5636: withheld, not an empty list
       // The attacher is a roster fact: withheld from a caller the member list is withheld from (#2089), as `members` does.
-      const rosterWithheld = await appRosterWithheld(ctx, a.id);
+      const rosterWithheld = await appRosterWithheld(ctx, a);
       const links = await ctx.db.appMemoryLink.findMany({
         where: { appId: a.id, memory: { deletedAt: null } },
         orderBy: [{ createdAt: 'asc' }, { memoryId: 'asc' }, { attachedBy: 'asc' }],
@@ -2367,7 +2394,7 @@ export const typeResolvers = {
       });
     },
     members: async (a: { id: string }, _: unknown, ctx: Context) => {
-      if (await appRosterWithheld(ctx, a.id)) return null;
+      if (await appRosterWithheld(ctx, a)) return null;
       if (!(await loadReadableNestedApp(ctx, a.id))) return [];
       return ctx.db.appMember.findMany({
         where: { appId: a.id },
@@ -2375,7 +2402,7 @@ export const typeResolvers = {
       });
     },
     memberCount: async (a: { id: string }, _: unknown, ctx: Context) => {
-      if (await appRosterWithheld(ctx, a.id)) return null;
+      if (await appRosterWithheld(ctx, a)) return null;
       if (!(await loadReadableNestedApp(ctx, a.id))) return 0;
       return ctx.db.appMember.count({ where: { appId: a.id } });
     },
@@ -2403,7 +2430,7 @@ export const typeResolvers = {
      * not its memory gets null; denied and missing are indistinguishable.
      */
     sharedMemory: async (a: { id: string }, _: unknown, ctx: Context) => {
-      if (await appMemberOnlyView(ctx, a.id)) return null; // #5636: the team space is not in the member projection
+      if (await appMemberOnlyView(ctx, a)) return null; // #5636: the team space is not in the member projection
       const teamSpaceIds = await resolveAppTeamSpaceMemoryIds(ctx.db, a.id);
       if (teamSpaceIds.length === 0) return null;
       const worklogRoot = await ctx.db.node.findFirst({
@@ -2455,7 +2482,7 @@ export const typeResolvers = {
     // parent App onto each row so `AppAgent.app` resolves without an
     // N+1 DB lookup per row.
     appAgents: async (a: { id: string; appAgents?: unknown } & Record<string, unknown>, _: unknown, ctx: Context) => {
-      if (await appRosterWithheld(ctx, a.id)) return null;
+      if (await appRosterWithheld(ctx, a)) return null;
       const installs = await listAppInstallations(ctx.db,a.id);
       const eager = readAllAgentRecordsFromEager(a) ?? [];
       const agents = new Map(eager.map(agent=>[(agent as {id:string}).id,agent] as const));
@@ -3123,10 +3150,12 @@ export const typeResolvers = {
         ...appInstallationWhere(a.id),
         deletedAt: null,
       };
+      let prefilterOrgIds: string[] | undefined; // #5965: handed to the row filter, which would read the same set again
       if (!(ctx.roles?.includes('ADMIN') || ctx.roles?.includes('OWNER'))) {
         const orgIds = ctx.userId
           ? await getMemberOrgIds(ctx.db, ctx.userId, ctx.impersonation?.orgId)
           : [];
+        prefilterOrgIds = orgIds;
         // #2089, hadron-internal#103: the user-owned Apps the caller manages as a
         // current OWNER-ROLE member join the org-scoped prefilter in the SQL itself
         // (never every user's personal Apps, never a plain member's: the install
@@ -3142,7 +3171,7 @@ export const typeResolvers = {
         ];
       }
       const apps = await ctx.db.app.findMany({ where, orderBy: { createdAt: 'asc' } });
-      return keepInstallListAudience(ctx, await filterReadableAppRows(ctx, apps));
+      return keepInstallListAudience(ctx, await filterReadableAppRows(ctx, apps, prefilterOrgIds));
     },
     // Adoption count — the agent's owning-TENANT view only (a bare number, but
     // still "who uses this"); everyone else gets 0. The owning tenant of an
@@ -3163,10 +3192,12 @@ export const typeResolvers = {
     // Same caller-org scope as `apps` (each join row eager-loads its `app`).
     appAgents: async (a: { id: string }, _: unknown, ctx: Context) => {
       const appWhere: Record<string, unknown> = { deletedAt: null };
+      let prefilterOrgIds: string[] | undefined; // #5965: see Agent.apps
       if (!(ctx.roles?.includes('ADMIN') || ctx.roles?.includes('OWNER'))) {
         const orgIds = ctx.userId
           ? await getMemberOrgIds(ctx.db, ctx.userId, ctx.impersonation?.orgId)
           : [];
+        prefilterOrgIds = orgIds;
         // #2089, hadron-internal#103: see Agent.apps — the owner-role-member arm only.
         const memberArm = ctx.userId && !ctx.impersonation ? userOwnedAppOwnerMemberWhere(ctx.userId) : null;
         const orgMemberArm = ctx.userId && !ctx.impersonation ? orgAppOwnerMemberWhere(ctx.userId) : null; // #5761: see Agent.apps
@@ -3181,7 +3212,7 @@ export const typeResolvers = {
       const installs = await listAppInstallations(ctx.db,apps.map(app=>app.id),a.id);
       const byId = new Map(apps.map(app=>[app.id,app]));
       const rows = installs.map(({agent:_agent,...row})=>({...row,app:byId.get(row.appId)!}));
-      const readableApps = await keepInstallListAudience(ctx, await filterReadableAppRows(ctx, rows.map((row) => row.app)));
+      const readableApps = await keepInstallListAudience(ctx, await filterReadableAppRows(ctx, rows.map((row) => row.app), prefilterOrgIds));
       const readableIds = new Set(readableApps.map((app) => app.id));
       return rows.filter((row) => readableIds.has(row.appId));
     },

@@ -3966,6 +3966,12 @@ export const typeDefs = `#graphql
   """#3435 — how an App installs an Agent: by an AppAgent row, or derived from a direct import of an installed Agent."""
   enum InstallMethod { ROW DERIVED }
 
+  type CreateAppWithGrantReportPayload { app: App!, grantRequests: InstallGrantRequestsReport! }
+  type AddAgentToAppWithGrantReportPayload { app: App!, grantRequests: InstallGrantRequestsReport! }
+  type PublishAgentImportWithGrantReportPayload { agentImport: AgentImport!, grantRequests: InstallGrantRequestsReport! }
+  type CreateAgentOrgGrantWithGrantReportPayload { agentOrgGrant: AgentOrgGrant!, grantRequests: InstallGrantRequestsReport! }
+  type CloneAgentWithGrantReportPayload { agent: Agent!, grantRequests: InstallGrantRequestsReport! }
+
   """
   Return shape for the installAgentIntoApp mutation. Wraps the new
   AppAgent row so callers can read its audit fields without re-querying.
@@ -3988,12 +3994,16 @@ export const typeDefs = `#graphql
 
   """A request node and the pending grant it produced (or found already pending)."""
   type InstallGrantWritten {
+    "The App in which this request was evaluated."
+    appId: ID!
     requestNodeId: ID!
     grantId: ID!
   }
 
   """A request that got no grant, and why. The request node stays as it was."""
   type InstallGrantSkipped {
+    "The App in which this request was evaluated."
+    appId: ID!
     requestNodeId: ID!
     reason: InstallGrantSkipReason!
   }
@@ -4490,11 +4500,11 @@ export const typeDefs = `#graphql
   type HostKeyUse {
     id: ID!
     hostId: String!
-    "register, collect, report, availability, read (also, #5810, a read of the App's tasks, events, roster, usage or grants, or a search), (#1969) session: a refused session write (updateSession, endSession), or (#4292) an endAgentlessSession, accepted or refused, or (#1981) issue: a refused issueHostOperation; checkpoint: registerContextResetRecovery with checkpoint input (including replay/refusal); (#5810) task_write: a task write the key was refused (createAgentTask, a task mutation, linkDefectToPullRequest), always with a refusedCode."
+    "register, collect, report, availability, read (also, #5810, a read of the App's tasks, events, roster, usage or grants, or a search), (#1969) session: a refused session write (updateSession, endSession), or (#4292) an endAgentlessSession, accepted or refused, or (#1981) issue: a refused issueHostOperation; checkpoint: registerContextResetRecovery with checkpoint input (including replay/refusal); (#5810) task_write: a task write the key was refused (createAgentTask, a task mutation, linkDefectToPullRequest), always with a refusedCode; (#5815) signing: a call of a signing write door (asking for or withdrawing a signature on a node, a grant or a selection), admitted or refused; a read of a signing request or its signature status is a read; the signing fields an operation selects (signature status, signing requests, a request's nodeUrn or signature) leave at most one read row for the whole operation, and none when a signing door of the same operation already recorded. (#5817) app_write: an App write the key was refused (updateApp), always with a refusedCode; (#5814) mcp: an MCP tool call by an App key that no door of its own recorded, answered or refused (its code, count null), including a call the SDK refused for invalid arguments or an unknown tool."
     action: String!
     "The operation a report was about."
     operationId: ID
-    "How many operations a collection returned, or workers a registration listed; (#5810) for a read, the rows it returned (a list or page its length, a single object 1, an empty or absent answer 0). Null for a refused task_write."
+    "How many operations a collection returned, or workers a registration listed; (#5810) for a read, the rows it returned (a list or page its length, a single object 1, an empty or absent answer 0; #5988: counted by each read for its own answer, so a page counts the rows on the page, never its total, and teamAvailability counts its worker and family records together). Null for a refused task_write or app_write, for an mcp call, for a signing use (admitted or refused), and for the one read row an operation leaves for the signing fields it selected (the operation is the use; the row carries no count and must not be summed)."
     count: Int
     "#1881 — the refusal code when the server refused this use (e.g. APP_KEY_SCOPE_REQUIRED); null for a use that succeeded. A refused use is recorded too (hrn:node:hadronmemory.com:specs:cor:agt:070:07: every use)."
     refusedCode: String
@@ -13485,9 +13495,11 @@ export const typeDefs = `#graphql
 
     """
     #1747 — subscribe a worker to a ticker (hrn:node:hadronmemory.com:specs:cor:agt:080:20, :25). Its holder and whoever manages
-    the App, to any ticker; the worker itself only at or slower than the App self-subscription cadence
-    (SUBSCRIBE_CADENCE_NEEDS_HOLDER); a worker holding the may-subscribe-workers grant, with a person
-    behind the call, for OTHER workers only. Idempotent for a live subscription. A grant use is announced
+    the App, to any ticker; the worker itself, to any ticker of its own App with no cadence limit (#5899: the App's
+    wake-rate ceiling and daily budget are the brake; a worker nobody holds is still subscribed only by a manager or the grant);
+    a worker holding the may-subscribe-workers grant, with a person
+    behind the call, for OTHER workers only. Idempotent for a live subscription.
+    #5899: a successful subscribe also clears the worker's opt-out from the ticker (exclusion null; the ended opt-out stays as history). A grant use is announced
     to the team chat, best-effort: announcement says POSTED or FAILED, and the subscription stands either way.
     #3321: the App-manager arm also admits the manager's held worker on an instruction (hrn:node:hadronmemory.com:specs:cor:dmo:050:12), recorded as one app.manager-act event, ids only.
     #4234: a worker of a SHORT_LIVED Agent is refused TICKER_ON_SHORT_LIVED, after authorization and before anything is
@@ -13509,7 +13521,16 @@ export const typeDefs = `#graphql
     """
     applyAgentTickerTemplates(workerRef: String!, instruction: ActInstructionInput): ApplyAgentTickerTemplatesResult!
 
-    "#1747 — end a worker subscription. The same callers as subscribeWorker, and the worker itself, always. #3321: the App-manager arm also admits the manager's held worker on an instruction (hrn:node:hadronmemory.com:specs:cor:dmo:050:12), recorded as one app.manager-act event, ids only."
+    """
+    #1747 — end a worker subscription. The same callers as subscribeWorker, and the worker itself, always.
+    #5899 (hrn:node:hadronmemory.com:specs:cor:agt:080:20): the worker ending its OWN subscription also opts itself out of the ticker
+    (the result names the exclusion), whether the subscription was its own row, its role Agent's list (the call needs no individual row then;
+    it is refused SUBSCRIPTION_NOT_FOUND only when neither the worker nor the list subscribes it) or both. The opt-out suppresses
+    both sources for that worker alone, in its own App, and survives a list refresh and a session restart; subscribing again
+    clears it. A holder, a manager or the grant ending a worker's subscription ends that row only and makes no opt-out.
+    Ending again is answered with the same subscription and changes nothing.
+    #3321: the App-manager arm also admits the manager's held worker on an instruction (hrn:node:hadronmemory.com:specs:cor:dmo:050:12), recorded as one app.manager-act event, ids only.
+    """
     unsubscribeWorker(tickerRef: String!, workerRef: String!, instruction: ActInstructionInput): SubscribeResult!
 
     """
@@ -14729,21 +14750,22 @@ export const typeDefs = `#graphql
     """
     The kill switch manual handle: PENDING/RUNNING to CANCELLED (hrn:node:hadronmemory.com:specs:cor:agt:010:02).
     'ref' is the run's id or its hrn:apprun URN (renamed from 'id', #4141).
-    A ref that cannot name a run is BAD_USER_INPUT; an unknown run answers
+    A ref that cannot name a run is BAD_USER_INPUT. An unknown run answers
     NOT_FOUND "Run not found.".
     A run of an App an organization owns is cancelled by an ADMIN of that
     organization or a platform admin: a caller who may read the run but is
-    neither gets FORBIDDEN, and anyone who may not read it gets NOT_FOUND,
-    as for a missing run.
+    neither gets FORBIDDEN.
     A run of an App a person owns (#5077,
     hrn:node:hadronmemory.com:specs:cor:dmo:050:12) is cancelled by
     whoever manages that App as themself (its owner or an owner-role member),
     with the full run returned, and by a platform admin, who gets the run with
     its content withheld: identity, owner, status, timestamps, budgets and
     spend are kept; every other field is null, except entryNodeUrn, which is
-    the empty string, and register, which is an empty list. Anyone who may read the run but not cancel it (the App's own key,
-    a member for their own run) gets FORBIDDEN; anyone who may not read it
-    gets NOT_FOUND, as for a missing run.
+    the empty string, and register, which is an empty list. A caller who may
+    read the run but not cancel it (the App's own key, a member for their own
+    run) gets FORBIDDEN.
+    On either kind of App, any other caller who may not read the run gets
+    NOT_FOUND, as for a missing run.
     """
     cancelAppRun(ref: ID!): AppRun!
 
@@ -15578,6 +15600,8 @@ export const typeDefs = `#graphql
     refuses the clone: it skips a reserved word and any taken slug, a deleted holder's included, and an address a URN alias still forwards (#5609), as base, base-2, base-3.
     """
     cloneAgent(source: ID!, target: ID!, name: String, slug: String): Agent!
+    "Clone an Agent and report visible install grant requests (#5525)."
+    cloneAgentWithGrantReport(source: ID!, target: ID!, name: String, slug: String): CloneAgentWithGrantReportPayload!
 
     """
     Update an Agent.
@@ -15702,6 +15726,8 @@ export const typeDefs = `#graphql
     Accepts the entity's ID or URN.
     """
     createAgentOrgGrant(agentRef: ID!, orgRef: ID!): AgentOrgGrant!
+    "Subscribe an organization and report visible install grant requests (#5525)."
+    createAgentOrgGrantWithGrantReport(agentRef: ID!, orgRef: ID!): CreateAgentOrgGrantWithGrantReportPayload!
 
     """
     Revoke an organization's Agent subscription without deleting install state.
@@ -16201,6 +16227,51 @@ export const typeDefs = `#graphql
     """
     processChatResponse(chatId: String!, toolResponse: JSON!): ChatResponseResult!
     """
+    #1418: run one chat turn on the server (hrn:node:hadronmemory.com:specs:cor:cht:020:01). The turn compiles the
+    chat's input as sendChatMessage does (which stores the user message), makes ONE call to the chat's AI config, and
+    applies the reply as processChatResponse does. The config's key never leaves the server.
+
+    Who: a signed-in chat participant acting as themself. An App key, an impersonated or anonymous caller, a person
+    without current write access to the chat's memory, and a missing chat all get the same CHAT_NOT_FOUND. The config is
+    the chat's own (its stored choice, else the App's chatbot config, else default walked in the chat's App and Agent,
+    hrn:node:hadronmemory.com:specs:cor:dmo:050:10) and must be an App, Agent or organization config with a stored key:
+    a chat with none, one that reaches the platform's own config, and a chat of a person's own Agent or App are refused
+    NoAiConfigAvailableError alike, before anything is written.
+
+    clientKey: 1 to 200 characters, chosen by the client per turn. The same key from the same caller on the same chat
+    returns the stored turn (replayed: true) and never calls the model again; an UNKNOWN turn is never re-sent. A
+    deliberate retry uses a new key and is a new spend.
+
+    Limits: userMessage at most 8,000 characters (BAD_USER_INPUT); the model sees the newest 50 messages within 32,000
+    characters; at most 2,048 output tokens; a 45 s model call inside a 60 s request.
+
+    Refusals, judged before the user message is written, so the same key may be sent again:
+    - CHAT_TURN_BUSY with extensions.retryable: true: another turn of this chat is in flight (one at a time per chat).
+    - RATE_LIMITED with extensions.retryAfterSeconds: more than 10 turns in a minute by this user in this App
+      (hrn:node:hadronmemory.com:specs:cor:api:260:02).
+    - QUOTA_EXCEEDED: the App's or the organization's daily llm.tokens counter has no room for this turn
+      (hrn:node:hadronmemory.com:specs:cor:acl:050:04); tokens are reserved before the call and settled to actual use.
+    After the user message is written, a failure is returned, not thrown: state FAILED (the provider refused, or the reply
+    could not be applied; errorCode says which) or UNKNOWN (the call timed out: it may have been answered and is never
+    re-sent). Every model attempt records one chat-turn usage event naming the App's organization and the user.
+    Retrieval from knowledge memories is not run yet (#3951).
+    """
+    runChatTurn(chatId: String!, userMessage: String!, clientKey: String!): ChatTurnResult!
+    """
+    #1418: judge one assistant reply of a chat against a criterion on the server, with the chat's AI config: the tester's
+    judge, the same instructions and parsing as the portal's. Only the Agent's author or admin who may also use the chat;
+    anyone else, a message that is not an assistant message of this chat, and a missing chat get the same CHAT_NOT_FOUND.
+    No free-form prompt: the reply is loaded by messageId. criterion at most 2,000 characters and the reply at most 8,000
+    (BAD_USER_INPUT); at most 256 output tokens. A judge answer with no numeric score is evaluated: false (unevaluated),
+    never a fail.
+
+    clientKey: as runChatTurn (a replay returns the stored verdict and never calls the model again).
+    Refusals before the call: RATE_LIMITED with extensions.retryAfterSeconds (more than 10 judges in a minute by this user
+    in this App) and QUOTA_EXCEEDED (the App's or organization's daily llm.tokens). The config rules and the
+    NoAiConfigAvailableError refusal are runChatTurn's. One chat-judge usage event per model attempt.
+    """
+    judgeChatReply(chatId: String!, messageId: ID!, criterion: String!, clientKey: String!): ChatJudgeResult!
+    """
     Persist a caller-produced chat summary.
 
     #1115 — READ THIS BEFORE CALLING. The summary is STORED and nothing reads
@@ -16659,6 +16730,58 @@ export const typeDefs = `#graphql
       "App-layer action-policy link (hrn:node:hadronmemory.com:specs:cor:acl:040:02, #510). Null or omitted = no restriction."
       policy: JSON
     ): App!
+
+    "Create an App and return the grant requests visible to its caller (#5525)."
+    createAppWithGrantReport(
+      """
+      Provide to create an ORG-owned App (requires org ADMIN). OMIT to create a
+      USER-OWNED App owned by the caller — rooted on the caller's bare handle
+      (hrn:app:<handle>:<slug>, grammar v2 — no @ sigil), owner-only. Accepts the
+      org's ID or URN.
+      """
+      orgRef: ID
+      """
+      The initial Agent installed into this new App. Required as of
+      009-install-agent-flow: every new App starts with an installed Agent.
+      For an org-owned App, the server auto-provisions a grant only for an
+      Agent owned by that org; any cross-org Agent needs an existing active
+      AgentOrgGrant. A personal App accepts only
+      a PUBLIC Agent or one owned by the caller, and licenses a foreign PUBLIC
+      Agent through the owner's AgentSubscription.
+      """
+      agentRef: ID!
+      name: String!
+      """
+      #5203: the App's slug, when the caller chose one; a taken one is refused CONFLICT. Omitted: the slug is derived
+      from name and never refuses the create: it skips a reserved word and any taken slug, a deleted holder's included, and an address a URN alias still forwards (#5609),
+      as base, base-2, base-3 (an empty or blank name is BAD_USER_INPUT; a name that yields no slug uses the base untitled).
+      """
+      urn: String
+      appType: AppType
+      role: AppMembershipRole @deprecated(reason: "${APP_ROLE_DEPRECATION_NOTICE}")
+      description: String
+      agentTools: [String!]
+      aiProvider: String
+      aiModel: String
+      "036 legacy shim over the App's 'default' AI config; held to createAiServiceConfig's key rule (#1389)."
+      aiApiKey: String
+      expiresAt: String
+      surfaces: [String!]
+      trainingMode: Boolean
+      """
+      008-agent-installation: optional dep Agent ids to cascade-install.
+      Required imports of the parent Agent always cascade; optional imports
+      install only when their id appears here. Pass [] (or omit) to skip
+      all optional deps. v1 accepts ID or URN.
+      """
+      installOptional: [ID!]
+      createUserPermission: CreateUserPermission
+      identifyUserMethod: IdentifyUserMethod
+      sessionTimeoutSeconds: Int
+      anonymousTtlDays: Int
+      "App-layer action-policy link (hrn:node:hadronmemory.com:specs:cor:acl:040:02, #510). Null or omitted = no restriction."
+      policy: JSON
+    ): CreateAppWithGrantReportPayload!
 
     """
     Update an App.
@@ -17329,6 +17452,9 @@ export const typeDefs = `#graphql
       agentRef: ID!
     ): UninstallAgentFromAppPayload!
 
+    "Install an Agent and report visible install grant requests (#5525)."
+    addAgentToAppWithGrantReport(appRef: ID!, agentRef: ID!, trainingMode: Boolean): AddAgentToAppWithGrantReportPayload!
+
     """
     DEPRECATED: use installAgentIntoApp. Carried for source-compat with
     pre-023 portal callers.
@@ -17633,6 +17759,9 @@ export const typeDefs = `#graphql
       required: Boolean = true
     ): AgentImport!
 
+    "Publish an import and report visible install grant requests (#5525)."
+    publishAgentImportWithGrantReport(parentAgentRef: ID!, importedAgentRef: ID!, position: Int!, required: Boolean = true): PublishAgentImportWithGrantReportPayload!
+
     """
     Delete a dependency edge between two Agents. Idempotent (no-op when
     the row doesn't exist). Apps that already installed the imported
@@ -17870,6 +17999,49 @@ export const typeDefs = `#graphql
   type SummarizationRequest {
     messageCount: Int!
     prompt: String!
+  }
+
+  "#1418: where a server-owned chat turn or judge stands; persisted before the model call."
+  enum ChatTurnState {
+    "Claimed; the model has not been called yet."
+    PENDING
+    "The model call is in flight."
+    RUNNING
+    "The call answered and the reply was applied (a turn) or judged (a judge)."
+    APPLIED
+    "The provider refused the call, or its answer could not be applied; errorCode says why."
+    FAILED
+    "The call timed out or the request was lost after it was sent: it may have been answered, and it is never sent again."
+    UNKNOWN
+  }
+
+  "#1418: the result of runChatTurn."
+  type ChatTurnResult {
+    "The persisted turn; a lost response is recovered by sending the same clientKey again."
+    turnId: ID!
+    state: ChatTurnState!
+    "True when this answer is the stored turn for a clientKey already used, and no model call was made."
+    replayed: Boolean!
+    "The applied reply, as processChatResponse returns it. Null unless APPLIED, and null on a replay after the chat's memory was encrypted."
+    response: ChatResponseResult
+    "The assistant message the turn wrote, the messageId judgeChatReply takes."
+    assistantMessageId: ID
+    "Why the turn is FAILED or UNKNOWN: LLM_CALL_FAILED, LLM_OUTCOME_UNKNOWN, INVALID_MODEL_RESPONSE, QUOTA_EXCEEDED, DEADLINE_EXCEEDED, TURN_ABANDONED, or the code processChatResponse refused the reply with."
+    errorCode: String
+  }
+
+  "#1418: the result of judgeChatReply."
+  type ChatJudgeResult {
+    judgeId: ID!
+    state: ChatTurnState!
+    replayed: Boolean!
+    "False when the judge gave no numeric score (unevaluated, never a fail) or did not answer."
+    evaluated: Boolean!
+    "0 to 1; null when not evaluated."
+    score: Float
+    rationale: String
+    "As ChatTurnResult.errorCode."
+    errorCode: String
   }
 
   type ChatResponseResult {
@@ -18718,8 +18890,21 @@ export const typeDefs = `#graphql
     alreadyPresent: [AppliedTickerTemplate!]!
   }
 
+  "#5899 — a worker's own opt-out from a ticker. An ended one stays as history."
+  type WorkerTickerExclusion {
+    id: ID!
+    ticker: Ticker!
+    worker: Worker!
+    createdAt: DateTime!
+    endedAt: DateTime
+    endedReason: String
+  }
+
   type SubscribeResult {
-    subscription: TickerSubscription!
+    "The individual subscription the call returned. Null only when a worker ended its OWN role-list-only subscription (or repeated that end): no individual row exists then, and none is invented (#5899)."
+    subscription: TickerSubscription
+    "#5899 (hrn:node:hadronmemory.com:specs:cor:agt:080:20): the worker's live opt-out from this ticker after a self-end; null after any subscribe and after another caller's end."
+    exclusion: WorkerTickerExclusion
     "Set only when the call used the grant: whether the team-chat post went out."
     announcement: GrantAnnouncement
   }

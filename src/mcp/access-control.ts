@@ -1069,6 +1069,11 @@ async function strictOwnerCallAppId(
 /** #5669: only a recognized unbound user credential acts as the owner themselves.
  * Auth middleware sets signInCredential for user JWTs and apiKeyId for user keys; the GraphQL context adds
  * portalHumanUserId for a sign-in. These markers are server-owned, never supplied by caller input.
+ *
+ * A recognized unbound owner credential includes a scoped `hdr_user` key held by an agent client: the key
+ * resolves to the owner, and its holder is not a separate authorization input (Victor's R1 reading,
+ * https://github.com/hadron-memory/hadron-server/pull/5773#issuecomment-7314169394). App keys, bound or
+ * refused sessions, impersonations and run principals never become direct owners.
  */
 function directMemoryOwner(auth: AuthContext, userId: string | null): boolean {
   const binding = mcpRequestSessionContext(auth);
@@ -1081,13 +1086,14 @@ function directMemoryOwner(auth: AuthContext, userId: string | null): boolean {
  * Check if a caller has write access to a specific memory.
  *
  * Personal-class memories (FR-016 + 008 FR-011): strict ownership — only
- * Memory.userId can write, no ADMIN/OWNER bypass. A direct owner's explicit
- * reference needs no subscription; discovery remains scoped to the selected App.
+ * Memory.userId can write, no ADMIN/OWNER bypass, and no platform-admin bypass. A direct owner
+ * (see directMemoryOwner) needs no subscription for an explicit reference; discovery remains scoped to
+ * the selected App. Delegated paths keep their App and subscription gates.
  *
  * Private-class memories (added 2026-05-24): same gates as personal in
  * this legacy access-control layer — strict ownership; the recognized direct owner bypasses
- * App isolation and AgentSubscription for explicit references (#5669). The "not shareable" semantic is enforced one layer
- * up (the MemoryShare create path rejects non-personal classes), so the
+ * App isolation and AgentSubscription for explicit references (#5669). The "not shareable" semantic
+ * is enforced one layer up (the MemoryShare create path rejects non-personal classes), so the
  * gates here are identical to personal's.
  *
  * Other memory classes: ADMIN/OWNER bypass + App.agent_id-derived membership +

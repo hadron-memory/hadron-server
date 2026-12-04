@@ -3,13 +3,15 @@ import { softDeleteChatToolConnections, dispatchChatToolTeardown, type ChatToolT
 import { requireOwnerHeadroom } from '../../../lib/ownerLimits/gate.js';
 import { endHeldGrants } from '../../../lib/grants/departure.js';
 import { markNewInstallPayload } from './installationPayload.js';
-import { writeInstallGrantRequests } from '../../../lib/grants/installRequests.js';
+import { clearInstallGrantReport, collectInstallGrantReport, writeInstallGrantRequests } from '../../../lib/grants/installRequests.js';
 import { requireInstructedAct, sameActPrincipal, type StaffActAdmission, type ActInstruction, type ActAdmission } from '../../../lib/auth/instructedAct.js';
 import { readActInstruction } from './resolvers.instruction.js';
 import { lockStaffingAct } from '../../../lib/auth/staffingAct.js';
 import { assertPositiveSessionTimeout } from '../../../lib/sessionTimeout.js';
 import { appendMemberRemovedEvent, appendMemberSetEvent, appendStaffingInstructionClaim, staffingActActor, staffingInstruction, eventActor } from '../../../lib/agentTasks/events.js';
-import type { Prisma } from '../../../generated/prisma/index.js';
+import type { Prisma, PrismaClient } from '../../../generated/prisma/index.js';
+import { appKeyCaller } from '../../../lib/appKeyScopes/scopes.js';
+import { recordedKeyCall } from '../../../lib/hostOperations/hostKey.js';
 import { loadOfferedMemberRoles } from '../../../lib/memberRoles.js';
 import { requireAppKeyIssuer, lockAppKeyManagerMemberships, newAppKeyMaterial, createAppKeyRow } from './appKeyManagement.js';
 import { detachAppOwnerMemories } from '../../../controller/operations/detachAppOwnerMemories.js';
@@ -539,6 +541,11 @@ export const appMutations = {
         ? await nextFreeDerivedSlug(derivedSlugBase(name), appTakenAmong(ctx.db, namespace))
         : deriveSlugFromName(urn!)}`;
       let appUrn = derived ? '' : await mintAppUrn();
+      // The one refusal of a supplied URN an active App holds, from the pre-check below or (#6081) from the insert when the
+      // holder committed after that read: one builder, so the two answers are byte-equal. A supplied URN is never re-minted.
+      const suppliedUrnConflict = () => new GraphQLError(`An app with URN "${appUrn}" already exists`, {
+        extensions: { code: 'CONFLICT' },
+      });
 
       // 009-install-agent-flow: agentRef is required (typeDef gate). Resolve the
       // Agent (resolveAgentRef rejects soft-deleted Agents).
@@ -664,9 +671,7 @@ export const appMutations = {
           // #2785: typed, like the memory collision (#2819); a plain Error is
           // masked as INTERNAL_SERVER_ERROR (cor:api:260:01). Names only the
           // URN the caller sent, never a holder field.
-          throw new GraphQLError(`An app with URN "${appUrn}" already exists`, {
-            extensions: { code: 'CONFLICT' },
-          });
+          throw suppliedUrnConflict();
         }
       }
       // 023-app-shape Phase 2b: App↔Agent moved from `App.agentId` to the
@@ -689,6 +694,7 @@ export const appMutations = {
         )).then((xs) => xs.reduce<bigint>((a, b) => a + b, 0n))
         : 0n;
       const createdApp = await retryDerivedSlugRace(derived, (e) => isUrnUniqueViolationOf(e, ['App']), async () => {
+      clearInstallGrantReport(ctx.installGrantReportCollector);
       if (derived) appUrn = await mintAppUrn();
       return withAuthorizedTx(
         ctx,
@@ -717,7 +723,7 @@ export const appMutations = {
             await requirePersonalAppAgentInstall(txCtx,current,agentRef,ctx.userId ?? null);
           }
         },
-        async (tx) => {
+        async (tx, txCtx) => {
           for (const id of new Set(txAutoGrantIds)) {
             await ensureAgentOrgGrant(tx, resolvedOrgId!, id);
           }
@@ -750,10 +756,11 @@ export const appMutations = {
           // #4175 (cor:acl:140:01): the new App's install turns the Agent's grant requests, and those of every import it derives
           // (a new App has no earlier install, so all of them are new), into pending grants, in this transaction. App! carries no report:
           // a stated limit of #4175, follow-up #5525.
-          await writeInstallGrantRequests(tx, {
+          const requests = await writeInstallGrantRequests(tx, {
             appId: app.id, triggeredByUserId: ctx.userId ?? null,
             agentIds: [resolvedAgentId, ...(await tx.agentImport.findMany({ where: { parentAgentId: resolvedAgentId }, select: { importedAgentId: true }, orderBy: { position: 'asc' } })).map((i) => i.importedAgentId)],
           });
+          await collectInstallGrantReport(txCtx, requests);
           // 009-install-agent-flow T015: the installer is auto-added as an
           // AppMember with role 'owner' when the Agent's installationPolicy
           // permits it, routed through ensureAppMember so the memberRoles +
@@ -771,7 +778,7 @@ export const appMutations = {
           return app;
         },
       );
-      });
+      }, suppliedUrnConflict);
 
       // #951 — provision the App's own class='app' shared memory NOW, the way
       // an Agent's system memory is provisioned at Agent-create time. Until
@@ -894,7 +901,7 @@ export const appMutations = {
               await requireOrgRole(txCtx, resolvedOrgId, 'ADMIN');
               depAutoGrant = await planOrgAgentInstallGrant(txCtx.db, resolvedOrgId, imp.importedAgentId, agentRef, true);
             },
-            async (tx) => {
+            async (tx, txCtx) => {
               if (depAutoGrant) await ensureAgentOrgGrant(tx, resolvedOrgId, imp.importedAgentId);
               await requireOwnerHeadroom(tx, { owner: { organizationId: resolvedOrgId }, key: 'apps', caller: ctx.userId ? { userId: ctx.userId } : null });
               const cascaded = await tx.app.create({
@@ -913,7 +920,8 @@ export const appMutations = {
               // #2553: the cascaded App's reserved project AT0, in the same transaction.
               await ensureProjectZero(tx, cascaded.id, { userId: ctx.userId ?? null });
               // #4175: the cascaded dependency App is an install like any other (no report on App!: #5525).
-              await writeInstallGrantRequests(tx, { appId: cascaded.id, agentIds: [imp.importedAgentId], triggeredByUserId: ctx.userId ?? null });
+              const requests = await writeInstallGrantRequests(tx, { appId: cascaded.id, agentIds: [imp.importedAgentId], triggeredByUserId: ctx.userId ?? null });
+              await collectInstallGrantReport(txCtx, requests);
               return cascaded;
             },
           );
@@ -977,7 +985,14 @@ export const appMutations = {
       ctx: Context,
     ) => {
       // 007-entity-id-or-urn: ref may be ID, bare URN, or prefixed URN.
-      const app = await requireUpdateAppTarget(ctx, ref);
+      // #5817 (hrn:node:hadronmemory.com:specs:cor:agt:070:07): an App key is never admitted here (`mayManage` needs a
+      // user), so a key's whole call is this gate's refusal: recorded once as an `app_write` use with the refusal's code,
+      // from the outer client, apart from the call. `countOf` null: an admitted call would record nothing, which the
+      // #5817 pins rule out by asserting every key call is refused.
+      const key = appKeyCaller(ctx);
+      const app = key
+        ? await recordedKeyCall(ctx.db as PrismaClient, key, 'app_write', () => requireUpdateAppTarget(ctx, ref), null)
+        : await requireUpdateAppTarget(ctx, ref);
       const resolvedId = app.id;
       // #3982: only an admitted caller learns the retained row's deleted state.
       if (app.deletedAt) {

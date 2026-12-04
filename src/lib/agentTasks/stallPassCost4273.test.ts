@@ -161,6 +161,41 @@ describe('#4273 — known limit: a pass that raises N new alarms is linear in N,
   });
 });
 
+/**
+ * #6134: 1,500 earlier stall.not-started episodes of one task, one minute apart, 40 days back from `anchor`.
+ *
+ * The columns are `timestamp` without a zone. The earlier seed subtracted the interval from a timestamptz and let Postgres
+ * convert the result to the SESSION zone's wall clock; in a zone with daylight saving time, the 1,500 minutes (25 hours) that
+ * straddle a fall-back repeat one wall-clock hour, so two rows got the same (app, task, type, episode_start) and the insert
+ * failed 23505. That happens only on the days when `anchor - 40 days` is within a day of the fall-back (3-4 December on a
+ * Europe/Berlin host), which is why it looked random. The arithmetic is now on the naive UTC clock, which has no repeats
+ * and is the clock every other writer of these columns uses.
+ */
+async function seedEarlierEpisodes(tx: { $executeRaw: PrismaClient['$executeRaw'] }, taskId: string, anchor: Date): Promise<void> {
+  const base = anchor.toISOString();
+  await tx.$executeRaw`INSERT INTO agent_team_events (id, app_id, type, task_id, subject_worker_id, severity, chain, payload, created_at, episode_start)
+    SELECT md5('old' || g), ${appId}, 'stall.not-started', ${taskId}, ${anne}, 'alarm', '[]'::jsonb, '{}'::jsonb,
+      (${base}::timestamptz AT TIME ZONE 'UTC') - interval '40 days', (${base}::timestamptz AT TIME ZONE 'UTC') - interval '40 days' - (g || ' minutes')::interval
+    FROM generate_series(1, 1500) g`;
+}
+
+describe('#6134 — the earlier-episodes seed does not depend on the host time zone or the date', () => {
+  // 2026-10-25 01:00Z is Europe/Berlin's fall-back (03:00 CEST becomes 02:00 CET): the wall clock 02:00-03:00 happens twice.
+  // 40 days after it, plus an hour, is the day the flake fired (a 03:56 +01 run on 4 December).
+  const day = new Date('2026-12-04T02:56:30.352Z');
+
+  for (const zone of ['Europe/Berlin', 'America/New_York', 'UTC']) {
+    it(`seeds 1,500 distinct episodes with the session zone ${zone}`, async () => {
+      const t = await pending('10:00');
+      await db.$transaction(async (tx) => {
+        await tx.$executeRawUnsafe(`SET LOCAL TimeZone = '${zone}'`);
+        await seedEarlierEpisodes(tx, t.id, day);
+      });
+      expect(await db.agentTeamEvent.count({ where: { taskId: t.id, type: 'stall.not-started' } })).toBe(1500);
+    });
+  }
+});
+
 describe('#4273 — acceptance 4(c): the rows a settled pass reads do not follow lifetime history', () => {
   /** Rows of `table` the transaction has read so far (its own counters; pg_stat_xact_*). */
   async function rowsRead(tx: { $queryRawUnsafe: PrismaClient['$queryRawUnsafe'] }, table: string): Promise<number> {
@@ -225,9 +260,7 @@ describe('#4273 — acceptance 4(c): the rows a settled pass reads do not follow
     await evaluateStalls(db, new Date()); // the current episode's alarm is raised
     const small = await settledPassReads();
     expect(small.events, 'the raised alarm\'s own key row was read (a 0 would make this pin vacuous)').toBeGreaterThan(0);
-    await db.$executeRaw`INSERT INTO agent_team_events (id, app_id, type, task_id, subject_worker_id, severity, chain, payload, created_at, episode_start)
-      SELECT md5('old' || g), ${appId}, 'stall.not-started', ${t.id}, ${anne}, 'alarm', '[]'::jsonb, '{}'::jsonb, now() - interval '40 days', now() - interval '40 days' - (g || ' minutes')::interval
-      FROM generate_series(1, 1500) g`;
+    await seedEarlierEpisodes(db, t.id, new Date());
     await db.$executeRaw`ANALYZE agent_team_events`;
     const large = await settledPassReads();
     expect(large.events).toBeLessThanOrEqual(small.events + 10);

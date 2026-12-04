@@ -1,5 +1,5 @@
 // agentMutations — extracted from resolvers.ts Mutation (split step 2). No behavior change.
-import { withLicenceInstallGrantRequests } from '../../../lib/grants/installRequests.js';
+import { collectInstallGrantReport, withLicenceInstallGrantRequests } from '../../../lib/grants/installRequests.js';
 import { softDeleteMemoryAssets } from '../../../lib/asset/memoryDelete.js';
 import { requireOwnerHeadroom } from '../../../lib/ownerLimits/gate.js';
 import { endHeldGrants } from '../../../lib/grants/departure.js';
@@ -1586,10 +1586,13 @@ export const agentMutations = {
         (txCtx) => assertMaySubscribeOrgToPublicAgent(txCtx, resolvedOrgId, resolvedAgentId),
         // #4175: the new licence can newly derive-install the agent in the org's Apps; each such install writes its grant requests as
         // pending grants (AgentOrgGrant! carries no report: a stated limit of #4175).
-        (tx) => withLicenceInstallGrantRequests(tx, { orgId: resolvedOrgId, agentId: resolvedAgentId, triggeredByUserId: ctx.userId ?? null },
+        async (tx, txCtx) => {
+          const report = await withLicenceInstallGrantRequests(tx, { orgId: resolvedOrgId, agentId: resolvedAgentId, triggeredByUserId: ctx.userId ?? null },
           () => ensureAgentOrgGrant(tx, resolvedOrgId, resolvedAgentId, {
             createdBy: ctx.userId ?? ctx.clientId ?? null,
-          })),
+          }));
+          await collectInstallGrantReport(txCtx, report);
+        },
         { afterLock: async (tx) => {
           await tx.$queryRaw`SELECT id FROM agents WHERE id = ${resolvedAgentId} FOR SHARE`;
         } },

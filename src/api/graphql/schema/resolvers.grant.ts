@@ -14,6 +14,7 @@ import { UrnNotQualifiedError, UrnParseError } from '../../../lib/urn.js';
 import { currentActor } from '../../../lib/requestActor.js';
 import { loadGrantSignatureStatuses, type GrantSignatureStatusView, type GrantSignatureView } from '../../../lib/signing/grantStatus.js';
 import { clampListTake, recordedKeyRead, type Context } from './resolvers.helpers.js';
+import { countListOrOne } from '../../../lib/hostOperations/hostKey.js';
 import { loadApp, resolveTaskActor } from './resolvers.agentTask.js';
 import { resolveRevisionEditor } from './resolvers.types.js';
 
@@ -76,17 +77,17 @@ export const grantQueries = {
       return null;
     }
     return getGrantForWorker(ctx.db, reader, id);
-  }),
+  }, countListOrOne),
   grants: recordedKeyRead(async (_p: unknown, { limit, offset }: { limit?: number | null; offset?: number | null }, ctx: Context) => {
     const reader = await resolveGrantReader(ctx);
     if (!reader) return { items: [], total: 0 };
     return listGrantsForWorker(ctx.db, reader, { take: clampListTake(limit), skip: Math.max(0, offset ?? 0) });
-  }),
+  }, (page) => page.items.length),
   myGrants: recordedKeyRead(async (_p: unknown, { limit, offset }: { limit?: number | null; offset?: number | null }, ctx: Context) => {
     const userId = await resolveGrantPerson(ctx);
     if (!userId) return { items: [], total: 0 };
     return listGrantsForPerson(ctx.db, userId, { take: clampListTake(limit), skip: Math.max(0, offset ?? 0) });
-  }),
+  }, (page) => page.items.length),
 };
 
 type StatusBatch = { pending: Map<string, Array<(v: GrantSignatureStatusView) => void>>; failures: Array<(e: unknown) => void> };
