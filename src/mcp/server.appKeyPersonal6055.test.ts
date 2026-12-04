@@ -118,6 +118,19 @@ describe('#6055 personal App key reads', () => {
     expect(await Q.memory(null, { ref: own.id }, keyCtx(app.id))).toBeNull();
   });
 
+  it('the share arm never adds a non-personal memory to the accessible ids', async () => {
+    const mem = await db.memory.create({ data: { id: generateId(), urn: 'member6055:knowledge', name: 'knowledge', class: 'knowledge', ownerUserId: member.id } });
+    await db.memoryShare.create({ data: { memoryId: mem.id, grantorId: member.id, granteeId: owner.id, role: 'reader' } });
+    expect(await personalAppKeyReadIds(db, keyCtx(app.id))).not.toContain(mem.id);
+  });
+
+  it.each(['owned', 'shared'] as const)('a deleted %s memory immediately leaves personal key reach', async (which) => {
+    const mem = which === 'owned' ? own : shared;
+    await db.memory.update({ where: { id: mem.id }, data: { deletedAt: new Date() } });
+    expect(await personalAppKeyReadIds(db, keyCtx(app.id))).not.toContain(mem.id);
+    expect(await Q.memory(null, { ref: mem.id }, keyCtx(app.id))).toBeNull();
+  });
+
   it('revoking the share removes its read reach', async () => {
     await db.memoryShare.delete({ where: { memoryId_granteeId: { memoryId: shared.id, granteeId: owner.id } } });
     expect(await Q.memory(null, { ref: shared.id }, keyCtx(app.id))).toBeNull();
