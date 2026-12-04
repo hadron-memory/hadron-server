@@ -187,6 +187,36 @@ describe('#6055 personal App key reads', () => {
     expect(await mcp.callToolText('hadron_get_node', { urn: `hrn:node:${own.urn}:probe` })).not.toContain('sentinel6055');
   });
 
+  it('a personal App key is scoped to its App plus free-standing owner and shared memories', async () => {
+    const secondApp = await db.app.create({ data: { id: generateId(), name: 'second', urn: 'owner6055:second', ownerUserId: owner.id } });
+    await createDbAppAgent(db, secondApp.id, agent.id);
+    await createDbAppMember(db, secondApp.id, member.id, 'member');
+    const makeInSecond = (userId: string) => M.createMemoryInApp(null, { appRef: secondApp.id, agentRef: agent.id, memoryClass: 'personal' }, userCtx(userId));
+    const ownerInSecond = await makeInSecond(owner.id);
+    const sharedInSecond = await makeInSecond(member.id);
+    await db.memoryShare.create({ data: { memoryId: sharedInSecond.id, grantorId: member.id, granteeId: owner.id, role: 'reader' } });
+    const freeOwned = await db.memory.create({ data: { id: generateId(), urn: 'owner6055:free-personal', name: 'free personal', class: 'personal', userId: owner.id, ownerUserId: owner.id } });
+    for (const mem of [ownerInSecond, sharedInSecond, freeOwned]) await db.node.create({ data: { id: generateId(), memoryId: mem.id, loc: 'scope-probe', name: 'scope-probe', content: 'scope-sentinel' } });
+    const ctx = keyCtx(app.id);
+    const mcp = client(app.id);
+    const gqlIds = (await Q.memories(null, {}, ctx)).items.map((m: { id: string }) => m.id);
+    const listed = await mcp.callToolText('hadron_list_memories', {});
+    for (const mem of [ownerInSecond, sharedInSecond]) {
+      expect(await Q.memory(null, { ref: mem.id }, ctx)).toBeNull();
+      expect(await Q.memory(null, { ref: `hrn:mem:${mem.urn}` }, ctx)).toBeNull();
+      expect(gqlIds).not.toContain(mem.id);
+      expect(await Q.node(null, { ref: 'scope-probe', memoryRef: mem.id }, ctx)).toBeNull();
+      expect(listed).not.toContain(mem.urn);
+      expect(await mcp.callToolText('hadron_get_node', { urn: `hrn:node:${mem.urn}:scope-probe` })).not.toContain('scope-sentinel');
+    }
+    for (const mem of [own, shared, freeOwned]) {
+      expect((await Q.memory(null, { ref: mem.id }, ctx))?.id).toBe(mem.id);
+      expect(gqlIds).toContain(mem.id);
+      expect(listed).toContain(mem.urn);
+    }
+    expect(await mcp.callToolText('hadron_get_node', { urn: `hrn:node:${freeOwned.urn}:scope-probe` })).toContain('scope-sentinel');
+  });
+
   it('a third person’s unshared personal memory stays hidden on both surfaces', async () => {
     expect(await Q.memory(null, { ref: unshared.id }, keyCtx(app.id))).toBeNull();
     expect(await client(app.id).callToolText('hadron_list_memories', {})).not.toContain(unshared.urn);
