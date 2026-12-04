@@ -262,6 +262,12 @@ import { foreignIdentityScopedMemoryFilter } from '../lib/auth/memoryOwnership.j
 // page doesn't exist yet (T056 in Polish phase); the URL is
 // env-overrideable so docs reorganization doesn't require a code
 // change.
+/**
+ * #6070: `hadron_start_session`'s refusal when its `app` argument and the session the request names (X-Hadron-Session,
+ * sessionless) are in different Apps (cor:acl:020:01: two references that disagree are refused with both named).
+ */
+export const SESSION_APP_CONFLICT = 'session_app_conflict';
+
 const MULTIPLE_APPS_DOCS_URL =
   process.env.HADRON_MULTIPLE_APPS_DOCS_URL ??
   'https://hadronmemory.com/docs/auth/multiple-apps-resolved';
@@ -338,6 +344,7 @@ import {
 import {
   writeSessionHandoff,
   endSessionFirstWins,
+  resolveStartSessionAppRef,
 } from '../api/graphql/schema/resolvers.mutation.session.js';
 import { HADRON_SERVER_VERSION, MCP_SURFACE_CAPABILITIES, getDeploymentInfo } from './deploymentInfo.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
@@ -4186,8 +4193,8 @@ export function createMcpServerInstance(
           } catch (e) {
             // #700: a federated URN has its own typed refusal, and quotes nothing.
             if (isFederationRefusal(e)) return urnRefusalResult(e);
-            return textResult(
-              `hadron_get_nodes: "${raw}" is neither a node id nor a fully-qualified node URN (hrn:node:<root>:<memory>:<loc>). A relative or malformed ref is a caller error, not an access outcome, so it is reported here rather than in the Unavailable list.`,
+            return refusalResult(
+              'hadron_get_nodes: the ref is neither a node id nor a fully-qualified node URN (hrn:node:<root>:<memory>:<loc>). A relative or malformed ref is a caller error, not an access outcome, so it is reported here rather than in the Unavailable list.',
             );
           }
         }
@@ -8634,9 +8641,9 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
 
   server.tool(
     'hadron_start_session',
-    'Start a plain session: a record of this stint that later tool calls can name for attribution. Your CHAT SESSION (the Claude Desktop window, the Claude Code session, the IDE chat) is not this session; ending the chat does not end it, so end it with hadron_end_session. Starting a session PINS its App as the active App for this session, so no hadron_set_active_app is needed afterwards. A WORKER SESSION (a named teammate casting) is NOT started here: MCP does not bind workers (#3082, cor:agt:020:03). Passing workerRef or launchGrant is refused with MCP_WORKER_BINDING_UNSUPPORTED before anything is read or written; start the worker with the CLI (`hadron team session start --as <name> --tool <tool>`). A worker session the CLI started may still attribute your core tool calls here: pass its id as `session` on a write, or send it in the X-Hadron-Session header.',
+    'Start a plain session: a record of this stint that later tool calls can name for attribution. Your CHAT SESSION (the Claude Desktop window, the Claude Code session, the IDE chat) is not this session; ending the chat does not end it, so end it with hadron_end_session. Starting a session PINS its App as the active App for this session, so no hadron_set_active_app is needed afterwards. Pass `app` (an App id or qualified URN) to name the App in this call (#6070): it outranks a selection, which on a sessionless connection lasts only for the request that made it. A WORKER SESSION (a named teammate casting) is NOT started here: MCP does not bind workers (#3082, cor:agt:020:03). Passing workerRef or launchGrant is refused with MCP_WORKER_BINDING_UNSUPPORTED before anything is read or written; start the worker with the CLI (`hadron team session start --as <name> --tool <tool>`). A worker session the CLI started may still attribute your core tool calls here: pass its id as `session` on a write, or send it in the X-Hadron-Session header.',
     SHAPE_HADRON_START_SESSION,
-    async ({ description, type, repo, branch, prNumber, customerId, language, llmModel, family, parentSessionId, prevSessionId, workerRef: givenWorkerRef, reportsTo, force, launchGrant }) => {
+    async ({ description, app: givenApp, type, repo, branch, prNumber, customerId, language, llmModel, family, parentSessionId, prevSessionId, workerRef: givenWorkerRef, reportsTo, force, launchGrant }) => {
       // #3082 (V7 R2, cor:agt:020:03): MCP does not bind workers. This is the FIRST statement: judged before the App
       // selection is restored, before any worker or grant lookup and before startSession, so it is identical whether the
       // worker or the grant exists (no oracle) and writes no session, hold, supersede, claim or consumed grant. It covers
@@ -8668,10 +8675,25 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
       // id/URN forms retain their own shape dispatch. Plain sessions still need
       // the existing App-selection behavior.
       restoreSelectedApp();
-      // #3082: every session started here is plain, so the App must be selected (the self-describing workerRef
-      // exemption of #1005 and #1597 went with the worker binding).
-      const appScopeError = requireAppScope();
-      if (appScopeError) return appScopeError;
+      // #6070 (cor:acl:020:01 step 0): an App named in the call needs no selection, and outranks one. It is judged by the
+      // resolver's appRef gate below (the participation gate as the caller stands now; an App key only its own App), so
+      // skipping the selection check here admits nothing the GraphQL door does not. A blank argument reads as absent.
+      const appArg = givenApp != null && givenApp.trim() !== '' ? givenApp.trim() : undefined;
+      // #3082: every session started here is plain, so without `app` the App must be selected (the self-describing
+      // workerRef exemption of #1005 and #1597 went with the worker binding).
+      if (!appArg) {
+        const appScopeError = requireAppScope();
+        // #6070: the ambiguity refusal says the in-call argument exists, so a caller whose selection cannot outlive its
+        // request (sessionless, no stored selection) is not left with only the route that cannot work for it.
+        if (appScopeError) {
+          return {
+            ...appScopeError,
+            content: appScopeError.content.map((c, i) => (i === 0
+              ? { ...c, text: `${c.text} hadron_start_session also takes \`app\` (an App id or URN) to name the App in this call.` }
+              : c)),
+          };
+        }
+      }
 
       // #940: delegate to the GraphQL resolver (findings:node-write-surface-
       // invariants — MCP tools delegate, never re-implement), so the worker
@@ -8695,11 +8717,33 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
         organizationId: auth.organizationId ?? undefined,
       };
       try {
+        // #6070 (cor:acl:020:01: two references that disagree are refused with both named, never silently picked): a
+        // session this sessionless request NAMES (X-Hadron-Session) is a reference that carries its App. An `app`
+        // naming another App is refused before anything is written. Judged AFTER the argument's own gate, so an App the
+        // caller cannot reach answers the one unknown-App refusal and is never named back.
+        if (appArg && namedSessionId) {
+          const argAppId = await resolveStartSessionAppRef(mcpCtx, appArg);
+          const named = await db.session.findUnique({ where: { id: namedSessionId }, select: { id: true, handle: true, appId: true } });
+          if (named?.appId && named.appId !== argAppId) {
+            const apps = await db.app.findMany({ where: { id: { in: [argAppId, named.appId] } }, select: { id: true, urn: true } });
+            const urnOf = (id: string) => apps.find((a) => a.id === id)?.urn ?? id;
+            const namedLabel = named.handle ? `${named.id} (${named.handle})` : named.id;
+            return {
+              ...refusalResult(
+                `[${SESSION_APP_CONFLICT}] The app argument names ${urnOf(argAppId)}, but this request also names session ` +
+                  `${namedLabel}, which is in ${urnOf(named.appId)}. Name one App: drop \`app\` to start in the named session's App, ` +
+                  'or send this call without the session name to start in the App you named. Nothing was written.',
+              ),
+              structuredContent: { error: { code: SESSION_APP_CONFLICT, message: 'The app argument and the named session name different Apps.' } },
+            };
+          }
+        }
         const session = await resolvers.Mutation.startSession(
           {},
           {
             input: {
               id: generateId(),
+              appRef: appArg,
               type: type ?? undefined,
               plan: description,
               repo: repo ?? undefined,

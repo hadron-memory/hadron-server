@@ -447,9 +447,10 @@ describe('#4836 — the envelope through the real GraphQL schema (full execution
   });
 });
 
-describe('#4836 — the MCP door never took an appRef (contract pin)', () => {
-  it('SHAPE_HADRON_START_SESSION has no appRef field, so the App-ref sites are unreachable there', () => {
+describe('#4836 / #6070 — the MCP door names its App ref `app`, not `appRef` (contract pin)', () => {
+  it('SHAPE_HADRON_START_SESSION has no appRef field; since #6070 its `app` argument reaches these sites through resolveStartSessionAppRef', () => {
     expect(Object.keys(SHAPE_HADRON_START_SESSION)).not.toContain('appRef');
+    expect(Object.keys(SHAPE_HADRON_START_SESSION)).toContain('app');
   });
 });
 

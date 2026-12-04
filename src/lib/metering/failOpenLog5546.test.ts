@@ -9,11 +9,19 @@
  *
  * Faults are injected through a proxy over the real client: `usageEvent.create` for the usage write, `creditLedgerEntry.create`
  * for the debit, on the client and on every transaction client (#5675: both writes now run in one transaction).
+ *
+ * Which branch each block exercises (#5575): the `#5546` block passes no `appRunId`, so every case there is the NO-RUN
+ * branch (the unit and its debit in one transaction, no run cost). The `#5575` blocks add the #5216 retry arm (a real
+ * P2003 on `app_run_id` from a run id that names no row, then a fault on the retry's create), the debit recovery whose
+ * re-record fails, and the RUN-PRESENT branch (`appRunId` of a real run: the same transaction also increments
+ * `app_runs.cost_micro_cents`) at each of its fault points. Their faults fire on one numbered call only, so a recovery
+ * path that writes again is not masked by the same fault firing a second time.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../integrations/db/client.js';
 import { Prisma, type PrismaClient } from '../../generated/prisma/index.js';
 import { cleanDb, createPriceRowForTest } from '../../test/helpers.js';
+import { testRunAgentId } from '../../test/runAgent.js';
 import { generateId } from '../id.js';
 import { clearPriceCache, recordLlmUsage } from './index.js';
 
@@ -89,8 +97,7 @@ describe('#5546 the fail-open log says which half failed', () => {
     const fault = prismaFault();
     const r = await run('debit', fault);
     expect([r.usageRows, r.ledgerRows, r.returned]).toEqual([1, 0, null]);
-    expect(r.lines).toHaveLength(1);
-    expect(r.lines[0]).toEqual(['recordLlmUsage failed (usage kept, debit NOT recorded): PrismaClientKnownRequestError code=P2034', 'meta:', { m: 1 }, fault]);
+    expect(r.lines).toEqual([['recordLlmUsage failed (usage kept, debit NOT recorded): PrismaClientKnownRequestError code=P2034', 'meta:', { m: 1 }, fault]]);
   });
 
   it('debit fails after the usage write (other error): one "usage kept, debit NOT recorded" line', async () => {
@@ -112,5 +119,141 @@ describe('#5546 the fail-open log says which half failed', () => {
     const r = await run('usage', fault);
     expect([r.usageRows, r.ledgerRows, r.returned]).toEqual([0, 0, null]);
     expect(r.lines).toEqual([['recordLlmUsage failed (usage NOT recorded):', fault]]);
+  });
+});
+
+type Write = 'usage' | 'debit' | 'run';
+const MODEL_OF: Record<Write, string> = { usage: 'usageEvent', debit: 'creditLedgerEntry', run: 'appRun' };
+const METHOD_OF: Record<Write, string> = { usage: 'create', debit: 'create', run: 'updateMany' };
+
+/**
+ * #5575: the real client where each named write throws its own fault on the listed calls only (1 = its first call), counted
+ * across the client and every transaction client. Every other call, before and after, is the real write. Each write gets
+ * its own Error, so a case with two faults can tell which one reached the log.
+ */
+type FaultPlan = Partial<Record<Write, { at: number[]; fault: Error }>>;
+function faultyAt(plan: FaultPlan): { client: PrismaClient; calls: Record<Write, number> } {
+  const calls: Record<Write, number> = { usage: 0, debit: 0, run: 0 };
+  const failing = (client: PrismaClient): PrismaClient => new Proxy(client, {
+    get(target, prop, receiver) {
+      const write = (Object.keys(MODEL_OF) as Write[]).find((w) => MODEL_OF[w] === prop);
+      if (!write) return Reflect.get(target, prop, receiver);
+      const model = (target as any)[prop];
+      return new Proxy(model, {
+        get(m, method, r) {
+          if (method !== METHOD_OF[write]) return Reflect.get(m, method, r);
+          return async (...args: unknown[]) => {
+            calls[write] += 1;
+            const p = plan[write];
+            if (p?.at.includes(calls[write])) throw p.fault;
+            return (m as any)[method](...args);
+          };
+        },
+      });
+    },
+  }) as PrismaClient;
+  const client = new Proxy(failing(db), {
+    get(target, prop, receiver) {
+      if (prop === '$transaction') {
+        return (fn: (tx: PrismaClient) => Promise<unknown>, opts?: unknown) => (db.$transaction as any)((tx: PrismaClient) => fn(failing(tx)), opts);
+      }
+      return Reflect.get(target, prop, receiver);
+    },
+  }) as PrismaClient;
+  return { client, calls };
+}
+
+/** A real run of an App of the test organization, its cost started at 0 (so the increment is counted, not skipped as NULL). */
+async function mkRun(): Promise<string> {
+  const app = await db.app.create({ data: { name: 'Run app 5575', urn: `u5575.test:${generateId()}`, organizationId: orgId } });
+  return (await db.appRun.create({ data: {
+    id: generateId(), organizationId: orgId, appId: app.id, agentId: await testRunAgentId(db, orgId, app.id), triggerKind: 'MANUAL',
+    entryNodeUrn: 'hrn:node:example.com:synthetic:entry', costMicroCents: 0n,
+  } })).id;
+}
+
+async function runAt(plan: FaultPlan, appRunId?: string) {
+  const { client, calls } = faultyAt(plan);
+  const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  let returned: Awaited<ReturnType<typeof recordLlmUsage>>;
+  let lines: unknown[][];
+  let warnings: unknown[];
+  try {
+    returned = await recordLlmUsage(client, {
+      type: 'app-run', provider: 'anthropic', model: MODEL, tokensIn: 1000, tokensOut: 500,
+      billableAccount: { organizationId: orgId }, keyOwnerType: 'HADRON_SERVER', ...(appRunId ? { appRunId } : {}),
+    });
+    lines = spy.mock.calls.filter((c) => String(c[0]).startsWith('recordLlmUsage failed'));
+    warnings = warn.mock.calls.map((c) => c[0]);
+  } finally {
+    spy.mockRestore();
+    warn.mockRestore();
+  }
+  const units = await db.usageEvent.findMany({ where: { model: MODEL }, select: { appRunId: true, costMicroCents: true } });
+  return { returned, lines, warnings, calls, units, ledgerRows: await db.creditLedgerEntry.count() };
+}
+const runCost = async (id: string) => (await db.appRun.findUniqueOrThrow({ where: { id }, select: { costMicroCents: true } })).costMicroCents;
+const KEPT = 'recordLlmUsage failed (usage kept, debit NOT recorded):';
+const LOST = 'recordLlmUsage failed (usage NOT recorded):';
+
+describe('#5575 the #5216 retry arm and the debit recovery: a unit lost on the second write is logged as lost', () => {
+  it('the run row is missing (a real P2003 on app_run_id) and the retry\'s create fails: "usage NOT recorded"', async () => {
+    const fault = plainFault();
+    const r = await runAt({ usage: { at: [2], fault } }, generateId());
+    // The first create met the real foreign key (the retry arm ran: one run-missing warning), the second was the fault.
+    expect(r.calls.usage).toBe(2);
+    expect(r.warnings).toEqual(['metering.usage_run_missing']);
+    expect([r.units, r.ledgerRows, r.returned]).toEqual([[], 0, null]);
+    expect(r.lines).toEqual([[LOST, fault]]);
+  });
+
+  it('the debit fails, and the unit\'s re-record without the debit fails too: "usage NOT recorded", with the re-record\'s error', async () => {
+    // Different messages, so toEqual (which compares an Error by its message) tells them apart.
+    const debitFault = new Error('debit fault 5575');
+    const usageFault = new Error('re-record fault 5575');
+    const r = await runAt({ debit: { at: [1], fault: debitFault }, usage: { at: [2], fault: usageFault } });
+    expect([r.calls.debit, r.calls.usage]).toEqual([1, 2]);
+    expect([r.units, r.ledgerRows, r.returned]).toEqual([[], 0, null]);
+    // The logged error is the re-record's, not the debit's that started the recovery.
+    expect(r.lines).toEqual([[LOST, usageFault]]);
+  });
+});
+
+describe('#5575 the run-present branch (the unit, the run cost and the debit in one transaction) at each fault point', () => {
+  it('the debit fails: the unit is re-recorded with its run cost and without the debit, "usage kept, debit NOT recorded"', async () => {
+    const runId = await mkRun();
+    const fault = plainFault();
+    const r = await runAt({ debit: { at: [1], fault } }, runId);
+    // Both attempts incremented the run cost: the first inside the transaction the debit fault rolled back, the second in
+    // the re-record.
+    expect([r.calls.usage, r.calls.run, r.calls.debit]).toEqual([2, 2, 1]);
+    expect(r.units).toHaveLength(1);
+    expect(r.units[0].appRunId).toBe(runId);
+    // The rolled-back first attempt left no increment; the re-record added the unit's cost once.
+    expect(await runCost(runId)).toBe(r.units[0].costMicroCents);
+    expect(r.units[0].costMicroCents! > 0n).toBe(true);
+    expect([r.ledgerRows, r.returned]).toEqual([0, null]);
+    expect(r.lines).toEqual([[KEPT, fault]]);
+  });
+
+  it('the usage write fails: nothing is written and the run cost is untouched, "usage NOT recorded"', async () => {
+    const runId = await mkRun();
+    const fault = plainFault();
+    const r = await runAt({ usage: { at: [1], fault } }, runId);
+    expect(r.calls.usage).toBe(1);
+    expect([r.units, r.ledgerRows, r.returned]).toEqual([[], 0, null]);
+    expect(await runCost(runId)).toBe(0n);
+    expect(r.lines).toEqual([[LOST, fault]]);
+  });
+
+  it('the run cost increment fails: the transaction takes the unit with it, "usage NOT recorded"', async () => {
+    const runId = await mkRun();
+    const fault = plainFault();
+    const r = await runAt({ run: { at: [1], fault } }, runId);
+    expect([r.calls.usage, r.calls.run]).toEqual([1, 1]);
+    expect([r.units, r.ledgerRows, r.returned]).toEqual([[], 0, null]);
+    expect(await runCost(runId)).toBe(0n);
+    expect(r.lines).toEqual([[LOST, fault]]);
   });
 });
