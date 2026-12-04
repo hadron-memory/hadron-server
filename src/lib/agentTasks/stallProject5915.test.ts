@@ -1,5 +1,5 @@
 /**
- * #5915 — a project raises no no-progress alarm, and the optional liveness probe.
+ * #5915 — a project raises no no-progress alarm.
  *
  * (Holger, 2026-12-02: QBZ answered A, and "Yes" to the probe.) The project marker is `isProject` (cor:agt:050:01), not a
  * task inside a project. Only the no-progress alarm is exempt (cor:agt:050:15 Exceptions, Proposed), so an exempt project's
@@ -130,13 +130,12 @@ const wakes = (eventId: string) => db.agentTeamAlarmSchedule.findMany({ where: {
 
 describe('#5915 a project raises no no-progress alarm', () => {
   it('(a) a STARTED isProject task with no progress past the window raises no stall.no-progress and leaves its assignee available', async () => {
-    const t = await startedByAnne('09:30', { isProject: true });
+    await startedByAnne('09:30', { isProject: true });
     await tick('10:29');
     await tick('10:31');
     await tick('12:00');
     expect(await alarms(STALL_EVENT_TYPE['no-progress'])).toEqual([]);
     expect(await db.workerAvailability.findUnique({ where: { workerId: anne.id } })).toBeNull();
-    expect(t.id).toBeTruthy();
   });
 
   it('(b) the same project, assigned and not started, still raises stall.not-started and marks its assignee', async () => {
