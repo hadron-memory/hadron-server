@@ -73,6 +73,8 @@ describe('#5966: the two named bodies keep the following anchor in every reader'
     ['an indented-code start after a list marker', '1.     <!<script\nx></p>'],
     ['five blanks after a list marker: the content is indented code', '1.     </ <xmp\nfoo>\n<div>text</div>'],
     ['a non-plain list marker keeps the earlier prefix rule', '-    </ <xmp\nfoo>\n<div>text</div>'],
+    ['a start on a line indented by four blanks', '    </ <xmp\nfoo>\n<div>text</div>'],
+    ['a tab in a list marker\'s padding is indentation', '1.\t    </ <xmp\nfoo>\n<div>text</div>'],
     ['a start on a tab-indented line', '\t</ <xmp\nfoo>\n<div>text</div>'],
   ])('left as main left it: %s: %j', (_label, body) => {
     expect(escapeUnterminatedHtml(body)).toBe(body);

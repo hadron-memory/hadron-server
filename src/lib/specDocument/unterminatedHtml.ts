@@ -69,20 +69,31 @@ const BARE_DECL_BRACKET_HIDES_RAW_START =
  * only the first is padding and the rest is the item's content, so four of them make code. Four blanks after other text on the line indent nothing.
  */
 function lineIsIndented(line: string): boolean {
-  let rest = line.replace(/^ {0,3}/, '');
+  // Four blanks or a tab at the head of the line (or after a quote marker, below) is indented code, whatever follows.
+  if (/^(?: {4}|\t)/.test(line)) return true;
+  let rest = line.replace(/^ {1,3}/, '');
   for (;;) {
     const quote = /^>[ ]?/.exec(rest);
-    if (quote !== null) { rest = rest.slice(quote[0].length); continue; }
-    const marker = /^(?:[-*+]|\d{1,9}[.)])( +)(?=\S)/.exec(rest);
+    if (quote !== null) {
+      rest = rest.slice(quote[0].length);
+      if (/^(?: {4}|\t)/.test(rest)) return true;
+      rest = rest.replace(/^ {1,3}/, '');
+      continue;
+    }
+    const marker = /^(?:[-*+]|\d{1,9}[.)])([ \t]+)(?=\S)/.exec(rest);
     if (marker !== null) {
+      // A tab in the padding moves the content to the next tab stop: read as indentation (stricter than CommonMark, which only makes the escape rarer).
+      if (marker[1].includes('\t')) return true;
       const padding = marker[1].length;
       // Five blanks or more after the marker: one is the padding, the rest is the content's own indentation.
       rest = rest.slice(marker[0].length - (padding >= 5 ? padding - 1 : 0));
+      if (/^(?: {4}|\t)/.test(rest)) return true;
+      rest = rest.replace(/^ {1,3}/, '');
       continue;
     }
     break;
   }
-  return rest.startsWith('    ') || rest.startsWith('\t');
+  return false;
 }
 /** #5966 — the text before a hidden start holds an indented line (see {@link lineIsIndented}). */
 const hasIndentedLine = (prefix: string): boolean => prefix.split('\n').some(lineIsIndented);
