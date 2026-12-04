@@ -14,7 +14,7 @@
  */
 import { pathToFileURL } from 'node:url';
 import { PrismaClient } from '../../src/generated/prisma/index.js';
-import { backfillStrandedAgentGrants } from '../../src/lib/grants/strandedBackfill.js';
+import { backfillStrandedAgentGrants } from '../../src/modules/platform/lib/grants/strandedBackfill.js';
 
 const TAG = 'db.stranded_agent_grants_backfill';
 

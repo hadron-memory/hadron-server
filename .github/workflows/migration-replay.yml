@@ -18,8 +18,8 @@ on:
       - 'pnpm-lock.yaml'
       - 'scripts/db/migration-replay*'
       - 'scripts/db/growth-approval.sh'
-      - 'src/test/catalogSnapshot.ts'
-      - 'src/test/schemaTemplate.ts'
+      - 'src/shared/test/catalogSnapshot.ts'
+      - 'src/shared/test/schemaTemplate.ts'
       - '.github/workflows/migration-replay.yml'
   push:
     branches: [main]
@@ -30,8 +30,8 @@ on:
       - 'pnpm-lock.yaml'
       - 'scripts/db/migration-replay*'
       - 'scripts/db/growth-approval.sh'
-      - 'src/test/catalogSnapshot.ts'
-      - 'src/test/schemaTemplate.ts'
+      - 'src/shared/test/catalogSnapshot.ts'
+      - 'src/shared/test/schemaTemplate.ts'
       - '.github/workflows/migration-replay.yml'
 
 permissions:

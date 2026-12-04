@@ -10,7 +10,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Client } from 'pg';
 import { describe, expect, it } from 'vitest';
-import { diff, differenceKind } from '../../src/test/catalogSnapshot.js';
+import { diff, differenceKind } from '../../src/shared/test/catalogSnapshot.js';
 import {
   BASELINE_PATH, BaselineFormatError, baselineGrowth, differenceEntries, dropScratch, encodeKey, evaluate, exitCode, fingerprint,
   ignoreClosedPipe, isEngineBookkeeping, judge, parseBaseline, withDb,

@@ -7,8 +7,8 @@
 import { randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { Client } from 'pg';
-import { maintenanceUrl } from '../../src/test/dbWorkers.js';
-import { PARENT_LOC_SQL } from '../../src/lib/childLoc.js';
+import { maintenanceUrl } from '../../src/shared/test/dbWorkers.js';
+import { PARENT_LOC_SQL } from '../../src/modules/core/lib/childLoc.js';
 
 const maintenance = new URL(maintenanceUrl());
 if (!['localhost', '127.0.0.1', '[::1]'].includes(maintenance.hostname)) {

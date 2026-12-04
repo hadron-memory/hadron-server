@@ -15,7 +15,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Client } from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { maintenanceUrl } from '../../src/test/dbWorkers.js';
+import { maintenanceUrl } from '../../src/shared/test/dbWorkers.js';
 import { endsImplicitTransaction } from './migrationTransaction.js';
 import { REFUSAL_SQLSTATE, failedMigrationNames, refusedMigrationNames } from './resolve-refused-migrations.js';
 
@@ -71,7 +71,7 @@ echo "unexpected pnpm call: $*" >&2; exit 99
   chmodSync(join(shim, 'pnpm'), 0o700);
   // #3021: the server is exec'd as `node --import tsx src/index.ts` (no pnpm/tsx wrapper to swallow SIGTERM).
   writeFileSync(join(shim, 'node'), `#!/bin/sh
-if [ "$*" = "--import tsx src/index.ts" ]; then echo "started $HADRON_MIGRATIONS_REFUSED" >> "${serverLog}"; exit 0; fi
+if [ "$*" = "--import tsx src/composition/index.ts" ]; then echo "started $HADRON_MIGRATIONS_REFUSED" >> "${serverLog}"; exit 0; fi
 exec ${process.execPath} "$@"
 `);
   chmodSync(join(shim, 'node'), 0o700);

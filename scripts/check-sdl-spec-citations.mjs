@@ -69,8 +69,11 @@ import { dirname, join } from 'node:path';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = join(HERE, '..');
-const TYPEDEFS_PATH = 'src/api/graphql/schema/typeDefs.ts';
+const TYPEDEFS_PATH = 'src/composition/api/graphql/schema/typeDefs.ts';
 const TYPEDEFS = join(REPO, TYPEDEFS_PATH);
+// #6153: where typeDefs.ts lived before the folder move. Named in the diff below so that a base older than the move is
+// read as a rename: without it every line of the moved file counts as added and the gate fails on untouched citations.
+const TYPEDEFS_PATH_BEFORE_MOVE = 'src/api/graphql/schema/typeDefs.ts';
 const BASELINE = join(HERE, 'sdl-spec-citations-baseline.txt');
 const SNAPSHOT_PATH = 'scripts/sdl-spec-citations-snapshot.txt';
 const SNAPSHOT = join(REPO, SNAPSHOT_PATH);
@@ -290,7 +293,7 @@ function main() {
   try {
     const mergeBase = git('merge-base', base, 'HEAD').trim();
     // Against the working tree, so an uncommitted edit is checked locally too.
-    diff = git('diff', '--unified=0', '--no-color', '--no-ext-diff', mergeBase, '--', TYPEDEFS_PATH);
+    diff = git('diff', '--unified=0', '--no-color', '--no-ext-diff', '--find-renames', mergeBase, '--', TYPEDEFS_PATH, TYPEDEFS_PATH_BEFORE_MOVE);
   } catch (e) {
     console.error(`::error::${escapeAnnotationData(`check-sdl-spec-citations: cannot diff against base "${base}" (${e.message.split('\n')[0]}). Fetch it, or pass a base ref.`)}`);
     process.exit(2);

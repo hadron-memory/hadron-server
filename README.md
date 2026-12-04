@@ -17,10 +17,12 @@ the web portal and the command-line client live in their own repositories.
 
 | Path | What it holds |
 |------|---------------|
-| `src/api/graphql/` | The GraphQL schema and resolvers served at `/graphql` |
-| `src/mcp/` | The MCP server served at `/mcp` |
-| `src/auth/` | Sign-in, tokens and OAuth |
-| `src/jobs/` | Background loops (sweeps, schedulers) |
+| `src/modules/<name>/` | The source, one folder per module (`auth`, `core`, `specs`, `platform`, `proj`, `team`, `chatbot`, `analytics`, `fed`, `billing`). Each keeps the same layout inside: `api/graphql/` (the GraphQL resolvers served at `/graphql`), `mcp/` (the MCP tools served at `/mcp`), `lib/`, `jobs/` (background loops), `test/` |
+| `src/modules/auth/auth/` | Sign-in, tokens and OAuth |
+| `src/composition/` | What wires the modules into one server: `index.ts`, `server.ts`, the GraphQL schema (`api/graphql/schema/typeDefs.ts`) and the MCP server (`mcp/server.ts`) |
+| `src/shared/` | Code every module may use, and the test harness (`test/`) |
+| `src/tools/gh/` | The GitHub integration |
+| `scripts/modules/map.tsv` | Which folder each source file belongs to |
 | `prisma/` | The database schema (`schema.prisma`), migrations and raw SQL that Prisma cannot express |
 | `scripts/` | Development, CI and disposable-test-stack scripts |
 
@@ -140,7 +142,7 @@ sign-in routes you have not configured simply refuse requests.
 pnpm test
 ```
 
-A whole-suite `pnpm test` leaves out a short list of slow tests (`src/test/slowTestList.ts`) and reports
+A whole-suite `pnpm test` leaves out a short list of slow tests (`src/shared/test/slowTestList.ts`) and reports
 them as skipped. `pnpm test <file or directory>` runs every test in what you name, `pnpm test:all` runs
 everything (CI does), and `pnpm test:slow` runs only the listed tests.
 

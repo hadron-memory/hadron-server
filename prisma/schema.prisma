@@ -1395,7 +1395,7 @@ enum NodeContentValidationReporterKind {
 ///     and prompt templates (`chatbot.conversation`, `chatbot.stage`, `chatbot.prompt`).
 ///   `comment` is reserved by the platform for governed feedback (see CommentMeta). The platform also writes
 ///   `chat-message`. The one list of every value the platform names is
-///   `NODE_TYPES` in `src/lib/nodeTypes.ts` (#909); this comment and the MCP tool descriptions cite it.
+///   `NODE_TYPES` in `src/modules/core/lib/nodeTypes.ts` (#909); this comment and the MCP tool descriptions cite it.
 /// - `objectType` names the collection the node is an instance of, in a memory that declares a schema.
 /// - `role` says what the node is for. It is an open string; a small closed subset of its values routes writes
 ///   to that kind's own path. No platform behaviour depends on any other value, apart from the role rules a

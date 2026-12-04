@@ -11,7 +11,7 @@ import { pathToFileURL } from 'node:url';
 const [baselineArg, playwrightArg, outputArg] = process.argv.slice(2);
 if (!baselineArg || !playwrightArg || !outputArg) throw new Error('Need baseline checkout, Playwright module path, output directory');
 const output = resolve(outputArg);
-const load = (root: string, name: string) => import(pathToFileURL(resolve(root, `src/auth/${name}.template.ts`)).href);
+const load = (root: string, name: string) => import(pathToFileURL(resolve(root, `src/modules/auth/auth/${name}.template.ts`)).href);
 async function render(root: string, kind: string) {
   const [sign, email, consent, error] = await Promise.all(['signin-prompt', 'email-entry', 'consent', 'login-error'].map(name => load(root, name)));
   const pages = { signin: sign.SIGNIN_PROMPT_TEMPLATE, email: email.EMAIL_ENTRY_TEMPLATE,

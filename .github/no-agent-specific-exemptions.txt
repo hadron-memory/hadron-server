@@ -18,12 +18,15 @@
 :!**/*.test.ts
 :!**/*.test.tsx
 :!**/__fixtures__/**
-:!src/test/**
+:!src/shared/test/**
+:!src/composition/test/**
+:!src/tools/gh/test/**
+:!src/modules/*/test/**
 # `lib/edge-conditions/fixture-24.ts` is the spec-kit conformance fixture
 # for the edge-condition spec — 24 grounded use cases by name (Juno, Pong,
 # Tickfinder, Mealplan), referenced by tests. Lives in `lib/` for sharing
 # between unit + integration tests.
-:!src/lib/edge-conditions/fixture-24.ts
+:!src/modules/core/lib/edge-conditions/fixture-24.ts
 
 # Past Prisma migrations may literally include agent slugs as part of
 # data backfills (e.g., spec-008's `migration:008-agent-installation`

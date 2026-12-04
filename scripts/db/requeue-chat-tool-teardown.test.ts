@@ -3,8 +3,8 @@
  * touched; the listing carries ids and handles, never a token; usage and a missing DATABASE_URL exit 2.
  */
 import { beforeEach, describe, expect, it } from 'vitest';
-import { db } from '../../src/integrations/db/client.js';
-import { cleanDb } from '../../src/test/helpers.js';
+import { db } from '../../src/shared/integrations/db/client.js';
+import { cleanDb } from '../../src/shared/test/helpers.js';
 import { main } from './requeue-chat-tool-teardown.js';
 
 const url = () => process.env.DATABASE_URL!;

@@ -1,9 +1,9 @@
 /** #5078: the operator tool that compares the stored per-memory node totals with a recount and repairs them. */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { db } from '../../src/integrations/db/client.js';
-import { cleanDb } from '../../src/test/helpers.js';
-import { expectNodeTotalsExact } from '../../src/test/nodeTotals.js';
-import { generateId } from '../../src/lib/id.js';
+import { db } from '../../src/shared/integrations/db/client.js';
+import { cleanDb } from '../../src/shared/test/helpers.js';
+import { expectNodeTotalsExact } from '../../src/modules/core/test/nodeTotals.js';
+import { generateId } from '../../src/shared/lib/id.js';
 import { main as reconcile } from './reconcile-memory-node-totals.js';
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });

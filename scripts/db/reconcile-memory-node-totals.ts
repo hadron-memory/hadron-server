@@ -20,7 +20,7 @@
  */
 import { pathToFileURL } from 'node:url';
 import { PrismaClient } from '../../src/generated/prisma/index.js';
-import { findMemoryNodeTotalDrift, repairMemoryNodeTotal } from '../../src/lib/ownerLimits/nodeTotals.js';
+import { findMemoryNodeTotalDrift, repairMemoryNodeTotal } from '../../src/modules/auth/lib/ownerLimits/nodeTotals.js';
 
 const TAG = 'db.memory_node_totals_reconcile';
 

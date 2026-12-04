@@ -12,8 +12,8 @@
  * re-checks entry by entry and regenerates whole.
  */
 import { writeFileSync } from 'node:fs';
-import { alphabetHash, bareCrAsLf, bareCrAsLfWhenEscapeMeetsCrLedType1, differential, unionWithBareCrAsLf, type Escaper } from '../src/test/specDocumentDifferential.js';
-import { escapeUnterminatedHtml } from '../src/lib/specDocument/unterminatedHtml.js';
+import { alphabetHash, bareCrAsLf, bareCrAsLfWhenEscapeMeetsCrLedType1, differential, unionWithBareCrAsLf, type Escaper } from '../src/modules/specs/test/specDocumentDifferential.js';
+import { escapeUnterminatedHtml } from '../src/modules/specs/lib/specDocument/unterminatedHtml.js';
 
 const VARIANTS: Record<string, Escaper> = {
   'bare-cr-as-lf': bareCrAsLf,

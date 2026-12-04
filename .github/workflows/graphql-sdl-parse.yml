@@ -33,7 +33,7 @@ name: Template literals + GraphQL SDL
 #
 # SECOND: the SDL parses.
 # Imports the `typeDefs` template literal from
-# `src/api/graphql/schema/typeDefs.ts` and runs `graphql.parse()` on
+# `src/composition/api/graphql/schema/typeDefs.ts` and runs `graphql.parse()` on
 # it. Catches the class of bug from PR #136: two adjacent
 # `"""docstring"""` blocks on the same definition silently merged
 # into a syntactically-invalid SDL. tsc treats the template literal

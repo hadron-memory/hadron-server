@@ -234,7 +234,7 @@ describe('check-graphql-sdl — against the real SDL', () => {
     // shipped passed everywhere because its fixtures used an idiom the real
     // file does not. So this takes the actual 7400-line SDL, unescapes the
     // FIRST `\`` it already contains, and requires the check to name that line.
-    const real = readFileSync(join(process.cwd(), 'src/api/graphql/schema/typeDefs.ts'), 'utf8');
+    const real = readFileSync(join(process.cwd(), 'src/composition/api/graphql/schema/typeDefs.ts'), 'utf8');
     const at = real.indexOf('\\' + BACKTICK);
     expect(at).toBeGreaterThan(0);
     const broken = real.slice(0, at) + real.slice(at + 1);

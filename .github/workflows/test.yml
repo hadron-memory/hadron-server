@@ -119,8 +119,8 @@ jobs:
       # (an engine without the GUC) fails resolvers.teamReadStatementTimeout4476.test.ts's top-level check instead.
       TEST_EXPECT_TX_TIMEOUT: ${{ matrix.pg == 17 && '1' || '' }}
       # The gate runs every test. A plain whole-suite `pnpm test` leaves out the slow tests listed in
-      # src/test/slowTestList.ts (a developer-machine default, src/test/slowTests.ts); 1 runs them all.
-      # Pinned by src/test/slowTests.test.ts.
+      # src/shared/test/slowTestList.ts (a developer-machine default, src/shared/test/slowTests.ts); 1 runs them all.
+      # Pinned by src/shared/test/slowTests.test.ts.
       HADRON_TEST_SLOW: '1'
       # Used by `prisma db push` below. The vitest config reads
       # `TEST_DATABASE_URL` (also set below) for the test runner's
@@ -197,7 +197,7 @@ jobs:
 
       # No schema step (#1922): the vitest globalSetup builds the test template
       # itself, from an empty database, for this checkout's schema fingerprint
-      # (src/test/schemaTemplate.ts). Pushing to `hadron_test` here would build
+      # (src/shared/test/schemaTemplate.ts). Pushing to `hadron_test` here would build
       # a database the parallel suite never reads.
 
       - name: Run vitest suite (shard ${{ matrix.shard }}/${{ env.SHARD_TOTAL }}, PG${{ matrix.pg }})
@@ -269,7 +269,7 @@ jobs:
         if: matrix.pg == 16
         env:
           HADRON_TEST_MAX_WORKERS: '1'
-        run: pnpm test src/api/graphql/schema/resolvers.teamReadStatementTimeout4476.test.ts
+        run: pnpm test src/modules/proj/api/graphql/schema/resolvers.teamReadStatementTimeout4476.test.ts
 
       # #4377 (measurement): the cluster's own checkpoint log (PG15+ logs checkpoints by default). Each
       # "checkpoint complete" line splits write, sync and total time, so time spent outside the buffer writes shows.
@@ -380,7 +380,7 @@ jobs:
 
       # No schema step (#1922): the vitest globalSetup builds the test template
       # itself, from an empty database, for this checkout's schema fingerprint
-      # (src/test/schemaTemplate.ts). Pushing to `hadron_test` here would build
+      # (src/shared/test/schemaTemplate.ts). Pushing to `hadron_test` here would build
       # a database the parallel suite never reads.
 
       - name: Run vitest suite (shard ${{ matrix.shard }}/${{ env.SHARD_TOTAL }}, PG17)

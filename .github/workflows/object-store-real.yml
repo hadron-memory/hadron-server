@@ -1,6 +1,6 @@
 name: Object Store (real)
 
-# #5499: the real-store suite (src/integrations/objectstore/s3/realStore.test.ts) against the pinned SeaweedFS image that
+# #5499: the real-store suite (src/modules/core/integrations/objectstore/s3/realStore.test.ts) against the pinned SeaweedFS image that
 # local dev and QA run (docker-compose.yaml, `s3` and `s3-init`), so that store, its init script and the S3 client's calls
 # cannot rot silently. The suite is opt-in everywhere else (OBJECTSTORE_TEST_ENDPOINT, like BUS_TEST_NATS_URL), so the
 # unit-test workflow never starts a store. This job starts the compose services themselves, not a copy of their settings,
@@ -14,18 +14,18 @@ on:
     paths:
       - 'scripts/objectstore/**'
       - 'docker-compose.yaml'
-      - 'src/integrations/objectstore/**'
-      - 'src/lib/asset/**'
-      - 'src/jobs/reapOrphanAssetObjects.ts'
+      - 'src/modules/core/integrations/objectstore/**'
+      - 'src/modules/core/lib/asset/**'
+      - 'src/modules/core/jobs/reapOrphanAssetObjects.ts'
       - '.github/workflows/object-store-real.yml'
   push:
     branches: [main]
     paths:
       - 'scripts/objectstore/**'
       - 'docker-compose.yaml'
-      - 'src/integrations/objectstore/**'
-      - 'src/lib/asset/**'
-      - 'src/jobs/reapOrphanAssetObjects.ts'
+      - 'src/modules/core/integrations/objectstore/**'
+      - 'src/modules/core/lib/asset/**'
+      - 'src/modules/core/jobs/reapOrphanAssetObjects.ts'
       - '.github/workflows/object-store-real.yml'
 
 permissions:
@@ -81,7 +81,7 @@ jobs:
       - name: Run the real-store suite against it
         env:
           OBJECTSTORE_TEST_ENDPOINT: http://127.0.0.1:9000
-        run: pnpm vitest run src/integrations/objectstore/s3/realStore.test.ts --reporter=json --outputFile=real-store.json
+        run: pnpm vitest run src/modules/core/integrations/objectstore/s3/realStore.test.ts --reporter=json --outputFile=real-store.json
 
       # A skipped suite reads as green, and this job exists so the store cannot rot silently: require that the four
       # checks ran and passed.

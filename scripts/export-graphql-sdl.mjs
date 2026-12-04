@@ -1,7 +1,7 @@
 /**
  * GraphQL SDL export.
  *
- * Imports `typeDefs` from `src/api/graphql/schema/typeDefs.ts` (the
+ * Imports `typeDefs` from `src/composition/api/graphql/schema/typeDefs.ts` (the
  * single SDL source), builds the schema, and prints the canonical
  * SDL to stdout. `lexicographicSortSchema` keeps the output stable
  * across cosmetic reorderings in typeDefs so downstream snapshots
@@ -14,7 +14,7 @@
  * so direct execution under plain node would fail.
  */
 import { buildSchema, printSchema, lexicographicSortSchema } from 'graphql';
-import { typeDefs } from '../src/api/graphql/schema/typeDefs.js';
+import { typeDefs } from '../src/composition/api/graphql/schema/typeDefs.js';
 
 try {
   const schema = lexicographicSortSchema(buildSchema(typeDefs));

@@ -203,7 +203,7 @@ describe('#1232 — the real typeDefs.ts', () => {
     // the suite and not only in CI.
     const { readFileSync } = await import('node:fs');
     const source = readFileSync(
-      new URL('../src/api/graphql/schema/typeDefs.ts', import.meta.url),
+      new URL('../src/composition/api/graphql/schema/typeDefs.ts', import.meta.url),
       'utf8',
     );
     const allowed = new Set(

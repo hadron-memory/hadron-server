@@ -8,7 +8,7 @@ export function classify(event, changes, selected) {
   if (event !== 'pull_request') return 'full';
   for (const { status, path: p } of changes) {
     if (p.startsWith('prisma/') || p === 'prisma.config.ts' || /(?:^|\/)(?:vitest|vite)\.(?:config|setup|workspace)\./.test(p) || /(?:^|\/)tsconfig(?:\.[^/]+)?\.json$/.test(p) ||
-      (p.startsWith('src/test/') && !isTest(p)) || /(?:^|\/)package\.json$/.test(p) ||
+      (/^src\/(?:modules\/[^/]+|shared|composition|tools\/gh)\/test\//.test(p) && !isTest(p)) || /(?:^|\/)package\.json$/.test(p) ||
       ['pnpm-lock.yaml', 'pnpm-workspace.yaml', '.npmrc', '.nvmrc'].includes(p) ||
       /(?:^|\/)\.env(?:\.|$)/.test(p) || /(?:^|\/)Dockerfile(?:\.|$)/.test(p) ||
       /(?:^|\/)codegen(?:\.|$)/.test(p) || p.startsWith('patches/') ||

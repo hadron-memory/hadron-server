@@ -9,7 +9,7 @@ describe('unit test scope (#5787)', () => {
   });
   it.each([
     'prisma/schema.prisma', 'prisma/a.sql', 'prisma.config.ts', 'vitest.config.ts', 'vite.config.ts',
-    'tsconfig.json', 'tsconfig.scripts.json', 'src/test/helpers.ts', 'src/test/fixtures/a.json',
+    'tsconfig.json', 'tsconfig.scripts.json', 'src/shared/test/helpers.ts', 'src/shared/test/fixtures/a.json',
     'package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', '.npmrc', '.nvmrc',
     '.github/workflows/test.yml', 'scripts/ci/watchdog.sh',
     'packages/foo/package.json', 'packages/foo/tsconfig.app.json', '.github/workflows/other.yml',
@@ -23,7 +23,7 @@ describe('unit test scope (#5787)', () => {
     expect(classify('pull_request', [{ status: 'D', path: 'docs/removed.md' }], [])).toBe('full');
   });
   it('allows harness test files through related selection', () => {
-    expect(classify('pull_request', [{ status: 'M', path: 'src/test/a.test.ts' }], ['src/test/a.test.ts'])).toBe('related');
+    expect(classify('pull_request', [{ status: 'M', path: 'src/shared/test/a.test.ts' }], ['src/shared/test/a.test.ts'])).toBe('related');
   });
   it('reports none when no tests are selected', () => {
     expect(classify('pull_request', [{ status: 'M', path: 'docs/a.md' }], [])).toBe('none');

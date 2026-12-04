@@ -5,7 +5,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import { generateRegistrationOptions, verifyRegistrationResponse, generateAuthenticationOptions, verifyAuthenticationResponse } from '@simplewebauthn/server';
 
-const fixture = JSON.parse(readFileSync(new URL('../../src/lib/signaturePayload.fixture.json', import.meta.url)));
+const fixture = JSON.parse(readFileSync(new URL('../../src/shared/lib/signaturePayload.fixture.json', import.meta.url)));
 const example = fixture.cases.find(c => c.name === 'spec-retention-example');
 const bytes = Buffer.from(example.canonical, 'base64');
 if (createHash('sha256').update(bytes).digest('hex') !== example.challengeHex || bytes.toString('utf8') !== example.payloadUtf8) throw new Error('S0 fixture mismatch');

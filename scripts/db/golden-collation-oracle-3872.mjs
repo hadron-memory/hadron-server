@@ -2,7 +2,7 @@
 /**
  * #3872 regression oracle for the batch-projection golden's locale prerequisite.
  *
- * Reads a vitest `--reporter=json` report of `src/mcp/server.batchAllocation2774.test.ts`
+ * Reads a vitest `--reporter=json` report of `src/modules/core/mcp/server.batchAllocation2774.test.ts`
  * (plus any files run beside it) and judges it against the reporter's acceptance:
  *
  *   --expect-prerequisite-failure  (run on a non-matching cluster, e.g. C.UTF-8)

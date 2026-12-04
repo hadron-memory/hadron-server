@@ -1,7 +1,7 @@
 /** #3571: the operator tool around reconcileSyncingStatus: usage, a missing URL, and counts-only output. */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { db } from '../../src/integrations/db/client.js';
-import { cleanDb } from '../../src/test/helpers.js';
+import { db } from '../../src/shared/integrations/db/client.js';
+import { cleanDb } from '../../src/shared/test/helpers.js';
 import { main } from './reconcile-syncing-status.js';
 
 // #4731: a controllable PrismaClient for the tool's own client only (the shared `db` is built before any flag is set).

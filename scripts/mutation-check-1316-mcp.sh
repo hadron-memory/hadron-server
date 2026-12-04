@@ -21,20 +21,20 @@ if [ -n "$(git status --porcelain)" ]; then
 fi
 : "${TEST_DATABASE_URL:?set TEST_DATABASE_URL to a PRIVATE test database}"
 
-S=src/mcp/server.ts
-H=src/api/graphql/schema/resolvers.helpers.ts
-N=src/api/graphql/schema/resolvers.mutation.node.ts
-C=src/api/graphql/schema/resolvers.channel.ts
-SPECS="src/test/integration/mcp-existence-oracle-1316.test.ts
-src/test/integration/memory-existence-oracle-1316.test.ts
-src/api/graphql/schema/resolvers.accessControl.test.ts
-src/api/graphql/schema/resolvers.uniformReadSurface.test.ts
-src/api/graphql/schema/resolvers.ownerOnlyMemory.test.ts
-src/mcp/server.createNodeLiveCollision1181.test.ts
-src/mcp/server.deleteMove.test.ts
-src/mcp/server.replaceGlobally.test.ts
-src/mcp/server.resurrect543.test.ts
-src/test/integration/spec-hierarchy-neutral-1312.test.ts"
+S=src/composition/mcp/server.ts
+H=src/modules/core/api/graphql/schema/resolvers.helpers.ts
+N=src/modules/core/api/graphql/schema/resolvers.mutation.node.ts
+C=src/modules/platform/api/graphql/schema/resolvers.channel.ts
+SPECS="src/modules/core/test/integration/mcp-existence-oracle-1316.test.ts
+src/modules/core/test/integration/memory-existence-oracle-1316.test.ts
+src/modules/core/api/graphql/schema/resolvers.accessControl.test.ts
+src/modules/platform/api/graphql/schema/resolvers.uniformReadSurface.test.ts
+src/modules/core/api/graphql/schema/resolvers.ownerOnlyMemory.test.ts
+src/modules/core/mcp/server.createNodeLiveCollision1181.test.ts
+src/modules/core/mcp/server.deleteMove.test.ts
+src/modules/platform/mcp/server.replaceGlobally.test.ts
+src/modules/core/mcp/server.resurrect543.test.ts
+src/modules/core/test/integration/spec-hierarchy-neutral-1312.test.ts"
 
 BAD=0
 SURVIVORS=0

@@ -3,5 +3,5 @@
 # Generated: do not edit by hand. Regenerate with `pnpm sdl:manifest --write`.
 # One repo-relative path per line, sorted; a line starting with # is a comment.
 scripts/export-graphql-sdl.mjs
-src/api/graphql/schema/typeDefs.ts
-src/lib/agentTasks/teamMetricsCaps.ts
+src/composition/api/graphql/schema/typeDefs.ts
+src/modules/team/lib/agentTasks/teamMetricsCaps.ts

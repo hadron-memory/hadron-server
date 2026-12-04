@@ -19,7 +19,7 @@
  */
 import { PrismaClient } from '../src/generated/prisma/index.js';
 import { randomBytes, createHash } from 'crypto';
-import { generateId } from '../src/lib/id.js';
+import { generateId } from '../src/shared/lib/id.js';
 
 const APP_KEY_PREFIX = 'hdr_app_';
 

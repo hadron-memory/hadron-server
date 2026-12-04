@@ -11,10 +11,10 @@ import { chmod, mkdtemp, open, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { db } from '../../src/integrations/db/client.js';
-import { cleanDb } from '../../src/test/helpers.js';
-import { decryptBytesAad, encryptBytesAad, encryptionKeyFromHex } from '../../src/lib/tokenCrypto.js';
-import { mintStampSigningKey, stampKeyAad, stampVerificationKey } from '../../src/lib/signing/stampKeys.js';
+import { db } from '../../src/shared/integrations/db/client.js';
+import { cleanDb } from '../../src/shared/test/helpers.js';
+import { decryptBytesAad, encryptBytesAad, encryptionKeyFromHex } from '../../src/shared/lib/tokenCrypto.js';
+import { mintStampSigningKey, stampKeyAad, stampVerificationKey } from '../../src/modules/core/lib/signing/stampKeys.js';
 import { main, type RewrapToolIo } from './rewrap-stamp-signing-keys.js';
 
 const ROOT_A = '0'.repeat(64); // what vitest.config.ts pins as HADRON_ENCRYPTION_KEY

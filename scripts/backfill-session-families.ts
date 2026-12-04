@@ -6,7 +6,7 @@
  */
 import { readFileSync } from 'node:fs';
 import { PrismaClient } from '../src/generated/prisma/index.js';
-import { backfillSessionFamilies, type FamilyMapping } from '../src/lib/agentTasks/familyBackfill.js';
+import { backfillSessionFamilies, type FamilyMapping } from '../src/modules/proj/lib/agentTasks/familyBackfill.js';
 const args = process.argv.slice(2);
 if (args.length < 1 || args.length > 2 || (args[1] && args[1] !== '--apply')) throw new Error('Usage: backfill-session-families.ts mapping.json [--apply]');
 const parsed: unknown = JSON.parse(readFileSync(args[0], 'utf8'));

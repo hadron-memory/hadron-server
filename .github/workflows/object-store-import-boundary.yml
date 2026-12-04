@@ -5,7 +5,7 @@ name: Object-Store Import Boundary
 # scripts/check-objectstore-boundary.mjs (retired r2/ path, provider-dir
 # references — import strings are RESOLVED, so noncanonical and traversal
 # spellings count too — and direct S3-family AWS SDK imports, all confined
-# to the scaffold), which src/integrations/objectstore/boundaryGuard.test.ts
+# to the scaffold), which src/modules/core/integrations/objectstore/boundaryGuard.test.ts
 # proves against fixture trees.
 
 on:

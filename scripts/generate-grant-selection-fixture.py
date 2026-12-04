@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""#5001 slice 1: generate src/lib/grantSelectionSignature.fixture.json from cor:acl:140:09's Selection Grammar alone.
+"""#5001 slice 1: generate src/modules/platform/lib/grantSelectionSignature.fixture.json from cor:acl:140:09's Selection Grammar alone.
 
-Independent of the TypeScript builder under test (src/lib/signing/grantSelectionPayload.ts): Python hashlib only. The
+Independent of the TypeScript builder under test (src/modules/platform/lib/signing/grantSelectionPayload.ts): Python hashlib only. The
 terms hashes are opaque 64-hex inputs here (the terms document is v1's, pinned by grantSignature.fixture.json).
-Run with `python3 -I scripts/generate-grant-selection-fixture.py > src/lib/grantSelectionSignature.fixture.json`.
+Run with `python3 -I scripts/generate-grant-selection-fixture.py > src/modules/platform/lib/grantSelectionSignature.fixture.json`.
 The test pins the output, so a change here that moves a byte fails it.
 """
 import base64

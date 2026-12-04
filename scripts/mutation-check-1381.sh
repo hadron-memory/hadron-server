@@ -19,25 +19,25 @@ if [ -n "$(git status --porcelain)" ]; then
 fi
 : "${TEST_DATABASE_URL:?set TEST_DATABASE_URL to a PRIVATE test database}"
 
-H=src/api/graphql/schema/resolvers.helpers.ts
-N=src/api/graphql/schema/resolvers.mutation.node.ts
-M=src/api/graphql/schema/resolvers.mutation.memory.ts
-AM=src/api/graphql/schema/resolvers.mutation.appMemory.ts
-Q=src/api/graphql/schema/resolvers.query.session.ts
-LA=src/controller/operations/listMemoryAssets.ts
-O=src/api/graphql/schema/resolvers.query.org.ts
-SPECS="src/test/integration/graphql-existence-oracle-1381.test.ts
-src/test/integration/memory-existence-oracle-1316.test.ts
-src/test/integration/mcp-existence-oracle-1316.test.ts
-src/api/graphql/schema/resolvers.accessControl.test.ts
-src/api/graphql/schema/resolvers.encryption041.test.ts
-src/api/graphql/schema/resolvers.memoryType.test.ts
-src/api/graphql/schema/resolvers.mutation.appMemory.test.ts
-src/api/graphql/schema/resolvers.usageEvents.access.test.ts
-src/controller/operations/listMemoryAssets.test.ts
-src/api/graphql/schema/resolvers.effectiveAccess.test.ts
-src/api/graphql/schema/resolvers.userOwnedAgent.test.ts
-src/api/graphql/schema/resolvers.impersonation.test.ts"
+H=src/modules/core/api/graphql/schema/resolvers.helpers.ts
+N=src/modules/core/api/graphql/schema/resolvers.mutation.node.ts
+M=src/modules/core/api/graphql/schema/resolvers.mutation.memory.ts
+AM=src/modules/platform/api/graphql/schema/resolvers.mutation.appMemory.ts
+Q=src/modules/platform/api/graphql/schema/resolvers.query.session.ts
+LA=src/modules/core/controller/operations/listMemoryAssets.ts
+O=src/modules/auth/api/graphql/schema/resolvers.query.org.ts
+SPECS="src/modules/core/test/integration/graphql-existence-oracle-1381.test.ts
+src/modules/core/test/integration/memory-existence-oracle-1316.test.ts
+src/modules/core/test/integration/mcp-existence-oracle-1316.test.ts
+src/modules/core/api/graphql/schema/resolvers.accessControl.test.ts
+src/modules/core/api/graphql/schema/resolvers.encryption041.test.ts
+src/modules/core/api/graphql/schema/resolvers.memoryType.test.ts
+src/modules/platform/api/graphql/schema/resolvers.mutation.appMemory.test.ts
+src/modules/analytics/api/graphql/schema/resolvers.usageEvents.access.test.ts
+src/modules/core/controller/operations/listMemoryAssets.test.ts
+src/modules/auth/api/graphql/schema/resolvers.effectiveAccess.test.ts
+src/modules/platform/api/graphql/schema/resolvers.userOwnedAgent.test.ts
+src/modules/auth/api/graphql/schema/resolvers.impersonation.test.ts"
 
 BAD=0
 SURVIVORS=0

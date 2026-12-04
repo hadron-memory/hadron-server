@@ -4,7 +4,7 @@ import { appendFileSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { monitorEventLoopDelay } from 'node:perf_hooks';
 import { reduceTransportState, sampleProcess, shouldAbort, assertSecretFree, safeNodeOptions, countTimeouts, snapshotLabel, sampleIntervalMs, SAMPLE_MS_DEFAULT } from './sampler.mjs';
 
-if (/index\.ts$/.test(process.argv[1] ?? '') || process.argv.includes('src/index.ts')) {
+if (/index\.ts$/.test(process.argv[1] ?? '') || process.argv.includes('src/composition/index.ts')) {
   const out = process.env.DIAG_SAMPLES_PATH ?? '/tmp/diagnose-samples.jsonl';
   const started = Date.now();
   const line = (o) => { const t = JSON.stringify(o); assertSecretFree(t); appendFileSync(out, t + '\n'); };
@@ -54,7 +54,7 @@ if (/index\.ts$/.test(process.argv[1] ?? '') || process.argv.includes('src/index
     try { takeSnapshots(); } catch { line({ kind: 'snapshot', failed: true }); }
     const proc = sampleProcess();
     // tsx is not registered yet at preload time, so resolve the registry seam lazily.
-    if (!seam) seam = await import('../../../src/mcp/server.ts').then((m) => m.mcpTransportStateForTests, () => null);
+    if (!seam) seam = await import('../../../src/composition/mcp/server.ts').then((m) => m.mcpTransportStateForTests, () => null);
     const eventLoop = loop.count > 0 ? { p50Ms: Math.max(0, loop.percentile(50) / 1e6 - RES_MS), p99Ms: Math.max(0, loop.percentile(99) / 1e6 - RES_MS) } : 'not sampled';
     loop.reset();
     line({ kind: 'sample', t, at: Date.now(), ...proc, eventLoop, timeouts: { ...timeouts }, mcp: seam ? reduceTransportState(seam()) : 'not sampled' });

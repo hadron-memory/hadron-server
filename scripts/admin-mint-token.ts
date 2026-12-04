@@ -29,7 +29,7 @@ import {
   mintServiceUser,
   parseMintTokenArgs,
   BootstrapTokenError,
-} from '../src/admin/mint-bootstrap-token.js';
+} from '../src/modules/auth/admin/mint-bootstrap-token.js';
 
 const USAGE = `Mint a user token for an EXISTING user (issue #300, Option 3), or create a
 billing service user and mint its token (#5012).

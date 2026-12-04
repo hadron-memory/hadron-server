@@ -10,7 +10,7 @@ import { randomBytes } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { Client } from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { maintenanceUrl } from '../../src/test/dbWorkers.js';
+import { maintenanceUrl } from '../../src/shared/test/dbWorkers.js';
 import { buildChecks, EXIT, main, newFixture } from './serve-role-smoke.js';
 import { cleanupOwnedSmokeFixture } from './smokeTeardown.js';
 

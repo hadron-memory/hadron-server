@@ -21,7 +21,7 @@
  */
 import { pathToFileURL } from 'node:url';
 import { PrismaClient } from '../../src/generated/prisma/index.js';
-import { endLiveSecretReadClients, UnknownRevokerError } from '../../src/lib/secrets/endReadClients.js';
+import { endLiveSecretReadClients, UnknownRevokerError } from '../../src/modules/platform/lib/secrets/endReadClients.js';
 
 const TAG = 'db.secret_read_clients_end';
 

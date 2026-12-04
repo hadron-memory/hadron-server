@@ -23,7 +23,7 @@ set -euo pipefail
 worker=${1:?worker}; api=${2:?api port}; portal=${3:?portal port}; workload=${4:?workload}; dur=${5:-600}
 # Match stack.sh's name contract before deriving any reservation path.
 [[ "$worker" =~ ^[a-z][a-z0-9-]{0,31}$ ]] || { echo 'invalid diagnosis stack name' >&2; exit 2; }
-# The server's own ceiling is 1000 (src/mcp/transportBounds.ts); a cap outside it would measure the default.
+# The server's own ceiling is 1000 (src/composition/mcp/transportBounds.ts); a cap outside it would measure the default.
 if [ -n "${DIAG_SESSION_CAP:-}" ]; then
   [[ "$DIAG_SESSION_CAP" =~ ^[0-9]+$ ]] && [ "$DIAG_SESSION_CAP" -ge 1 ] && [ "$DIAG_SESSION_CAP" -le 1000 ] \
     || { echo 'DIAG_SESSION_CAP must be an integer 1..1000' >&2; exit 2; }

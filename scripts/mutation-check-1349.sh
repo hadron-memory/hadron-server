@@ -17,12 +17,12 @@ if [ -n "$(git status --porcelain)" ]; then
 fi
 : "${TEST_DATABASE_URL:?set TEST_DATABASE_URL to a PRIVATE test database}"
 
-H=src/api/graphql/schema/resolvers.helpers.ts
-M=src/api/graphql/schema/resolvers.mutation.memory.ts
-A=src/lib/agentPublicCongruence.ts
-AG=src/api/graphql/schema/resolvers.mutation.agent.ts
-AT=src/api/graphql/schema/resolvers.types.ts
-SPEC=src/test/integration/agent-memory-attach-1349.test.ts
+H=src/modules/core/api/graphql/schema/resolvers.helpers.ts
+M=src/modules/core/api/graphql/schema/resolvers.mutation.memory.ts
+A=src/modules/platform/lib/agentPublicCongruence.ts
+AG=src/modules/platform/api/graphql/schema/resolvers.mutation.agent.ts
+AT=src/composition/api/graphql/schema/resolvers.types.ts
+SPEC=src/modules/platform/test/integration/agent-memory-attach-1349.test.ts
 
 STALE=0
 UNEXPECTED=0

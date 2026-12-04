@@ -103,7 +103,7 @@ import {
   CALL_TIMEOUT_MS, type Config, type RosterEntry, type Runner, type RunResult,
 } from '../orca-attention-router/router.js';
 import { openTaskLine } from '../lib/openTaskLine.js';
-import { BROADCAST_MENTION_TOKENS, mentionTokenOf } from '../../src/lib/mentionToken.js';
+import { BROADCAST_MENTION_TOKENS, mentionTokenOf } from '../../src/modules/platform/lib/mentionToken.js';
 
 /** A runner that does not block: the sends of different workers overlap. */
 export type AsyncRunner = (argv: string[]) => Promise<RunResult>;

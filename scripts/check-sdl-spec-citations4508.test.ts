@@ -76,7 +76,7 @@ describe('#4508 — buildSnapshot (the refresh)', () => {
 
 describe('#4508 — the committed gate, end to end', () => {
   const root = join(__dirname, '..');
-  const typedefsRel = 'src/api/graphql/schema/typeDefs.ts';
+  const typedefsRel = 'src/composition/api/graphql/schema/typeDefs.ts';
   const MUTANT = `${P}cor:agt:130:06`;
 
   it('the committed snapshot holds no placeholder and every qualified typeDefs citation resolves', () => {
@@ -95,7 +95,7 @@ describe('#4508 — the committed gate, end to end', () => {
     const dir = mkdtempSync(join(tmpdir(), 'sdl4508-'));
     try {
       mkdirSync(join(dir, 'scripts'));
-      mkdirSync(join(dir, 'src/api/graphql/schema'), { recursive: true });
+      mkdirSync(join(dir, 'src/composition/api/graphql/schema'), { recursive: true });
       for (const f of ['check-sdl-spec-citations.mjs', 'sdl-spec-citations-baseline.txt', 'sdl-spec-citations-snapshot.txt']) {
         copyFileSync(join(root, 'scripts', f), join(dir, 'scripts', f));
       }

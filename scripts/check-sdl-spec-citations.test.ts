@@ -62,7 +62,7 @@ describe('#1722 — the baseline ratchet', () => {
   });
 
   it('the real SDL is within the real baseline', () => {
-    const found = findBareCitations(readFileSync(new URL('../src/api/graphql/schema/typeDefs.ts', import.meta.url), 'utf8'));
+    const found = findBareCitations(readFileSync(new URL('../src/composition/api/graphql/schema/typeDefs.ts', import.meta.url), 'utf8'));
     const base = parseBaseline(readFileSync(new URL('./sdl-spec-citations-baseline.txt', import.meta.url), 'utf8'));
     expect(compareWithBaseline(found, base).over).toEqual([]);
   });
