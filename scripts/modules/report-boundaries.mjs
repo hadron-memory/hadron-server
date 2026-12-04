@@ -131,7 +131,7 @@ function readMap(root) {
 
 export const WRITE_METHODS = ['create', 'createMany', 'createManyAndReturn', 'update', 'updateMany', 'updateManyAndReturn', 'upsert', 'delete', 'deleteMany'];
 export const READ_METHODS = ['findMany', 'findFirst', 'findUnique', 'findFirstOrThrow', 'findUniqueOrThrow', 'count', 'aggregate', 'groupBy'];
-export const OWNER_BASES = ['listed', 'follows', 'open'];
+export const OWNER_BASES = ['listed', 'follows', 'ruled', 'open'];
 const HELPER_DIR_RE = /\/(?:test|testdata|fixtures|__fixtures__)\//;
 
 /** The models of a Prisma schema text: `[{ model, table }]` in schema order. `table` is the `@@map` name, else the model's. */
@@ -408,7 +408,7 @@ function renderTables(t) {
   }
   const open = t.byBasis.open;
   out.push(
-    `${t.models} models. **Owners are proposed, not ruled:** ${t.byBasis.listed} follow the module list of #6153, ${t.byBasis.follows} follow the code that writes them, ${open} wait for a choice (\`basis\` in \`scripts/modules/table-owners.tsv\`).`,
+    `${t.models} models. ${t.byBasis.listed} owners follow the module list of #6153, ${t.byBasis.follows} follow the code that writes the table, ${t.byBasis.ruled} were ruled one by one${open ? `, and **${open} wait for a choice**` : ''} (\`basis\` in \`scripts/modules/table-owners.tsv\`).`,
     '',
     `${n(t.writingFiles)} source files write a table; **${n(t.filesWritingSeveralOwners)} write tables of two or more owners**. A file and a model another folder owns: ${n(t.crossWritePairs)} such pairs write, ${n(t.crossReadPairs)} read. Counted from text (Prisma client calls and upper-case SQL); test files and test helpers are left out.`,
     '',

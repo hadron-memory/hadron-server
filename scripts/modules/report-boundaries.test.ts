@@ -335,7 +335,7 @@ describe('#6153 module boundary report: table access', () => {
     try {
       const t = buildReport(root).tables;
       expect(t.models).toBe(4);
-      expect(t.byBasis).toEqual({ listed: 2, follows: 1, open: 1 });
+      expect(t.byBasis).toEqual({ listed: 2, follows: 1, ruled: 0, open: 1 });
       expect(t.perOwner).toEqual({ auth: 1, core: 2, platform: 1 });
       expect(t.access).toEqual({
         'core|core': { own: true, write: { files: 1, models: 1 }, read: { files: 1, models: 1 } },
@@ -356,7 +356,13 @@ describe('#6153 module boundary report: table access', () => {
       expect([t.noOwnerRow, t.noModel, t.otherTable, t.unknownOwner, t.unknownBasis]).toEqual([[], [], [], [], []]);
 
       const md = renderMarkdown(buildReport(root));
-      expect(md).toContain('4 models. **Owners are proposed, not ruled:** 2 follow the module list of #6153, 1 follow the code that writes them, 1 wait for a choice');
+      expect(md).toContain('4 models. 2 owners follow the module list of #6153, 1 follow the code that writes the table, 0 were ruled one by one, and **1 wait for a choice** (');
+      // once the choice is made the row is `ruled`, and the report stops saying that one waits
+      writeFileSync(join(root, 'scripts', 'modules', 'table-owners.tsv'), OWNERS.replace('\topen\t', '\truled\t'));
+      const ruled = buildReport(root);
+      expect(ruled.tables.byBasis).toEqual({ listed: 2, follows: 1, ruled: 1, open: 0 });
+      expect(renderMarkdown(ruled)).toContain('1 follow the code that writes the table, 1 were ruled one by one (');
+      expect(renderMarkdown(ruled)).not.toContain('wait for a choice');
       expect(md).toContain('3 source files write a table; **2 write tables of two or more owners**');
       expect(md).toContain('4 such pairs write, 3 read');
       expect(md).toContain('| `platform` | `core` | 2 | 1 |');
