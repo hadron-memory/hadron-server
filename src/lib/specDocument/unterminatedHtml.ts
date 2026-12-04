@@ -108,7 +108,9 @@ function beforeReachesStart(before: string): boolean {
   if (/\r(?!\n)/.test(before)) return false;
   const last = before.lastIndexOf('\n');
   const above = before.lastIndexOf('\n', last - 1);
-  return /^ {0,3}$/.test(before.slice(last + 1)) && /^[ \t]*\r?$/.test(before.slice(above + 1, last));
+  const startsLine = /^ {0,3}$/.test(before.slice(last + 1));
+  const lineAboveIsBlank = /^[ \t]*\r?$/.test(before.slice(above + 1, last));
+  return startsLine && lineAboveIsBlank;
 }
 
 function bogusHiddenTag(text: string, at: number, close: number, ctx: () => HiddenContext): number {

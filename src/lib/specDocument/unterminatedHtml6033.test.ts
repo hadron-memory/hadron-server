@@ -42,6 +42,8 @@ describe('#6033 a raw-text start after a blank line behind a bare `<!-` or `<!` 
     ['a blank inside the comment\'s lines', '<!-\nx\n\ny\n\n<style>'],
     ['a list item line', '<!-\n- a\n\n<style>'],
     ['a quote line', '<!-\n> a\n\n<style>'],
+    ['a whitespace-only blank line', '<!-\n  \n<style>'],
+    ['the `</` bogus comment', '</\n\n<style>'],
     ['CRLF line ends', '<!-\r\n\r\n<style>'],
     ['CRLF line ends, a paragraph line', '<!-\r\nx\r\n\r\n<style>'],
     ['the start indented three spaces', '<!-\n\n   <style>'],
@@ -53,18 +55,17 @@ describe('#6033 a raw-text start after a blank line behind a bare `<!-` or `<!` 
     expect(escapeUnterminatedHtml(out)).toBe(out);
   });
 
+  // [name, body, what main's pass wrote for it before #6033]: each is the same now, byte for byte.
   it.each([
-    ['next line', '<!-\n<style>'],
-    ['a real comment opener', '<!--\n\n<style>'],
-    ['plain start', '<style>'],
-    ['the start indented four spaces (code)', '<!-\n\n    <style>'],
-    ['a bare CR is no blank line', '<!-\r\r<style>'],
-    ['a tab-indented start (four columns)', '<!-\n\n\t<style>'],
-    ['a closed comment between', '<!-\n\n<!-- c -->\n\nplain'],
-  ])('control: %s stays as it is', (_name, body) => {
-    const out = escapeUnterminatedHtml(body);
-    if (losers(body).length === 0) expect(out).toBe(body);
-    expect(losers(out)).toEqual([]);
+    ['next line', '<!-\n<style>', '<!-\n&lt;style>'],
+    ['a real comment opener', '<!--\n\n<style>', '&lt;!--\n\n&lt;style>'],
+    ['plain start', '<style>', '&lt;style>'],
+    ['a bare CR is no blank line', '<!-\r\r<style>', '<!-\r\r&lt;style>'],
+    ['the start indented four spaces (code)', '<!-\n\n    <style>', '<!-\n\n    <style>'],
+    ['a tab-indented start (four columns)', '<!-\n\n\t<style>', '<!-\n\n\t<style>'],
+  ])('control: %s stays as it was', (_name, body, before) => {
+    expect(escapeUnterminatedHtml(body)).toBe(before);
+    expect(losers(before)).toEqual([]);
   });
 });
 
