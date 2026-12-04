@@ -5,6 +5,9 @@ import type { PrismaClient } from '../generated/prisma/index.js';
 import { maintenanceUrl } from './dbWorkers.js';
 
 /**
+ * #6101: it also holds the horizon gate shared for the file (`useTeamEventHorizonGate`, below), so no known long
+ * transaction runs anywhere on the instance while the file's tests wait on the horizon.
+ *
  * #4316 item 3: a file whose tests wait on the horizon sets its own 60 s timeout by calling this, replacing the
  * import side effect this module used to have (a top-level `vi.setConfig` on every importer). xmin is
  * cluster-wide: another transaction can briefly delay an otherwise committed fixture, so waiting can legitimately
@@ -26,59 +29,110 @@ export function useTeamEventHorizonTimeout(): void {
  * Postgres queues a shared request behind a waiting exclusive one, so neither side starves.
  */
 const GATE_KEY = 'hadron-test:team-event-horizon-gate';
-/** How long a horizon file may wait for a long transaction to finish before its first test. */
-export const HORIZON_GATE_WAIT_MS = 600_000;
+/** How long a horizon file may wait for a long transaction to finish before its first test (its `beforeAll`). */
+export const HORIZON_GATE_WAIT_MS = 540_000;
+/**
+ * How long a long transaction may wait for the horizon files running now to finish. Postgres grants the gate in
+ * order, so it waits for the files already holding it (one per other worker at most), never for files that ask
+ * after it. A caller's test timeout must allow this on top of its own work.
+ */
+export const LONG_TRANSACTION_GATE_WAIT_MS = 120_000;
 let gateHeldShared = false;
 
+/** A held gate. `release` ends the session, which releases the lock, and throws if the session was lost while held. */
+export interface TeamEventHorizonGate { readonly pid: number; release(): Promise<void> }
+
 /**
- * Take the gate on a session of its own; the returned function ends that session, which releases the lock, so a
- * crashed file can never leave the gate held. Exported for the #6101 pins; tests use the two wrappers below.
+ * Take the gate on a session of its own, waiting at most `waitMs` (Postgres's `lock_timeout`, so a wait that runs
+ * out ends with this error rather than a test or hook timeout that leaves the request queued). Exported for the
+ * #6101 pins; tests use the two wrappers below.
  */
-export async function acquireTeamEventHorizonGate(mode: 'shared' | 'exclusive'): Promise<() => Promise<void>> {
+export async function acquireTeamEventHorizonGate(
+  mode: 'shared' | 'exclusive',
+  waitMs: number,
+  signal?: AbortSignal,
+): Promise<TeamEventHorizonGate> {
+  if (signal?.aborted) throw new Error(`team event horizon gate: the ${mode} request was aborted before it queued`);
   const client = new Client({ connectionString: maintenanceUrl() });
-  await client.connect();
-  const release = () => client.end().catch(() => undefined);
+  // A gate session that drops releases the lock with it, so the exclusion is gone: record it and fail on release,
+  // instead of letting an unhandled 'error' event take the worker down.
+  let lost: Error | null = null;
+  client.on('error', (error) => { lost ??= error; });
+  const end = () => client.end().catch(() => undefined);
+  let pid = 0;
+  // An aborted caller (a test past its timeout) ends the session, which takes its queued request off the lock.
+  const onAbort = () => { void end(); };
+  signal?.addEventListener('abort', onAbort, { once: true });
   try {
+    await client.connect();
+    await client.query(`SET lock_timeout = ${Math.max(1, Math.floor(waitMs))}`);
     await client.query(
       mode === 'shared'
         ? 'SELECT pg_advisory_lock_shared(hashtextextended($1, 0))'
         : 'SELECT pg_advisory_lock(hashtextextended($1, 0))',
       [GATE_KEY],
     );
-    return release;
+    const { rows } = await client.query<{ pid: number }>('SELECT pg_backend_pid() AS pid');
+    pid = rows[0].pid;
+    if (signal?.aborted) throw new Error('aborted');
   } catch (error) {
-    await release();
+    signal?.removeEventListener('abort', onAbort);
+    await end();
+    if (signal?.aborted) throw new Error(`team event horizon gate: the ${mode} request was aborted while it waited`);
+    if ((error as { code?: string }).code === '55P03') {
+      throw new Error(`team event horizon gate: no ${mode} hold within ${Math.round(waitMs / 1000)} seconds`);
+    }
     throw error;
   }
+  signal?.removeEventListener('abort', onAbort);
+  return {
+    pid,
+    async release() {
+      await end();
+      if (lost) throw new Error(`team event horizon gate: the ${mode} session was lost while held (${lost.message})`);
+    },
+  };
 }
 
-/** Hold the gate shared for this file (called by `useTeamEventHorizonTimeout`). */
+/**
+ * Hold the gate shared for this file, from its first test to its last (called by `useTeamEventHorizonTimeout`).
+ * `afterAll` keeps the acquire itself, not only its result, so a hold granted after a hook failure is still released.
+ */
 export function useTeamEventHorizonGate(): void {
-  let release: (() => Promise<void>) | null = null;
+  let pending: Promise<TeamEventHorizonGate> | null = null;
   beforeAll(async () => {
-    release = await acquireTeamEventHorizonGate('shared');
+    pending = acquireTeamEventHorizonGate('shared', HORIZON_GATE_WAIT_MS);
+    await pending;
     gateHeldShared = true;
-  }, HORIZON_GATE_WAIT_MS);
+  }, HORIZON_GATE_WAIT_MS + 30_000);
   afterAll(async () => {
     gateHeldShared = false;
-    await release?.();
-    release = null;
+    const held = pending;
+    pending = null;
+    const gate = await held?.catch(() => null);
+    await gate?.release();
   });
 }
 
 /**
  * Run `work`, which holds one transaction open for a long time, with the gate held exclusive: it starts once no
- * horizon file is running anywhere on the instance, and no horizon file starts until it ends. Never call it from a
- * file that waits on the horizon: that file already holds the gate shared, and the wait would never end.
+ * horizon file is running anywhere on the instance, and no horizon file starts until it ends. It waits at most
+ * `LONG_TRANSACTION_GATE_WAIT_MS` first. Pass the test's `signal` (Vitest's test context): a test that times out
+ * while waiting then leaves the queue, and its work never starts after the test has ended. Never call it from a file that waits on the horizon: that file already
+ * holds the gate shared, and the wait would never end.
  */
-export async function withLongTransactionGate<T>(work: () => Promise<T>): Promise<T> {
+export async function withLongTransactionGate<T>(work: () => Promise<T>, signal?: AbortSignal): Promise<T> {
   if (gateHeldShared) throw new Error('withLongTransactionGate: this file holds the horizon gate shared; a long transaction here would wait on itself');
-  const release = await acquireTeamEventHorizonGate('exclusive');
+  const gate = await acquireTeamEventHorizonGate('exclusive', LONG_TRANSACTION_GATE_WAIT_MS, signal);
+  let result: T;
   try {
-    return await work();
-  } finally {
-    await release();
+    result = await work();
+  } catch (error) {
+    await gate.release().catch(() => undefined);
+    throw error;
   }
+  await gate.release();
+  return result;
 }
 /** Wait budget for one settle. The horizon is instance-wide (cor:agt:050:11), so another file's open transaction can hold it. */
 export const TEAM_EVENT_HORIZON_WAIT_MS = 20_000;

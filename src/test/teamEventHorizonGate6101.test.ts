@@ -11,6 +11,7 @@ import { Client } from 'pg';
 import {
   acquireTeamEventHorizonGate,
   HORIZON_GATE_WAIT_MS,
+  LONG_TRANSACTION_GATE_WAIT_MS,
   useTeamEventHorizonGate,
   withLongTransactionGate,
 } from './teamEventHorizon.js';
@@ -41,8 +42,9 @@ describe('#6101 the horizon gate', () => {
     let opened!: () => void;
     const isOpen = new Promise<void>((resolve) => { opened = resolve; });
     const mover = withLongTransactionGate(() => longTransaction(events, 1500, opened));
-    await isOpen;
-    const release = await acquireTeamEventHorizonGate('shared');
+    // A mover that fails before it opens ends the wait with its own error, not the test timeout.
+    await Promise.race([isOpen, mover]);
+    const gate = await acquireTeamEventHorizonGate('shared', HORIZON_GATE_WAIT_MS);
     try {
       events.push('horizon file in');
       const xid = await mover;
@@ -55,25 +57,81 @@ describe('#6101 the horizon gate', () => {
         await probe.end();
       }
     } finally {
-      await release();
+      await gate.release();
     }
     expect(events).toEqual(['long transaction open', 'long transaction committed', 'horizon file in']);
   }, HORIZON_GATE_WAIT_MS);
 
   it('a long transaction does not start while a horizon file holds the gate', async () => {
     const events: string[] = [];
-    const release = await acquireTeamEventHorizonGate('shared');
+    const gate = await acquireTeamEventHorizonGate('shared', HORIZON_GATE_WAIT_MS);
     let mover: Promise<string>;
     try {
       mover = withLongTransactionGate(() => longTransaction(events, 10));
+      // A negative timing check: it can only catch a gate granted too early, which is what it pins.
       await sleep(500);
       expect(events).toEqual([]);
       events.push('horizon file out');
     } finally {
-      await release();
+      await gate.release();
     }
     await mover;
     expect(events).toEqual(['horizon file out', 'long transaction open', 'long transaction committed']);
+  }, HORIZON_GATE_WAIT_MS);
+
+  it('a wait that runs past its budget ends with the gate error, and the request leaves the queue', async () => {
+    const gate = await acquireTeamEventHorizonGate('shared', HORIZON_GATE_WAIT_MS);
+    try {
+      const started = Date.now();
+      await expect(acquireTeamEventHorizonGate('exclusive', 300)).rejects.toThrow(/no exclusive hold within/);
+      expect(Date.now() - started).toBeLessThan(LONG_TRANSACTION_GATE_WAIT_MS);
+      // Had the timed-out request stayed queued, this second shared request would queue behind it.
+      const second = await acquireTeamEventHorizonGate('shared', 5_000);
+      await second.release();
+    } finally {
+      await gate.release();
+    }
+  }, HORIZON_GATE_WAIT_MS);
+
+  it('a test that times out while it waits leaves the queue, and its work never starts after the gate frees (LOCAL P2 at 8bdc128b)', async () => {
+    const gate = await acquireTeamEventHorizonGate('shared', HORIZON_GATE_WAIT_MS);
+    let ran = false;
+    const aborted = new AbortController();
+    let outcome: Promise<string>;
+    try {
+      outcome = withLongTransactionGate(async () => { ran = true; }, aborted.signal).then(() => 'ran', (e: Error) => e.message);
+      await sleep(300);
+      const abortedAt = Date.now();
+      aborted.abort();
+      expect(await outcome).toMatch(/exclusive request was aborted while it waited/);
+      // The abort itself ends the wait, not the wait budget running out later.
+      expect(Date.now() - abortedAt).toBeLessThan(5_000);
+    } finally {
+      await gate.release();
+    }
+    await sleep(500);
+    expect(ran).toBe(false);
+    const second = await acquireTeamEventHorizonGate('exclusive', 5_000);
+    await second.release();
+  }, HORIZON_GATE_WAIT_MS);
+
+  it('a gate session lost while held fails its release instead of passing silently', async () => {
+    const gate = await acquireTeamEventHorizonGate('shared', HORIZON_GATE_WAIT_MS);
+    const killer = new Client({ connectionString: process.env.DATABASE_URL });
+    await killer.connect();
+    try {
+      await killer.query('SELECT pg_terminate_backend($1)', [gate.pid]);
+    } finally {
+      await killer.end();
+    }
+    const deadline = Date.now() + 10_000;
+    let message = '';
+    // The client notices the dropped connection asynchronously; poll release until it reports it.
+    while (!message && Date.now() < deadline) {
+      await sleep(100);
+      message = await gate.release().then(() => '', (e: Error) => e.message);
+    }
+    expect(message).toMatch(/shared session was lost while held/);
   }, HORIZON_GATE_WAIT_MS);
 
   describe('inside a file that holds the gate shared', () => {
@@ -97,13 +155,19 @@ describe('#6101 every file that waits on the horizon holds the gate', () => {
     }
   };
   walk(root);
-  /** Stub clients and a zero budget: it never waits on the instance's horizon (its header says why). */
+  /**
+   * A guard rail, not a proof: it reads source text, so it sees only the two helpers' names (a mention in a comment
+   * would satisfy it), and it cannot find a long transaction that nobody wrapped in withLongTransactionGate.
+   * Stub clients and a zero budget: teamEventHorizon5165 never waits on the instance's horizon (its header says why).
+   */
   const EXEMPT = new Set(['test/teamEventHorizon5165.test.ts', 'test/teamEventHorizonGate6101.test.ts']);
   const read = (path: string) => readFileSync(path, 'utf8');
   const waits = (text: string) => /\b(settleTeamEventHorizon|settledTeamEventQueries)\(/.test(text);
 
+  /** About 28 at #6101; a floor well under that, so a broken scan (no files read) fails here rather than passing. */
+  const AT_LEAST_HORIZON_FILES = 20;
   it('finds the horizon files (the scan is not empty)', () => {
-    expect(files.filter((f) => waits(read(f))).length).toBeGreaterThan(20);
+    expect(files.filter((f) => waits(read(f))).length).toBeGreaterThan(AT_LEAST_HORIZON_FILES);
   });
 
   it('calls useTeamEventHorizonTimeout() in each of them', () => {
