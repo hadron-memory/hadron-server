@@ -4330,8 +4330,8 @@ export function createMcpServerInstance(
           } catch (e) {
             // #700: a federated URN has its own typed refusal, and quotes nothing.
             if (isFederationRefusal(e)) return urnRefusalResult(e);
-            return textResult(
-              `hadron_get_nodes: "${raw}" is neither a node id nor a fully-qualified node URN (hrn:node:<root>:<memory>:<loc>). A relative or malformed ref is a caller error, not an access outcome, so it is reported here rather than in the Unavailable list.`,
+            return refusalResult(
+              'hadron_get_nodes: the ref is neither a node id nor a fully-qualified node URN (hrn:node:<root>:<memory>:<loc>). A relative or malformed ref is a caller error, not an access outcome, so it is reported here rather than in the Unavailable list.',
             );
           }
         }
