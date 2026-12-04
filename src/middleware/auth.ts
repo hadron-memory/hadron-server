@@ -381,28 +381,20 @@ export async function resolveNamedSessionOutcome(db: PrismaClient, ctx: AuthCont
   return { binding: byHandle.binding, ...(byHandle.ended ? await refusalOf(row.id) : { supersededRefusal: null }) };
 }
 
-/** {@link resolveNamedSessionOutcome}, raising the typed superseded refusal for the caller's own superseded session. */
-export async function resolveNamedSessionBinding(db: PrismaClient, ctx: AuthContext, name: string): Promise<SessionBinding | null> {
-  const outcome = await resolveNamedSessionOutcome(db, ctx, name);
-  raiseNamedSessionOutcome(outcome);
-  return outcome.binding;
-}
-
 /**
- * Bind the session a sessionless `/mcp` request names. `resolution` says how much of the name is still open:
- * `'name'` (default) resolves it as an id or handle; `'id'` takes it as a session id the request's conflict check already
- * resolved, so a session that has ended since is refused, never retried as a handle; `'none'` means the check resolved
- * the name to NO session, so nothing is looked up again (a session created since cannot be adopted): the request is refused.
+ * Bind the session a sessionless `/mcp` request names. The request's conflict check ({@link resolveNamedSessionOutcome}) has
+ * already resolved the name, and `resolution` carries what it found, so the bind never resolves a name itself:
+ * `'id'` takes it as a session id the check resolved, so a session that has ended since is refused, never retried as a handle;
+ * `'none'` means the check resolved the name to NO session, so nothing is looked up again (a session created since cannot be
+ * adopted): the request is refused. There is no third mode: a value outside these two throws (#6023), so a caller that skipped
+ * the check cannot get a second, divergent resolution by default.
  */
 export async function bindNamedSession(
   db: PrismaClient, ctx: AuthContext, name: string,
-  { resolution = 'name' }: { resolution?: 'name' | 'id' | 'none' } = {},
+  { resolution }: { resolution: 'id' | 'none' },
 ): Promise<string | null> {
-  const binding = resolution === 'none'
-    ? null
-    : resolution === 'id'
-      ? await validateNamedSession(db, ctx, name)
-      : await resolveNamedSessionBinding(db, ctx, name);
+  if (resolution !== 'id' && resolution !== 'none') throw new Error('bindNamedSession: resolution must be "id" or "none"');
+  const binding = resolution === 'none' ? null : await validateNamedSession(db, ctx, name);
   publishUser(ctx.userId ?? null);
   if (!binding) {
     ctx.sessionBindingRefused = true;

@@ -18,7 +18,7 @@ import { generateId } from '../lib/id.js';
 import { mintUserApiKey } from '../middleware/auth.js';
 import { closeServerIfStarted, createServerOnCleanDb } from '../test/startServerFixture.js';
 import { SESSIONLESS_NO_SESSION_ARGUMENT_TOOLS } from './server.js';
-import { bindNamedSession, resolveNamedSessionOutcome } from '../middleware/auth.js';
+import { bindNamedSession, raiseNamedSessionOutcome, resolveNamedSessionOutcome } from '../middleware/auth.js';
 import { bindResolutionOf, deriveSessionSelection, namedSessionOfRequest, saveSessionSelection } from '../lib/mcpNamedSession.js';
 
 let server: Server;
@@ -421,7 +421,8 @@ describe('#5857 H1: the header and the argument (cor:aut:020:02, cor:acl:020:01)
     await db.session.update({ where: { id: a.id }, data: { endedAt: new Date() } }); // A ends between the check and the bind
     expect(await bindNamedSession(db, auth(), checked.name!, { resolution: 'id' })).toBeNull();
     // and even resolved as a name, the id of one of the caller's own sessions is never read as B's handle
-    expect(await bindNamedSession(db, auth(), checked.name!)).toBeNull();
+    const again = await resolveNamedSessionOutcome(db, auth(), checked.name!);
+    expect(again.binding).toBeNull();
     expect(b.id).toBeTruthy();
   });
 
@@ -472,7 +473,28 @@ describe('#5857 H1: the header and the argument (cor:aut:020:02, cor:acl:020:01)
     const late = await mkSession({ handle: 'late-bloom-90' }); // created after the check
     expect(await bindNamedSession(db, auth(), checked.name!, { resolution: 'none' })).toBeNull();
     // looked up again it WOULD be adopted: the carried outcome is what refuses it
-    expect(await bindNamedSession(db, auth(), checked.name!)).toBe(late.id);
+    expect((await resolveNamedSessionOutcome(db, auth(), checked.name!)).binding?.sessionId).toBe(late.id);
+  });
+
+  it('only the dispatcher modes reach the bind: no default, and any other value throws instead of resolving the name (#6023)', async () => {
+    const auth = (): never => ({ userId: user.id, roles: ['READER'] } as never);
+    const live = await mkSession({ handle: 'brisk-lynx-12' });
+    // the name would resolve as a handle; none of these may adopt it
+    for (const resolution of [undefined, 'name', 'handle', ''] as unknown[]) {
+      await expect(bindNamedSession(db, auth(), 'brisk-lynx-12', { resolution } as never), String(resolution)).rejects.toThrow(/resolution must be/);
+    }
+    await expect(bindNamedSession(db, auth(), 'brisk-lynx-12', undefined as never)).rejects.toThrow();
+    // the two real modes still bind by id and refuse an unresolved name
+    expect(await bindNamedSession(db, auth(), live.id, { resolution: 'id' })).toBe(live.id);
+    expect(await bindNamedSession(db, auth(), 'brisk-lynx-12', { resolution: 'none' })).toBeNull();
+  });
+
+  it('raiseNamedSessionOutcome raises the superseded refusal first, then a refusal fault, and nothing for a clean outcome (#6023)', () => {
+    const superseded = new Error('superseded');
+    const fault = new Error('fault');
+    expect(() => raiseNamedSessionOutcome({ binding: null, supersededRefusal: superseded as never, refusalFault: { error: fault } })).toThrow(superseded);
+    expect(() => raiseNamedSessionOutcome({ binding: null, supersededRefusal: null, refusalFault: { error: fault } })).toThrow(fault);
+    expect(() => raiseNamedSessionOutcome({ binding: null, supersededRefusal: null })).not.toThrow();
   });
 
   it('bindResolutionOf maps a resolved name to \'id\' and an unresolved one to \'none\', fed by the check (Rook F1)', async () => {
@@ -732,6 +754,17 @@ describe('#5857 H2: read tools take the session argument, and it is judged befor
       .filter((t) => !(argumentOf(t.name) in (t.inputSchema.properties ?? {})) && !SESSIONLESS_NO_SESSION_ARGUMENT_TOOLS.has(t.name))
       .map((t) => t.name);
     expect(missing).toEqual([]);
+    // Exact argument per tool: each tool carries its own argument as a string and NOT the other one (#6023), so a tool that swapped
+    // `session` for `id` (or took both) fails, not only one that lost it.
+    for (const t of tools.filter((x) => !SESSIONLESS_NO_SESSION_ARGUMENT_TOOLS.has(x.name))) {
+      const props = t.inputSchema.properties ?? {};
+      const own = argumentOf(t.name);
+      const other = own === 'id' ? 'session' : 'id';
+      expect((props[own] as { type?: string } | undefined)?.type, `${t.name}.${own}`).toBe('string');
+      if (t.name === 'hadron_end_session') expect(other in props, `${t.name} must not take ${other}`).toBe(false);
+    }
+    expect(tools.filter((x) => 'session' in (x.inputSchema.properties ?? {})).map((x) => x.name).sort())
+      .toEqual(tools.filter((x) => !SESSIONLESS_NO_SESSION_ARGUMENT_TOOLS.has(x.name) && x.name !== 'hadron_end_session').map((x) => x.name).sort());
     // The exempt ones really do not take it (the set names what is exempt, nothing more).
     for (const t of tools.filter((x) => SESSIONLESS_NO_SESSION_ARGUMENT_TOOLS.has(x.name) && x.name !== 'hadron_start_session')) {
       expect('session' in (t.inputSchema.properties ?? {}), t.name).toBe(false);
