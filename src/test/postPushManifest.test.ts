@@ -84,6 +84,20 @@ describe('#434 slice B: the manifest exists and validates', () => {
   });
 });
 
+// #6010 (SEC10 AT0.12390.1.7 F1): the read fold's day-row key is a UNIQUE ... NULLS NOT DISTINCT index Prisma cannot model, so
+// the schema diff wants to DROP it. Without this row the CI drift lane fails the build; with the row removed, nothing else
+// in this file noticed. The fold's ON CONFLICT needs the index, so the row is load-bearing.
+describe('#6010 the read-fold day-row key is whitelisted from the drift diff', () => {
+  it('diffWhitelist holds the exact DROP line for usage_node_read_days_key, and the raw-SQL corpus owns the index', () => {
+    const m = loadManifest(MANIFEST_PATH);
+    const row = m.diffWhitelist.find((r: { name: string }) => r.name === 'usage_node_read_days_key');
+    expect(row, 'the drift whitelist row exists').toBeDefined();
+    expect(row).toMatchObject({ kind: 'unique-index', line: 'DROP INDEX "usage_node_read_days_key";' });
+    expect(whitelistedLines(m).has('DROP INDEX "usage_node_read_days_key";')).toBe(true);
+    expect(m.postPushOwned.some((r: { name: string; file?: string }) => r.name === 'usage_node_read_days_key' && r.file === 'usage-read-fold-invariants.sql')).toBe(true);
+  });
+});
+
 describe('#434 slice B: the parser pin (mutant control)', () => {
   it('extracts exactly the fixture inventory — every kind, no decoys', () => {
     const inv = postPushInventory(FIXTURE);

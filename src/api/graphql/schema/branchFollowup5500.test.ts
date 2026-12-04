@@ -10,51 +10,22 @@
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../integrations/db/client.js';
-import { cleanDb, createDbOrgAndGraph } from '../../../test/helpers.js';
+import { rig, seedBranchRig, keyAuth, alicesMemory, activeGrant } from '../../../lib/grants/branchReadFixtures5982.js';
 import { generateId } from '../../../lib/id.js';
 import { resolvers, type Context } from './resolvers.js';
 import { isBranchOnlyMemory } from './resolvers.helpers.js';
 import { isPureAppKeyShape } from '../../../lib/appMemoryLinks.js';
 import { BRANCH_GUARDED_FIELDS, withBranchNodeGuard } from './branchNodeFields.js';
-import type { AuthContext } from '../../../middleware/auth.js';
-import { upsertPlatformActions } from '../../../lib/grants/actions.js';
 import { branchSqlClause } from '../../../lib/grants/branchRead.js';
-import { DB_NOW, raw, insertGrantUnguarded, type World } from '../../../lib/grants/grantFixtures3668.js';
 
 vi.mock('../../../integrations/github/writeNodeToGit.js', () => ({
   writeNodeToGit: vi.fn().mockResolvedValue(undefined),
 }));
 
-let alice: string;
-let app: { id: string; urn: string };
-let keyId: string;
-
-const keyAuth = (): AuthContext => ({ appId: app.id, appKeyId: keyId, roles: [], clientId: `app:${app.id}` } as AuthContext);
 const keyCtx = (): Context => ({ db, ...keyAuth() } as unknown as Context);
 
-async function alicesMemory() {
-  const own = await db.organization.create({ data: { id: generateId(), name: `alice-${generateId().slice(-8)}`, urn: `alice-${generateId().slice(-8)}` } });
-  await db.orgMember.create({ data: { organizationId: own.id, userId: alice, role: 'OWNER' } });
-  return db.memory.create({
-    data: { id: generateId(), name: 'a', urn: `${own.urn}:kb`, class: 'knowledge', visibility: 'ORGANIZATION', organizationId: own.id } as never,
-  });
-}
-async function activeGrant(values: Record<string, unknown>) {
-  return insertGrantUnguarded({ appId: app.id, userId: alice } as World, {
-    user_id: null, grantee_app_id: app.id, issuer_user_id: alice, action: 'memory.read', action_values: values,
-    activated_at: raw(DB_NOW), verification_kind: 'PASSKEY', verified_by: alice,
-  } as never);
-}
 
-beforeEach(async () => {
-  await cleanDb(db);
-  await upsertPlatformActions(db);
-  const org = (await createDbOrgAndGraph(db, { orgName: 'br5500', graphName: 'base' })).org;
-  alice = (await db.user.create({ data: { id: generateId(), handle: `alice-${generateId().slice(-6)}` } as never })).id;
-  app = await db.app.create({ data: { id: generateId(), organizationId: org.id, name: 'App', urn: `${org.urn}:app` } as never });
-  keyId = (await db.appKey.create({ data: { appId: app.id, keyHash: generateId(), keyPreview: 'k1' } })).id;
-  await db.$executeRawUnsafe(`INSERT INTO app_key_scopes (id, app_key_id, scope, granted_by_user_id) VALUES ($1, $2, 'grant:read', $3)`, generateId(), keyId, alice);
-});
+beforeEach(() => seedBranchRig('br5500'));
 
 // ── items 2 and 3 ────────────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -86,10 +57,10 @@ async function richNode(memoryId: string) {
   const n = await db.node.create({
     data: {
       id: generateId(), memoryId, loc: 'docs:api', name: 'api', content: 'see {{> other:secret}}',
-      authorshipKind: 'HUMAN', authoredByHuman: alice, authoredAt: new Date(),
-      createdBy: alice, updatedBy: alice, updatedByUserId: alice,
-      approvedRevNo: 1, approvedBy: alice, approvedByInfo: 'alice', approvedAt: new Date(), approvalHash: 'h1',
-      mintedAt: new Date(), mintedBy: alice, mintedByInfo: 'alice', mintedRevNo: 1, mintedHash: 'h1',
+      authorshipKind: 'HUMAN', authoredByHuman: rig.alice, authoredAt: new Date(),
+      createdBy: rig.alice, updatedBy: rig.alice, updatedByUserId: rig.alice,
+      approvedRevNo: 1, approvedBy: rig.alice, approvedByInfo: 'alice', approvedAt: new Date(), approvalHash: 'h1',
+      mintedAt: new Date(), mintedBy: rig.alice, mintedByInfo: 'alice', mintedRevNo: 1, mintedHash: 'h1',
     } as never,
   });
   await db.edge.create({ data: { id: generateId(), memoryId, sourceId: n.id, targetId: target.id, name: 'relates_to', loc: 'e1' } as never });
@@ -256,11 +227,11 @@ describe('item 9: a caller that cannot hold a branch grant never reaches the bra
 describe('the item-9 short-circuit decides exactly as isBranchOnlyMemory does, for every caller shape', () => {
   const shapes: Array<{ name: string; ctx: () => Record<string, unknown>; canHoldBranch: boolean }> = [
     { name: 'pure App key', ctx: () => ({ ...keyAuth() }), canHoldBranch: true },
-    { name: 'userless run of the App', ctx: () => ({ appId: app.id, roles: [], clientId: `run:${generateId()}` }), canHoldBranch: true },
+    { name: 'userless run of the App', ctx: () => ({ appId: rig.app.id, roles: [], clientId: `run:${generateId()}` }), canHoldBranch: true },
     { name: 'key with a session', ctx: () => ({ ...keyAuth(), sessionId: generateId() }), canHoldBranch: false },
-    { name: 'key with a user', ctx: () => ({ ...keyAuth(), userId: alice }), canHoldBranch: false },
-    { name: 'impersonated key', ctx: () => ({ ...keyAuth(), impersonation: { by: alice } }), canHoldBranch: false },
-    { name: 'a person with no App', ctx: () => ({ userId: alice, roles: [] }), canHoldBranch: false },
+    { name: 'key with a user', ctx: () => ({ ...keyAuth(), userId: rig.alice }), canHoldBranch: false },
+    { name: 'impersonated key', ctx: () => ({ ...keyAuth(), impersonation: { by: rig.alice } }), canHoldBranch: false },
+    { name: 'a person with no App', ctx: () => ({ userId: rig.alice, roles: [] }), canHoldBranch: false },
   ];
   for (const sh of shapes) {
     it(sh.name, async () => {
