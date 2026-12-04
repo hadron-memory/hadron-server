@@ -18,7 +18,7 @@ import {
   findSystemMemoryOwnerMismatches,
   repairAgentSystemMemoryOwner,
   describeOwner,
-} from '../src/lib/agentSystemMemory.js';
+} from '../src/modules/platform/lib/agentSystemMemory.js';
 
 const apply = process.argv.includes('--apply');
 const agentFlag = process.argv.indexOf('--agent');

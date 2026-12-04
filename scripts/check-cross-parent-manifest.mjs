@@ -228,7 +228,7 @@ async function main(argv) {
   } catch {
     manifest = undefined;
   }
-  const { typeDefs } = await import('../src/api/graphql/schema/typeDefs.js');
+  const { typeDefs } = await import('../src/composition/api/graphql/schema/typeDefs.js');
   const { problems, inScope } = checkManifest({ sdl: typeDefs, manifest });
   if (problems.length > 0) {
     for (const p of problems) console.error(`✗ ${p}`);

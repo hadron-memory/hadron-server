@@ -896,7 +896,7 @@ async function main(argv) {
   console.log(`✓ ${tagged.documents} tagged (raw-SQL) template literal(s) intact.`);
 
   try {
-    const { typeDefs } = await import('../src/api/graphql/schema/typeDefs.js');
+    const { typeDefs } = await import('../src/composition/api/graphql/schema/typeDefs.js');
     const { parse } = await import('graphql');
     parse(typeDefs);
     console.log('✓ GraphQL SDL parses cleanly.');

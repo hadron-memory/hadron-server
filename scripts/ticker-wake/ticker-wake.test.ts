@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Config, Runner } from '../orca-attention-router/router.js';
 import { buildSchema, parse, validate } from 'graphql';
-import { typeDefs } from '../../src/api/graphql/schema/typeDefs.js';
+import { typeDefs } from '../../src/composition/api/graphql/schema/typeDefs.js';
 import { pass, main, acquireLock, proofCoverage, nudgeText, QUERY, ACK, WORKER_CHECK, TASK_STATE, SUBSCRIBERS, SUBSCRIBERS_PAGE, CURRENT_SESSION, ALARM_EVENT, DELIVERY_POOL, SUBMIT_PROBE_S, runCommandAsync, holdOf, retainNeedsPerson, NEEDS_PERSON_CAP_PER_WORKER, needsPersonSkipTotals, resetNeedsPersonSkips } from './ticker-wake.js';
 import type { RunResult } from '../orca-attention-router/router.js';
 

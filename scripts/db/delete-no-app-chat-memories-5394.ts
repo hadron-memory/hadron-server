@@ -34,8 +34,8 @@
 import { pathToFileURL } from 'node:url';
 import { GraphQLError } from 'graphql';
 import { PrismaClient, type Memory, type Prisma } from '../../src/generated/prisma/index.js';
-import { deleteMemoryInTx } from '../../src/api/graphql/schema/memoryDelete.js';
-import type { Context } from '../../src/api/graphql/schema/resolvers.helpers.js';
+import { deleteMemoryInTx } from '../../src/modules/core/api/graphql/schema/memoryDelete.js';
+import type { Context } from '../../src/modules/core/api/graphql/schema/resolvers.helpers.js';
 
 const TAG = 'db.delete_no_app_chat_memories_5394';
 

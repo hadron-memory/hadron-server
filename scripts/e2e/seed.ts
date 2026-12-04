@@ -2,13 +2,13 @@ import assert from 'node:assert/strict';
 import { createHash, randomBytes } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { PrismaClient } from '../../src/generated/prisma/index.js';
-import { grantLiveSql } from '../../src/lib/grants/live.js';
-import { MEMORY_WRITE_ACTION, parseWriteGrantValues } from '../../src/lib/grants/writeGrant.js';
-import { computeApprovalHash } from '../../src/lib/approvalHash.js';
-import { ensureCurrentNodeRevisionInTransaction } from '../../src/lib/nodeRevisionSnapshot.js';
-import { resolveServedBootPrompt } from '../../src/lib/bootPrompt/serve.js';
-import { seedE2eScriptFlowIfEnabled, e2eFlowFixturesEnabled, e2eFlowNodeUrn, E2E_SCRIPT_GRANT_PREFIX, E2E_SCRIPT_WRITE_ENTRY, E2E_SCRIPT_REFUSED_ENTRY } from '../../src/test/e2eScriptFlow.js';
-import { seedE2eStockAgents, seedE2eInstallRegister, e2eRegisterGaps, E2E_BOOT_PROMPT, E2E_STOCK_ROLES } from '../../src/test/e2eBootPrompt.js';
+import { grantLiveSql } from '../../src/modules/platform/lib/grants/live.js';
+import { MEMORY_WRITE_ACTION, parseWriteGrantValues } from '../../src/modules/platform/lib/grants/writeGrant.js';
+import { computeApprovalHash } from '../../src/modules/core/lib/approvalHash.js';
+import { ensureCurrentNodeRevisionInTransaction } from '../../src/modules/core/lib/nodeRevisionSnapshot.js';
+import { resolveServedBootPrompt } from '../../src/modules/platform/lib/bootPrompt/serve.js';
+import { seedE2eScriptFlowIfEnabled, e2eFlowFixturesEnabled, e2eFlowNodeUrn, E2E_SCRIPT_GRANT_PREFIX, E2E_SCRIPT_WRITE_ENTRY, E2E_SCRIPT_REFUSED_ENTRY } from '../../src/shared/test/e2eScriptFlow.js';
+import { seedE2eStockAgents, seedE2eInstallRegister, e2eRegisterGaps, E2E_BOOT_PROMPT, E2E_STOCK_ROLES } from '../../src/modules/platform/test/e2eBootPrompt.js';
 
 // Separate from the narrative dev seed: every principal has global READER
 // except the org-less platform-admin fixture, so org-role journeys exercise

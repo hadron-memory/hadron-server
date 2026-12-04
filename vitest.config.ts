@@ -1,8 +1,8 @@
 import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vitest/config';
-import { PARALLEL_DBS, testMaxWorkers } from './src/test/dbWorkers.js';
-import { commandNamesFiles } from './src/test/slowTestCommand.js';
-import { SLOW_TEST_ENV, SLOW_TEST_MODE_ENV, resolveSlowTestMode, slowTestFiles } from './src/test/slowTests.js';
+import { PARALLEL_DBS, testMaxWorkers } from './src/shared/test/dbWorkers.js';
+import { commandNamesFiles } from './src/shared/test/slowTestCommand.js';
+import { SLOW_TEST_ENV, SLOW_TEST_MODE_ENV, resolveSlowTestMode, slowTestFiles } from './src/shared/test/slowTests.js';
 
 // The slow-test switch (src/test/slowTests.ts): a whole-suite run leaves out the tests listed in
 // src/test/slowTestList.ts. A run that names files, HADRON_TEST_SLOW=1 (CI) and `pnpm test:slow` run them.

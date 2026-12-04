@@ -27,7 +27,7 @@ import {
   postNeedsPersonEscalation, runCommandAsync, holdOf,
 } from './ticker-wake.js';
 import { loadConfig, RouterError, type Config, type RunResult } from '../orca-attention-router/router.js';
-import { typeDefs } from '../../src/api/graphql/schema/typeDefs.js';
+import { typeDefs } from '../../src/composition/api/graphql/schema/typeDefs.js';
 
 let dir: string;
 beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'ticker-wake-esc-')); });

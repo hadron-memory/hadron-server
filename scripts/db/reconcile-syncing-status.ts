@@ -20,7 +20,7 @@
  */
 import { pathToFileURL } from 'node:url';
 import { PrismaClient } from '../../src/generated/prisma/index.js';
-import { reconcileSyncingStatus } from '../../src/integrations/github/reconcileSyncing.js';
+import { reconcileSyncingStatus } from '../../src/tools/gh/integrations/github/reconcileSyncing.js';
 
 const TAG = 'db.syncing_status_reconcile';
 

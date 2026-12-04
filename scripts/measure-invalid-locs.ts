@@ -35,7 +35,7 @@
  */
 import { readFileSync } from 'node:fs';
 import { PrismaClient } from '../src/generated/prisma/index.js';
-import { InvalidLocError, validateLoc } from '../src/lib/validateLoc.js';
+import { InvalidLocError, validateLoc } from '../src/modules/core/lib/validateLoc.js';
 
 /** One row under judgement, from either source. */
 type LocRow = {

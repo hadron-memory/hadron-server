@@ -49,20 +49,20 @@
 
 import { parse, visit } from 'graphql';
 import { pathToFileURL } from 'node:url';
-import { typeDefs } from '../src/api/graphql/schema/typeDefs.js';
-import { RESERVED_OBJECT_KEYS } from '../src/lib/objectStore.js';
-import { COMMENTABLE_CLASSES } from '../src/lib/comments/index.js';
-import { CONNECTION_GRANT_SCOPES } from '../src/lib/emailOperationScopes.js';
-import { HOST_OPERATION_TYPES } from '../src/lib/hostOperations/types.js';
-import { TASK_WARNING_CODES } from '../src/api/graphql/schema/resolvers.taskWarnings.js';
-import { EMAIL_PROVIDER_KEYS } from '../src/lib/emailClient.js';
-import { GOVERNED_ROLES } from '../src/lib/governedRole.js';
-import { SKILL_HOSTS } from '../src/lib/skilldoc/hosts.js';
+import { typeDefs } from '../src/composition/api/graphql/schema/typeDefs.js';
+import { RESERVED_OBJECT_KEYS } from '../src/modules/core/lib/objectStore.js';
+import { COMMENTABLE_CLASSES } from '../src/modules/core/lib/comments/index.js';
+import { CONNECTION_GRANT_SCOPES } from '../src/modules/platform/lib/emailOperationScopes.js';
+import { HOST_OPERATION_TYPES } from '../src/modules/team/lib/hostOperations/types.js';
+import { TASK_WARNING_CODES } from '../src/modules/proj/api/graphql/schema/resolvers.taskWarnings.js';
+import { EMAIL_PROVIDER_KEYS } from '../src/modules/platform/lib/emailClient.js';
+import { GOVERNED_ROLES } from '../src/modules/core/lib/governedRole.js';
+import { SKILL_HOSTS } from '../src/modules/platform/lib/skilldoc/hosts.js';
 import { MemoryMemberRole } from '../src/generated/prisma/index.js';
-import { AI_PROVIDER_ENDPOINTS, usesProcessCredential } from '../src/lib/aiEndpoint.js';
-import { WORK_KINDS } from '../src/lib/workRef.js';
-import { VALID_SCOPE_PREFIXES, VALID_BUILTINS } from '../src/lib/edge-conditions/operators.js';
-import { SERVER_WRITTEN_SOURCE_TYPES } from '../src/lib/metering/index.js';
+import { AI_PROVIDER_ENDPOINTS, usesProcessCredential } from '../src/modules/platform/lib/aiEndpoint.js';
+import { WORK_KINDS } from '../src/modules/team/lib/workRef.js';
+import { VALID_SCOPE_PREFIXES, VALID_BUILTINS } from '../src/modules/core/lib/edge-conditions/operators.js';
+import { SERVER_WRITTEN_SOURCE_TYPES } from '../src/modules/billing/lib/metering/index.js';
 
 /**
  * The sets this gate watches.

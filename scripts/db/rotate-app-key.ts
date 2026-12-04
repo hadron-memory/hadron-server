@@ -18,8 +18,8 @@
  */
 import { pathToFileURL } from 'node:url';
 import { PrismaClient } from '../../src/generated/prisma/index.js';
-import { SecretKeyUnavailableError } from '../../src/lib/secrets/appKeys.js';
-import { reencryptAppSecretVersions, rotateAppKey } from '../../src/lib/secrets/rotation.js';
+import { SecretKeyUnavailableError } from '../../src/modules/platform/lib/secrets/appKeys.js';
+import { reencryptAppSecretVersions, rotateAppKey } from '../../src/modules/platform/lib/secrets/rotation.js';
 
 const TAG = 'db.secret_app_key_rotate';
 

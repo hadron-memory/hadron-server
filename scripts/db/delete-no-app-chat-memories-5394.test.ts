@@ -1,8 +1,8 @@
 /** #5394 PR 2: the hand-run deletion of the no-App per-user chat memories, through deleteMemory's own path. */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { db } from '../../src/integrations/db/client.js';
-import { cleanDb } from '../../src/test/helpers.js';
-import { generateId } from '../../src/lib/id.js';
+import { db } from '../../src/shared/integrations/db/client.js';
+import { cleanDb } from '../../src/shared/test/helpers.js';
+import { generateId } from '../../src/shared/lib/id.js';
 import { main, MAX_APPLY_ROWS } from './delete-no-app-chat-memories-5394.js';
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });

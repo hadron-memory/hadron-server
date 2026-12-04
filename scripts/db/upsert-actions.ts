@@ -8,7 +8,7 @@
  */
 import { pathToFileURL } from 'node:url';
 import { PrismaClient } from '../../src/generated/prisma/index.js';
-import { PLATFORM_ACTIONS, upsertPlatformActions, type ActionDefinition } from '../../src/lib/grants/actions.js';
+import { PLATFORM_ACTIONS, upsertPlatformActions, type ActionDefinition } from '../../src/modules/platform/lib/grants/actions.js';
 
 export async function main(env: NodeJS.ProcessEnv, log: (line: string) => void, list: readonly ActionDefinition[] = PLATFORM_ACTIONS): Promise<number> {
   const url = env.DATABASE_URL;

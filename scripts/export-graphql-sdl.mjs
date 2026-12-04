@@ -14,7 +14,7 @@
  * so direct execution under plain node would fail.
  */
 import { buildSchema, printSchema, lexicographicSortSchema } from 'graphql';
-import { typeDefs } from '../src/api/graphql/schema/typeDefs.js';
+import { typeDefs } from '../src/composition/api/graphql/schema/typeDefs.js';
 
 try {
   const schema = lexicographicSortSchema(buildSchema(typeDefs));

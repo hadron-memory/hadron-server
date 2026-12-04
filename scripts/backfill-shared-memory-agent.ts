@@ -15,7 +15,7 @@
  * for that (it flattens compound urns and parks the old value in `legacyUrn`).
  */
 import { PrismaClient } from '../src/generated/prisma/index.js';
-import { adoptSharedMemories } from '../src/lib/sharedMemoryAdoption.js';
+import { adoptSharedMemories } from '../src/modules/platform/lib/sharedMemoryAdoption.js';
 
 const dryRun = process.argv.includes('--dry-run');
 const db = new PrismaClient();

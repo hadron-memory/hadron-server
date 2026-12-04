@@ -40,7 +40,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { Client, DatabaseError } from 'pg';
 import { clientConfig, connectionProfile, libpqEnv } from './connectionProfile.js';
-import { rebaseEventKeys, servingOrderDigest, type RebaseReport } from '../../src/lib/agentTasks/eventKeyRebase.js';
+import { rebaseEventKeys, servingOrderDigest, type RebaseReport } from '../../src/modules/proj/lib/agentTasks/eventKeyRebase.js';
 
 const RUNTIME_ROLE_SQL = fileURLToPath(new URL('../../prisma/runtime-role.sql', import.meta.url));
 const AUDIT_SCHEMA = 'hadron_restore';

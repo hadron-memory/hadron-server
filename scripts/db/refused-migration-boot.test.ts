@@ -15,7 +15,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Client } from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { maintenanceUrl } from '../../src/test/dbWorkers.js';
+import { maintenanceUrl } from '../../src/shared/test/dbWorkers.js';
 import { endsImplicitTransaction } from './migrationTransaction.js';
 import { REFUSAL_SQLSTATE, failedMigrationNames, refusedMigrationNames } from './resolve-refused-migrations.js';
 

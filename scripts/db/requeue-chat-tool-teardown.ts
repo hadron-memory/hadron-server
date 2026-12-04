@@ -19,7 +19,7 @@
  */
 import { pathToFileURL } from 'node:url';
 import { PrismaClient } from '../../src/generated/prisma/index.js';
-import { listCappedChatToolTeardowns, requeueCappedChatToolTeardowns } from '../../src/lib/chatToolTeardown.js';
+import { listCappedChatToolTeardowns, requeueCappedChatToolTeardowns } from '../../src/modules/platform/lib/chatToolTeardown.js';
 
 const TAG = 'db.chat_tool_teardown_requeue';
 

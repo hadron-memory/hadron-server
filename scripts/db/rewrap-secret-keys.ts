@@ -30,9 +30,9 @@ import { createHash } from 'crypto';
 import { open, readFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 import { Prisma, PrismaClient } from '../../src/generated/prisma/index.js';
-import { appKeyAad, rootCheckValue, SecretKeyUnavailableError } from '../../src/lib/secrets/appKeys.js';
-import { rewrapSecretRootKeys } from '../../src/lib/secrets/rotation.js';
-import { decryptBytesAad } from '../../src/lib/tokenCrypto.js';
+import { appKeyAad, rootCheckValue, SecretKeyUnavailableError } from '../../src/modules/platform/lib/secrets/appKeys.js';
+import { rewrapSecretRootKeys } from '../../src/modules/platform/lib/secrets/rotation.js';
+import { decryptBytesAad } from '../../src/shared/lib/tokenCrypto.js';
 
 const HEX64 = /^[0-9a-fA-F]{64}$/;
 const TAG = 'db.secret_root_rewrap';

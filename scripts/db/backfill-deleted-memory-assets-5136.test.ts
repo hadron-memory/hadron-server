@@ -1,16 +1,16 @@
 /** #5136: the one-off backfill that soft-deletes the live files of memories deleted before #5124. */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { db } from '../../src/integrations/db/client.js';
-import { cleanDb } from '../../src/test/helpers.js';
-import { generateId } from '../../src/lib/id.js';
-import { ASSET_RETENTION_WINDOW_MS } from '../../src/lib/asset/retention.js';
-import { OWNER_LIMIT_KEYS } from '../../src/lib/ownerLimits/keys.js';
-import { runAssetJanitor } from '../../src/jobs/janitorAssets.js';
+import { db } from '../../src/shared/integrations/db/client.js';
+import { cleanDb } from '../../src/shared/test/helpers.js';
+import { generateId } from '../../src/shared/lib/id.js';
+import { ASSET_RETENTION_WINDOW_MS } from '../../src/modules/core/lib/asset/retention.js';
+import { OWNER_LIMIT_KEYS } from '../../src/modules/auth/lib/ownerLimits/keys.js';
+import { runAssetJanitor } from '../../src/modules/core/jobs/janitorAssets.js';
 import { main, BATCH_SIZE } from './backfill-deleted-memory-assets-5136.js';
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 const deleteObjectMock = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
-vi.mock('../../src/integrations/objectstore/index.js', () => ({ deleteObject: deleteObjectMock }));
+vi.mock('../../src/modules/core/integrations/objectstore/index.js', () => ({ deleteObject: deleteObjectMock }));
 
 const TAG = 'db.backfill_deleted_memory_assets_5136';
 let org: { id: string };

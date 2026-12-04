@@ -6,7 +6,7 @@
  * Safe to run multiple times — skips IDs that are already 32-char hex (UUIDv7 format).
  */
 import { PrismaClient } from '../src/generated/prisma/index.js';
-import { generateId } from '../src/lib/id.js';
+import { generateId } from '../src/shared/lib/id.js';
 
 const db = new PrismaClient();
 

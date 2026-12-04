@@ -26,7 +26,7 @@ import {
   rebaseEventKeys,
   RebaseHeadroomError,
   withAppendOnlyTriggerOff,
-} from '../../src/lib/agentTasks/eventKeyRebase.js';
+} from '../../src/modules/proj/lib/agentTasks/eventKeyRebase.js';
 
 const enabled = pgBinDir() !== null;
 let A: PrivateCluster;

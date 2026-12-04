@@ -28,8 +28,8 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { Client } from 'pg';
-import { differenceKind, snapshot, type Snapshot } from '../../src/test/catalogSnapshot.js';
-import { buildTestSchema } from '../../src/test/schemaTemplate.js';
+import { differenceKind, snapshot, type Snapshot } from '../../src/shared/test/catalogSnapshot.js';
+import { buildTestSchema } from '../../src/shared/test/schemaTemplate.js';
 
 const execFileAsync = promisify(execFile);
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');

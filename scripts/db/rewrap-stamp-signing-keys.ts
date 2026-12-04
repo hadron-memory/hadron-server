@@ -38,8 +38,8 @@ import { createHash } from 'crypto';
 import { open, readFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 import { PrismaClient } from '../../src/generated/prisma/index.js';
-import { rewrapStampSigningKeys, StampRegistryUnavailableError, stampKeyAad } from '../../src/lib/signing/stampKeys.js';
-import { decryptBytesAad, encryptionKeyFromHex } from '../../src/lib/tokenCrypto.js';
+import { rewrapStampSigningKeys, StampRegistryUnavailableError, stampKeyAad } from '../../src/modules/core/lib/signing/stampKeys.js';
+import { decryptBytesAad, encryptionKeyFromHex } from '../../src/shared/lib/tokenCrypto.js';
 
 const HEX64 = /^[0-9a-fA-F]{64}$/;
 

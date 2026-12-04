@@ -9,17 +9,17 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Client, escapeIdentifier } from 'pg';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { db } from '../../src/integrations/db/client.js';
-import { cleanDb, createDbAppWithKey } from '../../src/test/helpers.js';
-import { generateId } from '../../src/lib/id.js';
-import { decryptBytesAad, encryptBytesAad } from '../../src/lib/tokenCrypto.js';
-import { appKeyAad, appKeyCache, ensureAppKey, lockAppKeyMint, rootCheckValue, unwrapAppKey } from '../../src/lib/secrets/appKeys.js';
+import { db } from '../../src/shared/integrations/db/client.js';
+import { cleanDb, createDbAppWithKey } from '../../src/shared/test/helpers.js';
+import { generateId } from '../../src/shared/lib/id.js';
+import { decryptBytesAad, encryptBytesAad } from '../../src/shared/lib/tokenCrypto.js';
+import { appKeyAad, appKeyCache, ensureAppKey, lockAppKeyMint, rootCheckValue, unwrapAppKey } from '../../src/modules/platform/lib/secrets/appKeys.js';
 import { main, type SecretRewrapToolIo } from './rewrap-secret-keys.js';
 
 /** #4553 §10 F3 (G4): a library re-wrap that reports success but wrote nothing, so the tool's own AFTER check is tested. */
 const fake = vi.hoisted(() => ({ silentRewrap: false, skipBefore: false }));
-vi.mock('../../src/lib/secrets/rotation.js', async (orig) => {
-  const real = await orig<typeof import('../../src/lib/secrets/rotation.js')>();
+vi.mock('../../src/modules/platform/lib/secrets/rotation.js', async (orig) => {
+  const real = await orig<typeof import('../../src/modules/platform/lib/secrets/rotation.js')>();
   return {
     ...real,
     rewrapSecretRootKeys: (...args: Parameters<typeof real.rewrapSecretRootKeys>) =>

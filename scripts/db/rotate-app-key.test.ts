@@ -2,11 +2,11 @@
  * #4003 (S8 of #3991) — the App key rotation tool: usage, a refused root writes nothing, a good run mints n+1.
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { db } from '../../src/integrations/db/client.js';
-import { cleanDb, createDbAppWithKey } from '../../src/test/helpers.js';
-import { generateId } from '../../src/lib/id.js';
-import { appKeyCache, ensureAppKey } from '../../src/lib/secrets/appKeys.js';
-import { addAppSecretVersion } from '../../src/lib/secrets/appSecrets.js';
+import { db } from '../../src/shared/integrations/db/client.js';
+import { cleanDb, createDbAppWithKey } from '../../src/shared/test/helpers.js';
+import { generateId } from '../../src/shared/lib/id.js';
+import { appKeyCache, ensureAppKey } from '../../src/modules/platform/lib/secrets/appKeys.js';
+import { addAppSecretVersion } from '../../src/modules/platform/lib/secrets/appSecrets.js';
 import { main } from './rotate-app-key.js';
 
 const ROOT = 'a1'.repeat(32);

@@ -14,7 +14,7 @@
  * is deployed — every root must resolve to a live Principal. See epic #691.
  */
 import { PrismaClient } from '../src/generated/prisma/index.js';
-import { backfillUrnV2 } from '../src/lib/urnMigration/backfill.js';
+import { backfillUrnV2 } from '../src/modules/core/lib/urnMigration/backfill.js';
 
 const dryRun = process.argv.includes('--dry-run');
 const db = new PrismaClient();
