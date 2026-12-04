@@ -9281,7 +9281,8 @@ model HostKeyUse {
   /// records `dueWakes`, `count` the distinct workers shown, null when refused) |
   /// `read` (#5810: also the App's task, event, roster, usage and grant reads and `globalSearch`, `count` the rows returned, 0 for an
   /// empty or absent answer) | `task_write` (#5810: a task write a host key is REFUSED, createAgentTask, a task mutation or
-  /// linkDefectToPullRequest; always with a refusedCode, `count` null: no key is admitted at those doors).
+  /// linkDefectToPullRequest; always with a refusedCode, `count` null: no key is admitted at those doors) | `app_write`
+  /// (#5817: an App write a host key is REFUSED, updateApp; always with a refusedCode, `count` null: no key is admitted there).
   action      String
   operationId String?  @map("operation_id")
   count       Int?
