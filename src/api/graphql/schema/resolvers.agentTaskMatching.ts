@@ -38,18 +38,17 @@ export async function withRosterAppRead<T>(ctx: Context, appRef: string, project
 
 async function readRosterApp<T>(ctx: Context, appRef: string, project: (readCtx: Context, app: TaskApp) => Promise<T>): Promise<T> {
     if (isRunPrincipal(ctx) && !ctx.userId) {
-      // #5387: a run's roster-family read gets the person path's statement budget (#4476), set as the first statement of
-      // the body, after the run arm's authority anchors (as teamSnapshotTools.ts does, #5351). Before this the run arm ran
+      // #5387: a run's roster-family read gets the person path's statement budget (#4476). Before this the run arm ran
       // in inRunTeamReadTx (Prisma's 20 s interactive timeout) with no statement bound, and a Prisma timeout does not
-      // cancel a running statement, so a blocked roster statement held its pooled connection until it returned. Neither
-      // cancel SQLSTATE (57014, 25P04) is a serialization failure, so inRunTeamReadTx's retry does not run the read again;
-      // the catch gives the person path's typed TEAM_READ_BUSY refusal. The task-URN lookup and readableTasks' run arms
-      // are not covered (PK-shaped reads, the gate's accepted residual).
+      // cancel a running statement, so a blocked roster statement held its pooled connection until it returned. #6014:
+      // the budget is the transaction's FIRST statement (`beforeAnchors`), before the run arm waits on the App's
+      // authority anchors, so an exclusive anchor holder (a key revocation, an App or org deletion) cannot hold this
+      // read past the budget either. Neither cancel SQLSTATE (57014, 25P04) is a serialization failure, so
+      // inRunTeamReadTx's retry does not run the read again; the catch gives the person path's typed TEAM_READ_BUSY
+      // refusal. The task-URN lookup and readableTasks' run arms are not covered (PK-shaped reads, the gate's accepted
+      // residual).
       try {
-        return await withReadableApp(ctx, appRef, async (readCtx, app) => {
-          await applyTeamReadStatementBudget(readCtx.db);
-          return project(readCtx, app);
-        }, true);
+        return await withReadableApp(ctx, appRef, project, true, undefined, { beforeAnchors: (tx) => applyTeamReadStatementBudget(tx) });
       } catch (error) {
         if (isPrismaBusyExhaustion(error)) throw new TeamReadBusyError(error);
         throw error;

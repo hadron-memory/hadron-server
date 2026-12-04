@@ -402,8 +402,17 @@ async function keyMayReadApp(ctx: Context, app: TaskApp): Promise<boolean> {
 export { runMayReadTeam };
 
 /** The callback projection stays under shared authority anchors in one coherent view; later GraphQL fields re-gate separately. */
-export async function inRunTeamReadTx<T>(ctx: Context, appId: string, onGone: () => T, body: (c: Context, app: TaskApp) => Promise<T>): Promise<T> {
-  return retryOnSerializationFailure(() => inAnchoredAppTx(ctx, appId, onGone, async (c, app) => await runMayReadTeam(c, app) ? body(c, app) : onGone(), true));
+export async function inRunTeamReadTx<T>(
+  ctx: Context, appId: string, onGone: () => T, body: (c: Context, app: TaskApp) => Promise<T>,
+  /**
+   * #6014: run as the first statement of the transaction, before it waits on the App's authority anchors (as
+   * `withReadableApp`'s `beforeAnchors`, #5045). The budgeted run reads (`withRosterAppRead`'s run arm,
+   * `hadron_team_snapshot`) pass `applyTeamReadStatementBudget` here, so the budget also bounds the anchor wait: Prisma's
+   * interactive timeout does not cancel an in-flight lock statement. Unset changes nothing.
+   */
+  beforeAnchors?: (tx: Prisma.TransactionClient) => Promise<void>,
+): Promise<T> {
+  return retryOnSerializationFailure(() => inAnchoredAppTx(ctx, appId, onGone, async (c, app) => await runMayReadTeam(c, app) ? body(c, app) : onGone(), true, undefined, beforeAnchors));
 }
 
 /**
@@ -548,9 +557,11 @@ export async function withReadableApp<T>(
   opts: {
     coherent?: boolean;
     /**
-     * #5045 (#5932 BLIND F1): the KEY arm only — run as the first statement of the key's transaction, before it waits
-     * on the App's authority anchors, so a transaction-local statement budget covers that wait too (Prisma's interactive
-     * timeout does not cancel an in-flight lock statement). Unset (every caller but teamHealth's key arm) changes nothing.
+     * #5045 (#5932 BLIND F1), #6014: the KEY arm and the RUN arm — run as the first statement of the arm's anchored
+     * transaction, before it waits on the App's authority anchors, so a transaction-local statement budget covers that
+     * wait too (Prisma's interactive timeout does not cancel an in-flight lock statement). The person arm takes no
+     * anchors and ignores it. Unset (every caller but teamHealth's key arm and `withRosterAppRead`'s run arm) changes
+     * nothing.
      */
     beforeAnchors?: (tx: Prisma.TransactionClient) => Promise<void>;
     /**
@@ -565,7 +576,7 @@ export async function withReadableApp<T>(
     let id: string;
     try { ({ id } = await resolveAppRef(ctx.db, appRef)); } catch (e) { if (isAppRefResolutionFailure(e)) throw appNotFound(appRef); throw e; }
     if (id !== ctx.appId) throw appNotFound(appRef);
-    return inRunTeamReadTx(ctx, id, () => { throw appNotFound(appRef); }, body);
+    return inRunTeamReadTx(ctx, id, () => { throw appNotFound(appRef); }, body, opts.beforeAnchors);
   }
   const key = appKeyCaller(ctx);
   if (!key) {

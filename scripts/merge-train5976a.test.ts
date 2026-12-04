@@ -3,9 +3,12 @@ import { describe, expect, it, vi } from 'vitest';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 // @ts-expect-error — plain .mjs module without declarations
 import { testTrain, runBuiltSuite, execSuiteCommand } from './merge-train-test.mjs';
 
+const CLEAN = JSON.stringify({ version: 1, unhandledErrors: 0 });
+const REPORTER = fileURLToPath(new URL('./merge-train-unhandled-reporter.mjs', import.meta.url));
 type Pr = { number: number };
 const batch = {
   repo: 'hadron-memory/hadron-server', base: 'a'.repeat(40), head: 'b'.repeat(40),
@@ -182,7 +185,7 @@ describe('#5976 item 3: runner failures', () => {
   });
   it('a real vitest-shaped report passes through runBuiltSuite, skipped tests excluded from executed', async () => {
     const real = { ...report, numTotalTests: 2, testResults: [{ name: '/disk/train/src/a.test.ts', status: 'passed', assertionResults: [{ status: 'passed', fullName: 'ok' }, { status: 'skipped', fullName: 'later' }] }] };
-    const run = async (_c: string, _a: string[], o: { report?: string }) => ({ code: 0, report: o.report ? JSON.stringify(real) : undefined });
+    const run = async (_c: string, _a: string[], o: { report?: string }) => ({ code: 0, report: o.report ? JSON.stringify(real) : undefined, unhandledReport: CLEAN });
     const r = await runBuiltSuite(batch, ['src/a.test.ts'], { run, ...opts });
     expect(r).toEqual({ status: 'PASS', failures: [], executed: [{ file: 'src/a.test.ts', tests: ['ok'] }] });
   });
@@ -214,11 +217,11 @@ describe('#5976 item 3: runner failures', () => {
     const calls: string[][] = [];
     const run = async (_c: string, a: string[], o: { report?: string }) => {
       calls.push(a);
-      return { code: 0, report: o.report ? JSON.stringify({ ...report, testResults: [{ name: '/disk/train/src/a b.test.ts', status: 'passed', assertionResults: [{ status: 'passed', fullName: 'ok' }] }, { name: '/disk/train/src/c.test.ts', status: 'passed', assertionResults: [{ status: 'passed', fullName: 'ok' }] }] }) : undefined };
+      return { code: 0, unhandledReport: CLEAN, report: o.report ? JSON.stringify({ ...report, testResults: [{ name: '/disk/train/src/a b.test.ts', status: 'passed', assertionResults: [{ status: 'passed', fullName: 'ok' }] }, { name: '/disk/train/src/c.test.ts', status: 'passed', assertionResults: [{ status: 'passed', fullName: 'ok' }] }] }) : undefined };
     };
     const r = await runBuiltSuite(batch, ['src/a b.test.ts', 'src/c.test.ts'], { run, ...opts });
     expect(r.status).toBe('PASS');
-    expect(calls).toEqual([['vitest', 'run', '--reporter=json', '--outputFile', '/disk/tmp/r.json', 'src/a b.test.ts', 'src/c.test.ts']]);
+    expect(calls).toEqual([['vitest', 'run', '--reporter=json', `--reporter=${REPORTER}`, '--outputFile', '/disk/tmp/r.json', 'src/a b.test.ts', 'src/c.test.ts']]);
   });
   it('refuses an option-like or traversing file argument before running anything', async () => {
     const run = vi.fn();

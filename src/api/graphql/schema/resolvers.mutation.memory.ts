@@ -761,10 +761,9 @@ export const memoryMutations = {
       // a deleted holder is reclaimed, a live one refused CONFLICT. #5300: the probe is one query per batch of
       // candidates, and the create runs again when it loses the race for a derived slug (retryDerivedSlugRace below).
       const derived = slug == null;
-      const mintMemoryUrn = async () => derived
-        ? `${memRoot}:${await nextFreeDerivedSlug(memorySlug, memoryTakenAmong(ctx.db, memRoot))}`
-        : `${memRoot}:${memorySlug}`;
-      const suppliedUrn = derived ? null : await mintMemoryUrn();
+      const mintDerivedMemoryUrn = async () =>
+        `${memRoot}:${await nextFreeDerivedSlug(memorySlug, memoryTakenAmong(ctx.db, memRoot))}`;
+      const suppliedUrn = derived ? null : `${memRoot}:${memorySlug}`;
       // The one refusal of a supplied URN that is taken, from the pre-check below or (#6081) from the insert when the holder
       // committed after that read: one builder, so the two answers are byte-equal.
       const suppliedUrnConflict = () => new GraphQLError(`A memory with URN "${suppliedUrn}" already exists`, {
@@ -789,7 +788,7 @@ export const memoryMutations = {
       // Memory is never persisted in a zero-owner state (which would
       // be effectively unreachable to anyone, including the creator).
       const memory = await retryDerivedSlugRace(derived, (e) => isUrnUniqueViolationOf(e, ['Memory']), async () => {
-      const memoryUrn = suppliedUrn ?? await mintMemoryUrn();
+      const memoryUrn = suppliedUrn ?? await mintDerivedMemoryUrn();
       return withFsProjectionRollback(() => ctx.db.$transaction(async (tx) => {
         // #5016: every class this door creates is free-standing and counts; the owner is the row's own, the caller already authorized.
         await requireOwnerHeadroom(tx, { owner: userOwned ? { userId: ctx.userId! } : { organizationId: resolvedOrgId! }, key: 'memories', caller: ctx.userId ? { userId: ctx.userId } : null });

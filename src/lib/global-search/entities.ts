@@ -37,7 +37,7 @@ import { discoverableOrgWhere } from '../orgDiscoverability.js';
 import { aiConfigReadScope } from '../aiConfigReadScope.js';
 import { aiConfigOwnerKey, loadAiConfigOwners, type AiConfigOwnerRef } from '../aiConfigOwner.js';
 import { composeAiConfigUrn } from '../entityRef/aiConfigRef.js';
-import { servedAgentTaskUrn } from '../agentTasks/handle.js';
+import { AGENT_TASK_URN_PREFIX, servedAgentTaskUrn } from '../agentTasks/handle.js';
 
 type AnyWhere = Record<string, unknown>;
 
@@ -699,18 +699,20 @@ const TASK_URN_PREFIX = /^(?:hrn|urn):+agenttask:+/i;
 
 /**
  * #3950: the URN term a task is matched against: the query with any `hrn:`/`urn:` scheme and the `agenttask` type
- * stripped (the legacy types are already stripped upstream by `urnSearchTerm`), its separators collapsed to one `:`,
- * lower-cased. It is compared with the BARE served URN `<root>:<slug>:<handle>`, as every other kind's urn is.
+ * stripped (the legacy types are already stripped upstream by `urnSearchTerm`), its separators collapsed to one `:`.
+ * It is compared with the BARE served URN `<root>:<slug>:<handle>`, as every other kind's urn is.
+ *
+ * Not lower-cased here (#5977): `urnMatchTier` lower-cases its term and every SQL predicate is case-insensitive.
+ * Two cases (decided and pinned in #5977, F3): a scheme-qualified `hrn:agenttask:` / `urn:agenttask:` prefix is removed (cor:api:050 names the
+ * scheme prefix; the type goes with it), and a bare `agenttask:<…>` term is NOT: it is searched as the text it is and matches only a urn that contains it.
  */
 export function taskUrnTerm(urnTerm: string): string {
-  return urnTerm.trim().replace(TASK_URN_PREFIX, '').replace(/:+/g, ':').toLowerCase();
+  return urnTerm.trim().replace(TASK_URN_PREFIX, '').replace(/:+/g, ':');
 }
 
-/** The bare served task URN (`<root>:<slug>:<handle>`, handle lower case), or null when none is served. */
-function bareServedTaskUrn(appUrn: string | null, handle: string | null): string | null {
-  if (handle === null) return null;
-  const urn = servedAgentTaskUrn(appUrn, handle);
-  return urn === null ? null : urn.slice('hrn:agenttask:'.length);
+/** The bare form (`<root>:<slug>:<handle>`) of a served task URN; null when none is served. */
+function bareTaskUrn(servedUrn: string | null): string | null {
+  return servedUrn === null ? null : servedUrn.slice(AGENT_TASK_URN_PREFIX.length);
 }
 
 /**
@@ -735,7 +737,8 @@ function taskUrnPreds(term: string): { direct: AnyWhere[]; broad: AnyWhere[] } {
       searchStartsWith('handle', handleHead) as AnyWhere,
     ],
   }));
-  // Inside `A + ':'`: a term ending in its only-trailing colon is A's suffix; otherwise the whole term lies inside A.
+  // Inside `A + ':'`: a term ending in a trailing colon lies inside A (its left part is a SUBSTRING of A, not a suffix:
+  // the match is `contains`, and the rows it admits are refined in JS); otherwise the whole term lies inside A.
   const insideApp = handleHead.length === 0 ? appTail : term;
   const broad: AnyWhere[] = insideApp.length > 0 ? [{ app: { OR: urnPreds('urn', insideApp) } }] : [];
   return { direct, broad };
@@ -830,7 +833,7 @@ async function searchAgentTasks(ctx: AdapterCtx): Promise<GlobalSearchHit[]> {
   const hits: GlobalSearchHit[] = [];
   for (const r of fetched.values()) {
     const servedUrn = r.handle === null ? null : servedAgentTaskUrn(r.app.urn, r.handle);
-    const bare = bareServedTaskUrn(r.app.urn, r.handle);
+    const bare = bareTaskUrn(servedUrn);
     const m = bestMatch(
       [
         { field: 'name', value: r.title },

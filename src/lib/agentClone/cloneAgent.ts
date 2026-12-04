@@ -174,7 +174,7 @@ export async function cloneAgent(ctx: Context, input: CloneAgentInput, hooks: Cl
   // and the insert) runs again in a FRESH transaction, which re-reads the plan and re-probes under the org lock: the
   // P2002 aborted the old one, so a retry inside it would only fail with 25P02. A supplied slug is never retried.
   const derived = !(input.slug ?? '').trim();
-  return retryDerivedSlugRace(derived, (e) => isUrnUniqueViolationOf(e, ['Agent', 'Memory']), () => cloneAttempts(ctx, input, hooks, target, sourceId));
+  return retryDerivedSlugRace(derived, (e) => isUrnUniqueViolationOf(e, ['Agent', 'Memory']), () => cloneAttempts(ctx, input, hooks, target, sourceId, derived));
 }
 
 /** The source-change retry loop of {@link cloneAgent}: up to CLONE_MAX_ATTEMPTS transactions while the source moves. */
@@ -184,8 +184,8 @@ async function cloneAttempts(
   hooks: CloneAgentHooks,
   target: Awaited<ReturnType<typeof resolveCloneTarget>>,
   sourceId: string,
+  derived: boolean,
 ) {
-  const derived = !(input.slug ?? '').trim();
   for (let attempt = 0; attempt < CLONE_MAX_ATTEMPTS; attempt++) {
     clearInstallGrantReport(ctx.installGrantReportCollector);
     const plan = await readPlan(ctx.db, sourceId, input.source);
