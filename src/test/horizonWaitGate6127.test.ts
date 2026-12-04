@@ -3,8 +3,9 @@
  *
  * `resolvers.taskIntake4084.test.ts` kept its own `settle()`: the `pg_snapshot_xmin(pg_current_snapshot())` wait of
  * `settleTeamEventHorizon`, with a 10 s budget, no holder report and no gate. The horizon is instance-wide
- * (cor:agt:050:11), so a long transaction in another worker database ran that budget out, and the eight
- * `agentTaskExternalIdChanges` tests failed one after another in train-20261204-1's batch run with
+ * (cor:agt:050:11), so a long transaction in another worker database can run that budget out. The eight
+ * `agentTaskExternalIdChanges` tests failed together in train-20261204-1's batch run; the train kept no failure
+ * message, so that cause is inferred. Later reproductions on the shared host at the same main failed this group with
  * `settle: an older transaction stayed open for 10s`. The #6101 static guard finds a horizon file by the two shared
  * helpers' names, so it never saw that file, nor three more copies of the same `settle()`.
  *
