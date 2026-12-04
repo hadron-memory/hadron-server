@@ -140,6 +140,28 @@ describe('#1418 A1/A2 — idempotency: a replay returns the stored result and ne
     expect(await db.node.count({ where: { memoryId: chat.memoryId, loc: { startsWith: `${chatId}:messages:` } } })).toBe(2);
   });
 
+  it('A1: a replay is answered even when a new turn would now be refused (the config is gone)', async () => {
+    await fakeTurn();
+    const chatId = await startChat(alice.id);
+    const first = await turn(ctxFor(alice.id), chatId, 'Hi', 'key-gone');
+    await db.aiServiceConfig.delete({ where: { id: config.id } });
+    const again = await turn(ctxFor(alice.id), chatId, 'Hi', 'key-gone');
+    expect(again).toMatchObject({ turnId: first.turnId, state: 'APPLIED', replayed: true });
+    expect(turnCalls).toHaveLength(1);
+  });
+
+  it('A1: a second send that missed the first lookup (a same-key race) is caught under the claim lock', async () => {
+    await fakeTurn();
+    const chatId = await startChat(alice.id);
+    const first = await turn(ctxFor(alice.id), chatId, 'Hi', 'key-race');
+    // The lookup before the claim sees nothing, as it would if the other send had not committed yet.
+    const lookup = vi.spyOn(db.chatTurn, 'findUnique').mockResolvedValueOnce(null as never);
+    const again = await turn(ctxFor(alice.id), chatId, 'Hi', 'key-race');
+    expect(lookup).toHaveBeenCalled();
+    expect(again).toMatchObject({ turnId: first.turnId, state: 'APPLIED', replayed: true });
+    expect(turnCalls).toHaveLength(1);
+  });
+
   it('A1: the key is per caller — another participant with the same key gets their own turn', async () => {
     await fakeTurn();
     const chatId = await startChat(alice.id);
@@ -357,6 +379,28 @@ describe('#1418 A6 — limits', () => {
     expect(sent.some((m) => m.content.startsWith('m1:'))).toBe(false);
   });
 
+  it('short messages are cut at 50, not only by the character limit', async () => {
+    const chatId = await startChat(alice.id);
+    const chat = await chatNodeByLocOrThrow(db, chatId);
+    for (let i = 1; i <= 60; i++) {
+      await db.node.create({ data: {
+        id: generateId(), memoryId: chat.memoryId, loc: `${chatId}:messages:${i}-${i % 2 ? 'user' : 'assistant'}`, name: `${i}`,
+        nodeType: 'record', content: `s${i}`, data: { role: i % 2 ? 'user' : 'assistant' } as never, seq: i,
+      } });
+    }
+    await fakeTurn();
+    await turn(ctxFor(alice.id), chatId, 'newest', 'k-count');
+    expect(turnCalls[0].messages).toHaveLength(50);
+    expect(turnCalls[0].messages[49].content).toBe('newest');
+  });
+
+  it('the trim itself keeps the newest 50, whatever the compile handed it', async () => {
+    const { trimHistory } = await import('../../../controller/operations/chatTurn.js');
+    const out = trimHistory(Array.from({ length: 60 }, (_, i) => ({ role: 'user' as const, content: `t${i}` })));
+    expect(out).toHaveLength(50);
+    expect([out[0].content, out[49].content]).toEqual(['t10', 't59']);
+  });
+
   it('the model call is capped at 2,048 output tokens and 45 s', async () => {
     await fakeTurn();
     const chatId = await startChat(alice.id);
@@ -392,10 +436,17 @@ describe('#1418 A6 — limits', () => {
   });
 });
 
+/** The rate window is a fixed clock minute: start the ten-plus-one with enough of it left that they share one window. */
+async function freshRateWindow(needMs = 30_000) {
+  const left = 60_000 - (Date.now() % 60_000);
+  if (left < needMs) await new Promise((r) => setTimeout(r, left + 250));
+}
+
 describe('#1418 A7 — rate, quota and usage', () => {
   it('the eleventh turn in a minute is refused RATE_LIMITED with retryAfterSeconds, before the model call', async () => {
     await fakeTurn();
     const chatId = await startChat(alice.id);
+    await freshRateWindow();
     for (let i = 0; i < 10; i++) expect((await turn(ctxFor(alice.id), chatId, `m${i}`, `rk${i}`)).state).toBe('APPLIED');
     const e = await refusal(() => turn(ctxFor(alice.id), chatId, 'one more', 'rk10'));
     expect(e?.extensions?.code).toBe('RATE_LIMITED');
@@ -403,7 +454,7 @@ describe('#1418 A7 — rate, quota and usage', () => {
     expect(turnCalls).toHaveLength(10);
     // The refused attempt left no claim: the same key may be sent again once the window allows.
     expect(await (db as Any).chatTurn.count({ where: { clientKey: 'rk10' } })).toBe(0);
-  }, 60_000);
+  }, 120_000);
 
   it('the App and organization llm.tokens counters are reserved before the call and settled to actual use', async () => {
     let seen: Array<{ scopeKind: string; used: number }> = [];
@@ -461,6 +512,8 @@ describe('#1418 A7 — rate, quota and usage', () => {
     await fakeJudge();
     const chatId = await startChat(admin.id);
     const t = await turn(ctxFor(admin.id), chatId, 'Hi', 'jt');
+    // All eleven judges, the first included, must share one window.
+    await freshRateWindow();
     await judge(ctxFor(admin.id), chatId, t.assistantMessageId, 'ok', 'ju1');
     const usage = await db.usageEvent.findMany({ where: { type: 'chat-judge' } });
     expect(usage).toHaveLength(1);
@@ -471,7 +524,7 @@ describe('#1418 A7 — rate, quota and usage', () => {
     expect(e?.extensions?.code).toBe('RATE_LIMITED');
     expect(e?.extensions?.retryAfterSeconds).toBeGreaterThan(0);
     expect(judgeCalls).toHaveLength(10);
-  }, 60_000);
+  }, 120_000);
 });
 
 describe('#1418 A8 — judge parity with the portal judge', () => {
@@ -526,6 +579,19 @@ describe('#1418 A9 — no platform-key fallback', () => {
     await db.aiServiceConfig.create({ data: { name: 'default', appId: app.id, provider: 'openai', model: 'gpt-x' } });
     const keyless = await expectRefusedNoCall(chatId, alice.id);
     expect(keyless).toEqual(none);
+  });
+
+  it('only an organization\'s App with an Agent no person owns is served', async () => {
+    const { isOrgServedChat } = await import('../../../controller/operations/chatTurn.js');
+    const orgApp = { organizationId: 'o', ownerUserId: null };
+    const orgAgent = { ownerUserId: null };
+    const served = (app: Any, agent: Any) => isOrgServedChat({ app, agent });
+    expect(served(orgApp, orgAgent)).toBe(true);
+    expect(served(orgApp, { ownerUserId: 'u' })).toBe(false);
+    expect(served({ organizationId: 'o', ownerUserId: 'u' }, orgAgent)).toBe(false);
+    expect(served({ organizationId: null, ownerUserId: 'u' }, orgAgent)).toBe(false);
+    expect(served(null, orgAgent)).toBe(false);
+    expect(served(orgApp, null)).toBe(false);
   });
 
   it('a chat of a person\'s own Agent is refused in v1, even with a stored-key App config', async () => {

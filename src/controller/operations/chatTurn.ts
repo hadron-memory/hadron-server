@@ -207,6 +207,15 @@ async function locateChat(ctx: Context, chatId: string): Promise<LocatedChat> {
   };
 }
 
+/** Ruling 5, v1: only an organization's App serving an Agent no person owns. A person's App or Agent is refused (#1363). */
+export function isOrgServedChat(chat: {
+  app: { organizationId: string | null; ownerUserId: string | null } | null;
+  agent: { ownerUserId: string | null } | null;
+}): chat is { app: { organizationId: string; ownerUserId: null }; agent: { ownerUserId: null } } {
+  const { app, agent } = chat;
+  return !!app?.organizationId && !app.ownerUserId && !!agent && !agent.ownerUserId;
+}
+
 /**
  * Ruling 5 / A9: the config the turn would use, in the turn's own order (the chat's pinned choice, else the App's chatbot
  * config, else the `default` walk in the chat's App and Agent, cor:dmo:050:10), accepted only as a stored-key App, Agent
@@ -214,7 +223,7 @@ async function locateChat(ctx: Context, chatId: string): Promise<LocatedChat> {
  */
 async function resolveTurnConfig(ctx: Context, chat: LocatedChat): Promise<ResolvedAiConfig> {
   // A person's Agent or App (until #1363): refused in v1, whatever config it has.
-  if (!chat.app?.organizationId || chat.app.ownerUserId || !chat.agent || chat.agent.ownerUserId) throw noConfigError();
+  if (!isOrgServedChat(chat)) throw noConfigError();
   let resolved: ResolvedAiConfig;
   const pinned = await pinnedConfigFor(ctx.db, chat.app.id, chat.rootData.aiConfigChoice);
   if (pinned) {
