@@ -1203,7 +1203,15 @@ async function handleAuthorizePost(req: Request, res: Response): Promise<void> {
   // 1. Auth check — same as GET. Without a signed-in user we can't
   // mint an AuthCode, but we ALSO can't safely redirect (we haven't
   // re-validated the redirect_uri yet). Treat as 401.
-  const session = await getSessionFromCookie(req);
+  // #5585 item 1: a database fault on the session read is a 500, never "not signed in" and never an unhandled rejection
+  // that leaves the request hanging (the consent POST had no catch here).
+  let session: Awaited<ReturnType<typeof getSessionFromCookie>>;
+  try {
+    session = await getSessionFromCookie(req);
+  } catch (error) {
+    respondOAuthServerError(res, 'Failed to read the session', error);
+    return;
+  }
   const userId = session?.userId ?? null;
   if (!userId) {
     res.status(401).json({ error: 'unauthorized', error_description: 'Not signed in' });

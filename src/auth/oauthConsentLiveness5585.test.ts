@@ -82,6 +82,7 @@ describe('#5585 item 1: a database fault on the liveness read is not "not signed
     const text = await res.body;
     expect(`${res.status} ${text}`).not.toMatch(/Not signed in/);
     expect(res.status).not.toBe(401);
+    if (nth === 2) expect(res.status).toBe(500); // the handler's own read: a clean 500, not a hang or an unhandled rejection
     expect(await db.authCode.count()).toBe(0);
   }, 20_000);
 
