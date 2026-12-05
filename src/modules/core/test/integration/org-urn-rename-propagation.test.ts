@@ -14,7 +14,7 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
-import { propagateOrgUrnRename } from '../../../auth/lib/org/propagateOrgUrnRename.js';
+import { propagateOrgUrnRename } from '../../../platform/lib/org/propagateOrgUrnRename.js';
 
 describe('propagateOrgUrnRename', () => {
   beforeEach(async () => {

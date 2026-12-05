@@ -9,8 +9,8 @@ import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { resolvers } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { resolveMemoryRef } from '../../../lib/entityRef/memoryRef.js';
-import { propagateOrgUrnRename } from '../../../../auth/lib/org/propagateOrgUrnRename.js';
-import { renameOwnerNamespacedUrns } from '../../../../auth/lib/ownerUrnRename.js';
+import { propagateOrgUrnRename } from '../../../../platform/lib/org/propagateOrgUrnRename.js';
+import { renameOwnerNamespacedUrns } from '../../../../platform/lib/ownerUrnRename.js';
 import { mergeUsers } from '../../../../auth/controller/operations/mergeUsers.js';
 import { approvedMergeProof } from '../../../../../shared/test/mergeConsent.js';
 

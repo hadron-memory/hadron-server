@@ -4,7 +4,7 @@ import { assertOwnerLimitSnapshotFresh, deleteOwnerLimits, logOwnerLimitChanges,
 import { AuthoritySnapshotStale, lockAuthorityAnchors } from '../../lib/auth/authorityAnchors.js';
 import { consumeUserMergeConsent, mergeConsentAlreadyApplied } from '../../lib/userMergeConsent.js';
 import { Prisma, type PrismaClient, type User } from '../../../../generated/prisma/index.js';
-import { mergeOwnerNamespacedUrns } from '../../lib/mergeOwnerNamespacedUrns.js';
+import { runUsersMerged } from '../../lib/hooks/ownerRoot.js';
 import { releasePrincipal } from '../../lib/principal/mintPrincipal.js';
 import { waitForSerializationRetry } from '../../../../shared/lib/serializableRetry.js';
 
@@ -517,7 +517,7 @@ async function runMergeTxn(
     // is final and the source's is released — so the re-root lands on the
     // surviving handle. `source.handle` is the ORIGINAL (author root for the
     // re-mint disambiguator); `target.handle` is NOT NULL (spec 047).
-    await mergeOwnerNamespacedUrns(tx, {
+    await runUsersMerged(tx, {
       sourceUserId,
       targetUserId,
       targetHandle: target.handle ?? source.handle,

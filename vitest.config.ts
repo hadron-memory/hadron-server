@@ -39,7 +39,7 @@ export default defineConfig({
     // HADRON_TEST_MAX_WORKERS caps the fork count on a shared host; unset keeps vitest's default.
     maxWorkers: testMaxWorkers(process.env.HADRON_TEST_MAX_WORKERS),
     // slowTestsSetup.ts comes first: its beforeEach skips a left-out test before any other hook does work for it.
-    setupFiles: ['./src/shared/test/slowTestsSetup.ts', './src/shared/test/perWorkerDb.ts', './src/shared/test/graphRootSetup.ts', './src/modules/analytics/test/drainUsage.ts'],
+    setupFiles: ['./src/shared/test/slowTestsSetup.ts', './src/shared/test/perWorkerDb.ts', './src/shared/test/graphRootSetup.ts', './src/modules/analytics/test/drainUsage.ts', './src/composition/test/registerHooks.ts'],
     // CHECK constraints declared in migrations don't survive `prisma db push`
     // (which is what tests use to set up a fresh schema). Apply them once
     // here, before any test file runs. Per spec 005-agent-subscription FR-014.

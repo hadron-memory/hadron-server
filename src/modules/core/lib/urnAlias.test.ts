@@ -33,8 +33,8 @@ import { resolveAgentRef } from '../../platform/lib/entityRef/agentRef.js';
 import { resolveOrgRef } from '../../auth/lib/entityRef/orgRef.js';
 import { resolveWorkerRef, composeWorkerUrn } from '../../platform/lib/entityRef/workerRef.js';
 import { recordUrnRename, findUrnAliasTargetIds, dedupeById } from './urnAlias.js';
-import { propagateOrgUrnRename } from '../../auth/lib/org/propagateOrgUrnRename.js';
-import { renameOwnerNamespacedUrns } from '../../auth/lib/ownerUrnRename.js';
+import { propagateOrgUrnRename } from '../../platform/lib/org/propagateOrgUrnRename.js';
+import { renameOwnerNamespacedUrns } from '../../platform/lib/ownerUrnRename.js';
 import {
   AmbiguousLegacyUrnError,
   AppNotFoundError,

@@ -20,8 +20,8 @@ import { materializeConfig } from '../../core/api/graphql/schema/resolvers.memor
 import { ensureAgentOrgGrant } from '../controller/operations/ensureAgentOrgGrant.js';
 import { ensureChannelWithRoot } from './channels.js';
 import { ensureInstallRegisterRows } from '../../team/lib/registerInstall.js';
-import { renameOwnerNamespacedUrns } from '../../auth/lib/ownerUrnRename.js';
-import { propagateOrgUrnRename } from '../../auth/lib/org/propagateOrgUrnRename.js';
+import { renameOwnerNamespacedUrns } from './ownerUrnRename.js';
+import { propagateOrgUrnRename } from './org/propagateOrgUrnRename.js';
 
 const ZONES = ['UTC', 'America/Los_Angeles', 'Asia/Tokyo'] as const;
 /** Far below any zone offset in play, far above DB-vs-JS clock skew on one host. */
