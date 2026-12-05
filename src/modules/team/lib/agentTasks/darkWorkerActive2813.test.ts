@@ -15,7 +15,7 @@ import { appendChatMessage } from '../../../platform/lib/chatRoot.js';
 import { getMemoryEncryptionInfo } from '../../../core/lib/nodeCrypto.js';
 import { evaluateDarkWorkers } from './darkWorker.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
-import { runAsActor } from '../../../platform/lib/requestActor.js';
+import { runAsActor } from '../../../../shared/lib/requestActor.js';
 import { APP_KEY_PREFIX, hashAppKey } from '../../../auth/middleware/auth.js';
 import { randomBytes } from 'node:crypto';
 import { sessionActivityAt } from '../../../platform/lib/sessionActivity.js';

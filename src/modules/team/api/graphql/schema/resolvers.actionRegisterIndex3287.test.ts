@@ -12,7 +12,7 @@ import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../../platform/lib/workerSignature.js';
 import { validateSessionBinding } from '../../../../auth/middleware/auth.js';
-import { requestActorStorage } from '../../../../platform/lib/requestActor.js';
+import { requestActorStorage } from '../../../../../shared/lib/requestActor.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
 import { emitEventCodeUrnV2, emitEntityUrnV2 } from '../../../../core/lib/urnEmit.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';

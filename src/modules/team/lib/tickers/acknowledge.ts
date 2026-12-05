@@ -28,7 +28,7 @@
 import { GraphQLError } from 'graphql';
 import { Prisma } from '../../../../generated/prisma/index.js';
 import type { Context } from '../../../core/api/graphql/schema/resolvers.helpers.js';
-import { currentActor } from '../../../platform/lib/requestActor.js';
+import { currentActor } from '../../../../shared/lib/requestActor.js';
 import { withAuthorizedTx } from '../../../auth/api/graphql/schema/authorizedTx.js';
 import type { AuthorityAnchor } from '../../../auth/lib/auth/authorityAnchors.js';
 import { toNaiveUtc } from '../../../platform/lib/sessionActivity.js';

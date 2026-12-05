@@ -13,7 +13,7 @@ import type { Prisma } from '../../../generated/prisma/index.js';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb, createDbAppAgent, createDbAppMember, createDbAppWithKey } from '../../../shared/test/helpers.js';
 import { generateId } from '../../../shared/lib/id.js';
-import { requestActorStorage, runAsActor, publishAmbiguousActor, emptyActor } from './requestActor.js';
+import { requestActorStorage, runAsActor, publishAmbiguousActor, emptyActor } from '../../../shared/lib/requestActor.js';
 import { BOOT_PROMPT_COMPILED_ROLE, BOOT_PROMPT_NODE_TYPE, withCompileWrite } from './bootPrompt.js';
 import {
   BOOT_PROMPT_POINTER_CODES,

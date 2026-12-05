@@ -22,7 +22,7 @@ import { ensureChannelWithRoot } from '../../../lib/channels.js';
 import { encryptNodeFieldsWithKey } from '../../../../core/lib/nodeCrypto.js';
 import { generateDataKey } from '../../../../../shared/lib/crypto.js';
 import { sessionKeyCache } from '../../../../core/lib/sessionKeyCache.js';
-import { runAsActor } from '../../../lib/requestActor.js';
+import { runAsActor } from '../../../../../shared/lib/requestActor.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import * as teamChat from './resolvers.teamChat.js';
 

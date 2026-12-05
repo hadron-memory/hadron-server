@@ -17,7 +17,7 @@ import { lockAppInstallation } from '../../../platform/lib/appInstallations.js';
 // "no templates yet" read, which a row lock cannot (there is no row to lock).
 
 import { Prisma } from '../../../../generated/prisma/index.js';
-import { currentActor } from '../../../platform/lib/requestActor.js';
+import { currentActor } from '../../../../shared/lib/requestActor.js';
 import { TICKER_NAME_MAX } from './bounds.js';
 import { nextFreeTickerSlug } from './tickerSlug.js';
 import { templateTickCode } from './tickCode.js';

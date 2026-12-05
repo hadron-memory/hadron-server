@@ -14,7 +14,7 @@
  * A branch is a loc prefix on a `:` boundary (`grantCoversLoc`): `a:b` admits `a:b` and `a:b:…`, never `a:bc`. `_` and `%` in a
  * prefix are literal on every path.
  */
-import { escapePrismaLikePattern } from '../../../core/lib/literalLocPrefix.js';
+import { escapePrismaLikePattern } from '../literalLocPrefix.js';
 
 /** Memory id → the loc prefixes the caller may read it under. A memory read whole is never a key. */
 export type BranchScopes = ReadonlyMap<string, readonly string[]>;

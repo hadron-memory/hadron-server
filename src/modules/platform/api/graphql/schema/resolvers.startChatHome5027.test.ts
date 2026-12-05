@@ -19,7 +19,7 @@ import { serveEveryAgent } from '../../../test/servedBootPrompt.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { generateDataKey } from '../../../../../shared/lib/crypto.js';
 import { sessionKeyCache } from '../../../../core/lib/sessionKeyCache.js';
-import { RUN_CLIENT_PREFIX } from '../../../lib/auth/runPrincipal.js';
+import { RUN_CLIENT_PREFIX } from '../../../../auth/lib/auth/runPrincipal.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { canReadMemory as mcpCanRead, canWriteToMemory as mcpCanWrite } from '../../../../core/mcp/access-control.js';
 import { chatLocFilter } from '../../../lib/chatLoc.js';

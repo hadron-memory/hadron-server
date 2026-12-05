@@ -11,7 +11,7 @@ import { cleanDb, createDbOrgAndGraph } from '../../../shared/test/helpers.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { withSweepLock } from '../../../shared/lib/sweepLock.js';
 import { NODE_TYPES } from '../../core/lib/nodeTypes.js';
-import { isRawChatNode } from '../services/embedding/rawChat.js';
+import { isRawChatNode } from '../../core/services/embedding/rawChat.js';
 import { upsertAbstractVector } from '../../core/services/embedding/vectors.js';
 import { backfillMemoryEmbeddings, restampFailedEmbeddings, stampMemoryEmbeddingsBatch } from '../../core/services/embedding/enqueue.js';
 import { embedNode } from '../../core/jobs/embedNodes.js';
@@ -191,7 +191,7 @@ describe('#5643 census (read only, aggregate only)', () => {
   });
 
   it('reports the blob id of rawChat.ts from the file bytes, never "unknown" (SEC10 P3: unknown would equal unknown at the S3 stop)', () => {
-    const bytes = readFileSync(new URL('../services/embedding/rawChat.ts', import.meta.url));
+    const bytes = readFileSync(new URL('../../core/services/embedding/rawChat.ts', import.meta.url));
     const blob = createHash('sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex');
     expect(toolIdentity().rawChatBlob).toBe(blob);
   });

@@ -20,7 +20,7 @@ import {
 import { forbiddenError } from '../../../../../shared/lib/refusals.js';
 import { ownedBy, ownerRefOf, type OwnerRef } from '../../../../auth/lib/owner.js';
 import { countsForOwnerOf } from '../../../../auth/lib/ownerLimits/countsFor.js';
-import { isUserHolding, userHoldingCreatorMayRead } from '../../../../platform/lib/auth/userHolding.js';
+import { isUserHolding, userHoldingCreatorMayRead } from '../../../lib/auth/userHolding.js';
 
 type TransferClass = 'knowledge' | 'group' | 'personal' | 'private';
 type TransferDb = Prisma.TransactionClient;

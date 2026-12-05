@@ -9,7 +9,7 @@ import { db } from '../../../../../shared/integrations/db/client.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { cleanDb, chatNodeByLocOrThrow } from '../../../../../shared/test/helpers.js';
 import { serveEveryAgent } from '../../../test/servedBootPrompt.js';
-import { runAuthContext } from '../../../lib/auth/runPrincipal.js';
+import { runAuthContext } from '../../../../auth/lib/auth/runPrincipal.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 
 vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));

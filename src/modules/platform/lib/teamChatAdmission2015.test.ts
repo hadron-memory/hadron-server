@@ -14,7 +14,7 @@ import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { ensureChannelWithRoot } from './channels.js';
-import { runAsActor } from './requestActor.js';
+import { runAsActor } from '../../../shared/lib/requestActor.js';
 import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
 import { teamChatMutations } from '../api/graphql/schema/resolvers.teamChat.js';
 import { DUPLICATE_WINDOW_MS, admissionTime, duplicateCutoff, findEarlierDuplicate, lockWorkerPostAdmission } from './teamChatAdmission.js';

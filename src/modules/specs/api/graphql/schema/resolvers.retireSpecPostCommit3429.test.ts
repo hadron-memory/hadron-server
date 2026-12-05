@@ -19,8 +19,8 @@ vi.mock('../../../../core/lib/events/nodeWritten.js', async (importOriginal) => 
 
 // A rejecting edge mirror once armed: the async post-commit effect, whose promise rejection the door's guard must catch.
 const mirrorArm = vi.hoisted(() => ({ on: false }));
-vi.mock('../../../../../tools/gh/integrations/github/mirrorEdgeSource.js', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../../../../../tools/gh/integrations/github/mirrorEdgeSource.js')>();
+vi.mock('../../../../core/lib/events/mirrorEdgeSource.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../../core/lib/events/mirrorEdgeSource.js')>();
   return { ...actual, mirrorEdgeSourceAfterCommit: (...a: Parameters<typeof actual.mirrorEdgeSourceAfterCommit>) =>
     mirrorArm.on ? Promise.reject(new Error('edge mirror failed after commit')) : actual.mirrorEdgeSourceAfterCommit(...a) };
 });

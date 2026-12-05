@@ -16,7 +16,7 @@ import { resolvers, type Context } from '../../../../../composition/api/graphql/
 import { isBranchOnlyMemory } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { isPureAppKeyShape } from '../../../lib/appMemoryLinks.js';
 import { BRANCH_GUARDED_FIELDS, withBranchNodeGuard } from '../../../../core/api/graphql/schema/branchNodeFields.js';
-import { branchSqlClause } from '../../../lib/grants/branchRead.js';
+import { branchSqlClause } from '../../../../core/lib/auth/branchRead.js';
 
 vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
   writeNodeToGit: vi.fn().mockResolvedValue(undefined),

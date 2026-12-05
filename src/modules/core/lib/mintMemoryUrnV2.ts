@@ -40,7 +40,7 @@
 
 import type { PrismaClient } from '../../../generated/prisma/index.js';
 import { mintLocalSlug } from './mintLocalSlug.js';
-import { isReservedSlug } from '../../platform/lib/derivedSlug.js';
+import { isReservedSlug } from './derivedSlug.js';
 import { aliasedAmong } from '../../platform/lib/derivedSlugProbes.js';
 
 export interface MintMemoryUrnV2Args {

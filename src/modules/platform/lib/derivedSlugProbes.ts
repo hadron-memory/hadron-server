@@ -8,7 +8,7 @@
 // {@link aliasedAmong}. A slug the caller supplies does not come through here and may still reuse such an address.
 
 import type { Prisma } from '../../../generated/prisma/index.js';
-import type { TakenAmong } from './derivedSlug.js';
+import type { TakenAmong } from '../../core/lib/derivedSlug.js';
 import { normalizeUrnForLookup } from '../../core/lib/urn.js';
 
 type ProbeDb = Pick<Prisma.TransactionClient, 'memory' | 'agent' | 'app' | 'urnAlias'>;

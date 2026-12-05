@@ -1,4 +1,4 @@
-import { embeddingEligibleSql, isRawChatNode } from '../../../platform/services/embedding/rawChat.js';
+import { embeddingEligibleSql, isRawChatNode } from './rawChat.js';
 import { randomUUID } from 'node:crypto';
 import type { Prisma } from '../../../../generated/prisma/index.js';
 import { memoryIsVectorIndexed } from '../../lib/embedding/indexing.js';

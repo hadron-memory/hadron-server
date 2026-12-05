@@ -7,7 +7,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb, createDbAppWithKey } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
-import { runAuthContext } from '../../../platform/lib/auth/runPrincipal.js';
+import { runAuthContext } from '../../../auth/lib/auth/runPrincipal.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
 import { sessionKeyCache } from '../sessionKeyCache.js';
 import { generateDataKey } from '../../../../shared/lib/crypto.js';

@@ -8,7 +8,7 @@ import { requireAppActionCode } from '../../../../team/lib/actionRegister/appCod
 import { resolveActionAnswer } from '../../../../team/lib/actionRegister/answer.js';
 import { runMayReadTeam } from '../../../lib/auth/runTeamRead.js';
 import { retryOnSerializationFailure } from '../../../../../shared/lib/serializableRetry.js';
-import { isRunPrincipal } from '../../../../platform/lib/auth/runPrincipal.js';
+import { isRunPrincipal } from '../../../../auth/lib/auth/runPrincipal.js';
 import { finishFindings, countFindings, type TaskFinding } from '../../../lib/agentTasks/findings.js';
 import { finishRoleTaskRefs } from '../../../lib/agentTasks/roleTaskRefs.js';
 import { isDeepStrictEqual } from 'node:util';
@@ -119,7 +119,7 @@ import { refuseStoppedAssignee } from '../../../../team/lib/stopSignals/enforce.
 import type { AuthorityAnchor } from '../../../../auth/lib/auth/authorityAnchors.js';
 import { mayStillDriveWorkerApp } from '../../../../platform/lib/ownWorkerSessions.js';
 import { withAuthorizedTx } from '../../../../auth/api/graphql/schema/authorizedTx.js';
-import { currentActor } from '../../../../platform/lib/requestActor.js';
+import { currentActor } from '../../../../../shared/lib/requestActor.js';
 import { touchSessionIfLive } from '../../../../platform/lib/sessionActivity.js';
 import { appKeyCaller, refuseSessionBound } from '../../../../platform/lib/appKeyScopes/scopes.js';
 import { countListOrOne, keyHostId, recordedKeyCall } from '../../../../team/lib/hostOperations/hostKey.js';

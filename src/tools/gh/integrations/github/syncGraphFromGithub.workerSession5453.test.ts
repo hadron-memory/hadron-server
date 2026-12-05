@@ -9,7 +9,7 @@ import { mkdirSync, writeFileSync } from 'fs';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb, createDbOrgAndGraph, makeTmpDir } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
-import { runAsActor } from '../../../../modules/platform/lib/requestActor.js';
+import { runAsActor } from '../../../../shared/lib/requestActor.js';
 import { BOOT_PROMPT_COMPILED_ROLE, BOOT_PROMPT_NODE_TYPE, withCompileWrite } from '../../../../modules/platform/lib/bootPrompt.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../../modules/platform/lib/workerSignature.js';
 import { syncGraphFromGithub, type MemoryWithOrg } from './syncGraphFromGithub.js';

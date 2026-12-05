@@ -1,5 +1,5 @@
 /** #3332: existing App participation gates, extracted without body changes. */
-import { isRunPrincipal } from './runPrincipal.js';
+import { isRunPrincipal } from '../../../auth/lib/auth/runPrincipal.js';
 import type { Context } from '../../../core/api/graphql/schema/resolvers.helpers.js';
 import { cachedManagerOrgRole } from '../../../auth/lib/auth/managerOrgRoles.js';
 import { authorizationDenied } from '../../../auth/lib/auth/authorizationDenied.js';

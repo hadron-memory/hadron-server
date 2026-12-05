@@ -24,9 +24,9 @@
  */
 import { Prisma, type PrismaClient } from '../../../../generated/prisma/index.js';
 import type { AuthContext } from '../../../auth/middleware/auth.js';
-import { isRunPrincipal } from '../auth/runPrincipal.js';
+import { isRunPrincipal } from '../../../auth/lib/auth/runPrincipal.js';
 import { isAppTenantRow } from '../auth/teamSpace.js';
-import { isUserHolding } from '../auth/userHolding.js';
+import { isUserHolding } from '../../../core/lib/auth/userHolding.js';
 import { grantLiveSql } from './live.js';
 import type { Context } from '../../../core/api/graphql/schema/resolvers.helpers.js';
 

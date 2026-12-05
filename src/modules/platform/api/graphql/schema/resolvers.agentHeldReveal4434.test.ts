@@ -9,7 +9,7 @@ import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { PLATFORM_ACTIONS, upsertPlatformActions } from '../../../lib/grants/actions.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
-import { runAsActor } from '../../../lib/requestActor.js';
+import { runAsActor } from '../../../../../shared/lib/requestActor.js';
 import { lockAuthorityAnchors } from '../../../../auth/lib/auth/authorityAnchors.js';
 import { endHeldGrants } from '../../../lib/grants/departure.js';
 import { grantTermsBytes } from '../../../lib/grants/terms.js';

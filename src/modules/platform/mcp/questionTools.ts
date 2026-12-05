@@ -17,7 +17,7 @@
 import { z } from 'zod';
 import { GraphQLError } from 'graphql';
 import type { HadronMcpServer as McpServer } from '../../../composition/mcp/hadronMcpServer.js';
-import { mcpDelegatedPrincipal } from './requestSession.js';
+import { mcpDelegatedPrincipal } from '../../auth/lib/auth/requestSession.js';
 import { publicErrorExtensions } from '../../../shared/lib/errorDiagnostics.js';
 import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
 import { questionFieldResolvers, type QuestionView, type QuestionLogView } from '../api/graphql/schema/resolvers.questions.js';

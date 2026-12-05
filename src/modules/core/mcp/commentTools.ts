@@ -27,7 +27,7 @@ import { z } from 'zod';
 import { GraphQLError } from 'graphql';
 import { publicErrorExtensions } from '../../../shared/lib/errorDiagnostics.js';
 import type { HadronMcpServer as McpServer } from '../../../composition/mcp/hadronMcpServer.js';
-import { mcpDelegatedPrincipal } from '../../platform/mcp/requestSession.js';
+import { mcpDelegatedPrincipal } from '../../auth/lib/auth/requestSession.js';
 import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
 import { commentFieldResolvers, type CommentView } from '../api/graphql/schema/resolvers.comments.js';
 import { userUrn } from '../../auth/lib/userHandle.js';

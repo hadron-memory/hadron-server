@@ -21,7 +21,7 @@ import { GraphQLError } from 'graphql';
 import { Prisma, type PrismaClient } from '../../../../generated/prisma/index.js';
 import type { Context } from '../../../core/api/graphql/schema/resolvers.helpers.js';
 import { boundWorkerId } from '../bootPrompt.js';
-import { currentActorAmbiguity } from '../requestActor.js';
+import { currentActorAmbiguity } from '../../../../shared/lib/requestActor.js';
 import { coverableAction, findCoveringGrants, spendGrant } from './cover.js';
 
 type Db = PrismaClient | Prisma.TransactionClient;

@@ -23,7 +23,7 @@ import { captureSetupConsent, currentOriginPin, AutomationPinError } from '../li
  * user cannot touch personal/private memories, by construction.
  */
 
-import { runAsActor } from '../lib/requestActor.js';
+import { runAsActor } from '../../../shared/lib/requestActor.js';
 import type { PrismaClient, Prisma, AppRun } from '../../../generated/prisma/index.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { toNaiveUtc } from '../lib/sessionActivity.js';

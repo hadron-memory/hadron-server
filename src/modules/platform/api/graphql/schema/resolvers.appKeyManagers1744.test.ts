@@ -1,6 +1,6 @@
 /** #1744 / cor:dmo:050:05: one manager audience for credential issuance and inventory. */
 import { beforeEach, describe, expect, it } from 'vitest';
-import { runAsActor } from '../../../lib/requestActor.js';
+import { runAsActor } from '../../../../../shared/lib/requestActor.js';
 import type { Role } from '../../../../../generated/prisma/index.js';
 import { parse, type OperationDefinitionNode } from 'graphql';
 import { db } from '../../../../../shared/integrations/db/client.js';

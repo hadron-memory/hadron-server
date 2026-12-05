@@ -43,7 +43,7 @@ import { generateId } from '../../../../shared/lib/id.js';
 import { jsonOrDbNull } from '../../../core/lib/nodeRevisionSnapshot.js';
 import { reclaimTombstonedMemory } from '../../../specs/lib/mintedSpecPermanence.js';
 import { deriveSlugFromName } from '../../../core/lib/urn.js';
-import { derivedSlugBase, isUrnUniqueViolationOf, nextFreeDerivedSlug, retryDerivedSlugRace } from '../derivedSlug.js';
+import { derivedSlugBase, isUrnUniqueViolationOf, nextFreeDerivedSlug, retryDerivedSlugRace } from '../../../core/lib/derivedSlug.js';
 import { agentTakenAmong } from '../derivedSlugProbes.js';
 import { CLONE_BLOCKER_CODES, CLONE_SOURCE_CHANGED, cloneBlockers } from './blockers.js';
 

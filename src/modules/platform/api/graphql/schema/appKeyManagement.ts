@@ -5,7 +5,7 @@ import { APP_KEY_PREFIX, hashAppKey } from '../../../../auth/middleware/auth.js'
 import { managesApp, lockAppManagerMemberships } from '../../../lib/auth/appManagement.js';
 import { authorizationDenied } from '../../../../auth/lib/auth/authorizationDenied.js';
 import { requirePersonOnlyAct } from '../../../../auth/lib/auth/personAsThemselves.js';
-import { currentActor } from '../../../lib/requestActor.js';
+import { currentActor } from '../../../../../shared/lib/requestActor.js';
 import type { Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { callerIsWorkerSession, isLegacyRunPrincipal } from './resolvers.instruction.js';
 import { isRefusedPrincipal } from '../../../../auth/lib/auth/requestPrincipal.js';

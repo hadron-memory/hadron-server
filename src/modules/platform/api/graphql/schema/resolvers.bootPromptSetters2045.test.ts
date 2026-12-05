@@ -11,7 +11,7 @@ import { cleanDb, createDbAppAgent, createDbAppMember, createDbAppWithKey } from
 import { waitForLockWaitersOfType } from '../../../../../shared/test/lockWait.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { EntityNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
-import { runAsActor } from '../../../lib/requestActor.js';
+import { runAsActor } from '../../../../../shared/lib/requestActor.js';
 import { lockAuthorityAnchors } from '../../../../auth/lib/auth/authorityAnchors.js';
 import { BOOT_PROMPT_COMPILED_ROLE, BOOT_PROMPT_NODE_TYPE, withCompileWrite } from '../../../lib/bootPrompt.js';
 import { resolvers } from '../../../../../composition/api/graphql/schema/resolvers.js';

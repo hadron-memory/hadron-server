@@ -3,7 +3,7 @@ import { appKeyCaller } from '../../../../platform/lib/appKeyScopes/scopes.js';
 import { recordedKeyCall } from '../../../../team/lib/hostOperations/hostKey.js';
 import { registerOwnRightReader } from '../../../../platform/lib/appMemoryLinks.js';
 import { grantReadReachFor, grantReadReachDetailFor } from '../../../../platform/lib/grants/readGrant.js';
-import { type BranchScopes, NO_BRANCHES, branchOnly } from '../../../../platform/lib/grants/branchRead.js';
+import { type BranchScopes, NO_BRANCHES, branchOnly } from '../../../lib/auth/branchRead.js';
 import { currentAgentOrgMember } from '../../../../platform/lib/auth/personalOrgAgentInstall.js';
 import { requireOrgRole, isAppParticipant } from '../../../../platform/lib/auth/appParticipantRead.js';
 import { endGrantsOfAgentsNoLongerInstalled, importedPairsOfParent } from '../../../../platform/lib/grants/agentInstallDeparture.js';
@@ -12,10 +12,10 @@ import type { AuthoredWith, TaskReadGate } from '../../../lib/authoringAttestati
 import { cachedManagerOrgRole } from '../../../../auth/lib/auth/managerOrgRoles.js';
 import { appTenantRowFilter, isAppTenantRow } from '../../../../platform/lib/auth/teamSpace.js';
 import { publicKnowledgeAmong, readsPublicKnowledgeWithoutUser } from '../../../lib/auth/publicKnowledgeRead.js';
-import { PAGE_ARGS_DEFAULT, PAGE_ARGS_MAX, pageTake } from '../../../../../composition/api/graphql/pageBounds.js';
+import { PAGE_ARGS_DEFAULT, PAGE_ARGS_MAX, pageTake } from '../../../../../shared/api/graphql/pageBounds.js';
 import { LINK_CAP_MEMORY_SELECT, linkWriteTargetAdmits } from '../../../../platform/lib/auth/agentMemoryLinkCap.js';
 import { createSystemMemoryGrantBatch, systemMemoryReadGrants, type SystemMemoryGrantBatch } from '../../../../platform/lib/auth/systemMemoryRead.js';
-import { isRunPrincipal } from '../../../../platform/lib/auth/runPrincipal.js';
+import { isRunPrincipal } from '../../../../auth/lib/auth/runPrincipal.js';
 // Helpers extracted from resolvers.ts (Step 1 of the resolver split).
 // Pure mechanical move: shared auth/include/AI-config/chat/asset helpers used
 // by the GraphQL resolver map. No behavior change. The `Context` interface
@@ -60,7 +60,7 @@ import { ROLE_ORDER } from '../../../../auth/lib/auth/orgRole.js';
 import { sessionScopedMemoryIds } from '../../../../platform/lib/auth/sessionScopedMemoryIds.js';
 import { getMemberOrgIds } from '../../../../auth/lib/auth/memberOrgIds.js';
 import { foreignIdentityScopedMemoryFilter } from '../../../lib/auth/memoryOwnership.js';
-import { isForeignUserHolding, isUserHolding, userHoldingCreatorMayRead } from '../../../../platform/lib/auth/userHolding.js';
+import { isForeignUserHolding, isUserHolding, userHoldingCreatorMayRead } from '../../../lib/auth/userHolding.js';
 import { isStrictOwner } from '../../../../auth/lib/auth/strictOwner.js';
 import { assertStorableText } from '../../../../../shared/lib/unstorableTextInput.js';
 import { isRefusedPrincipal } from '../../../../auth/lib/auth/requestPrincipal.js';
@@ -72,7 +72,7 @@ import {
   UrnParseError,
   type CanonicalUrnType,
 } from '../../../lib/urn.js';
-import { derivedSlugBase } from '../../../../platform/lib/derivedSlug.js';
+import { derivedSlugBase } from '../../../lib/derivedSlug.js';
 import { safeEntityUrnV2 } from '../../../lib/urnEmit.js';
 import {
   validateEdgeCondition,

@@ -31,7 +31,7 @@ import { askingAgentId } from '../../../team/api/graphql/schema/resolvers.action
 import { resolveActionAnswer, type ActionAnswer } from '../../../team/lib/actionRegister/answer.js';
 import { openAgentTasks, type AgentTaskEntry } from '../agentDefinitionLists.js';
 import { resolveAgentRef } from '../entityRef/agentRef.js';
-import { currentActor } from '../requestActor.js';
+import { currentActor } from '../../../../shared/lib/requestActor.js';
 import { assertQueryLength, MAX_QUERY_CHARS } from '../../../core/lib/retrieval/tsquery.js';
 import { MAX_ATOM_LEN } from '../../../core/lib/urn.js';
 import { emitEntityUrnV2 } from '../../../core/lib/urnEmit.js';

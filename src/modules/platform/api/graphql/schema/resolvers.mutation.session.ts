@@ -24,7 +24,7 @@ import { nextRevisionNumber, RevisionSlotsExhaustedError } from '../../../../cor
 import { isLiveSlotLoc } from '../../../lib/agentRevisions.js';
 import { acquireLockSet, ancestorLocs, lockAncestorsForCreate, lockAncestorsForCreateMany, lockNodeForDelete, lockPathForCreateUnder } from '../../../../core/lib/nodeSubtreeLock.js';
 import { mintMemoryUrnV2 } from '../../../../core/lib/mintMemoryUrnV2.js';
-import { isRunPrincipal } from '../../../lib/auth/runPrincipal.js';
+import { isRunPrincipal } from '../../../../auth/lib/auth/runPrincipal.js';
 import { canReadMemory, filterReadableMemoryIds } from '../../../../core/mcp/access-control.js';
 import { isAgentInstalledForAppOperation } from '../../../lib/appAgent.js';
 import { hasRequestOperationKey, getRequestOperationKey } from '../../../../../shared/lib/requestOperationKey.js';
@@ -70,7 +70,7 @@ import { deriveEdgeLoc, edgeLocDecodesAsDerived } from '../../../../core/lib/edg
 import { generateUniqueHandle } from '../../../../auth/lib/userHandle.js';
 import { ensureUserPrincipal } from '../../../../auth/lib/principal/mintPrincipal.js';
 import { isRoutingName, routingNameOf } from '../../../lib/runner/selectNextEdge.js';
-import { compileTemplate } from '../../../lib/template.js';
+import { compileTemplate } from '../../../../core/lib/includes/template.js';
 import { chargeRequestServed } from '../../../../core/lib/includes/resolveNodeContent.js';
 import { resolveAppRef } from '../../../lib/entityRef/appRef.js';
 import { resolveNodeRefForCaller } from '../../../../core/api/graphql/schema/resolvers.nodeRefAccess.js';

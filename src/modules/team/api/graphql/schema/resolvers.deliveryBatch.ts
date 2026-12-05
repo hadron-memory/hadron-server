@@ -17,7 +17,7 @@ import { mayStillDriveWorkerApp, lapsedResumeDecision, tryResumeOwnLapsedSession
 import { ownsSession, appPrincipalMayWriteSession } from '../../../../platform/lib/sessionOwnership.js';
 import { isSessionLive, loadLastEventBySession } from '../../../../platform/lib/sessionActivity.js';
 import { loadApp, taskError, type TaskApp } from '../../../../proj/api/graphql/schema/resolvers.agentTask.js';
-import { currentActor } from '../../../../platform/lib/requestActor.js';
+import { currentActor } from '../../../../../shared/lib/requestActor.js';
 import { resolveAppRef } from '../../../../platform/lib/entityRef/appRef.js';
 import { isAppRefResolutionFailure } from '../../../../platform/lib/auth/workerRead.js';
 import { resolveWorkerRef } from '../../../../platform/lib/entityRef/workerRef.js';

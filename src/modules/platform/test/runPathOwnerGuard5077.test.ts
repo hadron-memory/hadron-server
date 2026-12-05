@@ -31,7 +31,7 @@ const FILES = [
   ...walk('src/modules/platform/lib/automation'),
   ...walk('src/modules/core/lib/includes'),
   'src/modules/platform/lib/secrets/readClientReveal.ts',
-  'src/modules/platform/lib/auth/runPrincipal.ts',
+  'src/modules/auth/lib/auth/runPrincipal.ts',
   'src/modules/proj/lib/auth/runTeamRead.ts',
 ];
 
@@ -43,7 +43,7 @@ const NULLABLE_COMPARE = /organization(Id|_id)\s*(===|!==)\s*[\w.!?()]*organizat
 /** Each entry: the file, a substring of the one line it allows, and why it is safe. */
 const ALLOW: Array<{ file: string; line: string; reason: string }> = [
   {
-    file: 'src/modules/platform/lib/auth/runPrincipal.ts',
+    file: 'src/modules/auth/lib/auth/runPrincipal.ts',
     line: 'organizationId: run.organizationId ?? undefined',
     reason: 'The run principal carries no organization for a person\'s run (undefined, as that App\'s key has), never null; no memory gate filters by it.',
   },

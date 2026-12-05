@@ -1,5 +1,5 @@
 import { resolveRegisters } from '../../../proj/api/graphql/schema/resolvers.taskWarnings.js';
-import { runAsActor } from '../../../platform/lib/requestActor.js';
+import { runAsActor } from '../../../../shared/lib/requestActor.js';
 import { afterEach, expect, it, vi } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { tickFixture2733, tickNow2733, tickTaskLoc2733 } from '../../test/tickRegister2733.js';

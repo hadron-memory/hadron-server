@@ -18,7 +18,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
-import { runAuthContext } from '../../../lib/auth/runPrincipal.js';
+import { runAuthContext } from '../../../../auth/lib/auth/runPrincipal.js';
 import { attestedAuthoring } from '../../../../core/lib/authoringAttestation.js';
 import { writeNodeCore } from '../../../../core/api/graphql/schema/resolvers.mutation.node.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';

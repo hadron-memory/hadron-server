@@ -1,4 +1,4 @@
-import { mcpRequestSessionContext } from '../../platform/mcp/requestSession.js';
+import { mcpRequestSessionContext } from '../../auth/lib/auth/requestSession.js';
 /**
  * #1747 — tickers on the MCP surface (cor:agt:080; plan
  * hrn:node:hadronmemory.com:hadron-server:design:named-heartbeats §6.2): list,
@@ -27,7 +27,7 @@ import { reasonEnum, tickerFieldResolvers } from '../api/graphql/schema/resolver
 import { agentTickerTemplateFieldResolvers } from '../api/graphql/schema/resolvers.agentTickerTemplate.js';
 import { renderTaskWarnings } from '../../proj/api/graphql/schema/resolvers.taskWarnings.js';
 import { type AuthContext, validateSessionBinding } from '../../auth/middleware/auth.js';
-import { runAsActor } from '../../platform/lib/requestActor.js';
+import { runAsActor } from '../../../shared/lib/requestActor.js';
 import { UrnNotQualifiedError } from '../../core/lib/urn.js';
 import type { PrismaClient } from '../../../generated/prisma/index.js';
 import { isTrustedRefusal } from '../../../composition/api/graphql/formatError.js';

@@ -503,7 +503,7 @@ describe('#2193 — the wire-level load count', () => {
 
 describe('#2193 — run principal', () => {
   it('Node.memory answers as Query.memory for an AppRun acting for its App and a user', async () => {
-    const { runAuthContext } = await import('../../../lib/auth/runPrincipal.js');
+    const { runAuthContext } = await import('../../../../auth/lib/auth/runPrincipal.js');
     const Q = (resolvers as any).Query;
     for (const who of ['admin', 'member']) {
       const run = await db.appRun.create({

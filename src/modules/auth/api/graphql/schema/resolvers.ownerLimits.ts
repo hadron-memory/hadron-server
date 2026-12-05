@@ -4,7 +4,7 @@ import { GraphQLError } from 'graphql';
 import { type Context, mayAdministerOwnerLimits, requireOrgRole } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { withAuthorizedTx } from './authorizedTx.js';
 import { authorizationDenied } from '../../../lib/auth/authorizationDenied.js';
-import { isRunPrincipal } from '../../../../platform/lib/auth/runPrincipal.js';
+import { isRunPrincipal } from '../../../lib/auth/runPrincipal.js';
 import { resolveOrgRef } from '../../../lib/entityRef/orgRef.js';
 import { refHasUnstorableChars, refNamesNothing } from '../../../../../shared/lib/entityRef/refNamesNothing.js';
 import { resolveUserRef } from '../../../lib/entityRef/userRef.js';

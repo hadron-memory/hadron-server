@@ -4,7 +4,7 @@ import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { typeResolvers } from '../../../../../composition/api/graphql/schema/resolvers.types.js';
-import { runAuthContext } from '../../../../platform/lib/auth/runPrincipal.js';
+import { runAuthContext } from '../../../../auth/lib/auth/runPrincipal.js';
 
 vi.mock('../../../integrations/objectstore/index.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../integrations/objectstore/index.js')>()),

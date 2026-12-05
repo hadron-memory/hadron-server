@@ -6,7 +6,7 @@
 import { resolvers } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { getAccessibleMemoryIds, withoutRequestCaches } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { normalizeFindNodesPaging } from '../../../../core/lib/findNodesPaging.js';
-import { isRunPrincipal } from '../../auth/runPrincipal.js';
+import { isRunPrincipal } from '../../../../auth/lib/auth/runPrincipal.js';
 import { parseUrnInput } from '../../../../core/lib/urn.js';
 import { resolveMemoryRef } from '../../../../core/lib/entityRef/memoryRef.js';
 import { MemoryNotFoundError, AmbiguousLegacyUrnError } from '../../../../../shared/lib/entityRef/errors.js';

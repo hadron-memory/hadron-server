@@ -10,7 +10,7 @@ import { GraphQLError } from 'graphql';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
-import { publishAmbiguousActor, runAsActor } from '../../../../platform/lib/requestActor.js';
+import { publishAmbiguousActor, runAsActor } from '../../../../../shared/lib/requestActor.js';
 import { Client } from 'pg';
 import { runContext } from '../../../../platform/jobs/appRunDeps.js';
 import { DIRECT_USER_REFERENCES } from '../../../../auth/controller/operations/mergeUsers.js';

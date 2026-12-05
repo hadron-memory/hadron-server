@@ -7,7 +7,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb, createDbAppAgent, createDbAppMember, createDbAppWithKey } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
-import { runAsActor } from '../../../lib/requestActor.js';
+import { runAsActor } from '../../../../../shared/lib/requestActor.js';
 import { readCompiledRevision, sha256Hex } from '../../../lib/bootCompile/provenance.js';
 import { compileBootPrompt, compileNotPermitted, workerCompiledLoc, type CompileTargetInput } from './compileBootPrompt.js';
 import type { Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';

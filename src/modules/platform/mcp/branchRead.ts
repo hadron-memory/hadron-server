@@ -9,7 +9,7 @@
 import type { PrismaClient } from '../../../generated/prisma/index.js';
 import type { AuthContext } from '../../auth/middleware/auth.js';
 import { grantReadReachDetailFor } from '../lib/grants/readGrant.js';
-import { NO_BRANCHES, branchOnly, type BranchScopes } from '../lib/grants/branchRead.js';
+import { NO_BRANCHES, branchOnly, type BranchScopes } from '../../core/lib/auth/branchRead.js';
 import { EXPLICIT_REF, canReadMemory } from '../../core/mcp/access-control.js';
 
 /** Memory id → the branch prefixes, for every memory this caller reads only in part (whole-memory routes always win). */

@@ -5,7 +5,7 @@
  * `hrn:node:hadronmemory.com:hadron-server:design:comment-nodes-contract`.
  */
 import { GraphQLError } from 'graphql';
-import { currentActor } from '../../../platform/lib/requestActor.js';
+import { currentActor } from '../../../../shared/lib/requestActor.js';
 
 /** The node type the comment path owns (`cor:dmo:020:04`). */
 export const COMMENT_NODE_TYPE = 'comment';

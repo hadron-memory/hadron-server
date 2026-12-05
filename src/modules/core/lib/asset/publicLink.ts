@@ -18,8 +18,8 @@ import { projectAuthContext } from '../../../auth/lib/auth/principalProjection.j
  * management contract in the table, so they answer false rather than inferring one.
  */
 
-import { isUserHolding, userHoldingCreatorMayRead } from '../../../platform/lib/auth/userHolding.js';
-import { isRunPrincipal } from '../../../platform/lib/auth/runPrincipal.js';
+import { isUserHolding, userHoldingCreatorMayRead } from '../auth/userHolding.js';
+import { isRunPrincipal } from '../../../auth/lib/auth/runPrincipal.js';
 import { LIVE_ORG_MEMBERSHIP } from '../../../auth/lib/auth/liveOrgMembership.js';
 import type { Asset, Prisma } from '../../../../generated/prisma/index.js';
 import { generateId } from '../../../../shared/lib/id.js';

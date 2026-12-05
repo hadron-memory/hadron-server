@@ -23,7 +23,7 @@ import { sharedChatKnowledgeMemoryIds } from '../../../../platform/api/graphql/s
 import { canReadMemory, canWriteToMemory, getAccessibleMemoryIds } from '../../../mcp/access-control.js';
 import { createTestableMcpServer } from '../../../../../composition/mcp/server.js';
 import type { AuthContext } from '../../../../auth/middleware/auth.js';
-import { runAuthContext } from '../../../../platform/lib/auth/runPrincipal.js';
+import { runAuthContext } from '../../../../auth/lib/auth/runPrincipal.js';
 import { attestedAuthoring } from '../../../lib/authoringAttestation.js';
 import { activeMemoryWriteGrant } from '../../../../platform/test/appGrants5404.js';
 import { writeNodeCore } from './resolvers.mutation.node.js';

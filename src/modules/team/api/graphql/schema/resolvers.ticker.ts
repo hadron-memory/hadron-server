@@ -74,7 +74,7 @@ import { hostWorkersWhere } from '../../../lib/tickers/wakeKeyScope.js';
 import { composeWorkerUrn, resolveWorkerRef } from '../../../../platform/lib/entityRef/workerRef.js';
 import { WorkerNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
 import { resolveChannelRefId } from '../../../../platform/lib/entityRef/channelRef.js';
-import { currentActor } from '../../../../platform/lib/requestActor.js';
+import { currentActor } from '../../../../../shared/lib/requestActor.js';
 import { mentionTokenOf } from '../../../../platform/lib/mentionToken.js';
 import { normalizeUrnForLookup } from '../../../../core/lib/urn.js';
 import {

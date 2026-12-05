@@ -15,7 +15,7 @@ import { errors as joseErrors } from 'jose';
 import type { HadronJwtPayload } from '../auth/jwt.js';
 import { canImpersonate, type ImpersonationContext } from '../lib/auth/impersonation.js';
 import { LIVE_ORG_MEMBERSHIP } from '../lib/auth/liveOrgMembership.js';
-import { publishActor, publishUser } from '../../platform/lib/requestActor.js';
+import { publishActor, publishUser } from '../../../shared/lib/requestActor.js';
 import { oauthClientIdFromIssuedVia } from '../auth/oauthIssuedVia.js';
 
 export interface AuthContext {

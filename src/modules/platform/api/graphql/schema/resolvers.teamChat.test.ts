@@ -1,4 +1,4 @@
-import { isRawChatNode } from '../../../services/embedding/rawChat.js';
+import { isRawChatNode } from '../../../../core/services/embedding/rawChat.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
 /**
  * #939 — createTeamChatMessage + teamChatMessages: the team-chat platform

@@ -51,7 +51,7 @@ import { deriveEdgeLoc } from '../../../../core/lib/edgeLoc.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { includeHistoryClient, withIncludeHistoryTransaction } from '../../../../core/lib/includes/includeHistoryFence.js';
 import { acquireLockSet } from '../../../../core/lib/nodeSubtreeLock.js';
-import { isRunPrincipal } from '../../../lib/auth/runPrincipal.js';
+import { isRunPrincipal } from '../../../../auth/lib/auth/runPrincipal.js';
 import { liveTxContext } from '../../../../auth/api/graphql/schema/authorizedTx.js';
 import { ensureInstallMemory } from './installMemory.js';
 import { isMemoryReadableFresh, isMemoryWriteRefusal, requireMemoryWriteAccess, type Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';

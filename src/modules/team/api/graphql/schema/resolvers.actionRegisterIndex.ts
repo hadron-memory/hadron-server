@@ -27,7 +27,7 @@ import { emitEventCodeUrnV2, emitEntityUrnV2, registerEntryCode } from '../../..
 import { resolveAgentRef } from '../../../../platform/lib/entityRef/agentRef.js';
 import { AgentNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
 import { filterReadableMemoryIds } from '../../../../core/mcp/access-control.js';
-import { currentActor } from '../../../../platform/lib/requestActor.js';
+import { currentActor } from '../../../../../shared/lib/requestActor.js';
 
 type State = 'MAPPED' | 'UNRESOLVED' | 'UNMAPPED';
 export type ActionRegisterIndexEntry = {

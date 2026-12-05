@@ -12,7 +12,7 @@ import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { waitForLockWaitersOfType } from '../../../../../shared/test/lockWait.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../../platform/lib/workerSignature.js';
-import { runAsActor } from '../../../../platform/lib/requestActor.js';
+import { runAsActor } from '../../../../../shared/lib/requestActor.js';
 import { APP_KEY_PREFIX, hashAppKey } from '../../../../auth/middleware/auth.js';
 import { ensureChannelWithRoot } from '../../../../platform/lib/channels.js';
 import { appendChatMessage } from '../../../../platform/lib/chatRoot.js';

@@ -12,7 +12,7 @@ import { WORKER_SIGNATURE_DEFAULTS } from '../lib/workerSignature.js';
 import { upsertPlatformActions } from '../lib/grants/actions.js';
 import { dropTestActions, seedReadableNodes, seedWorld, type World } from '../lib/grants/grantFixtures3668.js';
 import { createTestableMcpServer } from '../../../composition/mcp/server.js';
-import { runAsActor } from '../lib/requestActor.js';
+import { runAsActor } from '../../../shared/lib/requestActor.js';
 import type { AuthContext } from '../../auth/middleware/auth.js';
 
 vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));

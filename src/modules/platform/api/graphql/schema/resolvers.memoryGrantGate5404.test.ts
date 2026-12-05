@@ -24,7 +24,7 @@ import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb, createDbAppAgent, createDbAppWithKey } from '../../../../../shared/test/helpers.js';
 import { serveAgentBootPrompt } from '../../../test/servedBootPrompt.js';
 import { generateId } from '../../../../../shared/lib/id.js';
-import { runAuthContext, RUN_CLIENT_PREFIX } from '../../../lib/auth/runPrincipal.js';
+import { runAuthContext, RUN_CLIENT_PREFIX } from '../../../../auth/lib/auth/runPrincipal.js';
 import { attestedAuthoring, judgeAuthoring } from '../../../../core/lib/authoringAttestation.js';
 import { runAuthoring, runReadsNode } from '../../../lib/runner/runAuthoring.js';
 import { canReadMemory, canWriteToMemory } from '../../../../core/mcp/access-control.js';

@@ -50,7 +50,7 @@ import { appKeyCaller, refuseSessionBound } from '../../../../platform/lib/appKe
 import { lockAuthorityAnchors, type AuthorityAnchor } from '../../../../auth/lib/auth/authorityAnchors.js';
 import { resolveAppRef } from '../../../../platform/lib/entityRef/appRef.js';
 import { isAppRefResolutionFailure } from '../../../../platform/lib/auth/workerRead.js';
-import { currentActor } from '../../../../platform/lib/requestActor.js';
+import { currentActor } from '../../../../../shared/lib/requestActor.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { keyEverHeldHostOperate, keyHostId, recordHostKeyUse, recordHostKeyUseApart, runAsSelfRecordedKeyCall, type HostKey, type HostKeyAction } from '../../../lib/hostOperations/hostKey.js';
 import {

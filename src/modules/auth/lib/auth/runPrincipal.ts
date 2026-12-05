@@ -1,4 +1,4 @@
-import { internalRateIdentity } from '../../../auth/lib/rateLimit/identity.js';
+import { internalRateIdentity } from '../rateLimit/identity.js';
 /**
  * The client-id prefix of a headless AppRun principal (`runContext`,
  * cor:agt:010:01): the App plus an optional on-behalf-of user, never a session.
@@ -21,7 +21,7 @@ export function isRunPrincipal(auth: { clientId?: string | null }): boolean {
  * #5077: a run of an App a person owns has no organization; its principal then carries none, as that App's key does
  * (`organizationId` undefined, never null). No memory gate filters by the principal's own organization.
  */
-export function runAuthContext(run: { id: string; appId: string; userId: string | null; organizationId: string | null }): import('../../../auth/middleware/auth.js').AuthContext {
+export function runAuthContext(run: { id: string; appId: string; userId: string | null; organizationId: string | null }): import('../../middleware/auth.js').AuthContext {
   return { limiterIdentity: internalRateIdentity(run.appId), appId: run.appId, userId: run.userId ?? undefined, organizationId: run.organizationId ?? undefined,
     clientId: `${RUN_CLIENT_PREFIX}${run.id}`, roles: [] };
 }

@@ -16,7 +16,7 @@ import { resolvers, type Context } from '../../../../composition/api/graphql/sch
 import { teamChatMutations } from '../../api/graphql/schema/resolvers.teamChat.js';
 import { APP_KEY_PREFIX, hashAppKey, resolveAuthContext } from '../../../auth/middleware/auth.js';
 import type { AuthContext } from '../../../auth/middleware/auth.js';
-import { emptyActor, requestActorStorage } from '../requestActor.js';
+import { emptyActor, requestActorStorage } from '../../../../shared/lib/requestActor.js';
 import { randomBytes } from 'node:crypto';
 
 vi.mock('../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
@@ -159,7 +159,7 @@ describe('the scope primitive', () => {
 
   it('a worker\'s session, even its manager-holder\'s, does not manage', async () => {
     const mgrWorker = await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, id: generateId(), appId: app.id, agentId: agent.id, name: 'Boss', slug: 'boss', heldByUserId: manager.id, heldAt: new Date() }, select: { id: true } });
-    const { runAsActor } = await import('../requestActor.js');
+    const { runAsActor } = await import('../../../../shared/lib/requestActor.js');
     const c = await runAsActor({ workerId: mgrWorker.id, agentId: agent.id }, () => code(M.grantAppKeyScope({}, { id: key.id, scope: 'attention:deliver' }, userCtx(manager.id))));
     expect(c).toBeDefined();
     expect(await db.appKeyScope.count()).toBe(0);

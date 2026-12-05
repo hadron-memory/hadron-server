@@ -1,6 +1,6 @@
 import { expect, it, vi } from 'vitest';
 import { isRawChatNode } from './rawChat.js';
-import { stampEmbeddingObligation } from '../../../core/services/embedding/obligation.js';
+import { stampEmbeddingObligation } from './obligation.js';
 it.each([
   ['chat-message', 'anywhere', true], ['record', 'chats:one:messages:001-user', true],
   ['record', 'chats:one:messages:001-assistant', true], ['record', 'ledger:invoice', false],

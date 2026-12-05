@@ -8,7 +8,7 @@ import { join } from 'path';
 import { mkdirSync, writeFileSync } from 'fs';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb, createDbOrgAndGraph, makeTmpDir } from '../../../../shared/test/helpers.js';
-import { emptyActor, publishUser, requestActorStorage } from '../../../../modules/platform/lib/requestActor.js';
+import { emptyActor, publishUser, requestActorStorage } from '../../../../shared/lib/requestActor.js';
 import { syncGraphFromGithub, type MemoryWithOrg } from './syncGraphFromGithub.js';
 
 vi.mock('child_process', () => ({ execFile: vi.fn((...args: unknown[]) => {

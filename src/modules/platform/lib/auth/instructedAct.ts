@@ -1,4 +1,4 @@
-import { currentActor } from '../requestActor.js';
+import { currentActor } from '../../../../shared/lib/requestActor.js';
 import { isRefusedPrincipal } from '../../../auth/lib/auth/requestPrincipal.js';
 import type { Context } from '../../../core/api/graphql/schema/resolvers.helpers.js';
 

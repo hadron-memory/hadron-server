@@ -6,10 +6,10 @@ import { registerAutomationTeamSnapshotGrantTools } from '../../modules/proj/mcp
 import { appendDeliveryPending } from '../../modules/team/lib/tickers/deliveryPending.js';
 import { isChatSeqUniqueViolation, CHAT_SEQ_CONFLICT_MESSAGE } from '../../shared/lib/prismaErrors.js';
 import { assertTaskRoleRunnable, isTaskRoleNotRunnableRefusal, TASK_ROLE_NOT_RUNNABLE_MESSAGE } from '../../modules/platform/lib/instructionRoles.js';
-import { mcpDelegatedPrincipal, mcpRequestSessionContext } from '../../modules/platform/mcp/requestSession.js';
+import { mcpDelegatedPrincipal, mcpRequestSessionContext } from '../../modules/auth/lib/auth/requestSession.js';
 import { mcpBranchPrefixesFor, mcpNodeBranchScopes } from '../../modules/platform/mcp/branchRead.js';
 import { branchAdmitsLoc } from '../../modules/platform/lib/grants/readGrant.js';
-import { branchNodeWhereArms } from '../../modules/platform/lib/grants/branchRead.js';
+import { branchNodeWhereArms } from '../../modules/core/lib/auth/branchRead.js';
 import { stampEmbeddingObligation } from '../../modules/core/services/embedding/obligation.js';
 import { assertBootPromptWriteAllowed, assertNoBootPromptRows, isBootPromptRole } from '../../modules/platform/lib/bootPrompt.js';
 import { sessionEndReason } from '../../modules/platform/lib/sessionEndReason.js';
@@ -79,7 +79,7 @@ import {
   UrnNotQualifiedError,
 } from '../../modules/core/lib/urn.js';
 import { composeWorkerUrn } from '../../modules/platform/lib/entityRef/workerRef.js';
-import { currentActorAmbiguity, publishActor, publishUser, runInChildActorScope } from '../../modules/platform/lib/requestActor.js';
+import { currentActorAmbiguity, publishActor, publishUser, runInChildActorScope } from '../../shared/lib/requestActor.js';
 import {
   emitEntityUrnV2,
   emitNodeUrnV2,
@@ -155,7 +155,7 @@ import { ownerLimitResult, unstorableTextRefusal, reservedJsonKeyRefusal, refusa
 import { federationRefusalOf, isFederationRefusal } from '../../modules/fed/lib/federationRefusal.js';
 import { edgeTextFields, unstorableTextText } from '../../shared/lib/unstorableTextInput.js';
 import { refNamesNothing } from '../../shared/lib/entityRef/refNamesNothing.js';
-import { textResult } from './textResult.js';
+import { textResult } from '../../shared/mcp/textResult.js';
 import { publicErrorExtensions } from '../../shared/lib/errorDiagnostics.js';
 import { tagsInputSchema } from '../../modules/core/mcp/tagsInput.js';
 import {
@@ -296,7 +296,7 @@ import { sortSiblings } from '../../modules/core/lib/siblingOrder.js';
 import { assembleRunNodePrompt } from '../../modules/platform/lib/runNodeRender.js';
 import { usageActionArgs } from '../../modules/platform/lib/templateArgs.js';
 import { foreignIncludeReader } from '../../modules/core/lib/includes/foreignIncludeReader.js';
-import { compileTemplate } from '../../modules/platform/lib/template.js';
+import { compileTemplate } from '../../modules/core/lib/includes/template.js';
 import {
   NodeNotFoundError,
   EdgeNotFoundError,

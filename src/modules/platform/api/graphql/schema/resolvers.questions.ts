@@ -26,7 +26,7 @@
  * Lock order (§7): authority anchors → the log row (ask, purge, deciders) →
  * the question row. Never a log lock taken while a question row is held.
  */
-import { isUserHolding, userHoldingCreatorMayRead } from '../../../lib/auth/userHolding.js';
+import { isUserHolding, userHoldingCreatorMayRead } from '../../../../core/lib/auth/userHolding.js';
 import { authorizationDenied } from '../../../../auth/lib/auth/authorizationDenied.js';
 import { createHash } from 'crypto';
 import { canWriteToMemory } from '../../../../core/mcp/access-control.js';
@@ -62,10 +62,10 @@ import { resolveReadableWorkerRef } from './resolvers.worker.js';
 import { isAppRefResolutionFailure } from '../../../lib/auth/workerRead.js';
 import { EntityNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
 import { portalUrlForUrn } from '../../../../../shared/lib/portalUrl.js';
-import { currentActor, currentActorAmbiguity } from '../../../lib/requestActor.js';
+import { currentActor, currentActorAmbiguity } from '../../../../../shared/lib/requestActor.js';
 import { appendTaskEvent, eventActor } from '../../../../proj/lib/agentTasks/events.js';
 import { resolveTaskRef } from '../../../../proj/api/graphql/schema/resolvers.agentTask.js';
-import { isRunPrincipal } from '../../../lib/auth/runPrincipal.js';
+import { isRunPrincipal } from '../../../../auth/lib/auth/runPrincipal.js';
 import { validateLocOrThrow } from '../../../../core/lib/validateLocOrThrow.js';
 import { acquireLockSet, ancestorLocs } from '../../../../core/lib/nodeSubtreeLock.js';
 import { lockEdgeEndpointMemories } from '../../../../core/lib/edgeEndpointLock.js';

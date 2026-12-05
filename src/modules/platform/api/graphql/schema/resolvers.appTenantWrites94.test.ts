@@ -22,7 +22,7 @@ import type { AuthContext } from '../../../../auth/middleware/auth.js';
 import { memoryWriteTargetRefusal } from '../../../lib/grants/writeGrant.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
 import { WRITE_GRANT_TARGET_SELECT as WRITE_TARGET } from '../../../lib/grants/writeGrant.js';
-import { runAuthContext } from '../../../lib/auth/runPrincipal.js';
+import { runAuthContext } from '../../../../auth/lib/auth/runPrincipal.js';
 import { attestedAuthoring } from '../../../../core/lib/authoringAttestation.js';
 import { upsertPlatformActions } from '../../../lib/grants/actions.js';
 import { createPendingGrant, GrantCreateRefusal } from '../../../lib/grants/create.js';

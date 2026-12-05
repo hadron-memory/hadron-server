@@ -6,7 +6,7 @@ import { cleanDb, createDbOrgAndGraph } from '../../../../shared/test/helpers.js
 import { generateId } from '../../../../shared/lib/id.js';
 import { stampEmbeddingObligation, resetEmbeddingObligations } from '../../../core/services/embedding/obligation.js';
 import { backfillMemoryEmbeddings, restampFailedEmbeddings, stampMemoryEmbeddingsBatch } from '../../../core/services/embedding/enqueue.js';
-import { embeddingEligibleSql, isRawChatNode } from './rawChat.js';
+import { embeddingEligibleSql, isRawChatNode } from '../../../core/services/embedding/rawChat.js';
 import { embedNode } from '../../../core/jobs/embedNodes.js';
 import { ensureChannelWithRoot } from '../../lib/channels.js';
 import { moveNodeSubtree } from '../../../core/lib/nodeSubtreeMove.js';

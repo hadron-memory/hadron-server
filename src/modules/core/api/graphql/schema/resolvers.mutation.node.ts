@@ -115,7 +115,7 @@ import {
   deserializeTags,
   serializeTags,
 } from '../../../../../shared/integrations/db/provider.js';
-import { mirrorEdgeSourceAfterCommit } from '../../../../../tools/gh/integrations/github/mirrorEdgeSource.js';
+import { mirrorEdgeSourceAfterCommit } from '../../../lib/events/mirrorEdgeSource.js';
 import { publishNodeWritten } from '../../../lib/events/nodeWritten.js';
 import {
   recordNodeRead,

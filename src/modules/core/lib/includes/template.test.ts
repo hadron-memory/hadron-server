@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import { compileTemplate } from './template.js';
-import { BROKEN_INCLUDE_NOTICE } from '../../core/lib/includes/spliceIncludes.js';
+import { BROKEN_INCLUDE_NOTICE } from './spliceIncludes.js';
 
 // Mock PrismaClient
 function mockDb(
