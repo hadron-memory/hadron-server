@@ -27,7 +27,7 @@ vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => (
   writeNodeToGit: vi.fn().mockResolvedValue(undefined),
 }));
 
-vi.mock('../../../lib/pdfClient.js', async (importOriginal) => ({
+vi.mock('../../../../core/lib/pdfClient.js', async (importOriginal) => ({
   ...(await importOriginal<object>()),
   convertHtmlToMarkdown: vi.fn(async (html: string) => ({
     markdown: `md:${html}`,
@@ -57,7 +57,7 @@ vi.mock('../../../lib/articleExtract.js', () => ({
 
 import { fetchWebPage } from '../../../lib/webFetch.js';
 import { extractArticle } from '../../../lib/articleExtract.js';
-import { convertHtmlToMarkdown, convertPdfToMarkdown } from '../../../lib/pdfClient.js';
+import { convertHtmlToMarkdown, convertPdfToMarkdown } from '../../../../core/lib/pdfClient.js';
 
 let memoryId: string;
 let adminId: string;

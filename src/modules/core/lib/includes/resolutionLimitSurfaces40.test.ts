@@ -16,8 +16,8 @@ import { drainNodeUsage } from '../../../analytics/lib/usageRecorder.js';
 vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
   writeNodeToGit: vi.fn().mockResolvedValue(undefined),
 }));
-vi.mock('../../../platform/lib/pdfClient.js', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../../../platform/lib/pdfClient.js')>()),
+vi.mock('../pdfClient.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../pdfClient.js')>()),
   renderMarkdownToPdf: vi.fn(async () => ({ base64: 'UERG', bytes: 3 })),
 }));
 vi.mock('../../../platform/lib/emailClient.js', async (importOriginal) => ({
@@ -25,7 +25,7 @@ vi.mock('../../../platform/lib/emailClient.js', async (importOriginal) => ({
   runEmailOperation: vi.fn(async () => ({ file: { id: 'doc', name: 'd', kind: 'document', mimeType: 'x', parents: [] } })),
 }));
 
-const { renderMarkdownToPdf } = await import('../../../platform/lib/pdfClient.js');
+const { renderMarkdownToPdf } = await import('../pdfClient.js');
 const { runEmailOperation } = await import('../../../platform/lib/emailClient.js');
 
 let orgId: string;
