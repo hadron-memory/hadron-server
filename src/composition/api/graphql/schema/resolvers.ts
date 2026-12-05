@@ -115,6 +115,10 @@ import {
 } from '../../../../modules/proj/api/graphql/schema/resolvers.agentTaskAlarms.js';
 import { agentTaskMatchingQueries, agentTaskMatchingFieldResolvers } from '../../../../modules/proj/api/graphql/schema/resolvers.agentTaskMatching.js';
 import { accountUsageQueries } from '../../../../modules/analytics/api/graphql/schema/resolvers.accountUsage.js';
+import { usageQueries } from '../../../../modules/analytics/api/graphql/schema/resolvers.query.usage.js';
+import { runNodeQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.query.runNode.js';
+import { googleDocMutations } from '../../../../modules/platform/api/graphql/schema/resolvers.mutation.googleDoc.js';
+import { gitMirrorMutations } from '../../../../tools/gh/api/graphql/schema/resolvers.mutation.gitMirror.js';
 import { reviewQualityQueries } from '../../../../modules/proj/api/graphql/schema/resolvers.reviewQuality.js';
 import { memoryConfigMutations, memoryConfigQueries, memoryConfigFieldResolvers } from '../../../../modules/core/api/graphql/schema/resolvers.memoryConfig.js';
 import { memoryConfigApplyMutations } from '../../../../modules/core/api/graphql/schema/resolvers.memoryConfigApply.js';
@@ -223,6 +227,7 @@ export const resolvers = {
     ...passkeyQueries,
     ...recoveryQueries,
     ...nodeQueries,
+    ...runNodeQueries,
     ...nodeAuthoringCheckQueries,
     ...specCorpusQueries,
     ...specDocumentQueries,
@@ -235,6 +240,7 @@ export const resolvers = {
     ...edgeQueries,
     ...assetQueries,
     ...memoryQueries,
+    ...usageQueries,
     ...orgQueries,
     ...agentQueries,
     ...agentServedBootPromptQueries,
@@ -305,6 +311,7 @@ export const resolvers = {
   Mutation: {
     ...recoveryMutations,
     ...nodeMutations,
+    ...googleDocMutations,
     ...objectMutations,
     ...dashboardMutations,
     ...appRunMutations,
@@ -317,6 +324,7 @@ export const resolvers = {
     ...importNodeMutations,
     ...assetMutations,
     ...memoryMutations,
+    ...gitMirrorMutations,
     ...memoryTransferMutations,
     ...appMemoryMutations,
     ...orgMutations,
