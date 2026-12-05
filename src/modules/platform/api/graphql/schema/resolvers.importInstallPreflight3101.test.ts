@@ -16,7 +16,7 @@ vi.mock('../../../lib/webFetch.js', async (importOriginal) => ({
   ...(await importOriginal<object>()),
   fetchWebPage: vi.fn(async (url: string) => ({ html: `<html><body><p>fetched ${url}</p></body></html>`, finalUrl: url })),
 }));
-vi.mock('../../../lib/pdfClient.js', async (importOriginal) => ({
+vi.mock('../../../../core/lib/pdfClient.js', async (importOriginal) => ({
   ...(await importOriginal<object>()),
   convertHtmlToMarkdown: vi.fn(async (html: string) => ({ markdown: `md:${html}`, title: 'Converted' })),
 }));

@@ -27,7 +27,7 @@ vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => (
 
 // #476 — HTML→Markdown conversion is delegated to hadrontool-pdf; mock the
 // client so these tests pin the write-seam behavior without the service.
-vi.mock('../../../../platform/lib/pdfClient.js', async (importOriginal) => ({
+vi.mock('../../../lib/pdfClient.js', async (importOriginal) => ({
   ...(await importOriginal<object>()),
   convertHtmlToMarkdown: vi.fn(async (html: string) => ({
     markdown: `converted:${html.length}`,
@@ -39,7 +39,7 @@ vi.mock('../../../../platform/lib/pdfClient.js', async (importOriginal) => ({
     pageCount: 2,
   })),
 }));
-import { convertHtmlToMarkdown, convertPdfToMarkdown } from '../../../../platform/lib/pdfClient.js';
+import { convertHtmlToMarkdown, convertPdfToMarkdown } from '../../../lib/pdfClient.js';
 
 let orgId: string;
 let memoryId: string;

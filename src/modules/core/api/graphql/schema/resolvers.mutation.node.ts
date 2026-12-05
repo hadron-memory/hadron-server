@@ -108,7 +108,7 @@ import { resolveNodeRefForCaller } from './resolvers.nodeRefAccess.js';
 import { resolveEdgeRef } from '../../../lib/entityRef/edgeRef.js';
 import { GraphQLError } from 'graphql';
 import { mapDeadlockToWriteConflict } from '../../../lib/memoryLockConflict.js';
-import { convertHtmlToMarkdown, convertPdfToMarkdown } from '../../../../platform/lib/pdfClient.js';
+import { convertHtmlToMarkdown, convertPdfToMarkdown } from '../../../lib/pdfClient.js';
 import { type InputJsonValue } from '../../../../../generated/prisma/runtime/library.js';
 import { Prisma } from '../../../../../generated/prisma/index.js';
 import {

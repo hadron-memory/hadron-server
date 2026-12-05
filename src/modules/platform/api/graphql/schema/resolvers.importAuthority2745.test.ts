@@ -7,7 +7,7 @@ import { serveAgentBootPrompt } from '../../../test/servedBootPrompt.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import * as nodeWrite from '../../../../core/api/graphql/schema/resolvers.mutation.node.js';
 import * as manualRun from './resolvers.appRun.js';
-import * as pdfClient from '../../../lib/pdfClient.js';
+import * as pdfClient from '../../../../core/lib/pdfClient.js';
 import { isMemoryReadableCached } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { lockAuthorityAnchors } from '../../../../auth/lib/auth/authorityAnchors.js';
 import { liveTxContext } from '../../../../auth/api/graphql/schema/authorizedTx.js';
