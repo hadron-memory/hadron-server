@@ -9,7 +9,7 @@ import { GraphQLError } from 'graphql';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
-import { runAsActor } from '../../../../platform/lib/requestActor.js';
+import { runAsActor } from '../../../../../shared/lib/requestActor.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../../platform/lib/workerSignature.js';
 import { DISABLED_TEAM_TOOLS } from '../../../../../composition/mcp/disabledTools.js';
 import { mcpRoleListArgs, registerAgentTaskTools } from '../../../mcp/agentTaskTools.js';

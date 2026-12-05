@@ -1,4 +1,4 @@
-import { isRunPrincipal } from '../../../../platform/lib/auth/runPrincipal.js';
+import { isRunPrincipal } from '../../../../auth/lib/auth/runPrincipal.js';
 // #1707 — Task Management slice T3: the team roster (plan
 // design:agent-tasks §7.4). Matching itself has no public surface: the
 // platform assigns (src/lib/agentTasks/matcher.ts). Host registration is a

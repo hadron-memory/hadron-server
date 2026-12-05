@@ -15,7 +15,7 @@ import type { FindingCounts } from './findings.js';
  */
 
 import type { Prisma } from '../../../../generated/prisma/index.js';
-import { currentActor } from '../../../platform/lib/requestActor.js';
+import { currentActor } from '../../../../shared/lib/requestActor.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { toNaiveUtc } from '../../../platform/lib/sessionActivity.js';
 import type { PropertiesFingerprint } from './properties.js';

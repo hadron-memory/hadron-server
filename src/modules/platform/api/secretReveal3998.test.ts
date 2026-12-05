@@ -104,7 +104,7 @@ describe('#3998 person reveal page', () => {
 
   it('a bound worker driving the person cannot use the page', async () => {
     await activate(grantId);
-    const { runAsActor } = await import('../lib/requestActor.js');
+    const { runAsActor } = await import('../../../shared/lib/requestActor.js');
     // The page is HTTP: no request actor is ever bound there. The door itself refuses a bound worker (uniform).
     const { revealForPersonHolder } = await import('../lib/secrets/readClientReveal.js');
     const e = await runAsActor({ workerId: 'w', agentId: null }, () => revealForPersonHolder(ctxOf(ownerId), clientId)).catch((x) => x);

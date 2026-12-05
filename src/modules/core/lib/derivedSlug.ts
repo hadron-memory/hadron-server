@@ -16,7 +16,7 @@
 // or taken, with each door's own answer. The NAME is judged before deriving (empty, blank or unstorable is refused
 // by the door, as an invalid name).
 
-import { deriveSlugFromName, MAX_ATOM_LEN, RESERVED_SLUGS, UrnParseError } from '../../core/lib/urn.js';
+import { deriveSlugFromName, MAX_ATOM_LEN, RESERVED_SLUGS, UrnParseError } from './urn.js';
 
 /** The base for a name that yields no slug. Not a reserved word, so it is kept when free. */
 export const DERIVED_SLUG_FALLBACK = 'untitled';

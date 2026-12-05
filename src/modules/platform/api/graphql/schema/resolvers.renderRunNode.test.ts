@@ -15,7 +15,7 @@ import { cleanDb, createDbNode } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { assembleRunNodePrompt } from '../../../lib/runNodeRender.js';
-import { compileTemplate } from '../../../lib/template.js';
+import { compileTemplate } from '../../../../core/lib/includes/template.js';
 import { drainNodeUsage } from '../../../../analytics/lib/usageRecorder.js';
 
 /**

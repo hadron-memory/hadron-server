@@ -13,7 +13,7 @@ import { deriveEdgeLoc } from '../../../../core/lib/edgeLoc.js';
 import { ensureAgentSubscription } from '../../../controller/operations/ensureAgentSubscription.js';
 import { createDbAgentOrgGrant } from '../../../../../shared/test/helpers.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-import { compileTemplate } from '../../../lib/template.js';
+import { compileTemplate } from '../../../../core/lib/includes/template.js';
 import { buildPrismaMemoryLayer } from '../../../../core/lib/edge-conditions/prisma-memory-layer.js';
 import { dataViewFor, declaredMemoryWideFields } from '../../../../core/lib/memoryDataView.js';
 

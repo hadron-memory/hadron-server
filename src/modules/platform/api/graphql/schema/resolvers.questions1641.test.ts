@@ -11,7 +11,7 @@ import { PrismaClient } from '../../../../../generated/prisma/index.js';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb, createDbWorkerAttribution } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
-import { runAsActor } from '../../../lib/requestActor.js';
+import { runAsActor } from '../../../../../shared/lib/requestActor.js';
 import { questionDataSchema, questionLogDataSchema, type AnswerEntry, type QuestionData } from '../../../lib/questions/codec.js';
 import { canonicalQuestionJson, questionName, renderQuestion, renderQuestionAbstract, renderQuestionLog } from '../../../lib/questions/render.js';
 import { computeApprovalHash } from '../../../../core/lib/approvalHash.js';

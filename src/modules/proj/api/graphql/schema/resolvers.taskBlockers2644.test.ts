@@ -5,7 +5,7 @@ import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { ApolloServer } from '@apollo/server';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
 import { loadStallInputs, stallCandidates, raiseStallAlarm, STALL_WINDOW_DEFAULTS } from '../../../lib/agentTasks/stall.js';
-import { runAsActor } from '../../../../platform/lib/requestActor.js';
+import { runAsActor } from '../../../../../shared/lib/requestActor.js';
 import { lockTaskGraph } from '../../../lib/agentTasks/blockers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';

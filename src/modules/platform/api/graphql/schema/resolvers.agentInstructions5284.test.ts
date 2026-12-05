@@ -12,7 +12,7 @@ import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
-import { requestActorStorage } from '../../../lib/requestActor.js';
+import { requestActorStorage } from '../../../../../shared/lib/requestActor.js';
 import { setEmbeddingClientForTests, resetEmbeddingClientForTests } from '../../../../core/lib/embedding/index.js';
 import * as lib from '../../../lib/agentDefinitionLists.js';
 import { upsertAbstractVector } from '../../../../core/services/embedding/vectors.js';

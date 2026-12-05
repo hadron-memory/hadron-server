@@ -138,7 +138,7 @@ import {
 } from '../modules/core/lib/memoryUnlock.js';
 import { requestFirstEncryptionStorage, requestKeyStorage } from '../modules/core/lib/requestKeys.js';
 import { OPERATION_KEY_HEADER, requestOperationKeyStorage, stageRequestOperationKey } from '../shared/lib/requestOperationKey.js';
-import { emptyActor, requestActorStorage } from '../modules/platform/lib/requestActor.js';
+import { emptyActor, requestActorStorage } from '../shared/lib/requestActor.js';
 import { isEmbeddingConfigured } from '../modules/core/lib/embedding/index.js';
 import { getBusClient } from '../shared/lib/bus/index.js';
 import { startAppRunBusListener, startAppRunSweepLoop } from '../modules/platform/jobs/appRuns.js';

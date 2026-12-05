@@ -19,7 +19,7 @@ import { appendChatMessage } from '../../../lib/chatRoot.js';
 import { getMemoryEncryptionInfo, encryptNodeFieldsWithKey } from '../../../../core/lib/nodeCrypto.js';
 import { generateDataKey } from '../../../../../shared/lib/crypto.js';
 import { sessionKeyCache } from '../../../../core/lib/sessionKeyCache.js';
-import { runAsActor } from '../../../lib/requestActor.js';
+import { runAsActor } from '../../../../../shared/lib/requestActor.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { teamChatMutations } from './resolvers.teamChat.js';
 

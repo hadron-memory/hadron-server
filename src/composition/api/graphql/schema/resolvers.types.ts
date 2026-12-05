@@ -22,13 +22,13 @@ import { projectGovernedKind } from '../../../../modules/core/lib/edgeGovernedKi
 import { revisionApprovalOf } from '../../../../modules/core/lib/nodeApproval.js';
 import { isAppKeyInventoryReader } from '../../../../modules/platform/api/graphql/schema/appKeyManagement.js';
 import { servedPromptOwnerFields, servedPromptTypeResolvers } from '../../../../modules/platform/api/graphql/schema/resolvers.servedPrompt.js';
-import { isRunPrincipal } from '../../../../modules/platform/lib/auth/runPrincipal.js';
+import { isRunPrincipal } from '../../../../modules/auth/lib/auth/runPrincipal.js';
 import { creatableAppUserMemoryClasses } from '../../../../modules/platform/api/graphql/schema/appUserMemoryEligibility.js';
 import { loadViewerManages } from '../../../../modules/platform/api/graphql/schema/resolvers.appViewerManages.js';
 import { loadSelfJoinFacts } from '../../../../modules/platform/api/graphql/schema/resolvers.appSelfJoinFacts.js';
 import { resolveSelfJoinRole, SelfJoinNotAllowedError } from '../../../../modules/platform/controller/operations/joinApp.js';
 import { isRefusedPrincipal } from '../../../../modules/auth/lib/auth/requestPrincipal.js';
-import { currentActor, currentActorAmbiguity } from '../../../../modules/platform/lib/requestActor.js';
+import { currentActor, currentActorAmbiguity } from '../../../../shared/lib/requestActor.js';
 import { authorizationDenied } from '../../../../modules/auth/lib/auth/authorizationDenied.js';
 import { sessionEndReason } from '../../../../modules/platform/lib/sessionEndReason.js';
 // typeResolvers — GraphQL type-level field resolvers extracted from resolvers.ts

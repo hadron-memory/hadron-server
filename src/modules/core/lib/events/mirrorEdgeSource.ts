@@ -7,7 +7,7 @@
  */
 
 import type { PrismaClient } from '../../../../generated/prisma/index.js';
-import { publishNodeWritten } from '../../../../modules/core/lib/events/nodeWritten.js';
+import { publishNodeWritten } from './nodeWritten.js';
 
 export async function mirrorEdgeSourceAfterCommit(
   _db: PrismaClient,

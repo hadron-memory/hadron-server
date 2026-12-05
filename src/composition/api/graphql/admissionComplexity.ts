@@ -55,7 +55,7 @@ import {
 } from 'graphql';
 import { getComplexity, simpleEstimator, type ComplexityEstimator } from 'graphql-query-complexity';
 import type { GraphqlAdmissionConfig } from './admission.js';
-import { pageTake } from './pageBounds.js';
+import { pageTake } from '../../../shared/api/graphql/pageBounds.js';
 import { listPageTake } from '../../../shared/lib/listPage.js';
 import { SPEC_DOCUMENT_MAX_NODES, SPEC_DOCUMENT_CALL_COST } from '../../../modules/specs/lib/specDocument/limits.js';
 

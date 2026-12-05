@@ -24,7 +24,7 @@ import { ApolloServer } from '@apollo/server';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
-import { runAsActor } from '../../../../platform/lib/requestActor.js';
+import { runAsActor } from '../../../../../shared/lib/requestActor.js';
 import { currentAlarmEpisodes, alarmEpisodeKey } from '../../../lib/agentTasks/stall.js';
 import { taskStallTick } from '../../../jobs/taskStallEvaluator.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';

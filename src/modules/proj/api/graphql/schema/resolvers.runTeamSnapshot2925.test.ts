@@ -9,7 +9,7 @@ import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { ensureChannelWithRoot } from '../../../../platform/lib/channels.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../../platform/lib/workerSignature.js';
-import { runAsActor } from '../../../../platform/lib/requestActor.js';
+import { runAsActor } from '../../../../../shared/lib/requestActor.js';
 import { runContext } from '../../../../platform/jobs/appRunDeps.js';
 import { resolveRunTools } from '../../../../../composition/lib/runner/tools/index.js';
 import { inRunTeamReadTx, loadApp, mayReadAppTasks, runMayReadTeam, resolveTaskActor, withReadableApp } from './resolvers.agentTask.js';

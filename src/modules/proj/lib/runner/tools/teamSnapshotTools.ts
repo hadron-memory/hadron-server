@@ -2,7 +2,7 @@
 import { GraphQLError } from 'graphql';
 import { faultRequestId, logInternalFault } from '../../../../../shared/lib/internalFault.js';
 import { inRunTeamReadTx } from '../../../api/graphql/schema/resolvers.agentTask.js';
-import { isRunPrincipal } from '../../../../platform/lib/auth/runPrincipal.js';
+import { isRunPrincipal } from '../../../../auth/lib/auth/runPrincipal.js';
 import { loadTeamRoster } from '../../agentTasks/roster.js';
 import { applyTeamReadStatementBudget } from '../../agentTasks/teamReadBudget.js';
 import { composeWorkerUrn } from '../../../../platform/lib/entityRef/workerRef.js';

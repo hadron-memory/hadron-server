@@ -32,7 +32,7 @@ import { sha256Hex } from '../lib/bootCompile/provenance.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../lib/workerSignature.js';
 import { ensureChannelWithRoot } from '../lib/channels.js';
 import { readAgentServedBootPrompt } from '../api/graphql/schema/resolvers.bootPromptPointer.js';
-import { runAuthContext } from '../lib/auth/runPrincipal.js';
+import { runAuthContext } from '../../auth/lib/auth/runPrincipal.js';
 import type { Context } from '../../core/api/graphql/schema/resolvers.helpers.js';
 import { createServerOnCleanDb } from '../../../shared/test/startServerFixture.js';
 

@@ -26,7 +26,7 @@ import { withAuthorizedTx } from '../../../../auth/api/graphql/schema/authorized
 import { inTaskWriteTx, loadApp, requireWritable, resolveTaskActor, type TaskApp } from '../../../../proj/api/graphql/schema/resolvers.agentTask.js';
 import { lockCallerSession, readActInstruction } from './resolvers.instruction.js';
 import { requireInstructedAct } from '../../../lib/auth/instructedAct.js';
-import { isRunPrincipal } from '../../../lib/auth/runPrincipal.js';
+import { isRunPrincipal } from '../../../../auth/lib/auth/runPrincipal.js';
 import { resolveGrantPerson, resolveGrantReader } from './resolvers.grant.js';
 import { lockWorkersForAssignment } from '../../../lib/agentTasks/workerLock.js';
 import { lockAppManagerMemberships, managesApp } from '../../../lib/auth/appManagement.js';

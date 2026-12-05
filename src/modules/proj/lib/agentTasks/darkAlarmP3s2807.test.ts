@@ -17,7 +17,7 @@ import { getMemoryEncryptionInfo } from '../../../core/lib/nodeCrypto.js';
 import { darkAlarmChain, evaluateDarkWorkers } from '../../../team/lib/agentTasks/darkWorker.js';
 import { pendingTaskWakes } from './taskWakes.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
-import { runAsActor } from '../../../platform/lib/requestActor.js';
+import { runAsActor } from '../../../../shared/lib/requestActor.js';
 
 vi.mock('../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 

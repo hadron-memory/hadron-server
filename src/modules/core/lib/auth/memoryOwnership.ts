@@ -1,5 +1,5 @@
 import type { Prisma } from '../../../../generated/prisma/index.js';
-import { foreignUserHoldingFilter } from '../../../platform/lib/auth/userHolding.js';
+import { foreignUserHoldingFilter } from './userHolding.js';
 
 /**
  * Select a memory whose identity owner is somebody other than the viewer.

@@ -14,7 +14,7 @@ import { generateId } from '../../../../../shared/lib/id.js';
 import { UrnNotQualifiedError } from '../../../lib/urn.js';
 import { AmbiguousLegacyUrnError } from '../../../../../shared/lib/entityRef/errors.js';
 import { mintMemoryUrnV2 } from '../../../lib/mintMemoryUrnV2.js';
-import { isUrnUniqueViolationOf, nextFreeDerivedSlug, retryDerivedSlugRace } from '../../../../platform/lib/derivedSlug.js';
+import { isUrnUniqueViolationOf, nextFreeDerivedSlug, retryDerivedSlugRace } from '../../../lib/derivedSlug.js';
 import { memoryTakenAmong } from '../../../../platform/lib/derivedSlugProbes.js';
 import { generateUniqueHandle, ensureUserHandle, userHandleRoot } from '../../../../auth/lib/userHandle.js';
 import { ensureUserPrincipal } from '../../../../auth/lib/principal/mintPrincipal.js';
@@ -178,7 +178,7 @@ import { deleteMemoryInTx } from './memoryDelete.js';
 import { LIVE_ORG_MEMBERSHIP } from '../../../../auth/lib/auth/liveOrgMembership.js';
 import { refuseBillingMemberRole } from '../../../../auth/lib/auth/billingRole.js';
 import { forbiddenError } from '../../../../../shared/lib/refusals.js';
-import { isUserHolding, userHoldingCreatorMayRead } from '../../../../platform/lib/auth/userHolding.js';
+import { isUserHolding, userHoldingCreatorMayRead } from '../../../lib/auth/userHolding.js';
 import { withFsProjectionRollback } from '../../../lib/fsProjectionRollback.js';
 
 /**

@@ -8,7 +8,7 @@
  */
 import type { Context } from '../../../core/api/graphql/schema/resolvers.helpers.js';
 import { rootTriggerOfRun } from '../../../platform/lib/automation/rootTrigger.js';
-import { RUN_CLIENT_PREFIX, isRunPrincipal } from '../../../platform/lib/auth/runPrincipal.js';
+import { RUN_CLIENT_PREFIX, isRunPrincipal } from '../../../auth/lib/auth/runPrincipal.js';
 
 /** The App columns the arm judges (a structural subset of `TaskApp` and the worker gate's `AppRow`). */
 export type RunTeamApp = { id: string; organizationId: string | null; deletedAt?: Date | null };

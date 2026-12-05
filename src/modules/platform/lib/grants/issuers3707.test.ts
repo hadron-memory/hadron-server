@@ -13,7 +13,7 @@ import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import type { Context } from '../../../../composition/api/graphql/schema/resolvers.js';
 import { PLATFORM_ACTIONS, type ActionDefinition } from './actions.js';
-import { runAsActor } from '../requestActor.js';
+import { runAsActor } from '../../../../shared/lib/requestActor.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../workerSignature.js';
 import { requireActionIssuer, ISSUER_RULES } from './issuers.js';
 

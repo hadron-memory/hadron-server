@@ -3,8 +3,8 @@ import type { Context } from '../../../core/api/graphql/schema/resolvers.helpers
 import { liveReadSnapshotContext } from '../../../auth/api/graphql/schema/authorizedTx.js';
 import { ownBatchSession } from '../../api/graphql/schema/resolvers.deliveryBatch.js';
 import { loadApp } from '../../../proj/api/graphql/schema/resolvers.agentTask.js';
-import { isRunPrincipal } from '../../../platform/lib/auth/runPrincipal.js';
-import { currentActorAmbiguity } from '../../../platform/lib/requestActor.js';
+import { isRunPrincipal } from '../../../auth/lib/auth/runPrincipal.js';
+import { currentActorAmbiguity } from '../../../../shared/lib/requestActor.js';
 import { loadPendingDeliverySummary } from './deliveryBatch.js';
 import { createFooterOmissionReporter, footerFailureReason } from './deliveryPendingDiagnostics.js';
 import { createFooterSlots, FOOTER_MAX_CONCURRENT } from './deliveryPendingSlots.js';

@@ -35,7 +35,7 @@ import { confirmConnect } from '../../../../shared/test/connectInterstitial.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { signJwt } from '../../../auth/auth/index.js';
 import { createToolConnection } from '../../lib/emailClient.js';
-import { runAsActor } from '../../lib/requestActor.js';
+import { runAsActor } from '../../../../shared/lib/requestActor.js';
 import { typeDefs } from '../../../../composition/api/graphql/schema/typeDefs.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
 

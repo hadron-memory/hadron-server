@@ -7,7 +7,7 @@ import type { Organization, User, Agent, App } from '../../../../../generated/pr
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb, createDbAgentOrgGrant } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
-import { runAsActor } from '../../../lib/requestActor.js';
+import { runAsActor } from '../../../../../shared/lib/requestActor.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 
 vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn() }));

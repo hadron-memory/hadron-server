@@ -22,14 +22,14 @@
  * leaves the grant active (cor:acl:140:08). Read only: nothing here admits a write.
  */
 import type { PrismaClient } from '../../../../generated/prisma/index.js';
-import { isRunPrincipal } from '../auth/runPrincipal.js';
+import { isRunPrincipal } from '../../../auth/lib/auth/runPrincipal.js';
 import { isPureAppKeyShape, readsInOwnRight } from '../appMemoryLinks.js';
 import { isAgentInstalled } from '../appAgent.js';
 import { grantLiveSql } from './live.js';
 import { keyHoldsScope } from '../appKeyScopes/scopes.js';
 import { LIVE_ORG_MEMBERSHIP } from '../../../auth/lib/auth/liveOrgMembership.js';
-import { isUserHolding } from '../auth/userHolding.js';
-import { RUN_CLIENT_PREFIX } from '../auth/runPrincipal.js';
+import { isUserHolding } from '../../../core/lib/auth/userHolding.js';
+import { RUN_CLIENT_PREFIX } from '../../../auth/lib/auth/runPrincipal.js';
 import { rootTriggerOfRun } from '../automation/rootTrigger.js';
 import { grantCoversLoc } from './writeGrant.js';
 import { InvalidLocError, validateLoc } from '../../../core/lib/validateLoc.js';

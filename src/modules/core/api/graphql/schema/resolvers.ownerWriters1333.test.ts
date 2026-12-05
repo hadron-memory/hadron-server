@@ -24,7 +24,7 @@ import { waitForLockWaiters } from '../../../../../shared/test/lockWait.js';
 import { createTestableMcpServer } from '../../../../../composition/mcp/server.js';
 import { makeProdRunDeps, runContext } from '../../../../platform/jobs/appRunDeps.js';
 import { testRunAgentId } from '../../../../platform/test/runAgent.js';
-import { runAuthContext } from '../../../../platform/lib/auth/runPrincipal.js';
+import { runAuthContext } from '../../../../auth/lib/auth/runPrincipal.js';
 
 vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
   writeNodeToGit: vi.fn().mockResolvedValue(undefined),

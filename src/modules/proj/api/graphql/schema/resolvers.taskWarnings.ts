@@ -30,7 +30,7 @@ import type { GraphQLResolveInfo } from 'graphql';
 import type { Prisma } from '../../../../../generated/prisma/index.js';
 import { withoutRequestCaches, type Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { appendTaskEvent, eventActor, RECORDED_TASK_WARNING_CODES, type EventActor, type RecordedTaskWarningCode } from '../../../lib/agentTasks/events.js';
-import { currentActor } from '../../../../platform/lib/requestActor.js';
+import { currentActor } from '../../../../../shared/lib/requestActor.js';
 import { loadAvailabilityByFamily } from '../../../lib/agentTasks/availability.js';
 import { loadWorkerCheckStatuses } from '../../../../platform/lib/workerCheckStatus.js';
 import { maySeeWorkerInternals } from '../../../../platform/api/graphql/schema/resolvers.worker.js';

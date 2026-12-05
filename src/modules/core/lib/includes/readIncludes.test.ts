@@ -11,7 +11,7 @@ import { typeDefs } from '../../../../composition/api/graphql/schema/typeDefs.js
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
 import { BROKEN_INCLUDE_NOTICE } from './resolveNodeContent.js';
 import { createTestableMcpServer } from '../../../../composition/mcp/server.js';
-import { compileTemplate } from '../../../platform/lib/template.js';
+import { compileTemplate } from './template.js';
 
 vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
   writeNodeToGit: vi.fn().mockResolvedValue(undefined),

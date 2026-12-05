@@ -1,4 +1,4 @@
-import { embeddingEligibleSql } from '../../../platform/services/embedding/rawChat.js';
+import { embeddingEligibleSql } from './rawChat.js';
 /**
  * 033-rag-vector-retrieval — write-path embedding enqueue + prompt-drain.
  *

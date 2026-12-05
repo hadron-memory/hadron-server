@@ -1,5 +1,5 @@
-import { currentActorAmbiguity } from '../../../platform/lib/requestActor.js';
-import { isRunPrincipal } from '../../../platform/lib/auth/runPrincipal.js';
+import { currentActorAmbiguity } from '../../../../shared/lib/requestActor.js';
+import { isRunPrincipal } from './runPrincipal.js';
 import type { Context } from '../../../core/api/graphql/schema/resolvers.helpers.js';
 
 /** Principal refusals shared by direct-user reads and instructed acts (#2448, #3307). */

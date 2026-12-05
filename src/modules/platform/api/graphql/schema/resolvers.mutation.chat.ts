@@ -1,4 +1,4 @@
-import { isRunPrincipal } from '../../../lib/auth/runPrincipal.js';
+import { isRunPrincipal } from '../../../../auth/lib/auth/runPrincipal.js';
 import { personalOrgAgentLicenseHolds, personalOrgAgentServeAllowed } from '../../../lib/auth/personalOrgAgentInstall.js';
 import { bootPromptRefusal } from '../../../lib/bootPrompt/refusal.js';
 import { chatNotFoundError } from '../../../lib/chatNotFound.js';
@@ -43,7 +43,7 @@ import {
   formatUrn,
   agentSlugFromUrn,
 } from '../../../../core/lib/urn.js';
-import { compileTemplate } from '../../../lib/template.js';
+import { compileTemplate } from '../../../../core/lib/includes/template.js';
 import { chargeRequestServed } from '../../../../core/lib/includes/resolveNodeContent.js';
 import { applyPlatformVariables } from '../../../lib/personaDescription.js';
 import { noWorkerVariables } from '../../../lib/bootPrompt/variables.js';

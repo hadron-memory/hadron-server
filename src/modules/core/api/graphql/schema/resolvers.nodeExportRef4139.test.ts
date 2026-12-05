@@ -19,7 +19,7 @@ import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { memoryAccessFilter } from './resolvers.helpers.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
-import { runAuthContext } from '../../../../platform/lib/auth/runPrincipal.js';
+import { runAuthContext } from '../../../../auth/lib/auth/runPrincipal.js';
 import { testRunAgentId } from '../../../../platform/test/runAgent.js';
 import { drainNodeUsage } from '../../../../analytics/lib/usageRecorder.js';
 import { AmbiguousLegacyUrnError, NodeNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';

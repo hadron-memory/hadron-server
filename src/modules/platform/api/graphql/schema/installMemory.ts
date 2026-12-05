@@ -26,7 +26,7 @@ import { isAppRefResolutionFailure } from '../../../lib/auth/workerRead.js';
 import { resolveAgentRef } from '../../../lib/entityRef/agentRef.js';
 import { AppNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
 import { managesApp } from '../../../lib/auth/appManagement.js';
-import { isRunPrincipal } from '../../../lib/auth/runPrincipal.js';
+import { isRunPrincipal } from '../../../../auth/lib/auth/runPrincipal.js';
 import { lockAuthorityAnchors, type AuthorityAnchor } from '../../../../auth/lib/auth/authorityAnchors.js';
 import { NO_INSTALL_AUDIENCE, installMemoryAudience, isInstallMemoryRow } from '../../../lib/auth/installMemory.js';
 import { lockAgentDefinitionAuthority } from '../../../lib/auth/managedSystemMemory.js';

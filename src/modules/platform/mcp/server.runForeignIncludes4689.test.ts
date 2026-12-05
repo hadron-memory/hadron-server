@@ -21,7 +21,7 @@ import { createTestableMcpServer } from '../../../composition/mcp/server.js';
 import { canReadMemory } from '../../core/mcp/access-control.js';
 import type { AuthContext } from '../../auth/middleware/auth.js';
 import { generateId } from '../../../shared/lib/id.js';
-import { runAuthContext } from '../lib/auth/runPrincipal.js';
+import { runAuthContext } from '../../auth/lib/auth/runPrincipal.js';
 import { captureAutomationPin } from '../lib/automation/pins.js';
 import { setResolutionLimits } from '../../core/lib/includes/resolutionBudget.js';
 import { sessionKeyCache } from '../../core/lib/sessionKeyCache.js';

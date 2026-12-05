@@ -7,7 +7,7 @@ import type { AddressInfo } from 'node:net';
 import { Client, InMemoryTransport } from '@modelcontextprotocol/client';
 import { createMcpServerInstance, createTestableMcpServer } from '../../../../composition/mcp/server.js';
 import { resolvers } from '../../../../composition/api/graphql/schema/resolvers.js';
-import { currentActor, publishActor, publishAmbiguousActor, runAsActor } from '../../../platform/lib/requestActor.js';
+import { currentActor, publishActor, publishAmbiguousActor, runAsActor } from '../../../../shared/lib/requestActor.js';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../platform/lib/workerSignature.js';

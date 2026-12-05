@@ -2,7 +2,7 @@ import { beforeAll, afterAll, beforeEach, describe, expect, it, vi } from 'vites
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
-import { requestActorStorage } from '../../../lib/requestActor.js';
+import { requestActorStorage } from '../../../../../shared/lib/requestActor.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
 import { GRANT_SUBSCRIBE_WORKERS } from '../../../../team/lib/tickers/bounds.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';

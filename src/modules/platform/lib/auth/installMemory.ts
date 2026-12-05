@@ -33,7 +33,7 @@ import { resolveAppInstallation } from '../appInstallations.js';
 import type { Prisma, PrismaClient } from '../../../../generated/prisma/index.js';
 import { managesApp } from './appManagement.js';
 import { participantAppWhere } from './appParticipation.js';
-import { isRunPrincipal } from './runPrincipal.js';
+import { isRunPrincipal } from '../../../auth/lib/auth/runPrincipal.js';
 import { LIVE_ORG_MEMBERSHIP } from '../../../auth/lib/auth/liveOrgMembership.js';
 
 export type InstallPrincipal = {

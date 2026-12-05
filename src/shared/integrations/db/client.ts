@@ -2,7 +2,7 @@ import { poolDatasourceUrl } from './poolUrl.js';
 import { workerReferenceError } from '../../../modules/platform/lib/workerReferenceError.js';
 import { Prisma, PrismaClient } from '../../../generated/prisma/index.js';
 import { generateId } from '../../lib/id.js';
-import { currentActor } from '../../../modules/platform/lib/requestActor.js';
+import { currentActor } from '../../lib/requestActor.js';
 import { ATTRIBUTED_NODE_FIELDS } from '../../../modules/core/lib/nodeRevisionSnapshot.js';
 
 /**

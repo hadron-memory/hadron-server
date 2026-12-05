@@ -259,6 +259,6 @@ describe('regex inventory (hadron-internal#41)', () => {
     ]);
   });
   it('template.ts holds no include-tag literal', () => {
-    expect(regexLiterals('src/modules/platform/lib/template.ts')).toEqual(['/\\{\\{[#^/]?([a-zA-Z0-9_-]+)\\./g']);
+    expect(regexLiterals('src/modules/core/lib/includes/template.ts')).toEqual(['/\\{\\{[#^/]?([a-zA-Z0-9_-]+)\\./g']);
   });
 });

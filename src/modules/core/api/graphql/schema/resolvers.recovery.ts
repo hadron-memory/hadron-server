@@ -8,7 +8,7 @@ import { resolveEdgeRef } from '../../../lib/entityRef/edgeRef.js';
 import { isId as isIdShape } from '../../../../../shared/lib/entityRef/shape.js';
 import { emitNodeUrnV2 } from '../../../lib/urnEmit.js';
 import { decryptNodeFields } from '../../../lib/nodeCrypto.js';
-import { isRunPrincipal } from '../../../../platform/lib/auth/runPrincipal.js';
+import { isRunPrincipal } from '../../../../auth/lib/auth/runPrincipal.js';
 import { lockAuthorityAnchors, type AuthorityAnchor } from '../../../../auth/lib/auth/authorityAnchors.js';
 import { acquireLockSet, ancestorLocs } from '../../../lib/nodeSubtreeLock.js';
 import { assertLocWritable } from '../../../lib/protectedLoc.js';

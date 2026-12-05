@@ -11,7 +11,7 @@ import type { PrismaClient } from '../../../generated/prisma/index.js';
 import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
 import { getAccessibleMemoryIds as gqlAccessibleMemoryIds } from '../api/graphql/schema/resolvers.helpers.js';
 import type { AuthContext } from '../../auth/middleware/auth.js';
-import { textResult } from '../../../composition/mcp/textResult.js';
+import { textResult } from '../../../shared/mcp/textResult.js';
 import { refusalResult } from '../../../composition/mcp/toolError.js';
 import { safeEmitEntityUrnV2 } from './urnResolution.js';
 import {

@@ -1,5 +1,5 @@
 import { taskListDateTime } from '../lib/agentTasks/listDateTime.js';
-import { mcpRequestSessionContext } from '../../platform/mcp/requestSession.js';
+import { mcpRequestSessionContext } from '../../auth/mcp/requestSession.js';
 /**
  * #1705 — agent tasks on the MCP surface (cor:agt:050): create, assign,
  * reassign, start, record progress, finish and cancel a task, read one or a
@@ -33,7 +33,7 @@ import { agentTaskFieldResolvers, taskError } from '../api/graphql/schema/resolv
 import { flushTaskWarningHistory, renderTaskWarnings } from '../api/graphql/schema/resolvers.taskWarnings.js';
 import { agentTaskAlarmFieldResolvers } from '../api/graphql/schema/resolvers.agentTaskAlarms.js';
 import { type AuthContext, validateSessionBinding } from '../../auth/middleware/auth.js';
-import { runAsActor } from '../../platform/lib/requestActor.js';
+import { runAsActor } from '../../../shared/lib/requestActor.js';
 import { UrnNotQualifiedError } from '../../core/lib/urn.js';
 import type { PrismaClient } from '../../../generated/prisma/index.js';
 import { isTrustedRefusal } from '../../../composition/api/graphql/formatError.js';

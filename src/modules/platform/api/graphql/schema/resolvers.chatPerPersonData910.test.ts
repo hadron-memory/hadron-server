@@ -11,7 +11,7 @@ import { cleanDb, chatNodeByLocOrThrow } from '../../../../../shared/test/helper
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { serveEveryAgent } from '../../../test/servedBootPrompt.js';
-import { compileTemplate } from '../../../lib/template.js';
+import { compileTemplate } from '../../../../core/lib/includes/template.js';
 import { buildPrismaMemoryLayer } from '../../../../core/lib/edge-conditions/prisma-memory-layer.js';
 import { computeRevisionStateHash } from '../../../../core/lib/nodeRevisionSnapshot.js';
 import { waitForLockWaitersOfType } from '../../../../../shared/test/lockWait.js';

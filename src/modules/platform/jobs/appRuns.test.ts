@@ -1076,7 +1076,7 @@ describe('setQuotaLimit + ensureQuotaRowsForScope (#510)', () => {
 
 describe('a headless run writes as its agent (#1610)', () => {
   it('executes inside an actor scope carrying AppRun.agentId (#3689: a run without one cannot exist)', async () => {
-    const { currentActor } = await import('../lib/requestActor.js');
+    const { currentActor } = await import('../../../shared/lib/requestActor.js');
     const agent = await db.agent.create({ data: { id: generateId(), urn: 'run-org::run-agent', name: 'run-agent', organizationId: orgId } });
     await db.appAgent.create({ data: { appId, agentId: agent.id } });
     await serveAgentBootPrompt(db, agent.id, 'Run agent boot prompt.');
@@ -1098,7 +1098,7 @@ describe('a headless run writes as its agent (#1610)', () => {
 
   it('a run edit stamps the node with the run\'s user, the same user its revision records (#2176, Brooks P2-1)', async () => {
     const { editorFromAuth } = await import('../../core/lib/nodeRevisionSnapshot.js');
-    const { runAuthContext } = await import('../lib/auth/runPrincipal.js');
+    const { runAuthContext } = await import('../../auth/lib/auth/runPrincipal.js');
     const { createDbOrgAndGraph, createDbNode } = await import('../../../shared/test/helpers.js');
     const { graph } = await createDbOrgAndGraph(db, { orgName: 'run-edit-org', graphName: 'run-edit' });
     const node = await createDbNode(db, { loc: 'note', memoryId: graph.id, content: 'before' });

@@ -10,7 +10,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createTestableMcpServer } from '../../../composition/mcp/server.js';
 import { canReadMemory, canWriteToMemory, explainWriteRefusal } from './access-control.js';
-import { runAuthContext } from '../../platform/lib/auth/runPrincipal.js';
+import { runAuthContext } from '../../auth/lib/auth/runPrincipal.js';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
 import { generateId } from '../../../shared/lib/id.js';

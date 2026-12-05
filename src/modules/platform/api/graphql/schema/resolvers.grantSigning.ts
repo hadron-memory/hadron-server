@@ -28,7 +28,7 @@ import { lockAppManagerMemberships, managesApp } from '../../../lib/auth/appMana
 import { isAppParticipant } from '../../../lib/auth/appParticipantRead.js';
 import type { Prisma } from '../../../../../generated/prisma/index.js';
 import { getGrantForWorker } from '../../../lib/grants/read.js';
-import { currentActor } from '../../../lib/requestActor.js';
+import { currentActor } from '../../../../../shared/lib/requestActor.js';
 import {
   createGrantSigningRequestInTransaction, GrantSigningRefusal, withdrawGrantSigningRequestInTransaction,
 } from '../../../lib/signing/grantRequests.js';

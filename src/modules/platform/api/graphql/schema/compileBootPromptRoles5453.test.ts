@@ -10,7 +10,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb, createDbAppAgent, createDbAppWithKey } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
-import { runAsActor } from '../../../lib/requestActor.js';
+import { runAsActor } from '../../../../../shared/lib/requestActor.js';
 import { withCompileWrite } from '../../../lib/bootPrompt.js';
 import { loadBootPromptPointerOwner, validateBootPromptPointer } from '../../../lib/bootPromptPointer.js';
 import { findEffectiveNodeIdByLoc } from '../../../lib/effectiveSystemMemory.js';

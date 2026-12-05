@@ -8,7 +8,7 @@ import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
-import { compileTemplate } from '../../../platform/lib/template.js';
+import { compileTemplate } from './template.js';
 import { BROKEN_INCLUDE_NOTICE, resolveNodeContent } from './resolveNodeContent.js';
 import { spliceIncludes } from './spliceIncludes.js';
 import { BudgetedWriter, renderBudgeted } from './budgetedWriter.js';

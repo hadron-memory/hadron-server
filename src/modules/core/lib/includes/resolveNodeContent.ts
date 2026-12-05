@@ -1,6 +1,6 @@
 import { memoryAccessFilter, type Context } from '../../api/graphql/schema/resolvers.helpers.js';
 import { isBootPromptRole } from '../../../platform/lib/bootPrompt.js';
-import { compileTemplate } from '../../../platform/lib/template.js';
+import { compileTemplate } from './template.js';
 import { IncludeReadMemo, INCLUDE_LITERAL_NODE_TYPES, spliceIncludes } from './spliceIncludes.js';
 import {
   RequestResolutionBudget, ResolutionBudget, isContentResolutionLimitError, type ResolutionSurface,

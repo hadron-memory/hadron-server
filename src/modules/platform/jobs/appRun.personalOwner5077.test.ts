@@ -26,7 +26,7 @@ import { loadFlowNode, resolveFlowMemory } from '../lib/runner/loadFlowNode.js';
 import { runReadsNode } from '../lib/runner/runAuthoring.js';
 import { resolveRunAiConfig } from '../lib/runner/runAiConfig.js';
 import { captureAutomationPin } from '../lib/automation/pins.js';
-import { runAuthContext } from '../lib/auth/runPrincipal.js';
+import { runAuthContext } from '../../auth/lib/auth/runPrincipal.js';
 import { foreignIncludeReader } from '../../core/lib/includes/foreignIncludeReader.js';
 import { prepareSecretUse } from '../lib/secrets/readClientReveal.js';
 import { admitAndExecuteTool } from '../lib/runner/toolAdmission.js';

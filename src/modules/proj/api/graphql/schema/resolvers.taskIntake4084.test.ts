@@ -16,7 +16,7 @@ import { Client } from 'pg';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
-import { runAsActor } from '../../../../platform/lib/requestActor.js';
+import { runAsActor } from '../../../../../shared/lib/requestActor.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../../platform/lib/workerSignature.js';
 import { formatGraphQLError } from '../../../../../composition/api/graphql/formatError.js';
 import { DEFAULT_OMITTED_PAGE_SIZE, OMITTED_PAGE_SIZE } from '../../../../../composition/api/graphql/admissionComplexity.js';

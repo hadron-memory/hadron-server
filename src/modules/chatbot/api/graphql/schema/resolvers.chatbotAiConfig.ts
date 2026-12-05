@@ -21,7 +21,7 @@ import { resolveChatHomeAgent } from '../../../../platform/lib/chatHomeAgent.js'
 import { managesApp } from '../../../../platform/lib/auth/appManagement.js';
 import { isRefusedPrincipal } from '../../../../auth/lib/auth/requestPrincipal.js';
 import { isStrictOwner } from '../../../../auth/lib/auth/strictOwner.js';
-import { currentActor } from '../../../../platform/lib/requestActor.js';
+import { currentActor } from '../../../../../shared/lib/requestActor.js';
 import { AppNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
 import { resolveAppRef } from '../../../../platform/lib/entityRef/appRef.js';
 import { isAiConfigUrnRef, resolveAiConfigByUrn } from '../../../../platform/lib/entityRef/aiConfigRef.js';

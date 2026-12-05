@@ -1,4 +1,4 @@
-import { isRawChatNode } from '../../platform/services/embedding/rawChat.js';
+import { isRawChatNode } from '../services/embedding/rawChat.js';
 import { randomUUID } from 'node:crypto';
 /**
  * 033-rag-vector-retrieval — embedding worker (interim Postgres-backed queue).

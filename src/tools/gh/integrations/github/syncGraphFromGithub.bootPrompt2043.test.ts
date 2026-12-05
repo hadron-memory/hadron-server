@@ -9,7 +9,7 @@ import { mkdirSync, writeFileSync } from 'fs';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb, createDbOrgAndGraph, makeTmpDir } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
-import { runAsActor } from '../../../../modules/platform/lib/requestActor.js';
+import { runAsActor } from '../../../../shared/lib/requestActor.js';
 import { BOOT_PROMPT_COMPILED_ROLE, BOOT_PROMPT_NODE_TYPE, isBootPromptItselfRole, isBootPromptRole, isBootPromptRuleRole, withCompileWrite } from '../../../../modules/platform/lib/bootPrompt.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../../modules/platform/lib/workerSignature.js';
 import { syncGraphFromGithub, type MemoryWithOrg } from './syncGraphFromGithub.js';
@@ -152,7 +152,7 @@ describe('git sync and boot prompts (#2043)', () => {
     // Until #5453 the requester was saved across the system re-entry (`withSyncCaller`) for the worker-session refusal
     // alone. The refusal is gone and so is the carrier: the sync runs as the system, whoever asked.
     const bootPrompt = await import('../../../../modules/platform/lib/bootPrompt.js');
-    const { runAsSystem } = await import('../../../../modules/platform/lib/requestActor.js');
+    const { runAsSystem } = await import('../../../../shared/lib/requestActor.js');
     expect('withSyncCaller' in bootPrompt).toBe(false);
     const seen = await runAsActor({ workerId: 'w-1', agentId: null }, async () => {
       const outside = bootPrompt.boundWorkerId();

@@ -14,7 +14,7 @@ import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { ensureChannelWithRoot } from '../../../lib/channels.js';
-import { runAsActor } from '../../../lib/requestActor.js';
+import { runAsActor } from '../../../../../shared/lib/requestActor.js';
 import { raisePostLimitAlarm } from '../../../../proj/lib/agentTasks/postLimit.js';
 import { pendingTaskWakes } from '../../../../proj/lib/agentTasks/taskWakes.js';
 import { type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';

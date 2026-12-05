@@ -12,7 +12,7 @@ import { join } from 'node:path';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
-import { emptyActor, publishActor, publishUser, requestActorStorage, runAsSystem } from '../../../lib/requestActor.js';
+import { emptyActor, publishActor, publishUser, requestActorStorage, runAsSystem } from '../../../../../shared/lib/requestActor.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';

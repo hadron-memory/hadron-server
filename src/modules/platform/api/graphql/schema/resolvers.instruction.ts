@@ -5,8 +5,8 @@ import { lockWorkersForAssignment } from '../../../lib/agentTasks/workerLock.js'
 import { appendCredentialInstructionEvent, type CredentialAct } from '../../../../proj/lib/agentTasks/events.js';
 import { withAuthorizedTx } from '../../../../auth/api/graphql/schema/authorizedTx.js';
 import type { Prisma } from '../../../../../generated/prisma/index.js';
-import { currentActor, currentActorAmbiguity } from '../../../lib/requestActor.js';
-import { isRunPrincipal } from '../../../lib/auth/runPrincipal.js';
+import { currentActor, currentActorAmbiguity } from '../../../../../shared/lib/requestActor.js';
+import { isRunPrincipal } from '../../../../auth/lib/auth/runPrincipal.js';
 import { resolveTaskRef, mayReadAppTasks } from '../../../../proj/api/graphql/schema/resolvers.agentTask.js';
 import { readableInstructionMessageApp } from './resolvers.teamChat.js';
 

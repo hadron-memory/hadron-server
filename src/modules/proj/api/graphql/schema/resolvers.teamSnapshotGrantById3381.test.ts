@@ -9,7 +9,7 @@ import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../../platform/lib/workerSignature.js';
-import { requestActorStorage, runAsActor } from '../../../../platform/lib/requestActor.js';
+import { requestActorStorage, runAsActor } from '../../../../../shared/lib/requestActor.js';
 import { registerAutomationTeamSnapshotGrantTools } from '../../../mcp/automationTeamSnapshotGrantTools.js';
 import { createMcpServerInstance } from '../../../../../composition/mcp/server.js';
 import { formatGraphQLError } from '../../../../../composition/api/graphql/formatError.js';
