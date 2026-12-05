@@ -1,4 +1,4 @@
-import { mcpRequestSessionContext } from '../../auth/lib/auth/requestSession.js';
+import { mcpRequestSessionContext } from '../../auth/mcp/requestSession.js';
 /**
  * #2022 (S6) — stop signals on the MCP surface (cor:agt:090): set, lift and list. Each tool is a thin call into the
  * SAME resolvers GraphQL serves (`resolvers.stopSignal.ts`), so the gates and refusal codes are one.

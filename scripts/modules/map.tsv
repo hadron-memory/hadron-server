@@ -2691,7 +2691,7 @@ src/modules/platform/mcp/grantTools.ts	platform
 src/modules/platform/mcp/hadronMcpServer.test.ts	platform
 src/modules/platform/mcp/itemCeilingCoverage3343.test.ts	platform
 src/modules/platform/mcp/questionTools.ts	platform
-src/modules/auth/lib/auth/requestSession.ts	auth
+src/modules/auth/mcp/requestSession.ts	auth
 src/modules/platform/mcp/runSystemMemory3233.test.ts	platform
 src/modules/platform/mcp/secretTools.ts	platform
 src/modules/platform/mcp/server.activeOrg.test.ts	platform

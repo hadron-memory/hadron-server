@@ -1,4 +1,4 @@
-import { mcpRequestSessionContext } from '../../auth/lib/auth/requestSession.js';
+import { mcpRequestSessionContext } from '../../auth/mcp/requestSession.js';
 /**
  * #1747 — tickers on the MCP surface (cor:agt:080; plan
  * hrn:node:hadronmemory.com:hadron-server:design:named-heartbeats §6.2): list,

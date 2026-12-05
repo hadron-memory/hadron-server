@@ -1,5 +1,5 @@
 import { taskListDateTime } from '../lib/agentTasks/listDateTime.js';
-import { mcpRequestSessionContext } from '../../auth/lib/auth/requestSession.js';
+import { mcpRequestSessionContext } from '../../auth/mcp/requestSession.js';
 /**
  * #1705 — agent tasks on the MCP surface (cor:agt:050): create, assign,
  * reassign, start, record progress, finish and cancel a task, read one or a
