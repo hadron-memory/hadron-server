@@ -4,11 +4,11 @@
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { compileTemplate } from './template.js';
-import { BROKEN_INCLUDE_NOTICE } from '../../core/lib/includes/spliceIncludes.js';
-import * as guardModule from '../../core/lib/includes/literalGuard.js';
+import { BROKEN_INCLUDE_NOTICE } from './spliceIncludes.js';
+import * as guardModule from './literalGuard.js';
 
-vi.mock('../../core/lib/includes/literalGuard.js', async importOriginal => {
-  const real = await importOriginal<typeof import('../../core/lib/includes/literalGuard.js')>();
+vi.mock('./literalGuard.js', async importOriginal => {
+  const real = await importOriginal<typeof import('./literalGuard.js')>();
   return { ...real, makeLiteralGuard: vi.fn(real.makeLiteralGuard) };
 });
 

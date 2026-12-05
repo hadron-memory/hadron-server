@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { readFileSync, readdirSync } from 'fs';
 import { fileURLToPath } from 'url';
 import { computeApprovalHash } from '../approvalHash.js';
-import { runAsActor } from '../../../platform/lib/requestActor.js';
+import { runAsActor } from '../../../../shared/lib/requestActor.js';
 import { assertNotCommentWrite, authorKeyOf, parseAuthorKey, validateBody, validateQuote, type CommentRefusalCode } from './index.js';
 
 const read = (rel: string) => readFileSync(fileURLToPath(new URL(rel, import.meta.url)), 'utf8');

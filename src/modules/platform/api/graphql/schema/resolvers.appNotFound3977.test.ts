@@ -11,7 +11,7 @@ import { GraphQLError } from 'graphql';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
-import { runAuthContext } from '../../../lib/auth/runPrincipal.js';
+import { runAuthContext } from '../../../../auth/lib/auth/runPrincipal.js';
 import { formatGraphQLError as formatError } from '../../../../../composition/api/graphql/formatError.js';
 import { resolveAppRef } from '../../../lib/entityRef/appRef.js';
 import { AmbiguousLegacyUrnError } from '../../../../../shared/lib/entityRef/errors.js';

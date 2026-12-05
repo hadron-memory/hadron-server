@@ -1,7 +1,7 @@
 import { GraphQLError } from 'graphql';
 import { type Context, isPlatformAdmin } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { withAuthorizedTx } from './authorizedTx.js';
-import { isRunPrincipal } from '../../../../platform/lib/auth/runPrincipal.js';
+import { isRunPrincipal } from '../../../lib/auth/runPrincipal.js';
 import { configFence, seedRateConfig, validatePolicy } from '../../../lib/rateLimit/index.js';
 import { RATE_CLASSES, type FieldClass, type EnforcementMode } from '../../../lib/rateLimit/config.js';
 import { generateId } from '../../../../../shared/lib/id.js';

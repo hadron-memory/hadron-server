@@ -21,7 +21,7 @@ import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb, createDbAppWithKey } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { drainNodeUsage, recordNodeUsage, usageAppKeyOf } from '../../../lib/usageRecorder.js';
-import { requestActorStorage } from '../../../../platform/lib/requestActor.js';
+import { requestActorStorage } from '../../../../../shared/lib/requestActor.js';
 import { ApolloServer } from '@apollo/server';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';

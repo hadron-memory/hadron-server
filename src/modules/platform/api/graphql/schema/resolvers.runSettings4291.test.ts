@@ -16,7 +16,7 @@ import { generateId } from '../../../../../shared/lib/id.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
 import { launchedAs, loadWorkerWorkStates, matchQueuedTasks } from '../../../../proj/lib/agentTasks/matcher.js';
 import { startDesiredWorkers } from '../../../../team/lib/desiredState/desiredStart.js';
-import { runAsActor } from '../../../lib/requestActor.js';
+import { runAsActor } from '../../../../../shared/lib/requestActor.js';
 import { serveEveryAgent } from '../../../test/servedBootPrompt.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { joinHostForKey } from '../../../../team/test/agentTeamHost.js';

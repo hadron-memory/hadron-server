@@ -20,7 +20,7 @@ import { generateId } from '../../../../shared/lib/id.js';
 import type { AuthContext } from '../../../auth/middleware/auth.js';
 import { canReadMemory, canWriteToMemory } from '../../../core/mcp/access-control.js';
 import { ensureAgentSubscription } from '../../controller/operations/ensureAgentSubscription.js';
-import { runAuthContext } from '../../lib/auth/runPrincipal.js';
+import { runAuthContext } from '../../../auth/lib/auth/runPrincipal.js';
 
 beforeEach(async () => {
   await cleanDb(db);

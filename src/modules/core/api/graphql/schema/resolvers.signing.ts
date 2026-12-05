@@ -8,7 +8,7 @@ import { resolveNodeRefForCaller } from './resolvers.nodeRefAccess.js';
 import { resolveNodeUrnField, resolveRevisionEditor } from '../../../../../composition/api/graphql/schema/resolvers.types.js';
 import { withAuthorizedMemoryTx } from '../../../../auth/api/graphql/schema/authorizedTx.js';
 import { NodeNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
-import { currentActor } from '../../../../platform/lib/requestActor.js';
+import { currentActor } from '../../../../../shared/lib/requestActor.js';
 import {
   createSigningRequestInTransaction, effectiveRequestState, SigningRefusal, withdrawSigningRequestInTransaction,
   type SigningRequester,

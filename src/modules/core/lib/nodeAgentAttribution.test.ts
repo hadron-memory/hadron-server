@@ -5,7 +5,7 @@ import type { Request } from 'express';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
 import { generateId } from '../../../shared/lib/id.js';
-import { currentActor, emptyActor, requestActorStorage, runAsActor } from '../../platform/lib/requestActor.js';
+import { currentActor, emptyActor, requestActorStorage, runAsActor } from '../../../shared/lib/requestActor.js';
 import { clearNodeAuthorship } from './nodeAuthorship.js';
 import { mintUserApiKey, resolveAuthContext } from '../../auth/middleware/auth.js';
 import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';

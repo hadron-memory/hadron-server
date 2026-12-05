@@ -13,7 +13,7 @@ import { Prisma } from '../../../generated/prisma/index.js';
 import { db, MODELS_WITHOUT_ID } from './client.js';
 import { cleanDb } from '../../test/helpers.js';
 import { generateId } from '../../lib/id.js';
-import { runAsActor } from '../../../modules/platform/lib/requestActor.js';
+import { runAsActor } from '../../lib/requestActor.js';
 import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../modules/platform/lib/workerSignature.js';
 

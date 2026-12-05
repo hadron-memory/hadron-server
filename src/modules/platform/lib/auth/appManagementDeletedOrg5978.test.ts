@@ -16,7 +16,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
-import { requestActorStorage, emptyActor } from '../requestActor.js';
+import { requestActorStorage, emptyActor } from '../../../../shared/lib/requestActor.js';
 import { managesApp, managesAppBatch } from './appManagement.js';
 import { installMemoryAudience } from './installMemory.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';

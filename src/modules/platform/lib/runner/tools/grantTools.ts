@@ -12,7 +12,7 @@
 import { GraphQLError } from 'graphql';
 import { composeGrantUrn } from '../../entityRef/grantRef.js';
 import { listGrantsForRunAgent, type GrantView } from '../../grants/read.js';
-import { isRunPrincipal } from '../../auth/runPrincipal.js';
+import { isRunPrincipal } from '../../../../auth/lib/auth/runPrincipal.js';
 import { createGrantForRun } from '../../../api/graphql/schema/resolvers.grantCreate.js';
 import { withdrawGrantForRun } from '../../../api/graphql/schema/resolvers.grantManage.js';
 import { signingSurfacePolicy } from '../../../../auth/lib/signing/surface.js';

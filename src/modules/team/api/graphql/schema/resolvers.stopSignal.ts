@@ -37,7 +37,7 @@ import { eventActor } from '../../../../proj/lib/agentTasks/events.js';
 import type { ActInstruction } from '../../../../platform/lib/auth/instructedAct.js';
 import { matchAfterChange } from '../../../../proj/lib/agentTasks/matcher.js';
 import { keyHostId, recordHostKeyUse } from '../../../lib/hostOperations/hostKey.js';
-import { currentActor } from '../../../../platform/lib/requestActor.js';
+import { currentActor } from '../../../../../shared/lib/requestActor.js';
 import { lockStopFence, isLive, coveringSignals, SIGNAL_COLUMNS, type StopLevel, type StopScope, type StopSignal } from '../../../lib/stopSignals/state.js';
 import { liftStopSignal, setStopSignal } from '../../../lib/stopSignals/lifecycle.js';
 import { unservedStopLanes } from '../../../lib/stopSignals/delivery.js';

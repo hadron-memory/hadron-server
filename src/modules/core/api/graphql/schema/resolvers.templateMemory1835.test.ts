@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb, createDbNode } from '../../../../../shared/test/helpers.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-import { compileTemplate } from '../../../../platform/lib/template.js';
+import { compileTemplate } from '../../../lib/includes/template.js';
 import { chatScopeAccessFilter } from '../../../../platform/api/graphql/schema/chat-scope.js';
 import { BROKEN_INCLUDE_NOTICE as N } from '../../../lib/includes/spliceIncludes.js';
 

@@ -46,8 +46,8 @@ async function afterProbe(minted: string): Promise<void> {
   if (b) await b.wait();
 }
 
-vi.mock('../../../lib/derivedSlug.js', async (original) => {
-  const m = await original<typeof import('../../../lib/derivedSlug.js')>();
+vi.mock('../../../../core/lib/derivedSlug.js', async (original) => {
+  const m = await original<typeof import('../../../../core/lib/derivedSlug.js')>();
   return {
     ...m,
     nextFreeDerivedSlug: async (...args: unknown[]) => {

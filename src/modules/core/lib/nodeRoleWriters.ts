@@ -64,7 +64,7 @@ import { Prisma } from '../../../generated/prisma/index.js';
 import type { Context } from '../api/graphql/schema/resolvers.helpers.js';
 import { isAuthorizationDenial, requireMemoryManageAccess } from '../api/graphql/schema/resolvers.helpers.js';
 import { lockMemoryConfigShared, resolveNodeRoleRule } from './governedRole.js';
-import { isRunPrincipal } from '../../platform/lib/auth/runPrincipal.js';
+import { isRunPrincipal } from '../../auth/lib/auth/runPrincipal.js';
 
 /** The caller facts the audience needs; a GraphQL `Context` and an MCP `AuthContext` both carry them. */
 export type RoleWriterPrincipal = Pick<Context,

@@ -1,4 +1,4 @@
-import { isUrnUniqueViolationOf, retryDerivedSlugRace } from '../../../lib/derivedSlug.js';
+import { isUrnUniqueViolationOf, retryDerivedSlugRace } from '../../../../core/lib/derivedSlug.js';
 import { resolveAppInstallation, listAppInstallations } from '../../../lib/appInstallations.js';
 /**
  * App-scoped memory mutations — add a memory to an App.
@@ -34,7 +34,7 @@ import { resolveAppInstallation, listAppInstallations } from '../../../lib/appIn
  */
 import { GraphQLError } from 'graphql';
 import { authorizationDenied } from '../../../../auth/lib/auth/authorizationDenied.js';
-import { isRunPrincipal } from '../../../lib/auth/runPrincipal.js';
+import { isRunPrincipal } from '../../../../auth/lib/auth/runPrincipal.js';
 import { admitOperationRate } from '../../../../auth/lib/rateLimit/index.js';
 import { transportRateIdentity } from '../../../../auth/lib/rateLimit/identity.js';
 import { generateId } from '../../../../../shared/lib/id.js';

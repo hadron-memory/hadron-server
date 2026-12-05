@@ -11,7 +11,7 @@ import { generateId } from '../../../../../shared/lib/id.js';
 import { upsertPlatformActions } from '../../../lib/grants/actions.js';
 import { createPendingGrant } from '../../../lib/grants/create.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
-import { runAsActor } from '../../../lib/requestActor.js';
+import { runAsActor } from '../../../../../shared/lib/requestActor.js';
 import { insertSoftPasskey, softPasskey } from '../../../../auth/test/softPasskey.js';
 import { createGrantSigningRequestInTransaction } from '../../../lib/signing/grantRequests.js';
 import { openGrantProofCeremony, proveForGrantSigning, currentGrantSigningChallenge, completeGrantSigning } from '../../../lib/signing/grantCeremony.js';
@@ -20,7 +20,7 @@ import { openSecretProof, proveSecretChange, completeSecretChange } from '../../
 import { secretSweepTick } from '../../../jobs/secretSweep.js';
 import { changeSnapshot, stageSecretChange } from '../../../lib/secrets/changeRequests.js';
 import { sweepSecretAutoDelete } from '../../../lib/secrets/autoDelete.js';
-import { RUN_CLIENT_PREFIX } from '../../../lib/auth/runPrincipal.js';
+import { RUN_CLIENT_PREFIX } from '../../../../auth/lib/auth/runPrincipal.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 
 const RP = 'example.test', ORIGIN = 'https://sign.example.test';

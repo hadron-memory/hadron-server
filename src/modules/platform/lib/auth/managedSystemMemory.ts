@@ -5,7 +5,7 @@
 import type { Prisma, PrismaClient } from '../../../../generated/prisma/index.js';
 import { lockAuthorityAnchors } from '../../../auth/lib/auth/authorityAnchors.js';
 import { LIVE_ORG_MEMBERSHIP } from '../../../auth/lib/auth/liveOrgMembership.js';
-import { isRunPrincipal } from './runPrincipal.js';
+import { isRunPrincipal } from '../../../auth/lib/auth/runPrincipal.js';
 import { memoryIdFilter, type OnlyMemoryIds } from '../../../core/lib/auth/memoryIdScope.js';
 
 export async function getManagedSystemMemoryIds(

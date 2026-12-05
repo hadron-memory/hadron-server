@@ -63,7 +63,7 @@ import {
 } from './resolvers.agentTask.js';
 import { loadWorkersActivity } from '../../../../platform/api/graphql/schema/resolvers.worker.js';
 import { isId } from '../../../../../shared/lib/entityRef/shape.js';
-import { currentActor } from '../../../../platform/lib/requestActor.js';
+import { currentActor } from '../../../../../shared/lib/requestActor.js';
 import {
   appendAvailabilityEvent,
   eventActor,
@@ -81,7 +81,7 @@ import { RELAUNCH_ALARM_DEFAULT_MINUTES, RELAUNCH_ALARM_MAX_MINUTES, RELAUNCH_AL
 import { withRosterAppRead } from './resolvers.agentTaskMatching.js';
 import { appKeyCaller } from '../../../../platform/lib/appKeyScopes/scopes.js';
 import { countListOrOne, recordedKeyCall } from '../../../../team/lib/hostOperations/hostKey.js';
-import { isRunPrincipal } from '../../../../platform/lib/auth/runPrincipal.js';
+import { isRunPrincipal } from '../../../../auth/lib/auth/runPrincipal.js';
 import { applyTeamReadStatementBudget, isPrismaBusyExhaustion, TeamReadBusyError } from '../../../lib/agentTasks/teamReadBudget.js';
 import {
   HOST_LAPSE_CHECK_INS_DEFAULT,

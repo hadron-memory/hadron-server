@@ -1,5 +1,5 @@
 import type { Prisma } from '../../../../generated/prisma/index.js';
-import { isRunPrincipal } from './runPrincipal.js';
+import { isRunPrincipal } from '../../../auth/lib/auth/runPrincipal.js';
 
 /**
  * A per-user chat "holding" (cor:cht:010:02, ruling 0226 and Holger's 2026-11-27 decision "User only", which supersedes ruling 0232 Q1;

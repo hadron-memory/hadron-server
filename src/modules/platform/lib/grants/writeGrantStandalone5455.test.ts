@@ -10,7 +10,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
-import { runAuthContext } from '../auth/runPrincipal.js';
+import { runAuthContext } from '../../../auth/lib/auth/runPrincipal.js';
 import { upsertPlatformActions } from './actions.js';
 import { userlessRunHoldsMemoryWriteGrant } from './writeGrant.js';
 import { activeMemoryWriteGrant } from '../../test/appGrants5404.js';

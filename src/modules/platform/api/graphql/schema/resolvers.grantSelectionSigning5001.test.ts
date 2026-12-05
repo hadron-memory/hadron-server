@@ -19,7 +19,7 @@ import { USER_API_KEY_PREFIX, hashUserApiKey } from '../../../../auth/middleware
 import { DB_NOW, dropTestActions, insertGrant, insertGrantUnguarded, raw, seedWorld, type World } from '../../../lib/grants/grantFixtures3668.js';
 import { grantTermsFromRow, grantTermsHash } from '../../../lib/grants/terms.js';
 import { GRANT_SELECTION_CAP } from '../../../lib/signing/grantSelectionPayload.js';
-import { runAsActor } from '../../../lib/requestActor.js';
+import { runAsActor } from '../../../../../shared/lib/requestActor.js';
 import { deploymentSchema } from '../../../../../composition/api/graphql/schema/deploymentSchema.js';
 import { formatGraphQLError } from '../../../../../composition/api/graphql/formatError.js';
 import type { Context } from '../../../../../composition/api/graphql/schema/resolvers.js';

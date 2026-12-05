@@ -16,7 +16,7 @@ import { startWorkerSessionGql } from '../test/startWorkerSessionGql.js';
 import { serveAgentBootPrompt } from '../test/servedBootPrompt.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../lib/workerSignature.js';
 import { generateId } from '../../../shared/lib/id.js';
-import { runAsActor } from '../lib/requestActor.js';
+import { runAsActor } from '../../../shared/lib/requestActor.js';
 import { questionDataSchema } from '../lib/questions/codec.js';
 import { mintUserApiKey, type AuthContext } from '../../auth/middleware/auth.js';
 import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';

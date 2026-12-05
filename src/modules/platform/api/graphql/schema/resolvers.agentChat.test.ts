@@ -1,4 +1,4 @@
-import { isRawChatNode } from '../../../services/embedding/rawChat.js';
+import { isRawChatNode } from '../../../../core/services/embedding/rawChat.js';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { BROKEN_INCLUDE_NOTICE as N } from '../../../../core/lib/includes/spliceIncludes.js';
 import { db } from '../../../../../shared/integrations/db/client.js';

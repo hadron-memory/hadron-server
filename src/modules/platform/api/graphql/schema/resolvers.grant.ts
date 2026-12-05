@@ -6,12 +6,12 @@
  */
 import { appKeyCaller } from '../../../lib/appKeyScopes/scopes.js';
 import { requirePersonAsThemselves } from '../../../../auth/lib/auth/personAsThemselves.js';
-import { isRunPrincipal } from '../../../lib/auth/runPrincipal.js';
+import { isRunPrincipal } from '../../../../auth/lib/auth/runPrincipal.js';
 import { getGrantForWorker, isManagerAudience, isPersonAudience, listGrantsForPerson, listGrantsForWorker, type GrantReader, type GrantView } from '../../../lib/grants/read.js';
 import { composeGrantUrn, resolveGrantRef } from '../../../lib/entityRef/grantRef.js';
 import { refNamesNothing } from '../../../../../shared/lib/entityRef/refNamesNothing.js';
 import { UrnNotQualifiedError, UrnParseError } from '../../../../core/lib/urn.js';
-import { currentActor } from '../../../lib/requestActor.js';
+import { currentActor } from '../../../../../shared/lib/requestActor.js';
 import { loadGrantSignatureStatuses, type GrantSignatureStatusView, type GrantSignatureView } from '../../../lib/signing/grantStatus.js';
 import { clampListTake, recordedKeyRead, type Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { countListOrOne } from '../../../../team/lib/hostOperations/hostKey.js';

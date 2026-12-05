@@ -20,7 +20,7 @@ import { waitForLockWaiters } from '../../../../shared/test/lockWait.js';
 import { upsertAbstractVector } from '../../services/embedding/vectors.js';
 import { restampFailedEmbeddings } from '../../services/embedding/enqueue.js';
 import { endApprovalsOnEncryptedEntry } from '../../lib/nodeApproval.js';
-import { RAW_CHAT_TURN_LOC_PATTERN } from '../../../platform/services/embedding/rawChat.js';
+import { RAW_CHAT_TURN_LOC_PATTERN } from '../../services/embedding/rawChat.js';
 
 const run = promisify(execFile);
 const FILE = resolve('prisma/migrations/20261025030000_scrub_mistagged_node_embeddings/migration.sql');

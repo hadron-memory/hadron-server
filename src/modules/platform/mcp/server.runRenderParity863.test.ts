@@ -19,7 +19,7 @@ import { canReadMemory } from '../../core/mcp/access-control.js';
 import type { AuthContext } from '../../auth/middleware/auth.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { deriveEdgeLoc } from '../../core/lib/edgeLoc.js';
-import { compileTemplate } from '../lib/template.js';
+import { compileTemplate } from '../../core/lib/includes/template.js';
 import { setResolutionLimits } from '../../core/lib/includes/resolutionBudget.js';
 
 vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));

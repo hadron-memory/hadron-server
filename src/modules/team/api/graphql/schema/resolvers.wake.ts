@@ -19,7 +19,7 @@ import { actorManagesApp, loadApp, resolveParticipatedApp, resolveTaskActor, tas
 import { admitInstructedRead, readActInstruction, requireInstructedActKeepingRuns } from '../../../../platform/api/graphql/schema/resolvers.instruction.js';
 import { appendManagerInstructionEvent } from '../../../../proj/lib/agentTasks/events.js';
 import type { ActInstruction } from '../../../../platform/lib/auth/instructedAct.js';
-import { currentActor } from '../../../../platform/lib/requestActor.js';
+import { currentActor } from '../../../../../shared/lib/requestActor.js';
 import { resolveAppRef } from '../../../../platform/lib/entityRef/appRef.js';
 import { resolveWorkerRef } from '../../../../platform/lib/entityRef/workerRef.js';
 import { computeDueWakes } from '../../../lib/tickers/dueWakes.js';

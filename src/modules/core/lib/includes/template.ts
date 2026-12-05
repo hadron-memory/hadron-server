@@ -1,16 +1,16 @@
-import { spliceIncludes, type SpliceOptions } from '../../core/lib/includes/spliceIncludes.js';
-import { LiteralGuardCollision, makeLiteralGuard, restoreLiteralTags } from '../../core/lib/includes/literalGuard.js';
-import { ResolutionBudget, isContentResolutionLimitError } from '../../core/lib/includes/resolutionBudget.js';
-import { renderBudgeted } from '../../core/lib/includes/budgetedWriter.js';
-import type { PrismaClient } from '../../../generated/prisma/index.js';
-import { decryptNodeFields } from '../../core/lib/nodeCrypto.js';
-import { sessionKeyCache } from '../../core/lib/sessionKeyCache.js';
+import { spliceIncludes, type SpliceOptions } from './spliceIncludes.js';
+import { LiteralGuardCollision, makeLiteralGuard, restoreLiteralTags } from './literalGuard.js';
+import { ResolutionBudget, isContentResolutionLimitError } from './resolutionBudget.js';
+import { renderBudgeted } from './budgetedWriter.js';
+import type { PrismaClient } from '../../../../generated/prisma/index.js';
+import { decryptNodeFields } from '../nodeCrypto.js';
+import { sessionKeyCache } from '../sessionKeyCache.js';
 import {
   DATA_HOST_MEMORY_SELECT,
   declaredMemoryWideFields,
   isMultiHumanChatHost,
   multiHumanDataView,
-} from '../../core/lib/memoryDataView.js';
+} from '../memoryDataView.js';
 
 /**
  * Compile a Mustache template against node data.

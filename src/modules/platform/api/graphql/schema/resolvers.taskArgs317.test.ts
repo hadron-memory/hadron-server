@@ -17,7 +17,7 @@ import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { composeNodeUrn } from '../../../../core/lib/urn.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-import { RUN_CLIENT_PREFIX } from '../../../lib/auth/runPrincipal.js';
+import { RUN_CLIENT_PREFIX } from '../../../../auth/lib/auth/runPrincipal.js';
 import { generateDataKey } from '../../../../../shared/lib/crypto.js';
 import { encryptNodeFieldsWithKey } from '../../../../core/lib/nodeCrypto.js';
 import { sessionKeyCache } from '../../../../core/lib/sessionKeyCache.js';

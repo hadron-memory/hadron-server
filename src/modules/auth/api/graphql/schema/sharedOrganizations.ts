@@ -1,6 +1,6 @@
 import { Prisma } from '../../../../../generated/prisma/index.js';
 import { LIVE_ORG_MEMBERSHIP } from '../../../lib/auth/liveOrgMembership.js';
-import { isRunPrincipal } from '../../../../platform/lib/auth/runPrincipal.js';
+import { isRunPrincipal } from '../../../lib/auth/runPrincipal.js';
 import { clampListTake, type Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 
 type OrganizationSummary = { id: string; name: string; urn: string };

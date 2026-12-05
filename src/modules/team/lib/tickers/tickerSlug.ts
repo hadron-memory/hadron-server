@@ -8,7 +8,7 @@
 // arbitrates; a concurrent create re-runs this on P2002.
 
 import { workerSlugCandidate } from '../../../platform/lib/workerSlug.js';
-import { isReservedSlug } from '../../../platform/lib/derivedSlug.js';
+import { isReservedSlug } from '../../../core/lib/derivedSlug.js';
 import { deriveSlugFromName } from '../../../core/lib/urn.js';
 
 export const TICKER_SLUG_FALLBACK = 'ticker';

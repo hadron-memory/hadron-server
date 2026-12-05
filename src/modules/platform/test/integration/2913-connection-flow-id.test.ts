@@ -27,7 +27,7 @@ import { createToolConnection, deleteToolConnection } from '../../lib/emailClien
 import { ApolloServer } from '@apollo/server';
 import { typeDefs } from '../../../../composition/api/graphql/schema/typeDefs.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
-import { runAsActor } from '../../lib/requestActor.js';
+import { runAsActor } from '../../../../shared/lib/requestActor.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../lib/workerSignature.js';
 

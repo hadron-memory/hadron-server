@@ -9,7 +9,7 @@
 // headless read and no worker carries its holder's right on one (cor:dmo:050:12,
 // Vera's R9 on #3322).
 
-import { currentActor } from '../../../lib/requestActor.js';
+import { currentActor } from '../../../../../shared/lib/requestActor.js';
 import { isRefusedPrincipal } from '../../../../auth/lib/auth/requestPrincipal.js';
 export { isRefusedPrincipal } from '../../../../auth/lib/auth/requestPrincipal.js';
 import { managesAppBatch } from '../../../lib/auth/appManagement.js';

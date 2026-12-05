@@ -4,7 +4,7 @@ import { configSelection } from '../../../lib/automation/identities.js';
 import { GraphQLError } from 'graphql';
 import { captureAutomationPin, storedAutomationPin, parseAutomationPin, AutomationPinError, type AutomationPinFormat } from '../../../lib/automation/pins.js';
 import { approvalDepth, headlineOf, summarizeAutomation, type TriggerFacts } from '../../../lib/automation/approvalSummary.js';
-import { runAuthContext, isRunPrincipal } from '../../../lib/auth/runPrincipal.js';
+import { runAuthContext, isRunPrincipal } from '../../../../auth/lib/auth/runPrincipal.js';
 import { isStrictOwner } from '../../../../auth/lib/auth/strictOwner.js';
 import { hasAppRelationship } from '../../../lib/auth/appRelationship.js';
 import { workerBoundActor } from '../../../lib/grants/triggerGrant.js';

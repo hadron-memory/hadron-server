@@ -786,7 +786,7 @@ describe('syncGraphFromGithub', () => {
   });
 
   it('runs as the system inside a worker request: node and revision both name no worker or agent (#1658 review)', async () => {
-    const { runAsActor } = await import('../../../../modules/platform/lib/requestActor.js');
+    const { runAsActor } = await import('../../../../shared/lib/requestActor.js');
     const actor = { workerId: 'w-requester', agentId: 'a-requester' };
     const nodeId = 'aaaa000000000000000000000000001658';
     const dir = join(mockSources, 'test-org', 'test/repo', 'nodeAttr');

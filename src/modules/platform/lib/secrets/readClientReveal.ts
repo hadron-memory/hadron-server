@@ -24,7 +24,7 @@ import { isStoreFault } from './storeFault.js';
 import { currentAppSecretValue, lockSecretRow, recordSecretEvent, secretActorOf } from './appSecrets.js';
 import { judgeSecretReadClientIssuer, SECRET_READ_CLIENT_SUPERSEDED } from './readClientIssuer.js';
 import { isAppParticipant } from '../auth/appParticipantRead.js';
-import { isRunPrincipal } from '../auth/runPrincipal.js';
+import { isRunPrincipal } from '../../../auth/lib/auth/runPrincipal.js';
 import { authorizationDenied } from '../../../auth/lib/auth/authorizationDenied.js';
 import { isOwnedBy, orgIdOf, requireOwnerRefOf } from '../../../auth/lib/owner.js';
 

@@ -8,7 +8,7 @@
  * Hand-run: never scheduled, never part of a migration, no GraphQL / MCP / CLI / portal surface. Running it against production
  * needs its own recorded grant per run (S2 the measure, S3 the cleanup); this file's merge permits neither.
  *
- * WHAT IS RAW: the landed guard's own predicate, `NOT embeddingEligibleSql('n')` (`src/modules/platform/services/embedding/rawChat.ts`), never a second
+ * WHAT IS RAW: the landed guard's own predicate, `NOT embeddingEligibleSql('n')` (`src/modules/core/services/embedding/rawChat.ts`), never a second
  * definition, so the tool and the guard cannot drift. It reads node type and loc only, which stay plaintext on an encrypted memory
  * (`cor:sec:040:03`): the tool loads no key and never reads `content`, `abstract`, `data`, `name` or the vector.
  *
@@ -29,7 +29,7 @@ import { Prisma, type PrismaClient } from '../../../generated/prisma/index.js';
 import { isProcessEntry } from '../../../shared/jobs/isProcessEntry.js';
 import { withSweepLock } from '../../../shared/lib/sweepLock.js';
 import { NODE_TYPES } from '../../core/lib/nodeTypes.js';
-import { embeddingEligibleSql, RAW_CHAT_TURN_LOC_PATTERN } from '../services/embedding/rawChat.js';
+import { embeddingEligibleSql, RAW_CHAT_TURN_LOC_PATTERN } from '../../core/services/embedding/rawChat.js';
 
 export const DEFAULT_STATEMENT_TIMEOUT_MS = 60_000;
 export const DEFAULT_BATCH = 500;
@@ -113,7 +113,7 @@ export function toolIdentity(): { toolCommit: string; rawChatBlob: string } {
   try {
     toolCommit = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: here, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim() || 'unknown';
   } catch { /* no git here: the commit is simply not known */ }
-  const bytes = readFileSync(resolve(here, '../services/embedding/rawChat.ts'));
+  const bytes = readFileSync(resolve(here, '../../core/services/embedding/rawChat.ts'));
   const rawChatBlob = createHash('sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex');
   return { toolCommit, rawChatBlob };
 }

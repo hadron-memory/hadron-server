@@ -7,7 +7,7 @@ import { resolveAgentRef } from '../entityRef/agentRef.js';
 import { resolveAppRef } from '../entityRef/appRef.js';
 import { AgentNotFoundError, AmbiguousLegacyUrnError, AppNotFoundError } from '../../../../shared/lib/entityRef/errors.js';
 import { UrnNotQualifiedError, UrnParseError } from '../../../core/lib/urn.js';
-import { isRunPrincipal } from './runPrincipal.js';
+import { isRunPrincipal } from '../../../auth/lib/auth/runPrincipal.js';
 import { runMayReadTeam } from '../../../proj/lib/auth/runTeamRead.js';
 
 /** Loc prefix of the role-definition branch in a Team Agent's system memory. */

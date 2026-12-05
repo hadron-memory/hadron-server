@@ -9,13 +9,13 @@ import { db } from '../../../../../shared/integrations/db/client.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { cleanDb, chatNodeByLocOrThrow } from '../../../../../shared/test/helpers.js';
 import { serveEveryAgent } from '../../../test/servedBootPrompt.js';
-import { runAuthContext } from '../../../lib/auth/runPrincipal.js';
+import { runAuthContext } from '../../../../auth/lib/auth/runPrincipal.js';
 import { createTestableMcpServer } from '../../../../../composition/mcp/server.js';
 import { canReadMemory, canWriteToMemory, filterReadableMemoryIds } from '../../../../core/mcp/access-control.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { getAccessibleMemoryIds, requireMemoryWriteAccess } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { foreignIdentityScopedMemoryFilter } from '../../../../core/lib/auth/memoryOwnership.js';
-import { isForeignUserHolding, isUserHolding } from '../../../lib/auth/userHolding.js';
+import { isForeignUserHolding, isUserHolding } from '../../../../core/lib/auth/userHolding.js';
 
 vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));

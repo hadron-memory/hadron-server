@@ -1,6 +1,6 @@
 import { boundWorkerId } from '../../../platform/lib/bootPrompt.js';
-import { currentActorAmbiguity } from '../../../platform/lib/requestActor.js';
-import { isRunPrincipal } from '../../../platform/lib/auth/runPrincipal.js';
+import { currentActorAmbiguity } from '../../../../shared/lib/requestActor.js';
+import { isRunPrincipal } from './runPrincipal.js';
 
 /** The slice of the GraphQL Context the person gate reads. */
 export interface PersonGateContext {

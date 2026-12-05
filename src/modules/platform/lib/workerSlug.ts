@@ -15,7 +15,7 @@
 // allocation failure, WORKER_NAME_TAKEN, exactly as before this existed.
 
 import { deriveSlugFromName } from '../../core/lib/urn.js';
-import { derivedSlugCandidate, isReservedSlug } from './derivedSlug.js';
+import { derivedSlugCandidate, isReservedSlug } from '../../core/lib/derivedSlug.js';
 
 /**
  * The fallback base for a name that slugifies to nothing ("!!!", "ミ"). Such a

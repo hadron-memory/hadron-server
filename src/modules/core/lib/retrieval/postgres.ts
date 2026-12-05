@@ -33,7 +33,7 @@ import { compileNodeWhere, compileNodePropertySort } from './nodeWhere.js';
 import { regexSearchTimeoutMs } from './regexTimeout.js';
 import { defaultExcludedNodeTypes } from './defaultNodeTypes.js';
 import { PARENT_LOC_SQL } from '../childLoc.js';
-import { branchSqlClause } from '../../../platform/lib/grants/branchRead.js';
+import { branchSqlClause } from '../auth/branchRead.js';
 
 /** Ordered parameter accumulator — appends a value and returns its `$n` placeholder. */
 function paramBuilder(seed: unknown[] = []) {

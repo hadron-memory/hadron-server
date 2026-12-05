@@ -6,7 +6,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vites
 import { Client } from 'pg';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
-import { runAsActor } from '../requestActor.js';
+import { runAsActor } from '../../../../shared/lib/requestActor.js';
 import { dbNowPlus, dropTestActions } from './grantFixtures3668.js';
 import { seedTriggerWorld, sessionOf, triggerGrant, useCount, useEvents, workerOf, type TriggerWorld } from './triggerGrantFixtures3483.js';
 import {

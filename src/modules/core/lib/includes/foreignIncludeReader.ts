@@ -1,7 +1,7 @@
 import type { PrismaClient } from '../../../../generated/prisma/index.js';
 import type { AuthContext } from '../../../auth/middleware/auth.js';
 import { canReadMemory } from '../../mcp/access-control.js';
-import { isRunPrincipal } from '../../../platform/lib/auth/runPrincipal.js';
+import { isRunPrincipal } from '../../../auth/lib/auth/runPrincipal.js';
 import { isOwnedBy, ownerRefOf } from '../../../auth/lib/owner.js';
 
 /**

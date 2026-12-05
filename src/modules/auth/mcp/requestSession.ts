@@ -1,5 +1,5 @@
-import type { AuthContext } from '../../auth/middleware/auth.js';
-import { projectAuthContext } from '../../auth/lib/auth/principalProjection.js';
+import type { AuthContext } from '../middleware/auth.js';
+import { projectAuthContext } from '../lib/auth/principalProjection.js';
 
 /**
  * Build the principal for delegated GraphQL doors from the server-owned fields

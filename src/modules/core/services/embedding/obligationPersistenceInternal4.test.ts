@@ -11,7 +11,7 @@ import { enqueueNodeEmbedding, backfillMemoryEmbeddings, restampFailedEmbeddings
 import { EmbeddingRequestError, setEmbeddingClientForTests, resetEmbeddingClientForTests } from '../../lib/embedding/index.js';
 import { generateDataKey, parseDataKey } from '../../../../shared/lib/crypto.js';
 import * as bus from '../../../../shared/lib/bus/index.js';
-import { emptyActor, publishUser, requestActorStorage } from '../../../platform/lib/requestActor.js';
+import { emptyActor, publishUser, requestActorStorage } from '../../../../shared/lib/requestActor.js';
 import { encryptNodeFieldsWithKey } from '../../lib/nodeCrypto.js';
 
 let memoryId: string;

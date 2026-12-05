@@ -17,7 +17,7 @@
  * captured as `revLabel` — it previously squatted in `editedBy`.
  */
 
-import { currentActor } from '../../platform/lib/requestActor.js';
+import { currentActor } from '../../../shared/lib/requestActor.js';
 import { Prisma, type NodeAuthorshipKind } from '../../../generated/prisma/index.js';
 import type { PrismaClient } from '../../../generated/prisma/index.js';
 import { generateId } from '../../../shared/lib/id.js';

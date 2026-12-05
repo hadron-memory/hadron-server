@@ -7,7 +7,7 @@ import type { App, AutomationVersion } from '../../../../generated/prisma/index.
 import { generateId } from '../../../../shared/lib/id.js';
 import { hasAppRelationship } from '../auth/appRelationship.js';
 import { isStrictOwner } from '../../../auth/lib/auth/strictOwner.js';
-import { isRunPrincipal } from '../auth/runPrincipal.js';
+import { isRunPrincipal } from '../../../auth/lib/auth/runPrincipal.js';
 import { withAuthorizedTx } from '../../../auth/api/graphql/schema/authorizedTx.js';
 import { requireOwnerOrOrgRole, type Context } from '../../../core/api/graphql/schema/resolvers.helpers.js';
 import { automationVersionHash, canonicalizeAutomationJson, validateCompiledAutomation, type CompiledAutomation } from './format.js';

@@ -69,7 +69,7 @@ import {
   UrnNotQualifiedError,
   UrnParseError,
 } from '../../../lib/urn.js';
-import { compileTemplate } from '../../../../platform/lib/template.js';
+import { compileTemplate } from '../../../lib/includes/template.js';
 import { chargeRequestServed, resolveNodeContent } from '../../../lib/includes/resolveNodeContent.js';
 import { assembleRunNodePrompt } from '../../../../platform/lib/runNodeRender.js';
 import { foreignIncludeReader } from '../../../lib/includes/foreignIncludeReader.js';
@@ -86,7 +86,7 @@ import { isAppKeyInventoryReader } from '../../../../platform/api/graphql/schema
 import { parseAppEventUrn } from '../../../../platform/lib/entityRef/appEventRef.js';
 import { getGrantForWorker } from '../../../../platform/lib/grants/read.js';
 import { branchAdmitsLoc } from '../../../../platform/lib/grants/readGrant.js';
-import { branchAwareScopeWhere, branchesWithin, branchSqlRows, branchRestrictionWhere, NO_BRANCHES, type BranchScopes } from '../../../../platform/lib/grants/branchRead.js';
+import { branchAwareScopeWhere, branchesWithin, branchSqlRows, branchRestrictionWhere, NO_BRANCHES, type BranchScopes } from '../../../lib/auth/branchRead.js';
 import { resolveGrantReader } from '../../../../platform/api/graphql/schema/resolvers.grant.js';
 import { requireWorkerProfileAccess } from '../../../../platform/api/graphql/schema/resolvers.worker.js';
 import { withReadableTask, withReadableApp } from '../../../../proj/api/graphql/schema/resolvers.agentTask.js';

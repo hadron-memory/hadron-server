@@ -7,7 +7,7 @@ import { executionIdentities, configSelection, aiIdentity, mcpIdentity, haIdenti
 import { createHash } from 'node:crypto';
 import type { PrismaClient, AppRun } from '../../../../generated/prisma/index.js';
 import { canonicalizeAutomationJson } from './format.js';
-import { runAuthContext } from '../auth/runPrincipal.js';
+import { runAuthContext } from '../../../auth/lib/auth/runPrincipal.js';
 import { canReadMemory } from '../../../core/mcp/access-control.js';
 import type { AuthContext } from '../../../auth/middleware/auth.js';
 import { NodeNotFoundError } from '../../../../shared/lib/entityRef/errors.js';

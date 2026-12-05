@@ -9,7 +9,7 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
-import { runAsActor } from '../../../lib/requestActor.js';
+import { runAsActor } from '../../../../../shared/lib/requestActor.js';
 import { dbNowPlus, dropTestActions } from '../../../lib/grants/grantFixtures3668.js';
 import {
   seedTriggerWorld, sessionOf, triggerGrant, useCount, useEvents, workerOf, type TriggerWorld,

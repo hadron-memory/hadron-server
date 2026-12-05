@@ -7,7 +7,7 @@ import { RateLimited } from '../../modules/auth/lib/rateLimit/index.js';
 import { isPrismaClientError } from '../../shared/lib/prismaErrors.js';
 import { isTrustedRefusal } from '../api/graphql/formatError.js';
 import { faultRequestId, internalFaultEnvelope, internalFaultText, logInternalFault } from '../../shared/lib/internalFault.js';
-import { textResult } from './textResult.js';
+import { textResult } from '../../shared/mcp/textResult.js';
 import { attestationRefusalResult } from '../../modules/core/lib/authoringAttestation.js';
 import { isContentResolutionLimitError, type ContentResolutionLimitError } from '../../modules/core/lib/includes/resolutionBudget.js';
 import { OwnerLimitReachedError } from '../../modules/auth/lib/ownerLimits/errors.js';

@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { createTestableMcpServer } from '../../../composition/mcp/server.js';
 import { ApolloServer } from '@apollo/server';
 import { typeDefs } from '../../../composition/api/graphql/schema/typeDefs.js';
-import { emptyActor, publishUser, requestActorStorage } from '../../platform/lib/requestActor.js';
+import { emptyActor, publishUser, requestActorStorage } from '../../../shared/lib/requestActor.js';
 import { deleteNodeVectors, deleteMemoryChunkVectors } from '../services/embedding/vectors.js';
 import { upsertChunkVectors } from '../services/embedding/vectors.js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';

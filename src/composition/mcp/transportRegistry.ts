@@ -16,7 +16,7 @@ import { sessionlessFaultFields, sessionlessFaultKind } from './sessionlessFault
 import { INTERNAL_ERROR_CODE } from '../../shared/lib/internalFault.js';
 import { currentRequestId } from '../../shared/lib/requestContext.js';
 import { createMcpHandler, isInitializeRequest } from '@modelcontextprotocol/server';
-import { publishActor, publishAmbiguousActor } from '../../modules/platform/lib/requestActor.js';
+import { publishActor, publishAmbiguousActor } from '../../shared/lib/requestActor.js';
 import { NodeStreamableHTTPServerTransport as StreamableHTTPServerTransport, toNodeHandler } from '@modelcontextprotocol/node';
 import type { Request, Response } from 'express';
 import { db } from '../../shared/integrations/db/client.js';

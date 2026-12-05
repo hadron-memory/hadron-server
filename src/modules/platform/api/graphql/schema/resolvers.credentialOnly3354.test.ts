@@ -4,7 +4,7 @@ import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb, createDbAppAgent, createDbAppWithKey } from '../../../../../shared/test/helpers.js';
 import { serveAgentBootPrompt } from '../../../test/servedBootPrompt.js';
 import { generateId } from '../../../../../shared/lib/id.js';
-import { runAuthContext } from '../../../lib/auth/runPrincipal.js';
+import { runAuthContext } from '../../../../auth/lib/auth/runPrincipal.js';
 import { canReadMemory, canWriteToMemory, getAppMemoryAccess, getAppMemoryCandidates, getPrincipalAppMemoryAccess } from '../../../../core/mcp/access-control.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 

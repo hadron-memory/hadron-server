@@ -50,7 +50,7 @@ import type { PrismaClient } from '../../../../generated/prisma/index.js';
 import { isAgentInstalledAndLicensed } from '../appAgent.js';
 import { isActiveAgentSubscription } from '../agentSubscription.js';
 import { loadSessionBinding } from '../sessionBinding.js';
-import { isRunPrincipal } from './runPrincipal.js';
+import { isRunPrincipal } from '../../../auth/lib/auth/runPrincipal.js';
 import { isAppScopedRowOf } from './teamSpace.js';
 
 /**

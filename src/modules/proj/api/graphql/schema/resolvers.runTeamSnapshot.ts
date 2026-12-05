@@ -1,7 +1,7 @@
 import { GraphQLError } from 'graphql';
 import { isId } from '../../../../../shared/lib/entityRef/shape.js';
 import { assertFullyQualifiedUrn, parseUrnInput } from '../../../../core/lib/urn.js';
-import { pageTake } from '../../../../../composition/api/graphql/pageBounds.js';
+import { pageTake } from '../../../../../shared/api/graphql/pageBounds.js';
 /** #3350 / ruling 0112 amended: one automation's team snapshot grant, never an App-wide permission. */
 import { authorizationDenied } from '../../../../auth/lib/auth/authorizationDenied.js';
 import { managesApp } from '../../../../platform/lib/auth/appManagement.js';

@@ -48,7 +48,7 @@ import {
 } from '../lib/runner/tools/haTools.js';
 import { splitNodeUrn } from '../../core/lib/urn.js';
 import { canWriteToMemory } from '../../core/mcp/access-control.js';
-import { runAuthContext } from '../lib/auth/runPrincipal.js';
+import { runAuthContext } from '../../auth/lib/auth/runPrincipal.js';
 import type { RunExecutionDeps, RunNodeSpec } from './appRuns.js';
 import { dispatchRunCallback } from '../api/webhooks.js';
 

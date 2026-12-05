@@ -20,7 +20,7 @@ import { GraphQLError } from 'graphql';
 import type { Prisma, PrismaClient } from '../../../../generated/prisma/index.js';
 import { authorizationDenied } from '../../../auth/lib/auth/authorizationDenied.js';
 import { LIVE_ORG_MEMBERSHIP } from '../../../auth/lib/auth/liveOrgMembership.js';
-import { isRunPrincipal } from '../auth/runPrincipal.js';
+import { isRunPrincipal } from '../../../auth/lib/auth/runPrincipal.js';
 import { ROLE_ORDER } from '../../../auth/lib/auth/orgRole.js';
 import { approvalHoldsFor, approvalRecordOf, newestApprovedAndSignedRevisionForServe, newestApprovedRevisionForServe } from '../../../core/lib/nodeApproval.js';
 import { computeApprovalHash } from '../../../core/lib/approvalHash.js';

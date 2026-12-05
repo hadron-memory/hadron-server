@@ -3,7 +3,7 @@ import * as deletion from './autoDelete.js';
 import * as secretRows from './appSecrets.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../workerSignature.js';
 import { revealForPersonHolder } from './readClientReveal.js';
-import { runAsActor } from '../requestActor.js';
+import { runAsActor } from '../../../../shared/lib/requestActor.js';
 import { createGrantSigningRequestInTransaction } from '../signing/grantRequests.js';
 import { openGrantProofCeremony, proveForGrantSigning, currentGrantSigningChallenge, completeGrantSigning } from '../signing/grantCeremony.js';
 import { ApolloServer } from '@apollo/server';

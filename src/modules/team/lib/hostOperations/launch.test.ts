@@ -15,7 +15,7 @@ import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { serveEveryAgent } from '../../../platform/test/servedBootPrompt.js';
 import { generateId } from '../../../../shared/lib/id.js';
-import { runAsActor } from '../../../platform/lib/requestActor.js';
+import { runAsActor } from '../../../../shared/lib/requestActor.js';
 import { APP_KEY_PREFIX, hashAppKey, validateSessionBinding, type AuthContext } from '../../../auth/middleware/auth.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
 import { ownsSession } from '../../../platform/lib/sessionOwnership.js';

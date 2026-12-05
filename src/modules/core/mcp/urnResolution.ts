@@ -6,7 +6,7 @@
  * (`resolveMemoryByUrn` and its readable/visible variants, `resolveLocFromUrn`, `resolveParentForRead`). server.ts
  * imports what its handlers use; this module never imports ./server.js.
  */
-import { NO_BRANCHES, type BranchScopes } from '../../platform/lib/grants/branchRead.js';
+import { NO_BRANCHES, type BranchScopes } from '../lib/auth/branchRead.js';
 import {
   parseUrnInput,
   assertFullyQualifiedUrn,

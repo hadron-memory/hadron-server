@@ -16,7 +16,7 @@ import { deriveEdgeLoc, isAuthoredLoc, normalizeAuthoredEdgeLoc } from '../lib/e
 import { validateLocOrThrow } from '../lib/validateLocOrThrow.js';
 import { liveEdgeEndpointSet, lockEdgeEndpointMemories, lockLiveEdgeEndpoints } from '../lib/edgeEndpointLock.js';
 import { db } from '../../../shared/integrations/db/client.js';
-import { mirrorEdgeSourceAfterCommit } from '../../../tools/gh/integrations/github/mirrorEdgeSource.js';
+import { mirrorEdgeSourceAfterCommit } from '../lib/events/mirrorEdgeSource.js';
 import { type AuthContext } from '../../auth/middleware/auth.js';
 import { findUnstorableText, unstorableTextMessage } from '../../../shared/lib/unstorableTextInput.js';
 import { canReadMemory, canWriteToMemory, EXPLICIT_REF, explainWriteRefusal, getAccessibleMemoryIds } from './access-control.js';

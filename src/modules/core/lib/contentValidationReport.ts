@@ -48,8 +48,8 @@ import {
   type NodeContentValidationReport,
   type NodeRoleRule,
 } from '../../../generated/prisma/index.js';
-import { isRunPrincipal, RUN_CLIENT_PREFIX } from '../../platform/lib/auth/runPrincipal.js';
-import { currentActor, currentActorAmbiguity } from '../../platform/lib/requestActor.js';
+import { isRunPrincipal, RUN_CLIENT_PREFIX } from '../../auth/lib/auth/runPrincipal.js';
+import { currentActor, currentActorAmbiguity } from '../../../shared/lib/requestActor.js';
 import { lockMemoryConfigShared, resolveNodeRoleRule } from './governedRole.js';
 import { ruleKeysOf } from './nodeRoleWriters.js';
 import { safeNodeUrnV2 } from './urnEmit.js';

@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { GraphQLError } from 'graphql';
-import { currentActor } from './requestActor.js';
+import { currentActor } from '../../../shared/lib/requestActor.js';
 
 /**
  * #2043 (S6, cor:agt:040:05, :11, :18), re-keyed by #5453 — the boot-prompt role

@@ -18,7 +18,7 @@ import { generateId } from '../../../../../shared/lib/id.js';
 import { deriveEdgeLoc } from '../../../lib/edgeLoc.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { createTestableMcpServer } from '../../../../../composition/mcp/server.js';
-import { runAuthContext } from '../../../../platform/lib/auth/runPrincipal.js';
+import { runAuthContext } from '../../../../auth/lib/auth/runPrincipal.js';
 import { attestedAuthoring } from '../../../lib/authoringAttestation.js';
 import { writeNodeCore } from './resolvers.mutation.node.js';
 

@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { GraphQLError } from 'graphql';
 import { Prisma } from '../../generated/prisma/index.js';
 import { toolErrorResult, withToolErrorBoundary } from './toolError.js';
-import { textResult } from './textResult.js';
+import { textResult } from '../../shared/mcp/textResult.js';
 import { NodeContentTooLargeError } from '../../modules/core/lib/nodeContentLimit.js';
 import { OwnerLimitReachedError } from '../../modules/auth/lib/ownerLimits/errors.js';
 

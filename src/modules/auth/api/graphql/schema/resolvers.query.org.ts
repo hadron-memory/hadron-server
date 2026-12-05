@@ -27,9 +27,9 @@ import { getMemberOrgIds } from '../../../lib/auth/memberOrgIds.js';
 import { discoverableOrgWhere, publicReadableMemoryWhere } from '../../../lib/orgDiscoverability.js';
 import { orgRowToRef, agentRowToRef, memoryRowToRef } from './publicRefs.js';
 import { GraphQLError } from 'graphql';
-import { currentActor } from '../../../../platform/lib/requestActor.js';
+import { currentActor } from '../../../../../shared/lib/requestActor.js';
 import { mayReadAppTasks } from '../../../../proj/api/graphql/schema/resolvers.agentTask.js';
-import { isRunPrincipal } from '../../../../platform/lib/auth/runPrincipal.js';
+import { isRunPrincipal } from '../../../lib/auth/runPrincipal.js';
 import { appKeyCaller } from '../../../../platform/lib/appKeyScopes/scopes.js';
 import { searchContains } from '../../../../../shared/integrations/db/provider.js';
 import {

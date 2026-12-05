@@ -18,9 +18,9 @@ import { GrantManageRefusal } from '../../../lib/grants/manage.js';
 import { getGrantForManager } from '../../../lib/grants/read.js';
 import { lockAppManagerMemberships, managesApp } from '../../../lib/auth/appManagement.js';
 import { createPendingGrant, GrantCreateRefusal, GrantRunGone } from '../../../lib/grants/create.js';
-import { isRunPrincipal } from '../../../lib/auth/runPrincipal.js';
+import { isRunPrincipal } from '../../../../auth/lib/auth/runPrincipal.js';
 import { getGrantForWorker } from '../../../lib/grants/read.js';
-import { currentActor } from '../../../lib/requestActor.js';
+import { currentActor } from '../../../../../shared/lib/requestActor.js';
 import type { AuthorityAnchor } from '../../../../auth/lib/auth/authorityAnchors.js';
 
 interface CreateGrantInput {

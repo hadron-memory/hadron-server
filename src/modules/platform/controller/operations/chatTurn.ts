@@ -28,7 +28,7 @@ import { chatNotFoundError } from '../../lib/chatNotFound.js';
 import { resolveChatHomeAgent } from '../../lib/chatHomeAgent.js';
 import { translateSessionExpired } from '../../lib/channels.js';
 import { decryptNodeFields, encryptNodeFields, getMemoryEncryptionInfo, type MemoryEncryptionInfo } from '../../../core/lib/nodeCrypto.js';
-import { isRunPrincipal } from '../../lib/auth/runPrincipal.js';
+import { isRunPrincipal } from '../../../auth/lib/auth/runPrincipal.js';
 import { canManageAgentSystemMemory } from '../../lib/auth/managedSystemMemory.js';
 import { DEFAULT_AI_CONFIG_NAME, NoAiConfigAvailableError, resolveAiConfigWithFallback, type ResolvedAiConfig } from '../../lib/aiConfig.js';
 import { pinnedConfigFor } from '../../../chatbot/lib/chatbotAiConfig.js';

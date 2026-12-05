@@ -12,7 +12,7 @@ import { generateId } from '../../../../shared/lib/id.js';
 import { ensureChannelWithRoot } from '../../../platform/lib/channels.js';
 import { appendChatMessage } from '../../../platform/lib/chatRoot.js';
 import { getMemoryEncryptionInfo } from '../../../core/lib/nodeCrypto.js';
-import { runAsActor } from '../../../platform/lib/requestActor.js';
+import { runAsActor } from '../../../../shared/lib/requestActor.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
 import { teamChatMutations } from '../../../platform/api/graphql/schema/resolvers.teamChat.js';
 import { loadWorkersActivity } from '../../../platform/api/graphql/schema/resolvers.worker.js';

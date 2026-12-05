@@ -9,7 +9,7 @@ import { db } from '../../../shared/integrations/db/client.js';
 import { createTestableMcpServer } from '../../../composition/mcp/server.js';
 import { cleanDb, createDbAppWithKey } from '../../../shared/test/helpers.js';
 import { generateId } from '../../../shared/lib/id.js';
-import { runAuthContext } from '../../platform/lib/auth/runPrincipal.js';
+import { runAuthContext } from '../../auth/lib/auth/runPrincipal.js';
 import { hadronReadNode, hadronCreateNode } from '../../platform/lib/runner/tools/nodeTools.js';
 import { canReadMemory, canWriteToMemory, filterReadableMemoryIds, getMemoryAccess, EXPLICIT_REF } from './access-control.js';
 import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';

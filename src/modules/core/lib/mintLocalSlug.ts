@@ -26,7 +26,7 @@
  */
 
 import { deriveSlugFromName, MAX_ATOM_LEN } from './urn.js';
-import { DERIVED_SLUG_MAX_N, DERIVED_SLUG_PROBE_BATCH } from '../../platform/lib/derivedSlug.js';
+import { DERIVED_SLUG_MAX_N, DERIVED_SLUG_PROBE_BATCH } from './derivedSlug.js';
 
 /**
  * URN-atom cap (spec `cor:urn:010:01`, FR-017). Sourced from the grammar lib

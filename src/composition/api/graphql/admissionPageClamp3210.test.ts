@@ -14,7 +14,7 @@ import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { typeDefs } from './schema/typeDefs.js';
-import { pageTake } from './pageBounds.js';
+import { pageTake } from '../../../shared/api/graphql/pageBounds.js';
 import { hadronListEstimator, PAGE_ARGS_FIELDS } from './admissionComplexity.js';
 
 const schema = buildSchema(typeDefs);

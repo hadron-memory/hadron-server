@@ -43,9 +43,9 @@ import { independentUserItemAccess } from '../lib/auth/independentUserItemAccess
 import { sessionScopedMemoryIds } from '../../platform/lib/auth/sessionScopedMemoryIds.js';
 import { cappedLinkLevel, type LinkCapMemory } from '../../platform/lib/auth/agentMemoryLinkCap.js';
 import { LIVE_ORG_MEMBERSHIP } from '../../auth/lib/auth/liveOrgMembership.js';
-import { isRunPrincipal } from '../../platform/lib/auth/runPrincipal.js';
-import { isForeignUserHolding, isUserHolding } from '../../platform/lib/auth/userHolding.js';
-import { mcpRequestSessionContext } from '../../platform/mcp/requestSession.js';
+import { isRunPrincipal } from '../../auth/lib/auth/runPrincipal.js';
+import { isForeignUserHolding, isUserHolding } from '../lib/auth/userHolding.js';
+import { mcpRequestSessionContext } from '../../auth/mcp/requestSession.js';
 import { publicKnowledgeAmong, readsPublicKnowledgeWithoutUser } from '../lib/auth/publicKnowledgeRead.js';
 import { userlessRunHoldsMemoryWriteGrant, type WriteDestination } from '../../platform/lib/grants/writeGrant.js';
 import { installMemoryAudience, isInstallMemoryRow, readableInstallMemoryIds } from '../../platform/lib/auth/installMemory.js';

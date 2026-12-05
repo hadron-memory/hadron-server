@@ -1,5 +1,5 @@
 import { lockedChatCounter } from './chatRootCounters.js';
-import { isRawChatNode } from '../services/embedding/rawChat.js';
+import { isRawChatNode } from '../../core/services/embedding/rawChat.js';
 import { randomUUID } from 'node:crypto';
 /**
  * Spec 049 Phase 4 — Channel creation and the App's default Channel

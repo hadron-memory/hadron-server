@@ -2,7 +2,7 @@ import { ApolloServer } from '@apollo/server';
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { emitTaskWarnings, flushTaskWarningHistory } from '../../../../proj/api/graphql/schema/resolvers.taskWarnings.js';
 import { RegisterLookup } from '../../../lib/actionRegister/lookup.js';
-import { runAsActor } from '../../../../platform/lib/requestActor.js';
+import { runAsActor } from '../../../../../shared/lib/requestActor.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import * as memoryGate from '../../../../core/mcp/access-control.js';
 import { db } from '../../../../../shared/integrations/db/client.js';

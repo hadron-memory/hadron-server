@@ -9,7 +9,7 @@
  * Every refusal (no principal, a non-participant, an unknown, malformed or soft-deleted App, another App's or a retired worker, an App
  * key, a run, an impersonated session) is the SAME empty page / null: never an error, so the answer discloses no App and no count.
  */
-import { isRunPrincipal } from '../../../lib/auth/runPrincipal.js';
+import { isRunPrincipal } from '../../../../auth/lib/auth/runPrincipal.js';
 import { getAction, listActions } from '../../../lib/grants/actionRead.js';
 import { clampListTake, type Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { resolveTaskActor } from '../../../../proj/api/graphql/schema/resolvers.agentTask.js';

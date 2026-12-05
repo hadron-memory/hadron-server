@@ -7,7 +7,7 @@
 import type { Prisma, PrismaClient } from '../../../../../generated/prisma/index.js';
 import { isAgentInstalledAndLicensed } from '../../../lib/appAgent.js';
 import { listAppInstallations } from '../../../lib/appInstallations.js';
-import { isRunPrincipal } from '../../../lib/auth/runPrincipal.js';
+import { isRunPrincipal } from '../../../../auth/lib/auth/runPrincipal.js';
 import type { Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 
 /** S12 "Person only": true when the caller is NOT the signed-in member acting as themselves (no user id counts as not). */

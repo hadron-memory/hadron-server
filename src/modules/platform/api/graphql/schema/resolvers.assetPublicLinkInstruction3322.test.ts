@@ -11,7 +11,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
-import { requestActorStorage } from '../../../lib/requestActor.js';
+import { requestActorStorage } from '../../../../../shared/lib/requestActor.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
 import { wakeStampsFor } from '../../../../team/lib/tickers/postStamp.js';
 import { SHAPE_HADRON_SET_ASSET_PUBLIC_LINK } from '../../../../core/mcp/assetTools.js';

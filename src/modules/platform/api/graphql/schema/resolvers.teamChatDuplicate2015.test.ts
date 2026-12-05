@@ -23,7 +23,7 @@ import { generateId } from '../../../../../shared/lib/id.js';
 import { ensureChannelWithRoot } from '../../../lib/channels.js';
 import { appendChatMessage } from '../../../lib/chatRoot.js';
 import { getMemoryEncryptionInfo } from '../../../../core/lib/nodeCrypto.js';
-import { runAsActor } from '../../../lib/requestActor.js';
+import { runAsActor } from '../../../../../shared/lib/requestActor.js';
 import { type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { teamChatMutations } from './resolvers.teamChat.js';
 import { resolvers } from '../../../../../composition/api/graphql/schema/resolvers.js';

@@ -60,7 +60,7 @@ import { resolveMemoryRef } from '../../../../core/lib/entityRef/memoryRef.js';
 import { MemoryNotFoundError } from '../../../../core/lib/asset/gate.js';
 import { resolveOrgRef } from '../../../../auth/lib/entityRef/orgRef.js';
 import { deriveSlugFromName } from '../../../../core/lib/urn.js';
-import { derivedSlugBase, isUrnUniqueViolationOf, nextFreeDerivedSlug, retryDerivedSlugRace } from '../../../lib/derivedSlug.js';
+import { derivedSlugBase, isUrnUniqueViolationOf, nextFreeDerivedSlug, retryDerivedSlugRace } from '../../../../core/lib/derivedSlug.js';
 import { agentTakenAmong } from '../../../lib/derivedSlugProbes.js';
 import { assertStorableText } from '../../../../../shared/lib/unstorableTextInput.js';
 import { normalizeHandleOrNull } from '../../../../auth/lib/userHandle.js';
