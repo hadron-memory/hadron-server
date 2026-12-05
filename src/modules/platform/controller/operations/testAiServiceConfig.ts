@@ -63,7 +63,7 @@ import {
   type LlmResult,
 } from '../../lib/llm/index.js';
 import { chatToolChoiceFor, RESPOND_ONCE_INSTRUCTION, sdkToolChoiceFor } from '../../lib/llm/chatToolChoice.js';
-import { respondToolDefinition } from '../../../core/api/graphql/schema/resolvers.helpers.js';
+import { respondToolDefinition } from '../../api/graphql/schema/resolvers.helpers.chat.js';
 import { recordLlmUsage } from '../../../billing/lib/metering/index.js';
 import { billableAccountFor } from '../../../billing/lib/metering/billableAccount.js';
 import { CreditsExhaustedError, gateCredit } from '../../../billing/lib/metering/gate.js';

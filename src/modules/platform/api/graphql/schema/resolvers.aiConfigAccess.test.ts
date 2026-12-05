@@ -7,7 +7,7 @@ import { generateId } from '../../../../../shared/lib/id.js';
 import { encryptToken } from '../../../../../shared/lib/tokenCrypto.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
-import { requireAiConfigPickerAccess } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { requireAiConfigPickerAccess } from './resolvers.helpers.aiConfig.js';
 import { formatGraphQLError } from '../../../../../composition/api/graphql/formatError.js';
 
 vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn() }));

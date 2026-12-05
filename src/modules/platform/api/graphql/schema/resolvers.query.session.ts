@@ -30,18 +30,15 @@ import {
 import {
   type Context,
   requireRole,
-  listOrgExchangeConnections,
-  orgExchangeConnectionScope,
   pageArgs,
   pageEnvelope,
   getAccessibleMemoryIds,
-  sessionScopeFilter,
   recordedKeyRead,
-  SESSION_INCLUDE,
-  mapToolCalendarEvent,
   mapToolDriveFile,
   runOwnedEmailOperation,
 } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { listOrgExchangeConnections, orgExchangeConnectionScope, mapToolCalendarEvent } from './resolvers.helpers.connection.js';
+import { sessionScopeFilter, SESSION_INCLUDE } from './resolvers.helpers.session.js';
 import { resolveWorkerRef } from '../../../lib/entityRef/workerRef.js';
 
 /**

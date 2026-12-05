@@ -19,7 +19,8 @@ import { readInstallBootPrompt } from '../../../lib/appInstallations.js';
  * and S11's lint share, so no surface re-derives a pointer.
  */
 import type { Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
-import { isAppParticipant, isMemoryReadableCached, loadApp } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { isAppParticipant, isMemoryReadableCached } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { loadApp } from './resolvers.helpers.app.js';
 import { maySeeWorkerInternals, workerServeTarget } from './resolvers.worker.js';
 import {
   resolveBootPromptPointer,

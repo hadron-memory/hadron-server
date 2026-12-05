@@ -1,7 +1,7 @@
 import { Prisma } from '../../../generated/prisma/index.js';
 import type { Context } from '../../../composition/api/graphql/schema/resolvers.js';
 import { isBillingOnlyPrincipal } from '../../auth/lib/auth/billingRole.js';
-import { requireSessionWriteAccess } from '../../core/api/graphql/schema/resolvers.helpers.js';
+import { requireSessionWriteAccess } from '../api/graphql/schema/resolvers.helpers.session.js';
 import { serializeJson } from '../../../shared/integrations/db/provider.js';
 import { oauthSurfaceRefusal, oauthSurfaceRefusalMessage, type OAuthSurfaceRefusal } from '../../auth/middleware/auth.js';
 import { jsonKeyReservedMessage, reservedJsonKeyArgPath } from '../../../shared/lib/jsonKeyReserved.js';

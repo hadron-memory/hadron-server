@@ -16,7 +16,7 @@
  */
 import { Prisma } from '../../../../generated/prisma/index.js';
 import type { Context } from '../../../core/api/graphql/schema/resolvers.helpers.js';
-import { resolveAppTeamSpaceMemoryIds } from '../../../core/api/graphql/schema/resolvers.helpers.js';
+import { resolveAppTeamSpaceMemoryIds } from '../../../platform/api/graphql/schema/resolvers.helpers.app.js';
 import { HISTORY_DAYS, loadAccountUsageHistory } from './load.js';
 import { ACCOUNT_USAGE_COLLECTION, newestSnapshot } from './projection.js';
 

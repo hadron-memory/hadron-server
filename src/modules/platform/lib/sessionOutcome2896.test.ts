@@ -7,7 +7,7 @@ import { describe, it, expect, vi } from 'vitest';
 import { GraphQLError } from 'graphql';
 
 const gate = vi.hoisted(() => ({ requireSessionWriteAccess: vi.fn() }));
-vi.mock('../../core/api/graphql/schema/resolvers.helpers.js', () => gate);
+vi.mock('../api/graphql/schema/resolvers.helpers.session.js', () => gate);
 
 import { recordSessionOutcome } from './sessionOutcome.js';
 

@@ -75,6 +75,8 @@ const ALLOWLIST: Record<string, string> = {
     'createdBy is an audit-actor stamp on run writes (plugin-blocked); appRuns/appRun/latestAppRun reads are org-gated; quotaCounters/setQuotaLimit refuse an impersonated session on a person-owned App and on userRef (#5074)',
   'resolvers.metering.ts':
     'createdBy is an audit-actor stamp on grantCredits/adjustCredits/setAiModelPrice (platform-admin or BILLING mutations); organization ledger reads are org-derived, and a person\'s ledger reads go through requirePersonRecordRead, which refuses an impersonated session first (#5014)',
+  'resolvers.helpers.agentInstall.ts':
+    'createdBy is an audit-actor stamp in the data of two install writes (the app_agents row and the action-register rows), never a where clause; the file has no read keyed on the caller, and its install and uninstall cores are called only by the four install mutations in resolvers.mutation.app.ts (plugin-blocked). The code moved here unchanged from core resolvers.helpers.ts (#6153), where this file-level sweep could not see it',
 };
 
 describe('#876 — identity-keyed resolver modules must consider impersonation', () => {

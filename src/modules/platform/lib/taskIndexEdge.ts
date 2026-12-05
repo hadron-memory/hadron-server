@@ -14,7 +14,8 @@
  */
 import { GraphQLError } from 'graphql';
 import type { Context } from '../../core/api/graphql/schema/resolvers.helpers.js';
-import { resolveReadableAgentRefArg, refArgNotFoundError } from '../../core/api/graphql/schema/resolvers.helpers.js';
+import { refArgNotFoundError } from '../../core/api/graphql/schema/resolvers.helpers.js';
+import { resolveReadableAgentRefArg } from '../api/graphql/schema/resolvers.helpers.agentInstall.js';
 import { EntityNotFoundError } from '../../../shared/lib/entityRef/errors.js';
 import { lintNode } from './skilldoc/lint.js';
 import { HOST_CLAUDE_SKILL } from './skilldoc/hosts.js';
