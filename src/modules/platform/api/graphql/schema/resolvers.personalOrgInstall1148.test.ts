@@ -9,7 +9,7 @@ import { installMemoryAudience, readableInstallMemoryIds, writableInstallMemoryI
 import { serveChatPrompt } from './resolvers.mutation.chat.js';
 import { resolveServedBootPrompt } from '../../../lib/bootPrompt/serve.js';
 import { canReadMemory, participantSystemMemoryFolds, getAppMemoryAccess } from '../../../../core/mcp/access-control.js';
-import { requirePersonalAppAgentInstall } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { requirePersonalAppAgentInstall } from './resolvers.helpers.agentInstall.js';
 import { sessionScopedMemoryIds } from '../../../lib/auth/sessionScopedMemoryIds.js';
 import { serveAgentBootPrompt } from '../../../test/servedBootPrompt.js';
 vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js',()=>({writeNodeToGit:vi.fn().mockResolvedValue(undefined)}));

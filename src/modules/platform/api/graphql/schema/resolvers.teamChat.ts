@@ -60,11 +60,11 @@ import {
 import {
   type Context,
   isAppParticipant,
-  requireSessionWriteAccess,
   requireMemoryWriteAccess,
   getAccessibleMemoryIds,
   clampListTake,
 } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { requireSessionWriteAccess } from './resolvers.helpers.session.js';
 import { isSessionLive, loadLastEventBySession, touchLiveSession } from '../../../lib/sessionActivity.js';
 import { findOrCreateAppClassMemory } from './chat-scope.js';
 import { mentionTokenOf, BROADCAST_MENTION_TOKENS } from '../../../lib/mentionToken.js';

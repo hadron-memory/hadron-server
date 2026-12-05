@@ -32,7 +32,9 @@ import { chatNotFoundError } from '../../../../platform/lib/chatNotFound.js';
 import { translateSessionExpired } from '../../../../platform/lib/channels.js';
 import { decryptNodeFields, getMemoryEncryptionInfo } from '../../../../core/lib/nodeCrypto.js';
 import { withAuthorizedTx } from '../../../../auth/api/graphql/schema/authorizedTx.js';
-import { appViewIsMemberOnly, isMemoryReadableCached, isPlatformAdmin, rethrowAiConfigTyped, type Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { isMemoryReadableCached, isPlatformAdmin, type Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { appViewIsMemberOnly } from '../../../../platform/api/graphql/schema/resolvers.helpers.app.js';
+import { rethrowAiConfigTyped } from '../../../../platform/api/graphql/schema/resolvers.helpers.aiConfig.js';
 
 type AppRow = { id: string; organizationId: string | null; ownerUserId: string | null };
 

@@ -4,7 +4,7 @@
  * read gate: this answers "what history", never "may the caller see it".
  */
 import type { Context } from '../../../core/api/graphql/schema/resolvers.helpers.js';
-import { resolveAppTeamSpaceMemoryIds } from '../../../core/api/graphql/schema/resolvers.helpers.js';
+import { resolveAppTeamSpaceMemoryIds } from '../../../platform/api/graphql/schema/resolvers.helpers.app.js';
 import { ACCOUNT_USAGE_COLLECTION, parseUsageSnapshot, type UsageSnapshot } from './projection.js';
 
 /** Fourteen days of history is more than the weekly shape needs (it asks for a week plus the cycle in flight). */

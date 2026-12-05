@@ -226,7 +226,7 @@ describe('next_stage check (#4035)', () => {
   });
 
   it('pin 8 (#4077): an empty stage list leaves next_stage unconstrained instead of offering an empty enum', async () => {
-    const { respondToolDefinition } = await import('../../../../core/api/graphql/schema/resolvers.helpers.js');
+    const { respondToolDefinition } = await import('./resolvers.helpers.chat.js');
     for (const names of [[], null, undefined]) {
       const prop = (respondToolDefinition({}, names as any) as any)[0].parameters.properties.next_stage;
       expect(prop.enum).toBeUndefined();
@@ -237,7 +237,7 @@ describe('next_stage check (#4035)', () => {
   });
 
   it('pin 5 (green on main): the probe tool carries no enum', async () => {
-    const { respondToolDefinition } = await import('../../../../core/api/graphql/schema/resolvers.helpers.js');
+    const { respondToolDefinition } = await import('./resolvers.helpers.chat.js');
     expect((respondToolDefinition({}) as any)[0].parameters.properties.next_stage.enum).toBeUndefined();
   });
 });

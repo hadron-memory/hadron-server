@@ -61,10 +61,10 @@ import {
   isAppParticipant,
   requireOwnerOrOrgRole,
   requireMemoryManageAccess,
-  requireSessionWriteAccess,
   clampListTake,
-  resolveAppTeamSpaceMemoryIds,
 } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { requireSessionWriteAccess } from '../../../../platform/api/graphql/schema/resolvers.helpers.session.js';
+import { resolveAppTeamSpaceMemoryIds } from '../../../../platform/api/graphql/schema/resolvers.helpers.app.js';
 import { findOrCreateAppClassMemory } from '../../../../platform/api/graphql/schema/chat-scope.js';
 import { locateTeamAgent } from '../../../../platform/api/graphql/schema/resolvers.worker.js';
 import { recordNodeUsage, recordNodeWrite } from '../../../../analytics/lib/usageRecorder.js';

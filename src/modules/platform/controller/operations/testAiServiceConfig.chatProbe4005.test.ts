@@ -14,7 +14,7 @@ import { encryptToken } from '../../../../shared/lib/tokenCrypto.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
 import { assertModelBuildable, generateText } from '../../lib/llm/index.js';
 import { chatToolChoiceFor, RESPOND_ONCE_INSTRUCTION, sdkToolChoiceFor } from '../../lib/llm/chatToolChoice.js';
-import { respondToolDefinition } from '../../../core/api/graphql/schema/resolvers.helpers.js';
+import { respondToolDefinition } from '../../api/graphql/schema/resolvers.helpers.chat.js';
 import { listChatAiConfigChoices } from '../../../chatbot/lib/chatbotAiConfig.js';
 import { defaultQuotaLimit, recordQuotaUsage } from '../../jobs/appRuns.js';
 import {

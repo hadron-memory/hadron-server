@@ -4,7 +4,7 @@ import type { Context } from '../../core/api/graphql/schema/resolvers.helpers.js
 /** #3818 V24/V25: use the session read predicate, never possession of an old session id, for successor disclosure. */
 async function readableSession(ctx: Context, id: string) {
   // Lazy import keeps auth's shared binding gate independent of resolver-module initialization.
-  const { sessionScopeFilter } = await import('../../core/api/graphql/schema/resolvers.helpers.js');
+  const { sessionScopeFilter } = await import('../api/graphql/schema/resolvers.helpers.session.js');
   return ctx.db.session.findFirst({
     where: { AND: [{ id }, await sessionScopeFilter(ctx)] },
     select: { id: true, startedAt: true },

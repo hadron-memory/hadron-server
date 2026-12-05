@@ -23,14 +23,12 @@ import {
   requireOrgRole,
   requireOwnerOrOrgRole,
   requireAppRead,
-  recordAppAdmission,
   APP_OWNER_MEMBER_ROLE,
-  userOwnedAppMemberWhere,
-  orgAppMemberWhere,
   liveOrgAppWhere,
   resolveOrgScope,
   APP_INCLUDE,
 } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { recordAppAdmission, userOwnedAppMemberWhere, orgAppMemberWhere } from './resolvers.helpers.app.js';
 import { forbiddenError } from '../../../../../shared/lib/refusals.js';
 
 /**

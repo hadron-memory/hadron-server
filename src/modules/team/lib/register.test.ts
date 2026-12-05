@@ -23,7 +23,7 @@ import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
-import { installAgentIntoAppCore, uninstallAgentFromAppCore } from '../../core/api/graphql/schema/resolvers.helpers.js';
+import { installAgentIntoAppCore, uninstallAgentFromAppCore } from '../../platform/api/graphql/schema/resolvers.helpers.agentInstall.js';
 import { ensureChannelWithRoot } from '../../platform/lib/channels.js';
 import { INSTALL_DEFAULT_DESCRIPTION, ensureInstallRegisterRows } from './registerInstall.js';
 import { backfillChannels } from '../../platform/jobs/backfillChannels.js';
