@@ -2,15 +2,7 @@ import { personalAppKeyReadIds } from '../../../../platform/lib/auth/personalApp
 import { listAppInstallations } from '../../../../platform/lib/appInstallations.js';
 // memoryQueries — extracted from resolvers.ts Query (split step 3). No behavior change.
 import { graphViewDisabled } from '../../../lib/graphView.js';
-import { GraphQLError } from 'graphql';
 import { resolveMemoryRef, resolveReadableMemoryRef } from '../../../lib/entityRef/memoryRef.js';
-import {
-  getUsageActivity,
-  isValidTimeZone,
-  resolveWindow,
-  MAX_MEMORY_SCOPE_REFS,
-  type UsageActivityBucketSize,
-} from '../../../../analytics/lib/usageActivity.js';
 import { isId } from '../../../../../shared/lib/entityRef/shape.js';
 import { MemoryNotFoundError } from '../../../lib/asset/gate.js';
 import { deserializeTags } from '../../../../../shared/integrations/db/provider.js';
@@ -92,100 +84,6 @@ export function clampGraphTake(limit?: number | null): number {
 }
 
 export const memoryQueries = {
-    /**
-     * #796 — read/write activity counts bucketed by time. #805 widened the
-     * memory scope from one memory to a union of several.
-     *
-     * Two scopes. Default (no `memoryRefs`): the caller's OWN events across
-     * everything they touched — needs only an authenticated user, since a user
-     * reading their own activity discloses nothing. With `memoryRefs`: every
-     * user's events attributed to ANY of those memories, each ref gated on
-     * MEMORY READ ACCESS — the same gate `memoryUsageSummary` and
-     * `usageEvents(memoryRef:)` use, so the three memory-scoped usage surfaces
-     * stay in parity. That reveals other users' activity VOLUMES to any reader
-     * of the memory — a deliberate call (Holger, #796), and strictly less than
-     * the per-node counts `memoryUsageSummary` already exposes to the same
-     * audience.
-     *
-     * Denied and nonexistent are indistinguishable — a ref the caller can't
-     * read is silently DROPPED from the union rather than failing the query
-     * (#805), which keeps the anti-enumeration posture: a list of 3 refs
-     * answers identically whether the third is foreign, deleted, or a PK that
-     * never existed. Consequence worth knowing at the call site: the result
-     * doesn't say WHICH refs contributed. A malformed ref still throws — a
-     * shape error discloses nothing about what exists.
-     *
-     * Passing `memoryRefs` at all selects the memory scope, so an explicitly
-     * EMPTY list is the empty union (`[]`), never a silent fallback to own
-     * activity — that would mislabel one user's data as the memories'.
-     */
-    usageActivity: async (
-      _: unknown,
-      {
-        from,
-        to,
-        bucket,
-        memoryRefs,
-        timeZone,
-      }: {
-        from?: string | null;
-        to?: string | null;
-        bucket?: UsageActivityBucketSize | null;
-        memoryRefs?: string[] | null;
-        timeZone?: string | null;
-      },
-      ctx: Context,
-    ) => {
-      const tz = timeZone ?? 'UTC';
-      if (!isValidTimeZone(tz)) {
-        throw new GraphQLError(`Unknown IANA time zone: ${tz}`, {
-          extensions: { code: 'BAD_USER_INPUT' },
-        });
-      }
-      const window = resolveWindow(from, to);
-      if (!window) {
-        throw new GraphQLError(
-          'Invalid window: `from` and `to` must be ISO-8601 timestamps with from < to.',
-          { extensions: { code: 'BAD_USER_INPUT' } },
-        );
-      }
-
-      const scope = { ...window, bucket: bucket ?? 'DAY', timeZone: tz } as const;
-
-      if (memoryRefs) {
-        // Loud on the QUERY path: an over-long list is caller error, and the
-        // gate below is one resolve + one access check per ref. The widget
-        // provider truncates instead — its list is untrusted config JSON.
-        if (memoryRefs.length > MAX_MEMORY_SCOPE_REFS) {
-          throw new GraphQLError(
-            `Too many memoryRefs (max ${MAX_MEMORY_SCOPE_REFS}).`,
-            { extensions: { code: 'BAD_USER_INPUT' } },
-          );
-        }
-        // Two dedupes, doing different jobs. The first drops byte-identical
-        // repeats so they aren't resolved twice (cheap, not load-bearing). The
-        // second is the one that matters: PK and URN forms of the SAME memory
-        // are distinct strings, so both survive the first and both resolve —
-        // only deduping the RESOLVED ids keeps that memory out of the `IN` list
-        // twice (PR #808 review, Copilot).
-        const resolved = await Promise.all(
-          [...new Set(memoryRefs)].map((ref) => resolveReadableMemoryId(ctx, ref)),
-        );
-        const memoryIds = [...new Set(resolved.filter((id): id is string => id !== null))];
-        if (memoryIds.length === 0) return [];
-        return getUsageActivity(ctx.db, { ...scope, memoryIds });
-      }
-
-      // Own-activity scope. An App-key caller has no userId, so there is no
-      // "own activity" to report — empty, not an error (as dashboardWidgets).
-      // #876 class sweep: this fallback aggregates the target's activity
-      // across ALL memories and orgs, so it is identity-scoped too. (The
-      // memory-scoped branch above is gated by resolveReadableMemoryId and
-      // stays available.)
-      if (!ctx.userId || ctx.impersonation) return [];
-      return getUsageActivity(ctx.db, { ...scope, userId: ctx.userId });
-    },
-
     /** #5736 — one node against its memory's schema; see `checkNodeSchemaForCaller`. */
     checkNodeSchema: (_: unknown, { nodeRef }: { nodeRef: string }, ctx: Context) => checkNodeSchemaForCaller(ctx, nodeRef),
 
