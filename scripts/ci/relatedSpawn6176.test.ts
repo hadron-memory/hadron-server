@@ -32,6 +32,10 @@ it('starts the related runner with a selection exceeding Linux single-argument l
 it('prints the watchdog spawn error when an argument exceeds the OS limit', () => {
   const dir = mkdtempSync(join(tmpdir(), 'related-error-6176-'));
   try {
+    mkdirSync(join(dir, 'scripts/ci'), { recursive: true });
+    const watchdog = join(dir, 'scripts/ci/vitest-watchdog.sh');
+    writeFileSync(watchdog, '#!/bin/sh\nexit 0\n');
+    chmodSync(watchdog, 0o755);
     writeFileSync(join(dir, 'selected-tests.txt'), `${'x'.repeat(140000)}\0`);
     const result = spawnSync(process.execPath, [resolve('scripts/ci/run-related-tests.mjs'), '1', '1'], { cwd: dir, encoding: 'utf8' });
     expect(result.status).not.toBe(0);
