@@ -1,0 +1,198 @@
+model	table	owner	basis	note
+User	users	auth	listed	
+UserMerge	user_merges	auth	listed	
+UserMergeConsent	user_merge_consents	auth	listed	
+DashboardWidget	dashboard_widgets	platform	ruled	a user's portal dashboard; the widgets show App and Agent data
+DashboardWidgetPreset	dashboard_widget_presets	platform	ruled	a user's portal dashboard; the widgets show App and Agent data
+Organization	organizations	auth	listed	
+Principal	principals	auth	listed	
+OrgMember	org_members	auth	listed	
+Memory	memories	core	listed	
+Asset	assets	core	listed	
+Node	nodes	core	listed	
+NodeEmbedding	node_embeddings	core	listed	
+Edge	edges	core	listed	
+CommentMeta	comment_meta	core	follows	
+PendingEdge	pending_edges	core	listed	
+Session	sessions	platform	listed	
+SessionActivityMark	session_activity_marks	proj	follows	
+UsageEvent	usage_events	analytics	listed	
+UsageActivityCell	usage_activity_cells	analytics	listed	
+UsageActivityRollupState	usage_activity_rollup_state	analytics	listed	
+UsageNodeReadDay	usage_node_read_days	core	ruled	the daily read count per node: the node-use statistic core is to keep. The analytics fold job writes it today
+UsageReadFoldState	usage_read_fold_state	analytics	listed	
+Agent	agents	platform	listed	
+AgentMemoryItem	agent_memory_items	platform	listed	
+MemoryLicense	memory_licenses	core	follows	
+MemorySubscription	memory_subscriptions	core	follows	
+HadronServer	hadron_server	core	ruled	the deployment's own identity row; owns server-level AI configurations, templates and the server log
+AiServiceConfig	ai_service_configs	platform	follows	
+ServerLogEntry	server_log	core	ruled	belongs to HadronServer; nothing writes it. Goes where HadronServer goes
+MemoryLogEntry	memory_log	core	follows	
+OrgMemberInvitation	org_member_invitations	auth	listed	
+UserInvitation	user_invitations	auth	listed	
+UserInvitationActivation	user_invitation_activations	auth	listed	
+EmailVerificationToken	email_verification_tokens	auth	listed	
+CompiledPromptRevision	compiled_prompt_revisions	platform	listed	
+NodeRevision	node_revisions	core	listed	
+NodeContentValidationReport	node_content_validation_reports	core	follows	
+PendingSetup	pending_setups	platform	ruled	a new workspace's App key held for its user; nothing fills it. Only auth code touches it today
+ExchangeConnection	exchange_connections	platform	follows	
+ConnectionFlow	connection_flows	platform	follows	
+ConnectionGrant	connection_grants	platform	follows	
+PrincipalGrant	principal_grants	auth	ruled	extra organization-management actions for one user; with membership
+SlackConnection	slack_connections	platform	follows	
+SlackEventReceipt	slack_event_receipts	platform	follows	
+TelegramConnection	telegram_connections	platform	follows	
+TelegramEventReceipt	telegram_event_receipts	platform	follows	
+ChatToolTeardownIntent	chat_tool_teardown_intents	platform	follows	
+WebFetchPollBinding	webfetch_poll_bindings	platform	follows	
+WebFetchEventReceipt	webfetch_event_receipts	platform	follows	
+McpServer	mcp_servers	platform	follows	
+Secret	secrets	platform	listed	
+HomeAssistantInstance	home_assistant_instances	platform	follows	
+ResendSender	resend_senders	platform	follows	
+WaitingListItem	waiting_list	auth	follows	
+App	apps	platform	listed	
+AppKey	app_keys	platform	ruled	the list gives "API keys" to auth, which imports nothing and so cannot hold an App's key; so it is with the App. auth then verifies an App key through platform (see Q10)
+AppMember	app_members	platform	listed	
+AgentOrgGrant	agent_org_grants	platform	listed	
+AgentImport	agent_imports	platform	listed	
+AgentSubscription	agent_subscriptions	platform	listed	
+AppLogEntry	app_log	platform	follows	
+AppAgentCustomization	app_agent_customizations	platform	listed	
+AppAgent	app_agents	platform	listed	
+Worker	workers	platform	listed	
+AppMemoryLink	app_memory_links	platform	follows	
+MemoryShare	memory_shares	core	listed	
+MemoryMember	memory_members	core	listed	
+UserApiKey	user_api_keys	auth	listed	
+ImpersonationSession	impersonation_sessions	auth	listed	
+OAuthClient	oauth_clients	auth	listed	
+AuthCode	auth_codes	auth	listed	
+PasskeyCeremony	passkey_ceremonies	auth	listed	
+PasskeyRegistrationNotice	passkey_registration_notices	auth	listed	
+PasskeyCancelToken	passkey_cancel_tokens	auth	listed	
+FreshSignIn	fresh_sign_ins	auth	listed	
+PendingEmailSignIn	pending_email_sign_ins	auth	listed	
+PasskeyCredential	passkey_credentials	auth	listed	
+UserApiKeyDeletion	user_api_key_deletions	auth	listed	
+SignIn	sign_ins	auth	listed	
+SigningRequest	signing_requests	core	ruled	a request to sign one node, deleted with the node; core code writes it
+NodeSignature	node_signatures	core	listed	
+SecretAppKey	secret_app_keys	platform	listed	
+SecretRootCheck	secret_root_check	platform	listed	
+SecretVersion	secret_versions	platform	listed	
+SecretEvent	secret_events	platform	listed	
+SecretOwnerTombstone	secret_owner_tombstones	platform	listed	
+StampSigningKey	stamp_signing_keys	auth	ruled	the key that stamps a node signature. "Signing mechanics" are auth, "node signatures" core; only core code writes it today
+AuthHandoffCode	auth_handoff_codes	auth	listed	
+PendingLoginState	pending_login_states	auth	listed	
+AppRun	app_runs	platform	listed	
+AgentSchedule	agent_schedules	platform	listed	
+QuotaCounter	quota_counters	platform	follows	
+ActionTicket	action_tickets	platform	follows	
+AiModelPrice	ai_model_prices	billing	listed	
+UsageCostCorrection	usage_cost_corrections	billing	follows	
+CreditLedgerEntry	credit_ledger_entries	billing	listed	
+OwnerLimit	owner_limits	auth	listed	
+MemoryNodeTotal	memory_node_totals	core	listed	ruling: each module counts its own rows; the code that reads them sits in auth today
+MemoryNodePending	memory_node_pending	core	listed	ruling: each module counts its own rows; the code that reads them sits in auth today
+AgentWebhook	agent_webhooks	platform	listed	
+McpSessionState	mcp_session_state	platform	ruled	one MCP client's selected App, memory, organization and scope, per user. A memory-only deployment needs the memory and organization selection
+UrnAlias	urn_aliases	core	ruled	old URNs of organizations, memories, Agents, Apps and nodes in one table; core resolves them. auth writes a row when an organization or a user is renamed, and auth may not import core, so that write needs a hook core registers
+Scope	scopes	core	follows	
+ScopeMemory	scope_memories	core	follows	
+Channel	channels	platform	listed	
+RegisterEntry	register_entries	platform	ruled	who attends which Channel. Channels are platform by the list; only team code writes it today
+ChannelReadState	channel_read_states	platform	listed	
+MemoryConfig	memory_configs	core	follows	
+NodeRoleRule	node_role_rules	core	follows	
+MemoryConfigTemplate	memory_config_templates	core	ruled	owned by a server, an organization, a user or an App (four foreign keys), so a core table would point at an App; auth and core write it
+MemoryConfigTemplateRule	memory_config_template_rules	core	follows	
+MemoryConfigDefaultSkip	memory_config_default_skips	core	follows	
+AutomationAdoptionEvent	automation_adoption_events	platform	listed	
+GitMirrorObligation	git_mirror_obligations	tools/gh	listed	
+AutomationVersion	automation_versions	platform	listed	
+AgentTask	agent_tasks	proj	listed	
+AgentTaskBlocker	agent_task_blockers	proj	listed	
+AgentTaskCounter	agent_task_counters	proj	listed	
+AgentTeamEvent	agent_team_events	proj	ruled	the event log of task work, alarms included. proj and team both write it, and proj may not import team, so it sits in proj or lower
+AgentTeamAlarmSchedule	agent_team_alarm_schedule	proj	ruled	when each owner of an alarm is woken; rows belong to an AgentTeamEvent. proj and team both write it
+StallEvaluatorState	stall_evaluator_state	proj	listed	
+AlarmEscalationEnd	alarm_escalation_ends	proj	listed	
+DarkWorkerEpisode	dark_worker_episodes	team	follows	
+LeadCadenceEpisode	lead_cadence_episodes	proj	follows	
+LeadCadenceClock	lead_cadence_clocks	proj	follows	
+StartFailingEpisode	start_failing_episodes	team	follows	
+RelaunchStuckEpisode	relaunch_stuck_episodes	team	follows	
+PostLimitEpisode	post_limit_episodes	proj	follows	
+HostSweepRun	host_sweep_runs	team	listed	
+HostSweepEpisode	host_sweep_episodes	team	listed	
+SaturationEpisode	saturation_episodes	proj	follows	
+TeamDarkEpisode	team_dark_episodes	team	follows	
+HostDeliveryEpisode	host_delivery_episodes	team	listed	
+HostDeliveryAck	host_delivery_acks	team	listed	
+WorkerAvailability	worker_availability	proj	ruled	whether a worker may be given a task; the matcher reads it. proj and team both write it
+ModelGroup	model_groups	proj	follows	
+ModelFamilyAvailability	model_family_availability	proj	follows	
+AgentTaskStallSchedule	agent_task_stall_schedule	proj	listed	
+HostRegistration	host_registrations	team	listed	
+HostRegistrationWorker	host_registration_workers	team	listed	
+HostWorkerAssignment	host_worker_assignments	team	listed	
+AgentTeamHost	agent_team_hosts	team	listed	
+HostOperation	host_operations	team	listed	
+ResumeClaim	resume_claims	platform	ruled	the note a worker leaves before a context reset. Platform code writes it; the list gives context reset to team
+LaunchGrant	launch_grants	team	follows	
+ContextReset	context_resets	team	listed	
+TaskSessionEndRequest	task_session_end_requests	team	follows	
+HostKeyUse	host_key_uses	team	listed	
+ManualAutomationPin	manual_automation_pins	platform	listed	
+Ticker	tickers	team	listed	
+AgentTickerTemplate	agent_ticker_templates	team	listed	
+AgentTickerSubscription	agent_ticker_subscriptions	team	listed	
+TickerSubscription	ticker_subscriptions	team	listed	
+WorkerTickerExclusion	worker_ticker_exclusions	team	listed	
+WorkerWakeSettings	worker_wake_settings	team	listed	
+WorkerDeliveryChannel	worker_delivery_channels	platform	ruled	how far a channel's messages were delivered to a worker. Platform code writes it, team code reads it
+WorkerWakeAck	worker_wake_acks	team	listed	
+WorkerDeliveryTick	worker_delivery_ticks	team	listed	
+WorkerDeliveryTaskEvent	worker_delivery_task_events	team	ruled	the receipt that a team event's nudge reached a worker (a wake). proj code writes it too, and proj may not import team
+AppWakeDay	app_wake_days	team	listed	
+AppWakeReservation	app_wake_reservations	team	listed	
+TeamStopSignal	team_stop_signals	team	listed	
+StopConsumerDeclaration	stop_consumer_declarations	team	listed	
+TeamStopCoverage	team_stop_coverage	team	listed	
+AgentMatchOutcome	agent_match_outcomes	proj	listed	
+AgentTaskStopHold	agent_task_stop_holds	proj	listed	
+AppGrant	app_grants	platform	ruled	a named permission the manager of an App gives one worker; with the signed Grant, because an Agent outside a team needs grants too. Only team code writes it today, so the code may have to move
+AppKeyScope	app_key_scopes	platform	ruled	the list gives "API keys" to auth, which imports nothing and so cannot hold an App's key; so it is with the App. auth then verifies an App key through platform (see Q10)
+AppKeyWakeRead	app_key_wake_reads	team	listed	
+UserDeletionAudit	user_deletion_audits	auth	follows	
+UserDeletionNotice	user_deletion_notices	auth	follows	
+WorkerReferenceFence	worker_reference_fences	platform	listed	
+ServedPrompt	served_prompts	platform	listed	
+AgentCloneAudit	agent_clone_audits	platform	listed	
+NodeEdgeRemoval	node_edge_removals	core	follows	
+AssetPublicLinkAudit	asset_public_link_audits	core	follows	
+IncludeReference	include_references	core	follows	
+IncludeSourceCoverage	include_source_coverage	core	follows	
+IncludeRetentionGeneration	include_retention_generation	core	follows	
+RateLimitPolicy	rate_limit_policies	auth	listed	
+RateLimitBucket	rate_limit_buckets	auth	listed	
+RateLimitManifest	rate_limit_manifests	auth	listed	
+RateLimitPolicyAudit	rate_limit_policy_audits	auth	listed	
+AppAutomationTeamSnapshotGrant	app_automation_team_snapshot_grants	proj	follows	
+AppAutomationTeamSnapshotGrantEvent	app_automation_team_snapshot_grant_events	proj	follows	
+ChatRootCounter	chat_root_counters	platform	listed	
+ChatRootEngineState	chat_root_engine_states	platform	listed	
+Grant	grants	platform	listed	
+SecretReadClient	secret_read_clients	platform	listed	
+GrantSigningRequest	grant_signing_requests	platform	listed	
+GrantSigningSelection	grant_signing_selections	platform	listed	
+GrantSelectionSignature	grant_selection_signatures	platform	listed	
+GrantSignature	grant_signatures	platform	listed	
+GrantEvent	grant_events	platform	listed	
+Action	actions	platform	listed	
+SecretChangeRequest	secret_change_requests	platform	listed	
+ChatTurn	chat_turns	platform	listed	
