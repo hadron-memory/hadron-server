@@ -30,7 +30,7 @@ import { isIP } from 'node:net';
 import type { LookupFunction } from 'node:net';
 import { Agent } from 'undici';
 import { GraphQLError } from 'graphql';
-import { MAX_HTML_CHARS } from './pdfClient.js';
+import { MAX_HTML_CHARS } from '../../core/lib/pdfClient.js';
 
 const MAX_URL_CHARS = 2_000;
 const MAX_REDIRECTS = 3;

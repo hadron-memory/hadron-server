@@ -11,11 +11,11 @@ import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 
-vi.mock('../../../../platform/lib/pdfClient.js', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../../../../platform/lib/pdfClient.js')>()),
+vi.mock('../../../lib/pdfClient.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../lib/pdfClient.js')>()),
   renderMarkdownToPdf: vi.fn(async () => ({ base64: 'UERG', bytes: 3 })),
 }));
-const { renderMarkdownToPdf } = await import('../../../../platform/lib/pdfClient.js');
+const { renderMarkdownToPdf } = await import('../../../lib/pdfClient.js');
 
 const Q = resolvers.Query as unknown as Record<string, (p: unknown, a: unknown, c: Context) => Promise<any>>;
 

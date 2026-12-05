@@ -21,7 +21,7 @@ import {
   type NodeExportFormat,
   type NodeExportSection,
 } from '../../../lib/nodeExport.js';
-import { renderMarkdownToPdf } from '../../../../platform/lib/pdfClient.js';
+import { renderMarkdownToPdf } from '../../../lib/pdfClient.js';
 import { type EdgeForGit } from '../../../../../tools/gh/integrations/github/nodeFrontmatter.js';
 import {
   BATCH_READ_MAX_NODES,
