@@ -20,7 +20,7 @@ import { z } from 'zod';
 import { toolErrorResult } from '../../../composition/mcp/toolError.js';
 import { GraphQLError } from 'graphql';
 import type { HadronMcpServer as McpServer } from '../../../composition/mcp/hadronMcpServer.js';
-import { mcpDelegatedPrincipal } from '../../auth/lib/auth/requestSession.js';
+import { mcpDelegatedPrincipal } from '../../auth/mcp/requestSession.js';
 import type { PrismaClient } from '../../../generated/prisma/index.js';
 import type { AuthContext } from '../../auth/middleware/auth.js';
 import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';

@@ -14,7 +14,7 @@ import type { AuthContext } from '../../auth/middleware/auth.js';
 import type { PrismaClient } from '../../../generated/prisma/index.js';
 import { isTrustedRefusal } from '../../../composition/api/graphql/formatError.js';
 import { GraphQLError } from 'graphql';
-import { mcpDelegatedPrincipal } from '../../auth/lib/auth/requestSession.js';
+import { mcpDelegatedPrincipal } from '../../auth/mcp/requestSession.js';
 
 export const SHAPE_HADRON_SET_ASSET_PUBLIC_LINK = {
   asset: z.string().min(1).describe('The asset id.'),

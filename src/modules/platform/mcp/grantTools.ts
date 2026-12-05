@@ -21,7 +21,7 @@ import { isTrustedRefusal } from '../../../composition/api/graphql/formatError.j
 import { publicErrorExtensions } from '../../../shared/lib/errorDiagnostics.js';
 import { runAsActor } from '../../../shared/lib/requestActor.js';
 import { signingSurfacePolicy } from '../../auth/lib/signing/surface.js';
-import { mcpRequestSessionContext } from '../../auth/lib/auth/requestSession.js';
+import { mcpRequestSessionContext } from '../../auth/mcp/requestSession.js';
 import { jsonObjectInput } from '../../../shared/lib/jsonObjectInput.js';
 
 export const SHAPE_CREATE_GRANT = {
