@@ -984,10 +984,25 @@ const COMMANDS = {
     } catch { throw new DataError('cannot read test result and push receipt'); }
     const batch = recordInputs(result, receipt, opts.signature);
     if (batch.repo !== opts.repo) throw new DataError('result repository does not match --repo');
-    const session = runJson(run, 'hadron', ['team', 'session', 'whoami', '--json']).value;
-    if (typeof session?.workerName !== 'string' || !session.workerName.trim() ||
+    const session = runJson(run, 'hadron', ['team', 'session', 'whoami', '--check', '--json']).value;
+    if (session?.checked !== true || session?.active !== true || typeof session?.workerName !== 'string' || !session.workerName.trim() ||
+        typeof session?.workerId !== 'string' || !session.workerId ||
         (opts.operator && opts.operator.toLowerCase() !== session.workerName.toLowerCase()))
       throw new DataError('bound operator session unavailable or mismatched');
+    // #6179: the session supplies the worker ID; the server's worker read supplies
+    // its canonical URN and portal URL. Do not derive identity from the display name.
+    const worker = runJson(run, 'hadron', ['team', 'worker', 'get', session.workerId, '--json']).value;
+    const signature = /^— \[[^\]\r\n]+\]\(([^()\s]+)\) · \S[^\r\n]*$/.exec(opts.signature);
+    if (worker?.id !== session.workerId || typeof worker?.urn !== 'string' || !worker.urn.startsWith('hrn:worker:') ||
+        typeof worker.portalUrl !== 'string' || !signature || signature[1] !== worker.portalUrl)
+      throw new DataError('signature does not identify the bound worker');
+    let target;
+    try { target = new URL(worker.portalUrl); } catch { throw new DataError('bound worker URL unavailable'); }
+    let path;
+    try { path = decodeURIComponent(target.pathname); } catch { throw new DataError('bound worker URL unavailable'); }
+    if (!['https:', 'http:'].includes(target.protocol) || target.username || target.password || target.search || target.hash ||
+        path !== `/app/u/${worker.urn}`)
+      throw new DataError('bound worker URL does not match worker URN');
     batch.mergeTasks = Object.fromEntries(batch.prs.map((n) => [n, resolveRecordTask(run, batch.repo, n, batch.prHeads[n], session.workerName)]));
     return recordTrain(run, batch, batch.repo).finishCommands.join('\n');
   },

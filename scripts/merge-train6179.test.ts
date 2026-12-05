@@ -16,10 +16,11 @@ function fixture() {
   writeFileSync(join(dir, 'merge-train-push.json'), JSON.stringify({ version: 1, verified: true, repo: result.repo, batchHead: head, baseMain: result.baseMain, pushedAt: '2026-01-01T00:00:00Z', prs: result.prs }));
   const writes: string[] = [];
   let previous: { body: string; assoc: string }[] = [];
-  let worker = { id: 'worker-id', urn };
+  let worker = { id: 'worker-id', urn, portalUrl: `https://hadronmemory.com/app/u/${urn}` };
+  let active = true;
   const run = (cmd: string, a: string[]) => {
     const ok = (value: unknown) => ({ code: 0, stdout: JSON.stringify(value), stderr: '' });
-    if (cmd === 'hadron' && a[1] === 'session') return ok({ workerName: 'Maren', workerId: 'worker-id' });
+    if (cmd === 'hadron' && a[1] === 'session') return ok({ workerName: 'Maren', workerId: 'worker-id', checked: true, active });
     if (cmd === 'hadron' && a[1] === 'worker') return ok(worker);
     if (cmd === 'hadron' && a[1] === 'events') return ok({ events: [{ payload: { head: prHead, pullRequest: 'https://github.com/hadron-memory/hadron-server/pull/42' } }] });
     if (cmd === 'hadron' && a[1] === 'task') {
@@ -39,7 +40,7 @@ function fixture() {
     throw new Error(`unexpected ${cmd} ${a.join(' ')}`);
   };
   const execute = (signature: string) => { const errors: string[] = []; const code = train.main(['record', '--result', path, '--signature', signature], { run, out: () => {}, err: (s: string) => errors.push(s) }); return { code, errors }; };
-  return { execute, writes, setPrevious: (body: string, assoc: string) => { previous = [{ body, assoc }]; }, setWorker: (value: typeof worker) => { worker = value; }, close: () => rmSync(dir, { recursive: true, force: true }) };
+  return { execute, writes, setActive: (value: boolean) => { active = value; }, setPrevious: (body: string, assoc: string) => { previous = [{ body, assoc }]; }, setWorker: (value: typeof worker) => { worker = value; }, close: () => rmSync(dir, { recursive: true, force: true }) };
 }
 
 describe('#6179 new input signature identity', () => {
@@ -55,7 +56,16 @@ describe('#6179 new input signature identity', () => {
     const f = fixture(); try { expect(f.execute(value).code).not.toBe(0); expect(f.writes).toEqual([]); } finally { f.close(); }
   });
   it('refuses a failed or inconsistent worker identity lookup before writes', () => {
-    const f = fixture(); try { f.setWorker({ id: 'different-id', urn }); expect(f.execute(sig).code).not.toBe(0); expect(f.writes).toEqual([]); } finally { f.close(); }
+    const f = fixture(); try { f.setWorker({ id: 'different-id', urn, portalUrl: `https://hadronmemory.com/app/u/${urn}` }); expect(f.execute(sig).code).not.toBe(0); expect(f.writes).toEqual([]); } finally { f.close(); }
+  });
+  it('refuses an inactive session before any write', () => {
+    const f = fixture(); try { f.setActive(false); expect(f.execute(sig).code).not.toBe(0); expect(f.writes).toEqual([]); } finally { f.close(); }
+  });
+  it('rejects a worker URL that does not contain its authoritative URN', () => {
+    const f = fixture(); try {
+      f.setWorker({ id: 'worker-id', urn: 'hrn:worker:acme.com:team:someone-else', portalUrl: `https://hadronmemory.com/app/u/${urn}` });
+      expect(f.execute(sig).code).not.toBe(0); expect(f.writes).toEqual([]);
+    } finally { f.close(); }
   });
   it('recognises a trusted prior receipt by another operator on retry', () => {
     const f = fixture(); try { f.setPrevious(`Merge train batch ${head}\nSuite: PASS\n\n— Prior Operator`, 'MEMBER'); expect(f.execute(sig).code).toBe(0); expect(f.writes).toEqual(['chat']); } finally { f.close(); }

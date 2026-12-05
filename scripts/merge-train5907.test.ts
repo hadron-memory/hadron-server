@@ -20,7 +20,9 @@ describe('#5907 record', () => {
     const run = (cmd: string, args: string[]) => {
       calls.push([cmd, ...args].join(' '));
       if (cmd === 'hadron' && args[0] === 'team' && args[1] === 'session' && args[2] === 'whoami')
-        return { code: 0, stdout: JSON.stringify({ workerName: 'Maren' }), stderr: '' };
+        return { code: 0, stdout: JSON.stringify({ workerName: 'Maren', workerId: 'worker-id', checked: true, active: true }), stderr: '' };
+      if (cmd === 'hadron' && args[0] === 'team' && args[1] === 'worker')
+        return { code: 0, stdout: JSON.stringify({ id: 'worker-id', urn: 'hrn:worker:acme.com:team:maren', portalUrl: 'https://hadronmemory.com/app/u/hrn:worker:acme.com:team:maren' }), stderr: '' };
       if (cmd === 'hadron' && args[0] === 'team' && args[1] === 'events') {
         const id = args[args.indexOf('--task') + 1];
         const number = id === 'build5812' ? 5812 : 5832;
@@ -82,7 +84,7 @@ describe('#5907 record', () => {
       writeFileSync(path, JSON.stringify(result));
       writeFileSync(join(dir, 'merge-train-push.json'), JSON.stringify(receipt));
       const output: string[] = [], errors: string[] = [];
-      expect(train.main(['record', '--result', path, '--signature', batch.signature], { run: w.run, out: (s: string) => output.push(s), err: (s: string) => errors.push(s) })).toBe(0);
+      expect(train.main(['record', '--result', path, '--signature', '— [Maren, Operator](https://hadronmemory.com/app/u/hrn:worker:acme.com:team:maren) · Model'], { run: w.run, out: (s: string) => output.push(s), err: (s: string) => errors.push(s) })).toBe(0);
       expect(errors).toEqual([]);
       expect(output.join('\n')).toContain(`hadron team task finish ${TASK1}`);
       expect(w.messages).toHaveLength(1);
