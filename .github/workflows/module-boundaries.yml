@@ -1,0 +1,32 @@
+name: Module Boundaries
+
+# #6153 phase P0, REPORTING ONLY. Prints, as the job summary, the imports that cross a module folder (`src/modules/*`,
+# `src/shared`, `src/composition`, `src/tools/gh`), how many break the allowed order, the files per folder, and where
+# `scripts/modules/map.tsv` and the tree disagree. It does not fail on any of those: the script exits 0 whatever it
+# counts, and 2 only when the tree cannot be read. It becomes a gate when phase P2 of #6153 exits, not before.
+#
+# No install: the script is plain Node and scans text (`scripts/modules/report-boundaries.test.ts` holds it against the
+# TypeScript parser). No `paths:` filter: any file under `src/` can add an import, and the run takes seconds.
+
+on:
+  pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  module-boundaries:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Report imports across module folders
+        run: |
+          node scripts/modules/report-boundaries.mjs > report.md
+          cat report.md >> "$GITHUB_STEP_SUMMARY"
+          head -n 3 report.md
