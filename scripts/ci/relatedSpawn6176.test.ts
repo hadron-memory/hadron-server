@@ -20,7 +20,7 @@ it('starts the related runner with a selection exceeding Linux single-argument l
     writeFileSync(join(dir, 'selected-tests.txt'), selected);
     const result = spawnSync(process.execPath, [resolve('scripts/ci/run-related-tests.mjs'), '1', '10', '--testTimeout=30000'], {
       cwd: dir, encoding: 'utf8', timeout: 20000,
-      env: { ...process.env, ARGV_OUT: join(dir, 'argv.json'), WATCHDOG_MINUTES: '2', WATCHDOG_STEP_TIMEOUT_MINUTES: '3', npm_config_verify_deps_before_run: 'false' },
+      env: { ...process.env, ARGV_OUT: join(dir, 'argv.json'), WATCHDOG_MINUTES: '2', WATCHDOG_STEP_TIMEOUT_MINUTES: '3', WATCHDOG_STEP_STARTED_AT: undefined, WATCHDOG_SECONDS_PER_MINUTE: undefined, WATCHDOG_UPTIME_FILE: undefined, npm_config_verify_deps_before_run: 'false' },
     });
     expect(result.error).toBeUndefined();
     expect(result.status, result.stderr.slice(-2000)).toBe(0);
@@ -58,7 +58,7 @@ it('the real vitest starts with the large selection', { timeout: 30000 }, () => 
     writeFileSync(join(dir, 'selected-tests.txt'), `${files.join('\0')}\0`);
     const result = spawnSync(process.execPath, [resolve('scripts/ci/run-related-tests.mjs'), '1', '10', '--passWithNoTests'], {
       cwd: dir, encoding: 'utf8', timeout: 20000,
-      env: { ...process.env, WATCHDOG_MINUTES: '2', WATCHDOG_STEP_TIMEOUT_MINUTES: '3' },
+      env: { ...process.env, WATCHDOG_MINUTES: '2', WATCHDOG_STEP_TIMEOUT_MINUTES: '3', WATCHDOG_STEP_STARTED_AT: undefined, WATCHDOG_SECONDS_PER_MINUTE: undefined, WATCHDOG_UPTIME_FILE: undefined },
     });
     expect(result.error).toBeUndefined();
     expect(result.status, result.stderr.slice(-2000)).toBe(0);
