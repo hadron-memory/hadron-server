@@ -228,9 +228,12 @@ describe('#6054 reject task', () => {
   it('reports the rejected task to the external-id change feed', async () => {
     const t = await M.createAgentTask({}, { input: { appRef: app.id, title: 'Linked', externalId: 'item-6054', assignee: { worker: anne.id } } }, ctx(mia.id));
     await asWorker(anne, () => M.rejectAgentTask({}, { taskRef: t.id, reason: { code: 'REFUSED' } }, ctx(mia.id)));
+    const plain = await anneTask({ start: false });
+    await asWorker(anne, () => M.rejectAgentTask({}, { taskRef: plain.id, reason: { code: 'REFUSED' } }, ctx(mia.id)));
     await vi.waitFor(async () => {
       const page = await (resolvers.Query as any).agentTaskExternalIdChanges({}, { appRef: app.id }, ctx(mia.id));
       expect(page.changes).toEqual(expect.arrayContaining([expect.objectContaining({ kind: 'REJECTED', externalId: 'item-6054', task: expect.objectContaining({ id: t.id, status: 'backlog' }) })]));
+      expect(page.changes.some((change: { task: { id: string } }) => change.task.id === plain.id)).toBe(false);
     }, { timeout: 30000 });
   }, 35000);
 
