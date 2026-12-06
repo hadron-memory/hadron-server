@@ -18,8 +18,11 @@ export function chosenRefArg(args: { ref?: string | null; id?: string | null }):
  * `resolveRefArg`'s answer for a ref that resolves to nothing. Exported so a
  * surface that CONCEALS an unreadable target (#1381, `cor:api:140:03`) throws
  * the identical error rather than a copy that could drift.
+ *
+ * The second parameter is the ref that missed. It is not read: since #5168 the message names the argument and
+ * never quotes the value. It stays in the signature because every caller has the ref at hand and passes it.
  */
-export function refArgNotFoundError(label: string, chosen: string): GraphQLError {
+export function refArgNotFoundError(label: string, _chosen: string): GraphQLError {
   // #5168: names the argument, never quotes the value the caller typed in it.
   return new GraphQLError(`No match for ${label}Ref.`, { extensions: { code: 'NOT_FOUND' } });
 }
