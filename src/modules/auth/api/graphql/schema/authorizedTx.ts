@@ -1,7 +1,7 @@
 import { Prisma } from '../../../../../generated/prisma/index.js';
 import { authorizationDenied } from '../../../lib/auth/authorizationDenied.js';
 import { lockAuthorityAnchors, type AuthorityAnchor } from '../../../lib/auth/authorityAnchors.js';
-import { type Context, withoutRequestCaches } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { type AuthRequest, withoutRequestCaches } from '../../../lib/auth/authRequest.js';
 
 /**
  * Bracket an access-granting write with the authority it depends on. A
@@ -15,12 +15,12 @@ import { type Context, withoutRequestCaches } from '../../../../core/api/graphql
  * memoized access decisions and reloads platform roles after acquiring the
  * actor's user anchor, so a stale JWT role cannot mint durable authority.
  */
-export async function withAuthorizedTx<T>(
-  ctx: Context,
+export async function withAuthorizedTx<T, C extends AuthRequest = AuthRequest>(
+  ctx: C,
   anchors: readonly AuthorityAnchor[] | (() => readonly AuthorityAnchor[]),
   /** `tx` is the transaction itself (#4012): a gate that takes row locks before judging uses it, never a cast of `txCtx.db`. */
-  authorize: (txCtx: Context, tx: Prisma.TransactionClient) => Promise<void>,
-  write: (tx: Prisma.TransactionClient, txCtx: Context) => Promise<T>,
+  authorize: (txCtx: C, tx: Prisma.TransactionClient) => Promise<void>,
+  write: (tx: Prisma.TransactionClient, txCtx: C) => Promise<T>,
   options: {
     afterAnchors?: (tx: Prisma.TransactionClient) => Promise<void>;
     afterLock?: (tx: Prisma.TransactionClient) => Promise<void>;
@@ -148,12 +148,12 @@ class AuthorityScopeChanged extends Error {}
  * under a row lock. A transfer that won the race causes a fresh attempt with
  * the new anchors; the gate itself is always run on the transaction client.
  */
-export async function withAuthorizedMemoryTx<T>(
-  ctx: Context,
+export async function withAuthorizedMemoryTx<T, C extends AuthRequest = AuthRequest>(
+  ctx: C,
   memoryId: string,
   otherAnchors: readonly AuthorityAnchor[],
-  authorize: (txCtx: Context) => Promise<void>,
-  write: (tx: Prisma.TransactionClient, txCtx: Context) => Promise<T>,
+  authorize: (txCtx: C) => Promise<void>,
+  write: (tx: Prisma.TransactionClient, txCtx: C) => Promise<T>,
   options: {
     afterAnchors?: (tx: Prisma.TransactionClient) => Promise<void>;
     afterLock?: (tx: Prisma.TransactionClient) => Promise<void>;
@@ -205,7 +205,7 @@ export async function withAuthorizedMemoryTx<T>(
  * deleted user or a revoked key. The one place this is decided, for `withAuthorizedTx` and for a transaction
  * that takes its anchors itself (#1708, Riana's demotion P2 on #1859).
  */
-export async function liveTxContext(ctx: Context, tx: Prisma.TransactionClient): Promise<Context> {
+export async function liveTxContext<C extends AuthRequest>(ctx: C, tx: Prisma.TransactionClient): Promise<C> {
   return readLiveContext(ctx, tx, true);
 }
 
@@ -215,7 +215,7 @@ export async function liveTxContext(ctx: Context, tx: Prisma.TransactionClient):
  * write. Refuse other transaction modes so this cannot replace a write gate's
  * credential locks. Drift reconciliation continues to use liveTxContext.
  */
-export async function liveReadSnapshotContext(ctx: Context, tx: Prisma.TransactionClient): Promise<Context> {
+export async function liveReadSnapshotContext<C extends AuthRequest>(ctx: C, tx: Prisma.TransactionClient): Promise<C> {
   const [mode] = await tx.$queryRaw<Array<{ readOnly: string; isolation: string }>>`
     SELECT current_setting('transaction_read_only') AS "readOnly",
       current_setting('transaction_isolation') AS isolation`;
@@ -225,7 +225,7 @@ export async function liveReadSnapshotContext(ctx: Context, tx: Prisma.Transacti
   return readLiveContext(ctx, tx, false);
 }
 
-async function readLiveContext(ctx: Context, tx: Prisma.TransactionClient, lockCredentials: boolean): Promise<Context> {
+async function readLiveContext<C extends AuthRequest>(ctx: C, tx: Prisma.TransactionClient, lockCredentials: boolean): Promise<C> {
   const actor = ctx.userId
     ? await tx.user.findUnique({ where: { id: ctx.userId }, select: { roles: true, deletedAt: true } })
     : null;
