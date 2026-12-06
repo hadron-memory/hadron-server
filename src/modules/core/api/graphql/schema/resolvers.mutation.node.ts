@@ -174,7 +174,6 @@ import {
 } from './resolvers.helpers.js';
 import { concealWriteBeyondRead, findInstallMemory, lockInstallAuthoritiesFirst, lockInstallAuthorityFirst, resolveInstallTarget, withInstallMemory, type InstallTarget } from '../../../../platform/api/graphql/schema/installMemory.js';
 import { liveReadSnapshotContext, liveTxContext } from '../../../../auth/api/graphql/schema/authorizedTx.js';
-import { searchReplaceInSpecNodes } from '../../../../specs/api/graphql/schema/resolvers.searchReplaceSpec.js';
 import { attachIncludePinWarnings, carryIncludePinWarnings, captureIncludePinWarningLifetime } from '../../../lib/includes/plainPinWarnings.js';
 import { assertIncludesWritable, includeRefusal, syncDerivedIncludesEdges } from '../../../lib/includes/writeIncludes.js';
 import { deletePendingEdgesTargetingNodes, reconcilePendingEdgeCounts } from '../../../lib/pendingEdgePromotion.js';
@@ -3767,8 +3766,6 @@ export const nodeMutations = {
       }
       return result;
     },
-
-    searchReplaceInSpecNodes,
 
     deleteNode: async (
       _: unknown,
