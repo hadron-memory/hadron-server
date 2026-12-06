@@ -458,10 +458,14 @@ describe('#6159 role-Agent action grants', () => {
   it(`${door}: a worker-held active grant survives issuer erasure`, async () => {
    const { ensureTestAction, insertGrantUnguarded, raw, DB_NOW } = await import('../../../lib/grants/grantFixtures3668.js');
    await ensureTestAction(action);
-   await insertGrantUnguarded({ appId: f.app.id, userId: f.holder.id } as never, {
+   const issuer = await db.user.create({ data: { handle: 'erased-staff-issuer', roles: ['READER'] } });
+   await db.orgMember.create({ data: { organizationId: f.org.id, userId: issuer.id, role: 'ADMIN' } });
+   const grantId = await insertGrantUnguarded({ appId: f.app.id, userId: f.holder.id } as never, {
     user_id: null, worker_id: f.worker.id, action, action_values: {}, max_uses: null,
-    activated_at: raw(DB_NOW), verification_kind: 'passkey', verified_by: f.other.id, issuer_user_id: null,
+    activated_at: raw(DB_NOW), verification_kind: 'passkey', verified_by: issuer.id, issuer_user_id: issuer.id,
    });
+   await db.user.update({ where: { id: issuer.id }, data: { deletedAt: new Date() } });
+   await db.grant.update({ where: { id: grantId }, data: { issuerUserId: null } });
    expect((await answer(calls[door]())).code).toBe('RESOLVED');
   });
   it(`${door}: signer demotion in the act transaction is checked before the write`, async () => {
