@@ -540,3 +540,15 @@ describe('#2138 §3.6 — a team pause silences task-event wakes too', () => {
     expect(dueIds(await dueFor())).toEqual([liam.id]);
   });
 });
+
+describe('#6054 rejection wake delivery', () => {
+  it('delivers the reason and acknowledges the event once for its sealed recipient', async () => {
+    const t = await task({ ownerWorkerId: liam.id, status: 'backlog' });
+    const e = await event({ taskId: t.id, type: 'task.rejected', actorUserId: manager.id, payload: { code: 'refused', text: 'Not ready', workerRecipients: [liam.id] } });
+    const page = await dueFor();
+    expect(taskReasons(page, liam.id)).toEqual([expect.objectContaining({ event: 'REJECTED', eventId: e.id, rejectionCode: 'refused', rejectionText: 'Not ready' })]);
+    expect(verifyWakeProof(page.wakes[0]!.proof).tasks).toEqual([{ eventId: e.id, chainIndex: 0 }]);
+    await ack(page.wakes[0]!.proof);
+    expect(dueIds(await dueFor(ctx(manager.id), new Date(Date.now() + 3 * MIN)))).toEqual([]);
+  });
+});
