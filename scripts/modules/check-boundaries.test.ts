@@ -1,11 +1,11 @@
 /**
  * #6153: the module boundary check. The counts per file may only fall. A fixture tree pins the counting rules and the
- * three verdicts (holds, rose, stale), and fixture texts pin what is code and what is not.
+ * three verdicts (holds, rose, stale), and fixture texts pin what is a tie and what is not.
  *
- * One test reads the real tree, and it cannot fail on a COUNT: the check is not a required check, and this suite runs
- * in the required `test` job, so it must not compare the tree with the stored numbers (that is the workflow step's
- * work) nor with the report's number. What it holds is the READING: the scanner finds the imports and mocks the
- * compiler's parser finds in every file.
+ * NO TEST HERE READS THE REAL TREE'S COUNTS. The check is not a required check, and this suite runs in the required
+ * `test` job, so it must not compare the tree with the stored numbers (that is the workflow step's work) nor with the
+ * report's number. The check reads files with the compiler's parser, so there is no reading of its own to hold
+ * against one either.
  */
 import { describe, expect, it } from 'vitest';
 import { spawnSync } from 'node:child_process';
@@ -13,9 +13,8 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import ts from 'typescript';
-import { KINDS, compare, countTree, maskCode, mocksOf, parseBaseline, renderBaseline, tiesOf } from './check-boundaries.mjs';
-import { buildReport, walk } from './report-boundaries.mjs';
+import { KINDS, compare, countTree, mocksOf, parseBaseline, renderBaseline, tiesOf } from './check-boundaries.mjs';
+import { buildReport } from './report-boundaries.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = join(HERE, '..', '..');
@@ -83,10 +82,11 @@ describe('#6153 module boundary check', () => {
     // `vi.mock(import('…'))` names a module to replace; it is not an import of it. A plain `import('…')` beside it is one.
     expect(tiesOf("vi.mock(import('./c.js'));\nconst m = await import('./d.js');\n")).toEqual({ imports: ['./d.js'], mocks: ['./c.js'] });
     // only `vi`'s own method, with a literal argument
-    expect(tiesOf("other.vi.mock('./a.js');\nvi.mocked(fn);\nvi.mock(name);\nvi\n  .mock('./b.js');\n")).toEqual({ imports: [], mocks: ['./b.js'] });
+    expect(tiesOf("other.vi.mock('./a.js');\nhelper.mock('./c.js');\nvi.mocked(fn);\nvi.mock(name);\nvi\n  .mock('./b.js');\n")).toEqual({ imports: [], mocks: ['./b.js'] });
   });
 
   it('counts a tie only where it is code: not in a comment, a string, a template or a regular expression', () => {
+    // These were the cases of a text lexer the check had first. The parser reads them all; they stay as pins.
     // a block comment whose lines carry no leading star, and a line comment after code
     expect(tiesOf("/*\nvi.mock('./a.js');\nimport { x } from './b.js';\n  require('./c.js')\n*/\nconst y = 1; // import './d.js'\n")).toEqual({ imports: [], mocks: [] });
     // a string and a template that quote code, with an escaped quote and an escaped backtick on the way
@@ -118,14 +118,32 @@ describe('#6153 module boundary check', () => {
       './c.js',
       './d.js',
     ]);
+    // `}` leaves a value when its `{` opened an object, so `/` divides; after a block or a body it opens a regular expression
+    expect(
+      tiesOf(
+        "const v = <any>{} / 2; import './a.js';\nconst w = ({ a: 1 }) / 2; const s = '/'; import './b.js';\nconst x = [{ a: 1 }.a / 2, '/']; import './c.js';\n" +
+          "const y = fn({ a: { b: 1 } }.a.b / 2, '/'); import './d.js';\nconst z = `${{ a: 1 }.a / 2} ${'/'}`; import './e.js';\n",
+      ).imports,
+    ).toEqual(['./a.js', './b.js', './c.js', './d.js', './e.js']);
+    expect(
+      tiesOf(
+        "if (x) { y(); } /'/.test(s); import './a.js';\nfunction f() { return 1; } /'/.test(s); import './b.js';\nconst g = () => { h(); }; /'/.test(s); import './c.js';\n" +
+          "try { a(); } finally { b(); } /'/.test(s); import './d.js';\nif (x) { y(); } else { z(); } /'/.test(s); import './e.js';\nclass K { m() { return 1; } } /'/.test(s); import './f.js';\n",
+      ).imports,
+    ).toEqual(['./a.js', './b.js', './c.js', './d.js', './e.js', './f.js']);
     // and the operator forms still open a regular expression
     expect(tiesOf("const a = x !== /'/.test(s); import './a.js';\nconst b = !/'/.test(s); import './b.js';\nconst c = () => { return /'/.test(s); }; import './c.js';\n").imports).toEqual(['./a.js', './b.js', './c.js']);
     // `//` inside a string is not a comment
     expect(tiesOf("const u = 'http://host/x'; import './a.js';\n")).toEqual({ imports: ['./a.js'], mocks: [] });
-    // the mask keeps every offset and line break
-    const text = "a /* b\n c */ 'd' `e${f}g` // h\n";
-    expect(maskCode(text)).toBe("a     \n      ' ' ` ${f} `     \n");
-    expect(maskCode(text)).toHaveLength(text.length);
+    // a type literal is not an object and a labelled or a `case` block is not one either: a regular expression that
+    // starts the next statement is read as one (three forms a text lexer gets wrong)
+    expect(
+      tiesOf(
+        "async function f(p: { a: number }): Promise<{ b: number }> { return g(p); }\n/'/.test(s); import './a.js';\n" +
+          "const n = (v as { k: number }).k / 2; const s = '/'; import './b.js';\nouter: { break outer; }\n/'/.test(s); import './c.js';\n" +
+          "switch (x) { case 1: { y(); } }\n/'/.test(s); import './d.js';\n",
+      ).imports,
+    ).toEqual(['./a.js', './b.js', './c.js', './d.js']);
   });
 
   it('counts a statement wherever on its line it starts, in every static and dynamic form', () => {
@@ -137,6 +155,9 @@ describe('#6153 module boundary check', () => {
           "type I = import('./i.js').I; const j = typeof import('./j.js'); const k = require('./k.js'); const l = await import('./l.js');\n",
       ).imports,
     ).toEqual(['./a.js', './b.js', './c.js', './d.js', './e.js', './f.js', './g.js', './h.js', './i.js', './j.js', './k.js', './l.js']);
+    expect(tiesOf("import legacy = require('./m.js');\n").imports).toEqual(['./m.js']);
+    // a `.test.mjs` file is read as JavaScript
+    expect(tiesOf("import { a } from './a.js';\nvi.mock('./b.js');\nconst r = /'/.test(a); const s = require('./c.js');\n", 'x.test.mjs')).toEqual({ imports: ['./a.js', './c.js'], mocks: ['./b.js'] });
     // not imports: a method of that name, an export that is no re-export, a package, a non-literal argument
     expect(tiesOf("x.require('./a.js'); obj.import('./b.js'); export const from = './c.js'; import pkg from 'pkg'; import(name); import('./d.js', opts);\n").imports).toEqual([]);
     const root = fixture({ ...TREE, 'src/modules/core/lib/late.ts': "export const x = 1; import '../../platform/lib/app.js';\n" });
@@ -258,6 +279,25 @@ describe('#6153 module boundary check', () => {
     }
   });
 
+  it('refuses to run without the parser instead of reading every file as holding no tie', () => {
+    // the two scripts alone, in a directory from which no `typescript` package can be found
+    const bare = mkdtempSync(join(tmpdir(), 'boundary-bare-'));
+    const root = fixture(TREE);
+    try {
+      mkdirSync(join(bare, 'scripts/modules'), { recursive: true });
+      for (const name of ['check-boundaries.mjs', 'report-boundaries.mjs']) writeFileSync(join(bare, 'scripts/modules', name), readFileSync(join(HERE, name)));
+      mkdirSync(join(root, 'scripts/modules'), { recursive: true });
+      run(root, '--rebuild');
+      const r = spawnSync('node', [join(bare, 'scripts/modules/check-boundaries.mjs'), '--root', root], { encoding: 'utf8', cwd: bare });
+      expect(r.status).toBe(2);
+      expect(r.stderr).toContain('`typescript` package is not installed');
+      expect(r.stdout).not.toContain('Module boundaries hold');
+    } finally {
+      rmSync(bare, { recursive: true, force: true });
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it('the workflow runs the check as its own step, with nothing that swallows its exit code', () => {
     const workflow = readFileSync(join(REPO_ROOT, '.github/workflows/module-boundaries.yml'), 'utf8');
     const code = workflow
@@ -265,75 +305,15 @@ describe('#6153 module boundary check', () => {
       .filter((line) => !/^\s*#/.test(line))
       .join('\n');
     expect(code).toMatch(/^ {8}run: node scripts\/modules\/check-boundaries\.mjs$/m);
+    // the check needs the parser, so the install comes before it, and without any package's install script
+    expect(code).toMatch(/^ {6}- run: pnpm install --frozen-lockfile --ignore-scripts$/m);
+    expect(code.indexOf('pnpm install')).toBeLessThan(code.indexOf('check-boundaries.mjs'));
     expect(code).not.toMatch(/continue-on-error/);
     expect(code).not.toMatch(/check-boundaries\.mjs.*(\|\||;|&&)/);
   });
 
-  it('the scanner finds the same imports and mocks as the TypeScript parser in every file of this repository', () => {
-    const all: string[] = [];
-    walk(REPO_ROOT, 'src', all);
-    const files = all.filter((path) => (path.endsWith('.ts') && !path.endsWith('.d.ts')) || path.endsWith('.test.mjs'));
-    expect(files.length).toBeGreaterThan(3000);
-
-    const relative = (spec: string): boolean => /^\.{1,2}\//.test(spec);
-    const isMock = (node: ts.Node): node is ts.CallExpression =>
-      ts.isCallExpression(node) &&
-      ts.isPropertyAccessExpression(node.expression) &&
-      ts.isIdentifier(node.expression.expression) &&
-      node.expression.expression.text === 'vi' &&
-      (node.expression.name.text === 'mock' || node.expression.name.text === 'doMock');
-    const isLoad = (node: ts.Node): node is ts.CallExpression =>
-      ts.isCallExpression(node) &&
-      (node.expression.kind === ts.SyntaxKind.ImportKeyword || (ts.isIdentifier(node.expression) && node.expression.text === 'require')) &&
-      node.arguments.length === 1 &&
-      ts.isStringLiteral(node.arguments[0]!);
-    const viaCompiler = (path: string, text: string): { imports: string[]; mocks: string[] } => {
-      const imports: string[] = [];
-      const mocks: string[] = [];
-      const mockArgument = new Set<ts.Node>();
-      const sf = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, false, path.endsWith('.mjs') ? ts.ScriptKind.JS : ts.ScriptKind.TS);
-      const visit = (node: ts.Node): void => {
-        if (isMock(node) && node.arguments.length >= 1) {
-          const first = node.arguments[0]!;
-          if (ts.isStringLiteral(first)) {
-            if (relative(first.text)) mocks.push(first.text);
-          } else if (ts.isCallExpression(first) && first.expression.kind === ts.SyntaxKind.ImportKeyword && first.arguments.length >= 1 && ts.isStringLiteral(first.arguments[0]!)) {
-            mockArgument.add(first);
-            const spec = (first.arguments[0] as ts.StringLiteral).text;
-            if (relative(spec)) mocks.push(spec);
-          }
-        }
-        if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier) && relative(node.moduleSpecifier.text)) imports.push(node.moduleSpecifier.text);
-        else if (ts.isExportDeclaration(node) && node.moduleSpecifier && ts.isStringLiteral(node.moduleSpecifier) && relative(node.moduleSpecifier.text)) imports.push(node.moduleSpecifier.text);
-        else if (ts.isImportTypeNode(node) && ts.isLiteralTypeNode(node.argument) && ts.isStringLiteral(node.argument.literal) && relative(node.argument.literal.text)) imports.push(node.argument.literal.text);
-        else if (isLoad(node) && !mockArgument.has(node) && relative((node.arguments[0] as ts.StringLiteral).text)) imports.push((node.arguments[0] as ts.StringLiteral).text);
-        ts.forEachChild(node, visit);
-      };
-      visit(sf);
-      return { imports: imports.sort(), mocks: mocks.sort() };
-    };
-
-    const differing: string[] = [];
-    let imports = 0;
-    let mocks = 0;
-    for (const path of files) {
-      const text = readFileSync(join(REPO_ROOT, path), 'utf8');
-      const mine = tiesOf(text) as { imports: string[]; mocks: string[] };
-      const theirs = viaCompiler(path, text);
-      imports += theirs.imports.length;
-      mocks += theirs.mocks.length;
-      for (const kind of ['imports', 'mocks'] as const) {
-        const scanned = [...mine[kind]].sort();
-        if (JSON.stringify(scanned) !== JSON.stringify(theirs[kind])) differing.push(`${path} ${kind}: scanner [${scanned.join(', ')}], parser [${theirs[kind].join(', ')}]`);
-      }
-    }
-    expect(differing).toEqual([]);
-    expect(imports).toBeGreaterThan(15000);
-    expect(mocks).toBeGreaterThan(1500);
-  }, 120_000);
-
   it('reads more than the report where the report reads lines: the two numbers are not held equal', () => {
-    // The report's scanner takes a static statement only at the start of a line; the check takes it wherever it starts.
+    // The report's scanner takes a static statement only at the start of a line; the check parses and takes it wherever it starts.
     // So the check can count a tie the report does not print, and no test may require the two totals to be equal: on
     // the real tree that would put a boundary outcome into the required `test` job.
     const root = fixture({ ...TREE, 'src/modules/core/lib/late.ts': "export const x = 1; import '../../platform/lib/app.js';\n" });

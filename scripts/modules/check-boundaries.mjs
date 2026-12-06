@@ -10,7 +10,7 @@
 //   import       a source file: the files it imports from a folder its own folder may not import (`ALLOWED` in
 //                `report-boundaries.mjs`; one per importing and imported file, type-only imports included). It is the
 //                report's "break the allowed order" rule, and today the sum is the report's number; the two
-//                can differ, because the report reads lines and this check reads code.
+//                can differ, because the report reads lines and this check parses.
 //   test-import  a test file (`*.test.ts`, `*.test.mjs`): the source files it imports from a folder its own folder may
 //                not import. `composition` (the assembled server) and test helpers (a `test`, `testdata`, `fixtures` or
 //                `__fixtures__` directory) are free, and so are other test files.
@@ -30,13 +30,14 @@
 // Exit codes: 0 = holds, 1 = a count rose or a stored number is stale, 2 = the tree or the baseline could not be read.
 //
 // A file that MOVES takes its ties to a new path: move its row with it (a rise at the new path and a fall at the old
-// one, with the same number, is that case). Text scanning, no install, like the report; unlike the report it reads a
-// file as code (`maskCode`), so a tie written in a comment, a string or a template is not one, and a statement counts
-// wherever on its line it starts. `check-boundaries.test.ts` holds that reading against the compiler's parser on
-// every file of the real tree.
+// one, with the same number, is that case).
+//
+// It needs the `typescript` package (`pnpm install`): files are read with the compiler's parser, not as text. Without
+// it the script exits 2 and says so. The report beside it reads lines and needs no install.
 //
 // Not read (none exists today): a file outside every module folder or under a `generated` directory, `.tsx`, `.mts`
-// and `.cts` files, and a file reached through a symlink.
+// and `.cts` files, and a file reached through a symlink. A path that is not a plain string (a template, a variable)
+// names no file and is not counted.
 
 import { existsSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
@@ -48,189 +49,60 @@ export const KINDS = ['import', 'test-import', 'test-mock'];
 const NOT_A_MODULE = new Set(['shared', 'composition']);
 const HEADER = 'kind\tfile\tcount';
 
-// ── Reading a file: code only ────────────────────────────────────────────────────────────────────────────────────────
-// A tie is counted only where it is code. `maskCode` returns the text at the same length with everything that is not
-// code blanked: comments whole, and the CONTENTS of string, template and regular-expression literals (their delimiters
-// stay, and so does a template's `${ … }`, whose inside is code again). Offsets and line breaks are unchanged, so a
-// specifier found on the mask is read from the original text at the same place.
+// ── Reading a file ───────────────────────────────────────────────────────────────────────────────────────────────────
+// A file is read with the compiler's own parser, so a tie is counted exactly where it is code: an import or a `vi.mock`
+// written in a comment, a string, a template or a regular expression is not one, and a statement counts wherever on
+// its line it starts. (A first version read text with a lexer of its own; telling a division from a regular expression
+// and an object from a block cannot be done reliably without parsing.)
 
-// A `/` is a division after a value and opens a regular expression anywhere else. What counts as a value:
-//   an identifier or a number, but not a keyword that takes an operand (`return /re/`), unless the keyword is a
-//     property name (`x.return / 2`);
-//   a literal; `]`; a postfix `++`, `--` or TypeScript's `!` (`n++ / 2`, `total! / 2`);
-//   `)`, unless it closes the head of `if`, `while`, `for` or `with`: there a statement follows (`if (x) /re/.test(s)`).
-// `}` is read as the end of a block, so `/` after it opens a regular expression; an object literal divided by something
-// (`x = {} / 2`) would be misread. The suite holds the whole reading against the compiler's parser on every file.
-/** Keywords after which a `/` starts a regular expression, not a division. */
-const REGEX_AFTER_WORD = new Set(['return', 'typeof', 'instanceof', 'in', 'of', 'new', 'delete', 'void', 'throw', 'case', 'do', 'else', 'yield', 'await']);
-/** Keywords whose parenthesis is a statement's head: what follows the `)` is a statement, not an operand. */
-const HEAD_KEYWORD = new Set(['if', 'while', 'for', 'with']);
-const IDENT_CHAR = /[\w$]/;
-
-export function maskCode(text) {
-  const out = text.split('');
-  const n = text.length;
-  const blank = (from, to) => {
-    for (let k = from; k < to; k++) if (out[k] !== '\n' && out[k] !== '\r') out[k] = ' ';
-  };
-  /** One entry per open template literal: the depth of `{` inside its current `${ … }`, or -1 while in its text. */
-  const templates = [];
-  /** The last significant code: '' (start), 'value' (see above) or 'operator'. */
-  let last = '';
-  /** The last significant code when it was a word, else ''; and whether a `.` stood directly before the current one. */
-  let word = '';
-  let afterDot = false;
-  /** One entry per open `(`: true when it is the head of `if`, `while`, `for` or `with`. */
-  const parens = [];
-  let i = 0;
-  const templateText = (from) => {
-    // `from` is the first character of template text; returns the index after the closing backtick or after `${`.
-    let k = from;
-    while (k < n) {
-      const c = text[k];
-      if (c === '\\') k += 2;
-      else if (c === '`') {
-        blank(from, k);
-        templates.pop();
-        last = 'value';
-        return k + 1;
-      } else if (c === '$' && text[k + 1] === '{') {
-        blank(from, k);
-        templates[templates.length - 1] = 0;
-        last = 'operator';
-        return k + 2;
-      } else k++;
-    }
-    blank(from, n);
-    return n;
-  };
-  while (i < n) {
-    const c = text[i];
-    const d = text[i + 1];
-    if (c === '/' && d === '/') {
-      let k = text.indexOf('\n', i);
-      if (k < 0) k = n;
-      blank(i, k);
-      i = k;
-      continue; // a comment changes nothing about what came before it
-    } else if (c === '/' && d === '*') {
-      let k = text.indexOf('*/', i + 2);
-      k = k < 0 ? n : k + 2;
-      blank(i, k);
-      i = k;
-      continue;
-    } else if (c === "'" || c === '"') {
-      let k = i + 1;
-      while (k < n && text[k] !== c && text[k] !== '\n') k += text[k] === '\\' ? 2 : 1;
-      blank(i + 1, Math.min(k, n));
-      i = Math.min(k + 1, n);
-      last = 'value';
-    } else if (c === '`') {
-      templates.push(-1);
-      i = templateText(i + 1);
-    } else if (c === '{' && templates.length && templates[templates.length - 1] >= 0) {
-      templates[templates.length - 1]++;
-      last = 'operator';
-      i++;
-    } else if (c === '}' && templates.length && templates[templates.length - 1] >= 0) {
-      if (templates[templates.length - 1] === 0) {
-        templates[templates.length - 1] = -1;
-        i = templateText(i + 1);
-      } else {
-        templates[templates.length - 1]--;
-        last = 'operator';
-        i++;
-      }
-    } else if (c === '/' && last !== 'value') {
-      // a regular expression literal: to the closing `/` outside a character class, on the same line
-      let k = i + 1;
-      let inClass = false;
-      while (k < n && text[k] !== '\n' && (inClass || text[k] !== '/')) {
-        if (text[k] === '\\') k++;
-        else if (text[k] === '[') inClass = true;
-        else if (text[k] === ']') inClass = false;
-        k++;
-      }
-      blank(i + 1, Math.min(k, n));
-      i = Math.min(k + 1, n);
-      while (i < n && IDENT_CHAR.test(text[i])) i++; // flags
-      last = 'value';
-    } else if (IDENT_CHAR.test(c)) {
-      let k = i + 1;
-      while (k < n && IDENT_CHAR.test(text[k])) k++;
-      const name = text.slice(i, k);
-      last = !afterDot && REGEX_AFTER_WORD.has(name) ? 'operator' : 'value';
-      word = afterDot ? '' : name;
-      afterDot = false;
-      i = k;
-      continue;
-    } else if (/\s/.test(c)) {
-      i++;
-      continue;
-    } else if ((c === '+' || c === '-') && d === c) {
-      // `++` and `--`: postfix after a value, and then still a value
-      if (last !== 'value') last = 'operator';
-      i += 2;
-    } else if (c === '!' && last === 'value') {
-      i++; // TypeScript's postfix `!`: still a value (in `a != b` the `=` that follows is the operator)
-    } else {
-      if (c === '(') {
-        parens.push(HEAD_KEYWORD.has(word));
-        last = 'operator';
-      } else if (c === ')') last = parens.pop() ? 'operator' : 'value';
-      else last = c === ']' ? 'value' : 'operator';
-      afterDot = c === '.';
-      word = '';
-      i++;
-      continue;
-    }
-    // every branch that falls through here ended on something that is neither a word nor a `.`
-    word = '';
-    afterDot = false;
-  }
-  return out.join('');
+let ts = null;
+try {
+  ({ default: ts } = await import('typescript'));
+} catch {
+  // reported by `tiesOf`: the check must not pass because it could not read
 }
 
-// On the mask a quote is always a delimiter, so the literal that opens at `at` closes at the next one.
 const RELATIVE_RE = /^\.{1,2}\//;
-const literalAt = (text, mask, at) => {
-  const end = mask.indexOf(mask[at], at + 1);
-  return end < 0 ? null : { spec: text.slice(at + 1, end), end };
-};
-// `vi.mock('./x.js', ...)`, `vi.doMock("./x.js")` and the `vi.mock(import('./x.js'), ...)` form.
-const MOCK_RE = /(?<![.\w$])vi\s*\.\s*(?:mock|doMock)\s*\(\s*(?:import\s*\(\s*)?(?=['"])/g;
-// `import … from '…'`, `export … from '…'` and a bare `import '…'`, wherever the statement starts (a second statement
-// on one line included). The clause between the keyword and `from` holds names, braces, commas and `*` only.
-const STATEMENT_RE = /(?<![.\w$])(?:import|export)(?![\w$])\s*(?:[\w*{}\s,$]+?\bfrom\s*)?(?=['"])/g;
-// `import('…')` and `require('…')` with the one literal argument; `typeof import('…')` and `import('…').Name` too.
-const CALL_RE = /(?<![.\w$])(?:import|require)\s*\(\s*(?=['"])/g;
 
-/** `{ imports, mocks }`: the relative specifiers a text imports, and those it replaces with `vi.mock` or `vi.doMock`. */
-export function tiesOf(text) {
-  const mask = maskCode(text);
-  const mocks = [];
+/**
+ * `{ imports, mocks }`: the relative specifiers a text imports, and those it replaces with `vi.mock` or `vi.doMock`,
+ * each in source order. Imports: `import … from`, `export … from`, a bare `import`, `import x = require()`, the type
+ * `import('…')`, and the calls `import('…')` and `require('…')` with one plain string. Mocks: `vi.mock` and
+ * `vi.doMock` whose first argument is a plain string or `import('…')`; that inner `import` names a module to replace
+ * and is not an import of it.
+ */
+export function tiesOf(text, path = 'file.ts') {
+  if (!ts) throw new Error('the `typescript` package is not installed (run `pnpm install`): the check reads files with its parser');
   const imports = [];
-  const mockArgument = new Set(); // where the literal of a `vi.mock(import('…'))` opens: it names a module, it does not import it
-  for (const m of mask.matchAll(MOCK_RE)) {
-    const at = m.index + m[0].length;
-    const lit = literalAt(text, mask, at);
-    if (!lit) continue;
-    mockArgument.add(at);
-    if (RELATIVE_RE.test(lit.spec)) mocks.push({ at, spec: lit.spec });
-  }
-  for (const m of mask.matchAll(STATEMENT_RE)) {
-    const at = m.index + m[0].length;
-    const lit = literalAt(text, mask, at);
-    if (lit && RELATIVE_RE.test(lit.spec)) imports.push({ at, spec: lit.spec });
-  }
-  for (const m of mask.matchAll(CALL_RE)) {
-    const at = m.index + m[0].length;
-    if (mockArgument.has(at)) continue;
-    const lit = literalAt(text, mask, at);
-    if (lit && RELATIVE_RE.test(lit.spec) && /^\s*\)/.test(mask.slice(lit.end + 1))) imports.push({ at, spec: lit.spec });
-  }
-  const inOrder = (list) => list.sort((x, y) => x.at - y.at).map((x) => x.spec);
-  return { imports: inOrder(imports), mocks: inOrder(mocks) };
+  const mocks = [];
+  const mockArgument = new Set();
+  const literal = (node) => (node && ts.isStringLiteral(node) && RELATIVE_RE.test(node.text) ? node.text : null);
+  const isLoad = (node) =>
+    ts.isCallExpression(node) && (node.expression.kind === ts.SyntaxKind.ImportKeyword || (ts.isIdentifier(node.expression) && node.expression.text === 'require'));
+  const visit = (node) => {
+    let spec = null;
+    if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && ts.isIdentifier(node.expression.expression) && node.expression.expression.text === 'vi') {
+      const method = node.expression.name.text;
+      const first = node.arguments[0];
+      if ((method === 'mock' || method === 'doMock') && first) {
+        let mocked = literal(first);
+        if (mocked === null && isLoad(first) && first.expression.kind === ts.SyntaxKind.ImportKeyword) {
+          mockArgument.add(first);
+          mocked = literal(first.arguments[0]);
+        }
+        if (mocked !== null) mocks.push(mocked);
+      }
+    }
+    if (ts.isImportDeclaration(node)) spec = literal(node.moduleSpecifier);
+    else if (ts.isExportDeclaration(node)) spec = literal(node.moduleSpecifier);
+    else if (ts.isExternalModuleReference(node)) spec = literal(node.expression);
+    else if (ts.isImportTypeNode(node)) spec = ts.isLiteralTypeNode(node.argument) ? literal(node.argument.literal) : null;
+    else if (isLoad(node) && !mockArgument.has(node) && node.arguments.length === 1) spec = literal(node.arguments[0]);
+    if (spec !== null) imports.push(spec);
+    ts.forEachChild(node, visit);
+  };
+  visit(ts.createSourceFile(path, text, ts.ScriptTarget.Latest, false, path.endsWith('.mjs') ? ts.ScriptKind.JS : ts.ScriptKind.TS));
+  return { imports, mocks };
 }
 
 /** The relative specifiers a test text replaces with `vi.mock` or `vi.doMock`. */
@@ -254,7 +126,7 @@ export function countTree(root) {
     const source = isSourceTs(from);
     const test = isTest(from);
     if (!source && !test) continue;
-    const { imports, mocks } = tiesOf(readFileSync(join(root, from), 'utf8'));
+    const { imports, mocks } = tiesOf(readFileSync(join(root, from), 'utf8'), from);
     for (const spec of imports) {
       const to = resolveImport(from, spec, files);
       if (!to || !isSourceTs(to)) continue;
