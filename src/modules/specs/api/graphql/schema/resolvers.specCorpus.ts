@@ -7,11 +7,11 @@ import { authorizationDenied } from '../../../../auth/lib/auth/authorizationDeni
 // #1450 — reserveSpecCitation. Contract:
 // https://github.com/hadron-memory/hadron-server/issues/1447#issuecomment-5895948862 §4.
 import { GraphQLError } from 'graphql';
-import { toNaiveUtc } from '../../../../platform/lib/sessionActivity.js';
+import { toNaiveUtc } from '../../../../../shared/lib/naiveUtc.js';
 import { Prisma } from '../../../../../generated/prisma/index.js';
 import { inMintScope, inMintScopeSql } from '../../../lib/mintScope.js';
 import { mirrorNodeMoveToGit, type MovedNodeRef } from '../../../../../tools/gh/integrations/github/mirrorNodeMove.js';
-import type { Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import type { Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { nodeMoveOps, writeNodeCore } from '../../../../core/api/graphql/schema/resolvers.mutation.node.js';
 import {
   requireCallerIdentity,

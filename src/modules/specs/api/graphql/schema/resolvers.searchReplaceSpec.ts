@@ -487,3 +487,9 @@ export async function searchReplaceInSpecNodes(
   }
   return applied.result;
 }
+
+/**
+ * #6153: the map the composed `Mutation` map spreads. The field was listed in `core`'s `nodeMutations`, which made
+ * `core` import `specs`, a module above it; the field, its gates and its answers are unchanged.
+ */
+export const searchReplaceSpecMutations = { searchReplaceInSpecNodes };

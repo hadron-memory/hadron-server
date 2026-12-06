@@ -19,7 +19,7 @@ import { mirrorRetryBranchEligibleSql } from '../integrations/github/mirrorBranc
 import { mirrorDueAtSql } from '../integrations/github/mirrorDueTime.js';
 import { mutateMirrorFiles, hasIncompleteMirrorMutation } from '../integrations/github/mirrorFileMutation.js';
 import { settleMirrorObligations, tryTakeAttemptSeq, type MirrorObligationRef, type MirrorSettlement } from '../integrations/github/mirrorObligations.js';
-import { toNaiveUtc } from '../../../modules/platform/lib/sessionActivity.js';
+import { toNaiveUtc } from '../../../shared/lib/naiveUtc.js';
 
 export const MAX_ATTEMPTS = 10;
 const INTERVAL_MS = 10 * 60_000;

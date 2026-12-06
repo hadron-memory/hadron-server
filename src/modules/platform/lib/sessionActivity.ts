@@ -1,4 +1,5 @@
 import { ownsSession } from './sessionOwnership.js';
+import { toNaiveUtc } from '../../../shared/lib/naiveUtc.js';
 /**
  * When a session was last DRIVEN — the platform's one derivation of it
  * (`cor:agt:020:03`).
@@ -220,15 +221,9 @@ export function idleWindowMsFor(type: SessionType): number {
   return DEFAULT_SESSION_IDLE_WINDOW_MS;
 }
 
-/**
- * A Prisma `DateTime` column is `timestamp WITHOUT time zone`, and Prisma binds
- * a JS Date as `timestamptz` — so a raw-SQL comparison between the two coerces
- * the COLUMN using the session zone, which is silently correct on a UTC server
- * and wrong everywhere else (findings:prisma-naive-timestamp-raw-sql). Bind
- * this instead, cast `::timestamp`, and leave the column bare so the predicate
- * stays sargable.
- */
-export const toNaiveUtc = (d: Date): string => d.toISOString().replace('Z', '');
+// #6153: `toNaiveUtc` moved to `shared/lib/naiveUtc.ts` (every module binds timestamps with it); re-exported so existing
+// importers are unchanged.
+export { toNaiveUtc };
 
 /** The per-type cutoffs for one instant — every window resolved once. */
 export function idleCutoffs(now: Date): Record<SessionType, Date> {

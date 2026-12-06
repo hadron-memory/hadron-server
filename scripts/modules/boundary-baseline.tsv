@@ -35,7 +35,7 @@ import	src/modules/core/api/graphql/schema/resolvers.memoryConfigWarnings.ts	3
 import	src/modules/core/api/graphql/schema/resolvers.memoryDeleteAccess.ts	2
 import	src/modules/core/api/graphql/schema/resolvers.mutation.asset.ts	2
 import	src/modules/core/api/graphql/schema/resolvers.mutation.memory.ts	8
-import	src/modules/core/api/graphql/schema/resolvers.mutation.node.ts	15
+import	src/modules/core/api/graphql/schema/resolvers.mutation.node.ts	14
 import	src/modules/core/api/graphql/schema/resolvers.nodeApproval.ts	6
 import	src/modules/core/api/graphql/schema/resolvers.nodeAttribution.ts	2
 import	src/modules/core/api/graphql/schema/resolvers.nodeAuthoringCheck.ts	1
@@ -175,13 +175,12 @@ import	src/modules/proj/lib/agentTasks/stall.ts	2
 import	src/modules/proj/lib/agentTasks/taskWakes.ts	1
 import	src/modules/proj/mcp/agentTaskTools.ts	4
 import	src/modules/proj/mcp/automationTeamSnapshotGrantTools.ts	3
-import	src/modules/specs/api/graphql/schema/resolvers.mutation.retireSpec.ts	2
+import	src/modules/specs/api/graphql/schema/resolvers.mutation.retireSpec.ts	1
 import	src/modules/specs/api/graphql/schema/resolvers.searchReplaceSpec.ts	2
-import	src/modules/specs/api/graphql/schema/resolvers.specCorpus.ts	5
+import	src/modules/specs/api/graphql/schema/resolvers.specCorpus.ts	3
 import	src/modules/specs/api/graphql/schema/resolvers.specDocument.ts	1
 import	src/modules/specs/lib/mintedSpecPermanence.ts	1
 import	src/modules/specs/lib/restoreUnretireGuard.ts	1
-import	src/modules/specs/test/specReferenceLists.ts	1
 import	src/modules/team/api/graphql/schema/resolvers.hostOperation.ts	1
 import	src/modules/team/api/graphql/schema/resolvers.teamWork.ts	1
 import	src/modules/team/mcp/stopSignalTools.ts	4
@@ -201,7 +200,6 @@ import	src/shared/test/startServerFixture.ts	1
 import	src/shared/test/stopLanes.ts	1
 import	src/tools/gh/api/graphql/schema/resolvers.mutation.gitMirror.ts	1
 import	src/tools/gh/integrations/github/syncGraphFromGithub.ts	6
-import	src/tools/gh/jobs/sweepGitMirrorObligations.ts	1
 import	src/tools/gh/lib/runner/tools/githubTools.ts	3
 test-import	src/modules/analytics/api/graphql/schema/resolvers.accountUsageAccounts3853.test.ts	2
 test-import	src/modules/analytics/api/graphql/schema/resolvers.accountUsageIncomplete3842.test.ts	1
