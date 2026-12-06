@@ -104,8 +104,8 @@ export async function noteRelaunchReport(
   } catch (err) {
     // A serialization conflict, a deadlock or a timeout is not the episode row's fault: it propagates, so the door's own
     // retry or abort decides (the whole report is retried by the host), exactly as before the savepoint existed. The
-    // savepoint is rolled back first either way, so this function leaves the transaction usable whatever its caller does
-    // with the error (its one caller, the host's terminal report, lets it abort the whole transaction).
+    // savepoint rollback is attempted first on either path. If it succeeds the transaction remains usable; the host's
+    // terminal report nevertheless lets a propagated error abort the whole transaction.
     // #6002: a rollback that itself fails means the savepoint confined nothing (the transaction is already dead), so
     // "the episode write was undone, the report stays stored" is not true. The ORIGINAL error then propagates on both paths
     // and no `note_failed` line is written (that line says the episode was undone and the report kept).
