@@ -21,7 +21,7 @@
 import { GraphQLError } from 'graphql';
 import { Prisma } from '../../../../../generated/prisma/index.js';
 import type { Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
-import { clampListTake } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { clampListTake } from '../../../../../shared/api/graphql/listTake.js';
 import { withAuthorizedTx } from '../../../../auth/api/graphql/schema/authorizedTx.js';
 import { inTaskWriteTx, loadApp, requireWritable, resolveTaskActor, type TaskApp } from '../../../../proj/api/graphql/schema/resolvers.agentTask.js';
 import { lockCallerSession, readActInstruction } from './resolvers.instruction.js';

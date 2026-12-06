@@ -28,7 +28,7 @@
  */
 import type { PrismaClient } from '../../../../generated/prisma/index.js';
 import { isId } from '../../../../shared/lib/entityRef/shape.js';
-import { composeGrantUrnV2, parseUrnV2, composeUrnV2, UrnNotQualifiedError, UrnParseError } from '../../../core/lib/urn.js';
+import { composeGrantUrnV2, parseUrnV2, composeUrnV2, UrnNotQualifiedError, UrnParseError } from '../../../../shared/lib/urn.js';
 import { AppNotFoundError, GrantNotFoundError } from '../../../../shared/lib/entityRef/errors.js';
 import { resolveAppRef } from './appRef.js';
 

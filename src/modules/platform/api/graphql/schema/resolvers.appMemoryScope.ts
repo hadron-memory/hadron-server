@@ -23,18 +23,17 @@ import { effectiveScope, type EffectiveScope } from '../../../lib/effectiveSyste
 import { getAppMemoryCandidates, filterReadableMemoryIds, type AgentProvenance } from '../../../../core/mcp/access-control.js';
 import { type AuthContext } from '../../../../auth/middleware/auth.js';
 import {
-  clampListTake,
   MEMORY_RECORD_GATE_SELECT,
   filterReadableMemoryRecords,
   isAppParticipant,
   isOwnerOrOrgMember,
   requireMemoryWriteAccess,
   requireOwnerOrOrgRole,
-  resolveAppFreeStandingMemoryIds,
-  resolveAppTeamSpaceMemoryIds,
   safeCanonicalUrn,
   type Context,
 } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { clampListTake } from '../../../../../shared/api/graphql/listTake.js';
+import { resolveAppFreeStandingMemoryIds, resolveAppTeamSpaceMemoryIds } from './resolvers.helpers.app.js';
 
 /** Why a memory is in an App's scope (cor:dmo:050:17). */
 export type AppMemorySourceKind = 'AGENT_SYSTEM' | 'AGENT_LINK' | 'INHERITED_BASE' | 'TEAM_SPACE' | 'APP_MEMORY';

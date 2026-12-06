@@ -28,11 +28,8 @@ import { isDeepStrictEqual } from 'node:util';
 import { assertOneRevealPerOperation, type RevealOperationInfo } from '../../../lib/secrets/revealOperationGuard.js';
 import { AUTHORIZATION_DENIED_CODE } from '../../../../auth/lib/auth/authorizationDenied.js';
 import { pageArgs, pageEnvelope, type Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
-import {
-  clampListTake,
-  isOrgMemberOrAdmin,
-  requireOrgRole,
-} from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { isOrgMemberOrAdmin, requireOrgRole } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { clampListTake } from '../../../../../shared/api/graphql/listTake.js';
 import { resolveOrgRef } from '../../../../auth/lib/entityRef/orgRef.js';
 import { resolveUserRef } from '../../../../auth/lib/entityRef/userRef.js';
 import { resolveSecretRef } from '../../../lib/entityRef/secretRef.js';

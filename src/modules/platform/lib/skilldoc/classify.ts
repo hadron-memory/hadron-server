@@ -33,7 +33,7 @@
  * which is exactly the protection the class vocabulary gives everything else.
  */
 import type { Declaration } from './declaration.js';
-import { normalizeUrnForLookup, splitNodeUrn } from '../../../core/lib/urn.js';
+import { normalizeUrnForLookup, splitNodeUrn } from '../../../../shared/lib/urn.js';
 
 /**
  * The ten classes. Nine from §5 plus `disabled` (D12).

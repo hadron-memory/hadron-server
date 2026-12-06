@@ -30,7 +30,7 @@ import {
   parseOpenQuestions,
 } from '../../../lib/specMint.js';
 import { resolveMemoryRef, resolveReadableMemoryRef } from '../../../../core/lib/entityRef/memoryRef.js';
-import { legacyMemoryUrnToCanonical, normalizeUrnForLookup, parseUrnInput, UrnNotQualifiedError, UrnParseError } from '../../../../core/lib/urn.js';
+import { legacyMemoryUrnToCanonical, normalizeUrnForLookup, parseUrnInput, UrnNotQualifiedError, UrnParseError } from '../../../../../shared/lib/urn.js';
 import { emitNodeUrnV2, safeNodeUrnV2 } from '../../../../core/lib/urnEmit.js';
 import {
   childKindOf,

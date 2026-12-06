@@ -1,6 +1,7 @@
 /** Sanitized org-member read surface for BYO Resend sender configuration. */
 import type { Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
-import { clampListTake, isOrgMemberOrAdmin, resolveOrgScope } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { isOrgMemberOrAdmin, resolveOrgScope } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { clampListTake } from '../../../../../shared/api/graphql/listTake.js';
 
 export const resendSenderQueries = {
   resendSender: async (_: unknown, { ref }: { ref: string }, ctx: Context) => {

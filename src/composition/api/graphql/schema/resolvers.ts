@@ -39,6 +39,8 @@ import { edgeQueries } from '../../../../modules/core/api/graphql/schema/resolve
 import { assetQueries } from '../../../../modules/core/api/graphql/schema/resolvers.query.asset.js';
 import { memoryQueries } from '../../../../modules/core/api/graphql/schema/resolvers.query.memory.js';
 import { orgQueries } from '../../../../modules/auth/api/graphql/schema/resolvers.query.org.js';
+import { effectiveAccessQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.query.effectiveAccess.js';
+import { globalSearchQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.query.globalSearch.js';
 import { agentQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.query.agent.js';
 import { appQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.query.app.js';
 import { chatQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.query.chat.js';
@@ -115,6 +117,10 @@ import {
 } from '../../../../modules/proj/api/graphql/schema/resolvers.agentTaskAlarms.js';
 import { agentTaskMatchingQueries, agentTaskMatchingFieldResolvers } from '../../../../modules/proj/api/graphql/schema/resolvers.agentTaskMatching.js';
 import { accountUsageQueries } from '../../../../modules/analytics/api/graphql/schema/resolvers.accountUsage.js';
+import { usageQueries } from '../../../../modules/analytics/api/graphql/schema/resolvers.query.usage.js';
+import { runNodeQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.query.runNode.js';
+import { googleDocMutations } from '../../../../modules/platform/api/graphql/schema/resolvers.mutation.googleDoc.js';
+import { gitMirrorMutations } from '../../../../tools/gh/api/graphql/schema/resolvers.mutation.gitMirror.js';
 import { reviewQualityQueries } from '../../../../modules/proj/api/graphql/schema/resolvers.reviewQuality.js';
 import { memoryConfigMutations, memoryConfigQueries, memoryConfigFieldResolvers } from '../../../../modules/core/api/graphql/schema/resolvers.memoryConfig.js';
 import { memoryConfigApplyMutations } from '../../../../modules/core/api/graphql/schema/resolvers.memoryConfigApply.js';
@@ -223,6 +229,7 @@ export const resolvers = {
     ...passkeyQueries,
     ...recoveryQueries,
     ...nodeQueries,
+    ...runNodeQueries,
     ...nodeAuthoringCheckQueries,
     ...specCorpusQueries,
     ...specDocumentQueries,
@@ -235,7 +242,10 @@ export const resolvers = {
     ...edgeQueries,
     ...assetQueries,
     ...memoryQueries,
+    ...usageQueries,
     ...orgQueries,
+    ...effectiveAccessQueries,
+    ...globalSearchQueries,
     ...agentQueries,
     ...agentServedBootPromptQueries,
     ...orgBootPromptSigningQueries,
@@ -305,6 +315,7 @@ export const resolvers = {
   Mutation: {
     ...recoveryMutations,
     ...nodeMutations,
+    ...googleDocMutations,
     ...objectMutations,
     ...dashboardMutations,
     ...appRunMutations,
@@ -317,6 +328,7 @@ export const resolvers = {
     ...importNodeMutations,
     ...assetMutations,
     ...memoryMutations,
+    ...gitMirrorMutations,
     ...memoryTransferMutations,
     ...appMemoryMutations,
     ...orgMutations,

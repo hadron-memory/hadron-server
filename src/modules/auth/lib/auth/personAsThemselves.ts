@@ -1,4 +1,4 @@
-import { boundWorkerId } from '../../../platform/lib/bootPrompt.js';
+import { boundWorkerId } from '../../../../shared/lib/boundWorker.js';
 import { currentActorAmbiguity } from '../../../../shared/lib/requestActor.js';
 import { isRunPrincipal } from './runPrincipal.js';
 

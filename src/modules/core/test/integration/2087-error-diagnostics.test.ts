@@ -10,7 +10,7 @@ import { cleanDb } from '../../../../shared/test/helpers.js';
 import { signJwt } from '../../../auth/auth/jwt.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { formatGraphQLError } from '../../../../composition/api/graphql/formatError.js';
-import { UrnNotQualifiedError } from '../../lib/urn.js';
+import { UrnNotQualifiedError } from '../../../../shared/lib/urn.js';
 import { resolvers } from '../../../../composition/api/graphql/schema/resolvers.js';
 
 vi.mock('../../../../composition/api/graphql/formatError.js', async (original) => {

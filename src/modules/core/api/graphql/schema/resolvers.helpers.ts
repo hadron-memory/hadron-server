@@ -1,16 +1,15 @@
+import { isAuthorizationDenial } from '../../../../auth/lib/auth/isAuthorizationDenial.js';
+import { LIST_PAGE_DEFAULT } from '../../../../../shared/api/graphql/listTake.js';
 import { personalAppKeyReadIds } from '../../../../platform/lib/auth/personalAppKeyRead.js';
 import { appKeyCaller } from '../../../../platform/lib/appKeyScopes/scopes.js';
 import { recordedKeyCall } from '../../../../team/lib/hostOperations/hostKey.js';
 import { registerOwnRightReader } from '../../../../platform/lib/appMemoryLinks.js';
 import { grantReadReachFor, grantReadReachDetailFor } from '../../../../platform/lib/grants/readGrant.js';
 import { type BranchScopes, NO_BRANCHES, branchOnly } from '../../../lib/auth/branchRead.js';
-import { currentAgentOrgMember } from '../../../../platform/lib/auth/personalOrgAgentInstall.js';
 import { requireOrgRole, isAppParticipant } from '../../../../platform/lib/auth/appParticipantRead.js';
-import { endGrantsOfAgentsNoLongerInstalled, importedPairsOfParent } from '../../../../platform/lib/grants/agentInstallDeparture.js';
-import { lockAppInstallation, readInstallBootPrompt, lockAppAgentCustomization, resolveAppInstallation } from '../../../../platform/lib/appInstallations.js';
+import { lockAppInstallation } from '../../../../platform/lib/appInstallations.js';
 import type { AuthoredWith, TaskReadGate } from '../../../lib/authoringAttestation.js';
-import { cachedManagerOrgRole } from '../../../../auth/lib/auth/managerOrgRoles.js';
-import { appTenantRowFilter, isAppTenantRow } from '../../../../platform/lib/auth/teamSpace.js';
+import { isAppTenantRow } from '../../../../platform/lib/auth/teamSpace.js';
 import { publicKnowledgeAmong, readsPublicKnowledgeWithoutUser } from '../../../lib/auth/publicKnowledgeRead.js';
 import { PAGE_ARGS_DEFAULT, PAGE_ARGS_MAX, pageTake } from '../../../../../shared/api/graphql/pageBounds.js';
 import { LINK_CAP_MEMORY_SELECT, linkWriteTargetAdmits } from '../../../../platform/lib/auth/agentMemoryLinkCap.js';
@@ -22,22 +21,14 @@ import { isRunPrincipal } from '../../../../auth/lib/auth/runPrincipal.js';
 // lives here and is re-exported from resolvers.ts for existing importers.
 import type { NodeMergeField } from '../../../lib/nodeMerge.js';
 import type { SnapshotSourceNode } from '../../../lib/nodeRevisionSnapshot.js';
-import { sharedUrnAgentSlug } from '../../../../platform/lib/sharedMemoryLegacyKey.js';
 // Spec 049 Phase 5 — the install-created register row (D2) and its removal on uninstall.
-import { ensureInstallRegisterRows, removeRegisterRowsForUninstall } from '../../../../team/lib/registerInstall.js';
-import { collectInstallGrantReport, emptyInstallGrantReport, newlyDerivedImports, writeInstallGrantRequests, type InstallGrantRequestsReport } from '../../../../platform/lib/grants/installRequests.js';
-import { runEmailOperation, type ToolCalendarEvent, type ToolDriveFile } from '../../../../platform/lib/emailClient.js';
+import { type InstallGrantRequestsReport } from '../../../../platform/lib/grants/installRequests.js';
+import { runEmailOperation, type ToolDriveFile } from '../../../../platform/lib/emailClient.js';
 import { scopeForOperation } from '../../../../platform/lib/emailOperationScopes.js';
 import {
   AiServiceConfigNotFoundError,
-  AiConfigValidationError,
-  DuplicateAiServiceConfigNameError,
-  NoAiConfigAvailableError,
-  UnknownAiProviderError,
-  DEFAULT_AI_CONFIG_NAME,
   type AiConfigOwnerType,
 } from '../../../../platform/lib/aiConfig.js';
-import { effectiveApiStyle, effectiveEndpoint } from '../../../../platform/lib/aiEndpoint.js';
 import {
   canReadMemory,
   canWriteToMemory,
@@ -46,13 +37,6 @@ import {
   getPrincipalAppMemoryAccess,
   getWorkerMemoryAccess,
 } from '../../../mcp/access-control.js';
-import { ensureAgentOrgGrant } from '../../../../platform/controller/operations/ensureAgentOrgGrant.js';
-import { planOrgAgentInstallGrant } from '../../../../platform/lib/auth/orgAgentInstallLicense.js';
-import { withAuthorizedTx } from '../../../../auth/api/graphql/schema/authorizedTx.js';
-import { ensureAgentSubscription } from '../../../../platform/controller/operations/ensureAgentSubscription.js';
-import {
-  isAgentInstalledAndLicensed,
-} from '../../../../platform/lib/appAgent.js';
 import { getOrgReadableMemoryIds } from '../../../lib/auth/orgReadableMemory.js';
 import { subscribedAgentMemoryAdmitted } from '../../../lib/auth/memorySubscriptionAccess.js';
 import { getOrgWritableMemoryIds } from '../../../lib/auth/orgWritableMemory.js';
@@ -63,15 +47,13 @@ import { foreignIdentityScopedMemoryFilter } from '../../../lib/auth/memoryOwner
 import { isForeignUserHolding, isUserHolding, userHoldingCreatorMayRead } from '../../../lib/auth/userHolding.js';
 import { isStrictOwner } from '../../../../auth/lib/auth/strictOwner.js';
 import { assertStorableText } from '../../../../../shared/lib/unstorableTextInput.js';
-import { isRefusedPrincipal } from '../../../../auth/lib/auth/requestPrincipal.js';
-import { boundSessionPrivacyFilter } from '../../../../platform/lib/auth/sessionPrivacy.js';
 import {
   formatCanonicalUrn,
   validateUserSlug,
   UrnNotQualifiedError,
   UrnParseError,
   type CanonicalUrnType,
-} from '../../../lib/urn.js';
+} from '../../../../../shared/lib/urn.js';
 import { derivedSlugBase } from '../../../lib/derivedSlug.js';
 import { safeEntityUrnV2 } from '../../../lib/urnEmit.js';
 import {
@@ -115,11 +97,8 @@ import { isUserOwnedAgentDefinition } from '../../../../platform/lib/auth/userOw
 import { canManageAgentSystemMemory } from '../../../../platform/lib/auth/managedSystemMemory.js';
 import { isInstallMemoryRow, readableInstallMemoryIds } from '../../../../platform/lib/auth/installMemory.js';
 import { installWriteAllowed } from '../../../../platform/api/graphql/schema/installMemory.js';
-import { appPrincipalSessionWriteAllowed } from '../../../../platform/lib/sessionOwnership.js';
 import { unauthenticatedError } from '../../../../../shared/lib/refusals.js';
 import { managesApp } from '../../../../platform/lib/auth/appManagement.js';
-import type { ChatScript } from '../../../../platform/lib/chatScript.js';
-import { conversationStageOrder } from '../../../../platform/lib/chatRouting/nextStage.js';
 
 /**
  * Marks a Node row whose `content` field answers with the STORED text unless a
@@ -412,11 +391,6 @@ export const resolveMemoryRefArg = (
   a: { ref?: string | null; id?: string | null },
 ): Promise<string> =>
   resolveRefArg(db, (d, ref) => resolveMemoryRef(d, ref), { ...a, label: 'memory' });
-export const resolveAppRefArg = (
-  db: Context['db'],
-  a: { ref?: string | null; id?: string | null },
-): Promise<string> =>
-  resolveRefArg(db, (d, ref) => resolveAppRef(d, ref), { ...a, label: 'app' });
 /**
  * #4142 (S6 chunk F) — per-entity collapsed single-ref wrappers: the nine
  * mutations whose deprecated `…Id` aliases dropped. Same resolution and same
@@ -438,18 +412,6 @@ export const resolveRequiredMemoryRef = (
   ref?: string | null,
 ): Promise<string> =>
   resolveRequiredRefArg(db, (d, r) => resolveMemoryRef(d, r), { ref, label: 'memory' });
-export const resolveRequiredAppRef = (
-  db: Context['db'],
-  ref?: string | null,
-): Promise<string> =>
-  resolveRequiredRefArg(db, (d, r) => resolveAppRef(d, r), { ref, label: 'app' });
-/** #4142 (S6 chunk F) — the collapsed single-ref agent form (revokeAgentSubscription's pair is gone). */
-export const resolveRequiredAgentRef = (
-  db: Context['db'],
-  ref?: string | null,
-): Promise<string> =>
-  resolveRequiredRefArg(db, (d, r) => resolveAgentRef(d, r), { ref, label: 'agent' });
-
 /**
  * Fetch a memory's stored urn by id, memoized per request (#481). Backs the
  * Node.urn / Edge.urn field resolvers on list surfaces (findNodes, appNodes,
@@ -464,43 +426,6 @@ export function loadMemoryUrn(ctx: Context, memoryId: string): Promise<string | 
       .findUnique({ where: { id: memoryId }, select: { urn: true } })
       .then((m: { urn: string } | null) => m?.urn ?? null);
     cache.set(memoryId, pending);
-  }
-  return pending;
-}
-
-/**
- * Fetch an App's stored urn by id, memoized per request (#696). Backs the
- * AppRun.urn field resolver on the run-audit list surfaces (appRuns), where many
- * runs in a page typically share one App — without memoization each row would
- * issue an identical findUnique.
- */
-export function loadAppUrn(ctx: Context, appId: string): Promise<string | null> {
-  const cache = (ctx.appUrnCache ??= new Map<string, Promise<string | null>>());
-  let pending = cache.get(appId);
-  if (!pending) {
-    pending = ctx.db.app
-      .findUnique({ where: { id: appId }, select: { urn: true } })
-      .then((a: { urn: string } | null) => a?.urn ?? null);
-    cache.set(appId, pending);
-  }
-  return pending;
-}
-
-/**
- * Fetch a full App row by id, memoized per request (#831). Sibling of
- * `loadAppUrn` with the same rationale — a run-audit page shares one App across
- * many rows, so `AppRun.app` must not become one findUnique per row.
- *
- * Returns the raw row INCLUDING soft-deleted (the caller decides): an audit
- * list legitimately shows runs of an App that was deleted afterwards, and the
- * run's `appId` is the durable record either way.
- */
-export function loadApp(ctx: Context, appId: string): Promise<AppRow | null> {
-  const cache = (ctx.appRowCache ??= new Map<string, Promise<AppRow | null>>());
-  let pending = cache.get(appId);
-  if (!pending) {
-    pending = ctx.db.app.findUnique({ where: { id: appId } }) as Promise<AppRow | null>;
-    cache.set(appId, pending);
   }
   return pending;
 }
@@ -708,26 +633,6 @@ export async function resolveNodeReadableMemoryRef(
   const { id } = await resolveMemoryRef(ctx.db, ref);
   if (!(await isMemoryReadableCached(ctx, id))) throw new MemoryNotFoundError(ref);
   return { id };
-}
-
-/**
- * True for an ORDINARY authorization denial — the only error an existence
- * classification may replace. The platform's gates deny in three spellings:
- * a `FORBIDDEN`-coded GraphQLError (every shared gate since #1493:
- * requireOrgRole, requireOrgAction, requireOwnerOrOrgRole and the rest), a
- * plain `Error('Forbidden')` / `Error('Forbidden: …')` (gates outside the shared
- * set that are not yet typed), and `Error('Unauthenticated')`. Anything else — a DB
- * fault, a typed domain refusal, a malformed ref — is not a denial and must
- * propagate as itself (#1316: no blanket catch-all).
- */
-export function isAuthorizationDenial(error: unknown): boolean {
-  if (error instanceof GraphQLError) return error.extensions.code === 'FORBIDDEN';
-  if (!(error instanceof Error)) return false;
-  return (
-    error.message === 'Forbidden' ||
-    error.message.startsWith('Forbidden:') ||
-    error.message === 'Unauthenticated'
-  );
 }
 
 /**
@@ -1799,23 +1704,6 @@ export async function requireReadableAgent(
   }
 }
 
-/** #1148: one widened personal-install predicate; read concealment still comes from the canonical Agent gate. */
-export async function requirePersonalAppAgentInstall(
-  ctx: Context,
-  agent: Pick<Agent, 'visibility' | 'deletedAt' | 'organizationId' | 'ownerUserId'> | null,
-  ref: string,
-  ownerUserId: string | null,
-): Promise<void> {
-  await requireReadableAgent(ctx, agent, ref);
-  if (ownerUserId && agent && (agent.visibility === 'PUBLIC'
-    || (agent.ownerUserId !== null && agent.ownerUserId === ownerUserId)
-    || (agent.visibility === 'ORGANIZATION' && agent.organizationId
-      && await currentAgentOrgMember(ctx.db, ownerUserId, agent.organizationId)))) return;
-  throw new GraphQLError('A personal App may install only an Agent its owner qualifies for.', {
-    extensions: { code: 'ORGANIZATION_MISMATCH' },
-  });
-}
-
 /**
  * #1946 — for the agentUrn-addressed asset operations (beginAssetUpload,
  * agentAssets, setAgentAssetUploadEnabled): run the shared Agent read gate
@@ -1843,28 +1731,6 @@ export async function requireReadableAgentForAssetOp(ctx: Context, agentRef: str
   } catch (e) {
     if (e instanceof AgentNotFoundError) throw notFound();
     throw e;
-  }
-}
-
-/**
- * #1944 — {@link resolveReadableAgentRef} for the `agentRef` argument: an
- * Agent the caller can't read answers with that helper's own not-found
- * envelope (`refArgNotFoundError`), exactly as an absent one does there.
- * #4142 (S6 chunk F): the deprecated `agentId` alias dropped, so this takes
- * the collapsed single-ref form (`resolveRequiredAgentRef`'s blank-ref
- * refusal included).
- */
-export async function resolveReadableAgentRefArg(
-  ctx: Context,
-  ref?: string | null,
-): Promise<Agent> {
-  const chosen = ref?.trim();
-  const id = await resolveRequiredAgentRef(ctx.db, chosen);
-  try {
-    return await resolveReadableAgentRef(ctx, id);
-  } catch (e) {
-    if (!(e instanceof AgentNotFoundError)) throw e;
-    throw refArgNotFoundError('agent', chosen!);
   }
 }
 
@@ -1926,23 +1792,6 @@ export async function isOwnerOrOrgMember(
 export const APP_OWNER_MEMBER_ROLE = 'owner';
 
 /**
- * #5636 (Holger R1): the same arm for a member of ANY role. The list queries' prefilter; the row filter and
- * {@link isUserOwnedAppMember} decide admission.
- */
-export function userOwnedAppMemberWhere(userId: string): Prisma.AppWhereInput {
-  return { ownerUserId: { not: null }, members: { some: { userId } } };
-}
-
-/**
- * hadron-internal#103 (cor:dmo:050:02 "Built for a user-owned App", cor:dmo:050:12): the same arm for a member holding the
- * OWNER role only. The prefilter of the inverse install lists (`Agent.apps`, `Agent.appAgents`), which answer "this App runs
- * this Agent", the fact a plain member is withheld. A prefilter only: the row check in those resolvers decides.
- */
-export function userOwnedAppOwnerMemberWhere(userId: string): Prisma.AppWhereInput {
-  return { ownerUserId: { not: null }, members: { some: { userId, role: APP_OWNER_MEMBER_ROLE } } };
-}
-
-/**
  * #5980: the ONE statement of "an organization's App whose organization is live" for the member arm (#5761 SEC10 P2-1: an
  * organization soft-delete does not cascade to its Apps). Says nothing about the App's own `deletedAt`: each caller does.
  */
@@ -1951,28 +1800,12 @@ export function liveOrgAppWhere(): Prisma.AppWhereInput {
 }
 
 /**
- * #5761 (R1 for an organization's App; cor:dmo:050:02, :04): the organization's-App twin of {@link userOwnedAppMemberWhere},
- * a member of ANY role. The list queries' prefilter; {@link isOrgAppMember} decides a point read.
- */
-export function orgAppMemberWhere(userId: string): Prisma.AppWhereInput {
-  return { ...liveOrgAppWhere(), members: { some: { userId } } };
-}
-
-/**
- * #5761 (cor:dmo:050:12): the organization's-App twin of {@link userOwnedAppOwnerMemberWhere}, a member holding the OWNER role
- * (who manages the App, in the organization or not). The prefilter of the inverse install lists.
- */
-export function orgAppOwnerMemberWhere(userId: string): Prisma.AppWhereInput {
-  return { ...liveOrgAppWhere(), members: { some: { userId, role: APP_OWNER_MEMBER_ROLE } } };
-}
-
-/**
  * #5761: does a real, non-impersonated user hold a CURRENT AppMember row (of `role`, or of any role) on this live
  * ORGANIZATION's App of a live organization? ONE statement decides the live App, its live organization, its ownership class and
  * the membership together (the #2089 shape),
  * never a cached or token-carried role, so a deletion, demotion or removal committed before it refuses.
  */
-async function orgAppMemberRow(
+export async function orgAppMemberRow(
   ctx: Context,
   app: { id: string; ownerUserId: string | null; deletedAt?: Date | null },
   role?: string,
@@ -2014,11 +1847,6 @@ function orgAppMemberRole(ctx: Context, app: { id: string; ownerUserId: string |
   return orgAppMemberRoleRow(ctx, app);
 }
 
-/** #5761 (cor:dmo:050:12): is the caller an OWNER-role member of this live organization's App (a manager, in the organization or not)? */
-export function isOrgAppOwnerMember(ctx: Context, app: { id: string; ownerUserId: string | null; deletedAt?: Date | null }): Promise<boolean> {
-  return orgAppMemberRow(ctx, app, APP_OWNER_MEMBER_ROLE);
-}
-
 /**
  * #5636 (Holger R1, 2026-11-30): is the caller a real, non-impersonated user holding a CURRENT AppMember row, of any role, on
  * this live USER-owned App? Same point query as {@link isUserOwnedAppOwnerMember} minus the role. Admits to the App RECORD
@@ -2038,81 +1866,6 @@ export async function isUserOwnedAppMember(
 }
 
 /**
- * #5636: does the caller reach this USER-owned App without owner privilege: a user who is neither its owner nor a CURRENT
- * owner-role member? Admission (`requireAppRead`) only lets a member of the App through, so for a reader of the App this IS
- * the plain member; a caller admitted any other way (an App's own pure key, no user id) is not decided here and keeps its
- * own gates. Such a caller gets the member projection: identity, properties and their own answers; every other field answers
- * `null` = withheld. Decided from the App row and a current-membership point query, never from a prefetched relation. A
- * deleted App fails closed (withheld). Platform ADMIN cannot reach a user-owned App at all, and a manager of one is its owner
- * or an owner-role member (excluded here), so no caller who may choose or manage is narrowed by this.
- */
-export async function appViewIsMemberOnly(
-  ctx: Context,
-  app: { id: string; organizationId: string | null; ownerUserId: string | null; deletedAt?: Date | null },
-): Promise<boolean> {
-  if (!ctx.userId || ctx.impersonation) return false;
-  if (app.ownerUserId === null) return orgAppViewIsMemberOnly(ctx, app);
-  if (ctx.userId === app.ownerUserId) return false;
-  if (app.deletedAt) return true;
-  return !(await isUserOwnedAppOwnerMember(ctx, app));
-}
-
-/**
- * #5761 (R1, R2, QAX A, QAY A): the organization's-App half of {@link appViewIsMemberOnly}. A real, non-impersonated user
- * who reads an organization's App without reading its organization (not a platform ADMIN, not a live member of the owning
- * organization) and without managing it as an owner-role member gets the member projection. Everyone who read the App before
- * #5761 reached it through the organization (or the platform role) and is not narrowed; an outside owner-role member keeps
- * the manager's view (cor:dmo:050:12). The organization's role is read with {@link isOrgMemberOrAdmin}, the read gate's own
- * predicate. A deleted App fails closed (withheld). The caller passes the App row's `organizationId` (required, so no
- * fresh read is ever hidden here); an App with neither owner, which `chk_app_owner_xor` makes impossible, fails closed too.
- */
-async function orgAppViewIsMemberOnly(
-  ctx: Context,
-  app: { id: string; organizationId: string | null; deletedAt?: Date | null },
-): Promise<boolean> {
-  if (isPlatformAdmin(ctx)) return false; // a short-circuit only: isOrgMemberOrAdmin below admits a platform admin too
-  if (app.organizationId === null) return true; // no owner at all (unreachable under chk_app_owner_xor): withheld
-  if (await isOrgMemberOrAdmin(ctx, app.organizationId)) return false;
-  if (app.deletedAt) return true;
-  return !(await isOrgAppOwnerMember(ctx, { id: app.id, ownerUserId: null, deletedAt: app.deletedAt }));
-}
-
-/**
- * Is the caller a real, non-impersonated user holding a current owner-role
- * AppMember row on this live USER-owned App? (#2089.) A point query on the
- * deciding read, never a cached or token-carried role: a demotion or removal
- * committed before this statement refuses; a read whose deciding statement ran
- * earlier may complete as an already authorized read. (#5636: the per-field
- * member-only verdict built on this is memoized per request context in
- * `appMemberOnlyView`, so within one request it is decided once.) Grants READ reach
- * of the App record only, no write or credential authority and no child fields (see
- * {@link appChildrenWithheld}).
- */
-export async function isUserOwnedAppOwnerMember(
-  ctx: Context,
-  app: { id: string; ownerUserId: string | null; deletedAt?: Date | null },
-): Promise<boolean> {
-  // Cheap short-circuits only; neither of them decides admission. The row the
-  // caller holds may have been loaded before a deleteApp committed.
-  if (app.ownerUserId === null || app.deletedAt) return false;
-  if (ctx.impersonation || !ctx.userId) return false;
-  // ONE statement decides live-App AND current-membership together (the join
-  // reads the App row and the AppMember row in the same snapshot), so an App
-  // deleted after it was loaded is refused here rather than trusted from the
-  // caller's earlier read.
-  const member = await ctx.db.appMember.findFirst({
-    where: {
-      appId: app.id,
-      userId: ctx.userId,
-      role: APP_OWNER_MEMBER_ROLE,
-      app: { deletedAt: null, ownerUserId: { not: null } },
-    },
-    select: { appId: true },
-  });
-  return member !== null;
-}
-
-/**
  * #5965: how ONE read admitted an organization's App. The outcome of one admission statement for one returned object,
  * never a role to reuse: it is keyed on the App OBJECT that read returned (see {@link recordAppAdmission}), and it dies with it.
  */
@@ -2121,37 +1874,6 @@ export interface AppAdmission {
   via: 'platform' | 'organization' | 'member';
   /** Only for `member`: the admitting member row holds the App's owner role (a manager, cor:dmo:050:12). */
   ownerRoleMember: boolean;
-}
-
-/** An admission and the request context whose read wrote it: a record is honoured only for that same context. */
-interface AppAdmissionRecord extends AppAdmission { ctx: object }
-const appAdmissions = new WeakMap<object, AppAdmissionRecord>();
-
-/**
- * #5965: record on `app` (an object one read returned) how that read admitted it. Only an organization's App is recorded;
- * a user-owned App keeps today's decision. The record names the context so a field resolver of another operation or caller
- * can never read it; one read's objects are fresh per resolution (a `findUnique` row, a `findMany` row, a shallow copy).
- */
-export function recordAppAdmission<T extends object>(ctx: Context, app: T, admission: AppAdmission): T {
-  appAdmissions.set(app, { ...admission, ctx });
-  return app;
-}
-
-/** #5965: the admission one read recorded on this very object for this very context, or `undefined` (then today's path decides). */
-export function appAdmissionOf(ctx: Context, app: object | null | undefined): AppAdmission | undefined {
-  const record = app ? appAdmissions.get(app) : undefined;
-  return record && record.ctx === ctx ? { via: record.via, ownerRoleMember: record.ownerRoleMember } : undefined;
-}
-
-/**
- * #5965: {@link appViewIsMemberOnly}'s organization-App answer, decided from the admission with NO statement. The same four
- * outcomes as {@link orgAppViewIsMemberOnly}: a platform or organization admission is never member-only; a member admission
- * is member-only unless the admitting row holds the owner role. The credential short-circuit comes first, as there.
- */
-export function memberOnlyFromAdmission(ctx: Context, admission: AppAdmission): boolean {
-  if (!ctx.userId || ctx.impersonation) return false;
-  if (admission.via === 'member') return !admission.ownerRoleMember;
-  return false;
 }
 
 /**
@@ -2189,25 +1911,6 @@ export async function canReadApp(
   app: { id: string; organizationId: string | null; ownerUserId: string | null; deletedAt?: Date | null },
 ): Promise<boolean> {
   return (await isOwnerOrOrgMember(ctx, app)) || (await isUserOwnedAppMember(ctx, app)) || (await isOrgAppMember(ctx, app));
-}
-
-/**
- * Is the App's roster / install / AI-config projection WITHHELD from this
- * caller? (#2089.) Reaching a user-owned App's parent record is not a grant of
- * these children: only the owning user (non-impersonated) and the App's own
- * pure App key keep them, as before. Anyone else who reaches the record gets
- * `null` = "withheld", never `[]`, `0` or `false`. Org-owned Apps are
- * unchanged. Every affected field calls this BEFORE using a prefetched
- * relation or the fallback load.
- */
-export function appChildrenWithheld(
-  ctx: Context,
-  app: { id: string; ownerUserId: string | null },
-): boolean {
-  if (app.ownerUserId === null) return false;
-  if (!ctx.impersonation && ctx.userId && ctx.userId === app.ownerUserId) return false;
-  if (!ctx.userId && ctx.appId === app.id) return false;
-  return true;
 }
 
 /**
@@ -2257,158 +1960,6 @@ export async function isOrgMemberOrAdmin(ctx: Context, orgId: string): Promise<b
  */
 export { isAppParticipant } from '../../../../platform/lib/auth/appParticipantRead.js';
 
-/**
- * Column narrowing for the App's TEAM SPACE — the app-class memory hosting
- * `chats:team` and the worklog. NOT sufficient on its own: see
- * {@link resolveAppTeamSpaceMemoryIds}, which is the surface callers want.
- *
- * `class='app'` is a tenancy bucket shared by several row shapes, not one
- * ([[findings:app-class-is-four-row-shapes]], #1003), so a bare
- * `appId + class:'app'` predicate is always wrong:
- *
- * - `workerOf: { none: {} }` excludes a Worker's casting-scoped working memory
- *   (#974), whose App-wide readability is an open policy question owned by
- *   `maySeeWorkerInternals` and must not be settled by accident.
- * - `userMemoryOfAgentId: null` excludes SESSION memories, reachable only
- *   through a session binding. Admitting them on a read gate hands every App
- *   member every anonymous end-user session — the #934/#967 isolation breach.
- *
- * What these columns CANNOT do is separate a LEGACY (pre-#723) team space from
- * a name-addressable `createMemoryInApp` memory: both have every key null. That
- * is the URN matcher's job, and the reason this is not exported alone.
- */
-function appTeamSpaceColumnFilter(app: { id: string; organizationId: string | null }) {
-  return {
-    // hadron-internal#95: the App's id AND its tenant, through the one shared comparison. A row that names the App but sits
-    // under another organization is not the App's team space, so no consumer of this filter serves it as the App's.
-    ...appTenantRowFilter(app),
-    class: 'app' as const,
-    deletedAt: null,
-    workerOf: { none: {} },
-    userMemoryOfAgentId: null,
-  };
-}
-
-/**
- * The App's tenant (id and organization) for the team-space filters, read from the App row itself, never from a caller.
- * An unknown App answers null and the callers answer nothing (hadron-internal#95).
- */
-async function appTenantOf(db: Context['db'], appId: string): Promise<{ id: string; organizationId: string | null } | null> {
-  return db.app.findUnique({ where: { id: appId }, select: { id: true, organizationId: true } });
-}
-
-/**
- * The memory ids that ARE this App's team space — the identity question.
- *
- * Two kinds qualify, and both must, which is why this is a resolver rather than
- * a `where` object:
- *
- * 1. **Adopted** rows, carrying the #723 key `sharedMemoryOfAgentId`.
- * 2. **Legacy** (pre-#723) rows, whose key is null because identity then lived
- *    in the urn string `<app-urn>:<agent-slug>:shared`.
- *
- * Legacy rows are column-INDISTINGUISHABLE from name-addressable
- * `createMemoryInApp(memoryClass: 'app')` memories, which also carry every key
- * null. Getting this wrong fails in both directions and neither is loud:
- *
- * - Requiring the key drops legacy spaces — `App.sharedMemory` reports none and
- *   the worklog locator finds an empty ledger for an App the adoption sweep has
- *   not reached (PR #1066 review, Copilot: a regression, since both admitted
- *   legacy before).
- * - Dropping the key admits named memories, so an older one wins an
- *   oldest-first pick and is presented as the team space (same PR, Codex).
- *
- * So legacy rows are matched by URN through {@link memoryCarriesLegacyKeyFor} —
- * by PARSED-ATOM EQUALITY, never a SQL pattern. A slug may legally contain `_`,
- * a single-character `LIKE` wildcard, and Prisma's `endsWith`/`contains`
- * compile to `LIKE`, so a pattern would let `sales_bot` adopt `salesXbot`'s
- * space. That module is the one definition the three adoption paths share; this
- * is the fourth reader and deliberately not a fifth copy.
- *
- * Candidates are narrowed by indexed columns first and compared in memory — an
- * App holds a handful of app-class rows, so the scan is trivial.
- *
- * NOTE this is TENANCY, not authorization: it answers "which memory is the team
- * space", never "may the caller read it". Pair with {@link isAppParticipant}.
- * The MCP access map deliberately does NOT use this — see the comment at
- * `getAppTeamSpaceAccess`, which answers the broader ACCESS question.
- */
-export async function resolveAppTeamSpaceMemoryIds(
-  db: Context['db'],
-  appId: string,
-): Promise<string[]> {
-  const app = await appTenantOf(db, appId);
-  if (!app) return [];
-  const rows = await db.memory.findMany({
-    where: appTeamSpaceColumnFilter(app),
-    select: { id: true, urn: true, legacyUrn: true, sharedMemoryOfAgentId: true },
-    orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
-  });
-  if (rows.length === 0) return [];
-
-  const adopted = rows.filter((r) => r.sharedMemoryOfAgentId !== null);
-  const unkeyed = rows.filter((r) => r.sharedMemoryOfAgentId === null);
-  if (unkeyed.length === 0) return adopted.map((r) => r.id);
-
-  // A LEGACY row is recognised from its OWN urn, not from the install roster.
-  //
-  // Deriving the slug set from currently-installed agents looked tighter and
-  // silently lost history (PR #1066 review, Codex): uninstall HARD-DELETES the
-  // AppAgent row while deliberately RETAINING the pairing's memories (FR-005),
-  // so a legacy space whose agent was later uninstalled would stop being
-  // recognised — App.sharedMemory null, teamWorkItems an empty ledger — while
-  // the adopted branch, keyed on a column, kept working. A predicate that
-  // forgets more than its sibling as installs change is the wrong shape.
-  //
-  // The roster cross-check bought nothing here anyway. `chat-scope` matches
-  // slugs because it resolves ONE (app, agent) pairing; this asks the broader
-  // "is this row a team space of THIS App", and `appId` has already answered
-  // the tenancy half. What remains is the urn's own shape, and
-  // `sharedUrnAgentSlug` already rejects the one collision that matters — a
-  // name-addressable `…:<agent>:app-mem:<name>` row, including one literally
-  // named "shared".
-  const legacy = unkeyed.filter(
-    (r) => sharedUrnAgentSlug(r.urn) !== null || sharedUrnAgentSlug(r.legacyUrn) !== null,
-  );
-
-  // Preserve the createdAt ordering the caller's oldest-first picks rely on.
-  const keep = new Set([...adopted, ...legacy].map((r) => r.id));
-  return rows.filter((r) => keep.has(r.id)).map((r) => r.id);
-}
-
-/**
- * #2861 (cor:dmo:050:17) — the App's FREE-STANDING app memories: the
- * `createAppMemory` rows (cor:acl:010:01), app-class and App-scoped but neither
- * the team space nor linked by any live Agent item. Identity only, like
- * {@link resolveAppTeamSpaceMemoryIds}: pair with {@link isAppParticipant}.
- *
- * Built on the same column filter, so a Worker's working memory and a session
- * memory stay out, and `teamSpaceIds` (passed in, already resolved by the
- * caller) is subtracted so a legacy unkeyed team space is not a second kind.
- * A memory an Agent links is that Agent's source, not this one.
- */
-export async function resolveAppFreeStandingMemoryIds(
-  db: Context['db'],
-  appId: string,
-  teamSpaceIds: readonly string[],
-): Promise<string[]> {
-  const app = await appTenantOf(db, appId);
-  if (!app) return [];
-  const rows = await db.memory.findMany({
-    where: {
-      ...appTeamSpaceColumnFilter(app),
-      sharedMemoryOfAgentId: null,
-      isInstallMemory: false,
-      installOfAgentId: null,
-      agentItems: { none: { deletedAt: null } },
-      ...(teamSpaceIds.length > 0 ? { id: { notIn: [...teamSpaceIds] } } : {}),
-    },
-    select: { id: true },
-    orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
-  });
-  return rows.map((r) => r.id);
-}
-
 /** Row shape shared by the masked mappers below (no key material leaves). */
 export interface AiServiceConfigRow {
   id: string;
@@ -2435,45 +1986,6 @@ export function aiConfigOwnerOf(c: AiServiceConfigRow): { ownerType: AiConfigOwn
   if (c.agentId) return { ownerType: 'AGENT', ownerId: c.agentId };
   if (c.organizationId) return { ownerType: 'ORGANIZATION', ownerId: c.organizationId };
   return { ownerType: 'HADRON_SERVER', ownerId: c.hadronServerId! };
-}
-
-/** Masked management view — never carries key material beyond the preview. */
-/**
- * #1380 review (Codex P2): the MEMBER-visible picker (resolveAiServiceConfigs)
- * — any App member, not just the owner's admins — must not learn an explicit
- * endpoint, which under the self-hosted private-network opt-in can be an
- * internal hostname or address. The endpoint is withheld, and
- * effectiveEndpoint is shown only when it is the public provider default.
- */
-export function toGqlAiServiceConfigForPicker(c: AiServiceConfigRow) {
-  const full = toGqlAiServiceConfig(c);
-  // A legacy row may still carry params.baseUrl (D2: no migration): it is no
-  // longer read, but it names a host all the same, so members don't see it.
-  const params =
-    full.params && typeof full.params === 'object' && !Array.isArray(full.params) && 'baseUrl' in full.params
-      ? Object.fromEntries(Object.entries(full.params as Record<string, unknown>).filter(([k]) => k !== 'baseUrl'))
-      : full.params;
-  return { ...full, params, endpoint: null, effectiveEndpoint: c.endpoint ? null : full.effectiveEndpoint };
-}
-
-export function toGqlAiServiceConfig(c: AiServiceConfigRow) {
-  return {
-    id: c.id,
-    name: c.name,
-    ...aiConfigOwnerOf(c),
-    provider: c.provider,
-    model: c.model,
-    hasApiKey: !!c.apiKeyEncrypted,
-    apiKeyPreview: c.apiKeyPreview,
-    params: c.params ?? null,
-    endpoint: c.endpoint ?? null,
-    effectiveEndpoint: effectiveEndpoint(c),
-    apiStyle: c.apiStyle ?? null,
-    effectiveApiStyle: effectiveApiStyle(c),
-    enabled: c.enabled,
-    createdAt: toISO(c.createdAt)!,
-    updatedAt: toISO(c.updatedAt ?? null),
-  };
 }
 
 /**
@@ -2522,46 +2034,6 @@ export async function requireAiConfigOwnerAdmin(
 }
 
 /**
- * #3976 (cor:dmo:050:21): an uninstalled App is kept read-only. Refuses with the
- * `APP_UNINSTALLED` code the other App doors use; call it AFTER the access gate.
- */
-export function assertAppNotUninstalled(app: { id: string; uninstalledAt: Date | null }): void {
-  if (app.uninstalledAt) {
-    throw new GraphQLError('Cannot update an uninstalled App.', {
-      extensions: { code: 'APP_UNINSTALLED', appId: app.id },
-    });
-  }
-}
-
-/**
- * #3976: the AI-config registry writes (create/update/delete) on an APP-owned
- * config refuse on an uninstalled App. Judged twice, like `updateApp`: early on
- * the row (after the owner gate, so a refused caller learns nothing) and again on
- * the `apps FOR UPDATE` row inside the write's transaction, which `uninstallApp`
- * also locks. A non-APP owner is not touched. Not in `requireAiConfigOwnerAdmin`,
- * which also gates reads.
- */
-export async function assertAiConfigAppOwnerInstalled(
-  db: { app: { findUnique: (a: any) => Promise<{ id: string; uninstalledAt: Date | null } | null> } },
-  appId: string | null | undefined,
-): Promise<void> {
-  if (!appId) return;
-  const app = await db.app.findUnique({ where: { id: appId }, select: { id: true, uninstalledAt: true } });
-  if (app) assertAppNotUninstalled(app);
-}
-
-export async function lockAiConfigAppOwnerInstalled(
-  tx: { $queryRaw: (q: TemplateStringsArray, ...v: unknown[]) => Promise<unknown> },
-  appId: string | null | undefined,
-): Promise<void> {
-  if (!appId) return;
-  const rows = (await tx.$queryRaw`SELECT uninstalled_at FROM apps WHERE id = ${appId} FOR UPDATE`) as {
-    uninstalled_at: Date | null;
-  }[];
-  assertAppNotUninstalled({ id: appId, uninstalledAt: rows[0]?.uninstalled_at ?? null });
-}
-
-/**
  * #3857 (V63): read a config by its `hrn:aiconf:` URN behind the SAME gate as
  * the id read (`aiServiceConfig(ref:)`: org ADMIN of the owning org, platform
  * ADMIN/OWNER for a server-owned one), through `requireAiConfigOwnerAdmin`
@@ -2587,99 +2059,7 @@ export async function readAiServiceConfigByUrn(ctx: Context, ref: string) {
   }
 }
 
-/**
- * Read gate for the masked config picker (resolveAiServiceConfigs). The picker
- * is scoped to ONE App's chat context, so for a non-admin caller all three of
- * these are required:
- *   1. an `appId` (the picker is meaningless without an installation),
- *   2. membership of that App, or (#5076) being the owner of a person's App acting as themself, and
- *   3. the named Agent (if any) must be installed and licensed in that App.
- *
- * All three matter because the walk returns the App's configs AND the named
- * Agent's configs AND the org's, deriving the org from the App. Tying the
- * Agent to the App with a live license stops a member from pointing the walk at
- * an unrelated Agent's configs; requiring the App (instead of resolving an
- * Agent's home org when no appId is given) stops a member of an installing org
- * from reading the Agent author org's configs. The output is masked (no key
- * material), so App membership — not org admin — is the bar: anyone who can
- * use the chatbot can see what it may pick from. Platform admins bypass.
- */
-export async function requireAiConfigPickerAccess(
-  ctx: Context,
-  appId: string | null,
-  agentId: string | null,
-): Promise<void> {
-  if (isPlatformAdmin(ctx)) return;
-  if (!ctx.userId) throw authorizationDenied();
-  if (!appId) throw authorizationDenied();
-  const member = await ctx.db.appMember.findUnique({
-    where: { appId_userId: { appId, userId: ctx.userId } },
-  });
-  if (!member) {
-    // #5076 (cor:dmo:050:10, cor:acl:010:01): the owner of a person's App is a participant even with no member row (the
-    // owner is added as a member only when the Agent offers an `owner` role). Narrow on purpose: the owner acting as
-    // themself, not an organization CONTRIBUTOR (`isAppParticipant`), an App key, an impersonated session or a run.
-    // `ownerUserId === null` (an organization App) never compares two nulls: `isStrictOwner` needs a non-empty userId.
-    const app = await ctx.db.app.findUnique({ where: { id: appId }, select: { ownerUserId: true } });
-    if (!app || isRefusedPrincipal(ctx) || !isStrictOwner(ctx, app.ownerUserId)) throw authorizationDenied();
-  }
-  // The named Agent must be installed in this App, or the walk could be
-  // pointed at an unrelated Agent's (masked) configs.
-  if (agentId && !(await isAgentInstalledAndLicensed(ctx.db, appId, agentId))) {
-    throw authorizationDenied();
-  }
-}
-
-/** Map lib-level typed AI-config errors to GraphQL errors (S2). */
-export function rethrowAiConfigTyped(e: unknown): never {
-  if (
-    e instanceof AiServiceConfigNotFoundError ||
-    e instanceof DuplicateAiServiceConfigNameError ||
-    e instanceof UnknownAiProviderError ||
-    e instanceof NoAiConfigAvailableError ||
-    e instanceof AiConfigValidationError
-  ) {
-    throw new GraphQLError(e.message, { extensions: { code: e.name } });
-  }
-  throw e;
-}
-
-/**
- * Per-source memoized fetch of an entity's 'default' config so the
- * registry-backed Agent/App field resolvers (aiProvider, aiModel,
- * hasAiApiKey, aiApiKeyPreview) cost one query per parent object, not
- * one per field. Management view: the row is returned even when
- * disabled (resolution, not display, is what skips disabled configs).
- */
-export const defaultAiConfigMemo = new WeakMap<object, Promise<AiServiceConfigRow | null>>();
-export function defaultAiConfigOf(
-  src: { id: string },
-  ownerFk: 'agentId' | 'appId',
-  ctx: Context,
-): Promise<AiServiceConfigRow | null> {
-  let p = defaultAiConfigMemo.get(src);
-  if (!p) {
-    p = ctx.db.aiServiceConfig.findFirst({
-      where: { [ownerFk]: src.id, name: DEFAULT_AI_CONFIG_NAME },
-    }) as Promise<AiServiceConfigRow | null>;
-    defaultAiConfigMemo.set(src, p);
-  }
-  return p;
-}
-
 // ── Uniform find-many surface (#473) — Spec: cor:api:120 ───────────────
-
-// Standard page bounds for the uniform `<entity>s(filter, orgId, limit,
-// offset)` list queries — default 20 (#2211), cap
-// 200. `limit: 0` is preserved (an empty page with just `total` — the cheap
-// count, same contract as memoryNodes). Spec: cor:api:120:02.
-export const LIST_PAGE_DEFAULT = 20;
-export const LIST_PAGE_MAX = 200;
-
-export function clampListTake(limit?: number | null): number {
-  if (limit == null) return LIST_PAGE_DEFAULT;
-  return Math.min(LIST_PAGE_MAX, Math.max(0, limit));
-}
 
 /**
  * #5062 (S4a of #2213) — the `take` of a bare list field that has no ceiling yet: omitted or null reads as the default of 20, a
@@ -3139,103 +2519,6 @@ export async function getAccessibleMemoryIds(
   return publicMemories.map((g) => g.id);
 }
 
-/**
- * #931: write gate for session mutations (`updateSession` / `endSession`).
- * A session may be written by: a platform ADMIN/OWNER; the App it belongs to
- * (App-key caller); or the user it is attributed to (identity-scoped — not
- * via impersonation, #876 class). Deliberately NARROWER than the session read
- * gates: org membership grants read, never write. Before #931 `endSession`
- * was ungated — any authenticated principal holding a session id could end
- * it and overwrite its summary (and, post-#928, free another driver's
- * persona, since "taken" derives from active sessions).
- */
-export async function requireSessionWriteAccess(
-  ctx: Context,
-  session: { appId: string | null; userId: string | null; launchOperationId: string | null; memoryId: string | null },
-): Promise<void> {
-  // #1647 (cor:acl:010:02, strict owner wins; Holger's A, #13061): a platform admin's authority stops at a session bound
-  // to ANOTHER user's personal/private memory, and stops TERMINALLY. The admin role confers nothing there, and neither
-  // does an attribution that role could otherwise fall back on (the admin's own session bound to someone else's memory
-  // is refused too). `memoryId` is REQUIRED so a caller that forgot to select it fails to compile.
-  if (isPlatformAdmin(ctx)) {
-    if (await boundToForeignStrictMemory(ctx, session.memoryId)) throw authorizationDenied();
-    return;
-  }
-  // App branch: PURE App-key principals only (#932 Codex P1). A hybrid
-  // principal — a user with an active-App selection, the MCP auth shape —
-  // must NOT inherit App authority, or any co-member of an App could end
-  // another member's session (and free their persona). GraphQL App-key
-  // contexts carry no userId, so this is a no-op for them; it exists so a
-  // Context built from MCP auth (userId + selected appId) can't widen.
-  // #1934 (cor:agt:070:04): an App key writes only user-less sessions
-  // (Holger's ruling A, #11860), never a host-launched one, and a key that
-  // ever held host:operate writes none — the shared predicate MCP's
-  // hadron_end_session uses too.
-  if (!ctx.userId) {
-    // #1969: a host key's refusal here is recorded (cor:agt:070:07), apart, after the decision.
-    if (await appPrincipalSessionWriteAllowed(ctx.db, ctx, session)) return;
-    throw authorizationDenied();
-  }
-  if (session.userId === ctx.userId && !ctx.impersonation) return;
-  throw authorizationDenied();
-}
-
-/** Is the memory another user's personal/private one, which no admin role or impersonation reaches? */
-async function boundToForeignStrictMemory(ctx: Context, memoryId: string | null): Promise<boolean> {
-  if (!memoryId) return false;
-  const memory = await ctx.db.memory.findUnique({ where: { id: memoryId }, select: { class: true, userId: true } });
-  if (!memory || (memory.class !== 'personal' && memory.class !== 'private')) return false;
-  return !isStrictOwner(ctx, memory.userId);
-}
-
-/** Prisma `where` clause that restricts sessions to the caller's scope. */
-export async function sessionScopeFilter(ctx: Context): Promise<Record<string, unknown>> {
-  return { AND: [await sessionAudienceFilter(ctx), boundSessionPrivacyFilter(ctx)] };
-}
-
-/** Existing session audience, intersected with bound-memory privacy by sessionScopeFilter. */
-async function sessionAudienceFilter(ctx: Context): Promise<Record<string, unknown>> {
-  if (ctx.roles?.includes('ADMIN') || ctx.roles?.includes('OWNER')) return {};
-  // App Key path — sessions belonging to the authenticated App.
-  if (ctx.appId) return { appId: ctx.appId };
-  // JWT user — sessions for Apps in any org the user is a member of, PLUS
-  // sessions attributed to the user themself (#929 review P1: a session
-  // started outside any App context — the CLI coding case — has appId null,
-  // so without the userId branch its own creator could not list it).
-  // Identity-scoped, so the self branch does not apply via impersonation
-  // (#876 class: impersonation stays bounded to the shared org's Apps).
-  if (ctx.userId) {
-    const memberships = await ctx.db.orgMember.findMany({
-      where: {
-        userId: ctx.userId,
-        ...LIVE_ORG_MEMBERSHIP,
-        // Impersonation: sessions of the shared org's Apps only.
-        ...(ctx.impersonation ? { organizationId: ctx.impersonation.orgId } : {}),
-      },
-      select: { organizationId: true },
-    });
-    const orgIds = memberships.map((m: { organizationId: string }) => m.organizationId);
-    const clauses: Record<string, unknown>[] = [];
-    if (orgIds.length > 0 || !ctx.impersonation) {
-      const apps = await ctx.db.app.findMany({
-        where: {
-          deletedAt: null,
-          OR: [
-            ...(orgIds.length ? [{ organizationId: { in: orgIds } }] : []),
-            ...(!ctx.impersonation ? [{ ownerUserId: ctx.userId }] : []),
-          ],
-        },
-        select: { id: true },
-      });
-      if (apps.length > 0) clauses.push({ appId: { in: apps.map((a) => a.id) } });
-    }
-    if (!ctx.impersonation) clauses.push({ userId: ctx.userId });
-    if (clauses.length === 0) return { id: '__none__' };
-    return clauses.length === 1 ? clauses[0] : { OR: clauses };
-  }
-  return { id: '__none__' }; // unauthenticated — no sessions
-}
-
 /** Prisma `where` clause that restricts nodes to accessible memories. */
 export async function memoryAccessFilter(ctx: Context): Promise<Record<string, unknown>> {
   const ids = await getAccessibleMemoryIds(ctx);
@@ -3635,19 +2918,6 @@ export const ORG_INCLUDE = {
   // through listOrgExchangeConnections, never from an eager row (hadron-internal#18).
 };
 
-// #980: `worker: true` eager-loads the bound Worker so `Session.worker`
-// resolves list pages in one query — the repo has no DataLoader and
-// Query.sessions serves 200-row pages, so a per-row field resolver would be a
-// straight N+1. Full row (not a select): the Worker type's scalar fields all
-// come from it, and its OWN field resolvers (app/agent — which self-guard,
-// #552) fetch on demand.
-// Session.events is resolved lazily with its own access gate and SQL limit.
-// A nested take across multiple sessions fetches all event rows in Prisma's
-// query strategy before trimming them, even when events were not selected.
-export const SESSION_INCLUDE = {
-  worker: true,
-};
-
 // 023-app-shape Phase 2b: APP_INCLUDE eager-loads the AppAgent rows
 // (with each Agent's memoryItems) so the GraphQL `App.agent` /
 // `App.agents` / `App.installedAgentUrn` field resolvers can compute
@@ -3662,9 +2932,6 @@ export const APP_INCLUDE = {
     include: { agent: { include: AGENT_INCLUDE } },
   },
 };
-
-export const toISO = (v: Date | string | null | undefined): string | null =>
-  v == null ? null : v instanceof Date ? v.toISOString() : v;
 
 // ─── 023-app-shape Phase 2b — App field-resolver helpers ────────────────
 //
@@ -3682,22 +2949,6 @@ export function readPrimaryAppAgent(parent: { appAgents?: unknown }): EagerAppAg
   if (!Array.isArray(rows)) return undefined;
   // APP_INCLUDE / ORG_INCLUDE order by createdAt asc; [0] is the primary.
   return rows[0] as EagerAppAgentRow | undefined;
-}
-
-export function readPrimaryAgentRecordFromEager(
-  parent: { appAgents?: unknown },
-): unknown | undefined {
-  if (parent.appAgents === undefined) return undefined;
-  const first = readPrimaryAppAgent(parent);
-  return first?.agent ?? null;
-}
-
-export function readAllAgentRecordsFromEager(
-  parent: { appAgents?: unknown },
-): unknown[] | undefined {
-  const rows = parent.appAgents;
-  if (!Array.isArray(rows)) return undefined;
-  return rows.map((r) => (r as EagerAppAgentRow).agent);
 }
 
 // ─── 023-app-shape US3 — MemoryShare caller-authority guard ────────────
@@ -3899,353 +3150,8 @@ export async function requireMemorySharePrincipal(
   }
 }
 
-// ─── 023-app-shape US1 — install/uninstall Agent core logic ────────────
-//
-// Shared by both the canonical mutations (`installAgentIntoApp` /
-// `uninstallAgentFromApp`, returning Payload types) and the deprecated
-// pre-023 mutations (`addAgentToApp` / `removeAgentFromApp`, returning
-// `App`). Keeping the logic in one place prevents drift between the two
-// surfaces.
-
-/**
- * "Is the caller a non-`reader` member of this App?" — the AppMember half of
- * the worker-staffing gate (castWorker, formerly createTeamPersona's mint
- * gate), extracted here (#952) so the one
- * conventional read-only role spelling lives in a single place rather than
- * being restated by each surface that admits App members.
- *
- * `installAgentIntoAppCore` deliberately does NOT use it — see the note on its
- * gate: installing an EXISTING Agent is itself a read grant on that Agent's
- * design, which minting a fresh one is not.
- *
- * AppMember roles are free-form strings drawn from the Agent's
- * `installationPolicy.memberRoles`, so `reader` is the one conventional
- * read-only spelling this predicate knows (case-insensitive, trimmed).
- *
- * Never admits on a USER-owned App: spec 047 keeps those strictly owner-only,
- * and the owner is already admitted by the org/owner gate this backs up.
- * Never admits under impersonation — support sessions are read-only (#875).
- */
-export async function isNonReaderAppMember(
-  ctx: Context,
-  app: { id: string; ownerUserId: string | null },
-): Promise<boolean> {
-  if (ctx.impersonation || !ctx.userId || app.ownerUserId !== null) return false;
-  const member = await ctx.db.appMember.findUnique({
-    where: { appId_userId: { appId: app.id, userId: ctx.userId } },
-    select: { role: true },
-  });
-  return !!member && member.role.trim().toLowerCase() !== 'reader';
-}
-
-export class DuplicateAppAgentError extends GraphQLError {
-  constructor(appId: string, agentId: string) {
-    super(`Agent ${agentId} is already installed in App ${appId}.`, {
-      extensions: { code: 'DUPLICATE_APP_AGENT', appId, agentId },
-    });
-  }
-}
-
-export async function installAgentIntoAppCore(
-  ctx: Context,
-  // #789 / cor:api:140 — these are REFS (PK or URN), resolved below. Named
-  // `*Ref` so the param name stops advertising a PK it never required.
-  args: { appRef: string; agentRef: string; trainingMode?: boolean },
-): Promise<{
-  appId: string;
-  agentId: string;
-  /** #4175: what the install did with the Agent's grant requests. */
-  grantRequests: InstallGrantRequestsReport;
-  appAgent: {
-    appId: string;
-    agentId: string;
-    app: unknown;
-    agent: unknown;
-    createdAt: Date;
-    createdBy: string | null;
-    updatedAt: Date | null;
-    updatedBy: string | null;
-  };
-}> {
-  // 007-entity-id-or-urn: appId + agentId may each be ID, bare URN, or
-  // prefixed URN.
-  const { id: resolvedAppId } = await resolveAppRef(ctx.db, args.appRef);
-  const app = await ctx.db.app.findUniqueOrThrow({ where: { id: resolvedAppId } });
-  // `resolveAppRef` already filters `deletedAt`. The `uninstalledAt`
-  // case (spec 021 FR-026 — soft-uninstall) is a separate lifecycle
-  // phase where the App row exists but write operations are rejected.
-  if (app.uninstalledAt) {
-    throw new GraphQLError('Cannot install Agent into an uninstalled App.', {
-      extensions: { code: 'APP_UNINSTALLED', appId: resolvedAppId },
-    });
-  }
-  // #551: installing is a member-level write on the App's org (CONTRIBUTOR+),
-  // not an ADMIN-only action — any org member who can author App config can
-  // install an Agent.
-  //
-  //
-  // #952 asked for a non-`reader` AppMember fallback here, "matching
-  // the staffing gate", so a team's own members can compose the roster.
-  // NOT done, deliberately — the two operations are not symmetric:
-  // castWorker only CASTS an agent that is already installed (nothing
-  // pre-existing is revealed), whereas this one installs an EXISTING
-  // Agent, and installing is itself a read grant. An installed Agent's system
-  // memory becomes READ_ONLY in every App-context access map
-  // (`foldAgentIntoAccessMap`), and the mutation payload returns the Agent
-  // object, whose own definition fields (systemMemoryId /
-  // memoryItems) are NOT field-gated — they rely on this object-level gate
-  // (#551). An AppMember who is not an org member cannot read a non-PUBLIC org
-  // Agent today (`Query.agent` requires org READER), so admitting them here
-  // would hand them exactly that — the
-  // findings:broadening-read-gate-leaks-nested-objects class. Widening this
-  // needs a deliberate call on that exposure, not an inference from the
-  // roster-composition use case.
-  await requireOwnerOrOrgRole(ctx, app, 'CONTRIBUTOR');
-  // #1946: the Agent is resolved only AFTER the App gate, so an outsider is
-  // refused on the App whatever the ref names; resolving first answered a
-  // real Agent and a guessed one differently.
-  const { id: resolvedAgentId } = await resolveAgentRef(ctx.db, args.agentRef);
-  const agent = await ctx.db.agent.findUniqueOrThrow({ where: { id: resolvedAgentId } });
-  // #756: an org-owned App and a user-owned App have DIFFERENT accessibility
-  // rules, and the org comparison alone cannot express the second one. Both
-  // `organizationId` columns are null for a user-owned App + a user-owned
-  // Agent, so a bare `agent.organizationId !== app.organizationId` reads
-  // `null !== null` ⇒ false and waves through another USER's non-PUBLIC agent
-  // (leaking its definition via the returned AGENT_INCLUDE). Branch on the
-  // App's ownership class instead, mirroring createApp's personal path.
-  if (app.organizationId === null) {
-    await requirePersonalAppAgentInstall(ctx,agent,args.agentRef,app.ownerUserId);
-  }
-  // Best-effort pre-check for the typed `DUPLICATE_APP_AGENT` error.
-  // The race-safe fallback lives inside the transaction below — under
-  // concurrent installs of the same (App, Agent), one of the two will
-  // hit Prisma's P2002 unique-constraint error on the AppAgent PK and
-  // we translate that to DuplicateAppAgentError there.
-  const existing = await ctx.db.appAgent.findUnique({
-    where: { appId_agentId: { appId: resolvedAppId, agentId: resolvedAgentId } },
-    select: { appId: true },
-  });
-  if (existing) throw new DuplicateAppAgentError(resolvedAppId, resolvedAgentId);
-  // The license, install and default Channel register row all mint authority.
-  // Keep them in one transaction under the App owner's anchor, so a revoker
-  // cannot return while a post-check grant is still waiting to commit.
-  let currentAgentOwnerUserId: string | null = agent.ownerUserId;
-  let autoProvisionOrgGrant = false;
-  // #4175: what the install did with the agent's grant requests, reported in its result.
-  let grantRequests: InstallGrantRequestsReport = emptyInstallGrantReport();
-  const created = await withAuthorizedTx(
-    ctx,
-    [
-      { kind: 'app', id: resolvedAppId },
-      { kind: 'agent', id: resolvedAgentId },
-      ...(app.organizationId ? [{ kind: 'org' as const, id: app.organizationId }] : []),
-      ...(!app.organizationId && agent.organizationId ? [{kind:'org' as const,id:agent.organizationId}] : []),
-      ...(app.ownerUserId ? [{ kind: 'user' as const, id: app.ownerUserId }] : []),
-    ],
-    async (txCtx) => {
-      const currentApp = await txCtx.db.app.findUniqueOrThrow({ where: { id: resolvedAppId } });
-      const currentAgent = await txCtx.db.agent.findUniqueOrThrow({ where: { id: resolvedAgentId } });
-      currentAgentOwnerUserId = currentAgent.ownerUserId;
-      if (currentApp.organizationId !== app.organizationId || currentApp.ownerUserId !== app.ownerUserId) {
-        throw new Error('App ownership changed; retry the installation');
-      }
-      if (currentAgent.deletedAt) throw new Error('Agent not found');
-      if (currentApp.uninstalledAt) {
-        throw new GraphQLError('Cannot install Agent into an uninstalled App.', {
-          extensions: { code: 'APP_UNINSTALLED', appId: resolvedAppId },
-        });
-      }
-      await requireOwnerOrOrgRole(txCtx, currentApp, 'CONTRIBUTOR');
-      const ownAgent = currentAgent.ownerUserId !== null && currentAgent.ownerUserId === currentApp.ownerUserId;
-      if (currentApp.organizationId === null) {
-        await requirePersonalAppAgentInstall(txCtx,currentAgent,args.agentRef,currentApp.ownerUserId);
-      } else {
-        // Check the grant while the org/Agent anchors are held. A concurrent
-        // revoke must not race a cross-org installation past this decision.
-        autoProvisionOrgGrant = await planOrgAgentInstallGrant(
-          txCtx.db, currentApp.organizationId, resolvedAgentId, args.agentRef,
-        );
-      }
-    },
-    async (tx, txCtx) => {
-      if (app.organizationId && autoProvisionOrgGrant) {
-        await ensureAgentOrgGrant(tx, app.organizationId, resolvedAgentId);
-      } else if (app.ownerUserId && currentAgentOwnerUserId !== app.ownerUserId) {
-        await ensureAgentSubscription(tx, app.ownerUserId, resolvedAgentId);
-      }
-      if (args.trainingMode !== undefined) {
-        await tx.app.update({
-          where: { id: resolvedAppId },
-          data: { trainingMode: args.trainingMode, updatedBy: ctx.userId ?? ctx.appId ?? ctx.clientId ?? null },
-        });
-      }
-      await lockAppAgentCustomization(tx,resolvedAppId,resolvedAgentId);
-      const prior = await lockAppInstallation(tx,resolvedAppId,resolvedAgentId);
-      const inheritedPointer = prior?.installationKind === 'DERIVED'
-        ? await readInstallBootPrompt(tx,resolvedAppId,resolvedAgentId) : null;
-      // #4175: the imports this install newly derives are judged BEFORE the write (after it they all read as installed).
-      const derivedImports = await newlyDerivedImports(tx, resolvedAppId, resolvedAgentId);
-      let installed;
-      try {
-        installed = await tx.appAgent.create({
-          data: { appId: resolvedAppId, agentId: resolvedAgentId, createdBy: ctx.userId ?? ctx.appId ?? ctx.clientId ?? null,
-            ...(inheritedPointer ? {bootPromptNodeId:inheritedPointer.bootPromptNodeId,bootPromptUrn:inheritedPointer.bootPromptUrn}:{}),
-          },
-          include: { app: true, agent: { include: AGENT_INCLUDE } },
-        });
-      } catch (e) {
-        if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002') {
-          throw new DuplicateAppAgentError(resolvedAppId, resolvedAgentId);
-        }
-        throw e;
-      }
-      await ensureInstallRegisterRows(tx, resolvedAppId, {
-        agentId: resolvedAgentId,
-        createdBy: ctx.userId ?? ctx.appId ?? ctx.clientId ?? null,
-      });
-      // #4175 (cor:acl:140:01): the install turns the agent's grant requests (and each newly derived import's) into new pending grants.
-      grantRequests = await writeInstallGrantRequests(tx, {
-        // An agent already installed here by derivation (prior) is not newly installed by its row: it writes nothing (Byron).
-        appId: resolvedAppId, agentIds: [...(prior ? [] : [resolvedAgentId]), ...derivedImports], triggeredByUserId: ctx.userId ?? null,
-      });
-      await collectInstallGrantReport(txCtx, grantRequests);
-      return installed;
-    },
-    { afterLock: async (tx) => {
-      await tx.$queryRaw`SELECT id FROM apps WHERE id = ${resolvedAppId} FOR SHARE`;
-      await tx.$queryRaw`SELECT id FROM agents WHERE id = ${resolvedAgentId} FOR SHARE`;
-    } },
-  );
-  return {
-    appId: resolvedAppId,
-    agentId: resolvedAgentId,
-    appAgent: created,
-    grantRequests,
-  };
-}
-
-export async function uninstallAgentFromAppCore(
-  ctx: Context,
-  // #789 / cor:api:140 — refs, not PKs (resolved below).
-  args: { appRef: string; agentRef: string },
-): Promise<{ appId: string; agentId: string }> {
-  const { id: resolvedAppId } = await resolveAppRef(ctx.db, args.appRef);
-  const app = await ctx.db.app.findUniqueOrThrow({ where: { id: resolvedAppId } });
-  // #551: symmetric with install — a CONTRIBUTOR+ member of the App's org can
-  // uninstall an Agent (was ADMIN-only).
-  await requireOwnerOrOrgRole(ctx, app, 'CONTRIBUTOR');
-  // #1946: the Agent only after the App gate. The delete stays idempotent for
-  // an Agent the caller can read; one they can't that isn't installed here
-  // answers exactly as an absent one (an installed one is on the roster the
-  // caller already sees).
-  const { id: resolvedAgentId } = await resolveAgentRef(ctx.db, args.agentRef);
-  const installedHere = await ctx.db.appAgent.findUnique({
-    where: { appId_agentId: { appId: resolvedAppId, agentId: resolvedAgentId } },
-    select: { agentId: true },
-  });
-  if (!installedHere) {
-    await requireReadableAgent(ctx, await ctx.db.agent.findUnique({ where: { id: resolvedAgentId } }), args.agentRef);
-  }
-  // Idempotent delete — `deleteMany` returns a count, never throws on
-  // absent rows. The (App, Agent, *) memories persist as orphans per
-  // spec 023 FR-005.
-  await withAuthorizedTx(
-    ctx,
-    [
-      { kind: 'app', id: resolvedAppId },
-      { kind: 'agent', id: resolvedAgentId },
-      ...(app.organizationId ? [{ kind: 'org' as const, id: app.organizationId }] : []),
-      ...(app.ownerUserId ? [{ kind: 'user' as const, id: app.ownerUserId }] : []),
-    ],
-    async (txCtx) => {
-      const current = await txCtx.db.app.findUniqueOrThrow({ where: { id: resolvedAppId } });
-      if (current.organizationId !== app.organizationId || current.ownerUserId !== app.ownerUserId) {
-        throw new Error('App ownership changed; retry the uninstall');
-      }
-      await requireOwnerOrOrgRole(txCtx, current, 'CONTRIBUTOR');
-    },
-    async (tx) => {
-      const removedRow = await tx.appAgent.deleteMany({ where: { appId: resolvedAppId, agentId: resolvedAgentId } });
-      // #3435: the delete is row-keyed. An Agent that is STILL installed by derivation (a direct import of an installed
-      // Agent, #2168) has not left the App, so the App's own register rows naming it stay.
-      // Hold the raw witnesses, then judge whether the App still has a usable
-      // installation. A revoked derived witness must not retain register rows.
-      await lockAppInstallation(tx, resolvedAppId, resolvedAgentId);
-      if (!(await resolveAppInstallation(tx, resolvedAppId, resolvedAgentId)))
-        await removeRegisterRowsForUninstall(tx, resolvedAppId, resolvedAgentId, ctx.userId ?? null);
-      // #4172 (Holger ruling A, epic #1975): an agent left with no effective installation in this App has left it, so its grants
-      // here end (first end stands; other Apps untouched). Judged on every call, so a retry also ends a stranded row. The agent
-      // this one imports may have lost its only (derived) witness too: one level, derivation never recurses (D1).
-      const importedHere = removedRow.count > 0 ? await importedPairsOfParent(tx, resolvedAgentId, [resolvedAppId]) : [];
-      // #4180: the uninstalled agent records AGENT_UNINSTALLED; an agent it imported, which lost its derived install here, records
-      // AGENT_IMPORTER_UNINSTALLED (it was not uninstalled itself).
-      await endGrantsOfAgentsNoLongerInstalled(
-        tx, [{ appId: resolvedAppId, agentId: resolvedAgentId }, ...importedHere], ctx.userId ?? null,
-        (p) => (p.agentId === resolvedAgentId ? 'AGENT_UNINSTALLED' : 'AGENT_IMPORTER_UNINSTALLED'));
-    },
-    { lockMode: 'exclusive', afterLock: async (tx) => {
-      // NO KEY UPDATE, not SHARE (#4210 F1): two uninstalls of different agents in one App delete their own app_agents rows and then
-      // scan each other's FOR SHARE; the fence makes the second wait before it deletes anything.
-      await tx.$queryRaw`SELECT id FROM apps WHERE id = ${resolvedAppId} FOR NO KEY UPDATE`;
-    } },
-  );
-  return { appId: resolvedAppId, agentId: resolvedAgentId };
-}
-
-/**
- * Derive a human-readable title for a saved chat. Priority:
- * 1. User-set title (`data.title`)
- * 2. LLM-extracted title (`data.llmTitle`)
- * 3. First user message, truncated to 60 chars
- * 4. Fallback: "Untitled chat"
- */
-export function deriveChatTitle(
-  _node: { loc: string },
-  data: Record<string, unknown>,
-  firstMessage: string | null,
-): string {
-  const explicit = typeof data.title === 'string' ? data.title.trim() : '';
-  if (explicit) return explicit;
-  const llm = typeof data.llmTitle === 'string' ? data.llmTitle.trim() : '';
-  if (llm) return llm;
-  if (firstMessage) {
-    const trimmed = firstMessage.trim().replace(/\s+/g, ' ');
-    return trimmed.length > 60 ? trimmed.slice(0, 57) + '…' : trimmed;
-  }
-  return 'Untitled chat';
-}
-
 // encryptToken/decryptToken moved to src/lib/tokenCrypto.ts (spec 036) so
 // the AI-config lib and this resolver layer share one implementation.
-
-/**
- * An org's live exchange connections, for whoever may manage them: org ADMIN or
- * OWNER, or a platform admin, under `requireOrgRole` (impersonation included).
- * The ONE list predicate: `Query.exchangeConnections` refuses with its
- * FORBIDDEN, and `Organization.exchangeConnections` masks that refusal to `[]`
- * (hadron-internal#18), so the two surfaces always admit the same callers and
- * return the same rows in the same order.
- */
-export async function listOrgExchangeConnections(ctx: Context, orgId: string) {
-  const scope = await orgExchangeConnectionScope(ctx, orgId);
-  return ctx.db.exchangeConnection.findMany(scope);
-}
-
-/**
- * The admission and the row scope of `listOrgExchangeConnections`, built once so
- * the list and `Query.exchangeConnectionsPage` (#2213) can never disagree about
- * who sees which rows. Refuses before returning a scope, so a count or a page
- * built from it is never read for a denied caller.
- */
-export async function orgExchangeConnectionScope(ctx: Context, orgId: string) {
-  await requireOrgRole(ctx, orgId, 'ADMIN');
-  return {
-    where: { organizationId: orgId, deletedAt: null },
-    // The id tiebreak makes rows created in the same millisecond come back in
-    // one order on every read, so the two surfaces agree row for row.
-    orderBy: [{ createdAt: 'asc' as const }, { id: 'asc' as const }],
-  };
-}
 
 /**
  * `requireEmailConnection`'s answer for a missing, deleted or malformed connection id. On the wire it is byte-identical
@@ -4390,20 +3296,6 @@ export async function runOwnedEmailOperation<T = Record<string, unknown>>(
 }
 
 /**
- * Map a tool CalendarEvent (lowercase response vocabulary on the wire) to
- * the GraphQL shape (CalendarEventResponse enum values are uppercase). The
- * ONE mapper both the query and mutation resolvers use, so the wire→schema
- * translation cannot drift between the two surfaces.
- */
-export function mapToolCalendarEvent(e: ToolCalendarEvent) {
-  return {
-    ...e,
-    attendees: e.attendees.map((a) => ({ ...a, response: a.response.toUpperCase() })),
-    myResponse: e.myResponse ? e.myResponse.toUpperCase() : null,
-  };
-}
-
-/**
  * Map a tool DriveFile (lowercase kind vocabulary on the wire) to the
  * GraphQL shape (DriveFileKind enum values are uppercase). The ONE mapper
  * every drive surface uses — the calendar-event mapper's sibling (#749).
@@ -4411,124 +3303,6 @@ export function mapToolCalendarEvent(e: ToolCalendarEvent) {
 export function mapToolDriveFile(f: ToolDriveFile) {
   return { ...f, kind: f.kind.toUpperCase() };
 }
-
-// ---------------------------------------------------------------------------
-// Chat helpers (used by startChat, sendChatMessage, processChatResponse)
-// ---------------------------------------------------------------------------
-
-export type ExtractionSpecEntry = { field: string; description?: string; shape?: string };
-
-/**
- * Merge extractionSpec from three levels: agent (config node) →
- * conversation → stage. Stage-level fields win on conflict.
- *
- * Exported (#910) because the WRITE path needs the same list the tool schema
- * was built from: a spec's `field` carries the destination prefix that says
- * where each extracted value is filed, and the model answers with the bare
- * last segment. Deriving the two from one function is what keeps the routing
- * key and the schema property name in agreement.
- */
-export async function resolveExtractionSpec(
-  script: ChatScript,
-  convName: string | null,
-  stageData: Record<string, unknown>,
-): Promise<ExtractionSpecEntry[]> {
-  const allSpecs: ExtractionSpecEntry[] = [];
-
-  // 1. Agent-level: config node with agentExtractionSpec
-  // #4034: through the chat script reader, so a pinned chat reads the config and conversation of its revision.
-  const configNode = await script.node('config');
-  const agentSpec = (configNode?.data as Record<string, unknown>)?.agentExtractionSpec as ExtractionSpecEntry[] | undefined;
-  if (agentSpec?.length) allSpecs.push(...agentSpec);
-
-  // 2. Conversation-level
-  if (convName) {
-    const convNode = await script.node(`conversations:${convName}`);
-    const convSpec = (convNode?.data as Record<string, unknown>)?.extractionSpec as ExtractionSpecEntry[] | undefined;
-    if (convSpec?.length) allSpecs.push(...convSpec);
-  }
-
-  // 3. Stage-level
-  const stageSpec = stageData.extractionSpec as ExtractionSpecEntry[] | undefined;
-  if (stageSpec?.length) allSpecs.push(...stageSpec);
-
-  // De-duplicate by field name (stage wins — added last, scanned last)
-  const seen = new Set<string>();
-  const deduped: ExtractionSpecEntry[] = [];
-  for (let i = allSpecs.length - 1; i >= 0; i--) {
-    const fieldName = allSpecs[i].field.split('.').pop() ?? allSpecs[i].field;
-    if (!seen.has(fieldName)) {
-      seen.add(fieldName);
-      deduped.unshift(allSpecs[i]);
-    }
-  }
-  return deduped;
-}
-
-/**
- * Build the respond() tool schema from the merged spec. Always includes
- * onTrack + offTrackReason fields for continuous routing.
- *
- * The property name is the field's LAST dotted segment — the leading
- * segment is the destination (#910) and is not something the model should
- * see or answer with.
- */
-export async function buildRespondToolSchema(
-  script: ChatScript,
-  convName: string | null,
-  stageData: Record<string, unknown>,
-): Promise<Array<{ name: string; description: string; parameters: unknown }> | null> {
-  const deduped = await resolveExtractionSpec(script, convName, stageData);
-
-  const dataProps: Record<string, unknown> = {};
-  for (const spec of deduped) {
-    const fieldName = spec.field.split('.').pop() ?? spec.field;
-    dataProps[fieldName] = { type: spec.shape ?? 'string', description: spec.description ?? fieldName };
-  }
-
-  return respondToolDefinition(dataProps, await conversationStageOrder(script, convName));
-}
-
-/**
- * The respond() tool around an extraction data schema. Split out of
- * buildRespondToolSchema (#4005) so the saved-config chat probe offers the
- * SAME tool shape a chat turn does, with no extraction fields.
- */
-export function respondToolDefinition(
-  dataProps: Record<string, unknown>,
-  stageNames?: readonly string[] | null,
-): Array<{ name: string; description: string; parameters: unknown }> {
-  return [{
-    name: 'respond',
-    description: 'Respond to the user and extract data',
-    parameters: {
-      type: 'object',
-      properties: {
-        message: { type: 'string', description: 'Your response to the user' },
-        data: { type: 'object', properties: dataProps },
-        // #4077: an empty or unreadable list offers no enum; an empty one would tell the model the conversation has no stages.
-        next_stage: stageNames && stageNames.length > 0
-          ? {
-              // #4035: exactly this conversation's stages, plus null to stay. A name outside the list moves nothing.
-              type: ['string', 'null'],
-              enum: [...stageNames, null],
-              description: `Stage to transition to, one of: ${stageNames.join(', ')} (null to stay in current stage)`,
-            }
-          : { type: ['string', 'null'], description: 'Stage to transition to (null to stay in current stage)' },
-        goal_reached: { type: 'boolean', description: 'Set true only when the current conversation goal has been reached; follow the stage prompt to decide. Omitted or false means it is not complete. This flag wins over next_stage.' },
-        onTrack: { type: 'boolean', description: 'Is the current conversation/stage still the right fit for what the user is asking?' },
-        offTrackReason: { type: 'string', description: 'If onTrack is false, explain why the conversation seems off-track' },
-      },
-      required: ['message', 'onTrack'],
-    },
-  }];
-}
-
-// ---------------------------------------------------------------------------
-// Goal stack helpers
-// ---------------------------------------------------------------------------
-
-export { getGoalStack, pushGoal, popGoal, currentGoal, getRouteHistory, appendRouteEntry, wasRecentlyVisited, type GoalStackEntry, type RouteHistoryEntry } from '../../../../platform/lib/chatRouting.js';
 
 // Edge-condition memory layer construction lives in
 // `lib/edge-conditions/prisma-memory-layer.ts` (the Prisma adapter).
@@ -4819,58 +3593,6 @@ export interface MergeMemoriesInput {
   include?: NodeMergeField[] | null;
   /** Delete the (now-empty) source memory after a successful merge. */
   deleteSourceMem?: boolean | null;
-}
-
-export interface SessionInput {
-  id: string;
-  type?: string;
-  repo?: string;
-  branch?: string;
-  prNumber?: number;
-  customerId?: string;
-  language?: string;
-  llmModel?: string;
-  parentSessionId?: string;
-  prevSessionId?: string;
-  // #928 coding-session provenance.
-  transcriptPath?: string;
-  host?: string;
-  tool?: string;
-  // #1707 / cor:agt:060:04: the model family this session runs as. Omitted:
-  // derived from llmModel, then tool (src/lib/agentTasks/family.ts).
-  family?: string | null;
-  // #4291: the effort this session runs at, as the launcher applied it (src/lib/agentTasks/runSettings.ts).
-  effort?: string | null;
-  // #928 / cor:api:140: the role-Agent driving this session (PK or URN).
-  agentRef?: string;
-  // #943 / cor:api:140: the App this session is a unit of work for (PK or URN),
-  // gated on the caller's membership of that App.
-  appRef?: string;
-  // #974 / cor:agt:020:03: the Worker (named casting) this session works as.
-  // THREE forms, told apart by shape (never a fallback chain): an id, a
-  // `hrn:worker:…` URN (#991), or the worker's NAME (#990).
-  //
-  // The NAME form is App-SCOPED — names are unique only within an App — so it
-  // requires App context (appRef, an App-key credential, or an MCP active-App
-  // selection) and refuses SESSION_WORKER_NAME_NEEDS_APP without one. It is
-  // gated on the staff read gate before the lookup, since resolving a name
-  // discloses roster membership that the id and URN forms never do.
-  //
-  // Gated for all three: the worker must belong to the session's App; a retired
-  // worker refuses; a taken worker refuses WORKER_TAKEN unless force (#940).
-  workerRef?: string;
-  // #1726: the worker this bind's worker reports to (id, URN or name in the
-  // session's App). Sets it only when unset; omitted leaves it unchanged.
-  reportsTo?: string | null;
-  // #940: explicit informed-takeover override for a WORKER_TAKEN refusal.
-  force?: boolean;
-  // #1709: a host-launched agent's single-use launch grant (cor:agt:070:08).
-  launchGrant?: string | null;
-  // #4306: false, with a launchGrant, says the start did not apply its run settings: the bind inherits none of them.
-  startSettingsApplied?: boolean | null;
-  // The session's stated intent (Session.plan) — MCP's hadron_start_session
-  // description lands here since it delegates to startSession (#940 parity).
-  plan?: string;
 }
 
 export interface UsageEventInput {

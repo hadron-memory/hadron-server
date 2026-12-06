@@ -17,7 +17,7 @@
 //   - No MCP tool in v1 (agent exposure parked with the web-fetch-tool stub).
 
 import { GraphQLError } from 'graphql';
-import { splitNodeUrn } from '../../../../core/lib/urn.js';
+import { splitNodeUrn } from '../../../../../shared/lib/urn.js';
 import { splitWholeNodeUrn } from '../../../../core/lib/splitNodeUrnTolerant.js';
 import { emitNodeUrnV2 } from '../../../../core/lib/urnEmit.js';
 import { resolveMemoryRef } from '../../../../core/lib/entityRef/memoryRef.js';

@@ -24,7 +24,8 @@ import { isDeadlockVictim } from '../../../lib/memoryLockConflict.js';
 import { resolveNodeRefForCaller } from './resolvers.nodeRefAccess.js';
 import { liveTxContext } from '../../../../auth/api/graphql/schema/authorizedTx.js';
 import { lockInstallAuthorityFirst } from '../../../../platform/api/graphql/schema/installMemory.js';
-import { type Context, getAccessibleMemoryIds, isAuthorizationDenial, isMemoryReadableCached, nodeNotFoundError, requireMemoryWriteAccess, withoutRequestCaches, requireCallerIdentity } from './resolvers.helpers.js';
+import { type Context, getAccessibleMemoryIds, isMemoryReadableCached, nodeNotFoundError, requireMemoryWriteAccess, withoutRequestCaches, requireCallerIdentity } from './resolvers.helpers.js';
+import { isAuthorizationDenial } from '../../../../auth/lib/auth/isAuthorizationDenial.js';
 import { ownerLimitCaller, requireNodeHeadroom } from '../../../../auth/lib/ownerLimits/nodes.js';
 
 /** Expected authorization failures alone collapse to a concealed recovery miss. */

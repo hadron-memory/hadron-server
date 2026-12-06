@@ -9,7 +9,7 @@
 
 import type { Prisma } from '../../../generated/prisma/index.js';
 import type { TakenAmong } from '../../core/lib/derivedSlug.js';
-import { normalizeUrnForLookup } from '../../core/lib/urn.js';
+import { normalizeUrnForLookup } from '../../../shared/lib/urn.js';
 
 type ProbeDb = Pick<Prisma.TransactionClient, 'memory' | 'agent' | 'app' | 'urnAlias'>;
 type AliasedEntity = 'MEMORY' | 'AGENT' | 'APP';

@@ -18,18 +18,14 @@ import { GraphQLError } from 'graphql';
 import { withAuthorizedTx } from '../../../../auth/api/graphql/schema/authorizedTx.js';
 import type { AuthorityAnchor } from '../../../../auth/lib/auth/authorityAnchors.js';
 import { Prisma, type RegisterEntry } from '../../../../../generated/prisma/index.js';
-import {
-  type Context,
-  clampListTake,
-  getAccessibleMemoryIds,
-  resolveOrgScope,
-} from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { type Context, getAccessibleMemoryIds, resolveOrgScope } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { clampListTake } from '../../../../../shared/api/graphql/listTake.js';
 import { resolveAppRef } from '../../../../platform/lib/entityRef/appRef.js';
 import { refNamesNothing } from '../../../../../shared/lib/entityRef/refNamesNothing.js';
 import { resolveChannelRefId } from '../../../../platform/lib/entityRef/channelRef.js';
 import { resolveOrgRef } from '../../../../auth/lib/entityRef/orgRef.js';
 import { composeWorkerUrn } from '../../../../platform/lib/entityRef/workerRef.js';
-import { normalizeUrnForLookup } from '../../../../core/lib/urn.js';
+import { normalizeUrnForLookup } from '../../../../../shared/lib/urn.js';
 import {
   canReadRegisterEntry,
   readableRegisterWhere,

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { LIST_PAGE_DEFAULT, LIST_PAGE_MAX, clampListTake } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { LIST_PAGE_DEFAULT, LIST_PAGE_MAX, clampListTake } from '../../../../../shared/api/graphql/listTake.js';
 import { clampGraphTake, GRAPH_PAGE_DEFAULT } from '../../../../core/api/graphql/schema/resolvers.query.memory.js';
 import { STOP_SIGNAL_PAGE_DEFAULT } from './resolvers.stopSignal.js';
 import { DUE_WAKES_PAGE_DEFAULT } from '../../../lib/tickers/dueWakes.js';

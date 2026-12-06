@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { GraphQLError, type GraphQLFormattedError } from 'graphql';
 import { Prisma } from '../../../../generated/prisma/index.js';
 import { formatGraphQLError } from '../../../../composition/api/graphql/formatError.js';
-import { UrnParseError } from '../../lib/urn.js';
+import { UrnParseError } from '../../../../shared/lib/urn.js';
 import { assignRequestId, bindRequestId } from '../../../../shared/lib/requestContext.js';
 
 afterEach(() => vi.restoreAllMocks());

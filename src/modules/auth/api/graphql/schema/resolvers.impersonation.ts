@@ -22,13 +22,8 @@ import { withAuthorizedTx } from './authorizedTx.js';
 import { signJwt } from '../../../auth/jwt.js';
 import { canImpersonate, impersonationTtlSeconds } from '../../../lib/auth/impersonation.js';
 import { USER_API_KEY_LABEL_MAX_LEN } from '../../../middleware/auth.js';
-import {
-  type Context,
-  clampListTake,
-  isPlatformAdmin,
-  resolveOrgRefArg,
-  resolveUserRefArg,
-} from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { type Context, isPlatformAdmin, resolveOrgRefArg, resolveUserRefArg } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { clampListTake } from '../../../../../shared/api/graphql/listTake.js';
 import { requirePersonAsThemselves } from '../../../lib/auth/personAsThemselves.js';
 import { lockAuthorityAnchors } from '../../../lib/auth/authorityAnchors.js';
 import { LIVE_ORG_MEMBERSHIP } from '../../../lib/auth/liveOrgMembership.js';

@@ -3,7 +3,7 @@ import { resolveAppRef } from '../lib/entityRef/appRef.js';
 import { resolveWorkerRef } from '../lib/entityRef/workerRef.js';
 import { isId } from '../../../shared/lib/entityRef/shape.js';
 import { AppNotFoundError, WorkerNotFoundError, AmbiguousLegacyUrnError } from '../../../shared/lib/entityRef/errors.js';
-import { assertFullyQualifiedUrn, hasSchemePrefix } from '../../core/lib/urn.js';
+import { assertFullyQualifiedUrn, hasSchemePrefix } from '../../../shared/lib/urn.js';
 
 type Selection = { kind: 'matched'; where: Prisma.SessionWhereInput } | { kind: 'missing' | 'ambiguous' };
 

@@ -7,7 +7,7 @@
 import { describe, it, expect } from 'vitest';
 import { sanitizeLocAtom, deriveEdgeLoc } from './edgeLoc.js';
 import { validateLoc } from './validateLoc.js';
-import { composeEdgeUrn, composeNodeUrn } from './urn.js';
+import { composeEdgeUrn, composeNodeUrn } from '../../../shared/lib/urn.js';
 
 describe('sanitizeLocAtom', () => {
   it('leaves an already-valid atom unchanged', () => {

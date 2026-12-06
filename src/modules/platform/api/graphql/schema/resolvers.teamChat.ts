@@ -57,14 +57,9 @@ import {
   encryptNodeFields,
   type MemoryEncryptionInfo,
 } from '../../../../core/lib/nodeCrypto.js';
-import {
-  type Context,
-  isAppParticipant,
-  requireSessionWriteAccess,
-  requireMemoryWriteAccess,
-  getAccessibleMemoryIds,
-  clampListTake,
-} from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { type Context, isAppParticipant, requireMemoryWriteAccess, getAccessibleMemoryIds } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { clampListTake } from '../../../../../shared/api/graphql/listTake.js';
+import { requireSessionWriteAccess } from './resolvers.helpers.session.js';
 import { isSessionLive, loadLastEventBySession, touchLiveSession } from '../../../lib/sessionActivity.js';
 import { findOrCreateAppClassMemory } from './chat-scope.js';
 import { mentionTokenOf, BROADCAST_MENTION_TOKENS } from '../../../lib/mentionToken.js';

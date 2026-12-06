@@ -6,12 +6,11 @@ import { requireOwnerHeadroom } from '../../../../auth/lib/ownerLimits/gate.js';
 import { ownerLimitCaller } from '../../../../auth/lib/ownerLimits/nodes.js';
 import { assertStorableText } from '../../../../../shared/lib/unstorableTextInput.js';
 import { assertNoReservedJsonKey } from '../../../../../shared/lib/jsonKeyReserved.js';
-import { SYNC_NOT_ATTEMPTED, syncNotAttemptedMessage } from '../../../../../tools/gh/integrations/github/syncNotAttempted.js';
 import { applyOrgDefaultsAtCreation } from './resolvers.memoryConfigOrgDefault.js';
 import { endApprovalsOnEncryptedEntry } from '../../../lib/nodeApproval.js';
 import { Prisma } from '../../../../../generated/prisma/index.js';
 import { generateId } from '../../../../../shared/lib/id.js';
-import { UrnNotQualifiedError } from '../../../lib/urn.js';
+import { UrnNotQualifiedError } from '../../../../../shared/lib/urn.js';
 import { AmbiguousLegacyUrnError } from '../../../../../shared/lib/entityRef/errors.js';
 import { mintMemoryUrnV2 } from '../../../lib/mintMemoryUrnV2.js';
 import { isUrnUniqueViolationOf, nextFreeDerivedSlug, retryDerivedSlugRace } from '../../../lib/derivedSlug.js';
@@ -120,7 +119,7 @@ import {
   parseUrn,
   validateUserSlug,
   hasSchemePrefix,
-} from '../../../lib/urn.js';
+} from '../../../../../shared/lib/urn.js';
 import { GraphQLError } from 'graphql';
 import { withAuthorizedMemoryTx } from '../../../../auth/api/graphql/schema/authorizedTx.js';
 // Spec 049 §8.5 — the memory-level lock Channel creation shares with deleteMemory.
@@ -130,8 +129,6 @@ import { type InputJsonValue } from '../../../../../generated/prisma/runtime/lib
 import { validateMemorySchema, MemorySchemaError } from '../../../lib/memorySchema.js';
 import { validateMemorySource, GitSourceError } from '../../../../../tools/gh/lib/gitSource.js';
 import { validateGitBranch, GitRefError } from '../../../../../tools/gh/lib/gitRef.js';
-import { syncGraphFromGithub } from '../../../../../tools/gh/integrations/github/syncGraphFromGithub.js';
-import { recordNodeUsage } from '../../../../analytics/lib/usageRecorder.js';
 import {
   ALL_NODE_MERGE_FIELDS,
   type NodeMergeField,
@@ -2224,57 +2221,6 @@ export const memoryMutations = {
         }).then(() => undefined),
         { lockMode: 'exclusive' },
       );
-      return true;
-    },
-
-    syncMemory: async (_: unknown, { ref }: { ref: string }, ctx: Context) => {
-      requireCallerIdentity(ctx);
-      // #1381: resolve (typed miss, URN accepted) and conceal as updateMemory does.
-      const { id } = await resolveMemoryRef(ctx.db, ref);
-      const memory = await ctx.db.memory.findUniqueOrThrow({
-        where: { id },
-        include: { organization: true },
-      });
-      await concealUnreadableDenial(ctx, id, ref, () => requireMemoryManageAccess(ctx, memory, 'CONTRIBUTOR'));
-
-      const result = await syncGraphFromGithub(memory, { ownerLimitCaller: ownerLimitCaller(ctx) });
-      if (result.notAttemptedReason) {
-        throw new GraphQLError(syncNotAttemptedMessage(result.notAttemptedReason), {
-          extensions: { code: SYNC_NOT_ATTEMPTED, reason: result.notAttemptedReason },
-        });
-      }
-      // `fault` is judged on its own: an exception with an empty message must not read as success.
-      if (result.fault) throw new Error(result.error ?? 'sync fault');
-      if (result.error) {
-        // #5015 — the owner-limit refusal in this caller's own form, extensions included (the stored record keeps the no-number form).
-        if (result.ownerLimitError) throw result.ownerLimitError;
-        if (result.errorCode) throw new GraphQLError(result.error, { extensions: { code: result.errorCode } });
-        // #1789: the text is the stored `Memory.syncError` the caller can already read, so it keeps its text; it needs a code
-        // of its own to be a typed refusal rather than a fault.
-        throw new GraphQLError(result.error, { extensions: { code: 'SYNC_FAILED' } });
-      }
-
-      // #1061 — one write per node the sync actually wrote. This mutation and
-      // the `hadron_sync_graph` MCP tool are the two sync entry points with a
-      // principal to attribute to; the webhook and the startup batch loop
-      // deliberately drop `writtenNodes`, because an unattended sync is nobody's
-      // usage (PR #1062 review — Copilot).
-      recordNodeUsage(ctx.db, 'write', result.writtenNodes ?? [], ctx);
-
-      return ctx.db.memory.findUniqueOrThrow({ where: { id }, include: MEMORY_INCLUDE });
-    },
-
-    pushMemoryToGit: async (_: unknown, { ref }: { ref: string }, ctx: Context) => {
-      requireCallerIdentity(ctx);
-      // #1381: resolve (typed miss, URN accepted) and conceal as updateMemory does.
-      const { id } = await resolveMemoryRef(ctx.db, ref);
-      const memory = await ctx.db.memory.findUniqueOrThrow({ where: { id } });
-      await concealUnreadableDenial(ctx, id, ref, () => requireMemoryManageAccess(ctx, memory));
-
-      const { pushMemoryToGit: push } = await import('../../../../../tools/gh/integrations/github/pushMemoryToGit.js');
-      const result = await push(id);
-      if (result.errorCode) throw new GraphQLError(result.error ?? result.errorCode, { extensions: { code: result.errorCode } });
-      if (result.error) throw new Error(result.error);
       return true;
     },
 

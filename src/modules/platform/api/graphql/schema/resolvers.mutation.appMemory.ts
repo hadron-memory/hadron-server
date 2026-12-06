@@ -48,7 +48,7 @@ import { isAppRefResolutionFailure } from '../../../lib/auth/workerRead.js';
 import { resolveAgentRef } from '../../../lib/entityRef/agentRef.js';
 import { AgentNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
 import { resolveMemoryRef } from '../../../../core/lib/entityRef/memoryRef.js';
-import { agentSlugFromUrn, normalizeUrnForLookup } from '../../../../core/lib/urn.js';
+import { agentSlugFromUrn, normalizeUrnForLookup } from '../../../../../shared/lib/urn.js';
 import { refusedAppUserMemoryPrincipal, heldAppUserMemoryClasses, isUserOwnerOfApp } from './appUserMemoryEligibility.js';
 import { appUserMemorySlug, APP_USER_MEMORY_MAX_TAIL } from '../../../lib/appUserMemoryName.js';
 import { withFsProjectionRollback } from '../../../../core/lib/fsProjectionRollback.js';
@@ -58,7 +58,8 @@ import { assertNoReservedJsonKey } from '../../../../../shared/lib/jsonKeyReserv
 import { MemoryNotFoundError } from '../../../../core/lib/asset/gate.js';
 import { managesApp } from '../../../lib/auth/appManagement.js';
 import { LIVE_ORG_MEMBERSHIP } from '../../../../auth/lib/auth/liveOrgMembership.js';
-import { type Context, holdsContentReadIndependently, memoryIdsHeldIndependently, clampListTake, requireOrgRole, requireOwnerOrOrgRole, MEMORY_INCLUDE, concealUnreadableDenial, withoutRequestCaches, deriveMemorySlug } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { type Context, holdsContentReadIndependently, memoryIdsHeldIndependently, requireOrgRole, requireOwnerOrOrgRole, MEMORY_INCLUDE, concealUnreadableDenial, withoutRequestCaches, deriveMemorySlug } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { clampListTake } from '../../../../../shared/api/graphql/listTake.js';
 
 /** App-associable memory classes (the DB CHECK forbids app_id only on system). */
 type AppMemoryClass = 'app' | 'knowledge' | 'personal' | 'private';

@@ -62,7 +62,8 @@
 import { GraphQLError } from 'graphql';
 import { Prisma } from '../../../generated/prisma/index.js';
 import type { Context } from '../api/graphql/schema/resolvers.helpers.js';
-import { isAuthorizationDenial, requireMemoryManageAccess } from '../api/graphql/schema/resolvers.helpers.js';
+import { requireMemoryManageAccess } from '../api/graphql/schema/resolvers.helpers.js';
+import { isAuthorizationDenial } from '../../auth/lib/auth/isAuthorizationDenial.js';
 import { lockMemoryConfigShared, resolveNodeRoleRule } from './governedRole.js';
 import { isRunPrincipal } from '../../auth/lib/auth/runPrincipal.js';
 

@@ -12,7 +12,7 @@ import { cleanDb, createDbAppAgent, createDbAppMember } from '../../../../../sha
 import { generateId } from '../../../../../shared/lib/id.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-import { appAdmissionOf, memberOnlyFromAdmission, recordAppAdmission } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { appAdmissionOf, memberOnlyFromAdmission, recordAppAdmission } from './resolvers.helpers.app.js';
 
 vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 

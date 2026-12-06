@@ -44,7 +44,7 @@ import { resolveAppRef } from '../../../../platform/lib/entityRef/appRef.js';
 import { resolveWorkerRef as resolveWorkerRefId } from '../../../../platform/lib/entityRef/workerRef.js';
 import { isId } from '../../../../../shared/lib/entityRef/shape.js';
 import { WorkerNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
-import { hasSchemePrefix } from '../../../../core/lib/urn.js';
+import { hasSchemePrefix } from '../../../../../shared/lib/urn.js';
 import { resolveWorkerIdByNameGated } from '../../../../platform/api/graphql/schema/resolvers.worker.js';
 import { enforceNodeSchemaOnWrite } from '../../../../core/lib/enforceNodeSchema.js';
 import type { MemorySchema, MemorySchemaObjectType } from '../../../../core/lib/memorySchema.js';
@@ -56,15 +56,10 @@ import {
   parseWorkRef,
   WorkRefInvalidError,
 } from '../../../lib/workRef.js';
-import {
-  type Context,
-  isAppParticipant,
-  requireOwnerOrOrgRole,
-  requireMemoryManageAccess,
-  requireSessionWriteAccess,
-  clampListTake,
-  resolveAppTeamSpaceMemoryIds,
-} from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { type Context, isAppParticipant, requireOwnerOrOrgRole, requireMemoryManageAccess } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { clampListTake } from '../../../../../shared/api/graphql/listTake.js';
+import { requireSessionWriteAccess } from '../../../../platform/api/graphql/schema/resolvers.helpers.session.js';
+import { resolveAppTeamSpaceMemoryIds } from '../../../../platform/api/graphql/schema/resolvers.helpers.app.js';
 import { findOrCreateAppClassMemory } from '../../../../platform/api/graphql/schema/chat-scope.js';
 import { locateTeamAgent } from '../../../../platform/api/graphql/schema/resolvers.worker.js';
 import { recordNodeUsage, recordNodeWrite } from '../../../../analytics/lib/usageRecorder.js';

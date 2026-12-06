@@ -55,7 +55,7 @@ import { isEmailUserRef, resolveUserRefOrEmail } from '../../../../auth/lib/enti
 import { mintMemoryUrnV2 } from '../../../../core/lib/mintMemoryUrnV2.js';
 import { portalUrlForUrn } from '../../../../../shared/lib/portalUrl.js';
 import { lintWorkerFields, pageLintWarnings } from '../../../lib/bootPromptLint.js';
-import { normalizeUrnForLookup, hasSchemePrefix, parseUrnV2 } from '../../../../core/lib/urn.js';
+import { normalizeUrnForLookup, hasSchemePrefix, parseUrnV2 } from '../../../../../shared/lib/urn.js';
 import { RESERVED_WORKER_MENTION_TOKENS, mentionTokenOf } from '../../../lib/mentionToken.js';
 import { isId } from '../../../../../shared/lib/entityRef/shape.js';
 import { refHasUnstorableChars } from '../../../../../shared/lib/entityRef/refNamesNothing.js';
@@ -104,12 +104,12 @@ import {
   requireOrgRole,
   requireAppRead,
   requireReadableAgent,
-  isNonReaderAppMember,
   isPlatformAdmin,
-  clampListTake,
   safeCanonicalUrn,
   isMemoryReadableCached,
 } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { clampListTake } from '../../../../../shared/api/graphql/listTake.js';
+import { isNonReaderAppMember } from './resolvers.helpers.app.js';
 
 /**
  * #4809 (cor:dmo:050:11): the census ran out of its bound. Its own code, never `WORKER_IN_USE` (no reference was found):

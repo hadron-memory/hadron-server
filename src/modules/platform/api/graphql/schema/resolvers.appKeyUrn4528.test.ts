@@ -20,12 +20,12 @@ import { generateId } from '../../../../../shared/lib/id.js';
 import { runAsActor } from '../../../../../shared/lib/requestActor.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
 import { recordUrnRename } from '../../../../core/lib/urnAlias.js';
-import * as urnLib from '../../../../core/lib/urn.js';
+import * as urnLib from '../../../../../shared/lib/urn.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 
-vi.mock('../../../../core/lib/urn.js', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../../../../core/lib/urn.js')>();
+vi.mock('../../../../../shared/lib/urn.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../../../shared/lib/urn.js')>();
   // A pass-through spy: the server's one composer, observable, so a hand-built URN fails the helper pin below.
   return { ...actual, composeAppKeyUrnV2: vi.fn(actual.composeAppKeyUrnV2) };
 });

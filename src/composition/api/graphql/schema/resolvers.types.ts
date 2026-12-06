@@ -2,7 +2,7 @@ import { projectAuthContext } from '../../../../modules/auth/lib/auth/principalP
 import { AppDeletePreviewCapacityError, previewAppDeleteAuthority, requireAppDeleteAccess } from '../../../../modules/platform/api/graphql/schema/appDeleteAccess.js';
 import { isUndeletableSystemMemory, requireMemoryDeleteAccess } from '../../../../modules/core/api/graphql/schema/resolvers.memoryDeleteAccess.js';
 import { isReadOnlyImpersonation } from '../../../../modules/auth/api/graphql/impersonationReadOnlyPlugin.js';
-import { isAuthorizationDenial } from '../../../../modules/core/api/graphql/schema/resolvers.helpers.js';
+import { isAuthorizationDenial } from '../../../../modules/auth/lib/auth/isAuthorizationDenial.js';
 import { judgeAppLinks } from '../../../../modules/platform/lib/appMemoryLinks.js';
 import { readableSupersedingSessionId } from '../../../../modules/platform/lib/sessionSuperseded.js';
 import { isNewInstallPayload } from '../../../../modules/platform/api/graphql/schema/installationPayload.js';
@@ -12,7 +12,7 @@ import { newestCorrectedCost, runCorrectionDelta } from '../../../../modules/bil
 import { batchReadEdges, batchInheritedEndpoint } from '../../../../modules/core/api/graphql/schema/resolvers.nodeBatchEdges.js';
 import { authorizedTriggerLabel } from '../../../../modules/platform/api/graphql/schema/resolvers.appRun.js';
 import { plainRunFailure } from '../../../../modules/platform/lib/automation/plainReason.js';
-import { loadOfferedMemberRoles } from '../../../../modules/auth/lib/memberRoles.js';
+import { loadOfferedMemberRoles } from '../../../../modules/platform/lib/memberRoles.js';
 import { withReconciledNodeRead } from '../../../../modules/core/lib/includes/reconciledNodeRead.js';
 import { resolveNodeContent } from '../../../../modules/core/lib/includes/resolveNodeContent.js';
 import { lintWarningPage, lintWarningPageForNodeId } from '../../../../modules/platform/lib/bootPromptLint.js';
@@ -94,45 +94,47 @@ import {
   loadReadableMemoryRecord,
   filterReadableMemoryRecords,
   loadMemoryUrn,
-  loadAppUrn,
-  loadApp,
   requireOrgRole,
   requireOwnerOrOrgRole,
   isPlatformAdmin,
   requireAgentAccess,
-  defaultAiConfigOf,
   isOrgMemberOrAdmin,
   requireAppRead,
   canReadApp,
-  appChildrenWithheld,
-  appViewIsMemberOnly,
-  appAdmissionOf,
-  memberOnlyFromAdmission,
-  recordAppAdmission,
   type AppAdmission,
-  isUserOwnedAppOwnerMember,
-  userOwnedAppOwnerMemberWhere,
-  orgAppOwnerMemberWhere,
   liveOrgAppWhere,
   APP_OWNER_MEMBER_ROLE,
   safeCanonicalUrn,
   AGENT_INCLUDE,
   APP_INCLUDE,
   ORG_INCLUDE,
-  listOrgExchangeConnections,
-  readPrimaryAgentRecordFromEager,
-  readAllAgentRecordsFromEager,
   assetUrn,
-  resolveAppTeamSpaceMemoryIds,
   getAccessibleMemoryIds,
   holdsContentReadIndependently,
   canWriteMemoryRecord,
-  sessionScopeFilter,
   CONTENT_RAW_DEFAULT,
   PAGE_ARGS_DEFAULT,
   pageArgs,
   pageEnvelope,
 } from '../../../../modules/core/api/graphql/schema/resolvers.helpers.js';
+import {
+  loadAppUrn,
+  loadApp,
+  appChildrenWithheld,
+  appViewIsMemberOnly,
+  appAdmissionOf,
+  memberOnlyFromAdmission,
+  recordAppAdmission,
+  isUserOwnedAppOwnerMember,
+  userOwnedAppOwnerMemberWhere,
+  orgAppOwnerMemberWhere,
+  readPrimaryAgentRecordFromEager,
+  readAllAgentRecordsFromEager,
+  resolveAppTeamSpaceMemoryIds,
+} from '../../../../modules/platform/api/graphql/schema/resolvers.helpers.app.js';
+import { defaultAiConfigOf } from '../../../../modules/platform/api/graphql/schema/resolvers.helpers.aiConfig.js';
+import { listOrgExchangeConnections } from '../../../../modules/platform/api/graphql/schema/resolvers.helpers.connection.js';
+import { sessionScopeFilter } from '../../../../modules/platform/api/graphql/schema/resolvers.helpers.session.js';
 import { loadValidationTaskSet } from '../../../../modules/core/api/graphql/schema/resolvers.validationTaskSet.js';
 import { tickBatch } from '../../../../modules/team/api/graphql/schema/tickBatch.js';
 import { getMemberOrgIds } from '../../../../modules/auth/lib/auth/memberOrgIds.js';

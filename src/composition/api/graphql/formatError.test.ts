@@ -15,7 +15,7 @@ import {
   type GraphQLFormattedError, type OperationDefinitionNode,
 } from 'graphql';
 import { formatGraphQLError, isExpectedClientError } from './formatError.js';
-import { UrnNotQualifiedError, UrnParseError } from '../../../modules/core/lib/urn.js';
+import { UrnNotQualifiedError, UrnParseError } from '../../../shared/lib/urn.js';
 import {
   AgentNotFoundError,
   AmbiguousLegacyUrnError,

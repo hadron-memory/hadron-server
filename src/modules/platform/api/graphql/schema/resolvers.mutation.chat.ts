@@ -42,7 +42,7 @@ import {
 import {
   formatUrn,
   agentSlugFromUrn,
-} from '../../../../core/lib/urn.js';
+} from '../../../../../shared/lib/urn.js';
 import { compileTemplate } from '../../../../core/lib/includes/template.js';
 import { chargeRequestServed } from '../../../../core/lib/includes/resolveNodeContent.js';
 import { applyPlatformVariables } from '../../../lib/personaDescription.js';
@@ -57,7 +57,7 @@ import { buildPrismaMemoryLayer } from '../../../../core/lib/edge-conditions/pri
 import { resolveAgentRef } from '../../../lib/entityRef/agentRef.js';
 import { AgentNotFoundError, AmbiguousLegacyUrnError, AppNotFoundError, UserNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
 import { resolveAppRef } from '../../../lib/entityRef/appRef.js';
-import { UrnNotQualifiedError } from '../../../../core/lib/urn.js';
+import { UrnNotQualifiedError } from '../../../../../shared/lib/urn.js';
 import { authorizationDenied } from '../../../../auth/lib/auth/authorizationDenied.js';
 import { appKeyMayActFor, appKeySessionMatchesAgent, canChatWithAgent, chatAuthorityAnchors, chatCarrierApps } from './agentChatAccess.js';
 import { withAuthorizedMemoryTx, withAuthorizedTx } from '../../../../auth/api/graphql/schema/authorizedTx.js';
@@ -87,12 +87,12 @@ import {
   requireRole,
   requireMemoryWriteAccess,
   memoryAccessFilter,
-  buildRespondToolSchema,
-  appendRouteEntry,
-  rethrowAiConfigTyped,
   loadReadableMemoryRecord,
   resolveMemoryRefConcealed,
 } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { buildRespondToolSchema } from './resolvers.helpers.chat.js';
+import { appendRouteEntry } from '../../../lib/chatRouting.js';
+import { rethrowAiConfigTyped } from './resolvers.helpers.aiConfig.js';
 import { normalizeChatAiConfigChoice } from '../../../../chatbot/lib/chatbotAiConfig.js';
 import { assertNoMintedSpecRemoval } from '../../../../specs/lib/mintedSpecPermanence.js';
 import { refuseQuestionFamily } from '../../../lib/questions/index.js';

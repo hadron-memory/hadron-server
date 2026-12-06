@@ -15,7 +15,7 @@ import { isMemoryReadableCached } from '../../../core/api/graphql/schema/resolve
 import { resolveNodeRefForCaller } from '../../../core/api/graphql/schema/resolvers.nodeRefAccess.js';
 import { EntityNotFoundError } from '../../../../shared/lib/entityRef/entityNotFound.js';
 import { AmbiguousLegacyUrnError } from '../../../../shared/lib/entityRef/errors.js';
-import { UrnNotQualifiedError, UrnParseError } from '../../../core/lib/urn.js';
+import { UrnNotQualifiedError, UrnParseError } from '../../../../shared/lib/urn.js';
 import { safeNodeUrnV2 } from '../../../core/lib/urnEmit.js';
 
 /** The most role tasks one finish may name (cor:agt:050:30, Proposed: Holger to confirm). */

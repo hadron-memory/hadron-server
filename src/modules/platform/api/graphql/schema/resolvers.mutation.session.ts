@@ -43,7 +43,7 @@ import {
   legacyMemoryUrnToCanonical,
   agentSlugFromUrn,
   parseUrnV2,
-} from '../../../../core/lib/urn.js';
+} from '../../../../../shared/lib/urn.js';
 import { emitNodeUrnV2 } from '../../../../core/lib/urnEmit.js';
 import { resolveWorkerRef as resolveWorkerRefId } from '../../../lib/entityRef/workerRef.js';
 import { isId } from '../../../../../shared/lib/entityRef/shape.js';
@@ -106,18 +106,15 @@ import {
   requireAgentAccess,
   resolveReadableAgentRef,
   requireOwnerOrOrgRole,
-  requireSessionWriteAccess,
   resolveReadableNodeByLoc,
-  SESSION_INCLUDE,
-  mapToolCalendarEvent,
   runOwnedEmailOperation,
   requireEmailConnection,
   ConnectionNotFoundError,
-  type SessionInput,
   type UsageEventInput,
   requireCallerIdentity,
-  sessionScopeFilter,
 } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { requireSessionWriteAccess, SESSION_INCLUDE, type SessionInput, sessionScopeFilter } from './resolvers.helpers.session.js';
+import { mapToolCalendarEvent } from './resolvers.helpers.connection.js';
 import { assertRestoreKeepsRetirement } from '../../../../specs/lib/restoreUnretireGuard.js';
 import { assertNoMintedSpecRemoval, assertNoMintedSpecUnmark } from '../../../../specs/lib/mintedSpecPermanence.js';
 import { preserveHeartbeatIfLapsed } from '../../../lib/sessionActivity.js';

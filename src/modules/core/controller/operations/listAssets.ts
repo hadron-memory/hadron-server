@@ -21,18 +21,14 @@
  */
 
 import type { Asset, PrismaClient } from '../../../../generated/prisma/index.js';
-import {
-  clampListTake,
-  resolveOrgScope,
-  getAccessibleMemoryIds,
-  type Context,
-} from '../../api/graphql/schema/resolvers.helpers.js';
+import { resolveOrgScope, getAccessibleMemoryIds, type Context } from '../../api/graphql/schema/resolvers.helpers.js';
+import { clampListTake } from '../../../../shared/api/graphql/listTake.js';
 import { GraphQLError } from 'graphql';
 import { resolveMemoryRef } from '../../lib/entityRef/memoryRef.js';
 // Spec 006 put MemoryNotFoundError in asset/gate.ts; entityRef/errors.ts
 // documents that placement rather than re-exporting it.
 import { MemoryNotFoundError } from '../../lib/asset/gate.js';
-import { MAX_MEMORY_SCOPE_REFS } from '../../../analytics/lib/usageActivity.js';
+import { MAX_MEMORY_SCOPE_REFS } from '../../lib/memoryScopeRefs.js';
 import { logAssetEvent } from '../../lib/asset/audit.js';
 
 export interface AssetFilterInput {

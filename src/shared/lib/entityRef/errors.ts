@@ -375,4 +375,4 @@ export { InvalidLocError } from '../../../modules/core/lib/validateLoc.js';
 export {
   UrnNotQualifiedError,
   type ExpectedUrnType,
-} from '../../../modules/core/lib/urn.js';
+} from '../urn.js';

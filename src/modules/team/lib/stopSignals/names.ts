@@ -6,7 +6,7 @@
 
 import type { Prisma, PrismaClient } from '../../../../generated/prisma/index.js';
 import { composeWorkerUrn } from '../../../platform/lib/entityRef/workerRef.js';
-import { normalizeUrnForLookup } from '../../../core/lib/urn.js';
+import { normalizeUrnForLookup } from '../../../../shared/lib/urn.js';
 
 type Db = PrismaClient | Prisma.TransactionClient;
 

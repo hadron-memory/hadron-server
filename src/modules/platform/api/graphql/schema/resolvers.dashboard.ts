@@ -31,12 +31,10 @@ import { assertNoReservedJsonKey } from '../../../../../shared/lib/jsonKeyReserv
 import { type Context, pageArgs, pageEnvelope } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { isPlainObject } from '../../../../core/lib/objectStore.js';
-import {
-  isUsageActivityBucketSize,
-  MAX_MEMORY_SCOPE_REFS,
-  type UsageActivityBucketSize,
-} from '../../../../analytics/lib/usageActivity.js';
+import { isUsageActivityBucketSize, type UsageActivityBucketSize } from '../../../../analytics/lib/usageActivity.js';
+import { MAX_MEMORY_SCOPE_REFS } from '../../../../core/lib/memoryScopeRefs.js';
 import { memoryQueries } from '../../../../core/api/graphql/schema/resolvers.query.memory.js';
+import { usageQueries } from '../../../../analytics/api/graphql/schema/resolvers.query.usage.js';
 import { agentQueries } from './resolvers.query.agent.js';
 
 const SPAN_MIN = 1;
@@ -188,7 +186,7 @@ const WIDGET_DATA_PROVIDERS = new Map<
       const to = new Date();
       const from = new Date(to.getTime() - windowDays * 86_400_000);
       try {
-        const buckets = await memoryQueries.usageActivity(
+        const buckets = await usageQueries.usageActivity(
           null,
           {
             from: from.toISOString(),

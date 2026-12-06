@@ -4,7 +4,7 @@
  * reason `federation-not-supported`; the server's two error boundaries (GraphQL `formatGraphQLError`, the MCP tool
  * boundary) turn that reason into one typed code, so a caller never reads it as a miss or as a malformed ref.
  */
-import { parseUrn, parseUrnV2, UrnNotQualifiedError, UrnParseError } from '../../core/lib/urn.js';
+import { parseUrn, parseUrnV2, UrnNotQualifiedError, UrnParseError } from '../../../shared/lib/urn.js';
 
 export const FEDERATION_REASON = 'federation-not-supported';
 /** GraphQL `extensions.code`. */

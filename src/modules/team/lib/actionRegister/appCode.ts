@@ -1,6 +1,6 @@
 /** #3449: App-defined action grammar (cor:agt:110:01); never a platform event code. */
 import { GraphQLError } from 'graphql';
-import { MAX_ATOM_LEN, parseUrnV2, validateAtomShape } from '../../../core/lib/urn.js';
+import { MAX_ATOM_LEN, parseUrnV2, validateAtomShape } from '../../../../shared/lib/urn.js';
 import { emitEntityUrnV2 } from '../../../core/lib/urnEmit.js';
 
 export const APP_ACTION_CODE = /^app\.[a-z0-9-]+(\.[a-z0-9][a-z0-9-]*)+$/;

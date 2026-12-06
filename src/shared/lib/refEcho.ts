@@ -15,7 +15,7 @@
  * The rewrite is done ON the instance (its `message`), because the MCP tools render `error.message` through a closure
  * each tool supplies; rewriting the one shared object is what reaches every one of them without touching each tool.
  */
-import { UrnNotQualifiedError, UrnParseError, type UrnParseErrorReason } from '../../modules/core/lib/urn.js';
+import { UrnNotQualifiedError, UrnParseError, type UrnParseErrorReason } from './urn.js';
 
 /** The parse refusal's text per reason, with nothing the caller typed in it. */
 const PARSE_MESSAGES: Record<UrnParseErrorReason, string> = {

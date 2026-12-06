@@ -32,7 +32,8 @@ import { lockAppInstallation } from '../../../lib/appInstallations.js';
 import { GraphQLError } from 'graphql';
 import type { Node as NodeRow, Prisma } from '../../../../../generated/prisma/index.js';
 import { ensureAgentOrgGrant } from '../../../controller/operations/ensureAgentOrgGrant.js';
-import { BOOT_PROMPT_COMPILED_ROLE, BOOT_PROMPT_NODE_TYPE, boundWorkerId, isCompiledBootPrompt, withCompileWrite } from '../../../lib/bootPrompt.js';
+import { BOOT_PROMPT_COMPILED_ROLE, BOOT_PROMPT_NODE_TYPE, isCompiledBootPrompt, withCompileWrite } from '../../../lib/bootPrompt.js';
+import { boundWorkerId } from '../../../../../shared/lib/boundWorker.js';
 import { bootPromptGrantRequiredError } from '../../../lib/grants/bootPromptGrant.js';
 import {
   loadBootPromptPointerOwner,

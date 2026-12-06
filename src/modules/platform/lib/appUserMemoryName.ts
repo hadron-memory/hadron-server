@@ -3,7 +3,7 @@
  * `<app slug>-<owner handle>-<class>`, with the numeric tail of R2 (`-2`, `-3`, ...) when the name is taken.
  * Pure: the caller probes which candidate is free.
  */
-import { deriveSlugFromName, MAX_ATOM_LEN } from '../../core/lib/urn.js';
+import { deriveSlugFromName, MAX_ATOM_LEN } from '../../../shared/lib/urn.js';
 
 /** How many candidates the caller probes before it gives up (the tail is 1..MAX_TAIL). */
 export const APP_USER_MEMORY_MAX_TAIL = 100;

@@ -14,7 +14,7 @@ import type { HadronMcpServer as McpServer } from '../../../composition/mcp/hadr
 import { publicErrorExtensions } from '../../../shared/lib/errorDiagnostics.js';
 import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
 import type { AuthContext } from '../../auth/middleware/auth.js';
-import { UrnNotQualifiedError } from '../../core/lib/urn.js';
+import { UrnNotQualifiedError } from '../../../shared/lib/urn.js';
 import type { PrismaClient } from '../../../generated/prisma/index.js';
 import type { ListPage, ListPageArgs } from '../../../shared/lib/listPage.js';
 import type { OrgWebPoll } from '../lib/webPolls.js';

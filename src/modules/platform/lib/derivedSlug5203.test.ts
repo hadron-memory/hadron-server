@@ -2,7 +2,7 @@
 // none; they also passed a reserved word through (hrn:node:hadronmemory.com:specs:cor:urn:010:01). A reserved word
 // is now skipped like a taken one, case-insensitively, so a worker named "Task" never stores the atom `task`.
 import { describe, expect, it } from 'vitest';
-import { isValidSlug } from '../../core/lib/urn.js';
+import { isValidSlug } from '../../../shared/lib/urn.js';
 import { nextFreeWorkerSlug } from './workerSlug.js';
 import { nextFreeTickerSlug } from '../../team/lib/tickers/tickerSlug.js';
 

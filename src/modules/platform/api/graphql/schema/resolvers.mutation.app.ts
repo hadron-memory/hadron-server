@@ -12,7 +12,7 @@ import { appendMemberRemovedEvent, appendMemberSetEvent, appendStaffingInstructi
 import type { Prisma, PrismaClient } from '../../../../../generated/prisma/index.js';
 import { appKeyCaller } from '../../../lib/appKeyScopes/scopes.js';
 import { recordedKeyCall } from '../../../../team/lib/hostOperations/hostKey.js';
-import { loadOfferedMemberRoles } from '../../../../auth/lib/memberRoles.js';
+import { loadOfferedMemberRoles } from '../../../lib/memberRoles.js';
 import { requireAppKeyIssuer, lockAppKeyManagerMemberships, newAppKeyMaterial, createAppKeyRow } from './appKeyManagement.js';
 import { detachAppOwnerMemories } from '../../../controller/operations/detachAppOwnerMemories.js';
 // appMutations — extracted from resolvers.ts Mutation (split step 2). No behavior change.
@@ -59,7 +59,7 @@ import { leaveApp } from '../../../controller/operations/leaveApp.js';
 import { resolveAgentRef } from '../../../lib/entityRef/agentRef.js';
 import { resolveAppRef } from '../../../lib/entityRef/appRef.js';
 import { resolveOrgRef } from '../../../../auth/lib/entityRef/orgRef.js';
-import { deriveSlugFromName } from '../../../../core/lib/urn.js';
+import { deriveSlugFromName } from '../../../../../shared/lib/urn.js';
 import { derivedSlugBase, isUrnUniqueViolationOf, nextFreeDerivedSlug, retryDerivedSlugRace } from '../../../../core/lib/derivedSlug.js';
 import { appTakenAmong } from '../../../lib/derivedSlugProbes.js';
 import { parsePolicyLink } from '@hadron-memory/access-control';
@@ -74,17 +74,14 @@ import {
   type Context,
   requireOrgRole,
   requireOwnerOrOrgRole,
-  rethrowAiConfigTyped,
   resolveRequiredUserRef,
-  resolveRequiredAppRef,
   APP_INCLUDE,
-  installAgentIntoAppCore,
-  uninstallAgentFromAppCore,
   requireReadableAgent,
-  requirePersonalAppAgentInstall,
-  assertAppNotUninstalled,
   assertNameNotBlank,
 } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { rethrowAiConfigTyped } from './resolvers.helpers.aiConfig.js';
+import { resolveRequiredAppRef, assertAppNotUninstalled } from './resolvers.helpers.app.js';
+import { installAgentIntoAppCore, uninstallAgentFromAppCore, requirePersonalAppAgentInstall } from './resolvers.helpers.agentInstall.js';
 import { findOrCreateAppClassMemory } from './chat-scope.js';
 // Spec 049 Phase 4 — the App's default Channel, created with the App.
 import { ensureDefaultChannelForApp } from '../../../lib/channels.js';

@@ -56,14 +56,6 @@ export const DEFAULT_WINDOW_DAYS = 7;
  */
 export const MAX_WINDOW_DAYS = 366;
 
-/**
- * Cap on how many memories one memory-scoped request may union over (#805).
- * The list rides in from a GraphQL arg AND from widget `config` JSON, so both
- * entry points bound it — the query rejects an over-long list, the widget
- * provider truncates one (untrusted config must degrade, never fail).
- */
-export const MAX_MEMORY_SCOPE_REFS = 20;
-
 export interface UsageActivityScope {
   /** Window start, INCLUSIVE. */
   from: Date;

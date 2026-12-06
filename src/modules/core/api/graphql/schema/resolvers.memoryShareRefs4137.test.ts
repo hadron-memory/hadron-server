@@ -25,7 +25,7 @@ import { resolveMemoryRef } from '../../../lib/entityRef/memoryRef.js';
 import { resolveUserRefOrEmail } from '../../../../auth/lib/entityRef/userRef.js';
 import { MemoryNotFoundError } from '../../../lib/asset/gate.js';
 import { AmbiguousLegacyUrnError, AmbiguousUserRefError, UserNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
-import { UrnNotQualifiedError } from '../../../lib/urn.js';
+import { UrnNotQualifiedError } from '../../../../../shared/lib/urn.js';
 
 vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
   writeNodeToGit: vi.fn().mockResolvedValue(undefined),

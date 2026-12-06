@@ -27,7 +27,7 @@
 
 import type { Prisma, PrismaClient } from '../../../../generated/prisma/index.js';
 import { getPrimaryAgentId } from '../../lib/appAgent.js';
-import { lockAndLoadOfferedMemberRoles } from '../../../auth/lib/memberRoles.js';
+import { lockAndLoadOfferedMemberRoles } from '../../lib/memberRoles.js';
 
 export class InvalidRoleError extends Error {
   constructor(role: string, allowed: string[]) {

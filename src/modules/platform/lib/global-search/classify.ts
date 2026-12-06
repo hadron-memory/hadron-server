@@ -13,7 +13,7 @@
  */
 
 import { isId } from '../../../../shared/lib/entityRef/shape.js';
-import { hasSchemePrefix, parseUrnInput } from '../../../core/lib/urn.js';
+import { hasSchemePrefix, parseUrnInput } from '../../../../shared/lib/urn.js';
 import type { SearchField } from './types.js';
 
 export type SniffMode = 'explicit' | 'pk' | 'urn' | 'text';

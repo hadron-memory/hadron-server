@@ -10,7 +10,7 @@ import { GraphQLError } from 'graphql';
 import { assertEdgeSourceWritersById, roleWriterRefusalText } from '../lib/nodeRoleWriters.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { recordNodeWrite } from '../../analytics/lib/usageRecorder.js';
-import { assertFullyQualifiedUrn, splitNodeUrn, UrnNotQualifiedError } from '../lib/urn.js';
+import { assertFullyQualifiedUrn, splitNodeUrn, UrnNotQualifiedError } from '../../../shared/lib/urn.js';
 import { validateLoc, InvalidLocError } from '../lib/validateLoc.js';
 import { deriveEdgeLoc, isAuthoredLoc, normalizeAuthoredEdgeLoc } from '../lib/edgeLoc.js';
 import { validateLocOrThrow } from '../lib/validateLocOrThrow.js';

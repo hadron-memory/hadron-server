@@ -7,7 +7,7 @@ import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
 import { createTestableMcpServer } from '../../../composition/mcp/server.js';
 import { toolErrorResult, withToolErrorBoundary } from '../../../composition/mcp/toolError.js';
-import { assertFullyQualifiedUrn } from '../../core/lib/urn.js';
+import { assertFullyQualifiedUrn } from '../../../shared/lib/urn.js';
 import { generateId } from '../../../shared/lib/id.js';
 
 let userId: string;

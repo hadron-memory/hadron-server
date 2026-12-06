@@ -8,7 +8,7 @@ import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
-import { composeNodeUrn } from '../../lib/urn.js';
+import { composeNodeUrn } from '../../../../shared/lib/urn.js';
 
 const deleteNode = resolvers.Mutation.deleteNode as (p: unknown, a: unknown, c: Context) => Promise<boolean>;
 const Q = resolvers.Query as Record<string, (p: unknown, a: unknown, c: Context) => Promise<unknown>>;

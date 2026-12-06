@@ -8,7 +8,7 @@ import {
   nextFreeWorkerSlug,
   WORKER_SLUG_FALLBACK,
 } from './workerSlug.js';
-import { MAX_ATOM_LEN } from '../../core/lib/urn.js';
+import { MAX_ATOM_LEN } from '../../../shared/lib/urn.js';
 
 /** A `nextFreeWorkerSlug`-shaped db stub over a fixed set of taken slugs. */
 function stubDb(taken: string[]) {

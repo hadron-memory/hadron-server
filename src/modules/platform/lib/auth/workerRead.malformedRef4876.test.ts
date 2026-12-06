@@ -6,7 +6,7 @@ const resolveAppRef = vi.fn();
 vi.mock('../entityRef/appRef.js', () => ({ resolveAppRef: (...a: unknown[]) => resolveAppRef(...a) }));
 
 import { resolveAppRefConcealed } from './workerRead.js';
-import { UrnNotQualifiedError, UrnParseError } from '../../../core/lib/urn.js';
+import { UrnNotQualifiedError, UrnParseError } from '../../../../shared/lib/urn.js';
 import { AmbiguousLegacyUrnError, AppNotFoundError } from '../../../../shared/lib/entityRef/errors.js';
 
 beforeEach(() => resolveAppRef.mockReset());

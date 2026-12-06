@@ -47,7 +47,7 @@ import { hasRequestFirstEncryption, setRequestFirstEncryption, setRequestKey } f
 import { resolveMemoryRef } from './entityRef/memoryRef.js';
 import { AmbiguousLegacyUrnError } from '../../../shared/lib/entityRef/errors.js';
 import { MemoryNotFoundError } from './asset/gate.js';
-import { UrnNotQualifiedError, UrnParseError } from './urn.js';
+import { UrnNotQualifiedError, UrnParseError } from '../../../shared/lib/urn.js';
 
 const KEY_CHECK_PLAINTEXT = 'hadron-key-check:v1';
 

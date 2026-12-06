@@ -5,7 +5,8 @@
  * the #362 invariant).
  */
 import type { Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
-import { clampListTake, isOrgMemberOrAdmin, resolveOrgScope } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { isOrgMemberOrAdmin, resolveOrgScope } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { clampListTake } from '../../../../../shared/api/graphql/listTake.js';
 
 export const slackQueries = {
   /**

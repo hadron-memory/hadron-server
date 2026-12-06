@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { UrnParseError } from '../../../core/lib/urn.js';
+import { UrnParseError } from '../../../../shared/lib/urn.js';
 import { agentTaskUrn, composeTaskHandle, handleDepth, MAX_HANDLE_DEPTH, parseTaskHandle } from './handle.js';
 
 const deep = (n: number) => `AT1${'.1'.repeat(n - 1)}`;

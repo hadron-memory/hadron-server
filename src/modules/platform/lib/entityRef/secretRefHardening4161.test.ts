@@ -6,7 +6,7 @@
  *  4. Org-owned App, org READER: not-found on read, update and delete; a seeded event makes the secretEvents pin differential.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import * as urn from '../../../core/lib/urn.js';
+import * as urn from '../../../../shared/lib/urn.js';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
@@ -15,8 +15,8 @@ import { parseSecretUrn, resolveSecretRef, type ParsedSecretUrn } from './secret
 import { SecretNotFoundError } from '../../../../shared/lib/entityRef/errors.js';
 
 // Passthrough wrapper so one test can make the library's atom check fault; every other test sees the real function.
-vi.mock('../../../core/lib/urn.js', async (orig) => {
-  const actual = await orig<typeof import('../../../core/lib/urn.js')>();
+vi.mock('../../../../shared/lib/urn.js', async (orig) => {
+  const actual = await orig<typeof import('../../../../shared/lib/urn.js')>();
   return { ...actual, validateAtomShape: vi.fn(actual.validateAtomShape) };
 });
 
