@@ -1,5 +1,4 @@
 import { GraphQLError } from 'graphql';
-import { NodeContentTooLargeError } from '../../../core/lib/nodeContentLimit.js';
 import { ownerId, ownerType, type OwnerRef } from '../owner.js';
 import { OWNER_LIMIT_KEYS, type OwnerLimitKey } from './keys.js';
 
@@ -34,12 +33,3 @@ export class OwnerLimitReachedError extends GraphQLError {
   }
 }
 
-/**
- * #5015 (cor:agt:010:03, issue step 12): a run tool that creates a node hands an owner-limit refusal to the model as the
- * tool's own error and the run goes on. A handler throw is terminal (`TOOL_FAILED`, D-TL-6), so the tools return this
- * result instead of throwing; #5019's node-size refusal is handed over the same way. The fields are the refusal's own, already in the form for the run's caller.
- */
-export function createRefusalToolError(err: unknown): { error: Record<string, unknown> } | null {
-  if (!(err instanceof OwnerLimitReachedError || err instanceof NodeContentTooLargeError)) return null;
-  return { error: { ...err.extensions, message: err.message } };
-}

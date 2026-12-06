@@ -22,8 +22,8 @@ vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => (
 vi.mock('../../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));
 // A fault inside the task URN compose (only a compose refusal may read as null, #2975), switchable per test.
 const composeFault = vi.hoisted(() => ({ error: null as Error | null }));
-vi.mock('../../../../core/lib/urn.js', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../../../../core/lib/urn.js')>();
+vi.mock('../../../../../shared/lib/urn.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../../../shared/lib/urn.js')>();
   return {
     ...actual,
     composeAgentTaskUrnV2: (...args: Parameters<typeof actual.composeAgentTaskUrnV2>) => {

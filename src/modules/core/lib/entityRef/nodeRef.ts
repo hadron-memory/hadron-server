@@ -51,7 +51,7 @@
 
 import type { PrismaClient } from '../../../../generated/prisma/index.js';
 import { isId as isIdFunc } from '../../../../shared/lib/entityRef/shape.js';
-import { parseUrnInput, assertFullyQualifiedUrn, normalizeUrnForLookup, UrnNotQualifiedError } from '../urn.js';
+import { parseUrnInput, assertFullyQualifiedUrn, normalizeUrnForLookup, UrnNotQualifiedError } from '../../../../shared/lib/urn.js';
 import { refHasUnstorableChars } from '../../../../shared/lib/entityRef/refNamesNothing.js';
 import { findLiveUrnAliasTargets } from '../urnAlias.js';
 import { AmbiguousLegacyUrnError, NodeNotFoundError } from '../../../../shared/lib/entityRef/errors.js';

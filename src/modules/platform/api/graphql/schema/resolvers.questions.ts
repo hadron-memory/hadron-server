@@ -37,13 +37,13 @@ import {
   canReadApp,
   concealUnreadableDenial,
   getAccessibleMemoryIds,
-  isAuthorizationDenial,
   isMemoryReadableCached,
   isPlatformAdmin,
   requireMemoryManageAccess,
   requireMemoryWriteAccess,
   requireCallerIdentity,
 } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { isAuthorizationDenial } from '../../../../auth/lib/auth/isAuthorizationDenial.js';
 import { resolveNodeRefForCaller } from '../../../../core/api/graphql/schema/resolvers.nodeRefAccess.js';
 import { resolveNodeUrnField } from '../../../../../composition/api/graphql/schema/resolvers.types.js';
 import { withAuthorizedMemoryTx } from '../../../../auth/api/graphql/schema/authorizedTx.js';
@@ -57,7 +57,7 @@ import { resolveAppRef } from '../../../lib/entityRef/appRef.js';
 import { resolveUserRef } from '../../../../auth/lib/entityRef/userRef.js';
 import { isId as isIdShape } from '../../../../../shared/lib/entityRef/shape.js';
 import { refNamesNothing } from '../../../../../shared/lib/entityRef/refNamesNothing.js';
-import { parseUrnV2, UrnNotQualifiedError, UrnParseError } from '../../../../core/lib/urn.js';
+import { parseUrnV2, UrnNotQualifiedError, UrnParseError } from '../../../../../shared/lib/urn.js';
 import { resolveReadableWorkerRef } from './resolvers.worker.js';
 import { isAppRefResolutionFailure } from '../../../lib/auth/workerRead.js';
 import { EntityNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';

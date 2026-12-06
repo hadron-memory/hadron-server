@@ -11,7 +11,7 @@ import {
   nextFreeDerivedSlug,
   retryDerivedSlugRace,
 } from './derivedSlug.js';
-import { isValidSlug } from './urn.js';
+import { isValidSlug } from '../../../shared/lib/urn.js';
 
 afterEach(() => vi.restoreAllMocks());
 

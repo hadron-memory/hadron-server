@@ -13,7 +13,7 @@
  *   library's own atom check (`validateAtomShape`, `MAX_ATOM_LEN`), not a second grammar.
  * - Never the raw loc, any atom or substring, a codepoint value, the memory URN, or the exception's text.
  */
-import { MAX_ATOM_LEN, UrnParseError, validateAtomShape } from './urn.js';
+import { MAX_ATOM_LEN, UrnParseError, validateAtomShape } from '../../../shared/lib/urn.js';
 
 export const NODE_URN_FALLBACK_EVENT = 'node.urn.emission_fallback';
 

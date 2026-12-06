@@ -27,7 +27,6 @@ import {
   type Context,
   type AiServiceConfigRow,
   aiConfigOwnerOf,
-  clampListTake,
   requireOrgRole,
   requireAgentAccess,
   resolveReadableAgentRef,
@@ -41,6 +40,7 @@ import {
   pageArgs,
   pageEnvelope,
 } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { clampListTake } from '../../../../../shared/api/graphql/listTake.js';
 import { toGqlAiServiceConfig, toGqlAiServiceConfigForPicker, requireAiConfigPickerAccess, rethrowAiConfigTyped } from './resolvers.helpers.aiConfig.js';
 import { forbiddenError, unauthenticatedError } from '../../../../../shared/lib/refusals.js';
 import { pinnedConfigFor } from '../../../../chatbot/lib/chatbotAiConfig.js';

@@ -27,7 +27,7 @@ import { runAsActor } from '../../../../../shared/lib/requestActor.js';
 import { encryptToken } from '../../../../../shared/lib/tokenCrypto.js';
 import { emitEdgeUrnV2 } from '../../../../core/lib/urnEmit.js';
 import { composeAiConfigUrn } from '../../../lib/entityRef/aiConfigRef.js';
-import { composeWorkerUrnV2 } from '../../../../core/lib/urn.js';
+import { composeWorkerUrnV2 } from '../../../../../shared/lib/urn.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';

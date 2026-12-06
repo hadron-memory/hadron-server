@@ -15,7 +15,7 @@
  */
 import type { PrismaClient } from '../../../../generated/prisma/index.js';
 import { isId as isIdFunc } from '../../../../shared/lib/entityRef/shape.js';
-import { parseNodeRevUrnV2, composeNodeRevUrnV2, normalizeUrnForLookup } from '../urn.js';
+import { parseNodeRevUrnV2, composeNodeRevUrnV2, normalizeUrnForLookup } from '../../../../shared/lib/urn.js';
 import { NodeRevisionNotFoundError, NodeNotFoundError, AmbiguousLegacyUrnError } from '../../../../shared/lib/entityRef/errors.js';
 import { resolveNodeRef } from './nodeRef.js';
 

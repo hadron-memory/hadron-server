@@ -13,7 +13,7 @@ import { governedKindAnnotation } from '../lib/edgeGovernedKind.js';
 import { GraphQLError } from 'graphql';
 import { resolveInheritedEdges, type InheritedFrom } from '../../platform/lib/effectiveSystemMemory.js';
 import { COMMENT_NODE_TYPE } from '../lib/comments/index.js';
-import { normalizeUrnForLookup } from '../lib/urn.js';
+import { normalizeUrnForLookup } from '../../../shared/lib/urn.js';
 import { composeWorkerUrn } from '../../platform/lib/entityRef/workerRef.js';
 import { emitEntityUrnV2, emitEventCodeUrnV2, registerEntryCode } from '../lib/urnEmit.js';
 import { portalUrlForUrn } from '../../../shared/lib/portalUrl.js';

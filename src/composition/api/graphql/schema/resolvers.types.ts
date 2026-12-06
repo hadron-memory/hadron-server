@@ -2,7 +2,7 @@ import { projectAuthContext } from '../../../../modules/auth/lib/auth/principalP
 import { AppDeletePreviewCapacityError, previewAppDeleteAuthority, requireAppDeleteAccess } from '../../../../modules/platform/api/graphql/schema/appDeleteAccess.js';
 import { isUndeletableSystemMemory, requireMemoryDeleteAccess } from '../../../../modules/core/api/graphql/schema/resolvers.memoryDeleteAccess.js';
 import { isReadOnlyImpersonation } from '../../../../modules/auth/api/graphql/impersonationReadOnlyPlugin.js';
-import { isAuthorizationDenial } from '../../../../modules/core/api/graphql/schema/resolvers.helpers.js';
+import { isAuthorizationDenial } from '../../../../modules/auth/lib/auth/isAuthorizationDenial.js';
 import { judgeAppLinks } from '../../../../modules/platform/lib/appMemoryLinks.js';
 import { readableSupersedingSessionId } from '../../../../modules/platform/lib/sessionSuperseded.js';
 import { isNewInstallPayload } from '../../../../modules/platform/api/graphql/schema/installationPayload.js';
@@ -12,7 +12,7 @@ import { newestCorrectedCost, runCorrectionDelta } from '../../../../modules/bil
 import { batchReadEdges, batchInheritedEndpoint } from '../../../../modules/core/api/graphql/schema/resolvers.nodeBatchEdges.js';
 import { authorizedTriggerLabel } from '../../../../modules/platform/api/graphql/schema/resolvers.appRun.js';
 import { plainRunFailure } from '../../../../modules/platform/lib/automation/plainReason.js';
-import { loadOfferedMemberRoles } from '../../../../modules/auth/lib/memberRoles.js';
+import { loadOfferedMemberRoles } from '../../../../modules/platform/lib/memberRoles.js';
 import { withReconciledNodeRead } from '../../../../modules/core/lib/includes/reconciledNodeRead.js';
 import { resolveNodeContent } from '../../../../modules/core/lib/includes/resolveNodeContent.js';
 import { lintWarningPage, lintWarningPageForNodeId } from '../../../../modules/platform/lib/bootPromptLint.js';

@@ -11,7 +11,7 @@
 import { describe, it, expect } from 'vitest';
 import { isAppRefResolutionFailure, resolveAppRefConcealed } from './workerRead.js';
 import { AppNotFoundError, AmbiguousLegacyUrnError } from '../../../../shared/lib/entityRef/errors.js';
-import { UrnNotQualifiedError, UrnParseError } from '../../../core/lib/urn.js';
+import { UrnNotQualifiedError, UrnParseError } from '../../../../shared/lib/urn.js';
 
 describe('isAppRefResolutionFailure (#4838 shared fold predicate)', () => {
   it('admits exactly the four ref-resolution failures', () => {

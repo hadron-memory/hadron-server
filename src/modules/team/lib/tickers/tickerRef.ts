@@ -16,7 +16,7 @@
  */
 import type { PrismaClient } from '../../../../generated/prisma/index.js';
 import { isId } from '../../../../shared/lib/entityRef/shape.js';
-import { composeUrnV2 } from '../../../core/lib/urn.js';
+import { composeUrnV2 } from '../../../../shared/lib/urn.js';
 import { AppNotFoundError } from '../../../../shared/lib/entityRef/errors.js';
 import { resolveAppRef } from '../../../platform/lib/entityRef/appRef.js';
 

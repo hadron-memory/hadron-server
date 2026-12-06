@@ -7,12 +7,12 @@
  * scope (that's `nodeSearch`/`hadron_find_nodes`' job).
  */
 
-import { formatCanonicalUrn } from '../../../core/lib/urn.js';
+import { formatCanonicalUrn } from '../../../../shared/lib/urn.js';
 import type { SearchField } from './types.js';
 
 // Node-URN composition is shared with mcp/server.ts via src/lib/urn.ts so the
 // two surfaces can't drift on node-URN shape.
-export { composeNodeUrn } from '../../../core/lib/urn.js';
+export { composeNodeUrn } from '../../../../shared/lib/urn.js';
 
 export const FIELD_WEIGHT: Record<SearchField, number> = {
   pk: 1.0,

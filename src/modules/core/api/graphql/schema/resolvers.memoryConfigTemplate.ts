@@ -36,14 +36,8 @@
 import { currentHadronServerId } from '../../../../../shared/lib/hadronServer.js';
 import { GraphQLError } from 'graphql';
 import { Prisma, type MemoryConfigTemplate, type MemoryConfigTemplateRule } from '../../../../../generated/prisma/index.js';
-import {
-  type Context,
-  clampListTake,
-  isPlatformAdmin,
-  requireOrgRole,
-  requireOwnerOrOrgRole,
-  withoutRequestCaches,
-} from './resolvers.helpers.js';
+import { type Context, isPlatformAdmin, requireOrgRole, requireOwnerOrOrgRole, withoutRequestCaches } from './resolvers.helpers.js';
+import { clampListTake } from '../../../../../shared/api/graphql/listTake.js';
 import { resolveAppRef } from '../../../../platform/lib/entityRef/appRef.js';
 import { resolveOrgRef } from '../../../../auth/lib/entityRef/orgRef.js';
 import { resolveUserRef } from '../../../../auth/lib/entityRef/userRef.js';

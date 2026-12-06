@@ -13,7 +13,7 @@
  * stopped decomposing and threw out of the tool — so the one row you most need
  * to look at became the one row you cannot read, and therefore cannot fix. That
  * is a read surface losing a capability to a dependency bump
- * (`src/modules/core/lib/urn.test.ts` and `src/modules/core/mcp/server.portalUrl.test.ts` both caught it).
+ * (`src/shared/lib/urn.test.ts` and `src/modules/core/mcp/server.portalUrl.test.ts` both caught it).
  *
  * So: try the library first, always. Only when it refuses a fragment do we
  * retry on the text before the `#` and put the remainder back on the loc,
@@ -29,7 +29,7 @@
  * database can — so `literalLoc` is always reported and the READ paths try it
  * first. Callers that act on the whole node want `splitWholeNodeUrn` instead.
  */
-import { splitNodeUrn, UrnNotQualifiedError, type NodeLikeUrnParts } from './urn.js';
+import { splitNodeUrn, UrnNotQualifiedError, type NodeLikeUrnParts } from '../../../shared/lib/urn.js';
 
 /**
  * Decompose a node URN, tolerating a corrupt stored loc that contains `#`.

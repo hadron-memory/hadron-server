@@ -17,7 +17,7 @@ import { AmbiguousLegacyUrnError, AppNotFoundError } from '../../../../../shared
 import { isId } from '../../../../../shared/lib/entityRef/shape.js';
 import { resolveAppRef } from '../../../lib/entityRef/appRef.js';
 import { refHasUnstorableChars } from '../../../../../shared/lib/entityRef/refNamesNothing.js';
-import { normalizeUrnForLookup, parseUrnInput } from '../../../../core/lib/urn.js';
+import { normalizeUrnForLookup, parseUrnInput } from '../../../../../shared/lib/urn.js';
 import { findLiveUrnAliasTargets } from '../../../../core/lib/urnAlias.js';
 import { listUnfilteredAppInstallations } from '../../../lib/appInstallations.js';
 import { writeInstallGrantRequests } from '../../../lib/grants/installRequests.js';

@@ -1,5 +1,5 @@
-import { listAppInstallationsWithDerivedLicense } from '../../platform/lib/appAgent.js';
-import { lockAppInstallations } from '../../platform/lib/appInstallations.js';
+import { listAppInstallationsWithDerivedLicense } from './appAgent.js';
+import { lockAppInstallations } from './appInstallations.js';
 /**
  * #2171 (R211, cor:dmo:050:04 "Which roles an App offers"): member roles stay
  * per Agent, an Agent's managers edit them, and an App offers the UNION of the

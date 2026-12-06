@@ -12,7 +12,8 @@ import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb, createDbOrgAndGraph } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { seedRateConfig } from '../../../../auth/lib/rateLimit/index.js';
-import { getAccessibleMemoryIds, memoryIdsHeldIndependently, holdsContentReadIndependently, LIST_PAGE_MAX } from './resolvers.helpers.js';
+import { getAccessibleMemoryIds, memoryIdsHeldIndependently, holdsContentReadIndependently } from './resolvers.helpers.js';
+import { LIST_PAGE_MAX } from '../../../../../shared/api/graphql/listTake.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 

@@ -18,12 +18,8 @@
 
 import { GraphQLError } from 'graphql';
 import { Prisma, type Scope } from '../../../../../generated/prisma/index.js';
-import {
-  type Context,
-  clampListTake,
-  getAccessibleMemoryIds,
-  resolveOrgScope,
-} from './resolvers.helpers.js';
+import { type Context, getAccessibleMemoryIds, resolveOrgScope } from './resolvers.helpers.js';
+import { clampListTake } from '../../../../../shared/api/graphql/listTake.js';
 import { resolveScopeRef } from '../../../lib/entityRef/scopeRef.js';
 import { resolveAppRef } from '../../../../platform/lib/entityRef/appRef.js';
 import { isAppRefResolutionFailure } from '../../../../platform/lib/auth/workerRead.js';

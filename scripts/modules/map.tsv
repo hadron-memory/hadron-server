@@ -367,7 +367,7 @@ src/modules/auth/lib/entityRef/userRef.ts	auth
 src/modules/auth/lib/hooks/ownerRoot.ts	auth
 src/modules/auth/lib/hooks/ownerRoot6153.test.ts	auth
 src/modules/auth/lib/invitationLimits.ts	auth
-src/modules/auth/lib/memberRoles.ts	auth
+src/modules/platform/lib/memberRoles.ts	platform
 src/modules/auth/lib/oauthClientLifetime.ts	auth
 src/modules/auth/lib/org/orgRoot.ts	auth
 src/modules/auth/lib/orgDiscoverability.ts	auth
@@ -952,7 +952,7 @@ src/modules/core/jobs/scanPendingAssets.ts	core
 src/modules/core/jobs/sweepAssetBytes.test.ts	core
 src/modules/core/jobs/sweepAssetBytes.ts	core
 src/modules/core/jobs/systemSummaryIndex2199.test.ts	core
-src/modules/core/lib/__fixtures__/parser-golden-set.json	core
+src/shared/lib/__fixtures__/parser-golden-set.json	shared
 src/modules/core/lib/abstractOriginHash.test.ts	core
 src/modules/core/lib/abstractOriginHash.ts	core
 src/modules/core/lib/appendContent.test.ts	core
@@ -1276,8 +1276,8 @@ src/modules/core/lib/taskRoleFamilyMigration5485.test.ts	core
 src/modules/core/lib/timezoneBoundDates3193.test.ts	core
 src/modules/core/lib/tombstoneArchive.ts	core
 src/modules/core/lib/tsvUnclosedComment5137.test.ts	core
-src/modules/core/lib/urn.test.ts	core
-src/modules/core/lib/urn.ts	core
+src/shared/lib/urn.test.ts	shared
+src/shared/lib/urn.ts	shared
 src/modules/core/lib/urnAlias.pagination.test.ts	core
 src/modules/core/lib/urnAlias.test.ts	core
 src/modules/core/lib/urnAlias.ts	core
@@ -3670,3 +3670,11 @@ src/tools/gh/mcp/server.syncFault1789.test.ts	tools/gh
 src/tools/gh/test/integration/025-auth-github-return-to.test.ts	tools/gh
 src/tools/gh/test/integration/1578-git-error-token.test.ts	tools/gh
 src/tools/gh/test/integration/syncFault1789.test.ts	tools/gh
+src/modules/auth/lib/auth/isAuthorizationDenial.ts	auth
+src/modules/core/lib/memoryScopeRefs.ts	core
+src/modules/platform/api/graphql/schema/resolvers.query.effectiveAccess.ts	platform
+src/modules/platform/api/graphql/schema/resolvers.query.globalSearch.ts	platform
+src/modules/platform/lib/runner/tools/refusalToolError.ts	platform
+src/shared/api/graphql/listTake.ts	shared
+src/shared/lib/boundWorker.ts	shared
+src/shared/lib/toISO.ts	shared

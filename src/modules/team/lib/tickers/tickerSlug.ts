@@ -9,7 +9,7 @@
 
 import { workerSlugCandidate } from '../../../platform/lib/workerSlug.js';
 import { isReservedSlug } from '../../../core/lib/derivedSlug.js';
-import { deriveSlugFromName } from '../../../core/lib/urn.js';
+import { deriveSlugFromName } from '../../../../shared/lib/urn.js';
 
 export const TICKER_SLUG_FALLBACK = 'ticker';
 

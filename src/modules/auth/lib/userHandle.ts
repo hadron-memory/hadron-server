@@ -12,7 +12,7 @@ import { reservedTeamPrefix } from '../../platform/lib/teamTagSnapshot.js';
 
 import { randomBytes } from 'crypto';
 import type { PrismaClient } from '../../../generated/prisma/client.js';
-import { validateUserSlug, validateUserHandle, validateOrgSlug, formatUrn, UrnParseError } from '../../core/lib/urn.js';
+import { validateUserSlug, validateUserHandle, validateOrgSlug, formatUrn, UrnParseError } from '../../../shared/lib/urn.js';
 import { checkRootAvailable, ensureUserPrincipal, RootNameTakenError } from './principal/mintPrincipal.js';
 
 /**

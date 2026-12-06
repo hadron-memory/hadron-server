@@ -17,7 +17,7 @@ import { appKeyCaller } from '../../platform/lib/appKeyScopes/scopes.js';
 import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
 import { type AuthContext, validateSessionBinding } from '../../auth/middleware/auth.js';
 import { runAsActor } from '../../../shared/lib/requestActor.js';
-import { UrnNotQualifiedError } from '../../core/lib/urn.js';
+import { UrnNotQualifiedError } from '../../../shared/lib/urn.js';
 import type { PrismaClient } from '../../../generated/prisma/index.js';
 import type { StopSignalView } from '../api/graphql/schema/resolvers.stopSignal.js';
 import { resolveAppRef } from '../../platform/lib/entityRef/appRef.js';

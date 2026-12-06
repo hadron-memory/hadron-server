@@ -26,13 +26,13 @@ import { GraphQLError } from 'graphql';
 import { Prisma } from '../../../../../generated/prisma/index.js';
 import type { Context } from './resolvers.helpers.js';
 import {
-  isAuthorizationDenial,
   isMemoryHiddenForWrite,
   isMemoryReadableCached,
   isMemoryReadableFresh,
   requireMemoryManageAccess,
   requireMemoryWriteAccess,
 } from './resolvers.helpers.js';
+import { isAuthorizationDenial } from '../../../../auth/lib/auth/isAuthorizationDenial.js';
 import { resolveNodeRefForCaller } from './resolvers.nodeRefAccess.js';
 import { resolveNodeUrnField } from '../../../../../composition/api/graphql/schema/resolvers.types.js';
 import { withAuthorizedMemoryTx } from '../../../../auth/api/graphql/schema/authorizedTx.js';

@@ -6,7 +6,7 @@ import { listAppInstallations, resolveAppInstallation } from '../appInstallation
 import { resolveAgentRef } from '../entityRef/agentRef.js';
 import { resolveAppRef } from '../entityRef/appRef.js';
 import { AgentNotFoundError, AmbiguousLegacyUrnError, AppNotFoundError } from '../../../../shared/lib/entityRef/errors.js';
-import { UrnNotQualifiedError, UrnParseError } from '../../../core/lib/urn.js';
+import { UrnNotQualifiedError, UrnParseError } from '../../../../shared/lib/urn.js';
 import { isRunPrincipal } from '../../../auth/lib/auth/runPrincipal.js';
 import { runMayReadTeam } from '../../../proj/lib/auth/runTeamRead.js';
 

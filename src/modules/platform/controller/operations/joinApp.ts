@@ -26,7 +26,7 @@
 import type { Prisma, PrismaClient } from '../../../../generated/prisma/index.js';
 import { ensureAppMember } from './ensureAppMember.js';
 import { AppNotFoundError } from '../../../../shared/lib/entityRef/errors.js';
-import { loadOfferedMemberRoles } from '../../../auth/lib/memberRoles.js';
+import { loadOfferedMemberRoles } from '../../lib/memberRoles.js';
 
 /**
  * #1714: the App's Agent has not opted into self-service joining (no valid

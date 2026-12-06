@@ -3,7 +3,9 @@
 // interactive-only; the enforcement gate lives in requireOrgAction
 // (src/lib/auth/orgAction.ts).
 import { GraphQLError } from 'graphql';
-import { type Context, clampListTake, toISO, requireOrgRole } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { type Context, requireOrgRole } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { clampListTake } from '../../../../../shared/api/graphql/listTake.js';
+import { toISO } from '../../../../../shared/lib/toISO.js';
 import { resolveOrgRef } from '../../../lib/entityRef/orgRef.js';
 import { resolveUserRef } from '../../../lib/entityRef/userRef.js';
 import { generateId } from '../../../../../shared/lib/id.js';

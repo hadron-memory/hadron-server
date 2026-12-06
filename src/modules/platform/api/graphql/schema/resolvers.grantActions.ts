@@ -11,7 +11,8 @@
  */
 import { isRunPrincipal } from '../../../../auth/lib/auth/runPrincipal.js';
 import { getAction, listActions } from '../../../lib/grants/actionRead.js';
-import { clampListTake, type Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { type Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { clampListTake } from '../../../../../shared/api/graphql/listTake.js';
 import { resolveTaskActor } from '../../../../proj/api/graphql/schema/resolvers.agentTask.js';
 import { resolveLiveApp } from './resolvers.grantManage.js';
 

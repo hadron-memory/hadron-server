@@ -59,7 +59,7 @@
  * resolves. Retiring the columns is a follow-up; nothing here depends on it.
  */
 import type { Prisma, PrismaClient } from '../../../generated/prisma/index.js';
-import { normalizeUrnForLookup } from './urn.js';
+import { normalizeUrnForLookup } from '../../../shared/lib/urn.js';
 
 /**
  * The four stored-URN entities, plus NODE and EDGE for moves of a composed address (an edge's URN changes when a move

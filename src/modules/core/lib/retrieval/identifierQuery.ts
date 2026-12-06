@@ -20,7 +20,7 @@
  *   characters: loc-shaped, the query is unchanged and only the ranking changes.
  * Anything else returns null and searches exactly as before. Regex mode never calls this.
  */
-import { parseUrnV2, splitNodeUrn, UrnNotQualifiedError, UrnParseError } from '../urn.js';
+import { parseUrnV2, splitNodeUrn, UrnNotQualifiedError, UrnParseError } from '../../../../shared/lib/urn.js';
 
 export interface IdentifierQuery {
   /** The text to search: the loc of a node URN, the fragment after a memory URN, or the loc-shaped query itself. */

@@ -43,7 +43,7 @@ import {
   legacyMemoryUrnToCanonical,
   agentSlugFromUrn,
   parseUrnV2,
-} from '../../../../core/lib/urn.js';
+} from '../../../../../shared/lib/urn.js';
 import { emitNodeUrnV2 } from '../../../../core/lib/urnEmit.js';
 import { resolveWorkerRef as resolveWorkerRefId } from '../../../lib/entityRef/workerRef.js';
 import { isId } from '../../../../../shared/lib/entityRef/shape.js';

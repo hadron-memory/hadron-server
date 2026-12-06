@@ -14,7 +14,7 @@ import type { App, PrismaClient } from '../../../../generated/prisma/index.js';
 import { ASSET_UPLOAD_TOOL_KEY } from '../../../core/lib/asset/gate.js';
 import { resolveAgentRef } from '../../lib/entityRef/agentRef.js';
 import { AgentNotFoundError, AmbiguousLegacyUrnError } from '../../../../shared/lib/entityRef/errors.js';
-import { UrnNotQualifiedError } from '../../../core/lib/urn.js';
+import { UrnNotQualifiedError } from '../../../../shared/lib/urn.js';
 
 export class SetAssetEnabledError extends Error {
   constructor(public code: string, message: string) {

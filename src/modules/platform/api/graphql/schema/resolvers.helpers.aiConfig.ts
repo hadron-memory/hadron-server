@@ -5,7 +5,8 @@
  * them, and AI service configurations are `platform`'s.
  */
 import { AiConfigValidationError, AiServiceConfigNotFoundError, DEFAULT_AI_CONFIG_NAME, DuplicateAiServiceConfigNameError, NoAiConfigAvailableError, UnknownAiProviderError } from '../../../lib/aiConfig.js';
-import { type AiServiceConfigRow, type Context, aiConfigOwnerOf, isPlatformAdmin, toISO } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { type AiServiceConfigRow, type Context, aiConfigOwnerOf, isPlatformAdmin } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { toISO } from '../../../../../shared/lib/toISO.js';
 import { GraphQLError } from 'graphql';
 import { assertAppNotUninstalled } from './resolvers.helpers.app.js';
 import { authorizationDenied } from '../../../../auth/lib/auth/authorizationDenied.js';

@@ -32,7 +32,7 @@
  */
 import type { PrismaClient } from '../../../../generated/prisma/index.js';
 import { isId as isIdFunc } from '../../../../shared/lib/entityRef/shape.js';
-import { assertFullyQualifiedUrn, validateAtomShape, UrnParseError } from '../../../core/lib/urn.js';
+import { assertFullyQualifiedUrn, validateAtomShape, UrnParseError } from '../../../../shared/lib/urn.js';
 import {
   SecretNotFoundError,
   AppNotFoundError,

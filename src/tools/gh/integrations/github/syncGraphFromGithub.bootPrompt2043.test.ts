@@ -152,11 +152,12 @@ describe('git sync and boot prompts (#2043)', () => {
     // Until #5453 the requester was saved across the system re-entry (`withSyncCaller`) for the worker-session refusal
     // alone. The refusal is gone and so is the carrier: the sync runs as the system, whoever asked.
     const bootPrompt = await import('../../../../modules/platform/lib/bootPrompt.js');
+    const { boundWorkerId } = await import('../../../../shared/lib/boundWorker.js');
     const { runAsSystem } = await import('../../../../shared/lib/requestActor.js');
     expect('withSyncCaller' in bootPrompt).toBe(false);
     const seen = await runAsActor({ workerId: 'w-1', agentId: null }, async () => {
-      const outside = bootPrompt.boundWorkerId();
-      return [outside, await runAsSystem(async () => bootPrompt.boundWorkerId())];
+      const outside = boundWorkerId();
+      return [outside, await runAsSystem(async () => boundWorkerId())];
     });
     expect(seen).toEqual(['w-1', null]);
   });

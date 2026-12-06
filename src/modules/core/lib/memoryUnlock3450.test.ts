@@ -4,7 +4,7 @@
  * own answer: NOT_ENCRYPTED for the target of `encryptMemory`, NOT_FOUND for an entry (cor:sec:040:04, property 1).
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { assertFullyQualifiedUrn, formatCanonicalUrn } from './urn.js';
+import { assertFullyQualifiedUrn, formatCanonicalUrn } from '../../../shared/lib/urn.js';
 import { MemoryNotFoundError } from './asset/gate.js';
 import { AmbiguousLegacyUrnError } from '../../../shared/lib/entityRef/errors.js';
 import { encryptMemoryTargetRef, makeKeyVerifier, type MemoryUnlockError, resolveSuppliedKey, stageRequestMemoryKeys } from './memoryUnlock.js';

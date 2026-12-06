@@ -66,7 +66,7 @@ import { normalizeObjectType } from './enforceNodeSchema.js';
 import { recordUrnRename } from './urnAlias.js';
 import { assertNoMintedSpecRemoval } from '../../specs/lib/mintedSpecPermanence.js';
 import { safeEdgeUrnV2, safeNodeUrnV2 } from './urnEmit.js';
-import { UrnNotQualifiedError, UrnParseError, normalizeUrnForLookup } from './urn.js';
+import { UrnNotQualifiedError, UrnParseError, normalizeUrnForLookup } from '../../../shared/lib/urn.js';
 import { resolveNodeRef, isConcealedNodeRefAmbiguity, type NodeRefProjection } from './entityRef/nodeRef.js';
 import { AmbiguousLegacyUrnError, NodeNotFoundError } from '../../../shared/lib/entityRef/errors.js';
 import { isId } from '../../../shared/lib/entityRef/shape.js';

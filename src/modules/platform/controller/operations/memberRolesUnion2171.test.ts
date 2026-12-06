@@ -10,7 +10,7 @@ import { waitForLockWaiters } from '../../../../shared/test/lockWait.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { ensureAppMember, InvalidRoleError, OrphanAppError } from './ensureAppMember.js';
 import { joinApp, SelfJoinNotAllowedError } from './joinApp.js';
-import { loadOfferedMemberRoles, lockOfferedMemberRoleRows, lockAndLoadOfferedMemberRoles } from '../../../auth/lib/memberRoles.js';
+import { loadOfferedMemberRoles, lockOfferedMemberRoleRows, lockAndLoadOfferedMemberRoles } from '../../lib/memberRoles.js';
 import type { Prisma } from '../../../../generated/prisma/index.js';
 
 vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({

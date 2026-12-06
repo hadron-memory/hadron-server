@@ -20,7 +20,7 @@ import { isAgentInstalledAndLicensed } from '../../../lib/appAgent.js';
 import { GraphQLError, Kind, parse } from 'graphql';
 import type { Prisma, PrismaClient } from '../../../../../generated/prisma/index.js';
 import { mintMemoryUrnV2 } from '../../../../core/lib/mintMemoryUrnV2.js';
-import { agentSlugFromUrn, normalizeUrnForLookup } from '../../../../core/lib/urn.js';
+import { agentSlugFromUrn, normalizeUrnForLookup } from '../../../../../shared/lib/urn.js';
 import { resolveAppRef } from '../../../lib/entityRef/appRef.js';
 import { isAppRefResolutionFailure } from '../../../lib/auth/workerRead.js';
 import { resolveAgentRef } from '../../../lib/entityRef/agentRef.js';

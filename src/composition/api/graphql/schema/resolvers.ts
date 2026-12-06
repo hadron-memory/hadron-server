@@ -39,6 +39,8 @@ import { edgeQueries } from '../../../../modules/core/api/graphql/schema/resolve
 import { assetQueries } from '../../../../modules/core/api/graphql/schema/resolvers.query.asset.js';
 import { memoryQueries } from '../../../../modules/core/api/graphql/schema/resolvers.query.memory.js';
 import { orgQueries } from '../../../../modules/auth/api/graphql/schema/resolvers.query.org.js';
+import { effectiveAccessQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.query.effectiveAccess.js';
+import { globalSearchQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.query.globalSearch.js';
 import { agentQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.query.agent.js';
 import { appQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.query.app.js';
 import { chatQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.query.chat.js';
@@ -242,6 +244,8 @@ export const resolvers = {
     ...memoryQueries,
     ...usageQueries,
     ...orgQueries,
+    ...effectiveAccessQueries,
+    ...globalSearchQueries,
     ...agentQueries,
     ...agentServedBootPromptQueries,
     ...orgBootPromptSigningQueries,

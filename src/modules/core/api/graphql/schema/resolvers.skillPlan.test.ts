@@ -13,7 +13,7 @@ import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
-import { splitNodeUrn } from '../../../lib/urn.js';
+import { splitNodeUrn } from '../../../../../shared/lib/urn.js';
 import { revisionStateHashRefreshMarker } from '../../../lib/nodeRevisionSnapshot.js';
 import { hash } from '../../../../platform/lib/skilldoc/hash.js';
 import { MAX_RESOLVE_DEPTH } from '../../../lib/includes/spliceIncludes.js';

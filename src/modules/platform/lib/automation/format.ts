@@ -6,7 +6,7 @@
  */
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
-import { assertFullyQualifiedUrn } from '../../../core/lib/urn.js';
+import { assertFullyQualifiedUrn } from '../../../../shared/lib/urn.js';
 import { validateEdgeCondition } from '../../../core/lib/edge-conditions/validator.js';
 import { validateExtractionSpec } from '../../../core/lib/edge-conditions/reserved-names.js';
 

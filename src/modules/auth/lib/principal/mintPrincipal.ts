@@ -12,7 +12,7 @@
  * keep the entity's denormalized `handle`/`urn` in sync.
  */
 import { Prisma, type PrismaClient } from '../../../../generated/prisma/index.js';
-import { MAX_ATOM_LEN } from '../../../core/lib/urn.js';
+import { MAX_ATOM_LEN } from '../../../../shared/lib/urn.js';
 
 /** Root names reserved for the platform — cannot be minted by a user or org. */
 export const RESERVED_ROOT_NAMES: ReadonlySet<string> = new Set<string>([

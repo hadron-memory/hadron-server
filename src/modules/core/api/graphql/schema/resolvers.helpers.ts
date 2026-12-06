@@ -1,3 +1,5 @@
+import { isAuthorizationDenial } from '../../../../auth/lib/auth/isAuthorizationDenial.js';
+import { LIST_PAGE_DEFAULT } from '../../../../../shared/api/graphql/listTake.js';
 import { personalAppKeyReadIds } from '../../../../platform/lib/auth/personalAppKeyRead.js';
 import { appKeyCaller } from '../../../../platform/lib/appKeyScopes/scopes.js';
 import { recordedKeyCall } from '../../../../team/lib/hostOperations/hostKey.js';
@@ -51,7 +53,7 @@ import {
   UrnNotQualifiedError,
   UrnParseError,
   type CanonicalUrnType,
-} from '../../../lib/urn.js';
+} from '../../../../../shared/lib/urn.js';
 import { derivedSlugBase } from '../../../lib/derivedSlug.js';
 import { safeEntityUrnV2 } from '../../../lib/urnEmit.js';
 import {
@@ -631,26 +633,6 @@ export async function resolveNodeReadableMemoryRef(
   const { id } = await resolveMemoryRef(ctx.db, ref);
   if (!(await isMemoryReadableCached(ctx, id))) throw new MemoryNotFoundError(ref);
   return { id };
-}
-
-/**
- * True for an ORDINARY authorization denial — the only error an existence
- * classification may replace. The platform's gates deny in three spellings:
- * a `FORBIDDEN`-coded GraphQLError (every shared gate since #1493:
- * requireOrgRole, requireOrgAction, requireOwnerOrOrgRole and the rest), a
- * plain `Error('Forbidden')` / `Error('Forbidden: …')` (gates outside the shared
- * set that are not yet typed), and `Error('Unauthenticated')`. Anything else — a DB
- * fault, a typed domain refusal, a malformed ref — is not a denial and must
- * propagate as itself (#1316: no blanket catch-all).
- */
-export function isAuthorizationDenial(error: unknown): boolean {
-  if (error instanceof GraphQLError) return error.extensions.code === 'FORBIDDEN';
-  if (!(error instanceof Error)) return false;
-  return (
-    error.message === 'Forbidden' ||
-    error.message.startsWith('Forbidden:') ||
-    error.message === 'Unauthenticated'
-  );
 }
 
 /**
@@ -2079,18 +2061,6 @@ export async function readAiServiceConfigByUrn(ctx: Context, ref: string) {
 
 // ── Uniform find-many surface (#473) — Spec: cor:api:120 ───────────────
 
-// Standard page bounds for the uniform `<entity>s(filter, orgId, limit,
-// offset)` list queries — default 20 (#2211), cap
-// 200. `limit: 0` is preserved (an empty page with just `total` — the cheap
-// count, same contract as memoryNodes). Spec: cor:api:120:02.
-export const LIST_PAGE_DEFAULT = 20;
-export const LIST_PAGE_MAX = 200;
-
-export function clampListTake(limit?: number | null): number {
-  if (limit == null) return LIST_PAGE_DEFAULT;
-  return Math.min(LIST_PAGE_MAX, Math.max(0, limit));
-}
-
 /**
  * #5062 (S4a of #2213) — the `take` of a bare list field that has no ceiling yet: omitted or null reads as the default of 20, a
  * negative limit reads as 0 (an empty list, like `clampListTake` and every `<field>Page` sibling), and anything else is
@@ -2962,9 +2932,6 @@ export const APP_INCLUDE = {
     include: { agent: { include: AGENT_INCLUDE } },
   },
 };
-
-export const toISO = (v: Date | string | null | undefined): string | null =>
-  v == null ? null : v instanceof Date ? v.toISOString() : v;
 
 // ─── 023-app-shape Phase 2b — App field-resolver helpers ────────────────
 //

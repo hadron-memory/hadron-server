@@ -2,7 +2,7 @@
 import { Prisma } from '../../../../generated/prisma/index.js';
 import type { Context } from '../../../../composition/api/graphql/schema/resolvers.js';
 import { pageArgs, pageEnvelope } from '../../../core/api/graphql/schema/resolvers.helpers.js';
-import { boundWorkerId } from '../bootPrompt.js';
+import { boundWorkerId } from '../../../../shared/lib/boundWorker.js';
 import { currentActor } from '../../../../shared/lib/requestActor.js';
 import { isRunPrincipal } from '../../../auth/lib/auth/runPrincipal.js';
 import { grantLiveSql, GRANT_DB_NOW } from '../grants/live.js';

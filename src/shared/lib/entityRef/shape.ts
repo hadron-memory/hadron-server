@@ -15,7 +15,7 @@
  * (`org-foo:family-recipes`), domain-shaped org URNs
  * (`hadronmemory.com`), and short slug-shaped org URNs (`org-a`).
  * After upstream prefix-normalization (see `parseUrnInput` in
- * `src/modules/core/lib/urn.ts`) any `urn:<type>:` prefix is stripped before this
+ * `src/shared/lib/urn.ts`) any `urn:<type>:` prefix is stripped before this
  * function sees the input.
  *
  * Why this heuristic instead of "contains `:`"?

@@ -8,7 +8,7 @@ import { compileBootPrompt } from './compileBootPrompt.js';
 import { resolveServedBootPrompt } from '../../../lib/bootPrompt/serve.js';
 import { resolveRegister } from '../../../../team/lib/resolveRegister.js';
 import { computeApprovalHash } from '../../../../core/lib/approvalHash.js';
-import { loadOfferedMemberRoles } from '../../../../auth/lib/memberRoles.js';
+import { loadOfferedMemberRoles } from '../../../lib/memberRoles.js';
 import { lockAppInstallation, listUnfilteredAppInstallations, readInstallBootPrompt } from '../../../lib/appInstallations.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({

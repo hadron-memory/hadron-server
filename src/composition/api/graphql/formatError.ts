@@ -26,7 +26,7 @@ import { GraphQLError as GraphQLErrorClass, Kind, type GraphQLError, type GraphQ
 import { isTaskRoleRunnableViolation, TASK_ROLE_NOT_RUNNABLE_CODE, TASK_ROLE_NOT_RUNNABLE_MESSAGE } from '../../../modules/platform/lib/instructionRoles.js';
 import { publicErrorExtensions } from '../../../shared/lib/errorDiagnostics.js';
 import { faultRequestId, INTERNAL_ERROR_CODE, INTERNAL_ERROR_MESSAGE, logInternalFault } from '../../../shared/lib/internalFault.js';
-import { UrnNotQualifiedError, UrnParseError } from '../../../modules/core/lib/urn.js';
+import { UrnNotQualifiedError, UrnParseError } from '../../../shared/lib/urn.js';
 import { concealRefEcho } from '../../../shared/lib/refEcho.js';
 import { FEDERATION_CODE, FEDERATION_REASON, isFederationRefusal } from '../../../modules/fed/lib/federationRefusal.js';
 import { AmbiguousLegacyUrnError, EncryptedVectorIndexNotAcknowledgedError, InvalidChunkConfigError } from '../../../shared/lib/entityRef/errors.js';

@@ -15,7 +15,7 @@ import { resolveScopeRef } from '../../../../core/lib/entityRef/scopeRef.js';
 import { resolveNodeRef } from '../../../../core/lib/entityRef/nodeRef.js';
 import { NodeNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
 import { isId } from '../../../../../shared/lib/entityRef/shape.js';
-import { assertFullyQualifiedUrn, splitNodeUrn } from '../../../../core/lib/urn.js';
+import { assertFullyQualifiedUrn, splitNodeUrn } from '../../../../../shared/lib/urn.js';
 import { safeNodeUrnV2 } from '../../../../core/lib/urnEmit.js';
 import { isCiphertext } from '../../../../../shared/lib/crypto.js';
 import { canReadScope, explainScope } from '../../../../core/lib/scopes.js';

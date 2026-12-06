@@ -14,7 +14,7 @@ import { GraphQLError } from 'graphql';
 import type { Prisma } from '../../../../generated/prisma/index.js';
 import { decryptBytesAad, encryptBytesAad } from '../../../../shared/lib/tokenCrypto.js';
 import { ensureAppKey, secretVersionAad, unwrapAppKey } from './appKeys.js';
-import { boundWorkerId } from '../bootPrompt.js';
+import { boundWorkerId } from '../../../../shared/lib/boundWorker.js';
 
 /** R24 bounds (the plan's proposed constants; code constants unless an operator needs them). */
 export const MAX_SECRETS_PER_APP = 500;

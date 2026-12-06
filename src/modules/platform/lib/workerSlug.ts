@@ -14,7 +14,7 @@
 // `-3`, … until it finds a free atom. A caller can only ever observe one
 // allocation failure, WORKER_NAME_TAKEN, exactly as before this existed.
 
-import { deriveSlugFromName } from '../../core/lib/urn.js';
+import { deriveSlugFromName } from '../../../shared/lib/urn.js';
 import { derivedSlugCandidate, isReservedSlug } from '../../core/lib/derivedSlug.js';
 
 /**

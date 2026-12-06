@@ -8,7 +8,8 @@
  */
 import { GraphQLError } from 'graphql';
 import type { Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
-import { clampListTake, isOrgMemberOrAdmin, resolveOrgScope } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { isOrgMemberOrAdmin, resolveOrgScope } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { clampListTake } from '../../../../../shared/api/graphql/listTake.js';
 import { haOpAllowed, haRunToolName, HA_OPS } from '../../../lib/homeAssistant.js';
 
 export const homeAssistantQueries = {

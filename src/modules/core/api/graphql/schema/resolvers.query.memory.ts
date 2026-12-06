@@ -9,7 +9,6 @@ import { deserializeTags } from '../../../../../shared/integrations/db/provider.
 import {
   type Context,
   requireRole,
-  clampListTake,
   granteeShareAccess,
   canReadMemoryRecord,
   type MemoryRecordReadBatch,
@@ -20,6 +19,7 @@ import {
   isMemoryReadableCached,
   MEMORY_INCLUDE,
 } from './resolvers.helpers.js';
+import { clampListTake } from '../../../../../shared/api/graphql/listTake.js';
 import { getMemberOrgIds } from '../../../../auth/lib/auth/memberOrgIds.js';
 import { subscribedMemoryWhere } from '../../../lib/auth/memorySubscriptionAccess.js';
 import { validateMemoryNodes, checkNodeSchemaById } from '../../../lib/memoryValidation.js';

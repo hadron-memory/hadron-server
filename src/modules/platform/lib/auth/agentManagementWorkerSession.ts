@@ -26,7 +26,7 @@
 // (`mcpRequestSessionContext`) fill; the deciding transaction's context carries it unchanged.
 
 import { GraphQLError } from 'graphql';
-import { boundWorkerId } from '../bootPrompt.js';
+import { boundWorkerId } from '../../../../shared/lib/boundWorker.js';
 
 export const AGENT_MANAGEMENT_WORKER_SESSION_REFUSED = 'AGENT_MANAGEMENT_WORKER_SESSION_REFUSED';
 

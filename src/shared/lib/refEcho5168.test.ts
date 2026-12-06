@@ -12,7 +12,7 @@ import { describe, expect, it } from 'vitest';
 import { GraphQLError } from 'graphql';
 import { formatGraphQLError } from '../../composition/api/graphql/formatError.js';
 import { toolErrorResult, withToolErrorBoundary } from '../../composition/mcp/toolError.js';
-import { assertFullyQualifiedUrn, parseUrn, UrnNotQualifiedError, UrnParseError } from '../../modules/core/lib/urn.js';
+import { assertFullyQualifiedUrn, parseUrn, UrnNotQualifiedError, UrnParseError } from './urn.js';
 import { AmbiguousLegacyUrnError, OrganizationNotFoundError } from './entityRef/errors.js';
 import { concealRefEcho, refusalText } from './refEcho.js';
 import { echoesOnLine } from '../test/refEchoGuard.js';

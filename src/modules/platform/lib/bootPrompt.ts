@@ -1,6 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { GraphQLError } from 'graphql';
-import { currentActor } from '../../../shared/lib/requestActor.js';
 
 /**
  * #2043 (S6, cor:agt:040:05, :11, :18), re-keyed by #5453 — the boot-prompt role
@@ -188,15 +187,6 @@ const compileScope = new AsyncLocalStorage<true>();
 /** Run `fn` as the compile: guard A stands down for its writes. */
 export function withCompileWrite<T>(fn: () => Promise<T>): Promise<T> {
   return compileScope.run(true, fn);
-}
-
-/**
- * The worker session behind this request, from the request's published actor. A Git sync runs as the system
- * (#1610: its revisions name `system:github-sync`), so nothing inside one is bound to a worker: until #5453 the
- * requester was carried into the sync for guard B alone, and went with it.
- */
-export function boundWorkerId(): string | null {
-  return currentActor().workerId ?? null;
 }
 
 /** Whether the caller is inside {@link withCompileWrite}: the compile, and nothing a request can reach. */

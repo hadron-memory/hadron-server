@@ -17,7 +17,6 @@ import { GraphQLError } from 'graphql';
 import { Prisma } from '../../../../../generated/prisma/index.js';
 import {
   type Context,
-  clampListTake,
   pageArgs,
   pageEnvelope,
   requireOrgRole,
@@ -28,6 +27,7 @@ import {
   resolveOrgScope,
   APP_INCLUDE,
 } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { clampListTake } from '../../../../../shared/api/graphql/listTake.js';
 import { recordAppAdmission, userOwnedAppMemberWhere, orgAppMemberWhere } from './resolvers.helpers.app.js';
 import { forbiddenError } from '../../../../../shared/lib/refusals.js';
 

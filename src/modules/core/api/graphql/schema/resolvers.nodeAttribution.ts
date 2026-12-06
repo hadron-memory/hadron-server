@@ -12,7 +12,7 @@
 import type { Context } from './resolvers.helpers.js';
 import { safeCanonicalUrn } from './resolvers.helpers.js';
 import { composeWorkerUrn } from '../../../../platform/lib/entityRef/workerRef.js';
-import { normalizeUrnForLookup } from '../../../lib/urn.js';
+import { normalizeUrnForLookup } from '../../../../../shared/lib/urn.js';
 import { resolveRevisionEditor } from '../../../../../composition/api/graphql/schema/resolvers.types.js';
 import { isMemoryReadableCached } from './resolvers.helpers.js';
 

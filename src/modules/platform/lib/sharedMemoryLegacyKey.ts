@@ -18,7 +18,7 @@
  * memory; an App holds a handful of app-class memories, so the scan is trivial.
  */
 
-import { normalizeUrnForLookup } from '../../core/lib/urn.js';
+import { normalizeUrnForLookup } from '../../../shared/lib/urn.js';
 
 /** The pieces of an Agent row the legacy key can be derived from. */
 export interface AgentSlugSource {

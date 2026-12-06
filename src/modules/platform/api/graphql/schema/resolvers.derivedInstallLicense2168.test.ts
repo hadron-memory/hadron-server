@@ -5,7 +5,7 @@ import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb, createDbAppWithKey, createDbAgentOrgGrant, createDbAgentSubscription, createDbAgentImport } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { serveAgentBootPrompt } from '../../../test/servedBootPrompt.js';
-import { loadOfferedMemberRoles } from '../../../../auth/lib/memberRoles.js';
+import { loadOfferedMemberRoles } from '../../../lib/memberRoles.js';
 import { appContextIfReadable, appScopeMemoryIds, readableScopesWhere } from '../../../../core/lib/scopes.js';
 import { listAppInstallations, resolveAppInstallation, resolveUnfilteredAppInstallation } from '../../../lib/appInstallations.js';
 import { canReadMemory, canWriteToMemory, filterReadableMemoryIds, getAppMemoryAccess } from '../../../../core/mcp/access-control.js';

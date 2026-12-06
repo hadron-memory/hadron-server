@@ -67,7 +67,7 @@ import {
   splitNodeUrn,
   UrnNotQualifiedError,
   UrnParseError,
-} from '../../../lib/urn.js';
+} from '../../../../../shared/lib/urn.js';
 import { resolveNodeContent } from '../../../lib/includes/resolveNodeContent.js';
 import { resolveAgentRef } from '../../../../platform/lib/entityRef/agentRef.js';
 import { resolveAppRef } from '../../../../platform/lib/entityRef/appRef.js';
