@@ -36,6 +36,7 @@ const PARSE_MESSAGES: Record<UrnParseErrorReason, string> = {
   'root-id-shaped': 'A root cannot look like an entity ID (32 hex characters, or "c" plus 24 lowercase letters and digits). Pick a different name.',
   'handle-has-dot': 'A user handle must not contain a ".".',
   'empty-derived-slug': 'A URN slug cannot be derived from this value: it has no letters or digits. Choose a name with at least one alphanumeric character.',
+  'wrong-type': 'The URN is well formed but names a different type than this field accepts. Supply a URN of the expected type.',
   'federation-not-supported': 'The URN names an entity on another server ("<urn>@<instance>"). Federation is not supported yet; use a URN of this server, without the "@" suffix.',
 };
 

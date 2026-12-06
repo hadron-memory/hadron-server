@@ -41,7 +41,7 @@ describe('#5168: GraphQL formatter legs', () => {
     expect(out.extensions).not.toHaveProperty('offendingValue');
     expect(carries(out)).toBe(false);
     // The remedy (the expected shape) survives the concealment.
-    expect(out.message).toBe('The ref is not a fully qualified memory URN. Expected a memory URN with at least 2 hierarchy segments (org::memory, e.g., "acme.com::mmdata").');
+    expect(out.message).toBe('The ref is not a fully qualified memory URN. Expected a memory URN with at least 2 hierarchy segments (org:memory, e.g., "hrn:mem:acme.com:mmdata"). The v1 double-colon form is still accepted on input.');
   });
 
   it('a value containing the library phrase cannot shift the cut', () => {
@@ -57,6 +57,13 @@ describe('#5168: GraphQL formatter legs', () => {
     const out = wire(err);
     expect(out.extensions).toMatchObject({ code: 'BAD_USER_INPUT', reason: err.reason });
     expect(out.extensions).not.toHaveProperty('offendingValue');
+    expect(carries(out)).toBe(false);
+  });
+
+  it('a wrong-type parse error: BAD_USER_INPUT, a caller-facing fixed message, no value (urn-lib-js 0.0.27 reason)', () => {
+    const out = wire(new UrnParseError(SECRET, 'wrong-type'));
+    expect(out.extensions).toMatchObject({ code: 'BAD_USER_INPUT', reason: 'wrong-type' });
+    expect(out.message).toBe('The URN is well formed but names a different type than this field accepts. Supply a URN of the expected type.');
     expect(carries(out)).toBe(false);
   });
 
