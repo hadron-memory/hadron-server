@@ -445,9 +445,10 @@ export async function moveNodeSubtree(
   }
   // #1468 — moving a spec OUT of a minted corpus removes it from the corpus.
   // A same-memory move is a rename that keeps its UrnAlias, so it stays
-  // allowed. Rows and memory are already locked in the guard's order.
+  // allowed. Rows and memory are already locked in the guard's order. A plan
+  // runs in a read-only transaction and holds no lock, so it asks without one.
   if (crossMemory) {
-    await assertNoMintedSpecRemoval(tx, srcMemoryId, lockedIds, 'move out of its corpus');
+    await assertNoMintedSpecRemoval(tx, srcMemoryId, lockedIds, 'move out of its corpus', { readOnly: opts.planOnly });
   }
   const subtree: SnapshotSourceNode[] = [lockedSource, ...descendants];
   if (opts.principal) {
