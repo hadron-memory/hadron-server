@@ -8,8 +8,6 @@ import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { runAsActor } from '../../../../../shared/lib/requestActor.js';
-import { currentAlarmEpisodes, alarmEpisodeKey } from '../../../lib/agentTasks/stall.js';
-import { taskStallTick } from '../../../jobs/taskStallEvaluator.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { pendingTaskWakes } from '../../../lib/agentTasks/taskWakes.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
@@ -18,8 +16,6 @@ vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => (
 vi.mock('../../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));
 
 const M = resolvers.Mutation as any;
-const F = resolvers as any;
-const MIN = 60_000;
 
 const ctx = (userId?: string): Context => ({ db, userId, roles: ['READER'] }) as Context;
 
@@ -41,8 +37,6 @@ let liam: { id: string };
 let rook: { id: string };
 
 const asWorker = <T>(w: { id: string }, fn: () => Promise<T>): Promise<T> => runAsActor({ workerId: w.id, agentId: teamAgent.id }, fn);
-const handBack = (taskRef: string, reason: { code: string; text?: string | null }, c = ctx(mia.id)) =>
-  M.handBackAgentTask({}, { taskRef, reason }, c);
 const events = (taskId: string) => db.agentTeamEvent.findMany({ where: { taskId }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] });
 const row = (id: string) => db.agentTask.findUniqueOrThrow({ where: { id } });
 
@@ -177,6 +171,23 @@ describe('#6054 reject task', () => {
     expect(rejected[0].payload).toMatchObject({ code: 'refused', text: 'Not ready', workerRecipients: [] });
     const wakes = await pendingTaskWakes(db, [anne.id, liam.id, rook.id], new Date());
     for (const w of [anne, liam, rook]) expect((wakes.get(w.id) ?? []).filter(e => e.event === 'REJECTED' && e.taskId === t.id)).toHaveLength(0);
+  });
+
+  it('keeps the rejected task parked while the freed worker can match other work', async () => {
+    const queued = await M.createAgentTask({}, { input: { appRef: app.id, title: 'Other work' } }, ctx(mia.id));
+    const rejected = await anneTask({ start: false });
+    await bind(anne);
+    await asWorker(anne, () => M.rejectAgentTask({}, { taskRef: rejected.id, reason: { code: 'REFUSED' } }, ctx(mia.id)));
+    expect(await row(rejected.id)).toMatchObject({ status: 'backlog', assigneeWorkerId: null });
+    expect(await row(queued.id)).toMatchObject({ status: 'pending', assigneeWorkerId: anne.id });
+  });
+
+  it('leaves open children and their ownership untouched', async () => {
+    const t = await anneTask();
+    const child = await asWorker<{ id: string }>(anne, () => M.createAgentTask({}, { input: { appRef: app.id, parentTaskRef: t.id, title: 'Child', assignee: { worker: rook.id } } }, ctx(mia.id)));
+    const before = await row(child.id);
+    await asWorker(anne, () => M.rejectAgentTask({}, { taskRef: t.id, reason: { code: 'OUT_OF_SCOPE' } }, ctx(mia.id)));
+    expect(await row(child.id)).toEqual(before);
   });
 
 });

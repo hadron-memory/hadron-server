@@ -2912,6 +2912,43 @@ export const agentTaskMutations = {
       await recordInstructedManagerAct(tx, app.id, actor, 'task.release-external-id', { taskId: task.id });
     }, {}, instruction),
 
+  /** #6054: the assignee rejects to backlog; the rejected task never enters the matcher. */
+  rejectAgentTask: async (
+    _: unknown,
+    { taskRef, reason }: { taskRef: string; reason: { code: string; text?: string | null } },
+    ctx: Context,
+  ) => {
+    const code = handBackCode(reason?.code);
+    const text = optionalText(reason?.text, TASK_HAND_BACK_TEXT_MAX, 'reason.text');
+    const rejected = await mutateTask(ctx, taskRef, async (tx, task, actor, app) => {
+      if (!isAssignee(actor, task)) throw notAssignee(actor, "Only the task's assignee rejects it.", { taskId: taskRef });
+      refuseEnded(task);
+      if (task.status !== 'pending' && task.status !== 'started') {
+        throw taskError('TASK_INVALID_TRANSITION', 'Only a pending or started task is rejected.', { taskId: taskRef, status: task.status });
+      }
+      const n = await tx.agentTask.updateMany({
+        where: { id: task.id, appId: app.id, status: task.status, assigneeWorkerId: task.assigneeWorkerId, assigneeUserId: task.assigneeUserId },
+        data: { status: 'backlog', startedAt: null, assignedAt: null, assignedBy: null, assignedByWorkerId: null, assignedByAgentId: null, assigneeWorkerId: null, assigneeUserId: null,
+          appliedFamily: null, appliedModel: null, appliedEffort: null, matchPending: false, matchClaimedAt: null,
+          matchFailedAt: null, matchFailedReason: null, ...updatedStamp(ctx) },
+      });
+      if (!n.count) throw taskError('TASK_INVALID_TRANSITION', 'Only a pending or started task is rejected.', { taskId: taskRef });
+      // Seal the worker recipients at rejection, so a later ownership change cannot redirect a pending notice.
+      let root = task;
+      while (root.parentTaskId) {
+        const parent = await tx.agentTask.findFirst({ where: { id: root.parentTaskId, appId: app.id } });
+        if (!parent) throw new Error('Task parent missing');
+        if (parent.handle === PROJECT_ZERO_HANDLE) break;
+        root = parent;
+      }
+      const workerRecipients = [...new Set([task.ownerWorkerId, task.createdByWorkerId, root.ownerWorkerId].filter((id): id is string => id != null))];
+      await appendTaskEvent(tx, { appId: app.id, taskId: task.id, actor: eventActor(ctx.userId), event: { type: 'task.rejected', code, text, workerRecipients } });
+    }, { assignee: true });
+    // The rejected task is backlog and cannot match; the freed worker may take other queued work.
+    await matchAfterChange(ctx.db, rejected.appId);
+    return rejected;
+  },
+
   /**
    * #2651 (hrn:node:hadronmemory.com:specs:cor:agt:050:29, Proposed details): hand a STARTED task back, by its
    * assignee only. The task loses its assignee, goes back to pending and re-enters the queue (cor:agt:050:03), with

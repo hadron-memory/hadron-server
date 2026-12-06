@@ -13841,6 +13841,9 @@ export const typeDefs = `#graphql
     """
     handBackAgentTask(taskRef: ID!, reason: AgentTaskHandBackInput!): AgentTask!
 
+    "#6054: the assignee rejects a pending or started task to backlog (hrn:node:hadronmemory.com:specs:cor:agt:050:02)."
+    rejectAgentTask(taskRef: ID!, reason: AgentTaskHandBackInput!): AgentTask!
+
     """
     #1754 — park a queued task in the backlog (hrn:node:hadronmemory.com:specs:cor:agt:050:02): pending
     with no assignee becomes BACKLOG — unassigned, never matched, never waited
@@ -18377,6 +18380,8 @@ export const typeDefs = `#graphql
     END_SESSION
     "#4431 — a question that blocks the task was answered (a question.answered event on the task); the nudge names the task, never the answer. Due to the task's current assignee until delivered or that worker acts on the task (hrn:node:hadronmemory.com:specs:cor:agt:050:11). A take-back wakes nobody."
     ANSWERED
+    "#6054: the task was rejected to its owner."
+    REJECTED
   }
 
   "#1708 — the task a TASK reason is for: shown only to a caller who may read the App's tasks (hrn:node:hadronmemory.com:specs:cor:agt:050:21)."
@@ -18394,6 +18399,9 @@ export const typeDefs = `#graphql
     handle: String!
     "#4431 — for ANSWERED, the code of the question that was answered (e.g. QA3), for the nudge: a question this task asked was answered: <code>. Never the answer. Null for every other event (hrn:node:hadronmemory.com:specs:cor:agt:050:11)."
     questionCode: String
+    "#6054: the rejection reason code and optional text, for a REJECTED wake."
+    rejectionCode: String
+    rejectionText: String
     "A stable label for the reason, e.g. TASK:<id>:assigned."
     ref: String!
   }
@@ -19481,8 +19489,8 @@ export const typeDefs = `#graphql
   """
   One append-only record of something that happened in a team App's task work
   (hrn:node:hadronmemory.com:specs:cor:agt:050:11). Never changed or removed; an alarm's acknowledgement is the
-  one thing added later. payload carries ids, counts and outcome words only,
-  never message or description text.
+  one thing added later. Most payloads carry ids, counts and outcome words only. #6054: task.rejected also carries
+  its optional reason text (hrn:node:hadronmemory.com:specs:cor:agt:050:02).
   """
   type AgentTeamEvent {
     id: ID!

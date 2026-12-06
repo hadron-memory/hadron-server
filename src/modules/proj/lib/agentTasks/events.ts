@@ -42,6 +42,7 @@ export const TASK_EVENT_TYPES = [
   'task.properties-changed',
   // #2651 (cor:agt:050:29): a started task handed back by its assignee; the reason code only, never its text.
   'task.handed-back',
+  'task.rejected',
   // #4084 (cor:agt:120:02, V87 Proposed): a task's external id released; the payload names the released id.
   'task.external-id-released',
 ] as const;
@@ -69,7 +70,7 @@ export const ASSIGNED_EVENT_TYPES = ['task.assigned', 'task.reassigned', 'assign
  * one). Typed against the event union below, so renaming the event type on the writer side breaks the build here instead of
  * silently desynchronising the reader of the holding stints (`endedAlarmEpisodeInstants`).
  */
-export const ASSIGNEE_CLEARED_EVENT_TYPES = ['task.handed-back'] as const satisfies readonly TaskEventPayload['type'][];
+export const ASSIGNEE_CLEARED_EVENT_TYPES = ['task.handed-back', 'task.rejected'] as const satisfies readonly TaskEventPayload['type'][];
 
 /** Passive history must be excluded from EVERY later-event/activity predicate when a kind is added here. */
 // #4286: a defect link (review.defect-linked) is a QA fact about the task, not its assignee acting on it, so it never
@@ -134,6 +135,7 @@ export type TaskEventPayload =
   | { type: 'task.cancelled'; fromStatus: 'backlog' | 'pending' | 'started'; openChildCount: number }
   /** #2651: the code only. The optional reason text is on the task row, never here (cor:agt:050:29). */
   | { type: 'task.handed-back'; code: TaskHandBackCode }
+  | { type: 'task.rejected'; code: TaskHandBackCode; text: string | null; workerRecipients: string[] }
   /**
    * #4280 (S12b): a defect found after the PR merged traces to this build task's PR. `defect`
    * is the issue URL as given; `introducedAtHead` a head frozen on this task, or null. Never a readiness input.
@@ -224,6 +226,9 @@ function payloadJson(e: TaskEventPayload): Prisma.InputJsonObject {
       };
     case 'task.cancelled':
       return { fromStatus: e.fromStatus, openChildCount: e.openChildCount };
+    case 'task.rejected':
+      if (!(TASK_HAND_BACK_CODES as readonly string[]).includes(e.code)) throw new Error('Unsupported task rejection code');
+      return { code: e.code, text: e.text, workerRecipients: e.workerRecipients };
     case 'task.handed-back':
       if (!(TASK_HAND_BACK_CODES as readonly string[]).includes(e.code)) throw new Error('Unsupported task hand-back code');
       return { code: e.code };
