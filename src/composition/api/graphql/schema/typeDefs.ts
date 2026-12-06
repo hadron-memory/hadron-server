@@ -10665,7 +10665,7 @@ export const typeDefs = `#graphql
     """
     #4084 (hrn:node:hadronmemory.com:specs:cor:agt:120, minimal write-back) — what changed on this App's tasks that carry an
     external id, for a team's reconcile pass: an assignment (by hand or by the platform), a reassignment, a hand-back, a
-    cancel, a finish and a release of the id. Each change is one team event, read inside the same gate as agentTeamEvents
+    rejection, a cancel, a finish and a release of the id. Each change is one team event, read inside the same gate as agentTeamEvents
     (hrn:node:hadronmemory.com:specs:cor:agt:050:21); anyone else is refused APP_NOT_FOUND. A RELEASED change carries the id
     the release cleared (its task no longer holds it); a change before the release in this read's own order — the
     (tx_id, created_at, id) key the page is served by, not wall-clock time — carries that id too, and a change after it in
@@ -19547,6 +19547,8 @@ export const typeDefs = `#graphql
     REASSIGNED
     "The assignee handed the task back to the queue."
     HANDED_BACK
+    "#6054: the assignee rejected the task to backlog; its external id remains held."
+    REJECTED
     CANCELLED
     FINISHED
     "The external id was released (cleared); externalId is the released id."

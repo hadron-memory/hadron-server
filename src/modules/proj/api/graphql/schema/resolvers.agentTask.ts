@@ -2942,7 +2942,9 @@ export const agentTaskMutations = {
         root = parent;
       }
       const workerRecipients = [...new Set([task.ownerWorkerId, task.createdByWorkerId, root.ownerWorkerId].filter((id): id is string => id != null))];
-      await appendTaskEvent(tx, { appId: app.id, taskId: task.id, actor: eventActor(ctx.userId), event: { type: 'task.rejected', code, text, workerRecipients } });
+      const evActor = eventActor(ctx.userId);
+      await appendTaskEvent(tx, { appId: app.id, taskId: task.id, actor: evActor, event: { type: 'task.rejected', code, text, workerRecipients } });
+      await requestSessionEnd(tx, { appId: app.id, task, actor: evActor, now: new Date(), cause: 'rejected' });
     }, { assignee: true });
     // The rejected task is backlog and cannot match; the freed worker may take other queued work.
     await matchAfterChange(ctx.db, rejected.appId);
@@ -3211,6 +3213,7 @@ const EXTERNAL_ID_CHANGE_KINDS = {
   'assignment.matched': 'ASSIGNED',
   'task.reassigned': 'REASSIGNED',
   'task.handed-back': 'HANDED_BACK',
+  'task.rejected': 'REJECTED',
   'task.cancelled': 'CANCELLED',
   'task.finished': 'FINISHED',
   [EXTERNAL_ID_RELEASED]: 'RELEASED',

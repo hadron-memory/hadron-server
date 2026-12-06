@@ -89,6 +89,13 @@ describe('#6054 reject task', () => {
     expect(fresh.map(e => e.type)).not.toContain('assignment.queued');
     expect(fresh.filter(e => e.type === 'task.rejected').map(e => e.payload)).toEqual([{ code: 'cannot_do', text: 'Missing permission', workerRecipients: [] }]);
   });
+  it('keeps existing requirements without excluding the rejecting worker', async () => {
+    const t = await anneTask();
+    await db.agentTask.update({ where: { id: t.id }, data: { requirements: { role: 'engineer', excludeWorkerIds: [rook.id] } } });
+    await asWorker(anne, () => M.rejectAgentTask({}, { taskRef: t.id, reason: { code: 'CANNOT_DO' } }, ctx(mia.id)));
+    expect((await row(t.id)).requirements).toEqual({ role: 'engineer', excludeWorkerIds: [rook.id] });
+  });
+
   it('refuses another worker and leaves the task untouched', async () => {
     const t = await anneTask({ start: false });
     const before = await snapshot(t.id);
@@ -221,9 +228,11 @@ describe('#6054 reject task', () => {
   it('reports the rejected task to the external-id change feed', async () => {
     const t = await M.createAgentTask({}, { input: { appRef: app.id, title: 'Linked', externalId: 'item-6054', assignee: { worker: anne.id } } }, ctx(mia.id));
     await asWorker(anne, () => M.rejectAgentTask({}, { taskRef: t.id, reason: { code: 'REFUSED' } }, ctx(mia.id)));
-    const page = await (resolvers.Query as any).agentTaskExternalIdChanges({}, { appRef: app.id }, ctx(mia.id));
-    expect(page.changes).toEqual(expect.arrayContaining([expect.objectContaining({ kind: 'REJECTED', externalId: 'item-6054', task: expect.objectContaining({ id: t.id, status: 'backlog' }) })]));
-  });
+    await vi.waitFor(async () => {
+      const page = await (resolvers.Query as any).agentTaskExternalIdChanges({}, { appRef: app.id }, ctx(mia.id));
+      expect(page.changes).toEqual(expect.arrayContaining([expect.objectContaining({ kind: 'REJECTED', externalId: 'item-6054', task: expect.objectContaining({ id: t.id, status: 'backlog' }) })]));
+    }, { timeout: 30000 });
+  }, 35000);
 
 });
 

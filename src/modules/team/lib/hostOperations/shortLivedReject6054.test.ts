@@ -29,4 +29,19 @@ describe('#6054 short-lived rejection', () => {
     await reject(t.id);
     expect(await db.taskSessionEndRequest.count({ where: { taskId: t.id } })).toBe(0);
   });
+  it('does not ask while another task remains assigned', async () => {
+    await db.agent.update({ where: { id: f.agentId }, data: { lifecycle: 'SHORT_LIVED' } });
+    const t = await f.startedTask();
+    await db.agentTask.create({ data: { appId: f.app.id, title: 'Other', ownerUserId: f.manager.id, assigneeWorkerId: f.kit.id, status: 'pending', assignedAt: new Date() } });
+    await reject(t.id);
+    expect(await db.taskSessionEndRequest.count({ where: { taskId: t.id } })).toBe(0);
+  });
+  it('does not ask a short-lived worker marked leave-alone', async () => {
+    await db.agent.update({ where: { id: f.agentId }, data: { lifecycle: 'SHORT_LIVED' } });
+    await db.worker.update({ where: { id: f.kit.id }, data: { leaveAlone: true, leaveAloneReason: 'maintenance', leaveAloneAt: new Date() } });
+    const t = await f.startedTask();
+    await reject(t.id);
+    expect(await db.taskSessionEndRequest.count({ where: { taskId: t.id } })).toBe(0);
+  });
+
 });
