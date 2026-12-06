@@ -78,7 +78,6 @@ import { currentActor } from '../../../../../shared/lib/requestActor.js';
 import { mentionTokenOf } from '../../../../platform/lib/mentionToken.js';
 import { normalizeUrnForLookup } from '../../../../../shared/lib/urn.js';
 import {
-  APP_GRANT_NAMES,
   GRANT_ENUM_TO_NAME,
   GRANT_NAME_TO_ENUM,
   GRANT_SUBSCRIBE_WORKERS,
@@ -1237,7 +1236,7 @@ async function changeGrant(
   op: 'grant' | 'revoke',
 ) {
   const name: AppGrantName | undefined = GRANT_ENUM_TO_NAME[a.name];
-  if (!name || !(APP_GRANT_NAMES as readonly string[]).includes(name)) throw badInput('Unknown grant name.');
+  if (!name || name !== GRANT_SUBSCRIBE_WORKERS) throw badInput('Unknown grant name.');
   const { app, actor } = await resolveParticipatedApp(ctx, a.appRef);
   const forbidden = () => taskError('APP_GRANT_FORBIDDEN', 'Only whoever manages this App can give or revoke a grant.');
   // #3311: a worker session that is not admitted learns nothing about the grantee or the grant: admission comes first.

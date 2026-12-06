@@ -33,36 +33,31 @@ const grant = (name: string, c = person(), extra = {}) => M.grantApp({}, { appRe
 
 describe('#3308 staged grant-name provisioning', () => {
  for (const [wire, stored] of names) {
-  it(`${wire}: manager gives the named grant, idempotently, and revokes it`, async () => {
-   const row = await grant(wire);
-   expect(row).toMatchObject({ appId: f.app.id, granteeWorkerId: f.worker.id, name: stored, grantedBy: f.holder.id, revokedAt: null });
-   expect((await grant(wire)).id).toBe(row.id);
-   expect(await db.appGrant.count({ where: { appId: f.app.id, name: stored, revokedAt: null } })).toBe(1);
-   await M.revokeAppGrant({}, { appRef: f.app.id, workerRef: f.worker.id, name: wire }, person());
-   expect((await db.appGrant.findUniqueOrThrow({ where: { id: row.id } })).revokedAt).not.toBeNull();
+  it(`${wire}: the retired AppGrant name is refused at the mutation without creating a row`, async () => {
+   await expect(grant(wire)).rejects.toMatchObject({ extensions: { code: 'BAD_USER_INPUT' } });
+   expect(await db.appGrant.count({ where: { appId: f.app.id, name: stored } })).toBe(0);
   });
   it(`${wire}: the database accepts the new closed-list value`, async () => {
    await expect(db.appGrant.create({ data: { appId: f.app.id, granteeWorkerId: f.worker.id, name: stored, grantedBy: f.holder.id } })).resolves.toMatchObject({ name: stored, grantedBy: f.holder.id });
   });
   for (const claim of [undefined, { kind: 'LIVE_CHAT', ref: 'client-chat:turn-1' }]) {
    it(`${wire}: worker cannot give itself a grant (${claim ? 'claimed instruction' : 'no instruction'})`, async () => {
-    await expect(grant(wire, person({ sessionId: f.session.id }), { instruction: claim })).rejects.toMatchObject({ extensions: { code: 'APP_GRANT_FORBIDDEN' } });
+    await expect(grant(wire, person({ sessionId: f.session.id }), { instruction: claim })).rejects.toMatchObject({ extensions: { code: 'BAD_USER_INPUT' } });
     expect(await db.appGrant.count({ where: { appId: f.app.id } })).toBe(0);
    });
   }
-  it(`${wire}: real GraphQL enum input/output round-trips the stored name`, async () => {
+  it(`${wire}: GraphQL no longer accepts the retired enum value`, async () => {
    const server = new ApolloServer<Context>({ typeDefs, resolvers });
    try {
-    const result = await server.executeOperation({ query: `mutation($a:String!,$w:String!){grantApp(appRef:$a,workerRef:$w,name:${wire}){name revokedAt}}`, variables: { a: f.app.id, w: f.worker.id } }, { contextValue: person() });
-    expect(result.body.kind).toBe('single');
+    const result = await server.executeOperation({ query: `mutation($a:String!,$w:String!){grantApp(appRef:$a,workerRef:$w,name:${wire}){name}}`, variables: { a: f.app.id, w: f.worker.id } }, { contextValue: person() });
     if (result.body.kind !== 'single') throw new Error('Expected one response');
-    expect(result.body.singleResult.errors).toBeUndefined();
-    expect(result.body.singleResult.data).toMatchObject({ grantApp: { name: wire, revokedAt: null } });
+    expect(result.body.singleResult.errors?.[0].extensions?.code).toBe('GRAPHQL_VALIDATION_FAILED');
    } finally { await server.stop(); }
   });
+
  }
- for (const [wire] of names) it(`${wire}: does not grant ticker subscriptions or broadcast wakes`, async () => {
-  await grant(wire);
+ for (const [wire, stored] of names) it(`${wire}: a retained legacy row does not grant ticker subscriptions or broadcast wakes`, async () => {
+  await db.appGrant.create({ data: { appId: f.app.id, granteeWorkerId: f.worker.id, name: stored, grantedBy: f.holder.id } });
   const target = await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, appId: f.app.id, agentId: f.agent.id, name: 'OtherWorker', slug: 'other-worker' } });
   const ticker = await M.createTicker({}, { appRef: f.app.id, input: { name: 'Ticker', cadenceSeconds: 600 } }, person());
   const workerCtx = person({ sessionId: f.session.id });
@@ -111,8 +106,8 @@ describe('#3308 staged grant-name provisioning', () => {
  it('the existing ticker grant remains supported', async () => {
   expect((await grant('TICKER_SUBSCRIBE_WORKERS')).name).toBe('ticker.subscribe-workers');
  });
- it('PR B preserves member-add for a worker with its own new grant', async () => {
-  await grant('APP_MEMBERS');
-  await expect(M.ensureAppMember({}, { appRef: f.app.id, userRef: f.target.id, role: 'owner' }, person({ sessionId: f.session.id }))).resolves.toMatchObject({ userId: f.target.id, role: 'owner' });
+ it('#6159: a retained legacy member row does not authorize member-add', async () => {
+  await db.appGrant.create({ data: { appId: f.app.id, granteeWorkerId: f.worker.id, name: 'app.members', grantedBy: f.holder.id } });
+  await expect(M.ensureAppMember({}, { appRef: f.app.id, userRef: f.target.id, role: 'owner' }, person({ sessionId: f.session.id }))).rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } });
  });
 });

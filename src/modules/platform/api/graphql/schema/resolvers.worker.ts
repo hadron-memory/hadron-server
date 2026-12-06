@@ -173,7 +173,7 @@ async function requireWorkerStaffAccess(ctx: Context, app: AppRow): Promise<void
 
 /** #3308: opt-in narrowing at staffing doors only; no-op updateWorker keeps requireWorkerStaffAccess. */
 async function admitWorkerStaffAct(
-  ctx: Context, scope: AppRow, instruction?: ActInstruction | null, expected?: StaffActAdmission, lock = false,
+  ctx: Context, scope: AppRow, instruction?: ActInstruction | null, expected?: StaffActAdmission, lock = false, spend = true,
 ): Promise<StaffActAdmission> {
   const app = await ctx.db.app.findUniqueOrThrow({ where: { id: scope.id } });
   // #3977: reach is decided before any step that differs for an existing App (a deleted App is unreachable).
@@ -193,7 +193,7 @@ async function admitWorkerStaffAct(
       }
       return true;
     }, readActInstruction, forbidden,
-    { name: 'workers.staff', lock });
+    { name: 'workers.staff', lock, spend });
   if (expected && !sameActPrincipal(expected, admission)) throw forbidden();
   return admission;
 }
@@ -1945,7 +1945,7 @@ export const workerQueries = {
         let admission = await admitWorkerStaffAct(txCtx, app, instruction, initial);
         // Caller/grant locks only: never the target worker or the delete's MVCC fence.
         await lockStaffingAct(tx, app, admission, ctx.sessionId);
-        admission = await admitWorkerStaffAct(txCtx, app, instruction, admission, true);
+        admission = await admitWorkerStaffAct(txCtx, app, instruction, admission, true, false);
         const current = await tx.worker.findUnique({ where: { id: worker.id } });
         if (!current) throw new GraphQLError('Worker not found.', { extensions: { code: 'WORKER_NOT_FOUND' } });
         if (await miscastHasReferences(tx, current)) {
@@ -2179,7 +2179,7 @@ export const workerQueries = {
     }, async (tx, txCtx) => {
       const ctx = txCtx;
       await lockStaffingAct(tx, app, admission, ctx.sessionId);
-      admission = await admitWorkerStaffAct(txCtx, app, args.instruction, admission, true);
+      admission = await admitWorkerStaffAct(txCtx, app, args.instruction, admission, true, false);
 
       const { appId, agent, workerRole, requestedName, choice, reportingHeadId } = await resolveCastTarget(
         ctx,

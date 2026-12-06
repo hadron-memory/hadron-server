@@ -69,7 +69,15 @@ const createdSince = <T extends { id: string }>(before: T[], after: T[]): T[] =>
 };
 const grantName = (door: Door) => (door === 'add' || door === 'remove' || door === 'leave' ? 'APP_MEMBERS' : 'WORKERS_STAFF');
 const storedName = (door: Door) => (grantName(door) === 'APP_MEMBERS' ? 'app.members' : 'workers.staff');
-const give = (door: Door, workerId = f.worker.id) => M.grantApp({}, { appRef: f.app.id, workerRef: workerId, name: grantName(door) }, ctx());
+const give = async (door: Door, workerId = f.worker.id, action = storedName(door)) => {
+  const { ensureTestAction, insertGrantUnguarded, raw, DB_NOW } = await import('../../../lib/grants/grantFixtures3668.js');
+  await ensureTestAction(action);
+  const id = await insertGrantUnguarded({ appId: f.app.id, userId: f.holder.id } as never, {
+    user_id: null, worker_id: workerId, action, action_values: {}, max_uses: null,
+    activated_at: raw(DB_NOW), verification_kind: 'passkey', verified_by: f.holder.id, issuer_user_id: f.holder.id,
+  });
+  return { id };
+};
 /**
  * What each door acts on, by KIND (#4740 N7, F1). The grantee-site pins put a live grant on the BYSTANDER, a worker, and read a refusal
  * as the grantee predicate alone; that holds only while no door names that worker. A door names a worker by id (retire, delete,
@@ -156,18 +164,13 @@ describe('#3347 each locked grant predicate is isolated (name, grantee)', () => 
   for (const door of DOORS) {
     for (const site of ['name', 'grantee'] as const) {
       it(`${door}: a live grant differing only in ${site} cannot stand in for the revoked one at the locked check`, async () => {
-        await give(door);
+        const original = await give(door);
         const replacementName = storedName(door) === 'app.members' ? 'workers.staff' : 'app.members';
-        const { client, fired } = hookQuery(/FROM app_grants[\s\S]*FOR SHARE/, async (tx) => {
-          // The precheck and every unlocked read already passed on the real grant. Immediately before the LOCKED grant read,
-          // revoke it and leave exactly one live grant that differs from it in ONE predicate.
-          await tx.appGrant.updateMany({ where: { appId: f.app.id, granteeWorkerId: f.worker.id, revokedAt: null }, data: { revokedAt: new Date() } });
-          await tx.appGrant.create({ data: {
-            appId: f.app.id,
-            granteeWorkerId: site === 'grantee' ? f.bystander.id : f.worker.id,
-            name: site === 'name' ? replacementName : storedName(door),
-            grantedBy: f.holder.id,
-          } });
+        await give(door, site === 'grantee' ? f.bystander.id : f.worker.id, site === 'name' ? replacementName : storedName(door));
+        const { client, fired } = hookQuery(/FROM grants g[\s\S]*FOR UPDATE/, async (tx) => {
+          // Revoke the original immediately before the final locked read. The only
+          // other live grant differs at exactly the named holder or action site.
+          await tx.grant.update({ where: { id: original.id }, data: { revokedAt: new Date(), revokedBy: f.holder.id } });
         }, 'before');
         const before = await snapshot();
         const bystander = await bystanderRow();

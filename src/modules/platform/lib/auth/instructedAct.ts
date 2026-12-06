@@ -1,13 +1,16 @@
 import { currentActor } from '../../../../shared/lib/requestActor.js';
 import { isRefusedPrincipal } from '../../../auth/lib/auth/requestPrincipal.js';
 import type { Context } from '../../../core/api/graphql/schema/resolvers.helpers.js';
+import { coverableAction, findCoveringGrants, spendGrant } from '../grants/cover.js';
+import { managesApp, lockAppManagerMemberships } from './appManagement.js';
+import type { Prisma } from '../../../../generated/prisma/index.js';
 
 export type ActInstruction = { kind: 'TEAM_CHAT_MESSAGE' | 'TASK' | 'LIVE_CHAT'; ref: string };
 export type ActAdmission =
   | { kind: 'person'; userId: string }
   | { kind: 'instructed-worker'; userId: string; workerId: string; agentId: string | null; instruction: ActInstruction };
 /** #3308: only staffing/member doors opt into this own-worker grant arm. */
-export type HeadlessActGrant = { name: 'workers.staff' | 'app.members'; lock?: boolean };
+export type HeadlessActGrant = { name: 'workers.staff' | 'app.members'; lock?: boolean; spend?: boolean };
 export type StaffActAdmission = ActAdmission | {
   kind: 'granted-worker'; userId: string; workerId: string; agentId: string | null; grantId: string;
 };
@@ -73,20 +76,50 @@ export async function requireInstructedAct(
   }
   if (!session?.workerId || session.appId !== appId || (!instruction && !grant)) throw refuse();
   const worker = await ctx.db.worker.findUnique({
-    where: { id: workerId }, select: { appId: true, heldByUserId: true, retiredAt: true },
+    where: { id: workerId }, select: { appId: true, agentId: true, heldByUserId: true, retiredAt: true },
   });
   if (!worker || worker.appId !== appId || worker.retiredAt || worker.heldByUserId !== ctx.userId) throw refuse();
   if (!instruction) {
     if (!grant) throw refuse();
-    // Final callers request the row lock only AFTER their canonical Worker locks. Grant revocation uses
-    // Worker -> grant too; no stale request cache or another worker's grant can authorize this transaction.
-    const rows = grant.lock
-      ? await ctx.db.$queryRaw<Array<{ id: string }>>`SELECT id FROM app_grants
-          WHERE app_id = ${appId} AND grantee_worker_id = ${workerId} AND name = ${grant.name}
-            AND revoked_at IS NULL FOR SHARE`
-      : await ctx.db.appGrant.findMany({ where: { appId, granteeWorkerId: workerId, name: grant.name, revokedAt: null }, select: { id: true } });
-    if (rows.length !== 1 || !(await allowsHolder())) throw refuse();
-    return { kind: 'granted-worker', userId: ctx.userId!, workerId, agentId: session.agentId, grantId: rows[0]!.id };
+    const action = coverableAction(grant.name);
+    const args = { appId, action, workerId, roleAgentId: worker.agentId, values: {}, order: 'ACTIVATED' as const };
+    // Peek the possible signers before taking grant locks. Final admission fences their
+    // user and membership rows before the grant, so a concurrent loss of authority
+    // cannot pass the check then commit ahead of this act.
+    const peek = await findCoveringGrants(ctx.db, args);
+    const app = await ctx.db.app.findFirst({ where: { id: appId, deletedAt: null },
+      select: { id: true, organizationId: true, ownerUserId: true } });
+    if (!app) throw refuse();
+    const holders = await ctx.db.grant.findMany({ where: { id: { in: peek.map((g) => g.id) } },
+      select: { id: true, agentId: true, issuerUserId: true } });
+    if (grant.lock) {
+      const tx = ctx.db as Prisma.TransactionClient;
+      const issuerIds = [...new Set(holders.filter((g) => g.agentId && g.issuerUserId).map((g) => g.issuerUserId!))].sort();
+      for (const id of issuerIds) {
+        await tx.$queryRaw`SELECT id FROM users WHERE id = ${id} FOR SHARE`;
+        await lockAppManagerMemberships(tx, id, app);
+      }
+    }
+    const candidates = grant.lock ? await findCoveringGrants(ctx.db, { ...args, lock: 'UPDATE' }) : peek;
+    const byId = new Map(holders.map((g) => [g.id, g]));
+    const lockedHolders = grant.lock ? new Map((await ctx.db.grant.findMany({
+      where: { id: { in: candidates.map((g) => g.id) } },
+      select: { id: true, agentId: true, issuerUserId: true },
+    })).map((g) => [g.id, g])) : byId;
+    for (const candidate of candidates) {
+      const row = byId.get(candidate.id);
+      if (!row) continue; // a new candidate was not among the fenced signers
+      const current = lockedHolders.get(candidate.id);
+      if (!current || current.agentId !== row.agentId || current.issuerUserId !== row.issuerUserId) continue;
+      if (row.agentId) {
+        const user = row.issuerUserId && await ctx.db.user.findFirst({ where: { id: row.issuerUserId, deletedAt: null }, select: { id: true, roles: true } });
+        if (!user || !(await managesApp({ db: ctx.db, userId: user.id, roles: user.roles }, app))) continue;
+      }
+      if (!(await allowsHolder())) throw refuse();
+      if (grant.lock && grant.spend !== false) await spendGrant(ctx.db as Prisma.TransactionClient, candidate.id, { appId, workerId, sessionId: ctx.sessionId ?? null }, refuse);
+      return { kind: 'granted-worker', userId: ctx.userId!, workerId, agentId: session.agentId, grantId: candidate.id };
+    }
+    throw refuse();
   }
   if (!(await allowsHolder())) throw refuse();
   return {
