@@ -19,6 +19,9 @@ export interface AuthRequest extends AuthContext {
   db: PrismaClient;
 }
 
+/** `C` without its request memos (every key that ends in `Cache`): what {@link withoutRequestCaches} returns. */
+export type WithoutRequestCaches<C> = { [K in keyof C as K extends `${string}Cache` ? never : K]: C[K] };
+
 /**
  * A copy of the context with EVERY request memo removed (each `*Cache` key), so
  * a gate asked on it reflects the database as it is now rather than replaying
@@ -32,9 +35,12 @@ export interface AuthRequest extends AuthContext {
  * timeout (#1360 review: 8 concurrent rule updates did exactly that).
  *
  * Generic over the context it is given, so a caller that holds a larger context (`core`'s `Context`) gets that
- * type back.
+ * context's own fields back. The return type is {@link WithoutRequestCaches}: it has no `*Cache` key, because the
+ * copy has none. For a context whose memos are all optional (every one of `Context`'s is) that type is assignable
+ * back to the context's own type, so such a caller is unchanged; a context that REQUIRED a memo would not be, and
+ * the compiler says so instead of the return type promising a field this function removed.
  */
-export function withoutRequestCaches<C extends AuthRequest>(ctx: C, db?: Prisma.TransactionClient): C {
-  const fresh = Object.fromEntries(Object.entries(ctx).filter(([k]) => !k.endsWith('Cache'))) as C;
+export function withoutRequestCaches<C extends AuthRequest>(ctx: C, db?: Prisma.TransactionClient): WithoutRequestCaches<C> {
+  const fresh = Object.fromEntries(Object.entries(ctx).filter(([k]) => !k.endsWith('Cache'))) as WithoutRequestCaches<C>;
   return db ? { ...fresh, db: db as PrismaClient } : fresh;
 }
