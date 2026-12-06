@@ -124,6 +124,7 @@ src/modules/analytics/api/graphql/schema/resolvers.accountUsageIncomplete3842.te
 src/modules/analytics/api/graphql/schema/resolvers.accountUsageProjection3820.test.ts	analytics
 src/modules/analytics/api/graphql/schema/resolvers.accountUsageProjection5510.test.ts	analytics
 src/modules/analytics/api/graphql/schema/resolvers.accountUsageProjectionKeyTx3907.test.ts	analytics
+src/modules/analytics/api/graphql/schema/resolvers.query.usage.ts	analytics
 src/modules/analytics/api/graphql/schema/resolvers.teamSpaceHelperTenant95.test.ts	analytics
 src/modules/analytics/api/graphql/schema/resolvers.usageActivity.test.ts	analytics
 src/modules/analytics/api/graphql/schema/resolvers.usageActivityRollup2719.test.ts	analytics
@@ -1832,6 +1833,7 @@ src/modules/platform/api/graphql/schema/resolvers.mutation.appMemory.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.mutation.bootPromptPointer.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.mutation.chat.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.mutation.compileBootPrompt.ts	platform
+src/modules/platform/api/graphql/schema/resolvers.mutation.googleDoc.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.mutation.homeAssistant.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.mutation.importNode.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.mutation.mcp.ts	platform
@@ -1876,6 +1878,7 @@ src/modules/platform/api/graphql/schema/resolvers.query.chat.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.query.homeAssistant.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.query.mcp.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.query.resendSender.ts	platform
+src/modules/platform/api/graphql/schema/resolvers.query.runNode.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.query.session.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.query.skill.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.query.slack.ts	platform
@@ -3530,6 +3533,7 @@ src/shared/test/teamEventHorizonGate6101.test.ts	shared
 src/shared/test/umbrellaProject.ts	shared
 src/tools/gh/api/graphql/schema/resolvers.edgeGitMirror430.test.ts	tools/gh
 src/tools/gh/api/graphql/schema/resolvers.githubFields2574.test.ts	tools/gh
+src/tools/gh/api/graphql/schema/resolvers.mutation.gitMirror.ts	tools/gh
 src/tools/gh/api/graphql/schema/resolvers.projectionPaths.test.ts	tools/gh
 src/tools/gh/api/graphql/schema/resolvers.rootCreationStorage.test.ts	tools/gh
 src/tools/gh/api/ready2998.test.ts	tools/gh

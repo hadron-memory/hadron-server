@@ -37,6 +37,7 @@ import {
   type UsageActivityBucketSize,
 } from '../../../../analytics/lib/usageActivity.js';
 import { memoryQueries } from '../../../../core/api/graphql/schema/resolvers.query.memory.js';
+import { usageQueries } from '../../../../analytics/api/graphql/schema/resolvers.query.usage.js';
 import { agentQueries } from './resolvers.query.agent.js';
 
 const SPAN_MIN = 1;
@@ -188,7 +189,7 @@ const WIDGET_DATA_PROVIDERS = new Map<
       const to = new Date();
       const from = new Date(to.getTime() - windowDays * 86_400_000);
       try {
-        const buckets = await memoryQueries.usageActivity(
+        const buckets = await usageQueries.usageActivity(
           null,
           {
             from: from.toISOString(),
