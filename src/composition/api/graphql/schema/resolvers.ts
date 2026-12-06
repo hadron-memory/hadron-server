@@ -124,7 +124,7 @@ import { gitMirrorMutations } from '../../../../tools/gh/api/graphql/schema/reso
 import { reviewQualityQueries } from '../../../../modules/proj/api/graphql/schema/resolvers.reviewQuality.js';
 import { memoryConfigMutations, memoryConfigQueries, memoryConfigFieldResolvers } from '../../../../modules/core/api/graphql/schema/resolvers.memoryConfig.js';
 import { memoryConfigApplyMutations } from '../../../../modules/core/api/graphql/schema/resolvers.memoryConfigApply.js';
-import { nodeApprovalFieldResolvers, nodeApprovalMutations, nodeApprovalQueries } from '../../../../modules/core/api/graphql/schema/resolvers.nodeApproval.js';
+import { nodeApprovalFieldResolvers, nodeApprovalMutations, nodeApprovalQueries, nodeMintMutations } from '../../../../modules/core/api/graphql/schema/resolvers.nodeApproval.js';
 import { contentValidationReportMutations } from '../../../../modules/core/api/graphql/schema/resolvers.contentValidationReport.js';
 import { nodeAttributionFieldResolvers } from '../../../../modules/core/api/graphql/schema/resolvers.nodeAttribution.js';
 import { agentExtendedByFieldResolvers } from '../../../../modules/platform/api/graphql/schema/resolvers.agentExtendedBy.js';
@@ -136,7 +136,6 @@ import { questionFieldResolvers, questionMutations, questionQueries } from '../.
 import { specDocumentQueries } from '../../../../modules/specs/api/graphql/schema/resolvers.specDocument.js';
 import { retireSpecMutations } from '../../../../modules/specs/api/graphql/schema/resolvers.mutation.retireSpec.js';
 import {
-  specCorpusMintMutations,
   specCorpusMutations,
   specCorpusQueries,
   specCorpusRenumberMutations,
@@ -370,7 +369,7 @@ export const resolvers = {
     ...specCorpusMutations,
     ...retireSpecMutations,
     ...specCorpusRenumberMutations,
-    ...specCorpusMintMutations,
+    ...nodeMintMutations,
     ...nodeApprovalMutations,
     ...contentValidationReportMutations,
     ...signingMutations,
