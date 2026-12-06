@@ -12,7 +12,7 @@
 
 | Kind | Per | Counts |
 |---|---|---|
-| `import` | source file | the files it imports from a folder its own folder may not import (the report's "break the allowed order"; type-only imports included) |
+| `import` | source file | the files it imports from a folder its own folder may not import (the report's "break the allowed order" rule; type-only imports included. Today the sum is the report's number; the two can differ, because the report reads lines and the check reads code) |
 | `test-import` | test file | the source files it imports from a folder its own folder may not import. Free: `composition` (the assembled server), test helpers (a `test`, `testdata`, `fixtures` or `__fixtures__` directory), other test files |
 | `test-mock` | test file | the source files of another module it replaces with `vi.mock` or `vi.doMock`. `shared` and `composition` are not modules and are not counted |
 
@@ -27,7 +27,7 @@
 
 Limits. A count is of imported files, not of statements, and says nothing about which ones: a file that drops one tie and gains another keeps its count. The files are read as text, as code only: an import or a `vi.mock` written in a comment, a string, a template or a regular expression is not a tie, and a statement counts wherever on its line it starts. Read are `import`, `export … from`, `import()`, `require()`, `vi.mock` and `vi.doMock` with a relative path given as a plain string; a mock or an import built another way is not seen. Not read at all, and none exists today: a file outside every module folder or under a `generated` directory, `.tsx`, `.mts` and `.cts` files, and a file reached through a symlink. Not counted yet: transactions that write two modules' tables (`report-transactions.mjs` needs an install), reads and writes of another module's tables, and state a process keeps that no module declares.
 
-The check runs in the `Module Boundaries` workflow on pull requests and on merge-queue entries. It is not a required check yet; making it one is a change to the `main` ruleset. Nothing in the test suite compares the tree with the stored numbers, so the required `test` job cannot fail on a count either. What the suite does hold (`check-boundaries.test.ts`) is the reading: the scanner must find the imports and mocks the TypeScript parser finds in every file, so a form it misreads fails there and not as a wrong count.
+The check runs in the `Module Boundaries` workflow on pull requests and on merge-queue entries. It is not a required check yet; making it one is a change to the `main` ruleset. Nothing in the test suite compares the tree with the stored numbers or with the report's number, so the required `test` job cannot fail on a count either. What the suite does hold (`check-boundaries.test.ts`) is the reading: the scanner must find the imports and mocks the TypeScript parser finds in every file, so a form it misreads fails there and not as a wrong count.
 
 # The table owners
 

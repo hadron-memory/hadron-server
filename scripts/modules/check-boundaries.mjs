@@ -8,8 +8,9 @@
 //
 // Three kinds of count, each per file:
 //   import       a source file: the files it imports from a folder its own folder may not import (`ALLOWED` in
-//                `report-boundaries.mjs`; one per importing and imported file, type-only imports included). The sum is
-//                the report's "break the allowed order" number.
+//                `report-boundaries.mjs`; one per importing and imported file, type-only imports included). It is the
+//                report's "break the allowed order" rule, and today the sum is the report's number; the two
+//                can differ, because the report reads lines and this check reads code.
 //   test-import  a test file (`*.test.ts`, `*.test.mjs`): the source files it imports from a folder its own folder may
 //                not import. `composition` (the assembled server) and test helpers (a `test`, `testdata`, `fixtures` or
 //                `__fixtures__` directory) are free, and so are other test files.
@@ -53,8 +54,17 @@ const HEADER = 'kind\tfile\tcount';
 // stay, and so does a template's `${ … }`, whose inside is code again). Offsets and line breaks are unchanged, so a
 // specifier found on the mask is read from the original text at the same place.
 
+// A `/` is a division after a value and opens a regular expression anywhere else. What counts as a value:
+//   an identifier or a number, but not a keyword that takes an operand (`return /re/`), unless the keyword is a
+//     property name (`x.return / 2`);
+//   a literal; `]`; a postfix `++`, `--` or TypeScript's `!` (`n++ / 2`, `total! / 2`);
+//   `)`, unless it closes the head of `if`, `while`, `for` or `with`: there a statement follows (`if (x) /re/.test(s)`).
+// `}` is read as the end of a block, so `/` after it opens a regular expression; an object literal divided by something
+// (`x = {} / 2`) would be misread. The suite holds the whole reading against the compiler's parser on every file.
 /** Keywords after which a `/` starts a regular expression, not a division. */
 const REGEX_AFTER_WORD = new Set(['return', 'typeof', 'instanceof', 'in', 'of', 'new', 'delete', 'void', 'throw', 'case', 'do', 'else', 'yield', 'await']);
+/** Keywords whose parenthesis is a statement's head: what follows the `)` is a statement, not an operand. */
+const HEAD_KEYWORD = new Set(['if', 'while', 'for', 'with']);
 const IDENT_CHAR = /[\w$]/;
 
 export function maskCode(text) {
@@ -65,8 +75,13 @@ export function maskCode(text) {
   };
   /** One entry per open template literal: the depth of `{` inside its current `${ … }`, or -1 while in its text. */
   const templates = [];
-  /** The last significant code: '' (start), 'value' (an identifier, a number, `)` or `]`), or 'operator'. */
+  /** The last significant code: '' (start), 'value' (see above) or 'operator'. */
   let last = '';
+  /** The last significant code when it was a word, else ''; and whether a `.` stood directly before the current one. */
+  let word = '';
+  let afterDot = false;
+  /** One entry per open `(`: true when it is the head of `if`, `while`, `for` or `with`. */
+  const parens = [];
   let i = 0;
   const templateText = (from) => {
     // `from` is the first character of template text; returns the index after the closing backtick or after `${`.
@@ -97,11 +112,13 @@ export function maskCode(text) {
       if (k < 0) k = n;
       blank(i, k);
       i = k;
+      continue; // a comment changes nothing about what came before it
     } else if (c === '/' && d === '*') {
       let k = text.indexOf('*/', i + 2);
       k = k < 0 ? n : k + 2;
       blank(i, k);
       i = k;
+      continue;
     } else if (c === "'" || c === '"') {
       let k = i + 1;
       while (k < n && text[k] !== c && text[k] !== '\n') k += text[k] === '\\' ? 2 : 1;
@@ -141,13 +158,35 @@ export function maskCode(text) {
     } else if (IDENT_CHAR.test(c)) {
       let k = i + 1;
       while (k < n && IDENT_CHAR.test(text[k])) k++;
-      last = REGEX_AFTER_WORD.has(text.slice(i, k)) ? 'operator' : 'value';
+      const name = text.slice(i, k);
+      last = !afterDot && REGEX_AFTER_WORD.has(name) ? 'operator' : 'value';
+      word = afterDot ? '' : name;
+      afterDot = false;
       i = k;
-    } else {
-      if (c === ')' || c === ']') last = 'value';
-      else if (!/\s/.test(c)) last = 'operator';
+      continue;
+    } else if (/\s/.test(c)) {
       i++;
+      continue;
+    } else if ((c === '+' || c === '-') && d === c) {
+      // `++` and `--`: postfix after a value, and then still a value
+      if (last !== 'value') last = 'operator';
+      i += 2;
+    } else if (c === '!' && last === 'value') {
+      i++; // TypeScript's postfix `!`: still a value (in `a != b` the `=` that follows is the operator)
+    } else {
+      if (c === '(') {
+        parens.push(HEAD_KEYWORD.has(word));
+        last = 'operator';
+      } else if (c === ')') last = parens.pop() ? 'operator' : 'value';
+      else last = c === ']' ? 'value' : 'operator';
+      afterDot = c === '.';
+      word = '';
+      i++;
+      continue;
     }
+    // every branch that falls through here ended on something that is neither a word nor a `.`
+    word = '';
+    afterDot = false;
   }
   return out.join('');
 }

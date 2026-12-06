@@ -2,10 +2,10 @@
  * #6153: the module boundary check. The counts per file may only fall. A fixture tree pins the counting rules and the
  * three verdicts (holds, rose, stale), and fixture texts pin what is code and what is not.
  *
- * Two tests read the real tree, and neither can fail on a COUNT: the check is not a required check, and this suite
- * runs in the required `test` job, so it must not compare the tree with the stored numbers (that is the workflow
- * step's work). What they hold is the READING: the scanner finds the imports and mocks the compiler's parser finds in
- * every file, and the `import` total is the report's own number.
+ * One test reads the real tree, and it cannot fail on a COUNT: the check is not a required check, and this suite runs
+ * in the required `test` job, so it must not compare the tree with the stored numbers (that is the workflow step's
+ * work) nor with the report's number. What it holds is the READING: the scanner finds the imports and mocks the
+ * compiler's parser finds in every file.
  */
 import { describe, expect, it } from 'vitest';
 import { spawnSync } from 'node:child_process';
@@ -105,6 +105,21 @@ describe('#6153 module boundary check', () => {
     expect(tiesOf("const q = a / b; const s = '/'; import './a.js';\n")).toEqual({ imports: ['./a.js'], mocks: [] });
     // a brace inside `${ … }` does not end it: what follows the object is still code
     expect(tiesOf("const t = `${[{ a: 1 }, await import('./a.js')]} import('./text.js')`;\n")).toEqual({ imports: ['./a.js'], mocks: [] });
+    // after the head of `if`, `while`, `for` or `with` a statement follows, so `/` opens a regular expression there;
+    // after any other `)` it divides
+    expect(tiesOf("if (x) /'/.test(s); import './a.js';\nwhile (y) /\"/.exec(s); import './b.js';\nfor (const z of zs) /`/.test(z); import './c.js';\n").imports).toEqual(['./a.js', './b.js', './c.js']);
+    expect(tiesOf("const r = fn(a) / 2; const s = '/'; import './a.js';\nconst t = (await get()) / n; const u = \"/\"; import './b.js';\n").imports).toEqual(['./a.js', './b.js']);
+    // a property named like a head keyword is not one, and a comment between the keyword and its `(` changes nothing
+    expect(tiesOf("const r = obj.if(a) / 2; const s = '/'; import './a.js';\nif /* c */ (x) /'/.test(s); import './b.js';\n").imports).toEqual(['./a.js', './b.js']);
+    // a postfix `++`, `--` or `!` leaves a value, so `/` divides; a keyword that is a property name is a value too
+    expect(tiesOf("const a = n++ / 2; const s = '/'; import './a.js';\nconst b = m-- / 2; const t = '/'; import './b.js';\nconst c = total! / 2; const u = '/'; import './c.js';\nconst d = gen.return / 2; const v = '/'; import './d.js';\n").imports).toEqual([
+      './a.js',
+      './b.js',
+      './c.js',
+      './d.js',
+    ]);
+    // and the operator forms still open a regular expression
+    expect(tiesOf("const a = x !== /'/.test(s); import './a.js';\nconst b = !/'/.test(s); import './b.js';\nconst c = () => { return /'/.test(s); }; import './c.js';\n").imports).toEqual(['./a.js', './b.js', './c.js']);
     // `//` inside a string is not a comment
     expect(tiesOf("const u = 'http://host/x'; import './a.js';\n")).toEqual({ imports: ['./a.js'], mocks: [] });
     // the mask keeps every offset and line break
@@ -317,10 +332,18 @@ describe('#6153 module boundary check', () => {
     expect(mocks).toBeGreaterThan(1500);
   }, 120_000);
 
-  it("the import total is the report's number", () => {
-    const { counts } = countTree(REPO_ROOT);
-    const importTotal = [...counts].filter(([k]) => k.startsWith('import\t')).reduce((n, [, c]) => n + c, 0);
-    expect(importTotal).toBe(buildReport(REPO_ROOT).notAllowed);
+  it('reads more than the report where the report reads lines: the two numbers are not held equal', () => {
+    // The report's scanner takes a static statement only at the start of a line; the check takes it wherever it starts.
+    // So the check can count a tie the report does not print, and no test may require the two totals to be equal: on
+    // the real tree that would put a boundary outcome into the required `test` job.
+    const root = fixture({ ...TREE, 'src/modules/core/lib/late.ts': "export const x = 1; import '../../platform/lib/app.js';\n" });
+    try {
+      const checked = [...countTree(root).counts].filter(([k]) => k.startsWith('import\t')).reduce((n, [, c]) => n + c, 0);
+      expect(checked).toBe(3);
+      expect(buildReport(root).notAllowed).toBe(2);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
     expect(KINDS).toEqual(['import', 'test-import', 'test-mock']);
   });
 });
