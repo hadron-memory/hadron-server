@@ -1,19 +1,34 @@
 name: Module Boundaries
 
-# #6153 phase P0, REPORTING ONLY. Prints, as the job summary, the imports that cross a module folder (`src/modules/*`,
-# `src/shared`, `src/composition`, `src/tools/gh`), how many break the allowed order, the files per folder, and where
-# `scripts/modules/map.tsv` and the tree disagree. It does not fail on any of those: the script exits 0 whatever it
-# counts, and 2 only when the tree cannot be read. It becomes a gate when phase P2 of #6153 exits, not before.
+# #6153. Two steps over the checked-out tree. The report is plain Node with no install
+# (`scripts/modules/report-boundaries.test.ts` holds its text scanner against the TypeScript parser). The check reads
+# files with the TypeScript parser itself, so the job installs the dependencies before it, without running any
+# package's install script (`--ignore-scripts`): the parser needs none.
 #
-# No install: the script is plain Node and scans text (`scripts/modules/report-boundaries.test.ts` holds it against the
-# TypeScript parser). No `paths:` filter: any file under `src/` can add an import, and the run takes seconds.
+# 1. The REPORT, as the job summary: the imports that cross a module folder (`src/modules/*`, `src/shared`,
+#    `src/composition`, `src/tools/gh`), how many break the allowed order, the files per folder, and where
+#    `scripts/modules/map.tsv` and the tree disagree. It never fails on what it counts (exit 2 only when the tree cannot
+#    be read).
+# 2. The CHECK (`scripts/modules/check-boundaries.mjs`): the counts per file in `scripts/modules/boundary-baseline.tsv`
+#    may only fall. It fails when a file gains an import against the order, when a test gains an import of a module
+#    above its own or a `vi.mock` of another module's file, and when a stored number is higher than the tree (lower it:
+#    `--lower`). What to do instead of a new tie is in `scripts/modules/README.md` and in the failure text.
+#
+# It listens to `merge_group` so that two pull requests that each hold are also judged together on the merged tree.
+# NOT a required check yet: making it one is a change to the `main` ruleset (Holger's ruling of 2026-12-05 on #6153:
+# required from the day the team resumes). Until then a red run here does not block a merge; it is a finding to fix.
+#
+# No `paths:` filter: any file under `src/` can add an import. The report and the check take seconds; the install is
+# the rest of the run.
 
 on:
   pull_request:
+  merge_group:
 
+# A queue entry (merge_group) has no PR number, so it gets its own group and is never cancelled; see CLAUDE.md, Merge notes (#4819).
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -21,7 +36,7 @@ permissions:
 jobs:
   module-boundaries:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
 
@@ -30,3 +45,17 @@ jobs:
           node scripts/modules/report-boundaries.mjs > report.md
           cat report.md >> "$GITHUB_STEP_SUMMARY"
           head -n 3 report.md
+
+      # The check reads files with the `typescript` package's parser. No `version:`: read from package.json
+      # `packageManager`. No install script runs.
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'pnpm'
+
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+
+      - name: Check that no count rose
+        run: node scripts/modules/check-boundaries.mjs
