@@ -9,9 +9,32 @@ import { requireAgentAccess, resolveReadableAgentRef, type Context } from '../..
 type AgentGate = { id: string; organizationId: string | null; ownerUserId: string | null };
 const absent = (e: unknown): boolean => e instanceof AgentNotFoundError;
 
-// Render both user-chosen names as inert text, including in foreign App chats.
-function noticeText(value: string): string {
-  return value.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, '')
+/** The most code points of an Agent name a notice shows (the ticker name's own cap, `TICKER_NAME_MAX`). */
+const NOTICE_NAME_MAX = 100;
+// #6205: bidi controls and default-ignorables that are never part of an emoji sequence.
+const NOTICE_STRIPPED = /[\u202A-\u202E\u2066-\u2069\u200E\u200F\u061C\u200B\u200C\u2060\uFEFF\u00AD\u034F\u180E]/g;
+// U+FE00-FE0F belongs to an emoji sequence only directly after an Extended_Pictographic character; U+200D only directly after
+// or directly before one (the round-2 table of #6205). Anywhere else they are invisible text, so they are stripped.
+const NOTICE_STRAY_SELECTOR = /(?<!\p{Extended_Pictographic})[\uFE00-\uFE0F]/gu;
+const NOTICE_STRAY_ZWJ = /(?<![\p{Extended_Pictographic}\uFE0F])\u200D(?!\p{Extended_Pictographic})/gu;
+// #6205: markdown emphasis, code, strikethrough, inline HTML, tables, escapes and headings, by full-width substitution like the link set.
+const NOTICE_FULL_WIDTH: Record<string, string> = { '*': '＊', '_': '＿', '~': '～', '`': '｀', '<': '＜', '>': '＞', '|': '｜', '\\': '＼', '#': '＃' };
+
+/**
+ * Render a user-chosen name as inert text, including in foreign App chats (#6205, cor:agt:080:25): controls, bidi controls and
+ * invisible code points are stripped (first, so a stripped character cannot rebuild a neutralized one), then the link, mention
+ * and markdown sets are replaced by full-width forms. `truncate` cuts an Agent name to 100 code points plus an ellipsis; the
+ * ticker name is capped by `cleanName` already.
+ */
+export function noticeText(value: string, truncate = false): string {
+  let text = value.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, '')
+    .replace(NOTICE_STRIPPED, '').replace(NOTICE_STRAY_SELECTOR, '').replace(NOTICE_STRAY_ZWJ, '');
+  if (truncate) {
+    const points = [...text];
+    if (points.length > NOTICE_NAME_MAX) text = `${points.slice(0, NOTICE_NAME_MAX).join('')}…`;
+  }
+  return text
+    .replace(/[*_~`<>|\\#]/g, (c) => NOTICE_FULL_WIDTH[c]!)
     .replace(/@/g, '＠').replace(/\./g, '．').replace(/:/g, '：').replace(/\//g, '／')
     .replace(/\[/g, '［').replace(/\]/g, '］').replace(/\(/g, '（').replace(/\)/g, '）');
 }
@@ -53,7 +76,7 @@ async function change(ctx: Context, ref: string, rawName: string, op: AgentManag
     const { postSystemNotice } = await import('../../../../platform/api/graphql/schema/resolvers.teamChat.js');
     for (const { appId } of installs) {
       try {
-        if (!await postSystemNotice(ctx.db, appId, `Role Agent ${noticeText(agentName)} ${add ? 'added' : 'removed'} a ticker subscription: ${noticeText(name)}.`)) {
+        if (!await postSystemNotice(ctx.db, appId, `Role Agent ${noticeText(agentName, true)} ${add ? 'added' : 'removed'} a ticker subscription: ${noticeText(name)}.`)) {
           announcementFailed = true;
         }
       } catch { announcementFailed = true; }
