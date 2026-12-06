@@ -29,34 +29,173 @@
 // Exit codes: 0 = holds, 1 = a count rose or a stored number is stale, 2 = the tree or the baseline could not be read.
 //
 // A file that MOVES takes its ties to a new path: move its row with it (a rise at the new path and a fall at the old
-// one, with the same number, is that case). Text scanning, no install, like the report.
+// one, with the same number, is that case). Text scanning, no install, like the report; unlike the report it reads a
+// file as code (`maskCode`), so a tie written in a comment, a string or a template is not one, and a statement counts
+// wherever on its line it starts. `check-boundaries.test.ts` holds that reading against the compiler's parser on
+// every file of the real tree.
+//
+// Not read (none exists today): a file outside every module folder or under a `generated` directory, `.tsx`, `.mts`
+// and `.cts` files, and a file reached through a symlink.
 
-import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
-import { dirname, join, resolve, sep } from 'node:path';
+import { existsSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ALLOWED, HELPER_DIR_RE, folderOf, importsOf, isSourceTs, isTest, resolveImport, walk } from './report-boundaries.mjs';
+import { ALLOWED, HELPER_DIR_RE, folderOf, isSourceTs, isTest, resolveImport, walk } from './report-boundaries.mjs';
 
 export const KINDS = ['import', 'test-import', 'test-mock'];
 /** Folders that are not modules: replacing one of their files in a test is not replacing another module. */
 const NOT_A_MODULE = new Set(['shared', 'composition']);
 const HEADER = 'kind\tfile\tcount';
 
-// `vi.mock('./x.js', ...)`, `vi.doMock("./x.js")` and the `vi.mock(import('./x.js'), ...)` form.
-const MOCK_RE = /\bvi\s*\.\s*(?:mock|doMock)\s*\(\s*(?:import\s*\(\s*)?(['"])(\.{1,2}\/[^'"\n]+)\1/g;
-const IN_COMMENT_RE = /^\s*(?:\/\/|\/?\*)|(?:^|[^:'"`])\/\//;
-// `vi.mock(import('./x.js'))` names a module to replace; it is not an import of it.
-const MOCK_IMPORT_RE = /(\bvi\s*\.\s*(?:mock|doMock)\s*\(\s*)import\s*\(\s*(['"])[^'"\n]+\2\s*\)/g;
+// ── Reading a file: code only ────────────────────────────────────────────────────────────────────────────────────────
+// A tie is counted only where it is code. `maskCode` returns the text at the same length with everything that is not
+// code blanked: comments whole, and the CONTENTS of string, template and regular-expression literals (their delimiters
+// stay, and so does a template's `${ … }`, whose inside is code again). Offsets and line breaks are unchanged, so a
+// specifier found on the mask is read from the original text at the same place.
 
-/** The relative specifiers a test text replaces with `vi.mock` or `vi.doMock`, comments left out. */
-export function mocksOf(text) {
-  const found = [];
-  for (const m of text.matchAll(MOCK_RE)) {
-    const lineStart = text.lastIndexOf('\n', m.index) + 1;
-    if (IN_COMMENT_RE.test(text.slice(lineStart, m.index))) continue;
-    found.push(m[2]);
+/** Keywords after which a `/` starts a regular expression, not a division. */
+const REGEX_AFTER_WORD = new Set(['return', 'typeof', 'instanceof', 'in', 'of', 'new', 'delete', 'void', 'throw', 'case', 'do', 'else', 'yield', 'await']);
+const IDENT_CHAR = /[\w$]/;
+
+export function maskCode(text) {
+  const out = text.split('');
+  const n = text.length;
+  const blank = (from, to) => {
+    for (let k = from; k < to; k++) if (out[k] !== '\n' && out[k] !== '\r') out[k] = ' ';
+  };
+  /** One entry per open template literal: the depth of `{` inside its current `${ … }`, or -1 while in its text. */
+  const templates = [];
+  /** The last significant code: '' (start), 'value' (an identifier, a number, `)` or `]`), or 'operator'. */
+  let last = '';
+  let i = 0;
+  const templateText = (from) => {
+    // `from` is the first character of template text; returns the index after the closing backtick or after `${`.
+    let k = from;
+    while (k < n) {
+      const c = text[k];
+      if (c === '\\') k += 2;
+      else if (c === '`') {
+        blank(from, k);
+        templates.pop();
+        last = 'value';
+        return k + 1;
+      } else if (c === '$' && text[k + 1] === '{') {
+        blank(from, k);
+        templates[templates.length - 1] = 0;
+        last = 'operator';
+        return k + 2;
+      } else k++;
+    }
+    blank(from, n);
+    return n;
+  };
+  while (i < n) {
+    const c = text[i];
+    const d = text[i + 1];
+    if (c === '/' && d === '/') {
+      let k = text.indexOf('\n', i);
+      if (k < 0) k = n;
+      blank(i, k);
+      i = k;
+    } else if (c === '/' && d === '*') {
+      let k = text.indexOf('*/', i + 2);
+      k = k < 0 ? n : k + 2;
+      blank(i, k);
+      i = k;
+    } else if (c === "'" || c === '"') {
+      let k = i + 1;
+      while (k < n && text[k] !== c && text[k] !== '\n') k += text[k] === '\\' ? 2 : 1;
+      blank(i + 1, Math.min(k, n));
+      i = Math.min(k + 1, n);
+      last = 'value';
+    } else if (c === '`') {
+      templates.push(-1);
+      i = templateText(i + 1);
+    } else if (c === '{' && templates.length && templates[templates.length - 1] >= 0) {
+      templates[templates.length - 1]++;
+      last = 'operator';
+      i++;
+    } else if (c === '}' && templates.length && templates[templates.length - 1] >= 0) {
+      if (templates[templates.length - 1] === 0) {
+        templates[templates.length - 1] = -1;
+        i = templateText(i + 1);
+      } else {
+        templates[templates.length - 1]--;
+        last = 'operator';
+        i++;
+      }
+    } else if (c === '/' && last !== 'value') {
+      // a regular expression literal: to the closing `/` outside a character class, on the same line
+      let k = i + 1;
+      let inClass = false;
+      while (k < n && text[k] !== '\n' && (inClass || text[k] !== '/')) {
+        if (text[k] === '\\') k++;
+        else if (text[k] === '[') inClass = true;
+        else if (text[k] === ']') inClass = false;
+        k++;
+      }
+      blank(i + 1, Math.min(k, n));
+      i = Math.min(k + 1, n);
+      while (i < n && IDENT_CHAR.test(text[i])) i++; // flags
+      last = 'value';
+    } else if (IDENT_CHAR.test(c)) {
+      let k = i + 1;
+      while (k < n && IDENT_CHAR.test(text[k])) k++;
+      last = REGEX_AFTER_WORD.has(text.slice(i, k)) ? 'operator' : 'value';
+      i = k;
+    } else {
+      if (c === ')' || c === ']') last = 'value';
+      else if (!/\s/.test(c)) last = 'operator';
+      i++;
+    }
   }
-  return found;
+  return out.join('');
 }
+
+// On the mask a quote is always a delimiter, so the literal that opens at `at` closes at the next one.
+const RELATIVE_RE = /^\.{1,2}\//;
+const literalAt = (text, mask, at) => {
+  const end = mask.indexOf(mask[at], at + 1);
+  return end < 0 ? null : { spec: text.slice(at + 1, end), end };
+};
+// `vi.mock('./x.js', ...)`, `vi.doMock("./x.js")` and the `vi.mock(import('./x.js'), ...)` form.
+const MOCK_RE = /(?<![.\w$])vi\s*\.\s*(?:mock|doMock)\s*\(\s*(?:import\s*\(\s*)?(?=['"])/g;
+// `import … from '…'`, `export … from '…'` and a bare `import '…'`, wherever the statement starts (a second statement
+// on one line included). The clause between the keyword and `from` holds names, braces, commas and `*` only.
+const STATEMENT_RE = /(?<![.\w$])(?:import|export)(?![\w$])\s*(?:[\w*{}\s,$]+?\bfrom\s*)?(?=['"])/g;
+// `import('…')` and `require('…')` with the one literal argument; `typeof import('…')` and `import('…').Name` too.
+const CALL_RE = /(?<![.\w$])(?:import|require)\s*\(\s*(?=['"])/g;
+
+/** `{ imports, mocks }`: the relative specifiers a text imports, and those it replaces with `vi.mock` or `vi.doMock`. */
+export function tiesOf(text) {
+  const mask = maskCode(text);
+  const mocks = [];
+  const imports = [];
+  const mockArgument = new Set(); // where the literal of a `vi.mock(import('…'))` opens: it names a module, it does not import it
+  for (const m of mask.matchAll(MOCK_RE)) {
+    const at = m.index + m[0].length;
+    const lit = literalAt(text, mask, at);
+    if (!lit) continue;
+    mockArgument.add(at);
+    if (RELATIVE_RE.test(lit.spec)) mocks.push({ at, spec: lit.spec });
+  }
+  for (const m of mask.matchAll(STATEMENT_RE)) {
+    const at = m.index + m[0].length;
+    const lit = literalAt(text, mask, at);
+    if (lit && RELATIVE_RE.test(lit.spec)) imports.push({ at, spec: lit.spec });
+  }
+  for (const m of mask.matchAll(CALL_RE)) {
+    const at = m.index + m[0].length;
+    if (mockArgument.has(at)) continue;
+    const lit = literalAt(text, mask, at);
+    if (lit && RELATIVE_RE.test(lit.spec) && /^\s*\)/.test(mask.slice(lit.end + 1))) imports.push({ at, spec: lit.spec });
+  }
+  const inOrder = (list) => list.sort((x, y) => x.at - y.at).map((x) => x.spec);
+  return { imports: inOrder(imports), mocks: inOrder(mocks) };
+}
+
+/** The relative specifiers a test text replaces with `vi.mock` or `vi.doMock`. */
+export const mocksOf = (text) => tiesOf(text).mocks;
 
 /** `{ counts: Map<'kind\tfile', number>, why: Map<'kind\tfile', string[]> }` for the tree under `root`. */
 export function countTree(root) {
@@ -76,8 +215,8 @@ export function countTree(root) {
     const source = isSourceTs(from);
     const test = isTest(from);
     if (!source && !test) continue;
-    const text = readFileSync(join(root, from), 'utf8');
-    for (const { spec } of importsOf(test ? text.replace(MOCK_IMPORT_RE, '$1') : text)) {
+    const { imports, mocks } = tiesOf(readFileSync(join(root, from), 'utf8'));
+    for (const spec of imports) {
       const to = resolveImport(from, spec, files);
       if (!to || !isSourceTs(to)) continue;
       const b = folderOf(to);
@@ -86,7 +225,7 @@ export function countTree(root) {
       else if (b !== 'composition' && !HELPER_DIR_RE.test(to)) add('test-import', from, to);
     }
     if (!test) continue;
-    for (const spec of mocksOf(text)) {
+    for (const spec of mocks) {
       const to = resolveImport(from, spec, files);
       if (!to || !isSourceTs(to)) continue;
       const b = folderOf(to);
@@ -221,5 +360,13 @@ function main(argv) {
   process.exit(ok ? 0 : 1);
 }
 
-const FWD = (p) => p.split(sep).join('/');
-if (process.argv[1] && FWD(resolve(process.argv[1])) === FWD(fileURLToPath(import.meta.url))) main(process.argv.slice(2));
+// Run as a script, also when it was started through a symlink: compare the real paths, or a symlinked start would
+// load the module, run nothing and exit 0.
+const realOf = (p) => {
+  try {
+    return realpathSync(p);
+  } catch {
+    return resolve(p);
+  }
+};
+if (process.argv[1] && realOf(process.argv[1]) === realOf(fileURLToPath(import.meta.url))) main(process.argv.slice(2));
