@@ -33,7 +33,7 @@ describe('refArgResolvers: the given list decides what is a miss', () => {
       expect(await caught(call(throwing(original)))).toBe(original);
     });
 
-    it(`${name}: an ambiguous user ref is BAD_USER_INPUT whatever the list says`, async () => {
+    it(`${name}: an ambiguous user ref the list does not name is BAD_USER_INPUT, and never quotes the value`, async () => {
       const error = await caught(call(throwing(new AmbiguousUserRefError('Ghost@x.example'))));
       expect((error as GraphQLError).extensions.code).toBe('BAD_USER_INPUT');
       expect((error as GraphQLError).message).not.toContain('Ghost@x.example');
@@ -44,4 +44,25 @@ describe('refArgResolvers: the given list decides what is a miss', () => {
       expect(await caught(call(throwing(original)))).toBe(original);
     });
   }
+});
+
+describe('refArgResolvers: the list is asked first', () => {
+  // No module's list names the ambiguity error. If one did, the list would decide, as it does for every other
+  // error: the catch asks it before it looks for an ambiguity. This pins that order as it is on `main`.
+  const { resolveRefArg, resolveRequiredRefArg } = refArgResolvers(
+    (e) => e instanceof UserNotFoundError || e instanceof AmbiguousUserRefError,
+  );
+  const ambiguous = throwing(new AmbiguousUserRefError('Ghost@x.example'));
+
+  it('resolveRefArg: an ambiguity the list names is the typed NOT_FOUND', async () => {
+    const error = await caught(resolveRefArg(db, ambiguous, { ref: 'Ghost@x.example', label: 'user' }));
+    expect((error as GraphQLError).extensions.code).toBe('NOT_FOUND');
+    expect((error as GraphQLError).message).toBe('No match for userRef.');
+  });
+
+  it('resolveRequiredRefArg: an ambiguity the list names is the typed NOT_FOUND', async () => {
+    const error = await caught(resolveRequiredRefArg(db, ambiguous, { ref: 'Ghost@x.example', label: 'user' }));
+    expect((error as GraphQLError).extensions.code).toBe('NOT_FOUND');
+    expect((error as GraphQLError).message).toBe('No match for userRef.');
+  });
 });

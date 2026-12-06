@@ -19,8 +19,16 @@ export interface AuthRequest extends AuthContext {
   db: PrismaClient;
 }
 
-/** `C` without its request memos (every key that ends in `Cache`): what {@link withoutRequestCaches} returns. */
-export type WithoutRequestCaches<C> = { [K in keyof C as K extends `${string}Cache` ? never : K]: C[K] };
+/**
+ * What {@link withoutRequestCaches} returns for a context `C`: the keys its copy keeps. The copy is built from
+ * `Object.entries`, so it holds the context's own enumerable STRING keys that do not end in `Cache`. The type says the
+ * same and no more: it has no `*Cache` key and no symbol key (a number key is left out of the type as well, which only
+ * understates the copy). What no type can say: an inherited or non-enumerable property is not copied either. A
+ * request context is a plain object, as it was before this helper became generic.
+ */
+export type WithoutRequestCaches<C> = {
+  [K in keyof C as K extends string ? (K extends `${string}Cache` ? never : K) : never]: C[K];
+};
 
 /**
  * A copy of the context with EVERY request memo removed (each `*Cache` key), so
@@ -35,10 +43,14 @@ export type WithoutRequestCaches<C> = { [K in keyof C as K extends `${string}Cac
  * timeout (#1360 review: 8 concurrent rule updates did exactly that).
  *
  * Generic over the context it is given, so a caller that holds a larger context (`core`'s `Context`) gets that
- * context's own fields back. The return type is {@link WithoutRequestCaches}: it has no `*Cache` key, because the
- * copy has none. For a context whose memos are all optional (every one of `Context`'s is) that type is assignable
- * back to the context's own type, so such a caller is unchanged; a context that REQUIRED a memo would not be, and
- * the compiler says so instead of the return type promising a field this function removed.
+ * context's own fields back. The return type is {@link WithoutRequestCaches}: the keys the copy keeps. For a context
+ * of string keys whose memos are all optional (`Context` is one) that type is assignable back to the context's own
+ * type, so such a caller is unchanged; a context that REQUIRED a memo, or a symbol-keyed field, would not be, and the
+ * compiler says so instead of the return type promising a field the copy does not hold.
+ *
+ * `db` keeps the context's own type (`PrismaClient`) when the transaction client is given: that cast is older than
+ * this file, and every holder of a transaction context relies on it. Inside a transaction, a gate that needs the
+ * transaction itself takes `tx`, never `txCtx.db` (#4012).
  */
 export function withoutRequestCaches<C extends AuthRequest>(ctx: C, db?: Prisma.TransactionClient): WithoutRequestCaches<C> {
   const fresh = Object.fromEntries(Object.entries(ctx).filter(([k]) => !k.endsWith('Cache'))) as WithoutRequestCaches<C>;
