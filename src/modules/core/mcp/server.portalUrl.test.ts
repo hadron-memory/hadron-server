@@ -234,8 +234,18 @@ describe('hadron_get_node — corrupt stored loc', () => {
     expect(text.toLowerCase()).toContain('showing the node itself');
   });
 
+  // urn-lib-js 0.0.27 judges a trailing `@<instance>` as a federation form before any read, so the old
+  // `evil#@example.com` case is refused (no node is read, no link is emitted) instead of rendered.
+  it('refuses a corrupt loc that ends in a fragment plus an @ suffix, with no portal link', async () => {
+    await rawNode('evil#@example.com', 'node-fragment-at');
+    const text = await getNode(`${ORG}::${MEM}::evil#@example.com`);
+    expect(text).toContain('federation_not_supported');
+    expect(text).not.toContain('node-fragment-at');
+    expect(urlLine(text)).toBeNull();
+  });
+
   it.each([
-    ['fragment', 'evil#@example.com'],
+    ['fragment', 'evil#frag'],
     ['query', 'evil?x=1'],
     ['path', 'evil/elsewhere'],
   ])('emits no portal link when a corrupt loc carries a URL %s', async (_label, loc) => {

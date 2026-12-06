@@ -358,7 +358,9 @@ describe('spec 027 US3: error messages quote canonical-form recovery templates',
   // input is shown verbatim; any "use this instead" template MUST be
   // in canonical form only.
 
-  it('assertFullyQualifiedUrn for memory uses canonical "org::memory" hint', () => {
+  // urn-lib-js 0.0.27 words its remedy hints in grammar v2 (single colon, `hrn:` examples) and
+  // says the v1 double-colon form is still accepted on input; these pins follow the library.
+  it('assertFullyQualifiedUrn for memory uses the grammar-v2 "org:memory" hint', () => {
     let thrown: UrnNotQualifiedError | undefined;
     try {
       assertFullyQualifiedUrn('acme.com', 'memory');
@@ -366,14 +368,11 @@ describe('spec 027 US3: error messages quote canonical-form recovery templates',
       thrown = e as UrnNotQualifiedError;
     }
     expect(thrown).toBeDefined();
-    expect(thrown!.message).toContain('org::memory');
-    // Negative: no legacy "org:memory" form (single-colon) in the hint.
-    // The phrase "org:memory" as a substring appears within "org::memory",
-    // so check via regex with a negative lookahead-style assertion.
-    expect(thrown!.message).not.toMatch(/[^:]org:memory[^:]/);
+    expect(thrown!.message).toContain('org:memory');
+    expect(thrown!.message).toContain('hrn:mem:acme.com:mmdata');
   });
 
-  it('assertFullyQualifiedUrn for app uses canonical "org::app-slug" hint', () => {
+  it('assertFullyQualifiedUrn for app uses the grammar-v2 "org:app-slug" hint', () => {
     let thrown: UrnNotQualifiedError | undefined;
     try {
       assertFullyQualifiedUrn('acme.com', 'app');
@@ -381,10 +380,10 @@ describe('spec 027 US3: error messages quote canonical-form recovery templates',
       thrown = e as UrnNotQualifiedError;
     }
     expect(thrown).toBeDefined();
-    expect(thrown!.message).toContain('org::app-slug');
+    expect(thrown!.message).toContain('org:app-slug');
   });
 
-  it('assertFullyQualifiedUrn for agent uses canonical "org::agent-slug" hint', () => {
+  it('assertFullyQualifiedUrn for agent uses the grammar-v2 "org:agent-slug" hint', () => {
     let thrown: UrnNotQualifiedError | undefined;
     try {
       assertFullyQualifiedUrn('acme.com', 'agent');
@@ -392,10 +391,10 @@ describe('spec 027 US3: error messages quote canonical-form recovery templates',
       thrown = e as UrnNotQualifiedError;
     }
     expect(thrown).toBeDefined();
-    expect(thrown!.message).toContain('org::agent-slug');
+    expect(thrown!.message).toContain('org:agent-slug');
   });
 
-  it('assertFullyQualifiedUrn for node uses canonical "org::memory::loc" hint', () => {
+  it('assertFullyQualifiedUrn for node uses the grammar-v2 "org:memory:loc" hint', () => {
     let thrown: UrnNotQualifiedError | undefined;
     try {
       assertFullyQualifiedUrn('acme.com', 'node');
@@ -403,12 +402,14 @@ describe('spec 027 US3: error messages quote canonical-form recovery templates',
       thrown = e as UrnNotQualifiedError;
     }
     expect(thrown).toBeDefined();
-    expect(thrown!.message).toContain('org::memory::loc');
-    // Example URN in the hint uses canonical form.
-    expect(thrown!.message).toContain('acme.com::mmdata');
+    expect(thrown!.message).toContain('org:memory:loc');
+    // Example URN in the hint uses the v2 form.
+    expect(thrown!.message).toContain('hrn:node:acme.com:mmdata:review:sort-imports');
+    // The example the hint quotes is itself accepted by the node gate.
+    expect(() => assertFullyQualifiedUrn('hrn:node:acme.com:mmdata:review:sort-imports', 'node')).not.toThrow();
   });
 
-  it('generic UrnNotQualifiedError (no expectedType) uses canonical "<org>::<memory>[::path]" template', () => {
+  it('generic UrnNotQualifiedError (no expectedType) uses the grammar-v2 "hrn:<type>:<root>" template', () => {
     let thrown: UrnNotQualifiedError | undefined;
     try {
       // Construct the error directly without an expectedType to
@@ -418,7 +419,7 @@ describe('spec 027 US3: error messages quote canonical-form recovery templates',
       thrown = e as UrnNotQualifiedError;
     }
     expect(thrown).toBeDefined();
-    expect(thrown!.message).toContain('<org>::<memory>[::path]');
+    expect(thrown!.message).toContain('hrn:<type>:<root>[:<segment>...]');
   });
 
   it('wrong-prefix error in hadron_set_active_memory quotes grammar-v2 examples', () => {
