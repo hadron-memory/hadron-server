@@ -448,6 +448,11 @@ two-layer model without further setup:
   a P3009 crash loop (the 2026-11-08 outage, #3236). A refusal still needs its read-only
   production preflight before the ready call.
 - **A run copies its App's owner** (#5077): `app_runs` has `organization_id` XOR `owner_user_id` (`chk_app_run_owner_xor`), copied from the App at mint and never from a caller. The run path takes ONE owner value, `OwnerRef` (`requireOwnerRefOf(run)`), never a nullable organization id: filters spread `ownedBy(owner)` (both columns), comparisons use `isOwnedBy` / `sameOwnerRef`, an organization-only feature reads `orgIdOf(owner)` and refuses a person before any query. `src/modules/platform/test/runPathOwnerGuard5077.test.ts` fails on a new `run.organizationId` read or `organizationId ===/!== organizationId` comparison on the run path.
+- **Module boundaries: a count may only fall** (#6153). `pnpm modules:check` holds, per file, the imports that break
+  the module order (`shared` ← `auth` ← `core` ← `platform` ← `proj` ← `team`), a test's imports of a module above its
+  own, and a test's `vi.mock` of another module's file, against `scripts/modules/boundary-baseline.tsv`. A new tie
+  fails it; what to do instead (move the code, import downward, a hook or an event upward) and how to move a row with a
+  moved file are in `scripts/modules/README.md`, "The boundary check". When a number fell, run it with `--lower`.
 - **Composite-PK models** (`AgentSubscription`, `AppMember`, `AgentImport`,
   `AgentOrgGrant`) have no `id` column. The Prisma client extension at
   `src/shared/integrations/db/client.ts` keeps these out of the auto-id-injection

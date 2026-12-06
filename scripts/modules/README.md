@@ -6,6 +6,29 @@
 
 `pnpm modules:report` (`report-boundaries.mjs`) prints the imports that cross a folder, how many of them break the order #6153 allows (`auth` ← `core` ← `platform` ← `proj` ← `team`, with `shared` under all of them and `composition` above), the source and test files per folder, and where `map.tsv` and the tree disagree. It reports and never fails: the `Module Boundaries` workflow writes the same text to each pull request's job summary. A file's folder is read from its path, so a file added after the move is counted even with no row in the map; the report then lists it as a file with no row. `--json` prints the numbers for a script. The allowed order is the `ALLOWED` table at the top of the script; the rows of `analytics`, `fed`, `billing` and `tools/gh` are assumed, not ruled.
 
+# The boundary check
+
+`pnpm modules:check` (`check-boundaries.mjs`) holds the report's numbers per file: **a count may only fall**. The stored numbers are in `boundary-baseline.tsv` (`kind`, `file`, `count`; a file with no row has the limit 0). The check fails when a count rises, and also when a count has fallen and the stored number was not lowered, so every gain becomes the new limit. Nothing has to be fixed for its own sake: an old tie stays allowed for as long as its file keeps it. Ruled by Holger on 2026-12-05 (#6153, decisions D9 and D10 of the design discussion `hadron-concept/design-discussions/hadron-platform/2026-12-05-backend-module-surface`).
+
+| Kind | Per | Counts |
+|---|---|---|
+| `import` | source file | the files it imports from a folder its own folder may not import (the report's "break the allowed order"; type-only imports included) |
+| `test-import` | test file | the source files it imports from a folder its own folder may not import. Free: `composition` (the assembled server), test helpers (a `test`, `testdata`, `fixtures` or `__fixtures__` directory), other test files |
+| `test-mock` | test file | the source files of another module it replaces with `vi.mock` or `vi.doMock`. `shared` and `composition` are not modules and are not counted |
+
+**When it fails on a rise**, the output names the file and what it reaches. Do one of these instead of the new tie:
+
+- Move the code to the module its idea belongs to. A resolver or helper that does `platform`'s work does not belong in `core`, whatever file it was convenient to add it to.
+- Call a module **below** through an ordinary import.
+- Let a module **above** take part without importing it: the lower module declares the moment and the upper module registers a handler (the in-transaction hooks in `src/composition/hooks.ts`, hadron-server#6162), or the lower module announces a fact after the commit and the upper module listens (`src/modules/core/lib/events/nodeWritten.ts`). A typed register per module (`needs.ts`) is decided and arrives with the `auth` pilot; until it is there, a case that neither form fits is a question for a ruling, not a reason for the import.
+- In a test: put the file in the folder of the highest module it needs, and do not replace another module with `vi.mock`.
+
+**A file that moves or is split** takes its ties to a new path: move its row with it (the check then shows a rise at the new path and a fall at the old one with the same number). **A rise that is right** is a hand edit of the row; the reviewers see it in the diff. **When a number fell**, run `node scripts/modules/check-boundaries.mjs --lower`: it rewrites only rows that fell, never raises one and never adds one. `--rebuild` writes every row from the tree as it is and so accepts every rise; it made the first baseline and is otherwise for a reset the reviewers agreed to.
+
+Limits. A count is of imported files, not of statements, and says nothing about which ones: a file that drops one tie and gains another keeps its count. The test rules are read from text (`import`, `export … from`, `import()`, `vi.mock`, `vi.doMock` with a relative path); a mock built another way is not seen. Not counted yet: transactions that write two modules' tables (`report-transactions.mjs` needs an install), reads and writes of another module's tables, and state a process keeps that no module declares.
+
+The check runs in the `Module Boundaries` workflow on pull requests and on merge-queue entries. It is not a required check yet; making it one is a change to the `main` ruleset.
+
 # The table owners
 
 `table-owners.tsv` names one owning folder for every model of `prisma/schema.prisma` (rule 2 of #6153: every table has one owner, and another folder reaches it through the owner's API). Holger accepted the list on 2026-12-04. The columns are tab-separated with one header line: `model`, `table` (the `@@map` name), `owner`, `basis` and `note`. `basis` says where the owner comes from: `listed` when the module list of #6153 names what the table holds, `follows` when the list does not name it and the owner is the folder whose code writes it, `ruled` when Holger chose the owner himself (the note says what the table is and what follows from the choice), and `open` when it is a choice still to be made; an `open` row holds the recommendation in `owner` and the alternative in `note`, and a ruling turns it into `ruled`. No row is `open` today. The owner says where a table belongs, not where its code is now: `AppGrant` is a `platform` table that only `team` code writes.

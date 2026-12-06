@@ -70,9 +70,9 @@ export function folderOf(path) {
 }
 
 export const isTest = (path) => /\.test\.(?:ts|mjs)$/.test(path);
-const isSourceTs = (path) => path.endsWith('.ts') && !path.endsWith('.d.ts') && !isTest(path);
+export const isSourceTs = (path) => path.endsWith('.ts') && !path.endsWith('.d.ts') && !isTest(path);
 
-function walk(root, rel, out) {
+export function walk(root, rel, out) {
   let entries;
   try {
     entries = readdirSync(join(root, rel), { withFileTypes: true });
@@ -132,7 +132,7 @@ function readMap(root) {
 export const WRITE_METHODS = ['create', 'createMany', 'createManyAndReturn', 'update', 'updateMany', 'updateManyAndReturn', 'upsert', 'delete', 'deleteMany'];
 export const READ_METHODS = ['findMany', 'findFirst', 'findUnique', 'findFirstOrThrow', 'findUniqueOrThrow', 'count', 'aggregate', 'groupBy'];
 export const OWNER_BASES = ['listed', 'follows', 'ruled', 'open'];
-const HELPER_DIR_RE = /\/(?:test|testdata|fixtures|__fixtures__)\//;
+export const HELPER_DIR_RE = /\/(?:test|testdata|fixtures|__fixtures__)\//;
 
 /** The models of a Prisma schema text: `[{ model, table }]` in schema order. `table` is the `@@map` name, else the model's. */
 export function modelsOf(schemaText) {
