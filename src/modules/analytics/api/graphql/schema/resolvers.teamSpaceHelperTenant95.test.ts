@@ -11,7 +11,7 @@ import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-import { resolveAppFreeStandingMemoryIds, resolveAppTeamSpaceMemoryIds } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { resolveAppFreeStandingMemoryIds, resolveAppTeamSpaceMemoryIds } from '../../../../platform/api/graphql/schema/resolvers.helpers.app.js';
 import { resolveTeamSpaceMemoryForApp } from '../../../../platform/lib/channels.js';
 import { listUsageAccounts } from '../../../lib/accountUsage/list.js';
 import { loadAccountUsageHistory } from '../../../lib/accountUsage/load.js';

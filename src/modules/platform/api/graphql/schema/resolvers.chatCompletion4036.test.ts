@@ -4,7 +4,7 @@ import { PrismaClient } from '../../../../../generated/prisma/index.js';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb, chatNodeByLocOrThrow } from '../../../../../shared/test/helpers.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-import { respondToolDefinition } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { respondToolDefinition } from './resolvers.helpers.chat.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { serveEveryAgent } from '../../../test/servedBootPrompt.js';
 import { deriveEdgeLoc } from '../../../../core/lib/edgeLoc.js';

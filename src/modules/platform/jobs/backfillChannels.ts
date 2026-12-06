@@ -38,7 +38,7 @@ import { listAppInstallations } from '../lib/appInstallations.js';
 
 import type { Prisma, PrismaClient } from '../../../generated/prisma/index.js';
 import type { Context } from '../../core/api/graphql/schema/resolvers.helpers.js';
-import { resolveAppTeamSpaceMemoryIds } from '../../core/api/graphql/schema/resolvers.helpers.js';
+import { resolveAppTeamSpaceMemoryIds } from '../api/graphql/schema/resolvers.helpers.app.js';
 import { locateTeamAgent } from '../api/graphql/schema/resolvers.worker.js';
 import { DEFAULT_CHANNEL_NAME, ensureChannelRow, ensureChannelWithRoot, lockMemoryForChannelChange } from '../lib/channels.js';
 import { ensureInstallRegisterRows } from '../../team/lib/registerInstall.js';

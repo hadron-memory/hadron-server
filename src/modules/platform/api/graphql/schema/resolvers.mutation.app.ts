@@ -74,17 +74,14 @@ import {
   type Context,
   requireOrgRole,
   requireOwnerOrOrgRole,
-  rethrowAiConfigTyped,
   resolveRequiredUserRef,
-  resolveRequiredAppRef,
   APP_INCLUDE,
-  installAgentIntoAppCore,
-  uninstallAgentFromAppCore,
   requireReadableAgent,
-  requirePersonalAppAgentInstall,
-  assertAppNotUninstalled,
   assertNameNotBlank,
 } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { rethrowAiConfigTyped } from './resolvers.helpers.aiConfig.js';
+import { resolveRequiredAppRef, assertAppNotUninstalled } from './resolvers.helpers.app.js';
+import { installAgentIntoAppCore, uninstallAgentFromAppCore, requirePersonalAppAgentInstall } from './resolvers.helpers.agentInstall.js';
 import { findOrCreateAppClassMemory } from './chat-scope.js';
 // Spec 049 Phase 4 — the App's default Channel, created with the App.
 import { ensureDefaultChannelForApp } from '../../../lib/channels.js';

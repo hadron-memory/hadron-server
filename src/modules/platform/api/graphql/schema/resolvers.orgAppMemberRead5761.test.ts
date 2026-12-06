@@ -478,7 +478,7 @@ describe('#5761 SEC10 P2-1: a deleted organization\'s App is refused to its memb
     });
   }
   it('the list prefilters refuse on their own (not only behind the row filter)', async () => {
-    const { orgAppMemberWhere, orgAppOwnerMemberWhere } = await import('../../../../core/api/graphql/schema/resolvers.helpers.js');
+    const { orgAppMemberWhere, orgAppOwnerMemberWhere } = await import('./resolvers.helpers.app.js');
     const ids = async (where: object) => (await db.app.findMany({ where, select: { id: true } })).map((a) => a.id);
     expect(await ids(orgAppMemberWhere(cook.id))).toEqual([app.id]);
     expect(await ids(orgAppOwnerMemberWhere(boss.id))).toEqual([app.id]);
@@ -487,7 +487,8 @@ describe('#5761 SEC10 P2-1: a deleted organization\'s App is refused to its memb
     expect(await ids(orgAppOwnerMemberWhere(boss.id))).toEqual([]);
   });
   it('the point query refuses on its own, for a row read before the deletion', async () => {
-    const { isOrgAppMember, isOrgAppOwnerMember } = await import('../../../../core/api/graphql/schema/resolvers.helpers.js');
+    const { isOrgAppMember } = await import('../../../../core/api/graphql/schema/resolvers.helpers.js');
+    const { isOrgAppOwnerMember } = await import('./resolvers.helpers.app.js');
     const live = { id: app.id, ownerUserId: null, deletedAt: null };
     expect(await isOrgAppMember(as(cook.id), live)).toBe(true);
     expect(await isOrgAppOwnerMember(as(boss.id), live)).toBe(true);

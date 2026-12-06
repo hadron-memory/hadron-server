@@ -104,7 +104,7 @@ describe('#1551 authority writer ratchet', () => {
   it('delegated install mutations retain the one anchored implementation', () => {
     const missing = DELEGATED.filter(([file, name, core]) => !calls(mutationBody(file, name), core));
     expect(missing).toEqual([]);
-    const helper = readFileSync('src/modules/core/api/graphql/schema/resolvers.helpers.ts', 'utf8');
+    const helper = readFileSync('src/modules/platform/api/graphql/schema/resolvers.helpers.agentInstall.ts', 'utf8');
     expect(helper.slice(helper.indexOf('export async function installAgentIntoAppCore'),
       helper.indexOf('export async function uninstallAgentFromAppCore'))).toContain('withAuthorizedTx(');
   });
@@ -130,7 +130,7 @@ describe('#1551 authority writer ratchet', () => {
       ['resolvers.mutation.agent.ts', 1],
       ['resolvers.mutation.app.ts', 3],
       ['resolvers.mutation.chat.ts', 1],
-      ['resolvers.helpers.ts', 2],
+      ['resolvers.helpers.agentInstall.ts', 2],
       ['resolvers.worker.ts', 2], // #2906 castWorker + #2917 changeWorkerAgent, via provisionCastGrants (changeWorkerAgent is in DIRECT)
     ]);
     const files = execFileSync('git', ['ls-files', ...dirsOf('api/graphql/schema').map((dir) => `${dir}/resolvers*.ts`)], { encoding: 'utf8' })

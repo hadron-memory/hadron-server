@@ -1779,6 +1779,12 @@ src/modules/platform/api/graphql/schema/resolvers.grantSigning4012.test.ts	platf
 src/modules/platform/api/graphql/schema/resolvers.grantUrn3709.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.grantWithdraw4767.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.handleRename.test.ts	platform
+src/modules/platform/api/graphql/schema/resolvers.helpers.agentInstall.ts	platform
+src/modules/platform/api/graphql/schema/resolvers.helpers.aiConfig.ts	platform
+src/modules/platform/api/graphql/schema/resolvers.helpers.app.ts	platform
+src/modules/platform/api/graphql/schema/resolvers.helpers.chat.ts	platform
+src/modules/platform/api/graphql/schema/resolvers.helpers.connection.ts	platform
+src/modules/platform/api/graphql/schema/resolvers.helpers.session.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.holderDeparture3690.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.holdingLinkRevoke90.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.holdingReadBoundary.test.ts	platform

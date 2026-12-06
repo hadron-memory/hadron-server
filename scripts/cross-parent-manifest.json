@@ -1200,7 +1200,7 @@
     "ExchangeConnectionPage.items": {
       "class": "parent-implies-child",
       "audience": "org ADMIN of the org (orgExchangeConnectionScope); connection management is admin-only",
-      "resolver": "src/modules/core/api/graphql/schema/resolvers.helpers.ts::orgExchangeConnectionScope",
+      "resolver": "src/modules/platform/api/graphql/schema/resolvers.helpers.connection.ts::orgExchangeConnectionScope",
       "target": "ExchangeConnection"
     },
     "GraphEdgesPage.edges": {

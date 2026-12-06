@@ -16,13 +16,8 @@ import { recordNodeUsage, toUsageNodeRefs } from '../../../../analytics/lib/usag
 import { excludeTeamChat, excludeChannelRoots } from '../../../lib/teamChatLoc.js';
 import { appsTenantRowFilter, teamSpaceAudienceFilter } from '../../../lib/auth/teamSpace.js';
 import { groupMemberMemoryWhere } from '../../../../core/lib/auth/groupMemberMemory.js';
-import {
-  type Context,
-  deriveChatTitle,
-  isMemoryReadableCached,
-  pageArgs,
-  pageEnvelope,
-} from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { type Context, isMemoryReadableCached, pageArgs, pageEnvelope } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { deriveChatTitle } from './resolvers.helpers.chat.js';
 import type { Prisma } from '../../../../../generated/prisma/index.js';
 import { chatServedPromptsById } from './resolvers.servedPrompt.js';
 import { safeEntityUrnV2 } from '../../../../core/lib/urnEmit.js';

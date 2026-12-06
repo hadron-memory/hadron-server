@@ -87,12 +87,12 @@ import {
   requireRole,
   requireMemoryWriteAccess,
   memoryAccessFilter,
-  buildRespondToolSchema,
-  appendRouteEntry,
-  rethrowAiConfigTyped,
   loadReadableMemoryRecord,
   resolveMemoryRefConcealed,
 } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { buildRespondToolSchema } from './resolvers.helpers.chat.js';
+import { appendRouteEntry } from '../../../lib/chatRouting.js';
+import { rethrowAiConfigTyped } from './resolvers.helpers.aiConfig.js';
 import { normalizeChatAiConfigChoice } from '../../../../chatbot/lib/chatbotAiConfig.js';
 import { assertNoMintedSpecRemoval } from '../../../../specs/lib/mintedSpecPermanence.js';
 import { refuseQuestionFamily } from '../../../lib/questions/index.js';

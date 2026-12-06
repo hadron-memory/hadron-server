@@ -104,12 +104,12 @@ import {
   requireOrgRole,
   requireAppRead,
   requireReadableAgent,
-  isNonReaderAppMember,
   isPlatformAdmin,
   clampListTake,
   safeCanonicalUrn,
   isMemoryReadableCached,
 } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { isNonReaderAppMember } from './resolvers.helpers.app.js';
 
 /**
  * #4809 (cor:dmo:050:11): the census ran out of its bound. Its own code, never `WORKER_IN_USE` (no reference was found):
