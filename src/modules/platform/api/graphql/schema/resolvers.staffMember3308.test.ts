@@ -422,3 +422,18 @@ it('#3308 leaveApp person cleanup adds no second App existence probe', async () 
  }});
  expect((await answer(M.leaveApp({}, {appRef:f.app.id}, ctx({db:client})))).code).toBe('RESOLVED');
 });
+
+/** #6159: a signed action grant held by the worker's role Agent reaches that worker in this App. */
+describe('#6159 role-Agent action grants', () => {
+ for (const [door, action] of [['cast', 'workers.staff'], ['add', 'app.members'], ['remove', 'app.members']] as const) {
+  it(`${door}: an active Agent grant admits the live worker`, async () => {
+   const { ensureTestAction, insertGrantUnguarded, raw, DB_NOW } = await import('../../../lib/grants/grantFixtures3668.js');
+   await ensureTestAction(action);
+   await insertGrantUnguarded({ appId: f.app.id, userId: f.holder.id } as never, {
+    user_id: null, agent_id: f.agent.id, action, action_values: {}, max_uses: null,
+    activated_at: raw(DB_NOW), verification_kind: 'passkey', verified_by: f.other.id, issuer_user_id: f.other.id,
+   });
+   expect((await answer(calls[door]())).code).toBe('RESOLVED');
+  });
+ }
+});
