@@ -190,4 +190,43 @@ describe('#6054 reject task', () => {
     expect(await row(child.id)).toEqual(before);
   });
 
+  it.each(['reject', 'finish'] as const)('when %s waits first, only that move succeeds', async (firstMove) => {
+    const t = await anneTask();
+    let release!: () => void;
+    const held = new Promise<void>(r => { release = r; });
+    let locked!: () => void;
+    const isLocked = new Promise<void>(r => { locked = r; });
+    const holder = db.$transaction(async tx => {
+      await tx.$queryRaw`SELECT 1 FROM agent_tasks WHERE id = ${t.id} FOR UPDATE`;
+      locked();
+      await held;
+    }, { timeout: 30_000 });
+    await isLocked;
+    const reject = () => asWorker(anne, () => M.rejectAgentTask({}, { taskRef: t.id, reason: { code: 'REFUSED' } }, ctx(mia.id)));
+    const finish = () => asWorker(anne, () => M.finishAgentTask({}, { taskRef: t.id, result: { outcome: 'succeeded' } }, ctx(mia.id)));
+    try {
+      const first = firstMove === 'reject' ? reject() : finish();
+      await waitForLockWaiters(1);
+      const second = firstMove === 'reject' ? finish() : reject();
+      await waitForLockWaiters(2);
+      release();
+      await holder;
+      const [a, b] = await Promise.allSettled([first, second]);
+      expect(a.status).toBe('fulfilled');
+      expect(b.status).toBe('rejected');
+      expect((await row(t.id)).status).toBe(firstMove === 'reject' ? 'backlog' : 'finished');
+    } finally { release(); await holder; }
+  });
+
 });
+
+async function waitForLockWaiters(n: number) {
+  for (let i = 0; i < 200; i += 1) {
+    const [{ waiting }] = await db.$queryRaw<{ waiting: bigint }[]>`
+      SELECT count(*)::bigint AS waiting FROM pg_stat_activity
+      WHERE datname = current_database() AND wait_event_type = 'Lock'`;
+    if (Number(waiting) >= n) return;
+    await new Promise(r => setTimeout(r, 25));
+  }
+  throw new Error(`timed out waiting for ${n} lock waiters`);
+}
