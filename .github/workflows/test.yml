@@ -384,11 +384,9 @@ jobs:
       # a database the parallel suite never reads.
 
       - name: Run vitest suite (shard ${{ matrix.shard }}/${{ env.SHARD_TOTAL }}, PG17)
-        # Go through the `pnpm test` script (= `vitest run`) so CI can't drift
-        # from it. `--shard=i/N` deterministically splits the test FILES into N
-        # slices and runs slice i here; a non-zero exit fails the job. NOTE: the
-        # flag is passed WITHOUT a `--` separator — `pnpm test -- --shard=…`
-        # drops the arg in pnpm 11 and silently runs the whole suite.
+        # Related mode invokes vitest directly through the watchdog (#6176), keeping
+        # each selected path a separate argument instead of one oversized shell command.
+        # `--shard=i/N` splits the selected test files; non-zero fails the job.
         # #4278: hosted runners have vanished mid-shard ("lost communication with the server", about 50 min in), leaving
         # no result and no log of why. The theory under test is memory exhaustion: three forks, each with its own
         # Postgres clone, plus the service cluster on one VM. So:
