@@ -14,7 +14,7 @@ import { generateId } from '../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
 import { createTestableMcpServer } from '../../../composition/mcp/server.js';
 import type { AuthContext } from '../../auth/middleware/auth.js';
-import { normalizeUrnForLookup, parseUrnInput } from '../lib/urn.js';
+import { normalizeUrnForLookup, parseUrnInput } from '../../../shared/lib/urn.js';
 
 vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
   writeNodeToGit: vi.fn().mockResolvedValue(undefined),

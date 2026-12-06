@@ -25,7 +25,7 @@
  * testable, and every callsite runs it inside its own transaction.
  */
 
-import { deriveSlugFromName, MAX_ATOM_LEN } from './urn.js';
+import { deriveSlugFromName, MAX_ATOM_LEN } from '../../../shared/lib/urn.js';
 import { DERIVED_SLUG_MAX_N, DERIVED_SLUG_PROBE_BATCH } from './derivedSlug.js';
 
 /**

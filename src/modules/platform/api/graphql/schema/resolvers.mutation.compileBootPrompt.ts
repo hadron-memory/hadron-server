@@ -10,7 +10,7 @@ import { resolveAgentRef } from '../../../lib/entityRef/agentRef.js';
 import { resolveAppRef } from '../../../lib/entityRef/appRef.js';
 import { resolveWorkerRef } from '../../../lib/entityRef/workerRef.js';
 import { AmbiguousLegacyUrnError, EntityNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
-import { UrnNotQualifiedError, UrnParseError } from '../../../../core/lib/urn.js';
+import { UrnNotQualifiedError, UrnParseError } from '../../../../../shared/lib/urn.js';
 import { compileBootPrompt, compileDeadline, compileNotPermitted, remainingBudgetMs, resolveWithinBudget, type CompileTargetInput } from './compileBootPrompt.js';
 import type { Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 

@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { generateId } from '../../../../../shared/lib/id.js';
-import { isValidSlug, parseUrn } from '../../../lib/urn.js';
+import { isValidSlug, parseUrn } from '../../../../../shared/lib/urn.js';
 import { cleanDb, createDbAppAgent, createDbAppMember, createDbAppWithKey } from '../../../../../shared/test/helpers.js';
 import { createTestableMcpServer } from '../../../../../composition/mcp/server.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';

@@ -27,7 +27,7 @@
  * answer as a missing one (V63).
  */
 import type { PrismaClient } from '../../../../generated/prisma/index.js';
-import { composeUrnV2, parseUrnV2 } from '../../../core/lib/urn.js';
+import { composeUrnV2, parseUrnV2 } from '../../../../shared/lib/urn.js';
 import { emitEntityUrnV2 } from '../../../core/lib/urnEmit.js';
 import { resolveOrgRef } from '../../../auth/lib/entityRef/orgRef.js';
 import { resolveAppRef } from './appRef.js';

@@ -15,7 +15,7 @@
  * the one caller, `resolveUrn`'s `appevent` arm, which runs the gate `agentTeamEvents` runs before it looks the event
  * up, so nothing tells events apart for a caller who may not read the App's stream.
  */
-import { composeAppEventUrnV2, parseUrnV2, UrnNotQualifiedError, UrnParseError } from '../../../core/lib/urn.js';
+import { composeAppEventUrnV2, parseUrnV2, UrnNotQualifiedError, UrnParseError } from '../../../../shared/lib/urn.js';
 
 /**
  * Compose `hrn:appevent:<root>:<app-slug>:<event-id>` from the App's stored bare urn and the event's id. Throws

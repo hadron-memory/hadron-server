@@ -25,7 +25,7 @@ import { canReadMemory, canWriteToMemory } from '../../mcp/access-control.js';
 import type { AuthContext } from '../../../auth/middleware/auth.js';
 import { resolveAgentRef } from '../../../platform/lib/entityRef/agentRef.js';
 import { resolveMemoryRef } from '../../lib/entityRef/memoryRef.js';
-import { UrnNotQualifiedError } from '../../lib/urn.js';
+import { UrnNotQualifiedError } from '../../../../shared/lib/urn.js';
 import { mintPutUrl } from '../../integrations/objectstore/index.js';
 // Lives in retention.ts because the orphan reaper derives its
 // minimum-age threshold from it — an object younger than a presigned

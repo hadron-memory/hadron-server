@@ -10,7 +10,7 @@ import { applyOrgDefaultsAtCreation } from './resolvers.memoryConfigOrgDefault.j
 import { endApprovalsOnEncryptedEntry } from '../../../lib/nodeApproval.js';
 import { Prisma } from '../../../../../generated/prisma/index.js';
 import { generateId } from '../../../../../shared/lib/id.js';
-import { UrnNotQualifiedError } from '../../../lib/urn.js';
+import { UrnNotQualifiedError } from '../../../../../shared/lib/urn.js';
 import { AmbiguousLegacyUrnError } from '../../../../../shared/lib/entityRef/errors.js';
 import { mintMemoryUrnV2 } from '../../../lib/mintMemoryUrnV2.js';
 import { isUrnUniqueViolationOf, nextFreeDerivedSlug, retryDerivedSlugRace } from '../../../lib/derivedSlug.js';
@@ -119,7 +119,7 @@ import {
   parseUrn,
   validateUserSlug,
   hasSchemePrefix,
-} from '../../../lib/urn.js';
+} from '../../../../../shared/lib/urn.js';
 import { GraphQLError } from 'graphql';
 import { withAuthorizedMemoryTx } from '../../../../auth/api/graphql/schema/authorizedTx.js';
 // Spec 049 §8.5 — the memory-level lock Channel creation shares with deleteMemory.

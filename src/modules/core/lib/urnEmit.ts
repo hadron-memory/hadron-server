@@ -22,7 +22,7 @@
  * migrated + org-owned) round-trip cleanly.
  */
 
-import { composeAppKeyUrnV2, composeEventCodeUrnV2, composeUrnV2, normalizeUrnForLookup } from './urn.js';
+import { composeAppKeyUrnV2, composeEventCodeUrnV2, composeUrnV2, normalizeUrnForLookup } from '../../../shared/lib/urn.js';
 
 /** v1/`CanonicalUrnType` type word → its v2 spelling (only `memory` renames). */
 const V2_TYPE_WORD: Record<string, string> = {

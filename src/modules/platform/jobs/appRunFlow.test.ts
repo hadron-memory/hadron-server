@@ -37,7 +37,7 @@ import { makeProdRunDeps, runContext } from './appRunDeps.js';
 import { resolveRunTools, hadronCreateNode, hadronUpdateNode, hadronReadNode } from '../../../composition/lib/runner/tools/index.js';
 import { ToolDeniedError } from '../lib/llm/index.js';
 import type { AppRun } from '../../../generated/prisma/index.js';
-import { splitNodeUrn } from '../../core/lib/urn.js';
+import { splitNodeUrn } from '../../../shared/lib/urn.js';
 import { activeMemoryWriteGrant } from '../test/appGrants5404.js';
 
 const ORG_URN = 'flow-int-org';

@@ -13,7 +13,7 @@
  */
 import type { PrismaClient } from '../../../../generated/prisma/index.js';
 import { isId as isIdFunc } from '../../../../shared/lib/entityRef/shape.js';
-import { parseUrnV2, composeUrnV2, composeAppRunUrnV2 } from '../../../core/lib/urn.js';
+import { parseUrnV2, composeUrnV2, composeAppRunUrnV2 } from '../../../../shared/lib/urn.js';
 import { AppNotFoundError, AppRunNotFoundError } from '../../../../shared/lib/entityRef/errors.js';
 import { resolveAppRef } from './appRef.js';
 

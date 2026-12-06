@@ -1,7 +1,8 @@
 import { personalOrgAgentServeAllowed } from '../../../lib/auth/personalOrgAgentInstall.js';
 import { appInstallationWhere } from '../../../lib/appInstallations.js';
 import type { Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
-import { isAuthorizationDenial, requireOwnerOrOrgRole } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { requireOwnerOrOrgRole } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { isAuthorizationDenial } from '../../../../auth/lib/auth/isAuthorizationDenial.js';
 import { activeAppInstallLicenseIdsForAgent } from '../../../lib/appAgent.js';
 import type { AuthorityAnchor } from '../../../../auth/lib/auth/authorityAnchors.js';
 

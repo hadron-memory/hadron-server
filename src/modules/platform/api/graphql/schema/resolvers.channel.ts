@@ -13,7 +13,6 @@ import { GraphQLError } from 'graphql';
 import type { Channel, Prisma } from '../../../../../generated/prisma/index.js';
 import {
   type Context,
-  clampListTake,
   getAccessibleMemoryIds,
   requireMemoryWriteAccess,
   concealUnreadableDenial,
@@ -21,6 +20,7 @@ import {
   resolveOrgScope,
   requireCallerIdentity,
 } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { clampListTake } from '../../../../../shared/api/graphql/listTake.js';
 import { resolveAppRef } from '../../../lib/entityRef/appRef.js';
 import { isAppRefResolutionFailure } from '../../../lib/auth/workerRead.js';
 import { resolveChannelRefId } from '../../../lib/entityRef/channelRef.js';

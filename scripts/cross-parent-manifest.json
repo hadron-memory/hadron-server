@@ -1186,7 +1186,7 @@
     "EffectiveAccess.grants": {
       "class": "parent-implies-child",
       "audience": "EffectiveAccess is returned only by Query.effectiveAccess after the resource-open check and a self-audit or callerCanAudit; grants are the derivation of that same answer",
-      "resolver": "src/modules/auth/api/graphql/schema/resolvers.query.org.ts::effectiveAccess",
+      "resolver": "src/modules/platform/api/graphql/schema/resolvers.query.effectiveAccess.ts::effectiveAccess",
       "maskingTest": "src/modules/auth/api/graphql/schema/resolvers.effectiveAccess.test.ts::a non-privileged caller gets FORBIDDEN, not an empty result",
       "target": "AccessGrant"
     },
@@ -1194,7 +1194,7 @@
       "class": "parent-implies-child",
       "audience": "caller audits self or passes callerCanAudit; nested User exception, fields masked",
       "spec": "cor:acl:110:02",
-      "resolver": "src/modules/auth/api/graphql/schema/resolvers.query.org.ts::callerCanAudit",
+      "resolver": "src/modules/platform/api/graphql/schema/resolvers.query.effectiveAccess.ts::callerCanAudit",
       "target": "User"
     },
     "ExchangeConnectionPage.items": {

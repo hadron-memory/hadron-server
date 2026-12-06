@@ -38,13 +38,8 @@ import {
 } from '../../../../platform/api/graphql/schema/resolvers.worker.js';
 import { writeNodeCore, nodeMutations } from '../../../../core/api/graphql/schema/resolvers.mutation.node.js';
 import { authoringFromRequest } from '../../../../core/lib/authoringAttestation.js';
-import {
-  type Context,
-  requireMemoryWriteAccess,
-  requireAgentAccess,
-  requireOwnerOrOrgRole,
-  clampListTake,
-} from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { type Context, requireMemoryWriteAccess, requireAgentAccess, requireOwnerOrOrgRole } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { clampListTake } from '../../../../../shared/api/graphql/listTake.js';
 
 type WorkerRosterRow = Record<string, unknown> & { id: string; name: string };
 

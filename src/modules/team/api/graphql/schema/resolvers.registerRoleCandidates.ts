@@ -1,7 +1,8 @@
 /** #2608 experimental register role picking; a read only, never assignment or routing. */
 import { GraphQLError } from 'graphql';
 import { Prisma, type Agent } from '../../../../../generated/prisma/index.js';
-import { type Context, clampListTake, getAccessibleMemoryIds, isMemoryReadableCached, withoutRequestCaches } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { type Context, getAccessibleMemoryIds, isMemoryReadableCached, withoutRequestCaches } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { clampListTake } from '../../../../../shared/api/graphql/listTake.js';
 import { resolveParticipatedApp } from '../../../../proj/api/graphql/schema/resolvers.agentTask.js';
 import { locateTeamAgent } from '../../../../platform/api/graphql/schema/resolvers.worker.js';
 import { registerTaskLoc } from '../../../../proj/api/graphql/schema/resolvers.taskWarnings.js';

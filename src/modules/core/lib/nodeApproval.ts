@@ -5,7 +5,8 @@ import { computeApprovalHash, type ApprovalHashFields } from './approvalHash.js'
 import type { EncryptionKey } from '../../../shared/lib/crypto.js';
 import { decryptNodeFieldsWithKey } from './nodeCrypto.js';
 import { ensureCurrentNodeRevisionInTransaction, RECONCILE_EDITOR_INFO, type SnapshotEditor } from './nodeRevisionSnapshot.js';
-import { boundWorkerId, isBootPromptRole, isCompiledBootPromptRole } from '../../platform/lib/bootPrompt.js';
+import { isBootPromptRole, isCompiledBootPromptRole } from '../../platform/lib/bootPrompt.js';
+import { boundWorkerId } from '../../../shared/lib/boundWorker.js';
 import { findBatchGrant } from '../../platform/lib/grants/bootPromptGrant.js';
 import { BOOT_PROMPT_APPROVAL_MESSAGES, type BootPromptApprovalGate, type BootPromptApprovalRefusalCode } from '../../platform/lib/bootPromptApproval.js';
 

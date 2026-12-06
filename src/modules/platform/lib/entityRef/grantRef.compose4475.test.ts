@@ -3,7 +3,7 @@
  * Pure unit pins: no database. Spec: cor:urn:010:01 (shape), cor:api:260:01 (a fault propagates, only a typed refusal is null).
  */
 import { describe, expect, it } from 'vitest';
-import { UrnNotQualifiedError, UrnParseError } from '../../../core/lib/urn.js';
+import { UrnNotQualifiedError, UrnParseError } from '../../../../shared/lib/urn.js';
 import { composeGrantUrn } from './grantRef.js';
 import { grantFieldResolvers } from '../../api/graphql/schema/resolvers.grant.js';
 

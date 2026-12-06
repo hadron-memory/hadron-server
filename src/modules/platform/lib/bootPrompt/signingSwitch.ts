@@ -28,7 +28,7 @@ import { parseCompiledProvenance } from '../bootCompile/provenance.js';
 import { lazyRevisionSignatureStatus } from '../../../core/lib/signing/revisionSignatureCounts.js';
 import { signingSurfacePolicy } from '../../../auth/lib/signing/surface.js';
 import { composeWorkerUrn } from '../entityRef/workerRef.js';
-import { normalizeUrnForLookup } from '../../../core/lib/urn.js';
+import { normalizeUrnForLookup } from '../../../../shared/lib/urn.js';
 import { emitEntityUrnV2, safeNodeUrnV2 } from '../../../core/lib/urnEmit.js';
 import { previewServedBootPrompt } from './serve.js';
 

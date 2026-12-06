@@ -31,7 +31,7 @@ import { mcpDelegatedPrincipal } from '../../auth/mcp/requestSession.js';
 import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
 import { commentFieldResolvers, type CommentView } from '../api/graphql/schema/resolvers.comments.js';
 import { userUrn } from '../../auth/lib/userHandle.js';
-import { UrnNotQualifiedError } from '../lib/urn.js';
+import { UrnNotQualifiedError } from '../../../shared/lib/urn.js';
 import { AmbiguousLegacyUrnError } from '../../../shared/lib/entityRef/errors.js';
 import type { AuthContext } from '../../auth/middleware/auth.js';
 import type { PrismaClient } from '../../../generated/prisma/index.js';

@@ -46,7 +46,7 @@ import {
   materializeHaRunTools,
   unknownHaToolNames,
 } from '../lib/runner/tools/haTools.js';
-import { splitNodeUrn } from '../../core/lib/urn.js';
+import { splitNodeUrn } from '../../../shared/lib/urn.js';
 import { canWriteToMemory } from '../../core/mcp/access-control.js';
 import { runAuthContext } from '../../auth/lib/auth/runPrincipal.js';
 import type { RunExecutionDeps, RunNodeSpec } from './appRuns.js';

@@ -20,7 +20,7 @@
  */
 
 import type { PrismaClient } from '../../../../generated/prisma/index.js';
-import { composeUrnV2, normalizeUrnForLookup } from '../urn.js';
+import { composeUrnV2, normalizeUrnForLookup } from '../../../../shared/lib/urn.js';
 import { mintLocalSlug } from '../mintLocalSlug.js';
 import { planV2Slug, type EntityUrnType } from './planV2Urn.js';
 

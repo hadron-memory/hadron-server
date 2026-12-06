@@ -30,7 +30,7 @@ import {
   splitNodeUrn,
   normalizeUrnForLookup,
   legacyMemoryUrnToCanonical,
-} from '../../../../core/lib/urn.js';
+} from '../../../../../shared/lib/urn.js';
 import { resolveAppRef } from '../../../lib/entityRef/appRef.js';
 import { isAppRefResolutionFailure } from '../../../lib/auth/workerRead.js';
 import { resolveAppRunRef, composeAppRunUrn } from '../../../lib/entityRef/appRunRef.js';

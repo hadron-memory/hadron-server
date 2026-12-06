@@ -4,8 +4,8 @@
  */
 import { describe, expect, it, vi } from 'vitest';
 
-vi.mock('../../../core/lib/urn.js', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../../../core/lib/urn.js')>()),
+vi.mock('../../../../shared/lib/urn.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../../shared/lib/urn.js')>()),
   MAX_ATOM_LEN: 10,
 }));
 

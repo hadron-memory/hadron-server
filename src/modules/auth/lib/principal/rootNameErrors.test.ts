@@ -7,7 +7,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { GraphQLError } from 'graphql';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
-import { MAX_ATOM_LEN } from '../../../core/lib/urn.js';
+import { MAX_ATOM_LEN } from '../../../../shared/lib/urn.js';
 import { mintPrincipal, ROOT_NAME_RULE_TEXT, RootNameInvalidError, RootNameTakenError } from './mintPrincipal.js';
 import { rethrowRootNameErrors } from './rootNameErrors.js';
 

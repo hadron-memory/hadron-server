@@ -13,7 +13,7 @@
  * (`resolveUrn`'s `appkey` arm) applies the key-list gate afterwards and conceals every miss as the same null.
  */
 import type { PrismaClient } from '../../../../generated/prisma/index.js';
-import { composeUrnV2, parseUrnV2, UrnNotQualifiedError, UrnParseError } from '../../../core/lib/urn.js';
+import { composeUrnV2, parseUrnV2, UrnNotQualifiedError, UrnParseError } from '../../../../shared/lib/urn.js';
 import { emitAppKeyUrnV2 } from '../../../core/lib/urnEmit.js';
 import { AppKeyNotFoundError, AppNotFoundError } from '../../../../shared/lib/entityRef/errors.js';
 import { resolveAppRef } from './appRef.js';

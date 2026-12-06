@@ -14,7 +14,7 @@ import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { listAssets } from './listAssets.js';
-import { MAX_MEMORY_SCOPE_REFS } from '../../../analytics/lib/usageActivity.js';
+import { MAX_MEMORY_SCOPE_REFS } from '../../lib/memoryScopeRefs.js';
 import type { Context } from '../../api/graphql/schema/resolvers.helpers.js';
 
 let orgA: { id: string; urn: string };

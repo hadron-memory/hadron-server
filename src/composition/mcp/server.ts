@@ -77,7 +77,7 @@ import {
   parseUrnV2,
   composeUrnV2,
   UrnNotQualifiedError,
-} from '../../modules/core/lib/urn.js';
+} from '../../shared/lib/urn.js';
 import { composeWorkerUrn } from '../../modules/platform/lib/entityRef/workerRef.js';
 import { currentActorAmbiguity, publishActor, publishUser, runInChildActorScope } from '../../shared/lib/requestActor.js';
 import {

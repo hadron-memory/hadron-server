@@ -12,7 +12,7 @@
  * an unknown id).
  */
 
-import { composeAgentTaskUrnV2, UrnNotQualifiedError, UrnParseError } from '../../../core/lib/urn.js';
+import { composeAgentTaskUrnV2, UrnNotQualifiedError, UrnParseError } from '../../../../shared/lib/urn.js';
 
 /** The largest number a segment can carry: the Postgres bigint ceiling. A longer or larger number is not a handle. */
 const MAX_TASK_NUMBER = 9223372036854775807n;

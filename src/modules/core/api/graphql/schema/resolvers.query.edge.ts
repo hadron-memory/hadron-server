@@ -6,13 +6,8 @@ import { resolveMemoryRef } from '../../../lib/entityRef/memoryRef.js';
 import { resolveNodeRef } from '../../../lib/entityRef/nodeRef.js';
 import { EdgeNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
 import { edgeWithin, listableMemories } from './resolvers.nodeBatchEdges.js';
-import {
-  type Context,
-  clampListTake,
-  getAccessibleMemoryIds,
-  memoryAccessFilter,
-  resolveOrgScope,
-} from './resolvers.helpers.js';
+import { type Context, getAccessibleMemoryIds, memoryAccessFilter, resolveOrgScope } from './resolvers.helpers.js';
+import { clampListTake } from '../../../../../shared/api/graphql/listTake.js';
 
 export interface EdgeFilterInput {
   memoryRef?: string | null;

@@ -1,5 +1,5 @@
 import { GraphQLError } from 'graphql';
-import { UrnParseError, validateOrgSlug } from '../../../core/lib/urn.js';
+import { UrnParseError, validateOrgSlug } from '../../../../shared/lib/urn.js';
 
 /**
  * Validate a new or renamed org root (#1733, Holger's option (c), team chat

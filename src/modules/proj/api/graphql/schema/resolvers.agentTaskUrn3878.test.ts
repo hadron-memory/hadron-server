@@ -24,8 +24,8 @@ vi.mock('../../../lib/auth/runTeamRead.js', () => ({ runMayReadTeam: vi.fn(async
 // #3950: injected at the URN composer the served-URN helper reaches across a module boundary (servedAgentTaskUrn ->
 // agentTaskUrn -> composeAgentTaskUrnV2), so the real field path is what is faulted.
 const composeFault = vi.hoisted(() => ({ error: null as Error | null }));
-vi.mock('../../../../core/lib/urn.js', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../../../../core/lib/urn.js')>();
+vi.mock('../../../../../shared/lib/urn.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../../../shared/lib/urn.js')>();
   return {
     ...actual,
     composeAgentTaskUrnV2: (...args: Parameters<typeof actual.composeAgentTaskUrnV2>) => {

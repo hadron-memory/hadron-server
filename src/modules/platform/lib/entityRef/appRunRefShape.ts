@@ -13,7 +13,7 @@
  */
 import { GraphQLError } from 'graphql';
 import { isId } from '../../../../shared/lib/entityRef/shape.js';
-import { parseUrnV2 } from '../../../core/lib/urn.js';
+import { parseUrnV2 } from '../../../../shared/lib/urn.js';
 
 export function assertAppRunRefShape(ref: string): void {
   if (isId(ref)) return;

@@ -6,7 +6,7 @@
 import { describe, expect, it } from 'vitest';
 import { classifyLocShape, classifyMemoryShape } from './nodeUrnDiagnostic.js';
 import { emitNodeUrnV2 } from './urnEmit.js';
-import { MAX_ATOM_LEN } from './urn.js';
+import { MAX_ATOM_LEN } from '../../../shared/lib/urn.js';
 
 describe('classifyMemoryShape agrees with bareAtoms normalization', () => {
   const CASES: Array<[label: string, urn: string, shape: 'ORDINARY' | 'COMPOUND' | 'INVALID']> = [

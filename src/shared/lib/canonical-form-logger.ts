@@ -15,7 +15,7 @@
 // on the cut-over date. Code does NOT auto-cut over based on time — the
 // 90-day window is a deployment decision, not a code-level one.
 
-import type { AliasCategory } from '../../modules/core/lib/urn.js';
+import type { AliasCategory } from './urn.js';
 
 /**
  * Optional per-request context attached to each log entry. The parser

@@ -23,7 +23,7 @@ import { GraphQLError } from 'graphql';
 import { Prisma, type PrismaClient } from '../../../../../generated/prisma/index.js';
 import { mintMemoryUrnV2 } from '../../../../core/lib/mintMemoryUrnV2.js';
 import { isGrantedAgentMemoryRole } from '../../../lib/appAgent.js';
-import { agentSlugFromUrn, normalizeUrnForLookup } from '../../../../core/lib/urn.js';
+import { agentSlugFromUrn, normalizeUrnForLookup } from '../../../../../shared/lib/urn.js';
 import { appTenantRowFilter, isAppScopedRowOf, isAppTenantRow } from '../../../lib/auth/teamSpace.js';
 import { notFoundError } from '../../../../../shared/lib/refusals.js';
 import {

@@ -15,7 +15,7 @@ import { canReadMemory } from '../../../core/mcp/access-control.js';
 import type { AuthContext } from '../../../auth/middleware/auth.js';
 import type { PrismaClient } from '../../../../generated/prisma/index.js';
 import { type OwnerRef, ownedBy } from '../../../auth/lib/owner.js';
-import { splitNodeUrn, normalizeUrnForLookup, legacyMemoryUrnToCanonical } from '../../../core/lib/urn.js';
+import { splitNodeUrn, normalizeUrnForLookup, legacyMemoryUrnToCanonical } from '../../../../shared/lib/urn.js';
 
 export async function resolveFlowMemory(
   db: PrismaClient,

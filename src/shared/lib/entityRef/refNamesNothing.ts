@@ -26,7 +26,7 @@
  */
 import { EntityNotFoundError } from './entityNotFound.js';
 import { AmbiguousLegacyUrnError } from './errors.js';
-import { UrnNotQualifiedError, UrnParseError } from '../../../modules/core/lib/urn.js';
+import { UrnNotQualifiedError, UrnParseError } from '../urn.js';
 
 export function refNamesNothing(
   error: unknown,

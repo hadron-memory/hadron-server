@@ -20,7 +20,7 @@
 
 import type { PrismaClient } from '../../../../generated/prisma/index.js';
 import { isId as isIdFunc } from '../../../../shared/lib/entityRef/shape.js';
-import { parseUrnInput, assertFullyQualifiedUrn, normalizeUrnForLookup, legacyMemoryUrnToCanonical, UrnNotQualifiedError } from '../urn.js';
+import { parseUrnInput, assertFullyQualifiedUrn, normalizeUrnForLookup, legacyMemoryUrnToCanonical, UrnNotQualifiedError } from '../../../../shared/lib/urn.js';
 import { MemoryNotFoundError } from '../asset/gate.js';
 import { AmbiguousLegacyUrnError } from '../../../../shared/lib/entityRef/errors.js';
 import { refHasUnstorableChars } from '../../../../shared/lib/entityRef/refNamesNothing.js';

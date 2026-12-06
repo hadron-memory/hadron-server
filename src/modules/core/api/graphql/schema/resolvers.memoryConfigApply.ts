@@ -36,7 +36,7 @@ import { type Context, withoutRequestCaches } from './resolvers.helpers.js';
 import { newWarningScope, taskVisibilityWarnings, type MemoryConfigWarning, type WarnableRule, type WarningScope } from './resolvers.memoryConfigWarnings.js';
 import { AmbiguousLegacyUrnError, MemoryNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
 import { EntityNotFoundError } from '../../../../../shared/lib/entityRef/entityNotFound.js';
-import { UrnNotQualifiedError, UrnParseError } from '../../../lib/urn.js';
+import { UrnNotQualifiedError, UrnParseError } from '../../../../../shared/lib/urn.js';
 import { faultRequestId, INTERNAL_ERROR_CODE, INTERNAL_ERROR_MESSAGE, logInternalFault } from '../../../../../shared/lib/internalFault.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { lockMemoryConfigExclusive } from '../../../lib/governedRole.js';

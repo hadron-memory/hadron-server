@@ -76,7 +76,7 @@ import { WorkerNotFoundError } from '../../../../../shared/lib/entityRef/errors.
 import { resolveChannelRefId } from '../../../../platform/lib/entityRef/channelRef.js';
 import { currentActor } from '../../../../../shared/lib/requestActor.js';
 import { mentionTokenOf } from '../../../../platform/lib/mentionToken.js';
-import { normalizeUrnForLookup } from '../../../../core/lib/urn.js';
+import { normalizeUrnForLookup } from '../../../../../shared/lib/urn.js';
 import {
   APP_GRANT_NAMES,
   GRANT_ENUM_TO_NAME,

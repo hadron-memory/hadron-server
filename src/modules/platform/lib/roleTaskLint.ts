@@ -4,7 +4,7 @@ import type { PrismaClient } from '../../../generated/prisma/index.js';
 import { memoryAccessFilter, type Context } from '../../core/api/graphql/schema/resolvers.helpers.js';
 import { resolveNodeRef } from '../../core/lib/entityRef/nodeRef.js';
 import { AmbiguousLegacyUrnError, NodeNotFoundError } from '../../../shared/lib/entityRef/errors.js';
-import { UrnNotQualifiedError } from '../../core/lib/urn.js';
+import { UrnNotQualifiedError } from '../../../shared/lib/urn.js';
 import { maskCode } from '../../core/lib/includes/parseIncludeTags.js';
 import { isAbstractUnverified } from '../../core/lib/contentHash.js';
 import { safeNodeUrnV2 } from '../../core/lib/urnEmit.js';

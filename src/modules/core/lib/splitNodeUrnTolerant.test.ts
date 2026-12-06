@@ -5,7 +5,7 @@
  */
 import { describe, it, expect } from 'vitest';
 import { splitNodeUrnTolerant } from './splitNodeUrnTolerant.js';
-import { UrnNotQualifiedError } from './urn.js';
+import { UrnNotQualifiedError } from '../../../shared/lib/urn.js';
 
 describe('splitNodeUrnTolerant', () => {
   it('keeps a CORRUPT stored loc readable, marking it as corrupt', () => {

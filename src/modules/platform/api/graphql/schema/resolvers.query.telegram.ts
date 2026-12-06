@@ -3,7 +3,8 @@
  * list scoped to the caller's member orgs through the SHARED org-scope helper (no bespoke gate, the #362 invariant).
  */
 import type { Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
-import { clampListTake, isOrgMemberOrAdmin, resolveOrgScope } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { isOrgMemberOrAdmin, resolveOrgScope } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { clampListTake } from '../../../../../shared/api/graphql/listTake.js';
 
 export const telegramQueries = {
   /**

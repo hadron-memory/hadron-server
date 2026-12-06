@@ -71,7 +71,7 @@ import {
   decryptNodeFieldsWithKey,
   getMemoryEncryptionInfo,
 } from '../../../lib/nodeCrypto.js';
-import { parseUrnInput, splitNodeUrn } from '../../../lib/urn.js';
+import { parseUrnInput, splitNodeUrn } from '../../../../../shared/lib/urn.js';
 import type { WriteDestination } from '../../../../platform/lib/grants/writeGrant.js';
 import { splitWholeNodeUrn } from '../../../lib/splitNodeUrnTolerant.js';
 import { validateLocOrThrow } from '../../../lib/validateLocOrThrow.js';

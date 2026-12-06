@@ -52,7 +52,7 @@ import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { requireMemoryWriteAccess } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { resolveAppRefConcealed } from '../../../lib/auth/workerRead.js';
-import { UrnNotQualifiedError } from '../../../../core/lib/urn.js';
+import { UrnNotQualifiedError } from '../../../../../shared/lib/urn.js';
 import { formatGraphQLError } from '../../../../../composition/api/graphql/formatError.js';
 
 vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({

@@ -8,7 +8,8 @@
  */
 import { type Context, resolveReadableMemoryId, getAccessibleMemoryIds, nonNegativeTake, requireRole } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { GraphQLError } from 'graphql';
-import { MAX_MEMORY_SCOPE_REFS, type UsageActivityBucketSize, getUsageActivity, isValidTimeZone, resolveWindow } from '../../../lib/usageActivity.js';
+import { type UsageActivityBucketSize, getUsageActivity, isValidTimeZone, resolveWindow } from '../../../lib/usageActivity.js';
+import { MAX_MEMORY_SCOPE_REFS } from '../../../../core/lib/memoryScopeRefs.js';
 import { projectUsageRowsFor } from './resolvers.usageProjection.js';
 
 export const usageQueries = {

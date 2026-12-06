@@ -3,7 +3,7 @@ import { countListOrOne } from '../../../../team/lib/hostOperations/hostKey.js';
 import {
   assertFullyQualifiedUrn,
   hasSchemePrefix,
-} from '../../../../core/lib/urn.js';
+} from '../../../../../shared/lib/urn.js';
 import { resolveMemoryRef, resolveReadableMemoryRef } from '../../../../core/lib/entityRef/memoryRef.js';
 import { MemoryNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
 import { resolveNodeRefForCaller } from '../../../../core/api/graphql/schema/resolvers.nodeRefAccess.js';

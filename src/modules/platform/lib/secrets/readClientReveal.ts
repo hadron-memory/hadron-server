@@ -16,7 +16,7 @@ import { GraphQLError } from 'graphql';
 import { Prisma } from '../../../../generated/prisma/index.js';
 import type { Context } from '../../../../composition/api/graphql/schema/resolvers.js';
 import { withAuthorizedTx } from '../../../auth/api/graphql/schema/authorizedTx.js';
-import { boundWorkerId } from '../bootPrompt.js';
+import { boundWorkerId } from '../../../../shared/lib/boundWorker.js';
 import { readGrantForUpdate } from '../grants/live.js';
 import { grantReachesWorker } from '../grants/reach.js';
 import { isModelReadableKind } from '../secrets.js';

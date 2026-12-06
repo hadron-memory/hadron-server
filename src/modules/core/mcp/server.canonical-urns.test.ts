@@ -35,7 +35,7 @@ import {
   formatCanonicalUrn,
   UrnNotQualifiedError,
   assertFullyQualifiedUrn,
-} from '../lib/urn.js';
+} from '../../../shared/lib/urn.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
@@ -192,7 +192,7 @@ describe('spec 027: MCP surface URN canonical-form audit', () => {
     it('server.ts does not import formatUrn', () => {
       // The import block is plain code (not a comment), so we check
       // the raw source for an import that names formatUrn from the urn
-      // module. A robust check: ensure no line containing `from '../lib/urn'`
+      // module. A robust check: ensure no line containing `from '../../../shared/lib/urn'`
       // (or similar) also references the `formatUrn` symbol.
       const importBlockMatch = rawSource.match(
         /import\s*\{[^}]*\}\s*from\s*['"][^'"]*urn(?:\.js)?['"]/,

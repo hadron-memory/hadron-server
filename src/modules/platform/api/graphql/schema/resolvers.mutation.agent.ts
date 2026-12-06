@@ -59,7 +59,7 @@ import { resolveNodeRefForCaller } from '../../../../core/api/graphql/schema/res
 import { resolveMemoryRef } from '../../../../core/lib/entityRef/memoryRef.js';
 import { MemoryNotFoundError } from '../../../../core/lib/asset/gate.js';
 import { resolveOrgRef } from '../../../../auth/lib/entityRef/orgRef.js';
-import { deriveSlugFromName } from '../../../../core/lib/urn.js';
+import { deriveSlugFromName } from '../../../../../shared/lib/urn.js';
 import { derivedSlugBase, isUrnUniqueViolationOf, nextFreeDerivedSlug, retryDerivedSlugRace } from '../../../../core/lib/derivedSlug.js';
 import { agentTakenAmong } from '../../../lib/derivedSlugProbes.js';
 import { assertStorableText } from '../../../../../shared/lib/unstorableTextInput.js';
@@ -100,7 +100,7 @@ import { lockAuthorityAnchors, type AuthorityAnchor } from '../../../../auth/lib
 import { backfillMemoryEmbeddings } from '../../../../core/services/embedding/enqueue.js';
 import { assertNoLiveAgentReferences } from '../../../lib/agentLiveReferences.js';
 import { assertNoMintedCorpusRemoval, reclaimTombstonedMemory } from '../../../../specs/lib/mintedSpecPermanence.js';
-import { DEFAULT_MEMBER_ROLES, normalizeMemberRoles } from '../../../../auth/lib/memberRoles.js';
+import { DEFAULT_MEMBER_ROLES, normalizeMemberRoles } from '../../../lib/memberRoles.js';
 
 /**
  * #928/#929 review: persona role is trimmed, and a blank-after-trim
