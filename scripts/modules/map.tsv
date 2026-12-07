@@ -428,6 +428,7 @@ src/modules/auth/lib/rateLimit/rateWindow3074.test.ts	auth
 src/modules/auth/lib/signing/ceremonyUrl.ts	auth
 src/modules/auth/lib/signing/challenge.ts	auth
 src/modules/auth/lib/signing/config.ts	auth
+src/modules/auth/lib/signing/signingCeremony.test.ts	auth
 src/modules/auth/lib/signing/signingCeremony.ts	auth
 src/modules/auth/lib/signing/surface.ts	auth
 src/modules/auth/lib/signing/verify.ts	auth
@@ -1260,6 +1261,7 @@ src/modules/core/lib/signing/lineDiff.ts	core
 src/modules/core/lib/signing/orgRenameSignatures4861.test.ts	core
 src/modules/core/lib/signing/payload.ts	core
 src/modules/core/lib/signing/payloadV3_1632.test.ts	core
+src/modules/core/lib/signing/recordVerify.test.ts	core
 src/modules/core/lib/signing/recordVerify.ts	core
 src/modules/core/lib/signing/requestCeremony.ts	core
 src/modules/core/lib/signing/requests.ts	core
