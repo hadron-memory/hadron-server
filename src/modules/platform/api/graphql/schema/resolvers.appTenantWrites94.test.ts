@@ -370,7 +370,7 @@ const GATE_CALLS: Record<string, number> = {
   'src/modules/platform/jobs/appRunDeps.ts': 1,
   'src/modules/team/lib/resolveRegister.ts': 1,
   'src/modules/platform/lib/runner/tools/storeTools.ts': 1,
-  'src/modules/auth/lib/signing/signingCeremony.ts': 1,
+  'src/modules/core/lib/signing/requestCeremony.ts': 1,
   'src/modules/core/mcp/access-control.ts': 1,
   // hadron-server#46 moved some of server.ts's fourteen calls, unchanged, into its seam-A modules; the total is still 14.
   'src/modules/core/mcp/edgeWriters.ts': 3, // addEdge (twice), assertLockedMemoryWriteAccess

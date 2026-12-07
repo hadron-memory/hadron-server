@@ -16,9 +16,9 @@
  * `hadron-signature-v1` is no longer produced and no verifier accepts it; a
  * request still open with a v1 pin at the v3 deploy ends stale (R81,
  * cor:dmo:130:03 S19). `hadron-signature-v2` is retired (#9837).
+ *
+ * The challenge over these bytes (`signatureChallenge`) is `auth`'s: `auth/lib/signing/challenge.ts` (#6153).
  */
-import { createHash } from 'node:crypto';
-
 export const SIGNATURE_PAYLOAD_V3 = 'hadron-signature-v3';
 export type SignaturePayloadVersion = typeof SIGNATURE_PAYLOAD_V3;
 
@@ -50,9 +50,4 @@ export function signaturePayloadBytes(version: string, input: SignaturePayloadIn
   }
   return Buffer.from(
     `${SIGNATURE_PAYLOAD_V3}\nnode ${input.nodeId}\napproval-hash ${input.approvalHash}\nrequest ${input.requestId}\n`, 'utf8');
-}
-
-/** The WebAuthn challenge: the 32 raw bytes of SHA-256 over the payload bytes. */
-export function signatureChallenge(payload: Buffer): Buffer {
-  return createHash('sha256').update(payload).digest();
 }

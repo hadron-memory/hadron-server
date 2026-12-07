@@ -12,7 +12,8 @@ import { GRANT_SIGNATURE_PAYLOAD_V1, grantSignaturePayloadBytes } from './grantP
 import {
   GRANT_SELECTION_CAP, GRANT_SELECTION_PAYLOAD_V1, grantSelectionPayloadBytes, type GrantSelectionItem,
 } from './grantSelectionPayload.js';
-import { SIGNATURE_PAYLOAD_V3, signatureChallenge, UnsupportedSignaturePayloadError } from '../../../core/lib/signing/payload.js';
+import { SIGNATURE_PAYLOAD_V3, UnsupportedSignaturePayloadError } from '../../../core/lib/signing/payload.js';
+import { signatureChallenge } from '../../../auth/lib/signing/challenge.js';
 
 interface Case {
   name: string; selectionId: string; items: GrantSelectionItem[]; payloadUtf8: string; canonical: string;
