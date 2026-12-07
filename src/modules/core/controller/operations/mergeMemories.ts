@@ -38,7 +38,7 @@ import type { MemorySchema } from '../../lib/memorySchema.js';
 import { acquireLockSet } from '../../lib/nodeSubtreeLock.js';
 import { recordUrnRename } from '../../lib/urnAlias.js';
 import { safeNodeUrnV2 } from '../../lib/urnEmit.js';
-import { placeholderFillPatch } from '../../../specs/lib/specCorpus.js';
+import { placeholderFillPatch } from '../../lib/corpusMintState.js';
 import { isPrismaClientError, REDACTED_DB_ERROR_MESSAGE } from '../../../../shared/lib/prismaErrors.js';
 import { deletePendingEdgesTargetingNodes, reconcilePendingEdgeCounts } from '../../lib/pendingEdgePromotion.js';
 

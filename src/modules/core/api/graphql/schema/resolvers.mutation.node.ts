@@ -37,7 +37,7 @@ import {
 } from '../../../lib/governedRole.js';
 import { resolveTaskIndexEdge, withClaudeSkillExport, type TaskIndexInput, type TaskSkillExportInput } from '../../../../platform/lib/taskIndexEdge.js';
 import { assertEdgeSourceWritersById, assertRoleWritersForNodes, assertRoleWritersForWrite, lockEdgeUnderSourceWriters, roleWritersRefusal } from '../../../lib/nodeRoleWriters.js';
-import { assertPlaceholderKeepsSpecRole, placeholderFillPatch } from '../../../../specs/lib/specCorpus.js';
+import { assertPlaceholderKeepsSpecRole, placeholderFillPatch } from '../../../lib/corpusMintState.js';
 import { carryGovernedSignals } from '../../../lib/governedSignals.js';
 import { assertTaskRoleRunnable, taskDoorRole } from '../../../../platform/lib/instructionRoles.js';
 import { computeContentHash } from '../../../lib/contentHash.js';

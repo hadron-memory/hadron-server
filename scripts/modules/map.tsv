@@ -1029,6 +1029,7 @@ src/modules/core/lib/contentHash.ts	core
 src/modules/core/lib/contentHash2801.test.ts	core
 src/modules/core/lib/contentValidationReport.ts	core
 src/modules/core/lib/corpusColumns1613.test.ts	core
+src/modules/core/lib/corpusMintState.ts	core
 src/modules/core/lib/crossMemoryEdgeDelete.ts	core
 src/modules/core/lib/definitionNodeRolesMigration5453.test.ts	core
 src/modules/core/lib/edge-conditions/entryCondition.ts	core
@@ -3078,7 +3079,6 @@ src/modules/specs/lib/retireSpecText.ts	specs
 src/modules/specs/lib/specAllocation.test.ts	specs
 src/modules/specs/lib/specAllocation.ts	specs
 src/modules/specs/lib/specCorpus.test.ts	specs
-src/modules/specs/lib/specCorpus.ts	specs
 src/modules/specs/lib/specCorpusMint.test.ts	specs
 src/modules/specs/lib/specCorpusPlaceholder.test.ts	specs
 src/modules/specs/lib/specCorpusReferences.test.ts	specs
