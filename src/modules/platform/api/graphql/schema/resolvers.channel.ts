@@ -29,7 +29,7 @@ import { nodeUrnRoundTrips, safeNodeUrnV2 } from '../../../../core/lib/urnEmit.j
 import { ensureChannelWithRoot, lockMemoryForChannelChange } from '../../../lib/channels.js';
 import { lockPathForCreateUnder } from '../../../../core/lib/nodeSubtreeLock.js';
 import { validateLocOrThrow } from '../../../../core/lib/validateLocOrThrow.js';
-import { assertNoMintedSpecRemoval } from '../../../../specs/lib/mintedSpecPermanence.js';
+import { assertNodesMayLeaveMemory } from '../../../../core/lib/guardMoments.js';
 import { forbiddenError, unauthenticatedError } from '../../../../../shared/lib/refusals.js';
 
 /**
@@ -201,7 +201,7 @@ export const channelMutations = {
       // exists (a tombstoned Channel still guards — protectedLoc.ts).
       // #1468 — the root is a node like any other; a marked one in a minted
       // corpus is permanent.
-      await assertNoMintedSpecRemoval(tx, row.memoryId, [row.chatRootNodeId], 'delete the Channel whose root is');
+      await assertNodesMayLeaveMemory(tx, row.memoryId, [row.chatRootNodeId], 'delete the Channel whose root is');
       await tx.channel.update({ where: { id: row.id }, data: { deletedAt: now, deletedBy: ctx.userId ?? null } });
       await tx.node.updateMany({
         where: { id: row.chatRootNodeId, deletedAt: null },

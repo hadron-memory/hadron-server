@@ -3,7 +3,7 @@ import type { Memory, Prisma } from '../../../../../generated/prisma/index.js';
 import { softDeleteMemoryAssets } from '../../../lib/asset/memoryDelete.js';
 import { isInstallMemoryRow } from '../../../../platform/lib/auth/installMemory.js';
 import { lockMemoryForChannelChange } from '../../../../platform/lib/channels.js';
-import { assertNoMintedCorpusRemoval } from '../../../../specs/lib/mintedSpecPermanence.js';
+import { assertMemoryMayBeRemoved } from '../../../lib/guardMoments.js';
 import { lockInstallAuthorityFirst } from '../../../../platform/api/graphql/schema/installMemory.js';
 import type { Context } from './resolvers.helpers.js';
 
@@ -14,7 +14,7 @@ import type { Context } from './resolvers.helpers.js';
  *   - the memory row's `deleted_at` (a soft delete; a re-delete changes nothing, FR-014 idempotency);
  *   - the memory's live assets' `deleted_at`, at the same instant (#5124), so the asset janitor purges their bytes after its window.
  * It refuses, writing nothing, while the memory hosts a live Channel (`MEMORY_HOSTS_CHANNEL`, spec 049 §8.5) or holds a minted spec or a
- * question (`assertNoMintedCorpusRemoval`, #1468). Nodes, edges, chat roots and messages, subscriptions and member rows are not touched:
+ * question (`assertMemoryMayBeRemoved`, #1468). Nodes, edges, chat roots and messages, subscriptions and member rows are not touched:
  * they stay behind the tombstoned memory, as for every deleteMemory.
  *
  * `authorize` re-judges the caller against the row read under its `FOR UPDATE` lock (a transfer may commit between the outer check and
@@ -66,13 +66,13 @@ export async function deleteMemoryInTx(
   // FOR UPDATE, not the update's own NO KEY UPDATE (Codex on #1475):
   // it conflicts with the FK KEY SHARE every node insert or move-in
   // takes and with the FOR SHARE a write takes when it marks a spec
-  // (lockMintedSpecUnmarks), so no spec can appear between the scan
+  // (lockProtectedNodeMarks), so no spec can appear between the scan
   // below and the tombstone. The guard's FOR SHARE re-enters. A
   // re-delete removes nothing, so it stays idempotent and unguarded.
   const [row] = await tx.$queryRaw<Array<{ deleted_at: Date | null }>>`
     SELECT deleted_at FROM memories WHERE id = ${memoryId} FOR UPDATE`;
   if (row && row.deleted_at === null) {
-    await assertNoMintedCorpusRemoval(tx, memoryId, 'delete the corpus', { includeTombstones: false });
+    await assertMemoryMayBeRemoved(tx, memoryId, 'delete the corpus', { includeTombstones: false });
   }
   const deletedAt = new Date();
   const { count } = await tx.memory.updateMany({

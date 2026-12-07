@@ -13,8 +13,19 @@
  * A test of the hook itself clears the handlers (`clearOwnerRootHandlers`) and registers what it needs.
  */
 import { registerOwnerRootRenamedHandler, registerUsersMergedHandler } from '../../modules/auth/lib/hooks/ownerRoot.js';
+import { coreNeeds } from '../../modules/core/needs.js';
 
 const handlers = () => import('../../modules/platform/lib/ownerRootHandlers.js');
 
 registerOwnerRootRenamedHandler('platform', async (tx, fact) => (await handlers()).platformOwnerRootRenamed(tx, fact));
 registerUsersMergedHandler('platform', async (tx, fact) => (await handlers()).platformUsersMerged(tx, fact));
+
+// `core`'s three guard moments (`core/needs.ts`), in the composition's order and under its names, loaded as lazily
+// as the handlers above: a test that mocks the minted-spec guard or the question check still gets its mock.
+const specsGuard = () => import('../../modules/specs/lib/mintedSpecPermanence.js');
+const questions = () => import('../../modules/platform/lib/questions/index.js');
+
+coreNeeds.provide('beforeNodesLeaveMemory', 'specs', async (tx, leaving) => (await specsGuard()).specsBeforeNodesLeaveMemory(tx, leaving));
+coreNeeds.provide('beforeNodeMarksChange', 'specs', async (tx, changing) => (await specsGuard()).specsBeforeNodeMarksChange(tx, changing));
+coreNeeds.provide('beforeMemoryRemoved', 'platform', async (db, removal) => (await questions()).platformBeforeMemoryRemoved(db, removal));
+coreNeeds.provide('beforeMemoryRemoved', 'specs', async (db, removal) => (await specsGuard()).specsBeforeMemoryRemoved(db, removal));

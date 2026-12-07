@@ -53,7 +53,7 @@ import { locsOverlap } from '../../core/lib/protectedLoc.js';
 import { ensureInstallRegisterRows } from '../../team/lib/registerInstall.js';
 import { resolveAppTeamSpaceMemoryIds } from '../api/graphql/schema/resolvers.helpers.app.js';
 import { pendingAtForRevival } from '../../core/services/embedding/enqueue.js';
-import { assertNoMintedSpecRemoval } from '../../specs/lib/mintedSpecPermanence.js';
+import { assertNodesMayLeaveMemory } from '../../core/lib/guardMoments.js';
 import { archivedTombstoneLoc } from '../../core/lib/tombstoneArchive.js';
 import { memoryIsVectorIndexed } from '../../core/lib/embedding/indexing.js';
 
@@ -353,7 +353,7 @@ async function resetReusedChannel(
     WHERE memory_id = ${args.memoryId}
       AND deleted_at IS NULL
       AND starts_with(loc, ${`${args.messagesLoc}:`})`).map((r) => r.id);
-  await assertNoMintedSpecRemoval(tx, args.memoryId, doomed, 'reuse the Channel address over');
+  await assertNodesMayLeaveMemory(tx, args.memoryId, doomed, 'reuse the Channel address over');
   // Reply edges are first-class rows with their own liveness. Tombstoning
   // only the endpoint nodes is insufficient: edge reads can still resolve
   // deleted endpoints by stable id and expose the old message payload.
@@ -398,7 +398,7 @@ async function archiveChannelStructuralRow(
   // Re-stamping a protected spec would make its permanent citation name a
   // blank successor. The old row is still a tombstone, but its address is
   // part of the minted contract (#1475); check before moving it (#1519).
-  await assertNoMintedSpecRemoval(tx, row.memoryId, [row.id], 'reuse the Channel address over');
+  await assertNodesMayLeaveMemory(tx, row.memoryId, [row.id], 'reuse the Channel address over');
   // Re-stamp first: the row UPDATE waits for any earlier edge insert's FK
   // KEY SHARE lock. A fresh READ COMMITTED edge listing then includes it.
   await tx.node.update({

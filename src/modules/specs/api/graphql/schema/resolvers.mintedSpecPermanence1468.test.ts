@@ -17,7 +17,8 @@ import { createTestableMcpServer } from '../../../../../composition/mcp/server.j
 import type { AuthContext } from '../../../../auth/middleware/auth.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { ensureChannelWithRoot } from '../../../../platform/lib/channels.js';
-import { SPEC_MINTED_PERMANENT, assertNoMintedSpecUnmark } from '../../../lib/mintedSpecPermanence.js';
+import { SPEC_MINTED_PERMANENT } from '../../../lib/mintedSpecPermanence.js';
+import { assertNodeMarksMayChange } from '../../../../core/lib/guardMoments.js';
 import { setMintedSpecPermanenceEnforcedForTests } from '../../../lib/mintedSpecPermanence.js';
 
 // #1591: minted-spec permanence is switched off in production for now; the
@@ -351,7 +352,7 @@ describe('#1468 — the spec marker stays on a minted spec (Vera #4403)', () => 
 
   describe('the guard itself (role markers, which the generic doors refuse to edit anyway)', () => {
     const check = (id: string, change: { tags?: string[]; role?: string | null }) =>
-      db.$transaction((tx) => assertNoMintedSpecUnmark(tx, minted.id, [{ id, ...change }], 'update'));
+      db.$transaction((tx) => assertNodeMarksMayChange(tx, minted.id, [{ id, ...change }], 'update'));
 
     it('refuses clearing the only marker, a role', async () => {
       const spec = await node(minted.id, 'pas:010', { role: 'spec.rule' });
@@ -635,7 +636,7 @@ describe('#1468 — a whole-corpus delete cannot race the first spec (Codex P1)'
   it('an update marking the first spec, in flight, makes deleteMemory wait and then refuse', async () => {
     const n = await node(minted.id, 'pas:010');
     const { release, done } = await holdOpen(async (tx) => {
-      await assertNoMintedSpecUnmark(tx, minted.id, [{ id: n.id, tags: ['spec'] }], 'update');
+      await assertNodeMarksMayChange(tx, minted.id, [{ id: n.id, tags: ['spec'] }], 'update');
       await tx.node.update({ where: { id: n.id }, data: { tags: ['spec'] } });
     });
     const deleting = resolvers.Mutation.deleteMemory({}, { ref: minted.id }, ctx());

@@ -18,8 +18,8 @@ import { Prisma } from '../../../../../generated/prisma/index.js';
 import { isUrnUniqueViolation } from './resolvers.mutation.appMemory.js';
 
 const reclaimFault = vi.hoisted(() => ({ code: null as string | null }));
-vi.mock('../../../../specs/lib/mintedSpecPermanence.js', async (importOriginal) => {
-  const real = await importOriginal<typeof import('../../../../specs/lib/mintedSpecPermanence.js')>();
+vi.mock('../../../../core/lib/memoryReclaim.js', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../../../../core/lib/memoryReclaim.js')>();
   return {
     ...real,
     reclaimTombstonedMemory: (tx: never, id: string, reclaimers: ReadonlyArray<string | null | undefined>) => {
@@ -282,13 +282,28 @@ describe('collisions: numeric tail, aliases, tombstones', () => {
   });
 
   it('a SPEC_MINTED_PERMANENT refusal of the reclaim keeps the tombstone and takes the next tail', async () => {
+    // #6153: a REAL refusal of `core`'s moment "before a memory is removed" (the tombstone holds a spec minted now, so
+    // minted-spec permanence holds it). The reclaim tells a held memory by that moment's mark, not by a code.
     const t = await db.memory.create({ data: {
       id: generateId(), ownerUserId: alice.id, userId: alice.id, appId: app.id, userMemoryOfAgentId: agent.id,
       urn: 'alice:tutor-alice-private', name: 'minted', class: 'private', tags: [], deletedAt: new Date(),
     } as never });
-    reclaimFault.code = 'SPEC_MINTED_PERMANENT';
-    try { expect((await mk(alice, 'private')).urn).toBe('alice:tutor-alice-private-2'); } finally { reclaimFault.code = null; }
+    await db.node.create({ data: {
+      id: generateId(), memoryId: t.id, loc: 'pas:010', name: 'spec', content: 'x', tags: ['spec'],
+      mintedAt: new Date(), mintedByInfo: 'test',
+    } as never });
+    expect((await mk(alice, 'private')).urn).toBe('alice:tutor-alice-private-2');
     expect(await db.memory.findUnique({ where: { id: t.id } })).not.toBeNull();
+  });
+
+  it('an error that only CARRIES a held code, and is no refusal of the moment, is not swallowed (#6153)', async () => {
+    await db.memory.create({ data: {
+      id: generateId(), ownerUserId: alice.id, userId: alice.id, appId: app.id, userMemoryOfAgentId: agent.id,
+      urn: 'alice:tutor-alice-private', name: 'x', class: 'private', tags: [], deletedAt: new Date(),
+    } as never });
+    reclaimFault.code = 'SPEC_MINTED_PERMANENT';
+    try { await expect(mk(alice, 'private')).rejects.toSatisfy((e) => code(e) === 'SPEC_MINTED_PERMANENT'); } finally { reclaimFault.code = null; }
+    expect(await db.memory.count({ where: { userId: alice.id, class: 'private', deletedAt: null } })).toBe(0);
   });
 
   it('any other error from the reclaim is NOT swallowed: the create fails with it and nothing is created', async () => {

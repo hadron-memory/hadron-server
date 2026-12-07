@@ -40,7 +40,7 @@
  */
 
 import type { Prisma } from '../../../generated/prisma/index.js';
-import { assertNoMintedCorpusCascade } from '../../specs/lib/mintedSpecPermanence.js';
+import { assertMemoriesMayBeRemoved } from '../../core/lib/guardMoments.js';
 import { lockUserRootedMemories } from '../../core/lib/userRootedMemories.js';
 
 /**
@@ -75,7 +75,7 @@ export async function renameOwnerNamespacedUrns(
   // deleted mint-stamped corpus still holding a protected spec refuses it.
   const reclaimed = await tx.$queryRaw<Array<{ id: string }>>`
     SELECT id FROM memories WHERE deleted_at IS NOT NULL AND starts_with(urn, ${newColon})`;
-  await assertNoMintedCorpusCascade(
+  await assertMemoriesMayBeRemoved(
     tx,
     reclaimed.map((m) => m.id),
     'rename the handle over the deleted corpus holding',

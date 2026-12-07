@@ -55,7 +55,7 @@ import { withMirrorCheckoutLock } from './mirrorCheckoutLock.js';
 import { RESTORE_DEADLINE_MS } from './originRestoreDeadline.js';
 import { mirrorFailureMetadata } from './mirrorFailureMetadata.js';
 import { lockMemoriesForChannelChange } from '../../../../modules/platform/lib/channels.js';
-import { lockMintedSpecsIn, lockMintedSpecUnmarks } from '../../../../modules/specs/lib/mintedSpecPermanence.js';
+import { lockProtectedNodesIn, lockProtectedNodeMarks } from '../../../../modules/core/lib/guardMoments.js';
 import { recordUrnRename } from '../../../../modules/core/lib/urnAlias.js';
 import { safeNodeUrnV2 } from '../../../../modules/core/lib/urnEmit.js';
 import { deletePendingEdgesTargetingNodes, reconcilePendingEdgeCount, reconcilePendingEdgeCounts } from '../../../../modules/core/lib/pendingEdgePromotion.js';
@@ -310,7 +310,7 @@ export async function updateNodeFromGitSync(
   // it deletable. Same keep-and-report rule as above: the stored tags and role
   // are KEPT, the rest of the file applies, and nothing fails the sync.
   if ('tags' in update || 'role' in update) {
-    const unmarked = await lockMintedSpecUnmarks(tx, expectedMemoryId, [{
+    const unmarked = await lockProtectedNodeMarks(tx, expectedMemoryId, [{
       id: locked.id,
       tags: 'tags' in update ? (update.tags as string[]) : undefined,
       role: 'role' in update ? (update.role as string | null) : undefined,
@@ -953,7 +953,7 @@ const syncGraphFromGithubAsSystem = async (
           ...pinned.map((r) => r.id),
           // Never a row that arrived after #1330's scan: locking it would wait
           // under the rulebook lock. A move onto one is deferred in the loop.
-          ...(await lockMintedSpecsIn(tx, graph.id, occupants.filter((o) => !isLateRow(o)).map((o) => o.id))).map((m) => m.id),
+          ...(await lockProtectedNodesIn(tx, graph.id, occupants.filter((o) => !isLateRow(o)).map((o) => o.id))).map((m) => m.id),
         ]);
         const refused = new Set<string>();
         for (let changed = true; changed;) {
@@ -1414,7 +1414,7 @@ const syncGraphFromGithubAsSystem = async (
             }
             if (
               occupant && occupant.id !== byId.id
-              && (await lockMintedSpecsIn(tx, graph.id, [occupant.id])).length > 0
+              && (await lockProtectedNodesIn(tx, graph.id, [occupant.id])).length > 0
             ) {
               reportEntries.push({ kind: 'held_move', loc, fromLoc: byId.loc, code: 'DESTINATION_PROTECTED' });
               // #1468 — a minted spec is never parked. Parking hands its
@@ -1588,7 +1588,7 @@ const syncGraphFromGithubAsSystem = async (
           },
           select: { id: true },
         })).map((n) => n.id);
-        const keptMintedSpecs = await lockMintedSpecsIn(tx, graph.id, candidateIds);
+        const keptMintedSpecs = await lockProtectedNodesIn(tx, graph.id, candidateIds);
         if (keptMintedSpecs.length > 0) {
           console.warn(
             `[syncGraphFromGithub] "${graphName}": kept ${keptMintedSpecs.length} minted spec(s) whose file is gone from the repo — minted specs are permanent (restore the file, or supersede the spec): ${keptMintedSpecs.map((k) => k.loc).join(', ')}`,

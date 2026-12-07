@@ -80,11 +80,24 @@
  * (subtree descendants and, for hard deletes, tombstones), inside the same
  * transaction as the removal, after any address/subtree locks they already
  * take (so no row can join the scope afterwards).
+ *
+ * Who calls it (#6153): no module below or beside `specs` imports this file.
+ * `core` declares three moments in its register (`core/needs.ts`: before nodes
+ * leave a memory, before a node's tags or role change, before a memory is
+ * removed) and this file fills them with the three functions at its end; the
+ * composition (`src/composition/hooks.ts`) registers them. The node and memory
+ * doors call `core`'s functions over those moments (`core/lib/guardMoments.ts`).
+ * The rule that a memory holding a question is never removed was kept here
+ * until then; it is `platform`'s own filler of the third moment now, and runs
+ * before this one, as it did. Reusing a deleted memory's URN
+ * (`reclaimTombstonedMemory`) is `core`'s operation and moved to
+ * `core/lib/memoryReclaim.ts`.
  */
 import { GraphQLError } from 'graphql';
 import { Prisma } from '../../../generated/prisma/index.js';
 import { hasSpecMarker } from './specMint.js';
-import { questionContainedError, memoryHoldsQuestions } from '../../platform/lib/questions/index.js';
+import type { CoreNeeds, NodeMarkerChange } from '../../core/needs.js';
+import type { SlotFunction } from '../../../shared/lib/needs.js';
 
 /**
  * The permanence policy: is minted-spec permanence enforced at all?
@@ -170,9 +183,9 @@ export function mintedSpecRemovalError(
  * them FROM). Rows that have since left the memory are ignored here; the
  * caller's own concurrency checks own that case.
  *
- * Most callers want `assertNoMintedSpecRemoval`, which refuses. Use this
- * directly only where the removal SKIPS protected rows instead (git sync's
- * repo-wins prune).
+ * It is the answer of `specsBeforeNodesLeaveMemory` below: most callers
+ * refuse on it (`core`'s `assertNodesMayLeaveMemory`), and the Git sync's
+ * repo-wins prune SKIPS the protected rows instead (`lockProtectedNodesIn`).
  *
  * `readOnly` is for a PLAN of the removal (`planNodeMove`), which runs in a
  * read-only transaction where a row lock is an error (SQLSTATE 25006): the
@@ -220,32 +233,6 @@ export async function lockMintedSpecsIn(
 }
 
 /**
- * Lock the given node rows, then refuse if removing them would remove a spec
- * from a mint-stamped corpus. Run inside the removal's transaction, before the
- * write. See `lockMintedSpecsIn` for the scope contract.
- *
- * @throws GraphQLError `SPEC_MINTED_PERMANENT` when the corpus is stamped and
- *   any locked row carries the spec marker.
- */
-export async function assertNoMintedSpecRemoval(
-  tx: Prisma.TransactionClient,
-  memoryId: string,
-  nodeIds: readonly string[],
-  op: string,
-  opts: { readOnly?: boolean } = {},
-): Promise<void> {
-  const protectedSpecs = await lockMintedSpecsIn(tx, memoryId, nodeIds, opts);
-  if (protectedSpecs.length > 0) throw mintedSpecRemovalError(memoryId, protectedSpecs.map((s) => s.loc), op);
-}
-
-/** A node's marker fields after a proposed update; an omitted field is left unchanged. */
-export interface NodeMarkerChange {
-  id: string;
-  tags?: readonly string[];
-  role?: string | null;
-}
-
-/**
  * Lock the given node rows, then return the ones whose proposed update would
  * take the spec marker off a protected spec of a mint-stamped corpus (#1468,
  * Vera team chat #4403). Dropping the marker is a removal path in disguise:
@@ -258,8 +245,9 @@ export interface NodeMarkerChange {
  * cooperates with a concurrent mint the same way, and the answer holds until
  * the caller's write commits. Run inside the update's transaction, before it.
  *
- * Most callers want `assertNoMintedSpecUnmark`, which refuses. Use this
- * directly only where the write KEEPS the marker instead (git sync).
+ * It is the answer of `specsBeforeNodeMarksChange` below: most callers
+ * refuse on it (`core`'s `assertNodeMarksMayChange`), and the Git sync KEEPS
+ * the stored marker instead (`lockProtectedNodeMarks`).
  */
 export async function lockMintedSpecUnmarks(
   tx: Prisma.TransactionClient,
@@ -336,24 +324,6 @@ const UNMARK_REMEDY =
   'keep a marker, or supersede the spec to replace it.';
 
 /**
- * Refuse an update that would take the spec marker off a protected spec of a
- * mint-stamped corpus. See `lockMintedSpecUnmarks` for the rule and locking.
- *
- * @throws GraphQLError `SPEC_MINTED_PERMANENT` naming the specs it would unmark.
- */
-export async function assertNoMintedSpecUnmark(
-  tx: Prisma.TransactionClient,
-  memoryId: string,
-  changes: readonly NodeMarkerChange[],
-  op: string,
-): Promise<void> {
-  const unmarked = await lockMintedSpecUnmarks(tx, memoryId, changes);
-  if (unmarked.length > 0) {
-    throw mintedSpecRemovalError(memoryId, unmarked.map((s) => s.loc), op, UNMARK_REMEDY);
-  }
-}
-
-/**
  * Which spec rows the mint promised to keep: every live one, and a tombstone
  * only if it was deleted AT OR AFTER the mint. A tombstone deleted before the
  * mint is a legitimate draft-era deletion that never belonged to the minted
@@ -410,22 +380,37 @@ export async function mintedSpecLocsIn(
   return specs.map((s) => s.loc);
 }
 
-/** Fail-fast form of the whole-memory check: throws the typed refusal if the preflight finds specs. */
-export async function preflightNoMintedCorpusRemoval(
-  db: NodeReader,
-  memoryId: string,
-  op: string,
-  opts: { includeTombstones: boolean },
-): Promise<void> {
-  const locs = await mintedSpecLocsIn(db, memoryId, opts);
-  if (locs.length > 0) throw mintedSpecRemovalError(memoryId, locs, op);
-}
+/**
+ * `core`'s moment "before nodes leave a memory", filled: the specs among the
+ * given rows that a minted corpus protects, and the refusal that names them.
+ * Locks as `lockMintedSpecsIn` does (none for a read-only plan).
+ */
+export const specsBeforeNodesLeaveMemory: SlotFunction<CoreNeeds['beforeNodesLeaveMemory']> = async (
+  tx,
+  { memoryId, nodeIds, readOnly },
+) => {
+  const nodes = await lockMintedSpecsIn(tx, memoryId, nodeIds, { readOnly });
+  return { nodes, refusal: (op) => mintedSpecRemovalError(memoryId, nodes.map((s) => s.loc), op) };
+};
 
 /**
- * Whole-memory removal guard (#1468, Holger team chat #4308): deleting a
- * mint-stamped corpus, directly or by a parent's cascade, removes every spec
- * in it and is refused while it holds any. Run inside the removal's
- * transaction.
+ * `core`'s moment "before a node's tags or role change", filled: the protected
+ * specs the proposed write would leave without their spec marker, and the
+ * refusal that names them. See `lockMintedSpecUnmarks` for the rule, the
+ * locking and the deleted-memory conflict it throws by itself.
+ */
+export const specsBeforeNodeMarksChange: SlotFunction<CoreNeeds['beforeNodeMarksChange']> = async (
+  tx,
+  { memoryId, changes },
+) => {
+  const nodes = await lockMintedSpecUnmarks(tx, memoryId, changes);
+  return { nodes, refusal: (op) => mintedSpecRemovalError(memoryId, nodes.map((s) => s.loc), op, UNMARK_REMEDY) };
+};
+
+/**
+ * `core`'s moment "before a memory is removed", filled (#1468, Holger team
+ * chat #4308): deleting a mint-stamped corpus, directly or by a parent's
+ * cascade, removes every spec in it and is refused while it holds any.
  *
  * Locking: the CALLER takes the memory row `FOR UPDATE` first (deleteMemory,
  * deleteAgent, the merge disposition, reclaim and cascade all do). That lock
@@ -436,91 +421,24 @@ export async function preflightNoMintedCorpusRemoval(
  * this guard used to accept). The `FOR SHARE` read here re-enters it. Node
  * rows are not locked: a whole memory can be large, and the memory lock is
  * what excludes new specs.
- */
-export async function assertNoMintedCorpusRemoval(
-  tx: Prisma.TransactionClient,
-  memoryId: string,
-  op: string,
-  opts: { includeTombstones: boolean; remedy?: string },
-): Promise<void> {
-  // #1641 §3.2 / Q17 — a memory holding a question or a question log is never
-  // removed, directly or by a parent's cascade, in v1. Ahead of the spec
-  // checks' early returns, which are about specs only. Every caller holds the
-  // memory row FOR UPDATE, which excludes a concurrent node insert (FK KEY
-  // SHARE), so no log can appear after this scan.
-  if (await memoryHoldsQuestions(tx, memoryId)) throw questionContainedError(`Removing this memory (${op})`);
-  if (!isMintedSpecPermanenceEnforced()) return;
-  // The FOR SHARE re-entry keeps the cooperating order (the caller holds the
-  // row FOR UPDATE); the minted-or-not question now lives on the node rows
-  // (#5063 re-key) and is answered by mintedSpecLocsIn below.
-  const [memory] = await tx.$queryRaw<Array<{ id: string }>>`
-    SELECT id FROM memories WHERE id = ${memoryId} FOR SHARE`;
-  if (!memory) return;
-  const locs = await mintedSpecLocsIn(tx, memoryId, opts);
-  if (locs.length > 0) throw mintedSpecRemovalError(memoryId, locs, op, opts.remedy);
-}
-
-/**
- * Whether `callerUserId` may reuse this soft-deleted memory's URN (hadron-internal#70; cor:dmo:010:04, cor:acl:010:02). A personal or
- * private memory (the rows that carry a `userId`) is reused by that user only; org-shared memories (no `userId`) keep the door's own gate.
- * Any other caller gets the answer a live holder of the URN gets.
- */
-export function tombstoneReclaimableBy(
-  tombstone: { userId: string | null },
-  callerUserId: string | null | undefined,
-): boolean {
-  return tombstone.userId === null || tombstone.userId === callerUserId;
-}
-
-/**
- * Hard-delete a SOFT-DELETED memory to reclaim its URN for a new one (#1468):
- * the tombstone-reclaim step of createMemory, cloneMemory, extract, App-memory
- * provisioning and owner-namespace merges. The FK cascade erases its nodes, so
- * a mint-stamped corpus still holding a protected spec is refused.
  *
- * Locks the memory row `FOR UPDATE` (the delete's own strength, so the guard's
- * `FOR SHARE` re-enters) and re-checks it is still a tombstone: a row revived
- * since the caller's unlocked read is left alone. Returns whether it deleted.
- *
- * `reclaimers` are the users this door acts for (hadron-internal#75; the rule of
- * tombstoneReclaimableBy, judged on the locked row): a personal or private
- * tombstone (one with a `userId`) is removed only when its user is among them,
- * otherwise it is left alone and the call answers false, as for a live holder.
- * A tombstone with no `userId` is the door's own gate's to judge.
+ * An unlocked ask (`locked` false, a fail-fast preflight) runs the same scan
+ * with no lock and names the default remedy; the operation asks again under
+ * its own locks.
  */
-export async function reclaimTombstonedMemory(
-  tx: Prisma.TransactionClient,
-  memoryId: string,
-  reclaimers: ReadonlyArray<string | null | undefined>,
-): Promise<boolean> {
-  const [row] = await tx.$queryRaw<Array<{ deleted_at: Date | null; user_id: string | null }>>`
-    SELECT deleted_at, user_id FROM memories WHERE id = ${memoryId} FOR UPDATE`;
-  if (!row || row.deleted_at === null) return false;
-  if (row.user_id !== null && !reclaimers.includes(row.user_id)) return false;
-  await assertNoMintedCorpusRemoval(tx, memoryId, 'reclaim the address of the deleted corpus holding', {
-    includeTombstones: true,
-  });
-  await tx.memory.delete({ where: { id: memoryId } });
-  return true;
-}
-
-/**
- * Refuse a PARENT hard delete whose FK cascade would erase a mint-stamped
- * corpus still holding a protected spec (#1468, Holger team chat #4308): an
- * App reclaim (`Memory.appId` cascades), and anything else that deletes the
- * owner of a memory set. Run in the same transaction as the parent delete.
- *
- * Locks each doomed memory row `FOR UPDATE` (the strength the cascade itself
- * takes) in id order, the global multi-row order, before checking it.
- */
-export async function assertNoMintedCorpusCascade(
-  tx: Prisma.TransactionClient,
-  memoryIds: readonly string[],
-  op: string,
-  remedy?: string,
-): Promise<void> {
-  for (const id of [...new Set(memoryIds)].sort()) {
-    await tx.$queryRaw`SELECT id FROM memories WHERE id = ${id} FOR UPDATE`;
-    await assertNoMintedCorpusRemoval(tx, id, op, { includeTombstones: true, remedy });
+export const specsBeforeMemoryRemoved: SlotFunction<CoreNeeds['beforeMemoryRemoved']> = async (
+  db,
+  { memoryId, op, includeTombstones, remedy, locked },
+) => {
+  if (!isMintedSpecPermanenceEnforced()) return null;
+  if (locked) {
+    // The FOR SHARE re-entry keeps the cooperating order (the caller holds the
+    // row FOR UPDATE); the minted-or-not question now lives on the node rows
+    // (#5063 re-key) and is answered by mintedSpecLocsIn below.
+    const [memory] = await db.$queryRaw<Array<{ id: string }>>`
+      SELECT id FROM memories WHERE id = ${memoryId} FOR SHARE`;
+    if (!memory) return null;
   }
-}
+  const locs = await mintedSpecLocsIn(db, memoryId, { includeTombstones });
+  return locs.length > 0 ? mintedSpecRemovalError(memoryId, locs, op, remedy) : null;
+};

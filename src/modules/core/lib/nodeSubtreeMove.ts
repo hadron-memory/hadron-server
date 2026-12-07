@@ -64,7 +64,7 @@ import { acquireLockSet, ancestorLocs, lockAncestorsForCreate, lockNodeForDelete
 import type { Prisma } from '../../../generated/prisma/index.js';
 import { normalizeObjectType } from './enforceNodeSchema.js';
 import { recordUrnRename } from './urnAlias.js';
-import { assertNoMintedSpecRemoval } from '../../specs/lib/mintedSpecPermanence.js';
+import { assertNodesMayLeaveMemory } from './guardMoments.js';
 import { safeEdgeUrnV2, safeNodeUrnV2 } from './urnEmit.js';
 import { UrnNotQualifiedError, UrnParseError, normalizeUrnForLookup } from '../../../shared/lib/urn.js';
 import { resolveNodeRef, isConcealedNodeRefAmbiguity, type NodeRefProjection } from './entityRef/nodeRef.js';
@@ -448,7 +448,7 @@ export async function moveNodeSubtree(
   // allowed. Rows and memory are already locked in the guard's order. A plan
   // runs in a read-only transaction and holds no lock, so it asks without one.
   if (crossMemory) {
-    await assertNoMintedSpecRemoval(tx, srcMemoryId, lockedIds, 'move out of its corpus', { readOnly: opts.planOnly });
+    await assertNodesMayLeaveMemory(tx, srcMemoryId, lockedIds, 'move out of its corpus', { readOnly: opts.planOnly });
   }
   const subtree: SnapshotSourceNode[] = [lockedSource, ...descendants];
   if (opts.principal) {

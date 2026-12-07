@@ -87,6 +87,7 @@ src/composition/mcp/transportBounds.ts	composition
 src/composition/mcp/transportRegistry.ts	composition
 src/composition/server.ts	composition
 src/composition/test/cleanDbInFlightWriter3835.test.ts	composition
+src/composition/test/coreGuardMoments6153.test.ts	composition
 src/composition/test/e2eFlowGate4753.test.ts	composition
 src/composition/test/horizonWaitGate6127.test.ts	composition
 src/composition/test/integration/025-trust-proxy-boot.test.ts	composition
@@ -1095,6 +1096,7 @@ src/modules/core/lib/governedRole.reason1325.test.ts	core
 src/modules/core/lib/governedRole.ts	core
 src/modules/core/lib/governedSignalCarryGuard.test.ts	core
 src/modules/core/lib/governedSignals.ts	core
+src/modules/core/lib/guardMoments.ts	core
 src/modules/core/lib/graphView.ts	core
 src/modules/core/lib/includes/aliasIncludes2368.test.ts	core
 src/modules/core/lib/includes/approvedIncludes2041.test.ts	core
@@ -1157,6 +1159,7 @@ src/modules/core/lib/memoryLocSegments3596.test.ts	core
 src/modules/core/lib/memoryLocSegments6026.test.ts	core
 src/modules/core/lib/memoryLockConflict.ts	core
 src/modules/core/lib/memoryLockConflict5855.test.ts	core
+src/modules/core/lib/memoryReclaim.ts	core
 src/modules/core/lib/memorySchema.test.ts	core
 src/modules/core/lib/memorySchema.ts	core
 src/modules/core/lib/memoryUnlock.test.ts	core
@@ -3432,6 +3435,8 @@ src/shared/lib/jsonKeyReserved.ts	shared
 src/shared/lib/jsonKeyReservedBound5861.test.ts	shared
 src/shared/lib/jsonObjectInput.ts	shared
 src/shared/lib/listPage.ts	shared
+src/shared/lib/needs.test.ts	shared
+src/shared/lib/needs.ts	shared
 src/shared/lib/portFile.ts	shared
 src/shared/lib/portalUrl.test.ts	shared
 src/shared/lib/portalUrl.ts	shared
@@ -3676,6 +3681,7 @@ src/modules/auth/lib/auth/isAuthorizationDenial.ts	auth
 src/modules/core/lib/memoryScopeRefs.ts	core
 src/modules/core/lib/mintScope.ts	core
 src/modules/core/lib/nodeUrnTokens.ts	core
+src/modules/core/needs.ts	core
 src/modules/platform/api/graphql/schema/resolvers.query.effectiveAccess.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.query.globalSearch.ts	platform
 src/modules/platform/lib/runner/tools/refusalToolError.ts	platform

@@ -52,7 +52,8 @@ import { agentSlugFromUrn, normalizeUrnForLookup } from '../../../../../shared/l
 import { refusedAppUserMemoryPrincipal, heldAppUserMemoryClasses, isUserOwnerOfApp } from './appUserMemoryEligibility.js';
 import { appUserMemorySlug, APP_USER_MEMORY_MAX_TAIL } from '../../../lib/appUserMemoryName.js';
 import { withFsProjectionRollback } from '../../../../core/lib/fsProjectionRollback.js';
-import { reclaimTombstonedMemory, SPEC_MINTED_PERMANENT } from '../../../../specs/lib/mintedSpecPermanence.js';
+import { reclaimTombstonedMemory } from '../../../../core/lib/memoryReclaim.js';
+import { isMemoryRemovalRefusal } from '../../../../core/lib/guardMoments.js';
 import { assertStorableText } from '../../../../../shared/lib/unstorableTextInput.js';
 import { assertNoReservedJsonKey } from '../../../../../shared/lib/jsonKeyReserved.js';
 import { MemoryNotFoundError } from '../../../../core/lib/asset/gate.js';
@@ -216,9 +217,10 @@ export function conflictWithoutUrn(): GraphQLError {
 }
 
 /**
- * Remove every one of the caller's own tombstones in `ids`, all or none. A tombstone the reclaim refuses because it holds a
- * question (QUESTION_CONTAINED) or a protected minted spec (SPEC_MINTED_PERMANENT) answers false with nothing removed: a
- * savepoint undoes any tombstone already removed. Any other error undoes the savepoint too, then rethrows.
+ * Remove every one of the caller's own tombstones in `ids`, all or none. A tombstone the reclaim refuses because a module
+ * holds it (it contains a question, QUESTION_CONTAINED, or a protected minted spec, SPEC_MINTED_PERMANENT: the refusals of
+ * `core`'s moment "before a memory is removed") answers false with nothing removed: a savepoint undoes any tombstone
+ * already removed. Any other error undoes the savepoint too, then rethrows.
  */
 async function reclaimAllOrKeep(tx: Prisma.TransactionClient, ids: string[], userId: string): Promise<boolean> {
   await tx.$executeRaw`SAVEPOINT app_user_memory_reclaim`;
@@ -226,9 +228,7 @@ async function reclaimAllOrKeep(tx: Prisma.TransactionClient, ids: string[], use
     for (const id of [...ids].sort((x, y) => x.localeCompare(y))) await reclaimTombstonedMemory(tx, id, [userId]);
   } catch (e) {
     await tx.$executeRaw`ROLLBACK TO SAVEPOINT app_user_memory_reclaim`;
-    const held = e instanceof GraphQLError
-      && (e.extensions?.code === 'QUESTION_CONTAINED' || e.extensions?.code === SPEC_MINTED_PERMANENT);
-    if (held) return false;
+    if (isMemoryRemovalRefusal(e)) return false;
     throw e;
   }
   await tx.$executeRaw`RELEASE SAVEPOINT app_user_memory_reclaim`;

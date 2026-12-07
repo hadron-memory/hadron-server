@@ -1,9 +1,10 @@
 /**
  * #2331 — deleteAgent's description must name the QUESTION_CONTAINED refusal.
- * The resolver runs assertNoMintedCorpusRemoval, whose question check
- * (memoryHoldsQuestions) sits ahead of the isMintedSpecPermanenceEnforced early
- * return, so the refusal is live even when minted-corpus enforcement is off.
- * Pins the structural facts; wording stays free.
+ * The resolver runs assertMemoryMayBeRemoved, `core`'s moment "before a memory
+ * is removed" (#6153). Its first filler is `platform`'s question check
+ * (memoryHoldsQuestions), which runs ahead of `specs`' minted-corpus filler and
+ * never asks isMintedSpecPermanenceEnforced, so the refusal is live even when
+ * minted-corpus enforcement is off. Pins the structural facts; wording stays free.
  */
 
 import { readFileSync } from 'node:fs';
@@ -39,12 +40,13 @@ describe('#2331 — deleteAgent documents the QUESTION_CONTAINED refusal', () =>
     expect(block).toMatch(/extends it as its base/);
   });
 
-  it('traces the live guard: the question check precedes the enforcement early return', () => {
-    const src = readFileSync(new URL('../../../../specs/lib/mintedSpecPermanence.ts', import.meta.url), 'utf8');
-    const fn = src.slice(src.indexOf('export async function assertNoMintedCorpusRemoval'));
-    const question = fn.indexOf('memoryHoldsQuestions');
-    const early = fn.indexOf('isMintedSpecPermanenceEnforced()');
-    expect(question).toBeGreaterThan(0);
-    expect(early).toBeGreaterThan(question);
+  it('traces the live guard: the question filler runs before the minted-corpus one and never asks its switch', async () => {
+    await import('../../../../../composition/hooks.js');
+    const { coreNeeds } = await import('../../../../core/needs.js');
+    expect(coreNeeds.providers().beforeMemoryRemoved).toEqual(['platform', 'specs']);
+    const src = readFileSync(new URL('../../../lib/questions/index.ts', import.meta.url), 'utf8');
+    const fn = src.slice(src.indexOf('export const platformBeforeMemoryRemoved'));
+    expect(fn.indexOf('memoryHoldsQuestions')).toBeGreaterThan(0);
+    expect(src).not.toContain('isMintedSpecPermanenceEnforced');
   });
 });

@@ -15,6 +15,8 @@
 import { GraphQLError } from 'graphql';
 import type { Prisma } from '../../../../generated/prisma/index.js';
 import { roleIsOrDescendsFrom } from '../../../core/lib/governedRole.js';
+import type { CoreNeeds } from '../../../core/needs.js';
+import type { SlotFunction } from '../../../../shared/lib/needs.js';
 
 /** Role of a question node. */
 export const QUESTION_ROLE = 'question';
@@ -130,6 +132,22 @@ export async function memoryHoldsQuestions(db: Db, memoryId: string): Promise<bo
   const row = await db.node.findFirst({ where: { memoryId, ...QUESTION_FAMILY_WHERE }, select: { id: true } });
   return row != null;
 }
+
+/**
+ * `core`'s moment "before a memory is removed", filled (#1641 §3.2 / Q17): a memory holding a question or a question
+ * log is never removed, directly or by a parent's cascade, in v1. The composition registers it FIRST among the
+ * moment's fillers (`src/composition/hooks.ts`), so the question refusal comes before any other module's, as it did
+ * while this check sat at the head of the minted-spec guard (#6153 moved it here, unchanged).
+ *
+ * Every caller of the locked ask holds the memory row FOR UPDATE, which excludes a concurrent node insert (FK KEY
+ * SHARE), so no log can appear after this scan. The unlocked preflight is left to the locked ask that follows it:
+ * it never asked about questions.
+ */
+export const platformBeforeMemoryRemoved: SlotFunction<CoreNeeds['beforeMemoryRemoved']> = async (db, removal) => {
+  if (!removal.locked) return null;
+  if (await memoryHoldsQuestions(db, removal.memoryId)) return questionContainedError(`Removing this memory (${removal.op})`);
+  return null;
+};
 
 /** Whether `memoryId` holds a question LOG (the §3.2 / §5.4 container checks). */
 export async function memoryHoldsQuestionLog(db: Db, memoryId: string): Promise<boolean> {

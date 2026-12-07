@@ -37,7 +37,7 @@ import { Prisma } from '../../../generated/prisma/index.js';
 import { mintLocalSlug } from '../../core/lib/mintLocalSlug.js';
 import { recordUrnRename } from '../../core/lib/urnAlias.js';
 import { aliasedAmong } from './derivedSlugProbes.js';
-import { reclaimTombstonedMemory } from '../../specs/lib/mintedSpecPermanence.js';
+import { reclaimTombstonedMemory } from '../../core/lib/memoryReclaim.js';
 import { isSerializationFailure } from '../../../shared/lib/agentTasks/serializationFailure.js';
 import { lockUserRootedMemories } from '../../core/lib/userRootedMemories.js';
 

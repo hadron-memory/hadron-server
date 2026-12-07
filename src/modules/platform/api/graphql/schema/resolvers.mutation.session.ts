@@ -116,7 +116,7 @@ import {
 import { requireSessionWriteAccess, SESSION_INCLUDE, type SessionInput, sessionScopeFilter } from './resolvers.helpers.session.js';
 import { mapToolCalendarEvent } from './resolvers.helpers.connection.js';
 import { assertRestoreKeepsRetirement } from '../../../../specs/lib/restoreUnretireGuard.js';
-import { assertNoMintedSpecRemoval, assertNoMintedSpecUnmark } from '../../../../specs/lib/mintedSpecPermanence.js';
+import { assertNodesMayLeaveMemory, assertNodeMarksMayChange } from '../../../../core/lib/guardMoments.js';
 import { preserveHeartbeatIfLapsed } from '../../../lib/sessionActivity.js';
 import { recordSessionOutcome as recordOutcome } from '../../../lib/sessionOutcome.js';
 import { consumeGrant, failOperation, loadLiveGrant, sameHold, type LoadedGrant } from '../../../../team/lib/hostOperations/launch.js';
@@ -2868,10 +2868,10 @@ export const sessionMutations = {
             select: { id: true, loc: true },
           });
           const snapshotTags = new Map(snapshot.nodes.map((n) => [n.loc as string, (n.tags as string[]) ?? []]));
-          await assertNoMintedSpecRemoval(
+          await assertNodesMayLeaveMemory(
             tx, sysMemId, live.filter((n) => !snapshotTags.has(n.loc)).map((n) => n.id), 'restore a snapshot that drops',
           );
-          await assertNoMintedSpecUnmark(
+          await assertNodeMarksMayChange(
             tx, sysMemId,
             live.filter((n) => snapshotTags.has(n.loc)).map((n) => ({ id: n.id, tags: snapshotTags.get(n.loc)! })),
             'restore a snapshot of',

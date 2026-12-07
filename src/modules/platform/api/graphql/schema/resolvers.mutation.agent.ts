@@ -99,7 +99,8 @@ import { liveTxContext, withAuthorizedTx } from '../../../../auth/api/graphql/sc
 import { lockAuthorityAnchors, type AuthorityAnchor } from '../../../../auth/lib/auth/authorityAnchors.js';
 import { backfillMemoryEmbeddings } from '../../../../core/services/embedding/enqueue.js';
 import { assertNoLiveAgentReferences } from '../../../lib/agentLiveReferences.js';
-import { assertNoMintedCorpusRemoval, reclaimTombstonedMemory } from '../../../../specs/lib/mintedSpecPermanence.js';
+import { assertMemoryMayBeRemoved } from '../../../../core/lib/guardMoments.js';
+import { reclaimTombstonedMemory } from '../../../../core/lib/memoryReclaim.js';
 import { DEFAULT_MEMBER_ROLES, normalizeMemberRoles } from '../../../lib/memberRoles.js';
 
 /**
@@ -1382,7 +1383,7 @@ export const agentMutations = {
       }, async tx => {
         await assertNoLiveAgentReferences(tx, id);
         if (agent.systemMemoryId) {
-          await assertNoMintedCorpusRemoval(tx, agent.systemMemoryId, 'delete the agent whose system memory holds', {
+          await assertMemoryMayBeRemoved(tx, agent.systemMemoryId, 'delete the agent whose system memory holds', {
             includeTombstones: false,
             remedy: 'Deleting the agent would delete its minted corpus; keep the agent.',
           });
