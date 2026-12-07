@@ -13,14 +13,11 @@ import	src/modules/auth/api/graphql/schema/resolvers.principalGrant.ts	1
 import	src/modules/auth/api/graphql/schema/resolvers.query.org.ts	1
 import	src/modules/auth/api/graphql/schema/resolvers.rateLimit.ts	1
 import	src/modules/auth/api/graphql/schema/sharedOrganizations.ts	1
-import	src/modules/auth/api/signingCeremonyRoutes.ts	2
 import	src/modules/auth/controller/operations/deleteUser.ts	8
 import	src/modules/auth/controller/operations/softDeleteOrganization.ts	2
 import	src/modules/auth/lib/auth/requestPrincipal.ts	1
 import	src/modules/auth/lib/entityRef/orgRef.ts	1
 import	src/modules/auth/lib/ownerLimits/gate.ts	1
-import	src/modules/auth/lib/signing/signingCeremony.ts	8
-import	src/modules/auth/lib/signing/verify.ts	3
 import	src/modules/auth/lib/userHandle.ts	1
 import	src/modules/auth/lib/userMergeConsent.ts	1
 import	src/modules/auth/middleware/auth.ts	4
