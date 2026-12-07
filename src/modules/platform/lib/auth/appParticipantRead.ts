@@ -5,34 +5,11 @@ import { cachedManagerOrgRole } from '../../../auth/lib/auth/managerOrgRoles.js'
 import { authorizationDenied } from '../../../auth/lib/auth/authorizationDenied.js';
 import { LIVE_ORG_MEMBERSHIP } from '../../../auth/lib/auth/liveOrgMembership.js';
 import { ROLE_ORDER } from '../../../auth/lib/auth/orgRole.js';
+import { requireOrgRole } from '../../../auth/lib/auth/requireOrgRole.js';
 
-export async function requireOrgRole(
-  ctx: Context,
-  orgId: string,
-  required: 'OWNER' | 'ADMIN' | 'CONTRIBUTOR' | 'READER',
-): Promise<void> {
-  // Impersonation: the session may only see into its ONE shared org. Without
-  // this, a read resolver gating on a NAMED org (dashboard, usage, org detail)
-  // would honor the target's memberships in their OTHER orgs. Checked before
-  // the platform short-circuit (inert under impersonation anyway — roles: []).
-  if (ctx.impersonation && orgId !== ctx.impersonation.orgId) {
-    throw authorizationDenied();
-  }
-  if (ctx.roles?.includes('ADMIN') || ctx.roles?.includes('OWNER')) return;
-  if (!ctx.userId) throw authorizationDenied();
-  // findFirst (not findUnique on the composite PK) so a REVOKED (soft-deleted)
-  // membership no longer authorizes — matches getMemberOrgIds / resolveOrgScope
-  // and the memory(ref) resolver's own membership check (PR-475 review, Codex
-  // P1: a removed member who still knew an agent/app ref could read it).
-  const cached = cachedManagerOrgRole(ctx, orgId);
-  const member = cached !== undefined ? (cached === null ? null : { role: cached }) : await ctx.db.orgMember.findFirst({
-    where: { organizationId: orgId, userId: ctx.userId, ...LIVE_ORG_MEMBERSHIP },
-  });
-  if (!member || (ROLE_ORDER[member.role] ?? -1) < ROLE_ORDER[required]) {
-    throw authorizationDenied();
-  }
-}
-
+// #6153: `requireOrgRole` moved to `auth/lib/auth/requireOrgRole.ts` (all it reads is `auth`'s); re-exported so existing
+// importers are unchanged.
+export { requireOrgRole };
 
 /**
  * App-participation predicate — "may this USER act as a member of this App?"

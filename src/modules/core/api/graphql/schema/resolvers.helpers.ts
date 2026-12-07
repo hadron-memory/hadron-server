@@ -6,7 +6,12 @@ import { recordedKeyCall } from '../../../../team/lib/hostOperations/hostKey.js'
 import { registerOwnRightReader } from '../../../../platform/lib/appMemoryLinks.js';
 import { grantReadReachFor, grantReadReachDetailFor } from '../../../../platform/lib/grants/readGrant.js';
 import { type BranchScopes, NO_BRANCHES, branchOnly } from '../../../lib/auth/branchRead.js';
-import { requireOrgRole, isAppParticipant } from '../../../../platform/lib/auth/appParticipantRead.js';
+import { isAppParticipant } from '../../../../platform/lib/auth/appParticipantRead.js';
+import { requireOrgRole } from '../../../../auth/lib/auth/requireOrgRole.js';
+import { type AuthRequest, withoutRequestCaches } from '../../../../auth/lib/auth/authRequest.js';
+import { requireRole, isPlatformAdmin, mayWriteLedger, holdsBillingRole, mayAdministerOwnerLimits } from '../../../../auth/lib/auth/platformRole.js';
+import { resolveUserRefArg, resolveOrgRefArg, resolveRequiredUserRef, resolveRequiredOrgRef } from '../../../../auth/api/graphql/schema/refArgs.js';
+import { refArgResolvers, chosenRefArg, refArgNotFoundError } from '../../../../../shared/api/graphql/refArg.js';
 import { lockAppInstallation } from '../../../../platform/lib/appInstallations.js';
 import type { AuthoredWith, TaskReadGate } from '../../../lib/authoringAttestation.js';
 import { isAppTenantRow } from '../../../../platform/lib/auth/teamSpace.js';
@@ -124,17 +129,15 @@ export const recordedKeyRead = <P, A, R>(door: (p: P, a: A, ctx: Context) => Pro
     return key ? recordedKeyCall(ctx.db, key, 'read', () => door(p, a, ctx), countOf) : door(p, a, ctx);
   };
 
-export interface Context {
+/**
+ * The request context of a resolver. #6153 (slice T of the `auth` pilot): who the caller is, what the request's own
+ * credential came to and the database client are declared by `auth` ({@link AuthRequest}, which extends its
+ * `AuthContext`); this type adds what `core` and the modules above it carry on a request. So a function of `auth`
+ * takes the small type, and any holder of this one can pass it.
+ */
+export interface Context extends AuthRequest {
   /** #5525: private per-mutation collection; never supplied by a client. */
   installGrantReportCollector?: import('../../../../platform/lib/grants/installRequests.js').InstallGrantRequestsReport;
-  /**
-   * #3532 (cor:aut:010:05): what this request's own credential came to, set ONLY by the /graphql context builder.
-   * Read by `Query.authenticationStatus` alone; absent everywhere else (MCP, tests, internal callers).
-   */
-  credentialStatus?: import('../../../../auth/middleware/auth.js').CredentialStatus;
-  limiterIdentity?: Readonly<import('../../../../auth/lib/rateLimit/identity.js').RateIdentity>;
-  login?: import('../../../../auth/auth/jwt.js').HadronJwtPayload['login'];
-  db: PrismaClient;
   /**
    * #2044: set ONLY by a door that re-runs its write gate on a transaction client holding the
    * install memory's authority fence (writeNodeCore and the #2734 node-write doors). On the pooled client an install memory's
@@ -164,32 +167,6 @@ export interface Context {
    * MCP can load it. Unset means the GraphQL gate.
    */
   readsAuthorTask?: TaskReadGate;
-  /**
-   * #1328 — the trusted portal human: set ONLY by the /graphql Apollo context, from the sign-in credential
-   * (`portalHumanUserId`). Never built from input, and absent from every MCP, runner and job context.
-   */
-  portalHumanUserId?: string;
-  clientId?: string;       // "github:<username>" / "email:<addr>" — only set for OAuth/JWT users
-  userId?: string;         // User.id — only set for OAuth/JWT users
-  appId?: string;          // App.id — set when caller authenticated via an App Key
-  appKeyId?: string;       // AppKey.id — set only when authenticated with an hdr_app_ key (#1749)
-  sessionId?: string;      // Session.id — set when operating inside an active session
-  /** #1705 — a named X-Hadron-Session failed validation (see AuthContext.sessionBindingRefused). */
-  sessionBindingRefused?: boolean;
-  requestSession?: { sessionId?: string; refused: boolean };
-  roles?: Role[];          // #5012: the generated enum (BILLING included); thresholds stay four-valued
-  organizationId?: string; // set when the Client is scoped to an organization
-  apiKeyId?: string;       // UserApiKey.id — set when a user authenticated via an hdr_user_ key (#562)
-  signInCredential?: true; // server-owned authenticated sign-in marker
-  oauthClientId?: string;
-  signInId?: string;       // #1897: the factor-protected sign-in this credential descends from (JWT sid or key root)
-  oauthScopes?: string[];  // immutable OAuth grant on the presented hdr_user_ key (#1261)
-  // Admin impersonation: set when the request authenticated with an
-  // impersonation JWT — userId is the TARGET, roles is [], and reads must be
-  // scoped to impersonation.orgId with all personal-class access dropped (the
-  // org-scope chokepoints in this file + src/lib/auth consult it). Mutations
-  // are blocked wholesale by the read-only Apollo plugin.
-  impersonation?: ImpersonationContext;
   /** #2198 — task warnings collected during this request (see resolvers.taskWarnings.ts); lazily created. */
   taskWarnings?: { path: string; warning: import('../../../../proj/api/graphql/schema/resolvers.taskWarnings.js').TaskWarning }[];
   /** #2198 — request-local gate/register answers and the read time spent on them (resolvers.taskWarnings.ts). */
@@ -273,140 +250,18 @@ function isEntityNotFound(e: unknown): boolean {
   );
 }
 
-/**
- * Resolve a GraphQL mutation's `<label>Ref` / deprecated `<label>Id` argument
- * pair to a definite entity id (#764, spec cor:api:180). Generalizes
- * `resolveGranteeId` (PR #774) over any `resolveXRef` helper so every access
- * mutation accepts a URN / handle / email / id uniformly:
- *
- *  - BOTH ref and id supplied → `BAD_USER_INPUT` (silently preferring one would
- *    contradict the schema).
- *  - a ref that resolves to nothing → `NOT_FOUND` (the shape that missed is not
- *    leaked, matching `resolveGranteeId`).
- *  - `AmbiguousUserRefError` (two accounts differing only by email case) →
- *    `BAD_USER_INPUT`.
- *  - neither supplied → `BAD_USER_INPUT` naming the ref arg.
- *
- * BOTH the new `xRef` and the deprecated `xId` are resolved through the same
- * `resolveXRef` helper (every one accepts a raw id, a URN, and — for users —
- * a handle/email). Routing `xId` through the resolver too preserves the
- * pre-#764 behavior of the id-named args that already accepted URNs
- * (subscription memoryId/orgId, orgMember orgId, appMember appId), rather than
- * silently narrowing them to raw-PK-only.
- */
-export async function resolveRefArg(
-  db: Context['db'],
-  resolve: (db: Context['db'], ref: string) => Promise<{ id: string }>,
-  args: { ref?: string | null; id?: string | null; label: string },
-): Promise<string> {
-  const ref = args.ref?.trim();
-  const id = args.id?.trim();
-  if (ref && id) {
-    throw new GraphQLError(`Pass either ${args.label}Ref or ${args.label}Id, not both.`, {
-      extensions: { code: 'BAD_USER_INPUT' },
-    });
-  }
-  const chosen = chosenRefArg(args);
-  if (!chosen) {
-    throw new GraphQLError(
-      `${args.label}Ref is required (or the deprecated ${args.label}Id).`,
-      { extensions: { code: 'BAD_USER_INPUT' } },
-    );
-  }
-  return resolveChosenRefArg(db, resolve, args.label, chosen);
-}
-
-/**
- * #4142 (S6 chunk F) — the collapsed single-ref form for surfaces whose
- * deprecated `…Id` alias is GONE from the SDL. The "not both" arm is
- * unconstructable there; a blank or whitespace-only ref still refuses
- * `BAD_USER_INPUT` here, BEFORE any gate, with text that names only the ref
- * arg — the alias the paired form would name no longer exists to pass.
- */
-export async function resolveRequiredRefArg(
-  db: Context['db'],
-  resolve: (db: Context['db'], ref: string) => Promise<{ id: string }>,
-  args: { ref?: string | null; label: string },
-): Promise<string> {
-  const chosen = args.ref?.trim();
-  if (!chosen) {
-    throw new GraphQLError(`${args.label}Ref is required.`, {
-      extensions: { code: 'BAD_USER_INPUT' },
-    });
-  }
-  return resolveChosenRefArg(db, resolve, args.label, chosen);
-}
-
-/** The resolve-and-typed-miss core shared by the paired and collapsed ref forms. */
-async function resolveChosenRefArg(
-  db: Context['db'],
-  resolve: (db: Context['db'], ref: string) => Promise<{ id: string }>,
-  label: string,
-  chosen: string,
-): Promise<string> {
-  try {
-    const { id: resolvedId } = await resolve(db, chosen);
-    return resolvedId;
-  } catch (e) {
-    if (isEntityNotFound(e)) throw refArgNotFoundError(label, chosen);
-    if (e instanceof AmbiguousUserRefError) {
-      // #5627 (cor:api:140:01): names the argument, never quotes the value the caller typed in it.
-      throw new GraphQLError(
-        `${label}Ref matches more than one account (differing only by email case). Use the exact-case email, the handle, or the id.`,
-        { extensions: { code: 'BAD_USER_INPUT' } },
-      );
-    }
-    throw e;
-  }
-}
-
-/** The ref `resolveRefArg` resolves: the trimmed `<label>Ref`, else the deprecated `<label>Id`. */
-export function chosenRefArg(args: { ref?: string | null; id?: string | null }): string | undefined {
-  return args.ref?.trim() || args.id?.trim();
-}
-
-/**
- * `resolveRefArg`'s answer for a ref that resolves to nothing. Exported so a
- * surface that CONCEALS an unreadable target (#1381, `cor:api:140:03`) throws
- * the identical error rather than a copy that could drift.
- */
-export function refArgNotFoundError(label: string, chosen: string): GraphQLError {
-  // #5168: names the argument, never quotes the value the caller typed in it.
-  return new GraphQLError(`No match for ${label}Ref.`, { extensions: { code: 'NOT_FOUND' } });
-}
-
-/** #764 — per-entity `resolveRefArg` wrappers (label = the ref arg's name). */
-export const resolveUserRefArg = (
-  db: Context['db'],
-  a: { ref?: string | null; id?: string | null },
-): Promise<string> =>
-  resolveRefArg(db, (d, ref) => resolveUserRefOrEmail(d, ref), { ...a, label: 'user' });
-export const resolveOrgRefArg = (
-  db: Context['db'],
-  a: { ref?: string | null; id?: string | null },
-): Promise<string> =>
-  resolveRefArg(db, (d, ref) => resolveOrgRef(d, ref), { ...a, label: 'org' });
+// #6153: the ref-argument machinery moved to `shared/api/graphql/refArg.ts` and the user and organization forms to
+// `auth/api/graphql/schema/refArgs.ts`; both are re-exported here so existing importers are unchanged. The memory
+// forms stay: a memory is `core`'s.
+export const { resolveRefArg, resolveRequiredRefArg } = refArgResolvers(isEntityNotFound);
+export { chosenRefArg, refArgNotFoundError };
+export { resolveUserRefArg, resolveOrgRefArg, resolveRequiredUserRef, resolveRequiredOrgRef };
 export const resolveMemoryRefArg = (
   db: Context['db'],
   a: { ref?: string | null; id?: string | null },
 ): Promise<string> =>
   resolveRefArg(db, (d, ref) => resolveMemoryRef(d, ref), { ...a, label: 'memory' });
-/**
- * #4142 (S6 chunk F) — per-entity collapsed single-ref wrappers: the nine
- * mutations whose deprecated `…Id` aliases dropped. Same resolution and same
- * typed miss as the paired form; only the blank-ref refusal text differs
- * (no alias left to name).
- */
-export const resolveRequiredUserRef = (
-  db: Context['db'],
-  ref?: string | null,
-): Promise<string> =>
-  resolveRequiredRefArg(db, (d, r) => resolveUserRefOrEmail(d, r), { ref, label: 'user' });
-export const resolveRequiredOrgRef = (
-  db: Context['db'],
-  ref?: string | null,
-): Promise<string> =>
-  resolveRequiredRefArg(db, (d, r) => resolveOrgRef(d, r), { ref, label: 'org' });
+/** #4142 (S6 chunk F) — the collapsed single-ref form of {@link resolveMemoryRefArg}; the user and organization forms are `auth`'s. */
 export const resolveRequiredMemoryRef = (
   db: Context['db'],
   ref?: string | null,
@@ -520,22 +375,8 @@ export async function isBranchOnlyMemory(ctx: Context, memoryId: string): Promis
   return (await nodeBranchScopes(ctx)).has(memoryId);
 }
 
-/**
- * A copy of the context with EVERY request memo removed (each `*Cache` key), so
- * a gate asked on it reflects the database as it is now rather than replaying
- * an answer memoized earlier in the request. Stripping by suffix keeps a memo
- * added later from quietly re-staling the callers (#1360 review, round 4).
- *
- * Pass `db` — the interactive transaction's client — when the gate runs INSIDE
- * a transaction. Asked on `ctx.db` it needs a second pool connection while the
- * transaction holds one, so N concurrent writers queued on one row lock can
- * hold every connection and starve the lock holder until the transaction
- * timeout (#1360 review: 8 concurrent rule updates did exactly that).
- */
-export function withoutRequestCaches(ctx: Context, db?: Prisma.TransactionClient): Context {
-  const fresh = Object.fromEntries(Object.entries(ctx).filter(([k]) => !k.endsWith('Cache'))) as Context;
-  return db ? { ...fresh, db: db as PrismaClient } : fresh;
-}
+// #6153: `withoutRequestCaches` moved to `auth/lib/auth/authRequest.ts`; re-exported so existing importers are unchanged.
+export { withoutRequestCaches };
 
 /**
  * {@link isMemoryReadableCached}, but ALWAYS re-asked, and the fresh answer
@@ -1441,10 +1282,8 @@ export function loadReadableMemoryRecord(ctx: Context, memoryId: string): Promis
 // importers are unchanged (the `mentionTokenOf` precedent).
 export { ROLE_ORDER };
 
-export function requireRole(ctx: Context, required: 'OWNER' | 'ADMIN' | 'CONTRIBUTOR' | 'READER') {
-  const highest = ctx.roles ? Math.max(...ctx.roles.map((r) => ROLE_ORDER[r] ?? -1)) : -1;
-  if (highest < ROLE_ORDER[required]) throw authorizationDenied();
-}
+// #6153: the platform-role predicates moved to `auth/lib/auth/platformRole.ts`; re-exported so existing importers are unchanged.
+export { requireRole, isPlatformAdmin, mayWriteLedger, holdsBillingRole, mayAdministerOwnerLimits };
 
 /**
  * Validate an edge-condition payload at GraphQL save-time. Throws a
@@ -1507,47 +1346,8 @@ export function throwOnReservedExtractionSpec(data: unknown): void {
   });
 }
 
-export { requireOrgRole } from '../../../../platform/lib/auth/appParticipantRead.js';
-
-// ── 036-ai-service-config helpers ──────────────────────────────────────
-
-export function isPlatformAdmin(ctx: Context): boolean {
-  return !!(ctx.roles?.includes('ADMIN') || ctx.roles?.includes('OWNER'));
-}
-
-/**
- * May this caller write the credit ledger (`grantCredits`, `adjustCredits`)? A platform ADMIN or OWNER, or a user
- * holding the BILLING platform role (#5012, Billing A5; hrn:node:hadronmemory.com:specs:cor:api:010:01, Proposed
- * line). BILLING admits these two writes and nothing else: it is not in `ROLE_ORDER` (so it fails every
- * `requireRole` / `requireOrgRole` threshold) and `isPlatformAdmin` does not name it.
- *
- * The BILLING branch needs an ordinary user principal ({@link holdsBillingRole}). Use it on those two mutations only;
- * every other admin surface keeps `isPlatformAdmin` (the owner-limit calls use {@link mayAdministerOwnerLimits}).
- */
-export function mayWriteLedger(ctx: Context): boolean {
-  return isPlatformAdmin(ctx) || holdsBillingRole(ctx);
-}
-
-/**
- * Does this caller hold the BILLING platform role in its own session? An ordinary user principal only: never an
- * impersonated session (whose roles are the target's, and are `[]` by construction anyway) and never an App key or
- * an App's own principal (which carry no platform roles). The one definition both BILLING surfaces share.
- */
-export function holdsBillingRole(ctx: Context): boolean {
-  if (!ctx.userId || ctx.impersonation || ctx.appId || ctx.appKeyId) return false;
-  return ctx.roles?.includes('BILLING') === true;
-}
-
-/**
- * May this caller read any owner's limits, and set and clear them (`ownerLimits`, `setOwnerLimits`,
- * `clearOwnerLimits`)? A platform ADMIN or OWNER, or the BILLING role in its own session and not as a run acting for
- * its user (#5114, Billing A7e; hrn:node:hadronmemory.com:specs:cor:acl:150:06, Proposed, which this builds before
- * Holger confirms the read; the writes are also in the role's own line, hrn:node:hadronmemory.com:specs:cor:api:010:01).
- * 150:06 What Stays Fixed: an impersonated session and an App key never read a person's limits or write any.
- */
-export function mayAdministerOwnerLimits(ctx: Context): boolean {
-  return isPlatformAdmin(ctx) || (holdsBillingRole(ctx) && !isRunPrincipal(ctx));
-}
+// #6153: `requireOrgRole` moved to `auth/lib/auth/requireOrgRole.ts`; re-exported so existing importers are unchanged.
+export { requireOrgRole };
 
 /**
  * Owner-or-org access gate for an entity that may be **user-owned** or

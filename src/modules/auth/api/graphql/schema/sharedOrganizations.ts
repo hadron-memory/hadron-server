@@ -1,7 +1,7 @@
 import { Prisma } from '../../../../../generated/prisma/index.js';
 import { LIVE_ORG_MEMBERSHIP } from '../../../lib/auth/liveOrgMembership.js';
 import { isRunPrincipal } from '../../../lib/auth/runPrincipal.js';
-import { type Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import type { AuthRequest } from '../../../lib/auth/authRequest.js';
 import { clampListTake } from '../../../../../shared/api/graphql/listTake.js';
 
 type OrganizationSummary = { id: string; name: string; urn: string };
@@ -11,13 +11,13 @@ type Pending = { resolve: (r: Result) => void; reject: (e: unknown) => void };
 type Batch = { pending: Map<string, Pending>; cache: Map<string, Promise<Result>> };
 
 // Context objects belong to one request. Neither parent User objects nor process-global target ids carry results.
-const requests = new WeakMap<Context, Map<string, Batch>>();
+const requests = new WeakMap<AuthRequest, Map<string, Batch>>();
 
 /** A human's live intersection, never the full Organization resolver surface. */
 export function sharedOrganizations(
   targetId: string,
   args: { limit?: number | null; offset?: number | null },
-  ctx: Context,
+  ctx: AuthRequest,
 ): Promise<Result> {
   // Refuse unsupported viewers before any identity/membership query, even a run with on-behalf-of userId.
   if (!ctx.userId || ctx.appKeyId || isRunPrincipal(ctx) || ctx.sessionBindingRefused) return Promise.resolve(null);
@@ -51,7 +51,7 @@ export function sharedOrganizations(
   return promise;
 }
 
-async function loadBatch(ctx: Context, viewerId: string, orgId: string | undefined, targetIds: string[], take: number, skip: number) {
+async function loadBatch(ctx: AuthRequest, viewerId: string, orgId: string | undefined, targetIds: string[], take: number, skip: number) {
   return ctx.db.$transaction(async (tx) => {
     const users = await tx.user.findMany({ where: { id: { in: [viewerId, ...targetIds] }, deletedAt: null }, select: { id: true } });
     const live = new Set(users.map((u) => u.id));
