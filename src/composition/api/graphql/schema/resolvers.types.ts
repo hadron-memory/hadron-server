@@ -141,7 +141,7 @@ import { getMemberOrgIds } from '../../../../modules/auth/lib/auth/memberOrgIds.
 import { publicReadableMemoryWhere } from '../../../../modules/auth/lib/orgDiscoverability.js';
 import { memoryRowToRef, agentRowToRef, publicOrgMemoryScope, publicOrgAgentScope } from '../../../../modules/auth/api/graphql/schema/publicRefs.js';
 import { WORKLOG_LOC } from '../../../../modules/team/api/graphql/schema/resolvers.teamWork.js';
-import { corpusMintStateOf } from '../../../../modules/specs/lib/specCorpus.js';
+import { corpusMintStateOf } from '../../../../modules/core/lib/corpusMintState.js';
 import { LIVE_ORG_MEMBERSHIP } from '../../../../modules/auth/lib/auth/liveOrgMembership.js';
 import { isSessionLive, loadLastEventBySession, sessionLapsesAt, sessionState, DEFAULT_SESSION_DORMANCY_DAYS } from '../../../../modules/platform/lib/sessionActivity.js';
 import type { SessionType } from '../../../../generated/prisma/index.js';
