@@ -855,6 +855,9 @@ CREATE INDEX IF NOT EXISTS "nodes_msg_channel_seq_loc_c_idx"
 -- 20261101090000_agent_task_hand_back (pinned by src/lib/agentTasks/invariants.test.ts).
 \ir agent-task-hand-back-invariants.sql
 
+-- #6054: the latest rejection (code, optional text, time).
+\ir agent-task-rejection-invariants.sql
+
 -- #4856: a task's stated end conditions are words of the closed set. One source, shared verbatim with migration
 -- 20261202190000_agent_task_end_conditions (pinned by src/lib/agentTasks/invariants.test.ts).
 \ir agent-task-end-conditions-invariants.sql

@@ -1,19 +1,19 @@
-import { WORKER_SIGNATURE_DEFAULTS } from '../../../../platform/lib/workerSignature.js';
+import { WORKER_SIGNATURE_DEFAULTS } from '../../../../modules/platform/lib/workerSignature.js';
 /** #6054: assignee rejection parks the task and records its reason. */
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { GraphQLError } from 'graphql';
 import { ApolloServer } from '@apollo/server';
-import { db } from '../../../../../shared/integrations/db/client.js';
-import { cleanDb } from '../../../../../shared/test/helpers.js';
-import { generateId } from '../../../../../shared/lib/id.js';
-import { runAsActor } from '../../../../../shared/lib/requestActor.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-import { pendingTaskWakes } from '../../../lib/agentTasks/taskWakes.js';
-import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
+import { db } from '../../../../shared/integrations/db/client.js';
+import { cleanDb } from '../../../../shared/test/helpers.js';
+import { generateId } from '../../../../shared/lib/id.js';
+import { runAsActor } from '../../../../shared/lib/requestActor.js';
+import { resolvers, type Context } from './resolvers.js';
+import { pendingTaskWakes } from '../../../../modules/proj/lib/agentTasks/taskWakes.js';
+import { typeDefs } from './typeDefs.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-vi.mock('../../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));
+vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
+vi.mock('../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));
 
 const M = resolvers.Mutation as any;
 
@@ -87,7 +87,7 @@ describe('#6054 reject task', () => {
     expect(result).toMatchObject({ status: 'backlog', assigneeWorkerId: null, assigneeUserId: null, startedAt: null });
     const fresh = (await events(t.id)).slice(before);
     expect(fresh.map(e => e.type)).not.toContain('assignment.queued');
-    expect(fresh.filter(e => e.type === 'task.rejected').map(e => e.payload)).toEqual([{ code: 'cannot_do', text: 'Missing permission', workerRecipients: [] }]);
+    expect(fresh.filter(e => e.type === 'task.rejected').map(e => e.payload)).toEqual([{ code: 'cannot_do' }]);
   });
   it('keeps existing requirements without excluding the rejecting worker', async () => {
     const t = await anneTask();
@@ -106,7 +106,8 @@ describe('#6054 reject task', () => {
     const t = await M.createAgentTask({}, { input: { appRef: app.id, title: 'Review', owner: { worker: liam.id }, assignee: { worker: anne.id } } }, ctx(mia.id));
     await asWorker(anne, () => M.rejectAgentTask({}, { taskRef: t.id, reason: { code: 'REFUSED', text: 'Not ready' } }, ctx(mia.id)));
     const wakes = await pendingTaskWakes(db, [liam.id, rook.id], new Date());
-    expect(wakes.get(liam.id)).toEqual(expect.arrayContaining([expect.objectContaining({ taskId: t.id, event: 'REJECTED', rejectionCode: 'refused', rejectionText: 'Not ready' })]));
+    expect(wakes.get(liam.id)).toEqual(expect.arrayContaining([expect.objectContaining({ taskId: t.id, event: 'REJECTED', rejectionCode: 'refused' })]));
+    expect(JSON.stringify(wakes.get(liam.id))).not.toContain('Not ready');
     expect(wakes.get(rook.id) ?? []).not.toEqual(expect.arrayContaining([expect.objectContaining({ taskId: t.id, event: 'REJECTED' })]));
   });
 
@@ -142,7 +143,7 @@ describe('#6054 reject task', () => {
   it('exposes the operation and wake reason through GraphQL', () => {
     expect(typeDefs).toMatch(/rejectAgentTask\(taskRef: ID!, reason: AgentTaskHandBackInput!\): AgentTask!/);
     expect(typeDefs).toMatch(/rejectionCode: String/);
-    expect(typeDefs).toMatch(/rejectionText: String/);
+    expect(typeDefs).not.toMatch(/rejectionText: String/);
   });
 
   it('rejects through the GraphQL door', async () => {
@@ -175,7 +176,7 @@ describe('#6054 reject task', () => {
     await asWorker(anne, () => M.rejectAgentTask({}, { taskRef: t.id, reason: { code: 'REFUSED', text: 'Not ready' } }, ctx(mia.id)));
     const rejected = (await events(t.id)).filter(e => e.type === 'task.rejected');
     expect(rejected).toHaveLength(1);
-    expect(rejected[0].payload).toMatchObject({ code: 'refused', text: 'Not ready', workerRecipients: [] });
+    expect(rejected[0].payload).toMatchObject({ code: 'refused' });
     const wakes = await pendingTaskWakes(db, [anne.id, liam.id, rook.id], new Date());
     for (const w of [anne, liam, rook]) expect((wakes.get(w.id) ?? []).filter(e => e.event === 'REJECTED' && e.taskId === t.id)).toHaveLength(0);
   });

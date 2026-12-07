@@ -135,7 +135,7 @@ export type TaskEventPayload =
   | { type: 'task.cancelled'; fromStatus: 'backlog' | 'pending' | 'started'; openChildCount: number }
   /** #2651: the code only. The optional reason text is on the task row, never here (cor:agt:050:29). */
   | { type: 'task.handed-back'; code: TaskHandBackCode }
-  | { type: 'task.rejected'; code: TaskHandBackCode; text: string | null; workerRecipients: string[] }
+  | { type: 'task.rejected'; code: TaskHandBackCode }
   /**
    * #4280 (S12b): a defect found after the PR merged traces to this build task's PR. `defect`
    * is the issue URL as given; `introducedAtHead` a head frozen on this task, or null. Never a readiness input.
@@ -228,7 +228,7 @@ function payloadJson(e: TaskEventPayload): Prisma.InputJsonObject {
       return { fromStatus: e.fromStatus, openChildCount: e.openChildCount };
     case 'task.rejected':
       if (!(TASK_HAND_BACK_CODES as readonly string[]).includes(e.code)) throw new Error('Unsupported task rejection code');
-      return { code: e.code, text: e.text, workerRecipients: e.workerRecipients };
+      return { code: e.code };
     case 'task.handed-back':
       if (!(TASK_HAND_BACK_CODES as readonly string[]).includes(e.code)) throw new Error('Unsupported task hand-back code');
       return { code: e.code };
@@ -266,9 +266,9 @@ export async function appendTaskEvent(
      */
     forParty?: TaskParty | null;
   },
-): Promise<void> {
+): Promise<string> {
   const subject = subjectWorkerId(args.event) ?? args.forParty?.workerId ?? null;
-  await tx.agentTeamEvent.create({
+  const created = await tx.agentTeamEvent.create({
     data: {
       appId: args.appId,
       taskId: args.taskId,
@@ -283,7 +283,9 @@ export async function appendTaskEvent(
       payload: payloadJson(args.event),
       ...(args.createdAt ? { createdAt: args.createdAt } : {}),
     },
+    select: { id: true },
   });
+  return created.id;
 }
 
 // ── #1706: alarms and availability ─────────────────────────────────────────

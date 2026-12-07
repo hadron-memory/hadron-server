@@ -60,7 +60,6 @@ export type TaskWakeReason = {
   /** #4431: for ANSWERED, the code of the question answered, named by the nudge (cor:agt:050:35). Never the answer. */
   questionCode?: string;
   rejectionCode?: string;
-  rejectionText?: string;
 };
 
 /**
@@ -199,7 +198,7 @@ export function workerWake(args: {
   }
 
   for (const t of args.tasks ?? []) {
-    reasons.push({ kind: 'TASK', taskId: t.taskId, eventId: t.eventId, chainIndex: t.chainIndex, event: t.event, title: t.title, handle: t.handle, ...(t.questionCode !== undefined ? { questionCode: t.questionCode } : {}), ...(t.rejectionCode !== undefined ? { rejectionCode: t.rejectionCode } : {}), ...(t.rejectionText !== undefined ? { rejectionText: t.rejectionText } : {}) });
+    reasons.push({ kind: 'TASK', taskId: t.taskId, eventId: t.eventId, chainIndex: t.chainIndex, event: t.event, title: t.title, handle: t.handle, ...(t.questionCode !== undefined ? { questionCode: t.questionCode } : {}), ...(t.rejectionCode !== undefined ? { rejectionCode: t.rejectionCode } : {}) });
     if (t.atMs !== undefined) anchors.push(t.atMs);
   }
 

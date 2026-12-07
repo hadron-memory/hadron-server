@@ -2930,7 +2930,7 @@ export const agentTaskMutations = {
         where: { id: task.id, appId: app.id, status: task.status, assigneeWorkerId: task.assigneeWorkerId, assigneeUserId: task.assigneeUserId },
         data: { status: 'backlog', startedAt: null, assignedAt: null, assignedBy: null, assignedByWorkerId: null, assignedByAgentId: null, assigneeWorkerId: null, assigneeUserId: null,
           appliedFamily: null, appliedModel: null, appliedEffort: null, matchPending: false, matchClaimedAt: null,
-          matchFailedAt: null, matchFailedReason: null, ...updatedStamp(ctx) },
+          matchFailedAt: null, matchFailedReason: null, rejectionReasonCode: code, rejectionReasonText: text, rejectedAt: new Date(), ...updatedStamp(ctx) },
       });
       if (!n.count) throw taskError('TASK_INVALID_TRANSITION', 'Only a pending or started task is rejected.', { taskId: taskRef });
       // Seal the worker recipients at rejection, so a later ownership change cannot redirect a pending notice.
@@ -2943,7 +2943,9 @@ export const agentTaskMutations = {
       }
       const workerRecipients = [...new Set([task.ownerWorkerId, task.createdByWorkerId, root.ownerWorkerId].filter((id): id is string => id != null))];
       const evActor = eventActor(ctx.userId);
-      await appendTaskEvent(tx, { appId: app.id, taskId: task.id, actor: evActor, event: { type: 'task.rejected', code, text, workerRecipients } });
+      const eventId = await appendTaskEvent(tx, { appId: app.id, taskId: task.id, actor: evActor, event: { type: 'task.rejected', code } });
+      // Each pending delivery seals a recipient without placing recipient metadata or free text in the event.
+      if (workerRecipients.length) await tx.workerDeliveryTaskEvent.createMany({ data: workerRecipients.map(workerId => ({ workerId, eventId, chainIndex: 0 })) });
       await requestSessionEnd(tx, { appId: app.id, task, actor: evActor, now: new Date(), cause: 'rejected' });
     }, { assignee: true });
     // The rejected task is backlog and cannot match; the freed worker may take other queued work.
@@ -4240,6 +4242,11 @@ export const agentTaskFieldResolvers = {
     handBack: (t: TaskRow) =>
       t.handBackReasonCode && t.handedBackAt
         ? { code: t.handBackReasonCode.toUpperCase(), text: t.handBackReasonText, handedBackAt: t.handedBackAt }
+        : null,
+    /** #6054: the latest rejection, under the task's own read gate. */
+    rejection: (t: TaskRow) =>
+      t.rejectionReasonCode && t.rejectedAt
+        ? { code: t.rejectionReasonCode.toUpperCase(), text: t.rejectionReasonText, rejectedAt: t.rejectedAt }
         : null,
     requirements: (t: TaskRow) => {
       const r = (t.requirements ?? null) as Record<string, unknown> | null;

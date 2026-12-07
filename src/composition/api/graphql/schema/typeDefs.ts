@@ -18299,6 +18299,13 @@ export const typeDefs = `#graphql
     handedBackAt: DateTime!
   }
 
+  "#6054: the latest rejection, readable by whoever may read the task."
+  type AgentTaskRejection {
+    code: AgentTaskHandBackCode!
+    text: String
+    rejectedAt: DateTime!
+  }
+
   "#2651: the reason a hand-back gives (hrn:node:hadronmemory.com:specs:cor:agt:050:29)."
   input AgentTaskHandBackInput {
     code: AgentTaskHandBackCode!
@@ -18399,9 +18406,8 @@ export const typeDefs = `#graphql
     handle: String!
     "#4431 — for ANSWERED, the code of the question that was answered (e.g. QA3), for the nudge: a question this task asked was answered: <code>. Never the answer. Null for every other event (hrn:node:hadronmemory.com:specs:cor:agt:050:11)."
     questionCode: String
-    "#6054: the rejection reason code and optional text, for a REJECTED wake."
+    "#6054: the reason code for a REJECTED wake; read the text from the task."
     rejectionCode: String
-    rejectionText: String
     "A stable label for the reason, e.g. TASK:<id>:assigned."
     ref: String!
   }
@@ -19370,6 +19376,8 @@ export const typeDefs = `#graphql
     findingDisposition(findingId: String!): AgentTaskFindingDisposition
     "#2651: the task's latest hand-back by its assignee (hrn:node:hadronmemory.com:specs:cor:agt:050:29); null when it was never handed back. A later hand-back replaces it; every earlier code stays in the task.handed-back events."
     handBack: AgentTaskHandBack
+    "#6054: the latest rejection; the text is stored only on the task."
+    rejection: AgentTaskRejection
     tags: [String!]!
     """
     #2649 (hrn:node:hadronmemory.com:specs:cor:agt:050:01): the task's ordered, typed references to other things. Each
@@ -19489,8 +19497,8 @@ export const typeDefs = `#graphql
   """
   One append-only record of something that happened in a team App's task work
   (hrn:node:hadronmemory.com:specs:cor:agt:050:11). Never changed or removed; an alarm's acknowledgement is the
-  one thing added later. Most payloads carry ids, counts and outcome words only. #6054: task.rejected also carries
-  its optional reason text (hrn:node:hadronmemory.com:specs:cor:agt:050:02).
+  one thing added later. payload carries ids, counts and outcome words only,
+  never message or description text.
   """
   type AgentTeamEvent {
     id: ID!

@@ -1,9 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
-import { resolvers } from '../../../../composition/api/graphql/schema/resolvers.js';
-import type { Context } from '../../../core/api/graphql/schema/resolvers.helpers.js';
-import { setUpResetFixture, type ResetFixture } from '../../test/contextResetFixture.js';
-import { pendingTaskWakes } from '../../../proj/lib/agentTasks/taskWakes.js';
+import { resolvers } from './resolvers.js';
+import type { Context } from '../../../../modules/core/api/graphql/schema/resolvers.helpers.js';
+import { setUpResetFixture, type ResetFixture } from '../../../../modules/team/test/contextResetFixture.js';
+import { pendingTaskWakes } from '../../../../modules/proj/lib/agentTasks/taskWakes.js';
 
 vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));

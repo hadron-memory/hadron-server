@@ -62,7 +62,6 @@ export type PendingTaskWake = {
   /** #4431: for ANSWERED, the code of the question answered (from the event; never the answer). Absent otherwise. */
   questionCode?: string | null;
   rejectionCode?: string | null;
-  rejectionText?: string | null;
   /** S7 (R90): the held count the assignment raise stored on the event (assigned events only). */
 };
 
@@ -256,13 +255,14 @@ export async function pendingTaskWakes(db: Db, workerIds: string[], now: Date): 
         AND (e.chain -> s.chain_index ->> 'workerId') IN (${ids})
         AND ${liveApp('e')}
         AND ${undelivered("(e.chain -> s.chain_index ->> 'workerId')", 'e.id', 's.chain_index')}`),
-    // A rejection is delivered to the worker recipients sealed on its event, once each, regardless of later task moves.
-    db.$queryRaw<(Row & { rejectionCode: string; rejectionText: string | null })[]>(Prisma.sql`
+    // A rejection is delivered to its snapshotted worker recipients once each, regardless of later task moves.
+    db.$queryRaw<(Row & { rejectionCode: string })[]>(Prisma.sql`
       SELECT w.id AS "workerId", t.id AS "taskId", e.id AS "eventId", e.type, t.title, t.handle, e.created_at AS at,
-             e.payload ->> 'code' AS "rejectionCode", e.payload ->> 'text' AS "rejectionText"
+             e.payload ->> 'code' AS "rejectionCode"
       FROM agent_team_events e
       JOIN agent_tasks t ON t.id = e.task_id AND t.app_id = e.app_id
-      JOIN workers w ON w.app_id = t.app_id AND e.payload -> 'workerRecipients' ? w.id
+      JOIN worker_delivery_task_events d ON d.event_id = e.id AND d.chain_index = 0 AND d.delivered_at IS NULL
+      JOIN workers w ON w.id = d.worker_id AND w.app_id = t.app_id
       WHERE e.type = 'task.rejected' AND w.id IN (${ids}) AND ${liveApp('t')}
         AND ${undelivered('w.id', 'e.id', '0')}`),
   ]);
@@ -423,6 +423,8 @@ export async function recordUndeliverableTaskWakes(db: PrismaClient, now = new D
         w.id IN (SELECT assignee_worker_id FROM agent_tasks WHERE status IN ${OPEN} AND assignee_worker_id IS NOT NULL)
         OR w.id IN (SELECT c.owner_worker_id FROM agent_tasks c JOIN agent_tasks p ON p.id = c.parent_task_id
                     WHERE c.status IN ('finished', 'cancelled') AND p.status IN ${OPEN} AND c.owner_worker_id IS NOT NULL)
+        OR w.id IN (SELECT d.worker_id FROM worker_delivery_task_events d JOIN agent_team_events e ON e.id = d.event_id
+                    WHERE e.type = 'task.rejected' AND d.delivered_at IS NULL AND d.undeliverable_at IS NULL)
         OR w.id IN (SELECT jsonb_array_elements(e.chain) ->> 'workerId' FROM agent_team_events e
                     WHERE e.severity = 'alarm' AND e.acknowledged_at IS NULL AND e.chain IS NOT NULL)
       )`);
