@@ -14,14 +14,11 @@ import { cleanDb, seedRootNode } from '../../shared/test/helpers.js';
 import { generateId } from '../../shared/lib/id.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 import { coreNeeds } from '../../modules/core/needs.js';
+import { provideCoreNeeds } from '../hooks.js';
 import {
   assertMemoriesMayBeRemoved, assertMemoryMayBeRemoved, assertNodeMarksMayChange, assertNodesMayLeaveMemory,
   isMemoryRemovalRefusal, lockProtectedNodeMarks, lockProtectedNodesIn, preflightMemoryMayBeRemoved,
 } from '../../modules/core/lib/guardMoments.js';
-
-vi.mock('../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
 
 let memory: { id: string };
 let spec: { id: string; loc: string };
@@ -85,12 +82,27 @@ beforeEach(async () => {
 });
 
 describe('who fills the three moments', () => {
-  it('specs fills all three, and platform answers a memory removal first', () => {
-    expect(coreNeeds.providers()).toEqual({
-      beforeNodesLeaveMemory: ['specs'],
-      beforeNodeMarksChange: ['specs'],
-      beforeMemoryRemoved: ['platform', 'specs'],
-    });
+  const FILLERS = {
+    beforeNodesLeaveMemory: ['specs'],
+    beforeNodeMarksChange: ['specs'],
+    beforeMemoryRemoved: ['platform', 'specs'],
+  };
+
+  it('the composition fills them itself: specs all three, and platform answers a memory removal first', () => {
+    // The test setup (`registerHooks.ts`) fills the register before the composition loads, and a name provided
+    // again keeps its place. So the order is read from an emptied register, which only the composition then fills.
+    const restore = coreNeeds.clearForTests();
+    try {
+      expect(coreNeeds.providers()).toEqual({ beforeNodesLeaveMemory: [], beforeNodeMarksChange: [], beforeMemoryRemoved: [] });
+      provideCoreNeeds();
+      expect(coreNeeds.providers()).toEqual(FILLERS);
+    } finally {
+      restore();
+    }
+  });
+
+  it('the test setup fills them under the same names in the same order', () => {
+    expect(coreNeeds.providers()).toEqual(FILLERS);
   });
 });
 
@@ -190,6 +202,16 @@ describe('before a memory is removed', () => {
       message: expect.stringMatching(/^Refused to reclaim the App URN over: .* Keep the App\.$/),
       extensions: { code: 'SPEC_MINTED_PERMANENT' },
     });
+  });
+
+  it('the cascade form holds each memory row FOR UPDATE to the end of the transaction', async () => {
+    const free = await db.memory.create({ data: { id: generateId(), organizationId: (await db.memory.findUniqueOrThrow({ where: { id: memory.id } })).organizationId, urn: 'guard6153.example:free', name: 'free', class: 'knowledge' } as never });
+    await db.$transaction(async (tx) => {
+      await assertMemoriesMayBeRemoved(tx, [free.id], 'reclaim the App URN over');
+      // FOR UPDATE refuses even KEY SHARE, the lock a node insert takes on its memory.
+      expect(await refused('memories', free.id, 'KEY SHARE')).toBe(true);
+    });
+    expect(await refused('memories', free.id, 'KEY SHARE')).toBe(false);
   });
 });
 

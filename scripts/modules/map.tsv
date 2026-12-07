@@ -113,6 +113,7 @@ src/composition/test/partialIndexes4334.test.ts	composition
 src/composition/test/postPushManifest.test.ts	composition
 src/composition/test/postPushTextArrayNotNull4336.test.ts	composition
 src/composition/test/registerHooks.ts	composition
+src/composition/test/requiredNeedsAtStart6153.test.ts	composition
 src/composition/test/testdata/post-push-fixture/i-entry.sql	composition
 src/composition/test/testdata/post-push-fixture/i-included.sql	composition
 src/composition/test/testdata/post-push-fixture/include.sql	composition

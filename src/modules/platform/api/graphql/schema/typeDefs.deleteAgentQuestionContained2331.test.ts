@@ -41,9 +41,17 @@ describe('#2331 — deleteAgent documents the QUESTION_CONTAINED refusal', () =>
   });
 
   it('traces the live guard: the question filler runs before the minted-corpus one and never asks its switch', async () => {
-    await import('../../../../../composition/hooks.js');
+    const { provideCoreNeeds } = await import('../../../../../composition/hooks.js');
     const { coreNeeds } = await import('../../../../core/needs.js');
-    expect(coreNeeds.providers().beforeMemoryRemoved).toEqual(['platform', 'specs']);
+    // Read from an emptied register that only the composition fills: the test setup filled it first, and a name
+    // provided again keeps its place, so the live register would show the setup's order, not the composition's.
+    const restore = coreNeeds.clearForTests();
+    try {
+      provideCoreNeeds();
+      expect(coreNeeds.providers().beforeMemoryRemoved).toEqual(['platform', 'specs']);
+    } finally {
+      restore();
+    }
     const src = readFileSync(new URL('../../../lib/questions/index.ts', import.meta.url), 'utf8');
     const fn = src.slice(src.indexOf('export const platformBeforeMemoryRemoved'));
     expect(fn.indexOf('memoryHoldsQuestions')).toBeGreaterThan(0);
