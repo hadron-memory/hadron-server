@@ -16,7 +16,7 @@
  *   - `repairAgentSystemMemory` re-owns it, is idempotent, and is platform-
  *     admin-only.
  */
-import { describe, it, expect, beforeEach, vi, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { GraphQLError } from 'graphql';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb, createMintMarker } from '../../../../../shared/test/helpers.js';
@@ -26,12 +26,8 @@ import {
   sameOwner,
   findSystemMemoryOwnerMismatches,
 } from '../../../lib/agentSystemMemory.js';
-import { setMintedSpecPermanenceEnforcedForTests } from '../../../../specs/lib/mintedSpecPermanence.js';
 
-// #1591: minted-spec permanence is switched off in production for now; the
-// #1468 guard's own assertions run with it on.
-beforeAll(() => setMintedSpecPermanenceEnforcedForTests(true));
-afterAll(() => setMintedSpecPermanenceEnforcedForTests(false));
+// Minted-spec permanence is in force (#6210), per node: a spec is protected by its own mint record.
 
 vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
   writeNodeToGit: vi.fn().mockResolvedValue(undefined),
@@ -285,7 +281,9 @@ describe('#949 — audit + repair of an already-broken row', () => {
     });
     const mintedAt = new Date(Date.now() - 60_000);
     await createMintMarker(db, corpus.id, { mintedAt });
-    await db.node.create({ data: { id: generateId(), memoryId: corpus.id, loc: 'pas:010', name: 'pas:010', tags: ['spec'] } });
+    await db.node.create({ data: {
+      id: generateId(), memoryId: corpus.id, loc: 'pas:010', name: 'pas:010', tags: ['spec'], mintedAt, mintedByInfo: 'test',
+    } });
     await expectCode(
       M.repairAgentSystemMemory(null, { agentRef: agent.id }, ctx(platformAdmin.id, ['ADMIN'])),
       'SPEC_MINTED_PERMANENT',

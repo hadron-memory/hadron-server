@@ -252,7 +252,6 @@ test-import	src/modules/core/api/graphql/schema/resolvers.jsonKeyReservedWriters
 test-import	src/modules/core/api/graphql/schema/resolvers.memoryConfigTemplate.test.ts	1
 test-import	src/modules/core/api/graphql/schema/resolvers.memoryListParity.test.ts	1
 test-import	src/modules/core/api/graphql/schema/resolvers.memoryRefAmbiguityRead5779.test.ts	2
-test-import	src/modules/core/api/graphql/schema/resolvers.memoryTransfer.test.ts	1
 test-import	src/modules/core/api/graphql/schema/resolvers.mergeMemories.test.ts	1
 test-import	src/modules/core/api/graphql/schema/resolvers.mergeNodesGit1273.test.ts	3
 test-import	src/modules/core/api/graphql/schema/resolvers.moveCloneNode.test.ts	1
@@ -269,7 +268,6 @@ test-import	src/modules/core/api/graphql/schema/resolvers.promotedUrnFollows5683
 test-import	src/modules/core/api/graphql/schema/resolvers.promotionUserRoot5671.test.ts	1
 test-import	src/modules/core/api/graphql/schema/resolvers.recovery2175.test.ts	2
 test-import	src/modules/core/api/graphql/schema/resolvers.restoreUnretireGatePins3587.test.ts	2
-test-import	src/modules/core/api/graphql/schema/resolvers.revisions.test.ts	1
 test-import	src/modules/core/api/graphql/schema/resolvers.searchReplace.test.ts	1
 test-import	src/modules/core/api/graphql/schema/resolvers.signingPreviewAppUrn4061.test.ts	3
 test-import	src/modules/core/api/graphql/schema/resolvers.signingPreviewDiagnostics4054.test.ts	3
@@ -355,7 +353,6 @@ test-import	src/modules/platform/api/graphql/schema/resolvers.runTask.test.ts	1
 test-import	src/modules/platform/api/graphql/schema/resolvers.snapshotGrantFilter3386.test.ts	1
 test-import	src/modules/platform/api/graphql/schema/resolvers.staffGrantNames3308.test.ts	1
 test-import	src/modules/platform/api/graphql/schema/resolvers.startSessionWorkerOracle1937.test.ts	1
-test-import	src/modules/platform/api/graphql/schema/resolvers.systemMemoryTenancy.test.ts	1
 test-import	src/modules/platform/api/graphql/schema/resolvers.taskProgressChildren3297.test.ts	1
 test-import	src/modules/platform/api/graphql/schema/resolvers.teamChat.test.ts	1
 test-import	src/modules/platform/api/graphql/schema/resolvers.teamChatAlarmEnd5663.test.ts	2
@@ -376,7 +373,6 @@ test-import	src/modules/platform/jobs/appRunPlainReasons2439.test.ts	1
 test-import	src/modules/platform/lib/appInstallationGuard3476.test.ts	1
 test-import	src/modules/platform/lib/channelReadState.test.ts	1
 test-import	src/modules/platform/lib/channelReadStateUtc3194.test.ts	1
-test-import	src/modules/platform/lib/channels.test.ts	1
 test-import	src/modules/platform/lib/createdAtUtc3196.test.ts	1
 test-import	src/modules/platform/lib/derivedSlug5203.test.ts	1
 test-import	src/modules/platform/lib/ownWorkerSessions.test.ts	1
@@ -421,7 +417,7 @@ test-import	src/shared/lib/sweepLock.test.ts	1
 test-import	src/shared/test/e2eScriptFlow.test.ts	2
 test-import	src/shared/test/startServerFixture.test.ts	2
 test-import	src/tools/gh/integrations/github/syncGraphFromGithub.bootPrompt2043.test.ts	2
-test-import	src/tools/gh/integrations/github/syncGraphFromGithub.test.ts	2
+test-import	src/tools/gh/integrations/github/syncGraphFromGithub.test.ts	1
 test-import	src/tools/gh/integrations/github/syncGraphFromGithub.workerSession5453.test.ts	2
 test-import	src/tools/gh/lib/runner/tools/githubTools.issueSnapshot2485.test.ts	2
 test-mock	src/composition/api/graphql/admissionSpecReferencePages2213S3.test.ts	1

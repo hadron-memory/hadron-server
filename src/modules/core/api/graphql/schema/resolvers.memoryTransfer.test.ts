@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, beforeAll, afterAll } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { resolveMemoryRef } from '../../../lib/entityRef/memoryRef.js';
@@ -7,12 +7,8 @@ import { recordUrnRename } from '../../../lib/urnAlias.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { waitForLockWaiters, waitForLockWaitersOfType } from '../../../../../shared/test/lockWait.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-import { setMintedSpecPermanenceEnforcedForTests } from '../../../../specs/lib/mintedSpecPermanence.js';
 
-// #1591: minted-spec permanence is switched off in production for now; the
-// #1468 guard's own assertions run with it on.
-beforeAll(() => setMintedSpecPermanenceEnforcedForTests(true));
-afterAll(() => setMintedSpecPermanenceEnforcedForTests(false));
+// Minted-spec permanence is in force (#6210), per node: a spec is protected by its own mint record.
 
 let owner: { id: string };
 let receiver: { id: string };

@@ -895,6 +895,24 @@ export async function seedRootNode(db: PrismaClient, memoryId: string, loc: stri
  * every suite. Always tombstoned (there is no live option), so no live-loc assertion sees it; `role: null` by default (a non-spec node).
  * `client` is the Prisma client or a transaction client, for a mint driven inside a transaction.
  */
+/**
+ * Give every spec of the memory that has no mint record one, as a whole-memory mint leaves it (#6210: a spec is
+ * protected by its OWN mint record, so a fixture that wants "a minted spec" stamps the spec, not only a marker).
+ */
+export async function mintSpecsOf(
+  client: Pick<PrismaClient, 'node'>,
+  memoryId: string,
+  mintedAt: Date = new Date(),
+) {
+  return client.node.updateMany({
+    where: {
+      memoryId, mintedAt: null,
+      OR: [{ tags: { has: 'spec' } }, { role: 'spec' }, { role: { startsWith: 'spec.' } }],
+    },
+    data: { mintedAt, mintedByInfo: 'test' },
+  });
+}
+
 export async function createMintMarker(
   client: Pick<PrismaClient, 'node'>,
   memoryId: string,

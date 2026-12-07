@@ -8,7 +8,7 @@
  * specs corpus, keep today's behaviour. A spec is anything with the spec
  * marker: a `spec` tag or a `spec`/`spec.*` role.
  */
-import { describe, it, expect, beforeEach, vi, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { GraphQLError } from 'graphql';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb, createMintMarker } from '../../../../../shared/test/helpers.js';
@@ -19,12 +19,10 @@ import { generateId } from '../../../../../shared/lib/id.js';
 import { ensureChannelWithRoot } from '../../../../platform/lib/channels.js';
 import { SPEC_MINTED_PERMANENT } from '../../../lib/mintedSpecPermanence.js';
 import { assertNodeMarksMayChange } from '../../../../core/lib/guardMoments.js';
-import { setMintedSpecPermanenceEnforcedForTests } from '../../../lib/mintedSpecPermanence.js';
 
-// #1591: minted-spec permanence is switched off in production for now; the
-// #1468 guard's own assertions run with it on.
-beforeAll(() => setMintedSpecPermanenceEnforcedForTests(true));
-afterAll(() => setMintedSpecPermanenceEnforcedForTests(false));
+// Minted-spec permanence is in force (#6210) and keyed per node: a spec is protected by its OWN mint record.
+// In this suite a spec written into a memory made with `mintedAt` carries that mint record (see `node`), which is
+// what a whole-memory mint leaves behind; `minted: false` writes the draft that sits beside minted specs.
 
 vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
   writeNodeToGit: vi.fn().mockResolvedValue(undefined),
@@ -44,6 +42,9 @@ const auth = (): AuthContext => ({ userId: admin.id, roles: ['ADMIN'], clientId:
 const refusedPermanent = (e: unknown) =>
   e instanceof GraphQLError && e.extensions.code === SPEC_MINTED_PERMANENT && /[Ss]upersede/.test(e.message);
 
+/** The memories of this test that were minted, and when: `node` stamps the specs it writes into one. */
+const mintedMemories = new Map<string, Date>();
+
 async function memory(name: string, state: { mintedAt?: Date; deletedAt?: Date | null } = {}) {
   const { mintedAt, ...rest } = state;
   const m = await db.memory.create({
@@ -55,28 +56,34 @@ async function memory(name: string, state: { mintedAt?: Date; deletedAt?: Date |
 }
 
 /**
- * The mint record the re-keyed guard reads (#5063): a tombstoned, non-spec
- * node with `minted_at` set, owner-info only — the shape
- * `chk_node_mint_complete` admits for a backfilled marker. Tombstoned so no
- * live-loc assertion in this suite sees it.
+ * A mint record on a node that is NOT a spec: a tombstoned node with `minted_at` set, owner-info only (the shape
+ * `chk_node_mint_complete` admits for a backfilled marker). It makes the memory read as minted (`corpusState`) and
+ * protects nothing by itself, which the per-node rule requires. Tombstoned so no live-loc assertion sees it.
  */
 async function marker(memoryId: string, loc: string, mintedAt: Date) {
+  mintedMemories.set(memoryId, mintedAt);
   return createMintMarker(db, memoryId, { loc, mintedAt });
 }
 
-/** The mint stamp the guard now derives: MAX(nodes.minted_at), tombstones included. */
+/** The mint time of this suite's minted memory: the instant its marker and its specs were stamped with. */
 const mintedAtOf = async (memoryId: string) =>
   (await db.node.aggregate({ where: { memoryId }, _max: { mintedAt: true } }))._max.mintedAt!;
 
 async function node(
   memoryId: string,
   loc: string,
-  marker: { tags?: string[]; role?: string | null; deletedAt?: Date | null } = {},
+  marker: { tags?: string[]; role?: string | null; deletedAt?: Date | null; minted?: boolean } = {},
 ) {
+  const tags = marker.tags ?? [];
+  const role = marker.role ?? null;
+  const isSpec = tags.includes('spec') || role === 'spec' || (role ?? '').startsWith('spec.');
+  // A spec of a minted memory carries the memory's mint record, unless the test writes a draft (`minted: false`).
+  const mintedAt = (marker.minted ?? isSpec) ? mintedMemories.get(memoryId) : undefined;
   return db.node.create({
     data: {
       id: generateId(), memoryId, loc, name: loc, content: `body of ${loc}`,
-      tags: marker.tags ?? [], role: marker.role ?? null, deletedAt: marker.deletedAt ?? null,
+      tags, role, deletedAt: marker.deletedAt ?? null,
+      ...(mintedAt ? { mintedAt, mintedByInfo: 'test' } : {}),
     },
   });
 }
@@ -86,6 +93,7 @@ const liveIds = async (memoryId: string) =>
 
 beforeEach(async () => {
   await cleanDb(db);
+  mintedMemories.clear();
   org = await db.organization.create({ data: { id: generateId(), name: 'mp-org', urn: 'mp-org' } });
   admin = await db.user.create({ data: { githubId: 14680, githubUsername: 'mp-admin', handle: 'mp-admin', roles: ['ADMIN'] } });
   await db.orgMember.create({ data: { organizationId: org.id, userId: admin.id, role: 'ADMIN' } });
@@ -316,7 +324,7 @@ describe('#1468 — the spec marker stays on a minted spec (Vera #4403)', () => 
   });
 
   it('restoreNodeRevision refuses restoring a pre-mark revision of a minted spec', async () => {
-    const n = await node(minted.id, 'pas:010');
+    const n = await node(minted.id, 'pas:010', { minted: true });
     await update(n.id, { tags: ['spec'] });
     const before = await db.nodeRevision.findFirstOrThrow({ where: { nodeId: n.id, tags: { isEmpty: true } } });
     await expect(resolvers.Mutation.restoreNodeRevision({}, { nodeRevRef: before.id }, ctx()))
@@ -516,6 +524,73 @@ describe('#1468 — cascades: App reclaim, account erasure, anonymous expiry', (
   });
 });
 
+describe('#6210 — per node: a draft beside a minted spec keeps its draft rights', () => {
+  const draftBeside = async () => {
+    const mintedSpec = await node(minted.id, 'pas:010', { tags: ['spec'] });
+    const draftSpec = await node(minted.id, 'pas:020', { tags: ['spec'], minted: false });
+    return { mintedSpec, draftSpec };
+  };
+  const del = (nodeRef: string, opts: { hard?: boolean } = {}) => resolvers.Mutation.deleteNode({}, { nodeRef, ...opts }, ctx());
+
+  it('the draft is deleted, soft and hard; the minted spec is refused both ways', async () => {
+    const { mintedSpec, draftSpec } = await draftBeside();
+    expect(await del(draftSpec.id)).toBe(true);
+    expect(await del(draftSpec.id, { hard: true })).toBe(true);
+    expect(await db.node.findUnique({ where: { id: draftSpec.id } })).toBeNull();
+    await expect(del(mintedSpec.id)).rejects.toSatisfy(refusedPermanent);
+    await expect(del(mintedSpec.id, { hard: true })).rejects.toSatisfy(refusedPermanent);
+  });
+
+  it('the draft may lose its spec marker and move to another memory; the minted spec may do neither', async () => {
+    const { mintedSpec, draftSpec } = await draftBeside();
+    const unmark = (ref: string) => resolvers.Mutation.updateNode({}, { input: { ref, tags: [] } } as never, ctx());
+    const moveOut = (sourceRef: string) => resolvers.Mutation.moveNode({}, { sourceRef, targetMemoryRef: draft.id } as never, ctx());
+    await expect(unmark(mintedSpec.id)).rejects.toSatisfy((e: unknown) => e instanceof GraphQLError && e.extensions.code === SPEC_MINTED_PERMANENT);
+    await expect(moveOut(mintedSpec.id)).rejects.toSatisfy(refusedPermanent);
+    await moveOut(draftSpec.id);
+    expect((await db.node.findUniqueOrThrow({ where: { id: draftSpec.id } })).memoryId).toBe(draft.id);
+    const other = await node(minted.id, 'pas:030', { tags: ['spec'], minted: false });
+    await unmark(other.id);
+    expect((await db.node.findUniqueOrThrow({ where: { id: other.id } })).tags).toEqual([]);
+  });
+
+  it('a memory whose specs are all drafts is deleted, though another of its nodes carries a mint record', async () => {
+    await node(minted.id, 'pas:020', { tags: ['spec'], minted: false });
+    expect(await db.node.count({ where: { memoryId: minted.id, mintedAt: { not: null } } })).toBe(1);
+    expect(await resolvers.Mutation.deleteMemory({}, { ref: minted.id }, ctx())).toBe(true);
+  });
+});
+
+// Holger, 2026-12-07 ("Leave both as the rule was"): deleting an App or an organization is a soft delete that
+// removes no memory and no node, so neither door asks the guard, as before the switch-off. What would destroy the
+// specs is refused: the reuse of the deleted owner's address (an App's, above) and the removal of the memory.
+describe('#6210 — deleting an App or an organization removes no spec', () => {
+  it('deleteApp goes through; the minted spec and its memory stay, and reusing the App\'s address is refused', async () => {
+    const a = await db.agent.create({ data: { id: generateId(), organizationId: org.id, name: 'Suite agent', urn: `${org.urn}:suite-agent` } });
+    const app = await db.app.create({ data: { id: generateId(), organizationId: org.id, name: 'Suite', urn: `${org.urn}:suite` } });
+    const appMem = await db.memory.create({
+      data: { id: generateId(), organizationId: org.id, appId: app.id, urn: `${org.urn}:suite-mem`, name: 'suite-mem', class: 'app' },
+    });
+    await marker(appMem.id, 'suite-mem:mint-marker', new Date());
+    const spec = await node(appMem.id, 'pas:010', { tags: ['spec'] });
+    expect(await resolvers.Mutation.deleteApp({}, { ref: app.id }, ctx())).toBe(true);
+    expect((await db.app.findUniqueOrThrow({ where: { id: app.id } })).deletedAt).not.toBeNull();
+    expect(await db.node.findUniqueOrThrow({ where: { id: spec.id } })).toMatchObject({ deletedAt: null, mintedAt: expect.any(Date) });
+    await expect(resolvers.Mutation.createApp({}, { orgRef: org.id, agentRef: a.id, name: 'Suite', urn: 'suite' } as never, ctx()))
+      .rejects.toSatisfy(refusedPermanent);
+    expect(await db.memory.findUnique({ where: { id: appMem.id } })).not.toBeNull();
+    expect(await db.node.findUnique({ where: { id: spec.id } })).not.toBeNull();
+  });
+
+  it('deleteOrganization goes through; the minted spec and its memory stay as they were', async () => {
+    const spec = await node(minted.id, 'pas:010', { tags: ['spec'] });
+    expect(await resolvers.Mutation.deleteOrganization({}, { ref: org.id }, ctx())).toBe(true);
+    expect((await db.organization.findUniqueOrThrow({ where: { id: org.id } })).deletedAt).not.toBeNull();
+    expect(await db.memory.findUniqueOrThrow({ where: { id: minted.id } })).toMatchObject({ deletedAt: null });
+    expect(await db.node.findUniqueOrThrow({ where: { id: spec.id } })).toMatchObject({ deletedAt: null, mintedAt: expect.any(Date) });
+  });
+});
+
 describe('#1468 — address reclaims that erase a deleted minted corpus (Codex P1)', () => {
   async function deletedCorpusAt(urn: string) {
     const corpus = await db.memory.create({
@@ -584,7 +659,9 @@ describe('#1468 — chat and Channel deletions (Codex P1)', () => {
 
   it("deleteChannel refuses when the Channel's root is a minted spec", async () => {
     const { channel, rootId } = await ensureChannelWithRoot(db, { memoryId: minted.id, loc: 'chats:c', name: 'c', createdBy: null });
-    await db.node.update({ where: { id: rootId }, data: { tags: ['spec'] } });
+    await db.node.update({
+      where: { id: rootId }, data: { tags: ['spec'], mintedAt: await mintedAtOf(minted.id), mintedByInfo: 'test' },
+    });
     await expect((resolvers.Mutation as any).deleteChannel({}, { ref: channel.id }, ctx())).rejects.toSatisfy(refusedPermanent);
     expect(await db.channel.findUniqueOrThrow({ where: { id: channel.id } })).toMatchObject({ deletedAt: null });
   });
@@ -633,8 +710,8 @@ describe('#1468 — a whole-corpus delete cannot race the first spec (Codex P1)'
     expect(waits.length).toBeGreaterThan(0);
   }, { timeout: 5_000, interval: 25 });
 
-  it('an update marking the first spec, in flight, makes deleteMemory wait and then refuse', async () => {
-    const n = await node(minted.id, 'pas:010');
+  it('an update marking a minted node as the first spec, in flight, makes deleteMemory wait and then refuse', async () => {
+    const n = await node(minted.id, 'pas:010', { minted: true });
     const { release, done } = await holdOpen(async (tx) => {
       await assertNodeMarksMayChange(tx, minted.id, [{ id: n.id, tags: ['spec'] }], 'update');
       await tx.node.update({ where: { id: n.id }, data: { tags: ['spec'] } });
@@ -669,9 +746,14 @@ describe('#1468 — a whole-corpus delete cannot race the first spec (Codex P1)'
     expect(await db.node.findUniqueOrThrow({ where: { id: n.id } })).toMatchObject({ tags: [] });
   }, 20_000);
 
-  it('an insert of the first spec, in flight, makes deleteMemory wait and then refuse', async () => {
+  it('a minted spec arriving, in flight, makes deleteMemory wait and then refuse', async () => {
+    // A row that arrives with its mint record, as a spec moved in from another memory does (the record travels
+    // with the node). The insert takes the FK KEY SHARE on the memory row that the move's update takes too.
     const { release, done } = await holdOpen(async (tx) => {
-      await tx.node.create({ data: { id: generateId(), memoryId: minted.id, loc: 'pas:020', name: 'pas:020', tags: ['spec'] } });
+      await tx.node.create({ data: {
+        id: generateId(), memoryId: minted.id, loc: 'pas:020', name: 'pas:020', tags: ['spec'],
+        mintedAt: new Date(), mintedByInfo: 'test',
+      } });
     });
     const deleting = resolvers.Mutation.deleteMemory({}, { ref: minted.id }, ctx());
     try { await deleteWaits(); } finally { release(); }
@@ -688,8 +770,8 @@ describe('#1468 — race against a concurrent mint', () => {
 
     // Stand-in for the mint's fence + stamp (#5088 F7: kept as a stand-in, mirroring the product's lock ORDER): the
     // memory row FOR UPDATE, then every node row of the memory FOR UPDATE in id order (`fenceCorpusForMint`, so the
-    // spec row is held as the real mint holds it), the mint record written (a node gains minted_at, #5063 re-key),
-    // and the transaction held open. What it still does NOT do: run the mint's checks, stamp the live nodes, or set the fence's 500ms node-lock timeout (this test never waits on a node row, so the bound is never reached); this
+    // spec row is held as the real mint holds it), the mint record written on the spec itself (the per-node rule
+    // reads that row's own minted_at), and the transaction held open. What it still does NOT do: run the mint's checks, stamp the other live nodes, or set the fence's 500ms node-lock timeout (this test never waits on a node row, so the bound is never reached); this
     // test pins only the delete's ordering behind a mint in flight. The product mint is driven in specCorpusMint.test.ts.
     let release!: () => void;
     let flipped!: () => void;
@@ -698,8 +780,7 @@ describe('#1468 — race against a concurrent mint', () => {
     const mint = db.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT id FROM memories WHERE id = ${racing.id} FOR UPDATE`;
       await tx.$queryRaw`SELECT id FROM nodes WHERE memory_id = ${racing.id} ORDER BY id FOR UPDATE`;
-      const now = new Date();
-      await createMintMarker(tx, racing.id, { loc: 'racing:mint-marker', mintedAt: now });
+      await tx.node.update({ where: { id: spec.id }, data: { mintedAt: new Date(), mintedByInfo: 'test' } });
       flipped();
       await hold;
     }, { timeout: 20_000 });

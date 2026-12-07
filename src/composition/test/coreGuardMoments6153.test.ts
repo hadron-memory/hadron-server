@@ -49,8 +49,9 @@ const locksOn = async (nodeId: string) => ({
   memoryNoKeyUpdateRefused: await refused('memories', memory.id, 'NO KEY UPDATE'),
 });
 
-const NODE_ROW_THEN_MEMORY_SHARE = {
-  nodeKeyShareRefused: false, nodeShareRefused: true, memoryShareRefused: false, memoryNoKeyUpdateRefused: true,
+// The rule is per node (#6210): the answer is read from the node row under its own lock, and no memory lock is taken.
+const NODE_ROW_ONLY = {
+  nodeKeyShareRefused: false, nodeShareRefused: true, memoryShareRefused: false, memoryNoKeyUpdateRefused: false,
 };
 const NOTHING_LOCKED = {
   nodeKeyShareRefused: false, nodeShareRefused: false, memoryShareRefused: false, memoryNoKeyUpdateRefused: false,
@@ -76,7 +77,7 @@ beforeEach(async () => {
   const ctx: Context = { db, userId: admin.id, roles: [] };
   memory = await resolvers.Mutation.createMemory(null, { orgRef: org.id, name: 'specs' }, ctx);
   await seedRootNode(db, memory.id, 'specs');
-  // A spec minted now: the memory is a minted corpus, so permanence holds every spec in it.
+  // A spec minted now: it carries its own mint record, so permanence holds it.
   spec = await node('pas:010', { role: 'spec', tags: ['spec'], mintedAt: new Date(), mintedByInfo: 'test' });
   note = await node('notes:one');
 });
@@ -116,13 +117,13 @@ describe('before nodes leave a memory', () => {
     await expect(db.$transaction((tx) => assertNodesMayLeaveMemory(tx, memory.id, [note.id], 'delete'))).resolves.toBeUndefined();
   });
 
-  it('the returning form answers the protected nodes, holding the node row FOR NO KEY UPDATE and the memory row FOR SHARE', async () => {
+  it('the returning form answers the protected nodes, holding the node row FOR NO KEY UPDATE and no lock on the memory', async () => {
     const seen = await db.$transaction(async (tx) => {
       const held = await lockProtectedNodesIn(tx, memory.id, [spec.id, note.id]);
       return { held, locks: await locksOn(spec.id) };
     });
     expect(seen.held).toEqual([{ id: spec.id, loc: 'pas:010' }]);
-    expect(seen.locks).toEqual(NODE_ROW_THEN_MEMORY_SHARE);
+    expect(seen.locks).toEqual(NODE_ROW_ONLY);
     expect(await locksOn(spec.id)).toEqual(NOTHING_LOCKED);
   });
 
@@ -154,13 +155,13 @@ describe('before a node\'s tags or role change', () => {
     await expect(db.$transaction((tx) => assertNodeMarksMayChange(tx, memory.id, [{ id: spec.id }], 'update'))).resolves.toBeUndefined();
   });
 
-  it('the returning form answers the protected nodes under the same two locks', async () => {
+  it('the returning form answers the protected nodes under the same node-row lock', async () => {
     const seen = await db.$transaction(async (tx) => {
       const held = await lockProtectedNodeMarks(tx, memory.id, unmark());
       return { held, locks: await locksOn(spec.id) };
     });
     expect(seen.held).toEqual([{ id: spec.id, loc: 'pas:010' }]);
-    expect(seen.locks).toEqual(NODE_ROW_THEN_MEMORY_SHARE);
+    expect(seen.locks).toEqual(NODE_ROW_ONLY);
   });
 });
 
