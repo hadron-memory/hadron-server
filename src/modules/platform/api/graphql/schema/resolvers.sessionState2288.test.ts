@@ -6,7 +6,7 @@ import { generateId } from '../../../../../shared/lib/id.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
 import { isSessionDormant, DEFAULT_SESSION_IDLE_WINDOW_MS, dormancyThresholdMs } from '../../../lib/sessionActivity.js';
 import { lapsedResumeVerdict } from '../../../lib/ownWorkerSessions.js';
-import { validateSessionBinding } from '../../../../auth/middleware/auth.js';
+import { validateSessionBinding } from '../../../lib/requestSessionBinding.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
 

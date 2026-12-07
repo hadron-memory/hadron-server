@@ -24,10 +24,8 @@ import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { closeServerIfStarted, createServerOnCleanDb } from '../../../../shared/test/startServerFixture.js';
-import {
-  resolveAuthContext,
-  USER_API_KEY_PREFIX,
-} from '../../middleware/auth.js';
+import { USER_API_KEY_PREFIX } from '../../middleware/auth.js';
+import { credentialContextOf } from '../credentialContext.js';
 
 // ── Test fixtures + helpers ──────────────────────────────────────────
 
@@ -259,7 +257,7 @@ describe('POST /oauth/token — happy path', () => {
     const fakeReq = {
       headers: { authorization: `Bearer ${accessToken}` },
     } as unknown as Request;
-    const ctx = await resolveAuthContext(fakeReq, db);
+    const ctx = await credentialContextOf(fakeReq, db);
     expect(ctx.userId).toBe(testUser.id);
     expect(ctx.clientId).toBe('github:alice');
     expect(ctx.roles).toEqual(['CONTRIBUTOR']);

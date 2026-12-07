@@ -18,7 +18,8 @@
  * narrows it to is applied by `canReadMemory` / `canReadScope` off `auth.sessionId`, which the caller binds first.
  */
 import type { PrismaClient } from '../../../generated/prisma/index.js';
-import { raiseNamedSessionOutcome, resolveNamedSessionOutcome, type AuthContext, type NamedSessionOutcome } from '../../auth/middleware/auth.js';
+import { type AuthContext } from '../../auth/middleware/auth.js';
+import { raiseNamedSessionOutcome, resolveNamedSessionOutcome, type NamedSessionOutcome } from './requestSessionBinding.js';
 import type { Context } from '../../../composition/api/graphql/schema/resolvers.js';
 import { isAppParticipant } from '../../core/api/graphql/schema/resolvers.helpers.js';
 import { canReadMemory } from '../../core/mcp/access-control.js';
