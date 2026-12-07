@@ -1,24 +1,24 @@
 /**
- * Legacy memory-stamped spec-removal guards, disabled by #1591.
+ * Minted-spec permanence: the spec-removal guards of a minted corpus.
+ *
+ * IN FORCE again since Holger's ruling of 2026-12-06 ("Turn it back on,
+ * IGNORE old nodes"). #1591 had switched them off for every memory on
+ * 2026-10-01; the law that records that, hrn:node:hadronmemory.com:specs:cor:dmo:120:09
+ * ("Minting protects nothing yet"), is the specs engineer's to rewrite from
+ * the new ruling and is stale until then.
  *
  * Current minting is per node. A first mint ends that node's draft rights:
  * renumbering and governed bulk replacement are refused, and moves retain an
- * alias (hrn:node:hadronmemory.com:specs:cor:dmo:120:08). Minting currently adds
- * NO removal protection (hrn:node:hadronmemory.com:specs:cor:dmo:120:09).
- *
- * The retained implementation below is the OLD policy, exercised by its own
- * tests only while the switch is enabled. Since the #5063 re-key it is keyed
- * like every other reader: a memory counts as minted when any of its nodes
- * carries `minted_at` (tombstones included; the mint time is MAX(minted_at)
- * over all rows), not by the legacy `Memory.corpusMintedAt` stamp. It must
- * not be re-enabled unchanged — the memory-keyed policy cor:dmo:120:09
- * (minting adds no removal protection) is what forbids returning it as-is,
- * and future protection needs a new decision and per-node checks. The mint
- * record is not memory-local the way the stamp was, either: `minted_at`
- * travels with a relocated node (mergeMemories' cross-memory move), so a
- * merge can make the source stop counting as minted and the destination
- * start — a divergence from the old never-moved stamp, live today only in
- * the harmless newlyMarked conflict branch (permanence off, #1591).
+ * alias (hrn:node:hadronmemory.com:specs:cor:dmo:120:08). The rule here is the
+ * one that was switched off, unchanged, and it is keyed per MEMORY: a memory
+ * counts as minted when any of its nodes carries a `minted_at` at or after
+ * `MINTS_COUNT_FROM` (tombstones included; the mint time is MAX(minted_at)
+ * over those rows), and then EVERY spec of that memory is protected, minted
+ * or not. A mint record older than `MINTS_COUNT_FROM` is ignored ("old
+ * nodes"). The mint record is not memory-local the way the old
+ * `Memory.corpusMintedAt` stamp was: `minted_at` travels with a relocated node
+ * (mergeMemories' cross-memory move), so a merge can make the source stop
+ * counting as minted and the destination start.
  *
  * The mint time is derived, not stored, so it is not monotonic (F1, #5088):
  * hard-deleting minted node rows moves MAX(minted_at) backward, or makes it
@@ -41,13 +41,12 @@
  * A mint path that fenced fewer rows would break that argument.
  *
  * Index (F5): the `EXISTS`/`MAX` reads over `(memory_id, minted_at)` have no
- * dedicated index. The EXISTS probe runs today, with the switch off, on every
- * write that newly marks a spec (pinned by C2/C2b); only the MAX reads are
- * dormant. Whether a partial or composite index is warranted is to be decided
- * with any future protection rule (cor:dmo:120:09), weighing that per-write
- * probe cost; it is not a step before a switch flip.
+ * dedicated index. The EXISTS probe runs on every write that newly marks or
+ * unmarks a spec (pinned by C2/C2b), and the MAX reads run on every removal
+ * that has a spec in scope. Whether a partial or composite index is warranted
+ * is an open follow-up; no index is added with the switch.
  *
- * The legacy implementation selects anything carrying the spec marker (`hasSpecMarker` — a `spec`
+ * The guards select anything carrying the spec marker (`hasSpecMarker` — a `spec`
  * tag or a `spec`/`spec.*` role; both are plaintext at rest even in encrypted
  * memories). Because the removal guards pick specs out BY that marker,
  * dropping it is itself a removal path, and the marker is guarded too
@@ -55,7 +54,7 @@
  * rewrite `tags` or `role` refuses to leave a minted spec unmarked, and git
  * sync keeps the stored marker and reports the file.
  *
- * Retained lock protocol when this legacy policy is enabled: the mint fences with Memory
+ * Lock protocol: the mint fences with Memory
  * `FOR UPDATE`, then every node row `FOR UPDATE` with a 500ms lock timeout
  * that turns into a retryable `SPEC_CORPUS_BUSY` (`fenceCorpusForMint`). This
  * guard takes the opposite, cooperating order that node writers use: the
@@ -83,31 +82,57 @@
  * take (so no row can join the scope afterwards).
  */
 import { GraphQLError } from 'graphql';
-import type { Prisma } from '../../../generated/prisma/index.js';
+import { Prisma } from '../../../generated/prisma/index.js';
 import { hasSpecMarker } from './specMint.js';
 import { questionContainedError, memoryHoldsQuestions } from '../../platform/lib/questions/index.js';
 
 /**
- * #1591 — the permanence policy: is minted-spec permanence enforced at all?
+ * The permanence policy: is minted-spec permanence enforced at all?
  *
- * Holger, 2026-10-01 (#1591): no minted spec is permanent for now, including
- * the corpora this guard protected since #1468. Every guard below answers
- * "nothing protected" while this is false. The guard is retained for a later
- * policy decision; its own tests run with it on. Since the #5063 re-key it
- * keys on the per-node mint records, so re-enabling it still needs a decision
- * on which nodes it covers (cor:dmo:120:09 says none today).
+ * ON. Holger, 2026-12-06 (design discussion backend-module-surface, turn 101):
+ * "Turn it back on, IGNORE old nodes". #1591 (2026-10-01) had switched it off
+ * for every memory, which he says was a misunderstanding of what he asked for.
+ * Every guard below answers "nothing protected" while this is false; only a
+ * test sets it false.
  */
-let permanenceEnforced = false;
+let permanenceEnforced = true;
 
-/** Whether minted-spec permanence is enforced (#1591: not for now). */
+/** Whether minted-spec permanence is enforced. */
 export function isMintedSpecPermanenceEnforced(): boolean {
   return permanenceEnforced;
 }
 
-/** Test hook: the guard's own tests run with permanence enforced. */
+/** Test hook: switch the policy off (or back on) for one test file. */
 export function setMintedSpecPermanenceEnforcedForTests(enforced: boolean): void {
   permanenceEnforced = enforced;
 }
+
+/**
+ * "IGNORE old nodes": a mint record older than this instant does not count.
+ *
+ * Everything minted while the policy was off (2026-10-01 to the ruling) was
+ * minted on the understanding that minting protects nothing, so none of it
+ * makes a memory a minted corpus for these guards. A memory is held from its
+ * first mint at or after this instant; from then the rule is the retained one:
+ * every spec of that memory is protected, minted or not.
+ *
+ * A fixed instant in the code, so no migration is needed and no row changes.
+ * It is read only by the three mint-time reads below. The unlocked probe in
+ * `lockMintedSpecUnmarks` still asks "any mint record at all", because it also
+ * gates the deleted-memory conflict for a newly marked spec, which is not
+ * permanence and was live while the policy was off.
+ */
+export const MINTS_COUNT_FROM = new Date('2026-12-06T22:00:00.000Z');
+
+let mintsCountFrom = MINTS_COUNT_FROM;
+
+/** Test hook: move the instant from which a mint record counts; no argument restores the real one. */
+export function setMintsCountFromForTests(from: Date = MINTS_COUNT_FROM): void {
+  mintsCountFrom = from;
+}
+
+/** The instant as a naive-UTC literal, the form a `timestamp` column is compared with in raw SQL. */
+const mintsCountFromSql = (): string => mintsCountFrom.toISOString().replace('Z', '');
 
 /** The one error every minted-spec removal refusal raises. */
 export const SPEC_MINTED_PERMANENT = 'SPEC_MINTED_PERMANENT';
@@ -148,13 +173,22 @@ export function mintedSpecRemovalError(
  * Most callers want `assertNoMintedSpecRemoval`, which refuses. Use this
  * directly only where the removal SKIPS protected rows instead (git sync's
  * repo-wins prune).
+ *
+ * `readOnly` is for a PLAN of the removal (`planNodeMove`), which runs in a
+ * read-only transaction where a row lock is an error (SQLSTATE 25006): the
+ * same reads with no lock taken. The answer is then what the real operation
+ * would find at this instant and nothing holds it; the real operation locks
+ * and asks again.
  */
 export async function lockMintedSpecsIn(
   tx: Prisma.TransactionClient,
   memoryId: string,
   nodeIds: readonly string[],
+  opts: { readOnly?: boolean } = {},
 ): Promise<Array<{ id: string; loc: string }>> {
   if (!isMintedSpecPermanenceEnforced() || nodeIds.length === 0) return [];
+  const rowLock = opts.readOnly ? Prisma.empty : Prisma.sql`FOR NO KEY UPDATE`;
+  const memoryLock = opts.readOnly ? Prisma.empty : Prisma.sql`FOR SHARE`;
   const ids = [...new Set(nodeIds)].sort();
   // Node rows first (id order, the global multi-row order), then the markers
   // re-read under those locks.
@@ -163,19 +197,20 @@ export async function lockMintedSpecsIn(
   >`
     SELECT id, loc, tags, role, deleted_at FROM nodes
     WHERE id = ANY(${ids}::text[]) AND memory_id = ${memoryId}
-    ORDER BY id FOR NO KEY UPDATE`;
+    ORDER BY id ${rowLock}`;
   const specs = rows.filter((r) => hasSpecMarker({ tags: r.tags ?? [], role: r.role }));
   // No spec in scope: nothing this guard protects, and no memory lock taken.
   if (specs.length === 0) return [];
   const [memory] = await tx.$queryRaw<Array<{ id: string }>>`
-    SELECT id FROM memories WHERE id = ${memoryId} FOR SHARE`;
+    SELECT id FROM memories WHERE id = ${memoryId} ${memoryLock}`;
   if (!memory) return [];
   // #5063 re-key: the mint record is the nodes' own `minted_at` — any row of
   // the memory, tombstones included — read under the memory lock, where a
   // concurrent mint (which holds the memory FOR UPDATE before fencing nodes)
   // cannot interleave.
   const [stamp] = await tx.$queryRaw<Array<{ minted_at: Date | null }>>`
-    SELECT MAX(minted_at) AS minted_at FROM nodes WHERE memory_id = ${memoryId}`;
+    SELECT MAX(minted_at) AS minted_at FROM nodes
+    WHERE memory_id = ${memoryId} AND minted_at >= ${mintsCountFromSql()}::timestamp`;
   if (!stamp || stamp.minted_at === null) return [];
   const mintedAt = stamp.minted_at;
   return specs
@@ -197,8 +232,9 @@ export async function assertNoMintedSpecRemoval(
   memoryId: string,
   nodeIds: readonly string[],
   op: string,
+  opts: { readOnly?: boolean } = {},
 ): Promise<void> {
-  const protectedSpecs = await lockMintedSpecsIn(tx, memoryId, nodeIds);
+  const protectedSpecs = await lockMintedSpecsIn(tx, memoryId, nodeIds, opts);
   if (protectedSpecs.length > 0) throw mintedSpecRemovalError(memoryId, protectedSpecs.map((s) => s.loc), op);
 }
 
@@ -284,7 +320,8 @@ export async function lockMintedSpecUnmarks(
   // #5063 re-key: the mint time is MAX(nodes.minted_at) over all rows, read
   // under the memory lock taken above.
   const [stamp] = await tx.$queryRaw<Array<{ minted_at: Date | null }>>`
-    SELECT MAX(minted_at) AS minted_at FROM nodes WHERE memory_id = ${memoryId}`;
+    SELECT MAX(minted_at) AS minted_at FROM nodes
+    WHERE memory_id = ${memoryId} AND minted_at >= ${mintsCountFromSql()}::timestamp`;
   if (!stamp || stamp.minted_at === null) return [];
   const mintedAt = stamp.minted_at;
   return unmarked
@@ -352,7 +389,10 @@ export async function mintedSpecLocsIn(
   // `minted_at` (tombstones included — a soft delete never clears the mint
   // record), with MAX as the mint time; the named locs stay as they were
   // (live, plus protected tombstones for hard removals).
-  const stamp = await db.node.aggregate({ where: { memoryId }, _max: { mintedAt: true } });
+  const stamp = await db.node.aggregate({
+    where: { memoryId, mintedAt: { gte: mintsCountFrom } },
+    _max: { mintedAt: true },
+  });
   const mintedAt = stamp._max.mintedAt;
   if (!mintedAt) return [];
   const specs = await db.node.findMany({

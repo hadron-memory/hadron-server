@@ -30,12 +30,13 @@ import { generateDataKey } from '../../../shared/lib/crypto.js';
 import { sessionKeyCache } from '../../core/lib/sessionKeyCache.js';
 import { createTestableMcpServer } from '../../../composition/mcp/server.js';
 import { deriveEdgeLoc } from '../../core/lib/edgeLoc.js';
-import { setMintedSpecPermanenceEnforcedForTests } from '../../specs/lib/mintedSpecPermanence.js';
+import { setMintedSpecPermanenceEnforcedForTests, setMintsCountFromForTests } from '../../specs/lib/mintedSpecPermanence.js';
 
 // #1591: minted-spec permanence is switched off in production for now; the
 // #1468 guard's own assertions run with it on.
-beforeAll(() => setMintedSpecPermanenceEnforcedForTests(true));
-afterAll(() => setMintedSpecPermanenceEnforcedForTests(false));
+// The fixtures stamp mints at fixed dates of September 2026, older than the instant from which a mint counts.
+beforeAll(() => { setMintedSpecPermanenceEnforcedForTests(true); setMintsCountFromForTests(new Date(0)); });
+afterAll(() => { setMintedSpecPermanenceEnforcedForTests(true); setMintsCountFromForTests(); });
 
 const Q = resolvers.Query as any;
 const M = resolvers.Mutation as any;

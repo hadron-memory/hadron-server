@@ -291,8 +291,8 @@ describe('#3587 D5 — a competing `revisions` insert that takes no `revisions` 
 });
 
 describe('#3587 scope — what the rule leaves alone', () => {
-  it('the two #1591 guards stay disabled', () => {
-    expect(isMintedSpecPermanenceEnforced()).toBe(false);
+  it('the permanence guards are a separate rule, in force again since the ruling of 2026-12-06 (#6210)', () => {
+    expect(isMintedSpecPermanenceEnforced()).toBe(true);
   });
 
   it('restoreNode revives a tombstoned minted retired spec as it is, still retired (not a door of this rule)', async () => {

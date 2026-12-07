@@ -2,7 +2,7 @@
  * #3587 (ruling 0220) — `restoreRevision` refuses, with nothing written, a snapshot that would drop `superseded`
  * from a minted spec, and its auto-save rolls back with any refused or failed restore. Real Postgres throughout.
  */
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, onTestFinished } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb, createMintMarker } from '../../../../../shared/test/helpers.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
@@ -122,8 +122,10 @@ describe('#3587 restore refuses to un-retire a minted spec', () => {
     expect((await rowOf('specs:c')).tags).toEqual([]);
   });
 
-  it('the guard does not depend on the #1591 permanence switch (it is off here)', async () => {
-    const { isMintedSpecPermanenceEnforced } = await import('../../../../specs/lib/mintedSpecPermanence.js');
+  it('the guard does not depend on the permanence switch (off here; it is on by default since #6210)', async () => {
+    const { isMintedSpecPermanenceEnforced, setMintedSpecPermanenceEnforcedForTests } = await import('../../../../specs/lib/mintedSpecPermanence.js');
+    setMintedSpecPermanenceEnforcedForTests(false);
+    onTestFinished(() => setMintedSpecPermanenceEnforcedForTests(true));
     expect(isMintedSpecPermanenceEnforced()).toBe(false);
     await mk('specs:p', mintedFields);
     const rev = await save();
