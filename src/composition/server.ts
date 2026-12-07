@@ -71,9 +71,9 @@ import {
   oauthSurfaceRefusalMessage,
   hasCurrentPlatformAdminRole,
   resolveCredentialContextWithStatus,
-  bindPresentedSession,
   portalHumanUserId,
 } from '../modules/auth/middleware/auth.js';
+import { bindPresentedSession } from '../modules/platform/lib/requestSessionBinding.js';
 import { initCloudflareIps } from '../modules/auth/auth/cloudflare-ips.js';
 import { startRateBucketCleanupLoop } from '../modules/auth/lib/rateLimit/maintenance.js';
 import { assertProductionSigningSecret } from '../modules/auth/auth/signingSecret.js';

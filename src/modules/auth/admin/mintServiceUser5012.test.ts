@@ -14,7 +14,8 @@ import type { Request } from 'express';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
 import { generateId } from '../../../shared/lib/id.js';
-import { resolveAuthContext, USER_API_KEY_PREFIX } from '../middleware/auth.js';
+import { USER_API_KEY_PREFIX } from '../middleware/auth.js';
+import { credentialContextOf } from '../test/credentialContext.js';
 import * as core from './mint-bootstrap-token.js';
 
 type Mod = typeof core & {
@@ -51,7 +52,7 @@ describe('R8: mintServiceUser creates a BILLING-only user and a key', () => {
     expect(key).toMatchObject({ label: 'billing-service', issuedVia: 'admin' });
 
     const req = { headers: { authorization: `Bearer ${rawKey}` } } as unknown as Request;
-    const ctx = await resolveAuthContext(req, db);
+    const ctx = await credentialContextOf(req, db);
     expect(ctx).toMatchObject({ userId: user.id, roles: ['BILLING'] });
 
     expect(roleLines()).toEqual([`user.roles.changed actor=host-script target=${user.id} before= after=BILLING`]);

@@ -135,10 +135,8 @@ import {
   type MoveNodeSubtreeResult,
 } from '../../modules/core/lib/nodeSubtreeMove.js';
 import { mirrorNodeMoveToGit } from '../../tools/gh/integrations/github/mirrorNodeMove.js';
-import {
-  validateSessionBinding,
-  type AuthContext,
-} from '../../modules/auth/middleware/auth.js';
+import { type AuthContext } from '../../modules/auth/middleware/auth.js';
+import { validateSessionBinding } from '../../modules/platform/lib/requestSessionBinding.js';
 import { saveSessionSelection, type SessionSelectionPatch } from '../../modules/platform/lib/mcpNamedSession.js';
 import {
   resolveAppIdentifier,

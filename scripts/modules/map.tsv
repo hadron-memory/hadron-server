@@ -450,6 +450,7 @@ src/modules/auth/middleware/auth.test.ts	auth
 src/modules/auth/middleware/auth.ts	auth
 src/modules/auth/test/beginPendingSignIn.ts	auth
 src/modules/auth/test/cleanDbInvitations2965.test.ts	auth
+src/modules/auth/test/credentialContext.ts	auth
 src/modules/auth/test/integration/025-oauth-authorize.test.ts	auth
 src/modules/auth/test/integration/025-oauth-register.test.ts	auth
 src/modules/auth/test/integration/025-oauth-token-race.test.ts	auth
@@ -1171,7 +1172,6 @@ src/modules/core/lib/mintMemoryUrnV2.test.ts	core
 src/modules/core/lib/mintMemoryUrnV2.ts	core
 src/modules/core/lib/moveSizeLimit.ts	core
 src/modules/core/lib/newestApprovedRevision2041.test.ts	core
-src/modules/core/lib/nodeAgentAttribution.test.ts	core
 src/modules/core/lib/nodeApproval.test.ts	core
 src/modules/core/lib/nodeApproval.ts	core
 src/modules/core/lib/nodeApprovalContentRevision1611.test.ts	core
@@ -2443,6 +2443,7 @@ src/modules/platform/lib/llm/toolLoop.test.ts	platform
 src/modules/platform/lib/llm/toolLoopPartialUsage862.test.ts	platform
 src/modules/platform/lib/llm/toolLoopRealSdk.qa.test.ts	platform
 src/modules/platform/lib/mcpNamedSession.ts	platform
+src/modules/platform/lib/nodeAgentAttribution.test.ts	platform
 src/modules/platform/lib/mcpServers.ts	platform
 src/modules/platform/lib/mcpSessionState.ts	platform
 src/modules/platform/lib/mcpToolClient.ts	platform
@@ -2473,6 +2474,8 @@ src/shared/lib/requestActor.userId2176.test.ts	shared
 src/modules/platform/lib/resendSenders.ts	platform
 src/modules/platform/lib/resendToolClient.test.ts	platform
 src/modules/platform/lib/resendToolClient.ts	platform
+src/modules/platform/lib/requestSessionBinding.test.ts	platform
+src/modules/platform/lib/requestSessionBinding.ts	platform
 src/modules/platform/lib/resumeClaims.ts	platform
 src/modules/platform/lib/roleTaskLint.ts	platform
 src/modules/platform/lib/runNodeRender.ts	platform

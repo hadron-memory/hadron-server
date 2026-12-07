@@ -18,7 +18,7 @@ import type { Request } from 'express';
 import { GraphQLError } from 'graphql';
 import { internalFaultErrorHandler } from '../../../../../shared/lib/internalFault.js';
 import { refuseSupersededSession } from '../../../lib/sessionSuperseded.js';
-import { resolveAuthContext, validateSessionBinding } from '../../../../auth/middleware/auth.js';
+import { resolveAuthContext, validateSessionBinding } from '../../../lib/requestSessionBinding.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
 import { closeServerIfStarted, createServerOnCleanDb } from '../../../../../shared/test/startServerFixture.js';
