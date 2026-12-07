@@ -8,7 +8,12 @@ import { computeContentHash } from '../../core/lib/contentHash.js';
 import { computeApprovalHash } from '../../core/lib/approvalHash.js';
 import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
 import { allUnresolved } from '../test/specReferenceLists.js';
-import { specCorpusMintMutations } from '../api/graphql/schema/resolvers.specCorpus.js';
+import { specsBeforeNodesMinted } from '../api/graphql/schema/resolvers.specCorpus.js';
+import { nodeMintMutations as specCorpusMintMutations } from '../../core/api/graphql/schema/resolvers.nodeApproval.js';
+import { registerBeforeNodesMintedHandler } from '../../core/lib/hooks/nodeMint.js';
+
+// The mint is `core`'s (#6153); this file calls it directly, so it registers `specs`' checks as the composition does.
+registerBeforeNodesMintedHandler('specs', specsBeforeNodesMinted);
 import { pendingEdgeStableTargetKey } from '../../core/lib/pendingEdgePromotion.js';
 import { resolveNodeRef } from '../../core/lib/entityRef/nodeRef.js';
 

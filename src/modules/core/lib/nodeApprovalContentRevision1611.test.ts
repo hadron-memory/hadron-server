@@ -12,7 +12,7 @@ import { generateId } from '../../../shared/lib/id.js';
 import type { NodeApprovalState } from './nodeApproval.js';
 import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
 import { createTestableMcpServer } from '../../../composition/mcp/server.js';
-import { specCorpusMintMutations } from '../../specs/api/graphql/schema/resolvers.specCorpus.js';
+import { nodeMintMutations as specCorpusMintMutations } from '../api/graphql/schema/resolvers.nodeApproval.js';
 
 vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
   writeNodeToGit: vi.fn().mockResolvedValue(undefined),

@@ -266,10 +266,5 @@ export function parseOpenQuestions(content: string | null | undefined): OpenQues
   return out;
 }
 
-/**
- * Whether a stale abstract BLOCKS minting. It does not: cor:dmo:120:07 says a stale
- * abstract is reported and does not block, so the report lists stale abstracts over
- * the nodes in the mint scope (#3436, ruling 0215). The flag stays so the report's
- * `staleAbstractsBlock` field and its wiring are one switch, should a ruling change it.
- */
-export const STALE_ABSTRACT_BLOCKS_MINT = false;
+// The mint is `core`'s (#6153), and so is its one switch; re-exported for the importers here.
+export { STALE_ABSTRACT_BLOCKS_MINT } from '../../core/lib/mintScope.js';
