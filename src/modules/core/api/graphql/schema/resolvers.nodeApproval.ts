@@ -714,7 +714,7 @@ async function mintMemoryNodes(
     // The reference scan, the lint and the open questions are the registered modules' (`specs`): their blockers
     // take the place they always had in the report, after the placeholders and before the approval findings.
     const fromAbove = await checksFromAbove({ nodes, inScopeIds, inScopeLocs });
-    blockers.push(...fromAbove.blockers);
+    for (const blocker of fromAbove.blockers) blockers.push(blocker);
     // An approval that no longer covers the text is TAMPERED, not merely
     // not approved, when the retained evidence says the approved text was
     // altered outside the revision system (cor:dmo:120:05).
@@ -852,7 +852,7 @@ async function mintMemoryNodes(
         kind: 'STALE_ABSTRACT' as const, loc: n.loc, rule: null, targetLoc: null,
         message: 'the abstract was written for an earlier body; re-affirm or rewrite it',
       }));
-    if (STALE_ABSTRACT_BLOCKS_MINT) blockers.push(...staleAbstracts);
+    if (STALE_ABSTRACT_BLOCKS_MINT) for (const blocker of staleAbstracts) blockers.push(blocker);
 
     const openQuestions = fromAbove.openQuestions;
 

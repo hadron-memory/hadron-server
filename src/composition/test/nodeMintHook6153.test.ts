@@ -40,6 +40,10 @@ describe('the composed server and core\'s mint hook', () => {
     const error = await resolvers.Mutation.mintMemoryNodes(null, { memoryRef: memory.id, dryRun: false }, as())
       .then(() => null, (e: unknown) => e as GraphQLError);
     expect(error?.extensions.code).toBe('SPEC_CORPUS_MINT_BLOCKED');
+    // The refusal is the corpus scan's own finding, not some other blocker, and nothing was minted.
+    expect((error?.extensions.blockers as Array<{ kind: string; loc: string }>).map((b) => [b.kind, b.loc]))
+      .toContainEqual(['UNRESOLVED_REFERENCE', 'pas:010']);
+    expect(await db.node.count({ where: { memoryId: memory.id, mintedAt: { not: null } } })).toBe(0);
   });
 
   it('refuses an encrypted memory with the corpus scan\'s own refusal, as before the move', async () => {
