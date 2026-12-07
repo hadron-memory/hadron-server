@@ -99,8 +99,9 @@ export async function beginMintChecks(ctx: Context, memoryId: string): Promise<M
     const result: MintChecksResult = { blockers: [], openQuestions: [] };
     for (const checks of begun) {
       const part = await checks(input);
-      result.blockers.push(...part.blockers);
-      result.openQuestions.push(...part.openQuestions);
+      // One by one: a spread passes each element as an argument, and a large answer exceeds what a call can take.
+      for (const blocker of part.blockers) result.blockers.push(blocker);
+      for (const question of part.openQuestions) result.openQuestions.push(question);
     }
     return result;
   };

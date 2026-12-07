@@ -106,6 +106,19 @@ describe('the beforeNodesMinted hook', () => {
     expect(await mintedLocs()).toEqual([]);
   });
 
+  it('joins an answer larger than one call can take as arguments, in the dry-run report and in the refusal', async () => {
+    await node('a:1');
+    await approveAll();
+    const many = 500_000;
+    const big = Array.from({ length: many }, (_, i) => finding('a:1', `finding ${i}`));
+    const questions = Array.from({ length: many }, () => ({ decider: null, questions: [] }));
+    registerBeforeNodesMintedHandler('above', async () => async () => ({ blockers: big, openQuestions: questions }));
+    const dry = await mint(true);
+    expect(dry.blockers).toHaveLength(many);
+    expect((await caught(mint())).extensions).toMatchObject({ code: 'SPEC_CORPUS_MINT_BLOCKED', blockerCount: many });
+    expect(await mintedLocs()).toEqual([]);
+  });
+
   it('a handler\'s finding alone refuses a mint that core would allow', async () => {
     await node('a:1');
     await approveAll();
