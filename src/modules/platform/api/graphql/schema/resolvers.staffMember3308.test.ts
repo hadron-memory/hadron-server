@@ -112,7 +112,7 @@ describe('#3308 red-first staffing/member narrowing', () => {
   }
   expect(schema.getQueryType()!.getFields().castWorkerPreview.args.map(a => a.name)).toContain('instruction');
   const names = (schema.getType('AppGrantName') as any).getValues().map((v: any) => v.name);
-  expect(names).toEqual(['TICKER_SUBSCRIBE_WORKERS']);
+  expect(names).toEqual(['TICKER_SUBSCRIBE_WORKERS', 'WORKERS_STAFF', 'APP_MEMBERS']);
  });
 });
 
