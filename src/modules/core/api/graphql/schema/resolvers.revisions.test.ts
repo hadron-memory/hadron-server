@@ -1,20 +1,16 @@
 /**
  * Tests for chatbot revisions: snapshot, publish, restore, editor lock.
  */
-import { describe, it, expect, beforeEach, vi, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
-import { cleanDb, createMintMarker } from '../../../../../shared/test/helpers.js';
+import { cleanDb, createMintMarker, mintSpecsOf } from '../../../../../shared/test/helpers.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { archivedTombstoneLoc } from '../../../lib/tombstoneArchive.js';
 import { MAX_REVISION_SLOT } from '../../../lib/revisionSlot.js';
 import { revisionStateHashRefreshMarker } from '../../../lib/nodeRevisionSnapshot.js';
-import { setMintedSpecPermanenceEnforcedForTests } from '../../../../specs/lib/mintedSpecPermanence.js';
 
-// #1591: minted-spec permanence is switched off in production for now; the
-// #1468 guard's own assertions run with it on.
-beforeAll(() => setMintedSpecPermanenceEnforcedForTests(true));
-afterAll(() => setMintedSpecPermanenceEnforcedForTests(false));
+// Minted-spec permanence is in force (#6210), per node: a spec is protected by its own mint record.
 
 vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
   writeNodeToGit: vi.fn().mockResolvedValue(undefined),
@@ -501,9 +497,10 @@ describe('Editor lock', () => {
 describe('#1468 — minted specs in an agent system memory', () => {
   const permanent = (e: unknown) =>
     (e as { extensions?: { code?: string } }).extensions?.code === 'SPEC_MINTED_PERMANENT';
-  /** The mint record the re-keyed guard reads (#5063): a tombstoned, non-spec marker node. */
-  const stamp = () => {
+  /** Mint the memory as it stands: each spec gets its own mint record (the per-node rule reads that), beside a non-spec marker. */
+  const stamp = async () => {
     const mintedAt = new Date();
+    await mintSpecsOf(db, systemMemory.id, mintedAt);
     return createMintMarker(db, systemMemory.id, { mintedAt });
   };
 

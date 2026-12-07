@@ -1,15 +1,14 @@
-import { describe, it, expect, beforeEach, afterEach, beforeAll, afterAll, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { dirname, join } from 'path';
 import { mkdirSync, rmSync, writeFileSync } from 'fs';
 import { stringify } from 'yaml';
 import { db } from '../../../../shared/integrations/db/client.js';
-import { cleanDb, createMintMarker, createDbOrgAndGraph, makeTmpDir, writeFrontmatterNode, writeNodeFiles } from '../../../../shared/test/helpers.js';
+import { cleanDb, createMintMarker, mintSpecsOf, createDbOrgAndGraph, makeTmpDir, writeFrontmatterNode, writeNodeFiles } from '../../../../shared/test/helpers.js';
 import { splitGitArgv } from '../../../../shared/test/gitArgv.js';
 import { GIT_TRANSPORT_GUARD } from './execGit.js';
 import { syncGraphFromGithub, updateNodeFromGitSync, GitSyncTargetMovedError, describeSyncOutcome, type MemoryWithOrg } from './syncGraphFromGithub.js';
 import { ensureChannelWithRoot, lockMemoryForChannelChange } from '../../../../modules/platform/lib/channels.js';
 import { generateId } from '../../../../shared/lib/id.js';
-import { setMintedSpecPermanenceEnforcedForTests } from '../../../../modules/specs/lib/mintedSpecPermanence.js';
 import { acquireLockSet, ancestorLocs, lockAncestorsForCreate } from '../../../../modules/core/lib/nodeSubtreeLock.js';
 import { moveNodeSubtree } from '../../../../modules/core/lib/nodeSubtreeMove.js';
 import { lockMemoryConfigExclusive } from '../../../../modules/core/lib/governedRole.js';
@@ -2889,10 +2888,7 @@ describe('#1477 Git placeholder marker', () => {
 
 // ── #1468: git sync never prunes a spec from a mint-stamped corpus ──────────
 describe('#1468 — git sync pruning and minted specs', () => {
-  // #1591: minted-spec permanence is switched off in production for now; the
-  // guard's own assertions run with it on.
-  beforeAll(() => setMintedSpecPermanenceEnforcedForTests(true));
-  afterAll(() => setMintedSpecPermanenceEnforcedForTests(false));
+  // Minted-spec permanence is in force (#6210), per node: a spec is protected by its own mint record.
   const repoRoot = () => join(mockSources, 'test-org', 'test/repo');
   const writeSpec = (loc: string) =>
     writeFrontmatterNode(join(repoRoot(), `${loc}.md`), { name: loc, tags: ['spec'] }, 'Rule text.');
@@ -2904,12 +2900,13 @@ describe('#1468 — git sync pruning and minted specs', () => {
     writeFrontmatterNode(join(repoRoot(), `${loc}.md`), { name: loc }, 'Note.');
 
   /**
-   * The mint record the re-keyed guards read (#5063): a tombstoned, non-spec
-   * node with `minted_at` set (owner-info only). No ownerRepo, so the repo
-   * prune never considers it; tombstoned, so no live-loc assertion sees it.
+   * Mint the memory as it stands: every spec gets its own mint record (the per-node rule reads that, #6210),
+   * beside a tombstoned, non-spec marker with `minted_at` set (owner-info only). The marker has no ownerRepo, so
+   * the repo prune never considers it; tombstoned, so no live-loc assertion sees it.
    */
-  const mintCorpus = () => {
+  const mintCorpus = async () => {
     const mintedAt = new Date();
+    await mintSpecsOf(db, dbGraphId, mintedAt);
     return createMintMarker(db, dbGraphId, { mintedAt });
   };
 

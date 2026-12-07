@@ -1,4 +1,4 @@
-/** #1591: per-node minting, its status reads, the backfill, and permanence switched off. */
+/** #1591: per-node minting, its status reads and the backfill; #6210: minted-spec permanence in force again, per node. */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { GraphQLError } from 'graphql';
 import { readFileSync } from 'fs';
@@ -9,7 +9,7 @@ import { generateId } from '../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
 import { createTestableMcpServer } from '../../../composition/mcp/server.js';
 import {
-  isMintedSpecPermanenceEnforced, lockMintedSpecsIn, lockMintedSpecUnmarks, mintedSpecLocsIn, MINTS_COUNT_FROM,
+  isMintedSpecPermanenceEnforced, lockMintedSpecsIn, lockMintedSpecUnmarks, mintedSpecLocsIn,
 } from './mintedSpecPermanence.js';
 
 vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
@@ -268,14 +268,12 @@ describe('mint status reads (#1591)', () => {
   });
 });
 
-describe('minted-spec permanence is in force again (Holger 2026-12-06, #6210)', () => {
-  /** Mint the memory, then put every mint record at `at`. */
-  const mintedAt = async (at: Date) => {
+describe('minted-spec permanence is in force again, per node (Holger 2026-12-06 and 07, #6210)', () => {
+  /** Approve and mint the whole memory with the real mint. */
+  const mintAll = async () => {
     await approveAll();
     await mint();
-    await db.node.updateMany({ where: { memoryId: memory.id, mintedAt: { not: null } }, data: { mintedAt: at } });
   };
-  const justBefore = new Date(MINTS_COUNT_FROM.getTime() - 1);
   // The generic delete follows the governed-node rule first: the spec role is
   // cleared through its own door, and the `spec` tag is what still marks it.
   const deleteSpec = async (id: string) => {
@@ -287,68 +285,122 @@ describe('minted-spec permanence is in force again (Holger 2026-12-06, #6210)', 
     expect(isMintedSpecPermanenceEnforced()).toBe(true);
   });
 
-  it('refuses to delete a spec of a memory that was minted now', async () => {
+  it('refuses to delete a minted spec', async () => {
     const n = await spec('pas:010');
-    await approveAll();
-    await mint();
+    await mintAll();
     expect(await deleteSpec(n.id)).toBe('SPEC_MINTED_PERMANENT');
     expect((await rowOf(n.id)).deletedAt).toBeNull();
   });
 
-  it('protects every spec of that memory, an unminted one written after the mint too', async () => {
-    await spec('pas:010');
-    await approveAll();
-    await mint();
+  it('per node: an unminted spec written after the mint is deleted, beside a minted one that is not', async () => {
+    const minted = await spec('pas:010');
+    await mintAll();
     const draft = await spec('pas:020');
     expect((await rowOf(draft.id)).mintedAt).toBeNull();
-    expect(await deleteSpec(draft.id)).toBe('SPEC_MINTED_PERMANENT');
+    expect(await deleteSpec(draft.id)).toBe('NO_ERROR');
+    expect((await rowOf(draft.id)).deletedAt).not.toBeNull();
+    expect(await deleteSpec(minted.id)).toBe('SPEC_MINTED_PERMANENT');
   });
 
-  it('IGNORES old nodes: a mint record older than the ruling holds nothing', async () => {
+  it('what was minted is still minted: a mint record from the months the rule was off protects its spec', async () => {
     const n = await spec('pas:010');
-    await mintedAt(justBefore);
-    expect(await deleteSpec(n.id)).toBe('NO_ERROR');
-    expect((await rowOf(n.id)).deletedAt).not.toBeNull();
-  });
-
-  it('counts a mint record at the instant itself', async () => {
-    const n = await spec('pas:010');
-    await mintedAt(MINTS_COUNT_FROM);
+    await mintAll();
+    const whileOff = new Date('2026-11-02T10:00:00.000Z');
+    await db.node.update({ where: { id: n.id }, data: { mintedAt: whileOff } });
     expect(await deleteSpec(n.id)).toBe('SPEC_MINTED_PERMANENT');
   });
 
-  it('one mint after the ruling holds a memory whose other mints are old', async () => {
-    const old = await spec('pas:010');
-    await mintedAt(justBefore);
-    await spec('pas:020');
-    await approveAll();
-    await mint();
-    expect(await deleteSpec(old.id)).toBe('SPEC_MINTED_PERMANENT');
+  it('a second mint of the memory keeps the first mint record and protects the spec it mints for the first time', async () => {
+    const first = await spec('pas:010');
+    await mintAll();
+    const firstMint = new Date('2026-11-02T10:00:00.000Z');
+    await db.node.update({ where: { id: first.id }, data: { mintedAt: firstMint } });
+    const second = await spec('pas:020');
+    await mintAll();
+    expect((await rowOf(first.id)).mintedAt).toEqual(firstMint);
+    expect((await rowOf(second.id)).mintedAt).toBeInstanceOf(Date);
+    expect(await deleteSpec(second.id)).toBe('SPEC_MINTED_PERMANENT');
+    expect(await deleteSpec(first.id)).toBe('SPEC_MINTED_PERMANENT');
   });
 
-  it('each of the three mint-time reads ignores an old mint record and counts one at the instant', async () => {
-    const n = await spec('pas:010');
-    const unmark = [{ id: n.id, tags: [] as string[], role: null }];
-    const read = () => db.$transaction(async (tx) => ({
-      removal: (await lockMintedSpecsIn(tx, memory.id, [n.id])).map((r) => r.loc),
+  it('a mint record on a node that is not a spec protects nothing, itself included', async () => {
+    const note = await db.node.create({
+      data: { id: generateId(), memoryId: memory.id, loc: 'notes', name: 'notes', content: 'A note.', tags: [] },
+    });
+    const draft = await spec('pas:010');
+    await approveAll();
+    await mint();
+    expect((await rowOf(note.id)).mintedAt).toBeInstanceOf(Date);
+    await db.node.update({ where: { id: draft.id }, data: { mintedAt: null, mintedBy: null, mintedRevNo: null, mintedHash: null } });
+    expect(await codeOf(resolvers.Mutation.deleteNode(null, { nodeRef: note.id }, as()))).toBe('NO_ERROR');
+    expect(await deleteSpec(draft.id)).toBe('NO_ERROR');
+  });
+
+  it('each of the three reads answers per node: the minted spec, never the unminted one beside it', async () => {
+    const minted = await spec('pas:010');
+    await mintAll();
+    const draft = await spec('pas:020');
+    const unmark = [minted, draft].map((n) => ({ id: n.id, tags: [] as string[], role: null }));
+    expect(await db.$transaction(async (tx) => ({
+      removal: (await lockMintedSpecsIn(tx, memory.id, [minted.id, draft.id])).map((r) => r.loc),
       unmark: (await lockMintedSpecUnmarks(tx, memory.id, unmark)).map((r) => r.loc),
-      memory: (await mintedSpecLocsIn(tx, memory.id, { includeTombstones: true })).includes('pas:010'),
-    }));
-    await mintedAt(justBefore);
-    expect(await read()).toEqual({ removal: [], unmark: [], memory: false });
-    await db.node.updateMany({ where: { memoryId: memory.id, mintedAt: { not: null } }, data: { mintedAt: MINTS_COUNT_FROM } });
-    expect(await read()).toEqual({ removal: ['pas:010'], unmark: ['pas:010'], memory: true });
+      memory: await mintedSpecLocsIn(tx, memory.id, { includeTombstones: true }),
+    }))).toEqual({ removal: ['pas:010'], unmark: ['pas:010'], memory: ['pas:010'] });
   });
 
-  it('a plan asks without a lock: the read-only form answers the same in a read-only transaction, the locking form cannot run there', async () => {
+  it('a memory is held while it contains a minted spec, and deleted once it holds only unminted ones', async () => {
+    const minted = await spec('pas:010');
+    await mintAll();
+    await spec('pas:020');
+    const del = () => codeOf(resolvers.Mutation.deleteMemory(null, { ref: memory.id }, as()));
+    expect(await del()).toBe('SPEC_MINTED_PERMANENT');
+    // The minted spec is gone, row and record (a stand-in: no door removes it while the rule is on). Other nodes
+    // keep their mint records, and none of them is a spec.
+    await db.node.delete({ where: { id: minted.id } });
+    expect(await db.node.count({ where: { memoryId: memory.id, mintedAt: { not: null } } })).toBeGreaterThan(0);
+    expect(await del()).toBe('NO_ERROR');
+  });
+
+  it('a plan asks without a lock: that form answers the same in a read-only transaction, the locking form cannot run there', async () => {
     const n = await spec('pas:010');
-    await approveAll();
-    await mint();
+    await mintAll();
     const readOnly = <T>(fn: (tx: Parameters<Parameters<typeof db.$transaction>[0]>[0]) => Promise<T>) =>
       db.$transaction(async (tx) => { await tx.$executeRaw`SET TRANSACTION READ ONLY`; return fn(tx); });
-    expect((await readOnly((tx) => lockMintedSpecsIn(tx, memory.id, [n.id], { readOnly: true }))).map((r) => r.loc))
+    expect((await readOnly((tx) => lockMintedSpecsIn(tx, memory.id, [n.id], { lock: false }))).map((r) => r.loc))
       .toEqual(['pas:010']);
     await expect(readOnly((tx) => lockMintedSpecsIn(tx, memory.id, [n.id]))).rejects.toMatchObject({ meta: { code: '25006' } });
+  });
+
+  describe('a move out of the memory, through planNodeMove and moveNode', () => {
+    let dest: { id: string };
+    const args = (id: string) => ({ sourceRef: id, targetMemoryRef: dest.id });
+    const plan = (id: string) => resolvers.Mutation.planNodeMove(null, args(id), as());
+    const move = (id: string) => resolvers.Mutation.moveNode(null, args(id), as());
+    beforeEach(async () => {
+      dest = await resolvers.Mutation.createMemory(null, { orgRef: org.id, name: 'elsewhere' }, as());
+    });
+
+    it('an unminted spec: the plan is made in its read-only transaction and writes nothing, and the move goes through', async () => {
+      await spec('pas:010');
+      await mintAll();
+      const draft = await spec('pas:020');
+      const planned = await plan(draft.id);
+      expect(planned.nodes.map((p: { id: string }) => p.id)).toEqual([draft.id]);
+      expect((await rowOf(draft.id)).memoryId).toBe(memory.id);
+      await move(draft.id);
+      expect((await rowOf(draft.id)).memoryId).toBe(dest.id);
+    });
+
+    it('a minted spec: the plan and the move refuse alike, and the spec stays', async () => {
+      const n = await spec('pas:010');
+      await mintAll();
+      const refused = await move(n.id).catch((e: unknown) => e);
+      expect(refused).toMatchObject({ extensions: { code: 'SPEC_MINTED_PERMANENT' } });
+      await expect(plan(n.id)).rejects.toMatchObject({
+        message: (refused as GraphQLError).message, extensions: (refused as GraphQLError).extensions,
+      });
+      expect((await rowOf(n.id)).memoryId).toBe(memory.id);
+    });
   });
 });
 

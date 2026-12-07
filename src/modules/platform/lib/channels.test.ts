@@ -15,7 +15,7 @@
  *     never-posted Apps, and is idempotent.
  */
 
-import { describe, it, expect, beforeEach, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, beforeEach } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb, createMintMarker } from '../../../shared/test/helpers.js';
 import { generateId } from '../../../shared/lib/id.js';
@@ -30,13 +30,8 @@ import { generateDataKey } from '../../../shared/lib/crypto.js';
 import { sessionKeyCache } from '../../core/lib/sessionKeyCache.js';
 import { createTestableMcpServer } from '../../../composition/mcp/server.js';
 import { deriveEdgeLoc } from '../../core/lib/edgeLoc.js';
-import { setMintedSpecPermanenceEnforcedForTests, setMintsCountFromForTests } from '../../specs/lib/mintedSpecPermanence.js';
 
-// #1591: minted-spec permanence is switched off in production for now; the
-// #1468 guard's own assertions run with it on.
-// The fixtures stamp mints at fixed dates of September 2026, older than the instant from which a mint counts.
-beforeAll(() => { setMintedSpecPermanenceEnforcedForTests(true); setMintsCountFromForTests(new Date(0)); });
-afterAll(() => { setMintedSpecPermanenceEnforcedForTests(true); setMintsCountFromForTests(); });
+// Minted-spec permanence is in force (#6210), per node: a spec is protected by its own mint record.
 
 const Q = resolvers.Query as any;
 const M = resolvers.Mutation as any;
@@ -430,16 +425,18 @@ describe('protection (S4)', () => {
     }
   });
 
-  it('refuses to archive a structural spec tombstoned after its corpus was minted', async () => {
+  it('refuses to archive a structural spec tombstoned after it was minted', async () => {
     const channels = await Q.channels(null, { filter: { memoryRef: appMem.urn } }, ctx(admin.id));
     const channel = channels.items.find((item: { loc: string }) => item.loc === 'chats:team')!;
     const oldMessages = await db.node.findUniqueOrThrow({
       where: { loc_memoryId: { loc: 'chats:team:messages', memoryId: appMem.id } },
     });
     await M.deleteChannel({}, { ref: channel.id }, ctx(admin.id));
-    await createMintMarker(db, appMem.id, { mintedAt: new Date('2026-09-01T00:00:00Z') });
+    // The spec carries its own mint record (the per-node rule reads that) and was deleted a day after it.
+    const mintedAt = new Date('2026-09-01T00:00:00Z');
+    await createMintMarker(db, appMem.id, { mintedAt });
     await db.node.update({ where: { id: oldMessages.id }, data: {
-      tags: ['spec'], deletedAt: new Date('2026-09-02T00:00:00Z'),
+      tags: ['spec'], mintedAt, mintedByInfo: 'test', deletedAt: new Date('2026-09-02T00:00:00Z'),
     } });
 
     await expect(ensureChannelWithRoot(db, {
@@ -451,7 +448,7 @@ describe('protection (S4)', () => {
     expect((await db.channel.findUniqueOrThrow({ where: { id: channel.id } })).deletedAt).not.toBeNull();
   });
 
-  it('can archive a structural spec tombstoned before its corpus was minted', async () => {
+  it('can archive a structural spec tombstoned before its memory was minted, which carries no mint record', async () => {
     const channels = await Q.channels(null, { filter: { memoryRef: appMem.urn } }, ctx(admin.id));
     const channel = channels.items.find((item: { loc: string }) => item.loc === 'chats:team')!;
     const oldMessages = await db.node.findUniqueOrThrow({

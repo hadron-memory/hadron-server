@@ -448,7 +448,7 @@ export async function moveNodeSubtree(
   // allowed. Rows and memory are already locked in the guard's order. A plan
   // runs in a read-only transaction and holds no lock, so it asks without one.
   if (crossMemory) {
-    await assertNoMintedSpecRemoval(tx, srcMemoryId, lockedIds, 'move out of its corpus', { readOnly: opts.planOnly });
+    await assertNoMintedSpecRemoval(tx, srcMemoryId, lockedIds, 'move out of its corpus', { lock: !opts.planOnly });
   }
   const subtree: SnapshotSourceNode[] = [lockedSource, ...descendants];
   if (opts.principal) {
