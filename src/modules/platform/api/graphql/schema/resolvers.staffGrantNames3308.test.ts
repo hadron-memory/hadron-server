@@ -111,8 +111,10 @@ describe('#3308 staged grant-name provisioning', () => {
  it('the existing ticker grant remains supported', async () => {
   expect((await grant('TICKER_SUBSCRIBE_WORKERS')).name).toBe('ticker.subscribe-workers');
  });
- it('PR B preserves member-add for a worker with its own new grant', async () => {
+ it('the legacy API can still issue app.members but that unsigned grant no longer admits member-add', async () => {
   await grant('APP_MEMBERS');
-  await expect(M.ensureAppMember({}, { appRef: f.app.id, userRef: f.target.id, role: 'owner' }, person({ sessionId: f.session.id }))).resolves.toMatchObject({ userId: f.target.id, role: 'owner' });
+  await expect(M.ensureAppMember({}, { appRef: f.app.id, userRef: f.target.id, role: 'owner' }, person({ sessionId: f.session.id }))).rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } });
+  expect(await db.appGrant.count({ where: { appId: f.app.id, name: 'app.members', revokedAt: null } })).toBe(1);
+  expect(await db.appMember.findUnique({ where: { appId_userId: { appId: f.app.id, userId: f.target.id } } })).toBeNull();
  });
 });
