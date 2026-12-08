@@ -1,0 +1,123 @@
+/**
+ * #6153 (`auth` slice D): the people an account deletion is recorded for, the recorder of every database operation the
+ * deletion sends, and the comparison of that sequence with a recording. Used by `controller/operations/deleteUserStatementOrder6153.test.ts` (the test setup's fillers) and by
+ * `composition/test/ownerDeletionNeeds6153.test.ts` (the composition's own), so both are held to the one recording
+ * made before the deletion was cut.
+ *
+ * The recording is of the operations sent through the client the deletion is given (its transaction and its
+ * fresh-snapshot reads): model, action and arguments; raw SQL with its text. What differs between two runs (the
+ * clock, generated ids, the random handle, ciphertext) is replaced by a word.
+ */
+import { expect } from 'vitest';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import type { PrismaClient } from '../../../generated/prisma/index.js';
+import { db } from '../../../shared/integrations/db/client.js';
+
+/** Fixed ids, so the order of every sorted id list is the same in every run. */
+const id = (n: number): string => `6153${String(n).padStart(28, '0')}`;
+export const ANA = id(1), BO = id(2), ADMIN = id(3);
+export const SOLO_ORG = id(10), SHARED_ORG = id(11), SOLO_ORG_2 = id(12);
+export const APP = id(20), AGENT = id(21), FOREIGN_APP = id(22);
+export const APP_MEMORY = id(30), PERSONAL = id(31), TENANT = id(32), BO_KNOWLEDGE = id(33), BO_IN_ANAS_APP = id(34), ANA_SYSTEM = id(35);
+
+/** The fixed ids and the name each is written as in a recording. */
+const KNOWN_IDS = new Map<string, string>([
+  [ANA, 'ANA'], [BO, 'BO'], [ADMIN, 'ADMIN'], [SOLO_ORG, 'SOLO_ORG'], [SHARED_ORG, 'SHARED_ORG'], [SOLO_ORG_2, 'SOLO_ORG_2'],
+  [APP, 'APP'], [AGENT, 'AGENT'], [FOREIGN_APP, 'FOREIGN_APP'], [APP_MEMORY, 'APP_MEMORY'], [PERSONAL, 'PERSONAL'],
+  [TENANT, 'TENANT'], [BO_KNOWLEDGE, 'BO_KNOWLEDGE'], [BO_IN_ANAS_APP, 'BO_IN_ANAS_APP'], [ANA_SYSTEM, 'ANA_SYSTEM'],
+]);
+
+const FIXTURES = join(dirname(fileURLToPath(import.meta.url)), '..', 'controller', 'operations', '__fixtures__');
+const RECORD = process.env.HADRON_RECORD_DELETION_ORDER === '1';
+
+/** What differs between two runs of one deletion (clock, generated ids, random handle, ciphertext) is replaced by a word. */
+function plain(value: unknown, key = ''): unknown {
+  if (value instanceof Date) return '<date>';
+  if (typeof value === 'bigint') return `${value}n`;
+  if (typeof value === 'string') {
+    if (KNOWN_IDS.has(value)) return `<${KNOWN_IDS.get(value)}>`;
+    if (/ciphertext|enc$/i.test(key)) return '<ciphertext>';
+    let s = value;
+    for (const [raw, name] of KNOWN_IDS) s = s.split(raw).join(`<${name}>`);
+    return s
+      .replace(/\b\d{4}-\d{2}-\d{2}T[\d:.]+Z\b/g, '<date>')
+      .replace(/deleted-[0-9a-f]{12}\b/g, 'deleted-<hex>')
+      .replace(/\b[0-9a-f]{32}\b/g, '<id>')
+      .replace(/\b[0-9A-HJKMNP-TV-Z]{26}\b/g, '<id>');
+  }
+  if (Array.isArray(value)) return value.map((v) => plain(v, key));
+  if (value && typeof value === 'object') {
+    const o = value as Record<string, unknown>;
+    // A raw statement (`Prisma.sql`, or the tagged-template call's own arguments): its text with `?` for each value, then the values.
+    if (Array.isArray(o.strings) && Array.isArray(o.values)) return { sql: (o.strings as string[]).join('?').replace(/\s+/g, ' ').trim(), values: plain(o.values) };
+    return Object.fromEntries(Object.keys(o).sort().map((k) => [k, plain(o[k], k)]));
+  }
+  return value;
+}
+
+function rawOf(args: unknown): unknown {
+  if (Array.isArray(args) && Array.isArray(args[0]) && 'raw' in (args[0] as object)) {
+    return { sql: (args[0] as string[]).join('?').replace(/\s+/g, ' ').trim(), values: plain(args.slice(1)) };
+  }
+  return plain(args);
+}
+
+/** A client that writes down every operation sent through it, and through any transaction opened on it. */
+export function recording(): { client: PrismaClient; lines: string[] } {
+  const lines: string[] = [];
+  const client = db.$extends({
+    query: {
+      async $allOperations({ model, operation, args, query }) {
+        lines.push(`${model ? `${model}.` : ''}${operation} ${JSON.stringify(model ? plain(args) : rawOf(args))}`);
+        return query(args);
+      },
+    },
+  }) as unknown as PrismaClient;
+  return { client, lines };
+}
+
+export function holdAgainstRecording(name: string, lines: string[]): void {
+  const file = join(FIXTURES, `deleteUserStatementOrder6153.${name}.txt`);
+  const text = `${lines.join('\n')}\n`;
+  if (RECORD) { mkdirSync(FIXTURES, { recursive: true }); writeFileSync(file, text); return; }
+  expect(existsSync(file), `no recording for "${name}": see the head of this file`).toBe(true);
+  expect(text).toBe(readFileSync(file, 'utf8'));
+}
+
+export async function person(userId: string, handle: string, roles: string[] = []): Promise<void> {
+  await db.user.create({ data: { id: userId, handle, email: `${handle}@example.test`, roles } as never });
+}
+
+/** Ana with everything the deletion branches on: organizations of each kind, an App, an Agent, memories of each kind, credentials, links. */
+export async function anaWithEverything(): Promise<void> {
+  await person(ANA, 'ana6153'); await person(BO, 'bo6153');
+  // An organization only Ana is in (it dies with her), a second one, and one she shares with Bo (her membership ends).
+  for (const [orgId, name] of [[SOLO_ORG, 'solo6153'], [SOLO_ORG_2, 'solo2-6153'], [SHARED_ORG, 'shared6153']] as const) {
+    await db.organization.create({ data: { id: orgId, name, urn: `${name}.test` } });
+    await db.orgMember.create({ data: { organizationId: orgId, userId: ANA, role: orgId === SHARED_ORG ? 'ADMIN' : 'OWNER' } as never });
+  }
+  await db.orgMember.create({ data: { organizationId: SHARED_ORG, userId: BO, role: 'OWNER' } as never });
+  await db.secret.create({ data: { ownerType: 'org', ownerId: SOLO_ORG, name: 'org-secret', kind: 'api-key', valueEncrypted: 'x' } as never });
+  await db.secret.create({ data: { ownerType: 'user', ownerId: ANA, name: 'user-secret', kind: 'api-key', valueEncrypted: 'x' } as never });
+  // Ana's own App and Agent, the App's memory, and Bo's private memory inside Ana's App (detached, never erased).
+  await db.app.create({ data: { id: APP, name: 'ana app', urn: 'ana6153:app', ownerUserId: ANA } as never });
+  await db.agent.create({ data: { id: AGENT, name: 'ana agent', urn: 'ana6153:agent', ownerUserId: ANA, systemMemoryId: ANA_SYSTEM } as never });
+  await db.appAgent.create({ data: { appId: APP, agentId: AGENT } as never });
+  await db.appMember.create({ data: { appId: APP, userId: ANA, role: 'owner' } as never });
+  await db.appMember.create({ data: { appId: APP, userId: BO, role: 'member' } as never });
+  await db.memory.create({ data: { id: ANA_SYSTEM, name: 'ana system', urn: 'ana6153:agent-system', class: 'system', ownerUserId: ANA, tags: [] } as never });
+  await db.memory.create({ data: { id: APP_MEMORY, name: 'ana flow', urn: 'ana6153:flow', class: 'app', appId: APP, ownerUserId: ANA, tags: [] } as never });
+  await db.memory.create({ data: { id: BO_IN_ANAS_APP, name: 'bo private', urn: 'bo6153:ana-private', class: 'private', appId: APP, userMemoryOfAgentId: AGENT, userId: BO, ownerUserId: BO, tags: [] } as never });
+  // Ana's free-standing personal memory and a memory she owns as a tenant; Bo's memory that she is a member of and has a share on.
+  await db.memory.create({ data: { id: PERSONAL, name: 'ana notes', urn: 'ana6153:notes', class: 'personal', userId: ANA, ownerUserId: ANA, tags: [] } as never });
+  await db.memory.create({ data: { id: TENANT, name: 'ana knowledge', urn: 'ana6153:knowledge', class: 'knowledge', ownerUserId: ANA, tags: [] } as never });
+  await db.memory.create({ data: { id: BO_KNOWLEDGE, name: 'bo knowledge', urn: 'bo6153:knowledge', class: 'knowledge', ownerUserId: BO, tags: [] } as never });
+  await db.memoryMember.create({ data: { memoryId: BO_KNOWLEDGE, userId: ANA, role: 'reader' } as never });
+  await db.memoryShare.create({ data: { memoryId: BO_KNOWLEDGE, granteeId: ANA, grantorId: BO, role: 'reader' } as never });
+  // Credentials and links.
+  await db.userApiKey.create({ data: { userId: ANA, id: id(41), keyHash: 'hash-6153', keyPreview: 'hdr_user_6153', oauthScopes: [] } as never });
+  await db.exchangeConnection.create({ data: { id: id(42), organizationId: SHARED_ORG, userId: ANA, mailboxEmail: 'ana6153@example.test', provider: 'gmail', toolConnectionId: 'tool-6153' } as never });
+  await db.quotaCounter.create({ data: { id: id(40), scopeKind: 'user', scopeId: ANA, action: 'run.start', window: 'day', limit: 5, resetAt: new Date(Date.now() + 86_400_000) } as never });
+}
