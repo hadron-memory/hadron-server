@@ -2,8 +2,8 @@
  * Removing a memory: the moment `core` asks the modules above (#6153), and the tombstone reclaim that rests on it.
  *
  * Every door that deletes a memory's row, soft or hard, directly or through the cascade of its owner, calls one of
- * the two asks here first, inside its transaction. What is asked is `core`'s slot `beforeMemoryRemoved`
- * (`../needs.ts`, where the fillers' contract is); today `platform` fills it for a memory that contains a question.
+ * the two asks here first, inside its transaction. What is asked is `core`'s required slot `beforeMemoryRemoved`
+ * (`../needs.ts`, where the filler's contract is); `platform` fills it for a memory that contains a question.
  *
  * `tombstoneReclaimableBy` and `reclaimTombstonedMemory` moved here from `platform/lib/questions/memoryContainment.ts`
  * unchanged but for that ask: reusing the address of a soft-deleted memory is `core`'s own operation on its own rows.
@@ -12,13 +12,14 @@ import type { Prisma } from '../../../generated/prisma/index.js';
 import { coreNeeds } from '../needs.js';
 
 /**
- * Ask the modules above whether this memory may be removed. The caller holds the memory row `FOR UPDATE`, which
+ * Ask the module above whether this memory may be removed. The caller holds the memory row `FOR UPDATE`, which
  * excludes concurrent node inserts into it.
  *
- * @throws the refusal of the first module that holds the memory, as that module raised it.
+ * @throws the refusal of the module that holds the memory, as that module raised it; `NeedsUnfilledError` when the
+ *   composition filled nothing (the slot is required: no answer is never "nothing holds it").
  */
 export async function assertMemoryMayBeRemoved(tx: Prisma.TransactionClient, memoryId: string, op: string): Promise<void> {
-  for (const holds of coreNeeds.each('beforeMemoryRemoved')) await holds(tx, { memoryId, op });
+  await coreNeeds.use('beforeMemoryRemoved')(tx, { memoryId, op });
 }
 
 /** Lock every memory in stable order, and ask for each, before a parent's cascade can remove it. */

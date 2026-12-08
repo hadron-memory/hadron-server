@@ -42,3 +42,15 @@ The boundary report reads the list and prints, under "Table access", which folde
 **A transaction that runs a hook between modules is undercounted**: the handlers are registered at startup and kept in a map, which the script does not follow, so their writes are missing from the caller's transaction. The hooks and the slots of a module's register (`needs.ts`) are few and listed by name (`src/composition/hooks.ts`, added with the first one); count them beside this report. It reads the source with the TypeScript parser, without types, and follows each transaction from where it opens. A write counts when its receiver is the transaction client; where the client sits is followed through local names, option objects, parameters, contexts a function returns, callbacks and `await import()`. A helper that opens a transaction and runs its caller's callback is not one transaction: each of its calls is. One transaction is one place in the source. Not seen: a write through a method of an object or a class, a function kept in a variable or returned by another function, SQL built as a fragment elsewhere, a related table written inside one client call, and anything a database trigger writes. A call that takes the client and could not be followed is counted and named in the output, and so is a helper none of whose calls could be followed; read the total as a lower bound.
 
 Unlike the boundary report it needs the `typescript` package, so it runs after an install and is not part of the `Module Boundaries` workflow.
+
+## Slot readers load the composition
+
+`pnpm modules:slots` (`check-slot-readers.mjs`) names every stand-alone entry point that can read a slot of a module's register (`needs.ts`, `defineNeeds`) and does not load the composition. A slot is filled by `src/composition/hooks.ts`, and a read in a process that never loaded it is refused (`NeedsNotComposedError`), so such a script fails when it is run, possibly halfway through its work. The server and the tests are composed by their own entry files. What can forget is a script, a seed or a hand-run job: every file under `scripts/` and `prisma/`, and every file of `src/` that asks whether it is the process's entry.
+
+**When it names your script,** put this at the top of the script, as a static import:
+
+```ts
+import '../src/composition/hooks.js'; // the path from your file
+```
+
+An `import()` further down does not count, because the slot may be read before it runs. The check over-approximates (a mention of a function counts as a call), so it can name a script that never reads a slot at run time; the import is still the answer, and costs such a script only start time. `--list` prints every entry point that reaches a reader and the chain by which it does. The rules of the reading are pinned by fixtures in `check-slot-readers.test.ts`.

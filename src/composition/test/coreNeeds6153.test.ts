@@ -4,14 +4,16 @@
  *
  * Holds what the slot's contract states and the doors rest on: `platform` fills "before a memory is removed"; a
  * memory that contains a question is refused through `core`'s ask exactly as `platform`'s own check refuses it, on
- * the single ask, the cascade and the tombstone reclaim; a server with no filler holds no memory; fillers run in the
- * order they were provided and the first refusal ends the run; and a process that never loaded the composition is
- * refused before it removes anything.
+ * the single ask, the cascade and the tombstone reclaim; the slot is required, so a composition that fills nothing
+ * does not start and removes no memory (a held tombstone stays); one module answers; and a process that never loaded
+ * the composition is refused before it removes anything.
  */
 import { afterAll, afterEach, describe, expect, it } from 'vitest';
 import { db } from '../../shared/integrations/db/client.js';
 import { generateId } from '../../shared/lib/id.js';
-import { NeedsNotComposedError, uncomposeNeedsForTests } from '../../shared/lib/needs.js';
+import {
+  assertRequiredNeedsFilled, NeedsNotComposedError, NeedsSlotTakenError, NeedsUnfilledError, uncomposeNeedsForTests, unfilledRequiredNeeds,
+} from '../../shared/lib/needs.js';
 import { coreNeeds } from '../../modules/core/needs.js';
 import { assertMemoriesMayBeRemoved, assertMemoryMayBeRemoved, reclaimTombstonedMemory } from '../../modules/core/lib/memoryRemoval.js';
 import { assertNoQuestionMemoryRemoval } from '../../modules/platform/lib/questions/memoryContainment.js';
@@ -95,36 +97,42 @@ describe('with the composition: a memory that contains a question is held', () =
   });
 });
 
-describe('with no filler (a server with no module above `core`)', () => {
-  it('no memory is held, also one that contains a question', async () => {
-    const id = await memory({ question: true, deleted: true });
+describe('with nothing filling the slot (a composition without `platform`)', () => {
+  // The slot is required (Holger, 2026-12-08; `cor:dmo:140:04`): an absent module must not mean an absent check. A
+  // composition that has not said what protects a memory with a question log removes no memory at all.
+  it('does not start: the start check names the slot', () => {
     restore = coreNeeds.clearForTests();
-    await expect(locked(id, (tx) => assertMemoryMayBeRemoved(tx, id, 'delete the corpus'))).resolves.toBeUndefined();
-    expect(await db.$transaction((tx) => reclaimTombstonedMemory(tx, id, [null]))).toBe(true);
-    expect(await exists(id)).toBe(false);
+    expect(unfilledRequiredNeeds()).toContain('core.beforeMemoryRemoved');
+    expect(() => assertRequiredNeedsFilled()).toThrow(NeedsUnfilledError);
+  });
+
+  it('removes no memory: the ask, the cascade and the reclaim are refused, and a held tombstone stays', async () => {
+    const [live, held, plain] = [await memory(), await memory({ question: true, deleted: true }), await memory({ deleted: true })];
+    restore = coreNeeds.clearForTests();
+    await expect(locked(live, (tx) => assertMemoryMayBeRemoved(tx, live, 'delete the corpus'))).rejects.toBeInstanceOf(NeedsUnfilledError);
+    await expect(db.$transaction((tx) => assertMemoriesMayBeRemoved(tx, [live], 'delete a parent over'))).rejects.toBeInstanceOf(NeedsUnfilledError);
+    await expect(db.$transaction((tx) => reclaimTombstonedMemory(tx, held, [null]))).rejects.toBeInstanceOf(NeedsUnfilledError);
+    await expect(db.$transaction((tx) => reclaimTombstonedMemory(tx, plain, [null]))).rejects.toBeInstanceOf(NeedsUnfilledError);
+    expect(await exists(held)).toBe(true);
+    expect(await exists(plain)).toBe(true);
   });
 });
 
-describe('several fillers', () => {
-  it('run in the order they were provided, each with the memory and the operation', async () => {
+describe('the filler', () => {
+  it('is asked with the memory and the words of the operation, and its refusal reaches the caller unchanged', async () => {
     const id = await memory();
     restore = coreNeeds.clearForTests();
-    const seen: string[] = [];
-    coreNeeds.provide('beforeMemoryRemoved', 'first', async (_tx, r) => { seen.push(`first ${r.memoryId} ${r.op}`); });
-    coreNeeds.provide('beforeMemoryRemoved', 'second', async (_tx, r) => { seen.push(`second ${r.memoryId} ${r.op}`); });
+    const refusal = new Error('held');
+    const asked: string[] = [];
+    coreNeeds.provide('beforeMemoryRemoved', 'holder', async (_tx, r) => { asked.push(`${r.memoryId} ${r.op}`); if (r.op === 'delete the corpus') throw refusal; });
     await locked(id, (tx) => assertMemoryMayBeRemoved(tx, id, 'merge out of'));
-    expect(seen).toEqual([`first ${id} merge out of`, `second ${id} merge out of`]);
+    await expect(locked(id, (tx) => assertMemoryMayBeRemoved(tx, id, 'delete the corpus'))).rejects.toBe(refusal);
+    expect(asked).toEqual([`${id} merge out of`, `${id} delete the corpus`]);
   });
 
-  it('the first refusal ends the run: the caller gets that error itself and no later filler is asked', async () => {
-    const id = await memory();
-    restore = coreNeeds.clearForTests();
-    const refusal = new Error('held by the first');
-    let secondAsked = false;
-    coreNeeds.provide('beforeMemoryRemoved', 'first', async () => { throw refusal; });
-    coreNeeds.provide('beforeMemoryRemoved', 'second', async () => { secondAsked = true; });
-    await expect(locked(id, (tx) => assertMemoryMayBeRemoved(tx, id, 'delete the corpus'))).rejects.toBe(refusal);
-    expect(secondAsked).toBe(false);
+  it('is one module: a second module that provides is refused, so load order never decides who answers', () => {
+    expect(() => coreNeeds.provide('beforeMemoryRemoved', 'another', async () => {})).toThrow(NeedsSlotTakenError);
+    expect(coreNeeds.providers()).toEqual({ beforeMemoryRemoved: ['platform'] });
   });
 });
 

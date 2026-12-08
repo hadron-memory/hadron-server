@@ -20,9 +20,9 @@
  * | `refuseReservedHandle` | `platform` (the team tag prefix) |
  * | `organizationsOnceNamed` | `core` (the alias map) |
  *
- * | Slot of `core` (`needs.ts`) | Filled by, in run order |
+ * | Slot of `core` (`needs.ts`) | Filled by |
  * |---|---|
- * | `beforeMemoryRemoved` | `platform` (a memory that contains a question is held) |
+ * | `beforeMemoryRemoved` (required: the server does not start without it) | `platform` (a memory that contains a question is held) |
  *
  * Importing this module registers them. `registerOwnerRootHooks` is exported for a test that cleared them.
  */
@@ -50,7 +50,7 @@ export function provideAuthNeeds(): void {
 
 provideAuthNeeds();
 
-/** `core`'s slot (`core/needs.ts`): the modules above that can hold a memory against its removal. */
+/** `core`'s required slot (`core/needs.ts`): the module above that can hold a memory against its removal. */
 export function provideCoreNeeds(): void {
   coreNeeds.provide('beforeMemoryRemoved', 'platform', questionsBeforeMemoryRemoved);
 }
