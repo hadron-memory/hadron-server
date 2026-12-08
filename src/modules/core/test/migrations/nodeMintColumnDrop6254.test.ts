@@ -12,9 +12,12 @@
  * - D2: the migration, replayed on a populated old shape (minted rows, a minted comment-free row, a plain row and an
  *   approved comment-free row), drops exactly the five columns and the mint constraint, rewrites the comment invariant,
  *   changes no other value, and a second run is a no-op.
- * - D3: the HDPRF preflight refuses when a view, a trigger or a public function still reads a mint column (a function
- *   reading only nodes.minted_by included), and leaves the columns in place; a function reading only
- *   action_tickets.minted_by does not refuse.
+ * - D3: the HDPRF preflight refuses when a view, a trigger or a function still reads a mint column, and leaves the
+ *   columns in place. The function match is on body text and over-refuses on purpose (the header of the migration):
+ *   a trigger function reading NEW.minted_by, a function reading a field of a nodes-typed parameter, a SQL-standard
+ *   body (matched on its recorded dependency), a function naming nodes and reading action_tickets.minted_by, and one
+ *   reading only action_tickets.minted_by all refuse. Blind and LOCAL delta seats on #6277 at 336a1003.
+ * - D3b: a function that reads the whole row (to_jsonb(NEW)) names no mint column and does not refuse.
  * - D4: a table the file alters that another session holds (lock timeout) is the HDPRF refusal, not a 55P03 that
  *   would stop boot; the columns stay. Blind seat on #6277.
  */
@@ -172,13 +175,27 @@ describe('#6254: the node mint columns are dropped', () => {
         AS 'SELECT count(*) FROM pg_temp.nodes WHERE minted_rev_no IS NOT NULL'`],
       ['a public function whose body names only minted_by', `CREATE FUNCTION public.mint_reader_6254() RETURNS bigint LANGUAGE sql
         AS 'SELECT count(*) FROM pg_temp.nodes WHERE minted_by IS NOT NULL'`],
+      // Jane, blind delta at 336a1003: the body never names nodes; the trigger has no UPDATE OF list and no WHEN.
+      ['a trigger function reading NEW.minted_by, on a plain AFTER UPDATE trigger', `CREATE FUNCTION public.mint_reader_6254() RETURNS trigger
+        LANGUAGE plpgsql AS $f$ BEGIN IF NEW.minted_by IS NOT NULL THEN RAISE NOTICE 'x'; END IF; RETURN NULL; END $f$;;
+        CREATE TRIGGER mint_reader_6254 AFTER UPDATE ON pg_temp.nodes FOR EACH ROW EXECUTE FUNCTION public.mint_reader_6254()`],
+      ['a function reading a field of a nodes-typed parameter', `CREATE FUNCTION public.mint_reader_6254(n public.nodes) RETURNS text
+        LANGUAGE plpgsql AS $f$ BEGIN RETURN n.minted_by; END $f$`],
+      ['a SQL-standard body (matched on its dependency)', `CREATE FUNCTION mint_reader_6254() RETURNS bigint LANGUAGE sql
+        BEGIN ATOMIC SELECT count(*) FROM pg_temp.nodes WHERE minted_hash IS NOT NULL; END`],
+      // Joost, LOCAL delta at 336a1003: names nodes and reads only action_tickets.minted_by. Text cannot tell the two
+      // apart, so it refuses by design (the migration's header); the reader is rewritten before the drop.
+      ['a function naming nodes and reading only action_tickets.minted_by', `CREATE FUNCTION public.mint_reader_6254() RETURNS bigint LANGUAGE sql
+        AS 'SELECT (SELECT count(*) FROM pg_temp.nodes) + (SELECT count(*) FROM public.action_tickets WHERE minted_by IS NOT NULL)'`],
+      ['a function reading only action_tickets.minted_by', `CREATE FUNCTION public.mint_reader_6254() RETURNS bigint LANGUAGE sql
+        AS 'SELECT count(*) FROM public.action_tickets WHERE minted_by IS NOT NULL'`],
     ];
     for (const [what, ddl] of readers) {
       it(`refuses with HDPRF for ${what} and leaves the columns in place`, async () => {
         const sql = readFileSync(migrationPath, 'utf8');
         await db.$transaction(async tx => {
           await oldShape(tx);
-          await tx.$executeRawUnsafe(ddl);
+          for (const statement of ddl.split(';;')) await tx.$executeRawUnsafe(statement); // ';;' separates a reader's statements
           await tx.$executeRawUnsafe('SAVEPOINT preflight');
           let code: string | undefined;
           try {
@@ -196,12 +213,14 @@ describe('#6254: the node mint columns are dropped', () => {
     }
   });
 
-  it('D3b: a public function reading only action_tickets.minted_by does not refuse', async () => {
+  it('D3b: a trigger function that reads the whole row names no mint column and does not refuse', async () => {
     const sql = readFileSync(migrationPath, 'utf8');
     await db.$transaction(async tx => {
       await oldShape(tx);
-      await tx.$executeRawUnsafe(`CREATE FUNCTION public.ticket_reader_6254() RETURNS bigint LANGUAGE sql
-        AS 'SELECT count(*) FROM public.action_tickets WHERE minted_by IS NOT NULL'`);
+      await tx.$executeRawUnsafe(`CREATE FUNCTION public.row_reader_6254() RETURNS trigger LANGUAGE plpgsql
+        AS $f$ BEGIN RAISE NOTICE '%', to_jsonb(NEW); RETURN NULL; END $f$`);
+      await tx.$executeRawUnsafe(`CREATE TRIGGER row_reader_6254 AFTER UPDATE ON pg_temp.nodes
+        FOR EACH ROW EXECUTE FUNCTION public.row_reader_6254()`);
       for (const statement of statements(sql)) await tx.$executeRawUnsafe(statement);
       expect(await tempMintColumns(tx)).toEqual([]);
       throw new Error('rollback');

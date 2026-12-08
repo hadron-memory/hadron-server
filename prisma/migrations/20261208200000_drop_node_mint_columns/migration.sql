@@ -11,13 +11,18 @@
 -- the new image serves. Safe only because the alpha deploy stops the old container before the new image migrates
 -- (the #5063 PR 2 precedent, 20261125030000; coordinator ruling, team chat #147185).
 --
--- HDPRF refusal (gate, GAPS delta 4): refuses only while a view or rule, a trigger, or a function in public still
--- reads a mint column (looked up in the catalog). It refuses nothing on data: Holger accepted the data loss. Boot
--- then marks this migration rolled back and serves the schema that exists (the columns stay, which the new client
--- ignores). A function in public is matched on its body text. minted_at, minted_by_info, minted_rev_no and
--- minted_hash name only node columns and always refuse. minted_by is shared with action_tickets.minted_by, so it
--- refuses when the same body also names the table nodes: a function reading nodes.minted_by must name nodes, and one
--- reading only action_tickets.minted_by does not (blind and LOCAL seats on #6277; no function reads either today).
+-- HDPRF refusal (gate, GAPS delta 4): refuses only while a view or rule, a trigger, or a function still reads a
+-- mint column (looked up in the catalog). It refuses nothing on data: Holger accepted the data loss. Boot then marks
+-- this migration rolled back and serves the schema that exists (the columns stay, which the new client ignores).
+-- A function is any one outside pg_catalog and information_schema that no extension owns. A SQL-standard body
+-- (BEGIN ATOMIC) records its column dependencies and is matched on them; every other body is text Postgres does not
+-- parse for dependencies, so it is matched on its text: a body naming any of the five column names refuses. Text
+-- cannot tell which relation a name belongs to (NEW.minted_by in a trigger function, a field of a nodes-typed
+-- parameter, or action_tickets.minted_by all read the same), so the match over-refuses on purpose: a false refusal
+-- only defers the drop to the next boot, and a missed reader would fail at run time after it. A function reading
+-- only action_tickets.minted_by therefore refuses too; rewrite or drop it first (blind and LOCAL seats on #6277;
+-- no function names any of the five today). A function that reads the whole row (to_jsonb(NEW), SELECT n.*)
+-- names no column and is not a reader: it keeps working with four fewer keys.
 --
 -- Locks (blind seat on #6277): every table this file alters is locked up front, under the lock timeout, in the
 -- order the statements below would take them and in the mode they need: nodes, edges and comment_meta ACCESS
@@ -75,13 +80,17 @@ BEGIN
         OR EXISTS (SELECT 1 FROM pg_depend d WHERE d.classid = 'pg_trigger'::regclass AND d.objid = t.oid
                      AND d.refobjid = t.tgrelid AND d.refobjsubid = a.attnum))
     UNION ALL
-    -- A function in public whose body names a node-only mint column, or minted_by together with the table nodes.
-    SELECT 'function public.' || p.proname
+    -- A function whose body names a mint column (over-refuses on purpose, see the header), or whose SQL-standard
+    -- body depends on one.
+    SELECT 'function ' || p.oid::regprocedure::text
     FROM pg_proc p
     JOIN pg_namespace n ON n.oid = p.pronamespace
-    WHERE n.nspname = 'public'
-      AND (p.prosrc ~ '\mminted_(at|by_info|rev_no|hash)\M'
-        OR (p.prosrc ~ '\mminted_by\M' AND p.prosrc ~* '\mnodes\M'))
+    WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
+      AND NOT EXISTS (SELECT 1 FROM pg_depend e WHERE e.classid = 'pg_proc'::regclass AND e.objid = p.oid AND e.deptype = 'e')
+      AND (p.prosrc ~ '\mminted_(at|by|by_info|rev_no|hash)\M'
+        OR EXISTS (SELECT 1 FROM pg_depend d JOIN pg_attribute a ON a.attrelid = d.refobjid AND a.attnum = d.refobjsubid
+                   WHERE d.classid = 'pg_proc'::regclass AND d.objid = p.oid AND d.refobjid = 'nodes'::regclass
+                     AND a.attname IN ('minted_at', 'minted_by', 'minted_by_info', 'minted_rev_no', 'minted_hash')))
   ) found;
   IF readers IS NOT NULL THEN
     RAISE EXCEPTION 'refusing to drop the node mint columns: still read by %', readers
