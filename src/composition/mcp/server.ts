@@ -122,7 +122,6 @@ import { foreignEdgeMemoryIds } from '../../modules/core/lib/foreignEdgeMemories
 import { acquireLockSet, ancestorLocs, lockAncestorsForCreate, lockLocForWrite, lockNodeForDelete } from '../../modules/core/lib/nodeSubtreeLock.js';
 import { createChatbotContainers, missingChatbotContainers } from '../../modules/chatbot/lib/chatbotAncestors.js';
 import { lockMemoryForChannelChange } from '../../modules/platform/lib/channels.js';
-import { assertNoMintedSpecRemoval, assertNoMintedSpecUnmark, SPEC_MINTED_PERMANENT } from '../../modules/specs/lib/mintedSpecPermanence.js';
 import { governedAmong, governedRemovalError, lockGovernedRowsIn, lockRemovalRows } from '../../modules/core/lib/governedRemoval.js';
 import { escapePrismaLikePattern } from '../../modules/core/lib/literalLocPrefix.js';
 import {
@@ -3037,9 +3036,6 @@ export function createMcpServerInstance(
                 `[write_conflict] the section at "${loc}" moved while this write waited — re-read and retry.`,
               );
             }
-            // #1468 — a re-save writes omitted tags as [], which must not
-            // strip the marker off a minted spec.
-            await assertNoMintedSpecUnmark(tx, memoryId, [{ id: current.id, tags: upsertArgs.update.tags }], 're-save');
             // Compare logical plaintext. Fresh AES-GCM ciphertext differs on
             // every save even when the section body is unchanged.
             const currentForDiff = parentKey
@@ -3065,11 +3061,6 @@ export function createMcpServerInstance(
               id: generateId(),
               ...buildNodeRevisionSnapshot(current, editorFromAuth(auth), { changes }),
             });
-          }
-          if (prior?.deletedAt) {
-            // #1468 — the upsert rewrites a tombstone's tags too (keeping it
-            // deleted), and a post-mint spec tombstone must stay marked.
-            await assertNoMintedSpecUnmark(tx, memoryId, [{ id: prior.id, tags: upsertArgs.update.tags }], 're-save');
           }
           if (!prior || prior.deletedAt) {
             await assertMemoryEncryptionStateForWrite(tx, memoryId, parentMemoryState.isEncrypted, auth);
@@ -3104,9 +3095,7 @@ export function createMcpServerInstance(
         if (includeText) return refusalResult(includeText);
         const writerRefusal = roleWriterRefusalText(e);
         if (writerRefusal) return refusalResult(writerRefusal);
-        if (e instanceof ScopeGraphQLError && e.extensions?.code === SPEC_MINTED_PERMANENT) {
-          return refusalResult(`[spec_minted_permanent] ${e.message}`);
-        }
+
         throw e;
       }
 
@@ -5606,9 +5595,6 @@ export function createMcpServerInstance(
 
           if (authoritative) {
             await tx.$queryRaw`SELECT "id" FROM "nodes" WHERE "id" = ${authoritative.id} FOR UPDATE`;
-            // #1468 — reviving a spec tombstone kept for recovery after the
-            // mint must not also strip its marker. Parity with writeNodeCore.
-            await assertNoMintedSpecUnmark(tx, memoryId, [{ id: authoritative.id, tags: tags ?? [], role }], 'overwrite');
           }
           await assertMemoryEncryptionStateForWrite(tx, memoryId, memEncRow?.isEncrypted ?? false, auth);
 
@@ -5734,9 +5720,7 @@ export function createMcpServerInstance(
         if (e instanceof EdgeLocConflictError) return refusalResult(e.message);
         if (e instanceof MemoryEncryptionChangedDuringWriteError) return refusalResult(e.message);
         if (e instanceof MemoryWriteAccessChangedDuringWriteError) return refusalResult(e.message);
-        if (e instanceof ScopeGraphQLError && e.extensions?.code === SPEC_MINTED_PERMANENT) {
-          return refusalResult(`[spec_minted_permanent] ${e.message}`);
-        }
+
         throw e;
       }
 
@@ -6164,8 +6148,6 @@ export function createMcpServerInstance(
             );
             await ensureCurrentNodeRevisionInTransaction(tx, existing.id, { expectedMemoryId: memory.id });
             current = await tx.node.findUniqueOrThrow({ where: { id: existing.id } });
-            // #1468 — dropping the spec marker would make a minted spec deletable.
-            await assertNoMintedSpecUnmark(tx, memory.id, [{ id: current.id, tags, role }], 'update');
             // #937 — bind a client-side read/modify/write to the Revision it
             // actually read. The row lock + #1339 reconciliation above make
             // this the same atomic revSeq guard used by writeNodeCore. Do not
@@ -6318,9 +6300,7 @@ export function createMcpServerInstance(
         if (includeText) return refusalResult(includeText);
         const writerRefusal = roleWriterRefusalText(e);
           if (writerRefusal) return refusalResult(writerRefusal);
-          if (e instanceof ScopeGraphQLError && e.extensions?.code === SPEC_MINTED_PERMANENT) {
-            return refusalResult(`[spec_minted_permanent] ${e.message}`);
-          }
+
           if (e instanceof ScopeGraphQLError && e.extensions?.code === 'NODE_WRITE_CONFLICT') {
             return refusalResult(`[node_write_conflict] ${e.message}`);
           }
@@ -7098,14 +7078,7 @@ Refuses if the node has descendants under its URN prefix unless \`recursive: tru
               })).map((n) => n.id)
             : [existing.id];
         // Refused before any write, so returning (not throwing) commits nothing.
-        try {
-          await assertNoMintedSpecRemoval(tx, memory.id, affectedIds, hard ? 'hard-delete' : 'delete');
-        } catch (e) {
-          if (e instanceof ScopeGraphQLError && e.extensions?.code === SPEC_MINTED_PERMANENT) {
-            return { refused: 'mintedSpec', message: e.message };
-          }
-          throw e;
-        }
+
         // #1606 (cor:dmo:110:04/05) — a comment is removed only by the comment
         // path's thread delete; a target takes its threads with it.
         if ((await commentIdsAmong(tx, affectedIds)).length > 0) {
@@ -7208,9 +7181,6 @@ Refuses if the node has descendants under its URN prefix unless \`recursive: tru
         }
         if (result.refused === 'changed') {
           return textResult('The node moved while this delete waited; re-read it and retry.');
-        }
-        if (result.refused === 'mintedSpec') {
-          return refusalResult(`[spec_minted_permanent] ${result.message}`);
         }
         if (result.refused === 'comment') {
           return refusalResult(`[role_governed] ${result.message}`);
@@ -7564,7 +7534,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
               // helper, the deadlock its header warns about. A refusal rolls the
               // whole transaction back.
               if (existingTarget) {
-                await assertNoMintedSpecRemoval(tx, toMemory.id, [existingTarget.id], 'overwrite');
+
                 // #1641 §3.2 — evicting a question would delete it.
                 await refuseQuestionFamily(tx, [existingTarget.id], 'Overwriting this node');
                 // Evicting a live occupant is a removal: a governed occupant is
@@ -7647,9 +7617,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
         if (e instanceof SubtreeMoveTimedOutError) {
           return refusalResult(`[move_timed_out] ${e.message}`);
         }
-        if (e instanceof ScopeGraphQLError && e.extensions?.code === SPEC_MINTED_PERMANENT) {
-          return refusalResult(`[spec_minted_permanent] ${e.message}`);
-        }
+
         if (e instanceof ScopeGraphQLError && e.extensions?.code === 'ROLE_GOVERNED' && e.extensions?.op === 'overwrite') {
           return refusalResult(`[role_governed] ${e.message}`);
         }

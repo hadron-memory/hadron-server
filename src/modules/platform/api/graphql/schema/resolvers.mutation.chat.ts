@@ -94,7 +94,6 @@ import { buildRespondToolSchema } from './resolvers.helpers.chat.js';
 import { appendRouteEntry } from '../../../lib/chatRouting.js';
 import { rethrowAiConfigTyped } from './resolvers.helpers.aiConfig.js';
 import { normalizeChatAiConfigChoice } from '../../../../chatbot/lib/chatbotAiConfig.js';
-import { assertNoMintedSpecRemoval } from '../../../../specs/lib/mintedSpecPermanence.js';
 import { refuseQuestionFamily } from '../../../lib/questions/index.js';
 import { assertBatchMutable } from '../../../../core/lib/bulkMutationGate.js';
 import { LIVE_ORG_MEMBERSHIP } from '../../../../auth/lib/auth/liveOrgMembership.js';
@@ -2095,7 +2094,7 @@ export const chatMutations = {
         // also refuses it, so the caller gets the specific reason.
         await refuseQuestionFamily(tx, scope, 'deleteChat');
         await assertBatchMutable(tx, [chatNode.memoryId], rows, 'delete the chat holding');
-        await assertNoMintedSpecRemoval(tx, chatNode.memoryId, scope, 'delete the chat holding');
+
         await tx.node.updateMany({
           where: { id: { in: scope }, deletedAt: null },
           data: { deletedAt: new Date(), deletedBy: ctx.userId },

@@ -5,7 +5,6 @@ import { assertRoleWritersForNodes, type RoleWriterPrincipal } from '../../lib/n
 import type { PrismaClient } from '../../../../generated/prisma/index.js';
 import { questionContainedError, isQuestionFamilyRole } from '../../../platform/lib/questions/index.js';
 import { assertBatchMutable } from '../../lib/bulkMutationGate.js';
-import { assertNoMintedSpecRemoval } from '../../../specs/lib/mintedSpecPermanence.js';
 import { Prisma } from '../../../../generated/prisma/index.js';
 import { mapChatSeqConflict } from '../../../../shared/lib/prismaErrors.js';
 import { generateId } from '../../../../shared/lib/id.js';
@@ -244,7 +243,7 @@ export async function extractParentNodeGraph(
         // #1468 — the move disposition soft-deletes the whole selected subtree
         // from the source memory; a minted spec in it is refused (copy-only is
         // not a removal). Under the fence just taken, in its order.
-        await assertNoMintedSpecRemoval(tx, args.sourceMemoryId, [...selectedLoc.keys()], 'extract-and-move');
+
       }
       // The gate's signal snapshot does not validate authorship. A direct raw
       // edit may leave a stale stamp on a selected source. Reconcile stamped

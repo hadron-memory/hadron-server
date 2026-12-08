@@ -7,7 +7,6 @@ import { authorizationDenied } from '../../../../auth/lib/auth/authorizationDeni
 // #1450 — reserveSpecCitation. Contract:
 // https://github.com/hadron-memory/hadron-server/issues/1447#issuecomment-5895948862 §4.
 import { GraphQLError } from 'graphql';
-import type { BeforeNodesMintedHandler, MintFinding } from '../../../../core/lib/hooks/nodeMint.js';
 import { mirrorNodeMoveToGit, type MovedNodeRef } from '../../../../../tools/gh/integrations/github/mirrorNodeMove.js';
 import type { Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { nodeMoveOps, writeNodeCore } from '../../../../core/api/graphql/schema/resolvers.mutation.node.js';
@@ -20,11 +19,6 @@ import {
   requireMemoryWriteAccess,
   withoutRequestCaches,
 } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
-import {
-  lintCorpusForMint,
-  mintLintSelects,
-  parseOpenQuestions,
-} from '../../../lib/specMint.js';
 import { resolveMemoryRef, resolveReadableMemoryRef } from '../../../../core/lib/entityRef/memoryRef.js';
 import { legacyMemoryUrnToCanonical, normalizeUrnForLookup, parseUrnInput } from '../../../../../shared/lib/urn.js';
 import { emitNodeUrnV2, safeNodeUrnV2 } from '../../../../core/lib/urnEmit.js';
@@ -43,7 +37,6 @@ import { pendingEdgeStableTargetId } from '../../../../core/lib/pendingEdgePromo
 import { AmbiguousLegacyUrnError } from '../../../../../shared/lib/entityRef/errors.js';
 import { MemoryNotFoundError } from '../../../../core/lib/asset/gate.js';
 import { reconcileNodeWithIncludeHistory } from '../../../../core/lib/nodeRevisionSnapshot.js';
-import { SubtreeMoveMintedError } from '../../../../core/lib/nodeSubtreeMove.js';
 import { validateLocOrThrow } from '../../../../core/lib/validateLocOrThrow.js';
 import {
   SCANNED_FIELDS,
@@ -205,15 +198,7 @@ export const specCorpusMutations = {
    * grammar is `hadron spec new`'s: features in tens (010..990), rules and flows
    * by one (01..99), rule `00` never allocated, `after` lands strictly above it.
    *
-   * R216: a number that was ever minted is never handed out again. The floor
-   * sits above the highest ever-minted direct child, read from (i) Node rows of
-   * any state (live, soft-deleted, or archived `__deleted-<id>`) that carry
-   * `mintedAt`, and (ii) the aliases a minted node leaves when it is moved out.
-   * Every number whose loc holds a Node row of ANY state is also skipped, so a
-   * tombstone is never resurrected and a live draft is never overwritten.
-   * Slice 1: a minted node hard-deleted in place leaves no row and no alias, so
-   * R216 holds only while one remains (Holger R219 = C); a durable high-water
-   * record is a later slice.
+   * Existing node addresses and historical aliases are skipped; they keep resolving after minting is retired.
    *
    * The write is `reserveSpecCitation`'s: a placeholder spec node through the
    * spec door's create path, with its gates unchanged. Authorization comes
@@ -272,7 +257,7 @@ export const specCorpusMutations = {
       // Every row of any state under the parent: live, soft-deleted, archived.
       const rows = await tx.node.findMany({
         where: { memoryId, loc: { startsWith: prefix } },
-        select: { loc: true, mintedAt: true },
+        select: { loc: true },
       });
       // A one-segment alpha parent is a flat module only while it has numbered
       // children; one holding alphabetic children is a product root, whose
@@ -283,16 +268,14 @@ export const specCorpusMutations = {
         });
       }
       const taken = new Set<number>();
-      let everMinted = 0;
       for (const row of rows) {
         const n = childNumberAt(parentLoc, row.loc, level);
         if (n === null) continue;
         // Only the unarchived loc holds the address; an archived row sits at a
         // different loc and counts toward the floor alone.
         if (!row.loc.includes('__deleted-')) taken.add(n);
-        if (row.mintedAt) everMinted = Math.max(everMinted, n);
       }
-      // (ii) A minted node moved out leaves an alias at its old address.
+      // Historical aliases remain valid and must not be allocated to another node.
       const memory = await tx.memory.findUnique({ where: { id: memoryId }, select: { urn: true } });
       const memoryUrns = new Set<string>(memory?.urn ? [memory.urn] : []);
       const formerMemoryUrns = await tx.urnAlias.findMany({
@@ -308,10 +291,10 @@ export const specCorpusMutations = {
         });
         for (const alias of aliases) {
           const n = childNumberAt(parentLoc, `${prefix}${alias.urn.slice(aliasPrefix.length)}`, level);
-          if (n !== null) everMinted = Math.max(everMinted, n);
+          if (n !== null) taken.add(n);
         }
       }
-      const n = nextSpecNumber(level, everMinted, taken, after ?? null);
+      const n = nextSpecNumber(level, 0, taken, after ?? null);
       if (n === null) {
         throw new GraphQLError(`Number space exhausted under ${parentLoc}`, {
           extensions: { code: 'SPEC_NUMBER_SPACE_EXHAUSTED', parentLoc },
@@ -1172,24 +1155,6 @@ export const specCorpusRenumberMutations = {
         extensions: { code: 'NodeLocConflictError', loc: occupied.loc, memoryId: corpus.id },
       });
     }
-    // #1591: the same per-node draft-rights rule the mover enforces under its
-    // locks, decided here too so a dry run plans only what a real run would
-    // do (Atilla, PR #1593). The mover still re-decides it under the locks.
-    // Pinned to this corpus and to live rows: a node that moved into another
-    // memory since the scan must not lend that memory's loc to the refusal
-    // (Atilla, PR #1593). The mover re-decides the moved set under its locks.
-    const mintedLocs = (await ctx.db.node.findMany({
-      where: { id: { in: movingNodes.map((n) => n.id) }, memoryId: corpus.id, deletedAt: null, mintedAt: { not: null } },
-      select: { loc: true },
-      orderBy: { loc: 'asc' },
-    })).map((n) => n.loc);
-    if (mintedLocs.length > 0) {
-      const refusal = new SubtreeMoveMintedError(corpus.id, mintedLocs);
-      throw new GraphQLError(refusal.message, {
-        extensions: { code: 'NODE_MINTED', memoryId: corpus.id, locs: mintedLocs.slice(0, 10), count: mintedLocs.length },
-      });
-    }
-
     // (@codex P2, #1453) Decide which references are ours BEFORE the move.
     // When a prior holder of our URN also has a node at fromLoc, our own live
     // node there is what makes those references ours; once it has moved, the
@@ -1222,9 +1187,6 @@ export const specCorpusRenumberMutations = {
           // The move's intermediate body can still cite its old subtree. Mirror
           // once after the revisioned rewrites, from the final database state.
           mirrorAfterMove: false,
-          // (@codex P1, PR #1453) The draft check above ran before the move's
-          // lock; a mint can commit in between. Re-decided under the lock.
-          requireUnminted: true,
         });
         movedForMirror = relocated.map((node) => ({ id: node.id, previousLoc: node.previousLoc }));
         nodes = await reloadCorpusNodesById(ctx.db, corpus.id, scannedIds);
@@ -1338,60 +1300,3 @@ async function rewriteWithRetry(
     }
   }
 }
-
-// ─── The mint's checks that are a corpus's (#6153: the mint itself is `core`'s) ──
-
-/**
- * What `specs` checks before nodes are minted, registered for `core`'s hook (`core/lib/hooks/nodeMint.ts`) by the
- * composition. The mint operation and its report are `core`'s; these are the parts that need to know what a corpus
- * is, and they are the lines the operation ran when it lived here, in the same two places.
- *
- * Step 1 loads the scannable corpus under the mint's fence, which refuses an encrypted memory
- * (`SPEC_CORPUS_ENCRYPTED_UNSUPPORTED`). Step 2 answers the `UNRESOLVED_REFERENCE` and `LINT` blockers for the
- * nodes in the mint's scope, and the open questions of the citation-shaped nodes in it.
- */
-export const specsBeforeNodesMinted: BeforeNodesMintedHandler = async (txCtx, id) => {
-  // Re-reads encryption under the lock just taken.
-  const corpus = await loadScannableCorpus(txCtx, id);
-  return async ({ nodes, inScopeIds, inScopeLocs }) => {
-    // The lint scope is exactly the CLI's (`lintSelects`, hadron-cli #708;
-    // ruling (a) in team chat #4086): every spec-marked node at ANY loc, plus
-    // every citation-shaped node, marked or not, so a spec that lost its tag
-    // is still caught. A memory root at a citation-shaped name (`pas`)
-    // occupies that citation and is linted like any node there, as the CLI
-    // lints it; one at an ordinary name (`specs-draft`) is outside. Linted
-    // over the whole memory (duplicate-loc compares across it), reported for
-    // the nodes in scope.
-    const cited = nodes.filter(mintLintSelects);
-    const citedInScope = cited.filter((n) => inScopeIds.has(n.id));
-    const blockers: MintFinding[] = [];
-    const scanned: ScannedNode[] = nodes.map((n) => ({
-      id: n.id, loc: n.loc, isPlaceholder: n.isPlaceholder, revSeq: n.revSeq, role: n.role,
-      fields: { name: n.name, description: n.description, abstract: n.abstract, content: n.content },
-    }));
-    for (const r of await unresolvedReferencesIn(txCtx, corpus, scanned)) {
-      if (!inScopeIds.has(r.sourceNodeId)) continue;
-      blockers.push({
-        kind: 'UNRESOLVED_REFERENCE', loc: r.sourceLoc, rule: r.reason ?? null, targetLoc: r.targetLoc,
-        message: r.reason === 'PLACEHOLDER'
-          ? `${r.kind === 'EDGE' ? 'edge' : r.field} points at placeholder ${r.targetLoc}`
-          : `${r.kind === 'EDGE' ? 'edge' : r.field} cites ${r.targetLoc}, which does not exist`,
-      });
-    }
-    for (const f of lintCorpusForMint(cited)) {
-      if (!inScopeLocs.has(f.loc)) continue;
-      blockers.push({ kind: 'LINT', loc: f.loc, rule: f.rule, message: f.message, targetLoc: null });
-    }
-
-    const byDecider = new Map<string | null, Array<{ loc: string; question: string }>>();
-    for (const n of citedInScope) {
-      for (const q of parseOpenQuestions(n.content)) {
-        byDecider.set(q.decider, [...(byDecider.get(q.decider) ?? []), { loc: n.loc, question: q.question }]);
-      }
-    }
-    const openQuestions = [...byDecider.entries()]
-      .sort(([a], [b]) => (a === null ? 1 : b === null ? -1 : a.localeCompare(b)))
-      .map(([decider, questions]) => ({ decider, questions }));
-    return { blockers, openQuestions };
-  };
-};

@@ -4,6 +4,7 @@ import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { computeContentHash } from '../../../../core/lib/contentHash.js';
+import { mintedPrismaWhere, mintedSql } from '../../../../core/lib/nodeApproval.js';
 import { ensureChannelWithRoot } from '../../../../platform/lib/channels.js';
 import { parseDataKey, isCiphertext } from '../../../../../shared/lib/crypto.js';
 import { decryptNodeFieldsWithKey } from '../../../../core/lib/nodeCrypto.js';
@@ -65,6 +66,16 @@ describe('searchReplaceInSpecNodes', () => {
     expect(await resolvers.Memory.corpusMintedAt({ id: draft.id }, {}, ctx())).toBeNull();
   });
 
+  it('#6252 treats retained mint records as unminted in both filter paths', async () => {
+    const spec = await node('pas:010:01', { mintedAt: new Date(), mintedByInfo: 'legacy' });
+    expect(await db.node.count({ where: { id: spec.id, ...mintedPrismaWhere(true) } })).toBe(0);
+    expect(await db.node.count({ where: { id: spec.id, ...mintedPrismaWhere(false) } })).toBe(1);
+    const asTrue = await db.$queryRawUnsafe<Array<{ count: bigint }>>(`SELECT count(*) FROM nodes WHERE id = $1 AND ${mintedSql(true)}`, spec.id);
+    const asFalse = await db.$queryRawUnsafe<Array<{ count: bigint }>>(`SELECT count(*) FROM nodes WHERE id = $1 AND ${mintedSql(false)}`, spec.id);
+    expect(Number(asTrue[0]!.count)).toBe(0);
+    expect(Number(asFalse[0]!.count)).toBe(1);
+  });
+
   it('#6252 replaces specs with retained mint records', async () => {
     const spec = await node('pas:010:01', { mintedAt: new Date(), mintedByInfo: 'legacy' });
     const preview = await call(request([spec.id]));
@@ -124,7 +135,7 @@ describe('searchReplaceInSpecNodes', () => {
     expect(await db.nodeRevision.count({ where: { nodeId: spec.id } })).toBe(0);
   });
 
-  it('refuses content drift and corpus minting after preview with zero writes', async () => {
+  it('refuses content drift but ignores retained mint records after preview', async () => {
     const spec = await node('pas:010:01');
     const preview = await call(request([spec.id]));
     await db.node.update({ where: { id: spec.id }, data: { content: 'cat revised' } });
@@ -132,18 +143,11 @@ describe('searchReplaceInSpecNodes', () => {
       .rejects.toMatchObject({ extensions: { code: 'SEARCH_REPLACE_PLAN_STALE' } });
     expect((await db.node.findUniqueOrThrow({ where: { id: spec.id } })).content).toBe('cat revised');
 
-    // #5088 F8: the first plan is already stale after the content change, so judging the mint against it proves
-    // nothing. Take a FRESH preview of the revised content (it applies, so the only thing that can stale it now is
-    // the mint), then mint, then assert stale.
-    // (The direct content write left unrevisioned drift; a canonical raw read reconciles it, as the drift test below does.)
     await resolvers.Query.node({}, { ref: spec.id, raw: true }, ctx());
     const fresh = await call(request([spec.id]));
-    expect(fresh).toMatchObject({ dryRun: true, nodesChanged: 1 });
-    // Minting is not exposed by #1451 yet; mint only this disposable fixture's node.
     await db.node.update({ where: { id: spec.id }, data: { mintedAt: new Date(), mintedByInfo: 'test' } });
-    await expect(call(request([spec.id], { dryRun: false, expectedPlan: fresh.plan })))
-      .rejects.toMatchObject({ extensions: { code: 'SEARCH_REPLACE_PLAN_STALE' } });
-    expect((await db.node.findUniqueOrThrow({ where: { id: spec.id } })).content).toBe('cat revised');
+    await expect(call(request([spec.id], { dryRun: false, expectedPlan: fresh.plan }))).resolves.toBeTruthy();
+    expect((await db.node.findUniqueOrThrow({ where: { id: spec.id } })).content).toBe('dog revised');
   });
 
   it('keeps drifted previews read-only and recovers through a canonical node read', async () => {
@@ -283,7 +287,7 @@ describe('searchReplaceInSpecNodes', () => {
     expect((await db.node.findUniqueOrThrow({ where: { id: spec.id } })).content).toBe('dog dog scatter');
   }, 20_000);
 
-  it('rejects minted nodes and mixed corpora while the generic door still skips specs', async () => {
+  it('accepts historical mint records, rejects mixed corpora, and the generic door still skips specs', async () => {
     const spec = await node('pas:010:01');
     const minted = await memory('minted', false);
     const outside = await node('pas:020:01', {}, minted.id);
@@ -296,8 +300,7 @@ describe('searchReplaceInSpecNodes', () => {
     // #1591: per node. An unminted node in any memory is a draft; a minted one is not.
     await expect(call(request([outside.id], { memoryRef: minted.id }))).resolves.toBeTruthy();
     await db.node.update({ where: { id: outside.id }, data: { mintedAt: new Date(), mintedByInfo: 'test' } });
-    await expect(call(request([outside.id], { memoryRef: minted.id })))
-      .rejects.toMatchObject({ extensions: { code: 'SEARCH_REPLACE_NOT_DRAFT' } });
+    await expect(call(request([outside.id], { memoryRef: minted.id }))).resolves.toBeTruthy();
     const generic = await resolvers.Mutation.searchReplaceInNodes(null, {
       input: { nodeRefs: [spec.id], oldText: 'cat', newText: 'dog', fields: ['content'], dryRun: true },
     }, ctx());

@@ -49,7 +49,6 @@ import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb, createMintMarker } from '../../../shared/test/helpers.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
-import { lockMintedSpecUnmarks } from '../../specs/lib/mintedSpecPermanence.js';
 
 vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
   writeNodeToGit: vi.fn().mockResolvedValue(undefined),
@@ -86,7 +85,6 @@ function mintMarker(memoryId: string, loc: string) {
 }
 
 /** The mint path the way a caller drives it: approve every node, then mint. */
-const mint = (memoryRef: string) => resolvers.Mutation.mintMemoryNodes(null, { memoryRef, dryRun: false }, ctx());
 
 const approveAll = (memoryRef: string) => resolvers.Mutation.approveMemoryNodes(null, { memoryRef }, ctx());
 
@@ -107,145 +105,12 @@ describe('#5063 C1 — nothing writes the legacy corpus columns', () => {
     expect(row.r).not.toHaveProperty('corpus_draft');
   });
 
-  it('C1b — mintMemoryNodes writes no memory stamp and mints the node records', async () => {
-    const m = await resolvers.Mutation.createMemory(null, { orgRef: org.id, name: 'c1b' }, ctx());
-    await specNode(m.id, 'c1b:010');
-    await approveAll(m.id);
-    await mint(m.id);
-    // PR 2 (#5063) dropped the stamp columns: the row has neither, and the node records hold the mint.
-    const [row] = await db.$queryRaw<Array<{ r: Record<string, unknown> }>>`
-      SELECT to_jsonb(m) AS r FROM memories m WHERE id = ${m.id}`;
-    expect(row.r.id).toBe(m.id);
-    expect(row.r).not.toHaveProperty('corpus_minted_at');
-    expect(row.r).not.toHaveProperty('corpus_minted_by');
-    const n = await db.node.findFirstOrThrow({ where: { memoryId: m.id, mintedAt: { not: null } } });
-    expect(n.mintedAt).toBeInstanceOf(Date);
-  });
+
 });
 
-describe('#5063 C2 — the first-spec-mark conflict probe keys on the node mint, not the stamp (R1a)', () => {
-  /** Run `writer` in a transaction held open until the returned release is called (the #1468 harness). */
-  async function holdOpen(writer: (tx: Parameters<Parameters<typeof db.$transaction>[0]>[0]) => Promise<void>) {
-    let release!: () => void;
-    let written!: () => void;
-    const hold = new Promise<void>((r) => { release = r; });
-    const isWritten = new Promise<void>((r) => { written = r; });
-    let pid = 0;
-    const done = db.$transaction(async (tx) => {
-      [{ pid }] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid() AS pid`;
-      await writer(tx); written(); await hold;
-    }, { timeout: 20_000 });
-    await isWritten;
-    return { release, done, pid };
-  }
 
-  it('a memory whose node is minted but whose legacy stamp is null still conflicts with a concurrent delete', async () => {
-    const m = await resolvers.Mutation.createMemory(null, { orgRef: org.id, name: 'c2' }, ctx());
-    await mintMarker(m.id, 'c2:mint-marker');
-    // Role null: the generic updateNode door refuses spec-family ROLES, and
-    // #1468's marking races are driven through it — the marker is the TAG.
-    const n = await db.node.create({
-      data: {
-        id: generateId(), memoryId: m.id, loc: 'c2:010', name: 'c2:010',
-        content: 'draft spec', role: null, nodeType: 'info', tags: [],
-      },
-    });
-    // The state PR 2 (#5063) leaves behind: the node is minted and the memory has no stamp column at all.
 
-    // Stand-in for deleteMemory: the row FOR UPDATE and the tombstone, held open.
-    const { release, done, pid: holderPid } = await holdOpen(async (tx) => {
-      await tx.$queryRaw`SELECT id FROM memories WHERE id = ${m.id} FOR UPDATE`;
-      await tx.memory.update({ where: { id: m.id }, data: { deletedAt: new Date() } });
-    });
-    // Settled at once into a value, so a failing waitFor below cannot leave an unhandled rejection behind.
-    const marking = resolvers.Mutation.updateNode({}, { input: { ref: n.id, tags: ['spec'] } } as never, ctx())
-      .then(() => null as unknown, (e: unknown) => e);
-    try {
-      // A memory FOR SHARE wait appears while the delete holds the row (the
-      // write door's own ownership FOR SHARE, and after the re-key the
-      // guard's coordination lock too). The waitFor only pins the ordering —
-      // on MAIN the pin is red further down: the guard's unlocked probe
-      // reads the null legacy stamp, takes no interest, and the marking
-      // SUCCEEDS; only the re-keyed probe (a minted node exists) makes the
-      // marking lose this race.
-      await vi.waitFor(async () => {
-        // Any backend blocked by the stand-in delete's backend, by pid (not by matching SQL text). The holder only
-        // touches the memory row, so what waits on it is the marking's memory FOR SHARE.
-        const waits = await db.$queryRaw<Array<{ pid: number }>>`
-          SELECT pid FROM pg_stat_activity
-          WHERE datname = current_database() AND ${holderPid}::int = ANY(pg_blocking_pids(pid))`;
-        expect(waits.length).toBeGreaterThan(0);
-      }, { timeout: 5_000, interval: 25 });
-    } finally { release(); }
-    await done;
-    const outcome = await marking;
-    expect(outcome).toBeInstanceOf(GraphQLError);
-    expect((outcome as GraphQLError).extensions.code).toBe('NODE_WRITE_CONFLICT');
-    expect(await db.node.findUniqueOrThrow({ where: { id: n.id } })).toMatchObject({ tags: [] });
-  }, 20_000);
 
-  it("C2b — a never-minted memory's first spec mark takes no memory lock (control)", async () => {
-    const m = await resolvers.Mutation.createMemory(null, { orgRef: org.id, name: 'c2b' }, ctx());
-    const n = await db.node.create({
-      data: {
-        id: generateId(), memoryId: m.id, loc: 'c2b:010', name: 'c2b:010',
-        content: 'draft note', role: null, nodeType: 'info', tags: [],
-      },
-    });
-    // No mint record anywhere in the memory, and no legacy stamp either (the
-    // state PR 2 leaves behind). A stand-in whole-corpus delete holds the
-    // memory row FOR UPDATE, as deleteMemory does before its tombstone.
-    const { release, done } = await holdOpen(async (tx) => {
-      await tx.$queryRaw`SELECT id FROM memories WHERE id = ${m.id} FOR UPDATE`;
-    });
-    try {
-      // The unlocked probe must answer "not minted" and the guard must return
-      // WITHOUT the coordinating memory FOR SHARE. Under a short lock_timeout
-      // that lock would abort (55P03) behind the stand-in delete, so finishing
-      // fast and empty is the proof no lock was taken. Kills the mutant that
-      // drops `AND minted_at IS NOT NULL` from the probe: with it, any memory
-      // holding a node row reads as minted and the first spec mark waits on
-      // the delete it must not care about.
-      await db.$transaction(async (tx) => {
-        await tx.$executeRaw`SET LOCAL lock_timeout = '500ms'`;
-        const guarded = await lockMintedSpecUnmarks(tx, m.id, [{ id: n.id, tags: ['spec'] }]);
-        expect(guarded).toEqual([]);
-      });
-    } finally { release(); }
-    await done;
-    // The mark itself was not the pin's subject (the door's own locks own
-    // that path); the guard's abstention is.
-  }, 20_000);
-});
-
-describe('#5063 C4–C6 — controls, green on main by construction', () => {
-  it('C4 — Memory.corpusMintedAt stays the latest live node mint', async () => {
-    const m = await resolvers.Mutation.createMemory(null, { orgRef: org.id, name: 'c4' }, ctx());
-    expect(await resolvers.Memory.corpusMintedAt({ id: m.id }, {}, ctx())).toBeNull();
-    await specNode(m.id, 'c4:010');
-    await approveAll(m.id);
-    await mint(m.id);
-    const latest = (
-      await db.node.aggregate({ where: { memoryId: m.id, deletedAt: null }, _max: { mintedAt: true } })
-    )._max.mintedAt;
-    expect(latest).toBeInstanceOf(Date);
-    expect(await resolvers.Memory.corpusMintedAt({ id: m.id }, {}, ctx())).toEqual(latest);
-  });
-
-  it('C6 — a mint still bumps Memory.updatedAt (R4a)', async () => {
-    const m = await resolvers.Mutation.createMemory(null, { orgRef: org.id, name: 'c6' }, ctx());
-    await specNode(m.id, 'c6:010');
-    await approveAll(m.id);
-    // Backdate by a minute (an explicit updatedAt wins over @updatedAt), so the bump is visible with no sleeping.
-    // Assumes no DB trigger rewrites updated_at; the mint's bump is stamped by the app clock like this value, and a
-    // minute covers any ordinary skew between the two.
-    await db.memory.update({ where: { id: m.id }, data: { updatedAt: new Date(Date.now() - 60_000) } });
-    const before = (await db.memory.findUniqueOrThrow({ where: { id: m.id } })).updatedAt;
-    await mint(m.id);
-    const after = (await db.memory.findUniqueOrThrow({ where: { id: m.id } })).updatedAt;
-    expect(after.getTime()).toBeGreaterThan(before.getTime());
-  });
-});
 
 describe('#5063 C5 — the dry-run spec-replace plan hash is byte-stable (R3)', () => {
   // FIXED ids and content: the plan hash covers memoryId, the selected node

@@ -222,10 +222,6 @@
     "SpecRenumberRewrite": "value",
     "SpecTextCitation": "value",
     "SpecRenumberResult": "envelope",
-    "SpecMintFinding": "value",
-    "SpecOpenQuestion": "value",
-    "SpecOpenQuestionGroup": "value",
-    "SpecCorpusMintReport": "envelope",
     "AutomationFlowSummary": "value",
     "AutomationSummary": "value",
     "AutomationApproval": "value",
@@ -2069,12 +2065,6 @@
       "audience": "live org members (resolveOrgScope memberOrgIds); telegramConnection(ref) admits isOrgMemberOrAdmin of the owning org",
       "resolver": "src/modules/platform/api/graphql/schema/resolvers.query.telegram.ts::isOrgMemberOrAdmin",
       "target": "TelegramConnection"
-    },
-    "SpecCorpusMintReport.unresolvedFeedback": {
-      "class": "parent-implies-child",
-      "audience": "the report exists only in the mintMemoryNodes and mintSpecCorpus answers, after concealUnreadableDenial and mayMintNodes (memory write access); open-comment counts on nodes of that memory",
-      "resolver": "src/modules/core/api/graphql/schema/resolvers.nodeApproval.ts::mintMemoryNodes",
-      "target": "UnresolvedFeedback"
     },
     "StartImpersonationResult.session": {
       "class": "parent-implies-child",

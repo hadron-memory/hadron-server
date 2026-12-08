@@ -13,7 +13,7 @@ import { dispatchChatToolTeardown, type ChatToolTeardown } from '../../../platfo
 import { assertIssuerInvitationSnapshotFresh, revokeOrgInvitationsByIssuer } from '../../lib/auth/revokeOrgInvitations.js';
 import { AuthoritySnapshotStale, lockAuthorityAnchors } from '../../lib/auth/authorityAnchors.js';
 import { retryOnDeadlock, retryOnSerializationFailure } from '../../../../shared/lib/serializableRetry.js';
-import { assertNoMintedCorpusCascade } from '../../../specs/lib/mintedSpecPermanence.js';
+import { assertNoQuestionMemoryCascade } from '../../../platform/lib/questions/memoryContainment.js';
 import { endHeldGrants } from '../../../platform/lib/grants/departure.js';
 import {
   collectAssetKeysForMemories,
@@ -260,7 +260,7 @@ async function runDeletionTxn(
         where: { OR: [{ app: { ownerUserId: targetUserId } }, { userId: targetUserId }, { ownerUserId: targetUserId }], NOT: foreignStrictOwner },
         select: { id: true },
       });
-      await assertNoMintedCorpusCascade(
+      await assertNoQuestionMemoryCascade(
         tx,
         erasedMemories.map((m) => m.id),
         'erase the account that owns it; the corpus holding',

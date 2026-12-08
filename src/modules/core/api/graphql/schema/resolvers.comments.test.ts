@@ -378,22 +378,7 @@ describe('#1607 — approval and mint leave comments out (cor:dmo:110:06/07, 120
     expect(await fb.urn(result.unresolvedFeedback[0], {}, as())).toMatch(/m:1$/);
   });
 
-  it('a mint dry run neither counts nor blocks on comments, warns on open feedback, and the mint leaves them unstamped', async () => {
-    const target = await node('m:2');
-    const c = await comment(target.id);
-    await resolvers.Mutation.approveMemoryNodes(null, { memoryRef: memory.id }, as());
-    const dry = await M.mintMemoryNodes(null, { memoryRef: memory.id, dryRun: true }, as());
-    expect(dry.blockers).toEqual([]);
-    expect(dry.mintLocs).toEqual(['discussion', 'm:2']);
-    expect(dry.unresolvedFeedback).toEqual([{ nodeId: target.id, loc: 'm:2', memoryId: memory.id, openThreads: 1 }]);
-    const minted = await M.mintMemoryNodes(null, { memoryRef: memory.id }, as());
-    expect(minted.mintedCount).toBe(2);
-    expect((await db.node.findUniqueOrThrow({ where: { id: c.id } })).mintedAt).toBeNull();
-    // A comment posted after the mint never blocks the next one.
-    await comment(target.id, 'later', admin.id);
-    const again = await M.mintMemoryNodes(null, { memoryRef: memory.id, dryRun: true }, as());
-    expect(again).toMatchObject({ blockers: [], mintLocs: [] });
-  });
+
 
   it('verifyMemoryNodes does not report comments', async () => {
     const target = await node('m:3');

@@ -34,7 +34,7 @@ const door = (name: string, spelling: string, args: Args) => doors.push([name, s
 for (const k of ['mem', 'memId'] as const) {
   door('createChannel', k, t => ({ input: { memoryRef: t[k], loc: 'ch', name: 'c' } }));
   door('updateMemory', k, t => ({ ref: t[k], name: 'n' }));
-  for (const n of ['retryFailedEmbeddings', 'encryptMemory', 'approveMemoryNodes', 'mintMemoryNodes', 'mintSpecCorpus']) door(n, k, t => ({ memoryRef: t[k] }));
+  for (const n of ['retryFailedEmbeddings', 'encryptMemory', 'approveMemoryNodes']) door(n, k, t => ({ memoryRef: t[k] }));
   for (const n of ['deleteMemory', 'syncMemory', 'pushMemoryToGit']) door(n, k, t => ({ ref: t[k] }));
   door('cloneMemory', k, t => ({ ref: t[k], targetUrn: 'hrn:mem:ref77:copy' }));
   door('setMemorySourceToken', k, t => ({ ref: t[k], token: 'x' }));

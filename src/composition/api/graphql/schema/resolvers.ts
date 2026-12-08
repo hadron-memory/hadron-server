@@ -124,7 +124,7 @@ import { gitMirrorMutations } from '../../../../tools/gh/api/graphql/schema/reso
 import { reviewQualityQueries } from '../../../../modules/proj/api/graphql/schema/resolvers.reviewQuality.js';
 import { memoryConfigMutations, memoryConfigQueries, memoryConfigFieldResolvers } from '../../../../modules/core/api/graphql/schema/resolvers.memoryConfig.js';
 import { memoryConfigApplyMutations } from '../../../../modules/core/api/graphql/schema/resolvers.memoryConfigApply.js';
-import { nodeApprovalFieldResolvers, nodeApprovalMutations, nodeApprovalQueries, nodeMintMutations } from '../../../../modules/core/api/graphql/schema/resolvers.nodeApproval.js';
+import { nodeApprovalFieldResolvers, nodeApprovalMutations, nodeApprovalQueries } from '../../../../modules/core/api/graphql/schema/resolvers.nodeApproval.js';
 import { contentValidationReportMutations } from '../../../../modules/core/api/graphql/schema/resolvers.contentValidationReport.js';
 import { nodeAttributionFieldResolvers } from '../../../../modules/core/api/graphql/schema/resolvers.nodeAttribution.js';
 import { agentExtendedByFieldResolvers } from '../../../../modules/platform/api/graphql/schema/resolvers.agentExtendedBy.js';
@@ -218,7 +218,6 @@ export const resolvers = {
   // #1151: edge attribution, gated on the edge's own memory.
   Edge: { ...typeResolvers.Edge, ...nodeAttributionFieldResolvers.Edge },
   NodeApproval: nodeApprovalFieldResolvers.NodeApproval,
-  NodeMintStatus: nodeApprovalFieldResolvers.NodeMintStatus,
   MemoryConfig: memoryConfigFieldResolvers.MemoryConfig,
   MemoryConfigDefaultSkip: memoryConfigFieldResolvers.MemoryConfigDefaultSkip,
   NodeRoleRule: memoryConfigFieldResolvers.NodeRoleRule,
@@ -371,7 +370,6 @@ export const resolvers = {
     ...retireSpecMutations,
     ...searchReplaceSpecMutations,
     ...specCorpusRenumberMutations,
-    ...nodeMintMutations,
     ...nodeApprovalMutations,
     ...contentValidationReportMutations,
     ...signingMutations,

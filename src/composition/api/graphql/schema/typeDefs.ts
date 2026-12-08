@@ -1672,7 +1672,7 @@ export const typeDefs = `#graphql
     validationTasks: NodeValidationTaskSet
     "#1591 — whether the current revision is approved, and the latest approval on record."
     approvalStatus: NodeApprovalStatus!
-    "#1591 — whether this node is minted, and the record of it."
+    "Compatibility field: always unminted; retained mint records are ignored."
     mintStatus: NodeMintStatus!
     "#2048 (hrn:node:hadronmemory.com:specs:cor:agt:040:13) — link lint for a boot-prompt source: the warnings that hold for this node as it is now, read as the caller (a target the caller cannot read is a position-only BROKEN_INCLUDE). An empty page is a real answer; null means the warnings are unavailable (a fault, or a compiled boot prompt, whose warnings read its recorded provenance). Lint never blocks a write, and nothing is stored or pushed. Pages default to 50 and clamp at 100."
     lintWarnings(first: Int = 50, after: String): LintWarningPage
@@ -2655,7 +2655,7 @@ export const typeDefs = `#graphql
     hash: String!
   }
 
-  "#1591 — whether a node is minted, and the record of it. Encrypted memories read not-minted with all record fields null; not-applicable is distinguished by approvalStatus. Minting protects nothing by itself (permanence is off for now)."
+  "Compatibility field: always unminted, with null record fields."
   type NodeMintStatus {
     minted: Boolean!
     mintedAt: DateTime
@@ -5050,13 +5050,10 @@ export const typeDefs = `#graphql
     """
     canWrite: Boolean
     """
-    #1447/#1448, derived per node since #1591 — DRAFT while none of this
-    memory's live nodes is minted, MINTED once any is. Draft rights are per
-    node: an unminted node can be renumbered, moved without a URN alias, and
-    bulk-replaced, in any memory (see Node.mintStatus).
+    Compatibility field: always DRAFT.
     """
     corpusState: CorpusState!
-    "#1448/#1591 — the latest mint time among this memory's live nodes; null while none is minted."
+    "Compatibility field: always null."
     corpusMintedAt: DateTime
     """
     Spec 033 FR-026 — timestamp at which the memory owner accepted the
@@ -9949,73 +9946,6 @@ export const typeDefs = `#graphql
     textCitations: [SpecTextCitation!]!
   }
 
-  """#1448 — why the mint report lists an item."""
-  enum SpecMintFindingKind {
-    "A reserved citation with no spec written yet."
-    PLACEHOLDER
-    "A reference to a spec that does not exist, or to a placeholder (rule: MISSING | PLACEHOLDER)."
-    UNRESOLVED_REFERENCE
-    "A structural lint error (rule: nodetype-info | tag-spec | serialization-leak | duplicate-loc)."
-    LINT
-    "An abstract written for an earlier body."
-    STALE_ABSTRACT
-    "#1591 — the node's current revision is not approved."
-    NOT_APPROVED
-    "#1591 — the approved revision's text changed outside the revision system, so it no longer matches its approval hash. Re-approve it."
-    TAMPERED
-    "#1591 — an edge, live pending edge or text citation (a prefixed node URN) into another memory's node that is not minted yet (targetLoc is its URN)."
-    CITES_UNMINTED
-  }
-
-  """#1448 — one item in a mint report. loc is where it was found; targetLoc the cited spec, for a reference."""
-  type SpecMintFinding {
-    kind: SpecMintFindingKind!
-    loc: String!
-    rule: String
-    message: String!
-    targetLoc: String
-  }
-
-  """#1448 — one open question in the corpus (report-only, never blocks minting)."""
-  type SpecOpenQuestion {
-    loc: String!
-    question: String!
-  }
-
-  """#1448 — open questions grouped by who decides; decider null means unassigned."""
-  type SpecOpenQuestionGroup {
-    decider: String
-    questions: [SpecOpenQuestion!]!
-  }
-
-  """
-  #1448 — the mint report. blockers must all be gone for a mint to succeed.
-  staleAbstracts are listed separately, over every node in this mint's scope
-  (a minted, unchanged node is not counted; spec validate audits the whole
-  memory); they block only when staleAbstractsBlock is true. openQuestions
-  never block.
-  """
-  type SpecCorpusMintReport {
-    memoryId: ID!
-    dryRun: Boolean!
-    "True when this call stamped nodes in its mint scope; false for a dry run or an empty scope."
-    minted: Boolean!
-    blockers: [SpecMintFinding!]!
-    staleAbstracts: [SpecMintFinding!]!
-    staleAbstractsBlock: Boolean!
-    openQuestions: [SpecOpenQuestionGroup!]!
-    "#1591 — how many nodes this call minted (0 on a dry run or refusal)."
-    mintedCount: Int!
-    "#1591 — the locs of NEW nodes this call minted, or would mint on a dry run, ordered by loc."
-    mintLocs: [String!]!
-    "#1612 — the locs of already-minted nodes this call re-minted (edited since, or minted with no recorded revision), or would on a dry run, ordered by loc. A re-mint keeps the first mint's time and minter."
-    remintLocs: [String!]!
-    "#1612 — how many of mintedCount were re-mints."
-    remintedCount: Int!
-    "#1607 — nodes in mintLocs with open discussion: a WARNING, never a blocker (hrn:node:hadronmemory.com:specs:cor:dmo:110:07). Ordered by loc."
-    unresolvedFeedback: [UnresolvedFeedback!]!
-  }
-
   enum TeamSpecForm { SERVER CLIENT_INPUT }
 
   enum AutomationTriggerKind { SCHEDULE WEBHOOK MANUAL }
@@ -14127,31 +14057,7 @@ export const typeDefs = `#graphql
     FAILED without undoing the move.
     """
     renumberSpec(memoryRef: ID!, fromLoc: String!, toLoc: String!, dryRun: Boolean): SpecRenumberResult!
-    """
-    #1591 — mint the live nodes of a memory in the mint scope, at once,
-    excluding comment nodes and the question role family. The scope is the
-    unminted nodes plus (#1612) minted nodes whose content changed since their
-    minted revision or that have no recorded minted revision; a re-mint keeps
-    the first mint's time and minter. Each node is
-    stamped with its current revision and that revision's approval hash
-    (Node.mintStatus); a minted node's moves then record URN aliases. Refuses
-    SPEC_CORPUS_MINT_BLOCKED while any blocker remains among the nodes in
-    scope: a placeholder, an unresolved reference, a structural lint error over
-    spec-marked or citation-shaped nodes (nodetype-info, tag-spec, serialization-leak,
-    duplicate-loc), a stale abstract once staleAbstractsBlock is true,
-    NOT_APPROVED (the current revision is not approved), TAMPERED (approved
-    text changed outside the revision system), or CITES_UNMINTED (an
-    edge into another memory's node that is not minted). Minted nodes outside
-    the scope are not re-checked. dryRun returns the full report without minting. Any
-    writer of the memory. memoryRef accepts the ID or URN. A real run holds
-    every write to the memory off while it checks and stamps, and refuses
-    SPEC_CORPUS_BUSY (retryable) if a write is already in flight. Encrypted
-    memories are refused (SPEC_CORPUS_ENCRYPTED_UNSUPPORTED). Minting protects
-    nothing by itself: minted-spec permanence (#1468) is switched off for now.
-    """
-    mintMemoryNodes(memoryRef: ID!, dryRun: Boolean): SpecCorpusMintReport!
-    "#1448, generalized by #1591 — the same operation as mintMemoryNodes, kept under its original name."
-    mintSpecCorpus(memoryRef: ID!, dryRun: Boolean): SpecCorpusMintReport!
+
 
     """
     #1201 — the UPDATE door for the spec kind, and the counterpart of
@@ -14602,7 +14508,7 @@ export const typeDefs = `#graphql
     every edge URN the move changes keeps its old URN resolving; select
     Node.moveEdgeUrnChanges to see them.
     """
-    moveNode(sourceRef: ID!, targetUrn: String, targetMemoryRef: ID): Node!
+    moveNode(sourceRef: ID!, targetUrn: String, targetMemoryRef: ID, requireUnminted: Boolean): Node!
     "Plan with the real move's gates and raised refusals, without locks, reconciliation, writes or mirror effects. Nodes in loc order; limit clamps to 1–1000 (default 100), with total and truncation disclosed. No edges. A point-in-time answer, not a reservation. This plan-only call is on the mutation root by rulings 0210/0211, so impersonation sessions are refused even though planning writes nothing. hrn:node:hadronmemory.com:specs:cor:api:190:03."
     planNodeMove(sourceRef: ID!, targetUrn: String, targetMemoryRef: ID, limit: Int = 100): NodeMovePlan!
 
@@ -15623,7 +15529,6 @@ export const typeDefs = `#graphql
 
     Also refused with QUESTION_CONTAINED (#1641) while the Agent's system memory holds a question or a
     question log: removing the memory would remove them, so the Agent is kept. Question protection always applies.
-    If this server requires minted content to be retained, its separate deletion restrictions also apply.
 
     See hrn:node:hadronmemory.com:specs:cor:dmo:050:14.
 

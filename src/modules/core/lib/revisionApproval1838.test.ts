@@ -266,9 +266,6 @@ describe('a hashless record authorizes nothing, on any surface (#1838)', () => {
     expect(text).toContain('Approval: not approved');
     expect(await mcp.callToolText('hadron_get_node', { urn: `hrn:node:${mem.urn}:h:2` })).toContain('Approval: approved');
 
-    await expect(resolvers.Mutation.mintMemoryNodes(null, { memoryRef: memory.id, dryRun: false }, as()))
-      .rejects.toBeDefined();
-    expect((await db.node.findUniqueOrThrow({ where: { id: ended.id } })).mintedAt).toBeNull();
     expect((await revisionApprovalOf(db, ended.id, 1)).state).toBe('NOT_APPROVED');
   });
 });

@@ -21,7 +21,6 @@ import {
   type ProtectedSource,
 } from '../../../lib/protectedLoc.js';
 import { lockMemoriesForChannelChange, lockMemoryForChannelChange } from '../../../../platform/lib/channels.js';
-import { assertNoMintedSpecRemoval, assertNoMintedSpecUnmark } from '../../../../specs/lib/mintedSpecPermanence.js';
 import { assertNoGovernedRemoval, governedRemovalError } from '../../../lib/governedRemoval.js';
 import {
   assertGovernedWrite,
@@ -37,7 +36,7 @@ import {
 } from '../../../lib/governedRole.js';
 import { resolveTaskIndexEdge, withClaudeSkillExport, type TaskIndexInput, type TaskSkillExportInput } from '../../../../platform/lib/taskIndexEdge.js';
 import { assertEdgeSourceWritersById, assertRoleWritersForNodes, assertRoleWritersForWrite, lockEdgeUnderSourceWriters, roleWritersRefusal } from '../../../lib/nodeRoleWriters.js';
-import { assertPlaceholderKeepsSpecRole, placeholderFillPatch } from '../../../lib/corpusMintState.js';
+import { assertPlaceholderKeepsSpecRole, placeholderFillPatch } from '../../../lib/placeholder.js';
 import { carryGovernedSignals } from '../../../lib/governedSignals.js';
 import { assertTaskRoleRunnable, taskDoorRole } from '../../../../platform/lib/instructionRoles.js';
 import { computeContentHash } from '../../../lib/contentHash.js';
@@ -85,7 +84,6 @@ import {
 import {
   moveNodeSubtree,
   SubtreeMoveCollisionError,
-  SubtreeMoveMintedError,
   SubtreeMoveIntoSelfError,
   SubtreeMoveSourceChangedError,
   CrossMemoryMoveUnsupportedError,
@@ -1574,7 +1572,7 @@ async function writeNodeCoreRaw(
 
             // #1450 — a placeholder keeps its spec role until it is written.
             assertPlaceholderKeepsSpecRole(current, { role: input.role, content: input.content });
-            await assertNoMintedSpecUnmark(tx, input.memoryId, [markerChange(current.id)], 'update');
+
             const data = {
               ...updatePayload,
               // The snapshot above keeps the old author. The new live content
@@ -1875,7 +1873,7 @@ async function writeNodeCoreRaw(
               assertPlaceholderKeepsSpecRole(authoritative, { role: input.role, content: input.content });
             }
             if (authoritative) {
-              await assertNoMintedSpecUnmark(tx, input.memoryId, [markerChange(authoritative.id)], 'overwrite');
+
             }
             // #443: the existing ancestor set includes the immediate parent.
             // READ COMMITTED now sees the prior parent's holder commit. A ROOT has
@@ -2603,14 +2601,13 @@ async function withNodeHistoryWrite<T>(ctx: Context, nodeId: string, memoryId: s
 export const nodeMoveOps = {
   async moveWithResult(
     ctx: Context,
-    { sourceRef, targetUrn, targetMemoryRef, requireUnminted, expectedSource, mirrorAfterMove = true, planOnly = false, limit }: {
+    { sourceRef, targetUrn, targetMemoryRef, expectedSource, mirrorAfterMove = true, planOnly = false, limit }: {
       sourceRef: string; targetUrn?: string | null; targetMemoryRef?: string | null;
       /** cor:api:190:03: shared validation, no mutation effects. */
       planOnly?: boolean; limit?: number | null;
       /** A compound operation may mirror once after its follow-on edits. */
       mirrorAfterMove?: boolean;
       /** #1449/#1591: refuse (NODE_MINTED) when any moved node is minted, under the move's locks (renumber). */
-      requireUnminted?: boolean;
       /**
        * #1449 (@codex P2, PR #1453): refuse (CONFLICT) unless the resolved
        * source still sits at this memory + loc. With `sourceRef` an id, the
@@ -2728,7 +2725,6 @@ export const nodeMoveOps = {
               destLoc,
               destMemoryId: crossMemory ? destMemoryId : undefined,
               editor: editorFromAuth(ctx),
-              requireUnminted,
               authorizeLockedMemory: (memoryId) =>
                 requireMemoryWriteAccess(txCtx, memoryId),
               principal: txCtx,
@@ -2795,11 +2791,6 @@ export const nodeMoveOps = {
         }
         if (e instanceof SubtreeMoveTimedOutError) {
           throw new GraphQLError(e.message, { extensions: { code: 'MOVE_TIMED_OUT' } });
-        }
-        if (e instanceof SubtreeMoveMintedError) {
-          throw new GraphQLError(e.message, {
-            extensions: { code: 'NODE_MINTED', memoryId: e.memoryId, locs: e.locs.slice(0, 10), count: e.locs.length },
-          });
         }
         if (e instanceof SubtreeMoveSourceChangedError) {
           throw new GraphQLError(e.message, { extensions: { code: 'CONFLICT', nodeId: e.nodeId } });
@@ -3634,7 +3625,7 @@ export const nodeMutations = {
           const changes = plans
             .filter((plan) => plan.raw.memoryId === memoryId && 'tags' in plan.changed)
             .map((plan) => ({ id: plan.raw.id, tags: serializeTags(plan.changed.tags as string[]) as string[] }));
-          await assertNoMintedSpecUnmark(tx, memoryId, changes, 'replace text in');
+
         }
         for (const id of [...planMemory.keys()].sort()) {
           await ensureCurrentNodeRevisionInTransaction(tx, id, { expectedMemoryId: planMemory.get(id)! });
@@ -3939,7 +3930,7 @@ export const nodeMutations = {
                 select: { id: true },
               })).map((n) => n.id)
             : [resolvedId];
-          await assertNoMintedSpecRemoval(tx, memoryId, affectedIds, hard ? 'hard-delete' : 'delete');
+
           // #1606 (cor:dmo:110:04/05) — a comment is removed only by the comment
           // path's thread delete; a target takes its threads with it.
           if ((await commentIdsAmong(tx, affectedIds)).length > 0) throw commentGovernedError('delete', 'removes');
@@ -4917,7 +4908,7 @@ export const nodeMutations = {
         // locks and then the node locks just taken (memory, then node, #1753),
         // which the guard re-enters.
         if (deleteSource) {
-          await assertNoMintedSpecRemoval(tx, source.memoryId, [source.id], 'merge-and-delete');
+
         }
         // #1323 (@codex/@copilot, PR #1339): both endpoints are row-locked and
         // their unrevisioned drift reconciled as their OWN revisions (id order)
@@ -4997,7 +4988,7 @@ export const nodeMutations = {
           // #1468 — the tags union can mark the target's FIRST spec; the guard
           // takes the lock that serializes that with a whole-corpus delete.
           if ('tags' in changed) {
-            await assertNoMintedSpecUnmark(tx, target.memoryId, [{ id: target.id, tags: changed.tags as string[] }], 'merge into');
+
           }
           await tx.node.update({
             where: { id: target.id },
@@ -5527,11 +5518,7 @@ export const nodeMutations = {
         writeData.revisionContentHash = revisionStateHashRefreshMarker();
         // #1468 — restoring a pre-mark revision must not unmark a minted spec.
         const restoredMarker = restoreFields as { tags?: string[]; role?: string | null };
-        await assertNoMintedSpecUnmark(tx, current.memoryId, [{
-          id: current.id,
-          tags: 'tags' in restoredMarker ? restoredMarker.tags : undefined,
-          role: 'role' in restoredMarker ? restoredMarker.role : undefined,
-        }], 'restore a revision of');
+
         const restored = await tx.node.update({
           where: { id: current.id },
           data: writeData,

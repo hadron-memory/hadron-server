@@ -210,25 +210,13 @@ export async function searchReplaceInSpecNodes(
       orderBy: { id: 'asc' },
       select: {
         id: true, memoryId: true, deletedAt: true, loc: true,
-        role: true, isRunnable: true, revSeq: true, revisionContentHash: true, mintedAt: true,
+        role: true, isRunnable: true, revSeq: true, revisionContentHash: true,
       },
     });
     if (meta.length !== selectedIds.length ||
         meta.some((row) => row.deletedAt || row.memoryId !== memoryId)) {
       throw applying ? stale() : error('Selected nodes changed or left the chosen memory.', 'SEARCH_REPLACE_MIXED_CORPUS');
     }
-    // #1591: bulk replacement is a draft right, so every target must be
-    // unminted. Read under the snapshot's own transaction, so a mint that
-    // commits after the dry run makes the apply stale rather than rewrite it.
-    const minted = meta.filter((row) => row.mintedAt !== null).map((row) => row.loc).sort();
-    if (minted.length > 0) {
-      throw applying ? stale() : error(
-        `Spec bulk replacement applies only to unminted nodes; minted: ${minted.slice(0, 10).join(', ')}` +
-          `${minted.length > 10 ? ` (and ${minted.length - 10} more)` : ''}.`,
-        'SEARCH_REPLACE_NOT_DRAFT',
-      );
-    }
-
     const protectedLocs = await protectedLocsIn(tx, memoryId);
     const skips: Snapshot['result']['skips'] = [];
     const changed: ChangedNode[] = [];

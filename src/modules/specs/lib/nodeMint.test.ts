@@ -8,7 +8,6 @@ import { cleanDb, seedRootNode } from '../../../shared/test/helpers.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
 import { createTestableMcpServer } from '../../../composition/mcp/server.js';
-import { isMintedSpecPermanenceEnforced } from './mintedSpecPermanence.js';
 
 vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
   writeNodeToGit: vi.fn().mockResolvedValue(undefined),
@@ -28,8 +27,6 @@ const as = (userId = admin.id): Context => ({ db, userId, roles: [] });
 const spec = (loc: string, extra: Record<string, unknown> = {}) => db.node.create({
   data: { id: generateId(), memoryId: memory.id, loc, name: loc, content: `Body of ${loc}.`, role: 'spec', nodeType: 'info', tags: ['spec'], ...extra },
 });
-const mint = (dryRun = false, userId = admin.id, memoryRef = memory.id) =>
-  resolvers.Mutation.mintMemoryNodes(null, { memoryRef, dryRun }, as(userId));
 const approveAll = (userId = admin.id) =>
   resolvers.Mutation.approveMemoryNodes(null, { memoryRef: memory.id }, as(userId));
 const codeOf = async (p: Promise<unknown>) => {
@@ -55,232 +52,25 @@ beforeEach(async () => {
   await seedRootNode(db, memory.id, 'specs');
 });
 
-describe('mintMemoryNodes (#1591)', () => {
-  it('blocks every unapproved node, then mints them all with their revision and approval hash', async () => {
-    const a = await spec('pas:010');
-    const b = await spec('pas:010:01');
-    const dry = await mint(true);
-    expect(dry.blockers.filter((f: Finding) => f.kind === 'NOT_APPROVED').map((f: Finding) => f.loc).sort())
-      .toEqual(['pas:010', 'pas:010:01', 'specs'].sort());
-    expect(await codeOf(mint())).toBe('SPEC_CORPUS_MINT_BLOCKED');
 
-    await approveAll();
-    const done = await mint();
-    expect(done).toMatchObject({ minted: true, mintedCount: 3, blockers: [] });
-    expect(done.mintLocs).toEqual(['pas:010', 'pas:010:01', 'specs']);
-    for (const id of [a.id, b.id]) {
-      const row = await rowOf(id);
-      expect(row).toMatchObject({ mintedBy: admin.id, mintedByInfo: null, mintedRevNo: row.revSeq, mintedHash: row.approvalHash });
-      expect(row.mintedAt).toBeInstanceOf(Date);
-    }
-    expect(await mintStatusOf(a.id)).toMatchObject({ minted: true, mintedBy: admin.id, revision: 1 });
-    expect(await resolvers.Memory.corpusState({ id: memory.id }, {}, as())).toBe('MINTED');
-  });
 
-  it('reports and mints only unminted nodes: an earlier mint is never re-checked', async () => {
-    await approveAll();
-    await mint();
-    // A minted node edited since (no longer approved) and with a lint error
-    // (nodeType not info) blocks nothing.
-    const old = await db.node.findFirstOrThrow({ where: { memoryId: memory.id, loc: 'specs' } });
-    await db.node.update({ where: { id: old.id }, data: { revSeq: { increment: 1 } } });
-    await spec('pas:020', { nodeType: 'parent', mintedAt: new Date(), mintedByInfo: 'test', mintedRevNo: 1, mintedHash: 'h' });
-    const added = await spec('pas:030');
-    const dry = await mint(true);
-    expect(dry.mintLocs).toEqual(['pas:030']);
-    expect(dry.blockers.map((f: Finding) => [f.kind, f.loc])).toEqual([['NOT_APPROVED', 'pas:030']]);
-    await approveAll();
-    expect(await mint()).toMatchObject({ mintedCount: 1, mintLocs: ['pas:030'] });
-    expect((await rowOf(added.id)).mintedAt).not.toBeNull();
-  });
 
-  it('refuses an approval that an edit superseded before the mint', async () => {
-    const n = await spec('pas:010');
-    await approveAll();
-    await resolvers.Mutation.updateSpecNode(null, { input: { memoryRef: memory.id, loc: 'pas:010', content: 'Changed.' } } as never, as());
-    const dry = await mint(true);
-    expect(dry.blockers).toEqual([expect.objectContaining({ kind: 'NOT_APPROVED', loc: 'pas:010' })]);
-    expect((await rowOf(n.id)).mintedAt).toBeNull();
-  });
 
-  it('lets any writer mint (ruling 2a) and refuses a reader', async () => {
-    await approveAll();
-    expect(await codeOf(mint(false, reader.id))).not.toBe('NO_ERROR');
-    expect(await mint(false, writer.id)).toMatchObject({ minted: true });
-  });
-
-  it('mintSpecCorpus is the same operation', async () => {
-    await approveAll();
-    expect(await resolvers.Mutation.mintSpecCorpus(null, { memoryRef: memory.id }, as()))
-      .toMatchObject({ minted: true, mintedCount: 1 });
-  });
-});
-
-describe('mint certifies the text it stamps (Atilla, PR #1593)', () => {
-  it('refuses TAMPERED when approved text changed outside the revision system; re-approving clears it', async () => {
-    const n = await spec('pas:010');
-    await approveAll();
-    // A direct write: the revision number and the approval both stay put.
-    await db.$executeRaw`UPDATE nodes SET content = 'Quietly changed.' WHERE id = ${n.id}`;
-    expect((await rowOf(n.id)).approvedRevNo).toBe((await rowOf(n.id)).revSeq);
-
-    const dry = await mint(true);
-    expect(dry.blockers).toEqual([expect.objectContaining({ kind: 'TAMPERED', loc: 'pas:010' })]);
-    expect(await codeOf(mint())).toBe('SPEC_CORPUS_MINT_BLOCKED');
-    expect((await rowOf(n.id)).mintedAt).toBeNull();
-    const report = await resolvers.Query.verifyMemoryNodes(null, { memoryRef: memory.id }, as());
-    expect(report.problems.map((p: { loc: string; state: string }) => [p.loc, p.state])).toContainEqual(['pas:010', 'TAMPERED']);
-
-    // Approve reconciles the drift into a new revision first, so re-approving
-    // approves the changed text, and the mint then stamps exactly that.
-    const again = await approveAll();
-    expect(again.approved.map((r: { loc: string }) => r.loc)).toEqual(['pas:010']);
-    const done = await mint();
-    expect(done).toMatchObject({ minted: true, mintLocs: ['pas:010', 'specs'] });
-    const row = await rowOf(n.id);
-    expect(row.mintedRevNo).toBe(2);
-    expect(row.mintedHash).toBe(row.approvalHash);
-  });
-});
-
-describe('approveMemoryNodes skips unchanged minted nodes (#1591, #1612)', () => {
-  it('approves only unminted ones', async () => {
+describe('#6252 approveMemoryNodes includes historical mint records', () => {
+  it('approves every eligible live node', async () => {
     const minted = await spec('pas:010', { mintedAt: new Date(), mintedByInfo: 'test', mintedRevNo: 1, mintedHash: 'h' });
     await spec('pas:020');
     const result = await approveAll();
-    expect(result.approved.map((r: { loc: string }) => r.loc).sort()).toEqual(['pas:020', 'specs']);
-    expect((await rowOf(minted.id)).approvedRevNo).toBeNull();
+    expect(result.approved.map((r: { loc: string }) => r.loc).sort()).toEqual(['pas:010', 'pas:020', 'specs']);
+    expect((await rowOf(minted.id)).approvedRevNo).not.toBeNull();
   });
 });
 
-describe('re-mint scope (#1612, cor:dmo:120:06)', () => {
-  const edit = (loc: string, content: string) =>
-    resolvers.Mutation.updateSpecNode(null, { input: { memoryRef: memory.id, loc, content } } as never, as());
 
-  it('puts a minted node edited since into scope: approve, then re-mint keeps the first mint and advances revision and hash', async () => {
-    const n = await spec('pas:010');
-    await approveAll();
-    await mint();
-    const first = await rowOf(n.id);
-    expect(first.mintedRevNo).toBe(1);
 
-    await edit('pas:010', 'Changed.');
-    const dry = await mint(true);
-    expect(dry.mintLocs).toEqual([]);
-    expect(dry.remintLocs).toEqual(['pas:010']);
-    expect(dry.blockers).toEqual([expect.objectContaining({ kind: 'NOT_APPROVED', loc: 'pas:010' })]);
-    expect(await codeOf(mint())).toBe('SPEC_CORPUS_MINT_BLOCKED');
 
-    const approved = await approveAll();
-    expect(approved.approved.map((r: { loc: string }) => r.loc)).toEqual(['pas:010']);
-    const done = await mint(false, writer.id);
-    expect(done).toMatchObject({ minted: true, mintedCount: 1, remintedCount: 1, mintLocs: [], remintLocs: ['pas:010'] });
 
-    const again = await rowOf(n.id);
-    expect(again.mintedRevNo).toBe(2);
-    expect(again.mintedHash).toBe(again.approvalHash);
-    expect(again.mintedHash).not.toBe(first.mintedHash);
-    expect(again.mintedAt).toEqual(first.mintedAt);
-    expect(again.mintedBy).toBe(first.mintedBy);
-    expect(again.mintedByInfo).toBe(first.mintedByInfo);
-  });
 
-  it('puts a minted node with no recorded minted revision into scope (backfilled corpus, Holger option A)', async () => {
-    const backfilled = new Date('2026-05-01T00:00:00.000Z');
-    const n = await spec('pas:010', { mintedAt: backfilled, mintedByInfo: 'backfill' });
-    const dry = await mint(true);
-    expect(dry.remintLocs).toEqual(['pas:010']);
-    expect(dry.blockers).toContainEqual(expect.objectContaining({ kind: 'NOT_APPROVED', loc: 'pas:010' }));
-    await approveAll();
-    await mint();
-    const row = await rowOf(n.id);
-    expect(row).toMatchObject({ mintedRevNo: row.revSeq, mintedHash: row.approvalHash, mintedByInfo: 'backfill' });
-    expect(row.mintedAt).toEqual(backfilled);
-  });
-
-  it('leaves a tags-only edit and an unchanged minted node out of scope', async () => {
-    const n = await spec('pas:010');
-    await approveAll();
-    await mint();
-    const before = await rowOf(n.id);
-    await db.node.update({ where: { id: n.id }, data: { tags: ['spec', 'extra'], revSeq: { increment: 1 } } });
-    const dry = await mint(true);
-    expect(dry).toMatchObject({ mintLocs: [], remintLocs: [], blockers: [] });
-    expect(await mint()).toMatchObject({ minted: false, mintedCount: 0, remintedCount: 0 });
-    expect((await rowOf(n.id)).mintedRevNo).toBe(before.mintedRevNo);
-  });
-
-  it('reports a new node and a re-mint separately in one run', async () => {
-    await spec('pas:010');
-    await approveAll();
-    await mint();
-    await edit('pas:010', 'Changed.');
-    await spec('pas:020');
-    await approveAll();
-    expect(await mint()).toMatchObject({ mintedCount: 2, remintedCount: 1, mintLocs: ['pas:020'], remintLocs: ['pas:010'] });
-  });
-
-  it('approveMemoryNodes approves an edited minted node and reports it', async () => {
-    await spec('pas:010');
-    await approveAll();
-    await mint();
-    await edit('pas:010', 'Changed.');
-    const result = await approveAll();
-    expect(result.approved.map((r: { loc: string }) => r.loc)).toEqual(['pas:010']);
-  });
-});
-
-describe('mint status reads (#1591)', () => {
-  it('filters findNodes by minted on the Prisma and SQL paths', async () => {
-    await spec('pas:010', { mintedAt: new Date(), mintedByInfo: 'test', properties: { k: 'v' } });
-    await spec('pas:020', { properties: { k: 'v' } });
-    const locs = async (minted: boolean, viaSql: boolean) => {
-      const res = await resolvers.Query.findNodes(null, {
-        filter: { memoryRefs: [memory.id], minted, ...(viaSql ? { where: { path: ['k'], eq: 'v' } } : {}) },
-        ...(viaSql ? { limit: 1 } : {}),
-      }, as());
-      return res.hits.map((h: { node: { loc: string } }) => h.node.loc).filter((l: string) => l !== 'specs').sort();
-    };
-    expect(await locs(true, false)).toEqual(['pas:010']);
-    expect(await locs(false, false)).toEqual(['pas:020']);
-    // limit 1 in loc order: the SQL page itself must skip the minted pas:010.
-    expect(await locs(false, true)).toEqual(['pas:020']);
-    expect(await locs(true, true)).toEqual(['pas:010']);
-  });
-
-  it('shows the mint line in hadron_get_node', async () => {
-    const getLine = async (loc: string) => {
-      const mcp = createTestableMcpServer({ userId: admin.id, roles: [], clientId: `user:${admin.id}` });
-      const text = await mcp.callToolText('hadron_get_node', { urn: `hrn:node:${memory.urn}:${loc}` });
-      return text.split('\n').find((line) => line.startsWith('Minted:'));
-    };
-    await spec('pas:010');
-    expect(await getLine('pas:010')).toBe('Minted: no');
-    await approveAll();
-    await mint();
-    const at = (await db.node.findFirstOrThrow({ where: { memoryId: memory.id, loc: 'pas:010' } })).mintedAt!.toISOString();
-    expect(await getLine('pas:010')).toBe(`Minted: r1 at ${at} by hrn:user:mint-admin`);
-    const backfilled = new Date('2026-05-01T00:00:00.000Z');
-    await spec('pas:020', { mintedAt: backfilled, mintedByInfo: 'backfill' });
-    expect(await getLine('pas:020')).toBe(`Minted: at ${backfilled.toISOString()} (backfilled)`);
-  });
-});
-
-describe('minted-spec permanence is off (#1591 ruling)', () => {
-  it('lets a minted spec be deleted, even in a corpus stamped by the old flow', async () => {
-    expect(isMintedSpecPermanenceEnforced()).toBe(false);
-    const n = await spec('pas:010');
-    await approveAll();
-    await mint();
-    expect(await db.node.count({ where: { memoryId: memory.id, mintedAt: { not: null } } })).toBeGreaterThan(0);
-    // Permanence is off, but the generic delete still follows the governed-node
-    // rule: the spec role is cleared first (the kind's update door), then the
-    // node deletes as an ordinary one.
-    await db.node.update({ where: { id: n.id }, data: { role: null } });
-    await resolvers.Mutation.deleteNode(null, { nodeRef: n.id }, as());
-    expect((await rowOf(n.id)).deletedAt).not.toBeNull();
-  });
-});
 
 describe('the #1591 backfill migration', () => {
   /** The migration's UPDATE statements, run against seeded rows. */
@@ -329,8 +119,8 @@ describe('the #1591 backfill migration', () => {
       expect((await rowOf(late.id)).mintedAt).toEqual(new Date('2026-07-01T00:00:00.000Z'));
       expect(await rowOf(clientNode.id)).toMatchObject({ mintedBy: null, mintedByInfo: 'github:someone' });
       expect((await rowOf(drafted.id)).mintedAt).toBeNull();
-      // Status reads the backfilled record as minted, with no revision.
-      expect(await mintStatusOf(plain.id)).toMatchObject({ minted: true, revision: null, hash: null, mintedByInfo: 'backfill' });
+      // The migration keeps the record, while the compatibility status ignores it.
+      expect(await mintStatusOf(plain.id)).toMatchObject({ minted: false, revision: null, hash: null, mintedByInfo: null });
     } finally {
       await db.$executeRawUnsafe('ALTER TABLE memories DROP COLUMN corpus_draft, DROP COLUMN corpus_minted_at, DROP COLUMN corpus_minted_by');
     }
