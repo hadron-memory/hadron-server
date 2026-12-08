@@ -32,7 +32,8 @@ import { resolvers, type Context } from '../../../composition/api/graphql/schema
 import { agentTaskFieldResolvers, taskError } from '../api/graphql/schema/resolvers.agentTask.js';
 import { flushTaskWarningHistory, renderTaskWarnings } from '../api/graphql/schema/resolvers.taskWarnings.js';
 import { agentTaskAlarmFieldResolvers } from '../api/graphql/schema/resolvers.agentTaskAlarms.js';
-import { type AuthContext, validateSessionBinding } from '../../auth/middleware/auth.js';
+import { type AuthContext } from '../../auth/middleware/auth.js';
+import { validateSessionBinding } from '../../platform/lib/requestSessionBinding.js';
 import { runAsActor } from '../../../shared/lib/requestActor.js';
 import { UrnNotQualifiedError } from '../../../shared/lib/urn.js';
 import type { PrismaClient } from '../../../generated/prisma/index.js';

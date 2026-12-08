@@ -17,7 +17,7 @@ import { COMMENT_NODE_TYPE } from '../../../../modules/core/lib/comments/index.j
 import { isQuestionFamilyRole } from '../../../../modules/platform/lib/questions/index.js';
 import { hardDeleteThreadsOfTargets } from '../../../../modules/core/lib/comments/lifecycle.js';
 import { GraphQLError } from 'graphql';
-import { assertPlaceholderKeepsSpecRole, placeholderFillPatch } from '../../../../modules/specs/lib/specCorpus.js';
+import { assertPlaceholderKeepsSpecRole, placeholderFillPatch } from '../../../../modules/core/lib/corpusMintState.js';
 import { governedSignalsFromMirror } from '../../../../modules/core/lib/governedSignals.js';
 import { lockMemoryConfigShared, mergedGovernedState, strictParentRefusingRole } from '../../../../modules/core/lib/governedRole.js';
 import { attestedAuthoring, judgeAuthoring, parseMirroredAuthoredWith, type AttestationRefusalCode } from '../../../../modules/core/lib/authoringAttestation.js';

@@ -2,7 +2,8 @@
  * #1632 S2b-2 (hrn:node:hadronmemory.com:specs:cor:dmo:130:08, :02, :03) — the server-hosted signing ceremony.
  *
  * Mounted only when `signingSurfacePolicy().signing` is on (#1895); while off nothing is mounted, so every path here
- * is an ordinary 404 with no switch oracle. The logic is `lib/signing/signingCeremony.ts`.
+ * is an ordinary 404 with no switch oracle. The logic is `lib/signing/requestCeremony.ts` (what is signed) over
+ * `auth/lib/signing/signingCeremony.ts` (who signs); the routes moved here from `auth/api` with the first (#6153).
  *
  *   GET  /signing/:id                  the static shell: the same bytes for every id, nothing about any node
  *   GET  /signing/ceremony.js          its script (same-origin, so the CSP needs no inline script)
@@ -22,22 +23,17 @@ import { createHash, randomBytes } from 'node:crypto';
 import express, { type Express, type Request, type Response } from 'express';
 import rateLimit from 'express-rate-limit';
 import { db } from '../../../shared/integrations/db/client.js';
-import { passkeyRpId, signingCeremonyOrigins, SigningNotConfiguredError } from '../lib/signing/config.js';
-import { SIGNING_CEREMONY_PATH } from '../lib/signing/ceremonyUrl.js';
-import { signingSurfacePolicy } from '../lib/signing/surface.js';
-import { SigningRefusal } from '../../core/lib/signing/requests.js';
-import { StampRegistryUnavailableError } from '../../core/lib/signing/stampKeys.js';
-import { ceremonyShell } from './ceremonyShell.js';
-import {
-  CeremonyRefused, completeSigning, currentSigningChallenge, declineSigning, openProofCeremony, proveForSigning,
-  SIGN_TTL_SECONDS,
-} from '../lib/signing/signingCeremony.js';
+import { passkeyRpId, signingCeremonyOrigins, SigningNotConfiguredError } from '../../auth/lib/signing/config.js';
+import { SIGNING_CEREMONY_PATH } from '../../auth/lib/signing/ceremonyUrl.js';
+import { signingSurfacePolicy } from '../../auth/lib/signing/surface.js';
+import { SigningRefusal } from '../lib/signing/requests.js';
+import { StampRegistryUnavailableError } from '../lib/signing/stampKeys.js';
+import { ceremonyShell } from '../../auth/api/ceremonyShell.js';
+import { SIGNING_CEREMONY_PER_REQUEST_LIMIT, SIGNING_CEREMONY_RATE_LIMIT_PER_MINUTE } from '../../auth/api/ceremonyLimits.js';
+import { CeremonyRefused, openProofCeremony, SIGN_TTL_SECONDS } from '../../auth/lib/signing/signingCeremony.js';
+import { completeSigning, currentSigningChallenge, declineSigning, proveForSigning } from '../lib/signing/requestCeremony.js';
 
 const COOKIE = 'hadron_signing';
-/** Requests a minute per client IP, across the ceremony routes. */
-export const SIGNING_CEREMONY_RATE_LIMIT_PER_MINUTE = 30;
-/** proof/complete attempts per client IP per request id per 15 minutes. */
-export const SIGNING_CEREMONY_PER_REQUEST_LIMIT = 30;
 
 const sha256Hex = (b: Uint8Array | string) => createHash('sha256').update(b).digest('hex');
 const refuse = (res: Response) => res.status(403).type('application/json').set('Cache-Control', 'no-store').send('{"error":"forbidden"}');

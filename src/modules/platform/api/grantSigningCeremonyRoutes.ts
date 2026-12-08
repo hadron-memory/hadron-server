@@ -30,7 +30,7 @@ import {
   CeremonyRefused, completeGrantSigning, currentGrantSigningChallenge, declineGrantSigning, GRANT_SIGN_TTL_SECONDS,
   openGrantProofCeremony, proveForGrantSigning,
 } from '../lib/signing/grantCeremony.js';
-import { SIGNING_CEREMONY_PER_REQUEST_LIMIT, SIGNING_CEREMONY_RATE_LIMIT_PER_MINUTE } from '../../auth/api/signingCeremonyRoutes.js';
+import { SIGNING_CEREMONY_PER_REQUEST_LIMIT, SIGNING_CEREMONY_RATE_LIMIT_PER_MINUTE } from '../../auth/api/ceremonyLimits.js';
 
 const PATH = GRANT_SIGNING_CEREMONY_PATH;
 const COOKIE = 'hadron_grant_signing';

@@ -9,7 +9,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { GrantTermsError, grantTermsBytes, grantTermsHash, type GrantTerms } from '../grants/terms.js';
 import { GRANT_SIGNATURE_PAYLOAD_V1, grantSignaturePayloadBytes } from './grantPayload.js';
-import { signatureChallenge } from '../../../core/lib/signing/payload.js';
+import { signatureChallenge } from '../../../auth/lib/signing/challenge.js';
 
 interface FixtureTerms {
   appId: string; holder: { kind: GrantTerms['holder']['kind']; id: string }; action: string;

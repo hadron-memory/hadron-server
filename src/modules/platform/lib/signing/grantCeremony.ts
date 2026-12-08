@@ -40,7 +40,7 @@ import { composeWorkerUrnV2 } from '../../../../shared/lib/urn.js';
 import type { AssertionParts } from '../../../auth/lib/signing/verify.js';
 import { verifySigningAssertion } from '../../../auth/lib/signing/verify.js';
 import { grantSignaturePayloadBytes } from './grantPayload.js';
-import { signatureChallenge } from '../../../core/lib/signing/payload.js';
+import { signatureChallenge } from '../../../auth/lib/signing/challenge.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { passkeyRpId, signingCeremonyOrigins, SigningNotConfiguredError } from '../../../auth/lib/signing/config.js';
 import { effectiveRequestState } from '../../../core/lib/signing/requests.js';

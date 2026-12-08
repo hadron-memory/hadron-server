@@ -2,7 +2,7 @@
  * hadron-server#5454 item 5 (Jill, #5441 delta): the refused-binding pin in resolvers.appRun.personalDoor5077.test.ts injects
  * `sessionBindingRefused: true` through a cast. This file shows REAL MCP auth produces it: over the Streamable HTTP
  * transport (`handleMcpRequest`), an `X-Hadron-Session` header the owner may not bind (another user's session) is refused
- * by `bindPresentedSession` (src/middleware/auth.ts), carried on that request as `requestSession.refused`, and folded by
+ * by `bindPresentedSession` (src/modules/platform/lib/requestSessionBinding.ts), carried on that request as `requestSession.refused`, and folded by
  * `mcpRequestSessionContext` into the flag the person's-run gates refuse (cor:dmo:050:12). The same owner on the same
  * transport with no header, or with their own session, reads and launches.
  *

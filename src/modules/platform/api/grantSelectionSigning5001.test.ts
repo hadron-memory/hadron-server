@@ -22,11 +22,12 @@ import { createGrantSelectionInTransaction } from '../lib/signing/grantSelection
 import { createGrantSigningRequestInTransaction } from '../lib/signing/grantRequests.js';
 import { selectionProofChallenge } from '../lib/signing/grantSelectionCeremony.js';
 import { grantSelectionPayloadBytes, sortedSelectionItems } from '../lib/signing/grantSelectionPayload.js';
-import { signatureChallenge } from '../../core/lib/signing/payload.js';
+import { signatureChallenge } from '../../auth/lib/signing/challenge.js';
 import { loadGrantSignatureStatuses } from '../lib/signing/grantStatus.js';
 import * as grantLocks from '../lib/signing/grantActivationLocks.js';
 import { waitForLockWaitersBlockedBy } from '../../../shared/test/lockWait.js';
-import { clearSignatureVerifyCache, grantSignatureRecordVerifies } from '../../auth/lib/signing/verify.js';
+import { clearSignatureVerifyCache } from '../../auth/lib/signing/verify.js';
+import { grantSignatureRecordVerifies } from '../lib/signing/grantRecordVerify.js';
 
 const ORIGIN = 'https://sign.example.test';
 const RP = 'example.test';

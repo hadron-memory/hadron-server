@@ -12,11 +12,10 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb, createDbNode, createDbOrgAndGraph } from '../../../../shared/test/helpers.js';
 import { insertSoftPasskey, softPasskey, type SoftPasskey } from '../../../auth/test/softPasskey.js';
-import {
-  CURRENT_SIGNATURE_PAYLOAD_VERSION, SIGNATURE_PAYLOAD_V3, signatureChallenge, signaturePayloadBytes,
-  UnsupportedSignaturePayloadError,
-} from './payload.js';
-import { clearSignatureVerifyCache, signatureRecordVerifies } from '../../../auth/lib/signing/verify.js';
+import { CURRENT_SIGNATURE_PAYLOAD_VERSION, SIGNATURE_PAYLOAD_V3, signaturePayloadBytes, UnsupportedSignaturePayloadError } from './payload.js';
+import { signatureChallenge } from '../../../auth/lib/signing/challenge.js';
+import { clearSignatureVerifyCache } from '../../../auth/lib/signing/verify.js';
+import { signatureRecordVerifies } from './recordVerify.js';
 import { createSigningRequestInTransaction, newSigningRequestId } from './requests.js';
 
 interface V3Case {

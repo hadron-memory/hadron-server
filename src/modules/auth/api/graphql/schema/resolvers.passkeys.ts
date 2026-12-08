@@ -5,10 +5,10 @@
  * `deploymentSchema`).
  */
 import { GraphQLError } from 'graphql';
-import type { Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import type { AuthRequest } from '../../../lib/auth/authRequest.js';
 
 export const passkeyQueries = {
-  myPasskeys: async (_: unknown, __: unknown, ctx: Context) => {
+  myPasskeys: async (_: unknown, __: unknown, ctx: AuthRequest) => {
     if (!ctx.userId || ctx.appId) {
       throw new GraphQLError('myPasskeys requires the owner\'s own user credential.', { extensions: { code: 'UNAUTHENTICATED' } });
     }

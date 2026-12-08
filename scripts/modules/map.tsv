@@ -159,6 +159,7 @@ src/modules/auth/admin/mint-bootstrap-token.ts	auth
 src/modules/auth/admin/mintServiceUser5012.test.ts	auth
 src/modules/auth/api/ceremonyClientPages.ts	auth
 src/modules/auth/api/ceremonyClientPages3700.test.ts	auth
+src/modules/auth/api/ceremonyLimits.ts	auth
 src/modules/auth/api/ceremonyPages.ts	auth
 src/modules/auth/api/ceremonyShell.ts	auth
 src/modules/auth/api/ceremonyShell3698.test.ts	auth
@@ -245,7 +246,6 @@ src/modules/auth/api/passkeyRevokeUrl4051.test.ts	auth
 src/modules/auth/api/passkeySignIn1897.test.ts	auth
 src/modules/auth/api/passkeySignInEnroll1897.test.ts	auth
 src/modules/auth/api/passkeySignInRoutes.ts	auth
-src/modules/auth/api/signingCeremonyRoutes.ts	auth
 src/modules/auth/auth/apple.test.ts	auth
 src/modules/auth/auth/apple.ts	auth
 src/modules/auth/auth/authHandoff.test.ts	auth
@@ -426,8 +426,9 @@ src/modules/auth/lib/rateLimit/rateLimit1793.test.ts	auth
 src/modules/auth/lib/rateLimit/rateLimitChecks4332.test.ts	auth
 src/modules/auth/lib/rateLimit/rateWindow3074.test.ts	auth
 src/modules/auth/lib/signing/ceremonyUrl.ts	auth
+src/modules/auth/lib/signing/challenge.ts	auth
 src/modules/auth/lib/signing/config.ts	auth
-src/modules/auth/lib/signing/lineDiff.ts	auth
+src/modules/auth/lib/signing/signingCeremony.test.ts	auth
 src/modules/auth/lib/signing/signingCeremony.ts	auth
 src/modules/auth/lib/signing/surface.ts	auth
 src/modules/auth/lib/signing/verify.ts	auth
@@ -449,6 +450,7 @@ src/modules/auth/middleware/auth.test.ts	auth
 src/modules/auth/middleware/auth.ts	auth
 src/modules/auth/test/beginPendingSignIn.ts	auth
 src/modules/auth/test/cleanDbInvitations2965.test.ts	auth
+src/modules/auth/test/credentialContext.ts	auth
 src/modules/auth/test/integration/025-oauth-authorize.test.ts	auth
 src/modules/auth/test/integration/025-oauth-register.test.ts	auth
 src/modules/auth/test/integration/025-oauth-token-race.test.ts	auth
@@ -883,6 +885,7 @@ src/modules/core/api/graphql/schema/typeDefs.edgeOnlyContract3558.test.ts	core
 src/modules/core/api/graphql/schema/typeDefs.nodeExportDescriptions461.test.ts	core
 src/modules/core/api/signingCeremony1632.test.ts	core
 src/modules/core/api/signingCeremonyLockOrder3737.test.ts	core
+src/modules/core/api/signingCeremonyRoutes.ts	core
 src/modules/core/api/signingSurface1895.test.ts	core
 src/modules/core/controller/operations/addMemoryMember.ts	core
 src/modules/core/controller/operations/assetBytesCountsFor5506.test.ts	core
@@ -1027,6 +1030,7 @@ src/modules/core/lib/contentHash.ts	core
 src/modules/core/lib/contentHash2801.test.ts	core
 src/modules/core/lib/contentValidationReport.ts	core
 src/modules/core/lib/corpusColumns1613.test.ts	core
+src/modules/core/lib/corpusMintState.ts	core
 src/modules/core/lib/crossMemoryEdgeDelete.ts	core
 src/modules/core/lib/definitionNodeRolesMigration5453.test.ts	core
 src/modules/core/lib/edge-conditions/entryCondition.ts	core
@@ -1168,7 +1172,6 @@ src/modules/core/lib/mintMemoryUrnV2.test.ts	core
 src/modules/core/lib/mintMemoryUrnV2.ts	core
 src/modules/core/lib/moveSizeLimit.ts	core
 src/modules/core/lib/newestApprovedRevision2041.test.ts	core
-src/modules/core/lib/nodeAgentAttribution.test.ts	core
 src/modules/core/lib/nodeApproval.test.ts	core
 src/modules/core/lib/nodeApproval.ts	core
 src/modules/core/lib/nodeApprovalContentRevision1611.test.ts	core
@@ -1255,9 +1258,13 @@ src/modules/core/lib/signing/ceremonyPeekNull3748.test.ts	core
 src/modules/core/lib/signing/grantActivation3649.test.ts	core
 src/modules/core/lib/signing/grantSelection5001.test.ts	core
 src/modules/core/lib/signing/grantSigning3649.test.ts	core
+src/modules/core/lib/signing/lineDiff.ts	core
 src/modules/core/lib/signing/orgRenameSignatures4861.test.ts	core
 src/modules/core/lib/signing/payload.ts	core
 src/modules/core/lib/signing/payloadV3_1632.test.ts	core
+src/modules/core/lib/signing/recordVerify.test.ts	core
+src/modules/core/lib/signing/recordVerify.ts	core
+src/modules/core/lib/signing/requestCeremony.ts	core
 src/modules/core/lib/signing/requests.ts	core
 src/modules/core/lib/signing/requests1632.test.ts	core
 src/modules/core/lib/signing/revisionSignatureCounts.ts	core
@@ -2436,6 +2443,7 @@ src/modules/platform/lib/llm/toolLoop.test.ts	platform
 src/modules/platform/lib/llm/toolLoopPartialUsage862.test.ts	platform
 src/modules/platform/lib/llm/toolLoopRealSdk.qa.test.ts	platform
 src/modules/platform/lib/mcpNamedSession.ts	platform
+src/modules/platform/lib/nodeAgentAttribution.test.ts	platform
 src/modules/platform/lib/mcpServers.ts	platform
 src/modules/platform/lib/mcpSessionState.ts	platform
 src/modules/platform/lib/mcpToolClient.ts	platform
@@ -2466,6 +2474,8 @@ src/shared/lib/requestActor.userId2176.test.ts	shared
 src/modules/platform/lib/resendSenders.ts	platform
 src/modules/platform/lib/resendToolClient.test.ts	platform
 src/modules/platform/lib/resendToolClient.ts	platform
+src/modules/platform/lib/requestSessionBinding.test.ts	platform
+src/modules/platform/lib/requestSessionBinding.ts	platform
 src/modules/platform/lib/resumeClaims.ts	platform
 src/modules/platform/lib/roleTaskLint.ts	platform
 src/modules/platform/lib/runNodeRender.ts	platform
@@ -2587,6 +2597,7 @@ src/modules/platform/lib/signing/grantCeremony.ts	platform
 src/modules/platform/lib/signing/grantPayload.ts	platform
 src/modules/platform/lib/signing/grantPayload3649.test.ts	platform
 src/modules/platform/lib/signing/grantPayloadOptional5412.test.ts	platform
+src/modules/platform/lib/signing/grantRecordVerify.ts	platform
 src/modules/platform/lib/signing/grantRefusalObservation.ts	platform
 src/modules/platform/lib/signing/grantRequests.ts	platform
 src/modules/platform/lib/signing/grantSelectionCeremony.ts	platform
@@ -3071,7 +3082,6 @@ src/modules/specs/lib/retireSpecText.ts	specs
 src/modules/specs/lib/specAllocation.test.ts	specs
 src/modules/specs/lib/specAllocation.ts	specs
 src/modules/specs/lib/specCorpus.test.ts	specs
-src/modules/specs/lib/specCorpus.ts	specs
 src/modules/specs/lib/specCorpusMint.test.ts	specs
 src/modules/specs/lib/specCorpusPlaceholder.test.ts	specs
 src/modules/specs/lib/specCorpusReferences.test.ts	specs

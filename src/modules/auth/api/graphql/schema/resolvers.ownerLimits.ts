@@ -1,7 +1,9 @@
 // Owner limits (#5009, Billing A7a): what an owner may hold, how much of it is used, and the two writes (a platform admin or, #5114, the billing role). The types are
 // scalars only: `used` is a total over memories the reader may not be able to read, so no name and no id of one may join it.
 import { GraphQLError } from 'graphql';
-import { type Context, mayAdministerOwnerLimits, requireOrgRole } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import type { AuthRequest } from '../../../lib/auth/authRequest.js';
+import { mayAdministerOwnerLimits } from '../../../lib/auth/platformRole.js';
+import { requireOrgRole } from '../../../lib/auth/requireOrgRole.js';
 import { withAuthorizedTx } from './authorizedTx.js';
 import { authorizationDenied } from '../../../lib/auth/authorizationDenied.js';
 import { isRunPrincipal } from '../../../lib/auth/runPrincipal.js';
@@ -30,14 +32,14 @@ function assertOneOwner({ orgRef, userRef }: OwnerArgs): void {
   if ((orgRef == null) === (userRef == null)) throw badInput('Give exactly one of orgRef and userRef.');
 }
 
-async function resolveOwner(ctx: Context, { orgRef, userRef }: OwnerArgs): Promise<OwnerRef> {
+async function resolveOwner(ctx: AuthRequest, { orgRef, userRef }: OwnerArgs): Promise<OwnerRef> {
   return orgRef != null
     ? { organizationId: (await resolveOrgRef(ctx.db, orgRef)).id }
     : { userId: (await resolveUserRef(ctx.db, userRef!)).id };
 }
 
 /** One row per registry key: the limit in force and the amount used, as base-10 strings. */
-async function ownerUsage(ctx: Context, owner: OwnerRef) {
+async function ownerUsage(ctx: AuthRequest, owner: OwnerRef) {
   const rows = new Map((await ctx.db.ownerLimit.findMany({ where: ownerLimitWhere(owner) })).map((r) => [r.key, r]));
   const out: Array<{ key: string; limit: string | null; used: string }> = [];
   for (const key of OWNER_LIMIT_KEY_LIST) {
@@ -52,7 +54,7 @@ async function ownerUsage(ctx: Context, owner: OwnerRef) {
  * App key, not an impersonated session (an identity-scoped read, hrn:node:hadronmemory.com:specs:cor:acl:100:03) and not a run acting on
  * their behalf. Every other answer is the same refusal, whether or not the ref names someone.
  */
-async function readableUser(ctx: Context, userRef: string): Promise<OwnerRef> {
+async function readableUser(ctx: AuthRequest, userRef: string): Promise<OwnerRef> {
   if (mayAdministerOwnerLimits(ctx)) return { userId: (await resolveUserRef(ctx.db, userRef)).id };
   if (!ctx.userId || ctx.impersonation || ctx.appKeyId || isRunPrincipal(ctx)) throw authorizationDenied();
   let id: string | null = null;
@@ -71,7 +73,7 @@ async function readableUser(ctx: Context, userRef: string): Promise<OwnerRef> {
  * is told which. Unlike `readableUser` this
  * admits a run acting for an ADMIN, as `creditBalance` does: the organization's totals are the role's to read, a person's are their own.
  */
-async function readableOrg(ctx: Context, orgRef: string): Promise<OwnerRef> {
+async function readableOrg(ctx: AuthRequest, orgRef: string): Promise<OwnerRef> {
   let id: string;
   try {
     ({ id } = await resolveOrgRef(ctx.db, orgRef));
@@ -85,7 +87,7 @@ async function readableOrg(ctx: Context, orgRef: string): Promise<OwnerRef> {
 }
 
 /** Who may write limits: a platform admin or the billing role (#5114). One predicate, judged on the request and again in the transaction. */
-function requireLimitWriter(ctx: Context): void {
+function requireLimitWriter(ctx: AuthRequest): void {
   if (!mayAdministerOwnerLimits(ctx)) throw authorizationDenied();
 }
 
@@ -110,7 +112,7 @@ function parseLimit(raw: string | null | undefined): bigint | null {
 
 /** The transaction both writes share: the owner is live, the caller still may, and every key this call may touch is locked. */
 async function writeOwnerLimits(
-  ctx: Context,
+  ctx: AuthRequest,
   owner: OwnerRef,
   keys: readonly OwnerLimitKey[],
   write: (tx: Prisma.TransactionClient, rows: OwnerLimit[]) => Promise<OwnerLimitChange[]>,
@@ -138,7 +140,7 @@ async function removeRows(tx: Prisma.TransactionClient, owner: OwnerRef, rows: r
 }
 
 export const ownerLimitQueries = {
-  ownerLimits: async (_: unknown, args: OwnerArgs, ctx: Context) => {
+  ownerLimits: async (_: unknown, args: OwnerArgs, ctx: AuthRequest) => {
     assertOneOwner(args);
     if (args.orgRef != null) {
       return ownerUsage(ctx, await readableOrg(ctx, args.orgRef));
@@ -149,7 +151,7 @@ export const ownerLimitQueries = {
 
 export const ownerLimitMutations = {
   /** Upsert the named keys; with `replace`, also delete the owner's other rows (only those of `onlySourceType` when given). */
-  setOwnerLimits: async (_: unknown, { input }: { input: SetInput }, ctx: Context) => {
+  setOwnerLimits: async (_: unknown, { input }: { input: SetInput }, ctx: AuthRequest) => {
     requireLimitWriter(ctx);
     assertOneOwner(input);
     assertSource(input);
@@ -183,7 +185,7 @@ export const ownerLimitMutations = {
   },
 
   /** Delete the named keys' rows, or every row when `keys` is omitted, so the deployment default applies again. */
-  clearOwnerLimits: async (_: unknown, { input }: { input: ClearInput }, ctx: Context) => {
+  clearOwnerLimits: async (_: unknown, { input }: { input: ClearInput }, ctx: AuthRequest) => {
     requireLimitWriter(ctx);
     assertOneOwner(input);
     assertSource(input);

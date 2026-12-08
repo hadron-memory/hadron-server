@@ -26,7 +26,8 @@ import { resolvers, type Context } from '../../../composition/api/graphql/schema
 import { reasonEnum, tickerFieldResolvers } from '../api/graphql/schema/resolvers.ticker.js';
 import { agentTickerTemplateFieldResolvers } from '../api/graphql/schema/resolvers.agentTickerTemplate.js';
 import { renderTaskWarnings } from '../../proj/api/graphql/schema/resolvers.taskWarnings.js';
-import { type AuthContext, validateSessionBinding } from '../../auth/middleware/auth.js';
+import { type AuthContext } from '../../auth/middleware/auth.js';
+import { validateSessionBinding } from '../../platform/lib/requestSessionBinding.js';
 import { runAsActor } from '../../../shared/lib/requestActor.js';
 import { UrnNotQualifiedError } from '../../../shared/lib/urn.js';
 import type { PrismaClient } from '../../../generated/prisma/index.js';

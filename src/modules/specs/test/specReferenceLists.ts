@@ -1,10 +1,13 @@
 /**
  * #5711 — the whole spec reference lists as a CLIENT reads them: every page of `specBacklinksPage` /
- * `specUnresolvedReferencesPage`, followed to the end (cor:api:120:04). Same call shape as a resolver.
+ * `specUnresolvedReferencesPage`, followed to the end (cor:api:120:04). Same call shape as a resolver. #6153: calls
+ * `specs`' own query map, the same functions the composed `Query` map spreads, so this helper imports nothing above
+ * `specs`.
  */
-import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
+import type { Context } from '../../core/api/graphql/schema/resolvers.helpers.js';
+import { specCorpusQueries } from '../api/graphql/schema/resolvers.specCorpus.js';
 
-type Row = Awaited<ReturnType<typeof resolvers.Query.specBacklinksPage>>['items'][number];
+type Row = Awaited<ReturnType<typeof specCorpusQueries.specBacklinksPage>>['items'][number];
 
 /**
  * Follow a paged list to its end. #5767: refuses rather than loops on an empty page that says more rows remain (it
@@ -37,7 +40,7 @@ export async function drain<R = Row>(page: (offset: number) => Promise<{ items: 
 }
 
 export const allBacklinks = (_: null, args: { memoryRef: string; loc: string }, ctx: Context): Promise<Row[]> =>
-  drain((offset) => resolvers.Query.specBacklinksPage(null, { ...args, limit: 200, offset }, ctx));
+  drain((offset) => specCorpusQueries.specBacklinksPage(null, { ...args, limit: 200, offset }, ctx));
 
 export const allUnresolved = (_: null, args: { memoryRef: string }, ctx: Context): Promise<Row[]> =>
-  drain((offset) => resolvers.Query.specUnresolvedReferencesPage(null, { ...args, limit: 200, offset }, ctx));
+  drain((offset) => specCorpusQueries.specUnresolvedReferencesPage(null, { ...args, limit: 200, offset }, ctx));
