@@ -1,5 +1,17 @@
 # Agent dev guide — hadron-server
 
+The server behind Hadron (a memory platform for people and AI agents): a GraphQL API (`/graphql`), an MCP endpoint
+(`/mcp`) and background job loops, on PostgreSQL with pgvector. Public, AGPL-3.0. The portal and the CLI live in their
+own repos. Layout:
+
+- `src/modules/<name>/` holds the source, one folder per module (`auth`, `core`, `specs`, `platform`, `proj`, `team`,
+  `chatbot`, `analytics`, `fed`, `billing`), each with `api/graphql/`, `mcp/`, `lib/`, `jobs/`, `test/`;
+  `scripts/modules/map.tsv` says which module a file belongs to.
+- `src/composition/` wires them into one server (`server.ts`, `api/graphql/schema/typeDefs.ts`, `mcp/server.ts`).
+- `src/shared/` holds code every module may use, and the test harness.
+- `prisma/` holds the schema, the migrations and the raw SQL Prisma can't express; `scripts/` holds dev, CI and E2E stack
+  scripts. The full table is in `README.md`.
+
 ## Use of Hadron
 
 Hadron is this project's institutional memory — assume it covers things that aren't
