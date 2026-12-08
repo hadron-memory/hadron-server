@@ -54,7 +54,7 @@ const toDest = (rootId: string) => ({ sourceRef: rootId, targetMemoryRef: dest.i
 
 describe('#3581 the plan resolves a memory-qualified link to a moved node exactly as the real move', () => {
   // A cross-memory move is the only one that reports link warnings. A link spelled `<org>:<src memory>:<loc>` names the
-  // node's OLD address; after the move the old address resolves only through the alias a MINTED node leaves behind.
+  // node's OLD address; an ordinary move no longer creates an alias for it.
   it('N11/N13 an UNMINTED moved node leaves no alias: its old qualified address is MISSING in plan and move', async () => {
     const root = await mk(src.id, 'a', { content: `[[${bareMem(src)}:a:b]]` });
     await mk(src.id, 'a:b');

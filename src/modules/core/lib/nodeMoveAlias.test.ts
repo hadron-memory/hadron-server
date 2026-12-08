@@ -1,4 +1,4 @@
-/** #1391: a move preserves each published node address through the alias map. */
+/** #1391/#6252: previously recorded node aliases survive ordinary moves. */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
@@ -28,9 +28,7 @@ const graphCtx = (userId = mover.id): Context => ({ db, userId, roles: userId ==
 const mcpAuth = (userId = mover.id): AuthContext => ({
   userId, roles: userId === mover.id ? ['ADMIN'] : [], clientId: `user:${userId}`,
 });
-// #1591: aliases record a node's PUBLISHED address, which only a minted node
-// has. In production every pre-#1591 node was backfilled as minted; these
-// fixtures are minted the same way. Unminted moves: specCorpus.test.ts.
+// Retain historic mint records while exercising old aliases.
 const createNode = (memoryId: string, loc: string) => db.node.create({
   data: {
     id: generateId(), memoryId, loc, name: loc, content: `body of ${loc}`,
@@ -41,6 +39,11 @@ const aliasesFor = (id: string) => db.urnAlias.findMany({
   where: { entityType: 'NODE', entityId: id }, orderBy: { urn: 'asc' },
 });
 
+// Simulate aliases recorded before #6252; ordinary moves no longer publish them.
+const seedLegacyAlias = async (node: { id: string; memoryId: string; loc: string }, urn?: string) => {
+  const memory = await db.memory.findUniqueOrThrow({ where: { id: node.memoryId } });
+  await db.urnAlias.create({ data: { urn: urn ?? `${memory.urn}:${node.loc}`, entityType: 'NODE', entityId: node.id, reason: 'RENAME' } });
+};
 beforeEach(async () => {
   await cleanDb(db);
   const orgA = await db.organization.create({
@@ -67,9 +70,11 @@ beforeEach(async () => {
 });
 
 describe('node move URN aliases', () => {
-  it('records the root and every descendant on a same-memory move; a live occupant wins', async () => {
+  it('preserves historical root and descendant aliases on a same-memory move; a live occupant wins', async () => {
     const root = await createNode(source.id, 'old');
+    await seedLegacyAlias(root);
     const child = await createNode(source.id, 'old:child');
+    await seedLegacyAlias(child);
     const oldRoot = nodeUrn(source, 'old');
     const oldChild = nodeUrn(source, 'old:child');
 
@@ -84,6 +89,7 @@ describe('node move URN aliases', () => {
       .toMatchObject({ kind: 'node', id: child.id, memoryId: source.id });
 
     const occupant = await createNode(source.id, 'old');
+    await seedLegacyAlias(occupant);
     expect(await resolveNodeRef(db, oldRoot)).toEqual({ id: occupant.id });
     expect(await resolveNodeRef(db, 'old', source.id)).toEqual({ id: occupant.id });
     expect((await resolvers.Query.node(null, { ref: oldRoot }, graphCtx()))?.id).toBe(occupant.id);
@@ -91,6 +97,7 @@ describe('node move URN aliases', () => {
 
   it('routes authorized update and delete refs through the moved address', async () => {
     const node = await createNode(source.id, 'old');
+    await seedLegacyAlias(node);
     const old = nodeUrn(source, 'old');
     await resolvers.Mutation.moveNode(null, {
       sourceRef: node.id, targetUrn: nodeUrn(source, 'new'),
@@ -107,6 +114,7 @@ describe('node move URN aliases', () => {
 
   it('keeps a short loc scoped to its memory after that memory is renamed', async () => {
     const root = await createNode(source.id, 'old');
+    await seedLegacyAlias(root);
     await resolvers.Mutation.moveNode(null, {
       sourceRef: root.id, targetUrn: nodeUrn(source, 'new'),
     }, graphCtx());
@@ -133,6 +141,7 @@ describe('node move URN aliases', () => {
 
   it('keeps the address published before a memory rename alive after a later node move', async () => {
     const root = await createNode(source.id, 'old');
+    await seedLegacyAlias(root);
     const publishedBeforeMemoryRename = nodeUrn(source, 'old');
     const oldMemoryUrn = source.urn;
     const newMemoryUrn = 'alias-a.example:renamed';
@@ -172,11 +181,13 @@ describe('node move URN aliases', () => {
     expect(await mcp.callToolText('hadron_get_node', { urn: publishedBeforeMemoryRename }))
       .toContain('body of old');
     const occupant = await createNode(replacement.id, 'old');
+    await seedLegacyAlias(occupant);
     expect(await resolveNodeRef(db, publishedBeforeMemoryRename)).toEqual({ id: occupant.id });
   });
 
   it('reads a moved legacy literal #data loc through MCP single and batch fallbacks', async () => {
     const literal = await createNode(source.id, 'legacy#data');
+    await seedLegacyAlias(literal);
     const published = nodeUrn(source, 'legacy#data');
     await resolvers.Mutation.moveNode(null, {
       sourceRef: literal.id, targetUrn: nodeUrn(source, 'new'),
@@ -190,8 +201,9 @@ describe('node move URN aliases', () => {
     expect(batch).not.toContain('Fragment: data');
   });
 
-  it('serializes a move with a concurrent memory rename before recording the source key', async () => {
+  it('serializes a move with a concurrent memory rename while preserving the source key', async () => {
     const root = await createNode(source.id, 'old');
+    await seedLegacyAlias(root, 'alias-a.example:renamed:old');
     const oldMemoryUrn = source.urn;
     const newMemoryUrn = 'alias-a.example:renamed';
     let signalLocked!: () => void;
@@ -235,9 +247,11 @@ describe('node move URN aliases', () => {
     expect(await resolveNodeRef(db, `hrn:node:${oldMemoryUrn}:old`)).toEqual({ id: root.id });
   });
 
-  it('records cross-memory aliases and applies the target memory gate on GraphQL and MCP reads', async () => {
+  it('preserves cross-memory aliases and applies the target memory gate on GraphQL and MCP reads', async () => {
     const root = await createNode(source.id, 'old');
+    await seedLegacyAlias(root);
     const child = await createNode(source.id, 'old:child');
+    await seedLegacyAlias(child);
     const oldRoot = nodeUrn(source, 'old');
     const oldChild = nodeUrn(source, 'old:child');
     const mcp = createTestableMcpServer(mcpAuth());
@@ -274,6 +288,7 @@ describe('node move URN aliases', () => {
 
   it('can read a moved target without access to its old memory, but an unreadable live occupant still wins', async () => {
     const root = await createNode(target.id, 'old');
+    await seedLegacyAlias(root);
     const old = nodeUrn(target, 'old');
     await resolvers.Mutation.moveNode(null, {
       sourceRef: root.id, targetUrn: nodeUrn(source, 'new'),
@@ -293,14 +308,17 @@ describe('node move URN aliases', () => {
   it('conceals ambiguous moved addresses from outsiders and isolates batch refs', async () => {
     const old = nodeUrn(source, 'draft');
     const first = await createNode(source.id, 'draft');
+    await seedLegacyAlias(first);
     await resolvers.Mutation.moveNode(null, {
       sourceRef: first.id, targetUrn: nodeUrn(target, 'archive:one'),
     }, graphCtx());
     const second = await createNode(source.id, 'draft');
+    await seedLegacyAlias(second);
     await resolvers.Mutation.moveNode(null, {
       sourceRef: second.id, targetUrn: nodeUrn(target, 'archive:two'),
     }, graphCtx());
     const safe = await createNode(source.id, 'safe');
+    await seedLegacyAlias(safe);
     const absent = nodeUrn(source, 'absent');
 
     await expect(resolveNodeRef(db, old)).rejects.toMatchObject({
@@ -440,10 +458,12 @@ describe('node move URN aliases', () => {
 
   it('coalesces projections when a batch reads many moved descendant addresses', async () => {
     const root = await createNode(source.id, 'bulk');
+    await seedLegacyAlias(root);
     const oldRefs = [nodeUrn(source, 'bulk')];
     for (let i = 0; i < 12; i++) {
       const loc = `bulk:c${String(i).padStart(2, '0')}`;
-      await createNode(source.id, loc);
+      const child = await createNode(source.id, loc);
+      await seedLegacyAlias(child);
       oldRefs.push(nodeUrn(source, loc));
     }
     await resolvers.Mutation.moveNode(null, {
@@ -497,13 +517,13 @@ describe('node move URN aliases', () => {
     expect((await db.node.findUniqueOrThrow({ where: { id: child.id } })).loc).toBe('old:child');
   });
 
-  it('deduplicates a repeated move through the same old address', async () => {
+  it('does not publish aliases on repeated moves', async () => {
     const root = await createNode(source.id, 'a');
     await resolvers.Mutation.moveNode(null, { sourceRef: root.id, targetUrn: nodeUrn(source, 'b') }, graphCtx());
     await resolvers.Mutation.moveNode(null, { sourceRef: root.id, targetUrn: nodeUrn(source, 'a') }, graphCtx());
     await resolvers.Mutation.moveNode(null, { sourceRef: root.id, targetUrn: nodeUrn(source, 'b') }, graphCtx());
     await resolvers.Mutation.moveNode(null, { sourceRef: root.id, targetUrn: nodeUrn(source, 'b') }, graphCtx());
-    expect((await aliasesFor(root.id)).map((a) => a.urn)).toEqual([`${source.urn}:a`, `${source.urn}:b`]);
-    expect(await resolveNodeRef(db, nodeUrn(source, 'a'))).toEqual({ id: root.id });
+    expect(await aliasesFor(root.id)).toEqual([]);
+    await expect(resolveNodeRef(db, nodeUrn(source, 'a'))).rejects.toBeInstanceOf(NodeNotFoundError);
   });
 });

@@ -33,12 +33,7 @@ const nodeUrn = (loc: string) => `hrn:node:${graph.urn}:${loc}`;
 const aliasesFor = (nodeId: string) => db.urnAlias.findMany({
   where: { entityType: 'NODE', entityId: nodeId },
 });
-/**
- * #1591: only a MINTED node's old address is published, so only its moves
- * leave an alias. In production every pre-#1591 node was backfilled as
- * minted; here, mark what each sync produced minted, so these tests keep
- * pinning how published addresses survive a rewrite.
- */
+/** Retain historical mint records to prove they no longer create sync aliases. */
 async function syncAndPublish(target: MemoryWithOrg) {
   const result = await syncGraphFromGithub(target);
   await db.node.updateMany({
