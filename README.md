@@ -1,7 +1,7 @@
 # hadron-server
 
 The server behind [Hadron](https://hadronmemory.com), a platform for structured memory for people and AI agents.
-It serves a GraphQL API, an [MCP](https://modelcontextprotocol.io) endpoint, and the background jobs that keep both 
+It serves a GraphQL API, an [MCP](https://modelcontextprotocol.io) endpoint, and the background jobs that keep both
 running, on top of PostgreSQL with the pgvector extension.
 
 This repository is public and AGPL-3.0-licensed (see [LICENSE](LICENSE)). It is the server only:
