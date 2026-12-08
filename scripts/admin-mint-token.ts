@@ -24,6 +24,10 @@
  * its SHA-256 hash is persisted, so a lost key is unrecoverable by design.
  */
 import { PrismaClient } from '../src/generated/prisma/index.js';
+// The composition fills what `auth` asks of the modules above it (a reserved handle prefix, an organization's old
+// name; `src/modules/auth/needs.ts`). The server loads it at its start; a script that reads one of those slots loads
+// it itself, or the slot refuses the read (`NeedsNotComposedError`). This script validates a handle, which reads one.
+import '../src/composition/hooks.js';
 import {
   mintBootstrapToken,
   mintServiceUser,

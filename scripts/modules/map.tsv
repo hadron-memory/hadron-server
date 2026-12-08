@@ -84,6 +84,7 @@ src/composition/mcp/toolShapes.ts	composition
 src/composition/mcp/transportBounds.ts	composition
 src/composition/mcp/transportRegistry.ts	composition
 src/composition/server.ts	composition
+src/composition/test/authNeeds6153.test.ts	composition
 src/composition/test/cleanDbInFlightWriter3835.test.ts	composition
 src/composition/test/e2eFlowGate4753.test.ts	composition
 src/composition/test/horizonWaitGate6127.test.ts	composition
@@ -114,6 +115,7 @@ src/composition/test/testdata/post-push-fixture/i-included.sql	composition
 src/composition/test/testdata/post-push-fixture/include.sql	composition
 src/composition/test/testdata/post-push-fixture/include2.sql	composition
 src/composition/test/testdata/post-push-fixture/main.sql	composition
+src/composition/test/requiredNeedsAtStart6153.test.ts	composition
 src/composition/test/truncateRows.test.ts	composition
 src/modules/analytics/api/graphql/schema/resolvers.accountUsage.ts	analytics
 src/modules/analytics/api/graphql/schema/resolvers.accountUsageAccounts3853.test.ts	analytics
@@ -450,6 +452,7 @@ src/modules/auth/mcp/server.whoamiPrincipal4290.test.ts	auth
 src/modules/auth/middleware/auth.billingRole5012.test.ts	auth
 src/modules/auth/middleware/auth.test.ts	auth
 src/modules/auth/middleware/auth.ts	auth
+src/modules/auth/needs.ts	auth
 src/modules/auth/test/beginPendingSignIn.ts	auth
 src/modules/auth/test/cleanDbInvitations2965.test.ts	auth
 src/modules/auth/test/credentialContext.ts	auth
@@ -1300,6 +1303,8 @@ src/modules/core/lib/tsvUnclosedComment5137.test.ts	core
 src/modules/core/lib/urnAlias.pagination.test.ts	core
 src/modules/core/lib/urnAlias.test.ts	core
 src/modules/core/lib/urnAlias.ts	core
+src/shared/lib/needs.test.ts	shared
+src/shared/lib/needs.ts	shared
 src/shared/lib/urnEmit.action2610.test.ts	shared
 src/shared/lib/urnEmit.test.ts	shared
 src/shared/lib/urnEmit.ts	shared

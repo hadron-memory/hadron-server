@@ -1,3 +1,7 @@
+// The composition fills what `auth` asks of the modules above it (`src/modules/auth/needs.ts`). The two provider
+// sign-ins below create users, which validates a handle, which reads one of those slots, before this script loads
+// the server further down. A slot read in a process that has not loaded the composition is refused.
+import '../../src/composition/hooks.js';
 import assert from 'node:assert/strict';
 import { randomBytes, createHash } from 'node:crypto';
 import { once } from 'node:events';

@@ -16,7 +16,7 @@ import { parseUrnInput, assertFullyQualifiedUrn, normalizeUrnForLookup, UrnNotQu
 import { OrganizationNotFoundError } from '../../../../shared/lib/entityRef/errors.js';
 import { refHasUnstorableChars } from '../../../../shared/lib/entityRef/refNamesNothing.js';
 import { resolveLegacyAlias } from '../../../../shared/lib/entityRef/legacyAlias.js';
-import { findLiveUrnAliasTargets } from '../../../core/lib/urnAlias.js';
+import { authNeeds } from '../../needs.js';
 
 export async function resolveOrgRef(
   db: Pick<PrismaClient, 'organization' | 'urnAlias'>,
@@ -61,7 +61,7 @@ export async function resolveOrgRef(
     const lookupUrn = normalizeUrnForLookup(parseUrnInput(ref).value);
     const aliased = resolveLegacyAlias(
       ref,
-      await findLiveUrnAliasTargets(db, 'ORGANIZATION', lookupUrn, (ids) =>
+      await authNeeds.use('organizationsOnceNamed')(db, lookupUrn, (ids) =>
         // findMany, not findFirst: a findFirst can only ever return one row, which
         // would silently satisfy the ambiguity check instead of tripping it —
         // picking an arbitrary org for a URN that names two.

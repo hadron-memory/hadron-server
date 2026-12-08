@@ -11,10 +11,23 @@
  * | `ownerRootRenamed` | `auth` (`lib/hooks/ownerRoot.ts`) | `platform` |
  * | `usersMerged` | `auth` (`lib/hooks/ownerRoot.ts`) | `platform` |
  *
+ * The same holds for a module's typed register (`needs.ts`, decision D2 of the design discussion of #6153): the
+ * lower module declares slots, and this file fills them. `auth`'s register is the first; the hook files above
+ * predate it and keep their own form.
+ *
+ * | Slot of `auth` (`needs.ts`) | Filled by |
+ * |---|---|
+ * | `refuseReservedHandle` | `platform` (the team tag prefix) |
+ * | `organizationsOnceNamed` | `core` (the alias map) |
+ *
  * Importing this module registers them. `registerOwnerRootHooks` is exported for a test that cleared them.
  */
 import { registerOwnerRootRenamedHandler, registerUsersMergedHandler } from '../modules/auth/lib/hooks/ownerRoot.js';
 import { platformOwnerRootRenamed, platformUsersMerged } from '../modules/platform/lib/ownerRootHandlers.js';
+import { authNeeds } from '../modules/auth/needs.js';
+import { markNeedsComposed } from '../shared/lib/needs.js';
+import { refuseReservedTeamHandle } from '../modules/platform/lib/teamTagSnapshot.js';
+import { organizationsOnceNamed } from '../modules/core/lib/urnAlias.js';
 
 export function registerOwnerRootHooks(): void {
   registerOwnerRootRenamedHandler('platform', platformOwnerRootRenamed);
@@ -22,3 +35,15 @@ export function registerOwnerRootHooks(): void {
 }
 
 registerOwnerRootHooks();
+
+/** `auth`'s two slots (`auth/needs.ts`): what `auth` asks of the modules above it. */
+export function provideAuthNeeds(): void {
+  authNeeds.provide('refuseReservedHandle', 'platform', refuseReservedTeamHandle);
+  authNeeds.provide('organizationsOnceNamed', 'core', organizationsOnceNamed);
+}
+
+provideAuthNeeds();
+
+// Every register is filled: from here on a slot may be read (`shared/lib/needs.ts`). A process that never gets here
+// and reads a slot is refused, so an optional slot's default is never the answer of a script that forgot this file.
+markNeedsComposed();
