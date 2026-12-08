@@ -3692,3 +3692,8 @@ src/modules/platform/lib/runner/tools/refusalToolError.ts	platform
 src/shared/api/graphql/listTake.ts	shared
 src/shared/lib/boundWorker.ts	shared
 src/shared/lib/toISO.ts	shared
+src/modules/auth/needs.ts	auth
+src/shared/lib/needs.test.ts	shared
+src/shared/lib/needs.ts	shared
+src/composition/test/requiredNeedsAtStart6153.test.ts	composition
+src/composition/test/authNeeds6153.test.ts	composition

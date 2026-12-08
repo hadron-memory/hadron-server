@@ -1,0 +1,144 @@
+/**
+ * #6153: what `auth` asks of the modules above it (`src/modules/auth/needs.ts`), with the fillers a server has
+ * (`src/composition/hooks.ts`) and with none.
+ *
+ * Holds what the two slots' contract states and the doors rest on: which module fills which slot, that a filled slot answers as the direct call did before the slot existed
+ * (the team tag prefix refuses a handle with its own code; an organization's old name resolves, a second claimant
+ * makes it ambiguous, the caller's own liveness filter decides), and that a server with no filler (no module above
+ * `auth`) reserves no handle and knows no old name.
+ */
+import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { db } from '../../shared/integrations/db/client.js';
+import { generateId } from '../../shared/lib/id.js';
+import { AmbiguousLegacyUrnError, OrganizationNotFoundError } from '../../shared/lib/entityRef/errors.js';
+import { UrnParseError } from '../../shared/lib/urn.js';
+import { authNeeds } from '../../modules/auth/needs.js';
+import { normalizeHandle } from '../../modules/auth/lib/userHandle.js';
+import { resolveOrgRef } from '../../modules/auth/lib/entityRef/orgRef.js';
+import { provideAuthNeeds } from '../hooks.js';
+
+const tag = `needs6153-${generateId().slice(-8).toLowerCase()}`;
+const teamTags = process.env.TEAM_TAGS_ENABLED;
+let restore: (() => void) | null = null;
+
+const org = (name: string, extra: Record<string, unknown> = {}) =>
+  db.organization.create({ data: { name: `${tag}-${name}`, urn: `${tag}-${name}.example`, ...extra } });
+const oldName = (urn: string, entityId: string) =>
+  db.urnAlias.create({ data: { urn, entityType: 'ORGANIZATION', entityId, reason: 'RENAME' } });
+
+/** What a refusal carries, for a comparison that does not depend on the error's class alone. */
+const refusalOf = (fn: () => unknown): { code?: string; message: string; parse: boolean } => {
+  try { fn(); } catch (e) {
+    const err = e as Error & { extensions?: { code?: string } };
+    return { code: err.extensions?.code, message: err.message, parse: e instanceof UrnParseError };
+  }
+  throw new Error('not refused');
+};
+
+beforeEach(() => { process.env.TEAM_TAGS_ENABLED = 'true'; });
+afterEach(() => {
+  restore?.(); restore = null;
+  if (teamTags === undefined) delete process.env.TEAM_TAGS_ENABLED; else process.env.TEAM_TAGS_ENABLED = teamTags;
+});
+afterAll(async () => {
+  await db.urnAlias.deleteMany({ where: { urn: { startsWith: tag } } });
+  await db.organization.deleteMany({ where: { name: { startsWith: tag } } });
+});
+
+describe('who fills what `auth` asks', () => {
+  // Importing `../hooks.js` has already filled the slots, over what the test setup provided under the same names. A
+  // different name in either place would not get this far: a one-provider slot refuses a second module, so this
+  // file would fail to load. What the test setup alone provides is pinned where no composition is loaded
+  // (`auth/lib/userHandle.test.ts`, `auth/lib/entityRef/orgRef.test.ts`).
+  it('the composition names one module for each slot, and fills them again after they were emptied', () => {
+    const filled = { refuseReservedHandle: ['platform'], organizationsOnceNamed: ['core'] };
+    expect(authNeeds.providers()).toEqual(filled);
+    restore = authNeeds.clearForTests();
+    expect(authNeeds.providers()).toEqual({ refuseReservedHandle: [], organizationsOnceNamed: [] });
+    provideAuthNeeds();
+    expect(authNeeds.providers()).toEqual(filled);
+  });
+
+  it('declares no required slot: a server without those modules starts', () => {
+    restore = authNeeds.clearForTests();
+    expect(authNeeds.unfilled()).toEqual([]);
+  });
+
+  it('refuses a second module for a slot that has one', () => {
+    expect(() => authNeeds.provide('refuseReservedHandle', 'team', () => {})).toThrow(/platform/);
+    expect(() => authNeeds.provide('organizationsOnceNamed', 'team', async () => [])).toThrow(/core/);
+  });
+});
+
+describe('refuseReservedHandle', () => {
+  it('filled by `platform`: a handle with the team tag prefix is refused with platform\'s refusal, and only while team tags are on', () => {
+    provideAuthNeeds();
+    expect(refusalOf(() => normalizeHandle('  TEAM.Head '))).toEqual({
+      code: 'USER_HANDLE_RESERVED_TEAM_PREFIX', message: 'Handle mention tokens starting with team. are reserved.', parse: false,
+    });
+    expect(normalizeHandle('Teamster')).toBe('teamster');
+    process.env.TEAM_TAGS_ENABLED = 'false';
+    // With team tags off the prefix is not reserved; `auth`'s own rule (no dot in a handle) is what refuses it.
+    expect(refusalOf(() => normalizeHandle('team.head'))).toMatchObject({ code: undefined, parse: true });
+  });
+
+  it('the filler sees the handle trimmed and lowercased, before `auth`\'s own checks', () => {
+    restore = authNeeds.clearForTests();
+    const seen: string[] = [];
+    authNeeds.provide('refuseReservedHandle', 'probe', (handle) => { seen.push(handle); });
+    expect(() => normalizeHandle('  Not A Handle! ')).toThrow(UrnParseError);
+    expect(normalizeHandle(' Fine-One ')).toBe('fine-one');
+    expect(seen).toEqual(['not a handle!', 'fine-one']);
+  });
+
+  it('with no filler no handle is reserved: `auth`\'s own checks decide', () => {
+    restore = authNeeds.clearForTests();
+    expect(refusalOf(() => normalizeHandle('team.head'))).toMatchObject({ code: undefined, parse: true });
+    expect(normalizeHandle('teamster')).toBe('teamster');
+  });
+});
+
+describe('organizationsOnceNamed', () => {
+  it('filled by `core`: an old name resolves to the organization that had it', async () => {
+    provideAuthNeeds();
+    const renamed = await org('renamed');
+    await oldName(`${tag}-before.example`, renamed.id);
+    expect(await resolveOrgRef(db, `hrn:org:${tag}-before.example`)).toEqual({ id: renamed.id });
+    expect(await resolveOrgRef(db, `${tag}-before.example`)).toEqual({ id: renamed.id });
+    // The current name still wins without the slot being asked.
+    expect(await resolveOrgRef(db, renamed.urn)).toEqual({ id: renamed.id });
+  });
+
+  it('filled by `core`: the caller\'s liveness filter decides, and two live claimants are ambiguous', async () => {
+    provideAuthNeeds();
+    const gone = await org('gone', { deletedAt: new Date() });
+    await oldName(`${tag}-gone-before.example`, gone.id);
+    await expect(resolveOrgRef(db, `${tag}-gone-before.example`)).rejects.toBeInstanceOf(OrganizationNotFoundError);
+    expect(await resolveOrgRef(db, `${tag}-gone-before.example`, { includeDeleted: true })).toEqual({ id: gone.id });
+
+    const first = await org('first');
+    const second = await org('second');
+    await oldName(`${tag}-shared.example`, first.id);
+    await oldName(`${tag}-shared.example`, second.id);
+    await expect(resolveOrgRef(db, `${tag}-shared.example`)).rejects.toBeInstanceOf(AmbiguousLegacyUrnError);
+  });
+
+  it('runs on the client it is given: an old name written in a transaction is seen inside it', async () => {
+    provideAuthNeeds();
+    const renamed = await org('in-tx');
+    await db.$transaction(async (tx) => {
+      await tx.urnAlias.create({ data: { urn: `${tag}-in-tx-before.example`, entityType: 'ORGANIZATION', entityId: renamed.id, reason: 'RENAME' } });
+      expect(await resolveOrgRef(tx, `${tag}-in-tx-before.example`)).toEqual({ id: renamed.id });
+      await expect(resolveOrgRef(db, `${tag}-in-tx-before.example`)).rejects.toBeInstanceOf(OrganizationNotFoundError);
+      throw new Error('roll back');
+    }).catch((e: Error) => { if (e.message !== 'roll back') throw e; });
+  });
+
+  it('with no filler no organization has an old name', async () => {
+    const renamed = await org('unfilled');
+    await oldName(`${tag}-unfilled-before.example`, renamed.id);
+    restore = authNeeds.clearForTests();
+    await expect(resolveOrgRef(db, `${tag}-unfilled-before.example`)).rejects.toBeInstanceOf(OrganizationNotFoundError);
+    expect(await resolveOrgRef(db, renamed.urn)).toEqual({ id: renamed.id });
+  });
+});

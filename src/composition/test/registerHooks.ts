@@ -13,8 +13,19 @@
  * A test of the hook itself clears the handlers (`clearOwnerRootHandlers`) and registers what it needs.
  */
 import { registerOwnerRootRenamedHandler, registerUsersMergedHandler } from '../../modules/auth/lib/hooks/ownerRoot.js';
+import { authNeeds } from '../../modules/auth/needs.js';
+import { refuseReservedTeamHandle } from '../../modules/platform/lib/teamTagSnapshot.js';
 
 const handlers = () => import('../../modules/platform/lib/ownerRootHandlers.js');
 
 registerOwnerRootRenamedHandler('platform', async (tx, fact) => (await handlers()).platformOwnerRootRenamed(tx, fact));
 registerUsersMergedHandler('platform', async (tx, fact) => (await handlers()).platformUsersMerged(tx, fact));
+
+// `auth`'s two slots (`auth/needs.ts`), under the composition's names. The alias lookup loads `core` when it is first
+// called, like the handlers above: tests mock `core/lib/urnAlias.js`. The handle check is synchronous, so it cannot
+// load its module on the call; `platform/lib/teamTagSnapshot.ts` imports only `graphql` and the mention token, and no
+// test mocks either.
+const aliases = () => import('../../modules/core/lib/urnAlias.js');
+
+authNeeds.provide('refuseReservedHandle', 'platform', refuseReservedTeamHandle);
+authNeeds.provide('organizationsOnceNamed', 'core', async (db, lookupUrn, findLive) => (await aliases()).organizationsOnceNamed(db, lookupUrn, findLive));

@@ -8,9 +8,7 @@ import	src/modules/auth/api/graphql/schema/resolvers.mutation.org.ts	3
 import	src/modules/auth/api/graphql/schema/resolvers.query.org.ts	1
 import	src/modules/auth/controller/operations/deleteUser.ts	8
 import	src/modules/auth/controller/operations/softDeleteOrganization.ts	2
-import	src/modules/auth/lib/entityRef/orgRef.ts	1
 import	src/modules/auth/lib/ownerLimits/gate.ts	1
-import	src/modules/auth/lib/userHandle.ts	1
 import	src/modules/billing/lib/metering/index.ts	1
 import	src/modules/core/api/graphql/schema/branchNodeFields.ts	1
 import	src/modules/core/api/graphql/schema/memoryDelete.ts	4

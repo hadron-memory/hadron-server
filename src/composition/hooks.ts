@@ -12,12 +12,24 @@
  * | `usersMerged` | `auth` (`lib/hooks/ownerRoot.ts`) | `platform` |
  * | `beforeNodesMinted` | `core` (`lib/hooks/nodeMint.ts`) | `specs` |
  *
+ * The same holds for a module's typed register (`needs.ts`, decision D2 of the design discussion of #6153): the
+ * lower module declares slots, and this file fills them. `auth`'s register is the first; the hook files above
+ * predate it and keep their own form.
+ *
+ * | Slot of `auth` (`needs.ts`) | Filled by |
+ * |---|---|
+ * | `refuseReservedHandle` | `platform` (the team tag prefix) |
+ * | `organizationsOnceNamed` | `core` (the alias map) |
+ *
  * Importing this module registers them. `registerOwnerRootHooks` is exported for a test that cleared them.
  */
 import { registerOwnerRootRenamedHandler, registerUsersMergedHandler } from '../modules/auth/lib/hooks/ownerRoot.js';
 import { platformOwnerRootRenamed, platformUsersMerged } from '../modules/platform/lib/ownerRootHandlers.js';
 import { registerBeforeNodesMintedHandler } from '../modules/core/lib/hooks/nodeMint.js';
 import { specsBeforeNodesMinted } from '../modules/specs/api/graphql/schema/resolvers.specCorpus.js';
+import { authNeeds } from '../modules/auth/needs.js';
+import { refuseReservedTeamHandle } from '../modules/platform/lib/teamTagSnapshot.js';
+import { organizationsOnceNamed } from '../modules/core/lib/urnAlias.js';
 
 export function registerOwnerRootHooks(): void {
   registerOwnerRootRenamedHandler('platform', platformOwnerRootRenamed);
@@ -32,3 +44,11 @@ export function registerNodeMintHooks(): void {
 }
 
 registerNodeMintHooks();
+
+/** `auth`'s two slots (`auth/needs.ts`): what `auth` asks of the modules above it. */
+export function provideAuthNeeds(): void {
+  authNeeds.provide('refuseReservedHandle', 'platform', refuseReservedTeamHandle);
+  authNeeds.provide('organizationsOnceNamed', 'core', organizationsOnceNamed);
+}
+
+provideAuthNeeds();

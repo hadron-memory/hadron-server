@@ -77,6 +77,8 @@ import { bindPresentedSession } from '../modules/platform/lib/requestSessionBind
 import { initCloudflareIps } from '../modules/auth/auth/cloudflare-ips.js';
 import { startRateBucketCleanupLoop } from '../modules/auth/lib/rateLimit/maintenance.js';
 import { assertProductionSigningSecret } from '../modules/auth/auth/signingSecret.js';
+import { assertRequiredNeedsFilled } from '../shared/lib/needs.js';
+import './hooks.js';
 import { isServerLocalPath } from '../modules/auth/auth/server-local-path.js';
 import { mountOAuthRoutes } from '../modules/auth/auth/oauth.js';
 import { impersonationReadOnlyPlugin } from '../modules/auth/api/graphql/impersonationReadOnlyPlugin.js';
@@ -230,6 +232,10 @@ const sentryApolloPlugin: ApolloServerPlugin<BaseContext> = {
 export async function createServer({ readiness }: { readiness?: ReadinessSource } = {}): Promise<Express> {
   // #421: before anything else, so a weak signing secret never serves.
   assertProductionSigningSecret();
+  // #6153 (decision D2): a module's register may declare a slot the server cannot run without. `./hooks.js` fills the
+  // registers when it is imported (above); a required slot nothing filled refuses the start here, naming the slot,
+  // before any route, loop or database write. No register declares one yet, so this refuses nothing today.
+  assertRequiredNeedsFilled();
   // AM Q13: absent leaves team record operations unavailable; an invalid
   // configured keyring refuses boot without echoing secret values.
   readTeamRecordKeys();
