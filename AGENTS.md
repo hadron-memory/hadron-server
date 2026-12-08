@@ -1,8 +1,12 @@
 # Agent dev guide — hadron-server
 
-The server behind Hadron (a memory platform for people and AI agents): a GraphQL API (`/graphql`), an MCP endpoint
-(`/mcp`) and background job loops, on PostgreSQL with pgvector. Public, AGPL-3.0. The portal and the CLI live in their
-own repos. Layout:
+The server behind Hadron (a platform for structured memory for people and AI agents): 
+a GraphQL API (`/graphql`), an MCP endpoint (`/mcp`) and background job loops, on PostgreSQL 
+with pgvector. Public, AGPL-3.0. The portal and the CLI live in their own repos. 
+
+Refer to the [README.md](./README.md) for setup and how to run it locally.
+
+## Repo Layout
 
 - `src/modules/<name>/` holds the source, one folder per module (`auth`, `core`, `specs`, `platform`, `proj`, `team`,
   `chatbot`, `analytics`, `fed`, `billing`), each with `api/graphql/`, `mcp/`, `lib/`, `jobs/`, `test/`;
@@ -21,7 +25,7 @@ conventions baked into several places). Relevant memories:
 - `hrn:mem:hadronmemory.com:dev` — findings, conventions, ops, tasks (the routing index)
 - `hrn:mem:hadronmemory.com:hadron-server` — newer server findings/conventions
 - `hrn:mem:hadronmemory.com:specs` — product specs (loc-as-citation; `hadron spec …`)
-- `hrn:mem:hadronmemory.com:hadron-portal` — portal-specific patterns
+- `hrn:mem:hadronmemory.com:hadron-portal` — portal-specific info
 
 (1) **Query Hadron before reading project code.** For the topics, entities, and decision
 areas in a request, run `hadron_find_nodes` first, then `hadron_get_node` on promising hits.
