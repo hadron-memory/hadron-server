@@ -100,6 +100,7 @@ describe('resolveOrgRef', () => {
       expect(await resolveOrgRef(db, `hrn:org:${before}`)).toEqual({ id: org.id });
     } finally {
       await db.urnAlias.deleteMany({ where: { urn: before } });
+      await db.organization.delete({ where: { id: org.id } });
     }
   });
 });

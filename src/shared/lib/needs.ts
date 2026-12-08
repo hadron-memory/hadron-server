@@ -24,6 +24,13 @@
  * - `each` answers a snapshot, so a provider that provides another cannot change a run that has begun.
  * - A slot that runs inside the caller's database transaction takes that transaction as its first argument. The
  *   register knows nothing of transactions; the slot's type says it.
+ * - **A slot is read only in a process that loaded the composition.** The composition says so once it has filled the
+ *   registers ({@link markNeedsComposed}); `use` and `each` throw {@link NeedsNotComposedError} before that. An empty
+ *   optional slot therefore means one thing, "this deployment has no module that fills it", and never "this script
+ *   forgot the composition": a default answered silently in such a process would drop a check or a lookup with
+ *   nothing to show it. The server loads the composition at its start and the test setup stands in for it
+ *   (`src/composition/test/registerHooks.ts`); a script or a hand-run job that reaches a slot imports
+ *   `src/composition/hooks.js` itself.
  *
  * `shared` holds this because it belongs to no module. It imports nothing.
  */
@@ -71,6 +78,38 @@ export class NeedsUnfilledError extends Error {
     this.name = 'NeedsUnfilledError';
     this.slots = slots;
   }
+}
+
+/** Raised when a slot is read in a process that never loaded the composition. Names the slot and the remedy. */
+export class NeedsNotComposedError extends Error {
+  readonly slot: string;
+  constructor(slot: string) {
+    super(
+      `The slot ${slot} was read in a process that did not load the composition, so nothing had the chance to fill ` +
+        "it. Import src/composition/hooks.js at the process's entry point (the server and the test setup do).",
+    );
+    this.name = 'NeedsNotComposedError';
+    this.slot = slot;
+  }
+}
+
+let composed = false;
+
+/** The composition calls this once it has filled the registers. From then on slots may be read. */
+export function markNeedsComposed(): void {
+  composed = true;
+}
+
+/** Whether the composition has filled the registers in this process. */
+export function needsComposed(): boolean {
+  return composed;
+}
+
+/** Test hook: read slots as a process that never loaded the composition does. Returns a function that undoes it. */
+export function uncomposeNeedsForTests(): () => void {
+  const was = composed;
+  composed = false;
+  return () => { composed = was; };
 }
 
 /** A module's register. Built by {@link defineNeeds}. */
@@ -121,6 +160,7 @@ export function defineNeeds<Slots>(module: string, declaration: NeedsDeclaration
     use(slot) {
       const kind = kinds[slot];
       if (kind?.several) throw new Error(`The slot ${module}.${slot} has several providers; read it with each().`);
+      if (!composed) throw new NeedsNotComposedError(`${module}.${slot}`);
       const [fn] = providersOf(slot).values();
       if (fn) return fn as Slots[typeof slot];
       if (kind.otherwise) return kind.otherwise as Slots[typeof slot];
@@ -128,6 +168,7 @@ export function defineNeeds<Slots>(module: string, declaration: NeedsDeclaration
     },
     each(slot) {
       if (!kinds[slot]?.several) throw new Error(`The slot ${module}.${slot} has one provider; read it with use().`);
+      if (!composed) throw new NeedsNotComposedError(`${module}.${slot}`);
       return [...providersOf(slot).values()] as Array<SlotFunction<Slots[typeof slot]>>;
     },
     providers() {

@@ -1,10 +1,12 @@
 /**
  * The typed register of what a module needs from outside itself (#6153, decision D2): its three kinds of slot,
- * who may fill one, the order of several fillers, and the refusal while a required slot is empty.
+ * who may fill one, the order of several fillers, the refusal while a required slot is empty, and the refusal to
+ * read any slot in a process that did not load the composition.
  */
 import { describe, expect, it } from 'vitest';
 import {
-  assertRequiredNeedsFilled, defineNeeds, NeedsSlotTakenError, NeedsUnfilledError, unfilledRequiredNeeds,
+  assertRequiredNeedsFilled, defineNeeds, markNeedsComposed, needsComposed, NeedsNotComposedError, NeedsSlotTakenError,
+  NeedsUnfilledError, uncomposeNeedsForTests, unfilledRequiredNeeds,
   type Several,
 } from './needs.js';
 
@@ -114,5 +116,59 @@ describe('the test hook', () => {
     restore();
     expect(needs.use('oldName')('a')).toBe('kept');
     expect(needs.providers().beforeGone).toEqual(['first', 'second']);
+  });
+});
+
+describe('a process that did not load the composition', () => {
+  const caught = (fn: () => unknown): unknown => {
+    try { fn(); } catch (e) { return e; }
+    return undefined;
+  };
+
+  it('the test setup stands in for the composition, so a test reads slots', () => {
+    expect(needsComposed()).toBe(true);
+  });
+
+  it('refuses to read a slot, filled or not, naming the slot and the remedy; filling and listing still work', () => {
+    const needs = define('t-uncomposed');
+    needs.provide('oldName', 'upper', () => 'kept');
+    needs.provide('beforeGone', 'first', () => ['1']);
+    const undo = uncomposeNeedsForTests();
+    try {
+      expect(needsComposed()).toBe(false);
+      // A filled slot, an empty slot with a default, an empty required slot and a slot with several fillers.
+      for (const read of [() => needs.use('oldName'), () => define('t-uncomposed-empty').use('oldName'), () => needs.use('keyFor'), () => needs.each('beforeGone')]) {
+        expect(caught(read)).toBeInstanceOf(NeedsNotComposedError);
+      }
+      const refusal = caught(() => needs.use('oldName')) as NeedsNotComposedError;
+      expect(refusal.slot).toBe('t-uncomposed.oldName');
+      expect(refusal.message).toContain('t-uncomposed.oldName');
+      expect(refusal.message).toContain('src/composition/hooks.js');
+      expect((caught(() => needs.each('beforeGone')) as NeedsNotComposedError).slot).toBe('t-uncomposed.beforeGone');
+      // The composition fills the registers before it says so, and the start's check lists them.
+      needs.provide('beforeGone', 'second', () => ['2']);
+      expect(needs.providers().beforeGone).toEqual(['first', 'second']);
+      expect(needs.unfilled()).toEqual(['t-uncomposed.keyFor']);
+      // Reading a slot the wrong way keeps its own message.
+      expect(() => needs.each('oldName' as never)).toThrow(/read it with use\(\)/);
+    } finally {
+      undo();
+    }
+    expect(needsComposed()).toBe(true);
+    expect(needs.use('oldName')('a')).toBe('kept');
+    expect(needs.each('beforeGone').map((fn) => fn('a'))).toEqual([['1'], ['2']]);
+  });
+
+  it('reads slots from the moment the composition says it has filled them', () => {
+    const needs = define('t-marked');
+    const undo = uncomposeNeedsForTests();
+    try {
+      expect(caught(() => needs.use('oldName'))).toBeInstanceOf(NeedsNotComposedError);
+      markNeedsComposed();
+      expect(needsComposed()).toBe(true);
+      expect(needs.use('oldName')('a')).toBeNull();
+    } finally {
+      undo();
+    }
   });
 });

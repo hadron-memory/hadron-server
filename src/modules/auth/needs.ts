@@ -4,7 +4,8 @@
  *
  * `auth` is at the bottom of the memory layer and imports no module above it. Where it has to ask one, it declares
  * the question here as a slot, and the composition (`src/composition/hooks.ts`) fills the slot. Both slots are
- * optional: a deployment without the module that fills one gets the stated default.
+ * optional: a deployment without the module that fills one gets the stated default. A process that reads a slot
+ * without having loaded the composition gets no default; it is refused (`NeedsNotComposedError`).
  *
  * | Slot | What `auth` asks | Filled by | When nothing fills it |
  * |---|---|---|---|

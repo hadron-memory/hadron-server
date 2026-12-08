@@ -25,7 +25,8 @@
  */
 import { PrismaClient } from '../src/generated/prisma/index.js';
 // The composition fills what `auth` asks of the modules above it (a reserved handle prefix, an organization's old
-// name; `src/modules/auth/needs.ts`). The server gets it through its resolver map; this script asks for it itself.
+// name; `src/modules/auth/needs.ts`). The server loads it at its start; a script that reads one of those slots loads
+// it itself, or the slot refuses the read (`NeedsNotComposedError`). This script validates a handle, which reads one.
 import '../src/composition/hooks.js';
 import {
   mintBootstrapToken,

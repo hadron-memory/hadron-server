@@ -5,9 +5,10 @@
  * Holds what the two slots' contract states and the doors rest on: which module fills which slot, that a filled slot answers as the direct call did before the slot existed
  * (the team tag prefix refuses a handle with its own code; an organization's old name resolves, a second claimant
  * makes it ambiguous, the caller's own liveness filter decides), and that a server with no filler (no module above
- * `auth`) reserves no handle and knows no old name.
+ * `auth`) reserves no handle and knows no old name. Last: a process that never loaded the composition reads neither
+ * slot, so those defaults are never the answer of a script that forgot it.
  */
-import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../shared/integrations/db/client.js';
 import { generateId } from '../../shared/lib/id.js';
 import { AmbiguousLegacyUrnError, OrganizationNotFoundError } from '../../shared/lib/entityRef/errors.js';
@@ -140,5 +141,35 @@ describe('organizationsOnceNamed', () => {
     restore = authNeeds.clearForTests();
     await expect(resolveOrgRef(db, `${tag}-unfilled-before.example`)).rejects.toBeInstanceOf(OrganizationNotFoundError);
     expect(await resolveOrgRef(db, renamed.urn)).toEqual({ id: renamed.id });
+  });
+});
+
+describe('a process that did not load the composition', () => {
+  afterEach(() => { vi.resetModules(); });
+
+  it('reads neither slot until it has loaded `composition/hooks.ts`, which fills them and then says so', async () => {
+    // A fresh copy of every module: what a script's own process has, with no test setup having stood in.
+    vi.resetModules();
+    const fresh = await import('../../shared/lib/needs.js');
+    const handles = await import('../../modules/auth/lib/userHandle.js');
+    const orgs = await import('../../modules/auth/lib/entityRef/orgRef.js');
+    const freshDb = (await import('../../shared/integrations/db/client.js')).db;
+    expect(fresh.needsComposed()).toBe(false);
+
+    let refusal: unknown;
+    try { handles.normalizeHandle('fine'); } catch (e) { refusal = e; }
+    expect(refusal).toBeInstanceOf(fresh.NeedsNotComposedError);
+    expect((refusal as { slot: string }).slot).toBe('auth.refuseReservedHandle');
+    // An old name is asked for only after the live name missed, so that is the lookup that is refused.
+    await expect(orgs.resolveOrgRef(freshDb, `hrn:org:${tag}-nobody.example`)).rejects.toMatchObject({
+      name: 'NeedsNotComposedError', slot: 'auth.organizationsOnceNamed',
+    });
+
+    await import('../hooks.js');
+    expect(fresh.needsComposed()).toBe(true);
+    expect(handles.normalizeHandle(' Fine ')).toBe('fine');
+    expect(refusalOf(() => handles.normalizeHandle('team.red')).code).toBe('USER_HANDLE_RESERVED_TEAM_PREFIX');
+    await expect(orgs.resolveOrgRef(freshDb, `hrn:org:${tag}-nobody.example`)).rejects.toMatchObject({ name: 'OrganizationNotFoundError' });
+    await freshDb.$disconnect();
   });
 });

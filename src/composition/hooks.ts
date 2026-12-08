@@ -28,6 +28,7 @@ import { platformOwnerRootRenamed, platformUsersMerged } from '../modules/platfo
 import { registerBeforeNodesMintedHandler } from '../modules/core/lib/hooks/nodeMint.js';
 import { specsBeforeNodesMinted } from '../modules/specs/api/graphql/schema/resolvers.specCorpus.js';
 import { authNeeds } from '../modules/auth/needs.js';
+import { markNeedsComposed } from '../shared/lib/needs.js';
 import { refuseReservedTeamHandle } from '../modules/platform/lib/teamTagSnapshot.js';
 import { organizationsOnceNamed } from '../modules/core/lib/urnAlias.js';
 
@@ -52,3 +53,7 @@ export function provideAuthNeeds(): void {
 }
 
 provideAuthNeeds();
+
+// Every register is filled: from here on a slot may be read (`shared/lib/needs.ts`). A process that never gets here
+// and reads a slot is refused, so an optional slot's default is never the answer of a script that forgot this file.
+markNeedsComposed();

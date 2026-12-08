@@ -14,6 +14,7 @@
  */
 import { registerOwnerRootRenamedHandler, registerUsersMergedHandler } from '../../modules/auth/lib/hooks/ownerRoot.js';
 import { authNeeds } from '../../modules/auth/needs.js';
+import { markNeedsComposed } from '../../shared/lib/needs.js';
 import { refuseReservedTeamHandle } from '../../modules/platform/lib/teamTagSnapshot.js';
 
 const handlers = () => import('../../modules/platform/lib/ownerRootHandlers.js');
@@ -29,3 +30,6 @@ const aliases = () => import('../../modules/core/lib/urnAlias.js');
 
 authNeeds.provide('refuseReservedHandle', 'platform', refuseReservedTeamHandle);
 authNeeds.provide('organizationsOnceNamed', 'core', async (db, lookupUrn, findLive) => (await aliases()).organizationsOnceNamed(db, lookupUrn, findLive));
+
+// The setup stands in for the composition, so it also says the registers are filled (`shared/lib/needs.ts`).
+markNeedsComposed();
