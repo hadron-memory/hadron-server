@@ -4,6 +4,7 @@ import { mkdirSync, rmSync, writeFileSync } from 'fs';
 import { stringify } from 'yaml';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb, createMintMarker, mintSpecsOf, createDbOrgAndGraph, makeTmpDir, writeFrontmatterNode, writeNodeFiles } from '../../../../shared/test/helpers.js';
+import { assertNoMintedSpecRemoval } from '../../../../modules/specs/lib/mintedSpecPermanence.js';
 import { splitGitArgv } from '../../../../shared/test/gitArgv.js';
 import { GIT_TRANSPORT_GUARD } from './execGit.js';
 import { syncGraphFromGithub, updateNodeFromGitSync, GitSyncTargetMovedError, describeSyncOutcome, type MemoryWithOrg } from './syncGraphFromGithub.js';
@@ -2910,7 +2911,9 @@ describe('#1468 — git sync pruning and minted specs', () => {
     return createMintMarker(db, dbGraphId, { mintedAt });
   };
 
-  it('keeps a minted spec whose file is gone, warns, and still prunes the rest', async () => {
+  // #6210, Holger on QDW (2026-12-07): "we can't block users from deleting their content". The automatic
+  // cleanup removes a minted spec whose file is gone; the direct doors keep refusing.
+  it('prunes a minted spec whose file is gone, like the rest, and logs it (QDW)', async () => {
     writeSpec('pas:010');
     writeSpec('pas:020');
     writeNote('notes');
@@ -2922,12 +2925,44 @@ describe('#1468 — git sync pruning and minted specs', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const result = await syncGraphFromGithub(makeGraph());
     expect(result.error).toBeUndefined();
-    expect(await liveLocs()).toEqual(['pas:010', 'pas:020']);
-    expect(warn).toHaveBeenCalledWith(expect.stringMatching(/kept 1 minted spec.*pas:010/));
+    expect(await liveLocs()).toEqual(['pas:020']);
+    // Hard-deleted, as the prune does with every repo-owned row: no tombstone is left at the address.
+    expect(await db.node.count({ where: { memoryId: dbGraphId, loc: { in: ['pas:010', 'notes'] } } })).toBe(0);
+    // The line names the minted spec and not the unminted note that went with it.
+    const lines = warn.mock.calls.map((c) => String(c[0])).filter((l) => l.includes('minted spec(s) whose file is gone'));
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toMatch(/removed 1 minted spec\(s\) whose file is gone from the repo .*: pas:010$/);
     warn.mockRestore();
   });
 
-  it("a kept minted spec's cross-memory edge does not refuse the prune", async () => {
+  it('the direct delete of that same minted spec is still refused (QDW changes only the prune)', async () => {
+    writeSpec('pas:010');
+    expect((await syncGraphFromGithub(makeGraph())).error).toBeUndefined();
+    await mintCorpus();
+    const spec = await db.node.findFirstOrThrow({ where: { memoryId: dbGraphId, loc: 'pas:010' } });
+    await expect(db.$transaction((tx) => assertNoMintedSpecRemoval(tx, dbGraphId, [spec.id], 'delete')))
+      .rejects.toMatchObject({ extensions: { code: 'SPEC_MINTED_PERMANENT' } });
+  });
+
+  it('a prune with no minted spec in it writes no such line', async () => {
+    writeSpec('pas:010');
+    writeSpec('pas:020');
+    writeNote('notes');
+    expect((await syncGraphFromGithub(makeGraph())).error).toBeUndefined();
+    await mintSpecsOf(db, dbGraphId);
+    writeSpec('pas:030');
+    expect((await syncGraphFromGithub(makeGraph())).error).toBeUndefined();
+
+    rmSync(join(repoRoot(), 'pas:030.md'));
+    rmSync(join(repoRoot(), 'notes.md'));
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    expect((await syncGraphFromGithub(makeGraph())).error).toBeUndefined();
+    expect(await liveLocs()).toEqual(['pas:010', 'pas:020']);
+    expect(warn.mock.calls.map((c) => String(c[0])).filter((l) => l.includes('minted spec'))).toEqual([]);
+    warn.mockRestore();
+  });
+
+  it("a minted spec's cross-memory edge refuses the prune, as any pruned node's does, and nothing is removed", async () => {
     writeSpec('pas:010');
     writeNote('notes');
     expect((await syncGraphFromGithub(makeGraph())).error).toBeUndefined();
@@ -2942,9 +2977,11 @@ describe('#1468 — git sync pruning and minted specs', () => {
     rmSync(join(repoRoot(), 'pas:010.md'));
     rmSync(join(repoRoot(), 'notes.md'));
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    expect((await syncGraphFromGithub(makeGraph())).error).toBeUndefined();
+    expect((await syncGraphFromGithub(makeGraph())).error).toMatch(/Git sync cleanup refused: 1 edge\(s\) bridge nodes selected for hard-delete to another memory/);
+    // Refused before the line is written, and rolled back whole.
+    expect(warn.mock.calls.map((c) => String(c[0])).filter((l) => l.includes('minted spec(s) whose file is gone'))).toEqual([]);
     warn.mockRestore();
-    expect(await liveLocs()).toEqual(['pas:010']);
+    expect(await liveLocs()).toEqual(['notes', 'pas:010']);
   });
 
   it('keeps the spec marker when a file drops it from a minted spec, and applies the rest (#4403)', async () => {
