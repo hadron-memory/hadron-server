@@ -15,7 +15,7 @@ import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import {
   ADMIN, ANA, anaWithEverything, APP, APP_MEMORY, ANA_SYSTEM, BO, BO_IN_ANAS_APP, BO_KNOWLEDGE, holdAgainstRecording, person, PERSONAL,
-  recording, SHARED_ORG, SOLO_ORG, SOLO_ORG_2, TENANT,
+  recording, reverseRowOrder, SHARED_ORG, SOLO_ORG, SOLO_ORG_2, TENANT,
 } from '../../test/deletionRecording.js';
 import { deleteUserAccount, SoleOrgOwnerError } from './deleteUser.js';
 
@@ -43,6 +43,28 @@ describe('account deletion sends the same operations in the same order as before
     expect(await db.memory.findMany({ where: { id: { in: [APP_MEMORY, PERSONAL, TENANT, ANA_SYSTEM] } } })).toEqual([]);
     expect(await db.memory.findUnique({ where: { id: BO_IN_ANAS_APP } })).not.toBeNull();
     expect(await db.memory.findUnique({ where: { id: BO_KNOWLEDGE } })).not.toBeNull();
+  });
+
+  it('the same recording when the database returns the rows in the opposite order (a set of ids is written sorted)', async () => {
+    await anaWithEverything();
+    // Rows did move: two organizations, three memberships and five memories among them.
+    expect(await reverseRowOrder()).toBeGreaterThanOrEqual(10);
+    const { client, lines } = recording();
+    await deleteUserAccount(client, { targetUserId: ANA, actorUserId: ANA });
+    holdAgainstRecording('everything', lines);
+  });
+
+  // Not while recording: there the comparison writes the file instead.
+  it.skipIf(process.env.HADRON_RECORD_DELETION_ORDER === '1')('a sequence that differs fails, naming the first operation that does', async () => {
+    await person(ANA, 'ana6153');
+    const { client, lines } = recording();
+    await deleteUserAccount(client, { targetUserId: ANA, actorUserId: ANA });
+    // Two neighbours that differ, swapped: the first of them is named.
+    const i = lines.findIndex((line, k) => k >= 10 && line !== lines[k + 1]);
+    const swapped = [...lines]; [swapped[i], swapped[i + 1]] = [swapped[i + 1], swapped[i]];
+    expect(() => holdAgainstRecording('plain', swapped)).toThrow(`"plain": operation ${i + 1} differs from the recording (52 sent, 52 recorded)`);
+    expect(() => holdAgainstRecording('plain', lines.slice(0, -1))).toThrow(/operation 52 differs from the recording \(51 sent, 52 recorded\)/);
+    expect(() => holdAgainstRecording('plain', [...lines, 'User.count {}'])).toThrow(/operation 53 differs from the recording \(53 sent, 52 recorded\)/);
   });
 
   it('an administrator erasing another person, with a reason (the audit row and the notice)', async () => {

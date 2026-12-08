@@ -47,7 +47,12 @@ function plain(value: unknown, key = ''): unknown {
       .replace(/\b[0-9a-f]{32}\b/g, '<id>')
       .replace(/\b[0-9A-HJKMNP-TV-Z]{26}\b/g, '<id>');
   }
-  if (Array.isArray(value)) return value.map((v) => plain(v, key));
+  if (Array.isArray(value)) {
+    const items = value.map((v) => plain(v, key));
+    // The list of an `in` or `notIn` filter is a set: the deletion builds some of them from rows the database returned
+    // in no stated order, which differs from run to run. Written sorted, so only the order of OPERATIONS is recorded.
+    return (key === 'in' || key === 'notIn') && items.every((v) => typeof v === 'string') ? [...(items as string[])].sort() : items;
+  }
   if (value && typeof value === 'object') {
     const o = value as Record<string, unknown>;
     // A raw statement (`Prisma.sql`, or the tagged-template call's own arguments): its text with `?` for each value, then the values.
@@ -83,7 +88,13 @@ export function holdAgainstRecording(name: string, lines: string[]): void {
   const text = `${lines.join('\n')}\n`;
   if (RECORD) { mkdirSync(FIXTURES, { recursive: true }); writeFileSync(file, text); return; }
   expect(existsSync(file), `no recording for "${name}": see the head of this file`).toBe(true);
-  expect(text).toBe(readFileSync(file, 'utf8'));
+  const recorded = readFileSync(file, 'utf8');
+  if (text === recorded) return;
+  // Name the first operation that differs: the whole text is too long for a failure message to show where.
+  const want = recorded.split('\n');
+  const at = lines.findIndex((line, i) => line !== want[i]);
+  const i = at === -1 ? lines.length : at;
+  expect.fail(`"${name}": operation ${i + 1} differs from the recording (${lines.length} sent, ${want.length - 1} recorded).\n  recorded: ${(want[i] || '(none)').slice(0, 400)}\n  sent:     ${(lines[i] ?? '(none)').slice(0, 400)}`);
 }
 
 export async function person(userId: string, handle: string, roles: string[] = []): Promise<void> {
@@ -120,4 +131,24 @@ export async function anaWithEverything(): Promise<void> {
   await db.userApiKey.create({ data: { userId: ANA, id: id(41), keyHash: 'hash-6153', keyPreview: 'hdr_user_6153', oauthScopes: [] } as never });
   await db.exchangeConnection.create({ data: { id: id(42), organizationId: SHARED_ORG, userId: ANA, mailboxEmail: 'ana6153@example.test', provider: 'gmail', toolConnectionId: 'tool-6153' } as never });
   await db.quotaCounter.create({ data: { id: id(40), scopeKind: 'user', scopeId: ANA, action: 'run.start', window: 'day', limit: 5, resetAt: new Date(Date.now() + 86_400_000) } as never });
+}
+
+/**
+ * Reverse the order in which the database returns the fixture's rows when no order is asked for: a no-op update
+ * writes a new version of a row at the end of its table. A database a whole test run has used returns rows in an
+ * order of its own, and the recording must not depend on it.
+ */
+export async function reverseRowOrder(): Promise<number> {
+  let moved = 0;
+  for (const [table, column] of [
+    ['users', 'id'], ['organizations', 'id'], ['org_members', 'created_at'], ['apps', 'id'], ['agents', 'id'],
+    ['app_members', 'created_at'], ['memories', 'id'], ['memory_members', 'created_at'], ['secrets', 'id'],
+  ] as const) {
+    const [{ n }] = await db.$queryRawUnsafe<Array<{ n: number }>>(`SELECT count(*)::int AS n FROM ${table}`);
+    // From the last row but one down to the first: each moves behind the ones moved before it.
+    for (let k = n - 2; k >= 0; k--) {
+      moved += await db.$executeRawUnsafe(`UPDATE ${table} t SET ${column} = t.${column} WHERE t.ctid = (SELECT ctid FROM ${table} ORDER BY ctid OFFSET ${k} LIMIT 1)`);
+    }
+  }
+  return moved;
 }
