@@ -387,6 +387,7 @@ src/modules/auth/lib/ownerLimits/errors.ts	auth
 src/modules/auth/lib/ownerLimits/gate.ts	auth
 src/modules/auth/lib/ownerLimits/gate5009.test.ts	auth
 src/modules/auth/lib/ownerLimits/keys.ts	auth
+src/modules/auth/lib/ownerLimits/lockKeys6153.test.ts	auth
 src/modules/auth/lib/ownerLimits/nodeRaces5015.test.ts	auth
 src/modules/auth/lib/ownerLimits/nodeTotals.ts	auth
 src/modules/auth/lib/ownerLimits/nodeTotals5078.test.ts	auth
@@ -1163,6 +1164,7 @@ src/modules/core/lib/includes/writeIncludes.ts	core
 src/modules/core/lib/includes/writeNodeCoreIncludes.test.ts	core
 src/modules/core/lib/literalLocPrefix.ts	core
 src/modules/core/lib/lockAcquisitionOrder.test.ts	core
+src/modules/core/lib/lockSetOfCore6153.test.ts	core
 src/modules/core/lib/memoryDataView.test.ts	core
 src/modules/core/lib/memoryDataView.ts	core
 src/modules/core/lib/memoryLocSegments.ts	core
@@ -1303,6 +1305,8 @@ src/modules/core/lib/tsvUnclosedComment5137.test.ts	core
 src/modules/core/lib/urnAlias.pagination.test.ts	core
 src/modules/core/lib/urnAlias.test.ts	core
 src/modules/core/lib/urnAlias.ts	core
+src/shared/lib/lockSet.test.ts	shared
+src/shared/lib/lockSet.ts	shared
 src/shared/lib/needs.test.ts	shared
 src/shared/lib/needs.ts	shared
 src/shared/lib/urnEmit.action2610.test.ts	shared

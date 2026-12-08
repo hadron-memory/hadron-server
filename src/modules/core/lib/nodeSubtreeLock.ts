@@ -45,6 +45,7 @@
 // being deleted without passing through these create paths. Coordinating move
 // is a tracked follow-up.
 import type { Prisma } from '../../../generated/prisma/index.js';
+import { acquireAdvisoryKeySet } from '../../../shared/lib/lockSet.js';
 // Spec 049 §2 S4 — the protected-loc gate every lock helper enforces.
 import { assertLocWritable, type ProtectedSource } from './protectedLoc.js';
 
@@ -97,37 +98,9 @@ export function compareLockKeys(a: LockKey, b: LockKey): number {
  * keys**, which is what `ensureChannelWithRoot` already does.
  */
 export async function acquireLockSet(tx: Prisma.TransactionClient, keys: LockKey[]): Promise<void> {
-  const seen = new Set<string>();
-  const unique: LockKey[] = [];
-  for (const k of keys) {
-    // `\0` as the separator, written as the ESCAPE and not the raw byte: a NUL
-    // cannot occur in a memory id or a loc, so the composite key is unambiguous
-    // where a `:` or a space would not be — but a literal NUL in a source file
-    // makes grep skip the whole file, which `noLiteralNulBytes.test.ts` fails on.
-    const id = `${k.memoryId}\0${k.loc}`;
-    if (seen.has(id)) continue;
-    seen.add(id);
-    unique.push(k);
-  }
-  if (unique.length === 0) return;
-  if (unique.length === 1) {
-    // Preserve the single-key path: no resolution round trip is needed.
-    const k = unique[0];
-    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${k.memoryId}), hashtext(${k.loc}))`;
-    return;
-  }
-  // #1214: resolve the COMPLETE set in one round trip. Input-space ordering
-  // cannot prevent a collision X=Y from inverting against an intervening Z.
-  const resolved = await tx.$queryRaw<Array<{ h1: number; h2: number }>>`
-    SELECT hashtext(k."memoryId") AS h1, hashtext(k.loc) AS h2
-    FROM jsonb_to_recordset(${JSON.stringify(unique)}::jsonb) AS k("memoryId" text, loc text)`;
-  const actual = new Map(resolved.map((k) => [`${k.h1},${k.h2}`, k]));
-  const ordered = [...actual.values()].sort((a, b) => a.h1 - b.h1 || a.h2 - b.h2);
-  // One AWAITED statement per distinct pair. An ORDER BY beside the lock
-  // function does not constrain its evaluation order, nor does Promise.all.
-  for (const k of ordered) {
-    await tx.$executeRaw`SELECT pg_advisory_xact_lock(${k.h1}::int, ${k.h2}::int)`;
-  }
+  // The deduping, the resolved-key order and the statements are the general lock set's (#6153): `core` only says
+  // that its two parts are a memory id and a loc.
+  await acquireAdvisoryKeySet(tx, keys.map((k) => ({ domain: k.memoryId, key: k.loc })));
 }
 
 /**
