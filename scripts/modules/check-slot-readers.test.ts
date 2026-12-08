@@ -94,7 +94,7 @@ describe('an entry point that can reach a reader', () => {
   });
 });
 
-describe('a read of a slot, however the register is reached (LOCAL review of hadron-server#6273)', () => {
+describe('a read of a slot, however the register is reached', () => {
   it('through a namespace import of the register\'s file', () => {
     const r = reach({ 'scripts/a.ts': "import * as needs from '../src/modules/core/needs.js';\nawait needs.coreNeeds.use('ask')();\n" });
     expect(r.readers).toContain('scripts/a.ts#<top>');
@@ -145,12 +145,24 @@ describe('what counts as loading the composition: only an import that is really 
     expect(through("import '../src/composition/hooks.js';\nexport const ready = true;\n")).toEqual([true]);
     expect(through("import { type Marker } from '../src/composition/hooks.js';\nexport const ready = true;\nexport type M = Marker;\n")).toEqual([false]);
     expect(through("export * from '../src/composition/hooks.js';\nexport const ready = true;\n")).toEqual([true]);
+    expect(through("export { provideAll } from '../src/composition/hooks.js';\nexport const ready = true;\n")).toEqual([true]);
+    expect(through("export type { Marker } from '../src/composition/hooks.js';\nexport const ready = true;\n")).toEqual([false]);
+    expect(through("export { type Marker } from '../src/composition/hooks.js';\nexport const ready = true;\n")).toEqual([false]);
+  });
+
+  it('a JavaScript file is not compiled, so an import it never uses still runs', () => {
+    const r = reach({
+      ...WITH_EXPORT,
+      'scripts/a.mjs': "import { provideAll } from '../src/composition/hooks.js';\nimport { removeMemory } from '../src/modules/core/lib/door.js';\nawait removeMemory();\n",
+    });
+    expect(r.reaching.map((x) => [x.entry, x.composed])).toEqual([['scripts/a.mjs', true]]);
   });
 });
 
+const READ_AT_TOP = "import { removeMemory } from './modules/core/lib/door.js';\nawait removeMemory();\n";
+
 describe('the files the repository itself launches are entry points', () => {
-  const MAIN = { 'src/main.ts': READ_AT_TOP(), 'src/tool.ts': READ_AT_TOP(), 'src/built.ts': READ_AT_TOP(), 'src/mentioned.ts': READ_AT_TOP() };
-  function READ_AT_TOP() { return "import { removeMemory } from './modules/core/lib/door.js';\nawait removeMemory();\n"; }
+  const MAIN = { 'src/main.ts': READ_AT_TOP, 'src/tool.ts': READ_AT_TOP, 'src/built.ts': READ_AT_TOP, 'src/mentioned.ts': READ_AT_TOP };
 
   it('a file handed to tsx or node in package.json, a Dockerfile, a shell script or a workflow; dist/x.js is src/x.ts', () => {
     const r = reach({
@@ -169,10 +181,38 @@ describe('the files the repository itself launches are entry points', () => {
     const r = reach({
       'src/main.ts': "import './composition/hooks.js';\nimport { removeMemory } from './modules/core/lib/door.js';\nawait removeMemory();\n",
       'Dockerfile': 'FROM node\nCMD ["node", "--import", "tsx", "src/main.ts"]\n',
-      'package.json': JSON.stringify({ scripts: { dev: 'tsx src/main.ts' } }),
     });
     expect(r.launched).toEqual(['src/main.ts']);
     expect(r.reaching.map((x) => [x.entry, x.composed])).toEqual([['src/main.ts', true]]);
+  });
+
+  // Each launcher below is the only one in its tree: no package.json script names the same file.
+  it.each([
+    ['CMD in exec form', 'FROM node:22\nCMD ["node", "dist/main.js"]\n'],
+    ['ENTRYPOINT in exec form', 'FROM node:22\nENTRYPOINT ["node","--enable-source-maps","dist/main.js"]\n'],
+    ['ENTRYPOINT with the file in CMD', 'FROM node:22\nENTRYPOINT ["node"]\nCMD ["dist/main.js"]\n'],
+    ['a later stage, after a line continuation', 'FROM node:22 AS build\nCMD ["true"]\nFROM node:22\nENTRYPOINT [ \\\n  "node" ]\nCMD [ "dist/main.js" ]\n'],
+  ])('a Dockerfile %s launches its file, and a launched reader that does not load the composition fails the check', (_, dockerfile) => {
+    const r = reach({ 'src/main.ts': READ_AT_TOP, 'Dockerfile': dockerfile });
+    expect(r.launched).toEqual(['src/main.ts']);
+    expect(r.uncomposed).toEqual(['src/main.ts']);
+  });
+
+  it('an ENTRYPOINT of one stage is not read with the CMD of another', () => {
+    const r = reach({ 'src/main.ts': READ_AT_TOP, 'Dockerfile': 'FROM node:22 AS build\nENTRYPOINT ["node"]\nFROM node:22\nCMD ["dist/main.js"]\n' });
+    expect(r.launched).toEqual([]);
+  });
+
+  it('a compose file\'s command, in YAML flow form', () => {
+    const r = reach({ 'src/main.ts': READ_AT_TOP, 'docker-compose.yaml': 'services:\n  api:\n    image: node:22\n    command: [node, dist/main.js]\n' });
+    expect(r.launched).toEqual(['src/main.ts']);
+    expect(r.uncomposed).toEqual(['src/main.ts']);
+  });
+
+  it('a launch target that names no file of the tree is returned, not dropped', () => {
+    const r = reach({ 'package.json': JSON.stringify({ scripts: { start: 'node dist/gone.js', tool: 'tsx scripts/missing.ts' } }) });
+    expect(r.launched).toEqual([]);
+    expect(r.unresolved).toEqual([{ surface: 'package.json', target: 'dist/gone.js' }, { surface: 'package.json', target: 'scripts/missing.ts' }]);
   });
 });
 
@@ -200,5 +240,27 @@ describe('an entry point that cannot reach a reader is left alone', () => {
     expect(loaded.reaching).toEqual([]);
     const mentioned = reach({ 'scripts/a.ts': "import { coreNeeds } from '../src/modules/core/needs.js';\nconsole.log(typeof coreNeeds);\n" });
     expect(mentioned.uncomposed).toEqual(['scripts/a.ts']);
+  });
+});
+
+describe('a default export', () => {
+  it('is reached through a default import, whether it is a named function or an expression', () => {
+    const fn = reach({
+      'src/modules/core/lib/run.ts': "import { assertMayRemove } from './removal.js';\nexport default async function run() { await assertMayRemove(); }\n",
+      'scripts/a.ts': "import run from '../src/modules/core/lib/run.js';\nawait run();\n",
+    });
+    expect(fn.uncomposed).toEqual(['scripts/a.ts']);
+    const expr = reach({
+      'src/modules/core/lib/run.ts': "import { assertMayRemove } from './removal.js';\nexport default { go: () => assertMayRemove() };\n",
+      'scripts/a.ts': "import runner from '../src/modules/core/lib/run.js';\nawait runner.go();\n",
+    });
+    expect(expr.uncomposed).toEqual(['scripts/a.ts']);
+  });
+});
+
+describe('a tree whose files can be imported by another name than a relative path', () => {
+  it('is refused: an alias would hide imports from the check', () => {
+    expect(() => reach({ 'package.json': JSON.stringify({ imports: { '#lib/*': './src/*' } }) })).toThrow(/imports. map/);
+    expect(() => reach({ 'tsconfig.json': JSON.stringify({ compilerOptions: { paths: { '@/*': ['src/*'] } } }) })).toThrow(/sets `paths`/);
   });
 });

@@ -32,8 +32,15 @@
 //
 // ENTRY POINTS, beyond `scripts/` and `prisma/` and the files of `src/` that ask whether they are the process's
 // entry: every file the repository itself launches. Those are read off the launch surfaces as text (`package.json`,
-// `Dockerfile*`, the shell scripts under `scripts/`, the workflows): a file handed to `tsx` or `node` there, with
-// `dist/x.js` read as `src/x.ts`. The server's own entry (`src/composition/index.ts`) is one of them.
+// `Dockerfile*` and compose files at the root or under `scripts/`, the shell scripts under `scripts/`, the workflows):
+// a file handed to `tsx` or `node` there, in shell form or as an array (a Dockerfile's exec form, with a stage's
+// ENTRYPOINT read before its CMD; a YAML flow sequence), with `dist/x.js` read as `src/x.ts`. A launched path that
+// names no file of the tree fails the check rather than being dropped. The server's own entry
+// (`src/composition/index.ts`) is one of them.
+//
+// ONLY RELATIVE SPECIFIERS ARE FOLLOWED. The check refuses to read a tree that sets `paths` in a tsconfig or an
+// `imports` map in package.json, since an import through either would be invisible to it. A JavaScript file is not
+// compiled, so every import in it counts as executed.
 import { readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { posix, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -52,6 +59,7 @@ const SOURCE = /\.(ts|mts|cts|mjs|cjs|js)$/;
 const NOT_A_READ = new Set(['provide', 'providers', 'unfilled', 'clearForTests']);
 const COMPOSITION = 'src/composition/hooks.ts';
 const ENTRY_GUARD = /isProcessEntry\(|import\.meta\.url\s*===|process\.argv\[1\]|isMainModule|require\.main\s*===/;
+const JS_FILE = /\.(mjs|cjs|js)$/;
 const isTest = (f) => /\.test\.(ts|mts|cts|mjs|cjs|js)$/.test(f);
 
 /**
@@ -59,7 +67,7 @@ const isTest = (f) => /\.test\.(ts|mts|cts|mjs|cjs|js)$/.test(f);
  * the composition.
  *
  * @returns {{ registers: string[], readers: string[], entries: string[],
- *   launched: string[], reaching: Array<{ entry: string, composed: boolean, path: string[] }>, uncomposed: string[] }}
+ *   launched: string[], unresolved: Array<{ surface: string, target: string }>, reaching: Array<{ entry: string, composed: boolean, path: string[] }>, uncomposed: string[] }}
  */
 export function slotReach(root) {
   if (!ts) throw new Error('the `typescript` package is not installed (run `pnpm install`): the check reads files with its parser');
@@ -72,6 +80,7 @@ export function slotReach(root) {
   };
   for (const r of ROOTS) { try { if (statSync(join(root, r)).isDirectory()) walk(r); } catch { /* a tree without that folder */ } }
   const fileSet = new Set(files);
+  refuseAliases(root);
   const resolve = (from, spec) => {
     if (!spec.startsWith('.')) return null;
     const base = posix.normalize(posix.join(posix.dirname(from), spec));
@@ -79,10 +88,16 @@ export function slotReach(root) {
     return null;
   };
   const texts = new Map(files.map((f) => [f, readFileSync(join(root, f), 'utf8')]));
-  const asts = new Map(files.map((f) => [f, ts.createSourceFile(f, texts.get(f), ts.ScriptTarget.Latest, true, /\.(mjs|cjs|js)$/.test(f) ? ts.ScriptKind.JS : ts.ScriptKind.TS)]));
+  const asts = new Map(files.map((f) => [f, ts.createSourceFile(f, texts.get(f), ts.ScriptTarget.Latest, true, JS_FILE.test(f) ? ts.ScriptKind.JS : ts.ScriptKind.TS)]));
 
   const declNames = (st) => {
-    if (ts.isFunctionDeclaration(st) || ts.isClassDeclaration(st) || ts.isEnumDeclaration(st)) return [st.name ? st.name.text : 'default'];
+    if (ts.isFunctionDeclaration(st) || ts.isClassDeclaration(st) || ts.isEnumDeclaration(st)) {
+      const isDefault = (ts.getModifiers?.(st) ?? []).some((m) => m.kind === ts.SyntaxKind.DefaultKeyword);
+      if (!st.name) return ['default'];
+      return isDefault ? [st.name.text, 'default'] : [st.name.text];
+    }
+    // `export default <expression>`: the declaration `default`.
+    if (ts.isExportAssignment(st) && !st.isExportEquals) return ['default'];
     if (ts.isVariableStatement(st)) {
       const out = [];
       const add = (n) => { if (ts.isIdentifier(n)) out.push(n.text); else for (const el of n.elements) if (!ts.isOmittedExpression(el)) add(el.name); };
@@ -122,6 +137,8 @@ export function slotReach(root) {
         }
         const tgt = resolve(f, st.moduleSpecifier.text);
         if (!tgt) continue;
+        // `export { type A, type B } from` re-exports no value, and the compiler erases it as it does such an import.
+        if (st.exportClause && ts.isNamedExports(st.exportClause) && st.exportClause.elements.length > 0 && st.exportClause.elements.every((el) => el.isTypeOnly)) continue;
         I.loads.add(tgt); I.statics.add(tgt);
         if (!st.exportClause) I.stars.push(tgt);
         else if (ts.isNamedExports(st.exportClause)) for (const el of st.exportClause.elements) I.reexp.set(el.name.text, [tgt, (el.propertyName ?? el.name).text]);
@@ -217,24 +234,11 @@ export function slotReach(root) {
 
   // What a file really executes: a bare import, a re-export, or an import of which a name is used as a value. (A test
   // file's uses are not read above; a test is never an entry point nor on the way to the composition.)
-  for (const I of info.values()) for (const imp of I.imports) if (imp.bare || imp.locals.some((l) => I.used.has(l))) I.statics.add(imp.tgt);
+  // A JavaScript file is not compiled, so every import in it runs.
+  for (const [f, I] of info) for (const imp of I.imports) if (imp.bare || JS_FILE.test(f) || imp.locals.some((l) => I.used.has(l))) I.statics.add(imp.tgt);
 
   // The files the repository itself launches, read off its launch surfaces as text.
-  const launched = new Set();
-  const surfaces = ['package.json'];
-  const listed = (dir, test) => { try { return readdirSync(join(root, dir)).filter(test).map((n) => (dir === '.' ? n : `${dir}/${n}`)); } catch { return []; } };
-  surfaces.push(...listed('.', (n) => n.startsWith('Dockerfile')), ...listed('.github/workflows', (n) => /\.ya?ml$/.test(n)));
-  const shells = (dir) => { for (const e of (() => { try { return readdirSync(join(root, dir), { withFileTypes: true }); } catch { return []; } })()) { if (e.isDirectory()) { if (!SKIP_DIRS.has(e.name)) shells(`${dir}/${e.name}`); } else if (e.name.endsWith('.sh')) surfaces.push(`${dir}/${e.name}`); } };
-  shells('scripts');
-  for (const surface of surfaces) {
-    let text;
-    try { text = readFileSync(join(root, surface), 'utf8'); } catch { continue; }
-    // `tsx <file>`, `tsx watch <file>`, `node [flags] <file>`: a file handed to a runner, not a path a filter mentions.
-    for (const m of text.matchAll(/\b(?:tsx|node)\b(?:\s+(?:watch|--?[\w-]+(?:[= ][^\s"']+)?))*\s+["']?((?:src|scripts|prisma|dist)\/[\w./-]+\.(?:ts|mts|cts|mjs|cjs|js))\b/g)) {
-      const named = m[1].startsWith('dist/') ? m[1].replace(/^dist\//, 'src/').replace(/\.js$/, '.ts') : m[1];
-      if (fileSet.has(named)) launched.add(named);
-    }
-  }
+  const { launched, unresolved } = launchedFiles(root, fileSet);
 
   const entries = files.filter((f) => !isTest(f) && (f.startsWith('scripts/') || f.startsWith('prisma/') || launched.has(f) || ENTRY_GUARD.test(texts.get(f)))).sort();
   const composedBy = (entry) => {
@@ -268,9 +272,96 @@ export function slotReach(root) {
     readers: [...readers].sort(),
     entries,
     launched: [...launched].sort(),
+    unresolved,
     reaching,
     uncomposed: reaching.filter((r) => !r.composed).map((r) => r.entry),
   };
+}
+
+/**
+ * Only relative specifiers are followed. A tree that can also reach its own files by another name (`paths` in a
+ * tsconfig, an `imports` map in package.json) would hide imports from the check, so it refuses to read one.
+ */
+function refuseAliases(root) {
+  const json = (f) => { try { return JSON.parse(readFileSync(join(root, f), 'utf8')); } catch { return null; } };
+  const pkg = json('package.json');
+  if (pkg && pkg.imports) throw new Error('package.json has an `imports` map: the check follows only relative specifiers, so it would miss imports through it');
+  for (const f of readdirSync(root).filter((n) => /^tsconfig.*\.json$/.test(n))) {
+    // A tsconfig may hold comments; strip whole-line ones before parsing, and refuse on a mention if it still does not parse.
+    const text = readFileSync(join(root, f), 'utf8');
+    let cfg = null;
+    try { cfg = JSON.parse(text.replace(/^\s*\/\/.*$/gm, '')); } catch { if (/"paths"\s*:/.test(text)) cfg = { compilerOptions: { paths: true } }; }
+    if (cfg?.compilerOptions?.paths) throw new Error(`${f} sets \`paths\`: the check follows only relative specifiers, so it would miss imports through them`);
+  }
+}
+
+/**
+ * A command written as an array, as a Dockerfile's exec form (`CMD ["node", "dist/main.js"]`) or a YAML flow sequence
+ * (`command: [node, src/x.ts]`), rewritten as the words it runs, so the launch pattern reads it like a shell line.
+ */
+const ARRAY = /\[((?:\s*(?:"(?:[^"\\\n]|\\.)*"|'[^'\n]*'|[^\s,"'[\]]+)\s*,)*\s*(?:"(?:[^"\\\n]|\\.)*"|'[^'\n]*'|[^\s,"'[\]]+)\s*)\]/g;
+const WORD = /"((?:[^"\\\n]|\\.)*)"|'([^'\n]*)'|([^\s,"'[\]]+)/g;
+const arrayWords = (body) => [...body.matchAll(WORD)].map((w) => (w[1] !== undefined ? JSON.parse(`"${w[1]}"`) : w[2] ?? w[3]));
+const flattenArrays = (text) => text.replace(ARRAY, (_, body) => arrayWords(body).join(' '));
+
+/**
+ * A Dockerfile runs its ENTRYPOINT with its CMD as the arguments, so `ENTRYPOINT ["node"]` with `CMD ["dist/x.js"]`
+ * launches `dist/x.js`. Per build stage, each CMD is also read after the stage's ENTRYPOINT, and the ENTRYPOINT after
+ * the stage's last CMD.
+ */
+function dockerfileCommands(text) {
+  const out = [];
+  let entry = '';
+  let cmd = '';
+  const flush = () => { if (entry && cmd) out.push(`${entry} ${cmd}`); };
+  for (const line of text.replace(/\\\r?\n/g, ' ').split(/\r?\n/)) {
+    const m = /^\s*(FROM|ENTRYPOINT|CMD)\b\s*(.*)$/i.exec(line);
+    if (!m) continue;
+    const kind = m[1].toUpperCase();
+    if (kind === 'FROM') { flush(); entry = ''; cmd = ''; continue; }
+    const words = flattenArrays(m[2]);
+    if (kind === 'ENTRYPOINT') entry = words; else cmd = words;
+  }
+  flush();
+  return out.join('\n');
+}
+
+// `tsx <file>`, `tsx watch <file>`, `node [flags] <file>`: a file handed to a runner, not a path a filter mentions.
+const LAUNCH = /\b(?:tsx|node)\b(?:\s+(?:watch|--?[\w-]+(?:[= ][^\s"']+)?))*\s+["']?((?:src|scripts|prisma|dist)\/[\w./-]+\.(?:ts|mts|cts|mjs|cjs|js))\b/g;
+
+/**
+ * The files the repository itself launches: a file handed to `tsx` or `node` in `package.json`, a `Dockerfile*`, a
+ * compose file, a workflow or a shell script under `scripts/`, with `dist/x.js` read as `src/x.ts` (tsconfig's
+ * `rootDir` is `src`). A target that names no file of the tree is returned in `unresolved`, never dropped.
+ */
+export function launchedFiles(root, fileSet) {
+  const surfaces = ['package.json'];
+  const listed = (dir, test) => { try { return readdirSync(join(root, dir)).filter(test).map((n) => (dir === '.' ? n : `${dir}/${n}`)); } catch { return []; } };
+  const isCompose = (n) => /compose[\w.-]*\.ya?ml$/.test(n);
+  surfaces.push(...listed('.', (n) => n.startsWith('Dockerfile') || isCompose(n)), ...listed('.github/workflows', (n) => /\.ya?ml$/.test(n)));
+  const walk = (dir) => {
+    let ents = [];
+    try { ents = readdirSync(join(root, dir), { withFileTypes: true }); } catch { return; }
+    for (const e of ents) {
+      if (e.isDirectory()) { if (!SKIP_DIRS.has(e.name)) walk(`${dir}/${e.name}`); }
+      else if (e.name.endsWith('.sh') || e.name.startsWith('Dockerfile') || isCompose(e.name)) surfaces.push(`${dir}/${e.name}`);
+    }
+  };
+  walk('scripts');
+  const launched = new Set();
+  const unresolved = [];
+  for (const surface of surfaces) {
+    let text;
+    try { text = readFileSync(join(root, surface), 'utf8'); } catch { continue; }
+    const base = surface.split('/').pop();
+    const read = base.startsWith('Dockerfile') ? `${flattenArrays(text)}\n${dockerfileCommands(text)}` : flattenArrays(text);
+    for (const m of read.matchAll(LAUNCH)) {
+      const named = m[1].startsWith('dist/') ? m[1].replace(/^dist\//, 'src/').replace(/\.js$/, '.ts') : m[1];
+      if (fileSet.has(named)) launched.add(named);
+      else if (!unresolved.some((u) => u.surface === surface && u.target === m[1])) unresolved.push({ surface, target: m[1] });
+    }
+  }
+  return { launched, unresolved };
 }
 
 function main(argv) {
@@ -278,6 +369,13 @@ function main(argv) {
   const found = slotReach(root);
   if (argv.includes('--list')) for (const r of found.reaching) console.log(`${r.composed ? 'composed  ' : 'UNCOMPOSED'} ${r.entry}\n   ${r.path.join('\n   ')}`);
   console.log(`Slot readers: ${found.registers.length} register(s), ${found.readers.length} reader(s), ${found.entries.length} entry points, ${found.reaching.length} can reach a reader.`);
+  if (argv.includes('--list')) for (const f of found.launched) console.log(`launched   ${f}`);
+  if (found.unresolved.length) {
+    console.error('\nThese launch commands name a file that is not in the tree (a dist/ path is read as src/ with .ts):\n');
+    for (const u of found.unresolved) console.error(`  ${u.surface}: ${u.target}`);
+    console.error('\nFix the command or the path; the check cannot tell whether such a file reads a slot.');
+    process.exitCode = 1;
+  }
   if (found.uncomposed.length === 0) { console.log('Every entry point that can read a slot loads the composition.'); return; }
   console.error('\nThese entry points can read a slot and do not load the composition by a static import:\n');
   for (const r of found.reaching.filter((x) => !x.composed)) console.error(`  ${r.entry}\n     ${r.path.join('\n     ')}`);
