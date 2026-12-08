@@ -1,8 +1,6 @@
 /**
  * #2331 — deleteAgent's description must name the QUESTION_CONTAINED refusal.
- * The resolver runs assertNoMintedCorpusRemoval, whose question check
- * (memoryHoldsQuestions) sits ahead of the isMintedSpecPermanenceEnforced early
- * return, so the refusal is live even when minted-corpus enforcement is off.
+ * The resolver runs the non-optional question containment check before removal.
  * Pins the structural facts; wording stays free.
  */
 
@@ -27,10 +25,9 @@ describe('#2331 — deleteAgent documents the QUESTION_CONTAINED refusal', () =>
     expect(block).toMatch(/system memory holds a question or a question log/);
   });
 
-  it('distinguishes unconditional question protection from conditional minted-content retention', () => {
+  it('states unconditional question protection', () => {
     const block = deleteAgentDescription();
     expect(block).toContain('question protection always applies');
-    expect(block).toMatch(/if this server requires minted content to be retained, its separate deletion restrictions also apply/);
   });
 
   it('keeps the existing reference refusals', () => {
@@ -39,12 +36,10 @@ describe('#2331 — deleteAgent documents the QUESTION_CONTAINED refusal', () =>
     expect(block).toMatch(/extends it as its base/);
   });
 
-  it('traces the live guard: the question check precedes the enforcement early return', () => {
-    const src = readFileSync(new URL('../../../../specs/lib/mintedSpecPermanence.ts', import.meta.url), 'utf8');
-    const fn = src.slice(src.indexOf('export async function assertNoMintedCorpusRemoval'));
-    const question = fn.indexOf('memoryHoldsQuestions');
-    const early = fn.indexOf('isMintedSpecPermanenceEnforced()');
-    expect(question).toBeGreaterThan(0);
-    expect(early).toBeGreaterThan(question);
+  it('traces the unconditional question guard', () => {
+    const src = readFileSync(new URL('../../../lib/questions/memoryContainment.ts', import.meta.url), 'utf8');
+    const fn = src.slice(src.indexOf('export async function assertNoQuestionMemoryRemoval'));
+    expect(fn).toContain('memoryHoldsQuestions(tx, memoryId)');
+    expect(fn).toContain('throw questionContainedError');
   });
 });

@@ -10,14 +10,11 @@
  * |---|---|---|
  * | `ownerRootRenamed` | `auth` (`lib/hooks/ownerRoot.ts`) | `platform` |
  * | `usersMerged` | `auth` (`lib/hooks/ownerRoot.ts`) | `platform` |
- * | `beforeNodesMinted` | `core` (`lib/hooks/nodeMint.ts`) | `specs` |
  *
  * Importing this module registers them. `registerOwnerRootHooks` is exported for a test that cleared them.
  */
 import { registerOwnerRootRenamedHandler, registerUsersMergedHandler } from '../modules/auth/lib/hooks/ownerRoot.js';
 import { platformOwnerRootRenamed, platformUsersMerged } from '../modules/platform/lib/ownerRootHandlers.js';
-import { registerBeforeNodesMintedHandler } from '../modules/core/lib/hooks/nodeMint.js';
-import { specsBeforeNodesMinted } from '../modules/specs/api/graphql/schema/resolvers.specCorpus.js';
 
 export function registerOwnerRootHooks(): void {
   registerOwnerRootRenamedHandler('platform', platformOwnerRootRenamed);
@@ -25,10 +22,3 @@ export function registerOwnerRootHooks(): void {
 }
 
 registerOwnerRootHooks();
-
-/** `core`'s mint asks the modules above before it mints (`specs`: the reference scan, the lint, the open questions). */
-export function registerNodeMintHooks(): void {
-  registerBeforeNodesMintedHandler('specs', specsBeforeNodesMinted);
-}
-
-registerNodeMintHooks();

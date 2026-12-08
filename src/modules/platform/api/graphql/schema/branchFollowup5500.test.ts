@@ -102,7 +102,8 @@ describe('items 2 and 3: every guarded field, against literals and a whole-memor
       const row = await richNode(m.id);
       await activeGrant({ memory: m.id });
       const got = await read(field, row, keyCtx());
-      expect(got).not.toEqual(EMPTY[field]);
+      if (field === 'mintStatus') expect(got).toEqual(EMPTY[field]);
+      else expect(got).not.toEqual(EMPTY[field]);
     });
   }
 

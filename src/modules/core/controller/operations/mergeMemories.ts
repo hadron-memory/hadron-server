@@ -10,11 +10,7 @@ import { COMMENT_NODE_TYPE } from '../../lib/comments/index.js';
 import { hardDeleteThreadsOfTargets } from '../../lib/comments/lifecycle.js';
 import { carryThreadsInTx, preflightMergeComments, refuseLiveThreadsOnFold } from '../../lib/comments/merge.js';
 import { assertBatchMutable, assertMemoryBulkMutable, assertNoProtectedReach } from '../../lib/bulkMutationGate.js';
-import {
-  assertNoMintedCorpusRemoval,
-  assertNoMintedSpecRemoval,
-  preflightNoMintedCorpusRemoval,
-} from '../../../specs/lib/mintedSpecPermanence.js';
+import { assertNoQuestionMemoryRemoval } from '../../../platform/lib/questions/memoryContainment.js';
 import { lockMemoriesForChannelChange, lockMemoryForChannelChange } from '../../../platform/lib/channels.js';
 import { requireNodeHeadroom, sameMemoryOwner } from '../../../auth/lib/ownerLimits/nodes.js';
 import { computeContentHash } from '../../lib/contentHash.js';
@@ -36,9 +32,7 @@ import { validateNodeAgainstSchema, NodeSchemaViolation } from '../../lib/valida
 import { normalizeObjectType } from '../../lib/enforceNodeSchema.js';
 import type { MemorySchema } from '../../lib/memorySchema.js';
 import { acquireLockSet } from '../../lib/nodeSubtreeLock.js';
-import { recordUrnRename } from '../../lib/urnAlias.js';
-import { safeNodeUrnV2 } from '../../../../shared/lib/urnEmit.js';
-import { placeholderFillPatch } from '../../lib/corpusMintState.js';
+import { placeholderFillPatch } from '../../lib/placeholder.js';
 import { isPrismaClientError, REDACTED_DB_ERROR_MESSAGE } from '../../../../shared/lib/prismaErrors.js';
 import { deletePendingEdgesTargetingNodes, reconcilePendingEdgeCounts } from '../../lib/pendingEdgePromotion.js';
 
@@ -401,12 +395,6 @@ async function runMerge(
   // before any batch commits.
   await assertNoBootPromptMergeCollisions(db, sourceMemoryId, targetMemoryId);
   await preflightMergeComments(db, sourceMemoryId, targetMemoryId);
-  // #1468 — every source node leaves the source memory (relocated, or folded
-  // and deleted) and the source memory is then deleted: a mint-stamped source
-  // corpus holding a spec cannot be merged away. Fail fast here; each batch
-  // and the final disposition re-check under their own locks.
-  await preflightNoMintedCorpusRemoval(db, sourceMemoryId, 'merge out of its corpus', { includeTombstones: false });
-
   // #1684 — a target TOMBSTONE at an address this merge would move into.
   // Classification below matches live rows only (a tombstone is no fold
   // counterpart), but the unique index is total, so a node at such a loc can
@@ -569,12 +557,12 @@ async function runMerge(
           for (const id of [...ids].sort()) {
             await tx.$queryRaw`SELECT id FROM nodes WHERE id = ${id} FOR UPDATE`;
           }
-          const memoryUrns = await lockMergeMemoryRows(tx);
+          await lockMergeMemoryRows(tx);
           rows = await tx.node.findMany({
             where: { id: { in: ids }, memoryId: sourceMemoryId, deletedAt: null },
           });
           // #1468 — authoritative for this batch, under its node + memory locks.
-          await assertNoMintedSpecRemoval(tx, sourceMemoryId, rows.map((r) => r.id), 'merge out of its corpus');
+
           for (const row of rows) {
             if (row.loc !== classifiedLocById.get(row.id)) {
               throw new Error(`merge source node ${row.id} moved during classification; retry the merge`);
@@ -620,32 +608,12 @@ async function runMerge(
             throw new Error('a merge source node was deleted during the merge; retry the merge');
           }
           // The held Memory rows also pin both URNs against a concurrent rename.
-          const sourceUrn = memoryUrns.get(sourceMemoryId)!;
-          const targetUrn = memoryUrns.get(targetMemoryId)!;
-          // #1448, per node since #1591: relocating an UNMINTED node leaves no
-          // alias, exactly like a move — its number was never published. The
-          // rows were read under their locks above, and a concurrent mint
-          // fences the memory row held here, so the answer cannot change
-          // mid-batch. A placeholder may relocate anywhere: it stays unminted,
-          // and the target's mint refuses while it remains.
+          // Ordinary node relocations do not publish new aliases (#6252).
           for (const row of rows) {
             await createNodeRevision(
               tx,
               buildNodeRevisionSnapshot(row, editor, { changes: ['memoryId'] }),
             );
-            // cor:urn:030:01 — this stable node ID changes its composed URN.
-            // Record the old address beside the write in this bounded tx;
-            // folded/deleted identities never reach this relocation loop.
-            // The mirror root has loc='' and no round-trippable v2 node URN.
-            if (row.loc && row.mintedAt !== null) {
-              await recordUrnRename(tx, {
-                entityType: 'NODE',
-                entityId: row.id,
-                oldUrn: safeNodeUrnV2(sourceUrn, row.loc).slice('hrn:node:'.length),
-                newUrn: safeNodeUrnV2(targetUrn, row.loc).slice('hrn:node:'.length),
-                createdBy: actorId,
-              });
-            }
             await tx.node.update({
               where: { id: row.id },
               data: {
@@ -767,7 +735,7 @@ async function runMerge(
       }
       await lockMergeMemoryRows(tx);
       // #1468 — the folded source rows are deleted below: authoritative here.
-      await assertNoMintedSpecRemoval(tx, sourceMemoryId, srcRows.map((r) => r.id), 'merge out of its corpus');
+
       // #2043 — boot-prompt guard on the node-locked source+target rows BEFORE reconciliation
       // mints any revision; the post-read check below covers rows re-read after it.
       await assertNoBootPromptRows(tx, foldIds, 'merge');
@@ -1064,7 +1032,7 @@ async function runMerge(
       await lockMergeMemoryRows(tx, 'delete-source', false);
       await assertNoProtectedReach(tx, sourceMemoryId, 'all', 'delete');
       // #1468 — the source memory's deletion: whatever the batches left.
-      await assertNoMintedCorpusRemoval(tx, sourceMemoryId, 'merge out of its corpus', { includeTombstones: false });
+      await assertNoQuestionMemoryRemoval(tx, sourceMemoryId, 'merge out of its corpus');
       const deletedAt = new Date();
       await tx.memory.update({ where: { id: sourceMemoryId }, data: { deletedAt } });
       // #5124: a merge does not move files, so the source memory's files are deleted with it, at the same instant.

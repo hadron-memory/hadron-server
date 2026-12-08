@@ -33,12 +33,7 @@ const nodeUrn = (loc: string) => `hrn:node:${graph.urn}:${loc}`;
 const aliasesFor = (nodeId: string) => db.urnAlias.findMany({
   where: { entityType: 'NODE', entityId: nodeId },
 });
-/**
- * #1591: only a MINTED node's old address is published, so only its moves
- * leave an alias. In production every pre-#1591 node was backfilled as
- * minted; here, mark what each sync produced minted, so these tests keep
- * pinning how published addresses survive a rewrite.
- */
+/** Retain historical mint records to prove they no longer create sync aliases. */
 async function syncAndPublish(target: MemoryWithOrg) {
   const result = await syncGraphFromGithub(target);
   await db.node.updateMany({
@@ -75,7 +70,7 @@ afterEach(() => {
 });
 
 describe('#1404 Git-sync node aliases', () => {
-  it('resolves an old full URN after an id-first file rename', async () => {
+  it('does not publish an old full URN after an id-first file rename', async () => {
     const id = 'aaaa1404000000000000000000000006';
     file('original', id);
     expect((await syncAndPublish(graph)).error).toBeUndefined();
@@ -84,10 +79,10 @@ describe('#1404 Git-sync node aliases', () => {
     expect((await syncAndPublish(graph)).error).toBeUndefined();
 
     expect((await db.node.findUniqueOrThrow({ where: { id } })).loc).toBe('renamed');
-    expect(await resolveNodeRef(db, nodeUrn('original'))).toEqual({ id });
+    await expect(resolveNodeRef(db, nodeUrn('original'))).rejects.toThrow();
   });
 
-  it('records an old address when one file moves with the same node id', async () => {
+  it('does not record an old address when one file moves with the same node id', async () => {
     const id = 'aaaa1404000000000000000000000001';
     file('old', id);
     expect((await syncAndPublish(graph)).error).toBeUndefined();
@@ -97,13 +92,13 @@ describe('#1404 Git-sync node aliases', () => {
     expect((await syncAndPublish(graph)).error).toBeUndefined();
 
     expect(await db.node.findUniqueOrThrow({ where: { id } })).toMatchObject({ loc: 'new' });
-    expect((await aliasesFor(id)).map((a) => a.urn)).toEqual([`${graph.urn}:old`]);
-    expect(await resolveNodeRef(db, nodeUrn('old'))).toEqual({ id });
+    expect(await aliasesFor(id)).toEqual([]);
+    await expect(resolveNodeRef(db, nodeUrn('old'))).rejects.toThrow();
     expect((await syncAndPublish(graph)).error).toBeUndefined();
-    expect(await aliasesFor(id)).toHaveLength(1);
+    expect(await aliasesFor(id)).toHaveLength(0);
   });
 
-  it('records pre-sync addresses in a swap, while each live address names its new occupant', async () => {
+  it('leaves no aliases in a swap, while each live address names its new occupant', async () => {
     const a = 'aaaa1404000000000000000000000002';
     const b = 'bbbb1404000000000000000000000003';
     file('a', a);
@@ -116,8 +111,8 @@ describe('#1404 Git-sync node aliases', () => {
 
     expect((await syncAndPublish(graph)).error).toBeUndefined();
 
-    expect((await aliasesFor(a)).map((alias) => alias.urn)).toEqual([`${graph.urn}:a`]);
-    expect((await aliasesFor(b)).map((alias) => alias.urn)).toEqual([`${graph.urn}:b`]);
+    expect(await aliasesFor(a)).toEqual([]);
+    expect(await aliasesFor(b)).toEqual([]);
     expect(await resolveNodeRef(db, nodeUrn('a'))).toEqual({ id: b });
     expect(await resolveNodeRef(db, nodeUrn('b'))).toEqual({ id: a });
   });
@@ -146,7 +141,7 @@ describe('#1404 Git-sync node aliases', () => {
     expect(await aliasesFor(copy.id)).toEqual([]);
   });
 
-  it('aliases the mover but not an occupant pruned after parking', async () => {
+  it('does not alias the mover or the occupant pruned after parking', async () => {
     const mover = 'aaaa1404000000000000000000000007';
     const occupant = 'bbbb1404000000000000000000000008';
     file('a', mover);
@@ -158,11 +153,11 @@ describe('#1404 Git-sync node aliases', () => {
 
     expect((await syncAndPublish(graph)).error).toBeUndefined();
     expect(await db.node.findUnique({ where: { id: occupant } })).toBeNull();
-    expect((await aliasesFor(mover)).map((alias) => alias.urn)).toEqual([`${graph.urn}:a`]);
+    expect(await aliasesFor(mover)).toEqual([]);
     expect(await aliasesFor(occupant)).toEqual([]);
   });
 
-  it('uses the locked memory URN even when the caller supplied an older snapshot', async () => {
+  it('does not create aliases when the caller supplied an older snapshot', async () => {
     const id = 'aaaa1404000000000000000000000009';
     file('old', id);
     expect((await syncAndPublish(graph)).error).toBeUndefined();
@@ -172,11 +167,11 @@ describe('#1404 Git-sync node aliases', () => {
     file('new', id);
 
     expect((await syncAndPublish(graph)).error).toBeUndefined();
-    expect((await aliasesFor(id)).map((alias) => alias.urn)).toEqual([`${currentUrn}:old`]);
-    expect(await resolveNodeRef(db, `hrn:node:${currentUrn}:old`)).toEqual({ id });
+    expect(await aliasesFor(id)).toEqual([]);
+    await expect(resolveNodeRef(db, `hrn:node:${currentUrn}:old`)).rejects.toThrow();
   });
 
-  it('retains a published old address when its node moves into the mirror root', async () => {
+  it('does not publish an old address when a node moves into the mirror root', async () => {
     const id = 'aaaa1404000000000000000000000015';
     file('old', id);
     expect((await syncAndPublish(graph)).error).toBeUndefined();
@@ -185,8 +180,8 @@ describe('#1404 Git-sync node aliases', () => {
 
     expect((await syncAndPublish(graph)).error).toBeUndefined();
     expect(await db.node.findUniqueOrThrow({ where: { id } })).toMatchObject({ loc: 'test-repo' });
-    expect((await aliasesFor(id)).map((alias) => alias.urn)).toEqual([`${graph.urn}:old`]);
-    expect(await resolveNodeRef(db, nodeUrn('old'))).toEqual({ id });
+    expect(await aliasesFor(id)).toEqual([]);
+    await expect(resolveNodeRef(db, nodeUrn('old'))).rejects.toThrow();
   });
 
   // #1591: "a draft corpus's moves leave no alias" is now per node; see

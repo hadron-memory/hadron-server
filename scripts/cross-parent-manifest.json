@@ -219,13 +219,13 @@
     "DashboardWidgetData": "value",
     "SpecReference": "value",
     "SpecRenumberMove": "value",
-    "SpecRenumberRewrite": "value",
-    "SpecTextCitation": "value",
-    "SpecRenumberResult": "envelope",
     "SpecMintFinding": "value",
     "SpecOpenQuestion": "value",
     "SpecOpenQuestionGroup": "value",
     "SpecCorpusMintReport": "envelope",
+    "SpecRenumberRewrite": "value",
+    "SpecTextCitation": "value",
+    "SpecRenumberResult": "envelope",
     "AutomationFlowSummary": "value",
     "AutomationSummary": "value",
     "AutomationApproval": "value",
@@ -2072,8 +2072,9 @@
     },
     "SpecCorpusMintReport.unresolvedFeedback": {
       "class": "parent-implies-child",
-      "audience": "the report exists only in the mintMemoryNodes and mintSpecCorpus answers, after concealUnreadableDenial and mayMintNodes (memory write access); open-comment counts on nodes of that memory",
-      "resolver": "src/modules/core/api/graphql/schema/resolvers.nodeApproval.ts::mintMemoryNodes",
+      "audience": "none: the compatibility report has no root or field that returns it after #6252; the schema pin asserts this",
+      "resolver": "src/composition/api/graphql/schema/typeDefs.ts::type SpecCorpusMintReport",
+      "maskingTest": "src/modules/core/lib/mintRemoval6252.test.ts::retains the mint report types without an operation returning them",
       "target": "UnresolvedFeedback"
     },
     "StartImpersonationResult.session": {

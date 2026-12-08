@@ -274,7 +274,7 @@ const approvalText = (a: ApprovalLine): string => {
   return a.state === 'APPROVED' ? `APPROVED${rev}` : `CHANGED SINCE APPROVAL${rev}`;
 };
 
-const stateLine = (p: DocPart): string => `Approval: ${approvalText(p.approval)} · Mint: ${p.minted ? 'minted' : 'unminted'}`;
+const stateLine = (p: DocPart): string => `Approval: ${approvalText(p.approval)}`;
 
 /** A name that already leads with its citation as a whole word (not a longer loc like `fx:110:06x`) is not suffixed. */
 const heading = (p: DocPart): string => escapeUnterminatedHtml(p.name === p.loc || p.name.startsWith(`${p.loc} `) ? p.name : `${p.name} [${p.loc}]`);
@@ -308,7 +308,6 @@ export function renderSpecDocument(rawInput: DocInput): string {
   const readiness = [
     `${all.length} ${all.length === 1 ? 'spec' : 'specs'}`,
     `${all.filter((p) => p.approval.state === 'APPROVED').length} approved`,
-    `${all.filter((p) => p.minted).length} minted`,
     `${all.filter((p) => p.superseded).length} superseded`,
     openQuestions.length ? `open questions in ${openQuestions.join(', ')}` : 'no open questions',
   ].join(' · ');

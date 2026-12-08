@@ -1,13 +1,9 @@
-/**
- * #3587 (ruling 0220) — `restoreRevision` refuses, with nothing written, a snapshot that would drop `superseded`
- * from a minted spec, and its auto-save rolls back with any refused or failed restore. Real Postgres throughout.
- */
+/** #3587/#6252: restore atomicity and historically minted retired nodes. Real Postgres throughout. */
 import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb, createMintMarker } from '../../../../../shared/test/helpers.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
-import { snapshotTagsOf } from '../../../../specs/lib/restoreUnretireGuard.js';
 
 const M = resolvers.Mutation;
 let ctx: Context;
@@ -23,12 +19,6 @@ const restore = (revisionLoc: string, c: Context = ctx) => M.restoreRevision({},
 const MINT = new Date('2026-01-01T00:00:00Z');
 // chk_node_mint_complete wants the mint record whole: a backfilled one (no revision) is the simplest legal shape.
 const mintedFields = { mintedAt: MINT, mintedByInfo: 'backfill' };
-/** A full byte-level picture of everything a refused restore must leave alone. */
-const picture = async () => ({
-  nodes: await db.node.findMany({ where: { memoryId }, orderBy: { id: 'asc' } }),
-  edges: await db.edge.findMany({ where: { memoryId }, orderBy: { id: 'asc' } }),
-  nodeRevisions: await db.nodeRevision.count(),
-});
 async function refusal(p: Promise<unknown>) {
   try { await p; } catch (e: any) { return e; }
   throw new Error('expected a refusal');
@@ -45,50 +35,22 @@ beforeEach(async () => {
   memoryId = agent.systemMemoryId!;
 });
 
-describe('#3587 restore refuses to un-retire a minted spec', () => {
-  it('P1: retire after the snapshot, restore it: refused with the code, and nothing at all is written (no auto-save)', async () => {
+describe('#6252 restore permits historically minted specs', () => {
+  it('#6252 restores a snapshot over historically minted retired specs', async () => {
     await mk('specs:a', mintedFields);
     await mk('specs:b', mintedFields);
     const rev = await save();
     await db.node.updateMany({ where: { memoryId, loc: { in: ['specs:a', 'specs:b'] } }, data: { tags: ['superseded'], content: 'banner' } });
-    const before = await picture();
-    const revs = await revCount();
-    const e = await refusal(restore(rev));
-    expect(e.extensions).toMatchObject({ code: 'RESTORE_WOULD_UNRETIRE_SPEC', memoryId, locs: ['specs:a', 'specs:b'], count: 2 });
-    expect(e.message).toContain('nothing was written');
-    expect(await revCount()).toBe(revs);
-    expect(await picture()).toEqual(before);
+    await restore(rev);
+    expect((await rowOf('specs:a')).tags).toEqual([]);
+    expect((await rowOf('specs:b')).tags).toEqual([]);
   });
 
-  it('caps the named locs at 10 and counts them all', async () => {
-    for (let i = 0; i < 12; i++) await mk(`specs:s${String(i).padStart(2, '0')}`, mintedFields);
-    const rev = await save();
-    await db.node.updateMany({ where: { memoryId, loc: { startsWith: 'specs:s' } }, data: { tags: ['superseded'] } });
-    const e = await refusal(restore(rev));
-    expect(e.extensions.count).toBe(12);
-    expect(e.extensions.locs).toHaveLength(10);
-  });
 
-  it('P7: a minted retired spec that is TOMBSTONED now, revived by the snapshot without superseded, is refused', async () => {
-    await mk('specs:t', mintedFields);
-    const rev = await save();
-    await db.node.updateMany({ where: { memoryId, loc: 'specs:t' }, data: { tags: ['superseded'], deletedAt: new Date() } });
-    const before = await picture();
-    const e = await refusal(restore(rev));
-    expect(e.extensions).toMatchObject({ code: 'RESTORE_WOULD_UNRETIRE_SPEC', locs: ['specs:t'], count: 1 });
-    expect(await picture()).toEqual(before);
-  });
 
-  it('a snapshot entry with no tags field reads as [] and is refused', async () => {
-    await mk('specs:n', mintedFields);
-    const rev = await save();
-    const revRow = await rowOf(rev);
-    const data = revRow.data as any;
-    for (const n of data.snapshot.nodes) if (n.loc === 'specs:n') delete n.tags;
-    await db.node.update({ where: { id: revRow.id }, data: { data } });
-    await db.node.updateMany({ where: { memoryId, loc: 'specs:n' }, data: { tags: ['superseded'] } });
-    expect((await refusal(restore(rev))).extensions.code).toBe('RESTORE_WOULD_UNRETIRE_SPEC');
-  });
+
+
+
 
   it('P6 controls are not refused: never-minted retired, minted not retired, snapshot keeps superseded, omitted (tombstoned as today)', async () => {
     await mk('specs:draft');                                   // retired but never minted: the stated limit
@@ -122,32 +84,9 @@ describe('#3587 restore refuses to un-retire a minted spec', () => {
     expect((await rowOf('specs:c')).tags).toEqual([]);
   });
 
-  it('the guard does not depend on the #1591 permanence switch (it is off here)', async () => {
-    const { isMintedSpecPermanenceEnforced } = await import('../../../../specs/lib/mintedSpecPermanence.js');
-    expect(isMintedSpecPermanenceEnforced()).toBe(false);
-    await mk('specs:p', mintedFields);
-    const rev = await save();
-    await db.node.updateMany({ where: { memoryId, loc: 'specs:p' }, data: { tags: ['superseded'] } });
-    expect((await refusal(restore(rev))).extensions.code).toBe('RESTORE_WOULD_UNRETIRE_SPEC');
-  });
 
-  it('malformed snapshot tags are refused as malformed, not read as a substring', async () => {
-    await mk('specs:m', mintedFields);
-    const rev = await save();
-    const revRow = await rowOf(rev);
-    const data = revRow.data as any;
-    for (const n of data.snapshot.nodes) if (n.loc === 'specs:m') n.tags = 'superseded';
-    await db.node.update({ where: { id: revRow.id }, data: { data } });
-    const before = await picture();
-    const revs = await revCount();
-    const e = await refusal(restore(rev));
-    expect(e.message).toMatch(/malformed/);
-    expect(await revCount()).toBe(revs);
-    expect(await picture()).toEqual(before);
-    expect(() => snapshotTagsOf({ tags: 'superseded' })).toThrow();
-    expect(() => snapshotTagsOf({ tags: ['a', 1] })).toThrow();
-    expect(snapshotTagsOf({})).toEqual([]);
-  });
+
+
 
   it('P5: any failure after the auto-save rolls it back (a later guard throws; no revisions:rev-* row survives)', async () => {
     await mk('specs:x');
@@ -191,32 +130,7 @@ describe('#3587 concurrency (two real connections)', () => {
     throw new Error(`timed out waiting for ${what}`);
   }
 
-  it('P2b (leaf): a retirement holding the row; the restore waits on it under the check, then refuses and leaves nothing', async () => {
-    await mk('specs:r', mintedFields);
-    const rev = await save();
-    const revs = await revCount();
-    let release!: () => void;
-    const hold = new Promise<void>((r) => { release = r; });
-    let bPid = 0;
-    // B emulates writeNodeCore's order: the loc key, the row lock, then the tag update; it holds the transaction open.
-    const b = db.$transaction(async (tx) => {
-      bPid = (await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid() AS pid`)[0].pid;
-      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${memoryId}), hashtext(${'specs:r'}))`;
-      await tx.$queryRaw`SELECT id FROM nodes WHERE memory_id = ${memoryId} AND loc = 'specs:r' FOR UPDATE`;
-      await tx.node.updateMany({ where: { memoryId, loc: 'specs:r' }, data: { tags: ['superseded'] } });
-      await hold;
-    }, { timeout: 20_000 });
-    await waitFor(async () => bPid > 0 && (await db.$queryRaw<Array<{ n: bigint }>>`SELECT count(*) AS n FROM pg_locks WHERE pid = ${bPid}::int AND locktype = 'advisory'`)[0].n > 0n, 'B to hold its key');
-    const a = restore(rev).then(() => null, (e: any) => e);
-    await waitFor(async () => (await db.$queryRaw<Array<{ n: bigint }>>`
-      SELECT count(*) AS n FROM pg_locks WHERE NOT granted AND ${bPid}::int = ANY(pg_blocking_pids(pid))`)[0].n > 0n, 'the restore to wait on B');
-    release();
-    await b;
-    const e = await a;
-    expect(e?.extensions?.code).toBe('RESTORE_WOULD_UNRETIRE_SPEC');
-    expect(await revCount()).toBe(revs);
-    expect((await rowOf('specs:r')).tags).toEqual(['superseded']);
-  }, 30_000);
+
 
   it('P3 (ancestor key held first, not a retirement): a bare holder of the ancestor key makes the restore queue, then it proceeds, no deadlock; the B-first retirement is P3b', async () => {
     await mk('specs:p', mintedFields);
@@ -242,32 +156,7 @@ describe('#3587 concurrency (two real connections)', () => {
     await db.node.updateMany({ where: { memoryId, loc: 'specs:p' }, data: { tags: ['superseded'] } });
   }, 30_000);
 
-  it('P3b (ancestor topology, B-first retirement): B holds key(specs:p) and the row and retires it; the restore waits on the ADVISORY key, then refuses with nothing written (gate D1)', async () => {
-    await mk('specs:p', mintedFields);
-    await mk('specs:p:child');
-    const rev = await save();
-    const revs = await revCount();
-    let release!: () => void;
-    const hold = new Promise<void>((r) => { release = r; });
-    let bPid = 0;
-    const b = db.$transaction(async (tx) => {
-      bPid = (await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid() AS pid`)[0].pid;
-      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${memoryId}), hashtext(${'specs:p'}))`;
-      await tx.$queryRaw`SELECT id FROM nodes WHERE memory_id = ${memoryId} AND loc = 'specs:p' FOR UPDATE`;
-      await tx.node.updateMany({ where: { memoryId, loc: 'specs:p' }, data: { tags: ['superseded'] } });
-      await hold;
-    }, { timeout: 20_000 });
-    await waitFor(async () => bPid > 0 && (await db.$queryRaw<Array<{ n: bigint }>>`SELECT count(*) AS n FROM pg_locks WHERE pid = ${bPid}::int AND locktype = 'advisory'`)[0].n > 0n, 'B key');
-    const a = restore(rev).then(() => null, (e: any) => e);
-    await waitFor(async () => (await db.$queryRaw<Array<{ n: bigint }>>`
-      SELECT count(*) AS n FROM pg_locks WHERE NOT granted AND locktype = 'advisory' AND ${bPid}::int = ANY(pg_blocking_pids(pid))`)[0].n > 0n, 'restore to wait on the advisory key');
-    release();
-    await b;
-    const e = await a;
-    expect(e?.extensions?.code).toBe('RESTORE_WOULD_UNRETIRE_SPEC');
-    expect(await revCount()).toBe(revs);
-    expect((await rowOf('specs:p')).tags).toEqual(['superseded']);
-  }, 30_000);
+
 
   it('P4b (D6): a save waiting longer than Prisma\'s 5 s default behind a holder of the revisions key still succeeds with a distinct slot (35 s bound)', async () => {
     await mk('specs:w');
@@ -306,15 +195,7 @@ describe('#3587 concurrency (two real connections)', () => {
   }, 30_000);
 });
 
-describe('#3587 snapshot-side tag match', () => {
-  it('a snapshot holding only Superseded / superseded-by does not keep the tag, so restoring it over a live retirement is refused', async () => {
-    await mk('specs:s', { ...mintedFields, tags: ['Superseded', 'superseded-by'] });
-    const rev = await save();
-    await db.node.updateMany({ where: { memoryId, loc: 'specs:s' }, data: { tags: ['superseded'] } });
-    const e = await refusal(restore(rev));
-    expect(e?.extensions?.code).toBe('RESTORE_WOULD_UNRETIRE_SPEC');
-  });
-});
+
 
 describe('#3587 compiled boot prompt carve-out', () => {
   it('a minted, retired compiled boot prompt is not a retirement the guard judges: restoring a snapshot that lacks the tag succeeds and leaves the row byte-identical (cor:agt:040:12)', async () => {

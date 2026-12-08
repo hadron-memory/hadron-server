@@ -64,7 +64,6 @@ import { acquireLockSet, ancestorLocs, lockAncestorsForCreate, lockNodeForDelete
 import type { Prisma } from '../../../generated/prisma/index.js';
 import { normalizeObjectType } from './enforceNodeSchema.js';
 import { recordUrnRename } from './urnAlias.js';
-import { assertNoMintedSpecRemoval } from '../../specs/lib/mintedSpecPermanence.js';
 import { safeEdgeUrnV2, safeNodeUrnV2 } from '../../../shared/lib/urnEmit.js';
 import { UrnNotQualifiedError, UrnParseError, normalizeUrnForLookup } from '../../../shared/lib/urn.js';
 import { resolveNodeRef, isConcealedNodeRefAmbiguity, type NodeRefProjection } from './entityRef/nodeRef.js';
@@ -95,31 +94,6 @@ export class SubtreeMoveCollisionError extends Error {
     super(`A node already occupies loc "${loc}" in the destination memory.`);
     this.name = 'SubtreeMoveCollisionError';
   }
-}
-
-/**
- * #1591: the caller required an UNMINTED subtree (a renumber: draft rights are
- * per node, and a minted node's address was published), and some node of the
- * subtree is minted when read under this move's own locks. A mint that
- * commits between the caller's check and those locks is the race case: the
- * move refuses rather than renumber a minted node without an alias.
- */
-export class SubtreeMoveMintedError extends Error {
-  constructor(
-    public readonly memoryId: string,
-    public readonly locs: string[],
-  ) {
-    super(
-      `Refused: ${locs.slice(0, 10).map((l) => `"${l}"`).join(', ')}${locs.length > 10 ? ` (and ${locs.length - 10} more)` : ''} ` +
-        `${locs.length === 1 ? 'is' : 'are'} minted, so only an unminted node can be renumbered. Move it instead, which keeps its old address resolving.`,
-    );
-    this.name = 'SubtreeMoveMintedError';
-  }
-}
-
-/** #1591 — whether a locked node row is minted (full rows carry `mintedAt`). */
-function isMintedRow(n: SnapshotSourceNode): boolean {
-  return (n as SnapshotSourceNode & { mintedAt?: Date | null }).mintedAt != null;
 }
 
 /** The destination is inside the source's own subtree — a loc-prefix cycle. */
@@ -348,8 +322,6 @@ export async function moveNodeSubtree(
     renameSourceLeaf?: boolean;
     /** #1328 — what the rename is, in attestation terms. A rename without it is refused. */
     renameAuthoring?: AuthoringContext;
-    /** Refuse (SubtreeMoveMintedError) when any moved node is minted, read under this move's locks (#1591). */
-    requireUnminted?: boolean;
     /** Recheck caller write authority after both Memory rows are locked. */
     authorizeLockedMemory?: (memoryId: string) => Promise<void>;
     /**
@@ -443,12 +415,6 @@ export async function moveNodeSubtree(
   if (lockedIds.length !== reconcileIds.length || lockedIds.some((id, i) => id !== reconcileIds[i])) {
     throw new SubtreeMoveSourceChangedError(source.id);
   }
-  // #1468 — moving a spec OUT of a minted corpus removes it from the corpus.
-  // A same-memory move is a rename that keeps its UrnAlias, so it stays
-  // allowed. Rows and memory are already locked in the guard's order.
-  if (crossMemory) {
-    await assertNoMintedSpecRemoval(tx, srcMemoryId, lockedIds, 'move out of its corpus');
-  }
   const subtree: SnapshotSourceNode[] = [lockedSource, ...descendants];
   if (opts.principal) {
     await assertRoleWritersForNodes(tx, opts.principal, subtree, { from: srcMemoryId, to: destMemoryId }, { preview: opts.planOnly });
@@ -492,15 +458,6 @@ export async function moveNodeSubtree(
   });
   const blocker = occupants.find((o) => !movedIds.has(o.id));
   if (blocker) throw new SubtreeMoveCollisionError(blocker.loc, destMemoryId);
-
-  // #1591 — a caller that needs draft rights (renumber) re-decides them HERE,
-  // per node, under the locks, before anything moves (@codex P1, PR #1453).
-  // A placeholder may move anywhere: it is an unminted node, and the
-  // destination's mint refuses while it remains.
-  if (opts.requireUnminted) {
-    const minted = subtree.filter(isMintedRow).map((n) => n.loc).sort();
-    if (minted.length > 0) throw new SubtreeMoveMintedError(srcMemoryId, minted);
-  }
 
   // #1606 — a comment never moves on its own (cor:dmo:110:04): it follows its
   // target. A commented target crossing memories carries its threads in this
@@ -649,7 +606,8 @@ export async function moveNodeSubtree(
   const targetMemoryUrn = memoryUrns.get(destMemoryId)!;
   const aliasKey = (memoryUrn: string, loc: string) =>
     safeNodeUrnV2(memoryUrn, loc).slice('hrn:node:'.length);
-  const leavesAlias = new Set(subtree.filter(isMintedRow));
+  // #6252: historical mint records no longer grant an alias; register aliases remain independent.
+  const leavesAlias = new Set<SnapshotSourceNode>();
   if (leavesAlias.size < subtree.length) {
     const srcIsAgentSystemMemory = await tx.agent.findFirst({
       where: { systemMemoryId: srcMemoryId, deletedAt: null },
@@ -709,29 +667,9 @@ export async function moveNodeSubtree(
     };
   }
 
-  // cor:urn:030:01 — each moved row leaves a published address behind, even
-  // when its parent memory's stored URN never changes. Record every predecessor
-  // in this SAME transaction as the two-phase rebase. The shared alias helper
-  // normalizes and deduplicates repeat moves; the node-ref resolver applies
-  // live-address precedence and current-target liveness on lookup.
-  // The earlier NO KEY UPDATE locks pin both URNs against Memory rename and
-  // remain compatible with child-row FK KEY SHARE checks.
-  //
-  // #1448, per node since #1591: except for an UNMINTED node. A draft number
-  // was never published, so nothing outside can cite it; recording it would
-  // make two specs moved through the same number resolve as ambiguous, and
-  // keep draft-era numbers resolving after the mint. A minted node's address
-  // was published, so it leaves an alias behind wherever it moves.
-  //
-  // #2610: a register:<code> entry in a live Agent's system memory ALSO leaves
-  // its old address behind, minted or not. #1448's premise ("nothing outside
-  // can cite an unminted node") is about spec draft numbers and fails for
-  // entries the moment action URNs exist: the address is emitted on every read
-  // (`Node.actionUrn`) as soon as the entry does, and cor:urn:010:01 (Proposed,
-  // #2610) rules the old code never stops resolving. Scoped so #1448's spec
-  // behavior is untouched: only `register:` locs in the SOURCE memory when that
-  // memory is some live Agent's system memory — exactly the nodes an action URN
-  // can key on.
+  // #2610: register entries in a live Agent's system memory retain their
+  // action addresses. Other node moves create no alias (#6252). Record the
+  // register aliases in the same transaction as the rebase.
   for (const n of leavesAlias) {
     await recordUrnRename(tx, {
       entityType: 'NODE',

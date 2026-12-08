@@ -303,6 +303,7 @@ describe('#2064 full-scope §10 (Riana) — response and discovery boundaries', 
         updatedByUser: null });
       expect(out.commentSummary).toEqual({ comments: 0, openThreads: 0, oldestOpenThreadAt: null });
       expect(out.approvalStatus).toEqual({ state: 'NOT_APPLICABLE', approval: null });
+      expect(out.mintStatus).toEqual({ minted: false, mintedByInfo: null });
       // And it really was applied.
       expect((await db.node.findUniqueOrThrow({ where: { id: node.id } })).description).toBe('only-this');
     } finally { await server.stop(); }

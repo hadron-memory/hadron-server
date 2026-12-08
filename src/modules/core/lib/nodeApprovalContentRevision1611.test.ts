@@ -12,7 +12,6 @@ import { generateId } from '../../../shared/lib/id.js';
 import type { NodeApprovalState } from './nodeApproval.js';
 import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
 import { createTestableMcpServer } from '../../../composition/mcp/server.js';
-import { nodeMintMutations as specCorpusMintMutations } from '../api/graphql/schema/resolvers.nodeApproval.js';
 
 vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
   writeNodeToGit: vi.fn().mockResolvedValue(undefined),
@@ -64,7 +63,7 @@ describe('metadata-only revisions keep an approval (cor:dmo:120:04)', () => {
     ['alias', { alias: 'an-alias' }],
   ];
   for (const [label, input] of cases) {
-    it(`a ${label}-only revision leaves status, filters, verify and mint agreeing on APPROVED`, async () => {
+    it(`a ${label}-only revision leaves status, filters and verify agreeing on APPROVED`, async () => {
       const id = await approvedThen(input);
       const row = await rowOf(id);
       expect(row.revSeq).toBe(2); // the write really was a new revision
@@ -75,8 +74,6 @@ describe('metadata-only revisions keep an approval (cor:dmo:120:04)', () => {
       expect((await verify(id)).state).toBe('INTACT');
       expect(await filterLocs('APPROVED')).toEqual(['a:1']);
       expect(await filterLocs('SUPERSEDED')).toEqual([]);
-      const dry = await specCorpusMintMutations.mintMemoryNodes(null, { memoryRef: memory.id, dryRun: true }, as());
-      expect(dry.blockers.filter((b: { kind: string; loc: string }) => b.loc === 'a:1' && (b.kind === 'NOT_APPROVED' || b.kind === 'TAMPERED'))).toEqual([]);
     });
   }
 
@@ -99,17 +96,7 @@ describe('metadata-only revisions keep an approval (cor:dmo:120:04)', () => {
     expect((await verify(n.id)).state).toBe('INTACT');
   });
 
-  it('a real mint after metadata-only housekeeping succeeds and certifies the unchanged text', async () => {
-    const n = await node('a:1');
-    await resolvers.Mutation.approveMemoryNodes(null, { memoryRef: memory.id }, as());
-    await update(n.id, { tags: ['x'] });
-    const done = await specCorpusMintMutations.mintMemoryNodes(null, { memoryRef: memory.id, dryRun: false }, as());
-    expect(done.minted).toBe(true);
-    const row = await rowOf(n.id);
-    expect(row.mintedAt).not.toBeNull();
-    expect(row.approvedRevNo).toBe(1);
-    expect(row.mintedHash).toBe(row.approvalHash);
-  });
+
 });
 
 describe('hashed-field changes supersede (cor:dmo:120:01, 120:04)', () => {
@@ -214,8 +201,6 @@ describe('tampering stays TAMPERED, never relabeled (cor:dmo:120:05)', () => {
     expect((await verify(id)).state).toBe('TAMPERED');
     expect((await statusOf(id)).state).not.toBe('APPROVED');
     expect(await filterLocs('APPROVED')).toEqual([]);
-    const dry = await specCorpusMintMutations.mintMemoryNodes(null, { memoryRef: memory.id, dryRun: true }, as());
-    expect(dry.blockers.some((b: { kind: string; loc: string }) => b.kind === 'TAMPERED' && b.loc === 'a:1')).toBe(true);
   });
 
   it('a raw content change on a node whose current revision is approved reports TAMPERED', async () => {

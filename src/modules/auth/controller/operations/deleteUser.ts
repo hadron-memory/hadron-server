@@ -13,7 +13,7 @@ import { dispatchChatToolTeardown, type ChatToolTeardown } from '../../../platfo
 import { assertIssuerInvitationSnapshotFresh, revokeOrgInvitationsByIssuer } from '../../lib/auth/revokeOrgInvitations.js';
 import { AuthoritySnapshotStale, lockAuthorityAnchors } from '../../lib/auth/authorityAnchors.js';
 import { retryOnDeadlock, retryOnSerializationFailure } from '../../../../shared/lib/serializableRetry.js';
-import { assertNoMintedCorpusCascade } from '../../../specs/lib/mintedSpecPermanence.js';
+import { assertNoQuestionMemoryCascade } from '../../../platform/lib/questions/memoryContainment.js';
 import { endHeldGrants } from '../../../platform/lib/grants/departure.js';
 import {
   collectAssetKeysForMemories,
@@ -246,13 +246,8 @@ async function runDeletionTxn(
         await assertIssuerInvitationSnapshotFresh(tx, db, orgId, targetUserId);
       }
 
-      // #1468 (Holger, team chat): erasure never takes a mint-stamped corpus
-      // that still holds specs with it. Refused until the corpus is handed off,
-      // before any write in this transaction. The set is every memory the
-      // cascades below erase, the same set as the asset-key pass further down
-      // (keep them in step): the user's personal/private and user-owned
-      // memories, and the app-scoped memories of the user's own Apps,
-      // excluding foreign personal/private holdings retained by DX-C.
+      // Check question containment for every memory the cascades erase, the
+      // same set as the asset-key pass below; foreign strict-owner holdings stay.
       const foreignStrictOwner: Prisma.MemoryWhereInput = {
         class: { in: ['personal', 'private'] }, userId: { not: targetUserId },
       };
@@ -260,11 +255,10 @@ async function runDeletionTxn(
         where: { OR: [{ app: { ownerUserId: targetUserId } }, { userId: targetUserId }, { ownerUserId: targetUserId }], NOT: foreignStrictOwner },
         select: { id: true },
       });
-      await assertNoMintedCorpusCascade(
+      await assertNoQuestionMemoryCascade(
         tx,
         erasedMemories.map((m) => m.id),
         'erase the account that owns it; the corpus holding',
-        'Ask an administrator to transfer ownership of the corpus before erasing this account.',
       );
 
       // ── 1. Org memberships ──────────────────────────────────────────

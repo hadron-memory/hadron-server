@@ -46,6 +46,11 @@ const merge = (deleteSourceMem = false) => mergeMemoryGraph(db, { ownerLimitCall
   classifyPageSize: 2,
 });
 
+// Simulate aliases recorded before #6252; ordinary moves no longer publish them.
+const seedLegacyAlias = async (node: { id: string; memoryId: string; loc: string }, urn?: string) => {
+  const memory = await db.memory.findUniqueOrThrow({ where: { id: node.memoryId } });
+  await db.urnAlias.create({ data: { urn: urn ?? `${memory.urn}:${node.loc}`, entityType: 'NODE', entityId: node.id, reason: 'RENAME' } });
+};
 beforeEach(async () => {
   await cleanDb(db);
   const sourceOrg = await db.organization.create({
@@ -80,6 +85,7 @@ beforeEach(async () => {
 describe('#1404 mergeMemories node aliases', () => {
   it('resolves an old full URN after a same-id memory relocation', async () => {
     const node = await makeNode(source.id, 'old-address');
+    await seedLegacyAlias(node);
     const old = nodeUrn(source, node.loc);
     await merge();
 
@@ -88,9 +94,11 @@ describe('#1404 mergeMemories node aliases', () => {
     expect(await resolveNodeRef(db, old)).toEqual({ id: node.id });
   });
 
-  it('records every relocated identity, including a descendant, and resolves old read/write refs', async () => {
+  it('preserves historical aliases of relocated identities and resolves old read/write refs', async () => {
     const parent = await makeNode(source.id, 'folder');
+    await seedLegacyAlias(parent);
     const child = await makeNode(source.id, 'folder:child');
+    await seedLegacyAlias(child);
     const oldParent = nodeUrn(source, parent.loc);
     const oldChild = nodeUrn(source, child.loc);
 
@@ -130,6 +138,7 @@ describe('#1404 mergeMemories node aliases', () => {
 
   it('reads the source URN after a concurrent Memory rename commits', async () => {
     const node = await makeNode(source.id, 'renamed-memory');
+    await seedLegacyAlias(node, 'merge-alias-source.example:renamed:renamed-memory');
     const oldMemoryUrn = source.urn;
     const newMemoryUrn = 'merge-alias-source.example:renamed';
     let signalLocked!: () => void;
@@ -177,6 +186,7 @@ describe('#1404 mergeMemories node aliases', () => {
 
   it('uses the relocated target gate and gives a new live occupant precedence', async () => {
     const node = await makeNode(source.id, 'reused');
+    await seedLegacyAlias(node);
     const old = nodeUrn(source, node.loc);
     await merge();
 
@@ -186,12 +196,14 @@ describe('#1404 mergeMemories node aliases', () => {
       input: { ref: old, content: 'denied' },
     }, ctx(sourceReaderId))).rejects.toMatchObject({ extensions: { code: 'NODE_NOT_FOUND' } });
     const occupant = await makeNode(source.id, 'reused');
+    await seedLegacyAlias(occupant);
     expect(await resolveNodeRef(db, old)).toEqual({ id: occupant.id });
     expect((await resolvers.Query.node(null, { ref: old }, ctx()))?.id).toBe(occupant.id);
   });
 
   it('resolves the predecessor after the source memory is soft-deleted', async () => {
     const node = await makeNode(source.id, 'retained');
+    await seedLegacyAlias(node);
     const old = nodeUrn(source, node.loc);
     await merge(true);
 
@@ -204,6 +216,7 @@ describe('#1404 mergeMemories node aliases', () => {
 
   it('retains an address published before source Memory rename and later merge deletion', async () => {
     const node = await makeNode(source.id, 'older-prefix');
+    await seedLegacyAlias(node);
     const published = nodeUrn(source, node.loc);
     const renamedUrn = 'merge-alias-source.example:renamed-before-delete';
     await db.$transaction(async (tx) => {

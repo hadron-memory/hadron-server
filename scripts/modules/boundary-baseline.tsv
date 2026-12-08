@@ -21,8 +21,8 @@ import	src/modules/core/api/graphql/schema/resolvers.memoryConfigWarnings.ts	3
 import	src/modules/core/api/graphql/schema/resolvers.memoryDeleteAccess.ts	2
 import	src/modules/core/api/graphql/schema/resolvers.mutation.asset.ts	2
 import	src/modules/core/api/graphql/schema/resolvers.mutation.memory.ts	8
-import	src/modules/core/api/graphql/schema/resolvers.mutation.node.ts	13
-import	src/modules/core/api/graphql/schema/resolvers.nodeApproval.ts	6
+import	src/modules/core/api/graphql/schema/resolvers.mutation.node.ts	12
+import	src/modules/core/api/graphql/schema/resolvers.nodeApproval.ts	5
 import	src/modules/core/api/graphql/schema/resolvers.nodeAttribution.ts	2
 import	src/modules/core/api/graphql/schema/resolvers.nodeAuthoringCheck.ts	1
 import	src/modules/core/api/graphql/schema/resolvers.nodeBatchEdges.ts	1
@@ -37,7 +37,7 @@ import	src/modules/core/api/graphql/schema/signingKeyUse5815.ts	2
 import	src/modules/core/controller/operations/beginAssetUpload.ts	1
 import	src/modules/core/controller/operations/cloneMemory.ts	3
 import	src/modules/core/controller/operations/createNode.ts	1
-import	src/modules/core/controller/operations/extractParentNode.ts	3
+import	src/modules/core/controller/operations/extractParentNode.ts	2
 import	src/modules/core/controller/operations/mergeMemories.ts	4
 import	src/modules/core/jobs/cleanupAnonymousMemories.ts	1
 import	src/modules/core/jobs/embedNodes.ts	1
@@ -54,7 +54,7 @@ import	src/modules/core/lib/mintMemoryUrnV2.ts	1
 import	src/modules/core/lib/nodeApproval.ts	4
 import	src/modules/core/lib/nodeExport.ts	1
 import	src/modules/core/lib/nodeRevisionSnapshot.ts	3
-import	src/modules/core/lib/nodeSubtreeMove.ts	3
+import	src/modules/core/lib/nodeSubtreeMove.ts	2
 import	src/modules/core/lib/retrieval/defaultNodeTypes.ts	1
 import	src/modules/core/lib/scopes.ts	4
 import	src/modules/core/lib/sessionKeyCache.ts	1
@@ -72,7 +72,6 @@ import	src/modules/platform/api/graphql/schema/resolvers.agentClonedFrom.ts	1
 import	src/modules/platform/api/graphql/schema/resolvers.agentExtendedBy.ts	1
 import	src/modules/platform/api/graphql/schema/resolvers.appKeyScope.ts	6
 import	src/modules/platform/api/graphql/schema/resolvers.appProperties.ts	3
-import	src/modules/platform/api/graphql/schema/resolvers.channel.ts	1
 import	src/modules/platform/api/graphql/schema/resolvers.dashboard.ts	2
 import	src/modules/platform/api/graphql/schema/resolvers.grant.ts	3
 import	src/modules/platform/api/graphql/schema/resolvers.grantActions.ts	1
@@ -81,11 +80,9 @@ import	src/modules/platform/api/graphql/schema/resolvers.grantSigning.ts	1
 import	src/modules/platform/api/graphql/schema/resolvers.helpers.agentInstall.ts	1
 import	src/modules/platform/api/graphql/schema/resolvers.inheritedNode.ts	1
 import	src/modules/platform/api/graphql/schema/resolvers.instruction.ts	2
-import	src/modules/platform/api/graphql/schema/resolvers.mutation.agent.ts	1
-import	src/modules/platform/api/graphql/schema/resolvers.mutation.app.ts	4
-import	src/modules/platform/api/graphql/schema/resolvers.mutation.appMemory.ts	1
-import	src/modules/platform/api/graphql/schema/resolvers.mutation.chat.ts	3
-import	src/modules/platform/api/graphql/schema/resolvers.mutation.session.ts	11
+import	src/modules/platform/api/graphql/schema/resolvers.mutation.app.ts	3
+import	src/modules/platform/api/graphql/schema/resolvers.mutation.chat.ts	2
+import	src/modules/platform/api/graphql/schema/resolvers.mutation.session.ts	9
 import	src/modules/platform/api/graphql/schema/resolvers.query.agent.ts	3
 import	src/modules/platform/api/graphql/schema/resolvers.query.app.ts	2
 import	src/modules/platform/api/graphql/schema/resolvers.query.chat.ts	1
@@ -103,23 +100,19 @@ import	src/modules/platform/jobs/appRunDeps.ts	2
 import	src/modules/platform/jobs/appRuns.ts	4
 import	src/modules/platform/jobs/backfillChannels.ts	1
 import	src/modules/platform/lib/agentClone/blockers.ts	1
-import	src/modules/platform/lib/agentClone/cloneAgent.ts	1
 import	src/modules/platform/lib/agentSkeleton.ts	1
-import	src/modules/platform/lib/agentSystemMemory.ts	1
 import	src/modules/platform/lib/aiConfig.ts	1
 import	src/modules/platform/lib/appProperties.ts	1
 import	src/modules/platform/lib/auth/workerRead.ts	1
 import	src/modules/platform/lib/channelReadState.ts	1
-import	src/modules/platform/lib/channels.ts	2
+import	src/modules/platform/lib/channels.ts	1
 import	src/modules/platform/lib/global-search/entities.ts	1
 import	src/modules/platform/lib/grants/agentInstallDeparture.ts	1
 import	src/modules/platform/lib/grants/issuers.ts	1
 import	src/modules/platform/lib/grants/terms.ts	1
 import	src/modules/platform/lib/mcpNamedSession.ts	1
 import	src/modules/platform/lib/mcpSessionState.ts	1
-import	src/modules/platform/lib/mergeOwnerNamespacedUrns.ts	1
 import	src/modules/platform/lib/ownWorkerSessions.ts	1
-import	src/modules/platform/lib/ownerUrnRename.ts	1
 import	src/modules/platform/lib/questions/render.ts	1
 import	src/modules/platform/lib/runner/runAiConfig.ts	1
 import	src/modules/platform/lib/runner/runAuthoring.ts	1
@@ -165,8 +158,6 @@ import	src/modules/specs/api/graphql/schema/resolvers.mutation.retireSpec.ts	1
 import	src/modules/specs/api/graphql/schema/resolvers.searchReplaceSpec.ts	2
 import	src/modules/specs/api/graphql/schema/resolvers.specCorpus.ts	1
 import	src/modules/specs/api/graphql/schema/resolvers.specDocument.ts	1
-import	src/modules/specs/lib/mintedSpecPermanence.ts	1
-import	src/modules/specs/lib/restoreUnretireGuard.ts	1
 import	src/modules/team/api/graphql/schema/resolvers.hostOperation.ts	1
 import	src/modules/team/api/graphql/schema/resolvers.teamWork.ts	1
 import	src/modules/team/mcp/stopSignalTools.ts	4
@@ -185,7 +176,7 @@ import	src/shared/test/mergeConsent.ts	1
 import	src/shared/test/startServerFixture.ts	1
 import	src/shared/test/stopLanes.ts	1
 import	src/tools/gh/api/graphql/schema/resolvers.mutation.gitMirror.ts	1
-import	src/tools/gh/integrations/github/syncGraphFromGithub.ts	5
+import	src/tools/gh/integrations/github/syncGraphFromGithub.ts	4
 import	src/tools/gh/lib/runner/tools/githubTools.ts	3
 test-import	src/modules/analytics/api/graphql/schema/resolvers.accountUsageAccounts3853.test.ts	2
 test-import	src/modules/analytics/api/graphql/schema/resolvers.accountUsageIncomplete3842.test.ts	1
@@ -255,7 +246,6 @@ test-import	src/modules/core/api/graphql/schema/resolvers.jsonKeyReservedWriters
 test-import	src/modules/core/api/graphql/schema/resolvers.memoryConfigTemplate.test.ts	1
 test-import	src/modules/core/api/graphql/schema/resolvers.memoryListParity.test.ts	1
 test-import	src/modules/core/api/graphql/schema/resolvers.memoryRefAmbiguityRead5779.test.ts	2
-test-import	src/modules/core/api/graphql/schema/resolvers.memoryTransfer.test.ts	1
 test-import	src/modules/core/api/graphql/schema/resolvers.mergeMemories.test.ts	1
 test-import	src/modules/core/api/graphql/schema/resolvers.mergeNodesGit1273.test.ts	3
 test-import	src/modules/core/api/graphql/schema/resolvers.moveCloneNode.test.ts	1
@@ -271,8 +261,6 @@ test-import	src/modules/core/api/graphql/schema/resolvers.ownerWriters1333.test.
 test-import	src/modules/core/api/graphql/schema/resolvers.promotedUrnFollows5683.test.ts	2
 test-import	src/modules/core/api/graphql/schema/resolvers.promotionUserRoot5671.test.ts	1
 test-import	src/modules/core/api/graphql/schema/resolvers.recovery2175.test.ts	2
-test-import	src/modules/core/api/graphql/schema/resolvers.restoreUnretireGatePins3587.test.ts	2
-test-import	src/modules/core/api/graphql/schema/resolvers.revisions.test.ts	1
 test-import	src/modules/core/api/graphql/schema/resolvers.searchReplace.test.ts	1
 test-import	src/modules/core/api/graphql/schema/resolvers.signingPreviewAppUrn4061.test.ts	3
 test-import	src/modules/core/api/graphql/schema/resolvers.signingPreviewDiagnostics4054.test.ts	3
@@ -286,7 +274,6 @@ test-import	src/modules/core/api/graphql/schema/resolvers.validationTaskSet3659.
 test-import	src/modules/core/lib/approvalByRevisionMigration5481.test.ts	3
 test-import	src/modules/core/lib/archivePlan2054.test.ts	2
 test-import	src/modules/core/lib/asset/publicLink.test.ts	1
-test-import	src/modules/core/lib/corpusColumns1613.test.ts	1
 test-import	src/modules/core/lib/definitionNodeRolesMigration5453.test.ts	4
 test-import	src/modules/core/lib/edgeLocLock4718.test.ts	1
 test-import	src/modules/core/lib/includes/aliasIncludes2368.test.ts	1
@@ -330,7 +317,6 @@ test-import	src/modules/platform/api/graphql/schema/appProperties3125.test.ts	1
 test-import	src/modules/platform/api/graphql/schema/compileBootPromptRoles5453.test.ts	1
 test-import	src/modules/platform/api/graphql/schema/resolvers.appActions3449.test.ts	2
 test-import	src/modules/platform/api/graphql/schema/resolvers.appUninstall3774.test.ts	1
-test-import	src/modules/platform/api/graphql/schema/resolvers.appUserMemory5183.test.ts	1
 test-import	src/modules/platform/api/graphql/schema/resolvers.assetPublicLinkInstruction3322.test.ts	1
 test-import	src/modules/platform/api/graphql/schema/resolvers.castProvisionGrants2906.test.ts	1
 test-import	src/modules/platform/api/graphql/schema/resolvers.castReporting2028.test.ts	3
@@ -352,13 +338,11 @@ test-import	src/modules/platform/api/graphql/schema/resolvers.personalPlatformKe
 test-import	src/modules/platform/api/graphql/schema/resolvers.prWithdraw4441.test.ts	1
 test-import	src/modules/platform/api/graphql/schema/resolvers.reassignRestamp4301.test.ts	1
 test-import	src/modules/platform/api/graphql/schema/resolvers.renderRunNode.test.ts	1
-test-import	src/modules/platform/api/graphql/schema/resolvers.restoreUnretire3587.test.ts	2
 test-import	src/modules/platform/api/graphql/schema/resolvers.runSettings4291.test.ts	2
 test-import	src/modules/platform/api/graphql/schema/resolvers.runTask.test.ts	1
 test-import	src/modules/platform/api/graphql/schema/resolvers.snapshotGrantFilter3386.test.ts	1
 test-import	src/modules/platform/api/graphql/schema/resolvers.staffGrantNames3308.test.ts	1
 test-import	src/modules/platform/api/graphql/schema/resolvers.startSessionWorkerOracle1937.test.ts	1
-test-import	src/modules/platform/api/graphql/schema/resolvers.systemMemoryTenancy.test.ts	1
 test-import	src/modules/platform/api/graphql/schema/resolvers.taskProgressChildren3297.test.ts	1
 test-import	src/modules/platform/api/graphql/schema/resolvers.teamChat.test.ts	1
 test-import	src/modules/platform/api/graphql/schema/resolvers.teamChatAlarmEnd5663.test.ts	2
@@ -379,7 +363,6 @@ test-import	src/modules/platform/jobs/appRunPlainReasons2439.test.ts	1
 test-import	src/modules/platform/lib/appInstallationGuard3476.test.ts	1
 test-import	src/modules/platform/lib/channelReadState.test.ts	1
 test-import	src/modules/platform/lib/channelReadStateUtc3194.test.ts	1
-test-import	src/modules/platform/lib/channels.test.ts	1
 test-import	src/modules/platform/lib/createdAtUtc3196.test.ts	1
 test-import	src/modules/platform/lib/derivedSlug5203.test.ts	1
 test-import	src/modules/platform/lib/ownWorkerSessions.test.ts	1
@@ -411,7 +394,6 @@ test-import	src/modules/proj/lib/agentTasks/matcher.assignedTier4232.test.ts	2
 test-import	src/modules/proj/lib/agentTasks/matcher.minTier2252.test.ts	3
 test-import	src/modules/proj/lib/agentTasks/matcher.modelGroups2831.test.ts	1
 test-import	src/modules/proj/lib/agentTasks/matcher.test.ts	2
-test-import	src/modules/specs/api/graphql/schema/resolvers.mintedSpecPermanence1468.test.ts	1
 test-import	src/modules/specs/api/graphql/schema/resolvers.searchReplaceSpec.test.ts	1
 test-import	src/modules/specs/lib/specCorpusPlaceholder.test.ts	2
 test-import	src/modules/specs/lib/specCorpusReferences.test.ts	2
@@ -424,7 +406,7 @@ test-import	src/shared/lib/sweepLock.test.ts	1
 test-import	src/shared/test/e2eScriptFlow.test.ts	2
 test-import	src/shared/test/startServerFixture.test.ts	2
 test-import	src/tools/gh/integrations/github/syncGraphFromGithub.bootPrompt2043.test.ts	2
-test-import	src/tools/gh/integrations/github/syncGraphFromGithub.test.ts	2
+test-import	src/tools/gh/integrations/github/syncGraphFromGithub.test.ts	1
 test-import	src/tools/gh/integrations/github/syncGraphFromGithub.workerSession5453.test.ts	2
 test-import	src/tools/gh/lib/runner/tools/githubTools.issueSnapshot2485.test.ts	2
 test-mock	src/composition/api/graphql/admissionSpecReferencePages2213S3.test.ts	1
@@ -907,7 +889,7 @@ test-mock	src/modules/platform/api/graphql/schema/resolvers.appTenantRows.test.t
 test-mock	src/modules/platform/api/graphql/schema/resolvers.appTenantWrites94.test.ts	1
 test-mock	src/modules/platform/api/graphql/schema/resolvers.appUninstall3774.test.ts	1
 test-mock	src/modules/platform/api/graphql/schema/resolvers.appUrnConflict2785.test.ts	1
-test-mock	src/modules/platform/api/graphql/schema/resolvers.appUserMemory5183.test.ts	3
+test-mock	src/modules/platform/api/graphql/schema/resolvers.appUserMemory5183.test.ts	2
 test-mock	src/modules/platform/api/graphql/schema/resolvers.appUserMemory5256.test.ts	3
 test-mock	src/modules/platform/api/graphql/schema/resolvers.appUserMemoryClasses5218.test.ts	2
 test-mock	src/modules/platform/api/graphql/schema/resolvers.appUserMemoryClassesCost5267.test.ts	2
@@ -1417,8 +1399,6 @@ test-mock	src/modules/proj/lib/agentTasks/stallProject5915.test.ts	1
 test-mock	src/modules/proj/mcp/agentTaskEndConditions6027.test.ts	1
 test-mock	src/modules/proj/mcp/mcpSearchNoAgentTask3945.test.ts	1
 test-mock	src/modules/proj/mcp/taskReadGate1329.test.ts	1
-test-mock	src/modules/specs/api/graphql/schema/resolvers.mintStamp3204.test.ts	2
-test-mock	src/modules/specs/api/graphql/schema/resolvers.mintedSpecPermanence1468.test.ts	2
 test-mock	src/modules/specs/api/graphql/schema/resolvers.retireSpec3429.test.ts	2
 test-mock	src/modules/specs/api/graphql/schema/resolvers.retireSpecPostCommit3429.test.ts	4
 test-mock	src/modules/specs/api/graphql/schema/resolvers.retireSpecWire3429.test.ts	2
@@ -1428,7 +1408,6 @@ test-mock	src/modules/specs/api/graphql/schema/resolvers.specLint5109.test.ts	1
 test-mock	src/modules/specs/api/graphql/schema/resolvers.specReferencePages2213S3.test.ts	1
 test-mock	src/modules/specs/lib/nodeMint.test.ts	2
 test-mock	src/modules/specs/lib/specCorpus.test.ts	2
-test-mock	src/modules/specs/lib/specCorpusMint.test.ts	3
 test-mock	src/modules/specs/lib/specCorpusPlaceholder.test.ts	2
 test-mock	src/modules/specs/lib/specCorpusReferences.test.ts	2
 test-mock	src/modules/specs/mcp/server.retireSpec3429.test.ts	2

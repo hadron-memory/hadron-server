@@ -72,7 +72,7 @@ async function fixture() {
 }
 
 const BASELINE = [
-  { state: 'APPROVED', approvedRevision: 1, minted: true, hash: 'h-approved' },
+  { state: 'APPROVED', approvedRevision: 1, minted: false, hash: null },
   { state: 'SUPERSEDED', approvedRevision: 1, minted: false, hash: null },
   { state: 'NOT_APPROVED', approvedRevision: null, minted: false, hash: null },
   { state: 'NOT_APPLICABLE', approvedRevision: null, minted: false, hash: null },
@@ -137,7 +137,7 @@ describe('the guards', () => {
     expect(await page(parents, ctx)).toEqual(BASELINE);
     await db.memory.update({ where: { id: secret.id }, data: { isEncrypted: false } });
     const afterDecrypt = await page(parents, ctx);
-    expect(afterDecrypt[3]).toEqual({ state: 'APPROVED', approvedRevision: 1, minted: true, hash: 'h-retained' });
+    expect(afterDecrypt[3]).toEqual({ state: 'APPROVED', approvedRevision: 1, minted: false, hash: null });
     await db.memory.update({ where: { id: secret.id }, data: { isEncrypted: true, vectorIndexEnabled: false } });
     expect(await page(parents, as())).toEqual(BASELINE);
   });
