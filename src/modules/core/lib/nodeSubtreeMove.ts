@@ -65,7 +65,7 @@ import type { Prisma } from '../../../generated/prisma/index.js';
 import { normalizeObjectType } from './enforceNodeSchema.js';
 import { recordUrnRename } from './urnAlias.js';
 import { assertNoMintedSpecRemoval } from '../../specs/lib/mintedSpecPermanence.js';
-import { safeEdgeUrnV2, safeNodeUrnV2 } from './urnEmit.js';
+import { safeEdgeUrnV2, safeNodeUrnV2 } from '../../../shared/lib/urnEmit.js';
 import { UrnNotQualifiedError, UrnParseError, normalizeUrnForLookup } from '../../../shared/lib/urn.js';
 import { resolveNodeRef, isConcealedNodeRefAmbiguity, type NodeRefProjection } from './entityRef/nodeRef.js';
 import { AmbiguousLegacyUrnError, NodeNotFoundError } from '../../../shared/lib/entityRef/errors.js';

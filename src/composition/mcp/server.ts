@@ -85,7 +85,7 @@ import {
   emitNodeUrnV2,
   nodeUrnRoundTrips,
   safeNodeUrnV2,
-} from '../../modules/core/lib/urnEmit.js';
+} from '../../shared/lib/urnEmit.js';
 import { portalUrlForUrn } from '../../shared/lib/portalUrl.js';
 import { registerCommentTools } from '../../modules/core/mcp/commentTools.js';
 import { registerQuestionTools } from '../../modules/platform/mcp/questionTools.js';

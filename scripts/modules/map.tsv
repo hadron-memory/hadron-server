@@ -1289,9 +1289,9 @@ src/shared/lib/urn.ts	shared
 src/modules/core/lib/urnAlias.pagination.test.ts	core
 src/modules/core/lib/urnAlias.test.ts	core
 src/modules/core/lib/urnAlias.ts	core
-src/modules/core/lib/urnEmit.action2610.test.ts	core
-src/modules/core/lib/urnEmit.test.ts	core
-src/modules/core/lib/urnEmit.ts	core
+src/shared/lib/urnEmit.action2610.test.ts	shared
+src/shared/lib/urnEmit.test.ts	shared
+src/shared/lib/urnEmit.ts	shared
 src/modules/core/lib/urnMigration/backfill.test.ts	core
 src/modules/core/lib/urnMigration/backfill.ts	core
 src/modules/core/lib/urnMigration/planV2Urn.test.ts	core

@@ -31,7 +31,7 @@ import { OPEN_SESSION_PLACEMENT_JOIN } from '../../../platform/lib/sessionPlacem
 import type { Context } from '../../../core/api/graphql/schema/resolvers.helpers.js';
 import { loadWorkersActivity } from '../../../platform/api/graphql/schema/resolvers.worker.js';
 import { generateId } from '../../../../shared/lib/id.js';
-import { emitNodeUrnV2 } from '../../../core/lib/urnEmit.js';
+import { emitNodeUrnV2 } from '../../../../shared/lib/urnEmit.js';
 import { stampEmbeddingObligation } from '../../../core/services/embedding/obligation.js';
 import { toNaiveUtc } from '../../../platform/lib/sessionActivity.js';
 import { appendAvailabilityEvent, PLATFORM_ACTOR, type EventActor } from '../../../proj/lib/agentTasks/events.js';

@@ -17,7 +17,7 @@
 import { describe, it, expect } from 'vitest';
 import { resolvers } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import type { Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
-import { emitNodeUrnV2 } from '../../../../core/lib/urnEmit.js';
+import { emitNodeUrnV2 } from '../../../../../shared/lib/urnEmit.js';
 import { portalUrlForUrn } from '../../../../../shared/lib/portalUrl.js';
 import {
   INSTALL_CONCEALED_FIELDS,

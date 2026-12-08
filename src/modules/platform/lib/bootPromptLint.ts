@@ -7,7 +7,7 @@ import { IncludeReadMemo, selectIncludeRevision, SIGNING_NOT_CHECKED_TEXT, type 
 import { decryptNodeFields } from '../../core/lib/nodeCrypto.js';
 import { newestApprovedRevisionOf } from '../../core/lib/nodeApproval.js';
 import { sessionKeyCache } from '../../core/lib/sessionKeyCache.js';
-import { safeNodeUrnV2 } from '../../core/lib/urnEmit.js';
+import { safeNodeUrnV2 } from '../../../shared/lib/urnEmit.js';
 import { signingSurfacePolicy } from '../../auth/lib/signing/surface.js';
 
 /**

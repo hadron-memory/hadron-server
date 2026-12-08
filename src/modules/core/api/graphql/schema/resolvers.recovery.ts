@@ -6,7 +6,7 @@ import { edgeDisplayOrder } from '../../../lib/edgeOrder.js';
 import { NodeNotFoundError, MemoryNotFoundError, EdgeNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
 import { resolveEdgeRef } from '../../../lib/entityRef/edgeRef.js';
 import { isId as isIdShape } from '../../../../../shared/lib/entityRef/shape.js';
-import { emitNodeUrnV2 } from '../../../lib/urnEmit.js';
+import { emitNodeUrnV2 } from '../../../../../shared/lib/urnEmit.js';
 import { decryptNodeFields } from '../../../lib/nodeCrypto.js';
 import { isRunPrincipal } from '../../../../auth/lib/auth/runPrincipal.js';
 import { lockAuthorityAnchors, type AuthorityAnchor } from '../../../../auth/lib/auth/authorityAnchors.js';

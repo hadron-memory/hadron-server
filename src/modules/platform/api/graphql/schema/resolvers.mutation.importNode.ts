@@ -19,7 +19,7 @@
 import { GraphQLError } from 'graphql';
 import { splitNodeUrn } from '../../../../../shared/lib/urn.js';
 import { splitWholeNodeUrn } from '../../../../core/lib/splitNodeUrnTolerant.js';
-import { emitNodeUrnV2 } from '../../../../core/lib/urnEmit.js';
+import { emitNodeUrnV2 } from '../../../../../shared/lib/urnEmit.js';
 import { resolveMemoryRef } from '../../../../core/lib/entityRef/memoryRef.js';
 import { resolveNodeRefForCaller } from '../../../../core/api/graphql/schema/resolvers.nodeRefAccess.js';
 import { fetchWebPage } from '../../../lib/webFetch.js';

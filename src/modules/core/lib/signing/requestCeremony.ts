@@ -41,7 +41,7 @@ import {
   completeSigningRequestInTransaction, declineSigningRequestInTransaction, effectiveRequestState, SigningRefusal,
 } from './requests.js';
 import { lineDiff, type DiffLine } from './lineDiff.js';
-import { safeNodeUrnV2 } from '../urnEmit.js';
+import { safeNodeUrnV2 } from '../../../../shared/lib/urnEmit.js';
 import { loadSignatureStatuses } from './status.js';
 
 /** A context for the shared access gates, run on the transaction's own client (never a second pool connection). */

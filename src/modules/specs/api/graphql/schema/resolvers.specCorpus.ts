@@ -27,7 +27,7 @@ import {
 } from '../../../lib/specMint.js';
 import { resolveMemoryRef, resolveReadableMemoryRef } from '../../../../core/lib/entityRef/memoryRef.js';
 import { legacyMemoryUrnToCanonical, normalizeUrnForLookup, parseUrnInput } from '../../../../../shared/lib/urn.js';
-import { emitNodeUrnV2, safeNodeUrnV2 } from '../../../../core/lib/urnEmit.js';
+import { emitNodeUrnV2, safeNodeUrnV2 } from '../../../../../shared/lib/urnEmit.js';
 import {
   childKindOf,
   childNumberAt,
