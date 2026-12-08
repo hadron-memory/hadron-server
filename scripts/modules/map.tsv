@@ -1933,6 +1933,7 @@ src/modules/platform/api/graphql/schema/resolvers.restoreCompileRace4313.test.ts
 src/modules/platform/api/graphql/schema/resolvers.restoreCompiled4244.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.restoreConcurrent2477.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.restoreUnretire3587.test.ts	platform
+src/modules/platform/api/graphql/schema/restoreApprovalLock6263.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.resumeClaim1956.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.resumeExpectedWorker3822.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.resumeRefresh2086.test.ts	platform
