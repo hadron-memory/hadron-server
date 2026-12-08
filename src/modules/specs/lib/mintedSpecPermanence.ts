@@ -155,8 +155,11 @@ function isProtectedSpec(row: GuardRow): boolean {
  * caller's own concurrency checks own that case.
  *
  * Most callers want `assertNoMintedSpecRemoval`, which refuses. Use this
- * directly only where the removal SKIPS protected rows instead (git sync's
- * repo-wins prune).
+ * directly only where the caller does something else with the answer: git
+ * sync refuses a MOVE onto a protected occupant and never parks one. Its
+ * repo-wins PRUNE is not such a caller: it removes a minted spec whose file is
+ * gone (Holger on QDW, 2026-12-07, #6210: "we can't block users from deleting
+ * their content") and only reads this, unlocked, to log what it removed.
  *
  * `lock: false` is for a PLAN of the removal (`planNodeMove`), which runs in
  * a read-only transaction where a row lock is an error (SQLSTATE 25006): the

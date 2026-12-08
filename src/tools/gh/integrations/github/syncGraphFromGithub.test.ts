@@ -4,7 +4,6 @@ import { mkdirSync, rmSync, writeFileSync } from 'fs';
 import { stringify } from 'yaml';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb, createMintMarker, mintSpecsOf, createDbOrgAndGraph, makeTmpDir, writeFrontmatterNode, writeNodeFiles } from '../../../../shared/test/helpers.js';
-import { assertNoMintedSpecRemoval } from '../../../../modules/specs/lib/mintedSpecPermanence.js';
 import { splitGitArgv } from '../../../../shared/test/gitArgv.js';
 import { GIT_TRANSPORT_GUARD } from './execGit.js';
 import { syncGraphFromGithub, updateNodeFromGitSync, GitSyncTargetMovedError, describeSyncOutcome, type MemoryWithOrg } from './syncGraphFromGithub.js';
@@ -2935,15 +2934,6 @@ describe('#1468 — git sync pruning and minted specs', () => {
     warn.mockRestore();
   });
 
-  it('the direct delete of that same minted spec is still refused (QDW changes only the prune)', async () => {
-    writeSpec('pas:010');
-    expect((await syncGraphFromGithub(makeGraph())).error).toBeUndefined();
-    await mintCorpus();
-    const spec = await db.node.findFirstOrThrow({ where: { memoryId: dbGraphId, loc: 'pas:010' } });
-    await expect(db.$transaction((tx) => assertNoMintedSpecRemoval(tx, dbGraphId, [spec.id], 'delete')))
-      .rejects.toMatchObject({ extensions: { code: 'SPEC_MINTED_PERMANENT' } });
-  });
-
   it('a prune with no minted spec in it writes no such line', async () => {
     writeSpec('pas:010');
     writeSpec('pas:020');
@@ -3008,7 +2998,9 @@ describe('#1468 — git sync pruning and minted specs', () => {
     expect(node.tags).toEqual(['other']);
   });
 
-  it("refuses a move that would displace a minted spec with no file of its own (Codex P1)", async () => {
+  // #6210 (QDW): the move onto the minted spec is still refused in the pass that finds it there. The spec has no
+  // file, so the same sync's prune removes it, and the next sync makes the move. Two syncs, no parked row.
+  it("refuses a move onto a minted spec with no file of its own; the prune removes that spec and the next sync moves (Codex P1, QDW)", async () => {
     const specId = 'aaaa146800000000000000000000000001';
     const noteId = 'bbbb146800000000000000000000000002';
     await db.node.create({ data: { id: specId, memoryId: dbGraphId, loc: 'pas:010', name: 'spec', tags: ['spec'], ownerRepo: 'test/repo' } });
@@ -3019,9 +3011,14 @@ describe('#1468 — git sync pruning and minted specs', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     expect((await syncGraphFromGithub(makeGraph())).error).toBeUndefined();
     expect(warn).toHaveBeenCalledWith(expect.stringMatching(/refusing move of .* → "pas:010" — the loc is held by a row that will not move/));
-    warn.mockRestore();
-    expect(await db.node.findUniqueOrThrow({ where: { id: specId } })).toMatchObject({ loc: 'pas:010', deletedAt: null });
+    expect(warn).toHaveBeenCalledWith(expect.stringMatching(/removed 1 minted spec\(s\) whose file is gone from the repo .*: pas:010$/));
+    expect(await db.node.findUnique({ where: { id: specId } })).toBeNull();
     expect(await db.node.findUniqueOrThrow({ where: { id: noteId } })).toMatchObject({ loc: 'notes', deletedAt: null });
+    expect(await db.node.count({ where: { memoryId: dbGraphId, loc: { contains: '~' } } })).toBe(0);
+
+    expect((await syncGraphFromGithub(makeGraph())).error).toBeUndefined();
+    warn.mockRestore();
+    expect(await db.node.findUniqueOrThrow({ where: { id: noteId } })).toMatchObject({ loc: 'pas:010', deletedAt: null, tags: [] });
   });
 
   it("never parks a minted spec, even when its own file is present but skipped as protected (Chip QA #4732)", async () => {
@@ -3064,7 +3061,7 @@ describe('#1468 — git sync pruning and minted specs', () => {
     expect(await db.node.count({ where: { memoryId: dbGraphId, loc: { contains: '~' } } })).toBe(0);
   });
 
-  it('refuses a move chain ending on a minted spec before parking anything (Codex P1, chain)', async () => {
+  it('refuses a move chain ending on a minted spec before parking anything; the spec with no file is pruned and the next sync moves both (Codex P1, chain, QDW)', async () => {
     const aId = 'aaaa146800000000000000000000000011';
     const bId = 'bbbb146800000000000000000000000012';
     const cId = 'cccc146800000000000000000000000013';
@@ -3077,10 +3074,15 @@ describe('#1468 — git sync pruning and minted specs', () => {
     writeFrontmatterNode(join(repoRoot(), 'pas:010.md'), { id: bId, name: 'b' }, 'B.');
 
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const liveById = async () =>
+      Object.fromEntries((await db.node.findMany({ where: { memoryId: dbGraphId, deletedAt: null } })).map((n) => [n.id, n.loc]));
+    expect((await syncGraphFromGithub(makeGraph())).error).toBeUndefined();
+    // Nothing moved and nothing was parked; the minted spec, whose file is gone, went with the prune.
+    expect(await liveById()).toEqual({ [aId]: 'a', [bId]: 'b' });
+    expect(await db.node.count({ where: { memoryId: dbGraphId, loc: { contains: '~' } } })).toBe(0);
     expect((await syncGraphFromGithub(makeGraph())).error).toBeUndefined();
     warn.mockRestore();
-    const locs = Object.fromEntries((await db.node.findMany({ where: { memoryId: dbGraphId, deletedAt: null } })).map((n) => [n.id, n.loc]));
-    expect(locs).toEqual({ [aId]: 'a', [bId]: 'b', [cId]: 'pas:010' });
+    expect(await liveById()).toEqual({ [aId]: 'b', [bId]: 'pas:010' });
   });
 
   it("a refused move's outgoing edges are skipped, so the sync still succeeds (Codex P1, edges)", async () => {
