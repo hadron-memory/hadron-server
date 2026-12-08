@@ -165,7 +165,7 @@ personal-memory isolation). It prints each App's raw `hdr_app_…` key at the en
   `class='system'` it is NULL on an Agent's own system memory and set only on an install memory
   (`is_install_memory = true`); there `install_of_agent_id` names the install's Agent, and may be NULL after erasure
   detaches the retained App-owned install memory. Every other class requires `is_install_memory = false` and
-  `install_of_agent_id` NULL. It is optional for `knowledge`/`group`/`personal`/`private` (NULL = free-standing,
+  `install_of_agent_id` NULL. `app_id` is optional for `knowledge`/`group`/`personal`/`private` (NULL = free-standing,
   which `canReadMemory`/`canWriteToMemory` treat as owner-only). `user_memory_of_agent_id` is required for
   personal/private only when `app_id` is set.
 - **A migration that refuses on data raises SQLSTATE `HDPRF`** (#3770, `RAISE EXCEPTION '...' USING ERRCODE = 'HDPRF'`)

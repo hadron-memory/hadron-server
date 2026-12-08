@@ -48,7 +48,7 @@ describe('AGENTS.md', () => {
     for (const text of [doc, envDoc, dbDoc]) {
       expect(text).not.toContain('printenv MIGRATE_DATABASE_URL');
       expect(text).not.toMatch(/ssh root@/);
-      expect(text).not.toMatch(/R[1-4][\s\S]{0,120}NOT done/);
+      expect(text).not.toMatch(/\bR[1-4]\b[\s\S]{0,120}NOT done/);
     }
   });
 
