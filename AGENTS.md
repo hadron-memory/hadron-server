@@ -1,8 +1,8 @@
 # Agent dev guide — hadron-server
 
-The server behind Hadron (a platform for structured memory for people and AI agents): 
-a GraphQL API (`/graphql`), an MCP endpoint (`/mcp`) and background job loops, on PostgreSQL 
-with pgvector. Public, AGPL-3.0. The portal and the CLI live in their own repos. 
+The server behind Hadron (a platform for structured memory for people and AI agents):
+a GraphQL API (`/graphql`), an MCP endpoint (`/mcp`) and background job loops, on PostgreSQL
+with pgvector. Public, AGPL-3.0. The portal and the CLI live in their own repos.
 
 Refer to the [README.md](./README.md) for setup and how to run it locally.
 
@@ -13,8 +13,8 @@ Refer to the [README.md](./README.md) for setup and how to run it locally.
   `scripts/modules/map.tsv` says which module a file belongs to.
 - `src/composition/` wires them into one server (`server.ts`, `api/graphql/schema/typeDefs.ts`, `mcp/server.ts`).
 - `src/shared/` holds code every module may use, and the test harness.
-- `prisma/` holds the schema, the migrations and the raw SQL Prisma can't express; `scripts/` holds dev, CI and E2E stack
-  scripts. The full table is in `README.md`.
+- `prisma/` holds the schema, the migrations and the raw SQL Prisma can't express; `scripts/` holds dev, CI and E2E
+  stack scripts. The full table is in `README.md`.
 
 ## Use of Hadron
 
@@ -28,10 +28,11 @@ conventions baked into several places). Relevant memories:
 - `hrn:mem:hadronmemory.com:hadron-portal` — portal-specific info
 
 (1) **Before you change code, check Hadron for the area you'll touch.**
+
 - Read `hrn:node:hadronmemory.com:dev:preflight`, a routing index from symptoms to findings and conventions.
 - Run `hadron_find_nodes` with 2–4 specific terms (the module, entity, function or error text), in
-  `hrn:mem:hadronmemory.com:dev` and `hrn:mem:hadronmemory.com:hadron-server`; use `hrn:mem:hadronmemory.com:hadron-portal`
-  for portal work.
+  `hrn:mem:hadronmemory.com:dev` and `hrn:mem:hadronmemory.com:hadron-server`; use
+  `hrn:mem:hadronmemory.com:hadron-portal` for portal work.
 - Open with `hadron_get_node` every finding or convention whose title or abstract names that area, and nothing else.
 - Cite what you used by its full URN (`hrn:node:<org>:<memory>:<loc>`), never a bare loc.
 
@@ -49,8 +50,8 @@ node that turned out to be wrong — capture, fix, or delete it immediately via
 `-m <org:memory>` with a bare loc.)
 When referring a human to a node, link `https://hadronmemory.com/app/u/<URN>`.
 
-Quick reference for AI agents working in this repo (every tool: `CLAUDE.md` only imports this file). The long reference material lives in
-`docs/engineering/` and is read on demand: `environment-variables.md` (every env var),
+Quick reference for AI agents working in this repo (every tool: `CLAUDE.md` only imports this file). The long reference
+material lives in `docs/engineering/` and is read on demand: `environment-variables.md` (every env var),
 `local-database-and-tests.md` (databases, test harness, commands), `merge-queue.md`.
 
 ## PR publishing
@@ -93,7 +94,8 @@ The trust boundary is the LX container; the OS user (`root`) and the Postgres us
 dev, the test databases and the disposable E2E stacks run **single-role**: `holger` owns and serves, `.env` holds only
 `DATABASE_URL`, and `MIGRATE_DATABASE_URL` stays unset. The owner/serve split is exercised in CI and production only.
 
-- `hadron` is the canonical dev DB; `.env` (gitignored) is the single source of truth for it. `hadron_dev` is deprecated.
+- `hadron` is the canonical dev DB; `.env` (gitignored) is the single source of truth for it. `hadron_dev` is
+  deprecated.
 - Tests never touch dev data: `vitest.config.ts` pins `DATABASE_URL` to `hadron_test`. Parallel runs (the default) clone
   a per-schema template `hadron_test_s<fingerprint>` that globalSetup builds from empty (#1922); never push into a test
   template by hand. Serial mode (`HADRON_TEST_PARALLEL=0`) needs `pnpm db:test-setup` after a schema change.
@@ -168,8 +170,8 @@ personal-memory isolation). It prints each App's raw `hdr_app_…` key at the en
   so boot marks it rolled back and serves; a plain `RAISE EXCEPTION` stops boot and crash-loops (#3236). It still needs
   its read-only production preflight.
 - **A run copies its App's owner** (#5077): `app_runs` has `organization_id` XOR `owner_user_id`. The run path takes one
-  `OwnerRef` (`requireOwnerRefOf(run)`), never a nullable organization id; `src/modules/platform/test/runPathOwnerGuard5077.test.ts`
-  fails on a new `run.organizationId` read.
+  `OwnerRef` (`requireOwnerRefOf(run)`), never a nullable organization id;
+  `src/modules/platform/test/runPathOwnerGuard5077.test.ts` fails on a new `run.organizationId` read.
 - **Composite-PK models** (`AgentSubscription`, `AppMember`, `AgentImport`, `AgentOrgGrant`) have no `id`; add new ones
   to `MODELS_WITHOUT_ID` in `src/shared/integrations/db/client.ts`.
 
