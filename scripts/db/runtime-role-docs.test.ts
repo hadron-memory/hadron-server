@@ -10,10 +10,7 @@ const section = (doc: string, heading: string) => {
   return doc.slice(start, next < 0 ? undefined : next);
 };
 
-// AGENTS.md is the one agent guide; CLAUDE.md only imports it. The env table lives in docs/engineering/environment-variables.md.
-it('CLAUDE.md only imports AGENTS.md', () => {
-  expect(read('CLAUDE.md')).toBe('@AGENTS.md\n');
-});
+// AGENTS.md is the one agent guide (its shape: scripts/agent-guide.test.ts). The env table lives in docs/engineering/environment-variables.md.
 
 describe('AGENTS.md', () => {
   const doc = read('AGENTS.md');
