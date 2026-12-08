@@ -856,7 +856,7 @@ describe('#1478 item 6 — a corpus stored with the canonical double-colon Memor
   });
 });
 
-describe('renumber\'s minted check reads only this corpus (Atilla, PR #1593)', () => {
+describe('renumber does not expose a node moved into an unreadable corpus', () => {
   it('never names a node\'s loc in another memory it moved into after the scan', async () => {
     const hidden = await db.memory.create({ data: {
       id: generateId(), urn: `${org.urn}:outsiders-private`, name: 'outsiders-private',

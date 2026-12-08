@@ -8,8 +8,8 @@
  * `auth`, which `auth` may not import, so `auth` declares the two facts here and the modules that own the rows
  * register a handler for them. The composition (`src/composition/hooks.ts`) does the registering.
  *
- * Why a hook and not an event: the cascade can REFUSE the change (a live holder of the new address, a deleted
- * minted corpus in the target namespace), and that refusal has to roll the owner's own row back. That needs the
+ * Why a hook and not an event: the cascade can REFUSE the change (a live holder of the new address, or a deleted
+ * memory holding questions in the target namespace), and that refusal has to roll the owner's row back. That needs the
  * caller's transaction. The ruling admits a hook for exactly this case and no other.
  *
  * Rules a caller and a handler can rely on:

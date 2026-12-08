@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, beforeAll, afterAll } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { resolveMemoryRef } from '../../../lib/entityRef/memoryRef.js';

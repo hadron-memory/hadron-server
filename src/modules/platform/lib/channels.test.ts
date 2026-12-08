@@ -15,7 +15,7 @@
  *     never-posted Apps, and is idempotent.
  */
 
-import { describe, it, expect, beforeEach, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, beforeEach } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb, createMintMarker } from '../../../shared/test/helpers.js';
 import { generateId } from '../../../shared/lib/id.js';

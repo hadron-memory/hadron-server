@@ -662,11 +662,7 @@ const STANDALONE_REVISION_TX_TIMEOUT_MS = 35_000;
  * retirement in that window: committed (the check reads after the auto-save, not a stale earlier read) or held open
  * (the check waits on the retirement's row lock). Null (the default) skips it; setting it outside NODE_ENV=test throws.
  */
-let restorePauseBeforeRetirementCheck: (() => Promise<void>) | null = null;
-export function setRestorePauseBeforeRetirementCheckForTests(fn: (() => Promise<void>) | null): void {
-  if (fn && process.env.NODE_ENV !== 'test') throw new Error('restore pause seam is test-only');
-  restorePauseBeforeRetirementCheck = fn;
-}
+
 
 type RevisionSnapshotRead = {
   nodes: Array<Record<string, unknown>>;
@@ -2831,24 +2827,13 @@ export const sessionMutations = {
             'revisions',
           ].map((loc) => ({ memoryId: sysMemId, loc })));
           await lockAncestorsForCreateMany(tx, sysMemId, snapshotLocs);
-          // Unlocked and before any row lock: encryption is one-way, so a stale false only over-refuses.
-          const sysMem = await tx.memory.findUnique({ where: { id: sysMemId }, select: { isEncrypted: true } });
           // Auto-save current state before restoring, in this transaction.
           await writeRevisionRow(
             tx, sysMemId, await readRevisionSnapshot(tx, sysMemId), `Auto-save before restoring ${revisionLoc}`, ctx.userId ?? null,
             { mode: 'count-only' },
           );
-          if (restorePauseBeforeRetirementCheck) await restorePauseBeforeRetirementCheck();
-          // #3587 (ruling 0220): the authoritative check, under the row locks and before the soft-delete.
-
-
           // Delete all current non-revision nodes in the system memory.
           //
-          // #1468 (Codex on #1475) — a system memory can hold a minted corpus
-          // (createAgent may promote one into it). A live minted spec the
-          // snapshot does not restore is a removal; one it restores must not
-          // come back without its marker. Both are checked under the guard's
-          // row locks, and only the locked rows are tombstoned.
           // #4244 (cor:agt:040:12): compiling is the only way a compiled boot prompt is written, so a restore leaves
           // each one as it is. It is not tombstoned here (a retired compiled node would refuse every bind,
           // cor:agt:040:10), not written below, and a snapshot's copy of one is ignored.
@@ -2863,9 +2848,6 @@ export const sessionMutations = {
             where: { memoryId: sysMemId, deletedAt: null, ...notCompiled, NOT: { loc: { startsWith: 'revisions' } } },
             select: { id: true, loc: true },
           });
-          const snapshotTags = new Map(snapshot.nodes.map((n) => [n.loc as string, (n.tags as string[]) ?? []]));
-
-
           await tx.node.updateMany({
             where: { id: { in: live.map((n) => n.id) }, deletedAt: null, ...notCompiled },
             data: { deletedAt: new Date() },

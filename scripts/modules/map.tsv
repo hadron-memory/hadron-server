@@ -3117,7 +3117,6 @@ src/modules/specs/lib/specDocument/unterminatedHtmlRender5151.test.ts	specs
 src/modules/specs/lib/specDocument/unterminatedHtmlTemplate5289.test.ts	specs
 src/modules/specs/lib/specLint.ts	specs
 src/modules/specs/lib/specLint5109.test.ts	specs
-src/modules/specs/lib/specMint.fixtures.json	specs
 src/modules/specs/lib/specReferences.test.ts	specs
 src/modules/specs/lib/specReferences.ts	specs
 src/modules/specs/mcp/server.retireSpec3429.test.ts	specs

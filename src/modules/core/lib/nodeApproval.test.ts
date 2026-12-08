@@ -584,6 +584,17 @@ describe('status reads on a list page (#1596)', () => {
     }
   });
 
+  it('rejects every approval batch waiter when its query fails', async () => {
+    const nodes = await Promise.all(['failure:1', 'failure:2'].map((loc) => node(loc)));
+    const parents = await Promise.all(nodes.map((n) => slimParent(n.id, APPROVAL_COLUMNS)));
+    const findMany = vi.spyOn(db.node, 'findMany').mockRejectedValueOnce(new Error('db down'));
+    try {
+      const ctx = as();
+      const outcomes = await Promise.allSettled(parents.map((p) => resolvers.Node.approvalStatus(p, {}, ctx)));
+      expect(outcomes.map((o) => o.status)).toEqual(['rejected', 'rejected']);
+    } finally { findMany.mockRestore(); }
+  });
+
   it('pins the fallback to the parent memory: a node moved after the page was read discloses no record', async () => {
     const n = await node('p:1');
     await approve(n.id);

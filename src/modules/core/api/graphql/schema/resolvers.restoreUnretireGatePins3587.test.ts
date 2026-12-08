@@ -9,7 +9,7 @@
  * - scope: the #1591 guards stay disabled, and `restoreNode` / `restoreNodeRevision` stay outside the rule (ruling
  *   0220 names only the snapshot restore; cor:spc:010:02's stated limit).
  */
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 // Observe-only: the real functions run. `lockSetCalls` records each acquireLockSet call's keys; `lockOrder` records,
 // in call order, every loc-key helper the resolver imports, so "nothing took a loc key before the union" is checkable.
@@ -37,7 +37,6 @@ import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
-import { setRestorePauseBeforeRetirementCheckForTests } from '../../../../platform/api/graphql/schema/resolvers.mutation.session.js';
 import { ancestorLocs } from '../../../lib/nodeSubtreeLock.js';
 
 const M = resolvers.Mutation as any;

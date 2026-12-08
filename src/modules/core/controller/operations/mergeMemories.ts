@@ -395,12 +395,6 @@ async function runMerge(
   // before any batch commits.
   await assertNoBootPromptMergeCollisions(db, sourceMemoryId, targetMemoryId);
   await preflightMergeComments(db, sourceMemoryId, targetMemoryId);
-  // #1468 — every source node leaves the source memory (relocated, or folded
-  // and deleted) and the source memory is then deleted: a mint-stamped source
-  // corpus holding a spec cannot be merged away. Fail fast here; each batch
-  // and the final disposition re-check under their own locks.
-
-
   // #1684 — a target TOMBSTONE at an address this merge would move into.
   // Classification below matches live rows only (a tombstone is no fold
   // counterpart), but the unique index is total, so a node at such a loc can
@@ -614,12 +608,7 @@ async function runMerge(
             throw new Error('a merge source node was deleted during the merge; retry the merge');
           }
           // The held Memory rows also pin both URNs against a concurrent rename.
-          // #1448, per node since #1591: relocating an UNMINTED node leaves no
-          // alias, exactly like a move — its number was never published. The
-          // rows were read under their locks above, and a concurrent mint
-          // fences the memory row held here, so the answer cannot change
-          // mid-batch. A placeholder may relocate anywhere: it stays unminted,
-          // and the target's mint refuses while it remains.
+          // Ordinary node relocations do not publish new aliases (#6252).
           for (const row of rows) {
             await createNodeRevision(
               tx,
@@ -1043,7 +1032,7 @@ async function runMerge(
       await lockMergeMemoryRows(tx, 'delete-source', false);
       await assertNoProtectedReach(tx, sourceMemoryId, 'all', 'delete');
       // #1468 — the source memory's deletion: whatever the batches left.
-      await assertNoQuestionMemoryRemoval(tx, sourceMemoryId, 'merge out of its corpus', { includeTombstones: false });
+      await assertNoQuestionMemoryRemoval(tx, sourceMemoryId, 'merge out of its corpus');
       const deletedAt = new Date();
       await tx.memory.update({ where: { id: sourceMemoryId }, data: { deletedAt } });
       // #5124: a merge does not move files, so the source memory's files are deleted with it, at the same instant.

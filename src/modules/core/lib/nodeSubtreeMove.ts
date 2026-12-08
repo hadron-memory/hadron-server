@@ -415,12 +415,6 @@ export async function moveNodeSubtree(
   if (lockedIds.length !== reconcileIds.length || lockedIds.some((id, i) => id !== reconcileIds[i])) {
     throw new SubtreeMoveSourceChangedError(source.id);
   }
-  // #1468 — moving a spec OUT of a minted corpus removes it from the corpus.
-  // A same-memory move is a rename that keeps its UrnAlias, so it stays
-  // allowed. Rows and memory are already locked in the guard's order.
-  if (crossMemory) {
-
-  }
   const subtree: SnapshotSourceNode[] = [lockedSource, ...descendants];
   if (opts.principal) {
     await assertRoleWritersForNodes(tx, opts.principal, subtree, { from: srcMemoryId, to: destMemoryId }, { preview: opts.planOnly });
@@ -673,29 +667,9 @@ export async function moveNodeSubtree(
     };
   }
 
-  // cor:urn:030:01 — each moved row leaves a published address behind, even
-  // when its parent memory's stored URN never changes. Record every predecessor
-  // in this SAME transaction as the two-phase rebase. The shared alias helper
-  // normalizes and deduplicates repeat moves; the node-ref resolver applies
-  // live-address precedence and current-target liveness on lookup.
-  // The earlier NO KEY UPDATE locks pin both URNs against Memory rename and
-  // remain compatible with child-row FK KEY SHARE checks.
-  //
-  // #1448, per node since #1591: except for an UNMINTED node. A draft number
-  // was never published, so nothing outside can cite it; recording it would
-  // make two specs moved through the same number resolve as ambiguous, and
-  // keep draft-era numbers resolving after the mint. A minted node's address
-  // was published, so it leaves an alias behind wherever it moves.
-  //
-  // #2610: a register:<code> entry in a live Agent's system memory ALSO leaves
-  // its old address behind, minted or not. #1448's premise ("nothing outside
-  // can cite an unminted node") is about spec draft numbers and fails for
-  // entries the moment action URNs exist: the address is emitted on every read
-  // (`Node.actionUrn`) as soon as the entry does, and cor:urn:010:01 (Proposed,
-  // #2610) rules the old code never stops resolving. Scoped so #1448's spec
-  // behavior is untouched: only `register:` locs in the SOURCE memory when that
-  // memory is some live Agent's system memory — exactly the nodes an action URN
-  // can key on.
+  // #2610: register entries in a live Agent's system memory retain their
+  // action addresses. Other node moves create no alias (#6252). Record the
+  // register aliases in the same transaction as the rebase.
   for (const n of leavesAlias) {
     await recordUrnRename(tx, {
       entityType: 'NODE',

@@ -1,9 +1,9 @@
-import { describe, it, expect, beforeEach, afterEach, beforeAll, afterAll, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { dirname, join } from 'path';
 import { mkdirSync, rmSync, writeFileSync } from 'fs';
 import { stringify } from 'yaml';
 import { db } from '../../../../shared/integrations/db/client.js';
-import { cleanDb, createMintMarker, createDbOrgAndGraph, makeTmpDir, writeFrontmatterNode, writeNodeFiles } from '../../../../shared/test/helpers.js';
+import { cleanDb, createDbOrgAndGraph, makeTmpDir, writeFrontmatterNode, writeNodeFiles } from '../../../../shared/test/helpers.js';
 import { splitGitArgv } from '../../../../shared/test/gitArgv.js';
 import { GIT_TRANSPORT_GUARD } from './execGit.js';
 import { syncGraphFromGithub, updateNodeFromGitSync, GitSyncTargetMovedError, describeSyncOutcome, type MemoryWithOrg } from './syncGraphFromGithub.js';
@@ -2886,19 +2886,14 @@ describe('#1477 Git placeholder marker', () => {
   });
 });
 
-// ── #1468: git sync never prunes a spec from a mint-stamped corpus ──────────
-describe('#1468 — git sync pruning and minted specs', () => {
-  // #1591: minted-spec permanence is switched off in production for now; the
-  // guard's own assertions run with it on.
+// Git sync ignores historical mint records (#6252).
+describe('#6252 — git sync with historical mint records', () => {
   const repoRoot = () => join(mockSources, 'test-org', 'test/repo');
   const writeSpec = (loc: string) =>
     writeFrontmatterNode(join(repoRoot(), `${loc}.md`), { name: loc, tags: ['spec'] }, 'Rule text.');
   const liveLocs = async () =>
     (await db.node.findMany({ where: { memoryId: dbGraphId, deletedAt: null }, select: { loc: true } }))
       .map((n) => n.loc).sort();
-
-  const writeNote = (loc: string) =>
-    writeFrontmatterNode(join(repoRoot(), `${loc}.md`), { name: loc }, 'Note.');
 
   it('control: an unstamped memory takes the marker drop from the file', async () => {
     writeSpec('pas:010');

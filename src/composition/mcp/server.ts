@@ -7525,14 +7525,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
               relocated = subtreeResult.moved;
               linkWarnings = subtreeResult.linkWarnings;
               edgeUrnChanges = subtreeResult.edgeUrnChanges;
-              // #1468 — evicting the destination occupant removes it from its
-              // corpus and hands its citation to another node: refused for a
-              // minted spec. Checked AFTER the helper on purpose: it already holds
-              // the occupant row (the eviction update) and the destination memory
-              // FOR NO KEY UPDATE, so the guard takes nothing new; checking first
-              // would take that memory FOR SHARE and then upgrade it inside the
-              // helper, the deadlock its header warns about. A refusal rolls the
-              // whole transaction back.
+              // Preserve question and governed-node checks on the overwritten occupant.
               if (existingTarget) {
 
                 // #1641 §3.2 — evicting a question would delete it.

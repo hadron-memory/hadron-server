@@ -79,7 +79,7 @@ export interface NodeSqlFilter {
   where?: NodeWhere | null;
   /** #1591 — approval state; see `approvalStateSql`. */
   approvalState?: NodeApprovalState | null;
-  /** #1591 — minted (true) or unminted (false) nodes only. */
+  /** Compatibility filter: true matches no nodes; false matches eligible nodes. */
   minted?: boolean | null;
   /**
    * #1608 — content, comments or both (cor:dmo:110:08). Callers pass the

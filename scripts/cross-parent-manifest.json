@@ -219,6 +219,10 @@
     "DashboardWidgetData": "value",
     "SpecReference": "value",
     "SpecRenumberMove": "value",
+    "SpecMintFinding": "value",
+    "SpecOpenQuestion": "value",
+    "SpecOpenQuestionGroup": "value",
+    "SpecCorpusMintReport": "envelope",
     "SpecRenumberRewrite": "value",
     "SpecTextCitation": "value",
     "SpecRenumberResult": "envelope",
@@ -2065,6 +2069,13 @@
       "audience": "live org members (resolveOrgScope memberOrgIds); telegramConnection(ref) admits isOrgMemberOrAdmin of the owning org",
       "resolver": "src/modules/platform/api/graphql/schema/resolvers.query.telegram.ts::isOrgMemberOrAdmin",
       "target": "TelegramConnection"
+    },
+    "SpecCorpusMintReport.unresolvedFeedback": {
+      "class": "parent-implies-child",
+      "audience": "none: the compatibility report has no root or field that returns it after #6252; the schema pin asserts this",
+      "resolver": "src/composition/api/graphql/schema/typeDefs.ts::type SpecCorpusMintReport",
+      "maskingTest": "src/modules/core/lib/mintRemoval6252.test.ts::retains the mint report types without an operation returning them",
+      "target": "UnresolvedFeedback"
     },
     "StartImpersonationResult.session": {
       "class": "parent-implies-child",

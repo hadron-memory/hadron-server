@@ -342,11 +342,7 @@ async function resetReusedChannel(
   // must leave atomically with the payload reset.
   await tx.nodeEmbedding.deleteMany({ where: { nodeId: args.rootId } });
   await tx.node.updateMany({ where: { id: args.rootId }, data: { embeddingTruncatedChunks: null } });
-  // #1468 (Codex on #1475) — a node under `:messages:` is an ordinary node
-  // until this reset tombstones it, and one can carry the spec marker in a
-  // minted corpus (written before the Channel existed, or before the mint).
-  // Lock and check the live descendants first; the tombstone below takes
-  // only these rows, so nothing unchecked is removed.
+  // Identify live descendants before tombstoning the old messages subtree.
   const doomed = (await tx.$queryRaw<Array<{ id: string }>>`
     SELECT id FROM nodes
     WHERE memory_id = ${args.memoryId}

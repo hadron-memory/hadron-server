@@ -1,7 +1,4 @@
-/**
- * #3587 (ruling 0220) — `restoreRevision` refuses, with nothing written, a snapshot that would drop `superseded`
- * from a minted spec, and its auto-save rolls back with any refused or failed restore. Real Postgres throughout.
- */
+/** #3587/#6252: restore atomicity and historically minted retired nodes. Real Postgres throughout. */
 import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb, createMintMarker } from '../../../../../shared/test/helpers.js';
@@ -22,12 +19,6 @@ const restore = (revisionLoc: string, c: Context = ctx) => M.restoreRevision({},
 const MINT = new Date('2026-01-01T00:00:00Z');
 // chk_node_mint_complete wants the mint record whole: a backfilled one (no revision) is the simplest legal shape.
 const mintedFields = { mintedAt: MINT, mintedByInfo: 'backfill' };
-/** A full byte-level picture of everything a refused restore must leave alone. */
-const picture = async () => ({
-  nodes: await db.node.findMany({ where: { memoryId }, orderBy: { id: 'asc' } }),
-  edges: await db.edge.findMany({ where: { memoryId }, orderBy: { id: 'asc' } }),
-  nodeRevisions: await db.nodeRevision.count(),
-});
 async function refusal(p: Promise<unknown>) {
   try { await p; } catch (e: any) { return e; }
   throw new Error('expected a refusal');
@@ -44,7 +35,7 @@ beforeEach(async () => {
   memoryId = agent.systemMemoryId!;
 });
 
-describe('#3587 restore refuses to un-retire a minted spec', () => {
+describe('#6252 restore permits historically minted specs', () => {
   it('#6252 restores a snapshot over historically minted retired specs', async () => {
     await mk('specs:a', mintedFields);
     await mk('specs:b', mintedFields);

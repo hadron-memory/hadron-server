@@ -2065,9 +2065,6 @@ export const chatMutations = {
       // #1991: provenance is not authority; the shared gate re-runs in tx.
       const inTx = await chatWriteTx(ctx, chatNode.memoryId);
       // Soft-delete the chat node and its messages.
-      // #1468 (Codex on #1475) — a legacy chat is an ordinary writable node,
-      // so it can carry the spec marker in a minted corpus: the rows are
-      // locked and checked before the tombstone, and only those are written.
       // #1717 — bounded to the chat itself: the root and its `:messages`
       // subtree, never every row under the root's loc (that took other
       // users' nodes with it). The prefix is re-checked in JS because a Prisma

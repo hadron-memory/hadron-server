@@ -70,7 +70,6 @@ import {
   decryptNodeFieldsWithKey,
   getMemoryEncryptionInfo,
 } from '../../../lib/nodeCrypto.js';
-import { parseUrnInput, splitNodeUrn } from '../../../../../shared/lib/urn.js';
 import type { WriteDestination } from '../../../../platform/lib/grants/writeGrant.js';
 import { splitWholeNodeUrn } from '../../../lib/splitNodeUrnTolerant.js';
 import { validateLocOrThrow } from '../../../lib/validateLocOrThrow.js';
@@ -914,13 +913,6 @@ async function writeNodeCoreRaw(
       // replaces.
       const tags = serializeTags(input.tags ?? []) as string[];
       const updateTagsPayload = input.tags === undefined ? {} : { tags };
-      // #1468 — what this write does to an existing row's spec marker, for
-      // the guard that keeps a minted spec a spec (omitted = unchanged).
-      const markerChange = (nodeId: string) => ({
-        id: nodeId,
-        tags: input.tags === undefined ? undefined : tags,
-        role: input.role,
-      });
       const id = input.id ?? generateId();
       // Strip GraphQL-only fields + `tags` from the Prisma payload.
       // `edges` is consumed above (resolved into `resolvedEdges`) and applied
@@ -1872,9 +1864,6 @@ async function writeNodeCoreRaw(
             if (authoritative && mode !== 'create') {
               assertPlaceholderKeepsSpecRole(authoritative, { role: input.role, content: input.content });
             }
-            if (authoritative) {
-
-            }
             // #443: the existing ancestor set includes the immediate parent.
             // READ COMMITTED now sees the prior parent's holder commit. A ROOT has
             // no parent lock: it takes K instead (held to commit), then reads.
@@ -2607,7 +2596,7 @@ export const nodeMoveOps = {
       planOnly?: boolean; limit?: number | null;
       /** A compound operation may mirror once after its follow-on edits. */
       mirrorAfterMove?: boolean;
-      /** #1449/#1591: refuse (NODE_MINTED) when any moved node is minted, under the move's locks (renumber). */
+      /** #6252: accepted for compatibility and ignored. */
       /**
        * #1449 (@codex P2, PR #1453): refuse (CONFLICT) unless the resolved
        * source still sits at this memory + loc. With `sourceRef` an id, the
@@ -3618,14 +3607,6 @@ export const nodeMutations = {
             planMemory.delete(plan.raw.id);
             plans.splice(i, 1);
           }
-        }
-        // #1468 — a tag replace must not strip the spec marker off a minted
-        // spec; one refusal refuses the whole batch, like every check here.
-        for (const memoryId of [...plannedEncryption.keys()].sort()) {
-          const changes = plans
-            .filter((plan) => plan.raw.memoryId === memoryId && 'tags' in plan.changed)
-            .map((plan) => ({ id: plan.raw.id, tags: serializeTags(plan.changed.tags as string[]) as string[] }));
-
         }
         for (const id of [...planMemory.keys()].sort()) {
           await ensureCurrentNodeRevisionInTransaction(tx, id, { expectedMemoryId: planMemory.get(id)! });
@@ -4903,13 +4884,6 @@ export const nodeMutations = {
             throw new GraphQLError('Edge authority changed while merging; retry.', { extensions: { code: 'NODE_WRITE_CONFLICT' } });
           }
         }
-        // #1468 — `deleteSource` hard-deletes the source, so a minted spec
-        // may not be the source (supersede it instead). Runs after the memory
-        // locks and then the node locks just taken (memory, then node, #1753),
-        // which the guard re-enters.
-        if (deleteSource) {
-
-        }
         // #1323 (@codex/@copilot, PR #1339): both endpoints are row-locked and
         // their unrevisioned drift reconciled as their OWN revisions (id order)
         // before the snapshot. The merge was computed from reads taken BEFORE
@@ -4987,9 +4961,6 @@ export const nodeMutations = {
         if (Object.keys(changed).length > 0) {
           // #1468 — the tags union can mark the target's FIRST spec; the guard
           // takes the lock that serializes that with a whole-corpus delete.
-          if ('tags' in changed) {
-
-          }
           await tx.node.update({
             where: { id: target.id },
             data: {
@@ -5516,9 +5487,6 @@ export const nodeMutations = {
           writeData.data = jsonOrDbNull(writeData.data as never);
         }
         writeData.revisionContentHash = revisionStateHashRefreshMarker();
-        // #1468 — restoring a pre-mark revision must not unmark a minted spec.
-        const restoredMarker = restoreFields as { tags?: string[]; role?: string | null };
-
         const restored = await tx.node.update({
           where: { id: current.id },
           data: writeData,

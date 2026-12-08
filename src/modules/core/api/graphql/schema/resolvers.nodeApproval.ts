@@ -7,7 +7,6 @@ import {
   isMemoryHiddenForWrite,
   isMemoryReadableCached,
   requireMemoryWriteAccess,
-  withoutRequestCaches,
 } from './resolvers.helpers.js';
 import { resolveNodeRefForCaller } from './resolvers.nodeRefAccess.js';
 import { resolveNodeUrnField, resolveRevisionEditor, typeResolvers } from '../../../../../composition/api/graphql/schema/resolvers.types.js';
@@ -20,19 +19,10 @@ import { sessionKeyCache } from '../../../lib/sessionKeyCache.js';
 import type { EncryptionKey } from '../../../../../shared/lib/crypto.js';
 import { editorFromAuth } from '../../../lib/nodeRevisionSnapshot.js';
 import { COMMENT_NODE_TYPE } from '../../../lib/comments/index.js';
-import { NOT_QUESTION_FAMILY_WHERE, QUESTION_FAMILY_WHERE, QUESTION_ROLE } from '../../../../platform/lib/questions/index.js';
-import { unresolvedFeedbackOf, type UnresolvedFeedbackRow } from '../../../lib/comments/summary.js';
-import { Prisma } from '../../../../../generated/prisma/index.js';
-import { AmbiguousLegacyUrnError } from '../../../../../shared/lib/entityRef/errors.js';
-import { UrnNotQualifiedError, UrnParseError } from '../../../../../shared/lib/urn.js';
-import { toNaiveUtc } from '../../../../platform/lib/sessionActivity.js';
-import { pendingEdgeStableTargetId } from '../../../lib/pendingEdgePromotion.js';
-import { isAbstractUnverified } from '../../../lib/contentHash.js';
-import { computeApprovalHash } from '../../../lib/approvalHash.js';
-import { SCANNED_FIELDS, findNodeUrnTokens, foreignNodeUrn } from '../../../lib/nodeUrnTokens.js';
+import { QUESTION_FAMILY_WHERE, QUESTION_ROLE } from '../../../../platform/lib/questions/index.js';
+import { unresolvedFeedbackOf } from '../../../lib/comments/summary.js';
 import {
   approvalFieldsOf,
-  approvalHoldsFor,
   approvalRecordOf,
   approvalStateOf,
   approveNodeInTransaction,
@@ -243,9 +233,8 @@ export const nodeApprovalMutations = {
   },
 
   /**
-   * #1591 — approve the current revision of every live node of a memory in
-   * the mint scope (unminted, or minted and changed since, #1612) that isn't
-   * approved yet, in one transaction. Placeholders are skipped and reported.
+   * Approve eligible live nodes in one transaction; comments and questions
+   * are excluded and placeholders and other ineligible nodes are reported.
    */
   approveMemoryNodes: async (_: unknown, { memoryRef }: { memoryRef: string }, ctx: Context) => {
     requireCallerIdentity(ctx);

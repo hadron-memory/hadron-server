@@ -16,7 +16,7 @@
  *   - `repairAgentSystemMemory` re-owns it, is idempotent, and is platform-
  *     admin-only.
  */
-import { describe, it, expect, beforeEach, vi, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { GraphQLError } from 'graphql';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb, createMintMarker } from '../../../../../shared/test/helpers.js';

@@ -22,7 +22,7 @@ import	src/modules/core/api/graphql/schema/resolvers.memoryDeleteAccess.ts	2
 import	src/modules/core/api/graphql/schema/resolvers.mutation.asset.ts	2
 import	src/modules/core/api/graphql/schema/resolvers.mutation.memory.ts	8
 import	src/modules/core/api/graphql/schema/resolvers.mutation.node.ts	12
-import	src/modules/core/api/graphql/schema/resolvers.nodeApproval.ts	6
+import	src/modules/core/api/graphql/schema/resolvers.nodeApproval.ts	5
 import	src/modules/core/api/graphql/schema/resolvers.nodeAttribution.ts	2
 import	src/modules/core/api/graphql/schema/resolvers.nodeAuthoringCheck.ts	1
 import	src/modules/core/api/graphql/schema/resolvers.nodeBatchEdges.ts	1
@@ -261,7 +261,6 @@ test-import	src/modules/core/api/graphql/schema/resolvers.ownerWriters1333.test.
 test-import	src/modules/core/api/graphql/schema/resolvers.promotedUrnFollows5683.test.ts	2
 test-import	src/modules/core/api/graphql/schema/resolvers.promotionUserRoot5671.test.ts	1
 test-import	src/modules/core/api/graphql/schema/resolvers.recovery2175.test.ts	2
-test-import	src/modules/core/api/graphql/schema/resolvers.restoreUnretireGatePins3587.test.ts	1
 test-import	src/modules/core/api/graphql/schema/resolvers.searchReplace.test.ts	1
 test-import	src/modules/core/api/graphql/schema/resolvers.signingPreviewAppUrn4061.test.ts	3
 test-import	src/modules/core/api/graphql/schema/resolvers.signingPreviewDiagnostics4054.test.ts	3

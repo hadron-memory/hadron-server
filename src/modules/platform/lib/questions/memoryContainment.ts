@@ -5,7 +5,6 @@ import { questionContainedError, memoryHoldsQuestions } from './index.js';
 /** Caller holds the memory row FOR UPDATE, excluding concurrent node inserts. */
 export async function assertNoQuestionMemoryRemoval(
   tx: Prisma.TransactionClient, memoryId: string, op: string,
-  _opts?: { includeTombstones: boolean; remedy?: string },
 ): Promise<void> {
   if (await memoryHoldsQuestions(tx, memoryId)) throw questionContainedError(`Removing this memory (${op})`);
 }
@@ -31,7 +30,7 @@ export async function reclaimTombstonedMemory(
 
 /** Lock every memory in stable order before a parent cascade can remove it. */
 export async function assertNoQuestionMemoryCascade(
-  tx: Prisma.TransactionClient, memoryIds: readonly string[], op: string, _remedy?: string,
+  tx: Prisma.TransactionClient, memoryIds: readonly string[], op: string,
 ): Promise<void> {
   for (const id of [...new Set(memoryIds)].sort()) {
     await tx.$queryRaw`SELECT id FROM memories WHERE id = ${id} FOR UPDATE`;

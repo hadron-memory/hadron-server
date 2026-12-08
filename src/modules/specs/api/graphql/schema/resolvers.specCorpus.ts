@@ -34,7 +34,6 @@ import { reserveRootSeqLock } from '../../../../core/lib/nodeSeq.js';
 import { archiveTombstone, discoverArchivePlan, validateArchivePlan, withArchivePlanRetries, ArchivePlanExhaustedError } from '../../../../core/lib/tombstoneArchive.js';
 import { lockEdgeEndpointMemories } from '../../../../core/lib/edgeEndpointLock.js';
 import { pendingEdgeStableTargetId } from '../../../../core/lib/pendingEdgePromotion.js';
-import { AmbiguousLegacyUrnError } from '../../../../../shared/lib/entityRef/errors.js';
 import { MemoryNotFoundError } from '../../../../core/lib/asset/gate.js';
 import { reconcileNodeWithIncludeHistory } from '../../../../core/lib/nodeRevisionSnapshot.js';
 import { validateLocOrThrow } from '../../../../core/lib/validateLocOrThrow.js';
@@ -60,16 +59,13 @@ export const specCorpusMutations = {
    * (`role: 'spec'`, `nodeType: 'info'`) at `loc`, marked by the server-set
    * `Node.isPlaceholder`, never by an empty body. Links can point at it, so
    * backlinks work, and the placeholders still left are the corpus's to-do
-   * list; minting refuses while any remain. Writing real content to it through
+   * list. Writing real content to it through
    * `updateSpecNode` turns it into a real spec at the same citation.
    *
    * It writes through the spec door's own create path (the `spec` governed
    * kind), so every other gate applies unchanged: memory write access (an
    * unreadable memory is concealed as not found), mint-or-refuse at a live loc,
-   * Channel address protection. Any memory accepts a reservation (#1591): a
-   * placeholder is an unminted node, and the mint refuses while one remains.
-   * A concurrent mint serializes with it through its fence (the memory row
-   * FOR UPDATE conflicts with the node insert's foreign-key lock).
+   * Channel address protection. Any memory accepts a reservation.
    */
   reserveSpecCitation: async (
     _: unknown,

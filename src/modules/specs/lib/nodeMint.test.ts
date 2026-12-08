@@ -1,13 +1,11 @@
-/** #1591: per-node minting, its status reads, the backfill, and permanence switched off. */
+/** Historical mint backfill and bulk approval compatibility after #6252. */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { GraphQLError } from 'graphql';
 import { readFileSync } from 'fs';
 import { fileURLToPath } from 'url';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb, seedRootNode } from '../../../shared/test/helpers.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
-import { createTestableMcpServer } from '../../../composition/mcp/server.js';
 
 vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
   writeNodeToGit: vi.fn().mockResolvedValue(undefined),
@@ -22,18 +20,12 @@ let reader: { id: string };
 let org: { id: string; urn: string };
 let memory: { id: string; urn: string };
 
-type Finding = { kind: string; loc: string };
 const as = (userId = admin.id): Context => ({ db, userId, roles: [] });
 const spec = (loc: string, extra: Record<string, unknown> = {}) => db.node.create({
   data: { id: generateId(), memoryId: memory.id, loc, name: loc, content: `Body of ${loc}.`, role: 'spec', nodeType: 'info', tags: ['spec'], ...extra },
 });
 const approveAll = (userId = admin.id) =>
   resolvers.Mutation.approveMemoryNodes(null, { memoryRef: memory.id }, as(userId));
-const codeOf = async (p: Promise<unknown>) => {
-  try { await p; return 'NO_ERROR'; } catch (e) {
-    return e instanceof GraphQLError ? String(e.extensions.code) : (e as Error).message;
-  }
-};
 const rowOf = (id: string) => db.node.findUniqueOrThrow({ where: { id } });
 const mintStatusOf = async (id: string) => resolvers.Node.mintStatus(await rowOf(id), {}, as());
 
