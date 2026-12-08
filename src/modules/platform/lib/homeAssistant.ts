@@ -17,7 +17,7 @@ import type { HomeAssistantInstance } from '../../../generated/prisma/index.js';
  *
  * UNLIKE the MCP conduit there is no live tools/list: the ops are a
  * closed, curated catalog defined HERE, mirrored by the tool's /ops/*
- * routes. Ship both sides together (see the tool repo's CLAUDE.md).
+ * routes. Ship both sides together (see the tool repo's AGENTS.md).
  */
 
 export const HA_RUN_TOOL_PREFIX = 'ha__';

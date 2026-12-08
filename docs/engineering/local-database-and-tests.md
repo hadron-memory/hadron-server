@@ -1,6 +1,6 @@
 # Local databases and the test suite (hadron-server)
 
-Moved out of `CLAUDE.md`; the short form stays there.
+Moved out of `AGENTS.md`; the short form stays there.
 
 ## Local Postgres setup
 

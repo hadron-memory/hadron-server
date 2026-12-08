@@ -116,7 +116,7 @@ describe('#2712 — no source reference remains outside the migrations and histo
 describe('#2712 D1 — BOOT_PROMPT_SERVE_ENABLED is retired', () => {
   it('the gate module is gone and no source or document names the switch', () => {
     expect(existsSync('src/lib/bootPrompt/gate.ts')).toBe(false);
-    const files = [...sources('src'), ...sources('scripts'), 'CLAUDE.md', 'docs/engineering/environment-variables.md', 'docs/engineering/local-database-and-tests.md'];
+    const files = [...sources('src'), ...sources('scripts'), 'CLAUDE.md', 'AGENTS.md', 'docs/engineering/environment-variables.md', 'docs/engineering/local-database-and-tests.md'];
     const hits = files.flatMap((file) =>
       readFileSync(file, 'utf8')
         .split('\n')

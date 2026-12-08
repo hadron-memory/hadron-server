@@ -1,6 +1,6 @@
 # Merge queue (hadron-server, #4819)
 
-Moved out of `CLAUDE.md`; the short form stays there.
+Moved out of `AGENTS.md`; the short form stays there.
 
 `main` merges through a GitHub **merge queue**, set by the `main` ruleset (id 25457960; the settings as first applied are
 in #4819's PR body). The queue builds `main` plus the entry, and plus the entries ahead of it,

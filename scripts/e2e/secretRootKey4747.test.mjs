@@ -1,5 +1,5 @@
 // #4747: the e2e stack mints SECRET_ROOT_KEY per launch, the HADRON_ENCRYPTION_KEY pattern, so App secrets can be QA'd.
-// With it unset every App secret operation refuses SECRET_KEY_UNAVAILABLE (CLAUDE.md, SECRET_ROOT_KEY).
+// With it unset every App secret operation refuses SECRET_KEY_UNAVAILABLE (AGENTS.md, SECRET_ROOT_KEY).
 //
 // These run the REAL entrypoint.sh and seed-lane.sh with fake psql and pnpm (so no database or Prisma is touched) and the
 // REAL node, so the keys are genuinely generated. The last process each script starts records the environment it was

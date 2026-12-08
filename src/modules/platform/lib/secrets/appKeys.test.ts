@@ -388,7 +388,7 @@ describe('operational pins', () => {
     expect(mig).toContain(inv);
     expect(post).toContain('\\ir secret-app-keys-invariants.sql');
   });
-  it('the environment table (docs/engineering/environment-variables.md, moved out of CLAUDE.md) documents both settings and the unset-root refusal', () => {
+  it('the environment table (docs/engineering/environment-variables.md, moved out of AGENTS.md) documents both settings and the unset-root refusal', () => {
     const md = readFileSync(new URL('../../../../../docs/engineering/environment-variables.md', import.meta.url), 'utf8');
     expect(md).toMatch(/\| `SECRET_ROOT_KEY`[^\n]*SECRET_KEY_UNAVAILABLE/);
     expect(md).toMatch(/\| `SECRET_ROOT_KEY` \/ `SECRET_APP_KEY_CACHE_TTL_MS` \|/);

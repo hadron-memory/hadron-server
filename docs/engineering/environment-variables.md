@@ -1,6 +1,6 @@
 # Environment variables (hadron-server)
 
-Moved out of `CLAUDE.md` (it is loaded into every agent session). Each row: the name, who reads it, the default, and what it means.
+Moved out of `AGENTS.md` (it is loaded into every agent session; `CLAUDE.md` imports it). Each row: the name, who reads it, the default, and what it means.
 
 This table gives each variable's name, default and meaning. Where a variable is registered, the
 internal capability-tool addresses, and the object-storage endpoint and bucket values are

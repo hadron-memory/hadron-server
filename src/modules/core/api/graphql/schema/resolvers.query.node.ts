@@ -1081,7 +1081,7 @@ export const nodeQueries = {
           if (!app || app.deletedAt) return null;
           // #1149: a worker link opens the worker's PROFILE, so this is the
           // SHARED profile gate `worker(ref)` uses, not a hand-rolled copy
-          // (CLAUDE.md authorization invariants): any signed-in user, the App's
+          // (AGENTS.md authorization invariants): any signed-in user, the App's
           // own key, impersonation bounded to the App's org. Narrow catch: only
           // the gate's denial reads as unresolvable.
           try {

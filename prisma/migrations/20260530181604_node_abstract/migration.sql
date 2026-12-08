@@ -17,7 +17,7 @@
 -- safe with one operational caveat" for the operational guidance.
 --
 -- Runner-independence: the BEGIN/COMMIT wrapper is REQUIRED for `SET LOCAL`
--- to take effect. Per CLAUDE.md this repo uses `prisma db push` (not
+-- to take effect. Per AGENTS.md this repo uses `prisma db push` (not
 -- `prisma migrate deploy`) on dev/test, and production migration runners
 -- vary; psql -f does NOT auto-wrap files in a transaction, so without the
 -- explicit BEGIN/COMMIT, `SET LOCAL` would emit `WARNING: SET LOCAL can

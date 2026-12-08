@@ -22,7 +22,7 @@
 --
 -- `started_at` is left ASCending: a btree scans backwards for DESC at no cost,
 -- and Prisma's schema-level index is spelled the same way, so `db push`-managed
--- dev/test databases (which have no migration history — see CLAUDE.md "Local
+-- dev/test databases (which have no migration history — see AGENTS.md "Local
 -- Postgres setup") converge on an identical object.
 
 CREATE INDEX IF NOT EXISTS "sessions_user_id_started_at_idx"

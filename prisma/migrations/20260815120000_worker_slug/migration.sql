@@ -14,7 +14,7 @@
 --
 -- NOTE: the backfill block below is DUPLICATED VERBATIM in prisma/pre-push.sql,
 -- which is what prepares `db push`-managed dev/test databases (they have no
--- migration history — see CLAUDE.md "Local Postgres setup"). Both are idempotent
+-- migration history — see AGENTS.md "Local Postgres setup"). Both are idempotent
 -- and guard on the column's absence, so whichever runs first wins and the other
 -- is a no-op. Change one, change the other.
 
