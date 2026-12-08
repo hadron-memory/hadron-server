@@ -1,6 +1,6 @@
 import type { Server } from 'node:http';
-import { closeMcpTransportsForShutdown } from '../../composition/mcp/server.js';
-import { errorToken, type StepOutcome } from './shutdownSteps.js';
+import { closeMcpTransportsForShutdown } from '../mcp/server.js';
+import { errorToken, type StepOutcome } from '../../shared/lib/shutdownSteps.js';
 
 /**
  * #3797: the listener-close step of the graceful stop (`src/composition/index.ts`, after the #3021 stopping drain window).

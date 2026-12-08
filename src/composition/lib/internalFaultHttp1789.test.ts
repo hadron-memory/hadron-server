@@ -8,8 +8,9 @@ import express from 'express';
 import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { Prisma } from '../../generated/prisma/index.js';
-import { assignRequestId } from './requestContext.js';
-import { internalFaultErrorHandler, respondInternalFault } from './internalFault.js';
+import { assignRequestId } from '../../shared/lib/requestContext.js';
+import { respondInternalFault } from '../../shared/lib/internalFault.js';
+import { internalFaultErrorHandler } from './internalFaultErrorHandler.js';
 import { AUTH_STORE_BUSY_MESSAGE, AUTH_STORE_UNREACHABLE_MESSAGE, AuthStoreBusyError } from '../../modules/auth/lib/authStoreBusy.js';
 
 const secret = 'connect ECONNREFUSED 10.0.0.7:5432 password=hunter2';

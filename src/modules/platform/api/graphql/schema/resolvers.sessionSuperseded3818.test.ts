@@ -16,7 +16,7 @@ import { handleMcpRequest, createTestableMcpServer } from '../../../../../compos
 import { ensureChannelWithRoot } from '../../../lib/channels.js';
 import type { Request } from 'express';
 import { GraphQLError } from 'graphql';
-import { internalFaultErrorHandler } from '../../../../../shared/lib/internalFault.js';
+import { internalFaultErrorHandler } from '../../../../../composition/lib/internalFaultErrorHandler.js';
 import { refuseSupersededSession } from '../../../lib/sessionSuperseded.js';
 import { resolveAuthContext, validateSessionBinding } from '../../../lib/requestSessionBinding.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';

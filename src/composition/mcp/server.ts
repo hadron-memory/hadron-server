@@ -309,10 +309,10 @@ import { resolveWorkerRef } from '../../modules/platform/lib/entityRef/workerRef
 import {
   AgentNotFoundError,
   AppNotFoundError,
-  MemoryNotFoundError,
   OrganizationNotFoundError,
   WorkerNotFoundError,
 } from '../../shared/lib/entityRef/errors.js';
+import { MemoryNotFoundError } from '../../modules/core/lib/asset/gate.js';
 import {
   renderWorkerContinuity,
   type RenderableContinuity,

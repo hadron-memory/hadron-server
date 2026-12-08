@@ -66,7 +66,8 @@ import {
 } from './resolvers.helpers.js';
 import { resolveMemoryRef } from '../../../lib/entityRef/memoryRef.js';
 import { resolveNodeRefForCaller } from './resolvers.nodeRefAccess.js';
-import { EntityNotFoundError, MemoryNotFoundError, NodeNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
+import { EntityNotFoundError, NodeNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
+import { MemoryNotFoundError } from '../../../lib/asset/gate.js';
 import { assertValidRuleRole, lockMemoryConfigExclusive } from '../../../lib/governedRole.js';
 import { nodeUrnRoundTrips, safeNodeUrnV2 } from '../../../../../shared/lib/urnEmit.js';
 import { generateId } from '../../../../../shared/lib/id.js';
