@@ -57,7 +57,7 @@ import { mintProviderNonce, nonceExpectation, refuseUnboundNonce } from '../modu
 import { failLoginCallback, type LoginFailureReason } from '../modules/auth/auth/login-error.template.js';
 import { mountDevLoginRoutes } from '../modules/auth/auth/devLogin.js';
 import { mountPasskeyCeremonyRoutes } from '../modules/auth/api/passkeyCeremonyRoutes.js';
-import { mountSigningCeremonyRoutes } from '../modules/auth/api/signingCeremonyRoutes.js';
+import { mountSigningCeremonyRoutes } from '../modules/core/api/signingCeremonyRoutes.js';
 import { mountSecretChangeCeremonyRoutes } from '../modules/platform/api/secretChangeCeremonyRoutes.js';
 import { mountGrantSigningCeremonyRoutes } from '../modules/platform/api/grantSigningCeremonyRoutes.js';
 import { mountGrantSelectionSigningCeremonyRoutes } from '../modules/platform/api/grantSelectionSigningCeremonyRoutes.js';
@@ -71,9 +71,9 @@ import {
   oauthSurfaceRefusalMessage,
   hasCurrentPlatformAdminRole,
   resolveCredentialContextWithStatus,
-  bindPresentedSession,
   portalHumanUserId,
 } from '../modules/auth/middleware/auth.js';
+import { bindPresentedSession } from '../modules/platform/lib/requestSessionBinding.js';
 import { initCloudflareIps } from '../modules/auth/auth/cloudflare-ips.js';
 import { startRateBucketCleanupLoop } from '../modules/auth/lib/rateLimit/maintenance.js';
 import { assertProductionSigningSecret } from '../modules/auth/auth/signingSecret.js';

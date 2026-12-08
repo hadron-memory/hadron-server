@@ -30,11 +30,8 @@ import { randomBytes } from 'crypto';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb, makeMcpReq, makeMcpRes } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
-import {
-  APP_KEY_PREFIX,
-  hashAppKey,
-  resolveAuthContext,
-} from '../../../auth/middleware/auth.js';
+import { APP_KEY_PREFIX, hashAppKey } from '../../../auth/middleware/auth.js';
+import { resolveAuthContext } from '../../lib/requestSessionBinding.js';
 import { handleMcpRequest } from '../../../../composition/mcp/server.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
 

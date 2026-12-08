@@ -16,7 +16,7 @@ import { beginPending, portalContinuation } from '../test/beginPendingSignIn.js'
 import { generateId } from '../../../shared/lib/id.js';
 import { page, PAGE_HEADERS, sendPage } from './ceremonyPages.js';
 import { CEREMONY_SCRIPT_PATH } from './ceremonyClientPages.js';
-import { SIGNING_CEREMONY_RATE_LIMIT_PER_MINUTE } from './signingCeremonyRoutes.js';
+import { SIGNING_CEREMONY_RATE_LIMIT_PER_MINUTE } from './ceremonyLimits.js';
 
 const ORIGIN = 'https://sign.example.test';
 const RP = 'example.test';

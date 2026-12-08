@@ -28,7 +28,7 @@ import { ABSTRACT_MAX_LENGTH } from '../../../../core/lib/nodeMerge.js';
 import { assertStorableText } from '../../../../../shared/lib/unstorableTextInput.js';
 import { retirementAbstract, retirementBanner, withBanner, withSupersededTag, type RetireForm } from '../../../lib/retireSpecText.js';
 import { mirrorEdgeSourceAfterCommit } from '../../../../core/lib/events/mirrorEdgeSource.js';
-import type { Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import type { Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { writeNodeCore } from '../../../../core/api/graphql/schema/resolvers.mutation.node.js';
 import { resolveNodeRefForCaller } from '../../../../core/api/graphql/schema/resolvers.nodeRefAccess.js';
 import { lockInstallAuthorityFirst } from '../../../../platform/api/graphql/schema/installMemory.js';

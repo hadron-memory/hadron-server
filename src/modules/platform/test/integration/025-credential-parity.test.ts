@@ -42,11 +42,8 @@ import { cleanDb, makeMcpReq, makeMcpRes, walkOAuthDance } from '../../../../sha
 import { generateId } from '../../../../shared/lib/id.js';
 import { signJwt } from '../../../auth/auth/jwt.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
-import {
-  hashUserApiKey,
-  resolveAuthContext,
-  USER_API_KEY_PREFIX,
-} from '../../../auth/middleware/auth.js';
+import { hashUserApiKey, USER_API_KEY_PREFIX } from '../../../auth/middleware/auth.js';
+import { resolveAuthContext } from '../../lib/requestSessionBinding.js';
 import { handleMcpRequest } from '../../../../composition/mcp/server.js';
 import { closeServerIfStarted, createServerOnCleanDb } from '../../../../shared/test/startServerFixture.js';
 

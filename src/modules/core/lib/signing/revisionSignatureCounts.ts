@@ -65,7 +65,7 @@ import type { PrismaClient } from '../../../../generated/prisma/index.js';
 import { computeApprovalHash } from '../approvalHash.js';
 import { bootPromptOwnerOfMemory } from '../../../platform/lib/bootPromptApproval.js';
 import { deriveSignatureState } from './state.js';
-import { signatureRecordVerifies } from '../../../auth/lib/signing/verify.js';
+import { signatureRecordVerifies } from './recordVerify.js';
 import { stampTagMatches, stampVerificationKey } from './stampKeys.js';
 import type { ApprovalReadMeter } from '../nodeApproval.js';
 

@@ -1,5 +1,6 @@
 import { GraphQLError } from 'graphql';
-import { type Context, isPlatformAdmin } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import type { AuthRequest } from '../../../lib/auth/authRequest.js';
+import { isPlatformAdmin } from '../../../lib/auth/platformRole.js';
 import { withAuthorizedTx } from './authorizedTx.js';
 import { isRunPrincipal } from '../../../lib/auth/runPrincipal.js';
 import { configFence, seedRateConfig, validatePolicy } from '../../../lib/rateLimit/index.js';
@@ -7,7 +8,7 @@ import { RATE_CLASSES, type FieldClass, type EnforcementMode } from '../../../li
 import { generateId } from '../../../../../shared/lib/id.js';
 import type { RateLimitPolicy } from '../../../../../generated/prisma/index.js';
 
-function requireRateAdmin(ctx: Context) {
+function requireRateAdmin(ctx: AuthRequest) {
   if (!ctx.userId || !isPlatformAdmin(ctx) || ctx.appId || ctx.appKeyId || ctx.sessionId || ctx.sessionBindingRefused || ctx.impersonation || isRunPrincipal(ctx)) {
     throw new GraphQLError('Forbidden', { extensions: { code: 'FORBIDDEN' } });
   }
@@ -18,7 +19,7 @@ function project(p: RateLimitPolicy) {
     version: p.version, updatedAt: p.updatedAt.toISOString(), ipGroupingVersion: 'v1-ipv6-56' };
 }
 export const rateLimitQueries = {
-  rateLimitPolicies: async (_: unknown, _args: unknown, ctx: Context) => {
+  rateLimitPolicies: async (_: unknown, _args: unknown, ctx: AuthRequest) => {
     requireRateAdmin(ctx);
     return withAuthorizedTx(ctx, [], async live => requireRateAdmin(live), async tx => {
       await seedRateConfig(tx);
@@ -36,7 +37,7 @@ export interface SetRateLimitInput {
   changeReference: string;
 }
 export const rateLimitMutations = {
-  setRateLimitPolicy: async (_: unknown, { input }: { input: SetRateLimitInput }, ctx: Context) => {
+  setRateLimitPolicy: async (_: unknown, { input }: { input: SetRateLimitInput }, ctx: AuthRequest) => {
     requireRateAdmin(ctx);
     const { fieldClass, expectedVersion, principalLimit, keyLimit, ipLimit, changeReference } = input;
     if (!RATE_CLASSES.includes(fieldClass) || [expectedVersion,principalLimit,keyLimit,ipLimit].some(n => !Number.isInteger(n) || n < 1 || n > 2147483647) ||

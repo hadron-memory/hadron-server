@@ -17,8 +17,8 @@ vi.mock('../../../composition/mcp/disabledTools.js', async (orig) => {
     }) as never,
   };
 });
-vi.mock('../../auth/middleware/auth.js', async (orig) => ({
-  ...(await orig<typeof import('../../auth/middleware/auth.js')>()),
+vi.mock('../../platform/lib/requestSessionBinding.js', async (orig) => ({
+  ...(await orig<typeof import('../../platform/lib/requestSessionBinding.js')>()),
   validateSessionBinding: vi.fn(async () => ({ actor: { workerId: 'w1', agentId: 'a1' } })),
 }));
 

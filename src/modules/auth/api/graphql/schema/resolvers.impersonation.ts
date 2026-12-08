@@ -22,7 +22,9 @@ import { withAuthorizedTx } from './authorizedTx.js';
 import { signJwt } from '../../../auth/jwt.js';
 import { canImpersonate, impersonationTtlSeconds } from '../../../lib/auth/impersonation.js';
 import { USER_API_KEY_LABEL_MAX_LEN } from '../../../middleware/auth.js';
-import { type Context, isPlatformAdmin, resolveOrgRefArg, resolveUserRefArg } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import type { AuthRequest } from '../../../lib/auth/authRequest.js';
+import { isPlatformAdmin } from '../../../lib/auth/platformRole.js';
+import { resolveOrgRefArg, resolveUserRefArg } from './refArgs.js';
 import { clampListTake } from '../../../../../shared/api/graphql/listTake.js';
 import { requirePersonAsThemselves } from '../../../lib/auth/personAsThemselves.js';
 import { lockAuthorityAnchors } from '../../../lib/auth/authorityAnchors.js';
@@ -45,7 +47,7 @@ const badInput = (message: string) =>
  * merge's fresh-row comparison catches a commit made during its wait.
  * Idempotent: only a still-open session is written.
  */
-async function endSessionAs(ctx: Context, sessionId: string, endedBy: string | null): Promise<void> {
+async function endSessionAs(ctx: AuthRequest, sessionId: string, endedBy: string | null): Promise<void> {
   await ctx.db.$transaction(async (tx) => {
     // A key-authenticated platform admin records the session's own admin, so that User.id is the ender and takes
     // the same anchor. One read is enough: the only writer of `admin_user_id` is the merge, which soft-deletes the
@@ -72,7 +74,7 @@ const isActive = (s: { endedAt: Date | null; expiresAt: Date }): boolean =>
  * admin. Mirrors callerCanAudit's org-admin shape.
  */
 async function canAdministerSession(
-  ctx: Context,
+  ctx: AuthRequest,
   session: { adminUserId: string; organizationId: string },
 ): Promise<boolean> {
   // #876 class sweep: the audit surface is administrative, not part of the
@@ -106,7 +108,7 @@ export const impersonationMutations = {
   startImpersonation: async (
     _: unknown,
     { orgRef, userRef, reason }: { orgRef: string; userRef: string; reason?: string | null },
-    ctx: Context,
+    ctx: AuthRequest,
   ) => {
     // No nesting: an impersonated context cannot start another session.
     // (The read-only plugin already blocks this mutation wholesale; this is
@@ -220,7 +222,7 @@ export const impersonationMutations = {
   stopImpersonation: async (
     _: unknown,
     { id }: { id?: string | null },
-    ctx: Context,
+    ctx: AuthRequest,
   ) => {
     if (ctx.impersonation) {
       // Self-stop: the impersonated context may end exactly ITS OWN session.
@@ -256,7 +258,7 @@ export const impersonationQueries = {
   impersonationSession: async (
     _: unknown,
     { ref }: { ref: string },
-    ctx: Context,
+    ctx: AuthRequest,
   ) => {
     const session = await ctx.db.impersonationSession.findUnique({ where: { id: ref } });
     if (!session) return null;
@@ -282,7 +284,7 @@ export const impersonationQueries = {
       limit?: number | null;
       offset?: number | null;
     },
-    ctx: Context,
+    ctx: AuthRequest,
   ) => {
     // #876: administrative surface — never reachable from an impersonated
     // session (see canAdministerSession).
@@ -326,18 +328,18 @@ export const impersonationQueries = {
 
 export const impersonationTypeResolvers = {
   ImpersonationSession: {
-    adminUser: (s: { adminUserId: string }, _: unknown, ctx: Context) =>
+    adminUser: (s: { adminUserId: string }, _: unknown, ctx: AuthRequest) =>
       ctx.db.user.findUnique({ where: { id: s.adminUserId } }),
-    targetUser: (s: { targetUserId: string }, _: unknown, ctx: Context) =>
+    targetUser: (s: { targetUserId: string }, _: unknown, ctx: AuthRequest) =>
       ctx.db.user.findUnique({ where: { id: s.targetUserId } }),
-    organization: (s: { organizationId: string }, _: unknown, ctx: Context) =>
+    organization: (s: { organizationId: string }, _: unknown, ctx: AuthRequest) =>
       ctx.db.organization.findUnique({ where: { id: s.organizationId } }),
     isActive: (s: { endedAt: Date | null; expiresAt: Date }) => isActive(s),
   },
   ImpersonationInfo: {
     // The admin behind the curtain — a co-member of the shared org, so the
     // User field resolvers' visibility rules render name/email correctly.
-    actorUser: (src: { actorUserId: string }, _: unknown, ctx: Context) =>
+    actorUser: (src: { actorUserId: string }, _: unknown, ctx: AuthRequest) =>
       ctx.db.user.findUnique({ where: { id: src.actorUserId } }),
   },
 };
