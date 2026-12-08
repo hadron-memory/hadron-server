@@ -24,7 +24,7 @@
 // grace, is src/lib/hostOperations/sessionEnd.ts.
 
 import { GraphQLError } from 'graphql';
-import { emitNodeUrnV2 } from '../../../../core/lib/urnEmit.js';
+import { emitNodeUrnV2 } from '../../../../../shared/lib/urnEmit.js';
 import { recordNodeWrite } from '../../../../analytics/lib/usageRecorder.js';
 import { publishNodeWritten } from '../../../../core/lib/events/nodeWritten.js';
 import { enqueueNodeEmbedding } from '../../../../core/services/embedding/enqueue.js';

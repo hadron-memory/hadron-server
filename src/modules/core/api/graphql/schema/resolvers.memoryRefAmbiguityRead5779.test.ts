@@ -34,7 +34,7 @@ import { upsertPlatformActions } from '../../../../platform/lib/grants/actions.j
 import { DB_NOW, raw, insertGrantUnguarded, type World } from '../../../../platform/lib/grants/grantFixtures3668.js';
 import { isConcealedMemoryRefAmbiguity } from '../../../lib/entityRef/memoryRef.js';
 import { AmbiguousLegacyUrnError } from '../../../../../shared/lib/entityRef/errors.js';
-import { emitNodeUrnV2 } from '../../../lib/urnEmit.js';
+import { emitNodeUrnV2 } from '../../../../../shared/lib/urnEmit.js';
 
 vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 

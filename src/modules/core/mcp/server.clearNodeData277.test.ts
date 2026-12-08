@@ -10,7 +10,7 @@ import { createTestableMcpServer } from '../../../composition/mcp/server.js';
 import { parseDataKey } from '../../../shared/lib/crypto.js';
 import { encryptNodeFieldsWithKey, decryptNodeFieldsWithKey } from '../lib/nodeCrypto.js';
 import { sessionKeyCache } from '../lib/sessionKeyCache.js';
-import { emitNodeUrnV2 } from '../lib/urnEmit.js';
+import { emitNodeUrnV2 } from '../../../shared/lib/urnEmit.js';
 import { revisionStateHashRefreshMarker } from '../lib/nodeRevisionSnapshot.js';
 
 vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({

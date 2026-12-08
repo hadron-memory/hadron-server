@@ -28,7 +28,7 @@ import {
   urnSearchVariants,
   type FieldCandidate,
 } from './match.js';
-import { emitEntityUrnV2, emitNodeUrnV2 } from '../../../core/lib/urnEmit.js';
+import { emitEntityUrnV2, emitNodeUrnV2 } from '../../../../shared/lib/urnEmit.js';
 import type { GlobalSearchHit, SearchEntityType, SearchField, SearchPrincipal } from './types.js';
 import { userUrn } from '../../../auth/lib/userHandle.js';
 import { canSeeUserPersonalFields, type UserVisibilityCtx } from '../../../auth/lib/auth/userVisibility.js';

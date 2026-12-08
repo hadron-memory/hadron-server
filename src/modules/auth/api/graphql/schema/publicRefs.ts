@@ -6,7 +6,7 @@
  */
 import type { Prisma } from '../../../../../generated/prisma/index.js';
 import { publicReadableMemoryWhere } from '../../../lib/orgDiscoverability.js';
-import { safeCanonicalUrn } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { safeCanonicalUrn } from '../../../../../shared/lib/urnEmit.js';
 
 export interface PublicRef {
   id: string;

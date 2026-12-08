@@ -21,7 +21,7 @@ import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { ensureChannelWithRoot } from '../channels.js';
 import { resolveChannelRefId } from './channelRef.js';
-import { nodeUrnRoundTrips, safeNodeUrnV2 } from '../../../core/lib/urnEmit.js';
+import { nodeUrnRoundTrips, safeNodeUrnV2 } from '../../../../shared/lib/urnEmit.js';
 
 let org: { id: string; urn: string };
 let memA: { id: string; urn: string };

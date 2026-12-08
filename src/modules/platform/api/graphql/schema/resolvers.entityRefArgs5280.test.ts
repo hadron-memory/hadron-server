@@ -25,7 +25,7 @@ import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { runAsActor } from '../../../../../shared/lib/requestActor.js';
 import { encryptToken } from '../../../../../shared/lib/tokenCrypto.js';
-import { emitEdgeUrnV2 } from '../../../../core/lib/urnEmit.js';
+import { emitEdgeUrnV2 } from '../../../../../shared/lib/urnEmit.js';
 import { composeAiConfigUrn } from '../../../lib/entityRef/aiConfigRef.js';
 import { composeWorkerUrnV2 } from '../../../../../shared/lib/urn.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';

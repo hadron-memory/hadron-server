@@ -13,6 +13,7 @@ import {
   safeNodeUrnV2Result,
   safeEdgeUrnV2,
   nodeUrnRoundTrips,
+  safeCanonicalUrn,
 } from './urnEmit.js';
 
 describe('urnEmit (v2 emission)', () => {
@@ -205,5 +206,35 @@ describe('nodeUrnRoundTrips (#1172)', () => {
     expect(nodeUrnRoundTrips('acme.com:mmdata', '')).toBe(false);
     expect(nodeUrnRoundTrips('acme.com:mmdata', 'mmdata')).toBe(true);
     warn.mockRestore();
+  });
+});
+
+// The wrapper the GraphQL `urn` fields call. It came here from `core`'s resolver helpers with the file (#6153); the
+// root-entity half is pinned through the resolvers (`resolvers.memoryUrnEmission.test.ts`), the other half is pinned here.
+describe('safeCanonicalUrn', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('hands the four root entity types to the v2 emitter', () => {
+    expect(safeCanonicalUrn('memory', 'acme.com::specs')).toBe('hrn:mem:acme.com:specs');
+    expect(safeCanonicalUrn('org', 'acme.com')).toBe(emitEntityUrnV2('org', 'acme.com'));
+    expect(safeCanonicalUrn('agent', '@holger:helper')).toBe('hrn:agent:holger:helper');
+    expect(safeCanonicalUrn('app', 'acme.com:eng-team')).toBe('hrn:app:acme.com:eng-team');
+  });
+
+  it('keeps the v1 canonical form for every other type word', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    expect(safeCanonicalUrn('user', 'holger')).toBe('hrn:user:holger');
+    expect(safeCanonicalUrn('node', 'acme.com::specs:a:b')).toBe('hrn:node:acme.com::specs:a:b');
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it('never throws: a value the v1 form cannot compose is returned as stored, and logged', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    expect(safeCanonicalUrn('node', '::')).toBe('::');
+    expect(safeCanonicalUrn('node', '')).toBe('');
+    expect(warn).toHaveBeenCalledTimes(2);
+    expect(String(warn.mock.calls[0]![0])).toContain('[safeCanonicalUrn]');
   });
 });

@@ -15,7 +15,7 @@
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { GraphQLError } from 'graphql';
-import { emitEdgeUrnV2 } from '../../../lib/urnEmit.js';
+import { emitEdgeUrnV2 } from '../../../../../shared/lib/urnEmit.js';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';

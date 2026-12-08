@@ -25,7 +25,7 @@ import { subscribedMemoryWhere } from '../../../lib/auth/memorySubscriptionAcces
 import { validateMemoryNodes, checkNodeSchemaById } from '../../../lib/memoryValidation.js';
 import { NodeNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
 import { resolveNodeRefForCaller } from './resolvers.nodeRefAccess.js';
-import { emitNodeUrnV2 } from '../../../lib/urnEmit.js';
+import { emitNodeUrnV2 } from '../../../../../shared/lib/urnEmit.js';
 import { grantReadReachFor } from '../../../../platform/lib/grants/readGrant.js';
 import { ownAppMemoryIds } from '../../../../platform/lib/appOwnMemory.js';
 import { activeAgentInstallLicenseIds, isGrantedAgentMemoryRole } from '../../../../platform/lib/appAgent.js';

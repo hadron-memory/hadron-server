@@ -10,7 +10,7 @@ import { cleanDb } from '../../../shared/test/helpers.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { deriveEdgeLoc, edgeLocDecodesAsDerived, isAuthoredLoc } from './edgeLoc.js';
 import { resolveEdgeRef } from './entityRef/edgeRef.js';
-import { safeEdgeUrnV2 } from './urnEmit.js';
+import { safeEdgeUrnV2 } from '../../../shared/lib/urnEmit.js';
 import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
 import { createTestableMcpServer } from '../../../composition/mcp/server.js';
 import { cloneMemoryGraph } from '../controller/operations/cloneMemory.js';

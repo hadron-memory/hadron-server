@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
 import { createTestableMcpServer } from '../../../composition/mcp/server.js';
-import { emitNodeUrnV2 } from '../lib/urnEmit.js';
+import { emitNodeUrnV2 } from '../../../shared/lib/urnEmit.js';
 import { splitNodeUrn } from '../../../shared/lib/urn.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { PARALLEL_DBS, baseTestDbUrl, workerDbUrl } from '../../../shared/test/dbWorkers.js';

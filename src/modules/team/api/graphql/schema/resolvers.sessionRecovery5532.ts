@@ -9,7 +9,7 @@ import type { Context } from '../../../../core/api/graphql/schema/resolvers.help
 import { ownSessionForClaim, sessionEndedForClaim } from '../../../../platform/api/graphql/schema/resolvers.mutation.session.js';
 import { previewServedBootPrompt } from '../../../../platform/lib/bootPrompt/serve.js';
 import { workerServeTarget } from '../../../../platform/api/graphql/schema/resolvers.worker.js';
-import { emitNodeUrnV2 } from '../../../../core/lib/urnEmit.js';
+import { emitNodeUrnV2 } from '../../../../../shared/lib/urnEmit.js';
 
 /** The caller's own OPEN worker session, with its worker's serving facts. Refuses before anything else is read. */
 async function ownOpenWorkerSession(ctx: Context, sessionId: string) {

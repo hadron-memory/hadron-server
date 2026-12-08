@@ -25,7 +25,7 @@ import { resolveAppRef } from '../../../lib/entityRef/appRef.js';
 import { isAppRefResolutionFailure } from '../../../lib/auth/workerRead.js';
 import { resolveChannelRefId } from '../../../lib/entityRef/channelRef.js';
 import { resolveMemoryRef } from '../../../../core/lib/entityRef/memoryRef.js';
-import { nodeUrnRoundTrips, safeNodeUrnV2 } from '../../../../core/lib/urnEmit.js';
+import { nodeUrnRoundTrips, safeNodeUrnV2 } from '../../../../../shared/lib/urnEmit.js';
 import { ensureChannelWithRoot, lockMemoryForChannelChange } from '../../../lib/channels.js';
 import { lockPathForCreateUnder } from '../../../../core/lib/nodeSubtreeLock.js';
 import { validateLocOrThrow } from '../../../../core/lib/validateLocOrThrow.js';

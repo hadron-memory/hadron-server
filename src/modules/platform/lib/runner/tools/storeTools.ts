@@ -41,7 +41,7 @@ import { buildStorageKey, extractExtension } from '../../../../core/lib/asset/st
 import { putObject, deleteObject } from '../../../../core/integrations/objectstore/index.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { splitNodeUrn } from '../../../../../shared/lib/urn.js';
-import { emitAssetUrnV2 } from '../../../../core/lib/urnEmit.js';
+import { emitAssetUrnV2 } from '../../../../../shared/lib/urnEmit.js';
 import { resolveFlowMemory } from '../loadFlowNode.js';
 import { createRefusalToolError } from './refusalToolError.js';
 import type { RunToolDef, RunToolContext } from './types.js';

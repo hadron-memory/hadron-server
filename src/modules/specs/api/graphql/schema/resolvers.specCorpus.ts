@@ -1,6 +1,6 @@
 import { withIncludeHistoryTransaction, includeHistoryClient } from '../../../../core/lib/includes/includeHistoryFence.js';
 import { liveTxContext } from '../../../../auth/api/graphql/schema/authorizedTx.js';
-import { liveCaller } from '../../../../team/lib/tickers/liveCaller.js';
+import { liveCaller } from '../../../../auth/lib/auth/liveCaller.js';
 import { authorizationDenied } from '../../../../auth/lib/auth/authorizationDenied.js';
 // Draft spec corpora (#1447): the server-owned spec-corpus operations.
 //
@@ -21,7 +21,7 @@ import {
 } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { resolveMemoryRef, resolveReadableMemoryRef } from '../../../../core/lib/entityRef/memoryRef.js';
 import { legacyMemoryUrnToCanonical, normalizeUrnForLookup, parseUrnInput } from '../../../../../shared/lib/urn.js';
-import { emitNodeUrnV2, safeNodeUrnV2 } from '../../../../core/lib/urnEmit.js';
+import { emitNodeUrnV2, safeNodeUrnV2 } from '../../../../../shared/lib/urnEmit.js';
 import {
   childKindOf,
   childNumberAt,

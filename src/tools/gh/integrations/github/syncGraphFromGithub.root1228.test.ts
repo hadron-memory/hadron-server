@@ -12,7 +12,7 @@ import { rootLocForMemory } from '../localFs/loadNodeFromFs.js';
 import { loadGraphFromFs } from '../localFs/loadGraphFromFs.js';
 import { deriveEdgeLoc } from '../../../../modules/core/lib/edgeLoc.js';
 import { validateLoc } from '../../../../modules/core/lib/validateLoc.js';
-import { nodeUrnRoundTrips } from '../../../../modules/core/lib/urnEmit.js';
+import { nodeUrnRoundTrips } from '../../../../shared/lib/urnEmit.js';
 import { syncGraphFromGithub, type MemoryWithOrg } from './syncGraphFromGithub.js';
 
 vi.mock('child_process', () => ({ execFile: vi.fn((...args: unknown[]) => {
