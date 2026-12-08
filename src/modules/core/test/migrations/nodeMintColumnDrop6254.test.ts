@@ -13,7 +13,8 @@
  *   approved comment-free row), drops exactly the five columns and the mint constraint, rewrites the comment invariant,
  *   changes no other value, and a second run is a no-op.
  * - D3: the HDPRF preflight refuses when a view, a trigger or a public function still reads a mint column (a function
- *   reading only minted_by included), and leaves the columns in place.
+ *   reading only nodes.minted_by included), and leaves the columns in place; a function reading only
+ *   action_tickets.minted_by does not refuse.
  * - D4: a table the file alters that another session holds (lock timeout) is the HDPRF refusal, not a 55P03 that
  *   would stop boot; the columns stay. Blind seat on #6277.
  */
@@ -193,6 +194,18 @@ describe('#6254: the node mint columns are dropped', () => {
         }, { timeout: 60_000 }).catch((e: Error) => { if (e.message !== 'rollback') throw e; });
       });
     }
+  });
+
+  it('D3b: a public function reading only action_tickets.minted_by does not refuse', async () => {
+    const sql = readFileSync(migrationPath, 'utf8');
+    await db.$transaction(async tx => {
+      await oldShape(tx);
+      await tx.$executeRawUnsafe(`CREATE FUNCTION public.ticket_reader_6254() RETURNS bigint LANGUAGE sql
+        AS 'SELECT count(*) FROM public.action_tickets WHERE minted_by IS NOT NULL'`);
+      for (const statement of statements(sql)) await tx.$executeRawUnsafe(statement);
+      expect(await tempMintColumns(tx)).toEqual([]);
+      throw new Error('rollback');
+    }, { timeout: 60_000 }).catch((e: Error) => { if (e.message !== 'rollback') throw e; });
   });
 
   describe('D4: a busy table is the HDPRF refusal, not a lock timeout that stops boot', () => {

@@ -14,10 +14,10 @@
 -- HDPRF refusal (gate, GAPS delta 4): refuses only while a view or rule, a trigger, or a function in public still
 -- reads a mint column (looked up in the catalog). It refuses nothing on data: Holger accepted the data loss. Boot
 -- then marks this migration rolled back and serves the schema that exists (the columns stay, which the new client
--- ignores). A function in public is matched on its body text and refuses on any of the five names, minted_by
--- included: action_tickets.minted_by shares that name, but no function reads either column today (none in a
--- migration or prisma/*.sql), so the match is conservative and a function reading only nodes.minted_by cannot slip
--- through (blind seat on #6277). A function reading action_tickets.minted_by would refuse too; rewrite it first.
+-- ignores). A function in public is matched on its body text. minted_at, minted_by_info, minted_rev_no and
+-- minted_hash name only node columns and always refuse. minted_by is shared with action_tickets.minted_by, so it
+-- refuses when the same body also names the table nodes: a function reading nodes.minted_by must name nodes, and one
+-- reading only action_tickets.minted_by does not (blind and LOCAL seats on #6277; no function reads either today).
 --
 -- Locks (blind seat on #6277): every table this file alters is locked up front, under the lock timeout, in the
 -- order the statements below would take them and in the mode they need: nodes, edges and comment_meta ACCESS
@@ -75,11 +75,13 @@ BEGIN
         OR EXISTS (SELECT 1 FROM pg_depend d WHERE d.classid = 'pg_trigger'::regclass AND d.objid = t.oid
                      AND d.refobjid = t.tgrelid AND d.refobjsubid = a.attnum))
     UNION ALL
-    -- A function in public whose body names a mint column (minted_by included, conservatively).
+    -- A function in public whose body names a node-only mint column, or minted_by together with the table nodes.
     SELECT 'function public.' || p.proname
     FROM pg_proc p
     JOIN pg_namespace n ON n.oid = p.pronamespace
-    WHERE n.nspname = 'public' AND p.prosrc ~ '\mminted_(at|by|by_info|rev_no|hash)\M'
+    WHERE n.nspname = 'public'
+      AND (p.prosrc ~ '\mminted_(at|by_info|rev_no|hash)\M'
+        OR (p.prosrc ~ '\mminted_by\M' AND p.prosrc ~* '\mnodes\M'))
   ) found;
   IF readers IS NOT NULL THEN
     RAISE EXCEPTION 'refusing to drop the node mint columns: still read by %', readers
