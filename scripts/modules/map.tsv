@@ -104,6 +104,7 @@ src/composition/test/migrations/uniqueConstraints4333.test.ts	composition
 src/composition/test/memoryOnlyZeroApps6153.test.ts	composition
 src/composition/test/namespace1137.test.ts	composition
 src/composition/test/noLiteralNulBytes.test.ts	composition
+src/composition/test/nodeMintHook6153.test.ts	composition
 src/composition/test/nullContext3705.test.ts	composition
 src/composition/test/nullContext3923.test.ts	composition
 src/composition/test/ownerRootHookDoors6153.test.ts	composition
@@ -3074,7 +3075,6 @@ src/modules/specs/api/graphql/schema/resolvers.specDocument1302.test.ts	specs
 src/modules/specs/api/graphql/schema/resolvers.specLint5109.test.ts	specs
 src/modules/specs/api/graphql/schema/resolvers.specReferencePages2213S3.test.ts	specs
 src/modules/specs/api/graphql/schema/resolvers.specReferencesRetire5711.test.ts	specs
-src/modules/specs/lib/mintScope.ts	specs
 src/modules/specs/lib/mintedSpecPermanence.ts	specs
 src/modules/specs/lib/nodeMint.test.ts	specs
 src/modules/specs/lib/restoreUnretireGuard.ts	specs
@@ -3577,6 +3577,8 @@ src/tools/gh/integrations/github/mirrorCheckoutLock.ts	tools/gh
 src/tools/gh/integrations/github/mirrorDueTime.test.ts	tools/gh
 src/tools/gh/integrations/github/mirrorDueTime.ts	tools/gh
 src/modules/core/lib/events/mirrorEdgeSource.ts	core
+src/modules/core/lib/hooks/nodeMint.test.ts	core
+src/modules/core/lib/hooks/nodeMint.ts	core
 src/tools/gh/integrations/github/mirrorFailureMetadata.test.ts	tools/gh
 src/tools/gh/integrations/github/mirrorFailureMetadata.ts	tools/gh
 src/tools/gh/integrations/github/mirrorFailureMetadata3057.test.ts	tools/gh
@@ -3682,6 +3684,8 @@ src/tools/gh/test/integration/1578-git-error-token.test.ts	tools/gh
 src/tools/gh/test/integration/syncFault1789.test.ts	tools/gh
 src/modules/auth/lib/auth/isAuthorizationDenial.ts	auth
 src/modules/core/lib/memoryScopeRefs.ts	core
+src/modules/core/lib/mintScope.ts	core
+src/modules/core/lib/nodeUrnTokens.ts	core
 src/modules/platform/api/graphql/schema/resolvers.query.effectiveAccess.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.query.globalSearch.ts	platform
 src/modules/platform/lib/runner/tools/refusalToolError.ts	platform

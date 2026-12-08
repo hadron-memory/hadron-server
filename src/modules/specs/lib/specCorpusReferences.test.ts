@@ -9,7 +9,12 @@ import { cleanDb } from '../../../shared/test/helpers.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
 import { allBacklinks, allUnresolved } from '../test/specReferenceLists.js';
-import { specCorpusRenumberMutations, specCorpusMintMutations } from '../api/graphql/schema/resolvers.specCorpus.js';
+import { specCorpusRenumberMutations, specsBeforeNodesMinted } from '../api/graphql/schema/resolvers.specCorpus.js';
+import { nodeMintMutations as specCorpusMintMutations } from '../../core/api/graphql/schema/resolvers.nodeApproval.js';
+import { registerBeforeNodesMintedHandler } from '../../core/lib/hooks/nodeMint.js';
+
+// The mint is `core`'s (#6153); this file calls it directly, so it registers `specs`' checks as the composition does.
+registerBeforeNodesMintedHandler('specs', specsBeforeNodesMinted);
 import { resolveNodeRefForCaller } from '../../core/api/graphql/schema/resolvers.nodeRefAccess.js';
 import { resolveNodeRef } from '../../core/lib/entityRef/nodeRef.js';
 import { AmbiguousLegacyUrnError, NodeNotFoundError } from '../../../shared/lib/entityRef/errors.js';
