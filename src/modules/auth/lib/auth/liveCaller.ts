@@ -6,12 +6,16 @@
 // budget-exempt for good) reloads the platform roles from the user row first, as
 // `withAuthorizedTx` does for writes, and drops the request's memoized access
 // decisions. An impersonated caller has no platform roles by design.
+//
+// #6153: moved here from `team/lib/tickers/` (it reads only the caller: the user row and the request's own
+// fields), so that `specs` and `team` both reach it by an import of a module below them. Generic over the context
+// it is given, like `withoutRequestCaches`: a caller that holds `core`'s larger `Context` gets that context back.
 
 import type { Prisma } from '../../../../generated/prisma/index.js';
-import { withoutRequestCaches, type Context } from '../../../core/api/graphql/schema/resolvers.helpers.js';
+import { type AuthRequest, type WithoutRequestCaches, withoutRequestCaches } from './authRequest.js';
 
 /** The caller with live roles and no memoized decisions, or null when the user is gone. */
-export async function liveCaller(ctx: Context, tx?: Prisma.TransactionClient): Promise<Context | null> {
+export async function liveCaller<C extends AuthRequest>(ctx: C, tx?: Prisma.TransactionClient): Promise<WithoutRequestCaches<C> | null> {
   const base = withoutRequestCaches(ctx, tx);
   if (!ctx.userId) return base;
   const user = await base.db.user.findUnique({ where: { id: ctx.userId }, select: { roles: true, deletedAt: true } });

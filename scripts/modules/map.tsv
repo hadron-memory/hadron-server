@@ -343,6 +343,8 @@ src/modules/auth/lib/auth/authoritySnapshot.test.ts	auth
 src/modules/auth/lib/auth/authorizationDenied.ts	auth
 src/modules/auth/lib/auth/billingRole.ts	auth
 src/modules/auth/lib/auth/impersonation.ts	auth
+src/modules/auth/lib/auth/liveCaller.test.ts	auth
+src/modules/auth/lib/auth/liveCaller.ts	auth
 src/modules/auth/lib/auth/liveOrgMembership.test.ts	auth
 src/modules/auth/lib/auth/liveOrgMembership.ts	auth
 src/modules/auth/lib/auth/managerOrgRoles.ts	auth
@@ -3342,7 +3344,6 @@ src/modules/team/lib/tickers/hostKeyWakeUse5799.test.ts	team
 src/modules/team/lib/tickers/invariants.test.ts	team
 src/modules/team/lib/tickers/legacyAckNoMarks2072.test.ts	team
 src/modules/team/lib/tickers/legacyWakeGuards3411.test.ts	team
-src/modules/team/lib/tickers/liveCaller.ts	team
 src/modules/team/lib/tickers/pendingDelivery.test.ts	team
 src/modules/team/lib/tickers/pendingDelivery.ts	team
 src/modules/team/lib/tickers/policy.ts	team
