@@ -17,6 +17,7 @@
  *   a trigger function reading NEW.minted_by, a function reading a field of a nodes-typed parameter, a SQL-standard
  *   body (matched on its recorded dependency), a function naming nodes and reading action_tickets.minted_by, and one
  *   reading only action_tickets.minted_by all refuse. Blind and LOCAL delta seats on #6277 at 336a1003.
+ *   The match ignores letter case (an unquoted MINTED_BY reads minted_by); delta seats on #6277 at 796ccd7b.
  * - D3b: a function that reads the whole row (to_jsonb(NEW)) names no mint column and does not refuse.
  * - D4: a table the file alters that another session holds (lock timeout) is the HDPRF refusal, not a 55P03 that
  *   would stop boot; the columns stay. Blind seat on #6277.
@@ -178,6 +179,12 @@ describe('#6254: the node mint columns are dropped', () => {
       // Jane, blind delta at 336a1003: the body never names nodes; the trigger has no UPDATE OF list and no WHEN.
       ['a trigger function reading NEW.minted_by, on a plain AFTER UPDATE trigger', `CREATE FUNCTION public.mint_reader_6254() RETURNS trigger
         LANGUAGE plpgsql AS $f$ BEGIN IF NEW.minted_by IS NOT NULL THEN RAISE NOTICE 'x'; END IF; RETURN NULL; END $f$;;
+        CREATE TRIGGER mint_reader_6254 AFTER UPDATE ON pg_temp.nodes FOR EACH ROW EXECUTE FUNCTION public.mint_reader_6254()`],
+      // Jane and Joost, delta seats at 796ccd7b: unquoted identifiers fold to lower case, so the body match ignores case.
+      ['an upper-case reader (MINTED_BY)', `CREATE FUNCTION public.mint_reader_6254() RETURNS bigint LANGUAGE sql
+        AS 'SELECT count(*) FROM pg_temp.nodes WHERE MINTED_BY IS NOT NULL'`],
+      ['a mixed-case trigger function reader (NEW.Minted_Hash)', `CREATE FUNCTION public.mint_reader_6254() RETURNS trigger
+        LANGUAGE plpgsql AS $f$ BEGIN IF NEW.Minted_Hash IS NOT NULL THEN RAISE NOTICE 'x'; END IF; RETURN NULL; END $f$;;
         CREATE TRIGGER mint_reader_6254 AFTER UPDATE ON pg_temp.nodes FOR EACH ROW EXECUTE FUNCTION public.mint_reader_6254()`],
       ['a function reading a field of a nodes-typed parameter', `CREATE FUNCTION public.mint_reader_6254(n public.nodes) RETURNS text
         LANGUAGE plpgsql AS $f$ BEGIN RETURN n.minted_by; END $f$`],

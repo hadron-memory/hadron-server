@@ -16,7 +16,8 @@
 -- this migration rolled back and serves the schema that exists (the columns stay, which the new client ignores).
 -- A function is any one outside pg_catalog and information_schema that no extension owns. A SQL-standard body
 -- (BEGIN ATOMIC) records its column dependencies and is matched on them; every other body is text Postgres does not
--- parse for dependencies, so it is matched on its text: a body naming any of the five column names refuses. Text
+-- parse for dependencies, so it is matched on its text: a body naming any of the five column names, in any letter
+-- case (an unquoted identifier folds to lower case, so NEW.MINTED_BY reads minted_by), refuses. Text
 -- cannot tell which relation a name belongs to (NEW.minted_by in a trigger function, a field of a nodes-typed
 -- parameter, or action_tickets.minted_by all read the same), so the match over-refuses on purpose: a false refusal
 -- only defers the drop to the next boot, and a missed reader would fail at run time after it. A function reading
@@ -87,7 +88,7 @@ BEGIN
     JOIN pg_namespace n ON n.oid = p.pronamespace
     WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
       AND NOT EXISTS (SELECT 1 FROM pg_depend e WHERE e.classid = 'pg_proc'::regclass AND e.objid = p.oid AND e.deptype = 'e')
-      AND (p.prosrc ~ '\mminted_(at|by|by_info|rev_no|hash)\M'
+      AND (p.prosrc ~* '\mminted_(at|by|by_info|rev_no|hash)\M'
         OR EXISTS (SELECT 1 FROM pg_depend d JOIN pg_attribute a ON a.attrelid = d.refobjid AND a.attnum = d.refobjsubid
                    WHERE d.classid = 'pg_proc'::regclass AND d.objid = p.oid AND d.refobjid = 'nodes'::regclass
                      AND a.attname IN ('minted_at', 'minted_by', 'minted_by_info', 'minted_rev_no', 'minted_hash')))
