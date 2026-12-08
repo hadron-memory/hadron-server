@@ -110,6 +110,20 @@ describe('allocateSpecNode (#1178)', () => {
     expect((await allocate('cor:dmo:060', { after: 2 })).loc).toBe('cor:dmo:060:06');
   });
 
+  it('#6252 defaults to the lowest free number, skips historical aliases and may reuse an archived number', async () => {
+    await mk('cor:dmo:060:01__deleted-abc123', { ...minted, deletedAt: new Date() });
+    const moved = await mk('cor:dmo:070:01', minted);
+    await db.urnAlias.create({ data: {
+      id: generateId(), urn: safeNodeUrnV2(mem.urn, 'cor:dmo:060:02').slice('hrn:node:'.length),
+      entityType: 'NODE', entityId: moved.id, reason: 'RENAME',
+    } });
+    expect((await allocate('cor:dmo:060')).loc).toBe('cor:dmo:060:01');
+    expect((await allocate('cor:dmo:060')).loc).toBe('cor:dmo:060:03');
+    const purged = await mk('cor:dmo:060:04', minted);
+    await db.node.delete({ where: { id: purged.id } });
+    expect((await allocate('cor:dmo:060')).loc).toBe('cor:dmo:060:04');
+  });
+
   it('honours the after floor strictly, the feature grid and the rule-00 exclusion', async () => {
     expect((await allocate('cor:dmo:060', { after: 12 })).loc).toBe('cor:dmo:060:13');
     expect((await allocate('cor:dmo', { after: 15 })).loc).toBe('cor:dmo:020');

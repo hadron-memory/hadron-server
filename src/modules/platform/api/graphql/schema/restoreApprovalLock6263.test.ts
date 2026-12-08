@@ -1,4 +1,4 @@
-/** Review probe (hadron-server#6263): restoreRevision against approveMemoryNodes. */
+/** #6263: restoreRevision and approveMemoryNodes acquire node locks in the same order. */
 import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
@@ -28,12 +28,12 @@ beforeEach(async () => {
   memoryId = agent.systemMemoryId!;
 });
 
-describe('probe: restore against the real approveMemoryNodes', () => {
-  it('neither side deadlocks', async () => {
+describe('#6263 restore against the real approveMemoryNodes', () => {
+  it('neither operation deadlocks when physical and ID order differ', async () => {
     const MID = '80000000-0000-7000-8000-000000000003';
     await db.node.deleteMany({ where: { memoryId } });
     // Physical (insert) order is HIGH, LOW, MID.
-    for (const [id, loc] of [[HIGH, 'notes:high'], [LOW, 'notes:low'], [MID, 'notes:mid']]) {
+    for (const [id, loc] of [[HIGH, 'notes:high'], [LOW, 'notes:low'], [MID, 'notes:mid']] as const) {
       await db.node.create({ data: { id, memoryId, loc, name: loc, nodeType: 'system', content: loc, tags: [] } });
     }
     const rev = (await M.createRevision({}, { agentRef: agentId }, ctx)).revisionLoc as string;
@@ -46,20 +46,22 @@ describe('probe: restore against the real approveMemoryNodes', () => {
       cPid = (await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid() AS pid`)[0].pid;
       await hold;
     }, { timeout: 20_000 });
-    await waitFor(async () => cPid > 0, 'C');
-    const blocked = async () => (await db.$queryRaw<Array<{ pid: number; query: string }>>`
-      SELECT pid, query FROM pg_stat_activity WHERE cardinality(pg_blocking_pids(pid)) > 0`);
-    const approve = M.approveMemoryNodes({}, { memoryRef: memoryId }, ctx)
-      .then(() => 'ok', (e: any) => `approve: ${String(e.message).slice(-160)}`);
-    await waitFor(async () => (await blocked()).length === 1, 'approve to wait on C');
-    const restore = M.restoreRevision({}, { agentRef: agentId, revisionLoc: rev }, ctx)
-      .then(() => 'ok', (e: any) => `restore: ${String(e.message).slice(-160)}`);
-    await waitFor(async () => (await blocked()).length === 2, 'restore to wait on approve');
-    for (const r of await blocked()) console.log('waiting:', r.query.replace(/\s+/g, ' ').slice(0, 90));
-    release();
-    await c;
-    const results = await Promise.all([restore, approve]);
-    console.log('results:', results);
-    expect(results).toEqual(['ok', 'ok']);
+    try {
+      await waitFor(async () => cPid > 0, 'C');
+      const blocked = async () => (await db.$queryRaw<Array<{ pid: number }>>`
+        SELECT pid FROM pg_stat_activity WHERE datname = current_database() AND cardinality(pg_blocking_pids(pid)) > 0`);
+      const approve = M.approveMemoryNodes({}, { memoryRef: memoryId }, ctx)
+        .then(() => 'ok', (e: any) => `approve: ${String(e.message).slice(-160)}`);
+      await waitFor(async () => (await blocked()).length === 1, 'approve to wait on C');
+      const restore = M.restoreRevision({}, { agentRef: agentId, revisionLoc: rev }, ctx)
+        .then(() => 'ok', (e: any) => `restore: ${String(e.message).slice(-160)}`);
+      await waitFor(async () => (await blocked()).length === 2, 'restore to wait on approve');
+      release();
+      await c;
+      expect(await Promise.all([restore, approve])).toEqual(['ok', 'ok']);
+    } finally {
+      release();
+      await c.catch(() => undefined);
+    }
   }, 40_000);
 });

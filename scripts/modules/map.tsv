@@ -2478,6 +2478,7 @@ src/modules/platform/lib/questions/codes.ts	platform
 src/modules/platform/lib/questions/evaluate.ts	platform
 src/modules/platform/lib/questions/index.ts	platform
 src/modules/platform/lib/questions/inventories4425.test.ts	platform
+src/modules/platform/lib/questions/memoryContainment.test.ts	platform
 src/modules/platform/lib/questions/memoryContainment.ts	platform
 src/modules/platform/lib/questions/questions.test.ts	platform
 src/modules/platform/lib/questions/render.ts	platform

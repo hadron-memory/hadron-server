@@ -2848,6 +2848,12 @@ export const sessionMutations = {
             where: { memoryId: sysMemId, deletedAt: null, ...notCompiled, NOT: { loc: { startsWith: 'revisions' } } },
             select: { id: true, loc: true },
           });
+          // #6263: bulk approval locks node rows in id order. Restore must take
+          // the rows it will tombstone in that same order before updateMany;
+          // PostgreSQL does not promise the UPDATE's scan order.
+          if (live.length > 0) {
+            await tx.$queryRaw`SELECT id FROM nodes WHERE id = ANY(${live.map((n) => n.id)}::text[]) ORDER BY id FOR NO KEY UPDATE`;
+          }
           await tx.node.updateMany({
             where: { id: { in: live.map((n) => n.id) }, deletedAt: null, ...notCompiled },
             data: { deletedAt: new Date() },

@@ -1769,7 +1769,7 @@ export const typeDefs = `#graphql
     RESERVED spec citation created by reserveSpecCitation. A placeholder may
     exist in any memory; it is never inferred from an empty body. Writing real
     nonblank content through the spec door or shared mirror write path clears
-    it. Placeholders block minting.
+    it.
     """
     isPlaceholder: Boolean!
     isLink: Boolean!
@@ -9985,11 +9985,7 @@ export const typeDefs = `#graphql
   }
 
   """
-  #1448 — the mint report. blockers must all be gone for a mint to succeed.
-  staleAbstracts are listed separately, over every node in this mint's scope
-  (a minted, unchanged node is not counted; spec validate audits the whole
-  memory); they block only when staleAbstractsBlock is true. openQuestions
-  never block.
+  Compatibility report type retained for installed clients; no operation returns it.
   """
   type SpecCorpusMintReport {
     memoryId: ID!
@@ -13046,7 +13042,7 @@ export const typeDefs = `#graphql
     a missing loc or a placeholder; edges to a placeholder or to a deleted spec of the corpus; edges
     into another memory whose target is a placeholder or deleted there, and every edge into a memory
     the caller cannot read (named only by the target id, whatever its state); and pending edges (field
-    pendingEdge) whose target is not a written node yet. Minting refuses while any remain. One page at
+    pendingEdge) whose target is not a written node yet. One page at
     a time, in a stable order: text references by node id, then field (name, description, abstract,
     content), then position; then edges in four groups, each by id: edges to a placeholder spec of
     this memory, edges into another memory, edges to a deleted spec of this memory, and pending edges.
@@ -14077,11 +14073,11 @@ export const typeDefs = `#graphql
     """
     createSpecNode(input: CreateNodeInput!): Node!
     """
-    #1450 — reserve a citation as a placeholder, in any memory since #1591: an
+    #1450 — reserve a citation as a placeholder in any memory: a
     spec node at loc (role spec, nodeType info) marked isPlaceholder,
     so links can point at it and the placeholders left are the corpus's to-do
     list. Writing real content through updateSpecNode turns it into a real spec
-    at the same citation; minting refuses while a placeholder remains. Refuses
+    at the same citation. Refuses
     NodeLocConflictError at a live loc. memoryRef accepts the memory's ID or URN.
     """
     reserveSpecCitation(memoryRef: ID!, loc: String!, name: String): Node!
