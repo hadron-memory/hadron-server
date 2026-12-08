@@ -15,17 +15,13 @@ import { readFile, readdir } from 'node:fs/promises';
 import { dirname, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildSchema, parse, validate } from 'graphql';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { typeDefs } from '../api/graphql/schema/typeDefs.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 import { db } from '../../shared/integrations/db/client.js';
 import { cleanDb, seedRootNode } from '../../shared/test/helpers.js';
 import { generateId } from '../../shared/lib/id.js';
 import { schemaCoordinates } from './schemaCoordinates6253.js';
-
-vi.mock('../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
 
 const here = dirname(fileURLToPath(import.meta.url));
 const srcRoot = resolve(here, '../..');
@@ -113,7 +109,7 @@ describe('#6253 the mint fields leave the schema', () => {
       expect(errors.map((e) => e.message).join(' '), q).toMatch(/Cannot query field|Field "minted" is not defined|Unknown argument "requireUnminted"|Unknown type/);
     }
     // The same reads without the removed names still validate.
-    expect(validate(schema, parse('{ node(ref: "x") { approvalStatus { approved } } }'))).toEqual([]);
+    expect(validate(schema, parse('{ node(ref: "x") { approvalStatus { state } } }'))).toEqual([]);
   });
 
   it('leaves no removed name in typeDefs.ts or any .graphql file, and no mint reader in retrieval or the renderer', async () => {
@@ -127,9 +123,11 @@ describe('#6253 the mint fields leave the schema', () => {
     }
     await walk(srcRoot);
     if (REMOVED_WORDS.test(typeDefs)) offenders.push('composition/api/graphql/schema/typeDefs.ts');
-    for (const file of ['modules/core/lib/retrieval/postgres.ts', 'modules/core/lib/retrieval/provider.ts', 'modules/core/lib/nodeApproval.ts']) {
+    // The minted filter's three readers (gate inventory row 7); nodeApproval.ts held the two helpers.
+    for (const file of ['modules/core/lib/retrieval/postgres.ts', 'modules/core/lib/retrieval/provider.ts', 'modules/core/api/graphql/schema/resolvers.query.node.ts']) {
       if (/\bminted\b|mintedSql|mintedPrismaWhere/.test(await readFile(resolve(srcRoot, file), 'utf8'))) offenders.push(file);
     }
+    if (/mintedSql|mintedPrismaWhere/.test(await readFile(resolve(srcRoot, 'modules/core/lib/nodeApproval.ts'), 'utf8'))) offenders.push('modules/core/lib/nodeApproval.ts');
     const render = await readFile(resolve(srcRoot, 'modules/specs/lib/specDocument/render.ts'), 'utf8');
     if (/\bminted\b|Mint:/.test(render)) offenders.push('modules/specs/lib/specDocument/render.ts');
     expect(offenders).toEqual([]);
