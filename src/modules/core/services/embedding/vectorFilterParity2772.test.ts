@@ -85,11 +85,6 @@ for (const [label, bound] of [['exact path', null], ['ANN path (small-scope boun
     });
   }
 
-  it('minted compatibility filtering treats even retained records as unminted', async () => {
-    expect(await search({ minted: true })).toHaveLength(0);
-    expect(await search({ minted: false })).toHaveLength(3);
-  });
-
   it('a literal $1 / $2 inside a bound where value neither shifts the bind list nor matches the wrong rows', async () => {
     const hits = await search({ where: { path: ['k'], eq: 'a$1b $2' } });
     expect(hits.map((h) => h.nodeId).sort()).toEqual([...targets].sort());

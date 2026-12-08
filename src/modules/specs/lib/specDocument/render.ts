@@ -62,7 +62,6 @@ export interface DocPart {
   /** Citations the part is superseded by, already in sibling order and already filtered to readable ones. */
   supersededBy: string[];
   approval: ApprovalLine;
-  minted: boolean;
 }
 
 /** How one wikilink target is shown. */

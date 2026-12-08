@@ -375,15 +375,6 @@ export function approvalStateSql(state: NodeApprovalState | null | undefined): s
   return `(NOT ${encrypted} AND ${predicate})`;
 }
 
-/** #6252: the retired mint filter treats every node as unminted. */
-export function mintedPrismaWhere(minted: boolean | null | undefined): Prisma.NodeWhereInput {
-  return minted === true ? { id: { in: [] } } : {};
-}
-
-export function mintedSql(minted: boolean | null | undefined): string | null {
-  return minted == null ? null : minted ? 'FALSE' : 'TRUE';
-}
-
 /** Whether a revision is approved, and by which recorded approval (#1838, #5481). */
 export interface RevisionApproval {
   /** NOT_APPLICABLE inside an encrypted memory (cor:dmo:120:00): nothing is read. */

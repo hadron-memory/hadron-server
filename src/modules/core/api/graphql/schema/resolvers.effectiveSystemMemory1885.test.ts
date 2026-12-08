@@ -225,8 +225,6 @@ describe('an inherited node shows its content and none of the base tenant\'s rec
     const approval = await N.approvalStatus(got, {}, ctx(reader));
     expect(approval.approval).toBeNull();
     expect(typeof approval.state).toBe('string');
-    const mint = await N.mintStatus(got, {}, ctx(reader));
-    expect(mint.mintedBy).toBeNull();
     const sig = await N.signatureStatus(got, {}, ctx(reader));
     expect(sig.signatures).toEqual([]);
   });

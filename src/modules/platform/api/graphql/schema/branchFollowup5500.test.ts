@@ -37,7 +37,6 @@ const EMPTY: Record<string, unknown> = {
   revisionBytes: null, authorship: null, createdByWorker: null, createdByAgent: null, updatedByWorker: null, updatedByAgent: null,
   updatedByUser: null, createdByUser: null,
   approvalStatus: { state: 'NOT_APPLICABLE', approval: null },
-  mintStatus: { minted: false, mintedAt: null, mintedBy: null, mintedByInfo: null, revision: null, hash: null },
   signatureStatus: { state: null, signatures: [], integrityProblems: 0 },
   signingRequests: [],
   signingRequestsPage: { items: [], total: 0, hasMore: false, nextCursor: null },
@@ -102,8 +101,7 @@ describe('items 2 and 3: every guarded field, against literals and a whole-memor
       const row = await richNode(m.id);
       await activeGrant({ memory: m.id });
       const got = await read(field, row, keyCtx());
-      if (field === 'mintStatus') expect(got).toEqual(EMPTY[field]);
-      else expect(got).not.toEqual(EMPTY[field]);
+      expect(got).not.toEqual(EMPTY[field]);
     });
   }
 

@@ -30,7 +30,6 @@ const M = resolvers.Mutation as unknown as Record<string, (p: null, a: Record<st
 type Entry = {
   loc: string; urn: string; name: string; revision: number; content: string | null; isPlaceholder: boolean;
   approvalStatus: { state: string; approval: { revision: number } | null };
-  mintStatus: { minted: boolean; revision: number | null; hash: string | null };
 };
 type Doc = { markdown: string; entries: Entry[]; loc: string; memoryId: string };
 const read = (loc: string, ctx = as(), memoryRef = draft.id) =>
@@ -138,7 +137,6 @@ describe('the document (acceptance 1, 1a-1e, 2)', () => {
     expect(byLoc.get('fx:110:03')!.approvalStatus).toMatchObject({ state: 'SUPERSEDED', approval: { revision: 1 } });
     expect(byLoc.get('fx:110:03')!.revision).toBeGreaterThan(1);
     expect(byLoc.get('fx:110:04')!.approvalStatus).toMatchObject({ state: 'APPROVED', approval: { revision: 1 } });
-    expect(byLoc.get('fx:110:04')!.mintStatus).toMatchObject({ minted: false, revision: null });
     expect(byLoc.get('fx:110:01')!.approvalStatus.state).toBe('NOT_APPROVED');
     expect(byLoc.get('fx:110:05')).toMatchObject({ isPlaceholder: true, content: null });
   });
@@ -373,7 +371,7 @@ describe('includes (acceptance 6)', () => {
 });
 
 describe('approval and mint records (acceptance 7)', () => {
-  it('keeps approval and exposes historical mint records as unminted', async () => {
+  it('keeps approval, and a historical mint record reaches neither the entries nor the text (#6253)', async () => {
     await spec('rec:1', 'Feature: Records', 'root');
     await spec('rec:1:01', 'Rule: Backfilled', body('Rule: Backfilled', 'b'));
     await approve('rec:1:01');
@@ -381,7 +379,8 @@ describe('approval and mint records (acceptance 7)', () => {
     const doc = await read('rec:1');
     const e = doc.entries.find((x) => x.loc === 'rec:1:01')!;
     expect(e.approvalStatus).toMatchObject({ state: 'APPROVED', approval: { revision: 1 } });
-    expect(e.mintStatus).toMatchObject({ minted: false, mintedAt: null, mintedBy: null, mintedByInfo: null, revision: null, hash: null });
+    expect(e).not.toHaveProperty('mintStatus');
+    expect(doc.markdown).not.toContain('Mint:');
     expect(doc.markdown).toContain('Approval: APPROVED (rev 1)');
   });
 });

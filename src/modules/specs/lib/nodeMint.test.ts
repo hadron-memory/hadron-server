@@ -27,7 +27,6 @@ const spec = (loc: string, extra: Record<string, unknown> = {}) => db.node.creat
 const approveAll = (userId = admin.id) =>
   resolvers.Mutation.approveMemoryNodes(null, { memoryRef: memory.id }, as(userId));
 const rowOf = (id: string) => db.node.findUniqueOrThrow({ where: { id } });
-const mintStatusOf = async (id: string) => resolvers.Node.mintStatus(await rowOf(id), {}, as());
 
 beforeEach(async () => {
   await cleanDb(db);
@@ -111,8 +110,6 @@ describe('the #1591 backfill migration', () => {
       expect((await rowOf(late.id)).mintedAt).toEqual(new Date('2026-07-01T00:00:00.000Z'));
       expect(await rowOf(clientNode.id)).toMatchObject({ mintedBy: null, mintedByInfo: 'github:someone' });
       expect((await rowOf(drafted.id)).mintedAt).toBeNull();
-      // The migration keeps the record, while the compatibility status ignores it.
-      expect(await mintStatusOf(plain.id)).toMatchObject({ minted: false, revision: null, hash: null, mintedByInfo: null });
     } finally {
       await db.$executeRawUnsafe('ALTER TABLE memories DROP COLUMN corpus_draft, DROP COLUMN corpus_minted_at, DROP COLUMN corpus_minted_by');
     }
