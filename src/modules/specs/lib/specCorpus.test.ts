@@ -25,8 +25,6 @@ const createNode = (memoryId: string, loc: string) => db.node.create({
 const aliasesFor = (id: string) => db.urnAlias.findMany({ where: { entityType: 'NODE', entityId: id } });
 const createMemory = (name: string, draftCorpus?: boolean | null) =>
   resolvers.Mutation.createMemory(null, { orgRef: org.id, name, ...(draftCorpus !== undefined ? { draftCorpus } : {}) }, ctx());
-const corpusState = (memory: { id: string }) =>
-  resolvers.Memory.corpusState(memory, {}, ctx());
 /** Stamp a node minted directly (the mint flow has its own tests). */
 const mintInDb = (id: string) =>
   db.node.update({ where: { id }, data: { mintedAt: new Date(), mintedByInfo: 'test' } });
@@ -38,30 +36,21 @@ beforeEach(async () => {
   await db.orgMember.create({ data: { organizationId: org.id, userId: admin.id, role: 'ADMIN' } });
 });
 
-describe('corpus state is derived from the nodes (#1591)', () => {
-  it('is DRAFT while no live node is minted, whatever createMemory was asked', async () => {
+// #6253: Memory.corpusState and corpusMintedAt left the schema; what remains is createMemory's ignored draftCorpus
+// argument and the clone rule for historical mint records.
+describe('historical corpus records (#1591, #6253)', () => {
+  it('createMemory accepts draftCorpus whatever its value, and ignores it', async () => {
     for (const draftCorpus of [true, false, null, undefined]) {
       const memory = await createMemory(`specs-${String(draftCorpus)}`, draftCorpus);
-      expect(await corpusState(memory)).toBe('DRAFT');
+      expect(memory.id).toBeTruthy();
     }
   });
 
-  it('remains DRAFT with historical mint records, live or tombstoned', async () => {
-    const memory = await createMemory('specs');
-    const node = await createNode(memory.id, 'cor:010');
-    await mintInDb(node.id);
-    expect(await corpusState(memory)).toBe('DRAFT');
-    await db.node.update({ where: { id: node.id }, data: { deletedAt: new Date() } });
-    expect(await corpusState(memory)).toBe('DRAFT');
-  });
-
-  it('is not carried by a clone: copies are new, unminted nodes', async () => {
+  it('is not carried by a clone: copies are new nodes with no mint record', async () => {
     const source = await createMemory('specs');
     await mintInDb((await createNode(source.id, 'cor:010')).id);
     const clone = await resolvers.Mutation.cloneMemory(null, { ref: source.id, targetUrn: `hrn:mem:${org.urn}:specs-clone` }, ctx());
-    expect(await corpusState({ id: clone.id })).toBe('DRAFT');
     expect(await db.node.count({ where: { memoryId: clone.id, mintedAt: { not: null } } })).toBe(0);
-    expect(await corpusState({ id: source.id })).toBe('DRAFT');
   });
 });
 

@@ -79,8 +79,6 @@ export interface NodeSqlFilter {
   where?: NodeWhere | null;
   /** #1591 — approval state; see `approvalStateSql`. */
   approvalState?: NodeApprovalState | null;
-  /** Compatibility filter: true matches no nodes; false matches eligible nodes. */
-  minted?: boolean | null;
   /**
    * #1608 — content, comments or both (cor:dmo:110:08). Callers pass the
    * EFFECTIVE scope ({@link effectiveContentScope}); absent means CONTENT.

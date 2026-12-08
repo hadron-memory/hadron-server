@@ -44,7 +44,7 @@ function locate(node: TreeNode, id: string, inRaw: boolean, inTemplate: boolean)
 const shownText = (node: TreeNode): string => (node.childNodes ?? []).map((c) => (c.nodeName === '#text' ? c.value ?? '' : shownText(c))).join('');
 
 const part = (loc: string, name: string, body: string | null): DocPart => ({
-  loc, name, body, isPlaceholder: false, superseded: false, supersededBy: [], approval: { state: 'NOT_APPROVED', revision: null } as DocPart['approval'], minted: false,
+  loc, name, body, isPlaceholder: false, superseded: false, supersededBy: [], approval: { state: 'NOT_APPROVED', revision: null } as DocPart['approval'],
 });
 const docOf = (bodies: string[]): string => {
   const input: DocInput = {

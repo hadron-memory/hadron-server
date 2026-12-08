@@ -893,7 +893,8 @@ describe('renumber does not expose a node moved into an unreadable corpus', () =
   });
 });
 
-describe('#6252 the compatibility move argument is accepted and ignored', () => {
+// #6252 accepted and ignored requireUnminted; #6253 removed it from the schema. The move itself is unchanged.
+describe('#6252/#6253 a node with a historical mint record moves like any other', () => {
   it('moves a node with a historical record without creating a node alias', async () => {
     const n = await db.node.create({ data: { id: generateId(), memoryId: draft.id, loc: 'movable', name: 'movable', mintedAt: new Date(), mintedByInfo: 'legacy' } });
     const historic = `${draft.urn}:legacy`;
@@ -901,7 +902,7 @@ describe('#6252 the compatibility move argument is accepted and ignored', () => 
     const before = await db.urnAlias.count({ where: { entityType: 'NODE', entityId: n.id } });
     const result = await graphql({
       schema: buildSchema(typeDefs),
-      source: 'mutation($source: ID!, $target: String!) { moveNode(sourceRef: $source, targetUrn: $target, requireUnminted: true) { id } }',
+      source: 'mutation($source: ID!, $target: String!) { moveNode(sourceRef: $source, targetUrn: $target) { id } }',
       variableValues: { source: n.id, target: `hrn:node:${draft.urn}:moved` },
       contextValue: as(),
       rootValue: { moveNode: (args: unknown, ctx: Context) => resolvers.Mutation.moveNode(null, args as never, ctx) },

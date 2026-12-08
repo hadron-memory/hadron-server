@@ -4,7 +4,6 @@ import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { computeContentHash } from '../../../../core/lib/contentHash.js';
-import { mintedPrismaWhere, mintedSql } from '../../../../core/lib/nodeApproval.js';
 import { ensureChannelWithRoot } from '../../../../platform/lib/channels.js';
 import { parseDataKey, isCiphertext } from '../../../../../shared/lib/crypto.js';
 import { decryptNodeFieldsWithKey } from '../../../../core/lib/nodeCrypto.js';
@@ -54,28 +53,6 @@ beforeEach(async () => {
 });
 
 describe('searchReplaceInSpecNodes', () => {
-  it('#6252 projects a retained node mint record as unminted', async () => {
-    const spec = await node('pas:010:01', { mintedAt: new Date(), mintedByInfo: 'legacy' });
-    const status = await resolvers.Node.mintStatus({ id: spec.id, memoryId: draft.id }, {}, ctx());
-    expect(status).toMatchObject({ minted: false, mintedAt: null, mintedBy: null, mintedByInfo: null, revision: null, hash: null });
-  });
-
-  it('#6252 projects a corpus containing retained mint records as draft', async () => {
-    await node('pas:010:01', { mintedAt: new Date(), mintedByInfo: 'legacy' });
-    expect(await resolvers.Memory.corpusState({ id: draft.id }, {}, ctx())).toBe('DRAFT');
-    expect(await resolvers.Memory.corpusMintedAt({ id: draft.id }, {}, ctx())).toBeNull();
-  });
-
-  it('#6252 treats retained mint records as unminted in both filter paths', async () => {
-    const spec = await node('pas:010:01', { mintedAt: new Date(), mintedByInfo: 'legacy' });
-    expect(await db.node.count({ where: { id: spec.id, ...mintedPrismaWhere(true) } })).toBe(0);
-    expect(await db.node.count({ where: { id: spec.id, ...mintedPrismaWhere(false) } })).toBe(1);
-    const asTrue = await db.$queryRawUnsafe<Array<{ count: bigint }>>(`SELECT count(*) FROM nodes WHERE id = $1 AND ${mintedSql(true)}`, spec.id);
-    const asFalse = await db.$queryRawUnsafe<Array<{ count: bigint }>>(`SELECT count(*) FROM nodes WHERE id = $1 AND ${mintedSql(false)}`, spec.id);
-    expect(Number(asTrue[0]!.count)).toBe(0);
-    expect(Number(asFalse[0]!.count)).toBe(1);
-  });
-
   it('#6252 replaces specs with retained mint records', async () => {
     const spec = await node('pas:010:01', { mintedAt: new Date(), mintedByInfo: 'legacy' });
     const preview = await call(request([spec.id]));

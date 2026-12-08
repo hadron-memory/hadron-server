@@ -73,7 +73,6 @@
     "ExpiringCredit": "value",
     "AiSpendRow": "value",
     "AiSpendSummary": "envelope",
-    "NodeMintStatus": "value",
     "NodeSignatureStatus": "value",
     "NodeApprovalStatus": "value",
     "NodeIntegrityCheck": "value",
@@ -219,10 +218,6 @@
     "DashboardWidgetData": "value",
     "SpecReference": "value",
     "SpecRenumberMove": "value",
-    "SpecMintFinding": "value",
-    "SpecOpenQuestion": "value",
-    "SpecOpenQuestionGroup": "value",
-    "SpecCorpusMintReport": "envelope",
     "SpecRenumberRewrite": "value",
     "SpecTextCitation": "value",
     "SpecRenumberResult": "envelope",
@@ -1618,12 +1613,6 @@
       "audience": "NodeHit exists only inside findNodes, which restricts every hit to getAccessibleMemoryIds intersected with the requested memories: the same content gate node(ref) applies.",
       "resolver": "src/modules/core/api/graphql/schema/resolvers.query.node.ts::findNodes"
     },
-    "NodeMintStatus.mintedBy": {
-      "class": "closed-projection",
-      "projection": "NodeRevisionEditor",
-      "why": "NodeRevisionEditor(handle,urn only; identity tier cor:acl:070:01)",
-      "target": "NodeRevisionEditor"
-    },
     "NodePage.items": {
       "class": "parent-implies-child",
       "audience": "callers admitted by resolveAppNodeScope (App participant, org READER+, platform admin) read only that scope's memory ids; includeDeleted limited to recoverable memories",
@@ -2069,13 +2058,6 @@
       "audience": "live org members (resolveOrgScope memberOrgIds); telegramConnection(ref) admits isOrgMemberOrAdmin of the owning org",
       "resolver": "src/modules/platform/api/graphql/schema/resolvers.query.telegram.ts::isOrgMemberOrAdmin",
       "target": "TelegramConnection"
-    },
-    "SpecCorpusMintReport.unresolvedFeedback": {
-      "class": "parent-implies-child",
-      "audience": "none: the compatibility report has no root or field that returns it after #6252; the schema pin asserts this",
-      "resolver": "src/composition/api/graphql/schema/typeDefs.ts::type SpecCorpusMintReport",
-      "maskingTest": "src/modules/core/lib/mintRemoval6252.test.ts::retains the mint report types without an operation returning them",
-      "target": "UnresolvedFeedback"
     },
     "StartImpersonationResult.session": {
       "class": "parent-implies-child",

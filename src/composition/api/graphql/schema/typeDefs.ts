@@ -57,12 +57,6 @@ export const typeDefs = `#graphql
     ERROR
   }
 
-  """Compatibility state: corpusState always returns DRAFT."""
-  enum CorpusState {
-    DRAFT
-    MINTED
-  }
-
   """
   035-visibility-enum-cleanup: meaningful only for knowledge
   (PUBLIC/ORGANIZATION) and group (GROUP); null otherwise. PERSONAL/PRIVATE
@@ -334,8 +328,6 @@ export const typeDefs = `#graphql
     where: NodeWhereInput
     "#1591 — only nodes in this approval state (read from the stored revision; a node changed outside a revisioned writer is reconciled on its next read)."
     approvalState: NodeApprovalState
-    "Compatibility filter: true matches no nodes; false matches eligible nodes."
-    minted: Boolean
   }
 
   "Per-hit vector-retrieval lineage (cor:api:090:04), present when a hit came from the vector index."
@@ -1672,8 +1664,6 @@ export const typeDefs = `#graphql
     validationTasks: NodeValidationTaskSet
     "#1591 — whether the current revision is approved, and the latest approval on record."
     approvalStatus: NodeApprovalStatus!
-    "Compatibility field: always unminted; retained mint records are ignored."
-    mintStatus: NodeMintStatus!
     "#2048 (hrn:node:hadronmemory.com:specs:cor:agt:040:13) — link lint for a boot-prompt source: the warnings that hold for this node as it is now, read as the caller (a target the caller cannot read is a position-only BROKEN_INCLUDE). An empty page is a real answer; null means the warnings are unavailable (a fault, or a compiled boot prompt, whose warnings read its recorded provenance). Lint never blocks a write, and nothing is stored or pushed. Pages default to 50 and clamp at 100."
     lintWarnings(first: Int = 50, after: String): LintWarningPage
     "#5109 (server half of hadron-cli#3127) — spec content lint, computed on read from this node's stored text and never stored: a Rule spec with no Why We Need This Rule section, or an empty one, is an ERROR; a sentence above the divider line that restricts something and gives no reason (no because, so that, since or why in its paragraph, and no link to a ruling or a Why section) is a WARNING that names the sentence. A node that is not a spec, and a retired one, have no findings; an empty list is a real answer. Null means the node's text was not loaded for this read. Read under the node's own read gate; at most 200 findings."
@@ -2655,20 +2645,6 @@ export const typeDefs = `#graphql
     hash: String!
   }
 
-  "Compatibility field: always unminted, with null record fields."
-  type NodeMintStatus {
-    minted: Boolean!
-    mintedAt: DateTime
-    "The minting user's public identifiers; null when not a user (see mintedByInfo)."
-    mintedBy: NodeRevisionEditor
-    "The minting principal when no user is known, e.g. app:<id>, or backfill for nodes minted by the #1591 migration."
-    mintedByInfo: String
-    "The revision that was minted. Null for nodes backfilled as minted, whose minted revision is unknown."
-    revision: Int
-    "The approval hash of the minted revision. Null for backfilled nodes, which were never approved."
-    hash: String
-  }
-
   "#1632 (hrn:node:hadronmemory.com:specs:cor:dmo:130:03) — a signing request: open, then ends exactly once."
   enum SigningRequestState {
     OPEN
@@ -3431,7 +3407,7 @@ export const typeDefs = `#graphql
   """
   #1606 — feedback about a node (hrn:node:hadronmemory.com:specs:cor:dmo:110). A comment is a node of type
   \`comment\` in its target's memory, readable by exactly who can read that
-  memory. It is never part of its target's content, never approved or minted,
+  memory. It is never part of its target's content, never approved,
   and never authoritative.
   """
   type Comment {
@@ -3504,7 +3480,7 @@ export const typeDefs = `#graphql
     viewerOpenThreadId: ID
   }
 
-  "#1607 — a node with open feedback, reported as a WARNING by mint and approval reports, never a blocker (hrn:node:hadronmemory.com:specs:cor:dmo:110:07)."
+  "#1607 — a node with open feedback, reported as a WARNING by approval reports, never a blocker (hrn:node:hadronmemory.com:specs:cor:dmo:110:07)."
   type UnresolvedFeedback {
     nodeId: ID!
     urn: String!
@@ -5049,12 +5025,6 @@ export const typeDefs = `#graphql
     server-side), never "cannot write"; it is nullable so one failing memory cannot null a whole list.
     """
     canWrite: Boolean
-    """
-    Compatibility field: always DRAFT.
-    """
-    corpusState: CorpusState!
-    "Compatibility field: always null."
-    corpusMintedAt: DateTime
     """
     Spec 033 FR-026 — timestamp at which the memory owner accepted the
     encrypted-memory vector disclosure (plaintext vectors; the passage text is
@@ -9884,7 +9854,6 @@ export const typeDefs = `#graphql
     content: String
     isPlaceholder: Boolean!
     approvalStatus: NodeApprovalStatus!
-    mintStatus: NodeMintStatus!
   }
 
   "#3222 (#2213 S3) — one page of a spec-reference list, counted over the whole list."
@@ -9943,69 +9912,6 @@ export const typeDefs = `#graphql
     moved: [SpecRenumberMove!]!
     rewrites: [SpecRenumberRewrite!]!
     textCitations: [SpecTextCitation!]!
-  }
-
-  """#1448 — why the mint report lists an item."""
-  enum SpecMintFindingKind {
-    "A reserved citation with no spec written yet."
-    PLACEHOLDER
-    "A reference to a spec that does not exist, or to a placeholder (rule: MISSING | PLACEHOLDER)."
-    UNRESOLVED_REFERENCE
-    "A structural lint error (rule: nodetype-info | tag-spec | serialization-leak | duplicate-loc)."
-    LINT
-    "An abstract written for an earlier body."
-    STALE_ABSTRACT
-    "#1591 — the node's current revision is not approved."
-    NOT_APPROVED
-    "#1591 — the approved revision's text changed outside the revision system, so it no longer matches its approval hash. Re-approve it."
-    TAMPERED
-    "#1591 — an edge, live pending edge or text citation (a prefixed node URN) into another memory's node that is not minted yet (targetLoc is its URN)."
-    CITES_UNMINTED
-  }
-
-  """#1448 — one item in a mint report. loc is where it was found; targetLoc the cited spec, for a reference."""
-  type SpecMintFinding {
-    kind: SpecMintFindingKind!
-    loc: String!
-    rule: String
-    message: String!
-    targetLoc: String
-  }
-
-  """#1448 — one open question in the corpus (report-only, never blocks minting)."""
-  type SpecOpenQuestion {
-    loc: String!
-    question: String!
-  }
-
-  """#1448 — open questions grouped by who decides; decider null means unassigned."""
-  type SpecOpenQuestionGroup {
-    decider: String
-    questions: [SpecOpenQuestion!]!
-  }
-
-  """
-  Compatibility report type retained for installed clients; no operation returns it.
-  """
-  type SpecCorpusMintReport {
-    memoryId: ID!
-    dryRun: Boolean!
-    "True when this call stamped nodes in its mint scope; false for a dry run or an empty scope."
-    minted: Boolean!
-    blockers: [SpecMintFinding!]!
-    staleAbstracts: [SpecMintFinding!]!
-    staleAbstractsBlock: Boolean!
-    openQuestions: [SpecOpenQuestionGroup!]!
-    "#1591 — how many nodes this call minted (0 on a dry run or refusal)."
-    mintedCount: Int!
-    "#1591 — the locs of NEW nodes this call minted, or would mint on a dry run, ordered by loc."
-    mintLocs: [String!]!
-    "#1612 — the locs of already-minted nodes this call re-minted (edited since, or minted with no recorded revision), or would on a dry run, ordered by loc. A re-mint keeps the first mint's time and minter."
-    remintLocs: [String!]!
-    "#1612 — how many of mintedCount were re-mints."
-    remintedCount: Int!
-    "#1607 — nodes in mintLocs with open discussion: a WARNING, never a blocker (hrn:node:hadronmemory.com:specs:cor:dmo:110:07). Ordered by loc."
-    unresolvedFeedback: [UnresolvedFeedback!]!
   }
 
   enum TeamSpecForm { SERVER CLIENT_INPUT }
@@ -12081,14 +11987,14 @@ export const typeDefs = `#graphql
     result; this is not every memory linked to any installed Agent.
 
     Accepts the App's ID or fully qualified URN. NodeFilter narrows node fields,
-    including objectType, approvalState and minted. Nonempty memoryRefs or
+    including objectType and approvalState. Nonempty memoryRefs or
     memoryClasses are rejected with BAD_USER_INPUT: the App scope is authoritative.
     where and childrenOf are rejected with BAD_USER_INPUT too (#3427, #2832); use findNodes.
     Unlike findNodes, system-node types are not excluded by default. Deleted
     content remains subject to recovery authority. NodeFilter.contentScope
     COMMENTS or ALL can select comments. When contentScope is omitted,
     nodeType=comment selects COMMENTS; otherwise the default CONTENT excludes
-    comments. Filters on approvalState or minted always exclude comments.
+    comments. A filter on approvalState always excludes comments.
     """
     appNodes(appRef: ID!, filter: NodeFilter, limit: Int): [Node!]!
 
@@ -13030,8 +12936,8 @@ export const typeDefs = `#graphql
     specBacklinksPage: an unreadable and a missing memory answer alike, and an encrypted readable one refuses with
     SPEC_CORPUS_ENCRYPTED_UNSUPPORTED. A readable memory with no live spec at loc answers NODE_NOT_FOUND (a deleted spec
     and a never-written loc alike). Over 300 specs it refuses with SPEC_DOCUMENT_TOO_LARGE and extensions.cap, and never
-    returns part of the document. Reads only: nothing is stored, approved or minted. The render time is the only part of
-    the text that differs between two calls over the same specs, approval and mint state, includes, caller access and
+    returns part of the document. Reads only: nothing is stored or approved. The render time is the only part of
+    the text that differs between two calls over the same specs, approval state, includes, caller access and
     portal origin. No MCP tool offers this.
     """
     specDocument(memoryRef: ID!, loc: String!): SpecDocument!
@@ -14568,7 +14474,7 @@ export const typeDefs = `#graphql
     every edge URN the move changes keeps its old URN resolving; select
     Node.moveEdgeUrnChanges to see them.
     """
-    moveNode(sourceRef: ID!, targetUrn: String, targetMemoryRef: ID, requireUnminted: Boolean): Node!
+    moveNode(sourceRef: ID!, targetUrn: String, targetMemoryRef: ID): Node!
     "Plan with the real move's gates and raised refusals, without locks, reconciliation, writes or mirror effects. Nodes in loc order; limit clamps to 1–1000 (default 100), with total and truncation disclosed. No edges. A point-in-time answer, not a reservation. This plan-only call is on the mutation root by rulings 0210/0211, so impersonation sessions are refused even though planning writes nothing. hrn:node:hadronmemory.com:specs:cor:api:190:03."
     planNodeMove(sourceRef: ID!, targetUrn: String, targetMemoryRef: ID, limit: Int = 100): NodeMovePlan!
 
@@ -15240,7 +15146,7 @@ export const typeDefs = `#graphql
       """
       #1447/#1448 — accepted for compatibility and ignored.
       """
-      draftCorpus: Boolean @deprecated(reason: "Accepted and ignored; corpus state is always DRAFT.")
+      draftCorpus: Boolean @deprecated(reason: "Accepted and ignored.")
     ): Memory!
 
     """

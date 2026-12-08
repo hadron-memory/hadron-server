@@ -1,7 +1,7 @@
 /** #3551 / ruling 0206: expected IDs are literal contract oracles, never produced by the assigner. */
 import { describe, expect, it } from 'vitest';
 import { renderSpecDocument, type DocPart, type DocInput, type LinkResolution } from './render.js';
-const part = (loc: string, name = 'Rule: Entry'): DocPart => ({loc,name,body:'Body.',isPlaceholder:false,superseded:false,supersededBy:[],approval:{state:'NOT_APPROVED'},minted:false});
+const part = (loc: string, name = 'Rule: Entry'): DocPart => ({loc,name,body:'Body.',isPlaceholder:false,superseded:false,supersededBy:[],approval:{state:'NOT_APPROVED'}});
 function input(locs: string[]): DocInput {
  const links = new Map<string,LinkResolution>(locs.map((loc,index)=>[loc,{kind:'part',loc,name:`entry${index}`} ]));
  const body = locs.map((loc,index)=>`[[${loc}|link${index}]]`).join(' ');

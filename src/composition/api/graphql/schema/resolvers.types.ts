@@ -1983,9 +1983,6 @@ export const typeResolvers = {
       const record = await loadReadableMemoryRecord(ctx, m.id) as { lastSyncReport: string | null } | null;
       return record?.lastSyncReport ?? null;
     },
-    // #6252: historical mint columns remain, but the retired feature reads as draft.
-    corpusMintedAt: (_m: { id: string }, _args: unknown, _ctx: Context) => null,
-    corpusState: (_m: { id: string }, _args: unknown, _ctx: Context) => 'DRAFT' as const,
     // #606: whether a write would be allowed for THIS caller: the memory write gate's answer, and false under read-only
     // impersonation (resolvers.helpers canWriteMemoryRecord).
     // A failure that is not the gate's refusal answers null (unknown), logged, so one memory cannot null a list.

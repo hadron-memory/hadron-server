@@ -5,7 +5,7 @@ import {
 } from './render.js';
 
 const part = (loc: string, name: string, body: string | null, extra: Partial<DocPart> = {}): DocPart => ({
-  loc, name, body, isPlaceholder: false, superseded: false, supersededBy: [], approval: { state: 'NOT_APPROVED' }, minted: false, ...extra,
+  loc, name, body, isPlaceholder: false, superseded: false, supersededBy: [], approval: { state: 'NOT_APPROVED' }, ...extra,
 });
 const at = new Date('2026-11-04T10:12:00Z');
 
@@ -151,13 +151,12 @@ describe('the document', () => {
   });
 });
 
-it('#6252 document readiness and part lines do not depend on old mint state', () => {
+// #6252 made the document ignore old mint state; #6253 removed DocPart.minted, so no mint state reaches the renderer.
+it('#6252 document readiness and part lines carry no mint state', () => {
   const feature = part('x:1', 'Feature: A', 'body');
   const child = part('x:1:1', 'Rule: R', 'body');
   const input = { memory: 'example:specs', renderedAt: at, feature, parts: [child], links: new Map() };
   const plain = renderSpecDocument(input);
-  const marked = renderSpecDocument({ ...input, feature: { ...feature, minted: true }, parts: [{ ...child, minted: true }] });
-  expect(marked).toBe(plain);
   expect(plain).not.toContain(' minted');
   expect(plain).not.toContain('Mint:');
 });

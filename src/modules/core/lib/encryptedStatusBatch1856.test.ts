@@ -1,8 +1,9 @@
 /**
- * #1856 — the encrypted-state lookup behind `Node.approvalStatus` and `Node.mintStatus`, on a list page.
+ * #1856 — the encrypted-state lookup behind `Node.approvalStatus` on a list page (`Node.mintStatus`, which shared
+ * it, left the schema in #6253).
  *
  * Each status field asks whether the node's memory is encrypted (an encrypted memory's nodes read
- * NOT_APPLICABLE / no mint record, whatever columns they retain). Before #1856 that cost a
+ * NOT_APPLICABLE, whatever columns they retain). Before #1856 that cost a
  * `memory.findUnique` per field, plus a `node.findUnique` per field for a parent selected without its
  * `memoryId`: about 2N queries on a mixed page.
  *
@@ -43,11 +44,11 @@ async function parent(key: string, withMemoryId = true): Promise<Row> {
   return row;
 }
 
-/** Both status fields for a whole page, resolved together on one request, as GraphQL does. */
+/** The approval status of a whole page, resolved together on one request, as GraphQL does. */
 async function page(parents: Row[], ctx = as()) {
   return Promise.all(parents.map(async (p) => {
-    const [a, m] = await Promise.all([N.approvalStatus(p, {}, ctx), N.mintStatus(p, {}, ctx)]);
-    return { state: a.state, approvedRevision: a.approval?.revision ?? null, minted: m.minted, hash: m.hash ?? null };
+    const a = await N.approvalStatus(p, {}, ctx);
+    return { state: a.state, approvedRevision: a.approval?.revision ?? null };
   }));
 }
 
@@ -72,11 +73,11 @@ async function fixture() {
 }
 
 const BASELINE = [
-  { state: 'APPROVED', approvedRevision: 1, minted: false, hash: null },
-  { state: 'SUPERSEDED', approvedRevision: 1, minted: false, hash: null },
-  { state: 'NOT_APPROVED', approvedRevision: null, minted: false, hash: null },
-  { state: 'NOT_APPLICABLE', approvedRevision: null, minted: false, hash: null },
-  { state: 'NOT_APPLICABLE', approvedRevision: null, minted: false, hash: null },
+  { state: 'APPROVED', approvedRevision: 1 },
+  { state: 'SUPERSEDED', approvedRevision: 1 },
+  { state: 'NOT_APPROVED', approvedRevision: null },
+  { state: 'NOT_APPLICABLE', approvedRevision: null },
+  { state: 'NOT_APPLICABLE', approvedRevision: null },
 ];
 
 beforeEach(async () => {
@@ -97,7 +98,7 @@ describe('behaviour comparison: the mixed page reads as it did before #1856', ()
     await mk('ghost', plain.id);
     const p = await parent('ghost', false);
     await db.node.delete({ where: { id: ids.ghost } });
-    expect(await page([p])).toEqual([{ state: 'NOT_APPROVED', approvedRevision: null, minted: false, hash: null }]);
+    expect(await page([p])).toEqual([{ state: 'NOT_APPROVED', approvedRevision: null }]);
   });
 });
 
@@ -137,7 +138,7 @@ describe('the guards', () => {
     expect(await page(parents, ctx)).toEqual(BASELINE);
     await db.memory.update({ where: { id: secret.id }, data: { isEncrypted: false } });
     const afterDecrypt = await page(parents, ctx);
-    expect(afterDecrypt[3]).toEqual({ state: 'APPROVED', approvedRevision: 1, minted: false, hash: null });
+    expect(afterDecrypt[3]).toEqual({ state: 'APPROVED', approvedRevision: 1 });
     await db.memory.update({ where: { id: secret.id }, data: { isEncrypted: true, vectorIndexEnabled: false } });
     expect(await page(parents, as())).toEqual(BASELINE);
   });
