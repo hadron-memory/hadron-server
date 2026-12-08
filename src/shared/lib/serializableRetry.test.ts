@@ -6,7 +6,7 @@
  */
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { Prisma } from '../../generated/prisma/index.js';
-import { retryOnSerializationFailure, SERIALIZATION_RETRIES } from './serializableRetry.js';
+import { retryOnSerializationFailure, SERIALIZATION_RETRIES, TransactionRetrySignal } from './serializableRetry.js';
 
 const p2034 = () => new Prisma.PrismaClientKnownRequestError(
   'Transaction failed due to a write conflict or a deadlock. Please retry your transaction',
@@ -30,6 +30,31 @@ describe('retryOnSerializationFailure', () => {
     await expect(retryOnSerializationFailure(async () => { calls++; throw p2034(); }))
       .rejects.toMatchObject({ code: 'P2034' });
     expect(calls).toBe(SERIALIZATION_RETRIES + 1);
+  });
+
+  // #6153: a module's own "what I read is no longer true" extends the signal; `shared` names no module's case.
+  it('re-runs after a TransactionRetrySignal a module extended, and gives up after the same number of re-runs', async () => {
+    class StaleCase extends TransactionRetrySignal {}
+    let calls = 0;
+    const out = await retryOnSerializationFailure(async () => {
+      calls++;
+      if (calls < 3) throw new StaleCase('stale');
+      return 'ok';
+    });
+    expect(out).toBe('ok');
+    expect(calls).toBe(3);
+
+    calls = 0;
+    await expect(retryOnSerializationFailure(async () => { calls++; throw new StaleCase('still stale'); }))
+      .rejects.toBeInstanceOf(StaleCase);
+    expect(calls).toBe(SERIALIZATION_RETRIES + 1);
+  });
+
+  it('the signal is recognized by its class, never by a name or a message', async () => {
+    let calls = 0;
+    const lookalike = Object.assign(new Error('Authority snapshot is stale; retry the transaction'), { name: 'AuthoritySnapshotStale' });
+    await expect(retryOnSerializationFailure(async () => { calls++; throw lookalike; })).rejects.toBe(lookalike);
+    expect(calls).toBe(1);
   });
 
   it('never retries any other error', async () => {

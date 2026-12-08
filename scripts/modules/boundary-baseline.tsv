@@ -174,10 +174,6 @@ import	src/modules/team/mcp/tickerTools.ts	4
 import	src/modules/team/test/contextResetFixture.ts	1
 import	src/modules/team/test/tickRegister2733.ts	1
 import	src/shared/integrations/db/client.ts	2
-import	src/shared/lib/entityRef/errors.ts	2
-import	src/shared/lib/httpShutdown.ts	1
-import	src/shared/lib/internalFault.ts	2
-import	src/shared/lib/serializableRetry.ts	1
 import	src/shared/test/e2eScriptFlow.ts	1
 import	src/shared/test/gitArgv.ts	1
 import	src/shared/test/helpers.ts	5
@@ -419,7 +415,6 @@ test-import	src/modules/team/lib/contextReset/checkpoint3276.test.ts	1
 test-import	src/shared/integrations/db/client.modelsWithoutId455.test.ts	1
 test-import	src/shared/lib/baseUrl164.test.ts	10
 test-import	src/shared/lib/entityRef/legacyAlias.test.ts	4
-test-import	src/shared/lib/internalFaultHttp1789.test.ts	1
 test-import	src/shared/lib/sweepLock.test.ts	1
 test-import	src/shared/test/e2eScriptFlow.test.ts	2
 test-import	src/shared/test/startServerFixture.test.ts	2

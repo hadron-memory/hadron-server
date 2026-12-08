@@ -1,5 +1,13 @@
 import { Prisma } from '../../generated/prisma/index.js';
-import { AuthoritySnapshotStale } from '../../modules/auth/lib/auth/authorityAnchors.js';
+
+/**
+ * Thrown inside a transaction to say: what this attempt read is no longer true, run the whole transaction again.
+ * {@link retryOnSerializationFailure} re-runs on it exactly as on Postgres's own serialization abort.
+ *
+ * The general idea is `shared`'s; a module names its own case by extending it (`auth`'s `AuthoritySnapshotStale`,
+ * the one case today). `shared` imports no module (#6153, Q4), so it cannot name the case itself.
+ */
+export class TransactionRetrySignal extends Error {}
 
 /**
  * How many times a SERIALIZABLE transaction is re-run after a serialization
@@ -60,7 +68,7 @@ export async function retryOnSerializationFailure<T>(
     try {
       return await run();
     } catch (e) {
-      if ((!isSerializationFailure(e) && !(e instanceof AuthoritySnapshotStale)) || attempt > retries) throw e;
+      if ((!isSerializationFailure(e) && !(e instanceof TransactionRetrySignal)) || attempt > retries) throw e;
       await waitForSerializationRetry(attempt);
     }
   }

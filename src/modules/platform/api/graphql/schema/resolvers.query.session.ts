@@ -5,7 +5,7 @@ import {
   hasSchemePrefix,
 } from '../../../../../shared/lib/urn.js';
 import { resolveMemoryRef, resolveReadableMemoryRef } from '../../../../core/lib/entityRef/memoryRef.js';
-import { MemoryNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
+import { MemoryNotFoundError } from '../../../../core/lib/asset/gate.js';
 import { resolveNodeRefForCaller } from '../../../../core/api/graphql/schema/resolvers.nodeRefAccess.js';
 import { isAppKeyPrincipal, projectUsageRowsFor } from '../../../../analytics/api/graphql/schema/resolvers.usageProjection.js';
 import { isAppKeyManager } from './appKeyManagement.js';

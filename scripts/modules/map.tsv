@@ -65,6 +65,9 @@ src/composition/index.ts	composition
 src/composition/instrument.test.ts	composition
 src/composition/instrument.ts	composition
 src/composition/lib/entityRef/fr026Disclosure433.test.ts	composition
+src/composition/lib/httpShutdown.ts	composition
+src/composition/lib/internalFaultErrorHandler.ts	composition
+src/composition/lib/internalFaultHttp1789.test.ts	composition
 src/composition/lib/runner/tools/index.ts	composition
 src/composition/mcp/__golden__/toolSurface2260.json	composition
 src/composition/mcp/deploymentInfo.ts	composition
@@ -3432,12 +3435,10 @@ src/shared/lib/entityRef/shape.test.ts	shared
 src/shared/lib/entityRef/shape.ts	shared
 src/shared/lib/errorDiagnostics.ts	shared
 src/shared/lib/hadronServer.ts	shared
-src/shared/lib/httpShutdown.ts	shared
 src/shared/lib/httpTimeouts.ts	shared
 src/shared/lib/httpTimeouts851.test.ts	shared
 src/shared/lib/id.ts	shared
 src/shared/lib/internalFault.ts	shared
-src/shared/lib/internalFaultHttp1789.test.ts	shared
 src/shared/lib/jsonKeyReserved.test.ts	shared
 src/shared/lib/jsonKeyReserved.ts	shared
 src/shared/lib/jsonKeyReservedBound5861.test.ts	shared

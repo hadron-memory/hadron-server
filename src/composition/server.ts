@@ -102,7 +102,8 @@ import { provisionEmailUser, provisionGithubUser } from '../modules/auth/auth/us
 import { controller } from './controller/controller.js';
 import { syncGraphFromGithub } from '../tools/gh/integrations/github/syncGraphFromGithub.js';
 import { assignRequestId, bindRequestId, REQUEST_ID_HEADER } from '../shared/lib/requestContext.js';
-import { internalFaultErrorHandler, respondInternalFault } from '../shared/lib/internalFault.js';
+import { respondInternalFault } from '../shared/lib/internalFault.js';
+import { internalFaultErrorHandler } from './lib/internalFaultErrorHandler.js';
 import { handleMcpRequest, handleMcpDelete, handleMcpSessionlessRequest, mcpServingMode, startMcpTransportSweepLoop } from './mcp/server.js';
 import { startAnonymousMemoryCleanupLoop } from '../modules/core/jobs/cleanupAnonymousMemories.js';
 import { startSecretChangeSweepLoop } from '../modules/platform/jobs/sweepSecretChanges.js';
