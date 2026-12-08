@@ -26,7 +26,7 @@
  * register grant covers at most 4 rows (Hugo's count, #5394 comment 7239146699); more means stop and go back to Holger. It also never
  * deletes more than MAX_APPLY_ROWS in one run.
  *
- * NO production run, not even the dry run, is granted by this file: each needs its own register grant (CLAUDE.md, "Production database").
+ * NO production run, not even the dry run, is granted by this file: each needs its own register grant (AGENTS.md, "Production database").
  * The output is counts and memory ids, never a name or content. Post only the count in public.
  *
  * Exit codes: 0 done; 1 failed; 2 usage; 3 over the cap (nothing applied); 4 applied, but one or more memories refused and were skipped.

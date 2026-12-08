@@ -2988,7 +2988,7 @@ export async function requireEmailConnection(
   // revoked-membership pattern (PR #475). The `select` is load-bearing: it
   // keeps the legacy encrypted-token column out of the returned object, so
   // the declared type IS the runtime shape and no caller can accidentally
-  // serialize a secret (CLAUDE.md authorization invariants: sanitized
+  // serialize a secret (AGENTS.md authorization invariants: sanitized
   // projection, never the raw row).
   const connection = await ctx.db.exchangeConnection.findFirst({
     where: { id: connectionRef, deletedAt: null },

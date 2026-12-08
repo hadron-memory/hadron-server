@@ -11,7 +11,7 @@
  * A full restore needs nothing: `memory_node_totals` comes from the same snapshot, so never exclude that table from a dump.
  * Until then `OWNER_NODE_COUNT_SOURCE=on-demand` makes every answer a recount.
  *
- * NO production run, not even the dry run, is granted by this file: it needs its own register grant (CLAUDE.md, "Production
+ * NO production run, not even the dry run, is granted by this file: it needs its own register grant (AGENTS.md, "Production
  * database"). Output is memory ids and the two figures, plus the number of left-over pending rows. The dry run is one statement, so it never reports a write in progress.
  *
  * `--apply` is safe beside live writers and safe to repeat: each memory is repaired in its own transaction (see `repairMemoryNodeTotal`).

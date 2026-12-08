@@ -3184,7 +3184,7 @@ export const workerFieldResolvers = {
    * `email`, `googleId`, `appleId`; `policy`, `identityProvider`, `externalId`,
    * `githubId`, `githubUsername`, `roles` and `maxReferrals` default-resolve
    * with no gate of their own, because they lean on the surface that returned
-   * the object. That is the CLAUDE.md invariant verbatim — relaxing a read gate
+   * the object. That is the AGENTS.md invariant verbatim — relaxing a read gate
    * re-derives the whole field surface it admits.
    *
    * So: id / handle / urn, plus `name` behind the SAME shared `#384` gate it
