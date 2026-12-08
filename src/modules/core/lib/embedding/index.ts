@@ -1,7 +1,7 @@
 /**
  * 033-rag-vector-retrieval — embedding client wiring.
  *
- * Reads the `EMBEDDING_*` env vars (see AGENTS.md env table) and constructs
+ * Reads the `EMBEDDING_*` env vars (see docs/engineering/environment-variables.md) and constructs
  * the process-wide singleton {@link EmbeddingClient}. Two backends:
  *
  *   - `EMBEDDING_BACKEND=http` (default) — {@link HttpEmbeddingClient};

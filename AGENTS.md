@@ -163,7 +163,9 @@ personal-memory isolation). It prints each App's raw `hdr_app_…` key at the en
 - **Memory owner invariant**: `class IN ('personal','private') ⇔ user_id IS NOT NULL` (`chk_personal_visibility_user`).
 - **Memory app_id invariant** (`chk_memory_class_app_id`, cor:dmo:060:01): `app_id` is required for `class='app'`. For
   `class='system'` it is NULL on an Agent's own system memory and set only on an install memory
-  (`is_install_memory = true`). It is optional for `knowledge`/`group`/`personal`/`private` (NULL = free-standing,
+  (`is_install_memory = true`); there `install_of_agent_id` names the install's Agent, and may be NULL after erasure
+  detaches the retained App-owned install memory. Every other class requires `is_install_memory = false` and
+  `install_of_agent_id` NULL. It is optional for `knowledge`/`group`/`personal`/`private` (NULL = free-standing,
   which `canReadMemory`/`canWriteToMemory` treat as owner-only). `user_memory_of_agent_id` is required for
   personal/private only when `app_id` is set.
 - **A migration that refuses on data raises SQLSTATE `HDPRF`** (#3770, `RAISE EXCEPTION '...' USING ERRCODE = 'HDPRF'`)
@@ -172,6 +174,11 @@ personal-memory isolation). It prints each App's raw `hdr_app_…` key at the en
 - **A run copies its App's owner** (#5077): `app_runs` has `organization_id` XOR `owner_user_id`. The run path takes one
   `OwnerRef` (`requireOwnerRefOf(run)`), never a nullable organization id;
   `src/modules/platform/test/runPathOwnerGuard5077.test.ts` fails on a new `run.organizationId` read.
+- **Module boundaries: a count may only fall** (#6153). `pnpm modules:check` holds, per file, the imports that break
+  the module order (`shared` ← `auth` ← `core` ← `platform` ← `proj` ← `team`), a test's imports of a module above its
+  own, and a test's `vi.mock` of another module's file, against `scripts/modules/boundary-baseline.tsv`. A new tie
+  fails it; what to do instead and how to move a row with a moved file: `scripts/modules/README.md`, "The boundary
+  check". When a number fell, run it with `--lower`.
 - **Composite-PK models** (`AgentSubscription`, `AppMember`, `AgentImport`, `AgentOrgGrant`) have no `id`; add new ones
   to `MODELS_WITHOUT_ID` in `src/shared/integrations/db/client.ts`.
 

@@ -78,10 +78,10 @@ services:
       GOOGLE_CAL_TOOL_TOKEN: ${E2E_GOOGLE_CAL_TOOL_TOKEN:-}
       GOOGLE_DRIVE_TOOL_TOKEN: ${E2E_GOOGLE_DRIVE_TOOL_TOKEN:-}
       RATE_LIMIT_KEYRING: ${E2E_RATE_LIMIT_KEYRING:-}
-      # #5134: the deployment's default owner limits (JSON, see AGENTS.md); empty counts as unset, so a stack is unlimited unless
+      # #5134: the deployment's default owner limits (JSON, see docs/engineering/environment-variables.md); empty counts as unset, so a stack is unlimited unless
       # `stack.sh up` ran with E2E_OWNER_DEFAULT_LIMITS='{"user":{"nodes":2000}}'. Read once at boot.
       OWNER_DEFAULT_LIMITS: ${E2E_OWNER_DEFAULT_LIMITS:-}
-      # #5022: the default monthly grant (JSON of base-10 micro-cent strings, see AGENTS.md); empty counts as unset, so a stack
+      # #5022: the default monthly grant (JSON of base-10 micro-cent strings, see docs/engineering/environment-variables.md); empty counts as unset, so a stack
       # grants nothing unless `stack.sh up` ran with E2E_OWNER_DEFAULT_MONTHLY_GRANT='{"user":"1000"}'. Read once at boot.
       OWNER_DEFAULT_MONTHLY_GRANT: ${E2E_OWNER_DEFAULT_MONTHLY_GRANT:-}
       # #2973 PR1 QA passthrough (private stacks only; all empty by default — no
@@ -106,7 +106,7 @@ services:
       ASSET_STORAGE_BUCKET: hadron-assets-e2e
       ASSET_STORAGE_ACCESS_KEY_ID: hadron-dev
       ASSET_STORAGE_SECRET_ACCESS_KEY: hadron-dev-secret
-      # The stack has no scanner (SCAN_TOOL_URL unset), so an upload is born CLEAN through the dev/test hatch (AGENTS.md,
+      # The stack has no scanner (SCAN_TOOL_URL unset), so an upload is born CLEAN through the dev/test hatch (docs/engineering/environment-variables.md,
       # HADRON_ASSET_SCAN_AUTO_CLEAN); without it every upload would stay PENDING and never download.
       HADRON_ASSET_SCAN_AUTO_CLEAN: 'true'
     ports:

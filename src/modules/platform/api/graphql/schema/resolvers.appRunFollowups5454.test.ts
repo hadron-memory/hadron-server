@@ -238,7 +238,7 @@ describe('#5454 item 8: importNode(taskRef:) on a person\'s App with the switch 
     const a = await person('rs5454');
     const outsider = await db.user.create({ data: { handle: 'out5454' } });
     const nodesBefore = await db.node.count();
-    // The switch is strict on purpose: only the exact value `true` turns it on (AGENTS.md, PERSONAL_APP_RUNS_ENABLED; the
+    // The switch is strict on purpose: only the exact value `true` turns it on (docs/engineering/environment-variables.md, PERSONAL_APP_RUNS_ENABLED; the
     // same parsing as the other deploy-window switches). `TRUE`, `1` and ` true` therefore read as off, like unset, and
     // this loop pins that, so a lenient parse cannot open the door early on an instance whose operator wrote one of them.
     for (const value of [undefined, 'TRUE', '1', ' true']) {

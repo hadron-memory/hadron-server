@@ -29,7 +29,7 @@ index 34fa6ab75a..5751d97601 100644
        ASSET_STORAGE_ENDPOINT: http://s3:8333
        ASSET_STORAGE_REGION: us-east-1
 @@ -85,6 +97,8 @@ services:
-       # The stack has no scanner (SCAN_TOOL_URL unset), so an upload is born CLEAN through the dev/test hatch (AGENTS.md,
+       # The stack has no scanner (SCAN_TOOL_URL unset), so an upload is born CLEAN through the dev/test hatch (docs/engineering/environment-variables.md,
        # HADRON_ASSET_SCAN_AUTO_CLEAN); without it every upload would stay PENDING and never download.
        HADRON_ASSET_SCAN_AUTO_CLEAN: 'true'
 +    mem_limit: 6g
