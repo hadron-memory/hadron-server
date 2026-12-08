@@ -3,7 +3,8 @@
 // interactive-only; the enforcement gate lives in requireOrgAction
 // (src/lib/auth/orgAction.ts).
 import { GraphQLError } from 'graphql';
-import { type Context, requireOrgRole } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import type { AuthRequest } from '../../../lib/auth/authRequest.js';
+import { requireOrgRole } from '../../../lib/auth/requireOrgRole.js';
 import { clampListTake } from '../../../../../shared/api/graphql/listTake.js';
 import { toISO } from '../../../../../shared/lib/toISO.js';
 import { resolveOrgRef } from '../../../lib/entityRef/orgRef.js';
@@ -64,7 +65,7 @@ function projectGrant(g: GrantRow) {
  * not be able to mint a grant that widens what its own later calls may do
  * (the ConnectionGrant self-bootstrap lesson, PR-599 review).
  */
-function isInteractiveUser(ctx: Context): boolean {
+function isInteractiveUser(ctx: AuthRequest): boolean {
   // #876 class sweep: the list defaults `principalId` to ctx.userId and
   // applies NO org filter when orgRef is omitted, so under impersonation it
   // returned the target's action grants in every org. Identity-scoped.
@@ -72,7 +73,7 @@ function isInteractiveUser(ctx: Context): boolean {
 }
 
 /** Caller is a live ADMIN/OWNER of the org, or a platform admin. */
-async function isOrgAdmin(ctx: Context, orgId: string): Promise<boolean> {
+async function isOrgAdmin(ctx: AuthRequest, orgId: string): Promise<boolean> {
   try {
     await requireOrgRole(ctx, orgId, 'ADMIN');
     return true;
@@ -92,7 +93,7 @@ const ACTION_ENTRY = /^(\*|[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)*(\.\*)?)$/;
 export const principalGrantQueries = {
   // cor:api:120 find-one — visible to the grantee themselves or an
   // ADMIN/OWNER of the grant's org; anyone else gets null (no oracle).
-  principalGrant: async (_: unknown, { ref }: { ref: string }, ctx: Context) => {
+  principalGrant: async (_: unknown, { ref }: { ref: string }, ctx: AuthRequest) => {
     if (!ctx.userId) return null;
     const grant = (await ctx.db.principalGrant.findFirst({
       where: { id: ref, deletedAt: null },
@@ -118,7 +119,7 @@ export const principalGrantQueries = {
       limit,
       offset,
     }: { orgRef?: string | null; userRef?: string | null; limit?: number | null; offset?: number | null },
-    ctx: Context,
+    ctx: AuthRequest,
   ) => {
     if (!ctx.userId) return { items: [], total: 0 };
 
@@ -176,7 +177,7 @@ export const principalGrantMutations = {
       actions,
       expiresAt,
     }: { orgRef: string; userRef: string; actions: string[]; expiresAt?: string | null },
-    ctx: Context,
+    ctx: AuthRequest,
   ) => {
     if (!isInteractiveUser(ctx)) {
       throw new GraphQLError('Forbidden', { extensions: { code: 'FORBIDDEN' } });
@@ -240,7 +241,7 @@ export const principalGrantMutations = {
 
   // Org-ADMIN revoke → soft delete. findFirst + deletedAt:null (never
   // findUnique). Absence and lack of authority are indistinguishable.
-  revokePrincipalGrant: async (_: unknown, { ref }: { ref: string }, ctx: Context) => {
+  revokePrincipalGrant: async (_: unknown, { ref }: { ref: string }, ctx: AuthRequest) => {
     if (!isInteractiveUser(ctx)) {
       throw new GraphQLError('Forbidden', { extensions: { code: 'FORBIDDEN' } });
     }

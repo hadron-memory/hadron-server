@@ -5,7 +5,7 @@
  * has already authorized the reader for each node; this reads nothing else.
  */
 import type { PrismaClient, Prisma } from '../../../../generated/prisma/index.js';
-import { signatureRecordVerifies } from '../../../auth/lib/signing/verify.js';
+import { signatureRecordVerifies } from './recordVerify.js';
 import { compareSignaturesForDisplay, deriveSignatureState, rollUpSignatureState, type SignatureState } from './state.js';
 
 export interface SignatureView {

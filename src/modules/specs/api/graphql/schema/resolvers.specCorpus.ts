@@ -9,7 +9,7 @@ import { authorizationDenied } from '../../../../auth/lib/auth/authorizationDeni
 import { GraphQLError } from 'graphql';
 import type { BeforeNodesMintedHandler, MintFinding } from '../../../../core/lib/hooks/nodeMint.js';
 import { mirrorNodeMoveToGit, type MovedNodeRef } from '../../../../../tools/gh/integrations/github/mirrorNodeMove.js';
-import type { Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import type { Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { nodeMoveOps, writeNodeCore } from '../../../../core/api/graphql/schema/resolvers.mutation.node.js';
 import {
   requireCallerIdentity,

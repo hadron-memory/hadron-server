@@ -13,7 +13,8 @@ import {
   GRANT_TERMS_V1, GrantTermsError, grantTermsBytes, grantTermsFromRow, grantTermsHash, type GrantTerms, type GrantTermsRow,
 } from '../grants/terms.js';
 import { GRANT_SIGNATURE_PAYLOAD_V1, CURRENT_GRANT_SIGNATURE_PAYLOAD_VERSION, grantSignaturePayloadBytes } from './grantPayload.js';
-import { SIGNATURE_PAYLOAD_V3, signatureChallenge, signaturePayloadBytes, UnsupportedSignaturePayloadError } from '../../../core/lib/signing/payload.js';
+import { SIGNATURE_PAYLOAD_V3, signaturePayloadBytes, UnsupportedSignaturePayloadError } from '../../../core/lib/signing/payload.js';
+import { signatureChallenge } from '../../../auth/lib/signing/challenge.js';
 
 interface FixtureTerms {
   appId: string; holder: { kind: GrantTerms['holder']['kind']; id: string }; action: string;

@@ -1,4 +1,4 @@
-import { WORKER_SIGNATURE_DEFAULTS } from '../../platform/lib/workerSignature.js';
+import { WORKER_SIGNATURE_DEFAULTS } from './workerSignature.js';
 /** #1610: the Worker / Agent behind node writes, beside the user. */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Request } from 'express';
@@ -6,11 +6,12 @@ import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { currentActor, emptyActor, requestActorStorage, runAsActor } from '../../../shared/lib/requestActor.js';
-import { clearNodeAuthorship } from './nodeAuthorship.js';
-import { mintUserApiKey, resolveAuthContext } from '../../auth/middleware/auth.js';
+import { clearNodeAuthorship } from '../../core/lib/nodeAuthorship.js';
+import { mintUserApiKey } from '../../auth/middleware/auth.js';
+import { resolveAuthContext } from './requestSessionBinding.js';
 import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
 import { createTestableMcpServer } from '../../../composition/mcp/server.js';
-import { createNode as scaffoldNode } from '../controller/operations/createNode.js';
+import { createNode as scaffoldNode } from '../../core/controller/operations/createNode.js';
 import { assertNoNestedNodeWrite } from '../../../shared/integrations/db/client.js';
 
 vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({

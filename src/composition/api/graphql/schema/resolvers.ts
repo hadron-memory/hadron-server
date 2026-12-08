@@ -135,6 +135,7 @@ import { commentFieldResolvers, commentMutations, commentQueries } from '../../.
 import { questionFieldResolvers, questionMutations, questionQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.questions.js';
 import { specDocumentQueries } from '../../../../modules/specs/api/graphql/schema/resolvers.specDocument.js';
 import { retireSpecMutations } from '../../../../modules/specs/api/graphql/schema/resolvers.mutation.retireSpec.js';
+import { searchReplaceSpecMutations } from '../../../../modules/specs/api/graphql/schema/resolvers.searchReplaceSpec.js';
 import {
   specCorpusMutations,
   specCorpusQueries,
@@ -368,6 +369,7 @@ export const resolvers = {
     ...memoryConfigApplyMutations,
     ...specCorpusMutations,
     ...retireSpecMutations,
+    ...searchReplaceSpecMutations,
     ...specCorpusRenumberMutations,
     ...nodeMintMutations,
     ...nodeApprovalMutations,

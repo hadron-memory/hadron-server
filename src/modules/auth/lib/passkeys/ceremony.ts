@@ -10,7 +10,7 @@ import type { Prisma } from '../../../../generated/prisma/index.js';
 import { verifyAssertionOverChallenge, type AssertionParts, type VerifierCredential } from '../signing/verify.js';
 
 /**
- * `SIGN_PROOF` and `SIGN` are the signing ceremony's two single-use steps (#1632 S2b-2, `lib/signing/signingCeremony.ts`);
+ * `SIGN_PROOF` and `SIGN` are the signing ceremony's two single-use steps (#1632 S2b-2, `lib/signing/signingCeremony.ts` and, above it, `core/lib/signing/requestCeremony.ts`);
  * `SECRET_REVEAL` is the person read-client page's one-step ceremony (#3998, `lib/secrets/personReveal.ts`); never bound.
  * `GRANT_SIGN_PROOF` and `GRANT_SIGN` are the grant signing ceremony's (#3649 slice C, `lib/signing/grantCeremony.ts`).
  */

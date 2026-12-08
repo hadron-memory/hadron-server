@@ -21,7 +21,8 @@ import type { Request } from 'express';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
-import { resolveAuthContext, type AuthContext } from '../../../middleware/auth.js';
+import { type AuthContext } from '../../../middleware/auth.js';
+import { credentialContextOf } from '../../../test/credentialContext.js';
 import { resolvers } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { type Context, requireOrgRole, requireEmailConnection, isAppParticipant } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { canSeeUserPersonalFields } from '../../../lib/auth/userVisibility.js';
@@ -74,7 +75,7 @@ async function startAsAdmin(): Promise<StartResult & { impCtx: Context }> {
     { orgRef: orgA.id, userRef: mike.id, reason: 'support ticket 42' },
     userCtx(admin),
   );
-  const auth = await resolveAuthContext(makeReq(result.token), db);
+  const auth = await credentialContextOf(makeReq(result.token), db);
   expect(auth.userId).toBe(mike.id); // sanity: the token resolves before each scenario
   return { ...result, impCtx: { db, ...auth } as Context };
 }
@@ -192,7 +193,7 @@ describe('startImpersonation gates', () => {
 describe('impersonation token resolution (middleware)', () => {
   it('resolves to the target with roles [] and the impersonation context set', async () => {
     const { session, token } = await startAsAdmin();
-    const auth = await resolveAuthContext(makeReq(token), db);
+    const auth = await credentialContextOf(makeReq(token), db);
     expect(auth.userId).toBe(mike.id);
     expect(auth.roles).toEqual([]);
     expect(auth.impersonation).toMatchObject({
@@ -205,14 +206,14 @@ describe('impersonation token resolution (middleware)', () => {
   it('never inherits the target platform roles', async () => {
     await db.user.update({ where: { id: mike.id }, data: { roles: ['ADMIN'] } });
     const { token } = await startAsAdmin();
-    const auth = await resolveAuthContext(makeReq(token), db);
+    const auth = await credentialContextOf(makeReq(token), db);
     expect(auth.roles).toEqual([]);
   });
 
   it('an ended session no longer authenticates', async () => {
     const { session, token } = await startAsAdmin();
     await stopImpersonation({}, { id: session.id }, userCtx(admin));
-    expect(await resolveAuthContext(makeReq(token), db)).toEqual({});
+    expect(await credentialContextOf(makeReq(token), db)).toEqual({});
   });
 
   it('an expired session no longer authenticates', async () => {
@@ -221,7 +222,7 @@ describe('impersonation token resolution (middleware)', () => {
       where: { id: session.id },
       data: { expiresAt: new Date(Date.now() - 1000) },
     });
-    expect(await resolveAuthContext(makeReq(token), db)).toEqual({});
+    expect(await credentialContextOf(makeReq(token), db)).toEqual({});
   });
 
   it('demoting the admin kills the token', async () => {
@@ -230,7 +231,7 @@ describe('impersonation token resolution (middleware)', () => {
       where: { organizationId_userId: { organizationId: orgA.id, userId: admin.id } },
       data: { role: 'READER' },
     });
-    expect(await resolveAuthContext(makeReq(token), db)).toEqual({});
+    expect(await credentialContextOf(makeReq(token), db)).toEqual({});
   });
 
   it('removing the target from the org kills the token', async () => {
@@ -239,7 +240,7 @@ describe('impersonation token resolution (middleware)', () => {
       where: { organizationId_userId: { organizationId: orgA.id, userId: mike.id } },
       data: { deletedAt: new Date() },
     });
-    expect(await resolveAuthContext(makeReq(token), db)).toEqual({});
+    expect(await credentialContextOf(makeReq(token), db)).toEqual({});
   });
 
   // PR #875 review (both reviewers): peer-or-below was checked only at mint,
@@ -247,12 +248,12 @@ describe('impersonation token resolution (middleware)', () => {
   // start-time rule forbids. The rule is now re-applied per request.
   it('promoting the target to OWNER kills an ADMIN-started token', async () => {
     const { token } = await startAsAdmin(); // admin (org ADMIN) impersonating mike (CONTRIBUTOR)
-    expect((await resolveAuthContext(makeReq(token), db)).userId).toBe(mike.id);
+    expect((await credentialContextOf(makeReq(token), db)).userId).toBe(mike.id);
     await db.orgMember.update({
       where: { organizationId_userId: { organizationId: orgA.id, userId: mike.id } },
       data: { role: 'OWNER' },
     });
-    expect(await resolveAuthContext(makeReq(token), db)).toEqual({});
+    expect(await credentialContextOf(makeReq(token), db)).toEqual({});
   });
 
   it('demoting an OWNER actor to ADMIN kills a token that targets an OWNER', async () => {
@@ -266,13 +267,13 @@ describe('impersonation token resolution (middleware)', () => {
       { orgRef: orgA.id, userRef: secondOwner.id },
       userCtx(ownerA),
     ).then(async (r) => ({ token: r.token }));
-    expect((await resolveAuthContext(makeReq(token), db)).userId).toBe(secondOwner.id);
+    expect((await credentialContextOf(makeReq(token), db)).userId).toBe(secondOwner.id);
     // Demote the actor to ADMIN — an ADMIN may not impersonate an OWNER.
     await db.orgMember.update({
       where: { organizationId_userId: { organizationId: orgA.id, userId: ownerA.id } },
       data: { role: 'ADMIN' },
     });
-    expect(await resolveAuthContext(makeReq(token), db)).toEqual({});
+    expect(await credentialContextOf(makeReq(token), db)).toEqual({});
   });
 
   // #878 — a revoked session must be stamped ended so the audit surface stops
@@ -315,7 +316,7 @@ describe('impersonation token resolution (middleware)', () => {
         where: { organizationId_userId: { organizationId: orgA.id, userId: admin.id } },
         data: { role: 'READER' },
       });
-      expect(await resolveAuthContext(makeReq(token), db)).toEqual({});
+      expect(await credentialContextOf(makeReq(token), db)).toEqual({});
       const row = await waitForEnded(session.id);
       expect(row?.endedAt).not.toBeNull();
       expect(row?.endedBy).toBeNull(); // system revocation, not a person
@@ -327,7 +328,7 @@ describe('impersonation token resolution (middleware)', () => {
         where: { organizationId_userId: { organizationId: orgA.id, userId: mike.id } },
         data: { role: 'OWNER' }, // promotion breaches peer-or-below for an ADMIN
       });
-      await resolveAuthContext(makeReq(token), db);
+      await credentialContextOf(makeReq(token), db);
       await waitForEnded(session.id);
 
       const active = await impersonationSessions(
@@ -352,7 +353,7 @@ describe('impersonation token resolution (middleware)', () => {
     it('a deleted TARGET account ends the session (not just the token)', async () => {
       const { session, token } = await startAsAdmin();
       await db.user.update({ where: { id: mike.id }, data: { deletedAt: new Date() } });
-      expect(await resolveAuthContext(makeReq(token), db)).toEqual({});
+      expect(await credentialContextOf(makeReq(token), db)).toEqual({});
       const row = await waitForEnded(session.id);
       expect(row?.endedAt).not.toBeNull();
       expect(row?.endedBy).toBeNull();
@@ -361,7 +362,7 @@ describe('impersonation token resolution (middleware)', () => {
     it('a deleted admin account ends the session too', async () => {
       const { session, token } = await startAsAdmin();
       await db.user.update({ where: { id: admin.id }, data: { deletedAt: new Date() } });
-      expect(await resolveAuthContext(makeReq(token), db)).toEqual({});
+      expect(await credentialContextOf(makeReq(token), db)).toEqual({});
       const row = await waitForEnded(session.id);
       expect(row?.endedAt).not.toBeNull();
     });
@@ -375,7 +376,7 @@ describe('impersonation token resolution (middleware)', () => {
         where: { id: session.id },
         data: { targetUserId: reader.id }, // row now disagrees with the signed claim
       });
-      expect(await resolveAuthContext(makeReq(token), db)).toEqual({});
+      expect(await credentialContextOf(makeReq(token), db)).toEqual({});
       await settle();
       const row = await db.impersonationSession.findUnique({ where: { id: session.id } });
       expect(row?.endedAt).toBeNull(); // still live — untouched by the rejected token
@@ -388,7 +389,7 @@ describe('impersonation token resolution (middleware)', () => {
       expect(stopped?.endedBy).toBe(admin.id);
       // A late request bearing the now-dead token must not overwrite endedAt
       // or blank the actor that the explicit stop recorded.
-      await resolveAuthContext(makeReq(token), db);
+      await credentialContextOf(makeReq(token), db);
       await settle();
       const after = await db.impersonationSession.findUnique({ where: { id: session.id } });
       expect(after?.endedAt).toEqual(stopped?.endedAt);
@@ -403,7 +404,7 @@ describe('impersonation token resolution (middleware)', () => {
       where: { id: session.id },
       data: { targetUserId: reader.id },
     });
-    expect(await resolveAuthContext(makeReq(token), db)).toEqual({});
+    expect(await credentialContextOf(makeReq(token), db)).toEqual({});
   });
 });
 

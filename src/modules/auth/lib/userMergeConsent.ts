@@ -4,7 +4,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { GraphQLError } from 'graphql';
 import type { Prisma, PrismaClient } from '../../../generated/prisma/index.js';
 import { resolveUserRef } from './entityRef/userRef.js';
-import type { Context } from '../../core/api/graphql/schema/resolvers.helpers.js';
+import type { AuthRequest } from './auth/authRequest.js';
 
 export const MERGE_CONSENT_TTL_MS = 15 * 60 * 1000;
 /** Live (unexpired, unconsumed) proofs one requester may hold (cor:api:010:02, #1770 ruling). */
@@ -48,7 +48,7 @@ export async function beginUserMergeConsent(db: PrismaClient, sourceUserId: stri
 }
 
 /** A signed login callback claim, not JWT issuance/refresh, proves re-authentication. */
-export async function approveUserMergeConsent(ctx: Context, proof: string, sourceRef: string, targetRef: string): Promise<boolean> {
+export async function approveUserMergeConsent(ctx: AuthRequest, proof: string, sourceRef: string, targetRef: string): Promise<boolean> {
   const login = ctx.login;
   if (!ctx.userId || ctx.apiKeyId || ctx.appId || ctx.impersonation || ctx.sessionId ||
     !login || !Number.isSafeInteger(login.at) || !['github', 'google', 'apple', 'email'].includes(login.method)) throw denied();

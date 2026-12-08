@@ -12,7 +12,7 @@
  *
  * Mounted only through signingSurfacePolicy(); off is an ordinary 404.
  */
-import { lineDiff } from '../../auth/lib/signing/lineDiff.js';
+import { lineDiff } from '../lib/signing/lineDiff.js';
 import { createHash } from 'node:crypto';
 import { runInNewContext } from 'node:vm';
 import * as urnEmit from '../lib/urnEmit.js';
@@ -25,7 +25,8 @@ import { cleanDb, createDbNode, createDbOrgAndGraph } from '../../../shared/test
 import { insertSoftPasskey, softPasskey, type SoftPasskey } from '../../auth/test/softPasskey.js';
 import { createSigningRequestInTransaction, withdrawSigningRequestInTransaction } from '../lib/signing/requests.js';
 import { loadSignatureStatuses } from '../lib/signing/status.js';
-import { signatureChallenge, signaturePayloadBytes } from '../lib/signing/payload.js';
+import { signaturePayloadBytes } from '../lib/signing/payload.js';
+import { signatureChallenge } from '../../auth/lib/signing/challenge.js';
 import { clearSignatureVerifyCache } from '../../auth/lib/signing/verify.js';
 import { resolvers } from '../../../composition/api/graphql/schema/resolvers.js';
 
