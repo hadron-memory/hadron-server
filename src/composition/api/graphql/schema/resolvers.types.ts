@@ -49,9 +49,9 @@ import {
   registerEntryCode,
   emitInstalledAgentUrnV2,
   bestEffortFlatNodeUrn,
-} from '../../../../modules/core/lib/urnEmit.js';
+} from '../../../../shared/lib/urnEmit.js';
 import { portalUrlForUrn } from '../../../../shared/lib/portalUrl.js';
-import { emitEntityUrnV2 } from '../../../../modules/core/lib/urnEmit.js';
+import { emitEntityUrnV2 } from '../../../../shared/lib/urnEmit.js';
 import { composeAiConfigUrn, type AiConfigUrnOwner } from '../../../../modules/platform/lib/entityRef/aiConfigRef.js';
 import { loadAiConfigOwners, aiConfigOwnerKey, type AiConfigOwnerInfo, type AiConfigOwnerRef } from '../../../../modules/platform/lib/aiConfigOwner.js';
 import { currentHadronServerId } from '../../../../shared/lib/hadronServer.js';
@@ -141,7 +141,6 @@ import { getMemberOrgIds } from '../../../../modules/auth/lib/auth/memberOrgIds.
 import { publicReadableMemoryWhere } from '../../../../modules/auth/lib/orgDiscoverability.js';
 import { memoryRowToRef, agentRowToRef, publicOrgMemoryScope, publicOrgAgentScope } from '../../../../modules/auth/api/graphql/schema/publicRefs.js';
 import { WORKLOG_LOC } from '../../../../modules/team/api/graphql/schema/resolvers.teamWork.js';
-import { corpusMintStateOf } from '../../../../modules/core/lib/corpusMintState.js';
 import { LIVE_ORG_MEMBERSHIP } from '../../../../modules/auth/lib/auth/liveOrgMembership.js';
 import { isSessionLive, loadLastEventBySession, sessionLapsesAt, sessionState, DEFAULT_SESSION_DORMANCY_DAYS } from '../../../../modules/platform/lib/sessionActivity.js';
 import type { SessionType } from '../../../../generated/prisma/index.js';
@@ -1984,12 +1983,9 @@ export const typeResolvers = {
       const record = await loadReadableMemoryRecord(ctx, m.id) as { lastSyncReport: string | null } | null;
       return record?.lastSyncReport ?? null;
     },
-    // #1448, derived from the nodes since #1591 (corpusMintStateOf): DRAFT
-    // while no live node is minted; corpusMintedAt is the latest node mint.
-    corpusMintedAt: async (m: { id: string }, _: unknown, ctx: Context) =>
-      (await corpusMintStateOf(ctx.db, m.id)).mintedAt,
-    corpusState: async (m: { id: string }, _: unknown, ctx: Context) =>
-      (await corpusMintStateOf(ctx.db, m.id)).state,
+    // #6252: historical mint columns remain, but the retired feature reads as draft.
+    corpusMintedAt: (_m: { id: string }, _args: unknown, _ctx: Context) => null,
+    corpusState: (_m: { id: string }, _args: unknown, _ctx: Context) => 'DRAFT' as const,
     // #606: whether a write would be allowed for THIS caller: the memory write gate's answer, and false under read-only
     // impersonation (resolvers.helpers canWriteMemoryRecord).
     // A failure that is not the gate's refusal answers null (unknown), logged, so one memory cannot null a list.

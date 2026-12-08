@@ -3,18 +3,15 @@ import { waitForLockWaitersOfType } from '../../../shared/test/lockWait.js';
 import { drainNodeUsage } from '../../analytics/lib/usageRecorder.js';
 /** #1449: backlinks, unresolved references and renumber in a draft spec corpus. */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { GraphQLError } from 'graphql';
+import { GraphQLError, buildSchema, graphql } from 'graphql';
+import { typeDefs } from '../../../composition/api/graphql/schema/typeDefs.js';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
 import { allBacklinks, allUnresolved } from '../test/specReferenceLists.js';
-import { specCorpusRenumberMutations, specsBeforeNodesMinted } from '../api/graphql/schema/resolvers.specCorpus.js';
-import { nodeMintMutations as specCorpusMintMutations } from '../../core/api/graphql/schema/resolvers.nodeApproval.js';
-import { registerBeforeNodesMintedHandler } from '../../core/lib/hooks/nodeMint.js';
+import { specCorpusRenumberMutations } from '../api/graphql/schema/resolvers.specCorpus.js';
 
-// The mint is `core`'s (#6153); this file calls it directly, so it registers `specs`' checks as the composition does.
-registerBeforeNodesMintedHandler('specs', specsBeforeNodesMinted);
 import { resolveNodeRefForCaller } from '../../core/api/graphql/schema/resolvers.nodeRefAccess.js';
 import { resolveNodeRef } from '../../core/lib/entityRef/nodeRef.js';
 import { AmbiguousLegacyUrnError, NodeNotFoundError } from '../../../shared/lib/entityRef/errors.js';
@@ -234,16 +231,13 @@ describe('renumberSpec (#1449)', () => {
     expect(unresolved.map((r) => r.targetLoc).sort()).toEqual(['pas:030', 'pas:099']);
   });
 
-  it('refuses an occupied destination, the spec\'s own subtree, and a minted node in the subtree, writing nothing', async () => {
+  it('refuses occupied destinations and self moves, and permits a historically minted subtree', async () => {
     expect(await codeOf(renumber(false, 'pas:010', 'pas:020'))).toBe('NodeLocConflictError');
     expect(await codeOf(renumber(false, 'pas:010', 'pas:010:02'))).toBe('BAD_USER_INPUT');
-    // #1591: draft rights are per node, so one minted descendant refuses the whole renumber.
     await db.node.updateMany({ where: { memoryId: draft.id, loc: 'pas:010:01' }, data: { mintedAt: new Date(), mintedByInfo: 'test' } });
-    // A dry run refuses exactly as the real run does (Atilla, PR #1593).
-    expect(await codeOf(renumber(true, 'pas:010', 'pas:040'))).toBe('NODE_MINTED');
-    expect(await codeOf(renumber(false, 'pas:010', 'pas:040'))).toBe('NODE_MINTED');
-    expect((await db.node.findUniqueOrThrow({ where: { id: feature.id } })).loc).toBe('pas:010');
-    expect(await db.node.count({ where: { memoryId: draft.id, loc: { startsWith: 'pas:040' } } })).toBe(0);
+    expect(await codeOf(renumber(true, 'pas:010', 'pas:040'))).toBe('NO_ERROR');
+    expect(await codeOf(renumber(false, 'pas:010', 'pas:040'))).toBe('NO_ERROR');
+    expect((await db.node.findUniqueOrThrow({ where: { id: feature.id } })).loc).toBe('pas:040');
   });
 
   it('does not let a reader renumber', async () => {
@@ -862,7 +856,7 @@ describe('#1478 item 6 — a corpus stored with the canonical double-colon Memor
   });
 });
 
-describe('renumber\'s minted check reads only this corpus (Atilla, PR #1593)', () => {
+describe('renumber does not expose a node moved into an unreadable corpus', () => {
   it('never names a node\'s loc in another memory it moved into after the scan', async () => {
     const hidden = await db.memory.create({ data: {
       id: generateId(), urn: `${org.urn}:outsiders-private`, name: 'outsiders-private',
@@ -899,8 +893,29 @@ describe('renumber\'s minted check reads only this corpus (Atilla, PR #1593)', (
   });
 });
 
-describe('renumber re-decides draft state under the move\'s lock (@codex P1 on #1453)', () => {
-  it('refuses, moving nothing, when the spec is minted between the check and the move', async () => {
+describe('#6252 the compatibility move argument is accepted and ignored', () => {
+  it('moves a node with a historical record without creating a node alias', async () => {
+    const n = await db.node.create({ data: { id: generateId(), memoryId: draft.id, loc: 'movable', name: 'movable', mintedAt: new Date(), mintedByInfo: 'legacy' } });
+    const historic = `${draft.urn}:legacy`;
+    await db.urnAlias.create({ data: { urn: historic, entityType: 'NODE', entityId: n.id, reason: 'RENAME' } });
+    const before = await db.urnAlias.count({ where: { entityType: 'NODE', entityId: n.id } });
+    const result = await graphql({
+      schema: buildSchema(typeDefs),
+      source: 'mutation($source: ID!, $target: String!) { moveNode(sourceRef: $source, targetUrn: $target, requireUnminted: true) { id } }',
+      variableValues: { source: n.id, target: `hrn:node:${draft.urn}:moved` },
+      contextValue: as(),
+      rootValue: { moveNode: (args: unknown, ctx: Context) => resolvers.Mutation.moveNode(null, args as never, ctx) },
+    });
+    expect(result.errors).toBeUndefined();
+    expect(result.data?.moveNode).toEqual({ id: n.id });
+    expect((await db.node.findUniqueOrThrow({ where: { id: n.id } })).loc).toBe('moved');
+    expect(await db.urnAlias.count({ where: { entityType: 'NODE', entityId: n.id } })).toBe(before);
+    expect((await resolveNodeRef(db, `hrn:node:${historic}`)).id).toBe(n.id);
+  });
+});
+
+describe('#6252 renumber ignores a historical mint record', () => {
+  it('moves even when a historical record is written before the lock', async () => {
     const spy = vi.spyOn(nodeMoveOps, 'moveWithResult').mockImplementationOnce(async (...args) => {
       spy.mockRestore();
       // A mint that commits after renumber's own scan, before the move's locks (#1591: per node).
@@ -908,9 +923,9 @@ describe('renumber re-decides draft state under the move\'s lock (@codex P1 on #
       return nodeMoveOps.moveWithResult(...args);
     });
     expect(await codeOf(specCorpusRenumberMutations.renumberSpec(null, { memoryRef: draft.id, fromLoc: 'pas:010', toLoc: 'pas:040' }, as())))
-      .toBe('NODE_MINTED');
-    expect(await db.node.findUniqueOrThrow({ where: { id: feature.id } })).toMatchObject({ loc: 'pas:010' });
-    expect(await db.node.count({ where: { memoryId: draft.id, loc: { startsWith: 'pas:040' } } })).toBe(0);
+      .toBe('NO_ERROR');
+    expect(await db.node.findUniqueOrThrow({ where: { id: feature.id } })).toMatchObject({ loc: 'pas:040' });
+    expect(await db.node.count({ where: { memoryId: draft.id, loc: { startsWith: 'pas:040' } } })).toBeGreaterThan(0);
   });
 });
 
@@ -977,10 +992,6 @@ describe('an ambiguous citation blocks the mint as MISSING (#1505)', () => {
   const unresolvedAt = async (targetLoc: string, userId = admin.id) =>
     (await allUnresolved(null, { memoryRef: draft.id }, as(userId)))
       .filter((r) => r.sourceLoc === 'pas:020' && r.targetLoc === targetLoc);
-  const mintBlocksOn = async (targetLoc: string) => {
-    const report = await specCorpusMintMutations.mintSpecCorpus(null, { memoryRef: draft.id, dryRun: true }, as());
-    return report.blockers.some((b) => b.kind === 'UNRESOLVED_REFERENCE' && b.targetLoc === targetLoc);
-  };
   /** The shared resolver's verdict on the same address: the report must agree with it. */
   const resolverRefuses = async (address: string) => {
     try { await resolveNodeRef(db, `hrn:node:${address}`); return false; } catch (e) { return e instanceof AmbiguousLegacyUrnError; }
@@ -1007,7 +1018,6 @@ describe('an ambiguous citation blocks the mint as MISSING (#1505)', () => {
 
     expect(await resolverRefuses(address)).toBe(true);
     expect((await unresolvedAt('pas:010')).map((r) => r.reason)).toEqual(['MISSING']);
-    expect(await mintBlocksOn('pas:010')).toBe(true);
     await neitherAttributedNorRewritten();
   });
 
@@ -1023,7 +1033,6 @@ describe('an ambiguous citation blocks the mint as MISSING (#1505)', () => {
 
     expect(await resolverRefuses(address)).toBe(true);
     expect((await unresolvedAt('pas:010')).map((r) => r.reason)).toEqual(['MISSING']);
-    expect(await mintBlocksOn('pas:010')).toBe(true);
     await neitherAttributedNorRewritten();
   });
 
@@ -1040,7 +1049,6 @@ describe('an ambiguous citation blocks the mint as MISSING (#1505)', () => {
 
     expect(await resolverRefuses(`${shared}:pas:010`)).toBe(true);
     expect((await unresolvedAt('pas:010')).map((r) => r.reason)).toEqual(['MISSING']);
-    expect(await mintBlocksOn('pas:010')).toBe(true);
     await neitherAttributedNorRewritten();
   });
 
@@ -1081,7 +1089,6 @@ describe('an ambiguous citation blocks the mint as MISSING (#1505)', () => {
 
     expect(await resolverRefuses(address)).toBe(false);
     expect(await unresolvedAt('pas:500')).toEqual([]);
-    expect(await mintBlocksOn('pas:500')).toBe(false);
   });
 
   it('CONTROL: an address claimed only by readable foreign targets stays foreign, even when ambiguous there', async () => {
@@ -1095,7 +1102,6 @@ describe('an ambiguous citation blocks the mint as MISSING (#1505)', () => {
     await cite(address);
 
     expect(await unresolvedAt('pas:500')).toEqual([]);
-    expect(await mintBlocksOn('pas:500')).toBe(false);
   });
 
   /** A private memory of another user: the caller (admin) cannot read it. */
@@ -1144,7 +1150,6 @@ describe('an ambiguous citation blocks the mint as MISSING (#1505)', () => {
 
       expect(await callerSees(address)).toBe('AMBIGUOUS');
       expect((await unresolvedAt('pas:010')).map((r) => r.reason)).toEqual(['MISSING']);
-      expect(await mintBlocksOn('pas:010')).toBe(true);
       await neitherAttributedNorRewritten();
     },
   );
@@ -1163,7 +1168,6 @@ describe('an ambiguous citation blocks the mint as MISSING (#1505)', () => {
     // hide the ambiguity: this caller already gets the refusal from node(ref:).
     expect(await callerSees(address)).toBe('AMBIGUOUS');
     expect((await unresolvedAt('pas:010')).map((r) => r.reason)).toEqual(['MISSING']);
-    expect(await mintBlocksOn('pas:010')).toBe(true);
     await neitherAttributedNorRewritten();
   });
 
@@ -1194,7 +1198,6 @@ describe('an ambiguous citation blocks the mint as MISSING (#1505)', () => {
 
     const snapshot = async () => ({
       unresolved: (await unresolvedAt('pas:010')).map((r) => r.reason),
-      blocks: await mintBlocksOn('pas:010'),
       backlinks: (await allBacklinks(null, { memoryRef: draft.id, loc: 'pas:010' }, as()))
         .filter((r) => r.kind === 'URN' && r.sourceLoc === 'pas:020'),
       rewrites: (await specCorpusRenumberMutations.renumberSpec(
@@ -1207,7 +1210,6 @@ describe('an ambiguous citation blocks the mint as MISSING (#1505)', () => {
 
     expect(withRow).toEqual(withoutRow);
     expect(withRow.unresolved).toEqual(['MISSING']);
-    expect(withRow.blocks).toBe(true);
     expect(withRow.backlinks).toEqual([]);
     expect(withRow.rewrites).toEqual([]);
   });
@@ -1226,7 +1228,6 @@ describe('an ambiguous citation blocks the mint as MISSING (#1505)', () => {
 
     expect(await callerSees(`${shared}:pas:010`)).toBe('AMBIGUOUS');
     expect((await unresolvedAt('pas:010')).map((r) => r.reason)).toEqual(['MISSING']);
-    expect(await mintBlocksOn('pas:010')).toBe(true);
   });
 
   it('CONTROL: when EVERY candidate is unreadable the ambiguity is concealed, and the report is what no alias at all would give', async () => {
@@ -1234,7 +1235,6 @@ describe('an ambiguous citation blocks the mint as MISSING (#1505)', () => {
     const address = `${formerUrn}:pas:500`;
     await cite(address);
     const baseline = await unresolvedAt('pas:500');
-    const baselineMint = await mintBlocksOn('pas:500');
     const baselineBacklinks = await allBacklinks(null, { memoryRef: draft.id, loc: 'pas:500' }, as());
 
     const hidden = await hiddenMemory('outsiders-private');
@@ -1246,7 +1246,6 @@ describe('an ambiguous citation blocks the mint as MISSING (#1505)', () => {
 
     expect(await callerSees(address)).toBe('NOT_FOUND');
     expect(await unresolvedAt('pas:500')).toEqual(baseline);
-    expect(await mintBlocksOn('pas:500')).toBe(baselineMint);
     expect(await allBacklinks(null, { memoryRef: draft.id, loc: 'pas:500' }, as())).toEqual(baselineBacklinks);
   });
 });

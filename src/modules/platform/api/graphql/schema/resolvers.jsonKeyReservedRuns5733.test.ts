@@ -16,7 +16,7 @@ import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { composeNodeUrn } from '../../../../../shared/lib/urn.js';
-import { emitNodeUrnV2 } from '../../../../core/lib/urnEmit.js';
+import { emitNodeUrnV2 } from '../../../../../shared/lib/urnEmit.js';
 import { serveAgentBootPrompt } from '../../../test/servedBootPrompt.js';
 import { mountWebhookRoutes, mintWebhookPlatformToken, generateWebhookSecret } from '../../webhooks.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';

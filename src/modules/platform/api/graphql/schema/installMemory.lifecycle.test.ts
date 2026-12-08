@@ -8,7 +8,7 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb, createDbAppWithKey, createDbAppAgent, createDbAppMember } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
-import { emitNodeUrnV2 } from '../../../../core/lib/urnEmit.js';
+import { emitNodeUrnV2 } from '../../../../../shared/lib/urnEmit.js';
 import { resolvers } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import type { Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 
@@ -227,7 +227,7 @@ describe('#2064 full-scope §10 (Riana) — response and discovery boundaries', 
   it('the concealment holds at EVERY address of the same write: memoryId+loc and id, not only install+loc (Andi)', async () => {
     const f = await fixture();
     const node = await f.create(f.admin);
-    const { emitNodeUrnV2 } = await import('../../../../core/lib/urnEmit.js');
+    const { emitNodeUrnV2 } = await import('../../../../../shared/lib/urnEmit.js');
     const nodeUrn = emitNodeUrnV2((await f.installRows())[0]!.urn, 'prompts:lane');
     const platform = await f.user('platform-outsider-2');
     await db.user.update({ where: { id: platform.id }, data: { roles: ['ADMIN'] } });
@@ -303,6 +303,7 @@ describe('#2064 full-scope §10 (Riana) — response and discovery boundaries', 
         updatedByUser: null });
       expect(out.commentSummary).toEqual({ comments: 0, openThreads: 0, oldestOpenThreadAt: null });
       expect(out.approvalStatus).toEqual({ state: 'NOT_APPLICABLE', approval: null });
+      expect(out.mintStatus).toEqual({ minted: false, mintedByInfo: null });
       // And it really was applied.
       expect((await db.node.findUniqueOrThrow({ where: { id: node.id } })).description).toBe('only-this');
     } finally { await server.stop(); }

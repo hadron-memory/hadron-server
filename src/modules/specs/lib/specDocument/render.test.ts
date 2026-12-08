@@ -133,14 +133,14 @@ describe('the document', () => {
   const feature = part('x:1', 'Feature: F', '# Feature: F\n\nBody.\n\n---\n\n## Where This Came From\n\n- tail');
   it('a part with no closing --- shows its whole body, headings moved down one level', () => {
     const md = renderSpecDocument({ memory: 'o:m', renderedAt: at, feature, links: new Map(), parts: [part('x:1:1', 'Rule: R', '# Rule: R\n\n## Sub\n\ntext')] });
-    expect(md).toContain('## Rule: R [x:1:1]\nApproval: NOT_APPROVED · Mint: unminted\n\n### Sub\n\ntext\n');
+    expect(md).toContain('## Rule: R [x:1:1]\nApproval: NOT_APPROVED\n\n### Sub\n\ntext\n');
   });
   it('a retired part with no superseded-by edge shows only Superseded., and a nested pointer lists its targets', () => {
     const md = renderSpecDocument({
       memory: 'o:m', renderedAt: at, feature, links: new Map(),
       parts: [part('x:1:1', 'Rule: R', 'gone', { superseded: true }), part('x:1:2', 'Rule: S', 'gone', { superseded: true, supersededBy: ['x:1:3', 'x:1:4'] })],
     });
-    expect(md).toContain('[x:1:1]\nApproval: NOT_APPROVED · Mint: unminted\n\nSuperseded.\n');
+    expect(md).toContain('[x:1:1]\nApproval: NOT_APPROVED\n\nSuperseded.\n');
     expect(md).toContain('Superseded by x:1:3, x:1:4.\n');
     expect(md).not.toContain('gone');
   });
@@ -149,4 +149,15 @@ describe('the document', () => {
     expect(renderSpecDocument({ ...input, renderedAt: at })).toBe(renderSpecDocument({ ...input, renderedAt: at }));
     expect(renderSpecDocument({ ...input, renderedAt: new Date(at.getTime() + 3_600_000) })).toContain('rendered 2026-11-04T11:12Z');
   });
+});
+
+it('#6252 document readiness and part lines do not depend on old mint state', () => {
+  const feature = part('x:1', 'Feature: A', 'body');
+  const child = part('x:1:1', 'Rule: R', 'body');
+  const input = { memory: 'example:specs', renderedAt: at, feature, parts: [child], links: new Map() };
+  const plain = renderSpecDocument(input);
+  const marked = renderSpecDocument({ ...input, feature: { ...feature, minted: true }, parts: [{ ...child, minted: true }] });
+  expect(marked).toBe(plain);
+  expect(plain).not.toContain(' minted');
+  expect(plain).not.toContain('Mint:');
 });

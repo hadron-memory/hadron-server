@@ -15,7 +15,7 @@ import {
   hasSchemePrefix,
   UrnNotQualifiedError,
 } from '../../../shared/lib/urn.js';
-import { emitEntityUrnV2, safeNodeUrnV2, safeNodeUrnV2Result, safeEdgeUrnV2, type SafeUrnEmission } from '../lib/urnEmit.js';
+import { emitEntityUrnV2, safeNodeUrnV2, safeNodeUrnV2Result, safeEdgeUrnV2, type SafeUrnEmission } from '../../../shared/lib/urnEmit.js';
 import { findLiveUrnAliasTargets, dedupeById } from '../lib/urnAlias.js';
 import { db } from '../../../shared/integrations/db/client.js';
 import { type AuthContext } from '../../auth/middleware/auth.js';

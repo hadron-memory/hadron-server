@@ -1,36 +1,4 @@
-/**
- * Spec corpus state (#1447/#1448), per node since #1591.
- *
- * Minting is recorded on each node (`Node.mintedAt`), not on the memory
- * (Holger's #1447 round-3 rulings). A new node starts unminted and has draft
- * rights: it can be renumbered, moved without leaving a `UrnAlias` (nothing
- * outside can cite a number that was never published), and bulk-replaced.
- * A memory's corpus state is derived from its nodes: DRAFT while none of its
- * live nodes is minted, MINTED once any is. Minting protects nothing by itself
- * (#1591 permanence ruling).
- */
-
 import { GraphQLError } from 'graphql';
-import type { PrismaClient } from '../../../generated/prisma/index.js';
-
-export type CorpusState = 'DRAFT' | 'MINTED';
-
-/**
- * #1591 — a memory's derived corpus state: DRAFT while no live node is minted;
- * otherwise MINTED, with `mintedAt` the latest mint time among its live nodes.
- * For a corpus backfilled as minted by the #1591 migration that is its newest
- * node's creation time, which is when that node became permanent then.
- */
-export async function corpusMintStateOf(
-  db: Pick<PrismaClient, 'node'>,
-  memoryId: string,
-): Promise<{ state: CorpusState; mintedAt: Date | null }> {
-  const { _max } = await db.node.aggregate({
-    where: { memoryId, deletedAt: null },
-    _max: { mintedAt: true },
-  });
-  return { state: _max.mintedAt ? 'MINTED' : 'DRAFT', mintedAt: _max.mintedAt ?? null };
-}
 
 /**
  * #1450 — the write patch that turns a PLACEHOLDER spec into a real one.

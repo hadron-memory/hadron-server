@@ -375,18 +375,13 @@ export function approvalStateSql(state: NodeApprovalState | null | undefined): s
   return `(NOT ${encrypted} AND ${predicate})`;
 }
 
-/** Mint status is inapplicable in encrypted memories, regardless of retained columns. */
+/** #6252: the retired mint filter treats every node as unminted. */
 export function mintedPrismaWhere(minted: boolean | null | undefined): Prisma.NodeWhereInput {
-  if (minted == null) return {};
-  return minted
-    ? { memory: { isEncrypted: false }, mintedAt: { not: null } }
-    : { OR: [{ memory: { isEncrypted: true } }, { mintedAt: null }] };
+  return minted === true ? { id: { in: [] } } : {};
 }
 
 export function mintedSql(minted: boolean | null | undefined): string | null {
-  if (minted == null) return null;
-  const encrypted = 'EXISTS (SELECT 1 FROM memories mint_memory WHERE mint_memory.id = nodes.memory_id AND mint_memory.is_encrypted)';
-  return minted ? `(NOT ${encrypted} AND minted_at IS NOT NULL)` : `(${encrypted} OR minted_at IS NULL)`;
+  return minted == null ? null : minted ? 'FALSE' : 'TRUE';
 }
 
 /** Whether a revision is approved, and by which recorded approval (#1838, #5481). */

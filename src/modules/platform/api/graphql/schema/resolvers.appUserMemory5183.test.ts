@@ -18,8 +18,8 @@ import { Prisma } from '../../../../../generated/prisma/index.js';
 import { isUrnUniqueViolation } from './resolvers.mutation.appMemory.js';
 
 const reclaimFault = vi.hoisted(() => ({ code: null as string | null }));
-vi.mock('../../../../specs/lib/mintedSpecPermanence.js', async (importOriginal) => {
-  const real = await importOriginal<typeof import('../../../../specs/lib/mintedSpecPermanence.js')>();
+vi.mock('../../../lib/questions/memoryContainment.js', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../../../lib/questions/memoryContainment.js')>();
   return {
     ...real,
     reclaimTombstonedMemory: (tx: never, id: string, reclaimers: ReadonlyArray<string | null | undefined>) => {
@@ -281,15 +281,7 @@ describe('collisions: numeric tail, aliases, tombstones', () => {
     expect(await db.memory.findUnique({ where: { id: held.id } })).not.toBeNull();
   });
 
-  it('a SPEC_MINTED_PERMANENT refusal of the reclaim keeps the tombstone and takes the next tail', async () => {
-    const t = await db.memory.create({ data: {
-      id: generateId(), ownerUserId: alice.id, userId: alice.id, appId: app.id, userMemoryOfAgentId: agent.id,
-      urn: 'alice:tutor-alice-private', name: 'minted', class: 'private', tags: [], deletedAt: new Date(),
-    } as never });
-    reclaimFault.code = 'SPEC_MINTED_PERMANENT';
-    try { expect((await mk(alice, 'private')).urn).toBe('alice:tutor-alice-private-2'); } finally { reclaimFault.code = null; }
-    expect(await db.memory.findUnique({ where: { id: t.id } })).not.toBeNull();
-  });
+
 
   it('any other error from the reclaim is NOT swallowed: the create fails with it and nothing is created', async () => {
     await db.memory.create({ data: {

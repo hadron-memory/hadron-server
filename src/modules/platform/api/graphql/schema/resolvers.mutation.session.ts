@@ -44,7 +44,7 @@ import {
   agentSlugFromUrn,
   parseUrnV2,
 } from '../../../../../shared/lib/urn.js';
-import { emitNodeUrnV2 } from '../../../../core/lib/urnEmit.js';
+import { emitNodeUrnV2 } from '../../../../../shared/lib/urnEmit.js';
 import { resolveWorkerRef as resolveWorkerRefId } from '../../../lib/entityRef/workerRef.js';
 import { isId } from '../../../../../shared/lib/entityRef/shape.js';
 import { resolveAgentRef } from '../../../lib/entityRef/agentRef.js';
@@ -115,8 +115,6 @@ import {
 } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { requireSessionWriteAccess, SESSION_INCLUDE, type SessionInput, sessionScopeFilter } from './resolvers.helpers.session.js';
 import { mapToolCalendarEvent } from './resolvers.helpers.connection.js';
-import { assertRestoreKeepsRetirement } from '../../../../specs/lib/restoreUnretireGuard.js';
-import { assertNoMintedSpecRemoval, assertNoMintedSpecUnmark } from '../../../../specs/lib/mintedSpecPermanence.js';
 import { preserveHeartbeatIfLapsed } from '../../../lib/sessionActivity.js';
 import { recordSessionOutcome as recordOutcome } from '../../../lib/sessionOutcome.js';
 import { consumeGrant, failOperation, loadLiveGrant, sameHold, type LoadedGrant } from '../../../../team/lib/hostOperations/launch.js';
@@ -664,11 +662,7 @@ const STANDALONE_REVISION_TX_TIMEOUT_MS = 35_000;
  * retirement in that window: committed (the check reads after the auto-save, not a stale earlier read) or held open
  * (the check waits on the retirement's row lock). Null (the default) skips it; setting it outside NODE_ENV=test throws.
  */
-let restorePauseBeforeRetirementCheck: (() => Promise<void>) | null = null;
-export function setRestorePauseBeforeRetirementCheckForTests(fn: (() => Promise<void>) | null): void {
-  if (fn && process.env.NODE_ENV !== 'test') throw new Error('restore pause seam is test-only');
-  restorePauseBeforeRetirementCheck = fn;
-}
+
 
 type RevisionSnapshotRead = {
   nodes: Array<Record<string, unknown>>;
@@ -2833,26 +2827,13 @@ export const sessionMutations = {
             'revisions',
           ].map((loc) => ({ memoryId: sysMemId, loc })));
           await lockAncestorsForCreateMany(tx, sysMemId, snapshotLocs);
-          // Unlocked and before any row lock: encryption is one-way, so a stale false only over-refuses.
-          const sysMem = await tx.memory.findUnique({ where: { id: sysMemId }, select: { isEncrypted: true } });
           // Auto-save current state before restoring, in this transaction.
           await writeRevisionRow(
             tx, sysMemId, await readRevisionSnapshot(tx, sysMemId), `Auto-save before restoring ${revisionLoc}`, ctx.userId ?? null,
             { mode: 'count-only' },
           );
-          if (restorePauseBeforeRetirementCheck) await restorePauseBeforeRetirementCheck();
-          // #3587 (ruling 0220): the authoritative check, under the row locks and before the soft-delete.
-          await assertRestoreKeepsRetirement(tx, {
-            memoryId: sysMemId, revisionLoc, snapshotNodes: snapshot.nodes, isEncrypted: sysMem?.isEncrypted ?? false,
-          });
-
           // Delete all current non-revision nodes in the system memory.
           //
-          // #1468 (Codex on #1475) — a system memory can hold a minted corpus
-          // (createAgent may promote one into it). A live minted spec the
-          // snapshot does not restore is a removal; one it restores must not
-          // come back without its marker. Both are checked under the guard's
-          // row locks, and only the locked rows are tombstoned.
           // #4244 (cor:agt:040:12): compiling is the only way a compiled boot prompt is written, so a restore leaves
           // each one as it is. It is not tombstoned here (a retired compiled node would refuse every bind,
           // cor:agt:040:10), not written below, and a snapshot's copy of one is ignored.
@@ -2867,15 +2848,12 @@ export const sessionMutations = {
             where: { memoryId: sysMemId, deletedAt: null, ...notCompiled, NOT: { loc: { startsWith: 'revisions' } } },
             select: { id: true, loc: true },
           });
-          const snapshotTags = new Map(snapshot.nodes.map((n) => [n.loc as string, (n.tags as string[]) ?? []]));
-          await assertNoMintedSpecRemoval(
-            tx, sysMemId, live.filter((n) => !snapshotTags.has(n.loc)).map((n) => n.id), 'restore a snapshot that drops',
-          );
-          await assertNoMintedSpecUnmark(
-            tx, sysMemId,
-            live.filter((n) => snapshotTags.has(n.loc)).map((n) => ({ id: n.id, tags: snapshotTags.get(n.loc)! })),
-            'restore a snapshot of',
-          );
+          // #6263: bulk approval locks node rows in id order. Restore must take
+          // the rows it will tombstone in that same order before updateMany;
+          // PostgreSQL does not promise the UPDATE's scan order.
+          if (live.length > 0) {
+            await tx.$queryRaw`SELECT id FROM nodes WHERE id = ANY(${live.map((n) => n.id)}::text[]) ORDER BY id FOR NO KEY UPDATE`;
+          }
           await tx.node.updateMany({
             where: { id: { in: live.map((n) => n.id) }, deletedAt: null, ...notCompiled },
             data: { deletedAt: new Date() },

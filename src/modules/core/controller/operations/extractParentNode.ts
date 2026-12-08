@@ -5,7 +5,6 @@ import { assertRoleWritersForNodes, type RoleWriterPrincipal } from '../../lib/n
 import type { PrismaClient } from '../../../../generated/prisma/index.js';
 import { questionContainedError, isQuestionFamilyRole } from '../../../platform/lib/questions/index.js';
 import { assertBatchMutable } from '../../lib/bulkMutationGate.js';
-import { assertNoMintedSpecRemoval } from '../../../specs/lib/mintedSpecPermanence.js';
 import { Prisma } from '../../../../generated/prisma/index.js';
 import { mapChatSeqConflict } from '../../../../shared/lib/prismaErrors.js';
 import { generateId } from '../../../../shared/lib/id.js';
@@ -223,13 +222,7 @@ export async function extractParentNodeGraph(
         // the door refuses the wrong TOOL and never the wrong PRINCIPAL.
         { governed: 'carry' },
       );
-      // (@codex P2, PR #1462) A move soft-deletes the source subtree, so it
-      // holds the source memory's row fence (FOR SHARE) like every other node
-      // write: a mint, which takes that row FOR NO KEY UPDATE, then either sees
-      // this extraction committed or finishes before it starts. Node rows are
-      // locked first, in id order, then the memory: the order moves and merge
-      // folds use, so the fence cannot close a cycle with them. A row that was
-      // deleted or moved since the selection refuses as a retry.
+      // A move locks the selected source rows and memory before changing them.
       if (args.move) {
         const selectedLoc = new Map(selectedNodes.map((n) => [n.id, n.loc]));
         for (const id of [...selectedLoc.keys()].sort()) {
@@ -241,10 +234,6 @@ export async function extractParentNodeGraph(
           }
         }
         await tx.$queryRaw`SELECT id FROM memories WHERE id = ${args.sourceMemoryId} FOR SHARE`;
-        // #1468 — the move disposition soft-deletes the whole selected subtree
-        // from the source memory; a minted spec in it is refused (copy-only is
-        // not a removal). Under the fence just taken, in its order.
-        await assertNoMintedSpecRemoval(tx, args.sourceMemoryId, [...selectedLoc.keys()], 'extract-and-move');
       }
       // The gate's signal snapshot does not validate authorship. A direct raw
       // edit may leave a stale stamp on a selected source. Reconcile stamped

@@ -46,11 +46,11 @@ describe('corpus state is derived from the nodes (#1591)', () => {
     }
   });
 
-  it('is MINTED once any live node is minted, and ignores a minted tombstone', async () => {
+  it('remains DRAFT with historical mint records, live or tombstoned', async () => {
     const memory = await createMemory('specs');
     const node = await createNode(memory.id, 'cor:010');
     await mintInDb(node.id);
-    expect(await corpusState(memory)).toBe('MINTED');
+    expect(await corpusState(memory)).toBe('DRAFT');
     await db.node.update({ where: { id: node.id }, data: { deletedAt: new Date() } });
     expect(await corpusState(memory)).toBe('DRAFT');
   });
@@ -61,7 +61,7 @@ describe('corpus state is derived from the nodes (#1591)', () => {
     const clone = await resolvers.Mutation.cloneMemory(null, { ref: source.id, targetUrn: `hrn:mem:${org.urn}:specs-clone` }, ctx());
     expect(await corpusState({ id: clone.id })).toBe('DRAFT');
     expect(await db.node.count({ where: { memoryId: clone.id, mintedAt: { not: null } } })).toBe(0);
-    expect(await corpusState({ id: source.id })).toBe('MINTED');
+    expect(await corpusState({ id: source.id })).toBe('DRAFT');
   });
 });
 
@@ -95,7 +95,7 @@ describe('draft corpus moves record no URN alias (#1448)', () => {
     expect(await db.urnAlias.count({ where: { entityType: 'NODE', entityId: { in: [a.id, b.id] } } })).toBe(0);
   });
 
-  it('keys on the NODE (#1591): an unminted node leaves none, a minted one leaves its alias anywhere', async () => {
+  it('does not create aliases for ordinary moves with historical mint records', async () => {
     const draft = await createMemory('specs-draft', true);
     const minted = await createMemory('specs');
 
@@ -106,17 +106,17 @@ describe('draft corpus moves record no URN alias (#1448)', () => {
     const arriving = await createNode(minted.id, 'cor:010');
     await mintInDb(arriving.id);
     await resolvers.Mutation.moveNode(null, { sourceRef: arriving.id, targetUrn: nodeUrn(draft, 'cor:010') }, ctx());
-    expect((await aliasesFor(arriving.id)).map((a) => a.urn)).toEqual([`${minted.urn}:cor:010`]);
-    expect(await resolveNodeRef(db, nodeUrn(minted, 'cor:010'))).toEqual({ id: arriving.id });
+    expect(await aliasesFor(arriving.id)).toEqual([]);
+    await expect(resolveNodeRef(db, nodeUrn(minted, 'cor:010'))).rejects.toThrow();
   });
 
-  it('records aliases for minted nodes, and only those, when a subtree moves', async () => {
+  it('does not create aliases for a subtree with historical mint records', async () => {
     const minted = await createMemory('specs');
     const node = await createNode(minted.id, 'cor:040:01');
     const child = await createNode(minted.id, 'cor:040:01:a');
     await mintInDb(node.id);
     await resolvers.Mutation.moveNode(null, { sourceRef: node.id, targetUrn: nodeUrn(minted, 'cor:040:02') }, ctx());
-    expect((await aliasesFor(node.id)).map((a) => a.urn)).toEqual([`${minted.urn}:cor:040:01`]);
+    expect(await aliasesFor(node.id)).toEqual([]);
     expect(await aliasesFor(child.id)).toEqual([]);
   });
 });
@@ -159,7 +159,7 @@ describe('draft corpus merges record no URN alias either (#1448, @codex P1 on #1
     expect(await aliasesFor(specNode.id)).toEqual([]);
   });
 
-  it('records aliases for the minted nodes of a merge, and only those (#1591)', async () => {
+  it('does not create aliases for nodes with historical mint records during a merge', async () => {
     const draft = await createMemory('specs-draft', true);
     const minted = await createMemory('specs');
     const node = await createNode(minted.id, 'cor:050:01');
@@ -168,7 +168,7 @@ describe('draft corpus merges record no URN alias either (#1448, @codex P1 on #1
 
     await merge(minted.id, draft.id);
 
-    expect((await aliasesFor(node.id)).map((a) => a.urn)).toEqual([`${minted.urn}:cor:050:01`]);
+    expect(await aliasesFor(node.id)).toEqual([]);
     expect(await aliasesFor(unminted.id)).toEqual([]);
   });
 });

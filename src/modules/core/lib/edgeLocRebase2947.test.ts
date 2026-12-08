@@ -8,7 +8,7 @@ import { cleanDb } from '../../../shared/test/helpers.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { resolveEdgeRef } from './entityRef/edgeRef.js';
 import { EdgeNotFoundError } from '../../../shared/lib/entityRef/errors.js';
-import { safeEdgeUrnV2 } from './urnEmit.js';
+import { safeEdgeUrnV2 } from '../../../shared/lib/urnEmit.js';
 import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
 
 vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));

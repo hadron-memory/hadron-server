@@ -23,7 +23,7 @@ import { resolveParticipatedApp } from '../../../../proj/api/graphql/schema/reso
 import { locateTeamAgent } from '../../../../platform/api/graphql/schema/resolvers.worker.js';
 import { agentBaseChains } from '../../../../platform/lib/agentBase.js';
 import { inheritable, registerTaskLoc } from '../../../lib/actionRegister/lookup.js';
-import { emitEventCodeUrnV2, emitEntityUrnV2, registerEntryCode } from '../../../../core/lib/urnEmit.js';
+import { emitEventCodeUrnV2, emitEntityUrnV2, registerEntryCode } from '../../../../../shared/lib/urnEmit.js';
 import { resolveAgentRef } from '../../../../platform/lib/entityRef/agentRef.js';
 import { AgentNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
 import { filterReadableMemoryIds } from '../../../../core/mcp/access-control.js';

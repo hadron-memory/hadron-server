@@ -227,3 +227,13 @@ it('canonical poll pages and run-tool report the existing missing cursor-key con
         if (original === undefined) delete process.env.HADRON_ENCRYPTION_KEY; else process.env.HADRON_ENCRYPTION_KEY = original;
     }
 });
+
+
+it('#6252 inherited nodes never expose retained mint records', () => {
+  const original = vi.fn(() => ({ minted: true, mintedAt: new Date(), mintedByInfo: 'legacy' }));
+  const fields = withInheritedNodeProjection({ mintStatus: original });
+  expect((fields.mintStatus as any)({ inheritedFrom: { agentId: 'base' } }, {}, {})).toEqual({
+    minted: false, mintedAt: null, mintedBy: null, mintedByInfo: null, revision: null, hash: null,
+  });
+  expect(original).not.toHaveBeenCalled();
+});

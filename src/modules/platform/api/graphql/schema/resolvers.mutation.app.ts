@@ -86,7 +86,7 @@ import { findOrCreateAppClassMemory } from './chat-scope.js';
 // Spec 049 Phase 4 — the App's default Channel, created with the App.
 import { ensureDefaultChannelForApp } from '../../../lib/channels.js';
 import { recordUrnRename } from '../../../../core/lib/urnAlias.js';
-import { assertNoMintedCorpusCascade } from '../../../../specs/lib/mintedSpecPermanence.js';
+import { assertNoQuestionMemoryCascade } from '../../../lib/questions/memoryContainment.js';
 import { requireEndpointFor, requireKeyFor } from '../../../lib/aiEndpoint.js';
 import { LIVE_ORG_MEMBERSHIP } from '../../../../auth/lib/auth/liveOrgMembership.js';
 import { managesApp } from '../../../lib/auth/appManagement.js';
@@ -656,7 +656,7 @@ export const appMutations = {
             await assertNoInstallMemories(tx, existing.id, appUrn);
             await detachAppOwnerMemories(tx, [existing.id]);
             const doomed = await tx.memory.findMany({ where: { appId: existing.id }, select: { id: true } });
-            await assertNoMintedCorpusCascade(tx, doomed.map((m) => m.id), 'reclaim the App URN over');
+            await assertNoQuestionMemoryCascade(tx, doomed.map((m) => m.id), 'reclaim the App URN over');
             // #4828: an App soft-deleted BEFORE its deletion tore its tool registrations down still holds live connection rows, which this
             // hard delete would cascade away silently; collect them first, ask their tools after the commit. Rows already torn down return nothing.
             const torn = await softDeleteChatToolConnections(tx, { appId: existing.id }, ctx.userId ?? ctx.clientId ?? null);
@@ -874,7 +874,7 @@ export const appMutations = {
                 await assertNoInstallMemories(tx, depCollision.id, depUrn);
                 await detachAppOwnerMemories(tx, [depCollision.id]);
                 const doomed = await tx.memory.findMany({ where: { appId: depCollision.id }, select: { id: true } });
-                await assertNoMintedCorpusCascade(tx, doomed.map((m) => m.id), 'reclaim the App URN over');
+                await assertNoQuestionMemoryCascade(tx, doomed.map((m) => m.id), 'reclaim the App URN over');
                 const torn = await softDeleteChatToolConnections(tx, { appId: depCollision.id }, ctx.userId ?? ctx.clientId ?? null); // #4828, as above
                 await tx.app.delete({ where: { id: depCollision.id } });
                 return torn;

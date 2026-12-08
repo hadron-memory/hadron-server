@@ -53,7 +53,6 @@ import { locsOverlap } from '../../core/lib/protectedLoc.js';
 import { ensureInstallRegisterRows } from '../../team/lib/registerInstall.js';
 import { resolveAppTeamSpaceMemoryIds } from '../api/graphql/schema/resolvers.helpers.app.js';
 import { pendingAtForRevival } from '../../core/services/embedding/enqueue.js';
-import { assertNoMintedSpecRemoval } from '../../specs/lib/mintedSpecPermanence.js';
 import { archivedTombstoneLoc } from '../../core/lib/tombstoneArchive.js';
 import { memoryIsVectorIndexed } from '../../core/lib/embedding/indexing.js';
 
@@ -343,17 +342,13 @@ async function resetReusedChannel(
   // must leave atomically with the payload reset.
   await tx.nodeEmbedding.deleteMany({ where: { nodeId: args.rootId } });
   await tx.node.updateMany({ where: { id: args.rootId }, data: { embeddingTruncatedChunks: null } });
-  // #1468 (Codex on #1475) — a node under `:messages:` is an ordinary node
-  // until this reset tombstones it, and one can carry the spec marker in a
-  // minted corpus (written before the Channel existed, or before the mint).
-  // Lock and check the live descendants first; the tombstone below takes
-  // only these rows, so nothing unchecked is removed.
+  // Identify live descendants before tombstoning the old messages subtree.
   const doomed = (await tx.$queryRaw<Array<{ id: string }>>`
     SELECT id FROM nodes
     WHERE memory_id = ${args.memoryId}
       AND deleted_at IS NULL
       AND starts_with(loc, ${`${args.messagesLoc}:`})`).map((r) => r.id);
-  await assertNoMintedSpecRemoval(tx, args.memoryId, doomed, 'reuse the Channel address over');
+
   // Reply edges are first-class rows with their own liveness. Tombstoning
   // only the endpoint nodes is insufficient: edge reads can still resolve
   // deleted endpoints by stable id and expose the old message payload.
@@ -398,7 +393,7 @@ async function archiveChannelStructuralRow(
   // Re-stamping a protected spec would make its permanent citation name a
   // blank successor. The old row is still a tombstone, but its address is
   // part of the minted contract (#1475); check before moving it (#1519).
-  await assertNoMintedSpecRemoval(tx, row.memoryId, [row.id], 'reuse the Channel address over');
+
   // Re-stamp first: the row UPDATE waits for any earlier edge insert's FK
   // KEY SHARE lock. A fresh READ COMMITTED edge listing then includes it.
   await tx.node.update({

@@ -25,11 +25,10 @@ import { resolveAppRef } from '../../../lib/entityRef/appRef.js';
 import { isAppRefResolutionFailure } from '../../../lib/auth/workerRead.js';
 import { resolveChannelRefId } from '../../../lib/entityRef/channelRef.js';
 import { resolveMemoryRef } from '../../../../core/lib/entityRef/memoryRef.js';
-import { nodeUrnRoundTrips, safeNodeUrnV2 } from '../../../../core/lib/urnEmit.js';
+import { nodeUrnRoundTrips, safeNodeUrnV2 } from '../../../../../shared/lib/urnEmit.js';
 import { ensureChannelWithRoot, lockMemoryForChannelChange } from '../../../lib/channels.js';
 import { lockPathForCreateUnder } from '../../../../core/lib/nodeSubtreeLock.js';
 import { validateLocOrThrow } from '../../../../core/lib/validateLocOrThrow.js';
-import { assertNoMintedSpecRemoval } from '../../../../specs/lib/mintedSpecPermanence.js';
 import { forbiddenError, unauthenticatedError } from '../../../../../shared/lib/refusals.js';
 
 /**
@@ -201,7 +200,7 @@ export const channelMutations = {
       // exists (a tombstoned Channel still guards — protectedLoc.ts).
       // #1468 — the root is a node like any other; a marked one in a minted
       // corpus is permanent.
-      await assertNoMintedSpecRemoval(tx, row.memoryId, [row.chatRootNodeId], 'delete the Channel whose root is');
+
       await tx.channel.update({ where: { id: row.id }, data: { deletedAt: now, deletedBy: ctx.userId ?? null } });
       await tx.node.updateMany({
         where: { id: row.chatRootNodeId, deletedAt: null },

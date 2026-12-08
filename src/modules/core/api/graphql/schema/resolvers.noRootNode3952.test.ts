@@ -87,11 +87,10 @@ describe('#3952 a new memory has no root node', () => {
     expect(await nodesOf(made.id)).toMatchObject([{ id: root.id, loc: 'Old 3952' }]);
   });
 
-  it('a memory that already has a root keeps it through a rename, and through a mint dry run', async () => {
+  it('a memory that already has a root keeps it through a rename', async () => {
     const made = await M.createMemory({}, { name: 'Old2 3952', orgRef: org.id }, ctx());
     const root = await db.node.create({ data: { memoryId: made.id, loc: 'Old2 3952', name: 'Old2 3952', description: 'Root node for this memory.' } });
     await M.updateMemory({}, { ref: made.id, name: 'Renamed3952' }, ctx());
-    await M.mintMemoryNodes({}, { memoryRef: made.id, dryRun: true }, ctx());
     expect(await nodesOf(made.id)).toMatchObject([{ id: root.id, loc: 'Old2 3952', deletedAt: null }]);
   });
 });

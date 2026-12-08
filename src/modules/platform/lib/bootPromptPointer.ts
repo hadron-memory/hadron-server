@@ -30,7 +30,7 @@ import { authorizationDenied } from '../../auth/lib/auth/authorizationDenied.js'
 import { resolveNodeRef, isConcealedNodeRefAmbiguity } from '../../core/lib/entityRef/nodeRef.js';
 import { NodeNotFoundError } from '../../../shared/lib/entityRef/errors.js';
 import { UrnNotQualifiedError, UrnParseError } from '../../../shared/lib/urn.js';
-import { safeNodeUrnV2 } from '../../core/lib/urnEmit.js';
+import { safeNodeUrnV2 } from '../../../shared/lib/urnEmit.js';
 
 type Db = PrismaClient | Prisma.TransactionClient;
 

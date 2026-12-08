@@ -10,7 +10,6 @@
  * |---|---|---|
  * | `ownerRootRenamed` | `auth` (`lib/hooks/ownerRoot.ts`) | `platform` |
  * | `usersMerged` | `auth` (`lib/hooks/ownerRoot.ts`) | `platform` |
- * | `beforeNodesMinted` | `core` (`lib/hooks/nodeMint.ts`) | `specs` |
  *
  * The same holds for a module's typed register (`needs.ts`, decision D2 of the design discussion of #6153): the
  * lower module declares slots, and this file fills them. `auth`'s register is the first; the hook files above
@@ -25,8 +24,6 @@
  */
 import { registerOwnerRootRenamedHandler, registerUsersMergedHandler } from '../modules/auth/lib/hooks/ownerRoot.js';
 import { platformOwnerRootRenamed, platformUsersMerged } from '../modules/platform/lib/ownerRootHandlers.js';
-import { registerBeforeNodesMintedHandler } from '../modules/core/lib/hooks/nodeMint.js';
-import { specsBeforeNodesMinted } from '../modules/specs/api/graphql/schema/resolvers.specCorpus.js';
 import { authNeeds } from '../modules/auth/needs.js';
 import { markNeedsComposed } from '../shared/lib/needs.js';
 import { refuseReservedTeamHandle } from '../modules/platform/lib/teamTagSnapshot.js';
@@ -38,13 +35,6 @@ export function registerOwnerRootHooks(): void {
 }
 
 registerOwnerRootHooks();
-
-/** `core`'s mint asks the modules above before it mints (`specs`: the reference scan, the lint, the open questions). */
-export function registerNodeMintHooks(): void {
-  registerBeforeNodesMintedHandler('specs', specsBeforeNodesMinted);
-}
-
-registerNodeMintHooks();
 
 /** `auth`'s two slots (`auth/needs.ts`): what `auth` asks of the modules above it. */
 export function provideAuthNeeds(): void {

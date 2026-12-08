@@ -10,7 +10,7 @@ import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { runContext } from '../../../jobs/appRunDeps.js';
 import { resolvers } from '../../../../../composition/api/graphql/schema/resolvers.js';
-import { emitNodeUrnV2 } from '../../../../core/lib/urnEmit.js';
+import { emitNodeUrnV2 } from '../../../../../shared/lib/urnEmit.js';
 import { AmbiguousLegacyUrnError, MemoryNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
 import * as memoryRef from '../../../../core/lib/entityRef/memoryRef.js';
 import { hadronFindNodes, truncateCodePoints, NAME_MAX_LENGTH, DESCRIPTION_MAX_LENGTH, SNIPPET_MAX_LENGTH } from './memorySearchTools.js';
