@@ -16,7 +16,7 @@ import { ensureChannelWithRoot } from '../../../lib/channels.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { composeWorkerPrompt } from './resolvers.worker.js';
 import { serveAgentBootPrompt } from '../../../test/servedBootPrompt.js';
-import { validateSessionBinding } from '../../../../auth/middleware/auth.js';
+import { validateSessionBinding } from '../../../lib/requestSessionBinding.js';
 
 vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));

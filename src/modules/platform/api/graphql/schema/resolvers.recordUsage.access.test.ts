@@ -30,7 +30,7 @@ import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb, createDbAppWithKey } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-import { validateSessionBinding } from '../../../../auth/middleware/auth.js';
+import { validateSessionBinding } from '../../../lib/requestSessionBinding.js';
 
 const SHARED_LOC = 'shared-loc';
 

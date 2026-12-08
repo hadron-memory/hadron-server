@@ -20,8 +20,10 @@ import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb, createDbNode, createDbOrgAndGraph } from '../../../../shared/test/helpers.js';
 import { insertSoftPasskey, softPasskey, type SoftPasskey } from '../../../auth/test/softPasskey.js';
 import { createSigningRequestInTransaction, SigningRefusal } from './requests.js';
-import { CeremonyRefused, completeSigning, openProofCeremony, proofChallenge, proveForSigning } from '../../../auth/lib/signing/signingCeremony.js';
-import { signatureChallenge, signaturePayloadBytes } from './payload.js';
+import { CeremonyRefused, openProofCeremony, proofChallenge } from '../../../auth/lib/signing/signingCeremony.js';
+import { completeSigning, proveForSigning } from './requestCeremony.js';
+import { signaturePayloadBytes } from './payload.js';
+import { signatureChallenge } from '../../../auth/lib/signing/challenge.js';
 import { clearSignatureVerifyCache } from '../../../auth/lib/signing/verify.js';
 import { backendPid, deadline, waitBlocked as observeBlocked, within, type Deadline } from '../../../../shared/test/lockObserver.js';
 

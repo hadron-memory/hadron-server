@@ -6,15 +6,11 @@ import	src/modules/analytics/lib/usageRecorder.ts	2
 import	src/modules/auth/api/graphql/schema/publicRefs.ts	1
 import	src/modules/auth/api/graphql/schema/resolvers.mutation.org.ts	3
 import	src/modules/auth/api/graphql/schema/resolvers.query.org.ts	1
-import	src/modules/auth/api/signingCeremonyRoutes.ts	2
 import	src/modules/auth/controller/operations/deleteUser.ts	8
 import	src/modules/auth/controller/operations/softDeleteOrganization.ts	2
 import	src/modules/auth/lib/entityRef/orgRef.ts	1
 import	src/modules/auth/lib/ownerLimits/gate.ts	1
-import	src/modules/auth/lib/signing/signingCeremony.ts	8
-import	src/modules/auth/lib/signing/verify.ts	3
 import	src/modules/auth/lib/userHandle.ts	1
-import	src/modules/auth/middleware/auth.ts	4
 import	src/modules/billing/lib/metering/index.ts	1
 import	src/modules/core/api/graphql/schema/branchNodeFields.ts	1
 import	src/modules/core/api/graphql/schema/memoryDelete.ts	3
@@ -294,7 +290,6 @@ test-import	src/modules/core/lib/includes/signedIncludes2973.test.ts	4
 test-import	src/modules/core/lib/includes/signedIncludesParity4033.test.ts	4
 test-import	src/modules/core/lib/includes/writeNodeCoreIncludes.test.ts	1
 test-import	src/modules/core/lib/lockAcquisitionOrder.test.ts	1
-test-import	src/modules/core/lib/nodeAgentAttribution.test.ts	1
 test-import	src/modules/core/lib/nodeTypes909.test.ts	1
 test-import	src/modules/core/lib/scopes.runScope.test.ts	2
 test-import	src/modules/core/lib/signing/grantActivation3649.test.ts	2
@@ -707,7 +702,6 @@ test-mock	src/modules/core/lib/includes/writeAccess2041.test.ts	2
 test-mock	src/modules/core/lib/includes/writeNodeCoreIncludes.test.ts	1
 test-mock	src/modules/core/lib/lockAcquisitionOrder.test.ts	2
 test-mock	src/modules/core/lib/newestApprovedRevision2041.test.ts	1
-test-mock	src/modules/core/lib/nodeAgentAttribution.test.ts	1
 test-mock	src/modules/core/lib/nodeApproval.test.ts	1
 test-mock	src/modules/core/lib/nodeApprovalContentRevision1611.test.ts	1
 test-mock	src/modules/core/lib/nodeLockCompatibility2054.test.ts	2
@@ -1216,6 +1210,7 @@ test-mock	src/modules/platform/lib/grants/installGrantRequests4175.test.ts	2
 test-mock	src/modules/platform/lib/grants/memoryRead5321.test.ts	1
 test-mock	src/modules/platform/lib/grants/memoryReadOptional5412.test.ts	1
 test-mock	src/modules/platform/lib/grants/reinstallGrantRequests5547.test.ts	2
+test-mock	src/modules/platform/lib/nodeAgentAttribution.test.ts	1
 test-mock	src/modules/platform/lib/ownWorkerSessions.test.ts	2
 test-mock	src/modules/platform/lib/runner/tools/memorySearchFollowup4680.test.ts	1
 test-mock	src/modules/platform/lib/runner/tools/memorySearchTools.access.test.ts	1

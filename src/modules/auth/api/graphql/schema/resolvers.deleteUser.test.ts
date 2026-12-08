@@ -23,7 +23,8 @@ import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../../platform/lib/workerSignature.js';
-import { mintUserApiKey, resolveAuthContext } from '../../../middleware/auth.js';
+import { mintUserApiKey } from '../../../middleware/auth.js';
+import { credentialContextOf } from '../../../test/credentialContext.js';
 import { signJwt } from '../../../auth/jwt.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 
@@ -121,7 +122,7 @@ describe('Mutation.deleteUser — self-delete happy path (org-less user)', () =>
       issuedVia: 'portal',
     });
     // The key authenticates BEFORE deletion (sanity for the re-auth check).
-    expect((await resolveAuthContext(bearerReq(rawKey), db)).userId).toBe(user.id);
+    expect((await credentialContextOf(bearerReq(rawKey), db)).userId).toBe(user.id);
 
     await db.session.create({ data: { id: generateId(), userId: user.id } });
     await db.dashboardWidget.create({
@@ -153,7 +154,7 @@ describe('Mutation.deleteUser — self-delete happy path (org-less user)', () =>
 
     // Deleted users no longer authenticate (middleware keys on deletedAt +
     // revokedAt) — the exact contract the iOS app relies on post-deletion.
-    expect(await resolveAuthContext(bearerReq(rawKey), db)).toEqual({});
+    expect(await credentialContextOf(bearerReq(rawKey), db)).toEqual({});
   });
 
   it('a still-valid JWT of the deleted user stops authenticating immediately', async () => {
@@ -162,11 +163,11 @@ describe('Mutation.deleteUser — self-delete happy path (org-less user)', () =>
     // would keep working until exp — the Codex P1 on PR #800.
     const user = await makeUser();
     const jwt = await signJwt({ sub: user.id, roles: ['CONTRIBUTOR'] });
-    expect((await resolveAuthContext(bearerReq(jwt), db)).userId).toBe(user.id);
+    expect((await credentialContextOf(bearerReq(jwt), db)).userId).toBe(user.id);
 
     await resolvers.Mutation.deleteUser({}, {}, userCtx(user));
 
-    expect(await resolveAuthContext(bearerReq(jwt), db)).toEqual({});
+    expect(await credentialContextOf(bearerReq(jwt), db)).toEqual({});
   });
 });
 

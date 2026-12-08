@@ -22,7 +22,7 @@ import { CeremonyRefused } from '../../auth/lib/signing/signingCeremony.js';
 import { openSecretRevealCeremony, revealForPasskeyPerson, SECRET_REVEAL_TTL_SECONDS } from '../lib/secrets/personReveal.js';
 import { SECRET_READ_CLIENT_NOT_FOUND } from '../lib/secrets/readClientReveal.js';
 import { ceremonyShell } from '../../auth/api/ceremonyShell.js';
-import { SIGNING_CEREMONY_PER_REQUEST_LIMIT, SIGNING_CEREMONY_RATE_LIMIT_PER_MINUTE } from '../../auth/api/signingCeremonyRoutes.js';
+import { SIGNING_CEREMONY_PER_REQUEST_LIMIT, SIGNING_CEREMONY_RATE_LIMIT_PER_MINUTE } from '../../auth/api/ceremonyLimits.js';
 
 const PATH = SECRET_REVEAL_PATH;
 const COOKIE = 'hadron_secret_reveal';

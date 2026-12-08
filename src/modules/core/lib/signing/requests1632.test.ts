@@ -10,7 +10,8 @@ import { insertSoftPasskey, softPasskey, type SoftPasskey } from '../../../auth/
 import { computeApprovalHash } from '../approvalHash.js';
 import { signaturePayloadBytes, SIGNATURE_PAYLOAD_V3 } from './payload.js';
 import { SigningNotConfiguredError } from '../../../auth/lib/signing/config.js';
-import { clearSignatureVerifyCache, signatureRecordVerifies } from '../../../auth/lib/signing/verify.js';
+import { clearSignatureVerifyCache } from '../../../auth/lib/signing/verify.js';
+import { signatureRecordVerifies } from './recordVerify.js';
 import { loadSignatureStatuses } from './status.js';
 import {
   completeSigningRequestInTransaction, createSigningRequestInTransaction, declineSigningRequestInTransaction,

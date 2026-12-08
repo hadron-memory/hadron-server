@@ -12,7 +12,7 @@ import { collectRegisterRows } from '../../../../team/lib/resolveRegister.js';
 import { loadWorkerWorkStates, matchQueuedTasks } from '../../../../proj/lib/agentTasks/matcher.js';
 import { openSessionPlacement } from '../../../lib/sessionPlacement.js';
 import { setUpResetFixture, M as ResetM, ctx as resetCtx } from '../../../../team/test/contextResetFixture.js';
-import { validateSessionBinding } from '../../../../auth/middleware/auth.js';
+import { validateSessionBinding } from '../../../lib/requestSessionBinding.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { composeWorkerPrompt } from './resolvers.worker.js';
 import { serveAgentBootPrompt } from '../../../test/servedBootPrompt.js';

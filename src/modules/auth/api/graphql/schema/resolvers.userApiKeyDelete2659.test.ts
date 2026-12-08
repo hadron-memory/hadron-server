@@ -19,7 +19,8 @@ import { generateId } from '../../../../../shared/lib/id.js';
 import { RUN_CLIENT_PREFIX } from '../../../lib/auth/runPrincipal.js';
 import { requestActorStorage, runAsActor } from '../../../../../shared/lib/requestActor.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../../platform/lib/workerSignature.js';
-import { hashUserApiKey, resolveAuthContext } from '../../../middleware/auth.js';
+import { hashUserApiKey } from '../../../middleware/auth.js';
+import { credentialContextOf } from '../../../test/credentialContext.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 
 vi.mock('../../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
@@ -42,7 +43,7 @@ const mintFrom = (parentId: string, label = 'child') => mint(user.id, label, use
 const listIds = async (includeHidden: boolean) =>
   ((await Q.myUserApiKeys(undefined, { includeHidden }, userCtx(user.id))) as { id: string }[]).map((r) => r.id).sort();
 const authenticates = async (rawKey: string) =>
-  Boolean((await resolveAuthContext({ headers: { authorization: `Bearer ${rawKey}` } } as unknown as Request, db)).userId);
+  Boolean((await credentialContextOf({ headers: { authorization: `Bearer ${rawKey}` } } as unknown as Request, db)).userId);
 const records = () => db.userApiKeyDeletion.findMany({ orderBy: { deletedAt: 'asc' } });
 const keyRow = (id: string) => db.userApiKey.findUnique({ where: { id } });
 

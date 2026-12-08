@@ -6,7 +6,8 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { computeApprovalHash } from '../approvalHash.js';
-import { signatureChallenge, signaturePayloadBytes, UnsupportedSignaturePayloadError } from './payload.js';
+import { signaturePayloadBytes, UnsupportedSignaturePayloadError } from './payload.js';
+import { signatureChallenge } from '../../../auth/lib/signing/challenge.js';
 import { compareSignaturesForDisplay, deriveSignatureState, rollUpSignatureState, type SignatureStateInput } from './state.js';
 
 const t = (iso: string) => new Date(`2026-10-13T${iso}Z`);
