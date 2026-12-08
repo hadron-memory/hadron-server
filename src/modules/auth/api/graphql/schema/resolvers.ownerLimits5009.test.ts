@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApolloServer } from '@apollo/server';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
-import { approvedMergeProof } from '../../../../../shared/test/mergeConsent.js';
+import { approvedMergeProof } from '../../../test/mergeConsent.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { reloadOwnerDefaultLimitsForTests } from '../../../lib/ownerLimits/defaults.js';
 import { OWNER_LIMIT_KEY_LIST, OWNER_LIMIT_KEYS } from '../../../lib/ownerLimits/keys.js';

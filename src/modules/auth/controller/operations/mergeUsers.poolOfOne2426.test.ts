@@ -10,7 +10,7 @@ import { PrismaClient } from '../../../../generated/prisma/index.js';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
-import { approvedMergeProof } from '../../../../shared/test/mergeConsent.js';
+import { approvedMergeProof } from '../../test/mergeConsent.js';
 import { mergeUsers } from './mergeUsers.js';
 
 const POOL_TIMEOUT_SECONDS = 2;

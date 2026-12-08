@@ -42,7 +42,7 @@ import { hadronTeamSnapshot } from '../../proj/lib/runner/tools/teamSnapshotTool
 import { billableAccountOfRun } from '../../billing/lib/metering/billableAccount.js';
 import { hasAppRelationship } from '../lib/auth/appRelationship.js';
 import { composeAppRunUrn } from '../lib/entityRef/appRunRef.js';
-import { mergeUsers } from '../../../shared/test/mergeConsent.js';
+import { mergeUsers } from '../../auth/test/mergeConsent.js';
 import { deleteUserAccount } from '../../auth/controller/operations/deleteUser.js';
 import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
 import { createTestableMcpServer } from '../../../composition/mcp/server.js';

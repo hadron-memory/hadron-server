@@ -6,7 +6,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { createServer as httpServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { db } from '../../../shared/integrations/db/client.js';
-import { createServerOnCleanDb, closeServerIfStarted } from '../../../shared/test/startServerFixture.js';
+import { createServerOnCleanDb, closeServerIfStarted } from '../../../composition/test/startServerFixture.js';
 import { withinOneRateWindow, RATE_WINDOW_TEST_TIMEOUT_MS } from '../../../shared/test/rateWindow.js';
 
 const BROWSER = 'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8';

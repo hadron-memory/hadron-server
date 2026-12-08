@@ -23,7 +23,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
-import { closeServerIfStarted, createServerOnCleanDb } from '../../../../shared/test/startServerFixture.js';
+import { closeServerIfStarted, createServerOnCleanDb } from '../../../../composition/test/startServerFixture.js';
 import { USER_API_KEY_PREFIX } from '../../middleware/auth.js';
 import { credentialContextOf } from '../credentialContext.js';
 

@@ -82,7 +82,7 @@ describe('the erasure commits with the deletion, or not at all (Rook Q2.3)', () 
 
 describe('a user merge is refused while the source holds a live passkey (Holger, 2026-10-21, #29507)', () => {
   it('refuses with a typed error and moves nothing; once the source has no live passkey the merge proceeds and leaves the records with the source', async () => {
-    const { mergeUsers } = await import('../../../../shared/test/mergeConsent.js');
+    const { mergeUsers } = await import('../../test/mergeConsent.js');
     const target = (await db.user.create({ data: { handle: 'erase-target', roles: [] } })).id;
     const admin = (await db.user.create({ data: { handle: 'erase-admin', roles: ['ADMIN'] } })).id;
     const refused = await mergeUsers(db, { sourceUserId: ana, targetUserId: target, actorUserId: admin } as never).catch((e) => e);

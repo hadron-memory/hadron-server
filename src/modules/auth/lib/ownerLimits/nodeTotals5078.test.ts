@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb, makeTmpDir } from '../../../../shared/test/helpers.js';
-import { approvedMergeProof } from '../../../../shared/test/mergeConsent.js';
+import { approvedMergeProof } from '../../test/mergeConsent.js';
 import { expectNodeTotalsExact } from '../../../core/test/nodeTotals.js';
 import { mergeUsers } from '../../controller/operations/mergeUsers.js';
 import { syncGraphFromGithub, type MemoryWithOrg } from '../../../../tools/gh/integrations/github/syncGraphFromGithub.js';

@@ -14,7 +14,7 @@ import { publishAmbiguousActor, runAsActor } from '../../../../../shared/lib/req
 import { Client } from 'pg';
 import { runContext } from '../../../../platform/jobs/appRunDeps.js';
 import { DIRECT_USER_REFERENCES } from '../../../../auth/controller/operations/mergeUsers.js';
-import { mergeUsers } from '../../../../../shared/test/mergeConsent.js';
+import { mergeUsers } from '../../../../auth/test/mergeConsent.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../../platform/lib/workerSignature.js';
 import {

@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
-import { mergeUsers } from '../../../../shared/test/mergeConsent.js';
+import { mergeUsers } from '../../../auth/test/mergeConsent.js';
 import { hasAppRelationship } from '../auth/appRelationship.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { waitForLockWaitersOfType } from '../../../../shared/test/lockWait.js';

@@ -1,6 +1,6 @@
-import type { PrismaClient } from '../../generated/prisma/index.js';
+import type { PrismaClient } from '../../../generated/prisma/index.js';
 import { randomBytes, createHash } from 'node:crypto';
-import { mergeUsers as consolidate, type MergeUsersArgs } from '../../modules/auth/controller/operations/mergeUsers.js';
+import { mergeUsers as consolidate, type MergeUsersArgs } from '../controller/operations/mergeUsers.js';
 
 /** Synthetic pre-approved proof for tests of pre-existing transfer behavior, not auth tests. */
 export async function approvedMergeProof(db: PrismaClient, sourceUserId: string, targetUserId: string, requestedBy = targetUserId): Promise<string> {

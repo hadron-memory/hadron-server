@@ -13,7 +13,7 @@ import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
 import { teamChatMutations } from '../../../platform/api/graphql/schema/resolvers.teamChat.js';
-import { declareAllStopLanes } from '../../../../shared/test/stopLanes.js';
+import { declareAllStopLanes } from '../../test/stopLanes.js';
 import { verifyWakeProof } from '../tickers/wakeProof.js';
 import { ensureChannelWithRoot } from '../../../platform/lib/channels.js';
 import { appendChatMessage } from '../../../platform/lib/chatRoot.js';

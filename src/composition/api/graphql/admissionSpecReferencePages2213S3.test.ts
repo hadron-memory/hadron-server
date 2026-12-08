@@ -21,7 +21,7 @@ import { typeDefs } from './schema/typeDefs.js';
 import { pageArgs } from '../../../modules/core/api/graphql/schema/resolvers.helpers.js';
 import { hadronListEstimator } from './admissionComplexity.js';
 import { resolvers } from './schema/resolvers.js';
-import { closeServerIfStarted, createServerOnCleanDb } from '../../../shared/test/startServerFixture.js';
+import { closeServerIfStarted, createServerOnCleanDb } from '../../test/startServerFixture.js';
 
 vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
   writeNodeToGit: vi.fn().mockResolvedValue(undefined),

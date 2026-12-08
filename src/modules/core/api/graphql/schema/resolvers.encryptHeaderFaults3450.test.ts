@@ -17,7 +17,7 @@ import { deriveDataKeyFromPassphrase, parseKdfParams, stageRequestMemoryKeys, ve
 import { requestOperationKeyStorage } from '../../../../../shared/lib/requestOperationKey.js';
 import { parseDataKey } from '../../../../../shared/lib/crypto.js';
 import { resolvers } from '../../../../../composition/api/graphql/schema/resolvers.js';
-import { closeServerIfStarted, createServerOnCleanDb } from '../../../../../shared/test/startServerFixture.js';
+import { closeServerIfStarted, createServerOnCleanDb } from '../../../../../composition/test/startServerFixture.js';
 import { encryptWithSecret } from '../../../../platform/test/encryptMemoryWithSecret.js';
 
 const inject = vi.hoisted(() => ({

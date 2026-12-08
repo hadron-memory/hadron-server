@@ -8,7 +8,7 @@ import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { signJwt } from '../../auth/jwt.js';
-import { closeServerIfStarted, createServerOnCleanDb } from '../../../../shared/test/startServerFixture.js';
+import { closeServerIfStarted, createServerOnCleanDb } from '../../../../composition/test/startServerFixture.js';
 import { typeDefs } from '../../../../composition/api/graphql/schema/typeDefs.js';
 import { signedOutRefDoors } from './signedOutRefDoorsPlugin.js';
 

@@ -31,7 +31,7 @@ import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { issueExchangeStartNonce } from '../../../auth/auth/authHandoff.js';
 import { confirmConnect } from '../../../../shared/test/connectInterstitial.js';
-import { closeServerIfStarted, createServerOnCleanDb } from '../../../../shared/test/startServerFixture.js';
+import { closeServerIfStarted, createServerOnCleanDb } from '../../../../composition/test/startServerFixture.js';
 
 const FRONTEND = 'https://portal.example';
 const PROVIDERS = [

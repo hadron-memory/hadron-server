@@ -19,7 +19,7 @@ import { APP_KEY_PREFIX, hashAppKey } from '../../../auth/middleware/auth.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
 import { taskMatcherTick } from '../../../proj/jobs/taskMatcher.js';
 import { coveringSignals, lockStopFence } from './state.js';
-import { declareAllStopLanes } from '../../../../shared/test/stopLanes.js';
+import { declareAllStopLanes } from '../../test/stopLanes.js';
 import { advisoryWaiterPresent, observeTransactionBackend } from '../../../../shared/test/advisoryWaiter.js';
 import { sweepExpiredStopSignals } from './sweep.js';
 import { serveEveryAgent } from '../../../platform/test/servedBootPrompt.js';

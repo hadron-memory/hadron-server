@@ -12,7 +12,7 @@ import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { confirmConnect } from '../../../../shared/test/connectInterstitial.js';
 import { connectInterstitialToken, issueExchangeStartNonce } from '../../auth/authHandoff.js';
-import { closeServerIfStarted, createServerOnCleanDb } from '../../../../shared/test/startServerFixture.js';
+import { closeServerIfStarted, createServerOnCleanDb } from '../../../../composition/test/startServerFixture.js';
 
 const ENV_KEYS = ['BASE_URL', 'GMAIL_CLIENT_ID', 'MICROSOFT_CLIENT_ID'] as const;
 const savedEnv: Record<string, string | undefined> = {};

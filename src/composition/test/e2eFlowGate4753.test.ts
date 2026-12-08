@@ -10,7 +10,7 @@ import { createHash } from 'node:crypto';
 import { db } from '../../shared/integrations/db/client.js';
 import { cleanDb } from '../../shared/test/helpers.js';
 import { generateId } from '../../shared/lib/id.js';
-import { e2eFlowFixturesEnabled, seedE2eScriptFlowIfEnabled } from '../../shared/test/e2eScriptFlow.js';
+import { e2eFlowFixturesEnabled, seedE2eScriptFlowIfEnabled } from '../../modules/platform/test/e2eScriptFlow.js';
 
 const salt = generateId();
 const id = (name: string) => createHash('sha256').update(`${salt}:${name}`).digest('hex').slice(0, 32);

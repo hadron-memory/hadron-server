@@ -45,7 +45,7 @@ import { resolvers, type Context } from '../../../../composition/api/graphql/sch
 import { hashUserApiKey, USER_API_KEY_PREFIX } from '../../../auth/middleware/auth.js';
 import { resolveAuthContext } from '../../lib/requestSessionBinding.js';
 import { handleMcpRequest } from '../../../../composition/mcp/server.js';
-import { closeServerIfStarted, createServerOnCleanDb } from '../../../../shared/test/startServerFixture.js';
+import { closeServerIfStarted, createServerOnCleanDb } from '../../../../composition/test/startServerFixture.js';
 
 // ── Test fixtures + helpers ──────────────────────────────────────────
 

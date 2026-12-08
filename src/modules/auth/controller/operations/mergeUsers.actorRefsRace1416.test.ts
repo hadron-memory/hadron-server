@@ -6,7 +6,7 @@ import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../platform/lib/workerSignature.js';
 import { lockAuthorityAnchors } from '../../lib/auth/authorityAnchors.js';
-import { approvedMergeProof } from '../../../../shared/test/mergeConsent.js';
+import { approvedMergeProof } from '../../test/mergeConsent.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
 import { mergeUsers } from './mergeUsers.js';
 import { waitForLockWaitersOfType } from '../../../../shared/test/lockWait.js';

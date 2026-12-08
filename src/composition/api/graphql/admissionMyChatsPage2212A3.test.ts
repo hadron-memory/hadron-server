@@ -17,7 +17,7 @@ import { generateId } from '../../../shared/lib/id.js';
 import { typeDefs } from './schema/typeDefs.js';
 import { pageArgs } from '../../../modules/core/api/graphql/schema/resolvers.helpers.js';
 import { hadronListEstimator } from './admissionComplexity.js';
-import { closeServerIfStarted, createServerOnCleanDb } from '../../../shared/test/startServerFixture.js';
+import { closeServerIfStarted, createServerOnCleanDb } from '../../test/startServerFixture.js';
 
 let agentId: string;
 let key: string;

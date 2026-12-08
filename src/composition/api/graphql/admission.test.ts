@@ -13,7 +13,7 @@ import { createHash } from 'node:crypto';
 import { createServer as createHttpServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { parse } from 'graphql';
-import { createServerOnCleanDb } from '../../../shared/test/startServerFixture.js';
+import { createServerOnCleanDb } from '../../test/startServerFixture.js';
 import { db } from '../../../shared/integrations/db/client.js';
 import { signJwt } from '../../../modules/auth/auth/jwt.js';
 import { resolvers } from './schema/resolvers.js';

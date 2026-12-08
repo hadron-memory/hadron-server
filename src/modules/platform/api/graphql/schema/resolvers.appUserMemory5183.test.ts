@@ -12,7 +12,7 @@ import { authorizationDenied } from '../../../../auth/lib/auth/authorizationDeni
 import { generateId } from '../../../../../shared/lib/id.js';
 import { mergeUsers } from '../../../../auth/controller/operations/mergeUsers.js';
 import { detachAppOwnerMemories } from '../../../controller/operations/detachAppOwnerMemories.js';
-import { approvedMergeProof } from '../../../../../shared/test/mergeConsent.js';
+import { approvedMergeProof } from '../../../../auth/test/mergeConsent.js';
 import { appUserMemorySlug } from '../../../lib/appUserMemoryName.js';
 import { Prisma } from '../../../../../generated/prisma/index.js';
 import { isUrnUniqueViolation } from './resolvers.mutation.appMemory.js';

@@ -6,7 +6,7 @@
  * pull `child_process` into all of their import graphs to serve two of them.
  * A helper's blast radius should match its audience.
  */
-import { GIT_TRANSPORT_GUARD } from '../../tools/gh/integrations/github/execGit.js';
+import { GIT_TRANSPORT_GUARD } from '../integrations/github/execGit.js';
 
 /**
  * Split a recorded `git` argv into the #561 transport guard and the command's

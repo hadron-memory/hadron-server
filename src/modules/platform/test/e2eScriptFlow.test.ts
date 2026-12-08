@@ -1,23 +1,23 @@
 /**
- * #4624: the E2E script-node fixture (src/test/e2eScriptFlow.ts, which scripts/e2e/seed.ts calls) run through the real run
+ * #4624: the E2E script-node fixture (src/modules/platform/test/e2eScriptFlow.ts, which scripts/e2e/seed.ts calls) run through the real run
  * path: triggerAppRun as the org admin, then the production executor with the production deps. The bus and git mirror seams are
  * mocked, but the model path is not: the stack has no AI config, so a model call would fail the run, and `tokensSpent` is 0.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createHash } from 'node:crypto';
-import { db } from '../integrations/db/client.js';
-import { cleanDb } from './helpers.js';
-import { revokeGrantRow } from '../../modules/platform/test/appGrants5404.js';
-import { generateId } from '../lib/id.js';
-import { resolvers, type Context } from '../../composition/api/graphql/schema/resolvers.js';
-import { executeAppRun } from '../../modules/platform/jobs/appRuns.js';
-import { makeProdRunDeps } from '../../modules/platform/jobs/appRunDeps.js';
-import { seedE2eStockAgents } from '../../modules/platform/test/e2eBootPrompt.js';
+import { db } from '../../../shared/integrations/db/client.js';
+import { cleanDb } from '../../../shared/test/helpers.js';
+import { revokeGrantRow } from './appGrants5404.js';
+import { generateId } from '../../../shared/lib/id.js';
+import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
+import { executeAppRun } from '../jobs/appRuns.js';
+import { makeProdRunDeps } from '../jobs/appRunDeps.js';
+import { seedE2eStockAgents } from './e2eBootPrompt.js';
 import { E2E_SCRIPT_REFUSED_ENTRY, E2E_SCRIPT_REFUSED_RESULT, E2E_SCRIPT_WRITE_ENTRY, E2E_SCRIPT_WRITE_RESULT, e2eFlowNodeUrn, seedE2eScriptFlow } from './e2eScriptFlow.js';
 
-vi.mock('../lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
-vi.mock('../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-vi.mock('../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));
+vi.mock('../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
+vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
+vi.mock('../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));
 const M = resolvers.Mutation as any;
 const salt = generateId();
 const id = (name: string) => createHash('sha256').update(`${salt}:${name}`).digest('hex').slice(0, 32);
