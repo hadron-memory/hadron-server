@@ -34,8 +34,9 @@
 // entry: every file the repository itself launches. Those are read off the launch surfaces as text (`package.json`,
 // `Dockerfile*` and compose files at the root or under `scripts/`, the shell scripts under `scripts/`, the workflows):
 // a file handed to `tsx` or `node` there, in shell form or as an array (a Dockerfile's exec form, with a stage's
-// ENTRYPOINT read before its CMD; a YAML flow sequence), with `dist/x.js` read as `src/x.ts`. A launched path that
-// names no file of the tree fails the check rather than being dropped. The server's own entry
+// ENTRYPOINT read before its CMD; a YAML flow or block sequence). What counts as a launch and how it is resolved to a
+// file are in `launchTarget` and `resolveTarget` (and the README): a launch that resolves to no file of the tree fails
+// the check rather than being dropped. The server's own entry
 // (`src/composition/index.ts`) is one of them.
 //
 // ONLY RELATIVE SPECIFIERS ARE FOLLOWED. The check refuses to read a tree that sets `paths` in a tsconfig or an
@@ -301,38 +302,140 @@ function refuseAliases(root) {
  */
 const ARRAY = /\[((?:\s*(?:"(?:[^"\\\n]|\\.)*"|'[^'\n]*'|[^\s,"'[\]]+)\s*,)*\s*(?:"(?:[^"\\\n]|\\.)*"|'[^'\n]*'|[^\s,"'[\]]+)\s*)\]/g;
 const WORD = /"((?:[^"\\\n]|\\.)*)"|'([^'\n]*)'|([^\s,"'[\]]+)/g;
-const arrayWords = (body) => [...body.matchAll(WORD)].map((w) => (w[1] !== undefined ? JSON.parse(`"${w[1]}"`) : w[2] ?? w[3]));
+const unquote = (w) => { try { return JSON.parse(`"${w}"`); } catch { return w; } };
+const arrayWords = (body) => [...body.matchAll(WORD)].map((w) => (w[1] !== undefined ? unquote(w[1]) : w[2] ?? w[3]));
 const flattenArrays = (text) => text.replace(ARRAY, (_, body) => arrayWords(body).join(' '));
 
 /**
+ * A YAML block sequence under `command:`, `entrypoint:` or `args:` (one `- word` per line), rewritten as one line of
+ * those words after the original text, so the launch reading sees it like a flow sequence.
+ */
+function blockSequences(text) {
+  const lines = text.split(/\r?\n/);
+  const out = [];
+  for (let i = 0; i < lines.length; i++) {
+    if (!/^\s*(?:-\s+)?(?:command|entrypoint|args):\s*(?:#.*)?$/.test(lines[i])) continue;
+    const words = [];
+    for (let j = i + 1; j < lines.length; j++) {
+      const item = /^\s*-\s+(.*?)\s*$/.exec(lines[j]);
+      if (!item) { if (/^\s*(?:#.*)?$/.test(lines[j])) continue; break; }
+      words.push(arrayWords(item[1]).join(' '));
+    }
+    if (words.length) out.push(words.join(' '));
+  }
+  return out.join('\n');
+}
+
+/**
  * A Dockerfile runs its ENTRYPOINT with its CMD as the arguments, so `ENTRYPOINT ["node"]` with `CMD ["dist/x.js"]`
- * launches `dist/x.js`. Per build stage, each CMD is also read after the stage's ENTRYPOINT, and the ENTRYPOINT after
- * the stage's last CMD.
+ * launches `dist/x.js`. Per build stage, the stage's last ENTRYPOINT is read with its last CMD. A stage built `FROM`
+ * an earlier stage starts with that stage's ENTRYPOINT and CMD; a stage built from the `node` image with no
+ * ENTRYPOINT runs a CMD that starts with a script path through `node` (the image's own entrypoint does that).
  */
 function dockerfileCommands(text) {
   const out = [];
-  let entry = '';
-  let cmd = '';
-  const flush = () => { if (entry && cmd) out.push(`${entry} ${cmd}`); };
+  const stages = new Map();
+  let stage = null;
+  const flush = () => {
+    if (!stage) return;
+    if (stage.entry && stage.cmd) out.push(`${stage.entry} ${stage.cmd}`);
+    else if (!stage.entry && stage.nodeImage && SCRIPT_WORD.test(stage.cmd)) out.push(`node ${stage.cmd}`);
+  };
+  // Continuations are joined first, so a HEALTHCHECK's CMD stays on the HEALTHCHECK line and is not the stage's CMD.
   for (const line of text.replace(/\\\r?\n/g, ' ').split(/\r?\n/)) {
     const m = /^\s*(FROM|ENTRYPOINT|CMD)\b\s*(.*)$/i.exec(line);
     if (!m) continue;
     const kind = m[1].toUpperCase();
-    if (kind === 'FROM') { flush(); entry = ''; cmd = ''; continue; }
+    if (kind === 'FROM') {
+      flush();
+      const f = /^(?:--\S+\s+)*(\S+)(?:\s+AS\s+(\S+))?/i.exec(m[2]) ?? [];
+      const parent = stages.get((f[1] ?? '').toLowerCase());
+      stage = parent ? { ...parent } : { entry: '', cmd: '', nodeImage: /^(?:[\w.-]+(?::\d+)?\/)*(?:library\/)?node(?:[:@]|$)/.test(f[1] ?? '') };
+      if (f[2]) stages.set(f[2].toLowerCase(), stage);
+      continue;
+    }
+    if (!stage) stage = { entry: '', cmd: '', nodeImage: false };
     const words = flattenArrays(m[2]);
-    if (kind === 'ENTRYPOINT') entry = words; else cmd = words;
+    if (kind === 'ENTRYPOINT') stage.entry = words; else stage.cmd = words;
   }
   flush();
   return out.join('\n');
 }
 
-// `tsx <file>`, `tsx watch <file>`, `node [flags] <file>`: a file handed to a runner, not a path a filter mentions.
-const LAUNCH = /\b(?:tsx|node)\b(?:\s+(?:watch|--?[\w-]+(?:[= ][^\s"']+)?))*\s+["']?((?:src|scripts|prisma|dist)\/[\w./-]+\.(?:ts|mts|cts|mjs|cjs|js))\b/g;
+/** A word that starts with a script path: what a `node` image hands to `node` itself. */
+const SCRIPT_WORD = /^\s*["']?(?:\.{0,2}\/|\/)?[\w./-]*\.(?:ts|mts|cts|mjs|cjs|js)["']?(?:\s|$)/;
+/** `tsx` or `node` as a command word: not a part of another word (`setup-node`, `node-version`, `node_modules`). */
+const RUNNER = /(?<![\w.@$-])(tsx|node)(?=[ \t])/g;
+/** Options after which `node` runs no file. */
+const NO_FILE = new Set(['-e', '--eval', '-p', '--print', '-v', '--version', '-h', '--help', '-i', '--interactive', '--test', '--run', '--check', '-c']);
+/** Options of `node` and `tsx` that take the next word as their value. */
+const VALUED = new Set(['--import', '--require', '-r', '--loader', '--experimental-loader', '--env-file', '--conditions', '-C', '--title', '--tsconfig', '--input-type', '--watch-path', '--inspect-port']);
+const SHELL_WORD = /"((?:[^"\\]|\\.)*)"|'([^']*)'|([^\s;&|()<>`'"]+)|([;&|()<>`])/g;
+/** A command substitution, `$(...)` with one level of nesting: read as a variable. */
+const SUBSTITUTION = /\$\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)/g;
+const SCRIPT_EXT = /\.(?:ts|mts|cts|mjs|cjs|js)$/;
+const TRY_EXT = ['.ts', '.mts', '.cts', '.js', '.mjs', '.cjs', '/index.ts', '/index.js'];
+
+/**
+ * The word a runner at `index` of `line` hands a file to, or null when the runner runs no file (an inline script, a
+ * version query) or the word after it is no path (prose: "set up node 22"). A word counts as a path when it holds a
+ * `/`, ends in a script extension, is `.`, or is a shell variable (which can name any file).
+ */
+function launchTarget(line, index, runner) {
+  const rest = line.slice(index).replace(SUBSTITUTION, '$$SUB').replace(/\$\{(\w+)[^}]*\}/g, '$$$1');
+  const words = [...rest.matchAll(SHELL_WORD)].map((w) => (w[4] ? null : w[1] ?? w[2] ?? w[3]));
+  for (let i = 0; i < words.length; i++) {
+    const w = words[i];
+    if (w === null) return null;
+    if (runner === 'tsx' && w === 'watch') continue;
+    if (w === '--') continue;
+    if (w.startsWith('-')) {
+      const flag = w.split('=')[0];
+      if (NO_FILE.has(flag)) return null;
+      if (!w.includes('=') && VALUED.has(flag)) i++;
+      continue;
+    }
+    return w === '.' || w === './' || w.includes('/') || SCRIPT_EXT.test(w) || w.startsWith('$') ? w : null;
+  }
+  return null;
+}
+
+/** The file of the tree `p` names: as written, with `dist/` read as `src/`, or with the extensions a runner tries. */
+function fileOf(p, fileSet) {
+  let q = posix.normalize(p).replace(/^\.\//, '');
+  if (q.startsWith('../') || q === '..') return null;
+  if (q.startsWith('dist/')) q = `src/${q.slice(5)}`;
+  if (fileSet.has(q)) return q;
+  const stem = q.replace(/\.(?:mjs|cjs|js)$/, '');
+  for (const ext of TRY_EXT) if (fileSet.has(stem + ext)) return stem + ext;
+  return null;
+}
+
+/**
+ * The file of the tree a launch target names, or null. `.` is package.json's `main`. A relative path is read from the
+ * tree's root, then from the launching file's folder (a script beside its helper, a Dockerfile's build context). A path
+ * under a root the check cannot know (an absolute path in an image or a mount, `$here/x.mjs`, `$ROOT/scripts/x.mjs`,
+ * a command substitution) is matched by its LONGEST tail that names a file, read the same two ways; two files with the
+ * same tail would be confused, the longer tail winning. `dist/x.js` is `src/x.ts` (tsconfig's `rootDir` is `src`); a
+ * path with no extension, or a `.js` path, is tried with the extensions a runner resolves.
+ */
+function resolveTarget(target, surface, fileSet, main) {
+  const here = posix.dirname(surface);
+  const both = (p) => fileOf(p, fileSet) ?? (here === '.' ? null : fileOf(posix.join(here, p), fileSet));
+  if (target === '.' || target === './') return main ? fileOf(main, fileSet) : null;
+  if (!target.startsWith('/') && !target.startsWith('$')) return both(target);
+  const segments = target.split('/');
+  for (let i = 1; i < segments.length; i++) {
+    const tail = segments.slice(i).join('/');
+    if (tail) { const f = both(tail); if (f) return f; }
+  }
+  return null;
+}
 
 /**
  * The files the repository itself launches: a file handed to `tsx` or `node` in `package.json`, a `Dockerfile*`, a
- * compose file, a workflow or a shell script under `scripts/`, with `dist/x.js` read as `src/x.ts` (tsconfig's
- * `rootDir` is `src`). A target that names no file of the tree is returned in `unresolved`, never dropped.
+ * compose file, a workflow or a shell script under `scripts/`. A runner followed by a path (see `launchTarget`) is a
+ * launch: the path is resolved to a file of the tree (`resolveTarget`) or returned in `unresolved`, never dropped.
  */
 export function launchedFiles(root, fileSet) {
   const surfaces = ['package.json'];
@@ -348,17 +451,31 @@ export function launchedFiles(root, fileSet) {
     }
   };
   walk('scripts');
+  let main = null;
+  let scripts = null;
+  try {
+    const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
+    if (typeof pkg.main === 'string') main = pkg.main;
+    // The scripts are read as the commands they are, not as JSON text, so an escaped quote is a quote.
+    if (pkg.scripts && typeof pkg.scripts === 'object') scripts = Object.values(pkg.scripts).filter((v) => typeof v === 'string').join('\n');
+  } catch { /* no package.json, or not JSON: read as text below */ }
   const launched = new Set();
   const unresolved = [];
   for (const surface of surfaces) {
     let text;
-    try { text = readFileSync(join(root, surface), 'utf8'); } catch { continue; }
+    try { text = surface === 'package.json' && scripts !== null ? scripts : readFileSync(join(root, surface), 'utf8'); } catch { continue; }
     const base = surface.split('/').pop();
-    const read = base.startsWith('Dockerfile') ? `${flattenArrays(text)}\n${dockerfileCommands(text)}` : flattenArrays(text);
-    for (const m of read.matchAll(LAUNCH)) {
-      const named = m[1].startsWith('dist/') ? m[1].replace(/^dist\//, 'src/').replace(/\.js$/, '.ts') : m[1];
-      if (fileSet.has(named)) launched.add(named);
-      else if (!unresolved.some((u) => u.surface === surface && u.target === m[1])) unresolved.push({ surface, target: m[1] });
+    const parts = [flattenArrays(text)];
+    if (base.startsWith('Dockerfile')) parts.push(dockerfileCommands(text));
+    if (/\.ya?ml$/.test(base)) parts.push(blockSequences(text));
+    for (const line of parts.join('\n').split(/\r?\n/)) {
+      for (const m of line.matchAll(RUNNER)) {
+        const target = launchTarget(line, m.index + m[0].length, m[1]);
+        if (target === null) continue;
+        const named = resolveTarget(target, surface, fileSet, main);
+        if (named) launched.add(named);
+        else if (!unresolved.some((u) => u.surface === surface && u.target === target)) unresolved.push({ surface, target });
+      }
     }
   }
   return { launched, unresolved };
@@ -371,12 +488,15 @@ function main(argv) {
   console.log(`Slot readers: ${found.registers.length} register(s), ${found.readers.length} reader(s), ${found.entries.length} entry points, ${found.reaching.length} can reach a reader.`);
   if (argv.includes('--list')) for (const f of found.launched) console.log(`launched   ${f}`);
   if (found.unresolved.length) {
-    console.error('\nThese launch commands name a file that is not in the tree (a dist/ path is read as src/ with .ts):\n');
+    console.error('\nThese launch commands name a file the check cannot find in the tree (a variable, a path outside it, `node .` with no `main`, or a file that is gone; a dist/ path is read as src/ with .ts):\n');
     for (const u of found.unresolved) console.error(`  ${u.surface}: ${u.target}`);
     console.error('\nFix the command or the path; the check cannot tell whether such a file reads a slot.');
     process.exitCode = 1;
   }
-  if (found.uncomposed.length === 0) { console.log('Every entry point that can read a slot loads the composition.'); return; }
+  if (found.uncomposed.length === 0) {
+    if (!found.unresolved.length) console.log('Every entry point that can read a slot loads the composition.');
+    return;
+  }
   console.error('\nThese entry points can read a slot and do not load the composition by a static import:\n');
   for (const r of found.reaching.filter((x) => !x.composed)) console.error(`  ${r.entry}\n     ${r.path.join('\n     ')}`);
   console.error(`\nAdd  import '<path to>/src/composition/hooks.js';  at the top of each (see scripts/modules/README.md).`);

@@ -2,14 +2,16 @@
  * #6153: the slot-reader check. An entry point that can read a slot of a module's register loads the composition by
  * a static import. Fixture trees pin what counts as reaching a reader and what counts as loading the composition.
  *
- * NO TEST HERE READS THE REAL TREE, for the reason `check-boundaries.test.ts` gives: this suite runs in the required
- * `test` job and the check itself is a workflow step that is not a required check.
+ * NO TEST HERE READS THE REAL TREE'S OUTCOME, for the reason `check-boundaries.test.ts` gives: this suite runs in the
+ * required `test` job and the check itself is a workflow step that is not a required check. The one exception reads
+ * only the launch surfaces, to pin that the server's own entry is among the launched files (see 'the real tree').
  */
 import { afterAll, describe, expect, it } from 'vitest';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { slotReach } from './check-slot-readers.mjs';
+import { fileURLToPath } from 'node:url';
+import { launchedFiles, slotReach } from './check-slot-readers.mjs';
 
 const roots: string[] = [];
 function fixture(files: Record<string, string>): string {
@@ -199,7 +201,8 @@ describe('the files the repository itself launches are entry points', () => {
   });
 
   it('an ENTRYPOINT of one stage is not read with the CMD of another', () => {
-    const r = reach({ 'src/main.ts': READ_AT_TOP, 'Dockerfile': 'FROM node:22 AS build\nENTRYPOINT ["node"]\nFROM node:22\nCMD ["dist/main.js"]\n' });
+    // A `node` image would run a script CMD itself (its own entrypoint), so the later stage is another image.
+    const r = reach({ 'src/main.ts': READ_AT_TOP, 'Dockerfile': 'FROM node:22 AS build\nENTRYPOINT ["node"]\nFROM alpine:3\nCMD ["dist/main.js"]\n' });
     expect(r.launched).toEqual([]);
   });
 
@@ -209,10 +212,73 @@ describe('the files the repository itself launches are entry points', () => {
     expect(r.uncomposed).toEqual(['src/main.ts']);
   });
 
+  // #6273 blind P2: forms the first pattern did not recognise, so they reached neither `launched` nor `unresolved`.
+  it.each([
+    ['a ./ prefix', { 'package.json': JSON.stringify({ scripts: { start: 'node ./dist/main.js' } }) }],
+    ['an absolute path in the image', { 'Dockerfile': 'FROM node:22\nCMD ["node", "/app/dist/main.js"]\n' }],
+    ['`node .`, through package.json `main`', { 'package.json': JSON.stringify({ main: 'dist/main.js', scripts: { start: 'node .' } }) }],
+    ['a path with no extension', { 'package.json': JSON.stringify({ scripts: { start: 'node dist/main' } }) }],
+    ['a compose block sequence', { 'compose.yaml': 'services:\n  api:\n    command:\n      - node\n      - "dist/main.js"\n' }],
+    ['a script CMD on a node image, which runs it with node', { 'Dockerfile': 'FROM node:22-alpine\nCMD ["dist/main.js"]\n' }],
+    ['a stage that inherits an earlier stage\'s ENTRYPOINT', { 'Dockerfile': 'FROM node:22 AS base\nENTRYPOINT ["node"]\nFROM base\nCMD ["dist/main.js"]\n' }],
+  ])('%s launches its file', (_, files) => {
+    const r = reach({ 'src/main.ts': READ_AT_TOP, ...files });
+    expect(r.unresolved).toEqual([]);
+    expect(r.launched).toEqual(['src/main.ts']);
+    expect(r.uncomposed).toEqual(['src/main.ts']);
+  });
+
+  it('a path under a root the check cannot know is matched by its longest tail, from the root or beside the launcher', () => {
+    const r = reach({
+      'src/main.ts': READ_AT_TOP,
+      'src/tools/a.ts': READ_AT_TOP,
+      'src/tools/b.ts': READ_AT_TOP,
+      'scripts/lane/helper.mjs': 'console.log(1);\n',
+      'scripts/lane/run.sh': '#!/bin/sh\nhere=$(cd "$(dirname "$0")" && pwd)\nnode "$here/helper.mjs"\nnode "$(dirname -- "$0")/helper.mjs" --x\nnode "${ROOT}/src/tools/a.ts"\n',
+      'scripts/lane/compose.yaml': 'services:\n  m:\n    command: [node, /mock/helper.mjs]\n    volumes:\n      - ./helper.mjs:/mock/helper.mjs:ro\n',
+      'Dockerfile': 'FROM node:22\nWORKDIR /app\nCMD ["node", "/app/src/tools/b.ts"]\n',
+      'package.json': JSON.stringify({ scripts: { start: 'node $ROOT/dist/main.js' } }),
+    });
+    expect(r.unresolved).toEqual([]);
+    expect(r.launched).toEqual(['scripts/lane/helper.mjs', 'src/main.ts', 'src/tools/a.ts', 'src/tools/b.ts']);
+  });
+
+  it('a launch the check cannot resolve is named as unresolved: a variable, a path outside the tree, `node .` with no `main`', () => {
+    const r = reach({
+      'package.json': JSON.stringify({ scripts: { here: 'node .', var: 'node --enable-source-maps "$ENTRY"', away: 'node /opt/other/run.js' } }),
+    });
+    expect(r.launched).toEqual([]);
+    expect(r.unresolved).toEqual([
+      { surface: 'package.json', target: '.' },
+      { surface: 'package.json', target: '$ENTRY' },
+      { surface: 'package.json', target: '/opt/other/run.js' },
+    ]);
+  });
+
+  it('what is no launch of a file is not read as one: an inline script, a version query, a word in prose', () => {
+    const r = reach({
+      'Dockerfile': 'FROM node:22\nHEALTHCHECK CMD ["node", "-e", "fetch(\'http://x/ready\')"]\n',
+      'package.json': JSON.stringify({ scripts: { v: 'node --version', p: 'node -p 1+1' } }),
+      '.github/workflows/x.yml': 'jobs:\n  t:\n    name: set up node 22\n    steps:\n      - uses: actions/setup-node@v4\n        with:\n          node-version: 22\n',
+    });
+    expect(r.launched).toEqual([]);
+    expect(r.unresolved).toEqual([]);
+  });
+
   it('a launch target that names no file of the tree is returned, not dropped', () => {
     const r = reach({ 'package.json': JSON.stringify({ scripts: { start: 'node dist/gone.js', tool: 'tsx scripts/missing.ts' } }) });
     expect(r.launched).toEqual([]);
     expect(r.unresolved).toEqual([{ surface: 'package.json', target: 'dist/gone.js' }, { surface: 'package.json', target: 'scripts/missing.ts' }]);
+  });
+});
+
+describe('the real tree', () => {
+  // The one test that reads the real tree, and it reads only the launch surfaces: if the server's own entry stopped
+  // being read off them, every launch form the check depends on would be in doubt, and no fixture would show it.
+  it('launches the server\'s entry, src/composition/index.ts', () => {
+    const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
+    const { launched } = launchedFiles(root, { has: (f: string) => existsSync(join(root, f)) });
+    expect([...launched]).toContain('src/composition/index.ts');
   });
 });
 
