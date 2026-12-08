@@ -41,7 +41,7 @@ import { resolveOrgRef } from '../../../auth/lib/entityRef/orgRef.js';
 import { resolveUserRef } from '../../../auth/lib/entityRef/userRef.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { jsonOrDbNull } from '../../../core/lib/nodeRevisionSnapshot.js';
-import { reclaimTombstonedMemory } from '../questions/memoryContainment.js';
+import { reclaimTombstonedMemory } from '../../../core/lib/memoryRemoval.js';
 import { deriveSlugFromName } from '../../../../shared/lib/urn.js';
 import { derivedSlugBase, isUrnUniqueViolationOf, nextFreeDerivedSlug, retryDerivedSlugRace } from '../../../core/lib/derivedSlug.js';
 import { agentTakenAmong } from '../derivedSlugProbes.js';
