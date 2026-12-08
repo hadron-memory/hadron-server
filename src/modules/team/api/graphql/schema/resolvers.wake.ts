@@ -26,7 +26,7 @@ import { computeDueWakes } from '../../../lib/tickers/dueWakes.js';
 import { acknowledgeWakes } from '../../../lib/tickers/acknowledge.js';
 import { recordHostDeliveryAck } from '../../../lib/agentTasks/hostDelivery.js';
 import type { WakeProof } from '../../../lib/tickers/wakeProof.js';
-import { liveCaller } from '../../../lib/tickers/liveCaller.js';
+import { liveCaller } from '../../../../auth/lib/auth/liveCaller.js';
 import { appKeyCaller, refuseSessionBound, requireKeyScope } from '../../../../platform/lib/appKeyScopes/scopes.js';
 import { lockAuthorityAnchors, type AuthorityAnchor } from '../../../../auth/lib/auth/authorityAnchors.js';
 import { legacyWakeKeyScope, authorizeLegacyWakeWorkers } from '../../../lib/tickers/wakeKeyScope.js';
