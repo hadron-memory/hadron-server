@@ -165,8 +165,18 @@ describe('a process that did not load the composition', () => {
       name: 'NeedsNotComposedError', slot: 'auth.organizationsOnceNamed',
     });
 
+    // The handle helpers that answer "no legal handle" for a refused candidate do not take this refusal for one:
+    // it reaches the caller under its own name (the e2e seed met it as "could not find a free handle").
+    expect(() => handles.sanitizeHandleSeed('Fine Name')).toThrow(fresh.NeedsNotComposedError);
+    await expect(handles.generateUniqueHandle(freshDb, { seeds: ['fine'] })).rejects.toMatchObject({ name: 'NeedsNotComposedError' });
+    // With no seed the generator checks its own random candidates: the same refusal, not "could not find a free handle".
+    await expect(handles.generateUniqueHandle(freshDb)).rejects.toMatchObject({ name: 'NeedsNotComposedError' });
+
     await import('../hooks.js');
     expect(fresh.needsComposed()).toBe(true);
+    expect(handles.sanitizeHandleSeed('Fine Name')).toBe('fine-name');
+    expect(handles.sanitizeHandleSeed('team.red')).toBe('team-red');
+    expect(await handles.generateUniqueHandle(freshDb, { seeds: [`${tag}-fine`] })).toMatch(new RegExp(`^${tag}-fine`));
     expect(handles.normalizeHandle(' Fine ')).toBe('fine');
     expect(refusalOf(() => handles.normalizeHandle('team.red')).code).toBe('USER_HANDLE_RESERVED_TEAM_PREFIX');
     await expect(orgs.resolveOrgRef(freshDb, `hrn:org:${tag}-nobody.example`)).rejects.toMatchObject({ name: 'OrganizationNotFoundError' });

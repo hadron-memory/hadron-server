@@ -1,4 +1,5 @@
 import { authNeeds } from '../needs.js';
+import { NeedsNotComposedError } from '../../../shared/lib/needs.js';
 /**
  * User-handle normalization (issue #325).
  *
@@ -117,7 +118,9 @@ export function sanitizeHandleSeed(input: string | null | undefined): string | n
     .replace(/[^a-z0-9]+$/, ''); // re-trim a trailing sep exposed by the slice
   try {
     return normalizeHandle(base);
-  } catch {
+  } catch (e) {
+    // "Not a legal handle" is the answer null stands for. A process that never loaded the composition is not that.
+    if (e instanceof NeedsNotComposedError) throw e;
     return null;
   }
 }
@@ -182,7 +185,8 @@ export async function generateUniqueHandle(
     let legal: string | null;
     try {
       legal = normalizeHandle(candidate);
-    } catch {
+    } catch (e) {
+      if (e instanceof NeedsNotComposedError) throw e;
       legal = null;
     }
     if (legal && !(await isHandleTaken(db, legal))) return legal;
