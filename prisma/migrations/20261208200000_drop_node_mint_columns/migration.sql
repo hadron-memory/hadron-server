@@ -14,13 +14,20 @@
 -- HDPRF refusal (gate, GAPS delta 4): refuses only while a view or rule, a trigger, or a function in public still
 -- reads a mint column (looked up in the catalog). It refuses nothing on data: Holger accepted the data loss. Boot
 -- then marks this migration rolled back and serves the schema that exists (the columns stay, which the new client
--- ignores). A function is matched on its body text: minted_at, minted_by_info, minted_rev_no and minted_hash name
--- only node columns; minted_by alone is not matched, because action_tickets.minted_by shares the name.
+-- ignores). A function in public is matched on its body text and refuses on any of the five names, minted_by
+-- included: action_tickets.minted_by shares that name, but no function reads either column today (none in a
+-- migration or prisma/*.sql), so the match is conservative and a function reading only nodes.minted_by cannot slip
+-- through (blind seat on #6277). A function reading action_tickets.minted_by would refuse too; rewrite it first.
+--
+-- Locks (blind seat on #6277): every table this file alters is locked up front, under the lock timeout, in the
+-- order the statements below would take them and in the mode they need: nodes, edges and comment_meta ACCESS
+-- EXCLUSIVE (column drop, ADD CONSTRAINT), then memories SHARE ROW EXCLUSIVE (its CREATE TRIGGER). A lock that is not granted in time
+-- (lock_not_available, 55P03) or a deadlock (40P01) is turned into the HDPRF refusal, so a busy table defers the
+-- migration to the next boot instead of stopping boot. Every later statement then runs on locks already held.
 --
 -- prisma/comment-invariants.sql is carried below in full and verbatim: this is its newest migration copy, and its
 -- first statement rewrites chk_nodes_comment_unapproved without the mint clause (the rest is unchanged and
--- idempotent). Constraints first, then the columns (ACCESS EXCLUSIVE on nodes), under a lock timeout so the drop
--- fails fast instead of queueing every request. The file ends with prisma/guard-search-path-invariants.sql verbatim, because
+-- idempotent). Constraints first, then the columns, on the locks taken at the top (see Locks). The file ends with prisma/guard-search-path-invariants.sql verbatim, because
 -- the comment invariants re-create four functions without their own SET search_path (#5096 rule). No explicit BEGIN/COMMIT: Prisma runs the file in one transaction,
 -- so SET LOCAL holds for it and an HDPRF refusal leaves nothing applied (#3770). Idempotent: a second run changes
 -- nothing.
@@ -33,6 +40,17 @@
 -- The records themselves come back only from the dump taken before this deploy (recorded on #6254).
 
 SET LOCAL lock_timeout = '10s';
+
+DO $$
+BEGIN
+  LOCK TABLE "nodes", "edges", "comment_meta" IN ACCESS EXCLUSIVE MODE;
+  LOCK TABLE "memories" IN SHARE ROW EXCLUSIVE MODE;
+EXCEPTION
+  WHEN lock_not_available OR deadlock_detected THEN
+    RAISE EXCEPTION 'refusing to drop the node mint columns: a table it alters is busy (%)', SQLSTATE
+      USING ERRCODE = 'HDPRF',
+            HINT = 'The next boot retries (#6254); nothing was applied.';
+END $$;
 
 DO $$
 DECLARE
@@ -57,11 +75,11 @@ BEGIN
         OR EXISTS (SELECT 1 FROM pg_depend d WHERE d.classid = 'pg_trigger'::regclass AND d.objid = t.oid
                      AND d.refobjid = t.tgrelid AND d.refobjsubid = a.attnum))
     UNION ALL
-    -- A function in public whose body names a node-only mint column.
+    -- A function in public whose body names a mint column (minted_by included, conservatively).
     SELECT 'function public.' || p.proname
     FROM pg_proc p
     JOIN pg_namespace n ON n.oid = p.pronamespace
-    WHERE n.nspname = 'public' AND p.prosrc ~ '\mminted_(at|by_info|rev_no|hash)\M'
+    WHERE n.nspname = 'public' AND p.prosrc ~ '\mminted_(at|by|by_info|rev_no|hash)\M'
   ) found;
   IF readers IS NOT NULL THEN
     RAISE EXCEPTION 'refusing to drop the node mint columns: still read by %', readers

@@ -12,10 +12,13 @@
  * - D2: the migration, replayed on a populated old shape (minted rows, a minted comment-free row, a plain row and an
  *   approved comment-free row), drops exactly the five columns and the mint constraint, rewrites the comment invariant,
  *   changes no other value, and a second run is a no-op.
- * - D3: the HDPRF preflight refuses when a view, a trigger or a public function still reads a mint column, and leaves
- *   the columns in place.
+ * - D3: the HDPRF preflight refuses when a view, a trigger or a public function still reads a mint column (a function
+ *   reading only minted_by included), and leaves the columns in place.
+ * - D4: a table the file alters that another session holds (lock timeout) is the HDPRF refusal, not a 55P03 that
+ *   would stop boot; the columns stay. Blind seat on #6277.
  */
 import { existsSync, readFileSync } from 'node:fs';
+import { Client } from 'pg';
 import { Prisma } from '../../../../generated/prisma/index.js';
 import { describe, expect, it } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
@@ -166,6 +169,8 @@ describe('#6254: the node mint columns are dropped', () => {
         FOR EACH ROW EXECUTE FUNCTION suppress_redundant_updates_trigger()`],
       ['a public function whose body names a mint column', `CREATE FUNCTION public.mint_reader_6254() RETURNS bigint LANGUAGE sql
         AS 'SELECT count(*) FROM pg_temp.nodes WHERE minted_rev_no IS NOT NULL'`],
+      ['a public function whose body names only minted_by', `CREATE FUNCTION public.mint_reader_6254() RETURNS bigint LANGUAGE sql
+        AS 'SELECT count(*) FROM pg_temp.nodes WHERE minted_by IS NOT NULL'`],
     ];
     for (const [what, ddl] of readers) {
       it(`refuses with HDPRF for ${what} and leaves the columns in place`, async () => {
@@ -186,6 +191,46 @@ describe('#6254: the node mint columns are dropped', () => {
           // Never commit the reader: the throw below rolls the whole transaction back.
           throw new Error('rollback');
         }, { timeout: 60_000 }).catch((e: Error) => { if (e.message !== 'rollback') throw e; });
+      });
+    }
+  });
+
+  describe('D4: a busy table is the HDPRF refusal, not a lock timeout that stops boot', () => {
+    // pg_temp.nodes is private to the test's session, so the held lock is on the other tables the file alters, each in a
+    // mode that conflicts with the one the file takes.
+    const held: Array<[string, string]> = [
+      ['edges', 'ACCESS SHARE'],
+      ['comment_meta', 'ACCESS SHARE'],
+      ['memories', 'ROW EXCLUSIVE'],
+    ];
+    for (const [table, mode] of held) {
+      it(`refuses with HDPRF while another session holds ${table} (${mode}) and leaves the columns in place`, async () => {
+        // A short timeout so the test does not wait the file's 10 s; the statement is otherwise the file's own.
+        const sql = readFileSync(migrationPath, 'utf8').replace(/SET LOCAL lock_timeout = '10s'/, "SET LOCAL lock_timeout = '200ms'");
+        expect(sql).toMatch(/lock_timeout = '200ms'/);
+        const holder = new Client({ connectionString: process.env.DATABASE_URL });
+        await holder.connect();
+        try {
+          await holder.query('BEGIN');
+          await holder.query(`LOCK TABLE public.${table} IN ${mode} MODE`);
+          await db.$transaction(async tx => {
+            await oldShape(tx);
+            await tx.$executeRawUnsafe('SAVEPOINT preflight');
+            let code: string | undefined;
+            try {
+              for (const statement of statements(sql)) await tx.$executeRawUnsafe(statement);
+            } catch (e) {
+              code = (e as { meta?: { code?: string } }).meta?.code ?? String(e);
+            }
+            expect(code, `the migration must refuse while ${table} is held`).toMatch(/HDPRF/);
+            await tx.$executeRawUnsafe('ROLLBACK TO SAVEPOINT preflight');
+            expect(await tempMintColumns(tx)).toEqual([...DROPPED].sort());
+            throw new Error('rollback');
+          }, { timeout: 60_000 }).catch((e: Error) => { if (e.message !== 'rollback') throw e; });
+        } finally {
+          await holder.query('ROLLBACK').catch(() => undefined);
+          await holder.end();
+        }
       });
     }
   });
