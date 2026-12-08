@@ -444,7 +444,6 @@ describe('approvals on an encrypted memory (#1591)', () => {
   it('ignores retained records in encrypted status and both approval filter paths', async () => {
     const n = await node('retained');
     await approve(n.id);
-    await db.node.update({where:{id:n.id},data:{mintedAt:new Date(),mintedHash:'retained',mintedRevNo:1,mintedBy:admin.id}});
     await db.node.update({where:{id:n.id},data:{properties:{marker:'yes'}}});
     await db.memory.update({where:{id:memory.id},data:{isEncrypted:true,vectorIndexEnabled:false}});
     const row = await db.node.findUniqueOrThrow({where:{id:n.id}});

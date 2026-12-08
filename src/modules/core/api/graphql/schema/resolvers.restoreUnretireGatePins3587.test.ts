@@ -45,8 +45,6 @@ let orgId: string;
 let agentId: string;
 let memoryId: string;
 
-const MINT = new Date('2026-01-01T00:00:00Z');
-const mintedFields = { mintedAt: MINT, mintedByInfo: 'backfill' };
 const mk = (loc: string, extra: Record<string, unknown> = {}) =>
   db.node.create({ data: { id: generateId(), memoryId, loc, name: loc, nodeType: 'system', content: `c ${loc}`, tags: [], ...extra } as any });
 const rowOf = (loc: string) => db.node.findFirstOrThrow({ where: { memoryId, loc } });
@@ -87,7 +85,7 @@ describe('#3587 P8 — concealment for a readable, non-ADMIN caller', () => {
     // Precondition: the reader passes the Agent read gate (it is not refused as absent).
     expect((await (resolvers.Query as any).agent({}, { ref: agentId }, rctx))?.id).toBe(agentId);
 
-    await mk('specs:z', mintedFields);
+    await mk('specs:z');
     await mk('notes:plain');
     const rev = await save();
     // Harmless first: nothing in the snapshot would un-retire anything.
@@ -212,16 +210,16 @@ describe('#3587 D5 — a competing `revisions` insert that takes no `revisions` 
 describe('#3587 scope — what the rule leaves alone', () => {
 
 
-  it('restoreNode revives a tombstoned minted retired spec as it is, still retired (not a door of this rule)', async () => {
-    const spec = await mk('specs:t', { ...mintedFields, tags: ['superseded'], deletedAt: new Date() });
+  it('restoreNode revives a tombstoned retired spec as it is, still retired (not a door of this rule)', async () => {
+    const spec = await mk('specs:t', { tags: ['superseded'], deletedAt: new Date() });
     await (resolvers.Mutation as any).restoreNode({}, { nodeRef: spec.id }, ctx);
     const row = await rowOf('specs:t');
     expect(row.deletedAt).toBeNull();
     expect(row.tags).toEqual(['superseded']);
   });
 
-  it('restoreNodeRevision may still put back a minted spec\'s pre-retirement tags (cor:spc:010:02 stated limit, ruling 0220 Q5)', async () => {
-    const spec = await mk('specs:h', mintedFields);
+  it('restoreNodeRevision may still put back a spec\'s pre-retirement tags (cor:spc:010:02 stated limit, ruling 0220 Q5)', async () => {
+    const spec = await mk('specs:h');
     await M.updateNode({}, { input: { ref: spec.id, content: 'second' } }, ctx);
     const first = await db.nodeRevision.findFirstOrThrow({ where: { nodeId: spec.id }, orderBy: { revNo: 'asc' } });
     await M.updateNode({}, { input: { ref: spec.id, tags: ['superseded'] } }, ctx);

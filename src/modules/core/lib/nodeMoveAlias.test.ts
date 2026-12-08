@@ -28,11 +28,9 @@ const graphCtx = (userId = mover.id): Context => ({ db, userId, roles: userId ==
 const mcpAuth = (userId = mover.id): AuthContext => ({
   userId, roles: userId === mover.id ? ['ADMIN'] : [], clientId: `user:${userId}`,
 });
-// Retain historic mint records while exercising old aliases.
 const createNode = (memoryId: string, loc: string) => db.node.create({
   data: {
     id: generateId(), memoryId, loc, name: loc, content: `body of ${loc}`,
-    mintedAt: new Date(), mintedByInfo: 'test',
   },
 });
 const aliasesFor = (id: string) => db.urnAlias.findMany({

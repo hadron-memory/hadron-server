@@ -108,7 +108,6 @@ async function buildFixture() {
   await approve('fx:110:04');
   const retired = await db.node.findFirstOrThrow({ where: { memoryId: draft.id, loc: 'fx:110:04' } });
   const successor = await db.node.findFirstOrThrow({ where: { memoryId: draft.id, loc: 'fx:110:03' } });
-  await db.node.update({ where: { id: retired.id }, data: { mintedAt: new Date('2026-11-01T00:00:00Z'), mintedRevNo: 1, mintedHash: 'h', mintedByInfo: 't' } });
   await db.edge.create({ data: { memoryId: draft.id, sourceId: retired.id, targetId: successor.id, loc: `${retired.id}:superseded-by:fx:110:03`, name: 'superseded-by' } });
   return { secret };
 }
@@ -371,11 +370,10 @@ describe('includes (acceptance 6)', () => {
 });
 
 describe('approval and mint records (acceptance 7)', () => {
-  it('keeps approval, and a historical mint record reaches neither the entries nor the text (#6253)', async () => {
+  it('keeps approval, and no mint status reaches the entries or the text (#6253)', async () => {
     await spec('rec:1', 'Feature: Records', 'root');
     await spec('rec:1:01', 'Rule: Backfilled', body('Rule: Backfilled', 'b'));
     await approve('rec:1:01');
-    await db.node.updateMany({ where: { memoryId: draft.id, loc: 'rec:1:01' }, data: { mintedAt: new Date('2026-10-01T00:00:00Z'), mintedByInfo: 'backfill', mintedRevNo: null, mintedHash: null } });
     const doc = await read('rec:1');
     const e = doc.entries.find((x) => x.loc === 'rec:1:01')!;
     expect(e.approvalStatus).toMatchObject({ state: 'APPROVED', approval: { revision: 1 } });

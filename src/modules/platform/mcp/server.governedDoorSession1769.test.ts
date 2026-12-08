@@ -85,13 +85,12 @@ describe('#1769 governed doors admit only the fields they advertise', () => {
     const loc = 'door:allowlist';
     const text = await mcp.callToolText('hadron_create_review', {
       urn: urn(loc), name: loc, session: sessionId,
-      revSeq: 99, approvalHash: 'forged', createdBy: 'forged', mintedHash: 'forged', notAColumn: 'x',
+      revSeq: 99, approvalHash: 'forged', createdBy: 'forged', notAColumn: 'x',
     });
     expect(text).toMatch(/created/);
     const node = await row(loc);
     expect(node.revSeq).not.toBe(99);
     expect(node.approvalHash).toBeNull();
-    expect(node.mintedHash).toBeNull();
     expect(node.createdBy).not.toBe('forged');
   });
 
@@ -114,14 +113,13 @@ describe('#1769 forged columns through the UPDATE doors (writeNodeCore update pa
     const before = await row(loc);
     const text = await mcp.callToolText(update, {
       urn: urn(loc), content: 'edited', session: sessionId,
-      revSeq: 99, approvalHash: 'forged', mintedHash: 'forged', createdBy: 'forged', createdByWorkerId: 'forged', notAColumn: 'x',
+      revSeq: 99, approvalHash: 'forged', createdBy: 'forged', createdByWorkerId: 'forged', notAColumn: 'x',
     });
     expect(text).toMatch(/updated/);
     const after = await row(loc);
     expect(after.content).toBe('edited');
     expect(after.revSeq).not.toBe(99);
     expect(after.approvalHash).toBeNull();
-    expect(after.mintedHash).toBeNull();
     expect(after.createdBy).toBe(before.createdBy);
     expect(after.createdByWorkerId).toBe(before.createdByWorkerId);
   });

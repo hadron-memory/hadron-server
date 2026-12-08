@@ -1,6 +1,6 @@
 /**
  * #6253 (remove minting, slice 3): the mint fields leave the GraphQL schema and resolvers. The five `nodes`
- * mint columns and their rows stay until slice 4 (#6254).
+ * mint columns left in slice 4 (#6254).
  *
  * 1. Schema diff: main's coordinates at 12a439c9ca (frozen in `__fixtures__/`) minus the live schema's are
  *    EXACTLY the removed names below, so nothing else leaves by accident (gate delta 3). A later issue that
@@ -8,19 +8,13 @@
  * 2. An older installed client that still selects a removed field gets a GraphQL validation error.
  * 3. Done-when grep (gate delta 5) over `typeDefs.ts` and every `src/**\/*.graphql`, plus the readers the
  *    inventory names (`mintedSql`, the render `Mint:` line).
- * 4. Persisted state (gate delta 4): a node whose mint columns are set reads, filters and updates as any other,
- *    and the columns are left as they were.
  */
 import { readFile, readdir } from 'node:fs/promises';
 import { dirname, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildSchema, parse, validate } from 'graphql';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { typeDefs } from '../api/graphql/schema/typeDefs.js';
-import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
-import { db } from '../../shared/integrations/db/client.js';
-import { cleanDb, seedRootNode } from '../../shared/test/helpers.js';
-import { generateId } from '../../shared/lib/id.js';
 import { schemaCoordinates } from './schemaCoordinates6253.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -131,38 +125,5 @@ describe('#6253 the mint fields leave the schema', () => {
     const render = await readFile(resolve(srcRoot, 'modules/specs/lib/specDocument/render.ts'), 'utf8');
     if (/\bminted\b|Mint:/.test(render)) offenders.push('modules/specs/lib/specDocument/render.ts');
     expect(offenders).toEqual([]);
-  });
-});
-
-describe('#6253 the mint columns stay, unread by the schema', () => {
-  let admin: { id: string };
-  let memory: { id: string };
-  const as = (): Context => ({ db, userId: admin.id, roles: [] });
-  const minted = { mintedAt: new Date('2026-10-01T00:00:00.000Z'), mintedBy: 'u-historic', mintedByInfo: 'backfill', mintedRevNo: 1, mintedHash: 'h-historic' };
-
-  beforeEach(async () => {
-    await cleanDb(db);
-    const org = await db.organization.create({ data: { id: generateId(), name: 'Mint Columns Org', urn: 'mintcols6253.example' } });
-    admin = await db.user.create({ data: { githubId: 625301, githubUsername: 'mintcols-admin', handle: 'mintcols-admin', roles: [] } });
-    await db.orgMember.create({ data: { organizationId: org.id, userId: admin.id, role: 'ADMIN' } });
-    memory = await resolvers.Mutation.createMemory(null, { orgRef: org.id, name: 'specs' }, as());
-    await seedRootNode(db, memory.id, 'specs');
-  });
-
-  it('reads, finds and updates a node that carries a historical mint record, and leaves the record alone', async () => {
-    const node = await db.node.create({ data: {
-      id: generateId(), memoryId: memory.id, loc: 'cols:010', name: 'cols:010', content: 'Historic body.', nodeType: 'info', ...minted,
-    } });
-
-    const read = await resolvers.Query.node(null, { ref: node.id }, as());
-    expect(read?.id).toBe(node.id);
-
-    const found = await resolvers.Query.findNodes(null, { filter: { memoryRefs: [memory.id], locPrefix: 'cols' } }, as());
-    expect(found.hits.map((hit: { node: { id: string } }) => hit.node.id)).toContain(node.id);
-
-    await resolvers.Mutation.updateNode(null, { input: { ref: node.id, content: 'Edited body.' } }, as());
-    const after = await db.node.findUniqueOrThrow({ where: { id: node.id } });
-    expect(after.content).toBe('Edited body.');
-    expect({ mintedAt: after.mintedAt, mintedBy: after.mintedBy, mintedByInfo: after.mintedByInfo, mintedRevNo: after.mintedRevNo, mintedHash: after.mintedHash }).toEqual(minted);
   });
 });

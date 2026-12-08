@@ -19,7 +19,7 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { GraphQLError } from 'graphql';
 import { db } from '../../../../../shared/integrations/db/client.js';
-import { cleanDb, createMintMarker } from '../../../../../shared/test/helpers.js';
+import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import {
@@ -272,7 +272,7 @@ describe('#949 — audit + repair of an already-broken row', () => {
     expect(await findSystemMemoryOwnerMismatches(db)).toEqual([]);
   });
 
-  it('#6252 reclaims a tombstone with a historical mint record', async () => {
+  it('#6252 reclaims a tombstone holding a spec node', async () => {
     const { agent, foreignSys } = await makeMismatch();
     const corpus = await db.memory.create({
       data: {
@@ -280,8 +280,6 @@ describe('#949 — audit + repair of an already-broken row', () => {
         class: 'knowledge', deletedAt: new Date(),
       },
     });
-    const mintedAt = new Date(Date.now() - 60_000);
-    await createMintMarker(db, corpus.id, { mintedAt });
     await db.node.create({ data: { id: generateId(), memoryId: corpus.id, loc: 'pas:010', name: 'pas:010', tags: ['spec'] } });
     await M.repairAgentSystemMemory(null, { agentRef: agent.id }, ctx(platformAdmin.id, ['ADMIN']));
     expect(await db.memory.findUnique({ where: { id: corpus.id } })).toBeNull();
