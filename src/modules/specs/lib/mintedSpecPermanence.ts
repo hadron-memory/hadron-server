@@ -19,8 +19,9 @@
  * There is NO cutoff: a mint record protects whenever it was written (Holger,
  * 2026-12-07: "What was minted is still minted"). An organization that minted
  * while the rule was off and does not want those specs held removes their
- * mint records first, with `scripts/db/unmint-organization.ts` (Hadron's own
- * organization does, by the same ruling).
+ * mint records first, with the hand-run script of hadron-server#6247
+ * (`scripts/db/unmint-organization.ts`, not in the tree before that pull
+ * request merges). Hadron's own organization does, by the same ruling (#6249).
  *
  * The mint record is the node's own, so it travels with the node (a
  * cross-memory move, mergeMemories) and the protection with it. A re-mint

@@ -1604,8 +1604,9 @@ model Node {
   /// approval hash; both are null for nodes backfilled as minted by the #1591
   /// migration, whose minted revision is unknown. `mintedBy` is a User.id (no
   /// FK, like `approvedBy`), else `mintedByInfo` holds the principal
-  /// ("backfill" for the migration). Minting protects nothing by itself
-  /// (Holger, 2026-10-01: no minted-spec permanence for now).
+  /// ("backfill" for the migration). A spec that carries its own mint record
+  /// is permanent (#6210, per node); a mint record on any other node protects
+  /// nothing.
   /// chk_node_mint_complete.
   mintedAt            DateTime?           @map("minted_at")
   mintedBy            String?             @map("minted_by")

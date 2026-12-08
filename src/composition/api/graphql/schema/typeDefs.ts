@@ -2655,7 +2655,7 @@ export const typeDefs = `#graphql
     hash: String!
   }
 
-  "#1591 — whether a node is minted, and the record of it. Encrypted memories read not-minted with all record fields null; not-applicable is distinguished by approvalStatus. Minting protects nothing by itself (permanence is off for now)."
+  "#1591 — whether a node is minted, and the record of it. Encrypted memories read not-minted with all record fields null; not-applicable is distinguished by approvalStatus. A minted spec (a node with the spec tag or a spec role that carries its own mint record) is permanent: deleting it, overwriting it, moving it out of its memory, merging it away or removing its spec marker is refused with SPEC_MINTED_PERMANENT (#6210). A mint record on a node that is not a spec protects nothing, and an unminted spec in the same memory stays a draft."
   type NodeMintStatus {
     minted: Boolean!
     mintedAt: DateTime
@@ -14146,8 +14146,11 @@ export const typeDefs = `#graphql
     writer of the memory. memoryRef accepts the ID or URN. A real run holds
     every write to the memory off while it checks and stamps, and refuses
     SPEC_CORPUS_BUSY (retryable) if a write is already in flight. Encrypted
-    memories are refused (SPEC_CORPUS_ENCRYPTED_UNSUPPORTED). Minting protects
-    nothing by itself: minted-spec permanence (#1468) is switched off for now.
+    memories are refused (SPEC_CORPUS_ENCRYPTED_UNSUPPORTED). Each spec this
+    mints is permanent from then on (#6210): deleting it, overwriting it,
+    moving it out of the memory, merging it away or removing its spec marker
+    is refused with SPEC_MINTED_PERMANENT. The rule is per node: a mint record
+    on a node that is not a spec protects nothing.
     """
     mintMemoryNodes(memoryRef: ID!, dryRun: Boolean): SpecCorpusMintReport!
     "#1448, generalized by #1591 — the same operation as mintMemoryNodes, kept under its original name."

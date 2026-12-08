@@ -237,7 +237,23 @@ describe('#1468 — mergeNodes, moves and extract', () => {
       urn: `hrn:node:${draft.urn}:incoming`, targetUrn: `hrn:node:${minted.urn}:pas:010`, overwrite: true,
     });
     expect(text).toMatch(/^\[spec_minted_permanent\]/);
+    expect(text).toContain('Refused to overwrite: "pas:010" is a minted spec');
     expect(await db.node.findUniqueOrThrow({ where: { id: spec.id } })).toMatchObject({ loc: 'pas:010', deletedAt: null });
+    expect(await db.node.findUniqueOrThrow({ where: { id: incoming.id } })).toMatchObject({ memoryId: draft.id, loc: 'incoming' });
+  });
+
+  // #6216 review (local F3): the helper re-keys a tombstoned occupant to its archive address before the guard reads
+  // it. The refusal names the citation the caller asked for, never that archive address.
+  it('MCP hadron_move_node(overwrite) onto a tombstoned minted spec is refused and names the citation, not the archive address', async () => {
+    const tomb = await node(minted.id, 'pas:020', { tags: ['spec'], deletedAt: new Date(Date.now() + 1000) });
+    const incoming = await node(draft.id, 'incoming');
+    const text = await createTestableMcpServer(auth()).callToolText('hadron_move_node', {
+      urn: `hrn:node:${draft.urn}:incoming`, targetUrn: `hrn:node:${minted.urn}:pas:020`, overwrite: true,
+    });
+    expect(text).toMatch(/^\[spec_minted_permanent\]/);
+    expect(text).toContain('Refused to overwrite: "pas:020" is a minted spec');
+    expect(text).not.toContain('__deleted');
+    expect(await db.node.findUniqueOrThrow({ where: { id: tomb.id } })).toMatchObject({ loc: 'pas:020' });
     expect(await db.node.findUniqueOrThrow({ where: { id: incoming.id } })).toMatchObject({ memoryId: draft.id, loc: 'incoming' });
   });
 
@@ -446,6 +462,17 @@ describe('#1468 — whole-corpus removal', () => {
     expect(await db.memory.findUnique({ where: { id: dead.id } })).not.toBeNull();
   });
 
+  // #6216 review (security P3): a hard removal erases tombstones too, so a spec deleted AFTER its mint still holds
+  // the memory. Without it, the reclaim would silently erase the minted spec's last row.
+  it('createMemory refuses to reclaim a deleted corpus whose only minted spec is a tombstone deleted after its mint', async () => {
+    const dead = await memory('reuse', { mintedAt: new Date(), deletedAt: new Date() });
+    const tomb = await node(dead.id, 'pas:010', { tags: ['spec'], deletedAt: new Date(Date.now() + 1000) });
+    await expect(resolvers.Mutation.createMemory({}, { orgRef: org.id, name: 'reuse', slug: 'reuse' } as never, ctx()))
+      .rejects.toSatisfy(refusedPermanent);
+    expect(await db.memory.findUnique({ where: { id: dead.id } })).not.toBeNull();
+    expect(await db.node.findUnique({ where: { id: tomb.id } })).not.toBeNull();
+  });
+
   it('control: createMemory still reclaims a deleted draft corpus', async () => {
     const dead = await memory('reuse', { deletedAt: new Date() });
     await node(dead.id, 'pas:010', { tags: ['spec'] });
@@ -478,6 +505,31 @@ describe('#1468 — cascades: App reclaim, account erasure, anonymous expiry', (
     expect(derived).toMatchObject({ urn: `${org.urn}:suite-2` });
     expect(await db.app.findUnique({ where: { id: retired.id } })).not.toBeNull();
     expect(await db.memory.findUnique({ where: { id: appMem.id } })).not.toBeNull();
+  });
+
+  // #6216 review (local F2): the SECOND reclaim call, for an App installed as a dependency. Installing the suite
+  // cascades to its required import; the import's App address is held by a deleted App whose memory has a minted spec.
+  it('createApp refuses when installing a dependency would reclaim a deleted App whose cascade would erase a minted corpus', async () => {
+    const suite = await agent('bundle');
+    const dep = await agent('dep');
+    await db.agentOrgGrant.create({ data: { orgId: org.id, agentId: dep.id, activatedAt: new Date() } });
+    await db.agentImport.create({ data: {
+      parentAgentId: suite.id, importedAgentId: dep.id, position: 100, required: true, agentOrgGrantOrgId: org.id, agentOrgGrantAgentId: dep.id,
+    } });
+    const retiredDep = await db.app.create({
+      data: { id: generateId(), organizationId: org.id, name: 'Dep', urn: `${org.urn}:dep`, deletedAt: new Date() },
+    });
+    const depMem = await db.memory.create({
+      data: { id: generateId(), organizationId: org.id, appId: retiredDep.id, urn: `${org.urn}:dep-mem`, name: 'dep-mem', class: 'app' },
+    });
+    await marker(depMem.id, 'dep-mem:mint-marker', new Date());
+    await node(depMem.id, 'pas:010', { tags: ['spec'] });
+    await expect(resolvers.Mutation.createApp({}, { orgRef: org.id, agentRef: suite.id, name: 'Bundle' } as never, ctx()))
+      .rejects.toSatisfy(refusedPermanent);
+    expect(await db.app.findUnique({ where: { id: retiredDep.id } })).not.toBeNull();
+    expect(await db.memory.findUnique({ where: { id: depMem.id } })).not.toBeNull();
+    expect(await db.node.count({ where: { memoryId: depMem.id, loc: 'pas:010' } })).toBe(1);
+
   });
 
   it('account erasure refuses while the user owns a minted corpus holding a spec, naming the handoff', async () => {

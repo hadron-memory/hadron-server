@@ -122,7 +122,7 @@ import { foreignEdgeMemoryIds } from '../../modules/core/lib/foreignEdgeMemories
 import { acquireLockSet, ancestorLocs, lockAncestorsForCreate, lockLocForWrite, lockNodeForDelete } from '../../modules/core/lib/nodeSubtreeLock.js';
 import { createChatbotContainers, missingChatbotContainers } from '../../modules/chatbot/lib/chatbotAncestors.js';
 import { lockMemoryForChannelChange } from '../../modules/platform/lib/channels.js';
-import { assertNoMintedSpecRemoval, assertNoMintedSpecUnmark, SPEC_MINTED_PERMANENT } from '../../modules/specs/lib/mintedSpecPermanence.js';
+import { assertNoMintedSpecRemoval, assertNoMintedSpecUnmark, lockMintedSpecsIn, mintedSpecRemovalError, SPEC_MINTED_PERMANENT } from '../../modules/specs/lib/mintedSpecPermanence.js';
 import { governedAmong, governedRemovalError, lockGovernedRowsIn, lockRemovalRows } from '../../modules/core/lib/governedRemoval.js';
 import { escapePrismaLikePattern } from '../../modules/core/lib/literalLocPrefix.js';
 import {
@@ -7558,13 +7558,15 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
               // #1468 — evicting the destination occupant removes it from its
               // corpus and hands its citation to another node: refused for a
               // minted spec. Checked AFTER the helper on purpose: it already holds
-              // the occupant row (the eviction update) and the destination memory
-              // FOR NO KEY UPDATE, so the guard takes nothing new; checking first
-              // would take that memory FOR SHARE and then upgrade it inside the
-              // helper, the deadlock its header warns about. A refusal rolls the
-              // whole transaction back.
+              // the occupant row (the eviction update), so the per-node guard
+              // (#6210) takes no lock the transaction does not have. A refusal
+              // rolls the whole transaction back.
               if (existingTarget) {
-                await assertNoMintedSpecRemoval(tx, toMemory.id, [existingTarget.id], 'overwrite');
+                // The helper has re-keyed the evicted occupant by now, so the row's own loc is its
+                // archive address. The refusal names the citation the caller asked to overwrite.
+                if ((await lockMintedSpecsIn(tx, toMemory.id, [existingTarget.id])).length > 0) {
+                  throw mintedSpecRemovalError(toMemory.id, [existingTarget.loc], 'overwrite');
+                }
                 // #1641 §3.2 — evicting a question would delete it.
                 await refuseQuestionFamily(tx, [existingTarget.id], 'Overwriting this node');
                 // Evicting a live occupant is a removal: a governed occupant is

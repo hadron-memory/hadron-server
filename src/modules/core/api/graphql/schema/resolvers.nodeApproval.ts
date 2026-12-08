@@ -656,8 +656,9 @@ async function fenceCorpusForMint(tx: Prisma.TransactionClient, memoryId: string
  * By any writer of the memory ({@link mayMintNodes}, ruling 2a). The check and
  * the stamp run inside {@link fenceCorpusForMint}, so no write lands between
  * the report and the mint, and each node is stamped with the revision and
- * approval hash the check just accepted. A dry run only reads. Minting
- * protects nothing by itself (#1591 permanence ruling).
+ * approval hash the check just accepted. A dry run only reads. Each spec it
+ * mints is permanent from then on (#6210, `SPEC_MINTED_PERMANENT`); a mint
+ * record on a node that is not a spec protects nothing.
  *
  * @throws GraphQLError `SPEC_CORPUS_BUSY` (retryable) when a node of the
  *   memory stays locked by an in-flight write.

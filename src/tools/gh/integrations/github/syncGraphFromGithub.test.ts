@@ -2519,6 +2519,34 @@ describe('#1330 — strict sub-roles through git sync', () => {
     expect(await db.node.findUniqueOrThrow({ where: { id: bId } })).toMatchObject({ loc: 'dest' });
   });
 
+  // #6210 (QDW; blind review of #6216): the line that says a minted spec was removed is written after commit. Here the
+  // first attempt prunes the spec and then rolls back (a deferred file left a parked row), and the rerun prunes it
+  // for good: one line, not two.
+  it('a minted spec pruned by an attempt that rolls back is reported once, by the attempt that commits (#6210)', async () => {
+    await rules({ role: 'doc', strictSubRoles: true });
+    const { bId } = await seedSwap();
+    frontmatter('dest', { id: bId, name: 'B' });
+    frontmatter('r', { name: 'R', role: 'doc.unknown' });
+    const specId = generateId();
+    await db.node.create({ data: {
+      id: specId, memoryId: dbGraphId, loc: 'pas:010', name: 'spec', tags: ['spec'], ownerRepo: 'test/repo', mintedAt: new Date(), mintedByInfo: 'test',
+    } });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      await raceLateRow(async () => {
+        const id = generateId();
+        await db.node.create({ data: { id, memoryId: dbGraphId, loc: 'dest', name: 'Late', ownerRepo: 'test/repo' } });
+        return id;
+      });
+      expect(await db.node.findUnique({ where: { id: specId } })).toBeNull();
+      const lines = warn.mock.calls.map((c) => String(c[0])).filter((l) => l.includes('minted spec(s) whose file is gone'));
+      expect(lines).toHaveLength(1);
+      expect(lines[0]).toMatch(/removed 1 minted spec\(s\) .*: pas:010$/);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
   it('a later file DEFERRED for a late occupant cannot leave an earlier move\'s parked occupant committed (#1411 review)', async () => {
     await rules({ role: 'doc', strictSubRoles: true });
     const { aId, bId } = await seedSwap();

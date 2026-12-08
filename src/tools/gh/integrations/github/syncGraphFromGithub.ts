@@ -628,6 +628,9 @@ const syncGraphFromGithubAsSystem = async (
     // reconciled after commit (the transaction holds the rulebook lock, so it
     // must not wait on other memories' rows).
     let pendingSourceMemories: string[] = [];
+    // #6210 (QDW) — the minted specs the repo-wins prune removed, reported after commit: an attempt that rolls back
+    // removed nothing, so it must not say it did.
+    let prunedMintedSpecLocs: string[] = [];
     let correctionCheckCompleted = false;
     for (;;) {
     // Every accumulator restarts with the attempt: a rolled-back attempt
@@ -637,6 +640,7 @@ const syncGraphFromGithubAsSystem = async (
       acc.length = 0;
     }
     pendingSourceMemories = [];
+    prunedMintedSpecLocs = [];
     correctionCheckCompleted = false;
     // #5015 — the live nodes this attempt adds (inserts; an update never revives a tombstone) and removes (the cleanup's
     // hard delete of live rows and of their live comment threads).
@@ -1564,7 +1568,7 @@ const syncGraphFromGithubAsSystem = async (
         // author's content and the repo wins. Only this automatic cleanup
         // removes one; the direct doors keep refusing `SPEC_MINTED_PERMANENT`,
         // and the two guards above (a move onto a minted occupant, a minted
-        // spec is never parked) are unchanged. The removal is logged below.
+        // spec is never parked) are unchanged. The removal is logged after commit.
         // #1568 (Codex P1 / Copilot on #1575): never delete at an unreadable
         // file's loc. The refusal above covers rows that existed when it ran;
         // this covers one a concurrent writer put there afterwards, including
@@ -1610,14 +1614,9 @@ const syncGraphFromGithubAsSystem = async (
               `Git sync cleanup refused: ${crossMemoryEdges} edge(s) bridge nodes selected for hard-delete to another memory. Remove or relocate those edges explicitly first.`,
             );
           }
-          // #6210 — read only (the delete below takes the rows), after the edge gate, so the line
-          // is written only for a prune that goes ahead.
-          const mintedSpecsGone = await lockMintedSpecsIn(tx, graph.id, pruned.map((n) => n.id), { lock: false });
-          if (mintedSpecsGone.length > 0) {
-            console.warn(
-              `[syncGraphFromGithub] "${graphName}": removed ${mintedSpecsGone.length} minted spec(s) whose file is gone from the repo — the repository wins, a citation of one no longer resolves (restore the file to bring it back as a draft): ${mintedSpecsGone.map((k) => k.loc).join(', ')}`,
-            );
-          }
+          // #6210 — which of the rows the delete below takes are minted specs: read only, after the edge gate.
+          // Reported after the transaction commits (below), never from here.
+          prunedMintedSpecLocs = (await lockMintedSpecsIn(tx, graph.id, pruned.map((n) => n.id), { lock: false })).map((k) => k.loc);
           // #449 — PendingEdges aimed at the pruned rows: targetId is not a
           // foreign key, so the row cascade never reaches them.
           pendingSourceMemories = await deletePendingEdgesTargetingNodes(tx, pruned.map((n) => n.id));
@@ -1939,6 +1938,13 @@ const syncGraphFromGithubAsSystem = async (
 
     // The transaction is visible before any local selector or optional broker wake.
     if (embeddingWakeNeeded) wakeEmbeddingQueue(db);
+
+    // #6210 (QDW) — committed: these minted specs are gone.
+    if (prunedMintedSpecLocs.length > 0) {
+      console.warn(
+        `[syncGraphFromGithub] "${graphName}": removed ${prunedMintedSpecLocs.length} minted spec(s) whose file is gone from the repo — the repository wins, a citation of one no longer resolves (restore the file to bring it back as a draft): ${prunedMintedSpecLocs.join(', ')}`,
+      );
+    }
 
     if (skippedProtected.length > 0) {
       console.warn(`Sync of "${graphName}": skipped ${skippedProtected.length} file(s) under a Channel's address: ${skippedProtected.join(', ')}`);

@@ -6,8 +6,9 @@
  * rights: it can be renumbered, moved without leaving a `UrnAlias` (nothing
  * outside can cite a number that was never published), and bulk-replaced.
  * A memory's corpus state is derived from its nodes: DRAFT while none of its
- * live nodes is minted, MINTED once any is. Minting protects nothing by itself
- * (#1591 permanence ruling).
+ * live nodes is minted, MINTED once any is. The state protects nothing; what
+ * protects is per node (#6210): a spec that carries its own mint record is
+ * permanent (`specs/lib/mintedSpecPermanence.ts`).
  */
 
 import { GraphQLError } from 'graphql';
