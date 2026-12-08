@@ -30,7 +30,7 @@ describe('the agent guide', () => {
     expect(size, `AGENTS.md is ${size} characters, over its budget of ${AGENTS_MD_MAX_CHARS}. ${WHERE_THINGS_GO}`).toBeLessThanOrEqual(AGENTS_MD_MAX_CHARS);
   });
 
-  it('AGENTS.md carries no environment-variable table', () => {
+  it('AGENTS.md has no environment-variable table row (a table line opening with a backticked UPPER_CASE name)', () => {
     const rows = read('AGENTS.md').split('\n').filter((l) => /^\|\s*`[A-Z][A-Z0-9_]*`/.test(l));
     expect(rows, `AGENTS.md has environment-variable table rows. ${WHERE_THINGS_GO}`).toEqual([]);
   });

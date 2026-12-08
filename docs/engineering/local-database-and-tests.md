@@ -78,7 +78,7 @@ non-matching cluster (one named failure, zero opaque mismatches) or a matching o
 
 ## Disposable E2E stacks
 
-For isolated QA on a fresh seeded DB, see [`scripts/e2e/README.md`](scripts/e2e/README.md).
+For isolated QA on a fresh seeded DB, see [`scripts/e2e/README.md`](../../scripts/e2e/README.md).
 `./scripts/e2e/stack.sh up <worker> <api-port> <portal-port>` creates a private
 stack; `down <worker>` tears down only that stack. It never uses the canonical
 dev DB or `hadron_test`. Use distinct names and ports for concurrent stacks.

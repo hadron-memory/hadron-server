@@ -15,6 +15,7 @@ const section = (doc: string, heading: string) => {
 describe('AGENTS.md', () => {
   const doc = read('AGENTS.md');
   const envDoc = read('docs/engineering/environment-variables.md');
+  const dbDoc = read('docs/engineering/local-database-and-tests.md');
 
   it('has an env-table row for MIGRATE_DATABASE_URL that states the unset fallback and the verify exits', () => {
     const row = envDoc.split('\n').find((l) => l.startsWith('| `MIGRATE_DATABASE_URL`'));
@@ -44,15 +45,15 @@ describe('AGENTS.md', () => {
   });
 
   it('does not carry the production access recipe or the cutover state', () => {
-    for (const text of [doc, envDoc]) {
+    for (const text of [doc, envDoc, dbDoc]) {
       expect(text).not.toContain('printenv MIGRATE_DATABASE_URL');
       expect(text).not.toMatch(/ssh root@/);
-      expect(text).not.toMatch(/R1[\s\S]{0,120}NOT done/);
+      expect(text).not.toMatch(/R[1-4][\s\S]{0,120}NOT done/);
     }
   });
 
   it('never shows the owner URL being placed in the serve slot', () => {
-    for (const text of [doc, envDoc]) {
+    for (const text of [doc, envDoc, dbDoc]) {
       expect(text).not.toMatch(/DATABASE_URL=["']?\$\{?MIGRATE_DATABASE_URL/);
       expect(text).not.toMatch(/(?<!MIGRATE_)DATABASE_URL=\$\(.*printenv MIGRATE_DATABASE_URL/);
     }

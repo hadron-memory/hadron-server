@@ -27,7 +27,7 @@ conventions baked into several places). Relevant memories:
 - `hrn:mem:hadronmemory.com:specs` — product specs (loc-as-citation; `hadron spec …`)
 - `hrn:mem:hadronmemory.com:hadron-portal` — portal-specific info
 
-(1) **Before you change code, check Hadron for the area you'll touch.**
+(1) **Before you read the code for a change or draft its plan, check Hadron for the area you'll touch.**
 
 - Read `hrn:node:hadronmemory.com:dev:preflight`, a routing index from symptoms to findings and conventions.
 - Run `hadron_find_nodes` with 2–4 specific terms (the module, entity, function or error text), in
@@ -112,7 +112,7 @@ Details (DB table, schema fingerprints, run scoping and cleanup, collation oracl
 
 ```bash
 pnpm test                     # whole suite in parallel; LEAVES OUT the slow tests (src/shared/test/slowTestList.ts)
-pnpm test src/lib/rateLimit   # naming files/dirs runs their slow tests too; run the files your change touches by name
+pnpm test src/modules/auth/lib/rateLimit  # naming files/dirs runs their slow tests too; run the files you touch by name
 pnpm test:all                 # everything (what CI and the merge train run); pnpm test:slow = slow tests only
 pnpm tsc --noEmit
 pnpm db:dev-setup             # sync the dev DB schema without wiping (push + post-push.sql)
