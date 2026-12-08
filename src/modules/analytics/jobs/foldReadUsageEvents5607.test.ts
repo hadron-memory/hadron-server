@@ -35,8 +35,10 @@ vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 const DAY = 86_400_000;
 const MIN = 60_000;
 const naive = (d: Date) => d.toISOString().replace('Z', '');
-// An unaligned instant 200 days back (folded) and one 10 days back (kept raw).
-const OLD = Math.floor((Date.now() - 200 * DAY) / ROLLUP_CELL_MS) * ROLLUP_CELL_MS + 7 * MIN + 33_123;
+// An unaligned instant 200 days back (folded) and one 10 days back (kept raw). #6250: anchored to 12:00 UTC of that day, not
+// to the run's own time of day, so the reads (OLD - 7.55 min up to OLD + 67.2 min) stay inside one UTC day bucket whatever
+// time the suite runs; derived from Date.now(), they crossed midnight in the last ~75 minutes before 00:00 UTC.
+const OLD = Math.floor((Date.now() - 200 * DAY) / DAY) * DAY + 12 * 60 * MIN + 7 * MIN + 33_123;
 const RECENT = Date.now() - 10 * DAY;
 const old = (minutes: number) => new Date(OLD + minutes * MIN);
 
