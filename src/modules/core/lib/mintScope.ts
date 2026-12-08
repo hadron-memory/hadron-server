@@ -17,3 +17,11 @@ export function inMintScope(n: {
 
 /** The SQL twin of {@link inMintScope}, over the `nodes` row of the enclosing query. */
 export const inMintScopeSql = Prisma.sql`(minted_at IS NULL OR minted_rev_no IS NULL OR content_rev_seq > minted_rev_no)`;
+
+/**
+ * Whether a stale abstract BLOCKS minting. It does not: cor:dmo:120:07 says a stale
+ * abstract is reported and does not block, so the report lists stale abstracts over
+ * the nodes in the mint scope (#3436, ruling 0215). The flag stays so the report's
+ * `staleAbstractsBlock` field and its wiring are one switch, should a ruling change it.
+ */
+export const STALE_ABSTRACT_BLOCKS_MINT = false;
