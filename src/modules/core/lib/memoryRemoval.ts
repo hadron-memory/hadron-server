@@ -1,0 +1,51 @@
+/**
+ * Removing a memory: the moment `core` asks the modules above (#6153), and the tombstone reclaim that rests on it.
+ *
+ * Every door that deletes a memory's row, soft or hard, directly or through the cascade of its owner, calls one of
+ * the two asks here first, inside its transaction. What is asked is `core`'s slot `beforeMemoryRemoved`
+ * (`../needs.ts`, where the fillers' contract is); today `platform` fills it for a memory that contains a question.
+ *
+ * `tombstoneReclaimableBy` and `reclaimTombstonedMemory` moved here from `platform/lib/questions/memoryContainment.ts`
+ * unchanged but for that ask: reusing the address of a soft-deleted memory is `core`'s own operation on its own rows.
+ */
+import type { Prisma } from '../../../generated/prisma/index.js';
+import { coreNeeds } from '../needs.js';
+
+/**
+ * Ask the modules above whether this memory may be removed. The caller holds the memory row `FOR UPDATE`, which
+ * excludes concurrent node inserts into it.
+ *
+ * @throws the refusal of the first module that holds the memory, as that module raised it.
+ */
+export async function assertMemoryMayBeRemoved(tx: Prisma.TransactionClient, memoryId: string, op: string): Promise<void> {
+  for (const holds of coreNeeds.each('beforeMemoryRemoved')) await holds(tx, { memoryId, op });
+}
+
+/** Lock every memory in stable order, and ask for each, before a parent's cascade can remove it. */
+export async function assertMemoriesMayBeRemoved(
+  tx: Prisma.TransactionClient, memoryIds: readonly string[], op: string,
+): Promise<void> {
+  for (const id of [...new Set(memoryIds)].sort()) {
+    await tx.$queryRaw`SELECT id FROM memories WHERE id = ${id} FOR UPDATE`;
+    await assertMemoryMayBeRemoved(tx, id, op);
+  }
+}
+
+export function tombstoneReclaimableBy(
+  tombstone: { userId: string | null }, callerUserId: string | null | undefined,
+): boolean {
+  return tombstone.userId === null || tombstone.userId === callerUserId;
+}
+
+/** Lock and recheck a tombstone; the ask of the modules above stays unconditional and fail-closed. */
+export async function reclaimTombstonedMemory(
+  tx: Prisma.TransactionClient, memoryId: string, reclaimers: ReadonlyArray<string | null | undefined>,
+): Promise<boolean> {
+  const [row] = await tx.$queryRaw<Array<{ deleted_at: Date | null; user_id: string | null }>>`
+    SELECT deleted_at, user_id FROM memories WHERE id = ${memoryId} FOR UPDATE`;
+  if (!row || row.deleted_at === null) return false;
+  if (row.user_id !== null && !reclaimers.includes(row.user_id)) return false;
+  await assertMemoryMayBeRemoved(tx, memoryId, 'reclaim the address of the deleted corpus holding');
+  await tx.memory.delete({ where: { id: memoryId } });
+  return true;
+}

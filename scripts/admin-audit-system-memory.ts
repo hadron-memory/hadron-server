@@ -13,6 +13,10 @@
  * The same repair is available as the platform-admin GraphQL mutation
  * `repairAgentSystemMemory(agentRef:)`; this script is the fleet-wide sweep.
  */
+// The composition fills what `core` asks of the modules above it (`src/modules/core/needs.ts`): the repair may reclaim
+// the address of a deleted memory, which asks whether a module holds it. A slot read in a process that has not loaded
+// the composition is refused, so without this line that repair would fail.
+import '../src/composition/hooks.js';
 import { PrismaClient } from '../src/generated/prisma/index.js';
 import {
   findSystemMemoryOwnerMismatches,

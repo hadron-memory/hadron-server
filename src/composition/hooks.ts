@@ -20,6 +20,10 @@
  * | `refuseReservedHandle` | `platform` (the team tag prefix) |
  * | `organizationsOnceNamed` | `core` (the alias map) |
  *
+ * | Slot of `core` (`needs.ts`) | Filled by, in run order |
+ * |---|---|
+ * | `beforeMemoryRemoved` | `platform` (a memory that contains a question is held) |
+ *
  * Importing this module registers them. `registerOwnerRootHooks` is exported for a test that cleared them.
  */
 import { registerOwnerRootRenamedHandler, registerUsersMergedHandler } from '../modules/auth/lib/hooks/ownerRoot.js';
@@ -28,6 +32,8 @@ import { authNeeds } from '../modules/auth/needs.js';
 import { markNeedsComposed } from '../shared/lib/needs.js';
 import { refuseReservedTeamHandle } from '../modules/platform/lib/teamTagSnapshot.js';
 import { organizationsOnceNamed } from '../modules/core/lib/urnAlias.js';
+import { coreNeeds } from '../modules/core/needs.js';
+import { questionsBeforeMemoryRemoved } from '../modules/platform/lib/questions/memoryContainment.js';
 
 export function registerOwnerRootHooks(): void {
   registerOwnerRootRenamedHandler('platform', platformOwnerRootRenamed);
@@ -43,6 +49,13 @@ export function provideAuthNeeds(): void {
 }
 
 provideAuthNeeds();
+
+/** `core`'s slot (`core/needs.ts`): the modules above that can hold a memory against its removal. */
+export function provideCoreNeeds(): void {
+  coreNeeds.provide('beforeMemoryRemoved', 'platform', questionsBeforeMemoryRemoved);
+}
+
+provideCoreNeeds();
 
 // Every register is filled: from here on a slot may be read (`shared/lib/needs.ts`). A process that never gets here
 // and reads a slot is refused, so an optional slot's default is never the answer of a script that forgot this file.

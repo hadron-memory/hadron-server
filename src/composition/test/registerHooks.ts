@@ -14,6 +14,7 @@
  */
 import { registerOwnerRootRenamedHandler, registerUsersMergedHandler } from '../../modules/auth/lib/hooks/ownerRoot.js';
 import { authNeeds } from '../../modules/auth/needs.js';
+import { coreNeeds } from '../../modules/core/needs.js';
 import { markNeedsComposed } from '../../shared/lib/needs.js';
 import { refuseReservedTeamHandle } from '../../modules/platform/lib/teamTagSnapshot.js';
 
@@ -30,6 +31,12 @@ const aliases = () => import('../../modules/core/lib/urnAlias.js');
 
 authNeeds.provide('refuseReservedHandle', 'platform', refuseReservedTeamHandle);
 authNeeds.provide('organizationsOnceNamed', 'core', async (db, lookupUrn, findLive) => (await aliases()).organizationsOnceNamed(db, lookupUrn, findLive));
+
+// `core`'s slot (`core/needs.ts`), under the composition's name. Loaded on the call, like the rest: tests mock
+// `platform/lib/questions/index.js`, which the filler's file imports.
+const containment = () => import('../../modules/platform/lib/questions/memoryContainment.js');
+
+coreNeeds.provide('beforeMemoryRemoved', 'platform', async (tx, removal) => (await containment()).questionsBeforeMemoryRemoved(tx, removal));
 
 // The setup stands in for the composition, so it also says the registers are filled (`shared/lib/needs.ts`).
 markNeedsComposed();

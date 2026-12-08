@@ -14,19 +14,15 @@ import { mergeUsers } from '../../../../auth/controller/operations/mergeUsers.js
 import { detachAppOwnerMemories } from '../../../controller/operations/detachAppOwnerMemories.js';
 import { approvedMergeProof } from '../../../../../shared/test/mergeConsent.js';
 import { appUserMemorySlug } from '../../../lib/appUserMemoryName.js';
+import { coreNeeds } from '../../../../core/needs.js';
 import { Prisma } from '../../../../../generated/prisma/index.js';
 import { isUrnUniqueViolation } from './resolvers.mutation.appMemory.js';
 
-const reclaimFault = vi.hoisted(() => ({ code: null as string | null }));
-vi.mock('../../../lib/questions/memoryContainment.js', async (importOriginal) => {
-  const real = await importOriginal<typeof import('../../../lib/questions/memoryContainment.js')>();
-  return {
-    ...real,
-    reclaimTombstonedMemory: (tx: never, id: string, reclaimers: ReadonlyArray<string | null | undefined>) => {
-      if (reclaimFault.code) throw new GraphQLError('fault', { extensions: { code: reclaimFault.code } });
-      return real.reclaimTombstonedMemory(tx, id, reclaimers);
-    },
-  };
+const reclaimFault = { code: null as string | null };
+// The fault is raised inside the reclaim, at the moment `core` asks the modules above before it removes the tombstone
+// (#6153: `core/needs.ts`). A filler is how a module above speaks there, so the test speaks as one; no module is mocked.
+coreNeeds.provide('beforeMemoryRemoved', 'test-reclaim-fault', async () => {
+  if (reclaimFault.code) throw new GraphQLError('fault', { extensions: { code: reclaimFault.code } });
 });
 vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));
