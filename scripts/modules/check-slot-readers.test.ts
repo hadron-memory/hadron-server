@@ -94,6 +94,88 @@ describe('an entry point that can reach a reader', () => {
   });
 });
 
+describe('a read of a slot, however the register is reached (LOCAL review of hadron-server#6273)', () => {
+  it('through a namespace import of the register\'s file', () => {
+    const r = reach({ 'scripts/a.ts': "import * as needs from '../src/modules/core/needs.js';\nawait needs.coreNeeds.use('ask')();\n" });
+    expect(r.readers).toContain('scripts/a.ts#<top>');
+    expect(r.uncomposed).toEqual(['scripts/a.ts']);
+  });
+
+  it('through an alias or a destructuring of the register', () => {
+    const alias = reach({ 'scripts/a.ts': "import { coreNeeds } from '../src/modules/core/needs.js';\nconst n = coreNeeds;\nawait n.use('ask')();\n" });
+    expect(alias.uncomposed).toEqual(['scripts/a.ts']);
+    const destructured = reach({ 'scripts/a.ts': "import { coreNeeds } from '../src/modules/core/needs.js';\nconst { use } = coreNeeds;\nawait use('ask')();\n" });
+    expect(destructured.uncomposed).toEqual(['scripts/a.ts']);
+  });
+
+  it('filling or listing a register is not a read, through a namespace either', () => {
+    const r = reach({
+      'scripts/a.ts': "import * as needs from '../src/modules/core/needs.js';\nimport { coreNeeds } from '../src/modules/core/needs.js';\nneeds.coreNeeds.provide();\nconsole.log(coreNeeds.providers(), coreNeeds.unfilled(), coreNeeds.clearForTests());\n",
+    });
+    expect(r.reaching).toEqual([]);
+  });
+});
+
+describe('what counts as loading the composition: only an import that is really executed', () => {
+  const READ = "import { removeMemory } from '../src/modules/core/lib/door.js';\nawait removeMemory();\n";
+  const WITH_EXPORT = { 'src/composition/hooks.ts': "import { coreNeeds } from '../modules/core/needs.js';\ncoreNeeds.provide();\nexport type Marker = 1;\nexport function provideAll() {}\n" };
+  const composed = (head: string) => reach({ ...WITH_EXPORT, 'scripts/a.ts': `${head}\n${READ}` }).reaching.map((x) => x.composed);
+
+  it('a bare import does, and an import of which a name is used as a value does', () => {
+    expect(composed("import '../src/composition/hooks.js';")).toEqual([true]);
+    expect(composed("import { provideAll } from '../src/composition/hooks.js';\nprovideAll();")).toEqual([true]);
+    expect(composed("import * as hooks from '../src/composition/hooks.js';\nhooks.provideAll();")).toEqual([true]);
+  });
+
+  it('an import whose names are all types does not: the compiler erases it', () => {
+    expect(composed("import { type Marker } from '../src/composition/hooks.js';\nconst m: Marker = 1;\nconsole.log(m);")).toEqual([false]);
+    expect(composed("import type { Marker } from '../src/composition/hooks.js';\nconst m: Marker = 1;\nconsole.log(m);")).toEqual([false]);
+  });
+
+  it('an import whose names are never used as values does not: the compiler erases that too', () => {
+    expect(composed("import { provideAll } from '../src/composition/hooks.js';")).toEqual([false]);
+    expect(composed("import { provideAll } from '../src/composition/hooks.js';\ntype P = typeof provideAll;\nconst p: P | null = null;\nconsole.log(p);")).toEqual([false]);
+  });
+
+  it('a link in the middle of the chain is held to the same rule', () => {
+    const through = (setup: string) => reach({
+      ...WITH_EXPORT, 'scripts/setup.ts': setup,
+      'scripts/a.ts': `import { ready } from './setup.js';\nconsole.log(ready);\n${READ}`,
+    }).reaching.map((x) => x.composed);
+    expect(through("import '../src/composition/hooks.js';\nexport const ready = true;\n")).toEqual([true]);
+    expect(through("import { type Marker } from '../src/composition/hooks.js';\nexport const ready = true;\nexport type M = Marker;\n")).toEqual([false]);
+    expect(through("export * from '../src/composition/hooks.js';\nexport const ready = true;\n")).toEqual([true]);
+  });
+});
+
+describe('the files the repository itself launches are entry points', () => {
+  const MAIN = { 'src/main.ts': READ_AT_TOP(), 'src/tool.ts': READ_AT_TOP(), 'src/built.ts': READ_AT_TOP(), 'src/mentioned.ts': READ_AT_TOP() };
+  function READ_AT_TOP() { return "import { removeMemory } from './modules/core/lib/door.js';\nawait removeMemory();\n"; }
+
+  it('a file handed to tsx or node in package.json, a Dockerfile, a shell script or a workflow; dist/x.js is src/x.ts', () => {
+    const r = reach({
+      ...MAIN,
+      'package.json': JSON.stringify({ scripts: { dev: 'tsx watch src/main.ts', start: 'node dist/built.js' } }),
+      'scripts/start.sh': '#!/bin/sh\nexec node --import tsx src/tool.ts\n',
+      '.github/workflows/x.yml': "on:\n  pull_request:\n    paths:\n      - 'src/mentioned.ts'\njobs: {}\n",
+    });
+    expect(r.launched).toEqual(['src/built.ts', 'src/main.ts', 'src/tool.ts']);
+    expect(r.uncomposed).toEqual(['src/built.ts', 'src/main.ts', 'src/tool.ts']);
+    // A path a filter merely mentions is not launched, and a file of `src/` nobody launches is no entry point.
+    expect(r.entries).not.toContain('src/mentioned.ts');
+  });
+
+  it('a launched file that imports the composition is fine', () => {
+    const r = reach({
+      'src/main.ts': "import './composition/hooks.js';\nimport { removeMemory } from './modules/core/lib/door.js';\nawait removeMemory();\n",
+      'Dockerfile': 'FROM node\nCMD ["node", "--import", "tsx", "src/main.ts"]\n',
+      'package.json': JSON.stringify({ scripts: { dev: 'tsx src/main.ts' } }),
+    });
+    expect(r.launched).toEqual(['src/main.ts']);
+    expect(r.reaching.map((x) => [x.entry, x.composed])).toEqual([['src/main.ts', true]]);
+  });
+});
+
 describe('an entry point that cannot reach a reader is left alone', () => {
   // `boot.ts` reads a slot in its top-level code, so merely loading it is a read.
   const BOOT = { 'src/modules/core/lib/boot.ts': "import { assertMayRemove } from './removal.js';\nexport type Boot = { id: string };\nexport const READY = true;\nvoid assertMayRemove();\n" };
@@ -113,8 +195,10 @@ describe('an entry point that cannot reach a reader is left alone', () => {
     expect(constant.reaching).toEqual([]);
   });
 
-  it('loading the register without reading a slot is not a read', () => {
-    const r = reach({ 'scripts/a.ts': "import { coreNeeds } from '../src/modules/core/needs.js';\nconsole.log(typeof coreNeeds);\n" });
-    expect(r.reaching).toEqual([]);
+  it('loading the register\'s file without touching the register is not a read; mentioning the register is (it may be an alias)', () => {
+    const loaded = reach({ 'scripts/a.ts': "import '../src/modules/core/needs.js';\nconsole.log(1);\n" });
+    expect(loaded.reaching).toEqual([]);
+    const mentioned = reach({ 'scripts/a.ts': "import { coreNeeds } from '../src/modules/core/needs.js';\nconsole.log(typeof coreNeeds);\n" });
+    expect(mentioned.uncomposed).toEqual(['scripts/a.ts']);
   });
 });

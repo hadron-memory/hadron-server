@@ -29,7 +29,7 @@ import { isUrnUniqueViolation } from './resolvers.mutation.appMemory.js';
 async function withReclaimFault(code: string, fn: () => Promise<void>): Promise<number> {
   let raised = 0;
   const restore = coreNeeds.clearForTests();
-  coreNeeds.provide('beforeMemoryRemoved', 'platform', async (tx, removal) => {
+  coreNeeds.provide('beforeMemoryRemoved', 'test-reclaim-fault', async (tx, removal) => {
     if (removal.op.startsWith('reclaim the address')) { raised++; throw new GraphQLError('fault', { extensions: { code } }); }
     await questionsBeforeMemoryRemoved(tx, removal);
   });
@@ -300,7 +300,10 @@ describe('collisions: numeric tail, aliases, tombstones', () => {
     const raised = await withReclaimFault('SOMETHING_ELSE', async () => {
       await expect(mk(alice, 'private')).rejects.toSatisfy((e) => code(e) === 'SOMETHING_ELSE');
       // The fault is the reclaim's alone: any other removal asked meanwhile is answered as `platform` answers it.
-      await db.$transaction((tx) => assertMemoryMayBeRemoved(tx, live.id, 'delete the corpus'));
+      await db.$transaction(async (tx) => {
+        await tx.$queryRaw`SELECT id FROM memories WHERE id = ${live.id} FOR UPDATE`;
+        await assertMemoryMayBeRemoved(tx, live.id, 'delete the corpus');
+      });
     });
     expect(raised).toBe(1);
     expect(await db.memory.count({ where: { userId: alice.id, class: 'private', deletedAt: null } })).toBe(0);
