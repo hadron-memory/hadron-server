@@ -1407,7 +1407,7 @@ enum NodeContentValidationReporterKind {
 /// - Revisions: `revSeq` is the current revision number. A revisioned edit saves the state before the edit as a
 ///   NodeRevision and advances the number.
 /// - Approval: the `approved*` columns hold the latest approval, on the live row because the current revision has
-///   no NodeRevision row. (#6254 dropped the mint record; minting is removed, cor:dmo:120:00.)
+///   no NodeRevision row. (#6254 dropped the mint record; minting is removed, hrn:node:hadronmemory.com:specs:cor:dmo:120:00.)
 /// - Attribution: the `authored*` and `createdBy*`/`updatedBy*` columns are set by the server from the
 ///   authenticated request, never by the caller.
 /// - Embedding: the `embedding*` columns are the work queue and the failure record of the vector index.

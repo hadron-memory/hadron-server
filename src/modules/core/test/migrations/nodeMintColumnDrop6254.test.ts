@@ -27,7 +27,7 @@ const historical = (name: string) => readFileSync(new URL(`../../../../../prisma
 
 /**
  * The migration's statements, split on top-level semicolons (a `DO $$ … $$` block is one statement). The file's own
- * BEGIN and COMMIT are left out: the replay runs inside the test's transaction, where COMMIT would end it.
+ * BEGIN and COMMIT, if any, are left out: the replay runs inside the test's transaction, where COMMIT would end it.
  */
 const statements = (sql: string) => {
   const body = sql.replace(/^\s*--.*$/gm, '');
@@ -153,7 +153,9 @@ describe('#6254: the node mint columns are dropped', () => {
 
       // The statements hit the temp table, never the real one.
       expect(Number((await tx.$queryRaw<Array<{ n: bigint }>>`SELECT count(*) AS n FROM public.nodes`)[0]!.n)).toBe(publicNodes);
-    }, { timeout: 60_000 });
+      // Roll back: the comment invariants the file carries are re-applied to this database's real tables too.
+      throw new Error('rollback');
+    }, { timeout: 60_000 }).catch((e: Error) => { if (e.message !== 'rollback') throw e; });
   });
 
   describe('D3: the HDPRF preflight refuses while something still reads a mint column', () => {

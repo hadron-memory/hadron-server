@@ -881,6 +881,17 @@ export async function createDbRunConsentPrincipal(db: PrismaClient, organization
 }
 
 /**
+ * #6254: a historical migration, as text, made replayable on today's schema. The comment invariant that #1606 to #2040
+ * copied into their migrations reads `minted_at` and `minted_hash`, which #6254 dropped; this removes exactly that clause
+ * (so the CHECK comes out as today's) and nothing else. Throws when the clause is absent, so a stale use is loud.
+ */
+export function withoutHistoricalMintClause(sql: string): string {
+  const clause = ' AND "minted_at" IS NULL AND "minted_hash" IS NULL';
+  if (!sql.includes(clause)) throw new Error('withoutHistoricalMintClause: the historical mint clause is not in this SQL');
+  return sql.split(clause).join('');
+}
+
+/**
  * #3952: a new memory no longer gets a root node. Tests whose fixture relied on that auto root (a node at
  * the memory's own name, "Root node for this memory.") seed one explicitly with this helper.
  */
