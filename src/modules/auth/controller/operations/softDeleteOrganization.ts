@@ -1,8 +1,7 @@
-import type { PrismaClient } from '../../../../generated/prisma/index.js';
-import { deleteSecretsForOwner } from '../../../platform/lib/secrets.js';
+import type { Prisma } from '../../../../generated/prisma/index.js';
 import { deleteOwnerLimits, type OwnerLimitChange } from '../../lib/ownerLimits/changes.js';
 import { revokeAllOrgInvitations } from '../../lib/auth/revokeOrgInvitations.js';
-import { softDeleteChatToolConnections, type ChatToolTeardown } from '../../../platform/lib/chatToolTeardown.js';
+import { authNeeds, type AfterCommit } from '../../needs.js';
 
 /**
  * The ONE org soft-delete cascade (extracted from the `deleteOrganization`
@@ -19,19 +18,23 @@ import { softDeleteChatToolConnections, type ChatToolTeardown } from '../../../p
  * deletion is still removed.
  *
  * `db` accepts a Prisma tx client — callers own the transaction boundary.
- * Returns the chat tool registrations this call removed, for the caller to tear down after commit (#4828).
+ * Returns the teardown, at the tools, of the chat tool registrations this call removed, for the caller to start after
+ * its commit (#4828).
+ *
+ * #6153: the statements on the tables of `billing` and `platform` are asked for through `auth`'s slots, at the places
+ * they had before (`../../needs.ts`, "Deleting an owner").
  * `deletedBy` is recorded when provided (deleteUser passes the actor;
  * deleteOrganization historically records none and passes nothing).
  */
 export async function softDeleteOrganizationCore(
-  db: Pick<PrismaClient, 'organization' | 'secret' | 'userInvitation' | 'orgMemberInvitation' | 'ownerLimit' | '$queryRaw' | '$executeRaw'>,
+  db: Prisma.TransactionClient,
   orgId: string,
   deletedBy?: string | null,
   /** Who the removed chat tool connections are recorded as deleted by; defaults to `deletedBy` (deleteOrganization stamps none on the org row, but knows its actor). */
   connectionDeletedBy?: string | null,
   /** #5009: collects the limit rows removed here; the CALLER logs them after its commit. */
   limitChanges?: OwnerLimitChange[],
-): Promise<ChatToolTeardown[]> {
+): Promise<AfterCommit> {
   // #5352 (hrn:node:hadronmemory.com:specs:cor:dmo:170:08): the lock a credit ledger append's FOR KEY SHARE waits for, so an
   // append that reaches the organization while this deletion is open sees it deleted and writes nothing (lib/metering/ledgerOwner.ts).
   // Neither the anchor's FOR SHARE (withAuthorizedTx) nor the soft delete below (a no-key update) conflicts with an append's FOR KEY
@@ -47,13 +50,13 @@ export async function softDeleteOrganizationCore(
   // #5302 (hrn:node:hadronmemory.com:specs:cor:dmo:170:08, S2): the organization's credit ledger entries are kept, with the link to
   // it removed, in this transaction. Only the owner column changes; the append-only trigger admits exactly this, and only once
   // the organization has no live row (the update above). Unconditional, like the secret sweep: a repeat clears nothing new.
-  await db.$executeRaw`UPDATE credit_ledger_entries SET organization_id = NULL WHERE organization_id = ${orgId}`;
+  await authNeeds.use('detachOwnerFromLedger')(db, { organizationId: orgId });
   await revokeAllOrgInvitations(db, orgId, deletedBy ?? null);
-  await deleteSecretsForOwner(db, 'org', orgId);
+  await authNeeds.use('deleteOwnerSecrets')(db, 'org', orgId);
   // #5009: a limit is a setting and goes with its owner; the row is kept, so the FK cascade never fires.
   const removedLimits = await deleteOwnerLimits(db, { organizationId: orgId }, 'owner-deleted');
   limitChanges?.push(...removedLimits);
   // #4828: the organization's Telegram and Slack registrations go in the same transaction; the CALLER asks the tools to drop their
   // side after the commit (dispatchChatToolTeardown). A row already deleted is not returned, so a repeat asks nothing.
-  return softDeleteChatToolConnections(db, { organizationId: orgId }, connectionDeletedBy ?? deletedBy ?? null);
+  return authNeeds.use('removeOrganizationChatTools')(db, orgId, connectionDeletedBy ?? deletedBy ?? null);
 }
