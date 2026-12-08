@@ -7,9 +7,7 @@ import { authorizationDenied } from '../../../../auth/lib/auth/authorizationDeni
 // #1450 — reserveSpecCitation. Contract:
 // https://github.com/hadron-memory/hadron-server/issues/1447#issuecomment-5895948862 §4.
 import { GraphQLError } from 'graphql';
-import { toNaiveUtc } from '../../../../../shared/lib/naiveUtc.js';
-import { Prisma } from '../../../../../generated/prisma/index.js';
-import { inMintScope, inMintScopeSql } from '../../../lib/mintScope.js';
+import type { BeforeNodesMintedHandler, MintFinding } from '../../../../core/lib/hooks/nodeMint.js';
 import { mirrorNodeMoveToGit, type MovedNodeRef } from '../../../../../tools/gh/integrations/github/mirrorNodeMove.js';
 import type { Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { nodeMoveOps, writeNodeCore } from '../../../../core/api/graphql/schema/resolvers.mutation.node.js';
@@ -22,15 +20,13 @@ import {
   requireMemoryWriteAccess,
   withoutRequestCaches,
 } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
-import { isAbstractUnverified } from '../../../../core/lib/contentHash.js';
 import {
-  STALE_ABSTRACT_BLOCKS_MINT,
   lintCorpusForMint,
   mintLintSelects,
   parseOpenQuestions,
 } from '../../../lib/specMint.js';
 import { resolveMemoryRef, resolveReadableMemoryRef } from '../../../../core/lib/entityRef/memoryRef.js';
-import { legacyMemoryUrnToCanonical, normalizeUrnForLookup, parseUrnInput, UrnNotQualifiedError, UrnParseError } from '../../../../../shared/lib/urn.js';
+import { legacyMemoryUrnToCanonical, normalizeUrnForLookup, parseUrnInput } from '../../../../../shared/lib/urn.js';
 import { emitNodeUrnV2, safeNodeUrnV2 } from '../../../../core/lib/urnEmit.js';
 import {
   childKindOf,
@@ -44,27 +40,20 @@ import { reserveRootSeqLock } from '../../../../core/lib/nodeSeq.js';
 import { archiveTombstone, discoverArchivePlan, validateArchivePlan, withArchivePlanRetries, ArchivePlanExhaustedError } from '../../../../core/lib/tombstoneArchive.js';
 import { lockEdgeEndpointMemories } from '../../../../core/lib/edgeEndpointLock.js';
 import { pendingEdgeStableTargetId } from '../../../../core/lib/pendingEdgePromotion.js';
-import { resolveNodeRefForCaller } from '../../../../core/api/graphql/schema/resolvers.nodeRefAccess.js';
-import { AmbiguousLegacyUrnError, NodeNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
+import { AmbiguousLegacyUrnError } from '../../../../../shared/lib/entityRef/errors.js';
 import { MemoryNotFoundError } from '../../../../core/lib/asset/gate.js';
-import { editorFromAuth, reconcileNodeWithIncludeHistory } from '../../../../core/lib/nodeRevisionSnapshot.js';
-import { mayMintNodes } from '../../../../core/api/graphql/schema/resolvers.nodeApproval.js';
-import { approvalHoldsFor, checkNodeIntegrity, loadApprovedSnapshots } from '../../../../core/lib/nodeApproval.js';
-import { COMMENT_NODE_TYPE } from '../../../../core/lib/comments/index.js';
-import { NOT_QUESTION_FAMILY_WHERE } from '../../../../platform/lib/questions/index.js';
-import { unresolvedFeedbackOf, type UnresolvedFeedbackRow } from '../../../../core/lib/comments/summary.js';
-import { computeApprovalHash } from '../../../../core/lib/approvalHash.js';
+import { reconcileNodeWithIncludeHistory } from '../../../../core/lib/nodeRevisionSnapshot.js';
 import { SubtreeMoveMintedError } from '../../../../core/lib/nodeSubtreeMove.js';
 import { validateLocOrThrow } from '../../../../core/lib/validateLocOrThrow.js';
 import {
   SCANNED_FIELDS,
   corpusReferencePattern,
   findCorpusReferences,
-  findNodeUrnTokens,
   findTextCitations,
   renumberedLoc,
   rewriteCorpusReferences,
   type ScannedField,
+  foreignNodeUrn,
 } from '../../../lib/specReferences.js';
 
 // Draft spec corpora (#1447): the server-owned spec-corpus operations.
@@ -1350,150 +1339,21 @@ async function rewriteWithRetry(
   }
 }
 
-// ─── #1448 — minting: draft → minted, once, one-way ─────────────────────────
-
-/** Why the mint report lists an item. */
-type MintFindingKind = 'PLACEHOLDER' | 'UNRESOLVED_REFERENCE' | 'LINT' | 'STALE_ABSTRACT' | 'NOT_APPROVED' | 'TAMPERED' | 'CITES_UNMINTED';
-
-type MintFinding = {
-  kind: MintFindingKind;
-  loc: string;
-  rule: string | null;
-  message: string;
-  targetLoc: string | null;
-};
-
-type MintReport = {
-  memoryId: string;
-  dryRun: boolean;
-  minted: boolean;
-  blockers: MintFinding[];
-  staleAbstracts: MintFinding[];
-  staleAbstractsBlock: boolean;
-  openQuestions: Array<{ decider: string | null; questions: Array<{ loc: string; question: string }> }>;
-  /** #1591 — how many nodes this call minted (0 on a dry run or refusal). */
-  mintedCount: number;
-  /** #1591 — the locs this call minted, or would mint on a dry run, by loc. */
-  mintLocs: string[];
-  /** #1612 — the minted nodes in scope again (edited since, or no recorded revision), by loc. */
-  remintLocs: string[];
-  /** #1612 — how many of the stamped nodes were re-mints; a subset of mintedCount. */
-  remintedCount: number;
-  /** #1607 — nodes in scope with open discussion: a warning, never a blocker (cor:dmo:110:07). */
-  unresolvedFeedback: UnresolvedFeedbackRow[];
-};
-
-/** How many blockers a refusal carries in its error extensions (the dry run has them all). */
-const MINT_REFUSAL_BLOCKER_CAP = 50;
+// ─── The mint's checks that are a corpus's (#6153: the mint itself is `core`'s) ──
 
 /**
- * Hold a corpus still for a mint's check-and-flip, WITHOUT relying on writers
- * to cooperate (@codex P2s, PR #1462). The earlier fence was a memory-row lock
- * that conflicted with the FOR SHARE every *cooperating* node write takes, and
- * review found one direct writer after another that takes none (an extraction,
- * a Channel message post). So the fence is the mint's own:
- * - the memory row FOR UPDATE, which conflicts with the FOR KEY SHARE that the
- *   `nodes.memory_id` foreign key takes on every insert or move INTO the
- *   memory, whatever code path issues it;
- * - then every node row of the memory, tombstones included, FOR UPDATE, which
- *   blocks every update, revival or delete of an existing node, and every edge
- *   write naming one as an endpoint (the edge FKs take FOR KEY SHARE on nodes).
+ * What `specs` checks before nodes are minted, registered for `core`'s hook (`core/lib/hooks/nodeMint.ts`) by the
+ * composition. The mint operation and its report are `core`'s; these are the parts that need to know what a corpus
+ * is, and they are the lines the operation ran when it lived here, in the same two places.
  *
- * Memory first waits out cooperating writers, which hold the memory before
- * their node rows. A writer holding a node row while it waits on the memory
- * (a move, an extraction) would be a lock cycle, so the node locks give up
- * after 500ms, under Postgres's default 1s deadlock_timeout, and the mint
- * refuses as retryable rather than a deadlock abort landing on the writer.
+ * Step 1 loads the scannable corpus under the mint's fence, which refuses an encrypted memory
+ * (`SPEC_CORPUS_ENCRYPTED_UNSUPPORTED`). Step 2 answers the `UNRESOLVED_REFERENCE` and `LINT` blockers for the
+ * nodes in the mint's scope, and the open questions of the citation-shaped nodes in it.
  */
-async function fenceCorpusForMint(tx: Prisma.TransactionClient, memoryId: string): Promise<void> {
-  await tx.$queryRaw`SELECT id FROM memories WHERE id = ${memoryId} FOR UPDATE`;
-  await tx.$executeRaw`SET LOCAL lock_timeout = '500ms'`;
-  try {
-    await tx.$queryRaw`SELECT id FROM nodes WHERE memory_id = ${memoryId} ORDER BY id FOR UPDATE`;
-  } catch (e) {
-    if (e instanceof Prisma.PrismaClientKnownRequestError && (e.meta as { code?: string } | undefined)?.code === '55P03') {
-      throw new GraphQLError('A write to this corpus is in flight, so it cannot be minted this moment. Retry.', {
-        extensions: { code: 'SPEC_CORPUS_BUSY', memoryId },
-      });
-    }
-    throw e;
-  }
-  await tx.$executeRaw`SET LOCAL lock_timeout TO DEFAULT`;
-}
-
-/**
- * #1591 — mint every live node of a memory in the mint scope, after its checks.
- * `mintMemoryNodes` and the older `mintSpecCorpus` are this one operation.
- *
- * Scope (Holger's #1447 round-3 ruling 2b, widened by #1612, cor:dmo:120:06):
- * the memory's live nodes with no `mintedAt`, plus minted nodes with no
- * recorded revision or changed since ({@link inMintScope}); a re-mint keeps the
- * first mint's time and minter and advances the revision and hash. Findings are reported only for those nodes; a node minted
- * earlier neither blocks nor is linted again, so an existing corpus's legacy
- * issues cannot block minting its new specs. The scans still read the whole
- * memory, because a new spec's citation of a minted one must resolve.
- *
- * Blocks (a real run refuses `SPEC_CORPUS_MINT_BLOCKED` while any hold):
- * a placeholder; a reference to a missing spec or a placeholder; one of the
- * four server lint rules over the citation-shaped nodes; `NOT_APPROVED`, a node whose
- * current revision is not approved (ruling 2c); and `CITES_UNMINTED`, an edge
- * into another memory's node that is not minted yet ("a minted node may not
- * cite an unminted one"). A citation inside the memory cannot be unminted
- * after the mint, since every node in scope is minted together. A TEXT
- * citation of another memory's node is not resolved by the reference scan,
- * so it is not checked here (#1591 follow-up).
- *
- * Stale abstracts are reported, never blocking (cor:dmo:120:07), over every node
- * in the mint scope (#3436, ruling 0215): a minted, unchanged node is outside it,
- * and `spec validate` is the whole-memory audit.
- *
- * By any writer of the memory ({@link mayMintNodes}, ruling 2a). The check and
- * the stamp run inside {@link fenceCorpusForMint}, so no write lands between
- * the report and the mint, and each node is stamped with the revision and
- * approval hash the check just accepted. A dry run only reads. Minting
- * protects nothing by itself (#1591 permanence ruling).
- *
- * @throws GraphQLError `SPEC_CORPUS_BUSY` (retryable) when a node of the
- *   memory stays locked by an in-flight write.
- */
-/** The canonical node URN naming `loc` in the memory published as `memoryUrn`. */
-const foreignNodeUrn = (memoryUrn: string, loc: string) =>
-  `hrn:node:${memoryUrn.replace(/^(?:hrn|urn):mem(?:ory)?:/i, '')}:${loc}`;
-
-async function mintMemoryNodes(
-  ctx: Context,
-  memoryRef: string,
-  dryRun: boolean,
-): Promise<MintReport> {
-  requireCallerIdentity(ctx);
-  const { id } = await resolveMemoryRef(ctx.db, memoryRef);
-  await concealUnreadableDenial(ctx, id, memoryRef, () => mayMintNodes(ctx, id));
-
-  return ctx.db.$transaction(async (tx) => {
-    if (dryRun) await tx.$queryRaw`SELECT id FROM memories WHERE id = ${id} FOR NO KEY UPDATE`;
-    else await fenceCorpusForMint(tx, id);
-    const txCtx = withoutRequestCaches(ctx, tx);
-    // Re-authorize under the lock: an org transfer or a lost membership may
-    // have committed between the check above and this lock.
-    await concealUnreadableDenial(txCtx, id, memoryRef, () => mayMintNodes(txCtx, id));
-    // Re-reads encryption under the lock just taken.
-    const corpus = await loadScannableCorpus(txCtx, id);
-    // #1607 (cor:dmo:110:06, 120:06) — comments are outside minting entirely:
-    // not in scope, not linted, never a blocker, never stamped. #1641 — nor
-    // questions and their logs: a question's evidence is its deciders'
-    // approval or signature, never a corpus mint.
-    const nodes = await tx.node.findMany({
-      where: { memoryId: id, deletedAt: null, nodeType: { not: COMMENT_NODE_TYPE }, AND: [NOT_QUESTION_FAMILY_WHERE] },
-      orderBy: { loc: 'asc' },
-      select: {
-        id: true, loc: true, nodeType: true, tags: true, role: true, isPlaceholder: true, revSeq: true,
-        name: true, description: true, abstract: true, content: true, abstractOriginHash: true,
-        mintedAt: true, mintedRevNo: true, approvedRevNo: true, contentRevSeq: true, approvalHash: true,
-      },
-    });
-    const inScope = nodes.filter(inMintScope);
-    const inScopeIds = new Set(inScope.map((n) => n.id));
-    const inScopeLocs = new Set(inScope.map((n) => n.loc));
+export const specsBeforeNodesMinted: BeforeNodesMintedHandler = async (txCtx, id) => {
+  // Re-reads encryption under the lock just taken.
+  const corpus = await loadScannableCorpus(txCtx, id);
+  return async ({ nodes, inScopeIds, inScopeLocs }) => {
     // The lint scope is exactly the CLI's (`lintSelects`, hadron-cli #708;
     // ruling (a) in team chat #4086): every spec-marked node at ANY loc, plus
     // every citation-shaped node, marked or not, so a spec that lost its tag
@@ -1504,13 +1364,7 @@ async function mintMemoryNodes(
     // the nodes in scope.
     const cited = nodes.filter(mintLintSelects);
     const citedInScope = cited.filter((n) => inScopeIds.has(n.id));
-
     const blockers: MintFinding[] = [];
-    for (const n of inScope) {
-      if (n.isPlaceholder) {
-        blockers.push({ kind: 'PLACEHOLDER', loc: n.loc, rule: null, message: 'reserved citation with no spec written', targetLoc: null });
-      }
-    }
     const scanned: ScannedNode[] = nodes.map((n) => ({
       id: n.id, loc: n.loc, isPlaceholder: n.isPlaceholder, revSeq: n.revSeq, role: n.role,
       fields: { name: n.name, description: n.description, abstract: n.abstract, content: n.content },
@@ -1528,144 +1382,6 @@ async function mintMemoryNodes(
       if (!inScopeLocs.has(f.loc)) continue;
       blockers.push({ kind: 'LINT', loc: f.loc, rule: f.rule, message: f.message, targetLoc: null });
     }
-    // An approval that no longer covers the text is TAMPERED, not merely
-    // not approved, when the retained evidence says the approved text was
-    // altered outside the revision system (cor:dmo:120:05).
-    const approvedSnapshots = await loadApprovedSnapshots(tx, inScope);
-    for (const n of inScope) {
-      if (n.isPlaceholder) continue;
-      if (n.approvedRevNo != null && !approvalHoldsFor(n)) {
-        const evidence = (approvedSnapshots.get(n.id) ?? [])
-          .map((s) => ({ title: s.name, abstract: s.abstract, content: s.content }));
-        const live = { title: n.name, abstract: n.abstract, content: n.content };
-        if (checkNodeIntegrity(n, live, evidence).state === 'TAMPERED') {
-          blockers.push({
-            kind: 'TAMPERED', loc: n.loc, rule: null, targetLoc: null,
-            message: `revision ${n.approvedRevNo} changed after it was approved, outside the revision system; re-approve it`,
-          });
-          continue;
-        }
-      }
-      if (approvalHoldsFor(n)) {
-        // The approval still covers the text (no content change since it was
-        // recorded, #1611), but a write outside the
-        // revision system leaves that boundary unchanged: recompute the hash
-        // the mint is about to certify (Atilla, PR #1593). The memory is
-        // plaintext here (an encrypted one is refused above).
-        const actual = computeApprovalHash({ title: n.name, abstract: n.abstract, content: n.content });
-        if (actual !== n.approvalHash) {
-          blockers.push({
-            kind: 'TAMPERED', loc: n.loc, rule: null, targetLoc: null,
-            message: `revision ${n.revSeq} changed after it was approved, outside the revision system; re-approve it`,
-          });
-        }
-        continue;
-      }
-      blockers.push({
-        kind: 'NOT_APPROVED', loc: n.loc, rule: null, targetLoc: null,
-        message: n.approvedRevNo === null
-          ? `revision ${n.revSeq} is not approved`
-          : `revision ${n.revSeq} is not approved (revision ${n.approvedRevNo} was)`,
-      });
-    }
-    // An edge from a node in scope into another memory's live node that is
-    // not minted yet. Only a memory the caller can read is classified (an
-    // unreadable target already blocks as MISSING above, uniformly); naming it
-    // by URN discloses nothing the edge row and the read gate do not already.
-    const foreignTargets = await tx.edge.findMany({
-      where: {
-        deletedAt: null,
-        source: { memoryId: id, deletedAt: null, id: { in: [...inScopeIds] } },
-        target: { memoryId: { not: id }, deletedAt: null, isPlaceholder: false, mintedAt: null },
-      },
-      select: {
-        source: { select: { loc: true } },
-        target: { select: { loc: true, memoryId: true, memory: { select: { urn: true } } } },
-      },
-      orderBy: { id: 'asc' },
-    });
-    for (const e of foreignTargets) {
-      if (!(await isMemoryReadableCached(txCtx, e.target.memoryId))) continue;
-      const targetUrn = foreignNodeUrn(e.target.memory.urn, e.target.loc);
-      blockers.push({
-        kind: 'CITES_UNMINTED', loc: e.source.loc, rule: null, targetLoc: targetUrn,
-        message: `edge points at ${targetUrn}, which is not minted yet`,
-      });
-    }
-    // #1594 (cor:dmo:120:07, R205) — a text citation or a live pending edge
-    // with a stable `@node-id:` target counts like an edge. A target the
-    // caller cannot read is skipped with NO finding (not MISSING, unlike the
-    // edge above): the mint result must not reveal whether it exists
-    // (cor:api:140:03). Every resolver failure is dropped for the same reason.
-    const citing = new Map<string, Array<{ sourceLoc: string; what: string }>>();
-    const noteCiting = (targetId: string, sourceLoc: string, what: string) => {
-      const list = citing.get(targetId) ?? [];
-      list.push({ sourceLoc, what });
-      citing.set(targetId, list);
-    };
-    const resolvedByUrn = new Map<string, string | null>();
-    for (const n of inScope) {
-      for (const field of SCANNED_FIELDS) {
-        for (const urn of findNodeUrnTokens(n[field])) {
-          let targetId = resolvedByUrn.get(urn);
-          if (targetId === undefined) {
-            targetId = await resolveNodeRefForCaller(txCtx, urn).then((r) => r.id, (e: unknown) => {
-              // Only the resolver's documented "no such citation" refusals are
-              // dropped (they must look like nothing is there). Anything else
-              // is an infrastructure fault: abort, never mint past a citation
-              // we could not check.
-              if (e instanceof NodeNotFoundError || e instanceof AmbiguousLegacyUrnError
-                || e instanceof UrnNotQualifiedError || e instanceof UrnParseError) return null;
-              throw e;
-            });
-            resolvedByUrn.set(urn, targetId);
-          }
-          if (targetId !== null) noteCiting(targetId, n.loc, `${field} cites`);
-        }
-      }
-    }
-    const scopeLocById = new Map(inScope.map((n) => [n.id, n.loc]));
-    const pendingStable = await tx.pendingEdge.findMany({
-      where: { deletedAt: null, sourceId: { in: [...inScopeIds] } },
-      select: { sourceId: true, targetId: true },
-      orderBy: { id: 'asc' },
-    });
-    for (const p of pendingStable) {
-      const stableId = pendingEdgeStableTargetId(p.targetId);
-      if (stableId !== null) noteCiting(stableId, scopeLocById.get(p.sourceId) ?? '', 'pending edge points at');
-    }
-    if (citing.size > 0) {
-      const targets = await tx.node.findMany({
-        where: { id: { in: [...citing.keys()] }, memoryId: { not: id }, deletedAt: null, isPlaceholder: false, mintedAt: null },
-        select: { id: true, loc: true, memoryId: true, memory: { select: { urn: true } } },
-        orderBy: { id: 'asc' },
-      });
-      for (const t of targets) {
-        // The RESOLVED node's own memory decides, never the memory the
-        // address named: an alias can point anywhere.
-        if (!(await isMemoryReadableCached(txCtx, t.memoryId))) continue;
-        const targetUrn = foreignNodeUrn(t.memory.urn, t.loc);
-        const seen = new Set<string>();
-        for (const c of citing.get(t.id) ?? []) {
-          const key = `${c.sourceLoc} ${c.what}`;
-          if (seen.has(key)) continue;
-          seen.add(key);
-          blockers.push({
-            kind: 'CITES_UNMINTED', loc: c.sourceLoc, rule: null, targetLoc: targetUrn,
-            message: `${c.what} ${targetUrn}, which is not minted yet`,
-          });
-        }
-      }
-    }
-    // #3436 (ruling 0215, cor:dmo:120:06/:07): every node in the mint's scope, not only the spec-shaped
-    // ones; a minted, unchanged node is outside the scope, and `spec validate` stays the whole-memory audit.
-    const staleAbstracts: MintFinding[] = inScope
-      .filter((n) => isAbstractUnverified(n))
-      .map((n) => ({
-        kind: 'STALE_ABSTRACT' as const, loc: n.loc, rule: null, targetLoc: null,
-        message: 'the abstract was written for an earlier body; re-affirm or rewrite it',
-      }));
-    if (STALE_ABSTRACT_BLOCKS_MINT) blockers.push(...staleAbstracts);
 
     const byDecider = new Map<string | null, Array<{ loc: string; question: string }>>();
     for (const n of citedInScope) {
@@ -1676,74 +1392,6 @@ async function mintMemoryNodes(
     const openQuestions = [...byDecider.entries()]
       .sort(([a], [b]) => (a === null ? 1 : b === null ? -1 : a.localeCompare(b)))
       .map(([decider, questions]) => ({ decider, questions }));
-
-    // New nodes and re-mints are reported apart; mintedCount counts both.
-    const mintLocs = inScope.filter((n) => n.mintedAt === null).map((n) => n.loc);
-    const remintLocs = inScope.filter((n) => n.mintedAt !== null).map((n) => n.loc);
-    const report: MintReport = {
-      memoryId: id, dryRun, minted: false, blockers,
-      staleAbstracts, staleAbstractsBlock: STALE_ABSTRACT_BLOCKS_MINT, openQuestions,
-      mintedCount: 0, remintedCount: 0, mintLocs, remintLocs,
-      unresolvedFeedback: (await unresolvedFeedbackOf(tx, inScope)).map((f) => ({ ...f, memoryId: id })),
-    };
-    if (dryRun) return report;
-    if (blockers.length > 0) {
-      throw new GraphQLError(
-        `Minting refused: ${blockers.length} blocking item(s) remain. Run mintMemoryNodes with dryRun: true for the full report.`,
-        {
-          extensions: {
-            code: 'SPEC_CORPUS_MINT_BLOCKED',
-            memoryId: id,
-            blockerCount: blockers.length,
-            blockers: blockers.slice(0, MINT_REFUSAL_BLOCKER_CAP),
-          },
-        },
-      );
-    }
-    if (inScope.length === 0) return report;
-    const now = new Date();
-    const minter = editorFromAuth(ctx);
-    // Every node in scope passed NOT_APPROVED and TAMPERED under this fence,
-    // so each one's approval still covers its current text (no content change
-    // since it was recorded, #1611) and its stored hash equals the text being
-    // minted: stamp the current revision and that hash.
-    const ids = [...inScopeIds];
-    const mintedCount = await tx.$executeRaw`
-      UPDATE nodes SET
-        minted_at = COALESCE(minted_at, ${toNaiveUtc(now)}::timestamp),
-        minted_by = CASE WHEN minted_at IS NULL THEN ${minter.userId ?? null}::text ELSE minted_by END,
-        minted_by_info = CASE WHEN minted_at IS NULL THEN ${minter.userId ? null : minter.info ?? 'unknown'}::text ELSE minted_by_info END,
-        minted_rev_no = rev_seq,
-        minted_hash = approval_hash
-      WHERE memory_id = ${id} AND deleted_at IS NULL AND ${inMintScopeSql}
-        AND id = ANY(${ids}::text[]) AND approved_rev_no >= content_rev_seq AND approval_hash IS NOT NULL`;
-    if (mintedCount !== ids.length) {
-      // Unreachable under the fence; refuse rather than mint a partial set.
-      throw new Error(`Mint stamped ${mintedCount} of ${ids.length} nodes; the memory changed under the fence`);
-    }
-    // #5063 (Xan R4a): the legacy corpus stamp is no longer written — the
-    // `minted_at` stamped on the nodes above IS the record. The memory row
-    // still bumps so change feeds see the mint.
-    await tx.memory.update({ where: { id }, data: { updatedAt: now } });
-    return { ...report, minted: true, mintedCount, remintedCount: remintLocs.length };
-  }, { timeout: 120_000 });
-}
-
-export const specCorpusMintMutations = {
-  /** #1591 — mint every unminted live node of a memory. See {@link mintMemoryNodes}. */
-  mintMemoryNodes: (
-    _: unknown,
-    { memoryRef, dryRun }: { memoryRef: string; dryRun?: boolean | null },
-    ctx: Context,
-  ): Promise<MintReport> => mintMemoryNodes(ctx, memoryRef, !!dryRun),
-
-  /**
-   * #1448, generalized by #1591: the same operation as `mintMemoryNodes`, kept
-   * under its original name for the shipped CLI (`hadron spec mint`).
-   */
-  mintSpecCorpus: (
-    _: unknown,
-    { memoryRef, dryRun }: { memoryRef: string; dryRun?: boolean | null },
-    ctx: Context,
-  ): Promise<MintReport> => mintMemoryNodes(ctx, memoryRef, !!dryRun),
+    return { blockers, openQuestions };
+  };
 };

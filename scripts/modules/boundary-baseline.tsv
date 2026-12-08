@@ -300,7 +300,6 @@ test-import	src/modules/core/lib/includes/signedIncludes2973.test.ts	4
 test-import	src/modules/core/lib/includes/signedIncludesParity4033.test.ts	4
 test-import	src/modules/core/lib/includes/writeNodeCoreIncludes.test.ts	1
 test-import	src/modules/core/lib/lockAcquisitionOrder.test.ts	1
-test-import	src/modules/core/lib/nodeApprovalContentRevision1611.test.ts	1
 test-import	src/modules/core/lib/nodeTypes909.test.ts	1
 test-import	src/modules/core/lib/scopes.runScope.test.ts	2
 test-import	src/modules/core/lib/signing/grantActivation3649.test.ts	2
