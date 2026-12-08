@@ -26,18 +26,19 @@ const migrationPath = new URL(`../../../../../prisma/migrations/${MIGRATION}/mig
 const historical = (name: string) => readFileSync(new URL(`../../../../../prisma/migrations/${name}/migration.sql`, import.meta.url), 'utf8');
 
 /**
- * The migration's statements, split on top-level semicolons (a `DO $$ … $$` block is one statement). The file's own
+ * The migration's statements, split on top-level semicolons (a dollar-quoted body, `$$` or `$tag$`, is one statement). The file's own
  * BEGIN and COMMIT, if any, are left out: the replay runs inside the test's transaction, where COMMIT would end it.
  */
 const statements = (sql: string) => {
   const body = sql.replace(/^\s*--.*$/gm, '');
   const out: string[] = [];
   let cur = '';
-  let inDollar = false;
+  let quote: string | null = null; // the open dollar-quote tag ($$ or $name$), if any
   for (let i = 0; i < body.length; i++) {
-    if (body.startsWith('$$', i)) { inDollar = !inDollar; cur += '$$'; i++; continue; }
+    const tag = /^\$[A-Za-z_]*\$/.exec(body.slice(i))?.[0];
+    if (tag && (quote === null || tag === quote)) { quote = quote === null ? tag : null; cur += tag; i += tag.length - 1; continue; }
     const ch = body[i]!;
-    if (ch === ';' && !inDollar) { out.push(cur.trim()); cur = ''; continue; }
+    if (ch === ';' && quote === null) { out.push(cur.trim()); cur = ''; continue; }
     cur += ch;
   }
   out.push(cur.trim());
