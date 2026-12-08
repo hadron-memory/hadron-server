@@ -168,8 +168,11 @@ function isProtectedSpec(row: GuardRow): boolean {
  * caller's own concurrency checks own that case.
  *
  * It is the answer of `specsBeforeNodesLeaveMemory` below: most callers
- * refuse on it (`core`'s `assertNodesMayLeaveMemory`), and the Git sync's
- * repo-wins prune SKIPS the protected rows instead (`lockProtectedNodesIn`).
+ * refuse on it (`core`'s `assertNodesMayLeaveMemory`). The Git sync asks
+ * through `lockProtectedNodesIn`: it refuses a MOVE onto a protected occupant
+ * and never parks one. Its repo-wins PRUNE removes a minted spec whose file is
+ * gone (Holger on QDW, 2026-12-07, #6210: "we can't block users from deleting
+ * their content") and only reads the answer, unlocked, to log what it removed.
  *
  * `lock: false` is for a PLAN of the removal (`planNodeMove`), which runs in
  * a read-only transaction where a row lock is an error (SQLSTATE 25006): the

@@ -1558,12 +1558,13 @@ const syncGraphFromGithubAsSystem = async (
           `[syncGraphFromGithub] "${graphName}": destructive cleanup SUPPRESSED — ${unprotectableSkips.length} file(s) have a path that is not a valid loc and carry no id naming a row in this memory: ${unprotectableSkips.join(', ')}`,
         );
       } else {
-        // #1468 (Holger: skip and warn, not refuse) — a spec whose file is
-        // gone from the repo is NOT pruned from a mint-stamped corpus: minted
-        // specs are permanent. It is kept, like a Channel-protected row, and
-        // reported; the rest of the cleanup proceeds. Found and locked BEFORE
-        // the edge gate below, so a kept spec's cross-memory edges don't refuse
-        // a delete that will not happen.
+        // #6210 (Holger on QDW, 2026-12-07: "we can't block users from deleting
+        // their content") — a minted spec whose file is gone from the repo IS
+        // pruned, like every other repo-owned row: the repository is the
+        // author's content and the repo wins. Only this automatic cleanup
+        // removes one; the direct doors keep refusing `SPEC_MINTED_PERMANENT`,
+        // and the two guards above (a move onto a minted occupant, a minted
+        // spec is never parked) are unchanged. The removal is logged below.
         // #1568 (Codex P1 / Copilot on #1575): never delete at an unreadable
         // file's loc. The refusal above covers rows that existed when it ran;
         // this covers one a concurrent writer put there afterwards, including
@@ -1571,34 +1572,11 @@ const syncGraphFromGithubAsSystem = async (
         const unreadableLocFilter: Prisma.NodeWhereInput = unreadable.length
           ? { loc: { notIn: unreadable.map((f) => f.loc) } }
           : {};
-        const candidateIds = (await tx.node.findMany({
-          where: {
-            ownerRepo,
-            memoryId: graph.id,
-            id: {
-              notIn: [...upsertedIds, ...protectedRowIds, ...skippedRowIds],
-              // Same bound as the cleanup below (#1330): locking a row that
-              // arrived after the scan would wait under the rulebook lock.
-              ...(prelockedIds ? { in: prelockedIds } : {}),
-            },
-            ...(deletionFilter.notClauses.length
-              ? { NOT: { OR: deletionFilter.notClauses as Prisma.NodeWhereInput[] } }
-              : {}),
-            ...unreadableLocFilter,
-          },
-          select: { id: true },
-        })).map((n) => n.id);
-        const keptMintedSpecs = await lockProtectedNodesIn(tx, graph.id, candidateIds);
-        if (keptMintedSpecs.length > 0) {
-          console.warn(
-            `[syncGraphFromGithub] "${graphName}": kept ${keptMintedSpecs.length} minted spec(s) whose file is gone from the repo — minted specs are permanent (restore the file, or supersede the spec): ${keptMintedSpecs.map((k) => k.loc).join(', ')}`,
-          );
-        }
         const cleanupWhere: Prisma.NodeWhereInput = {
           ownerRepo,
           memoryId: graph.id,
           id: {
-            notIn: [...upsertedIds, ...protectedRowIds, ...skippedRowIds, ...keptMintedSpecs.map((k) => k.id)],
+            notIn: [...upsertedIds, ...protectedRowIds, ...skippedRowIds],
             // #1330 — only rows this sync already holds, once it holds the rulebook lock.
             ...(prelockedIds ? { in: prelockedIds } : {}),
           },
@@ -1630,6 +1608,14 @@ const syncGraphFromGithubAsSystem = async (
           if (crossMemoryEdges > 0) {
             throw new Error(
               `Git sync cleanup refused: ${crossMemoryEdges} edge(s) bridge nodes selected for hard-delete to another memory. Remove or relocate those edges explicitly first.`,
+            );
+          }
+          // #6210 — read only (the delete below takes the rows), after the edge gate, so the line
+          // is written only for a prune that goes ahead.
+          const mintedSpecsGone = await lockProtectedNodesIn(tx, graph.id, pruned.map((n) => n.id), { readOnly: true });
+          if (mintedSpecsGone.length > 0) {
+            console.warn(
+              `[syncGraphFromGithub] "${graphName}": removed ${mintedSpecsGone.length} minted spec(s) whose file is gone from the repo — the repository wins, a citation of one no longer resolves (restore the file to bring it back as a draft): ${mintedSpecsGone.map((k) => k.loc).join(', ')}`,
             );
           }
           // #449 — PendingEdges aimed at the pruned rows: targetId is not a

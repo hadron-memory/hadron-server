@@ -36,8 +36,9 @@ function joined(answers: ReadonlyArray<readonly ProtectedNode[]>): ProtectedNode
  * descendants and, for a hard delete, tombstones), read after any address or subtree lock the caller takes, so no
  * row can join the scope afterwards.
  *
- * Most callers want {@link assertNodesMayLeaveMemory}, which refuses. Use this only where the operation SKIPS
- * protected rows instead (the Git sync's repo-wins prune).
+ * Most callers want {@link assertNodesMayLeaveMemory}, which refuses. Use this only where the operation does
+ * something else with the answer: the Git sync refuses a move onto a protected occupant and never parks one, and
+ * its repo-wins prune, which removes protected rows too (#6210, QDW), reads it with `readOnly` to log them.
  *
  * `readOnly` is for a PLAN of the removal (`planNodeMove`), which runs in a read-only transaction where a row lock
  * is an error (SQLSTATE 25006): the same answer with no lock taken. Nothing holds it; the real operation locks and
