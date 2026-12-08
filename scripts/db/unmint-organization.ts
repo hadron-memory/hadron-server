@@ -7,7 +7,7 @@
  * unmint all Hadron memories/nodes." This is that step, for the organization named on the command line (#6249).
  *
  *   DATABASE_URL=<owner url> pnpm tsx scripts/db/unmint-organization.ts --org <organization urn>
- *   DATABASE_URL=<owner url> pnpm tsx scripts/db/unmint-organization.ts --org <organization urn> --apply --expect <nodes> --fingerprint <hex>
+ *   DATABASE_URL=<owner url> pnpm tsx scripts/db/unmint-organization.ts --org <organization urn> --apply --expect <nodes> --fingerprint <hex> --backup <new file>
  *
  * Without `--apply` it reads and writes nothing: one line per memory that holds a mint record (the memory's id, its
  * minted nodes, how many of them are specs, whether the memory is deleted) and one total with a FINGERPRINT, the
@@ -15,6 +15,13 @@
  * `--fingerprint` exactly as that dry run printed them. It locks the rows, computes both again from what it locked,
  * and writes nothing when either differs. So an apply removes exactly the records an operator saw: a mint added,
  * removed, replaced or made again in between changes the fingerprint even when the count stays the same.
+ *
+ * THE BACKUP. `--apply` also needs `--backup <file>`, a path that does not exist yet. Inside the transaction, after
+ * the locks and the two checks and before the update, the script writes the locked records there: one JSON object
+ * per line with the node's id and its five values (mode 0600). So the file holds exactly the records this run
+ * removes, never an earlier or a later set. When the file cannot be written, or the run fails after writing it,
+ * nothing is removed and the file is deleted again. Restoring a record is one UPDATE of the five columns per line.
+ * Run in a container, the file is in the container: copy it out before the container is replaced.
  *
  * WHICH MEMORIES. Those whose stored owner is the organization (`organization_id`) and that are not a person's
  * (`user_id IS NULL`: not a personal or private memory). Live and deleted memories, live and deleted nodes. Two
@@ -29,10 +36,7 @@
  *
  * WHAT FOLLOWS FROM IT. Every node is a draft again (`cor:dmo:120:08`): it can be renumbered, moved without an alias,
  * bulk-replaced and deleted, and the next mint of the memory has all of them in scope and stamps a new mint time.
- * The step cannot be undone by this script. Copy the records first (a required step of #6249):
- *   \copy (SELECT n.id, n.minted_at, n.minted_by, n.minted_by_info, n.minted_rev_no, n.minted_hash FROM nodes n
- *          JOIN memories m ON m.id = n.memory_id JOIN organizations o ON o.id = m.organization_id
- *          WHERE o.urn = '<organization urn>' AND m.user_id IS NULL AND n.minted_at IS NOT NULL) TO 'mint-records.csv' CSV HEADER
+ * The step cannot be undone by this script; the backup file is what a restore would be made from.
  *
  * NO production run, not even the dry run, is granted by this file or the pull request that adds it: it needs its own
  * register grant (CLAUDE.md, "Production database"). Ops-script only: no GraphQL, CLI or MCP surface.
@@ -43,14 +47,18 @@
  *   - a transfer of one of those memories to another owner waits, so the set of memories cannot change under it;
  *   - a mint of one of those memories waits at its memory lock (it takes that row `FOR UPDATE` with no timeout) and
  *     runs after this commits; a mint that is already past its memory lock makes THIS script time out instead.
- * A memory transferred INTO the organization after the locks are taken is not in the set and is not touched.
+ * A memory transferred INTO the organization, and a minted node moved INTO one of its memories, after the locks are
+ * taken is not in the set and is not touched: the update names the locked node ids. A writer that already holds one
+ * of those node rows and then needs its memory row can deadlock with this script; Postgres aborts one of the two,
+ * and when it is this script nothing is written (exit 1, `pg=40P01`).
  * Safe to repeat: after an apply, a dry run finds nothing. A failure logs the error's class and code, never its
  * message or the URL.
  *
  * Exit codes: 0 ok (counted, or removed); 1 failed or refused (unknown organization, the count or the fingerprint
- * differs, a lock was not granted in time), nothing written; 2 usage.
+ * differs, the backup file exists or cannot be written, a lock was not granted in time), nothing written; 2 usage.
  */
 import { createHash } from 'node:crypto';
+import { rmSync, writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { Prisma, PrismaClient } from '../../src/generated/prisma/index.js';
 
@@ -66,14 +74,15 @@ export interface UnmintOrganizationIo {
   onLocked?: () => Promise<void>;
 }
 
-type Args = { org: string; apply: boolean; expect: bigint | null; fingerprint: string | null };
+type Args = { org: string; apply: boolean; expect: bigint | null; fingerprint: string | null; backup: string | null };
 
-/** `--org <urn> [--apply --expect <n> --fingerprint <hex>]`, in any order; anything else is a usage error. */
+/** `--org <urn> [--apply --expect <n> --fingerprint <hex> --backup <file>]`, in any order; anything else is a usage error. */
 function parseArgs(argv: readonly string[]): Args | null {
   let org: string | null = null;
   let apply = false;
   let expect: bigint | null = null;
   let fingerprint: string | null = null;
+  let backup: string | null = null;
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]!;
     const value = argv[i + 1];
@@ -81,12 +90,13 @@ function parseArgs(argv: readonly string[]): Args | null {
     else if (arg === '--org' && org === null && value !== undefined && value !== '' && !value.startsWith('--')) { org = value; i++; }
     else if (arg === '--expect' && expect === null && value !== undefined && /^(0|[1-9][0-9]{0,14})$/.test(value)) { expect = BigInt(value); i++; }
     else if (arg === '--fingerprint' && fingerprint === null && value !== undefined && /^[0-9a-f]{64}$/.test(value)) { fingerprint = value; i++; }
+    else if (arg === '--backup' && backup === null && value !== undefined && value !== '' && !value.startsWith('--')) { backup = value; i++; }
     else return null;
   }
   if (org === null) return null;
-  // The three travel together: an apply states what it expects, and a dry run expects nothing.
-  if (apply !== (expect !== null) || apply !== (fingerprint !== null)) return null;
-  return { org, apply, expect, fingerprint };
+  // The four travel together: an apply states what it expects and where its backup goes; a dry run takes none.
+  if (apply !== (expect !== null) || apply !== (fingerprint !== null) || apply !== (backup !== null)) return null;
+  return { org, apply, expect, fingerprint, backup };
 }
 
 /** One mint record, as read from a node row. */
@@ -100,6 +110,14 @@ interface MintRecord {
 }
 
 const RECORD_COLUMNS = Prisma.sql`n.id, n.minted_at, n.minted_by, n.minted_by_info, n.minted_rev_no, n.minted_hash`;
+
+/** The backup file's text: one JSON object per record, in id order, each on its own line. */
+export function mintRecordBackup(records: readonly MintRecord[]): string {
+  return [...records].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)).map((r) => `${JSON.stringify({
+    id: r.id, minted_at: r.minted_at.toISOString(), minted_by: r.minted_by, minted_by_info: r.minted_by_info,
+    minted_rev_no: r.minted_rev_no, minted_hash: r.minted_hash,
+  })}\n`).join('');
+}
 
 /**
  * What an apply is bound to: every record's node id and all five values, in id order. Two sets with the same count
@@ -122,7 +140,7 @@ const SPEC_MARKER = Prisma.sql`('spec' = ANY(n.tags) OR n.role = 'spec' OR n.rol
 export async function main(argv: readonly string[], io: UnmintOrganizationIo): Promise<number> {
   const args = parseArgs(argv);
   if (!args) {
-    io.log(`${TAG}.usage: --org <organization urn> [--apply --expect <nodes> --fingerprint <hex>]   (no --apply reads and writes nothing)`);
+    io.log(`${TAG}.usage: --org <organization urn> [--apply --expect <nodes> --fingerprint <hex> --backup <new file>]   (no --apply reads and writes nothing)`);
     return 2;
   }
   if (!io.env.DATABASE_URL) {
@@ -169,11 +187,13 @@ export async function main(argv: readonly string[], io: UnmintOrganizationIo): P
       }
       const specs = rows.filter((r) => r.is_spec).length;
       const fingerprint = mintRecordFingerprint(rows);
-      io.log(`${TAG} dry_run organization=${org.id} organization_deleted=${org.deleted} memories=${perMemory.size} minted_nodes=${rows.length} minted_specs=${specs} org_personal_not_touched=${apart?.org_personal ?? 0n} org_apps_person_owned_not_touched=${apart?.person_owned ?? 0n} fingerprint=${fingerprint} (to remove them: --apply --expect ${rows.length} --fingerprint ${fingerprint})`);
+      io.log(`${TAG} dry_run organization=${org.id} organization_deleted=${org.deleted} memories=${perMemory.size} minted_nodes=${rows.length} minted_specs=${specs} org_personal_not_touched=${apart?.org_personal ?? 0n} org_apps_person_owned_not_touched=${apart?.person_owned ?? 0n} fingerprint=${fingerprint} (to remove them: --apply --expect ${rows.length} --fingerprint ${fingerprint} --backup <new file>)`);
       return 0;
     }
 
     const expected = args.expect!;
+    const backupPath = args.backup!;
+    let backupWritten = false;
     const outcome = await db.$transaction(async (tx) => {
       await tx.$executeRawUnsafe(`SET LOCAL lock_timeout = '${lockTimeoutMs}ms'`);
       // The mint's own order: the memory rows first, then the node rows. FOR SHARE keeps each memory with this owner
@@ -188,6 +208,14 @@ export async function main(argv: readonly string[], io: UnmintOrganizationIo): P
       // Thrown, so that the transaction rolls back: what is locked is not what the operator saw.
       const found = mintRecordFingerprint(locked);
       if (BigInt(locked.length) !== expected || found !== args.fingerprint) throw new ExpectationFailed(BigInt(locked.length), found);
+      // The backup is these locked rows and nothing else: written before the update, inside the transaction. `wx`
+      // refuses an existing file, so no earlier backup is overwritten.
+      try {
+        writeFileSync(backupPath, mintRecordBackup(locked), { flag: 'wx', mode: 0o600 });
+      } catch (error) {
+        throw new BackupFailed((error as { code?: unknown } | null)?.code);
+      }
+      backupWritten = true;
       await io.onLocked?.();
       const ids = locked.map((r) => r.id);
       const changed = await tx.$executeRaw`
@@ -197,14 +225,21 @@ export async function main(argv: readonly string[], io: UnmintOrganizationIo): P
       if (changed !== ids.length) throw new Error('the update did not change exactly the locked rows');
       return BigInt(changed);
     }, { timeout: 120_000, maxWait: 10_000 }).catch((error: unknown) => {
-      if (error instanceof ExpectationFailed) return error;
+      // Nothing was removed, so the file describes no removal: take it away again (it also frees the path for the
+      // next attempt). Only a file this run wrote.
+      if (backupWritten) rmSync(backupPath, { force: true });
+      if (error instanceof ExpectationFailed || error instanceof BackupFailed) return error;
       throw error;
     });
+    if (outcome instanceof BackupFailed) {
+      io.log(`${TAG}.backup_failed${outcome.code ? ` code=${outcome.code}` : ''} (nothing written; --backup must name a file that does not exist, in a directory that does)`);
+      return 1;
+    }
     if (outcome instanceof ExpectationFailed) {
       io.log(`${TAG}.expectation_failed expected=${expected} found=${outcome.found} fingerprint_matches=${outcome.fingerprint === args.fingerprint} (nothing written; run the dry run again)`);
       return 1;
     }
-    io.log(`${TAG} applied organization=${org.id} unminted_nodes=${outcome}`);
+    io.log(`${TAG} applied organization=${org.id} unminted_nodes=${outcome} backup_records=${outcome}`);
     return 0;
   } catch (error) {
     // The class and code only, never the message: it can carry the URL or a value. A lock that was not granted in
@@ -216,6 +251,14 @@ export async function main(argv: readonly string[], io: UnmintOrganizationIo): P
     return 1;
   } finally {
     await db?.$disconnect().catch(() => {});
+  }
+}
+
+class BackupFailed extends Error {
+  readonly code: string | null;
+  constructor(code: unknown) {
+    super('backup failed');
+    this.code = typeof code === 'string' && /^\w+$/.test(code) ? code : null;
   }
 }
 
