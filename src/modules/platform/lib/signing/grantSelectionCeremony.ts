@@ -31,7 +31,7 @@ import { consumeCeremony, decideCeremonyAssertion, verifyCeremonyAssertion } fro
 import { lockSecretRow } from '../secrets/appSecrets.js';
 import { requireProtectedSecretHolder } from '../secrets/protection.js';
 import { autoDeleteLimitRefusal } from '../secrets/autoDelete.js';
-import { emitEntityUrnV2 } from '../../../core/lib/urnEmit.js';
+import { emitEntityUrnV2 } from '../../../../shared/lib/urnEmit.js';
 import type { AssertionParts } from '../../../auth/lib/signing/verify.js';
 import { verifySigningAssertion } from '../../../auth/lib/signing/verify.js';
 import { signatureChallenge } from '../../../auth/lib/signing/challenge.js';

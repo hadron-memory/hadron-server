@@ -36,7 +36,7 @@ import { writeNodeCore } from '../../api/graphql/schema/resolvers.mutation.node.
 import { attestedAuthoring } from '../../lib/authoringAttestation.js';
 import { splitNodeUrn } from '../../../../shared/lib/urn.js';
 import { splitWholeNodeUrn } from '../../lib/splitNodeUrnTolerant.js';
-import { emitAssetUrnV2 } from '../../lib/urnEmit.js';
+import { emitAssetUrnV2 } from '../../../../shared/lib/urnEmit.js';
 import { logAssetEvent } from '../../lib/asset/audit.js';
 import { AssetUploadError } from './beginAssetUpload.js';
 import type { AssetCallerContextV2 } from './beginAssetUpload.js';

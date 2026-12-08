@@ -15,7 +15,7 @@
 import { lineDiff } from '../lib/signing/lineDiff.js';
 import { createHash } from 'node:crypto';
 import { runInNewContext } from 'node:vm';
-import * as urnEmit from '../lib/urnEmit.js';
+import * as urnEmit from '../../../shared/lib/urnEmit.js';
 import { createServer as httpServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';

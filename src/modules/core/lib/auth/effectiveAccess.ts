@@ -56,7 +56,7 @@ import {
   type Subject,
   type EffectiveAccessResult,
 } from '@hadron-memory/access-control';
-import { safeEntityUrnV2, safeNodeUrnV2 } from '../urnEmit.js';
+import { safeEntityUrnV2, safeNodeUrnV2 } from '../../../../shared/lib/urnEmit.js';
 import { isId } from '../../../../shared/lib/entityRef/shape.js';
 
 // Re-export the pure types so existing consumers of this module keep their

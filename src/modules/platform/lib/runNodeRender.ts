@@ -12,7 +12,7 @@
  * preview would inflate the usage ledger.
  */
 
-import { emitNodeUrnV2 } from '../../core/lib/urnEmit.js';
+import { emitNodeUrnV2 } from '../../../shared/lib/urnEmit.js';
 import { isRoutingName, routingNameOf } from './runner/selectNextEdge.js';
 import { assertTemplateArgsDepth, templateArgs } from './templateArgs.js';
 

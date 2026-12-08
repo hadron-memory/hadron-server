@@ -1,5 +1,5 @@
 import { assertMoveWithinSizeLimit, mapMoveExpiry, SubtreeMoveTimedOutError, SubtreeMoveTooLargeError } from '../../../lib/moveSizeLimit.js';
-import { safeNodeUrnV2 } from '../../../lib/urnEmit.js';
+import { safeNodeUrnV2 } from '../../../../../shared/lib/urnEmit.js';
 import { refNamesNothing } from '../../../../../shared/lib/entityRef/refNamesNothing.js';
 import { assertNoGenericMessageSeqWrite } from '../../../../platform/lib/legacyMessageSeq.js';
 import { stampEmbeddingObligation } from '../../../services/embedding/obligation.js';

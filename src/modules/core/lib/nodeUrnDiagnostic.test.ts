@@ -5,7 +5,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { classifyLocShape, classifyMemoryShape } from './nodeUrnDiagnostic.js';
-import { emitNodeUrnV2 } from './urnEmit.js';
+import { emitNodeUrnV2 } from '../../../shared/lib/urnEmit.js';
 import { MAX_ATOM_LEN } from '../../../shared/lib/urn.js';
 
 describe('classifyMemoryShape agrees with bareAtoms normalization', () => {

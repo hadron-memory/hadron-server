@@ -12,7 +12,7 @@ import { canReadMemory } from '../../../core/mcp/access-control.js';
 import type { AuthContext } from '../../../auth/middleware/auth.js';
 import { NodeNotFoundError } from '../../../../shared/lib/entityRef/errors.js';
 import { resolveNodeRef } from '../../../core/lib/entityRef/nodeRef.js';
-import { emitNodeUrnV2 } from '../../../core/lib/urnEmit.js';
+import { emitNodeUrnV2 } from '../../../../shared/lib/urnEmit.js';
 import { type OwnerRef, isOwnedBy, orgIdOf, requireOwnerRefOf } from '../../../auth/lib/owner.js';
 
 export class AutomationPinError extends Error {

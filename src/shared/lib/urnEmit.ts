@@ -22,7 +22,14 @@
  * migrated + org-owned) round-trip cleanly.
  */
 
-import { composeAppKeyUrnV2, composeEventCodeUrnV2, composeUrnV2, normalizeUrnForLookup } from '../../../shared/lib/urn.js';
+import {
+  composeAppKeyUrnV2,
+  composeEventCodeUrnV2,
+  composeUrnV2,
+  formatCanonicalUrn,
+  normalizeUrnForLookup,
+  type CanonicalUrnType,
+} from './urn.js';
 
 /** v1/`CanonicalUrnType` type word → its v2 spelling (only `memory` renames). */
 const V2_TYPE_WORD: Record<string, string> = {
@@ -364,4 +371,32 @@ export function nodeUrnRoundTrips(memBareUrn: string, loc: string): boolean {
     return false;
   }
   return memoryCandidate === stored && locCandidate === loc;
+}
+
+// 298 follow-up: canonicalizing a stored URN on read must never take down the
+// whole query. A single legacy or corrupted row — e.g. a pre-fix updateMemory
+// that persisted `<org>:memory:<org>::<slug>` — would otherwise throw inside a
+// non-nullable `urn` field resolver and null out the entire parent list (the
+// myOrganizations / organization 500 that took down every memory-listing page).
+// Fall back to the raw stored value so the row still renders; the corrupted
+// data is repaired separately and can't hold the rest of the response hostage.
+// Never throws: a value it cannot compose is returned as stored.
+export function safeCanonicalUrn(type: CanonicalUrnType, raw: string): string {
+  // #697 Stage 2: EMIT flat grammar-v2 for the root entity types (`memory`
+  // renames to `mem`; single colon; no `@` sigil). Delegated to the shared
+  // safeEntityUrnV2 so this wrapper and every non-GraphQL emitter (e.g.
+  // effectiveAccess, #966) share ONE strict-then-raw fallback. Any other type
+  // word falls back to the v1 canonical form (unchanged surface until it too
+  // flips).
+  if (type === 'memory' || type === 'org' || type === 'agent' || type === 'app') {
+    return safeEntityUrnV2(type, raw);
+  }
+  try {
+    return formatCanonicalUrn(type, raw);
+  } catch (err) {
+    // Log so operators can locate + repair corrupted rows — the fallback keeps
+    // the query alive, but the bad data still needs a one-off fix.
+    console.warn(`[safeCanonicalUrn] failed to canonicalize ${type} URN "${raw}"; serving raw value:`, err);
+    return raw;
+  }
 }

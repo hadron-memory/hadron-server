@@ -12,7 +12,7 @@ import { ApolloServer } from '@apollo/server';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb, createDbAppAgent, createDbAppMember, createDbAppWithKey } from '../../../shared/test/helpers.js';
 import { generateId } from '../../../shared/lib/id.js';
-import { safeNodeUrnV2 } from '../lib/urnEmit.js';
+import { safeNodeUrnV2 } from '../../../shared/lib/urnEmit.js';
 import type { AuthContext } from '../../auth/middleware/auth.js';
 import { canReadMemory, canWriteToMemory } from './access-control.js';
 import { createTestableMcpServer } from '../../../composition/mcp/server.js';

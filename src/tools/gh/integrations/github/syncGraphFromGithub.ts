@@ -57,7 +57,7 @@ import { mirrorFailureMetadata } from './mirrorFailureMetadata.js';
 import { lockMemoriesForChannelChange } from '../../../../modules/platform/lib/channels.js';
 import { lockMintedSpecsIn, lockMintedSpecUnmarks } from '../../../../modules/specs/lib/mintedSpecPermanence.js';
 import { recordUrnRename } from '../../../../modules/core/lib/urnAlias.js';
-import { safeNodeUrnV2 } from '../../../../modules/core/lib/urnEmit.js';
+import { safeNodeUrnV2 } from '../../../../shared/lib/urnEmit.js';
 import { deletePendingEdgesTargetingNodes, reconcilePendingEdgeCount, reconcilePendingEdgeCounts } from '../../../../modules/core/lib/pendingEdgePromotion.js';
 import { ENCRYPTED_GIT_SYNC_MESSAGE, ENCRYPTED_GIT_SYNC_UNAVAILABLE } from './encryptedGitSync.js';
 import {

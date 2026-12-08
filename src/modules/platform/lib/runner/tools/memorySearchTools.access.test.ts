@@ -6,7 +6,7 @@ import { generateId } from '../../../../../shared/lib/id.js';
 import { runContext } from '../../../jobs/appRunDeps.js';
 import { resolvers } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { getAccessibleMemoryIds } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
-import { emitNodeUrnV2 } from '../../../../core/lib/urnEmit.js';
+import { emitNodeUrnV2 } from '../../../../../shared/lib/urnEmit.js';
 import { hadronFindNodes } from './memorySearchTools.js';
 import { hadronReadNode } from './nodeTools.js';
 import type { RunToolContext } from './types.js';

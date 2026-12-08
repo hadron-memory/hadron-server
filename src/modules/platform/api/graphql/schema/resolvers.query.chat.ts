@@ -20,7 +20,7 @@ import { type Context, isMemoryReadableCached, pageArgs, pageEnvelope } from '..
 import { deriveChatTitle } from './resolvers.helpers.chat.js';
 import type { Prisma } from '../../../../../generated/prisma/index.js';
 import { chatServedPromptsById } from './resolvers.servedPrompt.js';
-import { safeEntityUrnV2 } from '../../../../core/lib/urnEmit.js';
+import { safeEntityUrnV2 } from '../../../../../shared/lib/urnEmit.js';
 import { forbiddenError, unauthenticatedError } from '../../../../../shared/lib/refusals.js';
 
 /**

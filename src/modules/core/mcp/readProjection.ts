@@ -15,7 +15,7 @@ import { resolveInheritedEdges, type InheritedFrom } from '../../platform/lib/ef
 import { COMMENT_NODE_TYPE } from '../lib/comments/index.js';
 import { normalizeUrnForLookup } from '../../../shared/lib/urn.js';
 import { composeWorkerUrn } from '../../platform/lib/entityRef/workerRef.js';
-import { emitEntityUrnV2, emitEventCodeUrnV2, registerEntryCode } from '../lib/urnEmit.js';
+import { emitEntityUrnV2, emitEventCodeUrnV2, registerEntryCode } from '../../../shared/lib/urnEmit.js';
 import { portalUrlForUrn } from '../../../shared/lib/portalUrl.js';
 import { userUrn } from '../../auth/lib/userHandle.js';
 import { signingSurfacePolicy } from '../../auth/lib/signing/surface.js';

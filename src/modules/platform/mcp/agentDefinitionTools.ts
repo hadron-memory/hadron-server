@@ -30,7 +30,7 @@ import { resolveAgentRef } from '../lib/entityRef/agentRef.js';
 import { assertAgentTaskSearch, listAgentProcesses, listAgentTasks, type ListedNode } from '../lib/agentDefinitionLists.js';
 import { MAX_QUERY_CHARS } from '../../core/lib/retrieval/tsquery.js';
 import { MAX_ATOM_LEN } from '../../../shared/lib/urn.js';
-import { emitEntityUrnV2, safeNodeUrnV2 } from '../../core/lib/urnEmit.js';
+import { emitEntityUrnV2, safeNodeUrnV2 } from '../../../shared/lib/urnEmit.js';
 import { currentActor } from '../../../shared/lib/requestActor.js';
 
 function textResult(text: string) {

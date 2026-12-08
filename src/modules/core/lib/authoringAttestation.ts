@@ -47,7 +47,7 @@ import { isMemoryReadableFresh } from '../api/graphql/schema/resolvers.helpers.j
 import { lockMemoryConfigShared, resolveNodeRoleRule } from './governedRole.js';
 import type { NodeAuthorshipStamp } from './nodeAuthorship.js';
 import { ruleKeysOf } from './nodeRoleWriters.js';
-import { nodeUrnRoundTrips, safeNodeUrnV2 } from './urnEmit.js';
+import { nodeUrnRoundTrips, safeNodeUrnV2 } from '../../../shared/lib/urnEmit.js';
 
 /** The writer's claim: a task, by id or canonical URN, and its current `revSeq`. */
 export interface AuthoredWith {

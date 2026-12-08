@@ -27,7 +27,7 @@ import type { AuthContext } from '../../../auth/middleware/auth.js';
 import { upsertPlatformActions } from './actions.js';
 import { DB_NOW, raw, insertGrantUnguarded, type World } from './grantFixtures3668.js';
 import { createMcpServerInstance, createTestableMcpServer } from '../../../../composition/mcp/server.js';
-import { emitNodeUrnV2 } from '../../../core/lib/urnEmit.js';
+import { emitNodeUrnV2 } from '../../../../shared/lib/urnEmit.js';
 
 vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
   writeNodeToGit: vi.fn().mockResolvedValue(undefined),

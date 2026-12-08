@@ -35,7 +35,7 @@ import {
 } from '../../core/api/graphql/schema/resolvers.helpers.js';
 import { composeWorkerUrn } from '../../platform/lib/entityRef/workerRef.js';
 import { normalizeUrnForLookup } from '../../../shared/lib/urn.js';
-import { emitEntityUrnV2 } from '../../core/lib/urnEmit.js';
+import { emitEntityUrnV2 } from '../../../shared/lib/urnEmit.js';
 import { readStatesFor } from '../../platform/lib/channelReadState.js';
 import { openSessionPlacement } from '../../platform/lib/sessionPlacement.js';
 import { collapseLineBreaks } from '../../../shared/lib/collapseLineBreaks.js';

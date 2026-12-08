@@ -6,7 +6,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { composeAppKeyUrn } from './appKeyRef.js';
-import { emitEntityUrnV2 } from '../../../core/lib/urnEmit.js';
+import { emitEntityUrnV2 } from '../../../../shared/lib/urnEmit.js';
 
 const KEY = '01a22de4285e703782aca11cca058fd4';
 

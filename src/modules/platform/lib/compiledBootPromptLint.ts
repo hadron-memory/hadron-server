@@ -5,7 +5,7 @@ import { assertMayWriteBootPromptPointer, loadBootPromptPointerOwner } from './b
 import { readCompiledRevision, type CompiledTarget } from './bootCompile/provenance.js';
 import { IncludeReadMemo, selectIncludeRevision, SIGNING_NOT_CHECKED_TEXT } from '../../core/lib/includes/spliceIncludes.js';
 import { newestApprovedRevisionOf } from '../../core/lib/nodeApproval.js';
-import { safeNodeUrnV2 } from '../../core/lib/urnEmit.js';
+import { safeNodeUrnV2 } from '../../../shared/lib/urnEmit.js';
 import { pageLintWarnings, type LintWarning, type LintWarningPage } from './bootPromptLint.js';
 import { signingSurfacePolicy } from '../../auth/lib/signing/surface.js';
 

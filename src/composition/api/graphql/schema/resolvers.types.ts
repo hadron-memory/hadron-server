@@ -49,9 +49,9 @@ import {
   registerEntryCode,
   emitInstalledAgentUrnV2,
   bestEffortFlatNodeUrn,
-} from '../../../../modules/core/lib/urnEmit.js';
+} from '../../../../shared/lib/urnEmit.js';
 import { portalUrlForUrn } from '../../../../shared/lib/portalUrl.js';
-import { emitEntityUrnV2 } from '../../../../modules/core/lib/urnEmit.js';
+import { emitEntityUrnV2 } from '../../../../shared/lib/urnEmit.js';
 import { composeAiConfigUrn, type AiConfigUrnOwner } from '../../../../modules/platform/lib/entityRef/aiConfigRef.js';
 import { loadAiConfigOwners, aiConfigOwnerKey, type AiConfigOwnerInfo, type AiConfigOwnerRef } from '../../../../modules/platform/lib/aiConfigOwner.js';
 import { currentHadronServerId } from '../../../../shared/lib/hadronServer.js';

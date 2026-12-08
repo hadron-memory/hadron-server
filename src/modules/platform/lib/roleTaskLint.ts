@@ -7,7 +7,7 @@ import { AmbiguousLegacyUrnError, NodeNotFoundError } from '../../../shared/lib/
 import { UrnNotQualifiedError } from '../../../shared/lib/urn.js';
 import { maskCode } from '../../core/lib/includes/parseIncludeTags.js';
 import { isAbstractUnverified } from '../../core/lib/contentHash.js';
-import { safeNodeUrnV2 } from '../../core/lib/urnEmit.js';
+import { safeNodeUrnV2 } from '../../../shared/lib/urnEmit.js';
 import { lintCollisions, type SkillNode } from './skilldoc/lint.js';
 import { SKILL_HOSTS } from './skilldoc/hosts.js';
 
