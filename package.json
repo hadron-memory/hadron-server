@@ -27,6 +27,7 @@
     "sdl:manifest": "node scripts/check-sdl-export-manifest.mjs",
     "modules:report": "node scripts/modules/report-boundaries.mjs",
     "modules:check": "node scripts/modules/check-boundaries.mjs",
+    "modules:slots": "node scripts/modules/check-slot-readers.mjs",
     "modules:transactions": "node scripts/modules/report-transactions.mjs",
     "check:loc-scope": "node scripts/check-loc-scope.mjs",
     "check:workflow-triggers": "node scripts/check-workflow-triggers.mjs",

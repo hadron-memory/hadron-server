@@ -1,6 +1,6 @@
 name: Module Boundaries
 
-# #6153. Two steps over the checked-out tree. The report is plain Node with no install
+# #6153. Three steps over the checked-out tree. The report is plain Node with no install
 # (`scripts/modules/report-boundaries.test.ts` holds its text scanner against the TypeScript parser). The check reads
 # files with the TypeScript parser itself, so the job installs the dependencies before it, without running any
 # package's install script (`--ignore-scripts`): the parser needs none.
@@ -13,6 +13,9 @@ name: Module Boundaries
 #    may only fall. It fails when a file gains an import against the order, when a test gains an import of a module
 #    above its own or a `vi.mock` of another module's file, and when a stored number is higher than the tree (lower it:
 #    `--lower`). What to do instead of a new tie is in `scripts/modules/README.md` and in the failure text.
+# 3. The SLOT-READER check (`scripts/modules/check-slot-readers.mjs`): a stand-alone entry point (a script, a seed, a
+#    hand-run job) that can read a slot of a module's register loads the composition by a static import. Without it
+#    the read is refused when the script is run (`NeedsNotComposedError`); this names the script before that.
 #
 # It listens to `merge_group` so that two pull requests that each hold are also judged together on the merged tree.
 # NOT a required check yet: making it one is a change to the `main` ruleset (Holger's ruling of 2026-12-05 on #6153:
@@ -59,3 +62,6 @@ jobs:
 
       - name: Check that no count rose
         run: node scripts/modules/check-boundaries.mjs
+
+      - name: Check that every entry point that reads a slot loads the composition
+        run: node scripts/modules/check-slot-readers.mjs

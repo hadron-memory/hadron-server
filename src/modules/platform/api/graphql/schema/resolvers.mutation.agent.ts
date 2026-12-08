@@ -99,7 +99,7 @@ import { liveTxContext, withAuthorizedTx } from '../../../../auth/api/graphql/sc
 import { lockAuthorityAnchors, type AuthorityAnchor } from '../../../../auth/lib/auth/authorityAnchors.js';
 import { backfillMemoryEmbeddings } from '../../../../core/services/embedding/enqueue.js';
 import { assertNoLiveAgentReferences } from '../../../lib/agentLiveReferences.js';
-import { assertNoQuestionMemoryRemoval, reclaimTombstonedMemory } from '../../../lib/questions/memoryContainment.js';
+import { assertMemoryMayBeRemoved, reclaimTombstonedMemory } from '../../../../core/lib/memoryRemoval.js';
 import { DEFAULT_MEMBER_ROLES, normalizeMemberRoles } from '../../../lib/memberRoles.js';
 
 /**
@@ -1378,7 +1378,7 @@ export const agentMutations = {
       }, async tx => {
         await assertNoLiveAgentReferences(tx, id);
         if (agent.systemMemoryId) {
-          await assertNoQuestionMemoryRemoval(tx, agent.systemMemoryId, 'delete the agent whose system memory holds');
+          await assertMemoryMayBeRemoved(tx, agent.systemMemoryId, 'delete the agent whose system memory holds');
         }
         const deletedAt = new Date();
         // #4172 D4 is vacuous on main: assertNoLiveAgentReferences (above) refuses deleting an agent installed in a live App, so a

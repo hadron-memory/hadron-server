@@ -31,6 +31,10 @@
  *
  * Exit codes: 0 done; 1 failed; 2 usage; 3 over the cap (nothing applied); 4 applied, but one or more memories refused and were skipped.
  */
+// The composition fills what `core` asks of the modules above it (`src/modules/core/needs.ts`): deleting a memory asks
+// whether a module holds it (a memory that contains a question is held). A slot read in a process that has not loaded
+// the composition is refused, so without this line every delete here would fail.
+import '../../src/composition/hooks.js';
 import { pathToFileURL } from 'node:url';
 import { GraphQLError } from 'graphql';
 import { PrismaClient, type Memory, type Prisma } from '../../src/generated/prisma/index.js';
