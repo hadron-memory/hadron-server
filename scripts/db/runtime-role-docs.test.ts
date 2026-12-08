@@ -13,8 +13,11 @@ const section = (doc: string, heading: string) => {
 describe.each(['CLAUDE.md', 'AGENTS.md'])('%s', (file) => {
   const doc = read(file);
 
+  // The env table moved out of CLAUDE.md into docs/engineering/environment-variables.md (it was most of the file's tokens).
+  const envDoc = file === 'CLAUDE.md' ? read('docs/engineering/environment-variables.md') : doc;
+
   it('has an env-table row for MIGRATE_DATABASE_URL that states the unset fallback and the verify exits', () => {
-    const row = doc.split('\n').find((l) => l.startsWith('| `MIGRATE_DATABASE_URL`'));
+    const row = envDoc.split('\n').find((l) => l.startsWith('| `MIGRATE_DATABASE_URL`'));
     expect(row).toBeDefined();
     expect(row).toContain('db.runtime_role.owner_serving');
     expect(row).toContain('RUNTIME_ROLE_NAME');
@@ -22,7 +25,7 @@ describe.each(['CLAUDE.md', 'AGENTS.md'])('%s', (file) => {
   });
 
   it('says DATABASE_URL is the serve credential and where the owner URL is used', () => {
-    const row = doc.split('\n').find((l) => l.startsWith('| `DATABASE_URL`'))!;
+    const row = envDoc.split('\n').find((l) => l.startsWith('| `DATABASE_URL`'))!;
     expect(row).toMatch(/serve/i);
     expect(row).toContain('MIGRATE_DATABASE_URL');
   });
@@ -60,6 +63,7 @@ describe.each(['CLAUDE.md', 'AGENTS.md'])('%s', (file) => {
   }
 
   it('never shows the owner URL being placed in the serve slot', () => {
+    expect(envDoc).not.toMatch(/DATABASE_URL=["']?\$\{?MIGRATE_DATABASE_URL/);
     expect(doc).not.toMatch(/DATABASE_URL=["']?\$\{?MIGRATE_DATABASE_URL/);
     expect(doc).not.toMatch(/(?<!MIGRATE_)DATABASE_URL=\$\(.*printenv MIGRATE_DATABASE_URL/);
   });
