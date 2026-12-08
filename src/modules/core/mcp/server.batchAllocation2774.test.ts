@@ -150,7 +150,7 @@ async function measuredRead(scope: 'abstract' | 'all', refs: string[], form: 'pk
  * the `Referenced by` order is collation-dependent. On any other database this group refuses ONCE, before
  * a golden comparison runs, with the observed and required collation and the setup remedy (see
  * src/test/goldenCollation3872.ts and "Local Postgres setup" in CLAUDE.md). The baselines are never
- * rebaselined or canonicalised: they still pin what #2823/#2967 built them to pin.
+ * canonicalised: they pin the current output, including intentional contract changes.
  */
 describe('#2774 golden projection (requires the en_US.UTF-8 database collation, #3872)', () => {
   // The verdict is read once; ONE ordinary test below reports it, and each golden comparison skips behind it
@@ -177,7 +177,8 @@ describe('#2774 golden projection (requires the en_US.UTF-8 database collation, 
     // edge lines in the new output reproduces those old hashes exactly: only edge-line order moved.
     // #3659: every node now prints a Validation tasks line, where the #2967 values were c74221db… and
     // 2ba30066…. Removing those lines from the new output reproduces those hashes exactly.
-    const baseline = { abstract: '2687cd290c2cb3b35c0422ba885adb12ad3c8ce7753b27d90b194070fab01049', all: 'd2a649b69b145f31087e165618def2179ef76f3dd6eab9078453fcec51ab30a5' };
+    // #6252 removes each Minted line; CI diagnostics confirmed all other field hashes unchanged.
+    const baseline = { abstract: 'cc1f47910e30c894696f8750ff44b96a5184273210d75d51deee10b8effecee9', all: '7099c69750a3ed6e5842fa98b69d6060705799cb258c3ed84aabf3a976c2b8c9' };
     expect(result.hash, projectionHashDiagnostic(result.text, projectionBaseline.scopes[scope].fields)).toBe(baseline[scope]);
     expect.soft(result.loads.reduce((n, l) => n + l.endpointBodyBytes, 0)).toBe(0);
     if (scope === 'abstract') {
