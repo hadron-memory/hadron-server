@@ -53,6 +53,27 @@ beforeEach(async () => {
 });
 
 describe('searchReplaceInSpecNodes', () => {
+  it('#6252 projects a retained node mint record as unminted', async () => {
+    const spec = await node('pas:010:01', { mintedAt: new Date(), mintedByInfo: 'legacy' });
+    const status = await resolvers.Node.mintStatus({ id: spec.id, memoryId: draft.id }, {}, ctx());
+    expect(status).toMatchObject({ minted: false, mintedAt: null, mintedBy: null, mintedByInfo: null, revision: null, hash: null });
+  });
+
+  it('#6252 projects a corpus containing retained mint records as draft', async () => {
+    await node('pas:010:01', { mintedAt: new Date(), mintedByInfo: 'legacy' });
+    expect(await resolvers.Memory.corpusState({ id: draft.id }, {}, ctx())).toBe('DRAFT');
+    expect(await resolvers.Memory.corpusMintedAt({ id: draft.id }, {}, ctx())).toBeNull();
+  });
+
+  it('#6252 replaces specs with retained mint records', async () => {
+    const spec = await node('pas:010:01', { mintedAt: new Date(), mintedByInfo: 'legacy' });
+    const preview = await call(request([spec.id]));
+    expect(preview).toMatchObject({ nodesSelected: 1, nodesScanned: 1, nodesSkipped: 0, nodesChanged: 1, totalReplacements: 2 });
+    const applied = await call(request([spec.id], { dryRun: false, expectedPlan: preview.plan }));
+    expect(applied.nodesChanged).toBe(1);
+    expect((await db.node.findUniqueOrThrow({ where: { id: spec.id } })).content).toBe('dog dog scatter');
+  });
+
   it('binds a revisioned apply to its exact preview, with CLI word boundaries', async () => {
     const spec = await node('pas:010:01');
     const before = await db.node.findUniqueOrThrow({ where: { id: spec.id } });
