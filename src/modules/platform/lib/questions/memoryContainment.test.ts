@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
-import { assertNoQuestionMemoryCascade } from './memoryContainment.js';
+import { assertMemoriesMayBeRemoved } from '../../../core/lib/memoryRemoval.js';
 
 let memoryIds: string[];
 
@@ -16,7 +16,7 @@ beforeEach(async () => {
 });
 
 const removeBoth = () => db.$transaction(async (tx) => {
-  await assertNoQuestionMemoryCascade(tx, memoryIds, 'delete a parent over');
+  await assertMemoriesMayBeRemoved(tx, memoryIds, 'delete a parent over');
   await tx.memory.deleteMany({ where: { id: { in: memoryIds } } });
 });
 

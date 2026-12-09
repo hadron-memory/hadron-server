@@ -91,6 +91,7 @@ src/composition/server.ts	composition
 src/composition/test/__fixtures__/schemaCoordinates6253.main-12a439c9ca.txt	composition
 src/composition/test/authNeeds6153.test.ts	composition
 src/composition/test/cleanDbInFlightWriter3835.test.ts	composition
+src/composition/test/coreNeeds6153.test.ts	composition
 src/composition/test/e2eFlowGate4753.test.ts	composition
 src/composition/test/horizonWaitGate6127.test.ts	composition
 src/composition/test/integration/025-trust-proxy-boot.test.ts	composition
@@ -1188,6 +1189,7 @@ src/modules/core/lib/memoryLocSegments3596.test.ts	core
 src/modules/core/lib/memoryLocSegments6026.test.ts	core
 src/modules/core/lib/memoryLockConflict.ts	core
 src/modules/core/lib/memoryLockConflict5855.test.ts	core
+src/modules/core/lib/memoryRemoval.ts	core
 src/modules/core/lib/memorySchema.test.ts	core
 src/modules/core/lib/memorySchema.ts	core
 src/modules/core/lib/memoryScopeRefs.ts	core
@@ -1453,6 +1455,7 @@ src/modules/core/mcp/tagsInput.test.ts	core
 src/modules/core/mcp/tagsInput.ts	core
 src/modules/core/mcp/updateNodeAbstractPointer5354.test.ts	core
 src/modules/core/mcp/urnResolution.ts	core
+src/modules/core/needs.ts	core
 src/modules/core/services/embedding/chunkEligibility4938.test.ts	core
 src/modules/core/services/embedding/dispatcher.ts	core
 src/modules/core/services/embedding/dispatcherInternal4.test.ts	core
