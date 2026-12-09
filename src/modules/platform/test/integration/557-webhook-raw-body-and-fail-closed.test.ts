@@ -33,7 +33,7 @@ import { describe, it, expect, beforeAll, beforeEach, afterAll, afterEach, vi } 
 import { createServer as createHttpServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import crypto from 'node:crypto';
-import { closeServerIfStarted, createServerOnCleanDb } from '../../../../shared/test/startServerFixture.js';
+import { closeServerIfStarted, createServerOnCleanDb } from '../../../../composition/test/startServerFixture.js';
 
 const SECRET = 'test-secret-for-557';
 

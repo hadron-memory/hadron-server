@@ -26,7 +26,7 @@ import express from 'express';
 import rateLimit from 'express-rate-limit';
 import { createServer as createHttpServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { createServerOnCleanDb } from '../../../../shared/test/startServerFixture.js';
+import { createServerOnCleanDb } from '../../../../composition/test/startServerFixture.js';
 import { buildOAuthRouter, handleClientRegistration } from '../../auth/oauth.js';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';

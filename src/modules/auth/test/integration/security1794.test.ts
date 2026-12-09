@@ -7,7 +7,7 @@ import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { hashAppKey } from '../../middleware/auth.js';
 import { signJwt } from '../../auth/jwt.js';
-import { closeServerIfStarted, createServerOnCleanDb } from '../../../../shared/test/startServerFixture.js';
+import { closeServerIfStarted, createServerOnCleanDb } from '../../../../composition/test/startServerFixture.js';
 
 let server: Server;
 let baseUrl: string;

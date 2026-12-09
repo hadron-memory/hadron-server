@@ -89,15 +89,15 @@ function testFiles(dir: string, out: string[] = []): string[] {
 
 describe('startServerFixture guard (#3066)', () => {
   it('flags unsafe starts and accepts cleaned ones (self-check)', () => {
-    const head = "import { createServer } from '../../composition/server.js';\n";
+    const head = "import { createServer } from '../server.js';\n";
     expect(uncleanedStarts(`${head}beforeAll(async () => {\n  app = await createServer();\n});`)).toEqual([3]);
     expect(uncleanedStarts(`${head}beforeAll(async () => {\n  await cleanDb(db);\n  app = await createServer();\n});`)).toEqual([]);
     expect(uncleanedStarts(`${head}beforeAll(async () => { app = await createServerOnCleanDb(); });`)).toEqual([]);
     // Blind spots a hook-only scan had: an `it` body, a boot helper, an aliased and a dynamic import.
     expect(uncleanedStarts(`${head}it('x', async () => { await createServer(); });`)).toEqual([2]);
     expect(uncleanedStarts(`${head}async function boot() { return createServer (); }`)).toEqual([2]);
-    expect(uncleanedStarts("import { createServer as makeApp } from '../../composition/server.js';\nconst a = await makeApp();")).toEqual([2]);
-    expect(uncleanedStarts("beforeAll(async () => {\n  const { createServer } = await import('../../composition/server.js');\n  await createServer();\n});")).toEqual([3]);
+    expect(uncleanedStarts("import { createServer as makeApp } from '../server.js';\nconst a = await makeApp();")).toEqual([2]);
+    expect(uncleanedStarts("beforeAll(async () => {\n  const { createServer } = await import('../server.js');\n  await createServer();\n});")).toEqual([3]);
     // A fixture start elsewhere in the file does not bless a raw start in an `it` body.
     expect(uncleanedStarts(`${head}it('a', async () => { await createServerOnCleanDb(); });\nit('b', async () => { await createServer(); });`)).toEqual([3]);
     // A `//` inside a string, and a template literal, cannot hide or fabricate a start.

@@ -19,7 +19,7 @@ import { REGEX_SEARCH_CLASS } from '../../auth/lib/rateLimit/index.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { encryptToken } from '../../../shared/lib/tokenCrypto.js';
 import { APP_KEY_PREFIX, USER_API_KEY_PREFIX, hashAppKey, hashUserApiKey } from '../../auth/middleware/auth.js';
-import { closeServerIfStarted, createServerOnCleanDb } from '../../../shared/test/startServerFixture.js';
+import { closeServerIfStarted, createServerOnCleanDb } from '../../../composition/test/startServerFixture.js';
 import { resolvers } from '../../../composition/api/graphql/schema/resolvers.js';
 import { typeDefs } from '../../../composition/api/graphql/schema/typeDefs.js';
 import { QUESTION_LOG_ROLE } from '../lib/questions/index.js';

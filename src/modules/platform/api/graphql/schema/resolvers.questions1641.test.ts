@@ -1,5 +1,5 @@
 import { observeTransactionBackend, waitForAdvisoryWaiter } from '../../../../../shared/test/advisoryWaiter.js';
-import { approvedMergeProof } from '../../../../../shared/test/mergeConsent.js';
+import { approvedMergeProof } from '../../../../auth/test/mergeConsent.js';
 /**
  * #1641 S1 — question nodes: the log and question doors, the reads, and the
  * §3.2 gap closures on every generic path. Plan of record:

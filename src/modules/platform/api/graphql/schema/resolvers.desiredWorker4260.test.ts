@@ -17,7 +17,7 @@ import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
-import { declareAllStopLanes } from '../../../../../shared/test/stopLanes.js';
+import { declareAllStopLanes } from '../../../../team/test/stopLanes.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { joinHostForKey } from '../../../../team/test/agentTeamHost.js';
 

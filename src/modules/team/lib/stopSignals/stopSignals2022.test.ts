@@ -25,7 +25,7 @@ import { countedDueAt } from '../../../proj/lib/agentTasks/stall.js';
 import { __matcherTesting } from '../../../proj/lib/agentTasks/matcher.js';
 import { loadPendingReasons } from '../tickers/checkPending.js';
 import { launchForAssignment } from '../hostOperations/launch.js';
-import { declareAllStopLanes } from '../../../../shared/test/stopLanes.js';
+import { declareAllStopLanes } from '../../test/stopLanes.js';
 import { serveEveryAgent } from '../../../platform/test/servedBootPrompt.js';
 import { joinHostForKey } from '../../test/agentTeamHost.js';
 

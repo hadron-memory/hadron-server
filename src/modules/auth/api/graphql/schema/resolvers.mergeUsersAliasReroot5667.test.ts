@@ -13,7 +13,7 @@ import { Prisma } from '../../../../../generated/prisma/index.js';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
-import { mergeUsers } from '../../../../../shared/test/mergeConsent.js';
+import { mergeUsers } from '../../../test/mergeConsent.js';
 import { recordUrnRename } from '../../../../core/lib/urnAlias.js';
 import { resolveMemoryRef } from '../../../../core/lib/entityRef/memoryRef.js';
 import { resolveAgentRef } from '../../../../platform/lib/entityRef/agentRef.js';

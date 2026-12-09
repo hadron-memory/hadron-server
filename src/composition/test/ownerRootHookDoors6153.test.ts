@@ -9,7 +9,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../shared/integrations/db/client.js';
 import { cleanDb } from '../../shared/test/helpers.js';
-import { approvedMergeProof } from '../../shared/test/mergeConsent.js';
+import { approvedMergeProof } from '../../modules/auth/test/mergeConsent.js';
 import { orgMutations } from '../../modules/auth/api/graphql/schema/resolvers.mutation.org.js';
 import { mergeUsers } from '../../modules/auth/controller/operations/mergeUsers.js';
 import {

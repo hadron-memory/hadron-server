@@ -19,7 +19,7 @@ import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb, createDbAppWithKey } from '../../../shared/test/helpers.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { mintUserApiKey } from '../../auth/middleware/auth.js';
-import { closeServerIfStarted, createServerOnCleanDb } from '../../../shared/test/startServerFixture.js';
+import { closeServerIfStarted, createServerOnCleanDb } from '../../../composition/test/startServerFixture.js';
 import { SHAPE_HADRON_START_SESSION } from '../../../composition/mcp/toolShapes.js';
 
 let server: Server;

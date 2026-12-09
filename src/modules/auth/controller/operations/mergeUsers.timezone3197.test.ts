@@ -3,7 +3,7 @@ import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { PrismaClient } from '../../../../generated/prisma/index.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
-import { mergeUsers } from '../../../../shared/test/mergeConsent.js';
+import { mergeUsers } from '../../test/mergeConsent.js';
 import { generateId } from '../../../../shared/lib/id.js';
 
 const clients: PrismaClient[] = [];

@@ -30,7 +30,7 @@ import { clearSignatureVerifyCache } from '../../../../auth/lib/signing/verify.j
 import { deleteUserAccount } from '../../../../auth/controller/operations/deleteUser.js';
 import { insertSoftPasskey, softPasskey } from '../../../../auth/test/softPasskey.js';
 import { deploymentSchema } from '../../../../../composition/api/graphql/schema/deploymentSchema.js';
-import { closeServerIfStarted, createServerOnCleanDb } from '../../../../../shared/test/startServerFixture.js';
+import { closeServerIfStarted, createServerOnCleanDb } from '../../../../../composition/test/startServerFixture.js';
 
 vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
