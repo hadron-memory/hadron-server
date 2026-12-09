@@ -19,6 +19,15 @@
  * |---|---|
  * | `refuseReservedHandle` | `platform` (the team tag prefix) |
  * | `organizationsOnceNamed` | `core` (the alias map) |
+ * | Deleting an owner, all required, in the order of a person's erasure: | |
+ * | `ownerLedgerSnapshotFresh`, `detachOwnerFromLedger` | `billing` (the credit ledger) |
+ * | `beforePersonMemoriesErased` | `core` (asks its own slot below for each memory) |
+ * | `erasePersonOwnedData`, `releasePersonHoldsAndSessions`, `erasePersonConnections`, `erasePersonMemberships`, `deleteOwnerSecrets`, `endPersonGrants`, `removeOrganizationChatTools` | `platform` (which calls `core` for `core`'s tables) |
+ * | A member leaves an organization, required: `endDepartedMemberGrants` | `platform` (the grants the person holds in that organization's Apps) |
+ *
+ * | Slot of `core` (`needs.ts`) | Filled by |
+ * |---|---|
+ * | `beforeMemoryRemoved` (required: the server does not start without it) | `platform` (a memory that contains a question is held) |
  *
  * Importing this module registers them. `registerOwnerRootHooks` is exported for a test that cleared them.
  */
@@ -28,6 +37,15 @@ import { authNeeds } from '../modules/auth/needs.js';
 import { markNeedsComposed } from '../shared/lib/needs.js';
 import { refuseReservedTeamHandle } from '../modules/platform/lib/teamTagSnapshot.js';
 import { organizationsOnceNamed } from '../modules/core/lib/urnAlias.js';
+import { coreNeeds } from '../modules/core/needs.js';
+import { questionsBeforeMemoryRemoved } from '../modules/platform/lib/questions/memoryContainment.js';
+import { endDepartedMemberGrants } from '../modules/platform/lib/grants/departure.js';
+import { assertLedgerSnapshotFresh, detachOwnerFromLedger } from '../modules/billing/lib/metering/ledgerOwner.js';
+import { assertPersonMemoriesMayBeErased } from '../modules/core/controller/operations/erasePersonMemories.js';
+import {
+  deleteOwnerSecrets, endPersonGrants, erasePersonConnections, erasePersonMemberships, erasePersonOwnedData,
+  releasePersonHoldsAndSessions, removeOrganizationChatTools,
+} from '../modules/platform/controller/operations/erasePersonData.js';
 
 export function registerOwnerRootHooks(): void {
   registerOwnerRootRenamedHandler('platform', platformOwnerRootRenamed);
@@ -36,13 +54,33 @@ export function registerOwnerRootHooks(): void {
 
 registerOwnerRootHooks();
 
-/** `auth`'s two slots (`auth/needs.ts`): what `auth` asks of the modules above it. */
+/** `auth`'s slots (`auth/needs.ts`): what `auth` asks of the modules above it. */
 export function provideAuthNeeds(): void {
   authNeeds.provide('refuseReservedHandle', 'platform', refuseReservedTeamHandle);
   authNeeds.provide('organizationsOnceNamed', 'core', organizationsOnceNamed);
+  // Deleting an owner (`auth/needs.ts`, "Deleting an owner"): `auth` owns the transaction and asks each module for its part.
+  authNeeds.provide('ownerLedgerSnapshotFresh', 'billing', assertLedgerSnapshotFresh);
+  authNeeds.provide('beforePersonMemoriesErased', 'core', assertPersonMemoriesMayBeErased);
+  authNeeds.provide('erasePersonOwnedData', 'platform', erasePersonOwnedData);
+  authNeeds.provide('releasePersonHoldsAndSessions', 'platform', releasePersonHoldsAndSessions);
+  authNeeds.provide('erasePersonConnections', 'platform', erasePersonConnections);
+  authNeeds.provide('erasePersonMemberships', 'platform', erasePersonMemberships);
+  authNeeds.provide('deleteOwnerSecrets', 'platform', deleteOwnerSecrets);
+  authNeeds.provide('detachOwnerFromLedger', 'billing', detachOwnerFromLedger);
+  authNeeds.provide('endPersonGrants', 'platform', endPersonGrants);
+  authNeeds.provide('removeOrganizationChatTools', 'platform', removeOrganizationChatTools);
+  // A member leaves an organization (`auth/needs.ts`, "A member leaves an organization").
+  authNeeds.provide('endDepartedMemberGrants', 'platform', endDepartedMemberGrants);
 }
 
 provideAuthNeeds();
+
+/** `core`'s required slot (`core/needs.ts`): the module above that can hold a memory against its removal. */
+export function provideCoreNeeds(): void {
+  coreNeeds.provide('beforeMemoryRemoved', 'platform', questionsBeforeMemoryRemoved);
+}
+
+provideCoreNeeds();
 
 // Every register is filled: from here on a slot may be read (`shared/lib/needs.ts`). A process that never gets here
 // and reads a slot is refused, so an optional slot's default is never the answer of a script that forgot this file.

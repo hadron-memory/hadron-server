@@ -123,7 +123,7 @@ import {
 import { GraphQLError } from 'graphql';
 import { withAuthorizedMemoryTx } from '../../../../auth/api/graphql/schema/authorizedTx.js';
 // Spec 049 §8.5 — the memory-level lock Channel creation shares with deleteMemory.
-import { reclaimTombstonedMemory, tombstoneReclaimableBy } from '../../../../platform/lib/questions/memoryContainment.js';
+import { reclaimTombstonedMemory, tombstoneReclaimableBy } from '../../../lib/memoryRemoval.js';
 import { questionError, memoryHoldsQuestionLog } from '../../../../platform/lib/questions/index.js';
 import { type InputJsonValue } from '../../../../../generated/prisma/runtime/library.js';
 import { validateMemorySchema, MemorySchemaError } from '../../../lib/memorySchema.js';

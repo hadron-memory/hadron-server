@@ -52,7 +52,7 @@ import { agentSlugFromUrn, normalizeUrnForLookup } from '../../../../../shared/l
 import { refusedAppUserMemoryPrincipal, heldAppUserMemoryClasses, isUserOwnerOfApp } from './appUserMemoryEligibility.js';
 import { appUserMemorySlug, APP_USER_MEMORY_MAX_TAIL } from '../../../lib/appUserMemoryName.js';
 import { withFsProjectionRollback } from '../../../../core/lib/fsProjectionRollback.js';
-import { reclaimTombstonedMemory } from '../../../lib/questions/memoryContainment.js';
+import { reclaimTombstonedMemory } from '../../../../core/lib/memoryRemoval.js';
 import { assertStorableText } from '../../../../../shared/lib/unstorableTextInput.js';
 import { assertNoReservedJsonKey } from '../../../../../shared/lib/jsonKeyReserved.js';
 import { MemoryNotFoundError } from '../../../../core/lib/asset/gate.js';

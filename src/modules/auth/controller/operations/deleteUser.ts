@@ -1,25 +1,14 @@
-import { detachAppOwnerMemories } from '../../../platform/controller/operations/detachAppOwnerMemories.js';
 import { randomBytes } from 'crypto';
 import { generateId } from '../../../../shared/lib/id.js';
 import { encryptToken } from '../../../../shared/lib/tokenCrypto.js';
 import { Prisma, type PrismaClient } from '../../../../generated/prisma/index.js';
-import { deleteToolConnection } from '../../../platform/lib/emailClient.js';
-import { deleteSecretsForOwner } from '../../../platform/lib/secrets.js';
 import { assertOwnerLimitSnapshotFresh, deleteOwnerLimits, logOwnerLimitChanges, type OwnerLimitChange } from '../../lib/ownerLimits/changes.js';
 import { releasePrincipal } from '../../lib/principal/mintPrincipal.js';
 import { softDeleteOrganizationCore } from './softDeleteOrganization.js';
-import { assertLedgerSnapshotFresh } from '../../../billing/lib/metering/ledgerOwner.js';
-import { dispatchChatToolTeardown, type ChatToolTeardown } from '../../../platform/lib/chatToolTeardown.js';
+import { authNeeds, type AfterCommit } from '../../needs.js';
 import { assertIssuerInvitationSnapshotFresh, revokeOrgInvitationsByIssuer } from '../../lib/auth/revokeOrgInvitations.js';
 import { AuthoritySnapshotStale, lockAuthorityAnchors } from '../../lib/auth/authorityAnchors.js';
 import { retryOnDeadlock, retryOnSerializationFailure } from '../../../../shared/lib/serializableRetry.js';
-import { assertNoQuestionMemoryCascade } from '../../../platform/lib/questions/memoryContainment.js';
-import { endHeldGrants } from '../../../platform/lib/grants/departure.js';
-import {
-  collectAssetKeysForMemories,
-  purgeCollectedAssetObjects,
-  type CollectedAssetKeys,
-} from '../../../core/lib/asset/purge.js';
 import { forbiddenError } from '../../../../shared/lib/refusals.js';
 
 /**
@@ -129,6 +118,10 @@ async function assertUserGrantSnapshotFresh(
  *
  * Deleted users can no longer authenticate: both credential paths key on
  * `User.deletedAt` (src/middleware/auth.ts) and every key is revoked anyway.
+ *
+ * #6153: `auth` owns this transaction and its order. The statements on the tables of the modules above (`billing`,
+ * `core`, `platform`) are asked for through `auth`'s slots, each at the place the statements had before
+ * (`../../needs.ts`, "Deleting an owner"); `deleteUserStatementOrder6153.test.ts` holds the whole sequence.
  */
 export async function deleteUserAccount(
   db: PrismaClient,
@@ -149,29 +142,21 @@ export async function deleteUserAccount(
   // re-reads the membership scope, takes its locks again and re-judges under them (a target the winner already erased
   // refuses "User not found", never erases twice). It is nested inside the serialization retry, so
   // isSerializationFailure is not widened for any other caller (#4318).
-  const { toolConnections, chatTeardowns, assetKeys, limitChanges } = await retryOnSerializationFailure(() => retryOnDeadlock(async () => {
+  const { afterConnections, afterOrganizations, afterOwnedData, limitChanges } = await retryOnSerializationFailure(() => retryOnDeadlock(async () => {
     const membershipScope = (await db.orgMember.findMany({
       where: { userId: targetUserId, deletedAt: null },
       select: { organizationId: true },
     })).map((m) => m.organizationId).sort();
     return runDeletionTxn(db, targetUserId, actorUserId, membershipScope, reason === undefined ? null : { auditId, reason });
   }));
-  // Provider-sidecar teardown AFTER the commit: the tools hold their own
-  // copy of the OAuth credential + change subscriptions, so deleting the
-  // core ExchangeConnection rows alone would leave those live. Outside
-  // the transaction (external I/O must not ride a retried SERIALIZABLE
-  // body) and fire-and-forget per the deleteToolConnection contract —
-  // the DB effect is already durable, a dead sidecar must log, not fail.
-  for (const c of toolConnections) {
-    void deleteToolConnection(c.provider, c.toolConnectionId);
-  }
-  // #4828: the Telegram and Slack registrations of the organizations that died with the account, the same post-commit posture.
-  dispatchChatToolTeardown(chatTeardowns);
+  // AFTER the commit, what the fillers left to be done outside the database (external I/O must not ride a retried
+  // SERIALIZABLE body). Each is fire-and-forget: the DB effect is already durable, a dead tool or object store must
+  // log, not fail. In this order: the provider-sidecar teardown of the person's connections; #4828, the Telegram and
+  // Slack registrations of the organizations that died with the account; the files of the deleted memories.
+  afterConnections();
+  for (const afterOrganization of afterOrganizations) afterOrganization();
   logOwnerLimitChanges(actorUserId, limitChanges);
-  // Same posture for the deleted memories' files: the Asset rows went
-  // with the cascade, so these keys are the last record of the bytes.
-  // Post-commit and best-effort — a dead object store must log, not fail.
-  void purgeCollectedAssetObjects(assetKeys, `deleteUserAccount(${targetUserId})`);
+  afterOwnedData();
   // #1647: hand the committed notice intent to the sender. Post-commit and best-effort; the recurring loop resumes
   // anything this misses (a restart included). Tests drive `processUserDeletionNotices` with a stub sender instead.
   if (reason !== undefined && process.env.NODE_ENV !== 'test') {
@@ -195,13 +180,14 @@ async function runDeletionTxn(
   membershipScope: string[],
   audit: { auditId: string; reason: string } | null,
 ): Promise<{
-  toolConnections: Array<{ provider: string; toolConnectionId: string }>;
-  /** #4828: chat tool registrations of the sole-member organizations deleted with the account, torn down post-commit. */
-  chatTeardowns: ChatToolTeardown[];
+  /** The teardown of the person's tool connections at the tools (`erasePersonConnections`), started post-commit. */
+  afterConnections: AfterCommit;
+  /** #4828: the chat tool teardown of each sole-member organization deleted with the account, started post-commit. */
+  afterOrganizations: AfterCommit[];
   /** #5009: the owner-limit rows removed with the account and its sole-member organizations, logged post-commit. */
   limitChanges: OwnerLimitChange[];
-  /** Object-store keys of the deleted memories' assets — purged post-commit. */
-  assetKeys: CollectedAssetKeys;
+  /** The purge of the deleted memories' file bytes (`erasePersonOwnedData`), started post-commit. */
+  afterOwnedData: AfterCommit;
 }> {
   return db.$transaction(
     async (tx) => {
@@ -236,7 +222,7 @@ async function runDeletionTxn(
       if (locked.length === 0) throw new Error('User not found');
       // #5352 (hrn:node:hadronmemory.com:specs:cor:dmo:170:08): this SERIALIZABLE snapshot predates the lock, so a ledger append that
       // committed meanwhile would be missed by the clear below; with the row held no new entry can name the person. Stale: retried.
-      await assertLedgerSnapshotFresh(tx, db, { userId: targetUserId });
+      await authNeeds.use('ownerLedgerSnapshotFresh')(tx, db, { userId: targetUserId });
       await assertUserGrantSnapshotFresh(tx, db, targetUserId);
       await assertOwnerLimitSnapshotFresh(tx, db, [{ userId: targetUserId }, ...membershipScope.map((organizationId) => ({ organizationId }))]);
       for (const orgId of membershipScope) {
@@ -246,20 +232,8 @@ async function runDeletionTxn(
         await assertIssuerInvitationSnapshotFresh(tx, db, orgId, targetUserId);
       }
 
-      // Check question containment for every memory the cascades erase, the
-      // same set as the asset-key pass below; foreign strict-owner holdings stay.
-      const foreignStrictOwner: Prisma.MemoryWhereInput = {
-        class: { in: ['personal', 'private'] }, userId: { not: targetUserId },
-      };
-      const erasedMemories = await tx.memory.findMany({
-        where: { OR: [{ app: { ownerUserId: targetUserId } }, { userId: targetUserId }, { ownerUserId: targetUserId }], NOT: foreignStrictOwner },
-        select: { id: true },
-      });
-      await assertNoQuestionMemoryCascade(
-        tx,
-        erasedMemories.map((m) => m.id),
-        'erase the account that owns it; the corpus holding',
-      );
+      // Question containment for every memory the cascades erase (`core`; nothing is written before this).
+      await authNeeds.use('beforePersonMemoriesErased')(tx, targetUserId);
 
       // ── 1. Org memberships ──────────────────────────────────────────
       const memberships = await tx.orgMember.findMany({
@@ -302,14 +276,14 @@ async function runDeletionTxn(
       // the whole transaction back — NOTHING is deleted.
       if (blockers.length > 0) throw new SoleOrgOwnerError(blockers);
 
-      const chatTeardowns: ChatToolTeardown[] = [];
+      const afterOrganizations: AfterCommit[] = [];
       const limitChanges: OwnerLimitChange[] = [];
       for (const orgId of soleMemberOrgIds) {
         // #5352: the organization row FOR UPDATE (the lock softDeleteOrganizationCore takes) BEFORE the snapshot check, for the
         // reason given at the person's check above.
         await tx.$queryRaw`SELECT id FROM organizations WHERE id = ${orgId} FOR UPDATE`;
-        await assertLedgerSnapshotFresh(tx, db, { organizationId: orgId });
-        chatTeardowns.push(...(await softDeleteOrganizationCore(tx, orgId, actorUserId, undefined, limitChanges)));
+        await authNeeds.use('ownerLedgerSnapshotFresh')(tx, db, { organizationId: orgId });
+        afterOrganizations.push(await softDeleteOrganizationCore(tx, orgId, actorUserId, undefined, limitChanges));
       }
       // Soft-delete every remaining live membership row (the platform-wide
       // OrgMember revocation shape — removeOrgMember; audit tuple persists).
@@ -322,86 +296,9 @@ async function runDeletionTxn(
       }
 
       // ── 2. Hard-erase owned data (FK-safe order) ────────────────────
-      //
-      // FIRST, before anything is deleted: collect the object-store keys of
-      // every asset about to be cascaded away. A storage key exists ONLY on
-      // its Asset row, so once any cascade fires the bytes are unreachable
-      // forever — no reverse index, and for encrypted memories no way to
-      // recover the plaintext key at all.
-      //
-      // This must precede the App delete below, not just the Memory delete:
-      // `Memory.app` is onDelete: Cascade, so `tx.app.deleteMany` silently
-      // takes every app-scoped memory and its assets with it. Collecting
-      // after that point missed them entirely (PR #888 review, Codex P1).
-      //
-      // Both doomed sets, excluding foreign strict-owner holdings:
-      //   - app-scoped   — Memory.appId in the target's owned Apps
-      //   - user-owned   — Memory.userId (personal/private, spec 034) or
-      //                    Memory.ownerUserId (tenant memories, spec 047)
-      // The keys are purged from the object store after this transaction
-      // commits (see deleteUserAccount).
-      // DX-C: deleting an account never erases another user's strict-owner
-      // holdings through its owned Apps. Detach before asset-key collection.
-      const ownedApps = await tx.app.findMany({ where: { ownerUserId: targetUserId }, select: { id: true } });
-      await detachAppOwnerMemories(tx, ownedApps.map(app => app.id), targetUserId);
-      const doomedMemories = await tx.memory.findMany({
-        where: {
-          NOT: foreignStrictOwner,
-          OR: [
-            { app: { ownerUserId: targetUserId } },
-            { userId: targetUserId },
-            { ownerUserId: targetUserId },
-          ],
-        },
-        select: { id: true },
-      });
-      const assetKeys = await collectAssetKeysForMemories(
-        tx as unknown as PrismaClient,
-        doomedMemories.map((m) => m.id),
-      );
-
-      // AgentImport.importedAgent is ON DELETE RESTRICT — drop import edges
-      // onto the target's agents first (the parent-side FK cascades).
-      await tx.agentImport.deleteMany({
-        where: { importedAgent: { ownerUserId: targetUserId } },
-      });
-      // #5077 (cor:aut:020:03): the runs of the person's Apps go with the person. `app_runs` has no foreign key to `apps`, so
-      // the App delete below does not remove them, and the user row is kept as a tombstone, so the cascade on
-      // `app_runs.owner_user_id` never fires here. Usage events and ledger entries are not linked to a run by a foreign key
-      // and stay. The run's served prompt, manual pin, poll bindings and event receipts go by their own cascades.
-      await tx.appRun.deleteMany({ where: { ownerUserId: targetUserId } });
-      // User-owned Apps: after foreign strict-owner holdings detach, the
-      // App cascade removes the remaining app-scoped memories, keys,
-      // members, installs, schedules, webhooks, pending setups — and
-      // their Worker castings (Worker.appId cascades).
-      await tx.app.deleteMany({ where: { ownerUserId: targetUserId } });
-      // #5074: the person's own daily counters (`user` scope; no foreign key, so no cascade). Idempotent under retry.
-      await tx.quotaCounter.deleteMany({ where: { scopeKind: 'user', scopeId: targetUserId } });
-      // Worker castings of the target's agents: `Worker.agentId` is ON DELETE
-      // RESTRICT (#974), so any surviving casting would fail the agent delete
-      // below with P2003 and roll back the whole erasure. In v1 this set is
-      // empty by construction — a user-owned agent is strictly PERSONAL, so
-      // it can only ever be cast in the owner's OWN Apps, which the App
-      // cascade above just took — but the explicit sweep keeps account
-      // erasure whole if agent sharing is ever relaxed (PR #978 review,
-      // Copilot). Erasure wins over worker-name permanence for the erased
-      // user's own castings, deliberately.
-      await tx.worker.deleteMany({ where: { agent: { ownerUserId: targetUserId } } });
-      // #2044 / R94 C: another App's install memory of one of these Agents is neither erased nor a
-      // blocker. `Memory.installOfAgentId` is ON DELETE SET NULL: the agent delete below detaches
-      // it and it stays with its App (`isInstallMemory`), whose managers may delete it (R45).
-      // User-owned Agents (before memories: their system memories are owned
-      // rows swept by the memory pass — Agent.systemMemoryId carries no FK).
-      await tx.agent.deleteMany({ where: { ownerUserId: targetUserId } });
-      // Personal/private memories (Memory.userId, strict owner — spec 034
-      // free-standing rows included) AND user-owned tenant memories (spec 047
-      // Memory.ownerUserId). The memory cascade removes nodes, edges,
-      // embeddings, revisions, assets, subscriptions, licenses, log entries,
-      // shares and members of these memories. Their asset keys were
-      // collected at the top of this section, before any cascade fired.
-      await tx.memory.deleteMany({
-        where: { OR: [{ userId: targetUserId }, { ownerUserId: targetUserId }], NOT: foreignStrictOwner },
-      });
+      // `platform` and `core`: the person's Apps, runs, counters, castings and Agents, then their memories, with the
+      // file keys of every doomed memory collected first (`platform/controller/operations/erasePersonData.ts`).
+      const afterOwnedData = await authNeeds.use('erasePersonOwnedData')(tx, targetUserId);
 
       // ── 3. Credentials + linked accounts ────────────────────────────
       // Keys are REVOKED, not deleted (issuance audit trail); revoked keys and
@@ -419,52 +316,17 @@ async function runDeletionTxn(
         where: { userId: targetUserId, endedAt: null },
         data: { endedAt: now, endReason: 'account-deleted' },
       });
-      // #1050 — RELEASE the names this person held. The FK is ON DELETE SET
-      // NULL, but this operation SOFT-deletes the User row, so that action
-      // never fires: an unauthenticatable tombstone would go on holding every
-      // one of its names forever, and each subsequent binder would be refused
-      // WORKER_HELD by an account that cannot release them. Holding is meant to
-      // stop a name being taken from someone who is still there, not to strand
-      // it behind someone who is gone (PR #1052 review, Codex P2).
-      //
-      // The castings themselves are untouched — the name stays permanently
-      // allocated to them, and their worklog and handoff history stay intact
-      // (cor:agt:020:02). Only the hold is cleared.
-      await tx.worker.updateMany({
-        where: { heldByUserId: targetUserId },
-        data: { heldByUserId: null, heldAt: null },
-      });
-      await tx.session.deleteMany({ where: { userId: targetUserId } });
+      // #1050: the worker names this person held are released, and the person's sessions go (`platform`).
+      await authNeeds.use('releasePersonHoldsAndSessions')(tx, targetUserId);
       await tx.authCode.deleteMany({ where: { userId: targetUserId } });
       await tx.authHandoffCode.deleteMany({ where: { userId: targetUserId } });
-      // Provider mailbox/calendar/drive tokens; ConnectionGrants on these
-      // connections cascade with them. Collect provider+toolConnectionId
-      // first — the caller tears the sidecar copies down post-commit.
-      const toolConnections = await tx.exchangeConnection.findMany({
-        where: { userId: targetUserId, toolConnectionId: { not: null } },
-        select: { provider: true, toolConnectionId: true },
-      });
-      await tx.exchangeConnection.deleteMany({ where: { userId: targetUserId } });
-      // Grants the target issued on connections that survive elsewhere
-      // (defensive — connections are owner-keyed, so normally swept above).
-      await tx.connectionGrant.deleteMany({ where: { grantedByUserId: targetUserId } });
+      // Provider mailbox/calendar/drive connections and the grants on them (`platform`); the tools' side goes post-commit.
+      const afterConnections = await authNeeds.use('erasePersonConnections')(tx, targetUserId);
       await tx.principalGrant.deleteMany({ where: { principalId: targetUserId } });
-      // Shares RECEIVED and shares GRANTED (grantor-of) by the target on
-      // memories that survive (shares on erased memories already cascaded).
-      await tx.memoryShare.deleteMany({
-        where: { OR: [{ granteeId: targetUserId }, { grantorId: targetUserId }] },
-      });
-      await tx.memoryMember.deleteMany({ where: { userId: targetUserId } });
-      await tx.appMember.deleteMany({ where: { userId: targetUserId } });
-      await tx.agentSubscription.deleteMany({ where: { userId: targetUserId } });
-      await tx.dashboardWidget.deleteMany({ where: { userId: targetUserId } });
-      await tx.dashboardWidgetPreset.deleteMany({ where: { userId: targetUserId } });
-      // #1325 part (c): the user's own config templates (their rules cascade).
-      // The FK is ON DELETE CASCADE, but the User row is only SOFT-deleted, so
-      // it never fires; App-owned templates already go with the App above.
-      await tx.memoryConfigTemplate.deleteMany({ where: { ownerUserId: targetUserId } });
-      await tx.pendingSetup.deleteMany({ where: { userId: targetUserId } });
-      await deleteSecretsForOwner(tx, 'user', targetUserId);
+      // Shares and memberships of memories that survive, App memberships, subscriptions, the dashboard, config
+      // templates and pending setups (`platform` and `core`), then the person's own secrets.
+      await authNeeds.use('erasePersonMemberships')(tx, targetUserId);
+      await authNeeds.use('deleteOwnerSecrets')(tx, 'user', targetUserId);
       limitChanges.push(...(await deleteOwnerLimits(tx, { userId: targetUserId }, 'owner-deleted')));
 
       // ── 3b. #1647: audit + notice intent, in THIS transaction ───────
@@ -526,20 +388,12 @@ async function runDeletionTxn(
       // AFTER the soft delete above: the append-only trigger lets the owner link go only for a person with no live row. Only the owner
       // column changes. A merge never comes here (mergeUsers re-points instead, #5014). Before the grant writes below, so the grant
       // row lock stays the last lock this transaction takes.
-      await tx.$executeRaw`UPDATE credit_ledger_entries SET owner_user_id = NULL WHERE owner_user_id = ${targetUserId}`;
+      await authNeeds.use('detachOwnerFromLedger')(tx, { userId: targetUserId });
 
-      // #3690 (S2a-h, cor:acl:140:03 and :08, ruling 0255 item 3), AFTER the soft delete above: the database lets an issuer link go only
-      // for an erased person (a users row that is soft-deleted or gone), and that is true only from here.
-      //  - Grants this person HOLDS end (the grant allows nothing and the record stays, holder id sealed). The soft delete fires no
-      //    foreign-key action, so this is explicit; the Agents, Workers and Apps erased above ended theirs by the delete triggers.
-      //  - Grants this person ISSUED stay as they were, with the issuer link gone and the reason kept (`:08`); one row can be both.
-      // Last among the writes that lock grant rows, so the grant row lock is the last lock this transaction takes.
-      await endHeldGrants(tx, 'user', targetUserId, 'USER_ERASED');
-      // #3998: secret_read_clients.issuer_user_id stays sealed history; client authorization reads this current grant link.
-      await tx.$executeRaw`UPDATE grants SET issuer_user_id = NULL WHERE issuer_user_id = ${targetUserId}`;
-      // #3813 / cor:acl:140:08, ruling 0265: a requester's link dies in this same erasure transaction.
-      // This is not a signed term; grant state, reason and signature bytes stay unchanged.
-      await tx.$executeRaw`UPDATE grants SET requested_by_user_id = NULL WHERE requested_by_user_id = ${targetUserId}`;
+      // #3690, AFTER the soft delete above (the database lets an issuer link go only for an erased person): the grants
+      // this person HOLDS end, and the person goes as issuer and requester (`platform`). Last among the writes that
+      // lock grant rows, so the grant row lock is the last lock this transaction takes.
+      await authNeeds.use('endPersonGrants')(tx, targetUserId);
 
       // ── 5. #1631 PR3 / cor:aut:040:05 (#10404): passkey records ────────
       // Each record stays as a verification record (public key, credential id, times, window outcome); its
@@ -559,15 +413,7 @@ async function runDeletionTxn(
         data: { failedAt: now, cancelTokenEnc: null, leaseUntil: null, claimToken: null },
       });
 
-      return {
-        toolConnections: toolConnections as Array<{
-          provider: string;
-          toolConnectionId: string;
-        }>,
-        chatTeardowns,
-        limitChanges,
-        assetKeys,
-      };
+      return { afterConnections, afterOrganizations, limitChanges, afterOwnedData };
     },
     {
       isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
