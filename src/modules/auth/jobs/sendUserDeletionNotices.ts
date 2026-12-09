@@ -20,13 +20,14 @@
  *    second send.
  *
  * Run one pass by hand:
- *   tsx src/jobs/sendUserDeletionNotices.ts
+ *   tsx scripts/jobs/sendUserDeletionNotices.ts
  */
 
 import { randomBytes } from 'node:crypto';
 import type { PrismaClient } from '../../../generated/prisma/index.js';
 import { isEmailSenderConfigured, sendAccountDeletionNotice } from '../auth/email.js';
 import { decryptToken } from '../../../shared/lib/tokenCrypto.js';
+import { refuseDirectRun } from '../../../shared/jobs/isProcessEntry.js';
 
 export const MAX_NOTICE_ATTEMPTS = 3;
 /** Longer than any sane provider call; a claim older than this is a crashed or hung pass. */
@@ -125,8 +126,4 @@ export function startUserDeletionNoticeLoop(
   }, initialDelayMs);
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
-  const { db } = await import('../../../shared/integrations/db/client.js');
-  console.log(`settled ${await processUserDeletionNotices(db)}`);
-  await db.$disconnect();
-}
+refuseDirectRun(import.meta.url, 'scripts/jobs/sendUserDeletionNotices.ts');

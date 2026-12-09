@@ -1,5 +1,6 @@
 /** #4348 item 2: "is this file the process entry" must hold for a relative path and for a symlink to the file. */
-import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
 import { absDirsOf } from '../test/layout.js';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
@@ -58,11 +59,44 @@ describe('isProcessEntry with no argv[1] (#4619)', () => {
   });
 });
 
-describe('the seven jobs name the helper, not the inline comparison (#4348 item 2)', () => {
-  const jobs = ['gcOauthClients', 'reapOrphanAssetObjects', 'scanPendingAssets', 'reapSessions', 'usageActivityRollup', 'sweepMergeConsents', 'promotePendingEdges'];
+// #6153: the entry of a hand-run job is a file under `scripts/jobs/`, which loads the composition first (the database
+// client is used only in a composed process). The job's own file says where its entry went and stops, by the shared
+// helper and never by an inline comparison (#4348 item 2).
+describe('a hand-run job has its entry under scripts/jobs, and its own file refuses a direct run (#6153, #4348 item 2)', () => {
+  const root = fileURLToPath(new URL('../../..', import.meta.url)).replace(/\/$/, '');
+  const jobs = [
+    'foldReadUsageEvents', 'usageActivityRollup', 'usageGrowthReport', 'gcOauthClients', 'sendUserDeletionNotices',
+    'sweepMergeConsents', 'expireCreditGrants', 'backfillNodeBytes', 'backfillSystemMemoryEmbeddings', 'janitorAssets',
+    'promotePendingEdges', 'reapOrphanAssetObjects', 'scanPendingAssets', 'sweepAssetBytes', 'backfillChannels',
+    'purgeRawChatVectors', 'reapSessions', 'secretSweep', 'sweepChatToolTeardown', 'sweepGrantLapse',
+  ];
+  const jobFile = (job: string) => absDirsOf('jobs').map((dir) => join(dir, `${job}.ts`)).find((file) => existsSync(file))!;
+
   it.each(jobs)('%s', (job) => {
-    const src = readFileSync(absDirsOf('jobs').map((dir) => join(dir, `${job}.ts`)).find((file) => existsSync(file))!, 'utf8');
-    expect(src).toContain('if (isProcessEntry(import.meta.url)) {');
+    const src = readFileSync(jobFile(job), 'utf8');
+    expect(src).toContain(`\nrefuseDirectRun(import.meta.url, 'scripts/jobs/${job}.ts');\n`);
     expect(src).not.toContain('process.argv[1]');
+    expect(src).not.toContain('isProcessEntry(');
+    expect(src).not.toMatch(/import\.meta\.url\s*===/);
+    const entry = readFileSync(join(root, 'scripts/jobs', `${job}.ts`), 'utf8');
+    // The composition is the entry's first import that loads a module of the server (the fold job's entry first
+    // imports the file that reports a failure to load, which imports nothing).
+    const imports = [...entry.matchAll(/^import .*?'([^']+)';$/gm)].map((m) => m[1]).filter((from) => !from.endsWith('.loadFailure.js'));
+    expect(imports[0]).toBe('../../src/composition/hooks.js');
   });
+
+  it('no other file under a jobs folder asks whether it is the entry', () => {
+    const asking = absDirsOf('jobs').flatMap((dir) => readdirSync(dir).filter((f) => f.endsWith('.ts') && !f.includes('.test.')).map((f) => join(dir, f)))
+      .filter((file) => !file.endsWith('isProcessEntry.ts'))
+      .filter((file) => /isProcessEntry\(|import\.meta\.url\s*===|process\.argv\[1\]|refuseDirectRun\(/.test(readFileSync(file, 'utf8')))
+      .map((file) => relative(root, file).split('/').pop()!.replace(/\.ts$/, ''));
+    expect(asking.sort()).toEqual([...jobs].sort());
+  });
+
+  it('the old command says where the entry went and exits 2, and runs nothing', () => {
+    const r = spawnSync(join(root, 'node_modules/.bin/tsx'), [relative(root, jobFile('sweepMergeConsents'))], { cwd: root, env: process.env, encoding: 'utf8', timeout: 50_000 });
+    expect(r.status, r.stderr).toBe(2);
+    expect(r.stderr.trim()).toBe('This file is not run directly any more (hadron-server#6153). Run it as: pnpm tsx scripts/jobs/sweepMergeConsents.ts [the same arguments]');
+    expect(r.stdout).toBe('');
+  }, 60_000);
 });

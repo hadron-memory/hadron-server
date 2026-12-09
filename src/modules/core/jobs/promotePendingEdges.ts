@@ -15,7 +15,7 @@ import {
   promotePendingEdgeForTarget,
   reconcileAllPendingEdgeCounts,
 } from '../lib/pendingEdgePromotion.js';
-import { isProcessEntry } from '../../../shared/jobs/isProcessEntry.js';
+import { refuseDirectRun } from '../../../shared/jobs/isProcessEntry.js';
 
 export interface PendingEdgePromotionSweepOutcome {
   promoted: number;
@@ -124,14 +124,4 @@ export function startPendingEdgePromotionSweepLoop(
   };
 }
 
-if (isProcessEntry(import.meta.url)) {
-  runPendingEdgePromotionSweep()
-    .then((outcome) => {
-      console.log(JSON.stringify({ ...outcome, ranAt: new Date().toISOString() }));
-      process.exit(0);
-    })
-    .catch((error) => {
-      console.error(error);
-      process.exit(1);
-    });
-}
+refuseDirectRun(import.meta.url, 'scripts/jobs/promotePendingEdges.ts');
