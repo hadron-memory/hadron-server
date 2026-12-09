@@ -1,7 +1,7 @@
 /** #5075: ownerRefOf / ownerOfWork / aiConfigTenantFor, the pure owner rules (cor:dmo:170:05). */
 import { describe, expect, it } from 'vitest';
-import { ownerOfWork, ownerRefOf } from './owner.js';
-import { aiConfigTenantFor } from '../../platform/lib/aiConfig.js';
+import { ownerOfWork, ownerRefOf } from '../../../auth/lib/owner.js';
+import { aiConfigTenantFor } from '../../lib/aiConfig.js';
 
 const org = { organizationId: 'o1', ownerUserId: null };
 const person = { organizationId: null, ownerUserId: 'u1' };

@@ -11,19 +11,19 @@
  * its marker pinned).
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { db } from '../../../../../shared/integrations/db/client.js';
-import { cleanDb } from '../../../../../shared/test/helpers.js';
-import { generateId } from '../../../../../shared/lib/id.js';
-import { WORKER_SIGNATURE_DEFAULTS } from '../../../../platform/lib/workerSignature.js';
-import { reloadOwnerDefaultLimitsForTests } from '../../../lib/ownerLimits/defaults.js';
-import { OWNER_LIMIT_KEYS } from '../../../lib/ownerLimits/keys.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-import { writeSessionHandoff } from '../../../../platform/api/graphql/schema/resolvers.mutation.session.js';
-import { compileBootPrompt } from '../../../../platform/api/graphql/schema/compileBootPrompt.js';
+import { db } from '../../../../shared/integrations/db/client.js';
+import { cleanDb } from '../../../../shared/test/helpers.js';
+import { generateId } from '../../../../shared/lib/id.js';
+import { WORKER_SIGNATURE_DEFAULTS } from '../../lib/workerSignature.js';
+import { reloadOwnerDefaultLimitsForTests } from '../../../auth/lib/ownerLimits/defaults.js';
+import { OWNER_LIMIT_KEYS } from '../../../auth/lib/ownerLimits/keys.js';
+import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
+import { writeSessionHandoff } from '../../api/graphql/schema/resolvers.mutation.session.js';
+import { compileBootPrompt } from '../../api/graphql/schema/compileBootPrompt.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-vi.mock('../../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));
-vi.mock('../../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
+vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
+vi.mock('../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));
+vi.mock('../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
 const M = resolvers.Mutation as any;
 let orgId: string, orgAdmin: string, member: string, agentId: string, appId: string, workerId: string, sessionId: string;

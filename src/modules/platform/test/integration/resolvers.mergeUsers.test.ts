@@ -1,4 +1,4 @@
-import { WORKER_SIGNATURE_DEFAULTS } from '../../../../platform/lib/workerSignature.js';
+import { WORKER_SIGNATURE_DEFAULTS } from '../../lib/workerSignature.js';
 /**
  * mergeUsers — consolidate a duplicate User into a surviving target.
  * Covers target-wins profile semantics, relationship transfer/collision,
@@ -7,14 +7,14 @@ import { WORKER_SIGNATURE_DEFAULTS } from '../../../../platform/lib/workerSignat
 
 import { beforeEach, describe, expect, it } from 'vitest';
 import { buildSchema } from 'graphql';
-import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
-import { db } from '../../../../../shared/integrations/db/client.js';
-import { cleanDb } from '../../../../../shared/test/helpers.js';
-import { generateId } from '../../../../../shared/lib/id.js';
-import { mergeUsers, approvedMergeProof } from '../../../test/mergeConsent.js';
-import { orgMutations } from './resolvers.mutation.org.js';
-import { resolveUserRef } from '../../../lib/entityRef/userRef.js';
-import type { Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { typeDefs } from '../../../../composition/api/graphql/schema/typeDefs.js';
+import { db } from '../../../../shared/integrations/db/client.js';
+import { cleanDb } from '../../../../shared/test/helpers.js';
+import { generateId } from '../../../../shared/lib/id.js';
+import { mergeUsers, approvedMergeProof } from '../../../auth/test/mergeConsent.js';
+import { orgMutations } from '../../../auth/api/graphql/schema/resolvers.mutation.org.js';
+import { resolveUserRef } from '../../../auth/lib/entityRef/userRef.js';
+import type { Context } from '../../../core/api/graphql/schema/resolvers.helpers.js';
 
 let admin: { id: string };
 let source: { id: string };

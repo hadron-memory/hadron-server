@@ -10,7 +10,7 @@ import { waitForLockWaiters } from '../../../../shared/test/lockWait.js';
 import { expectNodeTotalsExact } from '../../../core/test/nodeTotals.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
 import { generateId } from '../../../../shared/lib/id.js';
-import { WORKER_SIGNATURE_DEFAULTS } from '../../../platform/lib/workerSignature.js';
+import { WORKER_SIGNATURE_DEFAULTS } from '../../lib/workerSignature.js';
 
 vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));

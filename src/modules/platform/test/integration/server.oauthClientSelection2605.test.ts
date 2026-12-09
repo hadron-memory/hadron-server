@@ -17,12 +17,12 @@
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
 import { createServer as createHttpServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { db } from '../../../shared/integrations/db/client.js';
-import { cleanDb } from '../../../shared/test/helpers.js';
-import { generateId } from '../../../shared/lib/id.js';
-import { mintUserApiKey } from '../middleware/auth.js';
-import { closeServerIfStarted, createServerOnCleanDb } from '../../../composition/test/startServerFixture.js';
-import type { AuthContext } from '../middleware/auth.js';
+import { db } from '../../../../shared/integrations/db/client.js';
+import { cleanDb } from '../../../../shared/test/helpers.js';
+import { generateId } from '../../../../shared/lib/id.js';
+import { mintUserApiKey } from '../../../auth/middleware/auth.js';
+import { closeServerIfStarted, createServerOnCleanDb } from '../../../../composition/test/startServerFixture.js';
+import type { AuthContext } from '../../../auth/middleware/auth.js';
 
 let server: Server;
 let baseUrl: string;
@@ -231,7 +231,7 @@ describe('#2605 — the per-user fallback, OAuth callers only', () => {
   it("the per-user record is one client's WHOLE selection, never fields from two clients", async () => {
     // Each save writes one field. Patching the per-user record field by field would leave it with the desktop's memory
     // and the cursor's App: a starting point no client ever had.
-    const { saveActiveApp, saveActiveMemory, USER_DEFAULT_CLIENT_KEY } = await import('../../platform/lib/mcpSessionState.js');
+    const { saveActiveApp, saveActiveMemory, USER_DEFAULT_CLIENT_KEY } = await import('../../lib/mcpSessionState.js');
     const memory = await db.memory.create({
       data: { id: generateId(), class: 'knowledge', name: 'docs', urn: `${org.urn}:docs`, organizationId: org.id, visibility: 'ORGANIZATION' },
     });
@@ -275,7 +275,7 @@ describe('#2605 — the per-user fallback, OAuth callers only', () => {
   });
 
   it('no client id header can address the per-user record', async () => {
-    const { normalizeClientKey, USER_DEFAULT_CLIENT_KEY } = await import('../../platform/lib/mcpSessionState.js');
+    const { normalizeClientKey, USER_DEFAULT_CLIENT_KEY } = await import('../../lib/mcpSessionState.js');
     expect(normalizeClientKey(USER_DEFAULT_CLIENT_KEY)).toBeNull();
     expect(normalizeClientKey(` ${USER_DEFAULT_CLIENT_KEY} `)).toBeNull();
   });
@@ -283,7 +283,7 @@ describe('#2605 — the per-user fallback, OAuth callers only', () => {
 
 describe('#2605 — selectionClientKey', () => {
   it('prefers a usable header, falls back to the OAuth client, and is null with neither', async () => {
-    const { selectionClientKey } = await import('../../platform/lib/mcpSessionState.js');
+    const { selectionClientKey } = await import('../../lib/mcpSessionState.js');
     expect(selectionClientKey('  window-1 ', { oauthClientId: 'dcr_x' })).toBe('window-1');
     expect(selectionClientKey(undefined, { oauthClientId: 'dcr_x' })).toBe('oauth:dcr_x');
     // An unusable header (blank, over-long, an array) is no header: the OAuth client still applies.
@@ -294,7 +294,7 @@ describe('#2605 — selectionClientKey', () => {
   });
 
   it('does not persist under a client id too long to store whole, rather than truncate two clients onto one row', async () => {
-    const { selectionClientKey } = await import('../../platform/lib/mcpSessionState.js');
+    const { selectionClientKey } = await import('../../lib/mcpSessionState.js');
     expect(selectionClientKey(undefined, { oauthClientId: 'https://client.example/'.padEnd(200, 'x') })).toBeNull();
   });
 });

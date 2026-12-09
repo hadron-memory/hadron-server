@@ -13,17 +13,17 @@
 import { readFileSync, readdirSync } from 'fs';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Request } from 'express';
-import { db } from '../../../../../shared/integrations/db/client.js';
-import { cleanDb } from '../../../../../shared/test/helpers.js';
-import { generateId } from '../../../../../shared/lib/id.js';
-import { RUN_CLIENT_PREFIX } from '../../../lib/auth/runPrincipal.js';
-import { requestActorStorage, runAsActor } from '../../../../../shared/lib/requestActor.js';
-import { WORKER_SIGNATURE_DEFAULTS } from '../../../../platform/lib/workerSignature.js';
-import { hashUserApiKey } from '../../../middleware/auth.js';
-import { credentialContextOf } from '../../../test/credentialContext.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { db } from '../../../../shared/integrations/db/client.js';
+import { cleanDb } from '../../../../shared/test/helpers.js';
+import { generateId } from '../../../../shared/lib/id.js';
+import { RUN_CLIENT_PREFIX } from '../../../auth/lib/auth/runPrincipal.js';
+import { requestActorStorage, runAsActor } from '../../../../shared/lib/requestActor.js';
+import { WORKER_SIGNATURE_DEFAULTS } from '../../lib/workerSignature.js';
+import { hashUserApiKey } from '../../../auth/middleware/auth.js';
+import { credentialContextOf } from '../../../auth/test/credentialContext.js';
+import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
 
-vi.mock('../../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
+vi.mock('../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
 const M = resolvers.Mutation as unknown as Record<string, (p: unknown, a: unknown, c: Context) => Promise<any>>;
 const Q = resolvers.Query as unknown as Record<string, (p: unknown, a: unknown, c: Context) => Promise<any>>;
@@ -141,10 +141,10 @@ describe('deleteUserApiKey: the record of the deletion (ruling 0007)', () => {
   });
 
   it('the migration carries a byte-identical copy of the invariants file', () => {
-    const sql = readFileSync(new URL('../../../../../../prisma/user-api-key-deletion-invariants.sql', import.meta.url), 'utf8');
-    const dir = readdirSync(new URL('../../../../../../prisma/migrations', import.meta.url)).find((d) => d.endsWith('_user_api_key_deletions'));
+    const sql = readFileSync(new URL('../../../../../prisma/user-api-key-deletion-invariants.sql', import.meta.url), 'utf8');
+    const dir = readdirSync(new URL('../../../../../prisma/migrations', import.meta.url)).find((d) => d.endsWith('_user_api_key_deletions'));
     expect(dir).toBeTruthy();
-    expect(readFileSync(new URL(`../../../../../../prisma/migrations/${dir}/migration.sql`, import.meta.url), 'utf8').endsWith(sql)).toBe(true);
+    expect(readFileSync(new URL(`../../../../../prisma/migrations/${dir}/migration.sql`, import.meta.url), 'utf8').endsWith(sql)).toBe(true);
   });
 
   it('the record is append-only: never updated, and never deleted while its user exists', async () => {

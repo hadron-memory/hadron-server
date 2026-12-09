@@ -8,7 +8,7 @@
  * slot is required, so a composition that leaves it empty does not start and removes nobody.
  *
  * That the grants then end, in which Apps, and with which recorded cause is held where it was before the cut
- * (`auth/api/graphql/schema/resolvers.org.removeMemberDeparture4171.test.ts`), through the same door.
+ * (`platform/test/integration/resolvers.org.removeMemberDeparture4171.test.ts`), through the same door.
  */
 import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { Prisma } from '../../generated/prisma/index.js';

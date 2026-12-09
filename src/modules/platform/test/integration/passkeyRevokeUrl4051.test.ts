@@ -3,12 +3,12 @@ import { createServer as httpServer, request as httpRequest, type Server } from 
 import type { AddressInfo } from 'node:net';
 import { buildSchema } from 'graphql';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
-import { createServer } from '../../../composition/server.js';
-import { db } from '../../../shared/integrations/db/client.js';
-import { cleanDb } from '../../../shared/test/helpers.js';
-import { signJwt } from '../auth/jwt.js';
-import { appQueries } from '../../platform/api/graphql/schema/resolvers.query.app.js';
-import { deploymentSchema } from '../../../composition/api/graphql/schema/deploymentSchema.js';
+import { createServer } from '../../../../composition/server.js';
+import { db } from '../../../../shared/integrations/db/client.js';
+import { cleanDb } from '../../../../shared/test/helpers.js';
+import { signJwt } from '../../../auth/auth/jwt.js';
+import { appQueries } from '../../api/graphql/schema/resolvers.query.app.js';
+import { deploymentSchema } from '../../../../composition/api/graphql/schema/deploymentSchema.js';
 
 // #4051: ServerInfo.passkeyRevokeUrl — the fixed revoke page's URL, registration-gated through capabilityFields
 // (removed, never null, while off); value = the same response's baseUrl + CEREMONY_NEXT_PAGES.revoke.

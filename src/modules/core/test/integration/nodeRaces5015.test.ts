@@ -15,11 +15,11 @@ import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { waitForLockWaitersBlockedBy } from '../../../../shared/test/lockWait.js';
 import { generateId } from '../../../../shared/lib/id.js';
-import { acquireLockSet } from '../../../core/lib/nodeSubtreeLock.js';
-import { reloadOwnerDefaultLimitsForTests } from './defaults.js';
-import { lockOwnerLimitKeys } from './gate.js';
-import { OWNER_LIMIT_KEYS } from './keys.js';
-import type { OwnerRef } from '../owner.js';
+import { acquireLockSet } from '../../lib/nodeSubtreeLock.js';
+import { reloadOwnerDefaultLimitsForTests } from '../../../auth/lib/ownerLimits/defaults.js';
+import { lockOwnerLimitKeys } from '../../../auth/lib/ownerLimits/gate.js';
+import { OWNER_LIMIT_KEYS } from '../../../auth/lib/ownerLimits/keys.js';
+import type { OwnerRef } from '../../../auth/lib/owner.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
 
 vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));

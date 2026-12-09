@@ -7,27 +7,27 @@
  * operation), hrn:node:hadronmemory.com:specs:cor:acl:140:08 (the links read as a deleted user; everything else unchanged).
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { db } from '../../../../shared/integrations/db/client.js';
-import { cleanDb } from '../../../../shared/test/helpers.js';
-import { generateId } from '../../../../shared/lib/id.js';
-import { Prisma } from '../../../../generated/prisma/index.js';
-import { DB_NOW, insertGrant, seedWorld, type World } from '../../../platform/lib/grants/grantFixtures3668.js';
-import { grantTermsFromRow, grantTermsHash } from '../../../platform/lib/grants/terms.js';
-import { grantSignaturePayloadBytes, GRANT_SIGNATURE_PAYLOAD_V1 } from '../../../platform/lib/signing/grantPayload.js';
-import { newSigningRequestId } from '../../../core/lib/signing/requests.js';
-import { deleteUserAccount } from './deleteUser.js';
-import { DEADLOCK_RETRIES, SERIALIZATION_RETRIES, isDeadlock, isSerializationFailure } from '../../../../shared/lib/serializableRetry.js';
-import { purgeCollectedAssetObjects } from '../../../core/lib/asset/purge.js';
-import { insertSoftPasskey, softPasskey } from '../../test/softPasskey.js';
-import { writeNodeToGit } from '../../../../tools/gh/integrations/github/writeNodeToGit.js';
-import { getBusClient } from '../../../../shared/lib/bus/index.js';
-import { waitForLockWaiters } from '../../../../shared/test/lockWait.js';
+import { db } from '../../shared/integrations/db/client.js';
+import { cleanDb } from '../../shared/test/helpers.js';
+import { generateId } from '../../shared/lib/id.js';
+import { Prisma } from '../../generated/prisma/index.js';
+import { DB_NOW, insertGrant, seedWorld, type World } from '../../modules/platform/lib/grants/grantFixtures3668.js';
+import { grantTermsFromRow, grantTermsHash } from '../../modules/platform/lib/grants/terms.js';
+import { grantSignaturePayloadBytes, GRANT_SIGNATURE_PAYLOAD_V1 } from '../../modules/platform/lib/signing/grantPayload.js';
+import { newSigningRequestId } from '../../modules/core/lib/signing/requests.js';
+import { deleteUserAccount } from '../../modules/auth/controller/operations/deleteUser.js';
+import { DEADLOCK_RETRIES, SERIALIZATION_RETRIES, isDeadlock, isSerializationFailure } from '../../shared/lib/serializableRetry.js';
+import { purgeCollectedAssetObjects } from '../../modules/core/lib/asset/purge.js';
+import { insertSoftPasskey, softPasskey } from '../../modules/auth/test/softPasskey.js';
+import { writeNodeToGit } from '../../tools/gh/integrations/github/writeNodeToGit.js';
+import { getBusClient } from '../../shared/lib/bus/index.js';
+import { waitForLockWaiters } from '../../shared/test/lockWait.js';
 
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-vi.mock('../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
+vi.mock('../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
+vi.mock('../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 // #4811 F3: the post-commit asset purge is the one outside effect an erasure always reaches; count it (the real one still runs).
-vi.mock('../../../core/lib/asset/purge.js', async (orig) => {
-  const actual = await orig<typeof import('../../../core/lib/asset/purge.js')>();
+vi.mock('../../modules/core/lib/asset/purge.js', async (orig) => {
+  const actual = await orig<typeof import('../../modules/core/lib/asset/purge.js')>();
   return { ...actual, purgeCollectedAssetObjects: vi.fn(actual.purgeCollectedAssetObjects) };
 });
 

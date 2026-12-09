@@ -8,15 +8,15 @@
  * production person creator exists.
  */
 import { beforeEach, afterAll, describe, expect, it } from 'vitest';
-import { Prisma } from '../../../../../generated/prisma/index.js';
-import { db } from '../../../../../shared/integrations/db/client.js';
-import { cleanDb } from '../../../../../shared/test/helpers.js';
-import { generateId } from '../../../../../shared/lib/id.js';
-import { DB_NOW, dropTestActions, insertGrant, insertGrantUnguarded, raw, seedWorld, type World } from '../../../../platform/lib/grants/grantFixtures3668.js';
-import { endHeldGrants } from '../../../../platform/lib/grants/departure.js';
-import { chargeGrantUse, readGrantForUpdate } from '../../../../platform/lib/grants/live.js';
-import { waitForLockWaiters } from '../../../../../shared/test/lockWait.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { Prisma } from '../../../../generated/prisma/index.js';
+import { db } from '../../../../shared/integrations/db/client.js';
+import { cleanDb } from '../../../../shared/test/helpers.js';
+import { generateId } from '../../../../shared/lib/id.js';
+import { DB_NOW, dropTestActions, insertGrant, insertGrantUnguarded, raw, seedWorld, type World } from '../../lib/grants/grantFixtures3668.js';
+import { endHeldGrants } from '../../lib/grants/departure.js';
+import { chargeGrantUse, readGrantForUpdate } from '../../lib/grants/live.js';
+import { waitForLockWaiters } from '../../../../shared/test/lockWait.js';
+import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
 
 const M = resolvers.Mutation as any;
 const HOUR_AGO = raw(`${DB_NOW} - interval '1 hour'`);

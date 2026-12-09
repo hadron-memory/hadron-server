@@ -1,10 +1,10 @@
-import { WORKER_SIGNATURE_DEFAULTS } from '../../../platform/lib/workerSignature.js';
+import { WORKER_SIGNATURE_DEFAULTS } from '../../lib/workerSignature.js';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
-import { mergeUsers } from '../../test/mergeConsent.js';
+import { mergeUsers } from '../../../auth/test/mergeConsent.js';
 import { generateId } from '../../../../shared/lib/id.js';
-import { AUDIT_USER_COLUMNS, DIRECT_USER_REFERENCES } from './mergeUsers.js';
+import { AUDIT_USER_COLUMNS, DIRECT_USER_REFERENCES } from '../../../auth/controller/operations/mergeUsers.js';
 
 type AuditColumn = { table_name: string; column_name: string };
 

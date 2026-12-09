@@ -18,15 +18,15 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { parse, type DocumentNode, type OperationDefinitionNode } from 'graphql';
 import type { Request } from 'express';
-import { db } from '../../../../../shared/integrations/db/client.js';
-import { cleanDb } from '../../../../../shared/test/helpers.js';
-import { generateId } from '../../../../../shared/lib/id.js';
-import { type AuthContext } from '../../../middleware/auth.js';
-import { credentialContextOf } from '../../../test/credentialContext.js';
-import { resolvers } from '../../../../../composition/api/graphql/schema/resolvers.js';
-import { type Context, requireOrgRole, requireEmailConnection, isAppParticipant } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
-import { canSeeUserPersonalFields } from '../../../lib/auth/userVisibility.js';
-import { impersonationReadOnlyPlugin } from '../impersonationReadOnlyPlugin.js';
+import { db } from '../../../../shared/integrations/db/client.js';
+import { cleanDb } from '../../../../shared/test/helpers.js';
+import { generateId } from '../../../../shared/lib/id.js';
+import { type AuthContext } from '../../../auth/middleware/auth.js';
+import { credentialContextOf } from '../../../auth/test/credentialContext.js';
+import { resolvers } from '../../../../composition/api/graphql/schema/resolvers.js';
+import { type Context, requireOrgRole, requireEmailConnection, isAppParticipant } from '../../api/graphql/schema/resolvers.helpers.js';
+import { canSeeUserPersonalFields } from '../../../auth/lib/auth/userVisibility.js';
+import { impersonationReadOnlyPlugin } from '../../../auth/api/graphql/impersonationReadOnlyPlugin.js';
 
 // JWT_SECRET is set in vitest.config.ts env.
 

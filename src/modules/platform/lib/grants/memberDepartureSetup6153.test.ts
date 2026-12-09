@@ -5,7 +5,7 @@
  * gets. Held: a member removed through that door loses the grants held in the organization's Apps, with the cause
  * `platform` records for each way of leaving, and a grant in another organization's App stays. The rule itself and
  * its edges are held through the assembled server in
- * `auth/api/graphql/schema/resolvers.org.removeMemberDeparture4171.test.ts`.
+ * `platform/test/integration/resolvers.org.removeMemberDeparture4171.test.ts`.
  */
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { Prisma } from '../../../../generated/prisma/index.js';

@@ -7,26 +7,26 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb, makeTmpDir } from '../../../../shared/test/helpers.js';
-import { approvedMergeProof } from '../../test/mergeConsent.js';
-import { expectNodeTotalsExact } from '../../../core/test/nodeTotals.js';
-import { mergeUsers } from '../../controller/operations/mergeUsers.js';
-import { syncGraphFromGithub, type MemoryWithOrg } from '../../../../tools/gh/integrations/github/syncGraphFromGithub.js';
+import { approvedMergeProof } from '../../../../modules/auth/test/mergeConsent.js';
+import { expectNodeTotalsExact } from '../../../../modules/core/test/nodeTotals.js';
+import { mergeUsers } from '../../../../modules/auth/controller/operations/mergeUsers.js';
+import { syncGraphFromGithub, type MemoryWithOrg } from '../../integrations/github/syncGraphFromGithub.js';
 import { createTestableMcpServer } from '../../../../composition/mcp/server.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
 import { generateId } from '../../../../shared/lib/id.js';
-import type { OwnerRef } from '../owner.js';
-import { reloadOwnerDefaultLimitsForTests } from './defaults.js';
-import { OwnerLimitReachedError } from './errors.js';
-import { requireOwnerHeadroom } from './gate.js';
-import { countOwnerNodesOnDemand, OWNER_LIMIT_KEYS } from './keys.js';
+import type { OwnerRef } from '../../../../modules/auth/lib/owner.js';
+import { reloadOwnerDefaultLimitsForTests } from '../../../../modules/auth/lib/ownerLimits/defaults.js';
+import { OwnerLimitReachedError } from '../../../../modules/auth/lib/ownerLimits/errors.js';
+import { requireOwnerHeadroom } from '../../../../modules/auth/lib/ownerLimits/gate.js';
+import { countOwnerNodesOnDemand, OWNER_LIMIT_KEYS } from '../../../../modules/auth/lib/ownerLimits/keys.js';
 
 let graphsPath = '';
 vi.mock('child_process', () => ({ execFile: vi.fn((...args: unknown[]) => {
   (args.at(-1) as (...a: unknown[]) => void)(null, { stdout: (args[1] as string[]).includes('rev-list') ? '0\n' : '', stderr: '' });
 }) }));
-vi.mock('../../../../tools/gh/integrations/github/githubApp.js', () => ({ getInstallationToken: vi.fn(async () => 'fake'), toHttpsUrl: vi.fn((s: string) => s) }));
+vi.mock('../../integrations/github/githubApp.js', () => ({ getInstallationToken: vi.fn(async () => 'fake'), toHttpsUrl: vi.fn((s: string) => s) }));
 vi.mock('../../../../shared/config.js', async (original) => ({ ...await original<typeof import('../../../../shared/config.js')>(), get GRAPHS_PATH() { return graphsPath; } }));
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
+vi.mock('../../integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
 const M = resolvers.Mutation as unknown as Record<string, (p: unknown, a: unknown, c: Context) => Promise<any>>;

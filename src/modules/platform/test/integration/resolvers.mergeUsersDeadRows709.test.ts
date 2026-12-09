@@ -9,20 +9,20 @@
  * not happen) and the merge completes.
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { Prisma } from '../../../../../generated/prisma/index.js';
-import { db } from '../../../../../shared/integrations/db/client.js';
-import { cleanDb } from '../../../../../shared/test/helpers.js';
-import { generateId } from '../../../../../shared/lib/id.js';
-import { mergeUsers } from '../../../test/mergeConsent.js';
-import { resolveAgentRef } from '../../../../platform/lib/entityRef/agentRef.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { Prisma } from '../../../../generated/prisma/index.js';
+import { db } from '../../../../shared/integrations/db/client.js';
+import { cleanDb } from '../../../../shared/test/helpers.js';
+import { generateId } from '../../../../shared/lib/id.js';
+import { mergeUsers } from '../../../auth/test/mergeConsent.js';
+import { resolveAgentRef } from '../../lib/entityRef/agentRef.js';
+import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-vi.mock('../../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));
+vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
+vi.mock('../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));
 /** Fail the alias write for one chosen old URN, as a database refusal would. */
 const failAliasFor = vi.hoisted(() => ({ urn: null as string | null, code: 'P2002' }));
-vi.mock('../../../../core/lib/urnAlias.js', async (importOriginal) => {
-  const real = await importOriginal<typeof import('../../../../core/lib/urnAlias.js')>();
+vi.mock('../../../core/lib/urnAlias.js', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../../../core/lib/urnAlias.js')>();
   return {
     ...real,
     recordUrnRename: async (dbArg: Parameters<typeof real.recordUrnRename>[0], params: Parameters<typeof real.recordUrnRename>[1]) => {

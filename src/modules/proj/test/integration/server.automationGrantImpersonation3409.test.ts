@@ -11,14 +11,14 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 import { Client, InMemoryTransport } from '@modelcontextprotocol/client';
 import { McpServer } from '@modelcontextprotocol/server';
-import { withPositionalTool } from '../../../composition/mcp/hadronMcpServer.js';
-import { db } from '../../../shared/integrations/db/client.js';
-import { cleanDb } from '../../../shared/test/helpers.js';
-import { generateId } from '../../../shared/lib/id.js';
-import type { AuthContext } from '../middleware/auth.js';
-import { registerAutomationTeamSnapshotGrantTools } from '../../proj/mcp/automationTeamSnapshotGrantTools.js';
+import { withPositionalTool } from '../../../../composition/mcp/hadronMcpServer.js';
+import { db } from '../../../../shared/integrations/db/client.js';
+import { cleanDb } from '../../../../shared/test/helpers.js';
+import { generateId } from '../../../../shared/lib/id.js';
+import type { AuthContext } from '../../../auth/middleware/auth.js';
+import { registerAutomationTeamSnapshotGrantTools } from '../../mcp/automationTeamSnapshotGrantTools.js';
 
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
+vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
 let appId: string, orgId: string, managerId: string, adminId: string, memoryId: string;
 let newTriggerId: string, teamGrantId: string;

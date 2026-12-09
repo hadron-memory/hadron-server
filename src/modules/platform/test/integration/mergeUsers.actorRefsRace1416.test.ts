@@ -4,11 +4,11 @@ import { GraphQLError } from 'graphql';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
-import { WORKER_SIGNATURE_DEFAULTS } from '../../../platform/lib/workerSignature.js';
-import { lockAuthorityAnchors } from '../../lib/auth/authorityAnchors.js';
-import { approvedMergeProof } from '../../test/mergeConsent.js';
+import { WORKER_SIGNATURE_DEFAULTS } from '../../lib/workerSignature.js';
+import { lockAuthorityAnchors } from '../../../auth/lib/auth/authorityAnchors.js';
+import { approvedMergeProof } from '../../../auth/test/mergeConsent.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
-import { mergeUsers } from './mergeUsers.js';
+import { mergeUsers } from '../../../auth/controller/operations/mergeUsers.js';
 import { waitForLockWaitersOfType } from '../../../../shared/test/lockWait.js';
 
 let org: { id: string; urn: string };

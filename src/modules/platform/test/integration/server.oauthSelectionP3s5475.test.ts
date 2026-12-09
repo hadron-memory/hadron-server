@@ -15,12 +15,12 @@
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from 'vitest';
 import { createServer as createHttpServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { db } from '../../../shared/integrations/db/client.js';
-import type { PrismaClient } from '../../../generated/prisma/index.js';
-import { cleanDb } from '../../../shared/test/helpers.js';
-import { generateId } from '../../../shared/lib/id.js';
-import { mintUserApiKey, type AuthContext } from '../middleware/auth.js';
-import { closeServerIfStarted, createServerOnCleanDb } from '../../../composition/test/startServerFixture.js';
+import { db } from '../../../../shared/integrations/db/client.js';
+import type { PrismaClient } from '../../../../generated/prisma/index.js';
+import { cleanDb } from '../../../../shared/test/helpers.js';
+import { generateId } from '../../../../shared/lib/id.js';
+import { mintUserApiKey, type AuthContext } from '../../../auth/middleware/auth.js';
+import { closeServerIfStarted, createServerOnCleanDb } from '../../../../composition/test/startServerFixture.js';
 import {
   adoptUserDefault,
   loadMcpSessionState,
@@ -29,7 +29,7 @@ import {
   saveActiveOrg,
   saveActiveScope,
   USER_DEFAULT_CLIENT_KEY,
-} from '../../platform/lib/mcpSessionState.js';
+} from '../../lib/mcpSessionState.js';
 
 let server: Server;
 let baseUrl: string;

@@ -5,19 +5,19 @@
  * personal App: see the last pin, and the trace on #3653 (6702873777).
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { db } from '../../../../../shared/integrations/db/client.js';
-import { cleanDb } from '../../../../../shared/test/helpers.js';
-import { generateId } from '../../../../../shared/lib/id.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-import { composeWorkerPrompt } from '../../../../platform/api/graphql/schema/resolvers.worker.js';
-import { serveChatPrompt } from '../../../../platform/api/graphql/schema/resolvers.mutation.chat.js';
-import { canChatWithAgent, chatCarrierApps } from '../../../../platform/api/graphql/schema/agentChatAccess.js';
-import { serveAgentBootPrompt } from '../../../../platform/test/servedBootPrompt.js';
-import { canReadMemory } from '../../../../core/mcp/access-control.js';
-import { sessionScopedMemoryIds } from '../../../../platform/lib/auth/sessionScopedMemoryIds.js';
-import { mintAppRun, RunLaunchDeniedError } from '../../../../platform/jobs/appRuns.js';
+import { db } from '../../../../shared/integrations/db/client.js';
+import { cleanDb } from '../../../../shared/test/helpers.js';
+import { generateId } from '../../../../shared/lib/id.js';
+import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
+import { composeWorkerPrompt } from '../../api/graphql/schema/resolvers.worker.js';
+import { serveChatPrompt } from '../../api/graphql/schema/resolvers.mutation.chat.js';
+import { canChatWithAgent, chatCarrierApps } from '../../api/graphql/schema/agentChatAccess.js';
+import { serveAgentBootPrompt } from '../servedBootPrompt.js';
+import { canReadMemory } from '../../../core/mcp/access-control.js';
+import { sessionScopedMemoryIds } from '../../lib/auth/sessionScopedMemoryIds.js';
+import { mintAppRun, RunLaunchDeniedError } from '../../jobs/appRuns.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
+vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
 const SENTINEL = 'SYNTHETIC ORG BRIEFING 3653';
 const mutation = resolvers.Mutation as any;

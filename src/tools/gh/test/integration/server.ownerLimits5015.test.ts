@@ -11,21 +11,21 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { createServer as httpServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
-import { db } from '../../../shared/integrations/db/client.js';
-import { cleanDb } from '../../../shared/test/helpers.js';
-import { createServerOnCleanDb } from '../../../composition/test/startServerFixture.js';
-import { generateId } from '../../../shared/lib/id.js';
-import { signJwt } from '../auth/jwt.js';
-import { OWNER_LIMIT_NO_NUMBER_MESSAGE, OwnerLimitReachedError } from '../lib/ownerLimits/errors.js';
-import { reloadOwnerDefaultLimitsForTests } from '../lib/ownerLimits/defaults.js';
-import { OWNER_LIMIT_KEYS } from '../lib/ownerLimits/keys.js';
-import type { OwnerRef } from '../lib/owner.js';
+import { db } from '../../../../shared/integrations/db/client.js';
+import { cleanDb } from '../../../../shared/test/helpers.js';
+import { createServerOnCleanDb } from '../../../../composition/test/startServerFixture.js';
+import { generateId } from '../../../../shared/lib/id.js';
+import { signJwt } from '../../../../modules/auth/auth/jwt.js';
+import { OWNER_LIMIT_NO_NUMBER_MESSAGE, OwnerLimitReachedError } from '../../../../modules/auth/lib/ownerLimits/errors.js';
+import { reloadOwnerDefaultLimitsForTests } from '../../../../modules/auth/lib/ownerLimits/defaults.js';
+import { OWNER_LIMIT_KEYS } from '../../../../modules/auth/lib/ownerLimits/keys.js';
+import type { OwnerRef } from '../../../../modules/auth/lib/owner.js';
 
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-vi.mock('../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
+vi.mock('../../integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
+vi.mock('../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 const sync = vi.hoisted(() => ({ fn: vi.fn() }));
-vi.mock('../../../tools/gh/integrations/github/syncGraphFromGithub.js', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../../../tools/gh/integrations/github/syncGraphFromGithub.js')>()),
+vi.mock('../../integrations/github/syncGraphFromGithub.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../integrations/github/syncGraphFromGithub.js')>()),
   syncGraphFromGithub: sync.fn,
 }));
 

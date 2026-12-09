@@ -33,7 +33,7 @@
 
 import { describe, it, expect } from 'vitest';
 import { readFileSync, readdirSync } from 'fs';
-import { absDirsOf } from '../../../../../shared/test/layout.js';
+import { absDirsOf } from '../../../../shared/test/layout.js';
 import { join } from 'path';
 
 
@@ -119,7 +119,7 @@ describe('#876 — identity-keyed resolver modules must consider impersonation',
 // #3999: the request id is a polling capability only for its person requester; no actor envelope may borrow it.
 describe('#3999 secret request query actor sweep', () => {
   it('answers null to impersonation, App keys and on-behalf-of runs before any data lookup', async () => {
-    const { secretChangeQueries } = await import('../../../../platform/api/graphql/schema/resolvers.secretChanges.js');
+    const { secretChangeQueries } = await import('../../api/graphql/schema/resolvers.secretChanges.js');
     const previous = process.env.PASSKEY_SIGNING_ENABLED;
     process.env.PASSKEY_SIGNING_ENABLED = 'true';
     try {

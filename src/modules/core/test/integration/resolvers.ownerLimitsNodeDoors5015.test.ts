@@ -8,20 +8,20 @@
  */
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApolloServer } from '@apollo/server';
-import { db } from '../../../../../shared/integrations/db/client.js';
-import { cleanDb } from '../../../../../shared/test/helpers.js';
-import { generateId } from '../../../../../shared/lib/id.js';
-import { reloadOwnerDefaultLimitsForTests } from '../../../lib/ownerLimits/defaults.js';
-import { OWNER_LIMIT_KEYS } from '../../../lib/ownerLimits/keys.js';
-import { requireNodeHeadroom } from '../../../lib/ownerLimits/nodes.js';
-import type { OwnerRef } from '../../../lib/owner.js';
-import { formatGraphQLError } from '../../../../../composition/api/graphql/formatError.js';
-import { mergeMemoryGraph } from '../../../../core/controller/operations/mergeMemories.js';
-import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { db } from '../../../../shared/integrations/db/client.js';
+import { cleanDb } from '../../../../shared/test/helpers.js';
+import { generateId } from '../../../../shared/lib/id.js';
+import { reloadOwnerDefaultLimitsForTests } from '../../../auth/lib/ownerLimits/defaults.js';
+import { OWNER_LIMIT_KEYS } from '../../../auth/lib/ownerLimits/keys.js';
+import { requireNodeHeadroom } from '../../../auth/lib/ownerLimits/nodes.js';
+import type { OwnerRef } from '../../../auth/lib/owner.js';
+import { formatGraphQLError } from '../../../../composition/api/graphql/formatError.js';
+import { mergeMemoryGraph } from '../../controller/operations/mergeMemories.js';
+import { typeDefs } from '../../../../composition/api/graphql/schema/typeDefs.js';
+import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-vi.mock('../../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
+vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
+vi.mock('../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
 const server = new ApolloServer<Context>({ typeDefs, resolvers, formatError: formatGraphQLError });
 beforeAll(() => server.start());

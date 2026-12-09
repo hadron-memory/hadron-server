@@ -19,14 +19,14 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import type { Request } from 'express';
 import { GraphQLError } from 'graphql';
-import { db } from '../../../../../shared/integrations/db/client.js';
-import { cleanDb } from '../../../../../shared/test/helpers.js';
-import { generateId } from '../../../../../shared/lib/id.js';
-import { WORKER_SIGNATURE_DEFAULTS } from '../../../../platform/lib/workerSignature.js';
-import { mintUserApiKey } from '../../../middleware/auth.js';
-import { credentialContextOf } from '../../../test/credentialContext.js';
-import { signJwt } from '../../../auth/jwt.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { db } from '../../../../shared/integrations/db/client.js';
+import { cleanDb } from '../../../../shared/test/helpers.js';
+import { generateId } from '../../../../shared/lib/id.js';
+import { WORKER_SIGNATURE_DEFAULTS } from '../../lib/workerSignature.js';
+import { mintUserApiKey } from '../../../auth/middleware/auth.js';
+import { credentialContextOf } from '../../../auth/test/credentialContext.js';
+import { signJwt } from '../../../auth/auth/jwt.js';
+import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
 
 let seq = 0;
 
@@ -413,8 +413,8 @@ describe('Mutation.deleteUser — authorization', () => {
 });
 
 // ── #1647 (cor:aut:020:03): reason, audit, notification ────────────────
-import { processUserDeletionNotices, MAX_NOTICE_ATTEMPTS, NOTICE_LEASE_MS } from '../../../jobs/sendUserDeletionNotices.js';
-import { decryptToken } from '../../../../../shared/lib/tokenCrypto.js';
+import { processUserDeletionNotices, MAX_NOTICE_ATTEMPTS, NOTICE_LEASE_MS } from '../../../auth/jobs/sendUserDeletionNotices.js';
+import { decryptToken } from '../../../../shared/lib/tokenCrypto.js';
 
 describe('deleteUser reason + audit + notice (#1647)', () => {
   const del = (args: Record<string, unknown>, caller: { id: string; roles?: string[] }) =>

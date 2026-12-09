@@ -10,18 +10,18 @@
  * and leaves no node and no run; `createAssetReferenceNode` refuses and writes no node (RED on main: both wrote the node).
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { db } from '../../../../../shared/integrations/db/client.js';
-import { cleanDb } from '../../../../../shared/test/helpers.js';
-import { generateId } from '../../../../../shared/lib/id.js';
-import { reloadOwnerDefaultLimitsForTests } from '../../../lib/ownerLimits/defaults.js';
-import { OWNER_LIMIT_KEYS } from '../../../lib/ownerLimits/keys.js';
-import type { OwnerRef } from '../../../lib/owner.js';
-import { serveAgentBootPrompt } from '../../../../platform/test/servedBootPrompt.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-import { createAssetReferenceNode } from '../../../../core/controller/operations/createAssetReferenceNode.js';
+import { db } from '../../../../shared/integrations/db/client.js';
+import { cleanDb } from '../../../../shared/test/helpers.js';
+import { generateId } from '../../../../shared/lib/id.js';
+import { reloadOwnerDefaultLimitsForTests } from '../../../auth/lib/ownerLimits/defaults.js';
+import { OWNER_LIMIT_KEYS } from '../../../auth/lib/ownerLimits/keys.js';
+import type { OwnerRef } from '../../../auth/lib/owner.js';
+import { serveAgentBootPrompt } from '../../../platform/test/servedBootPrompt.js';
+import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
+import { createAssetReferenceNode } from '../../controller/operations/createAssetReferenceNode.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-vi.mock('../../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
+vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
+vi.mock('../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
 const M = resolvers.Mutation as any;
 let u: string, orgId: string, mO: string, mU: string;
