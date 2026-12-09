@@ -61,6 +61,8 @@ on:
       # #3221: the cross-parent manifest is data the check reads; a PR that
       # edits only it must still run the check, so a glob, not a name.
       - 'scripts/cross-parent-*'
+      # #6153: the list of the files that hold a part of the schema text; every check here reads it.
+      - 'scripts/sdl-part-files.mjs'
       - 'scripts/sdl-hash-descriptions-allowed.txt'
       - 'scripts/sdl-spec-citations-baseline.txt'
       - 'scripts/sdl-spec-citations-snapshot.txt'
@@ -74,6 +76,7 @@ on:
       - 'scripts/check-*.mjs'
       - 'scripts/check-*.test.ts'
       - 'scripts/cross-parent-*'
+      - 'scripts/sdl-part-files.mjs'
       - 'scripts/sdl-hash-descriptions-allowed.txt'
       - 'scripts/sdl-spec-citations-baseline.txt'
       - 'scripts/sdl-spec-citations-snapshot.txt'

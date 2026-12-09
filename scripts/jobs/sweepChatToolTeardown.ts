@@ -10,7 +10,6 @@
  */
 import '../../src/composition/hooks.js';
 import { db } from '../../src/shared/integrations/db/client.js';
-import {  } from '../../src/modules/platform/jobs/sweepChatToolTeardown.js';
 import { chatToolTeardownSweepTick } from '../../src/modules/platform/lib/chatToolTeardown.js';
 
 console.log(JSON.stringify(await chatToolTeardownSweepTick(db)));

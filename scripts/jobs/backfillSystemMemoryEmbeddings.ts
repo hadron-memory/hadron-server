@@ -12,6 +12,7 @@ import '../../src/composition/hooks.js';
 import { db } from '../../src/shared/integrations/db/client.js';
 import { parseBackfillArgs, backfillSystemMemoryEmbeddings } from '../../src/modules/core/jobs/backfillSystemMemoryEmbeddings.js';
 
+// It exits explicitly: an apply that stamps anything publishes the drain
 // wake, which opens the process-wide bus client, and that open connection would otherwise keep
 // the process alive after the report (#2243).
 const prisma = db;

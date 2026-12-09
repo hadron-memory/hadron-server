@@ -837,7 +837,6 @@ async function main(argv) {
     }
   }
   const dirs = dirFlag === -1 ? DEFAULT_SDL_DIRS : [resolve(argv[dirFlag + 1])];
-  const dir = dirs[0];
 
   // #6153: the schema text is in several directories (one per module that holds its part). Each must hold a literal:
   // a directory that lost its marker would otherwise hide behind the others.
@@ -858,15 +857,6 @@ async function main(argv) {
     }
     scan.documents += one.documents;
     scan.offenders.push(...one.offenders);
-  }
-
-  if (scan.documents === 0) {
-    const shown = relative(ROOT, dir);
-    console.error(
-      `✗ no ${SDL_MARKER} template literal found under ${shown && !shown.startsWith('..') ? shown : dir}.`,
-    );
-    console.error('  The SDL moved or lost its marker, and this gate was checking nothing.');
-    return 1;
   }
 
   if (scan.offenders.length > 0) {
